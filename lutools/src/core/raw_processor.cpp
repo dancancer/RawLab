@@ -1,5 +1,6 @@
 #include "sony2fuji/raw_processor.h"
 #include "raw_processor_roi.h"
+#include "raw_focal_length.h"
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/dcp_compiler.h"
 #include "preview_exposure.h"
@@ -175,6 +176,36 @@ LensMetadata lensMetadata(const LibRaw& processor, bool sdkStage3 = false) {
     metadata.embeddedGeometry = sdkStage3;
     return metadata;
 }
+
+// 全画幅对角线 / 传感器对角线。只收尺寸明确的画幅；LIBRAW_FORMAT_MF、645、66 等
+// 一类涵盖多种尺寸，按未知处理。
+float libRawFormatCropFactor(unsigned format, unsigned makerIndex) noexcept {
+    switch (format) {
+    case LIBRAW_FORMAT_FF: return 1.0f;
+    case LIBRAW_FORMAT_APSC: return makerIndex == LIBRAW_CAMERAMAKER_Canon ? 1.6f : 1.5f;
+    case LIBRAW_FORMAT_APSH: return 1.3f;
+    case LIBRAW_FORMAT_1INCH: return 2.7f;
+    case LIBRAW_FORMAT_1div2p3INCH: return 5.6f;
+    case LIBRAW_FORMAT_1div1p7INCH: return 4.6f;
+    case LIBRAW_FORMAT_FT: return 2.0f;
+    case LIBRAW_FORMAT_CROP645: return 0.79f;     // 44x33mm
+    case LIBRAW_FORMAT_LeicaS: return 0.8f;       // 45x30mm
+    case LIBRAW_FORMAT_SigmaAPSC: return 1.7f;    // 20.7x13.8mm
+    case LIBRAW_FORMAT_SigmaMerrill: return 1.5f; // 24x16mm
+    case LIBRAW_FORMAT_SigmaAPSH: return 1.35f;   // 26.7x17.9mm
+    default: return 0.0f;
+    }
+}
+}
+
+float resolveRawFocalLength35mm(const libraw_data_t& data) noexcept {
+    const auto usable = [](float v) { return std::isfinite(v) && v > 0.0f; };
+    const float exif35mm = static_cast<float>(data.lens.FocalLengthIn35mmFormat);
+    if (usable(exif35mm)) return exif35mm;
+    if (usable(data.lens.makernotes.FocalLengthIn35mmFormat)) return data.lens.makernotes.FocalLengthIn35mmFormat;
+    if (!usable(data.other.focal_len)) return 0.0f;
+    const float crop = libRawFormatCropFactor(data.lens.makernotes.CameraFormat, data.idata.maker_index);
+    return crop > 0.0f ? data.other.focal_len * crop : 0.0f;
 }
 
 #ifdef SONY2FUJI_ENABLE_DNGSDK
@@ -556,11 +587,7 @@ public:
     float getMetadataExposureEV() const { return metadataExposureEV_; }
     float getFocalLength35mm() const {
         if (!sourceReady_ || !rawProcessor_) return 0.0f;
-        const auto& data = rawProcessor_->imgdata;
-        if (data.lens.FocalLengthIn35mmFormat > 0) {
-            return static_cast<float>(data.lens.FocalLengthIn35mmFormat);
-        }
-        return data.other.focal_len > 0.0f ? data.other.focal_len : 0.0f;
+        return resolveRawFocalLength35mm(rawProcessor_->imgdata);
     }
     bool getAsShotWhiteBalance(float& temperature, float& tint) const {
         if (displayReferred_) return false;

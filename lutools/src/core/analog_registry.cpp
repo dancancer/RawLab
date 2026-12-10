@@ -174,6 +174,15 @@ extern "C" void sony2fuji_analog_free_string(char* ptr) {
 
 namespace sony2fuji {
 
+AnalogOptions analogOptionsForRender(const AnalogOptions& options) {
+    AnalogOptions out = options;
+    if (out.active() && sony2fuji_analog_available(nullptr) == 0) {
+        out.diffusionEnabled = false;
+        out.filmEnabled = false;
+    }
+    return out;
+}
+
 uint32_t analogProviderCapabilities() noexcept {
     uint32_t caps = RAWLAB_ANALOG_CAP_NONE;
     (void)sony2fuji_analog_available(&caps);

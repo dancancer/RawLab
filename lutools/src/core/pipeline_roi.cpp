@@ -248,13 +248,12 @@ RenderStatus Pipeline::processPreviewRoi(
     local.relativeWB = wb;
     local.effects = state_->photoEffects;
     local.filmOptics = state_->filmOptics;
-    local.analog = (state_->hasCommittedEditState || !state_->analog.isDefault() || local.analog.isDefault())
-        ? state_->analog : local.analog;
+    local.analog = analogOptionsForRender(
+        (state_->hasCommittedEditState || !state_->analog.isDefault() || local.analog.isDefault())
+            ? state_->analog : local.analog);
     local.exifFocal35mm = (local.inputType == RenderInputType::Raw)
         ? rawCache_->rawFocal35mm
-        : ((state_->hasDisplayLensMetadata && state_->displayLensMetadata.focalLength > 0.0f)
-            ? state_->displayLensMetadata.focalLength * (state_->displayLensMetadata.cropFactor > 0.1f ? state_->displayLensMetadata.cropFactor : 1.0f)
-            : 0.0f);
+        : state_->displayFocal35mm();
     local.atmosphere = state_->atmosphere;
     local.dehazeCache = &fieldCaches_->dehazeAnalysis;
     local.clarityCache = &fieldCaches_->clarityField;
@@ -327,6 +326,7 @@ RenderStatus Pipeline::processPreviewRoi(
         uint64_t dh = 14695981039346656037ULL;
         hashPod(dh, &local.defringe, sizeof(local.defringe));
         k.defringeHash = dh;
+        k.analogDiffusionHash = computeAnalogDiffusionCacheKey(local.analog, local.exifFocal35mm);
         return k;
     };
 

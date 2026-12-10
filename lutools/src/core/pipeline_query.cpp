@@ -436,6 +436,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
             stateInputPath = std::move(parsed.inputPath);
         }
     }
+    analog = analogOptionsForRender(analog);
 
     if (isHdr || gpuConfig_.mode == GpuMode::Off) {
         return RenderStatus::Ok;

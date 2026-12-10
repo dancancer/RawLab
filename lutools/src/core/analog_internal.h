@@ -30,6 +30,11 @@ struct AnalogOptions {
     }
 };
 
+// 渲染用的 Analog 选项。完全没有注册引擎（开源构建）时，两个挂点按“未启用”渲染，
+// 输出与关闭时逐像素一致，GPU 准入也不受影响；present/json 保留，会话状态和回显不变。
+// 已注册引擎时原样返回：缺入口或需要授权仍由 runAnalog* 报错。
+AnalogOptions analogOptionsForRender(const AnalogOptions& options);
+
 uint32_t analogProviderCapabilities() noexcept;
 bool analogSupportsMetalGpu() noexcept;
 bool analogSupportsGlesGpu() noexcept;

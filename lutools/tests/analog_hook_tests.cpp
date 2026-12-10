@@ -3,14 +3,21 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "core/gpu_admission.h"
 #include "core/pipeline.h"
+#include "core/pipeline_field_caches.h"
 #include "core/photo_pipeline_stages.h"
+#include "core/raw_focal_length.h"
 #include "gpu/photo_gpu.h"
 
+#include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -230,7 +237,9 @@ void testHooksOrderLicenseAndHostApi() {
     pass.analysisWidth = 4;
     pass.analysisHeight = 4;
 
-    // Without provider: must fail with Unsupported rather than silently succeeding.
+    // Low-level guard only: pipeline entry points strip enabled hooks when no engine is registered
+    // (see testOpenSourceBuildSkipsEnabledAnalog). An enabled hook that still reaches the chain
+    // without a provider must fail instead of silently dropping Hook 2's display transform.
     assert(sony2fuji::runCpuStageChain(img, params, pass) == sony2fuji::RenderStatus::Unsupported);
 
     // Disabled Analog bypasses cleanly without any provider.
@@ -635,15 +644,520 @@ void testGlesAndD3d11AnalogRegistryWrappers() {
     sony2fuji_unregister_analog_extension();
 }
 
+void require(bool ok, const std::string& what) {
+    if (!ok) {
+        std::fprintf(stderr, "analog_hook_tests FAIL: %s\n", what.c_str());
+        std::abort();
+    }
+}
+
+std::vector<uint8_t> makeRasterRgb(int w, int h) {
+    std::vector<uint8_t> px(static_cast<size_t>(w) * static_cast<size_t>(h) * 3u);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 3u;
+            px[i + 0] = static_cast<uint8_t>(20 + x * 200 / std::max(1, w - 1));
+            px[i + 1] = static_cast<uint8_t>(30 + y * 180 / std::max(1, h - 1));
+            px[i + 2] = static_cast<uint8_t>(200 - x * 150 / std::max(1, w - 1));
+        }
+    }
+    return px;
+}
+
+sony2fuji::Pipeline::RenderExecutionOptions rasterRenderOptions(
+    const std::vector<uint8_t>& rgb, int w, int h, sony2fuji::RenderIntent intent) {
+    sony2fuji::Pipeline::RenderExecutionOptions o{};
+    o.inputType = sony2fuji::RenderInputType::DisplayBuffer;
+    o.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+    o.inputPixels = rgb.data();
+    o.inputWidth = static_cast<uint32_t>(w);
+    o.inputHeight = static_cast<uint32_t>(h);
+    o.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+    o.intent = intent;
+    o.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+    o.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
+    o.sizeMode = sony2fuji::RenderSizeMode::Native;
+    return o;
+}
+
+bool sameBytes(const sony2fuji::OwnedPixelBuffer& a, const sony2fuji::OwnedPixelBuffer& b) {
+    return a.data != nullptr && b.data != nullptr && a.sizeBytes == b.sizeBytes &&
+        a.width == b.width && a.height == b.height &&
+        std::memcmp(a.data, b.data, a.sizeBytes) == 0;
+}
+
+std::string analogSessionState(bool diffusion, bool film, const std::string& lookPath,
+                               const std::string& extraEdits = {}, const char* diffusionPreset = "Quarter") {
+    const std::string look = lookPath.empty() ? std::string("null") : ("\"" + lookPath + "\"");
+    return std::string(R"json({
+      "schema_version": 22,
+      "processing": { "family": "rawlab", "version": 3, "quality": "standard" },
+      "edits": {
+        "look": { "path": )json") + look + R"json(, "strength": 1.0 },
+        "optical_diffusion": { "enabled": )json" + (diffusion ? "true" : "false") +
+        R"json(, "family": "Black Pro-Mist", "preset": ")json" + diffusionPreset + R"json(", "intensity": 0.8 },
+        "film_emulsion": { "enabled": )json" + (film ? "true" : "false") +
+        R"json(, "stock": "Portra 160", "format": "35mm", "strength": 0.9 })json" + extraEdits + R"json(
+      }
+    })json";
+}
+
+std::string writeTempLookCube() {
+    const auto path = std::filesystem::temp_directory_path() /
+        ("rawlab-analog-skip-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".cube");
+    std::ofstream out(path);
+    out << "TITLE \"AnalogSkipLook\"\n"
+           "#Gamma: sRGB to sRGB\n"
+           "#Gamut: ITU-R BT.709 to ITU-R BT.709\n"
+           "LUT_3D_SIZE 2\n"
+           "0.10 0.00 0.00\n"
+           "0.90 0.10 0.00\n"
+           "0.00 0.80 0.10\n"
+           "0.80 0.90 0.20\n"
+           "0.10 0.00 0.70\n"
+           "0.90 0.10 0.80\n"
+           "0.20 0.80 0.90\n"
+           "1.00 1.00 0.90\n";
+    return path.string();
+}
+
+// R1: an open-source build (no engine registered) skips enabled optical_diffusion / film_emulsion on
+// every render path and renders exactly as if both were disabled, while the committed session state
+// keeps the fields untouched. A registered engine with a missing entry still fails as before.
+void testOpenSourceBuildSkipsEnabledAnalog() {
+    using namespace sony2fuji;
+    sony2fuji_unregister_analog_extension();
+    require(sony2fuji_analog_available(nullptr) == 0, "no Analog engine is registered");
+
+    const int w = 24;
+    const int h = 16;
+    const auto rgb = makeRasterRgb(w, h);
+    const std::string lookPath = writeTempLookCube();
+    const std::string enabled = analogSessionState(true, true, lookPath);
+    const std::string disabled = analogSessionState(false, false, lookPath);
+    const std::string withoutLook = analogSessionState(false, false, "");
+
+    struct Case { const char* name; RenderIntent intent; bool roi; };
+    const Case cases[] = {
+        {"preview", RenderIntent::Preview, false},
+        {"export", RenderIntent::Final, false},
+        {"viewport ROI preview", RenderIntent::Preview, true},
+    };
+    for (const auto& c : cases) {
+        auto opts = rasterRenderOptions(rgb, w, h, c.intent);
+        if (c.roi) {
+            opts.viewportRoi.enabled = true;
+            opts.viewportRoi.normX0 = 0.25;
+            opts.viewportRoi.normY0 = 0.0;
+            opts.viewportRoi.normX1 = 0.75;
+            opts.viewportRoi.normY1 = 1.0;
+        }
+        Pipeline offPipe;
+        Pipeline onPipe;
+        Pipeline plainPipe;
+        offPipe.setGpuConfig(GpuMode::Off);
+        onPipe.setGpuConfig(GpuMode::Off);
+        plainPipe.setGpuConfig(GpuMode::Off);
+        OwnedPixelBuffer off;
+        OwnedPixelBuffer on;
+        OwnedPixelBuffer plain;
+        const RenderStatus offStatus = offPipe.renderWithOptions(opts, disabled.c_str(), &off);
+        require(offStatus == RenderStatus::Ok,
+            std::string(c.name) + ": disabled Analog renders, status " + std::to_string(int(offStatus)));
+        const RenderStatus plainStatus = plainPipe.renderWithOptions(opts, withoutLook.c_str(), &plain);
+        require(plainStatus == RenderStatus::Ok,
+            std::string(c.name) + ": look-free reference renders, status " + std::to_string(int(plainStatus)));
+        require(!sameBytes(off, plain), std::string(c.name) + ": test look changes the image");
+        const RenderStatus onStatus = onPipe.renderWithOptions(opts, enabled.c_str(), &on);
+        require(onStatus == RenderStatus::Ok,
+            std::string(c.name) + ": enabled Analog without an engine renders instead of failing, status " +
+            std::to_string(int(onStatus)));
+        require(sameBytes(off, on),
+            std::string(c.name) + ": skipped hooks match disabled output pixel for pixel (look not suppressed)");
+    }
+
+    // GPU admission must not degrade or reject the session because of the skipped hooks.
+    for (GpuMode mode : {GpuMode::Auto, GpuMode::Force}) {
+        const auto opts = rasterRenderOptions(rgb, w, h, RenderIntent::Preview);
+        Pipeline offPipe;
+        Pipeline onPipe;
+        offPipe.setGpuConfig(mode);
+        onPipe.setGpuConfig(mode);
+        OwnedPixelBuffer off;
+        OwnedPixelBuffer on;
+        const RenderStatus offStatus = offPipe.renderWithOptions(opts, disabled.c_str(), &off);
+        const RenderStatus onStatus = onPipe.renderWithOptions(opts, enabled.c_str(), &on);
+        const std::string label = mode == GpuMode::Auto ? "GPU Auto" : "GPU Force";
+        require(onStatus == offStatus, label + ": skipped hooks do not change render status");
+        require(onPipe.lastBackend() == offPipe.lastBackend() &&
+                onPipe.gpuFallbackReason() == offPipe.gpuFallbackReason() &&
+                onPipe.unsupportedReason() == offPipe.unsupportedReason(),
+            label + ": skipped hooks do not change GPU admission");
+        if (offStatus == RenderStatus::Ok) {
+            require(sameBytes(off, on), label + ": skipped hooks match disabled output");
+        }
+    }
+
+    {
+        const std::string rawWith = R"json({
+          "schema_version": 21,
+          "processing": { "family": "rawlab", "version": 3, "quality": "standard" },
+          "input": { "type": "raw" },
+          "edits": {
+            "exposure": { "mode": "scene", "ev": 0.0, "brightness": 1.0 },
+            "white_balance": { "mode": "camera" },
+            "optical_diffusion": { "enabled": true, "family": "Black Pro-Mist", "preset": "Quarter" },
+            "film_emulsion": { "enabled": true, "stock": "Portra 160", "format": "35mm" }
+          }
+        })json";
+        const std::string rawWithout = R"json({
+          "schema_version": 21,
+          "processing": { "family": "rawlab", "version": 3, "quality": "standard" },
+          "input": { "type": "raw" },
+          "edits": {
+            "exposure": { "mode": "scene", "ev": 0.0, "brightness": 1.0 },
+            "white_balance": { "mode": "camera" }
+          }
+        })json";
+        Pipeline queryPipe;
+        queryPipe.setGpuConfig(GpuMode::Auto);
+        Pipeline::FastFullResGpuQuery q{};
+        q.inputType = RenderInputType::Raw;
+        q.inputWidth = 640;
+        q.inputHeight = 480;
+        bool withAnalog = false;
+        bool withoutAnalog = true;
+        require(queryPipe.supportsFastFullResGpu(q, rawWith.c_str(), withAnalog) == RenderStatus::Ok &&
+                queryPipe.supportsFastFullResGpu(q, rawWithout.c_str(), withoutAnalog) == RenderStatus::Ok,
+            "fast GPU query accepts both states");
+        require(withAnalog == withoutAnalog, "fast GPU query ignores skipped Analog hooks");
+    }
+
+    // The committed session state keeps both hooks enabled: once an engine registers, a committed-state
+    // render runs them without the client re-sending anything.
+    {
+        const auto opts = rasterRenderOptions(rgb, w, h, RenderIntent::Preview);
+        Pipeline pipe;
+        pipe.setGpuConfig(GpuMode::Off);
+        OwnedPixelBuffer out;
+        require(pipe.renderWithOptions(opts, enabled.c_str(), &out) == RenderStatus::Ok,
+            "commit enabled Analog state without an engine");
+        MockState mock{};
+        rawlab_analog_v1 provider{};
+        provider.abi_version = RAWLAB_ANALOG_ABI_VERSION;
+        provider.struct_size = sizeof(provider);
+        provider.capabilities = RAWLAB_ANALOG_CAP_CPU;
+        provider.context = &mock;
+        provider.run_diffusion_cpu = mockDiffusionCpu;
+        provider.run_film_cpu = mockFilmCpu;
+        require(sony2fuji_register_analog_extension(&provider) == RAWLAB_ANALOG_OK, "register CPU mock");
+        require(pipe.renderWithOptions(opts, nullptr, &out) == RenderStatus::Ok, "committed-state render");
+        require(mock.callOrder.size() == 2u && mock.callOrder[0] == "diffusion" && mock.callOrder[1] == "film",
+            "committed state still carries both enabled hooks");
+        sony2fuji_unregister_analog_extension();
+    }
+
+    // A registered engine that lacks the CPU entry keeps failing instead of being skipped.
+    {
+        rawlab_analog_v1 bare{};
+        bare.abi_version = RAWLAB_ANALOG_ABI_VERSION;
+        bare.struct_size = sizeof(bare);
+        bare.capabilities = RAWLAB_ANALOG_CAP_NONE;
+        require(sony2fuji_register_analog_extension(&bare) == RAWLAB_ANALOG_OK, "register entry-less engine");
+        const auto opts = rasterRenderOptions(rgb, w, h, RenderIntent::Preview);
+        Pipeline pipe;
+        pipe.setGpuConfig(GpuMode::Off);
+        OwnedPixelBuffer out;
+        require(pipe.renderWithOptions(opts, enabled.c_str(), &out) == RenderStatus::Unsupported,
+            "registered engine without entry still reports Unsupported");
+        sony2fuji_unregister_analog_extension();
+    }
+
+    std::error_code ec;
+    std::filesystem::remove(lookPath, ec);
+}
+
+struct HookProbe {
+    int diffusionCalls = 0;
+    int filmCalls = 0;
+};
+
+int32_t darkenDiffusionCpu(void* ctx, const rawlab_analog_linear_view_v1* image,
+                           const rawlab_analog_diffusion_exec_v1*) {
+    ++static_cast<HookProbe*>(ctx)->diffusionCalls;
+    const size_t n = static_cast<size_t>(image->width) * static_cast<size_t>(image->height) * 3u;
+    for (size_t i = 0; i < n; ++i) image->rgb[i] *= 0.02f;
+    return RAWLAB_ANALOG_OK;
+}
+
+int32_t whiteFilmCpu(void* ctx, const rawlab_analog_linear_view_v1* in,
+                     const rawlab_analog_linear_view_v1* out, const rawlab_analog_film_exec_v1*) {
+    ++static_cast<HookProbe*>(ctx)->filmCalls;
+    const size_t n = static_cast<size_t>(in->width) * static_cast<size_t>(in->height) * 3u;
+    for (size_t i = 0; i < n; ++i) out->rgb[i] = 1.0f;
+    return RAWLAB_ANALOG_OK;
+}
+
+// Scheme A order: Hook 1 (optical diffusion) runs before LocalMasks (Stage 4), Hook 2 (film emulsion)
+// after it. The mask overlay must evaluate ranges on the same post-Hook-1, pre-Hook-2 image.
+void testMaskOverlayRunsHook1BeforeStage4() {
+    using namespace sony2fuji;
+    sony2fuji_unregister_analog_extension();
+
+    const int w = 32;
+    const int h = 24;
+    const std::vector<uint8_t> gray(static_cast<size_t>(w) * static_cast<size_t>(h) * 3u, 200u);
+    const std::string masks = R"json(,
+        "local_masks": { "layers": [{
+          "id": "lum", "enabled": true, "amount": 100.0,
+          "components": [{ "id": "lr", "kind": "luminance_range",
+            "luminance_range": { "low": 0.25, "high": 0.95, "low_feather": 0.02, "high_feather": 0.05 } }],
+          "adjustments": { "exposure_ev": 1.0 }
+        }] })json";
+    const std::string none = analogSessionState(false, false, "", masks);
+    const std::string diffusionOn = analogSessionState(true, false, "", masks);
+    const std::string filmOn = analogSessionState(false, true, "", masks);
+
+    auto overlayAlpha = [&](const std::string& state, bool roi, RenderStatus& status) {
+        Pipeline pipe;
+        pipe.setGpuConfig(GpuMode::Off);
+        auto opts = rasterRenderOptions(gray, w, h, RenderIntent::Preview);
+        OwnedPixelBuffer committed;
+        status = pipe.renderWithOptions(opts, state.c_str(), &committed);
+        std::vector<uint8_t> alpha;
+        if (status != RenderStatus::Ok) return alpha;
+        if (roi) {
+            opts.viewportRoi.enabled = true;
+            opts.viewportRoi.normX0 = 0.0;
+            opts.viewportRoi.normY0 = 0.0;
+            opts.viewportRoi.normX1 = 0.5;
+            opts.viewportRoi.normY1 = 1.0;
+        }
+        Pipeline::MaskOverlayOptions mo{};
+        mo.layerIndex = 0;
+        mo.opacity = 1.0f;
+        OwnedPixelBuffer overlay;
+        status = pipe.renderMaskOverlayWithOptions(opts, mo, nullptr, overlay);
+        if (status != RenderStatus::Ok || overlay.data == nullptr) return alpha;
+        const auto* bytes = static_cast<const uint8_t*>(overlay.data);
+        const size_t stride = overlay.strideBytes > 0 ? overlay.strideBytes : size_t(overlay.width) * 4u;
+        for (uint32_t y = 0; y < overlay.height; ++y) {
+            for (uint32_t x = 0; x < overlay.width; ++x) {
+                alpha.push_back(bytes[size_t(y) * stride + size_t(x) * 4u + 3u]);
+            }
+        }
+        return alpha;
+    };
+    auto minOf = [](const std::vector<uint8_t>& v) { return v.empty() ? 0 : int(*std::min_element(v.begin(), v.end())); };
+    auto maxOf = [](const std::vector<uint8_t>& v) { return v.empty() ? 255 : int(*std::max_element(v.begin(), v.end())); };
+
+    RenderStatus status = RenderStatus::Ok;
+    const auto skippedNone = overlayAlpha(none, false, status);
+    require(status == RenderStatus::Ok && minOf(skippedNone) > 200, "bright gray falls inside the luminance range");
+    const auto skippedOn = overlayAlpha(diffusionOn, false, status);
+    require(status == RenderStatus::Ok && skippedOn == skippedNone,
+        "without an engine the overlay skips Hook 1 like the render does");
+
+    HookProbe probe{};
+    rawlab_analog_v1 provider{};
+    provider.abi_version = RAWLAB_ANALOG_ABI_VERSION;
+    provider.struct_size = sizeof(provider);
+    provider.capabilities = RAWLAB_ANALOG_CAP_CPU;
+    provider.context = &probe;
+    provider.run_diffusion_cpu = darkenDiffusionCpu;
+    provider.run_film_cpu = whiteFilmCpu;
+    require(sony2fuji_register_analog_extension(&provider) == RAWLAB_ANALOG_OK, "register overlay probe engine");
+
+    for (bool roi : {false, true}) {
+        const std::string label = roi ? "ROI overlay" : "full overlay";
+        const auto plain = overlayAlpha(none, roi, status);
+        require(status == RenderStatus::Ok && !plain.empty() && minOf(plain) > 200, label + ": baseline inside range");
+
+        const auto darkened = overlayAlpha(diffusionOn, roi, status);
+        require(status == RenderStatus::Ok && !darkened.empty(), label + ": diffusion overlay renders");
+        require(maxOf(darkened) < 10, label + ": Hook 1 darkening is applied before the luminance range");
+
+        probe.filmCalls = 0;
+        const auto film = overlayAlpha(filmOn, roi, status);
+        require(status == RenderStatus::Ok && film == plain, label + ": Hook 2 film emulsion does not feed Stage 4");
+        require(probe.filmCalls == 1, label + ": only the committing render runs Hook 2");
+    }
+    sony2fuji_unregister_analog_extension();
+}
+
+int32_t rotateDiffusionCpu(void* ctx, const rawlab_analog_linear_view_v1* image,
+                           const rawlab_analog_diffusion_exec_v1* exec) {
+    ++static_cast<HookProbe*>(ctx)->diffusionCalls;
+    const bool backward = exec->params_json != nullptr && std::strstr(exec->params_json, "\"Half\"") != nullptr;
+    const size_t n = static_cast<size_t>(image->width) * static_cast<size_t>(image->height);
+    for (size_t i = 0; i < n; ++i) {
+        float* p = image->rgb + i * 3u;
+        const float r = p[0], g = p[1], b = p[2];
+        if (backward) {
+            p[0] = b; p[1] = r; p[2] = g;
+        } else {
+            p[0] = g; p[1] = b; p[2] = r;
+        }
+    }
+    return RAWLAB_ANALOG_OK;
+}
+
+// The ROI local-mask anchor cache is computed after Hook 1, so toggling optical diffusion or changing
+// its parameters must miss the cache instead of reusing anchors sampled from the old image.
+void testRoiMaskAnchorCacheTracksDiffusion() {
+    using namespace sony2fuji;
+    sony2fuji_unregister_analog_extension();
+    HookProbe probe{};
+    rawlab_analog_v1 provider{};
+    provider.abi_version = RAWLAB_ANALOG_ABI_VERSION;
+    provider.struct_size = sizeof(provider);
+    provider.capabilities = RAWLAB_ANALOG_CAP_CPU;
+    provider.context = &probe;
+    provider.run_diffusion_cpu = rotateDiffusionCpu;
+    provider.run_film_cpu = whiteFilmCpu;
+    require(sony2fuji_register_analog_extension(&provider) == RAWLAB_ANALOG_OK, "register rotating engine");
+
+    const int w = 48;
+    const int h = 32;
+    std::vector<uint8_t> rgb(static_cast<size_t>(w) * static_cast<size_t>(h) * 3u);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const size_t i = (static_cast<size_t>(y) * w + x) * 3u;
+            const bool left = x < w / 2;
+            rgb[i + 0] = left ? 220u : 30u;
+            rgb[i + 1] = 30u;
+            rgb[i + 2] = left ? 30u : 220u;
+        }
+    }
+    const std::string masks = R"json(,
+        "local_masks": { "layers": [{
+          "id": "auto", "enabled": true, "amount": 100.0,
+          "components": [{ "id": "br", "kind": "brush",
+            "brush": { "strokes": [{ "radius": 0.4, "feather": 0.0, "auto_mask": true,
+                                     "points": [{ "x": 0.1, "y": 0.5 }] }] } }],
+          "adjustments": { "exposure_ev": 1.5 }
+        }] })json";
+    const std::string off = analogSessionState(false, false, "", masks);
+    const std::string quarter = analogSessionState(true, false, "", masks, "Quarter");
+    const std::string half = analogSessionState(true, false, "", masks, "Half");
+
+    auto opts = rasterRenderOptions(rgb, w, h, RenderIntent::Preview);
+    opts.viewportRoi.enabled = true;
+    opts.viewportRoi.normX0 = 0.0;
+    opts.viewportRoi.normY0 = 0.0;
+    opts.viewportRoi.normX1 = 0.5;
+    opts.viewportRoi.normY1 = 1.0;
+
+    auto coldRender = [&](const std::string& state, OwnedPixelBuffer& out) {
+        Pipeline cold;
+        cold.setGpuConfig(GpuMode::Off);
+        return cold.renderWithOptions(opts, state.c_str(), &out);
+    };
+
+    Pipeline warm;
+    warm.setGpuConfig(GpuMode::Off);
+    OwnedPixelBuffer warmOff;
+    require(warm.renderWithOptions(opts, off.c_str(), &warmOff) == RenderStatus::Ok, "warm ROI render without diffusion");
+
+    OwnedPixelBuffer warmQuarter;
+    OwnedPixelBuffer coldQuarter;
+    require(warm.renderWithOptions(opts, quarter.c_str(), &warmQuarter) == RenderStatus::Ok &&
+            coldRender(quarter, coldQuarter) == RenderStatus::Ok, "ROI renders with diffusion on");
+    require(!sameBytes(warmOff, coldQuarter), "rotating diffusion changes the ROI output");
+    require(sameBytes(warmQuarter, coldQuarter), "toggling diffusion on invalidates the ROI mask anchor cache");
+
+    OwnedPixelBuffer warmHalf;
+    OwnedPixelBuffer coldHalf;
+    require(warm.renderWithOptions(opts, half.c_str(), &warmHalf) == RenderStatus::Ok &&
+            coldRender(half, coldHalf) == RenderStatus::Ok, "ROI renders with changed diffusion parameters");
+    require(sameBytes(warmHalf, coldHalf), "changing diffusion parameters invalidates the ROI mask anchor cache");
+
+    OwnedPixelBuffer warmOffAgain;
+    require(warm.renderWithOptions(opts, off.c_str(), &warmOffAgain) == RenderStatus::Ok &&
+            sameBytes(warmOffAgain, warmOff), "toggling diffusion off invalidates the ROI mask anchor cache");
+    sony2fuji_unregister_analog_extension();
+
+    AnalogOptions a{};
+    a.diffusionPresent = true;
+    a.diffusionJson = R"({"enabled":false,"family":"Black Pro-Mist","preset":"Quarter"})";
+    const uint64_t disabledKey = computeAnalogDiffusionCacheKey(a, 50.0f);
+    AnalogOptions disabledOther = a;
+    disabledOther.diffusionJson = R"({"enabled":false,"family":"Black Pro-Mist","preset":"Half"})";
+    require(computeAnalogDiffusionCacheKey(disabledOther, 85.0f) == disabledKey,
+        "inactive diffusion parameters do not churn the mask cache key");
+    AnalogOptions on = a;
+    on.diffusionEnabled = true;
+    on.diffusionJson = R"({"enabled":true,"family":"Black Pro-Mist","preset":"Quarter"})";
+    const uint64_t onKey = computeAnalogDiffusionCacheKey(on, 50.0f);
+    require(onKey != disabledKey, "diffusion switch changes the mask cache key");
+    AnalogOptions onHalf = on;
+    onHalf.diffusionJson = R"({"enabled":true,"family":"Black Pro-Mist","preset":"Half"})";
+    require(computeAnalogDiffusionCacheKey(onHalf, 50.0f) != onKey, "diffusion parameters change the mask cache key");
+    require(computeAnalogDiffusionCacheKey(on, 85.0f) != onKey, "35mm-equivalent focal length changes the mask cache key");
+    require(computeAnalogDiffusionCacheKey(on, -0.0f) == computeAnalogDiffusionCacheKey(on, 0.0f),
+        "unknown focal length hashes the same regardless of sign");
+}
+
+// Finding 6: without a 35mm-equivalent tag the physical focal length is only usable when LibRaw names a
+// sensor format of known size; otherwise the host reports 0 (ABI: <= 0 means unknown).
+void testRawFocalLength35mmResolution() {
+    using sony2fuji::resolveRawFocalLength35mm;
+    auto data = std::make_unique<libraw_data_t>();
+    auto near = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
+
+    data->lens.FocalLengthIn35mmFormat = 75;
+    data->lens.makernotes.FocalLengthIn35mmFormat = 60.0f;
+    data->other.focal_len = 50.0f;
+    data->lens.makernotes.CameraFormat = LIBRAW_FORMAT_APSC;
+    data->idata.maker_index = LIBRAW_CAMERAMAKER_Nikon;
+    require(near(resolveRawFocalLength35mm(*data), 75.0f), "EXIF 35mm-equivalent tag wins");
+
+    data->lens.FocalLengthIn35mmFormat = 0;
+    require(near(resolveRawFocalLength35mm(*data), 60.0f), "makernote 35mm-equivalent tag is the next source");
+
+    data->lens.makernotes.FocalLengthIn35mmFormat = 0.0f;
+    require(near(resolveRawFocalLength35mm(*data), 75.0f), "APS-C physical focal length is scaled by 1.5");
+    data->idata.maker_index = LIBRAW_CAMERAMAKER_Canon;
+    require(near(resolveRawFocalLength35mm(*data), 80.0f), "Canon APS-C physical focal length is scaled by 1.6");
+
+    data->idata.maker_index = LIBRAW_CAMERAMAKER_Olympus;
+    data->lens.makernotes.CameraFormat = LIBRAW_FORMAT_FT;
+    data->other.focal_len = 25.0f;
+    require(near(resolveRawFocalLength35mm(*data), 50.0f), "Micro Four Thirds 25mm is a 50mm equivalent");
+
+    data->lens.makernotes.CameraFormat = LIBRAW_FORMAT_FF;
+    data->other.focal_len = 35.0f;
+    require(near(resolveRawFocalLength35mm(*data), 35.0f), "full-frame physical focal length is already equivalent");
+
+    data->lens.makernotes.CameraFormat = LIBRAW_FORMAT_MF;
+    data->other.focal_len = 80.0f;
+    require(resolveRawFocalLength35mm(*data) == 0.0f, "ambiguous medium format reports unknown focal length");
+
+    data->lens.makernotes.CameraFormat = LIBRAW_FORMAT_Unknown;
+    data->other.focal_len = 12.0f;
+    require(resolveRawFocalLength35mm(*data) == 0.0f,
+        "unknown sensor format does not pass the physical focal length as 35mm-equivalent");
+
+    data->lens.makernotes.CameraFormat = LIBRAW_FORMAT_FF;
+    data->other.focal_len = 0.0f;
+    require(resolveRawFocalLength35mm(*data) == 0.0f, "missing physical focal length reports unknown");
+    data->other.focal_len = std::nanf("");
+    require(resolveRawFocalLength35mm(*data) == 0.0f, "non-finite physical focal length reports unknown");
+}
+
 } // namespace
 
 int main() {
+    testRawFocalLength35mmResolution();
     testHooksOrderLicenseAndHostApi();
     testRecipeRoundTrip();
     testRecipeValidationAndSerializationErrors();
     testGpuAdmissionWithAnalog();
     testPipelineCopyConfigSupportsFastGpuAndRasterFocal();
     testGlesAndD3d11AnalogRegistryWrappers();
+    testOpenSourceBuildSkipsEnabledAnalog();
+    testMaskOverlayRunsHook1BeforeStage4();
+    testRoiMaskAnchorCacheTracksDiffusion();
     std::printf("analog_hook_tests: PASS\n");
     return 0;
 }

@@ -144,9 +144,9 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     effectiveFilmOptics_ =
         (state.hasCommittedEditState || !state.filmOptics.isDefault() || local_.filmOptics.isDefault())
             ? state.filmOptics : local_.filmOptics;
-    effectiveAnalog_ =
+    effectiveAnalog_ = analogOptionsForRender(
         (state.hasCommittedEditState || !state.analog.isDefault() || local_.analog.isDefault())
-            ? state.analog : local_.analog;
+            ? state.analog : local_.analog);
     basicV3_ = state.processingVersion == ProcessingVersion::BasicV3;
     basicTone_ = BasicToneV3{-local_.highlights, local_.shadows};
 
@@ -682,9 +682,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     local_.analog = effectiveAnalog_;
     local_.exifFocal35mm = (local_.inputType == RenderInputType::Raw)
         ? rawCache.rawFocal35mm
-        : ((state.hasDisplayLensMetadata && state.displayLensMetadata.focalLength > 0.0f)
-            ? state.displayLensMetadata.focalLength * (state.displayLensMetadata.cropFactor > 0.1f ? state.displayLensMetadata.cropFactor : 1.0f)
-            : 0.0f);
+        : state.displayFocal35mm();
     local_.atmosphere = state.atmosphere;
     local_.chromaDenoise = chromaMode_;
     local_.preserveSourceResolution = waveletActive || geometryActive || (basicToneActive && !viewportPreview_);
