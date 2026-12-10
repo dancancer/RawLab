@@ -224,3 +224,30 @@
 
 1. **即时回滚（推荐）**：在 Cloudflare Dashboard → Workers & Pages → `rawlab-website` → **Deployments** 中一键回滚到上一个已知良好的 `deployment_id`。
 2. **代码回滚再部署**：在 `$RAWLAB_WEBSITE_DIR` 检出或 `git revert` 至上一个稳定提交，重新执行 `pnpm build` 并按第六节增量上传覆盖。
+
+---
+
+## 八、交互式用户操作手册构建与 GitHub Pages 发布
+
+面向用户的中英双语操作手册源码维护在主仓库 [user-manual.zh-CN.md](../guides/user-manual.zh-CN.md) 与 [user-manual.md](../guides/user-manual.md)，并由零外部依赖脚本 [build_manual_html.py](../guides/manual-builder/build_manual_html.py) 组装为单文件离线交互式 HTML，托管在主仓库的 GitHub Pages（`https://dancancer.github.io/RawLab/`），由官网 `raw-lab.io` 顶部与页脚直接链出。
+
+### 8.1 本地组装与质量门禁
+
+```bash
+OUT_DIR=".cache/tmp/manual-pages"
+python3 docs/guides/manual-builder/build_manual_html.py \
+  --out-dir "$OUT_DIR" \
+  --report-json "$OUT_DIR/build-report.json"
+```
+
+- 脚本自动内嵌 `docs/images/readme/*-{zh,en}.jpg` 实机截图与 `RawLabMac/Resources/AppIcon.png`（缩至 96×96），零外部 CDN 依赖，生成 `index.html`（自动语言路由）、`zh/index.html`、`en/index.html` 与 `.nojekyll`。
+- 内置 `software-manual` 四维质量门禁（完整性、一致性、深度、可读性均分 `>= 80%` 且单文件 `< 10 MB`）；未达标返回非零退出码。
+
+### 8.2 同步发布至 `gh-pages` 分支（需先获得发布授权）
+
+1. 将 `$OUT_DIR/` 中的 `index.html`、`zh/index.html`、`en/index.html`、`.nojekyll`（排除 `build-report.json`）提交至独立孤立分支 `gh-pages`（不向 `development`/`main` 提交多兆 Base64 产物，保持主干仓库轻量化）。
+2. 使用授权令牌推送 `gh-pages` 分支，确认 `dancancer/RawLab` 仓库的 GitHub Pages 来源配置为 `gh-pages` 根目录 `/`：
+   - 根入口：`https://dancancer.github.io/RawLab/`
+   - 中文手册：`https://dancancer.github.io/RawLab/zh/`
+   - 英文手册：`https://dancancer.github.io/RawLab/en/`
+3. 发布后用 `curl -fsSI` 确认上述三个地址均返回 HTTP `200`，且在浏览器中抽检全文搜索、分类筛选、暗亮切换与截图灯箱正常，随后清理 `.cache/tmp/manual-pages`。
