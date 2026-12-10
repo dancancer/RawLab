@@ -53,7 +53,7 @@ class AssetsManifestAndPrepareTests(unittest.TestCase):
 
         luts = manifest["groups"]["luts"]
         raw = manifest["groups"]["raw"]
-        self.assertEqual(len(luts["files"]), 59)
+        self.assertEqual(len(luts["files"]), 54)
         self.assertEqual(len(raw["files"]), 1)
         self.assertEqual(raw["files"][0]["path"], "lutools/examples/DJI_20250602164503_0444_D.DNG")
 
@@ -71,7 +71,7 @@ class AssetsManifestAndPrepareTests(unittest.TestCase):
         # Verify BundledLooks catalog SHA-256s agree with the externalized asset manifest.
         manifest_by_path = {entry["path"]: entry["sha256"] for entry in luts["files"]}
         catalog = json.loads((ROOT / "Shared/BundledLooks/catalog.json").read_text(encoding="utf-8"))
-        self.assertEqual(len(catalog), 29)
+        self.assertEqual(len(catalog), 24)
         for item in catalog:
             rel = f"Shared/BundledLooks/{item['fileName']}"
             self.assertEqual(manifest_by_path.get(rel), item["sha256"], rel)

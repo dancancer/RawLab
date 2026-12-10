@@ -308,37 +308,6 @@ RawLabDesign.films = [
     group: "Kodak / 创意",
   },
   {
-    id: "RawLab_camera_contax_nd_std_sRGB_v1",
-    name: "Contax ND STD",
-    artwork: "../../../Shared/BundledLooks/Artwork/camera-contax-nd-std.png",
-    group: "相机风格",
-  },
-  {
-    id: "RawLab_camera_lumix_s1r_vivid_sRGB_v1",
-    name: "Lumix S1R Vivid",
-    artwork: "../../../Shared/BundledLooks/Artwork/camera-lumix-s1r-vivid.png",
-    group: "相机风格",
-  },
-  {
-    id: "RawLab_camera_pentax_k5_reversal_sRGB_v1",
-    name: "Pentax K-5 Reversal",
-    artwork:
-      "../../../Shared/BundledLooks/Artwork/camera-pentax-k5-reversal.png",
-    group: "相机风格",
-  },
-  {
-    id: "RawLab_camera_ricoh_gr2_hibw_sRGB_v1",
-    name: "Ricoh GR II Hi-BW",
-    artwork: "../../../Shared/BundledLooks/Artwork/camera-ricoh-gr2-hibw.png",
-    group: "相机风格",
-  },
-  {
-    id: "RawLab_camera_ricoh_gr2_vivid_sRGB_v1",
-    name: "Ricoh GR II Vivid",
-    artwork: "../../../Shared/BundledLooks/Artwork/camera-ricoh-gr2-vivid.png",
-    group: "相机风格",
-  },
-  {
     id: "RawLab_look_2383_sRGB_v1",
     name: "Kodak 2383 RGB",
     artwork: "../../../Shared/BundledLooks/Artwork/look-2383.png",

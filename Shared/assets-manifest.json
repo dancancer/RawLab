@@ -7,10 +7,10 @@
   },
   "groups": {
     "luts": {
-      "archive": "rawlab-luts-v2.tar.gz",
-      "url": "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-luts-v2.tar.gz",
-      "sha256": "f7946f08379a7c866c0e19bec5fa183f927df0e68bf46a2638b7d2f5d354fe71",
-      "bytes": 85657124,
+      "archive": "rawlab-luts-v3.tar.gz",
+      "url": "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-luts-v3.tar.gz",
+      "sha256": "97f63b9ce317bd0815f0f33ce78078c491060dd3f666037f76adf5b74871364a",
+      "bytes": 75310337,
       "files": [
         {
           "path": "RawLabMac/Resources/MasterRecipes/billy_dinh_cinema.cube",
@@ -86,31 +86,6 @@
           "path": "Shared/BundledLooks/EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65.cube",
           "sha256": "5ddd5c15d8e3ffcebf17c8203a61701d736bbbf7d8d404b4f986e1872fa8cea4",
           "bytes": 9886892
-        },
-        {
-          "path": "Shared/BundledLooks/RawLab_camera_contax_nd_std_sRGB_v1.cube",
-          "sha256": "9c57857d8d981207e91de2249e5433ab4b6de0d9672f5baa17b890bf6239e36e",
-          "bytes": 9958966
-        },
-        {
-          "path": "Shared/BundledLooks/RawLab_camera_lumix_s1r_vivid_sRGB_v1.cube",
-          "sha256": "e214156869b05abdd60841957a2571db65f4361bdb51b580bfc6f18a8f778a60",
-          "bytes": 1215227
-        },
-        {
-          "path": "Shared/BundledLooks/RawLab_camera_pentax_k5_reversal_sRGB_v1.cube",
-          "sha256": "2cea6db86c515ca806ec91912f5e635f63ece2e60c3468685b5e3ab7a360a4cf",
-          "bytes": 1219613
-        },
-        {
-          "path": "Shared/BundledLooks/RawLab_camera_ricoh_gr2_hibw_sRGB_v1.cube",
-          "sha256": "f0ec1af222a43b8c38b7d9b6ba5e7a13625f5e74595109f4c5cf1162e30c8602",
-          "bytes": 8550575
-        },
-        {
-          "path": "Shared/BundledLooks/RawLab_camera_ricoh_gr2_vivid_sRGB_v1.cube",
-          "sha256": "852e4287e5be1930f2407d67bb9c39e87d2f939663e8d0f75627428d206dc2a3",
-          "bytes": 9250523
         },
         {
           "path": "Shared/BundledLooks/RawLab_look_2383_sRGB_v1.cube",

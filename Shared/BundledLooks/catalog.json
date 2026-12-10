@@ -11,61 +11,6 @@
     "source": "experiments/ektar100-phuket-v2/generate.py"
   },
   {
-    "id": "RawLab_camera_contax_nd_std_sRGB_v1",
-    "name": "Contax ND STD",
-    "fileName": "RawLab_camera_contax_nd_std_sRGB_v1.cube",
-    "artworkName": "camera-contax-nd-std",
-    "sha256": "9c57857d8d981207e91de2249e5433ab4b6de0d9672f5baa17b890bf6239e36e",
-    "input": "neutral display-sRGB / BT.709 / D65 / full range",
-    "output": "display-sRGB / BT.709 / D65 / full range",
-    "license": "UNCONFIRMED - redistribution permission not verified",
-    "source": "Contax_ND_STD_33_sRGB.cube"
-  },
-  {
-    "id": "RawLab_camera_lumix_s1r_vivid_sRGB_v1",
-    "name": "Lumix S1R Vivid",
-    "fileName": "RawLab_camera_lumix_s1r_vivid_sRGB_v1.cube",
-    "artworkName": "camera-lumix-s1r-vivid",
-    "sha256": "e214156869b05abdd60841957a2571db65f4361bdb51b580bfc6f18a8f778a60",
-    "input": "neutral display-sRGB / BT.709 / D65 / full range",
-    "output": "display-sRGB / BT.709 / D65 / full range",
-    "license": "UNCONFIRMED - redistribution permission not verified",
-    "source": "Lumix_S1R_Vivid_sRGB_33.cube"
-  },
-  {
-    "id": "RawLab_camera_pentax_k5_reversal_sRGB_v1",
-    "name": "Pentax K-5 Reversal",
-    "fileName": "RawLab_camera_pentax_k5_reversal_sRGB_v1.cube",
-    "artworkName": "camera-pentax-k5-reversal",
-    "sha256": "2cea6db86c515ca806ec91912f5e635f63ece2e60c3468685b5e3ab7a360a4cf",
-    "input": "neutral display-sRGB / BT.709 / D65 / full range",
-    "output": "display-sRGB / BT.709 / D65 / full range",
-    "license": "UNCONFIRMED - redistribution permission not verified",
-    "source": "Pentax_K5_Reversal_Film_33_sRGB.cube"
-  },
-  {
-    "id": "RawLab_camera_ricoh_gr2_hibw_sRGB_v1",
-    "name": "Ricoh GR II Hi-BW",
-    "fileName": "RawLab_camera_ricoh_gr2_hibw_sRGB_v1.cube",
-    "artworkName": "camera-ricoh-gr2-hibw",
-    "sha256": "f0ec1af222a43b8c38b7d9b6ba5e7a13625f5e74595109f4c5cf1162e30c8602",
-    "input": "neutral display-sRGB / BT.709 / D65 / full range",
-    "output": "display-sRGB / BT.709 / D65 / full range",
-    "license": "UNCONFIRMED - redistribution permission not verified",
-    "source": "Ricoh_GR2_HiBW_33_sRGB.cube"
-  },
-  {
-    "id": "RawLab_camera_ricoh_gr2_vivid_sRGB_v1",
-    "name": "Ricoh GR II Vivid",
-    "fileName": "RawLab_camera_ricoh_gr2_vivid_sRGB_v1.cube",
-    "artworkName": "camera-ricoh-gr2-vivid",
-    "sha256": "852e4287e5be1930f2407d67bb9c39e87d2f939663e8d0f75627428d206dc2a3",
-    "input": "neutral display-sRGB / BT.709 / D65 / full range",
-    "output": "display-sRGB / BT.709 / D65 / full range",
-    "license": "UNCONFIRMED - redistribution permission not verified",
-    "source": "Ricoh_GR2_VIVID_33_sRGB.cube"
-  },
-  {
     "id": "RawLab_look_2383_sRGB_v1",
     "name": "Kodak 2383 RGB",
     "fileName": "RawLab_look_2383_sRGB_v1.cube",
