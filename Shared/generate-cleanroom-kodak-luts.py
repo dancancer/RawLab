@@ -1208,6 +1208,8 @@ def generate_all(output_dir: Path, *, force: bool = False, size: int = GRID_SIZE
 
 def _split_cleanroom_cube_bytes(payload: bytes, *, size: int = GRID_SIZE) -> tuple[list[str], np.ndarray]:
     """Split an authored clean-room CUBE payload into its 8 header lines and (size, size, size, 3) float64 grid."""
+    if b"\r" in payload:
+        raise ValueError("Clean-room CUBE payload must use LF line endings")
     if not payload.endswith(b"\n"):
         raise ValueError("Clean-room CUBE payload must end with a newline")
     text = payload.decode("utf-8")

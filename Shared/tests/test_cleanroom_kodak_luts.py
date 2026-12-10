@@ -306,17 +306,25 @@ class CleanRoomKodakLutTests(unittest.TestCase):
             GEN.generate_all(out_dir)
             target = out_dir / "RawLab_look_portra_160_sRGB_v1.cube"
             original = target.read_text(encoding="utf-8")
-            self.assertIn("0.25901156", original)
+            token = "0.25901156" if "0.25901156" in original else "0.25901155"
+            flipped = "0.25901155" if token == "0.25901156" else "0.25901156"
+            self.assertIn(f"0.71812160 {token} 0.08980057", original)
 
-            # 1e-8 midpoint flip (0.259011555 -> .55 on glibc x86_64 vs .56 on libm arm64) must pass.
-            target.write_text(original.replace("0.25901156", "0.25901155", 1), encoding="utf-8")
+            # 1e-8 midpoint flip (.55 on glibc x86_64 <-> .56 on libm arm64) must pass.
+            target.write_text(original.replace(token, flipped, 1), encoding="utf-8")
             self.assertEqual(GEN.check_existing(out_dir), [])
 
-            # 3e-8 value drift must fail check_existing.
-            target.write_text(original.replace("0.25901156", "0.25901159", 1), encoding="utf-8")
+            # >=3e-8 value drift must fail check_existing.
+            target.write_text(original.replace(token, "0.25901159", 1), encoding="utf-8")
             problems = GEN.check_existing(out_dir)
             self.assertEqual(len(problems), 1)
             self.assertIn("Table drift in RawLab_look_portra_160_sRGB_v1.cube", problems[0])
+
+            # CRLF line-ending drift must fail check_existing.
+            target.write_bytes(original.replace("\n", "\r\n").encode("utf-8"))
+            crlf_problems = GEN.check_existing(out_dir)
+            self.assertEqual(len(crlf_problems), 1)
+            self.assertIn("LF line endings", crlf_problems[0])
 
             # Header drift must fail check_existing even when float table is untouched.
             target.write_text(original.replace("#Gamma:sRGB to sRGB", "#Gamma:2.2 to 2.2", 1), encoding="utf-8")
