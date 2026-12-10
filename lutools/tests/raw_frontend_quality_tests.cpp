@@ -1,3 +1,4 @@
+#include "raw_frontend_quality_metrics.h"
 #include "raw_quality_scenes.h"
 #include "test_harness.h"
 #include "sony2fuji/raw_processor.h"
@@ -9,6 +10,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -241,16 +243,98 @@ void selfCheck() {
     }
 }
 
+ImageData uniformImage(int width, int height, RGB value) {
+    ImageData image(width, height);
+    std::fill(image.pixels.begin(), image.pixels.end(), value);
+    return image;
+}
+
+ImageData texturedImage(int width, int height, uint64_t seed) {
+    DetRng rng(seed);
+    ImageData image(width, height);
+    for (auto& pixel : image.pixels)
+        pixel = RGB(float(0.05 + 0.5 * rng.uniform()), float(0.05 + 0.5 * rng.uniform()),
+                    float(0.05 + 0.5 * rng.uniform()));
+    return image;
+}
+
+template <typename Function>
+bool throwsRuntimeError(Function function) {
+    try {
+        function();
+    } catch (const std::runtime_error&) {
+        return true;
+    }
+    return false;
+}
+
+void metricSelfCheck() {
+    constexpr int size = 64;
+    const auto image = texturedImage(size, size, 11);
+    const auto other = texturedImage(size, size, 12);
+
+    const auto demosaic = demosaicScore(image, image, other);
+    requirePass(demosaic.relMse == 0 && demosaic.relLuma == 0 && demosaic.relChroma == 0,
+                "identical demosaic inputs score zero");
+    std::vector<uint8_t> mask(size_t(size) * size, 0);
+    mask[size_t(size / 2) * size + size / 2] = 1;
+    const auto highlight = highlightScore(image, image, mask);
+    requirePass(highlight.nrmse == 0 && highlight.castPct == 0 && highlight.lumaBiasPct == 0 &&
+                    highlight.outsidePct == 0 && std::abs(highlight.detailCorr - 1.0) < 1e-9,
+                "identical highlight inputs score zero error and full detail correlation");
+    requirePass(ettrSaturationLossPct(image, image) == 0, "identical ETTR inputs lose no saturation");
+    const auto same = noiseScore(image, image);
+    requirePass(same.lumaRmse == 0 && same.chromaRmse == 0 && same.blotchRmse == 0,
+                "identical noise inputs score zero");
+
+    // The sRGB toe is exactly linear (12.92x below 0.0031308), so this linear
+    // step is +0.01 in every encoded channel: luma RMS is 0.01, i.e. 1.0 x 100.
+    const float base = 0.002f;
+    const float lifted = base + float(0.01 / 12.92);
+    const auto offset = noiseScore(uniformImage(size, size, {lifted, lifted, lifted}),
+                                   uniformImage(size, size, {base, base, base}));
+    std::cout << "uniform luma offset lumaRmse " << std::setprecision(10) << offset.lumaRmse << '\n';
+    requirePass(std::abs(offset.lumaRmse - 1.0) < 1e-6 && offset.chromaRmse < 1e-6,
+                "uniform +0.01 luma offset matches the analytic RMS");
+
+    const double greenStep = -0.01 * kLumaWeights[0] / kLumaWeights[1];
+    const auto chroma = noiseScore(
+        uniformImage(size, size, {float(base + 0.01 / 12.92), float(base + greenStep / 12.92), base}),
+        uniformImage(size, size, {base, base, base}));
+    requirePass(chroma.lumaRmse < 1e-6 && chroma.chromaRmse > 0.1 && chroma.blotchRmse > 0.1,
+                "chroma-only shift leaves luma error at zero");
+
+    requirePass(throwsRuntimeError([&] { highlightScore(image, image, std::vector<uint8_t>(mask.size(), 0)); }),
+                "empty clip mask throws instead of reporting NaN");
+    requirePass(throwsRuntimeError([&] { demosaicScore(image, image, image); }),
+                "zero bilinear baseline throws instead of reporting NaN");
+    requirePass(throwsRuntimeError([&] { noiseScore(image, texturedImage(size, size + 2, 13)); }),
+                "mismatched sizes throw instead of cropping");
+    auto broken = image;
+    broken.pixels[5].g = std::numeric_limits<float>::quiet_NaN();
+    requirePass(allFinite(image) && !allFinite(broken) && !allFinite({1.0, std::nan("")}),
+                "finite checks catch NaN");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     try {
         const std::vector<std::string> args(argv + 1, argv + argc);
-        if (args.empty() || (args.size() == 1 && args[0] == "--self-check")) {
+        if (args.empty()) {
+            metricSelfCheck();
             selfCheck();
             return 0;
         }
-        std::cerr << "usage: raw_frontend_quality_tests [--self-check]\n";
+        if (args.size() == 1 && args[0] == "--self-check") {
+            selfCheck();
+            return 0;
+        }
+        if (args.size() == 1 && args[0] == "--metric-self-check") {
+            metricSelfCheck();
+            return 0;
+        }
+        std::cerr << "usage: raw_frontend_quality_tests [--self-check | --metric-self-check]\n";
         return 2;
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << '\n';
