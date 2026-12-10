@@ -370,7 +370,7 @@ RawLabDesign.films = [
   },
   {
     id: "RawLab_look_ektar_100_sRGB_v1",
-    name: "Ektar 100 G'MIC",
+    name: "Kodak Ektar 100",
     artwork: "../../../Shared/BundledLooks/Artwork/look-ektar-100.png",
     group: "Kodak / 创意",
   },

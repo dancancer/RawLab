@@ -193,7 +193,7 @@ struct PresentationTests {
         }
         check(FilmGroup.allCases == [.fuji, .kodak, .other], "Film groups retain Fuji, Kodak, Other order")
         check(bundledFilms.filter { $0.group == .kodak }.count == 24,
-              "Kodak contains all 23 G'MIC looks and the separate Ektar v2")
+              "Kodak contains all 23 clean-room Kodak looks and the separate Ektar v2")
         check(bundledFilms.filter { $0.group == .other }.count == 5,
               "Camera looks stay in Other, separate from Kodak and Fuji")
         for path in try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: "lutools/flog-2-new"),

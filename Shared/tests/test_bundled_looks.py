@@ -36,7 +36,7 @@ class BundledLooksTests(unittest.TestCase):
             with self.subTest(platform=relative):
                 self.assertTrue("Shared/BundledLooks" in (ROOT / relative).read_text(), relative)
 
-    def test_complete_catalog_artwork_hashes_and_adaptation_evidence(self):
+    def test_complete_catalog_artwork_hashes_and_provenance_evidence(self):
         folder = ROOT / "Shared/BundledLooks"
         catalog = json.loads((folder / "catalog.json").read_text())
         self.assertEqual(len({entry["id"] for entry in catalog}), 29)
@@ -55,22 +55,42 @@ class BundledLooksTests(unittest.TestCase):
                 width, height = struct.unpack(">II", data[16:24])
                 self.assertEqual(width, height)
                 self.assertGreaterEqual(width, 256)
+
+        # 5 remaining third-party camera adaptations stay recorded in adaptation-report.json.
         report = json.loads((folder / "adaptation-report.json").read_text())
-        self.assertEqual(len(report), 28)
+        self.assertEqual(len(report), 5)
         self.assertTrue((folder / "REDISTRIBUTION_BLOCKED.md").exists())
         for entry in report:
-            if entry["resampled"]:
-                self.assertLessEqual(entry["error"]["max"], .025)
-                self.assertLessEqual(entry["error"]["p99"], .002)
-            else:
-                self.assertTrue(entry["sourcePayloadByteIdentical"])
+            self.assertTrue(entry["id"].startswith("RawLab_camera_"))
+            self.assertTrue(entry["resampled"])
+            self.assertLessEqual(entry["error"]["max"], .025)
+            self.assertLessEqual(entry["error"]["p99"], .002)
             self.assertEqual(entry["redistribution"], "unconfirmed")
 
-    def test_unconfirmed_permissions_remain_recorded_without_blocking_compilation(self):
+        # 23 clean-room Kodak looks have GPL-3.0-only provenance and discretization reports.
+        cleanroom = json.loads((ROOT / "docs/luts/cleanroom-kodak-report.json").read_text())
+        self.assertEqual(len(cleanroom), 23)
+        catalog_by_id = {entry["id"]: entry for entry in catalog}
+        for entry in cleanroom:
+            self.assertTrue(entry["id"].startswith("RawLab_look_"))
+            self.assertEqual(entry["license"], "GPL-3.0-only")
+            self.assertEqual(entry["size"], 33)
+            self.assertLessEqual(entry["discretizationError"]["max"], .030)
+            self.assertLessEqual(entry["discretizationError"]["p99"], .008)
+            self.assertEqual(catalog_by_id[entry["id"]]["sha256"], entry["sha256"])
+            self.assertEqual(catalog_by_id[entry["id"]]["license"], "GPL-3.0-only")
+
+    def test_unconfirmed_camera_permissions_and_cleanroom_kodak_licenses(self):
         folder = ROOT / "Shared/BundledLooks"
         catalog = json.loads((folder / "catalog.json").read_text())
-        self.assertEqual(sum(entry["license"] == "UNCONFIRMED - redistribution permission not verified"
-                             for entry in catalog), 28)
+        unconfirmed = [
+            entry["id"] for entry in catalog
+            if entry["license"] == "UNCONFIRMED - redistribution permission not verified"
+        ]
+        gpl_authored = [entry["id"] for entry in catalog if entry["license"] == "GPL-3.0-only"]
+        self.assertEqual(len(unconfirmed), 5)
+        self.assertTrue(all(item.startswith("RawLab_camera_") for item in unconfirmed))
+        self.assertEqual(len(gpl_authored), 24)
         self.assertTrue((folder / "REDISTRIBUTION_BLOCKED.md").is_file())
         self.assertTrue((folder / "NOTICE.md").is_file())
         for relative in ["RawLabMac/build.sh", "RawLabAndroid/app/build.gradle.kts",
