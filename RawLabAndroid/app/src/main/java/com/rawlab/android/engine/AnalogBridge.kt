@@ -2,20 +2,12 @@ package com.rawlab.android.engine
 
 import android.content.Context
 import android.os.Build
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
-import java.security.KeyStore
 import java.util.concurrent.Executors
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 internal object NativeAnalogBridge {
     private val loaded: Boolean = try {
@@ -39,10 +31,6 @@ internal object NativeAnalogBridge {
 
 object AnalogBridge {
     private const val PREFS_NAME = "rawlab_analog_license"
-    private const val KEY_TOKEN_ENC = "offline_token_enc"
-    private const val KEY_TOKEN_IV = "offline_token_iv"
-    private const val KEY_TOKEN_PLAIN = "offline_token_plain"
-    private const val KEYSTORE_ALIAS = "rawlab_analog_offline_license_v1"
     private const val PACK_STAMP_NAME = ".pack-stamp"
     private val ASSET_FILES = listOf("diffusion_catalog.roptics", "film_pack_v3.rfilm")
 
@@ -157,7 +145,13 @@ object AnalogBridge {
             val statusJson = try { NativeAnalogBridge.nativeActivateLicense(token) } catch (_: UnsatisfiedLinkError) { null }
             val status = statusJson?.let(::parseLicenseStatus) ?: AnalogLicenseStatus.UNLICENSED.copy(reason = "invalid_token")
             if (status.licensed) {
-                appContext?.let { writePersistedToken(it, token) }
+                // 授权码不允许明文落盘：凭据库保存失败则撤销本次激活。
+                val persisted = appContext?.let { writePersistedToken(it, token) } == true
+                if (!persisted) {
+                    try { NativeAnalogBridge.nativeClearLicense() } catch (_: UnsatisfiedLinkError) {}
+                    mutableLicenseFlow.value = AnalogLicenseStatus.UNLICENSED
+                    return false to AnalogLicenseStatus.UNLICENSED.copy(reason = "credential_store_unavailable")
+                }
                 mutableLicenseFlow.value = status
                 return true to status
             }
@@ -268,76 +262,13 @@ object AnalogBridge {
         }
     }
 
-    private fun getOrCreateKeystoreKey(): SecretKey? = try {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey) ?: run {
-            val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-            gen.init(
-                KeyGenParameterSpec.Builder(
-                    KEYSTORE_ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-                )
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .build(),
-            )
-            gen.generateKey()
-        }
-    } catch (_: Exception) {
-        null
-    }
+    private fun tokenStore(context: Context) = AnalogTokenStore.forContext(context, PREFS_NAME)
 
-    private fun readPersistedToken(context: Context): String? = try {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val enc = prefs.getString(KEY_TOKEN_ENC, null)
-        val iv = prefs.getString(KEY_TOKEN_IV, null)
-        if (!enc.isNullOrEmpty() && !iv.isNullOrEmpty()) {
-            val key = getOrCreateKeystoreKey()
-            if (key != null) {
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
-                String(cipher.doFinal(Base64.decode(enc, Base64.NO_WRAP)), Charsets.UTF_8).trim()
-            } else {
-                prefs.getString(KEY_TOKEN_PLAIN, null)?.trim()
-            }
-        } else {
-            prefs.getString(KEY_TOKEN_PLAIN, null)?.trim()
-        }
-    } catch (_: Exception) {
-        null
-    }
+    private fun readPersistedToken(context: Context): String? = tokenStore(context).read()
 
-    private fun writePersistedToken(context: Context, token: String) {
-        try {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val key = getOrCreateKeystoreKey()
-            if (key != null) {
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.ENCRYPT_MODE, key)
-                val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
-                prefs.edit()
-                    .putString(KEY_TOKEN_ENC, Base64.encodeToString(encrypted, Base64.NO_WRAP))
-                    .putString(KEY_TOKEN_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-                    .remove(KEY_TOKEN_PLAIN)
-                    .apply()
-            } else {
-                prefs.edit()
-                    .putString(KEY_TOKEN_PLAIN, token)
-                    .remove(KEY_TOKEN_ENC)
-                    .remove(KEY_TOKEN_IV)
-                    .apply()
-            }
-        } catch (_: Exception) {
-        }
-    }
+    private fun writePersistedToken(context: Context, token: String): Boolean = tokenStore(context).write(token)
 
-    private fun clearPersistedToken(context: Context) {
-        try {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
-        } catch (_: Exception) {
-        }
-    }
+    private fun clearPersistedToken(context: Context) = tokenStore(context).clear()
 
     private fun parseCatalog(json: String): AnalogCatalog? = try {
         val root = JSONObject(json)
