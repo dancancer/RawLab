@@ -723,6 +723,11 @@ struct EditorView: View {
                         .frame(maxWidth: 340)
                     HStack {
                         Button(L10n.text("重试"), action: model.schedule)
+                        if RenderEngine.isX3fInput(model.file) && model.settings.x3fMode == .normal {
+                            Button(L10n.text("使用旧版显影重试")) { model.selectX3fMode(.legacy) }
+                                .disabled(model.geometryDraft != nil)
+                                .accessibilityIdentifier("editor.x3f.retryLegacy")
+                        }
                         Button(L10n.text("打开照片"), action: model.openPanel)
                     }
                 } else {

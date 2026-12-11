@@ -185,6 +185,14 @@ fn build_highlight_shoulder_curve(amount: f64, shoulder: &HighlightShoulder) -> 
     Curve { x: xs, y: ys }
 }
 
+fn fmt_setting_value(v: f64) -> String {
+    if v.is_finite() {
+        format!("{}", v as f32)
+    } else {
+        format!("{v}")
+    }
+}
+
 pub fn render(
     scene: &[f32],
     width: usize,
@@ -208,20 +216,55 @@ pub fn render(
     {
         return Err("Invalid DP1S scene pixels".into());
     }
-    if s.white_balance == "Monochrome"
-        || !s.unknown.is_empty()
-        || s.sharpness != 0.0
-        || [s.contrast, s.shadow, s.highlight, s.saturation]
+    let mut unsupported = Vec::new();
+    if s.white_balance == "Monochrome" {
+        unsupported.push("white_balance=Monochrome".to_string());
+    }
+    if !s.unknown.is_empty() {
+        let items: Vec<String> = s
+            .unknown
             .iter()
-            .any(|v| !v.is_finite() || v.abs() > 0.500001)
-        || !(-0.500001..=0.600001).contains(&s.fill_light)
-        || !s.exposure.is_finite()
-        || s.exposure.abs() > 8.0
-        || s.color_adjustment
-            .iter()
-            .any(|v| !v.is_finite() || *v <= 0.0)
+            .map(|(k, v)| format!("({}, {})", k, fmt_setting_value(*v)))
+            .collect();
+        unsupported.push(format!("unknown=[{}]", items.join(", ")));
+    }
+    if !s.sharpness.is_finite() || s.sharpness != 0.0 {
+        unsupported.push(format!("sharpness={}", fmt_setting_value(s.sharpness)));
+    }
+    for (name, v) in [
+        ("contrast", s.contrast),
+        ("shadow", s.shadow),
+        ("saturation", s.saturation),
+    ] {
+        if !v.is_finite() || v.abs() > 0.500001 {
+            unsupported.push(format!("{name}={}", fmt_setting_value(v)));
+        }
+    }
+    if !s.highlight.is_finite() || s.highlight.abs() > 2.000001 {
+        unsupported.push(format!("highlight={}", fmt_setting_value(s.highlight)));
+    }
+    if !s.fill_light.is_finite() || !(-0.500001..=0.600001).contains(&s.fill_light) {
+        unsupported.push(format!("fill_light={}", fmt_setting_value(s.fill_light)));
+    }
+    if !s.exposure.is_finite() || s.exposure.abs() > 8.0 {
+        unsupported.push(format!("exposure={}", fmt_setting_value(s.exposure)));
+    }
+    if s.color_adjustment
+        .iter()
+        .any(|v| !v.is_finite() || *v <= 0.0)
     {
-        return Err("This X3F contains saved adjustments outside the supported DP1S profile; use legacy mode or reset those settings in a separate copy".into());
+        unsupported.push(format!(
+            "color_adjustment=[{}, {}, {}]",
+            fmt_setting_value(s.color_adjustment[0]),
+            fmt_setting_value(s.color_adjustment[1]),
+            fmt_setting_value(s.color_adjustment[2])
+        ));
+    }
+    if !unsupported.is_empty() {
+        return Err(format!(
+            "This X3F contains saved adjustments outside the supported DP1S profile ({}); use legacy mode or reset those settings in a separate copy",
+            unsupported.join(", ")
+        ));
     }
     static PROFILE: OnceLock<Result<Profile, String>> = OnceLock::new();
     let p = PROFILE
@@ -414,7 +457,9 @@ mod tests {
     fn highlight_shoulder_curve_is_monotone_across_iso100_and_iso50_extents() {
         let p: Profile =
             serde_json::from_str(include_str!("../profiles/dp1s-v1.json")).unwrap();
-        for amount in [-0.5, -0.25, 0.25, 0.3, 0.5, 0.8, 1.3] {
+        for amount in [
+            -2.0, -1.5, -1.2, -1.0, -0.6, -0.5, -0.25, 0.25, 0.3, 0.5, 0.8, 1.3, 2.0, 2.8,
+        ] {
             let curve = build_highlight_shoulder_curve(amount, &p.highlight_shoulder);
             assert_eq!(curve.x.len(), 1025);
             assert_eq!(curve.y.len(), 1025);
@@ -428,6 +473,105 @@ mod tests {
                     w[1]
                 );
             }
+        }
+    }
+
+    #[test]
+    fn saved_highlight_full_spp_range_renders_and_rejections_name_offending_fields() {
+        let scene = vec![0.8_f32; 2 * 2 * 3];
+        let base_settings = || SavedSettings {
+            width: 2,
+            height: 2,
+            white_balance: "Sunlight".into(),
+            color_adjustment: [1.0; 3],
+            ..Default::default()
+        };
+        let neutral = render(
+            &scene,
+            2,
+            2,
+            &base_settings(),
+            Some(200.0),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        for (highlight, iso) in [
+            (-2.0, Some(200.0)),
+            (-2.0, Some(50.0)),
+            (-0.6, Some(200.0)),
+            (2.0, Some(200.0)),
+            (2.0, Some(50.0)),
+        ] {
+            let mut s = base_settings();
+            s.highlight = highlight;
+            let out = render(&scene, 2, 2, &s, iso, &AtomicBool::new(false))
+                .unwrap_or_else(|e| panic!("highlight={highlight} iso={iso:?} failed: {e}"));
+            assert_eq!(out.len(), scene.len());
+            assert!(out.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+            if iso == Some(200.0) && highlight < 0.0 {
+                assert!(
+                    out.iter().zip(&neutral).all(|(a, b)| a < b),
+                    "negative highlight {highlight} should pull bright tones below neutral"
+                );
+            } else if iso == Some(200.0) && highlight > 0.0 {
+                assert!(
+                    out.iter().zip(&neutral).all(|(a, b)| a >= b),
+                    "positive highlight {highlight} should keep bright tones at/above neutral"
+                );
+            }
+        }
+
+        let cases: Vec<(SavedSettings, &str)> = vec![
+            (
+                SavedSettings {
+                    highlight: -2.1,
+                    ..base_settings()
+                },
+                "highlight=-2.1",
+            ),
+            (
+                SavedSettings {
+                    highlight: 2.1,
+                    ..base_settings()
+                },
+                "highlight=2.1",
+            ),
+            (
+                SavedSettings {
+                    highlight: f64::NAN,
+                    ..base_settings()
+                },
+                "highlight=NaN",
+            ),
+            (
+                SavedSettings {
+                    contrast: 0.6,
+                    ..base_settings()
+                },
+                "contrast=0.6",
+            ),
+            (
+                SavedSettings {
+                    white_balance: "Monochrome".into(),
+                    ..base_settings()
+                },
+                "white_balance=Monochrome",
+            ),
+            (
+                SavedSettings {
+                    unknown: vec![(13, 0.5)],
+                    ..base_settings()
+                },
+                "unknown=[(13, 0.5)]",
+            ),
+        ];
+        for (settings, expected_detail) in cases {
+            let err = render(&scene, 2, 2, &settings, Some(200.0), &AtomicBool::new(false))
+                .expect_err("out-of-range settings must be rejected");
+            assert!(
+                err.contains(expected_detail) && err.contains("use legacy mode"),
+                "expected '{expected_detail}' and legacy guidance in error: {err}"
+            );
         }
     }
 }

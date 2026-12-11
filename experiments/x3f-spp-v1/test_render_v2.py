@@ -34,9 +34,35 @@ class RenderV2Tests(unittest.TestCase):
         base, controls, fill = self.models()
         for settings in [SavedSettings(1, 1, 0, "Monochrome"),
                          SavedSettings(1, 1, 0, "Sunlight", sharpness=.5),
+                         SavedSettings(1, 1, 0, "Sunlight", highlight=-2.1),
+                         SavedSettings(1, 1, 0, "Sunlight", highlight=2.1),
                          SavedSettings(1, 1, 0, "Sunlight", unknown_adjustments=((13, .5),))]:
             with self.subTest(settings=settings), self.assertRaises(ValueError):
                 self.renderer()(np.ones((1, 1, 3)), settings, base, controls, fill)
+
+    def test_saved_highlight_full_spp_range_renders_for_iso200_and_iso50(self):
+        shoulder = {
+            "iso50_offset": 0.8,
+            "base": 1.07,
+            "slope": 1.5,
+            "gain_base": 0.66,
+            "gain_scale": 0.44,
+            "floor": 0.01,
+            "gamma": 0.22,
+        }
+        base, controls, fill = self.models()
+        controls = {**controls, "tone_order": ["highlight"], "highlight_shoulder": shoulder}
+        scene = np.full((2, 2, 3), 2.5, dtype=np.float32)
+        neutral = self.renderer()(scene, SavedSettings(2, 2, 0, "Sunlight"), base, controls, fill, capture_iso=200.0)
+        for highlight, iso in [(-2.0, 200.0), (-2.0, 50.0), (2.0, 200.0), (2.0, 50.0)]:
+            out = self.renderer()(
+                scene, SavedSettings(2, 2, 0, "Sunlight", highlight=highlight), base, controls, fill, capture_iso=iso
+            )
+            self.assertTrue(np.all(np.isfinite(out)))
+            if iso == 200.0 and highlight < 0:
+                self.assertTrue(np.all(out < neutral))
+            elif iso == 200.0 and highlight > 0:
+                self.assertTrue(np.all(out >= neutral))
 
     def test_cli_main_propagates_capture_iso_to_iso50_highlight_shoulder(self):
         import json
