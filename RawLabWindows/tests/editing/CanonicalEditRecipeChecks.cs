@@ -359,14 +359,14 @@ internal static class CanonicalEditRecipeChecks
         var editId = new OriginalIdentity("sample.ARW", 1234, 5678, 5678);
         var analogEdit = new SavedEdit(editId, analogSnapshot, null);
         var looksScope = new EditorResetScope(EditorResetKind.Group, EditorAdjustmentGroup.Looks);
-        Check(EditorAdjustmentRules.IsModified(looksScope, analogEdit),
+        Check(EditorAdjustmentRules.IsModified(looksScope, analogEdit, analogAvailable: true),
             "Looks group reports modified when OpticalDiffusion/FilmEmulsion are active");
         var resetCand = EditorAdjustmentRules.PrepareReset(looksScope, analogEdit);
         Check(resetCand.Status == EditorResetStatus.Ready &&
               resetCand.Candidate != null &&
               resetCand.Candidate.Settings.OpticalDiffusion == null &&
               resetCand.Candidate.Settings.FilmEmulsion == null &&
-              !EditorAdjustmentRules.IsModified(looksScope, resetCand.Candidate),
+              !EditorAdjustmentRules.IsModified(looksScope, resetCand.Candidate, analogAvailable: true),
             "Resetting Looks group clears OpticalDiffusion and FilmEmulsion cleanly");
 
         // Toggling default Analog settings on then off normalizes back to null while preserving unknown keys.
