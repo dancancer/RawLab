@@ -65,8 +65,15 @@ struct Plane {
     const float* row(int r) const { return values.data() + size_t(r) * size_t(width); }
 };
 
+struct StoreSum {
+    void operator()(float* out, int, int x, float sum) const { out[x] = sum; }
+};
+
 // 可分离卷积；左右按图像边界复制，上下按缓冲区边界复制（缓冲区内部边界只影响光晕行）。
-void separableBlur(const Plane& source, Plane& target, Plane& scratch, const std::vector<float>& kernel) {
+// finish 在竖向求和后逐像素收尾（默认写入 target），让后续逐点运算并入同一遍，结果不变。
+template <class Finish = StoreSum>
+void separableBlur(const Plane& source, Plane& target, Plane& scratch, const std::vector<float>& kernel,
+                   Finish finish = {}) {
     const int radius = int(kernel.size() / 2), width = source.width, rows = source.rows;
     scratch.resize(width, rows);
     target.resize(width, rows);
@@ -107,7 +114,7 @@ void separableBlur(const Plane& source, Plane& target, Plane& scratch, const std
                     sum += k4 * t4[x];
                     sum += k5 * t5[x];
                     sum += k6 * t6[x];
-                    out[x] = sum;
+                    finish(out, r, x, sum);
                 }
                 continue;
             }
@@ -117,6 +124,7 @@ void separableBlur(const Plane& source, Plane& target, Plane& scratch, const std
                 const float* in = taps[k];
                 for (int x = 0; x < width; ++x) out[x] += weight * in[x];
             }
+            for (int x = 0; x < width; ++x) finish(out, r, x, out[x]);
         }
     });
 }
@@ -247,26 +255,18 @@ public:
         }
     }
 
+    // u0 = Y；u <- u · G(Y / max(G(u), ε))。比值与乘法并入两次模糊的竖向收尾，逐像素运算与分开写时相同。
     void deconvolve() {
         estimate_.resize(luma_.width, luma_.rows);
-        std::copy(luma_.values.begin(), luma_.values.end(), estimate_.values.begin());
         Plane& work = work_;
         for (int iteration = 0; iteration < params_.iterations; ++iteration) {
-            separableBlur(estimate_, work, scratch_, psf_);
-            parallelRowRanges(work.rows, width_, [&](int lo, int hi) {
-                for (int r = lo; r < hi; ++r) {
-                    float* w = work.row(r);
-                    const float* y = luma_.row(r);
-                    for (int x = 0; x < width_; ++x) w[x] = y[x] / std::max(w[x], kEpsilon);
-                }
+            const Plane& current = iteration == 0 ? luma_ : estimate_;
+            separableBlur(current, work, scratch_, psf_, [&](float* out, int r, int x, float sum) {
+                out[x] = luma_.row(r)[x] / std::max(sum, kEpsilon);
             });
-            separableBlur(work, work, scratch_, psf_);
-            parallelRowRanges(work.rows, width_, [&](int lo, int hi) {
-                for (int r = lo; r < hi; ++r) {
-                    float* u = estimate_.row(r);
-                    const float* w = work.row(r);
-                    for (int x = 0; x < width_; ++x) u[x] *= w[x];
-                }
+            separableBlur(work, work, scratch_, psf_, [&, iteration](float*, int r, int x, float sum) {
+                float* u = estimate_.row(r);
+                u[x] = (iteration == 0 ? luma_.row(r)[x] : u[x]) * sum;
             });
         }
     }
