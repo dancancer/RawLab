@@ -121,4 +121,54 @@ public sealed class AnalogAvailabilityGatingTests
         Assert.NotNull(probe["edits"]!["optical_diffusion"]);
         Assert.Null(probe["edits"]!["film_emulsion"]);
     }
+
+    private static SavedEdit DormantAnalogEdit(double exposure = 0)
+    {
+        var adjustments = new Adjustments();
+        if (exposure != 0) adjustments.Set(Parameter.Exposure, exposure);
+        return new SavedEdit(Identity, adjustments.Capture() with { OpticalDiffusion = Diffusion(1.25), FilmEmulsion = Emulsion(0.8) }, null);
+    }
+
+    [Fact]
+    public void ResetKeepsStoredAnalogWithoutEngineAndClearsItWithEngine()
+    {
+        var edit = DormantAnalogEdit(exposure: 0.5);
+        foreach (var scope in new[] {
+            new EditorResetScope(EditorResetKind.Group, EditorAdjustmentGroup.Looks),
+            new EditorResetScope(EditorResetKind.All),
+            new EditorResetScope(EditorResetKind.Group, EditorAdjustmentGroup.Light),
+            new EditorResetScope(EditorResetKind.Tool, Tool: EditorAdjustmentTool.Film) })
+        {
+            var off = EditorAdjustmentRules.PrepareReset(scope, edit, analogAvailable: false);
+            if (off.Status == EditorResetStatus.NoChange) continue;
+            Assert.Equal(EditorResetStatus.Ready, off.Status);
+            Assert.Equal(edit.Settings.OpticalDiffusion?.GetRawText(), off.Candidate!.Settings.OpticalDiffusion?.GetRawText());
+            Assert.Equal(edit.Settings.FilmEmulsion?.GetRawText(), off.Candidate.Settings.FilmEmulsion?.GetRawText());
+        }
+        // 只有 Analog 数据：无引擎时外观组复位无事可做；有引擎时被清掉。
+        var analogOnly = DormantAnalogEdit();
+        var looks = new EditorResetScope(EditorResetKind.Group, EditorAdjustmentGroup.Looks);
+        Assert.Equal(EditorResetStatus.NoChange, EditorAdjustmentRules.PrepareReset(looks, analogOnly, analogAvailable: false).Status);
+        var on = EditorAdjustmentRules.PrepareReset(looks, analogOnly, analogAvailable: true);
+        Assert.Equal(EditorResetStatus.Ready, on.Status);
+        Assert.Null(on.Candidate!.Settings.OpticalDiffusion);
+        Assert.Null(on.Candidate.Settings.FilmEmulsion);
+        var allOn = EditorAdjustmentRules.PrepareReset(new(EditorResetKind.All), edit, analogAvailable: true);
+        Assert.Null(allOn.Candidate!.Settings.OpticalDiffusion);
+        Assert.Null(allOn.Candidate.Settings.FilmEmulsion);
+        var allOff = EditorAdjustmentRules.PrepareReset(new(EditorResetKind.All), edit, analogAvailable: false);
+        Assert.NotNull(allOff.Candidate!.Settings.OpticalDiffusion);
+        Assert.NotNull(allOff.Candidate.Settings.FilmEmulsion);
+        Assert.Equal(0.0, allOff.Candidate.Settings.Restore()[Parameter.Exposure]);
+    }
+
+    [Fact]
+    public void EditedBadgeIgnoresAnalogOnlyPhotosWithoutEngine()
+    {
+        var state = new PhotoEditState(Identity, DormantAnalogEdit());
+        Assert.False(EditedPhotoPreviewKey.IsEdited(state, analogAvailable: false));
+        Assert.True(EditedPhotoPreviewKey.IsEdited(state, analogAvailable: true));
+        var withExposure = new PhotoEditState(Identity, DormantAnalogEdit(exposure: 0.5));
+        Assert.True(EditedPhotoPreviewKey.IsEdited(withExposure, analogAvailable: false));
+    }
 }

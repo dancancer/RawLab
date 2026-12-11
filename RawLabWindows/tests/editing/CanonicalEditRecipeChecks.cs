@@ -361,7 +361,7 @@ internal static class CanonicalEditRecipeChecks
         var looksScope = new EditorResetScope(EditorResetKind.Group, EditorAdjustmentGroup.Looks);
         Check(EditorAdjustmentRules.IsModified(looksScope, analogEdit, analogAvailable: true),
             "Looks group reports modified when OpticalDiffusion/FilmEmulsion are active");
-        var resetCand = EditorAdjustmentRules.PrepareReset(looksScope, analogEdit);
+        var resetCand = EditorAdjustmentRules.PrepareReset(looksScope, analogEdit, analogAvailable: true);
         Check(resetCand.Status == EditorResetStatus.Ready &&
               resetCand.Candidate != null &&
               resetCand.Candidate.Settings.OpticalDiffusion == null &&

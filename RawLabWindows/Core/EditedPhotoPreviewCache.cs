@@ -15,8 +15,9 @@ internal static class EditedPhotoPreviewKey
         PrepareState(store.ReadState(path));
     internal static PhotoEditState ReadState(EditStore store, OriginalIdentity identity) =>
         PrepareState(store.ReadState(identity));
-    internal static bool IsEdited(PhotoEditState state) => state.Edit is {} edit &&
-        EditorAdjustmentRules.IsModified(new(EditorResetKind.All), edit);
+    // 角标与编辑器“已修改”一致：无引擎时不计 Analog；持久化不经过这里，不过滤。
+    internal static bool IsEdited(PhotoEditState state, bool? analogAvailable = null) => state.Edit is {} edit &&
+        EditorAdjustmentRules.IsModified(new(EditorResetKind.All), edit, analogAvailable);
 
     internal static string Create(PhotoEditState state, string? look, int edge = Edge, int aiBackend = 2, string aiDevice = "", string? rendererVersion = null,
         string? hdrLookDirectory = null, string? hdrCameraProfileDirectory = null, string? aiModelDirectory = null)

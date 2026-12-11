@@ -117,8 +117,9 @@ public static class EditorAdjustmentRules
         scope.Kind is EditorResetKind.All or EditorResetKind.AllHsl or EditorResetKind.AllGrading or EditorResetKind.Group ||
         scope.Kind == EditorResetKind.Tool && scope.Tool is (EditorAdjustmentTool.Hsl or EditorAdjustmentTool.ColorGrading) ||
         materializedCount > 0;
-    public static EditorResetCandidate PrepareReset(EditorResetScope scope, SavedEdit edit)
+    public static EditorResetCandidate PrepareReset(EditorResetScope scope, SavedEdit edit, bool? analogAvailable = null)
     {
+        var analog = analogAvailable ?? AnalogBridge.IsAvailable;
         try { Validate(scope, edit); }
         catch (Exception error) when (error is ArgumentException or System.IO.InvalidDataException or NullReferenceException) {
             return new(EditorResetStatus.Invalid, Reason: error.Message);
@@ -133,8 +134,7 @@ public static class EditorAdjustmentRules
         if (edit.Settings.MasterRecipeID is {} recipe && MasterRecipe.Find(recipe) == null)
             return new(EditorResetStatus.Blocked, Reason: "Unknown master recipe.");
         var defaults = Defaults(edit);
-        // 重置语义不随引擎可用性变化；只有“已修改”标记隐藏 Analog。
-        if (SameScope(scope, edit, defaults, analogAvailable: true)) return new(EditorResetStatus.NoChange);
+        if (SameScope(scope, edit, defaults, analog)) return new(EditorResetStatus.NoChange);
         var source = edit.Settings.Normalized().Copy();
         var candidate = source.Copy();
         var look = edit.Look;
@@ -170,6 +170,8 @@ public static class EditorAdjustmentRules
             look = null;
         }
         else candidate = ResetGroup(scope.Group, candidate, defaults.Settings);
+        // 没有引擎时 Analog 数据对用户不可见，任何复位都原样保留已存的这两个块。
+        if (!analog) candidate = candidate with { OpticalDiffusion = edit.Settings.OpticalDiffusion, FilmEmulsion = edit.Settings.FilmEmulsion };
         var result = new SavedEdit(edit.Identity, candidate, look);
         try { Validate(scope, result); }
         catch (Exception error) when (error is ArgumentException or System.IO.InvalidDataException) {

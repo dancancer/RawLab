@@ -121,7 +121,7 @@ internal static class ResetScenarioChecks
         var diffs = new List<ResetDiff>();
         var before = observed.Count == 0 ? new Dictionary<string, JsonElement>() :
             WireValues(AdjustmentTransfer.Capture(AdjustmentScope.Custom(observed.ToArray()), seeded, scenarioContext));
-        var result = EditorAdjustmentRules.PrepareReset(ResetScope(scenario.GetProperty("scope")), seeded);
+        var result = EditorAdjustmentRules.PrepareReset(ResetScope(scenario.GetProperty("scope")), seeded, analogAvailable: true);
         var status = result.Status switch
         {
             EditorResetStatus.Ready => "changed",
