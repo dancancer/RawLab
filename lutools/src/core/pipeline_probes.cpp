@@ -293,15 +293,33 @@ RenderStatus Pipeline::migrateProcessing(const RenderParams& params, ProcessingM
 
 namespace {
 
-// 吸管窗口按请求输出尺寸下的像素计：缩小预览上的一个像素对应全分辨率里的一整块。
+struct ProbeWindow {
+    int x0 = 0, x1 = -1, y0 = 0, y1 = -1, stepX = 1, stepY = 1;
+};
+
+// 吸管窗口按调用方请求输出尺寸下的像素计：缩小预览上的一个像素对应全分辨率里的一整块，两个方向各按各的比例。
 // 只取全分辨率中心几个像素时，暗部纹理和去马赛克会让结果偏离看到的颜色，应用后再取样也会来回跳。
-int probeReach(const RenderParams& params, int half, int canvasWidth, int canvasHeight) {
-    uint32_t width = 0, height = 0;
-    if (computeTargetSize(params, static_cast<uint32_t>(canvasWidth), static_cast<uint32_t>(canvasHeight),
-                          &width, &height) != RenderStatus::Ok || width == 0) {
-        return half;
+// 每个方向最多取 kMaxSamplesPerAxis 个点，目标尺寸极小时也不会同步遍历整张图。
+ProbeWindow probeWindow(const RenderParams& request, int half, int cx, int cy, int width, int height) {
+    constexpr int64_t kMaxSamplesPerAxis = 128;
+    double scaleX = 1.0, scaleY = 1.0;
+    uint32_t targetWidth = 0, targetHeight = 0;
+    if (computeTargetSize(request, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+                          &targetWidth, &targetHeight) == RenderStatus::Ok && targetWidth > 0 && targetHeight > 0) {
+        scaleX = std::max(1.0, double(width) / targetWidth);
+        scaleY = std::max(1.0, double(height) / targetHeight);
     }
-    return std::max(half, static_cast<int>(std::floor((half + 0.5) * double(canvasWidth) / width)));
+    auto axis = [&](double scale, int center, int extent, int& first, int& last, int& step) {
+        const auto reach = static_cast<int64_t>(std::clamp(std::floor((half + 0.5) * scale), double(half), double(extent)));
+        first = static_cast<int>(std::max<int64_t>(0, int64_t(center) - reach));
+        last = static_cast<int>(std::min<int64_t>(int64_t(extent) - 1, int64_t(center) + reach));
+        const int64_t span = int64_t(last) - first + 1;
+        step = static_cast<int>(std::max<int64_t>(1, (span + kMaxSamplesPerAxis - 1) / kMaxSamplesPerAxis));
+    };
+    ProbeWindow window;
+    axis(scaleX, cx, width, window.x0, window.x1, window.stepX);
+    axis(scaleY, cy, height, window.y0, window.y1, window.stepY);
+    return window;
 }
 
 } // namespace
@@ -318,6 +336,8 @@ RenderStatus Pipeline::sampleWbProbe(
     RenderParams local = params;
     local.outputTarget = RenderOutputTarget::Buffer;
     local.outputPath.clear();
+    // 取样范围按调用方真正的输出尺寸算；下面改成 Preview 只为复用预览 RAW 缓存。
+    const RenderParams sizing = local;
     local.intent = RenderIntent::Preview;
     const RenderStatus valid = validateRenderParams(local, true);
     if (valid != RenderStatus::Ok) {
@@ -361,17 +381,15 @@ RenderStatus Pipeline::sampleWbProbe(
             const auto reader = [&](int sx, int sy) { return rawCache_->rawCache.at(sx, sy); };
             const int cx = static_cast<int>(std::lround(double(query.normX) * (outW - 1)));
             const int cy = static_cast<int>(std::lround(double(query.normY) * (outH - 1)));
-            const int reach = probeReach(local, half, outW, outH);
+            const auto window = probeWindow(sizing, half, cx, cy, outW, outH);
             const auto adobeToSrgb = ColorConverter::getConversionMatrix(ColorSpace::AdobeRGB, ColorSpace::sRGB);
             const float invBaseline = 1.0f / std::exp2(rawCache_->cachedBaselineEv);
 
             double sumR = 0.0, sumG = 0.0, sumB = 0.0;
-            for (int dy = -reach; dy <= reach; ++dy) {
-                const int py = cy + dy;
-                if (py < 0 || py >= outH) continue;
-                for (int dx = -reach; dx <= reach; ++dx) {
-                    const int px = cx + dx;
-                    if (px < 0 || px >= outW) continue;
+            for (int64_t row = window.y0; row <= window.y1; row += window.stepY) {
+                const int py = static_cast<int>(row);
+                for (int64_t col = window.x0; col <= window.x1; col += window.stepX) {
+                    const int px = static_cast<int>(col);
                     const RGB adobe = sampler(px, py, reader);
                     RGB srgb = ColorConverter::applyMatrix(adobe, adobeToSrgb);
                     srgb.r *= invBaseline;
@@ -454,15 +472,13 @@ RenderStatus Pipeline::sampleWbProbe(
         const auto reader = [&](int sx, int sy) { return image.at(sx, sy); };
         const int cx = static_cast<int>(std::lround(double(query.normX) * (outW - 1)));
         const int cy = static_cast<int>(std::lround(double(query.normY) * (outH - 1)));
-        const int reach = probeReach(local, half, outW, outH);
+        const auto window = probeWindow(sizing, half, cx, cy, outW, outH);
 
         double sumR = 0.0, sumG = 0.0, sumB = 0.0;
-        for (int dy = -reach; dy <= reach; ++dy) {
-            const int py = cy + dy;
-            if (py < 0 || py >= outH) continue;
-            for (int dx = -reach; dx <= reach; ++dx) {
-                const int px = cx + dx;
-                if (px < 0 || px >= outW) continue;
+        for (int64_t row = window.y0; row <= window.y1; row += window.stepY) {
+            const int py = static_cast<int>(row);
+            for (int64_t col = window.x0; col <= window.x1; col += window.stepX) {
+                const int px = static_cast<int>(col);
                 const RGB srgb = sampler(px, py, reader);
                 if (!std::isfinite(srgb.r) || !std::isfinite(srgb.g) || !std::isfinite(srgb.b) ||
                     std::max({srgb.r, srgb.g, srgb.b}) >= 0.98f) {

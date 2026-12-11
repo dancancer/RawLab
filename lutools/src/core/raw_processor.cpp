@@ -460,6 +460,9 @@ public:
         RawCancellationScope cancellationScope(*rawProcessor_);
         outBaselineEV = 0.0f;
         if (filepath_.empty() || !sourceReady_) return ErrorCode::FileNotFound;
+        if (options.rawNoiseReduction < 0 || options.rawNoiseReduction > 2 ||
+            (options.rawNoiseReduction > 0 && !supportsNoiseReduction()))
+            return ErrorCode::InvalidFormat;
         if (options.bayerDemosaic != BayerDemosaicMethod::Legacy &&
             options.bayerDemosaic != BayerDemosaicMethod::VNG && options.bayerDemosaic != BayerDemosaicMethod::DHT)
             return ErrorCode::InvalidFormat;

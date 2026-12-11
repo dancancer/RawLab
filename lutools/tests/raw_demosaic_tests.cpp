@@ -121,6 +121,10 @@ int main(int argc, char** argv) {
         options.rawNoiseReduction = 1;
         samePixels(process(processor, options), reference(path, 11, false, 1),
                    "enabled FBDD forces full-size DHT processing despite half-size request");
+        float previewEv = 0.0f;
+        options.rawNoiseReduction = 3;
+        requirePass(processor.estimatePreviewExposure(options, previewEv) == ErrorCode::InvalidFormat,
+              "preview exposure estimate rejects an out-of-range FBDD level like process()");
 
         options = RAWProcessOptions{};
         options.applyBaselineExposure = false;
@@ -132,6 +136,11 @@ int main(int argc, char** argv) {
         samePixels(process(processor, options), linearExpected, "DHT selection leaves LinearRaw unchanged");
         options.bayerDemosaic = BayerDemosaicMethod::VNG;
         samePixels(process(processor, options), linearExpected, "VNG selection leaves LinearRaw unchanged");
+        options.rawNoiseReduction = 1;
+        float linearEv = 0.0f;
+        requirePass(processor.estimatePreviewExposure(options, linearEv) == ErrorCode::InvalidFormat,
+              "preview exposure estimate rejects FBDD on non-Bayer input like process()");
+        options.rawNoiseReduction = 0;
 
         if (argc == 2) {
             const char* argXtrans = *argv[1] ? argv[1] : nullptr;

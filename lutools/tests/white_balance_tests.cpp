@@ -221,7 +221,40 @@ int main(int argc,char** argv) {
         checkPass(preview.valid_pixel_count > 9 && std::abs(preview.temperature - 6500.f) < 100.f &&
                       std::abs(preview.tint) < 3.f,
                   "Preview WB probe averages the block three preview pixels cover");
+        req.intent = SONY2FUJI_INTENT_FINAL;
+        const auto finalNative = probe(12);
+        checkPass(finalNative.valid_pixel_count == 9 && finalNative.temperature < 5500.f,
+                  "FINAL native WB probe ignores a leftover preview edge");
+        req.intent = SONY2FUJI_INTENT_PREVIEW;
+        const auto tiny = probe(1);
+        checkPass(tiny.valid_pixel_count > 0 && tiny.valid_pixel_count <= 128u * 128u,
+                  "WB probe bounds its samples when one preview pixel covers the whole image");
         sony2fuji_session_destroy(speckSession);
+    }
+    {
+        // 窄长图缩到 40 像素高时宽度只剩 1 像素：纵向每个预览像素覆盖 10 行，取样高度按纵向比例算。
+        sony2fuji_session* tallSession = nullptr;
+        checkPass(sony2fuji_session_create(&tallSession) == SONY2FUJI_STATUS_OK && tallSession != nullptr,
+                  "Create session for tall WB probe image");
+        constexpr int W = 4, H = 400;
+        std::vector<uint8_t> img(size_t(W) * H * 4, 150);
+        for (size_t i = 3; i < img.size(); i += 4) img[i] = 255;
+        sony2fuji_request req{};
+        req.version = SONY2FUJI_REQUEST_VERSION; req.struct_size = sizeof(req);
+        req.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+        req.input_pixels = img.data(); req.input_width = W; req.input_height = H;
+        req.input_pixel_format = SONY2FUJI_PIXEL_RGBA8;
+        req.wb_mode = SONY2FUJI_WB_CAMERA; req.temperature = 6500; req.tint = 0;
+        req.brightness = req.contrast = req.saturation = 1;
+        req.intent = SONY2FUJI_INTENT_PREVIEW; req.size_mode = SONY2FUJI_SIZE_NATIVE; req.preview_long_edge = 40;
+        req.output_target = SONY2FUJI_TARGET_BUFFER; req.output_format = SONY2FUJI_OUTPUT_RGB8;
+        const sony2fuji_wb_probe_query q{SONY2FUJI_WB_PROBE_VERSION, sizeof(q), 0.5f, 0.5f, 3, 0};
+        sony2fuji_wb_probe_result result{};
+        result.version = SONY2FUJI_WB_PROBE_VERSION; result.struct_size = sizeof(result);
+        checkPass(sony2fuji_session_sample_wb_probe(tallSession, &req, &q, &result) == SONY2FUJI_STATUS_OK &&
+                      result.valid_pixel_count == uint32_t(W * 31),
+                  "WB probe scales its window per axis");
+        sony2fuji_session_destroy(tallSession);
     }
     if (argc<2) return rawlab::test::exitCode();
     if (rawlab::test::failureCount()) return 1;
