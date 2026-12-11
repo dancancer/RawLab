@@ -932,6 +932,21 @@ class EditRecipeSchema(unittest.TestCase):
             validator.validate(doc)
             validator.validate(normalized)
 
+        # The CLI accepts processing version 4 independently of schema_version, so v21 must too.
+        v4 = copy.deepcopy(doc)
+        v4["processing"]["version"] = 4
+        normalized_v4 = self.normalize(v4)
+        self.assertEqual(normalized_v4["schema_version"], 21)
+        self.assertEqual(normalized_v4["processing"], v4["processing"])
+        if validator is not None:
+            validator.validate(v4)
+            validator.validate(normalized_v4)
+        v5 = copy.deepcopy(v4)
+        v5["processing"]["version"] = 5
+        self.reject(v5, "processing")
+        if validator is not None:
+            self.assertFalse(validator.is_valid(v5))
+
         # Missing required "enabled" must be rejected by both CLI and JSON schema.
         missing_enabled = copy.deepcopy(doc)
         del missing_enabled["edits"]["optical_diffusion"]["enabled"]
