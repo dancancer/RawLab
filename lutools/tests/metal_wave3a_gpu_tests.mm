@@ -52,6 +52,41 @@ ImageData makeTestFloatImage(int width, int height) {
     }
     return img;
 }
+void testLazyOptionalMetalLibraryLoading() {
+    // Must run before any spatial/effects/dcp/filmOptics GPU pass in this process so cold startup
+    // behavior on default RAW open is verified: only photo_core should compile on a neutral render.
+    const PhotoGpuCapabilities baseCaps = queryMetalPhotoCapabilities(64u, 64u);
+    require(baseCaps.compiled && baseCaps.ready, "Core Metal photo capabilities must be ready");
+    require(MetalPhotoRenderer::loadedLibraryMask() == kMetalLibCore,
+        "Cold queryMetalPhotoCapabilities must only load photo_core (deferring spatial/effects/dcp/film_optics)");
+
+    ImageData input = makeTestFloatImage(64, 48);
+    RenderParams basic{};
+    basic.intent = RenderIntent::Preview;
+    basic.exposureEV = 0.25f;
+    ImageData outBasic;
+    MetalPhotoRenderer renderer;
+    const auto basicOutcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, basic, 64, 48, 1u, outBasic);
+    require(basicOutcome.succeeded(), "Basic Metal photo render succeeds with only core library loaded");
+    require(MetalPhotoRenderer::loadedLibraryMask() == kMetalLibCore,
+        "Default photo render must not eagerly compile photo_spatial, photo_effects, photo_dcp, or photo_film_optics");
+
+    RenderParams fx = basic;
+    fx.effects.vignetteAmount = -25.0f;
+    ImageData outFx;
+    const auto fxOutcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, fx, 64, 48, 1u, outFx);
+    require(fxOutcome.succeeded(), "Effects Metal render lazily compiles photo_effects and succeeds");
+    require(MetalPhotoRenderer::loadedLibraryMask() == (kMetalLibCore | kMetalLibEffects),
+        "Effects render must only add photo_effects without compiling spatial, dcp, or film_optics");
+
+    RenderParams fo = basic;
+    fo.filmOptics.halationAmount = 0.35f;
+    ImageData outFo;
+    const auto foOutcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, fo, 64, 48, 1u, outFo);
+    require(foOutcome.succeeded(), "FilmOptics Metal render lazily compiles photo_film_optics and succeeds");
+    require(MetalPhotoRenderer::loadedLibraryMask() == (kMetalLibCore | kMetalLibEffects | kMetalLibFilmOptics),
+        "FilmOptics render must only add photo_film_optics without compiling spatial or dcp");
+}
 
 int maxBufferDiff(const OwnedPixelBuffer& a, const OwnedPixelBuffer& b) {
     require(a.width == b.width && a.height == b.height && a.sizeBytes == b.sizeBytes &&
@@ -437,6 +472,7 @@ int main() {
         return 77;
     }
     try {
+        testLazyOptionalMetalLibraryLoading();
         const std::string rawPath = std::string(TEST_FIXTURE_DIR) + "/bayer-demosaic.dng";
         testZeroCopyRawCacheAndGpuFields(rawPath);
         testFusedMetalChromaDenoise();

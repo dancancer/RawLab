@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -303,6 +304,18 @@ struct MetalContext {
     id<MTLComputePipelineState> spotHealCopyPipeline = nil;
     id<MTLComputePipelineState> spotHealApplyPipeline = nil;
 
+    std::once_flag spatialOnce;
+    std::once_flag effectsOnce;
+    std::once_flag dcpOnce;
+    std::once_flag filmOpticsOnce;
+    std::atomic<uint32_t> loadedLibraries{0};
+    std::atomic<bool> spatialAttempted{false};
+    std::atomic<bool> spatialReady{false};
+    std::atomic<bool> effectsAttempted{false};
+    std::atomic<bool> dcpAttempted{false};
+    std::atomic<bool> filmOpticsAttempted{false};
+    std::atomic<bool> filmOpticsReady{false};
+
     bool usedPrecompiledLibrary = false;
     bool ready = false;
 };
@@ -391,7 +404,25 @@ MetalContext& metalContext() {
             context.quantizeTpdfUint8Pipeline = sony2fuji::makeMetalComputePipeline(context.device, coreLoaded, @"quantizeTpdfUint8");
             context.quantizeTpdfTexturePipeline = sony2fuji::makeMetalComputePipeline(context.device, coreLoaded, @"quantizeTpdfTexture");
             sony2fuji::commitMetalBinaryArchive(coreLoaded);
+            context.ready = context.resizePipeline && context.matrixExposurePipeline &&
+                context.baseLutPipeline && context.tonePipeline && context.noisePipeline &&
+                context.sharpenPipeline &&
+                context.geometryTransformPipeline && context.outputSharpen3x3Pipeline &&
+                context.quantizeTpdfUint8Pipeline && context.quantizeTpdfTexturePipeline &&
+                context.basicFieldGuidePipeline && context.boxMean2HPipeline &&
+                context.boxMean2VToSlopeInterceptPipeline && context.boxMean2VOutPipeline &&
+                context.basicFieldDeriveExposurePipeline;
+            context.usedPrecompiledLibrary = coreLoaded.usedPrecompiled;
+            context.loadedLibraries.fetch_or(sony2fuji::kMetalLibCore, std::memory_order_release);
+        }
+    });
+    return context;
+}
 
+bool ensureMetalSpatialPipelines(MetalContext& context) {
+    if (!context.device || !context.ready) return false;
+    std::call_once(context.spatialOnce, [&] {
+        @autoreleasepool {
             NSString* spatialSource = [NSString stringWithUTF8String:kSpatialShaderSource.c_str()];
             MTLCompileOptions* spatialOptions = sony2fuji::createSafeMetalCompileOptions(true);
             NSError* spatialError = nil;
@@ -451,68 +482,108 @@ MetalContext& metalContext() {
                 context.localMasksExecutePipeline = sony2fuji::makeMetalComputePipeline(context.device, spatialLoaded, @"localMasksExecute");
                 context.localMasksSampleAnchorsPipeline = sony2fuji::makeMetalComputePipeline(context.device, spatialLoaded, @"localMasksSampleAnchors");
                 sony2fuji::commitMetalBinaryArchive(spatialLoaded);
+                const bool ok = context.defringePipeline && context.dehazePipeline &&
+                    context.clarityPipeline && context.textureBlurHPipeline &&
+                    context.textureApplyVPipeline && context.sharpenPrepHPipeline &&
+                    context.sharpenPrepVPipeline && context.sharpenMaskHPipeline &&
+                    context.sharpenApplyPipeline &&
+                    context.spotHealCopyPipeline && context.spotHealApplyPipeline;
+                context.spatialReady.store(ok, std::memory_order_release);
+                if (ok) {
+                    context.loadedLibraries.fetch_or(sony2fuji::kMetalLibSpatial, std::memory_order_release);
+                }
             } else {
                 NSLog(@"RawLab spatial Metal compilation failed: %@", spatialError);
             }
-            context.ready = context.resizePipeline && context.matrixExposurePipeline &&
-                context.baseLutPipeline && context.tonePipeline && context.noisePipeline &&
-                context.sharpenPipeline && context.defringePipeline && context.dehazePipeline &&
-                context.clarityPipeline && context.textureBlurHPipeline &&
-                context.textureApplyVPipeline && context.sharpenPrepHPipeline &&
-                context.sharpenPrepVPipeline && context.sharpenMaskHPipeline &&
-                context.sharpenApplyPipeline &&
-                context.geometryTransformPipeline && context.outputSharpen3x3Pipeline &&
-                context.quantizeTpdfUint8Pipeline && context.quantizeTpdfTexturePipeline &&
-                context.basicFieldGuidePipeline &&
-                context.spotHealCopyPipeline && context.spotHealApplyPipeline;
-            context.usedPrecompiledLibrary = coreLoaded.usedPrecompiled || spatialLoaded.usedPrecompiled;
-            {
-                MTLCompileOptions* options = sony2fuji::createSafeMetalCompileOptions(true);
-                const std::string effectsStdSource = metalEffectsCombinedShaderSource();
-                NSString* effectsSource = [NSString stringWithUTF8String:effectsStdSource.c_str()];
-                error = nil;
-                auto effectsLoaded = sony2fuji::loadMetalLibraryForName(
-                    context.device, "photo_effects", effectsSource, options, &error);
-                if (effectsLoaded.library) {
-                    context.effectsPipeline = sony2fuji::makeMetalComputePipeline(context.device, effectsLoaded, @"photoEffects");
-                    sony2fuji::commitMetalBinaryArchive(effectsLoaded);
-                } else {
-                    NSLog(@"RawLab effects Metal compilation failed: %@", error);
-                }
-                NSString* dcpSource = [source stringByAppendingString:[NSString stringWithUTF8String:sony2fuji::metalDcpShaderSource().c_str()]];
-                error = nil;
-                auto dcpLoaded = sony2fuji::loadMetalLibraryForName(
-                    context.device, "photo_dcp", dcpSource, options, &error);
-                if (dcpLoaded.library) {
-                    context.baseDcpPipeline = sony2fuji::makeMetalComputePipeline(context.device, dcpLoaded, @"baseAndDcp");
-                    sony2fuji::commitMetalBinaryArchive(dcpLoaded);
-                } else {
-                    NSLog(@"RawLab DCP Metal compilation failed: %@", error);
-                }
-            }
-            {
-                MTLCompileOptions* foOptions = sony2fuji::createSafeMetalCompileOptions(true);
-                const std::string foStdSource = std::string(sony2fuji::kMetalFilmOpticsKernelSource) +
-                    sony2fuji::kFilmOpticsSharedShaderBody + sony2fuji::kMetalFilmOpticsKernelsTail;
-                NSString* foSource = [NSString stringWithUTF8String:foStdSource.c_str()];
-                error = nil;
-                auto foLoaded = sony2fuji::loadMetalLibraryForName(
-                    context.device, "photo_film_optics", foSource, foOptions, &error);
-                if (foLoaded.library) {
-                    context.filmOpticsDownsamplePipeline = sony2fuji::makeMetalComputePipeline(context.device, foLoaded, @"filmOpticsDownsample");
-                    context.filmOpticsBlurHPipeline = sony2fuji::makeMetalComputePipeline(context.device, foLoaded, @"filmOpticsBlurH");
-                    context.filmOpticsBlurVPipeline = sony2fuji::makeMetalComputePipeline(context.device, foLoaded, @"filmOpticsBlurV");
-                    context.filmOpticsCompositePipeline = sony2fuji::makeMetalComputePipeline(context.device, foLoaded, @"filmOpticsComposite");
-                    sony2fuji::commitMetalBinaryArchive(foLoaded);
-                    context.filmOpticsDummyBuffer = [context.device newBufferWithLength:sizeof(float) * 4u
-                                                                               options:MTLResourceStorageModeShared];
-                } else {
-                    NSLog(@"RawLab film optics Metal compilation failed: %@", error);
-                }
-            }
+            context.spatialAttempted.store(true, std::memory_order_release);
         }
     });
-    return context;
+    return context.spatialReady.load(std::memory_order_acquire);
+}
+
+bool ensureMetalEffectsPipeline(MetalContext& context) {
+    if (!context.device || !context.ready) return false;
+    std::call_once(context.effectsOnce, [&] {
+        @autoreleasepool {
+            MTLCompileOptions* options = sony2fuji::createSafeMetalCompileOptions(true);
+            const std::string effectsStdSource = metalEffectsCombinedShaderSource();
+            NSString* effectsSource = [NSString stringWithUTF8String:effectsStdSource.c_str()];
+            NSError* error = nil;
+            auto effectsLoaded = sony2fuji::loadMetalLibraryForName(
+                context.device, "photo_effects", effectsSource, options, &error);
+            if (effectsLoaded.library) {
+                context.effectsPipeline = sony2fuji::makeMetalComputePipeline(context.device, effectsLoaded, @"photoEffects");
+                sony2fuji::commitMetalBinaryArchive(effectsLoaded);
+                if (context.effectsPipeline) {
+                    context.loadedLibraries.fetch_or(sony2fuji::kMetalLibEffects, std::memory_order_release);
+                }
+            } else {
+                NSLog(@"RawLab effects Metal compilation failed: %@", error);
+            }
+            context.effectsAttempted.store(true, std::memory_order_release);
+        }
+    });
+    return context.effectsPipeline != nil;
+}
+
+bool ensureMetalDcpPipeline(MetalContext& context) {
+    if (!context.device || !context.ready) return false;
+    std::call_once(context.dcpOnce, [&] {
+        @autoreleasepool {
+            MTLCompileOptions* options = sony2fuji::createSafeMetalCompileOptions(true);
+            NSString* source = [NSString stringWithUTF8String:kShaderSource.c_str()];
+            NSString* dcpSource = [source stringByAppendingString:[NSString stringWithUTF8String:sony2fuji::metalDcpShaderSource().c_str()]];
+            NSError* error = nil;
+            auto dcpLoaded = sony2fuji::loadMetalLibraryForName(
+                context.device, "photo_dcp", dcpSource, options, &error);
+            if (dcpLoaded.library) {
+                context.baseDcpPipeline = sony2fuji::makeMetalComputePipeline(context.device, dcpLoaded, @"baseAndDcp");
+                sony2fuji::commitMetalBinaryArchive(dcpLoaded);
+                if (context.baseDcpPipeline) {
+                    context.loadedLibraries.fetch_or(sony2fuji::kMetalLibDcp, std::memory_order_release);
+                }
+            } else {
+                NSLog(@"RawLab DCP Metal compilation failed: %@", error);
+            }
+            context.dcpAttempted.store(true, std::memory_order_release);
+        }
+    });
+    return context.baseDcpPipeline != nil;
+}
+
+bool ensureMetalFilmOpticsPipelines(MetalContext& context) {
+    if (!context.device || !context.ready) return false;
+    std::call_once(context.filmOpticsOnce, [&] {
+        @autoreleasepool {
+            MTLCompileOptions* foOptions = sony2fuji::createSafeMetalCompileOptions(true);
+            const std::string foStdSource = std::string(sony2fuji::kMetalFilmOpticsKernelSource) +
+                sony2fuji::kFilmOpticsSharedShaderBody + sony2fuji::kMetalFilmOpticsKernelsTail;
+            NSString* foSource = [NSString stringWithUTF8String:foStdSource.c_str()];
+            NSError* error = nil;
+            auto foLoaded = sony2fuji::loadMetalLibraryForName(
+                context.device, "photo_film_optics", foSource, foOptions, &error);
+            if (foLoaded.library) {
+                context.filmOpticsDownsamplePipeline = sony2fuji::makeMetalComputePipeline(context.device, foLoaded, @"filmOpticsDownsample");
+                context.filmOpticsBlurHPipeline = sony2fuji::makeMetalComputePipeline(context.device, foLoaded, @"filmOpticsBlurH");
+                context.filmOpticsBlurVPipeline = sony2fuji::makeMetalComputePipeline(context.device, foLoaded, @"filmOpticsBlurV");
+                context.filmOpticsCompositePipeline = sony2fuji::makeMetalComputePipeline(context.device, foLoaded, @"filmOpticsComposite");
+                sony2fuji::commitMetalBinaryArchive(foLoaded);
+                context.filmOpticsDummyBuffer = [context.device newBufferWithLength:sizeof(float) * 4u
+                                                                           options:MTLResourceStorageModeShared];
+                const bool ok = context.filmOpticsDownsamplePipeline && context.filmOpticsBlurHPipeline &&
+                    context.filmOpticsBlurVPipeline && context.filmOpticsCompositePipeline &&
+                    context.filmOpticsDummyBuffer;
+                context.filmOpticsReady.store(ok, std::memory_order_release);
+                if (ok) {
+                    context.loadedLibraries.fetch_or(sony2fuji::kMetalLibFilmOptics, std::memory_order_release);
+                }
+            } else {
+                NSLog(@"RawLab film optics Metal compilation failed: %@", error);
+            }
+            context.filmOpticsAttempted.store(true, std::memory_order_release);
+        }
+    });
+    return context.filmOpticsReady.load(std::memory_order_acquire);
 }
 
 bool checkedCount(uint32_t width, uint32_t height, size_t* count) {
@@ -1324,17 +1395,26 @@ bool renderPhotoMetalImpl(
             sony2fuji::GpuBackendFault::DeviceError,
             "Metal shader or pipeline initialization failed");
     }
-    if (renderParams.effects.active() && !context.effectsPipeline) {
+    if (renderParams.effects.active() && !ensureMetalEffectsPipeline(context)) {
         return failWith(sony2fuji::GpuFailureKind::Unsupported,
             sony2fuji::GpuBackendFault::UnsupportedCapability,
             "Metal photo effects pipeline unavailable");
     }
-    const bool filmOpticsReady = context.filmOpticsDownsamplePipeline && context.filmOpticsBlurHPipeline &&
-        context.filmOpticsBlurVPipeline && context.filmOpticsCompositePipeline && context.filmOpticsDummyBuffer;
-    if (renderParams.filmOptics.active() && !filmOpticsReady) {
+    if (renderParams.filmOptics.active() && !ensureMetalFilmOpticsPipelines(context)) {
         return failWith(sony2fuji::GpuFailureKind::Unsupported,
             sony2fuji::GpuBackendFault::UnsupportedCapability,
             "Metal film optics pipeline unavailable");
+    }
+    const bool needsSpatial = renderParams.spotHeal.active() ||
+        renderParams.localMasks.active() ||
+        renderParams.defringe.active() ||
+        renderParams.atmosphere.active() ||
+        (renderParams.sharpening > 0.0f && renderParams.sharpenV2.luminanceV2) ||
+        renderParams.chromaDenoise != 0;
+    if (needsSpatial && !ensureMetalSpatialPipelines(context)) {
+        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+            sony2fuji::GpuBackendFault::DeviceError,
+            "Metal spatial shader or pipeline initialization failed");
     }
 
     const float lutStrength = std::max(0.0f, std::min(2.0f, renderParams.lutStrength));
@@ -1350,7 +1430,7 @@ bool renderPhotoMetalImpl(
             sony2fuji::GpuBackendFault::UnsupportedCapability,
             "Cannot combine DCP look and 3D LUT in Metal pass");
     }
-    if (useDcp && !context.baseDcpPipeline) {
+    if (useDcp && !ensureMetalDcpPipeline(context)) {
         return failWith(sony2fuji::GpuFailureKind::Unsupported,
             sony2fuji::GpuBackendFault::UnsupportedCapability,
             "Metal DCP look pipeline unavailable");
@@ -4177,6 +4257,9 @@ bool MetalPhotoRenderer::lastUsedPrecompiledLibrary() const noexcept {
 bool MetalPhotoRenderer::hasPrecompiledLibrary() const noexcept {
     return hasEmbeddedMetalLibraries();
 }
+uint32_t MetalPhotoRenderer::loadedLibraryMask() noexcept {
+    return metalContext().loadedLibraries.load(std::memory_order_acquire);
+}
 
 size_t MetalPhotoRenderer::sourceCacheBytes() const noexcept {
     return impl_ ? impl_->sourceCacheBytes() : 0u;
@@ -4334,7 +4417,7 @@ bool renderPhotoMetal(
     return result;
 }
 
-PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t width, uint32_t height) noexcept {
+PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t width, uint32_t height, uint32_t requiredLibraries) noexcept {
     PhotoGpuCapabilities caps{};
     caps.compiled = true;
     @autoreleasepool {
@@ -4343,13 +4426,30 @@ PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t width, uint32_t height
             return caps;
         }
         caps.ready = true;
-        caps.supportsEffects = context.effectsPipeline != nil;
-        caps.supportsDcp = context.baseDcpPipeline != nil;
-        caps.supportsFilmOptics = context.filmOpticsDownsamplePipeline != nil &&
-            context.filmOpticsBlurHPipeline != nil &&
-            context.filmOpticsBlurVPipeline != nil &&
-            context.filmOpticsCompositePipeline != nil &&
-            context.filmOpticsDummyBuffer != nil;
+        if (requiredLibraries & kMetalLibSpatial) {
+            caps.supportsSpatial = ensureMetalSpatialPipelines(context);
+        } else {
+            caps.supportsSpatial = context.spatialAttempted.load(std::memory_order_acquire)
+                ? context.spatialReady.load(std::memory_order_acquire) : true;
+        }
+        if (requiredLibraries & kMetalLibEffects) {
+            caps.supportsEffects = ensureMetalEffectsPipeline(context);
+        } else {
+            caps.supportsEffects = context.effectsAttempted.load(std::memory_order_acquire)
+                ? (context.effectsPipeline != nil) : true;
+        }
+        if (requiredLibraries & kMetalLibDcp) {
+            caps.supportsDcp = ensureMetalDcpPipeline(context);
+        } else {
+            caps.supportsDcp = context.dcpAttempted.load(std::memory_order_acquire)
+                ? (context.baseDcpPipeline != nil) : true;
+        }
+        if (requiredLibraries & kMetalLibFilmOptics) {
+            caps.supportsFilmOptics = ensureMetalFilmOpticsPipelines(context);
+        } else {
+            caps.supportsFilmOptics = context.filmOpticsAttempted.load(std::memory_order_acquire)
+                ? context.filmOpticsReady.load(std::memory_order_acquire) : true;
+        }
         size_t pixelCount = 0;
         if (!checkedCount(width, height, &pixelCount)) {
             caps.dimensionsSupported = false;
@@ -4384,6 +4484,7 @@ bool MetalPhotoRenderer::lastRenderResident() const noexcept { return false; }
 bool MetalPhotoRenderer::lastSourceZeroCopy() const noexcept { return false; }
 bool MetalPhotoRenderer::lastUsedPrecompiledLibrary() const noexcept { return false; }
 bool MetalPhotoRenderer::hasPrecompiledLibrary() const noexcept { return false; }
+uint32_t MetalPhotoRenderer::loadedLibraryMask() noexcept { return 0; }
 size_t MetalPhotoRenderer::sourceCacheBytes() const noexcept { return 0; }
 size_t MetalPhotoRenderer::workspaceBytes() const noexcept { return 0; }
 void* MetalPhotoRenderer::metalDeviceHandle() const noexcept { return nullptr; }
@@ -4444,7 +4545,7 @@ bool renderPhotoMetal(
     return false;
 }
 
-PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t, uint32_t) noexcept {
+PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t, uint32_t, uint32_t) noexcept {
     return {};
 }
 

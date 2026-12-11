@@ -855,7 +855,9 @@ extension EditorModel {
             self.error=error.localizedDescription; return
         }
         if sdrFallback { candidate.hdr?.mode = .sdr }
-        var cameraHDR = info == nil ? try? HDRSourceInfo.probeRAW(url, processing: candidate.processing.core) : nil
+        // SDR RAW 打开时不在主线程同步做 LibRaw open_file / CIRAWFilter 探测，改在首帧后台渲染并行完成；
+        // 仅已保存 HDR 编辑态时同步探测以校验 ProRAW 解码版本与进入 HDR 打开分支。
+        var cameraHDR = (info == nil && candidate.isHDREditing) ? try? probeCameraRAWSource(url, candidate.processing.core) : nil
         guard !candidate.isHDREditing || info != nil || cameraHDR != nil else {
             self.error=L10n.text("此照片没有可编辑的 HDR 增益图。")
             return
@@ -872,7 +874,7 @@ extension EditorModel {
                 do { candidate = try RenderEngine.defaultSettings(for: url, sourceIsHDR: info != nil) }
                 catch { self.error = error.localizedDescription; return }
                 if sdrFallback { candidate.hdr?.mode = .sdr }
-                cameraHDR = info == nil ? try? HDRSourceInfo.probeRAW(url, processing: candidate.processing.core) : nil
+                cameraHDR = (info == nil && candidate.isHDREditing) ? try? probeCameraRAWSource(url, candidate.processing.core) : nil
             } catch {
                 self.error = error.localizedDescription
                 return
@@ -958,6 +960,7 @@ extension EditorModel {
     private func activateOpen(_ url: URL,record restoredRecord: MacPhotoEditRecord,settings candidate: Adjustments,
                               isHDR: Bool,cameraHDR: HDRSourceInfo?,neutral stagedNeutral: RenderedImage? = nil,result stagedResult: RenderedImage? = nil,
                               hdrEdge: Int? = nil,hdrSource: MacReferenceSource? = nil,sdrFallback: Bool = false) {
+        RenderEngine.warmDefaultLensDatabase()
         resetAITask()
         cancelViewportResize()
         committedEdit = restoredRecord
@@ -966,6 +969,11 @@ extension EditorModel {
         scheduler.setInteracting(false)
         sourceRevision = UUID()
         file = url; sourceIsHDR=isHDR; rawHDRSource=cameraHDR; neutral=stagedNeutral; result=stagedResult
+        if let cameraHDR {
+            probedCameraRAWCache = (referenceSource(url), candidate.processing.core, cameraHDR)
+        } else {
+            probedCameraRAWCache = nil
+        }
         pendingSDRFallbackNotice = sdrFallback
         sourceUsesSDRFallback = sdrFallback
         error=nil; previewOutdated=false; statusState = .none
@@ -989,7 +997,7 @@ extension EditorModel {
         clearSaveStatusLater()
         if let stagedResult {
             clearOpeningPreview()
-            scheduler.invalidatePending()
+            invalidateScheduledRenders()
             acceptedOriginalSource=referenceSource(url)
             if let hdrEdge, let hdrSource, hdrSource == acceptedOriginalSource, let stagedNeutral,
                stagedResult.hdr != nil {
