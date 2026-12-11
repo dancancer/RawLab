@@ -56,6 +56,16 @@ ImageData reference(const std::string& path, int quality, bool halfSize = false,
     return image;
 }
 
+double maxDifference(const ImageData& a, const ImageData& b) {
+    requirePass(a.pixels.size() == b.pixels.size(), "compared images have the same size");
+    double maximum = 0;
+    for (size_t i = 0; i < a.pixels.size(); ++i)
+        maximum = std::max({maximum, std::abs(double(a.pixels[i].r) - b.pixels[i].r),
+                            std::abs(double(a.pixels[i].g) - b.pixels[i].g),
+                            std::abs(double(a.pixels[i].b) - b.pixels[i].b)});
+    return maximum;
+}
+
 void samePixels(const ImageData& actual, const ImageData& expected, const char* message) {
     requirePass(actual.width == expected.width && actual.height == expected.height &&
           actual.pixels.size() == expected.pixels.size(), "demosaic dimensions match");
@@ -93,6 +103,11 @@ int main(int argc, char** argv) {
         samePixels(process(processor, options), expected, "v2 Bayer output matches explicit LibRaw VNG");
         options.bayerDemosaic = BayerDemosaicMethod::DHT;
         samePixels(process(processor, options), reference(path, 11), "DHT option selects LibRaw DHT rather than VNG");
+        options.bayerDemosaic = BayerDemosaicMethod::AAHD;
+        const auto aahd = reference(path, 12);
+        requirePass(maxDifference(aahd, expected) > 1e-4 && maxDifference(aahd, reference(path, -1)) > 1e-4,
+                    "LibRaw AAHD differs from VNG and from the released AHD selection on the fixture");
+        samePixels(process(processor, options), aahd, "AAHD option selects LibRaw AAHD (user_qual 12)");
 
         auto invalid = options;
         invalid.bayerDemosaic = static_cast<BayerDemosaicMethod>(99);
@@ -108,6 +123,9 @@ int main(int argc, char** argv) {
         options.bayerDemosaic = BayerDemosaicMethod::DHT;
         samePixels(process(processor, options), reference(path, 11, false, 0, &wb),
                    "white-balance reload preserves DHT and applies gains before demosaic");
+        options.bayerDemosaic = BayerDemosaicMethod::AAHD;
+        samePixels(process(processor, options), reference(path, 12, false, 0, &wb),
+                   "white-balance reload preserves AAHD and applies gains before demosaic");
         options.useCustomWhiteBalance = false;
         options.bayerDemosaic = BayerDemosaicMethod::VNG;
         samePixels(process(processor, options), expected, "camera white balance reset restores VNG pixels");
@@ -118,13 +136,23 @@ int main(int argc, char** argv) {
         samePixels(half, reference(path, 1, true), "VNG preserves half-size behavior");
         options.bayerDemosaic = BayerDemosaicMethod::DHT;
         samePixels(process(processor, options), half, "DHT does not introduce interpolation into half-size proxy");
+        options.bayerDemosaic = BayerDemosaicMethod::AAHD;
+        samePixels(process(processor, options), half, "AAHD does not introduce interpolation into half-size proxy");
+        options.bayerDemosaic = BayerDemosaicMethod::DHT;
         options.rawNoiseReduction = 1;
         samePixels(process(processor, options), reference(path, 11, false, 1),
                    "enabled FBDD forces full-size DHT processing despite half-size request");
+        options.bayerDemosaic = BayerDemosaicMethod::AAHD;
+        samePixels(process(processor, options), reference(path, 12, false, 1),
+                   "enabled FBDD forces full-size AAHD processing despite half-size request");
         float previewEv = 0.0f;
         options.rawNoiseReduction = 3;
         requirePass(processor.estimatePreviewExposure(options, previewEv) == ErrorCode::InvalidFormat,
               "preview exposure estimate rejects an out-of-range FBDD level like process()");
+        options.rawNoiseReduction = 0;
+        options.halfSize = false;
+        options.bayerDemosaic = BayerDemosaicMethod::VNG;
+        samePixels(process(processor, options), expected, "switching AAHD back to VNG restores original pixels");
 
         options = RAWProcessOptions{};
         options.applyBaselineExposure = false;
@@ -136,6 +164,9 @@ int main(int argc, char** argv) {
         samePixels(process(processor, options), linearExpected, "DHT selection leaves LinearRaw unchanged");
         options.bayerDemosaic = BayerDemosaicMethod::VNG;
         samePixels(process(processor, options), linearExpected, "VNG selection leaves LinearRaw unchanged");
+        options.bayerDemosaic = BayerDemosaicMethod::AAHD;
+        samePixels(process(processor, options), linearExpected, "AAHD selection leaves LinearRaw unchanged");
+        options.bayerDemosaic = BayerDemosaicMethod::VNG;
         options.rawNoiseReduction = 1;
         float linearEv = 0.0f;
         requirePass(processor.estimatePreviewExposure(options, linearEv) == ErrorCode::InvalidFormat,
@@ -166,6 +197,8 @@ int main(int argc, char** argv) {
             samePixels(process(processor, options), xtrans, "VNG selection cannot bypass X-Trans interpolation");
             options.bayerDemosaic = BayerDemosaicMethod::DHT;
             samePixels(process(processor, options), xtrans, "DHT selection preserves the X-Trans path");
+            options.bayerDemosaic = BayerDemosaicMethod::AAHD;
+            samePixels(process(processor, options), xtrans, "AAHD selection preserves the X-Trans path");
         }
         return 0;
     } catch (const std::exception& error) {
