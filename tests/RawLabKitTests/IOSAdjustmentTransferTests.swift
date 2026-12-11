@@ -525,8 +525,16 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         let partial = try IOSAdjustmentTransfer.capture(scope: .custom([.look, .contrast]), snapshot: state(source), context: raw)
         let independent = try IOSAdjustmentTransfer.prepare(payload: partial, target: state(), context: raw)
         XCTAssertTrue(
-            independent.settings.lutID == "recipe-lut:hamada_daylight_v2" && independent.settings.masterRecipeID == nil,
-            "Partial recipe look becomes an independent LUT"
+            independent.settings.lutID == nil && independent.settings.masterRecipeID == nil,
+            "Partial v5 white-box recipe look downgrades to neutral"
+        )
+        var legacySource = source
+        legacySource.setTransferRecipe("hamada_daylight_v2", settingsVersion: 4)
+        let legacyPartial = try IOSAdjustmentTransfer.capture(scope: .custom([.look, .contrast]), snapshot: state(legacySource), context: raw)
+        let legacyIndependent = try IOSAdjustmentTransfer.prepare(payload: legacyPartial, target: state(), context: raw)
+        XCTAssertTrue(
+            legacyIndependent.settings.lutID == "recipe-lut:hamada_daylight_v2" && legacyIndependent.settings.masterRecipeID == nil,
+            "Partial legacy v4 recipe look remains an independent LUT"
         )
         let full = try IOSAdjustmentTransfer.capture(scope: .all, snapshot: state(source), context: raw)
         let copied = try IOSAdjustmentTransfer.prepare(payload: full, target: state(), context: raw)
@@ -958,7 +966,8 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         let lutRaster = try IOSAdjustmentTransfer.capture(scope: .standard, snapshot: state(lutJpeg), context: raster)
         let detached = try IOSAdjustmentTransfer.prepare(payload: lutRaster, target: state(recipeTarget), context: rawLens)
         XCTAssertTrue(
-            detached.settings.whiteBalanceMode == .custom && detached.settings.temperature == 5200 && detached.settings.tint == 15,
+            detached.settings.whiteBalanceMode == .custom && detached.settings.temperature == 5200 &&
+                detached.settings.tint == 10 + MasterRecipe.hamadaDaylightV2.tintDelta,
             "Detaching RAW recipe with non-recipe raster paste preserves effective target WB instead of resetting to camera"
         )
     }

@@ -1104,5 +1104,73 @@ struct EditorCoordinatorTests {
         check(coordinator.adjustmentSheet == .copy,
               "Restoring look availability re-enables coordinator.requestAdjustmentAction(.copy)")
         coordinator.adjustmentSheet = nil
+
+        // 8. v5 master recipe draft projection preserves calibration, selectiveColor, filmOptics, and grain (without clobbering vignette)
+        var v5Base = RawSettings.default
+        v5Base.setExactEditingEffect(.vignetteAmount, to: -22)
+        coordinator.settings = v5Base
+        coordinator.selectEditorTool(.recipe)
+        let cinestill = MasterRecipe.recipe(for: "cinestill_800t")!
+        let sakai = MasterRecipe.recipe(for: "takahiro_sakai_blue")!
+        var applyCinestill = coordinator.workingSettings
+        applyCinestill.applyMasterRecipe(cinestill)
+        coordinator.workingSettings = applyCinestill
+        check(coordinator.workingSettings.masterRecipeID == cinestill.id &&
+              coordinator.workingSettings.masterRecipeSettingsVersion == 5 &&
+              coordinator.workingSettings.calibrationSettings == (cinestill.calibration ?? CameraCalibrationSettings()) &&
+              coordinator.workingSettings.selectiveColorSettings == (cinestill.selectiveColor ?? SelectiveColorSettings()) &&
+              coordinator.workingSettings.filmOpticsSettings == (cinestill.filmOptics ?? FilmOpticsSettings()) &&
+              coordinator.workingSettings.effectSettings.grainAmount == (cinestill.grain?.amount ?? 0) &&
+              coordinator.workingSettings.effectSettings.grainSize == (cinestill.grain?.size ?? 25) &&
+              coordinator.workingSettings.effectSettings.grainRoughness == (cinestill.grain?.roughness ?? 50) &&
+              coordinator.workingSettings.effectSettings.grainToneCurve == (cinestill.grain?.toneCurve ?? .legacy) &&
+              coordinator.workingSettings.effectSettings.grainFormatPreset == (cinestill.grain?.formatPreset ?? .custom) &&
+              coordinator.workingSettings.effectSettings.vignetteAmount == -22,
+              "Applying v5 master recipe in .recipe draft projects calibration, selectiveColor, filmOptics, and grain while preserving vignette")
+
+        // Switching to a second v5 recipe without halation/grain in the same draft must clear the first recipe's filmOptics/grain
+        var switchSakai = coordinator.workingSettings
+        switchSakai.applyMasterRecipe(sakai)
+        coordinator.workingSettings = switchSakai
+        check(coordinator.workingSettings.masterRecipeID == sakai.id &&
+              coordinator.workingSettings.filmOpticsSettings == (sakai.filmOptics ?? FilmOpticsSettings()) &&
+              coordinator.workingSettings.effectSettings.grainAmount == (sakai.grain?.amount ?? 0) &&
+              coordinator.workingSettings.effectSettings.vignetteAmount == -22,
+              "Switching between v5 recipes inside one .recipe draft does not leak prior recipe's filmOptics or grain")
+
+        // Re-select CineStill 800T, commit, set strength=0.5, then detach via .film draft and verify scaled v5 values survive
+        var reapplyCinestill = coordinator.workingSettings
+        reapplyCinestill.applyMasterRecipe(cinestill)
+        coordinator.workingSettings = reapplyCinestill
+        coordinator.applyEditorDraft()
+        check(coordinator.settings.calibrationSettings == (cinestill.calibration ?? CameraCalibrationSettings()) &&
+              coordinator.settings.selectiveColorSettings == (cinestill.selectiveColor ?? SelectiveColorSettings()) &&
+              coordinator.settings.filmOpticsSettings == (cinestill.filmOptics ?? FilmOpticsSettings()) &&
+              coordinator.settings.effectSettings.grainAmount == (cinestill.grain?.amount ?? 0) &&
+              coordinator.settings.effectSettings.vignetteAmount == -22,
+              "Committing .recipe draft persists all v5 fields while preserving vignette")
+
+        coordinator.settings.strength = 0.5
+        let expectedScaledCal = coordinator.settings.renderCalibrationSettings
+        let expectedScaledSC = coordinator.settings.renderSelectiveColorSettings
+        let expectedScaledOptics = coordinator.settings.renderFilmOpticsSettings
+        let expectedScaledGrain = coordinator.settings.renderEffectSettings.grainAmount
+        coordinator.selectEditorTool(.film)
+        var detachToFilm = coordinator.workingSettings
+        let resetCtx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: RawSettings.default.exposureMode,
+                                               cameraTemperature: 5500, cameraTint: 0, analogAvailable: true)
+        check(detachToFilm.clearMasterRecipe(context: resetCtx) == nil,
+              "clearMasterRecipe succeeds for v5 recipe at strength=0.5")
+        detachToFilm.lutID = "builtin:provia"
+        coordinator.workingSettings = detachToFilm
+        coordinator.applyEditorDraft()
+        check(coordinator.settings.masterRecipeID == nil &&
+              coordinator.settings.lutID == "builtin:provia" &&
+              coordinator.settings.calibrationSettings == expectedScaledCal &&
+              coordinator.settings.selectiveColorSettings == expectedScaledSC &&
+              coordinator.settings.filmOpticsSettings == expectedScaledOptics &&
+              abs(coordinator.settings.effectSettings.grainAmount - expectedScaledGrain) < 1e-6 &&
+              coordinator.settings.effectSettings.vignetteAmount == -22,
+              "Detaching v5 recipe at strength=0.5 inside .film draft preserves materialized calibration, selectiveColor, filmOptics, grain, and untouched vignette")
     }
 }

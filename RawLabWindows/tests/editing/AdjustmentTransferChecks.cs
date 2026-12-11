@@ -547,7 +547,12 @@ internal static class AdjustmentTransferChecks
         Check(AdjustmentTransfer.Capture(AdjustmentScope.All,legacyResult,context).Source.Recipe!.SettingsVersion==2,
             "Recapture preserves the explicitly stored legacy HSL semantics");
         var partial=Prepare(Copy(source,F.Look),defaults,context);
-        Check(partial.Settings.MasterRecipeID==null && partial.Look=="recipe-lut:"+recipe.Id,"partial recipe look becomes independent LUT");
+        Check(partial.Settings.MasterRecipeID==null && partial.Look==null,"partial v5 white-box recipe look becomes neutral");
+        var v4PartialPayload=new AdjustmentPayload(
+            new AdjustmentSource("v4-partial",true,3,new AdjustmentRecipeContext(recipe.Id,.5,4)),
+            new Dictionary<F,JsonElement> { [F.Look]=Value(new { kind="recipe", id=recipe.Id }) });
+        var v4Partial=Prepare(v4PartialPayload,defaults,context);
+        Check(v4Partial.Settings.MasterRecipeID==null && v4Partial.Look=="recipe-lut:"+recipe.Id,"partial v4 recipe look becomes independent LUT");
         source.Set(Parameter.Strength,0);
         var modified=AdjustmentTransfer.Capture(AdjustmentScope.Modified,Edit(source),context);
         Check(modified.Fields.Contains(F.Exposure),"zero strength does not hide logical edits");
@@ -676,7 +681,8 @@ internal static class AdjustmentTransferChecks
         var globalOnlyNeutralRecipe = recipe with {
             ExposureDelta = 0, ShadowsDelta = 0, HighlightsDelta = 0, ContrastDelta = 0, SaturationDelta = 0, TintDelta = 0,
             Hsl = new(new double[8], new double[8], new double[8]),
-            Tone = new(), Atmosphere = new(), Grading = new(), Curve = new()
+            Tone = new(), Atmosphere = new(), Grading = new(), Curve = new(),
+            Calibration = new(), SelectiveColor = new(), FilmOptics = new(), Grain = new()
         };
         var globalOnlyTarget = new Adjustments();
         globalOnlyTarget.ResolveWhiteBalance((5200, 8));

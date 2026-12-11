@@ -100,11 +100,11 @@ extension RawEditorViewModel {
 
     func lutURL(for settings: RawSettings) -> URL? {
         if settings.isHDREditing { return nil }
-        if let id = settings.masterRecipeID { return MasterRecipe.recipe(for: id)?.lutURL() }
+        if let id = settings.masterRecipeID { return MasterRecipe.recipe(for: id)?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) }
         guard let lutID = settings.lutID else {
             return nil
         }
-        if lutID.hasPrefix("recipe-lut:") { return MasterRecipe.recipe(for: String(lutID.dropFirst("recipe-lut:".count)))?.lutURL() }
+        if lutID.hasPrefix("recipe-lut:") { return MasterRecipe.recipe(for: String(lutID.dropFirst("recipe-lut:".count)))?.legacyLutURL() }
         guard let url = lutMap[lutID]?.sourceURL, FileManager.default.isReadableFile(atPath: url.path) else { return nil }
         return url
     }
@@ -176,13 +176,20 @@ extension RawEditorViewModel {
     func includeIndependentRecipeLook(_ settings: RawSettings) {
         guard let id = settings.lutID, id.hasPrefix("recipe-lut:"),
               let recipe = MasterRecipe.recipe(for: String(id.dropFirst("recipe-lut:".count))),
-              let url = recipe.lutURL(), FileManager.default.isReadableFile(atPath: url.path),
+              let url = recipe.legacyLutURL(), FileManager.default.isReadableFile(atPath: url.path),
               !availableLUTs.contains(where: { $0.id == id }) else { return }
         availableLUTs.append(.init(id: id, name: L10n.text(recipe.name)))
     }
 
     func isLookAvailable(for settings: RawSettings) -> Bool {
         if settings.isHDREditing { return settings.hdr?.missingResourceMessage == nil }
+        if let id = settings.masterRecipeID {
+            guard let recipe = MasterRecipe.recipe(for: id) else { return false }
+            if let url = recipe.lutURL(forSettingsVersion: settings.recipeSettingsVersion) {
+                return FileManager.default.isReadableFile(atPath: url.path)
+            }
+            return recipe.isLookAvailable(forSettingsVersion: settings.recipeSettingsVersion)
+        }
         guard settings.hasLook else { return true }
         guard let url = lutURL(for: settings) else { return false }
         return FileManager.default.isReadableFile(atPath: url.path)

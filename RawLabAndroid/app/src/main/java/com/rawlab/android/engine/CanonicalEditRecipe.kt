@@ -141,6 +141,11 @@ private fun EditSettings.encodeSdrCore(
 
     val grading = renderColorGrading
     val colorGradingObj = colorGradingJson(grading, allowV2 = true)
+    val effectiveCalibration = renderCalibration
+    val effectiveSelectiveColor = renderSelectiveColor
+    val effectiveFilmOptics = renderFilmOptics
+    val effectiveEffects = renderEffects
+    val effectiveTexture = renderTexture
 
     val lensObj = JSONObject()
         .put("distortion", lens.distortion)
@@ -238,8 +243,8 @@ private fun EditSettings.encodeSdrCore(
             .put("white_point", renderWhitePoint.toDouble() / 100.0)
             .put("curve", curveObject))
         .put("color", JSONObject().put("vibrance", renderVibrance.toDouble() / 100.0).apply {
-            if (!calibration.isDefault) {
-                put("calibration", with(calibration) {
+            if (!effectiveCalibration.isDefault) {
+                put("calibration", with(effectiveCalibration) {
                     JSONObject().put("shadow_tint", shadowTint.toDouble())
                         .put("red_hue", redHue.toDouble()).put("red_saturation", redSaturation.toDouble())
                         .put("green_hue", greenHue.toDouble()).put("green_saturation", greenSaturation.toDouble())
@@ -259,10 +264,10 @@ private fun EditSettings.encodeSdrCore(
                         .put("variance", sw.variance.toDouble()).put("enabled", sw.enabled)
                 })))
             }
-            if (!selectiveColor.isDefault) {
-                put("selective_color", JSONObject().put("method", selectiveColor.method.wireValue)
+            if (!effectiveSelectiveColor.isDefault) {
+                put("selective_color", JSONObject().put("method", effectiveSelectiveColor.method.wireValue)
                     .put("bands", JSONObject().apply {
-                        selectiveColor.bands.asMap().forEach { (k, b) ->
+                        effectiveSelectiveColor.bands.asMap().forEach { (k, b) ->
                             put(k, JSONObject().put("cyan", b.cyan.toDouble()).put("magenta", b.magenta.toDouble())
                                 .put("yellow", b.yellow.toDouble()).put("black", b.black.toDouble()))
                         }
@@ -287,30 +292,30 @@ private fun EditSettings.encodeSdrCore(
             .put("hue", hslAxisJson(0))
             .put("saturation", hslAxisJson(8))
             .put("lightness", hslAxisJson(16)))
-        .put("effects", effectsJson(effects)
+        .put("effects", effectsJson(effectiveEffects)
             .put("clarity", renderClarity.toDouble() / 100.0)
             .put("dehaze", renderDehaze.toDouble() / 100.0).apply {
-                if (texture != 0f) put("texture", texture.toDouble() / 100.0)
-                if (effects.grainToneCurve != com.rawlab.android.settings.GrainToneCurve.LEGACY) {
-                    put("grain_tone_curve", effects.grainToneCurve.wireValue)
+                if (effectiveTexture != 0f) put("texture", effectiveTexture.toDouble() / 100.0)
+                if (effectiveEffects.grainToneCurve != com.rawlab.android.settings.GrainToneCurve.LEGACY) {
+                    put("grain_tone_curve", effectiveEffects.grainToneCurve.wireValue)
                 }
-                if (effects.grainFormatPreset != com.rawlab.android.settings.GrainFormatPreset.CUSTOM) {
-                    put("grain_format_preset", effects.grainFormatPreset.wireValue)
+                if (effectiveEffects.grainFormatPreset != com.rawlab.android.settings.GrainFormatPreset.CUSTOM) {
+                    put("grain_format_preset", effectiveEffects.grainFormatPreset.wireValue)
                 }
-                val hasHalation = filmOptics.halationAmount != 0f || filmOptics.halationThreshold != 75f ||
-                    filmOptics.halationRadius != 35f || filmOptics.halationHue != 0f
+                val hasHalation = effectiveFilmOptics.halationAmount != 0f || effectiveFilmOptics.halationThreshold != 75f ||
+                    effectiveFilmOptics.halationRadius != 35f || effectiveFilmOptics.halationHue != 0f
                 if (hasHalation) {
-                    put("halation", JSONObject().put("amount", filmOptics.halationAmount.toDouble())
-                        .put("threshold", filmOptics.halationThreshold.toDouble())
-                        .put("radius", filmOptics.halationRadius.toDouble())
-                        .put("hue", filmOptics.halationHue.toDouble()))
+                    put("halation", JSONObject().put("amount", effectiveFilmOptics.halationAmount.toDouble())
+                        .put("threshold", effectiveFilmOptics.halationThreshold.toDouble())
+                        .put("radius", effectiveFilmOptics.halationRadius.toDouble())
+                        .put("hue", effectiveFilmOptics.halationHue.toDouble()))
                 }
-                val hasBloom = filmOptics.bloomAmount != 0f || filmOptics.bloomThreshold != 70f ||
-                    filmOptics.bloomRadius != 40f
+                val hasBloom = effectiveFilmOptics.bloomAmount != 0f || effectiveFilmOptics.bloomThreshold != 70f ||
+                    effectiveFilmOptics.bloomRadius != 40f
                 if (hasBloom) {
-                    put("bloom", JSONObject().put("amount", filmOptics.bloomAmount.toDouble())
-                        .put("threshold", filmOptics.bloomThreshold.toDouble())
-                        .put("radius", filmOptics.bloomRadius.toDouble()))
+                    put("bloom", JSONObject().put("amount", effectiveFilmOptics.bloomAmount.toDouble())
+                        .put("threshold", effectiveFilmOptics.bloomThreshold.toDouble())
+                        .put("radius", effectiveFilmOptics.bloomRadius.toDouble()))
                 }
             })
         .put("denoise", denoiseObj)
@@ -341,11 +346,11 @@ private fun EditSettings.encodeSdrCore(
     }
 
     val activeV22 = !localMasks.isDefault || !spotHeal.isDefault
-    val activeV14 = !calibration.isDefault || !pointColor.isDefault || !selectiveColor.isDefault ||
-        !bwMixer.isDefault || texture != 0f || !sharpenV2.isDefault || lens.hasDefringe ||
-        !filmOptics.isDefault ||
-        effects.grainToneCurve != com.rawlab.android.settings.GrainToneCurve.LEGACY ||
-        effects.grainFormatPreset != com.rawlab.android.settings.GrainFormatPreset.CUSTOM
+    val activeV14 = !effectiveCalibration.isDefault || !pointColor.isDefault || !effectiveSelectiveColor.isDefault ||
+        !bwMixer.isDefault || effectiveTexture != 0f || !sharpenV2.isDefault || lens.hasDefringe ||
+        !effectiveFilmOptics.isDefault ||
+        effectiveEffects.grainToneCurve != com.rawlab.android.settings.GrainToneCurve.LEGACY ||
+        effectiveEffects.grainFormatPreset != com.rawlab.android.settings.GrainFormatPreset.CUSTOM
     val activeV012 = includeSessionState || renderCurve.hasV2Extensions || grading.hasV2Extensions ||
         rasterRelativeWb || outputSharpening != OutputSharpening.OFF
     val root = JSONObject()

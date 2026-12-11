@@ -28,7 +28,8 @@ extension RawEditorViewModel {
                 uniquingKeysWith: { first, _ in first }
             )
             let recipes = MasterRecipe.allRecipes.filter {
-                $0.lutURL().map { fileManager.isReadableFile(atPath: $0.path) } == true
+                if let url = $0.lutURL() { return fileManager.isReadableFile(atPath: url.path) }
+                return $0.isLookAvailable()
             }
             let lookIDs = Set(available.map { $0.isCustom ? $0.id : "builtin:\($0.sourceURL.lastPathComponent)" })
                 .union(recipes.map { "recipe:\($0.id)" })

@@ -56,10 +56,10 @@ final class IOSHDRBatchPreparation {
         try format.validateHDRHEIF()
         let look: URL?
         if settings.isHDREditing { look=nil }
-        else if let recipe=settings.masterRecipeID { look=MasterRecipe.recipe(for:recipe)?.lutURL() }
-        else if let id=settings.lutID,id.hasPrefix("recipe-lut:") { look=MasterRecipe.recipe(for:String(id.dropFirst("recipe-lut:".count)))?.lutURL() }
+        else if let recipe=settings.masterRecipeID { look=MasterRecipe.recipe(for:recipe)?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) }
+        else if let id=settings.lutID,id.hasPrefix("recipe-lut:") { look=MasterRecipe.recipe(for:String(id.dropFirst("recipe-lut:".count)))?.legacyLutURL() }
         else { look=settings.lutID.flatMap { looks[$0] } }
-        guard !settings.hasLook || look != nil else { throw BatchExportError.target(L10n.text("目标所需的外观不可用，请先导入外观。")) }
+        guard !settings.requiresLUTFile || look != nil else { throw BatchExportError.target(L10n.text("目标所需的外观不可用，请先导入外观。")) }
         let hash=try PhotoIdentity.cachedFallback(for:target.sourceURL).contentIdentifier!
         return BatchFrozenSettings(ordinal:ordinal,settings:settings,inputSHA256:hash,lookURL:look,
             lookSHA256:try look.flatMap { try PhotoIdentity.cachedFallback(for:$0).contentIdentifier },

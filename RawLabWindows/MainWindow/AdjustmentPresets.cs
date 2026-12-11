@@ -11,7 +11,8 @@ public partial class MainWindow
             ? documentController.Settings.HDR is not { Mode: HDRMode.Hdr } hdr ||
               hdr.LookSettings.AssetIsAvailable(documentController.Paths.HdrLooksDirectory)
             : !previewController.LookDegraded &&
-              (documentController.Settings.Recipe is not { } recipe || File.Exists(recipe.LutPath)));
+              (documentController.Settings.MasterRecipeID == null ||
+               documentController.Settings.Recipe?.IsLookAvailable(documentController.Settings.MasterRecipeSettingsVersion) == true));
 
     internal bool CanCapturePresetPhoto =>
         documentController.File != null &&

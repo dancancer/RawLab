@@ -256,8 +256,28 @@ public static class AdjustmentFields
         AdjustmentField.SCurve, AdjustmentField.BlackPoint, AdjustmentField.WhitePoint, AdjustmentField.Vibrance, AdjustmentField.Clarity, AdjustmentField.Dehaze };
     public static readonly IReadOnlySet<AdjustmentField> RefinementObjects = new HashSet<AdjustmentField> {
         AdjustmentField.Curve, AdjustmentField.GradingShadows, AdjustmentField.GradingMidtones, AdjustmentField.GradingHighlights };
-    public static IReadOnlySet<AdjustmentField> DependenciesForRecipe(int version) => version >= 4
-        ? RecipeDependencies.Concat(RefinementScalars).Concat(RefinementObjects).ToHashSet() : RecipeDependencies;
+    public static readonly IReadOnlySet<AdjustmentField> V5SignedScalars = new HashSet<AdjustmentField> {
+        AdjustmentField.Texture, AdjustmentField.CalibrationShadowTint, AdjustmentField.CalibrationRedHue,
+        AdjustmentField.CalibrationRedSaturation, AdjustmentField.CalibrationGreenHue, AdjustmentField.CalibrationGreenSaturation,
+        AdjustmentField.CalibrationBlueHue, AdjustmentField.CalibrationBlueSaturation
+    };
+    public static readonly IReadOnlySet<AdjustmentField> V5UnsignedScalars = new HashSet<AdjustmentField> {
+        AdjustmentField.HalationAmount, AdjustmentField.BloomAmount, AdjustmentField.GrainAmount
+    };
+    public static readonly IReadOnlySet<AdjustmentField> V5RefinementScalars = V5SignedScalars.Concat(V5UnsignedScalars).ToHashSet();
+    public static readonly IReadOnlySet<AdjustmentField> V5ConfigFields = new HashSet<AdjustmentField> {
+        AdjustmentField.CurveApplyToLuminosity, AdjustmentField.GradingBlending, AdjustmentField.GradingBalance,
+        AdjustmentField.HalationThreshold, AdjustmentField.HalationRadius, AdjustmentField.HalationHue,
+        AdjustmentField.BloomThreshold, AdjustmentField.BloomRadius,
+        AdjustmentField.GrainSize, AdjustmentField.GrainRoughness, AdjustmentField.GrainToneCurve, AdjustmentField.GrainFormatPreset
+    };
+    public static IReadOnlySet<AdjustmentField> DependenciesForRecipe(int version)
+    {
+        var deps = RecipeDependencies.ToHashSet();
+        if (version >= 4) { deps.UnionWith(RefinementScalars); deps.UnionWith(RefinementObjects); }
+        if (version >= 5) { deps.UnionWith(V5RefinementScalars); deps.UnionWith(V5ConfigFields); deps.Add(AdjustmentField.SelectiveColor); }
+        return deps;
+    }
     public static (double Min, double Max)? Range(this AdjustmentField field)
     {
         var proto = field.Spec().Protocol;
@@ -582,7 +602,7 @@ public sealed class AdjustmentPayload
             if (Values.Keys.Any(field => field != AdjustmentField.HdrCameraDevelopment && !supported.Contains(field))) throw Invalid("hdr context");
         }
         if (Source.Recipe is {} recipe) {
-            if (string.IsNullOrEmpty(recipe.ID) || !double.IsFinite(recipe.Strength) || recipe.Strength is <0 or >2 || recipe.SettingsVersion is not (2 or 3 or 4)) throw Invalid("recipe");
+            if (string.IsNullOrEmpty(recipe.ID) || !double.IsFinite(recipe.Strength) || recipe.Strength is <0 or >2 || recipe.SettingsVersion is not (2 or 3 or 4 or 5)) throw Invalid("recipe");
             if (Number(this[AdjustmentField.Strength]) is {} strength && strength!=recipe.Strength) throw Invalid("recipe.strength");
         }
         foreach (var (field,value) in Values) if (!Enum.IsDefined(field) || !Valid(field,value)) throw Invalid(field.ToString());

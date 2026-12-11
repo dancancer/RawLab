@@ -1071,7 +1071,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
         let lutRaster = try MacAdjustmentTransfer.capture(scope: .standard, snapshot: state(Adjustments().resolvedForRaster, film: "builtin:PROVIA.cube"), context: raster)
         let detached = try MacAdjustmentTransfer.prepare(payload: lutRaster, target: state(recipeTarget), context: rawLens)
         XCTAssertTrue(
-            request(detached).temperature == 5200 && request(detached).tint == 13,
+            request(detached).temperature == 5200 && request(detached).tint == Float(8 + MasterRecipe.hamadaDaylightV2.tintDelta),
             "Detaching RAW recipe with non-recipe raster paste preserves effective target WB instead of resetting to camera"
         )
     }

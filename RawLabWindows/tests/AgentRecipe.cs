@@ -14,16 +14,20 @@ internal static class AgentRecipeTestTool
         var state=prepared.Settings;
         var raster=LibraryEntry.IsRaster(path);
         var request=prepared.Request(path,look,0,output,longEdge);
-        var hsl=state.RenderHsl.NativeConfig();var effects=state.Effects.NativeConfig();
+        var hsl=state.RenderHsl.NativeConfig();var renderEffects=state.RenderEffects;var effects=renderEffects.NativeConfig();
         var denoise=state.Denoise.NativeConfig();var geometry=state.Geometry.NativeConfig();
         var perspective=state.Geometry.NativePerspectiveConfig();
+        var calibration=state.RenderCalibration;calibration.Validate();
+        var selectiveColor=state.RenderSelectiveColor;selectiveColor.Validate();
+        var filmOptics=state.RenderFilmOptics;filmOptics.Validate();
         object whiteBalance=raster ? new {mode="none"} : request.WbMode==3
             ? new {mode="temperature",temperature_kelvin=request.Temperature,tint=request.Tint}
             : new {mode="camera"};
         var exposure=state.ExposureMode switch{0=>"scene",1=>"preview",2=>"sensor",_=>throw new ArgumentOutOfRangeException(nameof(settings))};
         var format=ExportFormatExtensions.FromPath(output) switch{ExportFormat.Jpeg=>"jpeg",ExportFormat.Png=>"png",ExportFormat.RenderedDng=>"dng",_=>throw new ArgumentOutOfRangeException(nameof(output))};
         object size=longEdge is {} edge ? new{mode="limit_long_edge",long_edge=edge} : new{mode="native"};
-        var atmosphere=state.RenderAtmosphere.NativeConfig();
+        var atmosphereSettings=state.RenderAtmosphere;
+        var atmosphere=atmosphereSettings.NativeConfig();
         var toneControls=state.RenderToneControls.NativeConfig();
         var tone=new Dictionary<string,object> {
             ["contrast"]=Math.Clamp(request.Contrast,0,2),["saturation"]=Math.Clamp(request.Saturation,0,2),
@@ -39,7 +43,7 @@ internal static class AgentRecipeTestTool
             edits=new{
                 exposure=new{mode=exposure,ev=request.ExposureEv,brightness=request.Brightness},
                 white_balance=whiteBalance,
-                look=new{path=look==null ? null : Path.GetFullPath(look),strength=(float)state[Parameter.Strength]},
+                look=new{path=look==null ? null : Path.GetFullPath(look),strength=look==null ? 1f : (float)Math.Clamp(state[Parameter.Strength],0,2)},
                 tone,
                 detail=new{sharpening=Math.Clamp(request.Sharpening,0,2)},
                 hsl=new{hue=hsl.Hue,saturation=hsl.Saturation,lightness=hsl.Lightness},
@@ -62,17 +66,61 @@ internal static class AgentRecipeTestTool
         var x3f=PhotoInput.IsX3f(path);
         var hasV2Curve=state.RenderCurve.HasV2Extensions;
         var hasV2Grading=state.RenderGrading.HasV2Extensions;
+        var hasHalation=!filmOptics.IsHalationDefault;
+        var hasBloom=!filmOptics.IsBloomDefault;
+        var hasV14Features=!calibration.IsDefault || !state.PointColor.IsDefault || !selectiveColor.IsDefault ||
+            !state.BwMixer.IsDefault || !state.SharpenV2.IsDefault || !filmOptics.IsDefault ||
+            atmosphereSettings.Texture!=0 || renderEffects.GrainToneCurve!=GrainToneCurve.Legacy ||
+            renderEffects.GrainFormatPreset!=GrainFormatPreset.Custom || state.Lens.HasDefringeSettings;
         var v2Schema=state.RenderCurve.HasFreeEndpointX ? 18 : 17;
-        if(!x3f && !hasV2Curve && !hasV2Grading && toneControls.Vibrance==0 && state.RenderGrading.IsDefault)return json;
+        if(!x3f && !hasV2Curve && !hasV2Grading && !hasV14Features && toneControls.Vibrance==0 && state.RenderGrading.IsDefault)return json;
         var result=System.Text.Json.Nodes.JsonNode.Parse(json)!;
-        if(hasV2Curve || hasV2Grading) {
+        if(hasV14Features) {
+            result["schema_version"]=20;
+        } else if(hasV2Curve || hasV2Grading) {
             result["schema_version"]=v2Schema;
         }
         if(x3f) {
-            result["schema_version"]=(hasV2Curve || hasV2Grading) ? v2Schema : 7;
+            result["schema_version"]=hasV14Features ? 20 : (hasV2Curve || hasV2Grading) ? v2Schema : 7;
             result["x3f_mode"]=state.X3fMode switch { X3fMode.Normal => "normal-v1", X3fMode.Legacy => "legacy", _ => throw new InvalidDataException("Invalid X3F rendering mode") };
         }
-        if(toneControls.Vibrance!=0) result["edits"]!["color"]=new System.Text.Json.Nodes.JsonObject { ["vibrance"]=toneControls.Vibrance };
+        if(toneControls.Vibrance!=0 || !calibration.IsDefault || !selectiveColor.IsDefault) {
+            var color=new System.Text.Json.Nodes.JsonObject { ["vibrance"]=toneControls.Vibrance };
+            if(!calibration.IsDefault) {
+                color["calibration"]=new System.Text.Json.Nodes.JsonObject {
+                    ["shadow_tint"]=calibration.ShadowTint, ["red_hue"]=calibration.RedHue, ["red_saturation"]=calibration.RedSaturation,
+                    ["green_hue"]=calibration.GreenHue, ["green_saturation"]=calibration.GreenSaturation,
+                    ["blue_hue"]=calibration.BlueHue, ["blue_saturation"]=calibration.BlueSaturation
+                };
+            }
+            if(!selectiveColor.IsDefault) {
+                var bands=new System.Text.Json.Nodes.JsonObject();
+                foreach(var kv in selectiveColor.Bands.AsMap()) {
+                    bands[kv.Key]=new System.Text.Json.Nodes.JsonObject {
+                        ["cyan"]=kv.Value.Cyan, ["magenta"]=kv.Value.Magenta,
+                        ["yellow"]=kv.Value.Yellow, ["black"]=kv.Value.Black
+                    };
+                }
+                color["selective_color"]=new System.Text.Json.Nodes.JsonObject {
+                    ["method"]=selectiveColor.Method.WireValue(), ["bands"]=bands
+                };
+            }
+            result["edits"]!["color"]=color;
+        }
+        if(atmosphereSettings.Texture!=0 || renderEffects.GrainToneCurve!=GrainToneCurve.Legacy ||
+            renderEffects.GrainFormatPreset!=GrainFormatPreset.Custom || hasHalation || hasBloom) {
+            var effectsObj=result["edits"]!["effects"]!.AsObject();
+            if(atmosphereSettings.Texture!=0) effectsObj["texture"]=atmosphereSettings.Texture / 100.0;
+            if(renderEffects.GrainToneCurve!=GrainToneCurve.Legacy) effectsObj["grain_tone_curve"]=renderEffects.GrainToneCurve.WireValue();
+            if(renderEffects.GrainFormatPreset!=GrainFormatPreset.Custom) effectsObj["grain_format_preset"]=renderEffects.GrainFormatPreset.WireValue();
+            if(hasHalation) effectsObj["halation"]=new System.Text.Json.Nodes.JsonObject {
+                ["amount"]=filmOptics.HalationAmount, ["threshold"]=filmOptics.HalationThreshold,
+                ["radius"]=filmOptics.HalationRadius, ["hue"]=filmOptics.HalationHue
+            };
+            if(hasBloom) effectsObj["bloom"]=new System.Text.Json.Nodes.JsonObject {
+                ["amount"]=filmOptics.BloomAmount, ["threshold"]=filmOptics.BloomThreshold, ["radius"]=filmOptics.BloomRadius
+            };
+        }
         if (!state.RenderGrading.IsDefault) {
             static System.Text.Json.Nodes.JsonObject WheelJson(ColorGradingWheel wheel) {
                 var node = new System.Text.Json.Nodes.JsonObject {

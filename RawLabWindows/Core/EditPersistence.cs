@@ -72,6 +72,13 @@ public sealed record AdjustmentSnapshot(
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool HDRCameraAIEnabled { get; init; }
     internal bool ActiveAIDenoise => HDR is { Mode: HDRMode.Hdr } ? HDRCameraAIEnabled : AIDenoiseEnabled;
+    internal bool HasLook => HDR?.Mode != HDRMode.Hdr && MasterRecipeID != null;
+    internal bool RequiresLutFile => HDR?.Mode != HDRMode.Hdr && MasterRecipeID != null &&
+        (MasterRecipe.Find(MasterRecipeID) is not { } recipe || recipe.LutFileNameForVersion(MasterRecipeSettingsVersion) != null);
+    internal bool RequiresLutFileFor(string? look) => HDR?.Mode != HDRMode.Hdr &&
+        (MasterRecipeID != null
+            ? MasterRecipe.Find(MasterRecipeID) is not { } recipe || recipe.LutFileNameForVersion(MasterRecipeSettingsVersion) != null
+            : look != null);
     public int MasterRecipeSettingsVersion { get; init; } = 3;
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public ToneControlsSettings? ToneControls { get; init; }

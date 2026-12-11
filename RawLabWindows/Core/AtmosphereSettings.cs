@@ -18,10 +18,10 @@ public sealed record AtmosphereSettings(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double Texture = 0)
 {
     [JsonIgnore] public bool IsIdentity => Clarity == 0 && Dehaze == 0 && Texture == 0;
-    public AtmosphereSettings Scaled(double strength) => new(
+    public AtmosphereSettings Scaled(double strength, bool scaleTexture = false) => new(
         Math.Clamp(Clarity * strength, -100, 100),
         Math.Clamp(Dehaze * strength, -100, 100),
-        Texture);
+        scaleTexture ? Math.Clamp(Texture * strength, -100, 100) : Texture);
     public double this[AtmosphereParameter id] => id switch {
         AtmosphereParameter.Clarity => Clarity, AtmosphereParameter.Dehaze => Dehaze,
         AtmosphereParameter.Texture => Texture,

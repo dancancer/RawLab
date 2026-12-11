@@ -115,10 +115,12 @@ internal static class CanonicalEditRecipe
 
         // Preserve Stage 1-4 (Exposure, WhiteBalance, Calibration, Highlights, Shadows, Defringe/Lens,
         // SpotHeal, Geometry, Denoise) while stripping Look/LUT and Stage 5+ tone/color/effects/masks.
+        var renderedCalibration = settings.RenderCalibration;
         snap = snap with
         {
             MasterRecipeID = null,
             MasterRecipeSettingsVersion = 3,
+            CameraCalibration = renderedCalibration.IsDefault ? null : renderedCalibration,
             Hsl = new HslSettings(),
             PointColor = null,
             SelectiveColor = null,
@@ -152,14 +154,14 @@ internal static class CanonicalEditRecipe
         var curve = settings.RenderCurve;
         var hsl = settings.RenderHsl;
         var geometry = settings.Geometry;
-        var effects = settings.Effects;
+        var effects = settings.RenderEffects;
         var denoise = settings.Denoise;
-        var calibration = settings.Calibration;
+        var calibration = settings.RenderCalibration;
         var pointColor = settings.PointColor;
-        var selectiveColor = settings.SelectiveColor;
+        var selectiveColor = settings.RenderSelectiveColor;
         var bwMixer = settings.BwMixer;
         var sharpenV2 = settings.SharpenV2;
-        var filmOptics = settings.FilmOptics;
+        var filmOptics = settings.RenderFilmOptics;
         var localMasks = settings.LocalMasks.NormalizedOrNull();
         var spotHeal = settings.SpotHeal.NormalizedOrNull();
 

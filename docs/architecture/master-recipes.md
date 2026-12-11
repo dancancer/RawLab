@@ -16,6 +16,7 @@ JSON schema version.
 | 2 | LUT, exposure, shadows, highlights, contrast, saturation and relative tint; saved HSL remains independent |
 | 3 | Version 2 controls plus the current visible HSL values |
 | 4 | Version 3 controls plus black/white point, vibrance, curve, three grading wheels, clarity and dehaze |
+| 5 | Version 4 controls (parametric white-box, no 3D LUT when `lutFileName` is `null`) plus texture, camera calibration, curve luminance flag & RGB channel curves, selective color, grading luminance/blending/balance, film optics (halation/bloom amounts) and film grain amount |
 
 Old macOS records without a marker use version 2 and fold the six additive
 defaults into their saved controls once. `legacyDefaults` freezes those original
@@ -24,13 +25,9 @@ Windows records without a marker use their already-released version 3 behavior.
 Explicit version 2 transfer payloads retain version 2 HSL behavior on every
 client. Unsupported versions are rejected.
 
-New catalog entries specify version 4 and complete `tone`, `curve`, `grading`
-and `atmosphere` objects, including identity values. Explicitly applying a v4
-recipe replaces these groups, the old six controls and HSL, resets the legacy
-S-curve amount to zero, and sets strength to 100%. Independent temperature,
-denoise, sharpening, lens, geometry, grain and vignette settings are preserved.
-Reapplying a recipe is the deliberate opt-in to new defaults; merely reopening
-an older edit does not upgrade it.
+New catalog entries specify version 5 (`lutFileName: null`, with `legacyLutFileName` retained for v2/v3/v4 legacy photo edits and independent `"recipe-lut:<id>"` looks) and complete `tone`, `atmosphere`, `calibration`, `curve`, `selectiveColor`, `grading`, `filmOptics` and `grain` objects, including identity values. Explicitly applying a v5 recipe replaces these groups, the old six controls and HSL, resets the legacy S-curve amount to zero, and sets strength to 100%. Independent temperature, denoise, sharpening, lens, geometry, point color, B&W mixer and vignette settings are preserved. Reapplying a recipe is the deliberate opt-in to new defaults; merely reopening an older edit does not upgrade it.
+
+Version 4 entries remain supported for legacy edits and fixtures (`Shared/fixtures/master-recipe-v4.json`). When a v5 recipe has `lutFileName: null`, detaching the recipe or partially transferring only `looks.reference` materializes all owned controls and resets the look reference to neutral instead of binding a legacy `.cube` LUT.
 
 ## Strength and visible controls
 
@@ -55,21 +52,29 @@ Changing strength never rewrites the controls stored in the photo.
 - The legacy S-curve amount also follows strength for v4. Custom mode suppresses
   that amount, as it does outside a recipe.
 
-At zero strength, all recipe-owned contributions are neutral. Independent
-effects and input processing remain active. A zero-strength recipe is therefore
-not a request to disable denoise, geometry or grain.
+At zero strength, all recipe-owned contributions are neutral (including v5
+`filmOptics` amounts and film `grain.amount`). Independent effects and input
+processing remain active: a zero-strength recipe is therefore not a request to
+disable denoise, geometry, lens correction, point color, B&W mixer, vignette, or
+(for legacy v2–v4 records) grain.
 
-LUT strength above 100% retains the existing extrapolation between the neutral
-and LUT outputs. It can amplify local color reversals in a LUT, including cyan
-patches in bright skin tones. A monotone adjustment curve and CPU/GPU parity do
-not guarantee acceptable color at these strengths. Inspect high-strength output
-visually; the v4 parameter refinement does not change this LUT behavior.
+For legacy v2–v4 records with a `.cube` LUT, strength above 100% retains the
+existing extrapolation between the neutral and LUT outputs. It can amplify local
+color reversals in a LUT, including cyan patches in bright skin tones. A
+monotone adjustment curve and CPU/GPU parity do not guarantee acceptable color
+at these strengths. Inspect high-strength output visually. Pure white-box v5
+recipes (`lutFileName: null`) scale only their parametric controls without 3D
+LUT extrapolation.
 
 ## Transfer, presets, batch and Agent
 
 A complete recipe transfer preserves logical values, strength and settings
-version. Completeness is version-dependent: v4 also requires all new owned
-fields. Partial transfer materializes the selected effective values once. When
+version. Completeness is version-dependent: v2–v3 require base controls and all
+24 HSL fields; v4 additionally requires tone/atmosphere/curve/grading controls;
+v5 additionally requires texture, camera calibration, curve luminance flag,
+selective color, grading blending/balance, film optics, and grain controls.
+Partial transfer materializes the selected effective values once (and for v5
+downgrades the look reference to `neutral` instead of `recipe_lut`). When
 the destination retains a recipe context, the adapter solves for representable
 logical values and verifies the result; a context change preserves unselected
 effective values. Unrepresentable values are rejected instead of silently
@@ -92,11 +97,26 @@ nonphotographic content and scenes outside a recipe's stated target. Handle
 embedded ICC profiles before comparing reference appearance. Keep originals
 read-only and reference inventories outside the repository.
 
-The v4 catalog retains all existing LUTs and HSL values. Curves, endpoint controls
-and weak grading separate adjustments formerly concentrated in global contrast,
-saturation and tint:
+### Current v5 white-box catalog
 
-| Recipe | Refinement |
+All 14 bundled catalog entries use `settingsVersion: 5` and `lutFileName: null`
+(enforced by catalog validation), with `legacyLutFileName` retained exclusively
+for legacy v2–v4 photo edits and independent `"recipe-lut:<id>"` looks. Each
+recipe expresses its look purely through RawLab's native parametric stages:
+basic tone, RGB & luminance tone curves, camera calibration, HSL, selective
+color, 3-way color grading (with luminance, blending, and balance), subtle
+atmosphere/texture, optional halation/bloom for film and night looks, and mild
+strength-scaled film grain for film-inspired recipes.
+
+### Historical v4 baseline (for reference)
+
+The earlier v4 catalog retained all original `.cube` LUTs and HSL values while
+using curves, endpoint controls and weak grading to separate adjustments
+formerly concentrated in global contrast, saturation and tint, keeping default
+clarity/dehaze at zero and omitting film optics/halation before those stages
+existed:
+
+| Recipe | Historical v4 refinement |
 | --- | --- |
 | Hamada / Sakai | Reduce the uniform lifted-black offset; shape the shadows, midtones and highlight transition separately |
 | Yasui / Billy Dinh | Reduce crushed shadows from stacked contrast; retain dark structure with a restrained curve and cool/warm grading |
@@ -106,12 +126,6 @@ saturation and tint:
 | Samalive / Iwona | Reduce flat shadow offset; retain warm highlights with curve and grading controls |
 | CineStill 800T | Moderate saturation and highlight transition without attempting halation |
 | Daniel Casson / Wilson Lee / Luiz Clas / Ivan Ivanchenko | Retain the existing color parameters; new controls remain neutral pending a stronger reference basis |
-
-Default clarity and dehaze remain zero. Their nonzero values require the CPU
-photo path under the atmosphere contract (`lutools/docs/atmosphere-v1.md` in git history `079a60a7b`);
-adding them indiscriminately would alter both existing atmosphere and rendering
-cost. The current controls do not produce local lighting, optical blur or real
-halation.
 
 Validation should compare actual native output with explicit manual parameters
 at 0%, 50%, 100% and 200%, include CPU/available hardware-GPU parity, legacy

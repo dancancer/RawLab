@@ -33,6 +33,37 @@ class EditorAdjustmentRulesTest {
         assertEquals(source.renderCurve, result.curve)
     }
 
+    @Test fun lookResetMaterializesV5RecipeControlsAndProjectLookPreservesVignette() {
+        val recipe = com.rawlab.android.looks.MasterRecipe.decode(org.json.JSONObject(
+            java.io.File("../../Shared/fixtures/master-recipe-v5.json").readText()))
+        val v5Ctx = EditorResetContext(PhotoInputKind.RAW, EditSettings(), knownRecipeIds = setOf(recipe.id))
+        val starting = EditSettings(effects = PhotoEffectsSettings(vignetteAmount = -35f))
+        val applied = starting.applyRecipe(recipe)
+        val projected = AdjustmentGroup.RECIPE.project(applied, starting, starting)
+        assertEquals(5, projected.masterRecipeSettingsVersion)
+        assertEquals(recipe.texture, projected.texture)
+        assertEquals(recipe.calibration, projected.calibration)
+        assertEquals(recipe.selectiveColor, projected.selectiveColor)
+        assertEquals(recipe.filmOptics, projected.filmOptics)
+        assertEquals(recipe.grain.amount, projected.effects.grainAmount)
+        assertEquals(-35f, projected.effects.vignetteAmount)
+
+        val source = applied.copy(strength = 0.5f, tint = 0f)
+        val prepared = rules.prepareReset(EditorResetScope.Tool(15), source, v5Ctx) as EditorResetResult.Ready
+        assertTrue(prepared.requiresConfirmation)
+        assertTrue(prepared.convertedFields.containsAll(setOf(
+            "texture", "calibration", "selectiveColor", "halation", "bloom", "grain",
+        )))
+        val result = prepared.candidate
+        assertNull(result.recipeID)
+        assertEquals(source.renderTexture, result.texture)
+        assertEquals(source.renderCalibration, result.calibration)
+        assertEquals(source.renderSelectiveColor, result.selectiveColor)
+        assertEquals(source.renderFilmOptics, result.filmOptics)
+        assertEquals(source.renderEffects, result.effects)
+        assertEquals(-35f, result.effects.vignetteAmount)
+    }
+
     @Test fun allResetCanRemoveUnavailableRecipeWithoutMaterializingIt() {
         val source = EditSettings(recipeID = "unavailable", film = "unavailable", exposure = 3f,
             processing = ProcessingIdentity.LEGACY)

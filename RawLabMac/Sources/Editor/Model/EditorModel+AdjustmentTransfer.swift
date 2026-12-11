@@ -60,7 +60,7 @@ extension EditorModel {
     var availableAdjustmentLooks: Set<String> {
         var ids = Set(films.filter { FileManager.default.isReadableFile(atPath: $0.url.path) }
             .map { $0.managedID ?? "builtin:\($0.url.lastPathComponent)" })
-        ids.formUnion(MasterRecipe.allRecipes.filter { $0.lutURL() != nil }.map { "recipe:\($0.id)" })
+        ids.formUnion(MasterRecipe.allRecipes.filter { $0.isLookAvailable() }.map { "recipe:\($0.id)" })
         return ids
     }
 

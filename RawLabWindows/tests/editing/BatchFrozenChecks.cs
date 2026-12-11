@@ -368,7 +368,7 @@ static class BatchFrozenChecks
             }
             Refusal("version", "\"Version\":1", "\"Version\":9");
             Refusal("proraw", "\"ProRAWDecodeVersion\":2", "\"ProRAWDecodeVersion\":99");
-            Refusal("recipe", "\"MasterRecipeSettingsVersion\":3", "\"MasterRecipeSettingsVersion\":5");
+            Refusal("recipe", "\"MasterRecipeSettingsVersion\":3", "\"MasterRecipeSettingsVersion\":6");
             Refusal("hdr", "\"hdr_processing_version\":1", "\"hdr_processing_version\":11");
 
             var nativeNormalPath = Path.Combine(root, "native-normal.json");

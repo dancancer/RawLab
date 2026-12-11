@@ -1044,6 +1044,155 @@ void testAnalogPresetValidationAndDesktopEditSync() {
     assert(!winDoc.at("Records").at(winPhoto).at("Settings").contains("FilmEmulsion"));
 }
 
+void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
+    TempDirGuard guard("rawlab-gui-store-v5");
+    const auto macDir = guard.dir / "mac";
+    const auto winDir = guard.dir / "win";
+    const auto photo = guard.dir / "recipe_sync.ARW";
+    writeRaw(photo, "RAWDATA");
+    const std::string photoPathStr = pathToUtf8(photo);
+
+    GuiStoreOptions macOpts;
+    macOpts.targetPlatform = GuiStorePlatform::MacOS;
+    macOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 7;
+        id.macFileNumber = 9001;
+        id.macModified = 1710000000.0;
+        return id;
+    };
+
+    // 1. macOS: New v5 master recipe defaults to settingsVersion 5 when omitted
+    const Json macCreate = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPathStr},
+        {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"exposure", 0.25}}},
+    };
+    assert(syncPhotoEditFromRequestJson(macCreate.dump(), macOpts).ok);
+    Json macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("masterRecipeID") == "hamada_daylight_v2");
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 5);
+
+    // 2. macOS: Incremental tweak on same v5 recipe without explicit version preserves 5
+    const Json macTweakV5 = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPathStr},
+        {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"exposure", 0.35}}},
+    };
+    assert(syncPhotoEditFromRequestJson(macTweakV5.dump(), macOpts).ok);
+    macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 5);
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("exposure") == 0.35);
+
+    // 3. macOS: Explicit v4 write succeeds, and same-recipe incremental tweak without explicit version preserves 4
+    const Json macExplicitV4 = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPathStr},
+        {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"master_recipe_settings_version", 4}, {"exposure", 0.1}}},
+    };
+    assert(syncPhotoEditFromRequestJson(macExplicitV4.dump(), macOpts).ok);
+    macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 4);
+
+    const Json macKeepV4 = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPathStr},
+        {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"exposure", 0.2}}},
+    };
+    assert(syncPhotoEditFromRequestJson(macKeepV4.dump(), macOpts).ok);
+    macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 4);
+
+    // 4. macOS: Switching to a different master recipe without explicit version defaults to 5
+    const Json macSwitchRecipe = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPathStr},
+        {"is_raster", false},
+        {"master_recipe_id", "cinestill_800t"},
+        {"adjustments", {{"exposure", 0.0}}},
+    };
+    assert(syncPhotoEditFromRequestJson(macSwitchRecipe.dump(), macOpts).ok);
+    macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("masterRecipeID") == "cinestill_800t");
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 5);
+
+    // 5. Windows: Same defaults, preservation, explicit override, and recipe-switch upgrade
+    GuiStoreOptions winOpts;
+    winOpts.targetPlatform = GuiStorePlatform::Windows;
+    winOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 7;
+        id.winModifiedTicks = 638500000000000000LL;
+        id.winCreatedTicks = 638400000000000000LL;
+        id.winFileId = "v5-recipe-win-id";
+        return id;
+    };
+    const std::string winPhoto = "C:\\Photos\\V5_Recipe.ARW";
+    const Json winCreate = {
+        {"data_dir", pathToUtf8(winDir)},
+        {"photo_path", winPhoto},
+        {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"exposure", 0.25}}},
+    };
+    assert(syncPhotoEditFromRequestJson(winCreate.dump(), winOpts).ok);
+    Json winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
+    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeID") == "hamada_daylight_v2");
+    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeSettingsVersion") == 5);
+
+    const Json winTweakV5 = {
+        {"data_dir", pathToUtf8(winDir)},
+        {"photo_path", winPhoto},
+        {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"exposure", 0.4}}},
+    };
+    assert(syncPhotoEditFromRequestJson(winTweakV5.dump(), winOpts).ok);
+    winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
+    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeSettingsVersion") == 5);
+
+    const Json winExplicitV4 = {
+        {"data_dir", pathToUtf8(winDir)},
+        {"photo_path", winPhoto},
+        {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"master_recipe_settings_version", 4}}},
+    };
+    assert(syncPhotoEditFromRequestJson(winExplicitV4.dump(), winOpts).ok);
+    const Json winKeepV4 = {
+        {"data_dir", pathToUtf8(winDir)},
+        {"photo_path", winPhoto},
+        {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"exposure", 0.15}}},
+    };
+    assert(syncPhotoEditFromRequestJson(winKeepV4.dump(), winOpts).ok);
+    winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
+    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeSettingsVersion") == 4);
+
+    const Json winSwitchRecipe = {
+        {"data_dir", pathToUtf8(winDir)},
+        {"photo_path", winPhoto},
+        {"is_raster", false},
+        {"master_recipe_id", "cinestill_800t"},
+        {"adjustments", {{"exposure", 0.0}}},
+    };
+    assert(syncPhotoEditFromRequestJson(winSwitchRecipe.dump(), winOpts).ok);
+    winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
+    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeID") == "cinestill_800t");
+    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeSettingsVersion") == 5);
+}
+
 } // namespace
 
 int main() {
@@ -1056,6 +1205,7 @@ int main() {
     testOverflowVersionAndNormalizedUnreadablePresetCollision();
     testV014MacAndWindowsRoundTripExplicitResetsAndOrthogonalPreservation();
     testAnalogPresetValidationAndDesktopEditSync();
+    testMasterRecipeSettingsVersionDefaultsAndPreservation();
     std::cout << "gui_store_tests passed\n";
     return 0;
 }

@@ -2472,8 +2472,8 @@ void validateRecipeContext(const Json& rc) {
         throw StoreError(2, "invalid_argument", "recipe_context.strength must be in [0, 2]");
     }
     int64_t sv = 0;
-    if (!isStrictIntJson(rc.at("settings_version"), sv) || (sv != 2 && sv != 3 && sv != 4)) {
-        throw StoreError(2, "invalid_argument", "recipe_context.settings_version must be 2, 3, or 4");
+    if (!isStrictIntJson(rc.at("settings_version"), sv) || (sv != 2 && sv != 3 && sv != 4 && sv != 5)) {
+        throw StoreError(2, "invalid_argument", "recipe_context.settings_version must be 2, 3, 4, or 5");
     }
 }
 

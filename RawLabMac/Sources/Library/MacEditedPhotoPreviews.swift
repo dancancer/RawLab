@@ -62,8 +62,9 @@ struct MacPhotoPreviewPlan {
         guard let state = record.state else { throw AdjustmentCommitError.expired }
         if state.settings.isHDREditing { look = nil }
         else if let recipeID = state.settings.masterRecipeID ?? state.masterRecipeID {
-            guard let url = MasterRecipe.recipe(for: recipeID)?.lutURL() else { throw CocoaError(.fileNoSuchFile) }
-            look = url
+            guard let recipe = MasterRecipe.recipe(for: recipeID),
+                  recipe.isLookAvailable(forSettingsVersion: state.settings.recipeSettingsVersion) else { throw CocoaError(.fileNoSuchFile) }
+            look = recipe.lutURL(forSettingsVersion: state.settings.recipeSettingsVersion)
         } else if let filmID = state.filmID, !filmID.isEmpty {
             guard let film = Film.independentRecipe(filmID) ?? films.first(where: {
                 $0.id == filmID || $0.browserID == filmID

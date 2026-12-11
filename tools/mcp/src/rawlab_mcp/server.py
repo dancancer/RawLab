@@ -97,6 +97,7 @@ _V014_ADJUSTMENT_KEYS = (
     "film_optics",
     "photo_effects",
     "lens_correction",
+    "master_recipe_settings_version",
 )
 
 _V016_ADJUSTMENT_KEYS = (
@@ -142,7 +143,8 @@ class SyncPhotoEditArguments(Arguments):
             "sharpen_v2 ({luminance_v2, radius, detail, masking}), "
             "film_optics ({halation_amount, halation_threshold, halation_radius, halation_hue, bloom_amount, bloom_threshold, bloom_radius}), "
             "photo_effects (including grain_tone_curve, grain_format_preset), "
-            "lens_correction (including defringe_purple_amount/hue, defringe_green_amount/hue), and "
+            "lens_correction (including defringe_purple_amount/hue, defringe_green_amount/hue), "
+            "master_recipe_settings_version (2, 3, 4, or 5; defaults to 5 for new/switched master recipes and preserves existing version on same-recipe incremental updates), and "
             "v0.16.0 SDR v22 keys: local_masks ({layers: [...] }) and spot_heal ({items: [...] })."
         ),
         json_schema_extra={

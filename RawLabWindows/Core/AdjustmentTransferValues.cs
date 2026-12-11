@@ -19,13 +19,32 @@ internal static class AdjustmentTransferValues
         [F.Clarity] = AtmosphereParameter.Clarity, [F.Dehaze] = AtmosphereParameter.Dehaze,
         [F.Texture] = AtmosphereParameter.Texture
     };
-    internal static IEnumerable<F> NumericFields => Scalars.Keys.Concat(ToneFields.Keys).Concat(AtmosphereFields.Keys);
+    internal static readonly IReadOnlySet<F> V5ExtraScalars = new HashSet<F> {
+        F.CalibrationShadowTint, F.CalibrationRedHue, F.CalibrationRedSaturation,
+        F.CalibrationGreenHue, F.CalibrationGreenSaturation, F.CalibrationBlueHue, F.CalibrationBlueSaturation,
+        F.HalationAmount, F.BloomAmount, F.GrainAmount
+    };
+    internal static IEnumerable<F> NumericFields => Scalars.Keys.Concat(ToneFields.Keys).Concat(AtmosphereFields.Keys).Concat(V5ExtraScalars);
     internal static readonly IReadOnlySet<F> Scaled = new HashSet<F> { F.Exposure,F.Contrast,F.Highlights,F.Shadows,F.Saturation };
     internal static double Logical(AdjustmentSnapshot s, F field)
     {
         s = s.Normalized();
         if (AtmosphereFields.TryGetValue(field, out var atmosphere)) return (s.Atmosphere ?? new())[atmosphere];
         if (ToneFields.TryGetValue(field, out var tone)) return (s.ToneControls ?? new())[tone];
+        if (field is F.CalibrationShadowTint or F.CalibrationRedHue or F.CalibrationRedSaturation or
+            F.CalibrationGreenHue or F.CalibrationGreenSaturation or F.CalibrationBlueHue or F.CalibrationBlueSaturation)
+        {
+            var cal = s.CameraCalibration ?? new();
+            return field switch {
+                F.CalibrationShadowTint => cal.ShadowTint,
+                F.CalibrationRedHue => cal.RedHue, F.CalibrationRedSaturation => cal.RedSaturation,
+                F.CalibrationGreenHue => cal.GreenHue, F.CalibrationGreenSaturation => cal.GreenSaturation,
+                F.CalibrationBlueHue => cal.BlueHue, _ => cal.BlueSaturation
+            };
+        }
+        if (field == F.HalationAmount) return (s.FilmOptics ?? new()).HalationAmount;
+        if (field == F.BloomAmount) return (s.FilmOptics ?? new()).BloomAmount;
+        if (field == F.GrainAmount) return (s.Effects ?? new()).GrainAmount;
         if (field.HslIndex() is {} index) return (s.Hsl ?? new()).Values[index];
         return s.Values[(int)Scalars[field]];
     }
@@ -39,6 +58,30 @@ internal static class AdjustmentTransferValues
         if (ToneFields.TryGetValue(field, out var tone)) {
             var controls = (s.ToneControls ?? new()).With(tone, value); _ = controls.NativeConfig();
             return s with { ToneControls = controls.IsIdentity ? null : controls };
+        }
+        if (field is F.CalibrationShadowTint or F.CalibrationRedHue or F.CalibrationRedSaturation or
+            F.CalibrationGreenHue or F.CalibrationGreenSaturation or F.CalibrationBlueHue or F.CalibrationBlueSaturation)
+        {
+            var cal = s.CameraCalibration ?? new();
+            cal = field switch {
+                F.CalibrationShadowTint => cal with { ShadowTint = value },
+                F.CalibrationRedHue => cal with { RedHue = value }, F.CalibrationRedSaturation => cal with { RedSaturation = value },
+                F.CalibrationGreenHue => cal with { GreenHue = value }, F.CalibrationGreenSaturation => cal with { GreenSaturation = value },
+                F.CalibrationBlueHue => cal with { BlueHue = value }, _ => cal with { BlueSaturation = value }
+            };
+            cal.Validate();
+            return s with { CameraCalibration = cal.IsDefault ? null : cal };
+        }
+        if (field is F.HalationAmount or F.BloomAmount) {
+            var fo = s.FilmOptics ?? new();
+            fo = field == F.HalationAmount ? fo with { HalationAmount = value } : fo with { BloomAmount = value };
+            fo.Validate();
+            return s with { FilmOptics = fo.IsDefault ? null : fo };
+        }
+        if (field == F.GrainAmount) {
+            var eff = (s.Effects ?? new()) with { GrainAmount = value };
+            _ = eff.NativeConfig();
+            return s with { Effects = eff };
         }
         if (field.HslIndex() is {} index) {
             var hsl=(s.Hsl ?? new()).Values; hsl[index]=value; return s with { Hsl=new(hsl) };
@@ -173,42 +216,23 @@ internal static class AdjustmentTransferValues
         if(p.Fields.Any(f=>f.Group()=="effects")) {
             var e=s.Effects ?? new();
             s=s with {Effects=new(N(F.VignetteAmount,e.VignetteAmount),N(F.VignetteMidpoint,e.VignetteMidpoint),N(F.VignetteRoundness,e.VignetteRoundness),
-                N(F.VignetteFeather,e.VignetteFeather),N(F.VignetteHighlights,e.VignetteHighlights),N(F.GrainAmount,e.GrainAmount),N(F.GrainSize,e.GrainSize),N(F.GrainRoughness,e.GrainRoughness),
+                N(F.VignetteFeather,e.VignetteFeather),N(F.VignetteHighlights,e.VignetteHighlights),e.GrainAmount,N(F.GrainSize,e.GrainSize),N(F.GrainRoughness,e.GrainRoughness),
                 Text(p[F.GrainToneCurve]) is { } tc ? GrainToneCurveExtensions.ParseGrainToneCurve(tc) : e.GrainToneCurve,
                 Text(p[F.GrainFormatPreset]) is { } fp ? GrainFormatPresetExtensions.ParseGrainFormatPreset(fp) : e.GrainFormatPreset)};
-            if (p.Fields.Any(f => f is F.HalationAmount or F.HalationThreshold or F.HalationRadius or F.HalationHue or F.BloomAmount or F.BloomThreshold or F.BloomRadius)) {
+            if (p.Fields.Any(f => f is F.HalationThreshold or F.HalationRadius or F.HalationHue or F.BloomThreshold or F.BloomRadius)) {
                 var fo = s.FilmOptics ?? new();
                 var updatedFo = fo with {
-                    HalationAmount = N(F.HalationAmount, fo.HalationAmount),
                     HalationThreshold = N(F.HalationThreshold, fo.HalationThreshold),
                     HalationRadius = N(F.HalationRadius, fo.HalationRadius),
                     HalationHue = N(F.HalationHue, fo.HalationHue),
-                    BloomAmount = N(F.BloomAmount, fo.BloomAmount),
                     BloomThreshold = N(F.BloomThreshold, fo.BloomThreshold),
                     BloomRadius = N(F.BloomRadius, fo.BloomRadius)
                 };
                 s = s with { FilmOptics = updatedFo.IsDefault ? null : updatedFo };
             }
         }
-        if (p.Fields.Any(f => f is F.CalibrationShadowTint or F.CalibrationRedHue or F.CalibrationRedSaturation or
-            F.CalibrationGreenHue or F.CalibrationGreenSaturation or F.CalibrationBlueHue or F.CalibrationBlueSaturation)) {
-            var cal = s.CameraCalibration ?? new();
-            var updatedCal = cal with {
-                ShadowTint = N(F.CalibrationShadowTint, cal.ShadowTint),
-                RedHue = N(F.CalibrationRedHue, cal.RedHue),
-                RedSaturation = N(F.CalibrationRedSaturation, cal.RedSaturation),
-                GreenHue = N(F.CalibrationGreenHue, cal.GreenHue),
-                GreenSaturation = N(F.CalibrationGreenSaturation, cal.GreenSaturation),
-                BlueHue = N(F.CalibrationBlueHue, cal.BlueHue),
-                BlueSaturation = N(F.CalibrationBlueSaturation, cal.BlueSaturation)
-            };
-            s = s with { CameraCalibration = updatedCal.IsDefault ? null : updatedCal };
-        }
         if (p[F.PointColor] is {} pcElem && PointColorValue(pcElem) is {} pcVal) {
             s = s with { PointColor = pcVal.IsDefault ? null : pcVal };
-        }
-        if (p[F.SelectiveColor] is {} scElem && SelectiveColorValue(scElem) is {} scVal) {
-            s = s with { SelectiveColor = scVal.IsDefault ? null : scVal };
         }
         if (p[F.OpticalDiffusion] is {} odElem) {
             s = s with { OpticalDiffusion = Null(odElem) ? null : OpticalDiffusionSettings.FromJson(odElem).ToNormalizedJsonElement() };

@@ -64,6 +64,9 @@ public sealed record PhotoEffectsSettings(
 {
     public static PhotoEffectsSettings Default => new();
 
+    public PhotoEffectsSettings ScaledGrain(double strength) =>
+        strength == 1 ? this : this with { GrainAmount = Math.Clamp(GrainAmount * strength, 0, 100) };
+
     public double this[PhotoEffectParameter parameter] => parameter switch {
         PhotoEffectParameter.VignetteAmount => VignetteAmount,
         PhotoEffectParameter.VignetteMidpoint => VignetteMidpoint,

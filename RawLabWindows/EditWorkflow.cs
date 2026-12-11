@@ -11,7 +11,9 @@ public partial class MainWindow
 {
     private readonly DispatcherTimer editSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private readonly DispatcherTimer editNoticeTimer = new() { Interval = TimeSpan.FromSeconds(3) };
-    private bool LookAvailable => previewController.LookAvailability.IsAvailable(documentController.Settings.IsHDREditing, documentController.Lut);
+    private bool LookAvailable =>
+        (!documentController.Settings.RequiresLutFile || documentController.Lut != null) &&
+        previewController.LookAvailability.IsAvailable(documentController.Settings.IsHDREditing, documentController.Lut);
     private BatchJob? CurrentBatch => documentController.CurrentBatch;
 
     private RenderEngine CreateRenderEngine(int gpuMode = 1, int? aiBackend = null, string aiDeviceID = "") =>
@@ -190,12 +192,7 @@ public partial class MainWindow
                 // 身份未变时保留已解析的 LUT 路径及界面映射，避免把保存身份当成路径。
                 if (candidate.Look != current.Look)
                 {
-                    documentController.Lut = candidate.Look == null
-                        ? null
-                        : inspectorController.LookLibrary?.ResolveIdentity(candidate.Look) ?? candidate.Look;
-                    if (documentController.Settings.Recipe is { } recipe) documentController.Lut = recipe.LutPath;
-                    if (documentController.Lut?.StartsWith("builtin:", StringComparison.Ordinal) == true)
-                        documentController.Lut = Path.Combine(AppContext.BaseDirectory, "LUTs", Path.GetFileName(documentController.Lut[8..]));
+                    documentController.Lut = documentController.ResolveLook(candidate, inspectorController.LookLibrary);
                 }
                 documentController.Interacting = false;
                 MarkEditedCore(EditorAdjustmentRules.ClearsMigrationReceipt(prepared.Scope));

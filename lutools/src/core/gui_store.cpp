@@ -557,11 +557,11 @@ ParsedAdjustments parseAndValidateAdjustments(
             : 0.0;
     }
 
-    int64_t recipeVer = masterRecipeId.has_value() ? 4 : 3;
+    int64_t recipeVer = masterRecipeId.has_value() ? 5 : 3;
     if (adjustments.contains("master_recipe_settings_version")) {
         if (!isStrictIntJson(adjustments.at("master_recipe_settings_version"), recipeVer) ||
-            (recipeVer != 2 && recipeVer != 3 && recipeVer != 4)) {
-            throw StoreError(2, "invalid_argument", "master_recipe_settings_version must be 2, 3, or 4");
+            (recipeVer != 2 && recipeVer != 3 && recipeVer != 4 && recipeVer != 5)) {
+            throw StoreError(2, "invalid_argument", "master_recipe_settings_version must be 2, 3, 4, or 5");
         }
     }
     out.masterRecipeSettingsVersion = static_cast<int>(recipeVer);
@@ -1358,7 +1358,7 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
         explicitKeys.insert("toneCurve");
     }
     if (adj.masterRecipeId.has_value()) {
-        explicitKeys.insert({"masterRecipeID", "masterRecipeSettingsVersion"});
+        explicitKeys.insert("masterRecipeID");
     }
 
     Json state = {
@@ -1400,6 +1400,15 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
     if (existingRecord.is_object() && existingRecord.contains("state") && existingRecord.at("state").is_object()) {
         const Json& existingState = existingRecord.at("state");
         const bool hasExistingSettings = existingState.contains("settings") && existingState.at("settings").is_object();
+        std::optional<std::string> existingRecipeId;
+        if (existingState.contains("masterRecipeID") && existingState.at("masterRecipeID").is_string() &&
+            !existingState.at("masterRecipeID").get<std::string>().empty()) {
+            existingRecipeId = existingState.at("masterRecipeID").get<std::string>();
+        } else if (hasExistingSettings && existingState.at("settings").contains("masterRecipeID") &&
+                   existingState.at("settings").at("masterRecipeID").is_string() &&
+                   !existingState.at("settings").at("masterRecipeID").get<std::string>().empty()) {
+            existingRecipeId = existingState.at("settings").at("masterRecipeID").get<std::string>();
+        }
         std::optional<int> oldProcVer;
         if (hasExistingSettings && existingState.at("settings").contains("processing") &&
             existingState.at("settings").at("processing").is_object() &&
@@ -1547,6 +1556,10 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
         }
 
         Json finalState = existingState;
+        if (adj.masterRecipeId.has_value() && existingRecipeId != adj.masterRecipeId &&
+            !adj.explicitInputs.count("master_recipe_settings_version")) {
+            mergedSettings["masterRecipeSettingsVersion"] = adj.masterRecipeSettingsVersion;
+        }
         finalState["settings"] = std::move(mergedSettings);
         if (adj.masterRecipeId.has_value()) {
             finalState["masterRecipeID"] = *adj.masterRecipeId;
@@ -1845,6 +1858,11 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         } else if (adj.explicitNulls.count("tone_curve")) {
             mergedSettings.erase("Curve");
         }
+        std::optional<std::string> existingRecipeId;
+        if (mergedSettings.contains("MasterRecipeID") && mergedSettings.at("MasterRecipeID").is_string() &&
+            !mergedSettings.at("MasterRecipeID").get<std::string>().empty()) {
+            existingRecipeId = mergedSettings.at("MasterRecipeID").get<std::string>();
+        }
         if (adj.explicitInputs.count("master_recipe_settings_version") || !mergedSettings.contains("MasterRecipeSettingsVersion")) {
             mergedSettings["MasterRecipeSettingsVersion"] = adj.masterRecipeSettingsVersion;
         }
@@ -1853,8 +1871,12 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         finalRecord["Identity"] = identityJson;
 
         if (adj.masterRecipeId.has_value()) {
+            const bool recipeChanged = existingRecipeId != adj.masterRecipeId;
             mergedSettings["MasterRecipeID"] = *adj.masterRecipeId;
-            mergedSettings["MasterRecipeSettingsVersion"] = adj.masterRecipeSettingsVersion;
+            if (adj.explicitInputs.count("master_recipe_settings_version") || recipeChanged ||
+                !mergedSettings.contains("MasterRecipeSettingsVersion")) {
+                mergedSettings["MasterRecipeSettingsVersion"] = adj.masterRecipeSettingsVersion;
+            }
             finalRecord["Look"] = nullptr;
         } else if (!adj.filmId.empty()) {
             mergedSettings["MasterRecipeID"] = nullptr;
