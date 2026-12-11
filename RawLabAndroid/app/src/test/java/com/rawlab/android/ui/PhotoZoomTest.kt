@@ -22,6 +22,16 @@ class PhotoZoomTest {
     }
     private val viewport = PhotoViewport(2400f, 1600f, 1200f, 1800f)
 
+    @Test fun displayedEdgeFollowsZoomForWhiteBalanceProbe() {
+        val raw = PhotoViewport(6000f, 4000f, 1080f, 2000f)
+        assertEquals(1080, raw.displayedLongEdge(raw.fitScale))
+        assertEquals(2160, raw.displayedLongEdge(raw.fitScale * 2f))
+        assertEquals(6000, raw.displayedLongEdge(1f))
+        assertEquals(65535, PhotoViewport(60000f, 100f, 100f, 100f).displayedLongEdge(4f))
+        assertEquals(0, raw.displayedLongEdge(0f))
+        assertEquals(0, raw.displayedLongEdge(Float.NaN))
+    }
+
     @Test fun doubleTapUsesOneImagePixelPerDisplayPixel() {
         val fit = PhotoZoom(viewport.fitScale)
         val actual = fit.doubleTap(viewport, 600f, 900f)

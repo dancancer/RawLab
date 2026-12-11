@@ -43,7 +43,7 @@ internal class EditorWbEyedropperStateHolder(
         }
     }
 
-    fun begin(x: Float, y: Float) {
+    fun begin(x: Float, y: Float, displayEdge: Int = 0) {
         val current = mutable.value
         val photo = current.photo ?: return
         val probe = mutableState.value
@@ -63,7 +63,7 @@ internal class EditorWbEyedropperStateHolder(
         activeToken += 1
         val token = activeToken
         mutableState.value = probe.copy(x = x, y = y, waiting = true, notice = null)
-        session.actions.submitRender(Work.WbProbe(accepted.request, current.visibleEdits, accepted.revision, token, x, y))
+        session.actions.submitRender(Work.WbProbe(accepted.request, current.visibleEdits, accepted.revision, token, x, y, displayEdge))
     }
 
     fun accept(result: WorkResult.WbProbe) {
