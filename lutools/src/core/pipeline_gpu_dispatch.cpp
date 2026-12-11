@@ -237,6 +237,9 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
             }
             return RenderStatus::ProcessingError;
         }
+        if (local_.outputTarget == RenderOutputTarget::GpuSurface) {
+            return RenderStatus::Unsupported;
+        }
         if (gpuSourceIsViewportRaw_) {
             image_ = viewport.viewportRawCache.toImageData();
         } else if (gpuSourceIsFullRaw_) {

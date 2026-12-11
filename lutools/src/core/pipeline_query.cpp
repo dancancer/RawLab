@@ -374,6 +374,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     bool channelCurvesGpuSupported = true;
     bool localMasksCurveGpuSupported = true;
     bool hasPreLookLinearStages = false;
+    bool spatialActive = false;
     std::string lookPath;
     float lookStrength = 1.0f;
     std::string stateInputPath;
@@ -387,6 +388,10 @@ RenderStatus Pipeline::supportsFastFullResGpu(
         filmOptics = state_->filmOptics;
         analog = state_->analog;
         hasPreLookLinearStages = state_->spotHeal.active() || state_->localMasks.active();
+        spatialActive = hasPreLookLinearStages || state_->defringe.active() ||
+            state_->atmosphere.active() || state_->chromaDenoise != 0 ||
+            (state_->hasCommittedEditState && state_->committedEditState.sharpening > 0.0f &&
+             state_->sharpenV2.luminanceV2);
         masterCurveGpuSupported = state_->toneCurve.gpuSupported();
         channelCurvesGpuSupported = std::all_of(state_->channelCurves.begin(), state_->channelCurves.end(),
             [](const auto& curve) { return curve.gpuSupported(); });
@@ -425,6 +430,9 @@ RenderStatus Pipeline::supportsFastFullResGpu(
             filmOptics = parsed.filmOptics;
             analog = parsed.analog;
             hasPreLookLinearStages = parsed.spotHeal.active() || parsed.localMasks.active();
+            spatialActive = hasPreLookLinearStages || parsed.defringe.active() ||
+                parsed.atmosphere.active() || parsed.chromaDenoise != 0 ||
+                (parsed.sharpening > 0.0f && parsed.sharpenV2.luminanceV2);
             masterCurveGpuSupported = validated.masterCurve.gpuSupported();
             channelCurvesGpuSupported =
                 validated.channelCurves[0].gpuSupported() &&
@@ -499,8 +507,16 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     (void)useDcp;
 
 #if defined(SONY2FUJI_ENABLE_METAL)
-    const PhotoGpuCapabilities caps = queryMetalPhotoCapabilities(gpuCheckW, gpuCheckH);
+    uint32_t requiredMetalLibs = 0;
+    if (spatialActive) requiredMetalLibs |= kMetalLibSpatial;
+    if (effects.active()) requiredMetalLibs |= kMetalLibEffects;
+    if (filmOptics.active()) requiredMetalLibs |= kMetalLibFilmOptics;
+    if (useDcp) requiredMetalLibs |= kMetalLibDcp;
+    const PhotoGpuCapabilities caps = queryMetalPhotoCapabilities(gpuCheckW, gpuCheckH, requiredMetalLibs);
     if (!caps.compiled || !caps.ready || !caps.dimensionsSupported) {
+        return RenderStatus::Ok;
+    }
+    if (spatialActive && !caps.supportsSpatial) {
         return RenderStatus::Ok;
     }
     if (effects.active() && !caps.supportsEffects) {

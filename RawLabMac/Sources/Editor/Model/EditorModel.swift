@@ -920,6 +920,10 @@ final class EditorModel {
     @ObservationIgnored var pendingSDRFallbackNotice = false
     @ObservationIgnored var sourceUsesSDRFallback = false
     @ObservationIgnored var probeHDRSource: HDRSourceInfo.Probe = { try HDRSourceInfo.probe($0, onSDRFallback: $1) }
+    @ObservationIgnored var probeCameraRAWSource: (URL, sony2fuji_processing_version) throws -> HDRSourceInfo? = {
+        try HDRSourceInfo.probeRAW($0, processing: $1)
+    }
+    @ObservationIgnored var probedCameraRAWCache: (source: MacReferenceSource, processing: sony2fuji_processing_version, info: HDRSourceInfo?)?
     var saveStatus: String { L10n.text(saveStatusKey) }
     var saveError: String? {
         get { statusStateSlice.saveError }
@@ -967,6 +971,30 @@ final class EditorModel {
     let queue = DispatchQueue(label: "rawlab.render", qos: .userInitiated)
     let debounceQueue = DispatchQueue(label: "rawlab.render.debounce", qos: .userInitiated)
     @ObservationIgnored var scheduler = RenderScheduler<RenderWork>()
+    @ObservationIgnored private let renderSupersedeLock = NSLock()
+    @ObservationIgnored private var latestSubmittedRenderID = 0
+    @ObservationIgnored private var renderInvalidationEpoch: UInt64 = 0
+
+    func submitScheduledRender(_ work: RenderWork, fileID: String, pass: RenderPass) -> RenderRequest<RenderWork> {
+        let req = scheduler.submit(work, fileID: fileID, pass: pass)
+        renderSupersedeLock.withLock { latestSubmittedRenderID = req.id }
+        return req
+    }
+
+    func invalidateScheduledRenders() {
+        scheduler.invalidatePending()
+        renderSupersedeLock.withLock { renderInvalidationEpoch &+= 1 }
+    }
+
+    func currentRenderInvalidationEpoch() -> UInt64 {
+        renderSupersedeLock.withLock { renderInvalidationEpoch }
+    }
+
+    func isRenderRequestSuperseded(_ requestID: Int, invalidationEpoch: UInt64) -> Bool {
+        renderSupersedeLock.withLock {
+            latestSubmittedRenderID != requestID || renderInvalidationEpoch != invalidationEpoch
+        }
+    }
     @ObservationIgnored var debounceTimer: DispatchSourceTimer?
     @ObservationIgnored var immediateRenderScheduled = false
     @ObservationIgnored var viewportResizeWork: DispatchWorkItem?
@@ -1520,7 +1548,7 @@ extension EditorModel {
             if hadActiveAI && settings.activeAIDenoise {
                 // 保留已保存的 AI 开关，但移除模型后失效旧的就绪状态与导出可用态，防止假就绪和重装后漏校验。
                 previewOutdated = true
-                scheduler.invalidatePending()
+                invalidateScheduledRenders()
                 refreshBusy()
             }
         }
@@ -1536,7 +1564,7 @@ extension EditorModel {
             aiState = .failed(message)
         } else { return }
         previewOutdated = true
-        scheduler.invalidatePending()
+        invalidateScheduledRenders()
         refreshBusy()
     }
 
@@ -1584,7 +1612,7 @@ extension EditorModel {
         aiRequiresExplicitRetry = false
         aiIdentity = nil
         // 旧预览不能在重试或取消后覆盖新的 AI 状态。
-        scheduler.invalidatePending()
+        invalidateScheduledRenders()
         previewOutdated = true
         refreshBusy()
         synchronizeAI(delay: 0)

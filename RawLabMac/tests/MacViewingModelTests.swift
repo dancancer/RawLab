@@ -96,7 +96,7 @@ import Observation
             var calls = 0
             model.engine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF, statisticsProvider: { buffer in
                 calls += 1
-                return calls == (geometry ? 2 : 1) ? nil : PreviewStatistics.analyze(&buffer)
+                return calls == (geometry ? 3 : 2) ? nil : PreviewStatistics.analyze(&buffer)
             })
             model.films = []; model.updatePreviewLongEdge(256); model.open(fixture)
             if geometry {

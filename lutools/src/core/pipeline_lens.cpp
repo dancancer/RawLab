@@ -75,9 +75,18 @@ RenderStatus Pipeline::inspectLensFile(
     if (outProfiles) outProfiles->clear();
     if (inputPath == nullptr || inputPath[0] == '\0') return RenderStatus::InvalidArgument;
     try {
+        std::string fileKey;
+        const bool hasKey = buildFileIdentityKey(inputPath, fileKey);
+        if (hasKey && rawCache_ && rawCache_->lensMetadataKey == fileKey) {
+            return inspectLensMetadata(rawCache_->cachedLensMetadata, report, outProfiles);
+        }
         LensMetadata metadata;
         const auto status = RAWProcessor::readLensMetadata(inputPath, metadata);
         if (status != ErrorCode::Success) return mapErrorCode(status);
+        if (hasKey && rawCache_) {
+            rawCache_->lensMetadataKey = std::move(fileKey);
+            rawCache_->cachedLensMetadata = metadata;
+        }
         return inspectLensMetadata(metadata, report, outProfiles);
     } catch (const std::bad_alloc&) {
         return RenderStatus::OutOfMemory;

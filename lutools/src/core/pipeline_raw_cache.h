@@ -64,6 +64,8 @@ struct PipelineRawCache {
     RecipeWbCacheEntry recipeWbCache{};
     uint64_t rawDecodeCount = 0;
     bool rawDisplayReferred = false;
+    std::string lensMetadataKey;
+    LensMetadata cachedLensMetadata{};
 
     void resetProcessorAndWbValidity() noexcept {
         rawProcessor.reset();

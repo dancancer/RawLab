@@ -77,9 +77,18 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+enum MetalPhotoLibraryBits : uint32_t {
+    kMetalLibCore = 1u << 0,
+    kMetalLibSpatial = 1u << 1,
+    kMetalLibEffects = 1u << 2,
+    kMetalLibDcp = 1u << 3,
+    kMetalLibFilmOptics = 1u << 4
+};
+
 struct PhotoGpuCapabilities {
     bool compiled = false;
     bool ready = false;
+    bool supportsSpatial = false;
     bool supportsEffects = false;
     bool supportsDcp = false;
     bool supportsFilmOptics = false;
@@ -89,7 +98,7 @@ struct PhotoGpuCapabilities {
     size_t residentBudgetBytes = 0;
 };
 
-PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t width, uint32_t height) noexcept;
+PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t width, uint32_t height, uint32_t requiredLibraries = 0) noexcept;
 
 // Wave 1 GPU parameter architecture contract:
 // Existing `PhotoParams` (3544 bytes) remains byte-frozen and untouched so historical
@@ -141,6 +150,7 @@ public:
     bool lastSourceZeroCopy() const noexcept;
     bool lastUsedPrecompiledLibrary() const noexcept;
     bool hasPrecompiledLibrary() const noexcept;
+    static uint32_t loadedLibraryMask() noexcept;
     size_t sourceCacheBytes() const noexcept;
     size_t workspaceBytes() const noexcept;
     void* metalDeviceHandle() const noexcept;
