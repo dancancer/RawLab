@@ -211,6 +211,8 @@ public sealed class MasterRecipePreviewPlannerTests
             Calibration = new CameraCalibrationSettings(ShadowTint: -10, GreenHue: 15),
             BwMixer = new BwMixerSettings(true, new BwMixerWeights(Orange: 25)),
             FilmOptics = new FilmOpticsSettings(HalationAmount: 50, BloomAmount: 35),
+            OpticalDiffusionJson = """{"enabled":true,"family":"Black Pro-Mist","preset":"Quarter","intensity":0.85}""",
+            FilmEmulsionJson = """{"enabled":true,"stock":"Portra 160","format":"120","strength":0.9}""",
             Effects = new PhotoEffectsSettings(VignetteAmount: -30, GrainAmount: 25),
             Geometry = new GeometrySettings(CropX: 0.1, CropY: 0.1, CropWidth: 0.8, CropHeight: 0.8, QuarterTurns: 1),
             Lens = new LensSettings(Distortion: true, Tca: true, Vignetting: true)
@@ -239,11 +241,9 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.True(preview.LocalMasks.IsDefault);
         Assert.True(preview.SpotHeal.IsDefault);
         Assert.True(preview.PointColor.IsDefault);
-        Assert.True(preview.SelectiveColor.IsDefault);
-        Assert.True(preview.Calibration.IsDefault);
         Assert.True(preview.BwMixer.IsDefault);
-        Assert.True(preview.FilmOptics.IsDefault);
-        Assert.Equal(new PhotoEffectsSettings(), preview.Effects);
+        Assert.Null(preview.OpticalDiffusionJson);
+        Assert.Null(preview.FilmEmulsionJson);
 
         // Baseline decode/geometry/lens/custom WB preserved.
         Assert.False(preview.CameraWhiteBalance);
@@ -265,6 +265,18 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.Equal(recipe.Atmosphere, preview.Atmosphere);
         Assert.Equal(recipe.Grading, preview.ColorGrading);
         Assert.Equal(recipe.Curve, preview.Curve);
+        Assert.Equal(recipe.Calibration ?? new CameraCalibrationSettings(), preview.Calibration);
+        Assert.Equal(recipe.SelectiveColor ?? new SelectiveColorSettings(), preview.SelectiveColor);
+        Assert.Equal(recipe.FilmOptics ?? new FilmOpticsSettings(), preview.FilmOptics);
+        var expectedGrain = recipe.Grain ?? new RecipeGrain();
+        Assert.Equal(
+            new PhotoEffectsSettings(
+                GrainAmount: expectedGrain.Amount,
+                GrainSize: expectedGrain.Size,
+                GrainRoughness: expectedGrain.Roughness,
+                GrainToneCurve: expectedGrain.ToneCurve,
+                GrainFormatPreset: expectedGrain.FormatPreset),
+            preview.Effects);
     }
 
     [Fact]

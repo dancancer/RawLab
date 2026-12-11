@@ -68,8 +68,9 @@ public static class MasterRecipePreviewPlanner
     /// <summary>
     /// Builds lightweight thumbnail render settings for one master recipe on top of the photo's recipe-independent baseline.
     /// Keeps RAW decode parameters (ExposureMode, Processing, X3fMode, custom WB temperature, Geometry, Lens) intact
-    /// while stripping heavy/unrelated post-stages (HDR, AI/wavelet/chroma denoise, sharpening, local masks,
-    /// spot heal, point color, selective color, calibration, B&amp;W mixer, film optics, and photo effects).
+    /// while stripping heavy/unrelated user post-stages (HDR, AI/wavelet/chroma denoise, sharpening, local masks,
+    /// spot heal, point color, selective color, calibration, B&amp;W mixer, film optics, Analog optical diffusion /
+    /// film emulsion, and photo effects) before applying the recipe's own v5 parameters.
     /// </summary>
     public static Adjustments BuildPreviewSettings(Adjustments baseSettings, MasterRecipe recipe)
     {
@@ -93,6 +94,8 @@ public static class MasterRecipePreviewPlanner
         result.Calibration = new CameraCalibrationSettings();
         result.BwMixer = new BwMixerSettings();
         result.FilmOptics = new FilmOpticsSettings();
+        result.OpticalDiffusionJson = null;
+        result.FilmEmulsionJson = null;
         result.Effects = new PhotoEffectsSettings();
         result.ToneControls = new ToneControlsSettings();
         result.Atmosphere = new AtmosphereSettings();
