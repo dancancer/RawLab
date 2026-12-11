@@ -76,11 +76,12 @@ struct PipelineEditState {
     bool hasDisplayLensMetadata = false;
     int displayLensOrientation = 1;
 
-    // 栅格输入交给 Analog 的 35mm 等效焦距；没有可用元数据时为 0（ABI 约定 <= 0 表示未知）。
+    // 栅格输入交给 Analog 的 35mm 等效焦距；没有元数据或裁切系数未知时为 0
+    // （ABI 约定 <= 0 表示未知，与 RAW 路径一致），不能把物理焦距当作等效焦距。
     float displayFocal35mm() const noexcept {
         if (!hasDisplayLensMetadata || !(displayLensMetadata.focalLength > 0.0f)) return 0.0f;
-        return displayLensMetadata.focalLength *
-            (displayLensMetadata.cropFactor > 0.1f ? displayLensMetadata.cropFactor : 1.0f);
+        if (!(displayLensMetadata.cropFactor > 0.1f)) return 0.0f;
+        return displayLensMetadata.focalLength * displayLensMetadata.cropFactor;
     }
 };
 

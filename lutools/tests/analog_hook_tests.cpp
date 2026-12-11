@@ -4,6 +4,7 @@
 #include "core/gpu_admission.h"
 #include "core/pipeline.h"
 #include "core/pipeline_field_caches.h"
+#include "core/pipeline_state.h"
 #include "core/photo_pipeline_stages.h"
 #include "core/raw_focal_length.h"
 #include "gpu/photo_gpu.h"
@@ -1104,7 +1105,7 @@ void testRoiMaskAnchorCacheTracksDiffusion() {
 void testRawFocalLength35mmResolution() {
     using sony2fuji::resolveRawFocalLength35mm;
     auto data = std::make_unique<libraw_data_t>();
-    auto nearly = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
+    auto near = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
 
     data->lens.FocalLengthIn35mmFormat = 75;
     data->lens.makernotes.FocalLengthIn35mmFormat = 60.0f;
@@ -1148,7 +1149,24 @@ void testRawFocalLength35mmResolution() {
 
 } // namespace
 
+// 栅格输入的裁切系数未知时，不能把物理焦距当作 35mm 等效焦距（ABI：<= 0 表示未知）。
+void testRasterDisplayFocal35mm() {
+    auto near = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
+    sony2fuji::PipelineEditState state;
+    require(state.displayFocal35mm() == 0.0f, "no lens metadata reports unknown focal length");
+
+    state.hasDisplayLensMetadata = true;
+    state.displayLensMetadata.focalLength = 6.86f;
+    state.displayLensMetadata.cropFactor = 0.0f;
+    require(state.displayFocal35mm() == 0.0f, "unknown crop factor does not pass physical focal length as 35mm-equivalent");
+
+    state.displayLensMetadata.focalLength = 23.0f;
+    state.displayLensMetadata.cropFactor = 1.5f;
+    require(near(state.displayFocal35mm(), 34.5f), "known crop factor scales the physical focal length");
+}
+
 int main() {
+    testRasterDisplayFocal35mm();
     testRawFocalLength35mmResolution();
     testHooksOrderLicenseAndHostApi();
     testRecipeRoundTrip();
