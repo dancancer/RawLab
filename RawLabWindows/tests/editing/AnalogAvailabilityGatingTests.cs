@@ -6,6 +6,7 @@ using Xunit;
 namespace RawLab.Windows.Tests;
 
 // 开源构建（没有 Analog 引擎）不暴露物理柔光镜 / 胶片显影；有引擎时行为不变。
+[Trait("Category", "Model")]
 public sealed class AnalogAvailabilityGatingTests
 {
     private static readonly AdjustmentField[] AnalogFields = [AdjustmentField.OpticalDiffusion, AdjustmentField.FilmEmulsion];

@@ -5,6 +5,7 @@ using Xunit;
 namespace RawLab.Windows.Tests;
 
 // 授权码不允许明文落盘：加密失败即写入失败，读取时不接受明文。
+[Trait("Category", "Model")]
 public sealed class AnalogLicenseStorageTests
 {
     private const string Token = "RLA1-test-token-payload";

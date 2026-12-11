@@ -7,6 +7,7 @@ namespace RawLab.Windows.Tests;
 
 // C++ 存储层（edit_store_sqlite.cpp / gui_store.cpp）读写 PascalCase 的 OpticalDiffusion / FilmEmulsion；
 // Windows 侧键名必须一致，否则跨进程同步丢数、无法关闭 Analog。
+[Trait("Category", "Model")]
 public sealed class AnalogEditPersistenceTests
 {
     private static readonly JsonElement Diffusion = new OpticalDiffusionSettings(Enabled: true).ToJsonElement();
