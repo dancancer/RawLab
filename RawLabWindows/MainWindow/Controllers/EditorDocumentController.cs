@@ -144,7 +144,9 @@ internal sealed class EditorDocumentController : IDisposable
     internal string? CurrentLookIdentity(LookLibrary? lookLibrary)
     {
         if (settings.Recipe is { } recipe) return "recipe:" + recipe.Id;
-        if (lut != null && MasterRecipe.All.FirstOrDefault(r => StringComparer.OrdinalIgnoreCase.Equals(r.LutPath, lut)) is { } independent)
+        if (lut != null && MasterRecipe.All.FirstOrDefault(r =>
+                (r.LutPath != null && StringComparer.OrdinalIgnoreCase.Equals(r.LutPath, lut)) ||
+                (r.LegacyLutPath != null && StringComparer.OrdinalIgnoreCase.Equals(r.LegacyLutPath, lut))) is { } independent)
             return "recipe-lut:" + independent.Id;
         if (lut != null && StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(lut), Path.Combine(AppContext.BaseDirectory, "LUTs")))
             return "builtin:" + Path.GetFileName(lut);
@@ -153,9 +155,10 @@ internal sealed class EditorDocumentController : IDisposable
 
     internal string? ResolveLook(SavedEdit saved, LookLibrary? lookLibrary)
     {
-        if (saved.Settings.MasterRecipeID is { } recipe) return MasterRecipe.Find(recipe)?.LutPath;
+        if (saved.Settings.MasterRecipeID is { } recipe)
+            return MasterRecipe.Find(recipe)?.LutPathForVersion(saved.Settings.MasterRecipeSettingsVersion);
         if (saved.Look?.StartsWith("recipe-lut:", StringComparison.Ordinal) == true)
-            return MasterRecipe.Find(saved.Look[11..])?.LutPath ?? saved.Look;
+            return MasterRecipe.Find(saved.Look[11..])?.LegacyLutPath ?? saved.Look;
         if (saved.Look?.StartsWith("builtin:", StringComparison.Ordinal) == true)
             return Path.Combine(AppContext.BaseDirectory, "LUTs", Path.GetFileName(saved.Look[8..]));
         return lookLibrary?.ResolveIdentity(saved.Look) ?? saved.Look;

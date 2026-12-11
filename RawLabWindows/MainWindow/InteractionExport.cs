@@ -598,6 +598,11 @@ public partial class MainWindow
             ExportRevealButton.Visibility = Visibility.Visible;
             SetStatus(() => Loc.Format("已导出（{0}）：{1}", (lastBackend == 3 ? "Direct3D 11" : "CPU"), destination));
         }
+        catch (Native.AnalogLicenseRequiredException ex)
+        {
+            SetStatus(() => ex.Message, true);
+            ShowAnalogLicenseDialog();
+        }
         catch (Exception ex) { if (!HandleAIFailure(ex)) Report(ex); }
         finally
         {
@@ -607,6 +612,19 @@ public partial class MainWindow
             RefreshControls();
             if (documentController.Closing) FinishClose();
             else ResumePreview();
+        }
+    }
+
+    private void ShowAnalogLicenseDialog()
+    {
+        if (!AnalogBridge.IsAvailable) return;
+        var dialog = new AnalogLicenseDialog(this);
+        dialog.ShowDialog();
+        if (dialog.LicenseChanged)
+        {
+            var settings = documentController.Settings;
+            AnalogDarkroomEditor.Refresh(settings.OpticalDiffusionJson, settings.FilmEmulsionJson, settings.Lens.FocalLength, settings.Lens.CropFactor);
+            RefreshControls();
         }
     }
 

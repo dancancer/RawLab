@@ -565,14 +565,27 @@ nlohmann::json recipeToTransferPayload(const EditRecipe& recipe) {
         values["geometry.lens.defringe_green_amount"] = recipe.defringe.greenAmount;
         values["geometry.lens.defringe_green_hue"] = recipe.defringe.greenHue;
     }
+    if (recipe.schemaVersion >= 21) {
+        values["looks.optical_diffusion"] = (recipe.analog.diffusionPresent && !recipe.analog.diffusionJson.empty())
+            ? Json::parse(recipe.analog.diffusionJson)
+            : Json(nullptr);
+        values["looks.film_emulsion"] = (recipe.analog.filmPresent && !recipe.analog.filmJson.empty())
+            ? Json::parse(recipe.analog.filmJson)
+            : Json(nullptr);
+    }
     const int procVer = static_cast<int>(recipe.processingVersion);
+    // 传递载荷与四端客户端共用版本 1–3；v4 在客户端切换前明确拒绝，不能静默写成 v1。
+    if (procVer < 1 || procVer > 3) {
+        throw transfer::TransferError(transfer::TransferErrorReason::UnsupportedVersion,
+            "Transfer payloads support processing versions 1-3");
+    }
     Json payload = {
         {"payload_version", 1},
         {"scope_version", 1},
         {"source", {
             {"identifier", recipe.inputPath},
             {"is_raw", isRaw},
-            {"processing_version", (procVer >= 1 && procVer <= 3) ? procVer : 1},
+            {"processing_version", procVer},
         }},
         {"values", std::move(values)},
     };
@@ -663,6 +676,31 @@ bool isRefinementScalar(const std::string& id) {
            id == "color.vibrance" || id == "effects.clarity" || id == "effects.dehaze";
 }
 
+bool isV5SignedRefinementScalar(const std::string& id) {
+    return id == "effects.texture" ||
+           id == "color.calibration.shadow_tint" ||
+           id == "color.calibration.red_hue" || id == "color.calibration.red_saturation" ||
+           id == "color.calibration.green_hue" || id == "color.calibration.green_saturation" ||
+           id == "color.calibration.blue_hue" || id == "color.calibration.blue_saturation";
+}
+
+bool isV5UnsignedRefinementScalar(const std::string& id) {
+    return id == "effects.halation.amount" || id == "effects.bloom.amount" || id == "effects.grain.amount";
+}
+
+bool isV5RefinementScalar(const std::string& id) {
+    return isV5SignedRefinementScalar(id) || isV5UnsignedRefinementScalar(id);
+}
+
+bool isV5RecipeConfigField(const std::string& id) {
+    return id == "light.curve.apply_to_luminosity" ||
+           id == "color.grading.blending" || id == "color.grading.balance" ||
+           id == "effects.halation.threshold" || id == "effects.halation.radius" || id == "effects.halation.hue" ||
+           id == "effects.bloom.threshold" || id == "effects.bloom.radius" ||
+           id == "effects.grain.size" || id == "effects.grain.roughness" ||
+           id == "effects.grain.tone_curve" || id == "effects.grain.format_preset";
+}
+
 bool isRefinementObject(const std::string& id) {
     return id == "light.curve" || id == "color.grading.shadows" ||
            id == "color.grading.midtones" || id == "color.grading.highlights";
@@ -675,7 +713,9 @@ bool isPrimaryRecipeScaledScalar(const std::string& id) {
 }
 
 bool isRecipeScaledScalar(const std::string& id, int recipeSettingsVersion) {
-    return isPrimaryRecipeScaledScalar(id) || (recipeSettingsVersion >= 4 && isRefinementScalar(id));
+    return isPrimaryRecipeScaledScalar(id) ||
+           (recipeSettingsVersion >= 4 && isRefinementScalar(id)) ||
+           (recipeSettingsVersion >= 5 && isV5RefinementScalar(id));
 }
 
 double fieldIdentity(const std::string& id) {
@@ -695,6 +735,10 @@ double sourceEffectiveScalar(double value, const std::string& id, const std::opt
     if (recipe->settingsVersion >= 4 && isRefinementScalar(id)) {
         const double limit = (id == "light.s_curve") ? 1.0 : 100.0;
         return clampRange(value * scale, -limit, limit);
+    }
+    if (recipe->settingsVersion >= 5 && isV5RefinementScalar(id)) {
+        const double lo = isV5UnsignedRefinementScalar(id) ? 0.0 : -100.0;
+        return clampRange(value * scale, lo, 100.0);
     }
     if (isPrimaryRecipeScaledScalar(id)) {
         return value * scale;
@@ -751,11 +795,13 @@ double assignEffectiveScalar(double effectiveVal, const std::string& id, double 
         const double raw = identity + (effectiveVal - identity) / targetScale;
         const auto [lo, hi] = scalarBounds(id);
         const float wanted = static_cast<float>(effectiveVal);
-        const bool clampRefinement = targetRecipeSettingsVersion >= 4 && isRefinementScalar(id);
-        const double refLimit = (id == "light.s_curve") ? 1.0 : 100.0;
+        const bool clampRefinement = (targetRecipeSettingsVersion >= 4 && isRefinementScalar(id)) ||
+                                     (targetRecipeSettingsVersion >= 5 && isV5RefinementScalar(id));
+        const double refLo = isV5UnsignedRefinementScalar(id) ? 0.0 : ((id == "light.s_curve") ? -1.0 : -100.0);
+        const double refHi = (id == "light.s_curve") ? 1.0 : 100.0;
         const auto renderScalar = [&](double logical) -> float {
             double eff = identity + (logical - identity) * targetScale;
-            if (clampRefinement) eff = clampRange(eff, -refLimit, refLimit);
+            if (clampRefinement) eff = clampRange(eff, refLo, refHi);
             return static_cast<float>(eff);
         };
         if (!std::isfinite(raw) || raw < lo || raw > hi) {
@@ -779,6 +825,8 @@ Json defaultSdrNeutralValues(bool targetIsRaw) {
     Json v = Json::object();
     v["looks.reference"] = {{"kind", "neutral"}, {"id", nullptr}};
     v["looks.strength"] = 1.0;
+    v["looks.optical_diffusion"] = nullptr;
+    v["looks.film_emulsion"] = nullptr;
     v["light.exposure"] = 0.0;
     v["light.exposure_mode"] = targetIsRaw ? "preview" : "sensor";
     v["light.contrast"] = 1.0;
@@ -949,8 +997,8 @@ bool isDefaultWavelet(const Json& w) {
            w.value("preset", std::string("detail")) == "detail";
 }
 
-std::optional<double> masterRecipeTintDelta(const std::string& recipeId) noexcept {
-    static constexpr std::array<std::pair<const char*, double>, 14> kCatalog = {{
+std::optional<double> masterRecipeTintDelta(const std::string& recipeId, int settingsVersion = 4) noexcept {
+    static constexpr std::array<std::pair<const char*, double>, 14> kCatalogV4 = {{
         {"hamada_daylight_v2", 5.0},
         {"takashi_yasui_zen", 2.0},
         {"takahiro_sakai_blue", 4.0},
@@ -966,7 +1014,24 @@ std::optional<double> masterRecipeTintDelta(const std::string& recipeId) noexcep
         {"ivan_ivanchenko_twilight", 2.0},
         {"jungraphy_neon", 2.0},
     }};
-    for (const auto& entry : kCatalog) {
+    static constexpr std::array<std::pair<const char*, double>, 14> kCatalogV5 = {{
+        {"hamada_daylight_v2", 4.0},
+        {"takashi_yasui_zen", 1.0},
+        {"takahiro_sakai_blue", 3.0},
+        {"withluke_epic", -2.0},
+        {"daniel_casson_autumn", -2.0},
+        {"billy_dinh_cinema", 2.0},
+        {"rkrkrk_cyberpunk", 3.0},
+        {"samalive_vintage", 4.0},
+        {"iwona_fairy_tale", 3.0},
+        {"cinestill_800t", -4.0},
+        {"wilson_lee_golden", 3.0},
+        {"luizclas_portrait", 4.0},
+        {"ivan_ivanchenko_twilight", 3.0},
+        {"jungraphy_neon", 6.0},
+    }};
+    const auto& table = (settingsVersion >= 5) ? kCatalogV5 : kCatalogV4;
+    for (const auto& entry : table) {
         if (recipeId == entry.first) return entry.second;
     }
     return std::nullopt;
@@ -1327,6 +1392,7 @@ void TransferPayload::validate() const {
     if (!values.is_object() || (values.empty() && !localMasks.has_value() && !spotHeal.has_value())) {
         throw TransferError(TransferErrorReason::EmptyScope, "Transfer payload values cannot be empty");
     }
+    // 与客户端解析器一致只收 1–3；v4 随客户端切换再放开。
     if (source.identifier.empty() || source.processingVersion < 1 || source.processingVersion > 3) {
         throw TransferError(TransferErrorReason::InvalidPayload, "source");
     }
@@ -1443,9 +1509,35 @@ Json Refinement::scaleGradingWheel(const Json& wheelObj, double strength) {
     return out;
 }
 
+Json Refinement::scaleSelectiveColor(const Json& selectiveObj, double strength) {
+    static const std::array<const char*, 9> kBands = {
+        "reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"
+    };
+    const std::string method = selectiveObj.value("method", std::string("relative"));
+    const Json& inBands = selectiveObj.contains("bands") && selectiveObj.at("bands").is_object()
+        ? selectiveObj.at("bands")
+        : Json::object();
+    Json outBands = Json::object();
+    for (const char* b : kBands) {
+        const Json bandIn = inBands.contains(b) && inBands.at(b).is_object()
+            ? inBands.at(b)
+            : Json{{"cyan", 0.0}, {"magenta", 0.0}, {"yellow", 0.0}, {"black", 0.0}};
+        outBands[b] = {
+            {"cyan", clampRange(bandIn.value("cyan", 0.0) * strength, -100.0, 100.0)},
+            {"magenta", clampRange(bandIn.value("magenta", 0.0) * strength, -100.0, 100.0)},
+            {"yellow", clampRange(bandIn.value("yellow", 0.0) * strength, -100.0, 100.0)},
+            {"black", clampRange(bandIn.value("black", 0.0) * strength, -100.0, 100.0)},
+        };
+    }
+    return {{"method", method}, {"bands", std::move(outBands)}};
+}
+
 Json Refinement::scaleValue(const std::string& fieldId, const Json& value, double strength) {
     if (fieldId == "light.curve") return scaleCurve(value, strength);
     if (fieldId == "light.curve.parametric") return scaleParametric(value, strength);
+    if (fieldId == "color.selective_color" && value.is_object()) {
+        return scaleSelectiveColor(value, strength);
+    }
     if (fieldId.rfind("color.grading.", 0) == 0 && value.is_object()) {
         return scaleGradingWheel(value, strength);
     }
@@ -1457,6 +1549,10 @@ Json Refinement::scaleValue(const std::string& fieldId, const Json& value, doubl
         if (isRefinementScalar(fieldId)) {
             const double limit = (fieldId == "light.s_curve") ? 1.0 : 100.0;
             return clampRange(v * strength, -limit, limit);
+        }
+        if (isV5RefinementScalar(fieldId)) {
+            const double lo = isV5UnsignedRefinementScalar(fieldId) ? 0.0 : -100.0;
+            return clampRange(v * strength, lo, 100.0);
         }
         return v * strength;
     }
@@ -1571,7 +1667,63 @@ Json Refinement::invertGradingWheel(const Json& effectiveWheelObj, double streng
     return candidate;
 }
 
+Json Refinement::invertSelectiveColor(const Json& effectiveSelectiveObj, double strength, const Json& preserving) {
+    if (equivalent("color.selective_color", scaleSelectiveColor(preserving, strength), effectiveSelectiveObj)) {
+        return preserving;
+    }
+    static const std::array<const char*, 9> kBands = {
+        "reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"
+    };
+    const std::string method = effectiveSelectiveObj.value("method", std::string("relative"));
+    const Json& inBands = effectiveSelectiveObj.contains("bands") && effectiveSelectiveObj.at("bands").is_object()
+        ? effectiveSelectiveObj.at("bands")
+        : Json::object();
+    Json outBands = Json::object();
+    for (const char* b : kBands) {
+        const Json bandIn = inBands.contains(b) && inBands.at(b).is_object()
+            ? inBands.at(b)
+            : Json{{"cyan", 0.0}, {"magenta", 0.0}, {"yellow", 0.0}, {"black", 0.0}};
+        Json bandOut = Json::object();
+        for (const char* c : {"cyan", "magenta", "yellow", "black"}) {
+            const double eff = bandIn.value(c, 0.0);
+            if (strength == 0.0) {
+                if (eff != 0.0) throw TransferError(TransferErrorReason::Unrepresentable, "color.selective_color");
+                bandOut[c] = 0.0;
+            } else {
+                bandOut[c] = clampRange(eff / strength, -100.0, 100.0);
+            }
+        }
+        outBands[b] = std::move(bandOut);
+    }
+    Json candidate = {{"method", method}, {"bands", std::move(outBands)}};
+    if (!equivalent("color.selective_color", scaleSelectiveColor(candidate, strength), effectiveSelectiveObj)) {
+        throw TransferError(TransferErrorReason::Unrepresentable, "color.selective_color");
+    }
+    return candidate;
+}
+
 bool Refinement::equivalent(const std::string& fieldId, const Json& a, const Json& b) {
+    if (fieldId == "color.selective_color") {
+        if (a.value("method", std::string("relative")) != b.value("method", std::string("relative"))) {
+            return false;
+        }
+        static const std::array<const char*, 9> kBands = {
+            "reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"
+        };
+        const Json emptyBand = {{"cyan", 0.0}, {"magenta", 0.0}, {"yellow", 0.0}, {"black", 0.0}};
+        const Json& ba = a.contains("bands") && a.at("bands").is_object() ? a.at("bands") : Json::object();
+        const Json& bb = b.contains("bands") && b.at("bands").is_object() ? b.at("bands") : Json::object();
+        for (const char* band : kBands) {
+            const Json& ja = ba.contains(band) ? ba.at(band) : emptyBand;
+            const Json& jb = bb.contains(band) ? bb.at(band) : emptyBand;
+            for (const char* c : {"cyan", "magenta", "yellow", "black"}) {
+                if (static_cast<float>(ja.value(c, 0.0)) != static_cast<float>(jb.value(c, 0.0))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
     if (fieldId == "light.curve") {
         if (!curveShapesEquivalent(a, b)) return false;
         static const std::array<const char*, 3> kCh = {"red", "green", "blue"};
@@ -1917,7 +2069,8 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
         std::map<std::string, double> eff;
         for (const auto& f : adjustment_field_spec::kTransferFields) {
             const std::string fid = f.id;
-            if (isPrimaryRecipeScaledScalar(fid) || isRefinementScalar(fid) || isHslField(fid) || fid == "detail.sharpening") {
+            if (isPrimaryRecipeScaledScalar(fid) || isRefinementScalar(fid) || isV5RefinementScalar(fid) ||
+                isHslField(fid) || fid == "detail.sharpening") {
                 if (st.contains(fid) && st.at(fid).is_number()) {
                     eff[fid] = sourceEffectiveScalar(st.at(fid).get<double>(), fid, rc);
                 }
@@ -1950,9 +2103,27 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
                 for (const auto& dep : kBaseDeps) {
                     if (!parsed.values.contains(dep)) { hasAll = false; break; }
                 }
+                if (hasAll) {
+                    for (const auto& f : adjustment_field_spec::kTransferFields) {
+                        if (isHslField(f.id) && !parsed.values.contains(f.id)) {
+                            hasAll = false;
+                            break;
+                        }
+                    }
+                }
                 if (hasAll && ver >= 4) {
                     for (const auto& f : adjustment_field_spec::kTransferFields) {
                         if ((isRefinementScalar(f.id) || isRefinementObject(f.id)) && !parsed.values.contains(f.id)) {
+                            hasAll = false;
+                            break;
+                        }
+                    }
+                }
+                if (hasAll && ver >= 5) {
+                    for (const auto& f : adjustment_field_spec::kTransferFields) {
+                        const std::string fid(f.id);
+                        if ((isV5RefinementScalar(fid) || isV5RecipeConfigField(fid) || fid == "color.selective_color") &&
+                            !parsed.values.contains(fid)) {
                             hasAll = false;
                             break;
                         }
@@ -1963,7 +2134,11 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
                     resultRecipe = parsed.source.recipe;
                 } else {
                     resultRecipe = std::nullopt;
-                    look["kind"] = "recipe_lut";
+                    if (ver >= 5) {
+                        look = {{"kind", "neutral"}, {"id", nullptr}};
+                    } else {
+                        look["kind"] = "recipe_lut";
+                    }
                 }
             } else {
                 resultRecipe = std::nullopt;
@@ -1985,11 +2160,14 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
     const int targetRecipeSettingsVer = resultRecipe ? resultRecipe->settingsVersion : 4;
     const double targetRefinementScale = resultRecipe ? resultRecipe->refinementScale() : 1.0;
     const double prevRefinementScale = targetRecipe ? targetRecipe->refinementScale() : 1.0;
+    const double targetV5Scale = resultRecipe ? resultRecipe->v5RefinementScale() : 1.0;
+    const double prevV5Scale = targetRecipe ? targetRecipe->v5RefinementScale() : 1.0;
 
     // Scalar & HSL fields
     for (const auto& f : adjustment_field_spec::kTransferFields) {
         const std::string fid = f.id;
-        if (!(isPrimaryRecipeScaledScalar(fid) || isRefinementScalar(fid) || isHslField(fid) || fid == "detail.sharpening")) {
+        if (!(isPrimaryRecipeScaledScalar(fid) || isRefinementScalar(fid) || isV5RefinementScalar(fid) ||
+              isHslField(fid) || fid == "detail.sharpening")) {
             continue;
         }
         if (parsed.values.contains(fid) && parsed.values.at(fid).is_number()) {
@@ -2033,7 +2211,7 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
                                     parsed.values.at("color.white_balance.temperature_kelvin").is_null();
                 const Json& tintV = parsed.values.contains("color.white_balance.tint") ? parsed.values.at("color.white_balance.tint") : Json(nullptr);
                 const std::optional<double> recipeTint = parsed.source.recipe
-                    ? masterRecipeTintDelta(parsed.source.recipe->id)
+                    ? masterRecipeTintDelta(parsed.source.recipe->id, parsed.source.recipe->settingsVersion)
                     : std::nullopt;
                 const bool defaultRecipeTint = fullRecipe && recipeTint.has_value() &&
                     tintV.is_number() && std::abs(tintV.get<double>() - *recipeTint) <= 1e-12;
@@ -2198,15 +2376,28 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
                 }
             }
         }
+        // v5 Refinement object: color.selective_color
+        {
+            const double srcV5Scale = parsed.source.recipe ? parsed.source.recipe->v5RefinementScale() : 1.0;
+            const Json orig = state.at("color.selective_color");
+            const Json expected = parsed.values.contains("color.selective_color")
+                ? Refinement::scaleSelectiveColor(parsed.values.at("color.selective_color"), srcV5Scale)
+                : Refinement::scaleSelectiveColor(orig, prevV5Scale);
+            const Json preferred = (fullRecipe && parsed.values.contains("color.selective_color"))
+                ? parsed.values.at("color.selective_color")
+                : orig;
+            state["color.selective_color"] = Refinement::invertSelectiveColor(expected, targetV5Scale, preferred);
+        }
     }
 
-    // Direct non-scaled fields (effects, calibration, point_color, selective_color, bw, sharpen_v2, film_optics, grading_blending/balance, curve_luminosity, geometry except lens)
+    // Direct non-scaled fields (effects, point_color, bw, sharpen_v2, optics/grain config, grading_blending/balance, curve_luminosity, geometry except lens)
     for (const auto& [k, v] : parsed.values.items()) {
         if (k == "looks.reference" || k == "looks.strength" ||
             k == "light.exposure_mode" ||
             k.rfind("color.white_balance.", 0) == 0 ||
-            isPrimaryRecipeScaledScalar(k) || isRefinementScalar(k) || isHslField(k) || k == "detail.sharpening" ||
+            isPrimaryRecipeScaledScalar(k) || isRefinementScalar(k) || isV5RefinementScalar(k) || isHslField(k) || k == "detail.sharpening" ||
             k == "light.curve" || k == "light.curve.parametric" ||
+            k == "color.selective_color" ||
             k == "color.grading.shadows" || k == "color.grading.midtones" ||
             k == "color.grading.highlights" || k == "color.grading.global" ||
             k == "detail.denoise.raw_level" || k == "detail.denoise.post_rgb" ||

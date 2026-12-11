@@ -1080,13 +1080,17 @@ public final class MacEditPersistence: @unchecked Sendable {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    public static func editedRevision(for state: PhotoEditState?, atPath path: String) -> String? {
+    /// 由 App 启动时按 Analog 引擎是否注册写入；存储层广播的已编辑版本号要与界面判定一致。
+    public static var analogAvailable = true
+
+    public static func editedRevision(for state: PhotoEditState?, atPath path: String, analogAvailable: Bool) -> String? {
         guard let state else { return nil }
         let url = URL(fileURLWithPath: path)
         let isX3f = url.pathExtension.lowercased() == "x3f"
         let repaired = state.repairingLegacyNormalX3f(isX3f: isX3f).state
         let raw = !PhotoInputClassification.isRasterInput(url)
-        let ctx = EditorAdjustmentContext(isRaw: raw, defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: "")
+        let ctx = EditorAdjustmentContext(isRaw: raw, defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: "",
+                                       analogAvailable: analogAvailable)
         return EditorAdjustmentRules.isModified(scope: .all, snapshot: repaired, context: ctx) ? stateRevisionDigest(for: repaired) : nil
     }
 
@@ -1095,7 +1099,7 @@ public final class MacEditPersistence: @unchecked Sendable {
         var revisions = [String: String](), identities = [String: (UInt64, Date, UInt64)]()
         for (path, record) in changes {
             identities[path] = (record.identity.size, record.identity.modified, record.identity.fileNumber)
-            if let revision = Self.editedRevision(for: record.state, atPath: path) { revisions[path] = revision }
+            if let revision = Self.editedRevision(for: record.state, atPath: path, analogAvailable: Self.analogAvailable) { revisions[path] = revision }
         }
         return PreparedRecordsChange(changes: changes, editedRevisions: revisions, fileIdentities: identities)
     }

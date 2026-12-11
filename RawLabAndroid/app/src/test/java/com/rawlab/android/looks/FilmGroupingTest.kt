@@ -15,7 +15,7 @@ class FilmGroupingTest {
 
     @Test fun flatGroupsKeepNeutralFirstAndImportedNamesIndependent() {
         val ektar = "EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65"
-        val camera = "RawLab_camera_contax_nd_std_sRGB_v1"
+        val camera = "unmapped_other_look"
         val print = "RawLab_look_2383_sRGB_v1"
         val builtIns = Film.all + listOf(Film(ektar, "EKTAR 100 RawLab edition", "$ektar.cube"),
             Film(camera, "Contax", "$camera.cube"), Film(print, "2383", "$print.cube"))

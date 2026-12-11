@@ -39,9 +39,13 @@ internal data class AdjustmentPreparationWork(val generation: UUID, val payload:
     val collectionPhotos: Map<String, ImportedPhoto> = emptyMap(), val validateCollection: ((String) -> Unit)? = null)
 internal data class AdjustmentPreparationResult(val generation: UUID, val operation: PreparedAdjustmentTransfer, val ownedFiles: Map<String, File>)
 
-internal val EditorState.adjustmentTransferFields: Set<AdjustmentField> get() = if (edits.isHDREditing) {
-    AdjustmentField.hdrTransferFields(photo?.let { it.isCameraRawHDR && it.hdrSource?.isProRAW == false } == true)
-} else AdjustmentField.entries.filterNot { it.isHDROnly }.toSet()
+internal fun adjustmentTransferFieldSet(isHDREditing: Boolean, cameraRawHDR: Boolean, analogAvailable: Boolean): Set<AdjustmentField> =
+    if (isHDREditing) AdjustmentField.hdrTransferFields(cameraRawHDR)
+    else AdjustmentField.withoutUnavailableAnalog(AdjustmentField.entries.filterNot { it.isHDROnly }.toSet(), analogAvailable)
+
+internal val EditorState.adjustmentTransferFields: Set<AdjustmentField> get() = adjustmentTransferFieldSet(
+    edits.isHDREditing, photo?.let { it.isCameraRawHDR && it.hdrSource?.isProRAW == false } == true,
+    com.rawlab.android.engine.AnalogBridge.isAvailable())
 
 internal interface AdjustmentPreflightProbe {
     fun preflightImportSpace(uris: Iterable<Uri>)
@@ -130,9 +134,21 @@ internal class EditorAdjustmentPreparation(
         val session = store.adjustmentSession ?: throw IOException("Edit store is unavailable; reload saved adjustments")
         val builtin = storage.builtinLookIDs()
         val recipes = loadRecipes()
+        val payloadLookKind = work.payload[AdjustmentField.LOOK]?.objectValue?.get("kind")?.text
+        val recipeVersion = work.payload.source.recipe?.settingsVersion
+        val availableRecipes = recipes.filter { recipe ->
+            when (payloadLookKind) {
+                "recipe_lut" -> recipe.legacyLutFileNameResolved() != null
+                "recipe" -> {
+                    val ver = recipeVersion ?: recipe.settingsVersion
+                    ver >= 5 || recipe.lutFileNameForVersion(ver) != null
+                }
+                else -> true
+            }
+        }.map { "recipe:${it.id}" }
         val available = builtin.keys.map { "builtin:$it" }.toSet() +
             storage.looks().filter { it.managed && it.available }.map { it.id } +
-            recipes.map { "recipe:${it.id}" }
+            availableRecipes
         val distinctUris = work.uris.distinct()
         val unretainedUris = distinctUris.filter { uri ->
             val id = uri.toString()
@@ -207,6 +223,7 @@ internal class EditorAdjustmentPreparation(
                             checkActive()
                         },
                         recipeTintDefaults = recipes.associate { it.id to it.tint },
+                        recipeLegacyTintDefaults = recipes.mapNotNull { r -> r.legacyDefaults?.let { r.id to it.tint } }.toMap(),
                         validateLens = { request ->
                             checkActive()
                             val report = probe.inspectLens(photo.file, neutral.copy(lens = request), photo.inputKind, database)
@@ -216,7 +233,8 @@ internal class EditorAdjustmentPreparation(
                                 (request.vignetting && !report.appliedVignetting))
                                 throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "target lens calibration unavailable")
                         },
-                        cameraWhiteBalanceProvider = wbProvider)
+                        cameraWhiteBalanceProvider = wbProvider,
+                        analogAvailable = com.rawlab.android.engine.AnalogBridge.isAvailable())
                     AdjustmentTransferTarget(identity, displayName,
                         targetDefaults, transferContext,
                         isCurrent = { work.isCurrent(identity.value) }, validateSource = validate,

@@ -107,7 +107,7 @@ internal static class ResetScenarioChecks
         };
         if (kind == "sdr_raw" && asShot is { } wb) initialSettings.ResolveWhiteBalance(wb);
         var scenarioContext = new AdjustmentTransferContext("scenario-target", kind == "sdr_raw",
-            AvailableLookIDs: availableLooks, DefaultExposureMode: kind == "sdr_raw" ? 1 : 2,
+            AnalogAvailable: true, AvailableLookIDs: availableLooks, DefaultExposureMode: kind == "sdr_raw" ? 1 : 2,
             ValidateLens: lensValid ? (_ => { }) : null, CameraWhiteBalance: kind == "sdr_raw" ? asShot : null);
         var seeded = new SavedEdit(targetIdentity, initialSettings.Capture(), null);
         if (targetSpec.TryGetProperty("seed_payload", out var seedElem) && seedElem.ValueKind != JsonValueKind.Null)
@@ -121,7 +121,7 @@ internal static class ResetScenarioChecks
         var diffs = new List<ResetDiff>();
         var before = observed.Count == 0 ? new Dictionary<string, JsonElement>() :
             WireValues(AdjustmentTransfer.Capture(AdjustmentScope.Custom(observed.ToArray()), seeded, scenarioContext));
-        var result = EditorAdjustmentRules.PrepareReset(ResetScope(scenario.GetProperty("scope")), seeded);
+        var result = EditorAdjustmentRules.PrepareReset(ResetScope(scenario.GetProperty("scope")), seeded, analogAvailable: true);
         var status = result.Status switch
         {
             EditorResetStatus.Ready => "changed",

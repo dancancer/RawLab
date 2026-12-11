@@ -264,6 +264,7 @@ struct LocalMaskPreparedCacheKey {
     uint64_t calibHash = 0;
     uint64_t basicToneHash = 0;
     uint64_t defringeHash = 0;
+    uint64_t analogDiffusionHash = 0;
 
     bool operator==(const LocalMaskPreparedCacheKey& other) const noexcept {
         return sourceIdentityKey == other.sourceIdentityKey &&
@@ -275,7 +276,8 @@ struct LocalMaskPreparedCacheKey {
                localMasksHash == other.localMasksHash &&
                calibHash == other.calibHash &&
                basicToneHash == other.basicToneHash &&
-               defringeHash == other.defringeHash;
+               defringeHash == other.defringeHash &&
+               analogDiffusionHash == other.analogDiffusionHash;
     }
 };
 

@@ -380,6 +380,9 @@ final class EditorModel {
         get { documentState.resetBlockedMessage }
         set { documentState.resetBlockedMessage = newValue }
     }
+    var showingAnalogLicenseSheet = false
+    var analogLicensePromptMessage: String?
+    var analogLicenseVersion = 0
     @ObservationIgnored var resetReturnTool: EditorAdjustmentTool?
     @ObservationIgnored var resetReturnGeometryTab: MacGeometryTab?
     @ObservationIgnored var resetSource: URL?
@@ -572,6 +575,7 @@ final class EditorModel {
     }
     @ObservationIgnored var previewLongEdge = 2000
     @ObservationIgnored var renderPreviewLongEdge = 2000
+    @ObservationIgnored var wbProbeDisplayLongEdge: Int?
     enum CanvasProbeKind {
         case hsl, curve, whiteBalance, pointColor, maskRange, inspectionPin
     }
@@ -1166,7 +1170,7 @@ final class EditorModel {
     var missingFilm: Bool { !settings.isHDREditing && !selectedFilmID.isEmpty && (selectedFilm == nil || !FileManager.default.isReadableFile(atPath: selectedFilm!.url.path)) }
     var missingMasterRecipe: Bool {
         guard !settings.isHDREditing, settings.masterRecipeID != nil else { return false }
-        return selectedMasterRecipe?.lutURL() == nil
+        return selectedMasterRecipe?.isLookAvailable(forSettingsVersion: settings.recipeSettingsVersion) != true
     }
     var lookDegradationNotice: String? {
         (missingFilm || missingMasterRecipe)
@@ -1290,6 +1294,7 @@ extension EditorModel {
         InspectionSamplerCache.shared.clear()
         InspectionOverlayRenderer.shared.clear()
         clearSharpenMaskPreviewCache()
+        AnalogBridge.trimMemory()
         clearMaskOverlayCache()
         clearMasterRecipePreviews()
         clearDetailTiles(evictCache: true)

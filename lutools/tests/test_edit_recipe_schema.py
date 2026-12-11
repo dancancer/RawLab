@@ -480,7 +480,7 @@ class EditRecipeSchema(unittest.TestCase):
         schema = json.loads((ROOT / "docs" / "edit-json-v5.schema.json").read_text())
         document = self.full()
         document["schema_version"] = 5
-        for version in (1, 2, 3):
+        for version in (1, 2, 3, 4):
             document["processing"] = {"family": "rawlab", "version": version, "quality": "standard"}
             normalized = self.normalize(document)
             self.assertEqual(normalized["processing"], document["processing"])
@@ -492,6 +492,8 @@ class EditRecipeSchema(unittest.TestCase):
         document["output"]["path"] = str(output)
         for identity in (
             None, {}, {"family": "other", "version": 1, "quality": "standard"},
+            {"family": "rawlab", "version": 0, "quality": "standard"},
+            {"family": "rawlab", "version": 5, "quality": "standard"},
             {"family": "rawlab", "version": 99, "quality": "standard"},
             {"family": "rawlab", "version": True, "quality": "standard"},
             {"family": "rawlab", "version": 1, "quality": "fast"},
@@ -889,6 +891,117 @@ class EditRecipeSchema(unittest.TestCase):
         norm_default = self.normalize(default20)
         self.assertLessEqual(norm_default["schema_version"], 18)
 
+    def test_v21_analog_schema_and_round_trip(self):
+        doc = copy.deepcopy(self.base())
+        doc["schema_version"] = 21
+        doc["processing"] = {"family": "rawlab", "version": 3, "quality": "standard"}
+        doc["edits"]["optical_diffusion"] = {
+            "enabled": True,
+            "family": "Black Pro-Mist",
+            "preset": "Quarter",
+            "intensity": 1.25,
+            "focal_mm": None,
+            "edge_mode": "mirrored",
+            "edge_gain": 1.0,
+            "highlight_boost_ev": 0.5,
+            "highlight_recovery": {"enabled": True, "radius": 8.0, "saturation": 1.8, "clip_start": 0.95},
+        }
+        doc["edits"]["film_emulsion"] = {
+            "enabled": True,
+            "stock": "Portra 160",
+            "print_profile": "auto",
+            "format": "6x7",
+            "strength": 0.9,
+            "exposure_ev": -0.25,
+            "halation": {"enabled": True, "amount": 0.65, "threshold_ev": 1.6, "radius_scale": 1.0, "amber_ratio": 0.26},
+            "grain": {"enabled": True, "amount": 1.0, "iso": 0.0, "chroma_coupling": None, "exposure_coupling": 1.0, "seed": None},
+            "lab": {"vibrance": 0.1, "density": 0.0, "separation": -0.1},
+            "acutance": {"enabled": True, "amount": 0.3, "radius": 1.2, "ringing": 0.2},
+        }
+        normalized = self.normalize(doc)
+        self.assertEqual(normalized["schema_version"], 21)
+        self.assertEqual(normalized["edits"]["optical_diffusion"]["family"], "Black Pro-Mist")
+        self.assertEqual(normalized["edits"]["film_emulsion"]["format"], "6x7")
+        self.assertEqual(self.normalize(normalized), normalized)
+
+        validator = None
+        if jsonschema is not None:
+            schema = json.loads((ROOT / "docs/edit-json-v21.schema.json").read_text(encoding="utf-8"))
+            jsonschema.Draft202012Validator.check_schema(schema)
+            validator = jsonschema.Draft202012Validator(schema)
+            validator.validate(doc)
+            validator.validate(normalized)
+
+        # The CLI accepts processing version 4 independently of schema_version, so v21 must too.
+        v4 = copy.deepcopy(doc)
+        v4["processing"]["version"] = 4
+        normalized_v4 = self.normalize(v4)
+        self.assertEqual(normalized_v4["schema_version"], 21)
+        self.assertEqual(normalized_v4["processing"], v4["processing"])
+        if validator is not None:
+            validator.validate(v4)
+            validator.validate(normalized_v4)
+        v5 = copy.deepcopy(v4)
+        v5["processing"]["version"] = 5
+        self.reject(v5, "processing")
+        if validator is not None:
+            self.assertFalse(validator.is_valid(v5))
+
+        # Missing required "enabled" must be rejected by both CLI and JSON schema.
+        missing_enabled = copy.deepcopy(doc)
+        del missing_enabled["edits"]["optical_diffusion"]["enabled"]
+        self.reject(missing_enabled, "enabled")
+        if validator is not None:
+            self.assertFalse(validator.is_valid(missing_enabled))
+
+        # Unknown property must be rejected by both CLI and JSON schema.
+        unknown_key = copy.deepcopy(doc)
+        unknown_key["edits"]["film_emulsion"]["grain"]["unexpected"] = 1
+        self.reject(unknown_key, "unexpected")
+        if validator is not None:
+            self.assertFalse(validator.is_valid(unknown_key))
+
+        # Out-of-range / invalid format must be rejected.
+        bad_format = copy.deepcopy(doc)
+        bad_format["edits"]["film_emulsion"]["format"] = "imax"
+        self.reject(bad_format, "format")
+        if validator is not None:
+            self.assertFalse(validator.is_valid(bad_format))
+
+        # Analog fields must be rejected under schema_version 20.
+        bad20_film = copy.deepcopy(doc)
+        bad20_film["schema_version"] = 20
+        self.reject(bad20_film, "film_emulsion")
+
+        bad20_diff = copy.deepcopy(doc)
+        bad20_diff["schema_version"] = 20
+        del bad20_diff["edits"]["film_emulsion"]
+        self.reject(bad20_diff, "optical_diffusion")
+
+    def test_v22_accepts_processing_version_4(self):
+        doc = copy.deepcopy(self.base())
+        doc["schema_version"] = 22
+        doc["processing"] = {"family": "rawlab", "version": 4, "quality": "standard"}
+        doc["edits"]["local_masks"] = {"layers": [{
+            "id": "layer-sky", "name": "Sky", "enabled": True, "amount": 80,
+            "components": [{"kind": "linear_gradient",
+                            "linear": {"start": {"x": 0.5, "y": -0.1}, "end": {"x": 0.5, "y": 0.6}, "feather": 90}}],
+        }]}
+        normalized = self.normalize(doc)
+        self.assertEqual(normalized["schema_version"], 22)
+        self.assertEqual(normalized["processing"], doc["processing"])
+        if jsonschema is not None:
+            validator = jsonschema.Draft202012Validator(
+                json.loads((ROOT / "docs/edit-json-v22.schema.json").read_text(encoding="utf-8")))
+            validator.validate(doc)
+            validator.validate(normalized)
+            bad = copy.deepcopy(doc)
+            bad["processing"]["version"] = 5
+            self.assertFalse(validator.is_valid(bad))
+        bad = copy.deepcopy(doc)
+        bad["processing"]["version"] = 5
+        self.reject(bad, "processing")
+
     def test_v22_local_masks_and_spot_heal_schema_and_downgrade(self):
         doc = copy.deepcopy(self.base())
         doc["schema_version"] = 22
@@ -969,6 +1082,7 @@ class EditRecipeSchema(unittest.TestCase):
         normalized = self.normalize(doc)
         self.assertEqual(normalized["schema_version"], 22)
         self.assertEqual(self.normalize(normalized), normalized)
+        validator = None
         if jsonschema is not None:
             schema = json.loads((ROOT / "docs/edit-json-v22.schema.json").read_text(encoding="utf-8"))
             jsonschema.Draft202012Validator.check_schema(schema)
@@ -1009,7 +1123,7 @@ class EditRecipeSchema(unittest.TestCase):
             places=6,
         )
         self.assertAlmostEqual(norm_min["edits"]["spot_heal"]["items"][0]["radius"], 0.0005, places=6)
-        if jsonschema is not None:
+        if validator is not None:
             validator.validate(exact_min)
             validator.validate(norm_min)
 
@@ -1039,7 +1153,7 @@ class EditRecipeSchema(unittest.TestCase):
                 bad_min = copy.deepcopy(doc)
                 mutator(bad_min)
                 self.reject(bad_min, expected_path)
-                if jsonschema is not None:
+                if validator is not None:
                     self.assertFalse(validator.is_valid(bad_min))
 
         # localToneCurve enforces legacy maxItems:0 and custom minItems:2.
@@ -1051,21 +1165,30 @@ class EditRecipeSchema(unittest.TestCase):
                 bad_tc = copy.deepcopy(doc)
                 bad_tc["edits"]["local_masks"]["layers"][0]["adjustments"]["tone_curve"] = bad_curve
                 self.reject(bad_tc, "edits.local_masks.layers[0].adjustments.tone_curve")
-                if jsonschema is not None:
+                if validator is not None:
                     self.assertFalse(validator.is_valid(bad_tc))
 
-        # Reserved schema 21 is rejected.
-        bad21 = copy.deepcopy(self.base())
+        # Schema 21 rejects v22 local_masks / spot_heal.
+        bad21 = copy.deepcopy(doc)
         bad21["schema_version"] = 21
-        bad21["processing"] = {"family": "rawlab", "version": 3, "quality": "standard"}
-        self.reject(bad21, "Unsupported schema_version: 21")
+        self.reject(bad21, "local_masks")
 
         # Schema 20 rejects v22 local_masks / spot_heal.
         bad20 = copy.deepcopy(doc)
         bad20["schema_version"] = 20
         self.reject(bad20, "local_masks")
 
-        # Default v22 downgrades to <= 18 (or 20 when v0.14 active).
+        # Schema 22 accepts Analog + v22 features together and preserves schema_version 22.
+        combined22 = copy.deepcopy(doc)
+        combined22["edits"]["optical_diffusion"] = {"enabled": True, "family": "Black Pro-Mist", "preset": "Quarter", "intensity": 1.0}
+        norm_combined = self.normalize(combined22)
+        self.assertEqual(norm_combined["schema_version"], 22)
+        self.assertEqual(norm_combined["edits"]["optical_diffusion"]["family"], "Black Pro-Mist")
+        if validator is not None:
+            validator.validate(combined22)
+            validator.validate(norm_combined)
+
+        # Default v22 downgrades to <= 18 (20 when v0.14 active, 21 when only Analog active).
         default22 = copy.deepcopy(self.base())
         default22["schema_version"] = 22
         default22["processing"] = {"family": "rawlab", "version": 3, "quality": "standard"}
@@ -1074,6 +1197,10 @@ class EditRecipeSchema(unittest.TestCase):
         v14_in_22 = copy.deepcopy(default22)
         v14_in_22["edits"]["effects"] = {"texture": 0.2}
         self.assertEqual(self.normalize(v14_in_22)["schema_version"], 20)
+
+        analog_in_22 = copy.deepcopy(default22)
+        analog_in_22["edits"]["optical_diffusion"] = {"enabled": True, "family": "Black Pro-Mist", "preset": "Quarter", "intensity": 1.0}
+        self.assertEqual(self.normalize(analog_in_22)["schema_version"], 21)
 
 
 if __name__ == "__main__":

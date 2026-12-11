@@ -18,6 +18,8 @@ public enum CanonicalEditRecipeError: Error, Equatable {
     case invalidBwMixer
     case invalidSharpenV2
     case invalidFilmOptics
+    case invalidOpticalDiffusion
+    case invalidFilmEmulsion
     case invalidLensCorrection
     case invalidLocalMasks
     case invalidSpotHeal
@@ -49,6 +51,8 @@ public enum CanonicalEditRecipe {
         public var bwMixer: BwMixerSettings
         public var sharpenV2: SharpenV2Settings
         public var filmOptics: FilmOpticsSettings
+        public var opticalDiffusion: OpticalDiffusionSettings
+        public var filmEmulsion: FilmEmulsionSettings
         public var localMasks: LocalMaskStackSettings
         public var spotHeal: SpotHealSettings
 
@@ -77,6 +81,8 @@ public enum CanonicalEditRecipe {
             bwMixer: BwMixerSettings = .init(),
             sharpenV2: SharpenV2Settings = .init(),
             filmOptics: FilmOpticsSettings = .init(),
+            opticalDiffusion: OpticalDiffusionSettings = .init(),
+            filmEmulsion: FilmEmulsionSettings = .init(),
             localMasks: LocalMaskStackSettings = .init(),
             spotHeal: SpotHealSettings = .init()
         ) {
@@ -104,6 +110,8 @@ public enum CanonicalEditRecipe {
             self.bwMixer = bwMixer
             self.sharpenV2 = sharpenV2
             self.filmOptics = filmOptics
+            self.opticalDiffusion = opticalDiffusion
+            self.filmEmulsion = filmEmulsion
             self.localMasks = localMasks
             self.spotHeal = spotHeal
         }
@@ -113,6 +121,10 @@ public enum CanonicalEditRecipe {
                 || !bwMixer.isDefault || atmosphere.texture != 0 || !sharpenV2.isDefault
                 || lensCorrection.hasDefringeSettings || !filmOptics.isDefault
                 || photoEffects.grainToneCurve != .legacy || photoEffects.grainFormatPreset != .custom
+        }
+
+        public var hasV21Features: Bool {
+            opticalDiffusion.enabled || filmEmulsion.enabled
         }
 
         public var hasV22Features: Bool {
@@ -144,6 +156,8 @@ public enum CanonicalEditRecipe {
         guard state.bwMixer.isValid else { throw CanonicalEditRecipeError.invalidBwMixer }
         guard state.sharpenV2.isValid else { throw CanonicalEditRecipeError.invalidSharpenV2 }
         guard state.filmOptics.isValid else { throw CanonicalEditRecipeError.invalidFilmOptics }
+        guard state.opticalDiffusion.isValid else { throw CanonicalEditRecipeError.invalidOpticalDiffusion }
+        guard state.filmEmulsion.isValid else { throw CanonicalEditRecipeError.invalidFilmEmulsion }
         guard state.localMasks.isValid else { throw CanonicalEditRecipeError.invalidLocalMasks }
         guard state.spotHeal.isValid else { throw CanonicalEditRecipeError.invalidSpotHeal }
         if let wavelet = state.waveletDenoise {
@@ -173,7 +187,7 @@ public enum CanonicalEditRecipe {
         }
         let hasV12Features = state.toneCurve.hasV2Extensions || state.colorGrading.hasV2Extensions ||
             state.outputSharpening != .off || rasterRelativeActive
-        let schemaVersion = state.hasV22Features ? 22 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7)))
+        let schemaVersion = state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7))))
 
         let payload = Payload(
             schemaVersion: schemaVersion,
@@ -244,6 +258,8 @@ public enum CanonicalEditRecipe {
                 ),
                 lensCorrection: .init(state.lensCorrection, profileId: profileID),
                 masterRecipe: nil,
+                opticalDiffusion: state.opticalDiffusion.enabled ? state.opticalDiffusion : nil,
+                filmEmulsion: state.filmEmulsion.enabled ? state.filmEmulsion : nil,
                 localMasks: state.localMasks.isEmpty ? nil : state.localMasks,
                 spotHeal: state.spotHeal.isEmpty ? nil : state.spotHeal
             ),
@@ -360,6 +376,8 @@ public enum CanonicalEditRecipe {
         let denoise: DenoisePayload?
         let lensCorrection: LensCorrectionPayload?
         let masterRecipe: MasterRecipePayload?
+        let opticalDiffusion: OpticalDiffusionSettings?
+        let filmEmulsion: FilmEmulsionSettings?
         let localMasks: LocalMaskStackSettings?
         let spotHeal: SpotHealSettings?
 
@@ -371,6 +389,8 @@ public enum CanonicalEditRecipe {
             case detail, hsl, effects, denoise
             case lensCorrection = "lens_correction"
             case masterRecipe = "master_recipe"
+            case opticalDiffusion = "optical_diffusion"
+            case filmEmulsion = "film_emulsion"
             case localMasks = "local_masks"
             case spotHeal = "spot_heal"
         }
@@ -817,6 +837,8 @@ public enum CanonicalEditRecipe {
         guard state.bwMixer.isValid else { throw CanonicalEditRecipeError.invalidBwMixer }
         guard state.sharpenV2.isValid else { throw CanonicalEditRecipeError.invalidSharpenV2 }
         guard state.filmOptics.isValid else { throw CanonicalEditRecipeError.invalidFilmOptics }
+        guard state.opticalDiffusion.isValid else { throw CanonicalEditRecipeError.invalidOpticalDiffusion }
+        guard state.filmEmulsion.isValid else { throw CanonicalEditRecipeError.invalidFilmEmulsion }
         guard state.localMasks.isValid else { throw CanonicalEditRecipeError.invalidLocalMasks }
         guard state.spotHeal.isValid else { throw CanonicalEditRecipeError.invalidSpotHeal }
         if let wavelet = state.waveletDenoise {
@@ -888,9 +910,9 @@ public enum CanonicalEditRecipe {
             }
         }
 
-        // 会话状态同样按 schema 校验曲线端点：端点 x 内移只在 v18 合法，v0.14.0 扩展只在 v20 合法，v0.16.0 局部蒙版/污点修复只在 v22 合法。
+        // 会话状态同样按 schema 校验曲线端点：端点 x 内移只在 v18 合法，v0.14.0 扩展只在 v20 合法，Analog 扩展在 v21 合法，v0.16.0 局部蒙版/污点修复只在 v22 合法。
         let payload = Payload(
-            schemaVersion: state.hasV22Features ? 22 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17)),
+            schemaVersion: state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17))),
             x3fMode: state.isRaster ? nil : state.x3fMode.rawValue,
             processing: .init(family: "rawlab", version: state.processing.version, quality: state.processing.quality),
             input: .init(path: nil, type: state.isRaster ? "raster" : "raw"),
@@ -960,6 +982,8 @@ public enum CanonicalEditRecipe {
                 ),
                 lensCorrection: .init(state.lensCorrection, profileId: profileID),
                 masterRecipe: masterRecipePayload,
+                opticalDiffusion: state.opticalDiffusion.enabled ? state.opticalDiffusion : nil,
+                filmEmulsion: state.filmEmulsion.enabled ? state.filmEmulsion : nil,
                 localMasks: state.localMasks.isEmpty ? nil : state.localMasks,
                 spotHeal: state.spotHeal.isEmpty ? nil : state.spotHeal
             ),
@@ -1179,17 +1203,19 @@ public extension Adjustments {
             hsl: renderHSLSettings,
             geometry: geometrySettings,
             lensCorrection: lensSettings,
-            photoEffects: effectSettings,
+            photoEffects: renderEffectSettings,
             waveletDenoise: wavelet,
             chromaDenoise: chromaMode,
             rawNoiseReduction: legacyLevel,
             outputSharpening: outputSharpening,
-            cameraCalibration: calibrationSettings,
+            cameraCalibration: renderCalibrationSettings,
             pointColor: pointColorSettings,
-            selectiveColor: selectiveColorSettings,
+            selectiveColor: renderSelectiveColorSettings,
             bwMixer: bwMixerSettings,
             sharpenV2: sharpenV2Settings,
-            filmOptics: filmOpticsSettings,
+            filmOptics: renderFilmOpticsSettings,
+            opticalDiffusion: opticalDiffusionSettings,
+            filmEmulsion: filmEmulsionSettings,
             localMasks: localMaskSettings,
             spotHeal: spotHealSettings
         )

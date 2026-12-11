@@ -121,6 +121,7 @@ internal class EditorRenderer(
             x: Float,
             y: Float,
             cancellationGeneration: Long = -1L,
+            probeEdge: Int = 0,
         ): NativeProcessor.WbProbeSample = error("unused")
         fun export(
             input: File,
@@ -399,7 +400,9 @@ internal class EditorRenderer(
             x: Float,
             y: Float,
             cancellationGeneration: Long,
-        ): NativeProcessor.WbProbeSample = native.sampleWhiteBalance(input, lut, settings, edge, inputKind, x, y, cancellationGeneration = cancellationGeneration)
+            probeEdge: Int,
+        ): NativeProcessor.WbProbeSample = native.sampleWhiteBalance(input, lut, settings, edge, inputKind, x, y,
+            cancellationGeneration = cancellationGeneration, probeEdge = probeEdge)
         override fun export(
             input: File,
             lut: File?,
@@ -851,7 +854,7 @@ internal class EditorRenderer(
                 val lut = resolvedLut.getOrNull()
                 val probeEdits = if (resolvedLut.isFailure) preview.edits.copy(film = "neutral", recipeID = null) else preview.edits
                 engine().sampleWhiteBalance(preview.photo.file, lut, probeEdits,
-                    preview.edge, preview.photo.inputKind, work.x, work.y, generation)
+                    preview.edge, preview.photo.inputKind, work.x, work.y, generation, work.displayEdge)
             }.getOrElse {
                 NativeProcessor.WbProbeSample(NativeProcessor.WbProbeAvailability.UNAVAILABLE, 6500f, 0f, 0, 0)
             }

@@ -117,6 +117,8 @@ public struct HSLTargetCanvasInput {
     public let key: (Double) -> Void
     public let reject: () -> Void
     public var exit: (() -> Void)? = nil
+    /// 画布在 begin 之前报告整张图此刻的显示长边（设备像素）；白平衡吸管按它换算取样范围。
+    public var displayedLongEdge: ((Int) -> Void)? = nil
     public init(scope: String, begin: @escaping (CGPoint) -> Void, change: @escaping (Double) -> Void,
                 end: @escaping () -> Void, cancel: @escaping () -> Void, key: @escaping (Double) -> Void,
                 reject: @escaping () -> Void, exit: (() -> Void)? = nil) {

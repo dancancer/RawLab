@@ -572,6 +572,7 @@ final class RenderEngine {
     }
 
     private func resetSession() throws {
+        AnalogBridge.restorePersistedLicenseIfNeeded()
         paramChannel.invalidate()
         sony2fuji_session_destroy(session)
         session = nil
@@ -616,6 +617,8 @@ final class RenderEngine {
             return L10n.text("无效的色彩调整参数")
         case .invalidSharpenV2: return L10n.text("无效的锐化参数")
         case .invalidFilmOptics: return L10n.text("无效的光学效果参数")
+        case .invalidOpticalDiffusion: return L10n.text("无效的物理柔光镜参数")
+        case .invalidFilmEmulsion: return L10n.text("无效的胶片显影参数")
         case .invalidLensCorrection: return L10n.text("无效或不可用的镜头校正设置")
         case .invalidLocalMasks: return L10n.text("无效的局部蒙版参数")
         case .invalidSpotHeal: return L10n.text("无效的污点修复参数")
@@ -1090,7 +1093,8 @@ final class RenderEngine {
             interactive: interactive, exportLongEdge: nil, viewportPreview: edge != nil)
         var options = plan.options
         var sample: HSLTargetSample?
-        if interactive {
+        let hasAnalog = plan.settings.opticalDiffusionSettings.enabled || plan.settings.filmEmulsionSettings.enabled
+        if interactive && !hasAnalog {
             let isRaster = Self.isRasterInput(url)
             let aiBlend = plan.settings.aiDenoiseEnabled ? (plan.settings.aiDenoiseStrength / 100.0) : 1.0
             let snapshot = try encodeSessionSnapshot(plan.settings, isRaster: isRaster, lut: lut,
@@ -1126,8 +1130,10 @@ final class RenderEngine {
         let validPixelCount: Int
     }
 
-    func sampleWBProbe(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, interactive: Bool,
-                       point: CGPoint) throws -> WBProbeSample {
+    /// `probeEdge` 是整张图此刻的显示长边：核心按它把 3x3 吸管窗口换算成屏幕上同样大小的一块。
+    /// 渲染计划和栅格解码仍按 `edge` 复用当前预览，只在交给核心前改写取样尺寸；栅格因此仍在已解码的预览图上取样。
+    func sampleWBProbe(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, probeEdge: Int? = nil,
+                       interactive: Bool, point: CGPoint) throws -> WBProbeSample {
         let plan = try photoRenderPlan(url, settings: settings, lut: lut, edge: edge, output: nil,
             interactive: interactive, exportLongEdge: nil, viewportPreview: edge != nil)
         var options = plan.options
@@ -1144,6 +1150,9 @@ final class RenderEngine {
         let status = try withInput(url, options: &options) { input in
             guard let session else { return SONY2FUJI_STATUS_INVALID_ARGUMENT }
             paramChannel.invalidate()
+            if let probeEdge, input.intent == SONY2FUJI_INTENT_PREVIEW {
+                input.preview_long_edge = UInt32(min(65535, max(1, probeEdge)))
+            }
             return plan.editStateJSON.withCString { json in
                 sony2fuji_session_sample_wb_probe_json(session, &input, json, &query, &result)
             }
@@ -1188,7 +1197,10 @@ final class RenderEngine {
         var options = plan.options
         let isRaster = Self.isRasterInput(url)
         let aiBlend = plan.settings.aiDenoiseEnabled ? (plan.settings.aiDenoiseStrength / 100.0) : 1.0
-        let snapshot = try encodeSessionSnapshot(
+        // RFB1 不携带 Analog 字段，完整快照提交会清空会话里的柔光/胶片状态；
+        // 与预览路径一致，启用 Analog 时改走 JSON 通道，叠层才能看到 Hook 1 之后的像素。
+        let hasAnalog = plan.settings.opticalDiffusionSettings.enabled || plan.settings.filmEmulsionSettings.enabled
+        let snapshot: RFB1Snapshot? = hasAnalog ? nil : try encodeSessionSnapshot(
             plan.settings,
             isRaster: isRaster,
             lut: lut,
@@ -1208,8 +1220,14 @@ final class RenderEngine {
         var renderError: Error?
         let status = try withInput(url, options: &options) { inputOptions in
             guard let session else { return SONY2FUJI_STATUS_INVALID_ARGUMENT }
-            let applyStatus = paramChannel.apply(snapshot) { ptr, count in
-                sony2fuji_apply_params_binary(session, ptr, count)
+            let applyStatus: sony2fuji_status
+            if let snapshot {
+                applyStatus = paramChannel.apply(snapshot) { ptr, count in
+                    sony2fuji_apply_params_binary(session, ptr, count)
+                }
+            } else {
+                paramChannel.invalidate()
+                applyStatus = plan.editStateJSON.withCString { sony2fuji_apply_params_json(session, $0) }
             }
             guard applyStatus == SONY2FUJI_STATUS_OK else { return applyStatus }
             do {
@@ -1452,7 +1470,8 @@ final class RenderEngine {
                 try? FileManager.default.removeItem(at: cleanupStaging)
             }
         }
-        let useBinaryChannel = interactive && output == nil
+        let hasAnalog = plan.settings.opticalDiffusionSettings.enabled || plan.settings.filmEmulsionSettings.enabled
+        let useBinaryChannel = interactive && output == nil && !hasAnalog
         let binarySnapshot: RFB1Snapshot? = useBinaryChannel
             ? try encodeSessionSnapshot(plan.settings, isRaster: Self.isRasterInput(url), lut: lut,
                                         includeDenoise: true,

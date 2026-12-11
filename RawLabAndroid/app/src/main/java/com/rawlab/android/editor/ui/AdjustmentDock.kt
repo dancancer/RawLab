@@ -143,6 +143,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     workspaceIsCurrent: () -> Boolean = { true },
     onSharpenMaskPreviewChange: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
     onSharpenMaskSettingsChange: (Float, Float) -> Unit = { _, _ -> },
+    onOpenAnalogLicenseDialog: () -> Unit = {},
     onWorkspaceDraftUpdate: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
     maskColorEyedropperEnabled: Boolean = false,
     onToggleMaskColorEyedropper: (Boolean) -> Unit = {},
@@ -363,6 +364,26 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 UnreadableLookRows(state.unreadableLooks, state.operation == Operation.NONE && !state.committingAdjustments &&
                     (state.draft == null || state.draft.group == AdjustmentGroup.LOOK),
                     onDeleteUnreadableLook)
+                if (com.rawlab.android.engine.AnalogBridge.isAvailable() && !edits.isHDREditing) {
+                    val exifFocal = edits.lens.focalLength?.takeIf { it > 0f }?.let { fl ->
+                        val crop = edits.lens.cropFactor?.takeIf { it > 0.1f } ?: 1f
+                        fl * crop
+                    }
+                    com.rawlab.android.editor.panels.AnalogDarkroomControls(
+                        diffusionJson = edits.opticalDiffusionJson,
+                        filmJson = edits.filmEmulsionJson,
+                        exifFocal35mm = exifFocal,
+                        licenseVersion = state.analogLicenseVersion,
+                        enabled = parameterEnabled,
+                        onChange = { diffJson, filmJson, dragging ->
+                            editParameter(
+                                edits.copy(opticalDiffusionJson = diffJson, filmEmulsionJson = filmJson),
+                                dragging,
+                            )
+                        },
+                        onOpenLicenseDialog = onOpenAnalogLicenseDialog,
+                    )
+                }
             }
             1 -> NumericControl(R.string.strength, edits.strength * 100, 0f..200f, "%", parameterEnabled && (edits.film != "neutral" || edits.recipeID != null),
                 { value, dragging -> editParameter(edits.copy(strength = value / 100), dragging) }, { editParameter(edits.copy(strength = 1f), false) })

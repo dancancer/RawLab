@@ -20,14 +20,14 @@
     "policy_notes": "Total divergent_fields must stay <= max_divergent_fields and monotonically decrease across waves; every divergent field must declare divergence.expires_wave."
   },
   "summary": {
-    "total_fields": 118,
-    "transfer_fields": 115,
+    "total_fields": 120,
+    "transfer_fields": 117,
     "local_only_fields": 3,
     "divergent_fields": 60,
     "report_d5d62af7_divergent_fields": 58,
     "post_280_hdr_rendition_divergent_fields": 4,
     "errata_newly_uncovered_divergent_fields": 2,
-    "identical_fields": 58
+    "identical_fields": 60
   },
   "fields": [
     {
@@ -320,6 +320,502 @@
         ],
         "expires_wave": "platform_step_policy",
         "notes": "Desktop UI fine step 0.1% vs mobile 1%; Windows model stores 0..200 (default 100) while Mac/iOS/Android store 0..2 (default 1)."
+      }
+    },
+    {
+      "field_id": "looks.optical_diffusion",
+      "group": "looks",
+      "protocol": {
+        "transferable": true,
+        "value_type": "object",
+        "nullable": true,
+        "min": null,
+        "max": null,
+        "exclusive_min": false,
+        "allowed_values": null,
+        "object_keys": [
+          "enabled"
+        ],
+        "optional_keys": [
+          "edge_gain",
+          "edge_mode",
+          "family",
+          "focal_mm",
+          "highlight_boost_ev",
+          "highlight_recovery",
+          "intensity",
+          "preset"
+        ],
+        "hdr_only": false,
+        "sub_fields": {
+          "enabled": {
+            "value_type": "boolean"
+          },
+          "family": {
+            "value_type": "string",
+            "non_empty": true
+          },
+          "preset": {
+            "value_type": "string",
+            "non_empty": true
+          },
+          "intensity": {
+            "value_type": "number",
+            "min": 0.0,
+            "max": 3.0,
+            "default": 1.0
+          },
+          "focal_mm": {
+            "value_type": "number",
+            "nullable": true,
+            "min": 12.0,
+            "max": 300.0
+          },
+          "edge_mode": {
+            "value_type": "string",
+            "allowed_values": [
+              "mirrored",
+              "repeated",
+              "vignette"
+            ],
+            "default": "mirrored"
+          },
+          "edge_gain": {
+            "value_type": "number",
+            "min": 0.0,
+            "max": 3.0,
+            "default": 1.0
+          },
+          "highlight_boost_ev": {
+            "value_type": "number",
+            "min": 0.0,
+            "max": 4.0,
+            "default": 0.0
+          },
+          "highlight_recovery": {
+            "value_type": "object",
+            "optional_keys": [
+              "clip_start",
+              "enabled",
+              "radius",
+              "saturation"
+            ],
+            "enabled": {
+              "value_type": "boolean",
+              "default": false
+            },
+            "radius": {
+              "min": 1.0,
+              "max": 32.0,
+              "default": 8.0
+            },
+            "saturation": {
+              "min": 0.0,
+              "max": 3.0,
+              "default": 2.0
+            },
+            "clip_start": {
+              "min": 0.5,
+              "max": 8.0,
+              "default": 0.95
+            }
+          }
+        }
+      },
+      "model": {
+        "macos": {
+          "supported": true,
+          "modes": [
+            "sdr"
+          ],
+          "storage_type": "object",
+          "nullable": true,
+          "min": null,
+          "max": null,
+          "default": null,
+          "scale_from_protocol": "p",
+          "quantization": "continuous"
+        },
+        "ios": {
+          "supported": true,
+          "modes": [
+            "sdr"
+          ],
+          "storage_type": "object",
+          "nullable": true,
+          "min": null,
+          "max": null,
+          "default": null,
+          "scale_from_protocol": "p",
+          "quantization": "continuous"
+        },
+        "android": {
+          "supported": true,
+          "modes": [
+            "sdr"
+          ],
+          "storage_type": "object",
+          "nullable": true,
+          "min": null,
+          "max": null,
+          "default": null,
+          "scale_from_protocol": "p",
+          "quantization": "continuous"
+        },
+        "windows": {
+          "supported": true,
+          "modes": [
+            "sdr"
+          ],
+          "storage_type": "object",
+          "nullable": true,
+          "min": null,
+          "max": null,
+          "default": null,
+          "scale_from_protocol": "p",
+          "quantization": "continuous"
+        }
+      },
+      "ui": {
+        "macos": {
+          "exposed": true,
+          "modes": [
+            "sdr"
+          ],
+          "unit": null,
+          "min": null,
+          "max": null,
+          "default": null,
+          "step": null
+        },
+        "ios": {
+          "exposed": true,
+          "modes": [
+            "sdr"
+          ],
+          "unit": null,
+          "min": null,
+          "max": null,
+          "default": null,
+          "step": null
+        },
+        "android": {
+          "exposed": true,
+          "modes": [
+            "sdr"
+          ],
+          "unit": null,
+          "min": null,
+          "max": null,
+          "default": null,
+          "step": null
+        },
+        "windows": {
+          "exposed": true,
+          "modes": [
+            "sdr"
+          ],
+          "unit": null,
+          "min": null,
+          "max": null,
+          "default": null,
+          "step": null
+        }
+      },
+      "divergence": {
+        "has_divergence": false,
+        "report_d5d62af7_listed": false,
+        "categories": [],
+        "ledger_ids": [],
+        "notes": "RawLab Analog v21 optical diffusion object (nullable; null when inactive/default). Schema matches edit-json-v21.schema.json identically across all 4 clients."
+      }
+    },
+    {
+      "field_id": "looks.film_emulsion",
+      "group": "looks",
+      "protocol": {
+        "transferable": true,
+        "value_type": "object",
+        "nullable": true,
+        "min": null,
+        "max": null,
+        "exclusive_min": false,
+        "allowed_values": null,
+        "object_keys": [
+          "enabled"
+        ],
+        "optional_keys": [
+          "acutance",
+          "exposure_ev",
+          "format",
+          "grain",
+          "halation",
+          "lab",
+          "print_profile",
+          "stock",
+          "strength"
+        ],
+        "hdr_only": false,
+        "sub_fields": {
+          "enabled": {
+            "value_type": "boolean"
+          },
+          "stock": {
+            "value_type": "string",
+            "non_empty": true
+          },
+          "print_profile": {
+            "value_type": "string",
+            "non_empty": true
+          },
+          "format": {
+            "value_type": "string",
+            "allowed_values": [
+              "8mm",
+              "16mm",
+              "35mm",
+              "135",
+              "120",
+              "645",
+              "65mm",
+              "6x7",
+              "4x5"
+            ],
+            "default": "35mm"
+          },
+          "strength": {
+            "value_type": "number",
+            "min": 0.0,
+            "max": 1.0,
+            "default": 1.0
+          },
+          "exposure_ev": {
+            "value_type": "number",
+            "min": -4.0,
+            "max": 4.0,
+            "default": 0.0
+          },
+          "halation": {
+            "value_type": "object",
+            "optional_keys": [
+              "amber_ratio",
+              "amount",
+              "enabled",
+              "radius_scale",
+              "threshold_ev"
+            ],
+            "enabled": {
+              "value_type": "boolean",
+              "default": false
+            },
+            "amount": {
+              "min": 0.0,
+              "max": 2.5,
+              "default": 0.65
+            },
+            "threshold_ev": {
+              "min": -1.0,
+              "max": 5.0,
+              "default": 1.6
+            },
+            "radius_scale": {
+              "min": 0.25,
+              "max": 4.0,
+              "default": 1.0
+            },
+            "amber_ratio": {
+              "min": 0.0,
+              "max": 1.0,
+              "default": 0.26
+            }
+          },
+          "grain": {
+            "value_type": "object",
+            "optional_keys": [
+              "amount",
+              "chroma_coupling",
+              "enabled",
+              "exposure_coupling",
+              "iso",
+              "seed"
+            ],
+            "enabled": {
+              "value_type": "boolean",
+              "default": false
+            },
+            "amount": {
+              "min": 0.0,
+              "max": 2.5,
+              "default": 1.0
+            },
+            "iso": {
+              "nullable": true,
+              "min": 0.0,
+              "max": 6400.0
+            },
+            "chroma_coupling": {
+              "nullable": true,
+              "min": 0.0,
+              "max": 1.0
+            },
+            "exposure_coupling": {
+              "min": 0.0,
+              "max": 2.0,
+              "default": 1.0
+            },
+            "seed": {
+              "nullable": true,
+              "min": 0,
+              "max": 4294967295
+            }
+          },
+          "lab": {
+            "value_type": "object",
+            "optional_keys": [
+              "density",
+              "separation",
+              "vibrance"
+            ],
+            "min": -1.0,
+            "max": 1.0,
+            "default": 0.0
+          },
+          "acutance": {
+            "value_type": "object",
+            "optional_keys": [
+              "amount",
+              "enabled",
+              "radius",
+              "ringing"
+            ],
+            "enabled": {
+              "value_type": "boolean",
+              "default": false
+            },
+            "amount": {
+              "min": 0.0,
+              "max": 1.5,
+              "default": 0.25
+            },
+            "radius": {
+              "min": 0.4,
+              "max": 6.0,
+              "default": 1.5
+            },
+            "ringing": {
+              "min": 0.0,
+              "max": 1.0,
+              "default": 0.25
+            }
+          }
+        }
+      },
+      "model": {
+        "macos": {
+          "supported": true,
+          "modes": [
+            "sdr"
+          ],
+          "storage_type": "object",
+          "nullable": true,
+          "min": null,
+          "max": null,
+          "default": null,
+          "scale_from_protocol": "p",
+          "quantization": "continuous"
+        },
+        "ios": {
+          "supported": true,
+          "modes": [
+            "sdr"
+          ],
+          "storage_type": "object",
+          "nullable": true,
+          "min": null,
+          "max": null,
+          "default": null,
+          "scale_from_protocol": "p",
+          "quantization": "continuous"
+        },
+        "android": {
+          "supported": true,
+          "modes": [
+            "sdr"
+          ],
+          "storage_type": "object",
+          "nullable": true,
+          "min": null,
+          "max": null,
+          "default": null,
+          "scale_from_protocol": "p",
+          "quantization": "continuous"
+        },
+        "windows": {
+          "supported": true,
+          "modes": [
+            "sdr"
+          ],
+          "storage_type": "object",
+          "nullable": true,
+          "min": null,
+          "max": null,
+          "default": null,
+          "scale_from_protocol": "p",
+          "quantization": "continuous"
+        }
+      },
+      "ui": {
+        "macos": {
+          "exposed": true,
+          "modes": [
+            "sdr"
+          ],
+          "unit": null,
+          "min": null,
+          "max": null,
+          "default": null,
+          "step": null
+        },
+        "ios": {
+          "exposed": true,
+          "modes": [
+            "sdr"
+          ],
+          "unit": null,
+          "min": null,
+          "max": null,
+          "default": null,
+          "step": null
+        },
+        "android": {
+          "exposed": true,
+          "modes": [
+            "sdr"
+          ],
+          "unit": null,
+          "min": null,
+          "max": null,
+          "default": null,
+          "step": null
+        },
+        "windows": {
+          "exposed": true,
+          "modes": [
+            "sdr"
+          ],
+          "unit": null,
+          "min": null,
+          "max": null,
+          "default": null,
+          "step": null
+        }
+      },
+      "divergence": {
+        "has_divergence": false,
+        "report_d5d62af7_listed": false,
+        "categories": [],
+        "ledger_ids": [],
+        "notes": "RawLab Analog v21 photochemical film emulsion object (nullable; null when inactive/default). Schema matches edit-json-v21.schema.json identically across all 4 clients."
       }
     },
     {

@@ -72,6 +72,13 @@ public sealed record AdjustmentSnapshot(
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool HDRCameraAIEnabled { get; init; }
     internal bool ActiveAIDenoise => HDR is { Mode: HDRMode.Hdr } ? HDRCameraAIEnabled : AIDenoiseEnabled;
+    internal bool HasLook => HDR?.Mode != HDRMode.Hdr && MasterRecipeID != null;
+    internal bool RequiresLutFile => HDR?.Mode != HDRMode.Hdr && MasterRecipeID != null &&
+        (MasterRecipe.Find(MasterRecipeID) is not { } recipe || recipe.LutFileNameForVersion(MasterRecipeSettingsVersion) != null);
+    internal bool RequiresLutFileFor(string? look) => HDR?.Mode != HDRMode.Hdr &&
+        (MasterRecipeID != null
+            ? MasterRecipe.Find(MasterRecipeID) is not { } recipe || recipe.LutFileNameForVersion(MasterRecipeSettingsVersion) != null
+            : look != null);
     public int MasterRecipeSettingsVersion { get; init; } = 3;
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public ToneControlsSettings? ToneControls { get; init; }
@@ -94,6 +101,10 @@ public sealed record AdjustmentSnapshot(
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public FilmOpticsSettings? FilmOptics { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? OpticalDiffusion { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? FilmEmulsion { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalMaskStackSettings? LocalMasks { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public SpotHealSettings? SpotHeal { get; init; }
@@ -115,10 +126,62 @@ public sealed record AdjustmentSnapshot(
         (BwMixer ?? new()) == (other.BwMixer ?? new()) &&
         (SharpenV2 ?? new()) == (other.SharpenV2 ?? new()) &&
         (FilmOptics ?? new()) == (other.FilmOptics ?? new()) &&
+        JsonElementsEqual(OpticalDiffusion, other.OpticalDiffusion) &&
+        JsonElementsEqual(FilmEmulsion, other.FilmEmulsion) &&
         Equals(LocalMasks ?? new(), other.LocalMasks ?? new()) &&
         Equals(SpotHeal ?? new(), other.SpotHeal ?? new()) &&
         HDR == other.HDR && HDRCameraAIEnabled == other.HDRCameraAIEnabled && ProRAWDecodeVersion == other.ProRAWDecodeVersion &&
         AIDenoiseStrength == other.AIDenoiseStrength;
+
+    private static bool JsonElementsEqual(JsonElement? left, JsonElement? right)
+    {
+        var lNull = !left.HasValue || left.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined;
+        var rNull = !right.HasValue || right.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined;
+        if (lNull || rNull) return lNull == rNull;
+        return JsonElementDeepEquals(left!.Value, right!.Value);
+    }
+
+    private static bool JsonElementDeepEquals(JsonElement a, JsonElement b)
+    {
+        if (a.ValueKind != b.ValueKind) return false;
+        switch (a.ValueKind)
+        {
+            case JsonValueKind.Object:
+                var count = 0;
+                foreach (var prop in a.EnumerateObject())
+                {
+                    count++;
+                    if (!b.TryGetProperty(prop.Name, out var otherVal) || !JsonElementDeepEquals(prop.Value, otherVal))
+                        return false;
+                }
+                var bCount = 0;
+                foreach (var _ in b.EnumerateObject()) bCount++;
+                return count == bCount;
+            case JsonValueKind.Array:
+                if (a.GetArrayLength() != b.GetArrayLength()) return false;
+                using (var ea = a.EnumerateArray())
+                using (var eb = b.EnumerateArray())
+                {
+                    while (ea.MoveNext() && eb.MoveNext())
+                    {
+                        if (!JsonElementDeepEquals(ea.Current, eb.Current)) return false;
+                    }
+                }
+                return true;
+            case JsonValueKind.String:
+                return string.Equals(a.GetString(), b.GetString(), StringComparison.Ordinal);
+            case JsonValueKind.Number:
+                if (a.TryGetDecimal(out var da) && b.TryGetDecimal(out var db)) return da == db;
+                return a.GetDouble().Equals(b.GetDouble());
+            case JsonValueKind.True:
+            case JsonValueKind.False:
+            case JsonValueKind.Null:
+            case JsonValueKind.Undefined:
+                return true;
+            default:
+                return string.Equals(a.GetRawText(), b.GetRawText(), StringComparison.Ordinal);
+        }
+    }
     internal AdjustmentSnapshot Normalized() => SettingsVersion < CurrentSettingsVersion ? Restore().Capture() : this;
     internal AdjustmentSnapshot WithAsShotCalibration((double Temperature, double Tint)? calibration)
     {
@@ -1013,7 +1076,7 @@ public sealed class EditStore : IDisposable
     private PhotoEditState ReadNativeState(SafeStoreHandle handle, OriginalIdentity identity) =>
         ParseNativeState(identity, ReadNativeEntryJson(handle, identity.Path));
 
-    private static SavedEdit? ParseNativeEntryToSavedEdit(string entryJson)
+    internal static SavedEdit? ParseNativeEntryToSavedEdit(string entryJson)
     {
         using var doc = JsonDocument.Parse(entryJson);
         var root = doc.RootElement;
@@ -1221,6 +1284,8 @@ public sealed class EditStore : IDisposable
                     if (sEl.TryGetProperty("bwMixer", out var bw)) winSettings["BwMixer"] = bw.Clone();
                     if (sEl.TryGetProperty("sharpenV2", out var sv2)) winSettings["SharpenV2"] = sv2.Clone();
                     if (sEl.TryGetProperty("filmOptics", out var fo)) winSettings["FilmOptics"] = fo.Clone();
+                    if (sEl.TryGetProperty("opticalDiffusion", out var od)) winSettings["OpticalDiffusion"] = od.Clone();
+                    if (sEl.TryGetProperty("filmEmulsion", out var fe)) winSettings["FilmEmulsion"] = fe.Clone();
                     if (sEl.TryGetProperty("localMasks", out var lm) || sEl.TryGetProperty("local_masks", out lm)) winSettings["LocalMasks"] = lm.Clone();
                     if (sEl.TryGetProperty("spotHeal", out var sh) || sEl.TryGetProperty("spot_heal", out sh)) winSettings["SpotHeal"] = sh.Clone();
                     if (sEl.TryGetProperty("hdr", out var hd)) winSettings["HDR"] = hd.Clone();
@@ -1240,7 +1305,7 @@ public sealed class EditStore : IDisposable
         "Identity", "Settings", "Look"
     };
 
-    private static readonly HashSet<string> KnownSnapshotKeys = new(
+    internal static readonly HashSet<string> KnownSnapshotKeys = new(
         typeof(AdjustmentSnapshot).GetProperties().Select(p => p.Name)
             .Concat(["SchemaVersion", "schemaVersion", "schema_version"]),
         StringComparer.Ordinal);

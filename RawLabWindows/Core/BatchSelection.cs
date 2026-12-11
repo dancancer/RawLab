@@ -257,9 +257,12 @@ public sealed class BatchSelectionExport(EditStore store,BatchJournal journal,Fu
                     validateAI?.Invoke(photo.Path);
                 }
                 var look=!hdr && record.Edit is {} edit ? resolveLook(edit) : null;
-                if(!hdr && (record.Edit?.Look!=null || settings.MasterRecipeID!=null) && look==null)throw new FileNotFoundException(Loc.Text("外观不可用。"));
+                if(!hdr && settings.RequiresLutFileFor(record.Edit?.Look) && look==null)throw new FileNotFoundException(Loc.Text("外观不可用。"));
                 var hash=look==null ? null : BatchFrozenSettings.Checksum(look);
-                rows.Add(new(photo,record.Copy(),settings.Copy(),look,hash,look==null ? Loc.Text("中性") : System.IO.Path.GetFileNameWithoutExtension(look),EditGeneration:generation));
+                var lookName=settings.MasterRecipeID is {} recipeId && MasterRecipe.Find(recipeId) is {} recipe
+                    ? Loc.Text(recipe.Name)
+                    : look==null ? Loc.Text("中性") : System.IO.Path.GetFileNameWithoutExtension(look);
+                rows.Add(new(photo,record.Copy(),settings.Copy(),look,hash,lookName,EditGeneration:generation));
             }catch(Exception error){rows.Add(new(photo,Error:AdjustmentTransferPresentation.Detail(error)));}
         }
         var effectiveSharpening = format == ExportFormat.RenderedDng ? OutputSharpening.Off : outputSharpening;
@@ -373,11 +376,14 @@ internal sealed class BatchHDRPreparation(EditStore store, Func<SavedEdit,string
             new(item.Input,PhotoInput.IsRaw(item.Input),IsProRAW:targetInfo?.IsProRAW == true,SupportsCameraHDR:targetInfo?.IsCameraRaw == true));
         var isHDR = prepared.Settings.HDR is { Mode: HDRMode.Hdr };
         var look = isHDR ? null : resolveLook(prepared);
-        if (!isHDR && (prepared.Look != null || prepared.Settings.MasterRecipeID != null) && look == null)
+        if (!isHDR && prepared.Settings.RequiresLutFileFor(prepared.Look) && look == null)
             throw new FileNotFoundException(Loc.Text("外观不可用。"));
+        var lookName = isHDR ? "HDR"
+            : prepared.Settings.MasterRecipeID is { } recipeId && MasterRecipe.Find(recipeId) is { } recipe ? Loc.Text(recipe.Name)
+            : look == null ? Loc.Text("中性") : Path.GetFileNameWithoutExtension(look);
         var frozen = new BatchFrozenSettings { Ordinal=ordinal,Settings=prepared.Settings,Look=look,
             LookSha256=look == null ? null : BatchFrozenSettings.Checksum(look),
-            LookName=isHDR ? "HDR" : look == null ? Loc.Text("中性") : Path.GetFileNameWithoutExtension(look),
+            LookName=lookName,
             OutputFormat=job.Format,LongEdge=job.LongEdge,
             OutputSharpening=job.Format == ExportFormat.RenderedDng ? OutputSharpening.Off : job.EffectiveOutputSharpening };
         frozen.Validate();

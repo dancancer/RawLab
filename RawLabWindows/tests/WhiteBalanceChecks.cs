@@ -50,7 +50,7 @@ internal static class WhiteBalanceChecks
             check(polls==0 && x3fPrepared.Settings.AsShot is {Temperature:6500,Tint:0} &&
                 x3fRequest is {WbMode:3,Temperature:6500f,Tint:10f},
                 "Normal X3F recipe resolves to core WB (3, 6500, 10) with zero decode probes");
-            var lut=recipe.Recipe!.LutPath;
+            var lut=recipe.Recipe!.LutPathForVersion(recipe.MasterRecipeSettingsVersion);
             var original=engine.RenderPreview(source,recipe,lut,384,false,false,false).Result;
             recipe.Set(Parameter.Exposure,1.5);
             var updated=engine.RenderPreview(source,recipe,lut,640,false,false,false).Result;

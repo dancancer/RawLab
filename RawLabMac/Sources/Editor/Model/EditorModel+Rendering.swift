@@ -116,7 +116,7 @@ extension EditorModel {
     func renderWork(file: URL, preview: Adjustments, edge: Int?, pass: RenderPass,
                     verifiedSource: MacReferenceSource? = nil) -> RenderWork {
         let degradedLook = missingFilm || missingMasterRecipe
-        let effectiveLUT: URL? = degradedLook ? nil : (settings.masterRecipe?.lutURL() ?? selectedFilm?.url)
+        let effectiveLUT: URL? = degradedLook ? nil : (settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url)
         let source = verifiedSource ?? referenceSource(file)
         let lookIdentity = effectiveLUT.flatMap { try? OriginalFileIdentity($0) }
         // AI 降噪仍需由原生层校验模型和磁盘缓存；外观缺失降级预览不写入精确帧缓存。
@@ -751,7 +751,7 @@ extension EditorModel {
             clearDetailTiles()
             return
         }
-        let lut: URL? = (missingFilm || missingMasterRecipe) ? nil : (settings.masterRecipe?.lutURL() ?? selectedFilm?.url)
+        let lut: URL? = (missingFilm || missingMasterRecipe) ? nil : (settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url)
         let expectedFile = file.standardizedFileURL
         let expectedEditRev = editRevision
         let expectedDraftRev = geometryDraftRevision

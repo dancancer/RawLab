@@ -71,8 +71,14 @@ internal fun EditorResetConfirmation(prepared: PreparedEditorReset, onDismiss: (
         "vibrance" -> R.string.vibrance
         "clarity" -> R.string.clarity
         "dehaze" -> R.string.dehaze
+        "texture" -> R.string.texture
         "curve" -> R.string.curve_title
         "colorGrading" -> R.string.color_grading
+        "calibration" -> R.string.camera_calibration
+        "selectiveColor" -> R.string.selective_color
+        "halation" -> R.string.halation_amount
+        "bloom" -> R.string.bloom_amount
+        "grain" -> R.string.grain
         else -> R.string.white_balance
     }) }.distinct().joinToString(", ")
     AlertDialog(onDismissRequest = onDismiss, title = { Text(resetScopeTitle(scope)) },

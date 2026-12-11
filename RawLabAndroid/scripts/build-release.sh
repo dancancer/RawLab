@@ -9,11 +9,30 @@ TOOLS="$SDK/build-tools/35.0.0"
 OUTPUT="$ROOT/app/build/outputs/apk/release/RawLab-Android-release.apk"
 # 正式包默认必须带使用统计 SDK（先运行 scripts/fetch-rum-sdk.sh）；只有离线打包才显式设为 false
 RUM="${RAWLAB_RUM_RELEASE:-true}"
+ANALOG_DIR="${RAWLAB_ANALOG_DIR:-}"
 test -r "$KEYSTORE"
 test -r "$PASSWORD"
 python3 "$ROOT/tests/test_rum_jni_class_check.py"
-"$ROOT/gradlew" -p "$ROOT" -PrawlabRumRelease="$RUM" :app:assembleRelease
+"$ROOT/gradlew" -p "$ROOT" -PrawlabRumRelease="$RUM" -PrawlabAnalogDir="$ANALOG_DIR" :app:assembleRelease
 UNSIGNED="$ROOT/app/build/outputs/apk/release/app-release-unsigned.apk"
+python3 - "$UNSIGNED" "$ANALOG_DIR" <<'PY'
+import sys, zipfile
+apk_path, analog_dir = sys.argv[1], sys.argv[2].strip()
+required = ("assets/AnalogAssets/diffusion_catalog.roptics", "assets/AnalogAssets/film_pack_v3.rfilm")
+with zipfile.ZipFile(apk_path, "r") as zf:
+    infos = {info.filename: info for info in zf.infolist()}
+    analog_entries = [name for name in infos if name.startswith("assets/AnalogAssets/")]
+    if analog_dir:
+        for req in required:
+            info = infos.get(req)
+            if info is None or info.file_size <= 0:
+                sys.exit(f"Release APK is missing or empty Analog asset: {req}")
+            if info.compress_type != zipfile.ZIP_STORED:
+                sys.exit(f"Release APK Analog asset must be stored uncompressed (ZIP_STORED): {req}")
+    else:
+        if analog_entries:
+            sys.exit(f"OSS release APK must not contain AnalogAssets entries: {analog_entries}")
+PY
 if [[ "$RUM" == true ]]; then
   if ! unzip -Z1 "$UNSIGNED" lib/arm64-v8a/libproducer.so > /dev/null 2>&1; then
     printf 'Release APK is missing the Aliyun RUM SDK; refusing to sign it.\n' >&2

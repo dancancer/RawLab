@@ -121,14 +121,20 @@ struct PresentationTests {
               "Fit preview uses the image footprint, rounded to stable 64-pixel steps")
         check(viewport.previewLongEdge(canvas: canvas, displayScale: 2, source: source) == 1600,
               "Retina preview requests physical pixels, not points")
+        check(viewport.displayedLongEdge(canvas: canvas, displayScale: 2, source: source) == 1600,
+              "Fit WB probe edge is the displayed photo size in physical pixels")
         check(viewport.previewLongEdge(canvas: CGSize(width: 424, height: 624), displayScale: 2, source: source) == 832,
               "Split comparison reduces work to the smaller photo pane")
         viewport.zoom(by: 2)
         check(viewport.previewLongEdge(canvas: canvas, displayScale: 2, source: source) == 3200,
               "Zoom requests enough pixels for the enlarged image")
+        check(viewport.displayedLongEdge(canvas: canvas, displayScale: 2, source: source) == 3200,
+              "Zoomed WB probe edge follows the enlarged photo")
         viewport.actualPixels()
         check(viewport.previewLongEdge(canvas: canvas, displayScale: 2, source: source) == 1600,
               "Pixel-mode dragging stays bounded by the visible canvas")
+        check(viewport.displayedLongEdge(canvas: canvas, displayScale: 2, source: source) == 6000,
+              "100% WB probe edge maps one source pixel to one screen pixel, not the canvas-sized preview")
         viewport.fit()
         check(viewport.previewLongEdge(canvas: canvas, displayScale: 20, source: source) == 6000,
               "Preview never requests more than the source resolution")
@@ -187,15 +193,15 @@ struct PresentationTests {
               "Directory browsing exposes RAW/X3F/JPEG/PNG, not hidden files, GIF or LUTs")
         check(listing.folders[0].lastPathComponent == "nested", "Subfolders remain lazy tree nodes")
         let artworkFolder = URL(fileURLWithPath: CommandLine.arguments[1])
-        check(FilmArtwork.resourceNames.count == 39, "Every bundled film has packaging artwork")
+        check(FilmArtwork.resourceNames.count == 34, "Every bundled film has packaging artwork")
         let bundledFilms = BundledLook.all.map {
             Film(name: $0.name, url: URL(fileURLWithPath: "/LUTs/" + $0.fileName))
         }
         check(FilmGroup.allCases == [.fuji, .kodak, .other], "Film groups retain Fuji, Kodak, Other order")
         check(bundledFilms.filter { $0.group == .kodak }.count == 24,
-              "Kodak contains all 23 G'MIC looks and the separate Ektar v2")
-        check(bundledFilms.filter { $0.group == .other }.count == 5,
-              "Camera looks stay in Other, separate from Kodak and Fuji")
+              "Kodak contains all 23 clean-room Kodak looks and the separate Ektar v2")
+        check(bundledFilms.filter { $0.group == .other }.count == 0,
+              "No third-party camera looks remain bundled in Other")
         for path in try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: "lutools/flog-2-new"),
                                                                includingPropertiesForKeys: nil)
             where path.pathExtension == "cube" {

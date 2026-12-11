@@ -643,6 +643,45 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         print("PASS: Memory-pressure reclaim clears rebuildable caches, preserves displayed/edit state and reproduces exact pixels")
     }
 
+    /// 复位走宿主入口（EditorModel.prepareReset），没有 Analog 引擎时已保存的 Analog 数据必须原样保留。
+    static func analogResetHostChecks(root: URL, source: URL) throws {
+        defer { EditorModel.analogAvailabilityOverride = nil }
+        for available in [false, true] {
+            EditorModel.analogAvailabilityOverride = available
+            for scope in [EditorResetScope.all, .group(.looks)] {
+                let model = EditorModel(lookDirectory: root.appendingPathComponent("analog-reset-looks-\(available)"),
+                                        editDirectory: root.appendingPathComponent("analog-reset-edits-\(available)"),
+                                        batchDirectory: root.appendingPathComponent("analog-reset-batch-\(available)"))
+                model.file = source
+                model.debounceTimer?.cancel(); model.debounceTimer = nil
+                var diffusion = OpticalDiffusionSettings(); diffusion.enabled = true; diffusion.intensity = 1.5
+                var film = FilmEmulsionSettings(); film.enabled = true; film.stock = "Portra 400"
+                model.settings.opticalDiffusionSettings = diffusion
+                model.settings.filmEmulsionSettings = film
+                model.settings.exposure = 1
+                let result = model.prepareReset(scope: scope)
+                if !available && scope == .group(.looks) {
+                    try check(result == .unchanged && model.settings.opticalDiffusionSettings == diffusion &&
+                              model.settings.filmEmulsionSettings == film,
+                              "looks-group reset without an engine leaves saved Analog data and changes nothing")
+                    continue
+                }
+                guard case .prepared(let prepared) = result else {
+                    throw Failure(message: "analog reset must prepare (available=\(available), scope=\(scope)): \(result)")
+                }
+                try check(model.commitReset(prepared), "analog reset commits (available=\(available), scope=\(scope))")
+                if available {
+                    try check(model.settings.opticalDiffusion == nil && model.settings.filmEmulsion == nil,
+                              "reset clears Analog when the engine is registered (scope=\(scope))")
+                } else {
+                    try check(model.settings.opticalDiffusionSettings == diffusion && model.settings.filmEmulsionSettings == film,
+                              "reset keeps saved Analog data without an engine (scope=\(scope))")
+                }
+                if scope == .all { try check(model.settings.exposure == 0, "all-reset still clears other fields") }
+            }
+        }
+    }
+
     static func resetTransactionChecks(root: URL, source: URL, otherSource: URL) throws {
         let model = EditorModel(lookDirectory: root.appendingPathComponent("reset-looks"),
                                 editDirectory: root.appendingPathComponent("reset-edits"),
@@ -976,6 +1015,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(x3f.canUseLensCorrection, "X3F mode does not disable lens correction for other RAW formats")
         x3f.file = nil
         try resetTransactionChecks(root: root, source: a, otherSource: b)
+        try analogResetHostChecks(root: root, source: a)
         let selection = model()
         selection.settings.exposure = 2
         selection.settings.shadows = -0.6
@@ -985,28 +1025,32 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         selection.settings.set(.temperature, to: 8000)
         selection.settings.set(.tint, to: 100)
         selection.settings.sharpening = 0.75
+        selection.settings.setEffect(.vignetteAmount, to: -35)
         selection.settings.setEffect(.grainAmount, to: 40)
         selection.selectedFilmID = "PROVIA"
-        selection.selectMasterRecipe(.hamadaDaylightV2)
-        try check(selection.settings.masterRecipeID == MasterRecipe.hamadaDaylightV2.id && selection.selectedFilmID.isEmpty,
+        let hamada = MasterRecipe.hamadaDaylightV2
+        selection.selectMasterRecipe(hamada)
+        try check(selection.settings.masterRecipeID == hamada.id && selection.selectedFilmID.isEmpty,
                   "selecting a recipe clears film selection without clearing the recipe")
-        try check(selection.settings.exposure == 0.4 && selection.settings.shadows == 0.2 &&
-                  selection.settings.highlights == 0.15 && selection.settings.contrast == 0.95 &&
-                  selection.settings.saturation == 0.92 && selection.settings.tint == 5,
+        try check(selection.settings.exposure == hamada.exposureDelta && selection.settings.shadows == hamada.shadowsDelta / 100 &&
+                  selection.settings.highlights == -hamada.highlightsDelta / 100 && selection.settings.contrast == 1 + hamada.contrastDelta / 100 &&
+                  selection.settings.saturation == 1 + hamada.saturationDelta / 100 && selection.settings.tint == hamada.tintDelta,
                   "applying a recipe overwrites its six adjustment fields")
         try check(selection.settings.temperature == 8000 && selection.settings.sharpening == 0.75 &&
-                  selection.settings.grainAmount == 40, "applying a recipe preserves unrelated adjustments")
+                  selection.settings.vignetteAmount == -35 &&
+                  selection.settings.grainAmount == (hamada.grain?.amount ?? 0),
+                  "applying a v5 recipe preserves unrelated adjustments and vignette while applying recipe grain")
         selection.settings.exposure = 1
-        selection.selectMasterRecipe(.hamadaDaylightV2)
-        try check(selection.settings.exposure == 0.4 && selection.settings.masterRecipeID == MasterRecipe.hamadaDaylightV2.id,
+        selection.selectMasterRecipe(hamada)
+        try check(selection.settings.exposure == hamada.exposureDelta && selection.settings.masterRecipeID == hamada.id,
                   "explicitly reapplying the same recipe overwrites manual changes")
         selection.selectMasterRecipe(.takashiYasuiZen)
         try check(selection.settings.masterRecipeID == MasterRecipe.takashiYasuiZen.id &&
                   selection.settings.exposure == MasterRecipe.takashiYasuiZen.exposureDelta,
                   "selecting a different recipe applies its deltas")
-        selection.selectMasterRecipe(.hamadaDaylightV2)
-        try check(selection.settings.masterRecipeID == MasterRecipe.hamadaDaylightV2.id &&
-                  selection.settings.exposure == 0.4,
+        selection.selectMasterRecipe(hamada)
+        try check(selection.settings.masterRecipeID == hamada.id &&
+                  selection.settings.exposure == hamada.exposureDelta,
                   "switching back to a recipe applies its deltas")
         selection.settings.resolveWhiteBalance(WhiteBalance(temperature: 5300, tint: 8))
         selection.selectedFilmID = ""
@@ -1079,8 +1123,8 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         let restoredPreset = model()
         restoredPreset.open(a)
         try check(restoredPreset.settings.masterRecipeID == MasterRecipe.hamadaDaylightV2.id &&
-                  restoredPreset.settings.exposure == 0.6 && restoredPreset.settings.shadows == 0.2 &&
-                  restoredPreset.settings.tint == 5 && restoredPreset.settings.hslSettings.value(.hue, channel: 0) == 37 &&
+                  restoredPreset.settings.exposure == 0.6 && restoredPreset.settings.shadows == MasterRecipe.hamadaDaylightV2.shadowsDelta / 100 &&
+                  restoredPreset.settings.tint == MasterRecipe.hamadaDaylightV2.tintDelta && restoredPreset.settings.hslSettings.value(.hue, channel: 0) == 37 &&
                   restoredPreset.settings.renderHSLSettings.value(.hue, channel: 0) == 18.5 &&
                   restoredPreset.selectedFilmID.isEmpty,
                   "restoring a preset keeps later manual edits instead of reapplying preset defaults")

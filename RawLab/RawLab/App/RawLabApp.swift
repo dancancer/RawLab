@@ -8,6 +8,7 @@ struct RawLabApp: App {
 
     init() {
         RawLabNativeBootstrap.registerAll()
+        IOSPhotoPreviewPlan.analogAvailable = AnalogBridge.isAvailable
         // 冷启动历史目录树清扫挪出首屏：浅列举快照仍同步执行，递归删除（可能上百 MB
         // 的导入/产物目录树）放到 utility 后台队列，不再挡主线程首帧。
         // 保守拆分（沿用「场景创建前没有导入或批量任务在跑」的既有顺序契约）：
@@ -44,6 +45,7 @@ struct RawLabApp: App {
             ContentView().environment(\.locale, Locale(identifier: AppLanguage.resolve(
                 preference: languagePreference, preferredLanguages: Locale.preferredLanguages).rawValue))
                 .task {
+                    AnalogBridge.restorePersistedLicenseIfNeeded()
                     DiagnosticCenter.shared.beginSession()
 #if RAWLAB_RUM
                     if RawLabRUM.start() { return }
@@ -51,6 +53,7 @@ struct RawLabApp: App {
                     UsageAnalytics.shared.beginSession()
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                    AnalogBridge.trimMemory()
                     DiagnosticCenter.recordBreadcrumb(
                         level: .warn,
                         category: "memory",

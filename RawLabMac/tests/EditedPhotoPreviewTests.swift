@@ -35,6 +35,34 @@ import Observation
         try store.save(photo, state: .init(settings: settings, filmID: ""))
         let edited = try store.readState(for: photo)
         check(MacPhotoPreviewPlan.isEdited(edited))
+        // 只含 Analog 数据：没有引擎时角标为未编辑，有引擎时为已编辑。
+        var analogOnly = Adjustments(); analogOnly.exposureMode = .sensor
+        var diffusion = OpticalDiffusionSettings(); diffusion.enabled = true; diffusion.intensity = 1.25
+        analogOnly.opticalDiffusionSettings = diffusion
+        let analogState = MacPhotoEditState(settings: analogOnly, filmID: "")
+        let savedAnalogAvailable = MacPhotoPreviewPlan.analogAvailable
+        MacPhotoPreviewPlan.analogAvailable = false
+        check(!MacPhotoPreviewPlan.isEditedState(analogState, atPath: photo.path), "Analog-only photo is unedited without an Analog engine")
+        check(MacPhotoPreviewPlan.isEditedState(MacPhotoEditState(settings: settings, filmID: ""), atPath: photo.path), "Other edits still mark edited without an Analog engine")
+        MacPhotoPreviewPlan.analogAvailable = true
+        check(MacPhotoPreviewPlan.isEditedState(analogState, atPath: photo.path), "Analog-only photo is edited with an Analog engine")
+        MacPhotoPreviewPlan.analogAvailable = false
+        check(MacPhotoPreviewPlan.editedRevision(for: analogState, atPath: photo.path) == nil,
+              "Analog-only photo has no edited revision without an Analog engine (matches isEdited)")
+        MacPhotoPreviewPlan.analogAvailable = true
+        check(MacPhotoPreviewPlan.editedRevision(for: analogState, atPath: photo.path) != nil,
+              "Analog-only photo has an edited revision with an Analog engine")
+        let analogRecord = MacPhotoEditRecord(identity: try OriginalFileIdentity(photo), state: analogState)
+        let plainRecord = MacPhotoEditRecord(identity: try OriginalFileIdentity(photo), state: MacPhotoEditState(settings: settings, filmID: ""))
+        MacPhotoPreviewPlan.analogAvailable = true
+        let analogKeyOn = try MacPhotoPreviewPlan(record: analogRecord, films: []).key
+        let plainKeyOn = try MacPhotoPreviewPlan(record: plainRecord, films: []).key
+        MacPhotoPreviewPlan.analogAvailable = false
+        let analogKeyOff = try MacPhotoPreviewPlan(record: analogRecord, films: []).key
+        let plainKeyOff = try MacPhotoPreviewPlan(record: plainRecord, films: []).key
+        check(analogKeyOn != analogKeyOff, "thumbnail cache key differs by engine availability when Analog is enabled")
+        check(plainKeyOn == plainKeyOff, "thumbnail cache key is unchanged by engine availability without enabled Analog")
+        MacPhotoPreviewPlan.analogAvailable = savedAnalogAvailable
         let first = try MacPhotoPreviewPlan(record: edited, films: [])
         check(try first.isCurrent(in: store, films: []))
         try store.save(photo, state: defaults)
@@ -78,7 +106,7 @@ import Observation
               "Mac thumbnail plan succeeds without AI model manifest and matches store currency")
         let unrepairedEditedState = MacPhotoEditState(settings: x3fEdited, filmID: "")
         let planRevision = MacPhotoPreviewPlan.editedRevision(for: unrepairedEditedState, atPath: x3fEditedURL.path)
-        let storeRevision = MacEditPersistence.editedRevision(for: unrepairedEditedState, atPath: x3fEditedURL.path)
+        let storeRevision = MacEditPersistence.editedRevision(for: unrepairedEditedState, atPath: x3fEditedURL.path, analogAvailable: true)
         check(planRevision != nil && planRevision == storeRevision,
               "MacPhotoPreviewPlan.editedRevision matches MacEditPersistence.editedRevision for legacy normal X3F")
         let unrepairedRecord = MacPhotoEditRecord(identity: try OriginalFileIdentity(x3fEditedURL), state: unrepairedEditedState)
@@ -697,11 +725,11 @@ import Observation
             check(PhotoInputClassification.isRasterInput(url) && RenderEngine.isRasterInput(url),
                   "\(ext) is classified as raster on both paths")
             check(MacPhotoPreviewPlan.isEditedState(sensorState, atPath: path) ==
-                  (MacEditPersistence.editedRevision(for: sensorState, atPath: path) != nil) &&
+                  (MacEditPersistence.editedRevision(for: sensorState, atPath: path, analogAvailable: true) != nil) &&
                   !MacPhotoPreviewPlan.isEditedState(sensorState, atPath: path),
                   "Neutral .sensor state is unedited for \(ext) on both paths")
             check(MacPhotoPreviewPlan.isEditedState(modifiedState, atPath: path) ==
-                  (MacEditPersistence.editedRevision(for: modifiedState, atPath: path) != nil) &&
+                  (MacEditPersistence.editedRevision(for: modifiedState, atPath: path, analogAvailable: true) != nil) &&
                   MacPhotoPreviewPlan.isEditedState(modifiedState, atPath: path),
                   "Exposure-modified state is edited for \(ext) on both paths")
         }
@@ -710,7 +738,7 @@ import Observation
         check(!PhotoInputClassification.isRasterInput(rawURL) && !RenderEngine.isRasterInput(rawURL),
               "ARW is classified as non-raster on both paths")
         check(MacPhotoPreviewPlan.isEditedState(sensorState, atPath: rawPath) ==
-              (MacEditPersistence.editedRevision(for: sensorState, atPath: rawPath) != nil) &&
+              (MacEditPersistence.editedRevision(for: sensorState, atPath: rawPath, analogAvailable: true) != nil) &&
               MacPhotoPreviewPlan.isEditedState(sensorState, atPath: rawPath),
               "RAW .sensor state differs from default .preview on both paths")
     }

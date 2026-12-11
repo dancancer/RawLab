@@ -13,6 +13,7 @@ enum Sony2FujiProcessor {
 
 final class RawEditorViewModel {
     enum SourceKind: Equatable { case raw, raster }
+    var adjustmentAnalogAvailable = true
     enum EditSaveState: Equatable { case idle, failed(String) }
 
     var sourceFile: PhotoSourceFile?
@@ -56,7 +57,7 @@ final class RawEditorViewModel {
     @Published var settings = RawSettings.default
     @Published var draft: EditorToolDraft?
     var context = EditorAdjustmentContext(isRaw: true, defaultExposureMode: RawSettings.default.exposureMode,
-                                          cameraTemperature: 5500, cameraTint: 0)
+                                          cameraTemperature: 5500, cameraTint: 0, analogAvailable: true)
     var requestedScopes: [EditorAdjustmentScope] = []
 
     var effectiveSettings: RawSettings {

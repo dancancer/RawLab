@@ -68,6 +68,7 @@ public partial class MainWindow : Window
             LastExportedPath = null
         };
         documentController.Persistence.DeferredExternalCheckReady += FlushDeferredExternalEditsCheckIfNeeded;
+        AnalogBridge.RestorePersistedLicenseIfNeeded(appPaths.AnalogLicensePath);
 
         previewController = new PreviewRenderCoordinator
         {
@@ -104,7 +105,6 @@ public partial class MainWindow : Window
             resolvedUpdates);
         inspectorController.SetExpansionMode(workspaceController.InspectorPreferenceStore.ReadMode(), isHdrEditing: false);
         AttachAIModelManager(workspaceController.AiModelManager);
-
         exportStagingDirectory = appPaths.ExportStagingDirectory;
 
         InitializeComponent();
@@ -149,6 +149,7 @@ public partial class MainWindow : Window
             CurveEditor.RefreshLanguage();
             GeometryEditor.RefreshLanguage();
             PhotoEffectsEditor.RefreshLanguage();
+            AnalogDarkroomEditor.RefreshLanguage();
             foreach (var (_, editor) in secondaryPhotoEffectsSurfaces.Values) editor.RefreshLanguage();
             RefreshControls();
             RefreshPhotoInfo();
@@ -270,6 +271,18 @@ public partial class MainWindow : Window
             MarkEdited();
             Schedule();
         };
+        AnalogDarkroomEditor.Changed += (diffJson, filmJson, dragging) =>
+        {
+            if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active ||
+                documentController.Settings.IsHDREditing) return;
+            documentController.Settings.OpticalDiffusionJson = diffJson;
+            documentController.Settings.FilmEmulsionJson = filmJson;
+            documentController.Interacting = dragging;
+            RefreshControls();
+            MarkEdited();
+            Schedule();
+        };
+        AnalogDarkroomEditor.LicenseDialogRequested += ShowAnalogLicenseDialog;
         PhotoEffectsEditor.Changed += (value, dragging) =>
             ApplyPhotoEffectsEdit(
                 value,

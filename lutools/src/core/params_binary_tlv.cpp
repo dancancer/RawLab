@@ -135,8 +135,7 @@ bool isLowerHex64(const std::string& value) noexcept {
 }
 
 bool isValidSdrSchemaVersion(uint32_t v) noexcept {
-    // schema_version 21 is reserved for rawlab-analog (PR #767).
-    return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u || v == 20u || v == 22u;
+    return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u || v == 20u || v == 21u || v == 22u;
 }
 
 inline constexpr uint32_t kLocalMasksBlobVersion = 1u;

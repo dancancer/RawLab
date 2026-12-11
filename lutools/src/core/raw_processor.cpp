@@ -1,5 +1,7 @@
 #include "sony2fuji/raw_processor.h"
 #include "raw_processor_roi.h"
+#include "raw_demosaic_quality.h"
+#include "raw_focal_length.h"
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/dcp_compiler.h"
 #include "preview_exposure.h"
@@ -73,6 +75,11 @@ namespace sony2fuji {
 namespace {
 // Private LibRaw option used by the Sony DefaultCrop backport in patch-libraw.cmake.
 constexpr unsigned kLegacySonyCrop = 1u << 31;
+
+bool validBayerDemosaic(BayerDemosaicMethod method) {
+    return method == BayerDemosaicMethod::Legacy || method == BayerDemosaicMethod::VNG ||
+        method == BayerDemosaicMethod::DHT || method == BayerDemosaicMethod::AAHD;
+}
 
 ErrorCode decodeError(int ret) {
     if (ret == LIBRAW_FILE_UNSUPPORTED) return ErrorCode::InvalidFormat;
@@ -175,6 +182,36 @@ LensMetadata lensMetadata(const LibRaw& processor, bool sdkStage3 = false) {
     metadata.embeddedGeometry = sdkStage3;
     return metadata;
 }
+
+// 全画幅对角线 / 传感器对角线。只收尺寸明确的画幅；LIBRAW_FORMAT_MF、645、66 等
+// 一类涵盖多种尺寸，按未知处理。
+float libRawFormatCropFactor(unsigned format, unsigned makerIndex) noexcept {
+    switch (format) {
+    case LIBRAW_FORMAT_FF: return 1.0f;
+    case LIBRAW_FORMAT_APSC: return makerIndex == LIBRAW_CAMERAMAKER_Canon ? 1.6f : 1.5f;
+    case LIBRAW_FORMAT_APSH: return 1.3f;
+    case LIBRAW_FORMAT_1INCH: return 2.7f;
+    case LIBRAW_FORMAT_1div2p3INCH: return 5.6f;
+    case LIBRAW_FORMAT_1div1p7INCH: return 4.6f;
+    case LIBRAW_FORMAT_FT: return 2.0f;
+    case LIBRAW_FORMAT_CROP645: return 0.79f;     // 44x33mm
+    case LIBRAW_FORMAT_LeicaS: return 0.8f;       // 45x30mm
+    case LIBRAW_FORMAT_SigmaAPSC: return 1.7f;    // 20.7x13.8mm
+    case LIBRAW_FORMAT_SigmaMerrill: return 1.5f; // 24x16mm
+    case LIBRAW_FORMAT_SigmaAPSH: return 1.35f;   // 26.7x17.9mm
+    default: return 0.0f;
+    }
+}
+}
+
+float resolveRawFocalLength35mm(const libraw_data_t& data) noexcept {
+    const auto usable = [](float v) { return std::isfinite(v) && v > 0.0f; };
+    const float exif35mm = static_cast<float>(data.lens.FocalLengthIn35mmFormat);
+    if (usable(exif35mm)) return exif35mm;
+    if (usable(data.lens.makernotes.FocalLengthIn35mmFormat)) return data.lens.makernotes.FocalLengthIn35mmFormat;
+    if (!usable(data.other.focal_len)) return 0.0f;
+    const float crop = libRawFormatCropFactor(data.lens.makernotes.CameraFormat, data.idata.maker_index);
+    return crop > 0.0f ? data.other.focal_len * crop : 0.0f;
 }
 
 #ifdef SONY2FUJI_ENABLE_DNGSDK
@@ -315,9 +352,7 @@ public:
         if (options.rawNoiseReduction < 0 || options.rawNoiseReduction > 2 ||
             (options.rawNoiseReduction > 0 && !supportsNoiseReduction()))
             return ErrorCode::InvalidFormat;
-        if (options.bayerDemosaic != BayerDemosaicMethod::Legacy &&
-            options.bayerDemosaic != BayerDemosaicMethod::VNG && options.bayerDemosaic != BayerDemosaicMethod::DHT)
-            return ErrorCode::InvalidFormat;
+        if (!validBayerDemosaic(options.bayerDemosaic)) return ErrorCode::InvalidFormat;
         if (options.outputBitsPerSample != 8 && options.outputBitsPerSample != 16)
             return ErrorCode::InvalidFormat;
         if (!std::isfinite(options.exposure) || !std::isfinite(options.brightness) ||
@@ -460,9 +495,10 @@ public:
         RawCancellationScope cancellationScope(*rawProcessor_);
         outBaselineEV = 0.0f;
         if (filepath_.empty() || !sourceReady_) return ErrorCode::FileNotFound;
-        if (options.bayerDemosaic != BayerDemosaicMethod::Legacy &&
-            options.bayerDemosaic != BayerDemosaicMethod::VNG && options.bayerDemosaic != BayerDemosaicMethod::DHT)
+        if (options.rawNoiseReduction < 0 || options.rawNoiseReduction > 2 ||
+            (options.rawNoiseReduction > 0 && !supportsNoiseReduction()))
             return ErrorCode::InvalidFormat;
+        if (!validBayerDemosaic(options.bayerDemosaic)) return ErrorCode::InvalidFormat;
         if (options.x3fMode != X3fMode::Legacy && options.x3fMode != X3fMode::Normal) return ErrorCode::InvalidFormat;
         const bool x3fSignature = options.x3fMode == X3fMode::Normal && hasX3fSignature(filepath_);
         if (options.x3fMode == X3fMode::Normal && !x3fSignature &&
@@ -479,7 +515,7 @@ public:
         float green = 0.0f;
         const float unusedMul[4]{};
         const ErrorCode runResult = runDcrawProcess(options, /*cameraWB=*/true, /*autoWB=*/false, /*customWB=*/false,
-            unusedMul, /*halfSize=*/options.halfSize && bayerSource_ && options.rawNoiseReduction == 0, /*rawNoiseReduction=*/0,
+            unusedMul, /*halfSize=*/options.halfSize && bayerSource_ && options.rawNoiseReduction == 0, options.rawNoiseReduction,
             nullptr, nullptr, width, height, channels, green);
         if (runResult != ErrorCode::Success) return runResult;
 
@@ -554,6 +590,10 @@ public:
     float getPreviewExposureEV() const { return previewExposureEV_; }
     float getBaselineExposureEV() const { return baselineExposureEV_; }
     float getMetadataExposureEV() const { return metadataExposureEV_; }
+    float getFocalLength35mm() const {
+        if (!sourceReady_ || !rawProcessor_) return 0.0f;
+        return resolveRawFocalLength35mm(rawProcessor_->imgdata);
+    }
     bool getAsShotWhiteBalance(float& temperature, float& tint) const {
         if (displayReferred_) return false;
         if (!whiteBalance_ || !whiteBalance_->available()) return false;
@@ -922,8 +962,7 @@ public:
             }
             params.half_size = 0;
             params.fbdd_noiserd = 0;
-            params.user_qual = bayerSource_ && options.bayerDemosaic != BayerDemosaicMethod::Legacy ?
-                (options.bayerDemosaic == BayerDemosaicMethod::VNG ? 1 : 11) : -1;
+            params.user_qual = detail::libRawBayerQuality(bayerSource_, fujiRotate_, options.bayerDemosaic);
             params.use_camera_matrix = 3;
             params.output_color = 0;
             params.output_bps = 16;
@@ -1163,8 +1202,7 @@ private:
         const ErrorCode identificationResult = ensureIdentificationMode(cameraWB, autoWB);
         if (identificationResult != ErrorCode::Success) return identificationResult;
         // 非 Bayer 必须重置，避免复用处理器时把 X-Trans 误送入 VNG。
-        params.user_qual = bayerSource_ && options.bayerDemosaic != BayerDemosaicMethod::Legacy ?
-            (options.bayerDemosaic == BayerDemosaicMethod::VNG ? 1 : 11) : -1;
+        params.user_qual = detail::libRawBayerQuality(bayerSource_, fujiRotate_, options.bayerDemosaic);
         params.use_camera_matrix = 3;
         params.use_camera_wb = cameraWB ? 1 : 0;
         params.use_auto_wb = autoWB ? 1 : 0;
@@ -1675,6 +1713,7 @@ float RAWProcessor::getPreviewExposureEV() const {
 
 float RAWProcessor::getBaselineExposureEV() const { return pImpl_->getBaselineExposureEV(); }
 float RAWProcessor::getMetadataExposureEV() const { return pImpl_->getMetadataExposureEV(); }
+float RAWProcessor::getFocalLength35mm() const { return pImpl_->getFocalLength35mm(); }
 bool RAWProcessor::getAsShotWhiteBalance(float& temperature, float& tint) const {
     return pImpl_->getAsShotWhiteBalance(temperature,tint);
 }

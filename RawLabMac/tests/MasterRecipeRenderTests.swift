@@ -32,11 +32,25 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
     settings.contrast = 1 + recipe.contrastDelta * strength / 100
     settings.saturation = 1 + recipe.saturationDelta * strength / 100
     settings.hsl = recipe.hsl.scaled(by: strength)
-    if recipe.version == 4 {
+    if recipe.version >= 4 {
         settings.toneControls = recipe.tone?.scaled(by: strength)
         settings.curveSettings = (recipe.curve ?? ToneCurveSettings()).scaled(by: strength)
         settings.gradingSettings = (recipe.grading ?? ColorGradingSettings()).scaled(by: strength)
-        settings.atmosphere = recipe.atmosphere?.scaled(by: strength)
+        settings.atmosphere = recipe.atmosphere?.scaled(by: strength, scaleTexture: recipe.version >= 5)
+    }
+    if recipe.version >= 5 {
+        settings.cameraCalibration = recipe.calibration?.scaled(by: strength)
+        settings.selectiveColor = recipe.selectiveColor?.scaled(by: strength)
+        settings.filmOptics = recipe.filmOptics?.scaled(by: strength)
+        if let grain = recipe.grain {
+            var fx = PhotoEffectsSettings()
+            fx.grainAmount = min(100, max(0, grain.amount * strength))
+            fx.grainSize = grain.size
+            fx.grainRoughness = grain.roughness
+            fx.grainToneCurve = grain.toneCurve
+            fx.grainFormatPreset = grain.formatPreset
+            settings.photoEffects = fx.isDefault ? nil : fx
+        }
     }
     if strength != 0 {
         settings.whiteBalanceMode = .custom
@@ -184,7 +198,7 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
             try FileManager.default.setAttributes([.modificationDate: fixedModified], ofItemAtPath: replacedRAW.path)
             let originalKey = try RawWhiteBalanceCacheKey(replacedRAW)
             var preset = Adjustments(); preset.applyMasterRecipe(.hamadaDaylightV2)
-            let lut = MasterRecipe.hamadaDaylightV2.lutURL()!
+            let lut = MasterRecipe.hamadaDaylightV2.lutURL()
             let reused = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
             _ = try reused.render(replacedRAW, settings: preset, lut: lut, edge: 128)
             try FileManager.default.moveItem(at: replacedRAW, to: root.appendingPathComponent("previous-raw.ARW"))
@@ -210,7 +224,7 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
             zeroHSL.setHSL(.saturation, channel: 5, value: -40)
             zeroHSL.strength = 0
             let zeroHSLResult = try cpu.render(input, settings: zeroHSL,
-                                              lut: MasterRecipe.hamadaDaylightV2.lutURL()!, edge: 128)!
+                                              lut: MasterRecipe.hamadaDaylightV2.lutURL(), edge: 128)!
             try check(pixels(zeroHSLResult) == pixels(reference),
                       "\(input.lastPathComponent): zero recipe strength bypasses manually edited HSL too")
             var oldZeroPayload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(zeroHSL)) as! [String: Any]
@@ -221,8 +235,12 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
             oldZeroReference.curveSettings = zeroHSL.curveSettings
             oldZeroReference.gradingSettings = zeroHSL.gradingSettings
             oldZeroReference.atmosphere = zeroHSL.atmosphere
+            oldZeroReference.cameraCalibration = zeroHSL.cameraCalibration
+            oldZeroReference.selectiveColor = zeroHSL.selectiveColor
+            oldZeroReference.filmOptics = zeroHSL.filmOptics
+            oldZeroReference.photoEffects = zeroHSL.photoEffects
             let independentReference = try cpu.render(input, settings: oldZeroReference, lut: nil, edge: 128)!
-            let oldZeroResult = try cpu.render(input, settings: oldZero, lut: MasterRecipe.hamadaDaylightV2.lutURL()!, edge: 128)!
+            let oldZeroResult = try cpu.render(input, settings: oldZero, lut: MasterRecipe.hamadaDaylightV2.legacyLutURL()!, edge: 128)!
             try check(pixels(oldZeroResult) == pixels(independentReference),
                       "\(input.lastPathComponent): old zero-strength recipe records preserve independent HSL pixels")
             var combined = Adjustments()
@@ -232,7 +250,7 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
             combined.setHSL(.lightness, channel: 3, value: 25)
             var combinedManual = manualSettings(.hamadaDaylightV2, camera: camera, strength: 1)
             combinedManual.hsl = combined.hsl
-            let combinedLUT = MasterRecipe.hamadaDaylightV2.lutURL()!
+            let combinedLUT = MasterRecipe.hamadaDaylightV2.lutURL()
             let combinedReference = try cpu.render(input, settings: combinedManual, lut: combinedLUT, edge: 128)!
             let combinedColdEngine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
             let combinedActual = try combinedColdEngine.render(input, settings: combined, lut: combinedLUT, edge: 128)!
@@ -262,7 +280,11 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
                       "\(input.lastPathComponent): subsequent neutral render clears prior HSL")
             var recipeOutputs = Set<Data>()
             for recipe in MasterRecipe.allRecipes {
-                guard let lut = recipe.lutURL() else { throw RenderError.failed("Missing LUT: \(recipe.id)") }
+                try check(recipe.isLookAvailable(), "\(recipe.id): look available")
+                let lut = recipe.lutURL()
+                guard let legacyLut = recipe.legacyLutURL() else {
+                    throw RenderError.failed("Missing legacy LUT: \(recipe.id)")
+                }
                 let label = "\(input.lastPathComponent) / \(recipe.id)"
                 var saved = Adjustments()
                 saved.applyMasterRecipe(recipe)
@@ -293,16 +315,15 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
                     try check(a.count == b.count && maxDifference <= 2 && metal.lastBackend == SONY2FUJI_BACKEND_METAL,
                               "\(label) \(Int(strength * 100))%: forced Metal parity max \(maxDifference) DN")
                     if strength == 0 {
-                        // 0% 行 lut_strength=0，核心跳过 .cube（use_lut=false），上面只是纯 neutral；
-                        // neutral+LUT 才是配方 3D-LUT 真正进入 Metal 管线的面，逐配方钉 forced-Metal parity。
+                        // 保留对 14 个兼容旧版记录的 legacy .cube 3D-LUT 在 Metal 管线上的 forced-Metal parity 验证。
                         let neutralSettings = Adjustments()
-                        let neutralReference = try cpu.render(input, settings: neutralSettings, lut: lut, edge: 128)!
-                        let neutralForced = try metal.render(input, settings: neutralSettings, lut: lut, edge: 128)!
+                        let neutralReference = try cpu.render(input, settings: neutralSettings, lut: legacyLut, edge: 128)!
+                        let neutralForced = try metal.render(input, settings: neutralSettings, lut: legacyLut, edge: 128)!
                         let neutralA = pixels(neutralForced), neutralB = pixels(neutralReference)
                         let neutralDifference = zip(neutralA, neutralB).map { abs(Int($0.0) - Int($0.1)) }.max() ?? 0
                         try check(neutralA.count == neutralB.count && neutralDifference <= 2 &&
                                   metal.lastBackend == SONY2FUJI_BACKEND_METAL,
-                                  "\(label): neutral plus LUT keeps forced Metal parity max \(neutralDifference) DN")
+                                  "\(label): neutral plus legacy LUT keeps forced Metal parity max \(neutralDifference) DN")
                     }
                 }
                 saved.strength = 1

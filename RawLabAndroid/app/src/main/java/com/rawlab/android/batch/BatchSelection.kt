@@ -96,7 +96,7 @@ class BatchSelectionExport(private val directory: File,
                 if (settings.isHDREditing) validateHDRSource(photo, settings)
                 require(format != ExportFormat.HDR_JPEG || settings.isHDREditing) { "HDR JPEG requires HDR editing" }
                 val look = if (settings.isHDREditing) null else resolveLook(settings)
-                check(settings.isHDREditing || (settings.film == "neutral" && settings.recipeID == null) || look != null) { "Photo look is unavailable" }
+                check(!settings.requiresLutFile || look != null) { "Photo look is unavailable" }
                 CollectionExportReview.Row(photo, record, settings, inputHash, look, look?.let(BatchFrozenSettings::checksum),
                     editGeneration = generation)
             } catch (error: Exception) { CollectionExportReview.Row(photo, error = error.message ?: error.javaClass.simpleName) }

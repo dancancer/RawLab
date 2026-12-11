@@ -113,7 +113,7 @@ internal class EditorSystemPhotoStateHolder(
                         )
                     }
                     if (errors.isNotEmpty()) {
-                        session.mutable.value = session.mutable.value.copy(error = session.failure(errors.first()))
+                        session.mutable.value = session.withFailure(session.mutable.value, errors.first())
                     }
                 }
             } finally {

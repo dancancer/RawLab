@@ -159,12 +159,14 @@ class EditorViewModel internal constructor(
     private val memoryCallbacks = object : ComponentCallbacks2 {
         override fun onTrimMemory(level: Int) {
             viewport.reclaimMemory(level, keepLastRequest = true)
+            com.rawlab.android.engine.AnalogBridge.trimMemory()
             clearTransientCaches()
         }
         override fun onConfigurationChanged(newConfig: Configuration) = Unit
         @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
         override fun onLowMemory() {
             viewport.reclaimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW, keepLastRequest = true)
+            com.rawlab.android.engine.AnalogBridge.trimMemory()
             clearTransientCaches()
         }
     }
@@ -598,7 +600,7 @@ class EditorViewModel internal constructor(
         }
         wbHolder.setEnabled(enabled)
     }
-    fun beginWbProbe(x: Float, y: Float) = wbHolder.begin(x, y)
+    fun beginWbProbe(x: Float, y: Float, displayEdge: Int = 0) = wbHolder.begin(x, y, displayEdge)
     fun cancelWbProbe() = wbHolder.cancel()
     fun rejectWbProbe() = wbHolder.reject()
 
@@ -827,6 +829,15 @@ class EditorViewModel internal constructor(
     fun resumeBatch(job: BatchJob) = batchHolder.resumeBatch(job)
     fun closeBatch() = batchHolder.closeBatch()
     fun onBackground() = previewCoordinator.onBackground()
+    fun openAnalogLicenseDialog() {
+        mutable.value = mutable.value.copy(showAnalogLicenseDialog = true)
+    }
+    fun dismissAnalogLicenseDialog() {
+        mutable.value = mutable.value.copy(showAnalogLicenseDialog = false)
+    }
+    fun notifyAnalogLicenseChanged() {
+        mutable.value = mutable.value.copy(analogLicenseVersion = mutable.value.analogLicenseVersion + 1)
+    }
 
     internal fun protectedWorkingCopyFiles(): Set<File> {
         val result = LinkedHashSet<File>()

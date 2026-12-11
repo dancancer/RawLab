@@ -18,10 +18,10 @@ public struct AtmosphereSettings: Codable, Equatable, Hashable {
             AdjustmentFieldSpec.Fields.effectsTexture.macosModel.closedRange!,
         ]).allSatisfy { $0.0.isFinite && $0.1.contains($0.0) }
     }
-    public func scaled(by strength: Double) -> Self {
+    public func scaled(by strength: Double, scaleTexture: Bool = false) -> Self {
         Self(clarity: min(100, max(-100, clarity * strength)),
              dehaze: min(100, max(-100, dehaze * strength)),
-             texture: texture)
+             texture: scaleTexture ? min(100, max(-100, texture * strength)) : texture)
     }
 
     private enum CodingKeys: String, CodingKey { case clarity, dehaze, texture }

@@ -60,20 +60,26 @@ class NativeProcessingException @JvmOverloads constructor(
     message: String,
     val unsupportedReason: Int = UNSUPPORTED_NONE,
 ) : IOException(
-    if (status == UNSUPPORTED && unsupportedReason == UNSUPPORTED_FORCE_GPU && AppStrings.isInitialized()) {
-        AppStrings.text(R.string.force_gpu_unsupported)
-    } else {
-        message
+    when {
+        status == UNSUPPORTED && unsupportedReason == UNSUPPORTED_FORCE_GPU && AppStrings.isInitialized() ->
+            AppStrings.text(R.string.force_gpu_unsupported)
+        status == LICENSE_REQUIRED && AppStrings.isInitialized() ->
+            AppStrings.text(R.string.analog_export_license_required)
+        else -> message
     },
 ) {
     val isForceGpuUnsupported: Boolean
         get() = status == UNSUPPORTED && unsupportedReason == UNSUPPORTED_FORCE_GPU
+
+    val isAnalogLicenseRequired: Boolean
+        get() = status == LICENSE_REQUIRED
 
     companion object {
         const val UNSUPPORTED = 2
         const val IO_ERROR = 3
         const val OUTPUT_IO_ERROR = 6
         const val CANCELLED = 7
+        const val LICENSE_REQUIRED = 9
         const val UNSUPPORTED_NONE = 0
         const val UNSUPPORTED_FORCE_GPU = 1
     }
@@ -162,6 +168,10 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         currentGpuMode = mode
     }
 
+    private fun awaitAnalogReadyIfNeeded() {
+        if (AnalogBridge.isAvailable()) AnalogBridge.awaitReady()
+    }
+
     @Synchronized
     internal fun supportsFastFullResGpu(
         input: File,
@@ -173,6 +183,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
     ): Boolean {
         check(handle != 0L) { "Processor is closed" }
+        awaitAnalogReadyIfNeeded()
         if (settings.isHDREditing || inputKind != PhotoInputKind.RAW) return false
         val effective = settings.effectiveFor(inputKind)
         val json = effective.toSdrSessionStateJson(
@@ -207,6 +218,18 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
             includeDenoise = includeDenoise,
             outputSharpening = outputSharpening,
         )
+        val hasAnalog = settings.opticalDiffusionJson != null || settings.filmEmulsionJson != null
+        if (hasAnalog) {
+            val json = settings.toSdrSessionStateJson(
+                isRaster = isRaster,
+                lutPath = lutPath,
+                includeDenoise = includeDenoise,
+                outputSharpening = outputSharpening,
+            )
+            nativeApplyParamsJson(handle, json)
+            paramShadow.reset()
+            return
+        }
         paramShadow.apply(
             next = canonical,
             interactive = interactive,
@@ -274,6 +297,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         cancellationGeneration: Long = -1L, reusableBitmap: Bitmap? = null,
         preferHardwareBuffer: Boolean = false): NativeFrame {
         check(handle != 0L) { "Processor is closed" }
+        awaitAnalogReadyIfNeeded()
         val effective = settings.effectiveFor(inputKind)
         val pixels = rasterInput(input, inputKind, edge)
         configureDisplayLens(effective.lens)
@@ -364,6 +388,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         cancellationGeneration: Long = -1L,
     ): NativeRoiFrame {
         check(handle != 0L) { "Processor is closed" }
+        awaitAnalogReadyIfNeeded()
         val clampedEdge = maxOutputLongEdge.coerceIn(1, 2048)
         val effective = settings.effectiveFor(inputKind)
         val pixels = rasterInput(input, inputKind, 0)
@@ -409,6 +434,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         cancellationGeneration: Long): ProcessingMigrationOutcome {
         require(settings.processing.version in 1..2 && !settings.isHDREditing && settings.recipeID == null)
         check(handle != 0L) { "Processor is closed" }
+        awaitAnalogReadyIfNeeded()
         val effective = settings.effectiveFor(inputKind)
         val pixels = rasterInput(input, inputKind, 0)
         configureDisplayLens(effective.lens)
@@ -446,8 +472,11 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         y: Float,
         windowSize: Int = 3,
         cancellationGeneration: Long = -1L,
+        // 大于 0 时只用来换算取样范围；栅格仍按 edge 解码，避免为一次取样重新解码大图。
+        probeEdge: Int = 0,
     ): WbProbeSample {
         check(handle != 0L) { "Processor is closed" }
+        awaitAnalogReadyIfNeeded()
         if (!x.isFinite() || !y.isFinite() || x !in 0f..1f || y !in 0f..1f) {
             return WbProbeSample(WbProbeAvailability.OUTSIDE, 6500f, 0f, 0, 0)
         }
@@ -462,7 +491,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         paramShadow.reset()
         val result = checkNotNull(nativeSampleWbProbe(
             handle, json, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
-            pixels?.pixelFormat ?: 0, edge, x, y, windowSize, cancellationGeneration,
+            pixels?.pixelFormat ?: 0, edge, probeEdge.coerceIn(0, 65535), x, y, windowSize, cancellationGeneration,
         ))
         val availability = WbProbeAvailability.entries.getOrNull(result.availability) ?: WbProbeAvailability.UNAVAILABLE
         return WbProbeSample(availability, result.temperature, result.tint,
@@ -474,6 +503,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         inputKind: PhotoInputKind, revision: HslTargetRevision, x: Float, y: Float,
         cancellationGeneration: Long = -1L): HslTargetSample {
         check(handle != 0L) { "Processor is closed" }
+        awaitAnalogReadyIfNeeded()
         if (!x.isFinite() || !y.isFinite()) return HslTargetSample.unavailable(revision, HslTargetAvailability.NONFINITE)
         if (x !in 0f..1f || y !in 0f..1f) return HslTargetSample.unavailable(revision, HslTargetAvailability.OUTSIDE)
         val effective = settings.effectiveFor(inputKind)
@@ -583,6 +613,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         cancellationGeneration: Long = -1L,
         outputSharpening: OutputSharpening = OutputSharpening.OFF): Int {
         check(handle != 0L) { "Processor is closed" }
+        awaitAnalogReadyIfNeeded()
         require(format != ExportFormat.HDR_JPEG) { "HDR JPEG requires HDR editing" }
         require(input.canonicalPath != output.canonicalPath)
         require(ExportSize.isValid(longEdge)) { "Invalid output long edge" }
@@ -629,6 +660,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
     fun autoExposure(input: File, settings: EditSettings,
         inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW): Float {
         check(handle != 0L) { "Processor is closed" }
+        awaitAnalogReadyIfNeeded()
         val effective = settings.effectiveFor(inputKind)
         val pixels = rasterInput(input, inputKind, 1280)
         configureDisplayLens(effective.lens)
@@ -898,7 +930,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         pixels: Any?, width: Int, height: Int, pixelFormat: Int, x0: Float, y0: Float, x1: Float, y1: Float,
         maxOutputLongEdge: Int, cancellationGeneration: Long): NativeRoiFrame?
     private external fun nativeSampleWbProbe(handle: Long, editStateJson: String, inputPath: String,
-        pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int, x: Float, y: Float,
+        pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int, probeEdge: Int, x: Float, y: Float,
         windowSize: Int, cancellationGeneration: Long): NativeWbProbeResult?
     private external fun nativeSampleHsl(handle: Long, editStateJson: String, inputPath: String,
         pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int, interactive: Boolean,
@@ -1212,29 +1244,36 @@ internal fun decodeEmbeddedThumbnailPayload(
 internal fun stage4ProbeSettings(
     settings: EditSettings,
     inputKind: PhotoInputKind,
-): EditSettings = settings.effectiveFor(inputKind).copy(
-    film = "neutral",
-    recipeID = null,
-    strength = 1f,
-    contrast = 1f,
-    toneCurve = 0f,
-    saturation = 1f,
-    effects = com.rawlab.android.settings.PhotoEffectsSettings(),
-    sharpening = 0f,
-    hsl = com.rawlab.android.settings.HslSettings(),
-    blackPoint = 0f,
-    whitePoint = 0f,
-    vibrance = 0f,
-    clarity = 0f,
-    dehaze = 0f,
-    texture = 0f,
-    pointColor = com.rawlab.android.settings.PointColorSettings(),
-    selectiveColor = com.rawlab.android.settings.SelectiveColorSettings(),
-    bwMixer = com.rawlab.android.settings.BwMixerSettings(),
-    sharpenV2 = com.rawlab.android.settings.SharpenV2Settings(),
-    filmOptics = com.rawlab.android.settings.FilmOpticsSettings(),
-    colorGrading = com.rawlab.android.settings.ColorGradingSettings(),
-    curve = com.rawlab.android.settings.ToneCurveSettings(),
-    localMasks = com.rawlab.android.settings.LocalMaskStackSettings(),
-    spotHeal = settings.spotHeal,
-)
+): EditSettings {
+    val effective = settings.effectiveFor(inputKind)
+    return effective.copy(
+        film = "neutral",
+        recipeID = null,
+        masterRecipeSettingsVersion = 3,
+        strength = 1f,
+        contrast = 1f,
+        toneCurve = 0f,
+        saturation = 1f,
+        calibration = effective.renderCalibration,
+        effects = com.rawlab.android.settings.PhotoEffectsSettings(),
+        sharpening = 0f,
+        hsl = com.rawlab.android.settings.HslSettings(),
+        blackPoint = 0f,
+        whitePoint = 0f,
+        vibrance = 0f,
+        clarity = 0f,
+        dehaze = 0f,
+        texture = 0f,
+        pointColor = com.rawlab.android.settings.PointColorSettings(),
+        selectiveColor = com.rawlab.android.settings.SelectiveColorSettings(),
+        bwMixer = com.rawlab.android.settings.BwMixerSettings(),
+        sharpenV2 = com.rawlab.android.settings.SharpenV2Settings(),
+        filmOptics = com.rawlab.android.settings.FilmOpticsSettings(),
+        colorGrading = com.rawlab.android.settings.ColorGradingSettings(),
+        curve = com.rawlab.android.settings.ToneCurveSettings(),
+        localMasks = com.rawlab.android.settings.LocalMaskStackSettings(),
+        spotHeal = settings.spotHeal,
+        // 胶片显影（Hook 2）在 Stage 4 之后；光学柔光（Hook 1）在其之前，需保留。
+        filmEmulsionJson = null,
+    )
+}

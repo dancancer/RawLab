@@ -1,24 +1,41 @@
 #pragma once
 
+#include "sony2fuji/raw_processor.h"
+
 namespace sony2fuji {
 
 enum class ProcessingVersion {
     Legacy = 1,
     C5V2 = 2,
-    BasicV3 = 3
+    BasicV3 = 3,
+    // 未发布：客户端切换前高光处理还会改变，像素不是兼容基准。
+    FrontEndV4 = 4
 };
 
 inline bool validProcessingVersion(ProcessingVersion version) {
     return version == ProcessingVersion::Legacy || version == ProcessingVersion::C5V2 ||
-        version == ProcessingVersion::BasicV3;
+        version == ProcessingVersion::BasicV3 || version == ProcessingVersion::FrontEndV4;
 }
 
 inline bool usesC5Denoise(ProcessingVersion version) {
-    return version == ProcessingVersion::C5V2 || version == ProcessingVersion::BasicV3;
+    return version == ProcessingVersion::C5V2 || version == ProcessingVersion::BasicV3 ||
+        version == ProcessingVersion::FrontEndV4;
 }
 
 inline bool usesLegacySonyCrop(ProcessingVersion version) {
     return version == ProcessingVersion::Legacy || version == ProcessingVersion::C5V2;
+}
+
+// v4 只换 RAW 前端，基础调节、氛围和迁移语义沿用 v3。
+inline bool usesBasicV3Controls(ProcessingVersion version) {
+    return version == ProcessingVersion::BasicV3 || version == ProcessingVersion::FrontEndV4;
+}
+
+// 只作用于普通三色 Bayer；非 Bayer 输入由 RAWProcessor 固定走 LibRaw 原路径。
+inline BayerDemosaicMethod bayerDemosaicFor(ProcessingVersion version) {
+    if (version == ProcessingVersion::Legacy) return BayerDemosaicMethod::Legacy;
+    if (version == ProcessingVersion::FrontEndV4) return BayerDemosaicMethod::AAHD;
+    return BayerDemosaicMethod::VNG;
 }
 
 } // namespace sony2fuji

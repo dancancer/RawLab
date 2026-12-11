@@ -458,18 +458,32 @@ class PhotoStorage(
         return destination
     }
     fun lookPath(settings: EditSettings): File? {
-        val id = settings.recipeID ?: settings.film.takeIf { it.startsWith("recipe-lut:") }?.removePrefix("recipe-lut:")
-            ?: return filmPath(settings.film)
-        val recipe = MasterRecipe.load(context).first { it.id == id }
-        val destination = File(directory, recipe.lutFileName)
+        val fileName = when {
+            settings.recipeID != null -> {
+                val recipe = MasterRecipe.load(context).first { it.id == settings.recipeID }
+                recipe.lutFileNameForVersion(settings.masterRecipeSettingsVersion) ?: return null
+            }
+            settings.film.startsWith("recipe-lut:") -> {
+                val id = settings.film.removePrefix("recipe-lut:")
+                val recipe = MasterRecipe.load(context).first { it.id == id }
+                recipe.legacyLutFileNameResolved()
+                    ?: throw IllegalArgumentException("Recipe has no legacy LUT: $id")
+            }
+            else -> return filmPath(settings.film)
+        }
+        val destination = File(directory, fileName)
         if (!destination.exists()) {
             directory.mkdirs()
             try {
-                context.assets.open("MasterRecipes/${recipe.lutFileName}").use { input -> destination.outputStream().use { input.copyTo(it) } }
+                context.assets.open("MasterRecipes/$fileName").use { input -> destination.outputStream().use { input.copyTo(it) } }
             } catch (error: Throwable) { destination.delete(); throw error }
         }
         return destination
     }
+
+    fun requiresLutFile(settings: EditSettings): Boolean =
+        if (settings.recipeID != null) settings.requiresLutFile(MasterRecipe.load(context))
+        else settings.requiresLutFile
 
     fun temporaryOutput(format: ExportFormat): File {
         directory.mkdirs()

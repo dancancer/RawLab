@@ -40,7 +40,8 @@ class MasterRecipeNativeTest {
                 NativeProcessor(NativeProcessor.CPU).use { cpu ->
                     val recipe = MasterRecipe.load(context).first { it.id == "takashi_yasui_zen" }
                     val edits = EditSettings().applyRecipe(recipe)
-                    val lut = storage.lookPath(edits)!!
+                    val lut = storage.lookPath(edits)
+                    if (recipe.lutFileNameForVersion(recipe.settingsVersion) == null) assertNull(lut) else assertNotNull(lut)
                     val first = cpu.preview(input, lut, edits, 64, false)
                     assertTrue(first.temperature.isFinite())
                     val changed = edits.copy(exposure = .4f, strength = .5f, tint = 12f)
@@ -83,8 +84,9 @@ class MasterRecipeNativeTest {
                     assertTrue(neutral.temperature.isNaN())
                     val recipe = MasterRecipe.load(context).first { it.id == "takashi_yasui_zen" }
                     val edits = EditSettings().applyRecipe(recipe)
-                    assertEquals(2f, edits.tint, 0f)
-                    val lut = storage.lookPath(edits)!!
+                    assertEquals(recipe.tint, edits.tint, 0f)
+                    assertTrue(edits.tint != 0f)
+                    val lut = storage.lookPath(edits)
                     val cameraWb = edits.copy(tint = 0f)
                     val expected = cpu.preview(input, lut, cameraWb, 160, false)
                     assertFalse("Recipe must still change pixels", neutral.pixels.contentEquals(expected.pixels))
@@ -119,7 +121,8 @@ class MasterRecipeNativeTest {
                     for (recipe in recipes) {
                         assertTrue(context.assets.open("MasterRecipeIcons/${recipe.id}.png").use { it.read() } >= 0)
                         val preset = EditSettings().applyRecipe(recipe).copy(hsl = recipe.hsl.withValue(0, 7, 37f))
-                        val lut = storage.lookPath(preset)!!
+                        val lut = storage.lookPath(preset)
+                        if (recipe.lutFileNameForVersion(recipe.settingsVersion) == null) assertNull(lut) else assertNotNull(lut)
                         for (strength in listOf(0f, .5f, 1f, 2f)) {
                             val current = preset.copy(strength = strength)
                             val manual = EditSettings(strength = strength, exposure = current.exposure * strength,
@@ -130,7 +133,10 @@ class MasterRecipeNativeTest {
                                 hsl = current.renderHsl, toneCurve = current.renderToneCurve, curve = current.renderCurve,
                                 blackPoint = current.renderBlackPoint, whitePoint = current.renderWhitePoint,
                                 vibrance = current.renderVibrance, clarity = current.renderClarity,
-                                dehaze = current.renderDehaze, colorGrading = current.renderColorGrading)
+                                dehaze = current.renderDehaze, texture = current.renderTexture,
+                                calibration = current.renderCalibration, selectiveColor = current.renderSelectiveColor,
+                                filmOptics = current.renderFilmOptics, effects = current.renderEffects,
+                                colorGrading = current.renderColorGrading)
                             val actual = cpu.preview(input, lut, current, 160, false)
                             assertArrayEquals("${recipe.id} strength $strength", cpu.preview(input, lut, manual, 160, false).pixels, actual.pixels)
                             val automatic = auto.preview(input, lut, current, 160, false)
