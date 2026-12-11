@@ -1111,8 +1111,10 @@ final class RenderEngine {
         let validPixelCount: Int
     }
 
-    func sampleWBProbe(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, interactive: Bool,
-                       point: CGPoint) throws -> WBProbeSample {
+    /// `probeEdge` 是整张图此刻的显示长边：核心按它把 3x3 吸管窗口换算成屏幕上同样大小的一块。
+    /// 渲染计划和栅格解码仍按 `edge` 复用当前预览，只在交给核心前改写取样尺寸；栅格因此仍在已解码的预览图上取样。
+    func sampleWBProbe(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, probeEdge: Int? = nil,
+                       interactive: Bool, point: CGPoint) throws -> WBProbeSample {
         let plan = try photoRenderPlan(url, settings: settings, lut: lut, edge: edge, output: nil,
             interactive: interactive, exportLongEdge: nil, viewportPreview: edge != nil)
         var options = plan.options
@@ -1129,6 +1131,9 @@ final class RenderEngine {
         let status = try withInput(url, options: &options) { input in
             guard let session else { return SONY2FUJI_STATUS_INVALID_ARGUMENT }
             paramChannel.invalidate()
+            if let probeEdge, input.intent == SONY2FUJI_INTENT_PREVIEW {
+                input.preview_long_edge = UInt32(min(65535, max(1, probeEdge)))
+            }
             return plan.editStateJSON.withCString { json in
                 sony2fuji_session_sample_wb_probe_json(session, &input, json, &query, &result)
             }

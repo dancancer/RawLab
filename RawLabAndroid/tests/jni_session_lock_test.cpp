@@ -33,7 +33,7 @@ jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeProcess(
 jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeProcessRoi(
     JNIEnv*, jobject, jlong, jstring, jstring, jobject, jint, jint, jint, jfloat, jfloat, jfloat, jfloat, jint, jlong);
 jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeSampleWbProbe(
-    JNIEnv*, jobject, jlong, jstring, jstring, jobject, jint, jint, jint, jint, jfloat, jfloat, jint, jlong);
+    JNIEnv*, jobject, jlong, jstring, jstring, jobject, jint, jint, jint, jint, jint, jfloat, jfloat, jint, jlong);
 jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeSampleHsl(
     JNIEnv*, jobject, jlong, jstring, jstring, jobject, jint, jint, jint, jint, jboolean, jlong, jlong, jfloat, jfloat, jlong);
 jfloat JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeAutoExposure(
@@ -1436,6 +1436,7 @@ sony2fuji_status sony2fuji_session_sample_wb_probe_json(
     const sony2fuji_wb_probe_query* query, sony2fuji_wb_probe_result* out) {
     SessionCallScope scope(s);
     if (!options || !edit_state_json || !*edit_state_json || !query || !out) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    gCapturedRenderOptions = *options;
     out->availability = SONY2FUJI_WB_PROBE_AVAILABLE;
     out->valid_pixel_count = query->window_size * query->window_size;
     out->rejected_overexposed_count = 0;
@@ -3119,14 +3120,34 @@ void testHdrV9GradingV2AndWbProbe() {
     jobject wbProbe = Java_com_rawlab_android_engine_NativeProcessor_nativeSampleWbProbe(
         env.ptr(), nullptr, s,
         makeJString(R"({"schema_version":17,"processing":{"family":"rawlab","version":3}})"),
-        makeJString("wb_probe.dng"), nullptr, 0, 0, 0, 1024, 0.5f, 0.5f, 9, -1);
+        makeJString("wb_probe.dng"), nullptr, 0, 0, 0, 1024, 0, 0.5f, 0.5f, 9, -1);
     ex = consumeException();
     require(wbProbe != nullptr && !ex.active, "nativeSampleWbProbe failed: " + ex.message);
+    require(gCapturedRenderOptions.intent == SONY2FUJI_INTENT_PREVIEW && gCapturedRenderOptions.preview_long_edge == 1024,
+        "WB probe without a display edge must keep the preview edge");
     require(asFake(wbProbe)->fields["availability"].i == static_cast<jint>(SONY2FUJI_WB_PROBE_AVAILABLE) &&
             asFake(wbProbe)->fields["temperature"].f == 5420.0f &&
             asFake(wbProbe)->fields["tint"].f == -12.5f &&
             asFake(wbProbe)->fields["validPixelCount"].i == 81,
         "NativeWbProbeResult DTO mismatch");
+
+    // 放大到 1:1 时显示长边超过预览上限，吸管只把它用于取样尺寸。
+    jobject zoomed = Java_com_rawlab_android_engine_NativeProcessor_nativeSampleWbProbe(
+        env.ptr(), nullptr, s,
+        makeJString(R"({"schema_version":17,"processing":{"family":"rawlab","version":3}})"),
+        makeJString("wb_probe.dng"), nullptr, 0, 0, 0, 1024, 6000, 0.5f, 0.5f, 3, -1);
+    ex = consumeException();
+    require(zoomed != nullptr && !ex.active && gCapturedRenderOptions.preview_long_edge == 6000 &&
+            gCapturedRenderOptions.intent == SONY2FUJI_INTENT_PREVIEW,
+        "WB probe display edge must override only the probe preview edge: " + ex.message);
+    gCapturedRenderOptions = {};
+    jobject invalid = Java_com_rawlab_android_engine_NativeProcessor_nativeSampleWbProbe(
+        env.ptr(), nullptr, s,
+        makeJString(R"({"schema_version":17,"processing":{"family":"rawlab","version":3}})"),
+        makeJString("wb_probe.dng"), nullptr, 0, 0, 0, 1024, 70000, 0.5f, 0.5f, 3, -1);
+    ex = consumeException();
+    require(invalid == nullptr && ex.active && gCapturedRenderOptions.preview_long_edge == 0,
+        "WB probe must reject a display edge above 65535");
 
     Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(env.ptr(), nullptr, outPair);
     Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(env.ptr(), nullptr, p);

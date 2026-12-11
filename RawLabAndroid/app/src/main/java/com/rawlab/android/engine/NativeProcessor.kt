@@ -444,6 +444,8 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         y: Float,
         windowSize: Int = 3,
         cancellationGeneration: Long = -1L,
+        // 大于 0 时只用来换算取样范围；栅格仍按 edge 解码，避免为一次取样重新解码大图。
+        probeEdge: Int = 0,
     ): WbProbeSample {
         check(handle != 0L) { "Processor is closed" }
         if (!x.isFinite() || !y.isFinite() || x !in 0f..1f || y !in 0f..1f) {
@@ -460,7 +462,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         paramShadow.reset()
         val result = checkNotNull(nativeSampleWbProbe(
             handle, json, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
-            pixels?.pixelFormat ?: 0, edge, x, y, windowSize, cancellationGeneration,
+            pixels?.pixelFormat ?: 0, edge, probeEdge.coerceIn(0, 65535), x, y, windowSize, cancellationGeneration,
         ))
         val availability = WbProbeAvailability.entries.getOrNull(result.availability) ?: WbProbeAvailability.UNAVAILABLE
         return WbProbeSample(availability, result.temperature, result.tint,
@@ -886,7 +888,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         pixels: Any?, width: Int, height: Int, pixelFormat: Int, x0: Float, y0: Float, x1: Float, y1: Float,
         maxOutputLongEdge: Int, cancellationGeneration: Long): NativeRoiFrame?
     private external fun nativeSampleWbProbe(handle: Long, editStateJson: String, inputPath: String,
-        pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int, x: Float, y: Float,
+        pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int, probeEdge: Int, x: Float, y: Float,
         windowSize: Int, cancellationGeneration: Long): NativeWbProbeResult?
     private external fun nativeSampleHsl(handle: Long, editStateJson: String, inputPath: String,
         pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int, interactive: Boolean,

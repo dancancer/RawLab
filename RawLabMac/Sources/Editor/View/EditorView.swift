@@ -643,8 +643,10 @@ struct EditorView: View {
                 let paired = comparing && viewing.preferredMode == .sideBySide
                 let pane = paired ? CGSize(width: horizontal ? (area.size.width - 1) / 2 : area.size.width,
                                            height: horizontal ? area.size.height : (area.size.height - 1) / 2) : area.size
-                let demand = viewport.previewLongEdge(canvas: pane, displayScale: displayScale,
-                    source: CGSize(width: result.nativeWidth ?? result.pixelWidth, height: result.nativeHeight ?? result.pixelHeight),
+                let source = CGSize(width: result.nativeWidth ?? result.pixelWidth, height: result.nativeHeight ?? result.pixelHeight)
+                let demand = viewport.previewLongEdge(canvas: pane, displayScale: displayScale, source: source,
+                    margin: viewing.margins ? 12 : 0)
+                let displayedEdge = viewport.displayedLongEdge(canvas: pane, displayScale: displayScale, source: source,
                     margin: viewing.margins ? 12 : 0)
                 Group {
                     if paired, let before = model.neutral {
@@ -661,6 +663,7 @@ struct EditorView: View {
                             showMask: clipping && !viewing.holdingBefore && model.geometryDraft == nil)
                     }
                 }.onChange(of: demand, initial: true) { _, value in model.updatePreviewLongEdge(value) }
+                .onChange(of: displayedEdge, initial: true) { _, value in model.wbProbeDisplayLongEdge = value }
             }
         } else if let preview = model.openingPreview,
                   model.error == nil,

@@ -545,7 +545,7 @@ class EditorViewModel internal constructor(
         }
         wbHolder.setEnabled(enabled)
     }
-    fun beginWbProbe(x: Float, y: Float) = wbHolder.begin(x, y)
+    fun beginWbProbe(x: Float, y: Float, displayEdge: Int = 0) = wbHolder.begin(x, y, displayEdge)
     fun cancelWbProbe() = wbHolder.cancel()
     fun rejectWbProbe() = wbHolder.reject()
 

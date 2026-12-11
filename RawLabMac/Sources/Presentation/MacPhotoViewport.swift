@@ -183,4 +183,15 @@ struct PhotoViewport: Equatable {
         // 按小档位取整，窗口微调不会不断产生新的渲染尺寸。
         return Int(min(65535, sourceEdge, max(1, ceil(pixels / 64) * 64)))
     }
+    /// 整张图此刻在屏幕上的显示长边（设备像素），不超过原图。白平衡吸管按它换算取样范围：
+    /// 实际像素模式下预览只渲染画布大小，细节靠瓦片显示，屏幕上一个像素仍对应一个源像素乘放大倍数。
+    func displayedLongEdge(canvas: CGSize, displayScale: CGFloat, source: CGSize, margin: CGFloat = 12) -> Int {
+        let width = max(1, canvas.width - 2 * margin), height = max(1, canvas.height - 2 * margin)
+        let sourceEdge = max(source.width, source.height)
+        guard source.width > 0, source.height > 0, sourceEdge.isFinite else { return 2000 }
+        let fit = min(width / source.width, height / source.height)
+        let pixels = pixelMode ? sourceEdge * magnification : fit * sourceEdge * magnification * max(1, displayScale)
+        guard pixels.isFinite else { return 2000 }
+        return Int(min(65535, sourceEdge, max(1, pixels.rounded())))
+    }
 }
