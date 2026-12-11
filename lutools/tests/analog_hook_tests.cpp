@@ -1105,31 +1105,31 @@ void testRoiMaskAnchorCacheTracksDiffusion() {
 void testRawFocalLength35mmResolution() {
     using sony2fuji::resolveRawFocalLength35mm;
     auto data = std::make_unique<libraw_data_t>();
-    auto near = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
+    auto nearly = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
 
     data->lens.FocalLengthIn35mmFormat = 75;
     data->lens.makernotes.FocalLengthIn35mmFormat = 60.0f;
     data->other.focal_len = 50.0f;
     data->lens.makernotes.CameraFormat = LIBRAW_FORMAT_APSC;
     data->idata.maker_index = LIBRAW_CAMERAMAKER_Nikon;
-    require(near(resolveRawFocalLength35mm(*data), 75.0f), "EXIF 35mm-equivalent tag wins");
+    require(nearly(resolveRawFocalLength35mm(*data), 75.0f), "EXIF 35mm-equivalent tag wins");
 
     data->lens.FocalLengthIn35mmFormat = 0;
-    require(near(resolveRawFocalLength35mm(*data), 60.0f), "makernote 35mm-equivalent tag is the next source");
+    require(nearly(resolveRawFocalLength35mm(*data), 60.0f), "makernote 35mm-equivalent tag is the next source");
 
     data->lens.makernotes.FocalLengthIn35mmFormat = 0.0f;
-    require(near(resolveRawFocalLength35mm(*data), 75.0f), "APS-C physical focal length is scaled by 1.5");
+    require(nearly(resolveRawFocalLength35mm(*data), 75.0f), "APS-C physical focal length is scaled by 1.5");
     data->idata.maker_index = LIBRAW_CAMERAMAKER_Canon;
-    require(near(resolveRawFocalLength35mm(*data), 80.0f), "Canon APS-C physical focal length is scaled by 1.6");
+    require(nearly(resolveRawFocalLength35mm(*data), 80.0f), "Canon APS-C physical focal length is scaled by 1.6");
 
     data->idata.maker_index = LIBRAW_CAMERAMAKER_Olympus;
     data->lens.makernotes.CameraFormat = LIBRAW_FORMAT_FT;
     data->other.focal_len = 25.0f;
-    require(near(resolveRawFocalLength35mm(*data), 50.0f), "Micro Four Thirds 25mm is a 50mm equivalent");
+    require(nearly(resolveRawFocalLength35mm(*data), 50.0f), "Micro Four Thirds 25mm is a 50mm equivalent");
 
     data->lens.makernotes.CameraFormat = LIBRAW_FORMAT_FF;
     data->other.focal_len = 35.0f;
-    require(near(resolveRawFocalLength35mm(*data), 35.0f), "full-frame physical focal length is already equivalent");
+    require(nearly(resolveRawFocalLength35mm(*data), 35.0f), "full-frame physical focal length is already equivalent");
 
     data->lens.makernotes.CameraFormat = LIBRAW_FORMAT_MF;
     data->other.focal_len = 80.0f;
@@ -1151,7 +1151,7 @@ void testRawFocalLength35mmResolution() {
 
 // 栅格输入的裁切系数未知时，不能把物理焦距当作 35mm 等效焦距（ABI：<= 0 表示未知）。
 void testRasterDisplayFocal35mm() {
-    auto near = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
+    auto nearly = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
     sony2fuji::PipelineEditState state;
     require(state.displayFocal35mm() == 0.0f, "no lens metadata reports unknown focal length");
 
@@ -1162,7 +1162,7 @@ void testRasterDisplayFocal35mm() {
 
     state.displayLensMetadata.focalLength = 23.0f;
     state.displayLensMetadata.cropFactor = 1.5f;
-    require(near(state.displayFocal35mm(), 34.5f), "known crop factor scales the physical focal length");
+    require(nearly(state.displayFocal35mm(), 34.5f), "known crop factor scales the physical focal length");
 }
 
 int main() {
