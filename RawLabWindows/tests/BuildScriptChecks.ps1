@@ -42,10 +42,52 @@ if($analogAssertCall.Count -ne 1){throw 'build.ps1 must invoke Assert-ReleaseAna
 $vpkCall=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Invoke-Checked' -and $node.Extent.Text.Contains('vpk.exe')},$true))
 if($vpkCall.Count -ne 1 -or $assertCall[0].Extent.StartOffset -ge $vpkCall[0].Extent.StartOffset){throw 'Assert-ReleaseAIOutput must run before vpk.exe packs the release output.'}
 if($analogAssertCall[0].Extent.StartOffset -ge $vpkCall[0].Extent.StartOffset){throw 'Assert-ReleaseAnalogOutput must run before vpk.exe packs the release output.'}
+# Official Pro packages: the engine build marker is checked after the output layout and before vpk.exe packs it.
+$engineAssertFn=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Assert-ReleaseAnalogEngine'},$true))
+if($engineAssertFn.Count -ne 1){throw 'build.ps1 must define Assert-ReleaseAnalogEngine exactly once.'}
+$engineAssertCall=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Assert-ReleaseAnalogEngine'},$true))
+if($engineAssertCall.Count -ne 1){throw 'build.ps1 must invoke Assert-ReleaseAnalogEngine exactly once.'}
+if($engineAssertCall[0].Extent.StartOffset -le $analogAssertCall[0].Extent.StartOffset -or $engineAssertCall[0].Extent.StartOffset -ge $vpkCall[0].Extent.StartOffset){
+    throw 'Assert-ReleaseAnalogEngine must run after Assert-ReleaseAnalogOutput and before vpk.exe packs the release output.'
+}
+# A Pro release package without root keys must fail before anything is built (CMake included).
+if('AnalogRootPubkeys' -notin $params){throw 'build.ps1 must expose -AnalogRootPubkeys.'}
+$keysFn=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Assert-AnalogRootPubkeys'},$true))
+if($keysFn.Count -ne 1){throw 'build.ps1 must define Assert-AnalogRootPubkeys exactly once.'}
+$keysCall=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Assert-AnalogRootPubkeys'},$true))
+$checkedCalls=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Invoke-Checked'},$true) | Sort-Object { $_.Extent.StartOffset })
+if($keysCall.Count -ne 1 -or $keysCall[0].Extent.StartOffset -ge $checkedCalls[0].Extent.StartOffset){
+    throw 'build.ps1 must invoke Assert-AnalogRootPubkeys once, before the first Invoke-Checked (and so before CMake).'
+}
+$optionsFn=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-AnalogCMakeOptions'},$true))
+if($optionsFn.Count -ne 1){throw 'build.ps1 must define Get-AnalogCMakeOptions exactly once.'}
+$optionsCall=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-AnalogCMakeOptions'},$true))
+if($optionsCall.Count -ne 1){throw 'build.ps1 must build the Analog CMake options with Get-AnalogCMakeOptions.'}
+Write-Output 'PASS build.ps1 checks Analog root keys before building and the engine marker before packing.'
 
-# Execute the actual Assert-ReleaseAIOutput and Assert-ReleaseAnalogOutput implementations against temporary directories.
+# Execute the actual Assert-ReleaseAIOutput and Analog implementations against temporary directories.
 . ([scriptblock]::Create($assertFn[0].Extent.Text))
 . ([scriptblock]::Create($analogAssertFn[0].Extent.Text))
+. ([scriptblock]::Create($engineAssertFn[0].Extent.Text))
+. ([scriptblock]::Create($keysFn[0].Extent.Text))
+. ([scriptblock]::Create($optionsFn[0].Extent.Text))
+function Assert-Throws([scriptblock]$Action, [string]$Expected, [string]$Failure) {
+    $message=$null
+    try { & $Action } catch { $message=$_.Exception.Message }
+    if($null -eq $message -or !$message.Contains($Expected)){throw "$Failure (got: $message)"}
+}
+function New-FakeEngine([string]$Path, [string[]]$Markers) {
+    # A PE-like header, then each marker as a NUL-terminated string between unrelated bytes.
+    $bytes=New-Object 'System.Collections.Generic.List[byte]'
+    $bytes.AddRange([byte[]](0x4D,0x5A,0x90,0x00,0xFF))
+    foreach($marker in $Markers){
+        $bytes.AddRange([Text.Encoding]::ASCII.GetBytes($marker))
+        $bytes.AddRange([byte[]](0x00,0xC3,0x00,0x10))
+    }
+    [IO.File]::WriteAllBytes($Path,$bytes.ToArray())
+}
+# Synthetic root keys only.
+$fakeRoots='root-a:' + ('a' * 64) + ',root-b:' + ('b' * 64)
 $tempRoot=Join-Path ([IO.Path]::GetTempPath()) ('rawlab-build-checks-' + [guid]::NewGuid().ToString('N'))
 try {
     $validDir=Join-Path $tempRoot 'valid'
@@ -77,14 +119,22 @@ try {
     try { Assert-ReleaseAnalogOutput $ossPoisonedDir $false } catch { $threw=$true }
     if(!$threw){throw 'Assert-ReleaseAnalogOutput failed to reject AnalogAssets in an OSS release directory.'}
 
+    $ossEngineDir=Join-Path $tempRoot 'analog-oss-engine'
+    New-Item -ItemType Directory -Force $ossEngineDir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $ossEngineDir 'rawlab_analog.dll'),'engine')
+    Assert-Throws { Assert-ReleaseAnalogOutput $ossEngineDir $false } 'rawlab_analog.dll' 'Assert-ReleaseAnalogOutput failed to reject rawlab_analog.dll in an OSS release directory.'
+
+    # Every Pro case below carries the engine unless it tests the engine itself, so each rule is checked on its own.
     $proValidDir=Join-Path $tempRoot 'analog-pro-valid'
     New-Item -ItemType Directory -Force (Join-Path $proValidDir 'AnalogAssets') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $proValidDir 'rawlab_analog.dll'),'engine')
     [IO.File]::WriteAllText((Join-Path $proValidDir 'AnalogAssets/diffusion_catalog.roptics'),'roptics')
     [IO.File]::WriteAllText((Join-Path $proValidDir 'AnalogAssets/film_pack_v3.rfilm'),'rfilm')
     Assert-ReleaseAnalogOutput $proValidDir $true
 
     $proMissingDir=Join-Path $tempRoot 'analog-pro-missing'
     New-Item -ItemType Directory -Force (Join-Path $proMissingDir 'AnalogAssets') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $proMissingDir 'rawlab_analog.dll'),'engine')
     [IO.File]::WriteAllText((Join-Path $proMissingDir 'AnalogAssets/diffusion_catalog.roptics'),'roptics')
     $threw=$false
     try { Assert-ReleaseAnalogOutput $proMissingDir $true } catch { $threw=$true }
@@ -92,12 +142,61 @@ try {
 
     $proEmptyDir=Join-Path $tempRoot 'analog-pro-empty'
     New-Item -ItemType Directory -Force (Join-Path $proEmptyDir 'AnalogAssets') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $proEmptyDir 'rawlab_analog.dll'),'engine')
     [IO.File]::WriteAllText((Join-Path $proEmptyDir 'AnalogAssets/diffusion_catalog.roptics'),'')
     [IO.File]::WriteAllText((Join-Path $proEmptyDir 'AnalogAssets/film_pack_v3.rfilm'),'rfilm')
     $threw=$false
     try { Assert-ReleaseAnalogOutput $proEmptyDir $true } catch { $threw=$true }
     if(!$threw){throw 'Assert-ReleaseAnalogOutput failed to reject an empty Analog asset in a Pro release directory.'}
-    Write-Output 'PASS build.ps1 enforces Pro vs OSS AnalogAssets release output.'
+
+    $proNoEngineDir=Join-Path $tempRoot 'analog-pro-no-engine'
+    New-Item -ItemType Directory -Force (Join-Path $proNoEngineDir 'AnalogAssets') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $proNoEngineDir 'AnalogAssets/diffusion_catalog.roptics'),'roptics')
+    [IO.File]::WriteAllText((Join-Path $proNoEngineDir 'AnalogAssets/film_pack_v3.rfilm'),'rfilm')
+    Assert-Throws { Assert-ReleaseAnalogOutput $proNoEngineDir $true } 'rawlab_analog.dll' 'Assert-ReleaseAnalogOutput failed to reject a Pro release directory missing rawlab_analog.dll.'
+    [IO.File]::WriteAllBytes((Join-Path $proNoEngineDir 'rawlab_analog.dll'),[byte[]]@())
+    Assert-Throws { Assert-ReleaseAnalogOutput $proNoEngineDir $true } 'rawlab_analog.dll' 'Assert-ReleaseAnalogOutput failed to reject an empty rawlab_analog.dll in a Pro release directory.'
+    Write-Output 'PASS build.ps1 enforces Pro vs OSS rawlab_analog.dll and AnalogAssets release output.'
+
+    # Same rules and messages as scripts/release/check_analog_engine.py --expect official.
+    $engine=Join-Path $tempRoot 'rawlab_analog.dll'
+    New-FakeEngine $engine @("RAWLAB-ANALOG-BUILD-V1|official=1|roots=$fakeRoots|")
+    Assert-ReleaseAnalogEngine $engine $fakeRoots
+    New-FakeEngine $engine @("RAWLAB-ANALOG-BUILD-V1|official=0|roots=$fakeRoots|")
+    Assert-Throws { Assert-ReleaseAnalogEngine $engine $fakeRoots } 'expected an official build, found official=0' 'Assert-ReleaseAnalogEngine accepted a dev engine.'
+    New-FakeEngine $engine @("RAWLAB-ANALOG-BUILD-V1|official=1|roots=root-a:$('c' * 64),root-b:$('b' * 64)|")
+    Assert-Throws { Assert-ReleaseAnalogEngine $engine $fakeRoots } 'root keys differ from RAWLAB_ANALOG_ROOT_PUBKEYS' 'Assert-ReleaseAnalogEngine accepted different root keys.'
+    New-FakeEngine $engine @("RAWLAB-ANALOG-BUILD-V1|official=1|roots=$($fakeRoots.ToUpperInvariant())|")
+    Assert-Throws { Assert-ReleaseAnalogEngine $engine $fakeRoots } 'root keys differ from RAWLAB_ANALOG_ROOT_PUBKEYS' 'Assert-ReleaseAnalogEngine compared root keys case-insensitively.'
+    New-FakeEngine $engine @('no marker here')
+    Assert-Throws { Assert-ReleaseAnalogEngine $engine $fakeRoots } 'no Analog build marker' 'Assert-ReleaseAnalogEngine accepted an engine without a marker.'
+    New-FakeEngine $engine @("RAWLAB-ANALOG-BUILD-V1|official=1|roots=$fakeRoots|", "RAWLAB-ANALOG-BUILD-V1|official=1|roots=$fakeRoots|")
+    Assert-Throws { Assert-ReleaseAnalogEngine $engine $fakeRoots } 'multiple Analog build markers' 'Assert-ReleaseAnalogEngine accepted two markers.'
+    New-FakeEngine $engine @('RAWLAB-ANALOG-BUILD-V1|official=1|')
+    Assert-Throws { Assert-ReleaseAnalogEngine $engine $fakeRoots } 'malformed Analog build marker' 'Assert-ReleaseAnalogEngine accepted a marker without roots.'
+    New-FakeEngine $engine @('RAWLAB-ANALOG-BUILD-V1|official=1|roots=|')
+    Assert-Throws { Assert-ReleaseAnalogEngine $engine '  ' } 'AnalogRootPubkeys (or RAWLAB_ANALOG_ROOT_PUBKEYS) is required' 'Assert-ReleaseAnalogEngine accepted blank expected root keys.'
+    Write-Output 'PASS build.ps1 checks the official Analog engine marker like check_analog_engine.py.'
+
+    $keysMessage='AnalogRootPubkeys (or RAWLAB_ANALOG_ROOT_PUBKEYS) is required for a Pro release package'
+    Assert-Throws { Assert-AnalogRootPubkeys $true 'C:/analog' '' } $keysMessage 'A Pro release package without root keys was not rejected.'
+    Assert-Throws { Assert-AnalogRootPubkeys $true 'C:/analog' '   ' } $keysMessage 'A Pro release package with blank root keys was not rejected.'
+    Assert-AnalogRootPubkeys $true 'C:/analog' $fakeRoots
+    Assert-AnalogRootPubkeys $true '' ''
+    Assert-AnalogRootPubkeys $false 'C:/analog' ''
+    # Pro builds always state official/dev explicitly; OSS builds pass only the empty engine directory.
+    $cases=@(
+        @{ Dir=''; Release=$true; Expected=@('-DRAWLAB_ANALOG_DIR=') },
+        @{ Dir='C:\analog\src'; Release=$true; Expected=@('-DRAWLAB_ANALOG_DIR=C:/analog/src','-DRAWLAB_ANALOG_OFFICIAL_BUILD=ON',"-DRAWLAB_ANALOG_ROOT_PUBKEYS=$fakeRoots") },
+        @{ Dir='C:\analog\src'; Release=$false; Expected=@('-DRAWLAB_ANALOG_DIR=C:/analog/src','-DRAWLAB_ANALOG_OFFICIAL_BUILD=OFF','-DRAWLAB_ANALOG_ROOT_PUBKEYS=') }
+    )
+    foreach($case in $cases){
+        $actual=@(Get-AnalogCMakeOptions $case.Dir $case.Release $fakeRoots)
+        if(($actual -join "`n") -cne ($case.Expected -join "`n")){
+            throw "Get-AnalogCMakeOptions('$($case.Dir)', $($case.Release)) returned: $($actual -join ' ')"
+        }
+    }
+    Write-Output 'PASS build.ps1 requires root keys for Pro release packages and passes explicit official/dev CMake flags.'
 
     # Parse and verify smoke-windows-gpu.ps1 (ASCII-safe, external -ModelDir, rejects bundled AI\DualDn).
     $smokeTokens=$null; $smokeErrors=$null
