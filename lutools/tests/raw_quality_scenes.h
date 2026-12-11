@@ -447,7 +447,7 @@ inline TiffTag perSample(uint16_t id, uint16_t value, int samplesPerPixel) {
 inline void writeDng(const std::filesystem::path& path, int width, int height, int samplesPerPixel,
                      uint16_t photometric, const std::vector<uint16_t>& samples) {
     if (width <= 0 || height <= 0 || samples.size() != size_t(width) * size_t(height) * size_t(samplesPerPixel))
-        throw std::runtime_error("DNG sample count does not match its geometry: " + path.string());
+        throw std::runtime_error("DNG sample count does not match its geometry: " + path.u8string());
     const std::string model = "RawLab synthetic quality";
     const uint32_t stripBytes = uint32_t(samples.size() * 2);
     std::vector<TiffTag> tags{
@@ -533,7 +533,7 @@ inline void writeDng(const std::filesystem::path& path, int width, int height, i
 
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
-    if (!out.good()) throw std::runtime_error("cannot write DNG: " + path.string());
+    if (!out.good()) throw std::runtime_error("cannot write DNG: " + path.u8string());
 }
 
 inline uint16_t encodeSample(double raw) {
@@ -650,7 +650,7 @@ inline void writeCfaDng(const std::filesystem::path& path, const std::vector<uin
 // rawRgb is raw camera RGB in 0..1 (balanced x neutral), photometric LinearRaw.
 inline void writeLinearDng(const std::filesystem::path& path, const std::vector<std::array<double, 3>>& rawRgb,
                            int w, int h) {
-    if (rawRgb.size() != size_t(w) * size_t(h)) throw std::runtime_error("LinearRaw size mismatch: " + path.string());
+    if (rawRgb.size() != size_t(w) * size_t(h)) throw std::runtime_error("LinearRaw size mismatch: " + path.u8string());
     std::vector<uint16_t> samples;
     samples.reserve(rawRgb.size() * 3);
     for (const auto& pixel : rawRgb)

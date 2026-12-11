@@ -155,8 +155,10 @@ WhiteLevel 65535 and Orientation 1.
 LibRaw highlight blending (`highlight=2`) changes any pixel that is above
 balanced white (1.0) after demosaicing. Demosaic and noise scenes stay at or
 below 0.85 in white-balanced units, but interpolation overshoot can still cross
-1.0. The self-check therefore decodes each of them with blending on and off,
-through AHD, VNG and DHT, and requires identical output. The zone plate peaks
+1.0. The self-check therefore decodes each of them, and the unclipped
+highlight references and the dim ETTR scene that serve as truth for the
+highlight metrics, with blending on and off, through AHD, VNG and DHT, and
+requires identical output. The zone plate peaks
 at 0.65 for this reason; at 0.75 VNG overshoot was blended.
 
 Each highlight scene uses a fixed exposure push that clips 15-30% of its CFA

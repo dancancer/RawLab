@@ -271,6 +271,8 @@ void selfCheck() {
         std::cout << ref.id << " push " << highlight.pushEv << " EV clips " << fraction * 100 << "% of CFA samples\n";
         requirePass(fraction >= 0.15 && fraction <= 0.30, ref.id + " clips 15-30% of CFA samples");
         decodeBoth(ref, "");
+        // The highlight metrics use this CFA decode as the unclipped reference, so it must not blend either.
+        requireNoHighlightBlend(dir.path() / (ref.id + "_cfa.dng"), ref.id);
         requirePass(allFinite(decoder.decode(writeCfa(dir, pushed, "_clip"), v3, ref.width, ref.height)),
                     ref.id + " clipped CFA decodes");
     }
@@ -295,6 +297,7 @@ void selfCheck() {
     requirePass(quarter, "ETTR dim scene is the bright scene divided by four");
     decodeBoth(ettr.bright, "");
     decodeBoth(ettr.dim, "");
+    requireNoHighlightBlend(dir.path() / (ettr.dim.id + "_cfa.dng"), ettr.dim.id);
 
     for (const auto& scene : demosaicScenes()) {
         if (scene.id != "natural_texture") continue;
@@ -790,7 +793,7 @@ void manifestSelfCheck() {
 
 Json readManifest(const std::filesystem::path& path) {
     std::ifstream in(path);
-    if (!in) throw std::runtime_error("cannot open manifest " + path.string());
+    if (!in) throw std::runtime_error("cannot open manifest " + path.u8string());
     return Json::parse(in);
 }
 
