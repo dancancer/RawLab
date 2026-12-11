@@ -35,6 +35,18 @@ import Observation
         try store.save(photo, state: .init(settings: settings, filmID: ""))
         let edited = try store.readState(for: photo)
         check(MacPhotoPreviewPlan.isEdited(edited))
+        // 只含 Analog 数据：没有引擎时角标为未编辑，有引擎时为已编辑。
+        var analogOnly = Adjustments(); analogOnly.exposureMode = .sensor
+        var diffusion = OpticalDiffusionSettings(); diffusion.enabled = true; diffusion.intensity = 1.25
+        analogOnly.opticalDiffusionSettings = diffusion
+        let analogState = MacPhotoEditState(settings: analogOnly, filmID: "")
+        let savedAnalogAvailable = MacPhotoPreviewPlan.analogAvailable
+        MacPhotoPreviewPlan.analogAvailable = false
+        check(!MacPhotoPreviewPlan.isEditedState(analogState, atPath: photo.path), "Analog-only photo is unedited without an Analog engine")
+        check(MacPhotoPreviewPlan.isEditedState(MacPhotoEditState(settings: settings, filmID: ""), atPath: photo.path), "Other edits still mark edited without an Analog engine")
+        MacPhotoPreviewPlan.analogAvailable = true
+        check(MacPhotoPreviewPlan.isEditedState(analogState, atPath: photo.path), "Analog-only photo is edited with an Analog engine")
+        MacPhotoPreviewPlan.analogAvailable = savedAnalogAvailable
         let first = try MacPhotoPreviewPlan(record: edited, films: [])
         check(try first.isCurrent(in: store, films: []))
         try store.save(photo, state: defaults)

@@ -336,6 +336,14 @@ struct Sony2FujiProcessor {
         let flagsRecord = try await library.record(for: flagsID, isX3f: flagsRecent.isX3f, editDirectory: editsDir)
         try check(!IOSPhotoPreviewPlan.isEdited(flagsRecord, isRaw: flagsRecent.isRaw, isX3f: flagsRecent.isX3f),
                   "Thumbnail load path for flags-only normal X3F must evaluate as unedited")
+        var analogOnlySettings = RawSettings.default
+        var diffusion = OpticalDiffusionSettings(); diffusion.enabled = true; diffusion.intensity = 1.25
+        analogOnlySettings.opticalDiffusionSettings = diffusion
+        let analogRecord = PhotoEditRecord(identity: flagsRecord.identity, state: PhotoEditState(settings: analogOnlySettings))
+        IOSPhotoPreviewPlan.analogAvailable = false
+        try check(!IOSPhotoPreviewPlan.isEdited(analogRecord, isRaw: false, isX3f: false), "Analog-only photo is unedited without an Analog engine")
+        IOSPhotoPreviewPlan.analogAvailable = true
+        try check(IOSPhotoPreviewPlan.isEdited(analogRecord, isRaw: false, isX3f: false), "Analog-only photo is edited with an Analog engine")
         let rawRecord = try await library.record(for: editedID, isX3f: editedRecent.isX3f, editDirectory: editsDir)
         let plan = try IOSPhotoPreviewPlan(source: editedSource, record: rawRecord, look: nil)
         try check(plan.settings.aiDenoiseEnabled == false &&

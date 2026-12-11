@@ -253,7 +253,7 @@ public enum EditorAdjustmentRules {
                 }
             }
             settings.lutID = nil; settings.masterRecipeID = nil; settings.strength = 1; filmID = context.neutralFilmID
-            if case .group(.looks) = scope {
+            if case .group(.looks) = scope, context.analogAvailable {
                 settings.opticalDiffusionSettings = .init()
                 settings.filmEmulsionSettings = .init()
             }
@@ -292,8 +292,10 @@ public enum EditorAdjustmentRules {
                 guard snapshot.masterRecipeID == snapshot.settings.masterRecipeID else { throw EditorResetBlockedReason.invalidSnapshot("masterRecipeID") }
                 result.settings = try result.settings.detachingRecipeForReset(context: context)
                 result.settings.lutID = nil; result.filmID = neutralFilm; result.masterRecipeID = nil
-                result.settings.opticalDiffusionSettings = .init()
-                result.settings.filmEmulsionSettings = .init()
+                if context.analogAvailable {
+                    result.settings.opticalDiffusionSettings = .init()
+                    result.settings.filmEmulsionSettings = .init()
+                }
             case .all:
                 result.settings = resetting(.all, settings: result.settings, context: context)
                 result.filmID = neutralFilm; result.masterRecipeID = nil
@@ -348,14 +350,20 @@ public enum EditorAdjustmentRules {
         let defaults = defaults(context, recipe: settings.masterRecipeID != nil)
         switch scope {
         case .all:
+            // 没有 Analog 引擎时，复位不得清掉已保存的 Analog 数据。
+            let keptDiffusion = settings.opticalDiffusion, keptEmulsion = settings.filmEmulsion
+            func keepingAnalog(_ value: Adjustments) -> Adjustments {
+                guard !context.analogAvailable else { return value }
+                var v = value; v.opticalDiffusion = keptDiffusion; v.filmEmulsion = keptEmulsion; return v
+            }
             if context.requireCameraWhiteBalanceForColorReset {
                 var neutral = self.defaults(context)
                 neutral.processing = settings.processing; neutral.x3fMode = settings.x3fMode
                 neutral.hdr = settings.hdr; neutral.proRAWDecodeVersion = settings.proRAWDecodeVersion
-                return neutral
+                return keepingAnalog(neutral)
             }
             result.resetAll(); result.exposureMode = context.defaultExposureMode
-            return context.isRaw ? result : result.resolvedForRaster
+            return keepingAnalog(context.isRaw ? result : result.resolvedForRaster)
         case .tool(let tool):
             switch tool {
             case .film: result.lutID = nil

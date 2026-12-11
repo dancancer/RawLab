@@ -99,3 +99,61 @@ final class AnalogAvailabilityTests: XCTestCase {
         XCTAssertNotNil(stage4.opticalDiffusion)
     }
 }
+
+extension AnalogAvailabilityTests {
+    private func resetContext(_ available: Bool, strictWB: Bool) -> EditorAdjustmentContext {
+        EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, cameraTemperature: 5500, cameraTint: 0,
+                                neutralFilmID: "", requireCameraWhiteBalanceForColorReset: strictWB, analogAvailable: available)
+    }
+
+    private func candidate(_ r: EditorAdjustmentResetResult) -> PhotoEditState? {
+        if case .candidate(let s, _) = r { return s }
+        return nil
+    }
+
+    func testResetKeepsAnalogWhenUnavailableAndClearsWhenAvailable() throws {
+        var s = analogSettings(enabled: true)
+        s.exposure = 0.5
+        let snapshot = PhotoEditState(settings: s, filmID: "")
+        for strict in [true, false] {
+            for scope in [EditorAdjustmentScope.group(.looks), .all] {
+                // 只有 Analog 时（外观组）：不可用 = 未修改；其余可有候选。
+                let off = candidate(EditorAdjustmentRules.prepareReset(scope, snapshot: snapshot, context: resetContext(false, strictWB: strict)))
+                let on = try XCTUnwrap(candidate(EditorAdjustmentRules.prepareReset(scope, snapshot: snapshot, context: resetContext(true, strictWB: strict))))
+                XCTAssertTrue(on.settings.isAnalogDefault, "\(scope) strict=\(strict)")
+                if scope == .all {
+                    let o = try XCTUnwrap(off)
+                    XCTAssertEqual(o.settings.opticalDiffusion, s.opticalDiffusion, "\(scope) strict=\(strict)")
+                    XCTAssertEqual(o.settings.filmEmulsion, s.filmEmulsion)
+                    XCTAssertEqual(o.settings.exposure, 0)
+                } else {
+                    XCTAssertNil(off, "仅 Analog 参数时外观组复位应为未修改")
+                }
+            }
+            // 外观组含 LUT 时：复位 LUT 但保留 Analog。
+            let withLut = PhotoEditState(settings: s, filmID: "film")
+            let o = try XCTUnwrap(candidate(EditorAdjustmentRules.prepareReset(.group(.looks), snapshot: withLut, context: resetContext(false, strictWB: strict))))
+            XCTAssertEqual(o.filmID, "")
+            XCTAssertEqual(o.settings.opticalDiffusion, s.opticalDiffusion)
+            XCTAssertEqual(o.settings.filmEmulsion, s.filmEmulsion)
+        }
+    }
+
+    func testResetScopeVariantKeepsAnalogWhenUnavailable() throws {
+        var s = analogSettings(enabled: true)
+        s.exposure = 0.5
+        let snapshot = PhotoEditState(settings: s, filmID: "film")
+        for scope in [EditorResetScope.all, .group(.looks)] {
+            let off = try XCTUnwrap(candidate(scope: EditorAdjustmentRules.prepareReset(scope: scope, snapshot: snapshot, context: resetContext(false, strictWB: true))))
+            XCTAssertEqual(off.settings.opticalDiffusion, s.opticalDiffusion, "\(scope)")
+            XCTAssertEqual(off.settings.filmEmulsion, s.filmEmulsion)
+            let on = try XCTUnwrap(candidate(scope: EditorAdjustmentRules.prepareReset(scope: scope, snapshot: snapshot, context: resetContext(true, strictWB: true))))
+            XCTAssertTrue(on.settings.isAnalogDefault, "\(scope)")
+        }
+    }
+
+    private func candidate(scope r: EditorResetResult) -> PhotoEditState? {
+        if case .candidate(let s) = r { return s }
+        return nil
+    }
+}
