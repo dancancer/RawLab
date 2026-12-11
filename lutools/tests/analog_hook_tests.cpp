@@ -718,7 +718,8 @@ std::string writeTempLookCube() {
            "0.90 0.10 0.80\n"
            "0.20 0.80 0.90\n"
            "1.00 1.00 0.90\n";
-    return path.string();
+    // 路径要嵌入 JSON 字符串；Windows 的反斜杠会让 JSON 非法，用正斜杠形式。
+    return path.generic_string();
 }
 
 // R1: an open-source build (no engine registered) skips enabled optical_diffusion / film_emulsion on

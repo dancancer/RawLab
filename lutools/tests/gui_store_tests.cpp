@@ -932,6 +932,15 @@ void testAnalogPresetValidationAndDesktopEditSync() {
     // 1. Preset save accepts valid active Analog objects and explicit nulls
     GuiStoreOptions macOpts;
     macOpts.targetPlatform = GuiStorePlatform::MacOS;
+    // Windows 宿主上没有 macOS 文件身份，同块里其他用例都注入了读取函数。
+    macOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 7;
+        id.macModified = 750000000.25;
+        id.macFileNumber = 777;
+        return id;
+    };
     const Json validPreset = {
         {"data_dir", pathToUtf8(macDir)},
         {"name", "Analog Portra"},
