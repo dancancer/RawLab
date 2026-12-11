@@ -1251,4 +1251,6 @@ internal fun stage4ProbeSettings(
     curve = com.rawlab.android.settings.ToneCurveSettings(),
     localMasks = com.rawlab.android.settings.LocalMaskStackSettings(),
     spotHeal = settings.spotHeal,
+    // 胶片显影（Hook 2）在 Stage 4 之后；光学柔光（Hook 1）在其之前，需保留。
+    filmEmulsionJson = null,
 )
