@@ -73,4 +73,4 @@ BUFFER（预览）路径没有已发布文件，不受本规则约束：迟到�
   - 小波／导向滤波通用计算上下文 `computeContext().mutex`（`lutools/src/gpu/denoise.cpp:20,40`）在进程内串行化所有经该后端的 GPU 滤波调用；独立 GLES LUT 路径同样由全局 `gles_mutex` 串行化（`lutools/src/gpu/gles_lut.cpp:32,327`），`sharedDisplay()` 初始化带静态锁（`gles_photo.cpp:29-30`）。
   - macOS／iOS Metal 旧版独立降噪／锐化路径持有 `ctx.work` 全局互斥锁（`lutools/src/gpu/metal_denoise.mm:21,106,146`、`metal_sharpen.mm:23,83`）；主渲染路径共用进程级单例 `MTLCommandQueue`（`metal_photo.mm:91`），且在查找／上传 LUT 与 DCP 纹理缓冲时加 `gLUTCacheMutex`／`gDcpCacheMutex`（`metal_photo.mm:114,127,676,760,783`）。
 - **AI 磁盘缓存与文件跟踪锁**：AI tile 缓存目录写入与 Windows 文件变更跟踪使用进程级静态互斥锁（`lutools/src/ai/dualdn_cache.cpp:95-99`、`lutools/src/ai/windows_file_changes.h:110-114`）。
-- **共享内部 CPU 线程池**：各会话共用进程内的 OpenCV `cv::parallel_for_` 线程池与 OpenMP 线程组（含 LibRaw VNG／X-Trans 并行插值及 `hdr_heif.cpp:52` 的 libheif 多线程解码）；多会话同时跑满大图 CPU 管线时，会竞争同一组硬件线程。
+- **共享内部 CPU 线程池**：各会话共用进程内的 OpenCV `cv::parallel_for_` 线程池与 OpenMP 线程组（含 LibRaw VNG／AAHD／X-Trans 并行插值及 `hdr_heif.cpp:52` 的 libheif 多线程解码）；多会话同时跑满大图 CPU 管线时，会竞争同一组硬件线程。

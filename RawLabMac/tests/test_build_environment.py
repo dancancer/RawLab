@@ -133,6 +133,7 @@ class BuildEnvironmentTests(unittest.TestCase):
                          "lutools/cmake/patch-libraw.cmake",
                          "lutools/cmake/libraw-cameras.cmake", "lutools/cmake/libraw-sony-arw6.cmake",
                          "lutools/cmake/libraw-vng.cmake", "lutools/third_party/libraw/vng_parallel.inc",
+                         "lutools/cmake/libraw-aahd.cmake", "lutools/third_party/libraw/aahd_parallel.inc",
                          "lutools/third_party/rawspeed-camera-calibration.inc",
                          "lutools/third_party/nikon_he/entropy.cpp",
                          "lutools/third_party/libraw/sony_arw6.cpp"):
@@ -158,7 +159,8 @@ class BuildEnvironmentTests(unittest.TestCase):
             for name in ("lutools/third_party/nikon_he/entropy.cpp",
                          "lutools/third_party/libraw/sony_arw6.cpp", "lutools/cmake/libraw-cameras.cmake",
                          "lutools/cmake/libraw/manifest.json",
-                         "lutools/cmake/libraw-vng.cmake", "lutools/third_party/libraw/vng_parallel.inc"):
+                         "lutools/cmake/libraw-vng.cmake", "lutools/third_party/libraw/vng_parallel.inc",
+                         "lutools/cmake/libraw-aahd.cmake", "lutools/third_party/libraw/aahd_parallel.inc"):
                 with self.subTest(source=name):
                     source = root / name
                     source.touch()

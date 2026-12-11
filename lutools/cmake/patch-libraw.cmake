@@ -25,6 +25,7 @@ endfunction()
 include("${CMAKE_CURRENT_LIST_DIR}/libraw-sony-arw6.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/libraw-cameras.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/libraw-vng.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/libraw-aahd.cmake")
 
 # Sony 私有比例裁切标签会覆盖同一 IFD 的完整 DefaultCrop。
 # 识别 RAW IFD 后恢复文件声明的有效区，不从机型、比例或存储填充推算。
