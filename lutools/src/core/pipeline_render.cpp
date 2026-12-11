@@ -147,7 +147,7 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     effectiveAnalog_ = analogOptionsForRender(
         (state.hasCommittedEditState || !state.analog.isDefault() || local_.analog.isDefault())
             ? state.analog : local_.analog);
-    basicV3_ = state.processingVersion == ProcessingVersion::BasicV3;
+    basicV3_ = usesBasicV3Controls(state.processingVersion);
     basicTone_ = BasicToneV3{-local_.highlights, local_.shadows};
 
     features_.wavelet = !useAI_ && state.waveletDenoise.active();

@@ -187,15 +187,15 @@ struct PresentationTests {
               "Directory browsing exposes RAW/X3F/JPEG/PNG, not hidden files, GIF or LUTs")
         check(listing.folders[0].lastPathComponent == "nested", "Subfolders remain lazy tree nodes")
         let artworkFolder = URL(fileURLWithPath: CommandLine.arguments[1])
-        check(FilmArtwork.resourceNames.count == 39, "Every bundled film has packaging artwork")
+        check(FilmArtwork.resourceNames.count == 34, "Every bundled film has packaging artwork")
         let bundledFilms = BundledLook.all.map {
             Film(name: $0.name, url: URL(fileURLWithPath: "/LUTs/" + $0.fileName))
         }
         check(FilmGroup.allCases == [.fuji, .kodak, .other], "Film groups retain Fuji, Kodak, Other order")
         check(bundledFilms.filter { $0.group == .kodak }.count == 24,
-              "Kodak contains all 23 G'MIC looks and the separate Ektar v2")
-        check(bundledFilms.filter { $0.group == .other }.count == 5,
-              "Camera looks stay in Other, separate from Kodak and Fuji")
+              "Kodak contains all 23 clean-room Kodak looks and the separate Ektar v2")
+        check(bundledFilms.filter { $0.group == .other }.count == 0,
+              "No third-party camera looks remain bundled in Other")
         for path in try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: "lutools/flog-2-new"),
                                                                includingPropertiesForKeys: nil)
             where path.pathExtension == "cube" {

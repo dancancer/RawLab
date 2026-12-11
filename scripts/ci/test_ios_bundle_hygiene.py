@@ -263,7 +263,7 @@ def inspect_ios_bundled_looks_packaging(
 
 
 def verify_app_bundle(app_path: Path, root: Path = ROOT) -> list[str]:
-    """Verify a built RawLab.app contains the exact 60 runtime BundledLooks files and no leaks."""
+    """Verify a built RawLab.app contains the exact 50 runtime BundledLooks files and no leaks."""
     errors: list[str] = []
     bundled_dir = app_path / "BundledLooks"
     if not app_path.is_dir():
@@ -294,7 +294,7 @@ def verify_app_bundle(app_path: Path, root: Path = ROOT) -> list[str]:
 class IOSBundleHygieneTests(unittest.TestCase):
     def test_pbxproj_packages_exact_runtime_bundled_looks_and_excludes_metadata(self) -> None:
         expected = expected_bundled_looks_runtime_files(ROOT)
-        self.assertEqual(len(expected), 60)
+        self.assertEqual(len(expected), 50)
 
         packaged, violations = inspect_ios_bundled_looks_packaging(PBXPROJ)
         self.assertEqual(violations, [], "\n".join(violations))
@@ -358,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
             for error in errors:
                 print(f"ERROR: {error}", file=sys.stderr)
             return 1
-        print(f"OK: {args.app} packages exact 60 runtime BundledLooks files with zero non-runtime leaks")
+        print(f"OK: {args.app} packages exact 50 runtime BundledLooks files with zero non-runtime leaks")
         return 0
     unittest.main(argv=[sys.argv[0], *remaining])
     return 0

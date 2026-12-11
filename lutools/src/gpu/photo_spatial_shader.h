@@ -103,8 +103,8 @@ inline void packDehazeAnalysisBuffer(
     outParams.airlight[0] = analysis.airlight.r;
     outParams.airlight[1] = analysis.airlight.g;
     outParams.airlight[2] = analysis.airlight.b;
-    outParams.airlight[3] = analysis.processingVersion == ProcessingVersion::BasicV3 ? 0.2f : 0.5f;
-    outParams.flags[0] = analysis.processingVersion == ProcessingVersion::BasicV3 ? 1u : 0u;
+    outParams.airlight[3] = usesBasicV3Controls(analysis.processingVersion) ? 0.2f : 0.5f;
+    outParams.flags[0] = usesBasicV3Controls(analysis.processingVersion) ? 1u : 0u;
     outParams.flags[1] = static_cast<uint32_t>(analysis.width);
     outParams.flags[2] = static_cast<uint32_t>(analysis.height);
     outParams.flags[3] = 0u;
@@ -119,7 +119,7 @@ inline void packClarityFieldBuffer(
     outData.resize(n * 2u);
     std::copy(field.medium.begin(), field.medium.end(), outData.begin());
     std::copy(field.residual.begin(), field.residual.end(), outData.begin() + static_cast<ptrdiff_t>(n));
-    outParams.flags[0] = field.version == ProcessingVersion::BasicV3 ? 1u : 0u;
+    outParams.flags[0] = usesBasicV3Controls(field.version) ? 1u : 0u;
     outParams.flags[1] = static_cast<uint32_t>(field.width);
     outParams.flags[2] = static_cast<uint32_t>(field.height);
     outParams.flags[3] = 0u;

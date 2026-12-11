@@ -12,7 +12,7 @@ class BundledLooksTests(unittest.TestCase):
     def test_ektar_is_a_distinct_reproducible_project_look(self):
         folder = ROOT / "Shared/BundledLooks"
         catalog = json.loads((folder / "catalog.json").read_text())
-        self.assertEqual(len(catalog), 29)
+        self.assertEqual(len(catalog), 24)
         look = catalog[0]
         self.assertEqual(look["id"], "EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65")
         self.assertEqual(look["name"], "EKTAR 100 RawLab edition")
@@ -36,16 +36,17 @@ class BundledLooksTests(unittest.TestCase):
             with self.subTest(platform=relative):
                 self.assertTrue("Shared/BundledLooks" in (ROOT / relative).read_text(), relative)
 
-    def test_complete_catalog_artwork_hashes_and_adaptation_evidence(self):
+    def test_complete_catalog_artwork_hashes_and_provenance_evidence(self):
         folder = ROOT / "Shared/BundledLooks"
         catalog = json.loads((folder / "catalog.json").read_text())
-        self.assertEqual(len({entry["id"] for entry in catalog}), 29)
-        self.assertEqual(len({entry["fileName"] for entry in catalog}), 29)
-        self.assertEqual(len(list(folder.glob("*.cube"))), 29,
+        self.assertEqual(len({entry["id"] for entry in catalog}), 24)
+        self.assertEqual(len({entry["fileName"] for entry in catalog}), 24)
+        self.assertEqual(len(list(folder.glob("*.cube"))), 24,
                          "Missing externalized LUTs; run 'python3 scripts/assets/prepare.py --group luts'")
         for entry in catalog:
             with self.subTest(look=entry["id"]):
                 self.assertEqual(Path(entry["fileName"]).stem, entry["id"])
+                self.assertFalse(entry["id"].startswith("RawLab_camera_"))
                 self.assertEqual(hashlib.sha256((folder / entry["fileName"]).read_bytes()).hexdigest(), entry["sha256"])
                 art = folder / "Artwork" / (entry["artworkName"] + ".png")
                 if not art.exists():
@@ -55,28 +56,41 @@ class BundledLooksTests(unittest.TestCase):
                 width, height = struct.unpack(">II", data[16:24])
                 self.assertEqual(width, height)
                 self.assertGreaterEqual(width, 256)
-        report = json.loads((folder / "adaptation-report.json").read_text())
-        self.assertEqual(len(report), 28)
-        self.assertTrue((folder / "REDISTRIBUTION_BLOCKED.md").exists())
-        for entry in report:
-            if entry["resampled"]:
-                self.assertLessEqual(entry["error"]["max"], .025)
-                self.assertLessEqual(entry["error"]["p99"], .002)
-            else:
-                self.assertTrue(entry["sourcePayloadByteIdentical"])
-            self.assertEqual(entry["redistribution"], "unconfirmed")
 
-    def test_unconfirmed_permissions_remain_recorded_without_blocking_compilation(self):
+        self.assertFalse((folder / "adaptation-report.json").exists())
+        self.assertFalse((folder / "REDISTRIBUTION_BLOCKED.md").exists())
+
+        # 23 clean-room Kodak looks have GPL-3.0-only provenance and discretization reports.
+        cleanroom = json.loads((ROOT / "docs/luts/cleanroom-kodak-report.json").read_text())
+        self.assertEqual(len(cleanroom), 23)
+        catalog_by_id = {entry["id"]: entry for entry in catalog}
+        for entry in cleanroom:
+            self.assertTrue(entry["id"].startswith("RawLab_look_"))
+            self.assertEqual(entry["license"], "GPL-3.0-only")
+            self.assertEqual(entry["size"], 33)
+            self.assertLessEqual(entry["discretizationError"]["max"], .030)
+            self.assertLessEqual(entry["discretizationError"]["p99"], .008)
+            self.assertEqual(catalog_by_id[entry["id"]]["sha256"], entry["sha256"])
+            self.assertEqual(catalog_by_id[entry["id"]]["license"], "GPL-3.0-only")
+
+    def test_all_bundled_looks_have_project_gpl_license_and_no_unconfirmed_entries(self):
         folder = ROOT / "Shared/BundledLooks"
         catalog = json.loads((folder / "catalog.json").read_text())
-        self.assertEqual(sum(entry["license"] == "UNCONFIRMED - redistribution permission not verified"
-                             for entry in catalog), 28)
-        self.assertTrue((folder / "REDISTRIBUTION_BLOCKED.md").is_file())
+        unconfirmed = [
+            entry["id"] for entry in catalog
+            if "UNCONFIRMED" in entry["license"].upper()
+        ]
+        gpl_authored = [entry["id"] for entry in catalog if entry["license"] == "GPL-3.0-only"]
+        self.assertEqual(unconfirmed, [])
+        self.assertEqual(len(gpl_authored), 24)
+        self.assertFalse((folder / "REDISTRIBUTION_BLOCKED.md").exists())
         self.assertTrue((folder / "NOTICE.md").is_file())
+        self.assertNotIn("UNCONFIRMED", (folder / "NOTICE.md").read_text())
         for relative in ["RawLabMac/build.sh", "RawLabAndroid/app/build.gradle.kts",
                          "RawLabWindows/RawLabWindows.csproj", "RawLab/RawLab.xcodeproj/project.pbxproj"]:
             with self.subTest(platform=relative):
                 self.assertNotIn("REDISTRIBUTION_BLOCKED.md", (ROOT / relative).read_text())
+                self.assertNotIn("RawLab_camera_", (ROOT / relative).read_text())
 
     def test_all_new_artwork_has_matching_generation_provenance(self):
         folder = ROOT / "Shared/BundledLooks/Artwork"
@@ -89,7 +103,7 @@ class BundledLooksTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256((folder / name).read_bytes()).hexdigest(), asset["sha256"])
                 self.assertTrue(asset["prompt"])
         self.assertEqual(recorded, {path.name for path in folder.glob("*.png")})
-        self.assertEqual(len(recorded), 28)
+        self.assertEqual(len(recorded), 23)
 
 
 if __name__ == "__main__":

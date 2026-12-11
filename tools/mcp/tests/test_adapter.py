@@ -1075,7 +1075,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all_looks.ok)
         counts = all_looks.result["counts"]
         self.assertEqual(counts["master_recipe"], 14)
-        self.assertEqual(counts["bundled"], 29)
+        self.assertEqual(counts["bundled"], 24)
         self.assertEqual(counts["fuji_flog2"], 16)
         self.assertEqual(counts["hdr"], 1)
 

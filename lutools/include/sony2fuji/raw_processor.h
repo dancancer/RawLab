@@ -14,7 +14,8 @@ struct HDRCameraProfile;
 enum class BayerDemosaicMethod {
     Legacy,
     VNG,
-    DHT
+    DHT,
+    AAHD
 };
 
 enum class X3fMode { Legacy = 0, Normal = 1 };
@@ -140,7 +141,10 @@ public:
      * @return 错误码
      */
     ErrorCode process(const RAWProcessOptions& options, ImageData& output);
-    // Estimates scene/preview-matched baseline EV using fast half-size camera-WB demosaic without building a full ImageData.
+    // Estimates scene/preview-matched baseline EV via camera-WB demosaic without building a full ImageData.
+    // Uses half-size Bayer demosaic only when options.halfSize is true and rawNoiseReduction == 0;
+    // otherwise (including any FBDD level > 0) runs a full-size decode, so switching FBDD under custom WB
+    // incurs an extra full-size decode to re-estimate the anchor.
     ErrorCode estimatePreviewExposure(const RAWProcessOptions& options, float& outBaselineEV);
     ErrorCode readBayerSource(const RAWProcessOptions& options, RAWBayerSource& output);
     bool getBayerMetadata(RAWBayerSource& output) const;

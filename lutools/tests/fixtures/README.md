@@ -126,3 +126,77 @@ stratified sample pixels) for both CPU (`SONY2FUJI_GPU_OFF`) and Metal
 - `golden-srgb-look.cube`: synthetic 5x5x5 sRGB -> sRGB display CUBE LUT
 - `golden-dcp-look.rlook`: synthetic v2 compiled DCP look (`RLOOKDCP`)
 - `golden-raster.png`: synthetic 32x24 opaque RGB8 PNG for display-referred `raster` recipes
+
+## RAW front-end quality scenes
+
+`raw_frontend_quality` (`lutools/tests/raw_frontend_quality_tests.cpp`) has no
+DNG fixtures in this directory. It generates its scenes at run time and writes
+them to a per-process temp directory. That directory is removed on every exit
+path. The scenes are procedural, not photographs
+(`lutools/tests/raw_quality_scenes.h`). They aim at photo-like statistics
+rather than demosaic traps:
+
+- zone plates tapered to zero beyond radius 110 px, so local frequency stays
+  below about 0.43 cycles/px;
+- slanted colour edges and fine lines in chart cells that meet in a 12 px
+  raised-cosine band of mid-grey 0.2;
+- a value-noise texture with luma detail down to a 4 px lattice and chroma only
+  down to 16 px, plus a saturated version of the same luma;
+- bright highlight objects, an orange-red sky for exposing to the right (ETTR)
+  and a high-ISO noisy texture.
+
+Every scene is a 256 x 256 uncompressed 16-bit DNG, little-endian with one
+strip. Each scene exists as an RGGB CFA and as a LinearRaw ground truth; the
+demosaic scenes also have a LinearRaw bilinear baseline. The files carry
+ColorMatrix1 `{7374,-2389,-551, -5435,13162,2519, -1006,1795,6552}/10000`,
+CalibrationIlluminant1 21 (D65), AsShotNeutral `(0.5, 1.0, 0.7)`, BlackLevel 0,
+WhiteLevel 65535 and Orientation 1.
+
+LibRaw highlight blending (`highlight=2`) changes any pixel that is above
+balanced white (1.0) after demosaicing. Demosaic and noise scenes stay at or
+below 0.85 in white-balanced units, but interpolation overshoot can still cross
+1.0. The self-check therefore decodes each of them, and the unclipped
+highlight references and the dim ETTR scene that serve as truth for the
+highlight metrics, with blending on and off, through AHD, VNG, DHT and AAHD,
+and requires identical output. The zone plate peaks
+at 0.65 for this reason; at 0.75 VNG overshoot was blended.
+
+Each highlight scene uses a fixed exposure push that clips 15-30% of its CFA
+samples. The noise model is `raw' = raw + sqrt(A*raw + B) * N(0,1)` with
+`A = (0.02^2 - 0.004^2)/0.18` and `B = 0.004^2`. That is about 2% noise at raw
+0.18 with 0.4% read noise, roughly ISO 6400. It is applied to the natural
+texture darkened x0.4, with seed 6400. All randomness comes from raw
+`mt19937_64` bits with a hand-written Box-Muller transform, so the scenes are
+the same on every platform.
+
+Metrics score the unbounded linear sRGB decode through the sRGB curve extended
+without a clamp and mirrored for negatives. Super-white over-reconstruction
+and out-of-gamut negatives therefore count as error. Non-finite pixels fail the
+run.
+
+`raw-frontend-quality-v1.json` holds the bounds. It locks the aggregate v1
+(LibRaw AHD) and v3 (VNG) metrics within 3% of values measured with
+`raw_frontend_quality_tests --measure` in a macOS arm64 Release build, and it
+requires DHT to beat v3 on demosaic error. Noise locks cover chroma and blotch
+for v1, and luma, chroma and blotch for v3 (the v3 luma lock was added with v4).
+The v3 ETTR saturation loss also has `min: 10`, which documents the known
+highlight-blend desaturation (P2). Per-scene numbers for v1 and v3 are reported
+but not locked.
+
+`v4` (unreleased, LibRaw AAHD) must reach a demosaic geomean `rel_mse` and
+`rel_chroma` of at most 0.8 x the v3 values and beat v3 on `rel_mse`. Its
+per-scene demosaic `rel_mse` and its three noise metrics are locked within 3%
+as regressions, not judged as budgets: on this synthetic ISO 6400 texture AAHD
+measures about 1.14x / 1.08x / 1.05x the v3 luma / chroma / blotch error, while
+the relative noise budget is checked on real-photo crops outside ctest. v4 is
+worse than v3 on three scenes: `color_edges` about 3.9x, a known AAHD weakness
+on saturated slanted edges, `natural_texture` about 1.08x and
+`chroma_zone_plate` about 1.04x. v4 highlight and ETTR metrics are reported
+but not locked until its highlight handling changes. Use `--report <path>` to
+save the JSON report.
+
+The checker rejects unknown keys at every level, empty or non-object entries,
+and bounds without `expected`, `min` or `max`. `expected` requires a positive
+`rel_tol`, and a bound may also combine it with `min` and `max`. Each ordering
+has exactly the string keys `metric`, `better` and `worse`; lower values count
+as better.

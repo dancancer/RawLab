@@ -2496,7 +2496,7 @@ bool renderPhotoMetalImpl(
                 const size_t atmoCount = static_cast<size_t>(aw) * static_cast<size_t>(ah);
                 const size_t dehazeFloats = atmoCount * 3u + 3u;
                 const size_t dehazeBytes = dehazeFloats * sizeof(float);
-                const bool basicV3Atmo = renderParams.processingVersion == sony2fuji::ProcessingVersion::BasicV3;
+                const bool basicV3Atmo = sony2fuji::usesBasicV3Controls(renderParams.processingVersion);
                 const bool dehazeHit = session && dehazeKey != 0 &&
                     session->dehazeGpuKey == dehazeKey && session->dehazeFieldBuf != nil &&
                     session->dehazeFieldBuf.length >= dehazeBytes;
@@ -2939,7 +2939,7 @@ bool renderPhotoMetalImpl(
                 const uint32_t ah = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(diagSrcH * scale))));
                 const size_t atmoCount = static_cast<size_t>(aw) * static_cast<size_t>(ah);
                 const size_t clarityBytes = atmoCount * 2u * sizeof(float);
-                const bool basicV3Atmo = renderParams.processingVersion == sony2fuji::ProcessingVersion::BasicV3;
+                const bool basicV3Atmo = sony2fuji::usesBasicV3Controls(renderParams.processingVersion);
                 const bool clarityHit = session && clarityKey != 0 &&
                     session->clarityGpuKey == clarityKey && session->clarityFieldBuf != nil &&
                     session->clarityFieldBuf.length >= clarityBytes;

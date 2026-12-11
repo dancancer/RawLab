@@ -272,7 +272,7 @@ struct EditorPresentationTests {
         check(film.group == .fuji && wdr.group == .fuji && custom.group == .other,
               "Legacy Fuji and unknown looks retain their flat-list groups")
         let groups = FilmGroup.sections(BundledLook.all, group: { FilmPresentation(fileName: $0.id).group })
-        check(groups.map(\.count) == [24, 5], "Shared iOS looks have 24 Kodak and 5 Other entries")
+        check(groups.map(\.count) == [24], "Shared iOS looks have 24 Kodak entries and zero bundled Other entries")
         check(FilmGroup.sections([FilmGroup](), group: { $0 }).isEmpty,
               "An empty look list has no empty sections or separators")
         check(FilmGroup.sections([FilmGroup.other, .fuji, .kodak, .other], group: { $0 }) == [[.fuji], [.kodak], [.other, .other]],

@@ -176,7 +176,9 @@ typedef enum sony2fuji_raw_exposure_mode {
 typedef enum sony2fuji_processing_version {
     SONY2FUJI_PROCESSING_LEGACY = 1,
     SONY2FUJI_PROCESSING_C5_V2 = 2,
-    SONY2FUJI_PROCESSING_BASIC_V3 = 3
+    SONY2FUJI_PROCESSING_BASIC_V3 = 3,
+    // Unreleased: v3 plus LibRaw AAHD for Bayer; pixels may change until clients switch.
+    SONY2FUJI_PROCESSING_FRONTEND_V4 = 4
 } sony2fuji_processing_version;
 
 typedef enum sony2fuji_x3f_mode {
@@ -1150,7 +1152,7 @@ typedef struct sony2fuji_wb_probe_query {
     uint32_t struct_size;
     float norm_x;          // [0, 1] in post-geometry canvas coordinates
     float norm_y;          // [0, 1] in post-geometry canvas coordinates
-    uint32_t window_size;  // 0 = default 3; allowed values: 0, 1, 3, 5
+    uint32_t window_size;  // 0 = default 3; allowed values: 0, 1, 3, 5; counted in pixels of the request output size
     uint32_t reserved;     // Must be 0
 } sony2fuji_wb_probe_query;
 

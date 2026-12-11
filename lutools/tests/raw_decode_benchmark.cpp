@@ -6,6 +6,7 @@
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -30,7 +31,7 @@ void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-nlohmann::json measure(const char* path, int quality) {
+nlohmann::json measure(const char* path, int quality, bool halfSize) {
     auto raw = std::make_unique<TimedRaw>();
     auto& params = raw->imgdata.params;
     params.use_camera_matrix = 3;
@@ -44,6 +45,7 @@ nlohmann::json measure(const char* path, int quality) {
     const auto unpacked = Clock::now();
     const auto& metadata = raw->imgdata.idata;
     params.user_qual = metadata.colors == 3 && metadata.filters > 1000 && !metadata.is_foveon ? quality : -1;
+    params.half_size = halfSize ? 1 : 0;
     params.output_color = 0;
     params.output_bps = 16;
     params.no_auto_bright = 1;
@@ -59,13 +61,13 @@ nlohmann::json measure(const char* path, int quality) {
     const auto processed = Clock::now();
     const auto& data = raw->imgdata;
     uint64_t hash = UINT64_C(14695981039346656037);
-    for (size_t i = 0; i < size_t(data.sizes.width) * data.sizes.height; ++i)
+    for (size_t i = 0; i < size_t(data.sizes.iwidth) * data.sizes.iheight; ++i)
         for (int c = 0; c < data.idata.colors; ++c) {
             hash = (hash ^ (data.image[i][c] & 255)) * UINT64_C(1099511628211);
             hash = (hash ^ (data.image[i][c] >> 8)) * UINT64_C(1099511628211);
         }
     nlohmann::json result{
-        {"quality", quality}, {"width", data.sizes.width}, {"height", data.sizes.height}, {"channels", data.idata.colors},
+        {"quality", quality}, {"half_size", halfSize}, {"width", data.sizes.width}, {"height", data.sizes.height}, {"channels", data.idata.colors},
         {"selected_quality", params.user_qual},
         {"open_ms", milliseconds(start, opened)}, {"unpack_ms", milliseconds(opened, unpacked)},
         {"dcraw_process_ms", milliseconds(unpacked, processed)},
@@ -79,7 +81,8 @@ nlohmann::json measure(const char* path, int quality) {
     const auto loaded = Clock::now();
     sony2fuji::RAWProcessOptions options;
     options.bayerDemosaic = quality == 1 ? sony2fuji::BayerDemosaicMethod::VNG :
-        sony2fuji::BayerDemosaicMethod::Legacy;
+        quality == 12 ? sony2fuji::BayerDemosaicMethod::AAHD : sony2fuji::BayerDemosaicMethod::Legacy;
+    options.halfSize = halfSize;
     sony2fuji::ImageData image;
     require(processor.process(options, image) == sony2fuji::ErrorCode::Success, "core process failed");
     const auto converted = Clock::now();
@@ -98,11 +101,13 @@ nlohmann::json measure(const char* path, int quality) {
 
 int main(int argc, char** argv) {
     try {
-        require(argc == 4, "usage: raw_decode_benchmark RAW QUALITY(-1|1) REPEATS");
+        require(argc == 4 || argc == 5, "usage: raw_decode_benchmark RAW QUALITY(-1|1|12) REPEATS [half]");
         const int quality = std::stoi(argv[2]), repeats = std::stoi(argv[3]);
-        require((quality == -1 || quality == 1) && repeats > 0 && repeats <= 20, "invalid arguments");
+        const bool halfSize = argc == 5 && std::string(argv[4]) == "half";
+        require((quality == -1 || quality == 1 || quality == 12) && repeats > 0 && repeats <= 20 &&
+                (argc == 4 || halfSize), "invalid arguments");
         for (int i = 0; i < repeats; ++i) {
-            auto result = measure(argv[1], quality);
+            auto result = measure(argv[1], quality, halfSize);
             result["iteration"] = i;
             std::cout << result.dump() << std::endl;
         }

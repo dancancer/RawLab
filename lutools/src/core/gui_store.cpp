@@ -500,6 +500,7 @@ ParsedAdjustments parseAndValidateAdjustments(
 
     if (adjustments.contains("processing_version")) {
         int64_t pv = 0;
+        // 编辑库与四端客户端共用版本 1–3；未发布的 v4 等客户端切换时再放开，避免写出客户端读不了的记录。
         if (!isStrictIntJson(adjustments.at("processing_version"), pv) || pv < 1 || pv > 3) {
             throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, or 3");
         }
@@ -2066,6 +2067,7 @@ GuiStoreResult savePresetFromRequestJson(const std::string& requestJson, const G
         int procVer = 3;
         if (req.contains("processing_version")) {
             int64_t pv = 0;
+            // 预设与四端客户端共用版本 1–3；v4 随客户端切换再放开。
             if (!isStrictIntJson(req.at("processing_version"), pv) || pv < 1 || pv > 3) {
                 throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, or 3");
             }

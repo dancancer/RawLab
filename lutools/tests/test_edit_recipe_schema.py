@@ -480,7 +480,7 @@ class EditRecipeSchema(unittest.TestCase):
         schema = json.loads((ROOT / "docs" / "edit-json-v5.schema.json").read_text())
         document = self.full()
         document["schema_version"] = 5
-        for version in (1, 2, 3):
+        for version in (1, 2, 3, 4):
             document["processing"] = {"family": "rawlab", "version": version, "quality": "standard"}
             normalized = self.normalize(document)
             self.assertEqual(normalized["processing"], document["processing"])
@@ -492,6 +492,8 @@ class EditRecipeSchema(unittest.TestCase):
         document["output"]["path"] = str(output)
         for identity in (
             None, {}, {"family": "other", "version": 1, "quality": "standard"},
+            {"family": "rawlab", "version": 0, "quality": "standard"},
+            {"family": "rawlab", "version": 5, "quality": "standard"},
             {"family": "rawlab", "version": 99, "quality": "standard"},
             {"family": "rawlab", "version": True, "quality": "standard"},
             {"family": "rawlab", "version": 1, "quality": "fast"},
@@ -960,6 +962,30 @@ class EditRecipeSchema(unittest.TestCase):
         bad20_diff["schema_version"] = 20
         del bad20_diff["edits"]["film_emulsion"]
         self.reject(bad20_diff, "optical_diffusion")
+
+    def test_v22_accepts_processing_version_4(self):
+        doc = copy.deepcopy(self.base())
+        doc["schema_version"] = 22
+        doc["processing"] = {"family": "rawlab", "version": 4, "quality": "standard"}
+        doc["edits"]["local_masks"] = {"layers": [{
+            "id": "layer-sky", "name": "Sky", "enabled": True, "amount": 80,
+            "components": [{"kind": "linear_gradient",
+                            "linear": {"start": {"x": 0.5, "y": -0.1}, "end": {"x": 0.5, "y": 0.6}, "feather": 90}}],
+        }]}
+        normalized = self.normalize(doc)
+        self.assertEqual(normalized["schema_version"], 22)
+        self.assertEqual(normalized["processing"], doc["processing"])
+        if jsonschema is not None:
+            validator = jsonschema.Draft202012Validator(
+                json.loads((ROOT / "docs/edit-json-v22.schema.json").read_text(encoding="utf-8")))
+            validator.validate(doc)
+            validator.validate(normalized)
+            bad = copy.deepcopy(doc)
+            bad["processing"]["version"] = 5
+            self.assertFalse(validator.is_valid(bad))
+        bad = copy.deepcopy(doc)
+        bad["processing"]["version"] = 5
+        self.reject(bad, "processing")
 
     def test_v22_local_masks_and_spot_heal_schema_and_downgrade(self):
         doc = copy.deepcopy(self.base())
