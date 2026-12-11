@@ -1,5 +1,6 @@
 #include "sony2fuji/raw_processor.h"
 #include "raw_processor_roi.h"
+#include "raw_demosaic_quality.h"
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/dcp_compiler.h"
 #include "preview_exposure.h"
@@ -77,19 +78,6 @@ constexpr unsigned kLegacySonyCrop = 1u << 31;
 bool validBayerDemosaic(BayerDemosaicMethod method) {
     return method == BayerDemosaicMethod::Legacy || method == BayerDemosaicMethod::VNG ||
         method == BayerDemosaicMethod::DHT || method == BayerDemosaicMethod::AAHD;
-}
-
-// 普通三色 Bayer 的 LibRaw user_qual；-1 交回 LibRaw 自选，
-// X-Trans、四色、LinearRaw 和 Foveon 只走这条路径。
-int bayerUserQuality(bool bayerSource, BayerDemosaicMethod method) {
-    if (!bayerSource) return -1;
-    switch (method) {
-        case BayerDemosaicMethod::VNG: return 1;
-        case BayerDemosaicMethod::DHT: return 11;
-        case BayerDemosaicMethod::AAHD: return 12;
-        case BayerDemosaicMethod::Legacy: break;
-    }
-    return -1;
 }
 
 ErrorCode decodeError(int ret) {
@@ -939,7 +927,7 @@ public:
             }
             params.half_size = 0;
             params.fbdd_noiserd = 0;
-            params.user_qual = bayerUserQuality(bayerSource_, options.bayerDemosaic);
+            params.user_qual = detail::libRawBayerQuality(bayerSource_, fujiRotate_, options.bayerDemosaic);
             params.use_camera_matrix = 3;
             params.output_color = 0;
             params.output_bps = 16;
@@ -1179,7 +1167,7 @@ private:
         const ErrorCode identificationResult = ensureIdentificationMode(cameraWB, autoWB);
         if (identificationResult != ErrorCode::Success) return identificationResult;
         // 非 Bayer 必须重置，避免复用处理器时把 X-Trans 误送入 VNG。
-        params.user_qual = bayerUserQuality(bayerSource_, options.bayerDemosaic);
+        params.user_qual = detail::libRawBayerQuality(bayerSource_, fujiRotate_, options.bayerDemosaic);
         params.use_camera_matrix = 3;
         params.use_camera_wb = cameraWB ? 1 : 0;
         params.use_auto_wb = autoWB ? 1 : 0;

@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "core/raw_demosaic_quality.h"
 #include "sony2fuji/raw_processor.h"
 #include <libraw/libraw.h>
 #include <algorithm>
@@ -88,10 +89,31 @@ ImageData process(RAWProcessor& processor, const RAWProcessOptions& options) {
     requirePass(processor.process(options, image) == ErrorCode::Success, "production processes RAW");
     return image;
 }
+
+// No SuperCCD sample is available, so the quality choice is checked below the decoder.
+void qualitySelectionChecks() {
+    using detail::libRawBayerQuality;
+    requirePass(libRawBayerQuality(true, false, BayerDemosaicMethod::AAHD) == 12, "ordinary Bayer AAHD sends user_qual 12");
+    requirePass(libRawBayerQuality(true, true, BayerDemosaicMethod::AAHD) == 1,
+                "Fuji SuperCCD keeps VNG instead of AAHD");
+    requirePass(libRawBayerQuality(true, true, BayerDemosaicMethod::VNG) == 1 &&
+                    libRawBayerQuality(true, true, BayerDemosaicMethod::DHT) == 11 &&
+                    libRawBayerQuality(true, true, BayerDemosaicMethod::Legacy) == -1,
+                "SuperCCD keeps the other explicit choices and LibRaw's own default");
+    requirePass(libRawBayerQuality(true, false, BayerDemosaicMethod::VNG) == 1 &&
+                    libRawBayerQuality(true, false, BayerDemosaicMethod::DHT) == 11 &&
+                    libRawBayerQuality(true, false, BayerDemosaicMethod::Legacy) == -1,
+                "ordinary Bayer maps VNG, DHT and the released default");
+    for (const auto method : {BayerDemosaicMethod::Legacy, BayerDemosaicMethod::VNG, BayerDemosaicMethod::DHT,
+                              BayerDemosaicMethod::AAHD})
+        for (const bool superCcd : {false, true})
+            requirePass(libRawBayerQuality(false, superCcd, method) == -1, "non-Bayer input keeps LibRaw's choice");
+}
 }
 
 int main(int argc, char** argv) {
     try {
+        qualitySelectionChecks();
         const std::string path = std::string(TEST_FIXTURE_DIR) + "/bayer-demosaic.dng";
         RAWProcessor processor;
         requirePass(processor.loadFile(path) == ErrorCode::Success, "load synthetic Bayer fixture");

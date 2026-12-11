@@ -35,7 +35,10 @@ C++ callers may also select
 alternative; this is not an automatic fallback or an extra denoise stage.
 Desktop clients expose a processing-version choice, not a separate demosaic selector.
 Non-Bayer inputs, including X-Trans, four-color CFA, LinearRaw and Foveon, retain
-LibRaw's original path under every processing version, version 4 included; the
+LibRaw's original path under every processing version, version 4 included. Fuji
+SuperCCD (`fuji_width`, a 45-degree sensor layout) is an exception for AAHD only:
+LibRaw's own default avoids the AHD family there and no SuperCCD sample validates
+it, so version 4 keeps VNG on those sensors, like version 3. The
 quality parameter is reset on every process call, including decoder
 reuse and white-balance reload. With FBDD off, interactive half-size processing
 still bypasses full demosaic; enabling FBDD still forces full-size processing.
