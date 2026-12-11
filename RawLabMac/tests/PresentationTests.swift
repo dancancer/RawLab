@@ -121,14 +121,20 @@ struct PresentationTests {
               "Fit preview uses the image footprint, rounded to stable 64-pixel steps")
         check(viewport.previewLongEdge(canvas: canvas, displayScale: 2, source: source) == 1600,
               "Retina preview requests physical pixels, not points")
+        check(viewport.displayedLongEdge(canvas: canvas, displayScale: 2, source: source) == 1600,
+              "Fit WB probe edge is the displayed photo size in physical pixels")
         check(viewport.previewLongEdge(canvas: CGSize(width: 424, height: 624), displayScale: 2, source: source) == 832,
               "Split comparison reduces work to the smaller photo pane")
         viewport.zoom(by: 2)
         check(viewport.previewLongEdge(canvas: canvas, displayScale: 2, source: source) == 3200,
               "Zoom requests enough pixels for the enlarged image")
+        check(viewport.displayedLongEdge(canvas: canvas, displayScale: 2, source: source) == 3200,
+              "Zoomed WB probe edge follows the enlarged photo")
         viewport.actualPixels()
         check(viewport.previewLongEdge(canvas: canvas, displayScale: 2, source: source) == 1600,
               "Pixel-mode dragging stays bounded by the visible canvas")
+        check(viewport.displayedLongEdge(canvas: canvas, displayScale: 2, source: source) == 6000,
+              "100% WB probe edge maps one source pixel to one screen pixel, not the canvas-sized preview")
         viewport.fit()
         check(viewport.previewLongEdge(canvas: canvas, displayScale: 20, source: source) == 6000,
               "Preview never requests more than the source resolution")

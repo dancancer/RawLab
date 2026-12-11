@@ -574,6 +574,7 @@ final class EditorModel {
     }
     @ObservationIgnored var previewLongEdge = 2000
     @ObservationIgnored var renderPreviewLongEdge = 2000
+    @ObservationIgnored var wbProbeDisplayLongEdge: Int?
     enum CanvasProbeKind {
         case hsl, curve, whiteBalance, pointColor, maskRange, inspectionPin
     }

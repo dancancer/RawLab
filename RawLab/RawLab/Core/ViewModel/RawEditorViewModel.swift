@@ -311,6 +311,8 @@ final class RawEditorViewModel {
     @ObservationIgnored var hslSourceRevision: UInt64 = 1
     @ObservationIgnored var hslFrameRevision: UInt64 = 0
     @ObservationIgnored var acceptedPreviewRequest: PreviewRequest?
+    /// 画布在吸管开始前量出的显示长边，只供下一次白平衡取样使用。
+    @ObservationIgnored var wbProbeDisplayLongEdge: Int?
     @ObservationIgnored var acceptedPreviewFrameID: UUID? { didSet { if oldValue != acceptedPreviewFrameID { hslFrameRevision &+= 1 } } }
     @ObservationIgnored var committedPreviewSettings: RawSettings?
 
