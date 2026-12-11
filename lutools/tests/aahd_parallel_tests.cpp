@@ -131,7 +131,7 @@ std::vector<std::array<int, 3>> expectedCalls(int height, int workers) {
     const int batch = 2 * std::max(1, std::min(workers, bands));
     std::vector<std::array<int, 3>> calls;
     for (int first = 0; first < bands; first += batch)
-        calls.push_back({int(LIBRAW_PROGRESS_INTERPOLATE), first, bands});
+        calls.push_back({int(LIBRAW_PROGRESS_INTERPOLATE), first + 1, bands});
     return calls;
 }
 
@@ -149,7 +149,7 @@ void checkCancellation(const Shape& shape, Scene scene, int workers, const std::
         catch (LibRaw_exceptions error) { cancelled = error == LIBRAW_EXCEPTION_CANCELLED_BY_CALLBACK; }
         require(cancelled, "AAHD cancellation lost: " + label(shape, scene));
         require(progress.calls.size() == cancelAt, "AAHD continued after cancellation: " + label(shape, scene));
-        const int doneRows = std::min(shape.height, calls[cancelAt - 1][1] * kCoreRows);
+        const int doneRows = std::min(shape.height, (calls[cancelAt - 1][1] - 1) * kCoreRows);
         const auto actual = raw->pixelsCopy();
         const auto split = std::ptrdiff_t(doneRows) * shape.width * 4;
         require(std::equal(actual.begin(), actual.begin() + split, reference.begin()),

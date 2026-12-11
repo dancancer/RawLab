@@ -762,12 +762,15 @@ template <typename Progress> bool interpolate(LibRaw &libraw, Progress &&progres
   // 先分配全部临时内存；失败时与上游一样抛出且 image 未被改动。
   std::vector<std::unique_ptr<Window>> windows;
   WindowPool pool;
+  windows.reserve(concurrent);
+  pool.idle.reserve(concurrent);
   for (int k = 0; k < concurrent; ++k)
   {
-    windows.emplace_back(new Window(shared.nr_width));
-    if (!windows.back()->storage)
+    std::unique_ptr<Window> window(new Window(shared.nr_width));
+    if (!window->storage)
       throw LIBRAW_EXCEPTION_ALLOC;
-    pool.idle.push_back(windows.back().get());
+    pool.idle.push_back(window.get());
+    windows.push_back(std::move(window));
   }
   const auto release = [](void *pointer) { free(pointer); };
   std::unique_ptr<ushort, decltype(release)> halos(
@@ -837,7 +840,8 @@ template <typename Progress> bool interpolate(LibRaw &libraw, Progress &&progres
   {
     const int count = MIN(batchBands, bands - first);
     // 回调只在调用线程运行；取消时已完成的批次保留结果，与上游的部分结果语义一致。
-    progress(first, bands);
+    // 与 VNG 补丁相同：iteration 为本批首条带序号（从 1 开始），expected 为条带总数。
+    progress(first + 1, bands);
     // 写回前先为批内每条带快照光晕；批首的上方光晕取自上一批写回前的保存行。
     rawlab_libraw_parallel_for_each(count, [&](int k) {
       const int band = first + k;
