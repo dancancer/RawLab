@@ -168,6 +168,8 @@ int main(int argc, char** argv) {
         samePixels(process(processor, options), reference(path, 12, false, 1),
                    "enabled FBDD forces full-size AAHD processing despite half-size request");
         float previewEv = 0.0f;
+        requirePass(processor.estimatePreviewExposure(options, previewEv) == ErrorCode::Success,
+              "preview exposure estimate accepts AAHD with FBDD like process()");
         options.rawNoiseReduction = 3;
         requirePass(processor.estimatePreviewExposure(options, previewEv) == ErrorCode::InvalidFormat,
               "preview exposure estimate rejects an out-of-range FBDD level like process()");
