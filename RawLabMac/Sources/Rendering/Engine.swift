@@ -374,18 +374,34 @@ final class RenderEngine {
         PhotoInputClassification.isRasterInput(url)
     }
 
+    private static func usesThumbnailDisplayCache(edge: Int?) -> Bool {
+        guard let edge else { return false }
+        return edge <= MasterRecipePreviewPlan.thumbnailLongEdge
+    }
+
+    private func activeDisplayImage(forPreviewEdge edge: Int?, intent: sony2fuji_intent) -> DisplayImage? {
+        let previewEdge = intent == SONY2FUJI_INTENT_PREVIEW ? edge : nil
+        if Self.usesThumbnailDisplayCache(edge: previewEdge) {
+            return thumbnailDisplayCache?.image
+        }
+        return displayCache?.image
+    }
+
     private func withInput(_ url: URL, options: inout sony2fuji_render_options_v1,
                            operation: (inout sony2fuji_render_options_v1) -> sony2fuji_status) throws -> sony2fuji_status {
         if Self.isRasterInput(url) {
             let key = try RawWhiteBalanceCacheKey(url)
             let edge=options.intent==SONY2FUJI_INTENT_PREVIEW && options.preview_long_edge>0 ? Int(options.preview_long_edge) : nil
             let resolvedImage: DisplayImage
-            if let edge, edge <= 256 {
+            if let edge, Self.usesThumbnailDisplayCache(edge: edge) {
                 if thumbnailDisplayCache?.key != key || thumbnailDisplayCache?.edge != edge {
                     thumbnailDisplayCache = (key, edge, try DisplayImage(url, edge: edge, sources: hdrSources))
                 }
                 resolvedImage = thumbnailDisplayCache!.image
             } else {
+                if thumbnailDisplayCache?.key != key || edge == nil {
+                    thumbnailDisplayCache = nil
+                }
                 if displayCache?.key != key || displayCache?.edge != edge {
                     displayCache = (key,edge,try DisplayImage(url,edge:edge,sources:hdrSources))
                 }
@@ -1600,7 +1616,8 @@ final class RenderEngine {
                 guard sony2fuji_session_get_geometry_size(session, &nativeWidth, &nativeHeight) == SONY2FUJI_STATUS_OK else {
                     throw RenderError.failed(L10n.text("无效的几何参数"))
                 }
-                if raster, let cached = displayCache?.image, cached.isProxy, let sourceSize = cached.nativeSize {
+                if raster, let cached = activeDisplayImage(forPreviewEdge: edge, intent: plan.options.intent),
+                   cached.isProxy, let sourceSize = cached.nativeSize {
                     let native = try hdrNativeGeometrySize(sourceSize, geometry: settings.geometrySettings)
                     nativeWidth = UInt32(native.width); nativeHeight = UInt32(native.height)
                 }
@@ -1685,7 +1702,8 @@ final class RenderEngine {
         guard sony2fuji_session_get_geometry_size(session, &nativeWidth, &nativeHeight) == SONY2FUJI_STATUS_OK else {
             throw RenderError.failed(L10n.text("无效的几何参数"))
         }
-        if raster, let cached = displayCache?.image, cached.isProxy, let sourceSize = cached.nativeSize {
+        if raster, let cached = activeDisplayImage(forPreviewEdge: edge, intent: plan.options.intent),
+           cached.isProxy, let sourceSize = cached.nativeSize {
             let native = try hdrNativeGeometrySize(sourceSize, geometry: settings.geometrySettings)
             nativeWidth = UInt32(native.width); nativeHeight = UInt32(native.height)
         }

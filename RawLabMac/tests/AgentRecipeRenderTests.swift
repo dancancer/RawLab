@@ -81,10 +81,11 @@ private func writeJSON(_ value: [String: Any], to url: URL) throws {
     try data.write(to: url, options: .atomic)
 }
 
-private func inspectRecipe(_ data: Data, label: String, processing: ProcessingIdentity = .current) throws -> [String: Any] {
+private func inspectRecipe(_ data: Data, label: String, processing: ProcessingIdentity = .current,
+                           expectedSchemaVersion: Int = 5) throws -> [String: Any] {
     let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
-    try check((root["schema_version"] as? NSNumber)?.intValue == 5,
-              "\(label): agent emits schema_version 5")
+    try check((root["schema_version"] as? NSNumber)?.intValue == expectedSchemaVersion,
+              "\(label): agent emits schema_version \(expectedSchemaVersion)")
     let identity = try dictionary(root["processing"], "processing")
     try check(identity["family"] as? String == processing.family &&
               (identity["version"] as? NSNumber)?.intValue == processing.version &&
@@ -214,13 +215,14 @@ private func makeMixedSettings() -> Adjustments {
 
 private func runAgentParity(_ context: AgentRecipeContext, engine: RenderEngine, input: URL,
                             settings: Adjustments, lut: URL?, label: String, edge: Int = 257,
-                            previewCheck: Bool = false) throws -> URL {
+                            previewCheck: Bool = false, expectedSchemaVersion: Int = 5) throws -> URL {
     let apiOutput = context.root.appendingPathComponent("\(label)-api.png")
     let cliOutput = context.root.appendingPathComponent("\(label)-cli.png")
     let recipeURL = context.root.appendingPathComponent("\(label).json")
     let data = try engine.agentRecipe(input, settings: settings, lut: lut, output: apiOutput,
                                       exportLongEdge: edge)
-    let recipe = try inspectRecipe(data, label: label, processing: settings.processing)
+    let recipe = try inspectRecipe(data, label: label, processing: settings.processing,
+                                   expectedSchemaVersion: expectedSchemaVersion)
     do {
         _ = try engine.render(input, settings: settings, lut: lut, edge: nil, output: apiOutput,
                               exportLongEdge: edge)
@@ -426,7 +428,7 @@ struct AgentRecipeRenderTests {
         clamped.sharpening = 2
         let clampData = try cpu.agentRecipe(input, settings: clamped, lut: recipeLUT,
                                             output: root.appendingPathComponent("clamped.png"), exportLongEdge: 257)
-        let clampRecipe = try inspectRecipe(clampData, label: "core-clamp")
+        let clampRecipe = try inspectRecipe(clampData, label: "core-clamp", expectedSchemaVersion: 20)
         let clampTone = try dictionary(try dictionary(clampRecipe["edits"], "edits")["tone"], "edits.tone")
         let clampDetail = try dictionary(try dictionary(clampRecipe["edits"], "edits")["detail"], "edits.detail")
         let contrast = try number(clampTone["contrast"], "contrast")
@@ -453,7 +455,8 @@ struct AgentRecipeRenderTests {
         for strength in [0.0, 0.5, 1.0, 2.0] {
             recipeSettings.strength = strength
             let output = try runAgentParity(context, engine: cpu, input: input, settings: recipeSettings,
-                                            lut: recipeLUT, label: "recipe-\(Int(strength * 100))", edge: 257)
+                                            lut: recipeLUT, label: "recipe-\(Int(strength * 100))", edge: 257,
+                                            expectedSchemaVersion: 20)
             if strength == 1 { oneOutput = output }
         }
         guard let oneOutput else { throw fail("recipe 100% output was not captured") }
