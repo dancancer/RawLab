@@ -1,11 +1,14 @@
 #include "core/analog_internal.h"
+#include "core/analog_loader.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 
-#if defined(RAWLAB_HAS_ANALOG_STATIC)
-extern "C" void rawlab_analog_static_init(void);
+#if defined(__ANDROID__)
+#include <android/log.h>
 #endif
 
 namespace {
@@ -13,8 +16,10 @@ namespace {
 struct AnalogRegistry {
     std::recursive_mutex mutex;
     bool registered = false;
-    bool staticInitResolved = false;
+    bool engineResolved = false;
     rawlab_analog_v1 provider{};
+    // 只属于加载来的引擎；外部注册的提供者没有对应的设置函数。
+    rawlab_analog_set_assets_dir_fn setAssetsDir = nullptr;
 };
 
 AnalogRegistry& registry() {
@@ -22,18 +27,32 @@ AnalogRegistry& registry() {
     return *instance;
 }
 
-void ensureStaticInitializedLocked(AnalogRegistry& r) {
-    if (r.staticInitResolved) return;
-    r.staticInitResolved = true;
-#if defined(RAWLAB_HAS_ANALOG_STATIC)
-    rawlab_analog_static_init();
+void logEngineLoadFailure(const std::string& reason) {
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_WARN, "RawLabAnalog", "RawLab Analog: %s", reason.c_str());
+#else
+    std::fprintf(stderr, "RawLab Analog: %s\n", reason.c_str());
 #endif
+}
+
+// 只解析一次，之后不再重试；先注册的提供者已把 engineResolved 置位，加载器不会覆盖它。
+void ensureEngineResolvedLocked(AnalogRegistry& r) {
+    if (r.engineResolved) return;
+    r.engineResolved = true;
+    const sony2fuji::AnalogEngineLoad load = sony2fuji::loadAnalogEngine();
+    if (load.loaded) {
+        r.provider = load.provider;
+        r.setAssetsDir = load.setAssetsDir;
+        r.registered = true;
+    } else if (!load.libraryMissing) {
+        logEngineLoadFailure(load.reason);
+    }
 }
 
 bool copyActiveProvider(rawlab_analog_v1& out) {
     auto& r = registry();
     std::lock_guard<std::recursive_mutex> lock(r.mutex);
-    ensureStaticInitializedLocked(r);
+    ensureEngineResolvedLocked(r);
     if (!r.registered) return false;
     out = r.provider;
     return true;
@@ -63,31 +82,14 @@ char* duplicateProviderString(const rawlab_analog_v1& p, char* providerOwned) {
 } // namespace
 
 extern "C" int32_t sony2fuji_register_analog_extension(const rawlab_analog_v1* provider) {
-    if (!provider ||
-        provider->abi_version != RAWLAB_ANALOG_ABI_VERSION ||
-        provider->struct_size != sizeof(rawlab_analog_v1)) {
-        return RAWLAB_ANALOG_INVALID_ARGUMENT;
-    }
-    if ((provider->capabilities & RAWLAB_ANALOG_CAP_CPU) != 0u &&
-        (!provider->run_diffusion_cpu || !provider->run_film_cpu)) {
-        return RAWLAB_ANALOG_INVALID_ARGUMENT;
-    }
-    if ((provider->capabilities & RAWLAB_ANALOG_CAP_METAL) != 0u &&
-        (!provider->run_diffusion_metal || !provider->run_film_metal)) {
-        return RAWLAB_ANALOG_INVALID_ARGUMENT;
-    }
-    if ((provider->capabilities & RAWLAB_ANALOG_CAP_GLES) != 0u &&
-        (!provider->run_diffusion_gles || !provider->run_film_gles)) {
-        return RAWLAB_ANALOG_INVALID_ARGUMENT;
-    }
-    if ((provider->capabilities & RAWLAB_ANALOG_CAP_D3D11) != 0u &&
-        (!provider->run_diffusion_d3d11 || !provider->run_film_d3d11)) {
+    if (!provider || sony2fuji::validateAnalogProvider(*provider) != nullptr) {
         return RAWLAB_ANALOG_INVALID_ARGUMENT;
     }
     auto& r = registry();
     std::lock_guard<std::recursive_mutex> lock(r.mutex);
-    r.staticInitResolved = true;
+    r.engineResolved = true;
     r.provider = *provider;
+    r.setAssetsDir = nullptr;
     r.registered = true;
     return RAWLAB_ANALOG_OK;
 }
@@ -95,8 +97,9 @@ extern "C" int32_t sony2fuji_register_analog_extension(const rawlab_analog_v1* p
 extern "C" void sony2fuji_unregister_analog_extension(void) {
     auto& r = registry();
     std::lock_guard<std::recursive_mutex> lock(r.mutex);
-    r.staticInitResolved = true;
+    r.engineResolved = true;
     r.provider = {};
+    r.setAssetsDir = nullptr;
     r.registered = false;
 }
 
@@ -108,6 +111,20 @@ extern "C" int32_t sony2fuji_analog_available(uint32_t* out_capabilities) {
     }
     if (out_capabilities) *out_capabilities = p.capabilities;
     return 1;
+}
+
+extern "C" int32_t sony2fuji_analog_set_assets_dir(const char* dir) {
+    rawlab_analog_set_assets_dir_fn setAssetsDir = nullptr;
+    {
+        auto& r = registry();
+        std::lock_guard<std::recursive_mutex> lock(r.mutex);
+        ensureEngineResolvedLocked(r);
+        setAssetsDir = r.setAssetsDir;
+    }
+    if (!dir || !*dir) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    if (!setAssetsDir) return RAWLAB_ANALOG_UNAVAILABLE;
+    setAssetsDir(dir);
+    return RAWLAB_ANALOG_OK;
 }
 
 extern "C" int32_t sony2fuji_analog_copy_catalog_json(char** out_json) {

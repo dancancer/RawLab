@@ -3,10 +3,6 @@
 
 #include <string>
 
-#ifdef RAWLAB_HAS_ANALOG_STATIC
-extern "C" void rawlab_analog_set_assets_dir(const char* dir);
-#endif
-
 namespace {
 
 using rawlab::jni::newUtf8String;
@@ -37,13 +33,9 @@ Java_com_rawlab_android_engine_NativeAnalogBridge_nativeCapabilities(JNIEnv*, jc
 extern "C" JNIEXPORT void JNICALL
 Java_com_rawlab_android_engine_NativeAnalogBridge_nativeSetAssetsDir(JNIEnv* env, jclass, jstring jpath) {
     const std::string path = toStdString(env, jpath);
-#ifdef RAWLAB_HAS_ANALOG_STATIC
     if (!path.empty()) {
-        rawlab_analog_set_assets_dir(path.c_str());
+        (void)sony2fuji_analog_set_assets_dir(path.c_str());
     }
-#else
-    (void)path;
-#endif
 }
 
 extern "C" JNIEXPORT jstring JNICALL

@@ -10,12 +10,14 @@ extern "C" {
 // ============================================================================
 // RawLab Analog Extension C ABI (v1)
 //
-// Narrow, versioned extension seam allowing an optional external or statically
-// linked RawLab Analog module (physical optical diffusion + photochemical film
-// emulation + entitlement verification) to register CPU and native GPU hooks.
+// Narrow, versioned extension seam allowing an optional RawLab Analog engine
+// (physical optical diffusion + photochemical film emulation + entitlement
+// verification) to provide CPU and native GPU hooks. The core loads the engine
+// as a runtime library next to the core image (statically linked on iOS) and
+// resolves it on the first sony2fuji_analog_* call.
 //
 // Standalone open-source RawLab builds compile and pass all tests without any
-// external Analog provider registered.
+// Analog engine library present or provider registered.
 // ============================================================================
 
 #define RAWLAB_ANALOG_ABI_VERSION 1u
@@ -202,12 +204,31 @@ typedef struct rawlab_analog_v1 {
     );
 } rawlab_analog_v1;
 
-// Register or clear the process-wide RawLab Analog provider.
+// Engine library exports (v1), resolved by name. The entry fills *out_provider
+// and returns RAWLAB_ANALOG_OK; the table then passes the same abi_version /
+// struct_size / capability checks as sony2fuji_register_analog_extension.
+// The assets-dir setter is optional. The build marker is a string constant
+// beginning with RAWLAB_ANALOG_BUILD_MARKER_PREFIX.
+#define RAWLAB_ANALOG_ENTRY_SYMBOL_V1        "rawlab_analog_get_provider_v1"
+#define RAWLAB_ANALOG_SET_ASSETS_DIR_SYMBOL  "rawlab_analog_set_assets_dir"
+#define RAWLAB_ANALOG_BUILD_MARKER_SYMBOL_V1 "rawlab_analog_build_marker_v1"
+#define RAWLAB_ANALOG_BUILD_MARKER_PREFIX    "RAWLAB-ANALOG-BUILD-V1|"
+typedef int32_t (*rawlab_analog_get_provider_v1_fn)(rawlab_analog_v1* out_provider);
+typedef void (*rawlab_analog_set_assets_dir_fn)(const char* dir);
+
+// Register or clear the process-wide RawLab Analog provider. Either call also
+// marks the engine as resolved, so a provider registered before the first
+// sony2fuji_analog_* call takes precedence over the engine library.
 int32_t sony2fuji_register_analog_extension(const rawlab_analog_v1* provider);
 void sony2fuji_unregister_analog_extension(void);
 
 // Host-facing discovery, catalog, licensing, and cache trim helpers.
 int32_t sony2fuji_analog_available(uint32_t* out_capabilities);
+// Resolves the engine first. Forwards dir to the loaded engine's assets-dir
+// setter and returns RAWLAB_ANALOG_OK; NULL or empty dir returns
+// RAWLAB_ANALOG_INVALID_ARGUMENT; no engine or no exported setter returns
+// RAWLAB_ANALOG_UNAVAILABLE.
+int32_t sony2fuji_analog_set_assets_dir(const char* dir);
 int32_t sony2fuji_analog_copy_catalog_json(char** out_json);
 int32_t sony2fuji_analog_copy_license_status_json(char** out_json);
 int32_t sony2fuji_analog_activate_license(const char* token, char** out_status_json);

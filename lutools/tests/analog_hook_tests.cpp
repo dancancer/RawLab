@@ -190,7 +190,7 @@ void testRecipeRoundTrip() {
 }
 
 void testHooksOrderLicenseAndHostApi() {
-    // Unregister BEFORE any sony2fuji_analog_available() call: static init must NOT overwrite it.
+    // Unregister BEFORE any sony2fuji_analog_available() call: engine loading must NOT overwrite it.
     sony2fuji_unregister_analog_extension();
 
     uint32_t caps = 999u;

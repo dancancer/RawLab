@@ -35,6 +35,10 @@ struct AnalogOptions {
 // 已注册引擎时原样返回：缺入口或需要授权仍由 runAnalog* 报错。
 AnalogOptions analogOptionsForRender(const AnalogOptions& options);
 
+// 测试钩子：设了就只尝试这一个引擎库路径，传 nullptr 清除。注册表只解析一次引擎，
+// 所以必须在第一次调用任何 sony2fuji_analog_* 之前设置。
+void setAnalogLibraryPathForTesting(const char* path);
+
 uint32_t analogProviderCapabilities() noexcept;
 bool analogSupportsMetalGpu() noexcept;
 bool analogSupportsGlesGpu() noexcept;
