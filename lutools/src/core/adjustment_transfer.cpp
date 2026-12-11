@@ -2087,6 +2087,14 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
                 for (const auto& dep : kBaseDeps) {
                     if (!parsed.values.contains(dep)) { hasAll = false; break; }
                 }
+                if (hasAll) {
+                    for (const auto& f : adjustment_field_spec::kTransferFields) {
+                        if (isHslField(f.id) && !parsed.values.contains(f.id)) {
+                            hasAll = false;
+                            break;
+                        }
+                    }
+                }
                 if (hasAll && ver >= 4) {
                     for (const auto& f : adjustment_field_spec::kTransferFields) {
                         if ((isRefinementScalar(f.id) || isRefinementObject(f.id)) && !parsed.values.contains(f.id)) {

@@ -942,7 +942,6 @@ public enum AdjustmentTransfer {
             } else {
                 resultSettings.setTransferRecipe(nil); masterRecipeID = nil
                 let isParametricV5 = kind == "recipe" && (payload.source.recipe?.settingsVersion ?? 3) >= 5
-                    && MasterRecipe.recipe(for: id)?.lutFileName(forSettingsVersion: payload.source.recipe?.settingsVersion ?? 5) == nil
                 if context.storesLookOnSettings {
                     switch kind {
                     case "neutral": resultSettings.lutID = nil

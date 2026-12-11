@@ -1364,8 +1364,9 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 
         sync_schema = SyncPhotoEditArguments.model_json_schema()
         adj_keys = sync_schema["properties"]["adjustments"]["x_v014_adjustment_keys"]
-        for key in ("texture", "calibration", "point_color", "selective_color", "bw", "sharpen_v2", "film_optics", "photo_effects", "lens_correction"):
+        for key in ("texture", "calibration", "point_color", "selective_color", "bw", "sharpen_v2", "film_optics", "photo_effects", "lens_correction", "master_recipe_settings_version"):
             self.assertIn(key, adj_keys)
+        self.assertIn("master_recipe_settings_version", sync_schema["properties"]["adjustments"]["description"])
         v016_keys = sync_schema["properties"]["adjustments"]["x_v016_adjustment_keys"]
         self.assertEqual(v016_keys, ["local_masks", "spot_heal"])
         parsed_sync = SyncPhotoEditArguments(

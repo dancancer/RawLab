@@ -280,6 +280,21 @@ public struct Adjustments: Equatable, Codable {
 
     public func stage4NeutralSettings() -> Adjustments {
         var stage4 = self
+        if masterRecipe != nil {
+            let scale = recipeScale
+            stage4.exposure = min(5.0, max(-5.0, exposure * scale))
+            stage4.highlights = min(1.0, max(-1.0, highlights * scale))
+            stage4.shadows = min(1.0, max(-1.0, shadows * scale))
+            let tintOffset = tint * scale
+            if tintOffset != 0, let asShot = asShotWhiteBalance {
+                if stage4.whiteBalanceMode == .camera {
+                    stage4.temperature = asShot.temperature
+                }
+                stage4.tint = min(150.0, max(-150.0, asShot.tint + tintOffset))
+                stage4.whiteBalanceMode = .custom
+            }
+        }
+        stage4.calibrationSettings = renderCalibrationSettings
         stage4.lutID = nil
         stage4.masterRecipeID = nil
         stage4.masterRecipeSettingsVersion = 3

@@ -90,7 +90,7 @@ public struct MasterRecipe: Identifiable, Hashable, Codable {
         if version == 4 {
             return lutFileName != nil && v4Valid && calibration == nil && selectiveColor == nil && filmOptics == nil && grain == nil
         }
-        return v4Valid && calibration?.isValid == true && selectiveColor?.isValid == true
+        return lutFileName == nil && v4Valid && calibration?.isValid == true && selectiveColor?.isValid == true
             && filmOptics?.isValid == true && grain?.isValid == true
     }
 

@@ -96,7 +96,7 @@ public sealed record MasterRecipe(string Id, string Name, string Subtitle, strin
                 throw new InvalidDataException("Invalid master recipe version or refinements");
             return;
         }
-        if (Calibration == null || SelectiveColor == null || FilmOptics == null || Grain == null)
+        if (LutFileName != null || Calibration == null || SelectiveColor == null || FilmOptics == null || Grain == null)
             throw new InvalidDataException("Invalid master recipe version or refinements");
         Calibration.Validate();
         SelectiveColor.Validate();

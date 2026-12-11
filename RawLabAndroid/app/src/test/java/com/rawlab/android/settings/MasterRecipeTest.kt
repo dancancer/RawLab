@@ -116,6 +116,9 @@ class MasterRecipeTest {
         val invalidV5MissingGrain = org.json.JSONObject(java.io.File("../../Shared/fixtures/master-recipe-v5.json").readText())
         invalidV5MissingGrain.remove("grain")
         assertThrows(Exception::class.java) { MasterRecipe.decode(invalidV5MissingGrain) }
+        val invalidV5NonNullLut = org.json.JSONObject(java.io.File("../../Shared/fixtures/master-recipe-v5.json").readText())
+            .put("lutFileName", "takashi_yasui_zen.cube")
+        assertThrows(IllegalArgumentException::class.java) { MasterRecipe.decode(invalidV5NonNullLut) }
         val invalidV6 = org.json.JSONObject(java.io.File("../../Shared/fixtures/master-recipe-v5.json").readText())
             .put("settingsVersion", 6)
         assertThrows(IllegalArgumentException::class.java) { MasterRecipe.decode(invalidV6) }

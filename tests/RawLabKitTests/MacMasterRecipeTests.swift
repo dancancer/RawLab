@@ -411,6 +411,10 @@ final class MacMasterRecipeTests: XCTestCase {
         let v5Recipe = try JSONDecoder().decode(MasterRecipe.self, from: Data(contentsOf: v5URL))
         XCTAssertTrue(v5Recipe.isValid && v5Recipe.version == 5 && v5Recipe.lutFileName == nil)
         XCTAssertTrue(v5Recipe.legacyLutFileName != nil)
+        var hybridV5Obj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: v5URL)) as? [String: Any])
+        hybridV5Obj["lutFileName"] = "takashi_yasui_zen.cube"
+        let hybridV5 = try JSONDecoder().decode(MasterRecipe.self, from: try JSONSerialization.data(withJSONObject: hybridV5Obj))
+        XCTAssertFalse(hybridV5.isValid, "Version 5 master recipes must remain pure white-box (lutFileName == nil)")
 
         var state = Adjustments()
         state.temperature = 7800

@@ -93,6 +93,12 @@ internal static class MasterRecipeRefinementChecks
             File.ReadAllText(Path.Combine(RawLab.Windows.Tests.TestInputs.Repo(), "Shared/fixtures/master-recipe-v5.json")),
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
         v5.Validate();
+        try
+        {
+            (v5 with { LutFileName = "takashi_yasui_zen.cube" }).Validate();
+            throw new Exception("Hybrid v5 recipe with non-null LutFileName accepted");
+        }
+        catch (InvalidDataException) { }
         Check(v5.SettingsVersion == 5 && v5.LutFileName == null && v5.LutPath == null &&
             v5.LutPathForVersion(5) == null && v5.LegacyLutFileName == "takashi_yasui_zen.cube" &&
             v5.LegacyLutPath != null && v5.LutPathForVersion(4) == v5.LegacyLutPath && v5.IsLookAvailable(5),

@@ -426,8 +426,7 @@ public static class AdjustmentTransfer
             if(kind!="neutral" && context.AvailableLookIDs?.Contains(lookup)!=true) throw new AdjustmentTransferException(AdjustmentFailure.MissingLook,lookup);
             var recipeVersion=p.Source.Recipe?.SettingsVersion ?? 3;
             fullRecipe=kind=="recipe" && p.Fields.IsSupersetOf(AdjustmentFields.DependenciesForRecipe(recipeVersion));
-            var isParametricV5=kind=="recipe" && recipeVersion>=5 &&
-                MasterRecipe.Find(id)?.LutFileNameForVersion(recipeVersion)==null;
+            var isParametricV5=kind=="recipe" && recipeVersion>=5;
             s=s with {MasterRecipeID=fullRecipe ? id : null, MasterRecipeSettingsVersion=fullRecipe ? p.Source.Recipe!.SettingsVersion : 3};
             look=fullRecipe ? "recipe:"+id : kind switch {"neutral"=>null,"recipe"=>isParametricV5 ? null : "recipe-lut:"+id,"recipe_lut"=>"recipe-lut:"+id,"builtin"=>"builtin:"+id,_=>id};
         }

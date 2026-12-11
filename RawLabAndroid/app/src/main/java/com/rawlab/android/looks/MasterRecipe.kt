@@ -61,7 +61,7 @@ data class MasterRecipe(val id: String, val name: String, val subtitle: String, 
         require(settingsVersion in 3..5)
         require(lutFileName == null || lutFileName.isNotEmpty())
         require(legacyLutFileName == null || legacyLutFileName.isNotEmpty())
-        if (settingsVersion < 5) require(lutFileName != null)
+        if (settingsVersion < 5) require(lutFileName != null) else require(lutFileName == null)
         require(listOf(blackPoint, whitePoint, vibrance, clarity, dehaze, texture).all { it.isFinite() && it in -100f..100f })
     }
 
@@ -108,7 +108,7 @@ data class MasterRecipe(val id: String, val name: String, val subtitle: String, 
             }
             val lutFileName = optionalNonEmptyString("lutFileName")
             val legacyLutFileName = optionalNonEmptyString("legacyLutFileName")
-            if (version < 5) require(lutFileName != null)
+            if (version < 5) require(lutFileName != null) else require(lutFileName == null)
             val mixer = row.getJSONObject("hsl")
             val values = listOf("hue", "saturation", "lightness").flatMap { axis ->
                 val array = mixer.getJSONArray(axis)
