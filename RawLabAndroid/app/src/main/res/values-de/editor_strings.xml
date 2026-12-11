@@ -75,6 +75,7 @@
     <string name="analog_license_active">"Analog Pro aktiviert"</string>
     <string name="analog_license_clear">"Lizenz entfernen"</string>
     <string name="analog_license_cleared_ok">"Die Offline-Lizenz für Analog Pro wurde von diesem Gerät entfernt."</string>
+    <string name="analog_license_credential_store_unavailable">"Der Lizenzschlüssel konnte auf diesem Gerät nicht sicher gespeichert werden. Versuchen Sie es später erneut."</string>
     <string name="analog_license_dialog_desc">"Alle 52 optischen Diffusionsstufen und 20 Filmemulsionen bieten eine vollständige Live-Vorschau, und 2+2 ausgewählte Presets sind kostenlos exportierbar. Aktivieren Sie eine Offline-Pro-Lizenz für alle 52+20 Presets und erweiterte Exporte – lokale Ed25519-Prüfung ohne Internet."</string>
     <string name="analog_license_dialog_title">"RawLab Analog Pro Offline-Lizenz"</string>
     <string name="analog_license_empty_error">"Bitte fügen Sie zuerst einen Offline-Lizenzschlüssel ein (beginnt mit RLA1-)."</string>

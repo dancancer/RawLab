@@ -1,5 +1,6 @@
 package com.rawlab.android.editor.panels
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -639,6 +640,17 @@ private fun AnalogDropdownRow(
     }
 }
 
+/** 激活失败提示：资源 id 与可选的原因码参数。 */
+internal data class AnalogLicenseFailureText(@StringRes val resId: Int, val reason: String? = null)
+
+// 凭据库存不下授权码时单独说明原因；其他原因码照旧附在通用提示后。
+internal fun analogLicenseFailureText(reason: String): AnalogLicenseFailureText =
+    if (reason == AnalogBridge.CREDENTIAL_STORE_UNAVAILABLE) {
+        AnalogLicenseFailureText(R.string.analog_license_credential_store_unavailable)
+    } else {
+        AnalogLicenseFailureText(R.string.analog_license_failed, reason.ifEmpty { "invalid_token" })
+    }
+
 @Composable
 internal fun AnalogLicenseDialog(
     licenseVersion: Int,
@@ -743,10 +755,9 @@ internal fun AnalogLicenseDialog(
                                     feedbackIsError = false
                                     onLicenseChanged()
                                 } else {
-                                    feedback = context.getString(
-                                        R.string.analog_license_failed,
-                                        result.reason.ifEmpty { "invalid_token" },
-                                    )
+                                    val failure = analogLicenseFailureText(result.reason)
+                                    feedback = failure.reason?.let { context.getString(failure.resId, it) }
+                                        ?: context.getString(failure.resId)
                                     feedbackIsError = true
                                 }
                             } finally {

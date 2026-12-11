@@ -667,6 +667,7 @@
 "无法创建新的预设标识，请重试。" = "Could not create a new preset identifier. Try again.";
 "无法加入最近打开：%@" = "Could not add to recently opened: %@";
 "无法取得 RAW 原片，请在系统设置中授权访问这张照片后重试。" = "Unable to Retrieve the Original RAW. Authorize Access to This Photo in System Settings, Then Try Again.";
+"无法在本机安全保存授权码，请稍后重试。" = "Couldn't store the license code securely on this device. Try again later.";
 "无法导出诊断包。" = "Could not export the diagnostic package.";
 "无法导出错误日志。" = "Could not export the error log.";
 "无法恢复编辑草稿，已保留已应用的调整。" = "Unable to restore the edit draft; applied adjustments were kept.";

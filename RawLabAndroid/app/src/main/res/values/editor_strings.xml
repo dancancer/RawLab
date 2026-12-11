@@ -75,6 +75,7 @@
     <string name="analog_license_active">"Analog Pro Active"</string>
     <string name="analog_license_clear">"Remove License"</string>
     <string name="analog_license_cleared_ok">"Removed the Analog Pro offline license from this device."</string>
+    <string name="analog_license_credential_store_unavailable">"Couldn\'t store the license code securely on this device. Try again later."</string>
     <string name="analog_license_dialog_desc">"All 52 optical diffusion grades and 20 film stocks include full live preview, with 2+2 curated sampler presets free to export. Activate an offline Pro license to unlock all 52+20 presets and advanced darkroom export—verified locally with Ed25519, no internet required."</string>
     <string name="analog_license_dialog_title">"RawLab Analog Pro Offline License"</string>
     <string name="analog_license_empty_error">"Please paste an offline license token starting with RLA1-."</string>

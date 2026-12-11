@@ -75,6 +75,7 @@
     <string name="analog_license_active">"Analog Pro activé"</string>
     <string name="analog_license_clear">"Supprimer la licence"</string>
     <string name="analog_license_cleared_ok">"La licence hors ligne Analog Pro a été supprimée de cet appareil."</string>
+    <string name="analog_license_credential_store_unavailable">"Impossible d’enregistrer la clé de licence de façon sécurisée sur cet appareil. Réessayez plus tard."</string>
     <string name="analog_license_dialog_desc">"Les 52 filtres de diffusion optique et les 20 émulsions argentiques offrent un aperçu en direct complet, dont 2+2 recettes gratuites exportables. Activez une licence Pro hors ligne pour débloquer les 52+20 recettes et réglages avancés via vérification locale Ed25519, sans connexion."</string>
     <string name="analog_license_dialog_title">"Licence hors ligne RawLab Analog Pro"</string>
     <string name="analog_license_empty_error">"Veuillez d’abord coller un jeton de licence hors ligne commençant par RLA1-."</string>

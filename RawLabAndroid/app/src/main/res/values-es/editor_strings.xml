@@ -75,6 +75,7 @@
     <string name="analog_license_active">"Analog Pro activado"</string>
     <string name="analog_license_clear">"Eliminar licencia"</string>
     <string name="analog_license_cleared_ok">"Se eliminó la licencia sin conexión de Analog Pro de este dispositivo."</string>
+    <string name="analog_license_credential_store_unavailable">"No se pudo guardar la clave de licencia de forma segura en este dispositivo. Inténtalo de nuevo más tarde."</string>
     <string name="analog_license_dialog_desc">"Los 52 filtros de difusión óptica y las 20 emulsiones fílmicas incluyen vista previa completa, con 2+2 fórmulas gratuitas listas para exportar. Activa una licencia Pro sin conexión para desbloquear todas las 52+20 fórmulas y parámetros avanzados con verificación local Ed25519."</string>
     <string name="analog_license_dialog_title">"Licencia sin conexión de RawLab Analog Pro"</string>
     <string name="analog_license_empty_error">"Pega primero un código de licencia sin conexión que empiece por RLA1-."</string>

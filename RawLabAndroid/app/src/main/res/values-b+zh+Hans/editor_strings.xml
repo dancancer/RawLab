@@ -75,6 +75,7 @@
     <string name="analog_license_active">"Analog Pro 已激活"</string>
     <string name="analog_license_clear">"移除授权"</string>
     <string name="analog_license_cleared_ok">"已移除当前设备的 Analog Pro 离线授权。"</string>
+    <string name="analog_license_credential_store_unavailable">"无法在本机安全保存授权码，请稍后重试。"</string>
     <string name="analog_license_dialog_desc">"所有 52 档物理柔光与 20 款胶片乳剂均支持完整交互预览，精选 2+2 免费配方可直接导出；激活离线 Pro 授权后解锁全部 52+20 配方与高阶暗房导出，全程本地 Ed25519 验签，无需联网。"</string>
     <string name="analog_license_dialog_title">"RawLab Analog Pro 离线授权"</string>
     <string name="analog_license_empty_error">"请先粘贴离线授权码（以 RLA1- 开头）。"</string>

@@ -696,6 +696,7 @@
 "无法创建处理会话" = "Verarbeitungssitzung konnte nicht erstellt werden";
 "无法创建新的预设标识，请重试。" = "Es konnte keine neue Vorgabenkennung erstellt werden. Versuchen Sie es erneut.";
 "无法删除已下载的模型文件，请重试。" = "Die heruntergeladenen Modelldateien konnten nicht entfernt werden. Bitte erneut versuchen.";
+"无法在本机安全保存授权码，请稍后重试。" = "Der Lizenzschlüssel konnte auf diesem Gerät nicht sicher gespeichert werden. Versuchen Sie es später erneut.";
 "无法导出诊断包。" = "Das Diagnosepaket konnte nicht exportiert werden.";
 "无法恢复调整：%@" = "Anpassungen können nicht wiederhergestellt werden: %@";
 "无法显示处理结果" = "Verarbeitungsergebnisse können nicht angezeigt werden";

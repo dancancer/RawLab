@@ -11607,6 +11607,14 @@
     "ja": "ライセンス署名の検証に失敗しました。全文が正しくコピーされているかご確認ください。",
     "zh-Hans": "授权码签名校验失败，请检查是否完整复制。"
   },
+  "无法在本机安全保存授权码，请稍后重试。": {
+    "de": "Der Lizenzschlüssel konnte auf diesem Gerät nicht sicher gespeichert werden. Versuchen Sie es später erneut.",
+    "en": "Couldn't store the license code securely on this device. Try again later.",
+    "es": "No se pudo guardar la clave de licencia de forma segura en este dispositivo. Inténtalo de nuevo más tarde.",
+    "fr": "Impossible d’enregistrer la clé de licence de façon sécurisée sur cet appareil. Réessayez plus tard.",
+    "ja": "このデバイスにライセンスキーを安全に保存できませんでした。後でもう一度お試しください。",
+    "zh-Hans": "无法在本机安全保存授权码，请稍后重试。"
+  },
   "授权类型": {
     "de": "Lizenztyp",
     "en": "License Tier",

@@ -112,16 +112,7 @@ struct MacAnalogLicenseSheet: View {
             tokenInput = ""
         } else {
             feedbackIsError = true
-            switch result.status.reason {
-            case "expired":
-                feedbackMessage = L10n.text("此授权码已过期。")
-            case "version_unsupported":
-                feedbackMessage = L10n.text("此授权码不支持当前主版本。")
-            case "invalid_signature":
-                feedbackMessage = L10n.text("授权码签名校验失败，请检查是否完整复制。")
-            default:
-                feedbackMessage = L10n.text("授权码格式无效，应以 RLA1- 开头。")
-            }
+            feedbackMessage = L10n.text(result.status.activationFailureMessageKey)
         }
     }
 }

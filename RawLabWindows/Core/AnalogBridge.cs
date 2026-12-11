@@ -126,6 +126,9 @@ public static class AnalogBridge
         }
     }
 
+    // 激活成功但系统凭据库存不下授权码时返回的原因码，界面据此单独提示。
+    public const string CredentialStoreUnavailableReason = "credential_store_unavailable";
+
     public static (bool Ok, AnalogLicenseStatus Status) ActivateLicense(string rawToken)
     {
         var token = rawToken?.Trim() ?? "";
@@ -144,7 +147,7 @@ public static class AnalogBridge
                 // 凭据库不可用时不留明文，也不让本次会话处于已授权状态。
                 try { _ = Native.sony2fuji_analog_clear_license(); }
                 catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
-                return (false, AnalogLicenseStatus.Unlicensed with { Reason = "credential_store_unavailable" });
+                return (false, AnalogLicenseStatus.Unlicensed with { Reason = CredentialStoreUnavailableReason });
             }
             return (true, status);
         }

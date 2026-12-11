@@ -696,6 +696,7 @@
 "无法创建处理会话" = "Unable to create processing session";
 "无法创建新的预设标识，请重试。" = "Could not create a new preset identifier. Try again.";
 "无法删除已下载的模型文件，请重试。" = "Could not remove the downloaded model files. Please retry.";
+"无法在本机安全保存授权码，请稍后重试。" = "Couldn't store the license code securely on this device. Try again later.";
 "无法导出诊断包。" = "Could not export the diagnostic package.";
 "无法恢复调整：%@" = "Unable to restore adjustments: %@";
 "无法显示处理结果" = "Unable to display processing results";
