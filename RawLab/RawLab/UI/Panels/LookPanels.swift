@@ -130,6 +130,11 @@ extension ContentView {
                 .padding(.horizontal, 16)
                 .disabled(!viewModel.hasImage || editingLocked || workingSettings.masterRecipeID == nil)
         }
+        .onAppear { viewModel.setMasterRecipePreviewPanelVisible(true, settings: workingSettings) }
+        .onDisappear { viewModel.setMasterRecipePreviewPanelVisible(false, settings: workingSettings) }
+        .onChange(of: viewModel.masterRecipePreviewKey(for: workingSettings)) { _, _ in
+            viewModel.scheduleMasterRecipePreviews(for: workingSettings)
+        }
     }
 
     func masterRecipeButton(_ recipe: MasterRecipe?, width: CGFloat) -> some View {
@@ -148,7 +153,9 @@ extension ContentView {
             VStack(spacing: 6) {
                 // 图片区固定一格：有插图显示插图，没有插图（含"无配方"）才用图标代替
                 Group {
-                    if let url = recipe?.artworkURL(), let image = UIImage(contentsOfFile: url.path) {
+                    if let recipe, let live = viewModel.masterRecipePreviews[recipe.id] {
+                        Image(uiImage: live).resizable().scaledToFill()
+                    } else if let url = recipe?.artworkURL(), let image = UIImage(contentsOfFile: url.path) {
                         Image(uiImage: image).resizable().scaledToFit()
                     } else {
                         Image(systemName: "square.stack.3d.up").font(.title2)

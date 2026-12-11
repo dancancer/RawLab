@@ -366,7 +366,8 @@ final class RenderEngine {
         deinit { sony2fuji_release_buffer(&buffer) }
     }
     private var displayCache: (key: RawWhiteBalanceCacheKey, edge: Int?, image: DisplayImage)?
-    var cachedRasterBytes: Int { Int(displayCache?.image.buffer.size_bytes ?? 0) }
+    private var thumbnailDisplayCache: (key: RawWhiteBalanceCacheKey, edge: Int, image: DisplayImage)?
+    var cachedRasterBytes: Int { Int(displayCache?.image.buffer.size_bytes ?? 0) + Int(thumbnailDisplayCache?.image.buffer.size_bytes ?? 0) }
     private let hdrSources=HDRSourceCache.shared
 
     static func isRasterInput(_ url: URL?) -> Bool {
@@ -378,11 +379,20 @@ final class RenderEngine {
         if Self.isRasterInput(url) {
             let key = try RawWhiteBalanceCacheKey(url)
             let edge=options.intent==SONY2FUJI_INTENT_PREVIEW && options.preview_long_edge>0 ? Int(options.preview_long_edge) : nil
-            if displayCache?.key != key || displayCache?.edge != edge {
-                displayCache = (key,edge,try DisplayImage(url,edge:edge,sources:hdrSources))
+            let resolvedImage: DisplayImage
+            if let edge, edge <= 256 {
+                if thumbnailDisplayCache?.key != key || thumbnailDisplayCache?.edge != edge {
+                    thumbnailDisplayCache = (key, edge, try DisplayImage(url, edge: edge, sources: hdrSources))
+                }
+                resolvedImage = thumbnailDisplayCache!.image
+            } else {
+                if displayCache?.key != key || displayCache?.edge != edge {
+                    displayCache = (key,edge,try DisplayImage(url,edge:edge,sources:hdrSources))
+                }
+                resolvedImage = displayCache!.image
             }
-            if displayCache?.image.isHDR == false { hdrSources.clear() }
-            let image = displayCache!.image.buffer
+            if resolvedImage.isHDR == false { hdrSources.clear() }
+            let image = resolvedImage.buffer
             options.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER
             options.input_pixels = image.data.map(UnsafeRawPointer.init)
             options.input_width = image.width
@@ -991,7 +1001,6 @@ final class RenderEngine {
                                                    includeDenoise: true, aiDenoiseBlend: aiBlend,
                                                    outputSharpening: effectiveSharpening)
         try configureAI(enabled: activeSettings.aiDenoiseEnabled)
-        let allowsProxy = activeSettings.geometrySettings.isIdentity
         var options = sony2fuji_render_options_v1()
         options.version = UInt32(SONY2FUJI_RENDER_OPTIONS_V1_VERSION)
         options.struct_size = UInt32(MemoryLayout<sony2fuji_render_options_v1>.size)
@@ -1014,7 +1023,9 @@ final class RenderEngine {
             options.long_edge = UInt32(referenceLongEdge)
         }
         if let edge { options.preview_long_edge = UInt32(edge) }
-        options.interactive_preview = interactive && allowsProxy && output == nil ? 1 : 0
+        // Core enforces full-resolution RAW decode whenever geometry/atmosphere is active
+        // while keeping the WB matrix shortcut on warm full-res RAW caches.
+        options.interactive_preview = interactive && output == nil ? 1 : 0
         options.viewport_preview = viewportPreview && edge != nil && output == nil ? 1 : 0
         options.output_target = output == nil ? SONY2FUJI_TARGET_BUFFER : SONY2FUJI_TARGET_FILE
         if let output {

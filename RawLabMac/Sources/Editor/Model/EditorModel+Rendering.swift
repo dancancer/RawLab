@@ -351,12 +351,133 @@ extension EditorModel {
         launchNextRender()
         refreshBusy()
         startProcessingMigrationIfNeeded()
+        if !workerActive && masterRecipePreviewPanelVisible {
+            pumpNextMasterRecipePreview()
+        }
     }
 
     func refreshBusy() {
         busy = workerActive || scheduler.isBusy || viewportResizeWork != nil
         resumeHSLTargetKeys()
         resumeCurveTargetKeys()
+    }
+
+    var currentMasterRecipePreviewKey: MasterRecipePreviewKey? {
+        guard let file else { return nil }
+        return MasterRecipePreviewPlan.makeKey(
+            sourceID: "\(file.standardizedFileURL.path)#\(sourceRevision.uuidString)",
+            settings: geometryPreviewSettings,
+            isRaw: !RenderEngine.isRasterInput(file)
+        )
+    }
+
+    func setMasterRecipePreviewPanelVisible(_ visible: Bool) {
+        masterRecipePreviewPanelVisible = visible
+        if visible {
+            scheduleMasterRecipePreviews(immediate: true)
+        } else {
+            masterRecipePreviewDebounce?.cancel()
+            masterRecipePreviewDebounce = nil
+            masterRecipePreviewQueue.removeAll()
+            masterRecipePreviewCache.cancelInFlight()
+        }
+    }
+
+    func clearMasterRecipePreviews() {
+        masterRecipePreviewDebounce?.cancel()
+        masterRecipePreviewDebounce = nil
+        masterRecipePreviewQueue.removeAll()
+        masterRecipePreviewBatchKey = nil
+        masterRecipePreviewBatchGeneration = 0
+        masterRecipePreviewCache.clear()
+        if !settingsState.masterRecipePreviews.isEmpty {
+            settingsState.masterRecipePreviews = [:]
+        }
+    }
+
+    func scheduleMasterRecipePreviews(immediate: Bool = false) {
+        masterRecipePreviewDebounce?.cancel()
+        masterRecipePreviewDebounce = nil
+        guard let key = currentMasterRecipePreviewKey else {
+            clearMasterRecipePreviews()
+            return
+        }
+        guard masterRecipePreviewPanelVisible else {
+            if masterRecipePreviewCache.key != key {
+                clearMasterRecipePreviews()
+            }
+            return
+        }
+        guard let batch = masterRecipePreviewCache.prepare(for: key) else {
+            if settingsState.masterRecipePreviews.count != masterRecipePreviewCache.images.count {
+                settingsState.masterRecipePreviews = masterRecipePreviewCache.images
+            }
+            return
+        }
+        if settingsState.masterRecipePreviews.count != masterRecipePreviewCache.images.count {
+            settingsState.masterRecipePreviews = masterRecipePreviewCache.images
+        }
+        masterRecipePreviewBatchKey = key
+        masterRecipePreviewBatchGeneration = batch.generation
+        masterRecipePreviewQueue = batch.pending
+        if immediate {
+            pumpNextMasterRecipePreview()
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.masterRecipePreviewDebounce = nil
+            self.pumpNextMasterRecipePreview()
+        }
+        masterRecipePreviewDebounce = work
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + .milliseconds(MasterRecipePreviewPlan.refreshDebounceMilliseconds),
+            execute: work
+        )
+    }
+
+    func pumpNextMasterRecipePreview() {
+        guard masterRecipePreviewPanelVisible,
+              !masterRecipePreviewRunning,
+              !workerActive,
+              !scheduler.isBusy,
+              !scheduler.interacting,
+              let file,
+              let key = masterRecipePreviewBatchKey,
+              key == currentMasterRecipePreviewKey,
+              masterRecipePreviewCache.generation == masterRecipePreviewBatchGeneration,
+              !masterRecipePreviewQueue.isEmpty else { return }
+        let recipe = masterRecipePreviewQueue.removeFirst()
+        let generation = masterRecipePreviewBatchGeneration
+        let preview = MasterRecipePreviewPlan.previewSettings(from: geometryPreviewSettings, recipe: recipe)
+        let lut = recipe.lutURL()
+        let edge = MasterRecipePreviewPlan.thumbnailLongEdge
+        masterRecipePreviewRunning = true
+        queue.async { [weak self] in
+            guard let self else { return }
+            let rendered: NSImage? = (try? self.ensureEngine(forceRecreate: false)).flatMap { activeEngine in
+                guard let frame = try? activeEngine.render(
+                    file,
+                    settings: preview,
+                    lut: lut,
+                    edge: edge,
+                    interactive: true,
+                    viewportPreview: true,
+                    includeStatistics: false,
+                    includeClipping: false
+                ) else { return nil }
+                return NSImage(cgImage: frame.image, size: NSSize(width: frame.pixelWidth, height: frame.pixelHeight))
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.masterRecipePreviewRunning = false
+                if let rendered,
+                   self.masterRecipePreviewCache.accept(rendered, for: recipe.id, generation: generation, key: key) {
+                    self.settingsState.masterRecipePreviews = self.masterRecipePreviewCache.images
+                }
+                self.pumpNextMasterRecipePreview()
+            }
+        }
     }
 }
 

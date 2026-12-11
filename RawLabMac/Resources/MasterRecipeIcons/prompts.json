@@ -1,92 +1,106 @@
 {
-  "generator": "OpenAI built-in image_gen",
-  "created": "2026-10-11",
-  "packaging": "Original square images resized to 256x256 RGB PNG with sips; no creative post-processing.",
-  "purpose": "Original style illustrations, not actual LUT-rendered previews, photographer portraits, endorsements or reproductions of existing works.",
+  "generator": "RawLab image-generator (Direction 1 minimalist screen-printed film color cards)",
+  "created": "2026-12-10",
+  "packaging": "Original square 1:1 artworks standardized to 256x256 RGB PNG (sRGB); single source packaged into macOS, iOS, Android, and Windows.",
+  "purpose": "Abstract minimalist screen-printed style color-card icons used as static artwork in empty states, preset management, and decoding fallback before live photo recipe previews render (Direction 1 + Direction 3).",
   "assets": [
     {
       "recipeID": "hamada_daylight_v2",
       "file": "hamada_daylight_v2.png",
-      "sourceImage": "exec-b349a6e1-5e3c-4d66-81c4-140cc216bc7d.png",
-      "prompt": "Use case: photorealistic-natural\nAsset type: original square master-recipe thumbnail for a desktop photo editor\nPrimary request: an original photoreal editorial scene evoking an airy Japanese seaside home in broad summer daylight\nScene/backdrop: a quiet white Japanese seaside house with simple plaster walls, an open veranda, pale wood, and a glimpse of calm sea; expansive broad cyan-blue summer sky taking up the upper half\nSubject: the house and its bright coastal setting, no people\nStyle/medium: high-end natural-light architectural and lifestyle photography, understated editorial realism, soft matte finish\nComposition/framing: 1:1 square full-bleed composition, simple large readable shapes and strong silhouette at 64px, house placed low with generous sky, crisp but not busy\nLighting/mood: high-key soft matte daylight, cream highlights, gentle diffuse shadows, fresh quiet summer atmosphere\nColor palette: airy white, warm cream, pale wood, broad cyan-blue sky, restrained sea-blue accents\nMaterials/textures: softly textured plaster, sun-washed timber, subtle natural film grain, realistic glass and fabric\nText (verbatim): none\nConstraints: original fictional location, photographically believable, no text, no logos, no watermark, no border, no UI, no frame, no collage, no split panel\nAvoid: generic color swatches, abstract gradients, illustration, painterly treatment, oversaturation, harsh contrast, dramatic sunset, clutter, tiny details, people, vehicles, signage, named artist imitation, actual photographer likeness"
-    },
-    {
-      "recipeID": "takahiro_sakai_blue",
-      "file": "takahiro_sakai_blue.png",
-      "sourceImage": "exec-5e0d7c57-8276-416f-865e-4c18170ee48b.png",
-      "prompt": "Use case: photorealistic-natural\nAsset type: original square master-recipe thumbnail for a desktop photo editor\nPrimary request: an original close portrait of a fictional adult woman in white under clear blue daylight\nScene/backdrop: a clean sunlit outdoor setting with a softly defocused pale blue background, enough environmental daylight to feel real but no visible house or seascape\nSubject: fictional adult woman, shoulders-up close portrait, wearing a simple white linen top, natural expression, dark hair softly framing the face, clearly not a real person or public figure\nStyle/medium: high-end natural-light portrait photography, understated editorial realism, soft matte finish\nComposition/framing: 1:1 square full-bleed, face large and centrally readable at 64px, shoulders and white garment forming simple clear shapes, calm direct gaze, no clutter\nLighting/mood: clear blue daylight, translucent light-cyan shadows, fresh skin tones, soft highlights, gentle even contrast, airy and contemporary\nColor palette: white linen, fresh neutral skin, clear blue and translucent light-cyan shadows, restrained cool accents\nMaterials/textures: realistic skin texture, fine hair, softly woven linen, subtle natural film grain\nText (verbatim): none\nConstraints: original fictional adult subject, no text, no logos, no watermark, no border, no UI, no frame, no collage, no split panel\nAvoid: generic color swatches, abstract gradients, illustration, painterly treatment, oversaturation, beauty retouching, harsh studio light, warm golden color cast, landscape, house, sea horizon, multiple people, celebrity likeness, named artist imitation, actual photographer likeness"
-    },
-    {
-      "recipeID": "wilson_lee_golden",
-      "file": "wilson_lee_golden.png",
-      "sourceImage": "exec-7d5ca668-8862-471d-9d8c-286a18fedc4f.png",
-      "prompt": "Use case: photorealistic-natural\nAsset type: original square master-recipe thumbnail for a desktop photo editor\nPrimary request: an original sunlit California street scene with palms and a simple white building\nScene/backdrop: a quiet low-rise California neighborhood street lined with tall palm trees, a simple white stucco building with a broad facade and clean windows, a little sidewalk and dry planted verge\nSubject: the street, palm silhouettes, and white building; no people or cars\nStyle/medium: high-end natural-light travel and architectural photography, understated editorial realism, soft warm film\nComposition/framing: 1:1 square full-bleed composition, simple large readable shapes and strong silhouette at 64px, one or two palms framing the street with the white building clearly visible, calm balanced geometry\nLighting/mood: diffuse honey-gold sunlight, soft warm film, gentle haze-free shadows, relaxed late-afternoon warmth without a dramatic sunset\nColor palette: honey gold, warm white stucco, muted green palms, pale blue sky, soft gray pavement\nMaterials/textures: realistic stucco, palm fronds, weathered concrete, subtle natural film grain, believable travel photograph\nText (verbatim): none\nConstraints: original fictional street, no text, no logos, no watermark, no border, no UI, no frame, no collage, no split panel\nAvoid: generic color swatches, abstract gradients, illustration, painterly treatment, neon colors, harsh contrast, night scene, dramatic sunset, crowded traffic, multiple buildings competing for focus, people, cars, signage, named artist imitation, actual photographer likeness"
-    },
-    {
-      "recipeID": "withluke_epic",
-      "file": "withluke_epic.png",
-      "sourceImage": "exec-3fd04546-a257-4d73-8fd2-38e5c69e08ca.png",
-      "prompt": "Use case: photorealistic-natural\nAsset type: RawLabMac square recipe thumbnail\nPrimary request: an original photorealistic editorial landscape of a snow-covered mountain peak rising above a deep evergreen forest and drifting mountain mist, conveying an epic nature mood\nScene/backdrop: expansive alpine wilderness with layered fir and spruce forest below the summit, atmospheric mist in the valleys\nSubject: a single dominant snowy mountain peak above the tree line, clearly recognizable even at 64px\nStyle/medium: high-end nature photography, realistic natural textures, crisp but calm editorial color grading\nComposition/framing: square full-bleed composition, strong triangular peak near the upper center, forest and mist forming simple readable layers, no tiny busy details, no border\nLighting/mood: cool overcast mountain air with a small warm-gold shaft of sunlight touching the summit, quiet epic scale\nColor palette: muted cool green and cyan shadows, restrained slate and snow highlights, a small warm-gold summit accent\nMaterials/textures: real snow ridges, dense evergreen needles, soft atmospheric mist, believable distant depth\nText (verbatim): \"\"\nConstraints: original scene; square 1:1; full bleed; attractive at small thumbnail size; no labels, text, logos, watermark, interface, frame, border, or collage\nAvoid: illustration, painting, fantasy effects, artificial glow, oversaturated colors, people, buildings, vehicles, duplicated peaks, typography"
-    },
-    {
-      "recipeID": "daniel_casson_autumn",
-      "file": "daniel_casson_autumn.png",
-      "sourceImage": "exec-c38ee1a2-ff67-4b74-803e-8a3dce906d95.png",
-      "prompt": "Use case: photorealistic-natural\nAsset type: RawLabMac square recipe thumbnail\nPrimary request: an original photorealistic editorial English countryside scene with a small weathered stone cottage among ochre autumn fields and deep forest-green trees, with a classical countryside warmth\nScene/backdrop: gently rolling English rural fields in late autumn, a quiet low stone cottage nestled among mature trees, distant hedgerows and soft hills\nSubject: one clearly readable old stone cottage with a simple pitched roof, framed by ochre grasses and deep green woodland\nStyle/medium: high-end countryside photography with a classical, painterly warm earthy grade while retaining real photographic detail\nComposition/framing: square full-bleed composition, cottage placed slightly off center and visible at thumbnail size, broad simplified field shapes and tree masses, no border\nLighting/mood: soft late-afternoon autumn light, calm pastoral stillness, subtle amber highlights and long gentle shadows\nColor palette: ochre and muted russet fields, warm stone, deep forest green trees, subdued blue-gray sky, earthy classical balance\nMaterials/textures: believable rough limestone walls, weathered roof, dry grasses, leafy tree texture, damp autumn atmosphere\nText (verbatim): \"\"\nConstraints: original scene; square 1:1; full bleed; attractive at small thumbnail size; no labels, text, logos, watermark, interface, frame, border, or collage\nAvoid: obvious brush strokes, illustration, cartoon, fantasy, oversaturated orange, people, cars, fences dominating the frame, multiple cottages, typography"
-    },
-    {
-      "recipeID": "iwona_fairy_tale",
-      "file": "iwona_fairy_tale.png",
-      "sourceImage": "exec-8c658ab7-5a4c-4269-94b0-53a4834ec95d.png",
-      "prompt": "Use case: photorealistic-natural\nAsset type: RawLabMac square recipe thumbnail\nPrimary request: an original intimate woodland cottage garden with a small warm glowing window and soft golden ambient light, gentle storybook photographic warmth without literal fantasy\nScene/backdrop: quiet enclosed woodland garden at dusk, mossy path, cottage partly surrounded by ferns, shrubs, and dark green trees\nSubject: a modest woodland cottage with one warmly illuminated window, framed by garden foliage and a simple path, clearly readable at thumbnail size\nStyle/medium: intimate editorial nature photography with a gentle storybook warmth, real textures and believable optics, not an illustration\nComposition/framing: square full-bleed composition, cottage and glowing window slightly off center with a clear foreground path and dark tree framing, uncluttered silhouette, no border\nLighting/mood: soft gold window light spilling subtly into the blue-green dusk, quiet inviting calm, restrained shadows\nColor palette: dark forest green and moss, muted blue-green dusk shadows, warm soft gold around the window, subdued earthy browns\nMaterials/textures: old timber and plaster, moss, fern fronds, damp leaves, garden stones, natural glass glow, realistic depth of field\nText (verbatim): \"\"\nConstraints: original scene; square 1:1; full bleed; attractive at small thumbnail size; no labels, text, logos, watermark, interface, frame, border, or collage\nAvoid: literal fairytale fantasy, cartoon, painterly illustration, magical sparkles, exaggerated bloom, oversaturated colors, people, multiple cottages, typography"
-    },
-    {
-      "recipeID": "rkrkrk_cyberpunk",
-      "file": "rkrkrk_cyberpunk.png",
-      "sourceImage": "exec-4220c10d-4422-48c4-b9ee-7534d1d1a0b4.png",
-      "prompt": "Use case: photorealistic-natural\nAsset type: RawLabMac recipe thumbnail, square 1:1 full-bleed image\nPrimary request: An original editorial night photograph of a dense angular megacity, with city geometry as the dominant subject. Layered faceted towers, hard-edged elevated structures, intersecting ramps and narrow urban canyons create a bold geometric composition. A brilliant orange-lit architectural structure cuts through strong cool-cyan shadow, with only a tiny electric-purple accent light in the distance. High contrast, crisp readable forms and luminous reflections, designed to remain legible as a 256px recipe thumbnail.\nScene/backdrop: Dense futuristic night megacity, tightly composed with no open sky dominating the frame.\nSubject: Angular city architecture and hard geometry, orange-lit structure against cyan shadow.\nStyle/medium: Photorealistic editorial architectural night photography; original scene, not based on any artist's work.\nComposition/framing: Square 1:1, full bleed, strong diagonals and large bold shapes, clear focal structure, no border.\nLighting/mood: Hard contrast, brilliant warm orange key light, deep cool cyan shadows, tiny electric-purple accent.\nColor palette: Brilliant orange and cool cyan dominate; restrained tiny electric-purple accent.\nMaterials/textures: Glass, concrete, brushed metal, wet reflective surfaces, realistic atmospheric night detail.\nText (verbatim): none.\nConstraints: No lettering, signs, logos, watermark, UI, border, or recognizable brand; no people as focal subjects; no artist imitation; original photographic composition.\nAvoid: Readable text, signage, logos, brand names, decorative overlays, soft indistinct blur, pastel palette, orange-only scene, cyan-only scene."
-    },
-    {
-      "recipeID": "cinestill_800t",
-      "file": "cinestill_800t.png",
-      "sourceImage": "exec-15f0d46e-caf7-41b5-bb0e-69fcf247b013.png",
-      "prompt": "Use case: photorealistic-natural\nAsset type: RawLabMac recipe thumbnail, square 1:1 full-bleed image\nPrimary request: An original editorial night photograph of a simple roadside gas station or small roadside diner. One clear round red tungsten lamp is the focal point, glowing against deep cool-teal darkness. Keep the scene sparse and graphic so the red and teal are immediately distinguishable in a 256px recipe thumbnail.\nScene/backdrop: Quiet roadside at night, minimal surroundings, a simple gas station canopy or modest diner facade without branding.\nSubject: A single circular red tungsten lamp and a simple roadside structure.\nStyle/medium: Restrained cinematic film photography, subtle natural grain, realistic night exposure; original scene, not based on any artist's work.\nComposition/framing: Square 1:1, full bleed, large simple shapes, centered or slightly off-center circular lamp, clear silhouette, no border.\nLighting/mood: Deep cool-teal ambient darkness with a controlled red tungsten glow; calm, nocturnal, understated.\nColor palette: Clearly separated red and deep cool teal; restrained neutral blacks and charcoal; no orange-heavy wash.\nMaterials/textures: Weathered painted metal, glass, asphalt, faint moisture, realistic film texture and practical light falloff.\nText (verbatim): none.\nConstraints: No lettering, signs, logos, watermark, UI, border, readable brand, or recognizable chain; no artist imitation; original photographic composition.\nAvoid: Readable text, signage, logos, brand names, crowds, busy traffic, excessive colors, neon rainbow lighting, orange-dominated palette, indistinct blur."
-    },
-    {
-      "recipeID": "jungraphy_neon",
-      "file": "jungraphy_neon.png",
-      "sourceImage": "exec-ac065fe1-b089-4b79-a4ae-fb175bd4028d.png",
-      "prompt": "Use case: photorealistic-natural\nAsset type: RawLabMac recipe thumbnail, square 1:1 full-bleed image\nPrimary request: An original editorial photograph of a rainy Korean urban street at night. Cyan and pink-violet neon bars glow from the architecture and reflect clearly across the wet ground. The architecture must remain luminous and legible, with large readable shapes that survive at 256px. Pink and cyan dominate; avoid orange.\nScene/backdrop: Dense but intelligible Korean city street after rain, layered storefront architecture and narrow urban perspective, with no readable signage.\nSubject: Wet street, luminous architecture, cyan neon bars and pink-violet neon bars with strong mirrored reflections.\nStyle/medium: Photorealistic editorial night street photography with natural rain, realistic reflections and restrained cinematic grain; original scene, not based on any artist's work.\nComposition/framing: Square 1:1, full bleed, bold architectural masses and clear leading lines, wet foreground reflections visible, no border.\nLighting/mood: Luminous rainy night, crisp neon edges, high enough contrast to keep buildings and street structure legible.\nColor palette: Pink-violet and cyan are dominant and clearly separated; dark neutral architecture; no orange key light.\nMaterials/textures: Wet asphalt, rain droplets, reflective glass, concrete and metal facades, authentic urban surface detail.\nText (verbatim): none.\nConstraints: No readable signs, lettering, logos, watermark, UI, border, or recognizable brand; no artist imitation; original photographic composition.\nAvoid: Readable Korean or English text, signage, logos, brand names, orange or amber dominance, muddy reflections, overly dark architecture, heavy blur, neon rainbow palette."
-    },
-    {
-      "recipeID": "luizclas_portrait",
-      "file": "luizclas_portrait.png",
-      "sourceImage": "exec-b87a89fa-f52a-472d-9354-19f9f0fda6db.png",
-      "prompt": "Use case: photorealistic-natural. Create one original square full-bleed photographic thumbnail for a RAW photo color recipe. Subject: a fictional adult woman in a simple white blouse, three-quarter close portrait outdoors at golden hour, her dark hair catching a broad luminous gold rim, natural warm skin and deep clean shadows. Composition: face and golden hair edge fill most of the square, a quiet unblurred dark green background, strong shapes recognizable at 64 pixels. Grade: amber-gold highlights, warm peach skin, rich but controlled contrast, dimensional editorial portrait. Authentic photographic texture, not painted or vector artwork. No text, logos, signatures, watermark, frames, borders, UI or decorative overlays. No real photographer likeness or reproduction of an existing artwork. Do not imitate a named photographer."
-    },
-    {
-      "recipeID": "ivan_ivanchenko_twilight",
-      "file": "ivan_ivanchenko_twilight.png",
-      "sourceImage": "exec-7eb18130-e0d3-4738-bc4e-91043b0d7691.png",
-      "prompt": "Use case: photorealistic-natural. Create one original square full-bleed photographic thumbnail for a photo color recipe: intimate close portrait of a fictional adult woman outdoors at twilight beside a calm lake. Her face and shoulders form a large readable silhouette occupying two thirds of the square; simple uncluttered dusk environment, horizon and water still visible. Soft peach and warmgold last daylight on skin merges delicately into cool cyan-blue shadows and desaturated violet dusk. Low contrast, smooth adjacent color transitions, painterly editorial photographic grade but real skin and fabric textures, calm natural expression, dark hair and simple neutral garment. This must look distinctly softer and cooler than a golden-hour high-contrast portrait. No text, logos, signatures, watermark, borders, UI, collage or extra people. Do not reproduce an existing artwork or imitate a named photographer."
+      "monogram": "HM",
+      "label": "DAYLIGHT",
+      "palette": "Airy Japanese cyan sky, warm cream highlight, soft peach pastel tone"
     },
     {
       "recipeID": "takashi_yasui_zen",
       "file": "takashi_yasui_zen.png",
-      "sourceImage": "exec-54f5a226-f39f-4df3-8462-4fe4523322de.png",
-      "prompt": "Use case: photorealistic-natural. Asset type: square 1:1 master-recipe thumbnail for a photo editor. Create an original photoreal editorial photograph of a quiet minimalist Japanese architectural street, without imitating any named photographer or existing artwork. Compose strong planar concrete walls, a narrow pavement plane, and crisp geometric shadow shapes; one diagonal beam of warm sunlight cuts through deep cool cyan-black shade. Place one tiny anonymous adult pedestrian near the lower-right third for scale, clearly secondary. Calm, precise, uncluttered, subtle natural texture, architectural 50mm perspective. Make the large cyan shadow masses, warm beam, and small figure legible at 64px. Full bleed square. No text, logos, signature, watermark, UI, border, or collage."
+      "monogram": "TY",
+      "label": "ZEN",
+      "palette": "Deep architectural slate-cyan shadow, warm ivory diagonal daylight beam"
+    },
+    {
+      "recipeID": "takahiro_sakai_blue",
+      "file": "takahiro_sakai_blue.png",
+      "monogram": "SK",
+      "label": "AIRY",
+      "palette": "Translucent pale ice-blue shadow, clean high-key milk white"
+    },
+    {
+      "recipeID": "withluke_epic",
+      "file": "withluke_epic.png",
+      "monogram": "WL",
+      "label": "EPIC",
+      "palette": "Deep Nordic evergreen slate, cool alpine mist, restrained summit amber accent"
+    },
+    {
+      "recipeID": "daniel_casson_autumn",
+      "file": "daniel_casson_autumn.png",
+      "monogram": "DC",
+      "label": "AUTUMN",
+      "palette": "Warm ochre gold, russet earth, deep English woodland green"
     },
     {
       "recipeID": "billy_dinh_cinema",
       "file": "billy_dinh_cinema.png",
-      "sourceImage": "exec-dce571b5-9cca-4191-a521-38446686f2ec.png",
-      "prompt": "Use case: photorealistic-natural. Asset type: square 1:1 master-recipe thumbnail for a photo editor. Create an original cinematic editorial photograph of a New York crosswalk, without imitating any named photographer or existing artwork. Dense brick buildings, fire escapes, curb edges, and dark asphalt create a richly urban backdrop; one broad shaft of golden sunlight slices diagonally through the street. A single anonymous adult walking silhouette crosses inside the light, with dramatic deep shadows and high contrast. Keep the crosswalk stripe rhythm and golden beam as bold graphic anchors, readable at 64px. Photographic film-still realism, strong atmosphere, but no haze or clutter. Full bleed square. No text, logos, signature, watermark, UI, border, or collage."
+      "monogram": "BD",
+      "label": "CINEMA",
+      "palette": "Deep NYC asphalt charcoal, dramatic warm golden-amber light slash"
+    },
+    {
+      "recipeID": "rkrkrk_cyberpunk",
+      "file": "rkrkrk_cyberpunk.png",
+      "monogram": "RK",
+      "label": "CYBER",
+      "palette": "Electric cyan shadow, bold neon orange highlight, deep indigo night"
     },
     {
       "recipeID": "samalive_vintage",
       "file": "samalive_vintage.png",
-      "sourceImage": "exec-1b7f07dd-6e09-457b-9b19-8f1b83da3c2e.png",
-      "prompt": "Use case: photorealistic-natural. Asset type: square 1:1 master-recipe thumbnail for a photo editor. Create an original warm retro editorial photograph of a vintage street tram moving along a lively but simple city avenue, without imitating any named photographer or existing artwork. Let the rounded tram be the unmistakable central subject, framed by modest low-rise facades, overhead wires, and a few small anonymous pedestrians. Use glossy warm film rendering, rich green-brown shadows, golden cream highlights, gentle restrained grain, and clean readable shapes rather than busy detail. Make the tram silhouette and cream sunlight immediately recognizable at 64px. Full bleed square, balanced avenue perspective, inviting motion. No text, logos, signage lettering, signature, watermark, UI, border, or collage."
+      "monogram": "SA",
+      "label": "VINTAGE",
+      "palette": "Warm buttercream highlight, retro olive-teal shadow, gentle nostalgic matte"
+    },
+    {
+      "recipeID": "iwona_fairy_tale",
+      "file": "iwona_fairy_tale.png",
+      "monogram": "IW",
+      "label": "FAIRY",
+      "palette": "Deep woodland moss green, soft storybook amber glow, muted dusk blue"
+    },
+    {
+      "recipeID": "cinestill_800t",
+      "file": "cinestill_800t.png",
+      "monogram": "800T",
+      "label": "TUNGSTEN",
+      "palette": "Cool tungsten teal-blue shadow, red halation bloom core, nocturnal charcoal"
+    },
+    {
+      "recipeID": "wilson_lee_golden",
+      "file": "wilson_lee_golden.png",
+      "monogram": "WG",
+      "label": "GOLDEN",
+      "palette": "Honey-gold afternoon glow, warm stucco cream, muted coastal olive"
+    },
+    {
+      "recipeID": "luizclas_portrait",
+      "file": "luizclas_portrait.png",
+      "monogram": "LC",
+      "label": "PORTRAIT",
+      "palette": "Warm bronze-peach skin tone, luminous amber rim light, deep olive shadow"
+    },
+    {
+      "recipeID": "ivan_ivanchenko_twilight",
+      "file": "ivan_ivanchenko_twilight.png",
+      "monogram": "II",
+      "label": "TWILIGHT",
+      "palette": "Muted twilight violet-blue, delicate warm dusk peach, soft low-contrast pastel"
+    },
+    {
+      "recipeID": "jungraphy_neon",
+      "file": "jungraphy_neon.png",
+      "monogram": "JG",
+      "label": "NEON",
+      "palette": "Luminous electric cyan, magenta-violet rain reflection, deep night slate"
     }
   ]
 }

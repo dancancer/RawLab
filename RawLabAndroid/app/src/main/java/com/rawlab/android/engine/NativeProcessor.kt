@@ -133,6 +133,8 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
     private var rasterKey: Triple<String, Long, Long>? = null
     private var raster: DecodedRaster? = null
     private var rasterEdge = -1
+    private var thumbnailRaster: DecodedRaster? = null
+    private var thumbnailRasterEdge = -1
     private var rasterHDRSource: com.rawlab.android.photo.HDRSourceInfo? = null
     private var displayLensMetadata: DisplayLensMetadata? = null
     private data class SurfaceSizeKey(
@@ -753,6 +755,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
     @Synchronized
     internal fun releaseRasterCache() {
         raster?.close(); raster = null; rasterKey = null; rasterHDRSource = null; rasterEdge = -1
+        thumbnailRaster?.close(); thumbnailRaster = null; thumbnailRasterEdge = -1
         displayLensMetadata = null
         surfaceSizeCache.clear()
         if (handle != 0L) {
@@ -776,6 +779,15 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         }
         displayLensMetadata?.let { nativeSetDisplayLensMetadata(handle, it.names, it.numbers, it.sourceOrientation) }
         val hdr = rasterHDRSource
+        if (shouldUseThumbnailRasterSlot(hdr != null, edge)) {
+            if (thumbnailRaster == null || thumbnailRasterEdge != edge) {
+                val decoded = NativeHDRBridge.decode(input, checkNotNull(hdr), edge).use { DecodedRaster(it.sdrBitmap()) }
+                thumbnailRaster?.close()
+                thumbnailRaster = decoded
+                thumbnailRasterEdge = edge
+            }
+            return checkNotNull(thumbnailRaster)
+        }
         if (raster == null || (hdr != null && rasterEdge != 0 && rasterEdge != edge)) {
             val decoded = if (hdr == null) RasterImageDecoder.decode(input) else {
                 NativeHDRBridge.decode(input, hdr, edge).use { DecodedRaster(it.sdrBitmap()) }
@@ -929,7 +941,11 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         const val CPU = 0
         const val AUTO = 1
         const val FORCE = 2
+        internal const val THUMBNAIL_RASTER_MAX_EDGE = 256
         init { System.loadLibrary("rawlab-jni") }
+
+        internal fun shouldUseThumbnailRasterSlot(hasHdrGainMap: Boolean, edge: Int): Boolean =
+            hasHdrGainMap && edge in 1..THUMBNAIL_RASTER_MAX_EDGE
 
         fun supportsHardwareBufferDisplay(): Boolean =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && runCatching {

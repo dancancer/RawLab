@@ -492,6 +492,18 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         while (model.sharpenMaskOverlay == nil || model.sharpenMaskCacheBytes == 0) && Date() < maskDeadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
+        model.setMasterRecipePreviewPanelVisible(true)
+        model.scheduleMasterRecipePreviews(immediate: true)
+        let recipePreviewDeadline = Date().addingTimeInterval(30)
+        while model.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < recipePreviewDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        try check(model.masterRecipePreviews.count == MasterRecipe.allRecipes.count,
+                  "live master recipe previews render all 14 thumbnails off UI thread before reclaim")
+        let cachedHamadaPreview = model.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id]
+        model.scheduleMasterRecipePreviews(immediate: true)
+        try check(model.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id] === cachedHamadaPreview,
+                  "warm live master recipe preview cache is reused without re-rendering when baseline is unchanged")
 
         let beforeQueue = model.queue.sync {
             (hasOriginal: model.originalCache != nil,
@@ -534,6 +546,9 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(InspectionOverlayRenderer.shared.entryCount == 0, "reclaim clears InspectionOverlayRenderer")
         try check(model.sharpenMaskOverlay == nil && !model.sharpenMaskPreviewActive && model.sharpenMaskCacheBytes == 0,
                   "reclaim clears sharpen-mask preview cache")
+        try check(model.masterRecipePreviews.isEmpty,
+                  "reclaim clears live master recipe previews to static fallback")
+        model.setMasterRecipePreviewPanelVisible(false)
         try check(!afterQueue.hasOriginal && !afterQueue.hasGeometryRef && !afterQueue.hasEngine,
                   "reclaim clears render-queue caches and releases RenderEngine on the render queue")
         try check(HDRSourceCache.shared.bytes == 0, "reclaim clears shared HDRSourceCache")
@@ -1141,6 +1156,46 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                       "1:1 tile exact pixels remain identical after current-version save/reopen")
             try check(try OriginalFileIdentity(raw) == identity, "save/reopen leaves original RAW identity unchanged")
             print("PASS: Real RAW current-version save/reopen, exact proxy and native-size pixel parity")
+            // Live master-recipe thumbnail previews (Direction 3): render all 14 off-UI-thread,
+            // reuse the warm RAW cache with zero extra RAW decodes (both identity and rotated geometry),
+            // keep warm cache across recipe selection/strength changes, and clear on memory pressure & photo switch.
+            let decodesBeforeThumbnails = live.queue.sync { live.engine?.rawDecodeCount ?? 0 }
+            live.setMasterRecipePreviewPanelVisible(true)
+            let previewDeadline = Date().addingTimeInterval(30)
+            while live.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < previewDeadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            let decodesAfterThumbnails = live.queue.sync { live.engine?.rawDecodeCount ?? 0 }
+            try check(live.masterRecipePreviews.count == MasterRecipe.allRecipes.count,
+                      "live master recipe previews render all 14 thumbnails off UI thread")
+            try check(decodesAfterThumbnails == decodesBeforeThumbnails,
+                      "14 live master recipe thumbnails must reuse warm RAW cache with 0 extra RAW decodes (got \(decodesAfterThumbnails - decodesBeforeThumbnails))")
+            let cachedHamada = live.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id]
+            live.selectMasterRecipe(.takashiYasuiZen)
+            live.settings.strength = 0.5
+            live.scheduleMasterRecipePreviews(immediate: true)
+            try check(live.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id] === cachedHamada,
+                      "switching recipe and strength keeps warm live recipe preview cache")
+            // Non-identity geometry (90° rotation) must also reuse the warm full-res RAW cache with 0 extra RAW decodes.
+            live.settings.rotateGeometry(clockwise: true)
+            live.schedule(forceExact: true)
+            try Self.waitForRender(live, "rotated exact preview before live recipe thumbnails")
+            let decodesBeforeRotatedThumbnails = live.queue.sync { live.engine?.rawDecodeCount ?? 0 }
+            live.scheduleMasterRecipePreviews(immediate: true)
+            let rotatedPreviewDeadline = Date().addingTimeInterval(30)
+            while live.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < rotatedPreviewDeadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            let decodesAfterRotatedThumbnails = live.queue.sync { live.engine?.rawDecodeCount ?? 0 }
+            try check(live.masterRecipePreviews.count == MasterRecipe.allRecipes.count,
+                      "rotated RAW renders all 14 live master recipe thumbnails")
+            try check(decodesAfterRotatedThumbnails == decodesBeforeRotatedThumbnails,
+                      "rotated RAW 14 live master recipe thumbnails must incur 0 extra RAW decodes (got \(decodesAfterRotatedThumbnails - decodesBeforeRotatedThumbnails))")
+            live.reclaimPreviewCaches()
+            try check(live.masterRecipePreviews.isEmpty,
+                      "memory pressure reclaim immediately clears live master recipe previews to static fallback")
+            live.setMasterRecipePreviewPanelVisible(false)
+            print("PASS: Real RAW live master recipe previews render with 0 extra RAW decodes (identity + rotated), cache across recipe switches, and clear on memory pressure")
             let app = NSApplication.shared
             app.setActivationPolicy(.accessory)
             var fieldAppeared = false

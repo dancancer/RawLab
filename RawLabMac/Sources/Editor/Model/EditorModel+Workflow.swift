@@ -960,6 +960,7 @@ extension EditorModel {
                               hdrEdge: Int? = nil,hdrSource: MacReferenceSource? = nil,sdrFallback: Bool = false) {
         resetAITask()
         cancelViewportResize()
+        clearMasterRecipePreviews()
         committedEdit = restoredRecord
         let restored = restoredRecord.state
         editRevision = UUID()

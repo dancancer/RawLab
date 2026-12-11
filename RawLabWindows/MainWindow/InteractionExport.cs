@@ -645,6 +645,7 @@ public partial class MainWindow
         workspaceController.ActiveThumbnails.Clear();
         workspaceController.VisibleThumbnails.Clear();
         LibraryEntry.SharedThumbnailCache.Clear();
+        ClearMasterRecipePreviews();
         if (previewController.Scheduler.Busy || documentController.Exporting || !workspaceController.AiJob.Completion.IsCompleted)
         {
             e.Cancel = true;
@@ -676,6 +677,7 @@ public partial class MainWindow
             workspaceController.PhotoPreviewsInstance = null;
         }
         documentController.CloseFinished = true;
+        DisposeMasterRecipePreviews();
         previewController.Dispose();
         Closing -= WindowClosing;
         Close();

@@ -36,6 +36,7 @@ final class EditorModel {
         var selectedSelectiveColorBandIndex = 0
         var presetLibraryRevision: UInt64 = 0
         var gpuModePreference = MacGPUModePreference.current()
+        var masterRecipePreviews: [String: NSImage] = [:]
     }
 
     @Observable
@@ -1080,6 +1081,17 @@ final class EditorModel {
         get { settingsState.independentRecipeLookIDs }
         set { settingsState.independentRecipeLookIDs = newValue }
     }
+    var masterRecipePreviews: [String: NSImage] {
+        get { settingsState.masterRecipePreviews }
+        set { settingsState.masterRecipePreviews = newValue }
+    }
+    @ObservationIgnored var masterRecipePreviewCache = MasterRecipePreviewCache<NSImage>()
+    @ObservationIgnored var masterRecipePreviewPanelVisible = false
+    @ObservationIgnored var masterRecipePreviewDebounce: DispatchWorkItem?
+    @ObservationIgnored var masterRecipePreviewRunning = false
+    @ObservationIgnored var masterRecipePreviewQueue: [MasterRecipe] = []
+    @ObservationIgnored var masterRecipePreviewBatchKey: MasterRecipePreviewKey?
+    @ObservationIgnored var masterRecipePreviewBatchGeneration: UInt64 = 0
     var adjustmentOutcomes: [AdjustmentTransferOutcome] {
         get { documentState.adjustmentOutcomes }
         set { documentState.adjustmentOutcomes = newValue }
@@ -1250,7 +1262,7 @@ final class EditorModel {
         aiModelAccessCancellable?.cancel()
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
-        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel()
+        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel()
         viewportTileEngine.reset(forNewSource: true)
     }
 }
@@ -1279,6 +1291,7 @@ extension EditorModel {
         InspectionOverlayRenderer.shared.clear()
         clearSharpenMaskPreviewCache()
         clearMaskOverlayCache()
+        clearMasterRecipePreviews()
         clearDetailTiles(evictCache: true)
         queue.async { [weak self] in
             if let self {

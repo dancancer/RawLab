@@ -187,6 +187,9 @@ extension RawEditorViewModel {
                                 self.updateDetailRequest(detailRequest)
                             }
                         }
+                        if self.masterRecipePreviewPanelVisible {
+                            self.pumpNextMasterRecipePreview()
+                        }
                     }
                 }
             }

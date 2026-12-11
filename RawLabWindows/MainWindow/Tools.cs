@@ -1391,6 +1391,7 @@ public partial class MainWindow
                     skipButtons: toolPaletteBuilder.GroupSectionHeaders.Values);
         }
         finally { documentController.Syncing = false; }
+        SyncMasterRecipePreviews();
     }
 
     private void UpdateBusy()
@@ -1402,6 +1403,8 @@ public partial class MainWindow
         var renderFailed = documentController.RenderFailed;
 
         workspaceController.PhotoPreviewsInstance?.SetPaused(schedulerBusy || exporting || workspaceController.AiJob.State.IsRunning);
+        if (documentController.Ready && !documentController.Syncing && !documentController.Closing)
+            SyncMasterRecipePreviews();
         MenuCollection.IsEnabled = CollectionReturn.IsEnabled = !CollectionBusy;
         CollectionReturn.Visibility = workspaceController.Collection.CurrentID != null ? Visibility.Visible : Visibility.Collapsed;
         var exportReady = ShowsPhotoWorkspace && inspectorController.PendingAllReset == null && !AIBlocksOutput &&

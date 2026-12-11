@@ -149,11 +149,25 @@ internal class TestEditorApplication(private val root: File) : Application() {
     val sharedPrefsMap = ConcurrentHashMap<String, InMemorySharedPreferences>()
     val getSharedPreferencesCalls = CopyOnWriteArrayList<String>()
     val getSharedPreferencesThreadCalls = CopyOnWriteArrayList<Pair<String, String>>()
+    val componentCallbacks = CopyOnWriteArrayList<android.content.ComponentCallbacks>()
 
     override fun getFilesDir(): File = filesDirectory
     override fun getCacheDir(): File = cacheDirectory
     override fun getApplicationContext(): Context = this
     override fun getApplicationInfo(): ApplicationInfo = ApplicationInfo().apply { flags = 0 }
+    override fun registerComponentCallbacks(callback: android.content.ComponentCallbacks?) {
+        if (callback != null) componentCallbacks += callback
+    }
+    override fun unregisterComponentCallbacks(callback: android.content.ComponentCallbacks?) {
+        if (callback != null) componentCallbacks.remove(callback)
+    }
+    fun dispatchTrimMemory(level: Int) {
+        componentCallbacks.filterIsInstance<android.content.ComponentCallbacks2>().forEach { it.onTrimMemory(level) }
+    }
+    @Suppress("DEPRECATION")
+    fun dispatchLowMemory() {
+        componentCallbacks.forEach { it.onLowMemory() }
+    }
     override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
         getSharedPreferencesCalls += name
         getSharedPreferencesThreadCalls += name to Thread.currentThread().name
@@ -195,6 +209,13 @@ internal object TestBitmaps {
 internal class FakeRenderGateway(
     private val handler: (Work, RenderCancellation) -> WorkResult,
 ) : EditorRenderGateway {
+    var recipeThumbnailHandler: (
+        photo: ImportedPhoto,
+        settings: EditSettings,
+        gpuMode: Int,
+        edge: Int,
+        shouldContinue: () -> Boolean,
+    ) -> Bitmap? = { _, _, _, _, _ -> null }
     val performed = CopyOnWriteArrayList<Work>()
     val releaseDecodedRasterCalls = AtomicInteger()
     val closeCalls = AtomicInteger()
@@ -203,6 +224,14 @@ internal class FakeRenderGateway(
         performed += work
         return handler(work, cancellation)
     }
+
+    override fun renderRecipeThumbnail(
+        photo: ImportedPhoto,
+        settings: EditSettings,
+        gpuMode: Int,
+        edge: Int,
+        shouldContinue: () -> Boolean,
+    ): Bitmap? = recipeThumbnailHandler(photo, settings, gpuMode, edge, shouldContinue)
 
     override fun releaseDecodedRaster() {
         releaseDecodedRasterCalls.incrementAndGet()
@@ -400,6 +429,8 @@ internal class EditorViewModelTestHarness : AutoCloseable {
         sourceValidator: (ImportedPhoto) -> () -> Unit = { photo -> { check(photo.file.isFile) } },
         retainSystemPhoto: ((Uri) -> Uri)? = { it },
         ioDispatcherOverride: CoroutineDispatcher = ioDispatcher,
+        masterRecipePreviewDispatcher: CoroutineDispatcher = ioDispatcher,
+        masterRecipePreviewDebounceMs: Long = 0L,
     ): EditorDependencies {
         val editStore = EditorEditStore(File(app.filesDirectory, "edits"), editStoreFactory)
         val draftStore = EditorDraftStore(File(app.filesDirectory, "editor-draft"))
@@ -485,6 +516,8 @@ internal class EditorViewModelTestHarness : AutoCloseable {
                 )
             },
             viewportTilePlanner = tilePlanner,
+            masterRecipePreviewDispatcher = masterRecipePreviewDispatcher,
+            masterRecipePreviewDebounceMs = masterRecipePreviewDebounceMs,
         )
     }
 
@@ -559,6 +592,8 @@ internal class EditorViewModelTestHarness : AutoCloseable {
         detailDebounceDelayMs: Long = 50L,
         detailOverscanRing: Int = 0,
         sourceValidator: (ImportedPhoto) -> () -> Unit = { photo -> { check(photo.file.isFile) } },
+        masterRecipePreviewDispatcher: CoroutineDispatcher = ioDispatcher,
+        masterRecipePreviewDebounceMs: Long = 0L,
     ): EditorViewModel = onMain {
         EditorViewModel(
             app,
@@ -575,6 +610,8 @@ internal class EditorViewModelTestHarness : AutoCloseable {
                 detailDebounceDelayMs = detailDebounceDelayMs,
                 detailOverscanRing = detailOverscanRing,
                 sourceValidator = sourceValidator,
+                masterRecipePreviewDispatcher = masterRecipePreviewDispatcher,
+                masterRecipePreviewDebounceMs = masterRecipePreviewDebounceMs,
             ),
         )
     }
