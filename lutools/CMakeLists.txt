@@ -104,6 +104,7 @@ set(CORE_SOURCES
     src/core/noise_aware_sharpen.cpp
     src/core/wavelet_denoise.cpp
     src/core/noise_model.cpp
+    src/core/capture_sharpening.cpp
     src/core/eaw_hwy.cpp
     src/core/simd_hwy.cpp
     src/core/photo_effects.cpp
@@ -810,6 +811,13 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             LIBRARIES sony2fuji_core
             COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${RAWLAB_OPT_FLAG}
             LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+        rawlab_add_test(
+            NAME capture_sharpening
+            SOURCES tests/capture_sharpening_tests.cpp
+            LIBRARIES sony2fuji_core
+            COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${RAWLAB_OPT_FLAG}
+            LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
         rawlab_add_test(
             NAME wavelet_noise_model
