@@ -4,6 +4,8 @@ import com.rawlab.android.io.replaceFileAtomically
 import com.rawlab.android.editor.EditorAdjustmentRules
 import com.rawlab.android.editor.EditorResetContext
 import com.rawlab.android.editor.EditorResetScope
+import com.rawlab.android.engine.FilmEmulsionSettings
+import com.rawlab.android.engine.OpticalDiffusionSettings
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.StructuredSettingsCodec
@@ -31,10 +33,18 @@ internal object EditedPhotoPreviewKey {
                     analogAvailable = com.rawlab.android.engine.AnalogBridge.isAvailable()))
         } ?: false
 
-    fun create(source: String, settings: EditSettings, resources: String, edge: Int = EDGE, rendererVersion: Int = 1): String {
+    private fun hasEnabledAnalog(settings: EditSettings): Boolean =
+        OpticalDiffusionSettings.fromJson(settings.opticalDiffusionJson).enabled ||
+            FilmEmulsionSettings.fromJson(settings.filmEmulsionJson).enabled
+
+    /** 引擎可用性只影响含已启用 Analog 的照片；其他照片的键保持不变。 */
+    fun create(source: String, settings: EditSettings, resources: String, edge: Int = EDGE, rendererVersion: Int = 1,
+        analogAvailable: Boolean = com.rawlab.android.engine.AnalogBridge.isAvailable()): String {
         val hash = MessageDigest.getInstance("SHA-256")
-        for (part in listOf("edited-photo-preview-v1:$rendererVersion", source,
-            StructuredSettingsCodec.encode(settings, "photo_edit"), resources, edge.toString())) {
+        val parts = mutableListOf("edited-photo-preview-v1:$rendererVersion", source,
+            StructuredSettingsCodec.encode(settings, "photo_edit"), resources, edge.toString())
+        if (hasEnabledAnalog(settings)) parts += "analog-engine:$analogAvailable"
+        for (part in parts) {
             val bytes = part.toByteArray(Charsets.UTF_8)
             hash.update(ByteBuffer.allocate(8).putLong(bytes.size.toLong()).array()); hash.update(bytes)
         }
