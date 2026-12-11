@@ -103,6 +103,7 @@ set(CORE_SOURCES
     src/core/chroma_denoise.cpp
     src/core/noise_aware_sharpen.cpp
     src/core/wavelet_denoise.cpp
+    src/core/noise_model.cpp
     src/core/eaw_hwy.cpp
     src/core/simd_hwy.cpp
     src/core/photo_effects.cpp
@@ -765,7 +766,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         endif()
     endif()
     set(WAVELET_DIAGNOSTIC_TEST_SOURCES tests/wavelet_diagnostics_tests.cpp
-        src/core/wavelet_denoise.cpp src/core/color_converter.cpp)
+        src/core/wavelet_denoise.cpp src/core/noise_model.cpp src/core/color_converter.cpp)
     set(wavelet_diag_libs)
     if(SONY2FUJI_DENOISE_LIBRARIES)
         list(APPEND wavelet_diag_libs ${SONY2FUJI_DENOISE_LIBRARIES})
@@ -801,6 +802,13 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             NAME eaw_failure
             SOURCES tests/eaw_failure_tests.cpp
             LIBRARIES sony2fuji_core
+            LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+        rawlab_add_test(
+            NAME noise_model
+            SOURCES tests/noise_model_tests.cpp
+            LIBRARIES sony2fuji_core
+            COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${RAWLAB_OPT_FLAG}
             LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
         rawlab_add_test(
