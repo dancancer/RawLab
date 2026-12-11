@@ -288,6 +288,8 @@ struct EditRecipe {
     uint32_t schemaVersion = 1;
     sony2fuji_processing_version processingVersion = SONY2FUJI_PROCESSING_LEGACY;
     sony2fuji_x3f_mode x3fMode = SONY2FUJI_X3F_LEGACY;
+    // 配方根字段 raw_detail（schema 23）：v4 RAW 细节优化，缺省开；关只对处理版本 4 的 RAW 合法。
+    bool rawDetail = true;
     std::string inputPath;
     bool rasterInput = false;
     // HDR 配方使用独立的相对白平衡和处理版本。

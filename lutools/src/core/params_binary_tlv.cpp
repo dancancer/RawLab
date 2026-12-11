@@ -135,7 +135,7 @@ bool isLowerHex64(const std::string& value) noexcept {
 }
 
 bool isValidSdrSchemaVersion(uint32_t v) noexcept {
-    return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u || v == 20u || v == 21u || v == 22u;
+    return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u || v == 20u || v == 21u || v == 22u || v == 23u;
 }
 
 inline constexpr uint32_t kLocalMasksBlobVersion = 1u;
@@ -723,6 +723,7 @@ std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
     if (!state.isHdr) {
         fb.addU32(Tag::ProcessingVersion, static_cast<uint32_t>(state.processingVersion));
         fb.addU32(Tag::X3fMode, static_cast<uint32_t>(state.x3fMode));
+        if (!state.rawDetail) fb.addU32(Tag::RawDetail, 0u);
         fb.addBool(Tag::RasterInput, state.rasterInput);
     }
     fb.addUtf8(Tag::InputPath, state.inputPath);
@@ -1074,6 +1075,7 @@ bool decodeEditStateBinaryFrame(
             const bool sdrOnly =
                 t == Tag::ProcessingVersion ||
                 t == Tag::X3fMode ||
+                t == Tag::RawDetail ||
                 t == Tag::RasterInput ||
                 (tag >= 0x0102u && tag <= 0x0107u) ||
                 t == Tag::ExposureMode ||
@@ -1120,6 +1122,12 @@ bool decodeEditStateBinaryFrame(
             uint32_t v = 0;
             if (!readU32Val(v) || v > 1u) return fail("Invalid TAG_X3F_MODE");
             candidate.x3fMode = static_cast<X3fMode>(v);
+            break;
+        }
+        case Tag::RawDetail: {
+            uint32_t v = 0;
+            if (!readU32Val(v) || v > 1u) return fail("Invalid TAG_RAW_DETAIL");
+            candidate.rawDetail = v == 1u;
             break;
         }
         case Tag::InputPath: {

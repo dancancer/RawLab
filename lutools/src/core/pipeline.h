@@ -235,6 +235,7 @@ public:
     GpuFallbackReason gpuFallbackReason() const noexcept;
     const std::string& gpuError() const noexcept;
     uint64_t rawDecodeCount() const noexcept;
+    uint64_t previewAnchorEstimateCount() const noexcept;
     void didDecodeRaw() noexcept;
     uint64_t dehazeAnalysisBuilds() const noexcept;
     uint64_t clarityFieldBuilds() const noexcept;

@@ -529,6 +529,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             versions.push_back(20);
             versions.push_back(21);
             versions.push_back(22);
+            versions.push_back(23);
             std::cout << machineJson(envelope(command, {{"recipe_versions", versions},
                 {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "save_preset", "sync_photo_edit"}},
                 {"worker_protocol", 1},
@@ -537,6 +538,8 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 {"hdr",hdr},
                 {"x3f", {{"normal_available", sony2fuji_x3f_available() != 0},
                     {"recipe_min_version",7},{"modes",{"legacy","normal-v1"}}}},
+                {"raw_detail", {{"recipe_min_version",23},{"processing_version",4},{"modes",{"on","off"}},
+                    {"default","on"}}},
                 {"output_formats", formats}, {"exposure_modes", {"scene", "preview", "sensor"}},
                 {"geometry_operations", {"crop", "quarter_turns", "flip_horizontal", "flip_vertical", "straighten", "perspective"}},
                 {"edit_groups", {"exposure", "white_balance", "look", "geometry", "tone", "color", "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction", "local_masks", "spot_heal"}},

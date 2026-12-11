@@ -210,11 +210,11 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_capabilities_negotiate_hdr_recipe_versions(self):
         adapter = self.adapter(
-            FAKE_VERSIONS="1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22",
+            FAKE_VERSIONS="1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23",
             FAKE_COMMANDS="capabilities,validate_recipe,info,preview,export,analyze,print_transfer",
         )
         capabilities = await adapter.start()
-        expected = tuple(range(1, 23))
+        expected = tuple(range(1, 24))
         self.assertEqual(capabilities.recipe_versions, expected)
         self.assertEqual(capabilities.result["recipe_versions"], list(expected))
         self.assertEqual(capabilities.result["commands"], [

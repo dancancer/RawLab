@@ -54,6 +54,8 @@ enum class Tag : uint16_t {
     JpegQuality = 0x0008,
     OutputLongEdge = 0x0009,
     OutputSharpening = 0x000A,
+    // v4 RAW 细节优化：U32，0 关、1 开；缺省开，快照只在关闭时写出。
+    RawDetail = 0x000B,
 
     // 0x0100-0x011F: Looks & Master Recipe
     LookPath = 0x0100,

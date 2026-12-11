@@ -2456,6 +2456,14 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         )
     endforeach()
     rawlab_add_test(
+        NAME raw_detail
+        SOURCES tests/raw_detail_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core recipe raw ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
         NAME binary_params_api
         SOURCES tests/binary_params_api_tests.cpp
         INCLUDES src third_party
