@@ -75,9 +75,13 @@ extension EditorModel {
         return true
     }
 
+    /// 开源构建没有 Analog 引擎，前台不暴露物理柔光镜/胶片显影（数据保持原样）。
+    var adjustmentAnalogAvailable: Bool { AnalogBridge.isAvailable }
+
     var adjustmentContext: MacEditorAdjustmentContext {
         MacEditorAdjustmentContext(isRaw: !RenderEngine.isRasterInput(file),
-            defaultExposureMode: RenderEngine.isRasterInput(file) ? .sensor : Adjustments().exposureMode, neutralFilmID: "")
+            defaultExposureMode: RenderEngine.isRasterInput(file) ? .sensor : Adjustments().exposureMode, neutralFilmID: "",
+            analogAvailable: adjustmentAnalogAvailable)
     }
 
     func isAdjustmentModified(_ scope: EditorResetScope) -> Bool {

@@ -241,7 +241,6 @@ struct AdjustmentDock: View {
     private func groupButton(_ group: EditorAdjustmentGroup) -> some View {
         let active = model.isAdjustmentGroupExpanded(group)
         let changed = model.isAdjustmentModified(.group(group))
-            || (group == .looks && !model.settings.isHDREditing && !model.settings.isAnalogDefault)
         return Button { model.selectAdjustmentGroup(group) } label: {
             HStack(spacing: 3) {
                 Text(group.title).font(.system(size: 12, weight: .medium)).fixedSize()
