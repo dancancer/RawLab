@@ -588,6 +588,40 @@ inline EttrPair ettrScene() {
     return pair;
 }
 
+// Capture-sharpening edge (WP2): a 5-degree slanted edge from balanced 0.05 to 0.5, blurred by a Gaussian
+// optical PSF of std opticalSigma (pixels), 4x4 supersampled. The edge line passes through kEdgeCentre.
+inline constexpr double kEdgeAngleDeg = 5.0;
+inline constexpr std::array<double, 2> kEdgeCentre{192.3, 191.7};
+
+inline Scene slantedEdgeScene(const std::string& id, double opticalSigma) {
+    Scene scene = detail::blankScene(id, 384, 384);
+    const double angle = kEdgeAngleDeg * kPi / 180, nx = std::cos(angle), ny = -std::sin(angle);
+    for (int y = 0; y < scene.height; ++y)
+        for (int x = 0; x < scene.width; ++x) {
+            double v = 0;
+            for (int sy = 0; sy < 4; ++sy)
+                for (int sx = 0; sx < 4; ++sx) {
+                    const double d = (x + (sx + .5) / 4 - kEdgeCentre[0]) * nx + (y + (sy + .5) / 4 - kEdgeCentre[1]) * ny;
+                    v += .5 * std::erfc(-d / (opticalSigma * std::sqrt(2.0)));
+                }
+            v = .05 + .45 * v / 16;
+            scene.balanced[size_t(y) * size_t(scene.width) + size_t(x)] = {v, v, v};
+        }
+    detail::requireBelowBlend(scene);
+    return scene;
+}
+
+// Three neutral bands (balanced 0.05 / 0.18 / 0.5), 128 px wide, for flat-area noise checks.
+inline Scene flatBandsScene() {
+    Scene scene = detail::blankScene("flat_bands", 384, 384);
+    for (int y = 0; y < scene.height; ++y)
+        for (int x = 0; x < scene.width; ++x) {
+            const double v = x < 128 ? .05 : x < 256 ? .18 : .5;
+            scene.balanced[size_t(y) * size_t(scene.width) + size_t(x)] = {v, v, v};
+        }
+    return scene;
+}
+
 // Adds Poisson-Gaussian sensor noise (about 2% at raw 0.18, 0.4% read noise,
 // roughly ISO 6400) to each pixel's CFA channel only; the other two channels
 // keep the clean values and are never sampled by mosaicRggb().

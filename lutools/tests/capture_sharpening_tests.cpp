@@ -3,6 +3,7 @@
 #include "core/capture_sharpening.h"
 #include "core/cpu_executor.h"
 #include "core/processing_cancellation.h"
+#include "raw_frontend_quality_metrics.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -82,74 +83,13 @@ Image slantedEdge(double sigma, double noise, uint64_t seed) {
     return image;
 }
 
-struct EdgeMetrics { double mtf50 = 0, overshoot = 0, undershoot = 0; };
-
-// 与存档 wp2metrics.py 相同：0.25 像素分箱的 ESF，汉明窗 LSF，零填充到 4096 的 DFT。
-EdgeMetrics edgeMetrics(const Image& image) {
-    const double angle = 5 * 3.14159265358979323846 / 180, nx = std::cos(angle), ny = -std::sin(angle);
-    constexpr double step = .25;
-    constexpr int bins = 128;  // [-16, 16)
-    std::vector<double> sum(bins, 0), count(bins, 0);
-    for (int y = 65; y < image.height - 64; ++y) for (int x = 65; x < image.width - 64; ++x) {
-        const double d = (x + .5 - 192.3) * nx + (y + .5 - 191.7) * ny;
-        if (std::abs(d) >= 16) continue;
-        const int bin = int(std::floor((d + 16) / step));
-        sum[bin] += luminance(image, x, y);
-        count[bin] += 1;
-    }
-    std::vector<double> esf(bins), centers(bins);
-    for (int i = 0; i < bins; ++i) {
-        centers[i] = -16 + step * (i + .5);
-        esf[i] = count[i] > 0 ? sum[i] / count[i] : NAN;
-    }
-    for (int i = 0; i < bins; ++i) if (std::isnan(esf[i])) {
-        int lo = i, hi = i;
-        while (lo >= 0 && std::isnan(esf[lo])) --lo;
-        while (hi < bins && std::isnan(esf[hi])) ++hi;
-        esf[i] = lo < 0 ? esf[hi] : hi >= bins ? esf[lo] : esf[lo] + (esf[hi] - esf[lo]) * (i - lo) / double(hi - lo);
-    }
-    double low = 0, high = 0, nLow = 0, nHigh = 0;
-    for (int i = 0; i < bins; ++i) {
-        if (centers[i] > -12 && centers[i] < -6) { low += esf[i]; ++nLow; }
-        if (centers[i] > 6 && centers[i] < 12) { high += esf[i]; ++nHigh; }
-    }
-    low /= nLow;
-    high /= nHigh;
-    const double span = high - low;
-    double peak = -1e9, trough = 1e9;
-    for (int i = 0; i < bins; ++i) {
-        if (centers[i] >= 0 && centers[i] <= 6) peak = std::max(peak, esf[i]);
-        if (centers[i] >= -6 && centers[i] <= 0) trough = std::min(trough, esf[i]);
-    }
-    EdgeMetrics m;
-    m.overshoot = (peak - high) / span * 100;
-    m.undershoot = (low - trough) / span * 100;
-    std::vector<double> lsf(bins - 1);
-    for (int i = 0; i + 1 < bins; ++i) {
-        const double window = .54 - .46 * std::cos(2 * 3.14159265358979323846 * i / (bins - 2));
-        lsf[i] = (esf[i + 1] - esf[i]) * window;
-    }
-    auto mtf = [&](double frequency) {
-        double re = 0, im = 0;
-        for (size_t i = 0; i < lsf.size(); ++i) {
-            const double phase = -2 * 3.14159265358979323846 * frequency * step * double(i);
-            re += lsf[i] * std::cos(phase);
-            im += lsf[i] * std::sin(phase);
-        }
-        return std::hypot(re, im);
-    };
-    const double dc = mtf(0);
-    const double df = 1.0 / (4096 * step);
-    double previous = 1;
-    for (int k = 1; k * df <= 2; ++k) {
-        const double value = mtf(k * df) / dc;
-        if (value < .5) {
-            m.mtf50 = (k - 1) * df + (.5 - previous) * df / (value - previous);
-            break;
-        }
-        previous = value;
-    }
-    return m;
+// 与 raw_frontend_quality 门禁同一个斜边度量（raw_frontend_quality_metrics.h）。
+rawlab::quality::EdgeScore edgeMetrics(const Image& image) {
+    ImageData linear(image.width, image.height);
+    for (int y = 0; y < image.height; ++y) for (int x = 0; x < image.width; ++x)
+        linear.pixels[size_t(y) * image.width + x] =
+            RGB(image.at(x, y, 0) / 65535.f, image.at(x, y, 1) / 65535.f, image.at(x, y, 2) / 65535.f);
+    return rawlab::quality::edgeScore(linear, 5.0, 192.3, 191.7);
 }
 
 CaptureSharpeningStats run(Image& image, const CaptureClipMask* clip = nullptr, CaptureSharpeningParams params = {}) {
@@ -168,9 +108,9 @@ void edgeGetsSharperWithoutOvershoot() {
     const auto a = edgeMetrics(before), b = edgeMetrics(after);
     const double gain = b.mtf50 / a.mtf50 - 1;
     std::cout << "edge MTF50 " << a.mtf50 << " -> " << b.mtf50 << " (+" << gain * 100 << " %), overshoot "
-              << b.overshoot << " %, undershoot " << b.undershoot << " %\n";
+              << b.overshootPct << " %, undershoot " << b.undershootPct << " %\n";
     require(gain >= .15, "MTF50 gain below 15 %");
-    require(b.overshoot <= 5 && b.undershoot <= 5, "overshoot or undershoot above 5 %");
+    require(b.overshootPct <= 5 && b.undershootPct <= 5, "overshoot or undershoot above 5 %");
 }
 
 void flatNoiseIsNotAmplified() {

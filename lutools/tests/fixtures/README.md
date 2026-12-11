@@ -143,9 +143,12 @@ rather than demosaic traps:
 - a value-noise texture with luma detail down to a 4 px lattice and chroma only
   down to 16 px, plus a saturated version of the same luma;
 - bright highlight objects, an orange-red sky for exposing to the right (ETTR)
-  and a high-ISO noisy texture.
+  and a high-ISO noisy texture;
+- for v4 capture sharpening (WP2): a 5-degree neutral slanted edge from 0.05 to
+  0.5, blurred by an optical Gaussian of sigma 0.5 px and 0.35 px, each clean and
+  with the ISO 6400 CFA noise, plus three flat ISO 6400 bands (0.05 / 0.18 / 0.5).
 
-Every scene is a 256 x 256 uncompressed 16-bit DNG, little-endian with one
+Every scene except the 384 x 384 sharpening scenes is a 256 x 256 uncompressed 16-bit DNG, little-endian with one
 strip. Each scene exists as an RGGB CFA and as a LinearRaw ground truth; the
 demosaic scenes also have a LinearRaw bilinear baseline. The files carry
 ColorMatrix1 `{7374,-2389,-551, -5435,13162,2519, -1006,1795,6552}/10000`,
@@ -192,8 +195,17 @@ the relative noise budget is checked on real-photo crops outside ctest. v4 is
 worse than v3 on three scenes: `color_edges` about 3.9x, a known AAHD weakness
 on saturated slanted edges, `natural_texture` about 1.08x and
 `chroma_zone_plate` about 1.04x. v4 highlight and ETTR metrics are reported
-but not locked until its highlight handling changes. Use `--report <path>` to
-save the JSON report.
+but not locked until its highlight handling changes.
+
+`v4_detail` is v4 with the WP2 capture-sharpening stage (`raw_detail` on). It is
+judged against v4 under `vs_v4`: the slanted-edge MTF50 must rise by at least
+15% for both optical blurs (both gains are also locked within 3%), the clean
+edges may overshoot or undershoot by at most 5% of the step, and the flat ISO
+6400 bands may gain at most 10% luma noise. On the noisy sigma 0.5 px edge the
+stage overshoots by about 7.6% (v4 itself shows about 2.6% from noise alone);
+that value is locked within 3% as a regression, not a budget. `v4_detail`
+demosaic scores against the unsharpened truth are reported only. Use
+`--report <path>` to save the JSON report.
 
 The checker rejects unknown keys at every level, empty or non-object entries,
 and bounds without `expected`, `min` or `max`. `expected` requires a positive

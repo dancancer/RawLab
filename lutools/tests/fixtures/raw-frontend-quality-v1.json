@@ -34,6 +34,18 @@
       "noise.luma_rmse": {"expected": 2.70468, "rel_tol": 0.03},
       "noise.chroma_rmse": {"expected": 2.93959, "rel_tol": 0.03},
       "noise.blotch_rmse": {"expected": 0.708225, "rel_tol": 0.03}
+    },
+    "v4_detail": {
+      "vs_v4.edge_050.mtf50_gain": {"min": 0.15, "expected": 0.41348, "rel_tol": 0.03},
+      "vs_v4.edge_035.mtf50_gain": {"min": 0.15, "expected": 0.340161, "rel_tol": 0.03},
+      "sharpness.edge_050.overshoot_pct": {"max": 5},
+      "sharpness.edge_050.undershoot_pct": {"max": 5},
+      "sharpness.edge_035.overshoot_pct": {"max": 5},
+      "sharpness.edge_035.undershoot_pct": {"max": 5},
+      "vs_v4.flat_iso6400.luma_increase_005": {"max": 0.10},
+      "vs_v4.flat_iso6400.luma_increase_018": {"max": 0.10},
+      "vs_v4.flat_iso6400.luma_increase_050": {"max": 0.10},
+      "sharpness.edge_050_iso6400.overshoot_pct": {"expected": 7.56634, "rel_tol": 0.03}
     }
   },
   "orderings": [
