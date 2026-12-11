@@ -2,7 +2,6 @@
 #include "bsh_cli_report.h"
 #include "raw_info.h"
 #include "sony2fuji/edit_recipe.h"
-#include "sony2fuji/edit_recipe_transfer.h"
 #include "sony2fuji/gui_store.h"
 #include "sony2fuji/worker_session.h"
 #include "nlohmann/json.hpp"
@@ -691,7 +690,23 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 return 0;
             }
             if (printTransfer) {
-                const Json transfer = sony2fuji::recipeToTransferPayload(recipe);
+                // 走客户端同一个 C ABI 入口，拒绝时的状态和原因（如 v4 的 unsupported_version）与之一致。
+                sony2fuji_blob payload{}, failure{};
+                const auto status = sony2fuji_edit_recipe_to_transfer_payload_json(document.c_str(), &payload, &failure);
+                auto take = [](sony2fuji_blob& blob) {
+                    std::string text = blob.data ? std::string(static_cast<const char*>(blob.data), blob.size_bytes) : "";
+                    sony2fuji_release_blob(&blob);
+                    return text;
+                };
+                const std::string payloadText = take(payload), failureText = take(failure);
+                if (status != SONY2FUJI_STATUS_OK) {
+                    const Json reason = Json::parse(failureText, nullptr, false);
+                    const std::string message = reason.is_object() && reason.contains("reason")
+                        ? reason.value("reason", "") + ": " + reason.value("message", "")
+                        : std::string("Cannot build a transfer payload");
+                    return fail(statusCode(status), message, status);
+                }
+                const Json transfer = Json::parse(payloadText);
                 std::cout << (jsonOutput ? machineJson(envelope(command, transfer)) + "\n" : transfer.dump(2) + "\n");
                 return 0;
             }

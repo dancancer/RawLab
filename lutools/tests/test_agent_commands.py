@@ -383,6 +383,27 @@ class AgentCommands(unittest.TestCase):
                     saved = self.envelope(self.run_cli("--save-preset", "--request", request, "--json"), "save_preset")
                     self.assertEqual(saved["result"]["action"], "created")
 
+    def test_print_transfer_reports_unreleased_processing_version_like_the_c_abi(self):
+        # Transfers carry processing versions 1-3 until clients switch to v4. The C ABI answers
+        # v4 with SONY2FUJI_STATUS_UNSUPPORTED and reason unsupported_version; the CLI must too.
+        self.document = {
+            "schema_version": 5,
+            "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+            "input": {"path": "missing.ARW"},
+            "edits": {"exposure": {"mode": "scene"}},
+            "output": {"path": "edited.jpg", "format": "jpeg"},
+        }
+        self.write_recipe()
+        refused = self.envelope(self.run_cli("--recipe", self.recipe, "--print-transfer", "--json"),
+                                "print_transfer", "unsupported")
+        self.assertEqual(refused["error"]["status"], 2)
+        self.assertTrue(refused["error"]["message"].startswith("unsupported_version: "), refused["error"]["message"])
+        self.document["processing"]["version"] = 3
+        self.write_recipe()
+        transfer = self.envelope(self.run_cli("--recipe", self.recipe, "--print-transfer", "--json"),
+                                 "print_transfer")["result"]
+        self.assertEqual(transfer["source"]["processing_version"], 3)
+
     def test_hdr_oversized_long_edge_is_an_argument_error(self):
         capabilities = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]
         if 14 not in capabilities["recipe_versions"]:

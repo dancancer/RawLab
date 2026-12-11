@@ -356,7 +356,10 @@ pixels may change until clients switch to it, see
 [processing-version.md](processing-version.md)). All use quality `standard`.
 Unknown members, families, versions or quality values are rejected before
 rendering or creating output. The processing version is independent of
-`schema_version`, the result protocol and request v2.
+`schema_version`, the result protocol and request v2. Adjustment-transfer
+payloads still carry versions 1–3: `--print-transfer` and the C ABI refuse a
+version 4 recipe with status 2 (`unsupported`). The C ABI error reason is
+`unsupported_version`, and the CLI error message starts with it.
 
 Schemas 1–4 implicitly select processing version 1, continue rejecting the
 `processing` field, and normalize without adding it. An in-memory recipe with
