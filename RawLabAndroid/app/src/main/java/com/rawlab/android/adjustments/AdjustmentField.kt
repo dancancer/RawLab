@@ -141,6 +141,10 @@ enum class AdjustmentField(val id: String) {
     }
 
     companion object {
+        /** 需要 Analog 引擎的字段；没有引擎的构建不在界面、摘要和套用集合里出现。 */
+        val ANALOG = setOf(OPTICAL_DIFFUSION, FILM_EMULSION)
+        fun withoutUnavailableAnalog(fields: Set<AdjustmentField>, analogAvailable: Boolean): Set<AdjustmentField> =
+            if (analogAvailable) fields else fields - ANALOG
         val COMMON = entries.filterTo(linkedSetOf()) { it.group != "geometry" && !it.isHDROnly }
         val HDR_COMMON = setOf(EXPOSURE, CONTRAST, HIGHLIGHTS, SHADOWS, SATURATION, HDR_TEMPERATURE, HDR_TINT)
         val HDR_GEOMETRY = setOf(CROP_X, CROP_Y, CROP_WIDTH, CROP_HEIGHT, QUARTER_TURNS,

@@ -9,6 +9,8 @@ import kotlin.math.abs
 
 class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Locale = Locale.getDefault(),
     private val text: (String) -> String = { it }) {
+    /** 没有注册 Analog 引擎时为 false：分组与计数不列出物理柔光镜、胶片显影。 */
+    var analogAvailable: Boolean = true
     data class Group(val id: String, val fields: List<AdjustmentField>)
 
     val nativeSummary: JSONObject by lazy {
@@ -24,13 +26,14 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
         }
     }
     val groups get() = listOf("looks", "light", "color", "effects", "detail", "geometry").mapNotNull { id ->
-        fieldOrder.filter { it.group == id && it in payload.fields }.takeIf { it.isNotEmpty() }?.let { Group(id, it) }
+        fieldOrder.filter { it.group == id && it in payload.fields && (analogAvailable || it !in AdjustmentField.ANALOG) }.takeIf { it.isNotEmpty() }?.let { Group(id, it) }
     }
     val hasLocalMasks get() = payload.localMasks != null
     val localMaskLayerCount get() = payload.localMasks?.layers?.size ?: 0
     val hasSpotHeal get() = payload.spotHeal != null
     val spotHealItemCount get() = payload.spotHeal?.items?.size ?: 0
-    val count get() = nativeSummary.optInt("count", payload.fields.size + (if (hasLocalMasks) 1 else 0) + (if (hasSpotHeal) 1 else 0))
+    private val hiddenCount get() = if (analogAvailable) 0 else payload.fields.count { it in AdjustmentField.ANALOG }
+    val count: Int get() = nativeSummary.optInt("count", payload.fields.size + (if (hasLocalMasks) 1 else 0) + (if (hasSpotHeal) 1 else 0)) - hiddenCount
     val includesGeometry get() = nativeSummary.optBoolean("includes_geometry", payload.fields.any { it.group == "geometry" })
     val recipeNote get() = payload.source.recipe?.let {
         format("以下为配方逻辑值；强度为 %s。部分范围会按此强度换算。", number(it.strength * 100) + "%")
