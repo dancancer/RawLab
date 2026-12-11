@@ -7,6 +7,11 @@ import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.abs
 
+/** 面向用户的项数：没有 Analog 引擎时不计入物理柔光镜、胶片显影。 */
+fun AdjustmentPayload.transferItemCount(analogAvailable: Boolean): Int =
+    AdjustmentField.withoutUnavailableAnalog(fields, analogAvailable).size +
+        (if (localMasks != null) 1 else 0) + (if (spotHeal != null) 1 else 0)
+
 class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Locale = Locale.getDefault(),
     private val text: (String) -> String = { it }) {
     /** 没有注册 Analog 引擎时为 false：分组与计数不列出物理柔光镜、胶片显影。 */

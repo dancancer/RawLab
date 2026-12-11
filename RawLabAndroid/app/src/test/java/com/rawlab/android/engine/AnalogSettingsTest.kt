@@ -10,6 +10,7 @@ import com.rawlab.android.adjustments.AdjustmentTransfer
 import com.rawlab.android.adjustments.AdjustmentTransferContext
 import com.rawlab.android.adjustments.AdjustmentTransferException
 import com.rawlab.android.adjustments.AdjustmentValue
+import com.rawlab.android.adjustments.transferItemCount
 import com.rawlab.android.editor.AdjustmentGroup
 import com.rawlab.android.editor.EditorAdjustmentGroup
 import com.rawlab.android.editor.EditorAdjustmentRules
@@ -336,5 +337,28 @@ class AnalogSettingsTest {
         val ready = EditorAdjustmentRules.prepareReset(scope, mixed, ctx(false)) as EditorResetResult.Ready
         assertEquals(analogEdits.opticalDiffusionJson, ready.candidate.opticalDiffusionJson)
         assertEquals(analogEdits.filmEmulsionJson, ready.candidate.filmEmulsionJson)
+    }
+
+    @Test
+    fun transferItemCountExcludesAnalogWithoutEngine() {
+        val ctx = AdjustmentTransferContext("src.ARW", isRaw = true)
+        val mixed = AdjustmentTransfer.capture(AdjustmentScope.Custom(setOf(AdjustmentField.EXPOSURE) + AdjustmentField.ANALOG),
+            analogEdits.copy(exposure = 0.5f), ctx)
+        assertEquals(3, mixed.transferItemCount(analogAvailable = true))
+        assertEquals(1, mixed.transferItemCount(analogAvailable = false))
+    }
+
+    @Test
+    fun analogOnlyPayloadShowsZeroItemsAndAppliesAsEmptyScopeWithoutEngine() {
+        val ctx = AdjustmentTransferContext("src.ARW", isRaw = true)
+        val onlyAnalog = AdjustmentTransfer.capture(AdjustmentScope.Custom(AdjustmentField.ANALOG), analogEdits, ctx)
+        assertEquals(2, onlyAnalog.transferItemCount(analogAvailable = true))
+        assertEquals(0, onlyAnalog.transferItemCount(analogAvailable = false))
+        val hidden = AdjustmentSummary(onlyAnalog, java.util.Locale.ENGLISH).also { it.analogAvailable = false }
+        assertTrue(hidden.groups.isEmpty())
+        val error = runCatching {
+            AdjustmentTransfer.prepare(onlyAnalog, EditSettings(), AdjustmentTransferContext("dst.ARW", isRaw = true, analogAvailable = false))
+        }.exceptionOrNull() as? AdjustmentTransferException
+        assertEquals(AdjustmentFailure.EMPTY_SCOPE, error?.reason)
     }
 }
