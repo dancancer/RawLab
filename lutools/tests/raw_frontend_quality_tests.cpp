@@ -3,6 +3,7 @@
 #include "test_harness.h"
 #include "sony2fuji/raw_processor.h"
 
+#include <libraw/libraw.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -174,6 +176,66 @@ double meanAbsDifference(const ImageData& a, const ImageData& b) {
     return sum / (3.0 * double(a.pixels.size()));
 }
 
+std::vector<char> readBytes(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (!in.good() && !in.eof()) throw std::runtime_error("cannot read " + file.u8string());
+    return bytes;
+}
+
+// LibRaw's post-demosaic 16-bit camera image with the explicit parameters of
+// raw_demosaic_tests' reference(); only quality and highlight mode vary.
+// Decoding from memory avoids narrow-path issues on Windows.
+std::vector<uint16_t> libRawImage(const std::vector<char>& bytes, int quality, int highlight) {
+    auto raw = std::make_unique<LibRaw>();
+    auto& params = raw->imgdata.params;
+    params.use_camera_matrix = 3;
+    params.use_camera_wb = 1;
+    params.use_auto_wb = 0;
+    if (raw->open_buffer(bytes.data(), bytes.size()) != LIBRAW_SUCCESS || raw->unpack() != LIBRAW_SUCCESS)
+        throw std::runtime_error("LibRaw cannot unpack a generated CFA");
+    raw->adjust_to_raw_inset_crop(3);
+    params.user_qual = quality;
+    params.half_size = 0;
+    params.fbdd_noiserd = 0;
+    params.output_color = 0;
+    params.output_bps = 16;
+    params.no_auto_bright = 1;
+    params.no_auto_scale = 0;
+    params.adjust_maximum_thr = 0;
+    params.highlight = highlight;
+    params.gamm[0] = params.gamm[1] = 1;
+    params.bright = 1;
+    params.exp_correc = 0;
+    if (raw->dcraw_process() != LIBRAW_SUCCESS) throw std::runtime_error("LibRaw cannot process a generated CFA");
+    const auto& sizes = raw->imgdata.sizes;
+    const uint16_t* first = &raw->imgdata.image[0][0];
+    return std::vector<uint16_t>(first, first + size_t(sizes.iwidth) * size_t(sizes.iheight) * 4);
+}
+
+// Keeping the input at or below 0.85 is not enough by itself: demosaic
+// overshoot can push interpolated values past balanced white (1.0) after
+// interpolation, where highlight=2 blending would then alter them. Require
+// blend-on and blend-off output to be identical for every demosaic LibRaw can
+// select (AHD = v1, VNG = v3, DHT).
+void requireNoHighlightBlend(const std::filesystem::path& cfaFile, const std::string& id) {
+    const auto bytes = readBytes(cfaFile);
+    for (const auto& [quality, name] : {std::pair<int, const char*>{3, "AHD"}, {1, "VNG"}, {11, "DHT"}}) {
+        const auto blended = libRawImage(bytes, quality, 2);
+        const auto unclipped = libRawImage(bytes, quality, 1);
+        size_t changed = 0;
+        int largest = 0;
+        for (size_t i = 0; i < blended.size() && blended.size() == unclipped.size(); ++i)
+            if (blended[i] != unclipped[i]) {
+                ++changed;
+                largest = std::max(largest, std::abs(int(blended[i]) - int(unclipped[i])));
+            }
+        if (changed) std::cout << id << ' ' << name << ": " << changed << " samples blended, max " << largest << '\n';
+        requirePass(blended.size() == unclipped.size() && changed == 0,
+                    id + " " + name + " output is untouched by highlight blending");
+    }
+}
+
 void selfCheck() {
     TempDir dir;
     Decoder decoder;
@@ -188,6 +250,7 @@ void selfCheck() {
     for (const auto& scene : demosaicScenes()) {
         requirePass(maxBalanced(scene) <= 0.85, scene.id + " stays below the highlight blend threshold");
         const auto [cfa, truth] = decodeBoth(scene, "");
+        requireNoHighlightBlend(dir.path() / (scene.id + "_cfa.dng"), scene.id);
         if (scene.id == "natural_texture") {
             const double difference = meanAbsDifference(cfa, truth);
             std::cout << "natural_texture CFA vs LinearRaw mean abs difference " << difference << '\n';
@@ -240,8 +303,9 @@ void selfCheck() {
         requirePass(noisy.id == "natural_texture_iso6400", "noisy scene keeps the clean id with an ISO suffix");
         requirePass(maxBalanced(dark) <= 0.85 && maxBalanced(noisy) <= 0.85,
                     "noise scene stays below the highlight blend threshold");
-        requirePass(allFinite(decoder.decode(writeCfa(dir, noisy, ""), v3, noisy.width, noisy.height)),
-                    "noisy CFA decodes");
+        const auto noisyFile = writeCfa(dir, noisy, "");
+        requirePass(allFinite(decoder.decode(noisyFile, v3, noisy.width, noisy.height)), "noisy CFA decodes");
+        requireNoHighlightBlend(noisyFile, noisy.id);
     }
 }
 

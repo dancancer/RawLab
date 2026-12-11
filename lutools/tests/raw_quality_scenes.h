@@ -37,8 +37,10 @@ struct EttrPair {
 inline constexpr std::array<double, 3> kAsShotNeutral{0.5, 1.0, 0.7};
 inline constexpr std::array<int32_t, 9> kColorMatrix1{7374, -2389, -551, -5435, 13162, 2519, -1006, 1795, 6552};
 // LibRaw highlight=2 blends any pixel whose balanced value exceeds 1.0 (the
-// lowest-gain channel's saturation); stay well below it so demosaic and noise
-// numbers never include highlight blending.
+// lowest-gain channel's saturation) after demosaicing. Inputs stay at or below
+// 0.85, but interpolation overshoot can still cross 1.0, so the self-check also
+// decodes every demosaic and noise scene with blending on and off and requires
+// identical output.
 inline constexpr double kMaxSceneBalanced = 0.85;
 inline constexpr double kPi = 3.14159265358979323846;
 
@@ -166,16 +168,38 @@ struct NaturalFields {
     std::vector<double> luma, chromaR, chromaB;
 };
 
+// Photo-like statistics: luma detail down to a 4 px lattice, chroma only down
+// to 16 px, because real colour varies far more slowly than brightness.
 inline NaturalFields naturalFields(int width, int height) {
     DetRng rng(1201);
     NaturalFields fields;
-    fields.luma = fractalNoise(rng, width, height, 64, 6);
-    fields.chromaR = fractalNoise(rng, width, height, 64, 6);
-    fields.chromaB = fractalNoise(rng, width, height, 64, 6);
+    fields.luma = fractalNoise(rng, width, height, 64, 5);
+    fields.chromaR = fractalNoise(rng, width, height, 64, 3);
+    fields.chromaB = fractalNoise(rng, width, height, 64, 3);
     for (double& value : fields.luma) value = 0.05 + 0.55 * (value + 1.0) * 0.5;
     for (double& value : fields.chromaR) value *= 0.15;
     for (double& value : fields.chromaB) value *= 0.15;
     return fields;
+}
+
+// Raised-cosine taper of the zone-plate modulation: full inside r = 80, zero
+// from r = 110. That keeps local frequency below about 0.43 cycles/px instead
+// of 0.7 in the corners, where every demosaic aliases and the score turns to noise.
+inline double zoneTaper(double radius) {
+    if (radius <= 80.0) return 1.0;
+    if (radius >= 110.0) return 0.0;
+    return 0.5 + 0.5 * std::cos(kPi * (radius - 80.0) / 30.0);
+}
+
+// Cells of a test chart meet in a 12 px band (6 px each side of the border)
+// that blends to mid-grey 0.2 through a raised cosine, so the only hard
+// transitions are the anti-aliased edges and lines being measured.
+inline constexpr double kCellGrey = 0.2;
+inline constexpr double kCellBandHalfWidth = 6.0;
+
+inline double cellBandWeight(double distanceToBorder) {
+    if (distanceToBorder >= kCellBandHalfWidth) return 1.0;
+    return 0.5 - 0.5 * std::cos(kPi * distanceToBorder / kCellBandHalfWidth);
 }
 
 inline Scene zonePlate() {
@@ -183,7 +207,10 @@ inline Scene zonePlate() {
     for (int y = 0; y < scene.height; ++y)
         for (int x = 0; x < scene.width; ++x) {
             const double dx = x + 0.5 - scene.width / 2.0, dy = y + 0.5 - scene.height / 2.0;
-            const double v = 0.4 + 0.35 * std::cos(kPi * (dx * dx + dy * dy) / 256.0);
+            const double r2 = dx * dx + dy * dy;
+            // Peak 0.65, not the 0.75 first planned: at 0.75 VNG overshoot near
+            // the taper still crossed balanced white and was blended.
+            const double v = 0.35 + 0.3 * zoneTaper(std::sqrt(r2)) * std::cos(kPi * r2 / 256.0);
             scene.balanced[size_t(y) * size_t(scene.width) + size_t(x)] = {v, v, v};
         }
     return scene;
@@ -194,7 +221,8 @@ inline Scene chromaZonePlate() {
     for (int y = 0; y < scene.height; ++y)
         for (int x = 0; x < scene.width; ++x) {
             const double dx = x + 0.5 - scene.width / 2.0, dy = y + 0.5 - scene.height / 2.0;
-            const double m = 0.25 * std::cos(kPi * (dx * dx + dy * dy) / 384.0);
+            const double r2 = dx * dx + dy * dy;
+            const double m = 0.25 * zoneTaper(std::sqrt(r2)) * std::cos(kPi * r2 / 384.0);
             scene.balanced[size_t(y) * size_t(scene.width) + size_t(x)] = {0.35 + m, 0.35, 0.35 - m};
         }
     return scene;
@@ -220,8 +248,9 @@ inline Scene colorEdges() {
             const double cy = (y >= halfH ? halfH : 0) + halfH / 2.0;
             const double second = coverage(x, y, [&](double px, double py) { return px - cx > (py - cy) * slope; });
             const auto& [a, b] = pairs[size_t(quadrant)];
+            const double band = cellBandWeight(std::min(std::abs(x + 0.5 - halfW), std::abs(y + 0.5 - halfH)));
             auto& pixel = scene.balanced[size_t(y) * size_t(scene.width) + size_t(x)];
-            for (int c = 0; c < 3; ++c) pixel[c] = a[c] + (b[c] - a[c]) * second;
+            for (int c = 0; c < 3; ++c) pixel[c] = kCellGrey + (a[c] + (b[c] - a[c]) * second - kCellGrey) * band;
         }
     return scene;
 }
@@ -246,7 +275,9 @@ inline Scene fineLines() {
                 const double phase = distance - period * std::floor(distance / period + 0.5);
                 return std::abs(phase) < lineWidth / 2.0;
             });
-            const double v = 0.15 + (0.8 - 0.15) * cover;
+            double border = std::abs(y + 0.5 - cellH);
+            for (int edge = cellW; edge < scene.width; edge += cellW) border = std::min(border, std::abs(x + 0.5 - edge));
+            const double v = kCellGrey + (0.15 + (0.8 - 0.15) * cover - kCellGrey) * cellBandWeight(border);
             scene.balanced[size_t(y) * size_t(scene.width) + size_t(x)] = {v, v, v};
         }
     return scene;
@@ -256,8 +287,10 @@ inline Scene naturalTexture() {
     Scene scene = blankScene("natural_texture");
     const auto fields = naturalFields(scene.width, scene.height);
     for (size_t i = 0; i < scene.balanced.size(); ++i) {
+        // Chroma scales with luma, so G's fine detail follows Y rather than
+        // running against R and B.
         const double luma = fields.luma[i];
-        const double r = luma + fields.chromaR[i], b = luma + fields.chromaB[i];
+        const double r = luma * (1.0 + fields.chromaR[i]), b = luma * (1.0 + fields.chromaB[i]);
         const double g = (luma - 0.2126 * r - 0.0722 * b) / 0.7152;
         scene.balanced[i] = {std::clamp(r, 0.01, 0.85), std::clamp(g, 0.01, 0.85), std::clamp(b, 0.01, 0.85)};
     }
