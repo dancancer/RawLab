@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "front_ends": {
+    "v1": {
+      "demosaic.geomean.rel_mse": {"expected": 0.233699, "rel_tol": 0.03},
+      "demosaic.geomean.rel_chroma": {"expected": 0.239827, "rel_tol": 0.03},
+      "highlight.mean.nrmse": {"expected": 0.629113, "rel_tol": 0.03},
+      "highlight.mean.cast_pct": {"expected": 19.0477, "rel_tol": 0.03},
+      "highlight.mean.outside_pct": {"expected": 1.68784, "rel_tol": 0.03},
+      "ettr_saturation_loss_pct": {"expected": 15.1208, "rel_tol": 0.03},
+      "noise.chroma_rmse": {"expected": 3.28565, "rel_tol": 0.03},
+      "noise.blotch_rmse": {"expected": 0.713596, "rel_tol": 0.03}
+    },
+    "v3": {
+      "demosaic.geomean.rel_mse": {"expected": 0.720588, "rel_tol": 0.03},
+      "demosaic.geomean.rel_chroma": {"expected": 0.746084, "rel_tol": 0.03},
+      "highlight.mean.nrmse": {"expected": 0.629099, "rel_tol": 0.03},
+      "highlight.mean.cast_pct": {"expected": 19.0472, "rel_tol": 0.03},
+      "highlight.mean.outside_pct": {"expected": 1.68837, "rel_tol": 0.03},
+      "ettr_saturation_loss_pct": {"expected": 15.121, "rel_tol": 0.03, "min": 10},
+      "noise.chroma_rmse": {"expected": 2.71206, "rel_tol": 0.03},
+      "noise.blotch_rmse": {"expected": 0.671745, "rel_tol": 0.03}
+    }
+  },
+  "orderings": [
+    {"metric": "demosaic.geomean.rel_mse", "better": "dht", "worse": "v3"}
+  ]
+}
