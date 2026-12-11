@@ -6,6 +6,7 @@ import json
 import io
 import importlib.util
 from pathlib import Path
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -418,11 +419,16 @@ class AnalogEngineUploadTest(unittest.TestCase):
 
     def run_main(self, argv):
         uploads, scripts = {}, []
+        # Local paths the private archive was uploaded from, and the run's output directory (where changes.zip lives).
+        self.archive_sources, self.outputs = [], []
 
         def fake_run(command, *args, **kwargs):
             if command[0] == 'scp':
                 source = Path(command[-2])
+                if source.name == 'changes.zip':
+                    self.outputs.append(source.parent)
                 if source.name == self.module.ANALOG_ARCHIVE:
+                    self.archive_sources.append(source)
                     with tarfile.open(source) as archive:
                         uploads[command[-1]] = {member.name: archive.extractfile(member).read()
                                                 for member in archive.getmembers() if member.isfile()}
@@ -463,6 +469,26 @@ class AnalogEngineUploadTest(unittest.TestCase):
         # Unpacked inside the workspace lock, after the main sync and before build.ps1 runs.
         self.assertLess(script.index('Expand-Archive'), script.index('rawlab-analog.tar'))
         self.assertLess(script.index('rawlab-analog.tar'), script.index('build.ps1'))
+        [source] = self.archive_sources
+        self.assertFalse(source.exists(), 'the private archive must not outlive the upload')
+
+    def test_build_mode_leaves_no_private_archive_in_the_repository(self):
+        # Build mode keeps build/windows-remote/<stamp> (downloaded app, remote.log) inside the open-source worktree.
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                repo = self.engine_repo(folder)
+                uploads, script = self.run_main(['--no-rum-sdk', '--analog-dir', str(repo)])
+            [output] = self.outputs
+            self.assertEqual(output.parent, Path(__file__).resolve().parents[2] / 'build/windows-remote')
+            self.assertEqual(len(uploads), 1)
+            self.assertIn('-AnalogDir "$workspace/rawlab-analog"', script)
+            [source] = self.archive_sources
+            self.assertFalse(source.exists(), 'the private archive must not outlive the upload')
+            self.assertNotEqual(source.parent, output)
+            self.assertEqual([path for path in output.rglob('*') if path.suffix == '.tar'], [])
+        finally:
+            for output in self.outputs:
+                shutil.rmtree(output, ignore_errors=True)
 
     def test_without_analog_dir_nothing_is_uploaded_or_passed(self):
         uploads, script = self.run_main(['--verify', '--ctest-filter', 'analog'])

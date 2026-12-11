@@ -666,8 +666,11 @@ def main(argv=None):
         destination = f"{settings['host']}:{incoming}"
         subprocess.run(scp_command(settings, output / 'changes.zip', f'{destination}/changes.zip'), check=True)
         if args.analog_dir is not None:
-            analog_archive(args.analog_dir, output / ANALOG_ARCHIVE)
-            subprocess.run(scp_command(settings, output / ANALOG_ARCHIVE, f'{destination}/{ANALOG_ARCHIVE}'), check=True)
+            # 私仓源码归档只在系统临时目录里存活到上传完成；构建模式的 output 在开源工作区里且会保留，不能放这里
+            with tempfile.TemporaryDirectory(prefix='rawlab-analog-') as private:
+                archive = Path(private) / ANALOG_ARCHIVE
+                analog_archive(args.analog_dir, archive)
+                subprocess.run(scp_command(settings, archive, f'{destination}/{ANALOG_ARCHIVE}'), check=True)
         if args.verify:
             raw_name = ''
             if args.raw is not None:
