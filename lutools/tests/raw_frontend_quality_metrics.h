@@ -33,10 +33,15 @@ struct NoiseScore {
     double lumaRmse, chromaRmse, blotchRmse;
 };
 
-// Perceptual weighting for every metric: the sRGB OETF on clamped linear values.
+// Perceptual weighting for every metric: the sRGB OETF extended without a
+// clamp, mirrored for negatives and continued above 1. The decoder output is
+// unbounded linear sRGB, so out-of-gamut negatives and super-white
+// over-reconstruction must stay visible instead of collapsing onto 0 or 1.
 inline double encodeSrgb(double linear) {
-    const double x = std::clamp(linear, 0.0, 1.0);
-    return x <= 0.0031308 ? 12.92 * x : 1.055 * std::pow(x, 1.0 / 2.4) - 0.055;
+    const double magnitude = std::abs(linear);
+    const double encoded =
+        magnitude <= 0.0031308 ? 12.92 * magnitude : 1.055 * std::pow(magnitude, 1.0 / 2.4) - 0.055;
+    return std::copysign(encoded, linear);
 }
 
 inline bool allFinite(const sony2fuji::ImageData& image) {
@@ -58,10 +63,13 @@ struct Plane {
     std::vector<double> values;
 };
 
+// Every public metric goes through here, so a NaN or infinity in any decode
+// fails loudly instead of being hidden by min/max or the encoding.
 inline void requireUsable(const sony2fuji::ImageData& image, const char* what) {
     if (image.width <= 2 * kMetricBorder || image.height <= 2 * kMetricBorder ||
         image.pixels.size() != size_t(image.width) * size_t(image.height))
         throw std::runtime_error(std::string(what) + " is too small for the metric border");
+    if (!allFinite(image)) throw std::runtime_error(std::string(what) + " contains a non-finite pixel");
 }
 
 // Never crop to fit: a size mismatch means the two decodes are not comparable.

@@ -590,8 +590,9 @@ inline std::vector<uint16_t> mosaicRggb(const Scene& scene, const std::array<dou
 // [1 2 1; 2 4 2; 1 2 1]/4 for R/B and [0 1 0; 1 4 1; 0 1 0]/4 for G. Reflect
 // borders keep the CFA phase, so each kernel still sums to one at the edges.
 inline std::vector<std::array<double, 3>> bilinearDemosaic(const std::vector<uint16_t>& cfa, int w, int h) {
-    if (w <= 0 || h <= 0 || cfa.size() != size_t(w) * size_t(h))
-        throw std::runtime_error("CFA size does not match its geometry");
+    // One-pixel reflection needs a neighbour on each axis.
+    if (w < 2 || h < 2 || cfa.size() != size_t(w) * size_t(h))
+        throw std::runtime_error("CFA must be at least 2x2 and match its geometry");
     static constexpr double kRb[3][3] = {{1, 2, 1}, {2, 4, 2}, {1, 2, 1}};
     static constexpr double kG[3][3] = {{0, 1, 0}, {1, 4, 1}, {0, 1, 0}};
     std::vector<std::array<double, 3>> rgb(cfa.size(), {0.0, 0.0, 0.0});

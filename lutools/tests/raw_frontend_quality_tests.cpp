@@ -108,17 +108,19 @@ class Decoder {
 public:
     ImageData decode(const std::filesystem::path& file, const FrontEnd& front, int width, int height) {
         ImageData image;
-        if (processor_.loadFile(file.string()) != ErrorCode::Success)
-            throw std::runtime_error("load failed: " + file.string());
+        // RAWProcessor takes UTF-8; path::string() would use the Windows ANSI code page.
+        const std::string path = file.u8string();
+        if (processor_.loadFile(path) != ErrorCode::Success) throw std::runtime_error("load failed: " + path);
         if (processor_.process(decodeOptions(front), image) != ErrorCode::Success)
-            throw std::runtime_error("process failed: " + file.string() + " " + processor_.getLastError());
+            throw std::runtime_error("process failed: " + path + " " + processor_.getLastError());
         // Never crop to fit: a size mismatch means orientation or margins differ
         // between the CFA and LinearRaw paths, which would invalidate every metric.
         if (image.width != width || image.height != height ||
             image.pixels.size() != size_t(width) * size_t(height))
             throw std::runtime_error("decoded size " + std::to_string(image.width) + "x" +
                 std::to_string(image.height) + " differs from scene " + std::to_string(width) + "x" +
-                std::to_string(height) + ": " + file.string());
+                std::to_string(height) + ": " + path);
+        if (!allFinite(image)) throw std::runtime_error(std::string(front.name) + " decoded a non-finite pixel: " + path);
         return image;
     }
 
@@ -252,9 +254,11 @@ ImageData uniformImage(int width, int height, RGB value) {
 ImageData texturedImage(int width, int height, uint64_t seed) {
     DetRng rng(seed);
     ImageData image(width, height);
-    for (auto& pixel : image.pixels)
-        pixel = RGB(float(0.05 + 0.5 * rng.uniform()), float(0.05 + 0.5 * rng.uniform()),
-                    float(0.05 + 0.5 * rng.uniform()));
+    for (auto& pixel : image.pixels) {
+        // Separate statements: argument evaluation order is unspecified.
+        const double r = rng.uniform(), g = rng.uniform(), b = rng.uniform();
+        pixel = RGB(float(0.05 + 0.5 * r), float(0.05 + 0.5 * g), float(0.05 + 0.5 * b));
+    }
     return image;
 }
 
@@ -303,6 +307,48 @@ void metricSelfCheck() {
         uniformImage(size, size, {base, base, base}));
     requirePass(chroma.lumaRmse < 1e-6 && chroma.chromaRmse > 0.1 && chroma.blotchRmse > 0.1,
                 "chroma-only shift leaves luma error at zero");
+
+    // A saturated reference already above 1.0 inside the clipped area, against a
+    // 4x blow-up of it: a clamped encoding scores this as perfect.
+    std::vector<uint8_t> blockMask(size_t(size) * size, 0);
+    for (int y = 24; y < 40; ++y)
+        for (int x = 24; x < 40; ++x) blockMask[size_t(y) * size + size_t(x)] = 1;
+    auto superWhite = image;
+    auto blownUp = image;
+    DetRng highlightRng(14);
+    for (int y = 20; y < 44; ++y)  // the mask after the metric's 9x9 dilation
+        for (int x = 20; x < 44; ++x) {
+            const double t = highlightRng.uniform();
+            const RGB truth(float(1.6 + 0.4 * t), float(1.0 + 0.2 * t), float(1.0 + 0.1 * t));
+            superWhite.pixels[size_t(y) * size + size_t(x)] = truth;
+            blownUp.pixels[size_t(y) * size + size_t(x)] = RGB(truth.r * 4, truth.g * 4, truth.b * 4);
+        }
+    const auto exact = highlightScore(superWhite, superWhite, blockMask);
+    const auto over = highlightScore(blownUp, superWhite, blockMask);
+    std::cout << "4x super-white nrmse " << over.nrmse << " cast_pct " << over.castPct << '\n';
+    requirePass(exact.nrmse == 0 && exact.castPct == 0 && over.nrmse > 1.0 && over.castPct > 5.0,
+                "4x super-white over-reconstruction raises nrmse and cast");
+
+    const auto negative = noiseScore(uniformImage(size, size, {0.2f, 0.2f, -0.05f}),
+                                     uniformImage(size, size, {0.2f, 0.2f, 0.0f}));
+    requirePass(negative.chromaRmse > 5.0, "negative out-of-gamut component registers error");
+
+    const float infinity = std::numeric_limits<float>::infinity();
+    for (const float bad : {std::numeric_limits<float>::quiet_NaN(), infinity, -infinity}) {
+        auto poisoned = image;
+        poisoned.pixels[size_t(size / 2) * size + size / 2].g = bad;
+        const bool rejected = throwsRuntimeError([&] { demosaicScore(poisoned, image, other); }) &&
+            throwsRuntimeError([&] { demosaicScore(image, poisoned, other); }) &&
+            throwsRuntimeError([&] { demosaicScore(image, image, poisoned); }) &&
+            throwsRuntimeError([&] { highlightScore(poisoned, image, mask); }) &&
+            throwsRuntimeError([&] { highlightScore(image, poisoned, mask); }) &&
+            throwsRuntimeError([&] { ettrSaturationLossPct(poisoned, image); }) &&
+            throwsRuntimeError([&] { ettrSaturationLossPct(image, poisoned); }) &&
+            throwsRuntimeError([&] { noiseScore(poisoned, image); }) &&
+            throwsRuntimeError([&] { noiseScore(image, poisoned); });
+        const std::string name = std::isnan(bad) ? "NaN" : (bad > 0 ? "+inf" : "-inf");
+        requirePass(rejected, "a " + name + " pixel makes every metric throw");
+    }
 
     requirePass(throwsRuntimeError([&] { highlightScore(image, image, std::vector<uint8_t>(mask.size(), 0)); }),
                 "empty clip mask throws instead of reporting NaN");
@@ -491,81 +537,191 @@ std::string formatNumber(double value) {
     return stream.str();
 }
 
-int checkManifest(const Json& report, const Json& manifest) {
+bool finiteNumber(const Json& value) { return value.is_number() && std::isfinite(value.get<double>()); }
+
+bool knownFrontEnd(const std::string& name) {
+    return std::any_of(std::begin(kFrontEnds), std::end(kFrontEnds),
+                       [&](const FrontEnd& front) { return name == front.name; });
+}
+
+// Validates the manifest strictly before using it: a typo in a key or an empty
+// map must fail, never silently skip the bounds it was meant to hold.
+int checkManifest(const Json& report, const Json& manifest, std::ostream& out, std::ostream& err) {
     int failures = 0;
     auto fail = [&](const std::string& message) {
-        std::cerr << "FAIL " << message << '\n';
+        err << "FAIL " << message << '\n';
         ++failures;
     };
-    if (manifest.value("version", 0) != 1) fail("manifest version must be 1");
+    auto result = [&](bool ok, const std::string& message) {
+        (ok ? out : err) << (ok ? "PASS " : "FAIL ") << message << '\n';
+        failures += ok ? 0 : 1;
+    };
+    if (!manifest.is_object()) {
+        fail("manifest must be a JSON object");
+        return failures;
+    }
+    for (const auto& entry : manifest.items())
+        if (entry.key() != "version" && entry.key() != "front_ends" && entry.key() != "orderings")
+            fail("unknown manifest key " + entry.key());
+    if (!manifest.contains("version") || !manifest.at("version").is_number_integer() ||
+        manifest.at("version").get<int>() != 1)
+        fail("manifest version must be 1");
     const auto& measured = report.at("front_ends");
-    for (const auto& entry : manifest.at("front_ends").items()) {
+
+    const bool frontEndsValid = manifest.contains("front_ends") && manifest.at("front_ends").is_object() &&
+        !manifest.at("front_ends").empty();
+    if (!frontEndsValid) fail("manifest front_ends must be a non-empty object");
+    static const Json noFrontEnds = Json::object();
+    const Json& frontEnds = frontEndsValid ? manifest.at("front_ends") : noFrontEnds;
+    for (const auto& entry : frontEnds.items()) {
         const std::string name = entry.key();
         const auto& bounds = entry.value();
-        const bool known = std::any_of(std::begin(kFrontEnds), std::end(kFrontEnds),
-                                       [&](const FrontEnd& front) { return name == front.name; });
-        if (!known || !measured.contains(name)) {
+        if (!knownFrontEnd(name) || !measured.contains(name)) {
             fail("manifest front end " + name + " is not in the front-end table");
             continue;
         }
-        for (const auto& [path, bound] : bounds.items()) {
-            const std::string label = name + "." + path;
-            const Json* metric = findMetric(measured.at(name), path);
+        if (!bounds.is_object() || bounds.empty()) {
+            fail("manifest front end " + name + " must map metric paths to bounds");
+            continue;
+        }
+        for (const auto& boundEntry : bounds.items()) {
+            const std::string label = name + "." + boundEntry.key();
+            const auto& bound = boundEntry.value();
+            if (!bound.is_object()) {
+                fail(label + ": bound must be an object");
+                continue;
+            }
+            bool wellFormed = true;
+            for (const auto& item : bound.items()) {
+                const auto& key = item.key();
+                if (key != "expected" && key != "rel_tol" && key != "min" && key != "max") {
+                    fail(label + ": unknown bound key " + key);
+                    wellFormed = false;
+                } else if (!finiteNumber(item.value())) {
+                    fail(label + ": bound " + key + " is not a finite number");
+                    wellFormed = false;
+                }
+            }
+            if (!wellFormed) continue;
+            const bool hasExpected = bound.contains("expected"), hasTolerance = bound.contains("rel_tol");
+            if (!hasExpected && !bound.contains("min") && !bound.contains("max")) {
+                fail(label + ": bound has no expected, min or max");
+                continue;
+            }
+            if (hasExpected != hasTolerance) {
+                fail(label + (hasExpected ? ": expected needs rel_tol" : ": rel_tol without expected"));
+                continue;
+            }
+            if (hasTolerance && !(bound.at("rel_tol").get<double>() > 0)) {
+                fail(label + ": rel_tol must be positive");
+                continue;
+            }
+            const Json* metric = findMetric(measured.at(name), boundEntry.key());
             if (!metric) {
                 fail(label + ": unknown metric path");
                 continue;
             }
             const double value = metric->get<double>();
-            bool constrained = false;
-            for (const auto& [key, limit] : bound.items()) {
-                if (key == "rel_tol") continue;
-                if (!limit.is_number()) {
-                    fail(label + ": bound " + key + " is not a number");
-                    continue;
-                }
-                const double target = limit.get<double>();
-                constrained = true;
-                if (key == "expected") {
-                    if (!bound.contains("rel_tol") || !bound.at("rel_tol").is_number()) {
-                        fail(label + ": expected needs rel_tol");
-                        continue;
-                    }
-                    const double tolerance = bound.at("rel_tol").get<double>() * std::abs(target);
-                    const bool ok = std::abs(value - target) <= tolerance;
-                    (ok ? std::cout : std::cerr) << (ok ? "PASS " : "FAIL ") << label << " measured "
-                        << formatNumber(value) << " expected " << formatNumber(target) << " +/- "
-                        << formatNumber(tolerance) << '\n';
-                    failures += ok ? 0 : 1;
-                } else if (key == "max" || key == "min") {
-                    const bool ok = key == "max" ? value <= target : value >= target;
-                    (ok ? std::cout : std::cerr) << (ok ? "PASS " : "FAIL ") << label << " measured "
-                        << formatNumber(value) << ' ' << key << ' ' << formatNumber(target) << '\n';
-                    failures += ok ? 0 : 1;
-                } else {
-                    fail(label + ": unknown bound key " + key);
-                }
+            if (hasExpected) {
+                const double target = bound.at("expected").get<double>();
+                const double tolerance = bound.at("rel_tol").get<double>() * std::abs(target);
+                result(std::abs(value - target) <= tolerance, label + " measured " + formatNumber(value) +
+                    " expected " + formatNumber(target) + " +/- " + formatNumber(tolerance));
             }
-            if (!constrained) fail(label + ": bound has no expected, max or min");
+            if (bound.contains("max")) {
+                const double limit = bound.at("max").get<double>();
+                result(value <= limit, label + " measured " + formatNumber(value) + " max " + formatNumber(limit));
+            }
+            if (bound.contains("min")) {
+                const double limit = bound.at("min").get<double>();
+                result(value >= limit, label + " measured " + formatNumber(value) + " min " + formatNumber(limit));
+            }
         }
     }
+
+    if (!manifest.contains("orderings")) return failures;
+    const auto& orderings = manifest.at("orderings");
+    if (!orderings.is_array()) {
+        fail("manifest orderings must be an array");
+        return failures;
+    }
     // Orderings compare two front ends on one metric; lower is better.
-    for (const auto& ordering : manifest.value("orderings", Json::array())) {
+    for (const auto& ordering : orderings) {
+        const bool wellFormed = ordering.is_object() && ordering.size() == 3 && ordering.contains("metric") &&
+            ordering.contains("better") && ordering.contains("worse") && ordering.at("metric").is_string() &&
+            ordering.at("better").is_string() && ordering.at("worse").is_string();
+        if (!wellFormed) {
+            fail("ordering must have exactly string keys metric, better and worse: " + ordering.dump());
+            continue;
+        }
         const auto metricPath = ordering.at("metric").get<std::string>();
         const auto better = ordering.at("better").get<std::string>();
         const auto worse = ordering.at("worse").get<std::string>();
-        const Json* betterValue = measured.contains(better) ? findMetric(measured.at(better), metricPath) : nullptr;
-        const Json* worseValue = measured.contains(worse) ? findMetric(measured.at(worse), metricPath) : nullptr;
+        const Json* betterValue = knownFrontEnd(better) && measured.contains(better)
+            ? findMetric(measured.at(better), metricPath) : nullptr;
+        const Json* worseValue = knownFrontEnd(worse) && measured.contains(worse)
+            ? findMetric(measured.at(worse), metricPath) : nullptr;
         if (!betterValue || !worseValue) {
             fail("ordering " + metricPath + " " + better + " < " + worse + ": unknown front end or metric");
             continue;
         }
-        const bool ok = betterValue->get<double>() < worseValue->get<double>();
-        (ok ? std::cout : std::cerr) << (ok ? "PASS " : "FAIL ") << "ordering " << metricPath << ": " << better
-            << ' ' << formatNumber(betterValue->get<double>()) << " < " << worse << ' '
-            << formatNumber(worseValue->get<double>()) << '\n';
-        failures += ok ? 0 : 1;
+        result(betterValue->get<double>() < worseValue->get<double>(),
+               "ordering " + metricPath + ": " + better + ' ' + formatNumber(betterValue->get<double>()) + " < " +
+                   worse + ' ' + formatNumber(worseValue->get<double>()));
     }
     return failures;
+}
+
+// Feeds malformed manifests to the checker in memory; each must fail.
+void manifestSelfCheck() {
+    const Json report = Json::parse(R"({"version":1,"front_ends":{
+        "v1":{"demosaic":{"geomean":{"rel_mse":0.5}}},
+        "v3":{"demosaic":{"geomean":{"rel_mse":0.9}}},
+        "dht":{"demosaic":{"geomean":{"rel_mse":0.6}}}}})");
+    auto failuresFor = [&](const std::string& text) {
+        std::ostringstream out, err;
+        return checkManifest(report, Json::parse(text), out, err);
+    };
+    requirePass(failuresFor(R"({"version":1,
+        "front_ends":{"v1":{"demosaic.geomean.rel_mse":{"expected":0.5,"rel_tol":0.03,"min":0.1,"max":1}}},
+        "orderings":[{"metric":"demosaic.geomean.rel_mse","better":"dht","worse":"v3"}]})") == 0,
+                "well-formed manifest passes");
+    const std::vector<std::pair<const char*, const char*>> malformed{
+        {"not an object", R"([])"},
+        {"unknown top-level key", R"({"version":1,"front_ends":{"v1":{"demosaic.geomean.rel_mse":{"max":1}}},"ordering":[]})"},
+        {"missing version", R"({"front_ends":{"v1":{"demosaic.geomean.rel_mse":{"max":1}}}})"},
+        {"wrong version", R"({"version":2,"front_ends":{"v1":{"demosaic.geomean.rel_mse":{"max":1}}}})"},
+        {"missing front_ends", R"({"version":1})"},
+        {"empty front_ends", R"({"version":1,"front_ends":{}})"},
+        {"null front_ends", R"({"version":1,"front_ends":null})"},
+        {"array front_ends", R"({"version":1,"front_ends":[]})"},
+        {"unknown front end", R"({"version":1,"front_ends":{"v9":{"demosaic.geomean.rel_mse":{"max":1}}}})"},
+        {"empty front-end entry", R"({"version":1,"front_ends":{"v1":{}}})"},
+        {"null front-end entry", R"({"version":1,"front_ends":{"v1":null}})"},
+        {"non-object front-end entry", R"({"version":1,"front_ends":{"v1":[1]}})"},
+        {"bound not an object", R"({"version":1,"front_ends":{"v1":{"demosaic.geomean.rel_mse":0.5}}})"},
+        {"empty bound", R"({"version":1,"front_ends":{"v1":{"demosaic.geomean.rel_mse":{}}}})"},
+        {"unknown bound key", R"({"version":1,"front_ends":{"v1":{"demosaic.geomean.rel_mse":{"maximum":1}}}})"},
+        {"non-numeric bound", R"({"version":1,"front_ends":{"v1":{"demosaic.geomean.rel_mse":{"max":"1"}}}})"},
+        {"expected without rel_tol", R"({"version":1,"front_ends":{"v1":{"demosaic.geomean.rel_mse":{"expected":0.5}}}})"},
+        {"rel_tol without expected", R"({"version":1,"front_ends":{"v1":{"demosaic.geomean.rel_mse":{"max":1,"rel_tol":0.03}}}})"},
+        {"zero rel_tol", R"({"version":1,"front_ends":{"v1":{"demosaic.geomean.rel_mse":{"expected":0.5,"rel_tol":0}}}})"},
+        {"negative rel_tol", R"({"version":1,"front_ends":{"v1":{"demosaic.geomean.rel_mse":{"expected":0.5,"rel_tol":-0.1}}}})"},
+        {"string rel_tol", R"({"version":1,"front_ends":{"v1":{"demosaic.geomean.rel_mse":{"expected":0.5,"rel_tol":"0.03"}}}})"},
+        {"unknown metric path", R"({"version":1,"front_ends":{"v1":{"demosaic.geomean.nope":{"max":1}}}})"},
+        {"orderings not an array", R"({"version":1,"front_ends":{"v1":{"demosaic.geomean.rel_mse":{"max":1}}},"orderings":{}})"},
+        {"ordering not an object", R"({"version":1,"front_ends":{"v1":{"demosaic.geomean.rel_mse":{"max":1}}},"orderings":["v3"]})"},
+        {"ordering missing key", R"({"version":1,"front_ends":{"v1":{"demosaic.geomean.rel_mse":{"max":1}}},
+            "orderings":[{"metric":"demosaic.geomean.rel_mse","better":"dht"}]})"},
+        {"ordering extra key", R"({"version":1,"front_ends":{"v1":{"demosaic.geomean.rel_mse":{"max":1}}},
+            "orderings":[{"metric":"demosaic.geomean.rel_mse","better":"dht","worse":"v3","note":"x"}]})"},
+        {"ordering non-string value", R"({"version":1,"front_ends":{"v1":{"demosaic.geomean.rel_mse":{"max":1}}},
+            "orderings":[{"metric":"demosaic.geomean.rel_mse","better":"dht","worse":3}]})"},
+        {"ordering unknown front end", R"({"version":1,"front_ends":{"v1":{"demosaic.geomean.rel_mse":{"max":1}}},
+            "orderings":[{"metric":"demosaic.geomean.rel_mse","better":"dht","worse":"v9"}]})"},
+    };
+    for (const auto& [name, text] : malformed)
+        requirePass(failuresFor(text) > 0, std::string("malformed manifest fails: ") + name);
 }
 
 Json readManifest(const std::filesystem::path& path) {
@@ -588,7 +744,9 @@ int runGate(bool measureOnly, const std::string& reportPath) {
     for (const auto& path : nonFinite) std::cerr << "FAIL non-finite metric " << path << '\n';
     int failures = int(nonFinite.size());
     if (!measureOnly)
-        failures += checkManifest(report, readManifest(std::string(TEST_FIXTURE_DIR) + "/raw-frontend-quality-v1.json"));
+        failures += checkManifest(
+            report, readManifest(std::filesystem::u8path(TEST_FIXTURE_DIR) / "raw-frontend-quality-v1.json"),
+            std::cout, std::cerr);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::cout << "raw front-end quality " << (measureOnly ? "measure" : "gate") << " took "
               << formatNumber(seconds) << " s, " << failures << " failure(s)\n";
@@ -606,6 +764,7 @@ int main(int argc, char** argv) {
         }
         if (args.size() == 1 && args[0] == "--metric-self-check") {
             metricSelfCheck();
+            manifestSelfCheck();
             return 0;
         }
         bool measureOnly = false;
@@ -625,6 +784,7 @@ int main(int argc, char** argv) {
             // The cheap self-checks guard the generator and metric invariants the
             // gate relies on, so CI runs them on every gate run.
             metricSelfCheck();
+            manifestSelfCheck();
             selfCheck();
         }
         return runGate(measureOnly, reportPath);
