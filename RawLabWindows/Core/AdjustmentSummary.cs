@@ -13,9 +13,10 @@ internal sealed class AdjustmentSummary
     private readonly Func<string, string> text;
     private static readonly IReadOnlyList<F> fieldOrder = FieldOrder();
 
-    internal AdjustmentSummary(AdjustmentPayload payload, CultureInfo? culture = null, Func<string, string>? text = null)
+    internal AdjustmentSummary(AdjustmentPayload payload, CultureInfo? culture = null, Func<string, string>? text = null, bool? analogAvailable = null)
     {
-        this.payload = payload; this.culture = culture ?? CultureInfo.GetCultureInfo(Loc.Language); this.text = text ?? Loc.Text;
+        // 已保存的预设可能带 Analog 字段；没有引擎时摘要里不出现。
+        this.payload = (analogAvailable ?? AnalogBridge.IsAvailable) ? payload : payload.WithoutAnalog(); this.culture = culture ?? CultureInfo.GetCultureInfo(Loc.Language); this.text = text ?? Loc.Text;
     }
 
     internal IReadOnlyList<Group> Groups => new[] { "looks", "light", "color", "effects", "detail", "geometry" }

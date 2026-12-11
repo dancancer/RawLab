@@ -193,6 +193,12 @@ public static class AdjustmentFields
     public static bool IsHDRRendition(this AdjustmentField field) => field.Spec().Protocol.IsHdrRendition;
     public static bool IsHDROnly(this AdjustmentField field) => field.Spec().Protocol.IsHdrOnly;
     public static readonly IReadOnlySet<AdjustmentField> Common = All.Where(f => f.Group() != "geometry").ToHashSet();
+    // 付费 Analog 字段：没有引擎的开源构建不在任何范围/摘要里暴露，也不参与套用。
+    public static readonly IReadOnlySet<AdjustmentField> Analog = new HashSet<AdjustmentField> {
+        AdjustmentField.OpticalDiffusion, AdjustmentField.FilmEmulsion
+    };
+    public static IReadOnlySet<AdjustmentField> Visible(IReadOnlySet<AdjustmentField> fields, bool analogAvailable) =>
+        analogAvailable || !fields.Overlaps(Analog) ? fields : fields.Where(f => !Analog.Contains(f)).ToHashSet();
     public static readonly IReadOnlySet<AdjustmentField> HDRCommon = new HashSet<AdjustmentField> {
         AdjustmentField.Exposure, AdjustmentField.Contrast, AdjustmentField.Highlights, AdjustmentField.Shadows,
         AdjustmentField.Saturation, AdjustmentField.HdrTemperature, AdjustmentField.HdrTint
@@ -311,6 +317,10 @@ public sealed class AdjustmentPayload
         SpotHeal = spotHeal?.Copy();
         Validate();
     }
+    // 去掉 Analog 字段后的副本；没有这类字段时原样返回。
+    internal AdjustmentPayload WithoutAnalog() => !Values.Keys.Any(AdjustmentFields.Analog.Contains) ? this :
+        new(Source, Values.Where(p => !AdjustmentFields.Analog.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value),
+            PayloadVersion, ScopeVersion, LocalMasks, SpotHeal);
     public static JsonElement Value<T>(T value) => JsonSerializer.SerializeToElement(value);
     public static double? Number(JsonElement? value) => value is { ValueKind: JsonValueKind.Number } v && v.TryGetDouble(out var number) ? number : null;
     public static string? Text(JsonElement? value) => value is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;

@@ -107,11 +107,11 @@ public static class EditorAdjustmentRules
         EditorAdjustmentTool.Saturation => Parameter.Saturation, EditorAdjustmentTool.Sharpening => Parameter.Sharpening,
         _ => throw new ArgumentOutOfRangeException(nameof(tool))
     };
-    public static bool IsModified(EditorResetScope scope, SavedEdit edit)
+    public static bool IsModified(EditorResetScope scope, SavedEdit edit, bool? analogAvailable = null)
     {
         Validate(scope, edit);
         if (edit.Settings.HDR is { Mode: HDRMode.Hdr }) return ResetHDR(scope, edit.Settings) != edit.Settings;
-        return !SameScope(scope, edit, Defaults(edit));
+        return !SameScope(scope, edit, Defaults(edit), analogAvailable ?? AnalogBridge.IsAvailable);
     }
     private static bool RequiresConfirmationFor(EditorResetScope scope, int materializedCount = 0) =>
         scope.Kind is EditorResetKind.All or EditorResetKind.AllHsl or EditorResetKind.AllGrading or EditorResetKind.Group ||
@@ -133,7 +133,7 @@ public static class EditorAdjustmentRules
         if (edit.Settings.MasterRecipeID is {} recipe && MasterRecipe.Find(recipe) == null)
             return new(EditorResetStatus.Blocked, Reason: "Unknown master recipe.");
         var defaults = Defaults(edit);
-        if (SameScope(scope, edit, defaults)) return new(EditorResetStatus.NoChange);
+        if (SameScope(scope, edit, defaults, AnalogBridge.IsAvailable)) return new(EditorResetStatus.NoChange);
         var source = edit.Settings.Normalized().Copy();
         var candidate = source.Copy();
         var look = edit.Look;
@@ -290,8 +290,10 @@ public static class EditorAdjustmentRules
         PhotoEffectParameter.GrainRoughness => effects with { GrainRoughness = 50 },
         _ => throw new ArgumentOutOfRangeException(nameof(parameter))
     };
-    private static bool SameScope(EditorResetScope scope, SavedEdit value, SavedEdit defaults)
+    private static bool SameScope(EditorResetScope scope, SavedEdit value, SavedEdit defaults, bool analogAvailable)
     {
+        // 没有引擎的开源构建不展示 Analog，即使这两个块非默认也不让任何范围亮起“已修改”。
+        if (!analogAvailable) value = value with { Settings = value.Settings with { OpticalDiffusion = null, FilmEmulsion = null } };
         value = value with { Settings = value.Settings.Normalized() };
         if (value.Settings.HDR is { Mode: HDRMode.Hdr }) return ResetHDR(scope, value.Settings) == value.Settings;
         if (PhotoInput.IsRaster(value.Identity.Path)) {
