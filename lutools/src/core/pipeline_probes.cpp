@@ -310,7 +310,8 @@ ProbeWindow probeWindow(const RenderParams& request, int half, int cx, int cy, i
         scaleY = std::max(1.0, double(height) / targetHeight);
     }
     auto axis = [&](double scale, int center, int extent, int& first, int& last, int& step) {
-        const auto reach = static_cast<int64_t>(std::clamp(std::floor((half + 0.5) * scale), double(half), double(extent)));
+        // 半径可能大于图像边长（如 5x5 窗口遇到 1 像素宽），先取下限再按边长封顶，不能交给上下限颠倒的 clamp。
+        const auto reach = static_cast<int64_t>(std::min(std::max(double(half), std::floor((half + 0.5) * scale)), double(extent)));
         first = static_cast<int>(std::max<int64_t>(0, int64_t(center) - reach));
         last = static_cast<int>(std::min<int64_t>(int64_t(extent) - 1, int64_t(center) + reach));
         const int64_t span = int64_t(last) - first + 1;

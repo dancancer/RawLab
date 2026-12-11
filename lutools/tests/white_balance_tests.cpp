@@ -256,6 +256,31 @@ int main(int argc,char** argv) {
                   "WB probe scales its window per axis");
         sony2fuji_session_destroy(tallSession);
     }
+    {
+        // 窗口半径大于图宽时只能取到这一列；5x5 窗口在 1 像素宽的图上不能越界。
+        sony2fuji_session* columnSession = nullptr;
+        checkPass(sony2fuji_session_create(&columnSession) == SONY2FUJI_STATUS_OK && columnSession != nullptr,
+                  "Create session for one-column WB probe image");
+        constexpr int W = 1, H = 40;
+        std::vector<uint8_t> img(size_t(W) * H * 4, 150);
+        for (size_t i = 3; i < img.size(); i += 4) img[i] = 255;
+        sony2fuji_request req{};
+        req.version = SONY2FUJI_REQUEST_VERSION; req.struct_size = sizeof(req);
+        req.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+        req.input_pixels = img.data(); req.input_width = W; req.input_height = H;
+        req.input_pixel_format = SONY2FUJI_PIXEL_RGBA8;
+        req.wb_mode = SONY2FUJI_WB_CAMERA; req.temperature = 6500; req.tint = 0;
+        req.brightness = req.contrast = req.saturation = 1;
+        req.intent = SONY2FUJI_INTENT_PREVIEW; req.size_mode = SONY2FUJI_SIZE_NATIVE;
+        req.output_target = SONY2FUJI_TARGET_BUFFER; req.output_format = SONY2FUJI_OUTPUT_RGB8;
+        const sony2fuji_wb_probe_query q{SONY2FUJI_WB_PROBE_VERSION, sizeof(q), 0.5f, 0.5f, 5, 0};
+        sony2fuji_wb_probe_result result{};
+        result.version = SONY2FUJI_WB_PROBE_VERSION; result.struct_size = sizeof(result);
+        checkPass(sony2fuji_session_sample_wb_probe(columnSession, &req, &q, &result) == SONY2FUJI_STATUS_OK &&
+                      result.availability == SONY2FUJI_WB_PROBE_AVAILABLE && result.valid_pixel_count == 5,
+                  "5x5 WB probe on a one-pixel-wide image samples only that column");
+        sony2fuji_session_destroy(columnSession);
+    }
     if (argc<2) return rawlab::test::exitCode();
     if (rawlab::test::failureCount()) return 1;
     const char* rawPath=nullptr;
