@@ -12,14 +12,20 @@
 #include <vector>
 
 namespace {
-// 与 aahd_parallel.inc 的条带几何、批大小一致；改动几何时需同步。
+// 与 aahd_parallel.inc 的默认核心行数、批大小一致；改动几何时需同步。
 constexpr int kCoreRows = 256;
+// rawlab_libraw_set_aahd_core_rows 的测试取值：整幅图一个条带作对照；32 行（不小于光晕）
+// 让同样面积的图多出 8 倍条带边界，光晕不足时更容易暴露。
+constexpr int kSingleBand = 1 << 16;
+constexpr int kNarrowCoreRows = 32;
 
 enum Scene { Noise, Flat, HotDead, Shadow, Stripes, DenseDefects, SceneCount };
 
+uint32_t defaultSeed(Scene scene) { return 0x7492bafeU + uint32_t(scene) * 0x9e3779b9U; }
+
 class SyntheticRaw : public LibRaw {
 public:
-    SyntheticRaw(int width, int height, int colors, Scene scene) {
+    SyntheticRaw(int width, int height, int colors, Scene scene, uint32_t seed) {
         imgdata.sizes.width = imgdata.sizes.iwidth = width;
         imgdata.sizes.height = imgdata.sizes.iheight = height;
         imgdata.idata.colors = colors;
@@ -29,7 +35,6 @@ public:
         std::memcpy(imgdata.color.rgb_cam, camera, sizeof camera);
         imgdata.image = static_cast<ushort (*)[4]>(std::calloc(size_t(width) * height, sizeof(ushort[4])));
         if (!imgdata.image) throw std::bad_alloc();
-        uint32_t seed = 0x7492bafeU + uint32_t(scene) * 0x9e3779b9U;
         for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
             seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
             int value = 0;
@@ -75,6 +80,7 @@ struct Progress {
 };
 
 struct Shape { int width, height, colors; };
+struct Case { Shape shape; Scene scene; uint32_t seed; };
 
 // 覆盖 2x2 最小尺寸、边界、非 256 整数倍高度、残缺末带、多批次（光晕跨批交接）与三/四色。
 const std::array<Shape, 12> kShapes{{
@@ -82,8 +88,18 @@ const std::array<Shape, 12> kShapes{{
     {64, 513, 3}, {65, 767, 4}, {130, 1025, 3}, {511, 519, 4}, {24, 2310, 3}, {21, 2311, 4}
 }};
 
-// LibRaw 0.22.2 单线程 aahd_interpolate 加与补丁相同的 64 位平方和修正后的结果；全部通道，
-// 含边界。由 Apple clang arm64 生成。
+// 宽图、密集坏点：坏点替换与方向细化沿行级联，最容易越过条带边界。两个种子在 32 行条带下
+// 能检出上下各 12 行（共 19 个差异像素）与 13 行（3 个）的光晕；见 README。
+const std::array<Case, 2> kWideCases{{
+    {{2000, 600, 3}, DenseDefects, 0xa2bd7c38U},
+    {{2000, 600, 3}, DenseDefects, 0x49c62456U},
+}};
+
+/*
+ * “LibRaw 0.22.2 单线程 aahd_interpolate + 与补丁相同的 64 位平方和修正”的结果，全部通道，
+ * 含边界。由 Apple clang arm64 生成（-O0 至 -O3、-fwrapv 下相同）；x86_64 与关闭 FMA 合并时
+ * gamma 表的浮点结果不同，指纹随之变化，所以只在 Apple arm64 上比对。
+ */
 const std::array<uint64_t, kShapes.size() * SceneCount> kExpected{{
     14991656948294533607ULL, 8653283665852418821ULL, 10810858970780230107ULL,
     15538989459620112211ULL, 6841005722645362849ULL, 1796562229897208896ULL,
@@ -111,6 +127,12 @@ const std::array<uint64_t, kShapes.size() * SceneCount> kExpected{{
     7903874263415633062ULL, 10292826406352798906ULL, 12783556293719399093ULL
 }};
 
+#if defined(__APPLE__) && defined(__aarch64__)
+constexpr bool kFingerprintPlatform = true;
+#else
+constexpr bool kFingerprintPlatform = false;
+#endif
+
 int env_workers() {
     const char* raw = std::getenv("OMP_NUM_THREADS");
     const int value = raw ? std::atoi(raw) : 0;
@@ -121,13 +143,13 @@ void require(bool ok, const std::string& message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-std::string label(const Shape& shape, int scene) {
-    return std::to_string(shape.width) + "x" + std::to_string(shape.height) + "/" +
-        std::to_string(shape.colors) + "c scene " + std::to_string(scene);
+std::string label(const Case& test) {
+    return std::to_string(test.shape.width) + "x" + std::to_string(test.shape.height) + "/" +
+        std::to_string(test.shape.colors) + "c scene " + std::to_string(int(test.scene));
 }
 
-std::vector<std::array<int, 3>> expectedCalls(int height, int workers) {
-    const int bands = (height + kCoreRows - 1) / kCoreRows;
+std::vector<std::array<int, 3>> expectedCalls(int height, int workers, int coreRows) {
+    const int bands = (height + coreRows - 1) / coreRows;
     const int batch = 2 * std::max(1, std::min(workers, bands));
     std::vector<std::array<int, 3>> calls;
     for (int first = 0; first < bands; first += batch)
@@ -135,11 +157,43 @@ std::vector<std::array<int, 3>> expectedCalls(int height, int workers) {
     return calls;
 }
 
+// 按给定核心行数与 worker 数插值；回调序列同时证明几何开关确实生效。
+std::vector<ushort> interpolate(const Case& test, int coreRows, int workers) {
+    rawlab_libraw_set_aahd_core_rows(coreRows == kCoreRows ? 0 : coreRows);
+    rawlab_libraw_set_max_threads(workers);
+    auto raw = std::make_unique<SyntheticRaw>(test.shape.width, test.shape.height, test.shape.colors,
+                                              test.scene, test.seed);
+    Progress progress;
+    raw->set_progress_handler(&Progress::callback, &progress);
+    raw->interpolate();
+    rawlab_libraw_set_aahd_core_rows(0);
+    require(progress.calls == expectedCalls(test.shape.height, workers, coreRows),
+            "AAHD callback sequence changed (" + std::to_string(coreRows) + " core rows, " +
+            std::to_string(workers) + " workers): " + label(test));
+    return raw->pixelsCopy();
+}
+
+uint64_t fingerprint(const Case& test, const std::vector<ushort>& pixels) {
+    SyntheticRaw raw(test.shape.width, test.shape.height, test.shape.colors, test.scene, test.seed);
+    std::memcpy(&raw.imgdata.image[0][0], pixels.data(), pixels.size() * sizeof(ushort));
+    return raw.fingerprint();
+}
+
+// 条带几何与 worker 数都不改变结果：多条带 x 1/2/3/4/7 个 worker 与单条带逐位相同。
+void checkBands(const Case& test, int coreRows, const std::vector<ushort>& reference) {
+    for (int workers : {1, 2, 3, 4, 7})
+        require(interpolate(test, coreRows, workers) == reference,
+                "AAHD bands differ from a single band (" + std::to_string(coreRows) + " core rows, " +
+                std::to_string(workers) + " workers): " + label(test));
+}
+
 // 取消发生在批次边界：已完成批次的核心行等于完整结果，其余行保持输入原样。
-void checkCancellation(const Shape& shape, Scene scene, int workers, const std::vector<ushort>& reference) {
-    const auto calls = expectedCalls(shape.height, workers);
+void checkCancellation(const Case& test, int workers, const std::vector<ushort>& reference) {
+    const Shape& shape = test.shape;
+    const auto calls = expectedCalls(shape.height, workers, kCoreRows);
+    rawlab_libraw_set_max_threads(workers);
     for (size_t cancelAt = 1; cancelAt <= calls.size(); ++cancelAt) {
-        auto raw = std::make_unique<SyntheticRaw>(shape.width, shape.height, shape.colors, scene);
+        auto raw = std::make_unique<SyntheticRaw>(shape.width, shape.height, shape.colors, test.scene, test.seed);
         const auto input = raw->pixelsCopy();
         Progress progress;
         progress.cancelAt = int(cancelAt);
@@ -147,65 +201,62 @@ void checkCancellation(const Shape& shape, Scene scene, int workers, const std::
         bool cancelled = false;
         try { raw->interpolate(); }
         catch (LibRaw_exceptions error) { cancelled = error == LIBRAW_EXCEPTION_CANCELLED_BY_CALLBACK; }
-        require(cancelled, "AAHD cancellation lost: " + label(shape, scene));
-        require(progress.calls.size() == cancelAt, "AAHD continued after cancellation: " + label(shape, scene));
+        require(cancelled, "AAHD cancellation lost: " + label(test));
+        require(progress.calls.size() == cancelAt, "AAHD continued after cancellation: " + label(test));
         const int doneRows = std::min(shape.height, (calls[cancelAt - 1][1] - 1) * kCoreRows);
         const auto actual = raw->pixelsCopy();
         const auto split = std::ptrdiff_t(doneRows) * shape.width * 4;
         require(std::equal(actual.begin(), actual.begin() + split, reference.begin()),
-                "AAHD cancellation lost finished bands: " + label(shape, scene));
+                "AAHD cancellation lost finished bands: " + label(test));
         require(std::equal(actual.begin() + split, actual.end(), input.begin() + split),
-                "AAHD cancellation touched pending bands: " + label(shape, scene));
+                "AAHD cancellation touched pending bands: " + label(test));
     }
     // 取消不留下进程级状态：随后的完整插值仍得到同一结果。
-    auto again = std::make_unique<SyntheticRaw>(shape.width, shape.height, shape.colors, scene);
+    auto again = std::make_unique<SyntheticRaw>(shape.width, shape.height, shape.colors, test.scene, test.seed);
     again->interpolate();
-    require(again->pixelsCopy() == reference, "AAHD differs after cancellation: " + label(shape, scene));
+    require(again->pixelsCopy() == reference, "AAHD differs after cancellation: " + label(test));
 }
 }
 
 int main(int argc, char**) {
     try {
         const bool print = argc > 1;
-        size_t index = 0;
-        for (const auto& shape : kShapes) for (int scene = 0; scene < SceneCount; ++scene, ++index) {
-            auto raw = std::make_unique<SyntheticRaw>(shape.width, shape.height, shape.colors, Scene(scene));
-            raw->interpolate();
-            const auto actual = raw->fingerprint();
+        if (!kFingerprintPlatform && !print)
+            std::cout << "SKIP upstream fingerprints: generated with Apple clang arm64; this platform's "
+                         "floating-point gamma/YUV results may differ. Band and worker checks still run.\n";
+        std::vector<Case> cases;
+        for (const auto& shape : kShapes)
+            for (int scene = 0; scene < SceneCount; ++scene)
+                cases.push_back({shape, Scene(scene), defaultSeed(Scene(scene))});
+
+        std::vector<std::vector<ushort>> references;
+        for (size_t index = 0; index < cases.size(); ++index) {
+            references.push_back(interpolate(cases[index], kSingleBand, 1));
+            const auto actual = fingerprint(cases[index], references.back());
             if (print) { std::cout << "    " << actual << "ULL,\n"; continue; }
-            require(actual == kExpected[index], "released AAHD fingerprint mismatch " + std::to_string(index) +
-                    " (" + label(shape, scene) + ")");
+            if (kFingerprintPlatform)
+                require(actual == kExpected[index], "AAHD fingerprint mismatch " + std::to_string(index) +
+                        " (" + label(cases[index]) + ")");
         }
         if (print) return 0;
 
-        // 条带几何不随 worker 数变化：同一进程内显式切换并发数，结果逐位相同，回调序列可预期。
-        const int defaultWorkers = env_workers();
-        for (int workers : {1, 2, 3, 4, 7}) {
-            rawlab_libraw_set_max_threads(workers);
-            index = 0;
-            for (const auto& shape : kShapes) for (int scene = 0; scene < SceneCount; ++scene, ++index) {
-                auto raw = std::make_unique<SyntheticRaw>(shape.width, shape.height, shape.colors, Scene(scene));
-                Progress progress;
-                raw->set_progress_handler(&Progress::callback, &progress);
-                raw->interpolate();
-                require(raw->fingerprint() == kExpected[index],
-                        "AAHD differs with " + std::to_string(workers) + " workers: " + label(shape, scene));
-                require(progress.calls == expectedCalls(shape.height, workers),
-                        "AAHD callback sequence changed: " + label(shape, scene));
-            }
+        for (size_t index = 0; index < cases.size(); ++index)
+            checkBands(cases[index], kCoreRows, references[index]);
+        for (const auto& wide : kWideCases) {
+            const auto reference = interpolate(wide, kSingleBand, 1);
+            checkBands(wide, kNarrowCoreRows, reference);
+            require(interpolate(wide, kCoreRows, 4) == reference,
+                    "AAHD bands differ from a single band: " + label(wide));
         }
 
         // CTest 用 OMP_NUM_THREADS 选择单/多 worker；未设置时取 2，保证有多个批次可取消。
+        const int defaultWorkers = env_workers();
         const int cancelWorkers = defaultWorkers > 0 ? defaultWorkers : 2;
-        rawlab_libraw_set_max_threads(cancelWorkers);
-        for (const auto& shape : kShapes)
-            for (Scene scene : {Noise, HotDead}) {
-                auto full = std::make_unique<SyntheticRaw>(shape.width, shape.height, shape.colors, scene);
-                full->interpolate();
-                checkCancellation(shape, scene, cancelWorkers, full->pixelsCopy());
-            }
+        for (size_t index = 0; index < cases.size(); ++index)
+            if (cases[index].scene == Noise || cases[index].scene == HotDead)
+                checkCancellation(cases[index], cancelWorkers, references[index]);
         rawlab_libraw_set_max_threads(0);
-        std::cout << "PASS released AAHD pixels across worker counts, boundaries, progress and cancellation\n";
+        std::cout << "PASS AAHD bands match a single band across worker counts, geometry, progress and cancellation\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << '\n';

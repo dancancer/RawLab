@@ -6,6 +6,7 @@
  * Spliced into aahd_demosaic.cpp after struct AAHD; reuses its pixel types,
  * thresholds, direction flags, YUV coefficients and gamma table.
  */
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
@@ -52,6 +53,15 @@ constexpr int kHaloAbove = RAWLAB_AAHD_HALO_ABOVE;
 constexpr int kHaloBelow = RAWLAB_AAHD_HALO_BELOW;
 static_assert(kHaloAbove >= 0 && kHaloAbove <= kCoreRows, "halo must stay inside one neighbour band");
 static_assert(kHaloBelow >= 0 && kHaloBelow <= kCoreRows, "halo must stay inside one neighbour band");
+
+// 仅供测试：rawlab_libraw_set_aahd_core_rows 改变核心行数。不小于图像高度时整幅图
+// 只有一个条带，用作多条带结果的对照；0 恢复 kCoreRows。
+std::atomic<int> gCoreRowsOverride{0};
+inline int core_rows()
+{
+  const int rows = gCoreRowsOverride.load(std::memory_order_acquire);
+  return rows > 0 ? rows : kCoreRows;
+}
 
 /*
  * 条带内按行流水：第 t 步装载行 t，各趟处理 t - lag 行。lag 保证每趟只读到
@@ -752,7 +762,8 @@ template <typename Progress> bool interpolate(LibRaw &libraw, Progress &&progres
     }
   init_gamma();
 
-  const int bands = (iheight + kCoreRows - 1) / kCoreRows;
+  const int coreRows = core_rows();
+  const int bands = (iheight + coreRows - 1) / coreRows;
   const int workers = MAX(1, rawlab_libraw_effective_max_threads());
   const int concurrent = MIN(workers, bands);
   // 一批最多 2 倍并发条带：光晕快照只随并发数增长，批内仍可动态分配。
@@ -781,7 +792,8 @@ template <typename Progress> bool interpolate(LibRaw &libraw, Progress &&progres
   if (!halos)
     throw LIBRAW_EXCEPTION_ALLOC;
   ushort *const carry = halos.get() + size_t(batchBands) * haloRows * iwidth;
-  std::vector<int> partial(size_t(bands) * 6);
+  const int statBlocks = (iheight + kCoreRows - 1) / kCoreRows;
+  std::vector<int> partial(size_t(statBlocks) * 6);
 
   ushort(*image)[4] = libraw.imgdata.image;
   const auto colorOf = [&libraw](int row, int col) {
@@ -802,7 +814,7 @@ template <typename Progress> bool interpolate(LibRaw &libraw, Progress &&progres
   };
 
   // 整幅图的通道极值：与上游构造函数同口径（初值取 image[0]，跳过零值）。
-  rawlab_libraw_parallel_for_each(bands, [&](int band) {
+  rawlab_libraw_parallel_for_each(statBlocks, [&](int band) {
     int *range = &partial[size_t(band) * 6];
     range[0] = range[1] = range[2] = 0;
     range[3] = range[4] = range[5] = 0xffff;
@@ -827,7 +839,7 @@ template <typename Progress> bool interpolate(LibRaw &libraw, Progress &&progres
   for (int c = 0; c < 3; ++c)
   {
     int maximum = 0, minimum = image[0][c];
-    for (int band = 0; band < bands; ++band)
+    for (int band = 0; band < statBlocks; ++band)
     {
       maximum = MAX(maximum, partial[size_t(band) * 6 + c]);
       minimum = MIN(minimum, partial[size_t(band) * 6 + 3 + c]);
@@ -845,8 +857,8 @@ template <typename Progress> bool interpolate(LibRaw &libraw, Progress &&progres
     // 写回前先为批内每条带快照光晕；批首的上方光晕取自上一批写回前的保存行。
     rawlab_libraw_parallel_for_each(count, [&](int k) {
       const int band = first + k;
-      const int core0 = band * kCoreRows;
-      const int core1 = MIN(iheight, core0 + kCoreRows);
+      const int core0 = band * coreRows;
+      const int core1 = MIN(iheight, core0 + coreRows);
       ushort *above = halos.get() + size_t(k) * haloRows * iwidth;
       ushort *below = above + size_t(kHaloAbove) * iwidth;
       const int top = MAX(0, core0 - kHaloAbove);
@@ -859,11 +871,11 @@ template <typename Progress> bool interpolate(LibRaw &libraw, Progress &&progres
     });
     const int next = first + count;
     if (next < bands)
-      compactRows(carry, next * kCoreRows - kHaloAbove, kHaloAbove);
+      compactRows(carry, next * coreRows - kHaloAbove, kHaloAbove);
     rawlab_libraw_parallel_for_each(count, [&](int k) {
       const int band = first + k;
-      const int core0 = band * kCoreRows;
-      const int core1 = MIN(iheight, core0 + kCoreRows);
+      const int core0 = band * coreRows;
+      const int core1 = MIN(iheight, core0 + coreRows);
       const ushort *above = halos.get() + size_t(k) * haloRows * iwidth;
       Window *window = pool.acquire();
       Band(shared, *window, core0, core1, above, above + size_t(kHaloAbove) * iwidth).run();
@@ -874,3 +886,13 @@ template <typename Progress> bool interpolate(LibRaw &libraw, Progress &&progres
 }
 
 } // namespace rawlab_aahd
+
+extern "C" DllDef void rawlab_libraw_set_aahd_core_rows(int rows)
+{
+  // 下限保证光晕不越过相邻一条带；上限已超过 LibRaw 支持的最大高度。
+  const int minimum =
+      MAX(1, MAX(rawlab_aahd::kHaloAbove, rawlab_aahd::kHaloBelow));
+  rawlab_aahd::gCoreRowsOverride.store(
+      rows > 0 ? MIN(MAX(rows, minimum), 1 << 16) : 0,
+      std::memory_order_release);
+}
