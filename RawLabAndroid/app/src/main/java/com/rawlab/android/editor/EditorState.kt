@@ -208,6 +208,7 @@ internal fun EditorState.resetContext(): EditorResetContext = EditorResetContext
     preview?.takeIf { it.temperature.isFinite() && it.tint.isFinite() }
         ?.let { AsShotWhiteBalance(it.temperature, it.tint) },
     edits.recipeID?.let(::setOf) ?: emptySet(),
+    com.rawlab.android.engine.AnalogBridge.isAvailable(),
 )
 
 internal sealed interface ExportSubmission {
