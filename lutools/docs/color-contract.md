@@ -20,17 +20,26 @@ The scene-mode 0 EV baseline described below applies when that mode is selected.
 LibRaw performs black subtraction, active-area crop, white balance, demosaic and highlight blending in camera channels. WB must precede demosaic: the earlier no-auto-scale path produced a measurable difference from LibRaw's normal WB-before-demosaic processing. Histogram auto-bright, content-dependent maximum adjustment and integer output-color conversion remain disabled. `highlight=2` retains maximum-normalized WB before 16-bit demosaic and blends clipped highlight chroma after demosaic, before our camera matrix and LUT. The former `highlight=1` unclip mode preserved false magenta in saturated DSC06251 car-body highlights. Blending is not darktable's opposed-chroma reconstruction and cannot recover lost sensor detail; bright colors can become less saturated. We recover green-normalized camera RGB as `image16 / (65535 * post_scale_pre_mul[1])`, then apply the camera-to-sRGB matrix in float. Matrix negatives and values above 1 survive; we do not globally clamp scene RGB to 1. This is not an all-float demosaic: quantization and LibRaw's treatment of sensor-overrange values remain. The raw source is never written.
 
 Processing version 1 preserves LibRaw's released default interpolation choice
-(AHD for ordinary three-color Bayer); versions 2 and 3 select VNG. New C sessions and
+(AHD for ordinary three-color Bayer); versions 2 and 3 select VNG; version 4
+selects LibRaw's own AAHD (`user_qual = 12`). New C sessions and
 public `RAWProcessOptions` retain version-1 behavior. Mac, Windows, iOS and Android new edits
 explicitly select version 3, while records missing processing identity select
 version 1. The additive `sony2fuji_session_set_processing_version` selects the
 whole RAW/denoise/tone profile without changing request v2. Version 3 retains v2
-demosaic and C5 while changing the SDR basic controls. C++ callers may also select
+demosaic and C5 while changing the SDR basic controls. Version 4 is version 3
+with AAHD for ordinary three-color Bayer. It is unreleased: its highlight handling
+changes before release, clients neither create nor migrate to it yet, and its
+pixels may change until the client switch, so it is not a compatibility baseline.
+C++ callers may also select
 `RAWProcessOptions::bayerDemosaic = BayerDemosaicMethod::DHT` as an explicit
 alternative; this is not an automatic fallback or an extra denoise stage.
 Desktop clients expose a processing-version choice, not a separate demosaic selector.
-Non-Bayer inputs, including X-Trans and LinearRaw, retain LibRaw's original
-path; the quality parameter is reset on every process call, including decoder
+Non-Bayer inputs, including X-Trans, four-color CFA, LinearRaw and Foveon, retain
+LibRaw's original path under every processing version, version 4 included. Fuji
+SuperCCD (`fuji_width`, a 45-degree sensor layout) is an exception for AAHD only:
+LibRaw's own default avoids the AHD family there and no SuperCCD sample validates
+it, so version 4 keeps VNG on those sensors, like version 3. The
+quality parameter is reset on every process call, including decoder
 reuse and white-balance reload. With FBDD off, interactive half-size processing
 still bypasses full demosaic; enabling FBDD still forces full-size processing.
 VNG reduces directional color structure in the evaluated high-ISO Bayer scene but
@@ -498,8 +507,13 @@ all strengths; values at or above 0.04 use the selected strengths unchanged.
 This is an engineering guard, not camera/ISO calibration. Clipping and unreliable
 noise fits can also lead to bypass; it does not establish a universal noise floor.
 
-C5 currently filters on CPU. Auto can retain GPU photo rendering and filtered
-output caching after CPU denoise; Force rejects an active C5 filter request.
+C5 sample selection, noise-model fitting and band statistics always run on the
+CPU. Since `c42850f59` the filter itself runs on the GPU in builds with a Metal,
+D3D11 or GLES backend. Auto tries the GPU filter first and falls back to the same
+algorithm on the CPU if it fails. Force requires the GPU filter to succeed: an
+unsupported GPU, out-of-memory or execution failure is reported as an error, never
+replaced by a CPU result, and a build without a GPU backend rejects an active C5
+filter request under Force. Off always filters on the CPU.
 A skipped filter does not claim GPU work. Legacy SWT and display-chroma GPU
 backends remain available; no approximate mobile algorithm shares the C5 identity.
 

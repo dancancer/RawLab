@@ -253,7 +253,9 @@ RenderStatus Pipeline::migrateProcessing(const RenderParams& params, ProcessingM
         auto fitted = initial;
         MigrationQuality quality;
         auto disposition = MigrationDisposition::Unchanged;
-        if (state_->processingVersion != ProcessingVersion::BasicV3) {
+        // 迁移目标固定为 v3，直到客户端切换到 v4；已用 v3 基础调节的 v3/v4 不换算也不降级。
+        const bool migrates = !usesBasicV3Controls(state_->processingVersion);
+        if (migrates) {
             const auto reference = render(initial, state_->processingVersion, false);
             fitted = fitMigrationParameters(initial, reference, [&](const auto& values) {
                 return render(values, ProcessingVersion::BasicV3, false);
@@ -271,7 +273,7 @@ RenderStatus Pipeline::migrateProcessing(const RenderParams& params, ProcessingM
         checkProcessingCancellation();
         outResult = {
             static_cast<int32_t>(state_->processingVersion),
-            3,
+            migrates ? 3 : static_cast<int32_t>(state_->processingVersion),
             disposition,
             evaluations,
             fitted,
@@ -652,7 +654,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
         }
 
         const BasicToneV3 basicTone{-local.highlights, local.shadows};
-        const bool basicV3 = stateSnap.processingVersion == ProcessingVersion::BasicV3;
+        const bool basicV3 = usesBasicV3Controls(stateSnap.processingVersion);
         const bool basicToneActive = basicV3 && basicTone.active();
         const GeometryOptions& geom = stateSnap.geometry;
         const bool geometryActive = overlayOptions.applyGeometry && geom.active();

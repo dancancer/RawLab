@@ -2600,7 +2600,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                     const uint32_t ah = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(diagSrcH * scale))));
                     const size_t atmoCount = static_cast<size_t>(aw) * ah;
                     const size_t dehazeBytes = (atmoCount * 3u + 3u) * sizeof(float);
-                    const bool basicV3Atmo = params.processingVersion == ProcessingVersion::BasicV3;
+                    const bool basicV3Atmo = usesBasicV3Controls(params.processingVersion);
                     const bool gpuHit = dehazeKey != 0 && c.dehazeGpuKey == dehazeKey && c.dehazeField.bytes >= dehazeBytes;
                     const bool cpuCacheHit = !gpuHit && params.dehazeCache && dehazeKey != 0 &&
                         params.dehazeCache->fingerprint == dehazeKey &&
@@ -2939,7 +2939,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                     const uint32_t ah = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(diagSrcH * scale))));
                     const size_t atmoCount = static_cast<size_t>(aw) * ah;
                     const size_t clarityBytes = atmoCount * 2u * sizeof(float);
-                    const bool basicV3Atmo = params.processingVersion == ProcessingVersion::BasicV3;
+                    const bool basicV3Atmo = usesBasicV3Controls(params.processingVersion);
                     const bool gpuHit = clarityKey != 0 && c.clarityGpuKey == clarityKey && c.clarityField.bytes >= clarityBytes;
                     const bool cpuCacheHit = !gpuHit && params.clarityCache && clarityKey != 0 &&
                         params.clarityCache->fingerprint == clarityKey &&

@@ -566,13 +566,18 @@ nlohmann::json recipeToTransferPayload(const EditRecipe& recipe) {
         values["geometry.lens.defringe_green_hue"] = recipe.defringe.greenHue;
     }
     const int procVer = static_cast<int>(recipe.processingVersion);
+    // 传递载荷与四端客户端共用版本 1–3；v4 在客户端切换前明确拒绝，不能静默写成 v1。
+    if (procVer < 1 || procVer > 3) {
+        throw transfer::TransferError(transfer::TransferErrorReason::UnsupportedVersion,
+            "Transfer payloads support processing versions 1-3");
+    }
     Json payload = {
         {"payload_version", 1},
         {"scope_version", 1},
         {"source", {
             {"identifier", recipe.inputPath},
             {"is_raw", isRaw},
-            {"processing_version", (procVer >= 1 && procVer <= 3) ? procVer : 1},
+            {"processing_version", procVer},
         }},
         {"values", std::move(values)},
     };
@@ -1327,6 +1332,7 @@ void TransferPayload::validate() const {
     if (!values.is_object() || (values.empty() && !localMasks.has_value() && !spotHeal.has_value())) {
         throw TransferError(TransferErrorReason::EmptyScope, "Transfer payload values cannot be empty");
     }
+    // 与客户端解析器一致只收 1–3；v4 随客户端切换再放开。
     if (source.identifier.empty() || source.processingVersion < 1 || source.processingVersion > 3) {
         throw TransferError(TransferErrorReason::InvalidPayload, "source");
     }

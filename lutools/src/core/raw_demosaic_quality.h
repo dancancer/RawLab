@@ -1,0 +1,22 @@
+#pragma once
+
+#include "sony2fuji/raw_processor.h"
+
+namespace sony2fuji::detail {
+
+// 普通三色 Bayer 的 LibRaw user_qual；-1 交回 LibRaw 自选，
+// X-Trans、四色、LinearRaw 和 Foveon 只走这条路径。
+// Fuji SuperCCD（fuji_width）的传感器斜 45° 排列，LibRaw 自己的默认刻意避开 AHD 一族；
+// 我们没有 SuperCCD 样张验证 AAHD，所以 v4 在这类传感器上仍用 VNG，与 v3 相同。
+inline int libRawBayerQuality(bool bayerSource, bool fujiSuperCcd, BayerDemosaicMethod method) {
+    if (!bayerSource) return -1;
+    switch (method) {
+        case BayerDemosaicMethod::VNG: return 1;
+        case BayerDemosaicMethod::DHT: return 11;
+        case BayerDemosaicMethod::AAHD: return fujiSuperCcd ? 1 : 12;
+        case BayerDemosaicMethod::Legacy: break;
+    }
+    return -1;
+}
+
+} // namespace sony2fuji::detail

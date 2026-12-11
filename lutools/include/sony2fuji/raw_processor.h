@@ -14,7 +14,8 @@ struct HDRCameraProfile;
 enum class BayerDemosaicMethod {
     Legacy,
     VNG,
-    DHT
+    DHT,
+    AAHD
 };
 
 enum class X3fMode { Legacy = 0, Normal = 1 };

@@ -1,6 +1,7 @@
 #include "raw_frontend_quality_metrics.h"
 #include "raw_quality_scenes.h"
 #include "test_harness.h"
+#include "sony2fuji/processing_version.h"
 #include "sony2fuji/raw_processor.h"
 
 #include <libraw/libraw.h>
@@ -44,11 +45,15 @@ struct FrontEnd {
 };
 
 // v1/v3 are the shipped processing versions; dht is informational and anchors
-// the ordering check. WP1 appends "v4" here.
+// the ordering check. v4 is unreleased and takes its demosaic from the same
+// mapping the production decode uses.
 const FrontEnd kFrontEnds[] = {
     {"v1", [](RAWProcessOptions& options) { options.bayerDemosaic = BayerDemosaicMethod::Legacy; }},
     {"v3", [](RAWProcessOptions& options) { options.bayerDemosaic = BayerDemosaicMethod::VNG; }},
     {"dht", [](RAWProcessOptions& options) { options.bayerDemosaic = BayerDemosaicMethod::DHT; }},
+    {"v4", [](RAWProcessOptions& options) {
+         options.bayerDemosaic = bayerDemosaicFor(ProcessingVersion::FrontEndV4);
+     }},
 };
 
 const FrontEnd& frontEnd(const std::string& name) {
@@ -217,10 +222,11 @@ std::vector<uint16_t> libRawImage(const std::vector<char>& bytes, int quality, i
 // overshoot can push interpolated values past balanced white (1.0) after
 // interpolation, where highlight=2 blending would then alter them. Require
 // blend-on and blend-off output to be identical for every demosaic LibRaw can
-// select (AHD = v1, VNG = v3, DHT).
+// select (AHD = v1, VNG = v3, DHT, AAHD = v4).
 void requireNoHighlightBlend(const std::filesystem::path& cfaFile, const std::string& id) {
     const auto bytes = readBytes(cfaFile);
-    for (const auto& [quality, name] : {std::pair<int, const char*>{3, "AHD"}, {1, "VNG"}, {11, "DHT"}}) {
+    for (const auto& [quality, name] :
+         {std::pair<int, const char*>{3, "AHD"}, {1, "VNG"}, {11, "DHT"}, {12, "AAHD"}}) {
         const auto blended = libRawImage(bytes, quality, 2);
         const auto unclipped = libRawImage(bytes, quality, 1);
         size_t changed = 0;
