@@ -93,10 +93,8 @@ public sealed record AdjustmentSnapshot(
     public SharpenV2Settings? SharpenV2 { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public FilmOpticsSettings? FilmOptics { get; init; }
-    [JsonPropertyName("opticalDiffusion")]
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? OpticalDiffusion { get; init; }
-    [JsonPropertyName("filmEmulsion")]
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? FilmEmulsion { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
@@ -1071,7 +1069,7 @@ public sealed class EditStore : IDisposable
     private PhotoEditState ReadNativeState(SafeStoreHandle handle, OriginalIdentity identity) =>
         ParseNativeState(identity, ReadNativeEntryJson(handle, identity.Path));
 
-    private static SavedEdit? ParseNativeEntryToSavedEdit(string entryJson)
+    internal static SavedEdit? ParseNativeEntryToSavedEdit(string entryJson)
     {
         using var doc = JsonDocument.Parse(entryJson);
         var root = doc.RootElement;
@@ -1279,6 +1277,8 @@ public sealed class EditStore : IDisposable
                     if (sEl.TryGetProperty("bwMixer", out var bw)) winSettings["BwMixer"] = bw.Clone();
                     if (sEl.TryGetProperty("sharpenV2", out var sv2)) winSettings["SharpenV2"] = sv2.Clone();
                     if (sEl.TryGetProperty("filmOptics", out var fo)) winSettings["FilmOptics"] = fo.Clone();
+                    if (sEl.TryGetProperty("opticalDiffusion", out var od)) winSettings["OpticalDiffusion"] = od.Clone();
+                    if (sEl.TryGetProperty("filmEmulsion", out var fe)) winSettings["FilmEmulsion"] = fe.Clone();
                     if (sEl.TryGetProperty("localMasks", out var lm) || sEl.TryGetProperty("local_masks", out lm)) winSettings["LocalMasks"] = lm.Clone();
                     if (sEl.TryGetProperty("spotHeal", out var sh) || sEl.TryGetProperty("spot_heal", out sh)) winSettings["SpotHeal"] = sh.Clone();
                     if (sEl.TryGetProperty("hdr", out var hd)) winSettings["HDR"] = hd.Clone();
@@ -1298,7 +1298,7 @@ public sealed class EditStore : IDisposable
         "Identity", "Settings", "Look"
     };
 
-    private static readonly HashSet<string> KnownSnapshotKeys = new(
+    internal static readonly HashSet<string> KnownSnapshotKeys = new(
         typeof(AdjustmentSnapshot).GetProperties().Select(p => p.Name)
             .Concat(["SchemaVersion", "schemaVersion", "schema_version"]),
         StringComparer.Ordinal);
