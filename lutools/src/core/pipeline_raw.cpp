@@ -339,6 +339,10 @@ RenderStatus Pipeline::loadRawImage(
         if (!normalX3f) {
             std::string wbFileKey;
             if (buildFileIdentityKey(params.inputPath.c_str(), wbFileKey)) {
+                if (!fieldCaches_->rawLensReport.metadata.embeddedGeometry) {
+                    rawCache_->lensMetadataKey = wbFileKey;
+                    rawCache_->cachedLensMetadata = fieldCaches_->rawLensReport.metadata;
+                }
                 rawCache_->recipeWbCache.valid = true;
                 rawCache_->recipeWbCache.fileKey = std::move(wbFileKey);
                 rawCache_->recipeWbCache.processingVersion = state_->processingVersion;

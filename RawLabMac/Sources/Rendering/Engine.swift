@@ -515,6 +515,34 @@ final class RenderEngine {
         return mode == SONY2FUJI_X3F_NORMAL ? .normal : .legacy
     }
     private let lensDatabaseURL: URL?
+    private var pendingDefaultLensDatabaseURL: URL?
+    private static let lensWarmupLock = NSLock()
+    private static var warmedLensDatabasePaths: Set<String> = []
+
+    static func warmDefaultLensDatabase() {
+        guard let database = Bundle.main.url(forResource: "Lensfun", withExtension: nil) else { return }
+        warmLensDatabaseIfNeeded(database)
+    }
+
+    private static func warmLensDatabaseIfNeeded(_ url: URL) {
+        let path = url.standardizedFileURL.path
+        let shouldWarm = lensWarmupLock.withLock { warmedLensDatabasePaths.insert(path).inserted }
+        guard shouldWarm else { return }
+        DispatchQueue.global(qos: .utility).async {
+            var warmSession: OpaquePointer?
+            guard sony2fuji_session_create(&warmSession) == SONY2FUJI_STATUS_OK, let warmSession else { return }
+            defer { sony2fuji_session_destroy(warmSession) }
+            _ = path.withCString { sony2fuji_session_set_lens_database(warmSession, $0) }
+        }
+    }
+
+    private func ensureDefaultLensDatabaseConfigured() throws {
+        guard let database = pendingDefaultLensDatabaseURL else { return }
+        guard database.path.withCString({ sony2fuji_session_set_lens_database(session, $0) }) == SONY2FUJI_STATUS_OK else {
+            throw RenderError.failed(L10n.text("镜头数据库不可用"))
+        }
+        pendingDefaultLensDatabaseURL = nil
+    }
     private struct LensCatalogKey: Equatable {
         let url: URL
         let modified: Date?
@@ -585,11 +613,17 @@ final class RenderEngine {
         config.struct_size = UInt32(MemoryLayout<sony2fuji_gpu_config>.size)
         config.mode = gpuMode
         _ = sony2fuji_session_set_gpu_config(session, &config)
-        if let database = lensDatabaseURL ?? Bundle.main.url(forResource: "Lensfun", withExtension: nil) {
+        pendingDefaultLensDatabaseURL = nil
+        if let database = lensDatabaseURL {
             guard database.path.withCString({ sony2fuji_session_set_lens_database(session, $0) }) == SONY2FUJI_STATUS_OK else {
                 sony2fuji_session_destroy(session); session = nil
                 throw RenderError.failed(L10n.text("镜头数据库不可用"))
             }
+        } else if let database = Bundle.main.url(forResource: "Lensfun", withExtension: nil) {
+            // 默认内置 Lensfun 数据库在后台并行预热，按需（启用镜头校正或解码后查询镜头目录时）再挂载到会话，
+            // 避免冷启动首图打开前主渲染队列白等 ~140ms XML 全库解析。
+            pendingDefaultLensDatabaseURL = database
+            Self.warmLensDatabaseIfNeeded(database)
         }
     }
     deinit { sony2fuji_session_destroy(session) }
@@ -1005,6 +1039,9 @@ final class RenderEngine {
                                                    includeDenoise: true, aiDenoiseBlend: aiBlend,
                                                    outputSharpening: effectiveSharpening)
         try configureAI(enabled: activeSettings.aiDenoiseEnabled)
+        if activeSettings.lensSettings.isEnabled {
+            try ensureDefaultLensDatabaseConfigured()
+        }
         var options = sony2fuji_render_options_v1()
         options.version = UInt32(SONY2FUJI_RENDER_OPTIONS_V1_VERSION)
         options.struct_size = UInt32(MemoryLayout<sony2fuji_render_options_v1>.size)
@@ -1016,13 +1053,15 @@ final class RenderEngine {
             options.size_mode = SONY2FUJI_SIZE_LIMIT_LONG_EDGE
             options.long_edge = UInt32(exportLongEdge)
         }
-        // Q8：中性参考帧的 FINAL 基准只按长边上限降采样、绝不放大
-        // （SIZE_LIMIT_LONG_EDGE），与 PREVIEW 的按需缩放语义区分开。
-        // 参照帧封顶只适用于无输出文件的基准渲染；复用导出合同的 1-65535 校验。
+        // Q8：中性参考帧只按长边上限降采样、绝不放大（SIZE_LIMIT_LONG_EDGE），
+        // 但它仍是编辑器内部预览对照帧（output == nil），使用 PREVIEW 意图（preview_long_edge = 0、
+        // interactive_preview = 0、viewport_preview = 0），避免核心层在 >10.67 MP 原片
+        // 渲染结束后清空 rawCache / rawProcessor / Metal GPU 纹理导致紧随其后的 neutral/result 重复全尺寸解码。
         if edge == nil, let referenceLongEdge {
             guard output == nil, (1...65535).contains(referenceLongEdge) else {
                 throw RenderError.failed(L10n.text("导出长边必须为 1-65535 像素。"))
             }
+            options.intent = SONY2FUJI_INTENT_PREVIEW
             options.size_mode = SONY2FUJI_SIZE_LIMIT_LONG_EDGE
             options.long_edge = UInt32(referenceLongEdge)
         }
@@ -1356,11 +1395,40 @@ final class RenderEngine {
         return (dim, native)
     }
 
-    private func predictedSurfaceSize(dimKey: SurfaceDimensionKey, nativeKey: NativeGeometryKey, isRaster: Bool, edge: Int?, referenceLongEdge: Int?) -> (width: Int, height: Int)? {
+    private func probeHeaderNativeSize(for url: URL, settings: Adjustments) -> (width: Int, height: Int)? {
+        guard !settings.lensSettings.isEnabled, !Self.isX3fInput(url) else { return nil }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let rawW = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let rawH = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              rawW > 0, rawH > 0 else {
+            return nil
+        }
+        let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        let oriented = (5...8).contains(orientation)
+            ? CGSize(width: rawH, height: rawW)
+            : CGSize(width: rawW, height: rawH)
+        guard let native = try? hdrNativeGeometrySize(oriented, geometry: settings.geometrySettings),
+              native.width > 0, native.height > 0 else {
+            return nil
+        }
+        return (Int(native.width), Int(native.height))
+    }
+
+    private func predictedSurfaceSize(for url: URL, settings: Adjustments, dimKey: SurfaceDimensionKey, nativeKey: NativeGeometryKey, isRaster: Bool, edge: Int?, referenceLongEdge: Int?) -> (width: Int, height: Int)? {
         if let exact = surfaceSizeCache[dimKey] {
             return exact
         }
-        guard !isRaster, let native = nativeGeometrySizeCache[nativeKey] else {
+        guard !isRaster else { return nil }
+        let native: (width: Int, height: Int)
+        if let cached = nativeGeometrySizeCache[nativeKey] {
+            native = cached
+        } else if (edge != nil || referenceLongEdge != nil),
+                  let probed = probeHeaderNativeSize(for: url, settings: settings) {
+            // 首帧预览用轻量头信息预测尺寸以直接走零拷贝 Metal IOSurface + GPU 直方图；
+            // 若与 LibRaw 实际裁剪尺寸有偏差，core 会返回 UNSUPPORTED 并保留 rawCache 无痛回退 CPU 路径。
+            native = probed
+        } else {
             return nil
         }
         let maxEdge = max(native.width, native.height)
@@ -1421,8 +1489,10 @@ final class RenderEngine {
         return image
     }
 
-    /// `referenceLongEdge` 仅用于 `edge == nil` 的中性基准帧：FINAL 质量路径加
-    /// 「只降不放大」的长边封顶（Q8）；`edge != nil` 的按需预览不受影响。
+    /// `referenceLongEdge` 仅用于 `edge == nil` 的中性基准帧：使用 `PREVIEW` 意图
+    /// （`preview_long_edge = 0`、`interactive_preview = 0`、`viewport_preview = 0`）加
+    /// 「只降不放大」的 `SIZE_LIMIT_LONG_EDGE` 长边封顶（Q8），在 >10.67 MP 原片上保留核内 RAW 缓存；
+    /// `edge != nil` 的按需预览不受影响。
     func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, output: URL? = nil, stageOutput: Bool = true, interactive: Bool = false, exportLongEdge: Int? = nil, viewportPreview: Bool = false, referenceLongEdge: Int? = nil, exportFormat: ExportFormat? = nil, outputSharpening: OutputSharpening = .off, includeStatistics: Bool = true, includeClipping: Bool = true) throws -> RenderedImage? {
         if settings.isHDREditing {
             return try renderHDR(url, settings: settings, edge: edge, output: output, longEdge: exportLongEdge,
@@ -1471,7 +1541,7 @@ final class RenderEngine {
            usesDefaultStatisticsProvider,
            let dimKeys,
            Self.metalIOSurfaceSupported(gpuMode: gpuMode),
-           let targetSize = predictedSurfaceSize(dimKey: dimKeys.dim, nativeKey: dimKeys.native, isRaster: raster, edge: edge, referenceLongEdge: referenceLongEdge),
+           let targetSize = predictedSurfaceSize(for: url, settings: plan.settings, dimKey: dimKeys.dim, nativeKey: dimKeys.native, isRaster: raster, edge: edge, referenceLongEdge: referenceLongEdge),
            let surfaceFrame = IOSurfaceDisplaySupport.makeSurfaceFrame(
                width: targetSize.width,
                height: targetSize.height,
@@ -1537,6 +1607,10 @@ final class RenderEngine {
                 let statistics = includeStatistics ? PreviewStatistics.from(nativeStats: &nativeStats, includeClipping: includeClipping) : nil
                 if !includeStatistics || statistics != nil {
                     surfaceSizeCache[dimKeys.dim] = (width: surfaceFrame.width, height: surfaceFrame.height)
+                    if !raster && nativeWidth > 0 && nativeHeight > 0 {
+                        if nativeGeometrySizeCache.count >= 64 { nativeGeometrySizeCache.removeAll(keepingCapacity: true) }
+                        nativeGeometrySizeCache[dimKeys.native] = (width: Int(nativeWidth), height: Int(nativeHeight))
+                    }
                     let nativeLongEdge = max(Int(nativeWidth), Int(nativeHeight))
                     let referenceDownsampled = edge == nil && referenceLongEdge.map { nativeLongEdge > $0 } == true
                     return RenderedImage(
@@ -1749,21 +1823,28 @@ final class RenderEngine {
     }
 
     private func lensInfo(for url: URL) -> LensInfo? {
+        try? ensureDefaultLensDatabaseConfigured()
         let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         let key = LensCatalogKey(url: url.standardizedFileURL, modified: values?.contentModificationDate, size: values?.fileSize)
         if lensCatalogKey != key {
             var inspection = sony2fuji_lens_report_v2()
             var count: UInt32 = 0
-            let status = url.path.withCString { sony2fuji_session_inspect_lens_v2(session, $0, &inspection, nil, 0, &count) }
-            guard status == SONY2FUJI_STATUS_OK else { return nil }
-            var profiles = [sony2fuji_lens_profile_v2](repeating: sony2fuji_lens_profile_v2(), count: Int(count))
-            let filled = url.path.withCString { input in
+            var profiles = [sony2fuji_lens_profile_v2](repeating: sony2fuji_lens_profile_v2(), count: 256)
+            var status = url.path.withCString { input in
                 profiles.withUnsafeMutableBufferPointer { storage in
-                    sony2fuji_session_inspect_lens_v2(session, input, &inspection, storage.baseAddress, count, &count)
+                    sony2fuji_session_inspect_lens_v2(session, input, &inspection, storage.baseAddress, UInt32(storage.count), &count)
                 }
             }
-            guard filled == SONY2FUJI_STATUS_OK else { return nil }
-            lensCandidates = profiles.map { LensCandidate(id: nativeText($0.base.id), maker: nativeText($0.base.maker),
+            if status == SONY2FUJI_STATUS_INVALID_ARGUMENT && Int(count) > profiles.count {
+                profiles = [sony2fuji_lens_profile_v2](repeating: sony2fuji_lens_profile_v2(), count: Int(count))
+                status = url.path.withCString { input in
+                    profiles.withUnsafeMutableBufferPointer { storage in
+                        sony2fuji_session_inspect_lens_v2(session, input, &inspection, storage.baseAddress, count, &count)
+                    }
+                }
+            }
+            guard status == SONY2FUJI_STATUS_OK else { return nil }
+            lensCandidates = profiles.prefix(Int(count)).map { LensCandidate(id: nativeText($0.base.id), maker: nativeText($0.base.maker),
                 model: nativeText($0.base.model), hasDistortion: $0.base.has_distortion != 0,
                 hasTCA: $0.base.has_tca != 0, isMatch: $0.base.is_match != 0, hasVignetting: $0.has_vignetting != 0) }
             lensCatalogKey = key
