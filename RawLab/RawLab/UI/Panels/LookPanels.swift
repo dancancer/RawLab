@@ -153,7 +153,8 @@ extension ContentView {
             VStack(spacing: 6) {
                 // 图片区固定一格：有插图显示插图，没有插图（含"无配方"）才用图标代替
                 Group {
-                    if let recipe, let live = viewModel.masterRecipePreviews[recipe.id] {
+                    if let recipe,
+                       let live = viewModel.liveMasterRecipePreview(for: recipe.id, settings: workingSettings) {
                         Image(uiImage: live).resizable().scaledToFill()
                     } else if let url = recipe?.artworkURL(), let image = UIImage(contentsOfFile: url.path) {
                         Image(uiImage: image).resizable().scaledToFit()

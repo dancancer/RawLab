@@ -221,7 +221,7 @@ class EditorViewModel internal constructor(
                     photo = readyPhoto,
                     edits = current.visibleEdits,
                     gpuMode = session.gpuMode(),
-                    canRender = current.operation == Operation.NONE,
+                    canRender = canRenderMasterRecipePreviews(current),
                 )
             }
         }
@@ -340,6 +340,14 @@ class EditorViewModel internal constructor(
     fun setDetailNeedsBefore(needed: Boolean) = viewport.setCompareBefore(needed)
     fun updateDetailRequest(request: ViewportRoiRequest?) = viewport.updateViewport(request)
 
+    internal fun canRenderMasterRecipePreviews(current: EditorState): Boolean =
+        !current.rendering &&
+            !current.previewResizePending &&
+            current.operation == Operation.NONE &&
+            !current.committingAdjustments &&
+            current.draft?.interacting != true &&
+            (current.draft == null || current.draft.group == AdjustmentGroup.RECIPE)
+
     fun setMasterRecipePickerVisible(visible: Boolean) {
         if (visible) {
             val current = state.value
@@ -350,7 +358,7 @@ class EditorViewModel internal constructor(
                 photo = readyPhoto,
                 edits = current.visibleEdits,
                 gpuMode = session.gpuMode(),
-                canRender = current.operation == Operation.NONE,
+                canRender = canRenderMasterRecipePreviews(current),
             )
         }
         masterRecipePreviewController.setPickerVisible(visible)

@@ -400,7 +400,10 @@ final class RenderEngine {
             options.input_pixel_format = image.pixel_format
             options.input_color_space = SONY2FUJI_COLOR_SRGB
             options.input_is_linear = 0
-        } else { hdrSources.clear() }
+        } else {
+            thumbnailDisplayCache = nil
+            hdrSources.clear()
+        }
         return url.path.withCString { path in
             options.input_path = path
             return operation(&options)
@@ -564,6 +567,7 @@ final class RenderEngine {
         surfaceSizeCache.removeAll()
         nativeGeometrySizeCache.removeAll()
         displayCache = nil
+        thumbnailDisplayCache = nil
         hdrSources.clear()
     }
 
@@ -1685,6 +1689,7 @@ final class RenderEngine {
         }
         if info.isProRAW { try HDRSourceInfo.validatedProRAWDecodeVersion(settings.proRAWDecodeVersion) }
         displayCache=nil
+        thumbnailDisplayCache=nil
         let previewEdge = edge ?? (info.isDevelopedRAW && output == nil ? 2000 : nil)
         let final = previewEdge == nil
         if final && info.isDevelopedRAW { hdrSources.clear() }

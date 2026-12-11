@@ -651,4 +651,40 @@ class MasterRecipePreviewControllerTest {
             }
         }
     }
+
+    @Test
+    fun canRenderMasterRecipePreviewsYieldsDuringMainCanvasRenderInteractionAndNonRecipeDrafts() {
+        EditorViewModelTestHarness().use { harness ->
+            val model = harness.createViewModel()
+            try {
+                val baseEdits = EditSettings()
+                val idle = EditorState(operation = Operation.NONE, rendering = false, previewResizePending = false, committingAdjustments = false, draft = null)
+                assertTrue("Idle state must allow recipe thumbnails", model.canRenderMasterRecipePreviews(idle))
+
+                val recipeDraftIdle = idle.copy(
+                    draft = AdjustmentDraft(group = AdjustmentGroup.RECIPE, original = baseEdits, value = baseEdits, interacting = false),
+                )
+                assertTrue("Idle RECIPE tool draft must allow recipe thumbnails", model.canRenderMasterRecipePreviews(recipeDraftIdle))
+
+                assertFalse("Main-canvas rendering must yield recipe thumbnails", model.canRenderMasterRecipePreviews(recipeDraftIdle.copy(rendering = true)))
+                assertFalse("Preview resize pending must yield recipe thumbnails", model.canRenderMasterRecipePreviews(recipeDraftIdle.copy(previewResizePending = true)))
+                assertFalse("Committing adjustments must yield recipe thumbnails", model.canRenderMasterRecipePreviews(recipeDraftIdle.copy(committingAdjustments = true)))
+                assertFalse("Non-NONE operation must yield recipe thumbnails", model.canRenderMasterRecipePreviews(recipeDraftIdle.copy(operation = Operation.EXPORT)))
+                assertFalse(
+                    "Interactive slider drag in RECIPE draft must yield recipe thumbnails",
+                    model.canRenderMasterRecipePreviews(
+                        idle.copy(draft = AdjustmentDraft(group = AdjustmentGroup.RECIPE, original = baseEdits, value = baseEdits, interacting = true)),
+                    ),
+                )
+                assertFalse(
+                    "Other tool drafts (e.g. GEOMETRY) must yield recipe thumbnails",
+                    model.canRenderMasterRecipePreviews(
+                        idle.copy(draft = AdjustmentDraft(group = AdjustmentGroup.GEOMETRY, original = baseEdits, value = baseEdits, interacting = false)),
+                    ),
+                )
+            } finally {
+                harness.onMain { model.clearForTest() }
+            }
+        }
+    }
 }

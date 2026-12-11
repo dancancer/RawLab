@@ -263,7 +263,13 @@ final class RawEditorViewModel {
     }
     var isBusy: Bool {
         get { statusState.isBusy }
-        set { statusState.isBusy = newValue }
+        set {
+            let wasBusy = statusState.isBusy
+            statusState.isBusy = newValue
+            if wasBusy && !newValue && masterRecipePreviewPanelVisible {
+                pumpNextMasterRecipePreview()
+            }
+        }
     }
     var isExportingHDR: Bool {
         get { exportState.isExportingHDR }

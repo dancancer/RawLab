@@ -60,16 +60,27 @@ public enum MasterRecipePreviewPlan {
 
     /// Builds lightweight thumbnail render settings for one master recipe on top of the photo's recipe-independent baseline.
     /// Keeps RAW decode parameters (`exposureMode`, `x3fMode`, `rawNoiseReduction`, `processing`) intact so the active
-    /// native RAW cache hits without re-decoding, while stripping heavy post-RAW stages (AI/wavelet/chroma denoise,
-    /// local masks, spot heal, sharpening).
+    /// native RAW cache hits without re-decoding, while stripping heavy or non-baseline stages (HDR, AI/wavelet/chroma
+    /// denoise, sharpening, local masks, spot heal, point/selective color, calibration, B&W mixer, film optics,
+    /// photo effects, and base tone/curve/atmosphere/grading).
     public static func previewSettings(from base: Adjustments, recipe: MasterRecipe) -> Adjustments {
         var result = base
         result.hdr = nil
+        result.hdrCameraAIEnabled = false
+        result.proRAWDecodeVersion = nil
         result.aiDenoiseEnabled = false
         result.waveletNoiseReduction = WaveletDenoiseSettings()
         result.chromaNoiseReduction = 0
         result.sharpening = 0
         result.sharpenV2 = nil
+        result.toneCurve = 0
+        result.toneCurveConfig = nil
+        result.toneControls = nil
+        result.atmosphere = nil
+        result.colorGrading = nil
+        result.cameraCalibration = nil
+        result.selectiveColor = nil
+        result.filmOptics = nil
         result.localMasks = nil
         result.spotHeal = nil
         result.pointColor = nil

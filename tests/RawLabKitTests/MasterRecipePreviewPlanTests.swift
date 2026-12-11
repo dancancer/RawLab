@@ -76,20 +76,52 @@ final class MasterRecipePreviewPlanTests: XCTestCase {
     }
 
     func testPreviewSettingsStripsHeavyStagesAndPreservesRawBaseline() {
-        var base = Adjustments()
-        base.exposureMode = .scene
-        base.whiteBalanceMode = .custom
-        base.temperature = 5200
-        base.rawNoiseReduction = 2
+        var cleanBase = Adjustments()
+        cleanBase.exposureMode = .scene
+        cleanBase.whiteBalanceMode = .custom
+        cleanBase.temperature = 5200
+        cleanBase.rawNoiseReduction = 2
+        cleanBase.geometry = GeometrySettings(quarterTurns: 2)
+        cleanBase.lensCorrection = LensCorrectionSettings(distortion: true)
+
+        var base = cleanBase
         base.aiDenoiseEnabled = true
         base.waveletNoiseReduction = WaveletDenoiseSettings(luma: 40, chroma: 25, preset: .custom)
         base.chromaNoiseReduction = 2
         base.sharpening = 1.1
-        base.geometry = GeometrySettings(quarterTurns: 2)
-        base.lensCorrection = LensCorrectionSettings(distortion: true)
+        base.toneCurve = 0.45
+        base.toneCurveConfig = ToneCurveSettings(mode: .custom, points: [
+            ToneCurvePoint(x: 0, y: 0),
+            ToneCurvePoint(x: 0.3, y: 0.4),
+            ToneCurvePoint(x: 1, y: 1)
+        ])
+        base.toneControls = ToneControlsSettings(blackPoint: -15, whitePoint: 20, vibrance: 18)
+        base.atmosphere = AtmosphereSettings(clarity: 30, dehaze: 20, texture: 15)
+        base.colorGrading = ColorGradingSettings(shadows: ColorGradingWheel(hue: 210, saturation: 20))
+        base.cameraCalibration = CameraCalibrationSettings(shadowTint: 12, redHue: -10, blueSaturation: 18)
+        base.selectiveColor = SelectiveColorSettings(
+            method: .absolute,
+            bands: SelectiveColorBands(reds: SelectiveColorBand(cyan: 12, yellow: -14))
+        )
+        base.filmOptics = FilmOpticsSettings(halationAmount: 55, bloomAmount: 35)
+        base.photoEffects = PhotoEffectsSettings(vignetteAmount: -25, grainAmount: 30)
+        base.pointColor = PointColorSettings(swatches: [PointColorSwatch(srcHue: 30, hueShift: 12)])
+        base.bwMixer = BwMixerSettings(enabled: true, mixer: BwMixerChannelWeights(red: 25))
         base.spotHeal = SpotHealSettings(items: [SpotHealItem(id: "spot-1")])
+        base.localMasks = LocalMaskStackSettings(layers: [LocalMaskLayer(id: "m1", name: "Sky")])
 
         let preview = MasterRecipePreviewPlan.previewSettings(from: base, recipe: .takashiYasuiZen)
+        let expected = MasterRecipePreviewPlan.previewSettings(from: cleanBase, recipe: .takashiYasuiZen)
+        XCTAssertEqual(
+            MasterRecipePreviewPlan.makeKey(sourceID: "a.ARW", settings: base, isRaw: true),
+            MasterRecipePreviewPlan.makeKey(sourceID: "a.ARW", settings: cleanBase, isRaw: true),
+            "Non-baseline edits must keep the preview key identical"
+        )
+        XCTAssertEqual(
+            preview,
+            expected,
+            "previewSettings must strip cameraCalibration, selectiveColor, filmOptics, and other non-baseline stages identically to a clean baseline"
+        )
         XCTAssertEqual(preview.masterRecipeID, MasterRecipe.takashiYasuiZen.id)
         XCTAssertEqual(preview.strength, 1.0)
         XCTAssertEqual(preview.temperature, 5200)
@@ -101,6 +133,9 @@ final class MasterRecipePreviewPlanTests: XCTestCase {
         XCTAssertEqual(preview.waveletNoiseReduction, WaveletDenoiseSettings())
         XCTAssertEqual(preview.chromaNoiseReduction, 0)
         XCTAssertEqual(preview.sharpening, 0)
+        XCTAssertNil(preview.cameraCalibration)
+        XCTAssertNil(preview.selectiveColor)
+        XCTAssertNil(preview.filmOptics)
         XCTAssertNil(preview.spotHeal)
         XCTAssertNil(preview.localMasks)
     }

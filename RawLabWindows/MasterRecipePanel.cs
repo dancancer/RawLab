@@ -30,13 +30,16 @@ public partial class MainWindow
         private bool leased;
         private bool releaseOnReturn;
         private bool disposed;
+        private ulong epoch;
 
         public RenderEngine Acquire(MasterRecipePreviewRenderTarget target)
         {
             RenderEngine? stale = null;
+            ulong acquireEpoch;
             var config = (target.GpuMode, target.AiModelDirectory, target.AiDeviceId);
             lock (gate)
             {
+                acquireEpoch = epoch;
                 if (!disposed && !leased && cachedEngine != null)
                 {
                     if (cachedConfig == config)
@@ -58,7 +61,7 @@ public partial class MainWindow
                 appPaths: target.AppPaths);
             lock (gate)
             {
-                if (!disposed && !leased && cachedEngine == null)
+                if (!disposed && !leased && cachedEngine == null && epoch == acquireEpoch)
                 {
                     cachedEngine = created;
                     cachedConfig = config;
@@ -97,6 +100,7 @@ public partial class MainWindow
             RenderEngine? toDispose = null;
             lock (gate)
             {
+                epoch++;
                 if (leased)
                 {
                     releaseOnReturn = true;
@@ -117,6 +121,7 @@ public partial class MainWindow
             lock (gate)
             {
                 disposed = true;
+                epoch++;
                 if (leased)
                 {
                     releaseOnReturn = true;
@@ -239,7 +244,8 @@ public partial class MainWindow
                 if (Dispatcher.CheckAccess()) action();
                 else _ = Dispatcher.BeginInvoke(action);
             },
-            isUnderMemoryPressure: EditedPhotoPreviews.IsSystemMemoryUnderPressure);
+            isUnderMemoryPressure: EditedPhotoPreviews.IsSystemMemoryUnderPressure,
+            onEvictResources: masterRecipePreviewEnginePool.ReleaseCached);
 
     private IMasterRecipePreviewBatchSession<BitmapSource> CreateMasterRecipeBatchSession(MasterRecipePreviewKey key)
     {

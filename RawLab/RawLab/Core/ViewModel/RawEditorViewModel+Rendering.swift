@@ -100,6 +100,11 @@ extension RawEditorViewModel {
     ) {
         guard !isBusy else { return }
         currentPreviewSettings = settings
+        if !masterRecipePreviewPanelVisible,
+           masterRecipePreviewCache.key != nil,
+           masterRecipePreviewCache.key != masterRecipePreviewKey(for: settings) {
+            clearMasterRecipePreviews()
+        }
         if !settings.denoise.enabled, previewResizeWorkItem != nil {
             previewResizeWorkItem?.cancel()
             previewResizeWorkItem = nil
@@ -673,6 +678,11 @@ extension RawEditorViewModel {
     ) {
         guard !isBusy else { return }
         currentPreviewSettings = settings
+        if !masterRecipePreviewPanelVisible,
+           masterRecipePreviewCache.key != nil,
+           masterRecipePreviewCache.key != masterRecipePreviewKey(for: settings) {
+            clearMasterRecipePreviews()
+        }
         clearDetailState(releaseRaster: false, keepRequest: true)
         previewWorkItem?.cancel()
         setLatestRenderID(UUID())

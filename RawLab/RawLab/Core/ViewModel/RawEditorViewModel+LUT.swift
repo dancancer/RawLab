@@ -1,6 +1,7 @@
 import RawLabKit
 import RawLabNative
 import Foundation
+import UIKit
 
 struct LUTOption: Identifiable, Hashable {
     let id: String
@@ -250,6 +251,16 @@ extension RawEditorViewModel {
             settings: settings,
             isRaw: sourceKind == .raw
         )
+    }
+
+    func liveMasterRecipePreview(for recipeID: String, settings: RawSettings) -> UIImage? {
+        // Read `masterRecipePreviews` first so SwiftUI `@Observable` always subscribes to
+        // `\SettingsState.masterRecipePreviews` even on initial mount when `cache.key` is `nil`.
+        guard let live = masterRecipePreviews[recipeID],
+              masterRecipePreviewCache.key == masterRecipePreviewKey(for: settings) else {
+            return nil
+        }
+        return live
     }
 
     func setMasterRecipePreviewPanelVisible(_ visible: Bool, settings: RawSettings) {

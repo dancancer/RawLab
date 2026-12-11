@@ -1,6 +1,7 @@
 import RawLabKit
 import RawLabNative
 import AppKit
+import Observation
 
 private struct Failure: Error { let message: String }
 private func check(_ value: @autoclosure () throws -> Bool, _ message: String) throws {
@@ -492,6 +493,14 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         while (model.sharpenMaskOverlay == nil || model.sharpenMaskCacheBytes == 0) && Date() < maskDeadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
+        final class ObservationFlag: @unchecked Sendable { var fired = false }
+        let livePreviewObservation = ObservationFlag()
+        let initialObservedPreview = withObservationTracking {
+            model.liveMasterRecipePreview(for: MasterRecipe.hamadaDaylightV2.id)
+        } onChange: {
+            livePreviewObservation.fired = true
+        }
+        try check(initialObservedPreview == nil, "initial mount before .onAppear returns nil live preview")
         model.setMasterRecipePreviewPanelVisible(true)
         model.scheduleMasterRecipePreviews(immediate: true)
         let recipePreviewDeadline = Date().addingTimeInterval(30)
@@ -500,10 +509,44 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         }
         try check(model.masterRecipePreviews.count == MasterRecipe.allRecipes.count,
                   "live master recipe previews render all 14 thumbnails off UI thread before reclaim")
+        try check(livePreviewObservation.fired,
+                  "liveMasterRecipePreview must subscribe to @Observable masterRecipePreviews on initial mount when cache.key is nil")
+        try check(model.liveMasterRecipePreview(for: MasterRecipe.hamadaDaylightV2.id) != nil,
+                  "liveMasterRecipePreview returns rendered thumbnail once cache key matches")
         let cachedHamadaPreview = model.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id]
         model.scheduleMasterRecipePreviews(immediate: true)
         try check(model.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id] === cachedHamadaPreview,
                   "warm live master recipe preview cache is reused without re-rendering when baseline is unchanged")
+
+        // Finding #5: RenderEngine.releaseSurfaceCaches() must clear thumbnailDisplayCache as well as displayCache.
+        let rasterBytesBeforeRelease = model.queue.sync { model.engine?.cachedRasterBytes ?? 0 }
+        try check(rasterBytesBeforeRelease > 0, "raster display + thumbnail caches are populated before releaseSurfaceCaches")
+        let rasterBytesAfterRelease = model.queue.sync { () -> Int in
+            model.engine?.releaseSurfaceCaches()
+            return model.engine?.cachedRasterBytes ?? -1
+        }
+        try check(rasterBytesAfterRelease == 0,
+                  "releaseSurfaceCaches() must clear both displayCache and thumbnailDisplayCache (got \(rasterBytesAfterRelease) bytes)")
+        // Re-populate raster display cache before testing full memory-pressure reclaim below.
+        model.schedule(forceExact: true)
+        try waitForRender(model, "re-populate raster cache after releaseSurfaceCaches check")
+
+        // Finding #6: Closing the panel and changing a baseline parameter clears stale cached thumbnails immediately
+        // before the panel is reopened, preventing a 1-frame flash of stale thumbnails.
+        model.setMasterRecipePreviewPanelVisible(false)
+        model.settings.rotateGeometry(clockwise: true)
+        model.schedule(forceExact: true)
+        try check(model.masterRecipePreviews.isEmpty,
+                  "changing baseline while panel is closed must clear stale master recipe previews immediately")
+        try waitForRender(model, "rotated render while panel closed")
+        // Restore panel & thumbnails before testing memory-pressure reclaim below.
+        model.setMasterRecipePreviewPanelVisible(true)
+        let rebuildDeadline = Date().addingTimeInterval(30)
+        while model.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < rebuildDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        try check(model.masterRecipePreviews.count == MasterRecipe.allRecipes.count,
+                  "reopening panel after closed-panel rotation renders fresh 14 thumbnails")
 
         let beforeQueue = model.queue.sync {
             (hasOriginal: model.originalCache != nil,

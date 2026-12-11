@@ -66,6 +66,11 @@ extension EditorModel {
     }
     func schedule(forceExact: Bool, immediate: Bool = false) {
         guard let file else { return }
+        if !masterRecipePreviewPanelVisible,
+           masterRecipePreviewCache.key != nil,
+           masterRecipePreviewCache.key != currentMasterRecipePreviewKey {
+            clearMasterRecipePreviews()
+        }
         synchronizeAI()
         if settings.activeAIDenoise && (aiState.isRunning || aiRequiresExplicitRetry) {
             clearOpeningPreview()
@@ -369,6 +374,16 @@ extension EditorModel {
             settings: geometryPreviewSettings,
             isRaw: !RenderEngine.isRasterInput(file)
         )
+    }
+
+    func liveMasterRecipePreview(for recipeID: String) -> NSImage? {
+        // Read `masterRecipePreviews` first so SwiftUI `@Observable` always subscribes to
+        // `\SettingsState.masterRecipePreviews` even on initial mount when `cache.key` is `nil`.
+        guard let live = masterRecipePreviews[recipeID],
+              masterRecipePreviewCache.key == currentMasterRecipePreviewKey else {
+            return nil
+        }
+        return live
     }
 
     func setMasterRecipePreviewPanelVisible(_ visible: Bool) {

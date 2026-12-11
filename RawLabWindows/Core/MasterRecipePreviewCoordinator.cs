@@ -29,6 +29,7 @@ public sealed class MasterRecipePreviewCoordinator<TImage> : IDisposable where T
     private readonly Func<MasterRecipePreviewKey, IMasterRecipePreviewBatchSession<TImage>> createSession;
     private readonly Action<string, TImage> onPreviewReady;
     private readonly Action onResetPreviews;
+    private readonly Action? onEvictResources;
     private readonly Action<Action> dispatchUi;
     private readonly Func<bool> isUnderMemoryPressure;
     private readonly IReadOnlyList<MasterRecipe> recipes;
@@ -46,11 +47,13 @@ public sealed class MasterRecipePreviewCoordinator<TImage> : IDisposable where T
         Action<Action> dispatchUi,
         Func<bool>? isUnderMemoryPressure = null,
         IReadOnlyList<MasterRecipe>? recipes = null,
-        int debounceMs = MasterRecipePreviewPlanner.RefreshDebounceMs)
+        int debounceMs = MasterRecipePreviewPlanner.RefreshDebounceMs,
+        Action? onEvictResources = null)
     {
         this.createSession = createSession ?? throw new ArgumentNullException(nameof(createSession));
         this.onPreviewReady = onPreviewReady ?? throw new ArgumentNullException(nameof(onPreviewReady));
         this.onResetPreviews = onResetPreviews ?? throw new ArgumentNullException(nameof(onResetPreviews));
+        this.onEvictResources = onEvictResources;
         this.dispatchUi = dispatchUi ?? throw new ArgumentNullException(nameof(dispatchUi));
         this.isUnderMemoryPressure = isUnderMemoryPressure ?? (() => false);
         this.recipes = recipes ?? MasterRecipe.All;
@@ -64,7 +67,8 @@ public sealed class MasterRecipePreviewCoordinator<TImage> : IDisposable where T
         Action<Action> dispatchUi,
         Func<bool>? isUnderMemoryPressure = null,
         IReadOnlyList<MasterRecipe>? recipes = null,
-        int debounceMs = MasterRecipePreviewPlanner.RefreshDebounceMs)
+        int debounceMs = MasterRecipePreviewPlanner.RefreshDebounceMs,
+        Action? onEvictResources = null)
         : this(
             key => new DelegateBatchSession(key, renderRecipe ?? throw new ArgumentNullException(nameof(renderRecipe))),
             onPreviewReady,
@@ -72,7 +76,8 @@ public sealed class MasterRecipePreviewCoordinator<TImage> : IDisposable where T
             dispatchUi,
             isUnderMemoryPressure,
             recipes,
-            debounceMs)
+            debounceMs,
+            onEvictResources)
     {
     }
 
@@ -159,6 +164,8 @@ public sealed class MasterRecipePreviewCoordinator<TImage> : IDisposable where T
         }
 
         SafeCancel(toCancel);
+        if (!panelVisible)
+            onEvictResources?.Invoke();
         if (shouldResetUi)
             DispatchResetIfEmpty();
 
@@ -232,6 +239,7 @@ public sealed class MasterRecipePreviewCoordinator<TImage> : IDisposable where T
             cache.Clear();
         }
         SafeCancel(toCancel);
+        onEvictResources?.Invoke();
     }
 
     private bool IsDisposed
@@ -251,6 +259,7 @@ public sealed class MasterRecipePreviewCoordinator<TImage> : IDisposable where T
             shouldResetUi = !resetUiOnlyIfHadState || hadContent || toCancel != null;
         }
         SafeCancel(toCancel);
+        onEvictResources?.Invoke();
         if (shouldResetUi)
             DispatchResetIfEmpty();
     }

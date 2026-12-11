@@ -617,6 +617,70 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.True(sw.ElapsedMilliseconds < 2_500, $"Expected immediate panel-open sync to bypass 5000ms debounce, took {sw.ElapsedMilliseconds}ms");
     }
 
+    [Fact]
+    public async Task Coordinator_EvictsNativeResourcesOnMemoryPressurePanelCloseAndDispose()
+    {
+        var underPressure = false;
+        var evictions = 0;
+        var midBatchEvictions = 0;
+
+        using (var coordinator = new MasterRecipePreviewCoordinator<string>(
+            renderRecipe: (key, recipe, _, _) => $"{key.SourceId}:{recipe.Id}",
+            onPreviewReady: (_, _) => { },
+            onResetPreviews: () => { },
+            dispatchUi: action => action(),
+            isUnderMemoryPressure: () => Volatile.Read(ref underPressure),
+            debounceMs: 0,
+            onEvictResources: () => Interlocked.Increment(ref evictions)))
+        {
+            var settings = new Adjustments();
+            var key = MasterRecipePreviewPlanner.MakeKey("photo-evict.ARW", settings, isRaw: true)!;
+
+            coordinator.Sync(key, settings, panelVisible: true, yieldForPriorityWork: false);
+            await coordinator.CurrentRunTask;
+            Assert.Equal(14, coordinator.CachedCount);
+            Assert.Equal(0, Volatile.Read(ref evictions));
+
+            // Collapsing the panel releases pooled native RenderEngine while retaining the 14 small bitmaps.
+            coordinator.Sync(key, settings, panelVisible: false, yieldForPriorityWork: false);
+            Assert.Equal(14, coordinator.CachedCount);
+            Assert.Equal(1, Volatile.Read(ref evictions));
+
+            // System memory pressure during Sync clears cache and synchronously evicts pooled native RenderEngine.
+            Volatile.Write(ref underPressure, true);
+            coordinator.Sync(key, settings, panelVisible: true, yieldForPriorityWork: false);
+            Assert.Equal(0, coordinator.CachedCount);
+            Assert.Equal(2, Volatile.Read(ref evictions));
+        }
+
+        // Dispose also evicts resources.
+        Assert.Equal(3, Volatile.Read(ref evictions));
+
+        // Mid-batch memory pressure inside RunBatchAsync synchronously triggers onEvictResources before session ends.
+        Volatile.Write(ref underPressure, false);
+        var renderedCount = 0;
+        using var midBatchCoordinator = new MasterRecipePreviewCoordinator<string>(
+            renderRecipe: (key, recipe, _, _) =>
+            {
+                if (Interlocked.Increment(ref renderedCount) == 2)
+                    Volatile.Write(ref underPressure, true);
+                return $"{key.SourceId}:{recipe.Id}";
+            },
+            onPreviewReady: (_, _) => { },
+            onResetPreviews: () => { },
+            dispatchUi: action => action(),
+            isUnderMemoryPressure: () => Volatile.Read(ref underPressure),
+            debounceMs: 0,
+            onEvictResources: () => Interlocked.Increment(ref midBatchEvictions));
+
+        var s2 = new Adjustments();
+        var k2 = MasterRecipePreviewPlanner.MakeKey("photo-mid.ARW", s2, isRaw: true)!;
+        midBatchCoordinator.Sync(k2, s2, panelVisible: true, yieldForPriorityWork: false);
+        await midBatchCoordinator.CurrentRunTask;
+        Assert.Equal(0, midBatchCoordinator.CachedCount);
+        Assert.True(Volatile.Read(ref midBatchEvictions) >= 1);
+    }
+
     [StaFact]
     public void ToolPaletteBuilder_SwitchesLivePreviewAndRestoresDirection1Fallback()
     {
