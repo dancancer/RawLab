@@ -255,4 +255,86 @@ class AnalogSettingsTest {
         }
         assertEquals(AdjustmentFailure.EMPTY_SCOPE, empty.reason)
     }
+
+    private val analogEdits = EditSettings(
+        opticalDiffusionJson = OpticalDiffusionSettings(enabled = true).toJson(),
+        filmEmulsionJson = FilmEmulsionSettings(enabled = true).toJson(),
+    )
+
+    @Test
+    fun transferFieldSetHidesAnalogWithoutEngineAndKeepsItWithEngine() {
+        val without = com.rawlab.android.editor.adjustmentTransferFieldSet(false, false, analogAvailable = false)
+        assertTrue(without.none { it in AdjustmentField.ANALOG })
+        assertTrue(AdjustmentField.EXPOSURE in without)
+        val with = com.rawlab.android.editor.adjustmentTransferFieldSet(false, false, analogAvailable = true)
+        assertTrue(with.containsAll(AdjustmentField.ANALOG))
+    }
+
+    @Test
+    fun captureWithoutEngineExcludesAnalogForEveryScope() {
+        val edited = analogEdits.copy(exposure = 0.5f)
+        val ctx = AdjustmentTransferContext("src.ARW", isRaw = true, analogAvailable = false)
+        for (scope in listOf(AdjustmentScope.All, AdjustmentScope.Modified,
+            AdjustmentScope.Custom(setOf(AdjustmentField.EXPOSURE) + AdjustmentField.ANALOG))) {
+            val payload = AdjustmentTransfer.capture(scope, edited, ctx)
+            assertTrue("$scope", payload.fields.none { it in AdjustmentField.ANALOG })
+            assertTrue("$scope", AdjustmentField.EXPOSURE in payload.fields)
+        }
+        val onlyAnalog = org.junit.Assert.assertThrows(AdjustmentTransferException::class.java) {
+            AdjustmentTransfer.capture(AdjustmentScope.Modified, analogEdits, ctx)
+        }
+        assertEquals(AdjustmentFailure.EMPTY_SCOPE, onlyAnalog.reason)
+    }
+
+    @Test
+    fun captureWithEngineStillIncludesAnalog() {
+        val ctx = AdjustmentTransferContext("src.ARW", isRaw = true, analogAvailable = true)
+        val payload = AdjustmentTransfer.capture(AdjustmentScope.Modified, analogEdits, ctx)
+        assertEquals(AdjustmentField.ANALOG, payload.fields)
+    }
+
+    @Test
+    fun applyWithoutEngineLeavesTargetAnalogUntouched() {
+        val withEngine = AdjustmentTransferContext("src.ARW", isRaw = true)
+        val payload = AdjustmentTransfer.capture(AdjustmentScope.Custom(setOf(AdjustmentField.EXPOSURE) + AdjustmentField.ANALOG),
+            analogEdits.copy(exposure = 0.5f), withEngine)
+        val target = EditSettings(
+            opticalDiffusionJson = OpticalDiffusionSettings(enabled = true, family = "Black Pro-Mist", preset = "Half").toJson(),
+            filmEmulsionJson = null,
+        )
+        val result = AdjustmentTransfer.prepare(payload, target, AdjustmentTransferContext("dst.ARW", true, analogAvailable = false))
+        assertEquals(0.5f, result.exposure, 1e-6f)
+        assertEquals(target.opticalDiffusionJson, result.opticalDiffusionJson)
+        assertNull(result.filmEmulsionJson)
+    }
+
+    @Test
+    fun summaryWithoutEngineHidesAnalogGroupsAndCount() {
+        val ctx = AdjustmentTransferContext("src.ARW", isRaw = true)
+        val payload = AdjustmentTransfer.capture(AdjustmentScope.Custom(setOf(AdjustmentField.EXPOSURE) + AdjustmentField.ANALOG),
+            analogEdits.copy(exposure = 0.5f), ctx)
+        val shown = AdjustmentSummary(payload, java.util.Locale.ENGLISH)
+        val hidden = AdjustmentSummary(payload, java.util.Locale.ENGLISH).also { it.analogAvailable = false }
+        assertTrue(shown.groups.flatMap { it.fields }.containsAll(AdjustmentField.ANALOG))
+        assertTrue(hidden.groups.flatMap { it.fields }.none { it in AdjustmentField.ANALOG })
+        assertEquals(shown.count - 2, hidden.count)
+    }
+
+    @Test
+    fun looksGroupDotIgnoresAnalogWithoutEngine() {
+        val scope = EditorResetScope.Group(EditorAdjustmentGroup.LOOKS)
+        // enabled=false 但参数非默认，也不能让“外观”亮起。
+        val dormant = EditSettings(opticalDiffusionJson = OpticalDiffusionSettings(enabled = false, intensity = 1.7).toJson())
+        fun ctx(available: Boolean) = EditorResetContext(PhotoInputKind.RAW, EditSettings(), analogAvailable = available)
+        assertFalse(EditorAdjustmentRules.isModified(scope, analogEdits, ctx(false)))
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.All, analogEdits, ctx(false)))
+        assertFalse(EditorAdjustmentRules.isModified(scope, dormant, ctx(false)))
+        assertTrue(EditorAdjustmentRules.isModified(scope, analogEdits, ctx(true)))
+        // 其他外观参数仍然生效，且复位不改动已存的 Analog 数据。
+        val mixed = analogEdits.copy(strength = 0.5f)
+        assertTrue(EditorAdjustmentRules.isModified(scope, mixed, ctx(false)))
+        val ready = EditorAdjustmentRules.prepareReset(scope, mixed, ctx(false)) as EditorResetResult.Ready
+        assertEquals(analogEdits.opticalDiffusionJson, ready.candidate.opticalDiffusionJson)
+        assertEquals(analogEdits.filmEmulsionJson, ready.candidate.filmEmulsionJson)
+    }
 }
