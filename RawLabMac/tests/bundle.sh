@@ -121,10 +121,20 @@ if [ -n "${RAWLAB_ANALOG_EXPECTED:-}" ]; then
                 echo "FAIL: missing or empty Analog asset $asset in $APP" >&2; exit 1
             }
         done
+        test -s "$APP/Contents/Frameworks/librawlab_analog.dylib" || {
+            echo "FAIL: missing Analog engine library" >&2; exit 1
+        }
     else
         if [ -e "$APP/Contents/Resources/AnalogAssets" ]; then
             echo "FAIL: OSS bundle must not contain AnalogAssets: $APP/Contents/Resources/AnalogAssets" >&2; exit 1
         fi
+        if [ -e "$APP/Contents/Frameworks/librawlab_analog.dylib" ]; then
+            echo "FAIL: OSS bundle must not contain the Analog engine library" >&2; exit 1
+        fi
+    fi
+    # 引擎闭源，主程序里不得带任何引擎符号（引擎只能经动态库加载）
+    if nm -gU "$APP/Contents/MacOS/RawLabMac" 2>/dev/null | grep -F '_rawlab_analog_' >/dev/null; then
+        echo "FAIL: main binary must not contain Analog engine symbols" >&2; exit 1
     fi
 fi
 echo 'PASS: all non-system dynamic dependencies are bundled and signed'
