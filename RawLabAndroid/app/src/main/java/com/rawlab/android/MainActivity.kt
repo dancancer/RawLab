@@ -145,6 +145,7 @@ private fun RawLabApp(
     val sharpenMaskOverlay by model.sharpenMaskOverlay.collectAsStateWithLifecycle()
     val localMaskOverlay by model.localMaskOverlay.collectAsStateWithLifecycle()
     val maskColorEyedropper by model.maskColorEyedropperEnabled.collectAsStateWithLifecycle()
+    val masterRecipePreviews by model.masterRecipePreviews.collectAsStateWithLifecycle()
     val quickPreset by model.quickPreset.collectAsStateWithLifecycle()
     var presetLibraryRevision by remember { mutableIntStateOf(0) }
     val hslTarget by model.hslTarget.collectAsStateWithLifecycle()
@@ -315,6 +316,8 @@ private fun RawLabApp(
             onToggleMaskColorEyedropper = model::setMaskColorEyedropperEnabled,
             onUpdateWorkspaceDraft = model::updateWorkspaceDraft,
             onPickMaskColorRange = model::sampleMaskColorRange,
+            masterRecipePreviews = masterRecipePreviews,
+            onMasterRecipePickerVisibilityChange = model::setMasterRecipePickerVisible,
             hslTarget = HslTargetActions(hslTarget, model::setHslTargetEnabled, model::setHslTargetAxis,
                 { x, y -> model.beginHslTarget(x, y) }, model::moveHslTarget, model::endHslTarget,
                 model::cancelHslTarget, model::keyHslTarget, model::rejectHslTarget,

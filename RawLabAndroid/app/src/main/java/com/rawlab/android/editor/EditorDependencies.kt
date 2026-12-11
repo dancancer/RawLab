@@ -49,6 +49,13 @@ internal class EditorStrings(
 
 internal interface EditorRenderGateway {
     fun perform(work: Work, cancellation: RenderCancellation): WorkResult
+    fun renderRecipeThumbnail(
+        photo: ImportedPhoto,
+        settings: EditSettings,
+        gpuMode: Int,
+        edge: Int = MasterRecipePreviewPlanner.THUMBNAIL_LONG_EDGE,
+        shouldContinue: () -> Boolean = { true },
+    ): Bitmap? = null
     fun setExportProgressListener(listener: ((Work.Export, Float) -> Unit)?) = Unit
     fun releaseDecodedRaster()
     fun close()
@@ -56,6 +63,13 @@ internal interface EditorRenderGateway {
 
 internal class DefaultEditorRenderGateway(val renderer: EditorRenderer) : EditorRenderGateway {
     override fun perform(work: Work, cancellation: RenderCancellation): WorkResult = renderer.perform(work, cancellation)
+    override fun renderRecipeThumbnail(
+        photo: ImportedPhoto,
+        settings: EditSettings,
+        gpuMode: Int,
+        edge: Int,
+        shouldContinue: () -> Boolean,
+    ): Bitmap? = renderer.renderRecipeThumbnail(photo, settings, gpuMode, edge, shouldContinue)
     override fun setExportProgressListener(listener: ((Work.Export, Float) -> Unit)?) {
         renderer.onExportProgress = listener ?: { _, _ -> }
     }
@@ -163,6 +177,8 @@ internal class EditorDependencies(
         com.rawlab.android.engine.ToneCurveSampling.sampleParametricValue(settings, x)
     },
     val viewportTilePlanner: ViewportTilePlanner = NativeViewportTilePlanner,
+    val masterRecipePreviewDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    val masterRecipePreviewDebounceMs: Long = MasterRecipePreviewPlanner.REFRESH_DEBOUNCE_MS,
 ) {
     companion object {
         fun production(

@@ -148,6 +148,7 @@ public partial class MainWindow
             previewController.ResetForNewSource(placeholder);
             canvasController.ResetForNewSource();
             InvalidateMaskOverlayCache();
+            ClearMasterRecipePreviews();
             previewResize.Stop();
             documentController.File = path;
             sourceChanged = true;

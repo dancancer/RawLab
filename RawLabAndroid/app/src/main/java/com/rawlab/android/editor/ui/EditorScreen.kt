@@ -150,6 +150,8 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     onToggleMaskColorEyedropper: (Boolean) -> Unit = {},
     onUpdateWorkspaceDraft: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
     onPickMaskColorRange: (Float, Float) -> Unit = { _, _ -> },
+    masterRecipePreviews: Map<String, android.graphics.Bitmap> = emptyMap(),
+    onMasterRecipePickerVisibilityChange: (Boolean) -> Unit = {},
     onSettings: () -> Unit = {},
 ) {
     var view by rememberSaveable(stateSaver = listSaver<PhotoViewOptions, Any>(save = {
@@ -390,6 +392,15 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     LaunchedEffect(targetWorkspace) { if (!targetWorkspace && liveTarget.state.enabled) liveTarget.enabled(false) }
     LaunchedEffect(wbWorkspace) { if (!wbWorkspace && liveWbProbe.state.enabled) liveWbProbe.enabled(false) }
     LaunchedEffect(pointColorWorkspace) { if (!pointColorWorkspace && livePointColorProbe.enabled) livePointColorProbe.setEnabled(false) }
+    val masterRecipePickerVisible = state.photo != null && !view.purePreview &&
+        toolOpen && !quickPresetsVisible && tool == 15 && !hdrMode
+    val liveOnMasterRecipePickerVisibilityChange by rememberUpdatedState(onMasterRecipePickerVisibilityChange)
+    LaunchedEffect(masterRecipePickerVisible) {
+        liveOnMasterRecipePickerVisibilityChange(masterRecipePickerVisible)
+    }
+    DisposableEffect(Unit) {
+        onDispose { liveOnMasterRecipePickerVisibilityChange(false) }
+    }
     LaunchedEffect(targetMode, wbTargetMode, pointColorTargetMode) {
         if (targetMode || wbTargetMode || pointColorTargetMode) {
             view = view.cancelHold()
@@ -539,7 +550,8 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             onSharpenMaskSettingsChange = onSharpenMaskSettingsChange,
             onWorkspaceDraftUpdate = onUpdateWorkspaceDraft,
             maskColorEyedropperEnabled = maskColorEyedropperEnabled,
-            onToggleMaskColorEyedropper = onToggleMaskColorEyedropper)
+            onToggleMaskColorEyedropper = onToggleMaskColorEyedropper,
+            masterRecipePreviews = masterRecipePreviews)
     })
     val resetPresentation = if (state.photo != null && !view.purePreview) EditorWorkspaceResetPresentation.make(
         state = state, toolOpen = toolOpen, quickPresetsVisible = quickPresetsVisible,
