@@ -1103,7 +1103,7 @@ void testRoiMaskAnchorCacheTracksDiffusion() {
 void testRawFocalLength35mmResolution() {
     using sony2fuji::resolveRawFocalLength35mm;
     auto data = std::make_unique<libraw_data_t>();
-    auto near = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
+    auto nearly = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
 
     data->lens.FocalLengthIn35mmFormat = 75;
     data->lens.makernotes.FocalLengthIn35mmFormat = 60.0f;
