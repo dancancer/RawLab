@@ -228,6 +228,8 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
             }
             return RenderStatus::OutOfMemory;
         }
+        if (outcome.failure == GpuFailureKind::LicenseRequired) return RenderStatus::LicenseRequired;
+        if (outcome.failure == GpuFailureKind::Cancelled) return RenderStatus::Cancelled;
         if (pipeline_.gpuConfig_.mode == GpuMode::Force) {
             if (outcome.failure == GpuFailureKind::Unsupported) {
                 caches.unsupportedReason = UnsupportedReason::ForceGpu;

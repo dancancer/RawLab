@@ -379,6 +379,9 @@ final class EditorModel {
         get { documentState.resetBlockedMessage }
         set { documentState.resetBlockedMessage = newValue }
     }
+    var showingAnalogLicenseSheet = false
+    var analogLicensePromptMessage: String?
+    var analogLicenseVersion = 0
     @ObservationIgnored var resetReturnTool: EditorAdjustmentTool?
     @ObservationIgnored var resetReturnGeometryTab: MacGeometryTab?
     @ObservationIgnored var resetSource: URL?
@@ -1279,6 +1282,7 @@ extension EditorModel {
         InspectionSamplerCache.shared.clear()
         InspectionOverlayRenderer.shared.clear()
         clearSharpenMaskPreviewCache()
+        AnalogBridge.trimMemory()
         clearMaskOverlayCache()
         clearDetailTiles(evictCache: true)
         queue.async { [weak self] in

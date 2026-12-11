@@ -13,11 +13,11 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
         let root = try loadSpecJSON()
         XCTAssertEqual(root["spec_version"] as? Int, 1)
         let fields = try XCTUnwrap(root["fields"] as? [[String: Any]])
-        XCTAssertEqual(fields.count, 118)
+        XCTAssertEqual(fields.count, 120)
 
         let transferFields = fields.filter { (($0["protocol"] as? [String: Any])?["transferable"] as? Bool) == true }
         let localFields = fields.filter { (($0["protocol"] as? [String: Any])?["transferable"] as? Bool) == false }
-        XCTAssertEqual(transferFields.count, 115)
+        XCTAssertEqual(transferFields.count, 117)
         XCTAssertEqual(localFields.count, 3)
 
         // Canonical order & complete AdjustmentTransferField coverage
@@ -404,5 +404,60 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
                 )
             }
         }
+    }
+
+    func testAnalogTransferCopyPastePresetRoundTripAndValidation() throws {
+        var sourceSettings = Adjustments()
+        sourceSettings.opticalDiffusionSettings = OpticalDiffusionSettings(
+            enabled: true, family: "Black Pro-Mist", preset: "Quarter", intensity: 1.25,
+            focalMm: 50.0, edgeMode: .repeated, edgeGain: 1.15, highlightBoostEV: 0.5,
+            highlightRecovery: .init(enabled: true, radius: 10.0, saturation: 1.75, clipStart: 1.0)
+        )
+        sourceSettings.filmEmulsionSettings = FilmEmulsionSettings(
+            enabled: true, stock: "Portra 400", printProfile: "Kodak 2383", format: .f35mm,
+            strength: 0.85, exposureEV: 0.25,
+            halation: .init(enabled: true, amount: 0.75, thresholdEV: 1.4, radiusScale: 1.2, amberRatio: 0.3),
+            grain: .init(enabled: true, amount: 0.8, isoOverride: 400.0, chromaCoupling: 0.5, exposureCoupling: 1.1, seed: 42),
+            lab: .init(vibrance: 0.15, density: -0.1, separation: 0.2),
+            acutance: .init(enabled: true, amount: 0.4, radius: 1.5, ringing: 0.2)
+        )
+        let ctx = AdjustmentTransferContext(identifier: "analog-src.ARW", isRaw: true).withMacCapabilities()
+        let srcState = PhotoEditState(settings: sourceSettings, filmID: "")
+
+        // Modified scope captures both Analog fields and omits untouched fields
+        let payload = try AdjustmentTransfer.capture(scope: .modified, snapshot: srcState, context: ctx)
+        XCTAssertEqual(payload.fields, [.opticalDiffusion, .filmEmulsion])
+
+        // JSON wire round-trip
+        let data = try payload.encodeTransferJSONData()
+        let decoded = try AdjustmentTransferPayload.decodeTransferJSON(data)
+        XCTAssertEqual(decoded, payload)
+
+        // Paste onto neutral target transfers both objects identically
+        let neutralTarget = PhotoEditState(settings: Adjustments(), filmID: "")
+        let applied = try AdjustmentTransfer.prepare(payload: decoded, target: neutralTarget, context: ctx)
+        XCTAssertEqual(applied.settings.opticalDiffusion, sourceSettings.opticalDiffusion)
+        XCTAssertEqual(applied.settings.filmEmulsion, sourceSettings.filmEmulsion)
+
+        // Summary renders human-readable strings without raw JSON braces
+        let summary = AdjustmentTransferSummary(payload: decoded, locale: Locale(identifier: "zh-Hans"), text: { $0 })
+        XCTAssertEqual(summary.valueText(for: .opticalDiffusion, lookName: { _, _ in nil }), "Black Pro-Mist · Quarter · 125%")
+        XCTAssertEqual(summary.valueText(for: .filmEmulsion, lookName: { _, _ in nil }), "Portra 400 · 35mm · 85%")
+
+        // Pasting explicit null clears Analog fields back to nil
+        let clearPayload = try AdjustmentTransferPayload(
+            source: AdjustmentTransferSource(identifier: "clear.ARW", isRaw: true, processingVersion: 3, recipe: nil),
+            values: [AdjustmentTransferField.opticalDiffusion.rawValue: .null, AdjustmentTransferField.filmEmulsion.rawValue: .null]
+        )
+        let cleared = try AdjustmentTransfer.prepare(payload: clearPayload, target: applied, context: ctx)
+        XCTAssertNil(cleared.settings.opticalDiffusion)
+        XCTAssertNil(cleared.settings.filmEmulsion)
+
+        // Invalid Analog payloads are rejected
+        let probeSource = AdjustmentTransferSource(identifier: "bad.ARW", isRaw: true, processingVersion: 3, recipe: nil)
+        XCTAssertThrowsError(try AdjustmentTransferPayload(source: probeSource, values: ["looks.optical_diffusion": .object(["enabled": .boolean(true), "intensity": .number(4.0)])]))
+        XCTAssertThrowsError(try AdjustmentTransferPayload(source: probeSource, values: ["looks.optical_diffusion": .object(["enabled": .boolean(true), "bogus": .number(1)])]))
+        XCTAssertThrowsError(try AdjustmentTransferPayload(source: probeSource, values: ["looks.film_emulsion": .object(["enabled": .boolean(true), "format": .string("invalid")])]))
+        XCTAssertThrowsError(try AdjustmentTransferPayload(source: probeSource, values: ["looks.film_emulsion": .object(["enabled": .boolean(true), "grain": .object(["seed": .number(-1)])])]))
     }
 }

@@ -253,7 +253,9 @@ RenderStatus Pipeline::migrateProcessing(const RenderParams& params, ProcessingM
         auto fitted = initial;
         MigrationQuality quality;
         auto disposition = MigrationDisposition::Unchanged;
-        if (state_->processingVersion != ProcessingVersion::BasicV3) {
+        // 迁移目标固定为 v3，直到客户端切换到 v4；已用 v3 基础调节的 v3/v4 不换算也不降级。
+        const bool migrates = !usesBasicV3Controls(state_->processingVersion);
+        if (migrates) {
             const auto reference = render(initial, state_->processingVersion, false);
             fitted = fitMigrationParameters(initial, reference, [&](const auto& values) {
                 return render(values, ProcessingVersion::BasicV3, false);
@@ -271,7 +273,7 @@ RenderStatus Pipeline::migrateProcessing(const RenderParams& params, ProcessingM
         checkProcessingCancellation();
         outResult = {
             static_cast<int32_t>(state_->processingVersion),
-            3,
+            migrates ? 3 : static_cast<int32_t>(state_->processingVersion),
             disposition,
             evaluations,
             fitted,
@@ -298,20 +300,25 @@ struct ProbeWindow {
 };
 
 // 吸管窗口按调用方请求输出尺寸下的像素计：缩小预览上的一个像素对应全分辨率里的一整块，两个方向各按各的比例。
-// 只取全分辨率中心几个像素时，暗部纹理和去马赛克会让结果偏离看到的颜色，应用后再取样也会来回跳。
+// 目标输出尺寸按全分辨率（含几何变换后的原生尺寸）计算，再换算到当前采样缓存的像素尺度，
+// 这样半尺寸交互 RAW 代理在 Native / LimitLongEdge / 高倍率 FitLongEdge 下不会把窗口放大两倍，
+// 同时不改变常规 FitLongEdge 或全尺寸缓存的行为。
 // 每个方向最多取 kMaxSamplesPerAxis 个点，目标尺寸极小时也不会同步遍历整张图。
-ProbeWindow probeWindow(const RenderParams& request, int half, int cx, int cy, int width, int height) {
+ProbeWindow probeWindow(const RenderParams& request, int half, int cx, int cy,
+                        int width, int height, int nativeWidth, int nativeHeight) {
     constexpr int64_t kMaxSamplesPerAxis = 128;
     double scaleX = 1.0, scaleY = 1.0;
+    const int refWidth = std::max(width, nativeWidth);
+    const int refHeight = std::max(height, nativeHeight);
     uint32_t targetWidth = 0, targetHeight = 0;
-    if (computeTargetSize(request, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+    if (computeTargetSize(request, static_cast<uint32_t>(refWidth), static_cast<uint32_t>(refHeight),
                           &targetWidth, &targetHeight) == RenderStatus::Ok && targetWidth > 0 && targetHeight > 0) {
-        scaleX = std::max(1.0, double(width) / targetWidth);
-        scaleY = std::max(1.0, double(height) / targetHeight);
+        scaleX = double(width) / std::min<double>(targetWidth, refWidth);
+        scaleY = double(height) / std::min<double>(targetHeight, refHeight);
     }
     auto axis = [&](double scale, int center, int extent, int& first, int& last, int& step) {
         // 半径可能大于图像边长（如 5x5 窗口遇到 1 像素宽），先取下限再按边长封顶，不能交给上下限颠倒的 clamp。
-        const auto reach = static_cast<int64_t>(std::min(std::max(double(half), std::floor((half + 0.5) * scale)), double(extent)));
+        const auto reach = static_cast<int64_t>(std::min(std::max(0.0, std::floor((half + 0.5) * scale)), double(extent)));
         first = static_cast<int>(std::max<int64_t>(0, int64_t(center) - reach));
         last = static_cast<int>(std::min<int64_t>(int64_t(extent) - 1, int64_t(center) + reach));
         const int64_t span = int64_t(last) - first + 1;
@@ -382,7 +389,10 @@ RenderStatus Pipeline::sampleWbProbe(
             const auto reader = [&](int sx, int sy) { return rawCache_->rawCache.at(sx, sy); };
             const int cx = static_cast<int>(std::lround(double(query.normX) * (outW - 1)));
             const int cy = static_cast<int>(std::lround(double(query.normY) * (outH - 1)));
-            const auto window = probeWindow(sizing, half, cx, cy, outW, outH);
+            const int nativeRawW = rawCache_->rawNativeSize.first > 0 ? rawCache_->rawNativeSize.first : rawCache_->rawCache.width;
+            const int nativeRawH = rawCache_->rawNativeSize.second > 0 ? rawCache_->rawNativeSize.second : rawCache_->rawCache.height;
+            const auto nativeOutSize = geometryOutputSize(nativeRawW, nativeRawH, state_->geometry);
+            const auto window = probeWindow(sizing, half, cx, cy, outW, outH, nativeOutSize.first, nativeOutSize.second);
             const auto adobeToSrgb = ColorConverter::getConversionMatrix(ColorSpace::AdobeRGB, ColorSpace::sRGB);
             const float invBaseline = 1.0f / std::exp2(rawCache_->cachedBaselineEv);
 
@@ -473,7 +483,7 @@ RenderStatus Pipeline::sampleWbProbe(
         const auto reader = [&](int sx, int sy) { return image.at(sx, sy); };
         const int cx = static_cast<int>(std::lround(double(query.normX) * (outW - 1)));
         const int cy = static_cast<int>(std::lround(double(query.normY) * (outH - 1)));
-        const auto window = probeWindow(sizing, half, cx, cy, outW, outH);
+        const auto window = probeWindow(sizing, half, cx, cy, outW, outH, outW, outH);
 
         double sumR = 0.0, sumG = 0.0, sumB = 0.0;
         for (int64_t row = window.y0; row <= window.y1; row += window.stepY) {
@@ -652,7 +662,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
         }
 
         const BasicToneV3 basicTone{-local.highlights, local.shadows};
-        const bool basicV3 = stateSnap.processingVersion == ProcessingVersion::BasicV3;
+        const bool basicV3 = usesBasicV3Controls(stateSnap.processingVersion);
         const bool basicToneActive = basicV3 && basicTone.active();
         const GeometryOptions& geom = stateSnap.geometry;
         const bool geometryActive = overlayOptions.applyGeometry && geom.active();
@@ -664,6 +674,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
         ColorConverter::Matrix3x3 rawToSrgb = ColorConverter::getConversionMatrix(ColorSpace::AdobeRGB, ColorSpace::sRGB);
         int canvasW = 0;
         int canvasH = 0;
+        float analogFocal35mm = 0.0f;
 
         if (local.inputType == RenderInputType::Raw) {
             if (local.inputPath.empty()) return RenderStatus::InvalidArgument;
@@ -735,6 +746,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 } else if (local.wbMode == RenderWhiteBalanceMode::Camera) {
                     usedCachedRaw = true;
                 }
+                if (usedCachedRaw) analogFocal35mm = rawCache_->rawFocal35mm;
             }
             if (!usedCachedRaw) {
                 // Decode RAW read-only without mutating rawCache_.
@@ -760,6 +772,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 canvasW = srcFullImage.width;
                 canvasH = srcFullImage.height;
                 hasFullSource = true;
+                analogFocal35mm = localProc.getFocalLength35mm();
             }
         } else {
             // Read-only buffer / DisplayBuffer load: NEVER evict rawCache_ or viewportRawCache.
@@ -781,6 +794,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             canvasW = srcFullImage.width;
             canvasH = srcFullImage.height;
             hasFullSource = true;
+            analogFocal35mm = stateSnap.displayFocal35mm();
         }
 
         if (canvasW <= 0 || canvasH <= 0) {
@@ -831,13 +845,14 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             }
         }
         const RGB expWB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
+        const AnalogOptions analog = analogOptionsForRender(stateSnap.analog);
 
         auto runStages1to4 = [&](ImageData& work, int aW, int aH, const SubRectMap& roiMap,
                                  const BasicToneV3Field* preBasicField,
                                  BasicToneV3Field* outBasicField = nullptr,
                                  const std::vector<ResolvedSpotHealItem>* resolvedSpotHeal = nullptr,
                                  const SpotHealAuxPatchSet* spotHealAuxPatches = nullptr,
-                                 std::vector<ResolvedSpotHealItem>* resolvedSpotHealOut = nullptr) {
+                                 std::vector<ResolvedSpotHealItem>* resolvedSpotHealOut = nullptr) -> RenderStatus {
             const PreparedCameraCalibration prepCal = prepareCameraCalibration(stateSnap.cameraCalibration);
             BasicToneV3Field ownBasicField;
             const BasicToneV3Field* activeBasic =
@@ -891,9 +906,16 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             if (basicToneActive && activeBasic && !activeBasic->empty()) {
                 applyBasicToneV3WithField(work, basicTone, *activeBasic, roiMap);
             }
+            // 与真实管线同序：Hook 1（物理柔光镜）在去紫边和局部蒙版之前；Hook 2 在 Stage 4 之后，叠层不需要。
+            if (analog.diffusionEnabled) {
+                const RenderStatus diffStatus = runAnalogDiffusionCpu(
+                    work, analog, aW, aH, roiMap, analogFocal35mm, displayInput, RAWLAB_ANALOG_PURPOSE_PREVIEW);
+                if (diffStatus != RenderStatus::Ok) return diffStatus;
+            }
             if (stateSnap.defringe.active()) {
                 applyDefringe(work, stateSnap.defringe);
             }
+            return RenderStatus::Ok;
         };
 
         std::vector<float> outWeights(static_cast<size_t>(outW) * static_cast<size_t>(outH), 0.0f);
@@ -932,11 +954,12 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 ImageData guideImg = hasFullSource
                     ? resizeBilinear(srcFullImage, gW, gH)
                     : resizeBilinear(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height, gW, gH);
-                runStages1to4(guideImg, canvasW, canvasH, SubRectMap{}, nullptr,
+                const RenderStatus guideStatus = runStages1to4(guideImg, canvasW, canvasH, SubRectMap{}, nullptr,
                     basicToneActive ? &guideBasicField : nullptr,
                     (spotHealActive && !spotHealHasAuto) ? &resolvedSpotHeal : nullptr,
                     nullptr,
                     (spotHealActive && spotHealHasAuto) ? &resolvedSpotHeal : nullptr);
+                if (guideStatus != RenderStatus::Ok) return guideStatus;
                 if (localMasksNeedGuide) {
                     guideAnchors = prepareLocalMaskAnchors(
                         guideImg, stateSnap.localMasks, nullptr, /*includeInactiveAdjustments=*/true);
@@ -1102,12 +1125,13 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 double(srcRect.x0), double(srcRect.y0),
                 double(srcRect.width()), double(srcRect.height())
             };
-            runStages1to4(roiImg, canvasW, canvasH, roiMap,
+            const RenderStatus roiStatus = runStages1to4(roiImg, canvasW, canvasH, roiMap,
                 (basicToneActive && !guideBasicField.empty()) ? &guideBasicField : nullptr,
                 nullptr,
                 spotHealActive ? &resolvedSpotHeal : nullptr,
                 auxPatchSet.empty() ? nullptr : &auxPatchSet,
                 nullptr);
+            if (roiStatus != RenderStatus::Ok) return roiStatus;
 
             std::vector<float> srcWeights;
             if (!evaluateLocalMaskOverlayWeights(
@@ -1150,9 +1174,10 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                     rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height, workW, workH);
             }
             std::vector<ResolvedSpotHealItem> resolvedSpotHeal;
+            RenderStatus workStatus = RenderStatus::Ok;
             if (spotHealActive && !spotHealHasAuto) {
                 resolveSpotHealSources(ImageData{}, spotHeal, SubRectMap{}, resolvedSpotHeal);
-                runStages1to4(workImg, canvasW, canvasH, SubRectMap{}, nullptr, nullptr, &resolvedSpotHeal);
+                workStatus = runStages1to4(workImg, canvasW, canvasH, SubRectMap{}, nullptr, nullptr, &resolvedSpotHeal);
             } else if (spotHealActive && spotHealHasAuto && std::max(workW, workH) > 512u) {
                 const uint32_t longest = std::max(workW, workH);
                 const float gScale = 512.0f / static_cast<float>(longest);
@@ -1167,12 +1192,14 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                     px = p;
                 }
                 resolveSpotHealSources(spotGuide, spotHeal, SubRectMap{}, resolvedSpotHeal);
-                runStages1to4(workImg, canvasW, canvasH, SubRectMap{}, nullptr, nullptr, &resolvedSpotHeal);
+                workStatus = runStages1to4(workImg, canvasW, canvasH, SubRectMap{}, nullptr, nullptr, &resolvedSpotHeal);
             } else if (spotHealActive && spotHealHasAuto) {
-                runStages1to4(workImg, canvasW, canvasH, SubRectMap{}, nullptr, nullptr, nullptr, nullptr, &resolvedSpotHeal);
+                workStatus = runStages1to4(
+                    workImg, canvasW, canvasH, SubRectMap{}, nullptr, nullptr, nullptr, nullptr, &resolvedSpotHeal);
             } else {
-                runStages1to4(workImg, canvasW, canvasH, SubRectMap{}, nullptr);
+                workStatus = runStages1to4(workImg, canvasW, canvasH, SubRectMap{}, nullptr);
             }
+            if (workStatus != RenderStatus::Ok) return workStatus;
             std::vector<float> workWeights;
             if (!evaluateLocalMaskOverlayWeights(
                     workImg, stateSnap.localMasks, overlayOptions.layerIndex, overlayOptions.layerId,

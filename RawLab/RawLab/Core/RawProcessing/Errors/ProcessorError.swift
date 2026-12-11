@@ -8,12 +8,19 @@ extension Sony2FujiProcessor {
         case processFailed(String, status: sony2fuji_status? = nil)
         case nativeFailure(sony2fuji_status, String)
         case outputIO, bufferCopyFailed, rasterDecodeFailed, invalidExportSize
+        case analogLicenseRequired
+
+        var isAnalogLicenseRequired: Bool {
+            if case .analogLicenseRequired = self { return true }
+            return false
+        }
 
         var diagnosticStatus: sony2fuji_status? {
             switch self {
             case .processFailed(_, let status): return status
             case .nativeFailure(let status, _): return status
             case .outputIO: return SONY2FUJI_STATUS_OUTPUT_IO_ERROR
+            case .analogLicenseRequired: return SONY2FUJI_STATUS_LICENSE_REQUIRED
             default: return nil
             }
         }
@@ -30,6 +37,8 @@ extension Sony2FujiProcessor {
             case .bufferCopyFailed: return L10n.text("Sony2Fuji output copy failed.")
             case .rasterDecodeFailed: return L10n.text("Raster decode failed.")
             case .invalidExportSize: return L10n.text("导出长边必须为 1-65535 像素。")
+            case .analogLicenseRequired:
+                return L10n.text("当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。")
             }
         }
     }
@@ -42,6 +51,7 @@ extension Sony2FujiProcessor {
         }
         switch status {
         case SONY2FUJI_STATUS_OUTPUT_IO_ERROR: return .outputIO
+        case SONY2FUJI_STATUS_LICENSE_REQUIRED: return .analogLicenseRequired
         case SONY2FUJI_STATUS_IO_ERROR:
             return .nativeFailure(status, L10n.text("无法读取或写入文件，请检查路径和访问权限。"))
         case SONY2FUJI_STATUS_UNSUPPORTED:

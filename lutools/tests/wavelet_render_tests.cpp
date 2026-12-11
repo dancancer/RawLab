@@ -131,7 +131,7 @@ static void viewportNoiseChecks() {
     request.wb_mode=SONY2FUJI_WB_CAMERA; request.intent=SONY2FUJI_INTENT_PREVIEW;
     request.size_mode=SONY2FUJI_SIZE_NATIVE; request.preview_long_edge=350;
     request.output_target=SONY2FUJI_TARGET_BUFFER; request.output_format=SONY2FUJI_OUTPUT_RGB8;
-    for (auto version:{SONY2FUJI_PROCESSING_C5_V2,SONY2FUJI_PROCESSING_BASIC_V3}) {
+    for (auto version:{SONY2FUJI_PROCESSING_C5_V2,SONY2FUJI_PROCESSING_BASIC_V3,SONY2FUJI_PROCESSING_FRONTEND_V4}) {
         sony2fuji_session* session=nullptr;
         assert(sony2fuji_session_create(&session)==SONY2FUJI_STATUS_OK);
         assert(sony2fuji_session_set_processing_version(session,version)==SONY2FUJI_STATUS_OK);

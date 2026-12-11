@@ -370,7 +370,8 @@ internal class EditorDraftStateHolder(
         val photo = current.photo ?: return null
         val shot = current.preview?.takeIf { it.temperature.isFinite() && it.tint.isFinite() }
             ?.let { AsShotWhiteBalance(it.temperature, it.tint) }
-        val context = EditorResetContext(photo.inputKind, EditSettings().effectiveFor(photo.inputKind), shot, resetRecipeIds)
+        val context = EditorResetContext(photo.inputKind, EditSettings().effectiveFor(photo.inputKind), shot, resetRecipeIds,
+            com.rawlab.android.engine.AnalogBridge.isAvailable())
         return EditorResetSession(
             photo.identity, photo.file.absolutePath, session.sourceRevision, session.editRevision,
             current.edits, current.draft, draftRevision, context,

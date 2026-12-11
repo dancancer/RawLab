@@ -6,6 +6,8 @@ internal static class AdjustmentTransferPresentation
         [F.Look]="外观",
         [F.HdrLook]="外观",
         [F.Strength]="强度",
+        [F.OpticalDiffusion]="物理柔光镜",
+        [F.FilmEmulsion]="胶片显影",
         [F.Exposure]="曝光",
         [F.ExposureMode]="曝光模式",
         [F.Contrast]="对比度",

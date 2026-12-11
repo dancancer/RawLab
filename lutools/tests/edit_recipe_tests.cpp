@@ -606,10 +606,10 @@ void v20SdrContractsAndStubs() {
 }
 
 void v22LocalMasksAndSpotHealContracts() {
-    // 1. Reserved schema_version 21 (held for rawlab-analog PR #767) is strictly rejected.
+    // 1. Unsupported schema_version (23) and v22 fields under schema_version 21 are rejected without mutating destination.
     {
-        const std::string doc21 = R"({
-            "schema_version": 21,
+        const std::string doc23 = R"({
+            "schema_version": 23,
             "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
             "input": {"path": "photo.ARW", "type": "raw"},
             "edits": {"exposure": {"mode": "preview", "ev": 0}},
@@ -618,10 +618,26 @@ void v22LocalMasksAndSpotHealContracts() {
         sony2fuji::EditRecipe r;
         r.exposureEv = 1.25f;
         std::string err;
-        check(!sony2fuji::parseEditRecipe(doc21, r, err) &&
-              err.find("Unsupported schema_version: 21") != std::string::npos &&
+        check(!sony2fuji::parseEditRecipe(doc23, r, err) &&
+              err.find("Unsupported schema_version: 23") != std::string::npos &&
               r.exposureEv == 1.25f,
-              "reserved schema_version 21 is rejected without mutating destination");
+              "unsupported schema_version 23 is rejected without mutating destination");
+
+        const std::string doc21WithMasks = R"({
+            "schema_version": 21,
+            "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
+            "input": {"path": "photo.ARW", "type": "raw"},
+            "edits": {
+                "exposure": {"mode": "preview", "ev": 0},
+                "local_masks": {"layers": []}
+            },
+            "output": {"path": "out.jpg", "format": "jpeg"}
+        })";
+        std::string err21;
+        check(!sony2fuji::parseEditRecipe(doc21WithMasks, r, err21) &&
+              err21.find("local_masks") != std::string::npos &&
+              r.exposureEv == 1.25f,
+              "v22 local_masks is rejected under schema_version 21 without mutating destination");
     }
 
     // 2. Full v22 round-trip exercising all 6 mask component kinds, boolean ops, custom curve & spot heal.

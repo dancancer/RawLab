@@ -55,7 +55,7 @@ class BundledAssetBytesTests(unittest.TestCase):
         lut_paths = sorted(
             path for path in manifest_cubes if path.startswith(protected_prefixes)
         )
-        self.assertEqual(len(lut_paths), 55)
+        self.assertEqual(len(lut_paths), 50)
         paths = hdr_paths + lut_paths
         attributes = subprocess.check_output(
             ["git", "check-attr", "-z", "--stdin", "text"], cwd=ROOT,

@@ -52,7 +52,7 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + 阿�
   - [store_c.cpp](../../lutools/src/ffi/store_c.cpp)：统一 SQLite 存储 C ABI（`sony2fuji_store_*` / `sony2fuji_edits_*` / `sony2fuji_presets_*`）。
   - [sony2fuji_buffer_c.cpp](../../lutools/src/ffi/sony2fuji_buffer_c.cpp) / [inspection_c.cpp](../../lutools/src/ffi/inspection_c.cpp)：图像加载、直方图、B→S→H 量化分析与非破坏视觉检视层。
   - [sony_ptpip_c.cpp](../../lutools/src/ffi/sony_ptpip_c.cpp) / [sony_ptpip_session_c.cpp](../../lutools/src/ffi/sony_ptpip_session_c.cpp)：Sony Wi-Fi PTP/IP 联机与会话状态机。
-- **CLI 安全公共头**：[processing_version.h](../../lutools/include/sony2fuji/processing_version.h)（`Legacy = 1`、`C5V2 = 2`、`BasicV3 = 3`）、[edit_recipe_transfer.h](../../lutools/include/sony2fuji/edit_recipe_transfer.h)（`recipeToTransferPayload`）、[worker_session.h](../../lutools/include/sony2fuji/worker_session.h)（长生命周期 worker 跨精确渲染缓存保留）。
+- **CLI 安全公共头**：[processing_version.h](../../lutools/include/sony2fuji/processing_version.h)（`Legacy = 1`、`C5V2 = 2`、`BasicV3 = 3`、未发布的 `FrontEndV4 = 4`）、[edit_recipe_transfer.h](../../lutools/include/sony2fuji/edit_recipe_transfer.h)（`recipeToTransferPayload`）、[worker_session.h](../../lutools/include/sony2fuji/worker_session.h)（长生命周期 worker 跨精确渲染缓存保留）。
 
 ## 3. 渲染、色彩、GPU 与 AI 管线
 
@@ -98,7 +98,7 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + 阿�
 
 - **治理与流程**：[AGENTS.md](../../AGENTS.md) · [多 PR 集成协作规范](../process/integration-workflow.md) · [统一发版打包指南](../process/release-packaging-guide.md) · [桌面发版补充](../process/desktop-release.md)
 - **产品与设计**：[PRODUCT.md](../../PRODUCT.md) · [DESIGN.md](../../DESIGN.md) · [产品路线图](roadmap.md) · [design.json](../../.impeccable/design.json)
-- **核心架构与 ADR**：[Owner 架构改造 ADR (2026-11-19)](adr-2026-11-19-owner-transformation.md) · [DualDn 降噪接入](dualdn-inline-denoise.md) · [RAW AI 降噪路径路由](raw-ai-format-routing.md) · [大师配方规格](master-recipes.md)
+- **核心架构与 ADR**：[Owner 架构改造 ADR (2026-11-19)](adr-2026-11-19-owner-transformation.md) · [工作色彩空间 ADR (2026-12-11)](adr-2026-12-11-working-color-space.md) · [DualDn 降噪接入](dualdn-inline-denoise.md) · [RAW AI 降噪路径路由](raw-ai-format-routing.md) · [大师配方规格](master-recipes.md)
 - **核心契约（`lutools/docs/`）**：[色彩与渲染契约](../../lutools/docs/color-contract.md) · [HDR 色彩契约](../../lutools/docs/hdr-color-contract.md) · [Edit JSON 与 Agent 接口](../../lutools/docs/edit-json.md) · [图像处理版本兼容](../../lutools/docs/processing-version.md) · [处理并发与取消契约](../../lutools/docs/processing-concurrency.md) · [X3F 显影契约](../../lutools/docs/x3f-rendering.md)
 - **格式与平台参考**：[RAW 格式支持清单](../reference/raw-format-support.md) · [Native DCP Look](../reference/formats/native-dcp-look.md) · [DCP HueSatMap / Metal](../reference/formats/dcp-hsm-metal.md) · [Universal LUT](../reference/formats/universal-lut.md) · [Fujifilm LUT 兼容](../reference/formats/fuji-lut-compatibility.md) · [LUT 色彩契约 v1](../reference/formats/lut-color-contract-v1.md) · [SPP X3F 解码管线](../reference/formats/spp-x3f-decoding-pipeline.md) · [原生镜头校正](../reference/platforms/lens-correction.md) · [RUM 使用统计契约](../reference/rum-analytics.md) · [故障诊断日志契约](../reference/diagnostic-logging.md) · [许可与归属](../reference/licensing.md)
 - **无线传图与联机**：[Sony Wi-Fi 传图设计](../design/camera-transfer/sony-wifi-design.md) · [无线联机实拍设计](../design/camera-transfer/wireless-tethering.md)

@@ -179,7 +179,7 @@ struct EditorPresentationTests {
         settings.effectSettings.grainSize = 60
         AdjustmentKind.grain.reset(in: &settings)
         check(settings.effectSettings == PhotoEffectsSettings(), "Grain group reset restores all defaults")
-        let opticsContext = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview)
+        let opticsContext = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, analogAvailable: true)
         var opticsSettings = Adjustments()
         check(!EditorAdjustmentRules.isModified(.tool(.adjustment(.grain)), snapshot: PhotoEditState(settings: opticsSettings), context: opticsContext) &&
               !EditorAdjustmentRules.isModified(.tool(.halation), snapshot: PhotoEditState(settings: opticsSettings), context: opticsContext) &&
@@ -272,7 +272,7 @@ struct EditorPresentationTests {
         check(film.group == .fuji && wdr.group == .fuji && custom.group == .other,
               "Legacy Fuji and unknown looks retain their flat-list groups")
         let groups = FilmGroup.sections(BundledLook.all, group: { FilmPresentation(fileName: $0.id).group })
-        check(groups.map(\.count) == [24, 5], "Shared iOS looks have 24 Kodak and 5 Other entries")
+        check(groups.map(\.count) == [24], "Shared iOS looks have 24 Kodak entries and zero bundled Other entries")
         check(FilmGroup.sections([FilmGroup](), group: { $0 }).isEmpty,
               "An empty look list has no empty sections or separators")
         check(FilmGroup.sections([FilmGroup.other, .fuji, .kodak, .other], group: { $0 }) == [[.fuji], [.kodak], [.other, .other]],

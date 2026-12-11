@@ -35,11 +35,17 @@ $assertFn=@($ast.FindAll({param($node) $node -is [Management.Automation.Language
 if($assertFn.Count -ne 1){throw 'build.ps1 must define Assert-ReleaseAIOutput.'}
 $assertCall=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Assert-ReleaseAIOutput'},$true))
 if($assertCall.Count -ne 1){throw 'build.ps1 must invoke Assert-ReleaseAIOutput before release packaging.'}
+$analogAssertFn=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Assert-ReleaseAnalogOutput'},$true))
+if($analogAssertFn.Count -ne 1){throw 'build.ps1 must define Assert-ReleaseAnalogOutput.'}
+$analogAssertCall=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Assert-ReleaseAnalogOutput'},$true))
+if($analogAssertCall.Count -ne 1){throw 'build.ps1 must invoke Assert-ReleaseAnalogOutput before release packaging.'}
 $vpkCall=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Invoke-Checked' -and $node.Extent.Text.Contains('vpk.exe')},$true))
 if($vpkCall.Count -ne 1 -or $assertCall[0].Extent.StartOffset -ge $vpkCall[0].Extent.StartOffset){throw 'Assert-ReleaseAIOutput must run before vpk.exe packs the release output.'}
+if($analogAssertCall[0].Extent.StartOffset -ge $vpkCall[0].Extent.StartOffset){throw 'Assert-ReleaseAnalogOutput must run before vpk.exe packs the release output.'}
 
-# Execute the actual Assert-ReleaseAIOutput implementation against temporary directories.
+# Execute the actual Assert-ReleaseAIOutput and Assert-ReleaseAnalogOutput implementations against temporary directories.
 . ([scriptblock]::Create($assertFn[0].Extent.Text))
+. ([scriptblock]::Create($analogAssertFn[0].Extent.Text))
 $tempRoot=Join-Path ([IO.Path]::GetTempPath()) ('rawlab-build-checks-' + [guid]::NewGuid().ToString('N'))
 try {
     $validDir=Join-Path $tempRoot 'valid'
@@ -60,6 +66,38 @@ try {
     try { Assert-ReleaseAIOutput $noCatalogDir } catch { $threw=$true }
     if(!$threw){throw 'Assert-ReleaseAIOutput failed to reject a release directory missing ai-model-catalog.json.'}
     Write-Output 'PASS build.ps1 enforces unbundled release AI output and catalog presence.'
+
+    $ossCleanDir=Join-Path $tempRoot 'analog-oss-clean'
+    New-Item -ItemType Directory -Force $ossCleanDir | Out-Null
+    Assert-ReleaseAnalogOutput $ossCleanDir $false
+
+    $ossPoisonedDir=Join-Path $tempRoot 'analog-oss-poisoned'
+    New-Item -ItemType Directory -Force (Join-Path $ossPoisonedDir 'AnalogAssets') | Out-Null
+    $threw=$false
+    try { Assert-ReleaseAnalogOutput $ossPoisonedDir $false } catch { $threw=$true }
+    if(!$threw){throw 'Assert-ReleaseAnalogOutput failed to reject AnalogAssets in an OSS release directory.'}
+
+    $proValidDir=Join-Path $tempRoot 'analog-pro-valid'
+    New-Item -ItemType Directory -Force (Join-Path $proValidDir 'AnalogAssets') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $proValidDir 'AnalogAssets/diffusion_catalog.roptics'),'roptics')
+    [IO.File]::WriteAllText((Join-Path $proValidDir 'AnalogAssets/film_pack_v3.rfilm'),'rfilm')
+    Assert-ReleaseAnalogOutput $proValidDir $true
+
+    $proMissingDir=Join-Path $tempRoot 'analog-pro-missing'
+    New-Item -ItemType Directory -Force (Join-Path $proMissingDir 'AnalogAssets') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $proMissingDir 'AnalogAssets/diffusion_catalog.roptics'),'roptics')
+    $threw=$false
+    try { Assert-ReleaseAnalogOutput $proMissingDir $true } catch { $threw=$true }
+    if(!$threw){throw 'Assert-ReleaseAnalogOutput failed to reject a Pro release directory missing film_pack_v3.rfilm.'}
+
+    $proEmptyDir=Join-Path $tempRoot 'analog-pro-empty'
+    New-Item -ItemType Directory -Force (Join-Path $proEmptyDir 'AnalogAssets') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $proEmptyDir 'AnalogAssets/diffusion_catalog.roptics'),'')
+    [IO.File]::WriteAllText((Join-Path $proEmptyDir 'AnalogAssets/film_pack_v3.rfilm'),'rfilm')
+    $threw=$false
+    try { Assert-ReleaseAnalogOutput $proEmptyDir $true } catch { $threw=$true }
+    if(!$threw){throw 'Assert-ReleaseAnalogOutput failed to reject an empty Analog asset in a Pro release directory.'}
+    Write-Output 'PASS build.ps1 enforces Pro vs OSS AnalogAssets release output.'
 
     # Parse and verify smoke-windows-gpu.ps1 (ASCII-safe, external -ModelDir, rejects bundled AI\DualDn).
     $smokeTokens=$null; $smokeErrors=$null

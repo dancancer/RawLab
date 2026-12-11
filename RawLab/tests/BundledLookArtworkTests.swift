@@ -11,7 +11,7 @@ struct BundledLookArtworkTests {
         let data = try Data(contentsOf: folder.appendingPathComponent("catalog.json"))
         let looks = try JSONDecoder().decode([BundledLook].self, from: data)
         let rows = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
-        precondition(looks.count == 29)
+        precondition(looks.count == 24)
         for (look, row) in zip(looks, rows) {
             let cube = try Data(contentsOf: folder.appendingPathComponent(look.fileName))
             let digest = SHA256.hash(data: cube).map { String(format: "%02x", $0) }.joined()

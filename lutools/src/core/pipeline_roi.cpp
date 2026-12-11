@@ -248,6 +248,12 @@ RenderStatus Pipeline::processPreviewRoi(
     local.relativeWB = wb;
     local.effects = state_->photoEffects;
     local.filmOptics = state_->filmOptics;
+    local.analog = analogOptionsForRender(
+        (state_->hasCommittedEditState || !state_->analog.isDefault() || local.analog.isDefault())
+            ? state_->analog : local.analog);
+    local.exifFocal35mm = (local.inputType == RenderInputType::Raw)
+        ? rawCache_->rawFocal35mm
+        : state_->displayFocal35mm();
     local.atmosphere = state_->atmosphere;
     local.dehazeCache = &fieldCaches_->dehazeAnalysis;
     local.clarityCache = &fieldCaches_->clarityField;
@@ -320,6 +326,7 @@ RenderStatus Pipeline::processPreviewRoi(
         uint64_t dh = 14695981039346656037ULL;
         hashPod(dh, &local.defringe, sizeof(local.defringe));
         k.defringeHash = dh;
+        k.analogDiffusionHash = computeAnalogDiffusionCacheKey(local.analog, local.exifFocal35mm);
         return k;
     };
 
@@ -924,6 +931,8 @@ RenderStatus Pipeline::processPreviewRoi(
             fieldCaches_->gpuFallbackReason = fallbackReasonFromFault(outcome.fault);
             fieldCaches_->gpuErrorDetail = outcome.message;
             if (outcome.failure == GpuFailureKind::OutOfMemory) return RenderStatus::OutOfMemory;
+            if (outcome.failure == GpuFailureKind::LicenseRequired) return RenderStatus::LicenseRequired;
+            if (outcome.failure == GpuFailureKind::Cancelled) return RenderStatus::Cancelled;
             if (gpuConfig_.mode == GpuMode::Force) {
                 if (outcome.failure == GpuFailureKind::Unsupported) {
                     fieldCaches_->unsupportedReason = UnsupportedReason::ForceGpu;

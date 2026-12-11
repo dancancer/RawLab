@@ -23,10 +23,10 @@ final class RulesAndTransferTests: XCTestCase {
         settings.lutStrength = 0.5
         settings.whiteBalanceMode = .camera
 
-        let missingWB = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, cameraTemperature: nil, cameraTint: nil)
+        let missingWB = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, cameraTemperature: nil, cameraTint: nil, analogAvailable: true)
         XCTAssertEqual(settings.clearMasterRecipe(context: missingWB), .missingCameraWhiteBalance)
 
-        let rawContext = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, cameraTemperature: 5400, cameraTint: 6)
+        let rawContext = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, cameraTemperature: 5400, cameraTint: 6, analogAvailable: true)
         let before = settings.editorEffectiveValues(isRaw: true, cameraTemperature: 5400, cameraTint: 6)
         XCTAssertNil(settings.clearMasterRecipe(context: rawContext))
         XCTAssertNil(settings.masterRecipeID)
@@ -42,7 +42,7 @@ final class RulesAndTransferTests: XCTestCase {
         adj.applyMasterRecipe(.hamadaDaylightV2)
         adj.strength = 0.75
         let snapshot = MacPhotoEditState(settings: adj, filmID: "", masterRecipeID: MasterRecipe.hamadaDaylightV2.id)
-        let context = MacEditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "")
+        let context = MacEditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "", analogAvailable: true)
 
         guard case .candidate(let detached) = MacEditorAdjustmentRules.prepareReset(scope: .tool(.recipe), snapshot: snapshot, context: context) else {
             XCTFail("Expected reset candidate when detaching master recipe")
@@ -385,7 +385,7 @@ final class RulesAndTransferTests: XCTestCase {
         var macSettings = Adjustments()
         macSettings.aiDenoiseEnabled = true
         macSettings.aiDenoiseStrength = 45
-        let rawCtx = MacEditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "")
+        let rawCtx = MacEditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "", analogAvailable: true)
         let macSnap = MacPhotoEditState(settings: macSettings, filmID: "")
         XCTAssertTrue(MacEditorAdjustmentRules.isModified(scope: .tool(.denoise), snapshot: macSnap, context: rawCtx))
         XCTAssertTrue(MacEditorAdjustmentRules.isModified(scope: .group(.detail), snapshot: macSnap, context: rawCtx))
@@ -399,7 +399,7 @@ final class RulesAndTransferTests: XCTestCase {
         var rasterSrc = Adjustments()
         rasterSrc.temperature = 5200
         rasterSrc.tint = -12
-        let rasterCtx = MacEditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, neutralFilmID: "")
+        let rasterCtx = MacEditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, neutralFilmID: "", analogAvailable: true)
         let rasterSnap = MacPhotoEditState(settings: rasterSrc, filmID: "")
         XCTAssertTrue(MacEditorAdjustmentRules.isModified(scope: .tool(.whiteBalance), snapshot: rasterSnap, context: rasterCtx))
         XCTAssertTrue(MacEditorAdjustmentRules.isModified(scope: .group(.color), snapshot: rasterSnap, context: rasterCtx))
@@ -422,7 +422,7 @@ final class RulesAndTransferTests: XCTestCase {
         var iosSrc = RawSettings.default
         iosSrc.temperature = 4900
         iosSrc.tint = 18
-        let iosCtx = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor)
+        let iosCtx = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, analogAvailable: true)
         XCTAssertTrue(EditorAdjustmentRules.isModified(.tool(.adjustment(.temperature)),
                                                      snapshot: PhotoEditState(settings: iosSrc), context: iosCtx))
         let iosPayload = try IOSAdjustmentTransfer.capture(

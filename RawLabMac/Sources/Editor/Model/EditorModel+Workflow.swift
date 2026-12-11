@@ -23,7 +23,8 @@ extension EditorModel {
         }
         guard invalidGeometryDraftInputs.isEmpty else { return .blocked(.invalidDraftInputs) }
         let context = MacEditorAdjustmentContext(isRaw: !RenderEngine.isRasterInput(file),
-                                              defaultExposureMode: RenderEngine.isRasterInput(file) ? .sensor : Adjustments().exposureMode, neutralFilmID: "")
+                                              defaultExposureMode: RenderEngine.isRasterInput(file) ? .sensor : Adjustments().exposureMode, neutralFilmID: "",
+                                              analogAvailable: adjustmentAnalogAvailable)
         let original = editState(settings: settings)
         var snapshot = original
         if let draft = geometryDraft {
@@ -75,9 +76,15 @@ extension EditorModel {
         return true
     }
 
+    /// 开源构建没有 Analog 引擎，前台不暴露物理柔光镜/胶片显影（数据保持原样）。
+    var adjustmentAnalogAvailable: Bool { Self.analogAvailabilityOverride ?? AnalogBridge.isAvailable }
+    /// 仅测试用：模拟“已注册 Analog 引擎”的宿主。
+    static var analogAvailabilityOverride: Bool?
+
     var adjustmentContext: MacEditorAdjustmentContext {
         MacEditorAdjustmentContext(isRaw: !RenderEngine.isRasterInput(file),
-            defaultExposureMode: RenderEngine.isRasterInput(file) ? .sensor : Adjustments().exposureMode, neutralFilmID: "")
+            defaultExposureMode: RenderEngine.isRasterInput(file) ? .sensor : Adjustments().exposureMode, neutralFilmID: "",
+            analogAvailable: adjustmentAnalogAvailable)
     }
 
     func isAdjustmentModified(_ scope: EditorResetScope) -> Bool {
@@ -107,7 +114,8 @@ extension EditorModel {
         guard let state = record.state else { return false }
         let raw = !RenderEngine.isRasterInput(URL(fileURLWithPath: record.identity.path))
         let context = MacEditorAdjustmentContext(isRaw: raw,
-            defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: "")
+            defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: "",
+            analogAvailable: adjustmentAnalogAvailable)
         return MacEditorAdjustmentRules.isModified(scope: .all, snapshot: state, context: context)
     }
 
@@ -807,6 +815,7 @@ extension EditorModel {
         }
         if hasActiveInteractiveCurveOrGrading { cancelAdjustmentInteraction() }
         if scheduler.interacting { setInteracting(false) }
+        AnalogBridge.trimMemory()
         guard saveEdits() else { return }
         let session: AdjustmentTransferSession
         do {
@@ -1358,7 +1367,12 @@ extension EditorModel {
                         stage: "exportFile",
                         context: ["format": resolvedFormat.suffix]
                     )
-                    self.exporting = false; self.error = error.localizedDescription
+                    self.exporting = false
+                    if let renderError = error as? RenderError, renderError.isAnalogLicenseRequired {
+                        self.analogLicensePromptMessage = renderError.localizedDescription
+                    } else {
+                        self.error = error.localizedDescription
+                    }
                     if self.file == file, self.settings == settings, self.aiGeneration == generation {
                         self.handleAIFailure(error)
                     }

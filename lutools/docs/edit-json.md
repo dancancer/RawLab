@@ -349,15 +349,21 @@ groups, and requires one additional root object:
 ```
 
 The supported versions are `1` (released v0.8.2 RAW/SWT behavior), `2`
-(Bayer VNG and C5 EAW denoising), and `3` (v2 RAW/denoise with
-basic controls v3 (`lutools/docs/basic-controls-v3.md` in git history `079a60a7b`)). All use quality `standard`.
+(Bayer VNG and C5 EAW denoising), `3` (v2 RAW/denoise with
+basic controls v3 (`lutools/docs/basic-controls-v3.md` in git history `079a60a7b`)),
+and `4` (v3 with LibRaw AAHD for ordinary three-color Bayer; unreleased, and its
+pixels may change until clients switch to it, see
+[processing-version.md](processing-version.md)). All use quality `standard`.
 Unknown members, families, versions or quality values are rejected before
 rendering or creating output. The processing version is independent of
-`schema_version`, the result protocol and request v2.
+`schema_version`, the result protocol and request v2. Adjustment-transfer
+payloads still carry versions 1–3: `--print-transfer` and the C ABI refuse a
+version 4 recipe with status 2 (`unsupported`). The C ABI error reason is
+`unsupported_version`, and the CLI error message starts with it.
 
 Schemas 1–4 implicitly select processing version 1, continue rejecting the
 `processing` field, and normalize without adding it. An in-memory recipe with
-processing version 2 or 3 cannot be serialized as schema 1–4: the serializer throws
+processing version 2, 3 or 4 cannot be serialized as schema 1–4: the serializer throws
 instead of discarding its identity. A schema 5 recipe can explicitly select
 version 1 without changing any edit values.
 
@@ -675,10 +681,28 @@ extensions while preserving full backward compatibility with historical recipes
 The CLI advertises `20` in `recipe_versions`, and `serializeEditRecipe` emits
 `<= 18` when all v0.14.0 fields are default and `20` when active.
 
-## v21 (reserved)
+## v21: RawLab Analog optical diffusion and film emulsion
 
-SDR `schema_version` `21` (and `RFB1` binary TLV range `0x0900–0x091F`) is
-reserved for the in-flight `rawlab-analog` host integration (PR `#767`).
+SDR [schema 21](edit-json-v21.schema.json) adds two optional SDR objects on top
+of the v20 field set; schema 22 accepts them too. A recipe that contains either
+object must declare `schema_version` `21` or later.
+
+- **`edits.optical_diffusion`** and **`edits.film_emulsion`**: each object
+  requires `enabled`; the remaining parameters and their ranges are defined in
+  the schema. An absent object, or `enabled: false`, leaves the stage off;
+  recipes reject `null` for either field.
+- **Rendering needs the RawLab Analog extension.** The two stages run as
+  pipeline hooks supplied by an extension registered through
+  `lutools/include/sony2fuji/ffi/analog_extension.h` (optical diffusion before
+  defringe, film emulsion in place of the base look). Open-source builds
+  register no extension: they skip enabled stages and render normally, while
+  sessions, stores and exported recipes keep both objects unchanged. With an
+  extension registered but not licensed, renders return
+  `SONY2FUJI_STATUS_LICENSE_REQUIRED` (`9`).
+- **Parameter channel**: the objects travel only through the JSON channel
+  (`sony2fuji_apply_params`). The `RFB1` binary TLV range `0x0900–0x091F`
+  stays reserved and carries no Analog tags, so a host must use the JSON
+  channel to send either object.
 
 ## v22: SDR Mask Stack v1 and Spot Heal / Clone v1 (`v0.16.0` Wave 0)
 

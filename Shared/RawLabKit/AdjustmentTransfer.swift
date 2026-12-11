@@ -41,6 +41,7 @@ public enum AdjustmentTransferNotice: Equatable, Hashable {
 
 public enum AdjustmentTransferField: String, CaseIterable, Codable, Hashable {
     case look = "looks.reference", strength = "looks.strength"
+    case opticalDiffusion = "looks.optical_diffusion", filmEmulsion = "looks.film_emulsion"
     case exposure = "light.exposure", exposureMode = "light.exposure_mode"
     case contrast = "light.contrast", highlights = "light.highlights", shadows = "light.shadows", sCurve = "light.s_curve"
     case curve = "light.curve"
@@ -111,8 +112,16 @@ public enum AdjustmentTransferField: String, CaseIterable, Codable, Hashable {
         default: return nil
         }
     }
-    public static var legacyFields: Set<Self> { Set(allCases.filter { !$0.isHDROnly }) }
-    public static var common: Set<Self> { Set(legacyFields.filter { $0.group != "geometry" }) }
+    /// RawLab Analog 专属字段；没有注册 Analog 引擎的构建不在前台暴露，也不参与复制/套用。
+    public static let analogFields: Set<Self> = [.opticalDiffusion, .filmEmulsion]
+    public static var legacyFields: Set<Self> { legacyFields(analogAvailable: true) }
+    public static var common: Set<Self> { common(analogAvailable: true) }
+    public static func legacyFields(analogAvailable: Bool) -> Set<Self> {
+        Set(allCases.filter { !$0.isHDROnly && (analogAvailable || !analogFields.contains($0)) })
+    }
+    public static func common(analogAvailable: Bool) -> Set<Self> {
+        Set(legacyFields(analogAvailable: analogAvailable).filter { $0.group != "geometry" })
+    }
     public static let hdrCommon: Set<Self> = [.exposure, .contrast, .highlights, .shadows, .saturation, .hdrTemperature, .hdrTint]
     public static let hdrGeometry: Set<Self> = [.cropX, .cropY, .cropWidth, .cropHeight, .quarterTurns,
         .flipHorizontal, .flipVertical, .straighten, .perspectiveHorizontal, .perspectiveVertical]
@@ -202,7 +211,9 @@ public struct AdjustmentTransferScope: Equatable, Hashable {
         .init(kind: .custom(fields), includeMasks: includeMasks, includeHeal: includeHeal)
     }
     public static var standard: Self { .custom(AdjustmentTransferField.common) }
-    public static func standard(isHDR: Bool) -> Self { .custom(isHDR ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common) }
+    public static func standard(isHDR: Bool, analogAvailable: Bool = true) -> Self {
+        .custom(isHDR ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common(analogAvailable: analogAvailable))
+    }
     public var isCustom: Bool { if case .custom = kind { return true }; return false }
 }
 
@@ -383,6 +394,201 @@ public extension AdjustmentTransferValue {
               let p = object["purple"]?.number, let m = object["magenta"]?.number else { return nil }
         let w = BwMixerChannelWeights(red: r, orange: o, yellow: y, green: g, aqua: a, blue: b, purple: p, magenta: m)
         return w.isValid ? w : nil
+    }
+
+    var opticalDiffusionSettings: OpticalDiffusionSettings? {
+        if self == .null { return OpticalDiffusionSettings() }
+        guard let object else { return nil }
+        let proto = AdjustmentFieldSpec.Fields.looksOpticalDiffusion.protocolSpec
+        let allowed = Set(proto.objectKeys).union(proto.optionalKeys)
+        guard Set(object.keys).isSuperset(of: proto.objectKeys), Set(object.keys).isSubset(of: allowed),
+              let enabled = object["enabled"]?.boolean else { return nil }
+        let family: String
+        if let v = object["family"] {
+            guard let s = v.string, !s.isEmpty else { return nil }; family = s
+        } else { family = "Black Pro-Mist" }
+        let preset: String
+        if let v = object["preset"] {
+            guard let s = v.string, !s.isEmpty else { return nil }; preset = s
+        } else { preset = "Quarter" }
+        let intensity: Double
+        if let v = object["intensity"] {
+            guard let n = v.number, n.isFinite, OpticalDiffusionSettings.intensityRange.contains(n) else { return nil }; intensity = n
+        } else { intensity = 1.0 }
+        let focalMm: Double?
+        if let v = object["focal_mm"], v != .null {
+            guard let n = v.number, n.isFinite, OpticalDiffusionSettings.focalRange.contains(n) else { return nil }; focalMm = n
+        } else { focalMm = nil }
+        let edgeMode: OpticalDiffusionEdgeMode
+        if let v = object["edge_mode"] {
+            guard let s = v.string, let m = OpticalDiffusionEdgeMode(rawValue: s) else { return nil }; edgeMode = m
+        } else { edgeMode = .mirrored }
+        let edgeGain: Double
+        if let v = object["edge_gain"] {
+            guard let n = v.number, n.isFinite, OpticalDiffusionSettings.edgeGainRange.contains(n) else { return nil }; edgeGain = n
+        } else { edgeGain = 1.0 }
+        let highlightBoostEV: Double
+        if let v = object["highlight_boost_ev"] {
+            guard let n = v.number, n.isFinite, OpticalDiffusionSettings.highlightBoostRange.contains(n) else { return nil }; highlightBoostEV = n
+        } else { highlightBoostEV = 0.0 }
+        var recovery = OpticalDiffusionHighlightRecovery()
+        if let hrVal = object["highlight_recovery"] {
+            guard let hr = hrVal.object, Set(hr.keys).isSubset(of: ["enabled", "radius", "saturation", "clip_start"]) else { return nil }
+            if let v = hr["enabled"] { guard let b = v.boolean else { return nil }; recovery.enabled = b }
+            if let v = hr["radius"] {
+                guard let n = v.number, n.isFinite, OpticalDiffusionHighlightRecovery.radiusRange.contains(n) else { return nil }; recovery.radius = n
+            }
+            if let v = hr["saturation"] {
+                guard let n = v.number, n.isFinite, OpticalDiffusionHighlightRecovery.saturationRange.contains(n) else { return nil }; recovery.saturation = n
+            }
+            if let v = hr["clip_start"] {
+                guard let n = v.number, n.isFinite, OpticalDiffusionHighlightRecovery.clipStartRange.contains(n) else { return nil }; recovery.clipStart = n
+            }
+        }
+        let result = OpticalDiffusionSettings(
+            enabled: enabled, family: family, preset: preset, intensity: intensity,
+            focalMm: focalMm, edgeMode: edgeMode, edgeGain: edgeGain,
+            highlightBoostEV: highlightBoostEV, highlightRecovery: recovery
+        )
+        return result.isValid ? result : nil
+    }
+
+    var filmEmulsionSettings: FilmEmulsionSettings? {
+        if self == .null { return FilmEmulsionSettings() }
+        guard let object else { return nil }
+        let proto = AdjustmentFieldSpec.Fields.looksFilmEmulsion.protocolSpec
+        let allowed = Set(proto.objectKeys).union(proto.optionalKeys)
+        guard Set(object.keys).isSuperset(of: proto.objectKeys), Set(object.keys).isSubset(of: allowed),
+              let enabled = object["enabled"]?.boolean else { return nil }
+        let stock: String
+        if let v = object["stock"] {
+            guard let s = v.string, !s.isEmpty else { return nil }; stock = s
+        } else { stock = "Portra 160" }
+        let printProfile: String
+        if let v = object["print_profile"] {
+            guard let s = v.string, !s.isEmpty else { return nil }; printProfile = s
+        } else { printProfile = "auto" }
+        let format: AnalogFilmFormat
+        if let v = object["format"] {
+            guard let s = v.string, let f = AnalogFilmFormat(rawValue: s) else { return nil }; format = f
+        } else { format = .f35mm }
+        let strength: Double
+        if let v = object["strength"] {
+            guard let n = v.number, n.isFinite, FilmEmulsionSettings.strengthRange.contains(n) else { return nil }; strength = n
+        } else { strength = 1.0 }
+        let exposureEV: Double
+        if let v = object["exposure_ev"] {
+            guard let n = v.number, n.isFinite, FilmEmulsionSettings.exposureEVRange.contains(n) else { return nil }; exposureEV = n
+        } else { exposureEV = 0.0 }
+        var halation = AnalogHalationSettings()
+        if let hVal = object["halation"] {
+            guard let h = hVal.object, Set(h.keys).isSubset(of: ["enabled", "amount", "threshold_ev", "radius_scale", "amber_ratio"]) else { return nil }
+            if let v = h["enabled"] { guard let b = v.boolean else { return nil }; halation.enabled = b }
+            if let v = h["amount"] { guard let n = v.number, n.isFinite, AnalogHalationSettings.amountRange.contains(n) else { return nil }; halation.amount = n }
+            if let v = h["threshold_ev"] { guard let n = v.number, n.isFinite, AnalogHalationSettings.thresholdRange.contains(n) else { return nil }; halation.thresholdEV = n }
+            if let v = h["radius_scale"] { guard let n = v.number, n.isFinite, AnalogHalationSettings.radiusScaleRange.contains(n) else { return nil }; halation.radiusScale = n }
+            if let v = h["amber_ratio"] { guard let n = v.number, n.isFinite, AnalogHalationSettings.amberRatioRange.contains(n) else { return nil }; halation.amberRatio = n }
+        }
+        var grain = AnalogGrainSettings()
+        if let gVal = object["grain"] {
+            guard let g = gVal.object, Set(g.keys).isSubset(of: ["enabled", "amount", "iso", "chroma_coupling", "exposure_coupling", "seed"]) else { return nil }
+            if let v = g["enabled"] { guard let b = v.boolean else { return nil }; grain.enabled = b }
+            if let v = g["amount"] { guard let n = v.number, n.isFinite, AnalogGrainSettings.amountRange.contains(n) else { return nil }; grain.amount = n }
+            if let v = g["iso"], v != .null {
+                guard let n = v.number, n.isFinite, AnalogGrainSettings.isoRange.contains(n) else { return nil }; grain.isoOverride = n
+            }
+            if let v = g["chroma_coupling"], v != .null {
+                guard let n = v.number, n.isFinite, AnalogGrainSettings.chromaRange.contains(n) else { return nil }; grain.chromaCoupling = n
+            }
+            if let v = g["exposure_coupling"] {
+                guard let n = v.number, n.isFinite, AnalogGrainSettings.exposureCouplingRange.contains(n) else { return nil }; grain.exposureCoupling = n
+            }
+            if let v = g["seed"], v != .null {
+                guard let n = v.number, n.isFinite, n.rounded() == n, n >= 0, n <= Double(UInt32.max) else { return nil }; grain.seed = UInt32(n)
+            }
+        }
+        var lab = AnalogLabSettings()
+        if let lVal = object["lab"] {
+            guard let l = lVal.object, Set(l.keys).isSubset(of: ["vibrance", "density", "separation"]) else { return nil }
+            if let v = l["vibrance"] { guard let n = v.number, n.isFinite, AnalogLabSettings.componentRange.contains(n) else { return nil }; lab.vibrance = n }
+            if let v = l["density"] { guard let n = v.number, n.isFinite, AnalogLabSettings.componentRange.contains(n) else { return nil }; lab.density = n }
+            if let v = l["separation"] { guard let n = v.number, n.isFinite, AnalogLabSettings.componentRange.contains(n) else { return nil }; lab.separation = n }
+        }
+        var acutance = AnalogAcutanceSettings()
+        if let aVal = object["acutance"] {
+            guard let a = aVal.object, Set(a.keys).isSubset(of: ["enabled", "amount", "radius", "ringing"]) else { return nil }
+            if let v = a["enabled"] { guard let b = v.boolean else { return nil }; acutance.enabled = b }
+            if let v = a["amount"] { guard let n = v.number, n.isFinite, AnalogAcutanceSettings.amountRange.contains(n) else { return nil }; acutance.amount = n }
+            if let v = a["radius"] { guard let n = v.number, n.isFinite, AnalogAcutanceSettings.radiusRange.contains(n) else { return nil }; acutance.radius = n }
+            if let v = a["ringing"] { guard let n = v.number, n.isFinite, AnalogAcutanceSettings.ringingRange.contains(n) else { return nil }; acutance.ringing = n }
+        }
+        let result = FilmEmulsionSettings(
+            enabled: enabled, stock: stock, printProfile: printProfile, format: format,
+            strength: strength, exposureEV: exposureEV, halation: halation, grain: grain, lab: lab, acutance: acutance
+        )
+        return result.isValid ? result : nil
+    }
+}
+
+public extension OpticalDiffusionSettings {
+    var transferValue: AdjustmentTransferValue {
+        var obj: [String: AdjustmentTransferValue] = [
+            "enabled": .boolean(enabled),
+            "family": .string(family),
+            "preset": .string(preset),
+            "intensity": .number(intensity),
+            "edge_mode": .string(edgeMode.rawValue),
+            "edge_gain": .number(edgeGain),
+            "highlight_boost_ev": .number(highlightBoostEV),
+            "highlight_recovery": .object([
+                "enabled": .boolean(highlightRecovery.enabled),
+                "radius": .number(highlightRecovery.radius),
+                "saturation": .number(highlightRecovery.saturation),
+                "clip_start": .number(highlightRecovery.clipStart)
+            ])
+        ]
+        if let focalMm { obj["focal_mm"] = .number(focalMm) }
+        return .object(obj)
+    }
+}
+
+public extension FilmEmulsionSettings {
+    var transferValue: AdjustmentTransferValue {
+        var grainObj: [String: AdjustmentTransferValue] = [
+            "enabled": .boolean(grain.enabled),
+            "amount": .number(grain.amount),
+            "exposure_coupling": .number(grain.exposureCoupling)
+        ]
+        if let iso = grain.isoOverride { grainObj["iso"] = .number(iso) }
+        if let chroma = grain.chromaCoupling { grainObj["chroma_coupling"] = .number(chroma) }
+        if let seed = grain.seed { grainObj["seed"] = .number(Double(seed)) }
+        return .object([
+            "enabled": .boolean(enabled),
+            "stock": .string(stock),
+            "print_profile": .string(printProfile),
+            "format": .string(format.rawValue),
+            "strength": .number(strength),
+            "exposure_ev": .number(exposureEV),
+            "halation": .object([
+                "enabled": .boolean(halation.enabled),
+                "amount": .number(halation.amount),
+                "threshold_ev": .number(halation.thresholdEV),
+                "radius_scale": .number(halation.radiusScale),
+                "amber_ratio": .number(halation.amberRatio)
+            ]),
+            "grain": .object(grainObj),
+            "lab": .object([
+                "vibrance": .number(lab.vibrance),
+                "density": .number(lab.density),
+                "separation": .number(lab.separation)
+            ]),
+            "acutance": .object([
+                "enabled": .boolean(acutance.enabled),
+                "amount": .number(acutance.amount),
+                "radius": .number(acutance.radius),
+                "ringing": .number(acutance.ringing)
+            ])
+        ])
     }
 }
 
@@ -683,6 +889,8 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
         case .pointColor: return value.pointColorSettings != nil
         case .selectiveColor: return value.selectiveColorSettings != nil
         case .bwMixer: return value.bwMixerWeights != nil
+        case .opticalDiffusion: return value.opticalDiffusionSettings != nil
+        case .filmEmulsion: return value.filmEmulsionSettings != nil
         case .look:
             guard let object = value.object, Set(object.keys) == Set(proto.objectKeys),
                   let kind = object["kind"]?.string, AdjustmentFieldSpec.SubFields.LookReference.allowedKinds.contains(kind) else { return false }
@@ -745,13 +953,16 @@ public struct AdjustmentTransferContext {
     public var transferNotices: ((AdjustmentTransferNotice) -> Void)? = nil
     public var storesLookOnSettings: Bool, supportsAIDenoise: Bool, supportsRawDenoise: Bool, rejectsNonNeutralLensOnRaster: Bool, usesAsShotWhiteBalanceFromSettings: Bool
     public var neutralFilmID: String?
+    /// 是否注册了 Analog 引擎。为 false 时复制/套用都不包含物理柔光镜与胶片显影，目标上已有的值保持不动。
+    public var analogAvailable = true
 
     public init(identifier: String, isRaw: Bool, sourceIsHDR: Bool = false, sourceSupportsCameraHDR: Bool = false, sourceIsBayerHDR: Bool = false,
                 availableLookIDs: Set<String> = [], builtinLookIDs: [String: String] = [:], cameraTemperature: Double? = nil, cameraTint: Double? = nil,
                 defaultExposureMode: ExposureMode = .preview, hasUncommittedDraft: Bool = false, validateLensRequest: ((LensCorrectionSettings) throws -> Void)? = nil,
                 validateHDRCameraRequest: ((Adjustments) throws -> Void)? = nil, transferNotices: ((AdjustmentTransferNotice) -> Void)? = nil,
                 storesLookOnSettings: Bool = false, supportsAIDenoise: Bool = true, supportsRawDenoise: Bool = true, rejectsNonNeutralLensOnRaster: Bool = true,
-                usesAsShotWhiteBalanceFromSettings: Bool = true, neutralFilmID: String? = "") {
+                usesAsShotWhiteBalanceFromSettings: Bool = true, neutralFilmID: String? = "", analogAvailable: Bool = true) {
+        self.analogAvailable = analogAvailable
         self.identifier = identifier; self.isRaw = isRaw; self.sourceIsHDR = sourceIsHDR; self.sourceSupportsCameraHDR = sourceSupportsCameraHDR
         self.sourceIsBayerHDR = sourceIsBayerHDR; self.availableLookIDs = availableLookIDs; self.builtinLookIDs = builtinLookIDs
         self.cameraTemperature = cameraTemperature; self.cameraTint = cameraTint; self.defaultExposureMode = defaultExposureMode
@@ -822,9 +1033,9 @@ public enum AdjustmentTransfer {
         let original = values(snapshot, context: context), neutral = values(PhotoEditState(settings: defaults, filmID: context.neutralFilmID), context: context)
         let selected: Set<Field>
         switch scope.kind {
-        case .all: selected = Field.legacyFields
-        case .custom(let fields): selected = fields
-        case .modified: selected = Set(Field.common.filter { original[$0.rawValue] != neutral[$0.rawValue] })
+        case .all: selected = Field.legacyFields(analogAvailable: context.analogAvailable)
+        case .custom(let fields): selected = context.analogAvailable ? fields : fields.subtracting(Field.analogFields)
+        case .modified: selected = Set(Field.common(analogAvailable: context.analogAvailable).filter { original[$0.rawValue] != neutral[$0.rawValue] })
         }
         let s = snapshot.settings
         let capturedMasks: LocalMaskStackSettings?
@@ -1144,6 +1355,8 @@ public enum AdjustmentTransfer {
             else { look = ["kind": .string("managed"), "id": .string(filmID)] }
         }
         result[Field.look.rawValue] = .object(look)
+        result[Field.opticalDiffusion.rawValue] = s.opticalDiffusion.flatMap { $0.isDefault ? nil : $0.transferValue } ?? .null
+        result[Field.filmEmulsion.rawValue] = s.filmEmulsion.flatMap { $0.isDefault ? nil : $0.transferValue } ?? .null
         result[Field.exposureMode.rawValue] = .string(!isRaw ? "sensor" : s.exposureMode == .scene ? "scene" : s.exposureMode == .preview ? "preview" : "sensor")
         let camera = !isRaw || (context.usesAsShotWhiteBalanceFromSettings ? s.usesAsShotWhiteBalance : s.whiteBalanceMode == .camera), hasRecipe = s.masterRecipeID != nil
         let rasterRelative = !isRaw && !hasRecipe && (s.temperature != 6500 || s.tint != 0)
@@ -1193,6 +1406,14 @@ public enum AdjustmentTransfer {
         }
         if let pc = payload[.pointColor]?.pointColorSettings { settings.pointColorSettings = pc }
         if let sc = payload[.selectiveColor]?.selectiveColorSettings { settings.selectiveColorSettings = sc }
+        if context.analogAvailable, let diffValue = payload[.opticalDiffusion] {
+            if diffValue == .null { settings.opticalDiffusion = nil }
+            else if let decoded = diffValue.opticalDiffusionSettings { settings.opticalDiffusion = decoded.isDefault ? nil : decoded }
+        }
+        if context.analogAvailable, let filmValue = payload[.filmEmulsion] {
+            if filmValue == .null { settings.filmEmulsion = nil }
+            else if let decoded = filmValue.filmEmulsionSettings { settings.filmEmulsion = decoded.isDefault ? nil : decoded }
+        }
         if payload[.bwEnabled] != nil || payload[.bwMixer] != nil {
             var bw = settings.bwMixerSettings
             if let b = payload[.bwEnabled]?.boolean { bw.enabled = b }

@@ -170,7 +170,7 @@ final class MacHDRModelTests: XCTestCase {
             "HDR switch did not preserve the SDR sharpening"
         )
 
-        let context = MacEditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, neutralFilmID: "")
+        let context = MacEditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, neutralFilmID: "", analogAvailable: true)
         let editedTone = MacPhotoEditState(settings: cameraHDR, filmID: "")
         if case .candidate(let candidate) = MacEditorAdjustmentRules.prepareReset(scope: .group(.light), snapshot: editedTone, context: context) {
             XCTAssertTrue(

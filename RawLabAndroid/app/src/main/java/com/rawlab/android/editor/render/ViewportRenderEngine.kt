@@ -78,7 +78,7 @@ internal class ViewportRenderEngine(
                 } else {
                     result.fold({ onLateExportCompleted(it) }, { error ->
                         if (!session.disposed && !isExportCancellation(error)) {
-                            session.mutable.value = session.mutable.value.copy(error = session.failure(error))
+                            session.mutable.value = session.withFailure(session.mutable.value, error)
                         }
                     })
                 }

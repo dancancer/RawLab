@@ -67,6 +67,7 @@ build_slice() {
         -DSONY2FUJI_ENABLE_X3F=ON -DRAWLAB_X3F_RUST_TARGET="$rust_target" \
         -DSONY2FUJI_ENABLE_LENSFUN=ON -DSONY2FUJI_BUILD_LENS_DEPS=ON \
         -DSONY2FUJI_ENABLE_OPENMP=OFF -DSONY2FUJI_ENABLE_GPU=ON \
+        -DRAWLAB_ANALOG_DIR="${RAWLAB_ANALOG_DIR:-}" \
         -DSONY2FUJI_BUILD_TIFF_DEPS=ON \
         -DSONY2FUJI_ENABLE_WAVELET_DENOISE=ON -DSONY2FUJI_ENABLE_CHROMA_DENOISE=ON -DSONY2FUJI_BUILD_DENOISE_DEPS=ON \
         -DFETCHCONTENT_SOURCE_DIR_RAWLAB_OPENCV_CONTRIB="$SOURCES/opencv_contrib-4.12.0" \
@@ -109,6 +110,12 @@ build_slice() {
     cp "$core/licenses/libtiff/LICENSE.md" "$framework/Licenses/libtiff-LICENSE.md"
     test -d "$core/licenses/dng-sdk"
     cp -R "$core/licenses/dng-sdk" "$framework/Licenses/"
+    rm -rf "$framework/AnalogAssets"
+    if [ -n "${RAWLAB_ANALOG_DIR:-}" ]; then
+        mkdir -p "$framework/AnalogAssets"
+        cp "$RAWLAB_ANALOG_DIR/assets/diffusion_catalog.roptics" "$framework/AnalogAssets/"
+        cp "$RAWLAB_ANALOG_DIR/assets/film_pack_v3.rfilm" "$framework/AnalogAssets/"
+    fi
 }
 
 SLICES=(iphoneos-arm64 iphonesimulator-arm64 iphonesimulator-x86_64)
@@ -157,7 +164,8 @@ lipo -create \
 xcodebuild -create-xcframework \
     -framework "$BASE/core-iphoneos-arm64/output/sony2fuji.framework" \
     -framework "$stage/sony2fuji.framework" -output "$stage/sony2fuji.xcframework"
-bash "$ROOT/platform/ios/verify-framework.sh" "$stage/sony2fuji.xcframework"
+RAWLAB_ANALOG_EXPECTED="$([ -n "${RAWLAB_ANALOG_DIR:-}" ] && echo 1 || echo 0)" \
+    bash "$ROOT/platform/ios/verify-framework.sh" "$stage/sony2fuji.xcframework"
 destination="$ROOT/build-ios/sony2fuji.xcframework"
 if [ -d "$destination" ]; then
     backup="$(mktemp -d "$ROOT/build-ios/previous.XXXXXX")"

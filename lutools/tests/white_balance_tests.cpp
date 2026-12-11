@@ -2,10 +2,13 @@
 #include "sony2fuji/raw_processor.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "core/white_balance.h"
+#include "raw_quality_scenes.h"
 #include <libraw/libraw.h>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <random>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -232,11 +235,13 @@ int main(int argc,char** argv) {
         sony2fuji_session_destroy(speckSession);
     }
     {
-        // 窄长图缩到 40 像素高时宽度只剩 1 像素：纵向每个预览像素覆盖 10 行，取样高度按纵向比例算。
+        // 35x200 缩到长边 20 时目标为 4x20（横向比例 35/4=8.75，纵向比例 200/20=10）；
+        // 3x3 窗口横向半宽 floor(1.5*8.75)=13（27 列）、纵向半高 floor(1.5*10)=15（31 行），两轴均未被边长封顶。
+        // 若退化为统一取 max(scaleX, scaleY)=10，横向会扩成 31 列（961 像素）而失败；取 min 则纵向缩成 27 行（729 像素）而失败。
         sony2fuji_session* tallSession = nullptr;
         checkPass(sony2fuji_session_create(&tallSession) == SONY2FUJI_STATUS_OK && tallSession != nullptr,
-                  "Create session for tall WB probe image");
-        constexpr int W = 4, H = 400;
+                  "Create session for per-axis WB probe image");
+        constexpr int W = 35, H = 200;
         std::vector<uint8_t> img(size_t(W) * H * 4, 150);
         for (size_t i = 3; i < img.size(); i += 4) img[i] = 255;
         sony2fuji_request req{};
@@ -246,14 +251,14 @@ int main(int argc,char** argv) {
         req.input_pixel_format = SONY2FUJI_PIXEL_RGBA8;
         req.wb_mode = SONY2FUJI_WB_CAMERA; req.temperature = 6500; req.tint = 0;
         req.brightness = req.contrast = req.saturation = 1;
-        req.intent = SONY2FUJI_INTENT_PREVIEW; req.size_mode = SONY2FUJI_SIZE_NATIVE; req.preview_long_edge = 40;
+        req.intent = SONY2FUJI_INTENT_PREVIEW; req.size_mode = SONY2FUJI_SIZE_NATIVE; req.preview_long_edge = 20;
         req.output_target = SONY2FUJI_TARGET_BUFFER; req.output_format = SONY2FUJI_OUTPUT_RGB8;
         const sony2fuji_wb_probe_query q{SONY2FUJI_WB_PROBE_VERSION, sizeof(q), 0.5f, 0.5f, 3, 0};
         sony2fuji_wb_probe_result result{};
         result.version = SONY2FUJI_WB_PROBE_VERSION; result.struct_size = sizeof(result);
         checkPass(sony2fuji_session_sample_wb_probe(tallSession, &req, &q, &result) == SONY2FUJI_STATUS_OK &&
-                      result.valid_pixel_count == uint32_t(W * 31),
-                  "WB probe scales its window per axis");
+                      result.valid_pixel_count == uint32_t(27 * 31),
+                  "WB probe scales its window per axis without edge clamping");
         sony2fuji_session_destroy(tallSession);
     }
     {
@@ -280,6 +285,99 @@ int main(int argc,char** argv) {
                       result.availability == SONY2FUJI_WB_PROBE_AVAILABLE && result.valid_pixel_count == 5,
                   "5x5 WB probe on a one-pixel-wide image samples only that column");
         sony2fuji_session_destroy(columnSession);
+    }
+    {
+        // 半尺寸交互 RAW 缓存（64x48 对应 128x96 原图）上，Native / LimitLongEdge 应按全尺寸目标换算，
+        // 避免窗口放大到承诺输出像素的两倍；常规 FitLongEdge 保持不变。
+        std::filesystem::path tempDir;
+        {
+            std::random_device rd;
+            const auto base = std::filesystem::temp_directory_path();
+            for (int attempt = 0; attempt < 16; ++attempt) {
+                const uint64_t nonce = (uint64_t(rd()) << 32) ^ uint64_t(rd());
+                const auto candidate = base /
+                    ("rawtools-wb-halfsize-" +
+                     std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+                     "-" + std::to_string(nonce));
+                std::error_code ec;
+                if (std::filesystem::create_directory(candidate, ec) && !ec) {
+                    tempDir = candidate;
+                    break;
+                }
+            }
+        }
+        checkPass(!tempDir.empty(), "Create unique temp directory for half-size RAW WB probe");
+        struct TempCleanup {
+            std::filesystem::path dir;
+            ~TempCleanup() { if (!dir.empty()) { std::error_code ec; std::filesystem::remove_all(dir, ec); } }
+        } cleanup{tempDir};
+        const auto dngPath = tempDir / "gray-128x96.dng";
+        rawlab::quality::Scene grayScene{"gray", 128, 96, std::vector<std::array<double, 3>>(128u * 96u, {0.25, 0.25, 0.25})};
+        rawlab::quality::writeCfaDng(dngPath, rawlab::quality::mosaicRggb(grayScene, rawlab::quality::kAsShotNeutral), 128, 96);
+        const std::string dngPathStr = dngPath.u8string();
+
+        auto runRawProbe = [&](sony2fuji_session* s, sony2fuji_request r, uint32_t winSize) {
+            const sony2fuji_wb_probe_query q{SONY2FUJI_WB_PROBE_VERSION, sizeof(q), 0.5f, 0.5f, winSize, 0};
+            sony2fuji_wb_probe_result res{};
+            res.version = SONY2FUJI_WB_PROBE_VERSION; res.struct_size = sizeof(res);
+            checkPass(sony2fuji_session_sample_wb_probe(s, &r, &q, &res) == SONY2FUJI_STATUS_OK &&
+                          res.availability == SONY2FUJI_WB_PROBE_AVAILABLE,
+                      "Half-size RAW WB probe succeeds");
+            return res;
+        };
+
+        sony2fuji_session* halfSession = nullptr;
+        checkPass(sony2fuji_session_create(&halfSession) == SONY2FUJI_STATUS_OK && halfSession != nullptr,
+                  "Create session for half-size RAW WB probe");
+        sony2fuji_gpu_config gpu{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(gpu), SONY2FUJI_GPU_OFF};
+        checkPass(sony2fuji_session_set_gpu_config(halfSession, &gpu) == SONY2FUJI_STATUS_OK &&
+                      sony2fuji_session_set_raw_exposure_mode(halfSession, SONY2FUJI_EXPOSURE_SCENE) == SONY2FUJI_STATUS_OK &&
+                      sony2fuji_session_set_interactive_preview(halfSession, 1) == SONY2FUJI_STATUS_OK,
+                  "Configure half-size interactive RAW session");
+        sony2fuji_request r{};
+        r.version = SONY2FUJI_REQUEST_VERSION; r.struct_size = sizeof(r);
+        r.input_type = SONY2FUJI_INPUT_RAW; r.input_path = dngPathStr.c_str();
+        r.wb_mode = SONY2FUJI_WB_CAMERA; r.temperature = 6500; r.tint = 0;
+        r.brightness = r.contrast = r.saturation = 1;
+        r.intent = SONY2FUJI_INTENT_PREVIEW; r.size_mode = SONY2FUJI_SIZE_NATIVE; r.preview_long_edge = 0;
+        r.output_target = SONY2FUJI_TARGET_BUFFER; r.output_format = SONY2FUJI_OUTPUT_RGB8;
+
+        // Native 5x5 on 64x48 proxy for 128x96 native: scale=0.5 -> reach=floor(2.5*0.5)=1 -> 3x3=9 (not 5x5=25).
+        checkPass(runRawProbe(halfSession, r, 5).valid_pixel_count == 9,
+                  "Half-size RAW cache scales Native 5x5 WB probe against full native size");
+        // Native 3x3 on 64x48 proxy: scale=0.5 -> reach=floor(1.5*0.5)=0 -> 1x1=1 (not 3x3=9).
+        checkPass(runRawProbe(halfSession, r, 3).valid_pixel_count == 1,
+                  "Half-size RAW cache scales Native 3x3 WB probe against full native size");
+        // LimitLongEdge 96 (between half 64 and native 128) with 5x5: target=96x72, scale=64/96=2/3 -> reach=floor(2.5*2/3)=1 -> 3x3=9 (not 5x5=25).
+        auto limitReq = r;
+        limitReq.size_mode = SONY2FUJI_SIZE_LIMIT_LONG_EDGE; limitReq.long_edge = 96; limitReq.preview_long_edge = 0;
+        checkPass(runRawProbe(halfSession, limitReq, 5).valid_pixel_count == 9,
+                  "Half-size RAW cache computes LimitLongEdge target from full native size");
+        // FINAL Native ignores leftover preview_long_edge even when reusing the half-size cache.
+        auto finalReq = r;
+        finalReq.intent = SONY2FUJI_INTENT_FINAL; finalReq.preview_long_edge = 32;
+        checkPass(runRawProbe(halfSession, finalReq, 5).valid_pixel_count == 9,
+                  "Half-size RAW cache keeps FINAL Native scaling when preview_long_edge is set");
+        // FitLongEdge 32 (below half 64) with 3x3: target=32x24, scale=64/32=2 -> reach=floor(1.5*2)=3 -> 7x7=49 (unchanged).
+        auto fitReq = r;
+        fitReq.size_mode = SONY2FUJI_SIZE_FIT_LONG_EDGE; fitReq.long_edge = 32; fitReq.preview_long_edge = 32;
+        checkPass(runRawProbe(halfSession, fitReq, 3).valid_pixel_count == 49,
+                  "Half-size RAW cache preserves FitLongEdge WB probe window");
+        sony2fuji_session_destroy(halfSession);
+
+        // Full-resolution RAW cache (interactive_preview=0): Native 5x5 stays 25, Native 3x3 stays 9, FitLongEdge 32 stays 13x13=169.
+        sony2fuji_session* fullSession = nullptr;
+        checkPass(sony2fuji_session_create(&fullSession) == SONY2FUJI_STATUS_OK && fullSession != nullptr,
+                  "Create session for full-size RAW WB probe");
+        checkPass(sony2fuji_session_set_gpu_config(fullSession, &gpu) == SONY2FUJI_STATUS_OK &&
+                      sony2fuji_session_set_raw_exposure_mode(fullSession, SONY2FUJI_EXPOSURE_SCENE) == SONY2FUJI_STATUS_OK &&
+                      sony2fuji_session_set_interactive_preview(fullSession, 0) == SONY2FUJI_STATUS_OK,
+                  "Configure full-size RAW session");
+        checkPass(runRawProbe(fullSession, r, 5).valid_pixel_count == 25 &&
+                      runRawProbe(fullSession, r, 3).valid_pixel_count == 9 &&
+                      runRawProbe(fullSession, fitReq, 3).valid_pixel_count == 169,
+                  "Full-size RAW cache preserves Native and FitLongEdge WB probe windows");
+        sony2fuji_session_destroy(fullSession);
     }
     if (argc<2) return rawlab::test::exitCode();
     if (rawlab::test::failureCount()) return 1;

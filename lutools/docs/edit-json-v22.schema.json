@@ -1577,6 +1577,256 @@
               }
             }
           }
+        },
+        "optical_diffusion": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "family": {
+              "type": "string",
+              "minLength": 1
+            },
+            "preset": {
+              "type": "string",
+              "minLength": 1
+            },
+            "intensity": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "focal_mm": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "number",
+                  "minimum": 12.0,
+                  "maximum": 300.0
+                }
+              ]
+            },
+            "edge_mode": {
+              "enum": [
+                "mirrored",
+                "repeated",
+                "vignette"
+              ]
+            },
+            "edge_gain": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 3.0
+            },
+            "highlight_boost_ev": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 4.0
+            },
+            "highlight_recovery": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "radius": {
+                  "type": "number",
+                  "minimum": 1.0,
+                  "maximum": 32.0
+                },
+                "saturation": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 3.0
+                },
+                "clip_start": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 8.0
+                }
+              }
+            }
+          }
+        },
+        "film_emulsion": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "stock": {
+              "type": "string",
+              "minLength": 1
+            },
+            "print_profile": {
+              "type": "string",
+              "minLength": 1
+            },
+            "format": {
+              "enum": [
+                "8mm",
+                "16mm",
+                "35mm",
+                "135",
+                "120",
+                "645",
+                "65mm",
+                "6x7",
+                "4x5"
+              ]
+            },
+            "strength": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0
+            },
+            "exposure_ev": {
+              "type": "number",
+              "minimum": -4.0,
+              "maximum": 4.0
+            },
+            "halation": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "amount": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 2.5
+                },
+                "threshold_ev": {
+                  "type": "number",
+                  "minimum": -1.0,
+                  "maximum": 5.0
+                },
+                "radius_scale": {
+                  "type": "number",
+                  "minimum": 0.25,
+                  "maximum": 4.0
+                },
+                "amber_ratio": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0
+                }
+              }
+            },
+            "grain": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "amount": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 2.5
+                },
+                "iso": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "number",
+                      "minimum": 0.0,
+                      "maximum": 6400.0
+                    }
+                  ]
+                },
+                "chroma_coupling": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "number",
+                      "minimum": 0.0,
+                      "maximum": 1.0
+                    }
+                  ]
+                },
+                "exposure_coupling": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 2.0
+                },
+                "seed": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4294967295
+                    }
+                  ]
+                }
+              }
+            },
+            "lab": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "vibrance": {
+                  "type": "number",
+                  "minimum": -1.0,
+                  "maximum": 1.0
+                },
+                "density": {
+                  "type": "number",
+                  "minimum": -1.0,
+                  "maximum": 1.0
+                },
+                "separation": {
+                  "type": "number",
+                  "minimum": -1.0,
+                  "maximum": 1.0
+                }
+              }
+            },
+            "acutance": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "amount": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.5
+                },
+                "radius": {
+                  "type": "number",
+                  "minimum": 0.4,
+                  "maximum": 6.0
+                },
+                "ringing": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -1667,7 +1917,8 @@
           "enum": [
             1,
             2,
-            3
+            3,
+            4
           ]
         },
         "quality": {

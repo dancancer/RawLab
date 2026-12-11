@@ -304,5 +304,90 @@ internal static class CanonicalEditRecipeChecks
               v14Json["edits"]!["detail"]!["sharpening_radius"]!.GetValue<double>() == 1.5 &&
               v14Json["edits"]!["lens_correction"]!["defringe_purple_amount"]!.GetValue<double>() == 8,
             "v0.14.0 extensions promote canonical recipe to schema_version 20");
+
+        var analogSettings = new Adjustments
+        {
+            OpticalDiffusionJson = """{"enabled":true,"family":"Black Pro-Mist","preset":"Quarter","intensity":0.85}""",
+            FilmEmulsionJson = """{"enabled":true,"stock":"Portra 160","format":"120","strength":0.9}"""
+        };
+        var analogSnapshot = analogSettings.Capture();
+        var analogRestored = Adjustments.FromSnapshot(analogSnapshot);
+        var v21Json = JsonNode.Parse(CanonicalEditRecipe.Encode(analogRestored, isRaster: false))!.AsObject();
+        Check(v21Json["schema_version"]!.GetValue<int>() == 21 &&
+              v21Json["edits"]!["optical_diffusion"]!["family"]!.GetValue<string>() == "Black Pro-Mist" &&
+              v21Json["edits"]!["film_emulsion"]!["stock"]!.GetValue<string>() == "Portra 160" &&
+              v21Json["edits"]!["film_emulsion"]!["format"]!.GetValue<string>() == "120",
+            "RawLab Analog lossless pass-through preserves optical_diffusion & film_emulsion and emits schema_version 21");
+
+        // Semantic JSON equality: indented / reordered JSON must compare equal in AdjustmentSnapshot.SameAs.
+        using var prettyDoc = System.Text.Json.JsonDocument.Parse("""
+        {
+          "intensity": 0.85,
+          "preset": "Quarter",
+          "family": "Black Pro-Mist",
+          "enabled": true
+        }
+        """);
+        var prettySnapshot = analogSnapshot with { OpticalDiffusion = prettyDoc.RootElement.Clone() };
+        Check(analogSnapshot.SameAs(prettySnapshot), "AdjustmentSnapshot.SameAs ignores whitespace and key order for Analog JSON");
+
+        // Explicit JSON null decodes to null; non-object Analog JSON fails eagerly in FromSnapshot.
+        using var nullDoc = System.Text.Json.JsonDocument.Parse("null");
+        var nullRestored = Adjustments.FromSnapshot(analogSnapshot with { OpticalDiffusion = nullDoc.RootElement.Clone() });
+        Check(nullRestored.OpticalDiffusionJson == null, "Explicit JSON null opticalDiffusion decodes cleanly to null");
+
+        using var badAnalogDoc = System.Text.Json.JsonDocument.Parse("\"not-an-object\"");
+        var badSnapshot = analogSnapshot with { OpticalDiffusion = badAnalogDoc.RootElement.Clone() };
+        var rejectedBadAnalog = false;
+        try { _ = Adjustments.FromSnapshot(badSnapshot); }
+        catch (System.IO.InvalidDataException) { rejectedBadAnalog = true; }
+        Check(rejectedBadAnalog, "Adjustments.FromSnapshot eagerly rejects non-object Analog JSON");
+
+        // Typed AnalogSettings round-trip: preserves all 9 valid v21 formats, iso=0.0, and unknown keys.
+        using var extFilmDoc = System.Text.Json.JsonDocument.Parse("""
+            {"enabled":true,"stock":"500T","format":"6x7","strength":0.8,"grain":{"enabled":true,"iso":0.0},"future_field":"keep"}
+            """);
+        var parsedFilm = FilmEmulsionSettings.FromJson(extFilmDoc.RootElement);
+        Check(parsedFilm.Format == "6x7" && parsedFilm.EffectiveGrain.Iso == 0.0,
+            "FilmEmulsionSettings accepts extended v21 format 6x7 and iso=0.0");
+        var roundTrippedFilm = parsedFilm.ToJsonElement(extFilmDoc.RootElement);
+        Check(roundTrippedFilm.GetProperty("format").GetString() == "6x7" &&
+              roundTrippedFilm.GetProperty("future_field").GetString() == "keep",
+            "FilmEmulsionSettings.ToJsonElement preserves unknown fields and extended formats");
+
+        // EditorAdjustmentRules Looks group modification + reset symmetry with Analog.
+        var editId = new OriginalIdentity("sample.ARW", 1234, 5678, 5678);
+        var analogEdit = new SavedEdit(editId, analogSnapshot, null);
+        var looksScope = new EditorResetScope(EditorResetKind.Group, EditorAdjustmentGroup.Looks);
+        Check(EditorAdjustmentRules.IsModified(looksScope, analogEdit, analogAvailable: true),
+            "Looks group reports modified when OpticalDiffusion/FilmEmulsion are active");
+        var resetCand = EditorAdjustmentRules.PrepareReset(looksScope, analogEdit, analogAvailable: true);
+        Check(resetCand.Status == EditorResetStatus.Ready &&
+              resetCand.Candidate != null &&
+              resetCand.Candidate.Settings.OpticalDiffusion == null &&
+              resetCand.Candidate.Settings.FilmEmulsion == null &&
+              !EditorAdjustmentRules.IsModified(looksScope, resetCand.Candidate, analogAvailable: true),
+            "Resetting Looks group clears OpticalDiffusion and FilmEmulsion cleanly");
+
+        // Toggling default Analog settings on then off normalizes back to null while preserving unknown keys.
+        var enabledDiffEl = (OpticalDiffusionSettings.Default with { Enabled = true }).ToNormalizedJsonElement();
+        Check(enabledDiffEl.HasValue, "Enabled OpticalDiffusion serializes to non-null JSON");
+        var toggledOffDiff = OpticalDiffusionSettings.FromJson(enabledDiffEl) with { Enabled = false };
+        Check(toggledOffDiff.IsDefault(enabledDiffEl) && toggledOffDiff.ToNormalizedJsonElement(enabledDiffEl) == null,
+            "Toggling default OpticalDiffusion off normalizes back to null");
+
+        var enabledFilmEl = (FilmEmulsionSettings.Default with { Enabled = true }).ToNormalizedJsonElement();
+        Check(enabledFilmEl.HasValue, "Enabled FilmEmulsion serializes to non-null JSON");
+        var toggledOffFilm = FilmEmulsionSettings.FromJson(enabledFilmEl) with { Enabled = false };
+        Check(toggledOffFilm.IsDefault(enabledFilmEl) && toggledOffFilm.ToNormalizedJsonElement(enabledFilmEl) == null,
+            "Toggling default FilmEmulsion off normalizes back to null");
+
+        using var futureFilmDoc = System.Text.Json.JsonDocument.Parse("""{"enabled":false,"grain":{"enabled":false,"future_grain":42}}""");
+        var futureFilm = FilmEmulsionSettings.FromJson(futureFilmDoc.RootElement);
+        var preservedFutureFilm = futureFilm.ToNormalizedJsonElement(futureFilmDoc.RootElement);
+        Check(!futureFilm.IsDefault(futureFilmDoc.RootElement) &&
+              preservedFutureFilm.HasValue &&
+              preservedFutureFilm.Value.GetProperty("grain").GetProperty("future_grain").GetInt32() == 42,
+            "Disabled FilmEmulsion with unknown future keys is preserved instead of collapsed to null");
     }
 }
