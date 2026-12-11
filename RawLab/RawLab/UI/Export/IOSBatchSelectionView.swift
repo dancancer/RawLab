@@ -199,7 +199,7 @@ private struct IOSCollectionSyncView: View {
         let source = Result { try model.loadedEditRecord?.state?.settings ?? model.sourceDefaultSettings }
         switch source {
         case .success(let source):
-            _fields=State(initialValue:source.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common)
+            _fields=State(initialValue:source.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common(analogAvailable: model.adjustmentAnalogAvailable))
         case .failure:
             _fields=State(initialValue:[])
         }
@@ -257,7 +257,7 @@ private struct IOSCollectionSyncView: View {
             }
         }.onChange(of:(try? source.get())?.isHDREditing) { _, isHDR in
             guard let isHDR else { return }
-            fields = isHDR ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common
+            fields = isHDR ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common(analogAvailable: model.adjustmentAnalogAvailable)
             includeMasks = false
             includeHeal = false
         }

@@ -184,9 +184,11 @@ protocol EditorCoordinatorBackend: AnyObject {
     func renameLook(id: String, name: String)
     func removeLook(id: String)
     func isLookAvailable(for settings: RawSettings) -> Bool
+    var adjustmentAnalogAvailable: Bool { get }
 }
 
 extension EditorCoordinatorBackend {
+    var adjustmentAnalogAvailable: Bool { true }
     func isLookAvailable(for settings: RawSettings) -> Bool { true }
 }
 
@@ -1101,7 +1103,8 @@ final class EditorCoordinator {
             isRaw: backend?.isRawSource == true,
             defaultExposureMode: RawSettings.default.exposureMode,
             cameraTemperature: wb?.isCalibrated == true ? wb?.temperature : nil,
-            cameraTint: wb?.isCalibrated == true ? wb?.tint : nil
+            cameraTint: wb?.isCalibrated == true ? wb?.tint : nil,
+            analogAvailable: backend?.adjustmentAnalogAvailable ?? true
         )
     }
 
