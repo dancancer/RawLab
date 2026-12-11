@@ -200,6 +200,7 @@
 "使用可调降噪" = "Use adjustable noise reduction";
 "使用当前调整批量导出…" = "Batch Export with Current Adjustments…";
 "使用方向键移动，按住 Shift 精细调整。" = "Use arrow keys to move; hold Shift for fine adjustments.";
+"使用旧版显影重试" = "Retry with legacy rendering";
 "使用此照片" = "Use this photo";
 "使用此镜头" = "Use This Lens";
 "使用统计已关闭。" = "Usage analytics is off.";

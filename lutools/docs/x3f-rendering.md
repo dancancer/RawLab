@@ -63,7 +63,7 @@ for this display-referred path without implementing its separate tone contract.
 
 | Camera family | Renderer | Saved-setting boundary |
 | --- | --- | --- |
-| DP1S | CAMF scene calibration and a frozen empirical response | EV [-8,8], positive RGB color-wheel gains, contrast/highlights/shadows/saturation [-0.5,0.5], Fill Light [-0.5,0.6]; zero sharpness, supported color rendering; unknown nonzero controls rejected |
+| DP1S | CAMF scene calibration and a frozen empirical response | EV [-8,8], positive RGB color-wheel gains, contrast/shadows/saturation [-0.5,0.5], highlights [-2,2] (closed-form shoulder), Fill Light [-0.5,0.6]; zero sharpness, supported color rendering; unknown nonzero controls rejected |
 | Merrill | Pinned native SPP-style renderer | Supported as-shot CAMF modes (Standard, Vivid, Neutral, Portrait, Landscape, FOV Classic Blue); saved exposure, contrast, shadows, highlights and saturation in [-2,2] within the native tone extent. Zero sharpness and Fill Light, identity color wheel. |
 | Quattro | Pinned native AsShot renderer | Camera AsShot when SPPA is absent, or the exact verified neutral SPPA parameter profile |
 | Other Classic cameras | LibRaw legacy by default | Explicit normal requests report an error |
@@ -83,8 +83,12 @@ skipped as directed by the [Foveon X3F specification](https://libopenraw.freedes
 
 The DP1S response approximates SPP from measured photographs on dark-subtracted
 Classic scene calibration, neutralizing clipped sensor layers along the active
-white-balance neutral vector before `camera_to_rgb` and applying the Classic
-`CaptureISO <= 50` highlight shoulder offset. Persisted records retain the
+white-balance neutral vector before `camera_to_rgb` and applying the closed-form
+monotone Classic highlight shoulder across saved `highlight` in `[-2, 2]` (with
+the `+0.80` shoulder offset when `CaptureISO <= 50`). Held-out SPP parity was
+verified on `[-0.5, 0.5]` plus the ISO 50 `+0.80` offset; negative highlight
+values compress display-referred highlights without reconstructing data already
+clipped by the bounded LUT. Persisted records retain the
 `normal-v1` mode identifier while the internal pipeline RAW cache key advances
 with decoder/profile revisions. Exact Classic ColorDQ/Retinex research kernels
 remain separate experiments: their real sensor count calibration is unresolved.
