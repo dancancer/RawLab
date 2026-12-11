@@ -9,21 +9,24 @@ internal sealed class AdjustmentSummary
 {
     internal sealed record Group(string ID, IReadOnlyList<F> Fields);
     private readonly AdjustmentPayload payload;
+    private readonly bool hideAnalog;
     private readonly CultureInfo culture;
     private readonly Func<string, string> text;
     private static readonly IReadOnlyList<F> fieldOrder = FieldOrder();
 
     internal AdjustmentSummary(AdjustmentPayload payload, CultureInfo? culture = null, Func<string, string>? text = null, bool? analogAvailable = null)
     {
-        // 已保存的预设可能带 Analog 字段；没有引擎时摘要里不出现。
-        this.payload = (analogAvailable ?? AnalogBridge.IsAvailable) ? payload : payload.WithoutAnalog(); this.culture = culture ?? CultureInfo.GetCultureInfo(Loc.Language); this.text = text ?? Loc.Text;
+        // 已保存的预设可能只含 Analog 字段；没有引擎时只在视图层隐藏，不重建 payload（重建会校验并对空范围抛 EmptyScope）。
+        this.payload = payload; hideAnalog = !(analogAvailable ?? AnalogBridge.IsAvailable); this.culture = culture ?? CultureInfo.GetCultureInfo(Loc.Language); this.text = text ?? Loc.Text;
     }
 
     internal IReadOnlyList<Group> Groups => new[] { "looks", "light", "color", "effects", "detail", "geometry" }
-        .Select(id => new Group(id, fieldOrder.Where(field => field.Group() == id && payload.Fields.Contains(field)).ToArray()))
+        .Select(id => new Group(id, fieldOrder.Where(field => field.Group() == id && VisibleFields.Contains(field)).ToArray()))
         .Where(group => group.Fields.Count > 0).ToArray();
-    internal int Count => payload.Fields.Count + (payload.LocalMasks != null ? 1 : 0) + (payload.SpotHeal != null ? 1 : 0);
-    internal bool IncludesGeometry => payload.Fields.Any(field => field.Group() == "geometry");
+    private IReadOnlySet<F> VisibleFields => hideAnalog ? payload.Fields.Where(field => !AdjustmentFields.Analog.Contains(field)).ToHashSet() : payload.Fields;
+    internal int FieldCount => VisibleFields.Count;
+    internal int Count => FieldCount + (payload.LocalMasks != null ? 1 : 0) + (payload.SpotHeal != null ? 1 : 0);
+    internal bool IncludesGeometry => VisibleFields.Any(field => field.Group() == "geometry");
     internal bool IncludesMasks => payload.LocalMasks != null;
     internal bool IncludesHeal => payload.SpotHeal != null;
     internal string MasksText => Format("{0} 个图层", payload.LocalMasks?.Layers.Count ?? 0);
