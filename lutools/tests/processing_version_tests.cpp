@@ -21,7 +21,8 @@ static void cacheChecks() {
     bool first = true;
     for (const auto version : {ProcessingVersion::Legacy, ProcessingVersion::Legacy, ProcessingVersion::C5V2,
                                ProcessingVersion::C5V2, ProcessingVersion::BasicV3,
-                               ProcessingVersion::BasicV3, ProcessingVersion::C5V2, ProcessingVersion::Legacy}) {
+                               ProcessingVersion::BasicV3, ProcessingVersion::FrontEndV4,
+                               ProcessingVersion::FrontEndV4, ProcessingVersion::C5V2, ProcessingVersion::Legacy}) {
         options.processingVersion = version;
         auto cached = processingReferenceFixture();
         auto fresh = cached;
@@ -32,13 +33,13 @@ static void cacheChecks() {
         require(applyWaveletDenoise(fresh, options) == ErrorCode::Success, "fresh filtering");
         require(std::memcmp(cached.pixels.data(), fresh.pixels.data(), fresh.pixels.size() * sizeof(RGB)) == 0,
                 "version switches equal fresh filtering");
-        if (version == ProcessingVersion::BasicV3) {
+        if (version == ProcessingVersion::BasicV3 || version == ProcessingVersion::FrontEndV4) {
             auto v2 = processingReferenceFixture();
             auto v2Options = options;
             v2Options.processingVersion = ProcessingVersion::C5V2;
             require(applyWaveletDenoise(v2, v2Options) == ErrorCode::Success, "v2 comparison filtering");
             require(std::memcmp(cached.pixels.data(), v2.pixels.data(), v2.pixels.size() * sizeof(RGB)) == 0,
-                    "basic controls v3 retains v2 C5 pixels");
+                    "v3 and v4 retain v2 C5 pixels");
         }
         previous = version;
         first = false;
@@ -51,8 +52,32 @@ static void cacheChecks() {
             "unknown version leaves pixels untouched");
 }
 
+static void identityChecks() {
+    const auto v4 = ProcessingVersion::FrontEndV4;
+    require(static_cast<int>(v4) == 4, "front end v4 identity is 4");
+    require(validProcessingVersion(ProcessingVersion(4)), "version 4 is valid");
+    require(!validProcessingVersion(ProcessingVersion(0)) && !validProcessingVersion(ProcessingVersion(5)),
+            "versions 0 and 5 stay invalid");
+    require(usesBasicV3Controls(v4) && usesBasicV3Controls(ProcessingVersion::BasicV3),
+            "v3 and v4 use basic controls v3");
+    require(!usesBasicV3Controls(ProcessingVersion::Legacy) && !usesBasicV3Controls(ProcessingVersion::C5V2),
+            "v1 and v2 keep their own controls");
+    require(usesC5Denoise(v4) && usesC5Denoise(ProcessingVersion::C5V2) &&
+                usesC5Denoise(ProcessingVersion::BasicV3) && !usesC5Denoise(ProcessingVersion::Legacy),
+            "v2, v3 and v4 use C5");
+    require(!usesLegacySonyCrop(v4) && !usesLegacySonyCrop(ProcessingVersion::BasicV3) &&
+                usesLegacySonyCrop(ProcessingVersion::Legacy) && usesLegacySonyCrop(ProcessingVersion::C5V2),
+            "v4 keeps the modern Sony crop");
+    require(bayerDemosaicFor(v4) == BayerDemosaicMethod::AAHD, "v4 selects AAHD");
+    require(bayerDemosaicFor(ProcessingVersion::BasicV3) == BayerDemosaicMethod::VNG &&
+                bayerDemosaicFor(ProcessingVersion::C5V2) == BayerDemosaicMethod::VNG, "v2 and v3 keep VNG");
+    require(bayerDemosaicFor(ProcessingVersion::Legacy) == BayerDemosaicMethod::Legacy,
+            "v1 keeps LibRaw's released selection");
+}
+
 int main() {
     try {
+        identityChecks();
         std::ifstream stream(std::string(TEST_FIXTURE_DIR) + "/processing-wavelet-reference.json");
         const auto reference = nlohmann::json::parse(stream);
         for (const auto& expected : reference.at("cases")) {

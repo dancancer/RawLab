@@ -144,7 +144,7 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     effectiveFilmOptics_ =
         (state.hasCommittedEditState || !state.filmOptics.isDefault() || local_.filmOptics.isDefault())
             ? state.filmOptics : local_.filmOptics;
-    basicV3_ = state.processingVersion == ProcessingVersion::BasicV3;
+    basicV3_ = usesBasicV3Controls(state.processingVersion);
     basicTone_ = BasicToneV3{-local_.highlights, local_.shadows};
 
     features_.wavelet = !useAI_ && state.waveletDenoise.active();

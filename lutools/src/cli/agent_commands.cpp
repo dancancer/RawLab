@@ -733,6 +733,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             recipe.inputPath = absolute;
             recipe.outputFormat = SONY2FUJI_OUTPUT_PNG;
             recipe.outputLongEdge = previewEdge;
+            // 新建 SDR 编辑与四端客户端一致，仍为 v3；v4 未发布，客户端切换时再改默认。
             if (useHdr) {
                 recipe.schemaVersion = 6;
                 recipe.hdr.emplace();

@@ -75,9 +75,7 @@ RenderStatus Pipeline::getEffectiveRawWhiteBalance(float& temperature, float& ti
 RAWProcessOptions Pipeline::rawWhiteBalanceOptions(const RenderParams& params) const {
     RAWProcessOptions options;
     options.legacySonyCrop = sony2fuji::usesLegacySonyCrop(state_->processingVersion);
-    options.bayerDemosaic = state_->processingVersion == ProcessingVersion::Legacy
-        ? BayerDemosaicMethod::Legacy
-        : BayerDemosaicMethod::VNG;
+    options.bayerDemosaic = bayerDemosaicFor(state_->processingVersion);
     options.useCameraWhiteBalance = params.wbMode == RenderWhiteBalanceMode::Camera;
     options.useAutoWhiteBalance = params.wbMode == RenderWhiteBalanceMode::Auto;
     options.useCustomWhiteBalance = params.wbMode == RenderWhiteBalanceMode::Custom;

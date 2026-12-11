@@ -136,7 +136,7 @@ int main(int argc, char** argv) {
                 require(render(session.get(), request) == expected, "version switch must equal fresh session");
                 if (version == SONY2FUJI_PROCESSING_LEGACY)
                     require(defaultPixels == expected, "default session must remain legacy");
-                for (int invalid : {-1, 0, 4, 99})
+                for (int invalid : {-1, 0, 5, 99})
                     require(sony2fuji_session_set_processing_version(session.get(),
                         static_cast<sony2fuji_processing_version>(invalid)) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
                         "unknown version");

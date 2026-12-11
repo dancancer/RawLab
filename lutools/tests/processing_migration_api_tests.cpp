@@ -46,6 +46,17 @@ int main() {
             "zero-edit v2 safely migrates to v3");
         require(result.rgb_rmse == 0 && render(session, request) == original,
             "probe does not change the source session or its pixels");
+        // v3 and v4 already use basic controls v3: the v3 migration must neither refit nor downgrade them.
+        for (const int version : {3, 4}) {
+            require(sony2fuji_session_set_processing_version(session,
+                static_cast<sony2fuji_processing_version>(version)) == SONY2FUJI_STATUS_OK, "v3/v4");
+            require(sony2fuji_session_migrate_processing(session, &request, &result) == SONY2FUJI_STATUS_OK &&
+                result.disposition == SONY2FUJI_MIGRATION_UNCHANGED && result.evaluation_count == 0 &&
+                result.source_version == version && result.target_version == version,
+                "v3 and v4 sources stay unchanged");
+        }
+        require(sony2fuji_session_set_processing_version(session, SONY2FUJI_PROCESSING_C5_V2) == SONY2FUJI_STATUS_OK,
+            "back to v2");
         const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
         const auto lookPath = std::filesystem::temp_directory_path() /
             std::filesystem::u8path(u8"\u8fc1\u79fb-" + std::to_string(suffix) + ".cube");
