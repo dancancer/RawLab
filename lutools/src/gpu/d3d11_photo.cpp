@@ -342,7 +342,8 @@ struct D3D11PhotoRenderer::Impl {
 
     ~Impl() {
         if (device) {
-            sony2fuji_analog_trim_memory();
+            // 只释放引擎里绑在本会话设备上的对象；进程级 trim 会清掉其他会话的缓存。
+            analogReleaseGpuDevice(RAWLAB_ANALOG_GPU_D3D11, device.Get());
         }
     }
 
@@ -2837,7 +2838,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                         const auto st = runAnalogDiffusionD3d11(
                             c.device.Get(), c.context.Get(),
                             cur->srv.Get(), cur->uav.Get(),
-                            static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH,
+                            static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH, params.roiMap,
                             params.analog, params.exifFocal35mm, params.displayInput, analogPurpose);
                         if (!mapAnalogGpuError(st, "Direct3D 11 RawLab Analog diffusion failed")) {
                             OutputDebugStringA(outcome.message.c_str());
@@ -2862,7 +2863,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                         const auto st = runAnalogFilmD3d11(
                             c.device.Get(), c.context.Get(),
                             cur->srv.Get(), filmDst.uav.Get(),
-                            static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH,
+                            static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH, params.roiMap,
                             params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
                         if (!mapAnalogGpuError(st, "Direct3D 11 RawLab Analog film emulation failed")) {
                             OutputDebugStringA(outcome.message.c_str());
@@ -2932,7 +2933,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                     const auto st = runAnalogDiffusionD3d11(
                         c.device.Get(), c.context.Get(),
                         cur->srv.Get(), cur->uav.Get(),
-                        static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH,
+                        static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH, params.roiMap,
                         params.analog, params.exifFocal35mm, params.displayInput, analogPurpose);
                     if (!mapAnalogGpuError(st, "Direct3D 11 RawLab Analog diffusion failed")) {
                         OutputDebugStringA(outcome.message.c_str());
@@ -2954,7 +2955,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                     const auto st = runAnalogFilmD3d11(
                         c.device.Get(), c.context.Get(),
                         cur->srv.Get(), filmDst.uav.Get(),
-                        static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH,
+                        static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH, params.roiMap,
                         params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
                     if (!mapAnalogGpuError(st, "Direct3D 11 RawLab Analog film emulation failed")) {
                         OutputDebugStringA(outcome.message.c_str());
@@ -3324,7 +3325,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                         const auto st = runAnalogDiffusionD3d11(
                             c.device.Get(), c.context.Get(),
                             analogLinear.srv.Get(), analogLinear.uav.Get(),
-                            static_cast<int>(bpw), static_cast<int>(bph), diagSrcW, diagSrcH,
+                            static_cast<int>(bpw), static_cast<int>(bph), diagSrcW, diagSrcH, params.roiMap,
                             params.analog, params.exifFocal35mm, params.displayInput, analogPurpose);
                         if (!mapAnalogGpuError(st, "Direct3D 11 RawLab Analog diffusion failed")) {
                             OutputDebugStringA(outcome.message.c_str());
@@ -3352,7 +3353,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                         const auto st = runAnalogFilmD3d11(
                             c.device.Get(), c.context.Get(),
                             analogLinear.srv.Get(), analogDisplay.uav.Get(),
-                            static_cast<int>(bpw), static_cast<int>(bph), diagSrcW, diagSrcH,
+                            static_cast<int>(bpw), static_cast<int>(bph), diagSrcW, diagSrcH, params.roiMap,
                             params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
                         if (!mapAnalogGpuError(st, "Direct3D 11 RawLab Analog film emulation failed")) {
                             OutputDebugStringA(outcome.message.c_str());

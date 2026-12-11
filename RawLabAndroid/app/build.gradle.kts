@@ -64,6 +64,15 @@ val testHDRJPEG = providers.gradleProperty("rawlabTestHDRJPEG").orElse(providers
 val testHDRHEIC = providers.gradleProperty("rawlabTestHDRHEIC").orElse(providers.environmentVariable("RAWLAB_TEST_HDR_HEIC"))
 val testProRAW = providers.gradleProperty("rawlabTestProRAW").orElse(providers.environmentVariable("RAWLAB_TEST_PRORAW"))
 val rawlabAnalogDir = providers.gradleProperty("rawlabAnalogDir").orElse(providers.environmentVariable("RAWLAB_ANALOG_DIR"))
+val analogDirPath = rawlabAnalogDir.orNull?.trim().orEmpty()
+// 只有 true 才是正式构建：正式标志与根公钥编进引擎。缺公钥时在配置阶段就失败，不进入任何编译
+val rawlabAnalogOfficial = providers.gradleProperty("rawlabAnalogOfficial")
+    .orElse(providers.environmentVariable("RAWLAB_ANALOG_OFFICIAL_BUILD")).orNull?.trim() == "true"
+val rawlabAnalogRootPubkeys = providers.gradleProperty("rawlabAnalogRootPubkeys")
+    .orElse(providers.environmentVariable("RAWLAB_ANALOG_ROOT_PUBKEYS")).orNull?.trim().orEmpty()
+if (analogDirPath.isNotEmpty() && rawlabAnalogOfficial && rawlabAnalogRootPubkeys.isEmpty()) {
+    throw GradleException("rawlabAnalogRootPubkeys (or RAWLAB_ANALOG_ROOT_PUBKEYS) is required when rawlabAnalogOfficial=true")
+}
 val testAssets = layout.buildDirectory.dir("generated/rawlabTestAssets")
 val prepareTestAssets by tasks.registering(Sync::class) {
     into(testAssets)
@@ -154,13 +163,13 @@ val prepareAssets by tasks.registering(Sync::class) {
     from(hdrCodecSources.map { it[4].resolve("LICENSE") }) { into("licenses/lcms2") }
     from(repo.resolve("LICENSE")) { into("licenses"); rename { "RawLab-GPL-3.0.txt" } }
     from(repo.resolve("LICENSE-ALIYUN-RUM-EXCEPTION")) { into("licenses"); rename { "RawLab-Aliyun-RUM-Exception.txt" } }
+    from(repo.resolve("LICENSE-RAWLAB-ANALOG-EXCEPTION")) { into("licenses"); rename { "RawLab-Analog-Exception.txt" } }
     from(repo.resolve("docs/reference/licensing.md")) { into("licenses"); rename { "RawLab-Licensing.md" } }
     from(androidComponents.sdkComponents.ndkDirectory) {
         include("toolchains/llvm/prebuilt/*/sysroot/NOTICE")
         eachFile { path = "licenses/NDK-libcxx-NOTICE" }
         includeEmptyDirs = false
     }
-    val analogDirPath = rawlabAnalogDir.orNull?.trim().orEmpty()
     if (analogDirPath.isNotEmpty()) {
         val analogAssets = File(analogDirPath, "assets")
         if (!analogAssets.isDirectory) {
@@ -187,9 +196,16 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DANDROID_STL=c++_shared")
-                val analogDirPath = rawlabAnalogDir.orNull?.trim().orEmpty()
                 if (analogDirPath.isNotEmpty()) {
-                    arguments += "-DRAWLAB_ANALOG_DIR=${File(analogDirPath).absolutePath}"
+                    // 引擎以 librawlab_analog.so 随 APK 按 ABI 打包（AGP 收集 CMake 构建出的全部共享库），
+                    // 核心运行时从 nativeLibraryDir 加载；Pro 构建每次都显式传正式/开发标志。
+                    // AGP 会丢掉值为空的 -D 参数，开发构建实际只收到 OFFICIAL_BUILD=OFF；参数不同的配置各用
+                    // 一个 .cxx 目录，开发构建不会沿用正式构建缓存里的公钥
+                    arguments += listOf(
+                        "-DRAWLAB_ANALOG_DIR=${File(analogDirPath).absolutePath}",
+                        "-DRAWLAB_ANALOG_OFFICIAL_BUILD=${if (rawlabAnalogOfficial) "ON" else "OFF"}",
+                        "-DRAWLAB_ANALOG_ROOT_PUBKEYS=${if (rawlabAnalogOfficial) rawlabAnalogRootPubkeys else ""}",
+                    )
                 } else {
                     arguments += "-DRAWLAB_ANALOG_DIR="
                 }

@@ -631,6 +631,7 @@
     "无法删除已下载的模型文件，请重试。": "Could not remove the downloaded model files. Please retry.",
     "无法加载显影组件。请通过 build.ps1 构建，并保留程序目录内的 DLL。": "Cannot load rendering components. Build with build.ps1 and keep the DLLs in the application directory.",
     "无法启动 EXIF 导出组件。": "Could not start the EXIF export component.",
+    "无法在本机安全保存授权码，请稍后重试。": "Couldn't store the license code securely on this device. Try again later.",
     "无法完成成片元数据写入：": "Unable to finish writing output metadata: ",
     "无法导出 AI 诊断包。": "Could not export AI diagnostics.",
     "无法导出诊断包。": "Could not export the diagnostic package.",

@@ -3,7 +3,7 @@ param([switch]$Test, [switch]$SelfContained, [string]$DotNet, [string]$CMake, [s
     [string]$RawPath, [string]$RawDirectory = 'Z:\Photo\2019\2019-02-02',
     [string]$RumSdkZip, [switch]$NoRumSdk, [switch]$AIDenoise, [string]$DualDnModel, [string]$OnnxRuntimeRoot,
     [switch]$ReleasePackage, [string]$ReleaseVersion, [int]$ReleaseBuild, [string]$UpdateTrustFile,
-    [string]$DualDnManifestSha256, [string]$ReleaseOutput, [string]$AnalogDir)
+    [string]$DualDnManifestSha256, [string]$ReleaseOutput, [string]$AnalogDir, [string]$AnalogRootPubkeys)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $native = Join-Path $repo 'build/windows-native'
@@ -53,7 +53,11 @@ function Assert-ReleaseAIOutput([string]$PublishDir) {
 }
 function Assert-ReleaseAnalogOutput([string]$PublishDir, [bool]$ExpectAnalog) {
     $analogDir = Join-Path $PublishDir 'AnalogAssets'
+    $engine = Join-Path $PublishDir 'rawlab_analog.dll'
     if ($ExpectAnalog) {
+        if (!(Test-Path -LiteralPath $engine -PathType Leaf) -or (Get-Item -LiteralPath $engine).Length -le 0) {
+            throw "Release output is missing or empty Analog engine: $engine"
+        }
         foreach ($asset in @('diffusion_catalog.roptics','film_pack_v3.rfilm')) {
             $path = Join-Path $analogDir $asset
             if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -le 0) {
@@ -61,10 +65,51 @@ function Assert-ReleaseAnalogOutput([string]$PublishDir, [bool]$ExpectAnalog) {
             }
         }
     } else {
+        if (Test-Path -LiteralPath $engine) {
+            throw "OSS release output must not contain rawlab_analog.dll: $engine"
+        }
         if (Test-Path -LiteralPath $analogDir) {
             throw "OSS release output must not contain AnalogAssets: $analogDir"
         }
     }
+}
+function Assert-AnalogRootPubkeys([bool]$Release, [string]$EngineDir, [string]$RootPubkeys) {
+    # Official Pro packages compile the root public keys into the engine; without them nothing may be built.
+    if ($Release -and $EngineDir -and [string]::IsNullOrWhiteSpace($RootPubkeys)) {
+        throw 'AnalogRootPubkeys (or RAWLAB_ANALOG_ROOT_PUBKEYS) is required for a Pro release package'
+    }
+}
+function Get-AnalogCMakeOptions([string]$EngineDir, [bool]$Release, [string]$RootPubkeys) {
+    if (!$EngineDir) { return @('-DRAWLAB_ANALOG_DIR=') }
+    # Pro builds always pass both flags, so a stale CMake cache never decides official versus dev.
+    if ($Release) { $official = 'ON' } else { $official = 'OFF'; $RootPubkeys = '' }
+    @("-DRAWLAB_ANALOG_DIR=$($EngineDir.Replace('\','/'))", "-DRAWLAB_ANALOG_OFFICIAL_BUILD=$official", "-DRAWLAB_ANALOG_ROOT_PUBKEYS=$RootPubkeys")
+}
+function Assert-ReleaseAnalogEngine([string]$DllPath, [string]$ExpectedRoots) {
+    # Same rules and messages as scripts/release/check_analog_engine.py --expect official;
+    # the Windows release host packages with Windows PowerShell and has no guaranteed Python.
+    if ([string]::IsNullOrWhiteSpace($ExpectedRoots)) {
+        throw 'AnalogRootPubkeys (or RAWLAB_ANALOG_ROOT_PUBKEYS) is required for a Pro release package'
+    }
+    # ISO-8859-1 maps each byte to one character, so ordinal string offsets are byte offsets.
+    $data = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($DllPath))
+    $prefix = 'RAWLAB-ANALOG-BUILD-V1|'
+    $first = $data.IndexOf($prefix, [StringComparison]::Ordinal)
+    if ($first -lt 0) { throw "FAIL ${DllPath}: no Analog build marker" }
+    if ($data.IndexOf($prefix, $first + 1, [StringComparison]::Ordinal) -ge 0) { throw "FAIL ${DllPath}: multiple Analog build markers" }
+    $end = $data.IndexOf([char]0, $first)
+    if ($end -lt 0) { throw "FAIL ${DllPath}: malformed Analog build marker" }
+    # Ordinal keys, as in the Python dict; a PowerShell hashtable would ignore case.
+    $fields = New-Object 'System.Collections.Generic.Dictionary[string,string]'
+    foreach ($part in $data.Substring($first + $prefix.Length, $end - $first - $prefix.Length).Split('|')) {
+        $separator = $part.IndexOf('=')
+        if ($separator -ge 0) { $fields[$part.Substring(0, $separator)] = $part.Substring($separator + 1) }
+    }
+    if (!$fields.ContainsKey('official') -or !$fields.ContainsKey('roots')) { throw "FAIL ${DllPath}: malformed Analog build marker" }
+    if ($fields['official'] -cne '1') { throw "FAIL ${DllPath}: expected an official build, found official=$($fields['official'])" }
+    if ($fields['roots'] -cne $ExpectedRoots) { throw "FAIL ${DllPath}: root keys differ from RAWLAB_ANALOG_ROOT_PUBKEYS" }
+    $keyIds = @($fields['roots'].Split(',') | Where-Object { $_ } | ForEach-Object { $_.Split(':')[0] }) -join ','
+    Write-Host "PASS ${DllPath}: official=1 roots=$keyIds"
 }
 # ---------------------------------------------------------------------------
 # Aliyun RUM PC SDK 0.4.4 (usage analytics). Release packages carry it by
@@ -106,6 +151,9 @@ function Get-RumSdkZip {
     if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $rumSdkSha256) { throw "Unexpected RUM SDK archive SHA-256: $archive" }
     $archive
 }
+if (!$AnalogDir -and $env:RAWLAB_ANALOG_DIR) { $AnalogDir = $env:RAWLAB_ANALOG_DIR }
+if (!$AnalogRootPubkeys) { $AnalogRootPubkeys = $env:RAWLAB_ANALOG_ROOT_PUBKEYS }
+Assert-AnalogRootPubkeys ([bool]$ReleasePackage) $AnalogDir $AnalogRootPubkeys
 if ($ReleasePackage) {
     Invoke-Checked $DotNet @('run','--project',"$repo/scripts/release/update-manifest/UpdateManifest.csproj",'-c','Release','--','config',$UpdateTrustFile)
 }
@@ -159,15 +207,13 @@ if ($Test) {
     Copy-Item -LiteralPath $RawPath -Destination $fixture -Force
     Write-Host "Test fixture: $RawPath"
 }
-if (!$AnalogDir -and $env:RAWLAB_ANALOG_DIR) { $AnalogDir = $env:RAWLAB_ANALOG_DIR }
-$analogOptions = @('-DRAWLAB_ANALOG_DIR=')
 if ($AnalogDir) {
     $AnalogDir = (Resolve-Path -LiteralPath $AnalogDir).Path
     if (!(Test-Path -LiteralPath "$AnalogDir/CMakeLists.txt" -PathType Leaf)) {
         throw "AnalogDir does not contain CMakeLists.txt: $AnalogDir"
     }
-    $analogOptions = @("-DRAWLAB_ANALOG_DIR=$($AnalogDir.Replace('\','/'))")
 }
+$analogOptions = @(Get-AnalogCMakeOptions $AnalogDir ([bool]$ReleasePackage) $AnalogRootPubkeys)
 Invoke-Checked $CMake (@('-S',"$PSScriptRoot/native",'-B',$native,'-A','x64','-DBUILD_TESTING=ON','-DSONY2FUJI_TEST_PORTABLE_HDR=ON',"-DPython3_EXECUTABLE=$Python","-DSONY2FUJI_TEST_RAW=$($fixture.Replace('\','/'))") + $aiOptions + $analogOptions)
 Invoke-Checked $CMake @('--build',$native,'--config','Release','--parallel')
 $iconPath=Join-Path $native 'RawLab.ico'
@@ -183,7 +229,13 @@ Copy-Item "$native/core/Release/sony2fuji.dll", "$native/cli/Release/sony2fuji.e
 Copy-Item "$native/hdr-display/Release/rawlab-hdr-display.dll" $output -Force
 $analogDest = Join-Path $output 'AnalogAssets'
 if (Test-Path -LiteralPath $analogDest) { Remove-Item -LiteralPath $analogDest -Recurse -Force }
+$analogEngine = Join-Path $output 'rawlab_analog.dll'
+if (Test-Path -LiteralPath $analogEngine) { Remove-Item -LiteralPath $analogEngine -Force }
 if ($AnalogDir) {
+    # The core loads the engine from the directory that holds sony2fuji.dll; the main program never links it.
+    $builtEngine = "$native/core/rawlab_analog/Release/rawlab_analog.dll"
+    if (!(Test-Path -LiteralPath $builtEngine -PathType Leaf)) { throw "Missing Analog engine: $builtEngine" }
+    Copy-Item -LiteralPath $builtEngine -Destination $output -Force
     New-Item -ItemType Directory -Force $analogDest | Out-Null
     foreach ($asset in @('diffusion_catalog.roptics','film_pack_v3.rfilm')) {
         $srcAsset = Join-Path "$AnalogDir/assets" $asset
@@ -260,6 +312,7 @@ Copy-Item "$PSScriptRoot/ThirdPartyNotices.md", "$PSScriptRoot/README.md" $outpu
 Copy-Item "$repo/LICENSE" $output -Force
 Copy-Item "$repo/LICENSE" "$licenses/RawLab-GPL-3.0.txt" -Force
 Copy-Item "$repo/LICENSE-ALIYUN-RUM-EXCEPTION" "$licenses/RawLab-Aliyun-RUM-Exception.txt" -Force
+Copy-Item "$repo/LICENSE-RAWLAB-ANALOG-EXCEPTION" "$licenses/RawLab-Analog-Exception.txt" -Force
 Copy-Item "$repo/docs/reference/licensing.md" "$licenses/RawLab-Licensing.md" -Force
 Copy-Item "$repo/lutools/flog-2-new/F-Log2_LUT_overview_Ver.2.0E.pdf" "$output/LUTs" -Force
 if ($Test) {
@@ -273,7 +326,12 @@ if ($Test) {
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $testOut)) { throw 'Cannot resolve the WPF test output directory.' }
     Copy-Item "$native/core/Release/sony2fuji.dll", "$native/Release/raw.dll", "$($crt.FullName)/*.dll", "$($openmp.FullName)/*.dll" $testOut -Force
     Copy-Item "$native/hdr-display/Release/rawlab-hdr-display.dll" $testOut -Force
+    # An OSS test run must not pick up the engine or assets a previous Pro run left in the test output.
+    foreach ($stale in @("$testOut/rawlab_analog.dll", "$testOut/AnalogAssets")) {
+        if (Test-Path -LiteralPath $stale) { Remove-Item -LiteralPath $stale -Recurse -Force }
+    }
     if ($AnalogDir) {
+        Copy-Item "$output/rawlab_analog.dll" $testOut -Force
         Copy-Item "$output/AnalogAssets" $testOut -Recurse -Force
     }
     Copy-Item "$output/ExifTool" $testOut -Recurse -Force
@@ -296,6 +354,7 @@ if ($ReleasePackage) {
     # Release packages must never bundle AI model weights and must ship the download catalog.
     Assert-ReleaseAIOutput $output
     Assert-ReleaseAnalogOutput $output ([bool]$AnalogDir)
+    if ($AnalogDir) { Assert-ReleaseAnalogEngine (Join-Path $output 'rawlab_analog.dll') $AnalogRootPubkeys }
     # Package only after native libraries, runtimes, notices and compiler runtimes are copied.
     $tools = Join-Path (Get-SharedCache) 'velopack/1.2.161/tools'
     if (!(Test-Path -LiteralPath "$tools/vpk.exe")) { Invoke-Checked $DotNet @('tool','install','vpk','--version','1.2.161','--tool-path',$tools) }

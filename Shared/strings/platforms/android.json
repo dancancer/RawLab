@@ -8520,6 +8520,12 @@
       "source": "已移除当前设备的 Analog Pro 离线授权。",
       "types": []
     },
+    "analog_license_credential_store_unavailable": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "无法在本机安全保存授权码，请稍后重试。",
+      "types": []
+    },
     "analog_license_dialog_desc": {
       "file": "editor_strings.xml",
       "formats": [],

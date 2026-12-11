@@ -1,6 +1,7 @@
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/ffi/analog_extension.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
+#include "core/analog_internal.h"
 #include "core/gpu_admission.h"
 #include "core/pipeline.h"
 #include "core/pipeline_field_caches.h"
@@ -9,10 +10,13 @@
 #include "core/raw_focal_length.h"
 #include "gpu/photo_gpu.h"
 
+#include "nlohmann/json.hpp"
+
 #include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -155,6 +159,11 @@ int32_t dummyGlesDiffusion(void*, const rawlab_analog_gles_view_v1*, const rawla
 int32_t dummyGlesFilm(void*, const rawlab_analog_gles_view_v1*, const rawlab_analog_film_exec_v1*) { return RAWLAB_ANALOG_OK; }
 int32_t dummyD3dDiffusion(void*, const rawlab_analog_d3d11_view_v1*, const rawlab_analog_diffusion_exec_v1*) { return RAWLAB_ANALOG_OK; }
 int32_t dummyD3dFilm(void*, const rawlab_analog_d3d11_view_v1*, const rawlab_analog_film_exec_v1*) { return RAWLAB_ANALOG_OK; }
+int32_t zeroRoiHalo(void*, const rawlab_analog_halo_query_v1*, int32_t* outHalo) {
+    *outHalo = 0;
+    return RAWLAB_ANALOG_OK;
+}
+void noopReleaseGpuDevice(void*, uint32_t, void*) {}
 
 void testRecipeRoundTrip() {
     const std::string doc = R"json({
@@ -190,7 +199,7 @@ void testRecipeRoundTrip() {
 }
 
 void testHooksOrderLicenseAndHostApi() {
-    // Unregister BEFORE any sony2fuji_analog_available() call: static init must NOT overwrite it.
+    // Unregister BEFORE any sony2fuji_analog_available() call: engine loading must NOT overwrite it.
     sony2fuji_unregister_analog_extension();
 
     uint32_t caps = 999u;
@@ -207,6 +216,11 @@ void testHooksOrderLicenseAndHostApi() {
         badGles.run_diffusion_gles = dummyGlesDiffusion;
         assert(sony2fuji_register_analog_extension(&badGles) == RAWLAB_ANALOG_INVALID_ARGUMENT);
         badGles.run_film_gles = dummyGlesFilm;
+        // run_* 回调齐全但缺 ROI 预留边查询，或声明了 GPU 能力却缺按设备释放，都要拒绝。
+        assert(sony2fuji_register_analog_extension(&badGles) == RAWLAB_ANALOG_INVALID_ARGUMENT);
+        badGles.query_roi_halo_px = zeroRoiHalo;
+        assert(sony2fuji_register_analog_extension(&badGles) == RAWLAB_ANALOG_INVALID_ARGUMENT);
+        badGles.release_gpu_device = noopReleaseGpuDevice;
         assert(sony2fuji_register_analog_extension(&badGles) == RAWLAB_ANALOG_OK);
 
         rawlab_analog_v1 badD3d{};
@@ -217,7 +231,21 @@ void testHooksOrderLicenseAndHostApi() {
         badD3d.run_diffusion_d3d11 = dummyD3dDiffusion;
         assert(sony2fuji_register_analog_extension(&badD3d) == RAWLAB_ANALOG_INVALID_ARGUMENT);
         badD3d.run_film_d3d11 = dummyD3dFilm;
+        badD3d.query_roi_halo_px = zeroRoiHalo;
+        assert(sony2fuji_register_analog_extension(&badD3d) == RAWLAB_ANALOG_INVALID_ARGUMENT);
+        badD3d.release_gpu_device = noopReleaseGpuDevice;
         assert(sony2fuji_register_analog_extension(&badD3d) == RAWLAB_ANALOG_OK);
+
+        // 只有 CPU 能力：缺预留边查询要拒绝；没有 GPU 能力，不需要按设备释放。
+        rawlab_analog_v1 cpuOnly{};
+        cpuOnly.abi_version = RAWLAB_ANALOG_ABI_VERSION;
+        cpuOnly.struct_size = sizeof(cpuOnly);
+        cpuOnly.capabilities = RAWLAB_ANALOG_CAP_CPU;
+        cpuOnly.run_diffusion_cpu = mockDiffusionCpu;
+        cpuOnly.run_film_cpu = mockFilmCpu;
+        assert(sony2fuji_register_analog_extension(&cpuOnly) == RAWLAB_ANALOG_INVALID_ARGUMENT);
+        cpuOnly.query_roi_halo_px = zeroRoiHalo;
+        assert(sony2fuji_register_analog_extension(&cpuOnly) == RAWLAB_ANALOG_OK);
         sony2fuji_unregister_analog_extension();
     }
 
@@ -266,6 +294,7 @@ void testHooksOrderLicenseAndHostApi() {
     provider.clear_license_token = mockClearLicense;
     provider.run_diffusion_cpu = mockDiffusionCpu;
     provider.run_film_cpu = mockFilmCpu;
+    provider.query_roi_halo_px = zeroRoiHalo;
     assert(sony2fuji_register_analog_extension(&provider) == RAWLAB_ANALOG_OK);
 
     assert(sony2fuji_analog_available(&caps) == 1);
@@ -397,6 +426,7 @@ void testPipelineCopyConfigSupportsFastGpuAndRasterFocal() {
     cpuProvider.context = &mock;
     cpuProvider.run_diffusion_cpu = mockDiffusionCpu;
     cpuProvider.run_film_cpu = mockFilmCpu;
+    cpuProvider.query_roi_halo_px = zeroRoiHalo;
     assert(sony2fuji_register_analog_extension(&cpuProvider) == RAWLAB_ANALOG_OK);
 
     // 1. Raster renderWithOptions commits edit state (including analog_), must NOT leak stale RAW focal length,
@@ -503,6 +533,7 @@ void testPipelineCopyConfigSupportsFastGpuAndRasterFocal() {
     metalProvider.capabilities = RAWLAB_ANALOG_CAP_CPU | RAWLAB_ANALOG_CAP_METAL;
     metalProvider.run_diffusion_metal = mockDiffusionMetal;
     metalProvider.run_film_metal = mockFilmMetal;
+    metalProvider.release_gpu_device = noopReleaseGpuDevice;
     assert(sony2fuji_register_analog_extension(&metalProvider) == RAWLAB_ANALOG_OK);
 
     const auto caps = sony2fuji::queryMetalPhotoCapabilities(640, 480);
@@ -549,10 +580,14 @@ void testGlesAndD3d11AnalogRegistryWrappers() {
         int glesFilmCalls = 0;
         int d3dDiffCalls = 0;
         int d3dFilmCalls = 0;
+        int metalDiffCalls = 0;
+        int metalFilmCalls = 0;
         int lastFullW = 0;
         int lastFullH = 0;
         uint32_t lastPurpose = 0;
         int32_t forcedStatus = RAWLAB_ANALOG_OK;
+        double lastRoi[4] = {0.0, 0.0, 0.0, 0.0};
+        int32_t lastRoiActive = -1;
     } gm{};
 
     auto glesDiff = [](void* ctx, const rawlab_analog_gles_view_v1* v, const rawlab_analog_diffusion_exec_v1* e) -> int32_t {
@@ -564,6 +599,11 @@ void testGlesAndD3d11AnalogRegistryWrappers() {
         m->lastFullW = v->full_width;
         m->lastFullH = v->full_height;
         m->lastPurpose = e->purpose;
+        m->lastRoi[0] = v->roi_x0;
+        m->lastRoi[1] = v->roi_y0;
+        m->lastRoi[2] = v->roi_span_x;
+        m->lastRoi[3] = v->roi_span_y;
+        m->lastRoiActive = v->roi_active;
         return m->forcedStatus;
     };
     auto glesFilm = [](void* ctx, const rawlab_analog_gles_view_v1* v, const rawlab_analog_film_exec_v1* e) -> int32_t {
@@ -575,6 +615,11 @@ void testGlesAndD3d11AnalogRegistryWrappers() {
         m->lastFullW = v->full_width;
         m->lastFullH = v->full_height;
         m->lastPurpose = e->purpose;
+        m->lastRoi[0] = v->roi_x0;
+        m->lastRoi[1] = v->roi_y0;
+        m->lastRoi[2] = v->roi_span_x;
+        m->lastRoi[3] = v->roi_span_y;
+        m->lastRoiActive = v->roi_active;
         return m->forcedStatus;
     };
     auto d3dDiff = [](void* ctx, const rawlab_analog_d3d11_view_v1* v, const rawlab_analog_diffusion_exec_v1* e) -> int32_t {
@@ -586,6 +631,11 @@ void testGlesAndD3d11AnalogRegistryWrappers() {
         m->lastFullW = v->full_width;
         m->lastFullH = v->full_height;
         m->lastPurpose = e->purpose;
+        m->lastRoi[0] = v->roi_x0;
+        m->lastRoi[1] = v->roi_y0;
+        m->lastRoi[2] = v->roi_span_x;
+        m->lastRoi[3] = v->roi_span_y;
+        m->lastRoiActive = v->roi_active;
         return m->forcedStatus;
     };
     auto d3dFilm = [](void* ctx, const rawlab_analog_d3d11_view_v1* v, const rawlab_analog_film_exec_v1* e) -> int32_t {
@@ -597,23 +647,67 @@ void testGlesAndD3d11AnalogRegistryWrappers() {
         m->lastFullW = v->full_width;
         m->lastFullH = v->full_height;
         m->lastPurpose = e->purpose;
+        m->lastRoi[0] = v->roi_x0;
+        m->lastRoi[1] = v->roi_y0;
+        m->lastRoi[2] = v->roi_span_x;
+        m->lastRoi[3] = v->roi_span_y;
+        m->lastRoiActive = v->roi_active;
+        return m->forcedStatus;
+    };
+
+    auto metalDiff = [](void* ctx, const rawlab_analog_metal_view_v1* v, const rawlab_analog_diffusion_exec_v1* e) -> int32_t {
+        auto* m = static_cast<GpuMock*>(ctx);
+        assert(v && v->struct_size == sizeof(rawlab_analog_metal_view_v1));
+        assert(e && e->struct_size == sizeof(rawlab_analog_diffusion_exec_v1));
+        m->metalDiffCalls++;
+        m->lastFullW = v->full_width;
+        m->lastFullH = v->full_height;
+        m->lastRoi[0] = v->roi_x0;
+        m->lastRoi[1] = v->roi_y0;
+        m->lastRoi[2] = v->roi_span_x;
+        m->lastRoi[3] = v->roi_span_y;
+        m->lastRoiActive = v->roi_active;
+        return m->forcedStatus;
+    };
+    auto metalFilm = [](void* ctx, const rawlab_analog_metal_view_v1* v, const rawlab_analog_film_exec_v1* e) -> int32_t {
+        auto* m = static_cast<GpuMock*>(ctx);
+        assert(v && v->struct_size == sizeof(rawlab_analog_metal_view_v1));
+        assert(e && e->struct_size == sizeof(rawlab_analog_film_exec_v1));
+        m->metalFilmCalls++;
+        m->lastRoi[0] = v->roi_x0;
+        m->lastRoi[1] = v->roi_y0;
+        m->lastRoi[2] = v->roi_span_x;
+        m->lastRoi[3] = v->roi_span_y;
+        m->lastRoiActive = v->roi_active;
         return m->forcedStatus;
     };
 
     rawlab_analog_v1 p{};
     p.abi_version = RAWLAB_ANALOG_ABI_VERSION;
     p.struct_size = sizeof(rawlab_analog_v1);
-    p.capabilities = RAWLAB_ANALOG_CAP_CPU | RAWLAB_ANALOG_CAP_GLES | RAWLAB_ANALOG_CAP_D3D11;
+    p.capabilities = RAWLAB_ANALOG_CAP_CPU | RAWLAB_ANALOG_CAP_METAL | RAWLAB_ANALOG_CAP_GLES | RAWLAB_ANALOG_CAP_D3D11;
     p.context = &gm;
     p.run_diffusion_cpu = mockDiffusionCpu;
     p.run_film_cpu = mockFilmCpu;
+    p.run_diffusion_metal = metalDiff;
+    p.run_film_metal = metalFilm;
     p.run_diffusion_gles = glesDiff;
     p.run_film_gles = glesFilm;
     p.run_diffusion_d3d11 = d3dDiff;
     p.run_film_d3d11 = d3dFilm;
+    p.query_roi_halo_px = zeroRoiHalo;
+    p.release_gpu_device = noopReleaseGpuDevice;
     assert(sony2fuji_register_analog_extension(&p) == RAWLAB_ANALOG_OK);
     assert(sony2fuji::analogSupportsGlesGpu());
     assert(sony2fuji::analogSupportsD3d11Gpu());
+
+    // GPU 视图的 ROI 字段与 CPU 视图同义：全画幅像素坐标下的源矩形，未启用时 roi_active = 0。
+    const sony2fuji::SubRectMap roi{6000, 4000, 1500.0, 1000.0, 600.0, 400.0};
+    const sony2fuji::SubRectMap noRoi{};
+    auto sawRoi = [&gm](const sony2fuji::SubRectMap& r) {
+        return gm.lastRoiActive == 1 && gm.lastRoi[0] == r.sourceX0 && gm.lastRoi[1] == r.sourceY0 &&
+            gm.lastRoi[2] == r.sourceSpanX && gm.lastRoi[3] == r.sourceSpanY;
+    };
 
     sony2fuji::AnalogOptions opt{};
     opt.diffusionPresent = true;
@@ -624,23 +718,44 @@ void testGlesAndD3d11AnalogRegistryWrappers() {
     opt.filmJson = R"({"enabled":true,"stock":"Portra 160"})";
 
     int dummy = 0;
-    assert(sony2fuji::runAnalogDiffusionGles(0u, 16, 16, 6000, 4000, opt, 50.0f, false, RAWLAB_ANALOG_PURPOSE_PREVIEW)
+    assert(sony2fuji::runAnalogDiffusionGles(0u, 16, 16, 6000, 4000, roi, opt, 50.0f, false, RAWLAB_ANALOG_PURPOSE_PREVIEW)
         == sony2fuji::RenderStatus::InvalidArgument);
-    assert(sony2fuji::runAnalogDiffusionGles(11u, 16, 16, 6000, 4000, opt, 50.0f, false, RAWLAB_ANALOG_PURPOSE_PREVIEW)
+    assert(sony2fuji::runAnalogDiffusionGles(11u, 16, 16, 6000, 4000, roi, opt, 50.0f, false, RAWLAB_ANALOG_PURPOSE_PREVIEW)
         == sony2fuji::RenderStatus::Ok);
     assert(gm.glesDiffCalls == 1 && gm.lastFullW == 6000 && gm.lastFullH == 4000);
-    assert(sony2fuji::runAnalogFilmGles(11u, 22u, 16, 16, 6000, 4000, opt, false, RAWLAB_ANALOG_PURPOSE_EXPORT, 42u)
+    assert(sawRoi(roi));
+    assert(sony2fuji::runAnalogFilmGles(11u, 22u, 16, 16, 6000, 4000, noRoi, opt, false, RAWLAB_ANALOG_PURPOSE_EXPORT, 42u)
         == sony2fuji::RenderStatus::Ok);
     assert(gm.glesFilmCalls == 1 && gm.lastPurpose == RAWLAB_ANALOG_PURPOSE_EXPORT);
+    assert(gm.lastRoiActive == 0);
+    assert(sony2fuji::runAnalogFilmGles(11u, 22u, 16, 16, 6000, 4000, roi, opt, false, RAWLAB_ANALOG_PURPOSE_EXPORT, 42u)
+        == sony2fuji::RenderStatus::Ok);
+    assert(sawRoi(roi));
 
-    assert(sony2fuji::runAnalogDiffusionD3d11(&dummy, &dummy, &dummy, &dummy, 16, 16, 6000, 4000, opt, 50.0f, false, RAWLAB_ANALOG_PURPOSE_PREVIEW)
+    assert(sony2fuji::runAnalogDiffusionD3d11(&dummy, &dummy, &dummy, &dummy, 16, 16, 6000, 4000, roi, opt, 50.0f, false, RAWLAB_ANALOG_PURPOSE_PREVIEW)
         == sony2fuji::RenderStatus::Ok);
     assert(gm.d3dDiffCalls == 1 && gm.lastFullW == 6000 && gm.lastFullH == 4000);
+    assert(sawRoi(roi));
 
+    gm.lastRoiActive = -1;
     gm.forcedStatus = RAWLAB_ANALOG_LICENSE_REQUIRED;
-    assert(sony2fuji::runAnalogFilmD3d11(&dummy, &dummy, &dummy, &dummy, 16, 16, 6000, 4000, opt, false, RAWLAB_ANALOG_PURPOSE_EXPORT, 0u)
+    assert(sony2fuji::runAnalogFilmD3d11(&dummy, &dummy, &dummy, &dummy, 16, 16, 6000, 4000, roi, opt, false, RAWLAB_ANALOG_PURPOSE_EXPORT, 0u)
         == sony2fuji::RenderStatus::LicenseRequired);
     assert(gm.d3dFilmCalls == 1);
+    assert(sawRoi(roi));
+
+    // Metal 包装只转发不透明指针，可在任何平台上验证视图字段。
+    gm.forcedStatus = RAWLAB_ANALOG_OK;
+    gm.lastRoiActive = -1;
+    assert(sony2fuji::runAnalogDiffusionMetal(&dummy, &dummy, &dummy, 16, 16, 6000, 4000, roi, opt, 50.0f, false, RAWLAB_ANALOG_PURPOSE_PREVIEW)
+        == sony2fuji::RenderStatus::Ok);
+    assert(gm.metalDiffCalls == 1 && gm.lastFullW == 6000 && gm.lastFullH == 4000);
+    assert(sawRoi(roi));
+    gm.lastRoiActive = -1;
+    assert(sony2fuji::runAnalogFilmMetal(&dummy, &dummy, &dummy, &dummy, 16, 16, 6000, 4000, roi, opt, false, RAWLAB_ANALOG_PURPOSE_PREVIEW, 0u)
+        == sony2fuji::RenderStatus::Ok);
+    assert(gm.metalFilmCalls == 1);
+    assert(sawRoi(roi));
 
     sony2fuji_unregister_analog_extension();
 }
@@ -852,6 +967,7 @@ void testOpenSourceBuildSkipsEnabledAnalog() {
         provider.context = &mock;
         provider.run_diffusion_cpu = mockDiffusionCpu;
         provider.run_film_cpu = mockFilmCpu;
+        provider.query_roi_halo_px = zeroRoiHalo;
         require(sony2fuji_register_analog_extension(&provider) == RAWLAB_ANALOG_OK, "register CPU mock");
         require(pipe.renderWithOptions(opts, nullptr, &out) == RenderStatus::Ok, "committed-state render");
         require(mock.callOrder.size() == 2u && mock.callOrder[0] == "diffusion" && mock.callOrder[1] == "film",
@@ -968,6 +1084,7 @@ void testMaskOverlayRunsHook1BeforeStage4() {
     provider.context = &probe;
     provider.run_diffusion_cpu = darkenDiffusionCpu;
     provider.run_film_cpu = whiteFilmCpu;
+    provider.query_roi_halo_px = zeroRoiHalo;
     require(sony2fuji_register_analog_extension(&provider) == RAWLAB_ANALOG_OK, "register overlay probe engine");
 
     for (bool roi : {false, true}) {
@@ -1017,6 +1134,7 @@ void testRoiMaskAnchorCacheTracksDiffusion() {
     provider.context = &probe;
     provider.run_diffusion_cpu = rotateDiffusionCpu;
     provider.run_film_cpu = whiteFilmCpu;
+    provider.query_roi_halo_px = zeroRoiHalo;
     require(sony2fuji_register_analog_extension(&provider) == RAWLAB_ANALOG_OK, "register rotating engine");
 
     const int w = 48;
@@ -1147,6 +1265,267 @@ void testRawFocalLength35mmResolution() {
     require(resolveRawFocalLength35mm(*data) == 0.0f, "non-finite physical focal length reports unknown");
 }
 
+// 以下三个用例各自单独一个进程（CMakeLists 里的 analog_roi_halo / analog_fill_roi / analog_release_device）。
+
+nlohmann::json copyCatalogJson() {
+    char* raw = nullptr;
+    const int32_t status = sony2fuji_analog_copy_catalog_json(&raw);
+    require(status == RAWLAB_ANALOG_OK && raw != nullptr, "engine catalog is readable");
+    nlohmann::json json = nlohmann::json::parse(raw, nullptr, false);
+    sony2fuji_analog_free_string(raw);
+    require(json.is_object(), "engine catalog is a JSON object");
+    return json;
+}
+
+// 放大预览只渲染视口：只开 Hook 1、其余阶段全是默认值时，管线自身只留 2 像素预留边，
+// 所以 Hook 1 收到的视图应当正好是视口四周各外扩引擎报告的 48 像素（贴边处按画幅裁掉）。
+int runRoiHaloCase(const std::string& module) {
+    using namespace sony2fuji;
+    require(!module.empty(), "roi-halo needs --module <HALO48 fake engine>");
+    setAnalogLibraryPathForTesting(module.c_str());
+    require(sony2fuji_analog_available(nullptr) == 1, "HALO48 fake engine loads");
+
+    constexpr int kHalo = 48;
+    const int w = 400;
+    const int h = 300;
+    const auto rgb = makeRasterRgb(w, h);
+    const std::string diffusionOnly = analogSessionState(true, false, "");
+    struct Viewport {
+        const char* name;
+        double x0, y0, x1, y1;
+    };
+    const Viewport viewports[] = {
+        {"interior viewport", 0.25, 0.25, 0.75, 0.75},
+        {"viewport on the top-left frame edge", 0.0, 0.0, 0.5, 0.4},
+        {"viewport on the bottom-right frame edge", 0.6, 0.7, 1.0, 1.0},
+    };
+    auto closeTo = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+    for (const auto& vp : viewports) {
+        const std::string label = vp.name;
+        auto opts = rasterRenderOptions(rgb, w, h, RenderIntent::Preview);
+        opts.viewportRoi.enabled = true;
+        opts.viewportRoi.normX0 = vp.x0;
+        opts.viewportRoi.normY0 = vp.y0;
+        opts.viewportRoi.normX1 = vp.x1;
+        opts.viewportRoi.normY1 = vp.y1;
+        Pipeline pipe;
+        pipe.setGpuConfig(GpuMode::Off);
+        OwnedPixelBuffer out;
+        const RenderStatus status = pipe.renderWithOptions(opts, diffusionOnly.c_str(), &out);
+        require(status == RenderStatus::Ok, label + ": ROI preview renders, status " + std::to_string(int(status)));
+        const auto result = pipe.viewportRoiResult();
+        require(result.active, label + ": render took the viewport ROI path");
+        const int vx0 = static_cast<int>(result.nativeX0);
+        const int vy0 = static_cast<int>(result.nativeY0);
+        const int vx1 = static_cast<int>(result.nativeX1);
+        const int vy1 = static_cast<int>(result.nativeY1);
+        require(out.width == static_cast<uint32_t>(vx1 - vx0) && out.height == static_cast<uint32_t>(vy1 - vy0),
+            label + ": output stays at the viewport size");
+
+        const int ex0 = std::max(0, vx0 - kHalo);
+        const int ey0 = std::max(0, vy0 - kHalo);
+        const int ex1 = std::min(w, vx1 + kHalo);
+        const int ey1 = std::min(h, vy1 + kHalo);
+        const auto catalog = copyCatalogJson();
+        require(catalog.contains("last_view") && catalog["last_view"].is_object(), label + ": Hook 1 ran");
+        const auto& view = catalog["last_view"];
+        require(view.value("width", -1) == ex1 - ex0 && view.value("height", -1) == ey1 - ey0,
+            label + ": Hook 1 view is the viewport padded by the engine halo, clipped at the frame (got " +
+            std::to_string(view.value("width", -1)) + "x" + std::to_string(view.value("height", -1)) +
+            ", want " + std::to_string(ex1 - ex0) + "x" + std::to_string(ey1 - ey0) + ")");
+        require(view.value("roi_active", 0) == 1, label + ": Hook 1 view marks the ROI active");
+        require(view.value("full_width", 0) == w && view.value("full_height", 0) == h,
+            label + ": Hook 1 view carries the full frame size");
+        const double fullW = static_cast<double>(w);
+        const double fullH = static_cast<double>(h);
+        require(catalog.contains("last_halo_query") && catalog["last_halo_query"].is_object(),
+            label + ": host asked the engine for the ROI halo");
+        const auto& query = catalog["last_halo_query"];
+        require(query.value("struct_size", 0u) == sizeof(rawlab_analog_halo_query_v1) &&
+                query.value("purpose", 99u) == RAWLAB_ANALOG_PURPOSE_PREVIEW &&
+                query.value("has_diffusion", 0) == 1 && query.value("has_film", 1) == 0,
+            label + ": halo query names the preview purpose and only the enabled stage");
+        require(query.value("full_width", 0) == w && query.value("full_height", 0) == h,
+            label + ": halo query uses the full frame at the ROI's render scale");
+        require(closeTo(view.value("roi_x0", -1.0) / fullW, ex0 / fullW) &&
+                closeTo(view.value("roi_y0", -1.0) / fullH, ey0 / fullH) &&
+                closeTo(view.value("roi_span_x", -1.0) / fullW, (ex1 - ex0) / fullW) &&
+                closeTo(view.value("roi_span_y", -1.0) / fullH, (ey1 - ey0) / fullH),
+            label + ": ROI fields give the padded viewport's normalized position in the full frame");
+    }
+
+    // 超过 6 MP 的块会先缩小再跑 Hook 1/2：引擎报告的 48 是缩小后块里的渲染像素，宿主要按缩小后的
+    // 全画幅查询，并按 1/比例 换回画布像素多留，否则视口边缘只剩约 48×比例 个渲染像素。
+    {
+        const std::string label = "downsampled >6 MP viewport";
+        const int bigW = 4000;
+        const int bigH = 3000;
+        const auto bigRgb = makeRasterRgb(bigW, bigH);
+        auto opts = rasterRenderOptions(bigRgb, bigW, bigH, RenderIntent::Preview);
+        opts.viewportRoi.enabled = true;
+        opts.viewportRoi.normX0 = 0.1;
+        opts.viewportRoi.normY0 = 0.1;
+        opts.viewportRoi.normX1 = 0.9;
+        opts.viewportRoi.normY1 = 0.9;
+        Pipeline pipe;
+        pipe.setGpuConfig(GpuMode::Off);
+        OwnedPixelBuffer out;
+        const RenderStatus status = pipe.renderWithOptions(opts, diffusionOnly.c_str(), &out);
+        require(status == RenderStatus::Ok, label + ": ROI preview renders, status " + std::to_string(int(status)));
+        const auto result = pipe.viewportRoiResult();
+        require(result.active, label + ": render took the viewport ROI path");
+        const double vx0 = result.nativeX0;
+        const double vy0 = result.nativeY0;
+        const double vx1 = result.nativeX1;
+        const double vy1 = result.nativeY1;
+        require((vx1 - vx0) * (vy1 - vy0) > 6000000.0, label + ": viewport alone exceeds 6 MP");
+        require(out.width < static_cast<uint32_t>(vx1 - vx0) && out.width <= opts.viewportRoi.maxOutputLongEdge,
+            label + ": output is downsampled to the long-edge cap");
+
+        const auto catalog = copyCatalogJson();
+        require(catalog.contains("last_view") && catalog.contains("last_halo_query"), label + ": Hook 1 ran");
+        const auto& view = catalog["last_view"];
+        const auto& query = catalog["last_halo_query"];
+        const double roiX0 = view.value("roi_x0", -1.0);
+        const double roiY0 = view.value("roi_y0", -1.0);
+        const double spanX = view.value("roi_span_x", -1.0);
+        const double spanY = view.value("roi_span_y", -1.0);
+        const double scaleX = view.value("width", 0) / spanX;
+        const double scaleY = view.value("height", 0) / spanY;
+        require(view.value("roi_active", 0) == 1 && scaleX < 0.999 && scaleY < 0.999,
+            label + ": Hook 1 ran on the downsampled block");
+        const double pads[4] = {vx0 - roiX0, vy0 - roiY0, roiX0 + spanX - vx1, roiY0 + spanY - vy1};
+        const double scales[4] = {scaleX, scaleY, scaleX, scaleY};
+        for (int i = 0; i < 4; ++i) {
+            const std::string side = label + " side " + std::to_string(i);
+            require(pads[i] * scales[i] >= kHalo - 0.5,
+                side + ": margin in the downsampled block covers the engine's 48 render pixels (canvas pad " +
+                std::to_string(pads[i]) + ", " + std::to_string(pads[i] * scales[i]) + " render px)");
+            require(pads[i] <= std::ceil(kHalo / scales[i]) + 1.0, side + ": margin is not over-reserved");
+        }
+        require(std::abs(query.value("full_width", 0) - bigW * scaleX) <= 2.0 &&
+                std::abs(query.value("full_height", 0) - bigH * scaleY) <= 2.0,
+            label + ": halo query uses the full frame at the downsampled render scale (got " +
+            std::to_string(query.value("full_width", 0)) + "x" + std::to_string(query.value("full_height", 0)) + ")");
+    }
+    return 0;
+}
+
+template <class View>
+constexpr bool roiFieldsAtEnd() {
+    return offsetof(View, reserved_roi) + sizeof(int32_t) == sizeof(View);
+}
+
+// CPU 视图和三个 GPU 视图共用 fillAnalogRoi：同一个 SubRectMap 在四种视图里得到同样的五个 ROI 字段。
+int runFillRoiCase() {
+    using namespace sony2fuji;
+    static_assert(roiFieldsAtEnd<rawlab_analog_metal_view_v1>(), "Metal view ROI fields are appended at the end");
+    static_assert(roiFieldsAtEnd<rawlab_analog_gles_view_v1>(), "GLES view ROI fields are appended at the end");
+    static_assert(roiFieldsAtEnd<rawlab_analog_d3d11_view_v1>(), "D3D11 view ROI fields are appended at the end");
+
+    auto check = [](const SubRectMap& roi, const std::string& label) {
+        rawlab_analog_linear_view_v1 cpu{};
+        rawlab_analog_metal_view_v1 metal{};
+        rawlab_analog_gles_view_v1 gles{};
+        rawlab_analog_d3d11_view_v1 d3d{};
+        cpu.roi_active = metal.roi_active = gles.roi_active = d3d.roi_active = 7;
+        fillAnalogRoi(cpu, roi);
+        fillAnalogRoi(metal, roi);
+        fillAnalogRoi(gles, roi);
+        fillAnalogRoi(d3d, roi);
+        const int32_t active = roi.active() ? 1 : 0;
+        auto same = [&](const auto& v) {
+            return v.roi_x0 == roi.sourceX0 && v.roi_y0 == roi.sourceY0 &&
+                v.roi_span_x == roi.sourceSpanX && v.roi_span_y == roi.sourceSpanY && v.roi_active == active;
+        };
+        require(same(cpu), label + ": CPU view ROI fields");
+        require(same(metal), label + ": Metal view ROI fields");
+        require(same(gles), label + ": GLES view ROI fields");
+        require(same(d3d), label + ": D3D11 view ROI fields");
+    };
+    check(SubRectMap{6000, 4000, 1234.5, 987.25, 800.0, 533.0}, "active ROI");
+    check(SubRectMap{}, "whole frame");
+    return 0;
+}
+
+struct ReleaseProbe {
+    int releaseCalls = 0;
+    uint32_t backend = 0;
+    void* device = nullptr;
+    int trimCalls = 0;
+};
+
+void probeReleaseGpuDevice(void* ctx, uint32_t backend, void* device) {
+    auto* probe = static_cast<ReleaseProbe*>(ctx);
+    ++probe->releaseCalls;
+    probe->backend = backend;
+    probe->device = device;
+}
+
+void probeTrimMemory(void* ctx) {
+    ++static_cast<ReleaseProbe*>(ctx)->trimCalls;
+}
+
+// 会话销毁只释放它自己的设备：按原样转发给引擎，不触发进程级的 trim_memory。
+int runReleaseDeviceCase() {
+    using namespace sony2fuji;
+    int deviceA = 0;
+    int deviceB = 0;
+
+    sony2fuji_unregister_analog_extension();
+    analogReleaseGpuDevice(RAWLAB_ANALOG_GPU_D3D11, &deviceA);
+
+    ReleaseProbe probe;
+    rawlab_analog_v1 provider{};
+    provider.abi_version = RAWLAB_ANALOG_ABI_VERSION;
+    provider.struct_size = sizeof(provider);
+    provider.capabilities = RAWLAB_ANALOG_CAP_CPU | RAWLAB_ANALOG_CAP_GLES | RAWLAB_ANALOG_CAP_D3D11;
+    provider.context = &probe;
+    provider.trim_memory = probeTrimMemory;
+    provider.run_diffusion_cpu = mockDiffusionCpu;
+    provider.run_film_cpu = mockFilmCpu;
+    provider.run_diffusion_gles = dummyGlesDiffusion;
+    provider.run_film_gles = dummyGlesFilm;
+    provider.run_diffusion_d3d11 = dummyD3dDiffusion;
+    provider.run_film_d3d11 = dummyD3dFilm;
+    provider.query_roi_halo_px = zeroRoiHalo;
+    provider.release_gpu_device = probeReleaseGpuDevice;
+    require(sony2fuji_register_analog_extension(&provider) == RAWLAB_ANALOG_OK, "register release probe");
+
+    analogReleaseGpuDevice(RAWLAB_ANALOG_GPU_D3D11, &deviceA);
+    require(probe.releaseCalls == 1 && probe.backend == RAWLAB_ANALOG_GPU_D3D11 && probe.device == &deviceA,
+        "D3D11 device is forwarded unchanged");
+    require(probe.trimCalls == 0, "per-device release does not trim the whole engine");
+
+    analogReleaseGpuDevice(RAWLAB_ANALOG_GPU_GLES, &deviceB);
+    require(probe.releaseCalls == 2 && probe.backend == RAWLAB_ANALOG_GPU_GLES && probe.device == &deviceB,
+        "GLES context is forwarded unchanged");
+    require(probe.trimCalls == 0, "per-device release still does not trim");
+
+    sony2fuji_analog_trim_memory();
+    require(probe.trimCalls == 1 && probe.releaseCalls == 2, "global trim stays a separate whole-engine call");
+
+    // 只有 CPU 能力的引擎没有释放回调，什么也不转发。
+    ReleaseProbe cpuProbe;
+    rawlab_analog_v1 cpuOnly{};
+    cpuOnly.abi_version = RAWLAB_ANALOG_ABI_VERSION;
+    cpuOnly.struct_size = sizeof(cpuOnly);
+    cpuOnly.capabilities = RAWLAB_ANALOG_CAP_CPU;
+    cpuOnly.context = &cpuProbe;
+    cpuOnly.trim_memory = probeTrimMemory;
+    cpuOnly.run_diffusion_cpu = mockDiffusionCpu;
+    cpuOnly.run_film_cpu = mockFilmCpu;
+    cpuOnly.query_roi_halo_px = zeroRoiHalo;
+    require(sony2fuji_register_analog_extension(&cpuOnly) == RAWLAB_ANALOG_OK, "register CPU-only engine");
+    analogReleaseGpuDevice(RAWLAB_ANALOG_GPU_D3D11, &deviceA);
+    require(cpuProbe.trimCalls == 0 && probe.releaseCalls == 2, "CPU-only engine is left alone");
+
+    sony2fuji_unregister_analog_extension();
+    analogReleaseGpuDevice(RAWLAB_ANALOG_GPU_D3D11, &deviceA);
+    require(probe.releaseCalls == 2, "no engine: release does nothing");
+    return 0;
+}
+
 } // namespace
 
 // 栅格输入的裁切系数未知时，不能把物理焦距当作 35mm 等效焦距（ABI：<= 0 表示未知）。
@@ -1165,7 +1544,35 @@ void testRasterDisplayFocal35mm() {
     require(nearly(state.displayFocal35mm(), 34.5f), "known crop factor scales the physical focal length");
 }
 
-int main() {
+int main(int argc, char** argv) {
+    std::string caseName;
+    std::string module;
+    for (int i = 1; i + 1 < argc; i += 2) {
+        if (std::strcmp(argv[i], "--case") == 0) {
+            caseName = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--module") == 0) {
+            module = argv[i + 1];
+        } else {
+            std::fprintf(stderr, "analog_hook_tests: unknown argument %s\n", argv[i]);
+            return 2;
+        }
+    }
+    if (!caseName.empty()) {
+        int rc = 2;
+        if (caseName == "roi-halo") {
+            rc = runRoiHaloCase(module);
+        } else if (caseName == "fill-roi") {
+            rc = runFillRoiCase();
+        } else if (caseName == "release-device") {
+            rc = runReleaseDeviceCase();
+        } else {
+            std::fprintf(stderr, "analog_hook_tests: unknown case %s\n", caseName.c_str());
+            return 2;
+        }
+        if (rc == 0) std::printf("analog_hook_tests %s: PASS\n", caseName.c_str());
+        return rc;
+    }
+
     testRasterDisplayFocal35mm();
     testRawFocalLength35mmResolution();
     testHooksOrderLicenseAndHostApi();

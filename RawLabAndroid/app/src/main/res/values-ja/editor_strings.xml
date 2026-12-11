@@ -75,6 +75,7 @@
     <string name="analog_license_active">"Analog Pro 有効"</string>
     <string name="analog_license_clear">"ライセンスを削除"</string>
     <string name="analog_license_cleared_ok">"このデバイスから Analog Pro オフラインライセンスを削除しました。"</string>
+    <string name="analog_license_credential_store_unavailable">"このデバイスにライセンスキーを安全に保存できませんでした。後でもう一度お試しください。"</string>
     <string name="analog_license_dialog_desc">"全 52 種類の光学ディフュージョンと 20 種類のフィルム乳剤をライブプレビューでき、厳選 2+2 レシピは無料で書き出せます。オフライン Pro ライセンスを有効化すると全 52+20 レシピと高度な暗室書き出しが解除されます（ローカル Ed25519 署名検証・通信不要）。"</string>
     <string name="analog_license_dialog_title">"RawLab Analog Pro オフラインライセンス"</string>
     <string name="analog_license_empty_error">"まず RLA1- で始まるオフラインライセンスコードを貼り付けてください。"</string>

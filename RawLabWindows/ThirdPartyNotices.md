@@ -140,6 +140,11 @@
   which grants no rights in the SDK itself. Only custom usage events are enabled;
   automatic crash, network and CEF collection are turned off. Offline packages built
   with `build.ps1 -NoRumSdk` omit the DLL.
+- RawLab Analog engine (closed-source official module, a separate dynamic library):
+  RawLab's own code may load and combine with it under
+  `Licenses/RawLab-Analog-Exception.txt` (RawLab Official Modules Linking Exception).
+  The exception covers only RawLab's original code and grants no rights in the
+  engine. Open-source builds contain no closed-source module.
 
 The shared DCP compiler uses JSON for Modern C++ (Niels Lohmann), under MIT.
 Its original notice is included as `Licenses/nlohmann-JSON-MIT.txt`.

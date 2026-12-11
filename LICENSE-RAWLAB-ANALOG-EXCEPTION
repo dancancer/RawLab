@@ -1,0 +1,64 @@
+RawLab Official Modules Linking Exception
+Version 1.0, 11 December 2026
+
+Additional permission under section 7 of the GNU General Public License,
+version 3 (GPLv3).
+
+1. Scope
+
+The copyright holders of the original RawLab project code grant this
+additional permission for that code (the "Program"). The Program remains
+licensed under GPLv3 only. This permission does not apply to third-party
+code or resources that carry their own licenses.
+
+"Covered Components" means only:
+
+- Official Modules: software modules, together with the data files they
+  ship with, that the copyright holders of the Program publish under the
+  RawLab name for use with the Program and that the Program loads through
+  its public extension interfaces, such as the RawLab Analog engine loaded
+  through lutools/include/sony2fuji/ffi/analog_extension.h; and
+- the Google Play Billing Library (com.android.billingclient:billing and
+  its official runtime components), as used by Android builds of the
+  Program distributed through Google Play.
+
+Modules published by anyone else, including versions of an Official
+Module modified by anyone other than the copyright holders, are not
+Official Modules.
+
+2. Linking and Conveying
+
+You may link or combine the Program with the Covered Components,
+statically or dynamically, and convey the resulting combination. You must
+comply with GPLv3 for the Program and with the respective licenses of the
+Covered Components.
+
+Solely because of this linking or combination, you are not required by
+the Program's GPLv3 terms to license the Covered Components under GPLv3 or
+to include their source code in the Corresponding Source of the
+combination.
+
+The Corresponding Source obligations for the Program remain unchanged.
+They include modifications to the Program, integration or adapter code
+forming part of the Program, and the scripts required by GPLv3 to build
+and install it. This exception does not waive any source-code, notice,
+relinking, or other obligation imposed independently by a Covered
+Component's license or any other third-party license.
+
+3. Third-Party Rights
+
+This exception grants rights only in the Program. It grants no rights in
+the Covered Components, does not relicense them, and does not represent
+that their licenses permit any particular use, modification, or
+redistribution. You are responsible for obtaining any necessary
+permissions to use or convey the Covered Components and for complying
+with their terms. All other GPLv3 requirements remain in effect except to
+the extent expressly relaxed above.
+
+4. Modified Versions
+
+If you modify the Program, you may extend this exception to your changes
+if you have the necessary copyright authority, but you are not required
+to do so. You may remove this additional permission from your version as
+permitted by GPLv3 section 7. A version without this exception is governed
+by GPLv3 without this additional permission.

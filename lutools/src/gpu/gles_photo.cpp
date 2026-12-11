@@ -610,7 +610,8 @@ struct GlesPhotoRenderer::Impl {
             {
                 Binding binding(display, surface, context);
                 if (binding.bound) {
-                    sony2fuji_analog_trim_memory();
+                    // 只释放引擎里绑在本会话上下文上的对象；进程级 trim 会清掉其他会话的缓存。
+                    analogReleaseGpuDevice(RAWLAB_ANALOG_GPU_GLES, context);
                     glDeleteBuffers(7, buffers);
                     if (filterBuffers[0]) glDeleteBuffers(6, filterBuffers);
                     if (workBuffers[0]) glDeleteBuffers(10, workBuffers);
@@ -3436,7 +3437,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                             context.copySsboToAnalogTexture(cur, linearTex.id, curW, curH);
                             checkProcessingCancellation();
                             const auto st = runAnalogDiffusionGles(
-                                linearTex.id, static_cast<int>(curW), static_cast<int>(curH), diagSrcW, diagSrcH,
+                                linearTex.id, static_cast<int>(curW), static_cast<int>(curH), diagSrcW, diagSrcH, params.roiMap,
                                 params.analog, params.exifFocal35mm, params.displayInput, analogPurpose);
                             if (!mapAnalogGpuError(st, "OpenGL ES RawLab Analog diffusion failed")) return false;
                             context.copyAnalogTextureToSsbo(linearTex.id, cur, curW, curH);
@@ -3461,7 +3462,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                                 ScopedGlTexture displayTex(context.createAnalogTexture(static_cast<int>(curW), static_cast<int>(curH)));
                                 checkProcessingCancellation();
                                 const auto st = runAnalogFilmGles(
-                                    linearTex.id, displayTex.id, static_cast<int>(curW), static_cast<int>(curH), diagSrcW, diagSrcH,
+                                    linearTex.id, displayTex.id, static_cast<int>(curW), static_cast<int>(curH), diagSrcW, diagSrcH, params.roiMap,
                                     params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
                                 if (!mapAnalogGpuError(st, "OpenGL ES RawLab Analog film emulation failed")) return false;
                                 dst = nextSlot();
@@ -3536,7 +3537,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                         if (params.analog.diffusionEnabled) {
                             checkProcessingCancellation();
                             const auto st = runAnalogDiffusionGles(
-                                linearTex.id, pw, ph, diagSrcW, diagSrcH,
+                                linearTex.id, pw, ph, diagSrcW, diagSrcH, params.roiMap,
                                 params.analog, params.exifFocal35mm, params.displayInput, analogPurpose);
                             if (!mapAnalogGpuError(st, "OpenGL ES RawLab Analog diffusion failed")) return false;
                             if (defringeActive || !params.analog.filmEnabled) {
@@ -3558,7 +3559,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                             ScopedGlTexture displayTex(context.createAnalogTexture(pw, ph));
                             checkProcessingCancellation();
                             const auto st = runAnalogFilmGles(
-                                linearTex.id, displayTex.id, pw, ph, diagSrcW, diagSrcH,
+                                linearTex.id, displayTex.id, pw, ph, diagSrcW, diagSrcH, params.roiMap,
                                 params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
                             if (!mapAnalogGpuError(st, "OpenGL ES RawLab Analog film emulation failed")) return false;
                             dst = nextSlot();
@@ -3811,7 +3812,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                     if (params.analog.diffusionEnabled) {
                         checkProcessingCancellation();
                         const auto st = runAnalogDiffusionGles(
-                            linearTex.id, pw, ph, diagSrcW, diagSrcH,
+                            linearTex.id, pw, ph, diagSrcW, diagSrcH, params.roiMap,
                             params.analog, params.exifFocal35mm, params.displayInput, analogPurpose);
                         if (!mapAnalogGpuError(st, "OpenGL ES RawLab Analog diffusion failed")) return false;
                         if (defringeActive || !params.analog.filmEnabled) {
@@ -3833,7 +3834,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                         ScopedGlTexture displayTex(context.createAnalogTexture(pw, ph));
                         checkProcessingCancellation();
                         const auto st = runAnalogFilmGles(
-                            linearTex.id, displayTex.id, pw, ph, diagSrcW, diagSrcH,
+                            linearTex.id, displayTex.id, pw, ph, diagSrcW, diagSrcH, params.roiMap,
                             params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
                         if (!mapAnalogGpuError(st, "OpenGL ES RawLab Analog film emulation failed")) return false;
                         context.readAnalogTexture(displayTex.id, native);

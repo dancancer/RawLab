@@ -79,6 +79,7 @@ internal static class AbiLayoutChecks
     private static readonly HashSet<string> UnboundAbiFunctions = new(StringComparer.Ordinal)
     {
         "sony2fuji_ai_hardware_available",
+        "sony2fuji_analog_set_assets_dir",
         "sony2fuji_compile_dcp",
         "sony2fuji_compile_hdr_camera_dcp",
         "sony2fuji_compute_histogram",

@@ -35,10 +35,35 @@ struct AnalogOptions {
 // 已注册引擎时原样返回：缺入口或需要授权仍由 runAnalog* 报错。
 AnalogOptions analogOptionsForRender(const AnalogOptions& options);
 
+// 测试钩子：设了就只尝试这一个引擎库路径，传 nullptr 清除。注册表只解析一次引擎，
+// 所以必须在第一次调用任何 sony2fuji_analog_* 之前设置。
+void setAnalogLibraryPathForTesting(const char* path);
+
 uint32_t analogProviderCapabilities() noexcept;
 bool analogSupportsMetalGpu() noexcept;
 bool analogSupportsGlesGpu() noexcept;
 bool analogSupportsD3d11Gpu() noexcept;
+
+// 视口渲染需要在视口四周多留的像素数：引擎报告的已启用阶段最大空间支撑半径（全画幅像素，
+// fullWidth/fullHeight 是 ROI 渲染尺度下的全画幅尺寸）。没有引擎、两个阶段都未启用或回调出错时返回 0；
+// 结果不超过全画幅长边，防止异常值让裁剪坐标溢出。
+int analogRoiHaloPx(const AnalogOptions& options, int fullWidth, int fullHeight, float exifFocal35mm, uint32_t purpose);
+
+// GPU 会话销毁设备前调用：只让引擎释放绑在 device 上的缓存（Metal 传 id<MTLDevice>，GLES 传 EGLContext
+// 且须是当前上下文，D3D11 传 ID3D11Device*）。没有引擎、引擎尚未解析或没有该回调时什么也不做，
+// 不会为此去加载引擎；也不调用进程级 trim_memory。
+void analogReleaseGpuDevice(uint32_t backend, void* device);
+
+// CPU 视图和三个 GPU 视图共用这一个函数填 ROI 字段：与 SubRectMap 同义（全画幅像素坐标下的源矩形），
+// roi_active = 0 表示整幅。
+template <class View>
+void fillAnalogRoi(View& view, const SubRectMap& roi) {
+    view.roi_x0 = roi.sourceX0;
+    view.roi_y0 = roi.sourceY0;
+    view.roi_span_x = roi.sourceSpanX;
+    view.roi_span_y = roi.sourceSpanY;
+    view.roi_active = roi.active() ? 1 : 0;
+}
 
 RenderStatus runAnalogDiffusionCpu(
     ImageData& image,
@@ -70,6 +95,7 @@ RenderStatus runAnalogDiffusionMetal(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     float exifFocal35mm,
     bool displayInput,
@@ -85,6 +111,7 @@ RenderStatus runAnalogFilmMetal(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     bool displayInput,
     uint32_t purpose,
@@ -97,6 +124,7 @@ RenderStatus runAnalogDiffusionGles(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     float exifFocal35mm,
     bool displayInput,
@@ -110,6 +138,7 @@ RenderStatus runAnalogFilmGles(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     bool displayInput,
     uint32_t purpose,
@@ -125,6 +154,7 @@ RenderStatus runAnalogDiffusionD3d11(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     float exifFocal35mm,
     bool displayInput,
@@ -140,6 +170,7 @@ RenderStatus runAnalogFilmD3d11(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     bool displayInput,
     uint32_t purpose,

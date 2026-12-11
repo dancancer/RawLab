@@ -667,6 +667,7 @@
 "无法创建新的预设标识，请重试。" = "No se pudo crear un identificador para el ajuste. Inténtalo de nuevo.";
 "无法加入最近打开：%@" = "No se pudo añadir a las fotos recientes: %@";
 "无法取得 RAW 原片，请在系统设置中授权访问这张照片后重试。" = "No se puede obtener el RAW original. Autoriza el acceso a esta foto en Ajustes del sistema y vuelve a intentarlo.";
+"无法在本机安全保存授权码，请稍后重试。" = "No se pudo guardar la clave de licencia de forma segura en este dispositivo. Inténtalo de nuevo más tarde.";
 "无法导出诊断包。" = "No se pudo exportar el paquete de diagnóstico.";
 "无法导出错误日志。" = "No se pudo exportar el registro de errores.";
 "无法恢复编辑草稿，已保留已应用的调整。" = "No se pudo restaurar el borrador de edición; se conservaron los ajustes aplicados.";

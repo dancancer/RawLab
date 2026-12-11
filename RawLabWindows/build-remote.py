@@ -14,6 +14,10 @@ workspace keeps a SHA-256 manifest, only changed files are uploaded and rewritte
 set to now so CMake/MSBuild rebuild them) and unchanged files are never touched, which keeps the
 remote incremental build state valid.
 
+--analog-dir <private engine repository> uploads that repository's committed HEAD (git archive: tracked
+files only, never local edits or build outputs) into <workspace>/rawlab-analog and passes it to build.ps1
+as -AnalogDir, which builds a dev (non-official) Pro package.
+
 --verify runs only the requested checks (--models, --ctest-filter, --v08-only) with a fresh isolated
 RAWLAB_APPDATA_ROOT, skips packaging and downloading the app, removes its remote temporary
 directory in finally and fails if %LOCALAPPDATA%\\RawLab changed; locally it stages in the system
@@ -35,8 +39,8 @@ import time
 import zipfile
 
 SOURCE_PATHS = ['RawLabWindows', 'lutools', 'RawLabMac/Resources', 'Shared', 'LICENSE',
-                'LICENSE-ALIYUN-RUM-EXCEPTION', 'docs/reference/licensing.md', 'scripts/ci', 'scripts/assets',
-                'scripts/release/smoke-windows-gpu.ps1']
+                'LICENSE-ALIYUN-RUM-EXCEPTION', 'LICENSE-RAWLAB-ANALOG-EXCEPTION', 'docs/reference/licensing.md',
+                'scripts/ci', 'scripts/assets', 'scripts/release/smoke-windows-gpu.ps1']
 RAW_SUFFIXES = {'.arw', '.nef', '.cr2', '.cr3', '.raf', '.rw2', '.orf', '.3fr', '.dng', '.pef', '.x3f'}
 SYNTHETIC_RAW_FIXTURES = {
     'lutools/tests/fixtures/' + name for name in
@@ -47,6 +51,7 @@ SYNTHETIC_RAW_FIXTURES = {
      'linear-jxl-channel-levels.dng', 'linear-channel-levels.dng', 'linear-normalized.dng',
      'linear-jxl-lens.dng', 'linear-lens.dng', 'linear-jxl-stage3-lens.dng')
 }
+ANALOG_ARCHIVE = 'rawlab-analog.tar'
 MANIFEST_NAME = '.rawlab-remote-manifest.json'
 PENDING_NAME = '.rawlab-remote-manifest.pending.json'
 LEGACY_LIST_NAME = 'source-files.json'  # written by the pre-manifest build-remote.py
@@ -115,6 +120,13 @@ def source_files(root):
     if (root / 'Shared/assets-manifest.json').is_file():
         files.update(name for name in lut_asset_files(root) if (root / name).is_file())
     return sorted(files)
+
+
+def analog_archive(analog_dir, archive):
+    """私有引擎仓库已提交的 HEAD：只含已跟踪文件，本地改动、未跟踪文件和构建产物都不上传"""
+    result = subprocess.run(['git', '-C', str(analog_dir), 'archive', '--format=tar', '-o', str(archive), 'HEAD'])
+    if result.returncode:
+        raise SystemExit(f'Cannot archive the Analog engine repository HEAD: {analog_dir}')
 
 
 def local_manifest(root, files):
@@ -339,6 +351,42 @@ if (Test-Path -LiteralPath $legacyPath) { Remove-Item -LiteralPath $legacyPath -
 Write-Output ("SYNC: {0} rewritten, {1} already identical, {2} removed" -f (@($plan.changed).Count - $identical), $identical, @($plan.removed).Count)
 """
 
+# Runs inside the workspace lock after SYNC_BLOCK. Like the main sync, only files whose content changed
+# are rewritten (and marked new) and files the engine commit no longer has are removed, so the remote
+# incremental engine build stays valid; git archive stamps every file with the commit time.
+ANALOG_SYNC_BLOCK = r"""
+$analogStage = Join-Path $incoming 'rawlab-analog'
+New-Item -ItemType Directory -Force $analogStage | Out-Null
+# System32 bsdtar: a Git-for-Windows GNU tar earlier on PATH would read "C:" as a remote host.
+& "$env:SystemRoot/System32/tar.exe" -xf "$incoming/rawlab-analog.tar" -C $analogStage
+if ($LASTEXITCODE -ne 0) { throw 'Cannot unpack the Analog engine archive.' }
+$analogDir = Join-Path $workspace 'rawlab-analog'
+New-Item -ItemType Directory -Force $analogDir | Out-Null
+$stagePrefix = (Get-Item -LiteralPath $analogStage).FullName.TrimEnd('\') + '\'
+$analogPrefix = (Get-Item -LiteralPath $analogDir).FullName.TrimEnd('\') + '\'
+$analogNow = Get-Date
+$analogFiles = @{}
+$analogRewritten = 0
+foreach ($file in @(Get-ChildItem -LiteralPath $analogStage -Recurse -File -Force)) {
+    $name = $file.FullName.Substring($stagePrefix.Length)
+    $analogFiles[$name] = $true
+    $target = $analogPrefix + $name
+    if ((Test-Path -LiteralPath $target -PathType Leaf) -and (Get-FileHash -LiteralPath $target).Hash -eq (Get-FileHash -LiteralPath $file.FullName).Hash) { continue }
+    New-Item -ItemType Directory -Force (Split-Path -Parent $target) | Out-Null
+    Copy-Item -LiteralPath $file.FullName -Destination $target -Force
+    (Get-Item -LiteralPath $target).LastWriteTime = $analogNow
+    $analogRewritten++
+}
+$analogRemoved = 0
+foreach ($file in @(Get-ChildItem -LiteralPath $analogDir -Recurse -File -Force)) {
+    if (-not $analogFiles.ContainsKey($file.FullName.Substring($analogPrefix.Length))) {
+        Remove-Item -LiteralPath $file.FullName -Force
+        $analogRemoved++
+    }
+}
+Write-Output ("ANALOG: {0} rewritten, {1} already identical, {2} removed" -f $analogRewritten, ($analogFiles.Count - $analogRewritten), $analogRemoved)
+"""
+
 STATE_FUNCTION = r"""
 function Get-RawLabState {
     # Directory timestamps returned by enumeration come from NTFS parent-index entries that are
@@ -359,8 +407,14 @@ function Get-RawLabState {
 """
 
 
-def verify_script(settings, incoming, models, ctest_filter, v08_suite, raw_name, ai_denoise=False):
+def analog_parts(analog):
+    """The engine sync block and build.ps1 argument for --analog-dir, or nothing."""
+    return (ANALOG_SYNC_BLOCK, '-AnalogDir "$workspace/rawlab-analog"') if analog else ('', '')
+
+
+def verify_script(settings, incoming, models, ctest_filter, v08_suite, raw_name, ai_denoise=False, analog=False):
     """PowerShell for --verify: incremental sync, isolated app data, requested checks, cleanup."""
+    analog_sync, analog_arg = analog_parts(analog)
     phases = []
     if models:
         phases.append(r"""
@@ -373,7 +427,7 @@ def verify_script(settings, incoming, models, ctest_filter, v08_suite, raw_name,
         ai_arg = '-AIDenoise' if ai_denoise else ''
         phases.append(rf"""
     Write-Output 'PHASE build'
-    & "$workspace/RawLabWindows/build.ps1" -SelfContained -NoRumSdk @dotnetArgs {python_arg} {ai_arg}
+    & "$workspace/RawLabWindows/build.ps1" -SelfContained -NoRumSdk @dotnetArgs {python_arg} {ai_arg} {analog_arg}
     if ($LASTEXITCODE -ne 0) {{ throw 'Windows build failed.' }}""")
     if ctest_filter:
         phases.append(rf"""
@@ -415,6 +469,7 @@ $workspaceLock = $null
 try {{
 {LOCK_BLOCK}
 {SYNC_BLOCK}
+{analog_sync}
     # Tests and tools must never read or write the user's real app data.
     $env:RAWLAB_APPDATA_ROOT = Join-Path $incoming 'appdata'
     New-Item -ItemType Directory -Force $env:RAWLAB_APPDATA_ROOT | Out-Null
@@ -438,10 +493,11 @@ Write-Output ("PASS: remote verification in {{0:N0}} s; temporary directory remo
 """
 
 
-def build_script(settings, incoming, rum_args, test_args, ai_denoise=False):
+def build_script(settings, incoming, rum_args, test_args, ai_denoise=False, analog=False):
     """PowerShell for the default build: incremental sync, build.ps1, package the app for download."""
     python_arg = '-Python $python' if settings['python'] else ''
     ai_arg = '-AIDenoise' if ai_denoise else ''
+    analog_sync, analog_arg = analog_parts(analog)
     return f"""
 $ErrorActionPreference = 'Stop'
 {environment_block(settings)}
@@ -451,7 +507,8 @@ $workspaceLock = $null
 try {{
 {LOCK_BLOCK}
 {SYNC_BLOCK}
-& "$workspace/RawLabWindows/build.ps1" -SelfContained @dotnetArgs {python_arg} {ai_arg} {rum_args} {test_args}
+{analog_sync}
+& "$workspace/RawLabWindows/build.ps1" -SelfContained @dotnetArgs {python_arg} {ai_arg} {analog_arg} {rum_args} {test_args}
 if ($LASTEXITCODE -ne 0) {{ throw 'Windows build failed.' }}
 Compress-Archive -Path "$workspace/build/RawLab-Windows/*" -DestinationPath "$incoming/RawLab-Windows.zip"
 Write-Output 'PASS: Windows build and artifact packaging'
@@ -524,6 +581,8 @@ def build_parser():
     parser.add_argument('--no-rum-sdk', action='store_true', help='Offline package without usage analytics')
     parser.add_argument('--ai-denoise', action='store_true',
                         help='Pass -AIDenoise to build.ps1 (compile AI runtime without bundling models)')
+    parser.add_argument('--analog-dir', type=Path,
+                        help='Local private Analog engine repository; its committed HEAD is built as a dev Pro package')
     return parser
 
 
@@ -552,6 +611,11 @@ def validate_args(parser, args):
         parser.error('--raw must point to an existing file')
     if args.rum_sdk_zip is not None and not args.rum_sdk_zip.is_file():
         parser.error('--rum-sdk-zip must point to the vendor archive')
+    if args.analog_dir is not None:
+        if not (args.analog_dir / 'CMakeLists.txt').is_file():
+            parser.error('--analog-dir must point to the private engine repository (with CMakeLists.txt)')
+        if args.verify and not (args.ctest_filter or args.v08_only):
+            parser.error('--analog-dir needs a build: use it with --ctest-filter or --v08-only')
 
 
 def run_remote(settings, script, log_path, incoming):
@@ -601,13 +665,19 @@ def main(argv=None):
             raise SystemExit('Cannot create the remote incoming directory')
         destination = f"{settings['host']}:{incoming}"
         subprocess.run(scp_command(settings, output / 'changes.zip', f'{destination}/changes.zip'), check=True)
+        if args.analog_dir is not None:
+            # 私仓源码归档只在系统临时目录里存活到上传完成；构建模式的 output 在开源工作区里且会保留，不能放这里
+            with tempfile.TemporaryDirectory(prefix='rawlab-analog-') as private:
+                archive = Path(private) / ANALOG_ARCHIVE
+                analog_archive(args.analog_dir, archive)
+                subprocess.run(scp_command(settings, archive, f'{destination}/{ANALOG_ARCHIVE}'), check=True)
         if args.verify:
             raw_name = ''
             if args.raw is not None:
                 raw_name = 'fixture' + args.raw.suffix.lower()
                 subprocess.run(scp_command(settings, args.raw.resolve(), f'{destination}/{raw_name}'), check=True)
             script = verify_script(settings, incoming, args.models, args.ctest_filter, args.v08_only, raw_name,
-                                   ai_denoise=args.ai_denoise)
+                                   ai_denoise=args.ai_denoise, analog=args.analog_dir is not None)
         else:
             rum_args, rum_archive = rum_build_args(args.no_rum_sdk, args.rum_sdk_zip or rum_sdk_cache(root), incoming)
             if rum_archive:
@@ -617,7 +687,8 @@ def main(argv=None):
                 fixture = f'fixture{args.raw.suffix.lower()}'
                 subprocess.run(scp_command(settings, args.raw.resolve(), f'{destination}/{fixture}'), check=True)
                 test_args = f"-Test -RawPath '{incoming}/{fixture}'"
-            script = build_script(settings, incoming, rum_args, test_args, ai_denoise=args.ai_denoise)
+            script = build_script(settings, incoming, rum_args, test_args, ai_denoise=args.ai_denoise,
+                                  analog=args.analog_dir is not None)
         status = run_remote(settings, script, output / 'remote.log', incoming)
         if status:
             raise SystemExit(f'Remote operation failed ({status})' + ('' if args.verify else f'; logs: {output}'))

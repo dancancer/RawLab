@@ -2187,9 +2187,10 @@ sony2fuji_status sony2fuji_point_color_preview_swatch(
     float* out_shifted_rgb
 );
 
-// RawLab Analog host discovery, catalog, offline license & cache trim helpers.
+// RawLab Analog host discovery, assets dir, catalog, offline license & cache trim helpers.
 // Safe no-ops / unavailable status in standalone open-source builds without a provider.
 int32_t sony2fuji_analog_available(uint32_t* out_capabilities);
+int32_t sony2fuji_analog_set_assets_dir(const char* dir);
 int32_t sony2fuji_analog_copy_catalog_json(char** out_json);
 int32_t sony2fuji_analog_copy_license_status_json(char** out_json);
 int32_t sony2fuji_analog_activate_license(const char* token, char** out_status_json);

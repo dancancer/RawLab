@@ -491,6 +491,7 @@ class BuildEnvironmentTests(unittest.TestCase):
             for p in (
                 "LICENSE",
                 "LICENSE-ALIYUN-RUM-EXCEPTION",
+                "LICENSE-RAWLAB-ANALOG-EXCEPTION",
                 "docs/reference/licensing.md",
                 "lutools/third_party/Adobe-DNG-SDK-LICENSE.txt",
                 "lutools/third_party/nlohmann/LICENSE.MIT",
@@ -652,6 +653,7 @@ class BuildEnvironmentTests(unittest.TestCase):
         for p in (
             "LICENSE",
             "LICENSE-ALIYUN-RUM-EXCEPTION",
+            "LICENSE-RAWLAB-ANALOG-EXCEPTION",
             "docs/reference/licensing.md",
             "lutools/third_party/Adobe-DNG-SDK-LICENSE.txt",
             "lutools/third_party/nlohmann/LICENSE.MIT",
@@ -769,6 +771,89 @@ class BuildEnvironmentTests(unittest.TestCase):
             "SDKROOT": "/unused/sdk",
         })
         return scripts, ort_root, model_dir, cmake_log, probe_log, env
+
+    def _run_analog_build(self, root: Path, *, release: bool, analog: bool, pubkeys: str = ""):
+        """Run build.sh in the fake workspace with the Analog engine on or off; return the result and logs."""
+        scripts, _ort, _model, cmake_log, _probe, env = self._prepare_fake_mac_build_workspace(root)
+        tools = root / "tools"
+        swiftc_log, check_log = root / "swiftc.log", root / "check.log"
+        (tools / "swiftc").write_text(
+            f'#!/bin/bash\nprintf "%s\\n" "$*" >> "{swiftc_log}"\n'
+            "out=''\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) out=\"$2\"; shift 2 ;; *) shift ;; esac; done\n"
+            'mkdir -p "$(dirname "$out")"\ntouch "$out"\nchmod +x "$out"\n')
+        (tools / "install_name_tool").write_text(f'#!/bin/sh\necho "$@" >> "{root / "install_name.log"}"\n')
+        (tools / "install_name_tool").chmod(0o755)
+        (root / "scripts/release/check_analog_engine.py").write_text(
+            f"import sys\nopen({str(check_log)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n")
+        engine = root / "lutools/build-macos/rawlab_analog/librawlab_analog.dylib"
+        engine.parent.mkdir(parents=True)
+        engine.write_text("fake-engine\n")
+        analog_dir = root / "analog-private"
+        (analog_dir / "assets").mkdir(parents=True)
+        for name in ("diffusion_catalog.roptics", "film_pack_v3.rfilm"):
+            (analog_dir / "assets" / name).write_text("asset\n")
+        app = root / "out/RawLab Mac.app"
+        env = {**env, "RAWLAB_APP_PATH": str(app)}
+        if analog:
+            env["RAWLAB_ANALOG_DIR"] = str(analog_dir)
+        if pubkeys:
+            env["RAWLAB_ANALOG_ROOT_PUBKEYS"] = pubkeys
+        if release:
+            env.update({"RAWLAB_RELEASE": "1", "RAWLAB_CODESIGN_IDENTITY": "fake-release-cert",
+                        "RAWLAB_SPARKLE_PUBLIC_KEY": base64.b64encode(bytes(32)).decode(),
+                        "RAWLAB_UPDATE_CERTIFICATE_SHA256": "a" * 64,
+                        "RAWLAB_ONNXRUNTIME_ROOT": str(_ort),
+                        "RAWLAB_RELEASE_ZIP": str(root / "out/release.zip")})
+        result = subprocess.run(["bash", str(scripts / "build.sh")], cwd=root, env=env,
+                                capture_output=True, text=True)
+        def lines(path):
+            return path.read_text().splitlines() if path.exists() else []
+        return result, lines(cmake_log), lines(swiftc_log), lines(check_log), app, engine
+
+    def test_pro_release_requires_root_pubkeys(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result, cmake_calls, _, _, _, _ = self._run_analog_build(
+                Path(directory), release=True, analog=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("RAWLAB_ANALOG_ROOT_PUBKEYS is required for a Pro release build", result.stderr)
+            self.assertEqual(cmake_calls, [], "nothing may be built before the refusal")
+
+    @unittest.skipUnless(Path("/usr/libexec/PlistBuddy").exists(), "macOS plist tooling is required")
+    def test_pro_dev_build_passes_explicit_dev_flags(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result, cmake_calls, swiftc_calls, _, app, engine = self._run_analog_build(
+                Path(directory), release=False, analog=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            args = cmake_calls[0].split()
+            self.assertIn("-DRAWLAB_ANALOG_OFFICIAL_BUILD=OFF", args)
+            self.assertIn("-DRAWLAB_ANALOG_ROOT_PUBKEYS=", args)
+            self.assertTrue((app / "Contents/Frameworks/librawlab_analog.dylib").is_file())
+            self.assertIn("-id @rpath/librawlab_analog.dylib", (Path(directory) / "install_name.log").read_text())
+            self.assertNotIn("librawlab_analog.a", swiftc_calls[0])
+
+    @unittest.skipUnless(Path("/usr/libexec/PlistBuddy").exists(), "macOS plist tooling is required")
+    def test_pro_release_passes_official_flags(self):
+        keys = "root-a:" + "a" * 64 + ",root-b:" + "b" * 64
+        with tempfile.TemporaryDirectory() as directory:
+            result, cmake_calls, _, check_calls, app, _ = self._run_analog_build(
+                Path(directory), release=True, analog=True, pubkeys=keys)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            args = cmake_calls[0].split()
+            self.assertIn("-DRAWLAB_ANALOG_OFFICIAL_BUILD=ON", args)
+            self.assertIn(f"-DRAWLAB_ANALOG_ROOT_PUBKEYS={keys}", args)
+            self.assertEqual(check_calls, [
+                f"--expect official --roots {keys} {app}/Contents/Frameworks/librawlab_analog.dylib"])
+
+    @unittest.skipUnless(Path("/usr/libexec/PlistBuddy").exists(), "macOS plist tooling is required")
+    def test_oss_build_passes_no_official_flags(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result, cmake_calls, swiftc_calls, check_calls, app, _ = self._run_analog_build(
+                Path(directory), release=False, analog=False)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn("RAWLAB_ANALOG_OFFICIAL_BUILD", cmake_calls[0])
+            self.assertNotIn("RAWLAB_ANALOG_ROOT_PUBKEYS", cmake_calls[0])
+            self.assertFalse((app / "Contents/Frameworks/librawlab_analog.dylib").exists())
+            self.assertEqual(check_calls, [])
 
     @unittest.skipUnless(Path("/usr/libexec/PlistBuddy").exists(), "macOS plist tooling is required")
     def test_ai_runtime_build_without_model_and_non_release_opt_in_bundling(self):

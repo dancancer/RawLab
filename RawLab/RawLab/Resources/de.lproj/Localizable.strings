@@ -667,6 +667,7 @@
 "无法创建新的预设标识，请重试。" = "Es konnte keine neue Vorgabenkennung erstellt werden. Versuchen Sie es erneut.";
 "无法加入最近打开：%@" = "Konnte nicht zu den zuletzt geöffneten Fotos hinzugefügt werden: %@";
 "无法取得 RAW 原片，请在系统设置中授权访问这张照片后重试。" = "Das originale RAW konnte nicht abgerufen werden. Erlauben Sie in den Systemeinstellungen den Zugriff auf dieses Foto und versuchen Sie es erneut.";
+"无法在本机安全保存授权码，请稍后重试。" = "Der Lizenzschlüssel konnte auf diesem Gerät nicht sicher gespeichert werden. Versuchen Sie es später erneut.";
 "无法导出诊断包。" = "Das Diagnosepaket konnte nicht exportiert werden.";
 "无法导出错误日志。" = "Das Fehlerprotokoll konnte nicht exportiert werden.";
 "无法恢复编辑草稿，已保留已应用的调整。" = "Der Bearbeitungsentwurf konnte nicht wiederhergestellt werden; die angewendeten Anpassungen wurden beibehalten.";

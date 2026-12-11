@@ -10,7 +10,7 @@
 
 1. **环境变量配置**：`"$HOME/.config/rawlab/release-env.sh"`
    - 发布启动时直接执行 `source "$HOME/.config/rawlab/release-env.sh"` 加载（仅导出路径与公开身份/SHA-256 指纹，不含私钥或口令明文）。
-   - 涵盖标准变量：`RAWLAB_CODESIGN_IDENTITY`、`RAWLAB_CODESIGN_KEYCHAIN`、`RAWLAB_CODESIGN_KEYCHAIN_PW_FILE`、`RAWLAB_UPDATE_CERTIFICATE_SHA256`、`RAWLAB_SPARKLE_PUBLIC_KEY`、`RAWLAB_SPARKLE_CACHE`、`SPARKLE_BIN`、`SPARKLE_PRIVATE_KEY_FILE`、`RAWLAB_ONNXRUNTIME_ROOT`、`RAWLAB_RELEASE_KEYSTORE`、`RAWLAB_RELEASE_PASSWORD_FILE`、`RAWLAB_RELEASE_KEY_ALIAS`、`RAWLAB_ANDROID_CERT_SHA256`、`WINDOWS_TRUST_JSON`、`WINDOWS_PRIVATE_PEM`（若仍导出 `RAWLAB_DUALDN_MODEL_DIR` / `RAWLAB_DUALDN_MANIFEST_SHA256`，正式发布构建不再要求模型输入，仅在提供 `RAWLAB_DUALDN_MODEL_DIR` 时做构建期校验且不打包进正式产物；Windows GPU 冒烟脚本继续从包外传入外部模型目录）。
+   - 涵盖标准变量：`RAWLAB_CODESIGN_IDENTITY`、`RAWLAB_CODESIGN_KEYCHAIN`、`RAWLAB_CODESIGN_KEYCHAIN_PW_FILE`、`RAWLAB_UPDATE_CERTIFICATE_SHA256`、`RAWLAB_SPARKLE_PUBLIC_KEY`、`RAWLAB_SPARKLE_CACHE`、`SPARKLE_BIN`、`SPARKLE_PRIVATE_KEY_FILE`、`RAWLAB_ONNXRUNTIME_ROOT`、`RAWLAB_ANALOG_DIR`、`RAWLAB_ANALOG_ROOT_PUBKEYS`（只放 root-a、root-b 两个根公钥，格式 `root-a:<64 hex>,root-b:<64 hex>`，绝不放私钥；密钥仪式完成前 Pro 发布构建会按设计在编译前失败）、`RAWLAB_RELEASE_KEYSTORE`、`RAWLAB_RELEASE_PASSWORD_FILE`、`RAWLAB_RELEASE_KEY_ALIAS`、`RAWLAB_ANDROID_CERT_SHA256`、`WINDOWS_TRUST_JSON`、`WINDOWS_PRIVATE_PEM`（若仍导出 `RAWLAB_DUALDN_MODEL_DIR` / `RAWLAB_DUALDN_MANIFEST_SHA256`，正式发布构建不再要求模型输入，仅在提供 `RAWLAB_DUALDN_MODEL_DIR` 时做构建期校验且不打包进正式产物；Windows GPU 冒烟脚本继续从包外传入外部模型目录）。
 2. **远端主机与设备指南**：`"$HOME/.config/rawlab/release-hosts.md"`
    - 记录 Windows 打包/签名机（`Paul-dev`）、Windows 物理独显测试机（`DESKTOP-216`）、macOS 二机验签机（`Mac-mini.lan`）、完整 Xcode `DEVELOPER_DIR`、Android AVD/物理设备与局域网缓存绕行细节。
 
@@ -43,7 +43,7 @@
 
 > **外置 AI 模型说明**：桌面端正式发布包均**不包含** DualDn / Restormer 模型权重，仅随包提供推理运行时（ONNX Runtime / DirectML）与 `ai-model-catalog.json`。首次使用 AI 降噪时需由用户在应用内手动触发一次下载；从早期内置模型版本升级的用户同样需要执行一次应用内下载。Intel macOS 包不含 AI 运行时与模型。
 >
-> **RawLab Analog（Pro / OSS 双态打包约定）**：开源仓库自身不包含任何私有光学/胶片实现或加密资产，源码归档 `RawLab-<version>-source.tar.gz` 始终为纯净开源快照。官方发布版如需内置 RawLab Analog 物理光学柔光与胶片显影引擎，在四端构建时统一通过可选外部目录 `RAWLAB_ANALOG_DIR`（Windows 亦可通过 `-AnalogDir`）注入；未设置时四端脚本均会先清除旧 `AnalogAssets` 目录并硬性断言产物中不含任何 `AnalogAssets`（纯 OSS 构建），设置时则硬性断言 `AnalogAssets/{diffusion_catalog.roptics,film_pack_v3.rfilm}` 非空存在（Android 额外校验 APK 内 `ZIP_STORED` 非压缩存储；iOS 在 OSS 与 Pro 双态下均校验双切片导出公共 C ABI 符号 `_sony2fuji_analog_available`，OSS 下为空操作桩）。
+> **RawLab Analog（Pro / OSS 双态打包约定）**：开源仓库自身不包含任何私有光学/胶片实现或加密资产，源码归档 `RawLab-<version>-source.tar.gz` 始终为纯净开源快照。官方发布版如需内置 RawLab Analog 物理光学柔光与胶片显影引擎，在四端构建时统一通过可选外部目录 `RAWLAB_ANALOG_DIR`（Windows 亦可通过 `-AnalogDir`）注入；引擎以独立动态库形式随包（macOS 为 `Contents/Frameworks/librawlab_analog.dylib`，Windows 为与 `sony2fuji.dll` 同目录的 `rawlab_analog.dll`，Android 为 APK 内每个 ABI 的 `lib/<abi>/librawlab_analog.so`，从 `nativeLibraryDir` 加载），核心在运行时加载，主程序不链接引擎。未设置 `RAWLAB_ANALOG_DIR` 时（开源包），脚本先清除旧 `AnalogAssets` 目录，并硬性断言产物中既不含引擎库也不含任何 `AnalogAssets`；设置时则硬性断言引擎库与 `AnalogAssets/{diffusion_catalog.roptics,film_pack_v3.rfilm}` 非空存在，正式包还要核对引擎的构建标记（正式构建标志与两个根公钥）：macOS 与 Android 用 `scripts/release/check_analog_engine.py --expect official --roots "$RAWLAB_ANALOG_ROOT_PUBKEYS"`，Windows 由 `build.ps1` 的 `Assert-ReleaseAnalogEngine` 按同一套规则与报错文字核对（发布机只有 Windows PowerShell，不依赖 Python）。（Android 额外校验 APK 内 `ZIP_STORED` 非压缩存储；iOS 在 OSS 与 Pro 双态下均校验双切片导出公共 C ABI 符号 `_sony2fuji_analog_available`，OSS 下为空操作桩。）
 >
 > **禁止上传的文件**：Velopack 附带生成的 `RawLab.Desktop-stable-Portable.zip`、`RELEASES-stable`、`releases.stable.json`、`assets.stable.json` 严禁上传至 GitHub Release；仅在确认仅更新部分平台的热修复发布中，按 [桌面端发布 SOP](desktop-release.md#acceptance-and-publication) 完整保留并校验 `appcast-arm64.xml`、`appcast-x86_64.xml` 与 `windows-stable.json`。
 
@@ -84,6 +84,7 @@
 1. 在 `set +x` 下加载 `"$HOME/.config/rawlab/release-env.sh"`，解锁 `$RAWLAB_CODESIGN_KEYCHAIN` 并将其加入当前用户钥匙串搜索列表。
 2. **构建 `arm64`**（独立 `RAWLAB_BUILD_DIR`）：
    - 设置 `RAWLAB_RELEASE=1 RAWLAB_ARCH=arm64 RAWLAB_DUALDN=1 RAWLAB_ONNXRUNTIME_ROOT=... RAWLAB_RELEASE_ZIP="$DIST/RawLab-Mac-$VERSION-arm64.zip"`，执行 `bash RawLabMac/build.sh`（不再要求 `RAWLAB_DUALDN_MODEL_DIR` / `RAWLAB_DUALDN_MANIFEST_SHA256`；若 `release-env.sh` 仍导出了 `RAWLAB_DUALDN_MODEL_DIR`，仅做构建期 `dualdn_probe --validate` 校验，不向应用包复制任何模型文件，且打包前会硬性校验 `Contents/Resources/AI/DualDn` 不存在、`Contents/Resources/ai-model-catalog.json` 存在）。
+   - 带 `RAWLAB_ANALOG_DIR` 的 Pro 发布构建要求 `RAWLAB_ANALOG_ROOT_PUBKEYS` 已导出（缺失则 `build.sh` 在编译前以退出码 2 失败），CMake 会收到 `-DRAWLAB_ANALOG_OFFICIAL_BUILD=ON -DRAWLAB_ANALOG_ROOT_PUBKEYS=...`；打包后 `build.sh` 自动执行 `python3 scripts/release/check_analog_engine.py --expect official --roots "$RAWLAB_ANALOG_ROOT_PUBKEYS" "<app>/Contents/Frameworks/librawlab_analog.dylib"`，输出 `PASS` 才算通过。非发布的 Pro 构建显式传 `-DRAWLAB_ANALOG_OFFICIAL_BUILD=OFF -DRAWLAB_ANALOG_ROOT_PUBKEYS=`。
    - 运行 `python3 scripts/release/macos_appcast.py` 生成 `$DIST/appcast-arm64.xml`，随后用 `swift scripts/release/verify-sparkle.swift "$RAWLAB_SPARKLE_PUBLIC_KEY" "$DIST/appcast-arm64.xml" feed` 验签。
 3. **构建 `x86_64`**（独立 `RAWLAB_BUILD_DIR`，**必须显式清除 AI 环境变量**）：
    - 使用 `env -u RAWLAB_DUALDN_MODEL_DIR -u RAWLAB_DUALDN_MANIFEST_SHA256 -u RAWLAB_ONNXRUNTIME_ROOT RAWLAB_RELEASE=1 RAWLAB_ARCH=x86_64 RAWLAB_DUALDN=0` 执行 `bash RawLabMac/build.sh`。
@@ -108,6 +109,9 @@
      `-OnnxRuntimeRoot` 直接传 `E:\RawLabCI\cache\onnxruntime\windows-directml-1.23.0\installed`。
    - 清理源码树前先用 `cmd /c rmdir "$src\.cache\shared"` 只删除联接本身；**不要**对联接执行 `Remove-Item -Recurse`（Windows PowerShell 5.1 会顺着联接删掉共享缓存内容）。
 2. 调用 `RawLabWindows/build.ps1 -ReleasePackage`（传入 `-DotNet`、`-UpdateTrustFile`、`-OnnxRuntimeRoot`、`-ReleaseOutput`；不再需要 `-DualDnModel` 与 `-DualDnManifestSha256`，即使传入 `-DualDnModel` 也仅用于构建期校验，不会进入产物）。
+   - **Pro 正式包**：在本机用 `git -C <私仓> archive --format=tar -o rawlab-analog-<提交号>.tar <提交号>` 导出与其他平台同一个私仓提交（只含已跟踪文件，不带本地改动和构建产物），传到发布机解压到干净目录，再给 `build.ps1` 追加 `-AnalogDir <解压目录>` 与 `-AnalogRootPubkeys "$RAWLAB_ANALOG_ROOT_PUBKEYS"`（在本机组装远端命令时展开 `release-env.sh` 导出的值，只含 root-a、root-b 两个根公钥；也可在发布机会话里设置 `$env:RAWLAB_ANALOG_ROOT_PUBKEYS`，`build.ps1` 缺省读取它）。
+   - 缺公钥时 `build.ps1` 在任何编译之前报错 `AnalogRootPubkeys (or RAWLAB_ANALOG_ROOT_PUBKEYS) is required for a Pro release package`。CMake 收到 `-DRAWLAB_ANALOG_OFFICIAL_BUILD=ON -DRAWLAB_ANALOG_ROOT_PUBKEYS=...`；构建出的 `rawlab_analog.dll` 复制到 `out\publish\`（与 `sony2fuji.dll` 同目录）。调用 `vpk.exe` 前，`build.ps1` 硬性校验引擎与 `AnalogAssets` 两份资产非空存在，再由 `Assert-ReleaseAnalogEngine` 核对构建标记（`official=1`，根公钥与传入值逐字相同），输出 `PASS ...rawlab_analog.dll: official=1 roots=root-a,root-b` 才算通过。私仓提交号记入 `BUILD-PROVENANCE.json`。
+   - 开源包不传 `-AnalogDir`（也不设置 `RAWLAB_ANALOG_DIR`），产物里出现 `rawlab_analog.dll` 或 `AnalogAssets` 即失败。非发布的 Pro 构建（包括 `build-remote.py --analog-dir`）固定传 `-DRAWLAB_ANALOG_OFFICIAL_BUILD=OFF -DRAWLAB_ANALOG_ROOT_PUBKEYS=`，不依赖 CMake 缓存。
 3. 校验 `out\publish\RawLab.exe` 的 `FileVersion` / `ProductVersion` 与 `Shared/version.json` 一致，并确认 `out\publish\AI\DualDn` 不存在且 `out\publish\ai-model-catalog.json` 存在（`build.ps1` 在调用 `vpk.exe` 前也会硬性校验）。
 4. 在 Windows 上签名并校验 `windows-stable.json`（因 `UpdatePackageVerifier` 需读取 PE `FileVersionInfo`，必须在 Windows 主机执行）：
    - 仅在签名命令的 `try { ... } finally { Remove-Item ... -Force }` 内临时传入 `$WINDOWS_PRIVATE_PEM`，有效期设 `365` 天、`MinimumVersion` 按兼容基线设置（当前 `0.9.0`）；完成后核实 `Test-Path` 为 `False`，再运行 `update-manifest verify`。
@@ -124,9 +128,11 @@
    - 将共享缓存 `.cache/shared/macos-sources/` 与 `.cache/shared/hdr-codecs/` 中已校验归档解压至临时源码目录；
    - 创建临时 `GRADLE_USER_HOME`（软链 `~/.gradle/{caches,wrapper,native,android}`）并通过 `init.d/*.gradle` 向 `android.defaultConfig.externalNativeBuild.cmake.arguments` 注入各 `-DFETCHCONTENT_SOURCE_DIR_*` 与 `-DRAWLAB_*_CACHE`；同时导出 `RAWLAB_ANDROID_SOURCE_CACHE`、`RAWLAB_SOURCE_ARCHIVE_CACHE`、`RAWLAB_HDR_SOURCE_CACHE`、`RAWLAB_LENS_SOURCE_CACHE`。
 3. 导出 `JAVA_HOME`、`ANDROID_HOME`、`RAWLAB_RELEASE_KEYSTORE`、`RAWLAB_RELEASE_PASSWORD_FILE` 后运行 `bash RawLabAndroid/scripts/build-release.sh`，确认：
+   - **Pro 正式包**另外导出 `RAWLAB_ANALOG_DIR`（私仓目录）与 `RAWLAB_ANALOG_ROOT_PUBKEYS`。缺公钥时脚本在检查 keystore 与任何构建之前以退出码 2 报错 `RAWLAB_ANALOG_ROOT_PUBKEYS is required for a Pro release build`；脚本给 Gradle 传 `-PrawlabAnalogOfficial=true -PrawlabAnalogRootPubkeys=...`，Gradle 再给 CMake 传 `-DRAWLAB_ANALOG_OFFICIAL_BUILD=ON -DRAWLAB_ANALOG_ROOT_PUBKEYS=...`（直接调用 Gradle 时也可用环境变量 `RAWLAB_ANALOG_OFFICIAL_BUILD=true` 与 `RAWLAB_ANALOG_ROOT_PUBKEYS`；正式但缺公钥时 Gradle 在配置阶段报错 `rawlabAnalogRootPubkeys (or RAWLAB_ANALOG_ROOT_PUBKEYS) is required when rawlabAnalogOfficial=true`）。签名前硬性校验未签名 APK 里 `lib/arm64-v8a/librawlab_analog.so` 与 `lib/x86_64/librawlab_analog.so` 都非空存在，再用 `python3 scripts/release/check_analog_engine.py --expect official --roots "$RAWLAB_ANALOG_ROOT_PUBKEYS" "<APK>!lib/arm64-v8a/librawlab_analog.so" "<APK>!lib/x86_64/librawlab_analog.so"` 核对构建标记，两行都输出 `PASS` 才继续签名；
+   - 开源包不设置 `RAWLAB_ANALOG_DIR`，脚本传 `-PrawlabAnalogOfficial=false`；APK 中出现任何以 `/librawlab_analog.so` 结尾的条目或 `assets/AnalogAssets/` 即失败。未声明正式的 Pro 构建（`rawlabAnalogOfficial` 不为 `true`，如 `./gradlew -PrawlabAnalogDir=<私仓> :app:assembleDebug`）固定给 CMake 传 `-DRAWLAB_ANALOG_OFFICIAL_BUILD=OFF`（Gradle 也写了空的 `-DRAWLAB_ANALOG_ROOT_PUBKEYS=`，但 AGP 会丢弃值为空的 `-D` 参数；参数不同的配置各用一个 `.cxx` 构建目录，开发构建不会沿用正式构建缓存里的公钥）；
    - Release APK DEX 包含全部 RawLab 与 RUM JNI 类定义；
    - `apksigner` 证书 SHA-256 严格匹配 `$RAWLAB_ANDROID_CERT_SHA256`；
-   - 全部 `.so` 通过 16 KiB 对齐检查。
+   - 全部 `.so`（Pro 包含引擎 `librawlab_analog.so`）通过 16 KiB 对齐检查。
 4. 运行正式包模拟器冷启动冒烟（**严禁对真机运行以免卸载用户数据**）：
    ```bash
    ANDROID_HOME="$HOME/Library/Android/sdk" \

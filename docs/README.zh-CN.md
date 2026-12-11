@@ -224,6 +224,6 @@ bash lutools/build.sh ios
 
 ## 开源许可
 
-Copyright (c) 2026 RawLab contributors。本项目原创代码采用 [GNU General Public License v3.0 only](../LICENSE)（`GPL-3.0-only`），并依据 GPLv3 第 7 节提供范围明确的[阿里云 RUM SDK 链接例外](../LICENSE-ALIYUN-RUM-EXCEPTION)。第三方依赖库、胶片 LUT、AI 降噪模型与其他附带资源均保留其原有许可证与版权声明，详见[许可与归属说明](reference/licensing.md)。
+Copyright (c) 2026 RawLab contributors。本项目原创代码采用 [GNU General Public License v3.0 only](../LICENSE)（`GPL-3.0-only`），并依据 GPLv3 第 7 节提供范围明确的[阿里云 RUM SDK 链接例外](../LICENSE-ALIYUN-RUM-EXCEPTION)和 [RawLab 官方模块链接例外](../LICENSE-RAWLAB-ANALOG-EXCEPTION)。后者覆盖官方闭源模块（目前是 RawLab Analog 引擎）与 Google Play Billing Library，只涉及 RawLab 自有原创代码，不涉及第三方代码；引擎是单独的动态库，运行时加载，核心与 LGPL 库全部由开源代码构建，用户可以替换 LGPL 库后重新构建；开源构建不含任何闭源模块。第三方依赖库、胶片 LUT、AI 降噪模型与其他附带资源均保留其原有许可证与版权声明，详见[许可与归属说明](reference/licensing.md)。
 
 RawLab 为独立开源项目，与富士（Fujifilm）、索尼（Sony）或其他任何相机厂商均无关联或授权关系，所提供的胶片外观不承诺与相机机身直出 JPEG 完全一致。

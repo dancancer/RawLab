@@ -696,6 +696,7 @@
 "无法创建处理会话" = "Impossible de créer une session de traitement";
 "无法创建新的预设标识，请重试。" = "Impossible de créer un nouvel identifiant de préréglage. Réessayez.";
 "无法删除已下载的模型文件，请重试。" = "Impossible de supprimer les fichiers de modèles téléchargés. Veuillez réessayer.";
+"无法在本机安全保存授权码，请稍后重试。" = "Impossible d’enregistrer la clé de licence de façon sécurisée sur cet appareil. Réessayez plus tard.";
 "无法导出诊断包。" = "Impossible d’exporter l’archive de diagnostic.";
 "无法恢复调整：%@" = "Impossible de restaurer les ajustements : %@";
 "无法显示处理结果" = "Impossible d'afficher les résultats du traitement";

@@ -308,7 +308,13 @@ explicitly export or upload a bundle; see the
 Copyright (c) 2026 RawLab contributors. The project's original code is licensed
 under the [GNU General Public License v3.0 only](LICENSE) (`GPL-3.0-only`), with
 a narrow [Alibaba Cloud RUM SDK linking exception](LICENSE-ALIYUN-RUM-EXCEPTION)
-under GPLv3 section 7. Third-party libraries, LUTs, AI models and other bundled
+and the [RawLab Official Modules Linking Exception](LICENSE-RAWLAB-ANALOG-EXCEPTION),
+both under GPLv3 section 7. The second one covers official closed-source RawLab
+modules (currently the RawLab Analog engine) and the Google Play Billing
+Library; it covers only RawLab's original code, not third-party code. The engine
+is a separate dynamic library loaded at runtime; the core and its LGPL libraries
+are built entirely from open source, so users can replace an LGPL library and
+rebuild. Open-source builds contain no closed-source module. Third-party libraries, LUTs, AI models and other bundled
 assets keep their own licenses; see [licensing and attribution](docs/reference/licensing.md).
 
 RawLab is an independent project. It is not affiliated with or endorsed by

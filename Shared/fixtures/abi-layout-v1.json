@@ -2396,6 +2396,12 @@
       "symbol": "sony2fuji_analog_available"
     },
     {
+      "name": "sony2fuji_analog_set_assets_dir",
+      "return_type": "int32_t",
+      "params": ["const char*"],
+      "symbol": "sony2fuji_analog_set_assets_dir"
+    },
+    {
       "name": "sony2fuji_analog_copy_catalog_json",
       "return_type": "int32_t",
       "params": ["char**"],

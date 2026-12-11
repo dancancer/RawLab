@@ -50,7 +50,7 @@ CLIENT_DIRECTORIES = {"RawLab/": "ios", "RawLabMac/": "macos",
                       "RawLabWindows/": "windows", "RawLabAndroid/": "android"}
 CLIENT_FILES = {"global.json": "windows"}
 SHARED_PREFIXES = ("lutools/", "Shared/", "scripts/", "tests/", ".github/workflows/")
-SHARED_FILES = {".gitattributes", "LICENSE", "LICENSE-ALIYUN-RUM-EXCEPTION", ".github/actionlint.yaml"}
+SHARED_FILES = {".gitattributes", "LICENSE", "LICENSE-ALIYUN-RUM-EXCEPTION", "LICENSE-RAWLAB-ANALOG-EXCEPTION", ".github/actionlint.yaml"}
 # Inputs of the core CTest row outside lutools/: looks and externalized assets the tests read,
 # CTest drivers and their Python requirements, the row's Rust and dependency-cache helpers, and
 # the scripts RawLabMac/build.sh runs up to the core build (RAWLAB_CORE_ONLY skips the Sparkle and

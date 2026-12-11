@@ -16,7 +16,7 @@ Software Foundation. It is distributed without any warranty, including the
 implied warranties of merchantability or fitness for a particular purpose.
 
 Release packages include `RawLab-GPL-3.0.txt`,
-`RawLab-Aliyun-RUM-Exception.txt` and this notice. The release tag identifies
+`RawLab-Aliyun-RUM-Exception.txt`, `RawLab-Analog-Exception.txt` and this notice. The release tag identifies
 the corresponding project source; the release source archive also includes
 pinned native dependency sources and the scripts needed to rebuild them,
 subject to the narrow exception below. Signing keys, build-machine
@@ -49,6 +49,25 @@ explicit opt-out produces a release package without them. The copyright holder
 has taken responsibility for confirming each vendor SDK's redistribution terms;
 until written confirmation exists, the packaged notices state that those terms
 are pending. The exception itself still grants no rights in the SDKs.
+
+## RawLab Official Modules Linking Exception
+
+The [RawLab Official Modules Linking Exception](../../LICENSE-RAWLAB-ANALOG-EXCEPTION)
+is an additional permission under GPLv3 section 7, version 1.0 dated
+11 December 2026. GPLv3 remains the base license. It covers only RawLab's
+original code, and only for linking with Official Modules (closed-source
+modules published by the RawLab copyright holders under the RawLab name and
+loaded through the Program's public extension interfaces; currently the RawLab
+Analog engine) and the Google Play Billing Library used by Android builds
+distributed through Google Play. It does not cover third-party code, and
+modules from anyone else are not Official Modules.
+
+The RawLab Analog engine is a separate dynamic library loaded at runtime. The
+core and its LGPL libraries are built entirely from open-source code, so users
+can replace an LGPL library and rebuild. Open-source builds contain no
+closed-source module. The exception grants no rights in the Covered Components,
+and their own licenses, notices and source obligations still apply. macOS,
+Windows and Android packages include it as `RawLab-Analog-Exception.txt`.
 
 ## Third-Party Code and Resources
 
