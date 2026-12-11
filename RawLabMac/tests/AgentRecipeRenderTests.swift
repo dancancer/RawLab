@@ -376,7 +376,7 @@ struct AgentRecipeRenderTests {
                     }
                 }
             }
-            for id in ["EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65", "RawLab_camera_contax_nd_std_sRGB_v1", "RawLab_look_2383_sRGB_v1"] {
+            for id in ["EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65", "RawLab_look_portra_400_sRGB_v1", "RawLab_look_2383_sRGB_v1"] {
                 guard let look = BundledLook.find(id) else { throw fail("Missing catalog identity: \(id)") }
                 let file = repository.appendingPathComponent("Shared/BundledLooks/" + look.fileName)
                 let settings = Adjustments()

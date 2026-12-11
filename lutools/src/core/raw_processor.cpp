@@ -1,5 +1,6 @@
 #include "sony2fuji/raw_processor.h"
 #include "raw_processor_roi.h"
+#include "raw_demosaic_quality.h"
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/dcp_compiler.h"
 #include "preview_exposure.h"
@@ -73,6 +74,11 @@ namespace sony2fuji {
 namespace {
 // Private LibRaw option used by the Sony DefaultCrop backport in patch-libraw.cmake.
 constexpr unsigned kLegacySonyCrop = 1u << 31;
+
+bool validBayerDemosaic(BayerDemosaicMethod method) {
+    return method == BayerDemosaicMethod::Legacy || method == BayerDemosaicMethod::VNG ||
+        method == BayerDemosaicMethod::DHT || method == BayerDemosaicMethod::AAHD;
+}
 
 ErrorCode decodeError(int ret) {
     if (ret == LIBRAW_FILE_UNSUPPORTED) return ErrorCode::InvalidFormat;
@@ -315,9 +321,7 @@ public:
         if (options.rawNoiseReduction < 0 || options.rawNoiseReduction > 2 ||
             (options.rawNoiseReduction > 0 && !supportsNoiseReduction()))
             return ErrorCode::InvalidFormat;
-        if (options.bayerDemosaic != BayerDemosaicMethod::Legacy &&
-            options.bayerDemosaic != BayerDemosaicMethod::VNG && options.bayerDemosaic != BayerDemosaicMethod::DHT)
-            return ErrorCode::InvalidFormat;
+        if (!validBayerDemosaic(options.bayerDemosaic)) return ErrorCode::InvalidFormat;
         if (options.outputBitsPerSample != 8 && options.outputBitsPerSample != 16)
             return ErrorCode::InvalidFormat;
         if (!std::isfinite(options.exposure) || !std::isfinite(options.brightness) ||
@@ -460,9 +464,10 @@ public:
         RawCancellationScope cancellationScope(*rawProcessor_);
         outBaselineEV = 0.0f;
         if (filepath_.empty() || !sourceReady_) return ErrorCode::FileNotFound;
-        if (options.bayerDemosaic != BayerDemosaicMethod::Legacy &&
-            options.bayerDemosaic != BayerDemosaicMethod::VNG && options.bayerDemosaic != BayerDemosaicMethod::DHT)
+        if (options.rawNoiseReduction < 0 || options.rawNoiseReduction > 2 ||
+            (options.rawNoiseReduction > 0 && !supportsNoiseReduction()))
             return ErrorCode::InvalidFormat;
+        if (!validBayerDemosaic(options.bayerDemosaic)) return ErrorCode::InvalidFormat;
         if (options.x3fMode != X3fMode::Legacy && options.x3fMode != X3fMode::Normal) return ErrorCode::InvalidFormat;
         const bool x3fSignature = options.x3fMode == X3fMode::Normal && hasX3fSignature(filepath_);
         if (options.x3fMode == X3fMode::Normal && !x3fSignature &&
@@ -479,7 +484,7 @@ public:
         float green = 0.0f;
         const float unusedMul[4]{};
         const ErrorCode runResult = runDcrawProcess(options, /*cameraWB=*/true, /*autoWB=*/false, /*customWB=*/false,
-            unusedMul, /*halfSize=*/options.halfSize && bayerSource_ && options.rawNoiseReduction == 0, /*rawNoiseReduction=*/0,
+            unusedMul, /*halfSize=*/options.halfSize && bayerSource_ && options.rawNoiseReduction == 0, options.rawNoiseReduction,
             nullptr, nullptr, width, height, channels, green);
         if (runResult != ErrorCode::Success) return runResult;
 
@@ -922,8 +927,7 @@ public:
             }
             params.half_size = 0;
             params.fbdd_noiserd = 0;
-            params.user_qual = bayerSource_ && options.bayerDemosaic != BayerDemosaicMethod::Legacy ?
-                (options.bayerDemosaic == BayerDemosaicMethod::VNG ? 1 : 11) : -1;
+            params.user_qual = detail::libRawBayerQuality(bayerSource_, fujiRotate_, options.bayerDemosaic);
             params.use_camera_matrix = 3;
             params.output_color = 0;
             params.output_bps = 16;
@@ -1163,8 +1167,7 @@ private:
         const ErrorCode identificationResult = ensureIdentificationMode(cameraWB, autoWB);
         if (identificationResult != ErrorCode::Success) return identificationResult;
         // 非 Bayer 必须重置，避免复用处理器时把 X-Trans 误送入 VNG。
-        params.user_qual = bayerSource_ && options.bayerDemosaic != BayerDemosaicMethod::Legacy ?
-            (options.bayerDemosaic == BayerDemosaicMethod::VNG ? 1 : 11) : -1;
+        params.user_qual = detail::libRawBayerQuality(bayerSource_, fujiRotate_, options.bayerDemosaic);
         params.use_camera_matrix = 3;
         params.use_camera_wb = cameraWB ? 1 : 0;
         params.use_auto_wb = autoWB ? 1 : 0;

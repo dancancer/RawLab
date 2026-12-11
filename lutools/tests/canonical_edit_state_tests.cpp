@@ -228,6 +228,29 @@ void testOptionalFieldsAndStrictSeparation() {
         "SessionState should accept minimal processing-only JSON", __FILE__, __LINE__);
     require(!state.isHdr && state.processingVersion == ProcessingVersion::BasicV3 && state.aiDenoiseBlend == 1.0f,
         "Minimal processing-only defaults mismatch", __FILE__, __LINE__);
+    for (const int version : {3, 4, 5}) {
+        const auto expected = static_cast<ProcessingVersion>(version);
+        CanonicalEditState versioned;
+        const bool parsed = parseCanonicalEditState(Json({
+            {"processing", {{"family", "rawlab"}, {"version", version}, {"quality", "standard"}}}
+        }).dump(), versioned, err, {RecipeParseMode::SessionState, true});
+        require(version < 5 ? parsed && versioned.processingVersion == expected : !parsed,
+            "SessionState accepts processing versions 3 and 4 and rejects 5", __FILE__, __LINE__);
+        Json camera = {
+            {"schema_version", 16},
+            {"processing", {{"family", "rawlab_hdr"}, {"version", 9}, {"quality", "standard"}}},
+            {"camera_development", {{"wb_mode", "temperature"}, {"temperature", 5400.0}, {"tint", 10.0},
+                {"sensor_exposure", true}, {"fbdd_level", 1}, {"processing_version", version}}},
+            {"edits", {{"exposure", {{"ev", 0.25}}}}}
+        };
+        const bool cameraParsed = parseCanonicalEditState(camera.dump(), versioned, err,
+            {RecipeParseMode::SessionState, true});
+        require(version < 5
+                ? cameraParsed && versioned.hdr.cameraDevelopment.processingVersion == expected
+                : !cameraParsed,
+            "HDR camera development accepts processing versions 3 and 4 like the binary parser and rejects 5",
+            __FILE__, __LINE__);
+    }
 
     // Strict FileRecipe mode still rejects missing input/output/edits.
     CanonicalSdrRecipe sdr;

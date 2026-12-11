@@ -1,0 +1,462 @@
+[
+  {
+    "id": "RawLab_look_2383_sRGB_v1",
+    "name": "Kodak 2383 RGB",
+    "fileName": "RawLab_look_2383_sRGB_v1.cube",
+    "artworkName": "look-2383",
+    "family": "cinema-print",
+    "datasheet": "Kodak Vision Color Print Film 2383 (TI-2383)",
+    "size": 33,
+    "bytes": 1186416,
+    "sha256": "d8b233139466c077530070411d6cc7cc6fa025f4e8c610f04fe05eeb85de2a35",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.01257108611429401,
+      "mean": 0.0003347437811386282,
+      "p99": 0.004806009294488306,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_2393_sRGB_v1",
+    "name": "Kodak 2393 RGB",
+    "fileName": "RawLab_look_2393_sRGB_v1.cube",
+    "artworkName": "look-2393",
+    "family": "cinema-print",
+    "datasheet": "Kodak Vision Premier Color Print Film 2393 (TI-2393)",
+    "size": 33,
+    "bytes": 1186424,
+    "sha256": "44ab0958884b2e8eca0086271f945362cc76a6517aa675d6c4a0974c9c49a5af",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.013860992526231266,
+      "mean": 0.00033951050317716097,
+      "p99": 0.00513365408032519,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_bw_400_cn_sRGB_v1",
+    "name": "Kodak BW 400 CN",
+    "fileName": "RawLab_look_bw_400_cn_sRGB_v1.cube",
+    "artworkName": "look-bw-400-cn",
+    "family": "bw-chromogenic",
+    "datasheet": "Kodak Professional BW400CN Film (E-24)",
+    "size": 33,
+    "bytes": 1186413,
+    "sha256": "fe472a1881b276d3ca59fe9b197e108e59137aa3b711944919ea93540b7a07b2",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.0036114655856836486,
+      "mean": 0.0001874603419048909,
+      "p99": 0.001557568236148544,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_e100_gx_sRGB_v1",
+    "name": "Kodak E100 GX",
+    "fileName": "RawLab_look_e100_gx_sRGB_v1.cube",
+    "artworkName": "look-e100-gx",
+    "family": "e6-reversal",
+    "datasheet": "Kodak Professional Ektachrome E100GX Film (E-27)",
+    "size": 33,
+    "bytes": 1186418,
+    "sha256": "3b9493ce4bc5325b9fcd7c4d30942b25ec1b193528a06b38e736b64ea5dc525e",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.0036892005959029417,
+      "mean": 0.0001705487213245032,
+      "p99": 0.00169855591070282,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_ektachrome_100_vs_sRGB_v1",
+    "name": "Kodak Ektachrome 100 VS",
+    "fileName": "RawLab_look_ektachrome_100_vs_sRGB_v1.cube",
+    "artworkName": "look-ektachrome-100-vs",
+    "family": "e6-reversal",
+    "datasheet": "Kodak Professional Ektachrome E100VS Film (E-163)",
+    "size": 33,
+    "bytes": 1186429,
+    "sha256": "ec78f93adde2527ae446b53267a11433f2667272b01447ef38384f8200f34aed",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.006581481355887164,
+      "mean": 0.00020287073550432624,
+      "p99": 0.0023423500010204394,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_ektar_100_sRGB_v1",
+    "name": "Kodak Ektar 100",
+    "fileName": "RawLab_look_ektar_100_sRGB_v1.cube",
+    "artworkName": "look-ektar-100",
+    "family": "c41-negative",
+    "datasheet": "Kodak Professional Ektar 100 Film (E-4046, 120 scan model)",
+    "size": 33,
+    "bytes": 1186431,
+    "sha256": "c11c89f2e58bb28eb07b95d5c5f2d36a49ddc11a34402fa1520b0d1b44669959",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.021055963499877428,
+      "mean": 0.00024540480356177345,
+      "p99": 0.0032932329967880225,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_elite_100_xpro_sRGB_v1",
+    "name": "Kodak Elite 100 XPRO",
+    "fileName": "RawLab_look_elite_100_xpro_sRGB_v1.cube",
+    "artworkName": "look-elite-100-xpro",
+    "family": "e6-xpro",
+    "datasheet": "Kodak Elite Chrome 100 E-6 cross-processed in C-41 chemistry",
+    "size": 33,
+    "bytes": 1186433,
+    "sha256": "07b9dfca3dbfc82b58e4f8e3cc9fda5c973e506516e1bb307c9d0b83e1d0ba9c",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.017450868310981704,
+      "mean": 0.00031817230370003645,
+      "p99": 0.0034244313915357243,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_elite_chrome_200_sRGB_v1",
+    "name": "Kodak Elite Chrome 200",
+    "fileName": "RawLab_look_elite_chrome_200_sRGB_v1.cube",
+    "artworkName": "look-elite-chrome-200",
+    "family": "e6-reversal",
+    "datasheet": "Kodak Elite Chrome 200 Film (E-7014)",
+    "size": 33,
+    "bytes": 1186415,
+    "sha256": "64d823f04b24bdab77672a443ba5e48f6c4f5dabade191e80ac6ab7902a68922",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.0035017434313722173,
+      "mean": 0.00016817844161501105,
+      "p99": 0.001664487290006246,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_elite_chrome_400_sRGB_v1",
+    "name": "Kodak Elite Chrome 400",
+    "fileName": "RawLab_look_elite_chrome_400_sRGB_v1.cube",
+    "artworkName": "look-elite-chrome-400",
+    "family": "e6-reversal",
+    "datasheet": "Kodak Elite Chrome 400 Film (E-6 high-speed transparency)",
+    "size": 33,
+    "bytes": 1186436,
+    "sha256": "76dce4b49a140891823ce83445dde4871c363545663c68b405c63d0190d7ce94",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.002920315547622565,
+      "mean": 0.00016379186157057033,
+      "p99": 0.0015950446949176862,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_elite_color_200_sRGB_v1",
+    "name": "Kodak Elite Color 200",
+    "fileName": "RawLab_look_elite_color_200_sRGB_v1.cube",
+    "artworkName": "look-elite-color-200",
+    "family": "c41-negative",
+    "datasheet": "Kodak Elite Color 200 Film (E-7018, European Ultra Color / Gold C-41 lineage)",
+    "size": 33,
+    "bytes": 1186456,
+    "sha256": "a9cccf117ed82fa24796502b469d8e9dea37ede1fb6b83398916a5f269968e23",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.009598284229826448,
+      "mean": 0.00022430084396328086,
+      "p99": 0.0030064724343310954,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_elite_color_400_sRGB_v1",
+    "name": "Kodak Elite Color 400",
+    "fileName": "RawLab_look_elite_color_400_sRGB_v1.cube",
+    "artworkName": "look-elite-color-400",
+    "family": "c41-negative",
+    "datasheet": "Kodak Elite Color 400 Film (E-7019, European 400UC / Gold C-41 lineage)",
+    "size": 33,
+    "bytes": 1186450,
+    "sha256": "ab881358bb4213a577d61044a48e261ed207f7816ed86efc609854d027678f2a",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.008160948627985113,
+      "mean": 0.00021616240979306796,
+      "p99": 0.0027077016409483745,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_elite_extracolor_100_sRGB_v1",
+    "name": "Kodak Elite Extra 100",
+    "fileName": "RawLab_look_elite_extracolor_100_sRGB_v1.cube",
+    "artworkName": "look-elite-extracolor-100",
+    "family": "e6-reversal",
+    "datasheet": "Kodak Elite Chrome Extra Color 100 Film (E-141 / EBX)",
+    "size": 33,
+    "bytes": 1186431,
+    "sha256": "cd86fd54ce35c29af4d1bffd33cd21852084f87b4e507cffc795daeb0312862c",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.005233031285997933,
+      "mean": 0.00018593324829062352,
+      "p99": 0.002025021951310969,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_hie_sRGB_v1",
+    "name": "Kodak HIE Infrared",
+    "fileName": "RawLab_look_hie_sRGB_v1.cube",
+    "artworkName": "look-hie",
+    "family": "bw-infrared",
+    "datasheet": "Kodak High Speed Infrared Film HIE (F-13, Wratten #25 red-IR filtration model)",
+    "size": 33,
+    "bytes": 1186453,
+    "sha256": "3c28f661f57fe71011d399264c27b596d592e60140fe71eaf2da929af749a627",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.008102862837564895,
+      "mean": 0.00037032813815433856,
+      "p99": 0.0028039083259039366,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_kodachrome_200_sRGB_v1",
+    "name": "Kodak Kodachrome 200",
+    "fileName": "RawLab_look_kodachrome_200_sRGB_v1.cube",
+    "artworkName": "look-kodachrome-200",
+    "family": "k14-reversal",
+    "datasheet": "Kodak Kodachrome 200 Film KL (E-88, Process K-14)",
+    "size": 33,
+    "bytes": 1186427,
+    "sha256": "19ecdeb42d61d84a953d9d6b4723a4ef67851dfe0dd5c0dadd288f8f2ca77afc",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.007935762396925571,
+      "mean": 0.00017777881826321643,
+      "p99": 0.0017979894348119421,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_kodachrome_25_sRGB_v1",
+    "name": "Kodak Kodachrome 25",
+    "fileName": "RawLab_look_kodachrome_25_sRGB_v1.cube",
+    "artworkName": "look-kodachrome-25",
+    "family": "k14-reversal",
+    "datasheet": "Kodak Kodachrome 25 Film KM (E-55, Process K-14)",
+    "size": 33,
+    "bytes": 1186425,
+    "sha256": "1fa7f2be6bbf70620b5e547a90da603d4eb7cf1be2687dd98a74ed1fc08d912d",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.011634170201112654,
+      "mean": 0.00022757122194034114,
+      "p99": 0.0024909331603129576,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_kodachrome_64_sRGB_v1",
+    "name": "Kodak Kodachrome 64",
+    "fileName": "RawLab_look_kodachrome_64_sRGB_v1.cube",
+    "artworkName": "look-kodachrome-64",
+    "family": "k14-reversal",
+    "datasheet": "Kodak Kodachrome 64 Film KR (E-55, Process K-14)",
+    "size": 33,
+    "bytes": 1186425,
+    "sha256": "87d86214daf61dd223544e1b721714c4bb8c9ad53ee365ffc148725acd35409f",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.009172151623240483,
+      "mean": 0.00020271852840723765,
+      "p99": 0.0021522202865430647,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_portra_160_sRGB_v1",
+    "name": "Kodak Portra 160",
+    "fileName": "RawLab_look_portra_160_sRGB_v1.cube",
+    "artworkName": "look-portra-160",
+    "family": "c41-negative",
+    "datasheet": "Kodak Professional Portra 160 Film (E-4051)",
+    "size": 33,
+    "bytes": 1186417,
+    "sha256": "723cce6410a6abb21efdee3537b77f73d562de86d76a5f3d9335ee7fb5bbdd8b",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.013467145663815187,
+      "mean": 0.0002202684376969921,
+      "p99": 0.0026013479557081224,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_portra_400_sRGB_v1",
+    "name": "Kodak Portra 400",
+    "fileName": "RawLab_look_portra_400_sRGB_v1.cube",
+    "artworkName": "look-portra-400",
+    "family": "c41-negative",
+    "datasheet": "Kodak Professional Portra 400 Film (E-4050)",
+    "size": 33,
+    "bytes": 1186417,
+    "sha256": "4a69cb6ceffc5b4855049253e88efbdbbd5a777088d5a2c2a6d87710b045144b",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.013185407284838184,
+      "mean": 0.00023867536970903125,
+      "p99": 0.003048712578994242,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_portra_800_sRGB_v1",
+    "name": "Kodak Portra 800",
+    "fileName": "RawLab_look_portra_800_sRGB_v1.cube",
+    "artworkName": "look-portra-800",
+    "family": "c41-negative",
+    "datasheet": "Kodak Professional Portra 800 Film (E-4040)",
+    "size": 33,
+    "bytes": 1186417,
+    "sha256": "b9187d9a349ff79c4ae9e0fad21e74b4eb69e55ac23c02925a5d0ba70f52d05b",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.010395627503583596,
+      "mean": 0.00020490432166153254,
+      "p99": 0.002399241478771596,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_tmax_100_sRGB_v1",
+    "name": "Kodak T-MAX 100",
+    "fileName": "RawLab_look_tmax_100_sRGB_v1.cube",
+    "artworkName": "look-tmax-100",
+    "family": "bw-tgrain",
+    "datasheet": "Kodak Professional T-MAX 100 Film TMX (F-4016)",
+    "size": 33,
+    "bytes": 1186416,
+    "sha256": "e32a4685edf70aab0b3cedb3eec14dc3505e5cc79a0996aa99d35d763154600d",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.0035067510278968816,
+      "mean": 0.00019991104902815642,
+      "p99": 0.0016204850223905387,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_tmax_400_sRGB_v1",
+    "name": "Kodak T-MAX 400",
+    "fileName": "RawLab_look_tmax_400_sRGB_v1.cube",
+    "artworkName": "look-tmax-400",
+    "family": "bw-tgrain",
+    "datasheet": "Kodak Professional T-MAX 400 Film TMY-2 (F-4016)",
+    "size": 33,
+    "bytes": 1186418,
+    "sha256": "f26e95ad0772cd1d2146abdfb6c3c11db77d08c32209db8cdad3ef665027f5a7",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.0037490841393696406,
+      "mean": 0.00019058309959339888,
+      "p99": 0.0015771232929747137,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_tmax_3200_sRGB_v1",
+    "name": "Kodak T-MAX 3200",
+    "fileName": "RawLab_look_tmax_3200_sRGB_v1.cube",
+    "artworkName": "look-tmax-3200",
+    "family": "bw-tgrain",
+    "datasheet": "Kodak Professional T-MAX P3200 Film TMZ (F-4043)",
+    "size": 33,
+    "bytes": 1186419,
+    "sha256": "3bf43d6df9054a6bc7b42db18cf0e8011d06543713caed3c1c3d9bed71e5273c",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.004236270672812514,
+      "mean": 0.00017413427410712938,
+      "p99": 0.0014729389431031858,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  },
+  {
+    "id": "RawLab_look_trix_400_sRGB_v1",
+    "name": "Kodak TRI-X 400",
+    "fileName": "RawLab_look_trix_400_sRGB_v1.cube",
+    "artworkName": "look-trix-400",
+    "family": "bw-cubic",
+    "datasheet": "Kodak Professional TRI-X 400 Film 400TX (F-4017)",
+    "size": 33,
+    "bytes": 1186417,
+    "sha256": "6dc08257e9dd37bf8e6b93ed7dcdde3260f8acf2f3610f857f8cbc0ac9938c78",
+    "license": "GPL-3.0-only",
+    "source": "Shared/generate-cleanroom-kodak-luts.py",
+    "discretizationError": {
+      "samples": 14130,
+      "max": 0.002384423247109968,
+      "mean": 0.0001889459741958884,
+      "p99": 0.0011960566650238702,
+      "measurement": "33^3 trilinear vs continuous analytical model in display-sRGB"
+    }
+  }
+]

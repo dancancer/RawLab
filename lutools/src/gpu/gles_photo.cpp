@@ -1714,11 +1714,11 @@ struct GlesPhotoRenderer::Impl {
         const uint32_t ah = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(sh * scale))));
         const size_t plane = static_cast<size_t>(aw) * ah;
         const size_t outBytes = (plane * 3u + 4u) * sizeof(float);
-        const float minTrans = version == ProcessingVersion::BasicV3 ? 0.2f : 0.5f;
+        const float minTrans = usesBasicV3Controls(version) ? 0.2f : 0.5f;
 
         if (cacheKey != 0u && dehazeCacheKey == cacheKey && dehazeCacheAw == aw && dehazeCacheAh == ah &&
             workCapacities[5] >= outBytes) {
-            spDehaze.flags[0] = version == ProcessingVersion::BasicV3 ? 1u : 0u;
+            spDehaze.flags[0] = usesBasicV3Controls(version) ? 1u : 0u;
             spDehaze.flags[1] = aw;
             spDehaze.flags[2] = ah;
             spDehaze.flags[3] = 0u;
@@ -1750,7 +1750,7 @@ struct GlesPhotoRenderer::Impl {
 
         AtmoUbo ubo{};
         ubo.dims[0] = w; ubo.dims[1] = h; ubo.dims[2] = aw; ubo.dims[3] = ah;
-        ubo.cfg[2] = version == ProcessingVersion::BasicV3 ? 1u : 0u;
+        ubo.cfg[2] = usesBasicV3Controls(version) ? 1u : 0u;
         ubo.cfg[3] = topCount;
         ubo.extra[0] = airOffset;
         ubo.extra[1] = 2056u;
@@ -1793,7 +1793,7 @@ struct GlesPhotoRenderer::Impl {
         dehazeCacheAw = aw;
         dehazeCacheAh = ah;
         dehazeCacheMinTrans = minTrans;
-        spDehaze.flags[0] = version == ProcessingVersion::BasicV3 ? 1u : 0u;
+        spDehaze.flags[0] = usesBasicV3Controls(version) ? 1u : 0u;
         spDehaze.flags[1] = aw;
         spDehaze.flags[2] = ah;
         spDehaze.flags[3] = 0u;
@@ -1837,7 +1837,7 @@ struct GlesPhotoRenderer::Impl {
 
         if (cacheKey != 0u && clarityCacheKey == cacheKey && clarityCacheAw == aw && clarityCacheAh == ah &&
             workCapacities[6] >= outBytes) {
-            spClarity.flags[0] = version == ProcessingVersion::BasicV3 ? 1u : 0u;
+            spClarity.flags[0] = usesBasicV3Controls(version) ? 1u : 0u;
             spClarity.flags[1] = aw;
             spClarity.flags[2] = ah;
             spClarity.flags[3] = 0u;
@@ -1858,7 +1858,7 @@ struct GlesPhotoRenderer::Impl {
             return;
         }
 
-        const bool basicV3 = version == ProcessingVersion::BasicV3;
+        const bool basicV3 = usesBasicV3Controls(version);
         const uint32_t radius = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(std::max(aw, ah) * 0.01))));
         allocateWork(3, plane * 4u * sizeof(float));
         allocateWork(4, plane * 4u * sizeof(float));

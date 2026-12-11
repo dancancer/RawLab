@@ -14,7 +14,7 @@ public sealed class LookGroupingTests
 
         var looks = BundledLook.All.Values.ToArray();
         Check(looks.Count(look => FilmGrouping.ForBuiltIn(look.FileName) == FilmGroup.Kodak) == 24, "24 Kodak entries include RawLab Ektar");
-        Check(looks.Count(look => FilmGrouping.ForBuiltIn(look.FileName) == FilmGroup.Other) == 5, "Five camera looks remain Other");
+        Check(looks.Count(look => FilmGrouping.ForBuiltIn(look.FileName) == FilmGroup.Other) == 0, "No bundled third-party camera looks remain in Other");
         Check(FilmGrouping.ForBuiltIn("FLog2_to_PROVIA_65grid_V.1.00.cube") == FilmGroup.Fuji, "Legacy Fuji filename keeps its group");
         Check(FilmGrouping.ForBuiltIn("unknown.cube") == FilmGroup.Other, "Unknown look falls back to Other");
         var input = new[] {

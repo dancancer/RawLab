@@ -56,11 +56,6 @@
         D12100000000000000000001 /* LookImportCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = D12100000000000000000011; };
 		D01200000000000000000201 /* catalog.json in Copy BundledLooks */ = {isa = PBXBuildFile; fileRef = D01200000000000000000101 /* catalog.json */; };
 		D01200000000000000000202 /* EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65.cube in Copy BundledLooks */ = {isa = PBXBuildFile; fileRef = D01200000000000000000102 /* EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65.cube */; };
-		D01200000000000000000203 /* RawLab_camera_contax_nd_std_sRGB_v1.cube in Copy BundledLooks */ = {isa = PBXBuildFile; fileRef = D01200000000000000000103 /* RawLab_camera_contax_nd_std_sRGB_v1.cube */; };
-		D01200000000000000000204 /* RawLab_camera_lumix_s1r_vivid_sRGB_v1.cube in Copy BundledLooks */ = {isa = PBXBuildFile; fileRef = D01200000000000000000104 /* RawLab_camera_lumix_s1r_vivid_sRGB_v1.cube */; };
-		D01200000000000000000205 /* RawLab_camera_pentax_k5_reversal_sRGB_v1.cube in Copy BundledLooks */ = {isa = PBXBuildFile; fileRef = D01200000000000000000105 /* RawLab_camera_pentax_k5_reversal_sRGB_v1.cube */; };
-		D01200000000000000000206 /* RawLab_camera_ricoh_gr2_hibw_sRGB_v1.cube in Copy BundledLooks */ = {isa = PBXBuildFile; fileRef = D01200000000000000000106 /* RawLab_camera_ricoh_gr2_hibw_sRGB_v1.cube */; };
-		D01200000000000000000207 /* RawLab_camera_ricoh_gr2_vivid_sRGB_v1.cube in Copy BundledLooks */ = {isa = PBXBuildFile; fileRef = D01200000000000000000107 /* RawLab_camera_ricoh_gr2_vivid_sRGB_v1.cube */; };
 		D01200000000000000000208 /* RawLab_look_2383_sRGB_v1.cube in Copy BundledLooks */ = {isa = PBXBuildFile; fileRef = D01200000000000000000108 /* RawLab_look_2383_sRGB_v1.cube */; };
 		D01200000000000000000209 /* RawLab_look_2393_sRGB_v1.cube in Copy BundledLooks */ = {isa = PBXBuildFile; fileRef = D01200000000000000000109 /* RawLab_look_2393_sRGB_v1.cube */; };
 		D0120000000000000000020A /* RawLab_look_bw_400_cn_sRGB_v1.cube in Copy BundledLooks */ = {isa = PBXBuildFile; fileRef = D0120000000000000000010A /* RawLab_look_bw_400_cn_sRGB_v1.cube */; };
@@ -84,11 +79,6 @@
 		D0120000000000000000021C /* RawLab_look_tmax_3200_sRGB_v1.cube in Copy BundledLooks */ = {isa = PBXBuildFile; fileRef = D0120000000000000000011C /* RawLab_look_tmax_3200_sRGB_v1.cube */; };
 		D0120000000000000000021D /* RawLab_look_tmax_400_sRGB_v1.cube in Copy BundledLooks */ = {isa = PBXBuildFile; fileRef = D0120000000000000000011D /* RawLab_look_tmax_400_sRGB_v1.cube */; };
 		D0120000000000000000021E /* RawLab_look_trix_400_sRGB_v1.cube in Copy BundledLooks */ = {isa = PBXBuildFile; fileRef = D0120000000000000000011E /* RawLab_look_trix_400_sRGB_v1.cube */; };
-		D0120000000000000000021F /* camera-contax-nd-std.png in Copy BundledLooks Artwork */ = {isa = PBXBuildFile; fileRef = D0120000000000000000011F /* camera-contax-nd-std.png */; };
-		D01200000000000000000220 /* camera-lumix-s1r-vivid.png in Copy BundledLooks Artwork */ = {isa = PBXBuildFile; fileRef = D01200000000000000000120 /* camera-lumix-s1r-vivid.png */; };
-		D01200000000000000000221 /* camera-pentax-k5-reversal.png in Copy BundledLooks Artwork */ = {isa = PBXBuildFile; fileRef = D01200000000000000000121 /* camera-pentax-k5-reversal.png */; };
-		D01200000000000000000222 /* camera-ricoh-gr2-hibw.png in Copy BundledLooks Artwork */ = {isa = PBXBuildFile; fileRef = D01200000000000000000122 /* camera-ricoh-gr2-hibw.png */; };
-		D01200000000000000000223 /* camera-ricoh-gr2-vivid.png in Copy BundledLooks Artwork */ = {isa = PBXBuildFile; fileRef = D01200000000000000000123 /* camera-ricoh-gr2-vivid.png */; };
 		D01200000000000000000224 /* look-2383.png in Copy BundledLooks Artwork */ = {isa = PBXBuildFile; fileRef = D01200000000000000000124 /* look-2383.png */; };
 		D01200000000000000000225 /* look-2393.png in Copy BundledLooks Artwork */ = {isa = PBXBuildFile; fileRef = D01200000000000000000125 /* look-2393.png */; };
 		D01200000000000000000226 /* look-bw-400-cn.png in Copy BundledLooks Artwork */ = {isa = PBXBuildFile; fileRef = D01200000000000000000126 /* look-bw-400-cn.png */; };
@@ -289,11 +279,6 @@
         D12100000000000000000011 /* LookImportCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/Core/Looks/LookImportCoordinator.swift"; sourceTree = SOURCE_ROOT; };
 		D01200000000000000000101 /* catalog.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "catalog.json"; path = "../Shared/BundledLooks/catalog.json"; sourceTree = SOURCE_ROOT; };
 		D01200000000000000000102 /* EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65.cube */ = {isa = PBXFileReference; lastKnownFileType = text; name = "EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65.cube"; path = "../Shared/BundledLooks/EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65.cube"; sourceTree = SOURCE_ROOT; };
-		D01200000000000000000103 /* RawLab_camera_contax_nd_std_sRGB_v1.cube */ = {isa = PBXFileReference; lastKnownFileType = text; name = "RawLab_camera_contax_nd_std_sRGB_v1.cube"; path = "../Shared/BundledLooks/RawLab_camera_contax_nd_std_sRGB_v1.cube"; sourceTree = SOURCE_ROOT; };
-		D01200000000000000000104 /* RawLab_camera_lumix_s1r_vivid_sRGB_v1.cube */ = {isa = PBXFileReference; lastKnownFileType = text; name = "RawLab_camera_lumix_s1r_vivid_sRGB_v1.cube"; path = "../Shared/BundledLooks/RawLab_camera_lumix_s1r_vivid_sRGB_v1.cube"; sourceTree = SOURCE_ROOT; };
-		D01200000000000000000105 /* RawLab_camera_pentax_k5_reversal_sRGB_v1.cube */ = {isa = PBXFileReference; lastKnownFileType = text; name = "RawLab_camera_pentax_k5_reversal_sRGB_v1.cube"; path = "../Shared/BundledLooks/RawLab_camera_pentax_k5_reversal_sRGB_v1.cube"; sourceTree = SOURCE_ROOT; };
-		D01200000000000000000106 /* RawLab_camera_ricoh_gr2_hibw_sRGB_v1.cube */ = {isa = PBXFileReference; lastKnownFileType = text; name = "RawLab_camera_ricoh_gr2_hibw_sRGB_v1.cube"; path = "../Shared/BundledLooks/RawLab_camera_ricoh_gr2_hibw_sRGB_v1.cube"; sourceTree = SOURCE_ROOT; };
-		D01200000000000000000107 /* RawLab_camera_ricoh_gr2_vivid_sRGB_v1.cube */ = {isa = PBXFileReference; lastKnownFileType = text; name = "RawLab_camera_ricoh_gr2_vivid_sRGB_v1.cube"; path = "../Shared/BundledLooks/RawLab_camera_ricoh_gr2_vivid_sRGB_v1.cube"; sourceTree = SOURCE_ROOT; };
 		D01200000000000000000108 /* RawLab_look_2383_sRGB_v1.cube */ = {isa = PBXFileReference; lastKnownFileType = text; name = "RawLab_look_2383_sRGB_v1.cube"; path = "../Shared/BundledLooks/RawLab_look_2383_sRGB_v1.cube"; sourceTree = SOURCE_ROOT; };
 		D01200000000000000000109 /* RawLab_look_2393_sRGB_v1.cube */ = {isa = PBXFileReference; lastKnownFileType = text; name = "RawLab_look_2393_sRGB_v1.cube"; path = "../Shared/BundledLooks/RawLab_look_2393_sRGB_v1.cube"; sourceTree = SOURCE_ROOT; };
 		D0120000000000000000010A /* RawLab_look_bw_400_cn_sRGB_v1.cube */ = {isa = PBXFileReference; lastKnownFileType = text; name = "RawLab_look_bw_400_cn_sRGB_v1.cube"; path = "../Shared/BundledLooks/RawLab_look_bw_400_cn_sRGB_v1.cube"; sourceTree = SOURCE_ROOT; };
@@ -317,11 +302,6 @@
 		D0120000000000000000011C /* RawLab_look_tmax_3200_sRGB_v1.cube */ = {isa = PBXFileReference; lastKnownFileType = text; name = "RawLab_look_tmax_3200_sRGB_v1.cube"; path = "../Shared/BundledLooks/RawLab_look_tmax_3200_sRGB_v1.cube"; sourceTree = SOURCE_ROOT; };
 		D0120000000000000000011D /* RawLab_look_tmax_400_sRGB_v1.cube */ = {isa = PBXFileReference; lastKnownFileType = text; name = "RawLab_look_tmax_400_sRGB_v1.cube"; path = "../Shared/BundledLooks/RawLab_look_tmax_400_sRGB_v1.cube"; sourceTree = SOURCE_ROOT; };
 		D0120000000000000000011E /* RawLab_look_trix_400_sRGB_v1.cube */ = {isa = PBXFileReference; lastKnownFileType = text; name = "RawLab_look_trix_400_sRGB_v1.cube"; path = "../Shared/BundledLooks/RawLab_look_trix_400_sRGB_v1.cube"; sourceTree = SOURCE_ROOT; };
-		D0120000000000000000011F /* camera-contax-nd-std.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "camera-contax-nd-std.png"; path = "../Shared/BundledLooks/Artwork/camera-contax-nd-std.png"; sourceTree = SOURCE_ROOT; };
-		D01200000000000000000120 /* camera-lumix-s1r-vivid.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "camera-lumix-s1r-vivid.png"; path = "../Shared/BundledLooks/Artwork/camera-lumix-s1r-vivid.png"; sourceTree = SOURCE_ROOT; };
-		D01200000000000000000121 /* camera-pentax-k5-reversal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "camera-pentax-k5-reversal.png"; path = "../Shared/BundledLooks/Artwork/camera-pentax-k5-reversal.png"; sourceTree = SOURCE_ROOT; };
-		D01200000000000000000122 /* camera-ricoh-gr2-hibw.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "camera-ricoh-gr2-hibw.png"; path = "../Shared/BundledLooks/Artwork/camera-ricoh-gr2-hibw.png"; sourceTree = SOURCE_ROOT; };
-		D01200000000000000000123 /* camera-ricoh-gr2-vivid.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "camera-ricoh-gr2-vivid.png"; path = "../Shared/BundledLooks/Artwork/camera-ricoh-gr2-vivid.png"; sourceTree = SOURCE_ROOT; };
 		D01200000000000000000124 /* look-2383.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "look-2383.png"; path = "../Shared/BundledLooks/Artwork/look-2383.png"; sourceTree = SOURCE_ROOT; };
 		D01200000000000000000125 /* look-2393.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "look-2393.png"; path = "../Shared/BundledLooks/Artwork/look-2393.png"; sourceTree = SOURCE_ROOT; };
 		D01200000000000000000126 /* look-bw-400-cn.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "look-bw-400-cn.png"; path = "../Shared/BundledLooks/Artwork/look-bw-400-cn.png"; sourceTree = SOURCE_ROOT; };
@@ -615,11 +595,6 @@
 			files = (
 				D01200000000000000000201 /* catalog.json in Copy BundledLooks */,
 				D01200000000000000000202 /* EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65.cube in Copy BundledLooks */,
-				D01200000000000000000203 /* RawLab_camera_contax_nd_std_sRGB_v1.cube in Copy BundledLooks */,
-				D01200000000000000000204 /* RawLab_camera_lumix_s1r_vivid_sRGB_v1.cube in Copy BundledLooks */,
-				D01200000000000000000205 /* RawLab_camera_pentax_k5_reversal_sRGB_v1.cube in Copy BundledLooks */,
-				D01200000000000000000206 /* RawLab_camera_ricoh_gr2_hibw_sRGB_v1.cube in Copy BundledLooks */,
-				D01200000000000000000207 /* RawLab_camera_ricoh_gr2_vivid_sRGB_v1.cube in Copy BundledLooks */,
 				D01200000000000000000208 /* RawLab_look_2383_sRGB_v1.cube in Copy BundledLooks */,
 				D01200000000000000000209 /* RawLab_look_2393_sRGB_v1.cube in Copy BundledLooks */,
 				D0120000000000000000020A /* RawLab_look_bw_400_cn_sRGB_v1.cube in Copy BundledLooks */,
@@ -653,11 +628,6 @@
 			dstPath = "BundledLooks/Artwork";
 			dstSubfolderSpec = 7;
 			files = (
-				D0120000000000000000021F /* camera-contax-nd-std.png in Copy BundledLooks Artwork */,
-				D01200000000000000000220 /* camera-lumix-s1r-vivid.png in Copy BundledLooks Artwork */,
-				D01200000000000000000221 /* camera-pentax-k5-reversal.png in Copy BundledLooks Artwork */,
-				D01200000000000000000222 /* camera-ricoh-gr2-hibw.png in Copy BundledLooks Artwork */,
-				D01200000000000000000223 /* camera-ricoh-gr2-vivid.png in Copy BundledLooks Artwork */,
 				D01200000000000000000224 /* look-2383.png in Copy BundledLooks Artwork */,
 				D01200000000000000000225 /* look-2393.png in Copy BundledLooks Artwork */,
 				D01200000000000000000226 /* look-bw-400-cn.png in Copy BundledLooks Artwork */,
@@ -1078,11 +1048,6 @@
 			children = (
 				D01200000000000000000101 /* catalog.json */,
 				D01200000000000000000102 /* EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65.cube */,
-				D01200000000000000000103 /* RawLab_camera_contax_nd_std_sRGB_v1.cube */,
-				D01200000000000000000104 /* RawLab_camera_lumix_s1r_vivid_sRGB_v1.cube */,
-				D01200000000000000000105 /* RawLab_camera_pentax_k5_reversal_sRGB_v1.cube */,
-				D01200000000000000000106 /* RawLab_camera_ricoh_gr2_hibw_sRGB_v1.cube */,
-				D01200000000000000000107 /* RawLab_camera_ricoh_gr2_vivid_sRGB_v1.cube */,
 				D01200000000000000000108 /* RawLab_look_2383_sRGB_v1.cube */,
 				D01200000000000000000109 /* RawLab_look_2393_sRGB_v1.cube */,
 				D0120000000000000000010A /* RawLab_look_bw_400_cn_sRGB_v1.cube */,
@@ -1115,11 +1080,6 @@
 		D01200000000000000000011 /* Artwork */ = {
 			isa = PBXGroup;
 			children = (
-				D0120000000000000000011F /* camera-contax-nd-std.png */,
-				D01200000000000000000120 /* camera-lumix-s1r-vivid.png */,
-				D01200000000000000000121 /* camera-pentax-k5-reversal.png */,
-				D01200000000000000000122 /* camera-ricoh-gr2-hibw.png */,
-				D01200000000000000000123 /* camera-ricoh-gr2-vivid.png */,
 				D01200000000000000000124 /* look-2383.png */,
 				D01200000000000000000125 /* look-2393.png */,
 				D01200000000000000000126 /* look-bw-400-cn.png */,
@@ -1319,11 +1279,6 @@
 				"$(SRCROOT)/../lutools/flog-2-new/FLog2_to_REALA-ACE_65grid_V.1.00.cube",
 				"$(SRCROOT)/../lutools/flog-2-new/FLog2_to_Velvia_65grid_V.1.00.cube",
 				"$(SRCROOT)/../Shared/BundledLooks/EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65.cube",
-				"$(SRCROOT)/../Shared/BundledLooks/RawLab_camera_contax_nd_std_sRGB_v1.cube",
-				"$(SRCROOT)/../Shared/BundledLooks/RawLab_camera_lumix_s1r_vivid_sRGB_v1.cube",
-				"$(SRCROOT)/../Shared/BundledLooks/RawLab_camera_pentax_k5_reversal_sRGB_v1.cube",
-				"$(SRCROOT)/../Shared/BundledLooks/RawLab_camera_ricoh_gr2_hibw_sRGB_v1.cube",
-				"$(SRCROOT)/../Shared/BundledLooks/RawLab_camera_ricoh_gr2_vivid_sRGB_v1.cube",
 				"$(SRCROOT)/../Shared/BundledLooks/RawLab_look_2383_sRGB_v1.cube",
 				"$(SRCROOT)/../Shared/BundledLooks/RawLab_look_2393_sRGB_v1.cube",
 				"$(SRCROOT)/../Shared/BundledLooks/RawLab_look_bw_400_cn_sRGB_v1.cube",
