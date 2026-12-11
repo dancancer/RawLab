@@ -19,4 +19,10 @@ inline int libRawBayerQuality(bool bayerSource, bool fujiSuperCcd, BayerDemosaic
     return -1;
 }
 
+// v4 捕获锐化的适用传感器（D-W2-5）：普通三色 Bayer 与 X-Trans。SuperCCD 的斜 45° 排列、四色 CFA、
+// LinearRaw、Foveon/X3F 都不在范围内（bayerSource 已排除四色与 Foveon，xTrans 只认三色 filters == 9）。
+inline bool captureSharpeningSource(bool bayerSource, bool xTrans, bool fujiSuperCcd) {
+    return (bayerSource || xTrans) && !fujiSuperCcd;
+}
+
 } // namespace sony2fuji::detail

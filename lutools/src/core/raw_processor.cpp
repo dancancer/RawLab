@@ -1,6 +1,7 @@
 #include "sony2fuji/raw_processor.h"
 #include "raw_processor_roi.h"
 #include "raw_demosaic_quality.h"
+#include "capture_sharpening.h"
 #include "raw_focal_length.h"
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/dcp_compiler.h"
@@ -17,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <climits>
 #include <cmath>
 #include <csetjmp>
 #include <exception>
@@ -167,6 +169,76 @@ private:
     std::vector<uint16_t> backup_;
 };
 
+// LibRaw highlight=2 的混合判据：去马赛克后任一通道大于 65535·min(pre_mul) 的像素会被混合改写。
+// 在 post_interpolate 回调里（混合之前）记下这些像素，捕获锐化在其外扩 3 像素内不改动。
+struct BlendClipCapture {
+    CaptureClipMask mask;
+    bool ran = false;
+    bool failed = false;
+};
+
+thread_local BlendClipCapture* tlsBlendClipCapture = nullptr;
+
+// LibRaw 只公开进度类回调的设置函数；处理步骤回调是受保护成员，由这个子类开放 post_interpolate。
+class RawLabLibRaw : public LibRaw {
+public:
+    process_step_callback postInterpolateCallback() const { return callbacks.post_interpolate_cb; }
+    void setPostInterpolateCallback(process_step_callback callback) { callbacks.post_interpolate_cb = callback; }
+};
+
+// 在 LibRaw 内部调用：不得抛出异常，也不轮询取消（取消由解码前后的检查负责）。
+void captureBlendClip(void* context) {
+    auto* capture = tlsBlendClipCapture;
+    if (!capture) return;
+    capture->ran = true;
+    try {
+        const auto& data = static_cast<LibRaw*>(context)->imgdata;
+        const int colors = data.idata.colors, width = data.sizes.iwidth, height = data.sizes.iheight;
+        if (!data.image || colors < 3 || colors > 4 || width <= 0 || height <= 0) {
+            capture->mask = {};
+            return;
+        }
+        int clip = INT_MAX;
+        for (int c = 0; c < colors; ++c) clip = std::min(clip, int(65535.f * data.color.pre_mul[c]));
+        capture->mask.reset(width, height);
+        auto* mask = &capture->mask;
+        CpuExecutor::parallelForRanges(size_t(height), 16, [&](size_t first, size_t last) {
+            for (size_t y = first; y < last; ++y) {
+                const auto* row = data.image + y * size_t(width);
+                for (int x = 0; x < width; ++x)
+                    for (int c = 0; c < colors; ++c)
+                        if (row[x][c] > clip) { mask->set(x, int(y)); break; }
+            }
+        });
+    } catch (...) {
+        capture->failed = true;
+        capture->mask = {};
+    }
+}
+
+class BlendClipCaptureScope {
+public:
+    BlendClipCaptureScope(RawLabLibRaw& raw, BlendClipCapture* capture) : raw_(raw), previous_(tlsBlendClipCapture) {
+        if (!capture) return;
+        active_ = true;
+        previousCallback_ = raw_.postInterpolateCallback();
+        raw_.setPostInterpolateCallback(&captureBlendClip);
+        tlsBlendClipCapture = capture;
+    }
+    ~BlendClipCaptureScope() {
+        if (!active_) return;
+        raw_.setPostInterpolateCallback(previousCallback_);
+        tlsBlendClipCapture = previous_;
+    }
+    BlendClipCaptureScope(const BlendClipCaptureScope&) = delete;
+    BlendClipCaptureScope& operator=(const BlendClipCaptureScope&) = delete;
+private:
+    RawLabLibRaw& raw_;
+    BlendClipCapture* previous_;
+    process_step_callback previousCallback_ = nullptr;
+    bool active_ = false;
+};
+
 LensMetadata lensMetadata(const LibRaw& processor, bool sdkStage3 = false) {
     const auto& data = processor.imgdata;
     LensMetadata metadata;
@@ -237,7 +309,7 @@ void configureLibRawConcurrency() {
 
 class RAWProcessor::Impl {
 public:
-    explicit Impl(bool legacySonyCrop) : rawProcessor_(std::make_unique<LibRaw>()) {
+    explicit Impl(bool legacySonyCrop) : rawProcessor_(std::make_unique<RawLabLibRaw>()) {
         configureLibRawConcurrency();
         if (legacySonyCrop) rawProcessor_->imgdata.rawparams.options |= kLegacySonyCrop;
     }
@@ -348,6 +420,8 @@ public:
     ErrorCode process(const RAWProcessOptions& options, ImageData& output) {
         RawCancellationScope cancellationScope(*rawProcessor_);
         output = {};
+        lastCaptureSharpening_ = {};
+        lastCaptureSharpening_.requested = options.captureSharpening;
         if (filepath_.empty() || !sourceReady_) return ErrorCode::FileNotFound;
         if (options.rawNoiseReduction < 0 || options.rawNoiseReduction > 2 ||
             (options.rawNoiseReduction > 0 && !supportsNoiseReduction()))
@@ -402,17 +476,35 @@ public:
                 return std::isfinite(p.r) && std::isfinite(p.g) && std::isfinite(p.b);
             }))) return ErrorCode::InvalidFormat;
 
+        // 捕获锐化（v4）：AI 替换时 AI 输出就是细节阶段；半尺寸代理只在白平衡拖动期间存在，松手后的整幅解码会锐化。
+        const bool replacementActive = replacement && replacement->blend > 0.0f;
+        const bool sharpenSource = options.captureSharpening && !options.halfSize && !replacementActive && !cameraProfile &&
+            detail::captureSharpeningSource(bayerSource_, xTransSource_, fujiRotate_);
+        BlendClipCapture clipCapture;
+
         int width = 0, height = 0, channels = 0;
         float green = 0.0f;
-        const ErrorCode runResult = runDcrawProcess(options, cameraWB, autoWB, customWB, multipliers,
-            options.halfSize, options.rawNoiseReduction, replacement, cameraProfile,
-            width, height, channels, green);
+        ErrorCode runResult = ErrorCode::Success;
+        {
+            BlendClipCaptureScope captureScope(*rawProcessor_, sharpenSource ? &clipCapture : nullptr);
+            runResult = runDcrawProcess(options, cameraWB, autoWB, customWB, multipliers,
+                options.halfSize, options.rawNoiseReduction, replacement, cameraProfile,
+                width, height, channels, green);
+        }
         if (runResult != ErrorCode::Success) return runResult;
 
         struct ImageGuard {
             LibRaw* raw;
             ~ImageGuard() { raw->free_image(); }
         } imageGuard{rawProcessor_.get()};
+        if (sharpenSource && clipCapture.failed) {
+            checkProcessingCancellation();
+            return ErrorCode::OutOfMemory;
+        }
+        // 非方形像素会在 LibRaw 末尾被拉伸，过曝位图与图像尺寸不再对应，按范围外处理。
+        const bool sharpen = sharpenSource && channels == 3 && clipCapture.ran &&
+            clipCapture.mask.width == width && clipCapture.mask.height == height;
+        lastCaptureSharpening_.eligible = sharpen;
         auto& data = rawProcessor_->imgdata;
         const float scale = 1.0f / (65535.0f * green);
         lastDemosaicMatrixValid_ = (channels == 3);
@@ -447,6 +539,25 @@ public:
         // User EV remains relative to a fixed per-file baseline, before the LUT.
         const float gain=std::exp2(baselineExposureEV_+options.exposure)*options.brightness;
         if (!std::isfinite(gain) || gain<=0) return ErrorCode::InvalidFormat;
+        // 曝光锚点已在未锐化的数据上测得，开关不影响预览曝光；锐化在镜头几何与矩阵采样之前、传感器坐标上进行。
+        if (sharpen) {
+            if (!captureSharpeningAvailable()) {
+                lastError_ = "Capture sharpening needs the shared noise model (SONY2FUJI_ENABLE_WAVELET_DENOISE)";
+                return ErrorCode::Unsupported;
+            }
+            float cameraToRgb[3][4]{};
+            for (int dst = 0; dst < 3; ++dst)
+                for (int c = 0; c < 3; ++c) cameraToRgb[dst][c] = cameraMatrix[dst][c] * scale;
+            CaptureSharpeningStats stats;
+            const ErrorCode sharpened = applyCaptureSharpening(data.image, width, height, channels, cameraToRgb,
+                &clipCapture.mask, CaptureSharpeningParams{}, &stats);
+            if (sharpened != ErrorCode::Success) return sharpened;
+            lastCaptureSharpening_.applied = stats.applied;
+            lastCaptureSharpening_.noiseTiles = stats.noiseTiles;
+            lastCaptureSharpening_.clippedPixels = stats.clippedPixels;
+            lastCaptureSharpening_.meanMask = stats.meanMask;
+            clipCapture.mask = {};
+        }
 
         const int flip = data.sizes.flip;
         output.width = (flip & 4) ? height : width;
@@ -634,6 +745,7 @@ public:
     bool isDisplayReferred() const { return displayReferred_; }
     const std::string& getLastError() const { return lastError_; }
     LensCorrectionReport getLensCorrectionReport() const { return lensReport_; }
+    RAWCaptureSharpeningReport getCaptureSharpeningReport() const { return lastCaptureSharpening_; }
 
     bool getCameraColorMatrix(float matrix[3][3]) const {
         if (!cameraColorMatrixValid_) return false;
@@ -1318,6 +1430,8 @@ private:
         asShotWbValid_ = false;
         asShotWbMul_ = {1.0f, 1.0f, 1.0f};
         bayerSource_ = false;
+        xTransSource_ = false;
+        lastCaptureSharpening_ = {};
         previewExposureEV_ = 0;
         baselineExposureEV_ = 0;
         metadataExposureEV_ = 0;
@@ -1385,6 +1499,7 @@ private:
     void snapshotCalibration() {
         const auto& data = rawProcessor_->imgdata;
         bayerSource_ = data.idata.colors == 3 && data.idata.filters > 1000 && !data.idata.is_foveon;
+        xTransSource_ = data.idata.colors == 3 && data.idata.filters == 9 && !data.idata.is_foveon;
         width_ = data.sizes.width;
         height_ = data.sizes.height;
         // Save the oriented canvas while LibRaw still has the full-resolution source geometry.
@@ -1493,7 +1608,7 @@ private:
     // LibRaw 的 SDK 图像释放依赖 host，host 必须比 LibRaw 活得更久。
     std::unique_ptr<dng_host> dngHost_;
 #endif
-    std::unique_ptr<LibRaw> rawProcessor_;
+    std::unique_ptr<RawLabLibRaw> rawProcessor_;
     std::unique_ptr<X3fProcessor> x3fProcessor_;
     PreviewExposureCache localPreviewCache_;
     bool displayReferred_ = false;
@@ -1517,6 +1632,8 @@ private:
     std::array<float, 3> asShotWbMul_{1.0f, 1.0f, 1.0f};
     bool asShotWbValid_ = false;
     bool bayerSource_ = false;
+    bool xTransSource_ = false;
+    RAWCaptureSharpeningReport lastCaptureSharpening_;
     bool sourceReady_ = false;
     bool cameraHDRInspected_ = false;
     bool sourceUnpacked_ = false;
@@ -1748,6 +1865,7 @@ ErrorCode RAWProcessor::readLensMetadata(const std::string& filepath, LensMetada
 }
 
 LensCorrectionReport RAWProcessor::getLensCorrectionReport() const { return pImpl_->getLensCorrectionReport(); }
+RAWCaptureSharpeningReport RAWProcessor::getCaptureSharpeningReport() const { return pImpl_->getCaptureSharpeningReport(); }
 
 bool RAWProcessor::getCameraColorMatrix(float matrix[3][3]) const {
     return pImpl_->getCameraColorMatrix(matrix);

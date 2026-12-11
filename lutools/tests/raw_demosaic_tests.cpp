@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "raw_quality_scenes.h"
 #include "core/raw_demosaic_quality.h"
 #include "sony2fuji/raw_processor.h"
 #include <libraw/libraw.h>
@@ -10,6 +11,10 @@
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <climits>
+#include <cstring>
+#include <string>
+#include <vector>
 
 using namespace sony2fuji;
 
@@ -88,6 +93,167 @@ ImageData process(RAWProcessor& processor, const RAWProcessOptions& options) {
     ImageData image;
     requirePass(processor.process(options, image) == ErrorCode::Success, "production processes RAW");
     return image;
+}
+
+// ---- v4 capture sharpening (WP2 D-W2-5/6/7) ----
+
+bool identical(const ImageData& a, const ImageData& b) {
+    if (a.width != b.width || a.height != b.height || a.pixels.size() != b.pixels.size()) return false;
+    return std::memcmp(a.pixels.data(), b.pixels.data(), a.pixels.size() * sizeof(RGB)) == 0;
+}
+
+RAWProcessOptions v4Options(bool sharpen) {
+    RAWProcessOptions options;
+    options.applyBaselineExposure = false;
+    options.bayerDemosaic = BayerDemosaicMethod::AAHD;
+    options.captureSharpening = sharpen;
+    return options;
+}
+
+struct TempFile {
+    std::filesystem::path path;
+    explicit TempFile(const std::string& name)
+        : path(std::filesystem::temp_directory_path() / ("rawlab-capture-" + std::to_string(uintptr_t(this)) + "-" + name)) {}
+    ~TempFile() { std::error_code ignored; std::filesystem::remove(path, ignored); }
+};
+
+// LibRaw 自己判定的高光混合像素（highlight=2：任一通道大于 65535·min pre_mul），在混合前记录。
+std::vector<uint8_t>* gBlendSet = nullptr;
+void recordBlendSet(void* context) {
+    const auto& data = static_cast<LibRaw*>(context)->imgdata;
+    const int width = data.sizes.iwidth, height = data.sizes.iheight, colors = data.idata.colors;
+    int clip = INT_MAX;
+    for (int c = 0; c < colors; ++c) clip = std::min(clip, int(65535.f * data.color.pre_mul[c]));
+    gBlendSet->assign(size_t(width) * height, 0);
+    for (size_t i = 0; i < gBlendSet->size(); ++i)
+        for (int c = 0; c < colors; ++c) if (data.image[i][c] > clip) { (*gBlendSet)[i] = 1; break; }
+}
+
+struct BlendProbe : LibRaw {
+    void record() { callbacks.post_interpolate_cb = &recordBlendSet; }
+};
+
+std::vector<uint8_t> blendSet(const std::string& path, int& width, int& height) {
+    std::vector<uint8_t> set;
+    auto raw = std::make_unique<BlendProbe>();
+    auto& params = raw->imgdata.params;
+    params.use_camera_matrix = 3;
+    params.use_camera_wb = 1;
+    requirePass(raw->open_file(path.c_str()) == LIBRAW_SUCCESS && raw->unpack() == LIBRAW_SUCCESS, "blend reference unpacks");
+    raw->adjust_to_raw_inset_crop(3);
+    params.user_qual = 12;
+    params.output_color = 0;
+    params.output_bps = 16;
+    params.no_auto_bright = 1;
+    params.adjust_maximum_thr = 0;
+    params.highlight = 2;
+    params.gamm[0] = params.gamm[1] = 1;
+    gBlendSet = &set;
+    raw->record();
+    requirePass(raw->dcraw_process() == LIBRAW_SUCCESS, "blend reference processes");
+    gBlendSet = nullptr;
+    width = raw->imgdata.sizes.iwidth;
+    height = raw->imgdata.sizes.iheight;
+    return set;
+}
+
+void captureSharpeningScope() {
+    using detail::captureSharpeningSource;
+    requirePass(captureSharpeningSource(true, false, false) && captureSharpeningSource(false, true, false),
+                "plain Bayer and X-Trans are in the capture-sharpening scope");
+    requirePass(!captureSharpeningSource(true, false, true) && !captureSharpeningSource(false, false, true),
+                "Fuji SuperCCD stays out of scope (no sample to validate the diagonal layout)");
+    requirePass(!captureSharpeningSource(false, false, false),
+                "four-colour CFA, LinearRaw and Foveon (neither Bayer nor X-Trans) stay out of scope");
+}
+
+void captureSharpeningChecks(const std::string& linearPath) {
+    namespace q = rawlab::quality;
+    captureSharpeningScope();
+    // ISO 6400 量级的自然纹理，足够噪声模型取到平坦样块。
+    TempFile texture("texture.dng");
+    const auto scene = q::noisyCfaScene(q::detail::naturalTexture(), 7711);
+    q::writeCfaDng(texture.path, q::mosaicRggb(scene, q::kAsShotNeutral), scene.width, scene.height);
+    RAWProcessor processor;
+    requirePass(processor.loadFile(texture.path.u8string()) == ErrorCode::Success, "load generated Bayer texture");
+    const auto off = process(processor, v4Options(false));
+    const auto offReport = processor.getCaptureSharpeningReport();
+    requirePass(!offReport.requested && !offReport.applied, "toggle off never runs the stage");
+    samePixels(off, reference(texture.path.u8string(), 12), "v4 with capture sharpening off is plain LibRaw AAHD");
+    const float offBaseline = processor.getBaselineExposureEV(), offPreview = processor.getPreviewExposureEV();
+    const auto on = process(processor, v4Options(true));
+    const auto onReport = processor.getCaptureSharpeningReport();
+    requirePass(onReport.requested && onReport.eligible && onReport.applied && onReport.noiseTiles > 0,
+                "toggle on sharpens a full-size Bayer decode");
+    requirePass(!identical(on, off), "capture sharpening changes Bayer pixels");
+    requirePass(processor.getBaselineExposureEV() == offBaseline && processor.getPreviewExposureEV() == offPreview,
+                "exposure anchor is measured before sharpening");
+    float evOff = 0, evOn = 0;
+    requirePass(processor.estimatePreviewExposure(v4Options(false), evOff) == ErrorCode::Success &&
+                processor.estimatePreviewExposure(v4Options(true), evOn) == ErrorCode::Success && evOff == evOn,
+                "preview exposure estimate does not depend on the toggle");
+    requirePass(identical(process(processor, v4Options(true)), on), "capture sharpening is deterministic");
+
+    auto halfOff = v4Options(false), halfOn = v4Options(true);
+    halfOff.halfSize = halfOn.halfSize = true;
+    const auto proxy = process(processor, halfOff);
+    requirePass(identical(process(processor, halfOn), proxy) && !processor.getCaptureSharpeningReport().eligible,
+                "half-size WB-drag proxy skips the stage");
+    requirePass(identical(process(processor, v4Options(true)), on) && processor.getCaptureSharpeningReport().applied,
+                "the exact decode after the proxy is sharpened again");
+
+    RAWBayerSource source;
+    requirePass(processor.readBayerSource(v4Options(false), source) == ErrorCode::Success, "read Bayer source for AI override");
+    RAWBayerOverride replacement;
+    replacement.width = source.width;
+    replacement.height = source.height;
+    replacement.normalizedMosaic.resize(source.pixels.size());
+    for (int y = 0; y < source.height; ++y) for (int x = 0; x < source.width; ++x) {
+        const float black = source.black[size_t(source.pattern[size_t((y % 2) * 2 + x % 2)])];
+        replacement.normalizedMosaic[size_t(y) * source.width + x] =
+            std::clamp((source.pixels[size_t(y) * source.width + x] - black) / (source.white - black), 0.f, 1.f);
+    }
+    auto aiOff = v4Options(false), aiOn = v4Options(true);
+    aiOff.bayerOverride = aiOn.bayerOverride = &replacement;
+    const auto aiPlain = process(processor, aiOff);
+    requirePass(identical(process(processor, aiOn), aiPlain) && !processor.getCaptureSharpeningReport().eligible,
+                "an active AI Bayer replacement skips the stage");
+
+    // 过曝保护：LibRaw 混合的像素外扩 3 像素内与关闭时逐位相同，远处照常锐化。
+    const auto highlight = q::highlightScenes()[0];
+    auto pushed = highlight.ref;
+    q::DetRng noise(7712);
+    for (auto& pixel : pushed.balanced)
+        for (double& v : pixel) v = std::max(0.0, v * std::exp2(highlight.pushEv) + .004 * noise.normal());
+    TempFile clipped("clipped.dng");
+    q::writeCfaDng(clipped.path, q::mosaicRggb(pushed, q::kAsShotNeutral), pushed.width, pushed.height);
+    requirePass(processor.loadFile(clipped.path.u8string()) == ErrorCode::Success, "load clipped Bayer scene");
+    const auto clipOff = process(processor, v4Options(false));
+    const auto clipOn = process(processor, v4Options(true));
+    const auto clipReport = processor.getCaptureSharpeningReport();
+    int width = 0, height = 0;
+    const auto blended = blendSet(clipped.path.u8string(), width, height);
+    requirePass(width == clipOn.width && height == clipOn.height, "synthetic scene is not rotated");
+    size_t blendedCount = 0, guarded = 0, changedFar = 0;
+    for (uint8_t b : blended) blendedCount += b;
+    requirePass(clipReport.applied && clipReport.clippedPixels == blendedCount && blendedCount > 1000,
+                "the stage guards exactly the pixels LibRaw's highlight blend touches");
+    for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
+        bool near = false;
+        for (int dy = -3; dy <= 3 && !near; ++dy) for (int dx = -3; dx <= 3 && !near; ++dx) {
+            const int xx = x + dx, yy = y + dy;
+            near = dx * dx + dy * dy <= 9 && xx >= 0 && yy >= 0 && xx < width && yy < height && blended[size_t(yy) * width + xx];
+        }
+        const size_t i = size_t(y) * width + x;
+        const bool same = std::memcmp(&clipOn.pixels[i], &clipOff.pixels[i], sizeof(RGB)) == 0;
+        if (near) { ++guarded; requirePass(same, "pixel within 3 px of a blended highlight changed"); }
+        else if (!same) ++changedFar;
+    }
+    requirePass(guarded > blendedCount && changedFar > 1000, "guard is local; texture elsewhere is sharpened");
+
+    requirePass(processor.loadFile(linearPath) == ErrorCode::Success, "load LinearRaw");
+    requirePass(identical(process(processor, v4Options(true)), process(processor, v4Options(false))) &&
+                !processor.getCaptureSharpeningReport().eligible, "LinearRaw is out of scope and byte-identical");
 }
 
 // No SuperCCD sample is available, so the quality choice is checked below the decoder.
@@ -190,6 +356,8 @@ int main(int argc, char** argv) {
         samePixels(process(processor, options), linearExpected, "VNG selection leaves LinearRaw unchanged");
         options.bayerDemosaic = BayerDemosaicMethod::AAHD;
         samePixels(process(processor, options), linearExpected, "AAHD selection leaves LinearRaw unchanged");
+        captureSharpeningChecks(linear);
+        requirePass(processor.loadFile(linear) == ErrorCode::Success, "reload LinearRaw after capture-sharpening checks");
         options.bayerDemosaic = BayerDemosaicMethod::VNG;
         options.rawNoiseReduction = 1;
         float linearEv = 0.0f;
@@ -223,6 +391,13 @@ int main(int argc, char** argv) {
             samePixels(process(processor, options), xtrans, "DHT selection preserves the X-Trans path");
             options.bayerDemosaic = BayerDemosaicMethod::AAHD;
             samePixels(process(processor, options), xtrans, "AAHD selection preserves the X-Trans path");
+            requirePass(!processor.getCaptureSharpeningReport().requested, "X-Trans off stays unsharpened");
+            options.captureSharpening = true;
+            const auto sharpened = process(processor, options);
+            const auto report = processor.getCaptureSharpeningReport();
+            requirePass(report.eligible && report.applied && !identical(sharpened, xtrans),
+                        "v4 capture sharpening applies to X-Trans (D-W2-5)");
+            options.captureSharpening = false;
         }
         return 0;
     } catch (const std::exception& error) {

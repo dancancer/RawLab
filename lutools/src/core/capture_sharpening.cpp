@@ -71,28 +71,50 @@ void separableBlur(const Plane& source, Plane& target, Plane& scratch, const std
     scratch.resize(width, rows);
     target.resize(width, rows);
     parallelRowRanges(rows, width, [&](int first, int last) {
+        // 复制边界后按抽头外层、像素内层累加，便于向量化；每个像素的求和顺序仍是 k = -radius..radius。
+        std::vector<float> padded(size_t(width + 2 * radius));
         for (int r = first; r < last; ++r) {
             const float* in = source.row(r);
+            std::fill(padded.begin(), padded.begin() + radius, in[0]);
+            std::copy(in, in + width, padded.begin() + radius);
+            std::fill(padded.begin() + radius + width, padded.end(), in[width - 1]);
             float* out = scratch.row(r);
-            for (int x = 0; x < width; ++x) {
-                float sum = 0;
-                if (x >= radius && x + radius < width) {
-                    for (int k = -radius; k <= radius; ++k) sum += kernel[size_t(k + radius)] * in[x + k];
-                } else {
-                    for (int k = -radius; k <= radius; ++k)
-                        sum += kernel[size_t(k + radius)] * in[std::clamp(x + k, 0, width - 1)];
-                }
-                out[x] = sum;
+            std::fill(out, out + width, 0.f);
+            for (int k = 0; k <= 2 * radius; ++k) {
+                const float weight = kernel[size_t(k)];
+                const float* tap = padded.data() + k;
+                for (int x = 0; x < width; ++x) out[x] += weight * tap[x];
             }
         }
     });
     parallelRowRanges(rows, width, [&](int first, int last) {
+        std::vector<const float*> taps(kernel.size());
         for (int r = first; r < last; ++r) {
             float* out = target.row(r);
+            for (int k = -radius; k <= radius; ++k) taps[size_t(k + radius)] = scratch.row(std::clamp(r + k, 0, rows - 1));
+            if (radius == 3) {
+                // 常用半径（σ 0.8 与 σ 1）：七个抽头在寄存器里累加，少读写输出行；求和顺序不变。
+                const float k0 = kernel[0], k1 = kernel[1], k2 = kernel[2], k3 = kernel[3], k4 = kernel[4], k5 = kernel[5],
+                            k6 = kernel[6];
+                const float *t0 = taps[0], *t1 = taps[1], *t2 = taps[2], *t3 = taps[3], *t4 = taps[4], *t5 = taps[5],
+                            *t6 = taps[6];
+                for (int x = 0; x < width; ++x) {
+                    float sum = 0.f;
+                    sum += k0 * t0[x];
+                    sum += k1 * t1[x];
+                    sum += k2 * t2[x];
+                    sum += k3 * t3[x];
+                    sum += k4 * t4[x];
+                    sum += k5 * t5[x];
+                    sum += k6 * t6[x];
+                    out[x] = sum;
+                }
+                continue;
+            }
             std::fill(out, out + width, 0.f);
-            for (int k = -radius; k <= radius; ++k) {
-                const float weight = kernel[size_t(k + radius)];
-                const float* in = scratch.row(std::clamp(r + k, 0, rows - 1));
+            for (size_t k = 0; k < kernel.size(); ++k) {
+                const float weight = kernel[k];
+                const float* in = taps[k];
                 for (int x = 0; x < width; ++x) out[x] += weight * in[x];
             }
         }
@@ -136,16 +158,35 @@ public:
         });
     }
 
-    // 过曝保护 h：外扩半径内为 1，外侧按 σ=1 高斯羽化；遮罩乘以 1 - h。
-    bool buildGuard(int first, int last, Plane& guard) {
+    // 过曝保护 h：外扩半径内为 1，外侧按 σ=1 高斯羽化；遮罩乘以 1 - h。结果写入 guard，blurred 作临时平面。
+    bool buildGuard(int first, int last, Plane& guard, Plane& blurred) {
         if (!clip_ || clippedPixels_ == 0) return false;
-        const int radius = params_.clipGuardRadius;
-        guard.resize(width_, last - first);
+        const int radius = params_.clipGuardRadius, rows = last - first;
+        guard.resize(width_, rows);
         std::vector<int> reach(size_t(2 * radius + 1));
         for (int dy = -radius; dy <= radius; ++dy)
             reach[size_t(dy + radius)] = int(std::floor(std::sqrt(double(radius * radius - dy * dy)) + 1e-9));
-        parallelRowRanges(last - first, width_, [&](int a, int b) {
+        // 先对条带涉及的每一行位图按各个横向半径做一次膨胀（0/1 字节），再按圆盘的行组合。
+        const int firstSource = std::max(0, first - radius), lastSource = std::min(height_, last + radius);
+        const int reaches = radius + 1;
+        dilated_.assign(size_t(lastSource - firstSource) * size_t(reaches) * size_t(width_), 0);
+        parallelRowRanges(lastSource - firstSource, width_, [&](int a, int b) {
             std::vector<int> prefix(size_t(width_) + 1);
+            for (int i = a; i < b; ++i) {
+                const int y = firstSource + i;
+                if (!rowHasClip_[size_t(y)]) continue;
+                prefix[0] = 0;
+                for (int x = 0; x < width_; ++x) prefix[size_t(x) + 1] = prefix[size_t(x)] + (clip_->test(x, y) ? 1 : 0);
+                for (int reachX = 0; reachX <= radius; ++reachX) {
+                    uint8_t* out = dilated_.data() + (size_t(i) * size_t(reaches) + size_t(reachX)) * size_t(width_);
+                    for (int x = 0; x < width_; ++x) {
+                        const int lo = std::max(0, x - reachX), hi = std::min(width_ - 1, x + reachX);
+                        out[x] = prefix[size_t(hi) + 1] - prefix[size_t(lo)] > 0;
+                    }
+                }
+            }
+        });
+        parallelRowRanges(rows, width_, [&](int a, int b) {
             for (int r = a; r < b; ++r) {
                 float* out = guard.row(r);
                 std::fill(out, out + width_, 0.f);
@@ -153,19 +194,14 @@ public:
                 for (int dy = -radius; dy <= radius; ++dy) {
                     const int yy = y + dy;
                     if (yy < 0 || yy >= height_ || !rowHasClip_[size_t(yy)]) continue;
-                    const int reachX = reach[size_t(dy + radius)];
-                    prefix[0] = 0;
-                    for (int x = 0; x < width_; ++x) prefix[size_t(x) + 1] = prefix[size_t(x)] + (clip_->test(x, yy) ? 1 : 0);
-                    for (int x = 0; x < width_; ++x) {
-                        const int lo = std::max(0, x - reachX), hi = std::min(width_ - 1, x + reachX);
-                        if (prefix[size_t(hi) + 1] - prefix[size_t(lo)] > 0) out[x] = 1;
-                    }
+                    const uint8_t* in = dilated_.data() +
+                        (size_t(yy - firstSource) * size_t(reaches) + size_t(reach[size_t(dy + radius)])) * size_t(width_);
+                    for (int x = 0; x < width_; ++x) if (in[x]) out[x] = 1;
                 }
             }
         });
-        Plane blurred;
         separableBlur(guard, blurred, scratch_, g1_);
-        parallelRowRanges(last - first, width_, [&](int a, int b) {
+        parallelRowRanges(rows, width_, [&](int a, int b) {
             for (int r = a; r < b; ++r) {
                 float* out = guard.row(r);
                 const float* soft = blurred.row(r);
@@ -175,8 +211,9 @@ public:
         return true;
     }
 
+    // 只用成员平面（亮度、遮罩、估计、工作、临时），条带之间复用容量，峰值为 5 个平面。
     void buildMask(int first, int last) {
-        Plane smooth;
+        Plane& smooth = work_;
         separableBlur(luma_, smooth, scratch_, g1_);
         const int rows = last - first;
         mask_.resize(width_, rows);
@@ -198,8 +235,8 @@ public:
             }
         });
         separableBlur(mask_, mask_, scratch_, g1_);
-        Plane guard;
-        if (buildGuard(first, last, guard)) {
+        Plane& guard = estimate_;
+        if (buildGuard(first, last, guard, work_)) {
             parallelRowRanges(rows, width_, [&](int lo, int hi) {
                 for (int r = lo; r < hi; ++r) {
                     float* out = mask_.row(r);
@@ -211,8 +248,9 @@ public:
     }
 
     void deconvolve() {
-        estimate_ = luma_;
-        Plane work;
+        estimate_.resize(luma_.width, luma_.rows);
+        std::copy(luma_.values.begin(), luma_.values.end(), estimate_.values.begin());
+        Plane& work = work_;
         for (int iteration = 0; iteration < params_.iterations; ++iteration) {
             separableBlur(estimate_, work, scratch_, psf_);
             parallelRowRanges(work.rows, width_, [&](int lo, int hi) {
@@ -302,7 +340,8 @@ private:
     std::vector<float> psf_, g1_;
     float response_;
     float weights_[3]{};
-    Plane luma_, mask_, estimate_, scratch_, savedLuma_;
+    Plane luma_, mask_, estimate_, work_, scratch_, savedLuma_;
+    std::vector<uint8_t> dilated_;
     int savedFirst_ = 0;
     std::vector<uint8_t> rowHasClip_;
     size_t clippedPixels_ = 0;

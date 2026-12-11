@@ -76,6 +76,10 @@ struct RAWProcessOptions {
     LensCorrectionOptions lensCorrection;
     const RAWBayerOverride* bayerOverride = nullptr;
     const HDRCameraProfile* hdrCameraProfile = nullptr;
+    // 处理版本 4 的捕获锐化（“RAW 细节优化”），CPU 阶段。只作用于整幅 Bayer 与 X-Trans 解码；
+    // 半尺寸交互代理、AI Bayer 替换、相机 HDR 配置以及其他传感器类型（LinearRaw、四色、SuperCCD、
+    // Foveon/X3F、非方形像素）跳过。调用方只在 v4 时打开。
+    bool captureSharpening = false;
 
     RAWProcessOptions()
         : useAutoWhiteBalance(false)
@@ -96,6 +100,16 @@ struct RAWProcessOptions {
         , matchEmbeddedPreviewExposure(false)
         , applyBaselineExposure(true)
     {}
+};
+
+// 最近一次 process() 的捕获锐化结果，供测试与诊断。
+struct RAWCaptureSharpeningReport {
+    bool requested = false;   // options.captureSharpening
+    bool eligible = false;    // 输入与解码方式在适用范围内
+    bool applied = false;     // 阶段实际运行并写回
+    int noiseTiles = 0;
+    size_t clippedPixels = 0;
+    double meanMask = 0;
 };
 
 /**
@@ -174,6 +188,7 @@ public:
     const std::string& getLastError() const;
     static ErrorCode readLensMetadata(const std::string& filepath, LensMetadata& metadata);
     LensCorrectionReport getLensCorrectionReport() const;
+    RAWCaptureSharpeningReport getCaptureSharpeningReport() const;
 
     /**
      * @brief 获取相机色彩矩阵 (Camera RGB -> XYZ)
