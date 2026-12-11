@@ -870,6 +870,11 @@ final class PhotoCanvasView: UIView {
         case .began:
             guard let point = targetCoordinate(recognizer.point) else { hslTarget?.reject(); return }
             targetOrigin = recognizer.point; hslTargetPoint = point; targetImage = result.imageView.image
+            // 并排对比时单边只占一半宽，按结果图实际占的屏幕尺寸量，不能从整块画布反推。
+            let shown = result.imageView.convert(result.imageView.bounds, to: self).size
+            if let edge = PhotoZoomGeometry.displayedLongEdge(shown: shown, displayScale: result.displayScale) {
+                hslTarget?.displayedLongEdge?(edge)
+            }
             hslTarget?.begin(point); becomeFirstResponder(); updateLoupe(at: recognizer.point)
         case .changed:
             if let origin = targetOrigin { hslTarget?.change(Double(origin.y-recognizer.point.y)*0.5) }

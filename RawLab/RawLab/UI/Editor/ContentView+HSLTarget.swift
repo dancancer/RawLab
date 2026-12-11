@@ -160,10 +160,12 @@ extension ContentView {
         func current() -> Bool {
             viewModel.sourceRevision == source && workspaceDraftID == draftID && workingSettings.isHDREditing == hdr
         }
-        return HSLTargetCanvasInput(scope: "wb-\(source)-\(draftID)-\(hdr)",
+        var input = HSLTargetCanvasInput(scope: "wb-\(source)-\(draftID)-\(hdr)",
             begin: { if current() { beginWBProbe($0) } }, change: { _ in },
             end: {}, cancel: { if current() { cancelWBProbe() } },
             key: { _ in }, reject: { if current() { coordinator.wbProbeNotice = .outside } })
+        input.displayedLongEdge = { viewModel.wbProbeDisplayLongEdge = $0 }
+        return input
     }
 
     func beginWBProbe(_ point: CGPoint) {

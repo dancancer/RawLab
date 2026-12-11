@@ -760,7 +760,8 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
                 if (fingers == 0 && (activeProbe != null || activePointProbe != null) && !transformed && !dragging) {
                     val sampled = probeDownPoint
                     if (activeProbe != null) {
-                        if (sampled != null) activeProbe.sample(sampled.x, sampled.y)
+                        // 放大看细节时基础预览不跟着变大，取样范围要按屏幕上的实际显示尺寸换算。
+                        if (sampled != null) activeProbe.sample(sampled.x, sampled.y, area.displayedLongEdge(state.view.project(area).scale))
                         else activeProbe.reject()
                     } else if (activePointProbe != null) {
                         if (sampled != null) activePointProbe.sample(sampled.x, sampled.y)
