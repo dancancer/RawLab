@@ -239,14 +239,14 @@ void captureSharpeningChecks(const std::string& linearPath) {
     requirePass(clipReport.applied && clipReport.clippedPixels == blendedCount && blendedCount > 1000,
                 "the stage guards exactly the pixels LibRaw's highlight blend touches");
     for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
-        bool near = false;
-        for (int dy = -3; dy <= 3 && !near; ++dy) for (int dx = -3; dx <= 3 && !near; ++dx) {
+        bool nearClip = false;
+        for (int dy = -3; dy <= 3 && !nearClip; ++dy) for (int dx = -3; dx <= 3 && !nearClip; ++dx) {
             const int xx = x + dx, yy = y + dy;
-            near = dx * dx + dy * dy <= 9 && xx >= 0 && yy >= 0 && xx < width && yy < height && blended[size_t(yy) * width + xx];
+            nearClip = dx * dx + dy * dy <= 9 && xx >= 0 && yy >= 0 && xx < width && yy < height && blended[size_t(yy) * width + xx];
         }
         const size_t i = size_t(y) * width + x;
         const bool same = std::memcmp(&clipOn.pixels[i], &clipOff.pixels[i], sizeof(RGB)) == 0;
-        if (near) { ++guarded; requirePass(same, "pixel within 3 px of a blended highlight changed"); }
+        if (nearClip) { ++guarded; requirePass(same, "pixel within 3 px of a blended highlight changed"); }
         else if (!same) ++changedFar;
     }
     requirePass(guarded > blendedCount && changedFar > 1000, "guard is local; texture elsewhere is sharpened");

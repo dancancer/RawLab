@@ -190,13 +190,13 @@ void clippedNeighbourhoodIsUntouched() {
     require(stats.applied && stats.clippedPixels > 0, "the stage must run and see the clipped pixels");
     size_t guarded = 0, changedOutside = 0;
     for (int y = 0; y < image.height; ++y) for (int x = 0; x < image.width; ++x) {
-        bool near = false;
-        for (int dy = -3; dy <= 3 && !near; ++dy) for (int dx = -3; dx <= 3 && !near; ++dx) {
+        bool nearClip = false;
+        for (int dy = -3; dy <= 3 && !nearClip; ++dy) for (int dx = -3; dx <= 3 && !nearClip; ++dx) {
             const int xx = x + dx, yy = y + dy;
-            near = dx * dx + dy * dy <= 9 && xx >= 0 && yy >= 0 && xx < image.width && yy < image.height && clip.test(xx, yy);
+            nearClip = dx * dx + dy * dy <= 9 && xx >= 0 && yy >= 0 && xx < image.width && yy < image.height && clip.test(xx, yy);
         }
         const bool same = std::memcmp(&image.data[(size_t(y) * image.width + x) * 4], &source.data[(size_t(y) * image.width + x) * 4], 8) == 0;
-        if (near) {
+        if (nearClip) {
             ++guarded;
             require(same, "pixel within 3 px of a clipped sample changed at " + std::to_string(x) + "," + std::to_string(y));
         } else if (!same) {
