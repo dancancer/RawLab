@@ -44,8 +44,9 @@ public sealed class AnalogEditPersistenceTests
         {
             var photo = Path.Combine(root, "a.dng");
             File.WriteAllText(photo, "x");
-            var dir = Path.Combine(root, "edits");
+            var dir = Path.Combine(root, "json-edits");
             var store = new EditStore(dir);
+            Assert.False(store.IsNativeSqliteBacked);
             store.Save(photo, new Adjustments().Capture(), null);
 
             var editsPath = Path.Combine(dir, "edits.json");
@@ -81,8 +82,9 @@ public sealed class AnalogEditPersistenceTests
         {
             var photo = Path.Combine(root, "b.dng");
             File.WriteAllText(photo, "x");
-            var dir = Path.Combine(root, "edits");
+            var dir = Path.Combine(root, "json-edits");
             var store = new EditStore(dir);
+            Assert.False(store.IsNativeSqliteBacked);
             store.Save(photo, new Adjustments().Capture() with { OpticalDiffusion = Diffusion, FilmEmulsion = Emulsion }, null);
             Assert.NotNull(ReadSettings(dir, photo)["OpticalDiffusion"]);
 

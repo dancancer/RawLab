@@ -133,7 +133,8 @@ public static class EditorAdjustmentRules
         if (edit.Settings.MasterRecipeID is {} recipe && MasterRecipe.Find(recipe) == null)
             return new(EditorResetStatus.Blocked, Reason: "Unknown master recipe.");
         var defaults = Defaults(edit);
-        if (SameScope(scope, edit, defaults, AnalogBridge.IsAvailable)) return new(EditorResetStatus.NoChange);
+        // 重置语义不随引擎可用性变化；只有“已修改”标记隐藏 Analog。
+        if (SameScope(scope, edit, defaults, analogAvailable: true)) return new(EditorResetStatus.NoChange);
         var source = edit.Settings.Normalized().Copy();
         var candidate = source.Copy();
         var look = edit.Look;

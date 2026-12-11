@@ -289,7 +289,7 @@ public sealed class AdjustmentFieldsSpecTests
             OpticalDiffusion = diff.ToJsonElement(),
             FilmEmulsion = film.ToJsonElement()
         };
-        var ctx = new AdjustmentTransferContext("analog-src.ARW", IsRaw: true);
+        var ctx = new AdjustmentTransferContext("analog-src.ARW", IsRaw: true, AnalogAvailable: true);
 
         var payload = AdjustmentTransfer.Capture(AdjustmentScope.Modified, new SavedEdit(identity, srcSnap, null), ctx);
         Assert.True(payload.Fields.SetEquals([AdjustmentField.OpticalDiffusion, AdjustmentField.FilmEmulsion]));
@@ -299,7 +299,7 @@ public sealed class AdjustmentFieldsSpecTests
         Assert.Equal(diff, OpticalDiffusionSettings.FromJson(applied.Settings.OpticalDiffusion));
         Assert.Equal(film, FilmEmulsionSettings.FromJson(applied.Settings.FilmEmulsion));
 
-        var summary = new AdjustmentSummary(decoded, System.Globalization.CultureInfo.GetCultureInfo("zh-Hans"), key => key);
+        var summary = new AdjustmentSummary(decoded, System.Globalization.CultureInfo.GetCultureInfo("zh-Hans"), key => key, analogAvailable: true);
         Assert.Equal("Black Pro-Mist · Quarter · 125%", summary.ValueText(AdjustmentField.OpticalDiffusion));
         Assert.Equal("Portra 400 · 35mm · 85%", summary.ValueText(AdjustmentField.FilmEmulsion));
 
@@ -336,7 +336,7 @@ public sealed class AdjustmentFieldsSpecTests
         Assert.False(FilmEmulsionSettings.Default.EffectiveGrain.Enabled);
 
         var identity = new OriginalIdentity("analog-norm.ARW", 1, 2, 3);
-        var ctx = new AdjustmentTransferContext("analog-norm.ARW", IsRaw: true);
+        var ctx = new AdjustmentTransferContext("analog-norm.ARW", IsRaw: true, AnalogAvailable: true);
         var source = new AdjustmentSource("omitted-grain.ARW", IsRaw: true, ProcessingVersion: 3);
 
         var omittedGrainPayload = new AdjustmentPayload(source, new Dictionary<AdjustmentField, JsonElement> {
