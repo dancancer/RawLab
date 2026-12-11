@@ -98,6 +98,26 @@ public struct Adjustments: Equatable, Codable {
         get { filmOptics ?? FilmOpticsSettings() }
         set { filmOptics = newValue.isDefault ? nil : newValue }
     }
+    public var opticalDiffusion: OpticalDiffusionSettings?
+    public var opticalDiffusionSettings: OpticalDiffusionSettings {
+        get { opticalDiffusion ?? OpticalDiffusionSettings() }
+        set { opticalDiffusion = newValue.isDefault ? nil : newValue }
+    }
+    public var filmEmulsion: FilmEmulsionSettings?
+    public var filmEmulsionSettings: FilmEmulsionSettings {
+        get { filmEmulsion ?? FilmEmulsionSettings() }
+        set { filmEmulsion = newValue.isDefault ? nil : newValue }
+    }
+    public var isAnalogDefault: Bool {
+        opticalDiffusionSettings.isDefault && filmEmulsionSettings.isDefault
+    }
+    public var isAnalogActive: Bool {
+        opticalDiffusionSettings.isActive || filmEmulsionSettings.isActive
+    }
+    public mutating func resetAnalog() {
+        opticalDiffusion = nil
+        filmEmulsion = nil
+    }
 
     public var toneControls: ToneControlsSettings?
     public var toneSettings: ToneControlsSettings { toneControls ?? ToneControlsSettings() }
@@ -286,6 +306,8 @@ public struct Adjustments: Equatable, Codable {
         stage4.bwMixer = nil
         stage4.photoEffects = nil
         stage4.filmOptics = nil
+        // film_emulsion 在 Stage 4 之后的 Hook 2 才生效，探针必须剥离；optical_diffusion 在 Hook 1（Stage 4 之前），保留。
+        stage4.filmEmulsion = nil
         stage4.sharpening = 0.0
         stage4.sharpenV2 = nil
         stage4.localMasks = nil
@@ -456,7 +478,8 @@ public struct Adjustments: Equatable, Codable {
 
     @discardableResult public mutating func clearMasterRecipe(isRaw: Bool = true) -> Bool {
         guard masterRecipeID != nil else { return true }
-        let ctx = EditorAdjustmentContext(isRaw: isRaw, defaultExposureMode: exposureMode, neutralFilmID: "")
+        // 只拆开配方，不涉及 Analog 字段，可用性不影响结果。
+        let ctx = EditorAdjustmentContext(isRaw: isRaw, defaultExposureMode: exposureMode, neutralFilmID: "", analogAvailable: true)
         guard var independent = try? detachingRecipeForReset(context: ctx) else { return false }
         independent.strength = strength; self = independent; return true
     }
@@ -535,6 +558,7 @@ public struct Adjustments: Equatable, Codable {
     }
     public var isDefault: Bool {
         AdjustmentGroup.allCases.allSatisfy { isDefault($0) }
+            && isAnalogDefault
             && (isHDREditing || (localMaskSettings.isEmpty && spotHealSettings.isEmpty))
     }
     public var resolvedForRaster: Adjustments {
@@ -561,7 +585,7 @@ public struct Adjustments: Equatable, Codable {
         guard PhotoEffectParameter.allCases.allSatisfy({ let v = effectSettings[keyPath: $0.keyPath]; return v.isFinite && $0.range.contains(v) }),
               hslSettings.isValid, geometrySettings.isValid, atmosphereSettings.isValid, gradingSettings.isValid, curveSettings.isValid,
               calibrationSettings.isValid, pointColorSettings.isValid, selectiveColorSettings.isValid, bwMixerSettings.isValid,
-              sharpenV2Settings.isValid, filmOpticsSettings.isValid, lensSettings.isValid,
+              sharpenV2Settings.isValid, filmOpticsSettings.isValid, opticalDiffusionSettings.isValid, filmEmulsionSettings.isValid, lensSettings.isValid,
               localMaskSettings.isValid, spotHealSettings.isValid else {
             throw EditorResetBlockedReason.invalidSnapshot("effects/hsl/geometry")
         }
@@ -633,6 +657,7 @@ public struct Adjustments: Equatable, Codable {
         case photoEffects, hsl, lensCorrection, geometry, supportsRawNoiseReduction, masterRecipeID, masterRecipeSettingsVersion
         case lutID, lutStrength, denoise, displayChromaDenoise
         case cameraCalibration, pointColor, selectiveColor, bwMixer, sharpenV2, filmOptics
+        case opticalDiffusion, filmEmulsion
         case localMasks, spotHeal
     }
     private enum WireFormat { case canonicalV2, legacyIOSV1, legacyMacV1 }
@@ -673,6 +698,8 @@ public struct Adjustments: Equatable, Codable {
         try c.encodeIfPresent(bwMixer, forKey: .bwMixer)
         try c.encodeIfPresent(sharpenV2, forKey: .sharpenV2)
         try c.encodeIfPresent(filmOptics, forKey: .filmOptics)
+        try c.encodeIfPresent(opticalDiffusion, forKey: .opticalDiffusion)
+        try c.encodeIfPresent(filmEmulsion, forKey: .filmEmulsion)
         if !isHDREditing {
             if let masks = localMasks, !masks.isEmpty { try c.encode(masks, forKey: .localMasks) }
             if let heal = spotHeal, !heal.isEmpty { try c.encode(heal, forKey: .spotHeal) }
@@ -771,6 +798,10 @@ public struct Adjustments: Equatable, Codable {
         if sharpenV2?.isDefault == true { sharpenV2 = nil }
         filmOptics = try v.decodeIfPresent(FilmOpticsSettings.self, forKey: .filmOptics)
         if filmOptics?.isDefault == true { filmOptics = nil }
+        opticalDiffusion = try v.decodeIfPresent(OpticalDiffusionSettings.self, forKey: .opticalDiffusion)
+        if opticalDiffusion?.isDefault == true { opticalDiffusion = nil }
+        filmEmulsion = try v.decodeIfPresent(FilmEmulsionSettings.self, forKey: .filmEmulsion)
+        if filmEmulsion?.isDefault == true { filmEmulsion = nil }
         geometry = try v.decodeIfPresent(GeometrySettings.self, forKey: .geometry)
         guard geometrySettings.isValid else { throw DecodingError.dataCorruptedError(forKey: .geometry, in: v, debugDescription: "Invalid geometry parameters") }
         if geometry?.isIdentity == true { geometry = nil }

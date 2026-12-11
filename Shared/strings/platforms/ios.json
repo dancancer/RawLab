@@ -5565,6 +5565,282 @@
     "默认降噪设置": {
       "formats": [],
       "source": "默认降噪设置"
+    },
+    "Analog Pro 已激活": {
+      "formats": [],
+      "source": "Analog Pro 已激活"
+    },
+    "C-41 彩色负片": {
+      "formats": [],
+      "source": "C-41 彩色负片"
+    },
+    "E-6 彩色反转片": {
+      "formats": [],
+      "source": "E-6 彩色反转片"
+    },
+    "Pro 已激活": {
+      "formats": [],
+      "source": "Pro 已激活"
+    },
+    "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。": {
+      "formats": [],
+      "source": "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。"
+    },
+    "RawLab Analog 授权": {
+      "formats": [],
+      "source": "RawLab Analog 授权"
+    },
+    "Vision3 电影卷": {
+      "formats": [],
+      "source": "Vision3 电影卷"
+    },
+    "乳剂物理光晕 (Halation)": {
+      "formats": [],
+      "source": "乳剂物理光晕 (Halation)"
+    },
+    "光学暗房": {
+      "formats": [],
+      "source": "光学暗房"
+    },
+    "光晕强度": {
+      "formats": [],
+      "source": "光晕强度"
+    },
+    "免费": {
+      "formats": [],
+      "source": "免费"
+    },
+    "免费体验版": {
+      "formats": [],
+      "source": "免费体验版"
+    },
+    "免费体验版 · 激活 Pro": {
+      "formats": [],
+      "source": "免费体验版 · 激活 Pro"
+    },
+    "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部预设均支持实时预览。粘贴您的离线授权码（RLA1-...）即可本地解锁全量导出。": {
+      "formats": [],
+      "source": "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部预设均支持实时预览。粘贴您的离线授权码（RLA1-...）即可本地解锁全量导出。"
+    },
+    "冲印暗房调色 (Lab)": {
+      "formats": [],
+      "source": "冲印暗房调色 (Lab)"
+    },
+    "化学边缘锐度 (Acutance)": {
+      "formats": [],
+      "source": "化学边缘锐度 (Acutance)"
+    },
+    "印片纸": {
+      "formats": [],
+      "source": "印片纸"
+    },
+    "已接管传统外观渲染，关闭后将自动恢复原外观。": {
+      "formats": [],
+      "source": "已接管传统外观渲染，关闭后将自动恢复原外观。"
+    },
+    "已移除授权，恢复为免费体验版。": {
+      "formats": [],
+      "source": "已移除授权，恢复为免费体验版。"
+    },
+    "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。": {
+      "formats": [],
+      "source": "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。"
+    },
+    "当前状态": {
+      "formats": [],
+      "source": "当前状态"
+    },
+    "手动指定等效焦距": {
+      "formats": [],
+      "source": "手动指定等效焦距"
+    },
+    "授权状态": {
+      "formats": [],
+      "source": "授权状态"
+    },
+    "授权码格式无效，应以 RLA1- 开头。": {
+      "formats": [],
+      "source": "授权码格式无效，应以 RLA1- 开头。"
+    },
+    "授权码签名校验失败，请检查是否完整复制。": {
+      "formats": [],
+      "source": "授权码签名校验失败，请检查是否完整复制。"
+    },
+    "授权类型": {
+      "formats": [],
+      "source": "授权类型"
+    },
+    "授权编号": {
+      "formats": [],
+      "source": "授权编号"
+    },
+    "授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。": {
+      "formats": [],
+      "source": "授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。"
+    },
+    "无印片": {
+      "formats": [],
+      "source": "无印片"
+    },
+    "无效的物理柔光镜参数": {
+      "formats": [],
+      "source": "无效的物理柔光镜参数"
+    },
+    "无效的胶片显影参数": {
+      "formats": [],
+      "source": "无效的胶片显影参数"
+    },
+    "曝光联动强度": {
+      "formats": [],
+      "source": "曝光联动强度"
+    },
+    "有效期至": {
+      "formats": [],
+      "source": "有效期至"
+    },
+    "染料鲜艳度": {
+      "formats": [],
+      "source": "染料鲜艳度"
+    },
+    "柔光强度": {
+      "formats": [],
+      "source": "柔光强度"
+    },
+    "档位": {
+      "formats": [],
+      "source": "档位"
+    },
+    "此授权码不支持当前主版本。": {
+      "formats": [],
+      "source": "此授权码不支持当前主版本。"
+    },
+    "此授权码已过期。": {
+      "formats": [],
+      "source": "此授权码已过期。"
+    },
+    "永久离线授权": {
+      "formats": [],
+      "source": "永久离线授权"
+    },
+    "滤镜": {
+      "formats": [],
+      "source": "滤镜"
+    },
+    "焦距": {
+      "formats": [],
+      "source": "焦距"
+    },
+    "物理柔光镜": {
+      "formats": [],
+      "source": "物理柔光镜"
+    },
+    "物理联动颗粒（画幅 × ISO × 曝光）": {
+      "formats": [],
+      "source": "物理联动颗粒（画幅 × ISO × 曝光）"
+    },
+    "画幅": {
+      "formats": [],
+      "source": "画幅"
+    },
+    "离线激活": {
+      "formats": [],
+      "source": "离线激活"
+    },
+    "移除当前授权": {
+      "formats": [],
+      "source": "移除当前授权"
+    },
+    "等效焦距：%.0fmm（手动）": {
+      "formats": [
+        "%.0f"
+      ],
+      "source": "等效焦距：{0}mm（手动）"
+    },
+    "等效焦距：%.0fmm（自动 EXIF）": {
+      "formats": [
+        "%.0f"
+      ],
+      "source": "等效焦距：{0}mm（自动 EXIF）"
+    },
+    "等效焦距：自动 EXIF（默认 50mm）": {
+      "formats": [],
+      "source": "等效焦距：自动 EXIF（默认 50mm）"
+    },
+    "胶卷": {
+      "formats": [],
+      "source": "胶卷"
+    },
+    "胶片外观": {
+      "formats": [],
+      "source": "胶片外观"
+    },
+    "胶片强度": {
+      "formats": [],
+      "source": "胶片强度"
+    },
+    "胶片显影": {
+      "formats": [],
+      "source": "胶片显影"
+    },
+    "胶片显影曝光": {
+      "formats": [],
+      "source": "胶片显影曝光"
+    },
+    "色彩密度": {
+      "formats": [],
+      "source": "色彩密度"
+    },
+    "色相分离": {
+      "formats": [],
+      "source": "色相分离"
+    },
+    "输入离线授权码": {
+      "formats": [],
+      "source": "输入离线授权码"
+    },
+    "输入离线授权码…": {
+      "formats": [],
+      "source": "输入离线授权码…"
+    },
+    "边缘边界": {
+      "formats": [],
+      "source": "边缘边界"
+    },
+    "重复": {
+      "formats": [],
+      "source": "重复"
+    },
+    "锐度强度": {
+      "formats": [],
+      "source": "锐度强度"
+    },
+    "镜像": {
+      "formats": [],
+      "source": "镜像"
+    },
+    "需要 RawLab Analog Pro 授权": {
+      "formats": [],
+      "source": "需要 RawLab Analog Pro 授权"
+    },
+    "高光色相恢复": {
+      "formats": [],
+      "source": "高光色相恢复"
+    },
+    "高光辉光增强": {
+      "formats": [],
+      "source": "高光辉光增强"
+    },
+    "高级暗房参数": {
+      "formats": [],
+      "source": "高级暗房参数"
+    },
+    "高级柔光参数": {
+      "formats": [],
+      "source": "高级柔光参数"
+    },
+    "黑白银盐": {
+      "formats": [],
+      "source": "黑白银盐"
     }
   },
   "overrides": {
@@ -7196,6 +7472,110 @@
       "fr": "Par défaut",
       "ja": "デフォルト",
       "zh-Hans": "默认"
+    },
+    "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。": {
+      "de": "Pro-Voreinstellungen bieten Echtzeit-Vollbildvorschau; für den Export ist eine Offline-Lizenz für RawLab Analog Pro erforderlich.",
+      "en": "Pro presets include real-time full-frame preview; exporting requires an offline RawLab Analog Pro license.",
+      "es": "Los ajustes Pro incluyen vista previa en tiempo real; exportar requiere una licencia sin conexión de RawLab Analog Pro.",
+      "fr": "Les préréglages Pro offrent un aperçu plein cadre en temps réel ; l'exportation nécessite une licence hors ligne RawLab Analog Pro.",
+      "ja": "Pro プリセットはリアルタイムのフルサイズプレビューに対応しています。書き出しには RawLab Analog Pro オフラインライセンスが必要です。",
+      "zh-Hans": "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。"
+    },
+    "RawLab Analog 授权": {
+      "de": "RawLab Analog-Lizenz",
+      "en": "RawLab Analog License",
+      "es": "Licencia de RawLab Analog",
+      "fr": "Licence RawLab Analog",
+      "ja": "RawLab Analog ライセンス",
+      "zh-Hans": "RawLab Analog 授权"
+    },
+    "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部预设均支持实时预览。粘贴您的离线授权码（RLA1-...）即可本地解锁全量导出。": {
+      "de": "Die kostenlose Version umfasst unbegrenzten Export für Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 und Tri-X 400 sowie Live-Vorschau für alle anderen Voreinstellungen. Fügen Sie Ihren Offline-Lizenzschlüssel (RLA1-...) ein, um den vollständigen Export lokal freizuschalten.",
+      "en": "The free sampler includes unlimited export for Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160, and Tri-X 400, plus live preview for all other presets. Paste your offline license key (RLA1-...) to unlock full export locally.",
+      "es": "La edición gratuita incluye exportación ilimitada para Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 y Tri-X 400, y vista previa en vivo para el resto. Pega tu clave sin conexión (RLA1-...) para desbloquear la exportación completa localmente.",
+      "fr": "L'édition gratuite inclut l'exportation illimitée pour Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 et Tri-X 400, et l'aperçu en direct pour tous les autres préréglages. Collez votre clé hors ligne (RLA1-...) pour débloquer localement l'exportation complète.",
+      "ja": "無料体験版では Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160、Tri-X 400 を無制限に書き出しでき、その他すべてのプリセットもリアルタイムプレビュー可能です。オフラインライセンスキー（RLA1-...）を貼り付けるとローカルで全書き出しが解除されます。",
+      "zh-Hans": "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部预设均支持实时预览。粘贴您的离线授权码（RLA1-...）即可本地解锁全量导出。"
+    },
+    "已接管传统外观渲染，关闭后将自动恢复原外观。": {
+      "de": "Übernimmt das klassische Look-Rendering; beim Deaktivieren wird der vorherige Look wiederhergestellt.",
+      "en": "Replaces legacy Look rendering while active; disabling restores your previous Look.",
+      "es": "Reemplaza el Look tradicional mientras está activo; al desactivarlo se restaurará el Look anterior.",
+      "fr": "Remplace le rendu du Look classique ; la désactivation restaure le Look précédent.",
+      "ja": "有効中は従来のルック描画を引き継ぎます。オフにすると元のルックへ復帰します。",
+      "zh-Hans": "已接管传统外观渲染，关闭后将自动恢复原外观。"
+    },
+    "当前状态": {
+      "de": "Aktueller Status",
+      "en": "Current Status",
+      "es": "Estado actual",
+      "fr": "État actuel",
+      "ja": "現在の状態",
+      "zh-Hans": "当前状态"
+    },
+    "授权状态": {
+      "de": "Lizenzstatus",
+      "en": "License Status",
+      "es": "Estado de licencia",
+      "fr": "État de la licence",
+      "ja": "ライセンス状態",
+      "zh-Hans": "授权状态"
+    },
+    "无印片": {
+      "de": "Kein Kopierpapier",
+      "en": "No Print",
+      "es": "Sin papel",
+      "fr": "Sans tirage",
+      "ja": "プリントなし",
+      "zh-Hans": "无印片"
+    },
+    "滤镜": {
+      "de": "Filter",
+      "en": "Filter",
+      "es": "Filtro",
+      "fr": "Filtre",
+      "ja": "フィルター",
+      "zh-Hans": "滤镜"
+    },
+    "等效焦距：{0}mm（手动）": {
+      "de": "35-mm-Brennweite: {0}mm (Manuell)",
+      "en": "35mm Equiv. Focal: {0}mm (Manual)",
+      "es": "Focal eq. 35 mm: {0}mm (Manual)",
+      "fr": "Focale éq. 35 mm : {0}mm (Manuel)",
+      "ja": "35mm換算焦点距離：{0}mm（手動）",
+      "zh-Hans": "等效焦距：{0}mm（手动）"
+    },
+    "等效焦距：自动 EXIF（默认 50mm）": {
+      "de": "35-mm-Brennweite: Auto-EXIF (50 mm Standard)",
+      "en": "35mm Equiv. Focal: Auto EXIF (50mm default)",
+      "es": "Focal eq. 35 mm: EXIF auto (50 mm predeterminado)",
+      "fr": "Focale éq. 35 mm : EXIF auto (50 mm par défaut)",
+      "ja": "35mm換算焦点距離：自動 EXIF（既定 50mm）",
+      "zh-Hans": "等效焦距：自动 EXIF（默认 50mm）"
+    },
+    "胶片外观": {
+      "de": "Film-Looks",
+      "en": "Film Looks",
+      "es": "Looks de película",
+      "fr": "Looks film",
+      "ja": "フィルムルック",
+      "zh-Hans": "胶片外观"
+    },
+    "输入离线授权码": {
+      "de": "Offline-Lizenzschlüssel eingeben",
+      "en": "Enter Offline License Key",
+      "es": "Introducir clave sin conexión",
+      "fr": "Saisir la clé hors ligne",
+      "ja": "オフラインライセンスキーを入力",
+      "zh-Hans": "输入离线授权码"
+    },
+    "高光色相恢复": {
+      "de": "Spitzlicht-Farbwiederherstellung",
+      "en": "Highlight Hue Recovery",
+      "es": "Recuperación de tono en altas luces",
+      "fr": "Récupération de teinte des hautes lumières",
+      "ja": "ハイライト色相復元",
+      "zh-Hans": "高光色相恢复"
     }
   }
 }

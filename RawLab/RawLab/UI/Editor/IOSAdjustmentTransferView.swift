@@ -90,7 +90,7 @@ struct IOSAdjustmentTransferView: View {
             guard !initialized else { return }
             initialized = true
             if kind == .copy {
-                fields = settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common
+                fields = settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common(analogAvailable: model.adjustmentAnalogAvailable)
                 includeMasks = false
                 includeHeal = false
             }
@@ -140,9 +140,9 @@ struct IOSAdjustmentTransferView: View {
     @ViewBuilder private var pasteContent: some View {
         if let payload {
             Section {
-                Text(L10n.format("来源：%@ · %@ 项调整", sourceName, String(AdjustmentTransferSummary(payload: payload).count))).font(.headline)
+                Text(L10n.format("来源：%@ · %@ 项调整", sourceName, String(AdjustmentTransferSummary(payload: payload, analogAvailable: model.adjustmentAnalogAvailable).count))).font(.headline)
                 DisclosureGroup(L10n.text("查看调整范围")) {
-                    IOSAdjustmentSummaryView(payload: payload, lookName: model.adjustmentSummaryLookName)
+                    IOSAdjustmentSummaryView(payload: payload, lookName: model.adjustmentSummaryLookName, analogAvailable: model.adjustmentAnalogAvailable)
                 }
                 Text(L10n.format("目标：%@ 张照片", String(photos.count)))
                 if synchronization == nil {

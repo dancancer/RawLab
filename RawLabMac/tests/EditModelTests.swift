@@ -585,6 +585,45 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         print("PASS: Memory-pressure reclaim clears rebuildable caches, preserves displayed/edit state and reproduces exact pixels")
     }
 
+    /// 复位走宿主入口（EditorModel.prepareReset），没有 Analog 引擎时已保存的 Analog 数据必须原样保留。
+    static func analogResetHostChecks(root: URL, source: URL) throws {
+        defer { EditorModel.analogAvailabilityOverride = nil }
+        for available in [false, true] {
+            EditorModel.analogAvailabilityOverride = available
+            for scope in [EditorResetScope.all, .group(.looks)] {
+                let model = EditorModel(lookDirectory: root.appendingPathComponent("analog-reset-looks-\(available)"),
+                                        editDirectory: root.appendingPathComponent("analog-reset-edits-\(available)"),
+                                        batchDirectory: root.appendingPathComponent("analog-reset-batch-\(available)"))
+                model.file = source
+                model.debounceTimer?.cancel(); model.debounceTimer = nil
+                var diffusion = OpticalDiffusionSettings(); diffusion.enabled = true; diffusion.intensity = 1.5
+                var film = FilmEmulsionSettings(); film.enabled = true; film.stock = "Portra 400"
+                model.settings.opticalDiffusionSettings = diffusion
+                model.settings.filmEmulsionSettings = film
+                model.settings.exposure = 1
+                let result = model.prepareReset(scope: scope)
+                if !available && scope == .group(.looks) {
+                    try check(result == .unchanged && model.settings.opticalDiffusionSettings == diffusion &&
+                              model.settings.filmEmulsionSettings == film,
+                              "looks-group reset without an engine leaves saved Analog data and changes nothing")
+                    continue
+                }
+                guard case .prepared(let prepared) = result else {
+                    throw Failure(message: "analog reset must prepare (available=\(available), scope=\(scope)): \(result)")
+                }
+                try check(model.commitReset(prepared), "analog reset commits (available=\(available), scope=\(scope))")
+                if available {
+                    try check(model.settings.opticalDiffusion == nil && model.settings.filmEmulsion == nil,
+                              "reset clears Analog when the engine is registered (scope=\(scope))")
+                } else {
+                    try check(model.settings.opticalDiffusionSettings == diffusion && model.settings.filmEmulsionSettings == film,
+                              "reset keeps saved Analog data without an engine (scope=\(scope))")
+                }
+                if scope == .all { try check(model.settings.exposure == 0, "all-reset still clears other fields") }
+            }
+        }
+    }
+
     static func resetTransactionChecks(root: URL, source: URL, otherSource: URL) throws {
         let model = EditorModel(lookDirectory: root.appendingPathComponent("reset-looks"),
                                 editDirectory: root.appendingPathComponent("reset-edits"),
@@ -918,6 +957,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(x3f.canUseLensCorrection, "X3F mode does not disable lens correction for other RAW formats")
         x3f.file = nil
         try resetTransactionChecks(root: root, source: a, otherSource: b)
+        try analogResetHostChecks(root: root, source: a)
         let selection = model()
         selection.settings.exposure = 2
         selection.settings.shadows = -0.6

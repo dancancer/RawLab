@@ -4,12 +4,14 @@ import Foundation
 enum RenderError: LocalizedError, BatchRenderError {
     case failed(String)
     case outputIO
+    case analogLicenseRequired
     case aiNotReady(String)
     case aiFailed(String)
     case aiCancelled
 
     var isAICancelled: Bool { if case .aiCancelled = self { return true }; return false }
     var isOutputIO: Bool { if case .outputIO = self { return true }; return false }
+    var isAnalogLicenseRequired: Bool { if case .analogLicenseRequired = self { return true }; return false }
 
     var errorDescription: String? {
         switch self {
@@ -18,6 +20,8 @@ enum RenderError: LocalizedError, BatchRenderError {
         case .aiFailed(let text): return text
         case .aiCancelled: return L10n.text("AI 降噪已取消。")
         case .outputIO: return L10n.text("无法写入成片，请检查输出位置和剩余空间。")
+        case .analogLicenseRequired:
+            return L10n.text("当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。")
         }
     }
 
@@ -45,6 +49,8 @@ enum RenderError: LocalizedError, BatchRenderError {
         switch status {
         case SONY2FUJI_STATUS_OUTPUT_IO_ERROR:
             return .outputIO
+        case SONY2FUJI_STATUS_LICENSE_REQUIRED:
+            return .analogLicenseRequired
         case SONY2FUJI_STATUS_IO_ERROR:
             return .failed(L10n.text("无法读取或写入文件，请检查路径和访问权限。"))
         case SONY2FUJI_STATUS_UNSUPPORTED:

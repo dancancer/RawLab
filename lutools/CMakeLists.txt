@@ -8,6 +8,7 @@ option(BUILD_CLI "Build command line tool" ON)
 option(BUILD_SHARED_LIB "Build shared library for mobile integration" ON)
 option(BUILD_EXAMPLES "Build examples" OFF)
 option(SONY2FUJI_ENABLE_GPU "Enable GPU acceleration" ON)
+set(RAWLAB_ANALOG_DIR "" CACHE PATH "Optional private RawLab Analog engine directory")
 include(CTest)
 include(cmake/ThirdPartyDeps.cmake)
 include(cmake/rawlab_add_test.cmake)
@@ -126,6 +127,7 @@ set(CORE_SOURCES
     src/core/photo_sharpen_v2.cpp
     src/core/photo_defringe.cpp
     src/core/photo_film_optics.cpp
+    src/core/analog_registry.cpp
     src/core/photo_local_masks.cpp
     src/core/photo_spot_heal.cpp
     src/core/photo_tone_curve.cpp
@@ -330,6 +332,17 @@ if(SONY2FUJI_ENABLE_GPU AND APPLE)
 endif()
 if(SONY2FUJI_ENABLE_GPU AND ANDROID)
     list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES EGL GLESv3 log)
+endif()
+
+if(RAWLAB_ANALOG_DIR)
+    if(NOT EXISTS "${RAWLAB_ANALOG_DIR}/CMakeLists.txt")
+        message(FATAL_ERROR "RAWLAB_ANALOG_DIR does not contain CMakeLists.txt: ${RAWLAB_ANALOG_DIR}")
+    endif()
+    set(RAWLAB_LUTOOLS_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    set(RAWLAB_LUTOOLS_THIRD_PARTY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
+    add_subdirectory("${RAWLAB_ANALOG_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/rawlab_analog")
+    target_compile_definitions(sony2fuji_core_objects PRIVATE RAWLAB_HAS_ANALOG_STATIC=1)
+    list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES rawlab_analog)
 endif()
 
 target_link_libraries(sony2fuji_core_objects PRIVATE ${SONY2FUJI_CORE_LINK_LIBRARIES})
@@ -1553,7 +1566,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             src/core/photo_calibration.cpp src/core/photo_point_color.cpp src/core/photo_selective_color.cpp
             src/core/photo_bw_mixer.cpp src/core/photo_sharpen_v2.cpp src/core/photo_defringe.cpp
             src/core/photo_film_optics.cpp src/core/photo_local_masks.cpp src/core/photo_spot_heal.cpp
-            src/core/photo_geometry.cpp)
+            src/core/photo_geometry.cpp src/core/analog_registry.cpp)
         rawlab_add_test(
             NAME gpu_gles_photo_pixel
             TARGET gles_photo_pixel_tests
@@ -2359,6 +2372,14 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LABELS core hdr recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
+        NAME analog_hook
+        SOURCES tests/analog_hook_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
         NAME binary_params_api
         SOURCES tests/binary_params_api_tests.cpp
         INCLUDES src third_party
@@ -2458,6 +2479,10 @@ include(cmake/ai-denoise.cmake)
 
 if(TARGET rawlab_dualdn_core)
     target_sources(rawlab_dualdn_core PRIVATE src/core/atomic_output_transaction.cpp)
+endif()
+
+if(BUILD_TESTING AND RAWLAB_ANALOG_DIR AND EXISTS "${RAWLAB_ANALOG_DIR}/tests/CMakeLists.txt")
+    include("${RAWLAB_ANALOG_DIR}/tests/CMakeLists.txt")
 endif()
 
 if(BUILD_TESTING)

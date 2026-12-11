@@ -3,7 +3,7 @@ param([switch]$Test, [switch]$SelfContained, [string]$DotNet, [string]$CMake, [s
     [string]$RawPath, [string]$RawDirectory = 'Z:\Photo\2019\2019-02-02',
     [string]$RumSdkZip, [switch]$NoRumSdk, [switch]$AIDenoise, [string]$DualDnModel, [string]$OnnxRuntimeRoot,
     [switch]$ReleasePackage, [string]$ReleaseVersion, [int]$ReleaseBuild, [string]$UpdateTrustFile,
-    [string]$DualDnManifestSha256, [string]$ReleaseOutput)
+    [string]$DualDnManifestSha256, [string]$ReleaseOutput, [string]$AnalogDir)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $native = Join-Path $repo 'build/windows-native'
@@ -49,6 +49,21 @@ function Assert-ReleaseAIOutput([string]$PublishDir) {
     $catalog = Join-Path $PublishDir 'ai-model-catalog.json'
     if (!(Test-Path -LiteralPath $catalog -PathType Leaf)) {
         throw "Release output is missing ai-model-catalog.json: $catalog"
+    }
+}
+function Assert-ReleaseAnalogOutput([string]$PublishDir, [bool]$ExpectAnalog) {
+    $analogDir = Join-Path $PublishDir 'AnalogAssets'
+    if ($ExpectAnalog) {
+        foreach ($asset in @('diffusion_catalog.roptics','film_pack_v3.rfilm')) {
+            $path = Join-Path $analogDir $asset
+            if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -le 0) {
+                throw "Release output is missing or empty Analog asset: $path"
+            }
+        }
+    } else {
+        if (Test-Path -LiteralPath $analogDir) {
+            throw "OSS release output must not contain AnalogAssets: $analogDir"
+        }
     }
 }
 # ---------------------------------------------------------------------------
@@ -144,7 +159,16 @@ if ($Test) {
     Copy-Item -LiteralPath $RawPath -Destination $fixture -Force
     Write-Host "Test fixture: $RawPath"
 }
-Invoke-Checked $CMake (@('-S',"$PSScriptRoot/native",'-B',$native,'-A','x64','-DBUILD_TESTING=ON','-DSONY2FUJI_TEST_PORTABLE_HDR=ON',"-DPython3_EXECUTABLE=$Python","-DSONY2FUJI_TEST_RAW=$($fixture.Replace('\','/'))") + $aiOptions)
+if (!$AnalogDir -and $env:RAWLAB_ANALOG_DIR) { $AnalogDir = $env:RAWLAB_ANALOG_DIR }
+$analogOptions = @('-DRAWLAB_ANALOG_DIR=')
+if ($AnalogDir) {
+    $AnalogDir = (Resolve-Path -LiteralPath $AnalogDir).Path
+    if (!(Test-Path -LiteralPath "$AnalogDir/CMakeLists.txt" -PathType Leaf)) {
+        throw "AnalogDir does not contain CMakeLists.txt: $AnalogDir"
+    }
+    $analogOptions = @("-DRAWLAB_ANALOG_DIR=$($AnalogDir.Replace('\','/'))")
+}
+Invoke-Checked $CMake (@('-S',"$PSScriptRoot/native",'-B',$native,'-A','x64','-DBUILD_TESTING=ON','-DSONY2FUJI_TEST_PORTABLE_HDR=ON',"-DPython3_EXECUTABLE=$Python","-DSONY2FUJI_TEST_RAW=$($fixture.Replace('\','/'))") + $aiOptions + $analogOptions)
 Invoke-Checked $CMake @('--build',$native,'--config','Release','--parallel')
 $iconPath=Join-Path $native 'RawLab.ico'
 & "$PSScriptRoot/build-icon.ps1" -Source "$repo/RawLabMac/Resources/AppIcon.png" -Output $iconPath
@@ -157,6 +181,16 @@ if ((Test-Path -LiteralPath "$output/alibabacloud_rum.dll") -eq [bool]$NoRumSdk)
 & "$PSScriptRoot/build-exiftool.ps1" -Output $output
 Copy-Item "$native/core/Release/sony2fuji.dll", "$native/cli/Release/sony2fuji.exe", "$native/Release/raw.dll" $output -Force
 Copy-Item "$native/hdr-display/Release/rawlab-hdr-display.dll" $output -Force
+$analogDest = Join-Path $output 'AnalogAssets'
+if (Test-Path -LiteralPath $analogDest) { Remove-Item -LiteralPath $analogDest -Recurse -Force }
+if ($AnalogDir) {
+    New-Item -ItemType Directory -Force $analogDest | Out-Null
+    foreach ($asset in @('diffusion_catalog.roptics','film_pack_v3.rfilm')) {
+        $srcAsset = Join-Path "$AnalogDir/assets" $asset
+        if (!(Test-Path -LiteralPath $srcAsset -PathType Leaf)) { throw "Missing Analog asset: $srcAsset" }
+        Copy-Item -LiteralPath $srcAsset -Destination $analogDest -Force
+    }
+}
 $aiDestination = Join-Path $output 'AI/DualDn'
 if (Test-Path -LiteralPath $aiDestination) { Remove-Item -LiteralPath $aiDestination -Recurse -Force }
 if ($enableAi) {
@@ -239,6 +273,9 @@ if ($Test) {
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $testOut)) { throw 'Cannot resolve the WPF test output directory.' }
     Copy-Item "$native/core/Release/sony2fuji.dll", "$native/Release/raw.dll", "$($crt.FullName)/*.dll", "$($openmp.FullName)/*.dll" $testOut -Force
     Copy-Item "$native/hdr-display/Release/rawlab-hdr-display.dll" $testOut -Force
+    if ($AnalogDir) {
+        Copy-Item "$output/AnalogAssets" $testOut -Recurse -Force
+    }
     Copy-Item "$output/ExifTool" $testOut -Recurse -Force
     $env:RAWLAB_TEST_REPO = $repo
     $env:RAWLAB_TEST_RAW = $fixture
@@ -258,6 +295,7 @@ if ($Test) {
 if ($ReleasePackage) {
     # Release packages must never bundle AI model weights and must ship the download catalog.
     Assert-ReleaseAIOutput $output
+    Assert-ReleaseAnalogOutput $output ([bool]$AnalogDir)
     # Package only after native libraries, runtimes, notices and compiler runtimes are copied.
     $tools = Join-Path (Get-SharedCache) 'velopack/1.2.161/tools'
     if (!(Test-Path -LiteralPath "$tools/vpk.exe")) { Invoke-Checked $DotNet @('tool','install','vpk','--version','1.2.161','--tool-path',$tools) }

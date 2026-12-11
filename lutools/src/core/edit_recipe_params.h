@@ -11,6 +11,7 @@
 #include "core/photo_defringe.h"
 #include "core/photo_effects.h"
 #include "core/photo_film_optics.h"
+#include "core/analog_internal.h"
 #include "core/photo_geometry.h"
 #include "core/photo_local_masks.h"
 #include "core/photo_point_color.h"
@@ -146,6 +147,7 @@ struct CanonicalSdrRecipe {
     HslOptions hsl{};
     PhotoEffectsOptions effects{};
     FilmOpticsOptions filmOptics{};
+    AnalogOptions analog{};
     bool lensDistortion = false;
     bool lensTca = false;
     bool lensVignetting = false;
@@ -213,6 +215,7 @@ struct CanonicalEditState {
     HslOptions hsl{};
     PhotoEffectsOptions effects{};
     FilmOpticsOptions filmOptics{};
+    AnalogOptions analog{};
     bool lensDistortion = false;
     bool lensTca = false;
     bool lensVignetting = false;

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from pathlib import Path
 import sys
@@ -64,6 +65,15 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
                 "capabilities", "validate_recipe", "image_info", "render_preview", "export_photo",
                 "diagnose_image", "list_catalog_looks",
             })
+            # v21 is the schema version that carries the Analog fields the adapter accepts; the tool
+            # schema must not tell clients it is reserved.
+            by_name = {tool.name: tool for tool in tools}
+            for name in ("validate_recipe", "render_preview", "export_photo"):
+                schema_text = (by_name[name].description or "") + json.dumps(by_name[name].input_schema)
+                self.assertNotIn("reserved", schema_text, name)
+            recipe_path_doc = by_name["validate_recipe"].input_schema["properties"]["recipe_path"]["description"]
+            self.assertIn("optical_diffusion", recipe_path_doc)
+            self.assertIn("film_emulsion", recipe_path_doc)
             # Write/sync tools MUST NOT be exposed or callable by default
             self.assertNotIn("save_preset", {tool.name for tool in tools})
             self.assertNotIn("sync_photo_edit", {tool.name for tool in tools})

@@ -126,6 +126,8 @@ internal static class CanonicalEditRecipe
             ColorGrading = null,
             Effects = null,
             FilmOptics = null,
+            // film_emulsion 是 Stage 4 之后的 Hook 2；optical_diffusion 是 Stage 4 之前的 Hook 1，探针要保留。
+            FilmEmulsion = null,
             Curve = null,
             ToneControls = null,
             Atmosphere = null,
@@ -248,8 +250,12 @@ internal static class CanonicalEditRecipe
             ? (settings.AIDenoiseEnabled ? Math.Clamp(settings.AIDenoiseStrength / 100.0, 0.0, 1.0) : 1.0)
             : null;
 
+        var opticalDiffusionElement = ParseEnabledAnalogJson(settings.OpticalDiffusionJson);
+        var filmEmulsionElement = ParseEnabledAnalogJson(settings.FilmEmulsionJson);
+        var hasV21Features = opticalDiffusionElement.HasValue || filmEmulsionElement.HasValue;
+
         var payload = new Payload(
-            SchemaVersion: hasV22Features ? 22 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7),
+            SchemaVersion: hasV22Features ? 22 : hasV21Features ? 21 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7),
             X3fMode: isRaster ? null : (settings.X3fMode == X3fMode.Normal ? "normal-v1" : "legacy"),
             Processing: new ProcessingPayload("rawlab", processingVersion, "standard"),
             Input: new InputPayload(inputPath, isRaster ? "raster" : "raw"),
@@ -366,6 +372,8 @@ internal static class CanonicalEditRecipe
                     DefringeGreenHue: settings.Lens.HasDefringeSettings ? settings.Lens.DefringeGreenHue : null),
                 MasterRecipe: masterRecipe,
                 AiDenoiseBlend: aiDenoiseBlend,
+                OpticalDiffusion: opticalDiffusionElement,
+                FilmEmulsion: filmEmulsionElement,
                 LocalMasks: localMasks,
                 SpotHeal: spotHeal),
             Output: outputSharpening == OutputSharpening.Off && outputPath == null
@@ -377,6 +385,16 @@ internal static class CanonicalEditRecipe
                     outputSharpening == OutputSharpening.Off ? null : outputSharpening.WireValue()));
 
         return JsonSerializer.Serialize(payload, SerializerOptions);
+    }
+
+    private static JsonElement? ParseEnabledAnalogJson(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        using var doc = JsonDocument.Parse(raw);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+        if (!doc.RootElement.TryGetProperty("enabled", out var enabled) || enabled.ValueKind != JsonValueKind.True)
+            return null;
+        return doc.RootElement.Clone();
     }
 
     private static WheelPayload ToWheelPayload(ColorGradingWheel w) =>
@@ -433,6 +451,8 @@ internal static class CanonicalEditRecipe
         [property: JsonPropertyName("lens_correction")] LensCorrectionPayload? LensCorrection,
         [property: JsonPropertyName("master_recipe")] MasterRecipePayload? MasterRecipe = null,
         [property: JsonPropertyName("ai_denoise_blend")] double? AiDenoiseBlend = null,
+        [property: JsonPropertyName("optical_diffusion")] JsonElement? OpticalDiffusion = null,
+        [property: JsonPropertyName("film_emulsion")] JsonElement? FilmEmulsion = null,
         [property: JsonPropertyName("local_masks"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalMaskStackSettings? LocalMasks = null,
         [property: JsonPropertyName("spot_heal"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SpotHealSettings? SpotHeal = null);
 

@@ -32,6 +32,7 @@ final class RawEditorViewModel {
     var persistedEditorSettings: PersistedEditorSettings?
     var editSaveState: EditSaveState = .idle
     var pendingSettings: RawSettings?
+    var adjustmentAnalogAvailable = true
 
     func cancelQueuedSettingsSave() { pendingSettings = nil }
     func persistEditCandidate(_ candidate: PhotoEditState, source: EditorEditSource) -> Bool { true }
@@ -144,7 +145,7 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
         let source = EditorEditSource(file: .externallyManaged(URL(fileURLWithPath: "/tmp/coord.arw")), identity: sourceIdentity, revision: sourceRevision)
         let committed = PhotoEditState(settings: settings, updatedAt: Date(timeIntervalSince1970: 0))
         let context = EditorAdjustmentContext(isRaw: isRawSource, defaultExposureMode: RawSettings.default.exposureMode,
-                                              cameraTemperature: cameraWhiteBalance?.temperature, cameraTint: cameraWhiteBalance?.tint)
+                                              cameraTemperature: cameraWhiteBalance?.temperature, cameraTint: cameraWhiteBalance?.tint, analogAvailable: true)
         let snap = EditorEditSnapshot(source: source, editRevision: revision, committed: committed, draft: draft,
                                       context: context, whiteBalance: nil)
         return PreparedEditorDraft(original: snap, candidate: committed.replacing(settings: projected, preservingFilmID: committed.filmID))
@@ -181,7 +182,7 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
         }
         let snapshot = PhotoEditState(settings: draft.isActive ? draft.projecting(on: settings) : settings, updatedAt: Date(timeIntervalSince1970: 0))
         let context = EditorAdjustmentContext(isRaw: isRawSource, defaultExposureMode: RawSettings.default.exposureMode,
-                                              cameraTemperature: cameraWhiteBalance?.temperature, cameraTint: cameraWhiteBalance?.tint)
+                                              cameraTemperature: cameraWhiteBalance?.temperature, cameraTint: cameraWhiteBalance?.tint, analogAvailable: true)
         switch EditorAdjustmentRules.prepareReset(scope, snapshot: snapshot, context: context) {
         case .unchanged: return .unchanged
         case .blocked(let reason): return .blocked(.adjustment(reason))

@@ -125,7 +125,7 @@ internal sealed class AdjustmentPresetLibraryDialog : Window
                     var row = new StackPanel { Margin = new Thickness(0, 8, 0, 14) }; rows.Children.Add(row);
                     var title = AdjustmentDialogLayout.Text(preset.Name); title.FontWeight = FontWeights.SemiBold; row.Children.Add(title);
                     AutomationProperties.SetAutomationId(row, "preset.row." + preset.ID);
-                    var detail = new Expander { Header = AdjustmentDialogLayout.Text(Loc.Format("已选 {0} 项", preset.Payload.Fields.Count)),
+                    var detail = new Expander { Header = AdjustmentDialogLayout.Text(Loc.Format("已选 {0} 项", new AdjustmentSummary(preset.Payload).FieldCount)),
                         Content = AdjustmentSummaryView.Build(preset.Payload, lookName, "preset.summary." + preset.ID) };
                     AutomationProperties.SetAutomationId(detail, "preset.summary." + preset.ID); row.Children.Add(detail);
                     var actions = new WrapPanel(); row.Children.Add(actions);

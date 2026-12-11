@@ -1,13 +1,19 @@
 import RawLabKit
+import RawLabNative
 import RawLabNativeTypes
 import Foundation
 import PhotosUI
 import SwiftUI
 
 extension RawEditorViewModel {
+    /// 开源构建没有 Analog 引擎，前台不暴露物理柔光镜/胶片显影（数据保持原样）。
+    var adjustmentAnalogAvailable: Bool { Self.analogAvailabilityOverride ?? AnalogBridge.isAvailable }
+    /// 仅测试用：模拟“已注册 Analog 引擎”的宿主。
+    static var analogAvailabilityOverride: Bool?
+
     func adjustmentTransferFields(for settings: RawSettings) -> Set<AdjustmentTransferField> {
         settings.isHDREditing ? AdjustmentTransferField.hdrTransferFields(cameraRAW: sourceSupportsCameraHDR && !sourceIsProRAW)
-            : AdjustmentTransferField.legacyFields
+            : AdjustmentTransferField.legacyFields(analogAvailable: adjustmentAnalogAvailable)
     }
 
     struct LookAvailabilitySnapshot {
@@ -52,7 +58,8 @@ extension RawEditorViewModel {
             availableLookIDs: lookSnapshot.availableLookIDs,
             builtinLookIDs: lookSnapshot.builtinLookIDs,
             cameraTemperature: whiteBalance?.isCalibrated == true ? whiteBalance?.temperature : nil,
-            cameraTint: whiteBalance?.isCalibrated == true ? whiteBalance?.tint : nil)
+            cameraTint: whiteBalance?.isCalibrated == true ? whiteBalance?.tint : nil,
+            analogAvailable: adjustmentAnalogAvailable)
     }
 
     func missingLookTransferIdentifier(for settings: RawSettings) -> String {
@@ -94,6 +101,7 @@ extension RawEditorViewModel {
         let activeSource = editorEditSource, source = sourceRevision
         let lutSnapshot = lutMap
         let activeKey = sourceIdentity?.key
+        let analogAvailable = adjustmentAnalogAvailable
         let activeSourceIsHDR = sourceIsHDR
         let activeSupportsCameraHDR = sourceSupportsCameraHDR
         let activeIsBayerHDR = sourceSupportsCameraHDR && !sourceIsProRAW
@@ -119,7 +127,8 @@ extension RawEditorViewModel {
                         sourceSupportsCameraHDR: photo.id == activeKey && activeSupportsCameraHDR,
                         sourceIsBayerHDR: photo.id == activeKey && activeIsBayerHDR,
                         availableLookIDs: lookSnapshot.availableLookIDs,
-                        builtinLookIDs: lookSnapshot.builtinLookIDs
+                        builtinLookIDs: lookSnapshot.builtinLookIDs,
+                        analogAvailable: analogAvailable
                     )
                     var validation: (() throws -> Void)?
                     var defaults = RawSettings.default

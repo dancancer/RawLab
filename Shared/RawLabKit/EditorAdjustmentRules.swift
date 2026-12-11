@@ -78,16 +78,21 @@ public struct EditorAdjustmentContext: Sendable {
     public var cameraTint: Double?
     public let neutralFilmID: String?
     public let requireCameraWhiteBalanceForColorReset: Bool
+    /// 没有注册 Analog 引擎时为 false：Analog 参数不再让“外观”组或整体判定为已修改（数据本身保留不动）。
+    public var analogAvailable: Bool
 
     public init(isRaw: Bool, defaultExposureMode: ExposureMode, cameraTemperature: Double? = nil,
-                cameraTint: Double? = nil, neutralFilmID: String? = nil, requireCameraWhiteBalanceForColorReset: Bool = true) {
+                cameraTint: Double? = nil, neutralFilmID: String? = nil, requireCameraWhiteBalanceForColorReset: Bool = true,
+                analogAvailable: Bool) {
+        self.analogAvailable = analogAvailable
         self.isRaw = isRaw; self.defaultExposureMode = defaultExposureMode
         self.cameraTemperature = cameraTemperature; self.cameraTint = cameraTint
         self.neutralFilmID = neutralFilmID; self.requireCameraWhiteBalanceForColorReset = requireCameraWhiteBalanceForColorReset
     }
 
-    public init(isRaw: Bool, defaultExposureMode: ExposureMode, neutralFilmID: String) {
-        self.init(isRaw: isRaw, defaultExposureMode: defaultExposureMode, neutralFilmID: neutralFilmID, requireCameraWhiteBalanceForColorReset: false)
+    public init(isRaw: Bool, defaultExposureMode: ExposureMode, neutralFilmID: String, analogAvailable: Bool) {
+        self.init(isRaw: isRaw, defaultExposureMode: defaultExposureMode, neutralFilmID: neutralFilmID,
+                  requireCameraWhiteBalanceForColorReset: false, analogAvailable: analogAvailable)
     }
 }
 
@@ -177,6 +182,7 @@ public enum EditorAdjustmentRules {
             }
         case .all:
             return EditorAdjustmentGroup.allCases.contains { isModified(scope: .group($0), snapshot: snapshot, context: context) }
+                || (context.analogAvailable && !settings.isAnalogDefault)
                 || !settings.localMaskSettings.isEmpty
                 || !settings.spotHealSettings.isEmpty
         case .allGrading: return !settings.gradingSettings.isDefault
@@ -188,6 +194,7 @@ public enum EditorAdjustmentRules {
             return HSLAxis.allCases.contains { settings.hslSettings.value($0, channel: channel) != 0 }
         case .group(let group):
             if group == .hdrRendition { return false }
+            if group == .looks && context.analogAvailable && (!settings.opticalDiffusionSettings.isDefault || !settings.filmEmulsionSettings.isDefault) { return true }
             if group == .color && (!settings.calibrationSettings.isDefault || !settings.pointColorSettings.isDefault
                 || !settings.selectiveColorSettings.isDefault || !settings.bwMixerSettings.isDefault) { return true }
             if group == .effects && !settings.filmOpticsSettings.isDefault { return true }
@@ -247,6 +254,10 @@ public enum EditorAdjustmentRules {
                 }
             }
             settings.lutID = nil; settings.masterRecipeID = nil; settings.strength = 1; filmID = context.neutralFilmID
+            if case .group(.looks) = scope, context.analogAvailable {
+                settings.opticalDiffusionSettings = .init()
+                settings.filmEmulsionSettings = .init()
+            }
         } else {
             settings = resetting(scope.resetScope, settings: settings, context: context)
             if case .all = scope { filmID = context.neutralFilmID }
@@ -282,6 +293,10 @@ public enum EditorAdjustmentRules {
                 guard snapshot.masterRecipeID == snapshot.settings.masterRecipeID else { throw EditorResetBlockedReason.invalidSnapshot("masterRecipeID") }
                 result.settings = try result.settings.detachingRecipeForReset(context: context)
                 result.settings.lutID = nil; result.filmID = neutralFilm; result.masterRecipeID = nil
+                if context.analogAvailable {
+                    result.settings.opticalDiffusionSettings = .init()
+                    result.settings.filmEmulsionSettings = .init()
+                }
             case .all:
                 result.settings = resetting(.all, settings: result.settings, context: context)
                 result.filmID = neutralFilm; result.masterRecipeID = nil
@@ -336,14 +351,20 @@ public enum EditorAdjustmentRules {
         let defaults = defaults(context, recipe: settings.masterRecipeID != nil)
         switch scope {
         case .all:
+            // 没有 Analog 引擎时，复位不得清掉已保存的 Analog 数据。
+            let keptDiffusion = settings.opticalDiffusion, keptEmulsion = settings.filmEmulsion
+            func keepingAnalog(_ value: Adjustments) -> Adjustments {
+                guard !context.analogAvailable else { return value }
+                var v = value; v.opticalDiffusion = keptDiffusion; v.filmEmulsion = keptEmulsion; return v
+            }
             if context.requireCameraWhiteBalanceForColorReset {
                 var neutral = self.defaults(context)
                 neutral.processing = settings.processing; neutral.x3fMode = settings.x3fMode
                 neutral.hdr = settings.hdr; neutral.proRAWDecodeVersion = settings.proRAWDecodeVersion
-                return neutral
+                return keepingAnalog(neutral)
             }
             result.resetAll(); result.exposureMode = context.defaultExposureMode
-            return context.isRaw ? result : result.resolvedForRaster
+            return keepingAnalog(context.isRaw ? result : result.resolvedForRaster)
         case .tool(let tool):
             switch tool {
             case .film: result.lutID = nil

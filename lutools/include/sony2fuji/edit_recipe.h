@@ -83,6 +83,15 @@ struct FilmOpticsConfig {
     float bloomRadius = 40.0f;
 };
 
+struct AnalogConfig {
+    bool diffusionPresent = false;
+    bool diffusionEnabled = false;
+    std::string diffusionJson;
+    bool filmPresent = false;
+    bool filmEnabled = false;
+    std::string filmJson;
+};
+
 enum class EditGrainToneCurve : uint32_t {
     Legacy = 0,
     NegativeAsymmetric = 1
@@ -353,6 +362,7 @@ struct EditRecipe {
     SharpenV2Config sharpenV2{};
     DefringeConfig defringe{};
     FilmOpticsConfig filmOptics{};
+    AnalogConfig analog{};
     EditGrainToneCurve grainToneCurve = EditGrainToneCurve::Legacy;
     EditGrainFormatPreset grainFormatPreset = EditGrainFormatPreset::Custom;
     // v22 (reserves v21 for rawlab-analog): v0.16.0 SDR Mask Stack v1 & Spot Heal v1.

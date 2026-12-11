@@ -150,6 +150,20 @@ inline uint64_t computeSpotHealGuideAppearanceKey(
     return h;
 }
 
+// Hook 1（物理柔光镜）在局部蒙版之前执行，局部蒙版锚点缓存要随它的开关、参数和等效焦距失效。
+// 未启用时参数不参与，免得改动未生效的参数白白重算。
+inline uint64_t computeAnalogDiffusionCacheKey(const AnalogOptions& analog, float exifFocal35mm) noexcept {
+    uint64_t h = 14695981039346656037ULL;
+    const uint8_t enabled = analog.diffusionEnabled ? 1u : 0u;
+    detail_source_identity::fnvMixPod(h, enabled);
+    if (enabled != 0u) {
+        detail_source_identity::fnvMixStr(h, analog.diffusionJson);
+        const float focal = exifFocal35mm == 0.0f ? 0.0f : exifFocal35mm;
+        detail_source_identity::fnvMixPod(h, focal);
+    }
+    return h;
+}
+
 class PipelineRenderEngine {
 public:
     PipelineRenderEngine(
@@ -192,6 +206,7 @@ private:
     bool useAI_ = false;
     int chromaMode_ = 0;
     FilmOpticsOptions effectiveFilmOptics_{};
+    AnalogOptions effectiveAnalog_{};
     bool basicV3_ = false;
     BasicToneV3 basicTone_{};
     ActiveFeatures features_{};

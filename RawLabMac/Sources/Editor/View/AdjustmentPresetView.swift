@@ -112,7 +112,7 @@ struct AdjustmentPresetView: View {
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(preset.name).font(.headline).lineLimit(2).help(preset.name)
-                                    Text(L10n.format("已选 %@ 项", String(preset.payload.fields.count))).font(.caption).foregroundStyle(.secondary)
+                                    Text(L10n.format("已选 %@ 项", String(AdjustmentTransferSummary(payload: preset.payload, analogAvailable: model.adjustmentAnalogAvailable).fieldCount))).font(.caption).foregroundStyle(.secondary)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                                 Button(L10n.text("应用到当前照片")) { onApplyCurrent(preset) }
                                     .disabled(!model.canUsePresetPhoto).accessibilityIdentifier("preset.apply.\(preset.id)")
@@ -129,7 +129,7 @@ struct AdjustmentPresetView: View {
                             }
                             DisclosureGroup(L10n.text("查看调整范围")) {
                                 AdjustmentSummaryView(payload: preset.payload, lookName: model.adjustmentSummaryLookName,
-                                    identifier: "preset.summary.\(preset.id)")
+                                    identifier: "preset.summary.\(preset.id)", analogAvailable: model.adjustmentAnalogAvailable)
                             }
                             }.padding(.vertical, 12).accessibilityIdentifier("preset.row.\(preset.id)")
                             Divider()
@@ -177,7 +177,7 @@ struct AdjustmentPresetView: View {
     }
     private func startEditor() {
         name = L10n.text("新预设"); scope = "custom"
-        fields = model.settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common
+        fields = model.settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common(analogAvailable: model.adjustmentAnalogAvailable)
         renaming = nil; message = nil; editing = true; nameFocused = true
     }
     private func perform(_ action: () throws -> Void) {

@@ -163,6 +163,7 @@ public:
     float getPreviewExposureEV() const;
     float getBaselineExposureEV() const;
     float getMetadataExposureEV() const;
+    float getFocalLength35mm() const;
     bool getAsShotWhiteBalance(float& temperature, float& tint) const;
     bool getAsShotWhiteBalanceMultipliers(float multipliers[3]) const;
     bool computeTemperatureWhiteBalanceMultipliers(float temperature, float tint, float multipliers[3]) const;

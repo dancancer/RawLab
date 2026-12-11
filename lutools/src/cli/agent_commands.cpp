@@ -34,6 +34,7 @@ const char* statusCode(sony2fuji_status status) {
         case SONY2FUJI_STATUS_OUTPUT_IO_ERROR: return "output_io_error";
         case SONY2FUJI_STATUS_CANCELLED: return "cancelled";
         case SONY2FUJI_STATUS_AI_NOT_READY: return "ai_not_ready";
+        case SONY2FUJI_STATUS_LICENSE_REQUIRED: return "license_required";
     }
     return "processing_error";
 }
@@ -399,7 +400,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         if (savePreset || syncPhotoEdit) {
             if (status.is_number_integer()) {
                 const int codeVal = status.get<int>();
-                if (codeVal >= 1 && codeVal <= 8) return codeVal;
+                if (codeVal >= 1 && codeVal <= 9) return codeVal;
             }
             if (code == "invalid_argument") return 2;
             if (code == "io_error") return 3;
@@ -408,6 +409,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             if (code == "output_io_error") return 6;
             if (code == "cancelled") return 7;
             if (code == "ai_not_ready") return 8;
+            if (code == "license_required") return 9;
         }
         return 1;
     };
@@ -525,7 +527,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             versions.push_back(18);
             if (hdrAvailable()) versions.push_back(19);
             versions.push_back(20);
-            // schema_version 21 is reserved for rawlab-analog (PR #767).
+            versions.push_back(21);
             versions.push_back(22);
             std::cout << machineJson(envelope(command, {{"recipe_versions", versions},
                 {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "save_preset", "sync_photo_edit"}},

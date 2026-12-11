@@ -21,6 +21,7 @@ enum Sony2FujiProcessor {
 
 final class RawEditorViewModel {
     enum SourceKind: Equatable { case raw, raster }
+    var adjustmentAnalogAvailable = true
     enum EditSaveState: Equatable { case idle, failed(String) }
 
     var sourceFile: PhotoSourceFile?

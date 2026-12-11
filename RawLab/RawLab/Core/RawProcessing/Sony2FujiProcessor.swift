@@ -1,4 +1,5 @@
 import RawLabKit
+import RawLabNative
 import RawLabNativeTypes
 import CoreGraphics
 import Foundation
@@ -67,6 +68,7 @@ struct Sony2FujiProcessor {
     init(gpuMode: sony2fuji_gpu_mode = SONY2FUJI_GPU_AUTO, lensDatabaseURL: URL? = nil) {
         self.gpuMode = gpuMode
         self.lensDatabaseURL = lensDatabaseURL
+        AnalogBridge.restorePersistedLicenseIfNeeded()
     }
 
     private let previewSession = PreviewSession()
@@ -295,6 +297,7 @@ struct Sony2FujiProcessor {
 
     func clearHDRSessionCache() {
         previewSession.clearHDRCacheIfActive()
+        AnalogBridge.trimMemory()
     }
 
     private func hdrPreviewSource(_ url: URL, info: HDRSourceInfo, settings: HDRSettings, edge: Int,
@@ -628,7 +631,8 @@ struct Sony2FujiProcessor {
                 interactive: interactive,
                 viewportPreview: true
             )
-            if interactive {
+            let hasAnalog = settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled
+            if interactive && !hasAnalog {
                 let snapshot = try encodeSessionSnapshot(settings, inputType: inputType, lutPath: lutURL?.path)
                 let applyStatus = paramChannel.apply(snapshot) { ptr, count in
                     sony2fuji_apply_params_binary(session, ptr, count)
@@ -810,11 +814,13 @@ struct Sony2FujiProcessor {
                     if box.check() { throw CancellationError() }
                     try configureGPU(session)
                     let effectiveSharpening: OutputSharpening = (previewLongEdge == nil || exportLongEdge != nil) ? outputSharpening : .off
-                    let editStateJSON = isInteractivePreview
+                    let useBinary = isInteractivePreview && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
+                    if !useBinary { paramChannel.invalidate() }
+                    let editStateJSON = useBinary
                         ? ""
                         : try encodeSessionState(settings, inputType: SONY2FUJI_INPUT_RAW, lutPath: lutURL?.path,
                                                  outputSharpening: effectiveSharpening)
-                    let binarySnapshot = isInteractivePreview
+                    let binarySnapshot = useBinary
                         ? try encodeSessionSnapshot(settings, inputType: SONY2FUJI_INPUT_RAW, lutPath: lutURL?.path,
                                                     outputSharpening: effectiveSharpening)
                         : nil
@@ -922,10 +928,11 @@ struct Sony2FujiProcessor {
             try withSessionCancellation(session, cancelled: cancelled) { isCancelled in
                 if isCancelled() { throw CancellationError() }
                 try configureGPU(session)
-                let editStateJSON = interactive
+                let useBinary = interactive && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
+                let editStateJSON = useBinary
                     ? ""
                     : try encodeSessionState(settings, inputType: SONY2FUJI_INPUT_RAW, lutPath: lutURL?.path)
-                let binarySnapshot = interactive
+                let binarySnapshot = useBinary
                     ? try encodeSessionSnapshot(settings, inputType: SONY2FUJI_INPUT_RAW, lutPath: lutURL?.path)
                     : nil
                 var options = makeRenderOptions(
@@ -1202,11 +1209,13 @@ struct Sony2FujiProcessor {
             try configureGPU(session)
             try configureDisplayLens(session, metadata: buffer.sourceLensMetadata, settings: settings.lensSettings)
             let effectiveSharpening: OutputSharpening = (previewLongEdge == nil || exportLongEdge != nil) ? outputSharpening : .off
-            let editStateJSON = isInteractivePreview
+            let useBinary = isInteractivePreview && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
+            if !useBinary { paramChannel.invalidate() }
+            let editStateJSON = useBinary
                 ? ""
                 : try encodeSessionState(settings, inputType: inputType, lutPath: lutURL?.path,
                                          outputSharpening: effectiveSharpening)
-            let binarySnapshot = isInteractivePreview
+            let binarySnapshot = useBinary
                 ? try encodeSessionSnapshot(settings, inputType: inputType, lutPath: lutURL?.path,
                                             outputSharpening: effectiveSharpening)
                 : nil
@@ -1289,10 +1298,11 @@ struct Sony2FujiProcessor {
         return try withRawSessionChannel(reuse: false, inputType: inputType) { session, paramChannel in
             try configureGPU(session)
             try configureDisplayLens(session, metadata: buffer.sourceLensMetadata, settings: settings.lensSettings)
-            let editStateJSON = interactive
+            let useBinary = interactive && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
+            let editStateJSON = useBinary
                 ? ""
                 : try encodeSessionState(settings, inputType: inputType, lutPath: lutURL?.path)
-            let binarySnapshot = interactive
+            let binarySnapshot = useBinary
                 ? try encodeSessionSnapshot(settings, inputType: inputType, lutPath: lutURL?.path)
                 : nil
             var options = makeRenderOptions(

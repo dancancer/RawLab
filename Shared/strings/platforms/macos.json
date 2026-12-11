@@ -5710,6 +5710,334 @@
     "默认降噪设置": {
       "formats": [],
       "source": "默认降噪设置"
+    },
+    "Analog Pro 已激活": {
+      "formats": [],
+      "source": "Analog Pro 已激活"
+    },
+    "C-41 彩色负片": {
+      "formats": [],
+      "source": "C-41 彩色负片"
+    },
+    "E-6 反转": {
+      "formats": [],
+      "source": "E-6 反转"
+    },
+    "E-6 彩色反转片": {
+      "formats": [],
+      "source": "E-6 彩色反转片"
+    },
+    "ISO %d（原生）": {
+      "formats": [
+        "%d"
+      ],
+      "source": "ISO {0}（原生）"
+    },
+    "ISO %d（手动）": {
+      "formats": [
+        "%d"
+      ],
+      "source": "ISO {0}（手动）"
+    },
+    "Pro 已激活": {
+      "formats": [],
+      "source": "Pro 已激活"
+    },
+    "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。": {
+      "formats": [],
+      "source": "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。"
+    },
+    "RawLab Analog 离线授权": {
+      "formats": [],
+      "source": "RawLab Analog 离线授权"
+    },
+    "Vision3 电影卷": {
+      "formats": [],
+      "source": "Vision3 电影卷"
+    },
+    "乳剂物理光晕 (Halation)": {
+      "formats": [],
+      "source": "乳剂物理光晕 (Halation)"
+    },
+    "光学暗房": {
+      "formats": [],
+      "source": "光学暗房"
+    },
+    "光晕强度": {
+      "formats": [],
+      "source": "光晕强度"
+    },
+    "光晕扩散半径": {
+      "formats": [],
+      "source": "光晕扩散半径"
+    },
+    "免费": {
+      "formats": [],
+      "source": "免费"
+    },
+    "免费体验版": {
+      "formats": [],
+      "source": "免费体验版"
+    },
+    "免费体验版 · 激活 Pro": {
+      "formats": [],
+      "source": "免费体验版 · 激活 Pro"
+    },
+    "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。": {
+      "formats": [],
+      "source": "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。"
+    },
+    "冲印暗房调色 (Lab)": {
+      "formats": [],
+      "source": "冲印暗房调色 (Lab)"
+    },
+    "化学边缘锐度 (Acutance)": {
+      "formats": [],
+      "source": "化学边缘锐度 (Acutance)"
+    },
+    "单色银盐": {
+      "formats": [],
+      "source": "单色银盐"
+    },
+    "印片纸": {
+      "formats": [],
+      "source": "印片纸"
+    },
+    "含免费": {
+      "formats": [],
+      "source": "含免费"
+    },
+    "已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。": {
+      "formats": [],
+      "source": "已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。"
+    },
+    "已移除授权，恢复为免费体验版。": {
+      "formats": [],
+      "source": "已移除授权，恢复为免费体验版。"
+    },
+    "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。": {
+      "formats": [],
+      "source": "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。"
+    },
+    "恢复采样半径": {
+      "formats": [],
+      "source": "恢复采样半径"
+    },
+    "恢复饱和度": {
+      "formats": [],
+      "source": "恢复饱和度"
+    },
+    "手动指定等效焦距": {
+      "formats": [],
+      "source": "手动指定等效焦距"
+    },
+    "手动迫冲/降冲 ISO": {
+      "formats": [],
+      "source": "手动迫冲/降冲 ISO"
+    },
+    "授权码格式无效，应以 RLA1- 开头。": {
+      "formats": [],
+      "source": "授权码格式无效，应以 RLA1- 开头。"
+    },
+    "授权码签名校验失败，请检查是否完整复制。": {
+      "formats": [],
+      "source": "授权码签名校验失败，请检查是否完整复制。"
+    },
+    "授权码（RLA1-...）": {
+      "formats": [],
+      "source": "授权码（RLA1-...）"
+    },
+    "授权类型": {
+      "formats": [],
+      "source": "授权类型"
+    },
+    "授权编号": {
+      "formats": [],
+      "source": "授权编号"
+    },
+    "授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。": {
+      "formats": [],
+      "source": "授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。"
+    },
+    "无效的物理柔光镜参数": {
+      "formats": [],
+      "source": "无效的物理柔光镜参数"
+    },
+    "无效的胶片显影参数": {
+      "formats": [],
+      "source": "无效的胶片显影参数"
+    },
+    "曝光联动强度": {
+      "formats": [],
+      "source": "曝光联动强度"
+    },
+    "有效期至": {
+      "formats": [],
+      "source": "有效期至"
+    },
+    "染料鲜艳度": {
+      "formats": [],
+      "source": "染料鲜艳度"
+    },
+    "柔光强度": {
+      "formats": [],
+      "source": "柔光强度"
+    },
+    "档位": {
+      "formats": [],
+      "source": "档位"
+    },
+    "模拟 ISO": {
+      "formats": [],
+      "source": "模拟 ISO"
+    },
+    "此授权码不支持当前主版本。": {
+      "formats": [],
+      "source": "此授权码不支持当前主版本。"
+    },
+    "此授权码已过期。": {
+      "formats": [],
+      "source": "此授权码已过期。"
+    },
+    "永久离线授权": {
+      "formats": [],
+      "source": "永久离线授权"
+    },
+    "滤镜系列": {
+      "formats": [],
+      "source": "滤镜系列"
+    },
+    "焦距": {
+      "formats": [],
+      "source": "焦距"
+    },
+    "版本": {
+      "formats": [],
+      "source": "版本"
+    },
+    "物理柔光镜": {
+      "formats": [],
+      "source": "物理柔光镜"
+    },
+    "物理联动颗粒（画幅 × ISO × 曝光）": {
+      "formats": [],
+      "source": "物理联动颗粒（画幅 × ISO × 曝光）"
+    },
+    "琥珀色比例": {
+      "formats": [],
+      "source": "琥珀色比例"
+    },
+    "画幅": {
+      "formats": [],
+      "source": "画幅"
+    },
+    "直出负片（无印片）": {
+      "formats": [],
+      "source": "直出负片（无印片）"
+    },
+    "离线激活": {
+      "formats": [],
+      "source": "离线激活"
+    },
+    "移除当前授权": {
+      "formats": [],
+      "source": "移除当前授权"
+    },
+    "等效焦距：%.0fmm（手动覆盖）": {
+      "formats": [
+        "%.0f"
+      ],
+      "source": "等效焦距：{0}mm（手动覆盖）"
+    },
+    "等效焦距：%.0fmm（自动 EXIF）": {
+      "formats": [
+        "%.0f"
+      ],
+      "source": "等效焦距：{0}mm（自动 EXIF）"
+    },
+    "等效焦距：自动读取 EXIF（默认 50mm）": {
+      "formats": [],
+      "source": "等效焦距：自动读取 EXIF（默认 50mm）"
+    },
+    "胶卷": {
+      "formats": [],
+      "source": "胶卷"
+    },
+    "胶片强度": {
+      "formats": [],
+      "source": "胶片强度"
+    },
+    "胶片显影": {
+      "formats": [],
+      "source": "胶片显影"
+    },
+    "胶片显影曝光": {
+      "formats": [],
+      "source": "胶片显影曝光"
+    },
+    "自动匹配原厂印片": {
+      "formats": [],
+      "source": "自动匹配原厂印片"
+    },
+    "色彩密度": {
+      "formats": [],
+      "source": "色彩密度"
+    },
+    "色相分离": {
+      "formats": [],
+      "source": "色相分离"
+    },
+    "负片欠曝增强": {
+      "formats": [],
+      "source": "负片欠曝增强"
+    },
+    "输入离线授权码…": {
+      "formats": [],
+      "source": "输入离线授权码…"
+    },
+    "边缘边界": {
+      "formats": [],
+      "source": "边缘边界"
+    },
+    "重复": {
+      "formats": [],
+      "source": "重复"
+    },
+    "重置光学暗房": {
+      "formats": [],
+      "source": "重置光学暗房"
+    },
+    "锐度强度": {
+      "formats": [],
+      "source": "锐度强度"
+    },
+    "镜像": {
+      "formats": [],
+      "source": "镜像"
+    },
+    "需要 RawLab Analog Pro 授权": {
+      "formats": [],
+      "source": "需要 RawLab Analog Pro 授权"
+    },
+    "高光色相恢复（削波灯源着色）": {
+      "formats": [],
+      "source": "高光色相恢复（削波灯源着色）"
+    },
+    "高光辉光增强": {
+      "formats": [],
+      "source": "高光辉光增强"
+    },
+    "高级暗房参数": {
+      "formats": [],
+      "source": "高级暗房参数"
+    },
+    "高级柔光参数": {
+      "formats": [],
+      "source": "高级柔光参数"
+    },
+    "黑白银盐": {
+      "formats": [],
+      "source": "黑白银盐"
     }
   },
   "overrides": {},
@@ -7329,6 +7657,142 @@
       "fr": "Niveau de noir {0}",
       "ja": "黒レベル {0}",
       "zh-Hans": "黑位 {0}"
+    },
+    "E-6 反转": {
+      "de": "E-6 Diafilm",
+      "en": "E-6 Reversal",
+      "es": "Diapositiva E-6",
+      "fr": "Inversible E-6",
+      "ja": "E-6 リバーサル",
+      "zh-Hans": "E-6 反转"
+    },
+    "ISO {0}（原生）": {
+      "de": "ISO {0} (Nativ)",
+      "en": "ISO {0} (Native)",
+      "es": "ISO {0} (Nativo)",
+      "fr": "ISO {0} (Natif)",
+      "ja": "ISO {0}（ネイティブ）",
+      "zh-Hans": "ISO {0}（原生）"
+    },
+    "ISO {0}（手动）": {
+      "de": "ISO {0} (Manuell)",
+      "en": "ISO {0} (Manual)",
+      "es": "ISO {0} (Manual)",
+      "fr": "ISO {0} (Manuel)",
+      "ja": "ISO {0}（手動）",
+      "zh-Hans": "ISO {0}（手动）"
+    },
+    "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。": {
+      "de": "Pro-Voreinstellungen bieten Echtzeit-Vollbildvorschau; für den Export ist eine RawLab Analog Pro-Lizenz erforderlich.",
+      "en": "Pro presets include real-time full-frame preview; exporting requires a RawLab Analog Pro license.",
+      "es": "Los ajustes Pro incluyen vista previa en tiempo real; exportar requiere una licencia de RawLab Analog Pro.",
+      "fr": "Les préréglages Pro offrent un aperçu plein cadre en temps réel ; l'exportation nécessite une licence RawLab Analog Pro.",
+      "ja": "Pro プリセットはリアルタイムのフルサイズプレビューに対応しています。書き出しには RawLab Analog Pro ライセンスが必要です。",
+      "zh-Hans": "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。"
+    },
+    "RawLab Analog 离线授权": {
+      "de": "RawLab Analog Offline-Lizenz",
+      "en": "RawLab Analog Offline License",
+      "es": "Licencia sin conexión de RawLab Analog",
+      "fr": "Licence hors ligne RawLab Analog",
+      "ja": "RawLab Analog オフラインライセンス",
+      "zh-Hans": "RawLab Analog 离线授权"
+    },
+    "光晕扩散半径": {
+      "de": "Halationsradius",
+      "en": "Halation Spread",
+      "es": "Radio de halación",
+      "fr": "Rayon de halation",
+      "ja": "ハレーション拡散半径",
+      "zh-Hans": "光晕扩散半径"
+    },
+    "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。": {
+      "de": "Die kostenlose Version umfasst unbegrenzten Export für Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 und Tri-X 400 sowie Live-Vorschau für alle übrigen 50 Diffusionsfilter und 18 Filme. Fügen Sie Ihren Offline-Ed25519-Lizenzschlüssel (RLA1-...) ein, um den vollständigen Export lokal freizuschalten.",
+      "en": "The free sampler includes unlimited export for Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160, and Tri-X 400, plus live preview for all 50 other diffusion filters and 18 film stocks. Paste your offline Ed25519 license key (RLA1-...) to unlock full export locally without internet access.",
+      "es": "La edición gratuita incluye exportación ilimitada para Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 y Tri-X 400, además de vista previa en vivo para los otros 50 filtros y 18 películas. Pega tu clave sin conexión Ed25519 (RLA1-...) para desbloquear la exportación completa localmente.",
+      "fr": "L'édition gratuite inclut l'exportation illimitée pour Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 et Tri-X 400, ainsi que l'aperçu en direct pour les 50 autres filtres et 18 pellicules. Collez votre clé hors ligne Ed25519 (RLA1-...) pour débloquer localement l'exportation complète.",
+      "ja": "無料体験版では Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160、Tri-X 400 を無制限に書き出しでき、その他50種のディフュージョンと18種のフィルムもリアルタイムプレビュー可能です。オフライン Ed25519 ライセンスキー（RLA1-...）を貼り付けると通信不要で全書き出しが解除されます。",
+      "zh-Hans": "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。"
+    },
+    "单色银盐": {
+      "de": "Monochrom-Silber",
+      "en": "Monochrome Silver",
+      "es": "Plata monocroma",
+      "fr": "Argentique monochrome",
+      "ja": "モノクロ銀塩",
+      "zh-Hans": "单色银盐"
+    },
+    "已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。": {
+      "de": "Übernimmt die klassische Look-Farbwiedergabe; beim Deaktivieren wird der vorherige Look wiederhergestellt.",
+      "en": "Replaces legacy Look color rendering while active; disabling restores your previous Look.",
+      "es": "Reemplaza el color del Look tradicional mientras está activo; al desactivarlo se restaurará el Look anterior.",
+      "fr": "Remplace le rendu couleur du Look classique ; la désactivation restaure votre Look précédent.",
+      "ja": "有効中は従来のルック色処理を引き継ぎます。オフにすると元のルックへ自動復帰します。",
+      "zh-Hans": "已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。"
+    },
+    "手动迫冲/降冲 ISO": {
+      "de": "Manuelles Push/Pull-ISO",
+      "en": "Manual Push/Pull ISO",
+      "es": "ISO forzado/retenido manual",
+      "fr": "ISO poussé/retenu manuel",
+      "ja": "手動増感/減感 ISO",
+      "zh-Hans": "手动迫冲/降冲 ISO"
+    },
+    "授权码（RLA1-...）": {
+      "de": "Lizenzschlüssel (RLA1-...)",
+      "en": "License Key (RLA1-...)",
+      "es": "Clave de licencia (RLA1-...)",
+      "fr": "Clé de licence (RLA1-...)",
+      "ja": "ライセンスキー（RLA1-...）",
+      "zh-Hans": "授权码（RLA1-...）"
+    },
+    "模拟 ISO": {
+      "de": "Simuliertes ISO",
+      "en": "Emulated ISO",
+      "es": "ISO simulado",
+      "fr": "ISO simulé",
+      "ja": "シミュレーション ISO",
+      "zh-Hans": "模拟 ISO"
+    },
+    "版本": {
+      "de": "Version",
+      "en": "Edition",
+      "es": "Edición",
+      "fr": "Édition",
+      "ja": "エディション",
+      "zh-Hans": "版本"
+    },
+    "琥珀色比例": {
+      "de": "Bernstein-Anteil",
+      "en": "Amber Ratio",
+      "es": "Proporción ámbar",
+      "fr": "Ratio ambre",
+      "ja": "アンバー比率",
+      "zh-Hans": "琥珀色比例"
+    },
+    "直出负片（无印片）": {
+      "de": "Direktes Negativ (ohne Papier)",
+      "en": "Direct Negative (No Print)",
+      "es": "Negativo directo (sin papel)",
+      "fr": "Négatif direct (sans tirage)",
+      "ja": "ネガ直出し（プリントなし）",
+      "zh-Hans": "直出负片（无印片）"
+    },
+    "自动匹配原厂印片": {
+      "de": "Automatisches Originalpapier",
+      "en": "Auto Stock Print",
+      "es": "Papel original automático",
+      "fr": "Tirage d'origine auto",
+      "ja": "純正プリント自動一致",
+      "zh-Hans": "自动匹配原厂印片"
+    },
+    "负片欠曝增强": {
+      "de": "Negativ-Schattenverstärkung",
+      "en": "Negative Shadow Boost",
+      "es": "Refuerzo en sombras de negativo",
+      "fr": "Renforcement ombres négatif",
+      "ja": "ネガ暗部グレイン強調",
+      "zh-Hans": "负片欠曝增强"
     }
   }
 }

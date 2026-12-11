@@ -83,7 +83,8 @@ public enum AdjustmentField
     SharpeningLuminanceV2, SharpeningRadius, SharpeningDetail, SharpeningMasking,
     LensDefringePurpleAmount, LensDefringePurpleHue, LensDefringeGreenAmount, LensDefringeGreenHue,
     HalationAmount, HalationThreshold, HalationRadius, HalationHue,
-    BloomAmount, BloomThreshold, BloomRadius, GrainToneCurve, GrainFormatPreset
+    BloomAmount, BloomThreshold, BloomRadius, GrainToneCurve, GrainFormatPreset,
+    OpticalDiffusion, FilmEmulsion
 }
 
 public static class AdjustmentFields
@@ -170,7 +171,8 @@ public static class AdjustmentFields
         "geometry.lens.defringe_green_amount", "geometry.lens.defringe_green_hue",
         "effects.halation.amount", "effects.halation.threshold", "effects.halation.radius", "effects.halation.hue",
         "effects.bloom.amount", "effects.bloom.threshold", "effects.bloom.radius",
-        "effects.grain.tone_curve", "effects.grain.format_preset"
+        "effects.grain.tone_curve", "effects.grain.format_preset",
+        "looks.optical_diffusion", "looks.film_emulsion"
     ];
     // Keep the legacy catalog/index contract stable; HDR-only fields are
     // addressable through HDRSupported but are not legacy "common" fields.
@@ -191,6 +193,12 @@ public static class AdjustmentFields
     public static bool IsHDRRendition(this AdjustmentField field) => field.Spec().Protocol.IsHdrRendition;
     public static bool IsHDROnly(this AdjustmentField field) => field.Spec().Protocol.IsHdrOnly;
     public static readonly IReadOnlySet<AdjustmentField> Common = All.Where(f => f.Group() != "geometry").ToHashSet();
+    // 付费 Analog 字段：没有引擎的开源构建不在任何范围/摘要里暴露，也不参与套用。
+    public static readonly IReadOnlySet<AdjustmentField> Analog = new HashSet<AdjustmentField> {
+        AdjustmentField.OpticalDiffusion, AdjustmentField.FilmEmulsion
+    };
+    public static IReadOnlySet<AdjustmentField> Visible(IReadOnlySet<AdjustmentField> fields, bool analogAvailable) =>
+        analogAvailable || !fields.Overlaps(Analog) ? fields : fields.Where(f => !Analog.Contains(f)).ToHashSet();
     public static readonly IReadOnlySet<AdjustmentField> HDRCommon = new HashSet<AdjustmentField> {
         AdjustmentField.Exposure, AdjustmentField.Contrast, AdjustmentField.Highlights, AdjustmentField.Shadows,
         AdjustmentField.Saturation, AdjustmentField.HdrTemperature, AdjustmentField.HdrTint
@@ -309,6 +317,10 @@ public sealed class AdjustmentPayload
         SpotHeal = spotHeal?.Copy();
         Validate();
     }
+    // 去掉 Analog 字段后的副本；没有这类字段时原样返回。
+    internal AdjustmentPayload WithoutAnalog() => !Values.Keys.Any(AdjustmentFields.Analog.Contains) ? this :
+        new(Source, Values.Where(p => !AdjustmentFields.Analog.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value),
+            PayloadVersion, ScopeVersion, LocalMasks, SpotHeal);
     public static JsonElement Value<T>(T value) => JsonSerializer.SerializeToElement(value);
     public static double? Number(JsonElement? value) => value is { ValueKind: JsonValueKind.Number } v && v.TryGetDouble(out var number) ? number : null;
     public static string? Text(JsonElement? value) => value is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
@@ -602,6 +614,8 @@ public sealed class AdjustmentPayload
         if (field == AdjustmentField.PointColor) return PointColorValue(value) != null;
         if (field == AdjustmentField.SelectiveColor) return SelectiveColorValue(value) != null;
         if (field == AdjustmentField.BwMixer) return BwMixerValue(value) != null;
+        if (field == AdjustmentField.OpticalDiffusion) return ValidOpticalDiffusion(value);
+        if (field == AdjustmentField.FilmEmulsion) return ValidFilmEmulsion(value);
         if (field == AdjustmentField.Curve) {
             try { _ = ToneCurveSettings.Parse(value, allowV2Fields: false); return true; } catch (JsonException) { return false; }
         }
@@ -657,6 +671,128 @@ public sealed class AdjustmentPayload
                 return false;
         }
     }
+    private static readonly HashSet<string> AnalogDiffusionKeys = new(StringComparer.Ordinal) {
+        "enabled", "family", "preset", "intensity", "focal_mm",
+        "edge_mode", "edge_gain", "highlight_boost_ev", "highlight_recovery"
+    };
+    private static readonly HashSet<string> AnalogDiffusionHrKeys = new(StringComparer.Ordinal) {
+        "enabled", "radius", "saturation", "clip_start"
+    };
+    private static readonly HashSet<string> AnalogDiffusionEdgeModes = new(StringComparer.Ordinal) {
+        "mirrored", "repeated", "vignette"
+    };
+    private static readonly HashSet<string> AnalogFilmKeys = new(StringComparer.Ordinal) {
+        "enabled", "stock", "print_profile", "format", "strength",
+        "exposure_ev", "halation", "grain", "lab", "acutance"
+    };
+    private static readonly HashSet<string> AnalogHalationKeys = new(StringComparer.Ordinal) {
+        "enabled", "amount", "threshold_ev", "radius_scale", "amber_ratio"
+    };
+    private static readonly HashSet<string> AnalogGrainKeys = new(StringComparer.Ordinal) {
+        "enabled", "amount", "iso", "chroma_coupling", "exposure_coupling", "seed"
+    };
+    private static readonly HashSet<string> AnalogLabKeys = new(StringComparer.Ordinal) {
+        "vibrance", "density", "separation"
+    };
+    private static readonly HashSet<string> AnalogAcutanceKeys = new(StringComparer.Ordinal) {
+        "enabled", "amount", "radius", "ringing"
+    };
+
+    private static bool ValidOptBool(JsonElement obj, string key) =>
+        !obj.TryGetProperty(key, out var p) || Boolean(p) != null;
+
+    private static bool ValidOptNonEmptyStr(JsonElement obj, string key) =>
+        !obj.TryGetProperty(key, out var p) || (Text(p) is { Length: > 0 });
+
+    private static bool ValidOptNum(JsonElement obj, string key, double min, double max, bool allowNull = false)
+    {
+        if (!obj.TryGetProperty(key, out var p)) return true;
+        if (allowNull && Null(p)) return true;
+        return Number(p) is { } n && double.IsFinite(n) && n >= min && n <= max;
+    }
+
+    private static bool KeysInSet(JsonElement obj, HashSet<string> allowed)
+    {
+        if (obj.ValueKind != JsonValueKind.Object) return false;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (!allowed.Contains(prop.Name) || !seen.Add(prop.Name)) return false;
+        }
+        return true;
+    }
+
+    private static bool ValidOpticalDiffusion(JsonElement value)
+    {
+        if (Null(value)) return true;
+        if (!KeysInSet(value, AnalogDiffusionKeys)) return false;
+        if (!value.TryGetProperty("enabled", out var en) || Boolean(en) == null) return false;
+        if (!ValidOptNonEmptyStr(value, "family") || !ValidOptNonEmptyStr(value, "preset")) return false;
+        if (!ValidOptNum(value, "intensity", 0.0, 3.0)) return false;
+        if (!ValidOptNum(value, "focal_mm", 12.0, 300.0, allowNull: true)) return false;
+        if (value.TryGetProperty("edge_mode", out var em) && (Text(em) is not { } emStr || !AnalogDiffusionEdgeModes.Contains(emStr))) return false;
+        if (!ValidOptNum(value, "edge_gain", 0.0, 3.0)) return false;
+        if (!ValidOptNum(value, "highlight_boost_ev", 0.0, 4.0)) return false;
+        if (value.TryGetProperty("highlight_recovery", out var hr))
+        {
+            if (!KeysInSet(hr, AnalogDiffusionHrKeys)) return false;
+            if (!ValidOptBool(hr, "enabled")) return false;
+            if (!ValidOptNum(hr, "radius", 1.0, 32.0)) return false;
+            if (!ValidOptNum(hr, "saturation", 0.0, 3.0)) return false;
+            if (!ValidOptNum(hr, "clip_start", 0.5, 8.0)) return false;
+        }
+        return true;
+    }
+
+    private static bool ValidFilmEmulsion(JsonElement value)
+    {
+        if (Null(value)) return true;
+        if (!KeysInSet(value, AnalogFilmKeys)) return false;
+        if (!value.TryGetProperty("enabled", out var en) || Boolean(en) == null) return false;
+        if (!ValidOptNonEmptyStr(value, "stock") || !ValidOptNonEmptyStr(value, "print_profile")) return false;
+        if (value.TryGetProperty("format", out var fmt) && (Text(fmt) is not { } fmtStr || !FilmEmulsionSettings.ValidFormats.Contains(fmtStr))) return false;
+        if (!ValidOptNum(value, "strength", 0.0, 1.0)) return false;
+        if (!ValidOptNum(value, "exposure_ev", -4.0, 4.0)) return false;
+        if (value.TryGetProperty("halation", out var hal))
+        {
+            if (!KeysInSet(hal, AnalogHalationKeys)) return false;
+            if (!ValidOptBool(hal, "enabled")) return false;
+            if (!ValidOptNum(hal, "amount", 0.0, 2.5)) return false;
+            if (!ValidOptNum(hal, "threshold_ev", -1.0, 5.0)) return false;
+            if (!ValidOptNum(hal, "radius_scale", 0.25, 4.0)) return false;
+            if (!ValidOptNum(hal, "amber_ratio", 0.0, 1.0)) return false;
+        }
+        if (value.TryGetProperty("grain", out var gr))
+        {
+            if (!KeysInSet(gr, AnalogGrainKeys)) return false;
+            if (!ValidOptBool(gr, "enabled")) return false;
+            if (!ValidOptNum(gr, "amount", 0.0, 2.5)) return false;
+            if (!ValidOptNum(gr, "iso", 0.0, 6400.0, allowNull: true)) return false;
+            if (!ValidOptNum(gr, "chroma_coupling", 0.0, 1.0, allowNull: true)) return false;
+            if (!ValidOptNum(gr, "exposure_coupling", 0.0, 2.0)) return false;
+            if (gr.TryGetProperty("seed", out var seed) && !Null(seed))
+            {
+                if (Number(seed) is not { } sn || !double.IsFinite(sn) || sn != Math.Truncate(sn) || sn < 0 || sn > uint.MaxValue) return false;
+            }
+        }
+        if (value.TryGetProperty("lab", out var lab))
+        {
+            if (!KeysInSet(lab, AnalogLabKeys)) return false;
+            if (!ValidOptNum(lab, "vibrance", -1.0, 1.0)) return false;
+            if (!ValidOptNum(lab, "density", -1.0, 1.0)) return false;
+            if (!ValidOptNum(lab, "separation", -1.0, 1.0)) return false;
+        }
+        if (value.TryGetProperty("acutance", out var acu))
+        {
+            if (!KeysInSet(acu, AnalogAcutanceKeys)) return false;
+            if (!ValidOptBool(acu, "enabled")) return false;
+            if (!ValidOptNum(acu, "amount", 0.0, 1.5)) return false;
+            if (!ValidOptNum(acu, "radius", 0.4, 6.0)) return false;
+            if (!ValidOptNum(acu, "ringing", 0.0, 1.0)) return false;
+        }
+        return true;
+    }
+
     private static bool ObjectKeys(JsonElement value, params string[] keys) => value.ValueKind==JsonValueKind.Object &&
         value.EnumerateObject().Select(p=>p.Name).Order().SequenceEqual(keys.Order());
     private static AdjustmentTransferException Invalid(string detail) => new(AdjustmentFailure.InvalidPayload,detail);

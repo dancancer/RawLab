@@ -20,7 +20,7 @@ class RecipeArguments(Arguments):
         min_length=1,
         description=(
             "Absolute path to an existing recipe JSON file in a version advertised by the capabilities tool "
-            "(up to SDR v22, with v21 reserved, including calibration, point_color, selective_color, bw, texture, grain presets, halation, bloom, sharpen_v2, defringe, local_masks, spot_heal)"
+            "(up to SDR v22, including calibration, point_color, selective_color, bw, texture, grain presets, halation, bloom, sharpen_v2, defringe, local_masks, spot_heal; optical_diffusion and film_emulsion from v21)"
         ),
     )
 
@@ -156,7 +156,7 @@ class SyncPhotoEditArguments(Arguments):
 
 READ_ONLY_TOOL_SPECS = {
     "capabilities": (Arguments, "capabilities", "Read negotiated capabilities of the configured RawLab CLI."),
-    "validate_recipe": (RecipeArguments, "validate_recipe", "Validate a recipe (including SDR v22; v21 reserved) and return its normalized CLI representation."),
+    "validate_recipe": (RecipeArguments, "validate_recipe", "Validate a recipe (up to SDR v22, including the v21 optical_diffusion and film_emulsion fields) and return its normalized CLI representation."),
     "image_info": (InfoArguments, "info", "Read image metadata without rendering or modifying the image."),
     "render_preview": (PreviewArguments, "preview", "Render a recipe preview into a new file without overwriting an existing output."),
     "export_photo": (RecipeArguments, "export", "Export a recipe into its output path without overwriting an existing output."),

@@ -3,8 +3,10 @@ package com.rawlab.android.editor
 import com.rawlab.android.adjustments.AdjustmentFailure
 import com.rawlab.android.adjustments.AdjustmentScope
 import com.rawlab.android.adjustments.AdjustmentTransferException
+import com.rawlab.android.editor.render.ViewportRenderEngine
 import com.rawlab.android.editor.render.Work
 import com.rawlab.android.editor.render.WorkResult
+import com.rawlab.android.engine.NativeProcessingException
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.EditStore
 import com.rawlab.android.settings.PhotoIdentity
@@ -155,6 +157,52 @@ class EditorDocumentSessionTest {
                 harness.onMain {
                     EditorViewModel::class.java.getDeclaredMethod("onCleared").apply { isAccessible = true }.invoke(model)
                 }
+            }
+        }
+    }
+
+    @Test
+    fun exportAnalogLicenseRequiredOpensLicenseDialogWithoutBeingOverwrittenByRenderFinished() {
+        EditorViewModelTestHarness().use { harness ->
+            val session = EditorDocumentSession(harness.createDependencies(), harness.scope).apply {
+                isAnalogAvailable = { true }
+            }
+            val viewport = ViewportRenderEngine(session)
+            val coordinator = EditorPreviewCoordinator(session, viewport)
+            try {
+                session.mutable.value = session.mutable.value.copy(
+                    operation = Operation.EXPORT,
+                    rendering = true,
+                    showAnalogLicenseDialog = false,
+                )
+                val licenseError = NativeProcessingException(
+                    NativeProcessingException.LICENSE_REQUIRED,
+                    "Analog Pro license required",
+                )
+                coordinator.accept(Result.failure(licenseError))
+
+                val after = session.mutable.value
+                assertEquals(Operation.NONE, after.operation)
+                assertFalse(after.rendering)
+                assertNotNull(after.error)
+                assertTrue(
+                    "Export LICENSE_REQUIRED must set showAnalogLicenseDialog=true instead of being overwritten by renderFinished.copy(...)",
+                    after.showAnalogLicenseDialog,
+                )
+
+                // Non-license failure or OSS build (analog unavailable) must not open the license dialog.
+                session.mutable.value = after.copy(showAnalogLicenseDialog = false, error = null)
+                coordinator.accept(Result.failure(NativeProcessingException(NativeProcessingException.IO_ERROR, "io error")))
+                assertFalse(session.mutable.value.showAnalogLicenseDialog)
+
+                session.isAnalogAvailable = { false }
+                session.mutable.value = session.mutable.value.copy(showAnalogLicenseDialog = false, error = null)
+                coordinator.accept(Result.failure(licenseError))
+                assertFalse(session.mutable.value.showAnalogLicenseDialog)
+            } finally {
+                session.disposed = true
+                viewport.close()
+                session.adjustmentQueue.close()
             }
         }
     }

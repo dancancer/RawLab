@@ -1136,6 +1136,8 @@ public partial class MainWindow
                         ? Visibility.Visible
                         : Visibility.Collapsed;
                 }
+                AnalogDarkroomEditor.Visibility = AnalogBridge.IsAvailable && !hdrEditing ? Visibility.Visible : Visibility.Collapsed;
+                AnalogDarkroomEditor.IsEnabled = file != null && !exporting && !canvasController.Transform.Active;
                 MaskSurface.Visibility = !multiActive && toolMode == EditorToolMode.LocalMasks ? Visibility.Visible : Visibility.Collapsed;
                 SpotHealSurface.Visibility = !multiActive && toolMode == EditorToolMode.SpotHeal ? Visibility.Visible : Visibility.Collapsed;
                 RefreshLocalTools();
@@ -1291,6 +1293,8 @@ public partial class MainWindow
             {
                 PhotoEffectsEditor.Refresh(settings.EditingEffects, inspectorController.SelectedEffect, settings.FilmOptics, hdrEditing, rowSource);
             }
+            if (AnalogBridge.IsAvailable && !hdrEditing && InspectorModificationCache.ShouldRefreshSubEditor(inspectorController.IsToolExpanded(EditorAdjustmentTool.Film)))
+                AnalogDarkroomEditor.Refresh(settings.OpticalDiffusionJson, settings.FilmEmulsionJson, settings.Lens.FocalLength, settings.Lens.CropFactor);
             RefreshLocalSubEditors(toolMode);
             UpdateCategoryRings();
 
