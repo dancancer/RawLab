@@ -239,11 +239,7 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.True(preview.LocalMasks.IsDefault);
         Assert.True(preview.SpotHeal.IsDefault);
         Assert.True(preview.PointColor.IsDefault);
-        Assert.True(preview.SelectiveColor.IsDefault);
-        Assert.True(preview.Calibration.IsDefault);
         Assert.True(preview.BwMixer.IsDefault);
-        Assert.True(preview.FilmOptics.IsDefault);
-        Assert.Equal(new PhotoEffectsSettings(), preview.Effects);
 
         // Baseline decode/geometry/lens/custom WB preserved.
         Assert.False(preview.CameraWhiteBalance);
@@ -265,6 +261,18 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.Equal(recipe.Atmosphere, preview.Atmosphere);
         Assert.Equal(recipe.Grading, preview.ColorGrading);
         Assert.Equal(recipe.Curve, preview.Curve);
+        Assert.Equal(recipe.Calibration ?? new CameraCalibrationSettings(), preview.Calibration);
+        Assert.Equal(recipe.SelectiveColor ?? new SelectiveColorSettings(), preview.SelectiveColor);
+        Assert.Equal(recipe.FilmOptics ?? new FilmOpticsSettings(), preview.FilmOptics);
+        var expectedGrain = recipe.Grain ?? new RecipeGrain();
+        Assert.Equal(
+            new PhotoEffectsSettings(
+                GrainAmount: expectedGrain.Amount,
+                GrainSize: expectedGrain.Size,
+                GrainRoughness: expectedGrain.Roughness,
+                GrainToneCurve: expectedGrain.ToneCurve,
+                GrainFormatPreset: expectedGrain.FormatPreset),
+            preview.Effects);
     }
 
     [Fact]
