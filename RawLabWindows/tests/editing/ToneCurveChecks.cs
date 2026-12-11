@@ -152,7 +152,9 @@ internal static class ToneCurveChecks
         var scalar = AdjustmentTransfer.Capture(AdjustmentScope.Custom([F.SCurve]), Edit(state), context);
         Check(AdjustmentTransfer.Prepare(scalar, Edit(pasted), context).Settings.Restore().Curve == curve, "Legacy scalar-only paste keeps custom mode");
         var legacyRecipe = MasterRecipe.All[0] with { SettingsVersion = 3,
-            Tone = null, Atmosphere = null, Grading = null, Curve = null };
+            LutFileName = MasterRecipe.All[0].LegacyLutFileName,
+            Tone = null, Atmosphere = null, Grading = null, Curve = null,
+            Calibration = null, SelectiveColor = null, FilmOptics = null, Grain = null };
         state.ApplyMasterRecipe(legacyRecipe);
         foreach (var strength in new[] { 0.0, .5, 1, 2 }) {
             state.Set(Parameter.Strength, strength);

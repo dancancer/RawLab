@@ -42,7 +42,7 @@ struct IOSPhotoPreviewPlan {
             PhotoEditState(settings: try Sony2FujiProcessor().defaultSettings(for: $0, isRaw: source.isRaw), updatedAt: Date(timeIntervalSince1970: 0))
         }
         settings = state.settings
-        guard !state.settings.hasLook || state.settings.isHDREditing || look != nil else { throw CocoaError(.fileNoSuchFile) }
+        guard !state.settings.requiresLUTFile || state.settings.isHDREditing || look != nil else { throw CocoaError(.fileNoSuchFile) }
         let measured = try source.file.withReadAccess { try digestCache.digest(for: $0) }
         guard source.identity.contentIdentifier == nil || measured == source.identity.contentIdentifier else {
             throw RecentPhotoError.originalChanged

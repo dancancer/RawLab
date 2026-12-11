@@ -132,6 +132,9 @@ internal static class PreviewChecks
         versioned = (versioned.Capture() with { MasterRecipeSettingsVersion = 4 }).Restore();
         var refinedFrame = engine.RenderPreview(raw, versioned, lut, 256, false, false, false);
         check(!ReferenceEquals(legacyFrame, refinedFrame), "Changing only recipe settings version invalidates preview pixels");
+        versioned = (versioned.Capture() with { MasterRecipeSettingsVersion = 5 }).Restore();
+        var v5Frame = engine.RenderPreview(raw, versioned, null, 256, false, false, false);
+        check(!ReferenceEquals(refinedFrame, v5Frame), "Changing recipe settings version from 4 to 5 invalidates preview pixels");
         foreach (var parameter in new[] { Parameter.Exposure, Parameter.Contrast, Parameter.Saturation,
             Parameter.Highlights, Parameter.Shadows, Parameter.Tint }) versioned.Set(parameter, 0);
         var halfRefinement = engine.RenderPreview(raw, versioned, null, 256, false, false, false);

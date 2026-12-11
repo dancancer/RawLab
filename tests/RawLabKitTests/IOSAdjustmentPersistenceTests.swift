@@ -616,6 +616,9 @@ final class IOSAdjustmentPersistenceTests: XCTestCase {
             "Missing version retains old independent controls and scaled HSL"
         )
         legacy["masterRecipeSettingsVersion"] = 5
+        let v5Decoded = try JSONDecoder().decode(RawSettings.self, from: JSONSerialization.data(withJSONObject: legacy))
+        XCTAssertEqual(v5Decoded.recipeSettingsVersion, 5, "Version 5 white-box recipe records decode cleanly")
+        legacy["masterRecipeSettingsVersion"] = 6
         assertRejects("Unknown recipe versions cannot silently change old photos") {
             _ = try JSONDecoder().decode(RawSettings.self, from: JSONSerialization.data(withJSONObject: legacy))
         }

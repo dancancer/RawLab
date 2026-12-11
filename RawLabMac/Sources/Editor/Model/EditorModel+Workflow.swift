@@ -741,7 +741,7 @@ extension EditorModel {
                 try batchJournal.discard(batch.job)
                 quarantined = batchJournal.consumeQuarantinedError()
             }
-            let lookURL = settings.isHDREditing ? nil : (settings.masterRecipe?.lutURL() ?? selectedFilm?.url)
+            let lookURL = settings.isHDREditing ? nil : (settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url)
             let lookName = settings.masterRecipe?.title ?? selectedFilm?.name ?? "中性"
             var job = MacBatchExportJob(source: file, settings: settings, look: nil, lookName: lookName)
             if settings.isHDREditing { job.format = .hdrJPEG }
@@ -890,7 +890,7 @@ extension EditorModel {
             let hdrSource = hdrEdge.map { _ in MacReferenceSource(url, raster: RenderEngine.isRasterInput(url),
                                                                hdrFingerprint: info?.fingerprint) }
             let storedLook=restoredRecord.state?.filmID ?? ""
-            let look=snapshot.masterRecipe?.lutURL() ?? films.first(where:{ $0.id==storedLook || "builtin:\($0.url.lastPathComponent)"==storedLook })?.url
+            let look=snapshot.masterRecipe?.lutURL(forSettingsVersion: snapshot.recipeSettingsVersion) ?? films.first(where:{ $0.id==storedLook || "builtin:\($0.url.lastPathComponent)"==storedLook })?.url
             let gpuMode = desiredEngineGPUMode
             queue.async { [weak self] in
                 guard let self else { return }
@@ -1327,7 +1327,7 @@ extension EditorModel {
     func export(to output: URL,format: ExportFormat? = nil) {
         guard canExport, let file else { return }
         exporting = true
-        let settings = settings, lut = settings.masterRecipe?.lutURL() ?? selectedFilm?.url, longEdge = exportLongEdge
+        let settings = settings, lut = settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url, longEdge = exportLongEdge
         let resolvedFormat = format ?? ExportFormat.forOutput(output)
         let sharpening: OutputSharpening = resolvedFormat == .renderedDNG ? .off : exportOutputSharpening
         let generation = aiGeneration

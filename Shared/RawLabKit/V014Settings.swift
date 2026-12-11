@@ -91,6 +91,13 @@ public struct CameraCalibrationSettings: Codable, Equatable, Hashable, Sendable 
         [shadowTint, redHue, redSaturation, greenHue, greenSaturation, blueHue, blueSaturation]
             .allSatisfy { $0.isFinite && Self.axisRange.contains($0) }
     }
+    public func scaled(by strength: Double) -> Self {
+        guard strength != 1 else { return self }
+        let s = { (v: Double) in min(100, max(-100, v * strength)) }
+        return Self(shadowTint: s(shadowTint), redHue: s(redHue), redSaturation: s(redSaturation),
+                    greenHue: s(greenHue), greenSaturation: s(greenSaturation),
+                    blueHue: s(blueHue), blueSaturation: s(blueSaturation))
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: V014DynamicKey.self)
@@ -267,6 +274,11 @@ public struct SelectiveColorBand: Codable, Equatable, Hashable, Sendable {
     public var isValid: Bool {
         [cyan, magenta, yellow, black].allSatisfy { $0.isFinite && Self.componentRange.contains($0) }
     }
+    public func scaled(by strength: Double) -> Self {
+        guard strength != 1 else { return self }
+        let s = { (v: Double) in min(100, max(-100, v * strength)) }
+        return Self(cyan: s(cyan), magenta: s(magenta), yellow: s(yellow), black: s(black))
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: V014DynamicKey.self)
@@ -314,6 +326,14 @@ public struct SelectiveColorBands: Codable, Equatable, Hashable, Sendable {
     }
     public var isDefault: Bool { self == Self() }
     public var isValid: Bool { allBands.allSatisfy { $0.1.isValid } }
+    public func scaled(by strength: Double) -> Self {
+        guard strength != 1 else { return self }
+        return Self(reds: reds.scaled(by: strength), yellows: yellows.scaled(by: strength),
+                    greens: greens.scaled(by: strength), cyans: cyans.scaled(by: strength),
+                    blues: blues.scaled(by: strength), magentas: magentas.scaled(by: strength),
+                    whites: whites.scaled(by: strength), neutrals: neutrals.scaled(by: strength),
+                    blacks: blacks.scaled(by: strength))
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -346,6 +366,10 @@ public struct SelectiveColorSettings: Codable, Equatable, Hashable, Sendable {
 
     public var isDefault: Bool { self == Self() }
     public var isValid: Bool { bands.isValid }
+    public func scaled(by strength: Double) -> Self {
+        guard strength != 1 else { return self }
+        return Self(method: method, bands: bands.scaled(by: strength))
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -531,6 +555,16 @@ public struct FilmOpticsSettings: Codable, Equatable, Hashable, Sendable {
             && bloomAmount.isFinite && Self.bloomAmountRange.contains(bloomAmount)
             && bloomThreshold.isFinite && Self.bloomThresholdRange.contains(bloomThreshold)
             && bloomRadius.isFinite && Self.bloomRadiusRange.contains(bloomRadius)
+    }
+    public func scaled(by strength: Double) -> Self {
+        guard strength != 1 else { return self }
+        return Self(halationAmount: min(100, max(0, halationAmount * strength)),
+                    halationThreshold: halationThreshold,
+                    halationRadius: halationRadius,
+                    halationHue: halationHue,
+                    bloomAmount: min(100, max(0, bloomAmount * strength)),
+                    bloomThreshold: bloomThreshold,
+                    bloomRadius: bloomRadius)
     }
 
     public init(from decoder: Decoder) throws {

@@ -18,7 +18,9 @@ internal static class MasterRecipeChecks
         var neutral = cpu.Render(raw, new(), null, 256, statistics: false, clipping: false)!;
         var camera = neutral.WhiteBalance!.Value;
         foreach (var recipe in MasterRecipe.All) {
-            Check(File.Exists(recipe.LutPath) && File.Exists(recipe.ArtworkPath), recipe.Id + " bundled assets");
+            Check(recipe.IsLookAvailable() && recipe.LegacyLutPath != null && File.Exists(recipe.LegacyLutPath) && File.Exists(recipe.ArtworkPath),
+                recipe.Id + " bundled assets");
+            var lut = recipe.LutPathForVersion(recipe.SettingsVersion);
             var current = new Adjustments(); current.ApplyMasterRecipe(recipe);
             current.Hsl = current.Hsl.WithValue(0, 7, 37);
             foreach (var strength in new[] { 0.0, .5, 1, 2 }) {
@@ -31,16 +33,25 @@ internal static class MasterRecipeChecks
                     manual.Set(parameter, 1.0 + (current[parameter] - 1.0) * strength);
                 if (strength != 0) manual.Set(Parameter.Tint, Math.Clamp(camera.Tint + current[Parameter.Tint] * strength, -150, 150));
                 manual.Hsl = current.RenderHsl;
-                manual.ToneControls = current.ToneControls.Scaled(strength);
-                manual.Atmosphere = current.Atmosphere.Scaled(strength);
-                manual.ColorGrading = current.ColorGrading.Scaled(strength);
-                manual.Curve = current.Curve.Scaled(strength);
-                var actual = Pixels(cpu.Render(raw, current, recipe.LutPath, 256, statistics: false, clipping: false)!.Image);
-                var expected = Pixels(cpu.Render(raw, manual, recipe.LutPath, 256, statistics: false, clipping: false)!.Image);
+                manual.ToneControls = current.RenderToneControls;
+                manual.Atmosphere = current.RenderAtmosphere;
+                manual.ColorGrading = current.RenderGrading;
+                manual.Curve = current.RenderCurve;
+                manual.Calibration = current.RenderCalibration;
+                manual.SelectiveColor = current.RenderSelectiveColor;
+                manual.FilmOptics = current.RenderFilmOptics;
+                manual.Effects = current.RenderEffects;
+                var actual = Pixels(cpu.Render(raw, current, lut, 256, statistics: false, clipping: false)!.Image);
+                var expected = Pixels(cpu.Render(raw, manual, lut, 256, statistics: false, clipping: false)!.Image);
                 Check(actual.SequenceEqual(expected), recipe.Id + " " + strength + " explicit manual parity");
-                var automatic = Pixels(auto.Render(raw, current, recipe.LutPath, 256, statistics: false, clipping: false)!.Image);
+                var automatic = Pixels(auto.Render(raw, current, lut, 256, statistics: false, clipping: false)!.Image);
                 Check(actual.Zip(automatic, (a, b) => Math.Abs(a - b)).Max() <= 2, recipe.Id + " Auto/CPU parity");
-                if (strength == 0) Check(actual.SequenceEqual(Pixels(neutral.Image)), recipe.Id + " zero neutral");
+                if (strength == 0) {
+                    Check(actual.SequenceEqual(Pixels(neutral.Image)), recipe.Id + " zero neutral");
+                    var legacyCpu = Pixels(cpu.Render(raw, new(), recipe.LegacyLutPath, 256, statistics: false, clipping: false)!.Image);
+                    var legacyAuto = Pixels(auto.Render(raw, new(), recipe.LegacyLutPath, 256, statistics: false, clipping: false)!.Image);
+                    Check(legacyCpu.Zip(legacyAuto, (a, b) => Math.Abs(a - b)).Max() <= 2, recipe.Id + " legacy LUT Auto/CPU parity");
+                }
             }
         }
         Console.WriteLine("PASS all fourteen Windows master recipes on actual RAW");

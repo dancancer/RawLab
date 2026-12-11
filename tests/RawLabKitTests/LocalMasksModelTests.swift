@@ -224,4 +224,40 @@ final class LocalMasksModelTests: XCTestCase {
         XCTAssertEqual(c5Stage4.highlights, 0.0)
         XCTAssertEqual(c5Stage4.shadows, 0.0)
     }
+
+    func testStage4NeutralSettingsScalesV5CameraCalibrationByStrength() {
+        let hamada = MasterRecipe.recipe(for: "hamada_daylight_v2")!
+        var v5 = Adjustments()
+        v5.applyMasterRecipe(hamada)
+        v5.cameraCalibration = CameraCalibrationSettings(shadowTint: 10, redHue: -12, greenHue: 12, blueHue: -16, blueSaturation: 20)
+
+        // strength = 0.0 -> calibration clears to nil
+        v5.strength = 0.0
+        let zeroStage4 = v5.stage4NeutralSettings()
+        XCTAssertNil(zeroStage4.cameraCalibration)
+        XCTAssertNil(zeroStage4.masterRecipeID)
+        XCTAssertEqual(zeroStage4.strength, 1.0)
+
+        // strength = 0.5 -> calibration scales to 50%
+        v5.strength = 0.5
+        let halfStage4 = v5.stage4NeutralSettings()
+        XCTAssertEqual(halfStage4.calibrationSettings, v5.renderCalibrationSettings)
+        XCTAssertEqual(halfStage4.calibrationSettings.blueHue, -8.0, accuracy: 1e-6)
+        XCTAssertEqual(halfStage4.calibrationSettings.greenHue, 6.0, accuracy: 1e-6)
+        XCTAssertEqual(halfStage4.exposure, v5.exposure * 0.5, accuracy: 1e-6)
+
+        // strength = 1.5 -> calibration scales to 150%
+        v5.strength = 1.5
+        let boostedStage4 = v5.stage4NeutralSettings()
+        XCTAssertEqual(boostedStage4.calibrationSettings, v5.renderCalibrationSettings)
+        XCTAssertEqual(boostedStage4.calibrationSettings.blueHue, -24.0, accuracy: 1e-6)
+        XCTAssertEqual(boostedStage4.calibrationSettings.greenHue, 18.0, accuracy: 1e-6)
+
+        // v4 recipe at strength = 0.5 must NOT scale calibration (v5RefinementScale == 1.0)
+        v5.masterRecipeSettingsVersion = 4
+        v5.strength = 0.5
+        let v4Stage4 = v5.stage4NeutralSettings()
+        XCTAssertEqual(v4Stage4.calibrationSettings.blueHue, -16.0, accuracy: 1e-6)
+        XCTAssertEqual(v4Stage4.calibrationSettings.greenHue, 12.0, accuracy: 1e-6)
+    }
 }

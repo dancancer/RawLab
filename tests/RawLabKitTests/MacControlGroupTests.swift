@@ -397,7 +397,7 @@ final class MacControlGroupTests: XCTestCase {
               "As-shot RAW white balance with zero relative tint needs no calibration")
 
         var futureSettings = rgb
-        futureSettings.setTransferRecipe(rgb.masterRecipeID, settingsVersion: 5)
+        futureSettings.setTransferRecipe(rgb.masterRecipeID, settingsVersion: 6)
         if case .blocked(.invalidSnapshot("masterRecipe")) = MacEditorAdjustmentRules.prepareReset(scope: .group(.looks), snapshot: state(futureSettings), context: rawContext) {
             XCTAssertTrue(true, "Unknown recipe settings versions are blocked without migration")
         } else { XCTFail("Unknown recipe settings versions are blocked without migration") }
@@ -411,6 +411,21 @@ final class MacControlGroupTests: XCTestCase {
               refinedDetached.atmosphereSettings == refined.renderAtmosphereSettings &&
               refinedDetached.gradingSettings == refined.renderGradingSettings && refinedDetached.curveSettings == refined.renderCurveSettings,
               "Looks reset bakes v4 refinements once while preserving their rendered effect")
+        let fixtureV5URL = RawLabKitTestSupport.repoRoot.appendingPathComponent("Shared/fixtures/master-recipe-v5.json")
+        let v5Recipe = try JSONDecoder().decode(MasterRecipe.self, from: Data(contentsOf: fixtureV5URL))
+        var v5State = Adjustments()
+        v5State.resolveWhiteBalance(WhiteBalance(temperature: 5300, tint: 8.2))
+        v5State.setEffect(.vignetteAmount, to: -35)
+        v5State.applyMasterRecipe(v5Recipe); v5State.strength = 0.5
+        let v5Detached = try candidate(.group(.looks), state(v5State)).settings
+        XCTAssertTrue(v5Detached.masterRecipeID == nil &&
+              v5Detached.atmosphereSettings == v5State.renderAtmosphereSettings &&
+              v5Detached.calibrationSettings == v5State.renderCalibrationSettings &&
+              v5Detached.selectiveColorSettings == v5State.renderSelectiveColorSettings &&
+              v5Detached.filmOpticsSettings == v5State.renderFilmOpticsSettings &&
+              v5Detached.effectSettings == v5State.renderEffectSettings &&
+              v5Detached.effectSettings.vignetteAmount == -35,
+              "Looks reset bakes v5 refinements once while preserving vignette")
         rgb.masterRecipeID = "missing-recipe"
         if case .blocked = MacEditorAdjustmentRules.prepareReset(scope: .group(.looks), snapshot: state(rgb), context: rawContext) {
             XCTAssertTrue(true, "Unknown recipe identity is not guessed")
@@ -435,6 +450,7 @@ final class MacControlGroupTests: XCTestCase {
         var expected = coupled
         expected.resetWhiteBalance(); expected.saturation = 1; expected.hsl = nil
         expected.vibrance = 0; expected.gradingSettings = ColorGradingSettings()
+        expected.cameraCalibration = nil; expected.selectiveColor = nil
         XCTAssertTrue(color.settings == expected && color.settings.strength == 0.5 && color.masterRecipeID == coupled.masterRecipeID,
               "Color reset clears only logical color fields and does not replay the recipe")
         let light = try candidate(.group(.light), state(coupled))

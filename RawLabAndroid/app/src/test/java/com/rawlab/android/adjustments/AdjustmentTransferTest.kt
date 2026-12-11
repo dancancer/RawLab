@@ -45,7 +45,8 @@ class AdjustmentTransferTest {
     @Test fun builtinRawRecipesMatchDirectRasterApplication() {
         val recipes = builtinRecipes()
         val raster = context.copy(isRaw = false, availableLookIDs = recipes.map { "recipe:${it.id}" }.toSet(),
-            recipeTintDefaults = recipes.associate { it.id to it.tint })
+            recipeTintDefaults = recipes.associate { it.id to it.tint },
+            recipeLegacyTintDefaults = recipes.mapNotNull { r -> r.legacyDefaults?.let { r.id to it.tint } }.toMap())
         for (recipe in recipes) for (strength in listOf(0f, .5f, 1f, 2f)) {
             val source = EditSettings().applyRecipe(recipe).copy(strength = strength)
             val direct = EditSettings(exposureMode = 2).applyRecipe(recipe).copy(strength = strength)
@@ -1157,6 +1158,7 @@ class AdjustmentTransferTest {
         assertTrue("Scenario fixture must not be empty", scenarios.length() > 0)
         val recipes = builtinRecipes()
         val recipeTints = recipes.associate { it.id to it.tint }
+        val recipeLegacyTints = recipes.mapNotNull { r -> r.legacyDefaults?.let { r.id to it.tint } }.toMap()
         val seenIDs = linkedSetOf<String>()
         val evaluatedIDs = linkedSetOf<String>()
         val skippedIDs = linkedSetOf<String>()
@@ -1175,7 +1177,7 @@ class AdjustmentTransferTest {
                 }
             }
             evaluatedIDs.add(id)
-            val diffs = evaluateScenario(id, scenario, recipeTints)
+            val diffs = evaluateScenario(id, scenario, recipeTints, recipeLegacyTints)
             val actualKeys = diffs.map { it.key }.toSet()
             val summary = diffs.joinToString("; ") { it.summary }
             val known = if (checkKnownDivergences) knownScenarioDivergences[id] else null
@@ -1200,7 +1202,12 @@ class AdjustmentTransferTest {
         if (problems.isNotEmpty()) fail(problems.joinToString("\n"))
     }
 
-    private fun evaluateScenario(id: String, scenario: JSONObject, recipeTints: Map<String, Float>): List<ScenarioDiff> {
+    private fun evaluateScenario(
+        id: String,
+        scenario: JSONObject,
+        recipeTints: Map<String, Float>,
+        recipeLegacyTints: Map<String, Float> = emptyMap(),
+    ): List<ScenarioDiff> {
         val targetSpec = scenario.getJSONObject("target")
         val kind = targetSpec.getString("kind")
         val asShot = targetSpec.optJSONArray("as_shot_wb")?.let {
@@ -1231,6 +1238,7 @@ class AdjustmentTransferTest {
             defaultExposureMode = if (kind == "sdr_raw") 1 else 2,
             validateLens = if (lensValid) ({ }) else null,
             recipeTintDefaults = recipeTints,
+            recipeLegacyTintDefaults = recipeLegacyTints,
         )
         var targetState = initialSettings
         if (targetSpec.has("seed_payload") && !targetSpec.isNull("seed_payload")) {

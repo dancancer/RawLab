@@ -181,7 +181,7 @@ void testAdjustmentTransferAndFixtures() {
         // Full RAW master recipe with tint cleared to 0 clears a raster target's previous recipe tint
         {
             const Json recipeRef = {{"kind", "recipe"}, {"id", "hamada_daylight_v2"}};
-            const Json baseValues = {
+            Json baseValues = {
                 {"looks.reference", recipeRef},
                 {"looks.strength", 1.0},
                 {"light.exposure", 0.0},
@@ -193,6 +193,11 @@ void testAdjustmentTransferAndFixtures() {
                 {"color.white_balance.temperature_kelvin", nullptr},
                 {"color.white_balance.tint", 0.0},
             };
+            for (const char* axis : {"hue", "saturation", "lightness"}) {
+                for (const char* ch : {"red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"}) {
+                    baseValues[std::string("color.hsl.") + axis + "." + ch] = 0.0;
+                }
+            }
             const Json fullNeutralPayload = {
                 {"payload_version", 1},
                 {"scope_version", 1},
@@ -597,6 +602,172 @@ void testAdjustmentTransferAndFixtures() {
         }
         assert(threw9);
         std::cout << "  [OK] Android Float32 slider-endpoint exact quantization boundary checks\n";
+    }
+
+    // 8. Master recipe settings_version = 5 white-box scaling, selective color inversion & neutral partial look downgrade
+    {
+        Json v5Bands = Json::object();
+        for (const char* b : {"reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"}) {
+            v5Bands[b] = {{"cyan", 0.0}, {"magenta", 0.0}, {"yellow", 0.0}, {"black", 0.0}};
+        }
+        v5Bands["blacks"] = {{"cyan", 8.0}, {"magenta", 0.0}, {"yellow", -4.0}, {"black", 6.0}};
+        const Json v5Payload = {
+            {"payload_version", 1},
+            {"scope_version", 1},
+            {"source", {
+                {"identifier", "yasui-v5.ARW"},
+                {"is_raw", true},
+                {"processing_version", 3},
+                {"recipe", {{"id", "takashi_yasui_zen"}, {"strength", 0.5}, {"settings_version", 5}}},
+            }},
+            {"values", {
+                {"looks.reference", {{"kind", "recipe"}, {"id", "takashi_yasui_zen"}}},
+                {"effects.texture", 10.0},
+                {"color.calibration.blue_hue", -14.0},
+                {"effects.halation.amount", 20.0},
+                {"effects.bloom.amount", 12.0},
+                {"effects.grain.amount", 10.0},
+                {"color.selective_color", {{"method", "relative"}, {"bands", v5Bands}}},
+            }},
+        };
+        const Json neutralTarget = {
+            {"kind", "sdr_raw"},
+            {"supports_raw_denoise", true},
+            {"lens_valid", true},
+            {"available_looks", Json::array({"recipe:takashi_yasui_zen"})},
+            {"as_shot_wb", Json::array({5500.0, 10.0})},
+        };
+        const Json res = prepareTransferJson(v5Payload, neutralTarget);
+        assert(res.at("status") == "applied");
+        // Incomplete v5 recipe downgrades look to neutral (no .cube LUT) instead of recipe_lut
+        assert(res.at("state").at("looks.reference").at("kind") == "neutral");
+        assert(res.at("state").at("looks.reference").at("id").is_null());
+        // All v5 scaled fields materialize cleanly at 0.5x strength
+        assert(std::abs(res.at("state").at("effects.texture").get<double>() - 5.0) < 1e-6);
+        assert(std::abs(res.at("state").at("color.calibration.blue_hue").get<double>() - (-7.0)) < 1e-6);
+        assert(std::abs(res.at("state").at("effects.halation.amount").get<double>() - 10.0) < 1e-6);
+        assert(std::abs(res.at("state").at("effects.bloom.amount").get<double>() - 6.0) < 1e-6);
+        assert(std::abs(res.at("state").at("effects.grain.amount").get<double>() - 5.0) < 1e-6);
+        assert(std::abs(res.at("state").at("color.selective_color").at("bands").at("blacks").at("cyan").get<double>() - 4.0) < 1e-6);
+        assert(std::abs(res.at("state").at("color.selective_color").at("bands").at("blacks").at("black").get<double>() - 3.0) < 1e-6);
+
+        // Non-zero v5 selective color into a strength=0 v5 target must throw Unrepresentable
+        const Json zeroTarget = {
+            {"kind", "sdr_raw"},
+            {"supports_raw_denoise", true},
+            {"lens_valid", true},
+            {"available_looks", Json::array({"recipe:takashi_yasui_zen"})},
+            {"as_shot_wb", Json::array({5500.0, 10.0})},
+            {"seed_payload", {
+                {"payload_version", 1},
+                {"scope_version", 1},
+                {"source", {
+                    {"identifier", "zero.ARW"},
+                    {"is_raw", true},
+                    {"processing_version", 3},
+                    {"recipe", {{"id", "takashi_yasui_zen"}, {"strength", 0.0}, {"settings_version", 5}}},
+                }},
+                {"values", {
+                    {"looks.reference", {{"kind", "recipe"}, {"id", "takashi_yasui_zen"}}},
+                    {"looks.strength", 0.0},
+                }},
+            }},
+        };
+        const Json scOnlyPayload = {
+            {"payload_version", 1},
+            {"scope_version", 1},
+            {"source", {
+                {"identifier", "src.ARW"},
+                {"is_raw", true},
+                {"processing_version", 3},
+            }},
+            {"values", {{"color.selective_color", {{"method", "relative"}, {"bands", v5Bands}}}}},
+        };
+        bool threwZeroSc = false;
+        try {
+            (void)prepareTransferJson(scOnlyPayload, zeroTarget);
+        } catch (const TransferError& err) {
+            threwZeroSc = (err.reason == TransferErrorReason::Unrepresentable);
+        }
+        assert(threwZeroSc);
+
+        // Full v5 payload WITHOUT HSL must downgrade to neutral (matching Swift/Kotlin/C# recipeDependencies),
+        // while adding all 24 HSL fields preserves fullRecipe=true and logical values.
+        const Json defaultWheel = {{"hue", 0.0}, {"saturation", 0.0}, {"luminance", 0.0}};
+        Json v5AllExceptHsl = {
+            {"looks.reference", {{"kind", "recipe"}, {"id", "takashi_yasui_zen"}}},
+            {"looks.strength", 0.5},
+            {"light.exposure", 0.2},
+            {"light.contrast", 1.1},
+            {"light.highlights", -0.1},
+            {"light.shadows", 0.1},
+            {"color.saturation", 1.0},
+            {"color.white_balance.mode", "camera"},
+            {"color.white_balance.temperature_kelvin", nullptr},
+            {"color.white_balance.tint", 0.0},
+            {"light.s_curve", 0.0},
+            {"tone.black_point", -4.0},
+            {"tone.white_point", 4.0},
+            {"color.vibrance", 6.0},
+            {"effects.clarity", 4.0},
+            {"effects.dehaze", 2.0},
+            {"light.curve", {{"mode", "legacy"}, {"points", Json::array()}}},
+            {"color.grading.shadows", defaultWheel},
+            {"color.grading.midtones", defaultWheel},
+            {"color.grading.highlights", defaultWheel},
+            {"effects.texture", 10.0},
+            {"color.calibration.shadow_tint", 0.0},
+            {"color.calibration.red_hue", 0.0},
+            {"color.calibration.red_saturation", 0.0},
+            {"color.calibration.green_hue", 0.0},
+            {"color.calibration.green_saturation", 0.0},
+            {"color.calibration.blue_hue", -14.0},
+            {"color.calibration.blue_saturation", 0.0},
+            {"effects.halation.amount", 20.0},
+            {"effects.halation.threshold", 78.0},
+            {"effects.halation.radius", 36.0},
+            {"effects.halation.hue", -8.0},
+            {"effects.bloom.amount", 12.0},
+            {"effects.bloom.threshold", 80.0},
+            {"effects.bloom.radius", 40.0},
+            {"effects.grain.amount", 10.0},
+            {"effects.grain.size", 18.0},
+            {"effects.grain.roughness", 65.0},
+            {"effects.grain.tone_curve", "negative_asymmetric"},
+            {"effects.grain.format_preset", "135"},
+            {"light.curve.apply_to_luminosity", true},
+            {"color.grading.blending", 50.0},
+            {"color.grading.balance", 0.0},
+            {"color.selective_color", {{"method", "relative"}, {"bands", v5Bands}}},
+        };
+        const Json missingHslPayload = {
+            {"payload_version", 1},
+            {"scope_version", 1},
+            {"source", {
+                {"identifier", "yasui-v5.ARW"},
+                {"is_raw", true},
+                {"processing_version", 3},
+                {"recipe", {{"id", "takashi_yasui_zen"}, {"strength", 0.5}, {"settings_version", 5}}},
+            }},
+            {"values", v5AllExceptHsl},
+        };
+        const Json missingHslRes = prepareTransferJson(missingHslPayload, neutralTarget);
+        assert(missingHslRes.at("state").at("looks.reference").at("kind") == "neutral");
+        assert(std::abs(missingHslRes.at("state").at("color.calibration.blue_hue").get<double>() - (-7.0)) < 1e-6);
+
+        Json v5Complete = v5AllExceptHsl;
+        for (const char* axis : {"hue", "saturation", "lightness"}) {
+            for (const char* ch : {"red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"}) {
+                v5Complete[std::string("color.hsl.") + axis + "." + ch] = 0.0;
+            }
+        }
+        Json fullV5Payload = missingHslPayload;
+        fullV5Payload["values"] = v5Complete;
+        const Json fullV5Res = prepareTransferJson(fullV5Payload, neutralTarget);
+        assert(fullV5Res.at("state").at("looks.reference").at("kind") == "recipe");
+        assert(fullV5Res.at("state").at("looks.reference").at("id") == "takashi_yasui_zen");
+        assert(std::abs(fullV5Res.at("state").at("color.calibration.blue_hue").get<double>() - (-14.0)) < 1e-6);
+        std::cout << "  [OK] Master recipe v5 white-box scaling, selective color inversion, HSL completeness & neutral downgrade\n";
     }
 }
 

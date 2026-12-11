@@ -189,7 +189,7 @@ internal static class CanonicalEditRecipeChecks
         coreClamp.Set(Parameter.Shadows, -1.0);
         coreClamp.Set(Parameter.ToneCurve, 1.0);
         coreClamp.Set(Parameter.Sharpening, 2.0);
-        var coreClampState = JsonNode.Parse(CanonicalEditRecipe.EncodeState(coreClamp, isRaster: false, lutPath: masterRecipe.LutPath))!.AsObject();
+        var coreClampState = JsonNode.Parse(CanonicalEditRecipe.EncodeState(coreClamp, isRaster: false, lutPath: masterRecipe.LegacyLutPath))!.AsObject();
         var coreClampTone = coreClampState["edits"]!["tone"]!.AsObject();
         Check(coreClampTone["contrast"]!.GetValue<double>() == 2.0 &&
               coreClampTone["saturation"]!.GetValue<double>() == 0.0 &&
@@ -200,6 +200,11 @@ internal static class CanonicalEditRecipeChecks
               coreClampState["edits"]!["look"]!["strength"]!.GetValue<double>() == 2.0 &&
               coreClampState["edits"]!["master_recipe"]!["strength"]!.GetValue<double>() == 2.0,
             "CanonicalEditRecipe.EncodeState clamps master-recipe-scaled Contrast, Saturation, Highlights, and Shadows to canonical bounds (core-clamp)");
+        var v5NullLookState = JsonNode.Parse(CanonicalEditRecipe.EncodeState(coreClamp, isRaster: false, lutPath: masterRecipe.LutPath))!.AsObject();
+        Check(v5NullLookState["edits"]!["look"]!["path"] == null &&
+              v5NullLookState["edits"]!["look"]!["strength"]!.GetValue<double>() == 1.0 &&
+              v5NullLookState["edits"]!["master_recipe"]!["strength"]!.GetValue<double>() == 2.0,
+            "CanonicalEditRecipe.EncodeState handles null LUT path cleanly for v5 white-box recipes");
 
         var coreClampOpposite = new Adjustments();
         coreClampOpposite.ApplyMasterRecipe(masterRecipe);

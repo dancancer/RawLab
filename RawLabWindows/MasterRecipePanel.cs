@@ -18,7 +18,7 @@ public partial class MainWindow
                 if (recipe != null)
                 {
                     documentController.Settings.ApplyMasterRecipe(recipe);
-                    documentController.Lut = recipe.LutPath;
+                    documentController.Lut = recipe.LutPathForVersion(recipe.SettingsVersion);
                 }
                 else
                 {

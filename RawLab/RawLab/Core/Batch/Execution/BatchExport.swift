@@ -275,7 +275,7 @@ final class BatchExportModel {
         var snapshot = job.outputFormat == .renderedDNG
             ? job.recovered()
             : job.recovered(assetExists: PhotoLibraryBatchWriter.assetExists)
-        guard snapshot.settingsMode == .perTargetFrozen || !snapshot.source.settings.hasLook ||
+        guard snapshot.settingsMode == .perTargetFrozen || !snapshot.source.settings.requiresLUTFile ||
                 snapshot.source.lookURL.map({ FileManager.default.isReadableFile(atPath: $0.path) }) == true else {
             validationMessage = L10n.text("任务使用的外观文件不可用，请重新创建任务。")
             return false
@@ -516,7 +516,7 @@ final class BatchExportModel {
             if let prepared { targetSettings=prepared.settings; look=prepared.lookURL }
             else { targetSettings=try snapshot.settings(for:target, resolveX3fMode: resolveX3fMode); look=try snapshot.look(for:target) }
             if snapshot.settingsMode == .perTargetFrozen { try target.frozen!.verifyFiles(input: target.sourceURL) }
-            if targetSettings.hasLook && look.map({ FileManager.default.isReadableFile(atPath: $0.path) }) != true {
+            if targetSettings.requiresLUTFile && look.map({ FileManager.default.isReadableFile(atPath: $0.path) }) != true {
                 throw BatchExportError.global(L10n.text("任务使用的外观文件不可用，请重新创建任务。"))
             }
             let processor = Sony2FujiProcessor()

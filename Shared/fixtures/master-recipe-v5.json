@@ -1,0 +1,158 @@
+{
+  "id": "takashi_yasui_zen",
+  "name": "Refinement v5 contract fixture",
+  "subtitle": "Synthetic white-box controls",
+  "summary": "Exercises editable version 5 white-box controls without a 3D LUT; not a calibrated look.",
+  "lutFileName": null,
+  "legacyLutFileName": "takashi_yasui_zen.cube",
+  "settingsVersion": 5,
+  "exposureDelta": -0.1,
+  "shadowsDelta": -12,
+  "highlightsDelta": -20,
+  "contrastDelta": 12,
+  "saturationDelta": -10,
+  "tintDelta": 1,
+  "hsl": {
+    "hue": [
+      4,
+      -2,
+      -8,
+      -18,
+      -4,
+      -10,
+      0,
+      -4
+    ],
+    "saturation": [
+      6,
+      4,
+      -8,
+      -36,
+      -14,
+      -16,
+      -40,
+      -30
+    ],
+    "lightness": [
+      -4,
+      4,
+      2,
+      -12,
+      -4,
+      -4,
+      -8,
+      -8
+    ]
+  },
+  "tone": {
+    "blackPoint": -6,
+    "whitePoint": 4,
+    "vibrance": 8
+  },
+  "atmosphere": {
+    "clarity": 8,
+    "dehaze": 4,
+    "texture": 6
+  },
+  "calibration": {
+    "shadowTint": -4,
+    "redHue": 8,
+    "redSaturation": 4,
+    "greenHue": 12,
+    "greenSaturation": -10,
+    "blueHue": -14,
+    "blueSaturation": 8
+  },
+  "curve": {
+    "mode": "custom",
+    "points": [
+      [
+        0.0,
+        0.02
+      ],
+      [
+        0.25,
+        0.22
+      ],
+      [
+        0.75,
+        0.78
+      ],
+      [
+        1.0,
+        0.98
+      ]
+    ],
+    "channels": {
+      "blue": {
+        "mode": "custom",
+        "points": [
+          [
+            0.0,
+            0.015
+          ],
+          [
+            0.5,
+            0.5
+          ],
+          [
+            1.0,
+            0.985
+          ]
+        ]
+      }
+    },
+    "apply_to_luminosity": true
+  },
+  "selectiveColor": {
+    "method": "relative",
+    "bands": {
+      "blacks": {
+        "cyan": 6,
+        "magenta": 0,
+        "yellow": -4,
+        "black": 4
+      },
+      "reds": {
+        "cyan": -6,
+        "magenta": 4,
+        "yellow": 6,
+        "black": 2
+      }
+    }
+  },
+  "grading": {
+    "shadows": {
+      "hue": 210,
+      "saturation": 10,
+      "luminance": -4
+    },
+    "midtones": {
+      "hue": 40,
+      "saturation": 0
+    },
+    "highlights": {
+      "hue": 40,
+      "saturation": 8,
+      "luminance": 4
+    },
+    "blending": 42,
+    "balance": -12
+  },
+  "filmOptics": {
+    "halationAmount": 12,
+    "halationThreshold": 78,
+    "halationRadius": 36,
+    "halationHue": -8,
+    "bloomAmount": 10,
+    "bloomThreshold": 80,
+    "bloomRadius": 40
+  },
+  "grain": {
+    "amount": 10,
+    "size": 18,
+    "roughness": 65,
+    "toneCurve": "negative_asymmetric",
+    "formatPreset": "135"
+  }
+}
