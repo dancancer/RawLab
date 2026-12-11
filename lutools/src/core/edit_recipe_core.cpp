@@ -990,7 +990,7 @@ void readCameraDevelopment(const Json& camera, const std::string& path, bool ses
         if (camera.contains("processing_version")) {
             config.hasProcessingVersion = true;
             config.processingVersion = static_cast<ProcessingVersion>(
-                integer(camera.at("processing_version"), 1, 3, path + ".processing_version"));
+                integer(camera.at("processing_version"), 1, 4, path + ".processing_version"));
         }
     }
 
@@ -1264,7 +1264,7 @@ CanonicalEditState parseSdrState(
                 throw std::invalid_argument("Unsupported processing.quality");
         }
         parsed.processingVersion = static_cast<ProcessingVersion>(
-            integer(required(processing, "version", "processing"), 1, 3, "processing.version"));
+            integer(required(processing, "version", "processing"), 1, 4, "processing.version"));
         parsed.wavelet.processingVersion = parsed.processingVersion;
     }
 

@@ -1104,9 +1104,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     if (!allowV12 && (recipe.curveApplyToLuminosity || !isDefaultParametricCurve(recipe.parametricCurve) ||
         recipe.outputSharpening != SONY2FUJI_OUTPUT_SHARPENING_OFF))
         throw std::invalid_argument("SDR v0.12 fields require schema_version 17");
-    if (recipe.processingVersion != SONY2FUJI_PROCESSING_LEGACY &&
-        recipe.processingVersion != SONY2FUJI_PROCESSING_C5_V2 &&
-        recipe.processingVersion != SONY2FUJI_PROCESSING_BASIC_V3)
+    if (!validProcessingVersion(static_cast<ProcessingVersion>(recipe.processingVersion)))
         throw std::invalid_argument("Unsupported processing.version");
     if (recipe.schemaVersion < 5 && recipe.processingVersion != SONY2FUJI_PROCESSING_LEGACY)
         throw std::invalid_argument("processing.version requires schema_version 5");

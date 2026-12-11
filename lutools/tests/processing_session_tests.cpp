@@ -42,11 +42,11 @@ static std::vector<uint8_t> render(sony2fuji_session* session, const sony2fuji_r
     return pixels;
 }
 
-static void basicControlsBackendChecks(const std::string& path) {
+static void basicControlsBackendChecks(const std::string& path, sony2fuji_processing_version version) {
     sony2fuji_session* pointer = nullptr;
     require(sony2fuji_session_create(&pointer) == SONY2FUJI_STATUS_OK, "backend session");
     Session session(pointer, sony2fuji_session_destroy);
-    require(sony2fuji_session_set_processing_version(pointer, SONY2FUJI_PROCESSING_BASIC_V3) == SONY2FUJI_STATUS_OK,
+    require(sony2fuji_session_set_processing_version(pointer, version) == SONY2FUJI_STATUS_OK,
         "backend version");
     for (int control = 0; control < 8; ++control) {
         sony2fuji_request request{};
@@ -109,7 +109,9 @@ static void basicControlsBackendChecks(const std::string& path) {
 int main(int argc, char** argv) {
     try {
         const std::string path = argc > 1 ? argv[1] : std::string(TEST_FIXTURE_DIR) + "/bayer-demosaic.dng";
-        basicControlsBackendChecks(path);
+        // v4 shares the v3 controls, so every backend must take the same branches for both.
+        basicControlsBackendChecks(path, SONY2FUJI_PROCESSING_BASIC_V3);
+        basicControlsBackendChecks(path, SONY2FUJI_PROCESSING_FRONTEND_V4);
         require(sony2fuji_session_set_processing_version(nullptr, SONY2FUJI_PROCESSING_LEGACY) ==
                 SONY2FUJI_STATUS_INVALID_ARGUMENT, "null setter");
         for (int mode = 0; mode < 4; ++mode) for (bool wavelet : {false, true}) {
@@ -127,7 +129,7 @@ int main(int argc, char** argv) {
             request.output_target = SONY2FUJI_TARGET_BUFFER; request.output_format = SONY2FUJI_OUTPUT_RGB8;
             const auto defaultPixels = render(session.get(), request);
             for (const auto version : {SONY2FUJI_PROCESSING_LEGACY, SONY2FUJI_PROCESSING_C5_V2,
-                                       SONY2FUJI_PROCESSING_BASIC_V3,
+                                       SONY2FUJI_PROCESSING_BASIC_V3, SONY2FUJI_PROCESSING_FRONTEND_V4,
                                        SONY2FUJI_PROCESSING_C5_V2, SONY2FUJI_PROCESSING_LEGACY}) {
                 require(sony2fuji_session_set_processing_version(session.get(), version) == SONY2FUJI_STATUS_OK, "version");
                 auto fresh = makeSession(interactive, viewport, exposure, wavelet);

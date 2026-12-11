@@ -3492,7 +3492,8 @@
       "values": [
         {"name": "SONY2FUJI_PROCESSING_LEGACY", "value": 1},
         {"name": "SONY2FUJI_PROCESSING_C5_V2", "value": 2},
-        {"name": "SONY2FUJI_PROCESSING_BASIC_V3", "value": 3}
+        {"name": "SONY2FUJI_PROCESSING_BASIC_V3", "value": 3},
+        {"name": "SONY2FUJI_PROCESSING_FRONTEND_V4", "value": 4}
       ]
     },
     {
