@@ -1158,7 +1158,7 @@ struct EditorCoordinatorTests {
         coordinator.selectEditorTool(.film)
         var detachToFilm = coordinator.workingSettings
         let resetCtx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: RawSettings.default.exposureMode,
-                                               cameraTemperature: 5500, cameraTint: 0)
+                                               cameraTemperature: 5500, cameraTint: 0, analogAvailable: true)
         check(detachToFilm.clearMasterRecipe(context: resetCtx) == nil,
               "clearMasterRecipe succeeds for v5 recipe at strength=0.5")
         detachToFilm.lutID = "builtin:provia"
