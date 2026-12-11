@@ -2141,6 +2141,24 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         ENVIRONMENT "OMP_NUM_THREADS=4"
         LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    # 条带 AAHD 的回调与取消语义来自 RawLab 补丁；未打补丁的系统 LibRaw 跳过。
+    if(SONY2FUJI_LIBRAW_RAWLAB_PATCHES)
+        add_executable(aahd_parallel_tests tests/aahd_parallel_tests.cpp)
+        target_include_directories(aahd_parallel_tests PRIVATE ${LIBRAW_INCLUDE_DIRS})
+        target_link_libraries(aahd_parallel_tests PRIVATE ${LIBRAW_LIBRARY} ${DNGSDK_LIBRARY})
+        rawlab_add_test(
+            NAME aahd_parallel_single
+            COMMAND aahd_parallel_tests
+            ENVIRONMENT "OMP_NUM_THREADS=1"
+            LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+        rawlab_add_test(
+            NAME aahd_parallel_multi
+            COMMAND aahd_parallel_tests
+            ENVIRONMENT "OMP_NUM_THREADS=4"
+            LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+    endif()
     rawlab_add_test(
         NAME raw_thread_safety
         SOURCES tests/raw_thread_safety_tests.cpp
