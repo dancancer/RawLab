@@ -508,6 +508,12 @@ public struct AnalogLicenseStatus: Codable, Equatable, Sendable {
         expiresAt: nil, maxMajor: 0, currentMajor: 1, reason: "unlicensed"
     )
 
+    /// 激活后无法安全保存授权码时，把状态改成“未授权”并带上原因。
+    public func failed(reason: String) -> AnalogLicenseStatus {
+        AnalogLicenseStatus(licensed: false, edition: "free", uid: "", issuedAt: 0,
+                            expiresAt: nil, maxMajor: 0, currentMajor: currentMajor, reason: reason)
+    }
+
     enum CodingKeys: String, CodingKey {
         case licensed, edition, uid, reason
         case issuedAt = "issued_at"

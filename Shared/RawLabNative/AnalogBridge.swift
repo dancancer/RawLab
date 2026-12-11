@@ -11,7 +11,8 @@ public enum AnalogBridge {
 
     private static let keychainService = "com.rawlab.analog.license"
     private static let keychainAccount = "offline_ticket_v1"
-    private static let fallbackDefaultsKey = "com.rawlab.analog.offline_ticket_v1"
+    /// 早期版本的明文回退位置；只用于发现并删除，不再读取使用。
+    private static let legacyDefaultsKey = "com.rawlab.analog.offline_ticket_v1"
 
     public static var capabilities: UInt32 {
         var caps: UInt32 = 0
@@ -71,7 +72,7 @@ public enum AnalogBridge {
         licenseLock.lock()
         defer { licenseLock.unlock() }
         restoredOnce = true
-        clearPersistedToken()
+        tokenStore.clear()
         if isAvailable {
             _ = sony2fuji_analog_clear_license()
         }
@@ -86,7 +87,7 @@ public enum AnalogBridge {
     private static func restorePersistedLicenseLocked() {
         guard !restoredOnce else { return }
         restoredOnce = true
-        guard isAvailable, let token = loadPersistedToken(), !token.isEmpty else { return }
+        guard isAvailable, let token = tokenStore.read() else { return }
         _ = activateLicenseLocked(token, persist: false)
     }
 
@@ -115,7 +116,10 @@ public enum AnalogBridge {
         }
         let ok = (rc == 0 && status.licensed)
         if ok && persist {
-            savePersistedToken(trimmed)
+            let stored = tokenStore.persistActivated(trimmed) { _ = sony2fuji_analog_clear_license() }
+            if !stored {
+                return (false, status.failed(reason: AnalogTokenStore.credentialStoreUnavailableReason))
+            }
         }
         return (ok, status)
     }
@@ -151,57 +155,37 @@ public enum AnalogBridge {
         return false
     }
 
-    // MARK: - Secure Offline Token Storage (Keychain with UserDefaults fallback for unsigned CLI/test hosts)
+    // MARK: - Secure Offline Token Storage（只用钥匙串，失败不降级为明文）
 
-    private static func savePersistedToken(_ token: String) {
-        let data = Data(token.utf8)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-        ]
-        SecItemDelete(query as CFDictionary)
-        var attrs = query
-        attrs[kSecValueData as String] = data
-        attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(attrs as CFDictionary, nil)
-        if status == errSecSuccess {
-            UserDefaults.standard.removeObject(forKey: fallbackDefaultsKey)
-        } else if allowsDefaultsFallback(for: status) {
-            UserDefaults.standard.set(token, forKey: fallbackDefaultsKey)
+    private static let tokenStore = AnalogTokenStore(backend: KeychainAnalogCredentialBackend())
+
+    private struct KeychainAnalogCredentialBackend: AnalogCredentialBackend {
+        private var query: [String: Any] {
+            [kSecClass as String: kSecClassGenericPassword,
+             kSecAttrService as String: AnalogBridge.keychainService,
+             kSecAttrAccount as String: AnalogBridge.keychainAccount]
         }
-    }
 
-    private static func allowsDefaultsFallback(for status: OSStatus) -> Bool {
-        // Only fall back to UserDefaults when the host lacks Keychain entitlements
-        // (e.g. ad-hoc/unsigned CLI or test binaries), not on arbitrary Keychain I/O errors.
-        status == errSecMissingEntitlement || status == errSecNoSuchKeychain
-    }
-
-    private static func loadPersistedToken() -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var result: AnyObject?
-        if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-           let data = result as? Data,
-           let token = String(data: data, encoding: .utf8), !token.isEmpty {
-            return token
+        func saveToken(_ token: String) -> Bool {
+            SecItemDelete(query as CFDictionary)
+            var attrs = query
+            attrs[kSecValueData as String] = Data(token.utf8)
+            attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            return SecItemAdd(attrs as CFDictionary, nil) == errSecSuccess
         }
-        return UserDefaults.standard.string(forKey: fallbackDefaultsKey)
-    }
 
-    private static func clearPersistedToken() {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-        ]
-        SecItemDelete(query as CFDictionary)
-        UserDefaults.standard.removeObject(forKey: fallbackDefaultsKey)
+        func loadToken() -> String? {
+            var q = query
+            q[kSecReturnData as String] = true
+            q[kSecMatchLimit as String] = kSecMatchLimitOne
+            var result: AnyObject?
+            guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess,
+                  let data = result as? Data else { return nil }
+            return String(data: data, encoding: .utf8)
+        }
+
+        func deleteToken() { SecItemDelete(query as CFDictionary) }
+
+        func removeLegacyPlaintext() { UserDefaults.standard.removeObject(forKey: AnalogBridge.legacyDefaultsKey) }
     }
 }
