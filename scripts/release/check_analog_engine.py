@@ -38,7 +38,7 @@ def read_marker(data: bytes) -> dict[str, str]:
 def check_marker(fields: dict[str, str], expect: str, roots: str | None) -> None:
     official = fields["official"]
     if expect == "official":
-        if roots is None:
+        if roots is None or not roots.strip():
             raise MarkerError("--roots is required with --expect official")
         if official != "1":
             raise MarkerError(f"expected an official build, found official={official}")
@@ -46,6 +46,10 @@ def check_marker(fields: dict[str, str], expect: str, roots: str | None) -> None
             raise MarkerError("root keys differ from RAWLAB_ANALOG_ROOT_PUBKEYS")
     elif official != "0":
         raise MarkerError(f"expected a dev build, found official={official}")
+
+
+def key_ids(roots: str) -> str:
+    return ",".join(item.partition(":")[0] for item in roots.split(",") if item)
 
 
 def load_target(target: str) -> bytes:
@@ -66,8 +70,9 @@ def main(argv=None) -> int:
     parser.add_argument("--roots")
     parser.add_argument("targets", nargs="+", metavar="TARGET")
     args = parser.parse_args(argv)
-    if args.expect == "official" and args.roots is None:
-        parser.error("--roots is required with --expect official")
+    if args.expect == "official" and (args.roots is None or not args.roots.strip()):
+        print("FAIL: --roots is required with --expect official", file=sys.stderr)
+        return 1
     for target in args.targets:
         try:
             fields = read_marker(load_target(target))
@@ -75,7 +80,7 @@ def main(argv=None) -> int:
         except (MarkerError, OSError, zipfile.BadZipFile) as error:
             print(f"FAIL {target}: {error}", file=sys.stderr)
             return 1
-        print(f"PASS {target}: official={fields['official']} roots={fields['roots']}")
+        print(f"PASS {target}: official={fields['official']} roots={key_ids(fields['roots'])}")
     return 0
 
 

@@ -40,7 +40,7 @@ class CheckAnalogEngineTests(unittest.TestCase):
         path = self.write(b"xx" + marker() + b"yy")
         code, out = self.run_script("--expect", "official", "--roots", ROOTS, path)
         self.assertEqual(code, 0, out)
-        self.assertIn(f"PASS {path}: official=1 roots={ROOTS}", out)
+        self.assertIn(f"PASS {path}: official=1 roots=root-a,root-b", out)
 
     def test_dev_marker_rejected_for_official(self):
         path = self.write(marker(official="0"))
@@ -56,8 +56,22 @@ class CheckAnalogEngineTests(unittest.TestCase):
 
     def test_official_requires_roots_argument(self):
         path = self.write(marker())
-        code, _ = self.run_script("--expect", "official", path)
-        self.assertNotEqual(code, 0)
+        code, out = self.run_script("--expect", "official", path)
+        self.assertEqual(code, 1)
+        self.assertIn("--roots is required", out)
+
+    def test_official_rejects_blank_roots_before_reading_targets(self):
+        for blank in ("", "  "):
+            code, out = self.run_script("--expect", "official", "--roots", blank, self.dir / "absent.bin")
+            self.assertEqual(code, 1)
+            self.assertIn("--roots is required", out)
+            self.assertNotIn("absent.bin", out)
+
+    def test_official_blank_roots_does_not_match_empty_marker_roots(self):
+        path = self.write(marker(roots=""))
+        code, out = self.run_script("--expect", "official", "--roots", "", path)
+        self.assertEqual(code, 1)
+        self.assertIn("--roots is required", out)
 
     def test_missing_marker_rejected(self):
         path = self.write(b"nothing here")
@@ -81,12 +95,14 @@ class CheckAnalogEngineTests(unittest.TestCase):
         path = self.write(marker(official="0", roots=""))
         code, out = self.run_script("--expect", "dev", path)
         self.assertEqual(code, 0, out)
-        self.assertIn("official=0", out)
+        self.assertIn(f"PASS {path}: official=0 roots=", out)
+        self.assertTrue(out.strip().endswith("roots="))
 
     def test_dev_expectation_rejects_official_marker(self):
         path = self.write(marker())
-        code, _ = self.run_script("--expect", "dev", path)
+        code, out = self.run_script("--expect", "dev", path)
         self.assertEqual(code, 1)
+        self.assertIn("expected a dev build, found official=1", out)
 
     def test_apk_member_target(self):
         apk = self.dir / "app.apk"
