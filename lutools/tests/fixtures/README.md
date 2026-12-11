@@ -177,19 +177,23 @@ run.
 `raw-frontend-quality-v1.json` holds the bounds. It locks the aggregate v1
 (LibRaw AHD) and v3 (VNG) metrics within 3% of values measured with
 `raw_frontend_quality_tests --measure` in a macOS arm64 Release build, and it
-requires DHT to beat v3 on demosaic error. The v3 ETTR saturation loss also has
-`min: 10`, which documents the known highlight-blend desaturation (P2).
-Per-scene numbers for v1 and v3 are reported but not locked.
+requires DHT to beat v3 on demosaic error. Noise locks cover chroma and blotch
+for v1, and luma, chroma and blotch for v3 (the v3 luma lock was added with v4).
+The v3 ETTR saturation loss also has `min: 10`, which documents the known
+highlight-blend desaturation (P2). Per-scene numbers for v1 and v3 are reported
+but not locked.
 
 `v4` (unreleased, LibRaw AAHD) must reach a demosaic geomean `rel_mse` and
 `rel_chroma` of at most 0.8 x the v3 values and beat v3 on `rel_mse`. Its
 per-scene demosaic `rel_mse` and its three noise metrics are locked within 3%
 as regressions, not judged as budgets: on this synthetic ISO 6400 texture AAHD
 measures about 1.14x / 1.08x / 1.05x the v3 luma / chroma / blotch error, while
-the relative noise budget is checked on real-photo crops outside ctest. Its
-`color_edges` error is about 3.9x v3's, a known AAHD weakness on saturated
-slanted edges. v4 highlight and ETTR metrics are reported but not locked until
-its highlight handling changes. Use `--report <path>` to save the JSON report.
+the relative noise budget is checked on real-photo crops outside ctest. v4 is
+worse than v3 on three scenes: `color_edges` about 3.9x, a known AAHD weakness
+on saturated slanted edges, `natural_texture` about 1.08x and
+`chroma_zone_plate` about 1.04x. v4 highlight and ETTR metrics are reported
+but not locked until its highlight handling changes. Use `--report <path>` to
+save the JSON report.
 
 The checker rejects unknown keys at every level, empty or non-object entries,
 and bounds without `expected`, `min` or `max`. `expected` requires a positive
