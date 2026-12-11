@@ -683,14 +683,14 @@ The CLI advertises `20` in `recipe_versions`, and `serializeEditRecipe` emits
 
 ## v21: RawLab Analog optical diffusion and film emulsion
 
-SDR [schema 21](edit-json-v21.schema.json) adds two nullable SDR objects on top
+SDR [schema 21](edit-json-v21.schema.json) adds two optional SDR objects on top
 of the v20 field set; schema 22 accepts them too. A recipe that contains either
 object must declare `schema_version` `21` or later.
 
 - **`edits.optical_diffusion`** and **`edits.film_emulsion`**: each object
   requires `enabled`; the remaining parameters and their ranges are defined in
-  the schema. An absent or `null` object, or `enabled: false`, leaves the stage
-  off.
+  the schema. An absent object, or `enabled: false`, leaves the stage off;
+  recipes reject `null` for either field.
 - **Rendering needs the RawLab Analog extension.** The two stages run as
   pipeline hooks supplied by an extension registered through
   `lutools/include/sony2fuji/ffi/analog_extension.h` (optical diffusion before
