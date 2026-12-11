@@ -97,6 +97,15 @@ class EditorViewModel internal constructor(
     private val maskWorkerDispatcher = Dispatchers.Default.limitedParallelism(1)
     private var maskNativeProcessor: NativeProcessor? = null
 
+    private val masterRecipePreviewController = MasterRecipePreviewController(
+        scope = scope,
+        workerDispatcher = dependencies.masterRecipePreviewDispatcher,
+        debounceMs = dependencies.masterRecipePreviewDebounceMs,
+        recipesProvider = dependencies.masterRecipesLoader,
+        renderRecipe = dependencies.renderGateway::renderRecipeThumbnail,
+    )
+    val masterRecipePreviews: StateFlow<Map<String, Bitmap>> = masterRecipePreviewController.previews
+
     internal val session = EditorDocumentSession(
         dependencies = dependencies,
         scope = scope,
@@ -107,6 +116,7 @@ class EditorViewModel internal constructor(
             selectedPointColorSwatchState.value = 0
             clearSharpenMaskPreviewCache()
             clearLocalMaskOverlayCache(releaseProcessor = true)
+            masterRecipePreviewController.onPhotoSwitch()
         },
         onCurrentRevisionSynced = { currentRevision = it },
     )
@@ -150,16 +160,14 @@ class EditorViewModel internal constructor(
         override fun onTrimMemory(level: Int) {
             viewport.reclaimMemory(level, keepLastRequest = true)
             com.rawlab.android.engine.AnalogBridge.trimMemory()
-            clearSharpenMaskPreviewCache()
-            clearLocalMaskOverlayCache(releaseProcessor = true)
+            clearTransientCaches()
         }
         override fun onConfigurationChanged(newConfig: Configuration) = Unit
         @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
         override fun onLowMemory() {
             viewport.reclaimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW, keepLastRequest = true)
             com.rawlab.android.engine.AnalogBridge.trimMemory()
-            clearSharpenMaskPreviewCache()
-            clearLocalMaskOverlayCache(releaseProcessor = true)
+            clearTransientCaches()
         }
     }
 
@@ -205,6 +213,19 @@ class EditorViewModel internal constructor(
         scope.launch {
             state.map { it.rendering || it.operation != Operation.NONE || it.committingAdjustments }
                 .distinctUntilChanged().collect { previewCache.setForegroundBusy(photoPreviewOwner, it) }
+        }
+        scope.launch {
+            state.collect { current ->
+                val readyPhoto = current.photo?.takeIf {
+                    current.preview != null && current.operation != Operation.IMPORT
+                }
+                masterRecipePreviewController.updateContext(
+                    photo = readyPhoto,
+                    edits = current.visibleEdits,
+                    gpuMode = session.gpuMode(),
+                    canRender = canRenderMasterRecipePreviews(current),
+                )
+            }
         }
         session.editStore.initialResult.let {
             mutable.value = mutable.value.copy(saveState = it.state, saveError = it.formatMessage(session.strings))
@@ -320,6 +341,38 @@ class EditorViewModel internal constructor(
 
     fun setDetailNeedsBefore(needed: Boolean) = viewport.setCompareBefore(needed)
     fun updateDetailRequest(request: ViewportRoiRequest?) = viewport.updateViewport(request)
+
+    internal fun canRenderMasterRecipePreviews(current: EditorState): Boolean =
+        !current.rendering &&
+            !current.previewResizePending &&
+            current.operation == Operation.NONE &&
+            !current.committingAdjustments &&
+            current.draft?.interacting != true &&
+            (current.draft == null || current.draft.group == AdjustmentGroup.RECIPE)
+
+    fun setMasterRecipePickerVisible(visible: Boolean) {
+        if (visible) {
+            val current = state.value
+            val readyPhoto = current.photo?.takeIf {
+                current.preview != null && current.operation != Operation.IMPORT
+            }
+            masterRecipePreviewController.updateContext(
+                photo = readyPhoto,
+                edits = current.visibleEdits,
+                gpuMode = session.gpuMode(),
+                canRender = canRenderMasterRecipePreviews(current),
+            )
+        }
+        masterRecipePreviewController.setPickerVisible(visible)
+    }
+
+    fun clearMasterRecipePreviewCache() = masterRecipePreviewController.clear()
+
+    fun clearTransientCaches() {
+        clearSharpenMaskPreviewCache()
+        clearLocalMaskOverlayCache(releaseProcessor = true)
+        clearMasterRecipePreviewCache()
+    }
 
     fun clearSharpenMaskPreviewCache() {
         sharpenMaskEpoch += 1L
@@ -630,7 +683,12 @@ class EditorViewModel internal constructor(
     fun finishHDRLookImport(uri: Uri?) = hdrHolder.finishHDRLookImport(uri)
     fun applyHDRSilver(master: Boolean) = hdrHolder.applyHDRSilver(master)
     fun cancelHDRLookImport() = hdrHolder.cancelHDRLookImport()
-    fun setHDRMode(enabled: Boolean) = hdrHolder.setHDRMode(enabled)
+    fun setHDRMode(enabled: Boolean) {
+        if (enabled && state.value.photo?.isHDRSource == true && state.value.controlsEnabled && state.value.draft == null) {
+            clearMasterRecipePreviewCache()
+        }
+        hdrHolder.setHDRMode(enabled)
+    }
     fun applyHDRCameraDevelopment(development: HDRCameraDevelopmentSettings) = hdrHolder.applyHDRCameraDevelopment(development)
     fun changeHDRCameraDraft(settings: HDRCameraDevelopmentSettings) = hdrHolder.changeHDRCameraDraft(settings)
     fun beginHDRCameraProfileImport(): Boolean = hdrHolder.beginHDRCameraProfileImport()
@@ -695,6 +753,7 @@ class EditorViewModel internal constructor(
     fun setEditorActive(active: Boolean) {
         if (session.editorActive != active) session.activationRevision += 1
         session.editorActive = active
+        masterRecipePreviewController.setEditorActive(active)
         if (!active) processingMigrationHolder.cancel(skipCurrentSource = true)
         else {
             processingMigrationHolder.resumeDeferredPreviewIfReady()
@@ -831,8 +890,7 @@ class EditorViewModel internal constructor(
 
     override fun onCleared() {
         appContext.unregisterComponentCallbacks(memoryCallbacks)
-        clearSharpenMaskPreviewCache()
-        clearLocalMaskOverlayCache(releaseProcessor = true)
+        clearTransientCaches()
         draftHolder.preserveEditorDraft()
         previewCache.setForegroundBusy(photoPreviewOwner, false)
         previewCache.close()

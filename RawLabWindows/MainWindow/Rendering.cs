@@ -149,6 +149,7 @@ public partial class MainWindow
             canvasController.ResetForNewSource();
             AnalogBridge.TrimMemory();
             InvalidateMaskOverlayCache();
+            ClearMasterRecipePreviews();
             previewResize.Stop();
             documentController.File = path;
             sourceChanged = true;

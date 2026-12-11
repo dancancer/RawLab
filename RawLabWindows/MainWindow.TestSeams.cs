@@ -211,6 +211,7 @@ public partial class MainWindow
             workspaceController.PhotoPreviewsInstance = null;
         }
         StartExternalStoreWatcher();
+        ClearMasterRecipePreviews();
     }
 
     internal bool HasActiveExternalReloadBannerForTests => ExternalReloadBanner.Visibility == Visibility.Visible;

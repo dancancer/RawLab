@@ -173,6 +173,7 @@ public partial class MainWindow : Window
         {
             Loc.Changed -= RefreshLanguage;
             InvalidateMaskOverlayCache();
+            DisposeMasterRecipePreviews();
         };
 
         foreach (var navigation in new UIElement[] { Groups, Tools, OpenPhoto, AdjustToggleButton, MainMenu })

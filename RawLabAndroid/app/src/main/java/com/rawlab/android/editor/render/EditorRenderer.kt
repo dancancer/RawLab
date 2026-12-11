@@ -706,13 +706,21 @@ internal class EditorRenderer(
     private var hdrSourceLease: HdrSourceHandle? = null
     private var hdrSourceKey: Triple<String, Long, Long>? = null
     private var hdrSourceCamera: HDRCameraDevelopmentSettings? = null
+    @Volatile private var closed = false
 
-    fun close() { releaseDecodedRaster(); hdrBridge.clearCache(); processor?.close() }
+    fun close() = synchronized(storage) {
+        if (closed) return
+        closed = true
+        releaseDecodedRaster()
+        hdrBridge.clearCache()
+        processor?.close()
+        processor = null
+    }
     private fun releaseHDRSource(clearReference: Boolean = true) {
         hdrSourceLease?.close(); hdrSourceLease=null; hdrSource=null; hdrSourceKey=null; hdrSourceCamera=null
         if (clearReference) hdrReference.clear()
     }
-    fun releaseDecodedRaster() {
+    fun releaseDecodedRaster() = synchronized(storage) {
         previews.clear(); previewScope = null
         original = null; transformedNeutral = null
         processor?.clearHDRSessionCache()
@@ -721,7 +729,32 @@ internal class EditorRenderer(
 
     private fun engine(): RenderEngine = processor ?: engineFactory().also { processor = it }
 
+    fun renderRecipeThumbnail(
+        photo: ImportedPhoto,
+        settings: EditSettings,
+        gpuMode: Int,
+        edge: Int = com.rawlab.android.editor.MasterRecipePreviewPlanner.THUMBNAIL_LONG_EDGE,
+        shouldContinue: () -> Boolean = { true },
+    ): Bitmap? = synchronized(storage) {
+        if (closed || !shouldContinue()) return null
+        val lut = storage.lookPath(settings)
+        if (closed || !shouldContinue()) return null
+        val native = engine()
+        native.setGpuMode(gpuMode)
+        native.preview(
+            input = photo.file,
+            lut = lut,
+            settings = settings,
+            edge = edge,
+            interactive = true,
+            inputKind = photo.inputKind,
+            cancellationGeneration = -1L,
+            preferHardwareBuffer = false,
+        ).bitmap()
+    }
+
     fun perform(work: Work, cancellation: RenderCancellation): WorkResult = synchronized(storage) {
+        if (closed) throw java.util.concurrent.CancellationException("Renderer is closed")
         runGuardedExportWork(work, destinationDeleter) {
             if (work !is Work.Preview && work !is Work.DetailPreview && work !is Work.HslProbe && work !is Work.WbProbe && work !is Work.Import &&
                 work !is Work.CameraHDRPreflight && work !is Work.Export && work !is Work.AutoExposure)
