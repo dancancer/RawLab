@@ -349,15 +349,18 @@ groups, and requires one additional root object:
 ```
 
 The supported versions are `1` (released v0.8.2 RAW/SWT behavior), `2`
-(Bayer VNG and C5 EAW denoising), and `3` (v2 RAW/denoise with
-basic controls v3 (`lutools/docs/basic-controls-v3.md` in git history `079a60a7b`)). All use quality `standard`.
+(Bayer VNG and C5 EAW denoising), `3` (v2 RAW/denoise with
+basic controls v3 (`lutools/docs/basic-controls-v3.md` in git history `079a60a7b`)),
+and `4` (v3 with LibRaw AAHD for ordinary three-color Bayer; unreleased, and its
+pixels may change until clients switch to it, see
+[processing-version.md](processing-version.md)). All use quality `standard`.
 Unknown members, families, versions or quality values are rejected before
 rendering or creating output. The processing version is independent of
 `schema_version`, the result protocol and request v2.
 
 Schemas 1–4 implicitly select processing version 1, continue rejecting the
 `processing` field, and normalize without adding it. An in-memory recipe with
-processing version 2 or 3 cannot be serialized as schema 1–4: the serializer throws
+processing version 2, 3 or 4 cannot be serialized as schema 1–4: the serializer throws
 instead of discarding its identity. A schema 5 recipe can explicitly select
 version 1 without changing any edit values.
 

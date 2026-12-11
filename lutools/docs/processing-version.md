@@ -36,16 +36,21 @@ Mac、Windows、iOS、Android 编辑与 CLI 使用独立的处理身份。旧像
 
 ## 共享核心边界
 
-处理身份固定为 `{"family":"rawlab","version":1|2|3,"quality":"standard"}`。
+处理身份固定为 `{"family":"rawlab","version":1|2|3|4,"quality":"standard"}`。
 版本 1 使用 LibRaw 原默认插值选择（普通三色 Bayer 为 AHD）和旧 SWT；
 版本 2 使用 Bayer VNG 和 C5 EAW。版本 3 沿用版本 2 的去马赛克和降噪，
 采用基础调节 v3 (`lutools/docs/basic-controls-v3.md` in git history `079a60a7b`)的高光、阴影、对比度、黑白场、鲜艳度与氛围处理。
-曝光仍为线性光中的 EV 倍率，饱和度保留现有亮度与色差混合。非 Bayer 输入仍走 LibRaw 原有插值路径。
+曝光仍为线性光中的 EV 倍率，饱和度保留现有亮度与色差混合。
+版本 4 在版本 3 的基础上把普通三色 Bayer 的去马赛克换成 LibRaw 自带的 AAHD（`user_qual=12`），
+基础调节、氛围、C5 降噪、Sony 画幅和迁移语义都与版本 3 相同。
+非 Bayer 输入（X-Trans、四色 CFA、LinearRaw、Foveon）在所有版本下仍走 LibRaw 原有插值路径。
+版本 4 尚未发布：发布前还会修改它的高光处理，所以四端客户端暂不新建或迁移到版本 4，
+在客户端切换之前它的像素可能变化，不能作为兼容基准。
 未知成员、算法族、版本或质量档位均拒绝；不能退回默认并覆盖编辑库或批量日志。
 
 独立的 additive C setter `sony2fuji_session_set_processing_version` 接受
-`SONY2FUJI_PROCESSING_LEGACY=1`、`SONY2FUJI_PROCESSING_C5_V2=2` 和
-`SONY2FUJI_PROCESSING_BASIC_V3=3`。
+`SONY2FUJI_PROCESSING_LEGACY=1`、`SONY2FUJI_PROCESSING_C5_V2=2`、
+`SONY2FUJI_PROCESSING_BASIC_V3=3` 和 `SONY2FUJI_PROCESSING_FRONTEND_V4=4`。
 新 C session 默认版本 1，保护未主动选择新版的调用方，没有调用 setter 的外部宿主也保持旧行为。
 无效 setter 不改变已有 session。它不重解释现有配置结构版本，也不改变 request v2
 布局。C++ 选项、session 状态与客户端持久化使用一致的身份含义，但每个客户端可以
@@ -58,8 +63,9 @@ Mac、Windows、iOS、Android 编辑与 CLI 使用独立的处理身份。旧像
 RAW 解码、曝光锚点、降噪分析和结果缓存都必须包含相关处理版本，或在切换时完整失效。
 旧、新版本交替渲染不能命中对方的像素或噪声模型。精确预览与 FINAL/导出仍不得复用
 近似交互结果。
-版本 1 和 2 的 Sony RAW 保留 `v0.10.0` 的画幅，版本 3 使用完整有效区。
-相机 RAW 的 HDR 探测和解码也沿用该处理版本。无版本参数的 HDR 探测、默认 C session 和
+版本 1 和 2 的 Sony RAW 保留 `v0.10.0` 的画幅，版本 3 和 4 使用完整有效区。
+相机 RAW 的 HDR 探测和解码也沿用该处理版本的画幅；它的插值仍保持 LibRaw 默认选择，
+版本 4 的 AAHD 只作用于 SDR RAW 显影。无版本参数的 HDR 探测、默认 C session 和
 空 session 解码均使用版本 1 的画幅。HDR CLI 配方的 `rawlab_hdr` 版本只选择 HDR 调整算法，
 相机 RAW 解码沿用默认 C session 的画幅。
 
@@ -67,7 +73,11 @@ C5 使用六层 EAW、全图统一的样本校准和频带能量、软阈值，�
 亮度、色度、粗色斑强度仍独立可调，零亮度和零色度组合为精确旁路。强降噪会压低弱纹理，
 用户可以降低强度保留细节；预设不是普适画质门限。低噪声保护依据拟合模型在 0.18 处的相对
 标准差：不超过 0.02 时旁路，0.02–0.04 连续放大到全强度。这是工程保护，不是 ISO 或相机标定。
-C5 目前只实现 CPU 滤波；Auto 仍可接续平台 GPU 显示渲染，Force 对需要执行 C5 的请求报错。
+C5 的样本选择、噪声模型拟合和频带统计始终在 CPU 上完成。滤波本身自 `c42850f59` 起
+在编译了 Metal、D3D11 或 GLES 后端的构建中于 GPU 执行。Auto 先尝试 GPU 滤波，失败时
+改用同一算法的 CPU 滤波；Force 要求 GPU 滤波成功，GPU 不支持、内存不足或执行失败时
+报错，不拿 CPU 结果冒充；未编译 GPU 后端的构建在 Force 下直接拒绝需要执行 C5 的请求。
+Off 只走 CPU。
 移动端沿用预览缩放和完整导出两条路径，不在资源不足时静默替换算法；内存分配失败保留输入并报错。
 
 旧版本不能无条件改走 CPU 后声称复现历史 GPU 像素。应保留并验证相应后端语义，
@@ -87,7 +97,7 @@ OpenMP 时仍走原实现，非 Bayer VNG 也不启用此优化。性能优化�
   批量任务保持冻结快照，不把来源照片的处理版本替换成当前应用默认。
 - CLI schema 5 要求根字段 `processing`，两端 Agent recipe 序列化使用 schema 5。
   schema 1–4 保留原有严格字段集合，隐式采用版本 1；不允许附加 `processing`。
-  把版本 2 或 3 序列化为 schema 1–4 会报错，不允许丢弃身份后输出旧格式。
+  把版本 2、3 或 4 序列化为 schema 1–4 会报错，不允许丢弃身份后输出旧格式。
 - 无法理解的编辑库阻止照片恢复；无法理解的批量日志阻止恢复和隐式替换。
   这些拒绝不改写原有文件。
 
