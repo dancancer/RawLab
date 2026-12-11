@@ -255,7 +255,7 @@ int main(int argc, char** argv) {
     } else if (caseName == "ok") {
         runOk(module);
     } else if (caseName == "bad-abi" || caseName == "bad-size" || caseName == "no-entry" ||
-               caseName == "entry-error") {
+               caseName == "entry-error" || caseName == "no-halo" || caseName == "gpu-no-release") {
         runRejected(module);
     } else if (caseName == "concurrent") {
         runConcurrent(module);

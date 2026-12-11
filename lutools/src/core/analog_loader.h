@@ -16,7 +16,8 @@ struct AnalogEngineLoad {
 };
 
 // 外部注册与加载来的引擎共用同一套校验：abi_version、struct_size 严格相等，
-// 声明的能力必须有对应回调。通过返回 nullptr，否则返回失败原因。
+// 声明的能力必须有对应回调；有任一 run_* 回调就必须有 query_roi_halo_px，
+// 声明任一 GPU 能力就必须有 release_gpu_device。通过返回 nullptr，否则返回失败原因。
 const char* validateAnalogProvider(const rawlab_analog_v1& provider);
 
 // 平台查找 / 测试覆盖路径 / iOS 静态入口。入口失败或校验不过时库已卸载；

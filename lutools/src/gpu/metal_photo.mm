@@ -2220,7 +2220,7 @@ bool renderPhotoMetalImpl(
             if (!flushCommand(false)) return false;
             const auto st = sony2fuji::runAnalogDiffusionMetal(
                 (__bridge void*)context.device, (__bridge void*)context.queue, (__bridge void*)current,
-                static_cast<int>(processingWidth), static_cast<int>(processingHeight), diagSrcW, diagSrcH,
+                static_cast<int>(processingWidth), static_cast<int>(processingHeight), diagSrcW, diagSrcH, renderParams.roiMap,
                 renderParams.analog, renderParams.exifFocal35mm, renderParams.displayInput, analogPurpose);
             if (!mapAnalogGpuError(st, "Metal RawLab Analog diffusion failed")) return false;
             if (!ensureEncoder()) return false;
@@ -2419,7 +2419,7 @@ bool renderPhotoMetalImpl(
             const auto st = sony2fuji::runAnalogFilmMetal(
                 (__bridge void*)context.device, (__bridge void*)context.queue,
                 (__bridge void*)current, (__bridge void*)next,
-                static_cast<int>(processingWidth), static_cast<int>(processingHeight), diagSrcW, diagSrcH,
+                static_cast<int>(processingWidth), static_cast<int>(processingHeight), diagSrcW, diagSrcH, renderParams.roiMap,
                 renderParams.analog, renderParams.displayInput, analogPurpose, /*seed=*/0u);
             if (!mapAnalogGpuError(st, "Metal RawLab Analog film emulation failed")) return false;
             std::swap(current, next);
@@ -4113,7 +4113,7 @@ bool renderPhotoMetalImpl(
                 if (renderParams.analog.diffusionEnabled) {
                     const auto st = sony2fuji::runAnalogDiffusionMetal(
                         (__bridge void*)context.device, (__bridge void*)context.queue, (__bridge void*)analogLinear,
-                        work.width, work.height, diagSrcW, diagSrcH,
+                        work.width, work.height, diagSrcW, diagSrcH, renderParams.roiMap,
                         renderParams.analog, renderParams.exifFocal35mm, renderParams.displayInput, analogPurpose);
                     if (!mapAnalogGpuError(st, "Metal RawLab Analog diffusion failed")) return false;
                     if (defringeActive || !renderParams.analog.filmEnabled) {
@@ -4136,7 +4136,7 @@ bool renderPhotoMetalImpl(
                     const auto st = sony2fuji::runAnalogFilmMetal(
                         (__bridge void*)context.device, (__bridge void*)context.queue,
                         (__bridge void*)analogLinear, (__bridge void*)analogDisplay,
-                        work.width, work.height, diagSrcW, diagSrcH,
+                        work.width, work.height, diagSrcW, diagSrcH, renderParams.roiMap,
                         renderParams.analog, renderParams.displayInput, analogPurpose, /*seed=*/0u);
                     if (!mapAnalogGpuError(st, "Metal RawLab Analog film emulation failed")) return false;
                     std::memcpy(work.pixels.data(), analogDisplay.contents, workBytes);

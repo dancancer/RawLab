@@ -1,5 +1,6 @@
 #include "core/pipeline_viewport_cache.h"
 
+#include "core/analog_internal.h"
 #include "core/display_lens_correction.h"
 #include "core/photo_pipeline_stages.h"
 #include "core/pipeline_field_caches.h"
@@ -183,6 +184,21 @@ RenderStatus Pipeline::processPreviewRoi(
         nonWaveletHalo += spotHalo;
     }
     nonWaveletHalo += computeLocalMaskRoiHalo(state_->localMasks, canvasW, canvasH);
+    // 渲染时生效的 Analog 选项（没有引擎时两个阶段已按未启用处理）。Hook 1/2 的大半径柔光、光晕
+    // 会读到视口外，按引擎报告的支撑半径多留一圈；预留边以画布像素计，所以全画幅传画布尺寸。
+    const AnalogOptions roiAnalog = analogOptionsForRender(
+        (state_->hasCommittedEditState || !state_->analog.isDefault() || local.analog.isDefault())
+            ? state_->analog : local.analog);
+    const float roiFocal35mm = (local.inputType == RenderInputType::Raw)
+        ? rawCache_->rawFocal35mm
+        : state_->displayFocal35mm();
+    if (roiAnalog.active()) {
+        const uint32_t analogPurpose = (local.intent == RenderIntent::Preview)
+            ? RAWLAB_ANALOG_PURPOSE_PREVIEW
+            : RAWLAB_ANALOG_PURPOSE_EXPORT;
+        nonWaveletHalo = std::max(nonWaveletHalo,
+            analogRoiHaloPx(roiAnalog, canvasW, canvasH, roiFocal35mm, analogPurpose));
+    }
 
     int halo = nonWaveletHalo + (waveletActive ? waveletHalo : 0);
     auto srcRect = computeGeometrySourceBounds(canvasW, canvasH, state_->geometry,
@@ -248,12 +264,8 @@ RenderStatus Pipeline::processPreviewRoi(
     local.relativeWB = wb;
     local.effects = state_->photoEffects;
     local.filmOptics = state_->filmOptics;
-    local.analog = analogOptionsForRender(
-        (state_->hasCommittedEditState || !state_->analog.isDefault() || local.analog.isDefault())
-            ? state_->analog : local.analog);
-    local.exifFocal35mm = (local.inputType == RenderInputType::Raw)
-        ? rawCache_->rawFocal35mm
-        : state_->displayFocal35mm();
+    local.analog = roiAnalog;
+    local.exifFocal35mm = roiFocal35mm;
     local.atmosphere = state_->atmosphere;
     local.dehazeCache = &fieldCaches_->dehazeAnalysis;
     local.clarityCache = &fieldCaches_->clarityField;

@@ -94,6 +94,14 @@ typedef struct rawlab_analog_metal_view_v1 {
     int32_t full_width;
     int32_t full_height;
     int32_t reserved;
+    // ROI fields, same meaning as in rawlab_analog_linear_view_v1: the source rect this view covers,
+    // in full_width x full_height pixel coordinates (roi_active = 0: the whole frame).
+    double roi_x0;
+    double roi_y0;
+    double roi_span_x;
+    double roi_span_y;
+    int32_t roi_active;
+    int32_t reserved_roi;
 } rawlab_analog_metal_view_v1;
 
 // Native GLES 3.1 / Direct3D 11 opaque view descriptors.
@@ -110,6 +118,14 @@ typedef struct rawlab_analog_gles_view_v1 {
     int32_t full_width;
     int32_t full_height;
     int32_t reserved;
+    // ROI fields, same meaning as in rawlab_analog_linear_view_v1: the source rect this view covers,
+    // in full_width x full_height pixel coordinates (roi_active = 0: the whole frame).
+    double roi_x0;
+    double roi_y0;
+    double roi_span_x;
+    double roi_span_y;
+    int32_t roi_active;
+    int32_t reserved_roi;
 } rawlab_analog_gles_view_v1;
 
 // Direct3D 11: d3d_device (ID3D11Device*) and d3d_context (ID3D11DeviceContext*)
@@ -130,7 +146,35 @@ typedef struct rawlab_analog_d3d11_view_v1 {
     int32_t height;
     int32_t full_width;
     int32_t full_height;
+    // ROI fields, same meaning as in rawlab_analog_linear_view_v1: the source rect this view covers,
+    // in full_width x full_height pixel coordinates (roi_active = 0: the whole frame).
+    double roi_x0;
+    double roi_y0;
+    double roi_span_x;
+    double roi_span_y;
+    int32_t roi_active;
+    int32_t reserved_roi;
 } rawlab_analog_d3d11_view_v1;
+
+// Backend tag for release_gpu_device.
+typedef enum rawlab_analog_gpu_backend {
+    RAWLAB_ANALOG_GPU_METAL = 1,
+    RAWLAB_ANALOG_GPU_GLES = 2,
+    RAWLAB_ANALOG_GPU_D3D11 = 3
+} rawlab_analog_gpu_backend;
+
+// Input to query_roi_halo_px. The JSON strings are the same objects passed to the
+// run_* callbacks for this render.
+typedef struct rawlab_analog_halo_query_v1 {
+    uint32_t struct_size;
+    uint32_t purpose;            // rawlab_analog_purpose
+    const char* diffusion_json;  // NULL when diffusion is disabled
+    const char* film_json;       // NULL when film is disabled
+    int32_t full_width;          // full frame in pixels at this ROI's render scale
+    int32_t full_height;
+    float exif_focal_35mm;       // <= 0 if unknown
+    int32_t reserved;
+} rawlab_analog_halo_query_v1;
 
 typedef struct rawlab_analog_v1 {
     uint32_t abi_version;       // must equal RAWLAB_ANALOG_ABI_VERSION
@@ -202,6 +246,16 @@ typedef struct rawlab_analog_v1 {
         const rawlab_analog_d3d11_view_v1* view,
         const rawlab_analog_film_exec_v1* exec
     );
+
+    // ROI halo (required when any run_* callback is set): the largest spatial support
+    // radius of the enabled stages, in full-frame pixels at the query's size, rounded up;
+    // 0 when neither stage is enabled. The host pads viewport renders by this amount.
+    int32_t (*query_roi_halo_px)(void* context, const rawlab_analog_halo_query_v1* query, int32_t* out_halo_px);
+    // Per-device release (required when CAP_METAL, CAP_GLES or CAP_D3D11 is set): evict only
+    // cache entries bound to device (id<MTLDevice>, EGLContext or ID3D11Device* for backend
+    // RAWLAB_ANALOG_GPU_METAL / _GLES / _D3D11) before the host destroys it. GLES calls it with
+    // that context current. trim_memory still trims everything.
+    void (*release_gpu_device)(void* context, uint32_t backend, void* device);
 } rawlab_analog_v1;
 
 // Engine library exports (v1), resolved by name. The entry fills *out_provider

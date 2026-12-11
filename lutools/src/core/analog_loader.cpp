@@ -199,6 +199,19 @@ const char* validateAnalogProvider(const rawlab_analog_v1& provider) {
     if ((caps & RAWLAB_ANALOG_CAP_D3D11) != 0u && (!provider.run_diffusion_d3d11 || !provider.run_film_d3d11)) {
         return "D3D11 capability declared without D3D11 callbacks";
     }
+    // 放大预览按引擎报告的预留边多渲染一圈；有渲染回调却不报，视口边缘会被截断。
+    const bool hasRunCallback = provider.run_diffusion_cpu || provider.run_film_cpu ||
+        provider.run_diffusion_metal || provider.run_film_metal ||
+        provider.run_diffusion_gles || provider.run_film_gles ||
+        provider.run_diffusion_d3d11 || provider.run_film_d3d11;
+    if (hasRunCallback && !provider.query_roi_halo_px) {
+        return "render callbacks without query_roi_halo_px";
+    }
+    // 会话销毁设备前只释放绑在该设备上的引擎缓存，不能退回进程级 trim。
+    const uint32_t gpuCaps = RAWLAB_ANALOG_CAP_METAL | RAWLAB_ANALOG_CAP_GLES | RAWLAB_ANALOG_CAP_D3D11;
+    if ((caps & gpuCaps) != 0u && !provider.release_gpu_device) {
+        return "GPU capability declared without release_gpu_device";
+    }
     return nullptr;
 }
 

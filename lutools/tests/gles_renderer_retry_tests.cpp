@@ -2,6 +2,7 @@
 #include "gles_spirv_vm.h"
 #include "gles_test_hooks.h"
 
+#include "core/analog_internal.h"
 #include "core/processing_cancellation.h"
 #include "gpu/compute_denoise.h"
 #include "gpu/gles_photo.h"
@@ -343,6 +344,72 @@ void photoOutcomeDistinguishesUnsupportedFromProcessingError() {
         "post-lost-device cooldown must report ProcessingError / Cooldown with diagnostic message");
 }
 
+struct GlesReleaseProbe {
+    int releaseCalls = 0;
+    uint32_t backend = 0;
+    void* device = nullptr;
+    void* currentAtRelease = nullptr;
+    int trimCalls = 0;
+};
+
+int32_t glesProbeDiffusion(void*, const rawlab_analog_gles_view_v1*, const rawlab_analog_diffusion_exec_v1*) {
+    return RAWLAB_ANALOG_OK;
+}
+int32_t glesProbeFilm(void*, const rawlab_analog_gles_view_v1*, const rawlab_analog_film_exec_v1*) {
+    return RAWLAB_ANALOG_OK;
+}
+int32_t glesProbeHalo(void*, const rawlab_analog_halo_query_v1*, int32_t* outHalo) {
+    *outHalo = 0;
+    return RAWLAB_ANALOG_OK;
+}
+void glesProbeRelease(void* ctx, uint32_t backend, void* device) {
+    auto* probe = static_cast<GlesReleaseProbe*>(ctx);
+    ++probe->releaseCalls;
+    probe->backend = backend;
+    probe->device = device;
+    probe->currentAtRelease = static_cast<void*>(eglGetCurrentContext());
+}
+void glesProbeTrim(void* ctx) {
+    ++static_cast<GlesReleaseProbe*>(ctx)->trimCalls;
+}
+
+// 会话销毁时只让引擎释放绑在本会话 EGLContext 上的对象（此时该上下文仍是当前上下文），
+// 不能调用进程级 trim 清掉其他会话的缓存。
+void photoTeardownReleasesOwnContextOnly() {
+    rawlabtest::resetGlesVmState();
+    rawlabtest::glesVmConfig() = {};
+    gles_test::now = {};
+
+    GlesReleaseProbe probe;
+    rawlab_analog_v1 provider{};
+    provider.abi_version = RAWLAB_ANALOG_ABI_VERSION;
+    provider.struct_size = sizeof(provider);
+    provider.capabilities = RAWLAB_ANALOG_CAP_GLES;
+    provider.context = &probe;
+    provider.trim_memory = glesProbeTrim;
+    provider.run_diffusion_gles = glesProbeDiffusion;
+    provider.run_film_gles = glesProbeFilm;
+    provider.query_roi_halo_px = glesProbeHalo;
+    provider.release_gpu_device = glesProbeRelease;
+    require(sony2fuji_register_analog_extension(&provider) == RAWLAB_ANALOG_OK, "register GLES release probe");
+
+    void* sessionContext = nullptr;
+    {
+        GlesPhotoRenderer renderer;
+        ImageData output;
+        require(renderPhoto(renderer, output), "initial healthy GLES render must succeed");
+        sessionContext = renderer.glesContextHandle();
+        require(sessionContext != nullptr, "renderer owns an EGL context");
+        require(probe.releaseCalls == 0, "rendering does not release the device");
+    }
+    sony2fuji_unregister_analog_extension();
+    require(probe.releaseCalls == 1, "session teardown releases its device exactly once");
+    require(probe.backend == RAWLAB_ANALOG_GPU_GLES, "teardown names the GLES backend");
+    require(probe.device == sessionContext, "teardown passes the session's own EGLContext");
+    require(probe.currentAtRelease == sessionContext, "the session context is current during release");
+    require(probe.trimCalls == 0, "session teardown no longer trims the whole engine");
+}
+
 } // namespace
 
 int main() {
@@ -355,6 +422,7 @@ int main() {
         photoStickyErrorsAreDrainedAfterNonGlExceptions();
         readbackMapUnmapErrorsAndStickyDrain();
         photoOutcomeDistinguishesUnsupportedFromProcessingError();
+        photoTeardownReleasesOwnContextOnly();
         std::cout << "PASS: gpu_gles_renderer_retry\n";
         return 0;
     } catch (const std::exception& error) {

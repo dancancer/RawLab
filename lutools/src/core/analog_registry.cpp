@@ -1,6 +1,7 @@
 #include "core/analog_internal.h"
 #include "core/analog_loader.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -54,6 +55,15 @@ bool copyActiveProvider(rawlab_analog_v1& out) {
     std::lock_guard<std::recursive_mutex> lock(r.mutex);
     ensureEngineResolvedLocked(r);
     if (!r.registered) return false;
+    out = r.provider;
+    return true;
+}
+
+// 不触发引擎解析：引擎还没解析说明从未运行过，不会有绑在任何设备上的对象。
+bool copyResolvedProvider(rawlab_analog_v1& out) {
+    auto& r = registry();
+    std::lock_guard<std::recursive_mutex> lock(r.mutex);
+    if (!r.engineResolved || !r.registered) return false;
     out = r.provider;
     return true;
 }
@@ -218,6 +228,34 @@ bool analogSupportsD3d11Gpu() noexcept {
     return (analogProviderCapabilities() & RAWLAB_ANALOG_CAP_D3D11) != 0u;
 }
 
+int analogRoiHaloPx(const AnalogOptions& options, int fullWidth, int fullHeight, float exifFocal35mm, uint32_t purpose) {
+    const bool diffusion = options.diffusionEnabled && !options.diffusionJson.empty();
+    const bool film = options.filmEnabled && !options.filmJson.empty();
+    if ((!diffusion && !film) || fullWidth <= 0 || fullHeight <= 0) return 0;
+    rawlab_analog_v1 p{};
+    if (!copyActiveProvider(p) || !p.query_roi_halo_px) return 0;
+
+    rawlab_analog_halo_query_v1 query{};
+    query.struct_size = sizeof(query);
+    query.purpose = purpose;
+    query.diffusion_json = diffusion ? options.diffusionJson.c_str() : nullptr;
+    query.film_json = film ? options.filmJson.c_str() : nullptr;
+    query.full_width = fullWidth;
+    query.full_height = fullHeight;
+    query.exif_focal_35mm = exifFocal35mm;
+
+    int32_t halo = 0;
+    if (p.query_roi_halo_px(p.context, &query, &halo) != RAWLAB_ANALOG_OK || halo <= 0) return 0;
+    return static_cast<int>(std::min<int32_t>(halo, std::max(fullWidth, fullHeight)));
+}
+
+void analogReleaseGpuDevice(uint32_t backend, void* device) {
+    if (!device) return;
+    rawlab_analog_v1 p{};
+    if (!copyResolvedProvider(p) || !p.release_gpu_device) return;
+    p.release_gpu_device(p.context, backend, device);
+}
+
 RenderStatus runAnalogDiffusionCpu(
     ImageData& image,
     const AnalogOptions& options,
@@ -242,11 +280,7 @@ RenderStatus runAnalogDiffusionCpu(
     view.height = image.height;
     view.full_width = fullWidth > 0 ? fullWidth : image.width;
     view.full_height = fullHeight > 0 ? fullHeight : image.height;
-    view.roi_x0 = roiMap.sourceX0;
-    view.roi_y0 = roiMap.sourceY0;
-    view.roi_span_x = roiMap.sourceSpanX;
-    view.roi_span_y = roiMap.sourceSpanY;
-    view.roi_active = roiMap.active() ? 1 : 0;
+    fillAnalogRoi(view, roiMap);
 
     rawlab_analog_diffusion_exec_v1 exec{};
     exec.struct_size = sizeof(exec);
@@ -284,11 +318,7 @@ RenderStatus runAnalogFilmCpu(
     inView.height = image.height;
     inView.full_width = fullWidth > 0 ? fullWidth : image.width;
     inView.full_height = fullHeight > 0 ? fullHeight : image.height;
-    inView.roi_x0 = roiMap.sourceX0;
-    inView.roi_y0 = roiMap.sourceY0;
-    inView.roi_span_x = roiMap.sourceSpanX;
-    inView.roi_span_y = roiMap.sourceSpanY;
-    inView.roi_active = roiMap.active() ? 1 : 0;
+    fillAnalogRoi(inView, roiMap);
 
     rawlab_analog_linear_view_v1 outView = inView;
     outView.rgb = &output.pixels[0].r;
@@ -316,6 +346,7 @@ RenderStatus runAnalogDiffusionMetal(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     float exifFocal35mm,
     bool displayInput,
@@ -338,6 +369,7 @@ RenderStatus runAnalogDiffusionMetal(
     view.height = height;
     view.full_width = fullWidth > 0 ? fullWidth : width;
     view.full_height = fullHeight > 0 ? fullHeight : height;
+    fillAnalogRoi(view, roiMap);
 
     rawlab_analog_diffusion_exec_v1 exec{};
     exec.struct_size = sizeof(exec);
@@ -358,6 +390,7 @@ RenderStatus runAnalogFilmMetal(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     bool displayInput,
     uint32_t purpose,
@@ -380,6 +413,7 @@ RenderStatus runAnalogFilmMetal(
     view.height = height;
     view.full_width = fullWidth > 0 ? fullWidth : width;
     view.full_height = fullHeight > 0 ? fullHeight : height;
+    fillAnalogRoi(view, roiMap);
 
     rawlab_analog_film_exec_v1 exec{};
     exec.struct_size = sizeof(exec);
@@ -398,6 +432,7 @@ RenderStatus runAnalogDiffusionGles(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     float exifFocal35mm,
     bool displayInput,
@@ -418,6 +453,7 @@ RenderStatus runAnalogDiffusionGles(
     view.height = height;
     view.full_width = fullWidth > 0 ? fullWidth : width;
     view.full_height = fullHeight > 0 ? fullHeight : height;
+    fillAnalogRoi(view, roiMap);
 
     rawlab_analog_diffusion_exec_v1 exec{};
     exec.struct_size = sizeof(exec);
@@ -436,6 +472,7 @@ RenderStatus runAnalogFilmGles(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     bool displayInput,
     uint32_t purpose,
@@ -456,6 +493,7 @@ RenderStatus runAnalogFilmGles(
     view.height = height;
     view.full_width = fullWidth > 0 ? fullWidth : width;
     view.full_height = fullHeight > 0 ? fullHeight : height;
+    fillAnalogRoi(view, roiMap);
 
     rawlab_analog_film_exec_v1 exec{};
     exec.struct_size = sizeof(exec);
@@ -477,6 +515,7 @@ RenderStatus runAnalogDiffusionD3d11(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     float exifFocal35mm,
     bool displayInput,
@@ -501,6 +540,7 @@ RenderStatus runAnalogDiffusionD3d11(
     view.height = height;
     view.full_width = fullWidth > 0 ? fullWidth : width;
     view.full_height = fullHeight > 0 ? fullHeight : height;
+    fillAnalogRoi(view, roiMap);
 
     rawlab_analog_diffusion_exec_v1 exec{};
     exec.struct_size = sizeof(exec);
@@ -521,6 +561,7 @@ RenderStatus runAnalogFilmD3d11(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     bool displayInput,
     uint32_t purpose,
@@ -545,6 +586,7 @@ RenderStatus runAnalogFilmD3d11(
     view.height = height;
     view.full_width = fullWidth > 0 ? fullWidth : width;
     view.full_height = fullHeight > 0 ? fullHeight : height;
+    fillAnalogRoi(view, roiMap);
 
     rawlab_analog_film_exec_v1 exec{};
     exec.struct_size = sizeof(exec);
