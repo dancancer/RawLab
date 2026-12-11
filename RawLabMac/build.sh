@@ -129,6 +129,7 @@ if [ "${#X3F_LINK_FLAGS[@]}" -gt 0 ]; then
 fi
 cp "$ROOT/LICENSE" "$APP/Contents/Resources/Licenses/RawLab-GPL-3.0.txt"
 cp "$ROOT/LICENSE-ALIYUN-RUM-EXCEPTION" "$APP/Contents/Resources/Licenses/RawLab-Aliyun-RUM-Exception.txt"
+cp "$ROOT/LICENSE-RAWLAB-ANALOG-EXCEPTION" "$APP/Contents/Resources/Licenses/RawLab-Analog-Exception.txt"
 cp "$ROOT/docs/reference/licensing.md" "$APP/Contents/Resources/Licenses/RawLab-Licensing.md"
 rm -rf "$APP/Contents/Resources/AI/DualDn" "$APP/Contents/Resources/Licenses/DualDn"
 if [ "${RAWLAB_DUALDN:-0}" = 1 ]; then

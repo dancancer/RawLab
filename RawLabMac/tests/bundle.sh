@@ -30,10 +30,11 @@ for asset in "$ROOT"/RawLabMac/Resources/MasterRecipes/*.cube "$ROOT"/RawLabMac/
         echo "FAIL: missing or stale recipe asset $(basename "$asset")"; exit 1;
     }
 done
-for notice in RawLab-GPL-3.0.txt RawLab-Aliyun-RUM-Exception.txt RawLab-Licensing.md libtiff-LICENSE.md; do
+for notice in RawLab-GPL-3.0.txt RawLab-Aliyun-RUM-Exception.txt RawLab-Analog-Exception.txt RawLab-Licensing.md libtiff-LICENSE.md; do
     test -f "$APP/Contents/Resources/Licenses/$notice"
 done
 cmp "$ROOT/LICENSE-ALIYUN-RUM-EXCEPTION" "$APP/Contents/Resources/Licenses/RawLab-Aliyun-RUM-Exception.txt"
+cmp "$ROOT/LICENSE-RAWLAB-ANALOG-EXCEPTION" "$APP/Contents/Resources/Licenses/RawLab-Analog-Exception.txt"
 for notice in GLib-COPYING PCRE2-LICENCE proxy-libintl-COPYING zlib-LICENSE; do
     test -f "$APP/Contents/Resources/Licenses/Lensfun/$notice"
 done

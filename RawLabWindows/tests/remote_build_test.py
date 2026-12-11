@@ -78,7 +78,8 @@ class SourcePackageTest(unittest.TestCase):
             (root / 'lutools/deleted.cpp').unlink()
             for name in ['lutools/cmake/patch-libraw.cmake',
                          'lutools/third_party/rawspeed-camera-calibration.inc',
-                         'LICENSE', 'LICENSE-ALIYUN-RUM-EXCEPTION', 'docs/reference/licensing.md',
+                         'LICENSE', 'LICENSE-ALIYUN-RUM-EXCEPTION', 'LICENSE-RAWLAB-ANALOG-EXCEPTION',
+                         'docs/reference/licensing.md',
                          'lutools/tests/fixtures/bayer-demosaic.dng',
                          'lutools/tests/fixtures/linear-jxl.dng',
                          'lutools/tests/fixtures/linear-uncompressed.dng',
@@ -105,6 +106,7 @@ class SourcePackageTest(unittest.TestCase):
             self.assertIn('lutools/third_party/rawspeed-camera-calibration.inc', files)
             self.assertIn('LICENSE', files)
             self.assertIn('LICENSE-ALIYUN-RUM-EXCEPTION', files)
+            self.assertIn('LICENSE-RAWLAB-ANALOG-EXCEPTION', files)
             self.assertIn('docs/reference/licensing.md', files)
             self.assertNotIn('lutools/deleted.cpp', files)
             self.assertNotIn('build/cache.bin', files)
@@ -123,6 +125,7 @@ class SourcePackageTest(unittest.TestCase):
                 self.assertEqual(package.read('RawLabWindows/build.ps1'), b'current dirty contents')
                 self.assertIn('lutools/tests/fixtures/bayer-demosaic.dng', package.namelist())
                 self.assertEqual(package.read('LICENSE-ALIYUN-RUM-EXCEPTION'), b'fixture')
+                self.assertEqual(package.read('LICENSE-RAWLAB-ANALOG-EXCEPTION'), b'fixture')
 
 
 

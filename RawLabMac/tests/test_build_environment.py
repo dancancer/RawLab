@@ -491,6 +491,7 @@ class BuildEnvironmentTests(unittest.TestCase):
             for p in (
                 "LICENSE",
                 "LICENSE-ALIYUN-RUM-EXCEPTION",
+                "LICENSE-RAWLAB-ANALOG-EXCEPTION",
                 "docs/reference/licensing.md",
                 "lutools/third_party/Adobe-DNG-SDK-LICENSE.txt",
                 "lutools/third_party/nlohmann/LICENSE.MIT",
@@ -652,6 +653,7 @@ class BuildEnvironmentTests(unittest.TestCase):
         for p in (
             "LICENSE",
             "LICENSE-ALIYUN-RUM-EXCEPTION",
+            "LICENSE-RAWLAB-ANALOG-EXCEPTION",
             "docs/reference/licensing.md",
             "lutools/third_party/Adobe-DNG-SDK-LICENSE.txt",
             "lutools/third_party/nlohmann/LICENSE.MIT",

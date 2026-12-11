@@ -39,8 +39,8 @@ import time
 import zipfile
 
 SOURCE_PATHS = ['RawLabWindows', 'lutools', 'RawLabMac/Resources', 'Shared', 'LICENSE',
-                'LICENSE-ALIYUN-RUM-EXCEPTION', 'docs/reference/licensing.md', 'scripts/ci', 'scripts/assets',
-                'scripts/release/smoke-windows-gpu.ps1']
+                'LICENSE-ALIYUN-RUM-EXCEPTION', 'LICENSE-RAWLAB-ANALOG-EXCEPTION', 'docs/reference/licensing.md',
+                'scripts/ci', 'scripts/assets', 'scripts/release/smoke-windows-gpu.ps1']
 RAW_SUFFIXES = {'.arw', '.nef', '.cr2', '.cr3', '.raf', '.rw2', '.orf', '.3fr', '.dng', '.pef', '.x3f'}
 SYNTHETIC_RAW_FIXTURES = {
     'lutools/tests/fixtures/' + name for name in

@@ -163,6 +163,7 @@ val prepareAssets by tasks.registering(Sync::class) {
     from(hdrCodecSources.map { it[4].resolve("LICENSE") }) { into("licenses/lcms2") }
     from(repo.resolve("LICENSE")) { into("licenses"); rename { "RawLab-GPL-3.0.txt" } }
     from(repo.resolve("LICENSE-ALIYUN-RUM-EXCEPTION")) { into("licenses"); rename { "RawLab-Aliyun-RUM-Exception.txt" } }
+    from(repo.resolve("LICENSE-RAWLAB-ANALOG-EXCEPTION")) { into("licenses"); rename { "RawLab-Analog-Exception.txt" } }
     from(repo.resolve("docs/reference/licensing.md")) { into("licenses"); rename { "RawLab-Licensing.md" } }
     from(androidComponents.sdkComponents.ndkDirectory) {
         include("toolchains/llvm/prebuilt/*/sysroot/NOTICE")

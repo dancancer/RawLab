@@ -55,7 +55,8 @@ class ClassificationTests(unittest.TestCase):
                      "docs/reference/licensing.md", "lutools/docs/edit-json-v1.schema.json",
                      "lutools/docs/edit-json-v15.schema.json", "lutools/third_party/nikon_he/README.md",
                      "lutools/x3f-bridge/licenses/zune-core-0.4.12-LICENSE.md",
-                     ".gitattributes", "LICENSE", "LICENSE-ALIYUN-RUM-EXCEPTION"):
+                     ".gitattributes", "LICENSE", "LICENSE-ALIYUN-RUM-EXCEPTION",
+                     "LICENSE-RAWLAB-ANALOG-EXCEPTION"):
             with self.subTest(path=path):
                 self.assertEqual(selection.platforms_for(path), EVERY)
         self.assertEqual(selection.platforms_for("lutools/platform/ios/ThirdPartyNotices.md"), {"ios"})
