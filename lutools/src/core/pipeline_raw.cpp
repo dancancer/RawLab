@@ -124,7 +124,8 @@ bool Pipeline::buildRawCacheWbKeys(
             state_->lensCorrection.profileID;
     }
     const int rawNoiseReduction = aiEnabled() ? 0 : state_->rawNoiseReduction;
-    outPreviewExposureKey = outFileKey + processingKey + lensKey;
+    // 预览锚点要与按拍摄白平衡渲染时的测光一致，后者带着当前 FBDD 档位；档位进键，切换后色温路径也会重新估计。
+    outPreviewExposureKey = outFileKey + processingKey + ":nr:" + std::to_string(rawNoiseReduction) + lensKey;
     outWbBaseKey = outFileKey + processingKey + ":" + std::to_string(static_cast<int>(state_->rawExposureMode)) +
         ":" + std::to_string(rawNoiseReduction) + lensKey;
     return true;
@@ -216,7 +217,7 @@ RenderStatus Pipeline::loadRawImage(
             anchorOptions.useCustomWhiteBalance = false;
             anchorOptions.useTemperatureWhiteBalance = false;
             anchorOptions.halfSize = halfSize;
-            anchorOptions.rawNoiseReduction = 0;
+            anchorOptions.rawNoiseReduction = rawNoiseReduction;
             anchorOptions.outputLinear = true;
             anchorOptions.outputAdobe = true;
             anchorOptions.lensDatabase = state_->lensDatabase;
