@@ -42,12 +42,16 @@ Mac、Windows、iOS、Android 编辑与 CLI 使用独立的处理身份。旧像
 采用基础调节 v3 (`lutools/docs/basic-controls-v3.md` in git history `079a60a7b`)的高光、阴影、对比度、黑白场、鲜艳度与氛围处理。
 曝光仍为线性光中的 EV 倍率，饱和度保留现有亮度与色差混合。
 版本 4 在版本 3 的基础上把普通三色 Bayer 的去马赛克换成 LibRaw 自带的 AAHD（`user_qual=12`），
+并在 RAW 前端加入捕获锐化（“RAW 细节优化”）：对普通三色 Bayer 与 X-Trans 的整幅解码默认开，
+可按照片用配方根字段 `raw_detail: "off"`（schema 23，RFB1 标签 `0x000B`）关闭，缺省即开；
+版本 1–3 拒绝该字段，像素不变。方法、顺序、适用范围与过曝保护见
+[色彩契约](color-contract.md#capture-sharpening-processing-version-4)。
 基础调节、氛围、C5 降噪、Sony 画幅和迁移语义都与版本 3 相同。
 非 Bayer 输入（X-Trans、四色 CFA、LinearRaw、Foveon）在所有版本下仍走 LibRaw 原有插值路径。
 Fuji SuperCCD（`fuji_width` 斜 45° 排列）是例外：LibRaw 自己的默认刻意避开 AHD 一族，
 我们也没有样张验证，所以版本 4 在这类传感器上仍用 VNG，与版本 3 相同。
 版本 4 尚未发布：发布前还会修改它的高光处理，所以四端客户端暂不新建或迁移到版本 4，
-在客户端切换之前它的像素可能变化，不能作为兼容基准。
+也还不读写 `raw_detail`，在客户端切换之前它的像素可能变化，不能作为兼容基准。
 未知成员、算法族、版本或质量档位均拒绝；不能退回默认并覆盖编辑库或批量日志。
 
 独立的 additive C setter `sony2fuji_session_set_processing_version` 接受
@@ -63,6 +67,7 @@ Fuji SuperCCD（`fuji_width` 斜 45° 排列）是例外：LibRaw 自己的默�
 统一配置，而不是分别猜测 RAW 与降噪的版本。
 
 RAW 解码、曝光锚点、降噪分析和结果缓存都必须包含相关处理版本，或在切换时完整失效。
+版本 4 的 `raw_detail` 只进入整幅解码的缓存键，不进入曝光锚点的键：锚点在锐化之前测得，两种变体共用。
 旧、新版本交替渲染不能命中对方的像素或噪声模型。精确预览与 FINAL/导出仍不得复用
 近似交互结果。
 版本 1 和 2 的 Sony RAW 保留 `v0.10.0` 的画幅，版本 3 和 4 使用完整有效区。

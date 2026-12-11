@@ -744,3 +744,26 @@ at defaults):
   with atomic rollback on malformed or out-of-range frames. No frozen
   `sony2fuji_session_set_*` setters are added.
 
+## v23: v4 RAW detail toggle (`raw_detail`)
+
+SDR [schema 23](edit-json-v23.schema.json) adds one optional recipe root field,
+`raw_detail: "on" | "off"`, for processing version 4 ("RAW detail", the
+front-end capture-sharpening stage defined in the
+[color contract](color-contract.md#capture-sharpening-processing-version-4)):
+
+- **Absent means on.** Version 4 recipes of every schema sharpen; only schema 23
+  can turn it off. The serializer writes the field only when it is `off` (and then
+  emits schema 23); otherwise it keeps the lowest compatible schema.
+- **Rejected** for processing versions 1–3, for `input.type: "raster"`, for any
+  value other than `"on"` / `"off"`, and by schemas before 23. Session JSON
+  (`sony2fuji_apply_params`) accepts the field under the same rules.
+- **Binary channel**: the SDR-only `RFB1` tag `RawDetail` (`0x000B`, `U32`, 0 = off,
+  1 = on) carries the same choice; full snapshots include it only when off, and a
+  state with detail off and a version other than 4 is rejected atomically. No
+  `sony2fuji_session_set_*` setter is added and the C `EditRecipe` ABI structs are
+  unchanged.
+- CLI capabilities list recipe version 23 and a `raw_detail` entry
+  (`recipe_min_version` 23, `processing_version` 4, modes `on`/`off`, default `on`).
+- Clients, persisted edit records and the GUI store still create version 1–3
+  records only; they adopt version 4 and this field together (WP1c).
+
