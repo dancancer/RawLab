@@ -7,6 +7,7 @@
  * thresholds, direction flags, YUV coefficients and gamma table.
  */
 #include <condition_variable>
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -485,6 +486,26 @@ private:
     }
   }
 
+  /*
+   * 上游在 int 里求色度差的平方和（evaluate_ahd 的 uvdiff 与方向判定的 gv/gh）。
+   * 强色差边缘上差值超过 46341 即有符号溢出，属未定义行为，结果随编译器、优化
+   * 级别和 -fwrapv 改变。这里改在 64 位里求和，比较结果在数学上正确；YUV 分量
+   * 远小于 2^28（rgb_cam 元素量级在千以下），平方和不会超出 int64。
+   */
+  static inline int64_t sq(int64_t v) { return v * v; }
+  static inline int64_t uv_distance(const int3 &a, const int3 &b)
+  {
+    return sq(int64_t(a[1]) - b[1]) + sq(int64_t(a[2]) - b[2]);
+  }
+  // ynr[0] 相对 ynr[before]、ynr[after] 的三通道二阶差平方和。
+  static inline int64_t curvature(const int3 *ynr, int before, int after)
+  {
+    int64_t sum = 0;
+    for (int c = 0; c < 3; ++c)
+      sum += sq(2 * int64_t(ynr[0][c]) - ynr[before][c] - ynr[after][c]);
+    return sum;
+  }
+
   // 上游 evaluate_ahd 的 homo 散射；计数只做加法，与散射顺序无关。
   void evaluate_homo(int i)
   {
@@ -494,20 +515,19 @@ private:
     {
       int3 *ynr;
       float ydiff[2][4];
-      int uvdiff[2][4];
+      int64_t uvdiff[2][4];
       for (int d = 0; d < 2; ++d)
       {
         ynr = &yuv[d][moff];
         for (int k = 0; k < 4; k++)
         {
           ydiff[d][k] = float(ABS(ynr[0][0] - ynr[hvdir[k]][0]));
-          uvdiff[d][k] = SQR(ynr[0][1] - ynr[hvdir[k]][1]) +
-                         SQR(ynr[0][2] - ynr[hvdir[k]][2]);
+          uvdiff[d][k] = uv_distance(ynr[0], ynr[hvdir[k]]);
         }
       }
       float yeps =
           MIN(MAX(ydiff[0][0], ydiff[0][1]), MAX(ydiff[1][2], ydiff[1][3]));
-      int uveps =
+      int64_t uveps =
           MIN(MAX(uvdiff[0][0], uvdiff[0][1]), MAX(uvdiff[1][2], uvdiff[1][3]));
       for (int d = 0; d < 2; d++)
       {
@@ -522,9 +542,7 @@ private:
               {
                 int hvd = m * hvdir[k];
                 if (ABS(ynr[0][0] - ynr[hvd][0]) < yeps &&
-                    SQR(ynr[0][1] - ynr[hvd][1]) +
-                            SQR(ynr[0][2] - ynr[hvd][2]) <
-                        uveps)
+                    uv_distance(ynr[0], ynr[hvd]) < uveps)
                 {
                   homo[d][moff + hvd]++;
                 }
@@ -566,34 +584,14 @@ private:
       }
       else
       {
-        int3 *ynr = &yuv[1][moff];
-        int gv = SQR(2 * ynr[0][0] - ynr[Pn][0] - ynr[Ps][0]);
-        gv += SQR(2 * ynr[0][1] - ynr[Pn][1] - ynr[Ps][1]) +
-              SQR(2 * ynr[0][2] - ynr[Pn][2] - ynr[Ps][2]);
-        ynr = &yuv[1][moff + Pn];
-        gv += (SQR(2 * ynr[0][0] - ynr[Pn][0] - ynr[Ps][0]) +
-               SQR(2 * ynr[0][1] - ynr[Pn][1] - ynr[Ps][1]) +
-               SQR(2 * ynr[0][2] - ynr[Pn][2] - ynr[Ps][2])) /
-              2;
-        ynr = &yuv[1][moff + Ps];
-        gv += (SQR(2 * ynr[0][0] - ynr[Pn][0] - ynr[Ps][0]) +
-               SQR(2 * ynr[0][1] - ynr[Pn][1] - ynr[Ps][1]) +
-               SQR(2 * ynr[0][2] - ynr[Pn][2] - ynr[Ps][2])) /
-              2;
-        ynr = &yuv[0][moff];
-        int gh = SQR(2 * ynr[0][0] - ynr[Pw][0] - ynr[Pe][0]);
-        gh += SQR(2 * ynr[0][1] - ynr[Pw][1] - ynr[Pe][1]) +
-              SQR(2 * ynr[0][2] - ynr[Pw][2] - ynr[Pe][2]);
-        ynr = &yuv[0][moff + Pw];
-        gh += (SQR(2 * ynr[0][0] - ynr[Pw][0] - ynr[Pe][0]) +
-               SQR(2 * ynr[0][1] - ynr[Pw][1] - ynr[Pe][1]) +
-               SQR(2 * ynr[0][2] - ynr[Pw][2] - ynr[Pe][2])) /
-              2;
-        ynr = &yuv[0][moff + Pe];
-        gh += (SQR(2 * ynr[0][0] - ynr[Pw][0] - ynr[Pe][0]) +
-               SQR(2 * ynr[0][1] - ynr[Pw][1] - ynr[Pe][1]) +
-               SQR(2 * ynr[0][2] - ynr[Pw][2] - ynr[Pe][2])) /
-              2;
+        const int3 *v = &yuv[1][moff];
+        const int64_t gv = curvature(v, Pn, Ps) +
+                           curvature(v + Pn, Pn, Ps) / 2 +
+                           curvature(v + Ps, Pn, Ps) / 2;
+        const int3 *h = &yuv[0][moff];
+        const int64_t gh = curvature(h, Pw, Pe) +
+                           curvature(h + Pw, Pw, Pe) / 2 +
+                           curvature(h + Pe, Pw, Pe) / 2;
         if (gv > gh)
           d = HOR;
         else
