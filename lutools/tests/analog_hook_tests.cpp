@@ -1353,6 +1353,61 @@ int runRoiHaloCase(const std::string& module) {
                 closeTo(view.value("roi_span_y", -1.0) / fullH, (ey1 - ey0) / fullH),
             label + ": ROI fields give the padded viewport's normalized position in the full frame");
     }
+
+    // 超过 6 MP 的块会先缩小再跑 Hook 1/2：引擎报告的 48 是缩小后块里的渲染像素，宿主要按缩小后的
+    // 全画幅查询，并按 1/比例 换回画布像素多留，否则视口边缘只剩约 48×比例 个渲染像素。
+    {
+        const std::string label = "downsampled >6 MP viewport";
+        const int bigW = 4000;
+        const int bigH = 3000;
+        const auto bigRgb = makeRasterRgb(bigW, bigH);
+        auto opts = rasterRenderOptions(bigRgb, bigW, bigH, RenderIntent::Preview);
+        opts.viewportRoi.enabled = true;
+        opts.viewportRoi.normX0 = 0.1;
+        opts.viewportRoi.normY0 = 0.1;
+        opts.viewportRoi.normX1 = 0.9;
+        opts.viewportRoi.normY1 = 0.9;
+        Pipeline pipe;
+        pipe.setGpuConfig(GpuMode::Off);
+        OwnedPixelBuffer out;
+        const RenderStatus status = pipe.renderWithOptions(opts, diffusionOnly.c_str(), &out);
+        require(status == RenderStatus::Ok, label + ": ROI preview renders, status " + std::to_string(int(status)));
+        const auto result = pipe.viewportRoiResult();
+        require(result.active, label + ": render took the viewport ROI path");
+        const double vx0 = result.nativeX0;
+        const double vy0 = result.nativeY0;
+        const double vx1 = result.nativeX1;
+        const double vy1 = result.nativeY1;
+        require((vx1 - vx0) * (vy1 - vy0) > 6000000.0, label + ": viewport alone exceeds 6 MP");
+        require(out.width < static_cast<uint32_t>(vx1 - vx0) && out.width <= opts.viewportRoi.maxOutputLongEdge,
+            label + ": output is downsampled to the long-edge cap");
+
+        const auto catalog = copyCatalogJson();
+        require(catalog.contains("last_view") && catalog.contains("last_halo_query"), label + ": Hook 1 ran");
+        const auto& view = catalog["last_view"];
+        const auto& query = catalog["last_halo_query"];
+        const double roiX0 = view.value("roi_x0", -1.0);
+        const double roiY0 = view.value("roi_y0", -1.0);
+        const double spanX = view.value("roi_span_x", -1.0);
+        const double spanY = view.value("roi_span_y", -1.0);
+        const double scaleX = view.value("width", 0) / spanX;
+        const double scaleY = view.value("height", 0) / spanY;
+        require(view.value("roi_active", 0) == 1 && scaleX < 0.999 && scaleY < 0.999,
+            label + ": Hook 1 ran on the downsampled block");
+        const double pads[4] = {vx0 - roiX0, vy0 - roiY0, roiX0 + spanX - vx1, roiY0 + spanY - vy1};
+        const double scales[4] = {scaleX, scaleY, scaleX, scaleY};
+        for (int i = 0; i < 4; ++i) {
+            const std::string side = label + " side " + std::to_string(i);
+            require(pads[i] * scales[i] >= kHalo - 0.5,
+                side + ": margin in the downsampled block covers the engine's 48 render pixels (canvas pad " +
+                std::to_string(pads[i]) + ", " + std::to_string(pads[i] * scales[i]) + " render px)");
+            require(pads[i] <= std::ceil(kHalo / scales[i]) + 1.0, side + ": margin is not over-reserved");
+        }
+        require(std::abs(query.value("full_width", 0) - bigW * scaleX) <= 2.0 &&
+                std::abs(query.value("full_height", 0) - bigH * scaleY) <= 2.0,
+            label + ": halo query uses the full frame at the downsampled render scale (got " +
+            std::to_string(query.value("full_width", 0)) + "x" + std::to_string(query.value("full_height", 0)) + ")");
+    }
     return 0;
 }
 

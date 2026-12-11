@@ -163,6 +163,12 @@ RenderStatus Pipeline::processPreviewRoi(
     const double candidateDownsampledScale = uniformOutScale < 0.999
         ? std::clamp(std::max(uniformOutScale * 1.15, 0.25), 0.25, 1.0)
         : 1.0;
+    auto computeWorkScale = [&](const RoiSubRect& rect) -> double {
+        if (uint64_t(rect.width()) * uint64_t(rect.height()) > 6000000ULL && candidateDownsampledScale < 0.999) {
+            return candidateDownsampledScale;
+        }
+        return 1.0;
+    };
 
     const int waveletHalo = c5Wavelet ? 140
         : ((state_->waveletDenoise.chroma > 0.0f && state_->waveletDenoise.coarse > 0.0f) ? 268 : 108);
@@ -185,17 +191,18 @@ RenderStatus Pipeline::processPreviewRoi(
     }
     nonWaveletHalo += computeLocalMaskRoiHalo(state_->localMasks, canvasW, canvasH);
     // 渲染时生效的 Analog 选项（没有引擎时两个阶段已按未启用处理）。Hook 1/2 的大半径柔光、光晕
-    // 会读到视口外，按引擎报告的支撑半径多留一圈；预留边以画布像素计，所以全画幅传画布尺寸。
+    // 会读到视口外，按引擎报告的支撑半径多留一圈。引擎按查询给出的全画幅尺寸报告渲染像素：
+    // 块按画布像素 1:1 渲染时传画布尺寸，结果直接就是画布像素；块要缩小时见下方的换算。
     const AnalogOptions roiAnalog = analogOptionsForRender(
         (state_->hasCommittedEditState || !state_->analog.isDefault() || local.analog.isDefault())
             ? state_->analog : local.analog);
     const float roiFocal35mm = (local.inputType == RenderInputType::Raw)
         ? rawCache_->rawFocal35mm
         : state_->displayFocal35mm();
+    const uint32_t analogPurpose = (local.intent == RenderIntent::Preview)
+        ? RAWLAB_ANALOG_PURPOSE_PREVIEW
+        : RAWLAB_ANALOG_PURPOSE_EXPORT;
     if (roiAnalog.active()) {
-        const uint32_t analogPurpose = (local.intent == RenderIntent::Preview)
-            ? RAWLAB_ANALOG_PURPOSE_PREVIEW
-            : RAWLAB_ANALOG_PURPOSE_EXPORT;
         nonWaveletHalo = std::max(nonWaveletHalo,
             analogRoiHaloPx(roiAnalog, canvasW, canvasH, roiFocal35mm, analogPurpose));
     }
@@ -213,6 +220,24 @@ RenderStatus Pipeline::processPreviewRoi(
             static_cast<double>(nonWaveletHalo + waveletHalo) / candidateDownsampledScale));
         if (scaledHalo > halo) {
             halo = scaledHalo;
+            srcRect = computeGeometrySourceBounds(canvasW, canvasH, state_->geometry,
+                plan.ox0, plan.oy0, plan.ox1, plan.oy1, halo);
+            if (srcRect.empty()) return RenderStatus::InvalidArgument;
+        }
+    }
+    // 块超过 6 MP 时会先按 candidateDownsampledScale 缩小，Hook 1/2 跑在缩小后的块上（CPU 链和 GPU 后端都是）。
+    // 引擎里以渲染像素计的项（高光恢复半径、锐度半径等）要按缩小后的全画幅尺寸查询，再按 1/比例 换回画布像素，
+    // 与画布尺度的结果取大。判定与下方 tileWorkScale 相同；污点修复合并源区域时只接受不超过 6 MP 的矩形，
+    // 不会让块跨过这个阈值。
+    if (roiAnalog.active() && computeWorkScale(srcRect) < 0.999) {
+        const double workScale = candidateDownsampledScale;
+        const int workW = std::max(1, static_cast<int>(std::lround(static_cast<double>(canvasW) * workScale)));
+        const int workH = std::max(1, static_cast<int>(std::lround(static_cast<double>(canvasH) * workScale)));
+        const int workHalo = analogRoiHaloPx(roiAnalog, workW, workH, roiFocal35mm, analogPurpose);
+        const int analogCanvasHalo = static_cast<int>(std::ceil(static_cast<double>(workHalo) / workScale));
+        const int neededHalo = std::max(nonWaveletHalo, analogCanvasHalo) + (waveletActive ? waveletHalo : 0);
+        if (neededHalo > halo) {
+            halo = neededHalo;
             srcRect = computeGeometrySourceBounds(canvasW, canvasH, state_->geometry,
                 plan.ox0, plan.oy0, plan.ox1, plan.oy1, halo);
             if (srcRect.empty()) return RenderStatus::InvalidArgument;
@@ -434,13 +459,6 @@ RenderStatus Pipeline::processPreviewRoi(
             roiPass.localMaskAnchors = localMaskAnchors.get();
         }
     }
-
-    auto computeWorkScale = [&](const RoiSubRect& rect) -> double {
-        if (uint64_t(rect.width()) * uint64_t(rect.height()) > 6000000ULL && candidateDownsampledScale < 0.999) {
-            return candidateDownsampledScale;
-        }
-        return 1.0;
-    };
 
     std::string roiWaveletBaseKey;
     RenderStatus waveletRectLoadStatus = RenderStatus::Ok;
