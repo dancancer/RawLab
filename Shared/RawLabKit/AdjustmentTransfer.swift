@@ -112,8 +112,16 @@ public enum AdjustmentTransferField: String, CaseIterable, Codable, Hashable {
         default: return nil
         }
     }
-    public static var legacyFields: Set<Self> { Set(allCases.filter { !$0.isHDROnly }) }
-    public static var common: Set<Self> { Set(legacyFields.filter { $0.group != "geometry" }) }
+    /// RawLab Analog 专属字段；没有注册 Analog 引擎的构建不在前台暴露，也不参与复制/套用。
+    public static let analogFields: Set<Self> = [.opticalDiffusion, .filmEmulsion]
+    public static var legacyFields: Set<Self> { legacyFields(analogAvailable: true) }
+    public static var common: Set<Self> { common(analogAvailable: true) }
+    public static func legacyFields(analogAvailable: Bool) -> Set<Self> {
+        Set(allCases.filter { !$0.isHDROnly && (analogAvailable || !analogFields.contains($0)) })
+    }
+    public static func common(analogAvailable: Bool) -> Set<Self> {
+        Set(legacyFields(analogAvailable: analogAvailable).filter { $0.group != "geometry" })
+    }
     public static let hdrCommon: Set<Self> = [.exposure, .contrast, .highlights, .shadows, .saturation, .hdrTemperature, .hdrTint]
     public static let hdrGeometry: Set<Self> = [.cropX, .cropY, .cropWidth, .cropHeight, .quarterTurns,
         .flipHorizontal, .flipVertical, .straighten, .perspectiveHorizontal, .perspectiveVertical]
@@ -203,7 +211,9 @@ public struct AdjustmentTransferScope: Equatable, Hashable {
         .init(kind: .custom(fields), includeMasks: includeMasks, includeHeal: includeHeal)
     }
     public static var standard: Self { .custom(AdjustmentTransferField.common) }
-    public static func standard(isHDR: Bool) -> Self { .custom(isHDR ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common) }
+    public static func standard(isHDR: Bool, analogAvailable: Bool = true) -> Self {
+        .custom(isHDR ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common(analogAvailable: analogAvailable))
+    }
     public var isCustom: Bool { if case .custom = kind { return true }; return false }
 }
 
@@ -943,13 +953,16 @@ public struct AdjustmentTransferContext {
     public var transferNotices: ((AdjustmentTransferNotice) -> Void)? = nil
     public var storesLookOnSettings: Bool, supportsAIDenoise: Bool, supportsRawDenoise: Bool, rejectsNonNeutralLensOnRaster: Bool, usesAsShotWhiteBalanceFromSettings: Bool
     public var neutralFilmID: String?
+    /// 是否注册了 Analog 引擎。为 false 时复制/套用都不包含物理柔光镜与胶片显影，目标上已有的值保持不动。
+    public var analogAvailable = true
 
     public init(identifier: String, isRaw: Bool, sourceIsHDR: Bool = false, sourceSupportsCameraHDR: Bool = false, sourceIsBayerHDR: Bool = false,
                 availableLookIDs: Set<String> = [], builtinLookIDs: [String: String] = [:], cameraTemperature: Double? = nil, cameraTint: Double? = nil,
                 defaultExposureMode: ExposureMode = .preview, hasUncommittedDraft: Bool = false, validateLensRequest: ((LensCorrectionSettings) throws -> Void)? = nil,
                 validateHDRCameraRequest: ((Adjustments) throws -> Void)? = nil, transferNotices: ((AdjustmentTransferNotice) -> Void)? = nil,
                 storesLookOnSettings: Bool = false, supportsAIDenoise: Bool = true, supportsRawDenoise: Bool = true, rejectsNonNeutralLensOnRaster: Bool = true,
-                usesAsShotWhiteBalanceFromSettings: Bool = true, neutralFilmID: String? = "") {
+                usesAsShotWhiteBalanceFromSettings: Bool = true, neutralFilmID: String? = "", analogAvailable: Bool = true) {
+        self.analogAvailable = analogAvailable
         self.identifier = identifier; self.isRaw = isRaw; self.sourceIsHDR = sourceIsHDR; self.sourceSupportsCameraHDR = sourceSupportsCameraHDR
         self.sourceIsBayerHDR = sourceIsBayerHDR; self.availableLookIDs = availableLookIDs; self.builtinLookIDs = builtinLookIDs
         self.cameraTemperature = cameraTemperature; self.cameraTint = cameraTint; self.defaultExposureMode = defaultExposureMode
@@ -1020,9 +1033,9 @@ public enum AdjustmentTransfer {
         let original = values(snapshot, context: context), neutral = values(PhotoEditState(settings: defaults, filmID: context.neutralFilmID), context: context)
         let selected: Set<Field>
         switch scope.kind {
-        case .all: selected = Field.legacyFields
-        case .custom(let fields): selected = fields
-        case .modified: selected = Set(Field.common.filter { original[$0.rawValue] != neutral[$0.rawValue] })
+        case .all: selected = Field.legacyFields(analogAvailable: context.analogAvailable)
+        case .custom(let fields): selected = context.analogAvailable ? fields : fields.subtracting(Field.analogFields)
+        case .modified: selected = Set(Field.common(analogAvailable: context.analogAvailable).filter { original[$0.rawValue] != neutral[$0.rawValue] })
         }
         let s = snapshot.settings
         let capturedMasks: LocalMaskStackSettings?
@@ -1393,11 +1406,11 @@ public enum AdjustmentTransfer {
         }
         if let pc = payload[.pointColor]?.pointColorSettings { settings.pointColorSettings = pc }
         if let sc = payload[.selectiveColor]?.selectiveColorSettings { settings.selectiveColorSettings = sc }
-        if let diffValue = payload[.opticalDiffusion] {
+        if context.analogAvailable, let diffValue = payload[.opticalDiffusion] {
             if diffValue == .null { settings.opticalDiffusion = nil }
             else if let decoded = diffValue.opticalDiffusionSettings { settings.opticalDiffusion = decoded.isDefault ? nil : decoded }
         }
-        if let filmValue = payload[.filmEmulsion] {
+        if context.analogAvailable, let filmValue = payload[.filmEmulsion] {
             if filmValue == .null { settings.filmEmulsion = nil }
             else if let decoded = filmValue.filmEmulsionSettings { settings.filmEmulsion = decoded.isDefault ? nil : decoded }
         }

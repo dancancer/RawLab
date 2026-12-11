@@ -306,6 +306,8 @@ public struct Adjustments: Equatable, Codable {
         stage4.bwMixer = nil
         stage4.photoEffects = nil
         stage4.filmOptics = nil
+        // film_emulsion 在 Stage 4 之后的 Hook 2 才生效，探针必须剥离；optical_diffusion 在 Hook 1（Stage 4 之前），保留。
+        stage4.filmEmulsion = nil
         stage4.sharpening = 0.0
         stage4.sharpenV2 = nil
         stage4.localMasks = nil
