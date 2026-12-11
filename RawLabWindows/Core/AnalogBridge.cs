@@ -138,11 +138,15 @@ public static class AnalogBridge
             if (!IsAvailable)
                 return (false, AnalogLicenseStatus.Unlicensed with { Reason = "unavailable" });
             var ok = TryActivateNative(token, out var status);
-            if (ok && status.Licensed)
+            if (!ok || !status.Licensed) return (false, status);
+            if (!WritePersistedTokenLocked(token))
             {
-                WritePersistedTokenLocked(token);
+                // 凭据库不可用时不留明文，也不让本次会话处于已授权状态。
+                try { _ = Native.sony2fuji_analog_clear_license(); }
+                catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
+                return (false, AnalogLicenseStatus.Unlicensed with { Reason = "credential_store_unavailable" });
             }
-            return (ok && status.Licensed, status);
+            return (true, status);
         }
     }
 
@@ -290,21 +294,27 @@ public static class AnalogBridge
 
     private static readonly byte[] DpapiEntropy = Encoding.UTF8.GetBytes("RawLab.Analog.OfflineLicense.v1");
 
-    private static string? ReadPersistedTokenLocked()
+    private static Func<byte[], byte[]?> SystemProtect => OperatingSystem.IsWindows() ? ProtectDpapi : static _ => null;
+    private static Func<byte[], byte[]?> SystemUnprotect => OperatingSystem.IsWindows() ? UnprotectDpapi : static _ => null;
+
+    internal static byte[]? ProtectForTests(byte[] input) => SystemProtect(input);
+    internal static byte[]? UnprotectForTests(byte[] input) => SystemUnprotect(input);
+
+    private static string? ReadPersistedTokenLocked() => ReadProtectedToken(ResolveLicenseFilePathLocked(), SystemUnprotect);
+
+    private static bool WritePersistedTokenLocked(string token) => TryWriteProtectedToken(ResolveLicenseFilePathLocked(), token, SystemProtect);
+
+    // 授权码只允许以系统凭据库（DPAPI）加密后落盘；解不开的文件（含遗留明文）一律删除并按未激活处理。
+    internal static string? ReadProtectedToken(string path, Func<byte[], byte[]?> unprotect)
     {
         try
         {
-            var path = ResolveLicenseFilePathLocked();
             if (!File.Exists(path)) return null;
             var raw = File.ReadAllBytes(path);
-            if (raw.Length == 0) return null;
-            if (OperatingSystem.IsWindows())
-            {
-                var unprotected = UnprotectDpapi(raw);
-                if (unprotected != null) return Encoding.UTF8.GetString(unprotected).Trim();
-            }
-            var plain = Encoding.UTF8.GetString(raw).Trim();
-            return plain.StartsWith("RLA1-", StringComparison.Ordinal) ? plain : null;
+            var token = raw.Length == 0 ? null : unprotect(raw) is { } bytes ? Encoding.UTF8.GetString(bytes).Trim() : null;
+            if (!string.IsNullOrEmpty(token)) return token;
+            File.Delete(path);
+            return null;
         }
         catch
         {
@@ -312,22 +322,25 @@ public static class AnalogBridge
         }
     }
 
-    private static void WritePersistedTokenLocked(string token)
+    // 加密失败即返回 false 且不写任何文件，调用方据此让激活失败；绝不降级写明文。
+    internal static bool TryWriteProtectedToken(string path, string token, Func<byte[], byte[]?> protect)
     {
+        string? tmp = null;
         try
         {
-            var path = ResolveLicenseFilePathLocked();
+            var payload = protect(Encoding.UTF8.GetBytes(token));
+            if (payload == null || payload.Length == 0) return false;
             var dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            var utf8 = Encoding.UTF8.GetBytes(token);
-            var payload = OperatingSystem.IsWindows() ? (ProtectDpapi(utf8) ?? utf8) : utf8;
-            var tmp = path + ".tmp." + Guid.NewGuid().ToString("N")[..8];
+            tmp = path + ".tmp." + Guid.NewGuid().ToString("N")[..8];
             File.WriteAllBytes(tmp, payload);
             File.Move(tmp, path, overwrite: true);
+            return true;
         }
         catch
         {
-            // Non-fatal: active session remains licensed in memory.
+            try { if (tmp != null) File.Delete(tmp); } catch { }
+            return false;
         }
     }
 
