@@ -7,7 +7,9 @@ import SwiftUI
 
 extension RawEditorViewModel {
     /// 开源构建没有 Analog 引擎，前台不暴露物理柔光镜/胶片显影（数据保持原样）。
-    var adjustmentAnalogAvailable: Bool { AnalogBridge.isAvailable }
+    var adjustmentAnalogAvailable: Bool { Self.analogAvailabilityOverride ?? AnalogBridge.isAvailable }
+    /// 仅测试用：模拟“已注册 Analog 引擎”的宿主。
+    static var analogAvailabilityOverride: Bool?
 
     func adjustmentTransferFields(for settings: RawSettings) -> Set<AdjustmentTransferField> {
         settings.isHDREditing ? AdjustmentTransferField.hdrTransferFields(cameraRAW: sourceSupportsCameraHDR && !sourceIsProRAW)

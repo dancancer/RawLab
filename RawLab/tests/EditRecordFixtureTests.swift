@@ -1079,7 +1079,7 @@ struct Harness {
                     let url = try touchPhoto(tempRoot, name: "c-rst-\(id).ARW")
                     try store.save(url, state: built)
                     eval(id) {
-                        let ctx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, cameraTemperature: 5400, cameraTint: -4)
+                        let ctx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, cameraTemperature: 5400, cameraTint: -4, analogAvailable: true)
                         let resetRes = EditorAdjustmentRules.prepareReset(.all, snapshot: built, context: ctx)
                         guard case .candidate(let resetState, _) = resetRes else {
                             throw ExpectationMismatch.mismatch("\(id): expected .candidate from prepareReset(.all)")

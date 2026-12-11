@@ -5,7 +5,7 @@ import XCTest
 final class IOSHDRModelTests: XCTestCase {
     private func resetAll(
         _ settings: RawSettings,
-        context: EditorAdjustmentContext = .init(isRaw: false, defaultExposureMode: .sensor),
+        context: EditorAdjustmentContext = .init(isRaw: false, defaultExposureMode: .sensor, analogAvailable: true),
         file: StaticString = #filePath,
         line: UInt = #line
     ) -> RawSettings {
@@ -146,7 +146,7 @@ final class IOSHDRModelTests: XCTestCase {
             hdrFromEffect.isHDREditing && restoredEffect.effectSettings.vignetteMidpoint == 60,
             "HDR switch did not preserve the SDR effect"
         )
-        let context = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor)
+        let context = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, analogAvailable: true)
         var modeSource = RawSettings.default; modeSource.exposure = 1; modeSource.proRAWDecodeVersion = 2
         var modeHDR = try modeSource.withHDRMode(true, sourceIsHDR: true)
         AdjustmentKind.exposure.setValue(2, in: &modeHDR)

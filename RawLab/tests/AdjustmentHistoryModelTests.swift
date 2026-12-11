@@ -127,6 +127,7 @@ struct AdjustmentHistoryModelTests {
         try IOSBatchFlowModelChecks.launchRequests(directory: directory)
         try recentLookHistory(directory: directory)
         try processingMigrationReset(directory: directory)
+        try analogResetHostChecks(directory: directory)
         print("PASS: native adjustment history model (\(checks) assertions)")
     }
 
@@ -530,6 +531,52 @@ struct AdjustmentHistoryModelTests {
                       "real RAW lens preflight runs inspect_lens_v2 with 0 sony2fuji_process decodes")
         }
 
+    }
+
+    /// 复位走宿主入口（RawEditorViewModel 的复位事务）：没有 Analog 引擎时已保存的 Analog 数据必须原样保留。
+    private static func analogResetHostChecks(directory: URL) throws {
+        defer { RawEditorViewModel.analogAvailabilityOverride = nil }
+        for available in [false, true] {
+            RawEditorViewModel.analogAvailabilityOverride = available
+            for scope in [EditorAdjustmentScope.all, .group(.looks)] {
+                let store = try EditPersistence(directory: directory.appendingPathComponent("analog-reset-\(available)-\(scope)"))
+                let model = RawEditorViewModel(editPersistence: store)
+                let source = directory.appendingPathComponent("analog-reset.png")
+                try Data([1, 2, 3, 4]).write(to: source)
+                model.sourceFile = .externallyManaged(source)
+                model.sourceIdentity = PhotoIdentity(resourceIdentifier: "analog-reset-asset", contentIdentifier: "analog-reset-bytes")
+                model.sourceKind = .raw
+                model.hasImage = true
+                var settings = RawSettings.default
+                var diffusion = OpticalDiffusionSettings(); diffusion.enabled = true; diffusion.intensity = 1.5
+                var film = FilmEmulsionSettings(); film.enabled = true; film.stock = "Portra 400"
+                settings.opticalDiffusionSettings = diffusion
+                settings.filmEmulsionSettings = film
+                settings.exposure = 0.7
+                let draft = EditorDraftSnapshot(geometry: nil, lens: nil, tool: .film)
+                let revision = UUID()
+                let result = model.prepareReset(scope, settings: settings, revision: revision, draft: draft)
+                if !available && scope == .group(.looks) {
+                    guard case .unchanged = result else {
+                        throw NSError(domain: "looks-group reset without an engine must be unchanged", code: 1)
+                    }
+                    try check(true, "looks-group reset without an engine changes nothing and keeps Analog data")
+                    continue
+                }
+                guard case .prepared(let prepared) = result,
+                      let state = model.commitReset(prepared, settings: settings, revision: revision, draft: draft) else {
+                    throw NSError(domain: "analog reset must commit (available=\(available), scope=\(scope))", code: 1)
+                }
+                if available {
+                    try check(state.settings.opticalDiffusion == nil && state.settings.filmEmulsion == nil,
+                              "iOS reset clears Analog when the engine is registered (scope=\(scope))")
+                } else {
+                    try check(state.settings.opticalDiffusionSettings == diffusion && state.settings.filmEmulsionSettings == film,
+                              "iOS reset keeps saved Analog data without an engine (scope=\(scope))")
+                }
+                if scope == .all { try check(state.settings.exposure == 0, "iOS all-reset still clears other fields") }
+            }
+        }
     }
 
     private static func processingMigrationReset(directory: URL) throws {

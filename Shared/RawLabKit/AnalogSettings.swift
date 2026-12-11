@@ -522,3 +522,12 @@ public struct AnalogLicenseStatus: Codable, Equatable, Sendable {
         case currentMajor = "current_major"
     }
 }
+
+extension Adjustments {
+    /// 已启用 Analog（柔光或胶片任一）时，缩略图缓存键要区分引擎是否可用：没有引擎时渲染会跳过这两个阶段。
+    /// 其他照片的键保持原样，避免全部缩略图失效。
+    public func previewCacheAdjustments(_ encodedState: Data, analogAvailable: Bool) -> Data {
+        guard opticalDiffusionSettings.enabled || filmEmulsionSettings.enabled else { return encodedState }
+        return encodedState + Data("|analogAvailable=\(analogAvailable)".utf8)
+    }
+}

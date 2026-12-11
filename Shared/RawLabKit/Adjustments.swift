@@ -478,7 +478,8 @@ public struct Adjustments: Equatable, Codable {
 
     @discardableResult public mutating func clearMasterRecipe(isRaw: Bool = true) -> Bool {
         guard masterRecipeID != nil else { return true }
-        let ctx = EditorAdjustmentContext(isRaw: isRaw, defaultExposureMode: exposureMode, neutralFilmID: "")
+        // 只拆开配方，不涉及 Analog 字段，可用性不影响结果。
+        let ctx = EditorAdjustmentContext(isRaw: isRaw, defaultExposureMode: exposureMode, neutralFilmID: "", analogAvailable: true)
         guard var independent = try? detachingRecipeForReset(context: ctx) else { return false }
         independent.strength = strength; self = independent; return true
     }

@@ -469,7 +469,7 @@ final class EditRecordPersistenceTests: XCTestCase {
         var settings = sampleMacAdjustmentsFull()
         settings.hdrCameraAIEnabled = true
         let snapshot = MacPhotoEditState(settings: settings, filmID: "velvia")
-        let context = MacEditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "")
+        let context = MacEditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "", analogAvailable: true)
         guard case .candidate(let resetCandidate) = MacEditorAdjustmentRules.prepareReset(scope: .all, snapshot: snapshot, context: context) else {
             XCTFail("Expected reset candidate")
             return
@@ -1031,15 +1031,15 @@ final class EditRecordPersistenceTests: XCTestCase {
             let path = "/tmp/parity-sample.\(ext)"
             let url = URL(fileURLWithPath: path)
             XCTAssertTrue(PhotoInputClassification.isRasterInput(url), "\(ext) should be classified as raster")
-            XCTAssertNil(MacEditPersistence.editedRevision(for: sensorState, atPath: path),
+            XCTAssertNil(MacEditPersistence.editedRevision(for: sensorState, atPath: path, analogAvailable: true),
                          "Neutral .sensor state should be unedited for \(ext)")
-            XCTAssertNotNil(MacEditPersistence.editedRevision(for: modifiedState, atPath: path),
+            XCTAssertNotNil(MacEditPersistence.editedRevision(for: modifiedState, atPath: path, analogAvailable: true),
                             "Exposure-modified state should have editedRevision for \(ext)")
         }
 
         let rawPath = "/tmp/parity-sample.arw"
         XCTAssertFalse(PhotoInputClassification.isRasterInput(URL(fileURLWithPath: rawPath)))
-        XCTAssertNotNil(MacEditPersistence.editedRevision(for: sensorState, atPath: rawPath),
+        XCTAssertNotNil(MacEditPersistence.editedRevision(for: sensorState, atPath: rawPath, analogAvailable: true),
                         "RAW .sensor state differs from default .preview")
     }
 

@@ -346,6 +346,16 @@ struct Sony2FujiProcessor {
         try check(IOSPhotoPreviewPlan.isEdited(analogRecord, isRaw: false, isX3f: false), "Analog-only photo is edited with an Analog engine")
         let rawRecord = try await library.record(for: editedID, isX3f: editedRecent.isX3f, editDirectory: editsDir)
         let plan = try IOSPhotoPreviewPlan(source: editedSource, record: rawRecord, look: nil)
+        let analogKeyRecord = PhotoEditRecord(identity: rawRecord.identity, state: PhotoEditState(settings: analogOnlySettings))
+        IOSPhotoPreviewPlan.analogAvailable = true
+        let analogKeyOn = try IOSPhotoPreviewPlan(source: editedSource, record: analogKeyRecord, look: nil).key
+        let plainKeyOn = try IOSPhotoPreviewPlan(source: editedSource, record: rawRecord, look: nil).key
+        IOSPhotoPreviewPlan.analogAvailable = false
+        let analogKeyOff = try IOSPhotoPreviewPlan(source: editedSource, record: analogKeyRecord, look: nil).key
+        let plainKeyOff = try IOSPhotoPreviewPlan(source: editedSource, record: rawRecord, look: nil).key
+        IOSPhotoPreviewPlan.analogAvailable = true
+        try check(analogKeyOn != analogKeyOff, "thumbnail cache key differs by engine availability when Analog is enabled")
+        try check(plainKeyOn == plainKeyOff, "thumbnail cache key is unchanged by engine availability without enabled Analog")
         try check(plan.settings.aiDenoiseEnabled == false &&
                   plan.settings.lensSettings.isEnabled == false &&
                   plan.settings.lensCorrection?.profileID == "sigma-35" &&

@@ -56,7 +56,7 @@ final class RawEditorViewModel {
     @Published var settings = RawSettings.default
     @Published var draft: EditorToolDraft?
     var context = EditorAdjustmentContext(isRaw: true, defaultExposureMode: RawSettings.default.exposureMode,
-                                          cameraTemperature: 5500, cameraTint: 0)
+                                          cameraTemperature: 5500, cameraTint: 0, analogAvailable: true)
     var requestedScopes: [EditorAdjustmentScope] = []
 
     var effectiveSettings: RawSettings {

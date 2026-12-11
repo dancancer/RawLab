@@ -157,3 +157,25 @@ extension AnalogAvailabilityTests {
         return nil
     }
 }
+
+final class AnalogPreviewCacheKeyTests: XCTestCase {
+    func testKeyOnlyChangesWithAvailabilityWhenAnalogEnabled() {
+        let encoded = Data("state".utf8)
+        var enabled = Adjustments()
+        var diff = OpticalDiffusionSettings(); diff.enabled = true
+        enabled.opticalDiffusionSettings = diff
+        XCTAssertNotEqual(enabled.previewCacheAdjustments(encoded, analogAvailable: true),
+                          enabled.previewCacheAdjustments(encoded, analogAvailable: false))
+        var film = Adjustments()
+        var f = FilmEmulsionSettings(); f.enabled = true
+        film.filmEmulsionSettings = f
+        XCTAssertNotEqual(film.previewCacheAdjustments(encoded, analogAvailable: true),
+                          film.previewCacheAdjustments(encoded, analogAvailable: false))
+        var disabledButNonDefault = Adjustments()
+        var d = OpticalDiffusionSettings(); d.intensity = 2
+        disabledButNonDefault.opticalDiffusionSettings = d
+        XCTAssertEqual(disabledButNonDefault.previewCacheAdjustments(encoded, analogAvailable: true), encoded)
+        XCTAssertEqual(disabledButNonDefault.previewCacheAdjustments(encoded, analogAvailable: false), encoded)
+        XCTAssertEqual(Adjustments().previewCacheAdjustments(encoded, analogAvailable: false), encoded)
+    }
+}

@@ -45,7 +45,7 @@ struct MacPhotoPreviewPlan {
     }
 
     static func editedRevision(for state: MacPhotoEditState?, atPath path: String) -> String? {
-        MacEditPersistence.editedRevision(for: state, atPath: path)
+        MacEditPersistence.editedRevision(for: state, atPath: path, analogAvailable: analogAvailable)
     }
 
     static func editedRevision(for record: MacPhotoEditRecord) -> PhotoThumbnails.EditedRevision? {
@@ -93,7 +93,7 @@ struct MacPhotoPreviewPlan {
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
         let cacheKey = PhotoPreviewCacheKey(
             identity: try encoder.encode(record.identity),
-            adjustments: try encoder.encode(state),
+            adjustments: state.settings.previewCacheAdjustments(try encoder.encode(state), analogAvailable: Self.analogAvailable),
             resources: encodedResources,
             edge: Self.edge
         )

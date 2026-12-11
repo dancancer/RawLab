@@ -74,7 +74,7 @@ final class AnalogSettingsTests: XCTestCase {
 
         // EditorAdjustmentRules recognizes Analog modifications for Reset All and .group(.looks).
         let snap = PhotoEditState(settings: settings, filmID: nil)
-        let ctx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "")
+        let ctx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "", analogAvailable: true)
         XCTAssertTrue(EditorAdjustmentRules.isModified(.all, snapshot: snap, context: ctx))
         XCTAssertTrue(EditorAdjustmentRules.isModified(.group(.looks), snapshot: snap, context: ctx))
         if case let .candidate(looksReset, _) = EditorAdjustmentRules.prepareReset(.group(.looks), snapshot: snap, context: ctx) {

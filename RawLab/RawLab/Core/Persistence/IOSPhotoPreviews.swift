@@ -71,7 +71,8 @@ struct IOSPhotoPreviewPlan {
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
         let cacheKey = PhotoPreviewCacheKey(
             identity: try encoder.encode(stable),
-            adjustments: try encoder.encode(state.withUpdatedAt(Date(timeIntervalSince1970: 0))),
+            adjustments: state.settings.previewCacheAdjustments(
+                try encoder.encode(state.withUpdatedAt(Date(timeIntervalSince1970: 0))), analogAvailable: Self.analogAvailable),
             resources: encodedResources,
             edge: Self.edge
         )

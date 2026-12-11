@@ -17,6 +17,7 @@ struct RawLabMacApp: App {
     init() {
         RawLabNativeBootstrap.registerAll()
         MacPhotoPreviewPlan.analogAvailable = AnalogBridge.isAvailable
+        MacEditPersistence.analogAvailable = AnalogBridge.isAvailable
         SystemMenuLanguage.apply(UserDefaults.standard.string(forKey: L10n.preferenceKey))
         MacBatchExportEnvironment.defaultX3fMode = RenderEngine.x3fDefaultMode(for:)
         let args = CommandLine.arguments

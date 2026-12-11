@@ -255,7 +255,7 @@ final class InspectorExpansionPolicyTests: XCTestCase {
     }
 
     func testHalationAndBloomResetAndSummaryAreFirstClassTools() {
-        let ctx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, cameraTemperature: 5500, cameraTint: 0, neutralFilmID: "")
+        let ctx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, cameraTemperature: 5500, cameraTint: 0, neutralFilmID: "", analogAvailable: true)
         var settings = Adjustments.default
         settings.exposureMode = .preview
         settings.temperature = 5500

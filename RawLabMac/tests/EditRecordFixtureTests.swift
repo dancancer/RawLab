@@ -1152,7 +1152,7 @@ struct Harness {
 
                     eval(id) {
                         let loadedBefore = try MacEditPersistence(directory: dir).state(for: url)!
-                        let ctx = MacEditorAdjustmentContext(isRaw: isRaw, defaultExposureMode: .preview, neutralFilmID: "")
+                        let ctx = MacEditorAdjustmentContext(isRaw: isRaw, defaultExposureMode: .preview, neutralFilmID: "", analogAvailable: true)
                         guard case .candidate(let resetState) = MacEditorAdjustmentRules.prepareReset(scope: .all, snapshot: loadedBefore, context: ctx) else {
                             throw ExpectationMismatch.mismatch("\(id): expected reset candidate")
                         }
@@ -1165,7 +1165,7 @@ struct Harness {
                         try check(approx(after.settings.hdr?.exposure ?? -99, -0.5), "\(id): dormant HDR exposure preserved")
 
                         let loadedAIBefore = try MacEditPersistence(directory: dirAI).state(for: urlAI)!
-                        let aiCtx = MacEditorAdjustmentContext(isRaw: aiIsRaw, defaultExposureMode: .preview, neutralFilmID: "")
+                        let aiCtx = MacEditorAdjustmentContext(isRaw: aiIsRaw, defaultExposureMode: .preview, neutralFilmID: "", analogAvailable: true)
                         guard case .candidate(let resetAIState) = MacEditorAdjustmentRules.prepareReset(scope: .all, snapshot: loadedAIBefore, context: aiCtx) else {
                             throw ExpectationMismatch.mismatch("\(id): expected reset candidate for camera-AI record")
                         }

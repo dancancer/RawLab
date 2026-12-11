@@ -83,15 +83,16 @@ public struct EditorAdjustmentContext: Sendable {
 
     public init(isRaw: Bool, defaultExposureMode: ExposureMode, cameraTemperature: Double? = nil,
                 cameraTint: Double? = nil, neutralFilmID: String? = nil, requireCameraWhiteBalanceForColorReset: Bool = true,
-                analogAvailable: Bool = true) {
+                analogAvailable: Bool) {
         self.analogAvailable = analogAvailable
         self.isRaw = isRaw; self.defaultExposureMode = defaultExposureMode
         self.cameraTemperature = cameraTemperature; self.cameraTint = cameraTint
         self.neutralFilmID = neutralFilmID; self.requireCameraWhiteBalanceForColorReset = requireCameraWhiteBalanceForColorReset
     }
 
-    public init(isRaw: Bool, defaultExposureMode: ExposureMode, neutralFilmID: String) {
-        self.init(isRaw: isRaw, defaultExposureMode: defaultExposureMode, neutralFilmID: neutralFilmID, requireCameraWhiteBalanceForColorReset: false)
+    public init(isRaw: Bool, defaultExposureMode: ExposureMode, neutralFilmID: String, analogAvailable: Bool) {
+        self.init(isRaw: isRaw, defaultExposureMode: defaultExposureMode, neutralFilmID: neutralFilmID,
+                  requireCameraWhiteBalanceForColorReset: false, analogAvailable: analogAvailable)
     }
 }
 
