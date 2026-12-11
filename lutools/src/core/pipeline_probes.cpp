@@ -300,20 +300,25 @@ struct ProbeWindow {
 };
 
 // 吸管窗口按调用方请求输出尺寸下的像素计：缩小预览上的一个像素对应全分辨率里的一整块，两个方向各按各的比例。
-// 只取全分辨率中心几个像素时，暗部纹理和去马赛克会让结果偏离看到的颜色，应用后再取样也会来回跳。
+// 目标输出尺寸按全分辨率（含几何变换后的原生尺寸）计算，再换算到当前采样缓存的像素尺度，
+// 这样半尺寸交互 RAW 代理在 Native / LimitLongEdge / 高倍率 FitLongEdge 下不会把窗口放大两倍，
+// 同时不改变常规 FitLongEdge 或全尺寸缓存的行为。
 // 每个方向最多取 kMaxSamplesPerAxis 个点，目标尺寸极小时也不会同步遍历整张图。
-ProbeWindow probeWindow(const RenderParams& request, int half, int cx, int cy, int width, int height) {
+ProbeWindow probeWindow(const RenderParams& request, int half, int cx, int cy,
+                        int width, int height, int nativeWidth, int nativeHeight) {
     constexpr int64_t kMaxSamplesPerAxis = 128;
     double scaleX = 1.0, scaleY = 1.0;
+    const int refWidth = std::max(width, nativeWidth);
+    const int refHeight = std::max(height, nativeHeight);
     uint32_t targetWidth = 0, targetHeight = 0;
-    if (computeTargetSize(request, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+    if (computeTargetSize(request, static_cast<uint32_t>(refWidth), static_cast<uint32_t>(refHeight),
                           &targetWidth, &targetHeight) == RenderStatus::Ok && targetWidth > 0 && targetHeight > 0) {
-        scaleX = std::max(1.0, double(width) / targetWidth);
-        scaleY = std::max(1.0, double(height) / targetHeight);
+        scaleX = double(width) / std::min<double>(targetWidth, refWidth);
+        scaleY = double(height) / std::min<double>(targetHeight, refHeight);
     }
     auto axis = [&](double scale, int center, int extent, int& first, int& last, int& step) {
         // 半径可能大于图像边长（如 5x5 窗口遇到 1 像素宽），先取下限再按边长封顶，不能交给上下限颠倒的 clamp。
-        const auto reach = static_cast<int64_t>(std::min(std::max(double(half), std::floor((half + 0.5) * scale)), double(extent)));
+        const auto reach = static_cast<int64_t>(std::min(std::max(0.0, std::floor((half + 0.5) * scale)), double(extent)));
         first = static_cast<int>(std::max<int64_t>(0, int64_t(center) - reach));
         last = static_cast<int>(std::min<int64_t>(int64_t(extent) - 1, int64_t(center) + reach));
         const int64_t span = int64_t(last) - first + 1;
@@ -384,7 +389,10 @@ RenderStatus Pipeline::sampleWbProbe(
             const auto reader = [&](int sx, int sy) { return rawCache_->rawCache.at(sx, sy); };
             const int cx = static_cast<int>(std::lround(double(query.normX) * (outW - 1)));
             const int cy = static_cast<int>(std::lround(double(query.normY) * (outH - 1)));
-            const auto window = probeWindow(sizing, half, cx, cy, outW, outH);
+            const int nativeRawW = rawCache_->rawNativeSize.first > 0 ? rawCache_->rawNativeSize.first : rawCache_->rawCache.width;
+            const int nativeRawH = rawCache_->rawNativeSize.second > 0 ? rawCache_->rawNativeSize.second : rawCache_->rawCache.height;
+            const auto nativeOutSize = geometryOutputSize(nativeRawW, nativeRawH, state_->geometry);
+            const auto window = probeWindow(sizing, half, cx, cy, outW, outH, nativeOutSize.first, nativeOutSize.second);
             const auto adobeToSrgb = ColorConverter::getConversionMatrix(ColorSpace::AdobeRGB, ColorSpace::sRGB);
             const float invBaseline = 1.0f / std::exp2(rawCache_->cachedBaselineEv);
 
@@ -475,7 +483,7 @@ RenderStatus Pipeline::sampleWbProbe(
         const auto reader = [&](int sx, int sy) { return image.at(sx, sy); };
         const int cx = static_cast<int>(std::lround(double(query.normX) * (outW - 1)));
         const int cy = static_cast<int>(std::lround(double(query.normY) * (outH - 1)));
-        const auto window = probeWindow(sizing, half, cx, cy, outW, outH);
+        const auto window = probeWindow(sizing, half, cx, cy, outW, outH, outW, outH);
 
         double sumR = 0.0, sumG = 0.0, sumB = 0.0;
         for (int64_t row = window.y0; row <= window.y1; row += window.stepY) {
