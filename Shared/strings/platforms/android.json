@@ -8227,6 +8227,428 @@
       "formats": [],
       "source": "放大 · 点按还原",
       "types": []
+    },
+    "analog_activate_pro_cta": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "激活 Pro 授权…",
+      "types": []
+    },
+    "analog_acutance_amount": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "化学锐度",
+      "types": []
+    },
+    "analog_acutance_radius": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "邻近效应半径",
+      "types": []
+    },
+    "analog_acutance_ringing": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "边缘过冲",
+      "types": []
+    },
+    "analog_acutance_toggle": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "化学边缘锐度（Acutance）[Pro]",
+      "types": []
+    },
+    "analog_darkroom_title": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "光学暗房",
+      "types": []
+    },
+    "analog_diffusion_advanced": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "高级柔光参数",
+      "types": []
+    },
+    "analog_diffusion_intensity": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "柔光强度",
+      "types": []
+    },
+    "analog_edge_mirrored": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "镜像",
+      "types": []
+    },
+    "analog_edge_mode": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "边缘边界",
+      "types": []
+    },
+    "analog_edge_repeated": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "重复",
+      "types": []
+    },
+    "analog_edge_vignette": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "暗角",
+      "types": []
+    },
+    "analog_export_license_required": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "当前光学暗房配方需要 RawLab Analog Pro 离线授权才能导出。",
+      "types": []
+    },
+    "analog_film_advanced": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "高级胶片参数",
+      "types": []
+    },
+    "analog_film_emulsion": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "胶片显影",
+      "types": []
+    },
+    "analog_film_exposure": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "曝光密度补偿",
+      "types": []
+    },
+    "analog_film_format": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "片幅",
+      "types": []
+    },
+    "analog_film_stock": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "胶片乳剂",
+      "types": []
+    },
+    "analog_film_strength": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "显影强度",
+      "types": []
+    },
+    "analog_filter_family": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "滤镜系列",
+      "types": []
+    },
+    "analog_filter_grade": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "档位",
+      "types": []
+    },
+    "analog_focal_default": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "等效焦距：自动读取 EXIF（默认 50mm）",
+      "types": []
+    },
+    "analog_focal_exif": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "等效焦距：{0}mm（自动 EXIF）",
+      "types": [
+        "d"
+      ]
+    },
+    "analog_focal_length": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "焦距",
+      "types": []
+    },
+    "analog_focal_manual": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "等效焦距：{0}mm（手动覆盖）",
+      "types": [
+        "d"
+      ]
+    },
+    "analog_grain_amount": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "颗粒强度",
+      "types": []
+    },
+    "analog_grain_exposure_coupling": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "曝光联动强度",
+      "types": []
+    },
+    "analog_grain_iso": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "颗粒 ISO 覆盖",
+      "types": []
+    },
+    "analog_grain_iso_manual": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "当前：ISO {0}（手动）",
+      "types": [
+        "d"
+      ]
+    },
+    "analog_grain_iso_native": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "当前：ISO {0}（原生）",
+      "types": [
+        "d"
+      ]
+    },
+    "analog_grain_toggle": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "三向耦合银盐颗粒",
+      "types": []
+    },
+    "analog_halation_amount": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "光晕强度",
+      "types": []
+    },
+    "analog_halation_radius": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "扩散半径",
+      "types": []
+    },
+    "analog_halation_threshold": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "触发阈值",
+      "types": []
+    },
+    "analog_halation_toggle": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "片基红橙光晕（Halation）",
+      "types": []
+    },
+    "analog_has_free": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "含免费",
+      "types": []
+    },
+    "analog_highlight_boost": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "高光辉光增强",
+      "types": []
+    },
+    "analog_highlight_recovery": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "高光色相恢复（削波灯源着色）",
+      "types": []
+    },
+    "analog_lab_density": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "印相密度 [Pro]",
+      "types": []
+    },
+    "analog_lab_separation": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "色彩分离 [Pro]",
+      "types": []
+    },
+    "analog_lab_vibrance": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "印相鲜艳度 [Pro]",
+      "types": []
+    },
+    "analog_license_activate": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "离线激活",
+      "types": []
+    },
+    "analog_license_activated_ok": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "离线授权验证成功，已解锁全部 Analog Pro 配方导出。",
+      "types": []
+    },
+    "analog_license_active": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "Analog Pro 已激活",
+      "types": []
+    },
+    "analog_license_clear": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "移除授权",
+      "types": []
+    },
+    "analog_license_cleared_ok": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "已移除当前设备的 Analog Pro 离线授权。",
+      "types": []
+    },
+    "analog_license_dialog_desc": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "所有 52 档物理柔光与 20 款胶片乳剂均支持完整交互预览，精选 2+2 免费配方可直接导出；激活离线 Pro 授权后解锁全部 52+20 配方与高阶暗房导出，全程本地 Ed25519 验签，无需联网。",
+      "types": []
+    },
+    "analog_license_dialog_title": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "RawLab Analog Pro 离线授权",
+      "types": []
+    },
+    "analog_license_empty_error": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "请先粘贴离线授权码（以 RLA1- 开头）。",
+      "types": []
+    },
+    "analog_license_failed": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "授权验证失败：{0}",
+      "types": [
+        "s"
+      ]
+    },
+    "analog_license_free_cta": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "免费体验版 · 激活 Pro",
+      "types": []
+    },
+    "analog_license_paste_label": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "粘贴离线授权码（RLA1-...）",
+      "types": []
+    },
+    "analog_license_status_active_detail": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s",
+        "%2$s"
+      ],
+      "source": "授权用户：{0} · 覆盖主版本：{1}",
+      "types": [
+        "s",
+        "s"
+      ]
+    },
+    "analog_license_status_free_detail": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "当前仅免费 2+2 配方可导出，全部 52+20 配方可实时预览。",
+      "types": []
+    },
+    "analog_manual_focal_toggle": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "手动指定等效焦距",
+      "types": []
+    },
+    "analog_optical_diffusion": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "物理柔光镜",
+      "types": []
+    },
+    "analog_print_auto": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "自动匹配",
+      "types": []
+    },
+    "analog_print_none": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "无印片纸（负片直出）",
+      "types": []
+    },
+    "analog_print_profile": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "印片纸 / 扩印",
+      "types": []
+    },
+    "analog_pro_export_notice": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "当前包含 Pro 配方或高阶暗房参数：交互预览完整可用，导出需激活离线 Pro 授权。",
+      "types": []
+    },
+    "analog_recovery_radius": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "恢复采样半径",
+      "types": []
+    },
+    "analog_recovery_saturation": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "恢复饱和度",
+      "types": []
+    },
+    "analog_reset_all": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "重置光学暗房",
+      "types": []
+    },
+    "analog_stage_diffusion": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "1. 物理柔光镜",
+      "types": []
+    },
+    "analog_stage_film": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "2. 胶片显影",
+      "types": []
+    },
+    "analog_tier_free": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "免费",
+      "types": []
     }
   },
   "overrides": {

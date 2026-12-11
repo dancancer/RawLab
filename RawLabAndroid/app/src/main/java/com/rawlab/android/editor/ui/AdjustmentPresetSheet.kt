@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.ImeAction
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rawlab.android.R
+import com.rawlab.android.adjustments.AdjustmentField
 import com.rawlab.android.adjustments.AdjustmentPayload
 import com.rawlab.android.adjustments.AdjustmentTransferException
 import com.rawlab.android.editor.EditorViewModel
@@ -158,7 +159,7 @@ internal fun AdjustmentPresetSheet(model: EditorViewModel, saving: Boolean = fal
                                         }
                                     }
                                 }
-                                TransferDisclosure(stringResource(R.string.transfer_selected, preset.payload.fields.size.toString()), "preset-summary-${preset.id}") {
+                                TransferDisclosure(stringResource(R.string.transfer_selected, AdjustmentField.withoutUnavailableAnalog(preset.payload.fields, com.rawlab.android.engine.AnalogBridge.isAvailable()).size.toString()), "preset-summary-${preset.id}") {
                                     AdjustmentSummaryContent(preset.payload, model::adjustmentSummaryLookName, "preset-summary-${preset.id}")
                                 }
                                 TextButton(onClick = { onRequest(AdjustmentPresetAction.Apply(preset)) }, enabled = editor.controlsEnabled,

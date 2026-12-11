@@ -28,13 +28,16 @@ struct MacPhotoPreviewPlan {
     var key: PhotoPreviewCacheKey { core.key }
     var url: URL { URL(fileURLWithPath: record.identity.path) }
 
+    /// 启动时由 App 按 Analog 引擎是否注册写入；没有引擎时角标不计 Analog 参数（与编辑器“已修改”一致，不影响持久化）。
+    static var analogAvailable = true
+
     static func isEditedState(_ state: MacPhotoEditState?, atPath path: String) -> Bool {
         guard let state else { return false }
         let url = URL(fileURLWithPath: path)
         let repaired = state.repairingLegacyNormalX3f(isX3f: RenderEngine.isX3fInput(url)).state
         let raw = !RenderEngine.isRasterInput(url)
         return MacEditorAdjustmentRules.isModified(scope: .all, snapshot: repaired,
-            context: .init(isRaw: raw, defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: ""))
+            context: .init(isRaw: raw, defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: "", analogAvailable: analogAvailable))
     }
 
     static func isEdited(_ record: MacPhotoEditRecord) -> Bool {
@@ -42,7 +45,7 @@ struct MacPhotoPreviewPlan {
     }
 
     static func editedRevision(for state: MacPhotoEditState?, atPath path: String) -> String? {
-        MacEditPersistence.editedRevision(for: state, atPath: path)
+        MacEditPersistence.editedRevision(for: state, atPath: path, analogAvailable: analogAvailable)
     }
 
     static func editedRevision(for record: MacPhotoEditRecord) -> PhotoThumbnails.EditedRevision? {
@@ -91,7 +94,7 @@ struct MacPhotoPreviewPlan {
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
         let cacheKey = PhotoPreviewCacheKey(
             identity: try encoder.encode(record.identity),
-            adjustments: try encoder.encode(state),
+            adjustments: state.settings.previewCacheAdjustments(try encoder.encode(state), analogAvailable: Self.analogAvailable),
             resources: encodedResources,
             edge: Self.edge
         )

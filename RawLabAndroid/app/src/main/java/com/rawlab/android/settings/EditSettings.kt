@@ -72,6 +72,8 @@ data class EditSettings(
     val hdr: HDRSettings? = null,
     val sdrSnapshot: String? = null,
     val proRAWDecodeVersion: Int? = null,
+    val opticalDiffusionJson: String? = null,
+    val filmEmulsionJson: String? = null,
     val localMasks: LocalMaskStackSettings = LocalMaskStackSettings(),
     val spotHeal: SpotHealSettings = SpotHealSettings(),
 ) {

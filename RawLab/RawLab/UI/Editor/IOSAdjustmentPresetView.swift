@@ -63,7 +63,7 @@ struct IOSAdjustmentPresetView: View {
             guard !started else { return }
             started = true
             if initialSave && libraryError == nil && model.isLookAvailable(for: settings) {
-                fields=settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common
+                fields=settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common(analogAvailable: model.adjustmentAnalogAvailable)
                 name = L10n.text("新预设"); editing = true; nameFocused = true
             }
         }
@@ -103,9 +103,9 @@ struct IOSAdjustmentPresetView: View {
                 ForEach(presets) { preset in
                     VStack(alignment: .leading, spacing: 8) {
                         Text(preset.name).font(.headline).fixedSize(horizontal: false, vertical: true)
-                        DisclosureGroup(L10n.format("已选 %@ 项", String(preset.payload.fields.count))) {
+                        DisclosureGroup(L10n.format("已选 %@ 项", String(AdjustmentTransferSummary(payload: preset.payload, analogAvailable: model.adjustmentAnalogAvailable).fieldCount))) {
                             IOSAdjustmentSummaryView(payload: preset.payload, lookName: model.adjustmentSummaryLookName,
-                                identifier: "preset.summary.\(preset.id)")
+                                identifier: "preset.summary.\(preset.id)", analogAvailable: model.adjustmentAnalogAvailable)
                         }
                         HStack {
                             Button(L10n.text("应用")) { requestPhotoAction(.presetApply(preset)) }

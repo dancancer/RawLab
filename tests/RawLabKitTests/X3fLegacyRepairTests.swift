@@ -125,7 +125,7 @@ final class X3fLegacyRepairTests: XCTestCase {
         flagsOnly.aiDenoiseEnabled = true
         flagsOnly.lensCorrection = LensCorrectionSettings(distortion: true)
         XCTAssertNil(
-            MacEditPersistence.editedRevision(for: PhotoEditState(settings: flagsOnly, filmID: ""), atPath: urls[0].path),
+            MacEditPersistence.editedRevision(for: PhotoEditState(settings: flagsOnly, filmID: ""), atPath: urls[0].path, analogAvailable: true),
             "Flags-only legacy normal X3F must not be reported as edited"
         )
 
@@ -180,7 +180,7 @@ final class X3fLegacyRepairTests: XCTestCase {
         XCTAssertEqual(writes, 1)
         XCTAssertEqual(repairedFlags.state?.settings.aiDenoiseEnabled, false)
         XCTAssertEqual(repairedFlags.state?.settings.lensSettings.isEnabled, false)
-        XCTAssertNil(MacEditPersistence.editedRevision(for: repairedFlags.state, atPath: flagsOnlyURL.path))
+        XCTAssertNil(MacEditPersistence.editedRevision(for: repairedFlags.state, atPath: flagsOnlyURL.path, analogAvailable: true))
         XCTAssertTrue(session.transactions.isEmpty)
 
         // Second open writes 0 times because edits.json is already repaired on disk.

@@ -15,7 +15,7 @@ struct BatchSelectionView: View {
 
     init(model: EditorModel) {
         self.model=model
-        _fields=State(initialValue:model.settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common)
+        _fields=State(initialValue:model.settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common(analogAvailable: model.adjustmentAnalogAvailable))
     }
 
     var body: some View {
@@ -65,7 +65,7 @@ struct BatchSelectionView: View {
             AdjustmentTransferView(model: model, kind: kind)
         }
         .onChange(of:model.settings.isHDREditing, initial:true) { _, isHDR in
-            fields=isHDR ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common
+            fields=isHDR ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common(analogAvailable: model.adjustmentAnalogAvailable)
             if isHDR {
                 includeMasks = false
                 includeHeal = false

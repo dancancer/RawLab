@@ -396,6 +396,16 @@ struct Harness {
         if let v = num(sdrValues["effects.bloom.threshold"]) { fo.bloomThreshold = v }
         if let v = num(sdrValues["effects.bloom.radius"]) { fo.bloomRadius = v }
         settings.filmOpticsSettings = fo
+        if let odObj = sdrValues["looks.optical_diffusion"] as? [String: Any],
+           let odData = try? JSONSerialization.data(withJSONObject: odObj),
+           let od = try? JSONDecoder().decode(OpticalDiffusionSettings.self, from: odData) {
+            settings.opticalDiffusionSettings = od
+        }
+        if let feObj = sdrValues["looks.film_emulsion"] as? [String: Any],
+           let feData = try? JSONSerialization.data(withJSONObject: feObj),
+           let fe = try? JSONDecoder().decode(FilmEmulsionSettings.self, from: feData) {
+            settings.filmEmulsionSettings = fe
+        }
         if let v = num(sdrValues["detail.sharpening"]) { settings.sharpening = v }
         if let v = intVal(sdrValues["detail.denoise.chroma_mode"]) { settings.displayChromaDenoise = v }
         if let wObj = sdrValues["detail.denoise.wavelet"] as? [String: Any] {
@@ -646,6 +656,16 @@ struct Harness {
         if let v = num(sdrValues["effects.bloom.amount"]) { verify(approx(s.filmOpticsSettings.bloomAmount, v), "bloom.amount") }
         if let v = num(sdrValues["effects.bloom.threshold"]) { verify(approx(s.filmOpticsSettings.bloomThreshold, v), "bloom.threshold") }
         if let v = num(sdrValues["effects.bloom.radius"]) { verify(approx(s.filmOpticsSettings.bloomRadius, v), "bloom.radius") }
+        if let odObj = sdrValues["looks.optical_diffusion"] as? [String: Any],
+           let odData = try? JSONSerialization.data(withJSONObject: odObj),
+           let expOd = try? JSONDecoder().decode(OpticalDiffusionSettings.self, from: odData) {
+            verify(s.opticalDiffusion == expOd, "looks.optical_diffusion")
+        }
+        if let feObj = sdrValues["looks.film_emulsion"] as? [String: Any],
+           let feData = try? JSONSerialization.data(withJSONObject: feObj),
+           let expFe = try? JSONDecoder().decode(FilmEmulsionSettings.self, from: feData) {
+            verify(s.filmEmulsion == expFe, "looks.film_emulsion")
+        }
         if let v = num(sdrValues["detail.sharpening"]) { verify(approx(s.sharpening, v), "detail.sharpening") }
         if let v = intVal(sdrValues["detail.denoise.chroma_mode"]) { verify(s.displayChromaDenoise == v, "detail.denoise.chroma_mode") }
         if let w = sdrValues["detail.denoise.wavelet"] as? [String: Any] {
@@ -1059,7 +1079,7 @@ struct Harness {
                     let url = try touchPhoto(tempRoot, name: "c-rst-\(id).ARW")
                     try store.save(url, state: built)
                     eval(id) {
-                        let ctx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, cameraTemperature: 5400, cameraTint: -4)
+                        let ctx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, cameraTemperature: 5400, cameraTint: -4, analogAvailable: true)
                         let resetRes = EditorAdjustmentRules.prepareReset(.all, snapshot: built, context: ctx)
                         guard case .candidate(let resetState, _) = resetRes else {
                             throw ExpectationMismatch.mismatch("\(id): expected .candidate from prepareReset(.all)")

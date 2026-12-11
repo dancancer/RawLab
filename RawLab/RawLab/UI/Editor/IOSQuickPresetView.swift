@@ -48,7 +48,7 @@ struct IOSQuickPresetView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(preset.name).font(.headline).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("preset.quick.name.\(preset.id)")
-            Text(AdjustmentTransferSummary(payload: preset.payload).groups.map {
+            Text(AdjustmentTransferSummary(payload: preset.payload, analogAvailable: model.adjustmentAnalogAvailable).groups.map {
                 AdjustmentTransferField.groupTitle($0.id) + " · " + String($0.fields.count)
             }.joined(separator: " / ")).font(.caption).foregroundStyle(.secondary)
             HStack(alignment: .top) {
@@ -64,7 +64,7 @@ struct IOSQuickPresetView: View {
             }
             DisclosureGroup {
                 IOSAdjustmentSummaryView(payload: preset.payload, lookName: model.adjustmentSummaryLookName,
-                    identifier: "preset.quick.summary.\(preset.id)")
+                    identifier: "preset.quick.summary.\(preset.id)", analogAvailable: model.adjustmentAnalogAvailable)
             } label: { Text(L10n.text("查看调整范围")).frame(minHeight: 44) }
                 .accessibilityIdentifier("preset.quick.details.\(preset.id)")
         }.accessibilityElement(children: .contain)

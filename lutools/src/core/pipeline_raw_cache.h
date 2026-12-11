@@ -52,6 +52,7 @@ struct PipelineRawCache {
     bool rawNoiseReductionSupported = false;
     float baselineEv = 0.0f;
     float metadataEv = 0.0f;
+    float rawFocal35mm = 0.0f;
     float asShotTemperature = 6500.0f;
     float asShotTint = 0.0f;
     bool calibratedWb = false;

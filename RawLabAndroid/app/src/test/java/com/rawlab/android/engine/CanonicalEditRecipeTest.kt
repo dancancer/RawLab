@@ -276,4 +276,43 @@ class CanonicalEditRecipeTest {
         assertEquals(1.5, edits.getJSONObject("detail").getDouble("sharpening_radius"), 1e-6)
         assertEquals(8.0, edits.getJSONObject("lens_correction").getDouble("defringe_purple_amount"), 1e-6)
     }
+
+    @Test
+    fun analogLosslessPassThroughRoundTripsAndEmitsV21() {
+        val diffJson = """{"enabled":true,"family":"Black Pro-Mist","preset":"Quarter","intensity":0.85}"""
+        val filmJson = """{"enabled":true,"stock":"Portra 160","format":"120","strength":0.9}"""
+        val withAnalog = EditSettings(
+            opticalDiffusionJson = diffJson,
+            filmEmulsionJson = filmJson,
+        )
+        val encoded = com.rawlab.android.settings.StructuredSettingsCodec.encode(withAnalog, "photo_edit")
+        val decoded = com.rawlab.android.settings.StructuredSettingsCodec.decode(encoded, "photo_edit")
+        assertEquals(JSONObject(diffJson).toString(), JSONObject(decoded.opticalDiffusionJson!!).toString())
+        assertEquals(JSONObject(filmJson).toString(), JSONObject(decoded.filmEmulsionJson!!).toString())
+
+        val recipeRoot = JSONObject(decoded.toCanonicalRecipeJson(isRaster = false))
+        assertEquals(21, recipeRoot.getInt("schema_version"))
+        val edits = recipeRoot.getJSONObject("edits")
+        assertEquals("Black Pro-Mist", edits.getJSONObject("optical_diffusion").getString("family"))
+        assertEquals("Portra 160", edits.getJSONObject("film_emulsion").getString("stock"))
+
+        // Explicit JSON null for opticalDiffusion / filmEmulsion must decode cleanly to null without throwing.
+        val basePayload = JSONObject(com.rawlab.android.settings.StructuredSettingsCodec.encode(EditSettings(), "photo_edit").removePrefix("v3:"))
+        basePayload.getJSONObject("settings").put("opticalDiffusion", JSONObject.NULL)
+        basePayload.getJSONObject("settings").put("filmEmulsion", JSONObject.NULL)
+        val decodedNull = com.rawlab.android.settings.StructuredSettingsCodec.decode("v3:" + basePayload.toString(), "photo_edit")
+        assertEquals(null, decodedNull.opticalDiffusionJson)
+        assertEquals(null, decodedNull.filmEmulsionJson)
+
+        // Non-object non-null analog field must be rejected with IllegalArgumentException.
+        val badPayload = JSONObject(basePayload.toString())
+        badPayload.getJSONObject("settings").put("opticalDiffusion", "not-an-object")
+        var rejected = false
+        try {
+            com.rawlab.android.settings.StructuredSettingsCodec.decode("v3:" + badPayload.toString(), "photo_edit")
+        } catch (_: IllegalArgumentException) {
+            rejected = true
+        }
+        assertTrue(rejected)
+    }
 }

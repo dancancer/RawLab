@@ -5,6 +5,8 @@ import com.rawlab.android.editor.EditorAdjustmentRules
 import com.rawlab.android.editor.EditorResetContext
 import com.rawlab.android.editor.EditorResetResult
 import com.rawlab.android.editor.EditorResetScope
+import com.rawlab.android.engine.FilmEmulsionSettings
+import com.rawlab.android.engine.OpticalDiffusionSettings
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.looks.MasterRecipe
@@ -487,6 +489,8 @@ class EditRecordFixtureTest {
             bwMixer = bwMixer,
             sharpenV2 = sharpenV2,
             filmOptics = filmOptics,
+            opticalDiffusionJson = sdrValues.optJSONObject("looks.optical_diffusion")?.toString(),
+            filmEmulsionJson = sdrValues.optJSONObject("looks.film_emulsion")?.toString(),
             colorGrading = parseGrading(sdrValues),
             curve = parseCurve(sdrValues),
             masterRecipeSettingsVersion = mVer,
@@ -669,6 +673,16 @@ class EditRecordFixtureTest {
         num(sdrValues.opt("effects.bloom.amount"))?.let { verify(approx(s.filmOptics.bloomAmount.toDouble(), it), "effects.bloom.amount") }
         num(sdrValues.opt("effects.bloom.threshold"))?.let { verify(approx(s.filmOptics.bloomThreshold.toDouble(), it), "effects.bloom.threshold") }
         num(sdrValues.opt("effects.bloom.radius"))?.let { verify(approx(s.filmOptics.bloomRadius.toDouble(), it), "effects.bloom.radius") }
+        sdrValues.optJSONObject("looks.optical_diffusion")?.let { expOd ->
+            val got = OpticalDiffusionSettings.fromJson(s.opticalDiffusionJson)
+            val exp = OpticalDiffusionSettings.fromJson(expOd.toString())
+            verify(s.opticalDiffusionJson != null && got == exp, "looks.optical_diffusion")
+        }
+        sdrValues.optJSONObject("looks.film_emulsion")?.let { expFe ->
+            val got = FilmEmulsionSettings.fromJson(s.filmEmulsionJson)
+            val exp = FilmEmulsionSettings.fromJson(expFe.toString())
+            verify(s.filmEmulsionJson != null && got == exp, "looks.film_emulsion")
+        }
         num(sdrValues.opt("color.calibration.shadow_tint"))?.let { verify(approx(s.calibration.shadowTint.toDouble(), it), "calibration.shadow_tint") }
         num(sdrValues.opt("color.calibration.red_hue"))?.let { verify(approx(s.calibration.redHue.toDouble(), it), "calibration.red_hue") }
         num(sdrValues.opt("color.calibration.red_saturation"))?.let { verify(approx(s.calibration.redSaturation.toDouble(), it), "calibration.red_saturation") }
@@ -1079,7 +1093,8 @@ class EditRecordFixtureTest {
                 mutateV2Record(file, pid) { _, s ->
                     listOf("x3fMode", "masterRecipeSettingsVersion", "atmosphere", "colorGrading",
                         "curve", "cameraCalibration", "pointColor", "selectiveColor", "bwMixer",
-                        "sharpenV2", "filmOptics", "hdr", "sdrSnapshot", "proRAWDecodeVersion").forEach { key ->
+                        "sharpenV2", "filmOptics", "opticalDiffusion", "filmEmulsion",
+                        "hdr", "sdrSnapshot", "proRAWDecodeVersion").forEach { key ->
                         checkSetup(s.has(key) && !s.isNull(key), "$id: optional key $key must exist before removal")
                         s.remove(key)
                     }
@@ -1100,6 +1115,8 @@ class EditRecordFixtureTest {
                         bwMixer = BwMixerSettings(),
                         sharpenV2 = SharpenV2Settings(),
                         filmOptics = FilmOpticsSettings(),
+                        opticalDiffusionJson = null,
+                        filmEmulsionJson = null,
                         colorGrading = ColorGradingSettings(),
                         curve = ToneCurveSettings(),
                         hdr = null,

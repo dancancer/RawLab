@@ -107,18 +107,19 @@ public static class EditorAdjustmentRules
         EditorAdjustmentTool.Saturation => Parameter.Saturation, EditorAdjustmentTool.Sharpening => Parameter.Sharpening,
         _ => throw new ArgumentOutOfRangeException(nameof(tool))
     };
-    public static bool IsModified(EditorResetScope scope, SavedEdit edit)
+    public static bool IsModified(EditorResetScope scope, SavedEdit edit, bool? analogAvailable = null)
     {
         Validate(scope, edit);
         if (edit.Settings.HDR is { Mode: HDRMode.Hdr }) return ResetHDR(scope, edit.Settings) != edit.Settings;
-        return !SameScope(scope, edit, Defaults(edit));
+        return !SameScope(scope, edit, Defaults(edit), analogAvailable ?? AnalogBridge.IsAvailable);
     }
     private static bool RequiresConfirmationFor(EditorResetScope scope, int materializedCount = 0) =>
         scope.Kind is EditorResetKind.All or EditorResetKind.AllHsl or EditorResetKind.AllGrading or EditorResetKind.Group ||
         scope.Kind == EditorResetKind.Tool && scope.Tool is (EditorAdjustmentTool.Hsl or EditorAdjustmentTool.ColorGrading) ||
         materializedCount > 0;
-    public static EditorResetCandidate PrepareReset(EditorResetScope scope, SavedEdit edit)
+    public static EditorResetCandidate PrepareReset(EditorResetScope scope, SavedEdit edit, bool? analogAvailable = null)
     {
+        var analog = analogAvailable ?? AnalogBridge.IsAvailable;
         try { Validate(scope, edit); }
         catch (Exception error) when (error is ArgumentException or System.IO.InvalidDataException or NullReferenceException) {
             return new(EditorResetStatus.Invalid, Reason: error.Message);
@@ -133,7 +134,7 @@ public static class EditorAdjustmentRules
         if (edit.Settings.MasterRecipeID is {} recipe && MasterRecipe.Find(recipe) == null)
             return new(EditorResetStatus.Blocked, Reason: "Unknown master recipe.");
         var defaults = Defaults(edit);
-        if (SameScope(scope, edit, defaults)) return new(EditorResetStatus.NoChange);
+        if (SameScope(scope, edit, defaults, analog)) return new(EditorResetStatus.NoChange);
         var source = edit.Settings.Normalized().Copy();
         var candidate = source.Copy();
         var look = edit.Look;
@@ -163,9 +164,14 @@ public static class EditorAdjustmentRules
                 detached = true;
             }
             if (detached || scope.Kind != EditorResetKind.Tool) candidate.Values[(int)Parameter.Strength] = 1;
+            if (scope.Kind != EditorResetKind.Tool) {
+                candidate = candidate with { OpticalDiffusion = null, FilmEmulsion = null };
+            }
             look = null;
         }
         else candidate = ResetGroup(scope.Group, candidate, defaults.Settings);
+        // 没有引擎时 Analog 数据对用户不可见，任何复位都原样保留已存的这两个块。
+        if (!analog) candidate = candidate with { OpticalDiffusion = edit.Settings.OpticalDiffusion, FilmEmulsion = edit.Settings.FilmEmulsion };
         var result = new SavedEdit(edit.Identity, candidate, look);
         try { Validate(scope, result); }
         catch (Exception error) when (error is ArgumentException or System.IO.InvalidDataException) {
@@ -296,8 +302,10 @@ public static class EditorAdjustmentRules
         PhotoEffectParameter.GrainRoughness => effects with { GrainRoughness = 50 },
         _ => throw new ArgumentOutOfRangeException(nameof(parameter))
     };
-    private static bool SameScope(EditorResetScope scope, SavedEdit value, SavedEdit defaults)
+    private static bool SameScope(EditorResetScope scope, SavedEdit value, SavedEdit defaults, bool analogAvailable)
     {
+        // 没有引擎的开源构建不展示 Analog，即使这两个块非默认也不让任何范围亮起“已修改”。
+        if (!analogAvailable) value = value with { Settings = value.Settings with { OpticalDiffusion = null, FilmEmulsion = null } };
         value = value with { Settings = value.Settings.Normalized() };
         if (value.Settings.HDR is { Mode: HDRMode.Hdr }) return ResetHDR(scope, value.Settings) == value.Settings;
         if (PhotoInput.IsRaster(value.Identity.Path)) {
@@ -328,7 +336,7 @@ public static class EditorAdjustmentRules
             if (scope.Tool == EditorAdjustmentTool.MasterRecipe) return value.Settings.MasterRecipeID == null;
             return value.Settings.SameAs(ResetTool(scope.Tool, value.Settings.Copy(), defaults.Settings));
         }
-        if (scope.Group == EditorAdjustmentGroup.Looks) return value.Look == null && value.Settings.MasterRecipeID == null && value.Settings.Values[0] == 1;
+        if (scope.Group == EditorAdjustmentGroup.Looks) return value.Look == null && value.Settings.MasterRecipeID == null && value.Settings.Values[0] == 1 && value.Settings.OpticalDiffusion == null && value.Settings.FilmEmulsion == null;
         // 配方 tint 是相对偏移，默认 0；不能与相机绝对 tint 比较。
         var groupDefaults = defaults.Settings.Copy();
         if (scope.Group == EditorAdjustmentGroup.Color && value.Settings.MasterRecipeID != null) groupDefaults.Values[(int)Parameter.Tint] = 0;

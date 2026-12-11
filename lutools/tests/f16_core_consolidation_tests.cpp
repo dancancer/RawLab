@@ -83,8 +83,8 @@ bool approxEqualJson(const Json& a, const Json& b, double tol = 1e-4) {
 void testAdjustmentTransferAndFixtures() {
     using namespace sony2fuji::transfer;
 
-    // 1. All 115 fields present
-    assert(allTransferFieldIds().size() == 115);
+    // 1. All 117 fields present (115 baseline + looks.optical_diffusion + looks.film_emulsion)
+    assert(allTransferFieldIds().size() == 117);
 
     // 2. D-05 decimal preservation + integer-rejected fractional validation + HDR version gating
     {

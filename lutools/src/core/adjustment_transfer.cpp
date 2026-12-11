@@ -565,6 +565,14 @@ nlohmann::json recipeToTransferPayload(const EditRecipe& recipe) {
         values["geometry.lens.defringe_green_amount"] = recipe.defringe.greenAmount;
         values["geometry.lens.defringe_green_hue"] = recipe.defringe.greenHue;
     }
+    if (recipe.schemaVersion >= 21) {
+        values["looks.optical_diffusion"] = (recipe.analog.diffusionPresent && !recipe.analog.diffusionJson.empty())
+            ? Json::parse(recipe.analog.diffusionJson)
+            : Json(nullptr);
+        values["looks.film_emulsion"] = (recipe.analog.filmPresent && !recipe.analog.filmJson.empty())
+            ? Json::parse(recipe.analog.filmJson)
+            : Json(nullptr);
+    }
     const int procVer = static_cast<int>(recipe.processingVersion);
     // 传递载荷与四端客户端共用版本 1–3；v4 在客户端切换前明确拒绝，不能静默写成 v1。
     if (procVer < 1 || procVer > 3) {
@@ -817,6 +825,8 @@ Json defaultSdrNeutralValues(bool targetIsRaw) {
     Json v = Json::object();
     v["looks.reference"] = {{"kind", "neutral"}, {"id", nullptr}};
     v["looks.strength"] = 1.0;
+    v["looks.optical_diffusion"] = nullptr;
+    v["looks.film_emulsion"] = nullptr;
     v["light.exposure"] = 0.0;
     v["light.exposure_mode"] = targetIsRaw ? "preview" : "sensor";
     v["light.contrast"] = 1.0;

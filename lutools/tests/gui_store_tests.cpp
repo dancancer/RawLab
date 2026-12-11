@@ -898,6 +898,152 @@ void testV014MacAndWindowsRoundTripExplicitResetsAndOrthogonalPreservation() {
     assert(wStEnd.at("FutureWin") == 99);
 }
 
+void testAnalogPresetValidationAndDesktopEditSync() {
+    TempDirGuard guard("rawlab-gui-store-analog");
+    const auto macDir = guard.dir / "mac";
+    const auto winDir = guard.dir / "win";
+    std::filesystem::create_directories(macDir);
+    std::filesystem::create_directories(winDir);
+
+    const Json diffObj = {
+        {"enabled", true},
+        {"family", "Black Pro-Mist"},
+        {"preset", "Quarter"},
+        {"intensity", 1.25},
+        {"focal_mm", 50.0},
+        {"edge_mode", "repeated"},
+        {"edge_gain", 1.15},
+        {"highlight_boost_ev", 0.5},
+        {"highlight_recovery", {{"enabled", true}, {"radius", 10.0}, {"saturation", 1.75}, {"clip_start", 1.0}}},
+    };
+    const Json filmObj = {
+        {"enabled", true},
+        {"stock", "Portra 400"},
+        {"print_profile", "Kodak 2383"},
+        {"format", "35mm"},
+        {"strength", 0.85},
+        {"exposure_ev", 0.25},
+        {"halation", {{"enabled", true}, {"amount", 0.75}, {"threshold_ev", 1.4}, {"radius_scale", 1.2}, {"amber_ratio", 0.3}}},
+        {"grain", {{"enabled", true}, {"amount", 0.8}, {"iso", 400.0}, {"chroma_coupling", 0.5}, {"exposure_coupling", 1.1}, {"seed", 42}}},
+        {"lab", {{"vibrance", 0.15}, {"density", -0.1}, {"separation", 0.2}}},
+        {"acutance", {{"enabled", true}, {"amount", 0.4}, {"radius", 1.5}, {"ringing", 0.2}}},
+    };
+
+    // 1. Preset save accepts valid active Analog objects and explicit nulls
+    GuiStoreOptions macOpts;
+    macOpts.targetPlatform = GuiStorePlatform::MacOS;
+    // Windows 宿主上没有 macOS 文件身份，同块里其他用例都注入了读取函数。
+    macOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 7;
+        id.macModified = 750000000.25;
+        id.macFileNumber = 777;
+        return id;
+    };
+    const Json validPreset = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"name", "Analog Portra"},
+        {"values", {{"looks.optical_diffusion", diffObj}, {"looks.film_emulsion", filmObj}}},
+    };
+    assert(savePresetFromRequestJson(validPreset.dump(), macOpts).ok);
+
+    const Json nullPreset = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"name", "Analog Clear"},
+        {"values", {{"looks.optical_diffusion", nullptr}, {"looks.film_emulsion", nullptr}}},
+    };
+    assert(savePresetFromRequestJson(nullPreset.dump(), macOpts).ok);
+
+    // 2. Preset save rejects invalid Analog payloads (out-of-range, unknown key, bad enum, bad seed)
+    auto expectPresetReject = [&](const Json& values) {
+        const Json req = {{"data_dir", pathToUtf8(macDir)}, {"name", "Bad"}, {"values", values}};
+        const auto res = savePresetFromRequestJson(req.dump(), macOpts);
+        assert(!res.ok);
+    };
+    expectPresetReject({{"looks.optical_diffusion", {{"enabled", true}, {"intensity", 5.0}}}});
+    expectPresetReject({{"looks.optical_diffusion", {{"enabled", true}, {"unknown_key", 1}}}});
+    expectPresetReject({{"looks.optical_diffusion", {{"family", "Black Pro-Mist"}}}});
+    expectPresetReject({{"looks.film_emulsion", {{"enabled", true}, {"format", "999mm"}}}});
+    expectPresetReject({{"looks.film_emulsion", {{"enabled", true}, {"grain", {{"seed", -1}}}}}});
+    expectPresetReject({{"looks.film_emulsion", {{"enabled", true}, {"lab", {{"vibrance", 2.0}}}}}});
+
+    // 3. Desktop macOS & Windows sync_photo_edit round-trip + explicit null reset
+    const auto photo = guard.dir / "analog_sample.ARW";
+    writeRaw(photo, "rawbytes");
+    const Json macSync = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", pathToUtf8(photo)},
+        {"is_raster", false},
+        {"adjustments", {{"optical_diffusion", diffObj}, {"film_emulsion", filmObj}}},
+    };
+    assert(syncPhotoEditFromRequestJson(macSync.dump(), macOpts).ok);
+    Json macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    const auto& macRec = macDoc.at("records").begin().value().at("state").at("settings");
+    assert(macRec.at("opticalDiffusion").at("preset") == "Quarter");
+    assert(macRec.at("filmEmulsion").at("stock") == "Portra 400");
+
+    // Partial update without touching Analog preserves both blocks
+    const Json macTouchExp = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", pathToUtf8(photo)},
+        {"is_raster", false},
+        {"adjustments", {{"exposure", 0.5}}},
+    };
+    assert(syncPhotoEditFromRequestJson(macTouchExp.dump(), macOpts).ok);
+    macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    assert(macDoc.at("records").begin().value().at("state").at("settings").contains("opticalDiffusion"));
+    assert(macDoc.at("records").begin().value().at("state").at("settings").contains("filmEmulsion"));
+
+    // Explicit null clears both blocks
+    const Json macClear = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", pathToUtf8(photo)},
+        {"is_raster", false},
+        {"adjustments", {{"optical_diffusion", nullptr}, {"film_emulsion", nullptr}}},
+    };
+    assert(syncPhotoEditFromRequestJson(macClear.dump(), macOpts).ok);
+    macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    assert(!macDoc.at("records").begin().value().at("state").at("settings").contains("opticalDiffusion"));
+    assert(!macDoc.at("records").begin().value().at("state").at("settings").contains("filmEmulsion"));
+
+    // Windows sync round-trip + explicit null clear
+    GuiStoreOptions winOpts;
+    winOpts.targetPlatform = GuiStorePlatform::Windows;
+    winOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 8;
+        id.winModifiedTicks = 638500000000000000LL;
+        id.winCreatedTicks = 638400000000000000LL;
+        id.winFileId = "analog-win-id";
+        return id;
+    };
+    const std::string winPhoto = "C:\\Photos\\Analog.ARW";
+    const Json winSync = {
+        {"data_dir", pathToUtf8(winDir)},
+        {"photo_path", winPhoto},
+        {"is_raster", false},
+        {"adjustments", {{"optical_diffusion", diffObj}, {"film_emulsion", filmObj}}},
+    };
+    assert(syncPhotoEditFromRequestJson(winSync.dump(), winOpts).ok);
+    Json winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
+    const auto& winSt = winDoc.at("Records").at(winPhoto).at("Settings");
+    assert(winSt.at("OpticalDiffusion").at("preset") == "Quarter");
+    assert(winSt.at("FilmEmulsion").at("stock") == "Portra 400");
+
+    const Json winClear = {
+        {"data_dir", pathToUtf8(winDir)},
+        {"photo_path", winPhoto},
+        {"is_raster", false},
+        {"adjustments", {{"optical_diffusion", nullptr}, {"film_emulsion", nullptr}}},
+    };
+    assert(syncPhotoEditFromRequestJson(winClear.dump(), winOpts).ok);
+    winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
+    assert(!winDoc.at("Records").at(winPhoto).at("Settings").contains("OpticalDiffusion"));
+    assert(!winDoc.at("Records").at(winPhoto).at("Settings").contains("FilmEmulsion"));
+}
+
 void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
     TempDirGuard guard("rawlab-gui-store-v5");
     const auto macDir = guard.dir / "mac";
@@ -1058,6 +1204,7 @@ int main() {
     testMacPartialMergeAndZeroResets();
     testOverflowVersionAndNormalizedUnreadablePresetCollision();
     testV014MacAndWindowsRoundTripExplicitResetsAndOrthogonalPreservation();
+    testAnalogPresetValidationAndDesktopEditSync();
     testMasterRecipeSettingsVersionDefaultsAndPreservation();
     std::cout << "gui_store_tests passed\n";
     return 0;

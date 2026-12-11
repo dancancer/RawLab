@@ -12,7 +12,7 @@ internal static class AdjustmentTransferChecks
         RecipeSourceScalesOnHDRTarget();
         FullNeutralRecipeOnRaster();
         BuiltinRawRecipesOnRaster();
-        var context = new AdjustmentTransferContext("source", true);
+        var context = new AdjustmentTransferContext("source", true, AnalogAvailable: true);
         var identity = new OriginalIdentity("photo.arw", 1, 2, 3);
         var settings = new Adjustments(); settings.Set(Parameter.Exposure, 1.25);
         var source = new SavedEdit(identity, settings.Capture(), null);
@@ -31,7 +31,8 @@ internal static class AdjustmentTransferChecks
     private static void Reject(Action action,string message)
     {try {action();}catch(AdjustmentTransferException){return;}throw new Exception(message);}
     private static readonly OriginalIdentity Identity=new("test.arw",1,2,3);
-    private static readonly AdjustmentTransferContext Context=new("source",true);
+    // 共享场景夹具覆盖 Analog 字段，按“有引擎”的完整字段集校验；无引擎的过滤见 AnalogAvailabilityGatingTests。
+    private static readonly AdjustmentTransferContext Context=new("source",true,AnalogAvailable:true);
     private static SavedEdit Edit(Adjustments? value=null,string? look=null)=>new(Identity,(value ?? new()).Capture(),look);
     private static AdjustmentPayload Payload(params (F Field,object? Value)[] values)=>new(new("source",true,2),values.ToDictionary(p=>p.Field,p=>Value(p.Value)));
     private static SavedEdit Prepare(AdjustmentPayload payload,Adjustments? target=null,AdjustmentTransferContext? context=null)=>AdjustmentTransfer.Prepare(payload,Edit(target),context ?? Context);
@@ -195,6 +196,7 @@ internal static class AdjustmentTransferChecks
         var scenarioContext = new AdjustmentTransferContext(
             "scenario-target",
             kind == "sdr_raw",
+            AnalogAvailable: true,
             AvailableLookIDs: availableLooks,
             DefaultExposureMode: kind == "sdr_raw" ? 1 : 2,
             ValidateLens: lensValid ? (_ => { }) : null,

@@ -853,6 +853,10 @@ CanonicalSdrRecipe toCoreSdrRecipe(const EditRecipe& recipe) {
         recipe.filmOptics.bloomAmount, recipe.filmOptics.bloomThreshold,
         recipe.filmOptics.bloomRadius
     };
+    core.analog = {
+        recipe.analog.diffusionPresent, recipe.analog.diffusionEnabled, recipe.analog.diffusionJson,
+        recipe.analog.filmPresent, recipe.analog.filmEnabled, recipe.analog.filmJson
+    };
     core.lensDistortion = recipe.lensDistortion;
     core.lensTca = recipe.lensTca;
     core.lensVignetting = recipe.lensVignetting;
@@ -966,6 +970,10 @@ EditRecipe fromCoreEditState(const CanonicalEditState& core) {
         core.filmOptics.bloomAmount, core.filmOptics.bloomThreshold,
         core.filmOptics.bloomRadius
     };
+    parsed.analog = {
+        core.analog.diffusionPresent, core.analog.diffusionEnabled, core.analog.diffusionJson,
+        core.analog.filmPresent, core.analog.filmEnabled, core.analog.filmJson
+    };
     parsed.lensDistortion = core.lensDistortion;
     parsed.lensTca = core.lensTca;
     parsed.lensVignetting = core.lensVignetting;
@@ -1063,7 +1071,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     if (hasChannelCurves(recipe) && recipe.schemaVersion < 5)
         throw std::invalid_argument("Channel curves require schema_version 5");
     if (recipe.schemaVersion != 17 && recipe.schemaVersion != 18 &&
-        recipe.schemaVersion != 20 && recipe.schemaVersion != 22 &&
+        recipe.schemaVersion != 20 && recipe.schemaVersion != 21 && recipe.schemaVersion != 22 &&
         (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
         throw std::invalid_argument("Unsupported schema_version");
     const auto v14Check = toCoreSdrRecipe(recipe);
@@ -1071,12 +1079,15 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
         !v14Check.selectiveColor.valid() || !v14Check.bw.valid() ||
         !v14Check.atmosphere.valid() || !v14Check.sharpenV2.valid() ||
         !v14Check.defringe.valid() || !v14Check.filmOptics.valid() ||
-        !v14Check.effects.valid()) {
+        !v14Check.analog.valid() || !v14Check.effects.valid()) {
         throw std::invalid_argument("Invalid SDR v0.14 configuration");
     }
     if (!v14Check.localMasks.valid() || !v14Check.spotHeal.valid()) {
         throw std::invalid_argument("Invalid SDR v0.16 local_masks or spot_heal configuration");
     }
+    const bool activeAnalog = recipe.analog.diffusionPresent || recipe.analog.filmPresent;
+    if (recipe.schemaVersion < 21 && activeAnalog)
+        throw std::invalid_argument("RawLab Analog fields require schema_version 21");
     const bool activeV14 = hasV14Features(recipe);
     const bool activeV16 = hasV16Features(recipe);
     if (recipe.schemaVersion < 20 && activeV14)
@@ -1085,11 +1096,13 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
         throw std::invalid_argument("SDR v0.16 local_masks/spot_heal fields require schema_version 22");
     const uint32_t emittedSchema = activeV16
         ? 22u
-        : (activeV14
-            ? 20u
-            : ((recipe.schemaVersion == 20 || recipe.schemaVersion == 22)
-                ? (anyFreeEndpointX(recipe) ? 18u : 17u)
-                : recipe.schemaVersion));
+        : (activeAnalog
+            ? 21u
+            : (activeV14
+                ? 20u
+                : ((recipe.schemaVersion == 20 || recipe.schemaVersion == 21 || recipe.schemaVersion == 22)
+                    ? (anyFreeEndpointX(recipe) ? 18u : 17u)
+                    : recipe.schemaVersion)));
     if (recipe.x3fMode != SONY2FUJI_X3F_LEGACY && recipe.x3fMode != SONY2FUJI_X3F_NORMAL)
         throw std::invalid_argument("Unsupported x3f_mode");
     if (recipe.schemaVersion < 7 && recipe.x3fMode != SONY2FUJI_X3F_LEGACY)
@@ -1341,6 +1354,28 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
                 edits["lens_correction"]["defringe_green_amount"] = recipe.defringe.greenAmount;
             if (recipe.defringe.greenHue != 50.0f)
                 edits["lens_correction"]["defringe_green_hue"] = recipe.defringe.greenHue;
+        }
+        if (emittedSchema >= 21) {
+            auto parseAnalogObject = [](const std::string& raw, const char* fieldName) -> Json {
+                if (raw.empty()) {
+                    throw std::invalid_argument(std::string(fieldName) + " JSON payload cannot be empty");
+                }
+                try {
+                    Json parsed = Json::parse(raw);
+                    if (!parsed.is_object()) {
+                        throw std::invalid_argument(std::string(fieldName) + " must be a JSON object");
+                    }
+                    return parsed;
+                } catch (const Json::parse_error& e) {
+                    throw std::invalid_argument(std::string("Invalid ") + fieldName + " JSON: " + e.what());
+                }
+            };
+            if (recipe.analog.diffusionPresent) {
+                edits["optical_diffusion"] = parseAnalogObject(recipe.analog.diffusionJson, "edits.optical_diffusion");
+            }
+            if (recipe.analog.filmPresent) {
+                edits["film_emulsion"] = parseAnalogObject(recipe.analog.filmJson, "edits.film_emulsion");
+            }
         }
         if (emittedSchema >= 22) {
             if (!recipe.localMasks.layers.empty()) {

@@ -5413,6 +5413,271 @@
     "默认降噪设置": {
       "formats": [],
       "source": "默认降噪设置"
+    },
+    "1. 物理柔光镜": {
+      "formats": [],
+      "source": "1. 物理柔光镜"
+    },
+    "2. 胶片显影": {
+      "formats": [],
+      "source": "2. 胶片显影"
+    },
+    "Analog Pro 已激活": {
+      "formats": [],
+      "source": "Analog Pro 已激活"
+    },
+    "RawLab Analog Pro 离线授权": {
+      "formats": [],
+      "source": "RawLab Analog Pro 离线授权"
+    },
+    "三向耦合银盐颗粒": {
+      "formats": [],
+      "source": "三向耦合银盐颗粒"
+    },
+    "光学暗房": {
+      "formats": [],
+      "source": "光学暗房"
+    },
+    "光晕强度": {
+      "formats": [],
+      "source": "光晕强度"
+    },
+    "免费": {
+      "formats": [],
+      "source": "免费"
+    },
+    "免费体验版 · 激活 Pro": {
+      "formats": [],
+      "source": "免费体验版 · 激活 Pro"
+    },
+    "化学边缘锐度（Acutance）[Pro]": {
+      "formats": [],
+      "source": "化学边缘锐度（Acutance）[Pro]"
+    },
+    "化学锐度": {
+      "formats": [],
+      "source": "化学锐度"
+    },
+    "印片纸 / 扩印": {
+      "formats": [],
+      "source": "印片纸 / 扩印"
+    },
+    "印相密度 [Pro]": {
+      "formats": [],
+      "source": "印相密度 [Pro]"
+    },
+    "印相鲜艳度 [Pro]": {
+      "formats": [],
+      "source": "印相鲜艳度 [Pro]"
+    },
+    "含免费": {
+      "formats": [],
+      "source": "含免费"
+    },
+    "已移除当前设备的 Analog Pro 离线授权。": {
+      "formats": [],
+      "source": "已移除当前设备的 Analog Pro 离线授权。"
+    },
+    "当前仅免费 2+2 配方可导出，全部 52+20 配方可实时预览。": {
+      "formats": [],
+      "source": "当前仅免费 2+2 配方可导出，全部 52+20 配方可实时预览。"
+    },
+    "当前光学暗房配方需要 RawLab Analog Pro 离线授权才能导出。": {
+      "formats": [],
+      "source": "当前光学暗房配方需要 RawLab Analog Pro 离线授权才能导出。"
+    },
+    "当前包含 Pro 配方或高阶暗房参数：交互预览完整可用，导出需激活离线 Pro 授权。": {
+      "formats": [],
+      "source": "当前包含 Pro 配方或高阶暗房参数：交互预览完整可用，导出需激活离线 Pro 授权。"
+    },
+    "当前：ISO {0}（原生）": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "当前：ISO {0}（原生）"
+    },
+    "当前：ISO {0}（手动）": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "当前：ISO {0}（手动）"
+    },
+    "恢复采样半径": {
+      "formats": [],
+      "source": "恢复采样半径"
+    },
+    "恢复饱和度": {
+      "formats": [],
+      "source": "恢复饱和度"
+    },
+    "所有 52 档物理柔光与 20 款胶片乳剂均支持完整交互预览，精选 2+2 免费配方可直接导出；激活离线 Pro 授权后解锁全部 52+20 配方与高阶暗房导出，全程本地 Ed25519 验签，无需联网。": {
+      "formats": [],
+      "source": "所有 52 档物理柔光与 20 款胶片乳剂均支持完整交互预览，精选 2+2 免费配方可直接导出；激活离线 Pro 授权后解锁全部 52+20 配方与高阶暗房导出，全程本地 Ed25519 验签，无需联网。"
+    },
+    "手动指定等效焦距": {
+      "formats": [],
+      "source": "手动指定等效焦距"
+    },
+    "扩散半径": {
+      "formats": [],
+      "source": "扩散半径"
+    },
+    "授权用户：{0} · 覆盖主版本：{1}": {
+      "formats": [
+        "{0}",
+        "{1}"
+      ],
+      "source": "授权用户：{0} · 覆盖主版本：{1}"
+    },
+    "授权验证失败：{0}": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "授权验证失败：{0}"
+    },
+    "无印片纸（负片直出）": {
+      "formats": [],
+      "source": "无印片纸（负片直出）"
+    },
+    "显影强度": {
+      "formats": [],
+      "source": "显影强度"
+    },
+    "曝光密度补偿": {
+      "formats": [],
+      "source": "曝光密度补偿"
+    },
+    "曝光联动强度": {
+      "formats": [],
+      "source": "曝光联动强度"
+    },
+    "柔光强度": {
+      "formats": [],
+      "source": "柔光强度"
+    },
+    "档位": {
+      "formats": [],
+      "source": "档位"
+    },
+    "滤镜系列": {
+      "formats": [],
+      "source": "滤镜系列"
+    },
+    "激活 Pro 授权…": {
+      "formats": [],
+      "source": "激活 Pro 授权…"
+    },
+    "片基红橙光晕（Halation）": {
+      "formats": [],
+      "source": "片基红橙光晕（Halation）"
+    },
+    "片幅": {
+      "formats": [],
+      "source": "片幅"
+    },
+    "物理柔光镜": {
+      "formats": [],
+      "source": "物理柔光镜"
+    },
+    "离线授权验证成功，已解锁全部 Analog Pro 配方导出。": {
+      "formats": [],
+      "source": "离线授权验证成功，已解锁全部 Analog Pro 配方导出。"
+    },
+    "离线激活": {
+      "formats": [],
+      "source": "离线激活"
+    },
+    "移除授权": {
+      "formats": [],
+      "source": "移除授权"
+    },
+    "等效焦距：{0}mm（手动覆盖）": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "等效焦距：{0}mm（手动覆盖）"
+    },
+    "等效焦距：{0}mm（自动 EXIF）": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "等效焦距：{0}mm（自动 EXIF）"
+    },
+    "等效焦距：自动读取 EXIF（默认 50mm）": {
+      "formats": [],
+      "source": "等效焦距：自动读取 EXIF（默认 50mm）"
+    },
+    "粘贴离线授权码（RLA1-...）": {
+      "formats": [],
+      "source": "粘贴离线授权码（RLA1-...）"
+    },
+    "胶片乳剂": {
+      "formats": [],
+      "source": "胶片乳剂"
+    },
+    "胶片显影": {
+      "formats": [],
+      "source": "胶片显影"
+    },
+    "自动匹配": {
+      "formats": [],
+      "source": "自动匹配"
+    },
+    "色彩分离 [Pro]": {
+      "formats": [],
+      "source": "色彩分离 [Pro]"
+    },
+    "触发阈值": {
+      "formats": [],
+      "source": "触发阈值"
+    },
+    "请先粘贴离线授权码（以 RLA1- 开头）。": {
+      "formats": [],
+      "source": "请先粘贴离线授权码（以 RLA1- 开头）。"
+    },
+    "边缘边界": {
+      "formats": [],
+      "source": "边缘边界"
+    },
+    "边缘过冲": {
+      "formats": [],
+      "source": "边缘过冲"
+    },
+    "邻近效应半径": {
+      "formats": [],
+      "source": "邻近效应半径"
+    },
+    "重复": {
+      "formats": [],
+      "source": "重复"
+    },
+    "重置光学暗房": {
+      "formats": [],
+      "source": "重置光学暗房"
+    },
+    "镜像": {
+      "formats": [],
+      "source": "镜像"
+    },
+    "颗粒 ISO 覆盖": {
+      "formats": [],
+      "source": "颗粒 ISO 覆盖"
+    },
+    "高光色相恢复（削波灯源着色）": {
+      "formats": [],
+      "source": "高光色相恢复（削波灯源着色）"
+    },
+    "高光辉光增强": {
+      "formats": [],
+      "source": "高光辉光增强"
+    },
+    "高级柔光参数": {
+      "formats": [],
+      "source": "高级柔光参数"
+    },
+    "高级胶片参数": {
+      "formats": [],
+      "source": "高级胶片参数"
     }
   },
   "overrides": {

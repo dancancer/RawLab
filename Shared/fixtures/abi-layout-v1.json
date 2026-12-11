@@ -2390,6 +2390,48 @@
       "symbol": "sony2fuji_point_color_preview_swatch"
     },
     {
+      "name": "sony2fuji_analog_available",
+      "return_type": "int32_t",
+      "params": ["uint32_t*"],
+      "symbol": "sony2fuji_analog_available"
+    },
+    {
+      "name": "sony2fuji_analog_copy_catalog_json",
+      "return_type": "int32_t",
+      "params": ["char**"],
+      "symbol": "sony2fuji_analog_copy_catalog_json"
+    },
+    {
+      "name": "sony2fuji_analog_copy_license_status_json",
+      "return_type": "int32_t",
+      "params": ["char**"],
+      "symbol": "sony2fuji_analog_copy_license_status_json"
+    },
+    {
+      "name": "sony2fuji_analog_activate_license",
+      "return_type": "int32_t",
+      "params": ["const char*", "char**"],
+      "symbol": "sony2fuji_analog_activate_license"
+    },
+    {
+      "name": "sony2fuji_analog_clear_license",
+      "return_type": "int32_t",
+      "params": [],
+      "symbol": "sony2fuji_analog_clear_license"
+    },
+    {
+      "name": "sony2fuji_analog_trim_memory",
+      "return_type": "void",
+      "params": [],
+      "symbol": "sony2fuji_analog_trim_memory"
+    },
+    {
+      "name": "sony2fuji_analog_free_string",
+      "return_type": "void",
+      "params": ["char*"],
+      "symbol": "sony2fuji_analog_free_string"
+    },
+    {
       "name": "sony2fuji_store_open",
       "return_type": "sony2fuji_status",
       "params": ["const char*", "sony2fuji_store_platform", "sony2fuji_store**"],
@@ -3315,7 +3357,8 @@
         {"name": "SONY2FUJI_STATUS_OUT_OF_MEMORY", "value": 5},
         {"name": "SONY2FUJI_STATUS_OUTPUT_IO_ERROR", "value": 6},
         {"name": "SONY2FUJI_STATUS_CANCELLED", "value": 7},
-        {"name": "SONY2FUJI_STATUS_AI_NOT_READY", "value": 8}
+        {"name": "SONY2FUJI_STATUS_AI_NOT_READY", "value": 8},
+        {"name": "SONY2FUJI_STATUS_LICENSE_REQUIRED", "value": 9}
       ]
     },
     {
