@@ -6,7 +6,6 @@ final class AnalogTokenStoreTests: XCTestCase {
         var saveSucceeds = true
         var stored: String?
         var legacyPlaintext: String?
-        var plaintextWrites = 0
         func saveToken(_ token: String) -> Bool {
             guard saveSucceeds else { return false }
             stored = token; return true
