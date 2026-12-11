@@ -483,6 +483,23 @@ struct EditorView: View {
             set: { if !$0 { model.error = nil } }
         )) { Button(L10n.text("关闭"), role: .cancel) { model.error = nil } }
         message: { Text(model.error ?? "") }
+        .alert(L10n.text("需要 RawLab Analog Pro 授权"), isPresented: Binding(
+            get: { model.analogLicensePromptMessage != nil },
+            set: { if !$0 { model.analogLicensePromptMessage = nil } }
+        )) {
+            Button(L10n.text("输入离线授权码…")) {
+                model.analogLicensePromptMessage = nil
+                model.showingAnalogLicenseSheet = true
+            }
+            Button(L10n.text("取消"), role: .cancel) {
+                model.analogLicensePromptMessage = nil
+            }
+        } message: {
+            Text(model.analogLicensePromptMessage ?? "")
+        }
+        .sheet(isPresented: $model.showingAnalogLicenseSheet) {
+            MacAnalogLicenseSheet(model: model)
+        }
         .sheet(isPresented: Binding(
             get: { model.lookImportReport != nil },
             set: { if !$0 { model.lookImportReport = nil } }
@@ -643,8 +660,10 @@ struct EditorView: View {
                 let paired = comparing && viewing.preferredMode == .sideBySide
                 let pane = paired ? CGSize(width: horizontal ? (area.size.width - 1) / 2 : area.size.width,
                                            height: horizontal ? area.size.height : (area.size.height - 1) / 2) : area.size
-                let demand = viewport.previewLongEdge(canvas: pane, displayScale: displayScale,
-                    source: CGSize(width: result.nativeWidth ?? result.pixelWidth, height: result.nativeHeight ?? result.pixelHeight),
+                let source = CGSize(width: result.nativeWidth ?? result.pixelWidth, height: result.nativeHeight ?? result.pixelHeight)
+                let demand = viewport.previewLongEdge(canvas: pane, displayScale: displayScale, source: source,
+                    margin: viewing.margins ? 12 : 0)
+                let displayedEdge = viewport.displayedLongEdge(canvas: pane, displayScale: displayScale, source: source,
                     margin: viewing.margins ? 12 : 0)
                 Group {
                     if paired, let before = model.neutral {
@@ -661,6 +680,7 @@ struct EditorView: View {
                             showMask: clipping && !viewing.holdingBefore && model.geometryDraft == nil)
                     }
                 }.onChange(of: demand, initial: true) { _, value in model.updatePreviewLongEdge(value) }
+                .onChange(of: displayedEdge, initial: true) { _, value in model.wbProbeDisplayLongEdge = value }
             }
         } else if let preview = model.openingPreview,
                   model.error == nil,

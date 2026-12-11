@@ -128,6 +128,16 @@ public struct PhotoEffectsSettings: Codable, Equatable, Sendable {
                     grainRoughness: 50, grainToneCurve: .legacy, grainFormatPreset: .custom)
     }
 
+    public func scaledGrain(by strength: Double) -> Self {
+        guard strength != 1 else { return self }
+        return Self(vignetteAmount: vignetteAmount, vignetteMidpoint: vignetteMidpoint,
+                    vignetteRoundness: vignetteRoundness, vignetteFeather: vignetteFeather,
+                    vignetteHighlights: vignetteHighlights,
+                    grainAmount: min(100, max(0, grainAmount * strength)),
+                    grainSize: grainSize, grainRoughness: grainRoughness,
+                    grainToneCurve: grainToneCurve, grainFormatPreset: grainFormatPreset)
+    }
+
     private static func clamped(_ value: Double, to range: ClosedRange<Double>) -> Double {
         guard value.isFinite else { return value }
         return min(range.upperBound, max(range.lowerBound, value))

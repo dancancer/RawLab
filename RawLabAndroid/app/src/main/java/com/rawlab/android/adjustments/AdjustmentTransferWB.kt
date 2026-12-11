@@ -90,8 +90,14 @@ internal object AdjustmentTransferWB {
         }
         if (!context.isRaw && payload.source.isRaw) {
             // 完整配方保留可复用的默认相对 tint；单独 WB 请求仍只接受中性值。
-            val recipeTint = payload.source.recipe?.id?.let { context.recipeTintDefaults[it]?.toDouble() }
-            val defaultRecipeTint = fullRecipe && recipeTint != null && payload[AdjustmentField.TINT]?.number == recipeTint
+            val recipe = payload.source.recipe
+            val recipeTint = recipe?.id?.let { context.recipeTintDefaults[it]?.toDouble() }
+            val legacyTint = if ((recipe?.settingsVersion ?: 5) <= 4) {
+                recipe?.id?.let { context.recipeLegacyTintDefaults[it]?.toDouble() }
+            } else null
+            val payloadTint = payload[AdjustmentField.TINT]?.number
+            val defaultRecipeTint = fullRecipe && ((recipeTint != null && payloadTint == recipeTint) ||
+                (legacyTint != null && payloadTint == legacyTint))
             val neutral = selected.all { field -> when (field) {
                 AdjustmentField.WHITE_BALANCE_MODE -> payload[field]?.text == "camera"
                 AdjustmentField.TEMPERATURE -> payload[field] == AdjustmentValue.Null

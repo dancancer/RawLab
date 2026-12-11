@@ -118,7 +118,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
             "Atmosphere is independent of zero recipe strength"
         )
         var effects = Adjustments(); effects.clarity = 31; effects.dehaze = -23; effects.vibrance = 19
-        let resetContext = MacEditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, neutralFilmID: "")
+        let resetContext = MacEditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, neutralFilmID: "", analogAvailable: true)
         XCTAssertTrue(MacEditorAdjustmentRules.isModified(scope: .group(.effects), snapshot: state(effects), context: resetContext), "Atmosphere-only edits mark effects group modified")
         if case .candidate(let reset) = MacEditorAdjustmentRules.prepareReset(scope: .group(.effects), snapshot: state(effects), context: resetContext) {
             XCTAssertTrue(reset.settings.atmosphereSettings.isIdentity && reset.settings.vibrance == 19, "Effects reset clears atmosphere and preserves color")
@@ -173,7 +173,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
         )
         var resetSource = source
         resetSource.setTransferRecipe(nil)
-        let resetContext = MacEditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, neutralFilmID: "")
+        let resetContext = MacEditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, neutralFilmID: "", analogAvailable: true)
         let snapshot = state(resetSource)
         XCTAssertTrue(
             MacEditorAdjustmentRules.isModified(scope: .group(.light), snapshot: snapshot, context: resetContext) &&
@@ -286,7 +286,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
         }
         var resetSource = Adjustments()
         resetSource.gradingSettings = source.gradingSettings
-        let context = MacEditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, neutralFilmID: "")
+        let context = MacEditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, neutralFilmID: "", analogAvailable: true)
         let snapshot = state(resetSource)
         if case .candidate(let reset) = MacEditorAdjustmentRules.prepareReset(scope: .gradingZone(.midtones), snapshot: snapshot, context: context) {
             XCTAssertTrue(
@@ -1071,7 +1071,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
         let lutRaster = try MacAdjustmentTransfer.capture(scope: .standard, snapshot: state(Adjustments().resolvedForRaster, film: "builtin:PROVIA.cube"), context: raster)
         let detached = try MacAdjustmentTransfer.prepare(payload: lutRaster, target: state(recipeTarget), context: rawLens)
         XCTAssertTrue(
-            request(detached).temperature == 5200 && request(detached).tint == 13,
+            request(detached).temperature == 5200 && request(detached).tint == Float(8 + MasterRecipe.hamadaDaylightV2.tintDelta),
             "Detaching RAW recipe with non-recipe raster paste preserves effective target WB instead of resetting to camera"
         )
     }

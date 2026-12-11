@@ -210,11 +210,11 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_capabilities_negotiate_hdr_recipe_versions(self):
         adapter = self.adapter(
-            FAKE_VERSIONS="1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,22",
+            FAKE_VERSIONS="1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22",
             FAKE_COMMANDS="capabilities,validate_recipe,info,preview,export,analyze,print_transfer",
         )
         capabilities = await adapter.start()
-        expected = (*range(1, 21), 22)
+        expected = tuple(range(1, 23))
         self.assertEqual(capabilities.recipe_versions, expected)
         self.assertEqual(capabilities.result["recipe_versions"], list(expected))
         self.assertEqual(capabilities.result["commands"], [
@@ -1082,7 +1082,12 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         recipes_only = await adapter.list_catalog_looks(category="master_recipe", query="hamada")
         self.assertTrue(recipes_only.ok)
         self.assertEqual(len(recipes_only.result["looks"]), 1)
-        self.assertEqual(recipes_only.result["looks"][0]["id"], "hamada_daylight_v2")
+        hamada = recipes_only.result["looks"][0]
+        self.assertEqual(hamada["id"], "hamada_daylight_v2")
+        self.assertEqual(hamada["settings_version"], 5)
+        self.assertIsNone(hamada["file_name"])
+        self.assertEqual(hamada["legacy_file_name"], "hamada_daylight_pro_v2.cube")
+        self.assertTrue(hamada["available_on_disk"])
 
     async def test_gui_sync_tools_require_opt_in_and_enforce_controlled_data_dir(self):
         # Default config disables GUI sync tools
@@ -1289,15 +1294,25 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
                     "error": {"code": "cancelled", "message": "Cancelled by caller", "status": 7},
                 }))
                 sys.exit(7)
+            if mode == "8":
+                print(json.dumps({
+                    "protocol_version": 1, "command": "info", "ok": False, "result": None,
+                    "error": {"code": "ai_not_ready", "message": "AI model not ready", "status": 8},
+                }))
+                sys.exit(8)
             print(json.dumps({
                 "protocol_version": 1, "command": "info", "ok": False, "result": None,
-                "error": {"code": "ai_not_ready", "message": "AI model not ready", "status": 8},
+                "error": {"code": "license_required", "message": "RawLab Analog Pro license required", "status": 9},
             }))
-            sys.exit(8)
+            sys.exit(9)
         """).lstrip(), encoding="utf-8")
         cli_78.chmod(0o755)
 
-        for status_str, expected_code, expected_status in (("7", "cancelled", 7), ("8", "ai_not_ready", 8)):
+        for status_str, expected_code, expected_status in (
+            ("7", "cancelled", 7),
+            ("8", "ai_not_ready", 8),
+            ("9", "license_required", 9),
+        ):
             with python_cli_patch():
                 adapter = CliAdapter(ServerConfig(
                     cli=cli_78, read_roots=(self.read_root,), write_roots=(self.write_root,), timeout=2.0,
@@ -1308,6 +1323,47 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNotNone(res.error)
                 self.assertEqual(res.error.code, expected_code)
                 self.assertEqual(res.error.status, expected_status)
+
+    async def test_v21_analog_recipe_accepted_by_mcp_commands(self):
+        v21_recipe = self.recipe_dir / "edit_v21.json"
+        v21_export = self.write_root / "v21_export.png"
+        v21_preview = self.write_root / "v21_preview.png"
+        v21_doc = {
+            "schema_version": 21,
+            "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
+            "input": {"path": self.input_path.name, "type": "raw"},
+            "edits": {
+                "exposure": {"mode": "preview", "ev": 0.0, "brightness": 1.0},
+                "white_balance": {"mode": "camera"},
+                "optical_diffusion": {"enabled": True, "family": "Black Pro-Mist", "preset": "Quarter", "intensity": 1.0},
+                "film_emulsion": {"enabled": True, "stock": "Portra 400", "format": "35mm", "strength": 0.85},
+            },
+            "output": {"path": "../../write/v21_export.png", "format": "png"},
+        }
+        v21_recipe.write_text(json.dumps(v21_doc), encoding="utf-8")
+
+        adapter = self.adapter(
+            FAKE_VERSIONS="1,2,3,4,5,7,17,18,20,21",
+            FAKE_COMMANDS="capabilities,validate_recipe,info,preview,export,analyze,print_transfer",
+        )
+        caps = await adapter.start()
+        self.addAsyncCleanup(adapter.close)
+        self.assertIn(21, caps.recipe_versions)
+
+        validated = await adapter.validate_recipe(v21_recipe)
+        self.assertTrue(validated.ok, validated.error)
+        self.assertEqual(validated.result["schema_version"], 21)
+
+        preview = await adapter.render_preview(v21_recipe, v21_preview)
+        self.assertTrue(preview.ok, preview.error)
+        self.assertTrue(v21_preview.is_file())
+
+        exported = await adapter.export_photo(v21_recipe)
+        self.assertTrue(exported.ok, exported.error)
+        self.assertTrue(v21_export.is_file())
+
+        diagnosed = await adapter.diagnose_image(recipe_path=str(v21_recipe))
+        self.assertTrue(diagnosed.ok, diagnosed.error)
 
     def test_mcp_schema_and_transfer_spec_expose_all_29_v014_fields(self):
         from rawlab_mcp import gui_sync
@@ -1359,8 +1415,9 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 
         sync_schema = SyncPhotoEditArguments.model_json_schema()
         adj_keys = sync_schema["properties"]["adjustments"]["x_v014_adjustment_keys"]
-        for key in ("texture", "calibration", "point_color", "selective_color", "bw", "sharpen_v2", "film_optics", "photo_effects", "lens_correction"):
+        for key in ("texture", "calibration", "point_color", "selective_color", "bw", "sharpen_v2", "film_optics", "photo_effects", "lens_correction", "master_recipe_settings_version"):
             self.assertIn(key, adj_keys)
+        self.assertIn("master_recipe_settings_version", sync_schema["properties"]["adjustments"]["description"])
         v016_keys = sync_schema["properties"]["adjustments"]["x_v016_adjustment_keys"]
         self.assertEqual(v016_keys, ["local_masks", "spot_heal"])
         parsed_sync = SyncPhotoEditArguments(

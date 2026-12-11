@@ -1128,7 +1128,7 @@ extension EditorModel {
         }
         let snapshot = settings
         let degradedLook = missingFilm || missingMasterRecipe
-        let lut: URL? = degradedLook ? nil : (settings.masterRecipe?.lutURL() ?? selectedFilm?.url)
+        let lut: URL? = degradedLook ? nil : (settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url)
         let edge = min(renderPreviewLongEdge, 960)
         let source = sourceRevision
         maskOverlayRequestEpoch &+= 1

@@ -60,12 +60,12 @@ extension EditorModel {
     var availableAdjustmentLooks: Set<String> {
         var ids = Set(films.filter { FileManager.default.isReadableFile(atPath: $0.url.path) }
             .map { $0.managedID ?? "builtin:\($0.url.lastPathComponent)" })
-        ids.formUnion(MasterRecipe.allRecipes.filter { $0.lutURL() != nil }.map { "recipe:\($0.id)" })
+        ids.formUnion(MasterRecipe.allRecipes.filter { $0.isLookAvailable() }.map { "recipe:\($0.id)" })
         return ids
     }
 
     var adjustmentTransferFields: Set<AdjustmentTransferField> {
-        settings.isHDREditing ? AdjustmentTransferField.hdrTransferFields(cameraRAW: sourceIsBayerHDR) : AdjustmentTransferField.legacyFields
+        settings.isHDREditing ? AdjustmentTransferField.hdrTransferFields(cameraRAW: sourceIsBayerHDR) : AdjustmentTransferField.legacyFields(analogAvailable: adjustmentAnalogAvailable)
     }
 
     func adjustmentTransferContext(for url: URL, sourceIsHDR: Bool? = nil) -> MacAdjustmentTransferContext {
@@ -75,7 +75,7 @@ extension EditorModel {
             sourceSupportsCameraHDR: raw != nil, sourceIsBayerHDR: raw?.isCameraRAW == true,
             availableLookIDs: availableAdjustmentLooks,
             defaultExposureMode: RenderEngine.isRasterInput(url) ? .sensor : .preview,
-            hasUncommittedDraft: file == url && (geometryDraft != nil || dirty))
+            hasUncommittedDraft: file == url && (geometryDraft != nil || dirty), analogAvailable: adjustmentAnalogAvailable)
     }
 
     var canExportAdjustmentTransfer: Bool {
@@ -202,7 +202,7 @@ extension EditorModel {
         let activeDraft = geometryDraft != nil || dirty || hasPendingEditCommits
         let looks = availableAdjustmentLooks, photos = batchSelectionPhotos
         let store = editStore, probeHDRSource = probeHDRSource, tracker = aiModelAccessTracker
-        let gpuMode = desiredEngineGPUMode
+        let gpuMode = desiredEngineGPUMode, analogAvailable = adjustmentAnalogAvailable
         // 主线程只冻结模型状态；逐张 RAW 探测随 prepare 在后台执行。
         return { [weak self] shouldCancel in
             var targets = [AdjustmentTransferTarget]()
@@ -219,7 +219,7 @@ extension EditorModel {
                     sourceIsHDR: (try? sourceIsHDR.get()) ?? false,
                     sourceSupportsCameraHDR: raw != nil, sourceIsBayerHDR: raw?.isCameraRAW == true,
                     availableLookIDs: looks, defaultExposureMode: raster ? .sensor : .preview,
-                    hasUncommittedDraft: activeFile == url && activeDraft)
+                    hasUncommittedDraft: activeFile == url && activeDraft, analogAvailable: analogAvailable)
                 if context.sourceIsBayerHDR {
                     context.validateHDRCameraRequest = { candidate in
                         guard try HDRSourceInfo.probeRAW(url)?.isCameraRAW == true else {

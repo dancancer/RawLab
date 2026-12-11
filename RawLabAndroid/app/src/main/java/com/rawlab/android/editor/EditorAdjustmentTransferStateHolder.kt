@@ -195,6 +195,7 @@ internal class EditorAdjustmentTransferStateHolder(
                     cameraTint = current.preview?.tint,
                     sourceSupportsCameraHDR = photo.isCameraRawHDR,
                     sourceIsProRAW = photo.hdrSource?.isProRAW == true,
+                    analogAvailable = com.rawlab.android.engine.AnalogBridge.isAvailable(),
                 ),
             )
             clipboardSourceName = photo.name
@@ -226,6 +227,7 @@ internal class EditorAdjustmentTransferStateHolder(
             cameraTint = current.preview?.tint,
             sourceSupportsCameraHDR = photo.isCameraRawHDR,
             sourceIsProRAW = photo.hdrSource?.isProRAW == true,
+            analogAvailable = com.rawlab.android.engine.AnalogBridge.isAvailable(),
         )
         session.commitAdjustments({
             adjustmentHistory.snapshot().validateCommitted(photo, current.edits)
@@ -255,13 +257,19 @@ internal class EditorAdjustmentTransferStateHolder(
                 cameraTint = current.preview?.tint,
                 sourceSupportsCameraHDR = photo.isCameraRawHDR,
                 sourceIsProRAW = photo.hdrSource?.isProRAW == true,
+                analogAvailable = com.rawlab.android.engine.AnalogBridge.isAvailable(),
             ),
         )
     }
 
     fun summaryLookName(kind: String, id: String): String? {
-        if (kind == "recipe" || kind == "recipe_lut") {
+        if (kind == "recipe") {
             return session.dependencies.masterRecipesLoader().firstOrNull { it.id == id }?.localizedName
+        }
+        if (kind == "recipe_lut") {
+            return session.dependencies.masterRecipesLoader()
+                .firstOrNull { it.id == id && it.legacyLutFileNameResolved() != null }
+                ?.localizedName
         }
         val localID = if (kind == "builtin") storage.builtinLookIDs()[id] ?: return null else id
         return mutable.value.looks.firstOrNull { it.id == localID && it.available }?.name

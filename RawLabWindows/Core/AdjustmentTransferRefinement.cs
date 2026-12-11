@@ -54,7 +54,43 @@ internal static class AdjustmentTransferRefinement
             grading = grading.With(zone, ResolveWheel(field, originalGrading[zone]));
         }
         grading = grading with { Global = ResolveWheel(F.GradingGlobal, originalGrading.Global) };
-        return target with { Curve = curve.IsDefault ? null : curve, ColorGrading = grading.IsDefault ? null : grading };
+        var sourceV5Scale = payload.Source.Recipe?.SettingsVersion >= 5 ? payload.Source.Recipe.Strength : 1;
+        var previousV5Scale = original.Restore().V5RefinementScale;
+        var targetV5Scale = target.Restore().V5RefinementScale;
+        var originalSc = original.SelectiveColor ?? new();
+        var selectedSc = payload[F.SelectiveColor] is {} scElem ? AdjustmentPayload.SelectiveColorValue(scElem) : null;
+        var desiredSc = selectedSc?.Scaled(sourceV5Scale) ?? originalSc.Scaled(previousV5Scale);
+        SelectiveColorSettings selectiveColor;
+        if (fullRecipe && selectedSc != null) selectiveColor = selectedSc;
+        else if (Equivalent(originalSc.Scaled(targetV5Scale), desiredSc)) selectiveColor = originalSc;
+        else selectiveColor = LogicalSelectiveColor(desiredSc, targetV5Scale);
+        if (!Equivalent(selectiveColor.Scaled(targetV5Scale), desiredSc)) throw Unrepresentable(F.SelectiveColor);
+        return target with {
+            Curve = curve.IsDefault ? null : curve,
+            ColorGrading = grading.IsDefault ? null : grading,
+            SelectiveColor = selectiveColor.IsDefault ? null : selectiveColor
+        };
+    }
+
+    private static SelectiveColorSettings LogicalSelectiveColor(SelectiveColorSettings desired, double strength)
+    {
+        SelectiveColorBand InvBand(SelectiveColorBand b)
+        {
+            double Inv(double v)
+            {
+                if (strength == 0 && v != 0) throw Unrepresentable(F.SelectiveColor);
+                return strength == 0 ? 0 : Math.Clamp(v / strength, -100, 100);
+            }
+            return new(Inv(b.Cyan), Inv(b.Magenta), Inv(b.Yellow), Inv(b.Black));
+        }
+        var b = desired.Bands;
+        var inv = new SelectiveColorSettings(desired.Method, new SelectiveColorBands {
+            Reds = InvBand(b.Reds), Yellows = InvBand(b.Yellows), Greens = InvBand(b.Greens),
+            Cyans = InvBand(b.Cyans), Blues = InvBand(b.Blues), Magentas = InvBand(b.Magentas),
+            Whites = InvBand(b.Whites), Neutrals = InvBand(b.Neutrals), Blacks = InvBand(b.Blacks)
+        });
+        inv.Validate();
+        return inv;
     }
 
     private static ToneCurveSettings LogicalCurve(ToneCurveSettings desired, double strength)
@@ -98,6 +134,17 @@ internal static class AdjustmentTransferRefinement
 
     private static ColorGradingWheel Scaled(ColorGradingWheel value, double strength) =>
         value with { Saturation = Math.Clamp(value.Saturation * strength, 0, 100), Luminance = Math.Clamp(value.Luminance * strength, -100, 100) };
+    private static bool Equivalent(SelectiveColorSettings a, SelectiveColorSettings b)
+    {
+        if (a.Method != b.Method) return false;
+        static bool SameBand(SelectiveColorBand x, SelectiveColorBand y) =>
+            (float)x.Cyan == (float)y.Cyan && (float)x.Magenta == (float)y.Magenta &&
+            (float)x.Yellow == (float)y.Yellow && (float)x.Black == (float)y.Black;
+        var x = a.Bands; var y = b.Bands;
+        return SameBand(x.Reds, y.Reds) && SameBand(x.Yellows, y.Yellows) && SameBand(x.Greens, y.Greens) &&
+            SameBand(x.Cyans, y.Cyans) && SameBand(x.Blues, y.Blues) && SameBand(x.Magentas, y.Magentas) &&
+            SameBand(x.Whites, y.Whites) && SameBand(x.Neutrals, y.Neutrals) && SameBand(x.Blacks, y.Blacks);
+    }
     private static bool Equivalent(ColorGradingWheel a, ColorGradingWheel b) =>
         a.Hue == b.Hue && (float)a.Saturation == (float)b.Saturation && (float)a.Luminance == (float)b.Luminance;
     private static bool Equivalent(ToneCurveSettings a, ToneCurveSettings b) =>

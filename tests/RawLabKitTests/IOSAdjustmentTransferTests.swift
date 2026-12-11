@@ -123,7 +123,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
             "Atmosphere is independent of zero recipe strength"
         )
         var effects = RawSettings.default; effects.clarity = 31; effects.dehaze = -23; effects.vibrance = 19
-        let resetContext = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor)
+        let resetContext = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, analogAvailable: true)
         XCTAssertTrue(EditorAdjustmentRules.isModified(.group(.effects), snapshot: state(effects), context: resetContext), "Atmosphere-only edits mark effects group modified")
         if case .candidate(let reset, _) = EditorAdjustmentRules.prepareReset(.group(.effects), snapshot: state(effects), context: resetContext) {
             XCTAssertTrue(reset.settings.atmosphereSettings.isIdentity && reset.settings.vibrance == 19, "Effects reset clears atmosphere and preserves color")
@@ -178,7 +178,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         )
         var resetSource = source; resetSource.masterRecipeID = nil
         let snapshot = state(resetSource)
-        let resetContext = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor)
+        let resetContext = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, analogAvailable: true)
         XCTAssertTrue(
             EditorAdjustmentRules.isModified(.group(.light), snapshot: snapshot, context: resetContext) &&
                 EditorAdjustmentRules.isModified(.tool(.adjustment(.vibrance)), snapshot: snapshot, context: resetContext),
@@ -296,7 +296,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         }
         var resetSource = RawSettings.default
         resetSource.gradingSettings = source.gradingSettings
-        let context = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor)
+        let context = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, analogAvailable: true)
         let snapshot = state(resetSource)
         if case .candidate(let reset, _) = EditorAdjustmentRules.prepareReset(.gradingZone(.midtones), snapshot: snapshot, context: context) {
             XCTAssertTrue(
@@ -392,7 +392,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
             let expected = source.renderedRecipe(cameraTemperature: 5200, cameraTint: 10)
             var cleared = source
             let removal = cleared.clearMasterRecipe(context: .init(isRaw: true, defaultExposureMode: .preview,
-                cameraTemperature: 5200, cameraTint: 10))
+                cameraTemperature: 5200, cameraTint: 10, analogAvailable: true))
             XCTAssertTrue(
                 removal == nil && cleared.masterRecipeID == nil && cleared.toneSettings == expected.toneSettings &&
                     cleared.curveSettings == expected.curveSettings && cleared.gradingSettings == expected.gradingSettings &&
@@ -421,7 +421,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         let unchanged = extreme
         XCTAssertTrue(
             extreme.clearMasterRecipe(context: .init(isRaw: true, defaultExposureMode: .preview,
-                cameraTemperature: 5200, cameraTint: 10)) == .unrepresentable && extreme == unchanged,
+                cameraTemperature: 5200, cameraTint: 10, analogAvailable: true)) == .unrepresentable && extreme == unchanged,
             "Unrepresentable direct removal keeps the original edit"
         )
         let removed = source.renderedRecipe(cameraTemperature: 5200, cameraTint: 10)
@@ -525,8 +525,16 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         let partial = try IOSAdjustmentTransfer.capture(scope: .custom([.look, .contrast]), snapshot: state(source), context: raw)
         let independent = try IOSAdjustmentTransfer.prepare(payload: partial, target: state(), context: raw)
         XCTAssertTrue(
-            independent.settings.lutID == "recipe-lut:hamada_daylight_v2" && independent.settings.masterRecipeID == nil,
-            "Partial recipe look becomes an independent LUT"
+            independent.settings.lutID == nil && independent.settings.masterRecipeID == nil,
+            "Partial v5 white-box recipe look downgrades to neutral"
+        )
+        var legacySource = source
+        legacySource.setTransferRecipe("hamada_daylight_v2", settingsVersion: 4)
+        let legacyPartial = try IOSAdjustmentTransfer.capture(scope: .custom([.look, .contrast]), snapshot: state(legacySource), context: raw)
+        let legacyIndependent = try IOSAdjustmentTransfer.prepare(payload: legacyPartial, target: state(), context: raw)
+        XCTAssertTrue(
+            legacyIndependent.settings.lutID == "recipe-lut:hamada_daylight_v2" && legacyIndependent.settings.masterRecipeID == nil,
+            "Partial legacy v4 recipe look remains an independent LUT"
         )
         let full = try IOSAdjustmentTransfer.capture(scope: .all, snapshot: state(source), context: raw)
         let copied = try IOSAdjustmentTransfer.prepare(payload: full, target: state(), context: raw)
@@ -958,7 +966,8 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         let lutRaster = try IOSAdjustmentTransfer.capture(scope: .standard, snapshot: state(lutJpeg), context: raster)
         let detached = try IOSAdjustmentTransfer.prepare(payload: lutRaster, target: state(recipeTarget), context: rawLens)
         XCTAssertTrue(
-            detached.settings.whiteBalanceMode == .custom && detached.settings.temperature == 5200 && detached.settings.tint == 15,
+            detached.settings.whiteBalanceMode == .custom && detached.settings.temperature == 5200 &&
+                detached.settings.tint == 10 + MasterRecipe.hamadaDaylightV2.tintDelta,
             "Detaching RAW recipe with non-recipe raster paste preserves effective target WB instead of resetting to camera"
         )
     }

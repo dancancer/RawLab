@@ -179,8 +179,10 @@ public sealed record AdjustmentTransferContext(string Identifier,bool IsRaw,
     IReadOnlySet<string>? AvailableLookIDs=null,int DefaultExposureMode=1,bool HasUncommittedDraft=false,Action<LensSettings>? ValidateLens=null,
     (double Temperature,double Tint)? CameraWhiteBalance=null, bool IsProRAW=false, bool SupportsCameraHDR=false,
     Action<Adjustments>? ValidateHDRCamera=null,Action<AdjustmentTransferNotice>? OnTransferNotice=null,
-    string? HdrLooksDirectory = null)
+    string? HdrLooksDirectory = null, bool? AnalogAvailable = null)
 {
+    // null 表示按运行时引擎可用性；测试可显式注入。
+    internal bool AnalogEnabled => AnalogAvailable ?? AnalogBridge.IsAvailable;
     internal bool SupportsHDRCameraDevelopment => IsRaw && SupportsCameraHDR && !IsProRAW;
 }
 
@@ -205,6 +207,11 @@ public static class AdjustmentTransfer
         return s.MasterRecipeID is {} id ? new(id,s.Values[(int)Parameter.Strength],s.MasterRecipeSettingsVersion) : null;
     }
     public static AdjustmentPayload Capture(AdjustmentScope scope,SavedEdit edit,AdjustmentTransferContext context)
+    {
+        var payload = CaptureCore(scope, edit, context);
+        return context.AnalogEnabled ? payload : payload.WithoutAnalog();
+    }
+    private static AdjustmentPayload CaptureCore(AdjustmentScope scope,SavedEdit edit,AdjustmentTransferContext context)
     {
         if(context.HasUncommittedDraft) throw new AdjustmentTransferException(AdjustmentFailure.Draft);
         if (edit.Settings.HDR is { Mode: HDRMode.Hdr })
@@ -279,6 +286,8 @@ public static class AdjustmentTransfer
     }
     public static SavedEdit Prepare(AdjustmentPayload payload,SavedEdit target,AdjustmentTransferContext context)
     {
+        // 没有引擎时不套用 Analog 字段，目标照片上已有的值保持不动。
+        if(!context.AnalogEnabled) payload=payload.WithoutAnalog();
         try { return PrepareChecked(payload,target,context); }
         catch(AdjustmentTransferException) {throw;}
         catch(Exception error) when(error is ArgumentException or System.IO.InvalidDataException) {
@@ -424,9 +433,11 @@ public static class AdjustmentTransfer
             var kind=Text(reference.GetProperty("kind"))!;var id=Text(reference.GetProperty("id"));
             var lookup=kind switch {"recipe_lut" or "recipe"=>"recipe:"+id,"managed"=>id!,_=>kind+":"+id};
             if(kind!="neutral" && context.AvailableLookIDs?.Contains(lookup)!=true) throw new AdjustmentTransferException(AdjustmentFailure.MissingLook,lookup);
-            fullRecipe=kind=="recipe" && p.Fields.IsSupersetOf(AdjustmentFields.DependenciesForRecipe(p.Source.Recipe?.SettingsVersion ?? 3));
+            var recipeVersion=p.Source.Recipe?.SettingsVersion ?? 3;
+            fullRecipe=kind=="recipe" && p.Fields.IsSupersetOf(AdjustmentFields.DependenciesForRecipe(recipeVersion));
+            var isParametricV5=kind=="recipe" && recipeVersion>=5;
             s=s with {MasterRecipeID=fullRecipe ? id : null, MasterRecipeSettingsVersion=fullRecipe ? p.Source.Recipe!.SettingsVersion : 3};
-            look=fullRecipe ? "recipe:"+id : kind switch {"neutral"=>null,"recipe" or "recipe_lut"=>"recipe-lut:"+id,"builtin"=>"builtin:"+id,_=>id};
+            look=fullRecipe ? "recipe:"+id : kind switch {"neutral"=>null,"recipe"=>isParametricV5 ? null : "recipe-lut:"+id,"recipe_lut"=>"recipe-lut:"+id,"builtin"=>"builtin:"+id,_=>id};
         }
         if(Number(p[F.Strength]) is {} strength) s=AdjustmentTransferValues.SetLogical(s,F.Strength,strength);
         var changed=s.MasterRecipeID!=target.Settings.MasterRecipeID || Scale(s)!=Scale(target.Settings) ||
@@ -479,10 +490,15 @@ public static class AdjustmentTransfer
     public static IReadOnlyDictionary<F,float> EffectiveNumbers(AdjustmentSnapshot s)
     {
         var a=s.Restore();var r=a.Request("",null,0,null);
+        var cal=a.RenderCalibration;var fo=a.RenderFilmOptics;var fx=a.RenderEffects;
         var result=new Dictionary<F,float> {[F.Strength]=(float)a[Parameter.Strength],[F.Exposure]=r.ExposureEv,[F.Contrast]=r.Contrast,
             [F.Highlights]=r.Highlights,[F.Shadows]=r.Shadows,[F.SCurve]=(float)Math.Clamp(a[Parameter.ToneCurve]*a.RefinementScale,-1,1),[F.Saturation]=r.Saturation,[F.Sharpening]=r.Sharpening,
             [F.BlackPoint]=(float)a.RenderToneControls.BlackPoint,[F.WhitePoint]=(float)a.RenderToneControls.WhitePoint,[F.Vibrance]=(float)a.RenderToneControls.Vibrance,
-            [F.Clarity]=(float)a.RenderAtmosphere.Clarity,[F.Dehaze]=(float)a.RenderAtmosphere.Dehaze,[F.Texture]=(float)a.RenderAtmosphere.Texture};
+            [F.Clarity]=(float)a.RenderAtmosphere.Clarity,[F.Dehaze]=(float)a.RenderAtmosphere.Dehaze,[F.Texture]=(float)a.RenderAtmosphere.Texture,
+            [F.CalibrationShadowTint]=(float)cal.ShadowTint,[F.CalibrationRedHue]=(float)cal.RedHue,[F.CalibrationRedSaturation]=(float)cal.RedSaturation,
+            [F.CalibrationGreenHue]=(float)cal.GreenHue,[F.CalibrationGreenSaturation]=(float)cal.GreenSaturation,
+            [F.CalibrationBlueHue]=(float)cal.BlueHue,[F.CalibrationBlueSaturation]=(float)cal.BlueSaturation,
+            [F.HalationAmount]=(float)fo.HalationAmount,[F.BloomAmount]=(float)fo.BloomAmount,[F.GrainAmount]=(float)fx.GrainAmount};
         var hsl=a.RenderHsl.Values;
         foreach(var field in AdjustmentFields.All) if(field.HslIndex() is {} index) result[field]=(float)hsl[index];
         return result;
@@ -497,12 +513,17 @@ public static class AdjustmentTransfer
             var limit=field==F.SCurve ? 1.0 : 100.0;
             return Math.Clamp(value*scale,-limit,limit);
         }
+        if(recipe?.SettingsVersion>=5 && AdjustmentFields.V5RefinementScalars.Contains(field)) {
+            var lo=AdjustmentFields.V5UnsignedScalars.Contains(field) ? 0.0 : -100.0;
+            return Math.Clamp(value*scale,lo,100.0);
+        }
         return field is F.Contrast or F.Saturation ? 1+(value-1)*scale : value*(AdjustmentTransferValues.Scaled.Contains(field) ? scale : 1);
     }
     private static AdjustmentSnapshot AssignEffective(AdjustmentSnapshot s,F field,float value,double? precise=null)
     {
         var scaled=AdjustmentTransferValues.Scaled.Contains(field) || field.HslIndex()!=null && s.MasterRecipeSettingsVersion>=3 ||
-            s.MasterRecipeSettingsVersion>=4 && AdjustmentFields.RefinementScalars.Contains(field);
+            s.MasterRecipeSettingsVersion>=4 && AdjustmentFields.RefinementScalars.Contains(field) ||
+            s.MasterRecipeSettingsVersion>=5 && AdjustmentFields.V5RefinementScalars.Contains(field);
         var identity=field is F.Contrast or F.Saturation ? 1.0 : 0.0;var scale=Scale(s);
         if(scaled && scale==0 && value!=identity) throw new AdjustmentTransferException(AdjustmentFailure.Unrepresentable,field.ID());
         var model=field.Spec().WindowsModel;
@@ -524,7 +545,8 @@ public static class AdjustmentTransfer
         var candidate=AdjustmentTransferValues.SetLogical(s,field,logical);
         if(EffectiveNumbers(candidate)[field]==value) return candidate;
         // Windows 在百分比运算中间转为 Float；尝试相邻请求桶，最终仍以真实 request 完全相等为准。
-        var native=field.HslIndex()!=null || AdjustmentTransferValues.ToneFields.ContainsKey(field) || AdjustmentTransferValues.AtmosphereFields.ContainsKey(field)
+        var native=field.HslIndex()!=null || AdjustmentTransferValues.ToneFields.ContainsKey(field) ||
+            AdjustmentTransferValues.AtmosphereFields.ContainsKey(field) || AdjustmentTransferValues.V5ExtraScalars.Contains(field)
             ? logical : candidate.Values[(int)AdjustmentTransferValues.Scalars[field]];
         foreach(var neighbor in new[]{Math.BitDecrement(native),Math.BitIncrement(native),(double)MathF.BitDecrement((float)native),(double)MathF.BitIncrement((float)native)}) {
             try {
@@ -537,7 +559,10 @@ public static class AdjustmentTransfer
     private static AdjustmentSnapshot NativeValue(AdjustmentSnapshot s,F field,double value)
     {
         s = s.Normalized();
-        if(AdjustmentTransferValues.ToneFields.ContainsKey(field) || AdjustmentTransferValues.AtmosphereFields.ContainsKey(field))return AdjustmentTransferValues.SetLogical(s,field,value);
+        if(AdjustmentTransferValues.ToneFields.ContainsKey(field) ||
+            AdjustmentTransferValues.AtmosphereFields.ContainsKey(field) ||
+            AdjustmentTransferValues.V5ExtraScalars.Contains(field))
+            return AdjustmentTransferValues.SetLogical(s,field,value);
         var values=(double[])s.Values.Clone(); values[(int)AdjustmentTransferValues.Scalars[field]]=value;
         var result=s with {Values=values};_=result.Restore();return result;
     }

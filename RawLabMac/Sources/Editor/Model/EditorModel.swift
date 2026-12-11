@@ -36,6 +36,7 @@ final class EditorModel {
         var selectedSelectiveColorBandIndex = 0
         var presetLibraryRevision: UInt64 = 0
         var gpuModePreference = MacGPUModePreference.current()
+        var masterRecipePreviews: [String: NSImage] = [:]
     }
 
     @Observable
@@ -379,6 +380,9 @@ final class EditorModel {
         get { documentState.resetBlockedMessage }
         set { documentState.resetBlockedMessage = newValue }
     }
+    var showingAnalogLicenseSheet = false
+    var analogLicensePromptMessage: String?
+    var analogLicenseVersion = 0
     @ObservationIgnored var resetReturnTool: EditorAdjustmentTool?
     @ObservationIgnored var resetReturnGeometryTab: MacGeometryTab?
     @ObservationIgnored var resetSource: URL?
@@ -571,6 +575,7 @@ final class EditorModel {
     }
     @ObservationIgnored var previewLongEdge = 2000
     @ObservationIgnored var renderPreviewLongEdge = 2000
+    @ObservationIgnored var wbProbeDisplayLongEdge: Int?
     enum CanvasProbeKind {
         case hsl, curve, whiteBalance, pointColor, maskRange, inspectionPin
     }
@@ -1108,6 +1113,17 @@ final class EditorModel {
         get { settingsState.independentRecipeLookIDs }
         set { settingsState.independentRecipeLookIDs = newValue }
     }
+    var masterRecipePreviews: [String: NSImage] {
+        get { settingsState.masterRecipePreviews }
+        set { settingsState.masterRecipePreviews = newValue }
+    }
+    @ObservationIgnored var masterRecipePreviewCache = MasterRecipePreviewCache<NSImage>()
+    @ObservationIgnored var masterRecipePreviewPanelVisible = false
+    @ObservationIgnored var masterRecipePreviewDebounce: DispatchWorkItem?
+    @ObservationIgnored var masterRecipePreviewRunning = false
+    @ObservationIgnored var masterRecipePreviewQueue: [MasterRecipe] = []
+    @ObservationIgnored var masterRecipePreviewBatchKey: MasterRecipePreviewKey?
+    @ObservationIgnored var masterRecipePreviewBatchGeneration: UInt64 = 0
     var adjustmentOutcomes: [AdjustmentTransferOutcome] {
         get { documentState.adjustmentOutcomes }
         set { documentState.adjustmentOutcomes = newValue }
@@ -1182,7 +1198,7 @@ final class EditorModel {
     var missingFilm: Bool { !settings.isHDREditing && !selectedFilmID.isEmpty && (selectedFilm == nil || !FileManager.default.isReadableFile(atPath: selectedFilm!.url.path)) }
     var missingMasterRecipe: Bool {
         guard !settings.isHDREditing, settings.masterRecipeID != nil else { return false }
-        return selectedMasterRecipe?.lutURL() == nil
+        return selectedMasterRecipe?.isLookAvailable(forSettingsVersion: settings.recipeSettingsVersion) != true
     }
     var lookDegradationNotice: String? {
         (missingFilm || missingMasterRecipe)
@@ -1278,7 +1294,7 @@ final class EditorModel {
         aiModelAccessCancellable?.cancel()
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
-        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel()
+        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel()
         viewportTileEngine.reset(forNewSource: true)
     }
 }
@@ -1306,7 +1322,9 @@ extension EditorModel {
         InspectionSamplerCache.shared.clear()
         InspectionOverlayRenderer.shared.clear()
         clearSharpenMaskPreviewCache()
+        AnalogBridge.trimMemory()
         clearMaskOverlayCache()
+        clearMasterRecipePreviews()
         clearDetailTiles(evictCache: true)
         queue.async { [weak self] in
             if let self {

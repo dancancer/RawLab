@@ -45,6 +45,8 @@ using store::validateRecipeContext;
 using store::validateToneCurveShape;
 using store::validateTransferValues;
 using store::validateGradingWheel;
+using store::validateOpticalDiffusionObject;
+using store::validateFilmEmulsionObject;
 using store::GradingWheelVal;
 using store::hdrSupportedFields;
 
@@ -106,6 +108,8 @@ struct ParsedAdjustments {
     std::optional<Json> bwMixer;
     std::optional<Json> sharpenV2;
     std::optional<Json> filmOptics;
+    std::optional<Json> opticalDiffusion;
+    std::optional<Json> filmEmulsion;
     std::optional<Json> toneCurveConfig;
     std::optional<Json> colorGradingCanonical; // lowercase keys
     std::optional<Json> hsl;                   // {hue:[8], saturation:[8], lightness:[8]}
@@ -471,6 +475,7 @@ ParsedAdjustments parseAndValidateAdjustments(
         "raw_noise_reduction", "chroma_noise_reduction", "wavelet",
         "hsl", "tone_curve", "color_grading", "calibration", "point_color",
         "selective_color", "bw", "photo_effects", "film_optics",
+        "optical_diffusion", "film_emulsion",
         "geometry", "lens_correction", "local_masks", "spot_heal",
         "master_recipe_settings_version",
         "ai_denoise_enabled", "ai_denoise_blend",
@@ -495,6 +500,7 @@ ParsedAdjustments parseAndValidateAdjustments(
 
     if (adjustments.contains("processing_version")) {
         int64_t pv = 0;
+        // 编辑库与四端客户端共用版本 1–3；未发布的 v4 等客户端切换时再放开，避免写出客户端读不了的记录。
         if (!isStrictIntJson(adjustments.at("processing_version"), pv) || pv < 1 || pv > 3) {
             throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, or 3");
         }
@@ -551,11 +557,11 @@ ParsedAdjustments parseAndValidateAdjustments(
             : 0.0;
     }
 
-    int64_t recipeVer = masterRecipeId.has_value() ? 4 : 3;
+    int64_t recipeVer = masterRecipeId.has_value() ? 5 : 3;
     if (adjustments.contains("master_recipe_settings_version")) {
         if (!isStrictIntJson(adjustments.at("master_recipe_settings_version"), recipeVer) ||
-            (recipeVer != 2 && recipeVer != 3 && recipeVer != 4)) {
-            throw StoreError(2, "invalid_argument", "master_recipe_settings_version must be 2, 3, or 4");
+            (recipeVer != 2 && recipeVer != 3 && recipeVer != 4 && recipeVer != 5)) {
+            throw StoreError(2, "invalid_argument", "master_recipe_settings_version must be 2, 3, 4, or 5");
         }
     }
     out.masterRecipeSettingsVersion = static_cast<int>(recipeVer);
@@ -900,6 +906,15 @@ ParsedAdjustments parseAndValidateAdjustments(
         }
     }
 
+    if (adjustments.contains("optical_diffusion") && !adjustments.at("optical_diffusion").is_null()) {
+        validateOpticalDiffusionObject(adjustments.at("optical_diffusion"), "optical_diffusion");
+        out.opticalDiffusion = adjustments.at("optical_diffusion");
+    }
+    if (adjustments.contains("film_emulsion") && !adjustments.at("film_emulsion").is_null()) {
+        validateFilmEmulsionObject(adjustments.at("film_emulsion"), "film_emulsion");
+        out.filmEmulsion = adjustments.at("film_emulsion");
+    }
+
     if (adjustments.contains("tone_curve") && !adjustments.at("tone_curve").is_null()) {
         const Json& tcIn = adjustments.at("tone_curve");
         if (!tcIn.is_object()) throw StoreError(2, "invalid_argument", "tone_curve must be an object");
@@ -1214,6 +1229,8 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
     if (adj.bwMixer.has_value()) settings["bwMixer"] = *adj.bwMixer;
     if (adj.sharpenV2.has_value()) settings["sharpenV2"] = *adj.sharpenV2;
     if (adj.filmOptics.has_value()) settings["filmOptics"] = *adj.filmOptics;
+    if (adj.opticalDiffusion.has_value()) settings["opticalDiffusion"] = *adj.opticalDiffusion;
+    if (adj.filmEmulsion.has_value()) settings["filmEmulsion"] = *adj.filmEmulsion;
     if (adj.toneCurveConfig.has_value()) {
         settings["toneCurveConfig"] = *adj.toneCurveConfig;
     }
@@ -1304,6 +1321,8 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
         {"bw", "bwMixer"},
         {"sharpen_v2", "sharpenV2"},
         {"film_optics", "filmOptics"},
+        {"optical_diffusion", "opticalDiffusion"},
+        {"film_emulsion", "filmEmulsion"},
         {"hsl", "hsl"},
         {"photo_effects", "photoEffects"},
         {"lens_correction", "lensCorrection"},
@@ -1339,7 +1358,7 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
         explicitKeys.insert("toneCurve");
     }
     if (adj.masterRecipeId.has_value()) {
-        explicitKeys.insert({"masterRecipeID", "masterRecipeSettingsVersion"});
+        explicitKeys.insert("masterRecipeID");
     }
 
     Json state = {
@@ -1381,6 +1400,15 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
     if (existingRecord.is_object() && existingRecord.contains("state") && existingRecord.at("state").is_object()) {
         const Json& existingState = existingRecord.at("state");
         const bool hasExistingSettings = existingState.contains("settings") && existingState.at("settings").is_object();
+        std::optional<std::string> existingRecipeId;
+        if (existingState.contains("masterRecipeID") && existingState.at("masterRecipeID").is_string() &&
+            !existingState.at("masterRecipeID").get<std::string>().empty()) {
+            existingRecipeId = existingState.at("masterRecipeID").get<std::string>();
+        } else if (hasExistingSettings && existingState.at("settings").contains("masterRecipeID") &&
+                   existingState.at("settings").at("masterRecipeID").is_string() &&
+                   !existingState.at("settings").at("masterRecipeID").get<std::string>().empty()) {
+            existingRecipeId = existingState.at("settings").at("masterRecipeID").get<std::string>();
+        }
         std::optional<int> oldProcVer;
         if (hasExistingSettings && existingState.at("settings").contains("processing") &&
             existingState.at("settings").at("processing").is_object() &&
@@ -1445,7 +1473,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
             auto touched = [&](const char* key) -> bool {
                 return adj.explicitInputs.count(key) > 0 || adj.explicitNulls.count(key) > 0;
             };
-            static const std::array<std::pair<const char*, const char*>, 17> kResetEraseKeys = {{
+            static const std::array<std::pair<const char*, const char*>, 19> kResetEraseKeys = {{
                 {"ai_denoise_blend", "aiDenoiseBlend"},
                 {"wavelet", "waveletNoiseReduction"},
                 {"tone_curve", "toneCurveConfig"},
@@ -1456,6 +1484,8 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
                 {"bw", "bwMixer"},
                 {"sharpen_v2", "sharpenV2"},
                 {"film_optics", "filmOptics"},
+                {"optical_diffusion", "opticalDiffusion"},
+                {"film_emulsion", "filmEmulsion"},
                 {"hsl", "hsl"},
                 {"photo_effects", "photoEffects"},
                 {"lens_correction", "lensCorrection"},
@@ -1526,6 +1556,10 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
         }
 
         Json finalState = existingState;
+        if (adj.masterRecipeId.has_value() && existingRecipeId != adj.masterRecipeId &&
+            !adj.explicitInputs.count("master_recipe_settings_version")) {
+            mergedSettings["masterRecipeSettingsVersion"] = adj.masterRecipeSettingsVersion;
+        }
         finalState["settings"] = std::move(mergedSettings);
         if (adj.masterRecipeId.has_value()) {
             finalState["masterRecipeID"] = *adj.masterRecipeId;
@@ -1798,6 +1832,8 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         syncOptionalBlock("bw", "BwMixer", adj.bwMixer);
         syncOptionalBlock("sharpen_v2", "SharpenV2", adj.sharpenV2);
         syncOptionalBlock("film_optics", "FilmOptics", adj.filmOptics);
+        syncOptionalBlock("optical_diffusion", "OpticalDiffusion", adj.opticalDiffusion);
+        syncOptionalBlock("film_emulsion", "FilmEmulsion", adj.filmEmulsion);
         syncOptionalBlock("local_masks", "LocalMasks", adj.localMasks);
         syncOptionalBlock("spot_heal", "SpotHeal", adj.spotHeal);
         if (mergedSettings.contains("LocalMasks") || mergedSettings.contains("SpotHeal")) {
@@ -1822,6 +1858,11 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         } else if (adj.explicitNulls.count("tone_curve")) {
             mergedSettings.erase("Curve");
         }
+        std::optional<std::string> existingRecipeId;
+        if (mergedSettings.contains("MasterRecipeID") && mergedSettings.at("MasterRecipeID").is_string() &&
+            !mergedSettings.at("MasterRecipeID").get<std::string>().empty()) {
+            existingRecipeId = mergedSettings.at("MasterRecipeID").get<std::string>();
+        }
         if (adj.explicitInputs.count("master_recipe_settings_version") || !mergedSettings.contains("MasterRecipeSettingsVersion")) {
             mergedSettings["MasterRecipeSettingsVersion"] = adj.masterRecipeSettingsVersion;
         }
@@ -1830,8 +1871,12 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         finalRecord["Identity"] = identityJson;
 
         if (adj.masterRecipeId.has_value()) {
+            const bool recipeChanged = existingRecipeId != adj.masterRecipeId;
             mergedSettings["MasterRecipeID"] = *adj.masterRecipeId;
-            mergedSettings["MasterRecipeSettingsVersion"] = adj.masterRecipeSettingsVersion;
+            if (adj.explicitInputs.count("master_recipe_settings_version") || recipeChanged ||
+                !mergedSettings.contains("MasterRecipeSettingsVersion")) {
+                mergedSettings["MasterRecipeSettingsVersion"] = adj.masterRecipeSettingsVersion;
+            }
             finalRecord["Look"] = nullptr;
         } else if (!adj.filmId.empty()) {
             mergedSettings["MasterRecipeID"] = nullptr;
@@ -1923,6 +1968,8 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         if (adj.bwMixer.has_value()) settings["BwMixer"] = *adj.bwMixer;
         if (adj.sharpenV2.has_value()) settings["SharpenV2"] = *adj.sharpenV2;
         if (adj.filmOptics.has_value()) settings["FilmOptics"] = *adj.filmOptics;
+        if (adj.opticalDiffusion.has_value()) settings["OpticalDiffusion"] = *adj.opticalDiffusion;
+        if (adj.filmEmulsion.has_value()) settings["FilmEmulsion"] = *adj.filmEmulsion;
         if (adj.colorGradingCanonical.has_value()) {
             settings["ColorGrading"] = buildWindowsColorGrading(*adj.colorGradingCanonical);
         }
@@ -2042,6 +2089,7 @@ GuiStoreResult savePresetFromRequestJson(const std::string& requestJson, const G
         int procVer = 3;
         if (req.contains("processing_version")) {
             int64_t pv = 0;
+            // 预设与四端客户端共用版本 1–3；v4 随客户端切换再放开。
             if (!isStrictIntJson(req.at("processing_version"), pv) || pv < 1 || pv > 3) {
                 throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, or 3");
             }

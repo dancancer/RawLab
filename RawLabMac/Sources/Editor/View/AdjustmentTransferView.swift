@@ -71,7 +71,7 @@ struct AdjustmentTransferView: View {
             guard !initialized else { return }
             initialized = true
             if kind == .copy {
-                fields = model.settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common
+                fields = model.settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common(analogAvailable: model.adjustmentAnalogAvailable)
                 includeMasks = false
                 includeHeal = false
             }
@@ -132,7 +132,7 @@ struct AdjustmentTransferView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let payload {
                 HStack {
-                    Text(L10n.format("来源：%@ · %@ 项调整", sourceName(payload), String(AdjustmentTransferSummary(payload: payload).count)))
+                    Text(L10n.format("来源：%@ · %@ 项调整", sourceName(payload), String(AdjustmentTransferSummary(payload: payload, analogAvailable: model.adjustmentAnalogAvailable).count)))
                     if payload.source.identifier.hasPrefix("/") {
                         PhotoLocationButton(url: URL(fileURLWithPath: payload.source.identifier))
                     }
@@ -142,7 +142,7 @@ struct AdjustmentTransferView: View {
                 }
                 DisclosureGroup(L10n.text("查看调整范围")) {
                     ScrollView {
-                        AdjustmentSummaryView(payload: payload, lookName: model.adjustmentSummaryLookName)
+                        AdjustmentSummaryView(payload: payload, lookName: model.adjustmentSummaryLookName, analogAvailable: model.adjustmentAnalogAvailable)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }.frame(maxHeight: 220)
                 }

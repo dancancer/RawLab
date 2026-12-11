@@ -59,7 +59,9 @@ internal static class ColorGradingChecks
         var legacy = AdjustmentTransfer.Capture(AdjustmentScope.Custom([F.Exposure]), Edit(new()), context);
         Check(AdjustmentTransfer.Prepare(legacy, Edit(target), context).Settings.Restore().ColorGrading == target.ColorGrading, "Legacy payload preserves target grading");
         var legacyRecipe = MasterRecipe.All[0] with { SettingsVersion = 3,
-            Tone = null, Atmosphere = null, Grading = null, Curve = null };
+            LutFileName = MasterRecipe.All[0].LegacyLutFileName,
+            Tone = null, Atmosphere = null, Grading = null, Curve = null,
+            Calibration = null, SelectiveColor = null, FilmOptics = null, Grain = null };
         state.ApplyMasterRecipe(legacyRecipe); state.Set(Parameter.Strength, 0);
         target.ApplyMasterRecipe(legacyRecipe); target.Set(Parameter.Strength, 0);
         copy = AdjustmentTransfer.Capture(AdjustmentScope.Custom(fields), Edit(state), context);

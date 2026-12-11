@@ -5,6 +5,8 @@ import com.rawlab.android.batch.journal.JournalCodec
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.PhotoInputKind
+import com.rawlab.android.looks.MasterRecipe
+import com.rawlab.android.looks.applyRecipe
 import com.rawlab.android.settings.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -330,6 +332,42 @@ class BatchSelectionTest {
             val dngJob = exporter.freeze(selection, dngReview) {}
             assertEquals(OutputSharpening.OFF, dngJob.effectiveOutputSharpening)
             assertEquals(OutputSharpening.OFF, dngJob.outputSharpeningFor(dngJob.targets.single()))
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun v5WhiteBoxRecipeFreezesAndRoundTripsJournalWithoutLutFileWhileV4RequiresLut() {
+        val root = Files.createTempDirectory("batch-v5-recipe").toFile()
+        try {
+            val batchDir = File(root, "batch").apply { mkdirs() }
+            val source = File(root, "a.dng").apply { writeBytes(ByteArray(32) { 7 }) }
+            val target = BatchTarget(PhotoIdentity("a"), source, "a.dng", inputKind = PhotoInputKind.RAW)
+            val selection = BatchSelectionState().append(listOf(target))
+            val store = EditStore(File(root, "edits"))
+            val recipe = MasterRecipe.decode(
+                org.json.JSONObject(File("../../Shared/fixtures/master-recipe-v5.json").readText()),
+            )
+            val v5Settings = EditSettings().applyRecipe(recipe)
+            store.save(target.identity, v5Settings)
+            val exporter = BatchSelectionExport(
+                directory = batchDir,
+                readRecord = store::readState,
+                resolveLook = { null },
+            )
+            val v5Review = exporter.prepare(selection, emptySet(), ExportFormat.JPEG, 2048, null) {}
+            assertTrue("v5 white-box recipe must not require a LUT file", v5Review.ready)
+            assertNull(v5Review.rows.single().look)
+            val v5Job = exporter.freeze(selection, v5Review) {}
+            assertEquals(5, v5Job.rows.single().target.frozen!!.settings.masterRecipeSettingsVersion)
+            val props = JournalCodec.snapshot(v5Job, "gen-v5")
+            val decoded = JournalCodec.readSnapshot(v5Job.id, props)
+            assertEquals(5, decoded.rows.single().target.frozen!!.settings.masterRecipeSettingsVersion)
+            assertNull(decoded.rows.single().target.frozen!!.lookFile)
+
+            // v4 recipe still requires a LUT file and fails prepare when resolveLook returns null.
+            store.save(target.identity, v5Settings.copy(masterRecipeSettingsVersion = 4))
+            val v4Review = exporter.prepare(selection, emptySet(), ExportFormat.JPEG, 2048, null) {}
+            assertFalse("v4 recipe must still fail when LUT is unavailable", v4Review.ready)
+            assertEquals("Photo look is unavailable", v4Review.rows.single().error)
         } finally { root.deleteRecursively() }
     }
 

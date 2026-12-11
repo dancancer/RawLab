@@ -95,11 +95,14 @@ internal class EditorImportRecoveryStateHolder(
                 clearUnusableImportRecovery()
                 val saveResult = EditSaveResult(EditSaveState.FAILED, error)
                 val formatted = saveResult.formatMessage(strings)
-                mutable.value = mutable.value.copy(
-                    recoverUnusableRecord = false,
-                    saveState = saveResult.state,
-                    saveError = formatted,
-                    error = formatted ?: session.failure(error),
+                mutable.value = session.withFailure(
+                    mutable.value.copy(
+                        recoverUnusableRecord = false,
+                        saveState = saveResult.state,
+                        saveError = formatted,
+                    ),
+                    error,
+                    errorMessage = formatted ?: session.failure(error),
                 )
             })
         }
@@ -144,10 +147,12 @@ internal class EditorImportRecoveryStateHolder(
         clearUnusableImportRecovery()
         failedX3fImport = value.retry
         pendingPhotoImport.clear()
-        mutable.value = EditorStateReducer.renderFinished(mutable.value).copy(
-            error = session.failure(value.error),
-            retryLegacyX3f = true,
-            recoverUnusableRecord = false,
+        mutable.value = session.withFailure(
+            EditorStateReducer.renderFinished(mutable.value).copy(
+                retryLegacyX3f = true,
+                recoverUnusableRecord = false,
+            ),
+            value.error,
         )
     }
 
@@ -159,10 +164,13 @@ internal class EditorImportRecoveryStateHolder(
         val message = if (value.error is HDRModeError.InvalidSettings)
             strings.text(R.string.hdr_unsupported)
         else EditSaveResult(EditSaveState.FAILED, value.error, reading = true).formatMessage(strings) ?: session.failure(value.error)
-        mutable.value = EditorStateReducer.renderFinished(mutable.value).copy(
-            error = message,
-            retryLegacyX3f = false,
-            recoverUnusableRecord = true,
+        mutable.value = session.withFailure(
+            EditorStateReducer.renderFinished(mutable.value).copy(
+                retryLegacyX3f = false,
+                recoverUnusableRecord = true,
+            ),
+            value.error,
+            errorMessage = message,
         )
     }
 

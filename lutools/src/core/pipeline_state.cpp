@@ -229,6 +229,12 @@ RenderStatus Pipeline::setFilmOptics(const FilmOpticsOptions& options) {
     return RenderStatus::Ok;
 }
 
+RenderStatus Pipeline::setAnalog(const AnalogOptions& options) {
+    if (!options.valid()) return RenderStatus::InvalidArgument;
+    state_->analog = options;
+    return RenderStatus::Ok;
+}
+
 RenderStatus Pipeline::setToneCurve(const ToneCurveConfig& config) {
     if (!validToneCurve(config)) return RenderStatus::InvalidArgument;
     try {
@@ -368,6 +374,7 @@ RenderStatus Pipeline::applyParams(const CanonicalSdrRecipe& recipe) {
     state.hsl = recipe.hsl;
     state.effects = recipe.effects;
     state.filmOptics = recipe.filmOptics;
+    state.analog = recipe.analog;
     state.lensDistortion = recipe.lensDistortion;
     state.lensTca = recipe.lensTca;
     state.lensVignetting = recipe.lensVignetting;
@@ -434,6 +441,7 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         state_->sharpenV2 = state.sharpenV2;
         state_->defringe = state.defringe;
         state_->filmOptics = state.filmOptics;
+        state_->analog = state.analog;
         state_->localMasks = state.localMasks;
         state_->spotHeal = state.spotHeal;
         state_->toneCurve = std::move(validated.masterCurve);
@@ -636,6 +644,7 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
         state_->sharpenV2 = candidate.sharpenV2;
         state_->defringe = candidate.defringe;
         state_->filmOptics = candidate.filmOptics;
+        state_->analog = candidate.analog;
         state_->localMasks = candidate.localMasks;
         state_->spotHeal = candidate.spotHeal;
         state_->toneCurve = std::move(validated.masterCurve);

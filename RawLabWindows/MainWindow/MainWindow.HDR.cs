@@ -232,6 +232,7 @@ public partial class MainWindow
 
             ResetAITask();
             documentController.Settings = candidate;
+            if (candidate.IsHDREditing) ClearMasterRecipePreviews();
             MarkEdited();
             if (!await FlushSaveEditsAsync()) { documentController.Settings = before; RefreshControls(); return; }
             previewController.HdrModeSwitching = false;

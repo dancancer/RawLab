@@ -48,6 +48,282 @@
       "hdr_only": false,
       "sub_fields": null
     },
+    "looks.optical_diffusion": {
+      "value_type": "object",
+      "nullable": true,
+      "min": null,
+      "max": null,
+      "exclusive_min": false,
+      "exclusive_max": false,
+      "non_empty": false,
+      "allowed_values": null,
+      "object_keys": [
+        "enabled"
+      ],
+      "optional_keys": [
+        "edge_gain",
+        "edge_mode",
+        "family",
+        "focal_mm",
+        "highlight_boost_ev",
+        "highlight_recovery",
+        "intensity",
+        "preset"
+      ],
+      "hdr_only": false,
+      "sub_fields": {
+        "enabled": {
+          "value_type": "boolean"
+        },
+        "family": {
+          "value_type": "string",
+          "non_empty": true
+        },
+        "preset": {
+          "value_type": "string",
+          "non_empty": true
+        },
+        "intensity": {
+          "value_type": "number",
+          "min": 0.0,
+          "max": 3.0,
+          "default": 1.0
+        },
+        "focal_mm": {
+          "value_type": "number",
+          "nullable": true,
+          "min": 12.0,
+          "max": 300.0
+        },
+        "edge_mode": {
+          "value_type": "string",
+          "allowed_values": [
+            "mirrored",
+            "repeated",
+            "vignette"
+          ],
+          "default": "mirrored"
+        },
+        "edge_gain": {
+          "value_type": "number",
+          "min": 0.0,
+          "max": 3.0,
+          "default": 1.0
+        },
+        "highlight_boost_ev": {
+          "value_type": "number",
+          "min": 0.0,
+          "max": 4.0,
+          "default": 0.0
+        },
+        "highlight_recovery": {
+          "value_type": "object",
+          "optional_keys": [
+            "clip_start",
+            "enabled",
+            "radius",
+            "saturation"
+          ],
+          "enabled": {
+            "value_type": "boolean",
+            "default": false
+          },
+          "radius": {
+            "min": 1.0,
+            "max": 32.0,
+            "default": 8.0
+          },
+          "saturation": {
+            "min": 0.0,
+            "max": 3.0,
+            "default": 2.0
+          },
+          "clip_start": {
+            "min": 0.5,
+            "max": 8.0,
+            "default": 0.95
+          }
+        }
+      }
+    },
+    "looks.film_emulsion": {
+      "value_type": "object",
+      "nullable": true,
+      "min": null,
+      "max": null,
+      "exclusive_min": false,
+      "exclusive_max": false,
+      "non_empty": false,
+      "allowed_values": null,
+      "object_keys": [
+        "enabled"
+      ],
+      "optional_keys": [
+        "acutance",
+        "exposure_ev",
+        "format",
+        "grain",
+        "halation",
+        "lab",
+        "print_profile",
+        "stock",
+        "strength"
+      ],
+      "hdr_only": false,
+      "sub_fields": {
+        "enabled": {
+          "value_type": "boolean"
+        },
+        "stock": {
+          "value_type": "string",
+          "non_empty": true
+        },
+        "print_profile": {
+          "value_type": "string",
+          "non_empty": true
+        },
+        "format": {
+          "value_type": "string",
+          "allowed_values": [
+            "8mm",
+            "16mm",
+            "35mm",
+            "135",
+            "120",
+            "645",
+            "65mm",
+            "6x7",
+            "4x5"
+          ],
+          "default": "35mm"
+        },
+        "strength": {
+          "value_type": "number",
+          "min": 0.0,
+          "max": 1.0,
+          "default": 1.0
+        },
+        "exposure_ev": {
+          "value_type": "number",
+          "min": -4.0,
+          "max": 4.0,
+          "default": 0.0
+        },
+        "halation": {
+          "value_type": "object",
+          "optional_keys": [
+            "amber_ratio",
+            "amount",
+            "enabled",
+            "radius_scale",
+            "threshold_ev"
+          ],
+          "enabled": {
+            "value_type": "boolean",
+            "default": false
+          },
+          "amount": {
+            "min": 0.0,
+            "max": 2.5,
+            "default": 0.65
+          },
+          "threshold_ev": {
+            "min": -1.0,
+            "max": 5.0,
+            "default": 1.6
+          },
+          "radius_scale": {
+            "min": 0.25,
+            "max": 4.0,
+            "default": 1.0
+          },
+          "amber_ratio": {
+            "min": 0.0,
+            "max": 1.0,
+            "default": 0.26
+          }
+        },
+        "grain": {
+          "value_type": "object",
+          "optional_keys": [
+            "amount",
+            "chroma_coupling",
+            "enabled",
+            "exposure_coupling",
+            "iso",
+            "seed"
+          ],
+          "enabled": {
+            "value_type": "boolean",
+            "default": false
+          },
+          "amount": {
+            "min": 0.0,
+            "max": 2.5,
+            "default": 1.0
+          },
+          "iso": {
+            "nullable": true,
+            "min": 0.0,
+            "max": 6400.0
+          },
+          "chroma_coupling": {
+            "nullable": true,
+            "min": 0.0,
+            "max": 1.0
+          },
+          "exposure_coupling": {
+            "min": 0.0,
+            "max": 2.0,
+            "default": 1.0
+          },
+          "seed": {
+            "nullable": true,
+            "min": 0,
+            "max": 4294967295
+          }
+        },
+        "lab": {
+          "value_type": "object",
+          "optional_keys": [
+            "density",
+            "separation",
+            "vibrance"
+          ],
+          "min": -1.0,
+          "max": 1.0,
+          "default": 0.0
+        },
+        "acutance": {
+          "value_type": "object",
+          "optional_keys": [
+            "amount",
+            "enabled",
+            "radius",
+            "ringing"
+          ],
+          "enabled": {
+            "value_type": "boolean",
+            "default": false
+          },
+          "amount": {
+            "min": 0.0,
+            "max": 1.5,
+            "default": 0.25
+          },
+          "radius": {
+            "min": 0.4,
+            "max": 6.0,
+            "default": 1.5
+          },
+          "ringing": {
+            "min": 0.0,
+            "max": 1.0,
+            "default": 0.25
+          }
+        }
+      }
+    },
     "light.exposure": {
       "value_type": "number",
       "nullable": false,

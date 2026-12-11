@@ -23,7 +23,8 @@ extension EditorModel {
         }
         guard invalidGeometryDraftInputs.isEmpty else { return .blocked(.invalidDraftInputs) }
         let context = MacEditorAdjustmentContext(isRaw: !RenderEngine.isRasterInput(file),
-                                              defaultExposureMode: RenderEngine.isRasterInput(file) ? .sensor : Adjustments().exposureMode, neutralFilmID: "")
+                                              defaultExposureMode: RenderEngine.isRasterInput(file) ? .sensor : Adjustments().exposureMode, neutralFilmID: "",
+                                              analogAvailable: adjustmentAnalogAvailable)
         let original = editState(settings: settings)
         var snapshot = original
         if let draft = geometryDraft {
@@ -75,9 +76,15 @@ extension EditorModel {
         return true
     }
 
+    /// 开源构建没有 Analog 引擎，前台不暴露物理柔光镜/胶片显影（数据保持原样）。
+    var adjustmentAnalogAvailable: Bool { Self.analogAvailabilityOverride ?? AnalogBridge.isAvailable }
+    /// 仅测试用：模拟“已注册 Analog 引擎”的宿主。
+    static var analogAvailabilityOverride: Bool?
+
     var adjustmentContext: MacEditorAdjustmentContext {
         MacEditorAdjustmentContext(isRaw: !RenderEngine.isRasterInput(file),
-            defaultExposureMode: RenderEngine.isRasterInput(file) ? .sensor : Adjustments().exposureMode, neutralFilmID: "")
+            defaultExposureMode: RenderEngine.isRasterInput(file) ? .sensor : Adjustments().exposureMode, neutralFilmID: "",
+            analogAvailable: adjustmentAnalogAvailable)
     }
 
     func isAdjustmentModified(_ scope: EditorResetScope) -> Bool {
@@ -107,7 +114,8 @@ extension EditorModel {
         guard let state = record.state else { return false }
         let raw = !RenderEngine.isRasterInput(URL(fileURLWithPath: record.identity.path))
         let context = MacEditorAdjustmentContext(isRaw: raw,
-            defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: "")
+            defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: "",
+            analogAvailable: adjustmentAnalogAvailable)
         return MacEditorAdjustmentRules.isModified(scope: .all, snapshot: state, context: context)
     }
 
@@ -741,7 +749,7 @@ extension EditorModel {
                 try batchJournal.discard(batch.job)
                 quarantined = batchJournal.consumeQuarantinedError()
             }
-            let lookURL = settings.isHDREditing ? nil : (settings.masterRecipe?.lutURL() ?? selectedFilm?.url)
+            let lookURL = settings.isHDREditing ? nil : (settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url)
             let lookName = settings.masterRecipe?.title ?? selectedFilm?.name ?? "中性"
             var job = MacBatchExportJob(source: file, settings: settings, look: nil, lookName: lookName)
             if settings.isHDREditing { job.format = .hdrJPEG }
@@ -807,6 +815,7 @@ extension EditorModel {
         }
         if hasActiveInteractiveCurveOrGrading { cancelAdjustmentInteraction() }
         if scheduler.interacting { setInteracting(false) }
+        AnalogBridge.trimMemory()
         guard saveEdits() else { return }
         let session: AdjustmentTransferSession
         do {
@@ -892,7 +901,7 @@ extension EditorModel {
             let hdrSource = hdrEdge.map { _ in MacReferenceSource(url, raster: RenderEngine.isRasterInput(url),
                                                                hdrFingerprint: info?.fingerprint) }
             let storedLook=restoredRecord.state?.filmID ?? ""
-            let look=snapshot.masterRecipe?.lutURL() ?? films.first(where:{ $0.id==storedLook || "builtin:\($0.url.lastPathComponent)"==storedLook })?.url
+            let look=snapshot.masterRecipe?.lutURL(forSettingsVersion: snapshot.recipeSettingsVersion) ?? films.first(where:{ $0.id==storedLook || "builtin:\($0.url.lastPathComponent)"==storedLook })?.url
             let gpuMode = desiredEngineGPUMode
             queue.async { [weak self] in
                 guard let self else { return }
@@ -963,6 +972,7 @@ extension EditorModel {
         RenderEngine.warmDefaultLensDatabase()
         resetAITask()
         cancelViewportResize()
+        clearMasterRecipePreviews()
         committedEdit = restoredRecord
         let restored = restoredRecord.state
         editRevision = UUID()
@@ -1335,7 +1345,7 @@ extension EditorModel {
     func export(to output: URL,format: ExportFormat? = nil) {
         guard canExport, let file else { return }
         exporting = true
-        let settings = settings, lut = settings.masterRecipe?.lutURL() ?? selectedFilm?.url, longEdge = exportLongEdge
+        let settings = settings, lut = settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url, longEdge = exportLongEdge
         let resolvedFormat = format ?? ExportFormat.forOutput(output)
         let sharpening: OutputSharpening = resolvedFormat == .renderedDNG ? .off : exportOutputSharpening
         let generation = aiGeneration
@@ -1366,7 +1376,12 @@ extension EditorModel {
                         stage: "exportFile",
                         context: ["format": resolvedFormat.suffix]
                     )
-                    self.exporting = false; self.error = error.localizedDescription
+                    self.exporting = false
+                    if let renderError = error as? RenderError, renderError.isAnalogLicenseRequired {
+                        self.analogLicensePromptMessage = renderError.localizedDescription
+                    } else {
+                        self.error = error.localizedDescription
+                    }
                     if self.file == file, self.settings == settings, self.aiGeneration == generation {
                         self.handleAIFailure(error)
                     }

@@ -20,8 +20,11 @@ internal sealed class ToolPaletteBuilder
     private readonly Dictionary<EditorAdjustmentGroup, TextBlock> groupSectionTitles = [];
     private readonly Dictionary<EditorAdjustmentTool, (Button Button, AdjustmentRing Ring)> workspaceTools = [];
     private readonly Dictionary<EditorAdjustmentTool, TextBlock> workspaceToolSummaries = [];
+    private sealed record RecipeTileArtwork(Image Image, ImageSource? FallbackSource, EditorIcon? FallbackIcon);
+
     private readonly Dictionary<string, Button> filmButtons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Button> recipeButtons = new();
+    private readonly Dictionary<string, RecipeTileArtwork> recipeArtwork = new(StringComparer.Ordinal);
 
     private Button? importLookButton;
     private Button? presetLibraryButton;
@@ -713,17 +716,42 @@ internal sealed class ToolPaletteBuilder
         Func<string, object> findResource,
         Action<MasterRecipe?> selectRecipe)
     {
+        recipeArtwork.Clear();
         Add(null);
         foreach (var recipe in MasterRecipe.All) Add(recipe);
 
         void Add(MasterRecipe? recipe)
         {
             var content = new StackPanel();
-            var artwork = new Grid { Width = 46, Height = 46 };
-            if (recipe != null && File.Exists(recipe.ArtworkPath))
-                artwork.Children.Add(new Image { Source = new BitmapImage(new Uri(recipe.ArtworkPath)), Width = 46, Height = 46 });
+            var artwork = new Grid { Width = 46, Height = 46, ClipToBounds = true };
+            if (recipe != null)
+            {
+                var fallbackSource = LoadStaticRecipeArtwork(recipe.ArtworkPath);
+                EditorIcon? fallbackIcon = null;
+                if (fallbackSource == null)
+                {
+                    fallbackIcon = new EditorIcon { Kind = "Photo", Width = 28, Height = 46 };
+                    artwork.Children.Add(fallbackIcon);
+                }
+                var image = new Image
+                {
+                    Source = fallbackSource,
+                    Width = 46,
+                    Height = 46,
+                    Stretch = Stretch.Uniform,
+                    ClipToBounds = true,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Visibility = fallbackSource != null ? Visibility.Visible : Visibility.Collapsed
+                };
+                RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+                artwork.Children.Add(image);
+                recipeArtwork[recipe.Id] = new RecipeTileArtwork(image, fallbackSource, fallbackIcon);
+            }
             else
-                artwork.Children.Add(new EditorIcon { Kind = recipe == null ? "Neutral" : "Photo", Width = 28, Height = 46 });
+            {
+                artwork.Children.Add(new EditorIcon { Kind = "Neutral", Width = 28, Height = 46 });
+            }
             content.Children.Add(artwork);
             var title = new TextBlock
             {
@@ -759,6 +787,66 @@ internal sealed class ToolPaletteBuilder
             button.Click += (_, _) => selectRecipe(recipe);
             recipeStrip.Children.Add(button);
             recipeButtons[recipe?.Id ?? ""] = button;
+        }
+    }
+
+    internal bool SetMasterRecipePreview(string recipeId, ImageSource? livePreview)
+    {
+        if (string.IsNullOrEmpty(recipeId) || !recipeArtwork.TryGetValue(recipeId, out var entry))
+            return false;
+        if (livePreview != null)
+        {
+            entry.Image.Source = livePreview;
+            entry.Image.Stretch = Stretch.UniformToFill;
+            entry.Image.Visibility = Visibility.Visible;
+            if (entry.FallbackIcon != null)
+                entry.FallbackIcon.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            RestoreStaticRecipeArtwork(entry);
+        }
+        return true;
+    }
+
+    internal void ResetMasterRecipePreviews()
+    {
+        foreach (var entry in recipeArtwork.Values)
+            RestoreStaticRecipeArtwork(entry);
+    }
+
+    internal Image? TryGetMasterRecipeImage(string recipeId) =>
+        recipeArtwork.TryGetValue(recipeId, out var entry) ? entry.Image : null;
+
+    internal ImageSource? TryGetMasterRecipeFallbackArtwork(string recipeId) =>
+        recipeArtwork.TryGetValue(recipeId, out var entry) ? entry.FallbackSource : null;
+
+    private static void RestoreStaticRecipeArtwork(RecipeTileArtwork entry)
+    {
+        entry.Image.Source = entry.FallbackSource;
+        entry.Image.Stretch = Stretch.Uniform;
+        entry.Image.Visibility = entry.FallbackSource != null ? Visibility.Visible : Visibility.Collapsed;
+        if (entry.FallbackIcon != null)
+            entry.FallbackIcon.Visibility = entry.FallbackSource == null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static ImageSource? LoadStaticRecipeArtwork(string artworkPath)
+    {
+        if (string.IsNullOrEmpty(artworkPath) || !File.Exists(artworkPath))
+            return null;
+        try
+        {
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.UriSource = new Uri(artworkPath, UriKind.Absolute);
+            bitmap.EndInit();
+            bitmap.Freeze();
+            return bitmap;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or FormatException or ArgumentException)
+        {
+            return null;
         }
     }
 

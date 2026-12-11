@@ -232,10 +232,15 @@ internal sealed class InspectorToolController
 
     internal string? AdjustmentSummaryLookName(string kind, string id)
     {
-        if (kind is "recipe" or "recipe_lut")
+        if (kind == "recipe")
         {
             var recipe = MasterRecipe.Find(id);
-            return recipe != null && File.Exists(recipe.LutPath) ? Loc.Text(recipe.Name) : null;
+            return recipe != null && recipe.IsLookAvailable() ? Loc.Text(recipe.Name) : null;
+        }
+        if (kind == "recipe_lut")
+        {
+            var recipe = MasterRecipe.Find(id);
+            return recipe?.LegacyLutPath is { } legacy && File.Exists(legacy) ? Loc.Text(recipe.Name) : null;
         }
         var path = kind == "builtin" ? Path.Combine(AppContext.BaseDirectory, "LUTs", id) : lookLibrary?.ResolveIdentity(id);
         if (path == null || !File.Exists(path)) return null;
@@ -534,7 +539,7 @@ internal sealed class InspectorToolController
             StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(f.Path), Path.Combine(AppContext.BaseDirectory, "LUTs"))
                 ? "builtin:" + Path.GetFileName(f.Path)
                 : lookLibrary?.IdentityForPath(f.Path) ?? f.Path!)
-        .Concat(MasterRecipe.All.Where(r => File.Exists(r.LutPath)).Select(r => "recipe:" + r.Id))
+        .Concat(MasterRecipe.All.Where(r => r.IsLookAvailable()).Select(r => "recipe:" + r.Id))
         .ToHashSet(StringComparer.Ordinal);
 
     internal AdjustmentTransferContext CurrentTransferContext(

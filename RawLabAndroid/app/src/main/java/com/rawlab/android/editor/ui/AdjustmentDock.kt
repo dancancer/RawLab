@@ -2,6 +2,7 @@ package com.rawlab.android.editor.ui
 
 import com.rawlab.android.ui.AppIcons
 
+import android.graphics.Bitmap
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -27,6 +28,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -141,9 +143,11 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     workspaceIsCurrent: () -> Boolean = { true },
     onSharpenMaskPreviewChange: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
     onSharpenMaskSettingsChange: (Float, Float) -> Unit = { _, _ -> },
+    onOpenAnalogLicenseDialog: () -> Unit = {},
     onWorkspaceDraftUpdate: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
     maskColorEyedropperEnabled: Boolean = false,
     onToggleMaskColorEyedropper: (Boolean) -> Unit = {},
+    masterRecipePreviews: Map<String, Bitmap> = emptyMap(),
 ) {
     val edits = state.visibleEdits
     val workspaceGroup = AdjustmentGroup.forTool(tool)
@@ -360,6 +364,26 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 UnreadableLookRows(state.unreadableLooks, state.operation == Operation.NONE && !state.committingAdjustments &&
                     (state.draft == null || state.draft.group == AdjustmentGroup.LOOK),
                     onDeleteUnreadableLook)
+                if (com.rawlab.android.engine.AnalogBridge.isAvailable() && !edits.isHDREditing) {
+                    val exifFocal = edits.lens.focalLength?.takeIf { it > 0f }?.let { fl ->
+                        val crop = edits.lens.cropFactor?.takeIf { it > 0.1f } ?: 1f
+                        fl * crop
+                    }
+                    com.rawlab.android.editor.panels.AnalogDarkroomControls(
+                        diffusionJson = edits.opticalDiffusionJson,
+                        filmJson = edits.filmEmulsionJson,
+                        exifFocal35mm = exifFocal,
+                        licenseVersion = state.analogLicenseVersion,
+                        enabled = parameterEnabled,
+                        onChange = { diffJson, filmJson, dragging ->
+                            editParameter(
+                                edits.copy(opticalDiffusionJson = diffJson, filmEmulsionJson = filmJson),
+                                dragging,
+                            )
+                        },
+                        onOpenLicenseDialog = onOpenAnalogLicenseDialog,
+                    )
+                }
             }
             1 -> NumericControl(R.string.strength, edits.strength * 100, 0f..200f, "%", parameterEnabled && (edits.film != "neutral" || edits.recipeID != null),
                 { value, dragging -> editParameter(edits.copy(strength = value / 100), dragging) }, { editParameter(edits.copy(strength = 1f), false) })
@@ -505,7 +529,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 if (ownsDraft()) onDraftEdit(edits.copy(geometry = value), dragging)
             }
             }
-            15 -> MasterRecipePicker(recipes, edits.recipeID, parameterEnabled) { recipe ->
+            15 -> MasterRecipePicker(recipes, edits.recipeID, parameterEnabled, masterRecipePreviews) { recipe ->
                 if (recipe == null) selectFilm("neutral") else editParameter(edits.applyRecipe(recipe), false)
             }
             18 -> NumericControl(R.string.black_point, edits.editingBlackPoint, -100f..100f, "%", parameterEnabled,
@@ -671,17 +695,34 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
 }
 
 @Composable
-internal fun MasterRecipePicker(recipes: List<MasterRecipe>, selected: String?, enabled: Boolean, onSelect: (MasterRecipe?) -> Unit) {
+internal fun MasterRecipePicker(
+    recipes: List<MasterRecipe>,
+    selected: String?,
+    enabled: Boolean,
+    previews: Map<String, Bitmap> = emptyMap(),
+    onSelect: (MasterRecipe?) -> Unit,
+) {
     val list = rememberLazyListState()
     LazyRow(state = list, modifier = Modifier.fillMaxWidth().testTag("master-recipe-choices"),
         contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(listOf<MasterRecipe?>(null) + recipes, key = { it?.id ?: "neutral" }) { recipe ->
             Column(Modifier.width(112.dp).selectable(selected == recipe?.id, enabled = enabled,
                 role = Role.RadioButton, onClick = { onSelect(recipe) }), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.size(64.dp).border(1.dp, if (selected == recipe?.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline), contentAlignment = Alignment.Center) {
-                    val artwork = recipe?.let { assetBitmap("MasterRecipeIcons/${it.id}.png", 64.dp) }
-                    if (artwork != null) Image(artwork.asImageBitmap(), null, Modifier.fillMaxSize().testTag("recipe-artwork-${recipe?.id}"),
-                        contentScale = ContentScale.Crop)
+                Box(
+                    Modifier.size(64.dp)
+                        .clipToBounds()
+                        .border(1.dp, if (selected == recipe?.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val staticArtwork = recipe?.let { assetBitmap("MasterRecipeIcons/${it.id}.png", 64.dp) }
+                    val livePreview = recipe?.id?.let(previews::get)?.takeUnless { it.isRecycled }
+                    val artwork = livePreview ?: staticArtwork
+                    if (artwork != null) Image(
+                        artwork.asImageBitmap(),
+                        null,
+                        Modifier.fillMaxSize().clipToBounds().testTag("recipe-artwork-${recipe?.id}"),
+                        contentScale = ContentScale.Crop,
+                    )
                     else Icon(AppIcons.Outlined.Layers, null, Modifier.size(32.dp), tint = if (selected == recipe?.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     if (selected == recipe?.id) Icon(Icons.Outlined.CheckCircle, null,
                         Modifier.align(Alignment.TopEnd).size(20.dp).background(MaterialTheme.colorScheme.surface, CircleShape)

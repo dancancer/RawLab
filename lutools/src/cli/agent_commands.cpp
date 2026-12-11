@@ -2,7 +2,6 @@
 #include "bsh_cli_report.h"
 #include "raw_info.h"
 #include "sony2fuji/edit_recipe.h"
-#include "sony2fuji/edit_recipe_transfer.h"
 #include "sony2fuji/gui_store.h"
 #include "sony2fuji/worker_session.h"
 #include "nlohmann/json.hpp"
@@ -35,6 +34,7 @@ const char* statusCode(sony2fuji_status status) {
         case SONY2FUJI_STATUS_OUTPUT_IO_ERROR: return "output_io_error";
         case SONY2FUJI_STATUS_CANCELLED: return "cancelled";
         case SONY2FUJI_STATUS_AI_NOT_READY: return "ai_not_ready";
+        case SONY2FUJI_STATUS_LICENSE_REQUIRED: return "license_required";
     }
     return "processing_error";
 }
@@ -400,7 +400,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         if (savePreset || syncPhotoEdit) {
             if (status.is_number_integer()) {
                 const int codeVal = status.get<int>();
-                if (codeVal >= 1 && codeVal <= 8) return codeVal;
+                if (codeVal >= 1 && codeVal <= 9) return codeVal;
             }
             if (code == "invalid_argument") return 2;
             if (code == "io_error") return 3;
@@ -409,6 +409,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             if (code == "output_io_error") return 6;
             if (code == "cancelled") return 7;
             if (code == "ai_not_ready") return 8;
+            if (code == "license_required") return 9;
         }
         return 1;
     };
@@ -526,7 +527,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             versions.push_back(18);
             if (hdrAvailable()) versions.push_back(19);
             versions.push_back(20);
-            // schema_version 21 is reserved for rawlab-analog (PR #767).
+            versions.push_back(21);
             versions.push_back(22);
             std::cout << machineJson(envelope(command, {{"recipe_versions", versions},
                 {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "save_preset", "sync_photo_edit"}},
@@ -691,7 +692,23 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 return 0;
             }
             if (printTransfer) {
-                const Json transfer = sony2fuji::recipeToTransferPayload(recipe);
+                // 走客户端同一个 C ABI 入口，拒绝时的状态和原因（如 v4 的 unsupported_version）与之一致。
+                sony2fuji_blob payload{}, failure{};
+                const auto status = sony2fuji_edit_recipe_to_transfer_payload_json(document.c_str(), &payload, &failure);
+                auto take = [](sony2fuji_blob& blob) {
+                    std::string text = blob.data ? std::string(static_cast<const char*>(blob.data), blob.size_bytes) : "";
+                    sony2fuji_release_blob(&blob);
+                    return text;
+                };
+                const std::string payloadText = take(payload), failureText = take(failure);
+                if (status != SONY2FUJI_STATUS_OK) {
+                    const Json reason = Json::parse(failureText, nullptr, false);
+                    const std::string message = reason.is_object() && reason.contains("reason")
+                        ? reason.value("reason", "") + ": " + reason.value("message", "")
+                        : std::string("Cannot build a transfer payload");
+                    return fail(statusCode(status), message, status);
+                }
+                const Json transfer = Json::parse(payloadText);
                 std::cout << (jsonOutput ? machineJson(envelope(command, transfer)) + "\n" : transfer.dump(2) + "\n");
                 return 0;
             }
@@ -733,6 +750,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             recipe.inputPath = absolute;
             recipe.outputFormat = SONY2FUJI_OUTPUT_PNG;
             recipe.outputLongEdge = previewEdge;
+            // 新建 SDR 编辑与四端客户端一致，仍为 v3；v4 未发布，客户端切换时再改默认。
             if (useHdr) {
                 recipe.schemaVersion = 6;
                 recipe.hdr.emplace();

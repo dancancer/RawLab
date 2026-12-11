@@ -89,6 +89,8 @@ data class EditorState(
     val lookImportReport: String? = null,
     val importingHDRCameraProfile: Boolean = false,
     val importingHDRLook: Boolean = false,
+    val showAnalogLicenseDialog: Boolean = false,
+    val analogLicenseVersion: Int = 0,
     val hdrCameraDraft: HDRCameraPanelDraft? = null,
     val pendingLookImports: List<PendingLookImport> = emptyList(),
     val lookImportPreparing: Boolean = false,
@@ -206,6 +208,7 @@ internal fun EditorState.resetContext(): EditorResetContext = EditorResetContext
     preview?.takeIf { it.temperature.isFinite() && it.tint.isFinite() }
         ?.let { AsShotWhiteBalance(it.temperature, it.tint) },
     edits.recipeID?.let(::setOf) ?: emptySet(),
+    com.rawlab.android.engine.AnalogBridge.isAvailable(),
 )
 
 internal sealed interface ExportSubmission {

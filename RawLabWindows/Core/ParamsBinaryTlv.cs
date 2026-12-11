@@ -844,14 +844,14 @@ internal static class ParamsBinaryTlv
             var curve = settings.RenderCurve;
             var hsl = settings.RenderHsl;
             var geometry = settings.Geometry;
-            var effects = settings.Effects;
+            var effects = settings.RenderEffects;
             var denoise = settings.Denoise;
-            var calibration = settings.Calibration;
+            var calibration = settings.RenderCalibration;
             var pointColor = settings.PointColor;
-            var selectiveColor = settings.SelectiveColor;
+            var selectiveColor = settings.RenderSelectiveColor;
             var bwMixer = settings.BwMixer;
             var sharpenV2 = settings.SharpenV2;
-            var filmOptics = settings.FilmOptics;
+            var filmOptics = settings.RenderFilmOptics;
             var localMasks = settings.LocalMasks.Copy();
             localMasks.Validate();
             var spotHeal = settings.SpotHeal.Copy();
@@ -1668,6 +1668,17 @@ internal static class ParamsBinaryTlv
         {
             lock (gate)
             {
+                if (settings.OpticalDiffusionJson != null || settings.FilmEmulsionJson != null)
+                {
+                    var analogJson = CanonicalEditRecipe.EncodeState(settings, isRaster, includeDenoise, outputSharpening, lutPath);
+                    var analogStatus = Native.sony2fuji_apply_params_json(session, analogJson);
+                    if (statusHandler != null) statusHandler(analogStatus);
+                    else Native.Check(analogStatus, session);
+                    JsonFramesSent++;
+                    committedSdr = null;
+                    committedHdr = null;
+                    return;
+                }
                 var next = SdrSnapshot.FromSdr(settings, isRaster, includeDenoise, outputSharpening, lutPath);
                 if (interactive && committedSdr is { } prev && next.CanPatchFrom(prev))
                 {

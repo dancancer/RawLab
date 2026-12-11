@@ -40,7 +40,9 @@ internal static class AtmosphereChecks
         var oldPayload = AdjustmentTransfer.Capture(AdjustmentScope.Custom([F.Exposure]), Edit(new()), context);
         Check(AdjustmentTransfer.Prepare(oldPayload, Edit(target), context).Settings.Restore().Atmosphere == target.Atmosphere, "Legacy copy preserves target atmosphere");
         var legacyRecipe = MasterRecipe.All[0] with { SettingsVersion = 3,
-            Tone = null, Atmosphere = null, Grading = null, Curve = null };
+            LutFileName = MasterRecipe.All[0].LegacyLutFileName,
+            Tone = null, Atmosphere = null, Grading = null, Curve = null,
+            Calibration = null, SelectiveColor = null, FilmOptics = null, Grain = null };
         state.ApplyMasterRecipe(legacyRecipe); state.Set(Parameter.Strength,0);
         target.ApplyMasterRecipe(legacyRecipe); target.Set(Parameter.Strength,0);
         var recipe = AdjustmentTransfer.Capture(AdjustmentScope.Custom(fields), Edit(state), context);

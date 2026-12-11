@@ -107,18 +107,19 @@ public static class EditorAdjustmentRules
         EditorAdjustmentTool.Saturation => Parameter.Saturation, EditorAdjustmentTool.Sharpening => Parameter.Sharpening,
         _ => throw new ArgumentOutOfRangeException(nameof(tool))
     };
-    public static bool IsModified(EditorResetScope scope, SavedEdit edit)
+    public static bool IsModified(EditorResetScope scope, SavedEdit edit, bool? analogAvailable = null)
     {
         Validate(scope, edit);
         if (edit.Settings.HDR is { Mode: HDRMode.Hdr }) return ResetHDR(scope, edit.Settings) != edit.Settings;
-        return !SameScope(scope, edit, Defaults(edit));
+        return !SameScope(scope, edit, Defaults(edit), analogAvailable ?? AnalogBridge.IsAvailable);
     }
     private static bool RequiresConfirmationFor(EditorResetScope scope, int materializedCount = 0) =>
         scope.Kind is EditorResetKind.All or EditorResetKind.AllHsl or EditorResetKind.AllGrading or EditorResetKind.Group ||
         scope.Kind == EditorResetKind.Tool && scope.Tool is (EditorAdjustmentTool.Hsl or EditorAdjustmentTool.ColorGrading) ||
         materializedCount > 0;
-    public static EditorResetCandidate PrepareReset(EditorResetScope scope, SavedEdit edit)
+    public static EditorResetCandidate PrepareReset(EditorResetScope scope, SavedEdit edit, bool? analogAvailable = null)
     {
+        var analog = analogAvailable ?? AnalogBridge.IsAvailable;
         try { Validate(scope, edit); }
         catch (Exception error) when (error is ArgumentException or System.IO.InvalidDataException or NullReferenceException) {
             return new(EditorResetStatus.Invalid, Reason: error.Message);
@@ -133,7 +134,7 @@ public static class EditorAdjustmentRules
         if (edit.Settings.MasterRecipeID is {} recipe && MasterRecipe.Find(recipe) == null)
             return new(EditorResetStatus.Blocked, Reason: "Unknown master recipe.");
         var defaults = Defaults(edit);
-        if (SameScope(scope, edit, defaults)) return new(EditorResetStatus.NoChange);
+        if (SameScope(scope, edit, defaults, analog)) return new(EditorResetStatus.NoChange);
         var source = edit.Settings.Normalized().Copy();
         var candidate = source.Copy();
         var look = edit.Look;
@@ -163,9 +164,14 @@ public static class EditorAdjustmentRules
                 detached = true;
             }
             if (detached || scope.Kind != EditorResetKind.Tool) candidate.Values[(int)Parameter.Strength] = 1;
+            if (scope.Kind != EditorResetKind.Tool) {
+                candidate = candidate with { OpticalDiffusion = null, FilmEmulsion = null };
+            }
             look = null;
         }
         else candidate = ResetGroup(scope.Group, candidate, defaults.Settings);
+        // 没有引擎时 Analog 数据对用户不可见，任何复位都原样保留已存的这两个块。
+        if (!analog) candidate = candidate with { OpticalDiffusion = edit.Settings.OpticalDiffusion, FilmEmulsion = edit.Settings.FilmEmulsion };
         var result = new SavedEdit(edit.Identity, candidate, look);
         try { Validate(scope, result); }
         catch (Exception error) when (error is ArgumentException or System.IO.InvalidDataException) {
@@ -187,8 +193,17 @@ public static class EditorAdjustmentRules
             var beforeAtmosphere = source.Atmosphere ?? new(); var afterAtmosphere = candidate.Atmosphere ?? new();
             if (beforeAtmosphere.Clarity != afterAtmosphere.Clarity) materialized.Add("清晰度");
             if (beforeAtmosphere.Dehaze != afterAtmosphere.Dehaze) materialized.Add("去朦胧");
+            if (beforeAtmosphere.Texture != afterAtmosphere.Texture) materialized.Add("纹理");
             if (!(source.Curve ?? new()).Equals(candidate.Curve ?? new())) materialized.Add("曲线");
             if ((source.ColorGrading ?? new()) != (candidate.ColorGrading ?? new())) materialized.Add("颜色分级");
+            if ((source.CameraCalibration ?? new()) != (candidate.CameraCalibration ?? new())) materialized.Add("相机校准");
+            if ((source.SelectiveColor ?? new()) != (candidate.SelectiveColor ?? new())) materialized.Add("可选颜色");
+            var beforeOptics = source.FilmOptics ?? new(); var afterOptics = candidate.FilmOptics ?? new();
+            if (beforeOptics.HalationAmount != afterOptics.HalationAmount || beforeOptics.HalationThreshold != afterOptics.HalationThreshold ||
+                beforeOptics.HalationRadius != afterOptics.HalationRadius || beforeOptics.HalationHue != afterOptics.HalationHue) materialized.Add("光晕");
+            if (beforeOptics.BloomAmount != afterOptics.BloomAmount || beforeOptics.BloomThreshold != afterOptics.BloomThreshold ||
+                beforeOptics.BloomRadius != afterOptics.BloomRadius) materialized.Add("柔光");
+            if ((source.Effects ?? new()).GrainAmount != (candidate.Effects ?? new()).GrainAmount) materialized.Add("颗粒");
         }
         return new(EditorResetStatus.Ready, result,
             RequiresConfirmationFor(scope, materialized.Count),
@@ -287,8 +302,10 @@ public static class EditorAdjustmentRules
         PhotoEffectParameter.GrainRoughness => effects with { GrainRoughness = 50 },
         _ => throw new ArgumentOutOfRangeException(nameof(parameter))
     };
-    private static bool SameScope(EditorResetScope scope, SavedEdit value, SavedEdit defaults)
+    private static bool SameScope(EditorResetScope scope, SavedEdit value, SavedEdit defaults, bool analogAvailable)
     {
+        // 没有引擎的开源构建不展示 Analog，即使这两个块非默认也不让任何范围亮起“已修改”。
+        if (!analogAvailable) value = value with { Settings = value.Settings with { OpticalDiffusion = null, FilmEmulsion = null } };
         value = value with { Settings = value.Settings.Normalized() };
         if (value.Settings.HDR is { Mode: HDRMode.Hdr }) return ResetHDR(scope, value.Settings) == value.Settings;
         if (PhotoInput.IsRaster(value.Identity.Path)) {
@@ -319,7 +336,7 @@ public static class EditorAdjustmentRules
             if (scope.Tool == EditorAdjustmentTool.MasterRecipe) return value.Settings.MasterRecipeID == null;
             return value.Settings.SameAs(ResetTool(scope.Tool, value.Settings.Copy(), defaults.Settings));
         }
-        if (scope.Group == EditorAdjustmentGroup.Looks) return value.Look == null && value.Settings.MasterRecipeID == null && value.Settings.Values[0] == 1;
+        if (scope.Group == EditorAdjustmentGroup.Looks) return value.Look == null && value.Settings.MasterRecipeID == null && value.Settings.Values[0] == 1 && value.Settings.OpticalDiffusion == null && value.Settings.FilmEmulsion == null;
         // 配方 tint 是相对偏移，默认 0；不能与相机绝对 tint 比较。
         var groupDefaults = defaults.Settings.Copy();
         if (scope.Group == EditorAdjustmentGroup.Color && value.Settings.MasterRecipeID != null) groupDefaults.Values[(int)Parameter.Tint] = 0;
@@ -424,8 +441,8 @@ public static class EditorAdjustmentRules
             x.Shadows == y.Shadows && x.Saturation == y.Saturation && x.ToneCurve == y.ToneCurve && x.Sharpening == y.Sharpening &&
             x.WbMode == y.WbMode && x.Temperature == y.Temperature && x.Tint == y.Tint && a.ExposureMode == b.ExposureMode &&
             a.RenderHsl.Values.Select(v => (float)v).SequenceEqual(b.RenderHsl.Values.Select(v => (float)v)) &&
-            a.RenderToneControls == b.RenderToneControls && a.RenderAtmosphere == b.RenderAtmosphere && a.RenderGrading == b.RenderGrading && a.RenderCurve == b.RenderCurve && a.AIDenoiseEnabled == b.AIDenoiseEnabled && a.AIDenoiseStrength == b.AIDenoiseStrength && a.Effects == b.Effects && a.Denoise == b.Denoise && a.DisplayChromaDenoise == b.DisplayChromaDenoise && a.Geometry == b.Geometry && a.Lens == b.Lens &&
-            a.Calibration == b.Calibration && a.PointColor == b.PointColor && a.SelectiveColor == b.SelectiveColor && a.BwMixer == b.BwMixer && a.SharpenV2 == b.SharpenV2 && a.FilmOptics == b.FilmOptics;
+            a.RenderToneControls == b.RenderToneControls && a.RenderAtmosphere == b.RenderAtmosphere && a.RenderGrading == b.RenderGrading && a.RenderCurve == b.RenderCurve && a.AIDenoiseEnabled == b.AIDenoiseEnabled && a.AIDenoiseStrength == b.AIDenoiseStrength && a.RenderEffects == b.RenderEffects && a.Denoise == b.Denoise && a.DisplayChromaDenoise == b.DisplayChromaDenoise && a.Geometry == b.Geometry && a.Lens == b.Lens &&
+            a.RenderCalibration == b.RenderCalibration && a.PointColor == b.PointColor && a.RenderSelectiveColor == b.RenderSelectiveColor && a.BwMixer == b.BwMixer && a.SharpenV2 == b.SharpenV2 && a.RenderFilmOptics == b.RenderFilmOptics;
     }
 
     public static string? CollapsedSummary(EditorAdjustmentTool tool, Adjustments settings, string? lookSummary = null)

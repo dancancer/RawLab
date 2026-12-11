@@ -89,6 +89,8 @@ struct GradingWheelVal {
     double luminance = 0.0;
 };
 GradingWheelVal validateGradingWheel(const Json& val, const std::string& fieldName);
+void validateOpticalDiffusionObject(const Json& val, const std::string& prefix);
+void validateFilmEmulsionObject(const Json& val, const std::string& prefix);
 void validateRecipeContext(const Json& rc);
 void validateTransferValues(
     const Json& values,

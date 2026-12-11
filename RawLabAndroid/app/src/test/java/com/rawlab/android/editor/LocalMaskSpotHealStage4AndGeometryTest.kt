@@ -107,6 +107,46 @@ class LocalMaskSpotHealStage4AndGeometryTest {
         assertEquals(LocalMaskStackSettings(), stage4.localMasks)
     }
 
+    @Test fun stage4ProbeKeepsOpticalDiffusionAndStripsFilmEmulsion() {
+        // Hook 1 (光学柔光) 在 Stage 4 之前，Hook 2 (胶片显影) 在其之后。
+        val diffusion = """{"enabled":true,"intensity":1.0}"""
+        val emulsion = """{"enabled":true,"stock":"portra400"}"""
+        val stage4 = stage4ProbeSettings(
+            EditSettings(opticalDiffusionJson = diffusion, filmEmulsionJson = emulsion),
+            PhotoInputKind.RAW,
+        )
+        assertEquals(diffusion, stage4.opticalDiffusionJson)
+        assertNull(stage4.filmEmulsionJson)
+    }
+
+    @Test fun stage4ProbeScalesV5CameraCalibrationByRecipeStrength() {
+        val baseCal = CameraCalibrationSettings(shadowTint = 10f, redHue = -12f, greenHue = 12f, blueHue = -16f, blueSaturation = 20f)
+        val v5 = EditSettings(
+            recipeID = "hamada_daylight_v2",
+            masterRecipeSettingsVersion = 5,
+            strength = 0.5f,
+            calibration = baseCal,
+        )
+
+        val halfStage4 = stage4ProbeSettings(v5, PhotoInputKind.RAW)
+        assertNull(halfStage4.recipeID)
+        assertEquals(3, halfStage4.masterRecipeSettingsVersion)
+        assertEquals(1f, halfStage4.strength)
+        assertEquals(v5.renderCalibration, halfStage4.calibration)
+        assertEquals(-8f, halfStage4.calibration.blueHue, 1e-4f)
+        assertEquals(6f, halfStage4.calibration.greenHue, 1e-4f)
+
+        val zeroStage4 = stage4ProbeSettings(v5.copy(strength = 0f), PhotoInputKind.RAW)
+        assertEquals(CameraCalibrationSettings(), zeroStage4.calibration)
+
+        val boostedStage4 = stage4ProbeSettings(v5.copy(strength = 1.5f), PhotoInputKind.RAW)
+        assertEquals(-24f, boostedStage4.calibration.blueHue, 1e-4f)
+        assertEquals(18f, boostedStage4.calibration.greenHue, 1e-4f)
+
+        val v4Stage4 = stage4ProbeSettings(v5.copy(masterRecipeSettingsVersion = 4, strength = 0.5f), PhotoInputKind.RAW)
+        assertEquals(baseCal, v4Stage4.calibration)
+    }
+
     @Test fun stage4EyedropperAcceptsNearGrayAndUpdatesColorAndLuminanceRanges() {
         assertTrue(isStage4EyedropperAvailabilityAcceptable(HslTargetAvailability.AVAILABLE))
         assertTrue(isStage4EyedropperAvailabilityAcceptable(HslTargetAvailability.NEAR_GRAY))

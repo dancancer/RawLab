@@ -41,7 +41,10 @@ sealed interface AdjustmentValue {
     }
 }
 
-data class AdjustmentRecipeContext(val id: String, val strength: Double, val settingsVersion: Int = 3)
+data class AdjustmentRecipeContext(val id: String, val strength: Double, val settingsVersion: Int = 3) {
+    val refinementScale get() = if (settingsVersion >= 4) strength else 1.0
+    val v5RefinementScale get() = if (settingsVersion >= 5) strength else 1.0
+}
 data class AdjustmentSource(val identifier: String, val isRaw: Boolean, val processingVersion: Int,
     val recipe: AdjustmentRecipeContext? = null, val hdrProcessingVersion: Int? = null) {
     val isHDR get() = hdrProcessingVersion != null
@@ -99,7 +102,7 @@ data class AdjustmentPayload private constructor(
         if (values.isEmpty() && localMasks == null && spotHeal == null) throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
         valid(source.identifier.isNotEmpty() && source.processingVersion in 1..3, "source")
         source.recipe?.let {
-            valid(it.id.isNotEmpty() && it.strength.isFinite() && it.strength in 0.0..2.0 && it.settingsVersion in 2..4, "recipe")
+            valid(it.id.isNotEmpty() && it.strength.isFinite() && it.strength in 0.0..2.0 && it.settingsVersion in 2..5, "recipe")
             valid(this[AdjustmentField.STRENGTH]?.number?.let { strength -> strength == it.strength } != false, "recipe.strength")
         }
         values.forEach { (field, value) -> valid(validValue(field, value), field.id) }
@@ -219,6 +222,8 @@ data class AdjustmentPayload private constructor(
             if (field == AdjustmentField.POINT_COLOR) return value.pointColor() != null
             if (field == AdjustmentField.SELECTIVE_COLOR) return value.selectiveColor() != null
             if (field == AdjustmentField.BW_MIXER) return value.bwMixerWeights() != null
+            if (field == AdjustmentField.OPTICAL_DIFFUSION) return value.isValidOpticalDiffusion()
+            if (field == AdjustmentField.FILM_EMULSION) return value.isValidFilmEmulsion()
             if (field.gradingZone != null || field == AdjustmentField.GRADING_GLOBAL) {
                 val wheel = value.objectValue ?: return false
                 val allowed = setOf("hue", "saturation", "luminance")
@@ -283,6 +288,8 @@ data class AdjustmentPayload private constructor(
         )
         internal fun parametricCurve(value: AdjustmentValue): ToneCurveParametric = ToneCurveParametric.decode(jsonValue(value) as JSONObject)
         internal fun parametricCurveValue(parametric: ToneCurveParametric): AdjustmentValue = decodeValue(parametric.json())
+        internal fun decodeJsonObject(json: String): AdjustmentValue = decodeValue(JSONObject(json))
+        internal fun encodeJsonObject(value: AdjustmentValue): String = (jsonValue(value) as JSONObject).toString()
     }
 }
 
@@ -438,3 +445,109 @@ internal fun AdjustmentValue.bwMixerWeights(): BwMixerWeights? {
 internal fun BwMixerWeights.toAdjustmentValue(): AdjustmentValue = AdjustmentValue.Object(
     asMap().mapValues { (_, v) -> AdjustmentValue.Number(v.toDouble()) }
 )
+
+private val ANALOG_DIFFUSION_KEYS = setOf(
+    "enabled", "family", "preset", "intensity", "focal_mm",
+    "edge_mode", "edge_gain", "highlight_boost_ev", "highlight_recovery",
+)
+private val ANALOG_DIFFUSION_HR_KEYS = setOf("enabled", "radius", "saturation", "clip_start")
+private val ANALOG_DIFFUSION_EDGE_MODES = setOf("mirrored", "repeated", "vignette")
+
+private val ANALOG_FILM_KEYS = setOf(
+    "enabled", "stock", "print_profile", "format", "strength",
+    "exposure_ev", "halation", "grain", "lab", "acutance",
+)
+private val ANALOG_FILM_FORMATS = setOf("8mm", "16mm", "35mm", "135", "120", "645", "65mm", "6x7", "4x5")
+private val ANALOG_HALATION_KEYS = setOf("enabled", "amount", "threshold_ev", "radius_scale", "amber_ratio")
+private val ANALOG_GRAIN_KEYS = setOf("enabled", "amount", "iso", "chroma_coupling", "exposure_coupling", "seed")
+private val ANALOG_LAB_KEYS = setOf("vibrance", "density", "separation")
+private val ANALOG_ACUTANCE_KEYS = setOf("enabled", "amount", "radius", "ringing")
+
+private fun Map<String, AdjustmentValue>.validOptNum(key: String, min: Double, max: Double, allowNull: Boolean = false): Boolean {
+    val v = this[key] ?: return true
+    if (allowNull && v == AdjustmentValue.Null) return true
+    val n = v.number ?: return false
+    return n.isFinite() && n in min..max
+}
+
+private fun Map<String, AdjustmentValue>.validOptBool(key: String): Boolean {
+    val v = this[key] ?: return true
+    return v.boolean != null
+}
+
+private fun Map<String, AdjustmentValue>.validOptNonEmptyStr(key: String): Boolean {
+    val v = this[key] ?: return true
+    val s = v.text ?: return false
+    return s.isNotEmpty()
+}
+
+internal fun AdjustmentValue.isValidOpticalDiffusion(): Boolean {
+    if (this == AdjustmentValue.Null) return true
+    val obj = objectValue ?: return false
+    if ("enabled" !in obj || !ANALOG_DIFFUSION_KEYS.containsAll(obj.keys)) return false
+    if (obj["enabled"]?.boolean == null) return false
+    if (!obj.validOptNonEmptyStr("family") || !obj.validOptNonEmptyStr("preset")) return false
+    if (!obj.validOptNum("intensity", 0.0, 3.0)) return false
+    if (!obj.validOptNum("focal_mm", 12.0, 300.0, allowNull = true)) return false
+    obj["edge_mode"]?.let { if (it.text !in ANALOG_DIFFUSION_EDGE_MODES) return false }
+    if (!obj.validOptNum("edge_gain", 0.0, 3.0)) return false
+    if (!obj.validOptNum("highlight_boost_ev", 0.0, 4.0)) return false
+    obj["highlight_recovery"]?.let { hrVal ->
+        val hr = hrVal.objectValue ?: return false
+        if (!ANALOG_DIFFUSION_HR_KEYS.containsAll(hr.keys)) return false
+        if (!hr.validOptBool("enabled")) return false
+        if (!hr.validOptNum("radius", 1.0, 32.0)) return false
+        if (!hr.validOptNum("saturation", 0.0, 3.0)) return false
+        if (!hr.validOptNum("clip_start", 0.5, 8.0)) return false
+    }
+    return true
+}
+
+internal fun AdjustmentValue.isValidFilmEmulsion(): Boolean {
+    if (this == AdjustmentValue.Null) return true
+    val obj = objectValue ?: return false
+    if ("enabled" !in obj || !ANALOG_FILM_KEYS.containsAll(obj.keys)) return false
+    if (obj["enabled"]?.boolean == null) return false
+    if (!obj.validOptNonEmptyStr("stock") || !obj.validOptNonEmptyStr("print_profile")) return false
+    obj["format"]?.let { if (it.text !in ANALOG_FILM_FORMATS) return false }
+    if (!obj.validOptNum("strength", 0.0, 1.0)) return false
+    if (!obj.validOptNum("exposure_ev", -4.0, 4.0)) return false
+    obj["halation"]?.let { hVal ->
+        val h = hVal.objectValue ?: return false
+        if (!ANALOG_HALATION_KEYS.containsAll(h.keys)) return false
+        if (!h.validOptBool("enabled")) return false
+        if (!h.validOptNum("amount", 0.0, 2.5)) return false
+        if (!h.validOptNum("threshold_ev", -1.0, 5.0)) return false
+        if (!h.validOptNum("radius_scale", 0.25, 4.0)) return false
+        if (!h.validOptNum("amber_ratio", 0.0, 1.0)) return false
+    }
+    obj["grain"]?.let { gVal ->
+        val g = gVal.objectValue ?: return false
+        if (!ANALOG_GRAIN_KEYS.containsAll(g.keys)) return false
+        if (!g.validOptBool("enabled")) return false
+        if (!g.validOptNum("amount", 0.0, 2.5)) return false
+        if (!g.validOptNum("iso", 0.0, 6400.0, allowNull = true)) return false
+        if (!g.validOptNum("chroma_coupling", 0.0, 1.0, allowNull = true)) return false
+        if (!g.validOptNum("exposure_coupling", 0.0, 2.0)) return false
+        g["seed"]?.takeUnless { it == AdjustmentValue.Null }?.let { seedVal ->
+            val n = seedVal.number ?: return false
+            if (!n.isFinite() || n != kotlin.math.floor(n) || n < 0.0 || n > 4294967295.0) return false
+        }
+    }
+    obj["lab"]?.let { lVal ->
+        val l = lVal.objectValue ?: return false
+        if (!ANALOG_LAB_KEYS.containsAll(l.keys)) return false
+        if (!l.validOptNum("vibrance", -1.0, 1.0)) return false
+        if (!l.validOptNum("density", -1.0, 1.0)) return false
+        if (!l.validOptNum("separation", -1.0, 1.0)) return false
+    }
+    obj["acutance"]?.let { aVal ->
+        val a = aVal.objectValue ?: return false
+        if (!ANALOG_ACUTANCE_KEYS.containsAll(a.keys)) return false
+        if (!a.validOptBool("enabled")) return false
+        if (!a.validOptNum("amount", 0.0, 1.5)) return false
+        if (!a.validOptNum("radius", 0.4, 6.0)) return false
+        if (!a.validOptNum("ringing", 0.0, 1.0)) return false
+    }
+    return true
+}

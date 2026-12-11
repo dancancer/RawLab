@@ -31,6 +31,13 @@ data class PhotoViewport(val imageWidth: Float, val imageHeight: Float, val widt
     val minimumScale = min(fitScale, 1f)
     val maximumScale = max(fitScale * 8f, 4f)
     fun isFit(scale: Float) = abs(scale - fitScale) < fitScale * .001f
+
+    /** 整张图在该缩放下的显示长边（屏幕像素），0 表示算不出；白平衡吸管按它换算取样范围。 */
+    fun displayedLongEdge(scale: Float): Int {
+        val pixels = max(imageWidth, imageHeight) * scale
+        if (!pixels.isFinite() || pixels <= 0f) return 0
+        return min(65535f, max(1f, Math.round(pixels).toFloat())).toInt()
+    }
     fun previewLongEdge(scale: Float, limit: Int = 1600): Int {
         val source = max(imageWidth, imageHeight)
         if (!scale.isFinite() || scale <= 0 || !source.isFinite() || source <= 0) return limit

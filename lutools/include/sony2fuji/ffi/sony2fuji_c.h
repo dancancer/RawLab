@@ -28,7 +28,8 @@ typedef enum sony2fuji_status {
     SONY2FUJI_STATUS_OUT_OF_MEMORY = 5,
     SONY2FUJI_STATUS_OUTPUT_IO_ERROR = 6,
     SONY2FUJI_STATUS_CANCELLED = 7,
-    SONY2FUJI_STATUS_AI_NOT_READY = 8
+    SONY2FUJI_STATUS_AI_NOT_READY = 8,
+    SONY2FUJI_STATUS_LICENSE_REQUIRED = 9
 } sony2fuji_status;
 
 typedef enum sony2fuji_unsupported_reason {
@@ -175,7 +176,9 @@ typedef enum sony2fuji_raw_exposure_mode {
 typedef enum sony2fuji_processing_version {
     SONY2FUJI_PROCESSING_LEGACY = 1,
     SONY2FUJI_PROCESSING_C5_V2 = 2,
-    SONY2FUJI_PROCESSING_BASIC_V3 = 3
+    SONY2FUJI_PROCESSING_BASIC_V3 = 3,
+    // Unreleased: v3 plus LibRaw AAHD for Bayer; pixels may change until clients switch.
+    SONY2FUJI_PROCESSING_FRONTEND_V4 = 4
 } sony2fuji_processing_version;
 
 typedef enum sony2fuji_x3f_mode {
@@ -2183,6 +2186,16 @@ sony2fuji_status sony2fuji_point_color_preview_swatch(
     float* out_src_rgb,
     float* out_shifted_rgb
 );
+
+// RawLab Analog host discovery, catalog, offline license & cache trim helpers.
+// Safe no-ops / unavailable status in standalone open-source builds without a provider.
+int32_t sony2fuji_analog_available(uint32_t* out_capabilities);
+int32_t sony2fuji_analog_copy_catalog_json(char** out_json);
+int32_t sony2fuji_analog_copy_license_status_json(char** out_json);
+int32_t sony2fuji_analog_activate_license(const char* token, char** out_status_json);
+int32_t sony2fuji_analog_clear_license(void);
+void sony2fuji_analog_trim_memory(void);
+void sony2fuji_analog_free_string(char* ptr);
 
 // ============================================================================
 // Unified Persistence Store (SQLite WAL + OS Lock Parity + Legacy Migration)

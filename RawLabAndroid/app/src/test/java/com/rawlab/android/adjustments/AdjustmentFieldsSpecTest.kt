@@ -18,7 +18,7 @@ class AdjustmentFieldsSpecTest {
         val root = loadSpecJSON()
         assertEquals(1, root.getInt("spec_version"))
         val fields = root.getJSONArray("fields")
-        assertEquals(118, fields.length())
+        assertEquals(120, fields.length())
 
         val transferIds = mutableListOf<String>()
         val localIds = mutableListOf<String>()
@@ -56,7 +56,7 @@ class AdjustmentFieldsSpecTest {
             }
         }
 
-        assertEquals(115, transferIds.size)
+        assertEquals(117, transferIds.size)
         assertEquals(3, localIds.size)
         assertEquals(transferIds.toSet(), AdjustmentField.entries.map { it.id }.toSet())
         assertEquals(AdjustmentField.entries.size, transferIds.size)

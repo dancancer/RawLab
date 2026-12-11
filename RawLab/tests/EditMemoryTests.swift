@@ -14,7 +14,7 @@ struct EditMemoryTests {
 
     static func resetAll(_ settings: RawSettings,
                          context: EditorAdjustmentContext = .init(isRaw: true, defaultExposureMode: .scene,
-                                                                  cameraTemperature: 6500, cameraTint: 0)) -> RawSettings {
+                                                                  cameraTemperature: 6500, cameraTint: 0, analogAvailable: true)) -> RawSettings {
         switch EditorAdjustmentRules.prepareReset(.all, snapshot: PhotoEditState(settings: settings), context: context) {
         case .candidate(let state, _): return state.settings
         case .unchanged: return settings
@@ -174,7 +174,7 @@ struct EditMemoryTests {
         scopedSource.x3fMode = .legacy
         scopedSource.exposure = 1
         let scopedContext = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .scene,
-                                                     cameraTemperature: 5200, cameraTint: 8)
+                                                     cameraTemperature: 5200, cameraTint: 8, analogAvailable: true)
         guard case .candidate(let scopedReset, _) = EditorAdjustmentRules.prepareReset(.all,
             snapshot: PhotoEditState(settings: scopedSource), context: scopedContext) else {
             fatalError("expected legacy reset candidate")
@@ -187,7 +187,7 @@ struct EditMemoryTests {
         var modeHDR = try modeSource.withHDRMode(true, sourceIsHDR: true)
         AdjustmentKind.exposure.setValue(2, in: &modeHDR)
         let modeSDR = try modeHDR.withHDRMode(false, sourceIsHDR: true)
-        let modeContext = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor)
+        let modeContext = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, analogAvailable: true)
         var cleanSDR = modeSDR
         cleanSDR.exposure = 0
         check(!EditorAdjustmentRules.isModified(.all, snapshot: PhotoEditState(settings: cleanSDR), context: modeContext),
@@ -383,9 +383,9 @@ extension EditMemoryTests {
               !visibleTools.contains(.adjustment(.tint)),
               "legacy tint maps to color without becoming a second visible WB tool")
         let context = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview,
-                                              cameraTemperature: 5200, cameraTint: 8)
-        let noCamera = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview)
-        let raster = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor)
+                                              cameraTemperature: 5200, cameraTint: 8, analogAvailable: true)
+        let noCamera = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, analogAvailable: true)
+        let raster = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, analogAvailable: true)
         let rasterDefault = PhotoEditState(settings: .default)
         for scope in [EditorAdjustmentScope.all, .group(.light), .group(.color)] {
             check(!EditorAdjustmentRules.isModified(scope, snapshot: rasterDefault, context: raster),

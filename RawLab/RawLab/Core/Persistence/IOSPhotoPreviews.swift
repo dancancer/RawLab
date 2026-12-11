@@ -27,10 +27,14 @@ struct IOSPhotoPreviewPlan {
     private let core: PhotoPreviewPlan
     var key: PhotoPreviewCacheKey { core.key }
 
+    /// 启动时由 App 按 Analog 引擎是否注册写入；没有引擎时角标不计 Analog 参数（与编辑器“已修改”一致，不影响持久化）。
+    static var analogAvailable = true
+
     static func isEdited(_ record: PhotoEditRecord, isRaw: Bool, isX3f: Bool) -> Bool {
         guard let state = record.repairingLegacyNormalX3f(isX3f: isX3f).record.state else { return false }
         return EditorAdjustmentRules.isModified(.all, snapshot: state,
-            context: .init(isRaw: isRaw, defaultExposureMode: isRaw ? RawSettings.default.exposureMode : .sensor))
+            context: .init(isRaw: isRaw, defaultExposureMode: isRaw ? RawSettings.default.exposureMode : .sensor,
+                          analogAvailable: analogAvailable))
     }
 
     init(source: IOSPhotoPreviewSource, record: PhotoEditRecord, look: URL?,
@@ -42,7 +46,7 @@ struct IOSPhotoPreviewPlan {
             PhotoEditState(settings: try Sony2FujiProcessor().defaultSettings(for: $0, isRaw: source.isRaw), updatedAt: Date(timeIntervalSince1970: 0))
         }
         settings = state.settings
-        guard !state.settings.hasLook || state.settings.isHDREditing || look != nil else { throw CocoaError(.fileNoSuchFile) }
+        guard !state.settings.requiresLUTFile || state.settings.isHDREditing || look != nil else { throw CocoaError(.fileNoSuchFile) }
         let measured = try source.file.withReadAccess { try digestCache.digest(for: $0) }
         guard source.identity.contentIdentifier == nil || measured == source.identity.contentIdentifier else {
             throw RecentPhotoError.originalChanged
@@ -67,7 +71,8 @@ struct IOSPhotoPreviewPlan {
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
         let cacheKey = PhotoPreviewCacheKey(
             identity: try encoder.encode(stable),
-            adjustments: try encoder.encode(state.withUpdatedAt(Date(timeIntervalSince1970: 0))),
+            adjustments: state.settings.previewCacheAdjustments(
+                try encoder.encode(state.withUpdatedAt(Date(timeIntervalSince1970: 0))), analogAvailable: Self.analogAvailable),
             resources: encodedResources,
             edge: Self.edge
         )

@@ -338,7 +338,7 @@ public partial class MainWindow
         var canAdjust = file != null && !exporting &&
             (!hdrEditing || hdrParameter) &&
             (hdrRenditionSpec != null || extensionControl ||
-             (parameter != Parameter.Strength || documentController.Lut != null) &&
+             (parameter != Parameter.Strength || documentController.Lut != null || settings.HasLook) &&
              (parameter is not (Parameter.Temperature or Parameter.Tint) || settings.AsShot != null));
         row.Refresh(
             Loc.Text(title),
@@ -987,7 +987,7 @@ public partial class MainWindow
                 toolMode is not (EditorToolMode.Film or EditorToolMode.PhotoEffects) &&
                 (!hdrEditing || hdrParameter) &&
                 (hdrRenditionSpec != null || extensionControl ||
-                 (selectedParameter != Parameter.Strength || documentController.Lut != null) &&
+                 (selectedParameter != Parameter.Strength || documentController.Lut != null || settings.HasLook) &&
                  (selectedParameter is not (Parameter.Temperature or Parameter.Tint) || settings.AsShot != null));
             ValueSlider.IsEnabled = ValueText.IsEnabled = canAdjust;
             if (!dragFastPath)
@@ -1136,6 +1136,8 @@ public partial class MainWindow
                         ? Visibility.Visible
                         : Visibility.Collapsed;
                 }
+                AnalogDarkroomEditor.Visibility = AnalogBridge.IsAvailable && !hdrEditing ? Visibility.Visible : Visibility.Collapsed;
+                AnalogDarkroomEditor.IsEnabled = file != null && !exporting && !canvasController.Transform.Active;
                 MaskSurface.Visibility = !multiActive && toolMode == EditorToolMode.LocalMasks ? Visibility.Visible : Visibility.Collapsed;
                 SpotHealSurface.Visibility = !multiActive && toolMode == EditorToolMode.SpotHeal ? Visibility.Visible : Visibility.Collapsed;
                 RefreshLocalTools();
@@ -1291,6 +1293,8 @@ public partial class MainWindow
             {
                 PhotoEffectsEditor.Refresh(settings.EditingEffects, inspectorController.SelectedEffect, settings.FilmOptics, hdrEditing, rowSource);
             }
+            if (AnalogBridge.IsAvailable && !hdrEditing && InspectorModificationCache.ShouldRefreshSubEditor(inspectorController.IsToolExpanded(EditorAdjustmentTool.Film)))
+                AnalogDarkroomEditor.Refresh(settings.OpticalDiffusionJson, settings.FilmEmulsionJson, settings.Lens.FocalLength, settings.Lens.CropFactor);
             RefreshLocalSubEditors(toolMode);
             UpdateCategoryRings();
 
@@ -1320,7 +1324,7 @@ public partial class MainWindow
                         selectedOverride: multiActive ? inspectorController.IsToolExpanded(EditorAdjustmentRules.ToolFor(id)) : null);
                 foreach (var pair in toolPaletteBuilder.FilmButtons)
                 {
-                    var selected = pair.Key == (documentController.Lut ?? "");
+                    var selected = settings.MasterRecipeID == null && pair.Key == (documentController.Lut ?? "");
                     pair.Value.Tag = selected ? "selected" : null;
                     AutomationProperties.SetItemStatus(pair.Value, selected ? Loc.Text("已应用") : "");
                 }
@@ -1370,7 +1374,7 @@ public partial class MainWindow
                     strength.ToDisplay(settings[Parameter.Strength]),
                     strength.ToDisplay(settings.Default(Parameter.Strength)),
                     strength.Unit,
-                    enabled: file != null && documentController.Lut != null && !exporting && !canvasController.Transform.Active,
+                    enabled: file != null && (documentController.Lut != null || settings.HasLook) && !exporting && !canvasController.Transform.Active,
                     inputScope: Parameter.Strength);
             }
             if (!dragFastPath || HdrLookPanel.Visibility == Visibility.Visible)
@@ -1391,6 +1395,7 @@ public partial class MainWindow
                     skipButtons: toolPaletteBuilder.GroupSectionHeaders.Values);
         }
         finally { documentController.Syncing = false; }
+        SyncMasterRecipePreviews();
     }
 
     private void UpdateBusy()
@@ -1402,6 +1407,8 @@ public partial class MainWindow
         var renderFailed = documentController.RenderFailed;
 
         workspaceController.PhotoPreviewsInstance?.SetPaused(schedulerBusy || exporting || workspaceController.AiJob.State.IsRunning);
+        if (documentController.Ready && !documentController.Syncing && !documentController.Closing)
+            SyncMasterRecipePreviews();
         MenuCollection.IsEnabled = CollectionReturn.IsEnabled = !CollectionBusy;
         CollectionReturn.Visibility = workspaceController.Collection.CurrentID != null ? Visibility.Visible : Visibility.Collapsed;
         var exportReady = ShowsPhotoWorkspace && inspectorController.PendingAllReset == null && !AIBlocksOutput &&

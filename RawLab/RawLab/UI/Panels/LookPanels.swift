@@ -17,6 +17,39 @@ extension ContentView {
         let looks = visible.compactMap { id in choices.first { $0.id == id } }
         let showsNeutral = viewModel.lookBrowser.category == .all && viewModel.lookBrowser.query.isEmpty
         return VStack(spacing: 4) {
+            if AnalogBridge.isAvailable {
+                Picker("", selection: $coordinator.showingAnalogDarkroomTab) {
+                    Text(L10n.text("胶片外观")).tag(false)
+                    Text(L10n.text("光学暗房")).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(.horizontal, 16)
+                .padding(.bottom, 4)
+                .accessibilityIdentifier("looks.analog.switcher")
+            }
+            if AnalogBridge.isAvailable && coordinator.showingAnalogDarkroomTab {
+                IOSAnalogDarkroomPanel(
+                    diffusion: Binding(
+                        get: { workingSettings.opticalDiffusionSettings },
+                        set: { var next = workingSettings; next.opticalDiffusionSettings = $0; applySettingsChange(next) }
+                    ),
+                    film: Binding(
+                        get: { workingSettings.filmEmulsionSettings },
+                        set: { var next = workingSettings; next.filmEmulsionSettings = $0; applySettingsChange(next) }
+                    ),
+                    hasLegacyLook: workingSettings.lutID != nil,
+                    exifFocal35mm: workingSettings.lensCorrection?.focalLength.map { $0 * (workingSettings.lensCorrection?.cropFactor ?? 1.0) },
+                    licenseVersion: coordinator.analogLicenseVersion,
+                    onEditingChanged: setSliderEditing,
+                    onOpenLicense: { coordinator.showingAnalogLicenseSheet = true },
+                    onReset: {
+                        var next = workingSettings
+                        next.resetAnalog()
+                        applySettingsChange(next)
+                    }
+                )
+            } else {
             HStack(spacing: 4) {
                 Menu {
                     Picker(L10n.text("外观分类"), selection: $viewModel.lookBrowser.category) {
@@ -83,6 +116,7 @@ extension ContentView {
                 identifier: "film.strength", onEditingChanged: setSliderEditing)
                 .environment(\.compactAdjustmentRows, true).padding(.horizontal, 16)
                 .disabled(!workingSettings.hasLook)
+            }
         }
         .sheet(isPresented: $coordinator.showingUnreadableLooks) {
             IOSUnreadableLooksView(model: viewModel)
@@ -130,6 +164,11 @@ extension ContentView {
                 .padding(.horizontal, 16)
                 .disabled(!viewModel.hasImage || editingLocked || workingSettings.masterRecipeID == nil)
         }
+        .onAppear { viewModel.setMasterRecipePreviewPanelVisible(true, settings: workingSettings) }
+        .onDisappear { viewModel.setMasterRecipePreviewPanelVisible(false, settings: workingSettings) }
+        .onChange(of: viewModel.masterRecipePreviewKey(for: workingSettings)) { _, _ in
+            viewModel.scheduleMasterRecipePreviews(for: workingSettings)
+        }
     }
 
     func masterRecipeButton(_ recipe: MasterRecipe?, width: CGFloat) -> some View {
@@ -148,7 +187,10 @@ extension ContentView {
             VStack(spacing: 6) {
                 // 图片区固定一格：有插图显示插图，没有插图（含"无配方"）才用图标代替
                 Group {
-                    if let url = recipe?.artworkURL(), let image = UIImage(contentsOfFile: url.path) {
+                    if let recipe,
+                       let live = viewModel.liveMasterRecipePreview(for: recipe.id, settings: workingSettings) {
+                        Image(uiImage: live).resizable().scaledToFill()
+                    } else if let url = recipe?.artworkURL(), let image = UIImage(contentsOfFile: url.path) {
                         Image(uiImage: image).resizable().scaledToFit()
                     } else {
                         Image(systemName: "square.stack.3d.up").font(.title2)

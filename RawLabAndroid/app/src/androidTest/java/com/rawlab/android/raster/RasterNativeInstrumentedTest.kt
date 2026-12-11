@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -51,7 +52,8 @@ class RasterNativeInstrumentedTest {
             PhotoStorage(instrumentation.targetContext).use { storage ->
                 val recipe = MasterRecipe.load(instrumentation.targetContext).first { it.id == "samalive_vintage" }
                 val settings = EditSettings().applyRecipe(recipe)
-                val look = checkNotNull(storage.lookPath(settings))
+                val look = storage.lookPath(settings)
+                if (settings.requiresLutFile) assertNotNull(look) else assertNull(look)
                 NativeProcessor(NativeProcessor.CPU).use { processor ->
                     val cpu = processor.preview(input, look, settings, 1600, false, PhotoInputKind.RASTER)
                     processor.export(input, look, settings, cpuFile, ExportFormat.PNG, null, PhotoInputKind.RASTER)
@@ -187,7 +189,8 @@ class RasterNativeInstrumentedTest {
                 assertTrue(actualRecipe.id.isNotBlank())
                 val settings = EditSettings().applyRecipe(actualRecipe)
                 assertEquals(actualRecipe.id, settings.recipeID)
-                val look = checkNotNull(storage.lookPath(settings))
+                val look = storage.lookPath(settings)
+                if (settings.requiresLutFile) assertNotNull(look) else assertNull(look)
                 NativeProcessor(NativeProcessor.CPU).use { processor ->
                     val neutral = processor.preview(input, null, EditSettings(), 1600, false, PhotoInputKind.RASTER)
                     val strengthFrames = listOf(0f, 1f, 2f).map { strength ->

@@ -145,11 +145,16 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     sharpenMaskOverlay: android.graphics.Bitmap? = null,
     onSharpenMaskPreviewChange: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
     onSharpenMaskSettingsChange: (Float, Float) -> Unit = { _, _ -> },
+    onOpenAnalogLicenseDialog: () -> Unit = {},
+    onDismissAnalogLicenseDialog: () -> Unit = {},
+    onAnalogLicenseChanged: () -> Unit = {},
     localMaskOverlay: android.graphics.Bitmap? = null,
     maskColorEyedropperEnabled: Boolean = false,
     onToggleMaskColorEyedropper: (Boolean) -> Unit = {},
     onUpdateWorkspaceDraft: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
     onPickMaskColorRange: (Float, Float) -> Unit = { _, _ -> },
+    masterRecipePreviews: Map<String, android.graphics.Bitmap> = emptyMap(),
+    onMasterRecipePickerVisibilityChange: (Boolean) -> Unit = {},
     onSettings: () -> Unit = {},
 ) {
     var view by rememberSaveable(stateSaver = listSaver<PhotoViewOptions, Any>(save = {
@@ -338,6 +343,13 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             }
         },
     )
+    if (state.showAnalogLicenseDialog && com.rawlab.android.engine.AnalogBridge.isAvailable()) {
+        com.rawlab.android.editor.panels.AnalogLicenseDialog(
+            licenseVersion = state.analogLicenseVersion,
+            onDismiss = onDismissAnalogLicenseDialog,
+            onLicenseChanged = onAnalogLicenseChanged,
+        )
+    }
     preparedReset?.let { prepared ->
         EditorResetConfirmation(prepared, onDismiss = { preparedReset = null; finishAll() }) {
             preparedReset = null
@@ -390,6 +402,15 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     LaunchedEffect(targetWorkspace) { if (!targetWorkspace && liveTarget.state.enabled) liveTarget.enabled(false) }
     LaunchedEffect(wbWorkspace) { if (!wbWorkspace && liveWbProbe.state.enabled) liveWbProbe.enabled(false) }
     LaunchedEffect(pointColorWorkspace) { if (!pointColorWorkspace && livePointColorProbe.enabled) livePointColorProbe.setEnabled(false) }
+    val masterRecipePickerVisible = state.photo != null && !view.purePreview &&
+        toolOpen && !quickPresetsVisible && tool == 15 && !hdrMode
+    val liveOnMasterRecipePickerVisibilityChange by rememberUpdatedState(onMasterRecipePickerVisibilityChange)
+    LaunchedEffect(masterRecipePickerVisible) {
+        liveOnMasterRecipePickerVisibilityChange(masterRecipePickerVisible)
+    }
+    DisposableEffect(Unit) {
+        onDispose { liveOnMasterRecipePickerVisibilityChange(false) }
+    }
     LaunchedEffect(targetMode, wbTargetMode, pointColorTargetMode) {
         if (targetMode || wbTargetMode || pointColorTargetMode) {
             view = view.cancelHold()
@@ -537,9 +558,11 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             workspaceIsCurrent = { toolOpen && tool == dockTool && !pendingAll },
             onSharpenMaskPreviewChange = onSharpenMaskPreviewChange,
             onSharpenMaskSettingsChange = onSharpenMaskSettingsChange,
+            onOpenAnalogLicenseDialog = onOpenAnalogLicenseDialog,
             onWorkspaceDraftUpdate = onUpdateWorkspaceDraft,
             maskColorEyedropperEnabled = maskColorEyedropperEnabled,
-            onToggleMaskColorEyedropper = onToggleMaskColorEyedropper)
+            onToggleMaskColorEyedropper = onToggleMaskColorEyedropper,
+            masterRecipePreviews = masterRecipePreviews)
     })
     val resetPresentation = if (state.photo != null && !view.purePreview) EditorWorkspaceResetPresentation.make(
         state = state, toolOpen = toolOpen, quickPresetsVisible = quickPresetsVisible,

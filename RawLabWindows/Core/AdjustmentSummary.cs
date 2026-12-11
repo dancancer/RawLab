@@ -9,20 +9,24 @@ internal sealed class AdjustmentSummary
 {
     internal sealed record Group(string ID, IReadOnlyList<F> Fields);
     private readonly AdjustmentPayload payload;
+    private readonly bool hideAnalog;
     private readonly CultureInfo culture;
     private readonly Func<string, string> text;
     private static readonly IReadOnlyList<F> fieldOrder = FieldOrder();
 
-    internal AdjustmentSummary(AdjustmentPayload payload, CultureInfo? culture = null, Func<string, string>? text = null)
+    internal AdjustmentSummary(AdjustmentPayload payload, CultureInfo? culture = null, Func<string, string>? text = null, bool? analogAvailable = null)
     {
-        this.payload = payload; this.culture = culture ?? CultureInfo.GetCultureInfo(Loc.Language); this.text = text ?? Loc.Text;
+        // 已保存的预设可能只含 Analog 字段；没有引擎时只在视图层隐藏，不重建 payload（重建会校验并对空范围抛 EmptyScope）。
+        this.payload = payload; hideAnalog = !(analogAvailable ?? AnalogBridge.IsAvailable); this.culture = culture ?? CultureInfo.GetCultureInfo(Loc.Language); this.text = text ?? Loc.Text;
     }
 
     internal IReadOnlyList<Group> Groups => new[] { "looks", "light", "color", "effects", "detail", "geometry" }
-        .Select(id => new Group(id, fieldOrder.Where(field => field.Group() == id && payload.Fields.Contains(field)).ToArray()))
+        .Select(id => new Group(id, fieldOrder.Where(field => field.Group() == id && VisibleFields.Contains(field)).ToArray()))
         .Where(group => group.Fields.Count > 0).ToArray();
-    internal int Count => payload.Fields.Count + (payload.LocalMasks != null ? 1 : 0) + (payload.SpotHeal != null ? 1 : 0);
-    internal bool IncludesGeometry => payload.Fields.Any(field => field.Group() == "geometry");
+    private IReadOnlySet<F> VisibleFields => hideAnalog ? payload.Fields.Where(field => !AdjustmentFields.Analog.Contains(field)).ToHashSet() : payload.Fields;
+    internal int FieldCount => VisibleFields.Count;
+    internal int Count => FieldCount + (payload.LocalMasks != null ? 1 : 0) + (payload.SpotHeal != null ? 1 : 0);
+    internal bool IncludesGeometry => VisibleFields.Any(field => field.Group() == "geometry");
     internal bool IncludesMasks => payload.LocalMasks != null;
     internal bool IncludesHeal => payload.SpotHeal != null;
     internal string MasksText => Format("{0} 个图层", payload.LocalMasks?.Layers.Count ?? 0);
@@ -40,6 +44,8 @@ internal sealed class AdjustmentSummary
                 ? name + " · " + Percent(look.Strength, false) : text("中性"),
             F.HdrCameraDevelopment => HDRCameraValue(value) is { } camera ? CameraText(camera) : "",
             F.Strength => NumberText(number * 100) + "%",
+            F.OpticalDiffusion => OpticalDiffusionText(value),
+            F.FilmEmulsion => FilmEmulsionText(value),
             F.Exposure => NumberText(number, 2, true) + " EV",
             F.ExposureMode => text(Text(value) switch { "scene" => "场景", "preview" => "预览", _ => "传感器基准" }),
             F.Contrast or F.Saturation => Percent(number - 1, true),
@@ -99,6 +105,28 @@ internal sealed class AdjustmentSummary
         var exposure = text(camera.SensorExposure ? "传感器基准" : "场景");
         var denoise = camera.FbddLevel == 0 ? text("关闭") : $"FBDD {camera.FbddLevel}";
         return string.Join(" · ",whiteBalance,exposure,denoise);
+    }
+
+    private string OpticalDiffusionText(JsonElement value)
+    {
+        if (Null(value) || value.ValueKind != JsonValueKind.Object ||
+            !value.TryGetProperty("enabled", out var en) || Boolean(en) != true)
+            return text("停用");
+        var family = value.TryGetProperty("family", out var f) ? (Text(f) ?? "Black Pro-Mist") : "Black Pro-Mist";
+        var preset = value.TryGetProperty("preset", out var p) ? (Text(p) ?? "Quarter") : "Quarter";
+        var intensity = value.TryGetProperty("intensity", out var i) ? (Number(i) ?? 1.0) : 1.0;
+        return family + " · " + preset + " · " + Percent(intensity, false);
+    }
+
+    private string FilmEmulsionText(JsonElement value)
+    {
+        if (Null(value) || value.ValueKind != JsonValueKind.Object ||
+            !value.TryGetProperty("enabled", out var en) || Boolean(en) != true)
+            return text("停用");
+        var stock = value.TryGetProperty("stock", out var s) ? (Text(s) ?? "Portra 160") : "Portra 160";
+        var fmt = value.TryGetProperty("format", out var f) ? (Text(f) ?? "35mm") : "35mm";
+        var strength = value.TryGetProperty("strength", out var st) ? (Number(st) ?? 1.0) : 1.0;
+        return stock + " · " + fmt + " · " + Percent(strength, false);
     }
 
     private string LookText(JsonElement value, Func<string, string, string?>? lookName)
@@ -170,6 +198,7 @@ internal sealed class AdjustmentSummary
             foreach (var field in moved) fields.Remove(field);
             fields.InsertRange(fields.IndexOf(anchor) + 1, moved);
         }
+        MoveAfter(F.Strength, F.OpticalDiffusion, F.FilmEmulsion);
         MoveAfter(F.SCurve, F.Curve, F.CurveApplyToLuminosity, F.CurveParametric, F.BlackPoint, F.WhitePoint, F.Vibrance,
             F.GradingShadows, F.GradingMidtones, F.GradingHighlights, F.GradingGlobal, F.GradingBlending, F.GradingBalance,
             F.CalibrationShadowTint, F.CalibrationRedHue, F.CalibrationRedSaturation,

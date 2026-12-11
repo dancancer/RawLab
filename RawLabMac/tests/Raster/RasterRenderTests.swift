@@ -191,6 +191,20 @@ func writeNonHDRJPEG(to url: URL, width: Int, height: Int) throws {
     }
 }
 
+/// 吸管按整张图的显示长边换算取样范围：同一个基础预览，100% 显示时只取光标下的源像素。
+func testWBProbeFollowsDisplayedEdge(_ context: RasterContext, engine: RenderEngine) throws {
+    let center = CGPoint(x: 0.5, y: 0.5)
+    let fit = try engine.sampleWBProbe(context.raw, settings: Adjustments(), lut: nil, edge: 512,
+                                       interactive: false, point: center)
+    // 显示长边不小于原图时，3x3 窗口就是 3x3 个源像素。
+    let actual = try engine.sampleWBProbe(context.raw, settings: Adjustments(), lut: nil, edge: 512, probeEdge: 65535,
+                                          interactive: false, point: center)
+    try check(fit.availability == SONY2FUJI_WB_PROBE_AVAILABLE && fit.validPixelCount > 9,
+              "RAW WB probe on a fitted preview averages the block under the cursor (\(fit.validPixelCount) pixels)")
+    try check(actual.availability == SONY2FUJI_WB_PROBE_AVAILABLE && (1...9).contains(actual.validPixelCount),
+              "RAW WB probe at 100% samples the 3x3 source pixels under the cursor (\(actual.validPixelCount) pixels)")
+}
+
 func testNonHDRRasterPreviewDownsampling(in root: URL) throws {
     let jpeg = root.appendingPathComponent("sdr-2000x1500.jpg")
     try writeNonHDRJPEG(to: jpeg, width: 2000, height: 1500)
@@ -257,6 +271,7 @@ struct RasterRenderTests {
         try assertNeutralNoDoubleGamma(primary.url, primary.label, engine: cpu, root: contextRoot)
         try runRejectedRasterCases(context, engine: cpu)
         try testNonHDRRasterPreviewDownsampling(in: contextRoot)
+        try testWBProbeFollowsDisplayedEdge(context, engine: cpu)
         let settings = mixedSettings()
         var outputs: [String: URL] = [:]
         for fixture in fixtures {
@@ -264,7 +279,7 @@ struct RasterRenderTests {
         }
         var master = settings
         master.applyMasterRecipe(.hamadaDaylightV2)
-        let masterLUT = MasterRecipe.hamadaDaylightV2.lutURL()!
+        let masterLUT = MasterRecipe.hamadaDaylightV2.lutURL()
         for strength in [0.0, 0.5, 1.0, 2.0] {
             master.strength = strength
             let fixture = RasterFixture(url: primary.url, label: "png-master-\(Int(strength * 100))", oriented: primary.oriented)

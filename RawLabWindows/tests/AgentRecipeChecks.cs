@@ -97,7 +97,13 @@ internal static class AgentRecipeChecks
             var text=Recipe(input,state,film,agent,edge);using var json=JsonDocument.Parse(text);
             if(state.MasterRecipeID!=null)AssertTargetWhiteBalance(input,state,text,name);
             var root=json.RootElement;var edits=root.GetProperty("edits");
-            check(root.GetProperty("schema_version").GetInt32()==5 && root.GetProperty("input").GetProperty("type").GetString()=="raw","Agent emits explicit RAW v5: "+name);
+            var hasV14=!state.RenderCalibration.IsDefault || !state.PointColor.IsDefault || !state.RenderSelectiveColor.IsDefault ||
+                !state.BwMixer.IsDefault || !state.SharpenV2.IsDefault || !state.RenderFilmOptics.IsDefault ||
+                state.RenderAtmosphere.Texture!=0 || state.RenderEffects.GrainToneCurve!=GrainToneCurve.Legacy ||
+                state.RenderEffects.GrainFormatPreset!=GrainFormatPreset.Custom || state.Lens.HasDefringeSettings;
+            var expectedSchema=hasV14 ? 20 : state.RenderCurve.HasFreeEndpointX ? 18 :
+                (state.RenderCurve.HasV2Extensions || state.RenderGrading.HasV2Extensions) ? 17 : 5;
+            check(root.GetProperty("schema_version").GetInt32()==expectedSchema && root.GetProperty("input").GetProperty("type").GetString()=="raw",$"Agent emits explicit RAW v{expectedSchema}: "+name);
             var processing=root.GetProperty("processing");
             check(processing.GetProperty("family").GetString()==state.Processing.Family &&
                 processing.GetProperty("version").GetInt32()==state.Processing.Version &&

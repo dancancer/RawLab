@@ -74,7 +74,7 @@ internal class EditorBatchStateHolder(
                 if (!session.disposed) {
                     mutable.value = mutable.value.copy(committingAdjustments = false)
                     try {
-                        result.exceptionOrNull()?.let { mutable.value = mutable.value.copy(error = session.failure(it)) }
+                        result.exceptionOrNull()?.let { mutable.value = session.withFailure(mutable.value, it) }
                         completed(result.isSuccess)
                     } finally {
                         session.actions.finishAdjustmentClose()

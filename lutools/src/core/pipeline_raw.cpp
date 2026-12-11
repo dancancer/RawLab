@@ -75,9 +75,7 @@ RenderStatus Pipeline::getEffectiveRawWhiteBalance(float& temperature, float& ti
 RAWProcessOptions Pipeline::rawWhiteBalanceOptions(const RenderParams& params) const {
     RAWProcessOptions options;
     options.legacySonyCrop = sony2fuji::usesLegacySonyCrop(state_->processingVersion);
-    options.bayerDemosaic = state_->processingVersion == ProcessingVersion::Legacy
-        ? BayerDemosaicMethod::Legacy
-        : BayerDemosaicMethod::VNG;
+    options.bayerDemosaic = bayerDemosaicFor(state_->processingVersion);
     options.useCameraWhiteBalance = params.wbMode == RenderWhiteBalanceMode::Camera;
     options.useAutoWhiteBalance = params.wbMode == RenderWhiteBalanceMode::Auto;
     options.useCustomWhiteBalance = params.wbMode == RenderWhiteBalanceMode::Custom;
@@ -313,6 +311,7 @@ RenderStatus Pipeline::loadRawImage(
         rawCache_->rawNoiseReductionSupported = processor.supportsNoiseReduction();
         rawCache_->baselineEv = anchoredPreview ? rawCache_->previewCameraEv : processor.getBaselineExposureEV();
         rawCache_->metadataEv = processor.getMetadataExposureEV();
+        rawCache_->rawFocal35mm = processor.getFocalLength35mm();
         rawCache_->calibratedWb = processor.getAsShotWhiteBalance(rawCache_->asShotTemperature, rawCache_->asShotTint);
         rawCache_->hasCachedRawWb = false;
         double wbFirst[3][3]{}, wbSecond[3][3]{};

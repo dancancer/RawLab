@@ -45,6 +45,20 @@ data class CameraCalibrationSettings(
             .all { it.isFinite() && it in range }) { "Calibration parameter out of range" }
     }
     val isDefault get() = this == CameraCalibrationSettings()
+
+    fun scaled(strength: Float): CameraCalibrationSettings {
+        if (strength == 1f) return this
+        fun s(v: Float) = (v * strength).coerceIn(-100f, 100f).canonicalZero()
+        return CameraCalibrationSettings(
+            shadowTint = s(shadowTint),
+            redHue = s(redHue),
+            redSaturation = s(redSaturation),
+            greenHue = s(greenHue),
+            greenSaturation = s(greenSaturation),
+            blueHue = s(blueHue),
+            blueSaturation = s(blueSaturation),
+        )
+    }
 }
 
 data class PointColorSwatch(
@@ -106,6 +120,12 @@ data class SelectiveColorBand(
         }
     }
     val isDefault get() = this == SelectiveColorBand()
+
+    fun scaled(strength: Float): SelectiveColorBand {
+        if (strength == 1f) return this
+        fun s(v: Float) = (v * strength).coerceIn(-100f, 100f).canonicalZero()
+        return SelectiveColorBand(s(cyan), s(magenta), s(yellow), s(black))
+    }
 }
 
 data class SelectiveColorBands(
@@ -124,6 +144,15 @@ data class SelectiveColorBands(
         "blues" to blues, "magentas" to magentas, "whites" to whites, "neutrals" to neutrals, "blacks" to blacks,
     )
     val isDefault get() = this == SelectiveColorBands()
+
+    fun scaled(strength: Float): SelectiveColorBands {
+        if (strength == 1f) return this
+        return SelectiveColorBands(
+            reds = reds.scaled(strength), yellows = yellows.scaled(strength), greens = greens.scaled(strength),
+            cyans = cyans.scaled(strength), blues = blues.scaled(strength), magentas = magentas.scaled(strength),
+            whites = whites.scaled(strength), neutrals = neutrals.scaled(strength), blacks = blacks.scaled(strength),
+        )
+    }
 }
 
 data class SelectiveColorSettings(
@@ -131,6 +160,9 @@ data class SelectiveColorSettings(
     val bands: SelectiveColorBands = SelectiveColorBands(),
 ) {
     val isDefault get() = method == SelectiveColorMethod.RELATIVE && bands.isDefault
+
+    fun scaled(strength: Float): SelectiveColorSettings =
+        if (strength == 1f) this else SelectiveColorSettings(method, bands.scaled(strength))
 }
 
 data class BwMixerWeights(
@@ -212,4 +244,12 @@ data class FilmOpticsSettings(
         bloomThreshold = 70f,
         bloomRadius = 40f,
     )
+
+    fun scaled(strength: Float): FilmOpticsSettings {
+        if (strength == 1f) return this
+        return copy(
+            halationAmount = (halationAmount * strength).coerceIn(0f, 100f).canonicalZero(),
+            bloomAmount = (bloomAmount * strength).coerceIn(0f, 100f).canonicalZero(),
+        )
+    }
 }

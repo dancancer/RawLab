@@ -208,7 +208,7 @@ public struct IOSCollectionExportInput {
                     }
                 }
                 let (look, name) = try settings.isHDREditing ? (nil, nil) : resolveLook(settings)
-                if settings.hasLook && look == nil {
+                if settings.requiresLUTFile && look == nil {
                     throw BatchExportError.target(L10n.text("目标所需的外观不可用，请先导入外观。"))
                 }
                 let hash = try look.map { try PhotoIdentity.cachedFallback(for: $0).contentIdentifier! }

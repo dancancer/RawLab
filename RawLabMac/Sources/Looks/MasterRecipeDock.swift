@@ -23,6 +23,9 @@ struct MasterRecipeDock: View {
         .frame(maxWidth: .infinity)
         .controlSize(.small)
         .tint(.yellow)
+        .onAppear { model.setMasterRecipePreviewPanelVisible(true) }
+        .onDisappear { model.setMasterRecipePreviewPanelVisible(false) }
+        .onChange(of: model.currentMasterRecipePreviewKey) { _, _ in model.scheduleMasterRecipePreviews() }
     }
 
     private func recipeButton(recipe: MasterRecipe?) -> some View {
@@ -31,7 +34,9 @@ struct MasterRecipeDock: View {
         return Button { model.selectMasterRecipe(recipe) } label: {
             VStack(spacing: 5) {
                 Group {
-                    if let recipe, let image = MasterRecipeArtwork.image(for: recipe) {
+                    if let recipe, let live = model.liveMasterRecipePreview(for: recipe.id) {
+                        Image(nsImage: live).resizable().interpolation(.high).scaledToFill()
+                    } else if let recipe, let image = MasterRecipeArtwork.image(for: recipe) {
                         Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
                     } else {
                         Image(systemName: recipe == nil ? "circle.slash" : "photo")

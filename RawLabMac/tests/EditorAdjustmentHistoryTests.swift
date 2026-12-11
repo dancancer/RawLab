@@ -538,15 +538,30 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
             editDirectory: root.appendingPathComponent("recipe-edits"), batchDirectory: root.appendingPathComponent("recipe-batch"))
         model.open(first); try rendered(model)
         model.selectMasterRecipe(.hamadaDaylightV2); try rendered(model)
+        // v5 white-box recipe has no standalone LUT, so partial [.look] copy downgrades to neutral.
+        let v5Payload = try model.copyAdjustments(scope: .custom([.look]))
+        model.open(second); try rendered(model)
+        let beforeV5 = model.settings
+        let v5Op = try model.prepareAdjustmentPaste(payload: v5Payload, targets: [second])
+        model.applyAdjustmentPaste(v5Op); try rendered(model)
+        try check(model.settings.masterRecipeID == nil && model.selectedFilmID.isEmpty,
+            "partial v5 white-box recipe look downgrades to neutral")
+        try check(model.settings.exposure == beforeV5.exposure && model.settings.hsl == beforeV5.hsl,
+            "partial v5 look downgrade does not reapply recipe parameter deltas")
+
+        // Legacy v4 recipe partial [.look] copy still resolves the bundled legacy CUBE as recipe-lut:<id>.
+        model.open(first); try rendered(model)
+        model.settings.setTransferRecipe("hamada_daylight_v2", settingsVersion: 4)
+        try check(model.saveEdits(), "legacy v4 recipe fixture saves")
         let payload = try model.copyAdjustments(scope: .custom([.look]))
         model.open(second); try rendered(model)
         let before = model.settings
         let operation = try model.prepareAdjustmentPaste(payload: payload, targets: [second])
         model.applyAdjustmentPaste(operation); try rendered(model)
         try check(model.settings.masterRecipeID == nil && model.selectedFilmID == "recipe-lut:hamada_daylight_v2",
-            "partial recipe look remains an independent LUT")
-        try check(model.selectedFilm?.url == MasterRecipe.hamadaDaylightV2.lutURL() && !model.missingFilm,
-            "preview and export resolver finds a recipe LUT reference")
+            "partial legacy v4 recipe look remains an independent LUT")
+        try check(model.selectedFilm?.url == MasterRecipe.hamadaDaylightV2.legacyLutURL() && !model.missingFilm,
+            "preview and export resolver finds a legacy recipe LUT reference")
         try check(model.settings.exposure == before.exposure && model.settings.hsl == before.hsl,
             "resolving the LUT does not reapply recipe parameter deltas")
         try check(model.prepareBatch() && model.batch?.job.look != nil, "batch export freezes the resolved recipe LUT")

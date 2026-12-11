@@ -11,8 +11,11 @@ data class AdjustmentTransferContext(val identifier: String, val isRaw: Boolean,
     val hasUncommittedDraft: Boolean = false, val validateLens: ((LensSettings) -> Unit)? = null,
     val sourceSupportsCameraHDR: Boolean = false, val sourceIsProRAW: Boolean = false, val hdrLookDirectory: File? = null,
     val validateHDRCamera: ((EditSettings) -> Unit)? = null, val recipeTintDefaults: Map<String, Float> = emptyMap(),
+    val recipeLegacyTintDefaults: Map<String, Float> = emptyMap(),
     val onTransferNotice: ((AdjustmentTransferNotice) -> Unit)? = null,
-    val cameraWhiteBalanceProvider: (() -> Pair<Float, Float>?)? = null) {
+    val cameraWhiteBalanceProvider: (() -> Pair<Float, Float>?)? = null,
+    /** 没有注册 Analog 引擎时为 false：复制/套用都不包含物理柔光镜与胶片显影，目标上已有的值保持不动。 */
+    val analogAvailable: Boolean = true) {
     val supportsHDRCameraDevelopment get() = isRaw && sourceSupportsCameraHDR && !sourceIsProRAW
 }
 
@@ -48,6 +51,21 @@ object AdjustmentTransfer {
             AdjustmentTransferValues.values(left, context) == AdjustmentTransferValues.values(right, context)
     }
     fun capture(scope: AdjustmentScope, settings: EditSettings, context: AdjustmentTransferContext): AdjustmentPayload {
+        if (context.analogAvailable || settings.isHDREditing) return captureAll(scope, settings, context)
+        val limited = if (scope is AdjustmentScope.Custom)
+            scope.copy(fields = AdjustmentField.withoutUnavailableAnalog(scope.fields, false)) else scope
+        return withoutAnalog(captureAll(limited, settings, context))
+    }
+
+    private fun withoutAnalog(payload: AdjustmentPayload): AdjustmentPayload {
+        if (payload.fields.none { it in AdjustmentField.ANALOG }) return payload
+        val kept = payload.values.filterKeys { it !in AdjustmentField.ANALOG }
+        if (kept.isEmpty() && payload.localMasks == null && payload.spotHeal == null)
+            throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
+        return AdjustmentPayload(payload.source, kept, payload.localMasks, payload.spotHeal)
+    }
+
+    private fun captureAll(scope: AdjustmentScope, settings: EditSettings, context: AdjustmentTransferContext): AdjustmentPayload {
         if (context.hasUncommittedDraft) throw AdjustmentTransferException(AdjustmentFailure.DRAFT)
         if (settings.isHDREditing) {
             if (scope.includeMasks) throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "local_masks")
@@ -99,6 +117,11 @@ object AdjustmentTransfer {
     }
 
     fun prepare(payload: AdjustmentPayload, target: EditSettings, context: AdjustmentTransferContext): EditSettings {
+        val applied = if (context.analogAvailable || target.isHDREditing) payload else withoutAnalog(payload)
+        return prepareUnfiltered(applied, target, context)
+    }
+
+    private fun prepareUnfiltered(payload: AdjustmentPayload, target: EditSettings, context: AdjustmentTransferContext): EditSettings {
         return try {
             if (context.hasUncommittedDraft) throw AdjustmentTransferException(AdjustmentFailure.DRAFT)
             if (target.isHDREditing) prepareHDR(payload, target, context) else {
@@ -205,11 +228,13 @@ object AdjustmentTransfer {
             val kind = look["kind"]!!.text!!; val id = look["id"]!!.text
             val lookup = when (kind) { "recipe_lut" -> "recipe:$id"; "managed" -> id!!; else -> "$kind:${id.orEmpty()}" }
             if (kind != "neutral" && lookup !in context.availableLookIDs) throw AdjustmentTransferException(AdjustmentFailure.MISSING_LOOK, lookup)
-            fullRecipe = kind == "recipe" && selected.containsAll(AdjustmentField.recipeDependencies(payload.source.recipe?.settingsVersion ?: 3))
+            val sourceRecipeVersion = payload.source.recipe?.settingsVersion ?: 3
+            fullRecipe = kind == "recipe" && selected.containsAll(AdjustmentField.recipeDependencies(sourceRecipeVersion))
             result = if (fullRecipe) result.copy(recipeID = id, film = "neutral", masterRecipeSettingsVersion = payload.source.recipe!!.settingsVersion)
             else result.copy(recipeID = null, masterRecipeSettingsVersion = 3, film = when (kind) {
                 "neutral" -> "neutral"
-                "recipe", "recipe_lut" -> "recipe-lut:$id"
+                "recipe" -> if (sourceRecipeVersion >= 5) "neutral" else "recipe-lut:$id"
+                "recipe_lut" -> "recipe-lut:$id"
                 "managed" -> id!!
                 else -> context.builtinLookIDs[id] ?: throw AdjustmentTransferException(AdjustmentFailure.MISSING_LOOK, lookup)
             })
@@ -279,7 +304,19 @@ object AdjustmentTransfer {
         put(AdjustmentField.VIBRANCE, s.renderVibrance)
         put(AdjustmentField.CLARITY, s.renderClarity)
         put(AdjustmentField.DEHAZE, s.renderDehaze)
-        put(AdjustmentField.TEXTURE, s.texture)
+        put(AdjustmentField.TEXTURE, s.renderTexture)
+        with(s.renderCalibration) {
+            put(AdjustmentField.CALIBRATION_SHADOW_TINT, shadowTint)
+            put(AdjustmentField.CALIBRATION_RED_HUE, redHue)
+            put(AdjustmentField.CALIBRATION_RED_SATURATION, redSaturation)
+            put(AdjustmentField.CALIBRATION_GREEN_HUE, greenHue)
+            put(AdjustmentField.CALIBRATION_GREEN_SATURATION, greenSaturation)
+            put(AdjustmentField.CALIBRATION_BLUE_HUE, blueHue)
+            put(AdjustmentField.CALIBRATION_BLUE_SATURATION, blueSaturation)
+        }
+        put(AdjustmentField.HALATION_AMOUNT, s.renderFilmOptics.halationAmount)
+        put(AdjustmentField.BLOOM_AMOUNT, s.renderFilmOptics.bloomAmount)
+        put(AdjustmentField.GRAIN_AMOUNT, s.renderEffects.grainAmount)
         for (field in AdjustmentField.entries) field.hslLocation?.let { (axis, channel) -> put(field, s.renderHsl.value(axis, channel)) }
     }.mapValues { it.value.canonicalZero() }
     internal fun nativeSourceEffective(value: Double, field: AdjustmentField, recipe: AdjustmentRecipeContext?): Float {
@@ -291,6 +328,10 @@ object AdjustmentTransfer {
         if ((recipe?.settingsVersion ?: 3) >= 4 && field in AdjustmentField.REFINEMENT_SCALARS) {
             val limit = if (field == AdjustmentField.S_CURVE) 1f else 100f
             return (v * scale).coerceIn(-limit, limit).canonicalZero()
+        }
+        if ((recipe?.settingsVersion ?: 3) >= 5 && field in AdjustmentField.V5_REFINEMENT_SCALARS) {
+            val lo = if (field in AdjustmentField.V5_UNSIGNED_SCALARS) 0f else -100f
+            return (v * scale).coerceIn(lo, 100f).canonicalZero()
         }
         return (if (field in AdjustmentTransferValues.scaled) v * scale else v).canonicalZero()
     }
@@ -370,7 +411,8 @@ object AdjustmentTransfer {
     private fun assignEffective(settings: EditSettings, field: AdjustmentField, value: Float): EditSettings {
         val scaled = settings.recipeID != null && (field in AdjustmentTransferValues.scaled ||
             field.hslLocation != null && settings.masterRecipeSettingsVersion >= 3 ||
-            settings.masterRecipeSettingsVersion >= 4 && field in AdjustmentField.REFINEMENT_SCALARS)
+            settings.masterRecipeSettingsVersion >= 4 && field in AdjustmentField.REFINEMENT_SCALARS ||
+            settings.masterRecipeSettingsVersion >= 5 && field in AdjustmentField.V5_REFINEMENT_SCALARS)
         val identity = if (field == AdjustmentField.CONTRAST || field == AdjustmentField.SATURATION) 1.0 else 0.0
         val scale = settings.recipeScale.toDouble()
         if (scaled && scale == 0.0 && value.toDouble() != identity) throw AdjustmentTransferException(AdjustmentFailure.UNREPRESENTABLE, field.id)

@@ -1,4 +1,6 @@
+#include "core/adjustment_transfer.h"
 #include "sony2fuji/edit_recipe.h"
+#include "sony2fuji/edit_recipe_transfer.h"
 #include "nlohmann/json.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -27,11 +29,40 @@ int main() {
                 recipe.processingVersion == SONY2FUJI_PROCESSING_BASIC_V3, "v5 selects basic controls v3");
         require(Json::parse(serializeEditRecipe(recipe)).at("processing") == document.at("processing"),
                 "v3 identity survives normalization");
+        document["processing"]["version"] = 4;
+        require(parseEditRecipe(document.dump(), recipe, error) &&
+                recipe.processingVersion == SONY2FUJI_PROCESSING_FRONTEND_V4, "v5 selects front end v4: " + error);
+        require(Json::parse(serializeEditRecipe(recipe)).at("processing") == document.at("processing"),
+                "v4 identity survives normalization");
+        {
+            // Transfer payloads stay 1..3 until clients adopt v4; v4 must not silently become v1.
+            bool refused = false;
+            try {
+                recipeToTransferPayload(recipe);
+            } catch (const transfer::TransferError& error) {
+                refused = error.reason == transfer::TransferErrorReason::UnsupportedVersion;
+            }
+            require(refused, "transfer payload refuses v4 as an unsupported version instead of downgrading it");
+            auto v3 = recipe;
+            v3.processingVersion = SONY2FUJI_PROCESSING_BASIC_V3;
+            require(recipeToTransferPayload(v3).at("source").at("processing_version") == 3,
+                    "the same recipe at v3 still transfers");
+            sony2fuji_blob payload{}, failure{};
+            const auto status = sony2fuji_edit_recipe_to_transfer_payload_json(document.dump().c_str(), &payload,
+                                                                              &failure);
+            const auto reason = Json::parse(std::string(static_cast<const char*>(failure.data), failure.size_bytes));
+            sony2fuji_release_blob(&payload);
+            sony2fuji_release_blob(&failure);
+            require(status == SONY2FUJI_STATUS_UNSUPPORTED && reason.at("reason") == "unsupported_version",
+                    "C ABI refuses a v4 transfer as unsupported_version");
+        }
+        document["processing"]["version"] = 3;
+        require(parseEditRecipe(document.dump(), recipe, error), "back to v3");
         const auto unchanged = serializeEditRecipe(recipe);
         for (const Json& invalid : std::vector<Json>{nullptr, Json::array(), 2,
                  {{"family", "other"}, {"version", 1}, {"quality", "standard"}},
                  {{"family", "rawlab"}, {"version", 0}, {"quality", "standard"}},
-                 {{"family", "rawlab"}, {"version", 4}, {"quality", "standard"}},
+                 {{"family", "rawlab"}, {"version", 5}, {"quality", "standard"}},
                  {{"family", "rawlab"}, {"version", true}, {"quality", "standard"}},
                  {{"family", "rawlab"}, {"version", 1.0}, {"quality", "standard"}},
                  {{"family", "rawlab"}, {"version", 1}, {"quality", "fast"}},
@@ -53,10 +84,12 @@ int main() {
                     !Json::parse(serializeEditRecipe(recipe)).contains("processing"), "old schema remains legacy");
             old["processing"] = document.at("processing");
             require(!parseEditRecipe(old.dump(), recipe, error), "old schema rejects new field");
-            recipe.processingVersion = SONY2FUJI_PROCESSING_C5_V2;
-            bool rejected = false;
-            try { serializeEditRecipe(recipe); } catch (const std::invalid_argument&) { rejected = true; }
-            require(rejected, "old schema cannot silently discard current processing");
+            for (const auto current : {SONY2FUJI_PROCESSING_C5_V2, SONY2FUJI_PROCESSING_FRONTEND_V4}) {
+                recipe.processingVersion = current;
+                bool rejected = false;
+                try { serializeEditRecipe(recipe); } catch (const std::invalid_argument&) { rejected = true; }
+                require(rejected, "old schema cannot silently discard current processing");
+            }
         }
         document["processing"]["version"] = 1;
         require(parseEditRecipe(document.dump(), recipe, error) &&

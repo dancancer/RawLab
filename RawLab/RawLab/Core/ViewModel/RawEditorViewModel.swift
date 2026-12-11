@@ -38,6 +38,7 @@ final class RawEditorViewModel {
         var recentLooks = RecentLooks()
         var rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?
         var lensInfo: LensInfo?
+        var masterRecipePreviews: [String: UIImage] = [:]
     }
 
     @Observable
@@ -262,7 +263,13 @@ final class RawEditorViewModel {
     }
     var isBusy: Bool {
         get { statusState.isBusy }
-        set { statusState.isBusy = newValue }
+        set {
+            let wasBusy = statusState.isBusy
+            statusState.isBusy = newValue
+            if wasBusy && !newValue && masterRecipePreviewPanelVisible {
+                pumpNextMasterRecipePreview()
+            }
+        }
     }
     var isExportingHDR: Bool {
         get { exportState.isExportingHDR }
@@ -311,6 +318,8 @@ final class RawEditorViewModel {
     @ObservationIgnored var hslSourceRevision: UInt64 = 1
     @ObservationIgnored var hslFrameRevision: UInt64 = 0
     @ObservationIgnored var acceptedPreviewRequest: PreviewRequest?
+    /// 画布在吸管开始前量出的显示长边，只供下一次白平衡取样使用。
+    @ObservationIgnored var wbProbeDisplayLongEdge: Int?
     @ObservationIgnored var acceptedPreviewFrameID: UUID? { didSet { if oldValue != acceptedPreviewFrameID { hslFrameRevision &+= 1 } } }
     @ObservationIgnored var committedPreviewSettings: RawSettings?
 
@@ -513,6 +522,7 @@ final class RawEditorViewModel {
             InspectionOverlayRenderer.shared.clear()
             clearSharpenMaskPreviewCache()
             clearLocalMaskOverlayCache()
+            clearMasterRecipePreviews()
             closeQuickPresets()
         }
     }
@@ -708,6 +718,7 @@ final class RawEditorViewModel {
             InspectionOverlayRenderer.shared.clear()
             self.clearSharpenMaskPreviewCache()
             self.clearLocalMaskOverlayCache()
+            self.clearMasterRecipePreviews()
             self.renderQueue.async { [weak self] in
                 self?.processor.clearHDRSessionCache()
                 self?.processor.clearSurfaceCaches()
@@ -721,7 +732,21 @@ final class RawEditorViewModel {
         }
         clearSharpenMaskPreviewCache()
         clearLocalMaskOverlayCache()
+        clearMasterRecipePreviews()
     }
+
+    var masterRecipePreviews: [String: UIImage] {
+        get { settingsState.masterRecipePreviews }
+        set { settingsState.masterRecipePreviews = newValue }
+    }
+    @ObservationIgnored var masterRecipePreviewCache = MasterRecipePreviewCache<UIImage>()
+    @ObservationIgnored var masterRecipePreviewPanelVisible = false
+    @ObservationIgnored var masterRecipePreviewDebounce: DispatchWorkItem?
+    @ObservationIgnored var masterRecipePreviewRunning = false
+    @ObservationIgnored var masterRecipePreviewQueue: [MasterRecipe] = []
+    @ObservationIgnored var masterRecipePreviewBatchKey: MasterRecipePreviewKey?
+    @ObservationIgnored var masterRecipePreviewBatchGeneration: UInt64 = 0
+    @ObservationIgnored var masterRecipePreviewBaseSettings = RawSettings.default
 
     func clearSharpenMaskPreviewCache() {
         sharpenMaskRequestEpoch &+= 1

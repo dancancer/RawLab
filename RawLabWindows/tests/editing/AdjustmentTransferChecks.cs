@@ -12,7 +12,7 @@ internal static class AdjustmentTransferChecks
         RecipeSourceScalesOnHDRTarget();
         FullNeutralRecipeOnRaster();
         BuiltinRawRecipesOnRaster();
-        var context = new AdjustmentTransferContext("source", true);
+        var context = new AdjustmentTransferContext("source", true, AnalogAvailable: true);
         var identity = new OriginalIdentity("photo.arw", 1, 2, 3);
         var settings = new Adjustments(); settings.Set(Parameter.Exposure, 1.25);
         var source = new SavedEdit(identity, settings.Capture(), null);
@@ -31,7 +31,8 @@ internal static class AdjustmentTransferChecks
     private static void Reject(Action action,string message)
     {try {action();}catch(AdjustmentTransferException){return;}throw new Exception(message);}
     private static readonly OriginalIdentity Identity=new("test.arw",1,2,3);
-    private static readonly AdjustmentTransferContext Context=new("source",true);
+    // 共享场景夹具覆盖 Analog 字段，按“有引擎”的完整字段集校验；无引擎的过滤见 AnalogAvailabilityGatingTests。
+    private static readonly AdjustmentTransferContext Context=new("source",true,AnalogAvailable:true);
     private static SavedEdit Edit(Adjustments? value=null,string? look=null)=>new(Identity,(value ?? new()).Capture(),look);
     private static AdjustmentPayload Payload(params (F Field,object? Value)[] values)=>new(new("source",true,2),values.ToDictionary(p=>p.Field,p=>Value(p.Value)));
     private static SavedEdit Prepare(AdjustmentPayload payload,Adjustments? target=null,AdjustmentTransferContext? context=null)=>AdjustmentTransfer.Prepare(payload,Edit(target),context ?? Context);
@@ -195,6 +196,7 @@ internal static class AdjustmentTransferChecks
         var scenarioContext = new AdjustmentTransferContext(
             "scenario-target",
             kind == "sdr_raw",
+            AnalogAvailable: true,
             AvailableLookIDs: availableLooks,
             DefaultExposureMode: kind == "sdr_raw" ? 1 : 2,
             ValidateLens: lensValid ? (_ => { }) : null,
@@ -545,7 +547,12 @@ internal static class AdjustmentTransferChecks
         Check(AdjustmentTransfer.Capture(AdjustmentScope.All,legacyResult,context).Source.Recipe!.SettingsVersion==2,
             "Recapture preserves the explicitly stored legacy HSL semantics");
         var partial=Prepare(Copy(source,F.Look),defaults,context);
-        Check(partial.Settings.MasterRecipeID==null && partial.Look=="recipe-lut:"+recipe.Id,"partial recipe look becomes independent LUT");
+        Check(partial.Settings.MasterRecipeID==null && partial.Look==null,"partial v5 white-box recipe look becomes neutral");
+        var v4PartialPayload=new AdjustmentPayload(
+            new AdjustmentSource("v4-partial",true,3,new AdjustmentRecipeContext(recipe.Id,.5,4)),
+            new Dictionary<F,JsonElement> { [F.Look]=Value(new { kind="recipe", id=recipe.Id }) });
+        var v4Partial=Prepare(v4PartialPayload,defaults,context);
+        Check(v4Partial.Settings.MasterRecipeID==null && v4Partial.Look=="recipe-lut:"+recipe.Id,"partial v4 recipe look becomes independent LUT");
         source.Set(Parameter.Strength,0);
         var modified=AdjustmentTransfer.Capture(AdjustmentScope.Modified,Edit(source),context);
         Check(modified.Fields.Contains(F.Exposure),"zero strength does not hide logical edits");
@@ -674,7 +681,8 @@ internal static class AdjustmentTransferChecks
         var globalOnlyNeutralRecipe = recipe with {
             ExposureDelta = 0, ShadowsDelta = 0, HighlightsDelta = 0, ContrastDelta = 0, SaturationDelta = 0, TintDelta = 0,
             Hsl = new(new double[8], new double[8], new double[8]),
-            Tone = new(), Atmosphere = new(), Grading = new(), Curve = new()
+            Tone = new(), Atmosphere = new(), Grading = new(), Curve = new(),
+            Calibration = new(), SelectiveColor = new(), FilmOptics = new(), Grain = new()
         };
         var globalOnlyTarget = new Adjustments();
         globalOnlyTarget.ResolveWhiteBalance((5200, 8));
