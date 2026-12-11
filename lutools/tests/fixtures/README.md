@@ -157,8 +157,8 @@ balanced white (1.0) after demosaicing. Demosaic and noise scenes stay at or
 below 0.85 in white-balanced units, but interpolation overshoot can still cross
 1.0. The self-check therefore decodes each of them, and the unclipped
 highlight references and the dim ETTR scene that serve as truth for the
-highlight metrics, with blending on and off, through AHD, VNG and DHT, and
-requires identical output. The zone plate peaks
+highlight metrics, with blending on and off, through AHD, VNG, DHT and AAHD,
+and requires identical output. The zone plate peaks
 at 0.65 for this reason; at 0.75 VNG overshoot was blended.
 
 Each highlight scene uses a fixed exposure push that clips 15-30% of its CFA
@@ -179,8 +179,17 @@ run.
 `raw_frontend_quality_tests --measure` in a macOS arm64 Release build, and it
 requires DHT to beat v3 on demosaic error. The v3 ETTR saturation loss also has
 `min: 10`, which documents the known highlight-blend desaturation (P2).
-Per-scene numbers are reported but not locked. WP1 adds `v4` with its target
-bounds. Use `--report <path>` to save the JSON report.
+Per-scene numbers for v1 and v3 are reported but not locked.
+
+`v4` (unreleased, LibRaw AAHD) must reach a demosaic geomean `rel_mse` and
+`rel_chroma` of at most 0.8 x the v3 values and beat v3 on `rel_mse`. Its
+per-scene demosaic `rel_mse` and its three noise metrics are locked within 3%
+as regressions, not judged as budgets: on this synthetic ISO 6400 texture AAHD
+measures about 1.14x / 1.08x / 1.05x the v3 luma / chroma / blotch error, while
+the relative noise budget is checked on real-photo crops outside ctest. Its
+`color_edges` error is about 3.9x v3's, a known AAHD weakness on saturated
+slanted edges. v4 highlight and ETTR metrics are reported but not locked until
+its highlight handling changes. Use `--report <path>` to save the JSON report.
 
 The checker rejects unknown keys at every level, empty or non-object entries,
 and bounds without `expected`, `min` or `max`. `expected` requires a positive
