@@ -38,7 +38,7 @@ public sealed class AnalogEditPersistenceTests
     }
 
     [Fact]
-    public void RecordWrittenByNativeStoreSurvivesSavingOtherAdjustments()
+    public void JsonPathRecordWithPascalCaseAnalogSurvivesSavingOtherAdjustments()
     {
         var root = TempRoot();
         try
@@ -76,7 +76,7 @@ public sealed class AnalogEditPersistenceTests
     }
 
     [Fact]
-    public void ClearingAnalogBlocksRemovesThemInsteadOfResurrectingOldRecord()
+    public void JsonPathClearingAnalogBlocksRemovesThemInsteadOfResurrectingOldRecord()
     {
         var root = TempRoot();
         try
