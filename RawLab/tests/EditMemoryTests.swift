@@ -24,7 +24,7 @@ struct EditMemoryTests {
 
     static func main() throws {
         let defaultObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(RawSettings.default)) as! [String: Any]
-        check((defaultObject["processing"] as? [String: Any])?["version"] as? Int == 3,
+        check((defaultObject["processing"] as? [String: Any])?["version"] as? Int == 4,
               "new settings persist current processing identity")
         check(defaultObject["x3fMode"] as? String == "normal-v1", "fresh settings select normal X3F rendering")
         var oldObject = defaultObject
