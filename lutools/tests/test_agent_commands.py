@@ -119,7 +119,7 @@ class AgentCommands(unittest.TestCase):
         else:
             expected_gpu_backend, expected_gpu_force = "cpu", "unsupported"
         expected = {
-            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22],
+            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23],
             "commands": [
                 "capabilities", "validate_recipe", "info", "preview", "export",
                 "analyze", "print_transfer", "save_preset", "sync_photo_edit",
@@ -159,6 +159,8 @@ class AgentCommands(unittest.TestCase):
                 self.assertIs(type(x3f["normal_available"]), bool)
                 self.assertEqual(x3f["recipe_min_version"], 7)
                 self.assertEqual(x3f["modes"], ["legacy", "normal-v1"])
+                self.assertEqual(result["result"]["raw_detail"], {
+                    "recipe_min_version": 23, "processing_version": 4, "modes": ["on", "off"], "default": "on"})
                 features = result["result"]["optional_features"]
                 self.assertEqual(result["result"]["tone_controls"], {
                     "version": 1, "recipe_min_version": 5, "range": [-1, 1],

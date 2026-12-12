@@ -744,3 +744,34 @@ at defaults):
   with atomic rollback on malformed or out-of-range frames. No frozen
   `sony2fuji_session_set_*` setters are added.
 
+## v23: v4 RAW detail toggle (`raw_detail`)
+
+SDR [schema 23](edit-json-v23.schema.json) adds one optional recipe root field,
+`raw_detail: "on" | "off"`, for processing version 4 ("RAW detail", the
+front-end capture-sharpening stage defined in the
+[color contract](color-contract.md#capture-sharpening-processing-version-4)):
+
+- **Absent means on.** Version 4 recipes of every schema sharpen; only schema 23
+  can turn it off. The serializer writes the field only when it is `off` (and then
+  emits schema 23); otherwise it keeps the lowest compatible schema.
+- **Rejected** for processing versions 1–3, for `input.type: "raster"`, for any
+  value other than `"on"` / `"off"`, and by schemas before 23. Session JSON
+  (`sony2fuji_apply_params`) accepts the field under the same rules.
+- **Binary channel**: the SDR-only `RFB1` tag `RawDetail` (`0x000B`, `U32`, 0 = off,
+  1 = on) carries the same choice; full snapshots include it only when off, and a
+  state with detail off and a version other than 4 is rejected atomically.
+  Incremental patches start from the committed state, so a patch without the tag
+  keeps the current value: turning detail back on needs `RawDetail = 1` explicitly,
+  and a patch that moves a version 4 state with detail off to version 3 without
+  also sending `RawDetail = 1` is rejected (the result would be version 3 with
+  detail off).
+- **ABI**: no `sony2fuji_session_set_*` setter is added and the C ABI structs are
+  unchanged. The public C++ headers did change layout: `EditRecipe` gained
+  `rawDetail` and `RAWProcessOptions` gained `captureSharpening` (and `RAWProcessor`
+  gained `getCaptureSharpeningReport()`), so consumers that compile against those
+  C++ headers must rebuild with them; C ABI consumers are unaffected.
+- CLI capabilities list recipe version 23 and a `raw_detail` entry
+  (`recipe_min_version` 23, `processing_version` 4, modes `on`/`off`, default `on`).
+- Clients, persisted edit records and the GUI store still create version 1–3
+  records only; they adopt version 4 and this field together (WP1c).
+

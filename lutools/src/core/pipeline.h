@@ -235,6 +235,7 @@ public:
     GpuFallbackReason gpuFallbackReason() const noexcept;
     const std::string& gpuError() const noexcept;
     uint64_t rawDecodeCount() const noexcept;
+    uint64_t previewAnchorEstimateCount() const noexcept;
     void didDecodeRaw() noexcept;
     uint64_t dehazeAnalysisBuilds() const noexcept;
     uint64_t clarityFieldBuilds() const noexcept;
@@ -309,6 +310,9 @@ public:
 
     // AI per-pipeline state (pipeline_ai.cpp)
     bool aiEnabled() const noexcept;
+    // v4 capture sharpening for this pipeline's renders: processing version 4, raw_detail on and AI denoise off.
+    // The single predicate for the decode options of AI preparation and of rendering and for the decode cache key.
+    bool captureSharpeningActive() const noexcept;
     RenderStatus setAiDevice(const char* deviceId);
     std::string aiDiagnosticsJson() const;
     RenderStatus setAiDenoise(const AiDenoiseConfig& config);

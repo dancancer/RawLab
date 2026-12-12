@@ -339,6 +339,7 @@ RenderStatus Pipeline::applyParams(const CanonicalSdrRecipe& recipe) {
     state.schemaVersion = recipe.schemaVersion;
     state.processingVersion = recipe.processingVersion;
     state.x3fMode = recipe.x3fMode;
+    state.rawDetail = recipe.rawDetail;
     state.inputPath = recipe.inputPath;
     state.rasterInput = recipe.rasterInput;
     state.outputPath = recipe.outputPath;
@@ -421,6 +422,7 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         }
         state_->processingVersion = state.processingVersion;
         state_->x3fMode = state.x3fMode;
+        state_->rawDetail = state.rawDetail;
         fieldCaches_->x3fError.clear();
         fieldCaches_->unsupportedReason = UnsupportedReason::None;
         fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;

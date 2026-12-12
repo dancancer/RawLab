@@ -281,6 +281,8 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
         } else {
             auto decode = options;
             decode.halfSize = false; decode.rawNoiseReduction = 0; decode.bayerOverride = nullptr;
+            // AI 输出就是细节阶段：AI 的输入解码不做 v4 捕获锐化（与 Pipeline::captureSharpeningActive 一致）。
+            decode.captureSharpening = false;
             decode.outputLinear = true; decode.outputAdobe = false; decode.outputAces = false;
             decode.applyBaselineExposure = false; decode.matchEmbeddedPreviewExposure = false;
             decode.exposure = 0; decode.brightness = 1;

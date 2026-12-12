@@ -37,6 +37,8 @@ struct PipelineEditState {
     int32_t chromaDenoise = 0;
     ProcessingVersion processingVersion = ProcessingVersion::Legacy;
     X3fMode x3fMode = X3fMode::Legacy;
+    // v4 RAW 细节优化（raw_detail），只在 v4 时进入 RAW 解码选项与缓存键。
+    bool rawDetail = true;
     WaveletDenoiseOptions waveletDenoise{false, 40, 46, 50, ProcessingVersion::Legacy};
     PhotoEffectsOptions photoEffects{};
     HslOptions hsl{};

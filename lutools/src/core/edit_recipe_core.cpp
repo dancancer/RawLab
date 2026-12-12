@@ -1233,7 +1233,9 @@ CanonicalEditState parseSdrState(
 ) {
     const bool sessionMode = options.mode == RecipeParseMode::SessionState;
     if (sessionMode) {
-        fields(root, "recipe", {"schema_version", "processing", "x3f_mode", "input", "edits", "output", "master_recipe", "ai_denoise_blend"});
+        fields(root, "recipe", {"schema_version", "processing", "x3f_mode", "raw_detail", "input", "edits", "output", "master_recipe", "ai_denoise_blend"});
+    } else if (version >= 23) {
+        fields(root, "recipe", {"schema_version", "processing", "x3f_mode", "raw_detail", "input", "edits", "output"});
     } else if (version == 7 || version >= 17) {
         fields(root, "recipe", {"schema_version", "processing", "x3f_mode", "input", "edits", "output"});
     } else if (version >= 5) {
@@ -1286,6 +1288,15 @@ CanonicalEditState parseSdrState(
 
     if (!sessionMode && version == 7 && parsed.rasterInput)
         throw std::invalid_argument("schema_version 7 requires an X3F raw input");
+    if (root.contains("raw_detail")) {
+        // 只有 v4 RAW 有捕获锐化；缺省即开，v1–v3 与栅格输入写出这个字段说明调用方弄错了版本。
+        const auto detail = text(root.at("raw_detail"), "raw_detail");
+        if (detail != "on" && detail != "off") throw std::invalid_argument("raw_detail must be on or off");
+        if (!usesCaptureSharpening(parsed.processingVersion))
+            throw std::invalid_argument("raw_detail requires processing version 4");
+        if (parsed.rasterInput) throw std::invalid_argument("raw_detail requires a raw input");
+        parsed.rawDetail = detail == "on";
+    }
     if ((version >= 17 || sessionMode) && parsed.rasterInput && root.contains("x3f_mode"))
         throw std::invalid_argument("x3f_mode requires a raw input");
 
@@ -1668,6 +1679,7 @@ CanonicalSdrRecipe CanonicalEditState::toCanonicalSdrRecipe() const {
     sdr.schemaVersion = schemaVersion;
     sdr.processingVersion = processingVersion;
     sdr.x3fMode = x3fMode;
+    sdr.rawDetail = rawDetail;
     sdr.inputPath = inputPath;
     sdr.rasterInput = rasterInput;
     sdr.outputPath = outputPath;
@@ -1844,6 +1856,9 @@ bool CanonicalEditState::validateSdr(ValidatedSdrEditState& out) const {
         return false;
     }
     if (x3fMode != X3fMode::Legacy && x3fMode != X3fMode::Normal) {
+        return false;
+    }
+    if (!rawDetail && (!usesCaptureSharpening(processingVersion) || rasterInput)) {
         return false;
     }
     if (exposureMode < RawExposureMode::Scene || exposureMode > RawExposureMode::Sensor) {
@@ -2077,6 +2092,7 @@ bool parseCanonicalEditState(
             if (hdrVer != 0) {
                 isHdrFamily = true;
             } else if (version != 17 && version != 18 && version != 20 && version != 21 && version != 22 &&
+                       version != 23 &&
                        (version < 1 || version > 7)) {
                 throw std::invalid_argument("Unsupported schema_version: " + std::to_string(version));
             }

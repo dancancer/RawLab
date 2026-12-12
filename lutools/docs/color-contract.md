@@ -27,7 +27,9 @@ explicitly select version 3, while records missing processing identity select
 version 1. The additive `sony2fuji_session_set_processing_version` selects the
 whole RAW/denoise/tone profile without changing request v2. Version 3 retains v2
 demosaic and C5 while changing the SDR basic controls. Version 4 is version 3
-with AAHD for ordinary three-color Bayer. It is unreleased: its highlight handling
+with AAHD for ordinary three-color Bayer plus front-end capture sharpening for
+Bayer and X-Trans (see [Capture Sharpening](#capture-sharpening-processing-version-4)).
+It is unreleased: its highlight handling
 changes before release, clients neither create nor migrate to it yet, and its
 pixels may change until the client switch, so it is not a compatibility baseline.
 C++ callers may also select
@@ -35,7 +37,7 @@ C++ callers may also select
 alternative; this is not an automatic fallback or an extra denoise stage.
 Desktop clients expose a processing-version choice, not a separate demosaic selector.
 Non-Bayer inputs, including X-Trans, four-color CFA, LinearRaw and Foveon, retain
-LibRaw's original path under every processing version, version 4 included. Fuji
+LibRaw's original interpolation under every processing version, version 4 included. Fuji
 SuperCCD (`fuji_width`, a 45-degree sensor layout) is an exception for AAHD only:
 LibRaw's own default avoids the AHD family there and no SuperCCD sample validates
 it, so version 4 keeps VNG on those sensors, like version 3. The
@@ -47,6 +49,116 @@ can increase false color on fine patterns; it is not a universal quality claim.
 Ordinary edits and resets do not upgrade old records. The
 [processing-version compatibility contract](processing-version.md) defines the
 released baseline, strict rejection and explicit conversion semantics.
+
+### Capture Sharpening (processing version 4)
+
+Processing version 4 adds a capture-sharpening stage to the RAW front end, shown
+to users as "RAW detail" (RAW 细节优化). It is on by default for version 4 and can
+be turned off per photo with the recipe root field `raw_detail: "off"` (schema 23;
+the RFB1 tag `0x000B` carries the same choice). An absent field means on. Versions
+1–3 reject the field and never sharpen, so their pixels are unchanged. It is a
+property of the decode, not a creative adjustment: the `edits.detail.sharpening`
+slider keeps its meaning and its default of 0, and output sharpening is separate.
+
+Order: after LibRaw's demosaic and `highlight=2` blending, and after the exposure
+anchor (scene baseline or embedded-preview match) has been measured, so the anchor
+does not depend on the toggle; before the camera matrix, lens geometry, TCA and
+vignetting sampling, any AI correction, user exposure, C5 and all later stages. It
+works in sensor orientation on LibRaw's 16-bit, white-balanced camera RGB.
+
+Method (clean-room implementation of Richardson, "Bayesian-Based Iterative Method
+of Image Restoration", JOSA 62:55–59, 1972, and Lucy, "An iterative technique for
+the rectification of observed distributions", AJ 79:745–754, 1974):
+- `Y` is the linear working-space luminance, the BT.709 row of (camera matrix x
+  output scale) applied to the camera channels.
+- Three Richardson–Lucy iterations with a Gaussian PSF of sigma 0.8 px:
+  `u <- u * G(Y / max(G(u), 1e-6))`, starting from `u = Y`.
+- A detail mask `smoothstep(2, 4, |grad(G1 * Y)| / (r0 * sigma_n(Y)))`, blurred
+  with a sigma 1 Gaussian. `r0` is the gradient operator's response to unit white
+  noise; `sigma_n(Y) = sqrt(aY * Y + bY)` comes from a luminance noise fit on the
+  same sparse flat 64x64 tiles C5 selects (shared `noise_model` rules). With fewer
+  than eight flat tiles the fit falls back to the constant variance of the quietest
+  tenth of the tiles; images without one full tile are left unchanged. The rules
+  are plain C++ in every build; the stage computes the tiles' sigma 3 Gaussian
+  (25 taps, mirrored border) and the periodic-pattern spectrum with its own C++
+  blur and radix-2 FFT, so version 4 does not depend on the optional
+  `SONY2FUJI_ENABLE_WAVELET_DENOISE` / OpenCV build. C5 keeps OpenCV's blur and
+  DFT for the same rules, so C5 output is unchanged.
+- The sharpened luminance is clamped to the 3x3 range of the input luminance
+  (no overshoot beyond local extremes), and every camera channel of the pixel is
+  scaled by `Y'/Y` (rounded and clamped to the 16-bit range). Chroma ratios
+  therefore do not change, except where `Y'/Y > 1` meets a channel that is already
+  at or near 65535 after white balance: that channel is clamped while the others
+  grow, so such near-clipped pixels can shift slightly in hue (most of them sit in
+  the clipped-highlight guard below).
+- Clipped highlights follow true sensor saturation. A pixel is marked when any
+  raw CFA sample in its 3x3 neighbourhood (`rawdata.raw_image` at
+  `(row + top_margin, col + left_margin)`, before black subtraction and white
+  balance) is at or above `maximum - 0.005 * (maximum - black)`, compared exactly
+  in integers. `maximum` is `rawdata.color.maximum`, the white level LibRaw scales
+  to full range (`adjust_maximum_thr = 0`, so it is not lowered from the data).
+  `black` is the level LibRaw subtracts from that sample: `rawdata.color.black +
+  cblack[c] + cblack[6 + (row % cblack[4]) * cblack[5] + col % cblack[5]]` (the
+  last term only when `cblack[4]` and `cblack[5]` are set), where `c` is the
+  sample's CFA color from the unpack-time layout `rawdata.iparams` (`filters`,
+  or `xtrans` for X-Trans; `dcraw_process` later rewrites `idata.filters`).
+  The 0.5% margin covers formats that store saturation just below `maximum`:
+  Sony lossy-compressed ARW decodes it to curve code 16372, and with black 512 the
+  14-bit threshold is about 16304. Any 3x3 window of a Bayer or X-Trans mosaic holds all
+  three colors, and demosaicing the pixel reads at least those samples. A CFA
+  file has this single white level: DNG `WhiteLevel` is already folded into it,
+  per-channel `dng_whitelevel` applies only to LinearRaw, and `linear_max` is a
+  highlight linearity limit (Sony 15360 below the 16383 white; Nikon derives it as
+  `maximum / 1.07`), not a saturation point. Marked pixels and every pixel within
+  3 px of them (`dx^2 + dy^2 <= 9`) are left bit-identical; the mask is feathered
+  with a sigma 1 Gaussian outside that ring. Bright colors that only exceed
+  LibRaw's highlight-blend threshold (any channel above `65535 * min(pre_mul)`,
+  for example a bright sky whose red or blue channel passes the green saturation
+  level) are sharpened. Known limit: a camera whose channel saturates further below
+  `maximum` than the margin is not marked there (local sample: Canon EOS R7 at
+  ISO 100, red at 16283, 0.63% below the 16383 white); a per-file plateau detector
+  is shared future work with highlight reconstruction. The 3x3 range clamp still
+  prevents overshoot at such edges.
+
+Scope: full-size decodes of ordinary three-color Bayer and X-Trans. The stage is
+skipped for the half-size interactive white-balance proxy (the exact decode after
+release is sharpened); "half size" means what LibRaw actually decodes, so a
+half-size request with FBDD noise reduction, which LibRaw decodes at full size, is
+sharpened. It is skipped whenever AI denoise is on, on either route (Bayer
+replacement or scene RGB) and at every strength including 0: the AI output is the
+detail stage, and the AI result caches are not keyed by `raw_detail`.
+`Pipeline::captureSharpeningActive()` (version 4, `raw_detail` on, AI off) is the
+single predicate for the decode options of AI preparation and of rendering and for
+the full-decode cache key, so switching `raw_detail` between preparation and
+rendering cannot pair an AI result with a differently sharpened decode; the AI
+scene-RGB input decode also clears the flag itself. With AI on at strength 0 the
+photo shows the unsharpened version 4 decode, not the `raw_detail` result; turning
+AI off restores capture sharpening. `RAWProcessor` applies the same rule to any
+`bayerOverride`, whatever its blend. The stage is also skipped for camera-HDR
+profile decodes, Fuji SuperCCD, four-color CFA, LinearRaw, Foveon/X3F and
+non-square pixels.
+
+The stage is CPU-only in every GPU mode; Auto and Force are unaffected and Force
+does not reject it. It processes row bands of up to 256 rows (chosen so five float
+planes take about 40 MB) with `max(32, 2 * iterations * ceil(3 * sigma), 7)` halo
+rows on each side, 32 for the defaults and 240 at the parameter limits (sigma 4,
+10 iterations); band size and thread count do not change pixels. Working memory is
+five float planes of (band + 2 x halo) rows, `halo` rows of saved luminance, a
+dilation buffer of (band + 2 x halo + 2r) rows x (r + 1) bytes per pixel column
+when the photo has clipped pixels (r = 3), and the caller's 1-bit clip bitmap of
+the whole image; for a 61 MP frame that is about 42 + 1 + 9 + 7.5 MB, roughly
+60 MB. Cancellation is honoured until the first band is written; after that the
+stage completes and then reports the cancellation, so callers never see a
+half-sharpened image. The toggle is part of the full-decode RAW cache key but not
+of the preview-exposure anchor key, so both variants share one anchor estimate and
+C5 analyses separate automatically. The generated quality gate
+(`raw_frontend_quality`, front end `v4_detail`) locks these limits: MTF50 gain of
+at least 15% on the 0.5 px and 0.35 px slanted edges, overshoot and undershoot of
+at most 5%, and at most 10% more flat-area luma noise at ISO 6400; it also holds the
+current MTF50 gains and the noisy-edge overshoot within 3% of their recorded values
+as regressions. Measured on the current build: MTF50 gains of about 41% and 34%,
+overshoot of at most 0.02%, flat-area luma noise +0.6…+0.8%, and a noisy-edge
+overshoot of 7.6% (version 4 without the stage: 2.6%).
 
 Default 0 EV is a declared scene-development baseline: **+0.7 EV plus valid DNG BaselineExposure**. The +0.7 is a workflow starting point, inspired by darktable's scene defaults, NOT sensor calibration or a claim that every camera needs this exact offset. DNG metadata is applied once (DJI fixture: +0.35, total +1.05 EV; Sony without that tag: +0.7 EV). Missing/sentinel/non-finite/out-of-range metadata falls back to zero metadata offset. User +1 EV still doubles the linear input. The default never decodes or meters the embedded JPEG. We deliberately do not undo a photographer's EXIF ExposureBiasValue, and do not invent undocumented camera-specific dynamic-range compensation.
 
@@ -812,7 +924,8 @@ above the native geometry size remain exact. The immutable RAW cache is sampled 
 copying the entire image. Wavelet cache keys include the viewport dimensions and
 quality mode; reduced results cannot serve exact requests. GPU Auto fallback
 preserves the reduced source, while Force still requires GPU success.
-C5 fits its noise model and low-noise strength guard from up to 12x12 native
+C5 fits its noise model and low-noise strength guard (the same flat-tile estimator
+the version 4 capture-sharpening stage uses) from up to 12x12 native
 64x64 patches of the immutable source, converting only those patches to linear sRGB. Resizing
 therefore cannot hide source noise from this guard. Band statistics and filtering
 still use flat patches and pixels from the reduced image; the eight-sample fit

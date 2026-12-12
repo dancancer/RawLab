@@ -769,6 +769,7 @@ CanonicalSdrRecipe toCoreSdrRecipe(const EditRecipe& recipe) {
     core.schemaVersion = recipe.schemaVersion;
     core.processingVersion = static_cast<ProcessingVersion>(recipe.processingVersion);
     core.x3fMode = static_cast<X3fMode>(recipe.x3fMode);
+    core.rawDetail = recipe.rawDetail;
     core.inputPath = recipe.inputPath;
     core.rasterInput = recipe.rasterInput;
     core.outputPath = recipe.outputPath;
@@ -885,6 +886,7 @@ EditRecipe fromCoreEditState(const CanonicalEditState& core) {
     parsed.schemaVersion = core.schemaVersion;
     parsed.processingVersion = static_cast<sony2fuji_processing_version>(core.processingVersion);
     parsed.x3fMode = static_cast<sony2fuji_x3f_mode>(core.x3fMode);
+    parsed.rawDetail = core.rawDetail;
     parsed.inputPath = core.inputPath;
     parsed.rasterInput = core.rasterInput;
     parsed.outputPath = core.outputPath;
@@ -1072,7 +1074,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
         throw std::invalid_argument("Channel curves require schema_version 5");
     if (recipe.schemaVersion != 17 && recipe.schemaVersion != 18 &&
         recipe.schemaVersion != 20 && recipe.schemaVersion != 21 && recipe.schemaVersion != 22 &&
-        (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
+        recipe.schemaVersion != 23 && (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
         throw std::invalid_argument("Unsupported schema_version");
     const auto v14Check = toCoreSdrRecipe(recipe);
     if (!v14Check.calibration.valid() || !v14Check.pointColor.valid() ||
@@ -1094,13 +1096,21 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
         throw std::invalid_argument("SDR v0.14 fields require schema_version 20");
     if (recipe.schemaVersion < 22 && activeV16)
         throw std::invalid_argument("SDR v0.16 local_masks/spot_heal fields require schema_version 22");
-    const uint32_t emittedSchema = activeV16
+    if (!recipe.rawDetail && recipe.processingVersion != SONY2FUJI_PROCESSING_FRONTEND_V4)
+        throw std::invalid_argument("raw_detail requires processing version 4");
+    if (!recipe.rawDetail && recipe.rasterInput)
+        throw std::invalid_argument("raw_detail requires a raw input");
+    if (recipe.schemaVersion < 23 && !recipe.rawDetail)
+        throw std::invalid_argument("raw_detail requires schema_version 23");
+    // raw_detail 缺省为开，只有关闭时需要 v23；其余照旧按最低兼容版本写出。
+    const uint32_t emittedSchema = !recipe.rawDetail ? 23u : activeV16
         ? 22u
         : (activeAnalog
             ? 21u
             : (activeV14
                 ? 20u
-                : ((recipe.schemaVersion == 20 || recipe.schemaVersion == 21 || recipe.schemaVersion == 22)
+                : ((recipe.schemaVersion == 20 || recipe.schemaVersion == 21 || recipe.schemaVersion == 22 ||
+                    recipe.schemaVersion == 23)
                     ? (anyFreeEndpointX(recipe) ? 18u : 17u)
                     : recipe.schemaVersion)));
     if (recipe.x3fMode != SONY2FUJI_X3F_LEGACY && recipe.x3fMode != SONY2FUJI_X3F_NORMAL)
@@ -1204,6 +1214,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
             {"quality", "standard"}};
     if (emittedSchema == 7 || (emittedSchema >= 17 && !recipe.rasterInput && recipe.x3fMode == SONY2FUJI_X3F_NORMAL))
         document["x3f_mode"] = recipe.x3fMode == SONY2FUJI_X3F_NORMAL ? "normal-v1" : "legacy";
+    if (!recipe.rawDetail) document["raw_detail"] = "off";
     if (emittedSchema >= 2) {
         const auto& geo = recipe.geometry;
         document["edits"]["geometry"] = {

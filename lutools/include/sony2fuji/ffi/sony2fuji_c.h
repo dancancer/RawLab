@@ -931,8 +931,9 @@ sony2fuji_status sony2fuji_session_set_chroma_denoise(sony2fuji_session* session
 // Exact previews and exports filter at source resolution. Explicit interactive
 // buffer previews may use a reduced image; final/file output is never downgraded.
 // Version 1 retains tiled SWT acceleration on Metal/GLES/D3D11 and CPU fallback.
-// Version 2 (C5) filters on CPU; Auto may retain GPU display rendering.
-// Force rejects active C5 filtering; it never substitutes CPU for a required GPU.
+// Version 2 (C5) analyses on CPU and filters on Metal/D3D11/GLES when built in:
+// Auto falls back to the same CPU filter; Force reports an error instead of
+// substituting CPU (a build without a GPU backend rejects active C5 under Force).
 // Old FBDD/display-chroma settings are independent; clients choose whether to stack.
 sony2fuji_status sony2fuji_session_set_wavelet_denoise(
     sony2fuji_session* session, const sony2fuji_wavelet_denoise_config* config

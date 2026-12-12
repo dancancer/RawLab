@@ -54,6 +54,11 @@ const FrontEnd kFrontEnds[] = {
     {"v4", [](RAWProcessOptions& options) {
          options.bayerDemosaic = bayerDemosaicFor(ProcessingVersion::FrontEndV4);
      }},
+    // v4 with WP2 capture sharpening (raw_detail on, the v4 default once clients adopt it).
+    {"v4_detail", [](RAWProcessOptions& options) {
+         options.bayerDemosaic = bayerDemosaicFor(ProcessingVersion::FrontEndV4);
+         options.captureSharpening = true;
+     }},
 };
 
 const FrontEnd& frontEnd(const std::string& name) {
@@ -454,11 +459,22 @@ struct DecodeCase {
     std::filesystem::path file;
 };
 
+struct EdgeCase {
+    std::string id;
+    DecodeCase decode;
+};
+
 struct GeneratedScenes {
     std::vector<DemosaicCase> demosaic;
     std::vector<HighlightCase> highlight;
     DecodeCase ettrBright, ettrDim, noisy, noiseTruth;
+    std::vector<EdgeCase> edges;
+    DecodeCase flatNoise;
 };
+
+// Capture-sharpening scenes: optical sigma 0.5 px (the bar) and 0.35 px (sharp lens, no AA filter),
+// clean and with ISO 6400 CFA noise, plus three flat ISO 6400 bands.
+const std::array<std::pair<const char*, double>, 2> kEdgeSigmas{{{"edge_050", .5}, {"edge_035", .35}}};
 
 GeneratedScenes generateScenes(const TempDir& dir) {
     GeneratedScenes generated;
@@ -491,6 +507,15 @@ GeneratedScenes generateScenes(const TempDir& dir) {
     const auto ettr = ettrScene();
     generated.ettrBright = {ettr.bright.width, ettr.bright.height, writeCfa(dir, ettr.bright, "")};
     generated.ettrDim = {ettr.dim.width, ettr.dim.height, writeCfa(dir, ettr.dim, "")};
+    uint64_t seed = 6410;
+    for (const auto& [id, sigma] : kEdgeSigmas) {
+        const auto clean = slantedEdgeScene(id, sigma);
+        generated.edges.push_back({id, {clean.width, clean.height, writeCfa(dir, clean, "")}});
+        const auto noisy = noisyCfaScene(clean, seed++);
+        generated.edges.push_back({noisy.id, {noisy.width, noisy.height, writeCfa(dir, noisy, "")}});
+    }
+    const auto flat = noisyCfaScene(flatBandsScene(), 6420);
+    generated.flatNoise = {flat.width, flat.height, writeCfa(dir, flat, "")};
     return generated;
 }
 
@@ -570,6 +595,40 @@ Json measureFrontEnd(const FrontEnd& front, const GeneratedScenes& generated, co
     const auto noise = noiseScore(decoder.decode(noisy.file, front, noisy.width, noisy.height), shared.noiseTruth);
     result["noise"] = {{"luma_rmse", noise.lumaRmse}, {"chroma_rmse", noise.chromaRmse},
                        {"blotch_rmse", noise.blotchRmse}};
+
+    Json sharpness = Json::object();
+    for (const auto& edge : generated.edges) {
+        const auto& d = edge.decode;
+        const auto score = edgeScore(decoder.decode(d.file, front, d.width, d.height), kEdgeAngleDeg,
+                                     kEdgeCentre[0], kEdgeCentre[1]);
+        sharpness[edge.id] = {{"mtf50", score.mtf50}, {"overshoot_pct", score.overshootPct},
+                              {"undershoot_pct", score.undershootPct}};
+    }
+    const auto& flat = generated.flatNoise;
+    const auto flatImage = decoder.decode(flat.file, front, flat.width, flat.height);
+    // Band interiors, 16 px from the band edges and 32 px from the top and bottom.
+    sharpness["flat_iso6400"] = {{"luma_std_005", lumaStd(flatImage, 16, 32, 96, 320)},
+                                 {"luma_std_018", lumaStd(flatImage, 144, 32, 96, 320)},
+                                 {"luma_std_050", lumaStd(flatImage, 272, 32, 96, 320)}};
+    result["sharpness"] = std::move(sharpness);
+    return result;
+}
+
+// Capture sharpening is judged against the same front end without it: MTF50 gain and flat-noise growth.
+Json sharpeningVsBase(const Json& detail, const Json& base) {
+    Json result = Json::object();
+    for (const auto& [id, value] : detail.at("sharpness").items()) {
+        if (id == "flat_iso6400") continue;
+        result[id] = {{"mtf50_gain", value.at("mtf50").get<double>() / base.at("sharpness").at(id).at("mtf50").get<double>() - 1}};
+    }
+    Json flat = Json::object();
+    for (const char* level : {"005", "018", "050"}) {
+        const std::string key = std::string("luma_std_") + level;
+        flat[std::string("luma_increase_") + level] =
+            detail.at("sharpness").at("flat_iso6400").at(key).get<double>() /
+            base.at("sharpness").at("flat_iso6400").at(key).get<double>() - 1;
+    }
+    result["flat_iso6400"] = std::move(flat);
     return result;
 }
 
@@ -581,6 +640,8 @@ Json measureReport() {
     Json report = {{"version", 1}, {"front_ends", Json::object()}};
     for (const auto& front : kFrontEnds)
         report["front_ends"][front.name] = measureFrontEnd(front, generated, shared, decoder);
+    report["front_ends"]["v4_detail"]["vs_v4"] =
+        sharpeningVsBase(report["front_ends"]["v4_detail"], report["front_ends"]["v4"]);
     return report;
 }
 

@@ -112,6 +112,8 @@ struct CanonicalSdrRecipe {
     uint32_t schemaVersion = 1;
     ProcessingVersion processingVersion = ProcessingVersion::Legacy;
     X3fMode x3fMode = X3fMode::Legacy;
+    // raw_detail：v4 RAW 细节优化（捕获锐化）开关，缺省开；关只对 v4 RAW 合法。
+    bool rawDetail = true;
     std::string inputPath;
     bool rasterInput = false;
     std::string outputPath;
@@ -180,6 +182,7 @@ struct CanonicalEditState {
     uint32_t schemaVersion = 17;
     ProcessingVersion processingVersion = ProcessingVersion::Legacy;
     X3fMode x3fMode = X3fMode::Legacy;
+    bool rawDetail = true;
     std::string inputPath;
     bool rasterInput = false;
     std::string outputPath;
