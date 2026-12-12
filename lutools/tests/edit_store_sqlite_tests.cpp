@@ -271,7 +271,16 @@ void testProcessingV4RawDetailRecords() {
     const Json on = Json::parse(e.canonicalStateJson).at("settings");
     assert(on.at("processing").at("version") == 4 && !on.contains("rawDetail"));
 
-    for (const char* unusable : {"/P/V3Off.ARW", "/P/V4Str.ARW", "/P/NoProcOff.ARW", "/P/V5.ARW"}) {
+    // 与 Swift 读取一致：非 v4（含没有处理块的旧记录）的 rawDetail:false 按开启读取，记录可用；
+    // 规范状态里去掉这个过期键，原始字节（raw_bridge_slice）保持不动。
+    for (const char* repaired : {"/P/V3Off.ARW", "/P/NoProcOff.ARW"}) {
+        EditRecordEntry r;
+        assert(store->getEdit(repaired, false, r) && !r.isUnusable);
+        assert(!Json::parse(r.canonicalStateJson).at("settings").contains("rawDetail"));
+        const Json slices = Json::parse(r.unknownSlicesJson);
+        assert(slices.at("raw_bridge_slice").get<std::string>().find("\"rawDetail\": false") != std::string::npos);
+    }
+    for (const char* unusable : {"/P/V4Str.ARW", "/P/V5.ARW"}) {
         EditRecordEntry u;
         assert(store->getEdit(unusable, false, u));
         assert(u.isUnusable);

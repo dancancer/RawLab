@@ -724,18 +724,9 @@ bool isSupportedMacOrIosSettings(const Json& settings) {
             return false;
         }
     }
-    // rawDetail 只在关闭时写成 false，且只对处理 v4 有效；其他组合按未来记录原样保留，不擅自改写。
-    if (settings.contains("rawDetail")) {
-        const Json& detail = settings.at("rawDetail");
-        if (!detail.is_boolean()) return false;
-        if (!detail.get<bool>()) {
-            int64_t pv = 0;
-            if (!settings.contains("processing") || !isStrictIntJson(settings.at("processing").at("version"), pv) ||
-                pv != 4) {
-                return false;
-            }
-        }
-    }
+    // rawDetail 只在关闭时写成 false，必须是布尔值（与 Swift 解码一致，非布尔视为不可读）。
+    // 非 v4 的 false 由规范化按开启读取（见 canonicalizeAppleState），记录仍可用。
+    if (settings.contains("rawDetail") && !settings.at("rawDetail").is_boolean()) return false;
     return true;
 }
 
@@ -884,6 +875,14 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
     }
     if (s.contains("schemaVersion") && s.at("schemaVersion").is_null()) {
         s.erase("schemaVersion");
+    }
+    // 与 Swift 读取一致：rawDetail:false 只对处理 v4 有效，其他版本（含没有处理块的旧记录）按开启读取。
+    // 规范状态去掉过期键，之后由规范状态写回时不会再带出；原始字节保留在 raw_bridge_slice。
+    if (s.contains("rawDetail") && s.at("rawDetail").is_boolean()) {
+        int64_t pv = 0;
+        const bool v4 = s.contains("processing") && s.at("processing").is_object() &&
+            s.at("processing").contains("version") && isStrictIntJson(s.at("processing").at("version"), pv) && pv == 4;
+        if (s.at("rawDetail").get<bool>() || !v4) s.erase("rawDetail");
     }
 
     static const std::unordered_set<std::string> kKnownAppleSettings = {

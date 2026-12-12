@@ -2124,7 +2124,7 @@ GuiStoreResult savePresetFromRequestJson(const std::string& requestJson, const G
         int procVer = 3;
         if (req.contains("processing_version")) {
             int64_t pv = 0;
-            // 预设记录的是来源版本；应用时目标保留自己的处理身份，因此收 1–4。
+            // 预设记录的是来源版本；应用时目标保留自己的处理身份，因此收 1–4（Windows 预设库除外，见下）。
             if (!isStrictIntJson(req.at("processing_version"), pv) || pv < 1 || pv > 4) {
                 throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, 3, or 4");
             }
@@ -2152,7 +2152,15 @@ GuiStoreResult savePresetFromRequestJson(const std::string& requestJson, const G
         validateTransferValues(values, isHdr, hdrProcVer, effectiveIsRaw, recipeCtxPtr);
 
         const std::filesystem::path dataDir = platform::pathFromUtf8(dataDirStr);
-        const auto storePlatform = currentHostPlatform().value_or(GuiStorePlatform::MacOS) == GuiStorePlatform::Windows
+        // 预设库平台默认跟随宿主；调用方（测试）可用 targetPlatform 指定，与 sync_photo_edit 一致。
+        const GuiStorePlatform presetPlatform = options.targetPlatform.has_value()
+            ? *options.targetPlatform
+            : currentHostPlatform().value_or(GuiStorePlatform::MacOS);
+        // Windows 客户端读取预设只认 1–3，写入 v4 会让预设被静默搁置。
+        if (presetPlatform == GuiStorePlatform::Windows && procVer == 4) {
+            throw StoreError(2, "invalid_argument", "Windows RawLab presets support processing_version 1-3");
+        }
+        const auto storePlatform = presetPlatform == GuiStorePlatform::Windows
             ? StorePlatform::Windows
             : StorePlatform::MacOS;
         auto store = EditStoreSqlite::openPresetsOnly(dataDir, storePlatform);

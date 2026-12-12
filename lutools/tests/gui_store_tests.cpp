@@ -1300,6 +1300,17 @@ void testProcessingV4AndRawDetailSync() {
     presetV5["processing_version"] = 5;
     const auto p5 = savePresetFromRequestJson(presetV5.dump());
     assert(!p5.ok && p5.status == GuiStoreStatus::InvalidArgument);
+
+    // Windows 客户端的预设读取只认 1–3，Windows 预设库不写 v4（否则预设被静默搁置）。
+    GuiStoreOptions winPresetOpts;
+    winPresetOpts.targetPlatform = GuiStorePlatform::Windows;
+    Json winPreset = presetV4;
+    winPreset["data_dir"] = pathToUtf8(guard.dir / "win-presets");
+    winPreset["name"] = "Windows v4 look";
+    const auto w4 = savePresetFromRequestJson(winPreset.dump(), winPresetOpts);
+    assert(!w4.ok && w4.status == GuiStoreStatus::InvalidArgument);
+    winPreset["processing_version"] = 3;
+    assert(savePresetFromRequestJson(winPreset.dump(), winPresetOpts).ok);
 }
 
 int main() {

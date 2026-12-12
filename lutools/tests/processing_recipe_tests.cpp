@@ -53,6 +53,10 @@ int main() {
                 refused = error.reason == transfer::TransferErrorReason::UnsupportedVersion;
             }
             require(refused, "transfer payload refuses v5 as an unsupported version instead of downgrading it");
+            auto v3 = recipe;
+            v3.processingVersion = SONY2FUJI_PROCESSING_BASIC_V3;
+            require(recipeToTransferPayload(v3).at("source").at("processing_version") == 3,
+                    "the same recipe at v3 still transfers");
             sony2fuji_blob payload{}, failure{};
             const auto status = sony2fuji_edit_recipe_to_transfer_payload_json(document.dump().c_str(), &payload,
                                                                               &failure);
