@@ -166,7 +166,7 @@ class SelectionTests(unittest.TestCase):
         to_main = pull(base="main", action="edited", changes={"base": {"ref": {"from": "development"}}})
         self.assertEqual(
             selection.select("pull_request", to_main, "s", unavailable, unavailable)[:3],
-            (EVERY, True, False),
+            (EVERY, False, False),
         )
         self.assertEqual(selection.configuration("pull_request", to_main)["checks"], "full")
 
@@ -181,15 +181,17 @@ class SelectionTests(unittest.TestCase):
         ext_to_main = pull(base="main", external=True, action="edited", changes={"base": {"ref": {"from": "development"}}})
         self.assertEqual(selection.configuration("pull_request", ext_to_main)["checks"], "models")
 
-    def test_release_and_hotfix_pull_requests_run_everything_cold(self):
+    def test_release_and_hotfix_pull_requests_run_full_with_exact_cache(self):
         for base, head in (("main", "release/0.9.0"), ("main", "hotfix/crash"),
                            ("development", "release/0.9.0"), ("release/0.9.0", "fix/x")):
             with self.subTest(base=base, head=head):
-                result = selection.select("pull_request", pull(base, head), "s", unavailable, unavailable)
-                self.assertEqual(result[:3], (EVERY, True, False))
+                event = pull(base, head)
+                result = selection.select("pull_request", event, "s", unavailable, unavailable)
+                self.assertEqual(result[:3], (EVERY, False, False))
+                self.assertEqual(selection.configuration("pull_request", event)["checks"], "full")
 
-    def test_external_branch_names_never_trigger_a_cold_full_build(self):
-        # 一个 fork 里叫 hotfix/* 的分支不能因为名字就要求全量冷构建。
+    def test_external_branch_names_never_trigger_a_release_full_build(self):
+        # 一个 fork 里叫 hotfix/* 的分支不能因为名字就要求发布全量构建。
         for base, head in (("main", "hotfix/crash"), ("development", "release/0.9.0")):
             with self.subTest(base=base, head=head):
                 external = selection.configuration("pull_request", pull(base, head, external=True))
@@ -240,6 +242,8 @@ class SelectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             selection.select("schedule", {}, "s", unavailable, unavailable)
         self.assertEqual(selection.select("workflow_dispatch", {}, "s", unavailable, unavailable)[:2], (EVERY, False))
+        manual_full = {"inputs": {"platform": "all", "checks": "full"}}
+        self.assertEqual(selection.select("workflow_dispatch", manual_full, "s", unavailable, unavailable)[:3], (EVERY, True, False))
 
     def test_mac_matrix_preserves_native_architectures_on_hosted_runners(self):
         for checks in selection.CHECK_GROUPS:
@@ -824,6 +828,18 @@ class VerifyTests(unittest.TestCase):
         for result in ("failure", "cancelled", "skipped"):
             needs["windows"]["result"] = result
             self.assertTrue(selection.verify(needs))
+
+    def test_automatic_full_release_gate_reuses_exact_cache_and_rejects_cold_flag(self):
+        needs = self.needs(EVERY, dict.fromkeys(selection.PLATFORMS, "success"))
+        needs["changes"]["outputs"].update(mode="automatic", scope="affected", checks="full", build="true", native="true", cold="false")
+        needs["windows-batch-selection"]["result"] = "skipped"
+        self.assertEqual(selection.verify(needs), [])
+        for field, value in (("contracts", "false"), ("cold", "true"), ("windows", "false")):
+            changed = json.loads(json.dumps(needs))
+            changed["changes"]["outputs"][field] = value
+            if field in ("contracts", "windows"):
+                changed[field]["result"] = "skipped"
+            self.assertTrue(selection.verify(changed))
 
     def test_manual_all_full_requires_contracts_cold_and_every_platform(self):
         needs = self.needs(EVERY, dict.fromkeys(selection.PLATFORMS, "success"))

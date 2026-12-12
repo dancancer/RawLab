@@ -21,7 +21,7 @@ DOC_PREFIXES = (
     "tools/camera-transfer/",
     # `contracts` runs `tools/mcp/tests` on every PR (skipping `test_real_cli.py` when
     # `RAWLAB_MCP_CLI` is unset); `macos` `native`/`full` and release/hotfix PRs (which
-    # run every platform via `is_cold_pull_request()`) cover `mcp-cli-parity`.
+    # run every platform via `is_release_pull_request()`) cover `mcp-cli-parity`.
     "tools/mcp/",
     ".github/ISSUE_TEMPLATE/",
 )
@@ -179,8 +179,8 @@ def is_external_pull_request(pull):
                 and head_repo["full_name"] != base_repo["full_name"])
 
 
-def is_cold_pull_request(pull):
-    # 外部贡献者的分支名不可信：一个 fork 里的 hotfix/* 不该触发全量冷构建。
+def is_release_pull_request(pull):
+    # 外部贡献者的分支名不可信：一个 fork 里的 hotfix/* 不该触发发布全量构建。
     if is_external_pull_request(pull):
         return False
     base, head = pull["base"]["ref"], pull["head"]["ref"]
@@ -195,7 +195,7 @@ def configuration(event_name, event):
             raise ValueError(f"Unknown verification selection: {platform}/{checks}")
         return {"mode": "manual", "platform": platform, "checks": checks,
                 "contracts": checks == "contracts" or (platform == "all" and checks == "full")}
-    checks = "full" if event_name == "pull_request" and is_cold_pull_request(event["pull_request"]) else "models"
+    checks = "full" if event_name == "pull_request" and is_release_pull_request(event["pull_request"]) else "models"
     return {"mode": "automatic", "platform": "affected", "checks": checks, "contracts": True}
 
 
@@ -209,8 +209,8 @@ def macos_matrix(checks, core_ctest=False):
         return [arm, {**arm, "suite": "ctest"}] if core_ctest else [arm]
     if checks == "build":
         return [arm, {**intel, "suite": "build"}]
-    # full is a cold build: every shard would rebuild every dependency, lutools and the app
-    # (~40 min each), so one Intel job builds once and runs core, agent and render in turn.
+    # full builds x86_64 once (running core, agent and render in turn) so cold manual runs
+    # and cache-miss release runs do not repeat dependency/app builds across three Intel shards.
     # native restores the dependency cache, so its parallel shards stay cheaper in wall time.
     if checks == "full":
         return [arm, {**intel, "suite": "intel"}]
@@ -233,8 +233,8 @@ def select(event_name, event, sha, changed_files, last_success):
         pull = event["pull_request"]
         if pull.get("draft"):
             return set(), False, True, "draft pull request: platform checks wait for ready for review"
-        if is_cold_pull_request(pull):
-            return every, True, False, "release or hotfix pull request: full cold build"
+        if is_release_pull_request(pull):
+            return every, False, False, "release or hotfix pull request: full build reusing exact native cache"
         return _from_diff(lambda: changed_files("HEAD^1"), False, "pull request changes")
     if event_name == "push":
         def diff_since_last_success():
@@ -370,8 +370,9 @@ def verify(needs):
         errors.append(f"Unknown check group: {checks}")
     if mode == "automatic" and checks not in ("models", "full"):
         errors.append("Automatic events must use models or the full release gate")
-    if outputs.get("cold") != ("true" if checks == "full" else "false"):
-        errors.append(f"Invalid cold-build flag for {checks}")
+    expected_cold = mode == "manual" and checks == "full"
+    if outputs.get("cold") != ("true" if expected_cold else "false"):
+        errors.append(f"Invalid cold-build flag for {mode}/{checks}")
     if (mode == "automatic" and scope != "affected") or (mode == "manual" and scope not in ("all", *PLATFORMS)):
         errors.append(f"Invalid verification scope: {scope}")
     for flag, enabled in (("models", checks in ("models", "full")),
