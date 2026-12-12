@@ -400,6 +400,55 @@ inline EdgeScore edgeScore(const sony2fuji::ImageData& image, double angleDeg, d
     throw std::runtime_error("edge MTF never falls below 0.5");
 }
 
+// Maze metric of the v4 dual-demosaic prototype (B2): axis anisotropy of the linear chroma residual on a
+// flat noisy patch. For c in {R-G, B-G}: r = c - G3(c); gx, gy central differences (reflect-101);
+// J = G1.5 of [gx^2, gx*gy, gy^2]; A_c = mean((Jxx - Jyy)^2) / mean(4 Jxy^2) over the patch interior
+// (8 px border); the result is (A_RG + A_BG) / 2. Isotropic noise gives about 0.6; AAHD's per-pixel
+// horizontal/vertical choice leaves axis-aligned chroma worms at about 3x VNG.
+inline double chromaAxisAnisotropy(const sony2fuji::ImageData& image, int x0, int y0, int width, int height) {
+    metrics_detail::requireUsable(image, "flat patch");
+    if (x0 < 0 || y0 < 0 || width <= 2 * kMetricBorder || height <= 2 * kMetricBorder || x0 + width > image.width ||
+        y0 + height > image.height)
+        throw std::runtime_error("flat patch outside the image");
+    double total = 0;
+    for (int channel : {0, 2}) {
+        metrics_detail::Plane c{width, height, std::vector<double>(size_t(width) * size_t(height))};
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x) {
+                const auto& p = image.pixels[size_t(y0 + y) * size_t(image.width) + size_t(x0 + x)];
+                c.values[size_t(y) * size_t(width) + size_t(x)] = double(channel == 0 ? p.r : p.b) - p.g;
+            }
+        const auto smooth = metrics_detail::gaussianBlur(c, 3.0);
+        for (size_t i = 0; i < c.values.size(); ++i) c.values[i] -= smooth.values[i];
+        metrics_detail::Plane xx{width, height, c.values}, yy = xx, xy = xx;
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x) {
+                const auto at = [&](int xi, int yi) {
+                    return c.values[size_t(metrics_detail::reflect101(yi, height)) * size_t(width) +
+                                    size_t(metrics_detail::reflect101(xi, width))];
+                };
+                const double gx = .5 * (at(x + 1, y) - at(x - 1, y)), gy = .5 * (at(x, y + 1) - at(x, y - 1));
+                const size_t i = size_t(y) * size_t(width) + size_t(x);
+                xx.values[i] = gx * gx;
+                yy.values[i] = gy * gy;
+                xy.values[i] = gx * gy;
+            }
+        const auto jxx = metrics_detail::gaussianBlur(xx, 1.5), jyy = metrics_detail::gaussianBlur(yy, 1.5),
+                   jxy = metrics_detail::gaussianBlur(xy, 1.5);
+        double diff = 0, cross = 0;
+        for (int y = kMetricBorder; y < height - kMetricBorder; ++y)
+            for (int x = kMetricBorder; x < width - kMetricBorder; ++x) {
+                const size_t i = size_t(y) * size_t(width) + size_t(x);
+                const double d = jxx.values[i] - jyy.values[i];
+                diff += d * d;
+                cross += 4 * jxy.values[i] * jxy.values[i];
+            }
+        if (!(cross > 0)) throw std::runtime_error("flat patch has no chroma noise");
+        total += diff / cross;
+    }
+    return total / 2;
+}
+
 // Standard deviation of linear BT.709 luminance in a rectangle.
 inline double lumaStd(const sony2fuji::ImageData& image, int x0, int y0, int width, int height) {
     metrics_detail::requireUsable(image, "flat patch");

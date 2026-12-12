@@ -41,15 +41,18 @@ Mac、Windows、iOS、Android 编辑与 CLI 使用独立的处理身份。旧像
 版本 2 使用 Bayer VNG 和 C5 EAW。版本 3 沿用版本 2 的去马赛克和降噪，
 采用基础调节 v3 (`lutools/docs/basic-controls-v3.md` in git history `079a60a7b`)的高光、阴影、对比度、黑白场、鲜艳度与氛围处理。
 曝光仍为线性光中的 EV 倍率，饱和度保留现有亮度与色差混合。
-版本 4 在版本 3 的基础上把普通三色 Bayer 的去马赛克换成 LibRaw 自带的 AAHD（`user_qual=12`），
-并在 RAW 前端加入捕获锐化（“RAW 细节优化”）：对普通三色 Bayer 与 X-Trans 的整幅解码默认开，
+版本 4 在版本 3 的基础上把普通三色 Bayer 的去马赛克换成双去马赛克：LibRaw 自带的 AAHD（`user_qual=12`）
+与 VNG 各插值一次，按照片自身的噪声逐像素混合，平坦噪声区取 VNG（没有 AAHD 的蠕虫纹），纹理与边缘取 AAHD；
+噪声模型不足以拟合（平坦样块少于 8 个）时整幅取 AAHD。权重公式、所在位置与一致性见
+[色彩契约](color-contract.md#dual-demosaic-processing-version-4)。
+版本 4 还在 RAW 前端加入捕获锐化（“RAW 细节优化”）：对普通三色 Bayer 与 X-Trans 的整幅解码默认开，
 可按照片用配方根字段 `raw_detail: "off"`（schema 23，RFB1 标签 `0x000B`）关闭，缺省即开；
 版本 1–3 拒绝该字段，像素不变。方法、顺序、适用范围与过曝保护见
 [色彩契约](color-contract.md#capture-sharpening-processing-version-4)。
 基础调节、氛围、C5 降噪、Sony 画幅和迁移语义都与版本 3 相同。
 非 Bayer 输入（X-Trans、四色 CFA、LinearRaw、Foveon）在所有版本下仍走 LibRaw 原有插值路径。
 Fuji SuperCCD（`fuji_width` 斜 45° 排列）是例外：LibRaw 自己的默认刻意避开 AHD 一族，
-我们也没有样张验证，所以版本 4 在这类传感器上仍用 VNG，与版本 3 相同。
+我们也没有样张验证，所以版本 4 在这类传感器上仍用 VNG（不做双去马赛克），与版本 3 相同。
 版本 4 尚未发布：发布前还会修改它的高光处理，所以四端客户端暂不新建或迁移到版本 4，
 也还不读写 `raw_detail`，在客户端切换之前它的像素可能变化，不能作为兼容基准。
 未知成员、算法族、版本或质量档位均拒绝；不能退回默认并覆盖编辑库或批量日志。
@@ -68,11 +71,14 @@ Fuji SuperCCD（`fuji_width` 斜 45° 排列）是例外：LibRaw 自己的默�
 
 RAW 解码、曝光锚点、降噪分析和结果缓存都必须包含相关处理版本，或在切换时完整失效。
 版本 4 的 `raw_detail` 只进入整幅解码的缓存键，不进入曝光锚点的键：锚点在锐化之前测得，两种变体共用。
+版本 4 双去马赛克的噪声参数按照片与白平衡请求缓存在 RAWProcessor 里，换照片或重新解包时清空；
+ROI 窗口复用整幅参数，噪声参数与权重和整幅解码逐位一致；AAHD 本身按解码窗口取通道极值限幅，这部分沿用已有的逐窗口行为。
+目前只有相机 AI 高光保护的参照解码（`applyCameraAIHighlightProtectionROI`）会对 v4 做 ROI 解码，相机 HDR 用版本 1 的去马赛克，走不到这里。
 旧、新版本交替渲染不能命中对方的像素或噪声模型。精确预览与 FINAL/导出仍不得复用
 近似交互结果。
 版本 1 和 2 的 Sony RAW 保留 `v0.10.0` 的画幅，版本 3 和 4 使用完整有效区。
 相机 RAW 的 HDR 探测和解码也沿用该处理版本的画幅；它的插值仍保持 LibRaw 默认选择，
-版本 4 的 AAHD 只作用于 SDR RAW 显影。无版本参数的 HDR 探测、默认 C session 和
+版本 4 的双去马赛克只作用于 SDR RAW 显影。无版本参数的 HDR 探测、默认 C session 和
 空 session 解码均使用版本 1 的画幅。HDR CLI 配方的 `rawlab_hdr` 版本只选择 HDR 调整算法，
 相机 RAW 解码沿用默认 C session 的画幅。
 

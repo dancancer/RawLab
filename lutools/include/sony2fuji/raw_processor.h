@@ -15,7 +15,10 @@ enum class BayerDemosaicMethod {
     Legacy,
     VNG,
     DHT,
-    AAHD
+    AAHD,
+    // 处理版本 4：VNG 与 AAHD 各插值一次，按照片自身噪声逐像素混合（平坦噪声区取 VNG，纹理取 AAHD）。
+    // 只作用于普通三色 Bayer（非 SuperCCD）；AAHD 保留为单独的选项，供测试对照。
+    DualAAHDVNG
 };
 
 enum class X3fMode { Legacy = 0, Normal = 1 };
@@ -112,6 +115,20 @@ struct RAWCaptureSharpeningReport {
     double meanMask = 0;
 };
 
+// 最近一次 process() 的 v4 双去马赛克结果，供测试与诊断。
+struct RAWDualDemosaicReport {
+    bool requested = false;     // options.bayerDemosaic == DualAAHDVNG
+    bool applied = false;       // 两次插值都跑完并已混合
+    bool reusedNoise = false;   // 噪声参数取自同一照片、同一白平衡请求先前的整幅解码
+    float noiseA = 0, noiseB = 0;   // VNG 亮度噪声 varY = a·Y + b（线性 sRGB，按绿通道归一）
+    float kPixel = 0, kWindow = 0;  // 平坦样块上的能量标定中位数
+    int flatTiles = 0;
+    bool constantNoiseFallback = false;
+    double meanWeight = 0;      // 平均 AAHD 权重
+    double aahdShare = 0;       // 权重为 1 的像素比例
+    double vngShare = 0;        // 权重为 0 的像素比例
+};
+
 /**
  * @brief RAW 文件处理器
  *
@@ -189,6 +206,7 @@ public:
     static ErrorCode readLensMetadata(const std::string& filepath, LensMetadata& metadata);
     LensCorrectionReport getLensCorrectionReport() const;
     RAWCaptureSharpeningReport getCaptureSharpeningReport() const;
+    RAWDualDemosaicReport getDualDemosaicReport() const;
 
     /**
      * @brief 获取相机色彩矩阵 (Camera RGB -> XYZ)

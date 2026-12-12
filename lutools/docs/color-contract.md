@@ -21,26 +21,28 @@ LibRaw performs black subtraction, active-area crop, white balance, demosaic and
 
 Processing version 1 preserves LibRaw's released default interpolation choice
 (AHD for ordinary three-color Bayer); versions 2 and 3 select VNG; version 4
-selects LibRaw's own AAHD (`user_qual = 12`). New C sessions and
+blends LibRaw's own AAHD (`user_qual = 12`) and VNG per pixel by the photo's
+noise (see [Dual Demosaic](#dual-demosaic-processing-version-4)). New C sessions and
 public `RAWProcessOptions` retain version-1 behavior. Mac, Windows, iOS and Android new edits
 explicitly select version 3, while records missing processing identity select
 version 1. The additive `sony2fuji_session_set_processing_version` selects the
 whole RAW/denoise/tone profile without changing request v2. Version 3 retains v2
 demosaic and C5 while changing the SDR basic controls. Version 4 is version 3
-with AAHD for ordinary three-color Bayer plus front-end capture sharpening for
+with the AAHD/VNG dual demosaic for ordinary three-color Bayer plus front-end capture sharpening for
 Bayer and X-Trans (see [Capture Sharpening](#capture-sharpening-processing-version-4)).
 It is unreleased: its highlight handling
 changes before release, clients neither create nor migrate to it yet, and its
 pixels may change until the client switch, so it is not a compatibility baseline.
 C++ callers may also select
 `RAWProcessOptions::bayerDemosaic = BayerDemosaicMethod::DHT` as an explicit
-alternative; this is not an automatic fallback or an extra denoise stage.
+alternative, or `BayerDemosaicMethod::AAHD` for plain AAHD without the VNG blend;
+these are not automatic fallbacks or extra denoise stages.
 Desktop clients expose a processing-version choice, not a separate demosaic selector.
 Non-Bayer inputs, including X-Trans, four-color CFA, LinearRaw and Foveon, retain
 LibRaw's original interpolation under every processing version, version 4 included. Fuji
-SuperCCD (`fuji_width`, a 45-degree sensor layout) is an exception for AAHD only:
-LibRaw's own default avoids the AHD family there and no SuperCCD sample validates
-it, so version 4 keeps VNG on those sensors, like version 3. The
+SuperCCD (`fuji_width`, a 45-degree sensor layout) is an exception for AAHD and the
+dual demosaic: LibRaw's own default avoids the AHD family there and no SuperCCD sample
+validates it, so version 4 keeps VNG on those sensors, like version 3. The
 quality parameter is reset on every process call, including decoder
 reuse and white-balance reload. With FBDD off, interactive half-size processing
 still bypasses full demosaic; enabling FBDD still forces full-size processing.
@@ -49,6 +51,81 @@ can increase false color on fine patterns; it is not a universal quality claim.
 Ordinary edits and resets do not upgrade old records. The
 [processing-version compatibility contract](processing-version.md) defines the
 released baseline, strict rejection and explicit conversion semantics.
+
+### Dual Demosaic (processing version 4)
+
+On ordinary three-color Bayer (not SuperCCD), version 4 interpolates twice, with
+LibRaw's VNG and AAHD, and blends the two results per pixel in camera space:
+`out = VNG + w * (AAHD - VNG)`, rounded to 16 bits. AAHD chooses a horizontal or
+vertical direction per pixel; in flat high-ISO areas those choices leave worm-like,
+axis-aligned chroma texture that VNG does not show. Flat noisy areas therefore take
+VNG and texture and edges keep AAHD's detail. The weight `w` is prototype candidate
+C4 (chosen by eye on 2026-12-12) and is computed from the VNG result alone:
+- `Y` is the BT.709 luminance of the VNG result in the working units of this
+  section (rgb_cam x `1 / (65535 * post_scale_pre_mul[1])`), each sRGB channel
+  clamped at 0 first.
+- `varY(L) = a * max(L, 0) + b` is fitted on the VNG result with the shared
+  flat-tile noise model (the tile selection of C5 and capture sharpening).
+- `Ys = G1(Y)`; with central differences `gx`, `gy`:
+  `r = (gx^2 + gy^2) / (kPixel * varY(Ys))`, capped at 16; `M = G2(r)`;
+  `z = sqrt(M / kWindow)`; `w0 = smoothstep((z - 1.5) / 1.5)`;
+  `w = G1(w0)` clamped to [0, 1] (values within 1e-6 of 0 or 1 snap to the end;
+  the 16-bit result is the same). `G_sigma` is a Gaussian truncated at
+  `round(4 sigma)` with reflect-101 borders. `kPixel` and `kWindow` are the medians
+  of the uncapped `r` and of `M` over the fitted flat tiles, so `z` is about 1 in
+  flat noise. Capping before the window keeps the weight of a strong edge within
+  about 9 px (7–9 px measured for steps of 30x to 30000x the noise) whatever its
+  contrast, so lights do not get a ring of AAHD texture.
+- When the noise model is a constant fallback (fewer than eight flat tiles) or the
+  image has no full 64x64 tile, `w = 1` and the output is plain AAHD. This departs
+  from the prototype's declared fallback (calibrating on the quietest tenth of the
+  tiles), which treated texture itself as noise when no flat area exists: on the
+  quality gate it raised `fine_lines` demosaic error from 0.011 to 0.80 and the
+  zone plate from 0.037 to 0.24. No prototype photo used the fallback.
+
+Order: inside LibRaw's `dcraw_process`, at the Bayer interpolation step (after
+black subtraction, white balance, FBDD when enabled and `pre_interpolate`). A
+RawLab subclass of LibRaw installs LibRaw 0.22's `interpolate_bayer_cb` for version 4
+decodes only and calls the RawLab-patched parallel `vng_interpolate()` and
+`aahd_interpolate()`; LibRaw is not patched for this. It reproduces
+`dcraw_process`'s dispatch for `user_qual = 12` (more than three colors or a bad
+Bayer layout still go to VNG). `highlight=2` blending, the exposure anchor, the
+camera matrix, lens correction, capture sharpening, AI correction and all later
+stages run unchanged on the blended image. With an active AI Bayer replacement the
+blend runs on the replaced mosaic and measures that mosaic's noise.
+
+Consistency: the noise parameters `(a, b, kPixel, kWindow)` are fixed once per photo
+and dcraw request (white-balance mode, user multipliers, FBDD level) from the
+full-frame VNG result, cached on the `RAWProcessor` and dropped on load or
+re-unpack; AI replacement mosaics are not cached. Each weight depends on VNG
+luminance within 17 px, and the blend runs in 256-row bands with a 17-row halo.
+The highlight ROI reference path (LibRaw `cropbox` windows with a 32 px margin)
+reuses the photo's parameters; when none exist yet it first runs one whole-photo
+VNG pass to estimate them. The noise parameters and the weights are therefore
+bit-identical between full-frame decodes, ROI windows, band heights and worker
+counts. The AAHD component keeps AAHD's existing per-window behaviour: its clamp
+uses the channel minimum and maximum of the decoded window (see the Parallel AAHD
+section of `third_party/libraw/README.md`), so a cropbox window can differ from the
+full frame where that clamp binds; the dual demosaic adds no window dependence of
+its own. Today only `applyCameraAIHighlightProtectionROI` decodes version 4 in
+windows; camera HDR uses the version 1 demosaic and never reaches it. Capture sharpening keeps its own noise
+fit, measured on the blended image it sharpens (and on X-Trans, which has no blend).
+
+Cost and safety: one extra image copy (8 bytes per pixel) for the duration of the
+two interpolations plus four float planes of one band; the ROI and camera-HDR
+admissions count the copy. Cancellation is honoured during both interpolations and
+before each blend band; a cancelled decode releases the image, so no half-blended
+buffer survives. The stage is CPU-only in every GPU mode. Like capture sharpening it
+uses the shared noise model's pure C++ tile operations and needs no OpenCV, so it
+runs in builds without `SONY2FUJI_ENABLE_WAVELET_DENOISE` with the same pixels.
+
+Scope: X-Trans, four-color CFA, LinearRaw, Foveon, SuperCCD and the half-size proxy
+(which has no interpolation) keep their previous pixels; versions 1–3 are
+unchanged. The quality gate (`raw_frontend_quality`) bounds version 4's maze
+metric, the chroma axis anisotropy on flat ISO 6400 bands, at 1.10x version 3.
+Blending two demosaics by a local detail measure also appears elsewhere (for
+example RawTherapee's dual demosaic); this weight is RawLab's own noise-normalized
+design and uses no third-party code.
 
 ### Capture Sharpening (processing version 4)
 

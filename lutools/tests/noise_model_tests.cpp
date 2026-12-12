@@ -107,6 +107,10 @@ void lumaFitMatchesChannelSum() {
     require(fit.available && !fit.constantFallback, "luma model must come from flat tiles");
     require(loads == 144 && fit.candidateTiles == 144, "one load per 64 px grid tile");
     require(fit.flatTiles >= 120, "luma model uses the C5 tile selection");
+    require(fit.flatTileOrigins.size() == size_t(fit.flatTiles) &&
+                std::all_of(fit.flatTileOrigins.begin(), fit.flatTileOrigins.end(), [](const auto& o) {
+                    return o[0] >= 0 && o[1] >= 0 && o[0] + 64 <= 768 && o[1] + 64 <= 768 && o[0] % 64 == 0 && o[1] % 64 == 0;
+                }), "the fitted flat tiles are reported by their grid origins");
     within(fit.a, expectedA, .05, "luma a");
     within(fit.b, expectedB, .05, "luma b");
 }
@@ -174,6 +178,7 @@ void constantFallbackUsesQuietTiles() {
     const auto fit = nm::estimateLumaNoise(image.width, image.height, image.loader(), ProcessingVersion::FrontEndV4);
     require(fit.available && fit.constantFallback, "structured image falls back to a constant model");
     require(fit.flatTiles < 8 && fit.a == 0 && fit.b > 0, "fallback is a positive constant variance");
+    require(fit.flatTileOrigins.size() == size_t(fit.flatTiles), "a constant fallback still lists the tiles that passed");
 }
 
 void tooSmallImageHasNoModel() {

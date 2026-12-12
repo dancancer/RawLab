@@ -13,7 +13,9 @@ inline int libRawBayerQuality(bool bayerSource, bool fujiSuperCcd, BayerDemosaic
     switch (method) {
         case BayerDemosaicMethod::VNG: return 1;
         case BayerDemosaicMethod::DHT: return 11;
-        case BayerDemosaicMethod::AAHD: return fujiSuperCcd ? 1 : 12;
+        // 双去马赛克在 LibRaw 的 Bayer 插值回调里跑 VNG 与 AAHD，对 LibRaw 仍是 user_qual 12。
+        case BayerDemosaicMethod::AAHD:
+        case BayerDemosaicMethod::DualAAHDVNG: return fujiSuperCcd ? 1 : 12;
         case BayerDemosaicMethod::Legacy: break;
     }
     return -1;
