@@ -301,6 +301,10 @@ private func check(_ value: @autoclosure () -> Bool, _ message: String) {
                 _ = try engine.render(raw, settings: settings, lut: nil, edge: 512)
                 fatalError("Missing quality-mode v2 cache rendered silently")
             } catch RenderError.aiNotReady { print("PASS: Switching v2 mode requires its own prepared cache") }
+            settings.aiDenoiseMode = .fast
+            _ = try engine.render(raw, settings: settings, lut: nil, edge: 512)!
+            print("PASS: Switching v2 mode back from quality to fast reuses prepared fast cache")
+            settings.aiDenoiseMode = .quality
         } else {
             do {
                 _ = try engine.render(raw, settings: settings, lut: nil, edge: 512)

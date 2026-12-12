@@ -310,6 +310,7 @@ public:
 
     // AI per-pipeline state (pipeline_ai.cpp)
     bool aiEnabled() const noexcept;
+    uint8_t aiDenoiseMode() const noexcept;
     // v4 capture sharpening for this pipeline's renders: processing version 4, raw_detail on and AI denoise off.
     // The single predicate for the decode options of AI preparation and of rendering and for the decode cache key.
     bool captureSharpeningActive() const noexcept;

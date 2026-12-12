@@ -315,6 +315,11 @@ RenderStatus Pipeline::setAiDenoiseBlend(float strength) noexcept {
     return RenderStatus::Ok;
 }
 
+uint8_t Pipeline::aiDenoiseMode() const noexcept {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    return state_ ? state_->aiDenoiseMode : 0;
+}
+
 RenderStatus Pipeline::applyParams(const char* recipeJson) {
     if (!recipeJson || !*recipeJson) return RenderStatus::InvalidArgument;
     try {
@@ -455,9 +460,7 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         if (!preserveUnsetAiBlend || state.hasAiDenoiseBlend) {
             state_->aiDenoiseBlend = state.aiDenoiseBlend;
         }
-        if (!preserveUnsetAiBlend || state.hasAiDenoiseMode) {
-            state_->aiDenoiseMode = state.aiDenoiseMode;
-        }
+        state_->aiDenoiseMode = state.aiDenoiseMode;
         state_->outputSharpening = state.outputSharpening;
         if (state.rasterInput && state.whiteBalanceMode == RenderWhiteBalanceMode::Relative) {
             state_->rasterRelativeWbActive = true;

@@ -64,6 +64,11 @@ internal static class AIDenoiseChecks
             settings.AIDenoiseMode = "quality";
             try { engine.RenderPreview(raw, settings, null, 512, false, false, false); throw new Exception("Missing quality-mode v2 cache rendered silently"); }
             catch (AINotReadyException) { check(true, "Switching v2 mode requires its own prepared cache"); }
+            settings.AIDenoiseMode = "fast";
+            _ = engine.RenderPreview(raw, settings, null, 512, false, false, false).Result;
+            check(true, "Switching v2 mode back from quality to fast via JSON submission renders immediately");
+            _ = engine.RenderPreview(raw, settings, null, 512, true, false, false).Result;
+            check(true, "Interactive RFB1 patch after quality -> fast roundtrip renders immediately");
         }
         else
         {
