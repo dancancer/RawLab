@@ -86,8 +86,11 @@ the rectification of observed distributions", AJ 79:745–754, 1974):
   DFT for the same rules, so C5 output is unchanged.
 - The sharpened luminance is clamped to the 3x3 range of the input luminance
   (no overshoot beyond local extremes), and every camera channel of the pixel is
-  scaled by `Y'/Y` (rounded and clamped to the 16-bit range), so chroma ratios do
-  not change.
+  scaled by `Y'/Y` (rounded and clamped to the 16-bit range). Chroma ratios
+  therefore do not change, except where `Y'/Y > 1` meets a channel that is already
+  at or near 65535 after white balance: that channel is clamped while the others
+  grow, so such near-clipped pixels can shift slightly in hue (most of them sit in
+  the clipped-highlight guard below).
 - Clipped highlights follow true sensor saturation. A pixel is marked when any
   raw CFA sample in its 3x3 neighbourhood (`rawdata.raw_image` at
   `(row + top_margin, col + left_margin)`, before black subtraction and white
@@ -149,9 +152,13 @@ stage completes and then reports the cancellation, so callers never see a
 half-sharpened image. The toggle is part of the full-decode RAW cache key but not
 of the preview-exposure anchor key, so both variants share one anchor estimate and
 C5 analyses separate automatically. The generated quality gate
-(`raw_frontend_quality`, front end `v4_detail`) locks MTF50 gains of about 41% and
-34% on 0.5 px and 0.35 px slanted edges with at most 0.02% overshoot, and at most
-1% more flat-area luma noise at ISO 6400.
+(`raw_frontend_quality`, front end `v4_detail`) locks these limits: MTF50 gain of
+at least 15% on the 0.5 px and 0.35 px slanted edges, overshoot and undershoot of
+at most 5%, and at most 10% more flat-area luma noise at ISO 6400; it also holds the
+current MTF50 gains and the noisy-edge overshoot within 3% of their recorded values
+as regressions. Measured on the current build: MTF50 gains of about 41% and 34%,
+overshoot of at most 0.02%, flat-area luma noise +0.6…+0.8%, and a noisy-edge
+overshoot of 7.6% (version 4 without the stage: 2.6%).
 
 Default 0 EV is a declared scene-development baseline: **+0.7 EV plus valid DNG BaselineExposure**. The +0.7 is a workflow starting point, inspired by darktable's scene defaults, NOT sensor calibration or a claim that every camera needs this exact offset. DNG metadata is applied once (DJI fixture: +0.35, total +1.05 EV; Sony without that tag: +0.7 EV). Missing/sentinel/non-finite/out-of-range metadata falls back to zero metadata offset. User +1 EV still doubles the linear input. The default never decodes or meters the embedded JPEG. We deliberately do not undo a photographer's EXIF ExposureBiasValue, and do not invent undocumented camera-specific dynamic-range compensation.
 

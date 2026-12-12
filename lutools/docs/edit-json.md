@@ -759,9 +759,17 @@ front-end capture-sharpening stage defined in the
   (`sony2fuji_apply_params`) accepts the field under the same rules.
 - **Binary channel**: the SDR-only `RFB1` tag `RawDetail` (`0x000B`, `U32`, 0 = off,
   1 = on) carries the same choice; full snapshots include it only when off, and a
-  state with detail off and a version other than 4 is rejected atomically. No
-  `sony2fuji_session_set_*` setter is added and the C `EditRecipe` ABI structs are
-  unchanged.
+  state with detail off and a version other than 4 is rejected atomically.
+  Incremental patches start from the committed state, so a patch without the tag
+  keeps the current value: turning detail back on needs `RawDetail = 1` explicitly,
+  and a patch that moves a version 4 state with detail off to version 3 without
+  also sending `RawDetail = 1` is rejected (the result would be version 3 with
+  detail off).
+- **ABI**: no `sony2fuji_session_set_*` setter is added and the C ABI structs are
+  unchanged. The public C++ headers did change layout: `EditRecipe` gained
+  `rawDetail` and `RAWProcessOptions` gained `captureSharpening` (and `RAWProcessor`
+  gained `getCaptureSharpeningReport()`), so consumers that compile against those
+  C++ headers must rebuild with them; C ABI consumers are unaffected.
 - CLI capabilities list recipe version 23 and a `raw_detail` entry
   (`recipe_min_version` 23, `processing_version` 4, modes `on`/`off`, default `on`).
 - Clients, persisted edit records and the GUI store still create version 1–3
