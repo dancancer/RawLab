@@ -479,9 +479,10 @@ public:
                 return std::isfinite(p.r) && std::isfinite(p.g) && std::isfinite(p.b);
             }))) return ErrorCode::InvalidFormat;
 
-        // 捕获锐化（v4）：AI 替换时 AI 输出就是细节阶段；半尺寸代理只在白平衡拖动期间存在，松手后的整幅解码会锐化。
-        const bool replacementActive = replacement && replacement->blend > 0.0f;
-        const bool sharpenSource = options.captureSharpening && !options.halfSize && !replacementActive && !cameraProfile &&
+        // 捕获锐化（v4）：有 AI Bayer 替换（任何强度，包括 0）时 AI 输出就是细节阶段，不锐化；半尺寸代理只在
+        // 白平衡拖动期间存在，松手后的整幅解码会锐化。LibRaw 只在没有 FBDD 降噪时真正走半尺寸，判定与之相同。
+        const bool effectiveHalfSize = options.halfSize && options.rawNoiseReduction == 0;
+        const bool sharpenSource = options.captureSharpening && !effectiveHalfSize && !replacement && !cameraProfile &&
             detail::captureSharpeningSource(bayerSource_, xTransSource_, fujiRotate_);
 
         int width = 0, height = 0, channels = 0;

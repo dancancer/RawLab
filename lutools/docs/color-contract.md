@@ -119,9 +119,21 @@ the rectification of observed distributions", AJ 79:745–754, 1974):
 
 Scope: full-size decodes of ordinary three-color Bayer and X-Trans. The stage is
 skipped for the half-size interactive white-balance proxy (the exact decode after
-release is sharpened), for an active AI Bayer replacement (the AI output is the
-detail stage), for camera-HDR profile decodes, Fuji SuperCCD, four-color CFA,
-LinearRaw, Foveon/X3F and non-square pixels.
+release is sharpened); "half size" means what LibRaw actually decodes, so a
+half-size request with FBDD noise reduction, which LibRaw decodes at full size, is
+sharpened. It is skipped whenever AI denoise is on, on either route (Bayer
+replacement or scene RGB) and at every strength including 0: the AI output is the
+detail stage, and the AI result caches are not keyed by `raw_detail`.
+`Pipeline::captureSharpeningActive()` (version 4, `raw_detail` on, AI off) is the
+single predicate for the decode options of AI preparation and of rendering and for
+the full-decode cache key, so switching `raw_detail` between preparation and
+rendering cannot pair an AI result with a differently sharpened decode; the AI
+scene-RGB input decode also clears the flag itself. With AI on at strength 0 the
+photo shows the unsharpened version 4 decode, not the `raw_detail` result; turning
+AI off restores capture sharpening. `RAWProcessor` applies the same rule to any
+`bayerOverride`, whatever its blend. The stage is also skipped for camera-HDR
+profile decodes, Fuji SuperCCD, four-color CFA, LinearRaw, Foveon/X3F and
+non-square pixels.
 
 The stage is CPU-only in every GPU mode; Auto and Force are unaffected and Force
 does not reject it. It processes row bands (up to 256 rows plus 32 halo rows each

@@ -90,7 +90,7 @@ RAWProcessOptions Pipeline::rawWhiteBalanceOptions(const RenderParams& params) c
     options.lensDatabase = state_->lensDatabase;
     options.lensCorrection = state_->lensCorrection;
     options.x3fMode = state_->x3fMode;
-    options.captureSharpening = sony2fuji::usesCaptureSharpening(state_->processingVersion) && state_->rawDetail;
+    options.captureSharpening = captureSharpeningActive();
     if (options.x3fMode == X3fMode::Normal && !params.inputPath.empty() &&
         hasX3fSignature(params.inputPath)) {
         // 正常 X3F 的保存 WB 已显影；用户调整在 display-linear RGB 上相对应用。
@@ -130,7 +130,7 @@ bool Pipeline::buildRawCacheWbKeys(
     // 预览锚点要与按拍摄白平衡渲染时的测光一致，后者带着当前 FBDD 档位；档位进键，切换后色温路径也会重新估计。
     outPreviewExposureKey = outFileKey + processingKey + ":nr:" + std::to_string(rawNoiseReduction) + lensKey;
     // 捕获锐化在测光之后运行：只进整幅解码的键，不进预览曝光锚点的键，两种变体共用一次锚点估计。
-    const bool captureSharpening = sony2fuji::usesCaptureSharpening(state_->processingVersion) && state_->rawDetail;
+    const bool captureSharpening = captureSharpeningActive();
     outWbBaseKey = outFileKey + processingKey + ":" + std::to_string(static_cast<int>(state_->rawExposureMode)) +
         ":" + std::to_string(rawNoiseReduction) + lensKey + (captureSharpening ? ":detail-v1" : "");
     return true;

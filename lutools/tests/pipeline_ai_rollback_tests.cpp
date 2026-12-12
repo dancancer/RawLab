@@ -1,6 +1,7 @@
 #include "test_harness.h"
 #include "core/pipeline.h"
 #include "core/pipeline_runtime.h"
+#include "core/pipeline_state.h"
 #include "ai/ai_session.h"
 
 namespace sony2fuji {
@@ -30,9 +31,16 @@ ErrorCode RAWProcessor::readBayerSource(const RAWProcessOptions&, RAWBayerSource
     return ErrorCode::Unsupported;
 }
 
+// 替身管线带一份 v4 编辑状态，raw_detail 取自下面的开关，用来检查捕获锐化的统一判定。
+bool gStubRawDetail = true;
+
 Pipeline::Pipeline()
     : gpuConfig_(),
-      runtime_(std::make_unique<PipelineRuntimeState>()) {}
+      runtime_(std::make_unique<PipelineRuntimeState>()),
+      state_(std::make_shared<PipelineEditState>()) {
+    state_->processingVersion = ProcessingVersion::FrontEndV4;
+    state_->rawDetail = gStubRawDetail;
+}
 
 Pipeline::~Pipeline() = default;
 
@@ -94,11 +102,28 @@ TEST_MAIN({
     RAWLAB_CHECK(!pipeline.aiEnabled(), "first unknown exception leaves aiEnabled() == false");
     RAWLAB_CHECK(ai::AISession::liveSessions == 0, "first unknown exception resets runtime_->ai to null");
 
+    RAWLAB_CHECK(pipeline.captureSharpeningActive(), "v4 with raw_detail on sharpens while AI is off");
+
     // 4. Subsequent valid enable succeeds.
     RAWLAB_CHECK(pipeline.setAiDenoise(makeConfig(true)) == RenderStatus::Ok,
                  "valid setAiDenoise(true) succeeds");
     RAWLAB_CHECK(pipeline.aiEnabled(), "valid setAiDenoise(true) enables AI");
     RAWLAB_CHECK(ai::AISession::liveSessions == 1, "valid setAiDenoise(true) creates ai session");
+
+    // AI 降噪开启（任何路线、任何强度）时不做捕获锐化；raw_detail 开或关，AI 准备与渲染拿到的解码选项相同，
+    // 中途切换 raw_detail 不会让渲染去用按另一种解码准备的 AI 结果。
+    RAWLAB_CHECK(!pipeline.captureSharpeningActive(), "AI denoise on turns capture sharpening off");
+    {
+        gStubRawDetail = false;
+        Pipeline detailOff;
+        gStubRawDetail = true;
+        RAWLAB_CHECK(!detailOff.captureSharpeningActive(), "raw_detail off never sharpens");
+        RAWLAB_CHECK(detailOff.setAiDenoise(makeConfig(true)) == RenderStatus::Ok && detailOff.aiEnabled(),
+                     "second pipeline enables AI");
+        RAWLAB_CHECK(detailOff.captureSharpeningActive() == pipeline.captureSharpeningActive(),
+                     "with AI on, raw_detail on and off give the same decode");
+        RAWLAB_CHECK(detailOff.setAiDenoise(makeConfig(false)) == RenderStatus::Ok, "second pipeline disables AI");
+    }
 
     // 5. When hadAI == true and previousEnabled == true, failed disable restores previousEnabled == true.
     ai::AISession::nextConfigureFault = ai::ConfigureFault::InvalidArgument;
@@ -111,6 +136,7 @@ TEST_MAIN({
     RAWLAB_CHECK(pipeline.setAiDenoise(makeConfig(false)) == RenderStatus::Ok,
                  "valid setAiDenoise(false) succeeds");
     RAWLAB_CHECK(!pipeline.aiEnabled(), "valid setAiDenoise(false) disables AI");
+    RAWLAB_CHECK(pipeline.captureSharpeningActive(), "disabling AI turns capture sharpening back on");
     RAWLAB_CHECK(ai::AISession::liveSessions == 1, "valid disable keeps existing ai session");
 
     // 7. When hadAI == true and previousEnabled == false, failures restore previousEnabled == false.

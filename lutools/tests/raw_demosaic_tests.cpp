@@ -272,6 +272,15 @@ void captureSharpeningChecks(const std::string& linearPath) {
                 "half-size WB-drag proxy skips the stage");
     requirePass(identical(process(processor, v4Options(true)), on) && processor.getCaptureSharpeningReport().applied,
                 "the exact decode after the proxy is sharpened again");
+    // halfSize 与 FBDD 同时请求时 LibRaw 实际走整幅解码（FBDD 优先），照常锐化，结果与不带 halfSize 的整幅解码相同。
+    auto fbddFull = v4Options(true);
+    fbddFull.rawNoiseReduction = 1;
+    auto fbddHalf = fbddFull;
+    fbddHalf.halfSize = true;
+    const auto fbddSharpened = process(processor, fbddFull);
+    requirePass(processor.getCaptureSharpeningReport().applied, "an FBDD full decode is sharpened");
+    requirePass(identical(process(processor, fbddHalf), fbddSharpened) && processor.getCaptureSharpeningReport().applied,
+                "halfSize with FBDD is a full decode and is sharpened like one");
 
     RAWBayerSource source;
     requirePass(processor.readBayerSource(v4Options(false), source) == ErrorCode::Success, "read Bayer source for AI override");
@@ -289,6 +298,10 @@ void captureSharpeningChecks(const std::string& linearPath) {
     const auto aiPlain = process(processor, aiOff);
     requirePass(identical(process(processor, aiOn), aiPlain) && !processor.getCaptureSharpeningReport().eligible,
                 "an active AI Bayer replacement skips the stage");
+    // AI 强度为 0 时替换不改像素，但 AI 仍是细节阶段：同样不锐化，输出就是普通 v4 解码。
+    replacement.blend = 0;
+    requirePass(identical(process(processor, aiOn), off) && !processor.getCaptureSharpeningReport().eligible,
+                "an AI Bayer replacement at strength 0 also skips the stage");
 
     // 过曝保护只看传感器真实饱和。场景一：左侧暖色纹理平衡后 R > 1，落在 LibRaw 高光混合门槛之上，但原始样本都
     // 低于白电平，必须照常锐化；右侧圆盘的原始样本全部达到白电平。

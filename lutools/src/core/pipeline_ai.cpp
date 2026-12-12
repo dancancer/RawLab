@@ -77,6 +77,12 @@ bool Pipeline::aiEnabled() const noexcept {
 #endif
 }
 
+bool Pipeline::captureSharpeningActive() const noexcept {
+    // AI 降噪开启时（Bayer 替换与场景 RGB 两条路线、任何强度，包括 0）不做捕获锐化：AI 输出就是细节阶段，
+    // AI 的结果缓存也不按 raw_detail 区分。准备、渲染与整幅解码缓存的键都只用这一个判定，避免两边不一致。
+    return state_ && usesCaptureSharpening(state_->processingVersion) && state_->rawDetail && !aiEnabled();
+}
+
 RenderStatus Pipeline::recordAiError(RenderStatus status, const char* message) noexcept {
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
     if (aiEnabled()) {
