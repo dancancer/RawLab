@@ -132,10 +132,11 @@ public enum CanonicalEditRecipe {
         }
     }
 
-    public static func processingSessionStateJSON(processingVersion: Int) -> String {
+    public static func processingSessionStateJSON(processingVersion: Int, aiDenoiseMode: AIDenoiseMode? = nil) -> String {
         let clampedVersion = min(3, max(1, processingVersion))
         let payload = SessionProcessingPayload(
-            processing: .init(family: "rawlab", version: clampedVersion, quality: "standard")
+            processing: .init(family: "rawlab", version: clampedVersion, quality: "standard"),
+            aiDenoiseMode: aiDenoiseMode?.rawValue
         )
         let data = try! encoder.encode(payload)
         return String(decoding: data, as: UTF8.self)
@@ -254,7 +255,8 @@ public enum CanonicalEditRecipe {
                     wavelet: state.waveletDenoise.map {
                         WaveletPayload(enabled: $0.enabled, luma: $0.luma, chroma: $0.chroma, coarse: $0.coarse)
                     },
-                    aiDenoiseBlend: nil
+                    aiDenoiseBlend: nil,
+                    aiDenoiseMode: nil
                 ),
                 lensCorrection: .init(state.lensCorrection, profileId: profileID),
                 masterRecipe: nil,
@@ -301,6 +303,12 @@ public enum CanonicalEditRecipe {
 
     private struct SessionProcessingPayload: Encodable {
         let processing: ProcessingPayload
+        let aiDenoiseMode: String?
+
+        enum CodingKeys: String, CodingKey {
+            case processing
+            case aiDenoiseMode = "ai_denoise_mode"
+        }
     }
 
     private struct Payload: Encodable {
@@ -767,12 +775,14 @@ public enum CanonicalEditRecipe {
         let chromaMode: Int
         let wavelet: WaveletPayload?
         let aiDenoiseBlend: Double?
+        let aiDenoiseMode: String?
 
         enum CodingKeys: String, CodingKey {
             case rawLevel = "raw_level"
             case chromaMode = "chroma_mode"
             case wavelet
             case aiDenoiseBlend = "ai_denoise_blend"
+            case aiDenoiseMode = "ai_denoise_mode"
         }
     }
 
@@ -821,7 +831,8 @@ public enum CanonicalEditRecipe {
         lutPath: String?,
         lutStrength: Double,
         masterRecipe: (active: Bool, customWB: Bool, temperature: Double, tint: Double)?,
-        aiDenoiseBlend: Double?
+        aiDenoiseBlend: Double?,
+        aiDenoiseMode: AIDenoiseMode? = nil
     ) throws -> String {
         guard state.toneControls.isValid else { throw CanonicalEditRecipeError.invalidToneControls }
         guard state.atmosphere.isValid else { throw CanonicalEditRecipeError.invalidAtmosphere }
@@ -978,7 +989,8 @@ public enum CanonicalEditRecipe {
                     wavelet: state.waveletDenoise.map {
                         WaveletPayload(enabled: $0.enabled, luma: $0.luma, chroma: $0.chroma, coarse: $0.coarse)
                     },
-                    aiDenoiseBlend: aiDenoiseBlend.map { min(1.0, max(0.0, $0)) }
+                    aiDenoiseBlend: aiDenoiseBlend.map { min(1.0, max(0.0, $0)) },
+                    aiDenoiseMode: aiDenoiseMode?.rawValue
                 ),
                 lensCorrection: .init(state.lensCorrection, profileId: profileID),
                 masterRecipe: masterRecipePayload,
@@ -1230,6 +1242,7 @@ public extension Adjustments {
         lutPath: String? = nil,
         includeDenoise: Bool = true,
         aiDenoiseBlend: Double? = nil,
+        aiDenoiseMode: AIDenoiseMode? = nil,
         outputSharpening: OutputSharpening = .off
     ) throws -> String {
         let state = canonicalEditState(isRaster: isRaster, includeDenoise: includeDenoise, outputSharpening: outputSharpening)
@@ -1248,13 +1261,15 @@ public extension Adjustments {
         } else {
             effectiveBlend = nil
         }
+        let effectiveMode: AIDenoiseMode? = isRaster ? nil : (aiDenoiseMode ?? self.aiDenoiseMode)
         return try CanonicalEditRecipe.encodeSDRSessionState(
             state,
             resolved: resolved,
             lutPath: lutPath,
             lutStrength: Double(clampedLUTStrength),
             masterRecipe: master,
-            aiDenoiseBlend: effectiveBlend
+            aiDenoiseBlend: effectiveBlend,
+            aiDenoiseMode: effectiveMode
         )
     }
 }

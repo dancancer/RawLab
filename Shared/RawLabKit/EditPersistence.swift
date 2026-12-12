@@ -100,7 +100,7 @@ internal enum EditRecordCodec {
         "temperature", "tint", "whiteBalanceMode", "asShotWhiteBalance", "strength",
         "contrast", "highlights", "shadows", "toneCurve", "saturation", "sharpening",
         "rawNoiseReduction", "chromaNoiseReduction", "waveletNoiseReduction",
-        "aiDenoiseEnabled", "aiDenoiseBlend", "hdrCameraAI", "photoEffects", "hsl",
+        "aiDenoiseEnabled", "aiDenoiseBlend", "aiDenoiseMode", "hdrCameraAI", "photoEffects", "hsl",
         "lensCorrection", "geometry", "localMasks", "spotHeal",
         "supportsRawNoiseReduction", "masterRecipeID", "masterRecipeSettingsVersion",
         "lutID", "lutStrength", "denoise", "displayChromaDenoise",

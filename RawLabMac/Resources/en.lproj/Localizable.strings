@@ -33,6 +33,7 @@
 "AI 降噪暂不支持复制。请选择自定义范围，只复制其他调整。" = "AI denoising cannot be copied yet. Choose Custom to copy other adjustments.";
 "AI 降噪模型管理" = "AI Denoise Model Package";
 "AI 降噪模型许可" = "AI Denoise Model Licenses";
+"AI 降噪模式" = "AI Denoise Mode";
 "AI 降噪结果连续未就绪，请重试。" = "AI denoise results are still unavailable. Please retry.";
 "AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。" = "AI denoising requires an Apple Silicon GPU and macOS 14.4 or newer.";
 "AI 降噪（实验）" = "AI denoise (experimental)";
@@ -807,6 +808,8 @@
 "来源：%@" = "Source: %@";
 "来源：%@ · %@ 项调整" = "Source: %@ · %@ adjustments";
 "极简禅意 · 日系街拍" = "Minimalist Zen · Japanese street photography";
+"极致细节" = "Ultra Detail";
+"极致细节模式用于 Bayer RAW，速度较慢但细节更细腻；其他格式自动使用极速模型。" = "Ultra Detail applies to Bayer RAW (slower with finer detail); other formats automatically use the Fast model.";
 "染料鲜艳度" = "Dye Vibrance";
 "柔光" = "Bloom";
 "柔光半径" = "Bloom Radius";
@@ -827,6 +830,7 @@
 "查看调整范围" = "View Adjustment Scope";
 "标准" = "Standard";
 "标准显影" = "Standard development";
+"标准（极速）" = "Standard (Fast)";
 "校正后裁去空白边缘" = "Crop Blank Edges After Correction";
 "核对 DNG 文件" = "Verify DNG Files";
 "核对 DNG 文件保存结果" = "Verify Saved DNG Files";

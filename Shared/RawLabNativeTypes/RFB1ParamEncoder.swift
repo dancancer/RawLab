@@ -127,6 +127,7 @@ private enum RFB1Tag: UInt16 {
     case chromaDenoise = 0x0506
     case waveletDenoise = 0x0507
     case aiDenoiseBlend = 0x0508
+    case aiDenoiseMode = 0x0509
 
     case cropX = 0x0600
     case cropY = 0x0601
@@ -393,6 +394,8 @@ public struct RFB1Snapshot: Equatable {
     public var waveletCoarse: Float
     public var hasAiDenoiseBlend: Bool
     public var aiDenoiseBlend: Float
+    public var hasAiDenoiseMode: Bool
+    public var aiDenoiseMode: UInt32
 
     public var cropX: Float
     public var cropY: Float
@@ -644,6 +647,8 @@ public struct RFB1Snapshot: Equatable {
             waveletCoarse: normalize0(Float(w?.coarse ?? 50)),
             hasAiDenoiseBlend: effectiveBlend != nil,
             aiDenoiseBlend: effectiveBlend.map { normalize0(Float(min(1.0, max(0.0, $0)))) } ?? 1.0,
+            hasAiDenoiseMode: true,
+            aiDenoiseMode: settings.aiDenoiseMode == .quality ? 1 : 0,
             cropX: normalize0(Float(state.geometry.cropX)),
             cropY: normalize0(Float(state.geometry.cropY)),
             cropWidth: normalize0(Float(state.geometry.cropWidth)),
@@ -804,6 +809,7 @@ public struct RFB1Snapshot: Equatable {
             sharpening: 0, sharpenV2Luminance: false, sharpenV2Radius: 1, sharpenV2Detail: 25, sharpenV2Masking: 0,
             rawNoiseReduction: 0, chromaDenoise: 0, waveletEnabled: false, waveletLuma: 0, waveletChroma: 46, waveletCoarse: 50,
             hasAiDenoiseBlend: false, aiDenoiseBlend: 1,
+            hasAiDenoiseMode: false, aiDenoiseMode: 0,
             cropX: normalize0(Float(g.cropX)),
             cropY: normalize0(Float(g.cropY)),
             cropWidth: normalize0(Float(g.cropWidth)),
@@ -958,6 +964,9 @@ public enum RFB1ParamEncoder {
             b.addWavelet(enabled: s.waveletEnabled, luma: s.waveletLuma, chroma: s.waveletChroma, coarse: s.waveletCoarse)
             if s.hasAiDenoiseBlend {
                 b.addF32(.aiDenoiseBlend, s.aiDenoiseBlend)
+            }
+            if s.hasAiDenoiseMode {
+                b.addU32(.aiDenoiseMode, s.aiDenoiseMode)
             }
         }
 
@@ -1129,6 +1138,11 @@ public enum RFB1ParamEncoder {
                     b.addF32(.aiDenoiseBlend, next.aiDenoiseBlend)
                 } else {
                     b.addNull(.aiDenoiseBlend, .f32)
+                }
+            }
+            if prev.hasAiDenoiseMode != next.hasAiDenoiseMode || prev.aiDenoiseMode != next.aiDenoiseMode {
+                if next.hasAiDenoiseMode {
+                    b.addU32(.aiDenoiseMode, next.aiDenoiseMode)
                 }
             }
         }

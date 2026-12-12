@@ -13,23 +13,63 @@ Backend preferred(Backend requested) {
     return Backend::CoreML;
 #endif
 }
+
+int tileSizeFor(const ModelPackage& package, GraphKind kind) {
+    switch (kind) {
+    case GraphKind::Raw: return package.rawTileSize > 0 ? package.rawTileSize : package.tileSize;
+    case GraphKind::ISP:
+    case GraphKind::RGB: return package.tileSize;
+    case GraphKind::BlindRGB: return package.blindRGBTileSize > 0 ? package.blindRGBTileSize : package.tileSize;
+    case GraphKind::AnselCoarseBayer: return package.anselCoarseBayerSize;
+    case GraphKind::AnselCoarseXTrans: return package.anselCoarseXTransSize;
+    case GraphKind::AnselFine: return package.anselTileSize;
+    }
+    throw std::invalid_argument("invalid AI graph kind");
+}
+
+const std::string& onnxPathFor(const ModelPackage& package, GraphKind kind) {
+    switch (kind) {
+    case GraphKind::Raw: return package.paths[0];
+    case GraphKind::ISP: return package.paths[1];
+    case GraphKind::RGB: return package.paths[2];
+    case GraphKind::BlindRGB: return package.blindRGBPath;
+    case GraphKind::AnselCoarseBayer: return package.anselCoarseBayerPath;
+    case GraphKind::AnselCoarseXTrans: return package.anselCoarseXTransPath;
+    case GraphKind::AnselFine: return package.anselFinePath;
+    }
+    throw std::invalid_argument("invalid AI graph kind");
+}
+
+const std::string& coreMLPathFor(const ModelPackage& package, GraphKind kind) {
+    switch (kind) {
+    case GraphKind::Raw: return package.coreMLPaths[0];
+    case GraphKind::RGB: return package.coreMLPaths[1];
+    case GraphKind::BlindRGB: return package.blindRGBCoreMLPath;
+    case GraphKind::AnselCoarseBayer: return package.anselCoarseBayerCoreMLPath;
+    case GraphKind::AnselCoarseXTrans: return package.anselCoarseXTransCoreMLPath;
+    case GraphKind::AnselFine: return package.anselFineCoreMLPath;
+    case GraphKind::ISP: break;
+    }
+    throw std::invalid_argument("invalid Core ML graph kind");
+}
 }
 NetworkGraph::NetworkGraph(const ModelPackage& package, GraphKind kind, Backend requested, AIExecution execution) {
     if (requested != Backend::CoreML && requested != Backend::Auto && requested != Backend::DirectML)
         throw std::invalid_argument("CPU AI denoising is not supported; a hardware GPU is required");
-    const size_t index = kind == GraphKind::Raw ? 0 : kind == GraphKind::ISP ? 1 : kind == GraphKind::RGB ? 2 : kind == GraphKind::BlindRGB ? 3 :
-        throw std::invalid_argument("invalid DualDn graph kind");
-    const auto& onnxPath = kind == GraphKind::BlindRGB ? package.blindRGBPath : package.paths[index];
-    if (onnxPath.empty()) throw std::runtime_error("Scene RGB AI model is not installed");
+    const int size = tileSizeFor(package, kind);
     // 官方 ISP 是确定性的预处理，神经网络仅允许平台 GPU，不提供 CPU 推理或回退。
     if (kind == GraphKind::ISP) {
-        onnx_ = std::make_unique<OnnxGraph>(onnxPath, kind, package.tileSize, Backend::Cpu, execution);
+        const auto& onnxPath = onnxPathFor(package, kind);
+        if (onnxPath.empty()) throw std::runtime_error("ISP AI model is not installed");
+        onnx_ = std::make_unique<OnnxGraph>(onnxPath, kind, size, Backend::Cpu, execution);
     } else if (preferred(requested) == Backend::DirectML) {
-        onnx_ = std::make_unique<OnnxGraph>(onnxPath, kind, package.tileSize, Backend::DirectML, execution);
+        const auto& onnxPath = onnxPathFor(package, kind);
+        if (onnxPath.empty()) throw std::runtime_error("ONNX AI model is not installed");
+        onnx_ = std::make_unique<OnnxGraph>(onnxPath, kind, size, Backend::DirectML, execution);
     } else {
-        const auto& path = kind == GraphKind::BlindRGB ? package.blindRGBCoreMLPath : package.coreMLPaths[kind == GraphKind::Raw ? 0 : 1];
+        const auto& path = coreMLPathFor(package, kind);
         if (path.empty()) throw std::runtime_error("Native Core ML model is not installed");
-        native_ = std::make_unique<CoreMLGraph>(path, kind, package.tileSize);
+        native_ = std::make_unique<CoreMLGraph>(path, kind, size);
     }
 }
 std::vector<float> NetworkGraph::run(const std::vector<std::vector<float>>& inputs) {

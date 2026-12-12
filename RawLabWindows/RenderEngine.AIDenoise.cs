@@ -129,7 +129,7 @@ internal sealed partial class RenderEngine
             aiNativeOperationStarted=true;
             if (settings.IsHDREditing)
             {
-                ApplyProcessingOnly(settings.Processing);
+                ApplyProcessingOnly(settings.Processing, settings.AIDenoiseMode);
                 var diagnostic=HDRNative.Diagnostic();
                 status=Native.sony2fuji_hdr_prepare_camera_raw_ai(session,path,callback,IntPtr.Zero,ref diagnostic);
             }
@@ -153,7 +153,7 @@ internal sealed partial class RenderEngine
                 commitTracker:commitTracker);
         if (!PhotoInput.IsHDRCameraAICandidate(info))
             throw new AIDenoiseException(Loc.Text("此照片或构建尚不能使用 AI 降噪。"));
-        if (info.IsCameraRaw && !info.IsProRAW) ApplyProcessingOnly(settings.Processing);
+        if (info.IsCameraRaw && !info.IsProRAW) ApplyProcessingOnly(settings.Processing, settings.AIDenoiseMode);
         ConfigureAI(true);
         aiNativeOperationStarted=true;
         var diagnostic=HDRNative.Diagnostic();

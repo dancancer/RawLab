@@ -33,6 +33,7 @@
 "AI 降噪暂不支持复制。请选择自定义范围，只复制其他调整。" = "La reducción de ruido con IA aún no se puede copiar. Elige Personalizado para copiar otros ajustes.";
 "AI 降噪模型管理" = "Paquete de modelos de reducción de ruido IA";
 "AI 降噪模型许可" = "Licencias de los modelos de reducción de ruido por IA";
+"AI 降噪模式" = "Modo de reducción de ruido IA";
 "AI 降噪结果连续未就绪，请重试。" = "El resultado de la reducción de ruido con IA sigue sin estar disponible. Inténtalo de nuevo.";
 "AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。" = "La reducción de ruido con IA requiere una GPU Apple Silicon y macOS 14.4 o posterior.";
 "AI 降噪（实验）" = "Reducción de ruido con IA (experimental)";
@@ -807,6 +808,8 @@
 "来源：%@" = "Origen: %@";
 "来源：%@ · %@ 项调整" = "Origen: %@ · %@ ajustes";
 "极简禅意 · 日系街拍" = "Zen minimalista · fotografía callejera japonesa";
+"极致细节" = "Detalle extremo";
+"极致细节模式用于 Bayer RAW，速度较慢但细节更细腻；其他格式自动使用极速模型。" = "Detalle extremo se aplica a RAW Bayer (más lento, más detalle); otros formatos usan automáticamente el modelo rápido.";
 "染料鲜艳度" = "Intensidad de tinte";
 "柔光" = "Resplandor";
 "柔光半径" = "Radio de resplandor";
@@ -827,6 +830,7 @@
 "查看调整范围" = "Ver alcance de los ajustes";
 "标准" = "Estándar";
 "标准显影" = "Revelado estándar";
+"标准（极速）" = "Estándar (Rápido)";
 "校正后裁去空白边缘" = "Recortar los bordes vacíos tras la corrección";
 "核对 DNG 文件" = "Verificar archivos DNG";
 "核对 DNG 文件保存结果" = "Verificar archivos DNG guardados";

@@ -190,6 +190,79 @@ int main(int argc, char** argv) {
               require(loadModelPackage(root.u8string()).digest == first.digest, "restored package rejected after same-mtime overwrite");
             }
         }
+        { // Unified v2 manifest validation (valid v2 package + tampered file rejection).
+            const auto v2Root = root / "v2-pkg";
+            std::filesystem::create_directories(v2Root);
+            auto writeDummy = [&](const std::string& name, const std::string& content) {
+                std::ofstream out(v2Root / name, std::ios::binary);
+                out << content;
+                return sha256Bytes(content.data(), content.size());
+            };
+            const auto cbSha = writeDummy("ansel_coarse_bayer.onnx", "v2-cb");
+            const auto cxSha = writeDummy("ansel_coarse_xtrans.onnx", "v2-cx");
+            const auto fineSha = writeDummy("ansel_fine.onnx", "v2-fine");
+            const auto rawSha = writeDummy("raw.onnx", "v2-raw");
+            const auto blindSha = writeDummy("blind_rgb.onnx", "v2-blind");
+            const char* envModelDir = std::getenv("RAWLAB_DUALDN_MODEL_DIR");
+            const std::filesystem::path realV2 = envModelDir ? std::filesystem::u8path(envModelDir) : std::filesystem::path();
+            if (!realV2.empty() &&
+                std::filesystem::exists(realV2 / "Ansel-LICENSE.txt") &&
+                std::filesystem::exists(realV2 / "DualDn-LICENSE.txt") &&
+                std::filesystem::exists(realV2 / "NAFNet-LICENSE.txt")) {
+                std::filesystem::copy_file(realV2 / "Ansel-LICENSE.txt", v2Root / "Ansel-LICENSE.txt");
+                std::filesystem::copy_file(realV2 / "DualDn-LICENSE.txt", v2Root / "DualDn-LICENSE.txt");
+                std::filesystem::copy_file(realV2 / "NAFNet-LICENSE.txt", v2Root / "NAFNet-LICENSE.txt");
+                nlohmann::json v2 = {
+                    {"format_version", 2},
+                    {"protocol", "rawlab-ai-denoise-v2"},
+                    {"model_id", "rawlab-scheme1-v2"},
+                    {"ansel", {
+                        {"model_id", "ansel-msunet-large-v1"},
+                        {"source_revision", anselSourceRevision},
+                        {"weights_sha256", anselWeightsSHA256},
+                        {"license_file", "Ansel-LICENSE.txt"},
+                        {"license_sha256", anselLicenseSHA256},
+                        {"tile_size", 480}, {"core", 384}, {"halo", 48}, {"bayer_bin", 4}, {"xtrans_bin", 6},
+                        {"coarse_bayer_size", 120}, {"coarse_xtrans_size", 80}, {"sigma_scale", 1.0},
+                        {"fuse_scales", {16, 32, 64}},
+                        {"onnx", {
+                            {"coarse_bayer", {{"file", "ansel_coarse_bayer.onnx"}, {"bytes", 5}, {"sha256", cbSha}}},
+                            {"coarse_xtrans", {{"file", "ansel_coarse_xtrans.onnx"}, {"bytes", 5}, {"sha256", cxSha}}},
+                            {"fine", {{"file", "ansel_fine.onnx"}, {"bytes", 7}, {"sha256", fineSha}}}
+                        }}
+                    }},
+                    {"dualdn_raw", {
+                        {"model_id", "dualdn-big-raw-only-v2"},
+                        {"source_revision", dualdnSourceRevision},
+                        {"weights_sha256", dualdnWeightsSHA256},
+                        {"license_file", "DualDn-LICENSE.txt"},
+                        {"license_sha256", dualdnLicenseSHA256},
+                        {"tile_size", 320}, {"core", 256}, {"halo", 32},
+                        {"packed_order", {"R", "G_top", "G_bottom", "B"}},
+                        {"input_floor", 1e-8}, {"variance_floor", 1e-7}, {"sigma_semantics", "variance"},
+                        {"onnx", {{"file", "raw.onnx"}, {"bytes", 6}, {"sha256", rawSha}}}
+                    }},
+                    {"blind_rgb", {
+                        {"model_id", "nafnet-sidd-w32-v2"},
+                        {"protocol", "rawlab-scene-rgb-v2"},
+                        {"weights_sha256", nafnetWeightsSHA256},
+                        {"license_file", "NAFNet-LICENSE.txt"},
+                        {"license_sha256", nafnetLicenseSHA256},
+                        {"tile_size", 512}, {"core", 448}, {"halo", 32},
+                        {"input", "encoded_rgb"}, {"output", "denoised_rgb"},
+                        {"onnx", {{"file", "blind_rgb.onnx"}, {"bytes", 8}, {"sha256", blindSha}}}
+                    }}
+                };
+                std::ofstream(v2Root / "manifest.json") << v2.dump(2);
+                const auto loadedV2 = loadModelPackage(v2Root.u8string());
+                require(loadedV2.isV2() && loadedV2.hasAnsel() && loadedV2.hasDualDnRaw(), "valid v2 package not recognized");
+                require(loadedV2.anselTileSize == 480 && loadedV2.rawTileSize == 320 && loadedV2.blindRGBTileSize == 512, "v2 tile sizes mismatch");
+                { std::ofstream out(v2Root / "ansel_fine.onnx", std::ios::app); out << "tamper"; }
+                bool v2Failed = false;
+                try { loadModelPackage(v2Root.u8string()); } catch (const std::exception&) { v2Failed = true; }
+                require(v2Failed, "tampered v2 ansel_fine.onnx accepted");
+            }
+        }
         std::filesystem::remove_all(root);
         if (argc == 3 && std::string(argv[2]) == "chinese") {
             const char* modelDir = std::getenv("RAWLAB_DUALDN_MODEL_DIR");

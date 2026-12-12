@@ -72,6 +72,9 @@ const char* kindLabel(GraphKind kind) {
         case GraphKind::Raw: return "RAW";
         case GraphKind::RGB: return "RGB";
         case GraphKind::BlindRGB: return "Scene RGB";
+        case GraphKind::AnselCoarseBayer: return "Ansel Coarse Bayer";
+        case GraphKind::AnselCoarseXTrans: return "Ansel Coarse X-Trans";
+        case GraphKind::AnselFine: return "Ansel Fine";
         case GraphKind::ISP: throw std::invalid_argument("Official ISP must use ONNX CPU");
     }
     throw std::invalid_argument("Invalid Core ML graph kind");

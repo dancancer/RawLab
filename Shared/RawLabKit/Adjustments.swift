@@ -6,6 +6,13 @@ public struct ResolvedRenderValues: Equatable, Sendable {
 }
 public typealias ResolvedMacRenderValues = ResolvedRenderValues
 
+public enum AIDenoiseMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case fast
+    case quality
+
+    public var id: String { rawValue }
+}
+
 public struct Adjustments: Equatable, Codable {
     public enum LegacyWireFlavor: Sendable { case ios, mac }
     public static let legacyV1EncodingKey = CodingUserInfoKey(rawValue: "RawLabKit.Adjustments.legacyV1Encoding")!
@@ -145,6 +152,11 @@ public struct Adjustments: Equatable, Codable {
     public var aiDenoiseStrength: Double {
         get { aiDenoiseBlend ?? 100.0 }
         set { guard newValue.isFinite else { return }; let c = min(100.0, max(0.0, newValue)); aiDenoiseBlend = c == 100.0 ? nil : c }
+    }
+    private var aiDenoiseModeRaw: String?
+    public var aiDenoiseMode: AIDenoiseMode {
+        get { aiDenoiseModeRaw.flatMap(AIDenoiseMode.init(rawValue:)) ?? .fast }
+        set { aiDenoiseModeRaw = newValue == .fast ? nil : newValue.rawValue }
     }
     private var hdrCameraAI: Bool?
     public var hdrCameraAIEnabled: Bool { get { hdrCameraAI == true } set { hdrCameraAI = newValue ? true : nil } }
@@ -552,7 +564,7 @@ public struct Adjustments: Equatable, Codable {
             cameraCalibration = nil; pointColor = nil; selectiveColor = nil; bwMixer = nil
         }
         if group == .tone { toneCurveConfig = nil }
-        if group == .detail { aiDenoiseEnabled = false; aiDenoiseStrength = 100.0; sharpenV2 = nil }
+        if group == .detail { aiDenoiseEnabled = false; aiDenoiseStrength = 100.0; aiDenoiseMode = .fast; sharpenV2 = nil }
         if group == .effects { photoEffects = nil; atmosphere = nil; filmOptics = nil }
         if group == .lens { lensCorrection = nil }
         if group == .geometry { geometry = nil }
@@ -569,7 +581,7 @@ public struct Adjustments: Equatable, Codable {
             && (group != .color || (hslSettings.isIdentity && gradingSettings.isDefault
                 && calibrationSettings.isDefault && pointColorSettings.isDefault
                 && selectiveColorSettings.isDefault && bwMixerSettings.isDefault))
-            && (group != .detail || (!isDenoiseEnabled && aiDenoiseStrength == 100.0 && sharpenV2Settings.isDefault))
+            && (group != .detail || (!isDenoiseEnabled && aiDenoiseStrength == 100.0 && aiDenoiseMode == .fast && sharpenV2Settings.isDefault))
             && (group != .effects || (effectSettings == PhotoEffectsSettings() && atmosphereSettings.isIdentity && filmOpticsSettings.isDefault))
             && (group != .film || masterRecipeID == nil) && (group != .lens || lensSettings == LensCorrectionSettings())
             && (group != .geometry || geometrySettings.isIdentity)
@@ -718,7 +730,7 @@ public struct Adjustments: Equatable, Codable {
     private enum CodingKeys: String, CodingKey {
         case settingsVersion, toneCurveConfig, colorGrading, atmosphere, toneControls, processing, x3fMode, hdr, proRAWDecodeVersion
         case exposureMode, exposure, temperature, tint, whiteBalanceMode, asShotWhiteBalance, strength, contrast, highlights, shadows
-        case toneCurve, saturation, sharpening, rawNoiseReduction, chromaNoiseReduction, waveletNoiseReduction, aiDenoiseEnabled, aiDenoiseBlend, hdrCameraAI
+        case toneCurve, saturation, sharpening, rawNoiseReduction, chromaNoiseReduction, waveletNoiseReduction, aiDenoiseEnabled, aiDenoiseBlend, aiDenoiseMode, hdrCameraAI
         case photoEffects, hsl, lensCorrection, geometry, supportsRawNoiseReduction, masterRecipeID, masterRecipeSettingsVersion
         case lutID, lutStrength, denoise, displayChromaDenoise
         case cameraCalibration, pointColor, selectiveColor, bwMixer, sharpenV2, filmOptics
@@ -753,6 +765,7 @@ public struct Adjustments: Equatable, Codable {
             try c.encodeIfPresent(lutID, forKey: .lutID)
         }
         try c.encode(aiDenoiseEnabled, forKey: .aiDenoiseEnabled); try c.encodeIfPresent(aiDenoiseBlend, forKey: .aiDenoiseBlend)
+        try c.encodeIfPresent(aiDenoiseModeRaw, forKey: .aiDenoiseMode)
         try c.encodeIfPresent(hdrCameraAI, forKey: .hdrCameraAI); try c.encodeIfPresent(photoEffects, forKey: .photoEffects)
         try c.encodeIfPresent(hsl, forKey: .hsl); try c.encodeIfPresent(lensCorrection, forKey: .lensCorrection)
         try c.encodeIfPresent(geometry, forKey: .geometry); try c.encode(supportsRawNoiseReduction, forKey: .supportsRawNoiseReduction)
@@ -841,6 +854,12 @@ public struct Adjustments: Equatable, Codable {
         if let blend = try v.decodeIfPresent(Double.self, forKey: .aiDenoiseBlend) {
             guard blend.isFinite, (0.0...100.0).contains(blend) else { throw DecodingError.dataCorruptedError(forKey: .aiDenoiseBlend, in: v, debugDescription: "Invalid AI denoise strength") }
             aiDenoiseBlend = blend == 100.0 ? nil : blend
+        }
+        if let mode = try v.decodeIfPresent(String.self, forKey: .aiDenoiseMode) {
+            guard let parsed = AIDenoiseMode(rawValue: mode) else {
+                throw DecodingError.dataCorruptedError(forKey: .aiDenoiseMode, in: v, debugDescription: "Invalid AI denoise mode")
+            }
+            aiDenoiseMode = parsed
         }
         hdrCameraAIEnabled = try v.decodeIfPresent(Bool.self, forKey: .hdrCameraAI) ?? false
         if hdrCameraAIEnabled && (hdr?.cameraDevelopmentSettings.fbddLevel != 0 || hdr?.cameraDevelopmentSettings.cameraProfile != nil) {

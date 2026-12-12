@@ -13,6 +13,7 @@ public partial class DenoisePanel : UserControl
     public event Action<DenoiseSettings,bool>? Changed;
     internal event Action<double,bool>? HDRChanged;
     public event Action<bool>? AIChanged;
+    public event Action<string>? AIModeChanged;
     public event Action<double,bool>? AIStrengthChanged;
     public event Action? AICancelRequested,AIRetryRequested;
     public event Action? AIDiagnosticsRequested;
@@ -64,7 +65,7 @@ public partial class DenoisePanel : UserControl
     private void Set(int axis,double number,bool interactive)=>Publish(axis switch {
         0=>value with {Luma=number},1=>value with {Chroma=number},_=>value with {Coarse=number}},interactive);
     internal void RefreshAI(bool visible,bool enabled,bool canStart,AIDenoiseState state,string? unavailableHint=null,bool cpuPreview=false,double aiStrength=100.0,
-        AIModelPackageState? modelState=null,bool canDownloadModel=true)
+        AIModelPackageState? modelState=null,bool canDownloadModel=true,string aiMode="fast")
     {
         syncing=true;
         AISurface.Visibility=visible ? Visibility.Visible : Visibility.Collapsed;
@@ -77,6 +78,10 @@ public partial class DenoisePanel : UserControl
         AIExportDiagnostics.Visibility=state.Status==AIDenoiseStatus.Failed && state.DiagnosticPath!=null ? Visibility.Visible : Visibility.Collapsed;
         AIProgress.Visibility=state.IsRunning ? Visibility.Visible : Visibility.Collapsed;
         AIProgress.IsIndeterminate=state.Total==0;AIProgress.Value=state.Total==0 ? 0 : Math.Clamp((double)state.Done/state.Total,0,1);
+        AIModeSection.Visibility=(visible && (canStart || enabled || state.IsRunning)) ? Visibility.Visible : Visibility.Collapsed;
+        AIModeBox.SelectedIndex=aiMode=="quality" ? 1 : 0;
+        AIModeBox.IsEnabled=!state.IsRunning && IsEnabled;
+        AIModeHint.Visibility=aiMode=="quality" ? Visibility.Visible : Visibility.Collapsed;
         AIStrength.Visibility=(visible && (enabled || state.IsRunning)) ? Visibility.Visible : Visibility.Collapsed;
         AIStrength.Refresh(Loc.Text("AI 降噪强度"),new(0,100),aiStrength,100,"%",IsEnabled);
         OrdinaryDenoise.IsEnabled=!enabled && !state.IsRunning;
@@ -186,6 +191,7 @@ public partial class DenoisePanel : UserControl
         return true;
     }
     private void AIEnabledChanged(object sender,RoutedEventArgs e) { if(!syncing)AIChanged?.Invoke(AIEnabledBox.IsChecked==true); }
+    private void AIModeChangedHandler(object sender,SelectionChangedEventArgs e) { if(!syncing && AIModeBox.SelectedIndex is 0 or 1)AIModeChanged?.Invoke(AIModeBox.SelectedIndex==1 ? "quality" : "fast"); }
     private void AICancelClicked(object sender,RoutedEventArgs e)=>AICancelRequested?.Invoke();
     private void AIRetryClicked(object sender,RoutedEventArgs e)=>AIRetryRequested?.Invoke();
     private void AIExportDiagnosticsClicked(object sender,RoutedEventArgs e)=>AIDiagnosticsRequested?.Invoke();

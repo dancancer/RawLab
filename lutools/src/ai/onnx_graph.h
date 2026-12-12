@@ -10,7 +10,7 @@
 namespace sony2fuji::ai {
 
 enum class Backend { Cpu = 0, CoreML = 1, Auto = 2, DirectML = 3 };
-enum class GraphKind { Raw, ISP, RGB, BlindRGB };
+enum class GraphKind { Raw, ISP, RGB, BlindRGB, AnselCoarseBayer, AnselCoarseXTrans, AnselFine };
 struct GraphSignature {
     std::vector<std::string> inputNames;
     std::string outputName;

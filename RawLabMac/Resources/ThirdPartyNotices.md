@@ -11,7 +11,9 @@ and code signatures. LibRaw also includes the source patches described below.
 | x3fuse-core / x3f-tools | 00f9ef206a2d629bca35ceead4b3951833b85d3d | https://github.com/sagwaco/x3fuse-core | X3F-Dependencies.txt (Apache-2.0 and upstream BSD notices) |
 | Rust standard library and locked crates | Actual build toolchain / Cargo.lock | https://github.com/rust-lang/rust | x3f-rust-licenses/ and X3F-Dependencies.txt |
 | Sparkle | 2.10.0 | https://github.com/sparkle-project/Sparkle/tree/2.10.0 | Sparkle-LICENSE.txt (MIT) |
-| Restormer real denoising | Upstream pretrained checkpoint (external on-demand download; not distributed in release packages) | https://github.com/swz30/Restormer | Restormer-LICENSE.txt shipped inside the downloaded model package (Academic Public License, noncommercial); bundled under DualDn/ only in opt-in non-release builds |
+| Ansel MSUNet (`denoise-large-multi-v1.anselnn`) | Upstream pretrained checkpoint (external on-demand download; not distributed in release packages) | https://github.com/aurelienpierreeng/ansel | Ansel-LICENSE.txt shipped inside the downloaded model package (GPL-3.0); bundled under DualDn/ only in opt-in non-release builds |
+| NAFNet (`NAFNet-SIDD-width32`) | Upstream pretrained checkpoint (external on-demand download; not distributed in release packages) | https://github.com/megvii-research/NAFNet | NAFNet-LICENSE.txt shipped inside the downloaded model package (MIT, Megvii Research 2022); bundled under DualDn/ only in opt-in non-release builds |
+| Restormer real denoising | Upstream pretrained checkpoint (legacy v1 external on-demand download; not distributed in release packages) | https://github.com/swz30/Restormer | Restormer-LICENSE.txt shipped inside the downloaded model package (Academic Public License, noncommercial); bundled under DualDn/ only in opt-in non-release builds |
 | JSON for Modern C++ | Vendored header | https://github.com/nlohmann/json | nlohmann-JSON-MIT.txt |
 | SQLite (amalgamation, statically compiled) | 3.54.1 (3540100) | https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip | Public Domain Dedication (`lutools/third_party/sqlite3/NOTICE` in source archive; SHA-256 `0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9`) |
 | DualDn Big | 7ec5f6a21c04321beb0d3297d6e9ac5f50635555 (external on-demand download; not distributed in release packages) | https://github.com/OpenImagingLab/DualDn | DualDn-LICENSE.txt shipped inside the downloaded model package (CC BY-NC 4.0, OpenImagingLab 2024); bundled under DualDn/ only in opt-in non-release builds |
@@ -70,17 +72,20 @@ This product includes Gain Map technology under license by Adobe.
 
 This software is based in part on the work of the Independent JPEG Group.
 
-The optional DualDn and Restormer model packages retain the original trained
-weights. Local changes split DualDn into fixed-size RAW, ISP and RGB ONNX/Core ML
-graphs and add tiled execution and a scene-linear bridge in RawLab. The model
-manifest records source and weight checksums. DualDn and Restormer retain their
-upstream noncommercial licenses; they are not relicensed under RawLab's license.
+The optional AI denoise model packages (`rawlab-ai-denoise-v2` with Ansel MSUNet,
+NAFNet, and DualDn RAW-Only, plus legacy `rawlab-dualdn-v1` with DualDn and
+Restormer) retain the original trained weights. Local changes export fixed-size
+ONNX/Core ML graphs and add tiled execution and a scene-linear bridge in RawLab.
+The model manifest records source and weight checksums. Ansel MSUNet (GPL-3.0),
+NAFNet (MIT), DualDn (CC BY-NC 4.0), and Restormer (Academic Public License)
+retain their respective upstream licenses; DualDn and Restormer are noncommercial
+and are not relicensed under RawLab's license.
 Apple Silicon release builds ship ONNX Runtime 1.23.2 (with its notices under
-`DualDn/`) and `ai-model-catalog.json`, and do not distribute the DualDn or
-Restormer model weights; users trigger an explicit in-app download on demand,
-and the downloaded package includes its upstream license texts. Intel release
-builds include neither the AI runtime nor models. Non-release development and CI
-builds may opt in to bundling a local model package.
+`DualDn/`) and `ai-model-catalog.json`, and do not distribute the model weights;
+users trigger an explicit in-app download on demand, and the downloaded package
+includes its upstream license texts. Intel release builds include neither the AI
+runtime nor models. Non-release development and CI builds may opt in to bundling
+a local model package.
 
 This product includes DNG technology under license by Adobe.
 JPEG XL DNG decoding uses the DNG SDK only for the JPEG XL decoder path.

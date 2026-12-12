@@ -384,6 +384,8 @@ RenderStatus Pipeline::applyParams(const CanonicalSdrRecipe& recipe) {
     state.defringe = recipe.defringe;
     state.hasAiDenoiseBlend = recipe.hasAiDenoiseBlend;
     state.aiDenoiseBlend = recipe.aiDenoiseBlend;
+    state.hasAiDenoiseMode = recipe.hasAiDenoiseMode;
+    state.aiDenoiseMode = recipe.aiDenoiseMode;
     state.masterRecipe = recipe.masterRecipe;
     state.outputFormat = recipe.outputFormat;
     state.jpegQuality = recipe.jpegQuality;
@@ -453,6 +455,9 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         if (!preserveUnsetAiBlend || state.hasAiDenoiseBlend) {
             state_->aiDenoiseBlend = state.aiDenoiseBlend;
         }
+        if (!preserveUnsetAiBlend || state.hasAiDenoiseMode) {
+            state_->aiDenoiseMode = state.aiDenoiseMode;
+        }
         state_->outputSharpening = state.outputSharpening;
         if (state.rasterInput && state.whiteBalanceMode == RenderWhiteBalanceMode::Relative) {
             state_->rasterRelativeWbActive = true;
@@ -471,6 +476,7 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         state_->committedEditState.geometry = validated.geometry;
         state_->committedEditState.wavelet = validated.wavelet;
         state_->committedEditState.aiDenoiseBlend = state_->aiDenoiseBlend;
+        state_->committedEditState.aiDenoiseMode = state_->aiDenoiseMode;
         if (state_->committedEditState.whiteBalanceMode == RenderWhiteBalanceMode::Camera) {
             state_->committedEditState.temperatureKelvin = 6500.0f;
             state_->committedEditState.tint = 0.0f;
@@ -654,6 +660,7 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
         state_->curveApplyToLuminosity = candidate.curveApplyToLuminosity;
         state_->parametricCurve = candidate.parametricCurve;
         state_->aiDenoiseBlend = candidate.aiDenoiseBlend;
+        state_->aiDenoiseMode = candidate.aiDenoiseMode;
         state_->outputSharpening = candidate.outputSharpening;
         if (candidate.rasterInput && candidate.whiteBalanceMode == RenderWhiteBalanceMode::Relative) {
             state_->rasterRelativeWbActive = true;

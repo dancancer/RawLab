@@ -11,9 +11,9 @@ std::string sourceMetadataKey(const std::string& path);
 // 仅供行为测试：强制走非 USN 卷的整文件回退分支（生产恒为 false，默认行为不变）。
 void forceMetadataFallbackForTests(bool enabled);
 std::string rawCacheKeyFromIdentity(const std::string& sourceIdentity, const std::string& modelDigest, int backend,
-                                    bool legacySonyCrop = false);
+                                    bool legacySonyCrop = false, const std::string& engineTag = {});
 std::string sourceIdentityKey(const std::string& path, void (*checkpoint)() = nullptr);
-std::string rawCacheKey(const std::string& path, const std::string& modelDigest, int backend, bool legacySonyCrop = false);
+std::string rawCacheKey(const std::string& path, const std::string& modelDigest, int backend, bool legacySonyCrop = false, const std::string& engineTag = "");
 std::string rgbCacheKey(const std::string& rawKey, const RAWProcessOptions& options);
 std::string sceneRGBCacheKey(const std::string& rawKey, const RAWProcessOptions& options);
 

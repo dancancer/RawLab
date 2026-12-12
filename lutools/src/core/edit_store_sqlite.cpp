@@ -879,7 +879,7 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
         "temperature", "tint", "whiteBalanceMode", "asShotWhiteBalance", "strength",
         "contrast", "highlights", "shadows", "toneCurve", "saturation", "sharpening",
         "rawNoiseReduction", "chromaNoiseReduction", "displayChromaDenoise",
-        "waveletNoiseReduction", "denoise", "aiDenoiseEnabled", "aiDenoiseBlend",
+        "waveletNoiseReduction", "denoise", "aiDenoiseEnabled", "aiDenoiseBlend", "aiDenoiseMode",
         "hdrCameraAI", "hdr", "proRAWDecodeVersion", "toneControls", "atmosphere",
         "toneCurveConfig", "colorGrading", "hsl", "photoEffects", "lensCorrection",
         "geometry", "cameraCalibration", "pointColor", "selectiveColor", "bwMixer",
@@ -968,6 +968,7 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
     if (inSettings.contains("X3fMode")) s["x3fMode"] = inSettings.at("X3fMode");
     if (inSettings.contains("AIDenoiseEnabled")) s["aiDenoiseEnabled"] = inSettings.at("AIDenoiseEnabled");
     if (inSettings.contains("AIDenoiseBlend")) s["aiDenoiseBlend"] = inSettings.at("AIDenoiseBlend");
+    if (inSettings.contains("AIDenoiseMode")) s["aiDenoiseMode"] = inSettings.at("AIDenoiseMode");
     if (inSettings.contains("hdrCameraAI")) s["hdrCameraAI"] = inSettings.at("hdrCameraAI");
     if (inSettings.contains("DisplayChromaDenoise")) s["chromaNoiseReduction"] = inSettings.at("DisplayChromaDenoise");
     if (inSettings.contains("ProRAWDecodeVersion")) s["proRAWDecodeVersion"] = inSettings.at("ProRAWDecodeVersion");
@@ -1559,6 +1560,7 @@ Json buildWindowsFallbackRecordFromCanonical(const Json& idJ, const Json& stJ) {
         if (inSettings.contains("x3fMode")) winSettings["X3fMode"] = inSettings.at("x3fMode");
         if (inSettings.contains("aiDenoiseEnabled")) winSettings["AIDenoiseEnabled"] = inSettings.at("aiDenoiseEnabled");
         if (inSettings.contains("aiDenoiseBlend")) winSettings["AIDenoiseBlend"] = inSettings.at("aiDenoiseBlend");
+        if (inSettings.contains("aiDenoiseMode")) winSettings["AIDenoiseMode"] = inSettings.at("aiDenoiseMode");
         if (inSettings.contains("hdrCameraAI")) winSettings["hdrCameraAI"] = inSettings.at("hdrCameraAI");
         if (inSettings.contains("chromaNoiseReduction")) winSettings["DisplayChromaDenoise"] = inSettings.at("chromaNoiseReduction");
         if (inSettings.contains("proRAWDecodeVersion")) winSettings["ProRAWDecodeVersion"] = inSettings.at("proRAWDecodeVersion");

@@ -33,6 +33,7 @@
 "AI 降噪暂不支持复制。请选择自定义范围，只复制其他调整。" = "Le débruitage IA ne peut pas encore être copié. Choisissez Personnalisé pour copier les autres réglages.";
 "AI 降噪模型管理" = "Modèles de débruitage IA";
 "AI 降噪模型许可" = "Licences des modèles de débruitage IA";
+"AI 降噪模式" = "Mode de débruitage IA";
 "AI 降噪结果连续未就绪，请重试。" = "Le résultat de la réduction du bruit par IA reste indisponible. Réessayez.";
 "AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。" = "Le débruitage IA nécessite un GPU Apple Silicon et macOS 14.4 ou ultérieur.";
 "AI 降噪（实验）" = "Débruitage IA (expérimental)";
@@ -807,6 +808,8 @@
 "来源：%@" = "Source : %@";
 "来源：%@ · %@ 项调整" = "Source : %@ · %@ réglages";
 "极简禅意 · 日系街拍" = "Zen minimaliste · photo de rue japonaise";
+"极致细节" = "Détails extrêmes";
+"极致细节模式用于 Bayer RAW，速度较慢但细节更细腻；其他格式自动使用极速模型。" = "Détails extrêmes s'applique aux RAW Bayer (plus lent, plus fin) ; les autres formats utilisent automatiquement le modèle rapide.";
 "染料鲜艳度" = "Vibrance des colorants";
 "柔光" = "Effet Bloom";
 "柔光半径" = "Rayon Bloom";
@@ -827,6 +830,7 @@
 "查看调整范围" = "Voir les réglages sélectionnés";
 "标准" = "Standard";
 "标准显影" = "Développement standard";
+"标准（极速）" = "Standard (Rapide)";
 "校正后裁去空白边缘" = "Recadrer les bords vides après correction";
 "核对 DNG 文件" = "Vérifier les fichiers DNG";
 "核对 DNG 文件保存结果" = "Vérifier les fichiers DNG enregistrés";

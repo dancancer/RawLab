@@ -132,7 +132,10 @@ public:
         for (int y = 0; y < height_; ++y)
             std::copy_n(original_ + (size_t(y) + top_) * pitch_ + left_, width_, backup_.data() + size_t(y) * width_);
         for (int y = 0; y < height_; ++y) for (int x = 0; x < width_; ++x) {
-            const float black = source.black[source.pattern[(y % 2) * 2 + x % 2]];
+            const int ch = source.isXTrans()
+                ? int(source.xtransPattern[(y % 6) * 6 + (x % 6)])
+                : source.pattern[(y % 2) * 2 + (x % 2)];
+            const float black = source.black[ch];
             const float range = source.white - black;
             auto& pixel = original_[(size_t(y) + top_) * pitch_ + left_ + x];
             float value = std::clamp(replacement->normalizedMosaic[size_t(y) * width_ + x], 0.f, 1.f);
@@ -469,10 +472,12 @@ public:
                 cameraProfile ? &cameraProfile->xyzToCamera : nullptr)))
             return ErrorCode::InvalidFormat;
         const auto* replacement = options.bayerOverride;
-        if (replacement && (!bayerMetadataReady_ || options.halfSize || options.rawNoiseReduction != 0 || autoWB ||
+        const bool overrideMetadataReady = bayerMetadataReady_ || cfaMetadataReady_;
+        const auto& overrideMetadata = bayerMetadataReady_ ? bayerMetadata_ : cfaMetadata_;
+        if (replacement && (!overrideMetadataReady || options.halfSize || options.rawNoiseReduction != 0 || autoWB ||
             !std::isfinite(replacement->blend) || replacement->blend < 0.0f || replacement->blend > 1.0f ||
-            replacement->width != bayerMetadata_.width || replacement->height != bayerMetadata_.height ||
-            replacement->normalizedMosaic.size() != size_t(bayerMetadata_.width) * bayerMetadata_.height ||
+            replacement->width != overrideMetadata.width || replacement->height != overrideMetadata.height ||
+            replacement->normalizedMosaic.size() != size_t(overrideMetadata.width) * overrideMetadata.height ||
             (!replacement->cameraCorrection.empty() && replacement->cameraCorrection.size() != replacement->normalizedMosaic.size()) ||
             !std::all_of(replacement->normalizedMosaic.begin(), replacement->normalizedMosaic.end(), [](float x) { return std::isfinite(x); }) ||
             !std::all_of(replacement->cameraCorrection.begin(), replacement->cameraCorrection.end(), [](const RGB& p) {
@@ -667,6 +672,40 @@ public:
     bool getBayerMetadata(RAWBayerSource& output) const {
         output = sourceReady_ && bayerMetadataReady_ ? bayerMetadata_ : RAWBayerSource{};
         return sourceReady_ && bayerMetadataReady_;
+    }
+
+    ErrorCode readCfaSource(const RAWProcessOptions& options, RAWBayerSource& output) {
+        if (bayerMetadataReady_) return readBayerSource(options, output);
+        output = {};
+        if (!sourceReady_ || !cfaMetadataReady_ || options.useAutoWhiteBalance ||
+            !rawProcessor_->imgdata.rawdata.raw_image) return ErrorCode::InvalidFormat;
+        output = cfaMetadata_;
+        if (options.useTemperatureWhiteBalance) {
+            if (!whiteBalance_ || !whiteBalance_->multipliers(options.temperature, options.tint, output.whiteBalance.data())) {
+                output = {}; return ErrorCode::InvalidFormat;
+            }
+        } else if (options.useCustomWhiteBalance) {
+            std::copy_n(options.customWhiteBalance, 4, output.whiteBalance.begin());
+        } else if (!options.useCameraWhiteBalance) {
+            output.whiteBalance = cfaDaylightWB_;
+        }
+        if (output.whiteBalance[3] == 0) output.whiteBalance[3] = output.whiteBalance[1];
+        if (!std::all_of(output.whiteBalance.begin(), output.whiteBalance.end(), [](float x) { return std::isfinite(x) && x > 0; })) {
+            output = {}; return ErrorCode::InvalidFormat;
+        }
+        output.pixels.resize(size_t(output.width) * output.height);
+        const auto& data = rawProcessor_->imgdata;
+        const size_t pitch = data.sizes.raw_pitch / sizeof(uint16_t);
+        for (int y = 0; y < output.height; ++y)
+            std::copy_n(data.rawdata.raw_image + (size_t(y) + data.sizes.top_margin) * pitch + data.sizes.left_margin,
+                        output.width, output.pixels.data() + size_t(y) * output.width);
+        return ErrorCode::Success;
+    }
+
+    bool getCfaMetadata(RAWBayerSource& output) const {
+        if (sourceReady_ && bayerMetadataReady_) { output = bayerMetadata_; return true; }
+        output = sourceReady_ && cfaMetadataReady_ ? cfaMetadata_ : RAWBayerSource{};
+        return sourceReady_ && cfaMetadataReady_;
     }
 
     int getWidth() const {
@@ -1327,7 +1366,7 @@ private:
         params.gamm[0] = params.gamm[1] = 1;
         params.bright = 1;
         params.exp_correc = 0;
-        BayerOverrideScope overrideScope(*rawProcessor_, bayerMetadata_, replacement);
+        BayerOverrideScope overrideScope(*rawProcessor_, bayerMetadataReady_ ? bayerMetadata_ : cfaMetadata_, replacement);
         const int processed = rawProcessor_->dcraw_process();
         if (processed != LIBRAW_SUCCESS) {
             // Fatal LibRaw processing errors may recycle unpacked data internally.
@@ -1434,6 +1473,7 @@ private:
         lensReport_ = {};
         outputSpace_ = ColorSpace::sRGB;
         bayerMetadata_ = {}; bayerMetadataReady_ = false; bayerDaylightWB_ = {};
+        cfaMetadata_ = {}; cfaMetadataReady_ = false; cfaDaylightWB_ = {};
     }
 
     int openAndUnpack(bool cameraWB, bool autoWB, bool unpack = true) {
@@ -1534,6 +1574,7 @@ private:
             asShotWbMul_ = {data.color.cam_mul[0] / g, 1.0f, data.color.cam_mul[2] / g};
         }
         snapshotBayerMetadata();
+        snapshotCfaMetadata();
     }
 
     void snapshotBayerMetadata() {
@@ -1572,6 +1613,58 @@ private:
             source.cameraToSrgb[row][col] = data.color.rgb_cam[row][col];
         }
         bayerMetadataReady_ = true;
+    }
+
+    void snapshotCfaMetadata() {
+        cfaMetadataReady_ = false; cfaMetadata_ = {};
+        if (bayerMetadataReady_) {
+            cfaMetadata_ = bayerMetadata_;
+            cfaDaylightWB_ = bayerDaylightWB_;
+            cfaMetadataReady_ = true;
+            return;
+        }
+        const auto& data = rawProcessor_->imgdata;
+        if (!xTransSource_ || sdkStage3_ || fujiRotate_ || !data.rawdata.raw_image ||
+            !std::isfinite(data.sizes.pixel_aspect) || std::abs(data.sizes.pixel_aspect - 1) > .005 ||
+            width_ < 6 || height_ < 6 || uint64_t(width_) * height_ > 128000000 ||
+            data.sizes.raw_pitch % sizeof(uint16_t) || data.sizes.raw_pitch / sizeof(uint16_t) < data.sizes.raw_width ||
+            uint64_t(data.sizes.left_margin) + width_ > data.sizes.raw_width ||
+            uint64_t(data.sizes.top_margin) + height_ > data.sizes.raw_height) return;
+        double spatialBlack = 0;
+        if (data.color.cblack[4] || data.color.cblack[5]) {
+            const uint64_t count = uint64_t(data.color.cblack[4]) * data.color.cblack[5];
+            if (!count || count > 4096 || !std::all_of(data.color.cblack + 6, data.color.cblack + 6 + count,
+                    [&](unsigned value) { return value == data.color.cblack[6]; })) return;
+            spatialBlack = data.color.cblack[6];
+        }
+        auto& source = cfaMetadata_;
+        source.width = width_; source.height = height_; source.flip = data.sizes.flip;
+        source.cfaPeriod = 6;
+        source.white = data.color.maximum; source.iso = data.other.iso_speed; source.shutterSeconds = data.other.shutter;
+        source.cameraModel = data.idata.model; source.rawBits = data.color.raw_bps;
+        source.sonyRawType = data.makernotes.sony.SonyRawFileType;
+        std::array<int, 3> colorCounts{};
+        for (int r = 0; r < 6; ++r) for (int c = 0; c < 6; ++c) {
+            const int color = rawProcessor_->COLOR(r, c);
+            if (color < 0 || color > 2) return;
+            source.xtransPattern[r * 6 + c] = static_cast<uint8_t>(color);
+            ++colorCounts[color];
+        }
+        if (colorCounts[0] == 0 || colorCounts[1] == 0 || colorCounts[2] == 0) return;
+        for (int c = 0; c < 3; ++c) {
+            source.black[c] = float(double(data.color.black) + data.color.cblack[c] + spatialBlack);
+            if (!std::isfinite(source.black[c]) || source.black[c] < 0 || source.white <= source.black[c] || source.white > 65535) return;
+            source.whiteBalance[c] = data.color.cam_mul[0] == 0 ? data.color.pre_mul[c] : data.color.cam_mul[c];
+            cfaDaylightWB_[c] = data.color.pre_mul[c];
+        }
+        source.black[3] = source.black[1];
+        source.whiteBalance[3] = source.whiteBalance[1];
+        cfaDaylightWB_[3] = cfaDaylightWB_[1];
+        for (int row = 0; row < 3; ++row) for (int col = 0; col < 3; ++col) {
+            source.cameraCalibration[row][col] = data.color.cam_xyz[row][col];
+            source.cameraToSrgb[row][col] = data.color.rgb_cam[row][col];
+        }
+        cfaMetadataReady_ = true;
     }
 
     ErrorCode ensureIdentificationMode(bool cameraWB, bool autoWB) {
@@ -1646,6 +1739,9 @@ private:
     RAWBayerSource bayerMetadata_;
     std::array<float, 4> bayerDaylightWB_{};
     bool bayerMetadataReady_ = false;
+    RAWBayerSource cfaMetadata_;
+    std::array<float, 4> cfaDaylightWB_{};
+    bool cfaMetadataReady_ = false;
 };
 
 // ============================================================================
@@ -1794,6 +1890,10 @@ ErrorCode RAWProcessor::readBayerSource(const RAWProcessOptions& options, RAWBay
     return pImpl_->readBayerSource(options, output);
 }
 bool RAWProcessor::getBayerMetadata(RAWBayerSource& output) const { return pImpl_->getBayerMetadata(output); }
+ErrorCode RAWProcessor::readCfaSource(const RAWProcessOptions& options, RAWBayerSource& output) {
+    return pImpl_->readCfaSource(options, output);
+}
+bool RAWProcessor::getCfaMetadata(RAWBayerSource& output) const { return pImpl_->getCfaMetadata(output); }
 
 int RAWProcessor::getWidth() const {
     return pImpl_->getWidth();

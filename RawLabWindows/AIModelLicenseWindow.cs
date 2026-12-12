@@ -10,6 +10,16 @@ namespace RawLab.Windows;
 
 internal sealed class AIModelLicenseWindow : Window
 {
+    private const string AnselFallbackLicense =
+        "GNU General Public License v3.0 (GPL-3.0)\n" +
+        "Copyright (c) Ansel / darktable contributors\n" +
+        "Source: https://github.com/aurelienpierreeng/ansel";
+
+    private const string NAFNetFallbackLicense =
+        "MIT License\n" +
+        "Copyright (c) 2022 Megvii Research\n" +
+        "Source: https://github.com/megvii-research/NAFNet";
+
     private const string DualDnFallbackLicense =
         "Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)\n" +
         "Copyright (c) 2024 OpenImagingLab\n" +
@@ -72,13 +82,24 @@ internal sealed class AIModelLicenseWindow : Window
 
         var content = new StackPanel();
         content.Children.Add(BuildLicenseBlock(
+            "Ansel MSUNet (GPL-3.0)",
+            ReadAnselLicense(installedDirectory),
+            "https://github.com/aurelienpierreeng/ansel"));
+        content.Children.Add(BuildLicenseBlock(
+            "NAFNet (MIT)",
+            ReadNAFNetLicense(installedDirectory),
+            "https://github.com/megvii-research/NAFNet"));
+        content.Children.Add(BuildLicenseBlock(
             "DualDn (CC BY-NC 4.0)",
             ReadDualDnLicense(installedDirectory),
             "https://creativecommons.org/licenses/by-nc/4.0/"));
-        content.Children.Add(BuildLicenseBlock(
-            "Restormer (Academic Public License)",
-            ReadRestormerLicense(installedDirectory),
-            "https://github.com/swz30/Restormer"));
+        if (HasRestormerLicense(installedDirectory))
+        {
+            content.Children.Add(BuildLicenseBlock(
+                "Restormer (Academic Public License)",
+                ReadRestormerLicense(installedDirectory),
+                "https://github.com/swz30/Restormer"));
+        }
 
         root.Children.Add(new ScrollViewer
         {
@@ -142,12 +163,31 @@ internal sealed class AIModelLicenseWindow : Window
         return null;
     }
 
+    internal static string ReadAnselLicense(string? installedDirectory, string? baseDirectory = null) =>
+        ReadFirstNonEmpty(
+            AnselFallbackLicense,
+            installedDirectory == null ? null : Path.Combine(installedDirectory, "Ansel-LICENSE.txt"),
+            Path.Combine(baseDirectory ?? AppContext.BaseDirectory, "Licenses", "DualDn", "Ansel-LICENSE.txt"),
+            Path.Combine(baseDirectory ?? AppContext.BaseDirectory, "AI", "DualDn", "Ansel-LICENSE.txt"));
+
+    internal static string ReadNAFNetLicense(string? installedDirectory, string? baseDirectory = null) =>
+        ReadFirstNonEmpty(
+            NAFNetFallbackLicense,
+            installedDirectory == null ? null : Path.Combine(installedDirectory, "NAFNet-LICENSE.txt"),
+            Path.Combine(baseDirectory ?? AppContext.BaseDirectory, "Licenses", "DualDn", "NAFNet-LICENSE.txt"),
+            Path.Combine(baseDirectory ?? AppContext.BaseDirectory, "AI", "DualDn", "NAFNet-LICENSE.txt"));
+
     internal static string ReadDualDnLicense(string? installedDirectory, string? baseDirectory = null) =>
         ReadFirstNonEmpty(
             DualDnFallbackLicense,
             installedDirectory == null ? null : Path.Combine(installedDirectory, "DualDn-LICENSE.txt"),
             Path.Combine(baseDirectory ?? AppContext.BaseDirectory, "Licenses", "DualDn", "LICENSE"),
             Path.Combine(baseDirectory ?? AppContext.BaseDirectory, "AI", "DualDn", "DualDn-LICENSE.txt"));
+
+    internal static bool HasRestormerLicense(string? installedDirectory, string? baseDirectory = null) =>
+        (installedDirectory != null && File.Exists(Path.Combine(installedDirectory, "Restormer-LICENSE.txt"))) ||
+        File.Exists(Path.Combine(baseDirectory ?? AppContext.BaseDirectory, "Licenses", "DualDn", "Restormer-LICENSE.txt")) ||
+        File.Exists(Path.Combine(baseDirectory ?? AppContext.BaseDirectory, "AI", "DualDn", "Restormer-LICENSE.txt"));
 
     internal static string ReadRestormerLicense(string? installedDirectory, string? baseDirectory = null) =>
         ReadFirstNonEmpty(

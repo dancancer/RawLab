@@ -12,7 +12,10 @@ import stat
 import tempfile
 import zipfile
 
-MANIFEST = "38cbd6884bb181db859ffc668cf754a55331be732592e0d4cdf9a2d41a19486a"
+V2_MACOS_MANIFEST = "01f7402acd3d4e40e707257a904fd24e8753d46fba9b59deba83476a4efbe0b4"
+V2_WINDOWS_MANIFEST = "2e42c4e3525b10d7d342413695c695247bd69177c614b730ccba976dc66f9d2a"
+MANIFEST = V2_MACOS_MANIFEST
+MANIFEST_WINDOWS = V2_WINDOWS_MANIFEST
 ORT_VERSION = "1.23.2"
 ORT_PACKAGE = {
     "url": f"https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/{ORT_VERSION}/microsoft.ml.onnxruntime.{ORT_VERSION}.nupkg",
@@ -47,22 +50,39 @@ def digest(path):
     return _PREPARE.sha256_file(path)[0]
 
 
-def _load_archive_descriptions(catalog_path: Path, replay_path: Path) -> tuple[dict, dict]:
+def _expected_manifest_and_platform(platform: str) -> tuple[str, str, bool]:
+    """Return (expected_manifest_sha256, catalog_platform_key, is_v2_default)."""
+    if MANIFEST == V2_MACOS_MANIFEST:
+        if platform == "windows":
+            return MANIFEST_WINDOWS, "windows-x64", True
+        return MANIFEST, "macos-arm64", True
+    return MANIFEST, MODEL_ARCHIVE_PLATFORM, False
+
+
+def _load_archive_descriptions(
+    catalog_path: Path,
+    replay_path: Path,
+    *,
+    platform: str = "macos",
+) -> tuple[dict, dict | None, str, str]:
+    expected_manifest, platform_key, is_v2_default = _expected_manifest_and_platform(platform)
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     if not isinstance(catalog, dict) or catalog.get("schemaVersion") != 1:
         raise ValueError(f"Unsupported AI model catalog schema: {catalog_path}")
     platforms = catalog.get("platforms")
-    if not isinstance(platforms, dict) or not isinstance(platforms.get(MODEL_ARCHIVE_PLATFORM), dict):
-        raise ValueError(f"Missing {MODEL_ARCHIVE_PLATFORM} description in {catalog_path}")
-    model_desc = platforms[MODEL_ARCHIVE_PLATFORM]
+    if not isinstance(platforms, dict) or not isinstance(platforms.get(platform_key), dict):
+        raise ValueError(f"Missing {platform_key} description in {catalog_path}")
+    model_desc = platforms[platform_key]
+    if model_desc.get("manifestSha256") != expected_manifest:
+        raise ValueError(f"Model catalog manifest SHA-256 mismatch: expected {expected_manifest}")
+    if is_v2_default:
+        return model_desc, None, expected_manifest, platform_key
     replay_desc = json.loads(replay_path.read_text(encoding="utf-8"))
     if not isinstance(replay_desc, dict):
         raise ValueError(f"Unsupported AI replay tensor description: {replay_path}")
-    if model_desc.get("manifestSha256") != MANIFEST:
-        raise ValueError(f"Model catalog manifest SHA-256 mismatch: expected {MANIFEST}")
-    if replay_desc.get("manifestSha256") != MANIFEST:
-        raise ValueError(f"Replay description manifest SHA-256 mismatch: expected {MANIFEST}")
-    return model_desc, replay_desc
+    if replay_desc.get("manifestSha256") != expected_manifest:
+        raise ValueError(f"Replay description manifest SHA-256 mismatch: expected {expected_manifest}")
+    return model_desc, replay_desc, expected_manifest, platform_key
 
 
 def _require_archive_fields(description: dict) -> tuple[str, str, str, int, list[dict]]:
@@ -85,9 +105,17 @@ def _require_archive_fields(description: dict) -> tuple[str, str, str, int, list
     return url, archive_name, archive_sha, archive_bytes, entries
 
 
-def _verify_extracted_tree(tree_dir: Path, model_desc: dict, replay_desc: dict) -> None:
+def _verify_extracted_tree(
+    tree_dir: Path,
+    model_desc: dict,
+    replay_desc: dict | None,
+    *,
+    expected_manifest: str,
+    platform_key: str,
+) -> None:
     expected_files: dict[str, dict] = {}
-    for description in (model_desc, replay_desc):
+    descriptions = (model_desc,) if replay_desc is None else (model_desc, replay_desc)
+    for description in descriptions:
         for entry in description["entries"]:
             if entry.get("kind") == "file":
                 rel = entry["path"]
@@ -105,9 +133,9 @@ def _verify_extracted_tree(tree_dir: Path, model_desc: dict, replay_desc: dict) 
     for rel, entry in expected_files.items():
         if not _PREPARE.file_matches(tree_dir / rel, entry["sha256"], entry["bytes"]):
             raise ValueError(f"Extracted file failed verification: {rel}")
-    _PACKAGE.validate_model_tree(tree_dir, MODEL_ARCHIVE_PLATFORM, source_package=True)
-    if digest(tree_dir / "manifest.json") != MANIFEST:
-        raise ValueError(f"Extracted manifest SHA-256 mismatch; expected {MANIFEST}")
+    _PACKAGE.validate_model_tree(tree_dir, platform_key, source_package=(replay_desc is not None))
+    if digest(tree_dir / "manifest.json") != expected_manifest:
+        raise ValueError(f"Extracted manifest SHA-256 mismatch; expected {expected_manifest}")
 
 
 def restore_model_package(
@@ -115,14 +143,20 @@ def restore_model_package(
     *,
     catalog_path: Path | None = None,
     replay_path: Path | None = None,
+    platform: str = "macos",
 ) -> None:
-    model_desc, replay_desc = _load_archive_descriptions(
+    model_desc, replay_desc, expected_manifest, platform_key = _load_archive_descriptions(
         CATALOG_PATH if catalog_path is None else catalog_path,
         REPLAY_DESCRIPTION_PATH if replay_path is None else replay_path,
+        platform=platform,
     )
     specs = (
-        (model_desc, _PACKAGE.verify_model_archive),
-        (replay_desc, _PACKAGE.verify_replay_archive),
+        ((model_desc, _PACKAGE.verify_model_archive),)
+        if replay_desc is None
+        else (
+            (model_desc, _PACKAGE.verify_model_archive),
+            (replay_desc, _PACKAGE.verify_replay_archive),
+        )
     )
     seen_paths: set[str] = set()
     for desc, _ in specs:
@@ -147,7 +181,13 @@ def restore_model_package(
             _PREPARE.download_with_retry(url, archive_path, archive_sha, archive_bytes)
             verifier(archive_path, desc)
             _PREPARE._safe_extract_tar_gz(archive_path, tree_dir)
-        _verify_extracted_tree(tree_dir, model_desc, replay_desc)
+        _verify_extracted_tree(
+            tree_dir,
+            model_desc,
+            replay_desc,
+            expected_manifest=expected_manifest,
+            platform_key=platform_key,
+        )
         tree_dir.rename(model_dir)
 
 
@@ -230,22 +270,25 @@ def main(argv: list[str] | None = None):
     parser.add_argument("--platform", choices=("macos", "windows"), required=True)
     parser.add_argument("--arch", choices=("arm64", "x86_64"), required=True)
     args = parser.parse_args(argv)
+    expected_manifest, _, _ = _expected_manifest_and_platform(args.platform)
     cache = Path(os.environ.get("RAWLAB_AI_SHARED_CACHE", Path.home() / ".cache/rawlab-ci"))
     explicit_model_dir = os.environ.get("RAWLAB_DUALDN_MODEL_DIR")
     if explicit_model_dir is not None:
         model = Path(explicit_model_dir)
     else:
-        model = cache / "ai-models" / MANIFEST / "complete"
+        model = cache / "ai-models" / expected_manifest / "complete"
         if not model.exists() and not model.is_symlink():
-            restore_model_package(model)
-    if not (model / "manifest.json").is_file() or digest(model / "manifest.json") != MANIFEST:
-        raise ValueError(f"Provision the licensed DualDn/Restormer package at {model}; expected manifest SHA-256 {MANIFEST}")
+            restore_model_package(model, platform=args.platform)
+    if not (model / "manifest.json").is_file() or digest(model / "manifest.json") != expected_manifest:
+        raise ValueError(f"Provision the licensed DualDn/Restormer package at {model}; expected manifest SHA-256 {expected_manifest}")
     manifest = json.loads((model / "manifest.json").read_text())
     if "blind_rgb" not in manifest:
         raise ValueError("The CI model must include the generic RGB denoiser")
-    values = {"RAWLAB_DUALDN": "1", "RAWLAB_DUALDN_MODEL_DIR": str(model.resolve()), "RAWLAB_DUALDN_MANIFEST_SHA256": MANIFEST}
+    is_v2 = manifest.get("protocol") == _PACKAGE.V2_PROTOCOL
+    values = {"RAWLAB_DUALDN": "1", "RAWLAB_DUALDN_MODEL_DIR": str(model.resolve()), "RAWLAB_DUALDN_MANIFEST_SHA256": expected_manifest}
     if args.platform == "macos":
-        for name in ("raw.mlmodelc", "rgb.mlmodelc", "blind_rgb.mlmodelc"):
+        required_bundles = _PACKAGE.V2_COREML_BUNDLES if is_v2 else _PACKAGE.COREML_BUNDLES
+        for name in required_bundles:
             if not (model / name).is_dir():
                 raise ValueError(f"Missing Core ML release model: {name}")
         name = f"onnxruntime-osx-{args.arch}-{ORT_VERSION}"
@@ -255,6 +298,10 @@ def main(argv: list[str] | None = None):
         if not _PREPARE.file_matches(runtime / f"lib/libonnxruntime.{ORT_VERSION}.dylib", ORT_LIBRARY[args.arch]):
             raise ValueError("Cached ONNX Runtime library SHA-256 mismatch")
         values["RAWLAB_ONNXRUNTIME_ROOT"] = str(runtime.resolve())
+    elif is_v2:
+        for name in _PACKAGE.V2_ONNX_FILES:
+            if not (model / name).is_file():
+                raise ValueError(f"Missing ONNX release model: {name}")
     output = os.environ.get("GITHUB_ENV")
     if output:
         with open(output, "a", encoding="utf-8") as stream:

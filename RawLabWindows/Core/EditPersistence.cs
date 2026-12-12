@@ -68,6 +68,9 @@ public sealed record AdjustmentSnapshot(
     public double? AIDenoiseBlend { get => aiDenoiseBlend; init => aiDenoiseBlend = value == 100.0 ? null : value; }
     [JsonIgnore]
     public double AIDenoiseStrength => AIDenoiseBlend ?? 100.0;
+    private readonly string? aiDenoiseMode;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AIDenoiseMode { get => aiDenoiseMode; init => aiDenoiseMode = value == "fast" ? null : value; }
     [JsonPropertyName("hdrCameraAI")]
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool HDRCameraAIEnabled { get; init; }
@@ -1162,6 +1165,7 @@ public sealed class EditStore : IDisposable
                     if (sEl.TryGetProperty("x3fMode", out var xm)) winSettings["X3fMode"] = xm.Clone();
                     if (sEl.TryGetProperty("aiDenoiseEnabled", out var ade)) winSettings["AIDenoiseEnabled"] = ade.Clone();
                     if (sEl.TryGetProperty("aiDenoiseBlend", out var adb)) winSettings["AIDenoiseBlend"] = adb.Clone();
+                    if (sEl.TryGetProperty("aiDenoiseMode", out var adm)) winSettings["AIDenoiseMode"] = adm.Clone();
                     if (sEl.TryGetProperty("hdrCameraAI", out var hca)) winSettings["hdrCameraAI"] = hca.Clone();
                     if (sEl.TryGetProperty("chromaNoiseReduction", out var cnr)) winSettings["DisplayChromaDenoise"] = cnr.Clone();
                     if (sEl.TryGetProperty("proRAWDecodeVersion", out var pdv)) winSettings["ProRAWDecodeVersion"] = pdv.Clone();

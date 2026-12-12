@@ -459,6 +459,7 @@ struct MacBatchSettingsSummaryView: View {
                 DisclosureGroup(L10n.text("降噪")) {
                     summary("AI 降噪", enabled(settings.aiDenoiseEnabled))
                     if settings.aiDenoiseEnabled {
+                        summary("AI 降噪模式", L10n.text(settings.aiDenoiseMode == .quality ? "极致细节" : "标准（极速）"))
                         summary("AI 降噪强度", number(settings.aiDenoiseStrength) + "%")
                     }
                     summary("RAW 降噪", number(settings.rawNoiseReduction))

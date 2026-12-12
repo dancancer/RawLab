@@ -161,17 +161,21 @@ std::string sourceIdentityKey(const std::string& path, void (*checkpoint)()) {
 }
 
 std::string rawCacheKeyFromIdentity(const std::string& sourceIdentity, const std::string& modelDigest, int backend,
-                                    bool legacySonyCrop) {
+                                    bool legacySonyCrop, const std::string& engineTag) {
     if (!validKey(modelDigest) || !validKey(sourceIdentity)) throw std::invalid_argument("invalid AI cache digest");
     Json key = {{"source", sourceIdentity},
         {"model", modelDigest}, {"backend", backend}, {"protocol", "rawlab-dualdn-v1"},
         {"decoder", "rawlab-bayer-v3"}, {"noise", noiseProtocol}};
     if (legacySonyCrop) key["legacySonyCrop"] = true;
+    if (!engineTag.empty()) {
+        key["protocol"] = "rawlab-ai-denoise-v2";
+        key["engine"] = engineTag;
+    }
     return digestJson(key);
 }
 
-std::string rawCacheKey(const std::string& path, const std::string& modelDigest, int backend, bool legacySonyCrop) {
-    return rawCacheKeyFromIdentity(sourceIdentityKey(path), modelDigest, backend, legacySonyCrop);
+std::string rawCacheKey(const std::string& path, const std::string& modelDigest, int backend, bool legacySonyCrop, const std::string& engineTag) {
+    return rawCacheKeyFromIdentity(sourceIdentityKey(path), modelDigest, backend, legacySonyCrop, engineTag);
 }
 
 std::string rgbCacheKey(const std::string& rawKey, const RAWProcessOptions& options) {

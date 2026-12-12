@@ -117,7 +117,141 @@ ModelPackage rebasePackage(const ModelPackage& stored, const std::filesystem::pa
     for (auto& path : out.coreMLPaths) path = re(path);
     out.blindRGBPath = re(out.blindRGBPath);
     out.blindRGBCoreMLPath = re(out.blindRGBCoreMLPath);
+    out.anselCoarseBayerPath = re(out.anselCoarseBayerPath);
+    out.anselCoarseXTransPath = re(out.anselCoarseXTransPath);
+    out.anselFinePath = re(out.anselFinePath);
+    out.anselCoarseBayerCoreMLPath = re(out.anselCoarseBayerCoreMLPath);
+    out.anselCoarseXTransCoreMLPath = re(out.anselCoarseXTransCoreMLPath);
+    out.anselFineCoreMLPath = re(out.anselFineCoreMLPath);
     return out;
+}
+
+std::string verifiedOnnxFile(const std::filesystem::path& root, const nlohmann::json& graph, const std::string& expectedName) {
+    namespace fs = std::filesystem;
+    if (graph.at("file") != expectedName || !graph.at("bytes").is_number_unsigned())
+        throw std::invalid_argument("Invalid AI ONNX graph filename or size: " + expectedName);
+    const auto file = root / expectedName;
+    const auto bytes = graph.at("bytes").get<uint64_t>();
+    if (bytes == 0 || bytes > 512 * 1024 * 1024 || fs::is_symlink(file) ||
+        !fs::is_regular_file(file) || fs::file_size(file) != bytes || sha256File(file.u8string()) != graph.at("sha256"))
+        throw std::invalid_argument("AI ONNX graph SHA-256/size mismatch: " + expectedName);
+    return file.u8string();
+}
+
+void verifiedLicenseFile(const std::filesystem::path& root, const std::string& fileName, const char* expectedSha256) {
+    namespace fs = std::filesystem;
+    const auto file = root / fileName;
+    if (fs::is_symlink(file) || !fs::is_regular_file(file) || sha256File(file.u8string()) != expectedSha256)
+        throw std::invalid_argument("AI model license SHA-256 mismatch: " + fileName);
+}
+
+ModelPackage validateUnifiedV2Package(const std::filesystem::path& root, const std::filesystem::path& manifestPath,
+                                      const nlohmann::json& manifest) {
+    if (manifest.at("format_version") != 2 || manifest.at("model_id") != "rawlab-scheme1-v2")
+        throw std::invalid_argument("Unsupported AI model v2 protocol");
+    ModelPackage result;
+    result.protocol = PackageProtocol::UnifiedV2;
+    result.modelID = manifest.at("model_id");
+    result.digest = sha256File(manifestPath.u8string());
+
+    // 1. Ansel MSUNet Large FP16-480
+    const auto& ansel = manifest.at("ansel");
+    if (ansel.at("model_id") != "ansel-msunet-large-v1" ||
+        ansel.at("source_revision") != anselSourceRevision ||
+        ansel.at("weights_sha256") != anselWeightsSHA256 ||
+        ansel.at("tile_size") != 480 || ansel.at("core") != 384 || ansel.at("halo") != 48 ||
+        ansel.at("bayer_bin") != 4 || ansel.at("xtrans_bin") != 6 ||
+        ansel.at("coarse_bayer_size") != 120 || ansel.at("coarse_xtrans_size") != 80 ||
+        ansel.at("sigma_scale") != 1.0 ||
+        ansel.at("fuse_scales") != nlohmann::json({16, 32, 64}) ||
+        ansel.at("license_file") != "Ansel-LICENSE.txt" ||
+        ansel.at("license_sha256") != anselLicenseSHA256)
+        throw std::invalid_argument("Unsupported Ansel model protocol");
+    verifiedLicenseFile(root, "Ansel-LICENSE.txt", anselLicenseSHA256);
+    result.anselTileSize = 480;
+    result.anselHalo = 48;
+    result.anselBayerBin = 4;
+    result.anselXTransBin = 6;
+    result.anselCoarseBayerSize = 120;
+    result.anselCoarseXTransSize = 80;
+    result.anselSigmaScale = 1.0f;
+    bool hasAnselGraph = false;
+    if (ansel.contains("onnx")) {
+        const auto& onnx = ansel.at("onnx");
+        result.anselCoarseBayerPath = verifiedOnnxFile(root, onnx.at("coarse_bayer"), "ansel_coarse_bayer.onnx");
+        result.anselCoarseXTransPath = verifiedOnnxFile(root, onnx.at("coarse_xtrans"), "ansel_coarse_xtrans.onnx");
+        result.anselFinePath = verifiedOnnxFile(root, onnx.at("fine"), "ansel_fine.onnx");
+        hasAnselGraph = true;
+    }
+    if (ansel.contains("coreml")) {
+        const auto& ml = ansel.at("coreml");
+        if (ml.at("format") != "mlmodelc" || ml.at("precision") != "float16")
+            throw std::invalid_argument("Unsupported Ansel Core ML precision");
+        result.anselCoarseBayerCoreMLPath = nativeModelPath(root, ml.at("coarse_bayer"), "ansel_coarse_bayer");
+        result.anselCoarseXTransCoreMLPath = nativeModelPath(root, ml.at("coarse_xtrans"), "ansel_coarse_xtrans");
+        result.anselFineCoreMLPath = nativeModelPath(root, ml.at("fine"), "ansel_fine");
+        hasAnselGraph = true;
+    }
+    if (!hasAnselGraph) throw std::invalid_argument("Ansel section missing both ONNX and Core ML graphs");
+
+    // 2. DualDn RAW-Only FP16-320
+    const auto& dualdn = manifest.at("dualdn_raw");
+    if (dualdn.at("model_id") != "dualdn-big-raw-only-v2" ||
+        dualdn.at("source_revision") != dualdnSourceRevision ||
+        dualdn.at("weights_sha256") != dualdnWeightsSHA256 ||
+        dualdn.at("tile_size") != 320 || dualdn.at("core") != 256 || dualdn.at("halo") != 32 ||
+        dualdn.at("packed_order") != nlohmann::json({"R", "G_top", "G_bottom", "B"}) ||
+        dualdn.at("input_floor") != 1e-8 || dualdn.at("variance_floor") != 1e-7 ||
+        dualdn.at("sigma_semantics") != "variance" ||
+        dualdn.at("license_file") != "DualDn-LICENSE.txt" ||
+        dualdn.at("license_sha256") != dualdnLicenseSHA256)
+        throw std::invalid_argument("Unsupported DualDn RAW-only v2 protocol");
+    verifiedLicenseFile(root, "DualDn-LICENSE.txt", dualdnLicenseSHA256);
+    result.tileSize = 320;
+    result.rawTileSize = 320;
+    result.rawHalo = 32;
+    bool hasRawGraph = false;
+    if (dualdn.contains("onnx")) {
+        result.paths[0] = verifiedOnnxFile(root, dualdn.at("onnx"), "raw.onnx");
+        hasRawGraph = true;
+    }
+    if (dualdn.contains("coreml")) {
+        const auto& ml = dualdn.at("coreml");
+        if (ml.at("format") != "mlmodelc" || ml.at("precision") != "float16")
+            throw std::invalid_argument("Unsupported DualDn Core ML precision");
+        result.coreMLPaths[0] = nativeModelPath(root, ml, "raw");
+        hasRawGraph = true;
+    }
+    if (!hasRawGraph) throw std::invalid_argument("DualDn RAW section missing both ONNX and Core ML graphs");
+
+    // 3. NAFNet-SIDD-width32 FP16-512 (Scene RGB / Non-CFA)
+    const auto& blind = manifest.at("blind_rgb");
+    if (blind.at("model_id") != "nafnet-sidd-w32-v2" ||
+        blind.at("protocol") != "rawlab-scene-rgb-v2" ||
+        blind.at("weights_sha256") != nafnetWeightsSHA256 ||
+        blind.at("tile_size") != 512 || blind.at("core") != 448 || blind.at("halo") != 32 ||
+        blind.at("input") != "encoded_rgb" || blind.at("output") != "denoised_rgb" ||
+        blind.at("license_file") != "NAFNet-LICENSE.txt" ||
+        blind.at("license_sha256") != nafnetLicenseSHA256)
+        throw std::invalid_argument("Unsupported NAFNet scene RGB v2 protocol");
+    verifiedLicenseFile(root, "NAFNet-LICENSE.txt", nafnetLicenseSHA256);
+    result.blindRGBTileSize = 512;
+    result.blindRGBHalo = 32;
+    bool hasBlindGraph = false;
+    if (blind.contains("onnx")) {
+        result.blindRGBPath = verifiedOnnxFile(root, blind.at("onnx"), "blind_rgb.onnx");
+        hasBlindGraph = true;
+    }
+    if (blind.contains("coreml")) {
+        const auto& ml = blind.at("coreml");
+        if (ml.at("format") != "mlmodelc" || ml.at("precision") != "float16")
+            throw std::invalid_argument("Unsupported NAFNet Core ML precision");
+        result.blindRGBCoreMLPath = nativeModelPath(root, ml, "blind_rgb");
+        hasBlindGraph = true;
+    }
+    if (!hasBlindGraph) throw std::invalid_argument("Scene RGB section missing both ONNX and Core ML graphs");
+
+    return result;
 }
 }
 
@@ -129,6 +263,9 @@ static ModelPackage validateModelPackage(const std::string& directory) {
         throw std::invalid_argument("Missing or oversized DualDn manifest");
     std::ifstream input(path);
     const auto manifest = nlohmann::json::parse(input);
+    if (manifest.value("protocol", std::string()) == "rawlab-ai-denoise-v2") {
+        return validateUnifiedV2Package(root, path, manifest);
+    }
     const nlohmann::json isp = {{"demosaic", "AHD"}, {"gamma", "Rec709"},
                                {"reference", "D65"}, {"alpha", 0}, {"bgu", false}};
     if (manifest.at("format_version") != 1 || manifest.at("protocol") != "rawlab-dualdn-v1" ||
@@ -142,7 +279,10 @@ static ModelPackage validateModelPackage(const std::string& directory) {
         manifest.at("sigma_semantics") != "variance" || manifest.at("isp") != isp)
         throw std::invalid_argument("Unsupported DualDn model protocol");
     ModelPackage result;
+    result.protocol = PackageProtocol::DualDnV1;
     result.modelID = manifest.at("model_id"); result.tileSize = 640;
+    result.rawTileSize = 640; result.rawHalo = 128;
+    result.blindRGBTileSize = 640; result.blindRGBHalo = 64;
     // 路径字符串供 UTF-8 接口读取，不能经过 Windows 本地代码页。
     result.digest = sha256File(path.u8string());
     const char* names[] = {"raw", "isp", "rgb"};

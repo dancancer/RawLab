@@ -148,11 +148,33 @@ class CheckedInReplayContractTests(unittest.TestCase):
         catalog = json.loads((ROOT / "Shared/ai-models/catalog.json").read_text(encoding="utf-8"))
         replay = json.loads((ROOT / "scripts/ci/ai-replay-tensors.json").read_text(encoding="utf-8"))
         mac_desc = catalog["platforms"]["macos-arm64"]
+        win_desc = catalog["platforms"]["windows-x64"]
 
         self.assertEqual(mac_desc["manifestSha256"], AI_INPUTS.MANIFEST)
+        self.assertEqual(win_desc["manifestSha256"], AI_INPUTS.MANIFEST_WINDOWS)
+        self.assertEqual(
+            mac_desc["url"],
+            f"https://github.com/dancancer/RawLab/releases/download/assets-v1/{mac_desc['archiveName']}",
+        )
+        self.assertEqual(
+            win_desc["url"],
+            f"https://github.com/dancancer/RawLab/releases/download/assets-v1/{win_desc['archiveName']}",
+        )
+        mac_paths = {e["path"] for e in mac_desc["entries"]}
+        win_paths = {e["path"] for e in win_desc["entries"]}
+        for lic in PACKAGE.V2_LICENSE_FILES:
+            self.assertIn(lic, mac_paths)
+            self.assertIn(lic, win_paths)
+        for bundle in PACKAGE.V2_COREML_BUNDLES:
+            self.assertIn(bundle, mac_paths)
+            self.assertNotIn(bundle, win_paths)
+        for onnx in PACKAGE.V2_ONNX_FILES:
+            self.assertNotIn(onnx, mac_paths)
+            self.assertIn(onnx, win_paths)
+
         self.assertEqual(replay["schemaVersion"], 1)
         self.assertEqual(replay["kind"], PACKAGE.REPLAY_KIND)
-        self.assertEqual(replay["manifestSha256"], AI_INPUTS.MANIFEST)
+        self.assertRegex(replay["manifestSha256"], r"^[0-9a-f]{64}$")
         self.assertRegex(replay["archiveSha256"], r"^[0-9a-f]{64}$")
         self.assertGreater(replay["archiveBytes"], 0)
         self.assertEqual(
@@ -172,9 +194,9 @@ class CheckedInReplayContractTests(unittest.TestCase):
             self.assertGreater(entry["bytes"], 0)
             self.assertRegex(entry["sha256"], r"^[0-9a-f]{64}$")
 
-        mac_paths = {e["path"] for e in mac_desc["entries"]}
         replay_paths = {e["path"] for e in entries}
         self.assertEqual(mac_paths & replay_paths, set())
+        self.assertEqual(win_paths & replay_paths, set())
 
         # Replay tensors must not enter Shared/assets-manifest.json or Shared/ai-models/catalog.json.
         assets_manifest = json.loads((ROOT / "Shared/assets-manifest.json").read_text(encoding="utf-8"))

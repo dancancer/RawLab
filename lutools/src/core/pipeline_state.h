@@ -60,6 +60,7 @@ struct PipelineEditState {
     bool curveApplyToLuminosity = false;
     ToneCurveParametricConfig parametricCurve{};
     float aiDenoiseBlend = 1.0f;
+    uint8_t aiDenoiseMode = 0; // 0 = fast, 1 = quality
     bool hasCommittedEditState = false;
     bool retainCachesAcrossExactRender = false;
     uint64_t editStateRevision = 0;

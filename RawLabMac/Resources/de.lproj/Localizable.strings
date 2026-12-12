@@ -33,6 +33,7 @@
 "AI 降噪暂不支持复制。请选择自定义范围，只复制其他调整。" = "KI-Entrauschen kann noch nicht kopiert werden. Wähle Benutzerdefiniert, um andere Anpassungen zu kopieren.";
 "AI 降噪模型管理" = "KI-Entrauschungsmodellpaket";
 "AI 降噪模型许可" = "Lizenzen für KI-Entrauschungsmodelle";
+"AI 降噪模式" = "KI-Entrauschungsmodus";
 "AI 降噪结果连续未就绪，请重试。" = "Das KI-Entrauschungsergebnis ist weiterhin nicht verfügbar. Bitte erneut versuchen.";
 "AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。" = "KI-Entrauschen erfordert eine Apple-Silicon-GPU und macOS 14.4 oder neuer.";
 "AI 降噪（实验）" = "KI-Entrauschen (experimentell)";
@@ -807,6 +808,8 @@
 "来源：%@" = "Quelle: %@";
 "来源：%@ · %@ 项调整" = "Quelle: %@ · %@ Anpassungen";
 "极简禅意 · 日系街拍" = "Minimalistisches Zen · japanische Streetfotografie";
+"极致细节" = "Maximale Details";
+"极致细节模式用于 Bayer RAW，速度较慢但细节更细腻；其他格式自动使用极速模型。" = "Der Modus „Maximale Details“ gilt für Bayer-RAW (langsamer, feinere Details); andere Formate nutzen automatisch das schnelle Modell.";
 "染料鲜艳度" = "Farbstoff-Dynamik";
 "柔光" = "Bloom";
 "柔光半径" = "Bloom-Radius";
@@ -827,6 +830,7 @@
 "查看调整范围" = "Anpassungsumfang anzeigen";
 "标准" = "Standard";
 "标准显影" = "Standardentwicklung";
+"标准（极速）" = "Standard (Schnell)";
 "校正后裁去空白边缘" = "Leere Ränder nach der Korrektur beschneiden";
 "核对 DNG 文件" = "DNG-Dateien prüfen";
 "核对 DNG 文件保存结果" = "Gespeicherte DNG-Dateien prüfen";
