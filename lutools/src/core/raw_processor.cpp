@@ -168,19 +168,57 @@ private:
     std::vector<uint16_t> backup_;
 };
 
-// 捕获锐化的过曝保护按传感器真实饱和判定：rawdata 中未减黑电平、未乘白平衡的 CFA 样本达到 LibRaw 的
-// 白电平 rawdata.color.maximum（LibRaw 把它映射到满幅，adjust_maximum_thr = 0 时不再按数据下调）即视为饱和。
-// CFA 只有这一个白电平：DNG 的 WhiteLevel 已并入 maximum，各通道的 dng_whitelevel 只用于 LinearRaw；
-// linear_max 是“高光线性上限”（Sony 为 15360，低于白电平 16383；Nikon 由 LibRaw 按 maximum/1.07 估出），不是饱和点。
-// 已知局限：索尼有损压缩 ARW 把饱和样本解成低于 maximum 的曲线码（样本中为 16372），只有边缘处的量化过冲会达到 maximum。
+// 捕获锐化的过曝保护按传感器真实饱和判定：rawdata 中未减黑电平、未乘白平衡的 CFA 样本
+// 达到 maximum − 0.5% ×（maximum − 该样本的黑电平）即视为饱和。maximum 是 LibRaw 映射到满幅的白电平
+// rawdata.color.maximum（adjust_maximum_thr = 0，不按数据下调）。CFA 只有这一个白电平：DNG 的 WhiteLevel 已并入
+// maximum，各通道的 dng_whitelevel 只用于 LinearRaw；linear_max 是“高光线性上限”（Sony 为 15360；Nikon 由 LibRaw
+// 按 maximum/1.07 估出），不是饱和点。0.5% 的余量覆盖饱和样本落在 maximum 之下的格式：索尼有损压缩 ARW 把
+// 饱和解成曲线码 16372（14 位、黑电平 512 时阈值约 16304）；饱和点比余量更低的机型不在此列（本地样本 Canon R7
+// ISO 100 红通道停在 16283），留给按文件检测饱和平台的后续工作。黑电平与 LibRaw 减黑时一致：black + cblack[颜色]
+// + cblack[6 + (row % cblack[4]) * cblack[5] + col % cblack[5]]（有图案时），颜色按 unpack 时的 CFA 排列
+// （rawdata.iparams；dcraw_process 之后 idata.filters 已被改写）。
 // 像素与原始样本按 raw2image 的映射对应：(row + top_margin, col + left_margin)。一个像素的 3×3 邻域内
 // 任一样本饱和就记为过曝：Bayer 与 X-Trans 的任意 3×3 窗口都包含三种颜色，去马赛克重建该像素至少用到这些样本；
 // 之后在锐化阶段再外扩 3 像素。亮但未饱和的颜色（LibRaw 高光混合门槛以上）照常锐化。
+class SensorSaturation {
+public:
+    explicit SensorSaturation(const libraw_data_t& data)
+        : color_(data.rawdata.color), cfa_(data.rawdata.iparams), white_(data.rawdata.color.maximum),
+          patternRows_(color_.cblack[4]), patternCols_(color_.cblack[5]) {
+        if (!patternRows_ || !patternCols_) patternRows_ = patternCols_ = 0;
+        if (uint64_t(patternRows_) * patternCols_ > LIBRAW_CBLACK_SIZE - 6) return;
+        int64_t minBlack = *std::min_element(color_.cblack, color_.cblack + 4);
+        if (patternRows_)
+            minBlack += *std::min_element(color_.cblack + 6, color_.cblack + 6 + patternRows_ * patternCols_);
+        minBlack += color_.black;
+        valid_ = white_ > 0 && (cfa_.filters > 1000 || cfa_.filters == 9);
+        // 黑电平最低时阈值最低：低于它的样本直接跳过。
+        lowest_ = (199 * white_ + minBlack + 199) / 200;
+    }
+    bool valid() const { return valid_; }
+    // sample ≥ maximum − (maximum − black) / 200，整数比较避免舍入。
+    bool operator()(uint16_t sample, int row, int col) const {
+        if (sample < lowest_) return false;
+        const int color = cfa_.filters == 9 ? cfa_.xtrans[row % 6][col % 6]
+                                            : int(cfa_.filters >> ((((row << 1) & 14) | (col & 1)) << 1) & 3);
+        int64_t black = int64_t(color_.black) + color_.cblack[color];
+        if (patternRows_) black += color_.cblack[6 + (row % patternRows_) * patternCols_ + col % patternCols_];
+        return 200 * int64_t(sample) + white_ - black >= 200 * white_;
+    }
+private:
+    const libraw_colordata_t& color_;
+    const libraw_iparams_t& cfa_;
+    int64_t white_;
+    unsigned patternRows_, patternCols_;
+    int64_t lowest_ = 0;
+    bool valid_ = false;
+};
+
 bool buildSensorClipMask(const libraw_data_t& data, int width, int height, CaptureClipMask& mask) {
     const auto& sizes = data.sizes;
     const uint16_t* raw = data.rawdata.raw_image;
-    const unsigned white = data.rawdata.color.maximum;
-    if (!raw || white == 0 || width <= 0 || height <= 0 || sizes.raw_pitch % sizeof(uint16_t) ||
+    const SensorSaturation saturated(data);
+    if (!raw || !saturated.valid() || width <= 0 || height <= 0 || sizes.raw_pitch % sizeof(uint16_t) ||
         sizes.raw_pitch / sizeof(uint16_t) < sizes.raw_width ||
         uint64_t(sizes.left_margin) + uint64_t(width) > sizes.raw_width ||
         uint64_t(sizes.top_margin) + uint64_t(height) > sizes.raw_height)
@@ -195,7 +233,7 @@ bool buildSensorClipMask(const libraw_data_t& data, int width, int height, Captu
                 if (row < 0 || row >= height) continue;
                 const uint16_t* samples = raw + (size_t(row) + sizes.top_margin) * pitch + sizes.left_margin;
                 for (int x = 0; x < width; ++x) {
-                    if (samples[x] < white) continue;
+                    if (!saturated(samples[x], int(row), x)) continue;
                     for (int xx = std::max(0, x - 1); xx <= std::min(width - 1, x + 1); ++xx) target->set(xx, int(y));
                 }
             }

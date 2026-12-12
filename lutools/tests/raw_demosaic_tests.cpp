@@ -158,6 +158,76 @@ std::vector<uint8_t> blendSet(const std::string& path, int& width, int& height) 
     return set;
 }
 
+// 合成 DNG 的白电平 65535、黑电平 0：按 maximum − 0.5% ×（maximum − black）算出的最低饱和码。
+constexpr uint16_t kSaturationCode = 65208;
+static_assert(200 * int64_t(kSaturationCode) + 65535 >= 200 * int64_t(65535) &&
+              200 * int64_t(kSaturationCode - 1) + 65535 < 200 * int64_t(65535), "margin code");
+
+bool inClipDisk(int x, int y) {
+    const double dx = x - 190, dy = y - 128;
+    return dx * dx + dy * dy < 40 * 40;
+}
+
+struct ClipGuardResult {
+    size_t saturated = 0, guarded = 0, region = 0, regionBlended = 0, regionChanged = 0;
+};
+
+// 写出 CFA、v4 开/关各解码一次：报告的过曝像素必须正好是 3×3 邻域内有饱和样本的像素，外扩 3 像素内逐位不变，
+// 远处纹理照常锐化；另统计左侧区域内部（离边界 8 像素以上）被锐化的像素。
+// 处理器在临时文件之后构造、先析构：Windows 上文件仍被打开时删不掉。
+ClipGuardResult checkClipGuard(const std::string& name, const std::vector<uint16_t>& cfa, int width, int height,
+                               int regionEnd, bool withBlend) {
+    TempFile file(name);
+    rawlab::quality::writeCfaDng(file.path, cfa, width, height);
+    RAWProcessor processor;
+    requirePass(processor.loadFile(file.path.u8string()) == ErrorCode::Success, "load clipped Bayer scene");
+    const auto off = process(processor, v4Options(false));
+    const auto on = process(processor, v4Options(true));
+    const auto report = processor.getCaptureSharpeningReport();
+    requirePass(width == on.width && height == on.height, "synthetic scene is not rotated");
+    ClipGuardResult result;
+    std::vector<uint8_t> saturated(cfa.size(), 0);
+    for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
+        bool any = false;
+        for (int yy = std::max(0, y - 1); yy <= std::min(height - 1, y + 1); ++yy)
+            for (int xx = std::max(0, x - 1); xx <= std::min(width - 1, x + 1); ++xx)
+                any = any || cfa[size_t(yy) * width + xx] >= kSaturationCode;
+        saturated[size_t(y) * width + x] = any;
+        result.saturated += any;
+    }
+    requirePass(report.applied && report.clippedPixels == result.saturated,
+                "the stage guards exactly the pixels with a saturated raw sample in their 3x3 neighbourhood");
+    std::vector<uint8_t> blended;
+    if (withBlend) {
+        int blendWidth = 0, blendHeight = 0;
+        blended = blendSet(file.path.u8string(), blendWidth, blendHeight);
+        requirePass(blendWidth == width && blendHeight == height, "blend reference has the same geometry");
+    }
+    size_t guardedChanged = 0, changedFar = 0;
+    for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
+        bool nearClip = false;
+        for (int dy = -3; dy <= 3 && !nearClip; ++dy) for (int dx = -3; dx <= 3 && !nearClip; ++dx) {
+            const int xx = x + dx, yy = y + dy;
+            nearClip = dx * dx + dy * dy <= 9 && xx >= 0 && yy >= 0 && xx < width && yy < height && saturated[size_t(yy) * width + xx];
+        }
+        const size_t i = size_t(y) * width + x;
+        const bool same = std::memcmp(&on.pixels[i], &off.pixels[i], sizeof(RGB)) == 0;
+        if (nearClip) { ++result.guarded; guardedChanged += !same; }
+        else if (!same) ++changedFar;
+        if (x >= 8 && x < regionEnd - 8 && y >= 8 && y < height - 8) {
+            ++result.region;
+            result.regionBlended += withBlend && blended[i];
+            result.regionChanged += !same;
+        }
+    }
+    std::cout << "clip guard: saturated " << result.saturated << ", guarded " << result.guarded << ", changed far "
+              << changedFar << "; region " << result.region << ", blended " << result.regionBlended << ", sharpened "
+              << result.regionChanged << '\n';
+    requirePass(guardedChanged == 0, "no pixel within 3 px of a saturated raw sample changes");
+    requirePass(result.guarded > result.saturated && changedFar > 1000, "guard is local; texture elsewhere is sharpened");
+    return result;
+}
+
 void captureSharpeningScope() {
     using detail::captureSharpeningSource;
     requirePass(captureSharpeningSource(true, false, false) && captureSharpeningSource(false, true, false),
@@ -220,11 +290,11 @@ void captureSharpeningChecks(const std::string& linearPath) {
     requirePass(identical(process(processor, aiOn), aiPlain) && !processor.getCaptureSharpeningReport().eligible,
                 "an active AI Bayer replacement skips the stage");
 
-    // 过曝保护只看传感器真实饱和。左侧暖色纹理平衡后 R > 1，落在 LibRaw 高光混合门槛之上，但原始样本都低于白电平，
-    // 必须照常锐化；右侧圆盘的原始样本全部达到白电平：3×3 邻域内有饱和样本的像素再外扩 3 像素，与关闭时逐位相同。
+    // 过曝保护只看传感器真实饱和。场景一：左侧暖色纹理平衡后 R > 1，落在 LibRaw 高光混合门槛之上，但原始样本都
+    // 低于白电平，必须照常锐化；右侧圆盘的原始样本全部达到白电平。
     const auto base = q::detail::naturalTexture();
     const int width = base.width, height = base.height;
-    constexpr int kWarmEnd = 112, kDiskX = 190, kDiskY = 128, kDiskRadius = 40;
+    constexpr int kWarmEnd = 112;
     constexpr std::array<double, 3> kWarmLow{1.3, .45, .25}, kWarmSpan{.45, .35, .25};
     constexpr double kNoiseA = (.02 * .02 - .004 * .004) / .18, kNoiseB = .004 * .004;
     std::vector<uint16_t> cfa(size_t(width) * height);
@@ -232,59 +302,40 @@ void captureSharpeningChecks(const std::string& linearPath) {
     for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
         const size_t i = size_t(y) * width + x;
         const int c = q::cfaChannel(x, y);
-        const double dx = x - kDiskX, dy = y - kDiskY;
-        if (dx * dx + dy * dy < kDiskRadius * kDiskRadius) { cfa[i] = 65535; continue; }
+        if (inClipDisk(x, y)) { cfa[i] = 65535; continue; }
         const double t = base.balanced[i][size_t(c)] / q::kMaxSceneBalanced;
         const double balanced = x < kWarmEnd ? kWarmLow[size_t(c)] + kWarmSpan[size_t(c)] * t : base.balanced[i][size_t(c)];
         const double raw = balanced * q::kAsShotNeutral[size_t(c)];
         // 未饱和区域的样本上限 0.95，饱和样本只来自圆盘。
         cfa[i] = q::detail::encodeSample(std::clamp(raw + std::sqrt(kNoiseA * raw + kNoiseB) * noise.normal(), 0., .95));
     }
-    TempFile clipped("clipped.dng");
-    q::writeCfaDng(clipped.path, cfa, width, height);
-    requirePass(processor.loadFile(clipped.path.u8string()) == ErrorCode::Success, "load clipped Bayer scene");
-    const auto clipOff = process(processor, v4Options(false));
-    const auto clipOn = process(processor, v4Options(true));
-    const auto clipReport = processor.getCaptureSharpeningReport();
-    requirePass(width == clipOn.width && height == clipOn.height, "synthetic scene is not rotated");
-    std::vector<uint8_t> saturated(cfa.size(), 0);
-    size_t saturatedCount = 0;
+    const auto warm = checkClipGuard("clipped.dng", cfa, width, height, kWarmEnd, true);
+    requirePass(warm.saturated > 4000, "the white disk is marked");
+    requirePass(warm.regionBlended * 10 >= warm.region * 9, "the warm region is above LibRaw's highlight blend threshold");
+    requirePass(warm.regionChanged > 1000, "bright unclipped colours above the blend threshold are sharpened");
+
+    // 场景二：右侧圆盘停在 maximum 之下的平台码（像索尼有损压缩把饱和解成 16372），落在 0.5% 余量内，必须保护；
+    // 左侧明亮纹理的样本最高只到余量下沿之下一个码，必须照常锐化。
+    constexpr uint16_t kPlateau = 65490, kBelowMargin = kSaturationCode - 1;
+    constexpr double kLowNoiseA = (.006 * .006 - .001 * .001) / .18, kLowNoiseB = .001 * .001;
+    double brightest = 0;
+    for (int y = 0; y < height; ++y) for (int x = 0; x < kWarmEnd; ++x)
+        brightest = std::max(brightest, base.balanced[size_t(y) * width + x][size_t(q::cfaChannel(x, y))]);
+    size_t nearMargin = 0;
     for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
-        bool any = false;
-        for (int yy = std::max(0, y - 1); yy <= std::min(height - 1, y + 1); ++yy)
-            for (int xx = std::max(0, x - 1); xx <= std::min(width - 1, x + 1); ++xx) any = any || cfa[size_t(yy) * width + xx] == 65535;
-        saturated[size_t(y) * width + x] = any;
-        saturatedCount += any;
-    }
-    requirePass(clipReport.applied && clipReport.clippedPixels == saturatedCount && saturatedCount > 4000,
-                "the stage guards exactly the pixels with a saturated raw sample in their 3x3 neighbourhood");
-    int blendWidth = 0, blendHeight = 0;
-    const auto blended = blendSet(clipped.path.u8string(), blendWidth, blendHeight);
-    requirePass(blendWidth == width && blendHeight == height, "blend reference has the same geometry");
-    size_t warm = 0, warmBlended = 0, warmChanged = 0, guarded = 0, guardedChanged = 0, changedFar = 0;
-    for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
-        bool nearClip = false;
-        for (int dy = -3; dy <= 3 && !nearClip; ++dy) for (int dx = -3; dx <= 3 && !nearClip; ++dx) {
-            const int xx = x + dx, yy = y + dy;
-            nearClip = dx * dx + dy * dy <= 9 && xx >= 0 && yy >= 0 && xx < width && yy < height && saturated[size_t(yy) * width + xx];
-        }
         const size_t i = size_t(y) * width + x;
-        const bool same = std::memcmp(&clipOn.pixels[i], &clipOff.pixels[i], sizeof(RGB)) == 0;
-        if (nearClip) { ++guarded; guardedChanged += !same; }
-        else if (!same) ++changedFar;
-        // 暖色区内部（离边界 8 像素以上）。
-        if (x >= 8 && x < kWarmEnd - 8 && y >= 8 && y < height - 8) {
-            ++warm;
-            warmBlended += blended[i];
-            warmChanged += !same;
-        }
+        const int c = q::cfaChannel(x, y);
+        if (inClipDisk(x, y)) { cfa[i] = kPlateau; continue; }
+        const double t = base.balanced[i][size_t(c)] / brightest;
+        const double raw = x < kWarmEnd ? .74 + .28 * t : base.balanced[i][size_t(c)] * q::kAsShotNeutral[size_t(c)];
+        const double sample = raw + std::sqrt(kLowNoiseA * raw + kLowNoiseB) * noise.normal();
+        cfa[i] = std::min(kBelowMargin, q::detail::encodeSample(std::clamp(sample, 0., 1.)));
+        nearMargin += x < kWarmEnd && cfa[i] + 328 >= kSaturationCode;
     }
-    std::cout << "clip guard: saturated " << saturatedCount << ", guarded " << guarded << ", changed far " << changedFar
-              << "; warm " << warm << ", blended " << warmBlended << ", sharpened " << warmChanged << '\n';
-    requirePass(guardedChanged == 0, "no pixel within 3 px of a saturated raw sample changes");
-    requirePass(warmBlended * 10 >= warm * 9, "the warm region is above LibRaw's highlight blend threshold");
-    requirePass(warmChanged > 1000, "bright unclipped colours above the blend threshold are sharpened");
-    requirePass(guarded > saturatedCount && changedFar > 1000, "guard is local; texture elsewhere is sharpened");
+    requirePass(nearMargin > 100, "the bright texture reaches the 0.5 % band just below the margin");
+    const auto margin = checkClipGuard("plateau.dng", cfa, width, height, kWarmEnd, false);
+    requirePass(margin.saturated > 4000, "a plateau inside the margin below maximum is marked");
+    requirePass(margin.regionChanged > 1000, "bright texture just outside the margin is sharpened");
 
     requirePass(processor.loadFile(linearPath) == ErrorCode::Success, "load LinearRaw");
     requirePass(identical(process(processor, v4Options(true)), process(processor, v4Options(false))) &&
