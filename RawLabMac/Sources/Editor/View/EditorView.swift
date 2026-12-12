@@ -615,9 +615,18 @@ struct EditorView: View {
                     Picker(L10n.text("处理版本"), selection: $model.settings.processing) {
                         Text(L10n.text("处理 v1（旧版）")).tag(ProcessingIdentity.legacy)
                         Text(L10n.text("处理 v2")).tag(ProcessingIdentity.c5)
-                        Text(L10n.text("处理 v3")).tag(ProcessingIdentity.current)
+                        Text(L10n.text("处理 v3")).tag(ProcessingIdentity.v3)
+                        Text(L10n.text("处理 v4")).tag(ProcessingIdentity.v4)
                     }.id(localizationLocale.identifier).accessibilityIdentifier("processing.version")
                         .disabled(model.geometryDraft != nil)
+                    if model.showsRawDetailToggle {
+                        Toggle(L10n.text("RAW 细节优化"), isOn: Binding(get: { model.settings.rawDetail }, set: model.setRawDetail))
+                            .disabled(!model.canToggleRawDetail)
+                            .accessibilityIdentifier("processing.rawDetail")
+                        Text(L10n.text(model.settings.activeAIDenoise ? "AI 降噪开启时不生效。" : "恢复镜头和传感器损失的细节，让焦内更清晰。"))
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("processing.rawDetail.caption")
+                    }
                     if let status = model.processingMigrationStatus {
                         Text(L10n.text(status)).font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

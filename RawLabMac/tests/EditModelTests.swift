@@ -179,6 +179,91 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         print("PASS: Real RAW unversioned restore, explicit conversion, original-cache isolation and legacy save/reopen")
     }
 
+    // RAW 细节优化开关的显示条件、AI 降噪时禁用，以及中性参考帧缓存键随 rawDetail 变化。
+    static func rawDetailToggleChecks(root: URL) throws {
+        let editor = EditorModel(lookDirectory: root.appendingPathComponent("detail-looks"),
+                                 editDirectory: root.appendingPathComponent("detail-edits"),
+                                 batchDirectory: root.appendingPathComponent("detail-batch"))
+        editor.updatingMetadata = true
+        editor.file = root.appendingPathComponent("detail.ARW")
+        editor.settings = Adjustments()
+        editor.updatingMetadata = false
+        try check(editor.settings.processing == .v4 && editor.settings.rawDetail, "a fresh RAW edit is v4 with detail on")
+        try check(editor.showsRawDetailToggle && editor.canToggleRawDetail, "v4 RAW shows an enabled RAW detail toggle")
+        editor.setRawDetail(false)
+        try check(!editor.settings.rawDetail && editor.dirty, "turning RAW detail off is an edit")
+        editor.settings.aiDenoiseEnabled = true
+        try check(editor.showsRawDetailToggle && !editor.canToggleRawDetail, "AI denoise keeps the toggle visible but disabled")
+        editor.setRawDetail(true)
+        try check(!editor.settings.rawDetail, "a disabled toggle ignores changes")
+        editor.settings.aiDenoiseEnabled = false
+        editor.settings.processing = .v3
+        try check(!editor.showsRawDetailToggle && editor.settings.rawDetail, "v3 hides the toggle and resets detail to on")
+        editor.settings.processing = .v4
+        editor.settings.hdr = HDRSettings()
+        editor.settings.hdr?.mode = .hdr
+        try check(editor.settings.isHDREditing && !editor.showsRawDetailToggle, "HDR editing hides the toggle")
+        editor.settings.hdr = nil
+        editor.updatingMetadata = true
+        editor.file = root.appendingPathComponent("detail.png")
+        editor.updatingMetadata = false
+        try check(!editor.showsRawDetailToggle, "raster photos hide the toggle")
+        editor.updatingMetadata = true
+        editor.file = root.appendingPathComponent("detail.X3F")
+        editor.settings.x3fMode = .normal
+        editor.updatingMetadata = false
+        try check(!editor.showsRawDetailToggle, "normal-mode X3F hides the toggle")
+        editor.updatingMetadata = true
+        editor.settings.x3fMode = .legacy
+        editor.updatingMetadata = false
+        try check(editor.showsRawDetailToggle, "legacy-mode X3F at v4 shows the toggle")
+
+        let source = MacReferenceSource(root.appendingPathComponent("detail.ARW"), raster: false)
+        var off = Adjustments()
+        off.rawDetail = false
+        let onKey = MacNeutralReferenceKey(source: source, settings: Adjustments(), edge: 512)
+        let offKey = MacNeutralReferenceKey(source: source, settings: off, edge: 512)
+        try check(!onKey.canServe(offKey, fullResolution: true) && !offKey.canServe(onKey, fullResolution: true) &&
+                  onKey.canServe(onKey, fullResolution: false),
+                  "the neutral reference cache misses when only RAW detail changes")
+        print("PASS: RAW detail toggle visibility, AI-denoise disable and neutral cache key")
+    }
+
+    // 真实 RAW：未编辑照片按 v4 打开；关闭细节后切到 v3 仍能渲染与导出；保存的 v3 记录保持 v3。
+    static func rawDetailRealRAWChecks(root: URL, input: URL) throws {
+        let directory = root.appendingPathComponent("detail-real-edits")
+        func makeEditor() -> EditorModel {
+            EditorModel(lookDirectory: root.appendingPathComponent("detail-real-looks"), editDirectory: directory,
+                        batchDirectory: root.appendingPathComponent("detail-real-batch"))
+        }
+        let editor = makeEditor()
+        editor.open(input)
+        try waitForRender(editor, "never-edited real RAW")
+        try check(editor.settings.processing == .v4 && editor.settings.rawDetail && editor.showsRawDetailToggle,
+                  "a never-edited RAW opens as processing v4 with RAW detail on")
+        let onPixels = pixels(editor.result!.image)
+        let onNeutral = editor.neutral!.image
+        editor.setRawDetail(false)
+        try waitForRender(editor, "RAW detail off")
+        try check(pixels(editor.result!.image) != onPixels && editor.neutral!.image !== onNeutral,
+                  "turning RAW detail off re-renders the result and the original reference")
+        try check(editor.saveEdits(), "v4 with RAW detail off saves")
+        editor.settings.processing = .v3
+        try check(editor.settings.rawDetail, "leaving v4 resets RAW detail in the same mutation")
+        try waitForRender(editor, "v4 detail off switched to v3")
+        let output = root.appendingPathComponent("detail-v3-export.jpg")
+        _ = try RenderEngine().render(input, settings: editor.settings, lut: nil, edge: nil, output: output,
+                                      exportLongEdge: 512, exportFormat: .jpeg)
+        try check(FileManager.default.fileExists(atPath: output.path), "the next export after v4-off -> v3 succeeds")
+        try check(editor.saveEdits(), "the v3 record saves")
+        let reopened = makeEditor()
+        reopened.open(input)
+        try waitForRender(reopened, "saved v3 real RAW")
+        try check(reopened.settings.processing == .v3 && reopened.settings.rawDetail && !reopened.showsRawDetailToggle,
+                  "a RAW saved as v3 stays v3 when reopened")
+        print("PASS: Real RAW opens v4, RAW detail re-renders, v4-off -> v3 renders and exports, saved v3 stays v3")
+    }
+
     static func protectedRestoreCheck(root: URL, input: URL) throws {
         let directory = root.appendingPathComponent("unsupported-edits")
         let store = try MacEditPersistence(directory: directory)
@@ -1316,6 +1401,13 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try x3fOpenRepairFailureAndLedgerChecks(root: root)
         print("PASS: EditorModel persistent restore, unseen defaults, reset and failed-save protection")
         try referenceFrameCapChecks(root: root)
+        try rawDetailToggleChecks(root: root)
+        let detailRAW = CommandLine.arguments.count > 1 ? URL(fileURLWithPath: CommandLine.arguments[1]) :
+            URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("../../lutools/examples/DJI_20250602164503_0444_D.DNG").standardizedFileURL
+        if FileManager.default.fileExists(atPath: detailRAW.path) {
+            try autoreleasepool { try rawDetailRealRAWChecks(root: root, input: detailRAW) }
+        }
         if CommandLine.arguments.count > 1 {
             fputs("[RAW SUCCESS REQUIRED] EditModelTests.realRAW: \(CommandLine.arguments[1]) must render successfully; decoder failures for this input are not expected.\n", stderr)
             let raw = URL(fileURLWithPath: CommandLine.arguments[1])
