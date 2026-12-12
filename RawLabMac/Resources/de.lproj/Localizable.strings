@@ -34,6 +34,7 @@
 "AI 降噪暂不支持复制。请选择自定义范围，只复制其他调整。" = "KI-Entrauschen kann noch nicht kopiert werden. Wähle Benutzerdefiniert, um andere Anpassungen zu kopieren.";
 "AI 降噪模型管理" = "KI-Entrauschungsmodellpaket";
 "AI 降噪模型许可" = "Lizenzen für KI-Entrauschungsmodelle";
+"AI 降噪模式" = "KI-Entrauschungsmodus";
 "AI 降噪结果连续未就绪，请重试。" = "Das KI-Entrauschungsergebnis ist weiterhin nicht verfügbar. Bitte erneut versuchen.";
 "AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。" = "KI-Entrauschen erfordert eine Apple-Silicon-GPU und macOS 14.4 oder neuer.";
 "AI 降噪（实验）" = "KI-Entrauschen (experimentell)";
@@ -182,7 +183,7 @@
 "从列表移除" = "Aus Liste entfernen";
 "从照片库选择" = "Aus der Fotobibliothek wählen";
 "以下为配方逻辑值；强度为 %@。部分范围会按此强度换算。" = "Dies sind logische Rezeptwerte; die Stärke beträgt %@. Einige Bereiche werden mit dieser Stärke skaliert.";
-"以下模型仅限非商业用途，各自沿用原作者的许可，不适用 RawLab 的 GPL 许可。" = "Diese Modelle sind nur für nicht-kommerzielle Zwecke bestimmt. Jedes behält die Lizenz seiner ursprünglichen Autoren und unterliegt nicht der GPL-Lizenz von RawLab.";
+"以下模型各自沿用原作者的许可；其中 DualDn 仅限非商业用途，不适用 RawLab 的 GPL 许可。" = "Jedes Modell behält die Lizenz seiner ursprünglichen Autoren; DualDn ist nur für nicht-kommerzielle Zwecke bestimmt und unterliegt nicht der GPL-Lizenz von RawLab.";
 "以下目标尚未完成本次历史操作，请检查原因后重试。" = "Der Verlaufsschritt ist für diese Fotos unvollständig. Prüfe den Grund und versuche es erneut.";
 "以文件保存的显影为基准，白平衡作相对调整。" = "Die gespeicherte Entwicklung ist die Basis; der Weißabgleich wird relativ angepasst.";
 "任务使用的外观文件不可用，请重新创建任务。" = "Die vom Auftrag verwendete Look-Datei ist nicht verfügbar. Bitte erstellen Sie den Auftrag neu.";
@@ -811,6 +812,8 @@
 "来源：%@" = "Quelle: %@";
 "来源：%@ · %@ 项调整" = "Quelle: %@ · %@ Anpassungen";
 "极简禅意 · 日系街拍" = "Minimalistisches Zen · japanische Streetfotografie";
+"极致细节" = "Maximale Details";
+"极致细节模式用于 Bayer RAW，速度较慢但细节更细腻；其他格式自动使用极速模型。" = "Der Modus „Maximale Details“ gilt für Bayer-RAW (langsamer, feinere Details); andere Formate nutzen automatisch das schnelle Modell.";
 "染料鲜艳度" = "Farbstoff-Dynamik";
 "柔光" = "Bloom";
 "柔光半径" = "Bloom-Radius";
@@ -831,6 +834,7 @@
 "查看调整范围" = "Anpassungsumfang anzeigen";
 "标准" = "Standard";
 "标准显影" = "Standardentwicklung";
+"标准（极速）" = "Standard (Schnell)";
 "校正后裁去空白边缘" = "Leere Ränder nach der Korrektur beschneiden";
 "核对 DNG 文件" = "DNG-Dateien prüfen";
 "核对 DNG 文件保存结果" = "Gespeicherte DNG-Dateien prüfen";
@@ -847,7 +851,7 @@
 "检测到外部调色方案更新" = "Externes Update der Farbabstimmung erkannt";
 "模型下载地址不安全，已阻止下载。" = "Download von einer unsicheren Modell-URL blockiert.";
 "模型压缩包校验失败，已清除临时文件，请重试。" = "Die Überprüfung des Modellarchivs ist fehlgeschlagen. Temporäre Dateien wurden entfernt; bitte erneut versuchen.";
-"模型（DualDn、Restormer）仅限非商业用途。" = "Die Modelle (DualDn, Restormer) sind nur für nicht-kommerzielle Zwecke lizenziert.";
+"模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。" = "Modelle behalten ihre Lizenzen (Ansel GPL-3.0, NAFNet MIT, DualDn nur nicht-kommerziell).";
 "模拟 ISO" = "Simuliertes ISO";
 "横向色差" = "Laterale chromatische Aberration";
 "横向色差未应用" = "Laterale chromatische Aberration nicht korrigiert";

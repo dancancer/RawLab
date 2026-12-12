@@ -157,6 +157,7 @@ RenderStatus Pipeline::loadRawImage(
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
     std::string aiSourceIdentity;
     if (useAI) {
+        runtime_->ai->setMode(state_->aiDenoiseMode == 1 ? ai::Mode::Quality : ai::Mode::Fast);
         aiSourceIdentity = ai::sourceIdentityKey(params.inputPath.c_str());
         aiKey = ":ai:" + runtime_->ai->renderKey(params.inputPath.c_str(), wbOptions, aiSourceIdentity);
     }
@@ -177,7 +178,7 @@ RenderStatus Pipeline::loadRawImage(
     key += aiKey;
     if (useAI) {
         const float blend = std::clamp(state_->aiDenoiseBlend, 0.0f, 1.0f) + 0.0f;
-        key += ":ai-blend:" + std::to_string(blend);
+        key += ":ai-blend:" + std::to_string(blend) + ":ai-mode:" + std::to_string(state_->aiDenoiseMode);
     }
     if (params.wbMode == RenderWhiteBalanceMode::Temperature)
         key += ":" + std::to_string(params.temperature) + ":" + std::to_string(params.tint);
@@ -262,8 +263,8 @@ RenderStatus Pipeline::loadRawImage(
         std::optional<ai::PreparedDenoise> prepared;
         if (useAI) {
             RAWBayerSource metadata;
-            const bool bayer = processor.getBayerMetadata(metadata);
-            prepared = runtime_->ai->takeResult(params.inputPath.c_str(), wbOptions, bayer ? &metadata : nullptr, aiSourceIdentity);
+            const bool hasCfa = processor.getCfaMetadata(metadata);
+            prepared = runtime_->ai->takeResult(params.inputPath.c_str(), wbOptions, hasCfa ? &metadata : nullptr, aiSourceIdentity);
             if (!prepared->isSceneRGB()) {
                 prepared->bayer.blend = std::clamp(state_->aiDenoiseBlend, 0.0f, 1.0f);
                 options.bayerOverride = &prepared->bayer;

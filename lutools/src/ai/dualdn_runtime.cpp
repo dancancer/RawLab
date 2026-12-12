@@ -122,8 +122,8 @@ RAWBayerOverride denoiseRaw(const RAWBayerSource& source, const ModelPackage& pa
     NetworkGraph graph(package, GraphKind::Raw, backend, execution);
     report.backend = graph.backend(); report.fallbackReason = graph.fallbackReason();
 
-    const int side = package.tileSize;
-    constexpr int halo = 128;
+    const int side = package.rawTileSize > 0 ? package.rawTileSize : package.tileSize;
+    const int halo = package.rawHalo > 0 ? package.rawHalo : 128;
     const int core = side - 2 * halo;
     const int packedW = packed.tensor.width, packedH = packed.tensor.height;
     const int cols = (packedW + core - 1) / core;
@@ -522,10 +522,16 @@ Tensor denoiseSceneRGB(const ImageData& source, float gain, const ModelPackage& 
     const auto start = Clock::now();
     auto graph = std::make_unique<NetworkGraph>(package,GraphKind::BlindRGB,backend,execution);
     report.backend = graph->backend(); report.fallbackReason = graph->fallbackReason();
+    const TileGeometry geometry{
+        package.blindRGBTileSize > 0 ? package.blindRGBTileSize : 640,
+        package.blindRGBHalo > 0 ? package.blindRGBHalo : 64
+    };
     auto run = [&] {
         return sceneRGBCorrection(source,gain,[&](const Tensor& tile) {
-            return Tensor{tile.width,tile.height,3,graph->run({tile.values})};
-        },progress);
+            const float* out = graph->runSlot(0, {tile.values.data()});
+            const size_t count = size_t(tile.width) * size_t(tile.height) * 3;
+            return Tensor{tile.width,tile.height,3,std::vector<float>(out, out + count)};
+        },progress,geometry);
     };
     const auto result = run();
     report.seconds = std::chrono::duration<double>(Clock::now()-start).count();

@@ -131,6 +131,15 @@ public partial class MainWindow
             }));
         };
         DenoiseEditor.AIChanged += SetAIEnabled;
+        DenoiseEditor.AIModeChanged += mode =>
+        {
+            if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+            if (documentController.Settings.AIDenoiseMode == mode) return;
+            documentController.Settings.AIDenoiseMode = mode;
+            MarkEdited();
+            RefreshControls();
+            if (documentController.Settings.ActiveAIDenoise) RequestAI(true);
+        };
         DenoiseEditor.AIStrengthChanged += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
@@ -187,7 +196,8 @@ public partial class MainWindow
             GpuMode.SelectedIndex == 1,
             settings.AIDenoiseStrength,
             workspaceController.AiModelManager.State,
-            !documentController.Exporting && RenderEngine.AIModelDownloadSupported);
+            !documentController.Exporting && RenderEngine.AIModelDownloadSupported,
+            settings.AIDenoiseMode);
     }
 
     private void ResetAITask() => workspaceController.ResetAITask();

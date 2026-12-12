@@ -202,6 +202,7 @@ final class EditorModel {
         let x3fMode: X3fMode
         let whiteBalance: [Float]
         let lens: LensCorrectionSettings
+        let mode: AIDenoiseMode
         init(_ file: URL, settings: Adjustments) throws {
             source = try RawWhiteBalanceCacheKey(file)
             isHDR = settings.isHDREditing
@@ -209,6 +210,7 @@ final class EditorModel {
             x3fMode = settings.x3fMode
             whiteBalance = settings.aiWhiteBalanceSignature
             lens = settings.lensSettings
+            mode = settings.aiDenoiseMode
         }
     }
     enum ResetBlockedReason: Equatable {
@@ -1605,6 +1607,18 @@ extension EditorModel {
             let wasEnabled = settings.activeAIDenoise
             resetAITask(); settings.activeAIDenoise = false
             if !wasEnabled { schedule() }
+        }
+    }
+
+    func setAIDenoiseMode(_ mode: AIDenoiseMode) {
+        guard settings.aiDenoiseMode != mode else { return }
+        settings.aiDenoiseMode = mode
+        if settings.activeAIDenoise || aiManuallyRequested {
+            aiRequiresExplicitRetry = false
+            scheduler.invalidatePending()
+            previewOutdated = true
+            refreshBusy()
+            synchronizeAI(delay: 0)
         }
     }
 

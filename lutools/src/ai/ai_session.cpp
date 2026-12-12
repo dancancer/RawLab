@@ -1,4 +1,5 @@
 #include "ai_session.h"
+#include "ansel_runtime.h"
 #include "dualdn_bridge.h"
 #include "core/photo_rendering.h"
 #include "core/processing_cancellation.h"
@@ -18,6 +19,10 @@ void notify(const JobProgress& progress, Phase phase, size_t done, size_t total)
 }
 std::string producers(const std::string& raw, const std::string& rgb) {
     return "RAW=" + (raw.empty() ? "unknown" : raw) + "; RGB=" + (rgb.empty() ? "unknown" : rgb);
+}
+std::string v2EngineTag(Mode mode, bool isXTrans) {
+    if (isXTrans) return "ansel-xtrans";
+    return mode == Mode::Quality ? "dualdn-raw" : "ansel-bayer";
 }
 #ifdef _WIN32
 constexpr const char* hdrBayerProducer = "DirectML";
@@ -41,6 +46,14 @@ void AISession::configure(std::string modelDirectory, std::string cacheDirectory
     }
     if (!enabled) { releaseResult(); lastBackend.clear(); }
     lastError.clear();
+}
+
+void AISession::setMode(Mode mode) {
+    if (mode != Mode::Fast && mode != Mode::Quality)
+        throw std::invalid_argument("invalid AI denoise mode");
+    if (mode_ == mode) return;
+    mode_ = mode;
+    releaseResult();
 }
 
 void AISession::setDevice(std::string deviceID) {
@@ -89,12 +102,15 @@ std::string AISession::packageStamp() const {
     const auto root = std::filesystem::canonical(std::filesystem::u8path(modelDirectory_));
     result << root.u8string();
     for (const auto* name : {"manifest.json", "raw.onnx", "isp.onnx", "rgb.onnx", "DualDn-LICENSE.txt",
-                             "blind_rgb.onnx", "Restormer-LICENSE.txt"}) {
+                             "blind_rgb.onnx", "Restormer-LICENSE.txt",
+                             "ansel_coarse_bayer.onnx", "ansel_coarse_xtrans.onnx", "ansel_fine.onnx",
+                             "Ansel-LICENSE.txt", "NAFNet-LICENSE.txt"}) {
         const auto file = root / name;
         if (!std::filesystem::exists(file)) { result << ":missing:" << name; continue; }
         result << ':' << sourceMetadataKey(file.u8string());
     }
-    for (const auto* name : {"raw.mlmodelc", "rgb.mlmodelc", "blind_rgb.mlmodelc"}) {
+    for (const auto* name : {"raw.mlmodelc", "rgb.mlmodelc", "blind_rgb.mlmodelc",
+                             "ansel_coarse_bayer.mlmodelc", "ansel_coarse_xtrans.mlmodelc", "ansel_fine.mlmodelc"}) {
         const auto directory = root / name;
         if (std::filesystem::is_symlink(directory)) throw std::runtime_error("AI model directory cannot be a symlink");
         if (!std::filesystem::exists(directory)) { result << ":missing:" << name; continue; }
@@ -137,8 +153,14 @@ std::string AISession::renderKey(const std::string& path, const RAWProcessOption
         throw Unsupported(lastError);
     }
     ensurePackage();
-    const auto rawKey = rawCacheKeyFromIdentity(sourceIdentity.empty() ? sourceIdentityKey(path) : sourceIdentity,
-        runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop);
+    const auto id = sourceIdentity.empty() ? sourceIdentityKey(path) : sourceIdentity;
+    if (package_->isV2()) {
+        const std::string modeTag = mode_ == Mode::Quality ? "quality" : "fast";
+        const auto rawKey = rawCacheKeyFromIdentity(id, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop, modeTag);
+        const auto sceneBase = rawCacheKeyFromIdentity(id, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop, "scene");
+        return rawKey + ":" + sceneRGBCacheKey(sceneBase, options);
+    }
+    const auto rawKey = rawCacheKeyFromIdentity(id, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop);
     return rgbCacheKey(rawKey,options) + ":" + sceneRGBCacheKey(rawKey,options);
 }
 
@@ -174,9 +196,36 @@ PreparedDenoise AISession::loadPreparedResult(const std::string& path, const RAW
     releaseResult();
     for (int attempt = 0; attempt < 2; ++attempt) {
         const auto key = renderKey(path, options, identity);
-        const auto rawKey = rawCacheKeyFromIdentity(identity, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop);
         DenoiseCache cache(cacheDirectory_);
         std::string rawProducer, rgbProducer;
+        if (package_->isV2()) {
+            const auto sceneBase = rawCacheKeyFromIdentity(identity, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop, "scene");
+            if (auto scene = cache.load(sceneRGBCacheKey(sceneBase, options), CacheKind::SceneRGB, 0, 0, {}, &rgbProducer)) {
+                PreparedDenoise loaded;
+                loaded.scene = std::move(*scene);
+                resolvedKey = key;
+                lastError.clear();
+                lastBackend = "SceneRGB=" + rgbProducer;
+                return loaded;
+            }
+            const std::string engine = metadata ? v2EngineTag(mode_, metadata->isXTrans()) : std::string();
+            const auto v2RawKey = metadata ? rawCacheKeyFromIdentity(identity, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop, engine) : std::string();
+            auto raw = metadata ? cache.load(v2RawKey, CacheKind::Raw, metadata->width, metadata->height, {}, &rawProducer) : std::optional<Tensor>{};
+            if (!raw) {
+                const auto runtime = package_->digest + ":" + runtimeVersion(true);
+                const auto current = sha256Bytes(runtime.data(), runtime.size());
+                if (attempt == 0 && current != runtimeDigest_) { runtimeDigest_ = current; continue; }
+                lastError = "AI result is missing or invalid; prepare this photo before rendering or exporting";
+                throw NotReady(lastError);
+            }
+            PreparedDenoise loaded;
+            loaded.bayer = RAWBayerOverride{metadata->width, metadata->height, std::move(raw->values), {}, /*protectSensorHighlights=*/true, 1.0f};
+            resolvedKey = key;
+            lastError.clear();
+            lastBackend = engine + "=" + rawProducer;
+            return loaded;
+        }
+        const auto rawKey = rawCacheKeyFromIdentity(identity, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop);
         // 只有 prepare 发布完整结果，渲染与导出不触发模型推理。
         if (auto scene = cache.load(sceneRGBCacheKey(rawKey, options), CacheKind::SceneRGB, 0, 0, {}, &rgbProducer)) {
             PreparedDenoise loaded;
@@ -240,13 +289,18 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
     ensurePackage();
     const AIExecution execution{selectedDevice_ ? &*selectedDevice_ : nullptr,&diagnostics_};
     // 与 HDR prepare 同口径：身份哈希传入取消检查点，长文件哈希过程中也能取消。
-    const auto rawKey = rawCacheKeyFromIdentity(sourceIdentityKey(path, checkProcessingCancellation), runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop);
-    const auto rgbKey = rgbCacheKey(rawKey, options);
-    const auto sceneKey = sceneRGBCacheKey(rawKey,options);
+    const auto sourceId = sourceIdentityKey(path, checkProcessingCancellation);
+    const bool isV2 = package_->isV2();
+    const auto rawKey = rawCacheKeyFromIdentity(sourceId, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop);
+    const auto rgbKey = isV2 ? std::string() : rgbCacheKey(rawKey, options);
+    const auto sceneBaseKey = isV2
+        ? rawCacheKeyFromIdentity(sourceId, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop, "scene")
+        : rawKey;
+    const auto sceneKey = sceneRGBCacheKey(sceneBaseKey, options);
     const auto modelStamp = stamp_;
     auto validateSource = [&] {
-        const auto currentKey = rawCacheKeyFromIdentity(sourceIdentityKey(path, checkProcessingCancellation), runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop);
-        if (currentKey != rawKey || packageStamp() != modelStamp)
+        const auto currentId = sourceIdentityKey(path, checkProcessingCancellation);
+        if (currentId != sourceId || packageStamp() != modelStamp)
             throw std::runtime_error("RAW or model changed during AI processing; please retry");
     };
     auto processor = std::make_unique<RAWProcessor>(options.legacySonyCrop);
@@ -256,24 +310,51 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
     DenoiseCache cache(cacheDirectory_);
     PrepareReport report;
     NoiseParameters noise;
-    bool useBayer = processor->getBayerMetadata(source);
-    report.routeReason = "non-Bayer or unsupported sensor geometry";
-    if (useBayer) {
-        const auto sourceStatus = processor->readBayerSource(options,source);
+    bool useCfa = isV2 ? processor->getCfaMetadata(source) : processor->getBayerMetadata(source);
+    report.routeReason = isV2 ? "non-CFA or unsupported sensor geometry" : "non-Bayer or unsupported sensor geometry";
+    if (useCfa && isV2) {
+        const bool isXTrans = source.isXTrans();
+        const bool useDualDnRaw = (mode_ == Mode::Quality && !isXTrans);
+        const std::string engine = v2EngineTag(mode_, isXTrans);
+        const auto v2RawKey = rawCacheKeyFromIdentity(sourceId, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop, engine);
+        if (cache.verify(v2RawKey, CacheKind::Raw, source.width, source.height, {}, &report.raw.backend)) {
+            processor.reset();
+            source = {};
+            notify(progress, Phase::Loading, 1, 1);
+            report.route = useDualDnRaw ? "DualDnRaw" : (isXTrans ? "AnselXTrans" : "AnselBayer");
+            report.routeReason.clear();
+            report.rawCacheHit = true;
+            notify(progress, Phase::Raw, 1, 1);
+            validateSource();
+            notify(progress, Phase::Saving, 1, 1);
+            try { cache.prune(uint64_t(8) * 1024 * 1024 * 1024, {v2RawKey}); }
+            catch (const std::filesystem::filesystem_error&) {}
+            releaseResult();
+            lastError.clear();
+            lastBackend = engine + "=" + report.raw.backend;
+            return report;
+        }
+    }
+    if (useCfa) {
+        const auto sourceStatus = isV2 ? processor->readCfaSource(options, source) : processor->readBayerSource(options, source);
         if (sourceStatus != ErrorCode::Success)
-            throw DecodeError(sourceStatus,"Cannot read Bayer RAW with the selected white balance");
-        useBayer = supportsDualDnBridge(source);
-        report.routeReason = "camera matrix or white balance cannot use the DualDn bridge";
-        if (useBayer) {
+            throw DecodeError(sourceStatus, isV2 ? "Cannot read CFA RAW with the selected white balance"
+                                                 : "Cannot read Bayer RAW with the selected white balance");
+        if (!isV2) {
+            useCfa = supportsDualDnBridge(source);
+            report.routeReason = "camera matrix or white balance cannot use the DualDn bridge";
+        }
+        if (useCfa) {
             try { noise = selectNoiseProfile(source); }
-            catch (const NoiseEstimateUnavailable& error) { useBayer = false; report.routeReason = error.what(); }
+            catch (const NoiseEstimateUnavailable& error) { useCfa = false; report.routeReason = error.what(); }
         }
     }
     notify(progress, Phase::Loading, 1, 1);
-    if (!useBayer) {
+    if (!useCfa) {
         source = {};
         report.route = "SceneRGB";
-        if (package_->blindRGBPath.empty()) throw std::runtime_error("Scene RGB AI model is not installed");
+        if (package_->blindRGBPath.empty() && package_->blindRGBCoreMLPath.empty())
+            throw std::runtime_error("Scene RGB AI model is not installed");
         if (cache.verify(sceneKey,CacheKind::SceneRGB,0,0,{},&report.rgb.backend)) {
             processor.reset();
             report.rgbCacheHit = true; notify(progress,Phase::RGB,1,1);
@@ -308,6 +389,55 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
         return report;
     }
     processor.reset();
+    if (isV2) {
+        const bool useDualDnRaw = (mode_ == Mode::Quality && !source.isXTrans());
+        const std::string engine = v2EngineTag(mode_, source.isXTrans());
+        const auto v2RawKey = rawCacheKeyFromIdentity(sourceId, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop, engine);
+        report.route = useDualDnRaw ? "DualDnRaw" : (source.isXTrans() ? "AnselXTrans" : "AnselBayer");
+        report.routeReason.clear();
+        report.noise = noise;
+        if (cache.verify(v2RawKey, CacheKind::Raw, source.width, source.height, {}, &report.raw.backend)) {
+            source = {};
+            report.rawCacheHit = true;
+            notify(progress, Phase::Raw, 1, 1);
+            validateSource();
+            notify(progress, Phase::Saving, 1, 1);
+        } else {
+            RAWBayerOverride denoised;
+            if (useDualDnRaw) {
+#ifdef __APPLE__
+                if (backend_ == Backend::Auto || backend_ == Backend::CoreML) {
+                    CoreMLGraph::verifyGPUPlacement(package_->coreMLPaths[0], GraphKind::Raw);
+                }
+#endif
+                denoised = denoiseRaw(source, *package_, noise, backend_, report.raw,
+                    [&](size_t done, size_t total) { return !progress || progress(Phase::Raw, done, total); }, execution);
+            } else {
+#ifdef __APPLE__
+                if (backend_ == Backend::Auto || backend_ == Backend::CoreML) {
+                    const GraphKind coarseKind = source.isXTrans() ? GraphKind::AnselCoarseXTrans : GraphKind::AnselCoarseBayer;
+                    const std::string& coarsePath = source.isXTrans() ? package_->anselCoarseXTransCoreMLPath : package_->anselCoarseBayerCoreMLPath;
+                    CoreMLGraph::verifyGPUPlacement(coarsePath, coarseKind);
+                    CoreMLGraph::verifyGPUPlacement(package_->anselFineCoreMLPath, GraphKind::AnselFine);
+                }
+#endif
+                denoised = denoiseAnsel(source, *package_, noise, backend_, report.raw,
+                    [&](size_t done, size_t total) { return !progress || progress(Phase::Raw, done, total); }, execution);
+            }
+            source = {};
+            validateSource();
+            notify(progress, Phase::Saving, 0, 1);
+            cache.store(v2RawKey, CacheKind::Raw, denoised.width, denoised.height,
+                        denoised.normalizedMosaic.data(), denoised.normalizedMosaic.size(), {}, report.raw.backend, [&] {
+                            notify(progress, Phase::Saving, 1, 1); validateSource(); checkProcessingCancellation(); });
+            denoised = {};
+        }
+        try { cache.prune(uint64_t(8) * 1024 * 1024 * 1024, {v2RawKey}); }
+        catch (const std::filesystem::filesystem_error&) {}
+        releaseResult(); lastError.clear();
+        lastBackend = engine + "=" + report.raw.backend;
+        return report;
+    }
     report.route = "Bayer"; report.routeReason.clear(); report.noise = noise;
     std::string rawPayload;
     bool rawVerified = cache.verify(rawKey, CacheKind::Raw, source.width, source.height, {}, &report.raw.backend, &rawPayload);
@@ -381,8 +511,14 @@ std::string AISession::hdrBayerKey(const std::string& path, bool legacySonyCrop,
 #endif
     if (!supported) throw Unsupported("HDR Bayer AI requires the platform hardware GPU");
     ensurePackage();
-    const auto rawKey = rawCacheKeyFromIdentity(sourceIdentity.empty() ? sourceIdentityKey(path, checkProcessingCancellation) : sourceIdentity,
-                                                runtimeDigest_, static_cast<int>(backend_), legacySonyCrop);
+    const auto id = sourceIdentity.empty() ? sourceIdentityKey(path, checkProcessingCancellation) : sourceIdentity;
+    if (package_->isV2()) {
+        const std::string engine = v2EngineTag(mode_, false);
+        const auto rawKey = rawCacheKeyFromIdentity(id, runtimeDigest_, static_cast<int>(backend_), legacySonyCrop, engine);
+        const auto hdrKey = "rawlab-hdr-bayer-v2:" + engine + ":" + rawKey;
+        return sha256Bytes(hdrKey.data(), hdrKey.size());
+    }
+    const auto rawKey = rawCacheKeyFromIdentity(id, runtimeDigest_, static_cast<int>(backend_), legacySonyCrop);
     const auto hdrKey = "rawlab-hdr-bayer-v1:" + rawKey;
     return sha256Bytes(hdrKey.data(), hdrKey.size());
 }
@@ -412,13 +548,22 @@ void AISession::prepareHDRBayer(const std::string& path, const std::string& iden
         notify(progress, Phase::Saving, 1, 1);
     } else {
         const auto noise = selectNoiseProfile(source);
+        const bool useAnsel = package_->isV2() && mode_ == Mode::Fast;
 #ifdef __APPLE__
-        CoreMLGraph::verifyRawGPUPlacement(package_->coreMLPaths[0]);
+        if (useAnsel) {
+            CoreMLGraph::verifyGPUPlacement(package_->anselCoarseBayerCoreMLPath, GraphKind::AnselCoarseBayer);
+            CoreMLGraph::verifyGPUPlacement(package_->anselFineCoreMLPath, GraphKind::AnselFine);
+        } else {
+            CoreMLGraph::verifyRawGPUPlacement(package_->coreMLPaths[0]);
+        }
 #endif
         const AIExecution execution{selectedDevice_ ? &*selectedDevice_ : nullptr, &diagnostics_};
         RuntimeReport report;
-        const auto denoised = denoiseRaw(source, *package_, noise, backend_, report,
-            [&](size_t done, size_t total) { return progress(Phase::Raw, done, total); }, execution);
+        const auto denoised = useAnsel
+            ? denoiseAnsel(source, *package_, noise, backend_, report,
+                [&](size_t done, size_t total) { return progress(Phase::Raw, done, total); }, execution)
+            : denoiseRaw(source, *package_, noise, backend_, report,
+                [&](size_t done, size_t total) { return progress(Phase::Raw, done, total); }, execution);
         if (report.backend != hdrBayerProducer)
             throw Unsupported("HDR Bayer AI did not run on the platform GPU");
         validateIdentity();

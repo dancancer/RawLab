@@ -223,6 +223,7 @@ RenderStatus Pipeline::prepareAi(const RenderParams& params, const AiProgressCal
         // 入口预检（对齐 sony2fuji_hdr.cpp 安装 scope 后立即 check 的口径）：已取消则不再解析镜头库。
         processingCancellation.check();
         if (state_ && state_->lensCorrection.active()) ensureLensDatabase();
+        runtime_->ai->setMode(state_ && state_->aiDenoiseMode == 1 ? ai::Mode::Quality : ai::Mode::Fast);
         runtime_->ai->prepare(local.inputPath.c_str(), rawWhiteBalanceOptions(local),
             [&](ai::Phase phase, size_t done, size_t total) {
                 return !processingCancellation.cancelled() &&
@@ -331,6 +332,7 @@ void Pipeline::prepareHdrCameraAi(const char* path, uint64_t fileBytes, const Ai
             if (status != ErrorCode::Success) throw ai::DecodeError(status, "Cannot unpack Bayer RAW for HDR AI");
         }
         if (!report(ai::Phase::Loading, 1, 1)) throw ProcessingCancelled();
+        state.setMode(state_ && state_->aiDenoiseMode == 1 ? ai::Mode::Quality : ai::Mode::Fast);
         state.prepareHDRBayer(path, identity, source, legacySonyCrop, report);
     });
 #else
@@ -344,6 +346,7 @@ void Pipeline::prepareHdrCameraAi(const char* path, uint64_t fileBytes, const Ai
 std::string Pipeline::hdrCameraAiKey(const char* path) {
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
     return withHdrCameraAi(runtime_.get(), [&](ai::AISession& ai) {
+        ai.setMode(state_ && state_->aiDenoiseMode == 1 ? ai::Mode::Quality : ai::Mode::Fast);
         return ai.hdrBayerKey(path, sony2fuji::usesLegacySonyCrop(
             state_ ? state_->processingVersion : ProcessingVersion::Legacy));
     });

@@ -173,7 +173,7 @@ public enum EditorAdjustmentRules {
             case .sharpening:
                 return settings.sharpening != 0 || !settings.sharpenV2Settings.isDefault
             case .denoise:
-                return settings.aiDenoiseEnabled || settings.aiDenoiseStrength != 100 || settings.rawNoiseReduction != 0 ||
+                return settings.aiDenoiseEnabled || settings.aiDenoiseStrength != 100 || settings.aiDenoiseMode != .fast || settings.rawNoiseReduction != 0 ||
                     settings.chromaNoiseReduction != 0 || settings.waveletNoiseReduction != WaveletDenoiseSettings()
             case .geometry: return !settings.geometrySettings.isIdentity
             case .lens: return settings.lensSettings != LensCorrectionSettings()
@@ -409,7 +409,7 @@ public enum EditorAdjustmentRules {
                 result.sharpening = defaults.sharpening
                 result.sharpenV2 = nil
             case .denoise:
-                result.aiDenoiseEnabled = false; result.aiDenoiseStrength = 100
+                result.aiDenoiseEnabled = false; result.aiDenoiseStrength = 100; result.aiDenoiseMode = .fast
                 result.rawNoiseReduction = 0; result.chromaNoiseReduction = 0; result.waveletNoiseReduction = WaveletDenoiseSettings()
             default:
                 if let parameter = tool.parameter { result[keyPath: parameter.spec.keyPath] = parameter.spec.defaultValue }
@@ -441,7 +441,7 @@ public enum EditorAdjustmentRules {
         var result = settings
         guard result.isHDREditing else { return result }
         switch scope {
-        case .all: result.hdr?.reset(); result.hdrCameraAIEnabled = false
+        case .all: result.hdr?.reset(); result.hdrCameraAIEnabled = false; result.aiDenoiseMode = .fast
         case .group(.looks), .tool(.film): result.hdr?.lookSettings = HDRLookSettings()
         case .group(.hdrRendition): result.hdr?.renditionSettings = HDRRenditionSettings()
         case .group(let group): for tool in group.tools { result = resettingHDR(.tool(tool), settings: result) }
@@ -456,7 +456,7 @@ public enum EditorAdjustmentRules {
         case .tool(.vignette): result.hdr?.effectsSettings.reset(vignette: true)
         case .tool(.grain): result.hdr?.effectsSettings.reset(vignette: false)
         case .tool(.halation), .tool(.bloom): break
-        case .tool(.denoise): result.hdr?.detailSettings.denoise = 0; result.hdrCameraAIEnabled = false
+        case .tool(.denoise): result.hdr?.detailSettings.denoise = 0; result.hdrCameraAIEnabled = false; result.aiDenoiseMode = .fast
         case .tool(let tool):
             if let key = tool.hdrRenditionKeyPath { result.hdr?.renditionSettings[keyPath: key] = HDRRenditionSettings()[keyPath: key] }
             else if let parameter = tool.parameter, let key = parameter.hdrKeyPath { result.hdr?[keyPath: key] = HDRSettings()[keyPath: key] }

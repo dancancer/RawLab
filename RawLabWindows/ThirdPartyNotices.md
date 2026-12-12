@@ -7,15 +7,22 @@
 - AI denoise runtime and external on-demand models: Windows release packages ship
   ONNX Runtime DirectML 1.23.0 (MIT) and DirectML 1.15.4 (Microsoft's package
   license), with their original notices under `Licenses/DualDn`, plus
-  `ai-model-catalog.json`. Release packages do not distribute the DualDn or
-  Restormer model weights; users trigger an explicit one-time in-app download
-  when they enable AI denoise. The externally downloaded model package contains
+  `ai-model-catalog.json`. Release packages do not distribute the AI denoise
+  model weights; users trigger an explicit one-time in-app download when they
+  enable AI denoise. The externally downloaded v2 model package contains Ansel
+  MSUNet (https://github.com/aurelienpierreeng/ansel, GPL-3.0), NAFNet
+  (https://github.com/megvii-research/NAFNet, MIT, Megvii Research 2022), and
   DualDn by OpenImagingLab (https://github.com/OpenImagingLab/DualDn, CC BY-NC
-  4.0, OpenImagingLab 2024) and Restormer real denoising
-  (https://github.com/swz30/Restormer, Academic Public License for noncommercial
-  use) together with their upstream license texts (`DualDn-LICENSE.txt`,
-  `Restormer-LICENSE.txt`) and model/checkpoint provenance. Non-release builds
-  that opt in to `-DualDnModel` bundle those models and place their notices under
+  4.0, OpenImagingLab 2024), together with their upstream license texts
+  (`Ansel-LICENSE.txt`, `NAFNet-LICENSE.txt`, `DualDn-LICENSE.txt`) and
+  model/checkpoint provenance (legacy v1 packages contain DualDn and Restormer
+  real denoising, https://github.com/swz30/Restormer, Academic Public License
+  for noncommercial use, with `Restormer-LICENSE.txt`). No upstream Ansel
+  C/Python source code is bundled or statically linked into RawLab; RawLab
+  implements its own clean-room tiled CFA pre/post-processing and runtime
+  execution, and only the externally downloaded Ansel MSUNet pretrained weights
+  carry Ansel's GPL-3.0 license. Non-release builds that
+  opt in to `-DualDnModel` bundle those models and place their notices under
   `Licenses/DualDn`; development builds without `-AIDenoise` or `-DualDnModel`
   omit the AI runtime as well.
 

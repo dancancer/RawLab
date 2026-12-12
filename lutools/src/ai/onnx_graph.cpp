@@ -50,6 +50,9 @@ const char* graphName(GraphKind kind) {
     case GraphKind::ISP: return "isp";
     case GraphKind::RGB: return "rgb";
     case GraphKind::BlindRGB: return "blind_rgb";
+    case GraphKind::AnselCoarseBayer: return "ansel_coarse_bayer";
+    case GraphKind::AnselCoarseXTrans: return "ansel_coarse_xtrans";
+    case GraphKind::AnselFine: return "ansel_fine";
     default: return "unknown";
     }
 }
@@ -63,6 +66,11 @@ GraphSignature graphSignature(GraphKind kind, int size) {
     case GraphKind::ISP: return {{"mosaic", "wb", "camera_to_xyz"}, "encoded_rgb", {{1, 1, size, size}, {1, 1, 1, 4}, {1, 1, 3, 3}}, rgb};
     case GraphKind::RGB: return {{"skip_rgb", "noise_rgb"}, "denoised_rgb", {rgb, rgb}, rgb};
     case GraphKind::BlindRGB: return {{"encoded_rgb"}, "denoised_rgb", {rgb}, rgb};
+    case GraphKind::AnselCoarseBayer:
+    case GraphKind::AnselCoarseXTrans:
+        return {{"coarse_input"}, "coarse_rgb", {{1, 6, size, size}}, rgb};
+    case GraphKind::AnselFine:
+        return {{"fine_input"}, "denoised_mosaic", {{1, 8, size, size}}, {1, 1, size, size}};
     default: throw std::invalid_argument("invalid DualDn graph kind");
     }
 }

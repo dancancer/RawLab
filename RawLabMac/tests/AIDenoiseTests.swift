@@ -165,10 +165,19 @@ private func check(_ value: @autoclosure () -> Bool, _ message: String) {
         check(phases.filter { $0.0 == 2 || $0.0 == 3 }.allSatisfy { $0.1 == 1 && $0.2 == 1 },
               "Real RAW preparation reuses complete native caches without inference")
         check(!engine.lastAIBackend.isEmpty, "Prepared cache reports its actual AI producers")
+        let modelManifest = try JSONSerialization.jsonObject(with: Data(contentsOf: model.appendingPathComponent("manifest.json"))) as! [String: Any]
+        let isV2 = (modelManifest["format_version"] as? Int) == 2
         let sceneRGB = engine.lastAIBackend.hasPrefix("SceneRGB=")
         do {
-            check(engine.lastAIBackend == (sceneRGB ? "SceneRGB=CoreML" : "RAW=CoreML; RGB=ISP:CPU/RGB:CoreML"),
-                  "Native cache identifies CoreML networks and CPU ISP")
+            if isV2 {
+                let validV2 = sceneRGB
+                    ? engine.lastAIBackend == "SceneRGB=CoreML"
+                    : ["ansel-bayer=CoreML", "ansel-xtrans=CoreML", "dualdn-raw=CoreML"].contains(engine.lastAIBackend)
+                check(validV2, "Native v2 cache identifies CoreML GPU producer: \(engine.lastAIBackend)")
+            } else {
+                check(engine.lastAIBackend == (sceneRGB ? "SceneRGB=CoreML" : "RAW=CoreML; RGB=ISP:CPU/RGB:CoreML"),
+                      "Native cache identifies CoreML networks and CPU ISP")
+            }
         }
         let preview = try engine.render(raw, settings: settings, lut: nil, edge: 512, viewportPreview: true)!
         check(preview.histogram.count == 3 && preview.histogram.allSatisfy { $0.count == 256 },
@@ -193,8 +202,14 @@ private func check(_ value: @autoclosure () -> Bool, _ message: String) {
             let validationEngine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF, aiModelDirectory: copiedModel, aiCacheDirectory: cache, aiBackend: backend)
             let readyFrame = try validationEngine.render(raw, settings: settings, lut: nil, edge: 128)!
             let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: copiedModel.appendingPathComponent("manifest.json"))) as! [String: Any]
-            let native = sceneRGB ? (manifest["blind_rgb"] as! [String: Any])["coreml"] as! [String: Any] :
-                (manifest["coreml"] as! [String: Any])["raw"] as! [String: Any]
+            let native: [String: Any]
+            if sceneRGB {
+                native = (manifest["blind_rgb"] as! [String: Any])["coreml"] as! [String: Any]
+            } else if isV2 {
+                native = ((manifest["ansel"] as! [String: Any])["coreml"] as! [String: Any])["fine"] as! [String: Any]
+            } else {
+                native = (manifest["coreml"] as! [String: Any])["raw"] as! [String: Any]
+            }
             let file = (native["files"] as! [[String: Any]])[0]["path"] as! String
             let resource = copiedModel.appendingPathComponent(native["directory"] as! String).appendingPathComponent(file)
             let modified = try FileManager.default.attributesOfItem(atPath: resource.path)[.modificationDate]!
@@ -278,10 +293,24 @@ private func check(_ value: @autoclosure () -> Bool, _ message: String) {
             failureEditor.resetAITask()
         }
         settings.whiteBalanceMode = .custom; settings.temperature = 4500
-        do {
-            _ = try engine.render(raw, settings: settings, lut: nil, edge: 512)
-            fatalError("Missing WB-specific RGB cache rendered silently")
-        } catch RenderError.aiNotReady { print("PASS: New white balance requires its own RGB result") }
+        if isV2 && !sceneRGB {
+            _ = try engine.render(raw, settings: settings, lut: nil, edge: 512)!
+            print("PASS: v2 CFA cache is white-balance independent")
+            settings.aiDenoiseMode = .quality
+            do {
+                _ = try engine.render(raw, settings: settings, lut: nil, edge: 512)
+                fatalError("Missing quality-mode v2 cache rendered silently")
+            } catch RenderError.aiNotReady { print("PASS: Switching v2 mode requires its own prepared cache") }
+            settings.aiDenoiseMode = .fast
+            _ = try engine.render(raw, settings: settings, lut: nil, edge: 512)!
+            print("PASS: Switching v2 mode back from quality to fast reuses prepared fast cache")
+            settings.aiDenoiseMode = .quality
+        } else {
+            do {
+                _ = try engine.render(raw, settings: settings, lut: nil, edge: 512)
+                fatalError("Missing WB-specific RGB cache rendered silently")
+            } catch RenderError.aiNotReady { print("PASS: New white balance requires its own RGB result") }
+        }
         let cancelled = AIPreparation { _, _, _ in }; cancelled.cancel()
         do {
             try engine.prepareAI(raw, settings: settings, progress: cancelled)

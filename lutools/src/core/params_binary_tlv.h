@@ -172,6 +172,7 @@ enum class Tag : uint16_t {
     ChromaDenoise = 0x0506,
     WaveletDenoise = 0x0507,
     AiDenoiseBlend = 0x0508,
+    AiDenoiseMode = 0x0509,
 
     // 0x0600-0x062F: Geometry, Lens Correction & Defringe
     CropX = 0x0600,

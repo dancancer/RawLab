@@ -109,7 +109,7 @@ struct TextFitTests {
         let panelWidth = MacWorkspaceLayout.inspectorRange.lowerBound - 20
         let sampleTexts: [(key: String, args: [String])] = [
             ("尚未下载 AI 降噪模型（约 %@ MB）。", ["588"]),
-            ("模型（DualDn、Restormer）仅限非商业用途。", []),
+            ("模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。", []),
             ("正在下载 AI 降噪模型… %@ / %@ MB", ["588", "588"]),
             ("正在校验 AI 降噪模型…", []),
             ("正在安装 AI 降噪模型…", []),

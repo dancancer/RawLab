@@ -832,6 +832,9 @@ std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
         if (state.hasAiDenoiseBlend) {
             fb.addF32(Tag::AiDenoiseBlend, state.aiDenoiseBlend);
         }
+        if (state.hasAiDenoiseMode) {
+            fb.addU32(Tag::AiDenoiseMode, static_cast<uint32_t>(state.aiDenoiseMode));
+        }
     }
 
     fb.addF32(Tag::CropX, state.geometry.crop_x);
@@ -1663,6 +1666,13 @@ bool decodeEditStateBinaryFrame(
         case Tag::AiDenoiseBlend: {
             if (!readF32Val(candidate.aiDenoiseBlend, 0.0f, 1.0f)) return fail("Invalid TAG_AI_DENOISE_BLEND");
             candidate.hasAiDenoiseBlend = true;
+            break;
+        }
+        case Tag::AiDenoiseMode: {
+            uint32_t mode = 0;
+            if (!readU32Val(mode) || mode > 1u) return fail("Invalid TAG_AI_DENOISE_MODE");
+            candidate.aiDenoiseMode = static_cast<uint8_t>(mode);
+            candidate.hasAiDenoiseMode = true;
             break;
         }
         case Tag::CropX: {

@@ -35,11 +35,14 @@ struct RAWBayerSource {
     int width = 0, height = 0, flip = 0;
     std::vector<uint16_t> pixels;
     std::array<int, 4> pattern{};
+    int cfaPeriod = 2; // 2 = Bayer 2x2, 6 = Fuji X-Trans 6x6
+    std::array<uint8_t, 36> xtransPattern{}; // row-major 6x6 color index in {0=R, 1=G, 2=B}
     std::array<float, 4> black{}, whiteBalance{};
     float white = 0, iso = 0, shutterSeconds = 0;
     unsigned rawBits = 0, sonyRawType = 0;
     std::string cameraModel;
     std::array<std::array<float, 3>, 3> cameraCalibration{}, cameraToSrgb{};
+    bool isXTrans() const noexcept { return cfaPeriod == 6; }
 };
 
 // 只在一次 process 调用中覆盖内存像素，不修改源文件或保留的解包数据。
@@ -179,6 +182,8 @@ public:
     ErrorCode estimatePreviewExposure(const RAWProcessOptions& options, float& outBaselineEV);
     ErrorCode readBayerSource(const RAWProcessOptions& options, RAWBayerSource& output);
     bool getBayerMetadata(RAWBayerSource& output) const;
+    ErrorCode readCfaSource(const RAWProcessOptions& options, RAWBayerSource& output);
+    bool getCfaMetadata(RAWBayerSource& output) const;
 
     /**
      * @brief 获取原始图像信息

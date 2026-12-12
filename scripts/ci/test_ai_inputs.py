@@ -80,6 +80,59 @@ def _make_complete_synthetic_tree(root: Path) -> tuple[dict, str]:
     return manifest, hashlib.sha256(manifest_bytes).hexdigest()
 
 
+def _make_complete_synthetic_v2_tree(root: Path) -> tuple[dict, str]:
+    root.mkdir(parents=True, exist_ok=True)
+    for lic in PACKAGE.V2_LICENSE_FILES:
+        (root / lic).write_text(f"{lic} fixture\n", encoding="utf-8")
+
+    def coreml_record(directory: str) -> dict:
+        entries = []
+        for relative, data in (
+            ("model.mil", f"{directory} model".encode()),
+            ("weights/weight.bin", f"{directory} weights".encode()),
+        ):
+            entries.append({"path": relative, **_add_file(root, f"{directory}/{relative}", data)})
+        return {"directory": directory, "files": entries}
+
+    def onnx_record(filename: str) -> dict:
+        return {"file": filename, **_add_file(root, filename, f"synthetic {filename}\n".encode())}
+
+    manifest = {
+        "format_version": 2,
+        "protocol": "rawlab-ai-denoise-v2",
+        "model_id": "synthetic-scheme1-v2",
+        "ansel": {
+            "license_file": "Ansel-LICENSE.txt",
+            "license_sha256": hashlib.sha256((root / "Ansel-LICENSE.txt").read_bytes()).hexdigest(),
+            "coreml": {
+                "coarse_bayer": coreml_record("ansel_coarse_bayer.mlmodelc"),
+                "coarse_xtrans": coreml_record("ansel_coarse_xtrans.mlmodelc"),
+                "fine": coreml_record("ansel_fine.mlmodelc"),
+            },
+            "onnx": {
+                "coarse_bayer": onnx_record("ansel_coarse_bayer.onnx"),
+                "coarse_xtrans": onnx_record("ansel_coarse_xtrans.onnx"),
+                "fine": onnx_record("ansel_fine.onnx"),
+            },
+        },
+        "dualdn_raw": {
+            "license_file": "DualDn-LICENSE.txt",
+            "license_sha256": hashlib.sha256((root / "DualDn-LICENSE.txt").read_bytes()).hexdigest(),
+            "coreml": coreml_record("raw.mlmodelc"),
+            "onnx": onnx_record("raw.onnx"),
+        },
+        "blind_rgb": {
+            "license_file": "NAFNet-LICENSE.txt",
+            "license_sha256": hashlib.sha256((root / "NAFNet-LICENSE.txt").read_bytes()).hexdigest(),
+            "coreml": coreml_record("blind_rgb.mlmodelc"),
+            "onnx": onnx_record("blind_rgb.onnx"),
+        },
+    }
+    manifest_bytes = (json.dumps(manifest, separators=(",", ":")) + "\n").encode("utf-8")
+    (root / "manifest.json").write_bytes(manifest_bytes)
+    return manifest, hashlib.sha256(manifest_bytes).hexdigest()
+
+
 class _QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, format: str, *args) -> None:  # noqa: A002
         return
@@ -148,11 +201,33 @@ class CheckedInReplayContractTests(unittest.TestCase):
         catalog = json.loads((ROOT / "Shared/ai-models/catalog.json").read_text(encoding="utf-8"))
         replay = json.loads((ROOT / "scripts/ci/ai-replay-tensors.json").read_text(encoding="utf-8"))
         mac_desc = catalog["platforms"]["macos-arm64"]
+        win_desc = catalog["platforms"]["windows-x64"]
 
         self.assertEqual(mac_desc["manifestSha256"], AI_INPUTS.MANIFEST)
+        self.assertEqual(win_desc["manifestSha256"], AI_INPUTS.MANIFEST_WINDOWS)
+        self.assertEqual(
+            mac_desc["url"],
+            f"https://github.com/dancancer/RawLab/releases/download/assets-v1/{mac_desc['archiveName']}",
+        )
+        self.assertEqual(
+            win_desc["url"],
+            f"https://github.com/dancancer/RawLab/releases/download/assets-v1/{win_desc['archiveName']}",
+        )
+        mac_paths = {e["path"] for e in mac_desc["entries"]}
+        win_paths = {e["path"] for e in win_desc["entries"]}
+        for lic in PACKAGE.V2_LICENSE_FILES:
+            self.assertIn(lic, mac_paths)
+            self.assertIn(lic, win_paths)
+        for bundle in PACKAGE.V2_COREML_BUNDLES:
+            self.assertIn(bundle, mac_paths)
+            self.assertNotIn(bundle, win_paths)
+        for onnx in PACKAGE.V2_ONNX_FILES:
+            self.assertNotIn(onnx, mac_paths)
+            self.assertIn(onnx, win_paths)
+
         self.assertEqual(replay["schemaVersion"], 1)
         self.assertEqual(replay["kind"], PACKAGE.REPLAY_KIND)
-        self.assertEqual(replay["manifestSha256"], AI_INPUTS.MANIFEST)
+        self.assertRegex(replay["manifestSha256"], r"^[0-9a-f]{64}$")
         self.assertRegex(replay["archiveSha256"], r"^[0-9a-f]{64}$")
         self.assertGreater(replay["archiveBytes"], 0)
         self.assertEqual(
@@ -172,9 +247,9 @@ class CheckedInReplayContractTests(unittest.TestCase):
             self.assertGreater(entry["bytes"], 0)
             self.assertRegex(entry["sha256"], r"^[0-9a-f]{64}$")
 
-        mac_paths = {e["path"] for e in mac_desc["entries"]}
         replay_paths = {e["path"] for e in entries}
         self.assertEqual(mac_paths & replay_paths, set())
+        self.assertEqual(win_paths & replay_paths, set())
 
         # Replay tensors must not enter Shared/assets-manifest.json or Shared/ai-models/catalog.json.
         assets_manifest = json.loads((ROOT / "Shared/assets-manifest.json").read_text(encoding="utf-8"))
@@ -759,6 +834,101 @@ class AIInputsRestoreTests(unittest.TestCase):
                 env={"RAWLAB_AI_SHARED_CACHE": str(cache)},
             )
         self._assert_no_complete_or_stage(cache)
+
+    def test_v2_restore_and_tamper_rejection_both_platforms(self) -> None:
+        v2_source = self.root / "v2-source"
+        _make_complete_synthetic_v2_tree(v2_source)
+        v2_serve = self.root / "v2-serve"
+        v2_serve.mkdir()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                PACKAGE.main(["build", "--source", str(v2_source), "--output-dir", str(v2_serve), "--platform", "macos-arm64"]),
+                0,
+            )
+            self.assertEqual(
+                PACKAGE.main(["build", "--source", str(v2_source), "--output-dir", str(v2_serve), "--platform", "windows-x64"]),
+                0,
+            )
+        mac_archive = next(v2_serve.glob("rawlab-ai-macos-arm64-*.tar.gz"))
+        win_archive = next(v2_serve.glob("rawlab-ai-windows-x64-*.tar.gz"))
+        mac_desc = json.loads((v2_serve / f"{mac_archive.name}.json").read_text(encoding="utf-8"))
+        win_desc = json.loads((v2_serve / f"{win_archive.name}.json").read_text(encoding="utf-8"))
+
+        server, base_url, v2_requests = _start_http_server(v2_serve)
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+        mac_desc["url"] = f"{base_url}/{mac_desc['archiveName']}"
+        win_desc["url"] = f"{base_url}/{win_desc['archiveName']}"
+        v2_catalog_path = self.root / "v2-catalog.json"
+        v2_catalog_path.write_text(
+            json.dumps({"schemaVersion": 1, "platforms": {"macos-arm64": mac_desc, "windows-x64": win_desc}}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+        # Windows v2 restore: ONNX files + 3 licenses, no CoreML bundles.
+        win_cache = self.root / "v2-cache-win"
+        win_out = self._run_ai_inputs(
+            ["--platform", "windows", "--arch", "x86_64"],
+            env={"RAWLAB_AI_SHARED_CACHE": str(win_cache)},
+            extra_patches=(
+                mock.patch.object(AI_INPUTS, "CATALOG_PATH", v2_catalog_path),
+                mock.patch.object(AI_INPUTS, "V2_MACOS_MANIFEST", mac_desc["manifestSha256"]),
+                mock.patch.object(AI_INPUTS, "MANIFEST", mac_desc["manifestSha256"]),
+                mock.patch.object(AI_INPUTS, "MANIFEST_WINDOWS", win_desc["manifestSha256"]),
+            ),
+        )
+        win_vals = json.loads(win_out)
+        win_complete = Path(win_vals["RAWLAB_DUALDN_MODEL_DIR"])
+        self.assertEqual(win_vals["RAWLAB_DUALDN_MANIFEST_SHA256"], win_desc["manifestSha256"])
+        for name in (*PACKAGE.V2_ONNX_FILES, *PACKAGE.V2_LICENSE_FILES, "manifest.json"):
+            self.assertTrue((win_complete / name).is_file(), f"missing {name} in windows v2 restore")
+        for bundle in PACKAGE.V2_COREML_BUNDLES:
+            self.assertFalse((win_complete / bundle).exists(), f"unexpected {bundle} in windows v2 restore")
+
+        # macOS v2 restore: CoreML bundles + 3 licenses, no ONNX files.
+        mac_cache = self.root / "v2-cache-mac"
+        ort_lib = mac_cache / "onnxruntime" / AI_INPUTS.ORT_VERSION / f"onnxruntime-osx-arm64-{AI_INPUTS.ORT_VERSION}" / f"lib/libonnxruntime.{AI_INPUTS.ORT_VERSION}.dylib"
+        ort_lib.parent.mkdir(parents=True)
+        ort_lib.write_bytes(b"synthetic-v2-ort")
+        ort_sha = hashlib.sha256(b"synthetic-v2-ort").hexdigest()
+        mac_out = self._run_ai_inputs(
+            ["--platform", "macos", "--arch", "arm64"],
+            env={"RAWLAB_AI_SHARED_CACHE": str(mac_cache)},
+            extra_patches=(
+                mock.patch.object(AI_INPUTS, "CATALOG_PATH", v2_catalog_path),
+                mock.patch.object(AI_INPUTS, "V2_MACOS_MANIFEST", mac_desc["manifestSha256"]),
+                mock.patch.object(AI_INPUTS, "MANIFEST", mac_desc["manifestSha256"]),
+                mock.patch.object(AI_INPUTS, "MANIFEST_WINDOWS", win_desc["manifestSha256"]),
+                mock.patch.dict(AI_INPUTS.ORT_LIBRARY, {"arm64": ort_sha}),
+            ),
+        )
+        mac_vals = json.loads(mac_out)
+        mac_complete = Path(mac_vals["RAWLAB_DUALDN_MODEL_DIR"])
+        self.assertEqual(mac_vals["RAWLAB_DUALDN_MANIFEST_SHA256"], mac_desc["manifestSha256"])
+        for bundle in PACKAGE.V2_COREML_BUNDLES:
+            self.assertTrue((mac_complete / bundle / "model.mil").is_file(), f"missing {bundle} in macos v2 restore")
+        for lic in (*PACKAGE.V2_LICENSE_FILES, "manifest.json"):
+            self.assertTrue((mac_complete / lic).is_file(), f"missing {lic} in macos v2 restore")
+        for onnx in PACKAGE.V2_ONNX_FILES:
+            self.assertFalse((mac_complete / onnx).exists(), f"unexpected {onnx} in macos v2 restore")
+
+        # Tamper rejection: corrupt Windows archive bytes and verify restore fails cleanly.
+        tampered_cache = self.root / "v2-cache-tampered"
+        orig_bytes = win_archive.read_bytes()
+        win_archive.write_bytes(orig_bytes[:-1] + bytes([orig_bytes[-1] ^ 0xFF]))
+        v2_requests.clear()
+        with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):
+            self._run_ai_inputs(
+                ["--platform", "windows", "--arch", "x86_64"],
+                env={"RAWLAB_AI_SHARED_CACHE": str(tampered_cache)},
+                extra_patches=(
+                    mock.patch.object(AI_INPUTS, "CATALOG_PATH", v2_catalog_path),
+                    mock.patch.object(AI_INPUTS, "V2_MACOS_MANIFEST", mac_desc["manifestSha256"]),
+                    mock.patch.object(AI_INPUTS, "MANIFEST", mac_desc["manifestSha256"]),
+                    mock.patch.object(AI_INPUTS, "MANIFEST_WINDOWS", win_desc["manifestSha256"]),
+                ),
+            )
+        self.assertIn(f"/{win_desc['archiveName']}", v2_requests)
+        self.assertFalse((tampered_cache / "ai-models" / win_desc["manifestSha256"] / "complete").exists())
 
 
 if __name__ == "__main__":

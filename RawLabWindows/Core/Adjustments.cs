@@ -184,6 +184,17 @@ public sealed class Adjustments
             aiDenoiseStrength = Math.Clamp(value, 0.0, 100.0);
         }
     }
+    private string aiDenoiseMode = "fast";
+    public string AIDenoiseMode
+    {
+        get => aiDenoiseMode;
+        set
+        {
+            if (string.IsNullOrEmpty(value) || value == "fast") { aiDenoiseMode = "fast"; return; }
+            if (value == "quality") { aiDenoiseMode = "quality"; return; }
+            throw new ArgumentOutOfRangeException(nameof(value));
+        }
+    }
     internal bool HDRCameraAIEnabled { get; set; }
     internal bool ActiveAIDenoise
     {
@@ -357,6 +368,7 @@ public sealed class Adjustments
         SettingsVersion = AdjustmentSnapshot.CurrentSettingsVersion,
         Processing = ProcessingIdentity.Require(Processing), X3fMode = X3fMode, AIDenoiseEnabled = AIDenoiseEnabled,
         AIDenoiseBlend = AIDenoiseStrength == 100.0 ? null : AIDenoiseStrength,
+        AIDenoiseMode = AIDenoiseMode == "fast" ? null : AIDenoiseMode,
         MasterRecipeSettingsVersion = MasterRecipeSettingsVersion,
         HDR = HDR, HDRCameraAIEnabled = HDRCameraAIEnabled,
         ProRAWDecodeVersion = ProRAWDecodeVersion,
@@ -469,12 +481,15 @@ public sealed class Adjustments
             throw new System.IO.InvalidDataException("调整记录中的显示色彩降噪模式无效，原有文件未被覆盖。");
         if (!double.IsFinite(snapshot.AIDenoiseStrength) || snapshot.AIDenoiseStrength is < 0 or > 100)
             throw new System.IO.InvalidDataException(Loc.Text("调整记录无效，原有文件未被覆盖。"));
+        if (snapshot.AIDenoiseMode != null && snapshot.AIDenoiseMode != "fast" && snapshot.AIDenoiseMode != "quality")
+            throw new System.IO.InvalidDataException(Loc.Text("调整记录无效，原有文件未被覆盖。"));
         var result = new Adjustments {
             Processing = ProcessingIdentity.Require(snapshot.Processing),
             X3fMode = snapshot.X3fMode,
             Denoise = denoise,
             AIDenoiseEnabled = snapshot.AIDenoiseEnabled,
             AIDenoiseStrength = snapshot.AIDenoiseStrength,
+            AIDenoiseMode = snapshot.AIDenoiseMode ?? "fast",
             HDRCameraAIEnabled = snapshot.HDRCameraAIEnabled,
             Effects = effects,
             ToneControls = tone,
@@ -674,7 +689,7 @@ public sealed class Adjustments
         if (group == "输入") { ExposureMode = 1; ResetWhiteBalance(); }
         if (group == "色彩") { ColorGrading = new(); Hsl = new(); ToneControls = ToneControls with { Vibrance = 0 }; Calibration = new(); PointColor = new(); SelectiveColor = new(); BwMixer = new(); }
         if (group == "明暗") { Curve = new(); ToneControls = ToneControls with { BlackPoint = 0, WhitePoint = 0 }; }
-        if (group == "细节") { ActiveAIDenoise = false; AIDenoiseStrength = 100.0; Denoise = new(); DisplayChromaDenoise = 0; SharpenV2 = new(); }
+        if (group == "细节") { ActiveAIDenoise = false; AIDenoiseStrength = 100.0; AIDenoiseMode = "fast"; Denoise = new(); DisplayChromaDenoise = 0; SharpenV2 = new(); }
         if (group == "效果") { Effects = new(); Atmosphere = new(); FilmOptics = new(); }
         if (group == "局部") { LocalMasks = new(); SpotHeal = new(); }
         if (group == "镜头") Lens = new();

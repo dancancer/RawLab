@@ -1961,6 +1961,50 @@ void testWave2LocalMasksSpotHealPersistenceAndUnknownSlices() {
         assert(!unkCleared.at("settings").contains("LocalMasks"));
         assert(!unkCleared.at("settings").contains("SpotHeal"));
         assert(!unkCleared.at("settings").contains("SchemaVersion"));
+
+        // Windows AIDenoiseMode: quality -> fast (omitted) must NOT resurrect "quality" via unknown_slices.
+        {
+            const std::string modeKey = "C:\\Photos\\ai_mode_win.arw";
+            const Json winQuality = {
+                {"Identity", {{"Path", modeKey}, {"Length", 4096}}},
+                {"Look", "builtin:astia"},
+                {"Settings", {
+                    {"SettingsVersion", 2},
+                    {"Values", Json::array({1.0, 0.2, 6500.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0})},
+                    {"AIDenoiseEnabled", true},
+                    {"AIDenoiseMode", "quality"},
+                    {"futureOrthogonalKey", "keep-me"},
+                }},
+            };
+            store->upsertEdit(modeKey, winQuality.dump());
+            EditRecordEntry eQuality;
+            assert(store->getEdit(modeKey, false, eQuality));
+            const Json stQ = Json::parse(eQuality.canonicalStateJson).at("settings");
+            assert(stQ.at("aiDenoiseMode") == "quality");
+            const Json unkQ = Json::parse(eQuality.unknownSlicesJson);
+            assert(!unkQ.at("settings").contains("AIDenoiseMode"));
+            assert(unkQ.at("settings").at("futureOrthogonalKey") == "keep-me");
+
+            // Switch back to fast: Windows omits AIDenoiseMode on save and round-trips unknown_slices.
+            const Json winFast = {
+                {"Identity", {{"Path", modeKey}, {"Length", 4096}}},
+                {"Look", "builtin:astia"},
+                {"Settings", {
+                    {"SettingsVersion", 2},
+                    {"Values", Json::array({1.0, 0.2, 6500.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0})},
+                    {"AIDenoiseEnabled", true},
+                }},
+                {"unknown_slices", unkQ},
+            };
+            store->upsertEdit(modeKey, winFast.dump());
+            EditRecordEntry eFast;
+            assert(store->getEdit(modeKey, false, eFast));
+            const Json stF = Json::parse(eFast.canonicalStateJson).at("settings");
+            assert(!stF.contains("aiDenoiseMode"));
+            const Json unkF = Json::parse(eFast.unknownSlicesJson);
+            assert(!unkF.contains("settings") || !unkF.at("settings").contains("AIDenoiseMode"));
+            assert(unkF.at("settings").at("futureOrthogonalKey") == "keep-me");
+        }
     }
 }
 

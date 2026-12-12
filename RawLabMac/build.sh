@@ -141,23 +141,43 @@ if [ "${RAWLAB_DUALDN:-0}" = 1 ]; then
         # 正式发布包只做构建期校验，不复制模型权重及模型许可文件；非发布构建按需随包复制供测试使用。
         if [ "${RAWLAB_RELEASE:-0}" != 1 ]; then
             mkdir -p "$APP/Contents/Resources/AI/DualDn"
-            for resource in manifest.json raw.onnx isp.onnx rgb.onnx DualDn-LICENSE.txt; do
-                cp "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
-            done
-            for resource in blind_rgb.onnx Restormer-LICENSE.txt; do
-                if [ -f "$RAWLAB_DUALDN_MODEL_DIR/$resource" ]; then
+            if grep -q '"rawlab-ai-denoise-v2"' "$RAWLAB_DUALDN_MODEL_DIR/manifest.json"; then
+                cp "$RAWLAB_DUALDN_MODEL_DIR/manifest.json" "$APP/Contents/Resources/AI/DualDn/"
+                for resource in Ansel-LICENSE.txt DualDn-LICENSE.txt NAFNet-LICENSE.txt; do
                     cp "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
+                    cp "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/Licenses/DualDn/"
+                done
+                for resource in ansel_coarse_bayer.onnx ansel_coarse_xtrans.onnx ansel_fine.onnx raw.onnx blind_rgb.onnx; do
+                    if [ -f "$RAWLAB_DUALDN_MODEL_DIR/$resource" ]; then
+                        cp "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
+                    fi
+                done
+                for resource in ansel_coarse_bayer.mlmodelc ansel_coarse_xtrans.mlmodelc ansel_fine.mlmodelc raw.mlmodelc blind_rgb.mlmodelc; do
+                    if [ -d "$RAWLAB_DUALDN_MODEL_DIR/$resource" ]; then
+                        cp -R "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
+                    fi
+                done
+                "$BUILD/dualdn_probe" --validate "$APP/Contents/Resources/AI/DualDn"
+                cp "$RAWLAB_DUALDN_MODEL_DIR/DualDn-LICENSE.txt" "$APP/Contents/Resources/Licenses/DualDn/LICENSE"
+            else
+                for resource in manifest.json raw.onnx isp.onnx rgb.onnx DualDn-LICENSE.txt; do
+                    cp "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
+                done
+                for resource in blind_rgb.onnx Restormer-LICENSE.txt; do
+                    if [ -f "$RAWLAB_DUALDN_MODEL_DIR/$resource" ]; then
+                        cp "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
+                    fi
+                done
+                for resource in raw.mlmodelc rgb.mlmodelc blind_rgb.mlmodelc; do
+                    if [ -d "$RAWLAB_DUALDN_MODEL_DIR/$resource" ]; then
+                        cp -R "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
+                    fi
+                done
+                "$BUILD/dualdn_probe" --validate "$APP/Contents/Resources/AI/DualDn"
+                cp "$RAWLAB_DUALDN_MODEL_DIR/DualDn-LICENSE.txt" "$APP/Contents/Resources/Licenses/DualDn/LICENSE"
+                if [ -f "$RAWLAB_DUALDN_MODEL_DIR/Restormer-LICENSE.txt" ]; then
+                    cp "$RAWLAB_DUALDN_MODEL_DIR/Restormer-LICENSE.txt" "$APP/Contents/Resources/Licenses/DualDn/"
                 fi
-            done
-            for resource in raw.mlmodelc rgb.mlmodelc blind_rgb.mlmodelc; do
-                if [ -d "$RAWLAB_DUALDN_MODEL_DIR/$resource" ]; then
-                    cp -R "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
-                fi
-            done
-            "$BUILD/dualdn_probe" --validate "$APP/Contents/Resources/AI/DualDn"
-            cp "$RAWLAB_DUALDN_MODEL_DIR/DualDn-LICENSE.txt" "$APP/Contents/Resources/Licenses/DualDn/LICENSE"
-            if [ -f "$RAWLAB_DUALDN_MODEL_DIR/Restormer-LICENSE.txt" ]; then
-                cp "$RAWLAB_DUALDN_MODEL_DIR/Restormer-LICENSE.txt" "$APP/Contents/Resources/Licenses/DualDn/"
             fi
         fi
     fi

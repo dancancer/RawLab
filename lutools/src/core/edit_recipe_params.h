@@ -158,6 +158,8 @@ struct CanonicalSdrRecipe {
     DefringeOptions defringe{};
     bool hasAiDenoiseBlend = false;
     float aiDenoiseBlend = 1.0f;
+    bool hasAiDenoiseMode = false;
+    uint8_t aiDenoiseMode = 0; // 0 = fast, 1 = quality
     MasterRecipeWbConfig masterRecipe{};
     RenderOutputFormat outputFormat = RenderOutputFormat::JPEG;
     uint32_t jpegQuality = 95;
@@ -227,6 +229,8 @@ struct CanonicalEditState {
     DefringeOptions defringe{};
     bool hasAiDenoiseBlend = false;
     float aiDenoiseBlend = 1.0f;
+    bool hasAiDenoiseMode = false;
+    uint8_t aiDenoiseMode = 0; // 0 = fast, 1 = quality
     MasterRecipeWbConfig masterRecipe{};
     RenderOutputFormat outputFormat = RenderOutputFormat::JPEG;
     uint32_t jpegQuality = 95;

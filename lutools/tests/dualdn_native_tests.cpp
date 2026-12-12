@@ -35,6 +35,63 @@ int main(int argc, char** argv) {
     try {
         require(argc == 2, "requires a native model package with replay fixtures");
         const auto package = loadModelPackage(argv[1]);
+        if (package.isV2()) {
+            if (package.anselFineCoreMLPath.empty() || !CoreMLGraph::available()) {
+                std::cout << "SKIP v2 Core ML resources or Apple Silicon GPU unavailable\n"; return 77;
+            }
+            struct V2GraphCheck { GraphKind kind; std::string name; std::string path; int tile; };
+            const std::vector<V2GraphCheck> checks = {
+                {GraphKind::AnselCoarseBayer, "ansel_coarse_bayer", package.anselCoarseBayerCoreMLPath, package.anselCoarseBayerSize},
+                {GraphKind::AnselCoarseXTrans, "ansel_coarse_xtrans", package.anselCoarseXTransCoreMLPath, package.anselCoarseXTransSize},
+                {GraphKind::AnselFine, "ansel_fine", package.anselFineCoreMLPath, package.anselTileSize},
+                {GraphKind::Raw, "raw", package.coreMLPaths[0], package.rawTileSize},
+                {GraphKind::BlindRGB, "blind_rgb", package.blindRGBCoreMLPath, package.blindRGBTileSize},
+            };
+            for (const auto& check : checks) {
+                if (check.path.empty()) continue;
+                CoreMLGraph::verifyGPUPlacement(check.path, check.kind);
+                const auto signature = graphSignature(check.kind, check.tile);
+                std::vector<std::vector<float>> inputs;
+                for (const auto& shape : signature.inputShapes) {
+                    size_t count = 1;
+                    for (auto d : shape) count *= size_t(d);
+                    inputs.emplace_back(count, 0.25f);
+                }
+                NetworkGraph graph(package, check.kind, Backend::CoreML);
+                require(graph.backend() == "CoreML", "forced v2 native model silently fell back");
+                const auto actual = graph.run(inputs);
+                require(!actual.empty(), "v2 native output empty");
+                for (float v : actual) require(std::isfinite(v), "v2 native output nonfinite");
+                CoreMLGraph direct(check.path, check.kind, check.tile);
+                for (int slot = 0; slot < CoreMLGraph::kRingSlots; ++slot) {
+                    for (size_t idx = 0; idx < inputs.size(); ++idx)
+                        std::memcpy(direct.inputSlotData(slot, idx), inputs[idx].data(), inputs[idx].size() * sizeof(float));
+                    const float* outPtr = direct.runSlot(slot);
+                    require(outPtr != nullptr && direct.outputElementCount() == actual.size(), "v2 runSlot size mismatch");
+                    require(direct.lastOutputZeroCopy(), "v2 outputBackings zero-copy fell back to memcpy");
+                }
+                auto invalid = inputs; invalid[0][0] = std::numeric_limits<float>::quiet_NaN();
+                bool rejected = false; try { graph.run(invalid); } catch (const std::invalid_argument&) { rejected = true; }
+                require(rejected, "v2 native graph accepted nonfinite input");
+                invalid = inputs; invalid[0].pop_back(); rejected = false;
+                try { graph.run(invalid); } catch (const std::invalid_argument&) { rejected = true; }
+                require(rejected, "v2 native graph accepted wrong tensor size");
+                auto missing = package;
+                missing.coreMLPaths = {}; missing.blindRGBCoreMLPath.clear();
+                missing.anselCoarseBayerCoreMLPath.clear(); missing.anselCoarseXTransCoreMLPath.clear(); missing.anselFineCoreMLPath.clear();
+                rejected = false;
+                try { NetworkGraph automatic(missing, check.kind, Backend::Auto); }
+                catch (const std::runtime_error&) { rejected = true; }
+                require(rejected, "v2 Auto accepted missing Core ML model");
+                rejected = false;
+                try { NetworkGraph forced(missing, check.kind, Backend::CoreML); }
+                catch (const std::runtime_error&) { rejected = true; }
+                require(rejected, "v2 Force accepted missing Core ML model");
+                std::cout << "v2 " << check.name << " GPU + zero-copy OK\n";
+            }
+            std::cout << "PASS v2 Core ML GPU placement, zero-copy ring slots, tensor validation and GPU-only enforcement\n";
+            return 0;
+        }
         if (package.coreMLPaths[0].empty() || !CoreMLGraph::available()) {
             std::cout << "SKIP native Core ML resources or Apple Silicon GPU unavailable\n"; return 77;
         }

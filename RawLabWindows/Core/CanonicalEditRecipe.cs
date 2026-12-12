@@ -10,11 +10,19 @@ internal static class CanonicalEditRecipe
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
-    internal static string ProcessingStateJson(int processingVersion, string? exposureMode = null)
+    internal static string ProcessingStateJson(int processingVersion, string? exposureMode = null, string? aiDenoiseMode = null)
     {
-        var edits = exposureMode == null
-            ? null
-            : new Dictionary<string, object?> { ["exposure"] = new { mode = exposureMode } };
+        Dictionary<string, object?>? edits = null;
+        if (exposureMode != null)
+        {
+            edits ??= new Dictionary<string, object?>();
+            edits["exposure"] = new { mode = exposureMode };
+        }
+        if (!string.IsNullOrEmpty(aiDenoiseMode))
+        {
+            edits ??= new Dictionary<string, object?>();
+            edits["denoise"] = new { ai_denoise_mode = aiDenoiseMode };
+        }
         var payload = new
         {
             processing = new ProcessingPayload("rawlab", Math.Clamp(processingVersion, 1, 3), "standard"),
@@ -361,6 +369,9 @@ internal static class CanonicalEditRecipe
                     ChromaMode: includeDenoise ? settings.DisplayChromaDenoise : 0,
                     Wavelet: includeDenoise
                         ? new WaveletPayload(denoise.Enabled, denoise.Luma, denoise.Chroma, denoise.Coarse)
+                        : null,
+                    AiDenoiseMode: includeSessionState && !isRaster && string.Equals(settings.AIDenoiseMode, "quality", StringComparison.Ordinal)
+                        ? settings.AIDenoiseMode
                         : null),
                 LensCorrection: new LensCorrectionPayload(
                     Distortion: settings.Lens.Distortion,
@@ -665,7 +676,8 @@ internal static class CanonicalEditRecipe
     private sealed record DenoisePayload(
         [property: JsonPropertyName("raw_level")] int RawLevel,
         [property: JsonPropertyName("chroma_mode")] int ChromaMode,
-        [property: JsonPropertyName("wavelet")] WaveletPayload? Wavelet);
+        [property: JsonPropertyName("wavelet")] WaveletPayload? Wavelet,
+        [property: JsonPropertyName("ai_denoise_mode")] string? AiDenoiseMode = null);
 
     private sealed record LensCorrectionPayload(
         [property: JsonPropertyName("distortion")] bool Distortion,

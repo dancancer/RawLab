@@ -675,9 +675,9 @@ final class RenderEngine {
         }
     }
 
-    private func applyProcessingOnly(_ identity: ProcessingIdentity) throws {
+    private func applyProcessingOnly(_ identity: ProcessingIdentity, aiDenoiseMode: AIDenoiseMode? = nil) throws {
         paramChannel.invalidate()
-        let json = CanonicalEditRecipe.processingSessionStateJSON(processingVersion: identity.version)
+        let json = CanonicalEditRecipe.processingSessionStateJSON(processingVersion: identity.version, aiDenoiseMode: aiDenoiseMode)
         guard json.withCString({ sony2fuji_apply_params(session, $0) }) == SONY2FUJI_STATUS_OK else {
             throw RenderError.failed(L10n.text("不支持此处理版本，原有记录未被覆盖。"))
         }
@@ -789,7 +789,7 @@ final class RenderEngine {
         guard Self.hdrCameraAIAvailable, Self.isHDRCameraAICandidate(info: info, settings: settings) else {
             throw RenderError.aiFailed(L10n.text("此照片或构建尚不能使用 AI 降噪。"))
         }
-        try applyProcessingOnly(settings.processing)
+        try applyProcessingOnly(settings.processing, aiDenoiseMode: settings.aiDenoiseMode)
         try configureAI(enabled: true)
         do { return try operation(HDRImage.cameraAIKey(url, session: session)) }
         catch let error as HDRNativeError where error.reason == UInt32(SONY2FUJI_HDR_REASON_CAMERA_AI) {
@@ -804,7 +804,7 @@ final class RenderEngine {
                   Self.isHDRCameraAICandidate(info: try HDRSourceInfo.probeRAW(url), settings: settings) else {
                 throw RenderError.aiFailed(L10n.text("此照片或构建尚不能使用 AI 降噪。"))
             }
-            try applyProcessingOnly(settings.processing)
+            try applyProcessingOnly(settings.processing, aiDenoiseMode: settings.aiDenoiseMode)
             try configureAI(enabled: true)
             let context = Unmanaged.passUnretained(progress).toOpaque()
             _ = sony2fuji_session_set_cancellation_callback(session, { context in

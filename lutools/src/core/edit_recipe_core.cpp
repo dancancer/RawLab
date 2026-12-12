@@ -457,7 +457,7 @@ void readCommonEdits(const Json& edits, CanonicalEditState& parsed, bool allowV1
     if (edits.contains("denoise")) {
         const auto& denoise = edits.at("denoise");
         if (sessionMode)
-            fields(denoise, "edits.denoise", {"raw_level", "chroma_mode", "wavelet", "ai_denoise_blend"});
+            fields(denoise, "edits.denoise", {"raw_level", "chroma_mode", "wavelet", "ai_denoise_blend", "ai_denoise_mode"});
         else
             fields(denoise, "edits.denoise", {"raw_level", "chroma_mode", "wavelet"});
         if (denoise.contains("raw_level"))
@@ -475,6 +475,15 @@ void readCommonEdits(const Json& edits, CanonicalEditState& parsed, bool allowV1
         if (sessionMode && denoise.contains("ai_denoise_blend")) {
             parsed.aiDenoiseBlend = number(denoise, "ai_denoise_blend", 1.0f, 0.0, 1.0, "edits.denoise");
             parsed.hasAiDenoiseBlend = true;
+        }
+        if (sessionMode && denoise.contains("ai_denoise_mode")) {
+            const auto& v = denoise.at("ai_denoise_mode");
+            if (!v.is_string()) throw std::invalid_argument("edits.denoise.ai_denoise_mode must be a string");
+            const auto mode = v.get<std::string>();
+            if (mode == "fast") parsed.aiDenoiseMode = 0;
+            else if (mode == "quality") parsed.aiDenoiseMode = 1;
+            else throw std::invalid_argument("Unsupported edits.denoise.ai_denoise_mode");
+            parsed.hasAiDenoiseMode = true;
         }
     }
     if (edits.contains("lens_correction")) {
@@ -1233,7 +1242,7 @@ CanonicalEditState parseSdrState(
 ) {
     const bool sessionMode = options.mode == RecipeParseMode::SessionState;
     if (sessionMode) {
-        fields(root, "recipe", {"schema_version", "processing", "x3f_mode", "raw_detail", "input", "edits", "output", "master_recipe", "ai_denoise_blend"});
+        fields(root, "recipe", {"schema_version", "processing", "x3f_mode", "raw_detail", "input", "edits", "output", "master_recipe", "ai_denoise_blend", "ai_denoise_mode"});
     } else if (version >= 23) {
         fields(root, "recipe", {"schema_version", "processing", "x3f_mode", "raw_detail", "input", "edits", "output"});
     } else if (version == 7 || version >= 17) {
@@ -1314,7 +1323,7 @@ CanonicalEditState parseSdrState(
             fields(edits, "edits", {
                 "exposure", "white_balance", "look", "geometry", "tone", "color",
                 "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction",
-                "local_masks", "spot_heal", "ai_denoise_blend", "master_recipe", "optical_diffusion", "film_emulsion"
+                "local_masks", "spot_heal", "ai_denoise_blend", "ai_denoise_mode", "master_recipe", "optical_diffusion", "film_emulsion"
             });
         } else if (version == 1) {
             fields(edits, "edits", {"exposure", "white_balance", "look"});
@@ -1524,6 +1533,15 @@ CanonicalEditState parseSdrState(
             parsed.aiDenoiseBlend = number(edits, "ai_denoise_blend", 1.0f, 0.0, 1.0, "edits");
             parsed.hasAiDenoiseBlend = true;
         }
+        if (sessionMode && edits.contains("ai_denoise_mode")) {
+            const auto& v = edits.at("ai_denoise_mode");
+            if (!v.is_string()) throw std::invalid_argument("edits.ai_denoise_mode must be a string");
+            const auto mode = v.get<std::string>();
+            if (mode == "fast") parsed.aiDenoiseMode = 0;
+            else if (mode == "quality") parsed.aiDenoiseMode = 1;
+            else throw std::invalid_argument("Unsupported edits.ai_denoise_mode");
+            parsed.hasAiDenoiseMode = true;
+        }
         if (sessionMode && edits.contains("master_recipe")) {
             readMasterRecipeWb(edits.at("master_recipe"), "edits.master_recipe", parsed.masterRecipe);
         }
@@ -1535,6 +1553,18 @@ CanonicalEditState parseSdrState(
         }
         parsed.aiDenoiseBlend = number(root, "ai_denoise_blend", 1.0f, 0.0, 1.0, "recipe");
         parsed.hasAiDenoiseBlend = true;
+    }
+    if (sessionMode && root.contains("ai_denoise_mode")) {
+        if (parsed.hasAiDenoiseMode) {
+            throw std::invalid_argument("Cannot specify both edits.ai_denoise_mode and top-level ai_denoise_mode");
+        }
+        const auto& v = root.at("ai_denoise_mode");
+        if (!v.is_string()) throw std::invalid_argument("recipe.ai_denoise_mode must be a string");
+        const auto mode = v.get<std::string>();
+        if (mode == "fast") parsed.aiDenoiseMode = 0;
+        else if (mode == "quality") parsed.aiDenoiseMode = 1;
+        else throw std::invalid_argument("Unsupported recipe.ai_denoise_mode");
+        parsed.hasAiDenoiseMode = true;
     }
     if (sessionMode && root.contains("master_recipe")) {
         if (root.contains("edits") && root.at("edits").contains("master_recipe")) {
@@ -1724,6 +1754,8 @@ CanonicalSdrRecipe CanonicalEditState::toCanonicalSdrRecipe() const {
     sdr.defringe = defringe;
     sdr.hasAiDenoiseBlend = hasAiDenoiseBlend;
     sdr.aiDenoiseBlend = aiDenoiseBlend;
+    sdr.hasAiDenoiseMode = hasAiDenoiseMode;
+    sdr.aiDenoiseMode = aiDenoiseMode;
     sdr.masterRecipe = masterRecipe;
     sdr.outputFormat = outputFormat;
     sdr.jpegQuality = jpegQuality;
@@ -1874,6 +1906,7 @@ bool CanonicalEditState::validateSdr(ValidatedSdrEditState& out) const {
         !std::isfinite(sharpening) || sharpening < 0.0f || sharpening > 2.0f ||
         !std::isfinite(lookStrength) || lookStrength < 0.0f || lookStrength > 2.0f ||
         !std::isfinite(aiDenoiseBlend) || aiDenoiseBlend < 0.0f || aiDenoiseBlend > 1.0f ||
+        aiDenoiseMode > 1 ||
         !std::isfinite(masterRecipe.strength) || masterRecipe.strength < 0.0f || masterRecipe.strength > 2.0f ||
         !std::isfinite(masterRecipe.temperatureKelvin) || masterRecipe.temperatureKelvin < 2000.0f || masterRecipe.temperatureKelvin > 50000.0f ||
         !std::isfinite(masterRecipe.tint) || std::abs(masterRecipe.tint) > 150.0f ||

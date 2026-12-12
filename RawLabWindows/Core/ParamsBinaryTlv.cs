@@ -169,6 +169,7 @@ internal static class ParamsBinaryTlv
         ChromaDenoise = 0x0506,
         WaveletDenoise = 0x0507,
         AiDenoiseBlend = 0x0508,
+        AiDenoiseMode = 0x0509,
 
         // 0x0600-0x062F: Geometry, Lens Correction & Defringe
         CropX = 0x0600,
@@ -807,6 +808,7 @@ internal static class ParamsBinaryTlv
         int ChromaDenoise,
         DenoiseSettings Wavelet,
         float? AiDenoiseBlend,
+        uint AiDenoiseMode,
         float CropX,
         float CropY,
         float CropWidth,
@@ -1017,6 +1019,7 @@ internal static class ParamsBinaryTlv
                 ChromaDenoise: includeDenoise ? settings.DisplayChromaDenoise : 0,
                 Wavelet: includeDenoise ? denoise : new DenoiseSettings(false, 0, 46, 50),
                 AiDenoiseBlend: aiBlend,
+                AiDenoiseMode: string.Equals(settings.AIDenoiseMode, "quality", StringComparison.Ordinal) ? 1u : 0u,
                 CropX: (float)geometry.CropX,
                 CropY: (float)geometry.CropY,
                 CropWidth: (float)geometry.CropWidth,
@@ -1140,6 +1143,8 @@ internal static class ParamsBinaryTlv
             fb.AddWavelet(Wavelet);
             if (AiDenoiseBlend is { } blend)
                 fb.AddF32(Tag.AiDenoiseBlend, blend);
+            if (AiDenoiseMode != 0)
+                fb.AddU32(Tag.AiDenoiseMode, AiDenoiseMode);
 
             fb.AddF32(Tag.CropX, CropX);
             fb.AddF32(Tag.CropY, CropY);
@@ -1278,6 +1283,8 @@ internal static class ParamsBinaryTlv
             if (Wavelet != prev.Wavelet) fb.AddWavelet(Wavelet);
             if (AiDenoiseBlend is { } blend && blend != prev.AiDenoiseBlend)
                 fb.AddF32(Tag.AiDenoiseBlend, blend);
+            if (AiDenoiseMode != prev.AiDenoiseMode)
+                fb.AddU32(Tag.AiDenoiseMode, AiDenoiseMode);
 
             if (CropX != prev.CropX) fb.AddF32(Tag.CropX, CropX);
             if (CropY != prev.CropY) fb.AddF32(Tag.CropY, CropY);
