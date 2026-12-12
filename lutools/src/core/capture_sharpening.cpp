@@ -11,10 +11,6 @@
 
 namespace sony2fuji {
 
-bool captureSharpeningAvailable() { return noise_model::available(); }
-
-#if defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)
-
 namespace {
 
 // 条带上下各留 32 行：RL 3 次迭代 × 2 次模糊 × 半径 3 = 18 行，遮罩约 7 行，过曝保护 6 行。
@@ -365,14 +361,13 @@ ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, in
     if (params.iterations == 0) return ErrorCode::Success;
 
     // 阶段一（可取消，不改像素）：在锐化前的数据上拟合亮度噪声模型，样块选择与 C5 相同。
-    const auto noise = noise_model::estimateLumaNoise(width, height, [&](int x0, int y0, cv::Mat& patch) {
-        patch.create(64, 64, CV_32FC3);
+    const auto noise = noise_model::estimateLumaNoise(width, height, [&](int x0, int y0, float* patch) {
         for (int py = 0; py < 64; ++py) {
             const uint16_t (*pixels)[4] = image + size_t(y0 + py) * size_t(width) + size_t(x0);
-            auto* out = patch.ptr<cv::Vec3f>(py);
+            float* out = patch + size_t(py) * 64 * 3;
             for (int px = 0; px < 64; ++px)
                 for (int d = 0; d < 3; ++d)
-                    out[px][d] = cameraToRgb[d][0] * pixels[px][0] + cameraToRgb[d][1] * pixels[px][1] + cameraToRgb[d][2] * pixels[px][2];
+                    out[px * 3 + d] = cameraToRgb[d][0] * pixels[px][0] + cameraToRgb[d][1] * pixels[px][1] + cameraToRgb[d][2] * pixels[px][2];
         }
         return true;
     }, ProcessingVersion::FrontEndV4);
@@ -417,15 +412,5 @@ ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, in
     outer.check();
     return ErrorCode::Success;
 }
-
-#else
-
-ErrorCode applyCaptureSharpening(uint16_t (*)[4], int, int, int, const float[3][4], const CaptureClipMask*,
-                                 const CaptureSharpeningParams&, CaptureSharpeningStats* stats) {
-    if (stats) *stats = {};
-    return ErrorCode::Unsupported;
-}
-
-#endif
 
 } // namespace sony2fuji

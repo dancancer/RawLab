@@ -53,9 +53,6 @@ struct CaptureClipMask {
     void set(int x, int y) { bits[size_t(y) * rowBytes + size_t(x >> 3)] |= uint8_t(1u << (x & 7)); }
 };
 
-// 能力探测：构建未启用共享噪声模型（SONY2FUJI_ENABLE_WAVELET_DENOISE）时为 false。
-bool captureSharpeningAvailable();
-
 // 原地处理去马赛克并已白平衡的相机 RGB（LibRaw image 布局，每像素 4 个 uint16，传感器方向）。
 // cameraToRgb：相机通道到线性工作 RGB 的矩阵，已乘输出比例；只用前 channels（必须为 3）列。
 // clip 可为空；否则尺寸必须与图像一致。

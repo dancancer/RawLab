@@ -537,10 +537,6 @@ public:
         if (!std::isfinite(gain) || gain<=0) return ErrorCode::InvalidFormat;
         // 曝光锚点已在未锐化的数据上测得，开关不影响预览曝光；锐化在镜头几何与矩阵采样之前、传感器坐标上进行。
         if (sharpen) {
-            if (!captureSharpeningAvailable()) {
-                lastError_ = "Capture sharpening needs the shared noise model (SONY2FUJI_ENABLE_WAVELET_DENOISE)";
-                return ErrorCode::Unsupported;
-            }
             float cameraToRgb[3][4]{};
             for (int dst = 0; dst < 3; ++dst)
                 for (int c = 0; c < 3; ++c) cameraToRgb[dst][c] = cameraMatrix[dst][c] * scale;

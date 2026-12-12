@@ -318,7 +318,6 @@ void rejectsInvalidInput() {
 
 int main() {
     try {
-        require(captureSharpeningAvailable(), "capture sharpening needs the noise-model build");
         edgeGetsSharperWithoutOvershoot();
         flatNoiseIsNotAmplified();
         disabledAndFlatAreIdentity();

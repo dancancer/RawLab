@@ -76,9 +76,14 @@ the rectification of observed distributions", AJ 79:745–754, 1974):
 - A detail mask `smoothstep(2, 4, |grad(G1 * Y)| / (r0 * sigma_n(Y)))`, blurred
   with a sigma 1 Gaussian. `r0` is the gradient operator's response to unit white
   noise; `sigma_n(Y) = sqrt(aY * Y + bY)` comes from a luminance noise fit on the
-  same sparse flat 64x64 tiles C5 selects (shared `noise_model`). With fewer than
-  eight flat tiles the fit falls back to the constant variance of the quietest
-  tenth of the tiles; images without one full tile are left unchanged.
+  same sparse flat 64x64 tiles C5 selects (shared `noise_model` rules). With fewer
+  than eight flat tiles the fit falls back to the constant variance of the quietest
+  tenth of the tiles; images without one full tile are left unchanged. The rules
+  are plain C++ in every build; the stage computes the tiles' sigma 3 Gaussian
+  (25 taps, mirrored border) and the periodic-pattern spectrum with its own C++
+  blur and radix-2 FFT, so version 4 does not depend on the optional
+  `SONY2FUJI_ENABLE_WAVELET_DENOISE` / OpenCV build. C5 keeps OpenCV's blur and
+  DFT for the same rules, so C5 output is unchanged.
 - The sharpened luminance is clamped to the 3x3 range of the input luminance
   (no overshoot beyond local extremes), and every camera channel of the pixel is
   scaled by `Y'/Y` (rounded and clamped to the 16-bit range), so chroma ratios do

@@ -783,6 +783,21 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${wavelet_undef}
         LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    # 共享噪声模型与 v4 捕获锐化是纯 C++，不依赖可选的降噪构建（OpenCV 部分只在小波构建里另外测）。
+    rawlab_add_test(
+        NAME noise_model
+        SOURCES tests/noise_model_tests.cpp
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${RAWLAB_OPT_FLAG}
+        LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME capture_sharpening
+        SOURCES tests/capture_sharpening_tests.cpp
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${RAWLAB_OPT_FLAG}
+        LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
     if(SONY2FUJI_ENABLE_WAVELET_DENOISE)
         rawlab_add_test(
             NAME eaw_denoise
@@ -804,20 +819,6 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             SOURCES tests/eaw_failure_tests.cpp
             LIBRARIES sony2fuji_core
             LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
-        )
-        rawlab_add_test(
-            NAME noise_model
-            SOURCES tests/noise_model_tests.cpp
-            LIBRARIES sony2fuji_core
-            COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${RAWLAB_OPT_FLAG}
-            LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
-        )
-        rawlab_add_test(
-            NAME capture_sharpening
-            SOURCES tests/capture_sharpening_tests.cpp
-            LIBRARIES sony2fuji_core
-            COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${RAWLAB_OPT_FLAG}
-            LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
         rawlab_add_test(
             NAME wavelet_noise_model
