@@ -22,7 +22,7 @@
   <a href="https://raw-lab.io/zh/"><b>官网</b></a> ·
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>下载</b></a> ·
   <a href="guides/user-manual.zh-CN.md">用户操作手册</a> ·
-  <a href="releases/v0.16/v0.16.0.md">0.16.0 发布说明</a> ·
+  <a href="releases/v0.16/v0.16.1.md">0.16.1 发布说明</a> ·
   <a href="README.md">文档索引</a> ·
   <a href="../CHANGELOG.md">更新日志</a> ·
   <a href="../README.md">English</a>
@@ -49,7 +49,7 @@
 | ⚡ **Windows 缩略图缓存与 SMB 快速解码** | 引入有界 LRU `PhotoThumbnailCache`（`512` 条 / `64 MiB`）、优先级 `ThumbnailWorkQueue`、超扫预取、戳记校验 SQLite 索引缓存、`64 KiB` 分块 MPF 扫描、单遍顺序预读与旋转前 WIC JPEG DCT 降采样缩放。 |
 | 📷 **经典 X3F 高光中和与 ROI 小波降噪一致** | 修复 Sigma Classic TRUE（DP1/DP1S/SD14/SD15 等）X3F 过曝粉红高光并引入 ISO 50 高光肩部（重拟合 `dp1s-v1.json`）；在 `ViewportROI` 缓存全局小波噪声/EAW 模型，消除放大纯纹理区域时的水彩斑块伪影。 |
 
-SDR Edit JSON Schema 在启用 `local_masks` 或 `spot_heal` 时升至 `22`（为在途 PR `#767` 预留 `21`；未启用时继续输出最低兼容 Schema `<= 20`），并继续由 SQLite 3.54.1 WAL 数据库（`edits.db` / `presets.db`）持久化。完整条目、兼容边界与已知限制请参阅 [v0.16.0 发布说明](releases/v0.16/v0.16.0.md)（历史基线见 [v0.15.1](releases/v0.15/v0.15.1.md) / [v0.15.0](releases/v0.15/v0.15.0.md)）。
+SDR Edit JSON Schema 在启用 `local_masks` 或 `spot_heal` 时升至 `22`（为在途 PR `#767` 预留 `21`；未启用时继续输出最低兼容 Schema `<= 20`），并继续由 SQLite 3.54.1 WAL 数据库（`edits.db` / `presets.db`）持久化。完整条目、兼容边界与已知限制请参阅 [v0.16.1 发布说明](releases/v0.16/v0.16.1.md)（基线特性见 [v0.16.0](releases/v0.16/v0.16.0.md)）。
 
 ## 界面预览
 
@@ -207,7 +207,7 @@ bash lutools/build.sh ios
 
 ## 相关文档与架构资料
 
-- [用户操作手册（v0.16.0）](guides/user-manual.zh-CN.md)（[English](guides/user-manual.md)） · [架构基线（同步 `079a60a7b` / 0.15 切出基线）](architecture/baseline.md) · [总文档索引](README.md) · [v0.16.0 发布说明（构建 30）](releases/v0.16/v0.16.0.md) · [更新日志](../CHANGELOG.md)
+- [用户操作手册（v0.16.0）](guides/user-manual.zh-CN.md)（[English](guides/user-manual.md)） · [架构基线（同步 `079a60a7b` / 0.15 切出基线）](architecture/baseline.md) · [总文档索引](README.md) · [v0.16.1 发布说明（构建 31）](releases/v0.16/v0.16.1.md) · [更新日志](../CHANGELOG.md)
 - [RAW 格式支持清单](reference/raw-format-support.md) · [格式契约](reference/formats/) · [镜头校正](reference/platforms/lens-correction.md) · [LUT 来源审计](luts/README.md)
 - [产品路线图](architecture/roadmap.md)（0.15 之前历史路线图见 `079a60a7b`） · 活动架构评审 (`docs/architecture/architecture-and-performance-review-2026-10-18.md` in git history `079a60a7b`) · 跨相机路线图 (`docs/architecture/cross-camera-presets-roadmap.md` in git history `079a60a7b`)
 - 编辑迭代总需求 (`docs/design/editing-iteration/requirements.md` in git history `079a60a7b`)与技术方案 (`docs/design/editing-iteration/technical-design.md` in git history `079a60a7b`) · 四端设计资产 (`docs/design/README.md` in git history `079a60a7b`)
