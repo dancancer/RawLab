@@ -1106,7 +1106,7 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
         "Values", "ExposureMode", "CameraWhiteBalance", "AsShotTemperature", "AsShotTint",
         "Denoise", "Effects", "DisplayChromaDenoise", "Hsl", "MasterRecipeID",
         "MasterRecipeSettingsVersion", "Lens", "Geometry", "HDR", "SettingsVersion",
-        "Processing", "X3fMode", "AIDenoiseEnabled", "AIDenoiseBlend", "hdrCameraAI",
+        "Processing", "X3fMode", "AIDenoiseEnabled", "AIDenoiseBlend", "AIDenoiseMode", "hdrCameraAI",
         "ToneControls", "Atmosphere", "ColorGrading", "Curve", "CameraCalibration",
         "PointColor", "SelectiveColor", "BwMixer", "SharpenV2", "FilmOptics",
         "OpticalDiffusion", "FilmEmulsion", "LocalMasks", "SpotHeal", "SchemaVersion",
