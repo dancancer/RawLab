@@ -254,6 +254,7 @@ extension RawEditorViewModel {
                     do {
                         let comparison = comparisonChanged ? try self.renderComparisonFrame(
                             url: sourceURL, buffer: nil, geometry: referenceSettings.geometrySettings, processing: referenceSettings.processing,
+                            rawDetail: referenceSettings.rawDetail,
                             x3fMode: referenceSettings.x3fMode, lens: referenceSettings.lensSettings, longEdge: maxDimension) : nil
                         if let surfaceResult = try self.processor.processRawSurfacePreview(
                             url: sourceURL,
@@ -393,6 +394,7 @@ extension RawEditorViewModel {
             do {
                 comparison = comparisonChanged ? try self.renderComparisonFrame(
                     url: nil, buffer: inputBuffer, geometry: referenceSettings.geometrySettings, processing: referenceSettings.processing,
+                            rawDetail: referenceSettings.rawDetail,
                             x3fMode: referenceSettings.x3fMode, lens: referenceSettings.lensSettings, longEdge: referenceEdge) : nil
                 if let surf = try self.processor.processBufferSurfacePreview(
                     buffer: inputBuffer,
@@ -565,11 +567,12 @@ extension RawEditorViewModel {
     }
 
     func renderComparisonFrame(url: URL?, buffer: Sony2FujiProcessor.Buffer?,
-                               geometry: GeometrySettings, processing: ProcessingIdentity,
+                               geometry: GeometrySettings, processing: ProcessingIdentity, rawDetail: Bool = true,
                                x3fMode: X3fMode = .normal, lens: LensCorrectionSettings = LensCorrectionSettings(), longEdge: Int? = nil) throws -> ComparisonFrameResult {
         var neutral = RawSettings.default
         neutral.geometry = geometry
         neutral.processing = processing
+        neutral.rawDetail = rawDetail
         neutral.x3fMode = x3fMode
         neutral.lensCorrection = lens
         let edge = CGFloat(longEdge ?? Int(previewMaxDimension))
@@ -585,7 +588,8 @@ extension RawEditorViewModel {
         ) {
             return ComparisonFrameResult(image: nil, surface: surf.surface, histogram: surf.histogram)
         }
-        let legacy = try renderComparison(url: url, buffer: buffer, geometry: geometry, processing: processing, x3fMode: x3fMode, lens: lens, longEdge: longEdge)
+        let legacy = try renderComparison(url: url, buffer: buffer, geometry: geometry, processing: processing, rawDetail: rawDetail,
+                                          x3fMode: x3fMode, lens: lens, longEdge: longEdge)
         return ComparisonFrameResult(image: legacy.0, surface: nil, histogram: legacy.1)
     }
 
@@ -604,11 +608,12 @@ extension RawEditorViewModel {
     }
 
     func renderComparison(url: URL?, buffer: Sony2FujiProcessor.Buffer?,
-                          geometry: GeometrySettings, processing: ProcessingIdentity,
+                          geometry: GeometrySettings, processing: ProcessingIdentity, rawDetail: Bool = true,
                           x3fMode: X3fMode = .normal, lens: LensCorrectionSettings = LensCorrectionSettings(), longEdge: Int? = nil) throws -> (UIImage?, Sony2FujiProcessor.RGBHistogram?) {
         var neutral = RawSettings.default
         neutral.geometry = geometry
         neutral.processing = processing
+        neutral.rawDetail = rawDetail
         neutral.x3fMode = x3fMode
         neutral.lensCorrection = lens
         let output: Sony2FujiProcessor.Buffer
@@ -635,7 +640,7 @@ extension RawEditorViewModel {
 
     func comparisonKey(settings: RawSettings, longEdge: Int) -> ComparisonReferenceKey {
         ComparisonReferenceKey(sourceRevision: sourceRevision, file: sourceFile, identity: sourceIdentity,
-                               kind: sourceKind, processing: settings.processing, x3fMode: settings.x3fMode, geometry: settings.geometrySettings,
+                               kind: sourceKind, processing: settings.processing, rawDetail: settings.rawDetail, x3fMode: settings.x3fMode, geometry: settings.geometrySettings,
                                lens: settings.lensSettings, longEdge: longEdge,hdrMode:settings.hdr?.mode,
                                hdrCamera: settings.isHDREditing ? settings.hdr?.neutralGeometrySettings.cameraDevelopmentSettings : nil)
     }

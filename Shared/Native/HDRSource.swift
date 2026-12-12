@@ -111,6 +111,8 @@ struct HDRSourceInfo {
 
     static func probeCameraRAW(_ url: URL, processing: sony2fuji_processing_version = SONY2FUJI_PROCESSING_BASIC_V3) throws -> HDRSourceInfo? {
         guard #available(macOS 15, iOS 18, *) else { return nil }
+        // HDR 相机显影仍按 v3 处理（v4 的 HDR 尚未做画面验收），v4 照片的 HDR 探测与 v3 一致。
+        let processing = processing == SONY2FUJI_PROCESSING_FRONTEND_V4 ? SONY2FUJI_PROCESSING_BASIC_V3 : processing
         let stamp = try CameraStamp(url)
         var camera = sony2fuji_hdr_camera_source_info_v1()
         camera.base.version = 1

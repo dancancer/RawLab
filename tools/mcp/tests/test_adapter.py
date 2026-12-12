@@ -1365,6 +1365,18 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         diagnosed = await adapter.diagnose_image(recipe_path=str(v21_recipe))
         self.assertTrue(diagnosed.ok, diagnosed.error)
 
+    def test_save_preset_accepts_processing_version_4_and_refuses_5(self):
+        from pydantic import ValidationError
+
+        from rawlab_mcp.server import SavePresetArguments, SyncPhotoEditArguments
+
+        preset = SavePresetArguments(name="v4", values={"light.exposure": 0.2}, processing_version=4)
+        self.assertEqual(preset.processing_version, 4)
+        with self.assertRaises(ValidationError):
+            SavePresetArguments(name="v5", values={"light.exposure": 0.2}, processing_version=5)
+        self.assertIn("1..4", SavePresetArguments.model_json_schema()["properties"]["processing_version"]["description"])
+        self.assertIn("raw_detail", SyncPhotoEditArguments.model_json_schema()["properties"]["adjustments"]["description"])
+
     def test_mcp_schema_and_transfer_spec_expose_all_29_v014_fields(self):
         from rawlab_mcp import gui_sync
         from rawlab_mcp.server import (

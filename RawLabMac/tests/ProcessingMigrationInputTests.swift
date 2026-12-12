@@ -64,7 +64,7 @@ import SwiftUI
         control.startProcessingMigrationIfNeeded()
         try check(control.matchingProcessing, "Eligible old edit starts migration without a draft")
         try wait { !control.matchingProcessing && !control.busy }
-        try check(control.settings.processing == .current, "The fixture completes a real accepted migration")
+        try check(control.settings.processing == .v3, "The fixture completes a real accepted migration")
 
         if CommandLine.arguments.last != "completion" {
             let entry = try model(root: root, photo: photo, name: "entry")

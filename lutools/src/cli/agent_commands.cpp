@@ -695,7 +695,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 return 0;
             }
             if (printTransfer) {
-                // 走客户端同一个 C ABI 入口，拒绝时的状态和原因（如 v4 的 unsupported_version）与之一致。
+                // 走客户端同一个 C ABI 入口，拒绝时的状态和原因（如 unsupported_version）与之一致。
                 sony2fuji_blob payload{}, failure{};
                 const auto status = sony2fuji_edit_recipe_to_transfer_payload_json(document.c_str(), &payload, &failure);
                 auto take = [](sony2fuji_blob& blob) {

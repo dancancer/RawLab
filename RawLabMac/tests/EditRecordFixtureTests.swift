@@ -253,7 +253,7 @@ struct Harness {
         var settings = Adjustments()
         if let procObj = metadata["processing"] as? [String: Any] {
             let ver = procObj["version"] as? Int ?? 3
-            settings.processing = ver == 1 ? .legacy : ver == 2 ? .c5 : .current
+            settings.processing = ver == 1 ? .legacy : ver == 2 ? .c5 : ver == 3 ? .v3 : .v4
         }
         if let x3f = metadata["x3f_mode"] as? String {
             settings.x3fMode = x3f == "legacy" ? .legacy : .normal

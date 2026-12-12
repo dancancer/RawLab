@@ -720,10 +720,13 @@ bool isSupportedMacOrIosSettings(const Json& settings) {
             return false;
         }
         int64_t pv = 0;
-        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) || pv < 1 || pv > 3) {
+        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) || pv < 1 || pv > 4) {
             return false;
         }
     }
+    // rawDetail 只在关闭时写成 false，必须是布尔值（与 Swift 解码一致，非布尔视为不可读）。
+    // 非 v4 的 false 由规范化按开启读取（见 canonicalizeAppleState），记录仍可用。
+    if (settings.contains("rawDetail") && !settings.at("rawDetail").is_boolean()) return false;
     return true;
 }
 
@@ -742,7 +745,7 @@ bool isSupportedWindowsSettings(const Json& settings) {
             return false;
         }
         int64_t pv = 0;
-        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) || pv < 1 || pv > 3) {
+        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) || pv < 1 || pv > 4) {
             return false;
         }
     }
@@ -873,9 +876,17 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
     if (s.contains("schemaVersion") && s.at("schemaVersion").is_null()) {
         s.erase("schemaVersion");
     }
+    // 与 Swift 读取一致：rawDetail:false 只对处理 v4 有效，其他版本（含没有处理块的旧记录）按开启读取。
+    // 规范状态去掉过期键，之后由规范状态写回时不会再带出；原始字节保留在 raw_bridge_slice。
+    if (s.contains("rawDetail") && s.at("rawDetail").is_boolean()) {
+        int64_t pv = 0;
+        const bool v4 = s.contains("processing") && s.at("processing").is_object() &&
+            s.at("processing").contains("version") && isStrictIntJson(s.at("processing").at("version"), pv) && pv == 4;
+        if (s.at("rawDetail").get<bool>() || !v4) s.erase("rawDetail");
+    }
 
     static const std::unordered_set<std::string> kKnownAppleSettings = {
-        "settingsVersion", "processing", "x3fMode", "exposureMode", "exposure",
+        "settingsVersion", "processing", "x3fMode", "rawDetail", "exposureMode", "exposure",
         "temperature", "tint", "whiteBalanceMode", "asShotWhiteBalance", "strength",
         "contrast", "highlights", "shadows", "toneCurve", "saturation", "sharpening",
         "rawNoiseReduction", "chromaNoiseReduction", "displayChromaDenoise",
@@ -1171,7 +1182,7 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
         }
         const Json& proc = sIn.at("processing");
         int64_t procVer = 0;
-        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), procVer) || procVer < 1 || procVer > 3) {
+        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), procVer) || procVer < 1 || procVer > 4) {
             throw StoreError(6, "output_io_error", "Unsupported Android processing version");
         }
 
@@ -1347,7 +1358,7 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
             throw StoreError(6, "output_io_error", "Invalid Android legacy processing identity");
         }
         const int64_t pv = parseStrictInt64(parts[1], "Invalid Android legacy processing version");
-        if (pv < 1 || pv > 3) throw StoreError(6, "output_io_error", "Unsupported Android legacy processing version");
+        if (pv < 1 || pv > 4) throw StoreError(6, "output_io_error", "Unsupported Android legacy processing version");
         procObj["version"] = pv;
     }
 
@@ -3090,7 +3101,7 @@ bool isCanonicalPresetEntry(const Json& entry) {
     if (!source.at("is_raw").is_boolean()) return false;
     const bool isRaw = source.at("is_raw").get<bool>();
     int64_t procVer = 0;
-    if (!isStrictIntJson(source.at("processing_version"), procVer) || procVer < 1 || procVer > 3) return false;
+    if (!isStrictIntJson(source.at("processing_version"), procVer) || procVer < 1 || procVer > 4) return false;
 
     std::optional<int> hdrVer;
     const bool hasHdrField = source.contains("hdr_processing_version") && !source.at("hdr_processing_version").is_null();

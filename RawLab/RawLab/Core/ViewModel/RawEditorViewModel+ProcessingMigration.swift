@@ -62,7 +62,7 @@ extension RawEditorViewModel {
                     if fitted.accepted && fitted.quality.passes {
                         var adjusted = original.settings
                         let p = fitted.parameters
-                        adjusted.processing = .current
+                        adjusted.processing = .v3
                         adjusted.exposure = p.exposure; adjusted.contrast = p.contrast
                         adjusted.highlights = p.highlights; adjusted.shadows = p.shadows; adjusted.saturation = p.saturation
                         adjusted.blackPoint = p.blackPoint * 100; adjusted.whitePoint = p.whitePoint * 100

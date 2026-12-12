@@ -28,6 +28,8 @@ public enum CanonicalEditRecipeError: Error, Equatable {
 public enum CanonicalEditRecipe {
     public struct State: Equatable {
         public var processing: ProcessingIdentity
+        /// 处理 v4 的 RAW 细节优化；关闭只对 v4 RAW 有效，编码时只在关闭时写 `raw_detail: "off"`（schema 23）。
+        public var rawDetail: Bool
         public var x3fMode: X3fMode
         public var exposureMode: String
         public var isRaster: Bool
@@ -58,6 +60,7 @@ public enum CanonicalEditRecipe {
 
         public init(
             processing: ProcessingIdentity = .current,
+            rawDetail: Bool = true,
             x3fMode: X3fMode = .normal,
             exposureMode: String = "preview",
             isRaster: Bool = false,
@@ -87,6 +90,7 @@ public enum CanonicalEditRecipe {
             spotHeal: SpotHealSettings = .init()
         ) {
             self.processing = processing
+            self.rawDetail = rawDetail
             self.x3fMode = x3fMode
             self.exposureMode = exposureMode
             self.isRaster = isRaster
@@ -130,8 +134,14 @@ public enum CanonicalEditRecipe {
         public var hasV22Features: Bool {
             !localMasks.isEmpty || !spotHeal.isEmpty
         }
+
+        /// 只有 v4 RAW 关闭细节时才需要写 raw_detail（核心拒绝其他组合）。
+        public var sendsRawDetailOff: Bool {
+            processing.version == 4 && !rawDetail && !isRaster
+        }
     }
 
+    // 只有 HDR 相机显影（AI 准备、自动曝光）调用：HDR 仍按 v3 处理，v4 照片在这里也按 v3。
     public static func processingSessionStateJSON(processingVersion: Int) -> String {
         let clampedVersion = min(3, max(1, processingVersion))
         let payload = SessionProcessingPayload(
@@ -187,9 +197,9 @@ public enum CanonicalEditRecipe {
         }
         let hasV12Features = state.toneCurve.hasV2Extensions || state.colorGrading.hasV2Extensions ||
             state.outputSharpening != .off || rasterRelativeActive
-        let schemaVersion = state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7))))
+        let schemaVersion = state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7))))
 
-        let payload = Payload(
+        var payload = Payload(
             schemaVersion: schemaVersion,
             x3fMode: state.isRaster ? nil : state.x3fMode.rawValue,
             processing: .init(family: "rawlab", version: state.processing.version, quality: state.processing.quality),
@@ -270,6 +280,7 @@ public enum CanonicalEditRecipe {
                 outputSharpening: state.outputSharpening.rawValue
             )
         )
+        if state.sendsRawDetailOff { payload.rawDetail = "off" }
 
         let data = try encoder.encode(payload)
         return String(decoding: data, as: UTF8.self)
@@ -310,10 +321,12 @@ public enum CanonicalEditRecipe {
         let input: InputPayload
         let edits: EditsPayload
         let output: OutputPayload?
+        var rawDetail: String? = nil
 
         enum CodingKeys: String, CodingKey {
             case schemaVersion = "schema_version"
             case x3fMode = "x3f_mode"
+            case rawDetail = "raw_detail"
             case processing, input, edits, output
         }
     }
@@ -911,8 +924,8 @@ public enum CanonicalEditRecipe {
         }
 
         // 会话状态同样按 schema 校验曲线端点：端点 x 内移只在 v18 合法，v0.14.0 扩展只在 v20 合法，Analog 扩展在 v21 合法，v0.16.0 局部蒙版/污点修复只在 v22 合法。
-        let payload = Payload(
-            schemaVersion: state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17))),
+        var payload = Payload(
+            schemaVersion: state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17))),
             x3fMode: state.isRaster ? nil : state.x3fMode.rawValue,
             processing: .init(family: "rawlab", version: state.processing.version, quality: state.processing.quality),
             input: .init(path: nil, type: state.isRaster ? "raster" : "raw"),
@@ -994,6 +1007,7 @@ public enum CanonicalEditRecipe {
                 outputSharpening: state.outputSharpening.rawValue
             )
         )
+        if state.sendsRawDetailOff { payload.rawDetail = "off" }
 
         let data = try encoder.encode(payload)
         return String(decoding: data, as: UTF8.self)
@@ -1191,6 +1205,7 @@ public extension Adjustments {
         let legacyLevel = (includeDenoise && !hasWavelet && chromaMode == 0) ? Int(rawNoiseReduction) : 0
         return CanonicalEditRecipe.State(
             processing: processing,
+            rawDetail: rawDetail,
             x3fMode: x3fMode,
             exposureMode: isRaster ? "sensor" : exposureString,
             isRaster: isRaster,

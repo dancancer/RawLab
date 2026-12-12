@@ -201,6 +201,7 @@ extension BatchExportModel {
     func prepareTarget(_ source: PhotoImportSource, identity: PhotoIdentity, jobID: UUID,
                                journalStore: BatchJournalStore) async throws -> BatchTarget {
         let processing = job.source.settings.processing
+        let rawDetail = job.source.settings.rawDetail
         let sourceX3fMode = job.source.settings.x3fMode
         let store = editPersistence
         return try await perform {
@@ -213,6 +214,7 @@ extension BatchExportModel {
             let processor = Sony2FujiProcessor()
             var neutral = RawSettings.default
             neutral.processing = processing
+            neutral.rawDetail = rawDetail
             if source.isRaw, owned.pathExtension.lowercased() == "x3f" ||
                 (source.displayName as NSString).pathExtension.lowercased() == "x3f" {
                 neutral.selectX3fMode(try BatchExportJob.x3fModeResolver(

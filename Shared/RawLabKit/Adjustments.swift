@@ -128,7 +128,12 @@ public struct Adjustments: Equatable, Codable {
         var state = toneSettings; state[keyPath: key] = value; toneControls = state.isIdentity ? nil : state
     }
 
-    public var processing = ProcessingIdentity.current
+    public var processing = ProcessingIdentity.current {
+        // 核心只接受 v4 的 raw_detail off：版本切离 v4（选择器、迁移、回退）时在同一次修改里恢复开启。
+        didSet { if processing.version != 4 { rawDetail = true } }
+    }
+    /// RAW 细节优化（处理 v4 的捕获锐化）。属于处理身份：不随复位、复制粘贴或预设改变，只在关闭时落盘。
+    public var rawDetail = true
     public var x3fMode = X3fMode.normal
     public var hdr: HDRSettings?
     public var proRAWDecodeVersion: Int?
@@ -290,7 +295,7 @@ public struct Adjustments: Equatable, Codable {
 
     public var neutralSettings: Adjustments {
         if isHDREditing { var n = self; n.hdr?.reset(); n.hdrCameraAIEnabled = false; return n }
-        var n = Adjustments(); n.processing = processing; n.x3fMode = x3fMode; return n
+        var n = Adjustments(); n.processing = processing; n.rawDetail = rawDetail; n.x3fMode = x3fMode; return n
     }
     public var neutralGeometrySettings: Adjustments {
         var n = neutralSettings; n.setGeometrySettings(geometrySettings)
@@ -604,7 +609,8 @@ public struct Adjustments: Equatable, Codable {
     public mutating func resetAll() {
         if isHDREditing { hdr?.reset(); hdrCameraAIEnabled = false; return }
         let (h, hAI, d, p, x, c, n) = (hdr, hdrCameraAI, proRAWDecodeVersion, processing, x3fMode, asShotWhiteBalance, supportsRawNoiseReduction)
-        self = Adjustments(); hdr = h; hdrCameraAI = hAI; proRAWDecodeVersion = d; processing = p; x3fMode = x
+        let detail = rawDetail
+        self = Adjustments(); hdr = h; hdrCameraAI = hAI; proRAWDecodeVersion = d; processing = p; rawDetail = detail; x3fMode = x
         resolveWhiteBalance(c); resolveRawNoiseReductionSupport(n)
     }
     public var isDefault: Bool {
@@ -716,7 +722,7 @@ public struct Adjustments: Equatable, Codable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case settingsVersion, toneCurveConfig, colorGrading, atmosphere, toneControls, processing, x3fMode, hdr, proRAWDecodeVersion
+        case settingsVersion, toneCurveConfig, colorGrading, atmosphere, toneControls, processing, rawDetail, x3fMode, hdr, proRAWDecodeVersion
         case exposureMode, exposure, temperature, tint, whiteBalanceMode, asShotWhiteBalance, strength, contrast, highlights, shadows
         case toneCurve, saturation, sharpening, rawNoiseReduction, chromaNoiseReduction, waveletNoiseReduction, aiDenoiseEnabled, aiDenoiseBlend, hdrCameraAI
         case photoEffects, hsl, lensCorrection, geometry, supportsRawNoiseReduction, masterRecipeID, masterRecipeSettingsVersion
@@ -733,6 +739,7 @@ public struct Adjustments: Equatable, Codable {
         try c.encodeIfPresent(toneCurveConfig, forKey: .toneCurveConfig); try c.encodeIfPresent(colorGrading, forKey: .colorGrading)
         try c.encodeIfPresent(atmosphere, forKey: .atmosphere); try c.encodeIfPresent(toneControls, forKey: .toneControls)
         try c.encode(processing, forKey: .processing); try c.encode(x3fMode, forKey: .x3fMode)
+        if !rawDetail { try c.encode(false, forKey: .rawDetail) }
         try c.encodeIfPresent(hdr, forKey: .hdr); try c.encodeIfPresent(proRAWDecodeVersion, forKey: .proRAWDecodeVersion)
         try c.encode(exposureMode, forKey: .exposureMode); try c.encode(exposure, forKey: .exposure)
         try c.encode(temperature, forKey: .temperature); try c.encode(tint, forKey: .tint)
@@ -796,6 +803,9 @@ public struct Adjustments: Equatable, Codable {
         }
         processing = v.contains(.processing) ? try v.decode(ProcessingIdentity.self, forKey: .processing) : .legacy
         x3fMode = v.contains(.x3fMode) ? try v.decode(X3fMode.self, forKey: .x3fMode) : .legacy
+        // 缺省即开；false 只对 v4 有效，其他版本按开启修复读取，不让整条记录失效。
+        let storedRawDetail = try v.decodeIfPresent(Bool.self, forKey: .rawDetail)
+        rawDetail = processing.version != 4 || storedRawDetail != false
         hdr = try v.decodeIfPresent(HDRSettings.self, forKey: .hdr); proRAWDecodeVersion = try v.decodeIfPresent(Int.self, forKey: .proRAWDecodeVersion)
         toneCurveConfig = try v.decodeIfPresent(ToneCurveSettings.self, forKey: .toneCurveConfig); if toneCurveConfig?.isDefault == true { toneCurveConfig = nil }
         colorGrading = try v.decodeIfPresent(ColorGradingSettings.self, forKey: .colorGrading); if colorGrading?.isDefault == true { colorGrading = nil }

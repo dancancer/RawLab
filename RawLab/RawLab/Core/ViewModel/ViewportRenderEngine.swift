@@ -469,6 +469,7 @@ final class ViewportRenderEngine {
         var neutral = RawSettings.default
         neutral.geometrySettings = referenceSettings.geometrySettings
         neutral.processing = referenceSettings.processing
+        neutral.rawDetail = referenceSettings.rawDetail
         neutral.x3fMode = referenceSettings.x3fMode
         neutral.lensCorrection = referenceSettings.lensSettings
         return neutral
