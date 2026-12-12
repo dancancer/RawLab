@@ -444,8 +444,10 @@ inline TiffTag perSample(uint16_t id, uint16_t value, int samplesPerPixel) {
 }
 
 // Little-endian TIFF, one IFD, one uncompressed strip; samples are interleaved.
+// overrides replace the default tag with the same id or are added (for example ActiveArea or a black-level pattern).
 inline void writeDng(const std::filesystem::path& path, int width, int height, int samplesPerPixel,
-                     uint16_t photometric, const std::vector<uint16_t>& samples) {
+                     uint16_t photometric, const std::vector<uint16_t>& samples,
+                     const std::vector<TiffTag>& overrides = {}) {
     if (width <= 0 || height <= 0 || samples.size() != size_t(width) * size_t(height) * size_t(samplesPerPixel))
         throw std::runtime_error("DNG sample count does not match its geometry: " + path.u8string());
     const std::string model = "RawLab synthetic quality";
@@ -488,6 +490,11 @@ inline void writeDng(const std::filesystem::path& path, int width, int height, i
     }
     tags.push_back(std::move(neutral));
     tags.push_back(shorts(50778, {21}));  // D65
+    for (const auto& tag : overrides) {
+        auto existing = std::find_if(tags.begin(), tags.end(), [&](const TiffTag& t) { return t.id == tag.id; });
+        if (existing != tags.end()) *existing = tag;
+        else tags.push_back(tag);
+    }
     std::sort(tags.begin(), tags.end(), [](const TiffTag& a, const TiffTag& b) { return a.id < b.id; });
 
     uint32_t cursor = uint32_t(8 + 2 + 12 * tags.size() + 4);

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -238,6 +239,102 @@ void captureSharpeningScope() {
                 "four-colour CFA, LinearRaw and Foveon (neither Bayer nor X-Trans) stay out of scope");
 }
 
+// 真实相机的几何与黑电平。DNG 的 ActiveArea 从第 1 行、第 1 列开始（奇数偏移）；LibRaw 把 Bayer 的边距调成偶数
+// （此处为 2、2）并相应平移 CFA 排列，黑电平图案仍按它的可见网格取。过曝保护必须用 LibRaw 减黑时的同一套
+// 边距、颜色与黑电平。left 区每个样本正好等于该位置的饱和码，right 区差 1 个码；边距里的样本全部是 65535，
+// 漏掉 top/left_margin 时就会读到它们。黑电平分两种：2×2 BlackLevelRepeatDim（每个位置不同，LibRaw 放在
+// cblack 图案里）与单值 BlackLevel（LibRaw 放在 black 里）。
+void geometryGuardCase(const std::string& name, const std::vector<rawlab::quality::detail::TiffTag>& blackTags,
+                       const std::function<uint32_t(int row, int col)>& libRawBlack, bool expectPattern) {
+    namespace q = rawlab::quality;
+    using q::detail::TiffTag;
+    constexpr int kTop = 1, kLeft = 1, kActive = 257, kRawW = kActive + 1, kRawH = kActive + 1;
+    constexpr int kMargin = 2, kVisible = kActive - 1;  // LibRaw 调整后的边距与可见尺寸
+    auto saturationCode = [](uint32_t black) { return uint32_t((199 * 65535u + black + 199) / 200); };
+    std::vector<uint16_t> raw(size_t(kRawW) * kRawH, 65535);
+    std::vector<uint8_t> saturatedSample(size_t(kVisible) * kVisible, 0);
+    for (int y = 0; y < kVisible; ++y) for (int x = 0; x < kVisible; ++x) {
+        const uint32_t black = libRawBlack(y, x);
+        const uint32_t code = saturationCode(black);
+        uint32_t value = black + 9000 + 3000 * ((x / 7 + y / 5) % 3);
+        if (x >= 16 && x < 112 && y >= 16 && y < 240) value = code;            // 正好饱和
+        else if (x >= 144 && x < 240 && y >= 16 && y < 240) value = code - 1;  // 差 1 个码
+        saturatedSample[size_t(y) * kVisible + x] = value >= code;
+        raw[size_t(y + kMargin) * kRawW + x + kMargin] = uint16_t(value);
+    }
+    std::vector<uint8_t> mask(saturatedSample.size(), 0);
+    size_t expected = 0;
+    for (int y = 0; y < kVisible; ++y) for (int x = 0; x < kVisible; ++x) {
+        bool any = false;
+        for (int yy = std::max(0, y - 1); yy <= std::min(kVisible - 1, y + 1); ++yy)
+            for (int xx = std::max(0, x - 1); xx <= std::min(kVisible - 1, x + 1); ++xx)
+                any = any || saturatedSample[size_t(yy) * kVisible + xx];
+        mask[size_t(y) * kVisible + x] = any;
+        expected += any;
+    }
+    TiffTag activeArea{50829, 4, 4, {}};
+    for (uint32_t v : {uint32_t(kTop), uint32_t(kLeft), uint32_t(kTop + kActive), uint32_t(kLeft + kActive)})
+        q::detail::put32(activeArea.data, v);
+    auto tags = blackTags;
+    tags.push_back(activeArea);
+    TempFile file(name + ".dng");
+    q::detail::writeDng(file.path, kRawW, kRawH, 1, 32803, raw, tags);
+    {
+        LibRaw probe;
+        requirePass(probe.open_file(file.path.u8string().c_str()) == LIBRAW_SUCCESS && probe.unpack() == LIBRAW_SUCCESS,
+                    name + ": DNG unpacks");
+        const auto& c = probe.imgdata.rawdata.color;
+        std::cout << name << ": margins " << probe.imgdata.sizes.top_margin << "," << probe.imgdata.sizes.left_margin
+                  << " size " << probe.imgdata.sizes.width << "x" << probe.imgdata.sizes.height << " black " << c.black
+                  << " cblack " << c.cblack[0] << "," << c.cblack[1] << "," << c.cblack[2] << "," << c.cblack[3]
+                  << " pattern " << c.cblack[4] << "x" << c.cblack[5] << '\n';
+        requirePass(probe.imgdata.sizes.top_margin == kMargin && probe.imgdata.sizes.left_margin == kMargin &&
+                    probe.imgdata.sizes.width == kVisible && probe.imgdata.sizes.height == kVisible,
+                    name + ": LibRaw evens the odd ActiveArea offset");
+        bool sameBlack = true;
+        for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x) {
+            uint32_t black = c.black + c.cblack[probe.COLOR(y, x)];
+            if (c.cblack[4] && c.cblack[5]) black += c.cblack[6 + (y % c.cblack[4]) * c.cblack[5] + x % c.cblack[5]];
+            sameBlack = sameBlack && black == libRawBlack(y, x);
+        }
+        requirePass(sameBlack && (c.cblack[4] == 2) == expectPattern && (c.black != 0) != expectPattern,
+                    name + ": LibRaw holds the black level where the test expects it");
+    }
+    RAWProcessor processor;
+    requirePass(processor.loadFile(file.path.u8string()) == ErrorCode::Success, name + ": load");
+    const auto off = process(processor, v4Options(false));
+    const auto on = process(processor, v4Options(true));
+    const auto report = processor.getCaptureSharpeningReport();
+    std::cout << name << ": expected " << expected << ", reported " << report.clippedPixels << '\n';
+    requirePass(on.width == kVisible && on.height == kVisible, name + ": decode covers the visible area");
+    requirePass(report.applied && report.clippedPixels == expected,
+                name + ": the guard reads samples at LibRaw's margins with each sample's own black level");
+    size_t guardedChanged = 0;
+    for (int y = 0; y < kVisible; ++y) for (int x = 0; x < kVisible; ++x) {
+        bool nearClip = false;
+        for (int dy = -3; dy <= 3 && !nearClip; ++dy) for (int dx = -3; dx <= 3 && !nearClip; ++dx) {
+            const int xx = x + dx, yy = y + dy;
+            nearClip = dx * dx + dy * dy <= 9 && xx >= 0 && yy >= 0 && xx < kVisible && yy < kVisible && mask[size_t(yy) * kVisible + xx];
+        }
+        if (nearClip)
+            guardedChanged += std::memcmp(&on.pixels[size_t(y) * kVisible + x], &off.pixels[size_t(y) * kVisible + x], sizeof(RGB)) != 0;
+    }
+    requirePass(guardedChanged == 0, name + ": no pixel next to the saturated block changes");
+}
+
+void sensorGeometryGuardChecks() {
+    namespace q = rawlab::quality;
+    using q::detail::TiffTag;
+    constexpr uint32_t kPattern[4] = {16000, 20000, 24000, 28000};
+    TiffTag pattern{50714, 4, 4, {}};
+    for (uint32_t v : kPattern) q::detail::put32(pattern.data, v);
+    geometryGuardCase("black-pattern", {q::detail::shorts(50713, {2, 2}), pattern},
+                      [&](int row, int col) { return kPattern[(row % 2) * 2 + col % 2]; }, true);
+    TiffTag single{50714, 4, 1, {}};
+    q::detail::put32(single.data, 20000);
+    geometryGuardCase("black-level", {q::detail::shorts(50713, {1, 1}), single}, [](int, int) { return 20000u; }, false);
+}
+
 void captureSharpeningChecks(const std::string& linearPath) {
     namespace q = rawlab::quality;
     captureSharpeningScope();
@@ -456,6 +553,7 @@ int main(int argc, char** argv) {
         options.bayerDemosaic = BayerDemosaicMethod::AAHD;
         samePixels(process(processor, options), linearExpected, "AAHD selection leaves LinearRaw unchanged");
         captureSharpeningChecks(linear);
+        sensorGeometryGuardChecks();
         requirePass(processor.loadFile(linear) == ErrorCode::Success, "reload LinearRaw after capture-sharpening checks");
         options.bayerDemosaic = BayerDemosaicMethod::VNG;
         options.rawNoiseReduction = 1;
