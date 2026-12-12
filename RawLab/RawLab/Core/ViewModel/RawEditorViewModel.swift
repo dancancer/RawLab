@@ -329,6 +329,7 @@ final class RawEditorViewModel {
         let identity: PhotoIdentity?
         let kind: ImageSourceKind?
         let processing: ProcessingIdentity
+        let rawDetail: Bool
         let x3fMode: X3fMode
         let geometry: GeometrySettings
         let lens: LensCorrectionSettings

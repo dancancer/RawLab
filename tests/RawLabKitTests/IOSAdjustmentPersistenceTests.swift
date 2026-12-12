@@ -89,7 +89,7 @@ final class IOSAdjustmentPersistenceTests: XCTestCase {
         let before = PhotoEditState(settings: old, filmID: "exact-film-id", updatedAt: Date(timeIntervalSince1970: 42))
         try store.save(content, state: before)
         let expected = try store.readState(for: content, isX3f: false)
-        var newer = old; newer.processing = .current; newer.highlights = 0.12
+        var newer = old; newer.processing = .v3; newer.highlights = 0.12
         let candidate = before.replacing(settings: newer, preservingFilmID: before.filmID)
         let quality = ProcessingMigrationQuality(rgbRMSE: 0.001, p99Error: 0.002, worstTileRMSE: 0.003,
                                                  detailRMSE: 0.001, evaluations: 20)
@@ -169,11 +169,11 @@ final class IOSAdjustmentPersistenceTests: XCTestCase {
         let store = try EditPersistence(directory: dir)
         var old = RawSettings.default; old.processing = .c5; old.exposure = 0.6; old.highlights = 0.25
         let original = PhotoEditState(settings: old, filmID: "legacy-film", updatedAt: Date(timeIntervalSince1970: 50))
-        var newer = old; newer.processing = .current; newer.highlights = 0.15
+        var newer = old; newer.processing = .v3; newer.highlights = 0.15
         let migrated = original.replacing(settings: newer, preservingFilmID: original.filmID)
         let quality = ProcessingMigrationQuality(rgbRMSE: 0.001, p99Error: 0.002, worstTileRMSE: 0.003,
                                                  detailRMSE: 0.001, evaluations: 20)
-        var neutralV3 = RawSettings.default; neutralV3.processing = .current
+        var neutralV3 = RawSettings.default; neutralV3.processing = .v3
         let neutralCandidate = PhotoEditState(settings: neutralV3, updatedAt: Date(timeIntervalSince1970: 60))
 
         // 1. Migrated -> explicit reset commit -> receipt nil -> rollback expired -> reopen still nil.
@@ -291,7 +291,7 @@ final class IOSAdjustmentPersistenceTests: XCTestCase {
         let resolved = await store.resolvingLegacyContent(for: stable) { legacy.contentIdentifier }
         XCTAssertEqual(resolved.legacyContentIdentifier, legacy.contentIdentifier, "First open resolves the transferable alias before migration")
         let expected = try store.readState(for: resolved, isX3f: false)
-        settings.processing = .current
+        settings.processing = .v3
         let candidate = original.replacing(settings: settings, preservingFilmID: original.filmID)
         let quality = ProcessingMigrationQuality(rgbRMSE: 0.001, p99Error: 0.002, worstTileRMSE: 0.003,
                                                  detailRMSE: 0.001, evaluations: 20)
@@ -749,7 +749,7 @@ final class IOSAdjustmentPersistenceTests: XCTestCase {
 
         var c5 = RawSettings.default; c5.processing = .c5; c5.exposure = 0.6
         let c5State = PhotoEditState(settings: c5, filmID: "look-c5", updatedAt: Date(timeIntervalSince1970: 50))
-        var newer = c5; newer.processing = .current
+        var newer = c5; newer.processing = .v3
         let migratedState = c5State.replacing(settings: newer, preservingFilmID: c5State.filmID)
         let quality = ProcessingMigrationQuality(rgbRMSE: 0.001, p99Error: 0.002, worstTileRMSE: 0.002,
                                                  detailRMSE: 0.001, evaluations: 20)

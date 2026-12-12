@@ -247,7 +247,7 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         var oldSettings = Adjustments(); oldSettings.processing = .c5; oldSettings.exposure = 0.8
         let oldState = MacPhotoEditState(settings: oldSettings, filmID: "")
         try migStore.save(migPhoto, state: oldState)
-        var migratedSettings = oldSettings; migratedSettings.processing = .current; migratedSettings.exposure = 0.9
+        var migratedSettings = oldSettings; migratedSettings.processing = .v3; migratedSettings.exposure = 0.9
         let quality = ProcessingMigrationQuality(rgbRMSE: 0.001, p99Error: 0.002, worstTileRMSE: 0.002, detailRMSE: 0.001, evaluations: 24)
         _ = try migStore.commitProcessingMigration(
             expected: try migStore.readState(for: migPhoto),

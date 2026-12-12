@@ -371,7 +371,7 @@ public enum EditorAdjustmentRules {
             }
             if context.requireCameraWhiteBalanceForColorReset {
                 var neutral = self.defaults(context)
-                neutral.processing = settings.processing; neutral.x3fMode = settings.x3fMode
+                neutral.processing = settings.processing; neutral.rawDetail = settings.rawDetail; neutral.x3fMode = settings.x3fMode
                 neutral.hdr = settings.hdr; neutral.proRAWDecodeVersion = settings.proRAWDecodeVersion
                 return keepingAnalog(neutral)
             }

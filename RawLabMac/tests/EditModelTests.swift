@@ -56,7 +56,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try store.save(healthyPNG, state: MacPhotoEditState(settings: c5, filmID: ""))
         try store.save(brokenPNG, state: MacPhotoEditState(settings: c5, filmID: ""))
         let quality = ProcessingMigrationQuality(rgbRMSE: 0.001, p99Error: 0.002, worstTileRMSE: 0.002, detailRMSE: 0.001, evaluations: 24)
-        var migrated = c5; migrated.processing = .current
+        var migrated = c5; migrated.processing = .v3
         _ = try store.commitProcessingMigration(expected: store.readState(for: healthyPNG),
                                                 candidate: MacPhotoEditState(settings: migrated, filmID: ""),
                                                 quality: quality)
@@ -835,7 +835,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         var legacySettings = Adjustments(); legacySettings.processing = .c5; legacySettings.exposure = 0.7; legacySettings.saturation = 1.12
         let legacyState = MacPhotoEditState(settings: legacySettings, filmID: "")
         try migrationStore.save(source, state: legacyState)
-        var migratedSettings = legacySettings; migratedSettings.processing = .current
+        var migratedSettings = legacySettings; migratedSettings.processing = .v3
         let migratedState = MacPhotoEditState(settings: migratedSettings, filmID: "")
         let quality = ProcessingMigrationQuality(rgbRMSE: 0.001, p99Error: 0.002, worstTileRMSE: 0.002, detailRMSE: 0.001, evaluations: 20)
         let migratedRecord = try migrationStore.commitProcessingMigration(expected: try migrationStore.readState(for: source),
@@ -859,7 +859,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(model.commitReset(fullReset) && model.saveEdits() &&
                   model.processingMigrationReceipt == nil && !model.canRollbackProcessingMigration &&
                   model.processingMigrationStatus == nil &&
-                  (try migrationStore.state(for: source))?.settings.processing == .current &&
+                  (try migrationStore.state(for: source))?.settings.processing == .v3 &&
                   (try migrationStore.processingMigration(for: source)) == nil,
                   "reset all persists neutral current record and clears migration receipt in EditorModel memory and on disk")
         do {
