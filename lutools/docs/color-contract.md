@@ -74,7 +74,8 @@ C4 (chosen by eye on 2026-12-12) and is computed from the VNG result alone:
   `round(4 sigma)` with reflect-101 borders. `kPixel` and `kWindow` are the medians
   of the uncapped `r` and of `M` over the fitted flat tiles, so `z` is about 1 in
   flat noise. Capping before the window keeps the weight of a strong edge within
-  about 9 px whatever its contrast, so lights do not get a ring of AAHD texture.
+  about 9 px (7–9 px measured for steps of 30x to 30000x the noise) whatever its
+  contrast, so lights do not get a ring of AAHD texture.
 - When the noise model is a constant fallback (fewer than eight flat tiles) or the
   image has no full 64x64 tile, `w = 1` and the output is plain AAHD. This departs
   from the prototype's declared fallback (calibrating on the quietest tenth of the
@@ -100,8 +101,14 @@ re-unpack; AI replacement mosaics are not cached. Each weight depends on VNG
 luminance within 17 px, and the blend runs in 256-row bands with a 17-row halo.
 The highlight ROI reference path (LibRaw `cropbox` windows with a 32 px margin)
 reuses the photo's parameters; when none exist yet it first runs one whole-photo
-VNG pass to estimate them. Full-frame decodes, ROI windows, band heights and worker
-counts therefore give bit-identical pixels. Capture sharpening keeps its own noise
+VNG pass to estimate them. The noise parameters and the weights are therefore
+bit-identical between full-frame decodes, ROI windows, band heights and worker
+counts. The AAHD component keeps AAHD's existing per-window behaviour: its clamp
+uses the channel minimum and maximum of the decoded window (see the Parallel AAHD
+section of `third_party/libraw/README.md`), so a cropbox window can differ from the
+full frame where that clamp binds; the dual demosaic adds no window dependence of
+its own. Today only `applyCameraAIHighlightProtectionROI` decodes version 4 in
+windows; camera HDR uses the version 1 demosaic and never reaches it. Capture sharpening keeps its own noise
 fit, measured on the blended image it sharpens (and on X-Trans, which has no blend).
 
 Cost and safety: one extra image copy (8 bytes per pixel) for the duration of the

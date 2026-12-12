@@ -1300,8 +1300,10 @@ public:
             return ErrorCode::ProcessingError;
         };
 
-        // v4 双去马赛克的噪声参数属于整张照片：ROI 窗口复用整幅 VNG 结果上估计的参数，结果与整幅解码逐位一致。
-        // 同一白平衡请求还没有参数时，先跑一次整幅 VNG（只估计参数，不跑 AAHD 与混合）。
+        // v4 双去马赛克的噪声参数属于整张照片：ROI 窗口复用整幅 VNG 结果上估计的参数，噪声参数与权重与整幅解码
+        // 逐位一致；AAHD 本身按窗口取通道极值限幅（third_party/libraw/README.md 的 Parallel AAHD），这部分沿用已有的
+        // 逐窗口行为。同一白平衡请求还没有参数时，先跑一次整幅 VNG（只估计参数，不跑 AAHD 与混合）。
+        // 目前只有这里（applyCameraAIHighlightProtectionROI）会对 v4 做 ROI 解码；相机 HDR 用版本 1 的去马赛克，走不到。
         const bool dual = dualDemosaicApplies(options.bayerDemosaic);
         const PixelROI fullRoi{0, 0, sensorW, sensorH, 0, 0, sensorW, sensorH, true};
         DualNoiseKey dualKey;
@@ -1319,8 +1321,9 @@ public:
                 const ErrorCode estimated = decode(&estimate);
                 if (estimated != ErrorCode::Success) return estimated;
                 rawProcessor_->free_image();
-                if (!estimate.estimated) return ErrorCode::ProcessingError;
-                rememberDualNoise(dualKey, estimate.params);
+                // LibRaw 的分派把这张照片交给 VNG（多于三色或排列异常）时没有参数可估：记成不可用（权重 1），
+                // 各窗口同样走 VNG，不当作错误。
+                rememberDualNoise(dualKey, estimate.estimated ? estimate.params : dual_demosaic::NoiseParams{});
                 useCachedDualNoise(dualKey, dualTemplate);
             }
         }

@@ -203,6 +203,11 @@ float median(std::vector<float>& values) {
 
 } // namespace
 
+bool usable(const NoiseParams& params) {
+    return params.available && std::isfinite(params.a) && std::isfinite(params.b) && std::isfinite(params.kPixel) &&
+        std::isfinite(params.kWindow);
+}
+
 void lumaRow(const CameraView& view, int y, int x0, int x1, float* out) {
     const uint16_t (*pixels)[4] = view.pixels + size_t(y) * size_t(view.width);
     const auto& m = view.toRgb;
@@ -218,7 +223,7 @@ void lumaRow(const CameraView& view, int y, int x0, int x1, float* out) {
 void weightRows(const LumaSource& luma, int width, int height, const NoiseParams& params, int first, int last,
                 std::vector<float>& out) {
     out.assign(size_t(width) * size_t(std::max(0, last - first)), 1.f);
-    if (!params.available || width <= 0 || height <= 0 || first >= last) return;
+    if (!usable(params) || width <= 0 || height <= 0 || first >= last) return;
     Workspace ws;
     weightPlane(luma, width, height, params, {0, first, width, last}, ws);
     std::copy(ws.a.values.begin(), ws.a.values.end(), out.begin());
@@ -281,6 +286,7 @@ NoiseParams estimateNoiseParams(const CameraView& vng) {
     }
     params.kWindow = median(samples);
     params.available = true;
+    params.available = usable(params);
     return params;
 }
 
@@ -300,7 +306,7 @@ void blend(const CameraView& vng, uint16_t (*image)[4], const NoiseParams& param
         if (beforeBand) beforeBand(band + 1, local.bands);
         const int first = band * bandRows, last = std::min(height, first + bandRows);
         const float* weights = nullptr;
-        if (params.available) {
+        if (usable(params)) {
             weightPlane(luma, width, height, params, {0, first, width, last}, ws);
             weights = ws.a.values.data();
         } else {

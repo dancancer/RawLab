@@ -13,7 +13,8 @@
 //   w0 = smoothstep((z − 1.5) / 1.5)；w = clamp(G1(w0), 0, 1)。
 // kPixel、kWindow 是拟合噪声用的平坦样块上未封顶的 (gx² + gy²)/varY 与 M 的中位数，使平坦区的 z 中位数约为 1。
 // 噪声模型是常数回退（平坦样块不足 8 个）时不混合，权重恒为 1（AAHD），见 estimateNoiseParams。
-// 先封顶再开窗，强边缘的权重只外扩约 ±4 像素，与边缘反差无关（不会在灯光周围留下一圈 AAHD 纹理）。
+// 先封顶再开窗，强边缘的权重最多外扩约 9 像素（噪声 30 倍到 30000 倍的阶跃实测 7–9 像素），与边缘反差
+// 基本无关（不会在灯光周围留下一圈 AAHD 纹理）。
 // Gσ 为截断到 round(4σ) 的高斯（OpenCV 浮点图的默认核长），边界按 reflect-101。
 //
 // 每一步都是局部滤波：一个权重只依赖 VNG 亮度 ±kReach 像素，所以按条带（光晕 kReach 行）、
@@ -55,6 +56,9 @@ struct NoiseParams {
     // false：噪声模型不是由平坦样块拟合出来的（常数回退或图小于 64×64），权重恒为 1，结果就是 AAHD。
     bool available = false;
 };
+
+// 参数可用于混合：available 且四个数都是有限值。否则权重恒为 1（AAHD），不会把 NaN 带进 16 位取整。
+bool usable(const NoiseParams& params);
 
 // 去马赛克后的相机 RGB（LibRaw image 布局：每像素 4 个 uint16，前 3 个是已乘白平衡的相机通道），传感器方向。
 struct CameraView {

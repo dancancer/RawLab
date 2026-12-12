@@ -19,6 +19,7 @@
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -279,6 +280,30 @@ void strongEdgesStayLocal() {
                 "without a fitted noise model the weight is 1 (AAHD)");
 }
 
+// 非有限参数（NaN、无穷）一律当作不可用：权重恒为 1，混合不碰 AAHD 结果，不把 NaN 带进 16 位取整。
+void nonFiniteParamsAreUnusable() {
+    LumaField flat{64, 64, std::vector<float>(64 * 64, .3f)};
+    const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    for (int field = 0; field < 4; ++field)
+        for (const float bad : {nan, inf}) {
+            auto params = unitNoise(1e-6f);
+            float* values[4] = {&params.a, &params.b, &params.kPixel, &params.kWindow};
+            *values[field] = bad;
+            std::vector<float> w;
+            dd::weightRows(flat.source(), flat.width, flat.height, params, 0, flat.height, w);
+            std::vector<uint16_t> vng(size_t(64) * 64 * 4, 1000), aahd(vng.size(), 3000);
+            dd::CameraView view;
+            view.pixels = reinterpret_cast<const uint16_t (*)[4]>(vng.data());
+            view.width = view.height = 64;
+            for (int d = 0; d < 3; ++d) view.toRgb[d][d] = 1.f / 65535.f;
+            auto out = aahd;
+            dd::blend(view, reinterpret_cast<uint16_t (*)[4]>(out.data()), params, 16);
+            require(!dd::usable(params) && std::all_of(w.begin(), w.end(), [](float v) { return v == 1.f; }) && out == aahd,
+                    "a non-finite noise parameter disables the blend");
+        }
+    requirePass(true, "NaN or infinite noise parameters give weight 1 and leave the AAHD result untouched");
+}
+
 // ---- RAWProcessor 集成 ----
 
 // 端点：权重为 1 的像素与单独 AAHD 逐位相同，权重为 0 的像素与 VNG（v3）逐位相同；
@@ -405,6 +430,30 @@ void scopeIsBayerInterpolationOnly(const std::string& bayerPath) {
     requirePass(identical(process(processor, options()), process(processor, options(BayerDemosaicMethod::AAHD))) &&
                     !processor.getDualDemosaicReport().applied,
                 "LinearRaw keeps LibRaw's own path");
+}
+
+// LibRaw 对多于三色或相邻同色的排列在 user_qual 12 下也走 VNG；双去马赛克照做（不混合、没有参数可估也不报错）。
+// 高光 ROI 路径要求 2×2 内四种 CFA 颜色各一个（RAWBayerSource），这类排列在进入整幅参数预估之前就被拒绝，
+// 所以那里“预估落到 VNG”的分支在现有入口下走不到，代码按“参数不可用、权重 1”处理以防万一。
+void unusualLayoutFallsBackToVng() {
+    const auto scene = withNoise(mixedScene(512, 384), .02, .004, 6400);
+    TempFile file("rrgb.dng");
+    q::detail::writeDng(file.path, scene.width, scene.height, 1, 32803, mosaic(scene),
+                        {q::detail::bytesTag(33422, {0, 0, 1, 2})});  // R R / G B：左右相邻同色
+    RAWProcessor processor;
+    require(processor.loadFile(file.path.u8string()) == ErrorCode::Success, "load the R R / G B layout");
+    const auto dual = process(processor, options());
+    requirePass(!processor.getDualDemosaicReport().applied &&
+                    identical(dual, process(processor, options(BayerDemosaicMethod::AAHD))) &&
+                    identical(dual, process(processor, options(BayerDemosaicMethod::VNG))),
+                "an unusual Bayer layout takes LibRaw's VNG fallback in v4, like plain AAHD");
+    RAWBayerSource source;
+    ImageData hdr = dual;
+    detail::BayerHighlightProtectionStats stats;
+    requirePass(!processor.getBayerMetadata(source) &&
+                    detail::applyCameraAIHighlightProtectionROI(processor, options(), hdr, {}, &stats) ==
+                        ErrorCode::InvalidFormat && !stats.ranReference,
+                "the highlight ROI path rejects such a layout before any whole-photo estimate");
 }
 
 int32_t cancelWhenArmed(void* context) { return static_cast<std::atomic<bool>*>(context)->load() ? 1 : 0; }
@@ -541,6 +590,7 @@ int main() {
     try {
         bandsAreExact();
         strongEdgesStayLocal();
+        nonFiniteParamsAreUnusable();
 
         const auto noisy = withNoise(mixedScene(512, 384), .02, .004, 6400);
         TempFile file("mixed.dng");
@@ -552,6 +602,7 @@ int main() {
         scopeIsBayerInterpolationOnly(path);
         cancellation(path);
         workerCount(path);
+        unusualLayoutFallsBackToVng();
 
         // ROI 场景：每个选中块都含饱和样本与原始值 1 的样本，块内的全局通道极值与整幅相同
         // （AAHD 按解码窗口取通道极值来限幅，这是 cropbox 本身的性质，与双去马赛克无关）。
