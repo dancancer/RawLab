@@ -854,7 +854,7 @@ class AIInputsRestoreTests(unittest.TestCase):
         mac_desc = json.loads((v2_serve / f"{mac_archive.name}.json").read_text(encoding="utf-8"))
         win_desc = json.loads((v2_serve / f"{win_archive.name}.json").read_text(encoding="utf-8"))
 
-        server, base_url, _ = _start_http_server(v2_serve)
+        server, base_url, v2_requests = _start_http_server(v2_serve)
         self.addCleanup(lambda: (server.shutdown(), server.server_close()))
         mac_desc["url"] = f"{base_url}/{mac_desc['archiveName']}"
         win_desc["url"] = f"{base_url}/{win_desc['archiveName']}"
@@ -915,16 +915,19 @@ class AIInputsRestoreTests(unittest.TestCase):
         tampered_cache = self.root / "v2-cache-tampered"
         orig_bytes = win_archive.read_bytes()
         win_archive.write_bytes(orig_bytes[:-1] + bytes([orig_bytes[-1] ^ 0xFF]))
-        with self.assertRaises(ValueError):
+        v2_requests.clear()
+        with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):
             self._run_ai_inputs(
                 ["--platform", "windows", "--arch", "x86_64"],
                 env={"RAWLAB_AI_SHARED_CACHE": str(tampered_cache)},
                 extra_patches=(
                     mock.patch.object(AI_INPUTS, "CATALOG_PATH", v2_catalog_path),
+                    mock.patch.object(AI_INPUTS, "V2_MACOS_MANIFEST", mac_desc["manifestSha256"]),
                     mock.patch.object(AI_INPUTS, "MANIFEST", mac_desc["manifestSha256"]),
                     mock.patch.object(AI_INPUTS, "MANIFEST_WINDOWS", win_desc["manifestSha256"]),
                 ),
             )
+        self.assertIn(f"/{win_desc['archiveName']}", v2_requests)
         self.assertFalse((tampered_cache / "ai-models" / win_desc["manifestSha256"] / "complete").exists())
 
 
