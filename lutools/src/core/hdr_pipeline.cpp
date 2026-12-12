@@ -513,7 +513,11 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
         // HDR AI holds the mosaic, sensor backup, and on-demand highlight-ROI reference.
         const uint64_t xTransSourceCopy = !raw.halfSize && !processor.supportsNoiseReduction()
             ? developedPixels * 8 : 0;
-        admitMemory(before.size + sensorPixels * 4 + developedPixels * (spec.useAi ? 30 : 24) + xTransSourceCopy);
+        // v4 双去马赛克在插值期间多存一份插值前图像（相机 HDR 目前用版本 1 的去马赛克，这一项为 0）。
+        const uint64_t dualDemosaicCopy = !raw.halfSize && raw.bayerDemosaic == BayerDemosaicMethod::DualAAHDVNG
+            ? developedPixels * 8 : 0;
+        admitMemory(before.size + sensorPixels * 4 + developedPixels * (spec.useAi ? 30 : 24) + xTransSourceCopy +
+                    dualDemosaicCopy);
         cameraRawStatus(processor.unpackInspectedCameraHDR());
         if (raw.useTemperatureWhiteBalance && !profile) {
             float temperature = 0.0f;

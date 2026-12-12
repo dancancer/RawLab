@@ -186,23 +186,31 @@ The v3 ETTR saturation loss also has `min: 10`, which documents the known
 highlight-blend desaturation (P2). Per-scene numbers for v1 and v3 are reported
 but not locked.
 
-`v4` (unreleased, LibRaw AAHD) must reach a demosaic geomean `rel_mse` and
-`rel_chroma` of at most 0.8 x the v3 values and beat v3 on `rel_mse`. Its
-per-scene demosaic `rel_mse` and its three noise metrics are locked within 3%
-as regressions, not judged as budgets: on this synthetic ISO 6400 texture AAHD
-measures about 1.14x / 1.08x / 1.05x the v3 luma / chroma / blotch error, while
-the relative noise budget is checked on real-photo crops outside ctest. v4 is
-worse than v3 on three scenes: `color_edges` about 3.9x, a known AAHD weakness
-on saturated slanted edges, `natural_texture` about 1.08x and
-`chroma_zone_plate` about 1.04x. v4 highlight and ETTR metrics are reported
-but not locked until its highlight handling changes.
+`v4` (unreleased, LibRaw AAHD blended per pixel with VNG by the photo's own
+noise) must reach a demosaic geomean `rel_mse` and `rel_chroma` of at most
+0.8 x the v3 values and beat v3 on `rel_mse`. Its per-scene demosaic `rel_mse`
+and its three noise metrics are locked within 3% as regressions, not judged as
+budgets. The clean demosaic scenes have no noise to fit (the dual demosaic needs
+at least eight flat noise tiles), so v4 decodes them as plain AAHD: v4 is worse
+than v3 on three of them, `color_edges` about 3.9x, a known AAHD weakness on
+saturated slanted edges, `natural_texture` about 1.08x and `chroma_zone_plate`
+about 1.04x. On the ISO 6400 texture the blend takes VNG in the flat, noisy
+areas and v4's luma / chroma / blotch error equals v3's within 0.02% (plain
+AAHD measured about 1.14x / 1.08x / 1.05x). The relative noise budget is
+checked on real-photo crops outside ctest. Every front end also reports
+`maze.axis_005/018/050`, the chroma axis anisotropy of the three flat ISO 6400
+bands (the maze metric of the dual-demosaic prototype: AAHD's per-pixel
+horizontal/vertical choice leaves axis-aligned chroma worms). `vs_v3.maze.axis_ratio`
+is v4's mean ratio to v3 over the three bands and is bounded at 1.10; it measures
+about 1.00, while plain AAHD measured 3.87 and v1's AHD about 3.5. v4 highlight
+and ETTR metrics are reported but not locked until its highlight handling changes.
 
 `v4_detail` is v4 with the WP2 capture-sharpening stage (`raw_detail` on). It is
 judged against v4 under `vs_v4`: the slanted-edge MTF50 must rise by at least
 15% for both optical blurs (both gains are also locked within 3%), the clean
 edges may overshoot or undershoot by at most 5% of the step, and the flat ISO
 6400 bands may gain at most 10% luma noise. On the noisy sigma 0.5 px edge the
-stage overshoots by about 7.6% (v4 itself shows about 2.6% from noise alone);
+stage overshoots by about 7.5% (v4 itself shows about 1.7% from noise alone);
 that value is locked within 3% as a regression, not a budget. `v4_detail`
 demosaic scores against the unsharpened truth are reported only. Use
 `--report <path>` to save the JSON report.

@@ -177,7 +177,7 @@ typedef enum sony2fuji_processing_version {
     SONY2FUJI_PROCESSING_LEGACY = 1,
     SONY2FUJI_PROCESSING_C5_V2 = 2,
     SONY2FUJI_PROCESSING_BASIC_V3 = 3,
-    // Unreleased: v3 plus LibRaw AAHD for Bayer; pixels may change until clients switch.
+    // Unreleased: v3 plus the AAHD/VNG dual demosaic for Bayer; pixels may change until clients switch.
     SONY2FUJI_PROCESSING_FRONTEND_V4 = 4
 } sony2fuji_processing_version;
 

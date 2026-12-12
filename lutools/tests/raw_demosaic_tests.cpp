@@ -456,8 +456,11 @@ void captureSharpeningChecks(const std::string& linearPath) {
 void qualitySelectionChecks() {
     using detail::libRawBayerQuality;
     requirePass(libRawBayerQuality(true, false, BayerDemosaicMethod::AAHD) == 12, "ordinary Bayer AAHD sends user_qual 12");
-    requirePass(libRawBayerQuality(true, true, BayerDemosaicMethod::AAHD) == 1,
-                "Fuji SuperCCD keeps VNG instead of AAHD");
+    requirePass(libRawBayerQuality(true, false, BayerDemosaicMethod::DualAAHDVNG) == 12,
+                "the v4 dual demosaic hooks LibRaw's AAHD selection (user_qual 12)");
+    requirePass(libRawBayerQuality(true, true, BayerDemosaicMethod::AAHD) == 1 &&
+                    libRawBayerQuality(true, true, BayerDemosaicMethod::DualAAHDVNG) == 1,
+                "Fuji SuperCCD keeps VNG instead of AAHD or the dual demosaic");
     requirePass(libRawBayerQuality(true, true, BayerDemosaicMethod::VNG) == 1 &&
                     libRawBayerQuality(true, true, BayerDemosaicMethod::DHT) == 11 &&
                     libRawBayerQuality(true, true, BayerDemosaicMethod::Legacy) == -1,
@@ -467,7 +470,7 @@ void qualitySelectionChecks() {
                     libRawBayerQuality(true, false, BayerDemosaicMethod::Legacy) == -1,
                 "ordinary Bayer maps VNG, DHT and the released default");
     for (const auto method : {BayerDemosaicMethod::Legacy, BayerDemosaicMethod::VNG, BayerDemosaicMethod::DHT,
-                              BayerDemosaicMethod::AAHD})
+                              BayerDemosaicMethod::AAHD, BayerDemosaicMethod::DualAAHDVNG})
         for (const bool superCcd : {false, true})
             requirePass(libRawBayerQuality(false, superCcd, method) == -1, "non-Bayer input keeps LibRaw's choice");
 }
@@ -588,6 +591,10 @@ int main(int argc, char** argv) {
             samePixels(process(processor, options), xtrans, "DHT selection preserves the X-Trans path");
             options.bayerDemosaic = BayerDemosaicMethod::AAHD;
             samePixels(process(processor, options), xtrans, "AAHD selection preserves the X-Trans path");
+            options.bayerDemosaic = BayerDemosaicMethod::DualAAHDVNG;
+            samePixels(process(processor, options), xtrans, "the v4 dual demosaic preserves the X-Trans path");
+            requirePass(!processor.getDualDemosaicReport().applied, "X-Trans never runs the dual demosaic");
+            options.bayerDemosaic = BayerDemosaicMethod::AAHD;
             requirePass(!processor.getCaptureSharpeningReport().requested, "X-Trans off stays unsharpened");
             options.captureSharpening = true;
             const auto sharpened = process(processor, options);
