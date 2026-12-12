@@ -108,9 +108,9 @@ Cost and safety: one extra image copy (8 bytes per pixel) for the duration of th
 two interpolations plus four float planes of one band; the ROI and camera-HDR
 admissions count the copy. Cancellation is honoured during both interpolations and
 before each blend band; a cancelled decode releases the image, so no half-blended
-buffer survives. The stage is CPU-only in every GPU mode. Builds without the shared
-noise model (`SONY2FUJI_ENABLE_WAVELET_DENOISE`) reject full-size version 4 Bayer
-decodes with `Unsupported`, as for capture sharpening.
+buffer survives. The stage is CPU-only in every GPU mode. Like capture sharpening it
+uses the shared noise model's pure C++ tile operations and needs no OpenCV, so it
+runs in builds without `SONY2FUJI_ENABLE_WAVELET_DENOISE` with the same pixels.
 
 Scope: X-Trans, four-color CFA, LinearRaw, Foveon, SuperCCD and the half-size proxy
 (which has no interpolation) keep their previous pixels; versions 1–3 are

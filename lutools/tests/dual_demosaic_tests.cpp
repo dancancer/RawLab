@@ -3,6 +3,7 @@
 // 适用范围、取消、工作线程数），以及 ROI 窗口与整幅解码逐位一致。
 #include "test_harness.h"
 #include "raw_quality_scenes.h"
+#include "raw_frontend_quality_metrics.h"
 #include "core/cpu_executor.h"
 #include "core/dual_demosaic_weight.h"
 #include "core/processing_cancellation.h"
@@ -10,7 +11,6 @@
 #include "core/raw_processor_roi.h"
 #include "sony2fuji/processing_version.h"
 #include "sony2fuji/raw_processor.h"
-#include <opencv2/imgproc.hpp>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -149,51 +149,26 @@ std::vector<uint8_t> texturedPixels(const ImageData& vng) {
     auto sorted = levels;
     std::nth_element(sorted.begin(), sorted.begin() + ptrdiff_t(sorted.size() * 99 / 100), sorted.end());
     const double gain = 1 / sorted[sorted.size() * 99 / 100];
-    cv::Mat display(vng.height, vng.width, CV_32F);
-    for (int y = 0; y < vng.height; ++y)
-        for (int x = 0; x < vng.width; ++x)
-            display.at<float>(y, x) = float(srgb(levels[size_t(y) * size_t(vng.width) + size_t(x)] * gain));
-    cv::Mat mean, meanSq;
-    cv::boxFilter(display, mean, -1, {5, 5});
-    cv::boxFilter(display.mul(display), meanSq, -1, {5, 5});
+    std::vector<double> display(levels.size());
+    for (size_t i = 0; i < levels.size(); ++i) display[i] = srgb(levels[i] * gain);
     std::vector<uint8_t> textured(vng.pixels.size(), 0);
     for (int y = 16; y < vng.height - 16; ++y)
         for (int x = 16; x < vng.width - 16; ++x) {
-            const float m = mean.at<float>(y, x);
-            textured[size_t(y) * size_t(vng.width) + size_t(x)] =
-                std::sqrt(std::max(0.f, meanSq.at<float>(y, x) - m * m)) >= .03f;
+            double sum = 0, squares = 0;
+            for (int dy = -2; dy <= 2; ++dy)
+                for (int dx = -2; dx <= 2; ++dx) {
+                    const double v = display[size_t(y + dy) * size_t(vng.width) + size_t(x + dx)];
+                    sum += v;
+                    squares += v * v;
+                }
+            const double mean = sum / 25;
+            textured[size_t(y) * size_t(vng.width) + size_t(x)] = std::sqrt(std::max(0.0, squares / 25 - mean * mean)) >= .03;
         }
     return textured;
 }
 
-// 原型 B2 的蠕虫纹度量：色度残差的横竖各向异性。c ∈ {R−G, B−G}，r = c − G3(c)，中心差分梯度，
-// J = G1.5([gx², gxgy; gxgy, gy²])，A_c = mean((Jxx − Jyy)²) / mean(4·Jxy²)，取两者平均；滤波后去掉 8 像素边。
+// 原型 B2 的蠕虫纹度量（色度残差的横竖各向异性）用门禁的纯 C++ 实现 rawlab::quality::chromaAxisAnisotropy：
 // 各向同性噪声约 0.6；AAHD 逐像素横/竖选向留下的蠕虫纹约为 VNG 的 3 倍。
-double axisRatio(const cv::Mat& chroma) {
-    cv::Mat smooth, gx, gy, jxx, jyy, jxy;
-    cv::GaussianBlur(chroma, smooth, {}, 3);
-    const cv::Mat residual = chroma - smooth;
-    const cv::Mat kernel = (cv::Mat_<float>(1, 3) << -.5f, 0.f, .5f);
-    cv::filter2D(residual, gx, -1, kernel, {-1, -1}, 0, cv::BORDER_REFLECT_101);
-    cv::filter2D(residual, gy, -1, kernel.t(), {-1, -1}, 0, cv::BORDER_REFLECT_101);
-    cv::GaussianBlur(gx.mul(gx), jxx, {}, 1.5);
-    cv::GaussianBlur(gy.mul(gy), jyy, {}, 1.5);
-    cv::GaussianBlur(gx.mul(gy), jxy, {}, 1.5);
-    const cv::Rect inner(8, 8, chroma.cols - 16, chroma.rows - 16);
-    const cv::Mat diff = jxx(inner) - jyy(inner), cross = jxy(inner);
-    return cv::mean(diff.mul(diff))[0] / std::max(cv::mean(4 * cross.mul(cross))[0], 1e-30);
-}
-
-double chromaAnisotropy(const ImageData& image, const cv::Rect& patch) {
-    cv::Mat rg(patch.height, patch.width, CV_32F), bg(patch.height, patch.width, CV_32F);
-    for (int y = 0; y < patch.height; ++y)
-        for (int x = 0; x < patch.width; ++x) {
-            const auto& p = image.at(patch.x + x, patch.y + y);
-            rg.at<float>(y, x) = p.r - p.g;
-            bg.at<float>(y, x) = p.b - p.g;
-        }
-    return (axisRatio(rg) + axisRatio(bg)) / 2;
-}
 
 // ---- 权重纯函数 ----
 
@@ -362,10 +337,10 @@ void flatNoiseHasNoMaze() {
     int patches = 0;
     for (int band = 0; band < 3; ++band)
         for (const int y : {16, 144, 272}) {
-            const cv::Rect patch(band * 128 + 16, y, 96, 96);
-            const double base = chromaAnisotropy(vng, patch);
-            dualRatio += chromaAnisotropy(dual, patch) / base;
-            aahdRatio += chromaAnisotropy(aahd, patch) / base;
+            const int x = band * 128 + 16;
+            const double base = q::chromaAxisAnisotropy(vng, x, y, 96, 96);
+            dualRatio += q::chromaAxisAnisotropy(dual, x, y, 96, 96) / base;
+            aahdRatio += q::chromaAxisAnisotropy(aahd, x, y, 96, 96) / base;
             ++patches;
         }
     dualRatio /= patches;
