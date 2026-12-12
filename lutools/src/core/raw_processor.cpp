@@ -1,7 +1,9 @@
 #include "sony2fuji/raw_processor.h"
 #include "raw_processor_roi.h"
 #include "raw_demosaic_quality.h"
+#include "raw_processor_dual.h"
 #include "capture_sharpening.h"
+#include "dual_demosaic_weight.h"
 #include "raw_focal_length.h"
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/dcp_compiler.h"
@@ -79,7 +81,8 @@ constexpr unsigned kLegacySonyCrop = 1u << 31;
 
 bool validBayerDemosaic(BayerDemosaicMethod method) {
     return method == BayerDemosaicMethod::Legacy || method == BayerDemosaicMethod::VNG ||
-        method == BayerDemosaicMethod::DHT || method == BayerDemosaicMethod::AAHD;
+        method == BayerDemosaicMethod::DHT || method == BayerDemosaicMethod::AAHD ||
+        method == BayerDemosaicMethod::DualAAHDVNG;
 }
 
 ErrorCode decodeError(int ret) {
@@ -166,6 +169,191 @@ private:
     size_t pitch_ = 0;
     int left_ = 0, top_ = 0, width_ = 0, height_ = 0;
     std::vector<uint16_t> backup_;
+};
+
+thread_local detail::DualDemosaicTrace* tlsDualTrace = nullptr;
+
+// 一次 dcraw_process 的 v4 双去马赛克任务（RAWProcessor 填输入，插值回调填输出）。
+struct DualDemosaicRun {
+    // ROI 解码前的整幅参数预估：跑完 VNG、估计参数就返回，图像留着 VNG 结果（调用方丢弃）。
+    bool paramsOnly = false;
+    // params 已给定：同一照片、同一白平衡请求先前在整幅 VNG 结果上估计的参数。
+    bool haveParams = false;
+    // 解码覆盖整幅有效区域；只有整幅解码可以自己估计参数。
+    bool fullFrame = true;
+    dual_demosaic::NoiseParams params;
+    bool ran = false, estimated = false, blended = false;
+    dual_demosaic::BlendStats stats;
+};
+
+void copyPixels(uint16_t (*target)[4], const uint16_t (*source)[4], size_t pixels) {
+    CpuExecutor::parallelForRanges(pixels, size_t(1) << 18, [&](size_t first, size_t last) {
+        std::memcpy(target + first, source + first, (last - first) * sizeof(*source));
+    });
+}
+
+void swapPixels(uint16_t (*a)[4], uint16_t (*b)[4], size_t pixels) {
+    CpuExecutor::parallelForRanges(pixels, size_t(1) << 18, [&](size_t first, size_t last) {
+        uint16_t* left = a[0] + first * 4;
+        std::swap_ranges(left, left + (last - first) * 4, b[0] + first * 4);
+    });
+}
+
+// LibRaw 0.22 的 interpolate_bayer_cb 接管 dcraw_process 的 Bayer 插值；双去马赛克装在这里，不改 LibRaw 源码。
+// VNG、AAHD 仍是打过 RawLab 并行补丁的 LibRaw 实现；本类只负责保存插值前数据、跑两次插值、按权重混合。
+// 高光混合、色彩矩阵、镜头校正与捕获锐化都在之后对混合结果照常进行。
+class RawLabLibRaw final : public LibRaw {
+public:
+    // 只在这次 dcraw_process 期间装上；nullptr 恢复 LibRaw 自己的分派。
+    void setDualDemosaic(DualDemosaicRun* run) {
+        dual_ = run;
+        callbacks.interpolate_bayer_cb = run ? &RawLabLibRaw::interpolateBayer : nullptr;
+    }
+
+private:
+    static void interpolateBayer(void* context) {
+        auto* self = static_cast<RawLabLibRaw*>(static_cast<LibRaw*>(context));
+        // dcraw_process 只把 LibRaw 异常与 bad_alloc 当作可恢复的失败（释放图像并返回错误码），
+        // 其余异常在这里换成对应的 LibRaw 异常，取消后不会留下半混合的图像。
+        try {
+            self->dualInterpolate();
+        } catch (const ProcessingCancelled&) {
+            throw LIBRAW_EXCEPTION_CANCELLED_BY_CALLBACK;
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (const LibRaw_exceptions&) {
+            throw;
+        } catch (...) {
+            throw LIBRAW_EXCEPTION_DECODE_RAW;
+        }
+    }
+
+    void reportProgress(int step, int steps) {
+        if (callbacks.progress_cb &&
+            callbacks.progress_cb(callbacks.progresscb_data, LIBRAW_PROGRESS_INTERPOLATE, step, steps) != 0)
+            throw LIBRAW_EXCEPTION_CANCELLED_BY_CALLBACK;
+    }
+
+    void dualInterpolate() {
+        auto& run = *dual_;
+        const auto& idata = imgdata.idata;
+        // 与 dcraw_process 给 user_qual 12 的分派一致：多于三色或排列异常的 Bayer 在那里走 VNG，这里也一样。
+        int realColors = idata.colors, badBayer = 0;
+        for (int r = 0; r < 4; ++r)
+            for (int c = 0; c < 8; ++c) {
+                realColors = std::max(COLOR(r, c) + 1, realColors);
+                badBayer += FC(r, c) == FC(r + 1, c);
+                badBayer += FC(r, c) == FC(r, c + 1);
+            }
+        if (idata.colors > 3 || realColors > 3 || badBayer) {
+            vng_interpolate();
+            return;
+        }
+        run.ran = true;
+        const int width = imgdata.sizes.width, height = imgdata.sizes.height;
+        const size_t pixels = size_t(width) * size_t(height);
+        // 权重用的亮度与 process() 相同的单位：rgb_cam × 1/(65535·绿通道白平衡)。
+        dual_demosaic::CameraView view;
+        view.width = width;
+        view.height = height;
+        const float green = imgdata.color.pre_mul[1];
+        const bool validUnits = std::isfinite(green) && green > 0;
+        for (int d = 0; d < 3; ++d)
+            for (int c = 0; c < 3; ++c)
+                view.toRgb[d][c] = validUnits ? imgdata.color.rgb_cam[d][c] / (65535.f * green) : 0.f;
+        auto* trace = tlsDualTrace;
+        const auto phase = [&](detail::DualDemosaicTrace::Phase step) {
+            if (trace && trace->beforePhase) trace->beforePhase(step);
+        };
+        detail::DualDemosaicTrace::Decode record;
+        if (trace) {
+            const auto& crop = imgdata.params.cropbox;
+            const bool cropped = (~crop[2]) && (~crop[3]);
+            record.left = cropped ? int(crop[0]) : 0;
+            record.top = cropped ? int(crop[1]) : 0;
+            record.width = width;
+            record.height = height;
+            record.fullFrame = run.fullFrame;
+            record.paramsOnly = run.paramsOnly;
+        }
+        const auto estimate = [&]() {
+            run.params = validUnits ? dual_demosaic::estimateNoiseParams(view) : dual_demosaic::NoiseParams{};
+            run.estimated = true;
+        };
+
+        if (run.paramsOnly) {
+            phase(detail::DualDemosaicTrace::Phase::Vng);
+            vng_interpolate();
+            view.pixels = imgdata.image;
+            estimate();
+            if (trace) {
+                record.estimated = true;
+                record.params = run.params;
+                trace->decodes.push_back(std::move(record));
+            }
+            return;
+        }
+        // 额外内存：一份插值前图像（8 字节/像素），之后存 VNG 结果；混合只多用一个条带的浮点平面。
+        std::unique_ptr<uint16_t[][4]> other(new uint16_t[pixels][4]);
+        copyPixels(other.get(), imgdata.image, pixels);
+        phase(detail::DualDemosaicTrace::Phase::Vng);
+        vng_interpolate();
+        view.pixels = imgdata.image;
+        if (!run.haveParams) {
+            // ROI 窗口不能自己估计：整幅参数必须由调用方先求好（applyCameraAIHighlightProtectionROI 的预估）。
+            if (!run.fullFrame) throw LIBRAW_EXCEPTION_DECODE_RAW;
+            estimate();
+        }
+        swapPixels(imgdata.image, other.get(), pixels);
+        phase(detail::DualDemosaicTrace::Phase::Aahd);
+        aahd_interpolate();
+        view.pixels = other.get();
+        phase(detail::DualDemosaicTrace::Phase::Blend);
+        dual_demosaic::WeightRowSink sink;
+        if (trace && trace->keepPixels) {
+            record.weights.resize(pixels);
+            sink = [&](int y, const float* weights) {
+                std::copy(weights, weights + width, record.weights.begin() + ptrdiff_t(size_t(y) * size_t(width)));
+            };
+        }
+        dual_demosaic::blend(view, imgdata.image, run.params, dual_demosaic::kDefaultBandRows,
+            [this](int band, int bands) { reportProgress(band, bands); }, &run.stats, sink);
+        run.blended = true;
+        if (trace) {
+            record.estimated = run.estimated;
+            record.blended = true;
+            record.params = run.params;
+            if (trace->keepPixels) {
+                record.camera.resize(pixels * 3);
+                for (size_t i = 0; i < pixels; ++i)
+                    for (int c = 0; c < 3; ++c) record.camera[i * 3 + size_t(c)] = imgdata.image[i][c];
+            }
+            trace->decodes.push_back(std::move(record));
+        }
+    }
+
+    DualDemosaicRun* dual_ = nullptr;
+};
+
+class DualDemosaicScope {
+public:
+    DualDemosaicScope(RawLabLibRaw& raw, DualDemosaicRun* run) : raw_(raw) { raw_.setDualDemosaic(run); }
+    ~DualDemosaicScope() { raw_.setDualDemosaic(nullptr); }
+    DualDemosaicScope(const DualDemosaicScope&) = delete;
+    DualDemosaicScope& operator=(const DualDemosaicScope&) = delete;
+
+private:
+    RawLabLibRaw& raw_;
+};
+
+// 双去马赛克噪声参数的缓存键：同一照片里决定插值前数据的 dcraw 请求（白平衡方式、手动倍率、FBDD 档位）。
+struct DualNoiseKey {
+    int cameraWb = 0, autoWb = 0, fbdd = 0;
+    std::array<float, 4> userMul{};
+    bool operator==(const DualNoiseKey& other) const {
+        return cameraWb == other.cameraWb && autoWb == other.autoWb && fbdd == other.fbdd &&
+            std::memcmp(userMul.data(), other.userMul.data(), sizeof(userMul)) == 0;
+    }
 };
 
 // 捕获锐化的过曝保护按传感器真实饱和判定：rawdata 中未减黑电平、未乘白平衡的 CFA 样本
@@ -312,7 +500,7 @@ void configureLibRawConcurrency() {
 
 class RAWProcessor::Impl {
 public:
-    explicit Impl(bool legacySonyCrop) : rawProcessor_(std::make_unique<LibRaw>()) {
+    explicit Impl(bool legacySonyCrop) : rawProcessor_(std::make_unique<RawLabLibRaw>()) {
         configureLibRawConcurrency();
         if (legacySonyCrop) rawProcessor_->imgdata.rawparams.options |= kLegacySonyCrop;
     }
@@ -425,6 +613,8 @@ public:
         output = {};
         lastCaptureSharpening_ = {};
         lastCaptureSharpening_.requested = options.captureSharpening;
+        lastDualDemosaic_ = {};
+        lastDualDemosaic_.requested = options.bayerDemosaic == BayerDemosaicMethod::DualAAHDVNG;
         if (filepath_.empty() || !sourceReady_) return ErrorCode::FileNotFound;
         if (options.rawNoiseReduction < 0 || options.rawNoiseReduction > 2 ||
             (options.rawNoiseReduction > 0 && !supportsNoiseReduction()))
@@ -496,6 +686,7 @@ public:
             LibRaw* raw;
             ~ImageGuard() { raw->free_image(); }
         } imageGuard{rawProcessor_.get()};
+        reportDualDemosaic();
         // 非方形像素会在 LibRaw 末尾被拉伸，图像与原始样本不再一一对应，按范围外处理。
         CaptureClipMask clipMask;
         const bool sharpen = sharpenSource && channels == 3 &&
@@ -739,6 +930,7 @@ public:
     const std::string& getLastError() const { return lastError_; }
     LensCorrectionReport getLensCorrectionReport() const { return lensReport_; }
     RAWCaptureSharpeningReport getCaptureSharpeningReport() const { return lastCaptureSharpening_; }
+    RAWDualDemosaicReport getDualDemosaicReport() const { return lastDualDemosaic_; }
 
     bool getCameraColorMatrix(float matrix[3][3]) const {
         if (!cameraColorMatrixValid_) return false;
@@ -1050,10 +1242,8 @@ public:
         outStats.ranReference = true;
         outStats.roiPixels = totalRoiPixels;
 
-        for (const auto& roi : pixelRois) {
-            if (admitBytes) {
-                admitBytes(uint64_t(roi.roiW) * uint64_t(roi.roiH) * 16);
-            }
+        // 一个窗口的 dcraw 参数；双去马赛克的整幅参数预估用同一组参数、整幅裁切框。
+        const auto configure = [&](const PixelROI& roi) -> ErrorCode {
             if (roi.fullFrame) {
                 params.cropbox[0] = 0;
                 params.cropbox[1] = 0;
@@ -1097,15 +1287,56 @@ public:
             } else {
                 std::fill_n(params.user_mul, 4, 0.0f);
             }
-
+            return ErrorCode::Success;
+        };
+        const auto decode = [&](DualDemosaicRun* dualRun) -> ErrorCode {
+            DualDemosaicScope dualScope(*rawProcessor_, dualRun);
             const int processed = rawProcessor_->dcraw_process();
-            if (processed != LIBRAW_SUCCESS) {
-                invalidateState();
-                if (processed == LIBRAW_CANCELLED_BY_CALLBACK) throw ProcessingCancelled();
-                if (processed == LIBRAW_UNSUFFICIENT_MEMORY || processed == LIBRAW_MEMPOOL_OVERFLOW)
-                    return ErrorCode::OutOfMemory;
-                return ErrorCode::ProcessingError;
+            if (processed == LIBRAW_SUCCESS) return ErrorCode::Success;
+            invalidateState();
+            if (processed == LIBRAW_CANCELLED_BY_CALLBACK) throw ProcessingCancelled();
+            if (processed == LIBRAW_UNSUFFICIENT_MEMORY || processed == LIBRAW_MEMPOOL_OVERFLOW)
+                return ErrorCode::OutOfMemory;
+            return ErrorCode::ProcessingError;
+        };
+
+        // v4 双去马赛克的噪声参数属于整张照片：ROI 窗口复用整幅 VNG 结果上估计的参数，结果与整幅解码逐位一致。
+        // 同一白平衡请求还没有参数时，先跑一次整幅 VNG（只估计参数，不跑 AAHD 与混合）。
+        const bool dual = dualDemosaicApplies(options.bayerDemosaic);
+        const PixelROI fullRoi{0, 0, sensorW, sensorH, 0, 0, sensorW, sensorH, true};
+        DualNoiseKey dualKey;
+        DualDemosaicRun dualTemplate;
+        if (dual) {
+            const ErrorCode configured = configure(fullRoi);
+            if (configured != ErrorCode::Success) return configured;
+            dualKey = dualNoiseKey();
+            const bool needsWindowParams = std::any_of(pixelRois.begin(), pixelRois.end(),
+                [](const PixelROI& roi) { return !roi.fullFrame; });
+            if (!useCachedDualNoise(dualKey, dualTemplate) && needsWindowParams) {
+                if (admitBytes) admitBytes(fullPixels * 16);
+                DualDemosaicRun estimate;
+                estimate.paramsOnly = true;
+                const ErrorCode estimated = decode(&estimate);
+                if (estimated != ErrorCode::Success) return estimated;
+                rawProcessor_->free_image();
+                if (!estimate.estimated) return ErrorCode::ProcessingError;
+                rememberDualNoise(dualKey, estimate.params);
+                useCachedDualNoise(dualKey, dualTemplate);
             }
+        }
+
+        for (const auto& roi : pixelRois) {
+            if (admitBytes) {
+                // 双去马赛克多存一份插值前图像（8 字节/像素）。
+                admitBytes(uint64_t(roi.roiW) * uint64_t(roi.roiH) * (dual ? 24 : 16));
+            }
+            const ErrorCode configured = configure(roi);
+            if (configured != ErrorCode::Success) return configured;
+            DualDemosaicRun dualRun = dualTemplate;
+            dualRun.fullFrame = roi.fullFrame;
+            const ErrorCode decoded = decode(dual ? &dualRun : nullptr);
+            if (decoded != ErrorCode::Success) return decoded;
+            if (dualRun.estimated) rememberDualNoise(dualKey, dualRun.params);
             const auto& data = rawProcessor_->imgdata;
             if (data.idata.colors != 3 || !data.image || !data.color.maximum ||
                 data.sizes.iwidth != roi.roiW || data.sizes.iheight != roi.roiH) {
@@ -1327,8 +1558,18 @@ private:
         params.gamm[0] = params.gamm[1] = 1;
         params.bright = 1;
         params.exp_correc = 0;
+        lastDualRun_ = {};
+        const bool dual = dualDemosaicApplies(options.bayerDemosaic);
+        // AI 替换的马赛克不是加载的原片，噪声参数只用于这一次解码，不进缓存。
+        const bool originalMosaic = !(replacement && std::clamp(replacement->blend, 0.0f, 1.0f) > 0.0f);
+        const DualNoiseKey dualKey = dualNoiseKey();
+        DualDemosaicRun dualRun;
+        if (dual && originalMosaic) useCachedDualNoise(dualKey, dualRun);
         BayerOverrideScope overrideScope(*rawProcessor_, bayerMetadata_, replacement);
+        DualDemosaicScope dualScope(*rawProcessor_, dual ? &dualRun : nullptr);
         const int processed = rawProcessor_->dcraw_process();
+        lastDualRun_ = dualRun;
+        if (processed == LIBRAW_SUCCESS && dualRun.estimated && originalMosaic) rememberDualNoise(dualKey, dualRun.params);
         if (processed != LIBRAW_SUCCESS) {
             // Fatal LibRaw processing errors may recycle unpacked data internally.
             // Require a fresh load rather than advertising a reusable source.
@@ -1374,6 +1615,58 @@ private:
         outChannels = channels;
         outGreen = green;
         return ErrorCode::Success;
+    }
+
+    // v4 普通三色 Bayer（非 SuperCCD）才接管插值；半尺寸解码 LibRaw 不插值，回调不会触发。
+    bool dualDemosaicApplies(BayerDemosaicMethod method) const {
+        return method == BayerDemosaicMethod::DualAAHDVNG &&
+            detail::libRawBayerQuality(bayerSource_, fujiRotate_, method) == 12;
+    }
+
+    DualNoiseKey dualNoiseKey() const {
+        const auto& params = rawProcessor_->imgdata.params;
+        DualNoiseKey key;
+        key.cameraWb = params.use_camera_wb;
+        key.autoWb = params.use_auto_wb;
+        key.fbdd = params.fbdd_noiserd;
+        std::copy_n(params.user_mul, 4, key.userMul.begin());
+        return key;
+    }
+
+    bool useCachedDualNoise(const DualNoiseKey& key, DualDemosaicRun& run) const {
+        for (const auto& entry : dualNoise_) {
+            if (!(entry.first == key)) continue;
+            run.params = entry.second;
+            run.haveParams = true;
+            return true;
+        }
+        return false;
+    }
+
+    // 色温拖动后每次松手都可能是新请求，只留最近 4 个。
+    void rememberDualNoise(const DualNoiseKey& key, const dual_demosaic::NoiseParams& params) {
+        dualNoise_.erase(std::remove_if(dualNoise_.begin(), dualNoise_.end(),
+            [&](const auto& entry) { return entry.first == key; }), dualNoise_.end());
+        dualNoise_.emplace_back(key, params);
+        if (dualNoise_.size() > 4) dualNoise_.erase(dualNoise_.begin());
+    }
+
+    void reportDualDemosaic() {
+        const auto& run = lastDualRun_;
+        auto& report = lastDualDemosaic_;
+        report.applied = run.blended;
+        if (!run.ran) return;
+        report.reusedNoise = run.haveParams;
+        report.noiseA = run.params.a;
+        report.noiseB = run.params.b;
+        report.kPixel = run.params.kPixel;
+        report.kWindow = run.params.kWindow;
+        report.flatTiles = run.params.flatTiles;
+        report.constantNoiseFallback = run.params.constantFallback;
+        const double pixels = double(run.stats.pixels);
+        report.meanWeight = run.stats.meanWeight;
+        report.aahdShare = pixels > 0 ? run.stats.aahdPixels / pixels : 0;
+        report.vngShare = pixels > 0 ? run.stats.vngPixels / pixels : 0;
     }
 
     void snapshotLastAppliedColor(const libraw_data_t& data, int channels, float green, bool customOverride) {
@@ -1425,6 +1718,9 @@ private:
         bayerSource_ = false;
         xTransSource_ = false;
         lastCaptureSharpening_ = {};
+        lastDualDemosaic_ = {};
+        lastDualRun_ = {};
+        dualNoise_.clear();
         previewExposureEV_ = 0;
         baselineExposureEV_ = 0;
         metadataExposureEV_ = 0;
@@ -1442,6 +1738,7 @@ private:
         // file handle on camera/custom WB mode switches).
         rawProcessor_->recycle();
         sourceUnpacked_ = false;
+        dualNoise_.clear();
         // recycle 不清警告位，Stage3 状态只能属于当前输入。
         rawProcessor_->imgdata.process_warnings &= ~LIBRAW_WARN_DNG_STAGE3_APPLIED;
 #ifdef SONY2FUJI_ENABLE_DNGSDK
@@ -1601,7 +1898,7 @@ private:
     // LibRaw 的 SDK 图像释放依赖 host，host 必须比 LibRaw 活得更久。
     std::unique_ptr<dng_host> dngHost_;
 #endif
-    std::unique_ptr<LibRaw> rawProcessor_;
+    std::unique_ptr<RawLabLibRaw> rawProcessor_;
     std::unique_ptr<X3fProcessor> x3fProcessor_;
     PreviewExposureCache localPreviewCache_;
     bool displayReferred_ = false;
@@ -1627,6 +1924,10 @@ private:
     bool bayerSource_ = false;
     bool xTransSource_ = false;
     RAWCaptureSharpeningReport lastCaptureSharpening_;
+    RAWDualDemosaicReport lastDualDemosaic_;
+    DualDemosaicRun lastDualRun_;
+    // 每张照片的双去马赛克噪声参数，按 dcraw 请求区分；换照片或重新解包时清空。
+    std::vector<std::pair<DualNoiseKey, dual_demosaic::NoiseParams>> dualNoise_;
     bool sourceReady_ = false;
     bool cameraHDRInspected_ = false;
     bool sourceUnpacked_ = false;
@@ -1859,6 +2160,7 @@ ErrorCode RAWProcessor::readLensMetadata(const std::string& filepath, LensMetada
 
 LensCorrectionReport RAWProcessor::getLensCorrectionReport() const { return pImpl_->getLensCorrectionReport(); }
 RAWCaptureSharpeningReport RAWProcessor::getCaptureSharpeningReport() const { return pImpl_->getCaptureSharpeningReport(); }
+RAWDualDemosaicReport RAWProcessor::getDualDemosaicReport() const { return pImpl_->getDualDemosaicReport(); }
 
 bool RAWProcessor::getCameraColorMatrix(float matrix[3][3]) const {
     return pImpl_->getCameraColorMatrix(matrix);
@@ -1909,6 +2211,10 @@ ErrorCode applyCameraAIHighlightProtectionROI(
 
 BayerHighlightProtectionStats lastCameraAIHighlightProtectionStats() {
     return tlsLastHighlightStats;
+}
+
+void setDualDemosaicTrace(DualDemosaicTrace* trace) {
+    tlsDualTrace = trace;
 }
 } // namespace detail
 

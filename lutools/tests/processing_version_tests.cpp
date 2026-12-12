@@ -68,7 +68,7 @@ static void identityChecks() {
     require(!usesLegacySonyCrop(v4) && !usesLegacySonyCrop(ProcessingVersion::BasicV3) &&
                 usesLegacySonyCrop(ProcessingVersion::Legacy) && usesLegacySonyCrop(ProcessingVersion::C5V2),
             "v4 keeps the modern Sony crop");
-    require(bayerDemosaicFor(v4) == BayerDemosaicMethod::AAHD, "v4 selects AAHD");
+    require(bayerDemosaicFor(v4) == BayerDemosaicMethod::DualAAHDVNG, "v4 selects the noise-adaptive AAHD/VNG blend");
     require(bayerDemosaicFor(ProcessingVersion::BasicV3) == BayerDemosaicMethod::VNG &&
                 bayerDemosaicFor(ProcessingVersion::C5V2) == BayerDemosaicMethod::VNG, "v2 and v3 keep VNG");
     require(bayerDemosaicFor(ProcessingVersion::Legacy) == BayerDemosaicMethod::Legacy,
