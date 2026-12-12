@@ -856,7 +856,7 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
         if let spotHeal {
             guard spotHeal.isValid else { throw AdjustmentTransferError.invalidPayload("spot_heal") }
         }
-        guard !source.identifier.isEmpty, [1, 2, 3].contains(source.processingVersion) else {
+        guard !source.identifier.isEmpty, (1...4).contains(source.processingVersion) else {
             throw AdjustmentTransferError.invalidPayload("source")
         }
         if let recipe = source.recipe {

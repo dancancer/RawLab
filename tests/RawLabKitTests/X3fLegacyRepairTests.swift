@@ -210,7 +210,7 @@ final class X3fLegacyRepairTests: XCTestCase {
         XCTAssertEqual(repairedMigrate.state?.settings.lensSettings.isEnabled, false)
 
         var migratedSettings = try XCTUnwrap(repairedMigrate.state?.settings)
-        migratedSettings.processing = .current
+        migratedSettings.processing = .v3
         migratedSettings.exposure = 1.1
         let quality = ProcessingMigrationQuality(rgbRMSE: 0.002, p99Error: 0.01, worstTileRMSE: 0.004, detailRMSE: 0.003, evaluations: 8)
         let migratedRecord = try store.commitProcessingMigration(
@@ -218,7 +218,7 @@ final class X3fLegacyRepairTests: XCTestCase {
             candidate: PhotoEditState(settings: migratedSettings, filmID: ""),
             quality: quality
         )
-        XCTAssertEqual(migratedRecord.state?.settings.processing, ProcessingIdentity.current)
+        XCTAssertEqual(migratedRecord.state?.settings.processing, ProcessingIdentity.v3)
         XCTAssertEqual(migratedRecord.state?.settings.aiDenoiseEnabled, false)
         XCTAssertEqual(migratedRecord.state?.settings.lensSettings.isEnabled, false)
 
@@ -436,7 +436,7 @@ final class X3fLegacyRepairTests: XCTestCase {
         staleV2.lensCorrection = LensCorrectionSettings(distortion: true, tca: true, profileID: "sigma-50", vignetting: true)
 
         var migratedV3 = staleV2
-        migratedV3.processing = .current
+        migratedV3.processing = .v3
         migratedV3.exposure = 0.65
         migratedV3.selectX3fMode(.normal)
 

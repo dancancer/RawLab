@@ -70,6 +70,8 @@ double numIn(const Json& obj, const char* key, double fallback, double lo, doubl
 struct ParsedAdjustments {
     int procVer = 3;
     std::string x3fMode = "normal-v1";
+    // raw_detail：未给出时为空；null 与 "on" 都表示恢复默认开启。
+    std::optional<bool> rawDetail;
     std::string expModeCanonical = "preview";
     std::string wbModeInput = "camera";
     double effectiveTemp = 6500.0;
@@ -467,7 +469,7 @@ ParsedAdjustments parseAndValidateAdjustments(
         throw StoreError(2, "invalid_argument", "adjustments must be an object");
     }
     static const std::unordered_set<std::string> kAllowedKeys = {
-        "processing_version", "x3f_mode", "exposure_mode",
+        "processing_version", "x3f_mode", "raw_detail", "exposure_mode",
         "exposure", "contrast", "highlights", "shadows", "s_curve",
         "saturation", "vibrance", "black_point", "white_point",
         "clarity", "dehaze", "texture", "sharpening", "sharpen_v2", "strength",
@@ -500,11 +502,26 @@ ParsedAdjustments parseAndValidateAdjustments(
 
     if (adjustments.contains("processing_version")) {
         int64_t pv = 0;
-        // 编辑库与四端客户端共用版本 1–3；未发布的 v4 等客户端切换时再放开，避免写出客户端读不了的记录。
-        if (!isStrictIntJson(adjustments.at("processing_version"), pv) || pv < 1 || pv > 3) {
-            throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, or 3");
+        // Mac 客户端自 WP1c 起创建 v4；Windows 记录仍限 1–3，由同步入口按目标平台拒绝。
+        if (!isStrictIntJson(adjustments.at("processing_version"), pv) || pv < 1 || pv > 4) {
+            throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, 3, or 4");
         }
         out.procVer = static_cast<int>(pv);
+    }
+    if (adjustments.contains("raw_detail")) {
+        const Json& detail = adjustments.at("raw_detail");
+        if (detail.is_null()) {
+            out.rawDetail = true;
+        } else {
+            if (!detail.is_string() || (detail.get<std::string>() != "on" && detail.get<std::string>() != "off")) {
+                throw StoreError(2, "invalid_argument", "raw_detail must be on or off");
+            }
+            out.rawDetail = detail.get<std::string>() == "on";
+        }
+        // 核心只接受处理 v4 RAW 的 raw_detail off；显式版本不符时提前拒绝，未给版本时按合并后的记录检查。
+        if (!*out.rawDetail && (isRaster || (adjustments.contains("processing_version") && out.procVer != 4))) {
+            throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version 4");
+        }
     }
 
     out.expModeCanonical = isRaster ? "sensor" : "preview";
@@ -1296,6 +1313,10 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
     if (adj.masterRecipeId.has_value()) {
         settings["masterRecipeID"] = *adj.masterRecipeId;
     }
+    // 与 Swift 一致：只在关闭时写 rawDetail:false，开启是默认值不落盘。
+    if (adj.rawDetail.has_value() && !*adj.rawDetail) {
+        settings["rawDetail"] = false;
+    }
 
     static const std::unordered_map<std::string, std::string> kKeyMap = {
         {"processing_version", "processing"},
@@ -1551,6 +1572,17 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
             mergedSettings.at("processing").at("version").is_number_integer()) {
             newProcVer = mergedSettings.at("processing").at("version").get<int>();
         }
+        if (adj.rawDetail.has_value()) {
+            if (*adj.rawDetail) mergedSettings.erase("rawDetail");
+            else mergedSettings["rawDetail"] = false;
+        }
+        if (mergedSettings.contains("rawDetail") && mergedSettings.at("rawDetail") == false && newProcVer != 4) {
+            if (adj.rawDetail.has_value()) {
+                throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version 4");
+            }
+            // 版本改离 v4 时恢复默认开启（与客户端一致），否则核心会拒绝该记录。
+            mergedSettings.erase("rawDetail");
+        }
         if (ctx.hasMigrationMap && explicitKeys.count("processing") && oldProcVer != newProcVer) {
             clearMigration = true;
         }
@@ -1579,6 +1611,9 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
         finalRecord["state"] = finalState;
         outFinalState = std::move(finalState);
     } else {
+        if (adj.rawDetail.has_value() && !*adj.rawDetail && adj.procVer != 4) {
+            throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version 4");
+        }
         outFinalState = newState;
         finalRecord = {{"identity", identityJson}, {"state", outFinalState}};
         if (ctx.hasMigrationMap && explicitKeys.count("processing")) {
@@ -2089,9 +2124,9 @@ GuiStoreResult savePresetFromRequestJson(const std::string& requestJson, const G
         int procVer = 3;
         if (req.contains("processing_version")) {
             int64_t pv = 0;
-            // 预设与四端客户端共用版本 1–3；v4 随客户端切换再放开。
-            if (!isStrictIntJson(req.at("processing_version"), pv) || pv < 1 || pv > 3) {
-                throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, or 3");
+            // 预设记录的是来源版本；应用时目标保留自己的处理身份，因此收 1–4（Windows 预设库除外，见下）。
+            if (!isStrictIntJson(req.at("processing_version"), pv) || pv < 1 || pv > 4) {
+                throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, 3, or 4");
             }
             procVer = static_cast<int>(pv);
         }
@@ -2117,7 +2152,15 @@ GuiStoreResult savePresetFromRequestJson(const std::string& requestJson, const G
         validateTransferValues(values, isHdr, hdrProcVer, effectiveIsRaw, recipeCtxPtr);
 
         const std::filesystem::path dataDir = platform::pathFromUtf8(dataDirStr);
-        const auto storePlatform = currentHostPlatform().value_or(GuiStorePlatform::MacOS) == GuiStorePlatform::Windows
+        // 预设库平台默认跟随宿主；调用方（测试）可用 targetPlatform 指定，与 sync_photo_edit 一致。
+        const GuiStorePlatform presetPlatform = options.targetPlatform.has_value()
+            ? *options.targetPlatform
+            : currentHostPlatform().value_or(GuiStorePlatform::MacOS);
+        // Windows 客户端读取预设只认 1–3，写入 v4 会让预设被静默搁置。
+        if (presetPlatform == GuiStorePlatform::Windows && procVer == 4) {
+            throw StoreError(2, "invalid_argument", "Windows RawLab presets support processing_version 1-3");
+        }
+        const auto storePlatform = presetPlatform == GuiStorePlatform::Windows
             ? StorePlatform::Windows
             : StorePlatform::MacOS;
         auto store = EditStoreSqlite::openPresetsOnly(dataDir, storePlatform);
@@ -2198,6 +2241,10 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         const bool isRaster = req.at("is_raster").get<bool>();
         const ParsedAdjustments parsedAdj = parseAndValidateAdjustments(
             req.at("adjustments"), isRaster, filmId, masterRecipeId);
+        // Windows 客户端尚未支持处理 v4 与 RAW 细节开关，不能写出它读不了的记录。
+        if (*target == GuiStorePlatform::Windows && (parsedAdj.procVer == 4 || parsedAdj.rawDetail.has_value())) {
+            throw StoreError(2, "invalid_argument", "Windows RawLab records support processing_version 1-3 without raw_detail");
+        }
 
         const std::string dataDirStr = req.at("data_dir").get<std::string>();
         const std::string photoPathStr = req.at("photo_path").get<std::string>();

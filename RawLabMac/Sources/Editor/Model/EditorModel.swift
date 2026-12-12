@@ -437,6 +437,23 @@ final class EditorModel {
         next.selectX3fMode(mode)
         settings = next
     }
+    /// RAW 细节优化只对处理 v4 的 RAW 有意义：核心只对 Bayer/X-Trans 做捕获锐化，
+    /// 普通图像、所有 X3F（旧版与正常显影）与 HDR 编辑都不显示开关。
+    var showsRawDetailToggle: Bool {
+        guard let file, !RenderEngine.isRasterInput(file), !RenderEngine.isX3fInput(file) else { return false }
+        return settings.processing == .v4 && !settings.isHDREditing
+    }
+    /// AI 降噪开启时核心跳过捕获锐化，开关保留显示但不可用。
+    var canToggleRawDetail: Bool {
+        showsRawDetailToggle && !settings.activeAIDenoise && geometryDraft == nil
+    }
+    func setRawDetail(_ on: Bool) {
+        guard canToggleRawDetail, settings.rawDetail != on else { return }
+        // 与 X3F 显影一样整体提交，撤销历史与保存走同一条设置路径。
+        var next = settings
+        next.rawDetail = on
+        settings = next
+    }
     var canUseLensPanel: Bool {
         file != nil && !(RenderEngine.isX3fInput(file) && settings.x3fMode == .normal)
     }

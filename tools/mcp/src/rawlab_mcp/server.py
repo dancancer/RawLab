@@ -125,7 +125,7 @@ class SavePresetArguments(Arguments):
         json_schema_extra={"x_v014_transfer_fields": list(_V014_TRANSFER_FIELDS)},
     )
     is_raw: bool | None = Field(default=None, description="Whether source adjustments came from a RAW image (defaults to false for HDR presets, true for SDR)")
-    processing_version: int = Field(default=3, ge=1, le=3, description="RawLab SDR processing version (1..3)")
+    processing_version: int = Field(default=3, ge=1, le=4, description="RawLab SDR processing version of the source (1..4)")
     overwrite: bool = Field(default=False, description="Allow overwriting an existing preset with the same normalized name")
     recipe_context: dict[str, Any] | None = Field(default=None, description="Optional recipe context {id, strength, settings_version}")
     hdr_processing_version: int | None = Field(default=None, ge=1, le=10, description="Optional HDR processing version when saving an HDR preset (1..10)")
@@ -145,7 +145,9 @@ class SyncPhotoEditArguments(Arguments):
             "photo_effects (including grain_tone_curve, grain_format_preset), "
             "lens_correction (including defringe_purple_amount/hue, defringe_green_amount/hue), "
             "master_recipe_settings_version (2, 3, 4, or 5; defaults to 5 for new/switched master recipes and preserves existing version on same-recipe incremental updates), and "
-            "v0.16.0 SDR v22 keys: local_masks ({layers: [...] }) and spot_heal ({items: [...] })."
+            "v0.16.0 SDR v22 keys: local_masks ({layers: [...] }) and spot_heal ({items: [...] }). "
+            "processing_version is 1..4 (4 only for the macOS desktop store); raw_detail ('on'|'off', default 'on') "
+            "applies to RAW photos at processing_version 4 only and is reset to 'on' when the version moves away from 4."
         ),
         json_schema_extra={
             "x_v014_adjustment_keys": list(_V014_ADJUSTMENT_KEYS),

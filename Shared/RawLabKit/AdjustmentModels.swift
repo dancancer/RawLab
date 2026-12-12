@@ -16,7 +16,10 @@ public struct ProcessingIdentity: Equatable, Hashable, Codable, Sendable {
 
     public static let legacy = ProcessingIdentity(version: 1)
     public static let c5 = ProcessingIdentity(version: 2)
-    public static let current = ProcessingIdentity(version: 3)
+    public static let v3 = ProcessingIdentity(version: 3)
+    public static let v4 = ProcessingIdentity(version: 4)
+    /// 新建编辑的处理版本。自动迁移的目标仍是 `.v3`，不要用它表示迁移目标。
+    public static let current = v4
 
     private init(version: Int) {
         family = "rawlab"
@@ -41,7 +44,7 @@ public struct ProcessingIdentity: Equatable, Hashable, Codable, Sendable {
         family = try values.decode(String.self, forKey: .family)
         version = try values.decode(Int.self, forKey: .version)
         quality = try values.decode(String.self, forKey: .quality)
-        guard family == "rawlab", (1...3).contains(version), quality == "standard" else {
+        guard family == "rawlab", (1...4).contains(version), quality == "standard" else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
                 debugDescription: "Unsupported processing identity"))
         }

@@ -42,6 +42,7 @@ private enum RFB1Tag: UInt16 {
     case jpegQuality = 0x0008
     case outputLongEdge = 0x0009
     case outputSharpening = 0x000A
+    case rawDetail = 0x000B
 
     case lookPath = 0x0100
     case lookStrength = 0x0101
@@ -299,6 +300,8 @@ public struct RFB1Snapshot: Equatable {
     public var schemaVersion: UInt32
     public var processingVersion: UInt32
     public var x3fMode: UInt32
+    /// RawDetail（0x000B）：1 = 开（默认），0 = 关；只有 SDR v4 RAW 能为 0。
+    public var rawDetail: UInt32 = 1
     public var inputPath: String
     public var rasterInput: Bool
     public var outputPath: String
@@ -537,7 +540,7 @@ public struct RFB1Snapshot: Equatable {
             effectiveBlend = nil
         }
 
-        let schemaVer: UInt32 = state.hasV22Features ? 22 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17))
+        let schemaVer: UInt32 = state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17))
         let sharpeningCode: UInt32 = {
             switch state.outputSharpening {
             case .off: return 0
@@ -557,6 +560,7 @@ public struct RFB1Snapshot: Equatable {
             schemaVersion: schemaVer,
             processingVersion: UInt32(state.processing.version),
             x3fMode: state.x3fMode == .normal ? 1 : 0,
+            rawDetail: state.sendsRawDetailOff ? 0 : 1,
             inputPath: "",
             rasterInput: isRaster,
             outputPath: "",
@@ -865,6 +869,8 @@ public enum RFB1ParamEncoder {
         if s.mode == .sdr {
             b.addU32(.processingVersion, s.processingVersion)
             b.addU32(.x3fMode, s.x3fMode)
+            // 与核心 encodeFullSnapshot 一致：开是默认值，完整快照只在关闭时写。
+            if s.rawDetail == 0 { b.addU32(.rawDetail, 0) }
             b.addBool(.rasterInput, s.rasterInput)
         }
         b.addUtf8(.inputPath, s.inputPath)
@@ -1031,6 +1037,8 @@ public enum RFB1ParamEncoder {
         if next.mode == .sdr {
             if prev.processingVersion != next.processingVersion { b.addU32(.processingVersion, next.processingVersion) }
             if prev.x3fMode != next.x3fMode { b.addU32(.x3fMode, next.x3fMode) }
+            // 补丁从已提交状态出发：重新开启（含 v4 关 → v3）必须显式发送 1。
+            if prev.rawDetail != next.rawDetail { b.addU32(.rawDetail, next.rawDetail) }
             if prev.rasterInput != next.rasterInput { b.addBool(.rasterInput, next.rasterInput) }
         }
         if prev.inputPath != next.inputPath { b.addUtf8(.inputPath, next.inputPath) }

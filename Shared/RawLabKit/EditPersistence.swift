@@ -96,7 +96,7 @@ internal enum EditRecordCodec {
     private static let knownStateKeys: Set<String> = ["settings", "filmID", "masterRecipeID", "updatedAt"]
     private static let knownAdjustmentKeys: Set<String> = [
         "settingsVersion", "schemaVersion", "toneCurveConfig", "colorGrading", "atmosphere", "toneControls",
-        "processing", "x3fMode", "hdr", "proRAWDecodeVersion", "exposureMode", "exposure",
+        "processing", "rawDetail", "x3fMode", "hdr", "proRAWDecodeVersion", "exposureMode", "exposure",
         "temperature", "tint", "whiteBalanceMode", "asShotWhiteBalance", "strength",
         "contrast", "highlights", "shadows", "toneCurve", "saturation", "sharpening",
         "rawNoiseReduction", "chromaNoiseReduction", "waveletNoiseReduction",
@@ -195,7 +195,7 @@ internal enum EditRecordCodec {
         }
         if let candidate {
             if isMac { try validateState(candidate, isMac: true) }
-            guard candidate.settings.processing == .current, quality.passes else { throw AdjustmentCommitError.expired }
+            guard candidate.settings.processing == .v3, quality.passes else { throw AdjustmentCommitError.expired }
             envelope.records[key] = try encodeRecord(candidate)
             if !isMac { envelope.deleted?.remove(key) }
         }
@@ -498,7 +498,7 @@ public final class EditPersistence: @unchecked Sendable {
                 throw AdjustmentCommitError.expired
             }
             if let candidate {
-                guard candidate.settings.processing == .current, quality.passes else { throw AdjustmentCommitError.expired }
+                guard candidate.settings.processing == .v3, quality.passes else { throw AdjustmentCommitError.expired }
             }
             let receipt = ProcessingMigrationReceipt(status: candidate == nil ? .kept : .migrated, original: original, quality: quality)
             let stored = StoredMigration(identity: expected.identity, receipt: receipt)
@@ -1153,7 +1153,7 @@ public final class MacEditPersistence: @unchecked Sendable {
                     }
                     if let candidate {
                         try EditRecordCodec.validateState(candidate, isMac: true)
-                        guard candidate.settings.processing == .current, quality.passes else { throw AdjustmentCommitError.expired }
+                        guard candidate.settings.processing == .v3, quality.passes else { throw AdjustmentCommitError.expired }
                     }
                     let receipt = ProcessingMigrationReceipt(status: candidate == nil ? .kept : .migrated, original: original, quality: quality)
                     let stored = StoredMigration(identity: expected.identity, receipt: receipt)

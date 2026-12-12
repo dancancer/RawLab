@@ -29,6 +29,7 @@
 "AI 降噪失败" = "KI-Entrauschen fehlgeschlagen";
 "AI 降噪失败：%@" = "KI-Entrauschen fehlgeschlagen: %@";
 "AI 降噪已取消。" = "KI-Entrauschen abgebrochen.";
+"AI 降噪开启时不生效。" = "Hat keine Wirkung, solange KI-Entrauschen aktiv ist.";
 "AI 降噪强度" = "KI-Entrauschungsstärke";
 "AI 降噪暂不支持复制。请选择自定义范围，只复制其他调整。" = "KI-Entrauschen kann noch nicht kopiert werden. Wähle Benutzerdefiniert, um andere Anpassungen zu kopieren.";
 "AI 降噪模型管理" = "KI-Entrauschungsmodellpaket";
@@ -99,6 +100,7 @@
 "Pro 已激活" = "Pro aktiviert";
 "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。" = "Pro-Voreinstellungen bieten Echtzeit-Vollbildvorschau; für den Export ist eine RawLab Analog Pro-Lizenz erforderlich.";
 "RAW 照片" = "RAW-Foto";
+"RAW 细节优化" = "RAW-Detailoptimierung";
 "RAW 降噪" = "RAW-Rauschreduzierung";
 "RGB 直方图" = "RGB-Histogramm";
 "RGB 输出直方图" = "RGB-Ausgabehistogramm";
@@ -372,6 +374,7 @@
 "处理 v1（旧版）" = "Verarbeitung v1 (alt)";
 "处理 v2" = "Verarbeitung v2";
 "处理 v3" = "Verarbeitung v3";
+"处理 v4" = "Verarbeitung v4";
 "处理失败：%@" = "Verarbeitung fehlgeschlagen: %@";
 "处理版本" = "Verarbeitungsversion";
 "处理版本与来源不同，已沿用当前照片的处理版本" = "Verarbeitungsversion unterscheidet sich von der Quelle; die Verarbeitungsversion des aktuellen Fotos wird beibehalten";
@@ -564,6 +567,7 @@
 "恢复更新前的数据" = "Daten vom Stand vor dem Update wiederherstellen";
 "恢复自动高度" = "Automatische Höhe wiederherstellen";
 "恢复采样半径" = "Wiederherstellungsradius";
+"恢复镜头和传感器损失的细节，让焦内更清晰。" = "Stellt durch Objektiv und Sensor verlorene Details wieder her und macht scharf abgebildete Bereiche klarer.";
 "恢复阴影、中间调、高光、全局、融合和平衡的默认值？" = "Color-Grading für Schatten, Mitteltöne, Lichter, Global, Überblendung und Balance zurücksetzen?";
 "恢复饱和度" = "Wiederherstellungssättigung";
 "成功 %@ 张 · 失败 %@ 张 · 未处理 %@ 张" = "Erfolgreich %@ · Fehlgeschlagen %@ · Nicht verarbeitet %@";

@@ -593,7 +593,7 @@ struct AdjustmentHistoryModelTests {
         var old = RawSettings.default; old.processing = .c5; old.exposure = 0.6; old.contrast = 1.15
         let original = PhotoEditState(settings: old, filmID: "legacy-film", updatedAt: Date(timeIntervalSince1970: 20))
         try store.save(identity, state: original)
-        var newer = old; newer.processing = .current
+        var newer = old; newer.processing = .v3
         let migrated = original.replacing(settings: newer, preservingFilmID: original.filmID)
         let quality = ProcessingMigrationQuality(rgbRMSE: 0.001, p99Error: 0.002, worstTileRMSE: 0.002,
                                                  detailRMSE: 0.001, evaluations: 20)
@@ -682,7 +682,7 @@ struct AdjustmentHistoryModelTests {
         try check(model.saveCurrentSettings(fullCandidate.settings) &&
                   model.processingMigrationReceipt == nil && model.processingMigrationStatus == nil &&
                   store.state(for: identity)?.settings == fullCandidate.settings &&
-                  fullCandidate.settings.processing == .current &&
+                  fullCandidate.settings.processing == .v3 &&
                   (try store.processingMigration(for: identity)) == nil,
                   "full reset persists neutral current record and clears processingMigrationReceipt in RawEditorViewModel memory and on disk")
         try check(try EditPersistence(directory: storeRoot).processingMigration(for: identity) == nil,

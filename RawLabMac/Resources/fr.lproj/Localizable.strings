@@ -29,6 +29,7 @@
 "AI 降噪失败" = "Échec du débruitage IA";
 "AI 降噪失败：%@" = "Échec du débruitage IA : %@";
 "AI 降噪已取消。" = "Débruitage IA annulé.";
+"AI 降噪开启时不生效。" = "Sans effet tant que le débruitage IA est activé.";
 "AI 降噪强度" = "Intensité débruitage IA";
 "AI 降噪暂不支持复制。请选择自定义范围，只复制其他调整。" = "Le débruitage IA ne peut pas encore être copié. Choisissez Personnalisé pour copier les autres réglages.";
 "AI 降噪模型管理" = "Modèles de débruitage IA";
@@ -99,6 +100,7 @@
 "Pro 已激活" = "Pro activé";
 "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。" = "Les préréglages Pro offrent un aperçu plein cadre en temps réel ; l'exportation nécessite une licence RawLab Analog Pro.";
 "RAW 照片" = "Photo RAW";
+"RAW 细节优化" = "Optimisation des détails RAW";
 "RAW 降噪" = "Réduction du bruit RAW";
 "RGB 直方图" = "Histogramme RVB";
 "RGB 输出直方图" = "Histogramme de sortie RVB";
@@ -372,6 +374,7 @@
 "处理 v1（旧版）" = "Traitement v1 (ancien)";
 "处理 v2" = "Traitement v2";
 "处理 v3" = "Traitement v3";
+"处理 v4" = "Traitement v4";
 "处理失败：%@" = "Échec du traitement : %@";
 "处理版本" = "Version de traitement";
 "处理版本与来源不同，已沿用当前照片的处理版本" = "Version de traitement différente de la source ; la version de traitement de la photo actuelle est conservée";
@@ -564,6 +567,7 @@
 "恢复更新前的数据" = "Restaurer les données d’avant la mise à jour";
 "恢复自动高度" = "Rétablir la hauteur automatique";
 "恢复采样半径" = "Rayon de récupération";
+"恢复镜头和传感器损失的细节，让焦内更清晰。" = "Restaure les détails perdus par l’objectif et le capteur pour rendre les zones nettes plus précises.";
 "恢复阴影、中间调、高光、全局、融合和平衡的默认值？" = "Rétablir l’étalonnage par défaut des ombres, tons moyens, hautes lumières, global, fusion et équilibre ?";
 "恢复饱和度" = "Saturation de récupération";
 "成功 %@ 张 · 失败 %@ 张 · 未处理 %@ 张" = "Réussite %@ · Échec %@ · Non traitées %@";
