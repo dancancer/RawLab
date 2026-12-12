@@ -83,12 +83,26 @@ the rectification of observed distributions", AJ 79:745–754, 1974):
   (no overshoot beyond local extremes), and every camera channel of the pixel is
   scaled by `Y'/Y` (rounded and clamped to the 16-bit range), so chroma ratios do
   not change.
-- Clipped highlights: the pixels LibRaw's highlight blend rewrites (any channel
-  above `65535 * min(pre_mul)`, recorded just before the blend) and every pixel
-  within 3 px of them are left bit-identical; the mask is feathered with a sigma 1
-  Gaussian outside that ring. LibRaw's threshold also marks bright, unclipped
-  colors (for example a bright sky whose blue or red channel exceeds the green
-  saturation level), so such areas and their 3 px rim are not sharpened either.
+- Clipped highlights follow true sensor saturation. A pixel is marked when any
+  raw CFA sample in its 3x3 neighbourhood (`rawdata.raw_image` at
+  `(row + top_margin, col + left_margin)`, before black subtraction and white
+  balance) is at or above `rawdata.color.maximum`, the white level LibRaw scales
+  to full range (`adjust_maximum_thr = 0`, so it is not lowered from the data).
+  Any 3x3 window of a Bayer or X-Trans mosaic holds all three colors, and
+  demosaicing the pixel reads at least those samples. A CFA file has this single
+  white level: DNG `WhiteLevel` is already folded into it, per-channel
+  `dng_whitelevel` applies only to LinearRaw, and `linear_max` is a highlight
+  linearity limit (Sony 15360 below the 16383 white; Nikon derives it as
+  `maximum / 1.07`), not a saturation point. Marked pixels and every pixel within
+  3 px of them (`dx^2 + dy^2 <= 9`) are left bit-identical; the mask is feathered
+  with a sigma 1 Gaussian outside that ring. Bright colors that only exceed
+  LibRaw's highlight-blend threshold (any channel above `65535 * min(pre_mul)`,
+  for example a bright sky whose red or blue channel passes the green saturation
+  level) are sharpened. Known limit: Sony lossy-compressed ARW decodes saturated
+  samples to a curve code below `maximum` (16372 on the A7R IV and A7 IV samples),
+  and quantization near hard edges overshoots it; such files are marked only where
+  the overshoot reaches `maximum`, so most of their clipped area is sharpened (the
+  3x3 range clamp still prevents overshoot).
 
 Scope: full-size decodes of ordinary three-color Bayer and X-Trans. The stage is
 skipped for the half-size interactive white-balance proxy (the exact decode after

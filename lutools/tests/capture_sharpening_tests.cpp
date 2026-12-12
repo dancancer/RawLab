@@ -218,16 +218,24 @@ Image texture(int width, int height, uint64_t seed) {
 }
 
 void bandsAndThreadsDoNotChangePixels() {
-    const Image source = texture(301, 233, 51);
+    // 大块过曝跨越多条带的接缝：外扩 3 像素与羽化都不能随条带划分变化。
+    Image image = texture(301, 233, 51);
     CaptureClipMask clip;
-    clip.reset(source.width, source.height);
-    for (int y = 100; y < 110; ++y) for (int x = 40; x < 60; ++x) clip.set(x, y);
+    clip.reset(image.width, image.height);
+    for (int y = 0; y < image.height; ++y) for (int x = 0; x < image.width; ++x) {
+        const double dx = x - 150.0, dy = y - 116.0;
+        if (dx * dx + dy * dy >= 70 * 70) continue;
+        image.setLinear(x, y, 1, 1, 1);
+        clip.set(x, y);
+    }
+    const Image source = image;
     Image full = source;
     CaptureSharpeningParams params;
     params.bandRows = 4096;
     const auto stats = run(full, &clip, params);
     require(stats.bands == 1, "full-height band");
-    for (const int rows : {1, 7}) {
+    require(stats.clippedPixels > 15000, "the clipped disk spans many bands");
+    for (const int rows : {1, 7, 33, 50}) {
         Image banded = source;
         params.bandRows = rows;
         const auto s = run(banded, &clip, params);

@@ -6,7 +6,7 @@
 //   W. H. Richardson, "Bayesian-Based Iterative Method of Image Restoration", JOSA 62(1):55–59, 1972;
 //   L. B. Lucy, "An iterative technique for the rectification of observed distributions", AJ 79:745–754, 1974.
 // 细节遮罩用共享的平坦样块噪声模型（noise_model.h）把梯度换算成信噪比，避免放大平坦区噪声；
-// 3×3 局部范围钳制防止过冲；LibRaw 高光混合判为过曝的像素外扩 3 像素内不改动。
+// 3×3 局部范围钳制防止过冲；调用方给出的过曝位图（RAWProcessor 按传感器真实饱和生成）外扩 3 像素内不改动。
 // 结果按 Y'/Y 同比缩放每个像素的全部相机通道，色度比例不变。
 // 净室实现：未阅读或移植 RawTherapee、darktable、librtprocess、ART 的源码。
 
@@ -37,6 +37,7 @@ struct CaptureSharpeningStats {
 };
 
 // 像素级过曝位图（行优先，每行 rowBytes 字节，位序：x % 8 为字节内第几位）。
+// RAWProcessor 的标记：像素 3×3 邻域内有达到白电平的原始 CFA 样本。
 struct CaptureClipMask {
     int width = 0, height = 0;
     size_t rowBytes = 0;

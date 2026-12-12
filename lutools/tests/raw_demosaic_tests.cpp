@@ -118,6 +118,7 @@ struct TempFile {
 };
 
 // LibRaw 自己判定的高光混合像素（highlight=2：任一通道大于 65535·min pre_mul），在混合前记录。
+// 旧版过曝保护用的就是这组像素；测试用它证明暖色区落在旧门槛之上。
 std::vector<uint8_t>* gBlendSet = nullptr;
 void recordBlendSet(void* context) {
     const auto& data = static_cast<LibRaw*>(context)->imgdata;
@@ -219,37 +220,71 @@ void captureSharpeningChecks(const std::string& linearPath) {
     requirePass(identical(process(processor, aiOn), aiPlain) && !processor.getCaptureSharpeningReport().eligible,
                 "an active AI Bayer replacement skips the stage");
 
-    // 过曝保护：LibRaw 混合的像素外扩 3 像素内与关闭时逐位相同，远处照常锐化。
-    const auto highlight = q::highlightScenes()[0];
-    auto pushed = highlight.ref;
+    // 过曝保护只看传感器真实饱和。左侧暖色纹理平衡后 R > 1，落在 LibRaw 高光混合门槛之上，但原始样本都低于白电平，
+    // 必须照常锐化；右侧圆盘的原始样本全部达到白电平：3×3 邻域内有饱和样本的像素再外扩 3 像素，与关闭时逐位相同。
+    const auto base = q::detail::naturalTexture();
+    const int width = base.width, height = base.height;
+    constexpr int kWarmEnd = 112, kDiskX = 190, kDiskY = 128, kDiskRadius = 40;
+    constexpr std::array<double, 3> kWarmLow{1.3, .45, .25}, kWarmSpan{.45, .35, .25};
+    constexpr double kNoiseA = (.02 * .02 - .004 * .004) / .18, kNoiseB = .004 * .004;
+    std::vector<uint16_t> cfa(size_t(width) * height);
     q::DetRng noise(7712);
-    for (auto& pixel : pushed.balanced)
-        for (double& v : pixel) v = std::max(0.0, v * std::exp2(highlight.pushEv) + .004 * noise.normal());
+    for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
+        const size_t i = size_t(y) * width + x;
+        const int c = q::cfaChannel(x, y);
+        const double dx = x - kDiskX, dy = y - kDiskY;
+        if (dx * dx + dy * dy < kDiskRadius * kDiskRadius) { cfa[i] = 65535; continue; }
+        const double t = base.balanced[i][size_t(c)] / q::kMaxSceneBalanced;
+        const double balanced = x < kWarmEnd ? kWarmLow[size_t(c)] + kWarmSpan[size_t(c)] * t : base.balanced[i][size_t(c)];
+        const double raw = balanced * q::kAsShotNeutral[size_t(c)];
+        // 未饱和区域的样本上限 0.95，饱和样本只来自圆盘。
+        cfa[i] = q::detail::encodeSample(std::clamp(raw + std::sqrt(kNoiseA * raw + kNoiseB) * noise.normal(), 0., .95));
+    }
     TempFile clipped("clipped.dng");
-    q::writeCfaDng(clipped.path, q::mosaicRggb(pushed, q::kAsShotNeutral), pushed.width, pushed.height);
+    q::writeCfaDng(clipped.path, cfa, width, height);
     requirePass(processor.loadFile(clipped.path.u8string()) == ErrorCode::Success, "load clipped Bayer scene");
     const auto clipOff = process(processor, v4Options(false));
     const auto clipOn = process(processor, v4Options(true));
     const auto clipReport = processor.getCaptureSharpeningReport();
-    int width = 0, height = 0;
-    const auto blended = blendSet(clipped.path.u8string(), width, height);
     requirePass(width == clipOn.width && height == clipOn.height, "synthetic scene is not rotated");
-    size_t blendedCount = 0, guarded = 0, changedFar = 0;
-    for (uint8_t b : blended) blendedCount += b;
-    requirePass(clipReport.applied && clipReport.clippedPixels == blendedCount && blendedCount > 1000,
-                "the stage guards exactly the pixels LibRaw's highlight blend touches");
+    std::vector<uint8_t> saturated(cfa.size(), 0);
+    size_t saturatedCount = 0;
+    for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
+        bool any = false;
+        for (int yy = std::max(0, y - 1); yy <= std::min(height - 1, y + 1); ++yy)
+            for (int xx = std::max(0, x - 1); xx <= std::min(width - 1, x + 1); ++xx) any = any || cfa[size_t(yy) * width + xx] == 65535;
+        saturated[size_t(y) * width + x] = any;
+        saturatedCount += any;
+    }
+    requirePass(clipReport.applied && clipReport.clippedPixels == saturatedCount && saturatedCount > 4000,
+                "the stage guards exactly the pixels with a saturated raw sample in their 3x3 neighbourhood");
+    int blendWidth = 0, blendHeight = 0;
+    const auto blended = blendSet(clipped.path.u8string(), blendWidth, blendHeight);
+    requirePass(blendWidth == width && blendHeight == height, "blend reference has the same geometry");
+    size_t warm = 0, warmBlended = 0, warmChanged = 0, guarded = 0, guardedChanged = 0, changedFar = 0;
     for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
         bool nearClip = false;
         for (int dy = -3; dy <= 3 && !nearClip; ++dy) for (int dx = -3; dx <= 3 && !nearClip; ++dx) {
             const int xx = x + dx, yy = y + dy;
-            nearClip = dx * dx + dy * dy <= 9 && xx >= 0 && yy >= 0 && xx < width && yy < height && blended[size_t(yy) * width + xx];
+            nearClip = dx * dx + dy * dy <= 9 && xx >= 0 && yy >= 0 && xx < width && yy < height && saturated[size_t(yy) * width + xx];
         }
         const size_t i = size_t(y) * width + x;
         const bool same = std::memcmp(&clipOn.pixels[i], &clipOff.pixels[i], sizeof(RGB)) == 0;
-        if (nearClip) { ++guarded; requirePass(same, "pixel within 3 px of a blended highlight changed"); }
+        if (nearClip) { ++guarded; guardedChanged += !same; }
         else if (!same) ++changedFar;
+        // 暖色区内部（离边界 8 像素以上）。
+        if (x >= 8 && x < kWarmEnd - 8 && y >= 8 && y < height - 8) {
+            ++warm;
+            warmBlended += blended[i];
+            warmChanged += !same;
+        }
     }
-    requirePass(guarded > blendedCount && changedFar > 1000, "guard is local; texture elsewhere is sharpened");
+    std::cout << "clip guard: saturated " << saturatedCount << ", guarded " << guarded << ", changed far " << changedFar
+              << "; warm " << warm << ", blended " << warmBlended << ", sharpened " << warmChanged << '\n';
+    requirePass(guardedChanged == 0, "no pixel within 3 px of a saturated raw sample changes");
+    requirePass(warmBlended * 10 >= warm * 9, "the warm region is above LibRaw's highlight blend threshold");
+    requirePass(warmChanged > 1000, "bright unclipped colours above the blend threshold are sharpened");
+    requirePass(guarded > saturatedCount && changedFar > 1000, "guard is local; texture elsewhere is sharpened");
 
     requirePass(processor.loadFile(linearPath) == ErrorCode::Success, "load LinearRaw");
     requirePass(identical(process(processor, v4Options(true)), process(processor, v4Options(false))) &&

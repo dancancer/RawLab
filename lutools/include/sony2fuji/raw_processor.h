@@ -108,7 +108,7 @@ struct RAWCaptureSharpeningReport {
     bool eligible = false;    // 输入与解码方式在适用范围内
     bool applied = false;     // 阶段实际运行并写回
     int noiseTiles = 0;
-    size_t clippedPixels = 0;
+    size_t clippedPixels = 0;  // 3×3 邻域内有饱和原始样本的像素数（外扩 3 像素之前）
     double meanMask = 0;
 };
 

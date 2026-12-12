@@ -18,7 +18,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
-#include <climits>
 #include <cmath>
 #include <csetjmp>
 #include <exception>
@@ -169,75 +168,41 @@ private:
     std::vector<uint16_t> backup_;
 };
 
-// LibRaw highlight=2 的混合判据：去马赛克后任一通道大于 65535·min(pre_mul) 的像素会被混合改写。
-// 在 post_interpolate 回调里（混合之前）记下这些像素，捕获锐化在其外扩 3 像素内不改动。
-struct BlendClipCapture {
-    CaptureClipMask mask;
-    bool ran = false;
-    bool failed = false;
-};
-
-thread_local BlendClipCapture* tlsBlendClipCapture = nullptr;
-
-// LibRaw 只公开进度类回调的设置函数；处理步骤回调是受保护成员，由这个子类开放 post_interpolate。
-class RawLabLibRaw : public LibRaw {
-public:
-    process_step_callback postInterpolateCallback() const { return callbacks.post_interpolate_cb; }
-    void setPostInterpolateCallback(process_step_callback callback) { callbacks.post_interpolate_cb = callback; }
-};
-
-// 在 LibRaw 内部调用：不得抛出异常，也不轮询取消（取消由解码前后的检查负责）。
-void captureBlendClip(void* context) {
-    auto* capture = tlsBlendClipCapture;
-    if (!capture) return;
-    capture->ran = true;
-    try {
-        const auto& data = static_cast<LibRaw*>(context)->imgdata;
-        const int colors = data.idata.colors, width = data.sizes.iwidth, height = data.sizes.iheight;
-        if (!data.image || colors < 3 || colors > 4 || width <= 0 || height <= 0) {
-            capture->mask = {};
-            return;
-        }
-        int clip = INT_MAX;
-        for (int c = 0; c < colors; ++c) clip = std::min(clip, int(65535.f * data.color.pre_mul[c]));
-        capture->mask.reset(width, height);
-        auto* mask = &capture->mask;
-        CpuExecutor::parallelForRanges(size_t(height), 16, [&](size_t first, size_t last) {
-            for (size_t y = first; y < last; ++y) {
-                const auto* row = data.image + y * size_t(width);
-                for (int x = 0; x < width; ++x)
-                    for (int c = 0; c < colors; ++c)
-                        if (row[x][c] > clip) { mask->set(x, int(y)); break; }
+// 捕获锐化的过曝保护按传感器真实饱和判定：rawdata 中未减黑电平、未乘白平衡的 CFA 样本达到 LibRaw 的
+// 白电平 rawdata.color.maximum（LibRaw 把它映射到满幅，adjust_maximum_thr = 0 时不再按数据下调）即视为饱和。
+// CFA 只有这一个白电平：DNG 的 WhiteLevel 已并入 maximum，各通道的 dng_whitelevel 只用于 LinearRaw；
+// linear_max 是“高光线性上限”（Sony 为 15360，低于白电平 16383；Nikon 由 LibRaw 按 maximum/1.07 估出），不是饱和点。
+// 已知局限：索尼有损压缩 ARW 把饱和样本解成低于 maximum 的曲线码（样本中为 16372），只有边缘处的量化过冲会达到 maximum。
+// 像素与原始样本按 raw2image 的映射对应：(row + top_margin, col + left_margin)。一个像素的 3×3 邻域内
+// 任一样本饱和就记为过曝：Bayer 与 X-Trans 的任意 3×3 窗口都包含三种颜色，去马赛克重建该像素至少用到这些样本；
+// 之后在锐化阶段再外扩 3 像素。亮但未饱和的颜色（LibRaw 高光混合门槛以上）照常锐化。
+bool buildSensorClipMask(const libraw_data_t& data, int width, int height, CaptureClipMask& mask) {
+    const auto& sizes = data.sizes;
+    const uint16_t* raw = data.rawdata.raw_image;
+    const unsigned white = data.rawdata.color.maximum;
+    if (!raw || white == 0 || width <= 0 || height <= 0 || sizes.raw_pitch % sizeof(uint16_t) ||
+        sizes.raw_pitch / sizeof(uint16_t) < sizes.raw_width ||
+        uint64_t(sizes.left_margin) + uint64_t(width) > sizes.raw_width ||
+        uint64_t(sizes.top_margin) + uint64_t(height) > sizes.raw_height)
+        return false;
+    const size_t pitch = sizes.raw_pitch / sizeof(uint16_t);
+    mask.reset(width, height);
+    auto* target = &mask;
+    CpuExecutor::parallelForRanges(size_t(height), 16, [&](size_t first, size_t last) {
+        for (size_t y = first; y < last; ++y) {
+            for (int dy = -1; dy <= 1; ++dy) {
+                const long row = long(y) + dy;
+                if (row < 0 || row >= height) continue;
+                const uint16_t* samples = raw + (size_t(row) + sizes.top_margin) * pitch + sizes.left_margin;
+                for (int x = 0; x < width; ++x) {
+                    if (samples[x] < white) continue;
+                    for (int xx = std::max(0, x - 1); xx <= std::min(width - 1, x + 1); ++xx) target->set(xx, int(y));
+                }
             }
-        });
-    } catch (...) {
-        capture->failed = true;
-        capture->mask = {};
-    }
+        }
+    });
+    return true;
 }
-
-class BlendClipCaptureScope {
-public:
-    BlendClipCaptureScope(RawLabLibRaw& raw, BlendClipCapture* capture) : raw_(raw), previous_(tlsBlendClipCapture) {
-        if (!capture) return;
-        active_ = true;
-        previousCallback_ = raw_.postInterpolateCallback();
-        raw_.setPostInterpolateCallback(&captureBlendClip);
-        tlsBlendClipCapture = capture;
-    }
-    ~BlendClipCaptureScope() {
-        if (!active_) return;
-        raw_.setPostInterpolateCallback(previousCallback_);
-        tlsBlendClipCapture = previous_;
-    }
-    BlendClipCaptureScope(const BlendClipCaptureScope&) = delete;
-    BlendClipCaptureScope& operator=(const BlendClipCaptureScope&) = delete;
-private:
-    RawLabLibRaw& raw_;
-    BlendClipCapture* previous_;
-    process_step_callback previousCallback_ = nullptr;
-    bool active_ = false;
-};
 
 LensMetadata lensMetadata(const LibRaw& processor, bool sdkStage3 = false) {
     const auto& data = processor.imgdata;
@@ -309,7 +274,7 @@ void configureLibRawConcurrency() {
 
 class RAWProcessor::Impl {
 public:
-    explicit Impl(bool legacySonyCrop) : rawProcessor_(std::make_unique<RawLabLibRaw>()) {
+    explicit Impl(bool legacySonyCrop) : rawProcessor_(std::make_unique<LibRaw>()) {
         configureLibRawConcurrency();
         if (legacySonyCrop) rawProcessor_->imgdata.rawparams.options |= kLegacySonyCrop;
     }
@@ -480,30 +445,23 @@ public:
         const bool replacementActive = replacement && replacement->blend > 0.0f;
         const bool sharpenSource = options.captureSharpening && !options.halfSize && !replacementActive && !cameraProfile &&
             detail::captureSharpeningSource(bayerSource_, xTransSource_, fujiRotate_);
-        BlendClipCapture clipCapture;
 
         int width = 0, height = 0, channels = 0;
         float green = 0.0f;
-        ErrorCode runResult = ErrorCode::Success;
-        {
-            BlendClipCaptureScope captureScope(*rawProcessor_, sharpenSource ? &clipCapture : nullptr);
-            runResult = runDcrawProcess(options, cameraWB, autoWB, customWB, multipliers,
-                options.halfSize, options.rawNoiseReduction, replacement, cameraProfile,
-                width, height, channels, green);
-        }
+        const ErrorCode runResult = runDcrawProcess(options, cameraWB, autoWB, customWB, multipliers,
+            options.halfSize, options.rawNoiseReduction, replacement, cameraProfile,
+            width, height, channels, green);
         if (runResult != ErrorCode::Success) return runResult;
 
         struct ImageGuard {
             LibRaw* raw;
             ~ImageGuard() { raw->free_image(); }
         } imageGuard{rawProcessor_.get()};
-        if (sharpenSource && clipCapture.failed) {
-            checkProcessingCancellation();
-            return ErrorCode::OutOfMemory;
-        }
-        // 非方形像素会在 LibRaw 末尾被拉伸，过曝位图与图像尺寸不再对应，按范围外处理。
-        const bool sharpen = sharpenSource && channels == 3 && clipCapture.ran &&
-            clipCapture.mask.width == width && clipCapture.mask.height == height;
+        // 非方形像素会在 LibRaw 末尾被拉伸，图像与原始样本不再一一对应，按范围外处理。
+        CaptureClipMask clipMask;
+        const bool sharpen = sharpenSource && channels == 3 &&
+            width == rawProcessor_->imgdata.sizes.iwidth && height == rawProcessor_->imgdata.sizes.iheight &&
+            buildSensorClipMask(rawProcessor_->imgdata, width, height, clipMask);
         lastCaptureSharpening_.eligible = sharpen;
         auto& data = rawProcessor_->imgdata;
         const float scale = 1.0f / (65535.0f * green);
@@ -550,13 +508,13 @@ public:
                 for (int c = 0; c < 3; ++c) cameraToRgb[dst][c] = cameraMatrix[dst][c] * scale;
             CaptureSharpeningStats stats;
             const ErrorCode sharpened = applyCaptureSharpening(data.image, width, height, channels, cameraToRgb,
-                &clipCapture.mask, CaptureSharpeningParams{}, &stats);
+                &clipMask, CaptureSharpeningParams{}, &stats);
             if (sharpened != ErrorCode::Success) return sharpened;
             lastCaptureSharpening_.applied = stats.applied;
             lastCaptureSharpening_.noiseTiles = stats.noiseTiles;
             lastCaptureSharpening_.clippedPixels = stats.clippedPixels;
             lastCaptureSharpening_.meanMask = stats.meanMask;
-            clipCapture.mask = {};
+            clipMask = {};
         }
 
         const int flip = data.sizes.flip;
@@ -1608,7 +1566,7 @@ private:
     // LibRaw 的 SDK 图像释放依赖 host，host 必须比 LibRaw 活得更久。
     std::unique_ptr<dng_host> dngHost_;
 #endif
-    std::unique_ptr<RawLabLibRaw> rawProcessor_;
+    std::unique_ptr<LibRaw> rawProcessor_;
     std::unique_ptr<X3fProcessor> x3fProcessor_;
     PreviewExposureCache localPreviewCache_;
     bool displayReferred_ = false;
