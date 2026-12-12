@@ -12,8 +12,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <iostream>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -237,14 +239,21 @@ int main() {
         fileRecipes();
         binaryFrames();
         namespace q = rawlab::quality;
-        const auto dir = std::filesystem::temp_directory_path() / "rawlab-raw-detail-tests";
-        std::filesystem::create_directories(dir);
-        const auto path = dir / "texture.dng";
+        // 每次运行用独立目录：并行的 ctest 或同机的多个构建不会互相覆盖或删掉对方的文件；失败时也清理。
+        struct TempDir {
+            std::filesystem::path path;
+            TempDir() {
+                const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" +
+                                   std::to_string(std::random_device{}());
+                path = std::filesystem::temp_directory_path() / ("rawlab-raw-detail-tests-" + stamp);
+                if (!std::filesystem::create_directory(path)) throw std::runtime_error("temp directory already exists");
+            }
+            ~TempDir() { std::error_code ignored; std::filesystem::remove_all(path, ignored); }
+        } dir;
+        const auto path = dir.path / "texture.dng";
         const auto scene = q::noisyCfaScene(q::detail::naturalTexture(), 9911);
         q::writeCfaDng(path, q::mosaicRggb(scene, q::kAsShotNeutral), scene.width, scene.height);
         sessionToggle(path.u8string());
-        std::error_code ignored;
-        std::filesystem::remove_all(dir, ignored);
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << '\n';
         return 1;

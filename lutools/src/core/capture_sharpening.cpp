@@ -13,8 +13,13 @@ namespace sony2fuji {
 
 namespace {
 
-// 条带上下各留 32 行：RL 3 次迭代 × 2 次模糊 × 半径 3 = 18 行，遮罩约 7 行，过曝保护 6 行。
-constexpr int kHalo = 32;
+// 条带上下的光晕行数，由参数推出：RL 每次迭代做两次半径 ⌈3σ⌉ 的模糊，条带边缘的截断误差向内传播
+// 2·迭代数·半径 行；细节遮罩（σ=1 模糊、Sobel、再一次 σ=1 模糊）7 行；过曝保护的位图按整幅读取，只有
+// σ=1 羽化在条带内截断，3 行。三者并行，取最大值；默认参数时不少于原来的 32 行，参数上限（σ 4、10 次迭代）时为 240 行。
+int haloRows(const CaptureSharpeningParams& params) {
+    const int psfRadius = std::max(1, int(std::ceil(3 * params.sigma)));
+    return std::max({32, 2 * params.iterations * psfRadius, 7});
+}
 constexpr float kEpsilon = 1e-6f;
 constexpr float kLuma[3] = {.2126f, .7152f, .0722f};
 
@@ -130,17 +135,20 @@ public:
     Stage(uint16_t (*image)[4], int width, int height, const float cameraToRgb[3][4], const CaptureClipMask* clip,
           const CaptureSharpeningParams& params, const noise_model::LumaNoiseFit& noise)
         : image_(image), width_(width), height_(height), clip_(clip), params_(params), noise_(noise),
-          psf_(gaussianKernel(params.sigma)), g1_(gaussianKernel(1.f)), response_(detailNoiseResponse(g1_)) {
+          psf_(gaussianKernel(params.sigma)), g1_(gaussianKernel(1.f)), response_(detailNoiseResponse(g1_)),
+          halo_(haloRows(params)) {
         for (int c = 0; c < 3; ++c) {
             weights_[c] = 0;
             for (int d = 0; d < 3; ++d) weights_[c] += kLuma[d] * cameraToRgb[d][c];
         }
     }
 
+    int halo() const { return halo_; }
+
     int bandRows() const {
         if (params_.bandRows > 0) return params_.bandRows;
-        // 5 个浮点平面 ×（条带 + 64 行光晕）；61 MP 约 146 行，33 MP 约 221 行。
-        const int fit = int((40.0 * 1024 * 1024) / (20.0 * double(width_))) - 2 * kHalo;
+        // 5 个浮点平面 ×（条带 + 上下光晕）；默认参数时 61 MP 约 146 行，33 MP 约 221 行。
+        const int fit = int((40.0 * 1024 * 1024) / (20.0 * double(width_))) - 2 * halo_;
         return std::clamp(fit, 64, 256);
     }
 
@@ -268,8 +276,8 @@ public:
     }
 
     void saveLuma(int first, int bandEnd) {
-        // 下一条带上方光晕的原始亮度：本条带最后 kHalo 行，写回前保存。
-        savedFirst_ = std::max(first, bandEnd - kHalo);
+        // 下一条带上方光晕的原始亮度：本条带最后 halo_ 行，写回前保存。
+        savedFirst_ = std::max(first, bandEnd - halo_);
         savedLuma_.resize(width_, bandEnd - savedFirst_);
         for (int y = savedFirst_; y < bandEnd; ++y) std::copy_n(luma_.row(y - first), width_, savedLuma_.row(y - savedFirst_));
     }
@@ -335,6 +343,7 @@ private:
     noise_model::LumaNoiseFit noise_;
     std::vector<float> psf_, g1_;
     float response_;
+    int halo_;
     float weights_[3]{};
     Plane luma_, mask_, estimate_, work_, scratch_, savedLuma_;
     std::vector<uint8_t> dilated_;
@@ -388,7 +397,8 @@ ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, in
     std::unique_ptr<ProcessingCancellationScope> suppress;
     for (int bandStart = 0; bandStart < height; bandStart += bandRows, ++bands) {
         const int bandEnd = std::min(height, bandStart + bandRows);
-        const int first = std::max(0, bandStart - kHalo), last = std::min(height, bandEnd + kHalo);
+        const int halo = stage.halo();
+        const int first = std::max(0, bandStart - halo), last = std::min(height, bandEnd + halo);
         stage.loadLuma(first, last, bandStart);
         stage.buildMask(first, last);
         stage.deconvolve();

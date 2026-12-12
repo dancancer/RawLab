@@ -256,6 +256,34 @@ void bandsAndThreadsDoNotChangePixels() {
     require(single.data == full.data && multi.data == full.data, "thread count changed pixels");
 }
 
+// 参数上限（σ 4、10 次迭代、外扩 16 像素）时光晕必须随参数变大，否则条带接缝处与整幅结果不同。
+void bandsMatchAtLargestParameters() {
+    Image image = texture(173, 151, 53);
+    CaptureClipMask clip;
+    clip.reset(image.width, image.height);
+    for (int y = 0; y < image.height; ++y) for (int x = 0; x < image.width; ++x) {
+        const double dx = x - 90.0, dy = y - 70.0;
+        if (dx * dx + dy * dy >= 30 * 30) continue;
+        image.setLinear(x, y, 1, 1, 1);
+        clip.set(x, y);
+    }
+    const Image source = image;
+    CaptureSharpeningParams params;
+    params.sigma = 4;
+    params.iterations = 10;
+    params.clipGuardRadius = 16;
+    params.bandRows = 4096;
+    Image full = source;
+    require(run(full, &clip, params).bands == 1, "largest parameters: full-height band");
+    require(full.data != source.data, "largest parameters still sharpen");
+    for (const int rows : {1, 17, 60}) {
+        Image banded = source;
+        params.bandRows = rows;
+        run(banded, &clip, params);
+        require(banded.data == full.data, "largest parameters: band size " + std::to_string(rows) + " changed pixels");
+    }
+}
+
 struct CountingCancel {
     int calls = 0;
     int cancelAt = 0;  // 0: never
@@ -324,6 +352,7 @@ int main() {
         outputStaysInRange();
         clippedNeighbourhoodIsUntouched();
         bandsAndThreadsDoNotChangePixels();
+        bandsMatchAtLargestParameters();
         cancellationLeavesUntouchedOrComplete();
         rejectsInvalidInput();
     } catch (const std::exception& error) {

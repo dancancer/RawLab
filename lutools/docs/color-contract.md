@@ -136,9 +136,15 @@ profile decodes, Fuji SuperCCD, four-color CFA, LinearRaw, Foveon/X3F and
 non-square pixels.
 
 The stage is CPU-only in every GPU mode; Auto and Force are unaffected and Force
-does not reject it. It processes row bands (up to 256 rows plus 32 halo rows each
-side, about 40 MB plus a 1-bit clip mask); band size and thread count do not change
-pixels. Cancellation is honoured until the first band is written; after that the
+does not reject it. It processes row bands of up to 256 rows (chosen so five float
+planes take about 40 MB) with `max(32, 2 * iterations * ceil(3 * sigma), 7)` halo
+rows on each side, 32 for the defaults and 240 at the parameter limits (sigma 4,
+10 iterations); band size and thread count do not change pixels. Working memory is
+five float planes of (band + 2 x halo) rows, `halo` rows of saved luminance, a
+dilation buffer of (band + 2 x halo + 2r) rows x (r + 1) bytes per pixel column
+when the photo has clipped pixels (r = 3), and the caller's 1-bit clip bitmap of
+the whole image; for a 61 MP frame that is about 42 + 1 + 9 + 7.5 MB, roughly
+60 MB. Cancellation is honoured until the first band is written; after that the
 stage completes and then reports the cancellation, so callers never see a
 half-sharpened image. The toggle is part of the full-decode RAW cache key but not
 of the preview-exposure anchor key, so both variants share one anchor estimate and
