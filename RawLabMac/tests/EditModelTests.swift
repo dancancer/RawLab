@@ -216,7 +216,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         editor.updatingMetadata = true
         editor.settings.x3fMode = .legacy
         editor.updatingMetadata = false
-        try check(editor.showsRawDetailToggle, "legacy-mode X3F at v4 shows the toggle")
+        try check(!editor.showsRawDetailToggle, "legacy-mode X3F hides the toggle too (the core never capture-sharpens X3F)")
 
         let source = MacReferenceSource(root.appendingPathComponent("detail.ARW"), raster: false)
         var off = Adjustments()
@@ -1407,6 +1407,8 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                 .appendingPathComponent("../../lutools/examples/DJI_20250602164503_0444_D.DNG").standardizedFileURL
         if FileManager.default.fileExists(atPath: detailRAW.path) {
             try autoreleasepool { try rawDetailRealRAWChecks(root: root, input: detailRAW) }
+        } else {
+            print("SKIP: real RAW detail checks — sample not found at \(detailRAW.path)")
         }
         if CommandLine.arguments.count > 1 {
             fputs("[RAW SUCCESS REQUIRED] EditModelTests.realRAW: \(CommandLine.arguments[1]) must render successfully; decoder failures for this input are not expected.\n", stderr)
