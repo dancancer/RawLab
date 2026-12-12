@@ -305,7 +305,8 @@ internal class EditorLookStateHolder(
     fun includeIndependentRecipeLook(settings: EditSettings) {
         if (!settings.film.startsWith("recipe-lut:") || mutable.value.looks.any { it.id == settings.film }) return
         val id = settings.film.removePrefix("recipe-lut:")
-        val recipe = session.dependencies.masterRecipesLoader().firstOrNull { it.id == id } ?: return
+        val recipe = session.dependencies.masterRecipesLoader()
+            .firstOrNull { it.id == id && it.legacyLutFileNameResolved() != null } ?: return
         mutable.value = mutable.value.copy(looks = mutable.value.looks + LookChoice(settings.film, "${recipe.localizedName} LUT", managed = false))
     }
 }

@@ -460,6 +460,9 @@ public:
         RawCancellationScope cancellationScope(*rawProcessor_);
         outBaselineEV = 0.0f;
         if (filepath_.empty() || !sourceReady_) return ErrorCode::FileNotFound;
+        if (options.rawNoiseReduction < 0 || options.rawNoiseReduction > 2 ||
+            (options.rawNoiseReduction > 0 && !supportsNoiseReduction()))
+            return ErrorCode::InvalidFormat;
         if (options.bayerDemosaic != BayerDemosaicMethod::Legacy &&
             options.bayerDemosaic != BayerDemosaicMethod::VNG && options.bayerDemosaic != BayerDemosaicMethod::DHT)
             return ErrorCode::InvalidFormat;
@@ -479,7 +482,7 @@ public:
         float green = 0.0f;
         const float unusedMul[4]{};
         const ErrorCode runResult = runDcrawProcess(options, /*cameraWB=*/true, /*autoWB=*/false, /*customWB=*/false,
-            unusedMul, /*halfSize=*/options.halfSize && bayerSource_ && options.rawNoiseReduction == 0, /*rawNoiseReduction=*/0,
+            unusedMul, /*halfSize=*/options.halfSize && bayerSource_ && options.rawNoiseReduction == 0, options.rawNoiseReduction,
             nullptr, nullptr, width, height, channels, green);
         if (runResult != ErrorCode::Success) return runResult;
 

@@ -60,7 +60,8 @@ func renderReference(_ engine: RenderEngine, input: URL, settings: Adjustments,
 
 
 func runRasterCase(_ context: RasterContext, fixture: RasterFixture,
-                           engine: RenderEngine, settings: Adjustments, lut: URL? = nil) throws -> URL {
+                           engine: RenderEngine, settings: Adjustments, lut: URL? = nil,
+                           expectedSchemaVersion: Int = 5) throws -> URL {
     let label = fixture.label
     let edge = 48
     let info = try invokeCLI(context.cli, arguments: ["--info", fixture.url.path, "--json"])
@@ -77,7 +78,8 @@ func runRasterCase(_ context: RasterContext, fixture: RasterFixture,
     let recipeURL = context.root.appendingPathComponent("\(label).json")
     let agentData = try engine.agentRecipe(fixture.url, settings: settings, lut: lut,
                                            output: guiOutput, exportLongEdge: edge)
-    let recipe = try inspectRasterRecipe(agentData, input: fixture.url, label: label)
+    let recipe = try inspectRasterRecipe(agentData, input: fixture.url, label: label,
+                                         expectedSchemaVersion: expectedSchemaVersion)
     try check(!FileManager.default.fileExists(atPath: guiOutput.path),
               "\(label): agent recipe Data API has no output side effect")
     try renderReference(engine, input: fixture.url, settings: settings, output: guiOutput, edge: edge, lut: lut)
@@ -191,6 +193,20 @@ func writeNonHDRJPEG(to url: URL, width: Int, height: Int) throws {
     }
 }
 
+/// 吸管按整张图的显示长边换算取样范围：同一个基础预览，100% 显示时只取光标下的源像素。
+func testWBProbeFollowsDisplayedEdge(_ context: RasterContext, engine: RenderEngine) throws {
+    let center = CGPoint(x: 0.5, y: 0.5)
+    let fit = try engine.sampleWBProbe(context.raw, settings: Adjustments(), lut: nil, edge: 512,
+                                       interactive: false, point: center)
+    // 显示长边不小于原图时，3x3 窗口就是 3x3 个源像素。
+    let actual = try engine.sampleWBProbe(context.raw, settings: Adjustments(), lut: nil, edge: 512, probeEdge: 65535,
+                                          interactive: false, point: center)
+    try check(fit.availability == SONY2FUJI_WB_PROBE_AVAILABLE && fit.validPixelCount > 9,
+              "RAW WB probe on a fitted preview averages the block under the cursor (\(fit.validPixelCount) pixels)")
+    try check(actual.availability == SONY2FUJI_WB_PROBE_AVAILABLE && (1...9).contains(actual.validPixelCount),
+              "RAW WB probe at 100% samples the 3x3 source pixels under the cursor (\(actual.validPixelCount) pixels)")
+}
+
 func testNonHDRRasterPreviewDownsampling(in root: URL) throws {
     let jpeg = root.appendingPathComponent("sdr-2000x1500.jpg")
     try writeNonHDRJPEG(to: jpeg, width: 2000, height: 1500)
@@ -211,6 +227,11 @@ func testNonHDRRasterPreviewDownsampling(in root: URL) throws {
     let cropped = try engine.render(jpeg, settings: settings, lut: nil, edge: 256)!
     try check(cropped.nativeWidth == 1500 / 2 && cropped.nativeHeight == 2000,
               "non-HDR SDR proxy computes native crop bounds from original dimensions")
+
+    let thumbPreview = try engine.render(jpeg, settings: Adjustments(), lut: nil,
+                                         edge: MasterRecipePreviewPlan.thumbnailLongEdge)!
+    try check(thumbPreview.nativeWidth == 2000 && thumbPreview.nativeHeight == 1500,
+              "non-HDR SDR thumbnail preview preserves native dimensions")
 
     let final = try engine.render(jpeg, settings: Adjustments(), lut: nil, edge: nil)!
     try check(final.image.width == 2000 && final.image.height == 1500 && final.isFullResolution,
@@ -257,6 +278,7 @@ struct RasterRenderTests {
         try assertNeutralNoDoubleGamma(primary.url, primary.label, engine: cpu, root: contextRoot)
         try runRejectedRasterCases(context, engine: cpu)
         try testNonHDRRasterPreviewDownsampling(in: contextRoot)
+        try testWBProbeFollowsDisplayedEdge(context, engine: cpu)
         let settings = mixedSettings()
         var outputs: [String: URL] = [:]
         for fixture in fixtures {
@@ -264,11 +286,12 @@ struct RasterRenderTests {
         }
         var master = settings
         master.applyMasterRecipe(.hamadaDaylightV2)
-        let masterLUT = MasterRecipe.hamadaDaylightV2.lutURL()!
+        let masterLUT = MasterRecipe.hamadaDaylightV2.lutURL()
         for strength in [0.0, 0.5, 1.0, 2.0] {
             master.strength = strength
             let fixture = RasterFixture(url: primary.url, label: "png-master-\(Int(strength * 100))", oriented: primary.oriented)
-            _ = try runRasterCase(context, fixture: fixture, engine: cpu, settings: master, lut: masterLUT)
+            _ = try runRasterCase(context, fixture: fixture, engine: cpu, settings: master, lut: masterLUT,
+                                  expectedSchemaVersion: 20)
         }
         if let primaryOutput = outputs[primary.label] {
             try expectProtectedAliases(context, input: primary.url, settings: settings, engine: cpu, label: primary.label)

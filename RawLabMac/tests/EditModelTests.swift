@@ -1,6 +1,7 @@
 import RawLabKit
 import RawLabNative
 import AppKit
+import Observation
 
 private struct Failure: Error { let message: String }
 private func check(_ value: @autoclosure () throws -> Bool, _ message: String) throws {
@@ -492,6 +493,60 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         while (model.sharpenMaskOverlay == nil || model.sharpenMaskCacheBytes == 0) && Date() < maskDeadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
+        final class ObservationFlag: @unchecked Sendable { var fired = false }
+        let livePreviewObservation = ObservationFlag()
+        let initialObservedPreview = withObservationTracking {
+            model.liveMasterRecipePreview(for: MasterRecipe.hamadaDaylightV2.id)
+        } onChange: {
+            livePreviewObservation.fired = true
+        }
+        try check(initialObservedPreview == nil, "initial mount before .onAppear returns nil live preview")
+        model.setMasterRecipePreviewPanelVisible(true)
+        model.scheduleMasterRecipePreviews(immediate: true)
+        let recipePreviewDeadline = Date().addingTimeInterval(30)
+        while model.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < recipePreviewDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        try check(model.masterRecipePreviews.count == MasterRecipe.allRecipes.count,
+                  "live master recipe previews render all 14 thumbnails off UI thread before reclaim")
+        try check(livePreviewObservation.fired,
+                  "liveMasterRecipePreview must subscribe to @Observable masterRecipePreviews on initial mount when cache.key is nil")
+        try check(model.liveMasterRecipePreview(for: MasterRecipe.hamadaDaylightV2.id) != nil,
+                  "liveMasterRecipePreview returns rendered thumbnail once cache key matches")
+        let cachedHamadaPreview = model.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id]
+        model.scheduleMasterRecipePreviews(immediate: true)
+        try check(model.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id] === cachedHamadaPreview,
+                  "warm live master recipe preview cache is reused without re-rendering when baseline is unchanged")
+
+        // Finding #5: RenderEngine.releaseSurfaceCaches() must clear thumbnailDisplayCache as well as displayCache.
+        let rasterBytesBeforeRelease = model.queue.sync { model.engine?.cachedRasterBytes ?? 0 }
+        try check(rasterBytesBeforeRelease > 0, "raster display + thumbnail caches are populated before releaseSurfaceCaches")
+        let rasterBytesAfterRelease = model.queue.sync { () -> Int in
+            model.engine?.releaseSurfaceCaches()
+            return model.engine?.cachedRasterBytes ?? -1
+        }
+        try check(rasterBytesAfterRelease == 0,
+                  "releaseSurfaceCaches() must clear both displayCache and thumbnailDisplayCache (got \(rasterBytesAfterRelease) bytes)")
+        // Re-populate raster display cache before testing full memory-pressure reclaim below.
+        model.schedule(forceExact: true)
+        try waitForRender(model, "re-populate raster cache after releaseSurfaceCaches check")
+
+        // Finding #6: Closing the panel and changing a baseline parameter clears stale cached thumbnails immediately
+        // before the panel is reopened, preventing a 1-frame flash of stale thumbnails.
+        model.setMasterRecipePreviewPanelVisible(false)
+        model.settings.rotateGeometry(clockwise: true)
+        model.schedule(forceExact: true)
+        try check(model.masterRecipePreviews.isEmpty,
+                  "changing baseline while panel is closed must clear stale master recipe previews immediately")
+        try waitForRender(model, "rotated render while panel closed")
+        // Restore panel & thumbnails before testing memory-pressure reclaim below.
+        model.setMasterRecipePreviewPanelVisible(true)
+        let rebuildDeadline = Date().addingTimeInterval(30)
+        while model.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < rebuildDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        try check(model.masterRecipePreviews.count == MasterRecipe.allRecipes.count,
+                  "reopening panel after closed-panel rotation renders fresh 14 thumbnails")
 
         let beforeQueue = model.queue.sync {
             (hasOriginal: model.originalCache != nil,
@@ -534,6 +589,9 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(InspectionOverlayRenderer.shared.entryCount == 0, "reclaim clears InspectionOverlayRenderer")
         try check(model.sharpenMaskOverlay == nil && !model.sharpenMaskPreviewActive && model.sharpenMaskCacheBytes == 0,
                   "reclaim clears sharpen-mask preview cache")
+        try check(model.masterRecipePreviews.isEmpty,
+                  "reclaim clears live master recipe previews to static fallback")
+        model.setMasterRecipePreviewPanelVisible(false)
         try check(!afterQueue.hasOriginal && !afterQueue.hasGeometryRef && !afterQueue.hasEngine,
                   "reclaim clears render-queue caches and releases RenderEngine on the render queue")
         try check(HDRSourceCache.shared.bytes == 0, "reclaim clears shared HDRSourceCache")
@@ -865,6 +923,152 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                   "editing back to previously known exposure after open-repair persists to disk instead of returning unchanged")
         print("PASS: EditorModel open-repair write failure recovery and ledger sync")
     }
+    // Minimal 16-bit RGGB Bayer CFA DNG exceeding WaveletRenderCache::defaultPreviewBudget (128 MiB / 12 B/px = 10.67 MP)
+    // so CI and local runs always exercise >10.67 MP RAW cache retention regardless of external RAW fixture size.
+    private static func writeSyntheticBayerDNG(width: Int, height: Int, signal: UInt16, to url: URL) throws {
+        let stripBytes = UInt32(width * height * 2)
+        func putU16(_ dst: inout [UInt8], _ off: Int, _ v: UInt16) {
+            dst[off] = UInt8(v & 0xff); dst[off + 1] = UInt8((v >> 8) & 0xff)
+        }
+        func putU32(_ dst: inout [UInt8], _ off: Int, _ v: UInt32) {
+            dst[off] = UInt8(v & 0xff); dst[off + 1] = UInt8((v >> 8) & 0xff)
+            dst[off + 2] = UInt8((v >> 16) & 0xff); dst[off + 3] = UInt8((v >> 24) & 0xff)
+        }
+        struct Tag { let id: UInt16; let type: UInt16; let count: UInt32; var data: [UInt8] }
+        func t16(_ id: UInt16, _ vals: [UInt16]) -> Tag {
+            var d = [UInt8](repeating: 0, count: vals.count * 2)
+            for (i, v) in vals.enumerated() { putU16(&d, i * 2, v) }
+            return Tag(id: id, type: 3, count: UInt32(vals.count), data: d)
+        }
+        func t32(_ id: UInt16, _ vals: [UInt32]) -> Tag {
+            var d = [UInt8](repeating: 0, count: vals.count * 4)
+            for (i, v) in vals.enumerated() { putU32(&d, i * 4, v) }
+            return Tag(id: id, type: 4, count: UInt32(vals.count), data: d)
+        }
+        func tBytes(_ id: UInt16, _ vals: [UInt8]) -> Tag { Tag(id: id, type: 1, count: UInt32(vals.count), data: vals) }
+        func tAscii(_ id: UInt16, _ s: String) -> Tag {
+            let d = Array(s.utf8) + [0]
+            return Tag(id: id, type: 2, count: UInt32(d.count), data: d)
+        }
+        func tRationals(_ id: UInt16, _ type: UInt16, _ pairs: [(Int32, Int32)]) -> Tag {
+            var d = [UInt8](repeating: 0, count: pairs.count * 8)
+            for (i, p) in pairs.enumerated() {
+                putU32(&d, i * 8, UInt32(bitPattern: p.0))
+                putU32(&d, i * 8 + 4, UInt32(bitPattern: p.1))
+            }
+            return Tag(id: id, type: type, count: UInt32(pairs.count), data: d)
+        }
+        var tags: [Tag] = [
+            t32(254, [0]), t32(256, [UInt32(width)]), t32(257, [UInt32(height)]),
+            t16(258, [16]), t16(259, [1]), t16(262, [32803]),
+            tAscii(271, "RawLab"), tAscii(272, "OpenPerfTest"),
+            t32(273, [0]), t16(274, [1]), t16(277, [1]),
+            t32(278, [UInt32(height)]), t32(279, [stripBytes]), t16(284, [1]),
+            t16(33421, [2, 2]), tBytes(33422, [0, 1, 1, 2]),
+            tBytes(50706, [1, 4, 0, 0]), tBytes(50707, [1, 3, 0, 0]),
+            tAscii(50708, "RawLab OpenPerfTest"),
+            tBytes(50710, [0, 1, 2]), t16(50711, [1]), t16(50713, [1, 1]),
+            tRationals(50714, 5, [(64, 1)]), t32(50717, [4095]),
+            tRationals(50721, 10, [
+                (32406, 10000), (-15372, 10000), (-4986, 10000),
+                (-9689, 10000), (18758, 10000), (415, 10000),
+                (557, 10000), (-2040, 10000), (10570, 10000)
+            ]),
+            tRationals(50728, 5, [(1, 2), (1, 1), (2, 3)]),
+            t16(50778, [21]),
+        ]
+        var cursor = 8 + 2 + tags.count * 12 + 4
+        var offsets = [Int](repeating: 0, count: tags.count)
+        for i in tags.indices where tags[i].data.count > 4 {
+            offsets[i] = cursor
+            cursor += (tags[i].data.count + 1) & ~1
+        }
+        let stripOffset = (cursor + 15) & ~15
+        if let idx = tags.firstIndex(where: { $0.id == 273 }) {
+            putU32(&tags[idx].data, 0, UInt32(stripOffset))
+        }
+        var header = [UInt8](repeating: 0, count: stripOffset)
+        header[0] = 0x49; header[1] = 0x49
+        putU16(&header, 2, 42); putU32(&header, 4, 8)
+        putU16(&header, 8, UInt16(tags.count))
+        for i in tags.indices {
+            let off = 10 + i * 12
+            putU16(&header, off, tags[i].id); putU16(&header, off + 2, tags[i].type)
+            putU32(&header, off + 4, tags[i].count)
+            if tags[i].data.count <= 4 {
+                for j in tags[i].data.indices { header[off + 8 + j] = tags[i].data[j] }
+            } else {
+                putU32(&header, off + 8, UInt32(offsets[i]))
+                for j in tags[i].data.indices { header[offsets[i] + j] = tags[i].data[j] }
+            }
+        }
+        var data = Data(capacity: stripOffset + Int(stripBytes))
+        data.append(contentsOf: header)
+        let lo = UInt8(signal & 0xff), hi = UInt8((signal >> 8) & 0xff)
+        var row = [UInt8](repeating: 0, count: width * 2)
+        for x in 0..<width { row[x * 2] = lo; row[x * 2 + 1] = hi }
+        for _ in 0..<height { data.append(contentsOf: row) }
+        try data.write(to: url, options: .atomic)
+    }
+
+    static func largeRawOpenLatencyChecks(root: URL) throws {
+        let dng = root.appendingPathComponent("open-perf-12mp.dng")
+        try writeSyntheticBayerDNG(width: 4096, height: 3072, signal: 900, to: dng)
+        defer { try? FileManager.default.removeItem(at: dng) }
+
+        let probeLock = NSLock()
+        var syncMainThreadProbeCalls = 0
+        var asyncBackgroundProbeCalls = 0
+        let uneditedModel = EditorModel(lookDirectory: root.appendingPathComponent("open-perf-unedited-looks"),
+                                        editDirectory: root.appendingPathComponent("open-perf-unedited-edits"),
+                                        batchDirectory: root.appendingPathComponent("open-perf-unedited-batch"))
+        uneditedModel.probeCameraRAWSource = { url, proc in
+            let onMain = Thread.isMainThread
+            probeLock.withLock {
+                if onMain { syncMainThreadProbeCalls += 1 }
+                else { asyncBackgroundProbeCalls += 1 }
+            }
+            return try HDRSourceInfo.probeRAW(url, processing: proc)
+        }
+        uneditedModel.open(dng)
+        try check(probeLock.withLock { syncMainThreadProbeCalls == 0 },
+                  "SDR RAW open() must not probe camera HDR synchronously on the main thread")
+        var sawResultBeforeNeutral = false
+        let earlyDeadline = Date().addingTimeInterval(30)
+        while (uneditedModel.busy || uneditedModel.result == nil) && uneditedModel.error == nil && Date() < earlyDeadline {
+            if uneditedModel.result != nil && uneditedModel.neutral == nil {
+                sawResultBeforeNeutral = true
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.002))
+        }
+        try check(uneditedModel.error == nil && uneditedModel.result != nil && uneditedModel.neutral != nil,
+                  "open-latency 12.6MP unedited RAW must settle cleanly")
+        try check(sawResultBeforeNeutral,
+                  "opening a RAW must publish result before the 4096px neutral reference finishes")
+        let uneditedDecodes = uneditedModel.queue.sync { uneditedModel.engine?.rawDecodeCount ?? 0 }
+        try check(uneditedDecodes == 1,
+                  "opening a >10.67 MP unedited RAW decodes the RAW once across result and 4096px reference (got \(uneditedDecodes))")
+        try check(probeLock.withLock { asyncBackgroundProbeCalls == 1 } && uneditedModel.sourceSupportsCameraHDR,
+                  "SDR RAW open() probes camera HDR asynchronously on a background thread and publishes sourceSupportsCameraHDR")
+
+        // On CPU fallback (or when wavelet denoise runs), RenderIntent::Final on referenceLongEdge wipes
+        // rawCache (>128 MiB) after the 4096px original, forcing a second/third RAW decode on neutral/result.
+        let geomDir = root.appendingPathComponent("open-perf-geom-edits")
+        let geomStore = try MacEditPersistence(directory: geomDir)
+        var geomSettings = Adjustments()
+        geomSettings.rotateGeometry(clockwise: true)
+        try geomStore.save(dng, state: MacPhotoEditState(settings: geomSettings, filmID: ""))
+        let geomModel = EditorModel(lookDirectory: root.appendingPathComponent("open-perf-geom-looks"),
+                                    editDirectory: geomDir,
+                                    batchDirectory: root.appendingPathComponent("open-perf-geom-batch"))
+        geomModel.engine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
+        geomModel.open(dng)
+        try waitForRender(geomModel, "open-latency 12.6MP geometry-edited CPU RAW")
+        let geomDecodes = geomModel.queue.sync { geomModel.engine?.rawDecodeCount ?? 0 }
+        try check(geomDecodes == 1,
+                  "opening a >10.67 MP geometry-edited RAW decodes the RAW once across result, original, and neutral (got \(geomDecodes))")
+        print("PASS: >10.67 MP RAW open publishes result before neutral, performs 1 RAW decode (GPU & CPU+geometry), and probes camera HDR off main thread")
+    }
 
     static func main() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -918,6 +1122,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(x3f.canUseLensCorrection, "X3F mode does not disable lens correction for other RAW formats")
         x3f.file = nil
         try resetTransactionChecks(root: root, source: a, otherSource: b)
+        try largeRawOpenLatencyChecks(root: root)
         let selection = model()
         selection.settings.exposure = 2
         selection.settings.shadows = -0.6
@@ -927,28 +1132,32 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         selection.settings.set(.temperature, to: 8000)
         selection.settings.set(.tint, to: 100)
         selection.settings.sharpening = 0.75
+        selection.settings.setEffect(.vignetteAmount, to: -35)
         selection.settings.setEffect(.grainAmount, to: 40)
         selection.selectedFilmID = "PROVIA"
-        selection.selectMasterRecipe(.hamadaDaylightV2)
-        try check(selection.settings.masterRecipeID == MasterRecipe.hamadaDaylightV2.id && selection.selectedFilmID.isEmpty,
+        let hamada = MasterRecipe.hamadaDaylightV2
+        selection.selectMasterRecipe(hamada)
+        try check(selection.settings.masterRecipeID == hamada.id && selection.selectedFilmID.isEmpty,
                   "selecting a recipe clears film selection without clearing the recipe")
-        try check(selection.settings.exposure == 0.4 && selection.settings.shadows == 0.2 &&
-                  selection.settings.highlights == 0.15 && selection.settings.contrast == 0.95 &&
-                  selection.settings.saturation == 0.92 && selection.settings.tint == 5,
+        try check(selection.settings.exposure == hamada.exposureDelta && selection.settings.shadows == hamada.shadowsDelta / 100 &&
+                  selection.settings.highlights == -hamada.highlightsDelta / 100 && selection.settings.contrast == 1 + hamada.contrastDelta / 100 &&
+                  selection.settings.saturation == 1 + hamada.saturationDelta / 100 && selection.settings.tint == hamada.tintDelta,
                   "applying a recipe overwrites its six adjustment fields")
         try check(selection.settings.temperature == 8000 && selection.settings.sharpening == 0.75 &&
-                  selection.settings.grainAmount == 40, "applying a recipe preserves unrelated adjustments")
+                  selection.settings.vignetteAmount == -35 &&
+                  selection.settings.grainAmount == (hamada.grain?.amount ?? 0),
+                  "applying a v5 recipe preserves unrelated adjustments and vignette while applying recipe grain")
         selection.settings.exposure = 1
-        selection.selectMasterRecipe(.hamadaDaylightV2)
-        try check(selection.settings.exposure == 0.4 && selection.settings.masterRecipeID == MasterRecipe.hamadaDaylightV2.id,
+        selection.selectMasterRecipe(hamada)
+        try check(selection.settings.exposure == hamada.exposureDelta && selection.settings.masterRecipeID == hamada.id,
                   "explicitly reapplying the same recipe overwrites manual changes")
         selection.selectMasterRecipe(.takashiYasuiZen)
         try check(selection.settings.masterRecipeID == MasterRecipe.takashiYasuiZen.id &&
                   selection.settings.exposure == MasterRecipe.takashiYasuiZen.exposureDelta,
                   "selecting a different recipe applies its deltas")
-        selection.selectMasterRecipe(.hamadaDaylightV2)
-        try check(selection.settings.masterRecipeID == MasterRecipe.hamadaDaylightV2.id &&
-                  selection.settings.exposure == 0.4,
+        selection.selectMasterRecipe(hamada)
+        try check(selection.settings.masterRecipeID == hamada.id &&
+                  selection.settings.exposure == hamada.exposureDelta,
                   "switching back to a recipe applies its deltas")
         selection.settings.resolveWhiteBalance(WhiteBalance(temperature: 5300, tint: 8))
         selection.selectedFilmID = ""
@@ -1021,8 +1230,8 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         let restoredPreset = model()
         restoredPreset.open(a)
         try check(restoredPreset.settings.masterRecipeID == MasterRecipe.hamadaDaylightV2.id &&
-                  restoredPreset.settings.exposure == 0.6 && restoredPreset.settings.shadows == 0.2 &&
-                  restoredPreset.settings.tint == 5 && restoredPreset.settings.hslSettings.value(.hue, channel: 0) == 37 &&
+                  restoredPreset.settings.exposure == 0.6 && restoredPreset.settings.shadows == MasterRecipe.hamadaDaylightV2.shadowsDelta / 100 &&
+                  restoredPreset.settings.tint == MasterRecipe.hamadaDaylightV2.tintDelta && restoredPreset.settings.hslSettings.value(.hue, channel: 0) == 37 &&
                   restoredPreset.settings.renderHSLSettings.value(.hue, channel: 0) == 18.5 &&
                   restoredPreset.selectedFilmID.isEmpty,
                   "restoring a preset keeps later manual edits instead of reapplying preset defaults")
@@ -1141,6 +1350,46 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                       "1:1 tile exact pixels remain identical after current-version save/reopen")
             try check(try OriginalFileIdentity(raw) == identity, "save/reopen leaves original RAW identity unchanged")
             print("PASS: Real RAW current-version save/reopen, exact proxy and native-size pixel parity")
+            // Live master-recipe thumbnail previews (Direction 3): render all 14 off-UI-thread,
+            // reuse the warm RAW cache with zero extra RAW decodes (both identity and rotated geometry),
+            // keep warm cache across recipe selection/strength changes, and clear on memory pressure & photo switch.
+            let decodesBeforeThumbnails = live.queue.sync { live.engine?.rawDecodeCount ?? 0 }
+            live.setMasterRecipePreviewPanelVisible(true)
+            let previewDeadline = Date().addingTimeInterval(30)
+            while live.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < previewDeadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            let decodesAfterThumbnails = live.queue.sync { live.engine?.rawDecodeCount ?? 0 }
+            try check(live.masterRecipePreviews.count == MasterRecipe.allRecipes.count,
+                      "live master recipe previews render all 14 thumbnails off UI thread")
+            try check(decodesAfterThumbnails == decodesBeforeThumbnails,
+                      "14 live master recipe thumbnails must reuse warm RAW cache with 0 extra RAW decodes (got \(decodesAfterThumbnails - decodesBeforeThumbnails))")
+            let cachedHamada = live.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id]
+            live.selectMasterRecipe(.takashiYasuiZen)
+            live.settings.strength = 0.5
+            live.scheduleMasterRecipePreviews(immediate: true)
+            try check(live.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id] === cachedHamada,
+                      "switching recipe and strength keeps warm live recipe preview cache")
+            // Non-identity geometry (90° rotation) must also reuse the warm full-res RAW cache with 0 extra RAW decodes.
+            live.settings.rotateGeometry(clockwise: true)
+            live.schedule(forceExact: true)
+            try Self.waitForRender(live, "rotated exact preview before live recipe thumbnails")
+            let decodesBeforeRotatedThumbnails = live.queue.sync { live.engine?.rawDecodeCount ?? 0 }
+            live.scheduleMasterRecipePreviews(immediate: true)
+            let rotatedPreviewDeadline = Date().addingTimeInterval(30)
+            while live.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < rotatedPreviewDeadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            let decodesAfterRotatedThumbnails = live.queue.sync { live.engine?.rawDecodeCount ?? 0 }
+            try check(live.masterRecipePreviews.count == MasterRecipe.allRecipes.count,
+                      "rotated RAW renders all 14 live master recipe thumbnails")
+            try check(decodesAfterRotatedThumbnails == decodesBeforeRotatedThumbnails,
+                      "rotated RAW 14 live master recipe thumbnails must incur 0 extra RAW decodes (got \(decodesAfterRotatedThumbnails - decodesBeforeRotatedThumbnails))")
+            live.reclaimPreviewCaches()
+            try check(live.masterRecipePreviews.isEmpty,
+                      "memory pressure reclaim immediately clears live master recipe previews to static fallback")
+            live.setMasterRecipePreviewPanelVisible(false)
+            print("PASS: Real RAW live master recipe previews render with 0 extra RAW decodes (identity + rotated), cache across recipe switches, and clear on memory pressure")
             let app = NSApplication.shared
             app.setActivationPolicy(.accessory)
             var fieldAppeared = false

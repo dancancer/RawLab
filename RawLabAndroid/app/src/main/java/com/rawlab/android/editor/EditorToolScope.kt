@@ -101,6 +101,17 @@ private fun projectLook(value: EditSettings, original: EditSettings, current: Ed
         vibrance = changed(original.vibrance, value.vibrance, current.vibrance),
         clarity = changed(original.clarity, value.clarity, current.clarity),
         dehaze = changed(original.dehaze, value.dehaze, current.dehaze),
+        texture = changed(original.texture, value.texture, current.texture),
+        calibration = changed(original.calibration, value.calibration, current.calibration),
+        selectiveColor = changed(original.selectiveColor, value.selectiveColor, current.selectiveColor),
+        filmOptics = changed(original.filmOptics, value.filmOptics, current.filmOptics),
+        effects = current.effects.copy(
+            grainAmount = changed(original.effects.grainAmount, value.effects.grainAmount, current.effects.grainAmount),
+            grainSize = changed(original.effects.grainSize, value.effects.grainSize, current.effects.grainSize),
+            grainRoughness = changed(original.effects.grainRoughness, value.effects.grainRoughness, current.effects.grainRoughness),
+            grainToneCurve = changed(original.effects.grainToneCurve, value.effects.grainToneCurve, current.effects.grainToneCurve),
+            grainFormatPreset = changed(original.effects.grainFormatPreset, value.effects.grainFormatPreset, current.effects.grainFormatPreset),
+        ),
         colorGrading = changed(original.colorGrading, value.colorGrading, current.colorGrading),
         curve = changed(original.curve, value.curve, current.curve))
     if (current.isHDREditing && value.isHDREditing && original.isHDREditing && value.hdr != original.hdr) {

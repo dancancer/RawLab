@@ -741,7 +741,7 @@ extension EditorModel {
                 try batchJournal.discard(batch.job)
                 quarantined = batchJournal.consumeQuarantinedError()
             }
-            let lookURL = settings.isHDREditing ? nil : (settings.masterRecipe?.lutURL() ?? selectedFilm?.url)
+            let lookURL = settings.isHDREditing ? nil : (settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url)
             let lookName = settings.masterRecipe?.title ?? selectedFilm?.name ?? "中性"
             var job = MacBatchExportJob(source: file, settings: settings, look: nil, lookName: lookName)
             if settings.isHDREditing { job.format = .hdrJPEG }
@@ -855,7 +855,9 @@ extension EditorModel {
             self.error=error.localizedDescription; return
         }
         if sdrFallback { candidate.hdr?.mode = .sdr }
-        var cameraHDR = info == nil ? try? HDRSourceInfo.probeRAW(url, processing: candidate.processing.core) : nil
+        // SDR RAW 打开时不在主线程同步做 LibRaw open_file / CIRAWFilter 探测，改在首帧后台渲染并行完成；
+        // 仅已保存 HDR 编辑态时同步探测以校验 ProRAW 解码版本与进入 HDR 打开分支。
+        var cameraHDR = (info == nil && candidate.isHDREditing) ? try? probeCameraRAWSource(url, candidate.processing.core) : nil
         guard !candidate.isHDREditing || info != nil || cameraHDR != nil else {
             self.error=L10n.text("此照片没有可编辑的 HDR 增益图。")
             return
@@ -872,7 +874,7 @@ extension EditorModel {
                 do { candidate = try RenderEngine.defaultSettings(for: url, sourceIsHDR: info != nil) }
                 catch { self.error = error.localizedDescription; return }
                 if sdrFallback { candidate.hdr?.mode = .sdr }
-                cameraHDR = info == nil ? try? HDRSourceInfo.probeRAW(url, processing: candidate.processing.core) : nil
+                cameraHDR = (info == nil && candidate.isHDREditing) ? try? probeCameraRAWSource(url, candidate.processing.core) : nil
             } catch {
                 self.error = error.localizedDescription
                 return
@@ -890,7 +892,7 @@ extension EditorModel {
             let hdrSource = hdrEdge.map { _ in MacReferenceSource(url, raster: RenderEngine.isRasterInput(url),
                                                                hdrFingerprint: info?.fingerprint) }
             let storedLook=restoredRecord.state?.filmID ?? ""
-            let look=snapshot.masterRecipe?.lutURL() ?? films.first(where:{ $0.id==storedLook || "builtin:\($0.url.lastPathComponent)"==storedLook })?.url
+            let look=snapshot.masterRecipe?.lutURL(forSettingsVersion: snapshot.recipeSettingsVersion) ?? films.first(where:{ $0.id==storedLook || "builtin:\($0.url.lastPathComponent)"==storedLook })?.url
             let gpuMode = desiredEngineGPUMode
             queue.async { [weak self] in
                 guard let self else { return }
@@ -958,14 +960,21 @@ extension EditorModel {
     private func activateOpen(_ url: URL,record restoredRecord: MacPhotoEditRecord,settings candidate: Adjustments,
                               isHDR: Bool,cameraHDR: HDRSourceInfo?,neutral stagedNeutral: RenderedImage? = nil,result stagedResult: RenderedImage? = nil,
                               hdrEdge: Int? = nil,hdrSource: MacReferenceSource? = nil,sdrFallback: Bool = false) {
+        RenderEngine.warmDefaultLensDatabase()
         resetAITask()
         cancelViewportResize()
+        clearMasterRecipePreviews()
         committedEdit = restoredRecord
         let restored = restoredRecord.state
         editRevision = UUID()
         scheduler.setInteracting(false)
         sourceRevision = UUID()
         file = url; sourceIsHDR=isHDR; rawHDRSource=cameraHDR; neutral=stagedNeutral; result=stagedResult
+        if let cameraHDR {
+            probedCameraRAWCache = (referenceSource(url), candidate.processing.core, cameraHDR)
+        } else {
+            probedCameraRAWCache = nil
+        }
         pendingSDRFallbackNotice = sdrFallback
         sourceUsesSDRFallback = sdrFallback
         error=nil; previewOutdated=false; statusState = .none
@@ -989,7 +998,7 @@ extension EditorModel {
         clearSaveStatusLater()
         if let stagedResult {
             clearOpeningPreview()
-            scheduler.invalidatePending()
+            invalidateScheduledRenders()
             acceptedOriginalSource=referenceSource(url)
             if let hdrEdge, let hdrSource, hdrSource == acceptedOriginalSource, let stagedNeutral,
                stagedResult.hdr != nil {
@@ -1327,7 +1336,7 @@ extension EditorModel {
     func export(to output: URL,format: ExportFormat? = nil) {
         guard canExport, let file else { return }
         exporting = true
-        let settings = settings, lut = settings.masterRecipe?.lutURL() ?? selectedFilm?.url, longEdge = exportLongEdge
+        let settings = settings, lut = settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url, longEdge = exportLongEdge
         let resolvedFormat = format ?? ExportFormat.forOutput(output)
         let sharpening: OutputSharpening = resolvedFormat == .renderedDNG ? .off : exportOutputSharpening
         let generation = aiGeneration

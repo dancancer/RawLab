@@ -267,7 +267,7 @@ internal sealed class EditedPhotoPreviews : IAsyncDisposable
                     RequireCurrent(record,look,key,aiBackend,aiDevice);return cached;
                 }
                 if(record.Edit is not {} edit)throw new AdjustmentOperationExpiredException();
-                if(edit.Look!=null && look==null || edit.Settings.MasterRecipeID!=null && look==null)
+                if(edit.Settings.RequiresLutFileFor(edit.Look) && look==null)
                     throw new FileNotFoundException(Loc.Text("外观不可用。"));
                 var engineKey=(aiBackend,aiDevice,aiModelDirectory);
                 var engine=AcquireEngine(engineKey);

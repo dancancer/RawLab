@@ -41,7 +41,7 @@ released baseline, strict rejection and explicit conversion semantics.
 
 Default 0 EV is a declared scene-development baseline: **+0.7 EV plus valid DNG BaselineExposure**. The +0.7 is a workflow starting point, inspired by darktable's scene defaults, NOT sensor calibration or a claim that every camera needs this exact offset. DNG metadata is applied once (DJI fixture: +0.35, total +1.05 EV; Sony without that tag: +0.7 EV). Missing/sentinel/non-finite/out-of-range metadata falls back to zero metadata offset. User +1 EV still doubles the linear input. The default never decodes or meters the embedded JPEG. We deliberately do not undo a photographer's EXIF ExposureBiasValue, and do not invent undocumented camera-specific dynamic-range compensation.
 
-Optional `preview` mode retains the earlier median matching approximation: it samples 128x128 luminance values and applies `preview_median / raw_median` instead of the scene baseline, not on top of it. Preview styles, profiles, cropping and black borders can bias it. Untagged previews assume sRGB; known non-sRGB DNG previews are skipped, gray gamma 2.2 is handled explicitly. Missing/invalid references fall back to the scene baseline. Sensor mode applies neither metadata nor the workflow boost. In C++, disable both `applyBaselineExposure` and `matchEmbeddedPreviewExposure` for sensor mode. The C ABI exposes `sony2fuji_session_set_raw_exposure_mode` without changing the v2 request layout; the mode is part of the RAW cache key. Mac exposes all three modes and the actual base offset. Sensor saturation is not recoverable, and film LUTs may deliberately change apparent brightness.
+Optional `preview` mode retains the earlier median matching approximation: it samples 128x128 luminance values and applies `preview_median / raw_median` instead of the scene baseline, not on top of it. Preview styles, profiles, cropping and black borders can bias it. Untagged previews assume sRGB; known non-sRGB DNG previews are skipped, gray gamma 2.2 is handled explicitly. Missing/invalid references fall back to the scene baseline. Sensor mode applies neither metadata nor the workflow boost. In C++, disable both `applyBaselineExposure` and `matchEmbeddedPreviewExposure` for sensor mode. The C ABI exposes `sony2fuji_session_set_raw_exposure_mode` without changing the v2 request layout; the mode is part of the RAW cache key. Custom white balance and AI renders reuse the as-shot preview match measured at the current FBDD level (switching FBDD under custom white balance runs an extra full-size camera-WB decode to re-estimate the anchor), so a session that went through other white-balance or FBDD settings renders the same pixels as a fresh one. Mac exposes all three modes and the actual base offset. Sensor saturation is not recoverable, and film LUTs may deliberately change apparent brightness.
 
 `RAWProcessor` returns float working data. `outputBitsPerSample=8/16` only quantizes the non-linear display path; the linear path always retains float precision. The legacy `getNativeColorSpace()` name returns the last processed working space. Unspecified camera-native matrix transforms now fail instead of substituting sRGB primaries.
 
@@ -335,15 +335,19 @@ HSL runs on display-encoded sRGB, after existing tone/color adjustments and
 before chroma denoising, detail and effects. Circular hue centers are
 0/30/60/120/180/240/270/300 degrees. Smoothstep interpolation mixes the adjacent
 channels. Hue shifts by 0.3 degrees per control unit, saturation multiplies by
-`1 + value/100`, and lightness adds `value/200`; saturation/lightness clamp to
-[0,1]. Achromatic pixels remain unchanged. A zero configuration is an exact
-bypass. These controls are an application convention, not a Lightroom match.
-For RGB channel spreads below one RGB8 code value (`1/255`), hue-dependent
-lightness offsets fade with `smoothstep(0,1/255,max(rgb)-min(rgb))`. Hue is
-ill-conditioned near gray; applying a full lightness offset there amplified
-CPU/GPU floating-point differences into visible brightness speckles. This fade
-is shared by CPU and all three GPU backends, leaves hue/saturation controls
-unchanged and becomes exactly one at or above `1/255`.
+`1 + value/100`, and lightness applies the black/white-anchored proportional odds
+curve `(L * g) / (L * (g - 1) + 1)` with `g = 2^(dl / 50)`; saturation/lightness
+clamp to [0,1]. Achromatic pixels remain unchanged. A zero configuration is an
+exact bypass. These controls are an application convention, not a Lightroom match.
+Hue-dependent lightness `dl` is weighted by a smooth chroma mask
+`smoothstep(0, 0.20, baseChroma)` where
+`baseChroma = (1 - |2 * L - 1|) * clamp(S, 0, 1)`. Hue is ill-conditioned near
+gray and across low-chroma bokeh or shadow transitions; ramping lightness over
+`baseChroma` in `[0, 0.20]` and pinning black/white endpoints prevents low-saturation
+brightness speckles, contour tearing and endpoint clipping while reaching full
+strength at or above `baseChroma = 0.20`. This chroma mask and proportional curve
+are shared by CPU and all three GPU backends and leave hue/saturation controls
+unchanged.
 Tone and contrast may leave finite working RGB outside [0,1]. For those pixels,
 HSL applies only the change from its clamped neutral reconstruction and adds
 that change to the original RGB. Thus an arbitrarily small interpolated control

@@ -127,8 +127,9 @@ internal sealed interface Work {
         val includeNeutral: Boolean = true, val tileKey: DetailTileKey? = null) : Work
     data class HslProbe(val preview: Preview, val before: EditSettings, val revision: HslTargetRevision,
         val token: Long, val axis: Int, val x: Float, val y: Float) : Work
+    /** displayEdge：点下时整张图的显示长边（屏幕像素），只用来换算取样范围，0 表示按预览长边。 */
     data class WbProbe(val preview: Preview, val before: EditSettings, val revision: HslTargetRevision,
-        val token: Long, val x: Float, val y: Float) : Work
+        val token: Long, val x: Float, val y: Float, val displayEdge: Int = 0) : Work
     data class CameraHDRPreflight(val photo: ImportedPhoto, val before: EditSettings, val edits: EditSettings,
         val gpuMode: Int, val sourceRevision: Long, val edge: Int = 1600) : Work
     data class Export(val photo: ImportedPhoto, val edits: EditSettings, val destination: Uri?, val format: ExportFormat,

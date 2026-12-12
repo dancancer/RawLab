@@ -26,6 +26,7 @@ extension EditorModel {
         let before = settings
         let source = sourceRevision
         let isRaster = RenderEngine.isRasterInput(work.file)
+        let probeEdge = work.edge == nil ? nil : wbProbeDisplayLongEdge
         let readerLease = aiModelAccessTracker.beginReader()
         queue.async { [weak self] in
             defer { readerLease.end() }
@@ -34,7 +35,8 @@ extension EditorModel {
             do {
                 let activeEngine = try self.ensureEngine()
                 let sample = try activeEngine.sampleWBProbe(work.file, settings: work.settings,
-                    lut: work.lut, edge: work.edge, interactive: work.pass == .interactive, point: point)
+                    lut: work.lut, edge: work.edge, probeEdge: probeEdge, interactive: work.pass == .interactive,
+                    point: point)
                 outcome = .success(sample)
             } catch {
                 outcome = .failure(error)

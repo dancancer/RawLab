@@ -34,6 +34,14 @@ struct PhotoZoomGeometry {
         return min(limit, Int(pixelEdge), max(64, Int(ceil(pixelEdge * scale / 64)) * 64))
     }
 
+    /// 图片在屏幕上的显示长边（设备像素）。放大看细节时细节靠瓦片补，基础预览的长边
+    /// 不再代表屏幕上一个像素覆盖多少源像素，白平衡吸管要按这里量出的值取样。
+    static func displayedLongEdge(shown: CGSize, displayScale: CGFloat) -> Int? {
+        let pixels = max(shown.width, shown.height) * displayScale
+        guard pixels.isFinite, pixels > 0 else { return nil }
+        return Int(min(65535, max(1, pixels.rounded())))
+    }
+
     var minimumScale: CGFloat { min(fitScale, 1) }
     var maximumScale: CGFloat { max(fitScale * 8, 4) }
 

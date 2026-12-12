@@ -283,7 +283,7 @@ class BatchExportModel(
                     if (ready.settingsMode == BatchSettingsMode.UNIFORM_FROZEN && !ready.source.sourceFile.isFile) {
                         throw BatchGlobalFailure(AppStrings.text(R.string.message_task_source_unavailable))
                     }
-                    if (ready.settingsMode == BatchSettingsMode.UNIFORM_FROZEN && (ready.source.settings.film != "neutral" || ready.source.settings.recipeID != null) && ready.source.lookFile?.isFile != true) {
+                    if (ready.settingsMode == BatchSettingsMode.UNIFORM_FROZEN && storage.requiresLutFile(ready.source.settings) && ready.source.lookFile?.isFile != true) {
                         throw BatchGlobalFailure(AppStrings.text(R.string.message_the_task_source_or_look_file_is))
                     }
                     ready

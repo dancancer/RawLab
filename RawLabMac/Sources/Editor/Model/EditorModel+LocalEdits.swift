@@ -803,7 +803,7 @@ extension EditorModel {
         activeMaskBrushLastInteractiveRenderTime = now
         let interactiveEdge = min(renderPreviewLongEdge, 960)
         let work = renderWork(file: file, preview: previewSettings, edge: interactiveEdge, pass: .interactive)
-        _ = scheduler.submit(work, fileID: file.standardizedFileURL.path, pass: .interactive)
+        _ = submitScheduledRender(work, fileID: file.standardizedFileURL.path, pass: .interactive)
         if !workerActive {
             launchNextRender()
         }
@@ -1128,7 +1128,7 @@ extension EditorModel {
         }
         let snapshot = settings
         let degradedLook = missingFilm || missingMasterRecipe
-        let lut: URL? = degradedLook ? nil : (settings.masterRecipe?.lutURL() ?? selectedFilm?.url)
+        let lut: URL? = degradedLook ? nil : (settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url)
         let edge = min(renderPreviewLongEdge, 960)
         let source = sourceRevision
         maskOverlayRequestEpoch &+= 1

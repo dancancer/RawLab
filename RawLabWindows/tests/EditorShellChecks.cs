@@ -98,6 +98,27 @@ internal static class EditorShellChecks
             var provider = (IRangeValueProvider)UIElementAutomationPeer.CreatePeerForElement(row.Slider)!.GetPattern(PatternInterface.RangeValue)!;
             check(provider.Minimum == -4 && provider.Maximum == 4 && provider.SmallChange == .01 && Math.Abs(provider.Value - .1) < 1e-10,
                 "Slider automation reports actual numeric units, not normalized position");
+
+            var indicatorBrush = (Brush)app.Resources["Indicator"];
+            var trackBrush = (Brush)app.Resources["Track"];
+            var mutedBrush = (Brush)app.Resources["Muted"];
+            Brush?[] TrackBrushes()
+            {
+                var group = new DrawingGroup();
+                using (var ctx = group.Open()) row.Slider.DrawTrack(ctx, new Size(200, 24));
+                return group.Children.OfType<GeometryDrawing>().Select(d => d.Pen?.Brush).ToArray();
+            }
+            var neutralBrushes = TrackBrushes();
+            check(neutralBrushes.Length == 2 && ReferenceEquals(neutralBrushes[0], trackBrush) &&
+                  ReferenceEquals(neutralBrushes[1], mutedBrush) && !neutralBrushes.Contains(indicatorBrush),
+                "Adjusted neutral slider track omits yellow Indicator delta segment");
+            var directionGradient = new LinearGradientBrush(Colors.Black, Colors.Green, 0);
+            directionGradient.Freeze();
+            row.Slider.DirectionBrush = directionGradient;
+            var coloredBrushes = TrackBrushes();
+            check(coloredBrushes.Length == 2 && ReferenceEquals(coloredBrushes[0], directionGradient) &&
+                  ReferenceEquals(coloredBrushes[1], mutedBrush) && !coloredBrushes.Contains(indicatorBrush),
+                "Adjusted colored slider track preserves DirectionBrush without yellow Indicator overlay");
             host.Close();
         }
         finally

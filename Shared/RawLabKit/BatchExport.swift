@@ -22,7 +22,7 @@ public enum BatchJournalVersionKey: String, CaseIterable, Sendable {
         case .job: return 3
         case .frozen, .frozenSettings, .hdrCameraDevelopment: return 1
         case .processing: return ProcessingIdentity.current.version
-        case .masterRecipeSettings: return 4
+        case .masterRecipeSettings: return 5
         case .hdrProcessing: return 10
         case .hdrRecord: return 11
         }
@@ -222,10 +222,10 @@ public struct BatchFrozenSettings: Codable, Equatable {
         guard version == 1, settingsVersion == 1, ordinal >= 0 else { throw CocoaError(.fileReadCorruptFile) }
         if let inputSHA256 {
             guard ExportSize.isValid(longEdge), digest(inputSHA256),
-                  (lookURL == nil && lookSHA256 == nil && !settings.hasLook) || (lookURL != nil && digest(lookSHA256)) else { throw CocoaError(.fileReadCorruptFile) }
+                  (lookURL == nil && lookSHA256 == nil && !settings.requiresLUTFile) || (lookURL != nil && digest(lookSHA256)) else { throw CocoaError(.fileReadCorruptFile) }
         } else {
             guard longEdge.map({ (1...65535).contains($0) }) ?? true,
-                  settings.isHDREditing || settings.masterRecipeID == nil || lookURL != nil,
+                  settings.isHDREditing || !settings.requiresLUTFile || lookURL != nil,
                   (lookURL == nil && lookSHA256 == nil) || (lookURL != nil && digest(lookSHA256)) else { throw CocoaError(.fileReadCorruptFile) }
         }
         try Self.validateSettings(settings)
@@ -489,7 +489,7 @@ public enum BatchInputStore {
     }
     public static func prepare(_ job: inout BatchExportJob, look: URL?, root: URL? = nil) throws {
         job.source.sourceFile = try job.source.sourceFile.withReadAccess { .externallyManaged(try copy($0, identity: job.source.identity, jobID: job.id, root: root, displayName: job.source.displayName)) }
-        if job.source.settings.hasLook {
+        if job.source.settings.requiresLUTFile {
             guard let look, FileManager.default.isReadableFile(atPath: look.path) else { throw BatchExportError.global(L10n.text("所选外观不可用，请重新选择外观。")) }
             let dest = try directory(for: job.id, root: root).deletingLastPathComponent().appendingPathComponent("look.\(look.pathExtension)")
             if look != dest && !FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.copyItem(at: look, to: dest) }

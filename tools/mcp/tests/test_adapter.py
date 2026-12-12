@@ -1075,14 +1075,19 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all_looks.ok)
         counts = all_looks.result["counts"]
         self.assertEqual(counts["master_recipe"], 14)
-        self.assertEqual(counts["bundled"], 29)
+        self.assertEqual(counts["bundled"], 24)
         self.assertEqual(counts["fuji_flog2"], 16)
         self.assertEqual(counts["hdr"], 1)
 
         recipes_only = await adapter.list_catalog_looks(category="master_recipe", query="hamada")
         self.assertTrue(recipes_only.ok)
         self.assertEqual(len(recipes_only.result["looks"]), 1)
-        self.assertEqual(recipes_only.result["looks"][0]["id"], "hamada_daylight_v2")
+        hamada = recipes_only.result["looks"][0]
+        self.assertEqual(hamada["id"], "hamada_daylight_v2")
+        self.assertEqual(hamada["settings_version"], 5)
+        self.assertIsNone(hamada["file_name"])
+        self.assertEqual(hamada["legacy_file_name"], "hamada_daylight_pro_v2.cube")
+        self.assertTrue(hamada["available_on_disk"])
 
     async def test_gui_sync_tools_require_opt_in_and_enforce_controlled_data_dir(self):
         # Default config disables GUI sync tools
@@ -1359,8 +1364,9 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 
         sync_schema = SyncPhotoEditArguments.model_json_schema()
         adj_keys = sync_schema["properties"]["adjustments"]["x_v014_adjustment_keys"]
-        for key in ("texture", "calibration", "point_color", "selective_color", "bw", "sharpen_v2", "film_optics", "photo_effects", "lens_correction"):
+        for key in ("texture", "calibration", "point_color", "selective_color", "bw", "sharpen_v2", "film_optics", "photo_effects", "lens_correction", "master_recipe_settings_version"):
             self.assertIn(key, adj_keys)
+        self.assertIn("master_recipe_settings_version", sync_schema["properties"]["adjustments"]["description"])
         v016_keys = sync_schema["properties"]["adjustments"]["x_v016_adjustment_keys"]
         self.assertEqual(v016_keys, ["local_masks", "spot_heal"])
         parsed_sync = SyncPhotoEditArguments(

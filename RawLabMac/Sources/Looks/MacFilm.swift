@@ -21,7 +21,7 @@ public struct Film: Identifiable, Hashable, Sendable {
 
     public static func independentRecipe(_ id: String) -> Film? {
         guard id.hasPrefix("recipe-lut:"), let recipe = MasterRecipe.recipe(for: String(id.dropFirst(11))),
-              let url = recipe.lutURL() else { return nil }
+              let url = recipe.legacyLutURL() else { return nil }
         return Film(name: L10n.format("%@ · 独立外观", recipe.title), url: url, managedID: id)
     }
     public var group: FilmGroup {

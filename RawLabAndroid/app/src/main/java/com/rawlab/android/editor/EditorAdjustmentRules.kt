@@ -251,7 +251,18 @@ object EditorAdjustmentRules {
         if (before.vibrance != after.vibrance) add("vibrance")
         if (before.clarity != after.clarity) add("clarity")
         if (before.dehaze != after.dehaze) add("dehaze")
+        if (before.texture != after.texture) add("texture")
         if (before.toneCurve != after.toneCurve || before.curve != after.curve) add("curve")
         if (before.colorGrading != after.colorGrading) add("colorGrading")
+        if (before.calibration != after.calibration) add("calibration")
+        if (before.selectiveColor != after.selectiveColor) add("selectiveColor")
+        if (before.filmOptics.halationAmount != after.filmOptics.halationAmount ||
+            before.filmOptics.halationThreshold != after.filmOptics.halationThreshold ||
+            before.filmOptics.halationRadius != after.filmOptics.halationRadius ||
+            before.filmOptics.halationHue != after.filmOptics.halationHue) add("halation")
+        if (before.filmOptics.bloomAmount != after.filmOptics.bloomAmount ||
+            before.filmOptics.bloomThreshold != after.filmOptics.bloomThreshold ||
+            before.filmOptics.bloomRadius != after.filmOptics.bloomRadius) add("bloom")
+        if (before.effects.grainAmount != after.effects.grainAmount) add("grain")
     }
 }

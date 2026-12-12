@@ -100,13 +100,9 @@ final class RoundParameterSliderCell: NSSliderCell {
         NSColor.separatorColor.setFill(); path.fill()
         if colors.count > 1 { NSGradient(colors: colors)?.draw(in: path, angle: 0) }
         let defaultX = track.minX + track.width * defaultPosition
-        let knobX = knobRect(flipped: flipped).midX
-        let fill = NSRect(x: min(defaultX, knobX), y: track.minY, width: abs(knobX - defaultX), height: track.height)
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         path.addClip()
-        NSColor.systemYellow.setFill()
-        NSBezierPath(rect: fill).fill()
         NSColor.labelColor.setFill()
         NSBezierPath(ovalIn: NSRect(x: defaultX - 1.5, y: track.midY - 1.5, width: 3, height: 3)).fill()
     }

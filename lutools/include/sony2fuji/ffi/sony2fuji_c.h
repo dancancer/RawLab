@@ -1149,7 +1149,7 @@ typedef struct sony2fuji_wb_probe_query {
     uint32_t struct_size;
     float norm_x;          // [0, 1] in post-geometry canvas coordinates
     float norm_y;          // [0, 1] in post-geometry canvas coordinates
-    uint32_t window_size;  // 0 = default 3; allowed values: 0, 1, 3, 5
+    uint32_t window_size;  // 0 = default 3; allowed values: 0, 1, 3, 5; counted in pixels of the request output size
     uint32_t reserved;     // Must be 0
 } sony2fuji_wb_probe_query;
 

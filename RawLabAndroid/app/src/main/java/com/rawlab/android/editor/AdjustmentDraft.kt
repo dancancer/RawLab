@@ -86,7 +86,8 @@ data class AdjustmentDraft(
         return next.copy(undoSteps = history, redoSteps = if (changed) emptyList() else redoSteps, interacting = interactive)
     }
     fun update(settings: EditSettings, interactive: Boolean = false): AdjustmentDraft {
-        val next = group.project(settings, original, value)
+        val base = if (group == AdjustmentGroup.LOOK || group == AdjustmentGroup.RECIPE) original else value
+        val next = group.project(settings, original, base)
         val resized = next.geometry.cropWidth != value.geometry.cropWidth || next.geometry.cropHeight != value.geometry.cropHeight
         val breaksRatio = geometryAspect?.let { ratio ->
             abs(next.geometry.cropWidth * geometryCanvasAspect / next.geometry.cropHeight - ratio) > .0001f

@@ -130,10 +130,11 @@ struct MacCollectionExportPreparation {
         let look: URL?, lookName: String
         if state.settings.isHDREditing { look = nil; lookName = "HDR" }
         else if let recipeID = state.settings.masterRecipeID {
-            guard let recipe = MasterRecipe.allRecipes.first(where: { $0.id == recipeID }), let url = recipe.lutURL() else {
+            guard let recipe = MasterRecipe.allRecipes.first(where: { $0.id == recipeID }),
+                  recipe.isLookAvailable(forSettingsVersion: state.settings.recipeSettingsVersion) else {
                 throw BatchExportFailure.missingLook
             }
-            look = url; lookName = recipe.title
+            look = recipe.lutURL(forSettingsVersion: state.settings.recipeSettingsVersion); lookName = recipe.title
         } else if let filmID = state.filmID, !filmID.isEmpty {
             guard let film = Film.independentRecipe(filmID) ?? films.first(where: {
                 $0.id == filmID || "builtin:\($0.url.lastPathComponent)" == filmID

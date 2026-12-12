@@ -64,7 +64,18 @@ internal object AdjustmentTransferRefinement {
             blending = payload[AdjustmentField.GRADING_BLENDING]?.number?.toFloat() ?: grading.blending,
             balance = payload[AdjustmentField.GRADING_BALANCE]?.number?.toFloat() ?: grading.balance,
         )
-        return target.copy(curve = curve, colorGrading = grading)
+        val sourceV5ScaleFloat = if ((payload.source.recipe?.settingsVersion ?: 3) >= 5) {
+            payload.source.recipe!!.strength.toFloat().canonicalZero()
+        } else 1f
+        val selectedSC = payload[AdjustmentField.SELECTIVE_COLOR]?.selectiveColor()
+        val desiredSC = selectedSC?.scaled(sourceV5ScaleFloat) ?: original.renderSelectiveColor
+        val preferredSC = if (fullRecipe && selectedSC != null) selectedSC else original.selectiveColor
+        val selectiveColor = if (equivalent(preferredSC.scaled(target.v5RefinementScale), desiredSC)) preferredSC
+            else logicalSelectiveColor(desiredSC, target.v5RefinementScale)
+        if (!equivalent(selectiveColor.scaled(target.v5RefinementScale), desiredSC)) {
+            unrepresentable(AdjustmentField.SELECTIVE_COLOR)
+        }
+        return target.copy(curve = curve, colorGrading = grading, selectiveColor = selectiveColor)
     }
 
     private fun logicalCurve(desired: ToneCurveSettings, strength: Double): ToneCurveSettings {
@@ -134,6 +145,50 @@ internal object AdjustmentTransferRefinement {
         ) { x -> scaled(desired.copy(luminance = x), strength).luminance }
             ?: unrepresentable(field)
         return desired.copy(saturation = sat, luminance = lum)
+    }
+
+    private fun logicalSelectiveColor(desired: SelectiveColorSettings, strength: Float): SelectiveColorSettings {
+        if (strength == 0f) {
+            if (!desired.bands.isDefault) unrepresentable(AdjustmentField.SELECTIVE_COLOR)
+            return desired
+        }
+        val range = -100f..100f
+        fun solve(wanted: Float): Float {
+            val w = wanted.canonicalZero()
+            val initial = (w.toDouble() / strength.toDouble()).toFloat()
+            return AdjustmentTransfer.solveScaledFloat(w, initial, range) { x ->
+                (x * strength).coerceIn(-100f, 100f).canonicalZero()
+            } ?: unrepresentable(AdjustmentField.SELECTIVE_COLOR)
+        }
+        fun solveBand(b: SelectiveColorBand) = SelectiveColorBand(
+            cyan = solve(b.cyan),
+            magenta = solve(b.magenta),
+            yellow = solve(b.yellow),
+            black = solve(b.black),
+        )
+        val b = desired.bands
+        return SelectiveColorSettings(
+            method = desired.method,
+            bands = SelectiveColorBands(
+                reds = solveBand(b.reds), yellows = solveBand(b.yellows), greens = solveBand(b.greens),
+                cyans = solveBand(b.cyans), blues = solveBand(b.blues), magentas = solveBand(b.magentas),
+                whites = solveBand(b.whites), neutrals = solveBand(b.neutrals), blacks = solveBand(b.blacks),
+            ),
+        )
+    }
+
+    private fun equivalent(a: SelectiveColorSettings, b: SelectiveColorSettings): Boolean {
+        if (a.method != b.method) return false
+        val ba = a.bands.asMap()
+        val bb = b.bands.asMap()
+        return ba.keys.all { key ->
+            val lhs = ba.getValue(key)
+            val rhs = bb.getValue(key)
+            lhs.cyan.canonicalZero() == rhs.cyan.canonicalZero() &&
+                lhs.magenta.canonicalZero() == rhs.magenta.canonicalZero() &&
+                lhs.yellow.canonicalZero() == rhs.yellow.canonicalZero() &&
+                lhs.black.canonicalZero() == rhs.black.canonicalZero()
+        }
     }
 
     private fun scaled(value: ColorGradingWheel, strength: Float) = value.scaled(strength)

@@ -147,7 +147,8 @@ public struct EditorToolDraft: Codable, Equatable {
     }
 
     public mutating func update(_ requested: RawSettings, geometry: EditorGeometryDraftState? = nil, interactive: Bool = false) {
-        var next = EditorToolDraftStep(value: workspaceTool.project(requested, original: original, onto: value),
+        let base = (workspaceTool == .standard(.film) || workspaceTool == .standard(.recipe)) ? original : value
+        var next = EditorToolDraftStep(value: workspaceTool.project(requested, original: original, onto: base),
                                        geometry: geometry ?? step.geometry)
         if next.geometry.includesLens {
             next.value.lensCorrection = requested.lensCorrection
@@ -190,6 +191,24 @@ public extension EditorToolSelection {
             copyChanged(\.whiteBalanceMode); copyChanged(\.temperature); copyChanged(\.tint)
             copyChanged(\.hsl); copyChanged(\.toneControls); copyChanged(\.atmosphere)
             copyChanged(\.colorGrading); copyChanged(\.toneCurveConfig)
+            copyChanged(\.cameraCalibration); copyChanged(\.selectiveColor); copyChanged(\.filmOptics)
+            if !result.isHDREditing {
+                let origEffects = original.effectSettings
+                let nextEffects = value.effectSettings
+                if origEffects.grainAmount != nextEffects.grainAmount ||
+                   origEffects.grainSize != nextEffects.grainSize ||
+                   origEffects.grainRoughness != nextEffects.grainRoughness ||
+                   origEffects.grainToneCurve != nextEffects.grainToneCurve ||
+                   origEffects.grainFormatPreset != nextEffects.grainFormatPreset {
+                    var effects = result.effectSettings
+                    if origEffects.grainAmount != nextEffects.grainAmount { effects.grainAmount = nextEffects.grainAmount }
+                    if origEffects.grainSize != nextEffects.grainSize { effects.grainSize = nextEffects.grainSize }
+                    if origEffects.grainRoughness != nextEffects.grainRoughness { effects.grainRoughness = nextEffects.grainRoughness }
+                    if origEffects.grainToneCurve != nextEffects.grainToneCurve { effects.grainToneCurve = nextEffects.grainToneCurve }
+                    if origEffects.grainFormatPreset != nextEffects.grainFormatPreset { effects.grainFormatPreset = nextEffects.grainFormatPreset }
+                    result.photoEffects = effects.isDefault ? nil : effects
+                }
+            }
             if result.isHDREditing, let before = original.hdr, let after = value.hdr, before != after {
                 result.hdr?.lookSettings = after.lookSettings
                 if before.toneSettings != after.toneSettings { result.hdr?.toneSettings = after.toneSettings }

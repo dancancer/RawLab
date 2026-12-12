@@ -354,7 +354,7 @@ struct BatchExportTests {
         let oldContainer = root.appendingPathComponent("old-container")
         let oldStore = try BatchJournalStore(directory: oldContainer)
         var moved = BatchExportJob(source: source, targets: [targets[0]])
-        try BatchInputStore.prepare(&moved, look: MasterRecipe.allRecipes[0].lutURL(), root: oldContainer)
+        try BatchInputStore.prepare(&moved, look: MasterRecipe.allRecipes[0].legacyLutURL(), root: oldContainer)
         moved.targets[0].sourceURL = try BatchInputStore.copy(targets[0].sourceURL, identity: targets[0].identity, jobID: moved.id, root: oldContainer)
         let look = oldContainer.appendingPathComponent(moved.id.uuidString).appendingPathComponent("look.cube")
         try Data("look".utf8).write(to: look)

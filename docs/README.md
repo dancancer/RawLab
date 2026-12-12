@@ -2,12 +2,13 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-The current release is [v0.16.0, build 30](releases/v0.16/v0.16.0.md).
+The current release is [v0.16.1, build 31](releases/v0.16/v0.16.1.md).
 The [GitHub release record](https://github.com/dancancer/RawLab/releases) owns
 published packages, checksums and package provenance.
 
 ## Guides
 
+- [User manual (v0.16.0)](guides/user-manual.md) and [简体中文用户操作手册](guides/user-manual.zh-CN.md)
 - [Installation and published packages](guides/installation.md)
 - [iPhone installation](guides/ios-installation.md) and [Simplified Chinese guide](guides/ios-installation.zh-CN.md)
 - [macOS](../RawLabMac/README.md), [Windows](../RawLabWindows/README.md), [Android](../RawLabAndroid/README.md) and [iOS builds](../lutools/platform/ios/README.md)
@@ -16,7 +17,7 @@ published packages, checksums and package provenance.
 ## Process
 
 - [Repository instructions: Gitflow, release authority and documentation policy](../AGENTS.md)
-- [Unified release packaging guide](process/release-packaging-guide.md) and [desktop release packaging](process/desktop-release.md)
+- [Unified release packaging guide](process/release-packaging-guide.md), [desktop release packaging](process/desktop-release.md) and [website maintenance & deployment guide](process/website-release-guide.md)
 - [Multi-PR integration workflow](process/integration-workflow.md)
 - Hosted CI policy and coverage boundaries (`docs/process/ci.md` in git history `079a60a7b`; Apple shell registry in `scripts/ci/apple-shell-manifest.json`)
 - Localization (`docs/process/localization.md` in git history `079a60a7b`)
@@ -44,6 +45,7 @@ published packages, checksums and package provenance.
 - Active architecture and performance review, 2026-10-18 (`docs/architecture/architecture-and-performance-review-2026-10-18.md` in git history `079a60a7b`), with separate historical measurements and current-code static recheck
 - Active cross-camera preset roadmap (`docs/architecture/cross-camera-presets-roadmap.md` in git history `079a60a7b`), including outstanding quality gates
 - [Owner transformation ADR, 2026-11-19](architecture/adr-2026-11-19-owner-transformation.md): root causes, overturned decisions, four-wave roadmap exit criteria and settled D1-D7 rulings
+- [Working color space ADR, 2026-12-11](architecture/adr-2026-12-11-working-color-space.md): keep unbounded linear BT.709; for processing version 4 sRGB output, hue-preserving compression inside the neutral display transform and one shared out-of-range step before encoding (formulas chosen by prototype); wide-gamut export left to #782
 - Edit memory and batch export design (`docs/design/2026-10-09-edit-memory-batch-export/README.md` in git history `079a60a7b`)
 - Phone HDR photo design (`docs/design/hdr-photos/technical-design.md` in git history `079a60a7b`) and Android/Windows scope (`docs/design/hdr-photos/android-windows.md` in git history `079a60a7b`): four-client gain-map import, basic editing, HDR/SDR previews and compatible JPEG output; supported systems and remaining device coverage are listed in the [0.11.0 release notes](releases/v0.11/v0.11.0.md)
 - [Normal X3F rendering](../lutools/docs/x3f-rendering.md): supported Sigma camera families, rendering modes, CPU execution and compatibility limits
@@ -56,7 +58,7 @@ deliverables.
 
 | Release line | Notes and source instructions |
 | --- | --- |
-| 0.16 | [0.16.0](releases/v0.16/v0.16.0.md) |
+| 0.16 | [0.16.1](releases/v0.16/v0.16.1.md); [0.16.0](releases/v0.16/v0.16.0.md) |
 | 0.15 | [0.15.1](releases/v0.15/v0.15.1.md); [0.15.0](releases/v0.15/v0.15.0.md) |
 | 0.14 | [0.14.1](releases/v0.14/v0.14.1.md); [0.14.0](releases/v0.14/v0.14.0.md) |
 | 0.13 | [0.13.0](releases/v0.13/v0.13.0.md) |

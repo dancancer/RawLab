@@ -148,20 +148,24 @@ def list_looks(
 
     if category in ("all", "master_recipe"):
         for r in catalog["master_recipes"]:
-            if not matches(r, ("subtitle", "summary")):
+            if not matches(r, ("subtitle", "summary", "legacyLutFileName")):
                 continue
-            fname = r.get("lutFileName", "")
-            resolved = _find_on_disk(fname, read_roots)
+            fname = r.get("lutFileName") or ""
+            legacy_fname = r.get("legacyLutFileName") or ""
+            version = r.get("settingsVersion", 4)
+            resolved = _find_on_disk(fname, read_roots) if fname else None
+            parametric = (not fname) and (version >= 5)
             items.append({
                 "category": "master_recipe",
                 "id": r["id"],
                 "name": r["name"],
                 "subtitle": r.get("subtitle", ""),
                 "summary": r.get("summary", ""),
-                "file_name": fname,
+                "file_name": fname or None,
+                "legacy_file_name": legacy_fname or None,
                 "look_reference": {"kind": "recipe", "id": r["id"]},
-                "settings_version": r.get("settingsVersion", 4),
-                "available_on_disk": resolved is not None,
+                "settings_version": version,
+                "available_on_disk": True if parametric else (resolved is not None),
                 "resolved_path": resolved,
             })
 

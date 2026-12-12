@@ -41,7 +41,10 @@ sealed interface AdjustmentValue {
     }
 }
 
-data class AdjustmentRecipeContext(val id: String, val strength: Double, val settingsVersion: Int = 3)
+data class AdjustmentRecipeContext(val id: String, val strength: Double, val settingsVersion: Int = 3) {
+    val refinementScale get() = if (settingsVersion >= 4) strength else 1.0
+    val v5RefinementScale get() = if (settingsVersion >= 5) strength else 1.0
+}
 data class AdjustmentSource(val identifier: String, val isRaw: Boolean, val processingVersion: Int,
     val recipe: AdjustmentRecipeContext? = null, val hdrProcessingVersion: Int? = null) {
     val isHDR get() = hdrProcessingVersion != null
@@ -99,7 +102,7 @@ data class AdjustmentPayload private constructor(
         if (values.isEmpty() && localMasks == null && spotHeal == null) throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
         valid(source.identifier.isNotEmpty() && source.processingVersion in 1..3, "source")
         source.recipe?.let {
-            valid(it.id.isNotEmpty() && it.strength.isFinite() && it.strength in 0.0..2.0 && it.settingsVersion in 2..4, "recipe")
+            valid(it.id.isNotEmpty() && it.strength.isFinite() && it.strength in 0.0..2.0 && it.settingsVersion in 2..5, "recipe")
             valid(this[AdjustmentField.STRENGTH]?.number?.let { strength -> strength == it.strength } != false, "recipe.strength")
         }
         values.forEach { (field, value) -> valid(validValue(field, value), field.id) }

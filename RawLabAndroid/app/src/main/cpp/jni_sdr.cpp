@@ -573,7 +573,7 @@ Java_com_rawlab_android_engine_NativeProcessor_nativeProcessRoi(JNIEnv* env, job
 extern "C" JNIEXPORT jobject JNICALL
 Java_com_rawlab_android_engine_NativeProcessor_nativeSampleWbProbe(JNIEnv* env, jobject, jlong id,
     jstring editStateJson, jstring inputPath, jobject inputPixels, jint inputWidth, jint inputHeight,
-    jint inputPixelFormat, jint edge, jfloat x, jfloat y, jint windowSize, jlong cancellationGeneration) {
+    jint inputPixelFormat, jint edge, jint probeEdge, jfloat x, jfloat y, jint windowSize, jlong cancellationGeneration) {
     try {
         UtfChars json(env, editStateJson), in(env, inputPath);
         if (!json.chars || !*json.chars) throw std::invalid_argument("Missing edit state JSON");
@@ -582,8 +582,11 @@ Java_com_rawlab_android_engine_NativeProcessor_nativeSampleWbProbe(JNIEnv* env, 
         check(cancellation.isCancelled() ? SONY2FUJI_STATUS_CANCELLED : SONY2FUJI_STATUS_OK);
         auto* session = guard.get();
         BitmapPixels inputBytes(env, inputPixels, inputWidth, inputHeight, inputPixelFormat);
-        const auto options = makeRenderOptions(in.chars, inputBytes, inputWidth, inputHeight, inputPixelFormat,
+        auto options = makeRenderOptions(in.chars, inputBytes, inputWidth, inputHeight, inputPixelFormat,
             nullptr, 0, edge, 0, false, edge > 0, nullptr, true);
+        // 取样范围按屏幕显示长边换算，放大到 1:1 时会超过预览的 1600 上限；只改尺寸，不影响栅格输入。
+        if (probeEdge < 0 || probeEdge > 65535) throw std::invalid_argument("Invalid probe edge");
+        if (probeEdge > 0) options.preview_long_edge = static_cast<uint32_t>(probeEdge);
         sony2fuji_wb_probe_query query{SONY2FUJI_WB_PROBE_VERSION, sizeof(query), x, y,
             windowSize <= 0 ? 0u : static_cast<uint32_t>(windowSize), 0u};
         sony2fuji_wb_probe_result wbResult{SONY2FUJI_WB_PROBE_VERSION, sizeof(wbResult)};

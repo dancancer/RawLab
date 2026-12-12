@@ -65,6 +65,31 @@ class ScopedToolDraftTest {
         assertEquals(base, draft.undo().value)
     }
 
+    @Test fun switchingV5RecipesInsideOneDraftDoesNotLeakFilmOpticsOrGrain() {
+        val base = EditSettings(effects = PhotoEffectsSettings(vignetteAmount = -20f))
+        val firstRecipe = base.copy(
+            recipeID = "cinestill_800t",
+            masterRecipeSettingsVersion = 5,
+            filmOptics = FilmOpticsSettings(halationAmount = 38f),
+            effects = base.effects.copy(grainAmount = 18f, grainSize = 24f),
+        )
+        val secondRecipe = base.copy(
+            recipeID = "takahiro_sakai_blue",
+            masterRecipeSettingsVersion = 5,
+            filmOptics = FilmOpticsSettings(),
+            effects = base.effects.copy(grainAmount = 0f, grainSize = 25f),
+        )
+        val draft = AdjustmentDraft.begin(AdjustmentGroup.RECIPE, base)
+            .update(firstRecipe)
+            .update(secondRecipe)
+        assertEquals("takahiro_sakai_blue", draft.value.recipeID)
+        assertEquals(FilmOpticsSettings(), draft.value.filmOptics)
+        assertEquals(0f, draft.value.effects.grainAmount, 0f)
+        assertEquals(-20f, draft.value.effects.vignetteAmount, 0f)
+        assertEquals(FilmOpticsSettings(), draft.project(base).filmOptics)
+        assertEquals(0f, draft.project(base).effects.grainAmount, 0f)
+    }
+
     @Test fun resetOnlyAcceptsActiveToolOrItsSubscope() {
         val base = EditSettings(exposure = 1f, saturation = 1.3f)
         val session = EditorResetSession(PhotoIdentity("photo"), "/photo", 1, 1, base,

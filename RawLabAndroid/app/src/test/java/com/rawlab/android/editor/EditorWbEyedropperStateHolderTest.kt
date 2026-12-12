@@ -44,8 +44,9 @@ class EditorWbEyedropperStateHolderTest {
                 val preview = Work.Preview(photo, edits, interactive = false, gpuMode = NativeProcessor.AUTO, edge = 1600)
                 holder.recordAcceptedPreview(preview, edits, 1L, 2L)
                 holder.setEnabled(true)
-                holder.begin(0.4f, 0.6f)
+                holder.begin(0.4f, 0.6f, 6000)
                 assertEquals(1, submitted.size)
+                assertEquals(6000, submitted.single().displayEdge)
                 assertTrue(holder.state.value.waiting)
 
                 holder.accept(

@@ -30,26 +30,8 @@ extension RenderEngine {
         let state = resolved.settings
         var request = sony2fuji_request()
         resolved.apply(to: &request)
-        let hsl = state.renderHSLSettings
-        let fx = state.photoEffectsConfig
-        let geometry = state.geometrySettings
-        let lens = state.lensSettings
-        let hasWavelet = state.waveletNoiseReduction != WaveletDenoiseSettings()
-        let wavelet: WaveletDenoiseSettings? = hasWavelet ? state.waveletNoiseReduction : nil
-        let chroma = !hasWavelet ? state.chromaNoiseReduction : 0
-        let raw = !hasWavelet && chroma == 0 ? state.rawNoiseReduction : 0
-        var wb: [String: Any] = ["mode": "camera"]
         let raster = Self.isRasterInput(url)
-        if raster { wb = ["mode": "none"] }
-        if request.wb_mode == SONY2FUJI_WB_TEMPERATURE {
-            wb = ["mode": "temperature", "temperature_kelvin": request.temperature, "tint": request.tint]
-        }
-        let exposure: String
-        switch state.exposureMode {
-        case .scene: exposure = "scene"
-        case .preview: exposure = "preview"
-        case .sensor: exposure = "sensor"
-        }
+        let isX3f = Self.isX3fInput(url)
         let format: String
         switch ExportFormat.forOutput(output) {
         case .jpeg, .hdrJPEG: format = "jpeg"
@@ -58,59 +40,86 @@ extension RenderEngine {
         case .renderedDNG: format = "dng"
         }
         let size: [String: Any] = exportLongEdge.map { ["mode": "limit_long_edge", "long_edge": $0] } ?? ["mode": "native"]
-        guard state.toneSettings.isValid else { throw RenderError.failed(L10n.text("无效的黑白场或鲜艳度参数")) }
-        guard state.curveSettings.isValid else { throw RenderError.failed(L10n.text("无效的曲线参数")) }
-        guard state.atmosphereSettings.isValid else { throw RenderError.failed(L10n.text("无效的清晰度或去朦胧参数")) }
-        let atmosphereConfig = state.renderAtmosphereSettings.nativeConfig
-        let toneConfig = state.renderToneSettings.nativeConfig
-        var tone: [String: Any] = ["contrast": min(2, max(0, request.contrast)), "saturation": min(2, max(0, request.saturation)),
-            "highlights": min(1, max(-1, request.highlights)), "shadows": min(1, max(-1, request.shadows)), "s_curve": request.tone_curve]
-        tone["curve"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(state.renderCurveSettings))
-        if toneConfig.black_point != 0 { tone["black_point"] = toneConfig.black_point }
-        if toneConfig.white_point != 0 { tone["white_point"] = toneConfig.white_point }
-        var document: [String: Any] = [
-            "schema_version": state.renderCurveSettings.hasFreeEndpointX ? 18 : state.renderCurveSettings.hasV2Extensions ? 17 : (Self.isX3fInput(url) ? 7 : 5),
-            "processing": ["family": state.processing.family, "version": state.processing.version,
-                           "quality": state.processing.quality],
-            "input": ["path": url.standardizedFileURL.path, "type": raster ? "raster" : "raw"],
-            "edits": [
-                "exposure": ["mode": exposure, "ev": request.exposure_ev, "brightness": request.brightness],
-                "white_balance": wb,
-                "look": ["path": lut?.standardizedFileURL.path as Any? ?? NSNull(), "strength": Float(state.strength)],
-                "tone": tone,
-                "detail": ["sharpening": request.sharpening],
-                "hsl": ["hue": hsl.hue.map(Float.init), "saturation": hsl.saturation.map(Float.init), "lightness": hsl.lightness.map(Float.init)],
-                "effects": ["vignette_amount": fx.vignette_amount, "vignette_midpoint": fx.vignette_midpoint,
-                            "vignette_roundness": fx.vignette_roundness, "vignette_feather": fx.vignette_feather,
-                            "vignette_highlights": fx.vignette_highlights, "grain_amount": fx.grain_amount,
-                            "grain_size": fx.grain_size, "grain_roughness": fx.grain_roughness,
-                            "clarity": atmosphereConfig.clarity, "dehaze": atmosphereConfig.dehaze],
-                "denoise": ["raw_level": Int(raw), "chroma_mode": Int(chroma),
-                            "wavelet": ["enabled": wavelet?.enabled ?? false, "luma": Float(wavelet?.luma ?? 0),
-                                        "chroma": Float(wavelet?.chroma ?? 46), "coarse": Float(wavelet?.coarse ?? 50)]],
-                "lens_correction": ["distortion": lens.distortion, "tca": lens.tca, "vignetting": lens.vignetting, "auto_crop": lens.autoCrop,
-                                    "profile_id": lens.coreProfileID.isEmpty ? NSNull() : lens.coreProfileID as Any],
-                "geometry": ["crop": ["x": Float(geometry.cropX), "y": Float(geometry.cropY),
-                                      "width": Float(geometry.cropWidth), "height": Float(geometry.cropHeight)],
-                             "quarter_turns": geometry.quarterTurns, "flip_horizontal": geometry.flipHorizontal,
-                             "flip_vertical": geometry.flipVertical, "straighten_degrees": Float(geometry.straightenDegrees),
-                             "perspective": ["horizontal": Float(geometry.perspectiveHorizontal), "vertical": Float(geometry.perspectiveVertical)]]
-            ],
-            "output": ["path": output.standardizedFileURL.path, "format": format, "jpeg_quality": 95, "size": size]
-        ]
-        if toneConfig.vibrance != 0, var edits = document["edits"] as? [String: Any] {
-            edits["color"] = ["vibrance": toneConfig.vibrance]
-            document["edits"] = edits
+        let canonicalState = state.canonicalEditState(isRaster: raster, includeDenoise: true, outputSharpening: .off)
+        let sessionJSON = try state.sdrSessionStateJSON(
+            isRaster: raster,
+            lutPath: lut?.standardizedFileURL.path,
+            includeDenoise: true,
+            aiDenoiseBlend: nil,
+            outputSharpening: .off
+        )
+        guard var document = try JSONSerialization.jsonObject(with: Data(sessionJSON.utf8)) as? [String: Any],
+              var edits = document["edits"] as? [String: Any] else {
+            throw RenderError.failed(L10n.text("无法生成有效的配方 JSON。"))
         }
-        guard state.gradingSettings.isValid else { throw RenderError.failed(L10n.text("无效的颜色分级参数")) }
-        if !state.renderGradingSettings.isDefault, var edits = document["edits"] as? [String: Any] {
-            edits["color_grading"] = Dictionary(uniqueKeysWithValues: ColorGradingZone.allCases.map { zone in
-                let wheel = state.renderGradingSettings[zone]
-                return (zone.rawValue, ["hue": wheel.nativeHue, "saturation": Float(wheel.saturation)])
-            })
-            document["edits"] = edits
+        let rasterRelativeActive = raster && (canonicalState.relativeTemperature != 6500 || canonicalState.relativeTint != 0)
+        let hasV12Features = canonicalState.toneCurve.hasV2Extensions || canonicalState.colorGrading.hasV2Extensions ||
+            canonicalState.outputSharpening != .off || rasterRelativeActive
+        let schemaVersion = canonicalState.hasV22Features ? 22 :
+            (canonicalState.hasV14Features ? 20 :
+                (canonicalState.toneCurve.hasFreeEndpointX ? 18 :
+                    (hasV12Features ? 17 : (isX3f ? 7 : 5))))
+        document["schema_version"] = schemaVersion
+        document["input"] = ["path": url.standardizedFileURL.path, "type": raster ? "raster" : "raw"]
+        document["output"] = ["path": output.standardizedFileURL.path, "format": format, "jpeg_quality": 95, "size": size]
+        if isX3f {
+            document["x3f_mode"] = state.x3fMode.rawValue
+        } else {
+            document.removeValue(forKey: "x3f_mode")
         }
-        if Self.isX3fInput(url) { document["x3f_mode"] = state.x3fMode.rawValue }
+
+        let exposure: String
+        if raster {
+            exposure = "sensor"
+        } else {
+            switch state.exposureMode {
+            case .scene: exposure = "scene"
+            case .preview: exposure = "preview"
+            case .sensor: exposure = "sensor"
+            }
+        }
+        var wb: [String: Any] = raster ? ["mode": "none"] : ["mode": "camera"]
+        if request.wb_mode == SONY2FUJI_WB_TEMPERATURE {
+            wb = ["mode": "temperature", "temperature_kelvin": request.temperature, "tint": request.tint]
+        }
+        edits.removeValue(forKey: "master_recipe")
+        edits["exposure"] = ["mode": exposure, "ev": request.exposure_ev, "brightness": request.brightness]
+        edits["white_balance"] = wb
+        edits["look"] = ["path": lut?.standardizedFileURL.path as Any? ?? NSNull(), "strength": Float(state.strength)]
+        if var tone = edits["tone"] as? [String: Any] {
+            tone["contrast"] = min(2, max(0, request.contrast))
+            tone["saturation"] = min(2, max(0, request.saturation))
+            tone["highlights"] = min(1, max(-1, request.highlights))
+            tone["shadows"] = min(1, max(-1, request.shadows))
+            tone["s_curve"] = request.tone_curve
+            edits["tone"] = tone
+        }
+        if var detail = edits["detail"] as? [String: Any] {
+            detail["sharpening"] = request.sharpening
+            edits["detail"] = detail
+        } else {
+            edits["detail"] = ["sharpening": request.sharpening]
+        }
+        if var denoise = edits["denoise"] as? [String: Any] {
+            denoise.removeValue(forKey: "ai_denoise_blend")
+            if denoise["wavelet"] == nil {
+                denoise["wavelet"] = [
+                    "enabled": false,
+                    "luma": Float(0),
+                    "chroma": Float(46),
+                    "coarse": Float(50),
+                ]
+            }
+            edits["denoise"] = denoise
+        }
+        if var lens = edits["lens_correction"] as? [String: Any], lens["profile_id"] == nil {
+            lens["profile_id"] = NSNull()
+            edits["lens_correction"] = lens
+        }
+        if schemaVersion < 17 && state.renderGradingSettings.isDefault {
+            edits.removeValue(forKey: "color_grading")
+        }
+        document["edits"] = edits
         return try JSONSerialization.data(withJSONObject: document, options: [.prettyPrinted, .sortedKeys])
     }
 }

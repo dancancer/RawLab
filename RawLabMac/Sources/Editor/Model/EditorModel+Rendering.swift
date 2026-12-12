@@ -66,10 +66,15 @@ extension EditorModel {
     }
     func schedule(forceExact: Bool, immediate: Bool = false) {
         guard let file else { return }
+        if !masterRecipePreviewPanelVisible,
+           masterRecipePreviewCache.key != nil,
+           masterRecipePreviewCache.key != currentMasterRecipePreviewKey {
+            clearMasterRecipePreviews()
+        }
         synchronizeAI()
         if settings.activeAIDenoise && (aiState.isRunning || aiRequiresExplicitRetry) {
             clearOpeningPreview()
-            scheduler.invalidatePending()
+            invalidateScheduledRenders()
             previewOutdated = true
             refreshBusy()
             return
@@ -85,7 +90,7 @@ extension EditorModel {
                               edge: renderPreviewLongEdge,
                               pass: interactive ? .interactive : .exact)
         exactPreviewCache.useScope(work.previewScope)
-        _ = scheduler.submit(work, fileID: file.standardizedFileURL.path, pass: work.pass)
+        _ = submitScheduledRender(work, fileID: file.standardizedFileURL.path, pass: work.pass)
         error = nil
         if interactive || exactPreviewCache.frames(for: work) != nil {
             // 拖动时由串行队列限流。命中精确帧时也可以直接发布。
@@ -111,7 +116,7 @@ extension EditorModel {
     func renderWork(file: URL, preview: Adjustments, edge: Int?, pass: RenderPass,
                     verifiedSource: MacReferenceSource? = nil) -> RenderWork {
         let degradedLook = missingFilm || missingMasterRecipe
-        let effectiveLUT: URL? = degradedLook ? nil : (settings.masterRecipe?.lutURL() ?? selectedFilm?.url)
+        let effectiveLUT: URL? = degradedLook ? nil : (settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url)
         let source = verifiedSource ?? referenceSource(file)
         let lookIdentity = effectiveLUT.flatMap { try? OriginalFileIdentity($0) }
         // AI 降噪仍需由原生层校验模型和磁盘缓存；外观缺失降级预览不写入精确帧缓存。
@@ -144,9 +149,26 @@ extension EditorModel {
             return
         }
         let readerLease = aiModelAccessTracker.beginReader()
+        let probeCameraRAW = self.probeCameraRAWSource
+        let needsCameraHDRProbe = !sourceIsHDR && !work.settings.isHDREditing && !work.source.raster &&
+            (probedCameraRAWCache?.source != work.source || probedCameraRAWCache?.processing != work.settings.processing.core)
+        let invalidationEpoch = currentRenderInvalidationEpoch()
         queue.async { [weak self] in
             defer { readerLease.end() }
             guard let self else { return }
+            final class ProbeBox: @unchecked Sendable { var info: HDRSourceInfo? }
+            let cameraHDRGroup = DispatchGroup()
+            let probedCameraHDR = ProbeBox()
+            if needsCameraHDRProbe {
+                cameraHDRGroup.enter()
+                let probeURL = work.file
+                let probeProcessing = work.settings.processing.core
+                DispatchQueue.global(qos: .userInitiated).async {
+                    defer { cameraHDRGroup.leave() }
+                    probedCameraHDR.info = try? probeCameraRAW(probeURL, probeProcessing)
+                }
+            }
+            defer { if needsCameraHDRProbe { cameraHDRGroup.wait() } }
             do {
                 let sourceReplaced: Bool
                 if let previous = self.originalCache?.key.source,
@@ -179,7 +201,36 @@ extension EditorModel {
                 }
                 // nil edge requests the immutable baseline; Q8 caps its long edge (never enlarges).
                 let originalKey = MacNeutralReferenceKey(source: work.source, settings: work.settings.neutralSettings, edge: nil)
-                if self.originalCache?.key != originalKey || self.originalCache?.frame.histogram.count != 3 {
+                let needOriginal = self.originalCache?.key != originalKey || self.originalCache?.frame.histogram.count != 3
+                // Q8：SDR 参考帧是与面板尺寸无关的固定封顶基准（edge: nil + 长边上限），
+                // 缓存键必须同样用 edge: nil——渲染、键与 canServe 判定三者对齐；
+                // 否则面板尺寸每变一次都会重渲染同一张封顶基准并清空核内 RAW 缓存。
+                let key = MacNeutralReferenceKey(source: work.source, settings: work.settings, edge: nil)
+                let result: RenderedImage?
+                let neutral: RenderedImage?
+                let origSize: CGSize?
+                let resolvedCameraHDR: HDRSourceInfo??
+                if needOriginal && !work.editingGeometry {
+                    // 打开新图时先渲染并立即发布当前可见预览 result，不等 4096px original/neutral 阻塞首帧；
+                    // 若期间已有更新请求（例如快速切图或拖动滑杆），直接跳过不再需要的 4096px 参考帧渲染。
+                    result = try activeEngine.render(work.file, settings: work.settings, lut: work.lut,
+                                                     edge: work.edge, output: nil,
+                                                     interactive: work.pass == .interactive,
+                                                     viewportPreview: work.edge != nil,
+                                                     includeClipping: work.includeClipping)
+                    if needsCameraHDRProbe { cameraHDRGroup.wait() }
+                    let earlyCameraHDR: HDRSourceInfo?? = needsCameraHDRProbe ? .some(probedCameraHDR.info) : nil
+                    if let result {
+                        DispatchQueue.main.async {
+                            self.publishEarlyResult(request, result: result, probedCameraHDR: earlyCameraHDR)
+                        }
+                    }
+                    if self.isRenderRequestSuperseded(request.id, invalidationEpoch: invalidationEpoch) {
+                        DispatchQueue.main.async {
+                            self.finish(request, neutral: nil, result: nil, failure: nil, probedCameraHDR: earlyCameraHDR)
+                        }
+                        return
+                    }
                     self.originalCache = nil
                     self.geometryReferenceCache = nil
                     if let original = try activeEngine.render(work.file, settings: work.settings.neutralSettings, lut: nil, edge: nil,
@@ -187,36 +238,63 @@ extension EditorModel {
                                                               includeClipping: false) {
                         self.originalCache = (originalKey, original)
                     }
-                }
-                let neutral: RenderedImage?
-                // Q8：SDR 参考帧是与面板尺寸无关的固定封顶基准（edge: nil + 长边上限），
-                // 缓存键必须同样用 edge: nil——渲染、键与 canServe 判定三者对齐；
-                // 否则面板尺寸每变一次都会重渲染同一张封顶基准并清空核内 RAW 缓存。
-                let key = MacNeutralReferenceKey(source: work.source, settings: work.settings, edge: nil)
-                if work.editingGeometry || key.usesOriginal {
-                    neutral = self.originalCache?.frame
-                } else if let cached = self.geometryReferenceCache, cached.frame.histogram.count == 3,
-                          cached.key.canServe(key, fullResolution: cached.frame.isFullResolution) {
-                    neutral = cached.frame
-                    self.geometryReferenceCache = (key, cached.frame)
+                    if key.usesOriginal {
+                        neutral = self.originalCache?.frame
+                    } else if self.isRenderRequestSuperseded(request.id, invalidationEpoch: invalidationEpoch) {
+                        DispatchQueue.main.async {
+                            self.finish(request, neutral: nil, result: nil, failure: nil, probedCameraHDR: earlyCameraHDR)
+                        }
+                        return
+                    } else {
+                        neutral = try activeEngine.render(work.file, settings: work.settings.neutralGeometrySettings,
+                                                          lut: nil, edge: nil,
+                                                          referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,
+                                                          includeClipping: false)
+                        if let neutral { self.geometryReferenceCache = (key, neutral) }
+                    }
+                    origSize = self.originalCache.map {
+                        CGSize(width: CGFloat($0.frame.nativeWidth ?? $0.frame.pixelWidth),
+                               height: CGFloat($0.frame.nativeHeight ?? $0.frame.pixelHeight))
+                    }
+                    resolvedCameraHDR = earlyCameraHDR
                 } else {
-                    neutral = try activeEngine.render(work.file, settings: work.settings.neutralGeometrySettings,
-                                                      lut: nil, edge: nil,
-                                                      referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,
-                                                      includeClipping: false)
-                    if let neutral { self.geometryReferenceCache = (key, neutral) }
-                }
-                let result = try activeEngine.render(work.file, settings: work.settings, lut: work.lut,
+                    if needOriginal {
+                        self.originalCache = nil
+                        self.geometryReferenceCache = nil
+                        if let original = try activeEngine.render(work.file, settings: work.settings.neutralSettings, lut: nil, edge: nil,
+                                                                  referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,
+                                                                  includeClipping: false) {
+                            self.originalCache = (originalKey, original)
+                        }
+                    }
+                    if work.editingGeometry || key.usesOriginal {
+                        neutral = self.originalCache?.frame
+                    } else if let cached = self.geometryReferenceCache, cached.frame.histogram.count == 3,
+                              cached.key.canServe(key, fullResolution: cached.frame.isFullResolution) {
+                        neutral = cached.frame
+                        self.geometryReferenceCache = (key, cached.frame)
+                    } else {
+                        neutral = try activeEngine.render(work.file, settings: work.settings.neutralGeometrySettings,
+                                                          lut: nil, edge: nil,
+                                                          referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,
+                                                          includeClipping: false)
+                        if let neutral { self.geometryReferenceCache = (key, neutral) }
+                    }
+                    result = try activeEngine.render(work.file, settings: work.settings, lut: work.lut,
                                                      edge: work.edge, output: nil,
                                                      interactive: work.pass == .interactive,
                                                      viewportPreview: work.edge != nil,
                                                      includeClipping: work.includeClipping)
-                let origSize: CGSize? = self.originalCache.map {
-                    CGSize(width: CGFloat($0.frame.nativeWidth ?? $0.frame.pixelWidth),
-                           height: CGFloat($0.frame.nativeHeight ?? $0.frame.pixelHeight))
+                    origSize = self.originalCache.map {
+                        CGSize(width: CGFloat($0.frame.nativeWidth ?? $0.frame.pixelWidth),
+                               height: CGFloat($0.frame.nativeHeight ?? $0.frame.pixelHeight))
+                    }
+                    if needsCameraHDRProbe { cameraHDRGroup.wait() }
+                    resolvedCameraHDR = needsCameraHDRProbe ? .some(probedCameraHDR.info) : nil
                 }
                 DispatchQueue.main.async {
-                    self.finish(request, neutral: neutral, result: result, failure: nil, originalSourceSize: origSize)
+                    self.finish(request, neutral: neutral, result: result, failure: nil,
+                                originalSourceSize: origSize, probedCameraHDR: resolvedCameraHDR)
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -227,13 +305,53 @@ extension EditorModel {
         refreshBusy()
     }
 
-    private func finish(_ request: RenderRequest<RenderWork>, neutral: RenderedImage?, result: RenderedImage?, failure: Error?, originalSourceSize: CGSize? = nil) {
+    private func publishEarlyResult(_ request: RenderRequest<RenderWork>, result: RenderedImage, probedCameraHDR: HDRSourceInfo??) {
+        let sameFile = request.value.file.standardizedFileURL == file?.standardizedFileURL
+        if let probedCameraHDR, sameFile {
+            probedCameraRAWCache = (request.value.source, request.value.settings.processing.core, probedCameraHDR)
+            rawHDRSource = probedCameraHDR
+        }
+        guard workerActive, scheduler.latest?.id == request.id, sameFile,
+              request.value.source == file.map({ referenceSource($0) }) else { return }
+        let degradedLook = missingFilm || missingMasterRecipe
+        guard request.value.draftEpoch == geometryDraftEpoch,
+              (!degradedLook || request.value.lut == nil) else { return }
+        if request.value.pass == .interactive && request.value.edge != renderPreviewLongEdge { return }
+        clearOpeningPreview()
+        if !request.value.editingGeometry { pendingGeometryPresentation = nil }
+        self.result = result
+        if request.value.settings.geometrySettings.isIdentity {
+            self.sourceNativeSize = CGSize(
+                width: CGFloat(result.nativeWidth ?? result.pixelWidth),
+                height: CGFloat(result.nativeHeight ?? result.pixelHeight)
+            )
+        }
+        if !request.value.settings.isHDREditing {
+            updatingMetadata = true
+            settings.resolveWhiteBalance(result.asShotWhiteBalance)
+            settings.resolveRawNoiseReductionSupport(result.supportsRawNoiseReduction)
+            updatingMetadata = false
+        }
+        if pendingImportEvent {
+            pendingImportEvent = false
+            onUsage(.photoImported)
+        }
+        statusState = request.value.pass == .interactive
+            ? .interactive(result.pixelWidth, result.pixelHeight)
+            : .preview(result.pixelWidth, result.pixelHeight, original: result.isFullResolution)
+    }
+
+    private func finish(_ request: RenderRequest<RenderWork>, neutral: RenderedImage?, result: RenderedImage?, failure: Error?, originalSourceSize: CGSize? = nil, probedCameraHDR: HDRSourceInfo?? = nil) {
         workerActive = false
         if failure == nil {
             acceptedOriginalSource = request.value.source
             if let neutral, let result {
                 exactPreviewCache.store(neutral: neutral, result: result, for: request.value)
             }
+        }
+        if let probedCameraHDR, request.value.file.standardizedFileURL == file?.standardizedFileURL {
+            probedCameraRAWCache = (request.value.source, request.value.settings.processing.core, probedCameraHDR)
+            rawHDRSource = probedCameraHDR
         }
         let completion = scheduler.finish(request)
         let sameFile = request.value.file.standardizedFileURL == file?.standardizedFileURL
@@ -351,12 +469,143 @@ extension EditorModel {
         launchNextRender()
         refreshBusy()
         startProcessingMigrationIfNeeded()
+        if !workerActive && masterRecipePreviewPanelVisible {
+            pumpNextMasterRecipePreview()
+        }
     }
 
     func refreshBusy() {
         busy = workerActive || scheduler.isBusy || viewportResizeWork != nil
         resumeHSLTargetKeys()
         resumeCurveTargetKeys()
+    }
+
+    var currentMasterRecipePreviewKey: MasterRecipePreviewKey? {
+        guard let file else { return nil }
+        return MasterRecipePreviewPlan.makeKey(
+            sourceID: "\(file.standardizedFileURL.path)#\(sourceRevision.uuidString)",
+            settings: geometryPreviewSettings,
+            isRaw: !RenderEngine.isRasterInput(file)
+        )
+    }
+
+    func liveMasterRecipePreview(for recipeID: String) -> NSImage? {
+        // Read `masterRecipePreviews` first so SwiftUI `@Observable` always subscribes to
+        // `\SettingsState.masterRecipePreviews` even on initial mount when `cache.key` is `nil`.
+        guard let live = masterRecipePreviews[recipeID],
+              masterRecipePreviewCache.key == currentMasterRecipePreviewKey else {
+            return nil
+        }
+        return live
+    }
+
+    func setMasterRecipePreviewPanelVisible(_ visible: Bool) {
+        masterRecipePreviewPanelVisible = visible
+        if visible {
+            scheduleMasterRecipePreviews(immediate: true)
+        } else {
+            masterRecipePreviewDebounce?.cancel()
+            masterRecipePreviewDebounce = nil
+            masterRecipePreviewQueue.removeAll()
+            masterRecipePreviewCache.cancelInFlight()
+        }
+    }
+
+    func clearMasterRecipePreviews() {
+        masterRecipePreviewDebounce?.cancel()
+        masterRecipePreviewDebounce = nil
+        masterRecipePreviewQueue.removeAll()
+        masterRecipePreviewBatchKey = nil
+        masterRecipePreviewBatchGeneration = 0
+        masterRecipePreviewCache.clear()
+        if !settingsState.masterRecipePreviews.isEmpty {
+            settingsState.masterRecipePreviews = [:]
+        }
+    }
+
+    func scheduleMasterRecipePreviews(immediate: Bool = false) {
+        masterRecipePreviewDebounce?.cancel()
+        masterRecipePreviewDebounce = nil
+        guard let key = currentMasterRecipePreviewKey else {
+            clearMasterRecipePreviews()
+            return
+        }
+        guard masterRecipePreviewPanelVisible else {
+            if masterRecipePreviewCache.key != key {
+                clearMasterRecipePreviews()
+            }
+            return
+        }
+        guard let batch = masterRecipePreviewCache.prepare(for: key) else {
+            if settingsState.masterRecipePreviews.count != masterRecipePreviewCache.images.count {
+                settingsState.masterRecipePreviews = masterRecipePreviewCache.images
+            }
+            return
+        }
+        if settingsState.masterRecipePreviews.count != masterRecipePreviewCache.images.count {
+            settingsState.masterRecipePreviews = masterRecipePreviewCache.images
+        }
+        masterRecipePreviewBatchKey = key
+        masterRecipePreviewBatchGeneration = batch.generation
+        masterRecipePreviewQueue = batch.pending
+        if immediate {
+            pumpNextMasterRecipePreview()
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.masterRecipePreviewDebounce = nil
+            self.pumpNextMasterRecipePreview()
+        }
+        masterRecipePreviewDebounce = work
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + .milliseconds(MasterRecipePreviewPlan.refreshDebounceMilliseconds),
+            execute: work
+        )
+    }
+
+    func pumpNextMasterRecipePreview() {
+        guard masterRecipePreviewPanelVisible,
+              !masterRecipePreviewRunning,
+              !workerActive,
+              !scheduler.isBusy,
+              !scheduler.interacting,
+              let file,
+              let key = masterRecipePreviewBatchKey,
+              key == currentMasterRecipePreviewKey,
+              masterRecipePreviewCache.generation == masterRecipePreviewBatchGeneration,
+              !masterRecipePreviewQueue.isEmpty else { return }
+        let recipe = masterRecipePreviewQueue.removeFirst()
+        let generation = masterRecipePreviewBatchGeneration
+        let preview = MasterRecipePreviewPlan.previewSettings(from: geometryPreviewSettings, recipe: recipe)
+        let lut = recipe.lutURL()
+        let edge = MasterRecipePreviewPlan.thumbnailLongEdge
+        masterRecipePreviewRunning = true
+        queue.async { [weak self] in
+            guard let self else { return }
+            let rendered: NSImage? = (try? self.ensureEngine(forceRecreate: false)).flatMap { activeEngine in
+                guard let frame = try? activeEngine.render(
+                    file,
+                    settings: preview,
+                    lut: lut,
+                    edge: edge,
+                    interactive: true,
+                    viewportPreview: true,
+                    includeStatistics: false,
+                    includeClipping: false
+                ) else { return nil }
+                return NSImage(cgImage: frame.image, size: NSSize(width: frame.pixelWidth, height: frame.pixelHeight))
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.masterRecipePreviewRunning = false
+                if let rendered,
+                   self.masterRecipePreviewCache.accept(rendered, for: recipe.id, generation: generation, key: key) {
+                    self.settingsState.masterRecipePreviews = self.masterRecipePreviewCache.images
+                }
+                self.pumpNextMasterRecipePreview()
+            }
+        }
     }
 }
 
@@ -615,7 +864,7 @@ extension EditorModel {
             clearDetailTiles()
             return
         }
-        let lut: URL? = (missingFilm || missingMasterRecipe) ? nil : (settings.masterRecipe?.lutURL() ?? selectedFilm?.url)
+        let lut: URL? = (missingFilm || missingMasterRecipe) ? nil : (settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url)
         let expectedFile = file.standardizedFileURL
         let expectedEditRev = editRevision
         let expectedDraftRev = geometryDraftRevision

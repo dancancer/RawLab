@@ -6,7 +6,8 @@ import com.rawlab.android.settings.*
 internal object AdjustmentTransferValues {
     val scalars = setOf(AdjustmentField.STRENGTH, AdjustmentField.EXPOSURE, AdjustmentField.CONTRAST,
         AdjustmentField.HIGHLIGHTS, AdjustmentField.SHADOWS, AdjustmentField.S_CURVE,
-        AdjustmentField.SATURATION, AdjustmentField.SHARPENING, AdjustmentField.BLACK_POINT, AdjustmentField.WHITE_POINT, AdjustmentField.VIBRANCE, AdjustmentField.CLARITY, AdjustmentField.DEHAZE, AdjustmentField.TEXTURE)
+        AdjustmentField.SATURATION, AdjustmentField.SHARPENING, AdjustmentField.BLACK_POINT, AdjustmentField.WHITE_POINT, AdjustmentField.VIBRANCE, AdjustmentField.CLARITY, AdjustmentField.DEHAZE, AdjustmentField.TEXTURE) +
+        AdjustmentField.V5_REFINEMENT_SCALARS
     val effects = AdjustmentField.entries.filter { it.id.startsWith("effects.vignette.") || it.id.startsWith("effects.grain.") }.toSet()
     val scaled = setOf(AdjustmentField.EXPOSURE, AdjustmentField.CONTRAST, AdjustmentField.HIGHLIGHTS,
         AdjustmentField.SHADOWS, AdjustmentField.SATURATION)
@@ -24,6 +25,16 @@ internal object AdjustmentTransferValues {
         AdjustmentField.CLARITY -> settings.clarity.toDouble()
         AdjustmentField.DEHAZE -> settings.dehaze.toDouble()
         AdjustmentField.TEXTURE -> settings.texture.toDouble()
+        AdjustmentField.CALIBRATION_SHADOW_TINT -> settings.calibration.shadowTint.toDouble()
+        AdjustmentField.CALIBRATION_RED_HUE -> settings.calibration.redHue.toDouble()
+        AdjustmentField.CALIBRATION_RED_SATURATION -> settings.calibration.redSaturation.toDouble()
+        AdjustmentField.CALIBRATION_GREEN_HUE -> settings.calibration.greenHue.toDouble()
+        AdjustmentField.CALIBRATION_GREEN_SATURATION -> settings.calibration.greenSaturation.toDouble()
+        AdjustmentField.CALIBRATION_BLUE_HUE -> settings.calibration.blueHue.toDouble()
+        AdjustmentField.CALIBRATION_BLUE_SATURATION -> settings.calibration.blueSaturation.toDouble()
+        AdjustmentField.HALATION_AMOUNT -> settings.filmOptics.halationAmount.toDouble()
+        AdjustmentField.BLOOM_AMOUNT -> settings.filmOptics.bloomAmount.toDouble()
+        AdjustmentField.GRAIN_AMOUNT -> settings.effects.grainAmount.toDouble()
         AdjustmentField.SHARPENING -> settings.sharpening.toDouble()
         else -> field.hslLocation!!.let { (axis, channel) -> settings.hsl.value(axis, channel).toDouble() }
     }
@@ -41,6 +52,16 @@ internal object AdjustmentTransferValues {
         AdjustmentField.CLARITY -> settings.copy(clarity = value.toFloat())
         AdjustmentField.DEHAZE -> settings.copy(dehaze = value.toFloat())
         AdjustmentField.TEXTURE -> settings.copy(texture = value.toFloat())
+        AdjustmentField.CALIBRATION_SHADOW_TINT -> settings.copy(calibration = settings.calibration.copy(shadowTint = value.toFloat()))
+        AdjustmentField.CALIBRATION_RED_HUE -> settings.copy(calibration = settings.calibration.copy(redHue = value.toFloat()))
+        AdjustmentField.CALIBRATION_RED_SATURATION -> settings.copy(calibration = settings.calibration.copy(redSaturation = value.toFloat()))
+        AdjustmentField.CALIBRATION_GREEN_HUE -> settings.copy(calibration = settings.calibration.copy(greenHue = value.toFloat()))
+        AdjustmentField.CALIBRATION_GREEN_SATURATION -> settings.copy(calibration = settings.calibration.copy(greenSaturation = value.toFloat()))
+        AdjustmentField.CALIBRATION_BLUE_HUE -> settings.copy(calibration = settings.calibration.copy(blueHue = value.toFloat()))
+        AdjustmentField.CALIBRATION_BLUE_SATURATION -> settings.copy(calibration = settings.calibration.copy(blueSaturation = value.toFloat()))
+        AdjustmentField.HALATION_AMOUNT -> settings.copy(filmOptics = settings.filmOptics.copy(halationAmount = value.toFloat()))
+        AdjustmentField.BLOOM_AMOUNT -> settings.copy(filmOptics = settings.filmOptics.copy(bloomAmount = value.toFloat()))
+        AdjustmentField.GRAIN_AMOUNT -> settings.copy(effects = settings.effects.copy(grainAmount = value.toFloat()))
         AdjustmentField.SHARPENING -> settings.copy(sharpening = value.toFloat())
         else -> {
             val (axis, channel) = field.hslLocation!!
@@ -164,56 +185,36 @@ internal object AdjustmentTransferValues {
                 throw AdjustmentTransferException(AdjustmentFailure.UNREPRESENTABLE, "detail.denoise.wavelet.preset")
             result = result.copy(denoise = denoise)
         }
-        if (payload.fields.any { it in effects } || payload[AdjustmentField.GRAIN_TONE_CURVE] != null || payload[AdjustmentField.GRAIN_FORMAT_PRESET] != null) {
-            result = result.copy(effects = with(original.effects) {
+        val directEffects = effects - AdjustmentField.GRAIN_AMOUNT
+        if (payload.fields.any { it in directEffects } || payload[AdjustmentField.GRAIN_TONE_CURVE] != null || payload[AdjustmentField.GRAIN_FORMAT_PRESET] != null) {
+            result = result.copy(effects = with(result.effects) {
                 PhotoEffectsSettings(number(AdjustmentField.VIGNETTE_AMOUNT, vignetteAmount), number(AdjustmentField.VIGNETTE_MIDPOINT, vignetteMidpoint),
                     number(AdjustmentField.VIGNETTE_ROUNDNESS, vignetteRoundness), number(AdjustmentField.VIGNETTE_FEATHER, vignetteFeather),
-                    number(AdjustmentField.VIGNETTE_HIGHLIGHTS, vignetteHighlights), number(AdjustmentField.GRAIN_AMOUNT, grainAmount),
+                    number(AdjustmentField.VIGNETTE_HIGHLIGHTS, vignetteHighlights), grainAmount,
                     number(AdjustmentField.GRAIN_SIZE, grainSize), number(AdjustmentField.GRAIN_ROUGHNESS, grainRoughness),
                     grainToneCurve = payload[AdjustmentField.GRAIN_TONE_CURVE]?.text?.let { GrainToneCurve.fromWire(it) } ?: grainToneCurve,
                     grainFormatPreset = payload[AdjustmentField.GRAIN_FORMAT_PRESET]?.text?.let { GrainFormatPreset.fromWire(it) } ?: grainFormatPreset)
             })
         }
-        val calFields = setOf(
-            AdjustmentField.CALIBRATION_SHADOW_TINT, AdjustmentField.CALIBRATION_RED_HUE,
-            AdjustmentField.CALIBRATION_RED_SATURATION, AdjustmentField.CALIBRATION_GREEN_HUE,
-            AdjustmentField.CALIBRATION_GREEN_SATURATION, AdjustmentField.CALIBRATION_BLUE_HUE,
-            AdjustmentField.CALIBRATION_BLUE_SATURATION,
-        )
-        if (payload.fields.any { it in calFields }) {
-            result = result.copy(calibration = with(result.calibration) {
-                CameraCalibrationSettings(
-                    shadowTint = number(AdjustmentField.CALIBRATION_SHADOW_TINT, shadowTint),
-                    redHue = number(AdjustmentField.CALIBRATION_RED_HUE, redHue),
-                    redSaturation = number(AdjustmentField.CALIBRATION_RED_SATURATION, redSaturation),
-                    greenHue = number(AdjustmentField.CALIBRATION_GREEN_HUE, greenHue),
-                    greenSaturation = number(AdjustmentField.CALIBRATION_GREEN_SATURATION, greenSaturation),
-                    blueHue = number(AdjustmentField.CALIBRATION_BLUE_HUE, blueHue),
-                    blueSaturation = number(AdjustmentField.CALIBRATION_BLUE_SATURATION, blueSaturation),
-                )
-            })
-        }
         payload[AdjustmentField.POINT_COLOR]?.pointColor()?.let { result = result.copy(pointColor = it) }
-        payload[AdjustmentField.SELECTIVE_COLOR]?.selectiveColor()?.let { result = result.copy(selectiveColor = it) }
         if (payload[AdjustmentField.BW_ENABLED] != null || payload[AdjustmentField.BW_MIXER] != null) {
             result = result.copy(bwMixer = BwMixerSettings(
                 enabled = boolean(AdjustmentField.BW_ENABLED, result.bwMixer.enabled),
                 mixer = payload[AdjustmentField.BW_MIXER]?.bwMixerWeights() ?: result.bwMixer.mixer,
             ))
         }
-        val opticsFields = setOf(
-            AdjustmentField.HALATION_AMOUNT, AdjustmentField.HALATION_THRESHOLD,
-            AdjustmentField.HALATION_RADIUS, AdjustmentField.HALATION_HUE,
-            AdjustmentField.BLOOM_AMOUNT, AdjustmentField.BLOOM_THRESHOLD, AdjustmentField.BLOOM_RADIUS,
+        val directOpticsFields = setOf(
+            AdjustmentField.HALATION_THRESHOLD, AdjustmentField.HALATION_RADIUS, AdjustmentField.HALATION_HUE,
+            AdjustmentField.BLOOM_THRESHOLD, AdjustmentField.BLOOM_RADIUS,
         )
-        if (payload.fields.any { it in opticsFields }) {
+        if (payload.fields.any { it in directOpticsFields }) {
             result = result.copy(filmOptics = with(result.filmOptics) {
                 FilmOpticsSettings(
-                    halationAmount = number(AdjustmentField.HALATION_AMOUNT, halationAmount),
+                    halationAmount = halationAmount,
                     halationThreshold = number(AdjustmentField.HALATION_THRESHOLD, halationThreshold),
                     halationRadius = number(AdjustmentField.HALATION_RADIUS, halationRadius),
                     halationHue = number(AdjustmentField.HALATION_HUE, halationHue),
-                    bloomAmount = number(AdjustmentField.BLOOM_AMOUNT, bloomAmount),
+                    bloomAmount = bloomAmount,
                     bloomThreshold = number(AdjustmentField.BLOOM_THRESHOLD, bloomThreshold),
                     bloomRadius = number(AdjustmentField.BLOOM_RADIUS, bloomRadius),
                 )

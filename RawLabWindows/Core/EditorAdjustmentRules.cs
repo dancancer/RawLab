@@ -187,8 +187,17 @@ public static class EditorAdjustmentRules
             var beforeAtmosphere = source.Atmosphere ?? new(); var afterAtmosphere = candidate.Atmosphere ?? new();
             if (beforeAtmosphere.Clarity != afterAtmosphere.Clarity) materialized.Add("清晰度");
             if (beforeAtmosphere.Dehaze != afterAtmosphere.Dehaze) materialized.Add("去朦胧");
+            if (beforeAtmosphere.Texture != afterAtmosphere.Texture) materialized.Add("纹理");
             if (!(source.Curve ?? new()).Equals(candidate.Curve ?? new())) materialized.Add("曲线");
             if ((source.ColorGrading ?? new()) != (candidate.ColorGrading ?? new())) materialized.Add("颜色分级");
+            if ((source.CameraCalibration ?? new()) != (candidate.CameraCalibration ?? new())) materialized.Add("相机校准");
+            if ((source.SelectiveColor ?? new()) != (candidate.SelectiveColor ?? new())) materialized.Add("可选颜色");
+            var beforeOptics = source.FilmOptics ?? new(); var afterOptics = candidate.FilmOptics ?? new();
+            if (beforeOptics.HalationAmount != afterOptics.HalationAmount || beforeOptics.HalationThreshold != afterOptics.HalationThreshold ||
+                beforeOptics.HalationRadius != afterOptics.HalationRadius || beforeOptics.HalationHue != afterOptics.HalationHue) materialized.Add("光晕");
+            if (beforeOptics.BloomAmount != afterOptics.BloomAmount || beforeOptics.BloomThreshold != afterOptics.BloomThreshold ||
+                beforeOptics.BloomRadius != afterOptics.BloomRadius) materialized.Add("柔光");
+            if ((source.Effects ?? new()).GrainAmount != (candidate.Effects ?? new()).GrainAmount) materialized.Add("颗粒");
         }
         return new(EditorResetStatus.Ready, result,
             RequiresConfirmationFor(scope, materialized.Count),
@@ -424,8 +433,8 @@ public static class EditorAdjustmentRules
             x.Shadows == y.Shadows && x.Saturation == y.Saturation && x.ToneCurve == y.ToneCurve && x.Sharpening == y.Sharpening &&
             x.WbMode == y.WbMode && x.Temperature == y.Temperature && x.Tint == y.Tint && a.ExposureMode == b.ExposureMode &&
             a.RenderHsl.Values.Select(v => (float)v).SequenceEqual(b.RenderHsl.Values.Select(v => (float)v)) &&
-            a.RenderToneControls == b.RenderToneControls && a.RenderAtmosphere == b.RenderAtmosphere && a.RenderGrading == b.RenderGrading && a.RenderCurve == b.RenderCurve && a.AIDenoiseEnabled == b.AIDenoiseEnabled && a.AIDenoiseStrength == b.AIDenoiseStrength && a.Effects == b.Effects && a.Denoise == b.Denoise && a.DisplayChromaDenoise == b.DisplayChromaDenoise && a.Geometry == b.Geometry && a.Lens == b.Lens &&
-            a.Calibration == b.Calibration && a.PointColor == b.PointColor && a.SelectiveColor == b.SelectiveColor && a.BwMixer == b.BwMixer && a.SharpenV2 == b.SharpenV2 && a.FilmOptics == b.FilmOptics;
+            a.RenderToneControls == b.RenderToneControls && a.RenderAtmosphere == b.RenderAtmosphere && a.RenderGrading == b.RenderGrading && a.RenderCurve == b.RenderCurve && a.AIDenoiseEnabled == b.AIDenoiseEnabled && a.AIDenoiseStrength == b.AIDenoiseStrength && a.RenderEffects == b.RenderEffects && a.Denoise == b.Denoise && a.DisplayChromaDenoise == b.DisplayChromaDenoise && a.Geometry == b.Geometry && a.Lens == b.Lens &&
+            a.RenderCalibration == b.RenderCalibration && a.PointColor == b.PointColor && a.RenderSelectiveColor == b.RenderSelectiveColor && a.BwMixer == b.BwMixer && a.SharpenV2 == b.SharpenV2 && a.RenderFilmOptics == b.RenderFilmOptics;
     }
 
     public static string? CollapsedSummary(EditorAdjustmentTool tool, Adjustments settings, string? lookSummary = null)

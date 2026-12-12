@@ -23,12 +23,13 @@ import com.rawlab.android.settings.WbProbeState
 data class WbProbeActions(
     val state: WbProbeState = WbProbeState(),
     val enabled: (Boolean) -> Unit = {},
-    val sample: (Float, Float) -> Unit = { _, _ -> },
+    /** 第三个参数是整张图此刻的显示长边（屏幕像素），0 表示未知。 */
+    val sample: (Float, Float, Int) -> Unit = { _, _, _ -> },
     val cancel: () -> Unit = {},
     val reject: () -> Unit = {},
 ) {
     fun guarded(current: () -> Boolean) = copy(
-        sample = { x, y -> if (current()) sample(x, y) },
+        sample = { x, y, edge -> if (current()) sample(x, y, edge) },
         cancel = { if (current()) cancel() },
         reject = { if (current()) reject() },
     )

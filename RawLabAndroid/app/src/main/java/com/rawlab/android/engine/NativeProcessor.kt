@@ -133,6 +133,8 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
     private var rasterKey: Triple<String, Long, Long>? = null
     private var raster: DecodedRaster? = null
     private var rasterEdge = -1
+    private var thumbnailRaster: DecodedRaster? = null
+    private var thumbnailRasterEdge = -1
     private var rasterHDRSource: com.rawlab.android.photo.HDRSourceInfo? = null
     private var displayLensMetadata: DisplayLensMetadata? = null
     private data class SurfaceSizeKey(
@@ -444,6 +446,8 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         y: Float,
         windowSize: Int = 3,
         cancellationGeneration: Long = -1L,
+        // 大于 0 时只用来换算取样范围；栅格仍按 edge 解码，避免为一次取样重新解码大图。
+        probeEdge: Int = 0,
     ): WbProbeSample {
         check(handle != 0L) { "Processor is closed" }
         if (!x.isFinite() || !y.isFinite() || x !in 0f..1f || y !in 0f..1f) {
@@ -460,7 +464,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         paramShadow.reset()
         val result = checkNotNull(nativeSampleWbProbe(
             handle, json, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
-            pixels?.pixelFormat ?: 0, edge, x, y, windowSize, cancellationGeneration,
+            pixels?.pixelFormat ?: 0, edge, probeEdge.coerceIn(0, 65535), x, y, windowSize, cancellationGeneration,
         ))
         val availability = WbProbeAvailability.entries.getOrNull(result.availability) ?: WbProbeAvailability.UNAVAILABLE
         return WbProbeSample(availability, result.temperature, result.tint,
@@ -753,6 +757,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
     @Synchronized
     internal fun releaseRasterCache() {
         raster?.close(); raster = null; rasterKey = null; rasterHDRSource = null; rasterEdge = -1
+        thumbnailRaster?.close(); thumbnailRaster = null; thumbnailRasterEdge = -1
         displayLensMetadata = null
         surfaceSizeCache.clear()
         if (handle != 0L) {
@@ -776,6 +781,15 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         }
         displayLensMetadata?.let { nativeSetDisplayLensMetadata(handle, it.names, it.numbers, it.sourceOrientation) }
         val hdr = rasterHDRSource
+        if (shouldUseThumbnailRasterSlot(hdr != null, edge)) {
+            if (thumbnailRaster == null || thumbnailRasterEdge != edge) {
+                val decoded = NativeHDRBridge.decode(input, checkNotNull(hdr), edge).use { DecodedRaster(it.sdrBitmap()) }
+                thumbnailRaster?.close()
+                thumbnailRaster = decoded
+                thumbnailRasterEdge = edge
+            }
+            return checkNotNull(thumbnailRaster)
+        }
         if (raster == null || (hdr != null && rasterEdge != 0 && rasterEdge != edge)) {
             val decoded = if (hdr == null) RasterImageDecoder.decode(input) else {
                 NativeHDRBridge.decode(input, hdr, edge).use { DecodedRaster(it.sdrBitmap()) }
@@ -886,7 +900,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         pixels: Any?, width: Int, height: Int, pixelFormat: Int, x0: Float, y0: Float, x1: Float, y1: Float,
         maxOutputLongEdge: Int, cancellationGeneration: Long): NativeRoiFrame?
     private external fun nativeSampleWbProbe(handle: Long, editStateJson: String, inputPath: String,
-        pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int, x: Float, y: Float,
+        pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int, probeEdge: Int, x: Float, y: Float,
         windowSize: Int, cancellationGeneration: Long): NativeWbProbeResult?
     private external fun nativeSampleHsl(handle: Long, editStateJson: String, inputPath: String,
         pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int, interactive: Boolean,
@@ -929,7 +943,11 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         const val CPU = 0
         const val AUTO = 1
         const val FORCE = 2
+        internal const val THUMBNAIL_RASTER_MAX_EDGE = 256
         init { System.loadLibrary("rawlab-jni") }
+
+        internal fun shouldUseThumbnailRasterSlot(hasHdrGainMap: Boolean, edge: Int): Boolean =
+            hasHdrGainMap && edge in 1..THUMBNAIL_RASTER_MAX_EDGE
 
         fun supportsHardwareBufferDisplay(): Boolean =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && runCatching {
@@ -1196,29 +1214,34 @@ internal fun decodeEmbeddedThumbnailPayload(
 internal fun stage4ProbeSettings(
     settings: EditSettings,
     inputKind: PhotoInputKind,
-): EditSettings = settings.effectiveFor(inputKind).copy(
-    film = "neutral",
-    recipeID = null,
-    strength = 1f,
-    contrast = 1f,
-    toneCurve = 0f,
-    saturation = 1f,
-    effects = com.rawlab.android.settings.PhotoEffectsSettings(),
-    sharpening = 0f,
-    hsl = com.rawlab.android.settings.HslSettings(),
-    blackPoint = 0f,
-    whitePoint = 0f,
-    vibrance = 0f,
-    clarity = 0f,
-    dehaze = 0f,
-    texture = 0f,
-    pointColor = com.rawlab.android.settings.PointColorSettings(),
-    selectiveColor = com.rawlab.android.settings.SelectiveColorSettings(),
-    bwMixer = com.rawlab.android.settings.BwMixerSettings(),
-    sharpenV2 = com.rawlab.android.settings.SharpenV2Settings(),
-    filmOptics = com.rawlab.android.settings.FilmOpticsSettings(),
-    colorGrading = com.rawlab.android.settings.ColorGradingSettings(),
-    curve = com.rawlab.android.settings.ToneCurveSettings(),
-    localMasks = com.rawlab.android.settings.LocalMaskStackSettings(),
-    spotHeal = settings.spotHeal,
-)
+): EditSettings {
+    val effective = settings.effectiveFor(inputKind)
+    return effective.copy(
+        film = "neutral",
+        recipeID = null,
+        masterRecipeSettingsVersion = 3,
+        strength = 1f,
+        contrast = 1f,
+        toneCurve = 0f,
+        saturation = 1f,
+        calibration = effective.renderCalibration,
+        effects = com.rawlab.android.settings.PhotoEffectsSettings(),
+        sharpening = 0f,
+        hsl = com.rawlab.android.settings.HslSettings(),
+        blackPoint = 0f,
+        whitePoint = 0f,
+        vibrance = 0f,
+        clarity = 0f,
+        dehaze = 0f,
+        texture = 0f,
+        pointColor = com.rawlab.android.settings.PointColorSettings(),
+        selectiveColor = com.rawlab.android.settings.SelectiveColorSettings(),
+        bwMixer = com.rawlab.android.settings.BwMixerSettings(),
+        sharpenV2 = com.rawlab.android.settings.SharpenV2Settings(),
+        filmOptics = com.rawlab.android.settings.FilmOpticsSettings(),
+        colorGrading = com.rawlab.android.settings.ColorGradingSettings(),
+        curve = com.rawlab.android.settings.ToneCurveSettings(),
+        localMasks = com.rawlab.android.settings.LocalMaskStackSettings(),
+        spotHeal = settings.spotHeal,
+    )
+}

@@ -98,13 +98,20 @@ private func perTargetSnapshots(root: URL, inputs: [URL], output: URL) throws {
     var missingLook = object
     var missingLookRows = items
     var missingLookSnapshot = missingLookRows[0]["frozen"] as! [String: Any]
-    var recipeSettings = Adjustments(); recipeSettings.applyMasterRecipe(.hamadaDaylightV2)
-    missingLookSnapshot["settings"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(recipeSettings))
+    var v5RecipeSettings = Adjustments(); v5RecipeSettings.applyMasterRecipe(.hamadaDaylightV2)
+    missingLookSnapshot["settings"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(v5RecipeSettings))
+    missingLookRows[0]["frozen"] = missingLookSnapshot; missingLook["items"] = missingLookRows
+    let decodedV5NoLook = try JSONDecoder().decode(MacBatchExportJob.self, from: JSONSerialization.data(withJSONObject: missingLook))
+    try journal.save(decodedV5NoLook)
+    try check(!v5RecipeSettings.requiresLUTFile, "a v5 white-box recipe snapshot can omit a frozen LUT file")
+    var legacyRecipeSettings = v5RecipeSettings
+    legacyRecipeSettings.setTransferRecipe(MasterRecipe.hamadaDaylightV2.id, settingsVersion: 4)
+    missingLookSnapshot["settings"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(legacyRecipeSettings))
     missingLookRows[0]["frozen"] = missingLookSnapshot; missingLook["items"] = missingLookRows
     var lookRejected = false
     do { try journal.save(JSONDecoder().decode(MacBatchExportJob.self, from: JSONSerialization.data(withJSONObject: missingLook))) }
     catch { lookRejected = true }
-    try check(lookRejected, "a recipe snapshot cannot omit its frozen look")
+    try check(lookRejected, "a legacy v4 LUT-backed recipe snapshot cannot omit its frozen look")
     var foreign = resumed
     foreign.items[0].resourceIdentifier = "0:0"
     foreign.items[0].status = .waiting
@@ -767,7 +774,7 @@ private func journalWriteAmplification(root: URL, inputs: [URL], output: URL) th
             case .frozen: return 1
             case .frozenSettings: return 1
             case .processing: return ProcessingIdentity.current.version
-            case .masterRecipeSettings: return 4
+            case .masterRecipeSettings: return 5
             case .hdrProcessing: return maxHDR.processingVersion
             case .hdrRecord: return maxHDR.recordVersion
             case .hdrCameraDevelopment: return HDRCameraDevelopmentSettings().version

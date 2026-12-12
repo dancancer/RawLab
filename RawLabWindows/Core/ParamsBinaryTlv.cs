@@ -844,14 +844,14 @@ internal static class ParamsBinaryTlv
             var curve = settings.RenderCurve;
             var hsl = settings.RenderHsl;
             var geometry = settings.Geometry;
-            var effects = settings.Effects;
+            var effects = settings.RenderEffects;
             var denoise = settings.Denoise;
-            var calibration = settings.Calibration;
+            var calibration = settings.RenderCalibration;
             var pointColor = settings.PointColor;
-            var selectiveColor = settings.SelectiveColor;
+            var selectiveColor = settings.RenderSelectiveColor;
             var bwMixer = settings.BwMixer;
             var sharpenV2 = settings.SharpenV2;
-            var filmOptics = settings.FilmOptics;
+            var filmOptics = settings.RenderFilmOptics;
             var localMasks = settings.LocalMasks.Copy();
             localMasks.Validate();
             var spotHeal = settings.SpotHeal.Copy();

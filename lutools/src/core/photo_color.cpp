@@ -61,16 +61,17 @@ RGB applyHsl(const RGB& pixel, const HslOptions& options) {
     float hue = color.hue;
     const float dh = color.value(options.hue), ds = color.value(options.saturation);
     float dl = color.value(options.lightness);
-    // 近灰色的色相不稳定，避免浮点误差被放大为分色明度跳变。
-    const float colorWeight = std::clamp(delta * 255.f, 0.f, 1.f);
-    dl *= colorWeight * colorWeight * (3 - 2 * colorWeight);
     if (dh == 0 && ds == 0 && dl == 0) return pixel;
     float lightness = color.lightness;
     float saturation = color.saturation;
+    const float baseChroma = (1 - std::abs(2 * lightness - 1)) * std::clamp(saturation, 0.0f, 1.0f);
+    // 按色度平滑建立选色蒙版（0..0.20），并用黑白锚定的比例明度曲线避免低饱和噪点、虚化边缘撕裂及暗高光死切。
+    const float colorWeight = std::clamp(baseChroma * 5.0f, 0.0f, 1.0f);
+    dl *= colorWeight * colorWeight * (3.0f - 2.0f * colorWeight);
+    if (dh == 0 && ds == 0 && dl == 0) return pixel;
     RGB residual;
     if (minimum < 0 || maximum > 1) {
         // HSL 限幅会改变越界像素的无调整基准；只叠加调整量，避免未调整色相边界跳变。
-        const float baseChroma = (1-std::abs(2*lightness-1)) * std::clamp(saturation, 0.0f, 1.0f);
         const float scale = baseChroma / delta;
         const float offset = lightness - baseChroma*.5f;
         residual = RGB(pixel.r - ((pixel.r-minimum)*scale+offset),
@@ -78,7 +79,8 @@ RGB applyHsl(const RGB& pixel, const HslOptions& options) {
     }
     hue = std::fmod(hue + dh*.3f + 360, 360);
     saturation = std::clamp(saturation*(1+ds*.01f), 0.0f, 1.0f);
-    lightness = std::clamp(lightness+dl*.005f, 0.0f, 1.0f);
+    const float lightnessGain = std::exp2(dl * 0.02f);
+    lightness = std::clamp((lightness * lightnessGain) / (lightness * (lightnessGain - 1.0f) + 1.0f), 0.0f, 1.0f);
     const float chroma = (2.0f * std::min(lightness, 1.0f - lightness)) * saturation;
     const float x = chroma*(1-std::abs(std::fmod(hue/60,2)-1));
     const float offset = lightness-chroma*.5f;
