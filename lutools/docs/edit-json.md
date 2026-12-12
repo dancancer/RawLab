@@ -351,7 +351,8 @@ groups, and requires one additional root object:
 The supported versions are `1` (released v0.8.2 RAW/SWT behavior), `2`
 (Bayer VNG and C5 EAW denoising), `3` (v2 RAW/denoise with
 basic controls v3 (`lutools/docs/basic-controls-v3.md` in git history `079a60a7b`)),
-and `4` (v3 with LibRaw AAHD for ordinary three-color Bayer; unreleased, and its
+and `4` (v3 with the noise-adaptive AAHD/VNG dual demosaic for ordinary three-color
+Bayer and capture sharpening; unreleased, and its
 pixels may change until clients switch to it, see
 [processing-version.md](processing-version.md)). All use quality `standard`.
 Unknown members, families, versions or quality values are rejected before

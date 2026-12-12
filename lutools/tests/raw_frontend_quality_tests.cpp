@@ -611,7 +611,19 @@ Json measureFrontEnd(const FrontEnd& front, const GeneratedScenes& generated, co
                                  {"luma_std_018", lumaStd(flatImage, 144, 32, 96, 320)},
                                  {"luma_std_050", lumaStd(flatImage, 272, 32, 96, 320)}};
     result["sharpness"] = std::move(sharpness);
+    // The same band interiors: axis-aligned chroma worms (the AAHD maze texture) in flat high-ISO areas.
+    result["maze"] = {{"axis_005", chromaAxisAnisotropy(flatImage, 16, 32, 96, 320)},
+                      {"axis_018", chromaAxisAnisotropy(flatImage, 144, 32, 96, 320)},
+                      {"axis_050", chromaAxisAnisotropy(flatImage, 272, 32, 96, 320)}};
     return result;
+}
+
+// v4 against the shipped v3 (VNG): mean over the three flat bands of the maze-metric ratio.
+Json mazeVsV3(const Json& v4, const Json& v3) {
+    double sum = 0;
+    for (const char* level : {"axis_005", "axis_018", "axis_050"})
+        sum += v4.at("maze").at(level).get<double>() / v3.at("maze").at(level).get<double>();
+    return {{"maze", {{"axis_ratio", sum / 3}}}};
 }
 
 // Capture sharpening is judged against the same front end without it: MTF50 gain and flat-noise growth.
@@ -642,6 +654,7 @@ Json measureReport() {
         report["front_ends"][front.name] = measureFrontEnd(front, generated, shared, decoder);
     report["front_ends"]["v4_detail"]["vs_v4"] =
         sharpeningVsBase(report["front_ends"]["v4_detail"], report["front_ends"]["v4"]);
+    report["front_ends"]["v4"]["vs_v3"] = mazeVsV3(report["front_ends"]["v4"], report["front_ends"]["v3"]);
     return report;
 }
 
