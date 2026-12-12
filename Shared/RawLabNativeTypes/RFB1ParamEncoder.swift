@@ -651,7 +651,7 @@ public struct RFB1Snapshot: Equatable {
             waveletCoarse: normalize0(Float(w?.coarse ?? 50)),
             hasAiDenoiseBlend: effectiveBlend != nil,
             aiDenoiseBlend: effectiveBlend.map { normalize0(Float(min(1.0, max(0.0, $0)))) } ?? 1.0,
-            hasAiDenoiseMode: true,
+            hasAiDenoiseMode: settings.aiDenoiseMode != .fast,
             aiDenoiseMode: settings.aiDenoiseMode == .quality ? 1 : 0,
             cropX: normalize0(Float(state.geometry.cropX)),
             cropY: normalize0(Float(state.geometry.cropY)),
@@ -1148,10 +1148,8 @@ public enum RFB1ParamEncoder {
                     b.addNull(.aiDenoiseBlend, .f32)
                 }
             }
-            if prev.hasAiDenoiseMode != next.hasAiDenoiseMode || prev.aiDenoiseMode != next.aiDenoiseMode {
-                if next.hasAiDenoiseMode {
-                    b.addU32(.aiDenoiseMode, next.aiDenoiseMode)
-                }
+            if prev.aiDenoiseMode != next.aiDenoiseMode {
+                b.addU32(.aiDenoiseMode, next.aiDenoiseMode)
             }
         }
 

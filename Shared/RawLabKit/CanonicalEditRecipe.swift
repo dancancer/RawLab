@@ -1276,7 +1276,8 @@ public extension Adjustments {
         } else {
             effectiveBlend = nil
         }
-        let effectiveMode: AIDenoiseMode? = isRaster ? nil : (aiDenoiseMode ?? self.aiDenoiseMode)
+        let resolvedMode = aiDenoiseMode ?? self.aiDenoiseMode
+        let effectiveMode: AIDenoiseMode? = (isRaster || resolvedMode == .fast) ? nil : resolvedMode
         return try CanonicalEditRecipe.encodeSDRSessionState(
             state,
             resolved: resolved,

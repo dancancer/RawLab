@@ -312,6 +312,29 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
     NoiseParameters noise;
     bool useCfa = isV2 ? processor->getCfaMetadata(source) : processor->getBayerMetadata(source);
     report.routeReason = isV2 ? "non-CFA or unsupported sensor geometry" : "non-Bayer or unsupported sensor geometry";
+    if (useCfa && isV2) {
+        const bool isXTrans = source.isXTrans();
+        const bool useDualDnRaw = (mode_ == Mode::Quality && !isXTrans);
+        const std::string engine = v2EngineTag(mode_, isXTrans);
+        const auto v2RawKey = rawCacheKeyFromIdentity(sourceId, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop, engine);
+        if (cache.verify(v2RawKey, CacheKind::Raw, source.width, source.height, {}, &report.raw.backend)) {
+            processor.reset();
+            source = {};
+            notify(progress, Phase::Loading, 1, 1);
+            report.route = useDualDnRaw ? "DualDnRaw" : (isXTrans ? "AnselXTrans" : "AnselBayer");
+            report.routeReason.clear();
+            report.rawCacheHit = true;
+            notify(progress, Phase::Raw, 1, 1);
+            validateSource();
+            notify(progress, Phase::Saving, 1, 1);
+            try { cache.prune(uint64_t(8) * 1024 * 1024 * 1024, {v2RawKey}); }
+            catch (const std::filesystem::filesystem_error&) {}
+            releaseResult();
+            lastError.clear();
+            lastBackend = engine + "=" + report.raw.backend;
+            return report;
+        }
+    }
     if (useCfa) {
         const auto sourceStatus = isV2 ? processor->readCfaSource(options, source) : processor->readBayerSource(options, source);
         if (sourceStatus != ErrorCode::Success)

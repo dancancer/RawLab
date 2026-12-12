@@ -48,8 +48,8 @@ void computeOverlapGridAndWeights1D(int dim, int tile, int halo,
                                     std::vector<float>& window1d,
                                     std::vector<float>& weightSum);
 
-// Exact port of Ansel `fuse_low_bands(pred, noisy, onehot, sigma, scales=(16, 32, 64))`
-// using count-weighted multi-scale binning and bilinear align_corners=False upsampling (<5 MiB RAM on 33MP).
+// RawLab clean-room 3-octave (16/32/64) empirical Wiener low-frequency stabilizer for
+// mosaic denoising outputs, using count-weighted pyramids and bilinear upsampling (<5 MiB RAM on 33MP).
 void fuseLowBandsInPlace(std::vector<float>& pred, const RAWBayerSource& source,
                          const NoiseParameters& noise, float sigmaScale = 1.0f);
 

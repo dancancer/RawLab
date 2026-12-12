@@ -1391,13 +1391,13 @@
     "ja": "これはレシピの論理値です。強度は {0} です。一部の範囲はこの強度で換算されます。",
     "zh-Hans": "以下为配方逻辑值；强度为 {0}。部分范围会按此强度换算。"
   },
-  "以下模型仅限非商业用途，各自沿用原作者的许可，不适用 RawLab 的 GPL 许可。": {
-    "de": "Diese Modelle sind nur für nicht-kommerzielle Zwecke bestimmt. Jedes behält die Lizenz seiner ursprünglichen Autoren und unterliegt nicht der GPL-Lizenz von RawLab.",
-    "en": "These models are for noncommercial use only. Each keeps its original authors’ license and is not covered by RawLab’s GPL license.",
-    "es": "Estos modelos son solo para uso no comercial. Cada uno conserva la licencia de sus autores originales y no está cubierto por la licencia GPL de RawLab.",
-    "fr": "Ces modèles sont réservés à un usage non commercial. Chacun conserve la licence de ses auteurs d’origine et n’est pas soumis à la licence GPL de RawLab.",
-    "ja": "以下のモデルは非商用利用のみに許諾されています。それぞれ原作者のライセンスが適用され、RawLab の GPL ライセンスは適用されません。",
-    "zh-Hans": "以下模型仅限非商业用途，各自沿用原作者的许可，不适用 RawLab 的 GPL 许可。"
+  "以下模型各自沿用原作者的许可；其中 DualDn 仅限非商业用途，不适用 RawLab 的 GPL 许可。": {
+    "de": "Jedes Modell behält die Lizenz seiner ursprünglichen Autoren; DualDn ist nur für nicht-kommerzielle Zwecke bestimmt und unterliegt nicht der GPL-Lizenz von RawLab.",
+    "en": "Each model keeps its original authors’ license; DualDn is for noncommercial use only and is not covered by RawLab’s GPL license.",
+    "es": "Cada modelo conserva la licencia de sus autores originales; DualDn es solo para uso no comercial y no está cubierto por la licencia GPL de RawLab.",
+    "fr": "Chaque modèle conserve la licence de ses auteurs d’origine ; DualDn est réservé à un usage non commercial et n’est pas soumis à la licence GPL de RawLab.",
+    "ja": "以下のモデルはそれぞれ原作者のライセンスに従います。DualDn は非商用利用のみに許諾され、RawLab の GPL ライセンスは適用されません。",
+    "zh-Hans": "以下模型各自沿用原作者的许可；其中 DualDn 仅限非商业用途，不适用 RawLab 的 GPL 许可。"
   },
   "以下目标尚未完成本次历史操作，请检查原因后重试。": {
     "de": "Der Verlaufsschritt ist für diese Fotos unvollständig. Prüfe den Grund und versuche es erneut.",
@@ -7007,13 +7007,13 @@
     "ja": "モデルアーカイブの検証に失敗しました。一時ファイルを削除しました。再試行してください。",
     "zh-Hans": "模型压缩包校验失败，已清除临时文件，请重试。"
   },
-  "模型（DualDn、Restormer）仅限非商业用途。": {
-    "de": "Die Modelle (DualDn, Restormer) sind nur für nicht-kommerzielle Zwecke lizenziert.",
-    "en": "Models (DualDn, Restormer) are licensed for noncommercial use only.",
-    "es": "Los modelos (DualDn, Restormer) son solo para uso no comercial.",
-    "fr": "Les modèles (DualDn, Restormer) sont réservés à un usage non commercial.",
-    "ja": "モデル（DualDn、Restormer）は非商用利用のみに許諾されています。",
-    "zh-Hans": "模型（DualDn、Restormer）仅限非商业用途。"
+  "模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。": {
+    "de": "Modelle behalten ihre Lizenzen (Ansel GPL-3.0, NAFNet MIT, DualDn nur nicht-kommerziell).",
+    "en": "Models keep their upstream licenses (Ansel GPL-3.0, NAFNet MIT, DualDn noncommercial only).",
+    "es": "Los modelos mantienen sus licencias (Ansel GPL-3.0, NAFNet MIT, DualDn uso no comercial).",
+    "fr": "Les modèles gardent leurs licences (Ansel GPL-3.0, NAFNet MIT, DualDn non commercial).",
+    "ja": "各モデルは上流ライセンスに従います（Ansel GPL-3.0、NAFNet MIT、DualDn は非商用限定）。",
+    "zh-Hans": "模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。"
   },
   "横向色差": {
     "de": "Laterale chromatische Aberration",

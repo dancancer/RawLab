@@ -54,7 +54,7 @@ internal sealed class AIModelLicenseWindow : Window
         });
         var intro = new TextBlock
         {
-            Text = Loc.Text("以下模型仅限非商业用途，各自沿用原作者的许可，不适用 RawLab 的 GPL 许可。"),
+            Text = Loc.Text("以下模型各自沿用原作者的许可；其中 DualDn 仅限非商业用途，不适用 RawLab 的 GPL 许可。"),
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 6, 0, 0),
         };

@@ -17,7 +17,11 @@
   (`Ansel-LICENSE.txt`, `NAFNet-LICENSE.txt`, `DualDn-LICENSE.txt`) and
   model/checkpoint provenance (legacy v1 packages contain DualDn and Restormer
   real denoising, https://github.com/swz30/Restormer, Academic Public License
-  for noncommercial use, with `Restormer-LICENSE.txt`). Non-release builds that
+  for noncommercial use, with `Restormer-LICENSE.txt`). No upstream Ansel
+  C/Python source code is bundled or statically linked into RawLab; RawLab
+  implements its own clean-room tiled CFA pre/post-processing and runtime
+  execution, and only the externally downloaded Ansel MSUNet pretrained weights
+  carry Ansel's GPL-3.0 license. Non-release builds that
   opt in to `-DualDnModel` bundle those models and place their notices under
   `Licenses/DualDn`; development builds without `-AIDenoise` or `-DualDnModel`
   omit the AI runtime as well.

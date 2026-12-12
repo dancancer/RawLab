@@ -183,7 +183,7 @@
 "从列表移除" = "Eliminar de la lista";
 "从照片库选择" = "Elegir de la biblioteca de fotos";
 "以下为配方逻辑值；强度为 %@。部分范围会按此强度换算。" = "Estos son valores lógicos de la receta; la intensidad es %@. Algunos campos se escalan con esta intensidad.";
-"以下模型仅限非商业用途，各自沿用原作者的许可，不适用 RawLab 的 GPL 许可。" = "Estos modelos son solo para uso no comercial. Cada uno conserva la licencia de sus autores originales y no está cubierto por la licencia GPL de RawLab.";
+"以下模型各自沿用原作者的许可；其中 DualDn 仅限非商业用途，不适用 RawLab 的 GPL 许可。" = "Cada modelo conserva la licencia de sus autores originales; DualDn es solo para uso no comercial y no está cubierto por la licencia GPL de RawLab.";
 "以下目标尚未完成本次历史操作，请检查原因后重试。" = "La operación de historial no se ha completado para estas fotos. Comprueba el motivo y vuelve a intentarlo.";
 "以文件保存的显影为基准，白平衡作相对调整。" = "Usa el revelado guardado como base, con ajustes relativos del balance de blancos.";
 "任务使用的外观文件不可用，请重新创建任务。" = "El archivo de look que usa la tarea no está disponible. Vuelve a crear la tarea.";
@@ -851,7 +851,7 @@
 "检测到外部调色方案更新" = "Actualización externa de ajustes detectada";
 "模型下载地址不安全，已阻止下载。" = "Se bloqueó la descarga desde una URL de modelo no segura.";
 "模型压缩包校验失败，已清除临时文件，请重试。" = "La verificación del archivo comprimido del modelo falló. Se eliminaron los archivos temporales; inténtalo de nuevo.";
-"模型（DualDn、Restormer）仅限非商业用途。" = "Los modelos (DualDn, Restormer) son solo para uso no comercial.";
+"模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。" = "Los modelos mantienen sus licencias (Ansel GPL-3.0, NAFNet MIT, DualDn uso no comercial).";
 "模拟 ISO" = "ISO simulado";
 "横向色差" = "Aberración cromática lateral";
 "横向色差未应用" = "Aberración cromática lateral no corregida";

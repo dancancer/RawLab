@@ -254,15 +254,27 @@ if ($enableAi) {
         # Release packages validate -DualDnModel at build time only and never copy weights into the product.
         if ($bundleAiModel) {
             New-Item -ItemType Directory -Force $aiDestination | Out-Null
-            foreach ($name in @('manifest.json','raw.onnx','isp.onnx','rgb.onnx','DualDn-LICENSE.txt')) { Copy-Item -LiteralPath "$DualDnModel/$name" $aiDestination -Force }
-            foreach ($name in @('blind_rgb.onnx','Restormer-LICENSE.txt')) {
-                if (Test-Path -LiteralPath "$DualDnModel/$name") { Copy-Item -LiteralPath "$DualDnModel/$name" $aiDestination -Force }
+            $aiManifest = Get-Content -LiteralPath "$DualDnModel/manifest.json" -Raw | ConvertFrom-Json
+            $isV2 = ($aiManifest.PSObject.Properties.Name -contains 'format_version') -and ($aiManifest.format_version -eq 2)
+            if ($isV2) {
+                foreach ($name in @('ansel_coarse_bayer.onnx','ansel_coarse_xtrans.onnx','ansel_fine.onnx','raw.onnx','blind_rgb.onnx','Ansel-LICENSE.txt','DualDn-LICENSE.txt','NAFNet-LICENSE.txt')) {
+                    Copy-Item -LiteralPath "$DualDnModel/$name" $aiDestination -Force
+                }
+                # Windows ships ONNX/DirectML only; omit unbundled Apple Core ML resources from the manifest.
+                foreach ($section in @('ansel','dualdn_raw','blind_rgb')) {
+                    if ($aiManifest.PSObject.Properties.Name -contains $section) {
+                        $aiManifest.$section.PSObject.Properties.Remove('coreml')
+                    }
+                }
+            } else {
+                foreach ($name in @('raw.onnx','isp.onnx','rgb.onnx','DualDn-LICENSE.txt')) { Copy-Item -LiteralPath "$DualDnModel/$name" $aiDestination -Force }
+                foreach ($name in @('blind_rgb.onnx','Restormer-LICENSE.txt')) {
+                    if (Test-Path -LiteralPath "$DualDnModel/$name") { Copy-Item -LiteralPath "$DualDnModel/$name" $aiDestination -Force }
+                }
+                $aiManifest.PSObject.Properties.Remove('coreml')
+                if ($aiManifest.PSObject.Properties.Name -contains 'blind_rgb') { $aiManifest.blind_rgb.PSObject.Properties.Remove('coreml') }
             }
-            # Windows ships ONNX/DirectML only; omit unbundled Apple resources from the manifest.
-            $aiManifest = Get-Content -LiteralPath "$aiDestination/manifest.json" -Raw | ConvertFrom-Json
-            $aiManifest.PSObject.Properties.Remove('coreml')
-            if ($aiManifest.PSObject.Properties.Name -contains 'blind_rgb') { $aiManifest.blind_rgb.PSObject.Properties.Remove('coreml') }
-            $aiManifest | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath "$aiDestination/manifest.json" -Encoding utf8
+            [System.IO.File]::WriteAllText((Join-Path $aiDestination 'manifest.json'), ($aiManifest | ConvertTo-Json -Depth 100), [System.Text.UTF8Encoding]::new($false))
             Invoke-Checked $probe @('--validate',$aiDestination)
         }
     }
@@ -292,8 +304,10 @@ if ($enableAi) {
     New-Item -ItemType Directory -Force $aiLicenses | Out-Null
     if ($bundleAiModel) {
         Copy-Item -LiteralPath "$DualDnModel/DualDn-LICENSE.txt" "$aiLicenses/LICENSE" -Force
-        if (Test-Path -LiteralPath "$DualDnModel/Restormer-LICENSE.txt") {
-            Copy-Item -LiteralPath "$DualDnModel/Restormer-LICENSE.txt" $aiLicenses -Force
+        foreach ($extraLicense in @('Ansel-LICENSE.txt','NAFNet-LICENSE.txt','Restormer-LICENSE.txt')) {
+            if (Test-Path -LiteralPath "$DualDnModel/$extraLicense") {
+                Copy-Item -LiteralPath "$DualDnModel/$extraLicense" $aiLicenses -Force
+            }
         }
     }
     Copy-Item -LiteralPath "$OnnxRuntimeRoot/LICENSE" "$aiLicenses/ONNX-Runtime-LICENSE" -Force

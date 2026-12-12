@@ -306,7 +306,7 @@ public struct Adjustments: Equatable, Codable {
     }
 
     public var neutralSettings: Adjustments {
-        if isHDREditing { var n = self; n.hdr?.reset(); n.hdrCameraAIEnabled = false; return n }
+        if isHDREditing { var n = self; n.hdr?.reset(); n.hdrCameraAIEnabled = false; n.aiDenoiseMode = .fast; return n }
         var n = Adjustments(); n.processing = processing; n.rawDetail = rawDetail; n.x3fMode = x3fMode; return n
     }
     public var neutralGeometrySettings: Adjustments {
@@ -557,7 +557,7 @@ public struct Adjustments: Equatable, Codable {
             for p in group.parameters where p.hdrKeyPath != nil { set(p, to: p.spec(for: self).defaultValue) }
             if group == .tone { hdr?.toneSettings.curve = ToneCurveSettings() }
             if group == .color { hdr?.colorSettings = HDRColorSettings() }
-            if group == .detail { hdrCameraAIEnabled = false }
+            if group == .detail { hdrCameraAIEnabled = false; aiDenoiseMode = .fast }
             if group == .geometry { hdr?.geometry = GeometrySettings() }
             return
         }
@@ -579,7 +579,7 @@ public struct Adjustments: Equatable, Codable {
         if isHDREditing {
             return group.parameters.filter { $0.hdrKeyPath != nil }.allSatisfy { $0.value(from: self) == $0.spec(for: self).defaultValue }
                 && (group != .geometry || geometrySettings.isIdentity) && (group != .tone || editingCurveSettings.isDefault)
-                && (group != .color || (hdr?.colorSettings.isDefault ?? true)) && (group != .detail || !hdrCameraAIEnabled)
+                && (group != .color || (hdr?.colorSettings.isDefault ?? true)) && (group != .detail || (!hdrCameraAIEnabled && aiDenoiseMode == .fast))
         }
         return group.parameters.allSatisfy { self[keyPath: $0.spec.keyPath] == $0.spec(for: self).defaultValue }
             && (group != .input || exposureMode == .preview) && (group != .tone || curveSettings.isDefault)
@@ -619,7 +619,7 @@ public struct Adjustments: Equatable, Codable {
         }
     }
     public mutating func resetAll() {
-        if isHDREditing { hdr?.reset(); hdrCameraAIEnabled = false; return }
+        if isHDREditing { hdr?.reset(); hdrCameraAIEnabled = false; aiDenoiseMode = .fast; return }
         let (h, hAI, d, p, x, c, n) = (hdr, hdrCameraAI, proRAWDecodeVersion, processing, x3fMode, asShotWhiteBalance, supportsRawNoiseReduction)
         let detail = rawDetail
         self = Adjustments(); hdr = h; hdrCameraAI = hAI; proRAWDecodeVersion = d; processing = p; rawDetail = detail; x3fMode = x

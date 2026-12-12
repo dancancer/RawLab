@@ -757,9 +757,9 @@
       ],
       "source": "以下为配方逻辑值；强度为 {0}。部分范围会按此强度换算。"
     },
-    "以下模型仅限非商业用途，各自沿用原作者的许可，不适用 RawLab 的 GPL 许可。": {
+    "以下模型各自沿用原作者的许可；其中 DualDn 仅限非商业用途，不适用 RawLab 的 GPL 许可。": {
       "formats": [],
-      "source": "以下模型仅限非商业用途，各自沿用原作者的许可，不适用 RawLab 的 GPL 许可。"
+      "source": "以下模型各自沿用原作者的许可；其中 DualDn 仅限非商业用途，不适用 RawLab 的 GPL 许可。"
     },
     "以文件保存的显影为基准，白平衡作相对调整。": {
       "formats": [],
@@ -3315,9 +3315,9 @@
       "formats": [],
       "source": "模型压缩包校验失败，已清除临时文件，请重试。"
     },
-    "模型（DualDn、Restormer）仅限非商业用途。": {
+    "模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。": {
       "formats": [],
-      "source": "模型（DualDn、Restormer）仅限非商业用途。"
+      "source": "模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。"
     },
     "横向色差": {
       "formats": [],

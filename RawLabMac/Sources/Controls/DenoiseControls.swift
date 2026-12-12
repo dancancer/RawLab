@@ -205,7 +205,7 @@ struct MacAIDenoiseControls: View {
                                  AIModelPackageError.formatMegabytes(downloadBytes)))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("denoise.ai.model.notInstalled")
-                Text(L10n.text("模型（DualDn、Restormer）仅限非商业用途。"))
+                Text(L10n.text("模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。"))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("denoise.ai.model.licenseNotice")
                 ViewThatFits(in: .horizontal) {
@@ -289,7 +289,7 @@ struct MacAIDenoiseControls: View {
                 Text(L10n.format("尚未下载 AI 降噪模型（约 %@ MB）。",
                                  AIModelPackageError.formatMegabytes(downloadBytes)))
                     .fixedSize(horizontal: false, vertical: true)
-                Text(L10n.text("模型（DualDn、Restormer）仅限非商业用途。"))
+                Text(L10n.text("模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。"))
                     .fixedSize(horizontal: false, vertical: true)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
@@ -325,7 +325,7 @@ struct MacAIDenoiseControls: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("denoise.ai.model.error")
-                Text(L10n.text("模型（DualDn、Restormer）仅限非商业用途。"))
+                Text(L10n.text("模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。"))
                     .fixedSize(horizontal: false, vertical: true)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
@@ -403,7 +403,7 @@ struct MacAIModelLicenseSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.text("AI 降噪模型许可")).font(.headline)
-            Text(L10n.text("以下模型仅限非商业用途，各自沿用原作者的许可，不适用 RawLab 的 GPL 许可。"))
+            Text(L10n.text("以下模型各自沿用原作者的许可；其中 DualDn 仅限非商业用途，不适用 RawLab 的 GPL 许可。"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

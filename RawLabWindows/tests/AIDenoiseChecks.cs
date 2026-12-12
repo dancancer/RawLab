@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.Json;
 using System.Windows.Media.Imaging;
 using RawLab.Windows;
 
@@ -19,9 +20,25 @@ internal static class AIDenoiseChecks
         using var progress=new AIPreparation((phase,done,total)=>phases.Add((phase,done,total)));
         engine.PrepareAI(raw,settings,progress);
         check(phases.Where(v=>v.Phase is 2 or 3).All(v=>v.Done==1 && v.Total==1),"Prepared Windows AI cache is reused");
-        const string rgbBackend="ISP:CPU/RGB:DirectML";
-        var expected=engine.LastAIBackend.StartsWith("SceneRGB=") ? "SceneRGB=DirectML" : $"RAW=DirectML; RGB={rgbBackend}";
-        check(engine.LastAIBackend==expected,"Windows GPU inference truthfully reports actual AI producers: "+engine.LastAIBackend);
+        bool isV2 = false;
+        using (var manifestDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(model, "manifest.json"))))
+        {
+            isV2 = manifestDoc.RootElement.TryGetProperty("format_version", out var ver) && ver.GetInt32() == 2;
+        }
+        bool isSceneRgb = engine.LastAIBackend.StartsWith("SceneRGB=");
+        if (isV2)
+        {
+            var validV2 = isSceneRgb
+                ? engine.LastAIBackend == "SceneRGB=DirectML"
+                : engine.LastAIBackend is "ansel-bayer=DirectML" or "ansel-xtrans=DirectML" or "dualdn-raw=DirectML";
+            check(validV2, "Windows v2 GPU inference truthfully reports actual AI producers: " + engine.LastAIBackend);
+        }
+        else
+        {
+            const string rgbBackend = "ISP:CPU/RGB:DirectML";
+            var expected = isSceneRgb ? "SceneRGB=DirectML" : $"RAW=DirectML; RGB={rgbBackend}";
+            check(engine.LastAIBackend == expected, "Windows GPU inference truthfully reports actual AI producers: " + engine.LastAIBackend);
+        }
         check(double.IsFinite(engine.AutoExposure(raw,settings)),"Auto exposure reads the selected AI backend cache");
         var a=engine.RenderPreview(raw,settings,null,512,false,false,false).Result;
         settings.Denoise=DenoiseSettings.Clean;settings.DisplayChromaDenoise=2;
@@ -40,8 +57,19 @@ internal static class AIDenoiseChecks
             check(x.Length==y.Length && x.Zip(y).All(p=>Math.Abs(p.First-p.Second)<=2),"Windows native preview/export share prepared AI result");
         } finally { if(File.Exists(output))File.Delete(output); }
         settings.Set(Parameter.Temperature,4500);
-        try { engine.RenderPreview(raw,settings,null,512,false,false,false);throw new Exception("Missing WB cache rendered silently"); }
-        catch(AINotReadyException) { check(true,"Changed white balance requires its RGB result"); }
+        if (isV2 && !isSceneRgb)
+        {
+            _ = engine.RenderPreview(raw, settings, null, 512, false, false, false).Result;
+            check(true, "Windows v2 CFA cache is white-balance independent");
+            settings.AIDenoiseMode = "quality";
+            try { engine.RenderPreview(raw, settings, null, 512, false, false, false); throw new Exception("Missing quality-mode v2 cache rendered silently"); }
+            catch (AINotReadyException) { check(true, "Switching v2 mode requires its own prepared cache"); }
+        }
+        else
+        {
+            try { engine.RenderPreview(raw,settings,null,512,false,false,false);throw new Exception("Missing WB cache rendered silently"); }
+            catch(AINotReadyException) { check(true,"Changed white balance requires its RGB result"); }
+        }
     }
     private static byte[] Pixels(BitmapSource image)
     {

@@ -1057,6 +1057,7 @@ public enum AdjustmentTransfer {
         let saved = committed ?? PhotoEditState(settings: defaults, filmID: context.neutralFilmID)
         guard snapshot.settings.hdr == saved.settings.hdr, snapshot.settings.processing == saved.settings.processing,
               snapshot.settings.aiDenoiseEnabled == saved.settings.aiDenoiseEnabled,
+              snapshot.settings.aiDenoiseMode == saved.settings.aiDenoiseMode,
               snapshot.settings.recipeSettingsVersion == saved.settings.recipeSettingsVersion,
               snapshot.settings.waveletNoiseReduction == saved.settings.waveletNoiseReduction,
               snapshot.settings.chromaNoiseReduction == saved.settings.chromaNoiseReduction,

@@ -159,6 +159,10 @@
       "formats": [],
       "source": "AI 降噪已取消。"
     },
+    "AI 降噪开启时不生效。": {
+      "formats": [],
+      "source": "AI 降噪开启时不生效。"
+    },
     "AI 降噪强度": {
       "formats": [],
       "source": "AI 降噪强度"
@@ -444,6 +448,10 @@
     "RAW 照片": {
       "formats": [],
       "source": "RAW 照片"
+    },
+    "RAW 细节优化": {
+      "formats": [],
+      "source": "RAW 细节优化"
     },
     "RAW 降噪": {
       "formats": [],
@@ -787,9 +795,9 @@
       ],
       "source": "以下为配方逻辑值；强度为 {0}。部分范围会按此强度换算。"
     },
-    "以下模型仅限非商业用途，各自沿用原作者的许可，不适用 RawLab 的 GPL 许可。": {
+    "以下模型各自沿用原作者的许可；其中 DualDn 仅限非商业用途，不适用 RawLab 的 GPL 许可。": {
       "formats": [],
-      "source": "以下模型仅限非商业用途，各自沿用原作者的许可，不适用 RawLab 的 GPL 许可。"
+      "source": "以下模型各自沿用原作者的许可；其中 DualDn 仅限非商业用途，不适用 RawLab 的 GPL 许可。"
     },
     "以下目标尚未完成本次历史操作，请检查原因后重试。": {
       "formats": [],
@@ -1570,6 +1578,10 @@
     "处理 v3": {
       "formats": [],
       "source": "处理 v3"
+    },
+    "处理 v4": {
+      "formats": [],
+      "source": "处理 v4"
     },
     "处理失败：%@": {
       "formats": [
@@ -2396,6 +2408,10 @@
     "恢复采样半径": {
       "formats": [],
       "source": "恢复采样半径"
+    },
+    "恢复镜头和传感器损失的细节，让焦内更清晰。": {
+      "formats": [],
+      "source": "恢复镜头和传感器损失的细节，让焦内更清晰。"
     },
     "恢复阴影、中间调、高光、全局、融合和平衡的默认值？": {
       "formats": [],
@@ -3573,9 +3589,9 @@
       "formats": [],
       "source": "模型压缩包校验失败，已清除临时文件，请重试。"
     },
-    "模型（DualDn、Restormer）仅限非商业用途。": {
+    "模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。": {
       "formats": [],
-      "source": "模型（DualDn、Restormer）仅限非商业用途。"
+      "source": "模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。"
     },
     "模拟 ISO": {
       "formats": [],
@@ -6058,22 +6074,6 @@
     "默认降噪设置": {
       "formats": [],
       "source": "默认降噪设置"
-    },
-    "处理 v4": {
-      "formats": [],
-      "source": "处理 v4"
-    },
-    "RAW 细节优化": {
-      "formats": [],
-      "source": "RAW 细节优化"
-    },
-    "恢复镜头和传感器损失的细节，让焦内更清晰。": {
-      "formats": [],
-      "source": "恢复镜头和传感器损失的细节，让焦内更清晰。"
-    },
-    "AI 降噪开启时不生效。": {
-      "formats": [],
-      "source": "AI 降噪开启时不生效。"
     }
   },
   "overrides": {},

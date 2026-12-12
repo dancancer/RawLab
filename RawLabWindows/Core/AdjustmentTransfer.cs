@@ -194,6 +194,7 @@ public static class AdjustmentTransfer
         var saved = AdjustmentTransferValues.Values(committed, context);
         if (!snapshot.Identity.SameFile(committed.Identity) || snapshot.Settings.Processing != committed.Settings.Processing ||
             snapshot.Settings.HDR != committed.Settings.HDR || snapshot.Settings.AIDenoiseEnabled != committed.Settings.AIDenoiseEnabled ||
+            snapshot.Settings.AIDenoiseMode != committed.Settings.AIDenoiseMode ||
             snapshot.Settings.HDRCameraAIEnabled != committed.Settings.HDRCameraAIEnabled ||
             snapshot.Settings.MasterRecipeSettingsVersion != committed.Settings.MasterRecipeSettingsVersion ||
             live.Count != saved.Count || live.Any(pair => !saved.TryGetValue(pair.Key, out var value) || !Same(pair.Value, value)))

@@ -453,9 +453,9 @@ def export_ansel_msunet(out_root: Path, ansel_src: Path, ansel_weights: Path, ex
         ], dim=1)
         x_fine = torch.cat([
             torch.rand((1, 1, 480, 480), generator=g) * 0.5 + 0.01,
+            torch.rand((1, 3, 480, 480), generator=g),
             torch.rand((1, 1, 480, 480), generator=g) * 0.04 + 0.002,
             torch.rand((1, 3, 480, 480), generator=g) * 0.5 + 0.01,
-            torch.rand((1, 3, 480, 480), generator=g),
         ], dim=1)
         graphs = {}
         graphs["coarse_bayer"] = export_one_graph(

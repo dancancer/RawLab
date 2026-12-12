@@ -370,7 +370,7 @@ internal static class CanonicalEditRecipe
                     Wavelet: includeDenoise
                         ? new WaveletPayload(denoise.Enabled, denoise.Luma, denoise.Chroma, denoise.Coarse)
                         : null,
-                    AiDenoiseMode: includeSessionState && !isRaster
+                    AiDenoiseMode: includeSessionState && !isRaster && string.Equals(settings.AIDenoiseMode, "quality", StringComparison.Ordinal)
                         ? settings.AIDenoiseMode
                         : null),
                 LensCorrection: new LensCorrectionPayload(

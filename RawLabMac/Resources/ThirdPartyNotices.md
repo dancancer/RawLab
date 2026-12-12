@@ -74,12 +74,14 @@ This software is based in part on the work of the Independent JPEG Group.
 
 The optional AI denoise model packages (`rawlab-ai-denoise-v2` with Ansel MSUNet,
 NAFNet, and DualDn RAW-Only, plus legacy `rawlab-dualdn-v1` with DualDn and
-Restormer) retain the original trained weights. Local changes export fixed-size
-ONNX/Core ML graphs and add tiled execution and a scene-linear bridge in RawLab.
-The model manifest records source and weight checksums. Ansel MSUNet (GPL-3.0),
-NAFNet (MIT), DualDn (CC BY-NC 4.0), and Restormer (Academic Public License)
-retain their respective upstream licenses; DualDn and Restormer are noncommercial
-and are not relicensed under RawLab's license.
+Restormer) retain the original trained weights. No upstream Ansel C/Python source
+code is bundled or statically linked into RawLab; RawLab implements its own
+clean-room tiled CFA pre/post-processing and runtime execution, and only the
+externally downloaded Ansel MSUNet pretrained weights carry Ansel's GPL-3.0
+license. The model manifest records source and weight checksums. Ansel MSUNet
+(GPL-3.0), NAFNet (MIT), DualDn (CC BY-NC 4.0), and Restormer (Academic Public
+License) retain their respective upstream licenses; DualDn and Restormer are
+noncommercial and are not relicensed under RawLab's license.
 Apple Silicon release builds ship ONNX Runtime 1.23.2 (with its notices under
 `DualDn/`) and `ai-model-catalog.json`, and do not distribute the model weights;
 users trigger an explicit in-app download on demand, and the downloaded package

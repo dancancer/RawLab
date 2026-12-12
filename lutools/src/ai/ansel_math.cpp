@@ -208,6 +208,61 @@ void computeOverlapGridAndWeights1D(int dim, int tile, int halo,
     }
 }
 
+namespace {
+
+// Empirical Wiener stabilization on the coarsest (64x) mosaic mean plane:
+// anchors flat low-frequency regions to the unbiased noisy mean while preserving
+// denoised structure wherever local contrast exceeds the expected noise variance.
+void stabilizeCoarseFloor(const float* noisyMean, const float* predMean,
+                          int width, int height, float floorNoiseVar,
+                          float* scratchBlur, float* scratchSq, float* stabilizedOut) noexcept {
+    constexpr float kExcessThreshold = 2.5f;
+    const size_t count = size_t(width) * size_t(height);
+    blur3x3Replicate(noisyMean, width, height, scratchBlur);
+    for (size_t i = 0; i < count; ++i) {
+        const float residual = noisyMean[i] - scratchBlur[i];
+        scratchSq[i] = residual * residual;
+    }
+    blur3x3Replicate(scratchSq, width, height, scratchBlur);
+    for (size_t i = 0; i < count; ++i) {
+        const float signalPower = std::max(0.0f, scratchBlur[i] - kExcessThreshold * floorNoiseVar);
+        const float wienerGain = signalPower / (signalPower + floorNoiseVar + 1e-20f);
+        stabilizedOut[i] = wienerGain * predMean[i] + (1.0f - wienerGain) * noisyMean[i];
+    }
+}
+
+// Empirical Wiener octave-band blend between the denoised and noisy detail bands
+// relative to the 2x-upsampled parent scale.
+void blendWienerOctaveBand(const float* noisyMean, const float* predMean,
+                           const float* parentNoisy, const float* parentPred, const float* parentFused,
+                           int parentW, int parentH, float bandNoiseVar,
+                           float* upPred, float* upNoisy, float* upFused,
+                           float* scratchSq, float* scratchBlur, float* fusedOut) noexcept {
+    constexpr float kExcessThreshold = 2.5f;
+    const int fineW = parentW * 2;
+    const int fineH = parentH * 2;
+    const size_t count = size_t(fineW) * size_t(fineH);
+    upsample2xBilinear(parentPred, parentW, parentH, upPred);
+    upsample2xBilinear(parentNoisy, parentW, parentH, upNoisy);
+    upsample2xBilinear(parentFused, parentW, parentH, upFused);
+    for (size_t i = 0; i < count; ++i) {
+        const float predBand = predMean[i] - upPred[i];
+        const float noisyBand = noisyMean[i] - upNoisy[i];
+        const float diff = predBand - noisyBand;
+        scratchSq[i] = diff * diff;
+    }
+    blur3x3Replicate(scratchSq, fineW, fineH, scratchBlur);
+    for (size_t i = 0; i < count; ++i) {
+        const float predBand = predMean[i] - upPred[i];
+        const float noisyBand = noisyMean[i] - upNoisy[i];
+        const float localExcessVar = std::max(0.0f, scratchBlur[i] - kExcessThreshold * bandNoiseVar);
+        const float wienerGain = bandNoiseVar / (bandNoiseVar + localExcessVar + 1e-20f);
+        fusedOut[i] = upFused[i] + wienerGain * predBand + (1.0f - wienerGain) * noisyBand;
+    }
+}
+
+} // namespace
+
 void fuseLowBandsInPlace(std::vector<float>& pred, const RAWBayerSource& source,
                          const NoiseParameters& noise, float sigmaScale) {
     const int W = source.width;
@@ -226,135 +281,97 @@ void fuseLowBandsInPlace(std::vector<float>& pred, const RAWBayerSource& source,
     const size_t p32 = size_t(h32) * size_t(w32);
     const size_t p64 = size_t(h64) * size_t(w64);
 
-    std::vector<float> M16(3 * p16, 0.0f), D16(3 * p16, 0.0f), C16(3 * p16, 0.0f);
+    // Build 16x per-channel count-weighted averages of the noisy and denoised mosaics.
+    std::vector<float> noisy16(3 * p16, 0.0f), pred16(3 * p16, 0.0f), count16(3 * p16, 0.0f);
     std::array<double, 3> sumVar{0.0, 0.0, 0.0};
-    std::array<double, 3> totalCnt{0.0, 0.0, 0.0};
-    const double s2Scale = double(sigmaScale) * double(sigmaScale);
+    std::array<double, 3> totalSamples{0.0, 0.0, 0.0};
+    const double varScale = double(sigmaScale) * double(sigmaScale);
 
     for (int by = 0; by < h16; ++by) {
         for (int bx = 0; bx < w16; ++bx) {
-            float sm[3] = {0, 0, 0}, sd[3] = {0, 0, 0}, sc[3] = {0, 0, 0};
+            float sumNoisy[3] = {0, 0, 0}, sumPred[3] = {0, 0, 0}, sumCnt[3] = {0, 0, 0};
             for (int dy = 0; dy < 16; ++dy) {
-                const int y = by * 16 + dy;
-                const int sy = reflectPhaseIndex(y, H, period);
+                const int sy = reflectPhaseIndex(by * 16 + dy, H, period);
                 const size_t row = size_t(sy) * size_t(W);
                 for (int dx = 0; dx < 16; ++dx) {
-                    const int x = bx * 16 + dx;
-                    const int sx = reflectPhaseIndex(x, W, period);
+                    const int sx = reflectPhaseIndex(bx * 16 + dx, W, period);
                     const int rawCh = cfaRawChannelAt(source, sy, sx);
                     const int c = source.isXTrans() ? rawCh : (rawCh == 3 ? 1 : rawCh);
                     const float black = source.black[rawCh];
                     const float invRange = 1.0f / (source.white - black);
-                    const float noisy = (float(source.pixels[row + size_t(sx)]) - black) * invRange;
-                    const float denoised = pred[row + size_t(sx)];
-                    sm[c] += noisy;
-                    sd[c] += denoised;
-                    sc[c] += 1.0f;
-                    const double var = std::max(double(noise.k) * std::max(double(noisy), 0.0) + double(noise.b), 1e-10) * s2Scale;
-                    sumVar[c] += var;
-                    totalCnt[c] += 1.0;
+                    const float noisyVal = (float(source.pixels[row + size_t(sx)]) - black) * invRange;
+                    const float predVal = pred[row + size_t(sx)];
+                    sumNoisy[c] += noisyVal;
+                    sumPred[c] += predVal;
+                    sumCnt[c] += 1.0f;
+                    const double sampleVar =
+                        std::max(double(noise.k) * std::max(double(noisyVal), 0.0) + double(noise.b), 1e-10) * varScale;
+                    sumVar[c] += sampleVar;
+                    totalSamples[c] += 1.0;
                 }
             }
             const size_t idx = size_t(by) * size_t(w16) + size_t(bx);
             for (int c = 0; c < 3; ++c) {
-                const float n = std::max(sc[c], 1.0f);
-                M16[size_t(c) * p16 + idx] = sm[c] / n;
-                D16[size_t(c) * p16 + idx] = sd[c] / n;
-                C16[size_t(c) * p16 + idx] = sc[c];
+                const float denom = std::max(sumCnt[c], 1.0f);
+                noisy16[size_t(c) * p16 + idx] = sumNoisy[c] / denom;
+                pred16[size_t(c) * p16 + idx] = sumPred[c] / denom;
+                count16[size_t(c) * p16 + idx] = sumCnt[c];
             }
         }
     }
 
-    std::vector<float> M32(3 * p32), D32(3 * p32), C32(3 * p32);
-    std::vector<float> M64(3 * p64), D64(3 * p64), C64(3 * p64);
+    std::vector<float> noisy32(3 * p32), pred32(3 * p32), count32(3 * p32);
+    std::vector<float> noisy64(3 * p64), pred64(3 * p64), count64(3 * p64);
     for (int c = 0; c < 3; ++c) {
-        downsample2xWeighted(M16.data() + size_t(c) * p16, C16.data() + size_t(c) * p16, w16, h16,
-                             M32.data() + size_t(c) * p32, C32.data() + size_t(c) * p32);
-        downsample2xWeighted(D16.data() + size_t(c) * p16, C16.data() + size_t(c) * p16, w16, h16,
-                             D32.data() + size_t(c) * p32, C32.data() + size_t(c) * p32);
-        downsample2xWeighted(M32.data() + size_t(c) * p32, C32.data() + size_t(c) * p32, w32, h32,
-                             M64.data() + size_t(c) * p64, C64.data() + size_t(c) * p64);
-        downsample2xWeighted(D32.data() + size_t(c) * p32, C32.data() + size_t(c) * p32, w32, h32,
-                             D64.data() + size_t(c) * p64, C64.data() + size_t(c) * p64);
+        downsample2xWeighted(noisy16.data() + size_t(c) * p16, count16.data() + size_t(c) * p16, w16, h16,
+                             noisy32.data() + size_t(c) * p32, count32.data() + size_t(c) * p32);
+        downsample2xWeighted(pred16.data() + size_t(c) * p16, count16.data() + size_t(c) * p16, w16, h16,
+                             pred32.data() + size_t(c) * p32, count32.data() + size_t(c) * p32);
+        downsample2xWeighted(noisy32.data() + size_t(c) * p32, count32.data() + size_t(c) * p32, w32, h32,
+                             noisy64.data() + size_t(c) * p64, count64.data() + size_t(c) * p64);
+        downsample2xWeighted(pred32.data() + size_t(c) * p32, count32.data() + size_t(c) * p32, w32, h32,
+                             pred64.data() + size_t(c) * p64, count64.data() + size_t(c) * p64);
     }
 
     const double totalPixels = double(H64) * double(W64);
-    std::array<float, 3> s2{}, dens{};
+    std::array<float, 3> meanVar{}, cfaDensity{};
     for (int c = 0; c < 3; ++c) {
-        s2[c] = float(sumVar[c] / std::max(totalCnt[c], 1.0));
-        dens[c] = float(std::max(totalCnt[c], 1.0) / totalPixels);
+        meanVar[c] = float(sumVar[c] / std::max(totalSamples[c], 1.0));
+        cfaDensity[c] = float(std::max(totalSamples[c], 1.0) / totalPixels);
     }
 
-    constexpr float T = 2.5f;
     std::vector<float> delta16(3 * p16);
-    std::vector<float> blurBuf(p16), sqBuf(p16), upD(p16), upM(p16), upFused(p16), fused64(p64), fused32(p32);
+    std::vector<float> scratchBlur(p16), scratchSq(p16), upPred(p16), upNoisy(p16), upFused(p16);
+    std::vector<float> fused64(p64), fused32(p32), fused16(p16);
 
     for (int c = 0; c < 3; ++c) {
-        const float* m64 = M64.data() + size_t(c) * p64;
-        const float* d64 = D64.data() + size_t(c) * p64;
-        const float* m32 = M32.data() + size_t(c) * p32;
-        const float* d32 = D32.data() + size_t(c) * p32;
-        const float* m16 = M16.data() + size_t(c) * p16;
-        const float* d16 = D16.data() + size_t(c) * p16;
+        const float* n64 = noisy64.data() + size_t(c) * p64;
+        const float* d64 = pred64.data() + size_t(c) * p64;
+        const float* n32 = noisy32.data() + size_t(c) * p32;
+        const float* d32 = pred32.data() + size_t(c) * p32;
+        const float* n16 = noisy16.data() + size_t(c) * p16;
+        const float* d16 = pred16.data() + size_t(c) * p16;
 
-        // Scale S = 64: structure-gated floor
-        const float vn64 = s2[c] / (dens[c] * 64.0f * 64.0f);
-        blur3x3Replicate(m64, w64, h64, blurBuf.data());
-        for (size_t i = 0; i < p64; ++i) {
-            const float mloc = m64[i] - blurBuf[i];
-            sqBuf[i] = mloc * mloc;
-        }
-        blur3x3Replicate(sqBuf.data(), w64, h64, blurBuf.data());
-        for (size_t i = 0; i < p64; ++i) {
-            const float st = std::max(0.0f, blurBuf[i] - T * vn64);
-            const float w = st / (st + vn64 + 1e-20f);
-            fused64[i] = w * d64[i] + (1.0f - w) * m64[i];
-        }
+        const float var64 = meanVar[c] / (cfaDensity[c] * 64.0f * 64.0f);
+        stabilizeCoarseFloor(n64, d64, w64, h64, var64, scratchBlur.data(), scratchSq.data(), fused64.data());
 
-        // Scale s = 32: Wiener band fusion
-        upsample2xBilinear(d64, w64, h64, upD.data());
-        upsample2xBilinear(m64, w64, h64, upM.data());
-        upsample2xBilinear(fused64.data(), w64, h64, upFused.data());
-        const float vn32 = s2[c] * (1.0f / (dens[c] * 32.0f * 32.0f) - 1.0f / (dens[c] * 64.0f * 64.0f));
-        for (size_t i = 0; i < p32; ++i) {
-            const float bd = d32[i] - upD[i];
-            const float bm = m32[i] - upM[i];
-            const float diff = bd - bm;
-            sqBuf[i] = diff * diff;
-        }
-        blur3x3Replicate(sqBuf.data(), w32, h32, blurBuf.data());
-        for (size_t i = 0; i < p32; ++i) {
-            const float bd = d32[i] - upD[i];
-            const float bm = m32[i] - upM[i];
-            const float vm = std::max(0.0f, blurBuf[i] - T * vn32);
-            const float w = vn32 / (vn32 + vm + 1e-20f);
-            fused32[i] = upFused[i] + w * bd + (1.0f - w) * bm;
-        }
+        const float var32 = meanVar[c] * (1.0f / (cfaDensity[c] * 32.0f * 32.0f) - 1.0f / (cfaDensity[c] * 64.0f * 64.0f));
+        blendWienerOctaveBand(n32, d32, n64, d64, fused64.data(), w64, h64, var32,
+                              upPred.data(), upNoisy.data(), upFused.data(),
+                              scratchSq.data(), scratchBlur.data(), fused32.data());
 
-        // Scale s = 16: Wiener band fusion -> delta16 = fused16 - D16
-        upsample2xBilinear(d32, w32, h32, upD.data());
-        upsample2xBilinear(m32, w32, h32, upM.data());
-        upsample2xBilinear(fused32.data(), w32, h32, upFused.data());
-        const float vn16 = s2[c] * (1.0f / (dens[c] * 16.0f * 16.0f) - 1.0f / (dens[c] * 32.0f * 32.0f));
-        for (size_t i = 0; i < p16; ++i) {
-            const float bd = d16[i] - upD[i];
-            const float bm = m16[i] - upM[i];
-            const float diff = bd - bm;
-            sqBuf[i] = diff * diff;
-        }
-        blur3x3Replicate(sqBuf.data(), w16, h16, blurBuf.data());
+        const float var16 = meanVar[c] * (1.0f / (cfaDensity[c] * 16.0f * 16.0f) - 1.0f / (cfaDensity[c] * 32.0f * 32.0f));
+        blendWienerOctaveBand(n16, d16, n32, d32, fused32.data(), w32, h32, var16,
+                              upPred.data(), upNoisy.data(), upFused.data(),
+                              scratchSq.data(), scratchBlur.data(), fused16.data());
+
         float* dstDelta = delta16.data() + size_t(c) * p16;
         for (size_t i = 0; i < p16; ++i) {
-            const float bd = d16[i] - upD[i];
-            const float bm = m16[i] - upM[i];
-            const float vm = std::max(0.0f, blurBuf[i] - T * vn16);
-            const float w = vn16 / (vn16 + vm + 1e-20f);
-            const float fused16 = upFused[i] + w * bd + (1.0f - w) * bm;
-            dstDelta[i] = fused16 - d16[i];
+            dstDelta[i] = fused16[i] - d16[i];
         }
     }
 
-    // Apply 16x bilinear align_corners=False correction in-place onto pred
+    // Apply 16x bilinear low-frequency correction in-place onto the denoised mosaic.
     parallelRowRanges(H, W, [&](int firstRow, int lastRow) {
         for (int y = firstRow; y < lastRow; ++y) {
             const float sy = (float(y) + 0.5f) * (1.0f / 16.0f) - 0.5f;

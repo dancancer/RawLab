@@ -134,7 +134,7 @@ public sealed record AdjustmentSnapshot(
         Equals(LocalMasks ?? new(), other.LocalMasks ?? new()) &&
         Equals(SpotHeal ?? new(), other.SpotHeal ?? new()) &&
         HDR == other.HDR && HDRCameraAIEnabled == other.HDRCameraAIEnabled && ProRAWDecodeVersion == other.ProRAWDecodeVersion &&
-        AIDenoiseStrength == other.AIDenoiseStrength;
+        AIDenoiseStrength == other.AIDenoiseStrength && AIDenoiseMode == other.AIDenoiseMode;
 
     private static bool JsonElementsEqual(JsonElement? left, JsonElement? right)
     {
