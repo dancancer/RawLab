@@ -10,7 +10,7 @@ internal static class CanonicalEditRecipe
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
-    internal static string ProcessingStateJson(int processingVersion, string? exposureMode = null, AIDenoiseMode? aiDenoiseMode = null)
+    internal static string ProcessingStateJson(int processingVersion, string? exposureMode = null, string? aiDenoiseMode = null)
     {
         Dictionary<string, object?>? edits = null;
         if (exposureMode != null)
@@ -18,10 +18,10 @@ internal static class CanonicalEditRecipe
             edits ??= new Dictionary<string, object?>();
             edits["exposure"] = new { mode = exposureMode };
         }
-        if (aiDenoiseMode.HasValue)
+        if (!string.IsNullOrEmpty(aiDenoiseMode))
         {
             edits ??= new Dictionary<string, object?>();
-            edits["denoise"] = new { ai_denoise_mode = aiDenoiseMode.Value.WireValue() };
+            edits["denoise"] = new { ai_denoise_mode = aiDenoiseMode };
         }
         var payload = new
         {
@@ -371,7 +371,7 @@ internal static class CanonicalEditRecipe
                         ? new WaveletPayload(denoise.Enabled, denoise.Luma, denoise.Chroma, denoise.Coarse)
                         : null,
                     AiDenoiseMode: includeSessionState && !isRaster
-                        ? settings.AIDenoiseMode.WireValue()
+                        ? settings.AIDenoiseMode
                         : null),
                 LensCorrection: new LensCorrectionPayload(
                     Distortion: settings.Lens.Distortion,

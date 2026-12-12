@@ -1019,7 +1019,7 @@ internal static class ParamsBinaryTlv
                 ChromaDenoise: includeDenoise ? settings.DisplayChromaDenoise : 0,
                 Wavelet: includeDenoise ? denoise : new DenoiseSettings(false, 0, 46, 50),
                 AiDenoiseBlend: aiBlend,
-                AiDenoiseMode: settings.AIDenoiseMode == AIDenoiseMode.Quality ? 1u : 0u,
+                AiDenoiseMode: string.Equals(settings.AIDenoiseMode, "quality", StringComparison.Ordinal) ? 1u : 0u,
                 CropX: (float)geometry.CropX,
                 CropY: (float)geometry.CropY,
                 CropWidth: (float)geometry.CropWidth,

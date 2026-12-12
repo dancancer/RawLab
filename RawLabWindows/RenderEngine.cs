@@ -1331,7 +1331,7 @@ internal sealed partial class RenderEngine : IDisposable
         mask=default;
         return Native.AnalyzeWithoutMask(ref buffer,0,bins,out shadows,out highlights,IntPtr.Zero);
     }
-    private void ApplyProcessingOnly(ProcessingIdentity value, AIDenoiseMode? aiDenoiseMode = null)
+    private void ApplyProcessingOnly(ProcessingIdentity value, string? aiDenoiseMode = null)
     {
         Native.Check(Native.sony2fuji_apply_params_json(session,
             CanonicalEditRecipe.ProcessingStateJson(ProcessingIdentity.Require(value).Version, aiDenoiseMode: aiDenoiseMode)), session);
