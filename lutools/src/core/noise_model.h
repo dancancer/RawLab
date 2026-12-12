@@ -43,6 +43,9 @@ struct LumaNoiseFit {
     bool constantFallback = false;
     // 没有任何完整 64×64 样块（图太小）时为 false，调用方应跳过依赖噪声模型的处理。
     bool available = false;
+    // 通过全部平坦门的样块左上角（64×64），即拟合用的样块；常数回退时照常列出（少于 8 个，可能为空）。
+    // v4 双去马赛克在这些样块上标定信噪比。
+    std::vector<std::array<int, 2>> flatTileOrigins;
 };
 
 float quantile(std::vector<float> values, double fraction = .5);

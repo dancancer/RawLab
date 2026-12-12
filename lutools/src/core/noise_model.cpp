@@ -310,6 +310,7 @@ LumaNoiseFit estimateLumaNoise(int width, int height, const TileLoader& load, Pr
     finalizeFlatSamples(samples, diagnostics, version);
     fit.flatTiles = static_cast<int>(samples.size());
     if (outSamples) *outSamples = samples;
+    for (const auto& sample : samples) fit.flatTileOrigins.push_back({sample.x, sample.y});
     if (tileSigmas.empty()) return fit;
     fit.available = true;
     if (samples.size() >= 8) {
