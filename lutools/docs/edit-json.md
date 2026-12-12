@@ -773,6 +773,12 @@ front-end capture-sharpening stage defined in the
   C++ headers must rebuild with them; C ABI consumers are unaffected.
 - CLI capabilities list recipe version 23 and a `raw_detail` entry
   (`recipe_min_version` 23, `processing_version` 4, modes `on`/`off`, default `on`).
-- Clients, persisted edit records and the GUI store still create version 1–3
-  records only; they adopt version 4 and this field together (WP1c).
+- Mac and iOS (shared Swift layer) create version 4 edits since WP1c-Mac and persist
+  the choice as `"rawDetail": false` in the settings record only when off (absent means
+  on; `false` with any other version is rejected by the edit store and repaired to on by
+  the clients). Edit records, transfer payloads, presets and batch journals accept
+  processing versions 1–4; transfer payloads and presets never carry `raw_detail`. The GUI
+  store (`sync_photo_edit`) accepts `processing_version` 4 and `raw_detail` (`"on"` /
+  `"off"`, null = on) for macOS records only; moving a record away from version 4 resets
+  it to on. Windows and Android clients still create version 3 records.
 

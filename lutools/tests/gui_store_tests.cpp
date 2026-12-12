@@ -1195,6 +1195,113 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
 
 } // namespace
 
+// 处理 v4 与 raw_detail：只写 Mac 记录，关闭时写 rawDetail:false，且只对 v4 有效；Windows 客户端尚未支持 v4。
+void testProcessingV4AndRawDetailSync() {
+    TempDirGuard guard("rawlab-gui-store-v4");
+    const auto dataDir = guard.dir / "data";
+    const auto photo = guard.dir / "IMG_0400.ARW";
+    writeRaw(photo, "RAWDATA");
+    GuiStoreOptions macOpts;
+    macOpts.targetPlatform = GuiStorePlatform::MacOS;
+    macOpts.readIdentity = [&](const std::string& path, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = path;
+        id.size = 7;
+        id.macModified = 750000000.25;
+        id.macFileNumber = 4;
+        return id;
+    };
+    const std::string photoPath = pathToUtf8(photo);
+    auto sync = [&](const Json& adjustments, bool isRaster = false, const GuiStoreOptions* opts = nullptr) {
+        const Json req = {
+            {"data_dir", pathToUtf8(dataDir)},
+            {"photo_path", photoPath},
+            {"is_raster", isRaster},
+            {"adjustments", adjustments},
+        };
+        return syncPhotoEditFromRequestJson(req.dump(), opts ? *opts : macOpts);
+    };
+    auto settings = [&]() {
+        return Json::parse(readRaw(dataDir / "Edits" / "edits.json")).at("records").at(photoPath).at("state").at("settings");
+    };
+
+    // 新记录默认仍是 v3，raw_detail off 需要显式 v4。
+    auto r = sync({{"raw_detail", "off"}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    assert(!std::filesystem::exists(dataDir / "Edits" / "edits.json"));
+    r = sync({{"processing_version", 5}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = sync({{"processing_version", 4}, {"raw_detail", true}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = sync({{"processing_version", 4}, {"raw_detail", "maybe"}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = sync({{"processing_version", 4}, {"raw_detail", "off"}}, true);
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+
+    r = sync({{"processing_version", 4}, {"raw_detail", "off"}});
+    assert(r.ok);
+    Json st = settings();
+    assert(st.at("processing").at("version") == 4);
+    assert(st.at("rawDetail") == false);
+
+    // 已有 v4 记录：不带版本的增量更新保留 v4 与关闭状态。
+    r = sync({{"exposure", 0.3}});
+    assert(r.ok);
+    st = settings();
+    assert(st.at("processing").at("version") == 4 && st.at("rawDetail") == false);
+
+    r = sync({{"raw_detail", "on"}});
+    assert(r.ok);
+    st = settings();
+    assert(st.at("processing").at("version") == 4 && !st.contains("rawDetail"));
+
+    r = sync({{"raw_detail", "off"}});
+    assert(r.ok && settings().at("rawDetail") == false);
+    r = sync({{"processing_version", 3}, {"raw_detail", "off"}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    assert(settings().at("rawDetail") == false);
+
+    // 版本切离 v4 时同步恢复默认开启，否则核心会拒绝 v3 + off。
+    r = sync({{"processing_version", 3}});
+    assert(r.ok);
+    st = settings();
+    assert(st.at("processing").at("version") == 3 && !st.contains("rawDetail"));
+    r = sync({{"raw_detail", "off"}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = sync({{"raw_detail", "on"}});
+    assert(r.ok && !settings().contains("rawDetail"));
+
+    GuiStoreOptions winOpts = macOpts;
+    winOpts.targetPlatform = GuiStorePlatform::Windows;
+    const auto winData = guard.dir / "win";
+    const Json winReq = {
+        {"data_dir", pathToUtf8(winData)},
+        {"photo_path", photoPath},
+        {"is_raster", false},
+        {"adjustments", {{"processing_version", 4}}},
+    };
+    r = syncPhotoEditFromRequestJson(winReq.dump(), winOpts);
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    Json winDetail = winReq;
+    winDetail["adjustments"] = {{"raw_detail", "on"}};
+    r = syncPhotoEditFromRequestJson(winDetail.dump(), winOpts);
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+
+    const Json presetV4 = {
+        {"data_dir", pathToUtf8(guard.dir / "presets")},
+        {"name", "V4 look"},
+        {"is_raw", true},
+        {"processing_version", 4},
+        {"values", {{"light.exposure", 0.25}}},
+    };
+    assert(savePresetFromRequestJson(presetV4.dump()).ok);
+    Json presetV5 = presetV4;
+    presetV5["name"] = "V5 look";
+    presetV5["processing_version"] = 5;
+    const auto p5 = savePresetFromRequestJson(presetV5.dump());
+    assert(!p5.ok && p5.status == GuiStoreStatus::InvalidArgument);
+}
+
 int main() {
     testPresetLifecycleAndUnreadablePreservation();
     testHdrVersionsAndValidation();
@@ -1206,6 +1313,7 @@ int main() {
     testV014MacAndWindowsRoundTripExplicitResetsAndOrthogonalPreservation();
     testAnalogPresetValidationAndDesktopEditSync();
     testMasterRecipeSettingsVersionDefaultsAndPreservation();
+    testProcessingV4AndRawDetailSync();
     std::cout << "gui_store_tests passed\n";
     return 0;
 }

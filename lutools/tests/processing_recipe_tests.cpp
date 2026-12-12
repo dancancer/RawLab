@@ -35,26 +35,45 @@ int main() {
         require(Json::parse(serializeEditRecipe(recipe)).at("processing") == document.at("processing"),
                 "v4 identity survives normalization");
         {
-            // Transfer payloads stay 1..3 until clients adopt v4; v4 must not silently become v1.
+            // Clients create v4 since WP1c, so transfer payloads carry 1..4; v5 stays refused instead of downgrading.
+            require(recipeToTransferPayload(recipe).at("source").at("processing_version") == 4,
+                    "a v4 recipe transfers as v4");
+            auto detailOff = recipe;
+            detailOff.rawDetail = false;
+            const Json offPayload = recipeToTransferPayload(detailOff);
+            require(offPayload.at("source").at("processing_version") == 4 && offPayload.dump().find("raw_detail") ==
+                        std::string::npos,
+                    "transfer payloads never carry raw_detail");
             bool refused = false;
+            auto v5 = recipe;
+            v5.processingVersion = static_cast<decltype(v5.processingVersion)>(5);
             try {
-                recipeToTransferPayload(recipe);
+                recipeToTransferPayload(v5);
             } catch (const transfer::TransferError& error) {
                 refused = error.reason == transfer::TransferErrorReason::UnsupportedVersion;
             }
-            require(refused, "transfer payload refuses v4 as an unsupported version instead of downgrading it");
-            auto v3 = recipe;
-            v3.processingVersion = SONY2FUJI_PROCESSING_BASIC_V3;
-            require(recipeToTransferPayload(v3).at("source").at("processing_version") == 3,
-                    "the same recipe at v3 still transfers");
+            require(refused, "transfer payload refuses v5 as an unsupported version instead of downgrading it");
             sony2fuji_blob payload{}, failure{};
             const auto status = sony2fuji_edit_recipe_to_transfer_payload_json(document.dump().c_str(), &payload,
                                                                               &failure);
-            const auto reason = Json::parse(std::string(static_cast<const char*>(failure.data), failure.size_bytes));
+            const auto transferred = status == SONY2FUJI_STATUS_OK
+                ? Json::parse(std::string(static_cast<const char*>(payload.data), payload.size_bytes))
+                : Json();
             sony2fuji_release_blob(&payload);
             sony2fuji_release_blob(&failure);
-            require(status == SONY2FUJI_STATUS_UNSUPPORTED && reason.at("reason") == "unsupported_version",
-                    "C ABI refuses a v4 transfer as unsupported_version");
+            require(status == SONY2FUJI_STATUS_OK && transferred.at("source").at("processing_version") == 4,
+                    "C ABI transfers a v4 recipe");
+            Json parsedPayload = recipeToTransferPayload(recipe);
+            require(transfer::TransferPayload::parseAndValidate(parsedPayload).source.processingVersion == 4,
+                    "a v4 transfer payload validates");
+            parsedPayload["source"]["processing_version"] = 5;
+            bool rejected = false;
+            try {
+                (void)transfer::TransferPayload::parseAndValidate(parsedPayload);
+            } catch (const transfer::TransferError&) {
+                rejected = true;
+            }
+            require(rejected, "a v5 transfer payload is rejected");
         }
         document["processing"]["version"] = 3;
         require(parseEditRecipe(document.dump(), recipe, error), "back to v3");

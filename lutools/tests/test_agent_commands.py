@@ -386,26 +386,29 @@ class AgentCommands(unittest.TestCase):
                     saved = self.envelope(self.run_cli("--save-preset", "--request", request, "--json"), "save_preset")
                     self.assertEqual(saved["result"]["action"], "created")
 
-    def test_print_transfer_reports_unreleased_processing_version_like_the_c_abi(self):
-        # Transfers carry processing versions 1-3 until clients switch to v4. The C ABI answers
-        # v4 with SONY2FUJI_STATUS_UNSUPPORTED and reason unsupported_version; the CLI must too.
+    def test_print_transfer_carries_processing_version_4_and_refuses_5(self):
+        # Clients create processing v4 since WP1c, so transfers carry 1-4 through the same C ABI entry.
+        # A v5 recipe never reaches the transfer: the recipe itself is refused.
         self.document = {
-            "schema_version": 5,
+            "schema_version": 23,
             "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
             "input": {"path": "missing.ARW"},
             "edits": {"exposure": {"mode": "scene"}},
+            "raw_detail": "off",
             "output": {"path": "edited.jpg", "format": "jpeg"},
         }
         self.write_recipe()
-        refused = self.envelope(self.run_cli("--recipe", self.recipe, "--print-transfer", "--json"),
-                                "print_transfer", "unsupported")
-        self.assertEqual(refused["error"]["status"], 2)
-        self.assertTrue(refused["error"]["message"].startswith("unsupported_version: "), refused["error"]["message"])
-        self.document["processing"]["version"] = 3
-        self.write_recipe()
         transfer = self.envelope(self.run_cli("--recipe", self.recipe, "--print-transfer", "--json"),
                                  "print_transfer")["result"]
-        self.assertEqual(transfer["source"]["processing_version"], 3)
+        self.assertEqual(transfer["source"]["processing_version"], 4)
+        self.assertNotIn("raw_detail", json.dumps(transfer))
+        self.document["processing"]["version"] = 5
+        del self.document["raw_detail"]
+        self.document["schema_version"] = 5
+        self.write_recipe()
+        refused = self.envelope(self.run_cli("--recipe", self.recipe, "--print-transfer", "--json"),
+                                "print_transfer", "invalid_recipe")
+        self.assertIn("processing", refused["error"]["message"])
 
     def test_hdr_oversized_long_edge_is_an_argument_error(self):
         capabilities = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]

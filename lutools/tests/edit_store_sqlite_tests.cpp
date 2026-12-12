@@ -235,6 +235,49 @@ void testMacLegacyMigrationAndX1Isolation() {
     assert(snap.at("root_unknown").at("customTier1Root").at("keep") == true);
 }
 
+// 处理 v4 记录：Mac/iOS 只在关闭时写 rawDetail:false，且只对 v4 有效；其他组合按未来记录原样保留。
+void testProcessingV4RawDetailRecords() {
+    TempDirGuard guard("rawlab-sqlite-v4-detail");
+    const auto dataDir = guard.dir / "data";
+    auto record = [](const std::string& path, const std::string& settings) {
+        return "\"" + path + "\": {\"identity\": {\"path\": \"" + path +
+            "\", \"size\": 1, \"modified\": 1.0, \"fileNumber\": 1}, \"state\": {\"filmID\": \"\", \"settings\": " +
+            settings + "}}";
+    };
+    const std::string proc = R"({"family": "rawlab", "quality": "standard", "version": )";
+    const std::string macRaw = "{\"version\": 1, \"records\": {" +
+        record("/P/V4Off.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "4}, \"rawDetail\": false}") + "," +
+        record("/P/V4.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "4}}") + "," +
+        record("/P/V3Off.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "3}, \"rawDetail\": false}") + "," +
+        record("/P/V4Str.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "4}, \"rawDetail\": \"off\"}") + "," +
+        record("/P/NoProcOff.ARW", "{\"settingsVersion\": 2, \"rawDetail\": false}") + "," +
+        record("/P/V5.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "5}}") +
+        "}}";
+    writeRaw(dataDir / "Edits" / "edits.json", macRaw);
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+    const auto sum = store->migrateLegacy();
+    assert(sum.editsMigrated && sum.migratedEditCount == 6);
+
+    EditRecordEntry e;
+    assert(store->getEdit("/P/V4Off.ARW", false, e) && !e.isUnusable);
+    const Json off = Json::parse(e.canonicalStateJson).at("settings");
+    assert(off.at("processing").at("version") == 4);
+    assert(off.at("rawDetail") == false);
+    // rawDetail 是已知字段，不应再记进未知切片。
+    const Json offUnknown = Json::parse(e.unknownSlicesJson);
+    assert(!offUnknown.contains("settings") || !offUnknown.at("settings").contains("rawDetail"));
+
+    assert(store->getEdit("/P/V4.ARW", false, e) && !e.isUnusable);
+    const Json on = Json::parse(e.canonicalStateJson).at("settings");
+    assert(on.at("processing").at("version") == 4 && !on.contains("rawDetail"));
+
+    for (const char* unusable : {"/P/V3Off.ARW", "/P/V4Str.ARW", "/P/NoProcOff.ARW", "/P/V5.ARW"}) {
+        EditRecordEntry u;
+        assert(store->getEdit(unusable, false, u));
+        assert(u.isUnusable);
+    }
+}
+
 void testIosLegacyMigrationWithTombstones() {
     TempDirGuard guard("rawlab-sqlite-ios-mig");
     const auto dataDir = guard.dir / "data";
@@ -1920,6 +1963,7 @@ int main(int argc, char** argv) {
         : std::filesystem::current_path();
     testPortableUtf8NfcParity();
     testMacLegacyMigrationAndX1Isolation();
+    testProcessingV4RawDetailRecords();
     testIosLegacyMigrationWithTombstones();
     testWindowsLegacyMigration();
     testAndroidLegacyPropertiesMigration();
