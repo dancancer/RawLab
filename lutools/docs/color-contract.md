@@ -554,7 +554,15 @@ Tone and contrast may leave finite working RGB outside [0,1]. For those pixels,
 HSL applies only the change from its clamped neutral reconstruction and adds
 that change to the original RGB. Thus an arbitrarily small interpolated control
 does not suddenly clamp an otherwise untouched hue. CPU and all GPU backends
-preserve this out-of-range residual; SDR output applies `preEncodeGamutMap` (per-channel `[0, 1]` clip for sRGB per ADR-2026-12-11 D-2 #2).
+preserve this out-of-range residual. Under `ProcessingVersion::FrontEndV4` (ADR-2026-12-11
+Appendix PR B), the same unbounded intermediate preservation extends across CPU, Metal,
+GLES, and D3D11 to Local Masks (`#2`, symmetric negative residual `nr = min(extS, 0)`),
+Spot Heal (`#3`, Heal mode unclamped), Point Color (`#18`, residual add-back), Selective
+Color (`#19`, deltas added to unclamped input), Legacy Sharpening (`#22`), Sharpen v2
+(`#23`), Film Optics composite (`#24`, sign-mirrored sRGB transfer while retaining
+non-negative proxy extraction and denominator guards), Grain (`#25`), and Output
+Sharpening (`#26`); `BasicV3` and earlier remain bit-identical. Final SDR output applies
+`preEncodeGamutMap` / quantize as the single `[0, 1]` sRGB clamp (ADR-2026-12-11 D-2 #2).
 RGB/HSL conversion follows the standard definition in
 [CSS Color](https://www.w3.org/TR/css-color-4/#hsl-to-rgb).
 

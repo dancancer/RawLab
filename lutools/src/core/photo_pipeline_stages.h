@@ -128,7 +128,7 @@ void applyDetailAdjustments(
 // Basic v3 影调生效后 params 的 highlights/shadows 归零，后续影调阶段不再重复应用。
 RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuStagePass& pass);
 
-void applyOutputSharpening(ImageData& image, OutputSharpening level);
+void applyOutputSharpening(ImageData& image, OutputSharpening level, bool unbounded = false);
 
 RenderStatus applyPhotoLook(
     ImageData& image,

@@ -1,8 +1,8 @@
 # ADR-2026-12-11：工作色彩空间与色域处理
 
 - **裁定日期**：2026-12-11（D-2 两处公式于 2026-12-14 经 Step 3b 原型测量与目视签字定稿）
-- **状态**：已采纳并定稿。
-  - D-1、D-2、D-4、D-5 生效；D-2 两处公式已通过 17 张 RAW（9 基线 + 8 补充）+ 合成边界测量定稿并写回本文。
+- **状态**：已采纳、定稿并全量实施（PR A `#846` + PR B）。
+  - D-1、D-2、D-4、D-5 生效；D-2 两处公式已通过 17 张 RAW（9 基线 + 8 补充）+ 合成边界测量定稿并写回本文，附录 32 处夹值处置已在 CPU / Metal / GLES / D3D11 全量落地。
   - 广色域导出的渲染机制（D-6）只定约束，具体做法由 #782 另行决定。
 - **参考基线**：`origin/development` @ `107b33a7b`
 - **关联**：画质整改 #815（WP3，决策 D2）、广色域导出 #782（`v0.17.0`）、DCP 输入校准（WP4）
@@ -252,8 +252,8 @@ B 的颜色变化来自“把为 BT.709 设计的逐通道曲线搬到 Rec.2020 
 | # | 位置 | 内容 | 处置 |
 |---|---|---|---|
 | 1 | `photo_rendering.h:19`、`photo_color_hwy.cpp:77`，三个 GPU 版本；D-2 第一处列出的全部调用点 | 中性曲线 ≤0 置 0 | **已实施（PR A）**：v4 由 `OkLCh_LMSReg(0.90, 1.5, 0.93, 0.05)` 场景端压缩取代；`raw_processor.cpp:780` 不属于产品路径，保持现状 |
-| 2 | `photo_local_masks.cpp:1315-1319, :1336, :1508-1517`，`photo_local_masks_shader.h:1015-1020, :1030, :1055-1059` | 局部调整丢负值 | **排入 PR B**：增加与超白余量 `hr` 对称的负值余量通路。去雾之后的色调代码假定输入在 [0,1]，所以不能直接删掉夹值 |
-| 3 | `photo_spot_heal.cpp:722-724`，`photo_spot_heal_shader.h:619` | heal 混合 `max(0, …)` | **排入 PR B**：v4 去掉夹值 |
+| 2 | `photo_local_masks.cpp:1315-1319, :1336, :1508-1517`，`photo_local_masks_shader.h:1015-1020, :1030, :1055-1059` | 局部调整丢负值 | **已实施（PR B）**：v4 增加与超白余量 `hr` 对称的负值余量 `nr = min(extS, 0)`（权重 1.0）加回；空间预处理仍保留 `[0,1]` 夹值以保护去雾/局部色调 |
+| 3 | `photo_spot_heal.cpp:722-724`，`photo_spot_heal_shader.h:619` | heal 混合 `max(0, …)` | **已实施（PR B）**：v4 去掉 Heal 模式 `max(0, …)` 夹值（CPU/Metal/GLES/D3D11） |
 | 4 | `photo_color_hwy.cpp:220, :259, :263`，`photo_log_shader.h:16-27` | F-Log 编码域夹值 | 保留：LUT 契约规定的定义域 |
 | 5 | `lut_hwy.cpp:73-76` 等 | CUBE 查表坐标 | 保留：LUT 契约规定 |
 | 6–8 | `dcp_look.cpp:146, :168-169, :180, :189`，`dcp_look_shader.h` | DCP `.rlook` HSV 表与色调曲线前的夹值 | 保留：显示端外观，按 DNG SDK 参考算法；WP4 的场景线性 DCP 输入不得复用 |
@@ -264,15 +264,15 @@ B 的颜色变化来自“把为 BT.709 设计的逐通道曲线搬到 Rec.2020 
 | 13 | `photo_tone_curve_shader.h:53-68` | 亮度模式曲线先收色度再夹值 | 保留：已是朝灰轴的整体收缩，不逐通道截断（不等于知觉上保色相）；#782 处理 |
 | 14–16 | `photo_tone_controls.cpp:51, :81`，`photo_tone_shader.h:19-27` | 处理版本 1–2 的黑白点、鲜艳度、高光阴影 | 不动：处理版本 4 不用这些阶段。前提是处理版本 4 沿用 v3 的阶段选择（WP1a 把 `== BasicV3` 判断改为统一的版本判断） |
 | 17 | `photo_color.cpp:40, :81, :83, :94-97` | HSL：夹值后把越界残差加回 | 不动：已传递越界值 |
-| 18 | `photo_point_color.cpp:93-95, :136-138, :186-194`，`photo_color_science_shader.h` | 点颜色整像素夹 [0,1] | **排入 PR B**：v4 学 HSL 的做法，把越界残差加回 |
-| 19 | `photo_selective_color.cpp:33-35, :76-80` | 可选颜色一启用就全图夹值：先把输入夹到 [0,1]（`:33-35`），输出再夹（`:76-80`） | **排入 PR B**：v4 权重和调整量照旧用夹过的值计算，但把调整量加到未夹值的原像素上，并去掉输出夹值 |
+| 18 | `photo_point_color.cpp:93-95, :136-138, :186-194`，`photo_color_science_shader.h` | 点颜色整像素夹 [0,1] | **已实施（PR B）**：v4 沿用 HSL 残差加回 `outRgb + (pixel - clamp(pixel, 0, 1))`（CPU/Metal/GLES/D3D11） |
+| 19 | `photo_selective_color.cpp:33-35, :76-80` | 可选颜色一启用就全图夹值：先把输入夹到 [0,1]（`:33-35`），输出再夹（`:76-80`） | **已实施（PR B）**：v4 权重与调整量仍基于夹值副本计算，调整量直接加到未夹值原像素且不夹输出（CPU/Metal/GLES/D3D11） |
 | 20 | `photo_atmosphere.cpp:436-438, :485, :501` 等，`photo_pipeline_stages.cpp:922-927` | 去雾、清晰度、纹理：色域内像素夹值，越界像素跳过 | 保留：越界像素不会被截断 |
 | 21 | `chroma_denoise.cpp:385, :432`，三个 GPU 的 Lab 转换 | 显示色度降噪在 Lab 转换两端夹 [0,1] | D-4 原则的例外：保留并写进契约（默认关闭，只在启用时生效；WP2 默认打开的是场景线性的 C5 小波色度降噪，不是这一项）；#782 处理时改为不夹值的 Lab 转换 |
-| 22 | `photo_pipeline_stages.cpp:228-230, :1106-1108` 及着色器 | 旧版锐化逐通道夹值 | **排入 PR B**：v4 去掉夹值 |
-| 23 | `photo_sharpen_v2.cpp:405-407`，`photo_pipeline_stages.cpp:1086-1088`，`photo_spatial_shader.h:441` | 锐化 v2 逐通道夹值 | **排入 PR B**：v4 去掉夹值 |
-| 24 | `photo_film_optics.cpp:13, :18, :396`，`photo_film_optics_shader.h:71` | 胶片光学：受影响像素的 sRGB 解码去负值、编码夹 [0,1] | **排入 PR B**：v4 合成阶段解码和编码改为符号镜像、不夹值；降采样提取与增益分母里的 `max(0)` 保留 |
-| 25 | `photo_effects.cpp:173-174, :260-262, :326-328` 及着色器 | 颗粒逐通道夹值 | **排入 PR B**：v4 去掉夹值 |
-| 26 | `photo_pipeline_stages.cpp:1816-1818`，`photo_metal_shaders.h:837` 等 | 导出锐化逐通道夹值 | **排入 PR B**：v4 去掉夹值 |
+| 22 | `photo_pipeline_stages.cpp:228-230, :1106-1108` 及着色器 | 旧版锐化逐通道夹值 | **已实施（PR B）**：v4 去掉逐通道 `[0,1]` 夹值（CPU/Metal/GLES/D3D11） |
+| 23 | `photo_sharpen_v2.cpp:405-407`，`photo_pipeline_stages.cpp:1086-1088`，`photo_spatial_shader.h:441` | 锐化 v2 逐通道夹值 | **已实施（PR B）**：v4 保留色域内 headroom 保护，去掉最终逐通道 `[0,1]` 夹值（CPU/Metal/GLES/D3D11） |
+| 24 | `photo_film_optics.cpp:13, :18, :396`，`photo_film_optics_shader.h:71` | 胶片光学：受影响像素的 sRGB 解码去负值、编码夹 [0,1] | **已实施（PR B）**：v4 合成阶段改用符号镜像 `srgbToLinSigned`/`linToSrgbSigned` 且不夹值；降采样提取与增益分母 `max(0)` 保留（CPU/Metal/GLES/D3D11） |
+| 25 | `photo_effects.cpp:173-174, :260-262, :326-328` 及着色器 | 颗粒逐通道夹值 | **已实施（PR B）**：v4 去掉颗粒输出 `[0,1]` 夹值，保留亮度权重夹值（CPU/Metal/GLES/D3D11） |
+| 26 | `photo_pipeline_stages.cpp:1816-1818`，`photo_metal_shaders.h:837` 等 | 导出锐化逐通道夹值 | **已实施（PR B）**：v4 去掉输出锐化 `[0,1]` 夹值，交由最终编码/量化统一收进 `[0,1]`（CPU/Metal/GLES/D3D11） |
 | 27 | `quantize_dither.h:26-27` 等 | 最终量化硬裁 | **已实施（PR A）**：Step 3b 原型确认 sRGB 编码前处理保留逐通道裁剪（经 `preEncodeGamutMap` 封装） |
 | 28 | `photo_bw_mixer.cpp:44, :67` | 黑白混合输出灰度夹值 | 不动：灰度没有色域问题 |
 | 29 | `photo_color_grading.cpp:112-121` | 色彩分级的包络夹值 | 不动：不新增截断 |

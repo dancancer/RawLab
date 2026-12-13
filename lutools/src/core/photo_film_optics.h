@@ -117,9 +117,10 @@ void applyFilmOpticsWithField(
     ImageData& image,
     const FilmOpticsField& field,
     const FilmOpticsOptions& options,
-    const SubRectMap& roiMap
+    const SubRectMap& roiMap,
+    bool unbounded = false
 );
 
-void applyFilmOptics(ImageData& image, const FilmOpticsOptions& options);
+void applyFilmOptics(ImageData& image, const FilmOpticsOptions& options, bool unbounded = false);
 
 } // namespace sony2fuji

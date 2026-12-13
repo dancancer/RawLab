@@ -192,7 +192,7 @@ void computeSharpenEdgeMask(
     });
 }
 
-void applySharpenV2(ImageData& image, float amount, const SharpenV2Options& options) {
+void applySharpenV2(ImageData& image, float amount, const SharpenV2Options& options, bool unbounded) {
     // Exact zero-value bypass when luminanceV2 is off or amount == 0.
     if (!options.valid() || !options.active() || !std::isfinite(amount) || amount <= 0.0f) return;
     const int w = image.width;
@@ -402,9 +402,15 @@ void applySharpenV2(ImageData& image, float amount, const SharpenV2Options& opti
                 if (minC >= 0.0f && maxC <= 1.0f) {
                     delta = std::clamp(delta, -minC, 1.0f - maxC);
                 }
-                p.r = std::clamp(p.r + delta, 0.0f, 1.0f);
-                p.g = std::clamp(p.g + delta, 0.0f, 1.0f);
-                p.b = std::clamp(p.b + delta, 0.0f, 1.0f);
+                if (unbounded) {
+                    p.r += delta;
+                    p.g += delta;
+                    p.b += delta;
+                } else {
+                    p.r = std::clamp(p.r + delta, 0.0f, 1.0f);
+                    p.g = std::clamp(p.g + delta, 0.0f, 1.0f);
+                    p.b = std::clamp(p.b + delta, 0.0f, 1.0f);
+                }
             }
         }
     });

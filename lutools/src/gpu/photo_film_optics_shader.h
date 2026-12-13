@@ -76,6 +76,28 @@ V3 foSrgbToLin3(V3 px) {
     return V3(foSrgbToLin1(px.x), foSrgbToLin1(px.y), foSrgbToLin1(px.z));
 }
 
+float foSrgbToLinSigned1(float ch) {
+    float sgn = ch < 0.0 ? -1.0 : 1.0;
+    float mag = abs(ch);
+    float val = mag <= 0.04045 ? (mag / 12.92) : pow((mag + 0.055) / 1.055, 2.4);
+    return sgn * val;
+}
+
+float foLinToSrgbSigned1(float ch) {
+    float sgn = ch < 0.0 ? -1.0 : 1.0;
+    float mag = abs(ch);
+    float val = mag <= 0.0031308 ? (12.92 * mag) : (1.055 * pow(mag, 1.0 / 2.4) - 0.055);
+    return sgn * val;
+}
+
+V3 foSrgbToLinSigned3(V3 px) {
+    return V3(foSrgbToLinSigned1(px.x), foSrgbToLinSigned1(px.y), foSrgbToLinSigned1(px.z));
+}
+
+V3 foLinToSrgbSigned3(V3 px) {
+    return V3(foLinToSrgbSigned1(px.x), foLinToSrgbSigned1(px.y), foLinToSrgbSigned1(px.z));
+}
+
 V3 foLinToSrgb3(V3 px) {
     return V3(foLinToSrgb1(px.x), foLinToSrgb1(px.y), foLinToSrgb1(px.z));
 }
@@ -99,14 +121,14 @@ V3 foHalationTint(float h) {
     return V3(1.0, gW, bW);
 }
 
-V3 foApplyOpticsBlend(V3 srgbPx, float halGlow, V3 bloomGlow, float halAmt, float halHue, float bloomAmt) {
+V3 foApplyOpticsBlend(V3 srgbPx, float halGlow, V3 bloomGlow, float halAmt, float halHue, float bloomAmt, bool unbounded) {
     // halAmt / bloomAmt 已由宿主换算为 [0,1]（filmOpticsAmountNorm），这里不再除以 100。
     bool hasHal = halAmt > 0.0 && halGlow > 0.0;
     bool hasBloom = bloomAmt > 0.0 && (bloomGlow.x > 0.0 || bloomGlow.y > 0.0 || bloomGlow.z > 0.0);
     if (!hasHal && !hasBloom) {
         return srgbPx;
     }
-    V3 baseLin = foSrgbToLin3(srgbPx);
+    V3 baseLin = unbounded ? foSrgbToLinSigned3(srgbPx) : foSrgbToLin3(srgbPx);
     V3 accLin = baseLin;
     if (hasHal) {
         V3 halRgb = foHalationTint(halHue) * (halGlow * halAmt * 1.15);
@@ -116,7 +138,7 @@ V3 foApplyOpticsBlend(V3 srgbPx, float halGlow, V3 bloomGlow, float halAmt, floa
         V3 bRgb = max(bloomGlow, V3(0.0, 0.0, 0.0)) * (bloomAmt * 1.20);
         accLin += bRgb / (V3(1.0, 1.0, 1.0) + 1.2 * max(baseLin, V3(0.0, 0.0, 0.0)));
     }
-    return foLinToSrgb3(accLin);
+    return unbounded ? foLinToSrgbSigned3(accLin) : foLinToSrgb3(accLin);
 }
 )shader";
 
@@ -355,7 +377,8 @@ kernel void filmOpticsComposite(
         float by = v * float(p.bloomProxyHeight) - 0.5f;
         bloomGlow = foSampleProxy3(glowBuffer, p.bloomOffsetFloats, p.bloomProxyWidth, p.bloomProxyHeight, bx, by);
     }
-    destination[gid] = packed_float3(foApplyOpticsBlend(pixel, halGlow, bloomGlow, p.halationAmountNorm, p.halationHueNorm, p.bloomAmountNorm));
+    bool unbounded = (p.passFlags & 2u) != 0u;
+    destination[gid] = packed_float3(foApplyOpticsBlend(pixel, halGlow, bloomGlow, p.halationAmountNorm, p.halationHueNorm, p.bloomAmountNorm, unbounded));
 }
 )metal";
 

@@ -2394,7 +2394,8 @@ void main() {
             float detail = l11 - blur;
             float weight = clamp((abs(detail) - 0.008) / 0.032, 0.0, 1.0);
             float delta = clamp(detail * weight * pCfg.x, -0.15, 0.15);
-            outRgb = clamp(cur + vec3(delta), 0.0, 1.0);
+            vec3 sharpRgb = cur + vec3(delta);
+            outRgb = (pCfg.y > 0.5) ? sharpRgb : clamp(sharpRgb, 0.0, 1.0);
         }
         uint outOff = gid * 3u;
         postDst[outOff] = floatBitsToUint(outRgb.x);
