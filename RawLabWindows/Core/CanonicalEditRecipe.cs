@@ -25,7 +25,7 @@ internal static class CanonicalEditRecipe
         }
         var payload = new
         {
-            processing = new ProcessingPayload("rawlab", Math.Clamp(processingVersion, 1, 3), "standard"),
+            processing = new ProcessingPayload("rawlab", Math.Clamp(processingVersion, 1, 4), "standard"),
             edits
         };
         return JsonSerializer.Serialize(payload, SerializerOptions);
@@ -35,7 +35,7 @@ internal static class CanonicalEditRecipe
     {
         var payload = new
         {
-            processing = new ProcessingPayload("rawlab", Math.Clamp(processingVersion, 1, 3), "standard"),
+            processing = new ProcessingPayload("rawlab", Math.Clamp(processingVersion, 1, 4), "standard"),
             edits = new
             {
                 exposure = new ExposurePayload(exposureMode, 0, 1),

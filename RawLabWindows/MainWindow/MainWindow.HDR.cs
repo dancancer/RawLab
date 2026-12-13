@@ -148,6 +148,12 @@ public partial class MainWindow
             HDRFalseColorMenu.IsChecked = previewController.HdrFalseColor;
 
             HdrProcessingPanel.Visibility = hdrSource != null ? Visibility.Visible : Visibility.Collapsed;
+            var isRawSource = documentController.File != null && PhotoInput.IsRaw(documentController.File);
+            var isX3fSource = PhotoInput.IsX3f(documentController.File);
+            var isCameraRawHDR = hdrSource is { IsCameraRaw: true, IsProRAW: false };
+            ProcessingVersionPanel.Visibility = EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource, isX3fSource, documentController.Settings, isCameraRawHDR)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
             SdrProcessingPanel.Visibility = isHdr ? Visibility.Collapsed : Visibility.Visible;
             ProcessingHdrEditCheck.IsEnabled = HDREditMenu.IsEnabled;
             ProcessingHdrEditCheck.IsChecked = isHdr;

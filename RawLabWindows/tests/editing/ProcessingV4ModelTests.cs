@@ -86,14 +86,27 @@ public sealed class ProcessingV4ModelTests
         Assert.True(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: true, isX3fSource: false, v4Ai));
         Assert.False(EditorAdjustmentRules.CanToggleRawDetail(isRawSource: true, isX3fSource: false, v4Ai, locked: false));
 
-        // Raster, X3F, HDR, and v3 hide the toggle.
+        // Raster, X3F, non-Camera-RAW HDR, and v3 hide the toggle.
         Assert.False(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: false, isX3fSource: false, v4Off));
         Assert.False(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: true, isX3fSource: true, v4Off));
         var hdr = v4Off.Clone();
         hdr.HDR = new HDRSettings { Mode = HDRMode.Hdr };
+        Assert.False(EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource: true, isX3fSource: false, hdr));
         Assert.False(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: true, isX3fSource: false, hdr));
+        Assert.True(EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource: true, isX3fSource: false, hdr, isCameraRawHDR: true));
+        Assert.True(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: true, isX3fSource: false, hdr, sourceSupportsRawDetail: true, isCameraRawHDR: true));
+        Assert.False(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: true, isX3fSource: false, hdr, sourceSupportsRawDetail: false, isCameraRawHDR: true));
+        Assert.True(EditorAdjustmentRules.CanToggleRawDetail(isRawSource: true, isX3fSource: false, hdr, locked: false, sourceSupportsRawDetail: true, isCameraRawHDR: true));
+        var hdrAi = hdr.Clone();
+        hdrAi.HDRCameraAIEnabled = true;
+        Assert.True(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: true, isX3fSource: false, hdrAi, sourceSupportsRawDetail: true, isCameraRawHDR: true));
+        Assert.False(EditorAdjustmentRules.CanToggleRawDetail(isRawSource: true, isX3fSource: false, hdrAi, locked: false, sourceSupportsRawDetail: true, isCameraRawHDR: true));
         var v3 = new Adjustments { Processing = ProcessingIdentity.V3 };
         Assert.False(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: true, isX3fSource: false, v3));
+        var hdrV3 = v3.Clone();
+        hdrV3.HDR = new HDRSettings { Mode = HDRMode.Hdr };
+        Assert.True(EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource: true, isX3fSource: false, hdrV3, isCameraRawHDR: true));
+        Assert.False(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: true, isX3fSource: false, hdrV3, sourceSupportsRawDetail: true, isCameraRawHDR: true));
 
         // RawDetail=false is identity, not counted as modified, and preserved across Reset All.
         var id = new OriginalIdentity("detail.arw", 1, 2, 3);

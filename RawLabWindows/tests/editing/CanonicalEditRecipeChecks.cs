@@ -224,7 +224,7 @@ internal static class CanonicalEditRecipeChecks
               oppositeTone["s_curve"]!.GetValue<double>() == -1.0,
             "CanonicalEditRecipe.EncodeState clamps opposite master-recipe-scaled tone extremes and legacy s_curve");
 
-        foreach (var cameraVersion in new[] { 1, 2, 3 })
+        foreach (var cameraVersion in new[] { 1, 2, 3, 4 })
         {
             var cameraInfo = new HDRSourceInfo(HDRProbeState.Supported, 100, 80, 1, HDRNative.ContainerCameraRaw,
                 0, HDRNative.ColorSrgb, 0, HDRNative.HeadroomUnknown, new byte[32])
@@ -233,10 +233,18 @@ internal static class CanonicalEditRecipeChecks
             };
             var defaultCameraJson = JsonNode.Parse(HDRNative.BuildCameraRawDecodeJson(cameraInfo, null, cameraAI: false))!.AsObject();
             Check(defaultCameraJson["camera_development"]!["processing_version"]!.GetValue<int>() == cameraVersion &&
+                  defaultCameraJson["camera_development"]!["raw_detail"] == null &&
                   defaultCameraJson["camera_development"]!["wb_mode"]!.GetValue<string>() == "as_shot" &&
                   defaultCameraJson["camera_development"]!["fbdd_level"]!.GetValue<int>() == 0 &&
                   !defaultCameraJson["camera_development"]!["use_ai"]!.GetValue<bool>(),
                 "Default camera RAW HDR decode JSON preserves CameraProcessingVersion " + cameraVersion);
+
+            var rawDetailOffJson = JsonNode.Parse(HDRNative.BuildCameraRawDecodeJson(cameraInfo, null, cameraAI: false, rawDetail: false))!.AsObject();
+            Check(rawDetailOffJson["camera_development"]!["processing_version"]!.GetValue<int>() == cameraVersion &&
+                  (cameraVersion == 4
+                      ? rawDetailOffJson["camera_development"]!["raw_detail"]?.GetValue<string>() == "off"
+                      : rawDetailOffJson["camera_development"]!["raw_detail"] == null),
+                "Camera RAW HDR decode JSON emits raw_detail=off only on v4 for version " + cameraVersion);
 
             var editedCameraJson = JsonNode.Parse(HDRNative.BuildCameraRawDecodeJson(cameraInfo, new HDRCameraDevelopmentSettings(FbddLevel: 2), cameraAI: false))!.AsObject();
             Check(editedCameraJson["camera_development"]!["processing_version"]!.GetValue<int>() == cameraVersion &&

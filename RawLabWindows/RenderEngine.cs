@@ -121,8 +121,8 @@ internal sealed partial class RenderEngine : IDisposable
     private readonly StatisticsAnalyzer statisticsAnalyzer;
     private sealed record Stamp(string Path,long Length,long Time,long Created=0);
     // EditState 是 SDR 渲染实际交给 sony2fuji_session_render 的规范编辑状态 JSON，新增编辑字段无需在此逐项登记；
-    // HDR 编辑走 HDRNative.Render、不消费该 JSON（为 null），由 HDR 记录参与键。
-    private sealed record PreviewKey(string? EditState,HDRSettings? HDR,int? ProRAWDecodeVersion,int Mode,OriginalIdentity Raw,OriginalIdentity? Lut,string? SourceFingerprint);
+    // HDR 编辑走 HDRNative.Render、不消费该 JSON（为 null），由 HDR、SourceFingerprint 与 EffectiveRawDetail 参与键。
+    private sealed record PreviewKey(string? EditState,HDRSettings? HDR,int? ProRAWDecodeVersion,int Mode,OriginalIdentity Raw,OriginalIdentity? Lut,string? SourceFingerprint,bool EffectiveRawDetail = true);
     private sealed record GeometrySizeKey(OriginalIdentity Raw,ProcessingIdentity Processing,GeometrySettings Geometry,LensSettings Lens,X3fMode X3fMode,int? ProRAWDecodeVersion,int Edge);
     private readonly string lensDatabase;
     private readonly AppPaths appPaths;
@@ -336,11 +336,13 @@ internal sealed partial class RenderEngine : IDisposable
                 PhotoInput.ProbeCameraRaw(path, out var cameraInfo, settings.Processing.Version) == HDRProbeState.Supported)
                 sourceFingerprint = cameraInfo!.CacheIdentity;
             var preparedRecipe = settings.IsHDREditing ? (PreparedRecipeSettings?)null : PrepareRecipe(path, settings);
+            var isRaster = PhotoInput.IsRaster(path);
+            var effectiveRawDetail = !isRaster && settings.Processing.Version == 4 ? settings.RawDetail : true;
             // 与 PrepareExecution 为预览生成的编码一致：同一已解析配方设置、栅格判定和 LUT 路径。
             var editState = preparedRecipe is { } resolved
-                ? CanonicalEditRecipe.EncodeState(resolved.Settings, PhotoInput.IsRaster(path), lutPath: lut)
+                ? CanonicalEditRecipe.EncodeState(resolved.Settings, isRaster, lutPath: lut)
                 : null;
-            var key=new PreviewKey(editState,settings.HDR,settings.ProRAWDecodeVersion,gpuMode,rawStamp,lutStamp,sourceFingerprint);
+            var key=new PreviewKey(editState,settings.HDR,settings.ProRAWDecodeVersion,gpuMode,rawStamp,lutStamp,sourceFingerprint,effectiveRawDetail);
             var fingerprintChanged = lastSourceFingerprint != sourceFingerprint;
             lastSourceFingerprint = sourceFingerprint;
             // HDR previews have a 2000px ceiling, including the viewport's native-size request.
@@ -352,8 +354,6 @@ internal sealed partial class RenderEngine : IDisposable
             {
                 EvictGpuDisplayCaches(clearAll: fileReplaced || photoSwitched || resized);
             }
-            var isRaster = PhotoInput.IsRaster(path);
-            var effectiveRawDetail = !isRaster && settings.Processing.Version == 4 ? settings.RawDetail : true;
             var referenceKey=(new NeutralReferenceKey(rawStamp,isRaster,settings.Processing,
                 settings.Geometry,settings.Lens,cacheEdge,settings.IsHDREditing,settings.X3fMode,NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null),effectiveRawDetail),gpuMode,settings.ProRAWDecodeVersion);
             if(original?.Key!=referenceKey || fingerprintChanged)
@@ -1025,7 +1025,8 @@ internal sealed partial class RenderEngine : IDisposable
             image = pair.SDRBitmap;
         }
         return new(image, clippingMask, histogram, shadows, highlights, 0, null, LastBackend,
-            NativeWidth: checked((int)pair.OutputNativeWidth), NativeHeight: checked((int)pair.OutputNativeHeight), HDR: pair);
+            NativeWidth: checked((int)pair.OutputNativeWidth), NativeHeight: checked((int)pair.OutputNativeHeight), HDR: pair,
+            SupportsRawDetail: info.IsCameraRaw && !info.IsProRAW && info.SupportsRawDetail);
     }
 
     private RenderedImage? RenderHDRAsSDR(string path, Adjustments settings, string? lut, int edge, string? output,

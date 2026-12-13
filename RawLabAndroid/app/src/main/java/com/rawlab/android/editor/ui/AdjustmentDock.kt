@@ -653,8 +653,14 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 }
                 hdrProcessingContent()
                 val inputKind = state.photo?.inputKind ?: PhotoInputKind.RAW
+                val isCameraRawHDR = state.photo?.let { it.isCameraRawHDR && it.hdrSource?.isProRAW != true } == true
+                val sourceSupportsRawDetail = if (edits.isHDREditing) {
+                    state.photo?.hdrSource?.let { it.isCameraRaw && !it.isProRAW && it.supportsRawDetail } == true
+                } else {
+                    state.preview?.supportsRawDetail ?: false
+                }
                 val controlsAllowed = state.controlsEnabled && state.draft == null && !state.matchingProcessing
-                if (EditorAdjustmentRules.showsProcessingVersionPicker(inputKind, x3fInput, edits)) {
+                if (EditorAdjustmentRules.showsProcessingVersionPicker(inputKind, x3fInput, edits, isCameraRawHDR)) {
                     Text(stringResource(R.string.processing_version), style = MaterialTheme.typography.titleSmall)
                     listOf(
                         1 to R.string.processing_version_v1,
@@ -678,7 +684,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                         }
                     }
                 }
-                if (EditorAdjustmentRules.showsRawDetailToggle(inputKind, x3fInput, edits, state.preview?.supportsRawDetail ?: false)) {
+                if (EditorAdjustmentRules.showsRawDetailToggle(inputKind, x3fInput, edits, sourceSupportsRawDetail, isCameraRawHDR)) {
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         verticalAlignment = Alignment.CenterVertically,

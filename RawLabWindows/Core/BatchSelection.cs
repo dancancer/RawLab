@@ -216,7 +216,7 @@ public sealed class BatchSelectionExport(EditStore store,BatchJournal journal,Fu
             return null;
         }
         var raw = PhotoInput.IsRaw(path);
-        var probe = raw ? PhotoInput.ProbeCameraRaw(path,out var info) : PhotoInput.ProbeHDR(path,out info);
+        var probe = raw ? PhotoInput.ProbeCameraRaw(path,out var info,settings.Processing.Version) : PhotoInput.ProbeHDR(path,out info);
         if (probe != HDRProbeState.Supported || info == null)
             throw new InvalidOperationException(Loc.Text(raw ? "不支持此相机 RAW 的 HDR 显影。" : "此照片没有可编辑的 HDR 增益图。"));
         if (settings.ProRAWDecodeVersion != (info.IsProRAW ? HDRNative.ProRAWDecodeVersion : (int?)null))

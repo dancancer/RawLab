@@ -315,8 +315,11 @@ public partial class MainWindow
             documentController.File == null) return;
         var isRaw = PhotoInput.IsRaw(documentController.File);
         var isX3f = PhotoInput.IsX3f(documentController.File);
-        var sourceSupportsRawDetail = previewController.Result?.SupportsRawDetail ?? false;
-        if (!EditorAdjustmentRules.CanToggleRawDetail(isRaw, isX3f, documentController.Settings, locked: false, sourceSupportsRawDetail))
+        var isCameraRawHDR = previewController.HdrSource is { IsCameraRaw: true, IsProRAW: false };
+        var sourceSupportsRawDetail = documentController.Settings.IsHDREditing
+            ? (previewController.HdrSource is { IsCameraRaw: true, IsProRAW: false, SupportsRawDetail: true })
+            : (previewController.Result?.SupportsRawDetail ?? false);
+        if (!EditorAdjustmentRules.CanToggleRawDetail(isRaw, isX3f, documentController.Settings, locked: false, sourceSupportsRawDetail, isCameraRawHDR))
         {
             RefreshControls();
             return;

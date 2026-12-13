@@ -271,7 +271,7 @@ class ParamsBinaryTlvTest {
         assertEquals(3L, u32Of(patchOffToV3.first { it.tag == TlvTag.PROCESSING_VERSION }))
         assertEquals(1L, u32Of(patchOffToV3.first { it.tag == TlvTag.RAW_DETAIL }))
 
-        // HDR rejects RAW_DETAIL tag and clamps processing version to 1..3.
+        // HDR rejects SDR-only RAW_DETAIL tag and preserves camera processing version 1..4 (clamping >4 to 4).
         val hdrFb = TlvFrameBuilder(TlvOp.INCREMENTAL_PATCH, TlvMode.HDR)
         assertThrows(IllegalArgumentException::class.java) {
             hdrFb.addU32(TlvTag.RAW_DETAIL, 0L)
@@ -283,10 +283,16 @@ class ParamsBinaryTlvTest {
             cameraProcessingVersion = 4,
         )
         val hdrFull = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(hdrState)).records
-        assertEquals(3L, u32Of(hdrFull.first { it.tag == TlvTag.HDR_CAMDEV_PROCESSING_VERSION }))
+        assertEquals(4L, u32Of(hdrFull.first { it.tag == TlvTag.HDR_CAMDEV_PROCESSING_VERSION }))
         assertEquals(
-            3,
+            4,
             JSONObject(HDRCameraDevelopmentSettings().toCameraDevelopmentJson(4))
+                .getJSONObject("camera_development")
+                .getInt("processing_version"),
+        )
+        assertEquals(
+            4,
+            JSONObject(HDRCameraDevelopmentSettings().toCameraDevelopmentJson(5))
                 .getJSONObject("camera_development")
                 .getInt("processing_version"),
         )
@@ -321,5 +327,54 @@ class ParamsBinaryTlvTest {
 
         assertEquals(4, JSONObject(CanonicalEditRecipe.processingSessionStateJson(4)).getJSONObject("processing").getInt("version"))
         assertEquals(4, JSONObject(CanonicalEditRecipe.compatibilityPreviewStateJson(4, "standard", null, 1.0)).getJSONObject("processing").getInt("version"))
+    }
+
+    @Test
+    fun hdrCamDevRawDetailEncodesTlv0x080FSparseFullAndAtomicPatches() {
+        fun u32Of(rec: ParsedRecord): Long =
+            ByteBuffer.wrap(rec.payload).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFF_FFFFL
+
+        val cam = HDRCameraDevelopmentSettings()
+        val hdr = HDRSettings()
+        val sV4On = ParamsCanonicalState.fromHdr(hdr, isCameraRaw = true, camera = cam, cameraProcessingVersion = 4, cameraRawDetail = true)
+        val sV4Off = ParamsCanonicalState.fromHdr(hdr, isCameraRaw = true, camera = cam, cameraProcessingVersion = 4, cameraRawDetail = false)
+        val sV3 = ParamsCanonicalState.fromHdr(hdr, isCameraRaw = true, camera = cam, cameraProcessingVersion = 3, cameraRawDetail = false)
+
+        // Full snapshot: sparse default omits 0x080F on v4+on and v3; emits 0x080F=0 on v4+off.
+        val fullV4On = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(sV4On)).records
+        assertEquals(4L, u32Of(fullV4On.first { it.tag == TlvTag.HDR_CAMDEV_PROCESSING_VERSION }))
+        assertFalse(fullV4On.any { it.tag == TlvTag.HDR_CAMDEV_RAW_DETAIL })
+
+        val fullV4Off = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(sV4Off)).records
+        assertEquals(4L, u32Of(fullV4Off.first { it.tag == TlvTag.HDR_CAMDEV_PROCESSING_VERSION }))
+        assertEquals(0L, u32Of(fullV4Off.first { it.tag == TlvTag.HDR_CAMDEV_RAW_DETAIL }))
+
+        val fullV3 = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(sV3)).records
+        assertEquals(3L, u32Of(fullV3.first { it.tag == TlvTag.HDR_CAMDEV_PROCESSING_VERSION }))
+        assertFalse(fullV3.any { it.tag == TlvTag.HDR_CAMDEV_RAW_DETAIL })
+
+        // Incremental patches: v4+on -> v4+off (0), v4+off -> v4+on (1), v4+off -> v3 (atomic 0x080E=3 + 0x080F=1).
+        val patchOnToOff = parseFrame(requireNotNull(ParamsBinaryTlv.encodeIncrementalPatch(sV4On, sV4Off))).records
+        assertEquals(listOf(TlvTag.HDR_CAMDEV_RAW_DETAIL), patchOnToOff.map { it.tag })
+        assertEquals(0L, u32Of(patchOnToOff[0]))
+
+        val patchOffToOn = parseFrame(requireNotNull(ParamsBinaryTlv.encodeIncrementalPatch(sV4Off, sV4On))).records
+        assertEquals(listOf(TlvTag.HDR_CAMDEV_RAW_DETAIL), patchOffToOn.map { it.tag })
+        assertEquals(1L, u32Of(patchOffToOn[0]))
+
+        val patchOffToV3 = parseFrame(requireNotNull(ParamsBinaryTlv.encodeIncrementalPatch(sV4Off, sV3))).records
+        assertEquals(3L, u32Of(patchOffToV3.first { it.tag == TlvTag.HDR_CAMDEV_PROCESSING_VERSION }))
+        assertEquals(1L, u32Of(patchOffToV3.first { it.tag == TlvTag.HDR_CAMDEV_RAW_DETAIL }))
+
+        // FrameBuilder rejects 0x080F in SDR frames and after HDR_CAMDEV_PRESENT=false.
+        val sdrFb = TlvFrameBuilder(TlvOp.INCREMENTAL_PATCH, TlvMode.SDR)
+        assertThrows(IllegalArgumentException::class.java) {
+            sdrFb.addU32(TlvTag.HDR_CAMDEV_RAW_DETAIL, 0L)
+        }
+        val hdrFb = TlvFrameBuilder(TlvOp.INCREMENTAL_PATCH, TlvMode.HDR)
+        hdrFb.addBool(TlvTag.HDR_CAMDEV_PRESENT, false)
+        assertThrows(IllegalArgumentException::class.java) {
+            hdrFb.addU32(TlvTag.HDR_CAMDEV_RAW_DETAIL, 0L)
+        }
     }
 }

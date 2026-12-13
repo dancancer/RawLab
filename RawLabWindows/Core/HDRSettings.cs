@@ -420,9 +420,11 @@ public sealed record HDRSettings
         int processingVersion,
         HDRCameraDevelopmentSettings? development,
         bool useAi,
-        string? cameraProfileDirectory = null)
+        string? cameraProfileDirectory = null,
+        bool rawDetail = true)
     {
         var camera = development ?? new();
+        var clampedVersion = Math.Clamp(processingVersion, 1, 4);
         var cameraDev = new
         {
             version = 1,
@@ -440,7 +442,8 @@ public sealed record HDRSettings
                 ? new { path = profile.RequireAsset(cameraProfileDirectory), sha256 = profile.Sha256 }
                 : null,
             use_ai = useAi,
-            processing_version = Math.Clamp(processingVersion, 1, 3)
+            processing_version = clampedVersion,
+            raw_detail = clampedVersion == 4 && !rawDetail ? "off" : null
         };
         return JsonSerializer.Serialize(new { camera_development = cameraDev }, CanonicalStateJsonOptions);
     }

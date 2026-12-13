@@ -56,9 +56,9 @@ public sealed class ProcessingV4UiTests
         throw new FileNotFoundException("Unable to locate RAW fixture for ProcessingV4UiTests.");
     }
 
-    private static void CapturePopupIfRequested(MainWindow window, string fileName)
+    private static void CapturePopupIfRequested(MainWindow window, string fileName, string envVar = "RAWLAB_WP1C_SCREENSHOT_DIR")
     {
-        var outDir = Environment.GetEnvironmentVariable("RAWLAB_WP1C_SCREENSHOT_DIR");
+        var outDir = Environment.GetEnvironmentVariable(envVar);
         if (string.IsNullOrWhiteSpace(outDir)) return;
         Directory.CreateDirectory(outDir);
         if (window.ProcessingPopup.Child is not FrameworkElement popupChild) return;
@@ -168,6 +168,99 @@ public sealed class ProcessingV4UiTests
                 window.RunPhotoHistoryForTests(undo: true);
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy && window.Settings.Processing == ProcessingIdentity.V4, TimeSpan.FromSeconds(45));
                 Assert.False(window.RenderFailed);
+                Assert.False(window.Settings.RawDetail);
+                Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
+                Assert.Equal(false, window.RawDetailCheck.IsChecked);
+            }
+            finally
+            {
+                window?.Close();
+                if (Directory.Exists(root))
+                    try { Directory.Delete(root, recursive: true); } catch { }
+            }
+        });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void CameraRawHdrProcessingVersionV4AndRawDetailUiWorkflowAndUndo() =>
+        WpfTestHost.Run(() =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "rawlab-wpf-hdr-v4-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            MainWindow? window = null;
+            try
+            {
+                var rawPath = ResolveTestRaw(Path.Combine(root, "photos"));
+                Assert.Equal(HDRProbeState.Supported, PhotoInput.ProbeCameraRaw(rawPath, out var probedV4, 4));
+                Assert.NotNull(probedV4);
+                Assert.Equal(4, probedV4!.CameraProcessingVersion);
+                Assert.True(probedV4.SupportsRawDetail);
+
+                var winDir = Path.Combine(root, "win-state");
+                window = TestWindowState.CreateIsolatedWindow(winDir, width: 1200, height: 800);
+                window.GpuMode.SelectedIndex = 1;
+                window.Show();
+
+                window.OpenFile(rawPath);
+                PumpUntil(() => window.ExactReady && !window.SchedulerBusy, TimeSpan.FromSeconds(45));
+                Assert.False(window.RenderFailed);
+
+                // Enable Camera RAW HDR editing
+                window.ProcessingHdrEditCheck.IsChecked = true;
+                window.ProcessingHdrEditCheck.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                PumpUntil(() => window.Settings.IsHDREditing && window.ExactReady && !window.SchedulerBusy, TimeSpan.FromSeconds(60));
+                Assert.False(window.RenderFailed);
+
+                // 1. Camera RAW HDR default v4 + RAW detail ON; SDR-only panel stays collapsed
+                Assert.Equal(Visibility.Visible, window.HdrProcessingPanel.Visibility);
+                Assert.Equal(Visibility.Visible, window.ProcessingVersionPanel.Visibility);
+                Assert.Equal(Visibility.Collapsed, window.SdrProcessingPanel.Visibility);
+                Assert.Equal(ProcessingIdentity.V4, window.Settings.Processing);
+                Assert.True(window.Settings.RawDetail);
+                Assert.Equal(3, window.ProcessingVersion.SelectedIndex);
+                Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
+                Assert.Equal(true, window.RawDetailCheck.IsChecked);
+                Assert.True(window.RawDetailCheck.IsEnabled);
+                Assert.Equal(Loc.Text("恢复镜头和传感器损失的细节，让焦内更清晰。"), window.RawDetailCaption.Text);
+                CapturePopupIfRequested(window, "1-cam-hdr-v4-on.png", "RAWLAB_HDR_V4_SCREENSHOT_DIR");
+
+                // 2. Toggle RAW detail OFF in Camera RAW HDR v4
+                window.RawDetailCheck.IsChecked = false;
+                window.RawDetailCheck.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                PumpUntil(() => window.ExactReady && !window.SchedulerBusy && !window.Settings.RawDetail, TimeSpan.FromSeconds(60));
+                Assert.False(window.RenderFailed);
+                Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
+                Assert.Equal(false, window.RawDetailCheck.IsChecked);
+                CapturePopupIfRequested(window, "2-cam-hdr-v4-off.png", "RAWLAB_HDR_V4_SCREENSHOT_DIR");
+
+                // 3. HDR Camera AI denoise disables RAW detail toggle and switches caption
+                window.Settings.HDRCameraAIEnabled = true;
+                window.RefreshControlsForTests();
+                Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
+                Assert.False(window.RawDetailCheck.IsEnabled);
+                Assert.Equal(Loc.Text("AI 降噪开启时不生效。"), window.RawDetailCaption.Text);
+                CapturePopupIfRequested(window, "3-cam-hdr-v4-ai-denoise.png", "RAWLAB_HDR_V4_SCREENSHOT_DIR");
+                window.Settings.HDRCameraAIEnabled = false;
+                window.RefreshControlsForTests();
+                Assert.True(window.RawDetailCheck.IsEnabled);
+
+                // 4. Switch to v3 in Camera RAW HDR -> hides RAW detail toggle and resets RawDetail=true
+                Assert.True(window.SaveEditsForTests());
+                window.ProcessingVersion.SelectedIndex = 2;
+                PumpUntil(() => window.ExactReady && !window.SchedulerBusy && window.Settings.Processing == ProcessingIdentity.V3, TimeSpan.FromSeconds(60));
+                Assert.False(window.RenderFailed);
+                Assert.True(window.Settings.RawDetail);
+                Assert.Equal(Visibility.Visible, window.ProcessingVersionPanel.Visibility);
+                Assert.Equal(Visibility.Collapsed, window.RawDetailPanel.Visibility);
+                CapturePopupIfRequested(window, "4-cam-hdr-v3.png", "RAWLAB_HDR_V4_SCREENSHOT_DIR");
+                Assert.True(window.SaveEditsForTests());
+
+                // 5. Undo restores v4 + RawDetail=false while staying in HDR mode
+                window.RunPhotoHistoryForTests(undo: true);
+                PumpUntil(() => window.ExactReady && !window.SchedulerBusy && window.Settings.Processing == ProcessingIdentity.V4, TimeSpan.FromSeconds(60));
+                Assert.False(window.RenderFailed);
+                Assert.True(window.Settings.IsHDREditing);
                 Assert.False(window.Settings.RawDetail);
                 Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
                 Assert.Equal(false, window.RawDetailCheck.IsChecked);

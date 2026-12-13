@@ -162,6 +162,16 @@ internal class EditorRenderer(
             profileDirectory: File?,
             progress: HDRProgressListener?,
         ): HdrImageHandle = decodeHDRCamera(file, info, edge, cancellationGeneration, camera, profileDirectory)
+        fun decodeHDRCamera(
+            file: File,
+            info: HDRSourceInfo,
+            edge: Int,
+            cancellationGeneration: Long,
+            camera: HDRCameraDevelopmentSettings,
+            profileDirectory: File?,
+            progress: HDRProgressListener?,
+            rawDetail: Boolean,
+        ): HdrImageHandle = decodeHDRCamera(file, info, edge, cancellationGeneration, camera, profileDirectory, progress)
         fun renderHDR(
             source: HdrImageHandle,
             settings: HDRSettings,
@@ -221,6 +231,7 @@ internal class EditorRenderer(
             cancellationGeneration: Long = -1L,
             lookDirectory: File? = null,
             profileDirectory: File? = null,
+            rawDetail: Boolean = true,
         ): HdrRoiHandle = throw UnsupportedOperationException("renderHDRCameraRawRoi")
         fun renderHDRFileRoi(
             file: File,
@@ -298,6 +309,15 @@ internal class EditorRenderer(
             lensDatabase: File?,
             decode: () -> HdrImageHandle,
         ): HdrSourceHandle
+        fun acquireCamera(
+            file: File,
+            info: HDRSourceInfo,
+            edge: Int,
+            camera: HDRCameraDevelopmentSettings?,
+            lensDatabase: File?,
+            rawDetail: Boolean,
+            decode: () -> HdrImageHandle,
+        ): HdrSourceHandle = acquireCamera(file, info, edge, camera, lensDatabase, decode)
         fun acquireGainMap(file: File, info: HDRSourceInfo, edge: Int): HdrSourceHandle
         fun decodeGainMap(file: File, info: HDRSourceInfo, edge: Int): HdrImageHandle
         fun decodeGainMap(
@@ -435,7 +455,7 @@ internal class EditorRenderer(
             cancellationGeneration: Long,
             camera: HDRCameraDevelopmentSettings,
             profileDirectory: File?,
-        ): HdrImageHandle = decodeHDRCamera(file, info, edge, cancellationGeneration, camera, profileDirectory, null)
+        ): HdrImageHandle = decodeHDRCamera(file, info, edge, cancellationGeneration, camera, profileDirectory, null, true)
         override fun decodeHDRCamera(
             file: File,
             info: HDRSourceInfo,
@@ -444,8 +464,18 @@ internal class EditorRenderer(
             camera: HDRCameraDevelopmentSettings,
             profileDirectory: File?,
             progress: HDRProgressListener?,
+        ): HdrImageHandle = decodeHDRCamera(file, info, edge, cancellationGeneration, camera, profileDirectory, progress, true)
+        override fun decodeHDRCamera(
+            file: File,
+            info: HDRSourceInfo,
+            edge: Int,
+            cancellationGeneration: Long,
+            camera: HDRCameraDevelopmentSettings,
+            profileDirectory: File?,
+            progress: HDRProgressListener?,
+            rawDetail: Boolean,
         ): HdrImageHandle = NativeHdrImageHandle(
-            native.decodeHDRCamera(file, info, edge, cancellationGeneration, camera, profileDirectory, progress)
+            native.decodeHDRCamera(file, info, edge, cancellationGeneration, camera, profileDirectory, progress, rawDetail)
         )
         override fun renderHDR(
             source: HdrImageHandle,
@@ -511,9 +541,10 @@ internal class EditorRenderer(
             cancellationGeneration: Long,
             lookDirectory: File?,
             profileDirectory: File?,
+            rawDetail: Boolean,
         ): HdrRoiHandle = native.renderHDRCameraRawRoi(
             file, info, settings, x0, y0, x1, y1, maxOutputLongEdge, baseContentHeadroom,
-            cancellationGeneration, lookDirectory, profileDirectory,
+            cancellationGeneration, lookDirectory, profileDirectory, rawDetail,
         ).let { HdrRoiHandle(NativeHdrImageHandle(it.image), it.bounds) }
         override fun renderHDRFileRoi(
             file: File,
@@ -595,8 +626,17 @@ internal class EditorRenderer(
             camera: HDRCameraDevelopmentSettings?,
             lensDatabase: File?,
             decode: () -> HdrImageHandle,
+        ): HdrSourceHandle = acquireCamera(file, info, edge, camera, lensDatabase, true, decode)
+        override fun acquireCamera(
+            file: File,
+            info: HDRSourceInfo,
+            edge: Int,
+            camera: HDRCameraDevelopmentSettings?,
+            lensDatabase: File?,
+            rawDetail: Boolean,
+            decode: () -> HdrImageHandle,
         ): HdrSourceHandle {
-            val lease = com.rawlab.android.engine.HDRSourceCache.acquire(file, info, edge, camera, lensDatabase) {
+            val lease = com.rawlab.android.engine.HDRSourceCache.acquire(file, info, edge, camera, lensDatabase, rawDetail) {
                 (decode() as NativeHdrImageHandle).underlying
             }
             return object : HdrSourceHandle {
@@ -706,6 +746,7 @@ internal class EditorRenderer(
     private var hdrSourceLease: HdrSourceHandle? = null
     private var hdrSourceKey: Triple<String, Long, Long>? = null
     private var hdrSourceCamera: HDRCameraDevelopmentSettings? = null
+    private var hdrSourceRawDetail: Boolean = true
     @Volatile private var closed = false
 
     fun close() = synchronized(storage) {
@@ -717,7 +758,7 @@ internal class EditorRenderer(
         processor = null
     }
     private fun releaseHDRSource(clearReference: Boolean = true) {
-        hdrSourceLease?.close(); hdrSourceLease=null; hdrSource=null; hdrSourceKey=null; hdrSourceCamera=null
+        hdrSourceLease?.close(); hdrSourceLease=null; hdrSource=null; hdrSourceKey=null; hdrSourceCamera=null; hdrSourceRawDetail=true
         if (clearReference) hdrReference.clear()
     }
     fun releaseDecodedRaster() = synchronized(storage) {
@@ -835,7 +876,7 @@ internal class EditorRenderer(
                     native.setGpuMode(NativeProcessor.CPU)
                     val settings = requireNotNull(preview.edits.hdr).copy(geometry = preview.edits.geometry)
                     val info = hdrSourceInfo(preview.photo, preview.edits)
-                    val source = cachedHDRSource(preview.photo, info, generation, settings.cameraSettings)
+                    val source = cachedHDRSource(preview.photo, info, generation, settings.cameraSettings, effectiveHdrRawDetail(info, preview.edits))
                     native.sampleHDRHsl(source, settings, hdrPreviewEdge(preview, info), work.revision, work.x, work.y, generation, storage.hdrLookDirectory)
                 } else {
                     val resolvedLut = runCatching { storage.lookPath(preview.edits) }
@@ -885,7 +926,7 @@ internal class EditorRenderer(
                 if (info.isProRAW) work.edits.requireProRAWDecoder()
                 native.setGpuMode(NativeProcessor.CPU)
                 val hdr = checkNotNull(work.edits.hdr)
-                native.estimateHDRExposure(cachedHDRSource(work.photo, info, generation, hdr.cameraSettings), hdr, generation)
+                native.estimateHDRExposure(cachedHDRSource(work.photo, info, generation, hdr.cameraSettings, effectiveHdrRawDetail(info, work.edits)), hdr, generation)
             } else native.autoExposure(work.photo.file, work.edits, work.photo.inputKind)
             WorkResult.AutoExposure(work, exposure)
         }
@@ -993,9 +1034,12 @@ internal class EditorRenderer(
             supportsRawDetail = film.supportsRawDetail)
     }
 
+    private fun effectiveHdrRawDetail(info: HDRSourceInfo, edits: EditSettings): Boolean =
+        if (info.isCameraRaw && !info.isProRAW && info.cameraProcessingVersion == 4) edits.rawDetail else true
+
     private fun hdrSourceInfo(photo: ImportedPhoto, edits: EditSettings): HDRSourceInfo {
         val info = checkNotNull(photo.hdrSource)
-        val version = edits.processing.version.coerceIn(1, 3)
+        val version = edits.processing.version.coerceIn(1, 4)
         val cached = hdrSource?.sourceInfo?.takeIf {
             info.isCameraRaw && hdrSourceKey?.first == photo.file.canonicalPath &&
                 it.cameraStamp == info.cameraStamp && it.cameraProcessingVersion == version
@@ -1004,24 +1048,28 @@ internal class EditorRenderer(
     }
 
     private fun cachedHDRSource(photo: ImportedPhoto, info: HDRSourceInfo, generation: Long,
-        camera: HDRCameraDevelopmentSettings = HDRCameraDevelopmentSettings()): HdrImageHandle {
+        camera: HDRCameraDevelopmentSettings = HDRCameraDevelopmentSettings(),
+        rawDetail: Boolean = true): HdrImageHandle {
         require(camera.isDefault || info.isCameraRaw && !info.isProRAW)
         camera.cameraProfile?.requireAsset(storage.hdrCameraProfileDirectory)
         val file = photo.file
         val key = Triple(file.canonicalPath, file.length(), file.lastModified())
         if (info.isCameraRaw) {
             val development = camera.takeUnless { it.isDefault }
+            val effectiveRawDetail = if (!info.isProRAW && info.cameraProcessingVersion == 4) rawDetail else true
             val sameSource = hdrSourceKey == key && hdrSource?.sourceInfo?.cameraStamp == info.cameraStamp &&
-                hdrSource?.sourceInfo?.cameraProcessingVersion == info.cameraProcessingVersion
+                hdrSource?.sourceInfo?.cameraProcessingVersion == info.cameraProcessingVersion &&
+                hdrSourceRawDetail == effectiveRawDetail
             if (!sameSource || hdrSourceCamera != development) {
                 releaseHDRSource(clearReference = !sameSource)
                 val database = if (camera.lensActive) storage.lensDatabase() else null
-                hdrSourceLease = hdrBridge.acquireCamera(file, info, 1600, development, database) {
-                    engine().decodeHDRCamera(file, info, 1600, generation, camera, storage.hdrCameraProfileDirectory)
+                hdrSourceLease = hdrBridge.acquireCamera(file, info, 1600, development, database, effectiveRawDetail) {
+                    engine().decodeHDRCamera(file, info, 1600, generation, camera, storage.hdrCameraProfileDirectory, null, effectiveRawDetail)
                 }
                 hdrSource = hdrSourceLease!!.image
                 hdrSourceKey = key
                 hdrSourceCamera = development
+                hdrSourceRawDetail = effectiveRawDetail
             }
         } else {
             if (hdrSourceKey != key || hdrSource?.sourceInfo?.fingerprint?.contentEquals(info.fingerprint) != true) {
@@ -1049,10 +1097,12 @@ internal class EditorRenderer(
         native.setGpuMode(NativeProcessor.CPU)
         val geometry = work.edits.geometry
         val edge = hdrPreviewEdge(work, info)
-        val plan = buildHDRRenderPlan(stamp, work.photo, work.edits, geometry, edge, info.cameraProcessingVersion)
+        val rawDetail = effectiveHdrRawDetail(info, work.edits)
+        val supportsRawDetail = info.isCameraRaw && !info.isProRAW && info.supportsRawDetail
+        val plan = buildHDRRenderPlan(stamp, work.photo, work.edits, geometry, edge, info.cameraProcessingVersion, rawDetail)
         val originalAspect = if (info.orientation >= 5) info.height.toFloat() / info.width else info.width.toFloat() / info.height
         if (!work.includeNeutral) {
-            val source = cachedHDRSource(work.photo, info, generation, plan.resultCameraSettings)
+            val source = cachedHDRSource(work.photo, info, generation, plan.resultCameraSettings, rawDetail)
             native.renderHDR(source, plan.resultSettings, edge, generation, storage.hdrLookDirectory, null, OutputSharpening.OFF, work.interactive).use { result ->
                 val resultBitmap = result.sdrBitmap()
                 val dimensions = comparisonDimensions(result.outputNativeWidth, result.outputNativeHeight)
@@ -1061,16 +1111,17 @@ internal class EditorRenderer(
                     null, dimensions.first, dimensions.second,
                     originalAspect, null, null,
                     null, renderedGeometry = geometry,
-                    nativeWidth = result.outputNativeWidth, nativeHeight = result.outputNativeHeight)
+                    nativeWidth = result.outputNativeWidth, nativeHeight = result.outputNativeHeight,
+                    supportsRawDetail = supportsRawDetail)
             }
         }
         val reference = hdrReference.resolveReference(plan) { neutralCamera, neutralSettings ->
-            val source = cachedHDRSource(work.photo, info, generation, neutralCamera)
+            val source = cachedHDRSource(work.photo, info, generation, neutralCamera, rawDetail)
             native.renderHDR(source, neutralSettings, edge, generation).use { neutral ->
                 HDRReference(neutral.snapshot(), neutral.sdrBitmap())
             }
         }
-        val source = cachedHDRSource(work.photo, info, generation, plan.resultCameraSettings)
+        val source = cachedHDRSource(work.photo, info, generation, plan.resultCameraSettings, rawDetail)
         native.renderHDR(source, plan.resultSettings, edge, generation, storage.hdrLookDirectory, null, OutputSharpening.OFF, work.interactive).use { result ->
             val resultFrame = result.snapshot()
             val resultBitmap = result.sdrBitmap()
@@ -1080,7 +1131,8 @@ internal class EditorRenderer(
                 null, dimensions.first, dimensions.second,
                 originalAspect, null, null,
                 HDRPreview(reference.frame, resultFrame), renderedGeometry = geometry,
-                nativeWidth = resultFrame.nativeWidth, nativeHeight = resultFrame.nativeHeight)
+                nativeWidth = resultFrame.nativeWidth, nativeHeight = resultFrame.nativeHeight,
+                supportsRawDetail = supportsRawDetail)
         }
     }
 
@@ -1095,7 +1147,8 @@ internal class EditorRenderer(
         val canvas = hdrBridge.geometrySize(info, work.edits.geometry)
         val edge = com.rawlab.android.engine.HDRPreviewBudget.edge(canvas[0], canvas[1], work.edge.coerceIn(1, 1600))
         val settings = (work.edits.hdr ?: HDRSettings()).copy(geometry = work.edits.geometry)
-        val source = native.decodeHDRCamera(work.photo.file, info, edge, generation, settings.cameraSettings, storage.hdrCameraProfileDirectory)
+        val rawDetail = effectiveHdrRawDetail(info, work.edits)
+        val source = native.decodeHDRCamera(work.photo.file, info, edge, generation, settings.cameraSettings, storage.hdrCameraProfileDirectory, null, rawDetail)
         try {
             native.renderHDR(source, settings, edge, generation, storage.hdrLookDirectory).close()
         } finally { source.close() }
@@ -1139,8 +1192,9 @@ internal class EditorRenderer(
         val settings = (work.edits.hdr ?: HDRSettings(mode = com.rawlab.android.settings.HDRMode.SDR))
             .copy(geometry = work.edits.geometry)
         val decodeProgress = hdrProgressAdapter(work, 0f, 0.45f)
+        val rawDetail = effectiveHdrRawDetail(info, work.edits)
         val source = if (info.isCameraRaw) native.decodeHDRCamera(work.photo.file, info, 0, generation,
-            settings.cameraSettings, storage.hdrCameraProfileDirectory, decodeProgress)
+            settings.cameraSettings, storage.hdrCameraProfileDirectory, decodeProgress, rawDetail)
             else hdrBridge.decodeGainMap(work.photo.file, info, 0, sessionHandle, generation, decodeProgress)
         onExportProgress(work, 0.45f)
         val rendered = try {
@@ -1182,7 +1236,8 @@ internal class EditorRenderer(
                 val native = engine()
                 native.setGpuMode(NativeProcessor.CPU)
                 val edge = work.roi.maxOutputLongEdge.coerceIn(1, 1280)
-                val plan = buildHDRRenderPlan(null, work.photo, work.edits, work.edits.geometry, edge, info.cameraProcessingVersion)
+                val rawDetail = effectiveHdrRawDetail(info, work.edits)
+                val plan = buildHDRRenderPlan(null, work.photo, work.edits, work.edits.geometry, edge, info.cameraProcessingVersion, rawDetail)
                 fun renderHdrTile(settings: HDRSettings, headroom: Float): Pair<HDRPreviewFrame, NativeRoiBounds> {
                     val handle = when {
                         info.isProRAW -> native.decodeHDRCamera(
@@ -1195,7 +1250,7 @@ internal class EditorRenderer(
                         }
                         info.isCameraRaw -> native.renderHDRCameraRawRoi(
                             work.photo.file, info, settings, roi.x0, roi.y0, roi.x1, roi.y1, edge, headroom,
-                            generation, storage.hdrLookDirectory, storage.hdrCameraProfileDirectory,
+                            generation, storage.hdrLookDirectory, storage.hdrCameraProfileDirectory, rawDetail,
                         )
                         else -> native.renderHDRFileRoi(
                             work.photo.file, info, settings, roi.x0, roi.y0, roi.x1, roi.y1, edge, headroom,

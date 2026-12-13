@@ -1154,12 +1154,18 @@ public partial class MainWindow
                 ProcessingVersion.IsEnabled = file != null && !exporting && !canvasController.Transform.Active && inspectorController.PendingAllReset == null;
                 var isRawSource = file != null && PhotoInput.IsRaw(file);
                 var isX3fSource = PhotoInput.IsX3f(file);
-                var sourceSupportsRawDetail = previewController.Result?.SupportsRawDetail ?? false;
-                var showRawDetail = EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource, isX3fSource, settings, sourceSupportsRawDetail);
+                var isCameraRawHDR = previewController.HdrSource is { IsCameraRaw: true, IsProRAW: false };
+                var sourceSupportsRawDetail = settings.IsHDREditing
+                    ? (previewController.HdrSource is { IsCameraRaw: true, IsProRAW: false, SupportsRawDetail: true })
+                    : (previewController.Result?.SupportsRawDetail ?? false);
+                ProcessingVersionPanel.Visibility = EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource, isX3fSource, settings, isCameraRawHDR)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+                var showRawDetail = EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource, isX3fSource, settings, sourceSupportsRawDetail, isCameraRawHDR);
                 var rawDetailLocked = exporting || canvasController.Transform.Active || inspectorController.PendingAllReset != null;
                 RawDetailPanel.Visibility = showRawDetail ? Visibility.Visible : Visibility.Collapsed;
                 RawDetailCheck.IsChecked = settings.RawDetail;
-                RawDetailCheck.IsEnabled = EditorAdjustmentRules.CanToggleRawDetail(isRawSource, isX3fSource, settings, rawDetailLocked, sourceSupportsRawDetail);
+                RawDetailCheck.IsEnabled = EditorAdjustmentRules.CanToggleRawDetail(isRawSource, isX3fSource, settings, rawDetailLocked, sourceSupportsRawDetail, isCameraRawHDR);
                 RawDetailCaption.Text = Loc.Text(settings.ActiveAIDenoise ? "AI 降噪开启时不生效。" : "恢复镜头和传感器损失的细节，让焦内更清晰。");
                 InspectorLookButton.IsEnabled = file != null && !exporting && inspectorController.PendingAllReset == null;
                 RefreshProcessingMigrationControls();

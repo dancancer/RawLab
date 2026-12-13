@@ -200,6 +200,7 @@ internal object TlvTag {
     const val HDR_CAMDEV_CAMERA_PROFILE_SHA256 = 0x080C
     const val HDR_CAMDEV_USE_AI = 0x080D
     const val HDR_CAMDEV_PROCESSING_VERSION = 0x080E
+    const val HDR_CAMDEV_RAW_DETAIL = 0x080F
 
     const val LOCAL_MASKS = 0x0A00
     const val SPOT_HEAL = 0x0A01
@@ -314,7 +315,7 @@ internal class TlvFrameBuilder(
                 require(!sawCamDevField) { "TAG_HDR_CAMDEV_PRESENT=false conflicts with camera_development tags" }
                 sawCamDevFalse = true
             }
-        } else if (tag in 0x0801..0x080E) {
+        } else if (tag in 0x0801..0x080F) {
             require(!sawCamDevFalse) { "camera_development tag conflicts with TAG_HDR_CAMDEV_PRESENT=false" }
             sawCamDevField = true
         }
@@ -594,6 +595,7 @@ internal class ParamsCanonicalState private constructor(
             profileDirectory: File? = null,
             cameraProcessingVersion: Int? = null,
             useCameraAi: Boolean = false,
+            cameraRawDetail: Boolean = true,
         ): ParamsCanonicalState {
             val effectiveVersion = maxOf(settings.processingVersion, if (outputSharpening != OutputSharpening.OFF) 9 else 1)
             val schemaVersion = when (effectiveVersion) {
@@ -776,7 +778,9 @@ internal class ParamsCanonicalState private constructor(
                     rec.nullUtf8(TlvTag.HDR_CAMDEV_CAMERA_PROFILE_SHA256)
                 }
                 rec.bool(TlvTag.HDR_CAMDEV_USE_AI, useCameraAi)
-                rec.u32(TlvTag.HDR_CAMDEV_PROCESSING_VERSION, (cameraProcessingVersion ?: 3).coerceIn(1, 3).toLong())
+                val effectiveCamVersion = (cameraProcessingVersion ?: 3).coerceIn(1, 4)
+                rec.u32(TlvTag.HDR_CAMDEV_PROCESSING_VERSION, effectiveCamVersion.toLong())
+                rec.u32(TlvTag.HDR_CAMDEV_RAW_DETAIL, if (effectiveCamVersion == 4 && !cameraRawDetail) 0L else 1L)
             }
 
             return ParamsCanonicalState(TlvMode.HDR, rec.map, hslArr, hdrCamDevPresent = camDevPresent)
@@ -950,10 +954,10 @@ internal object ParamsBinaryTlv {
     fun encodeFullSnapshot(state: ParamsCanonicalState): ByteArray {
         val fb = TlvFrameBuilder(TlvOp.FULL_SNAPSHOT, state.mode)
         for ((tag, record) in state.records) {
-            if (state.mode == TlvMode.HDR && tag in 0x0801..0x080E && !state.hdrCamDevPresent) {
+            if (state.mode == TlvMode.HDR && tag in 0x0801..0x080F && !state.hdrCamDevPresent) {
                 continue
             }
-            if (tag == TlvTag.RAW_DETAIL && record.payload.size == 4 &&
+            if ((tag == TlvTag.RAW_DETAIL || tag == TlvTag.HDR_CAMDEV_RAW_DETAIL) && record.payload.size == 4 &&
                 ByteBuffer.wrap(record.payload).order(ByteOrder.LITTLE_ENDIAN).int == 1
             ) {
                 continue
@@ -984,7 +988,7 @@ internal object ParamsBinaryTlv {
                 }
                 continue
             }
-            if (next.mode == TlvMode.HDR && tag in 0x0801..0x080E) {
+            if (next.mode == TlvMode.HDR && tag in 0x0801..0x080F) {
                 if (!next.hdrCamDevPresent) continue
                 if (!previous.hdrCamDevPresent) {
                     fb.addRecord(nextRecord)

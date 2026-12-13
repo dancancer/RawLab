@@ -140,4 +140,98 @@ class HdrAndX3fUiSmokeTest {
             source.delete()
         }
     }
+
+    @Test fun cameraRawHdrProcessingVersionV4AndRawDetailSmoke() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val screenshotDir = InstrumentationRegistry.getArguments().getString("hdrV4ScreenshotDir")
+        fun captureIfRequested(name: String) {
+            if (screenshotDir.isNullOrBlank()) return
+            compose.waitForIdle()
+            val dir = if (screenshotDir.startsWith("/")) File(screenshotDir)
+            else File(compose.activity.externalCacheDir ?: compose.activity.cacheDir, screenshotDir)
+            dir.mkdirs()
+            val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: return
+            File(dir, name).outputStream().use { out ->
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+            }
+            bitmap.recycle()
+        }
+
+        val assets = instrumentation.context.assets.list("")!!.toSet()
+        val assetName = if ("sample.RAW" in assets) "sample.RAW" else "bayer-demosaic.dng"
+        val source = File(compose.activity.cacheDir, "hdr-v4-smoke-${UUID.randomUUID()}.DNG")
+        instrumentation.context.assets.open(assetName).use { input ->
+            source.outputStream().use { input.copyTo(it) }
+        }
+        val model = compose.activity.model
+        try {
+            compose.runOnUiThread { model.setGpuEnabled(false); model.importPhoto(Uri.fromFile(source)) }
+            compose.waitUntilEditorReady(model)
+
+            compose.openWorkbenchMenuItem("processing-settings")
+            compose.onNodeWithTag("hdr-editing").performScrollTo().performClick()
+            compose.waitUntil(30_000) { model.state.value.edits.isHDREditing && !model.state.value.rendering }
+
+            // 1. Camera RAW HDR default v4 + RAW detail ON
+            assertEquals(ProcessingIdentity.V4, model.state.value.edits.processing)
+            assertTrue(model.state.value.edits.rawDetail)
+            compose.onNodeWithTag("processing.version.4").performScrollTo().assertIsSelected()
+            compose.onNodeWithTag("processing.rawDetail").performScrollTo().assertIsOn()
+            compose.onNodeWithTag("processing.rawDetail.caption").performScrollTo().assertIsDisplayed()
+            captureIfRequested("1-cam-hdr-v4-on.png")
+
+            // 2. Toggle RAW detail OFF in Camera RAW HDR v4
+            compose.onNodeWithTag("processing.rawDetail").performScrollTo().performClick()
+            compose.waitUntil(30_000) { !model.state.value.edits.rawDetail && !model.state.value.rendering }
+            compose.onNodeWithTag("processing.rawDetail").assertIsOff()
+            captureIfRequested("2-cam-hdr-v4-off.png")
+
+            // 3. Switch to v3 in Camera RAW HDR -> hides RAW detail and resets rawDetail=true
+            compose.onNodeWithTag("processing.version.3").performScrollTo().performClick()
+            compose.waitUntil(30_000) {
+                model.state.value.edits.processing == ProcessingIdentity.V3 &&
+                    model.state.value.edits.rawDetail &&
+                    !model.state.value.rendering
+            }
+            compose.onNodeWithTag("processing.rawDetail").assertDoesNotExist()
+            captureIfRequested("3-cam-hdr-v3.png")
+
+            // 4. Undo restores v4 + rawDetail=false while staying in HDR mode
+            compose.onNodeWithText(compose.activity.getString(R.string.confirm)).performClick()
+            compose.waitUntilEditorReady(model)
+            val undoDone = CountDownLatch(1)
+            compose.runOnUiThread { model.undoAdjustment { undoDone.countDown() } }
+            assertTrue(undoDone.await(15, TimeUnit.SECONDS))
+            compose.waitUntilEditorReady(model)
+            assertTrue(model.state.value.edits.isHDREditing)
+            assertEquals(ProcessingIdentity.V4, model.state.value.edits.processing)
+            assertFalse(model.state.value.edits.rawDetail)
+
+            // 5. Gain-map raster HDR keeps processing version picker and RAW detail hidden
+            if ("apple-legacy-macos26.jpg" in assets) {
+                val gainMap = File(compose.activity.cacheDir, "hdr-gainmap-${UUID.randomUUID()}.jpg")
+                try {
+                    instrumentation.context.assets.open("apple-legacy-macos26.jpg").use { input ->
+                        gainMap.outputStream().use { input.copyTo(it) }
+                    }
+                    compose.runOnUiThread { model.importPhoto(Uri.fromFile(gainMap)) }
+                    compose.waitUntilEditorReady(model)
+                    compose.openWorkbenchMenuItem("processing-settings")
+                    if (!model.state.value.edits.isHDREditing) {
+                        compose.onNodeWithTag("hdr-editing").performScrollTo().performClick()
+                        compose.waitUntil(30_000) { model.state.value.edits.isHDREditing && !model.state.value.rendering }
+                    }
+                    compose.onNodeWithTag("processing.version.4").assertDoesNotExist()
+                    compose.onNodeWithTag("processing.rawDetail").assertDoesNotExist()
+                    captureIfRequested("4-non-cam-hdr-hidden.png")
+                } finally {
+                    EditStore(File(compose.activity.filesDir, "edits")).reset(PhotoIdentity(Uri.fromFile(gainMap).toString()))
+                    gainMap.delete()
+                }
+            }
+        } finally {
+            EditStore(File(compose.activity.filesDir, "edits")).reset(PhotoIdentity(Uri.fromFile(source).toString()))
+            source.delete()
+        }
+    }
 }

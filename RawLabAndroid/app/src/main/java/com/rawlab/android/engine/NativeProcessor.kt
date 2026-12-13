@@ -260,6 +260,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         profileDirectory: File? = null,
         cameraProcessingVersion: Int? = null,
         useCameraAi: Boolean = false,
+        cameraRawDetail: Boolean = true,
         interactive: Boolean = false,
     ) {
         val canonical = ParamsCanonicalState.fromHdr(
@@ -272,6 +273,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
             profileDirectory = profileDirectory,
             cameraProcessingVersion = cameraProcessingVersion,
             useCameraAi = useCameraAi,
+            cameraRawDetail = cameraRawDetail,
         )
         paramShadow.apply(
             next = canonical,
@@ -284,6 +286,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
                     profileDirectory = profileDirectory,
                     cameraProcessingVersion = cameraProcessingVersion,
                     useCameraAi = useCameraAi,
+                    cameraRawDetail = cameraRawDetail,
                 )
                 nativeApplyParamsJson(handle, json)
             },
@@ -726,7 +729,8 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
     internal fun renderHDRCameraRawRoi(file: File, info: com.rawlab.android.photo.HDRSourceInfo,
         settings: HDRSettings, x0: Float, y0: Float, x1: Float, y1: Float,
         maxOutputLongEdge: Int, baseContentHeadroom: Float, cancellationGeneration: Long = -1L,
-        lookDirectory: File? = null, profileDirectory: File? = null): NativeHDRRoiImage {
+        lookDirectory: File? = null, profileDirectory: File? = null,
+        rawDetail: Boolean = true): NativeHDRRoiImage {
         check(handle != 0L) { "Processor is closed" }
         require(info.isCameraRaw && !info.isProRAW) { "Camera RAW HDR ROI requires a Bayer RAW source" }
         applyHdrParams(
@@ -736,6 +740,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
             camera = settings.cameraSettings,
             profileDirectory = profileDirectory,
             cameraProcessingVersion = info.cameraProcessingVersion,
+            cameraRawDetail = rawDetail,
             interactive = false,
         )
         return NativeHDRBridge.renderCameraRawRoiCommitted(handle, file, info, x0, y0, x1, y1,
@@ -763,9 +768,10 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         cancellationGeneration: Long = -1L,
         camera: com.rawlab.android.settings.HDRCameraDevelopmentSettings = com.rawlab.android.settings.HDRCameraDevelopmentSettings(),
         profileDirectory: File? = null,
-        progress: HDRProgressListener? = null): NativeHDRImage {
+        progress: HDRProgressListener? = null,
+        rawDetail: Boolean = true): NativeHDRImage {
         check(handle != 0L) { "Processor is closed" }
-        return NativeHDRBridge.decodeCameraRaw(handle, file, info, edge, cancellationGeneration, camera, profileDirectory, progress)
+        return NativeHDRBridge.decodeCameraRaw(handle, file, info, edge, cancellationGeneration, camera, profileDirectory, progress, rawDetail)
     }
 
     internal fun exportProRAW(file: File, info: com.rawlab.android.photo.HDRSourceInfo,

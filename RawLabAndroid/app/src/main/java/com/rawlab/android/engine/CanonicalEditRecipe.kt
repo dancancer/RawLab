@@ -378,8 +378,9 @@ internal fun HDRCameraDevelopmentSettings.toCameraDevelopmentJson(
     processingVersion: Int,
     profileDirectory: File? = null,
     useAi: Boolean = false,
+    rawDetail: Boolean = true,
 ): String = JSONObject()
-    .put("camera_development", toCameraDevelopmentObject(processingVersion, profileDirectory, useAi))
+    .put("camera_development", toCameraDevelopmentObject(processingVersion, profileDirectory, useAi, rawDetail))
     .toString()
 
 internal fun HDRSettings.toHdrSessionStateJson(
@@ -389,6 +390,7 @@ internal fun HDRSettings.toHdrSessionStateJson(
     profileDirectory: File? = null,
     cameraProcessingVersion: Int? = null,
     useCameraAi: Boolean = false,
+    cameraRawDetail: Boolean = true,
 ): String {
     val effectiveVersion = maxOf(processingVersion, if (outputSharpening != OutputSharpening.OFF) 9 else 1)
     val schemaVersion = when (effectiveVersion) {
@@ -487,7 +489,7 @@ internal fun HDRSettings.toHdrSessionStateJson(
     }
     if (camera != null) {
         root.put("camera_development",
-            camera.toCameraDevelopmentObject(cameraProcessingVersion ?: 3, profileDirectory, useCameraAi))
+            camera.toCameraDevelopmentObject(cameraProcessingVersion ?: 3, profileDirectory, useCameraAi, cameraRawDetail))
     }
     return root.toString()
 }
@@ -496,7 +498,9 @@ private fun HDRCameraDevelopmentSettings.toCameraDevelopmentObject(
     processingVersion: Int,
     profileDirectory: File?,
     useAi: Boolean,
+    rawDetail: Boolean = true,
 ): JSONObject {
+    val effectiveVersion = processingVersion.coerceIn(1, 4)
     val obj = JSONObject()
         .put("version", 1)
         .put("wb_mode", if (customWhiteBalance) "temperature" else "as_shot")
@@ -509,7 +513,10 @@ private fun HDRCameraDevelopmentSettings.toCameraDevelopmentObject(
         .put("lens_vignetting", lensVignetting)
         .put("lens_auto_crop", lensAutoCrop)
         .put("use_ai", useAi)
-        .put("processing_version", processingVersion.coerceIn(1, 3))
+        .put("processing_version", effectiveVersion)
+    if (effectiveVersion == 4 && !rawDetail) {
+        obj.put("raw_detail", "off")
+    }
     lensProfile?.let { obj.put("lens_profile_id", it) }
     cameraProfile?.let { profile ->
         obj.put("camera_profile", JSONObject()
