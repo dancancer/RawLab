@@ -15,6 +15,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <vector>
 #include <algorithm>
 #include <cctype>
@@ -51,6 +52,81 @@ Json envelope(const std::string& command, const Json& result, const Json& error 
 std::string machineJson(const Json& value) {
     // Invalid bytes in an argv/OS diagnostic still produce a valid JSON error.
     return value.dump(-1, ' ', false, Json::error_handler_t::replace);
+}
+
+bool parseStrictJsonObjectCli(const std::string& rawBytes, Json& outJson, std::string& outError) {
+    if (rawBytes.find('\0') != std::string::npos) {
+        outError = "Snapshot request must not contain NUL bytes";
+        return false;
+    }
+    struct StrictJsonSax final : public Json::json_sax_t {
+        struct Frame {
+            bool isObject = false;
+            std::unordered_set<std::string> keys;
+        };
+        std::vector<Frame> stack;
+        std::string errorMessage;
+
+        bool null() override { return true; }
+        bool boolean(bool) override { return true; }
+        bool number_integer(number_integer_t) override { return true; }
+        bool number_unsigned(number_unsigned_t) override { return true; }
+        bool number_float(number_float_t val, const string_t&) override {
+            if (!std::isfinite(val)) {
+                errorMessage = "Snapshot request contains non-finite numbers";
+                return false;
+            }
+            return true;
+        }
+        bool string(string_t&) override { return true; }
+        bool binary(binary_t&) override { return true; }
+        bool start_object(std::size_t) override {
+            stack.push_back(Frame{true, {}});
+            return true;
+        }
+        bool key(string_t& val) override {
+            if (stack.empty() || !stack.back().isObject) {
+                errorMessage = "Malformed JSON object key";
+                return false;
+            }
+            if (!stack.back().keys.insert(val).second) {
+                errorMessage = "Duplicate JSON keys are forbidden";
+                return false;
+            }
+            return true;
+        }
+        bool end_object() override {
+            if (!stack.empty()) stack.pop_back();
+            return true;
+        }
+        bool start_array(std::size_t) override {
+            stack.push_back(Frame{false, {}});
+            return true;
+        }
+        bool end_array() override {
+            if (!stack.empty()) stack.pop_back();
+            return true;
+        }
+        bool parse_error(std::size_t, const std::string&, const Json::exception& ex) override {
+            if (errorMessage.empty()) {
+                errorMessage = ex.what();
+            }
+            return false;
+        }
+    };
+
+    StrictJsonSax sax;
+    if (!Json::sax_parse(rawBytes, &sax)) {
+        outError = sax.errorMessage.empty() ? "Snapshot request must be valid JSON" : sax.errorMessage;
+        return false;
+    }
+    Json parsed = Json::parse(rawBytes, nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_object()) {
+        outError = "Snapshot request must be a JSON object";
+        return false;
+    }
+    outJson = std::move(parsed);
+    return true;
 }
 
 Json optionalFeatures() {
@@ -367,6 +443,8 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
     bool jsonOutput = false, capabilities = false, printRecipe = false, printTransfer = false;
     bool info = false, preview = false, analyze = false;
     bool savePreset = false, syncPhotoEdit = false;
+    bool snapshotsList = false, snapshotsCreate = false, snapshotsGet = false;
+    bool snapshotsRename = false, snapshotsDelete = false;
     std::string recipeFile, inputFile, infoFile, previewFile, lensDatabase, requestFile;
     std::vector<std::string> rawSamples;
     uint32_t previewEdge = 1280;
@@ -383,13 +461,25 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         analyze |= arg == "--analyze";
         savePreset |= arg == "--save-preset";
         syncPhotoEdit |= arg == "--sync-photo-edit";
+        snapshotsList |= arg == "--snapshots-list";
+        snapshotsCreate |= arg == "--snapshots-create";
+        snapshotsGet |= arg == "--snapshots-get";
+        snapshotsRename |= arg == "--snapshots-rename";
+        snapshotsDelete |= arg == "--snapshots-delete";
     }
+    const bool isSnapshotCommand =
+        snapshotsList || snapshotsCreate || snapshotsGet || snapshotsRename || snapshotsDelete;
     const std::string command = capabilities ? "capabilities"
         : info ? "info"
         : printRecipe ? "validate_recipe"
         : printTransfer ? "print_transfer"
         : savePreset ? "save_preset"
         : syncPhotoEdit ? "sync_photo_edit"
+        : snapshotsList ? "snapshots_list"
+        : snapshotsCreate ? "snapshots_create"
+        : snapshotsGet ? "snapshots_get"
+        : snapshotsRename ? "snapshots_rename"
+        : snapshotsDelete ? "snapshots_delete"
         : preview ? "preview"
         : analyze ? "analyze"
         : "export";
@@ -397,7 +487,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         if (jsonOutput || capabilities || info)
             std::cout << machineJson(envelope(command, nullptr, {{"code", code}, {"message", message}, {"status", status}})) << '\n';
         else std::cerr << message << '\n';
-        if (savePreset || syncPhotoEdit) {
+        if (savePreset || syncPhotoEdit || isSnapshotCommand) {
             if (status.is_number_integer()) {
                 const int codeVal = status.get<int>();
                 if (codeVal >= 1 && codeVal <= 9) return codeVal;
@@ -416,6 +506,8 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
     try {
         bool seenJson = false, seenCapabilities = false, seenPrint = false, seenPrintTransfer = false;
         bool seenAnalyze = false, seenEdge = false, seenSavePreset = false, seenSyncPhotoEdit = false;
+        bool seenSnapshotsList = false, seenSnapshotsCreate = false, seenSnapshotsGet = false;
+        bool seenSnapshotsRename = false, seenSnapshotsDelete = false;
         bool seenGpu = false;
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
@@ -426,6 +518,11 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             else if (arg == "--analyze" && !seenAnalyze) seenAnalyze = true;
             else if (arg == "--save-preset" && !seenSavePreset) seenSavePreset = true;
             else if (arg == "--sync-photo-edit" && !seenSyncPhotoEdit) seenSyncPhotoEdit = true;
+            else if (arg == "--snapshots-list" && !seenSnapshotsList) seenSnapshotsList = true;
+            else if (arg == "--snapshots-create" && !seenSnapshotsCreate) seenSnapshotsCreate = true;
+            else if (arg == "--snapshots-get" && !seenSnapshotsGet) seenSnapshotsGet = true;
+            else if (arg == "--snapshots-rename" && !seenSnapshotsRename) seenSnapshotsRename = true;
+            else if (arg == "--snapshots-delete" && !seenSnapshotsDelete) seenSnapshotsDelete = true;
             else if (arg == "--request" && requestFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
                 requestFile = argv[++i];
             else if (arg == "--recipe" && recipeFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
@@ -461,7 +558,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         if (capabilities) {
             if (!recipeFile.empty() || !inputFile.empty() || printRecipe || printTransfer || info || preview ||
                 analyze || !rawSamples.empty() || seenEdge || !lensDatabase.empty() ||
-                savePreset || syncPhotoEdit || !requestFile.empty() || seenGpu)
+                savePreset || syncPhotoEdit || isSnapshotCommand || !requestFile.empty() || seenGpu)
                 return fail("invalid_argument", "Capabilities cannot be combined with another command");
 #if defined(SONY2FUJI_ENABLE_METAL)
             constexpr const char* kCompiledGpuBackend = "metal";
@@ -531,7 +628,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             versions.push_back(22);
             versions.push_back(23);
             std::cout << machineJson(envelope(command, {{"recipe_versions", versions},
-                {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "save_preset", "sync_photo_edit"}},
+                {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "save_preset", "sync_photo_edit", "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete"}},
                 {"worker_protocol", 1},
                 {"input_types", inputs},
                 {"raster_input", raster},
@@ -561,27 +658,165 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 {"optional_features", optionalFeatures()}})) << '\n';
             return 0;
         }
-        if (savePreset || syncPhotoEdit) {
-            if (savePreset && syncPhotoEdit)
-                return fail("invalid_argument", "--save-preset and --sync-photo-edit cannot be combined", 2);
+        if (savePreset || syncPhotoEdit || isSnapshotCommand) {
+            const int storeCmdCount = (savePreset ? 1 : 0) + (syncPhotoEdit ? 1 : 0) +
+                (snapshotsList ? 1 : 0) + (snapshotsCreate ? 1 : 0) + (snapshotsGet ? 1 : 0) +
+                (snapshotsRename ? 1 : 0) + (snapshotsDelete ? 1 : 0);
+            if (storeCmdCount > 1)
+                return fail("invalid_argument", "Store persistence commands cannot be combined with each other",
+                    isSnapshotCommand ? Json(SONY2FUJI_STATUS_INVALID_ARGUMENT) : Json(2));
             if (!recipeFile.empty() || !inputFile.empty() || printRecipe || printTransfer || info || preview ||
-                analyze || !rawSamples.empty() || seenEdge || !lensDatabase.empty())
-                return fail("invalid_argument", "Store persistence commands cannot be combined with image commands", 2);
+                analyze || !rawSamples.empty() || seenEdge || !lensDatabase.empty() || seenGpu)
+                return fail("invalid_argument", "Store persistence commands cannot be combined with image commands",
+                    isSnapshotCommand ? Json(SONY2FUJI_STATUS_INVALID_ARGUMENT) : Json(2));
             if (requestFile.empty())
-                return fail("invalid_argument", std::string(savePreset ? "--save-preset" : "--sync-photo-edit") + " requires --request <file>", 2);
+                return fail("invalid_argument", "--" + command + " requires --request <file>",
+                    isSnapshotCommand ? Json(SONY2FUJI_STATUS_INVALID_ARGUMENT) : Json(2));
             std::ifstream reqStream(std::filesystem::u8path(requestFile), std::ios::binary);
             if (!reqStream)
-                return fail("io_error", "Cannot read request file: " + requestFile, 3);
+                return fail("io_error", "Cannot read request file: " + requestFile, SONY2FUJI_STATUS_IO_ERROR);
             std::string requestJson((std::istreambuf_iterator<char>(reqStream)), std::istreambuf_iterator<char>());
             if (reqStream.bad())
-                return fail("io_error", "Failed reading request file: " + requestFile, 3);
-            const auto res = savePreset
-                ? gui_store::savePresetFromRequestJson(requestJson)
-                : gui_store::syncPhotoEditFromRequestJson(requestJson);
-            if (!res.ok) {
-                return fail(res.code, res.message, static_cast<int>(res.status));
+                return fail("io_error", "Failed reading request file: " + requestFile, SONY2FUJI_STATUS_IO_ERROR);
+
+            Json result;
+            if (savePreset || syncPhotoEdit) {
+                const auto res = savePreset
+                    ? gui_store::savePresetFromRequestJson(requestJson)
+                    : gui_store::syncPhotoEditFromRequestJson(requestJson);
+                if (!res.ok) {
+                    return fail(res.code, res.message, static_cast<int>(res.status));
+                }
+                result = Json::parse(res.resultJson);
+            } else {
+                Json req;
+                std::string parseError;
+                if (!parseStrictJsonObjectCli(requestJson, req, parseError)) {
+                    return fail("invalid_argument", parseError, SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                }
+                if (!req.contains("data_dir") || !req.at("data_dir").is_string() || req.at("data_dir").get<std::string>().empty()) {
+                    return fail("invalid_argument", "Snapshot request requires nonempty string 'data_dir'", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                }
+                const std::string dataDir = req.at("data_dir").get<std::string>();
+                sony2fuji_store_platform plat =
+#if defined(_WIN32)
+                    SONY2FUJI_STORE_PLATFORM_WINDOWS;
+#elif defined(__APPLE__)
+                    SONY2FUJI_STORE_PLATFORM_MACOS;
+#else
+                    SONY2FUJI_STORE_PLATFORM_CANONICAL;
+#endif
+                if (req.contains("platform") && !req.at("platform").is_null()) {
+                    if (!req.at("platform").is_string()) {
+                        return fail("invalid_argument", "Snapshot request 'platform' must be a string", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                    }
+                    const std::string pStr = req.at("platform").get<std::string>();
+                    if (pStr == "canonical") plat = SONY2FUJI_STORE_PLATFORM_CANONICAL;
+                    else if (pStr == "macos") plat = SONY2FUJI_STORE_PLATFORM_MACOS;
+                    else if (pStr == "ios") plat = SONY2FUJI_STORE_PLATFORM_IOS;
+                    else if (pStr == "windows") plat = SONY2FUJI_STORE_PLATFORM_WINDOWS;
+                    else if (pStr == "android") plat = SONY2FUJI_STORE_PLATFORM_ANDROID;
+                    else {
+                        return fail("invalid_argument", "Unsupported snapshot store platform: " + pStr, SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                    }
+                }
+
+                sony2fuji_store* rawStore = nullptr;
+                const sony2fuji_status openSt = sony2fuji_store_open(dataDir.c_str(), plat, &rawStore);
+                std::unique_ptr<sony2fuji_store, decltype(&sony2fuji_store_close)> storeGuard(rawStore, sony2fuji_store_close);
+                if (openSt != SONY2FUJI_STATUS_OK || !rawStore) {
+                    const char* errMsg = rawStore ? sony2fuji_store_last_error(rawStore) : nullptr;
+                    return fail(statusCode(openSt),
+                        (errMsg && *errMsg) ? std::string(errMsg) : std::string("Failed to open edit store"),
+                        openSt);
+                }
+
+                struct OwnedStoreBlob {
+                    sony2fuji_blob value{};
+                    ~OwnedStoreBlob() { sony2fuji_release_blob(&value); }
+                    std::string str() const {
+                        return value.data ? std::string(static_cast<const char*>(value.data), value.size_bytes) : std::string();
+                    }
+                } blob;
+
+                sony2fuji_status opSt = SONY2FUJI_STATUS_OK;
+                if (snapshotsList) {
+                    if (!req.contains("photo_key") || !req.at("photo_key").is_string() || req.at("photo_key").get<std::string>().empty()) {
+                        return fail("invalid_argument", "snapshots_list requires nonempty string 'photo_key'", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                    }
+                    const std::string photoKey = req.at("photo_key").get<std::string>();
+                    std::string rendition;
+                    if (req.contains("rendition") && !req.at("rendition").is_null()) {
+                        if (!req.at("rendition").is_string()) {
+                            return fail("invalid_argument", "snapshots_list 'rendition' must be a string", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                        }
+                        rendition = req.at("rendition").get<std::string>();
+                    }
+                    opSt = sony2fuji_edits_snapshots_list(rawStore, photoKey.c_str(), rendition.c_str(), &blob.value);
+                    if (opSt == SONY2FUJI_STATUS_OK) {
+                        result = Json::parse(blob.str());
+                    }
+                } else if (snapshotsCreate) {
+                    Json createReq = Json::object();
+                    for (const char* k : {"photo_key", "rendition", "name", "schema_version",
+                                          "payload", "payload_json", "snapshot_id",
+                                          "created_at", "created_at_ms", "updated_at", "updated_at_ms"}) {
+                        if (req.contains(k)) createReq[k] = req.at(k);
+                    }
+                    const std::string createReqStr = createReq.dump(-1, ' ', false, Json::error_handler_t::replace);
+                    opSt = sony2fuji_edits_snapshots_create(rawStore, createReqStr.c_str(), &blob.value);
+                    if (opSt == SONY2FUJI_STATUS_OK) {
+                        result = Json::parse(blob.str());
+                    }
+                } else if (snapshotsGet) {
+                    if (!req.contains("snapshot_id") || !req.at("snapshot_id").is_string() || req.at("snapshot_id").get<std::string>().empty()) {
+                        return fail("invalid_argument", "snapshots_get requires nonempty string 'snapshot_id'", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                    }
+                    const std::string sid = req.at("snapshot_id").get<std::string>();
+                    int32_t found = 0;
+                    opSt = sony2fuji_edits_snapshots_get(rawStore, sid.c_str(), &found, &blob.value);
+                    if (opSt == SONY2FUJI_STATUS_OK) {
+                        result = found
+                            ? Json{{"found", true}, {"snapshot", Json::parse(blob.str())}}
+                            : Json{{"found", false}, {"snapshot", nullptr}};
+                    }
+                } else if (snapshotsRename) {
+                    if (!req.contains("snapshot_id") || !req.at("snapshot_id").is_string() || req.at("snapshot_id").get<std::string>().empty()) {
+                        return fail("invalid_argument", "snapshots_rename requires nonempty string 'snapshot_id'", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                    }
+                    std::string newName;
+                    if (req.contains("name") && req.at("name").is_string()) {
+                        newName = req.at("name").get<std::string>();
+                    } else if (req.contains("new_name") && req.at("new_name").is_string()) {
+                        newName = req.at("new_name").get<std::string>();
+                    } else {
+                        return fail("invalid_argument", "snapshots_rename requires string 'name'", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                    }
+                    const std::string sid = req.at("snapshot_id").get<std::string>();
+                    opSt = sony2fuji_edits_snapshots_rename(rawStore, sid.c_str(), newName.c_str(), &blob.value);
+                    if (opSt == SONY2FUJI_STATUS_OK) {
+                        result = Json::parse(blob.str());
+                    }
+                } else if (snapshotsDelete) {
+                    if (!req.contains("snapshot_id") || !req.at("snapshot_id").is_string() || req.at("snapshot_id").get<std::string>().empty()) {
+                        return fail("invalid_argument", "snapshots_delete requires nonempty string 'snapshot_id'", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                    }
+                    const std::string sid = req.at("snapshot_id").get<std::string>();
+                    int32_t deleted = 0;
+                    opSt = sony2fuji_edits_snapshots_delete(rawStore, sid.c_str(), &deleted);
+                    if (opSt == SONY2FUJI_STATUS_OK) {
+                        result = Json{{"deleted", deleted != 0}, {"snapshot_id", sid}};
+                    }
+                }
+
+                if (opSt != SONY2FUJI_STATUS_OK) {
+                    const char* errMsg = sony2fuji_store_last_error(rawStore);
+                    return fail(statusCode(opSt),
+                        (errMsg && *errMsg) ? std::string(errMsg) : std::string(sony2fuji_status_message(opSt)),
+                        opSt);
+                }
             }
-            Json result = Json::parse(res.resultJson);
+
             if (jsonOutput) {
                 std::cout << machineJson(envelope(command, result)) << '\n';
             } else {
@@ -591,7 +826,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             return 0;
         }
         if (!requestFile.empty())
-            return fail("invalid_argument", "--request requires --save-preset or --sync-photo-edit");
+            return fail("invalid_argument", "--request requires --save-preset, --sync-photo-edit, or a --snapshots-* command");
         if (info) {
             if (infoFile.empty() || !recipeFile.empty() || !inputFile.empty() || printRecipe || printTransfer ||
                 preview || analyze || !rawSamples.empty() || seenEdge || !lensDatabase.empty())

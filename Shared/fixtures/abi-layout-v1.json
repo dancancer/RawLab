@@ -2526,6 +2526,36 @@
       "symbol": "sony2fuji_edits_get_migration"
     },
     {
+      "name": "sony2fuji_edits_snapshots_list",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edits_snapshots_list"
+    },
+    {
+      "name": "sony2fuji_edits_snapshots_create",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edits_snapshots_create"
+    },
+    {
+      "name": "sony2fuji_edits_snapshots_get",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "int32_t*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edits_snapshots_get"
+    },
+    {
+      "name": "sony2fuji_edits_snapshots_rename",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edits_snapshots_rename"
+    },
+    {
+      "name": "sony2fuji_edits_snapshots_delete",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "int32_t*"],
+      "symbol": "sony2fuji_edits_snapshots_delete"
+    },
+    {
       "name": "sony2fuji_presets_upsert",
       "return_type": "sony2fuji_status",
       "params": ["sony2fuji_store*", "const char*", "sony2fuji_blob*"],
