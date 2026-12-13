@@ -97,6 +97,7 @@ set(CORE_SOURCES
     src/core/color_converter.cpp
     src/core/photo_color_hwy.cpp
     src/core/raw_processor.cpp
+    src/core/raw_focus_point.cpp
     src/core/x3f_processor.cpp
     src/core/lens_correction.cpp
     src/core/display_lens_correction.cpp
@@ -181,6 +182,7 @@ set(CORE_SOURCES
     src/ffi/sony2fuji_lens_c.cpp
     src/ffi/sony2fuji_buffer_c.cpp
     src/ffi/inspection_c.cpp
+    src/ffi/raw_focus_point_c.cpp
     src/ffi/sony2fuji_hdr.cpp
     src/ffi/store_c.cpp
     src/ffi/dcp_compiler_c.cpp
@@ -1144,6 +1146,15 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         SOURCES tests/inspection_overlay_tests.cpp src/core/photo_geometry.cpp src/core/inspection_overlay.cpp src/ffi/inspection_c.cpp
         LIBRARIES ${geometry_libs}
         LABELS inspection ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME raw_focus_point
+        SOURCES tests/raw_focus_point_tests.cpp
+        INCLUDES src third_party ${LIBRAW_INCLUDE_DIRS}
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        LIBRARIES sony2fuji_core Threads::Threads
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core raw ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
         NAME sony_ptpip

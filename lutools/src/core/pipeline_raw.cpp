@@ -364,6 +364,7 @@ RenderStatus Pipeline::loadRawImage(
             std::string wbFileKey;
             if (buildFileIdentityKey(params.inputPath.c_str(), wbFileKey)) {
                 if (!fieldCaches_->rawLensReport.metadata.embeddedGeometry) {
+                    std::lock_guard<std::mutex> stateLock(stateMutex_);
                     rawCache_->lensMetadataKey = wbFileKey;
                     rawCache_->cachedLensMetadata = fieldCaches_->rawLensReport.metadata;
                 }

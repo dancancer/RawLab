@@ -851,7 +851,10 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                             {"rendered_size",nullptr},{"color_space","extended_linear_srgb"},{"bits_per_component",32},
                             {"hdr_protocol",hdr.protocol},{"content_headroom",hdr.content_headroom},
                             {"headroom_kind",hdr.headroom_kind},{"source_sha256",sha},
-                            {"camera",nullptr},{"lens",nullptr},{"capture",nullptr},{"as_shot_white_balance",nullptr}};
+                            {"camera",nullptr},{"lens",nullptr},{"capture",nullptr},{"as_shot_white_balance",nullptr},
+                            {"focus_point",{{"available",false},{"status","not_raw"},{"source","none"},{"focus_mode","unknown"},
+                                {"oriented_source_size",(hdr.width>0&&hdr.height>0)?Json{{"width",hdr.width},{"height",hdr.height}}:Json(nullptr)},
+                                {"point",nullptr},{"box",nullptr}}}};
                         std::cout<<machineJson(envelope(command,result))<<'\n'; return 0;
                     }
                     if (diagnostic.reason!=SONY2FUJI_HDR_REASON_NOT_HDR)
@@ -866,7 +869,10 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                         {"identified_size", {{"width", image.width}, {"height", image.height}, {"orientation", 1}}},
                         {"rendered_size", nullptr}, {"color_space", "srgb"},
                         {"bits_per_component", image.pixel_format == SONY2FUJI_PIXEL_RGBA16 ? 16 : 8},
-                        {"camera", nullptr}, {"lens", nullptr}, {"capture", nullptr}, {"as_shot_white_balance", nullptr}};
+                        {"camera", nullptr}, {"lens", nullptr}, {"capture", nullptr}, {"as_shot_white_balance", nullptr},
+                        {"focus_point", {{"available", false}, {"status", "not_raw"}, {"source", "none"}, {"focus_mode", "unknown"},
+                            {"oriented_source_size", (image.width > 0 && image.height > 0) ? Json{{"width", image.width}, {"height", image.height}} : Json(nullptr)},
+                            {"point", nullptr}, {"box", nullptr}}}};
                     sony2fuji_release_buffer(&image);
                     std::cout << machineJson(envelope(command, result)) << '\n';
                     return 0;
