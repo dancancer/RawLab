@@ -349,8 +349,10 @@ internal sealed partial class RenderEngine : IDisposable
             {
                 EvictGpuDisplayCaches(clearAll: fileReplaced || photoSwitched || resized);
             }
-            var referenceKey=(new NeutralReferenceKey(rawStamp,PhotoInput.IsRaster(path),settings.Processing,
-                settings.Geometry,settings.Lens,cacheEdge,settings.IsHDREditing,settings.X3fMode,NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null)),gpuMode,settings.ProRAWDecodeVersion);
+            var isRaster = PhotoInput.IsRaster(path);
+            var effectiveRawDetail = !isRaster && settings.Processing.Version == 4 ? settings.RawDetail : true;
+            var referenceKey=(new NeutralReferenceKey(rawStamp,isRaster,settings.Processing,
+                settings.Geometry,settings.Lens,cacheEdge,settings.IsHDREditing,settings.X3fMode,NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null),effectiveRawDetail),gpuMode,settings.ProRAWDecodeVersion);
             if(original?.Key!=referenceKey || fingerprintChanged)
             {
                 var oldOriginal = original;

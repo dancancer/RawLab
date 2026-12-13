@@ -67,7 +67,7 @@ internal static class ProcessingMigrationChecks
         var before = Source(identity);
         Check(ProcessingMigration.TryBuildCandidate(before, Result(), out var candidate),
             "accepted native result creates a candidate");
-        Check(candidate!.Settings.Processing == ProcessingIdentity.Current,
+        Check(candidate!.Settings.Processing == ProcessingIdentity.V3,
             "candidate upgrades only the processing identity");
         var settings = candidate.Settings.Restore();
         Check(Math.Abs(settings[Parameter.Exposure] - 1.25) < 1e-4 && Math.Abs(settings[Parameter.Contrast] - 1.18) < 1e-4 &&
@@ -98,7 +98,7 @@ internal static class ProcessingMigrationChecks
             "non-finite validation metrics do not produce a candidate");
         Check(!ProcessingMigration.TryBuildCandidate(before, Result() with { P99Error = 7f / 255 }, out _),
             "over-threshold validation metrics do not produce a candidate");
-        var v3 = before with { Settings = before.Settings with { Processing = ProcessingIdentity.Current } };
+        var v3 = before with { Settings = before.Settings with { Processing = ProcessingIdentity.V3 } };
         Check(!ProcessingMigration.TryBuildCandidate(v3, Result(), out _),
             "a non-legacy source cannot be migrated again");
     }
@@ -116,7 +116,7 @@ internal static class ProcessingMigrationChecks
             var identity = OriginalIdentity.Read(file); var before = Source(identity);
             store.SaveState(identity, before);
             var invalidValues=(double[])before.Settings.Values.Clone();invalidValues[(int)Parameter.Exposure]=99;
-            var invalid=new SavedEdit(identity,before.Settings with { Values=invalidValues, Processing=ProcessingIdentity.Current },before.Look);
+            var invalid=new SavedEdit(identity,before.Settings with { Values=invalidValues, Processing=ProcessingIdentity.V3 },before.Look);
             var editsPath = Path.Combine(storeDir, "edits.json");
             var failedBytes=File.ReadAllBytes(editsPath);
             try { store.CommitProcessingMigration(identity,before,invalid,ProcessingMigrationReceipt.Migrated); throw new Exception("invalid migration was committed"); }
@@ -131,7 +131,7 @@ internal static class ProcessingMigrationChecks
                   store.Find(file)!.Settings.SameAs(before.Settings),
                 "write failure is atomic and preserves the old settings");
             var saved = store.CommitProcessingMigration(identity, before, candidate, ProcessingMigrationReceipt.Migrated);
-            Check(saved.Edit?.Settings.Processing == ProcessingIdentity.Current,
+            Check(saved.Edit?.Settings.Processing == ProcessingIdentity.V3,
                 "accepted migration writes v3");
             var receipt = store.ReadProcessingMigration(file);
             Check(receipt?.Status == ProcessingMigrationReceipt.Migrated &&

@@ -777,7 +777,14 @@ internal static class EditRecordFixtureChecks
 
         var procVer = metadata.TryGetProperty("processing", out var procObj) && procObj.ValueKind == JsonValueKind.Object &&
                       procObj.TryGetProperty("version", out var procVerEl) ? procVerEl.GetInt32() : 1;
-        var processing = procVer == 1 ? ProcessingIdentity.Legacy : procVer == 2 ? ProcessingIdentity.C5 : ProcessingIdentity.Current;
+        var processing = procVer switch
+        {
+            1 => ProcessingIdentity.Legacy,
+            2 => ProcessingIdentity.C5,
+            3 => ProcessingIdentity.V3,
+            4 => ProcessingIdentity.V4,
+            _ => ProcessingIdentity.Current
+        };
         var x3fStr = metadata.TryGetProperty("x3f_mode", out var x3fEl) && x3fEl.ValueKind == JsonValueKind.String
             ? x3fEl.GetString() : "legacy";
         var x3fMode = x3fStr == "normal-v1" ? X3fMode.Normal : X3fMode.Legacy;

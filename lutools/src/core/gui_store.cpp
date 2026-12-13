@@ -1926,12 +1926,25 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
             mergedSettings.at("Processing").at("version").is_number_integer()) {
             newProcVer = mergedSettings.at("Processing").at("version").get<int>();
         }
+        if (adj.rawDetail.has_value()) {
+            if (*adj.rawDetail) mergedSettings.erase("RawDetail");
+            else mergedSettings["RawDetail"] = false;
+        }
+        if (mergedSettings.contains("RawDetail") && mergedSettings.at("RawDetail") == false && newProcVer != 4) {
+            if (adj.rawDetail.has_value()) {
+                throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version 4");
+            }
+            mergedSettings.erase("RawDetail");
+        }
         if (ctx.hasMigrationMap && explicitProc && oldProcVer != newProcVer) {
             clearMigration = true;
         }
 
         finalRecord["Settings"] = std::move(mergedSettings);
     } else {
+        if (adj.rawDetail.has_value() && !*adj.rawDetail && adj.procVer != 4) {
+            throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version 4");
+        }
         Json settings = {
             {"Values", Json::array({
                 adj.strength,
@@ -1977,6 +1990,9 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
             {"AIDenoiseEnabled", adj.aiDenoiseEnabled},
             {"MasterRecipeSettingsVersion", adj.masterRecipeSettingsVersion},
         };
+        if (adj.rawDetail.has_value() && !*adj.rawDetail) {
+            settings["RawDetail"] = false;
+        }
         if (adj.aiDenoiseBlend.has_value() && *adj.aiDenoiseBlend != 100.0) {
             settings["AIDenoiseBlend"] = *adj.aiDenoiseBlend;
         }
@@ -2156,10 +2172,6 @@ GuiStoreResult savePresetFromRequestJson(const std::string& requestJson, const G
         const GuiStorePlatform presetPlatform = options.targetPlatform.has_value()
             ? *options.targetPlatform
             : currentHostPlatform().value_or(GuiStorePlatform::MacOS);
-        // Windows 客户端读取预设只认 1–3，写入 v4 会让预设被静默搁置。
-        if (presetPlatform == GuiStorePlatform::Windows && procVer == 4) {
-            throw StoreError(2, "invalid_argument", "Windows RawLab presets support processing_version 1-3");
-        }
         const auto storePlatform = presetPlatform == GuiStorePlatform::Windows
             ? StorePlatform::Windows
             : StorePlatform::MacOS;
@@ -2241,10 +2253,6 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         const bool isRaster = req.at("is_raster").get<bool>();
         const ParsedAdjustments parsedAdj = parseAndValidateAdjustments(
             req.at("adjustments"), isRaster, filmId, masterRecipeId);
-        // Windows 客户端尚未支持处理 v4 与 RAW 细节开关，不能写出它读不了的记录。
-        if (*target == GuiStorePlatform::Windows && (parsedAdj.procVer == 4 || parsedAdj.rawDetail.has_value())) {
-            throw StoreError(2, "invalid_argument", "Windows RawLab records support processing_version 1-3 without raw_detail");
-        }
 
         const std::string dataDirStr = req.at("data_dir").get<std::string>();
         const std::string photoPathStr = req.at("photo_path").get<std::string>();

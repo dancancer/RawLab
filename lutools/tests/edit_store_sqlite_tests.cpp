@@ -287,6 +287,53 @@ void testProcessingV4RawDetailRecords() {
     }
 }
 
+void testWindowsProcessingV4RawDetailRecords() {
+    TempDirGuard guard("rawlab-sqlite-win-v4-detail");
+    const auto dataDir = guard.dir / "data";
+    auto record = [](const std::string& path, const std::string& settings) {
+        return "\"" + path + "\": {\"Identity\": {\"Path\": \"" + path +
+            "\", \"Size\": 1, \"LastWriteUtcTicks\": 100}, \"Look\": null, \"Settings\": " +
+            settings + "}";
+    };
+    const std::string proc = R"({"family": "rawlab", "quality": "standard", "version": )";
+    const std::string baseVals = R"("SettingsVersion": 2, "Values": [1,0,6500,0,1,0,0,0,1,0], )";
+    const std::string winRaw = "{\"Version\": 1, \"Records\": {" +
+        record("C:/P/V4Off.ARW", "{" + baseVals + "\"Processing\": " + proc + "4}, \"RawDetail\": false}") + "," +
+        record("C:/P/V4On.ARW", "{" + baseVals + "\"Processing\": " + proc + "4}, \"RawDetail\": true}") + "," +
+        record("C:/P/V3Off.ARW", "{" + baseVals + "\"Processing\": " + proc + "3}, \"RawDetail\": false}") + "," +
+        record("C:/P/NoProcOff.ARW", "{" + baseVals + "\"RawDetail\": false}") + "," +
+        record("C:/P/V4Str.ARW", "{" + baseVals + "\"Processing\": " + proc + "4}, \"RawDetail\": \"off\"}") + "," +
+        record("C:/P/V5.ARW", "{" + baseVals + "\"Processing\": " + proc + "5}}") +
+        "}}";
+    writeRaw(dataDir / "Edits" / "edits.json", winRaw);
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::Windows);
+    const auto sum = store->migrateLegacy();
+    assert(sum.editsMigrated && sum.migratedEditCount == 6);
+
+    EditRecordEntry e;
+    assert(store->getEdit("C:/P/V4Off.ARW", true, e) && !e.isUnusable);
+    const Json off = Json::parse(e.canonicalStateJson).at("settings");
+    assert(off.at("processing").at("version") == 4);
+    assert(off.at("rawDetail") == false);
+    const Json offUnknown = Json::parse(e.unknownSlicesJson);
+    assert(!offUnknown.contains("settings") || !offUnknown.at("settings").contains("RawDetail"));
+
+    assert(store->getEdit("C:/P/V4On.ARW", true, e) && !e.isUnusable);
+    const Json on = Json::parse(e.canonicalStateJson).at("settings");
+    assert(on.at("processing").at("version") == 4 && !on.contains("rawDetail"));
+
+    for (const char* repaired : {"C:/P/V3Off.ARW", "C:/P/NoProcOff.ARW"}) {
+        EditRecordEntry r;
+        assert(store->getEdit(repaired, true, r) && !r.isUnusable);
+        assert(!Json::parse(r.canonicalStateJson).at("settings").contains("rawDetail"));
+    }
+    for (const char* unusable : {"C:/P/V4Str.ARW", "C:/P/V5.ARW"}) {
+        EditRecordEntry u;
+        assert(store->getEdit(unusable, true, u));
+        assert(u.isUnusable);
+    }
+}
+
 void testIosLegacyMigrationWithTombstones() {
     TempDirGuard guard("rawlab-sqlite-ios-mig");
     const auto dataDir = guard.dir / "data";
@@ -2077,6 +2124,7 @@ int main(int argc, char** argv) {
     testPortableUtf8NfcParity();
     testMacLegacyMigrationAndX1Isolation();
     testProcessingV4RawDetailRecords();
+    testWindowsProcessingV4RawDetailRecords();
     testIosLegacyMigrationWithTombstones();
     testWindowsLegacyMigration();
     testAndroidLegacyPropertiesMigration();

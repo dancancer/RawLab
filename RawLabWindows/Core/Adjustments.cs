@@ -163,7 +163,18 @@ public sealed class Adjustments
     internal const int CurrentProRAWDecodeVersion = 2;
     private double[] values = [1,0,6500,0,1,0,0,0,1,0];
     private GeometrySettings geometry = new();
-    public ProcessingIdentity Processing { get; set; } = ProcessingIdentity.Current;
+    private ProcessingIdentity processing = ProcessingIdentity.Current;
+    public ProcessingIdentity Processing
+    {
+        get => processing;
+        set
+        {
+            var next = value ?? ProcessingIdentity.Current;
+            if (next.Version != 4) RawDetail = true;
+            processing = next;
+        }
+    }
+    public bool RawDetail { get; set; } = true;
     public X3fMode X3fMode { get; set; } = X3fMode.Normal;
     public HDRSettings? HDR { get; set; }
     // Null keeps ordinary camera RAW and gain-map records on their existing
@@ -366,7 +377,9 @@ public sealed class Adjustments
         return new((double[])values.Clone(), ExposureMode, CameraWhiteBalance, AsShot?.Temperature, AsShot?.Tint,
         Denoise, Effects, DisplayChromaDenoise, Hsl, MasterRecipeID, Lens, geometry) {
         SettingsVersion = AdjustmentSnapshot.CurrentSettingsVersion,
-        Processing = ProcessingIdentity.Require(Processing), X3fMode = X3fMode, AIDenoiseEnabled = AIDenoiseEnabled,
+        Processing = ProcessingIdentity.Require(Processing),
+        RawDetail = Processing.Version == 4 && !RawDetail ? false : null,
+        X3fMode = X3fMode, AIDenoiseEnabled = AIDenoiseEnabled,
         AIDenoiseBlend = AIDenoiseStrength == 100.0 ? null : AIDenoiseStrength,
         AIDenoiseMode = AIDenoiseMode == "fast" ? null : AIDenoiseMode,
         MasterRecipeSettingsVersion = MasterRecipeSettingsVersion,
@@ -483,8 +496,10 @@ public sealed class Adjustments
             throw new System.IO.InvalidDataException(Loc.Text("调整记录无效，原有文件未被覆盖。"));
         if (snapshot.AIDenoiseMode != null && snapshot.AIDenoiseMode != "fast" && snapshot.AIDenoiseMode != "quality")
             throw new System.IO.InvalidDataException(Loc.Text("调整记录无效，原有文件未被覆盖。"));
+        var processing = ProcessingIdentity.Require(snapshot.Processing);
         var result = new Adjustments {
-            Processing = ProcessingIdentity.Require(snapshot.Processing),
+            Processing = processing,
+            RawDetail = processing.Version == 4 ? (snapshot.RawDetail ?? true) : true,
             X3fMode = snapshot.X3fMode,
             Denoise = denoise,
             AIDenoiseEnabled = snapshot.AIDenoiseEnabled,

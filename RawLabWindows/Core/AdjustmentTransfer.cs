@@ -193,6 +193,7 @@ public static class AdjustmentTransfer
         var live = AdjustmentTransferValues.Values(snapshot, context);
         var saved = AdjustmentTransferValues.Values(committed, context);
         if (!snapshot.Identity.SameFile(committed.Identity) || snapshot.Settings.Processing != committed.Settings.Processing ||
+            snapshot.Settings.EffectiveRawDetail != committed.Settings.EffectiveRawDetail ||
             snapshot.Settings.HDR != committed.Settings.HDR || snapshot.Settings.AIDenoiseEnabled != committed.Settings.AIDenoiseEnabled ||
             snapshot.Settings.AIDenoiseMode != committed.Settings.AIDenoiseMode ||
             snapshot.Settings.HDRCameraAIEnabled != committed.Settings.HDRCameraAIEnabled ||

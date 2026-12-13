@@ -292,14 +292,39 @@ public partial class MainWindow
     private void ProcessingVersionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!documentController.Ready || documentController.Syncing || documentController.Exporting ||
-            canvasController.Transform.Active || documentController.File == null || ProcessingVersion.SelectedIndex is < 0 or > 2) return;
-        documentController.Settings.Processing = ProcessingVersion.SelectedIndex switch
+            canvasController.Transform.Active || inspectorController.PendingAllReset != null ||
+            documentController.File == null || ProcessingVersion.SelectedIndex is < 0 or > 3) return;
+        var next = ProcessingVersion.SelectedIndex switch
         {
             0 => ProcessingIdentity.Legacy,
             1 => ProcessingIdentity.C5,
-            _ => ProcessingIdentity.Current
+            2 => ProcessingIdentity.V3,
+            _ => ProcessingIdentity.V4
         };
+        if (documentController.Settings.Processing == next) return;
+        documentController.Settings.Processing = next;
         MarkEdited();
+        RefreshControls();
+        Schedule();
+    }
+
+    private void RawDetailClicked(object sender, RoutedEventArgs e)
+    {
+        if (!documentController.Ready || documentController.Syncing || documentController.Exporting ||
+            canvasController.Transform.Active || inspectorController.PendingAllReset != null ||
+            documentController.File == null) return;
+        var isRaw = PhotoInput.IsRaw(documentController.File);
+        var isX3f = PhotoInput.IsX3f(documentController.File);
+        if (!EditorAdjustmentRules.CanToggleRawDetail(isRaw, isX3f, documentController.Settings, locked: false))
+        {
+            RefreshControls();
+            return;
+        }
+        var next = RawDetailCheck.IsChecked == true;
+        if (documentController.Settings.RawDetail == next) return;
+        documentController.Settings.RawDetail = next;
+        MarkEdited();
+        RefreshControls();
         Schedule();
     }
 

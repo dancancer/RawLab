@@ -264,9 +264,11 @@ internal static class CanonicalEditRecipe
         var filmEmulsionElement = ParseEnabledAnalogJson(settings.FilmEmulsionJson);
         var hasV21Features = opticalDiffusionElement.HasValue || filmEmulsionElement.HasValue;
 
+        var rawDetailOff = !isRaster && processingVersion == 4 && !settings.RawDetail;
         var payload = new Payload(
-            SchemaVersion: hasV22Features ? 22 : hasV21Features ? 21 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7),
+            SchemaVersion: rawDetailOff ? 23 : hasV22Features ? 22 : hasV21Features ? 21 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7),
             X3fMode: isRaster ? null : (settings.X3fMode == X3fMode.Normal ? "normal-v1" : "legacy"),
+            RawDetail: rawDetailOff ? "off" : null,
             Processing: new ProcessingPayload("rawlab", processingVersion, "standard"),
             Input: new InputPayload(inputPath, isRaster ? "raster" : "raw"),
             Edits: new EditsPayload(
@@ -426,6 +428,7 @@ internal static class CanonicalEditRecipe
     private sealed record Payload(
         [property: JsonPropertyName("schema_version")] int SchemaVersion,
         [property: JsonPropertyName("x3f_mode")] string? X3fMode,
+        [property: JsonPropertyName("raw_detail")] string? RawDetail,
         [property: JsonPropertyName("processing")] ProcessingPayload Processing,
         [property: JsonPropertyName("input")] InputPayload Input,
         [property: JsonPropertyName("edits")] EditsPayload Edits,
