@@ -101,6 +101,8 @@ class NativeFrame(
         internal set
     var geometryHeight: Int = height
         internal set
+    var supportsRawDetail: Boolean = false
+        internal set
     fun bitmap(): Bitmap = backingBitmap
     val pixels: ByteArray by lazy(LazyThreadSafetyMode.NONE) {
         val readable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && backingBitmap.config == Bitmap.Config.HARDWARE) {
@@ -371,6 +373,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
             resolvedFrame.geometryWidth = nativeSize[0]; resolvedFrame.geometryHeight = nativeSize[1]
         }
         resolvedFrame.lens = if (inputKind == PhotoInputKind.RAW || rasterHDRSource == null) readLens(input) else null
+        resolvedFrame.supportsRawDetail = inputKind == PhotoInputKind.RAW && nativeRawSupportsDetail(handle)
         return resolvedFrame
     }
 
@@ -905,6 +908,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
     private external fun nativeSetLensDatabase(handle: Long, path: String)
     private external fun nativeSetDisplayLensMetadata(handle: Long, names: Array<String>?, numbers: FloatArray, orientation: Int)
     private external fun nativeGeometrySize(handle: Long): IntArray
+    private external fun nativeRawSupportsDetail(handle: Long): Boolean
     private external fun nativeLensProfiles(handle: Long, input: String?): Array<LensCandidate>
     private external fun nativeLensReport(handle: Long): NativeLensReport?
     private external fun nativeInspectLens(handle: Long, editStateJson: String?, input: String?): NativeLensInspection?

@@ -485,6 +485,7 @@ struct Sony2FujiProcessor {
         let orientation: CGImagePropertyOrientation?
         let rawWhiteBalance: RawWhiteBalance?
         var lensInfo: LensInfo? = nil
+        var supportsRawDetail: Bool = false
     }
 
     struct SurfacePreviewOutput {
@@ -494,6 +495,7 @@ struct Sony2FujiProcessor {
         let rawWhiteBalance: RawWhiteBalance?
         var lensInfo: LensInfo? = nil
         let orientation: CGImagePropertyOrientation?
+        var supportsRawDetail: Bool = false
     }
 
     struct RGBHistogram: Equatable {
@@ -871,7 +873,8 @@ struct Sony2FujiProcessor {
                         )
                     }
                     let rawWhiteBalance = readRawWhiteBalance(from: session)
-                    return ProcessResult(buffer: output, orientation: .up, rawWhiteBalance: rawWhiteBalance, lensInfo: normalX3f ? nil : try readLens(session, url: url))
+                    let supportsRawDetail = readRawSourceSupportsDetail(from: session)
+                    return ProcessResult(buffer: output, orientation: .up, rawWhiteBalance: rawWhiteBalance, lensInfo: normalX3f ? nil : try readLens(session, url: url), supportsRawDetail: supportsRawDetail)
                 }
             }
         }
@@ -999,6 +1002,7 @@ struct Sony2FujiProcessor {
                 surfaceSizes.record(dimKey: dimKey, nativeKey: nativeKey, width: surfaceFrame.width, height: surfaceFrame.height, nativeSize: nativeSize, isRaster: false)
                 let histogram = includeHistogram ? histogramFromNativeStats(nativeStats) : nil
                 let rawWhiteBalance = readRawWhiteBalance(from: session)
+                let supportsRawDetail = readRawSourceSupportsDetail(from: session)
                 let lensInfo = normalX3f ? nil : try readLens(session, url: url)
                 return SurfacePreviewOutput(
                     surface: surfaceFrame,
@@ -1006,7 +1010,8 @@ struct Sony2FujiProcessor {
                     nativeSize: nativeSize,
                     rawWhiteBalance: rawWhiteBalance,
                     lensInfo: lensInfo,
-                    orientation: .up
+                    orientation: .up,
+                    supportsRawDetail: supportsRawDetail
                 )
             }
         }

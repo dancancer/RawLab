@@ -1102,6 +1102,40 @@ sony2fuji_status sony2fuji_session_get_effective_raw_white_balance(
     const sony2fuji_session* session, float* temperature, float* tint
 );
 
+typedef enum sony2fuji_raw_cfa_kind {
+    SONY2FUJI_RAW_CFA_UNKNOWN = 0,
+    SONY2FUJI_RAW_CFA_BAYER = 1,
+    SONY2FUJI_RAW_CFA_XTRANS = 2,
+    SONY2FUJI_RAW_CFA_LINEAR_RAW = 3,
+    SONY2FUJI_RAW_CFA_FOVEON = 4,
+    SONY2FUJI_RAW_CFA_FOUR_COLOR = 5,
+    SONY2FUJI_RAW_CFA_SUPER_CCD = 6,
+    SONY2FUJI_RAW_CFA_OTHER = 7
+} sony2fuji_raw_cfa_kind;
+
+#define SONY2FUJI_RAW_SOURCE_INFO_VERSION 1u
+#define SONY2FUJI_RAW_CAP_NOISE_REDUCTION    (1u << 0)
+#define SONY2FUJI_RAW_CAP_CAPTURE_SHARPENING (1u << 1)
+#define SONY2FUJI_RAW_CAP_DUAL_DEMOSAIC      (1u << 2)
+
+typedef struct sony2fuji_raw_source_info_v1 {
+    uint32_t version;
+    uint32_t struct_size;
+    sony2fuji_raw_cfa_kind cfa_kind;
+    uint32_t capabilities;
+} sony2fuji_raw_source_info_v1;
+
+// Source CFA classification and source-level capability flags of the last
+// successfully decoded RAW (independent of transient half-size, AI denoise,
+// or raw_detail toggle state). Caller must initialize version =
+// SONY2FUJI_RAW_SOURCE_INFO_VERSION and struct_size = sizeof(sony2fuji_raw_source_info_v1).
+// Returns INVALID_ARGUMENT on null/invalid header or before any render,
+// UNSUPPORTED after a raster render; errors with a valid header zero cfa_kind/capabilities.
+sony2fuji_status sony2fuji_session_get_raw_source_info(
+    const sony2fuji_session* session,
+    sony2fuji_raw_source_info_v1* out_info
+);
+
 #define SONY2FUJI_RECIPE_WB_REQUEST_VERSION 1u
 typedef struct sony2fuji_recipe_wb_request {
     uint32_t version;

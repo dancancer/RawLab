@@ -189,7 +189,13 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         editor.settings = Adjustments()
         editor.updatingMetadata = false
         try check(editor.settings.processing == .v4 && editor.settings.rawDetail, "a fresh RAW edit is v4 with detail on")
-        try check(editor.showsRawDetailToggle && editor.canToggleRawDetail, "v4 RAW shows an enabled RAW detail toggle")
+        try check(!editor.showsRawDetailToggle && !editor.canToggleRawDetail, "unknown CFA before first decode hides RAW detail toggle")
+        editor.rawSourceSupportsDetail = false
+        try check(!editor.showsRawDetailToggle && !editor.canToggleRawDetail, "unsupported CFA (ProRAW/LinearRaw) hides RAW detail toggle")
+        editor.setRawDetail(false)
+        try check(editor.settings.rawDetail, "hidden toggle ignores changes")
+        editor.rawSourceSupportsDetail = true
+        try check(editor.showsRawDetailToggle && editor.canToggleRawDetail, "v4 Bayer/X-Trans RAW shows an enabled RAW detail toggle")
         editor.setRawDetail(false)
         try check(!editor.settings.rawDetail && editor.dirty, "turning RAW detail off is an edit")
         editor.settings.aiDenoiseEnabled = true

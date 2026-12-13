@@ -67,6 +67,7 @@ class ProcessingIdentityTest {
 
         assertTrue(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RAW, isX3f = false, v4Off))
         assertTrue(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RAW, isX3f = false, v4Off))
+        assertFalse(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RAW, isX3f = false, v4Off, sourceSupportsRawDetail = false))
         assertFalse(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RASTER, isX3f = false, v4Off))
         assertFalse(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RASTER, isX3f = false, v4Off))
         assertFalse(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RAW, isX3f = true, v4Off.copy(x3fMode = X3fMode.LEGACY)))

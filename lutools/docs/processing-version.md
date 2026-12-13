@@ -106,8 +106,11 @@ OpenMP 时仍走原实现，非 Bayer VNG 也不启用此优化。性能优化�
 
 ## 客户端与配方
 
-- Mac、Windows 在调整栏提供每张照片的处理版本选择。选择立即参与重渲染和本地保存，
-  并保留所有滑块与外观参数；重置调整不改变处理版本。
+- Mac、iOS、Android 与 Windows 在“照片处理设置”提供每张照片的处理版本选择，并在 v4 下对
+  `sony2fuji_session_get_raw_source_info` 报告支持 `SONY2FUJI_RAW_CAP_CAPTURE_SHARPENING`
+  的 RAW 源（普通三色 Bayer 与 X-Trans，排除 Apple ProRAW / LinearRaw DNG / Foveon / SuperCCD /
+  四色 / 浮点 / 非方形像素等不生效输入）展示“RAW 细节优化”开关。选择立即参与重渲染和本地保存，
+  并保留所有滑块与外观参数；重置调整不改变处理版本与细节开关。
 - 中性原图、几何对比图、白平衡探测、自动曝光和批量任务均沿用所选身份。
   批量任务保持冻结快照，不把来源照片的处理版本替换成当前应用默认。
 - CLI schema 5 要求根字段 `processing`，两端 Agent recipe 序列化使用 schema 5。

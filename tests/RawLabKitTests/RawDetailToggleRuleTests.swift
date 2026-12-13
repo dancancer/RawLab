@@ -3,18 +3,24 @@ import XCTest
 
 // RAW 细节优化开关的显示与可用规则，Mac 与 iOS 共用同一个纯函数。
 final class RawDetailToggleRuleTests: XCTestCase {
-    private func shows(raw: Bool = true, x3f: Bool = false, _ settings: Adjustments) -> Bool {
-        EditorAdjustmentRules.showsRawDetailToggle(isRawSource: raw, isX3fSource: x3f, settings: settings)
+    private func shows(raw: Bool = true, x3f: Bool = false, supported: Bool = true, _ settings: Adjustments) -> Bool {
+        EditorAdjustmentRules.showsRawDetailToggle(
+            isRawSource: raw, isX3fSource: x3f, settings: settings, sourceSupportsRawDetail: supported
+        )
     }
 
-    private func canToggle(raw: Bool = true, x3f: Bool = false, locked: Bool = false, _ settings: Adjustments) -> Bool {
-        EditorAdjustmentRules.canToggleRawDetail(isRawSource: raw, isX3fSource: x3f, settings: settings, locked: locked)
+    private func canToggle(raw: Bool = true, x3f: Bool = false, supported: Bool = true, locked: Bool = false, _ settings: Adjustments) -> Bool {
+        EditorAdjustmentRules.canToggleRawDetail(
+            isRawSource: raw, isX3fSource: x3f, settings: settings, locked: locked, sourceSupportsRawDetail: supported
+        )
     }
 
     func testShownOnlyForV4RawOutsideHDREditing() {
         let v4 = Adjustments()
         XCTAssertEqual(v4.processing, .v4)
         XCTAssertTrue(shows(v4))
+        XCTAssertFalse(shows(supported: false, v4), "ProRAW / LinearRaw / unsupported CFA")
+        XCTAssertFalse(canToggle(supported: false, v4), "unsupported CFA disables toggle")
         XCTAssertFalse(shows(raw: false, v4), "raster")
         XCTAssertFalse(shows(x3f: true, v4), "X3F legacy mode")
         var normalX3f = v4

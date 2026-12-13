@@ -36,6 +36,7 @@ extension RawEditorViewModel {
         let lutApplied: Bool
         let orientation: CGImagePropertyOrientation?
         let rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?
+        let supportsRawDetail: Bool
         let lensInfo: LensInfo?
     }
 
@@ -78,6 +79,7 @@ extension RawEditorViewModel {
             lutApplied: false,
             orientation: comparison.orientation,
             rawWhiteBalance: comparison.rawWhiteBalance,
+            supportsRawDetail: comparison.supportsRawDetail,
             lensInfo: comparison.lensInfo
         )
     }
@@ -262,7 +264,7 @@ extension RawEditorViewModel {
                                 self.previewImage=UIImage(cgImage:presentation.sdrImage); self.basePreviewImage=UIImage(cgImage:reference.sdrImage)
                                 self.histogram=nil; self.baseHistogram=nil
                                 self.basePreviewGeometry=hdr.geometry; self.basePreviewProcessing=restoredSettings.processing
-                                self.rawWhiteBalance=nil; self.lensInfo=nil
+                                self.rawWhiteBalance=nil; self.rawSourceSupportsDetail=false; self.lensInfo=nil
                                 self.nativeImageSize=CGSize(width:edited.outputNativeWidth,height:edited.outputNativeHeight)
                                 self.hasImage=true; self.isBusy=false; self.sourceRevision=UUID()
                                 self.statusMessage = hdr.missingResourceMessage
@@ -290,7 +292,8 @@ extension RawEditorViewModel {
                                     buffer: rawBase.buffer,
                                     orientation: rawBase.orientation,
                                     rawWhiteBalance: rawBase.rawWhiteBalance,
-                                    lensInfo: rawBase.lensInfo
+                                    lensInfo: rawBase.lensInfo,
+                                    supportsRawDetail: rawBase.supportsRawDetail
                                 )
                             } else {
                                 previewResult = try self.processor.processRaw(
@@ -333,6 +336,7 @@ extension RawEditorViewModel {
                                 self.basePreviewGeometry = restoredSettings.geometrySettings
                                 self.basePreviewProcessing = restoredSettings.processing
                                 self.rawWhiteBalance = previewResult.rawWhiteBalance ?? rawBase.rawWhiteBalance
+                                self.rawSourceSupportsDetail = previewResult.supportsRawDetail
                                 self.lensInfo = previewResult.lensInfo
                                 self.previewImage = adjustedImage
                                 self.nativeImageSize = previewResult.buffer.nativeSize
@@ -402,6 +406,7 @@ extension RawEditorViewModel {
                                 self.basePreviewGeometry = restoredSettings.geometrySettings
                                 self.basePreviewProcessing = restoredSettings.processing
                                 self.rawWhiteBalance = nil
+                                self.rawSourceSupportsDetail = false
                                 self.lensInfo = adjustedBuffer.lensInfo
                                 self.previewImage = adjustedImage
                                 self.nativeImageSize = adjustedBuffer.nativeSize

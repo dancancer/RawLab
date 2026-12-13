@@ -286,6 +286,7 @@ extension RawEditorViewModel {
                                 }
                                 self.lensInfo = surfaceResult.lensInfo
                                 self.rawWhiteBalance = surfaceResult.rawWhiteBalance
+                                self.rawSourceSupportsDetail = surfaceResult.supportsRawDetail
                                 if self.sourceOrientation == nil {
                                     self.sourceOrientation = surfaceResult.orientation
                                 }
@@ -328,6 +329,7 @@ extension RawEditorViewModel {
                             }
                             self.lensInfo = result.lensInfo
                             self.rawWhiteBalance = result.rawWhiteBalance
+                            self.rawSourceSupportsDetail = result.supportsRawDetail
                             if self.sourceOrientation == nil {
                                 self.sourceOrientation = result.orientation
                             }
@@ -537,6 +539,7 @@ extension RawEditorViewModel {
         basePreviewLens = cached.basePreviewLens
         comparisonReferenceKey = cached.comparisonReferenceKey
         rawWhiteBalance = cached.rawWhiteBalance
+        rawSourceSupportsDetail = cached.rawSourceSupportsDetail
         lensInfo = cached.lensInfo
         if sourceOrientation == nil { sourceOrientation = cached.sourceOrientation }
         acceptedPreviewRequest = request

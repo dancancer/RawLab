@@ -783,6 +783,16 @@ extension Sony2FujiProcessor {
         )
     }
 
+    func readRawSourceSupportsDetail(from session: OpaquePointer) -> Bool {
+        var sourceInfo = sony2fuji_raw_source_info_v1()
+        sourceInfo.version = UInt32(SONY2FUJI_RAW_SOURCE_INFO_VERSION)
+        sourceInfo.struct_size = UInt32(MemoryLayout<sony2fuji_raw_source_info_v1>.size)
+        guard sony2fuji_session_get_raw_source_info(session, &sourceInfo) == SONY2FUJI_STATUS_OK else {
+            return false
+        }
+        return (sourceInfo.capabilities & UInt32(SONY2FUJI_RAW_CAP_CAPTURE_SHARPENING)) != 0
+    }
+
     func validateDisplayImage(url: URL) throws {
         var native = sony2fuji_buffer()
         defer { sony2fuji_release_buffer(&native) }

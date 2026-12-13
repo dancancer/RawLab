@@ -43,6 +43,19 @@ RenderStatus Pipeline::getRawNoiseReductionSupport(int32_t& supported) const {
     return RenderStatus::Ok;
 }
 
+RenderStatus Pipeline::getRawSourceInfo(RawCfaKind& cfaKind, uint32_t& capabilities) const {
+    cfaKind = RawCfaKind::Unknown;
+    capabilities = 0;
+    if (!fieldCaches_->lastRenderRendered) return RenderStatus::InvalidArgument;
+    if (!fieldCaches_->lastRenderWasRaw) return RenderStatus::Unsupported;
+    if (rawCache_->rawKey.empty()) return RenderStatus::InvalidArgument;
+    cfaKind = rawCache_->rawCfaKind;
+    if (rawCache_->rawNoiseReductionSupported) capabilities |= (1u << 0);
+    if (rawCache_->rawCaptureSharpeningSupported) capabilities |= (1u << 1);
+    if (rawCache_->rawDualDemosaicSupported) capabilities |= (1u << 2);
+    return RenderStatus::Ok;
+}
+
 RenderStatus Pipeline::getRawExposure(float& baselineEv, float& metadataEv) const {
     if (rawCache_->rawKey.empty()) return RenderStatus::InvalidArgument;
     baselineEv = rawCache_->baselineEv;
@@ -318,6 +331,9 @@ RenderStatus Pipeline::loadRawImage(
         if (runtime_) runtime_->rawRevision = ++runtime_->gpuRevision;
         rawCache_->rawKey = key;
         rawCache_->rawNoiseReductionSupported = processor.supportsNoiseReduction();
+        rawCache_->rawCfaKind = processor.getCfaKind();
+        rawCache_->rawCaptureSharpeningSupported = processor.supportsCaptureSharpeningSource();
+        rawCache_->rawDualDemosaicSupported = processor.supportsDualDemosaicSource();
         rawCache_->baselineEv = anchoredPreview ? rawCache_->previewCameraEv : processor.getBaselineExposureEV();
         rawCache_->metadataEv = processor.getMetadataExposureEV();
         rawCache_->rawFocal35mm = processor.getFocalLength35mm();

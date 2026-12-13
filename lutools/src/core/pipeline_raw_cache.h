@@ -50,6 +50,9 @@ struct PipelineRawCache {
     PreviewExposureCache previewExposureCache{};
 
     bool rawNoiseReductionSupported = false;
+    RawCfaKind rawCfaKind = RawCfaKind::Unknown;
+    bool rawCaptureSharpeningSupported = false;
+    bool rawDualDemosaicSupported = false;
     float baselineEv = 0.0f;
     float metadataEv = 0.0f;
     float rawFocal35mm = 0.0f;
@@ -82,6 +85,10 @@ struct PipelineRawCache {
         rawCacheWbBaseKey.clear();
         rawCacheWbValid = false;
         rawCacheAnchoredPreview = false;
+        rawNoiseReductionSupported = false;
+        rawCfaKind = RawCfaKind::Unknown;
+        rawCaptureSharpeningSupported = false;
+        rawDualDemosaicSupported = false;
     }
 };
 

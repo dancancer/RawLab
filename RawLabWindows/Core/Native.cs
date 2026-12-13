@@ -183,6 +183,28 @@ internal static partial class Native
         public float BlackPoint, WhitePoint, Vibrance, Clarity, Dehaze;
         public float RgbRmse, P99Error, WorstTileRmse, DetailRmse;
     }
+    internal const uint RawSourceInfoVersion = 1;
+    internal const uint RawCapNoiseReduction = 1u << 0;
+    internal const uint RawCapCaptureSharpening = 1u << 1;
+    internal const uint RawCapDualDemosaic = 1u << 2;
+    internal enum RawCfaKind : int
+    {
+        Unknown = 0,
+        Bayer = 1,
+        XTrans = 2,
+        LinearRaw = 3,
+        Foveon = 4,
+        FourColor = 5,
+        SuperCcd = 6,
+        Other = 7,
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RawSourceInfoV1
+    {
+        public uint Version, StructSize;
+        public RawCfaKind CfaKind;
+        public uint Capabilities;
+    }
     [StructLayout(LayoutKind.Sequential)]
     internal struct RecipeWbRequest
     {
@@ -556,6 +578,7 @@ internal static partial class Native
         ref ToneCurveConfig config, IntPtr parametric, [In] double[] x, [Out] double[] y, uint count);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_session_get_raw_exposure(Session session,out float baseline,out float metadata);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_session_get_effective_raw_white_balance(Session session,out float temperature,out float tint);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_session_get_raw_source_info(Session session, ref RawSourceInfoV1 outInfo);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_session_resolve_recipe_wb(Session session,ref RecipeWbRequest request,out RecipeWbResult result);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_session_sample_wb_probe_json(
         Session session, ref RenderOptions options, [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson,

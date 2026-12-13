@@ -23,6 +23,17 @@ enum class BayerDemosaicMethod {
 
 enum class X3fMode { Legacy = 0, Normal = 1 };
 
+enum class RawCfaKind : int32_t {
+    Unknown = 0,
+    Bayer = 1,
+    XTrans = 2,
+    LinearRaw = 3,
+    Foveon = 4,
+    FourColor = 5,
+    SuperCcd = 6,
+    Other = 7
+};
+
 enum class ProbeSizeResult {
     Probed,
     DeferredPostDecode,
@@ -206,6 +217,9 @@ public:
     bool getLastAppliedWhiteBalanceMultipliers(float multipliers[3]) const;
     bool getCameraToSrgbMatrix(float matrix[3][3]) const;
     bool supportsNoiseReduction() const;
+    RawCfaKind getCfaKind() const;
+    bool supportsCaptureSharpeningSource() const;
+    bool supportsDualDemosaicSource() const;
     bool isDisplayReferred() const;
     const std::string& getLastError() const;
     static ErrorCode readLensMetadata(const std::string& filepath, LensMetadata& metadata);

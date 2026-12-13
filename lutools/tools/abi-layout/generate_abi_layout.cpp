@@ -558,6 +558,16 @@ int main() {
             },
         },
         {
+            "sony2fuji_raw_source_info_v1",
+            sizeof(sony2fuji_raw_source_info_v1),
+            {
+                ABI_FIELD(sony2fuji_raw_source_info_v1, version),
+                ABI_FIELD(sony2fuji_raw_source_info_v1, struct_size),
+                ABI_FIELD(sony2fuji_raw_source_info_v1, cfa_kind),
+                ABI_FIELD(sony2fuji_raw_source_info_v1, capabilities),
+            },
+        },
+        {
             "sony2fuji_recipe_wb_request",
             sizeof(sony2fuji_recipe_wb_request),
             {
