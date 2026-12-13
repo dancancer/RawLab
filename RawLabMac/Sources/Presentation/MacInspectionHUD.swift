@@ -4,6 +4,7 @@ import SwiftUI
 struct MacInspectionHUD: View {
     @Bindable var model: EditorModel
     let showingBefore: Bool
+    var showingReference: Bool = false
     @State private var collapsed = false
     @Environment(\.locale) private var localizationLocale
 
@@ -13,7 +14,8 @@ struct MacInspectionHUD: View {
 
     var body: some View {
         let _ = localizationLocale
-        let live = expanded ? model.inspectionLiveSample(showingBefore: showingBefore) : nil
+        let live = expanded ? model.inspectionLiveSample(showingBefore: showingBefore && !showingReference) : nil
+        let liveReference = (expanded && showingReference) ? model.inspectionReferenceLiveSample() : nil
         let canToggle = model.result != nil && model.geometryDraft == nil
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -81,7 +83,10 @@ struct MacInspectionHUD: View {
 
             if expanded {
                 VStack(alignment: .leading, spacing: 2) {
-                    if let live {
+                    if showingReference {
+                        liveSampleBlock(label: L10n.text("参考"), sample: liveReference)
+                        liveSampleBlock(label: L10n.text("当前"), sample: live)
+                    } else if let live {
                         HStack(spacing: 6) {
                             Circle()
                                 .fill(Color(red: Double(live.r) / 255.0, green: Double(live.g) / 255.0, blue: Double(live.b) / 255.0))
@@ -134,10 +139,36 @@ struct MacInspectionHUD: View {
     }
 
     @ViewBuilder
+    private func liveSampleBlock(label: String, sample: InspectionColorSample?) -> some View {
+        HStack(spacing: 6) {
+            if let sample {
+                Circle()
+                    .fill(Color(red: Double(sample.r) / 255.0, green: Double(sample.g) / 255.0, blue: Double(sample.b) / 255.0))
+                    .frame(width: 9, height: 9)
+                    .overlay(Circle().stroke(.white.opacity(0.45), lineWidth: 0.75))
+                Text("\(label) RGB \(sample.rgbText)")
+            } else {
+                Color.clear.frame(width: 9, height: 1)
+                Text("\(label) RGB -- -- --").foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        HStack(spacing: 6) {
+            Color.clear.frame(width: 9, height: 1)
+            Text(sample.map { "HSB \($0.hsbText)" } ?? "HSB --° --% --%")
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
     private func anchorRow(index: Int, anchor: InspectionAnchor) -> some View {
         let outPoint = model.inspectionDisplayPoint(for: anchor)
         let beforeSample = outPoint.flatMap { model.sampleInspectionBefore(atOutputPoint: $0) }
         let afterSample = outPoint.flatMap { model.sampleInspectionAfter(atOutputPoint: $0) }
+        let refSample = showingReference
+            ? model.inspectionReferenceDisplayPoint(for: anchor).flatMap { model.sampleInspectionReference(atOutputPoint: $0) }
+            : nil
         let selected = model.inspection.selectedAnchorID == anchor.id
         HStack(spacing: 6) {
             Button {
@@ -148,9 +179,15 @@ struct MacInspectionHUD: View {
                         .font(.caption2.weight(.bold).monospacedDigit())
                         .foregroundStyle(selected ? .yellow : .primary)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("\(L10n.text("调整前")) \(sampleSummary(beforeSample))")
-                            .foregroundStyle(.secondary)
-                        Text("\(L10n.text("调整后")) \(sampleSummary(afterSample))")
+                        if showingReference {
+                            Text("\(L10n.text("参考")) \(sampleSummary(refSample))")
+                                .foregroundStyle(.secondary)
+                            Text("\(L10n.text("当前")) \(sampleSummary(afterSample))")
+                        } else {
+                            Text("\(L10n.text("调整前")) \(sampleSummary(beforeSample))")
+                                .foregroundStyle(.secondary)
+                            Text("\(L10n.text("调整后")) \(sampleSummary(afterSample))")
+                        }
                     }
                     .font(.caption2.monospacedDigit())
                     .lineLimit(1)
@@ -213,15 +250,25 @@ struct MacInspectionOverlayChip: View {
 struct MacInspectionReadoutPill: View {
     @Bindable var model: EditorModel
     let showingBefore: Bool
+    var showingReference: Bool = false
     let showLiveReadout: Bool
     @Environment(\.locale) private var localizationLocale
 
     var body: some View {
         let _ = localizationLocale
-        let live = showLiveReadout && (model.inspection.monitorEnabled || !model.inspection.anchors.isEmpty)
-            ? model.inspectionLiveSample(showingBefore: showingBefore)
-            : nil
-        if let live {
+        let enabled = showLiveReadout && (model.inspection.monitorEnabled || !model.inspection.anchors.isEmpty)
+        let live = enabled ? model.inspectionLiveSample(showingBefore: showingBefore && !showingReference) : nil
+        let liveRef = (enabled && showingReference) ? model.inspectionReferenceLiveSample() : nil
+        if showingReference, (live != nil || liveRef != nil) {
+            HStack(spacing: 12) {
+                pillSample(title: L10n.text("参考"), sample: liveRef)
+                pillSample(title: L10n.text("当前"), sample: live)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 8))
+            .accessibilityIdentifier("inspection.pill")
+        } else if let live {
             HStack(spacing: 8) {
                 Circle()
                     .fill(Color(red: Double(live.r) / 255.0, green: Double(live.g) / 255.0, blue: Double(live.b) / 255.0))
@@ -236,6 +283,22 @@ struct MacInspectionReadoutPill: View {
             .padding(.vertical, 6)
             .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 8))
             .accessibilityIdentifier("inspection.pill")
+        }
+    }
+
+    @ViewBuilder
+    private func pillSample(title: String, sample: InspectionColorSample?) -> some View {
+        HStack(spacing: 6) {
+            if let sample {
+                Circle()
+                    .fill(Color(red: Double(sample.r) / 255.0, green: Double(sample.g) / 255.0, blue: Double(sample.b) / 255.0))
+                    .frame(width: 9, height: 9)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(title) \(sample.map { "RGB \($0.rgbText)" } ?? "RGB -- -- --")")
+                Text(sample.map { "HSB \($0.hsbText)" } ?? "HSB --° --% --%").foregroundStyle(.secondary)
+            }
+            .font(.caption.monospacedDigit())
         }
     }
 }

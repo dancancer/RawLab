@@ -213,6 +213,7 @@
 "保存到设备…" = "Save to Device…";
 "保存失败" = "Save failed";
 "保存当前调整为预设…" = "Save Current Adjustments as Preset…";
+"保存快照" = "Save Snapshot";
 "保存所选调整，之后可应用到其他照片。" = "Save selected adjustments to apply them to other photos later.";
 "保存时发生中断，请先核对照片图库，避免重复生成。" = "An interruption occurred while saving. Check Photos before generating again.";
 "保存结果待确认" = "Save Result Needs Confirmation";
@@ -319,6 +320,8 @@
 "去边" = "Defringe";
 "参数或输出路径无效。" = "Invalid parameters or output path.";
 "参数曲线" = "Parametric Curve";
+"参考" = "Reference";
+"参考 · %@" = "Reference · %@";
 "参考图" = "Reference image";
 "参考图与预览的比例或尺寸不一致，仅可目视比较。" = "The reference and preview have different proportions or dimensions; visual comparison only.";
 "参考图来自同一张原图" = "Reference image comes from the same original";
@@ -330,6 +333,7 @@
 "反相" = "Invert";
 "反转组件" = "Invert Component";
 "反转蒙版" = "Invert Mask";
+"发现 %@ 个损坏快照，已隔离" = "%@ damaged snapshots isolated";
 "发现新版本 %@" = "New Version Available: %@";
 "取样监视" = "Sampling Monitor";
 "取消" = "Cancel";
@@ -343,6 +347,7 @@
 "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。" = "You can compare visually first. Before calculating differences, check the conditions below; the result describes only how close this preview is to the reference and does not certify the author's look.";
 "可选颜色" = "Selective Color";
 "史诗自然 · 雾气冷青" = "Epic nature · misty cool cyan";
+"同名快照已存在，请使用其他名称。" = "A snapshot with this name already exists. Use another name.";
 "同名预设已存在，请使用其他名称。" = "A preset with this name already exists. Use another name.";
 "同步历史…" = "Sync history…";
 "同步所选照片" = "Sync selected photos";
@@ -358,6 +363,7 @@
 "回到迁移前" = "Restore original settings";
 "圆度" = "Roundness";
 "在 Finder 中打开" = "Open in Finder";
+"在参考视图中对比" = "Compare in Reference View";
 "在照片上取色并上下拖动" = "Sample the photo and drag up or down";
 "在照片上拖动起点、终点或中点调整渐变。" = "Drag start, end, or midpoint handles on the photo to adjust the gradient.";
 "在目录树中定位" = "Reveal in Folder Tree";
@@ -392,6 +398,7 @@
 "外观名称不能为空或包含控制字符。" = "The look name cannot be empty or contain control characters.";
 "外观强度" = "Look Strength";
 "外观文件损坏或不兼容；需要兼容的 CUBE 或 RLOOK 文件。" = "The look file is damaged or incompatible; a compatible CUBE or RLOOK file is required.";
+"外部参考 · %@" = "External Reference · %@";
 "多点曲线" = "Point curve";
 "多点曲线将从直线开始，旧 S 曲线数值会保留。" = "The point curve starts as a straight line. Your S-curve value is retained.";
 "多点曲线（%d 个控制点）" = "Point curve (%d points)";
@@ -407,8 +414,12 @@
 "实际像素 · 100%" = "Actual pixels · 100%";
 "宽度" = "Width";
 "对比" = "Comparison";
+"对比与参考视图" = "Compare & Reference View";
+"对比已保存快照" = "Compare Saved Snapshot";
 "对比度" = "Contrast";
+"对比当前文件夹照片" = "Compare Folder Photo";
 "对比方式" = "Comparison mode";
+"对比调整前与调整后" = "Compare Before & After";
 "对照参考图（可选）" = "Compare with a reference image (optional)";
 "导入外观" = "Import Look";
 "导入外观…" = "Import Look…";
@@ -436,6 +447,7 @@
 "导出长边必须为 1-65535 像素。" = "The long edge must be 1-65535 pixels.";
 "将以下项目转为独立调整，以保留其他分组的当前效果：%@" = "The following will become independent adjustments to preserve the current appearance of other groups: %@";
 "将在下次正常退出时重新检查并安装" = "The update will be checked again and installed the next time you quit normally";
+"将当前调整保存为快照，随时切换或对比。" = "Save current adjustments as a snapshot to switch or compare anytime.";
 "将恢复迁移前的全部调整，之后的修改会被替换。" = "All settings from before the update will be restored. Later changes will be replaced.";
 "将按每张照片已保存的调整导出。跳过只影响本次导出。" = "Each photo uses its saved adjustments. Skipping only affects this export.";
 "将替换目标照片的本机调整记录，不改写原始 RAW。" = "This replaces the target photos’ local adjustments without modifying the original RAW.";
@@ -468,6 +480,7 @@
 "已下载 AI 降噪模型（约 %@ MB）。" = "AI denoise models downloaded (about %@ MB).";
 "已保存" = "Saved";
 "已保存 %@ 张 · 未变化 %@ 张 · 已跳过 %@ 张 · 已撤销 %@ 张 · 未完成 %@ 张" = "Saved %@ · Unchanged %@ · Skipped %@ · Undone %@ · Incomplete %@";
+"已保存调色快照" = "Saved Edit Snapshot";
 "已停用" = "Disabled";
 "已允许使用统计；可随时关闭。" = "Usage analytics is allowed; you can turn it off at any time.";
 "已关闭" = "Off";
@@ -489,6 +502,7 @@
 "已展开" = "Expanded";
 "已应用" = "Applied";
 "已应用 AI 降噪；曝光和外观调整复用结果。" = "AI denoise applied. Exposure and look adjustments reuse the result.";
+"已应用调色快照" = "Applied Edit Snapshot";
 "已开启" = "On";
 "已忽略旧版 RAW 降噪（FBDD）" = "Legacy RAW denoise (FBDD) ignored";
 "已忽略渲染后 RGB 降噪" = "Post-render RGB denoise ignored";
@@ -548,8 +562,11 @@
 "强度" = "Intensity";
 "强度为 0，其他参数会保留。" = "Intensity is 0. Other settings are retained.";
 "强明暗对比，深沉冷青暗部，大面积克制黑阶与点睛暖光" = "Strong light-dark contrast, deep cool-cyan shadows, restrained blacks and warm accent light";
+"当前" = "Active";
 "当前 SDR 调整包含 HDR 暂不支持的工具。请先重置这些工具，再启用 HDR。" = "The SDR edits use tools that HDR does not support yet. Reset those tools before enabling HDR.";
 "当前外观" = "Current Look";
+"当前存储不支持调色快照。" = "Current store does not support edit snapshots.";
+"当前文件夹没有其他照片" = "No other photos in current folder";
 "当前显示 SDR 兼容预览。" = "Showing the SDR-compatible preview.";
 "当前构建未配置使用统计，未采集或上报。" = "Usage analytics is not configured in this build; nothing is collected or reported.";
 "当前照片" = "Current photo";
@@ -557,11 +574,17 @@
 "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。" = "This photo uses a RawLab Analog Pro preset or advanced darkroom controls. Live preview is unlocked; exporting requires activating an offline RawLab Analog Pro license.";
 "当前照片或调整记录无效，无法安全重置。" = "The current photo or edit record is invalid and cannot be reset safely.";
 "当前照片的设置尚不可用。" = "The settings for the current photo are not available yet.";
+"当前编辑" = "Current Edit";
 "当前通道 %@，修改仅作用于该颜色。" = "Current channel: %@. Changes apply only to this color.";
 "当前配方不可用，无法安全重置外观。" = "The current recipe is unavailable, so its look cannot be reset safely.";
 "径向渐变" = "Radial Gradient";
 "待处理" = "Needs attention";
 "待选择的镜头配置" = "Lens profile selection required";
+"快照 · %@" = "Snapshot · %@";
+"快照与当前编辑模式（SDR/HDR）不匹配。" = "Snapshot does not match current edit mode (SDR/HDR).";
+"快照名称" = "Snapshot Name";
+"快照操作失败，请重试。" = "Snapshot operation failed. Please try again.";
+"快照数据无效。" = "Invalid snapshot payload.";
 "性能与 AI" = "Performance & AI";
 "恢复当前照片的全部调整，不改写原始照片。" = "Reset all adjustments for the current photo. The original photo will not be modified.";
 "恢复更新前的数据" = "Restore data from before the update";
@@ -585,6 +608,7 @@
 "打开 RAW 照片" = "Open a RAW photo";
 "打开 RAW…" = "Open RAW…";
 "打开其他 RAW…" = "Open other RAW…";
+"打开外部参考图…" = "Open External Reference…";
 "打开文件夹" = "Open folder";
 "打开照片" = "Open Photo";
 "打开许可文件夹" = "Open Licenses Folder";
@@ -609,6 +633,7 @@
 "按已确认条件比较缩小后的 sRGB 像素；差异越小表示越接近此参考，效果仍未验证。" = "Compares downscaled sRGB pixels under the confirmed conditions; a smaller difference means closer to this reference, but the appearance remains unverified.";
 "按每张照片" = "Per Photo";
 "损坏的外观" = "Damaged look";
+"损坏的快照" = "Damaged Snapshot";
 "损坏的预设" = "Damaged preset";
 "授权码格式无效，应以 RLA1- 开头。" = "Invalid license key format. Keys must start with RLA1-.";
 "授权码签名校验失败，请检查是否完整复制。" = "License signature verification failed. Please check that the full key was copied.";
@@ -701,6 +726,7 @@
 "无法创建处理会话" = "Unable to create processing session";
 "无法创建新的预设标识，请重试。" = "Could not create a new preset identifier. Try again.";
 "无法删除已下载的模型文件，请重试。" = "Could not remove the downloaded model files. Please retry.";
+"无法加载参考图像" = "Unable to Load Reference Image";
 "无法在本机安全保存授权码，请稍后重试。" = "Couldn't store the license code securely on this device. Try again later.";
 "无法导出诊断包。" = "Could not export the diagnostic package.";
 "无法恢复调整：%@" = "Unable to restore adjustments: %@";
@@ -721,6 +747,7 @@
 "无法读取已保存的外观库，原有记录未被覆盖。" = "The saved look library cannot be read; the original records were not overwritten.";
 "无法读取已保存的调整，原有记录未被覆盖。" = "Unable to Read Saved Adjustments; Existing Record Was Not Overwritten.";
 "无法读取或写入文件，请检查路径和访问权限。" = "Unable to read or write the file. Check the path and access permissions.";
+"无法读取此快照，已跳过应用" = "Unreadable snapshot; skipped applying.";
 "无法读取此条目，原文已保留" = "This entry could not be read; the original text is preserved.";
 "无法读取照片，请检查文件和访问权限。" = "Unable to read the photo. Check the file and access permissions.";
 "无法读取统计设置，已保持关闭。" = "The analytics setting could not be read, so analytics stays off.";
@@ -759,6 +786,7 @@
 "智能助手" = "Smart Assistant";
 "暂无可导出的错误日志。" = "There is no error log to export.";
 "暂无局部蒙版图层。点击「新建蒙版」添加线性渐变、径向渐变、画笔或范围蒙版。" = "No mask layers yet. Click “New Mask” to add a linear gradient, radial gradient, brush, or range mask.";
+"暂无快照" = "No Snapshots";
 "暂无编辑历史。" = "No edit history yet.";
 "暖调日系 · 漫射金光" = "Warm Japanese · diffused golden light";
 "暖金光影 · 质感人像" = "Warm golden light · textured portrait";
@@ -799,6 +827,7 @@
 "未应用 LUT" = "LUT not applied";
 "未打开照片" = "No Photo Open";
 "未找到机身或传感器尺寸信息" = "Camera or Sensor Size Information Missing";
+"未找到此快照，可能已被删除。" = "Snapshot not found. It may have been deleted.";
 "未找到镜头" = "No Lenses Found";
 "未读取到拍摄参数" = "Capture Settings Unavailable";
 "未调整" = "Unadjusted";
@@ -905,6 +934,7 @@
 "此外观已不在外观库中。" = "This look is no longer in the look library.";
 "此外观无法读取，可能已损坏或来自不兼容版本。" = "This look cannot be read. It may be damaged or from an incompatible version.";
 "此安装暂不支持自动安装更新" = "This installation does not support automatic updates yet";
+"此快照已损坏并被隔离，无法应用。" = "This snapshot is damaged and isolated, so it cannot be applied.";
 "此授权码不支持当前主版本。" = "This license key does not cover the current major version.";
 "此授权码已过期。" = "This license key has expired.";
 "此操作只恢复%@组内的调整，其他分组保持不变。" = "Only adjustments in the %@ group will be reset. Other groups will stay unchanged.";
@@ -1220,6 +1250,7 @@
 "请至少选择一张照片。" = "Please select at least one photo.";
 "请输入 0 至 100 的有效数字" = "Please enter a valid number from 0 to 100";
 "请输入不同的预设名称。" = "Enter a different preset name.";
+"请输入快照名称。" = "Please enter a snapshot name.";
 "请输入有效数字" = "Please enter a valid number";
 "请输入范围内的有效数字" = "Please enter a valid number within the range";
 "请输入预设名称。" = "Enter a preset name.";
@@ -1243,6 +1274,7 @@
 "调整范围" = "Adjustment Scope";
 "调整裁切边角" = "Adjust crop corner";
 "调整轴" = "Adjustment axis";
+"调色快照" = "Edit Snapshots";
 "负片欠曝增强" = "Negative Shadow Boost";
 "负片非对称" = "Negative Asymmetric";
 "赛博朋克 · 极致反差" = "Cyberpunk · extreme contrast";
@@ -1275,6 +1307,7 @@
 "返回调整后" = "Return to after";
 "返回选片集合" = "Return to photo collection";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "These changes have not been applied. Apply them and leave, discard them, or keep editing.";
+"退出参考视图" = "Exit Reference View";
 "退出白平衡吸管" = "Exit WB Eyedropper";
 "退出目标调整" = "Exit target adjustment";
 "适合窗口" = "Fit to window";
@@ -1282,6 +1315,7 @@
 "选择一张照片即可比较方案；也可以展开高级设置手动配置。" = "Choose a photo to compare the options, or expand Advanced settings to configure them manually.";
 "选择一组照片，再同步调整或逐张微调。" = "Choose photos, then sync adjustments or fine-tune each photo.";
 "选择参考图" = "Choose reference image";
+"选择外部参考图像" = "Choose External Reference Image";
 "选择大师配方" = "Choose master recipe";
 "选择安装时间" = "Choose installation time";
 "选择待导出的 RAW 照片" = "Select RAW photos to export";

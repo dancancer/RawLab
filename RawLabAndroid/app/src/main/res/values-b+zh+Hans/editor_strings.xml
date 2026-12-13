@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 由 scripts/localization/generate.py 生成，勿手改 -->
 <resources>
+    <string name="active_edit_label">"当前编辑"</string>
+    <string name="active_short">"当前"</string>
     <string name="adjustment_apply">"应用"</string>
     <string name="adjustment_continue">"继续编辑"</string>
     <string name="adjustment_discard">"放弃修改"</string>
@@ -166,6 +168,10 @@
     <string name="collection_sync_history">"上次同步记录"</string>
     <string name="collection_title">"批量编辑"</string>
     <string name="color_grading">"颜色分级"</string>
+    <string name="compare_and_reference_view">"对比与参考视图"</string>
+    <string name="compare_before_and_after">"对比调整前与调整后"</string>
+    <string name="compare_folder_photo">"对比当前文件夹照片"</string>
+    <string name="compare_saved_snapshot">"对比已保存快照"</string>
     <string name="curve_add_point">"添加控制点"</string>
     <string name="curve_custom">"多点曲线"</string>
     <string name="curve_darks">"暗部"</string>
@@ -206,6 +212,7 @@
     <string name="dehaze">"去朦胧"</string>
     <string name="dng_description">"保存最终外观，不是传感器 RAW；不保留可编辑历史或拍摄 EXIF，仅保存到文件。"</string>
     <string name="edit_read_error">"无法读取调整记录：%1$s"</string>
+    <string name="edit_snapshots_title">"调色快照"</string>
     <string name="edit_store_unavailable">"调整记录暂不可用，请稍后重试。"</string>
     <string name="edit_unsaved_detail">"调整未保存：%1$s"</string>
     <string name="editor_adjusted">"已调整"</string>
@@ -567,6 +574,14 @@
     <string name="processing_version_v4">"处理 v4"</string>
     <string name="raw_detail_optimization">"RAW 细节优化"</string>
     <string name="raw_detail_optimization_description">"恢复镜头和传感器损失的细节，让焦内更清晰。"</string>
+    <string name="reference_choose_external_image">"选择外部参考图像"</string>
+    <string name="reference_exit_view">"退出参考视图"</string>
+    <string name="reference_external_with_name">"外部参考 · %1$s"</string>
+    <string name="reference_load_failed">"无法加载参考图像"</string>
+    <string name="reference_no_other_folder_photos">"当前文件夹没有其他照片"</string>
+    <string name="reference_open_external">"打开外部参考图…"</string>
+    <string name="reference_short">"参考"</string>
+    <string name="reference_with_name">"参考 · %1$s"</string>
     <string name="remove_look_confirmation">"移除“%1$s”？"</string>
     <string name="reset_all_body">"保留当前普通胶片，清除配方并恢复其余默认值。照片、外观库和批量任务保留。"</string>
     <string name="reset_all_title">"重置所有调整？"</string>
@@ -598,6 +613,25 @@
     <string name="sharpening_masking_short">"蒙版"</string>
     <string name="sharpening_radius">"锐化半径"</string>
     <string name="sharpening_radius_short">"半径"</string>
+    <string name="snapshot_applied_status">"已应用调色快照"</string>
+    <string name="snapshot_compare_in_reference">"在参考视图中对比"</string>
+    <string name="snapshot_damaged_title">"损坏的快照"</string>
+    <string name="snapshot_duplicate_name_error">"同名快照已存在，请使用其他名称。"</string>
+    <string name="snapshot_enter_name_prompt">"请输入快照名称。"</string>
+    <string name="snapshot_invalid_payload">"快照数据无效。"</string>
+    <string name="snapshot_name_placeholder">"快照名称"</string>
+    <string name="snapshot_not_found">"未找到此快照，可能已被删除。"</string>
+    <string name="snapshot_operation_failed">"快照操作失败，请重试。"</string>
+    <string name="snapshot_quarantined_unusable">"此快照已损坏并被隔离，无法应用。"</string>
+    <string name="snapshot_rendition_mismatch">"快照与当前编辑模式（SDR/HDR）不匹配。"</string>
+    <string name="snapshot_save">"保存快照"</string>
+    <string name="snapshot_saved_status">"已保存调色快照"</string>
+    <string name="snapshot_store_unsupported">"当前存储不支持调色快照。"</string>
+    <string name="snapshot_unreadable_skipped">"无法读取此快照，已跳过应用"</string>
+    <string name="snapshot_with_name">"快照 · %1$s"</string>
+    <string name="snapshots_empty_hint">"将当前调整保存为快照，随时切换或对比。"</string>
+    <string name="snapshots_empty_title">"暂无快照"</string>
+    <string name="snapshots_quarantined_count">"发现 %1$s 个损坏快照，已隔离"</string>
     <string name="spot_heal">"污点修复"</string>
     <string name="spot_heal_count">"%1$d 处"</string>
     <string name="spot_heal_empty_hint">"轻触或拖动照片即可修复或仿制瑕疵。"</string>

@@ -11,6 +11,7 @@ struct PhotoCanvas: View {
     var beforeFrame: RenderedImage? = nil
     var split: Binding<Double>? = nil
     var comparisonLabel: String? = nil
+    var activeComparisonLabel: String? = nil
     var hslTarget: HSLTargetCanvasInput? = nil
     var hslTargetPoint: CGPoint? = nil
     var canHold = false
@@ -127,8 +128,22 @@ struct PhotoCanvas: View {
                     .frame(width: CGFloat(frame.pixelWidth) * factor, height: CGFloat(frame.pixelHeight) * factor)
                     .overlay(alignment: .leading) {
                         if let beforeFrame, let split {
-                            photo(beforeFrame)
-                                .mask(alignment: .leading) { Rectangle().frame(width: rendered.width * factor * split.wrappedValue) }
+                            Group {
+                                if beforeFrame.pixelWidth == frame.pixelWidth && beforeFrame.pixelHeight == frame.pixelHeight {
+                                    photo(beforeFrame)
+                                } else {
+                                    photo(beforeFrame)
+                                        .aspectRatio(
+                                            CGSize(width: max(1, beforeFrame.pixelWidth), height: max(1, beforeFrame.pixelHeight)),
+                                            contentMode: .fit
+                                        )
+                                        .frame(
+                                            width: CGFloat(frame.pixelWidth) * factor,
+                                            height: CGFloat(frame.pixelHeight) * factor
+                                        )
+                                }
+                            }
+                            .mask(alignment: .leading) { Rectangle().frame(width: rendered.width * factor * split.wrappedValue) }
                         }
                     }
                     .overlay {
@@ -289,7 +304,7 @@ struct PhotoCanvas: View {
                         HStack {
                             if let comparisonLabel { photoLabel(comparisonLabel) }
                             Spacer(minLength: 8)
-                            if beforeFrame != nil { photoLabel(L10n.text("调整后")) }
+                            if beforeFrame != nil { photoLabel(activeComparisonLabel ?? L10n.text("调整后")) }
                         }.padding(8).frame(width: visibleImage.width, height: visibleImage.height, alignment: .bottom)
                             .position(x: visibleImage.midX, y: visibleImage.midY).allowsHitTesting(false)
                     }

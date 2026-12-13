@@ -75,7 +75,11 @@ struct MacGeometryWindowGuard: NSViewRepresentable {
             }
             guard model.saveEdits() else { return false }
             model.cancelGeometryDraft()
-            return previous?.windowShouldClose?(sender) ?? true
+            let shouldClose = previous?.windowShouldClose?(sender) ?? true
+            if shouldClose {
+                model.clearReferenceView(evictCache: true)
+            }
+            return shouldClose
         }
 
         func windowDidEndSheet(_ notification: Notification) {

@@ -132,6 +132,8 @@ rawlab_mac_editor_model_sources() {
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+AdjustmentTransfer.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+ExternalReload.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+AdjustmentPresets.swift"
+        "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+Snapshots.swift"
+        "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+ReferenceView.swift"
         "$ROOT/RawLabMac/Sources/Library/FileLibrary.swift"
         "$ROOT/RawLabMac/Sources/Library/FileBrowser.swift"
         "$ROOT/RawLabMac/Sources/Looks/LUTCompatibilityDialog.swift"
