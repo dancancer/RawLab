@@ -17,6 +17,61 @@ class StructuredSettingsCodecTest {
         assertEquals(42.5, atmosphere.getDouble("dehaze"), 0.0)
     }
 
+    @Test fun rawDetailPersistenceRoundTripsThroughStructuredCodecCanonicalStateAndSqlite() {
+        val v4Off = EditSettings(exposure = 0.5f, processing = ProcessingIdentity.V4, rawDetail = false)
+        val encodedV4Off = StructuredSettingsCodec.encode(v4Off, "photo_edit")
+        val jsonV4Off = org.json.JSONObject(encodedV4Off.removePrefix("v3:")).getJSONObject("settings")
+        assertFalse(jsonV4Off.getBoolean("rawDetail"))
+        assertEquals(v4Off, StructuredSettingsCodec.decode(encodedV4Off, "photo_edit"))
+
+        val v4On = EditSettings(exposure = 0.5f, processing = ProcessingIdentity.V4, rawDetail = true)
+        val encodedV4On = StructuredSettingsCodec.encode(v4On, "photo_edit")
+        assertFalse(org.json.JSONObject(encodedV4On.removePrefix("v3:")).getJSONObject("settings").has("rawDetail"))
+        assertEquals(v4On, StructuredSettingsCodec.decode(encodedV4On, "photo_edit"))
+
+        val v3 = EditSettings(exposure = 0.5f, processing = ProcessingIdentity.V3, rawDetail = true)
+        val encodedV3 = StructuredSettingsCodec.encode(v3, "photo_edit")
+        assertFalse(org.json.JSONObject(encodedV3.removePrefix("v3:")).getJSONObject("settings").has("rawDetail"))
+        assertEquals(encodedV3, StructuredSettingsCodec.encode(StructuredSettingsCodec.decode(encodedV3, "photo_edit"), "photo_edit"))
+
+        // Stale rawDetail:false on non-v4 repairs to true.
+        val staleV3Json = org.json.JSONObject(encodedV3.removePrefix("v3:"))
+        staleV3Json.getJSONObject("settings").put("rawDetail", false)
+        val repaired = StructuredSettingsCodec.decode("v3:$staleV3Json", "photo_edit")
+        assertEquals(ProcessingIdentity.V3, repaired.processing)
+        assertTrue(repaired.rawDetail)
+
+        // Non-boolean rawDetail is rejected.
+        for (bad in listOf("0", "\"false\"", "null")) {
+            val invalid = encodedV4Off.replace("\"rawDetail\":false", "\"rawDetail\":$bad")
+            assertNotEquals(encodedV4Off, invalid)
+            assertThrows(Exception::class.java) { StructuredSettingsCodec.decode(invalid, "photo_edit") }
+        }
+
+        // CanonicalStateCodec & SQLite EditStore round-trip.
+        val directory = Files.createTempDirectory("rawlab-rawdetail-store").toFile()
+        try {
+            val store = EditStore(directory)
+            val idOff = PhotoIdentity("v4-off")
+            val idOn = PhotoIdentity("v4-on")
+            val idV3 = PhotoIdentity("v3-default")
+            store.save(idOff, v4Off)
+            store.save(idOn, v4On)
+            store.save(idV3, v3)
+            assertEquals(v4Off, store.load(idOff))
+            assertEquals(v4On, store.load(idOn))
+            assertEquals(v3, store.load(idV3))
+
+            val snap = org.json.JSONObject(StoreNativeLayout.withStore(directory) { StoreNative.nativeEditsExportSnapshot(it) })
+            val recOff = snap.getJSONObject("records").getJSONObject("v4-off").getJSONObject("state").getJSONObject("settings")
+            val recOn = snap.getJSONObject("records").getJSONObject("v4-on").getJSONObject("state").getJSONObject("settings")
+            assertFalse(recOff.getBoolean("rawDetail"))
+            assertFalse(recOn.has("rawDetail"))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun atmosphereIsOptionalStrictAndPreservedByPhotoStore() {
         val settings = EditSettings(clarity = -37.251234f, dehaze = 42.5f)
         assertEquals(settings, SettingsCodec.decode(SettingsCodec.encode(settings)))

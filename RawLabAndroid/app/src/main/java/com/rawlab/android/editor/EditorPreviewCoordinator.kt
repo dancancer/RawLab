@@ -259,6 +259,7 @@ internal class EditorPreviewCoordinator(
         }
         session.actions.clearDurablePreview()
         if (edits != current.edits) session.incrementEditRevision()
+        if (edits.processing != current.edits.processing) session.actions.cancelMigration(true)
         if (!interactive && clearProcessingMigration) session.actions.scheduleResetClear(session.sourceRevision, edits)
         else session.actions.clearPendingResetMigration(null, null)
         val retainDegraded = !edits.isHDREditing && (targetLookUnavailable ||

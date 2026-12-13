@@ -24,7 +24,7 @@ internal object NativeHDRBridge {
     fun probeLook(file: File): String = nativeProbeLook(file.absolutePath)
     fun probeCameraProfile(file: File): String = nativeProbeCameraProfile(file.absolutePath)
     fun probeCameraRaw(file: File, processingVersion: Int = 3): HDRSourceInfo? =
-        nativeProbeCameraRaw(file.absolutePath, processingVersion)?.copy(
+        nativeProbeCameraRaw(file.absolutePath, processingVersion.coerceIn(1, 3))?.copy(
             cameraStamp = HDRSourceInfo.CameraStamp(file.length(), file.lastModified()),
         )
 
@@ -37,8 +37,9 @@ internal object NativeHDRBridge {
     }
 
     fun cameraFraming(file: File, info: HDRSourceInfo, processingVersion: Int): HDRSourceInfo {
-        if (!info.isCameraRaw || info.isProRAW || info.cameraProcessingVersion == processingVersion) return info
-        val result = requireNotNull(probeCameraRaw(file, processingVersion)) { "Camera RAW is unavailable" }
+        val effectiveVersion = processingVersion.coerceIn(1, 3)
+        if (!info.isCameraRaw || info.isProRAW || info.cameraProcessingVersion == effectiveVersion) return info
+        val result = requireNotNull(probeCameraRaw(file, effectiveVersion)) { "Camera RAW is unavailable" }
         require(!result.isProRAW && (info.cameraStamp == null || result.cameraStamp == info.cameraStamp)) { "HDR source changed" }
         return result
     }

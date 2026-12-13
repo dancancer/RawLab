@@ -8,6 +8,8 @@ import com.rawlab.android.settings.HDRToneSettings
 import com.rawlab.android.settings.HslSettings
 import com.rawlab.android.settings.PointColorSettings
 import com.rawlab.android.settings.PointColorSwatch
+import com.rawlab.android.settings.ProcessingIdentity
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -223,5 +225,101 @@ class ParamsBinaryTlvTest {
         val parsedHdrFull = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(ParamsCanonicalState.fromHdr(hdrNext)))
         assertEquals(ParamsBinaryTlv.MODE_KIND_HDR, parsedHdrFull.modeFlags)
         assertTrue(parsedHdrFull.records.any { it.tag == TlvTag.HDR_CAMDEV_PRESENT })
+    }
+
+    @Test
+    fun v4RawDetailEncodesTlv0x000BAndCanonicalJsonCorrectly() {
+        fun u32Of(rec: ParsedRecord): Long =
+            ByteBuffer.wrap(rec.payload).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFF_FFFFL
+
+        val v4On = EditSettings(processing = ProcessingIdentity.V4, rawDetail = true)
+        val v4Off = EditSettings(processing = ProcessingIdentity.V4, rawDetail = false)
+        val v3On = EditSettings(processing = ProcessingIdentity.V3, rawDetail = true)
+
+        val stateV4On = ParamsCanonicalState.fromSdr(v4On, isRaster = false)
+        val stateV4Off = ParamsCanonicalState.fromSdr(v4Off, isRaster = false)
+        val stateV3On = ParamsCanonicalState.fromSdr(v3On, isRaster = false)
+        val stateRasterOff = ParamsCanonicalState.fromSdr(v4Off, isRaster = true)
+
+        // Full snapshot: v4+off emits SCHEMA_VERSION=23 and RAW_DETAIL=0; v4+on and v3+on omit RAW_DETAIL.
+        val fullV4Off = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(stateV4Off)).records
+        assertEquals(23L, u32Of(fullV4Off.first { it.tag == TlvTag.SCHEMA_VERSION }))
+        assertEquals(4L, u32Of(fullV4Off.first { it.tag == TlvTag.PROCESSING_VERSION }))
+        assertEquals(0L, u32Of(fullV4Off.first { it.tag == TlvTag.RAW_DETAIL }))
+
+        val fullV4On = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(stateV4On)).records
+        assertFalse(fullV4On.any { it.tag == TlvTag.RAW_DETAIL })
+        assertEquals(4L, u32Of(fullV4On.first { it.tag == TlvTag.PROCESSING_VERSION }))
+        assertTrue(u32Of(fullV4On.first { it.tag == TlvTag.SCHEMA_VERSION }) < 23L)
+
+        val fullV3On = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(stateV3On)).records
+        assertFalse(fullV3On.any { it.tag == TlvTag.RAW_DETAIL })
+        assertEquals(3L, u32Of(fullV3On.first { it.tag == TlvTag.PROCESSING_VERSION }))
+
+        // Raster ignores rawDetail.
+        val fullRasterOff = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(stateRasterOff)).records
+        assertFalse(fullRasterOff.any { it.tag == TlvTag.RAW_DETAIL })
+
+        // Incremental patches: v4+on -> v4+off emits RAW_DETAIL=0; v4+off -> v4+on emits RAW_DETAIL=1; v4+off -> v3 emits PROCESSING_VERSION=3 + RAW_DETAIL=1.
+        val patchOnToOff = parseFrame(requireNotNull(ParamsBinaryTlv.encodeIncrementalPatch(stateV4On, stateV4Off))).records
+        assertEquals(0L, u32Of(patchOnToOff.first { it.tag == TlvTag.RAW_DETAIL }))
+
+        val patchOffToOn = parseFrame(requireNotNull(ParamsBinaryTlv.encodeIncrementalPatch(stateV4Off, stateV4On))).records
+        assertEquals(1L, u32Of(patchOffToOn.first { it.tag == TlvTag.RAW_DETAIL }))
+
+        val patchOffToV3 = parseFrame(requireNotNull(ParamsBinaryTlv.encodeIncrementalPatch(stateV4Off, stateV3On))).records
+        assertEquals(3L, u32Of(patchOffToV3.first { it.tag == TlvTag.PROCESSING_VERSION }))
+        assertEquals(1L, u32Of(patchOffToV3.first { it.tag == TlvTag.RAW_DETAIL }))
+
+        // HDR rejects RAW_DETAIL tag and clamps processing version to 1..3.
+        val hdrFb = TlvFrameBuilder(TlvOp.INCREMENTAL_PATCH, TlvMode.HDR)
+        assertThrows(IllegalArgumentException::class.java) {
+            hdrFb.addU32(TlvTag.RAW_DETAIL, 0L)
+        }
+        val hdrState = ParamsCanonicalState.fromHdr(
+            HDRSettings(),
+            isCameraRaw = true,
+            camera = HDRCameraDevelopmentSettings(),
+            cameraProcessingVersion = 4,
+        )
+        val hdrFull = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(hdrState)).records
+        assertEquals(3L, u32Of(hdrFull.first { it.tag == TlvTag.HDR_CAMDEV_PROCESSING_VERSION }))
+        assertEquals(
+            3,
+            JSONObject(HDRCameraDevelopmentSettings().toCameraDevelopmentJson(4))
+                .getJSONObject("camera_development")
+                .getInt("processing_version"),
+        )
+
+        // Canonical SDR JSON emits root-level raw_detail="off" and schema_version=23 only for v4+off RAW.
+        fun validateWithPaths(recipe: JSONObject) {
+            val copy = JSONObject(recipe.toString())
+            copy.getJSONObject("input").put("path", "test.dng")
+            copy.put("output", JSONObject().put("path", "out.jpg").put("format", "jpeg"))
+            CanonicalEditRecipe.validateRecipeJson(copy.toString())
+        }
+        val recipeOff = JSONObject(v4Off.toCanonicalRecipeJson(isRaster = false))
+        validateWithPaths(recipeOff)
+        assertEquals(23, recipeOff.getInt("schema_version"))
+        assertEquals("off", recipeOff.getString("raw_detail"))
+        assertFalse(recipeOff.getJSONObject("processing").has("raw_detail"))
+        assertEquals(4, recipeOff.getJSONObject("processing").getInt("version"))
+
+        val sessionOff = JSONObject(v4Off.toSdrSessionStateJson(isRaster = false, lutPath = null))
+        assertEquals(23, sessionOff.getInt("schema_version"))
+        assertEquals("off", sessionOff.getString("raw_detail"))
+        assertFalse(sessionOff.getJSONObject("processing").has("raw_detail"))
+
+        val recipeOn = JSONObject(v4On.toCanonicalRecipeJson(isRaster = false))
+        validateWithPaths(recipeOn)
+        assertFalse(recipeOn.has("raw_detail"))
+        assertTrue(recipeOn.getInt("schema_version") < 23)
+
+        val recipeRasterOff = JSONObject(v4Off.toCanonicalRecipeJson(isRaster = true))
+        validateWithPaths(recipeRasterOff)
+        assertFalse(recipeRasterOff.has("raw_detail"))
+
+        assertEquals(4, JSONObject(CanonicalEditRecipe.processingSessionStateJson(4)).getJSONObject("processing").getInt("version"))
+        assertEquals(4, JSONObject(CanonicalEditRecipe.compatibilityPreviewStateJson(4, "standard", null, 1.0)).getJSONObject("processing").getInt("version"))
     }
 }

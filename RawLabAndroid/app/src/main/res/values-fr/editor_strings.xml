@@ -560,6 +560,13 @@
     <string name="processing_migration_rollback_warning">"Tous les réglages antérieurs à la mise à jour seront restaurés. Les modifications ultérieures seront remplacées."</string>
     <string name="processing_migration_rolled_back">"Réglages restaurés. La version précédente est conservée."</string>
     <string name="processing_migration_unavailable">"Cette photo conserve sa version de traitement précédente."</string>
+    <string name="processing_version">"Version de traitement"</string>
+    <string name="processing_version_v1">"Traitement v1 (ancien)"</string>
+    <string name="processing_version_v2">"Traitement v2"</string>
+    <string name="processing_version_v3">"Traitement v3"</string>
+    <string name="processing_version_v4">"Traitement v4"</string>
+    <string name="raw_detail_optimization">"Optimisation des détails RAW"</string>
+    <string name="raw_detail_optimization_description">"Restaure les détails perdus par l’objectif et le capteur pour rendre les zones nettes plus précises."</string>
     <string name="remove_look_confirmation">"Supprimer \"%1$s\" ?"</string>
     <string name="reset_all_body">"Le film actuel est conservé. La recette et les autres réglages sont réinitialisés. Les photos, looks et tâches par lot sont conservés."</string>
     <string name="reset_all_title">"Réinitialiser tous les réglages ?"</string>

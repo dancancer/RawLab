@@ -33,12 +33,15 @@ class AdjustmentPayloadTest {
 
     @Test fun unknownFieldsWrongTypesAndFutureVersionsAreRejected() {
         val valid = """{"payload_version":1,"scope_version":1,"source":{"identifier":"a","is_raw":true,"processing_version":2},"values":{"light.exposure":1.25}}"""
+        val v4 = valid.replace("\"processing_version\":2", "\"processing_version\":4")
+        assertEquals(4, AdjustmentPayload.decode(v4).source.processingVersion)
         for (json in listOf(
             valid.replace("1.25", "true"), valid.replace("1.25", "\"1.25\""),
             valid.replace("\"is_raw\":true", "\"is_raw\":1"),
             valid.replace("\"source\":", "\"unknown\":0,\"source\":"),
             valid.replace("\"scope_version\":1", "\"scope_version\":2"),
             valid.replace("\"processing_version\":2", "\"processing_version\":2.5"),
+            valid.replace("\"processing_version\":2", "\"processing_version\":5"),
         )) assertThrows(AdjustmentTransferException::class.java) { AdjustmentPayload.decode(json) }
     }
 

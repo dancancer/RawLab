@@ -560,6 +560,13 @@
     <string name="processing_migration_rollback_warning">"将恢复迁移前的全部调整，之后的修改会被替换。"</string>
     <string name="processing_migration_rolled_back">"已回退，保留旧版本。"</string>
     <string name="processing_migration_unavailable">"此照片的调整保留原处理版本。"</string>
+    <string name="processing_version">"处理版本"</string>
+    <string name="processing_version_v1">"处理 v1（旧版）"</string>
+    <string name="processing_version_v2">"处理 v2"</string>
+    <string name="processing_version_v3">"处理 v3"</string>
+    <string name="processing_version_v4">"处理 v4"</string>
+    <string name="raw_detail_optimization">"RAW 细节优化"</string>
+    <string name="raw_detail_optimization_description">"恢复镜头和传感器损失的细节，让焦内更清晰。"</string>
     <string name="remove_look_confirmation">"移除“%1$s”？"</string>
     <string name="reset_all_body">"保留当前普通胶片，清除配方并恢复其余默认值。照片、外观库和批量任务保留。"</string>
     <string name="reset_all_title">"重置所有调整？"</string>

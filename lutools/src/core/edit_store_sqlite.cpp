@@ -1245,10 +1245,18 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
         if (sIn.contains("hdr")) s["hdr"] = sIn.at("hdr");
         if (sIn.contains("proRAWDecodeVersion")) s["proRAWDecodeVersion"] = sIn.at("proRAWDecodeVersion");
         if (sIn.contains("sdrSnapshot")) s["sdrSnapshot"] = sIn.at("sdrSnapshot");
+        if (sIn.contains("rawDetail")) {
+            if (!sIn.at("rawDetail").is_boolean()) {
+                throw StoreError(6, "output_io_error", "Invalid rawDetail in Android structured settings");
+            }
+            if (procVer == 4 && !sIn.at("rawDetail").get<bool>()) {
+                s["rawDetail"] = false;
+            }
+        }
 
         Json unknownSettings = Json::object();
         static const std::unordered_set<std::string> kKnownAndroid = {
-            "film", "strength", "x3fMode", "exposure", "exposureMode", "highlights", "shadows",
+            "film", "strength", "x3fMode", "rawDetail", "exposure", "exposureMode", "highlights", "shadows",
             "contrast", "toneCurve", "saturation", "sharpening", "curve", "customWb", "temperature",
             "tint", "recipeID", "displayChromaDenoise", "masterRecipeSettingsVersion", "hsl",
             "colorGrading", "tone", "denoise", "effects", "lens", "geometry", "processing",

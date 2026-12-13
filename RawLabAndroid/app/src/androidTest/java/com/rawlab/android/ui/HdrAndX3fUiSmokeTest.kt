@@ -9,6 +9,7 @@ import com.rawlab.android.MainActivity
 import com.rawlab.android.R
 import com.rawlab.android.settings.EditStore
 import com.rawlab.android.settings.PhotoIdentity
+import com.rawlab.android.settings.ProcessingIdentity
 import com.rawlab.android.settings.X3fMode
 import com.rawlab.android.testing.*
 import org.junit.Assert.*
@@ -18,6 +19,8 @@ import org.junit.Test
 import org.junit.rules.RuleChain
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class HdrAndX3fUiSmokeTest {
     private val compose = createAndroidComposeRule<MainActivity>()
@@ -72,6 +75,66 @@ class HdrAndX3fUiSmokeTest {
             compose.onNodeWithText(compose.activity.getString(R.string.confirm)).performClick()
             compose.waitUntilEditorReady(model)
             assertEquals(X3fMode.LEGACY, model.state.value.edits.x3fMode)
+        } finally {
+            EditStore(File(compose.activity.filesDir, "edits")).reset(PhotoIdentity(Uri.fromFile(source).toString()))
+            source.delete()
+        }
+    }
+
+    @Test fun processingVersionV4AndRawDetailSmoke() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val assets = instrumentation.context.assets.list("")!!.toSet()
+        val assetName = if ("sample.RAW" in assets) "sample.RAW" else "bayer-demosaic.dng"
+        val source = File(compose.activity.cacheDir, "v4-smoke-${UUID.randomUUID()}.DNG")
+        instrumentation.context.assets.open(assetName).use { input ->
+            source.outputStream().use { input.copyTo(it) }
+        }
+        val model = compose.activity.model
+        try {
+            compose.runOnUiThread { model.setGpuEnabled(false); model.importPhoto(Uri.fromFile(source)) }
+            compose.waitUntilEditorReady(model)
+            assertEquals(ProcessingIdentity.V4, model.state.value.edits.processing)
+            assertTrue(model.state.value.edits.rawDetail)
+
+            compose.openWorkbenchMenuItem("processing-settings")
+            compose.onNodeWithTag("processing.version.4").performScrollTo().assertIsSelected()
+            compose.onNodeWithTag("processing.rawDetail").performScrollTo().assertIsOn()
+            compose.onNodeWithTag("processing.rawDetail.caption").performScrollTo().assertIsDisplayed()
+
+            compose.onNodeWithTag("processing.rawDetail").performScrollTo().performClick()
+            compose.waitUntil(30_000) { !model.state.value.edits.rawDetail && !model.state.value.rendering }
+            compose.onNodeWithTag("processing.rawDetail").assertIsOff()
+
+            compose.onNodeWithTag("processing.version.3").performScrollTo().performClick()
+            compose.waitUntil(30_000) {
+                model.state.value.edits.processing == ProcessingIdentity.V3 &&
+                    model.state.value.edits.rawDetail &&
+                    !model.state.value.rendering
+            }
+            compose.onNodeWithTag("processing.rawDetail").assertDoesNotExist()
+
+            compose.onNodeWithText(compose.activity.getString(R.string.confirm)).performClick()
+            compose.waitUntilEditorReady(model)
+            assertEquals(ProcessingIdentity.V3, model.state.value.edits.processing)
+
+            val undoDone = CountDownLatch(1)
+            compose.runOnUiThread { model.undoAdjustment { undoDone.countDown() } }
+            assertTrue(undoDone.await(15, TimeUnit.SECONDS))
+            compose.waitUntilEditorReady(model)
+            assertEquals(ProcessingIdentity.V4, model.state.value.edits.processing)
+            assertFalse(model.state.value.edits.rawDetail)
+
+            // Switch back to v3, persist, and re-import same file URI to verify v3 stays v3.
+            compose.openWorkbenchMenuItem("processing-settings")
+            compose.onNodeWithTag("processing.version.3").performScrollTo().performClick()
+            compose.onNodeWithText(compose.activity.getString(R.string.confirm)).performClick()
+            compose.waitUntilEditorReady(model)
+            assertEquals(ProcessingIdentity.V3, model.state.value.edits.processing)
+
+            compose.runOnUiThread { model.importPhoto(Uri.fromFile(source)) }
+            compose.waitUntilEditorReady(model)
+            assertEquals(ProcessingIdentity.V3, model.state.value.edits.processing)
+            assertTrue(model.state.value.edits.rawDetail)
         } finally {
             EditStore(File(compose.activity.filesDir, "edits")).reset(PhotoIdentity(Uri.fromFile(source).toString()))
             source.delete()

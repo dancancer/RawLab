@@ -59,6 +59,7 @@ internal object TlvTag {
     const val JPEG_QUALITY = 0x0008
     const val OUTPUT_LONG_EDGE = 0x0009
     const val OUTPUT_SHARPENING = 0x000A
+    const val RAW_DETAIL = 0x000B
 
     const val LOOK_PATH = 0x0100
     const val LOOK_STRENGTH = 0x0101
@@ -205,6 +206,7 @@ internal object TlvTag {
 
     fun isSdrOnlyTag(tag: Int): Boolean =
         tag == PROCESSING_VERSION ||
+            tag == RAW_DETAIL ||
             tag == X3F_MODE ||
             tag == RASTER_INPUT ||
             tag in 0x0102..0x0107 ||
@@ -448,6 +450,7 @@ internal class ParamsCanonicalState private constructor(
                 for (i in arr.indices) arr[i] = arr[i].canonicalZero()
             }
 
+            val rawDetailOff = !isRaster && settings.processing.version == 4 && !settings.rawDetail
             val activeV22 = !settings.localMasks.isDefault || !settings.spotHeal.isDefault
             val activeV14 = !renderCal.isDefault || !settings.pointColor.isDefault ||
                 !renderSc.isDefault || !settings.bwMixer.isDefault || renderTex != 0f ||
@@ -455,6 +458,7 @@ internal class ParamsCanonicalState private constructor(
                 renderEff.grainToneCurve != GrainToneCurve.LEGACY ||
                 renderEff.grainFormatPreset != GrainFormatPreset.CUSTOM
             val schemaVersion = when {
+                rawDetailOff -> 23L
                 activeV22 -> 22L
                 activeV14 -> 20L
                 renderCurve.hasFreeEndpointX -> 18L
@@ -464,6 +468,7 @@ internal class ParamsCanonicalState private constructor(
             val rec = RecordAssembler()
             rec.u32(TlvTag.SCHEMA_VERSION, schemaVersion)
             rec.u32(TlvTag.PROCESSING_VERSION, settings.processing.version.toLong())
+            rec.u32(TlvTag.RAW_DETAIL, if (rawDetailOff) 0L else 1L)
             rec.u32(TlvTag.X3F_MODE, settings.x3fMode.nativeValue.toLong())
             rec.utf8(TlvTag.INPUT_PATH, "")
             rec.bool(TlvTag.RASTER_INPUT, isRaster)
@@ -946,6 +951,11 @@ internal object ParamsBinaryTlv {
         val fb = TlvFrameBuilder(TlvOp.FULL_SNAPSHOT, state.mode)
         for ((tag, record) in state.records) {
             if (state.mode == TlvMode.HDR && tag in 0x0801..0x080E && !state.hdrCamDevPresent) {
+                continue
+            }
+            if (tag == TlvTag.RAW_DETAIL && record.payload.size == 4 &&
+                ByteBuffer.wrap(record.payload).order(ByteOrder.LITTLE_ENDIAN).int == 1
+            ) {
                 continue
             }
             fb.addRecord(record)

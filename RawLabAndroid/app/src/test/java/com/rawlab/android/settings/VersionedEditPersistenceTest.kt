@@ -116,8 +116,8 @@ class VersionedEditPersistenceTest {
         seedStore.save(healthyB, EditSettings(exposure = -.25f))
         seedStore.save(brokenProcessing, c5)
         val quality = ProcessingMigrationQuality(.001f, .002f, .001f, .001f, 80)
-        seedStore.commitProcessingMigration(seedStore.readState(healthyA, isX3f = false), EditSettings(exposure = .6f), quality)
-        seedStore.commitProcessingMigration(seedStore.readState(brokenProcessing, isX3f = false), EditSettings(exposure = .6f), quality)
+        seedStore.commitProcessingMigration(seedStore.readState(healthyA, isX3f = false), EditSettings(exposure = .6f, processing = ProcessingIdentity.V3), quality)
+        seedStore.commitProcessingMigration(seedStore.readState(brokenProcessing, isX3f = false), EditSettings(exposure = .6f, processing = ProcessingIdentity.V3), quality)
 
         // Stage a legacy edits.properties with both broken records and migrate cleanly into a fresh SQLite store
         val keyA = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(healthyA.value.toByteArray())

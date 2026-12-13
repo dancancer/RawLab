@@ -89,6 +89,10 @@ object EditorAdjustmentRules {
     )
     fun isGroupVisible(group: EditorAdjustmentGroup, isHDREditing: Boolean): Boolean =
         group != EditorAdjustmentGroup.HDR_RENDITION || isHDREditing
+    fun showsProcessingVersionPicker(input: PhotoInputKind, isX3f: Boolean, edits: EditSettings): Boolean =
+        input == PhotoInputKind.RAW && !isX3f && !edits.isHDREditing
+    fun showsRawDetailToggle(input: PhotoInputKind, isX3f: Boolean, edits: EditSettings): Boolean =
+        showsProcessingVersionPicker(input, isX3f, edits) && edits.processing.version == 4
     fun isGroupAvailable(group: EditorAdjustmentGroup, isHDREditing: Boolean): Boolean =
         !isHDREditing || tools(group).any(::supportsHDR)
     fun visibleGroups(isHDREditing: Boolean): List<EditorAdjustmentGroup> =
@@ -178,7 +182,11 @@ object EditorAdjustmentRules {
 
     private fun defaults(scope: EditorResetScope, snapshot: EditSettings, context: EditorResetContext): EditSettings {
         if (snapshot.isHDREditing) return snapshot.hdrDefaults()
-        val defaults = context.defaults.effectiveFor(context.input).copy(processing = snapshot.processing, x3fMode = snapshot.x3fMode)
+        val defaults = context.defaults.effectiveFor(context.input).copy(
+            processing = snapshot.processing,
+            rawDetail = snapshot.rawDetail,
+            x3fMode = snapshot.x3fMode,
+        )
         if (context.input == PhotoInputKind.RAW && includesWhiteBalance(scope) && context.asShot != null) {
             val source = if (scope == EditorResetScope.All) snapshot.copy(recipeID = null) else snapshot
             val wb = source.resetWhiteBalance(context.asShot.temperature, context.asShot.tint)

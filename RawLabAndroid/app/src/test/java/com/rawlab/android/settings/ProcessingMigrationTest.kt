@@ -50,7 +50,7 @@ class ProcessingMigrationTest {
         assertThrows(IllegalArgumentException::class.java) {
             ProcessingMigrationOutcome.fromNative(before, result().copy(evaluationCount = 0))
         }
-        assertEquals(ProcessingIdentity.CURRENT, after.processing)
+        assertEquals(ProcessingIdentity.V3, after.processing)
         assertNull(ProcessingMigrationOutcome.fromNative(before, result(2)).candidate(before))
         assertThrows(IllegalArgumentException::class.java) {
             ProcessingMigrationOutcome.fromNative(before, result().copy(rgbRmse = .2f))
@@ -133,7 +133,7 @@ class ProcessingMigrationTest {
             assertEquals(AdjustmentStatus.APPLIED, ordinaryEdit.status)
             assertEquals(ProcessingMigrationStatus.MIGRATED, store.processingMigration(identity)?.status)
 
-            val neutralV3 = EditSettings(processing = ProcessingIdentity.CURRENT)
+            val neutralV3 = EditSettings(processing = ProcessingIdentity.V3)
             val resetOutcome = session.commitEdit(
                 store.readState(identity, isX3f = false),
                 neutralV3,
