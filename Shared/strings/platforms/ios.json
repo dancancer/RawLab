@@ -101,6 +101,10 @@
       "formats": [],
       "source": "AI 降噪"
     },
+    "AI 降噪开启时不生效。": {
+      "formats": [],
+      "source": "AI 降噪开启时不生效。"
+    },
     "DCP 使用三光源 HueSatMap，暂不支持转换。": {
       "formats": [],
       "source": "DCP 使用三光源 HueSatMap，暂不支持转换。"
@@ -326,6 +330,10 @@
     "RAW 照片": {
       "formats": [],
       "source": "RAW 照片"
+    },
+    "RAW 细节优化": {
+      "formats": [],
+      "source": "RAW 细节优化"
     },
     "RAW 降噪": {
       "formats": [],
@@ -1374,11 +1382,31 @@
       "formats": [],
       "source": "增量起点"
     },
+    "处理 v1（旧版）": {
+      "formats": [],
+      "source": "处理 v1（旧版）"
+    },
+    "处理 v2": {
+      "formats": [],
+      "source": "处理 v2"
+    },
+    "处理 v3": {
+      "formats": [],
+      "source": "处理 v3"
+    },
+    "处理 v4": {
+      "formats": [],
+      "source": "处理 v4"
+    },
     "处理失败：%@": {
       "formats": [
         "%@"
       ],
       "source": "处理失败：{0}"
+    },
+    "处理版本": {
+      "formats": [],
+      "source": "处理版本"
     },
     "处理版本与来源不同，已沿用当前照片的处理版本": {
       "formats": [],
@@ -2208,6 +2236,10 @@
     "恢复这张照片的旧调整？": {
       "formats": [],
       "source": "恢复这张照片的旧调整？"
+    },
+    "恢复镜头和传感器损失的细节，让焦内更清晰。": {
+      "formats": [],
+      "source": "恢复镜头和传感器损失的细节，让焦内更清晰。"
     },
     "恢复阴影、中间调和高光的颜色分级默认值？": {
       "formats": [],

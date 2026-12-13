@@ -119,6 +119,14 @@
     "ja": "AI ノイズ除去をキャンセルしました。",
     "zh-Hans": "AI 降噪已取消。"
   },
+  "AI 降噪开启时不生效。": {
+    "de": "Hat keine Wirkung, solange KI-Entrauschen aktiv ist.",
+    "en": "Has no effect while AI denoise is on.",
+    "es": "No tiene efecto mientras la reducción de ruido con IA está activada.",
+    "fr": "Sans effet tant que le débruitage IA est activé.",
+    "ja": "AI ノイズ除去がオンの間は効果がありません。",
+    "zh-Hans": "AI 降噪开启时不生效。"
+  },
   "AI 降噪强度": {
     "de": "KI-Entrauschungsstärke",
     "en": "AI Denoise Strength",
@@ -614,6 +622,14 @@
     "fr": "Photo RAW",
     "ja": "RAW写真",
     "zh-Hans": "RAW 照片"
+  },
+  "RAW 细节优化": {
+    "de": "RAW-Detailoptimierung",
+    "en": "RAW Detail Enhancement",
+    "es": "Mejora de detalle RAW",
+    "fr": "Optimisation des détails RAW",
+    "ja": "RAW ディテール最適化",
+    "zh-Hans": "RAW 细节优化"
   },
   "RAW 降噪": {
     "de": "RAW-Rauschreduzierung",
@@ -2967,6 +2983,14 @@
     "ja": "処理 v3",
     "zh-Hans": "处理 v3"
   },
+  "处理 v4": {
+    "de": "Verarbeitung v4",
+    "en": "Processing v4",
+    "es": "Procesamiento v4",
+    "fr": "Traitement v4",
+    "ja": "処理 v4",
+    "zh-Hans": "处理 v4"
+  },
   "处理失败：{0}": {
     "de": "Verarbeitung fehlgeschlagen: {0}",
     "en": "Processing failed: {0}",
@@ -4654,6 +4678,14 @@
     "fr": "Rayon de récupération",
     "ja": "復元サンプル半径",
     "zh-Hans": "恢复采样半径"
+  },
+  "恢复镜头和传感器损失的细节，让焦内更清晰。": {
+    "de": "Stellt durch Objektiv und Sensor verlorene Details wieder her und macht scharf abgebildete Bereiche klarer.",
+    "en": "Restores detail lost to the lens and sensor so in-focus areas look crisper.",
+    "es": "Recupera el detalle perdido por el objetivo y el sensor para que las zonas enfocadas se vean más nítidas.",
+    "fr": "Restaure les détails perdus par l’objectif et le capteur pour rendre les zones nettes plus précises.",
+    "ja": "レンズとセンサーで失われたディテールを復元し、ピントの合った部分をよりシャープにします。",
+    "zh-Hans": "恢复镜头和传感器损失的细节，让焦内更清晰。"
   },
   "恢复阴影、中间调、高光、全局、融合和平衡的默认值？": {
     "de": "Color-Grading für Schatten, Mitteltöne, Lichter, Global, Überblendung und Balance zurücksetzen?",

@@ -1,0 +1,51 @@
+import XCTest
+@testable import RawLabKit
+
+// RAW 细节优化开关的显示与可用规则，Mac 与 iOS 共用同一个纯函数。
+final class RawDetailToggleRuleTests: XCTestCase {
+    private func shows(raw: Bool = true, x3f: Bool = false, _ settings: Adjustments) -> Bool {
+        EditorAdjustmentRules.showsRawDetailToggle(isRawSource: raw, isX3fSource: x3f, settings: settings)
+    }
+
+    private func canToggle(raw: Bool = true, x3f: Bool = false, locked: Bool = false, _ settings: Adjustments) -> Bool {
+        EditorAdjustmentRules.canToggleRawDetail(isRawSource: raw, isX3fSource: x3f, settings: settings, locked: locked)
+    }
+
+    func testShownOnlyForV4RawOutsideHDREditing() {
+        let v4 = Adjustments()
+        XCTAssertEqual(v4.processing, .v4)
+        XCTAssertTrue(shows(v4))
+        XCTAssertFalse(shows(raw: false, v4), "raster")
+        XCTAssertFalse(shows(x3f: true, v4), "X3F legacy mode")
+        var normalX3f = v4
+        normalX3f.selectX3fMode(.normal)
+        XCTAssertFalse(shows(x3f: true, normalX3f), "X3F normal mode")
+        for older in [ProcessingIdentity.legacy, .c5, .v3] {
+            var settings = v4
+            settings.processing = older
+            XCTAssertFalse(shows(settings), "version \(older.version)")
+        }
+        var hdr = v4
+        hdr.hdr = HDRSettings()
+        XCTAssertTrue(hdr.isHDREditing)
+        XCTAssertFalse(shows(hdr), "HDR editing")
+    }
+
+    func testAIDenoiseKeepsToggleVisibleButDisabled() {
+        var settings = Adjustments()
+        XCTAssertTrue(canToggle(settings))
+        settings.aiDenoiseEnabled = true
+        XCTAssertTrue(settings.activeAIDenoise)
+        XCTAssertTrue(shows(settings))
+        XCTAssertFalse(canToggle(settings))
+    }
+
+    func testLockedEditorDisablesToggleAndHiddenToggleIsNeverEnabled() {
+        let settings = Adjustments()
+        XCTAssertFalse(canToggle(locked: true, settings))
+        XCTAssertFalse(canToggle(raw: false, settings))
+        var v3 = settings
+        v3.processing = .v3
+        XCTAssertFalse(canToggle(v3))
+    }
+}
