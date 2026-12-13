@@ -71,6 +71,21 @@ struct PipelineRawCache {
     bool rawDisplayReferred = false;
     std::string lensMetadataKey;
     LensMetadata cachedLensMetadata{};
+    std::string focusLensKeyFile;
+    uint32_t focusLensActiveW = 0;
+    uint32_t focusLensActiveH = 0;
+    uint64_t focusLensDbRevision = 0;
+    LensCorrectionOptions focusLensOptions{};
+    std::shared_ptr<const LensCorrectionTransform> focusLensTransform;
+
+    void resetFocusLensCache() noexcept {
+        focusLensKeyFile.clear();
+        focusLensActiveW = 0;
+        focusLensActiveH = 0;
+        focusLensDbRevision = 0;
+        focusLensOptions = {};
+        focusLensTransform.reset();
+    }
 
     void resetProcessorAndWbValidity() noexcept {
         rawProcessor.reset();

@@ -458,6 +458,26 @@ void LensCorrectionTransform::map(int x, int y, int width, int height, float* co
         }
 }
 
+bool LensCorrectionTransform::mapSubpixel(float x, float y, float& outSrcX, float& outSrcY) const {
+#ifdef SONY2FUJI_ENABLE_LENSFUN
+    if (impl_->modifier && std::isfinite(x) && std::isfinite(y)) {
+        alignas(16) float coords[6]{};
+        if (impl_->modifier->ApplySubpixelGeometryDistortion(x, y, 1, 1, coords) &&
+            std::isfinite(coords[2]) && std::isfinite(coords[3])) {
+            outSrcX = coords[2];
+            outSrcY = coords[3];
+            return true;
+        }
+    }
+#else
+    (void)x;
+    (void)y;
+#endif
+    outSrcX = x;
+    outSrcY = y;
+    return false;
+}
+
 float sampleCameraChannel(const uint16_t* pixels, int width, int height, int channel, float x, float y) {
     if (!pixels || width <= 0 || height <= 0 || channel < 0 || channel > 3 ||
         !std::isfinite(x) || !std::isfinite(y) || x < -1e-4f || y < -1e-4f ||

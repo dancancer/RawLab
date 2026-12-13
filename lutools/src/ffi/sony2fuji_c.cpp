@@ -282,6 +282,21 @@ SessionLease::~SessionLease() {
     }
 }
 
+bool SessionReadSnapshot::acquire(const sony2fuji_session* handle, SessionReadSnapshot& out) {
+    out.session_ = nullptr;
+    out.slot_.reset();
+    if (!handle) return false;
+    auto& registry = sessionRegistry();
+    std::lock_guard<std::mutex> lock(registry.mutex);
+    const auto it = registry.slots.find(reinterpret_cast<uintptr_t>(handle));
+    if (it == registry.slots.end()) return false;
+    const auto& slot = it->second;
+    if (!slot || !slot->alive || !slot->session) return false;
+    out.slot_ = slot;
+    out.session_ = slot->session.get();
+    return true;
+}
+
 bool hdrSessionForcesGPU(const SessionLease& session) {
     const auto* raw = session.constRaw();
     return raw && raw->pipeline.gpuMode() == sony2fuji::GpuMode::Force;

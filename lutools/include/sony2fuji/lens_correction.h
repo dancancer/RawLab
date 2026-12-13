@@ -18,6 +18,14 @@ struct LensCorrectionOptions {
     std::string profileID;
     bool vignetting = false;
     bool active() const { return distortion || tca || vignetting; }
+    bool operator==(const LensCorrectionOptions& other) const {
+        return distortion == other.distortion &&
+            tca == other.tca &&
+            autoCrop == other.autoCrop &&
+            vignetting == other.vignetting &&
+            profileID == other.profileID;
+    }
+    bool operator!=(const LensCorrectionOptions& other) const { return !(*this == other); }
 };
 
 enum class LensCorrectionState {
@@ -68,6 +76,8 @@ public:
     const LensCorrectionReport& report() const;
     // Coordinates are in the unrotated active image, with six floats per pixel.
     void map(int x, int y, int width, int height, float* coordinates) const;
+    // Evaluates green-channel inverse distortion map (outPx, outPy) -> distorted src(col, row).
+    bool mapSubpixel(float x, float y, float& outSrcX, float& outSrcY) const;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

@@ -302,6 +302,11 @@ public:
     RenderStatus inspectLensMetadata(const LensMetadata& metadata, LensCorrectionReport& report, std::vector<LensProfile>* outProfiles);
     void clearDisplayLensMetadata();
     void setDisplayLensMetadata(LensMetadata metadata, int orientation);
+    std::shared_ptr<const LensCorrectionTransform> lensTransformForFocusPoint(
+        const char* inputPath,
+        uint32_t activeW,
+        uint32_t activeH
+    );
 
     // Geometry per-pipeline state (pipeline_geometry.cpp)
     RenderStatus setGeometry(const GeometryOptions& options);
