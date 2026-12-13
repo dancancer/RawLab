@@ -478,9 +478,15 @@ struct EditorView: View {
                 return false
             },
             onKeyDown: handleEditorShortcut).frame(width: 0, height: 0))
-        .background(MacGeometryWindowGuard(model: model) { window in
-            viewCommands?.attachEditorWindow(window)
-        }.frame(width: 0, height: 0))
+        .background(MacGeometryWindowGuard(
+            model: model,
+            onWillClose: { [weak model = self.model] in
+                model?.clearReferenceView(evictCache: true)
+            },
+            onWindowChange: { window in
+                viewCommands?.attachEditorWindow(window)
+            }
+        ).frame(width: 0, height: 0))
         .sheet(isPresented: Binding(get: { model.geometryDraftDeparturePending && model.adjustmentSheet != .presets }, set: { _ in })) {
             MacGeometryDeparturePrompt(model: model)
         }
