@@ -502,7 +502,7 @@ ParsedAdjustments parseAndValidateAdjustments(
 
     if (adjustments.contains("processing_version")) {
         int64_t pv = 0;
-        // Mac 客户端自 WP1c 起创建 v4；Windows 记录仍限 1–3，由同步入口按目标平台拒绝。
+        // Mac 与 Windows 桌面端均支持 v1–v4。
         if (!isStrictIntJson(adjustments.at("processing_version"), pv) || pv < 1 || pv > 4) {
             throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, 3, or 4");
         }
@@ -1572,6 +1572,9 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
             mergedSettings.at("processing").at("version").is_number_integer()) {
             newProcVer = mergedSettings.at("processing").at("version").get<int>();
         }
+        if ((!oldProcVer.has_value() || *oldProcVer != 4) && !adj.rawDetail.has_value()) {
+            mergedSettings.erase("rawDetail");
+        }
         if (adj.rawDetail.has_value()) {
             if (*adj.rawDetail) mergedSettings.erase("rawDetail");
             else mergedSettings["rawDetail"] = false;
@@ -1926,6 +1929,9 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
             mergedSettings.at("Processing").at("version").is_number_integer()) {
             newProcVer = mergedSettings.at("Processing").at("version").get<int>();
         }
+        if ((!oldProcVer.has_value() || *oldProcVer != 4) && !adj.rawDetail.has_value()) {
+            mergedSettings.erase("RawDetail");
+        }
         if (adj.rawDetail.has_value()) {
             if (*adj.rawDetail) mergedSettings.erase("RawDetail");
             else mergedSettings["RawDetail"] = false;
@@ -2140,7 +2146,7 @@ GuiStoreResult savePresetFromRequestJson(const std::string& requestJson, const G
         int procVer = 3;
         if (req.contains("processing_version")) {
             int64_t pv = 0;
-            // 预设记录的是来源版本；应用时目标保留自己的处理身份，因此收 1–4（Windows 预设库除外，见下）。
+            // 预设记录的是来源版本；应用时目标保留自己的处理身份，支持 1–4。
             if (!isStrictIntJson(req.at("processing_version"), pv) || pv < 1 || pv > 4) {
                 throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, 3, or 4");
             }

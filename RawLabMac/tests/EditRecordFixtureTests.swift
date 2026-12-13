@@ -255,6 +255,9 @@ struct Harness {
             let ver = procObj["version"] as? Int ?? 3
             settings.processing = ver == 1 ? .legacy : ver == 2 ? .c5 : ver == 3 ? .v3 : .v4
         }
+        if let rd = metadata["raw_detail"] as? Bool {
+            settings.rawDetail = rd
+        }
         if let x3f = metadata["x3f_mode"] as? String {
             settings.x3fMode = x3f == "legacy" ? .legacy : .normal
         }
@@ -572,6 +575,11 @@ struct Harness {
         }
         if let proc = metadata["processing"] as? [String: Any], let v = proc["version"] as? Int {
             verify(s.processing.version == v, "processing.version")
+        }
+        if let rd = metadata["raw_detail"] as? Bool {
+            verify(s.rawDetail == rd, "raw_detail(exp=\(rd),got=\(s.rawDetail))")
+        } else if (metadata["processing"] as? [String: Any])?["version"] as? Int == 4 {
+            verify(s.rawDetail == true, "raw_detail_default_true")
         }
         if let x3f = metadata["x3f_mode"] as? String {
             verify(s.x3fMode.rawValue == x3f, "x3fMode")
