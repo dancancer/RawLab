@@ -2399,6 +2399,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
         const auto parametric = toneCurveParametricGpuParameters(params.parametricCurve);
         p.curveFlags[1] = parametric.active;
         p.curveFlags[2] = params.displayInput ? 1u : 0u;
+        p.curveFlags[3] = usesSceneGamutCompression(params.processingVersion) ? 1u : 0u;
         std::memcpy(p.parametricAmps, parametric.amps, sizeof(parametric.amps));
         std::memcpy(p.parametricSplits, parametric.splits, sizeof(parametric.splits));
         p.control[1]=params.hsl.active();

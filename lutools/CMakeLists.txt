@@ -246,6 +246,7 @@ if(SONY2FUJI_ENABLE_GPU)
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_local_masks_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_film_optics_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_color_science_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_gamut_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/dcp_look_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_denoise_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_eaw_shader.h"
@@ -2101,6 +2102,12 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             NAME processing_session
             SOURCES tests/processing_session_tests.cpp
             DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+            LIBRARIES sony2fuji_core
+            LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+        rawlab_add_test(
+            NAME wp3_gamut_compression
+            SOURCES tests/wp3_gamut_compression_tests.cpp
             LIBRARIES sony2fuji_core
             LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
         )

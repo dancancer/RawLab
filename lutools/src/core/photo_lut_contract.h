@@ -44,10 +44,11 @@ inline ColorConverter::Matrix3x3 contractToLinearSRGB(LUTColorSpace space) {
 
 class ContractLUTEvaluator {
 public:
-    explicit ContractLUTEvaluator(std::shared_ptr<LUT3D> lut)
+    explicit ContractLUTEvaluator(std::shared_ptr<LUT3D> lut, bool sceneGamutCompress = false)
         : contract_(lut->colorContract()), table_(std::move(lut)),
           input_(ColorConverter::invertMatrix(contractToLinearSRGB(contract_.input.space))),
-          output_(contractToLinearSRGB(contract_.output.space)) {}
+          output_(contractToLinearSRGB(contract_.output.space)),
+          sceneGamutCompress_(sceneGamutCompress) {}
 
     bool supportsInput(bool displayInput) const {
         if (displayInput) return contract_.input.reference == LUTReference::Display && contract_.base == LUTBaseRendering::SourceDisplay;
@@ -55,9 +56,10 @@ public:
     }
     RGB apply(RGB linear) const {
         if (contract_.base == LUTBaseRendering::RawLabNeutral) {
-            linear = RGB(GammaConverter::removeSRGBGamma(neutralDisplay(linear.r)),
-                GammaConverter::removeSRGBGamma(neutralDisplay(linear.g)),
-                GammaConverter::removeSRGBGamma(neutralDisplay(linear.b)));
+            const RGB disp = neutralDisplayRgb(linear, sceneGamutCompress_);
+            linear = RGB(GammaConverter::removeSRGBGamma(disp.r),
+                GammaConverter::removeSRGBGamma(disp.g),
+                GammaConverter::removeSRGBGamma(disp.b));
         }
         const auto input = ColorConverter::applyMatrix(linear,input_);
         auto encode = [&](double x) {
@@ -71,15 +73,18 @@ public:
         };
         const auto output = ColorConverter::applyMatrix(RGB(decode(result.r),decode(result.g),decode(result.b)),output_);
         if (!std::isfinite(output.r) || !std::isfinite(output.g) || !std::isfinite(output.b)) return RGB(NAN,NAN,NAN);
-        auto display = [&](float x) {
-            return std::clamp(contract_.output.reference == LUTReference::Scene ? neutralDisplay(x) :
-                GammaConverter::applySRGBGamma(x),0.f,1.f);
-        };
-        return RGB(display(output.r),display(output.g),display(output.b));
+        if (contract_.output.reference == LUTReference::Scene) {
+            return preEncodeGamutMap(neutralDisplayRgb(output, sceneGamutCompress_), TargetGamut::sRGB);
+        }
+        return RGB(
+            std::clamp(GammaConverter::applySRGBGamma(output.r), 0.f, 1.f),
+            std::clamp(GammaConverter::applySRGBGamma(output.g), 0.f, 1.f),
+            std::clamp(GammaConverter::applySRGBGamma(output.b), 0.f, 1.f));
     }
 private:
     LUTColorContract contract_;
     LUTApplicator table_;
     ColorConverter::Matrix3x3 input_, output_;
+    bool sceneGamutCompress_ = false;
 };
 }

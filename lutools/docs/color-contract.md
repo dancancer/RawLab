@@ -28,9 +28,10 @@ explicitly select version 3, while records missing processing identity select
 version 1. The additive `sony2fuji_session_set_processing_version` selects the
 whole RAW/denoise/tone profile without changing request v2. Version 3 retains v2
 demosaic and C5 while changing the SDR basic controls. Version 4 is version 3
-with the AAHD/VNG dual demosaic for ordinary three-color Bayer plus front-end capture sharpening for
-Bayer and X-Trans (see [Capture Sharpening](#capture-sharpening-processing-version-4)).
-It is unreleased: its highlight handling
+with the AAHD/VNG dual demosaic for ordinary three-color Bayer, front-end capture sharpening for
+Bayer and X-Trans (see [Capture Sharpening](#capture-sharpening-processing-version-4)), and
+perceptual scene-side gamut compression (`OkLCh_LMSReg`) inside the neutral display transform
+(ADR-2026-12-11). It is unreleased: its highlight handling
 changes before release, clients neither create nor migrate to it yet, and its
 pixels may change until the client switch, so it is not a compatibility baseline.
 C++ callers may also select
@@ -447,7 +448,9 @@ highlight handling and exposure anchoring. The correction is derived from the
 difference between inverse-Rec.709 model output and its official ISP skip image;
 it is zero in protected highlight regions and is applied only once, before the
 existing lens/orientation/display path. Negative and super-white linear values
-remain representable. AI bypasses FBDD, wavelet and display-chroma denoising;
+remain representable. DualDn's input adaptation (`scene_rgb_adapter.cpp`) retains the legacy
+neutral display curve and skips AI denoising on out-of-gamut pixels (ADR-2026-12-11 Appendix #31).
+AI bypasses FBDD, wavelet and display-chroma denoising;
 sharpening and later edits keep their existing order. Full protocol and cache
 identity rules are in [the DualDn contract](../../docs/architecture/dualdn-inline-denoise.md).
 
@@ -456,8 +459,8 @@ identity rules are in [the DualDn contract](../../docs/architecture/dualdn-inlin
 2. Run optional linear-sRGB wavelet denoising, then apply relative white balance and `2^exposure_ev * brightness` in linear sRGB. Custom RAW WB multipliers are applied once, during decode.
    Processing v3 then applies its local highlight/shadow gain in scene-linear RGB, before the neutral or film look. It preserves channel ratios and super-white headroom; v1/v2 keep their display-domain tone stage. This versioned SDR path does not replace the separate HDR renderer.
    Camera calibration runs between exposure/WB and this gain. For RAW and linear buffer inputs the gain's smoothed analysis field is measured from the pixels after the matrix and exposure/WB but before camera calibration, on every path: export with or without geometry or wavelet, previews, the 1:1 viewport ROI, CPU and Metal/GLES/D3D11. Calibration changes the pixels the gain multiplies, not where it falls. Display-referred buffers measure the field after calibration on every path (CPU and Metal/GLES/D3D11).
-3. Generate the neutral reference with a fixed log-logistic display curve, then sRGB encode. For positive x the linear display value is `1 / (1 + ((1-g)/g) * (g/x)^1.5)`, with `g=0.1845`; black is 0 and highlights approach 1 smoothly. This independently implemented mathematical subset follows the same curve family as darktable sigmoid, but does not reproduce its primaries adjustment, hue-preservation or full default pipeline.
-4. For a film CUBE: start from the un-tonemapped linear input, transform to its declared F-Gamut or F-Gamut C and encode F-Log, F-Log2 or F-Log2C, then interpolate the CUBE. Named display outputs bypass the neutral curve. Explicit Log outputs are decoded back to linear BT.709/sRGB, then rendered with the neutral display curve. A compiled DCP `.rlook` instead evaluates its preserved matrix/HSV/tone stages directly from common linear sRGB, without F-Log2, an RGB CUBE or an extra neutral curve. Log encoding itself never normalizes exposure, and there is no linear clamp at 1 before it.
+3. Generate the neutral reference with a fixed log-logistic display curve, then sRGB encode. For positive x the linear display value is `1 / (1 + ((1-g)/g) * (g/x)^1.5)`, with `g=0.1845`; black is 0 and highlights approach 1 smoothly. Processing versions 1–3 apply this scalar curve per channel (`<= 0 -> 0`). Processing version 4 first applies target-gamut-parameterized perceptual constant-hue scene gamut compression (`OkLCh_LMSReg`, `th=0.90, p=1.5, u_min=0.93, t0=0.05`, bit-identical outside `r <= 0.90` for `min(rgb) >= 0`, C¹ continuous at `r = th` and across `Y = 0`) before the per-channel sigmoid curve, across every neutral display call site (neutral reference, Log-to-neutral LUT output, native contract LUT `RawLabNeutral` input / scene-referred output, GPU transaction path, and DCP neutral base). This independently implemented mathematical subset follows the same curve family as darktable sigmoid, but does not reproduce its primaries adjustment or full default pipeline.
+4. For a film CUBE: start from the un-tonemapped, uncompressed scene-linear input, transform to its declared F-Gamut or F-Gamut C and encode F-Log, F-Log2 or F-Log2C (retaining contract domain clamps on F-Log encoding and CUBE coordinates, ADR-2026-12-11 Appendix #4–#5), then interpolate the CUBE. Named display outputs bypass the neutral curve (native contract LUT display-referred outputs retain their `[0, 1]` domain clamp, Appendix #10). Explicit Log outputs are decoded back to linear BT.709/sRGB, then rendered with the version-appropriate neutral display transform. A compiled DCP `.rlook` instead evaluates its preserved matrix/HSV/tone stages directly from uncompressed common linear sRGB (retaining DNG-SDK reference clamps on ProPhoto HSV/tone stages, Appendix #6–#8), without F-Log2, an RGB CUBE or an extra neutral curve, and maps its ProPhoto-to-sRGB output through `preEncodeGamutMap` (per-channel `[0, 1]` clip for sRGB, Appendix #9). Log encoding itself never normalizes exposure, and there is no linear clamp at 1 before it.
 5. Blend neutral and film outputs in the same display-encoded RGB convention. Strength 0 is continuous with the no-LUT rendering. Optional Dehaze precedes black/white endpoint controls and the tone/curve/contrast/saturation sequence. The curve slot selects either the unchanged legacy S scalar or the custom PCHIP curve (`lutools/docs/tone-curve-v1.md` in git history `079a60a7b`), with custom identity bypassing all arithmetic; optional vibrance follows it, then HSL, color grading, optional display-chroma and legacy detail denoising, Clarity, sharpening, vignette and grain, optional geometry, and final resizing. Each new zero control bypasses arithmetic and clamping exactly. Versioned formulas and quality admission are in tone controls v1 (`lutools/docs/tone-controls-v1.md` in git history `079a60a7b`) and atmosphere v1 (`lutools/docs/atmosphere-v1.md` in git history `079a60a7b`). Active Clarity/Dehaze uses CPU; FINAL/export and previews without viewport reduction use the complete source. Viewport PREVIEW+BUFFER may compute on a reduced source with the full-source analysis scale, as described below. GPU Auto falls back for the whole path and Force returns unsupported. CPU parallel execution preserves output bytes for the same input and preview policy at any thread count.
 
 Processing v3 substitutes the contrast, black/white, vibrance, Clarity and Dehaze
@@ -551,7 +554,7 @@ Tone and contrast may leave finite working RGB outside [0,1]. For those pixels,
 HSL applies only the change from its clamped neutral reconstruction and adds
 that change to the original RGB. Thus an arbitrarily small interpolated control
 does not suddenly clamp an otherwise untouched hue. CPU and all GPU backends
-preserve this out-of-range residual; SDR clipping still happens at output.
+preserve this out-of-range residual; SDR output applies `preEncodeGamutMap` (per-channel `[0, 1]` clip for sRGB per ADR-2026-12-11 D-2 #2).
 RGB/HSL conversion follows the standard definition in
 [CSS Color](https://www.w3.org/TR/css-color-4/#hsl-to-rgb).
 
@@ -566,7 +569,9 @@ the current HSL result, so HSL changes do not reuse stale display pixels.
 CPU remains the reference. GPU tests compare every HSL axis/channel, mixed
 extremes, hue wrap, resized previews and final output within two RGB8 code values.
 The combined Metal native-DCP/HSL/effects float test allows 1e-4 for propagated
-DCP rounding, while the isolated HSL/effects stage stays within 5e-5. HSL does
+DCP rounding, while the isolated HSL/effects stage and isolated v4 scene gamut compression / pre-encode
+stages stay within 5e-5 across CPU, Metal, GLES, and D3D11 (full-pipeline thresholds remain unchanged,
+e.g. GLES BasicV3/FrontEndV4 3e-4). HSL does
 not alter exposure metering or camera white balance.
 
 ### Automatic Exposure
@@ -723,7 +728,9 @@ final/file requests never reuse viewport results.
 Active chroma or photo effects require the exact source-resolution path unless
 the caller explicitly opts into the viewport approximation below.
 
-Display-chroma denoising stays after tone/LUT and before sharpening. The GPU
+Display-chroma denoising stays after tone/LUT and before sharpening (off by default; as an explicit
+ADR-2026-12-11 D-4 Appendix #21 exception until `#782`, its sRGB <-> Lab boundary clamps `[0, 1]`
+when enabled). The GPU
 completes the source-resolution tone stage, then CPU performs the original
 OpenCV Lab conversion and sampled profile estimation. The GPU executes the
 three-channel-guide/two-channel-source guided filters with BORDER_REFLECT means;

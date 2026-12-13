@@ -29,7 +29,8 @@ struct DcpParams {
 #define DCP_CTX_DECL , device const float* dcpData, device atomic_uint* dcpInvalid
 #define DCP_CTX_ARG , dcpData, dcpInvalid
 #define DCP_SRGB_GAMMA(x) srgbGamma(x)
-#define DCP_NEUTRAL(x) neutralDisplay(x)
+#define DCP_NEUTRAL3(v, comp) neutralDisplay3((v), (comp))
+#define DCP_PREENCODE_SRGB(v) gmPreEncodeSrgb(v)
 #define DCP_LERP3(a, b, t) lerp3((a), (b), (t))
 #define DCP_FINITE(v) all(isfinite(v))
 #define DCP_DATA(idx) dcpData[(idx)]
@@ -44,7 +45,8 @@ struct DcpParams {
 #undef DCP_CTX_DECL
 #undef DCP_CTX_ARG
 #undef DCP_SRGB_GAMMA
-#undef DCP_NEUTRAL
+#undef DCP_NEUTRAL3
+#undef DCP_PREENCODE_SRGB
 #undef DCP_LERP3
 #undef DCP_FINITE
 #undef DCP_DATA
@@ -71,7 +73,7 @@ kernel void baseAndDcp(
     destination[gid] = packed_float3(dcpApplyLookPixel(
         inCol, inR0, inR1, inR2, outR0, outR1, outR2,
         dcp.exposure, cal, lk, dcp.lookOffset, dcp.toneOffset,
-        params.lutStrength, params.displayInput != 0u, data, invalid));
+        params.lutStrength, params.displayInput != 0u, params.sceneGamutCompress != 0u, data, invalid));
 }
 )metal";
 }

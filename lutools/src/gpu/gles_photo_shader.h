@@ -6,6 +6,7 @@
 #include "photo_color_grading_shader.h"
 #include "photo_tone_curve_shader.h"
 #include "photo_color_science_shader.h"
+#include "photo_gamut_shader.h"
 #include "photo_spot_heal_shader.h"
 #include "photo_local_masks_shader.h"
 
@@ -13,7 +14,7 @@ namespace sony2fuji {
 inline const std::string kPhotoComputeShader = std::string(R"glsl(#version 310 es
 precision highp float;
 precision highp int;
-)glsl") + toneControlsShader("vec3") + colorGradingShader("vec3") + toneCurveShader("vec3") + photoLogShader(ShaderDialect::Glsl) + colorScienceShader(ShaderDialect::Glsl) + R"glsl(
+)glsl") + toneControlsShader("vec3") + colorGradingShader("vec3") + toneCurveShader("vec3") + photoLogShader(ShaderDialect::Glsl) + colorScienceShader(ShaderDialect::Glsl) + photoGamutShader(ShaderDialect::Glsl) + R"glsl(
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer Source { float src[]; };
 layout(std430, binding = 1) writeonly buffer Destination { float dst[]; };
@@ -80,6 +81,10 @@ float neutral(float x) {
     float linear = 1.0 / (1.0 + (1.0 - gray) / gray * pow(gray / x, 1.5));
     return linear <= 0.0031308 ? 12.92 * linear : 1.055 * pow(linear, 1.0 / 2.4) - 0.055;
 }
+vec3 neutral3(vec3 v, bool comp) {
+    vec3 c = comp ? gmCompressSceneSrgb(v) : v;
+    return vec3(neutral(c.r), neutral(c.g), neutral(c.b));
+}
 float dcpSrgbGamma(float x) {
     return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(max(x, 0.0), 1.0 / 2.4) - 0.055;
 }
@@ -92,7 +97,8 @@ float dcpSrgbGamma(float x) {
 #define DCP_CTX_DECL
 #define DCP_CTX_ARG
 #define DCP_SRGB_GAMMA(x) dcpSrgbGamma(x)
-#define DCP_NEUTRAL(x) neutral(x)
+#define DCP_NEUTRAL3(v, comp) neutral3((v), (comp))
+#define DCP_PREENCODE_SRGB(v) gmPreEncodeSrgb(v)
 #define DCP_LERP3(a, b, t) mix((a), (b), (t))
 #define DCP_FINITE(v) (abs((v).x) <= 3.4e38 && abs((v).y) <= 3.4e38 && abs((v).z) <= 3.4e38)
 #define DCP_DATA(idx) auxField[dcpOffsets.z + (idx)]
@@ -107,7 +113,8 @@ float dcpSrgbGamma(float x) {
 #undef DCP_CTX_DECL
 #undef DCP_CTX_ARG
 #undef DCP_SRGB_GAMMA
-#undef DCP_NEUTRAL
+#undef DCP_NEUTRAL3
+#undef DCP_PREENCODE_SRGB
 #undef DCP_LERP3
 #undef DCP_FINITE
 #undef DCP_DATA
@@ -230,17 +237,18 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
     if (evalPhase != 3) {
         vec3 linear = inputColor;
         bool isDisplay = curveFlags.z != 0u;
+        bool sceneCompress = curveFlags.w != 0u;
         if (dcpOffsets.w != 0u) {
             pixel = dcpApplyLookPixel(
                 linear,
                 dcpInput[0].xyz, dcpInput[1].xyz, dcpInput[2].xyz,
                 dcpOutput[0].xyz, dcpOutput[1].xyz, dcpOutput[2].xyz,
                 dcpExposure.x,
-                dcpCalib, dcpLook, dcpOffsets.x, dcpOffsets.y, strength, isDisplay);
+                dcpCalib, dcpLook, dcpOffsets.x, dcpOffsets.y, strength, isDisplay, sceneCompress);
         } else {
             pixel = isDisplay
                 ? vec3(dcpSrgbGamma(linear.r), dcpSrgbGamma(linear.g), dcpSrgbGamma(linear.b))
-                : vec3(neutral(linear.r), neutral(linear.g), neutral(linear.b));
+                : neutral3(linear, sceneCompress);
             if (useLut) {
                 vec3 lookInput = pixel;
                 if (!inputIsSRGB) {
@@ -248,7 +256,10 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
                     lookInput = vec3(encodePhotoLog(fgamut.r, inputIsFLog), encodePhotoLog(fgamut.g, inputIsFLog), encodePhotoLog(fgamut.b, inputIsFLog));
                 }
                 vec3 look = lookup(lookInput);
-                if (outputIsLog) look = vec3(neutral(decodePhotoLog(look.r, outputIsFLog)), neutral(decodePhotoLog(look.g, outputIsFLog)), neutral(decodePhotoLog(look.b, outputIsFLog)));
+                if (outputIsLog) {
+                    vec3 decodedLook = vec3(decodePhotoLog(look.r, outputIsFLog), decodePhotoLog(look.g, outputIsFLog), decodePhotoLog(look.b, outputIsFLog));
+                    look = neutral3(decodedLook, sceneCompress);
+                }
                 pixel = mix(pixel, look, strength);
             }
         }
