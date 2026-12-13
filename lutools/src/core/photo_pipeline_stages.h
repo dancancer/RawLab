@@ -136,7 +136,8 @@ RenderStatus applyPhotoLook(
     const std::shared_ptr<const DcpLook>& dcp,
     float strength,
     bool displayInput,
-    const GpuConfig& config
+    const GpuConfig& config,
+    bool sceneGamutCompress = false
 );
 
 RenderStatus ensureLinear(

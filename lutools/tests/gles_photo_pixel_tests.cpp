@@ -2172,6 +2172,60 @@ void testCombinedSpotHealAndLocalMasksGlesParity() {
               "GLES combined render applies LocalMasks on post-SpotHeal pixels (delta=" + std::to_string(lmDelta) + " DN)");
 }
 
+void testFrontEndV4SceneGamutCompression() {
+    constexpr int W = 16, H = 16;
+    sony2fuji::ImageData input;
+    input.width = W;
+    input.height = H;
+    input.pixels.resize(static_cast<size_t>(W) * H);
+    uint32_t rng = 0x51A7BEEFu;
+    auto nextF = [&]() {
+        rng = rng * 1664525u + 1013904223u;
+        return static_cast<float>((rng >> 8) & 0x00FFFFFFu) / static_cast<float>(0x01000000u);
+    };
+    for (int i = 0; i < W * H; ++i) {
+        if (i < 64) {
+            input.pixels[i] = sony2fuji::RGB(0.15f + 1.0f * nextF(), 0.15f + 1.0f * nextF(), 0.15f + 1.0f * nextF());
+        } else if (i < 192) {
+            input.pixels[i] = sony2fuji::RGB(-0.55f + 2.2f * nextF(), -0.55f + 2.2f * nextF(), -0.55f + 2.2f * nextF());
+        } else {
+            input.pixels[i] = sony2fuji::RGB(-0.04f + 0.08f * nextF(), -0.04f + 0.08f * nextF(), -0.04f + 0.08f * nextF());
+        }
+    }
+
+    sony2fuji::GlesPhotoRenderer renderer;
+    sony2fuji::RenderParams paramsV4;
+    paramsV4.inputType = sony2fuji::RenderInputType::Raw;
+    paramsV4.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
+    paramsV4.basicV3 = true;
+
+    sony2fuji::ImageData gpuV4;
+    const bool okV4 = renderer.render(input, sony2fuji::ColorSpace::sRGB, paramsV4, W, H, 101, gpuV4);
+    sony2fuji::ImageData cpuV4 = input;
+    for (size_t i = 0; i < input.pixels.size(); ++i) {
+        cpuV4.pixels[i] = sony2fuji::neutralDisplayRgb(input.pixels[i], true);
+    }
+    const float diffSingle = maxPixelDiff(gpuV4, cpuV4);
+    checkPass(okV4 && diffSingle <= 5e-5f,
+              "GLES FrontEndV4 single-stage scene gamut compression parity <= 5e-5 maxDiff=" + std::to_string(diffSingle));
+
+    // Confirm v3 stays unchanged on the same out-of-gamut grid.
+    sony2fuji::RenderParams paramsV3 = paramsV4;
+    paramsV3.processingVersion = sony2fuji::ProcessingVersion::BasicV3;
+    sony2fuji::ImageData gpuV3;
+    const bool okV3 = renderer.render(input, sony2fuji::ColorSpace::sRGB, paramsV3, W, H, 102, gpuV3);
+    sony2fuji::ImageData cpuV3 = input;
+    for (size_t i = 0; i < input.pixels.size(); ++i) {
+        cpuV3.pixels[i] = sony2fuji::neutralDisplayRgb(input.pixels[i], false);
+    }
+    const float diffV3 = maxPixelDiff(gpuV3, cpuV3);
+    const float v3VsV4 = maxPixelDiff(gpuV3, gpuV4);
+    checkPass(okV3 && diffV3 <= 5e-5f,
+              "GLES BasicV3 neutral display unchanged parity <= 5e-5 maxDiff=" + std::to_string(diffV3));
+    checkPass(v3VsV4 > 0.02f,
+              "GLES FrontEndV4 differs from BasicV3 on out-of-gamut pixels diff=" + std::to_string(v3VsV4));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2198,6 +2252,7 @@ int main(int argc, char** argv) {
     testSpotHealGlesParity();
     testLocalMasksGlesParity();
     testCombinedSpotHealAndLocalMasksGlesParity();
+    testFrontEndV4SceneGamutCompression();
 
     if (rawlab::test::failureCount() != 0) {
         std::cerr << rawlab::test::failureCount() << " checkPass(s) failed\n";

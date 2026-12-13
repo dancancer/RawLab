@@ -146,7 +146,9 @@ static sony2fuji_request finalRequest(bool allControls) {
     return request;
 }
 
-// v4 changes only the Bayer demosaic. Inputs without a Bayer mosaic must render exactly as v3
+// v4 changes the Bayer demosaic and adds scene-side gamut compression inside neutral display
+// (ADR-2026-12-11 D-2 #1), which is bit-identical to v3 outside the compression zone (r <= 0.90).
+// Non-Bayer inputs whose pixels lie outside the compression zone must render identically to v3
 // with every v3-only control and C5 active, on CPU and under GPU Auto; v2 differs, so a v4 that
 // fell back to the v1/v2 controls would show.
 static void nonBayerMatchesV3() {
@@ -155,7 +157,8 @@ static void nonBayerMatchesV3() {
     uint32_t state = 7;
     for (size_t i = 0; i < pixels.size(); ++i) {
         state = state * 1664525u + 1013904223u;
-        pixels[i] = uint8_t(((i / 3) % width) * 170 / (width - 1) + (state >> 24) % 60);
+        // Keep channels in [60, 229] (min/max >= 0.26 in sRGB, well outside v4's r > 0.90 compression zone).
+        pixels[i] = uint8_t(60 + ((i / 3) % width) * 110 / (width - 1) + (state >> 24) % 60);
     }
     auto buffer = finalRequest(true);
     buffer.input_type = SONY2FUJI_INPUT_BUFFER; buffer.input_pixels = pixels.data();
@@ -176,7 +179,7 @@ static void nonBayerMatchesV3() {
                       << v3.size() << '\n';
             require(v3Backend == v4Backend, "v3 and v4 take the same backend");
             require(controls > 0, "v3 controls change this input, so the v4 check is not vacuous");
-            require(changed == 0, "non-Bayer input renders v4 exactly as v3");
+            require(changed == 0, "in-gamut non-Bayer input outside v4 compression zone renders identically to v3");
         }
     }
 }

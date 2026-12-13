@@ -6,7 +6,14 @@
 namespace sony2fuji::photo_color_hwy {
 
 // Neutral log-logistic display curve + sRGB gamma encode (`neutralDisplay` in photo_rendering.h).
-void applyNeutralDisplay(const RGB* src, RGB* dst, size_t count) noexcept;
+// When `sceneGamutCompress` is true (ProcessingVersion::FrontEndV4), applies ADR-2026-12-11 D-2 #1
+// scene-side gamut compression before the per-channel display curve.
+void applyNeutralDisplay(
+    const RGB* src,
+    RGB* dst,
+    size_t count,
+    bool sceneGamutCompress = false
+) noexcept;
 
 // Display sRGB gamma encode (`GammaConverter::applySRGBGamma`).
 void applySrgbEncode(const RGB* src, RGB* dst, size_t count) noexcept;
@@ -24,7 +31,12 @@ void applyMatrixAndLogEncode(
 ) noexcept;
 
 // F-Log or F-Log2 decode followed by `neutralDisplay` (for explicit Log output LUTs).
-void applyLogDecodeAndNeutralDisplay(RGB* pixels, size_t count, bool isFLog) noexcept;
+void applyLogDecodeAndNeutralDisplay(
+    RGB* pixels,
+    size_t count,
+    bool isFLog,
+    bool sceneGamutCompress = false
+) noexcept;
 
 // Linear blend `dst = base + (work - base) * strength`. `dst` may alias `base` or `work`.
 void lerpRgb(const RGB* base, const RGB* work, RGB* dst, size_t count, float strength) noexcept;

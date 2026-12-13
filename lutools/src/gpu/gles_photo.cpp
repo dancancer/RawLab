@@ -3147,6 +3147,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
         const auto parametric = toneCurveParametricGpuParameters(params.parametricCurve);
         ubo.curveFlags[1] = parametric.active;
         ubo.curveFlags[2] = params.displayInput ? 1u : 0u;
+        ubo.curveFlags[3] = usesSceneGamutCompression(params.processingVersion) ? 1u : 0u;
         std::memcpy(ubo.parametricAmps, parametric.amps, sizeof(parametric.amps));
         std::memcpy(ubo.parametricSplits, parametric.splits, sizeof(parametric.splits));
         glBindBuffer(GL_UNIFORM_BUFFER, context.curveUbo);

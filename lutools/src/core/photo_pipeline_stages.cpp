@@ -425,6 +425,7 @@ struct PreparedPhotoLook {
     std::unique_ptr<ContractLUTEvaluator> contract;
     float strength = 1.0f;
     bool displayInput = false;
+    bool sceneGamutCompress = false;
     bool gpuLookTransaction = false;
     bool srgbLookInput = false;
     bool diagnosticBlocks = false;
@@ -444,12 +445,14 @@ struct PreparedPhotoLook {
         float inStrength,
         bool inDisplayInput,
         const GpuConfig& config,
-        PreparedPhotoLook& out
+        PreparedPhotoLook& out,
+        bool inSceneGamutCompress = false
     ) {
         out.lut = inLut;
         out.dcp = inDcp;
         out.strength = inStrength;
         out.displayInput = inDisplayInput;
+        out.sceneGamutCompress = inSceneGamutCompress;
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES)
         out.gpuLookTransaction = config.mode != GpuMode::Off && inLut && !inDcp && !inLut->requiresCPU();
 #else
@@ -457,7 +460,7 @@ struct PreparedPhotoLook {
         out.gpuLookTransaction = false;
 #endif
         if (inLut && inLut->hasColorContract()) {
-            out.contract = std::make_unique<ContractLUTEvaluator>(inLut);
+            out.contract = std::make_unique<ContractLUTEvaluator>(inLut, inSceneGamutCompress);
             if (!out.contract->supportsInput(inDisplayInput)) return RenderStatus::Unsupported;
         }
         out.srgbLookInput = inLut && !inDcp && !out.contract &&
@@ -490,7 +493,7 @@ struct PreparedPhotoLook {
         if (displayInput) {
             photo_color_hwy::applySrgbEncode(src, dst, count);
         } else {
-            photo_color_hwy::applyNeutralDisplay(src, dst, count);
+            photo_color_hwy::applyNeutralDisplay(src, dst, count, sceneGamutCompress);
         }
     }
 
@@ -563,7 +566,7 @@ struct PreparedPhotoLook {
             lut_hwy::applyLutBuffer(table, lutSize, low, high, isVlt, tetrahedral, workBuf, workBuf, count);
             if (outputTransfer != LUTTransfer::Display) {
                 photo_color_hwy::applyLogDecodeAndNeutralDisplay(
-                    workBuf, count, outputTransfer == LUTTransfer::FLog);
+                    workBuf, count, outputTransfer == LUTTransfer::FLog, sceneGamutCompress);
             }
         }
         if (exactOne) {
@@ -1381,11 +1384,13 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     const bool fullPixelGrid = image.width > 0 && image.height > 0 &&
         image.pixels.size() == static_cast<size_t>(image.width) * static_cast<size_t>(image.height);
 
+    const bool sceneGamutCompress = usesSceneGamutCompression(params.processingVersion);
     PreparedPhotoLook prepLook;
     const RenderStatus lookPrepStatus = params.analog.filmEnabled
         ? RenderStatus::Ok
         : PreparedPhotoLook::create(
-            params.lut, params.dcp, params.lutStrength, pass.displayInput, pass.lookConfig, prepLook);
+            params.lut, params.dcp, params.lutStrength, pass.displayInput, pass.lookConfig, prepLook,
+            sceneGamutCompress);
     const bool canFuseLook = fullPixelGrid && !deferBasicTone && !params.defringe.active() &&
         !params.analog.active() && !hasPreLook && !prepLook.gpuLookTransaction && !(guide && !guideNeedsLook);
 
@@ -1610,7 +1615,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                 pass.displayInput, analogPurpose, /*seed=*/0u);
         } else {
             status = applyPhotoLook(image, params.lut, params.dcp, params.lutStrength,
-                pass.displayInput, pass.lookConfig);
+                pass.displayInput, pass.lookConfig, sceneGamutCompress);
         }
         if (status != RenderStatus::Ok) return status;
         checkProcessingCancellation();
@@ -1831,10 +1836,12 @@ RenderStatus applyPhotoLook(
     const std::shared_ptr<const DcpLook>& dcp,
     float strength,
     bool displayInput,
-    const GpuConfig& config
+    const GpuConfig& config,
+    bool sceneGamutCompress
 ) {
     PreparedPhotoLook prep;
-    const RenderStatus prepStatus = PreparedPhotoLook::create(lut, dcp, strength, displayInput, config, prep);
+    const RenderStatus prepStatus = PreparedPhotoLook::create(
+        lut, dcp, strength, displayInput, config, prep, sceneGamutCompress);
     if (prepStatus != RenderStatus::Ok) return prepStatus;
 
     if (!prep.gpuLookTransaction) {
@@ -1883,7 +1890,6 @@ RenderStatus applyPhotoLook(
         return RenderStatus::Ok;
     }
 
-    const auto encode = displayInput ? GammaConverter::applySRGBGamma : neutralDisplay;
     const bool srgbLookInput = prep.srgbLookInput;
     const auto& contract = prep.contract;
     const bool diagnosticBlocks = prep.diagnosticBlocks;
@@ -1897,7 +1903,14 @@ RenderStatus applyPhotoLook(
             parallelPixelRanges(pixels.size(), [&](size_t first, size_t last) {
                 for (size_t i = first; i < last; ++i) {
                     auto& p = pixels[i];
-                    p = RGB(encode(p.r), encode(p.g), encode(p.b));
+                    if (displayInput) {
+                        p = RGB(
+                            GammaConverter::applySRGBGamma(p.r),
+                            GammaConverter::applySRGBGamma(p.g),
+                            GammaConverter::applySRGBGamma(p.b));
+                    } else {
+                        p = neutralDisplayRgb(p, sceneGamutCompress);
+                    }
                 }
             });
         };
@@ -1942,7 +1955,7 @@ RenderStatus applyPhotoLook(
             const auto result = applyLUTWithConfig(lut, working, config);
             checkProcessingCancellation();
             if (result != ErrorCode::Success) return mapErrorCode(result);
-            renderPhotoLUTOutput(working, lut->outputTransfer());
+            renderPhotoLUTOutput(working, lut->outputTransfer(), sceneGamutCompress);
         }
         parallelPixelRanges(working.pixels.size(), [&](size_t first, size_t last) {
             for (size_t i = first; i < last; ++i) {

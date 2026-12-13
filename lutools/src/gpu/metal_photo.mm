@@ -113,8 +113,9 @@ struct PhotoParams {
     float roiOffsetY;
     float roiScaleX;
     float roiScaleY;
+    uint32_t sceneGamutCompress;
 };
-static_assert(sizeof(PhotoParams) == 3564, "Photo Metal parameter layout");
+static_assert(sizeof(PhotoParams) == 3568, "Photo Metal parameter layout");
 static_assert(offsetof(PhotoParams, hslHue) == 192, "HSL Metal options offset");
 static_assert(offsetof(PhotoParams, colorGrading) == 316, "Grading Metal options offset");
 static_assert(offsetof(PhotoParams, customCurveCount) == 388, "Curve Metal options offset");
@@ -860,6 +861,7 @@ PhotoParams makeParams(
         params.colorGradingBalance = grading.balance;
     }
     params.displayInput = renderParams.displayInput ? 1u : 0u;
+    params.sceneGamutCompress = sony2fuji::usesSceneGamutCompression(renderParams.processingVersion) ? 1u : 0u;
     float roiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
     sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, roiRect);
     params.roiOffsetX = roiRect[0];

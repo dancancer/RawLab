@@ -6,11 +6,12 @@
 #include "photo_color_grading_shader.h"
 #include "photo_tone_curve_shader.h"
 #include "photo_color_science_shader.h"
+#include "photo_gamut_shader.h"
 #include "photo_spot_heal_shader.h"
 #include "photo_local_masks_shader.h"
 #include <cstdint>
 namespace sony2fuji {
-inline const std::string kD3DPhotoShader = toneControlsShader("float3") + colorGradingShader("float3") + toneCurveShader("float3") + photoLogShader(ShaderDialect::Hlsl) + colorScienceShader(ShaderDialect::Hlsl) + R"hlsl(
+inline const std::string kD3DPhotoShader = toneControlsShader("float3") + colorGradingShader("float3") + toneCurveShader("float3") + photoLogShader(ShaderDialect::Hlsl) + colorScienceShader(ShaderDialect::Hlsl) + photoGamutShader(ShaderDialect::Hlsl) + R"hlsl(
 cbuffer Params : register(b0) {
     uint4 dimensions; // source width/height, destination width/height
     uint4 control; // stage, HSL active, use LUT/DCP (0=none, 1=LUT, 2=DCP), LUT size
@@ -27,7 +28,7 @@ cbuffer Params : register(b0) {
     float4 colorGrading[3];
     float4 curveRanges[128], curveTangents[128];
     uint4 curveCounts; // master, R, G, B
-    uint4 curveFlags;  // applyToLuminosity, parametricActive, displayInput, 0
+    uint4 curveFlags;  // applyToLuminosity, parametricActive, displayInput, sceneGamutCompress
     float4 parametricAmps;
     float4 parametricSplits;
     float4 colorGradingGlobal;
@@ -56,6 +57,10 @@ float neutral(float x) {
     float scene=1/(1+(1-gray)/gray*pow(gray/x,1.5));
     return scene<=0.0031308 ? scene*12.92 : 1.055*pow(scene,1/2.4)-0.055;
 }
+float3 neutral3(float3 v, bool comp) {
+    float3 c = comp ? gmCompressSceneSrgb(v) : v;
+    return float3(neutral(c.r), neutral(c.g), neutral(c.b));
+}
 float dcpSrgbGamma(float x) {
     return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(max(x, 0.0), 1.0 / 2.4) - 0.055;
 }
@@ -68,7 +73,8 @@ float dcpSrgbGamma(float x) {
 #define DCP_CTX_DECL
 #define DCP_CTX_ARG
 #define DCP_SRGB_GAMMA(x) dcpSrgbGamma(x)
-#define DCP_NEUTRAL(x) neutral(x)
+#define DCP_NEUTRAL3(v, comp) neutral3((v), (comp))
+#define DCP_PREENCODE_SRGB(v) gmPreEncodeSrgb(v)
 #define DCP_LERP3(a, b, t) lerp((a), (b), (t))
 #define DCP_FINITE(v) all(isfinite(v))
 #define DCP_DATA(idx) dcpData[(idx)]
@@ -83,7 +89,8 @@ float dcpSrgbGamma(float x) {
 #undef DCP_CTX_DECL
 #undef DCP_CTX_ARG
 #undef DCP_SRGB_GAMMA
-#undef DCP_NEUTRAL
+#undef DCP_NEUTRAL3
+#undef DCP_PREENCODE_SRGB
 #undef DCP_LERP3
 #undef DCP_FINITE
 #undef DCP_DATA
@@ -195,17 +202,18 @@ float3 evaluate(float3 inputColor, uint2 coord, uint2 coordSize) {
     if (evalPhase != 3u) {
         float3 scene = inputColor;
         bool isDisplay = curveFlags.z != 0u;
+        bool sceneCompress = curveFlags.w != 0u;
         if (control.z == 2u) {
             pixel = dcpApplyLookPixel(
                 scene,
                 dcpInput[0].xyz, dcpInput[1].xyz, dcpInput[2].xyz,
                 dcpOutput[0].xyz, dcpOutput[1].xyz, dcpOutput[2].xyz,
                 dcpExposure.x,
-                dcpCalib, dcpLook, dcpOffsets.x, dcpOffsets.y, exposureStrength.w, isDisplay);
+                dcpCalib, dcpLook, dcpOffsets.x, dcpOffsets.y, exposureStrength.w, isDisplay, sceneCompress);
         } else {
             pixel = isDisplay
                 ? float3(dcpSrgbGamma(scene.r), dcpSrgbGamma(scene.g), dcpSrgbGamma(scene.b))
-                : float3(neutral(scene.r), neutral(scene.g), neutral(scene.b));
+                : neutral3(scene, sceneCompress);
             if(control.z == 1u) {
                 float3 lutInput=pixel;
                 if(logTransfer.w==0) {
@@ -213,7 +221,10 @@ float3 evaluate(float3 inputColor, uint2 coord, uint2 coordSize) {
                     lutInput=float3(encodePhotoLog(fg.r,logTransfer.x!=0),encodePhotoLog(fg.g,logTransfer.x!=0),encodePhotoLog(fg.b,logTransfer.x!=0));
                 }
                 float3 look=lookup(lutInput);
-                if(logTransfer.y!=0)look=float3(neutral(decodePhotoLog(look.r,logTransfer.z!=0)),neutral(decodePhotoLog(look.g,logTransfer.z!=0)),neutral(decodePhotoLog(look.b,logTransfer.z!=0)));
+                if(logTransfer.y!=0) {
+                    float3 decodedLook=float3(decodePhotoLog(look.r,logTransfer.z!=0),decodePhotoLog(look.g,logTransfer.z!=0),decodePhotoLog(look.b,logTransfer.z!=0));
+                    look=neutral3(decodedLook, sceneCompress);
+                }
                 pixel=lerp(pixel,look,exposureStrength.w);
             }
         }

@@ -36,6 +36,11 @@ inline bool usesCaptureSharpening(ProcessingVersion version) {
     return version == ProcessingVersion::FrontEndV4;
 }
 
+// ADR-2026-12-11 D-2/D-5：v4 在中性显示变换内部启用场景端保色相软压缩。
+inline bool usesSceneGamutCompression(ProcessingVersion version) {
+    return version == ProcessingVersion::FrontEndV4;
+}
+
 // 只作用于普通三色 Bayer；非 Bayer 输入由 RAWProcessor 固定走 LibRaw 原路径。
 // v4 是 AAHD 与 VNG 按噪声逐像素混合（双去马赛克），不是单独的 AAHD。
 inline BayerDemosaicMethod bayerDemosaicFor(ProcessingVersion version) {

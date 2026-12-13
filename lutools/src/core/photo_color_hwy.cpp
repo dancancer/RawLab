@@ -81,34 +81,52 @@ HWY_INLINE VF neutralDisplayVec(DF d, VF linear) {
     return hn::IfThenElse(hn::IsNaN(linear), linear, result);
 }
 
-void applyNeutralDisplayImpl(const RGB* src, RGB* dst, size_t count) {
-    const hn::ScalableTag<float> d;
+void applyNeutralDisplayImpl(const RGB* src, RGB* dst, size_t count, bool sceneGamutCompress) {
+    using DF = hn::ScalableTag<float>;
+    const DF d;
     const size_t lanes = hn::Lanes(d);
-    size_t i = 0;
-    for (; i + lanes <= count; i += lanes) {
-        hn::Vec<decltype(d)> r, g, b;
-        hn::LoadInterleaved3(d, &src[i].r, r, g, b);
-        const auto orr = neutralDisplayVec(d, r);
-        const auto og = neutralDisplayVec(d, g);
-        const auto ob = neutralDisplayVec(d, b);
-        hn::StoreInterleaved3(orr, og, ob, d, &dst[i].r);
-    }
-    if (i < count) {
-        const size_t rem = count - i;
-        alignas(64) RGB tmpIn[64]{};
-        alignas(64) RGB tmpOut[64]{};
-        if (lanes <= 64) {
-            std::copy_n(src + i, rem, tmpIn);
-            hn::Vec<decltype(d)> r, g, b;
-            hn::LoadInterleaved3(d, &tmpIn[0].r, r, g, b);
-            hn::StoreInterleaved3(neutralDisplayVec(d, r), neutralDisplayVec(d, g), neutralDisplayVec(d, b), d, &tmpOut[0].r);
-            std::copy_n(tmpOut, rem, dst + i);
-        } else {
-            for (; i < count; ++i) {
-                const RGB& p = src[i];
-                dst[i] = RGB(neutralDisplay(p.r), neutralDisplay(p.g), neutralDisplay(p.b));
+    auto runSimd = [&](const RGB* inPtr, RGB* outPtr, size_t n) {
+        size_t i = 0;
+        for (; i + lanes <= n; i += lanes) {
+            hn::Vec<DF> r, g, b;
+            hn::LoadInterleaved3(d, &inPtr[i].r, r, g, b);
+            const auto orr = neutralDisplayVec(d, r);
+            const auto og = neutralDisplayVec(d, g);
+            const auto ob = neutralDisplayVec(d, b);
+            hn::StoreInterleaved3(orr, og, ob, d, &outPtr[i].r);
+        }
+        if (i < n) {
+            const size_t rem = n - i;
+            alignas(64) RGB tmpIn[64]{};
+            alignas(64) RGB tmpOut[64]{};
+            if (lanes <= 64) {
+                std::copy_n(inPtr + i, rem, tmpIn);
+                hn::Vec<DF> r, g, b;
+                hn::LoadInterleaved3(d, &tmpIn[0].r, r, g, b);
+                hn::StoreInterleaved3(neutralDisplayVec(d, r), neutralDisplayVec(d, g), neutralDisplayVec(d, b), d, &tmpOut[0].r);
+                std::copy_n(tmpOut, rem, outPtr + i);
+            } else {
+                for (; i < n; ++i) {
+                    const RGB& p = inPtr[i];
+                    outPtr[i] = RGB(neutralDisplay(p.r), neutralDisplay(p.g), neutralDisplay(p.b));
+                }
             }
         }
+    };
+
+    if (!sceneGamutCompress) {
+        runSimd(src, dst, count);
+        return;
+    }
+
+    constexpr size_t kChunk = 256;
+    alignas(64) RGB compBuf[kChunk]{};
+    for (size_t offset = 0; offset < count; offset += kChunk) {
+        const size_t n = std::min(kChunk, count - offset);
+        for (size_t j = 0; j < n; ++j) {
+            compBuf[j] = compressSceneGamut(src[offset + j], TargetGamut::sRGB);
+        }
+        runSimd(compBuf, dst + offset, n);
     }
 }
 
@@ -268,7 +286,7 @@ void applyMatrixAndLogEncodeImpl(
     }
 }
 
-void applyLogDecodeAndNeutralDisplayImpl(RGB* pixels, size_t count, bool isFLog) {
+void applyLogDecodeAndNeutralDisplayImpl(RGB* pixels, size_t count, bool isFLog, bool sceneGamutCompress) {
     const hn::ScalableTag<float> d;
     const size_t lanes = hn::Lanes(d);
     const auto vCut = hn::Set(d, isFLog ? 0.100537775223865f : 0.100686685370811f);
@@ -293,6 +311,41 @@ void applyLogDecodeAndNeutralDisplayImpl(RGB* pixels, size_t count, bool isFLog)
         const auto decoded = hn::IfThenElse(hn::Lt(e, vCut), low, high);
         return hn::IfThenElse(hn::IsNaN(e), e, decoded);
     };
+
+    if (sceneGamutCompress) {
+        size_t i = 0;
+        for (; i + lanes <= count; i += lanes) {
+            hn::Vec<decltype(d)> r, g, b;
+            hn::LoadInterleaved3(d, &pixels[i].r, r, g, b);
+            hn::StoreInterleaved3(decodeLogVec(r), decodeLogVec(g), decodeLogVec(b), d, &pixels[i].r);
+        }
+        if (i < count) {
+            const size_t rem = count - i;
+            alignas(64) RGB tmp[64]{};
+            if (lanes <= 64) {
+                std::copy_n(pixels + i, rem, tmp);
+                hn::Vec<decltype(d)> r, g, b;
+                hn::LoadInterleaved3(d, &tmp[0].r, r, g, b);
+                hn::StoreInterleaved3(decodeLogVec(r), decodeLogVec(g), decodeLogVec(b), d, &tmp[0].r);
+                std::copy_n(tmp, rem, pixels + i);
+            } else {
+                for (; i < count; ++i) {
+                    auto dec = [&](float e) {
+                        if (isFLog) {
+                            return e < 0.100537775223865f ? (e - 0.092864f) / 8.735631f
+                                : (std::pow(10.0f, (e - 0.790453f) / 0.344676f) - 0.009468f) / 0.555556f;
+                        }
+                        return e < 0.100686685370811f ? (e - 0.092864f) / 8.799461f
+                            : (std::pow(10.0f, (e - 0.384316f) / 0.245281f) - 0.064829f) / 5.555556f;
+                    };
+                    RGB& p = pixels[i];
+                    p = RGB(dec(p.r), dec(p.g), dec(p.b));
+                }
+            }
+        }
+        applyNeutralDisplayImpl(pixels, pixels, count, true);
+        return;
+    }
 
     size_t i = 0;
     for (; i + lanes <= count; i += lanes) {
@@ -447,9 +500,9 @@ HWY_EXPORT(applyLogDecodeAndNeutralDisplayImpl);
 HWY_EXPORT(lerpRgbImpl);
 HWY_EXPORT(applyContrastSaturationImpl);
 
-void applyNeutralDisplay(const RGB* src, RGB* dst, size_t count) noexcept {
+void applyNeutralDisplay(const RGB* src, RGB* dst, size_t count, bool sceneGamutCompress) noexcept {
     if (!src || !dst || count == 0) return;
-    HWY_DYNAMIC_DISPATCH(applyNeutralDisplayImpl)(src, dst, count);
+    HWY_DYNAMIC_DISPATCH(applyNeutralDisplayImpl)(src, dst, count, sceneGamutCompress);
 }
 
 void applySrgbEncode(const RGB* src, RGB* dst, size_t count) noexcept {
@@ -468,9 +521,10 @@ void applyMatrixAndLogEncode(
     HWY_DYNAMIC_DISPATCH(applyMatrixAndLogEncodeImpl)(src, dst, count, matrix, isFLog);
 }
 
-void applyLogDecodeAndNeutralDisplay(RGB* pixels, size_t count, bool isFLog) noexcept {
+void applyLogDecodeAndNeutralDisplay(
+    RGB* pixels, size_t count, bool isFLog, bool sceneGamutCompress) noexcept {
     if (!pixels || count == 0) return;
-    HWY_DYNAMIC_DISPATCH(applyLogDecodeAndNeutralDisplayImpl)(pixels, count, isFLog);
+    HWY_DYNAMIC_DISPATCH(applyLogDecodeAndNeutralDisplayImpl)(pixels, count, isFLog, sceneGamutCompress);
 }
 
 void lerpRgb(const RGB* base, const RGB* work, RGB* dst, size_t count, float strength) noexcept {
