@@ -76,10 +76,11 @@ class PhotoEffectSampler {
     PhotoEffectsOptions options_;
     float centerX_, centerY_, axisX_, axisY_, power_, inner_, transition_;
     float grainScale_, rough_, grainNormalization_;
+    bool unbounded_ = false;
     float vignetteGain(int x, int y, float luminance) const;
     float grainNoise(int x, int y) const;
 public:
-    PhotoEffectSampler(const PhotoEffectsOptions& options, int width, int height);
+    PhotoEffectSampler(const PhotoEffectsOptions& options, int width, int height, bool unbounded = false);
     RGB applySRGB(RGB pixel, int x, int y) const;
     void applySRGBRow(RGB* row, int width, int y) const noexcept;
     void applySRGBRowROI(RGB* row, int width, int gy, const SubRectMap& roiMap) const noexcept;
@@ -87,7 +88,7 @@ public:
 };
 
 // Display-sRGB finishing at source resolution, after sharpening and before resize.
-void applyPhotoEffects(ImageData& image, const PhotoEffectsOptions& options);
-void applyPhotoEffectsROI(ImageData& image, const PhotoEffectsOptions& options, const SubRectMap& roiMap);
+void applyPhotoEffects(ImageData& image, const PhotoEffectsOptions& options, bool unbounded = false);
+void applyPhotoEffectsROI(ImageData& image, const PhotoEffectsOptions& options, const SubRectMap& roiMap, bool unbounded = false);
 
 } // namespace sony2fuji

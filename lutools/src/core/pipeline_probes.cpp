@@ -877,11 +877,12 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 work.pixels[i] = p;
             }
             if (spotHealActive) {
+                const bool unboundedHeal = usesSceneGamutCompression(local.processingVersion);
                 if (resolvedSpotHealOut != nullptr) {
                     resolveSpotHealSources(work, spotHeal, roiMap, *resolvedSpotHealOut);
-                    applySpotHeal(work, spotHeal, roiMap, resolvedSpotHealOut, spotHealAuxPatches);
+                    applySpotHeal(work, spotHeal, roiMap, resolvedSpotHealOut, spotHealAuxPatches, unboundedHeal);
                 } else {
-                    applySpotHeal(work, spotHeal, roiMap, resolvedSpotHeal, spotHealAuxPatches);
+                    applySpotHeal(work, spotHeal, roiMap, resolvedSpotHeal, spotHealAuxPatches, unboundedHeal);
                 }
             }
             if (basicToneActive && !activeBasic && deferBasicForSpotHeal && !fieldAfterCal) {
@@ -1088,7 +1089,8 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                                 double(patchRect.width()), double(patchRect.height())
                             };
                             applySpotHeal(patchImg, priorOpts, patchRoiMap, &priorResolved,
-                                nestedAux.empty() ? nullptr : &nestedAux);
+                                nestedAux.empty() ? nullptr : &nestedAux,
+                                usesSceneGamutCompression(local.processingVersion));
                         }
                     }
 

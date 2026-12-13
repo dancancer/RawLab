@@ -758,7 +758,8 @@ RenderStatus Pipeline::processPreviewRoi(
                         double(patchRect.width()), double(patchRect.height())
                     };
                     applySpotHeal(patchImg, priorOpts, patchRoiMap, &priorResolved,
-                        nestedAux.empty() ? nullptr : &nestedAux);
+                        nestedAux.empty() ? nullptr : &nestedAux,
+                        usesSceneGamutCompression(state_->processingVersion));
                 }
             }
 

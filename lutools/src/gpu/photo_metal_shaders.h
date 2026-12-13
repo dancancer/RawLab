@@ -540,7 +540,8 @@ kernel void sharpen(
     float strength = clamp(params.sharpening, 0.0f, 2.0f);
     float3 current = float3(source[gid]);
     float3 blurred = blur3x3(source, params.srcWidth, params.srcHeight, x, y);
-    current = clamp(current + strength * (current - blurred), 0.0f, 1.0f);
+    float3 sharpVal = current + strength * (current - blurred);
+    current = (params.sceneGamutCompress != 0u) ? sharpVal : clamp(sharpVal, 0.0f, 1.0f);
     destination[gid] = packed_float3(current);
 }
 
@@ -845,7 +846,8 @@ kernel void outputSharpen3x3(
     float detail = l11 - blurLuma;
     float weight = clamp((abs(detail) - 0.008f) / 0.032f, 0.0f, 1.0f);
     float delta = clamp(detail * weight * p.strength, -0.15f, 0.15f);
-    destination[gid] = packed_float3(clamp(cur + float3(delta), 0.0f, 1.0f));
+    float3 outRgb = cur + float3(delta);
+    destination[gid] = packed_float3((p.channels & 0x80000000u) != 0u ? outRgb : clamp(outRgb, 0.0f, 1.0f));
 }
 
 inline uchar quantizeTpdfChannel(float value, uint x, uint y) {

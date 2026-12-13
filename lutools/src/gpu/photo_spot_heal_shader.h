@@ -30,7 +30,7 @@ struct alignas(16) SpotHealGpuHeader {
     float sxScale = 1.0f;    // word 12 (host-derived fullWorkW / refDim)
     float syScale = 1.0f;    // word 13 (host-derived fullWorkH / refDim)
     uint32_t roiActive = 0;  // word 14
-    uint32_t _pad0 = 0;      // word 15
+    uint32_t flags = 0;      // word 15 (bit 0 = unboundedIntermediates (v4))
 
     float invWidth = 1.0f;     // word 16 (host-derived 1 / width)
     float invHeight = 1.0f;    // word 17 (host-derived 1 / height)
@@ -125,7 +125,8 @@ inline PackedSpotHealGpuDescriptor packSpotHealGpuDescriptor(
     const SubRectMap& roiMap,
     const SpotHealOptions& options,
     const std::vector<ResolvedSpotHealItem>& resolved,
-    const SpotHealAuxPatchSet* auxPatches = nullptr
+    const SpotHealAuxPatchSet* auxPatches = nullptr,
+    bool unbounded = false
 ) {
     PackedSpotHealGpuDescriptor packed;
     if (width == 0 || height == 0 || !options.valid() || !options.active()) {
@@ -253,6 +254,7 @@ inline PackedSpotHealGpuDescriptor packSpotHealGpuDescriptor(
     header.sxScale = fullWorkW / refDim;
     header.syScale = fullWorkH / refDim;
     header.roiActive = roiActive ? 1u : 0u;
+    header.flags = unbounded ? 1u : 0u;
     header.invWidth = 1.0f / static_cast<float>(width);
     header.invHeight = 1.0f / static_cast<float>(height);
     header.invRoiScaleX = 1.0f / std::max(roiScaleX, 1e-6f);
@@ -616,7 +618,9 @@ SH_FN SH_V3 shComputePixel(uint px, uint py, uint activeItemIdx SH_DESC_ARGS SH_
         float invWSum = 1.0f / max(wSum, 1e-6f);
         dstBg *= invWSum;
         srcBg *= invWSum;
-        blended = max(SH_V3(0.0f, 0.0f, 0.0f), dstBg + (srcSample - srcBg));
+        SH_V3 healRaw = dstBg + (srcSample - srcBg);
+        bool keepNeg = (shDesc[15u] & 1u) != 0u;
+        blended = keepNeg ? healRaw : max(SH_V3(0.0f, 0.0f, 0.0f), healRaw);
     }
     return (alpha > 0.0f) ? shMix3(dstPix, blended, alpha) : dstPix;
 }

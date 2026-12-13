@@ -294,7 +294,8 @@ void main(uint3 id : SV_DispatchThreadID) {
             sum+=readPixel(p);weight+=1;
         }
         pixel=readPixel(xy);float3 blurred=sum/weight;
-        pixel=control.x==2 ? lerp(pixel,blurred,saturate(detail.y)*.4) : saturate(pixel+clamp(detail.z,0,2)*(pixel-blurred));
+        float3 sharpVal=pixel+clamp(detail.z,0,2)*(pixel-blurred);
+        pixel=control.x==2 ? lerp(pixel,blurred,saturate(detail.y)*.4) : ((curveFlags.w!=0u) ? sharpVal : saturate(sharpVal));
     }
     destination[id.y*dimensions.z+id.x]=pixel;
 }
@@ -785,7 +786,8 @@ void outputSharpen3x3(uint3 id : SV_DispatchThreadID) {
     float detail = l11 - blurLuma;
     float weight = clamp((abs(detail) - 0.008) / 0.032, 0.0, 1.0);
     float delta = clamp(detail * weight * opStrength, -0.15, 0.15);
-    dstRgb[gid] = clamp(cur + float3(delta, delta, delta), 0.0, 1.0);
+    float3 outRgb = cur + float3(delta, delta, delta);
+    dstRgb[gid] = (opPad.x != 0u) ? outRgb : clamp(outRgb, 0.0, 1.0);
 }
 
 uint quantizeTpdfChannel(float value, uint x, uint y) {

@@ -335,7 +335,7 @@ RenderStatus Pipeline::finishOutput(
         return RenderStatus::Ok;
     }
     if (!gpuAppliedOutputSharpening && !gpuWroteDirectBuffer && params.outputFormat != RenderOutputFormat::DNG) {
-        applyOutputSharpening(image, params.outputSharpening);
+        applyOutputSharpening(image, params.outputSharpening, usesSceneGamutCompression(params.processingVersion));
     }
     if (outImage) {
         *outImage = image;

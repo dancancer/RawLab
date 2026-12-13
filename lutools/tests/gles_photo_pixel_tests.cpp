@@ -2226,6 +2226,98 @@ void testFrontEndV4SceneGamutCompression() {
               "GLES FrontEndV4 differs from BasicV3 on out-of-gamut pixels diff=" + std::to_string(v3VsV4));
 }
 
+void testFrontEndV4AppendixUnboundedClamps() {
+    constexpr uint32_t W = 24, H = 24;
+    sony2fuji::ImageData base(static_cast<int>(W), static_cast<int>(H));
+    for (uint32_t y = 0; y < H; ++y) {
+        for (uint32_t x = 0; x < W; ++x) {
+            const bool hi = ((x + y) & 1u) == 0u;
+            if (x < W / 2) {
+                base.pixels[static_cast<size_t>(y) * W + x] = hi
+                    ? sony2fuji::RGB(0.95f, 0.02f, 0.08f)
+                    : sony2fuji::RGB(0.40f, 0.01f, 0.05f);
+            } else {
+                base.pixels[static_cast<size_t>(y) * W + x] = hi
+                    ? sony2fuji::RGB(0.92f, 0.88f, 0.01f)
+                    : sony2fuji::RGB(0.10f, 0.70f, 0.04f);
+            }
+        }
+    }
+
+    sony2fuji::GlesPhotoRenderer renderer;
+    sony2fuji::RenderParams pV4;
+    pV4.inputType = sony2fuji::RenderInputType::DisplayBuffer;
+    pV4.displayInput = true;
+    pV4.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
+    pV4.basicV3 = true;
+    pV4.saturation = 1.85f;
+    pV4.pointColor.swatchCount = 1;
+    pV4.pointColor.swatches[0].enabled = true;
+    pV4.pointColor.swatches[0].srcHue = 0.0f;
+    pV4.pointColor.swatches[0].srcSaturation = 1.0f;
+    pV4.pointColor.swatches[0].srcLuminance = 1.0f;
+    pV4.pointColor.swatches[0].hueShift = 10.0f;
+    pV4.pointColor.swatches[0].range = 80.0f;
+    pV4.selectiveColor.method = sony2fuji::SelectiveColorMethod::Absolute;
+    pV4.selectiveColor.bands[0].cyan = -15.0f;
+    pV4.filmOptics.halationAmount = 35.0f;
+    pV4.filmOptics.halationThreshold = 55.0f;
+    pV4.filmOptics.halationRadius = 25.0f;
+    pV4.sharpening = 0.5f;
+    pV4.sharpenV2.luminanceV2 = true;
+    pV4.sharpenV2.radius = 1.0f;
+    pV4.effects.grainAmount = 30.0f;
+    pV4.effects.grainSize = 25.0f;
+    pV4.effects.grainRoughness = 50.0f;
+
+    sony2fuji::RenderParams pV3 = pV4;
+    pV3.processingVersion = sony2fuji::ProcessingVersion::BasicV3;
+
+    sony2fuji::ImageData gpuV4, gpuV3;
+    const bool ok4 = renderer.render(base, sony2fuji::ColorSpace::sRGB, pV4, W, H, 201, gpuV4);
+    const bool ok3 = renderer.render(base, sony2fuji::ColorSpace::sRGB, pV3, W, H, 202, gpuV3);
+
+    auto runCpu = [&](bool unbounded) {
+        sony2fuji::ImageData img = base;
+        for (auto& px : img.pixels) {
+            px = sony2fuji::RGB(
+                sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                sony2fuji::GammaConverter::applySRGBGamma(px.b));
+            const float luma = 0.2126f * px.r + 0.7152f * px.g + 0.0722f * px.b;
+            px = sony2fuji::RGB(
+                luma + (px.r - luma) * pV4.saturation,
+                luma + (px.g - luma) * pV4.saturation,
+                luma + (px.b - luma) * pV4.saturation);
+        }
+        sony2fuji::applyPointColor(img, pV4.pointColor, unbounded);
+        sony2fuji::applySelectiveColor(img, pV4.selectiveColor, unbounded);
+        sony2fuji::applyFilmOptics(img, pV4.filmOptics, unbounded);
+        sony2fuji::applySharpenV2(img, pV4.sharpening, pV4.sharpenV2, unbounded);
+        sony2fuji::applyPhotoEffects(img, pV4.effects, unbounded);
+        return img;
+    };
+    const sony2fuji::ImageData cpuV4 = runCpu(true);
+    const sony2fuji::ImageData cpuV3 = runCpu(false);
+
+    float minV4 = 1e9f, maxV4 = -1e9f, minV3 = 1e9f, maxV3 = -1e9f;
+    for (const auto& px : gpuV4.pixels) {
+        minV4 = std::min({minV4, px.r, px.g, px.b});
+        maxV4 = std::max({maxV4, px.r, px.g, px.b});
+    }
+    for (const auto& px : gpuV3.pixels) {
+        minV3 = std::min({minV3, px.r, px.g, px.b});
+        maxV3 = std::max({maxV3, px.r, px.g, px.b});
+    }
+    const float diffV4 = maxPixelDiff(gpuV4, cpuV4);
+    const float diffV3 = maxPixelDiff(gpuV3, cpuV3);
+    checkPass(ok4 && minV4 < -0.05f && maxV4 > 1.05f && diffV4 <= 5e-4f,
+              "GLES FrontEndV4 preserves unbounded display intermediates (min=" + std::to_string(minV4) +
+              ", max=" + std::to_string(maxV4) + ", maxDiff=" + std::to_string(diffV4) + ")");
+    checkPass(ok3 && minV3 >= -1e-6f && maxV3 <= 1.0f + 1e-6f && diffV3 <= 5e-4f,
+              "GLES BasicV3 clamps display intermediates to [0, 1] (maxDiff=" + std::to_string(diffV3) + ")");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2253,6 +2345,7 @@ int main(int argc, char** argv) {
     testLocalMasksGlesParity();
     testCombinedSpotHealAndLocalMasksGlesParity();
     testFrontEndV4SceneGamutCompression();
+    testFrontEndV4AppendixUnboundedClamps();
 
     if (rawlab::test::failureCount() != 0) {
         std::cerr << rawlab::test::failureCount() << " checkPass(s) failed\n";

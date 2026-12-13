@@ -222,13 +222,14 @@ void applyNoiseReduction(ImageData& image, float amount) {
     });
 }
 
-void applySharpening(ImageData& image, float amount) {
+void applySharpening(ImageData& image, float amount, bool unbounded = false) {
     const float strength = clampFloat(amount, 0.0f, 2.0f);
     if (strength <= 0.0f) return;
-    applyBlurredDetail(image, [strength](const auto& current, const auto& blur) {
-        return RGB(clamp01(current.r + strength * (current.r - blur.r)),
-            clamp01(current.g + strength * (current.g - blur.g)),
-            clamp01(current.b + strength * (current.b - blur.b)));
+    applyBlurredDetail(image, [strength, unbounded](const auto& current, const auto& blur) {
+        const float r = current.r + strength * (current.r - blur.r);
+        const float g = current.g + strength * (current.g - blur.g);
+        const float b = current.b + strength * (current.b - blur.b);
+        return unbounded ? RGB(r, g, b) : RGB(clamp01(r), clamp01(g), clamp01(b));
     });
 }
 
@@ -275,6 +276,7 @@ struct PreparedPostLook {
     bool selectiveColorActive = false;
     bool gradingActive = false;
     bool basicV3 = false;
+    bool unbounded = false;
     bool useCurve = false;
     bool masterActive = false;
     bool channelsActive = false;
@@ -308,6 +310,7 @@ struct PreparedPostLook {
         bool isBasicV3,
         bool applyHslAndGrading
     ) : basicV3(isBasicV3),
+        unbounded(usesSceneGamutCompression(params.processingVersion)),
         useCurve(params.toneCurve != 0.0f),
         curveApplyToLuminosity(params.curveApplyToLuminosity),
         contrast(clampFloat(params.contrast, 0.0f, 2.0f)),
@@ -413,8 +416,8 @@ struct PreparedPostLook {
             else each([&](RGB& p) { p = applyVibrance(p, toneControls); });
         }
         if (hslActive) each([&](RGB& p) { p = applyHsl(p, hsl); });
-        if (pointColorActive) each([&](RGB& p) { p = applyPointColorPixel(p, pointColor); });
-        if (selectiveColorActive) each([&](RGB& p) { p = applySelectiveColorPixel(p, selectiveColor); });
+        if (pointColorActive) each([&](RGB& p) { p = applyPointColorPixel(p, pointColor, unbounded); });
+        if (selectiveColorActive) each([&](RGB& p) { p = applySelectiveColorPixel(p, selectiveColor, unbounded); });
         if (gradingActive) each([&](RGB& p) { p = applyColorGradingParameters(p, gradingParams); });
     }
 };
@@ -622,7 +625,8 @@ void applyFusedSpatialTail(
     float sharpening,
     const SharpenV2Options& sharpenV2,
     const PhotoEffectsOptions& effects,
-    const SubRectMap& roiMap
+    const SubRectMap& roiMap,
+    bool unbounded = false
 ) {
     const int w = image.width;
     const int h = image.height;
@@ -642,15 +646,15 @@ void applyFusedSpatialTail(
     if (activeCount == 1) {
         if (hasClarity) applyClarityWithField(image, clarity, *clarityField, roiMap);
         else if (hasTexture) applyTexture(image, texture, textureSourceWidth, textureSourceHeight);
-        else if (hasSharpenV2) applySharpenV2(image, sharpening, sharpenV2);
-        else if (hasSharpen1) applySharpening(image, sharpening);
-        else applyPhotoEffectsROI(image, effects, roiMap);
+        else if (hasSharpenV2) applySharpenV2(image, sharpening, sharpenV2, unbounded);
+        else if (hasSharpen1) applySharpening(image, sharpening, unbounded);
+        else applyPhotoEffectsROI(image, effects, roiMap, unbounded);
         return;
     }
 
     const bool hasRoi = roiMap.active();
     const PhotoEffectSampler effectSampler(
-        effects, hasRoi ? roiMap.fullWidth : w, hasRoi ? roiMap.fullHeight : h);
+        effects, hasRoi ? roiMap.fullWidth : w, hasRoi ? roiMap.fullHeight : h, unbounded);
 
     // Zero-halo pointwise case: Clarity + Effects only.
     if (!hasTexture && !hasSharpenV2 && !hasSharpen1) {
@@ -1087,9 +1091,15 @@ void applyFusedSpatialTail(
                     if (minC >= 0.0f && maxC <= 1.0f) {
                         delta = std::clamp(delta, -minC, 1.0f - maxC);
                     }
-                    p.r = std::clamp(p.r + delta, 0.0f, 1.0f);
-                    p.g = std::clamp(p.g + delta, 0.0f, 1.0f);
-                    p.b = std::clamp(p.b + delta, 0.0f, 1.0f);
+                    if (unbounded) {
+                        p.r += delta;
+                        p.g += delta;
+                        p.b += delta;
+                    } else {
+                        p.r = std::clamp(p.r + delta, 0.0f, 1.0f);
+                        p.g = std::clamp(p.g + delta, 0.0f, 1.0f);
+                        p.b = std::clamp(p.b + delta, 0.0f, 1.0f);
+                    }
                 }
             } else if (hasSharpen1) {
                 const RGB* nextSumPtr = sh1CurSum.data();
@@ -1106,10 +1116,12 @@ void applyFusedSpatialTail(
                     const float blurG = (top.g + (middle.g + bottom.g)) / 9.0f;
                     const float blurB = (top.b + (middle.b + bottom.b)) / 9.0f;
                     const RGB& cur = inRow[x];
-                    outRowBuf[static_cast<size_t>(x)] = RGB(
-                        clamp01(cur.r + sh1Strength * (cur.r - blurR)),
-                        clamp01(cur.g + sh1Strength * (cur.g - blurG)),
-                        clamp01(cur.b + sh1Strength * (cur.b - blurB)));
+                    const float sr = cur.r + sh1Strength * (cur.r - blurR);
+                    const float sg = cur.g + sh1Strength * (cur.g - blurG);
+                    const float sb = cur.b + sh1Strength * (cur.b - blurB);
+                    outRowBuf[static_cast<size_t>(x)] = unbounded
+                        ? RGB(sr, sg, sb)
+                        : RGB(clamp01(sr), clamp01(sg), clamp01(sb));
                 }
                 sh1PrevSum.swap(sh1CurSum);
                 sh1CurSum.swap(sh1NextSum);
@@ -1322,22 +1334,23 @@ void applyDetailAdjustments(
     if (texture != 0.0f) {
         applyTexture(image, texture, textureSourceWidth, textureSourceHeight);
     }
+    const bool unbounded = usesSceneGamutCompression(version);
     if (filmOptics.active()) {
         if (guideFields) {
             *guideFields->filmOptics = buildFilmOpticsField(image, sourceWidth, sourceHeight, filmOptics);
             return;
         }
         if (filmOpticsField && !filmOpticsField->empty() && roiMap.active()) {
-            applyFilmOpticsWithField(image, *filmOpticsField, filmOptics, roiMap);
+            applyFilmOpticsWithField(image, *filmOpticsField, filmOptics, roiMap, unbounded);
         } else {
-            applyFilmOptics(image, filmOptics);
+            applyFilmOptics(image, filmOptics, unbounded);
         }
     }
     if (sharpening > 0.0f) {
         if (sharpenV2.luminanceV2) {
-            applySharpenV2(image, sharpening, sharpenV2);
+            applySharpenV2(image, sharpening, sharpenV2, unbounded);
         } else {
-            applySharpening(image, sharpening);
+            applySharpening(image, sharpening, unbounded);
         }
     }
 }
@@ -1541,10 +1554,12 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                         !params.localMasks.needsGuide() && pass.localMaskAnchorsOut == nullptr) {
                         return RenderStatus::Ok;
                     }
-                    applySpotHeal(image, params.spotHeal, SubRectMap{}, pass.resolvedSpotHealOut, nullptr);
+                    applySpotHeal(image, params.spotHeal, SubRectMap{}, pass.resolvedSpotHealOut, nullptr,
+                        usesSceneGamutCompression(params.processingVersion));
                 } else {
                     applySpotHeal(image, params.spotHeal, guide ? SubRectMap{} : pass.roiMap,
-                        pass.resolvedSpotHeal, tile ? pass.spotHealAuxPatches : nullptr);
+                        pass.resolvedSpotHeal, tile ? pass.spotHealAuxPatches : nullptr,
+                        usesSceneGamutCompression(params.processingVersion));
                 }
             }
             if (deferBasicTone && !fieldAfterCalibration) {
@@ -1600,7 +1615,8 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                     image,
                     params.localMasks,
                     guide ? SubRectMap{} : pass.roiMap,
-                    anchors);
+                    anchors,
+                    usesSceneGamutCompression(params.processingVersion));
             }
         }
         if (guide && !guideNeedsLook) return RenderStatus::Ok;
@@ -1700,7 +1716,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
             guide ? &guideFields : nullptr);
         if (guide) return RenderStatus::Ok;
         checkProcessingCancellation();
-        applyPhotoEffectsROI(image, params.effects, pass.roiMap);
+        applyPhotoEffectsROI(image, params.effects, pass.roiMap, usesSceneGamutCompression(params.processingVersion));
         return RenderStatus::Ok;
     }
 
@@ -1717,25 +1733,26 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                 image, pass.clarity, pass.analysisWidth, pass.analysisHeight, params.processingVersion, localClarity);
         }
     }
+    const bool unbounded = usesSceneGamutCompression(params.processingVersion);
     if (filmOptics) {
         applyFusedSpatialTail(image, clarity, activeClarity, params.atmosphere.texture,
-            textureWidth, textureHeight, 0.0f, {}, {}, pass.roiMap);
+            textureWidth, textureHeight, 0.0f, {}, {}, pass.roiMap, unbounded);
         if (tile && pass.filmOptics && !pass.filmOptics->empty() && pass.roiMap.active()) {
-            applyFilmOpticsWithField(image, *pass.filmOptics, params.filmOptics, pass.roiMap);
+            applyFilmOpticsWithField(image, *pass.filmOptics, params.filmOptics, pass.roiMap, unbounded);
         } else {
-            applyFilmOptics(image, params.filmOptics);
+            applyFilmOptics(image, params.filmOptics, unbounded);
         }
         applyFusedSpatialTail(image, 0.0f, nullptr, 0.0f, 0, 0,
-            params.sharpening, params.sharpenV2, params.effects, pass.roiMap);
+            params.sharpening, params.sharpenV2, params.effects, pass.roiMap, unbounded);
     } else {
         applyFusedSpatialTail(image, clarity, activeClarity, params.atmosphere.texture,
-            textureWidth, textureHeight, params.sharpening, params.sharpenV2, params.effects, pass.roiMap);
+            textureWidth, textureHeight, params.sharpening, params.sharpenV2, params.effects, pass.roiMap, unbounded);
     }
     checkProcessingCancellation();
     return RenderStatus::Ok;
 }
 
-void applyOutputSharpening(ImageData& image, OutputSharpening level) {
+void applyOutputSharpening(ImageData& image, OutputSharpening level, bool unbounded) {
     if (level == OutputSharpening::Off || image.width <= 1 || image.height <= 1 || image.pixels.empty()) {
         return;
     }
@@ -1818,9 +1835,15 @@ void applyOutputSharpening(ImageData& image, OutputSharpening level) {
                 const float weight = clamp01((std::abs(detail) - 0.008f) / 0.032f);
                 const float delta = clampFloat(detail * weight * strength, -0.15f, 0.15f);
                 RGB& pixel = dstRow[x];
-                pixel.r = clamp01(pixel.r + delta);
-                pixel.g = clamp01(pixel.g + delta);
-                pixel.b = clamp01(pixel.b + delta);
+                if (unbounded) {
+                    pixel.r += delta;
+                    pixel.g += delta;
+                    pixel.b += delta;
+                } else {
+                    pixel.r = clamp01(pixel.r + delta);
+                    pixel.g = clamp01(pixel.g + delta);
+                    pixel.b = clamp01(pixel.b + delta);
+                }
             }
 
             prevH.swap(curH);

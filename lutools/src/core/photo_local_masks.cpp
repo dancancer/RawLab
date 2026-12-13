@@ -1195,7 +1195,8 @@ void applyLocalMasks(
     ImageData& image,
     const LocalMaskStackOptions& options,
     const SubRectMap& roiMap,
-    const LocalMaskPreparedAnchors* precomputedAnchors
+    const LocalMaskPreparedAnchors* precomputedAnchors,
+    bool unbounded
 ) {
     if (!options.valid() || !options.active()) return;
     if (image.width <= 0 || image.height <= 0 ||
@@ -1314,8 +1315,13 @@ void applyLocalMasks(
                     const RGB extS = extLinearToSrgb(expLin);
                     const RGB s = clamp01Rgb(extS);
                     const RGB hr(std::max(extS.r - 1.0f, 0.0f), std::max(extS.g - 1.0f, 0.0f), std::max(extS.b - 1.0f, 0.0f));
+                    const RGB nr = unbounded
+                        ? RGB(std::min(extS.r, 0.0f), std::min(extS.g, 0.0f), std::min(extS.b, 0.0f))
+                        : RGB(0.0f, 0.0f, 0.0f);
                     const RGB sAdj = applyToneAndColorPostDehazeCpu(s, adj, tcPtr);
-                    const RGB outExt(sAdj.r + hr.r * hrScale, sAdj.g + hr.g * hrScale, sAdj.b + hr.b * hrScale);
+                    const RGB outExt(sAdj.r + hr.r * hrScale + nr.r,
+                                     sAdj.g + hr.g * hrScale + nr.g,
+                                     sAdj.b + hr.b * hrScale + nr.b);
                     const RGB outLin = extSrgbToLinear(outExt);
                     row[x] = rgbLerp(baseLin, outLin, finalW);
                 }
@@ -1510,8 +1516,13 @@ void applyLocalMasks(
                 const RGB expLin(baseLin.r * expMul * wbR, baseLin.g * expMul * wbG, baseLin.b * expMul * wbB);
                 const RGB extS = extLinearToSrgb(expLin);
                 const RGB hr(std::max(extS.r - 1.0f, 0.0f), std::max(extS.g - 1.0f, 0.0f), std::max(extS.b - 1.0f, 0.0f));
+                const RGB nr = unbounded
+                    ? RGB(std::min(extS.r, 0.0f), std::min(extS.g, 0.0f), std::min(extS.b, 0.0f))
+                    : RGB(0.0f, 0.0f, 0.0f);
                 const RGB sAdj = sRow[x];
-                const RGB outExt(sAdj.r + hr.r * hrScale, sAdj.g + hr.g * hrScale, sAdj.b + hr.b * hrScale);
+                const RGB outExt(sAdj.r + hr.r * hrScale + nr.r,
+                                 sAdj.g + hr.g * hrScale + nr.g,
+                                 sAdj.b + hr.b * hrScale + nr.b);
                 const RGB outLin = extSrgbToLinear(outExt);
                 baseRow[x] = rgbLerp(baseLin, outLin, finalW);
             }
@@ -1519,8 +1530,8 @@ void applyLocalMasks(
     }
 }
 
-void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options) {
-    applyLocalMasks(image, options, SubRectMap{}, nullptr);
+void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, bool unbounded) {
+    applyLocalMasks(image, options, SubRectMap{}, nullptr, unbounded);
 }
 
 bool evaluateLocalMaskOverlayWeights(

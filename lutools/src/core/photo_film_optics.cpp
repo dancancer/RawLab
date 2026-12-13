@@ -23,6 +23,28 @@ inline RGB srgbToLin(const RGB& px) {
     return {srgbToLin(px.r), srgbToLin(px.g), srgbToLin(px.b)};
 }
 
+inline float srgbToLinSigned(float ch) {
+    const float sgn = ch < 0.0f ? -1.0f : 1.0f;
+    const float mag = std::abs(ch);
+    const float val = mag <= 0.04045f ? (mag / 12.92f) : std::pow((mag + 0.055f) / 1.055f, 2.4f);
+    return sgn * val;
+}
+
+inline float linToSrgbSigned(float ch) {
+    const float sgn = ch < 0.0f ? -1.0f : 1.0f;
+    const float mag = std::abs(ch);
+    const float val = mag <= 0.0031308f ? (12.92f * mag) : (1.055f * std::pow(mag, 1.0f / 2.4f) - 0.055f);
+    return sgn * val;
+}
+
+inline RGB srgbToLinSigned(const RGB& px) {
+    return {srgbToLinSigned(px.r), srgbToLinSigned(px.g), srgbToLinSigned(px.b)};
+}
+
+inline RGB linToSrgbSigned(const RGB& px) {
+    return {linToSrgbSigned(px.r), linToSrgbSigned(px.g), linToSrgbSigned(px.b)};
+}
+
 inline RGB linToSrgb(const RGB& px) {
     return {linToSrgb(px.r), linToSrgb(px.g), linToSrgb(px.b)};
 }
@@ -338,7 +360,8 @@ void applyFilmOpticsWithField(
     ImageData& image,
     const FilmOpticsField& field,
     const FilmOpticsOptions& options,
-    const SubRectMap& roiMap
+    const SubRectMap& roiMap,
+    bool unbounded
 ) {
     if (!options.valid() || !options.active() || field.empty() ||
         image.width <= 0 || image.height <= 0 ||
@@ -380,7 +403,7 @@ void applyFilmOpticsWithField(
                 if (!activeHal && !activeBloom) {
                     continue;
                 }
-                const RGB baseLin = srgbToLin(row[x]);
+                const RGB baseLin = unbounded ? srgbToLinSigned(row[x]) : srgbToLin(row[x]);
                 RGB acc = baseLin;
                 if (activeHal) {
                     const float s = halVal * halGain;
@@ -393,16 +416,16 @@ void applyFilmOpticsWithField(
                     acc.g += (std::max(bloomVal.g, 0.0f) * bloomGain) / (1.0f + 1.2f * std::max(baseLin.g, 0.0f));
                     acc.b += (std::max(bloomVal.b, 0.0f) * bloomGain) / (1.0f + 1.2f * std::max(baseLin.b, 0.0f));
                 }
-                row[x] = linToSrgb(acc);
+                row[x] = unbounded ? linToSrgbSigned(acc) : linToSrgb(acc);
             }
         }
     });
 }
 
-void applyFilmOptics(ImageData& image, const FilmOpticsOptions& options) {
+void applyFilmOptics(ImageData& image, const FilmOpticsOptions& options, bool unbounded) {
     if (!options.valid() || !options.active() || image.width <= 0 || image.height <= 0) return;
     const FilmOpticsField field = buildFilmOpticsField(image, image.width, image.height, options);
-    applyFilmOpticsWithField(image, field, options, {});
+    applyFilmOpticsWithField(image, field, options, {}, unbounded);
 }
 
 } // namespace sony2fuji

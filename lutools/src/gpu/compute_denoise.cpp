@@ -153,7 +153,7 @@ bool computeGuidedFilter(FilterDevice& device, const float* guide, const float* 
 }
 
 bool computePhotoEffects(FilterDevice& device, ImageData& image, const PhotoEffectsOptions& settings,
-                         const SubRectMap& roiMap) {
+                         const SubRectMap& roiMap, bool unbounded) {
     if (!settings.valid()) return false;
     if (!settings.active()) return true;
     FilterParams p;
@@ -169,10 +169,12 @@ bool computePhotoEffects(FilterDevice& device, ImageData& image, const PhotoEffe
         p.roiFullSize[0] = static_cast<uint32_t>(roiMap.fullWidth);
         p.roiFullSize[1] = static_cast<uint32_t>(roiMap.fullHeight);
     }
+    p.roiFullSize[2] = unbounded ? 1u : 0u;
     return imageFilter(device, image, p);
 }
 
-bool computeDetailFilter(FilterDevice& device, ImageData& image, float noiseReduction, float sharpening) {
+bool computeDetailFilter(FilterDevice& device, ImageData& image, float noiseReduction, float sharpening,
+                         bool unbounded) {
     if (!std::isfinite(noiseReduction) || !std::isfinite(sharpening)) return false;
     const float amounts[2] = {
         std::clamp(noiseReduction, 0.f, 1.f),
@@ -185,6 +187,7 @@ bool computeDetailFilter(FilterDevice& device, ImageData& image, float noiseRedu
         p.stage = static_cast<uint32_t>(FilterStage::Detail);
         p.direction = direction;
         p.strength = amounts[direction];
+        p.roiFullSize[2] = unbounded ? 1u : 0u;
         return p;
     };
     if (!active[0] || !active[1]) {
@@ -199,7 +202,7 @@ bool computeDetailFilter(FilterDevice& device, ImageData& image, float noiseRedu
 }
 
 bool computeFilmOptics(FilterDevice& device, ImageData& image, const FilmOpticsOptions& options,
-                       const FilmOpticsField* precomputedField, const SubRectMap& roiMap) {
+                       const FilmOpticsField* precomputedField, const SubRectMap& roiMap, bool unbounded) {
     if (!options.valid()) return false;
     if (!options.active()) return true;
     if (image.width <= 0 || image.height <= 0 ||
@@ -360,6 +363,7 @@ bool computeFilmOptics(FilterDevice& device, ImageData& image, const FilmOpticsO
     comp.vignette[1] = hasHal ? 1.0f : 0.0f;
     comp.vignette[2] = hasBloom ? 1.0f : 0.0f;
     fillRoiNormalizedRect(roiMap, comp.roiRect);
+    comp.roiFullSize[2] = unbounded ? 1u : 0u;
 
     for (uint32_t row = 0; row < srcH;) {
         const uint32_t rows = static_cast<uint32_t>(std::min<size_t>(bandRows, srcH - row));

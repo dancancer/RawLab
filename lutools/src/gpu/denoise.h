@@ -38,10 +38,11 @@ bool gpuWaveletFilter(const float* input, int width, int height,
                       const WaveletFilterSettings& settings, float* output);
 bool gpuGuidedFilter(const float* guide, const float* input, int width, int height,
                      int radius, float epsilon, float* output);
-bool gpuPhotoEffects(ImageData& image, const PhotoEffectsOptions& settings, const SubRectMap& roiMap = {});
-bool gpuDetailFilter(ImageData& image, float noiseReduction, float sharpening);
+bool gpuPhotoEffects(ImageData& image, const PhotoEffectsOptions& settings, const SubRectMap& roiMap = {},
+                     bool unbounded = false);
+bool gpuDetailFilter(ImageData& image, float noiseReduction, float sharpening, bool unbounded = false);
 bool gpuFilmOptics(ImageData& image, const FilmOpticsOptions& options,
                    const FilmOpticsField* precomputedField = nullptr,
-                   const SubRectMap& roiMap = {});
+                   const SubRectMap& roiMap = {}, bool unbounded = false);
 
 } // namespace sony2fuji
