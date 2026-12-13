@@ -3064,6 +3064,30 @@
       "symbol": "sony2fuji_session_project_focus_point"
     },
     {
+      "name": "sony2fuji_xmp_inspect_file",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_xmp_kind*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_xmp_inspect_file"
+    },
+    {
+      "name": "sony2fuji_xmp_inspect_bytes",
+      "return_type": "sony2fuji_status",
+      "params": ["const void*", "size_t", "const char*", "sony2fuji_xmp_kind*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_xmp_inspect_bytes"
+    },
+    {
+      "name": "sony2fuji_xmp_convert_enhanced_profile_file",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_xmp_convert_enhanced_profile_file"
+    },
+    {
+      "name": "sony2fuji_xmp_convert_enhanced_profile_bytes",
+      "return_type": "sony2fuji_status",
+      "params": ["const void*", "size_t", "const char*", "sony2fuji_blob*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_xmp_convert_enhanced_profile_bytes"
+    },
+    {
       "name": "sony2fuji_hdr_probe",
       "return_type": "sony2fuji_status",
       "params": ["const char*", "sony2fuji_hdr_source_info_v1*", "sony2fuji_hdr_diagnostic_v1*"],
@@ -3944,6 +3968,15 @@
         {"name": "SONY2FUJI_FOCUS_MODE_UNKNOWN", "value": 0},
         {"name": "SONY2FUJI_FOCUS_MODE_AUTO", "value": 1},
         {"name": "SONY2FUJI_FOCUS_MODE_MANUAL", "value": 2}
+      ]
+    },
+    {
+      "enum": "sony2fuji_xmp_kind",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_XMP_KIND_UNKNOWN", "value": 0},
+        {"name": "SONY2FUJI_XMP_KIND_ENHANCED_PROFILE", "value": 1},
+        {"name": "SONY2FUJI_XMP_KIND_PARAMETRIC_PRESET", "value": 2}
       ]
     },
     {

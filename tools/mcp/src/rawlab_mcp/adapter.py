@@ -19,13 +19,13 @@ from .errors import AdapterError
 
 REQUIRED_COMMANDS = {"capabilities", "validate_recipe", "info", "preview", "export"}
 OPTIONAL_COMMANDS = {
-    "analyze", "print_transfer", "save_preset", "sync_photo_edit",
+    "analyze", "print_transfer", "import_xmp", "save_preset", "sync_photo_edit",
     "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
 }
 COMMANDS = REQUIRED_COMMANDS | OPTIONAL_COMMANDS
 _WORKER_COMMANDS = {
     "validate_recipe", "info", "preview", "export", "analyze",
-    "save_preset", "sync_photo_edit", "print_transfer",
+    "save_preset", "sync_photo_edit", "print_transfer", "import_xmp",
     "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
 }
 RECIPE_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23}
@@ -809,3 +809,103 @@ class CliAdapter:
                     shutil.rmtree(folder)
                 except OSError as error:
                     logger.warning("Could not clean up private staging directory %s: %s", folder, error)
+
+    async def inspect_xmp(
+        self,
+        *,
+        xmp_path: str,
+        output_look_path: str | None = None,
+        overwrite: bool = False,
+    ) -> Envelope:
+        command = "import_xmp"
+        folder: Path | None = None
+        try:
+            source = self._read_path(xmp_path)
+            args = ["--import-xmp", str(source.lexical), "--json"]
+            output = None
+            staged: Path | None = None
+            if output_look_path is not None:
+                output = self._output_path(output_look_path)
+                if output.lexical.is_symlink():
+                    raise AdapterError(f"Output look path cannot be a symbolic link: {output.lexical}", "output_io_error")
+                if output.lexical.exists() and not overwrite:
+                    raise AdapterError(f"Output look file already exists: {output.lexical}", "output_io_error")
+                folder = Path(tempfile.mkdtemp(prefix=".rawlab-mcp-", dir=output.canonical.parent))
+                staged = folder / "look.cube"
+                args.extend(["--output-look", str(staged)])
+                if overwrite:
+                    args.append("--overwrite")
+            result = await self._run(command, args)
+            if not result.ok:
+                return result
+            if output is not None and staged is not None:
+                if not staged.is_file() or staged.is_symlink():
+                    raise AdapterError("CLI did not produce the expected output look file", "output_io_error")
+                current_output = self._output_path(output.lexical)
+                if current_output.canonical != output.canonical or output.lexical.is_symlink():
+                    raise AdapterError("Output directory changed during XMP conversion", "output_io_error")
+                if overwrite and output.lexical.exists():
+                    os.replace(staged, output.lexical)
+                else:
+                    await _publish(staged, output.lexical)
+                return Envelope(command, True, {**result.result, "output_look_path": str(output.lexical)})
+            return result
+        except AdapterError as e:
+            return failure(command, e)
+        except (OSError, ValueError) as e:
+            return failure(command, AdapterError(str(e), "output_io_error"))
+        finally:
+            if folder is not None:
+                try:
+                    shutil.rmtree(folder)
+                except OSError as error:
+                    logger.warning("Could not clean up private staging directory %s: %s", folder, error)
+
+    async def import_xmp_preset(
+        self,
+        *,
+        xmp_path: str,
+        name: str | None = None,
+        is_raw: bool | None = None,
+        processing_version: int | None = None,
+        overwrite: bool = False,
+    ) -> Envelope:
+        command = "import_xmp_preset"
+        if not self.config.enable_gui_sync:
+            return failure(command, AdapterError("GUI sync tools require --enable-gui-sync", "unsupported"))
+        from . import gui_sync
+
+        try:
+            inspect_res = await self.inspect_xmp(xmp_path=xmp_path)
+            if not inspect_res.ok:
+                return Envelope(command, False, None, inspect_res.error)
+            payload = inspect_res.result.get("preset_payload")
+            if not isinstance(payload, dict) or not isinstance(payload.get("values"), dict) or not payload["values"]:
+                return failure(
+                    command,
+                    AdapterError("XMP file contains no mappable parametric preset values", "invalid_argument"),
+                )
+            source_meta = payload.get("source") if isinstance(payload.get("source"), dict) else {}
+            resolved_is_raw = bool(source_meta.get("is_raw", False)) if is_raw is None else is_raw
+            resolved_processing_version = (
+                int(source_meta.get("processing_version", 3))
+                if processing_version is None
+                else processing_version
+            )
+            profile_name = inspect_res.result.get("profile_name")
+            resolved_name = (name or "").strip() or (
+                profile_name.strip() if isinstance(profile_name, str) and profile_name.strip() else Path(xmp_path).stem
+            )
+            data_dir = self.config.data_dir or default_data_dir()
+            saved = await gui_sync.save_preset_async(
+                data_dir=data_dir,
+                name=resolved_name,
+                values=payload["values"],
+                is_raw=resolved_is_raw,
+                processing_version=resolved_processing_version,
+                overwrite=overwrite,
+                cli_runner=self._run,
+            )
+            return Envelope(command, True, {"import": inspect_res.result, "preset": saved})
+        except AdapterError as e:
+            return failure(command, e)

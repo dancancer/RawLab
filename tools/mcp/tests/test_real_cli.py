@@ -119,7 +119,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     command for command in capabilities["commands"]
                     if command in (
                         "capabilities", "validate_recipe", "info", "preview", "export",
-                        "analyze", "print_transfer", "save_preset", "sync_photo_edit",
+                        "analyze", "print_transfer", "import_xmp", "save_preset", "sync_photo_edit",
                         "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
                     )
                 ]

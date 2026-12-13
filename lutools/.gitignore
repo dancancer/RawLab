@@ -22,6 +22,7 @@ cmake-build-*/
 !cmake/raw-jpeg.cmake
 !cmake/raw-png.cmake
 !cmake/sqlite3.cmake
+!cmake/pugixml.cmake
 !cmake/download-archive.cmake
 !cmake/tiff-dependencies.cmake
 !cmake/denoise-dependencies.cmake
@@ -118,6 +119,8 @@ third_party/*
 !third_party/nlohmann/**
 !third_party/sqlite3/
 !third_party/sqlite3/**
+!third_party/pugixml/
+!third_party/pugixml/**
 !cmake/lens-dependencies.cmake
 !third_party/dng-sdk/
 !third_party/dng-sdk/*.txt

@@ -21,7 +21,7 @@ ERROR_CODES = {
 }
 COMMANDS = {
     "capabilities", "validate_recipe", "info", "preview", "export",
-    "analyze", "print_transfer", "save_preset", "sync_photo_edit",
+    "analyze", "print_transfer", "import_xmp", "save_preset", "sync_photo_edit",
     "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
 }
 
@@ -123,7 +123,7 @@ class AgentCommands(unittest.TestCase):
             "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23],
             "commands": [
                 "capabilities", "validate_recipe", "info", "preview", "export",
-                "analyze", "print_transfer", "save_preset", "sync_photo_edit",
+                "analyze", "print_transfer", "import_xmp", "save_preset", "sync_photo_edit",
                 "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
             ],
             "input_types": (["raw", "raster"] if sys.platform in ("darwin", "win32") else ["raw"])+(["hdr_raster"] if hdr else [])+(["proraw"] if proraw else []),
@@ -1380,6 +1380,51 @@ class AgentCommands(unittest.TestCase):
             self.assertEqual(bad_proc.returncode, 1)
             bad_env = self.envelope(bad_proc, "snapshots_create", "invalid_argument")
             self.assertEqual(bad_env["error"]["status"], 1)
+
+    def test_import_xmp_cli_inspect_save_preset_and_look_export(self):
+        with tempfile.TemporaryDirectory(prefix="rawlab-cli-xmp-") as tmpdir:
+            root = pathlib.Path(tmpdir).resolve()
+            xmp = root / "warm.xmp"
+            xmp.write_text(
+                '<x:xmpmeta xmlns:x="adobe:ns:meta/">\n'
+                ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
+                '  <rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"\n'
+                '    crs:PresetType="Normal" crs:ProcessVersion="15.4" crs:Name="CLI Warm"\n'
+                '    crs:Exposure2012="+0.5" crs:Highlights2012="-40" crs:WhiteBalance="As Shot"/>\n'
+                ' </rdf:RDF>\n'
+                '</x:xmpmeta>\n',
+                encoding="utf-8",
+            )
+            insp = self.envelope(self.run_cli("--import-xmp", xmp, "--json"), "import_xmp")["result"]
+            self.assertEqual(insp["kind"], "parametric_preset")
+            self.assertFalse(insp["sidecar_written"])
+            self.assertFalse(insp["preset_payload"]["source"]["is_raw"])
+            self.assertEqual(insp["preset_payload"]["source"]["processing_version"], 3)
+            self.assertAlmostEqual(insp["preset_payload"]["values"]["light.highlights"], 0.4, places=6)
+
+            data_dir = root / "appdata"
+            saved = self.envelope(
+                self.run_cli("--import-xmp", xmp, "--save-preset", "--data-dir", data_dir, "--name", "CLI Saved", "--json"),
+                "import_xmp",
+            )["result"]
+            self.assertEqual(saved["saved_preset"]["action"], "created")
+            self.assertEqual(saved["saved_preset"]["name"], "CLI Saved")
+            self.assertTrue((data_dir / "Presets" / "presets.json").is_file())
+
+            # Passing --output-look on a parametric-only XMP fails cleanly with canonical error code
+            bad_look = self.run_cli("--import-xmp", xmp, "--output-look", root / "out.cube", "--json")
+            self.assertNotEqual(bad_look.returncode, 0)
+            bad_look_env = self.envelope(bad_look, "import_xmp", "unsupported")
+            self.assertIn("[not_enhanced_profile]", bad_look_env["error"]["message"])
+            self.assertFalse((root / "out.cube").exists())
+
+            # Malformed XML fails with canonical "invalid_argument" envelope code (subcode in message)
+            malformed = root / "malformed.xmp"
+            malformed.write_text("<x:xmpmeta><broken", encoding="utf-8")
+            bad_xml = self.run_cli("--import-xmp", malformed, "--json")
+            self.assertNotEqual(bad_xml.returncode, 0)
+            bad_xml_env = self.envelope(bad_xml, "import_xmp", "invalid_argument")
+            self.assertIn("[unterminated_tag]", bad_xml_env["error"]["message"])
 
 
 if __name__ == "__main__":

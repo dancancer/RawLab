@@ -156,6 +156,11 @@
 The shared DCP compiler uses JSON for Modern C++ (Niels Lohmann), under MIT.
 Its original notice is included as `Licenses/nlohmann-JSON-MIT.txt`.
 
+Adobe XMP read-only import statically compiles unmodified pugixml 1.15 (Arseny Kapoulkine), under MIT
+(https://github.com/zeux/pugixml/releases/download/v1.15/pugixml-1.15.tar.gz, SHA-256
+`655ade57fa703fb421c2eb9a0113b5064bddb145d415dd1f88c79353d90d511a`).
+Its original notice is included as `Licenses/pugixml-LICENSE.md`.
+
 No binaries are checked into source control. The build downloads version-pinned
 LibRaw, zlib, libtiff, DNG SDK/JPEG XL, OpenCV and wavelib source archives and verifies their hashes before compilation.
 The ExifTool runtime archive and the RUM SDK archive are also version-pinned and hash-verified.

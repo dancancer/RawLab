@@ -6,6 +6,7 @@
 #include "sony2fuji/worker_session.h"
 #include "nlohmann/json.hpp"
 #include <filesystem>
+#include <chrono>
 #include <charconv>
 #include <cmath>
 #include <cstring>
@@ -445,7 +446,9 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
     bool savePreset = false, syncPhotoEdit = false;
     bool snapshotsList = false, snapshotsCreate = false, snapshotsGet = false;
     bool snapshotsRename = false, snapshotsDelete = false;
+    bool xmpOverwrite = false;
     std::string recipeFile, inputFile, infoFile, previewFile, lensDatabase, requestFile;
+    std::string importXmpFile, outputLookFile, xmpName, xmpDataDir;
     std::vector<std::string> rawSamples;
     uint32_t previewEdge = 1280;
     bool hasGpuOverride = false;
@@ -466,10 +469,18 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         snapshotsGet |= arg == "--snapshots-get";
         snapshotsRename |= arg == "--snapshots-rename";
         snapshotsDelete |= arg == "--snapshots-delete";
+        xmpOverwrite |= arg == "--overwrite";
+        if (arg == "--import-xmp" && importXmpFile.empty() && i + 1 < argc) importXmpFile = argv[++i];
     }
+    const bool isImportXmp = !importXmpFile.empty() || [&]() {
+        for (int i = 1; i < argc; ++i) if (std::string_view(argv[i]) == "--import-xmp") return true;
+        return false;
+    }();
+    importXmpFile.clear();
     const bool isSnapshotCommand =
         snapshotsList || snapshotsCreate || snapshotsGet || snapshotsRename || snapshotsDelete;
     const std::string command = capabilities ? "capabilities"
+        : isImportXmp ? "import_xmp"
         : info ? "info"
         : printRecipe ? "validate_recipe"
         : printTransfer ? "print_transfer"
@@ -487,7 +498,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         if (jsonOutput || capabilities || info)
             std::cout << machineJson(envelope(command, nullptr, {{"code", code}, {"message", message}, {"status", status}})) << '\n';
         else std::cerr << message << '\n';
-        if (savePreset || syncPhotoEdit || isSnapshotCommand) {
+        if (savePreset || syncPhotoEdit || isSnapshotCommand || isImportXmp) {
             if (status.is_number_integer()) {
                 const int codeVal = status.get<int>();
                 if (codeVal >= 1 && codeVal <= 9) return codeVal;
@@ -508,7 +519,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         bool seenAnalyze = false, seenEdge = false, seenSavePreset = false, seenSyncPhotoEdit = false;
         bool seenSnapshotsList = false, seenSnapshotsCreate = false, seenSnapshotsGet = false;
         bool seenSnapshotsRename = false, seenSnapshotsDelete = false;
-        bool seenGpu = false;
+        bool seenGpu = false, seenOverwrite = false;
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
             if (arg == "--json" && !seenJson) seenJson = true;
@@ -523,6 +534,15 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             else if (arg == "--snapshots-get" && !seenSnapshotsGet) seenSnapshotsGet = true;
             else if (arg == "--snapshots-rename" && !seenSnapshotsRename) seenSnapshotsRename = true;
             else if (arg == "--snapshots-delete" && !seenSnapshotsDelete) seenSnapshotsDelete = true;
+            else if (arg == "--overwrite" && !seenOverwrite) seenOverwrite = true;
+            else if (arg == "--import-xmp" && importXmpFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                importXmpFile = argv[++i];
+            else if (arg == "--output-look" && outputLookFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                outputLookFile = argv[++i];
+            else if (arg == "--name" && xmpName.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                xmpName = argv[++i];
+            else if (arg == "--data-dir" && xmpDataDir.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                xmpDataDir = argv[++i];
             else if (arg == "--request" && requestFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
                 requestFile = argv[++i];
             else if (arg == "--recipe" && recipeFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
@@ -558,7 +578,8 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         if (capabilities) {
             if (!recipeFile.empty() || !inputFile.empty() || printRecipe || printTransfer || info || preview ||
                 analyze || !rawSamples.empty() || seenEdge || !lensDatabase.empty() ||
-                savePreset || syncPhotoEdit || isSnapshotCommand || !requestFile.empty() || seenGpu)
+                savePreset || syncPhotoEdit || isSnapshotCommand || !requestFile.empty() || seenGpu ||
+                isImportXmp || !outputLookFile.empty() || !xmpName.empty() || !xmpDataDir.empty() || seenOverwrite)
                 return fail("invalid_argument", "Capabilities cannot be combined with another command");
 #if defined(SONY2FUJI_ENABLE_METAL)
             constexpr const char* kCompiledGpuBackend = "metal";
@@ -628,7 +649,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             versions.push_back(22);
             versions.push_back(23);
             std::cout << machineJson(envelope(command, {{"recipe_versions", versions},
-                {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "save_preset", "sync_photo_edit", "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete"}},
+                {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "import_xmp", "save_preset", "sync_photo_edit", "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete"}},
                 {"worker_protocol", 1},
                 {"input_types", inputs},
                 {"raster_input", raster},
@@ -655,7 +676,160 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 {"atmosphere", {{"version",1},{"recipe_min_version",5},{"range",{-1,1}},
                     {"fields",{"effects.clarity","effects.dehaze"}},{"backend",kCompiledGpuBackend},
                     {"gpu_force",kCompiledGpuForce},{"preview","complete_source"}}},
+                {"xmp_import", {{"version",1},{"read_only",true},
+                    {"formats",{"enhanced_profile","parametric_preset"}},{"sidecar_writes",false}}},
                 {"optional_features", optionalFeatures()}})) << '\n';
+            return 0;
+        }
+        if (isImportXmp) {
+            if (importXmpFile.empty()) {
+                return fail("invalid_argument", "--import-xmp requires a file path", 2);
+            }
+            if (!recipeFile.empty() || !inputFile.empty() || printRecipe || printTransfer || info || preview ||
+                analyze || !rawSamples.empty() || seenEdge || !lensDatabase.empty() ||
+                syncPhotoEdit || isSnapshotCommand || !requestFile.empty() || seenGpu) {
+                return fail("invalid_argument", "--import-xmp cannot be combined with other commands", 2);
+            }
+            struct OwnedBlob {
+                sony2fuji_blob value{};
+                ~OwnedBlob() { sony2fuji_release_blob(&value); }
+                std::string str() const {
+                    return value.data ? std::string(static_cast<const char*>(value.data), value.size_bytes) : std::string();
+                }
+            };
+            auto parseErrorBlob = [](const OwnedBlob& errBlob, sony2fuji_status st) -> std::pair<std::string, std::string> {
+                const std::string canonicalCode = statusCode(st);
+                const std::string raw = errBlob.str();
+                if (!raw.empty()) {
+                    Json parsed = Json::parse(raw, nullptr, false);
+                    if (!parsed.is_discarded() && parsed.is_object()) {
+                        const std::string subCode = parsed.value("code", std::string{});
+                        const std::string msg = parsed.value("message", std::string(sony2fuji_status_message(st)));
+                        const std::string fullMsg = subCode.empty() ? msg : ("[" + subCode + "] " + msg);
+                        return {canonicalCode, fullMsg};
+                    }
+                }
+                return {canonicalCode, std::string(sony2fuji_status_message(st))};
+            };
+
+            sony2fuji_xmp_kind xmpKind = SONY2FUJI_XMP_KIND_UNKNOWN;
+            OwnedBlob jsonBlob, errBlob;
+            const sony2fuji_status inspectStatus = sony2fuji_xmp_inspect_file(
+                importXmpFile.c_str(), &xmpKind, &jsonBlob.value, &errBlob.value);
+            if (inspectStatus != SONY2FUJI_STATUS_OK) {
+                const auto [errCode, errMsg] = parseErrorBlob(errBlob, inspectStatus);
+                return fail(errCode, errMsg, static_cast<int>(inspectStatus));
+            }
+            Json report = Json::parse(jsonBlob.str());
+
+            if (!outputLookFile.empty()) {
+                if (xmpKind != SONY2FUJI_XMP_KIND_ENHANCED_PROFILE) {
+                    return fail(statusCode(SONY2FUJI_STATUS_UNSUPPORTED),
+                        "[not_enhanced_profile] --output-look requires an Enhanced Profile .xmp containing RGBTable or LookTable",
+                        SONY2FUJI_STATUS_UNSUPPORTED);
+                }
+                OwnedBlob cubeBlob, metaBlob, convErrBlob;
+                const sony2fuji_status convStatus = sony2fuji_xmp_convert_enhanced_profile_file(
+                    importXmpFile.c_str(), &cubeBlob.value, &metaBlob.value, &convErrBlob.value);
+                if (convStatus != SONY2FUJI_STATUS_OK) {
+                    const auto [errCode, errMsg] = parseErrorBlob(convErrBlob, convStatus);
+                    return fail(errCode, errMsg, static_cast<int>(convStatus));
+                }
+                const std::filesystem::path outPath = std::filesystem::u8path(outputLookFile);
+                std::error_code fsEc;
+                if (std::filesystem::is_symlink(outPath, fsEc)) {
+                    return fail("invalid_argument", "Output look path cannot be a symbolic link", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                }
+                const std::filesystem::path parent = outPath.parent_path();
+                if (!parent.empty()) {
+                    if (std::filesystem::is_symlink(parent, fsEc) || !std::filesystem::is_directory(parent, fsEc)) {
+                        return fail("output_io_error", "Output look parent directory does not exist or is invalid", SONY2FUJI_STATUS_OUTPUT_IO_ERROR);
+                    }
+                }
+                if (std::filesystem::exists(outPath, fsEc) && !xmpOverwrite) {
+                    return fail(statusCode(SONY2FUJI_STATUS_OUTPUT_IO_ERROR),
+                        "[already_exists] Output look file already exists (pass --overwrite to replace)",
+                        SONY2FUJI_STATUS_OUTPUT_IO_ERROR);
+                }
+                const std::string tmpName = outPath.filename().u8string() + ".tmp." +
+                    std::to_string(static_cast<unsigned long long>(
+                        std::chrono::steady_clock::now().time_since_epoch().count()));
+                const std::filesystem::path tmpPath = parent.empty()
+                    ? std::filesystem::u8path(tmpName)
+                    : (parent / std::filesystem::u8path(tmpName));
+                if (std::filesystem::is_symlink(tmpPath, fsEc)) {
+                    return fail("output_io_error", "Temporary output look path cannot be a symbolic link", SONY2FUJI_STATUS_OUTPUT_IO_ERROR);
+                }
+                {
+                    std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
+                    if (!out) {
+                        return fail("output_io_error", "Cannot open temporary output look file", SONY2FUJI_STATUS_OUTPUT_IO_ERROR);
+                    }
+                    const std::string cubeBytes = cubeBlob.str();
+                    out.write(cubeBytes.data(), static_cast<std::streamsize>(cubeBytes.size()));
+                    out.flush();
+                    if (!out) {
+                        out.close();
+                        std::filesystem::remove(tmpPath, fsEc);
+                        return fail("output_io_error", "Failed writing output look file", SONY2FUJI_STATUS_OUTPUT_IO_ERROR);
+                    }
+                }
+                std::filesystem::rename(tmpPath, outPath, fsEc);
+                if (fsEc) {
+                    std::filesystem::remove(tmpPath, fsEc);
+                    return fail("output_io_error", "Failed finalizing output look file", SONY2FUJI_STATUS_OUTPUT_IO_ERROR);
+                }
+                report["output_look_path"] = outputLookFile;
+            }
+
+            if (savePreset) {
+                if (!report.contains("preset_payload") || !report.at("preset_payload").is_object() ||
+                    !report.at("preset_payload").contains("values") ||
+                    report.at("preset_payload").at("values").empty()) {
+                    return fail(statusCode(SONY2FUJI_STATUS_INVALID_ARGUMENT),
+                        "[no_mappable_preset_values] XMP file contains no mappable parametric preset values",
+                        SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                }
+                std::string resolvedName = xmpName;
+                if (resolvedName.empty() && report.contains("profile_name") && report.at("profile_name").is_string()) {
+                    resolvedName = report.at("profile_name").get<std::string>();
+                }
+                if (resolvedName.empty()) {
+                    resolvedName = std::filesystem::u8path(importXmpFile).stem().u8string();
+                }
+                const Json& srcMeta = report.at("preset_payload").contains("source")
+                    ? report.at("preset_payload").at("source")
+                    : Json::object();
+                const bool payloadIsRaw = srcMeta.value("is_raw", false);
+                const int payloadProcVer = srcMeta.value("processing_version", 3);
+                Json presetReq = {
+                    {"name", resolvedName},
+                    {"values", report.at("preset_payload").at("values")},
+                    {"is_raw", payloadIsRaw},
+                    {"processing_version", payloadProcVer},
+                    {"overwrite", xmpOverwrite},
+                };
+                if (!xmpDataDir.empty()) {
+                    presetReq["data_dir"] = xmpDataDir;
+                }
+                const auto saveRes = gui_store::savePresetFromRequestJson(presetReq.dump());
+                if (!saveRes.ok) {
+                    return fail(saveRes.code, saveRes.message, static_cast<int>(saveRes.status));
+                }
+                report["saved_preset"] = Json::parse(saveRes.resultJson);
+            }
+
+            if (jsonOutput) {
+                std::cout << machineJson(envelope("import_xmp", report)) << '\n';
+            } else {
+                std::cout << "kind: " << report.value("kind", "unknown") << '\n';
+                if (report.contains("profile_name") && report.at("profile_name").is_string()) {
+                    std::cout << "name: " << report.at("profile_name").get<std::string>() << '\n';
+                }
+                if (report.contains("output_look_path") && report.at("output_look_path").is_string()) {
+                    std::cout << "output_look: " << report.at("output_look_path").get<std::string>() << '\n';
+                }
+            }
             return 0;
         }
         if (savePreset || syncPhotoEdit || isSnapshotCommand) {

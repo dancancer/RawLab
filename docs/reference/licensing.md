@@ -127,6 +127,14 @@ already-pinned Adobe DNG SDK 1.7.1 Build 2724 source archive
 (`lutools/cmake/highway.cmake`), retaining `Highway-LICENSE.txt` and
 `Highway-LICENSE-BSD3.txt` alongside the DNG SDK notices.
 
+Adobe XMP read-only import statically compiles unmodified vendored pugixml
+1.15 (MIT, source tarball SHA-256
+`655ade57fa703fb421c2eb9a0113b5064bddb145d415dd1f88c79353d90d511a`). Source
+provenance and license text are retained in
+[the pugixml dependency directory](../../lutools/third_party/pugixml/README.md)
+and [LICENSE.md](../../lutools/third_party/pugixml/LICENSE.md), and client
+packages include its MIT notice (`pugixml/LICENSE.md` or `pugixml-LICENSE.md`).
+
 ## DualDn Models and Desktop Inference Runtimes
 
 Apple Silicon macOS and Windows release packages include the inference runtimes

@@ -170,6 +170,7 @@ set(CORE_SOURCES
     src/core/sony_ptpip.cpp
     src/core/sony_ptpip_session.cpp
     src/core/adjustment_transfer.cpp
+    src/core/xmp_import.cpp
     src/core/ai_model_package.cpp
     src/core/batch_journal.cpp
     src/core/diagnostics.cpp
@@ -187,6 +188,7 @@ set(CORE_SOURCES
     src/ffi/store_c.cpp
     src/ffi/dcp_compiler_c.cpp
     src/ffi/lut_compatibility_c.cpp
+    src/ffi/xmp_c.cpp
     src/gpu/lut_gpu.cpp
     src/gpu/image_stats.cpp
     src/gpu/denoise.cpp
@@ -285,7 +287,7 @@ add_library(sony2fuji_core_objects OBJECT ${CORE_SOURCES})
 set_target_properties(sony2fuji_core_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 set(SONY2FUJI_CORE_LINK_LIBRARIES
-    uhdr rawlab_jpeg rawlab_spng rawlab_sqlite3 rawlab_cpu_executor rawlab_hwy
+    uhdr rawlab_jpeg rawlab_spng rawlab_sqlite3 rawlab_pugixml rawlab_cpu_executor rawlab_hwy
     ${LIBRAW_LIBRARY}
     ${SONY2FUJI_TIFF_TARGET}
 )
@@ -2591,6 +2593,15 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core ${LIBRAW_LIBRARY} ${DNGSDK_LIBRARY}
         LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/xmp_import_tests.cpp")
+        rawlab_add_test(
+            NAME xmp_import
+            SOURCES tests/xmp_import_tests.cpp
+            INCLUDES src
+            LIBRARIES sony2fuji_core
+            LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+    endif()
 endif()
 
 include(cmake/ai-denoise.cmake)
@@ -2618,6 +2629,7 @@ install(TARGETS sony2fuji_core
     ARCHIVE DESTINATION lib
 )
 install(FILES third_party/nlohmann/LICENSE.MIT DESTINATION share/licenses/sony2fuji)
+install(FILES third_party/pugixml/LICENSE.md DESTINATION share/licenses/sony2fuji RENAME pugixml-LICENSE.md)
 
 if(BUILD_SHARED_LIB)
     install(TARGETS sony2fuji

@@ -144,6 +144,7 @@ option(SONY2FUJI_TEST_PORTABLE_HDR "Exercise non-Apple HDR file adapters on the 
 enable_language(C)
 include("${CMAKE_CURRENT_LIST_DIR}/raw-png.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/sqlite3.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/pugixml.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/highway.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/hdr-codec.cmake")
 if(NOT APPLE OR SONY2FUJI_TEST_PORTABLE_HDR)
