@@ -661,6 +661,34 @@ extension ContentView {
                                 .id(viewModel.sourceRevision).disabled(isEditorDraftActive || editorBusy)
                         }
                     }
+                    if coordinator.showsProcessingVersionPicker {
+                        Picker(L10n.text("处理版本"), selection: Binding(
+                            get: { settings.processing },
+                            set: { coordinator.selectProcessingVersion($0) }
+                        )) {
+                            Text(L10n.text("处理 v1（旧版）")).tag(ProcessingIdentity.legacy)
+                            Text(L10n.text("处理 v2")).tag(ProcessingIdentity.c5)
+                            Text(L10n.text("处理 v3")).tag(ProcessingIdentity.v3)
+                            Text(L10n.text("处理 v4")).tag(ProcessingIdentity.v4)
+                        }
+                        .id(localizationLocale.identifier)
+                        .disabled(!coordinator.canChangeProcessingVersion)
+                        .accessibilityIdentifier("processing.version")
+                    }
+                    if coordinator.showsRawDetailToggle {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Toggle(L10n.text("RAW 细节优化"), isOn: Binding(
+                                get: { settings.rawDetail },
+                                set: { coordinator.setRawDetail($0) }
+                            ))
+                            .disabled(!coordinator.canToggleRawDetail)
+                            .accessibilityIdentifier("processing.rawDetail")
+                            Text(L10n.text(settings.activeAIDenoise ? "AI 降噪开启时不生效。" : "恢复镜头和传感器损失的细节，让焦内更清晰。"))
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("processing.rawDetail.caption")
+                        }
+                    }
                     if viewModel.sourceIsX3f {
                         Picker(L10n.text("X3F 显影"), selection: Binding(get: { settings.x3fMode }, set: { mode in
                             var next = settings

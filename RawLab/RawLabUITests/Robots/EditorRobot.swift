@@ -173,7 +173,9 @@ struct EditorRobot {
         let importer = LibraryImportRobot(app: app)
         importer.openMenuAction(labels: ["Photo processing settings", "照片处理设置"])
         waitForCondition(timeout: 10) {
-            app.switches["hdr.editMode"].exists || app.descendants(matching: .any)["x3f.mode"].exists
+            app.switches["hdr.editMode"].exists ||
+                app.descendants(matching: .any)["x3f.mode"].exists ||
+                app.descendants(matching: .any)["processing.version"].exists
         }
     }
 

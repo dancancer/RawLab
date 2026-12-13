@@ -282,6 +282,7 @@ struct EditorCoordinatorTests {
         testWBProbeAvailability()
         testObservableSliceIsolationAndLifetime()
         testLocalMasksAndSpotHealWorkspaces()
+        testProcessingVersionPickerAndRawDetailToggle()
         print("PASS: all EditorCoordinator unit tests passed")
     }
 
@@ -1172,5 +1173,117 @@ struct EditorCoordinatorTests {
               abs(coordinator.settings.effectSettings.grainAmount - expectedScaledGrain) < 1e-6 &&
               coordinator.settings.effectSettings.vignetteAmount == -22,
               "Detaching v5 recipe at strength=0.5 inside .film draft preserves materialized calibration, selectiveColor, filmOptics, grain, and untouched vignette")
+    }
+
+    static func testProcessingVersionPickerAndRawDetailToggle() {
+        let backend = MockCoordinatorBackend()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("coord-proc-v4-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let coordinator = EditorCoordinator(backend: backend, draftStoreProvider: { EditorToolDraftStore(directory: tempDir) })
+
+        // 1. Fresh v4 RAW shows enabled processing version picker and enabled RAW detail toggle
+        backend.isRawSource = true
+        backend.isRasterSource = false
+        backend.isX3fSource = false
+        coordinator.settings = RawSettings.default
+        check(coordinator.settings.processing == .v4 && coordinator.settings.rawDetail,
+              "Fresh RAW defaults to processing v4 with RAW detail on")
+        check(coordinator.showsProcessingVersionPicker && coordinator.canChangeProcessingVersion,
+              "v4 RAW shows enabled processing version picker")
+        check(coordinator.showsRawDetailToggle && coordinator.canToggleRawDetail,
+              "v4 RAW shows enabled RAW detail toggle")
+
+        // 2. Turning RAW detail off mutates settings and dispatches save + final preview via handleSettingsChange
+        backend.savedSettingsHistory.removeAll()
+        backend.previewUpdates.removeAll()
+        coordinator.setRawDetail(false)
+        check(!coordinator.settings.rawDetail, "setRawDetail(false) turns RAW detail off")
+        coordinator.handleSettingsChange(coordinator.settings)
+        check(backend.savedSettingsHistory.last?.rawDetail == false &&
+              backend.previewUpdates.last?.quality == .final &&
+              backend.previewUpdates.last?.settings.rawDetail == false,
+              "handleSettingsChange saves RAW detail off and requests final preview")
+
+        // 3. AI denoise keeps toggle visible but disabled and ignores mutations
+        coordinator.settings.aiDenoiseEnabled = true
+        check(coordinator.showsRawDetailToggle && !coordinator.canToggleRawDetail,
+              "AI denoise keeps RAW detail toggle visible but disabled")
+        coordinator.setRawDetail(true)
+        check(!coordinator.settings.rawDetail, "Disabled RAW detail toggle ignores setRawDetail(true)")
+        coordinator.settings.aiDenoiseEnabled = false
+
+        // 4. Draft lock & busy lock disable both picker and toggle (Review Focus 5)
+        coordinator.selectEditorTool(.geometry)
+        check(coordinator.isEditorDraftActive &&
+              !coordinator.canChangeProcessingVersion &&
+              !coordinator.canToggleRawDetail,
+              "Active geometry draft disables processing version picker and RAW detail toggle")
+        coordinator.selectProcessingVersion(.v3)
+        coordinator.setRawDetail(true)
+        check(coordinator.settings.processing == .v4 && !coordinator.settings.rawDetail,
+              "Processing picker and RAW detail toggle ignore changes while draft is active")
+        coordinator.cancelEditorDraft()
+
+        backend.isBusy = true
+        check(!coordinator.canChangeProcessingVersion && !coordinator.canToggleRawDetail,
+              "Busy editor disables processing version picker and RAW detail toggle")
+        coordinator.selectProcessingVersion(.v3)
+        coordinator.setRawDetail(true)
+        check(coordinator.settings.processing == .v4 && !coordinator.settings.rawDetail,
+              "Processing picker and RAW detail toggle ignore changes while editor is busy")
+        backend.isBusy = false
+
+        // 5. Switching v4 + detail off -> v3 resets rawDetail to on in the same mutation and hides toggle
+        backend.savedSettingsHistory.removeAll()
+        backend.previewUpdates.removeAll()
+        coordinator.selectProcessingVersion(.v3)
+        check(coordinator.settings.processing == .v3 && coordinator.settings.rawDetail,
+              "Switching v4+off to v3 resets rawDetail to on in the same mutation")
+        check(coordinator.showsProcessingVersionPicker && !coordinator.showsRawDetailToggle,
+              "v3 keeps processing picker visible and hides RAW detail toggle")
+        coordinator.handleSettingsChange(coordinator.settings)
+        check(backend.savedSettingsHistory.last?.processing == .v3 &&
+              backend.savedSettingsHistory.last?.rawDetail == true &&
+              backend.previewUpdates.last?.quality == .final,
+              "Switching to v3 saves v3+detail-on and requests final preview")
+
+        // 6. Visibility exclusions (Review Focus 3): v1, v2, HDR editing, X3F (normal & legacy), raster
+        coordinator.selectProcessingVersion(.legacy)
+        check(coordinator.showsProcessingVersionPicker && !coordinator.showsRawDetailToggle,
+              "v1 hides RAW detail toggle")
+        coordinator.selectProcessingVersion(.c5)
+        check(coordinator.showsProcessingVersionPicker && !coordinator.showsRawDetailToggle,
+              "v2 hides RAW detail toggle")
+
+        coordinator.selectProcessingVersion(.v4)
+        coordinator.settings.hdr = HDRSettings()
+        coordinator.settings.hdr?.mode = .hdr
+        check(!coordinator.showsProcessingVersionPicker && !coordinator.canChangeProcessingVersion &&
+              !coordinator.showsRawDetailToggle,
+              "HDR editing hides processing version picker and RAW detail toggle")
+        coordinator.selectProcessingVersion(.v3)
+        check(coordinator.settings.processing == .v4, "Hidden picker during HDR editing ignores changes")
+        coordinator.settings.hdr = nil
+
+        backend.isX3fSource = true
+        coordinator.settings.x3fMode = .normal
+        check(coordinator.showsProcessingVersionPicker && !coordinator.showsRawDetailToggle,
+              "Normal-mode X3F keeps version picker visible and hides RAW detail toggle")
+        coordinator.setRawDetail(false)
+        check(coordinator.settings.rawDetail, "Normal-mode X3F ignores setRawDetail(false)")
+        coordinator.settings.x3fMode = .legacy
+        check(coordinator.showsProcessingVersionPicker && !coordinator.showsRawDetailToggle,
+              "Legacy-mode X3F keeps version picker visible and hides RAW detail toggle")
+        coordinator.setRawDetail(false)
+        check(coordinator.settings.rawDetail, "Legacy-mode X3F ignores setRawDetail(false)")
+        backend.isX3fSource = false
+
+        backend.isRawSource = false
+        backend.isRasterSource = true
+        check(!coordinator.showsProcessingVersionPicker && !coordinator.canChangeProcessingVersion &&
+              !coordinator.showsRawDetailToggle,
+              "Raster photo hides processing version picker and RAW detail toggle")
+        coordinator.selectProcessingVersion(.v3)
+        check(coordinator.settings.processing == .v4, "Raster photo ignores selectProcessingVersion(.v3)")
     }
 }

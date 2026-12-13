@@ -2142,6 +2142,46 @@ final class EditorCoordinator {
         showingProcessingContext = false
     }
 
+    // 处理版本选择器与 RAW 细节优化（与 Mac 共用 EditorAdjustmentRules 规则）
+    var showsProcessingVersionPicker: Bool {
+        backend?.isRawSource == true && !settings.isHDREditing
+    }
+
+    var canChangeProcessingVersion: Bool {
+        showsProcessingVersionPicker && !isEditorDraftActive && !editorBusy
+    }
+
+    var showsRawDetailToggle: Bool {
+        EditorAdjustmentRules.showsRawDetailToggle(
+            isRawSource: backend?.isRawSource == true,
+            isX3fSource: backend?.isX3fSource == true,
+            settings: settings
+        )
+    }
+
+    var canToggleRawDetail: Bool {
+        EditorAdjustmentRules.canToggleRawDetail(
+            isRawSource: backend?.isRawSource == true,
+            isX3fSource: backend?.isX3fSource == true,
+            settings: settings,
+            locked: isEditorDraftActive || editorBusy
+        )
+    }
+
+    func selectProcessingVersion(_ processing: ProcessingIdentity) {
+        guard canChangeProcessingVersion, settings.processing != processing else { return }
+        var next = settings
+        next.processing = processing
+        settings = next
+    }
+
+    func setRawDetail(_ on: Bool) {
+        guard canToggleRawDetail, settings.rawDetail != on else { return }
+        var next = settings
+        next.rawDetail = on
+        settings = next
+    }
+
     func presentPrivacy() {
         showingPrivacy = true
     }
