@@ -63,7 +63,7 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             tools = (await client.list_tools()).tools
             self.assertEqual({tool.name for tool in tools}, {
                 "capabilities", "validate_recipe", "image_info", "render_preview", "export_photo",
-                "diagnose_image", "list_catalog_looks",
+                "diagnose_image", "list_catalog_looks", "inspect_xmp",
             })
             # v21 is the schema version that carries the Analog fields the adapter accepts; the tool
             # schema must not tell clients it is reserved.
@@ -76,13 +76,15 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("film_emulsion", recipe_path_doc)
             # Write/sync tools MUST NOT be exposed or callable by default
             for hidden_tool in (
-                "save_preset", "sync_photo_edit",
+                "save_preset", "sync_photo_edit", "import_xmp_preset",
                 "list_edit_snapshots", "get_edit_snapshot", "create_edit_snapshot",
                 "rename_edit_snapshot", "delete_edit_snapshot",
             ):
                 self.assertNotIn(hidden_tool, {tool.name for tool in tools})
             denied = await client.call_tool("save_preset", {"name": "Blocked", "values": {"light.exposure": 0.5}})
             self.assertTrue(denied.is_error)
+            denied_xmp = await client.call_tool("import_xmp_preset", {"xmp_path": str(f.read_root / "missing.xmp")})
+            self.assertTrue(denied_xmp.is_error)
             denied_snap = await client.call_tool("list_edit_snapshots", {"photo_key": str(f.input_path)})
             self.assertTrue(denied_snap.is_error)
 
@@ -153,7 +155,8 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             tools = (await client.list_tools()).tools
             self.assertEqual({tool.name for tool in tools}, {
                 "capabilities", "validate_recipe", "image_info", "render_preview", "export_photo",
-                "diagnose_image", "list_catalog_looks", "save_preset", "sync_photo_edit",
+                "diagnose_image", "list_catalog_looks", "inspect_xmp",
+                "save_preset", "sync_photo_edit", "import_xmp_preset",
                 "list_edit_snapshots", "get_edit_snapshot", "create_edit_snapshot",
                 "rename_edit_snapshot", "delete_edit_snapshot",
             })

@@ -202,8 +202,8 @@ class InspectXmpArguments(Arguments):
 class ImportXmpPresetArguments(Arguments):
     xmp_path: str = Field(min_length=1, description="Absolute path to a read-only Adobe parametric .xmp preset within an allowed read root")
     name: str | None = Field(default=None, description="Optional preset name override (defaults to XMP name or filename stem)")
-    is_raw: bool = Field(default=True, description="Whether preset targets RAW photos")
-    processing_version: int = Field(default=4, ge=1, le=4, description="Desktop processing version (1..4)")
+    is_raw: bool | None = Field(default=None, description="Optional RAW target override (defaults to inspected preset_payload.source.is_raw)")
+    processing_version: int | None = Field(default=None, ge=1, le=4, description="Optional desktop processing version (1..4; defaults to inspected preset_payload.source.processing_version = 3)")
     overwrite: bool = Field(default=False, description="Allow overwriting an existing preset of the same name")
 
 

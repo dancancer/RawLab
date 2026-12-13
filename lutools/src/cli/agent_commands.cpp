@@ -6,6 +6,7 @@
 #include "sony2fuji/worker_session.h"
 #include "nlohmann/json.hpp"
 #include <filesystem>
+#include <chrono>
 #include <charconv>
 #include <cmath>
 #include <cstring>
@@ -697,17 +698,18 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 }
             };
             auto parseErrorBlob = [](const OwnedBlob& errBlob, sony2fuji_status st) -> std::pair<std::string, std::string> {
+                const std::string canonicalCode = statusCode(st);
                 const std::string raw = errBlob.str();
                 if (!raw.empty()) {
                     Json parsed = Json::parse(raw, nullptr, false);
                     if (!parsed.is_discarded() && parsed.is_object()) {
-                        return {
-                            parsed.value("code", statusCode(st)),
-                            parsed.value("message", std::string(sony2fuji_status_message(st))),
-                        };
+                        const std::string subCode = parsed.value("code", std::string{});
+                        const std::string msg = parsed.value("message", std::string(sony2fuji_status_message(st)));
+                        const std::string fullMsg = subCode.empty() ? msg : ("[" + subCode + "] " + msg);
+                        return {canonicalCode, fullMsg};
                     }
                 }
-                return {statusCode(st), std::string(sony2fuji_status_message(st))};
+                return {canonicalCode, std::string(sony2fuji_status_message(st))};
             };
 
             sony2fuji_xmp_kind xmpKind = SONY2FUJI_XMP_KIND_UNKNOWN;
@@ -722,8 +724,8 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
 
             if (!outputLookFile.empty()) {
                 if (xmpKind != SONY2FUJI_XMP_KIND_ENHANCED_PROFILE) {
-                    return fail("not_enhanced_profile",
-                        "--output-look requires an Enhanced Profile .xmp containing RGBTable or LookTable",
+                    return fail(statusCode(SONY2FUJI_STATUS_UNSUPPORTED),
+                        "[not_enhanced_profile] --output-look requires an Enhanced Profile .xmp containing RGBTable or LookTable",
                         SONY2FUJI_STATUS_UNSUPPORTED);
                 }
                 OwnedBlob cubeBlob, metaBlob, convErrBlob;
@@ -745,11 +747,19 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                     }
                 }
                 if (std::filesystem::exists(outPath, fsEc) && !xmpOverwrite) {
-                    return fail("already_exists", "Output look file already exists (pass --overwrite to replace)", SONY2FUJI_STATUS_OUTPUT_IO_ERROR);
+                    return fail(statusCode(SONY2FUJI_STATUS_OUTPUT_IO_ERROR),
+                        "[already_exists] Output look file already exists (pass --overwrite to replace)",
+                        SONY2FUJI_STATUS_OUTPUT_IO_ERROR);
                 }
+                const std::string tmpName = outPath.filename().u8string() + ".tmp." +
+                    std::to_string(static_cast<unsigned long long>(
+                        std::chrono::steady_clock::now().time_since_epoch().count()));
                 const std::filesystem::path tmpPath = parent.empty()
-                    ? std::filesystem::u8path(outPath.filename().u8string() + ".tmp")
-                    : (parent / std::filesystem::u8path(outPath.filename().u8string() + ".tmp"));
+                    ? std::filesystem::u8path(tmpName)
+                    : (parent / std::filesystem::u8path(tmpName));
+                if (std::filesystem::is_symlink(tmpPath, fsEc)) {
+                    return fail("output_io_error", "Temporary output look path cannot be a symbolic link", SONY2FUJI_STATUS_OUTPUT_IO_ERROR);
+                }
                 {
                     std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
                     if (!out) {
@@ -776,8 +786,8 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 if (!report.contains("preset_payload") || !report.at("preset_payload").is_object() ||
                     !report.at("preset_payload").contains("values") ||
                     report.at("preset_payload").at("values").empty()) {
-                    return fail("no_mappable_preset_values",
-                        "XMP file contains no mappable parametric preset values",
+                    return fail(statusCode(SONY2FUJI_STATUS_INVALID_ARGUMENT),
+                        "[no_mappable_preset_values] XMP file contains no mappable parametric preset values",
                         SONY2FUJI_STATUS_INVALID_ARGUMENT);
                 }
                 std::string resolvedName = xmpName;
@@ -787,11 +797,16 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 if (resolvedName.empty()) {
                     resolvedName = std::filesystem::u8path(importXmpFile).stem().u8string();
                 }
+                const Json& srcMeta = report.at("preset_payload").contains("source")
+                    ? report.at("preset_payload").at("source")
+                    : Json::object();
+                const bool payloadIsRaw = srcMeta.value("is_raw", false);
+                const int payloadProcVer = srcMeta.value("processing_version", 3);
                 Json presetReq = {
                     {"name", resolvedName},
                     {"values", report.at("preset_payload").at("values")},
-                    {"is_raw", true},
-                    {"processing_version", 4},
+                    {"is_raw", payloadIsRaw},
+                    {"processing_version", payloadProcVer},
                     {"overwrite", xmpOverwrite},
                 };
                 if (!xmpDataDir.empty()) {

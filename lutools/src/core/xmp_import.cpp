@@ -724,8 +724,11 @@ bool parseRgbTable(const std::vector<uint8_t>& data, RgbTableData& out, std::str
         outReason = "Invalid RGBTable amount range";
         return false;
     }
-    if (reader.remaining() >= 4u) {
+    if (reader.remaining() == 4u) {
         if (!reader.readU32(out.flags)) return false;
+    } else if (reader.remaining() != 0u) {
+        outReason = "Unexpected trailing bytes in RGBTable stream";
+        return false;
     }
     return true;
 }
@@ -751,7 +754,7 @@ bool parseLookTable(const std::vector<uint8_t>& data, LookTableData& out, std::s
         outReason = "Truncated LookTable divisions";
         return false;
     }
-    constexpr uint64_t kMaxTotalSamples = 36ull * 32ull * 16ull;
+    constexpr uint64_t kMaxTotalSamples = 4000000ull;
     if (out.hueDivisions < 1u || out.hueDivisions > 360u ||
         out.satDivisions < 2u || out.satDivisions > 256u ||
         out.valDivisions < 1u || out.valDivisions > 256u) {
@@ -800,8 +803,11 @@ bool parseLookTable(const std::vector<uint8_t>& data, LookTableData& out, std::s
         out.minAmount = 1.0;
         out.maxAmount = 1.0;
     }
-    if (reader.remaining() >= 4u) {
+    if (reader.remaining() == 4u) {
         if (!reader.readU32(out.flags)) return false;
+    } else if (reader.remaining() != 0u) {
+        outReason = "Unexpected trailing bytes in LookTable stream";
+        return false;
     }
     return true;
 }
@@ -962,7 +968,7 @@ double decodeGamma(uint32_t gamma, double c) {
     c = clamp01(c);
     switch (gamma) {
         case 1u: return srgbToLinear(c);
-        case 2u: return std::pow(c, 1.8);
+        case 2u: return (c < 16.0 / 512.0) ? (c / 16.0) : std::pow(c, 1.8);
         case 3u: return std::pow(c, 2.2);
         case 4u: return rec2020ToLinear(c);
         case 0u:
@@ -974,7 +980,7 @@ double encodeGamma(uint32_t gamma, double c) {
     c = clamp01(c);
     switch (gamma) {
         case 1u: return linearToSrgb(c);
-        case 2u: return std::pow(c, 1.0 / 1.8);
+        case 2u: return (c < 1.0 / 512.0) ? (16.0 * c) : std::pow(c, 1.0 / 1.8);
         case 3u: return std::pow(c, 1.0 / 2.2);
         case 4u: return linearToRec2020(c);
         case 0u:
@@ -1413,12 +1419,36 @@ double wrapHue360(double hue) {
     return wrapped;
 }
 
-bool parseCurvePoints(const std::vector<std::string>& seqItems, Json& outCurveObj) {
-    if (seqItems.size() < 2u || seqItems.size() > 33u) {
+bool isIdentityCurveObj(const Json& curveObj) {
+    if (!curveObj.is_object() || curveObj.value("mode", "legacy") == "legacy") {
+        return true;
+    }
+    if (!curveObj.contains("points") || !curveObj.at("points").is_array()) {
+        return true;
+    }
+    const auto& pts = curveObj.at("points");
+    if (pts.size() < 2u) return true;
+    if (std::abs(pts.front()[0].get<double>()) > 1e-6 ||
+        std::abs(pts.back()[0].get<double>() - 1.0) > 1e-6) {
         return false;
     }
-    Json pts = Json::array();
+    for (const auto& p : pts) {
+        if (std::abs(p[0].get<double>() - p[1].get<double>()) > 1e-6) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool parseCurvePoints(const std::vector<std::string>& seqItems, Json& outCurveObj, bool& outApproximate) {
+    outApproximate = false;
+    if (seqItems.size() < 2u) {
+        return false;
+    }
+    std::vector<std::pair<double, double>> parsed;
+    parsed.reserve(seqItems.size());
     double prevX = -1.0;
+    double prevY = 0.0;
     for (const std::string& item : seqItems) {
         const size_t comma = item.find(',');
         if (comma == std::string::npos) return false;
@@ -1428,12 +1458,43 @@ bool parseCurvePoints(const std::vector<std::string>& seqItems, Json& outCurveOb
             return false;
         }
         const double x = clamp01(xRaw / 255.0);
-        const double y = clamp01(yRaw / 255.0);
         if (x <= prevX) {
             return false;
         }
+        const double rawYNorm = clamp01(yRaw / 255.0);
+        double y = rawYNorm;
+        if (rawYNorm < prevY) {
+            y = prevY;
+            outApproximate = true;
+        }
         prevX = x;
-        pts.push_back(Json::array({x, y}));
+        prevY = y;
+        parsed.emplace_back(x, y);
+    }
+
+    if (parsed.size() > 33u) {
+        outApproximate = true;
+        std::vector<std::pair<double, double>> decimated;
+        decimated.reserve(33u);
+        const size_t n = parsed.size();
+        size_t lastIdx = 0;
+        decimated.push_back(parsed.front());
+        for (size_t k = 1; k < 32u; ++k) {
+            size_t idx = static_cast<size_t>(std::llround(
+                static_cast<double>(k) * static_cast<double>(n - 1u) / 32.0));
+            if (idx <= lastIdx) idx = lastIdx + 1u;
+            const size_t remainingSlots = 32u - k;
+            if (idx + remainingSlots >= n) idx = (n - 1u) - remainingSlots;
+            lastIdx = idx;
+            decimated.push_back(parsed[idx]);
+        }
+        decimated.push_back(parsed.back());
+        parsed = std::move(decimated);
+    }
+
+    Json pts = Json::array();
+    for (const auto& pt : parsed) {
+        pts.push_back(Json::array({pt.first, pt.second}));
     }
     outCurveObj = {
         {"mode", "custom"},
@@ -1470,22 +1531,30 @@ XmpOutcome runImportPipeline(
     std::unordered_set<std::string> crsPrefixes;
     collectCrsPrefixes(doc, crsPrefixes);
 
-    // Find rdf:Description nodes
+    // Verify <x:xmpmeta> -> <rdf:RDF> -> <rdf:Description> root ancestry
+    pugi::xml_node xmpmetaNode;
+    for (pugi::xml_node c = doc.first_child(); c; c = c.next_sibling()) {
+        if (c.type() != pugi::node_element) continue;
+        if (xmpmetaNode || localNameOf(c.name()) != "xmpmeta") {
+            return makeError(XmpErrorKind::InvalidXml, "invalid_xmp_root", "XMP root element must be x:xmpmeta");
+        }
+        xmpmetaNode = c;
+    }
+    if (!xmpmetaNode) {
+        return makeError(XmpErrorKind::InvalidXml, "invalid_xmp_root", "XMP missing x:xmpmeta root element");
+    }
+
     std::vector<pugi::xml_node> descriptions;
-    {
-        std::vector<pugi::xml_node> stack;
-        for (pugi::xml_node c = doc.first_child(); c; c = c.next_sibling()) stack.push_back(c);
-        while (!stack.empty()) {
-            pugi::xml_node n = stack.back();
-            stack.pop_back();
-            if (localNameOf(n.name()) == "Description") {
-                descriptions.push_back(n);
+    for (pugi::xml_node rdf = xmpmetaNode.first_child(); rdf; rdf = rdf.next_sibling()) {
+        if (rdf.type() != pugi::node_element || localNameOf(rdf.name()) != "RDF") continue;
+        for (pugi::xml_node desc = rdf.first_child(); desc; desc = desc.next_sibling()) {
+            if (desc.type() == pugi::node_element && localNameOf(desc.name()) == "Description") {
+                descriptions.push_back(desc);
             }
-            for (pugi::xml_node c = n.first_child(); c; c = c.next_sibling()) stack.push_back(c);
         }
     }
     if (descriptions.empty()) {
-        return makeError(XmpErrorKind::InvalidXml, "missing_rdf_description", "XMP missing rdf:Description element");
+        return makeError(XmpErrorKind::InvalidXml, "missing_rdf_description", "XMP missing xmpmeta/RDF/Description hierarchy");
     }
 
     std::unordered_map<std::string, std::string> bigTables;
@@ -1499,22 +1568,16 @@ XmpOutcome runImportPipeline(
     std::string uuid;
     std::string presetType;
     std::string processVersion;
+    std::string copyright;
 
     pugi::xml_node lookNode;
     for (pugi::xml_node desc : descriptions) {
-        // Skip nested Descriptions inside crs:Look/crs:Parameters in top-level scan
-        bool insideLook = false;
-        for (pugi::xml_node p = desc.parent(); p; p = p.parent()) {
-            if (isCrsName(p.name(), crsPrefixes) && localNameOf(p.name()) == "Look") {
-                insideLook = true;
-                break;
-            }
-        }
-        if (insideLook) continue;
-
         for (pugi::xml_node c = desc.first_child(); c; c = c.next_sibling()) {
             if (isCrsName(c.name(), crsPrefixes) && localNameOf(c.name()) == "Look") {
                 lookNode = c;
+            }
+            if (std::string_view(c.name()) == "dc:rights" && copyright.empty()) {
+                copyright = readAltOrSeqText(c);
             }
         }
         collectDescriptionAttributesAndChildren(desc, crsPrefixes, paramEntries);
@@ -1527,6 +1590,7 @@ XmpOutcome runImportPipeline(
         else if (key == "UUID" && uuid.empty()) uuid = val;
         else if (key == "PresetType" && presetType.empty()) presetType = val;
         else if (key == "ProcessVersion" && processVersion.empty()) processVersion = val;
+        else if (key == "Copyright" && copyright.empty()) copyright = val;
         else if (key == "SupportsAmount") {
             bool b = false;
             if (parseBoolStrict(val, b)) profile.supportsAmount = b;
@@ -1684,6 +1748,13 @@ XmpOutcome runImportPipeline(
 
     Json values = Json::object();
     Json skippedItems = Json::array();
+    Json warnings = Json::array();
+    std::set<std::string> warningSet;
+    auto addWarning = [&](const std::string& msg) {
+        if (warningSet.insert(msg).second) {
+            warnings.push_back(msg);
+        }
+    };
     std::set<std::string> skippedKeys;
     auto addSkipped = [&](const std::string& key, const std::string& reason, const std::string& detail) {
         const std::string fullKey = "crs:" + key;
@@ -1697,7 +1768,22 @@ XmpOutcome runImportPipeline(
     };
 
     if (lookHasNonInlineRef) {
-        addSkipped("Look", "unsupported_feature", "External or look-without-table crs:Look reference cannot be resolved without embedded RGBTable/LookTable");
+        addSkipped("Look", "unsupported_adaptive_or_proprietary", "External or look-without-table crs:Look reference cannot be resolved without embedded RGBTable/LookTable");
+    }
+
+    if (isEnhancedProfile && !lookParamEntries.empty()) {
+        bool hasCompanionParams = false;
+        for (const auto& pe : lookParamEntries) {
+            if (pe.key != "ProcessVersion" && pe.key != "LookTable" && pe.key != "RGBTable" &&
+                pe.key != "Name" && pe.key != "Group" && pe.key != "UUID" &&
+                pe.key != "Version" && pe.key != "HasSettings") {
+                hasCompanionParams = true;
+                break;
+            }
+        }
+        if (hasCompanionParams) {
+            addWarning("Enhanced Profile companion crs:Parameters adjustments are not baked into the standalone .cube LUT");
+        }
     }
 
     // Collect keyed scalar and list maps (last wins if duplicate in Description)
@@ -1725,7 +1811,7 @@ XmpOutcome runImportPipeline(
     // Scalar numeric direct mappings
     double num = 0.0;
     if (hasNonZeroNumber("Exposure2012", num)) {
-        values["light.exposure"] = std::clamp(num, -20.0, 20.0);
+        values["light.exposure"] = std::clamp(num, -5.0, 5.0);
     }
     if (hasNonZeroNumber("Contrast2012", num)) {
         values["light.contrast"] = 1.0 + std::clamp(num, -100.0, 100.0) / 100.0;
@@ -1759,29 +1845,36 @@ XmpOutcome runImportPipeline(
         values["color.saturation"] = 1.0 + std::clamp(num, -100.0, 100.0) / 100.0;
     }
 
-    // White balance
+    // White balance & relative WB
+    if (hasNonZeroNumber("IncrementalTemperature", num) && num != 0.0) {
+        addSkipped("IncrementalTemperature", "unsupported_relative_wb", "Non-zero relative IncrementalTemperature is not mapped");
+    }
+    if (hasNonZeroNumber("IncrementalTint", num) && num != 0.0) {
+        addSkipped("IncrementalTint", "unsupported_relative_wb", "Non-zero relative IncrementalTint is not mapped");
+    }
     {
         const auto wbIt = scalarMap.find("WhiteBalance");
         const bool hasTemp = scalarMap.count("Temperature") > 0;
         const bool hasTint = scalarMap.count("Tint") > 0;
         const std::string wbStr = (wbIt != scalarMap.end()) ? asciiLower(wbIt->second) : std::string{};
         if (wbStr == "as shot") {
-            values["color.white_balance.mode"] = "camera";
-            values["color.white_balance.temperature_kelvin"] = nullptr;
-            values["color.white_balance.tint"] = nullptr;
-        } else if (hasTemp || hasTint) {
+            // Per SPEC_845.md §5.2: omit color.white_balance.* on As Shot.
+        } else if (!wbStr.empty() && wbStr != "custom") {
+            addSkipped("WhiteBalance", "unsupported_named_white_balance", "Named WhiteBalance '" + wbIt->second + "' is not mapped into Kelvin/Tint");
+        } else if (wbStr == "custom" && !hasTemp) {
+            addSkipped("WhiteBalance", "incomplete_xmp_white_balance", "WhiteBalance='Custom' requires Temperature");
+        } else if (hasTemp) {
             double temp = 6500.0;
             double tint = 0.0;
-            bool ok = true;
-            if (hasTemp && !hasNonZeroNumber("Temperature", temp)) ok = false;
+            bool ok = hasNonZeroNumber("Temperature", temp);
             if (hasTint && !hasNonZeroNumber("Tint", tint)) ok = false;
             if (ok) {
                 values["color.white_balance.mode"] = "temperature";
                 values["color.white_balance.temperature_kelvin"] = std::clamp(temp, 2000.0, 50000.0);
                 values["color.white_balance.tint"] = std::clamp(tint, -150.0, 150.0);
             }
-        } else if (!wbStr.empty() && wbStr != "custom") {
-            addSkipped("WhiteBalance", "unsupported_feature", "Named non-numeric WhiteBalance '" + wbIt->second + "' without Temperature/Tint");
+        } else if (hasTint) {
+            addSkipped("Tint", "incomplete_xmp_white_balance", "Tint without Temperature cannot establish Kelvin white balance");
         }
     }
 
@@ -1893,11 +1986,14 @@ XmpOutcome runImportPipeline(
     {
         Json curveObj;
         bool hasCompositeCurve = false;
+        bool curveApprox = false;
         if (const auto it = listMap.find("ToneCurvePV2012"); it != listMap.end()) {
-            if (!parseCurvePoints(it->second, curveObj)) {
-                addSkipped("ToneCurvePV2012", "unsupported_value", "Invalid or >33-point ToneCurvePV2012 sequence");
-            } else {
+            bool approx = false;
+            if (!parseCurvePoints(it->second, curveObj, approx)) {
+                addSkipped("ToneCurvePV2012", "unsupported_value", "Invalid ToneCurvePV2012 sequence");
+            } else if (!isIdentityCurveObj(curveObj)) {
                 hasCompositeCurve = true;
+                curveApprox |= approx;
             }
         }
         Json channels = Json::object();
@@ -1909,10 +2005,12 @@ XmpOutcome runImportPipeline(
         for (const auto& cc : kCurveChannels) {
             if (const auto it = listMap.find(cc.first); it != listMap.end()) {
                 Json chObj;
-                if (!parseCurvePoints(it->second, chObj)) {
-                    addSkipped(cc.first, "unsupported_value", "Invalid or >33-point channel curve sequence");
-                } else {
+                bool approx = false;
+                if (!parseCurvePoints(it->second, chObj, approx)) {
+                    addSkipped(cc.first, "unsupported_value", "Invalid channel curve sequence");
+                } else if (!isIdentityCurveObj(chObj)) {
                     channels[cc.second] = std::move(chObj);
+                    curveApprox |= approx;
                 }
             }
         }
@@ -1931,6 +2029,9 @@ XmpOutcome runImportPipeline(
         if (hasCompositeCurve) {
             values["light.curve"] = std::move(curveObj);
         }
+        if (curveApprox) {
+            addWarning("ToneCurvePV2012 adjusted (approximate: >33-point decimation or monotone overshoot clamping)");
+        }
     }
     {
         double ph = 0.0, pl = 0.0, pd = 0.0, ps = 0.0;
@@ -1940,14 +2041,20 @@ XmpOutcome runImportPipeline(
         if (hasNonZeroNumber("ParametricLights", num)) { pl = std::clamp(num, -100.0, 100.0); hasParam = true; }
         if (hasNonZeroNumber("ParametricDarks", num)) { pd = std::clamp(num, -100.0, 100.0); hasParam = true; }
         if (hasNonZeroNumber("ParametricShadows", num)) { ps = std::clamp(num, -100.0, 100.0); hasParam = true; }
-        if (hasNonZeroNumber("ParametricShadowSplit", num)) { sShadow = std::clamp(num / 100.0, 0.05, 0.90); hasParam = true; }
-        if (hasNonZeroNumber("ParametricMidtoneSplit", num)) { sMid = std::clamp(num / 100.0, 0.10, 0.95); hasParam = true; }
-        if (hasNonZeroNumber("ParametricHighlightSplit", num)) { sHigh = std::clamp(num / 100.0, 0.15, 0.98); hasParam = true; }
+        if (hasNonZeroNumber("ParametricShadowSplit", num)) { sShadow = std::clamp(num / 100.0, 0.05, 0.45); hasParam = true; }
+        if (hasNonZeroNumber("ParametricMidtoneSplit", num)) { sMid = std::clamp(num / 100.0, 0.25, 0.75); hasParam = true; }
+        if (hasNonZeroNumber("ParametricHighlightSplit", num)) { sHigh = std::clamp(num / 100.0, 0.55, 0.95); hasParam = true; }
         if (hasParam) {
-            if (!(sShadow < sMid && sMid < sHigh)) {
-                sShadow = 0.25;
-                sMid = 0.50;
-                sHigh = 0.75;
+            sMid = std::max(sMid, sShadow + 0.02);
+            if (sMid > 0.75) {
+                sMid = 0.75;
+                sShadow = std::min(sShadow, sMid - 0.02);
+            }
+            sHigh = std::max(sHigh, sMid + 0.02);
+            if (sHigh > 0.95) {
+                sHigh = 0.95;
+                sMid = std::min(sMid, sHigh - 0.02);
+                sShadow = std::min(sShadow, sMid - 0.02);
             }
             values["light.curve.parametric"] = {
                 {"highlights", ph},
@@ -1989,7 +2096,11 @@ XmpOutcome runImportPipeline(
 
     // Detail
     if (hasNonZeroNumber("Sharpness", num)) {
-        values["detail.sharpening"] = std::clamp(num / 100.0, 0.0, 2.0);
+        const double sharpnessVal = std::clamp(num, 0.0, 150.0) / 100.0;
+        values["detail.sharpening"] = sharpnessVal;
+        if (sharpnessVal > 0.0) {
+            values["detail.sharpening.luminance_v2"] = true;
+        }
     }
     if (hasNonZeroNumber("SharpenRadius", num)) {
         values["detail.sharpening.radius"] = std::clamp(num, 0.5, 3.0);
@@ -2000,15 +2111,14 @@ XmpOutcome runImportPipeline(
     if (hasNonZeroNumber("SharpenEdgeMasking", num)) {
         values["detail.sharpening.masking"] = std::clamp(num, 0.0, 100.0);
     }
-    if (hasNonZeroNumber("LuminanceSmoothing", num)) {
-        values["detail.denoise.post_rgb"] = std::clamp(num / 100.0, 0.0, 1.0);
+    if (hasNonZeroNumber("LuminanceSmoothing", num) && num != 0.0) {
+        addSkipped("LuminanceSmoothing", "unsupported_geometry_or_denoise", "XMP denoise LuminanceSmoothing is not mapped");
     }
-    if (hasNonZeroNumber("ColorNoiseReduction", num)) {
-        const int mode = (num <= 0.0) ? 0 : (num <= 50.0 ? 1 : 2);
-        values["detail.denoise.chroma_mode"] = mode;
+    if (hasNonZeroNumber("ColorNoiseReduction", num) && num != 0.0) {
+        addSkipped("ColorNoiseReduction", "unsupported_geometry_or_denoise", "XMP denoise ColorNoiseReduction is not mapped");
     }
 
-    // Geometry / Lens defringe & toggles
+    // Lens defringe
     if (hasNonZeroNumber("DefringePurpleAmount", num)) {
         values["geometry.lens.defringe_purple_amount"] = std::clamp(num, 0.0, 20.0);
     }
@@ -2023,19 +2133,23 @@ XmpOutcome runImportPipeline(
         values["geometry.lens.defringe_green_amount"] = std::clamp(num, 0.0, 20.0);
     }
     if (scalarMap.count("DefringeGreenHueLo") || scalarMap.count("DefringeGreenHueHi")) {
-        double lo = 40.0, hi = 60.0;
+        double lo = 30.0, hi = 70.0;
         bool ok = true;
         if (scalarMap.count("DefringeGreenHueLo") && !hasNonZeroNumber("DefringeGreenHueLo", lo)) ok = false;
         if (scalarMap.count("DefringeGreenHueHi") && !hasNonZeroNumber("DefringeGreenHueHi", hi)) ok = false;
         if (ok) values["geometry.lens.defringe_green_hue"] = std::clamp((lo + hi) * 0.5, 0.0, 100.0);
     }
-    if (hasNonZeroNumber("AutoLateralCA", num)) {
-        if (num != 0.0) values["geometry.lens.tca"] = true;
+    if (hasNonZeroNumber("AutoLateralCA", num) && num != 0.0) {
+        addSkipped("AutoLateralCA", "unsupported_geometry_or_denoise", "AutoLateralCA is not mapped into portable presets");
     }
-    if (hasNonZeroNumber("LensProfileEnable", num)) {
-        if (num != 0.0) {
-            values["geometry.lens.distortion"] = true;
-            values["geometry.lens.vignetting"] = true;
+    if (hasNonZeroNumber("LensProfileEnable", num) && num != 0.0) {
+        addSkipped("LensProfileEnable", "unsupported_geometry_or_denoise", "LensProfileEnable is not mapped into portable presets");
+    }
+
+    if (!processVersion.empty()) {
+        double pvNum = 0.0;
+        if (parseDoubleStrict(processVersion, pvNum) && pvNum < 6.7) {
+            addSkipped("ProcessVersion", "unsupported_legacy_process_version", "Legacy ProcessVersion < 6.7 is unsupported");
         }
     }
 
@@ -2047,8 +2161,9 @@ XmpOutcome runImportPipeline(
         "SupportsOutputReferred", "SupportsSceneReferred",
         "CameraModelRestriction", "Copyright", "Name", "ShortName", "SortName",
         "Group", "Description", "CompatibleVersion", "AlreadyApplied",
-        "ToneCurveName2012", "CameraProfile", "CameraProfileDigest",
+        "ToneCurveName2012",
         "WhiteBalance", "Temperature", "Tint",
+        "IncrementalTemperature", "IncrementalTint",
         "Exposure2012", "Contrast2012", "Highlights2012", "Shadows2012",
         "Whites2012", "Blacks2012", "Clarity2012", "Dehaze", "Texture",
         "Vibrance", "Saturation",
@@ -2080,6 +2195,22 @@ XmpOutcome runImportPipeline(
         "PerspectiveRotate", "PerspectiveScale", "PerspectiveAspect",
         "PerspectiveX", "PerspectiveY",
     };
+    static const std::unordered_set<std::string> kLegacyPvKeys = {
+        "Exposure", "Recovery", "FillLight", "Blacks", "Brightness", "Contrast",
+        "Clarity", "ToneCurve", "ToneCurveName",
+    };
+    static const std::unordered_set<std::string> kCameraProfileKeys = {
+        "CameraProfile", "CameraProfileDigest", "RawFileName",
+    };
+    static const std::unordered_set<std::string> kLocalOrMaskKeys = {
+        "MaskGroupBasedCorrections", "PaintBasedCorrections",
+        "GradientBasedCorrections", "CircularGradientBasedCorrections",
+        "RetouchAreas",
+    };
+    static const std::unordered_set<std::string> kAdaptiveOrProprietaryKeys = {
+        "LensBlur", "HDREditMode", "HDRMaxValue", "ToneMapStrength",
+        "OverrideLookVignette",
+    };
 
     for (const auto& entry : allParamCandidates) {
         if (entry.key == "Look" || entry.key == "LookTable" || entry.key == "RGBTable") continue;
@@ -2089,7 +2220,45 @@ XmpOutcome runImportPipeline(
             entry.key.rfind("GrayMixer", 0) == 0) {
             continue;
         }
+        if (entry.key == "PostCropVignetteStyle") {
+            if (entry.scalarValue != "1") {
+                addSkipped(entry.key, "unsupported_vignette_style", "Only PostCropVignetteStyle='1' is supported");
+            }
+            continue;
+        }
         if (kMetadataOnlyKeys.count(entry.key) > 0) continue;
+        if (kCameraProfileKeys.count(entry.key) > 0) {
+            addSkipped(entry.key, "unsupported_adobe_camera_profile", "Adobe CameraProfile metadata is not mapped");
+            continue;
+        }
+        if (entry.key == "PointColors") {
+            addSkipped(entry.key, "unsupported_point_color_encoding", "Adobe PointColors encoding is not mapped");
+            continue;
+        }
+        if (kLocalOrMaskKeys.count(entry.key) > 0 || entry.key.rfind("Mask", 0) == 0) {
+            addSkipped(entry.key, "unsupported_local_or_ai_mask", "Local masks, AI masks, and retouch corrections are not mapped");
+            continue;
+        }
+        if (kAdaptiveOrProprietaryKeys.count(entry.key) > 0 ||
+            entry.key.rfind("EnableHDR", 0) == 0 ||
+            entry.key.rfind("Adaptive", 0) == 0) {
+            addSkipped(entry.key, "unsupported_adaptive_or_proprietary", "Adaptive or proprietary Adobe feature is not mapped");
+            continue;
+        }
+        if (kLegacyPvKeys.count(entry.key) > 0) {
+            addSkipped(entry.key, "unsupported_legacy_process_version", "Legacy PV2003/PV2010 tone/curve setting is not mapped");
+            continue;
+        }
+        if (entry.key.rfind("LensProfile", 0) == 0 ||
+            entry.key.rfind("LensManualDistortion", 0) == 0 ||
+            entry.key == "Defringe" ||
+            entry.key == "ChromaticAberrationB" ||
+            entry.key == "ChromaticAberrationR" ||
+            entry.key == "VignetteAmount" ||
+            entry.key == "VignetteMidpoint") {
+            addSkipped(entry.key, "unsupported_geometry_or_denoise", "Adobe lens/geometry/denoise setting is not mapped");
+            continue;
+        }
         if (kGeometrySkippedKeys.count(entry.key) > 0) {
             if (entry.key == "HasCrop") {
                 bool hc = false;
@@ -2098,12 +2267,7 @@ XmpOutcome runImportPipeline(
             addSkipped(entry.key, "non_transferable_geometry", "Geometry/crop XMP setting is not mapped into portable presets");
             continue;
         }
-        addSkipped(entry.key, "unsupported_feature", "Unsupported or unmapped Adobe Camera Raw XMP setting");
-    }
-
-    // Legacy PV2003/PV2010 ToneCurve
-    if (listMap.count("ToneCurve") > 0) {
-        addSkipped("ToneCurve", "unsupported_feature", "Legacy PV2003/PV2010 ToneCurve is not mapped (only ToneCurvePV2012)");
+        addSkipped(entry.key, "unsupported_xmp_tag", "Unsupported or unmapped Adobe Camera Raw XMP tag");
     }
 
     // Determine XMP kind
@@ -2137,6 +2301,11 @@ XmpOutcome runImportPipeline(
 
     Json presetPayload = nullptr;
     if (!values.empty()) {
+        const bool payloadIsRaw = values.contains("color.white_balance.mode") &&
+                                  values.at("color.white_balance.mode") == "temperature";
+        if (payloadIsRaw) {
+            addWarning("RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target");
+        }
         const std::string ident = !sourceName.empty()
             ? sourceName
             : (!uuid.empty() ? ("xmp:" + uuid) : "xmp-import");
@@ -2145,8 +2314,8 @@ XmpOutcome runImportPipeline(
             {"scope_version", 1},
             {"source", {
                 {"identifier", ident},
-                {"is_raw", true},
-                {"processing_version", 4},
+                {"is_raw", payloadIsRaw},
+                {"processing_version", 3},
             }},
             {"values", values},
         };
@@ -2163,10 +2332,12 @@ XmpOutcome runImportPipeline(
         {"profile_name", profile.profileName.empty() ? Json(nullptr) : Json(profile.profileName)},
         {"group", profile.groupName.empty() ? Json(nullptr) : Json(profile.groupName)},
         {"uuid", uuid.empty() ? Json(nullptr) : Json(uuid)},
+        {"copyright", copyright.empty() ? Json(nullptr) : Json(copyright)},
         {"preset_type", presetType.empty() ? Json(nullptr) : Json(presetType)},
         {"process_version", processVersion.empty() ? Json(nullptr) : Json(processVersion)},
         {"supports_amount", profile.supportsAmount},
         {"supports_monochrome", profile.supportsMonochrome},
+        {"default_amount", profile.lookAmount},
         {"has_look_table", profile.hasLookTable},
         {"has_rgb_table", profile.hasRgbTable},
         {"look_table", profile.hasLookTable ? Json{
@@ -2192,6 +2363,7 @@ XmpOutcome runImportPipeline(
         {"preset_payload", std::move(presetPayload)},
         {"mapped_fields", std::move(mappedFields)},
         {"skipped_items", std::move(skippedItems)},
+        {"warnings", std::move(warnings)},
         {"sidecar_written", false},
     };
 

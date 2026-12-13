@@ -1,7 +1,9 @@
+include_guard(GLOBAL)
+
 if(NOT TARGET rawlab_pugixml)
     set(_pugixml_dir "${CMAKE_CURRENT_LIST_DIR}/../third_party/pugixml")
 
-    add_library(rawlab_pugixml STATIC
+    add_library(rawlab_pugixml OBJECT
         "${_pugixml_dir}/pugixml.cpp"
     )
     target_include_directories(rawlab_pugixml PUBLIC "${_pugixml_dir}")

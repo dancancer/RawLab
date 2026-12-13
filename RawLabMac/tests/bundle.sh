@@ -4,6 +4,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cmp "$ROOT/Shared/master-recipes.json" "${1:-$ROOT/build/RawLab Mac.app}/Contents/Resources/master-recipes.json"
 APP="${1:-$ROOT/build/RawLab Mac.app}"
 cmp "$ROOT/lutools/third_party/nlohmann/LICENSE.MIT" "$APP/Contents/Resources/Licenses/nlohmann-JSON-MIT.txt"
+cmp "$ROOT/lutools/third_party/pugixml/LICENSE.md" "$APP/Contents/Resources/Licenses/pugixml/LICENSE.md"
 for name in README.md LICENSE.LGPL-2.1; do
     cmp "$ROOT/lutools/third_party/nikon_he/$name" "$APP/Contents/Resources/Licenses/nikon-he/$name"
 done

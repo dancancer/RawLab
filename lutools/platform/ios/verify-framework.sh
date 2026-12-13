@@ -70,6 +70,9 @@ for slice in ios-arm64 ios-arm64_x86_64-simulator; do
         probe_proraw decode_proraw export_proraw render export_jpeg export_jpeg_with_session export_heif_with_session export_sdr export_sdr_with_session export_stream export_tiled release_pair; do
         nm -gU "$binary" | grep -E " _sony2fuji_hdr_${symbol}$" >/dev/null
     done
+    for symbol in inspect_file inspect_bytes convert_enhanced_profile_file convert_enhanced_profile_bytes; do
+        nm -gU "$binary" | grep -E " _sony2fuji_xmp_${symbol}$" >/dev/null
+    done
     for header in sony2fuji_c.h sony2fuji_hdr.h; do
         cmp "$ROOT/include/sony2fuji/ffi/$header" "$(dirname "$binary")/Headers/$header"
     done

@@ -821,28 +821,33 @@ class CliAdapter:
         folder: Path | None = None
         try:
             source = self._read_path(xmp_path)
-            args = ["--import-xmp", str(source.canonical), "--json"]
+            args = ["--import-xmp", str(source.lexical), "--json"]
             output = None
             staged: Path | None = None
             if output_look_path is not None:
                 output = self._output_path(output_look_path)
+                if output.lexical.is_symlink():
+                    raise AdapterError(f"Output look path cannot be a symbolic link: {output.lexical}", "output_io_error")
                 if output.lexical.exists() and not overwrite:
                     raise AdapterError(f"Output look file already exists: {output.lexical}", "output_io_error")
-                folder = _private_temp_dir("rawlab_xmp_")
+                folder = Path(tempfile.mkdtemp(prefix=".rawlab-mcp-", dir=output.canonical.parent))
                 staged = folder / "look.cube"
                 args.extend(["--output-look", str(staged)])
                 if overwrite:
                     args.append("--overwrite")
-            result = await self._run(args, command=command)
+            result = await self._run(command, args)
             if not result.ok:
                 return result
             if output is not None and staged is not None:
                 if not staged.is_file() or staged.is_symlink():
                     raise AdapterError("CLI did not produce the expected output look file", "output_io_error")
                 current_output = self._output_path(output.lexical)
-                if current_output.canonical != output.canonical:
+                if current_output.canonical != output.canonical or output.lexical.is_symlink():
                     raise AdapterError("Output directory changed during XMP conversion", "output_io_error")
-                await _publish(staged, output.lexical)
+                if overwrite and output.lexical.exists():
+                    os.replace(staged, output.lexical)
+                else:
+                    await _publish(staged, output.lexical)
                 return Envelope(command, True, {**result.result, "output_look_path": str(output.lexical)})
             return result
         except AdapterError as e:
@@ -861,8 +866,8 @@ class CliAdapter:
         *,
         xmp_path: str,
         name: str | None = None,
-        is_raw: bool = True,
-        processing_version: int = 4,
+        is_raw: bool | None = None,
+        processing_version: int | None = None,
         overwrite: bool = False,
     ) -> Envelope:
         command = "import_xmp_preset"
@@ -880,6 +885,13 @@ class CliAdapter:
                     command,
                     AdapterError("XMP file contains no mappable parametric preset values", "invalid_argument"),
                 )
+            source_meta = payload.get("source") if isinstance(payload.get("source"), dict) else {}
+            resolved_is_raw = bool(source_meta.get("is_raw", False)) if is_raw is None else is_raw
+            resolved_processing_version = (
+                int(source_meta.get("processing_version", 3))
+                if processing_version is None
+                else processing_version
+            )
             profile_name = inspect_res.result.get("profile_name")
             resolved_name = (name or "").strip() or (
                 profile_name.strip() if isinstance(profile_name, str) and profile_name.strip() else Path(xmp_path).stem
@@ -889,8 +901,8 @@ class CliAdapter:
                 data_dir=data_dir,
                 name=resolved_name,
                 values=payload["values"],
-                is_raw=is_raw,
-                processing_version=processing_version,
+                is_raw=resolved_is_raw,
+                processing_version=resolved_processing_version,
                 overwrite=overwrite,
                 cli_runner=self._run,
             )
