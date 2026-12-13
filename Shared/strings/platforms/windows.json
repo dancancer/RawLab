@@ -100,6 +100,14 @@
       "formats": [],
       "source": "AI 降噪已取消。"
     },
+    "AI 降噪开启时不生效。": {
+      "formats": [],
+      "source": "AI 降噪开启时不生效。"
+    },
+    "RAW 细节优化": {
+      "formats": [],
+      "source": "RAW 细节优化"
+    },
     "AI 降噪强度": {
       "formats": [],
       "source": "AI 降噪强度"
@@ -1469,6 +1477,14 @@
     "处理 v3": {
       "formats": [],
       "source": "处理 v3"
+    },
+    "处理 v4": {
+      "formats": [],
+      "source": "处理 v4"
+    },
+    "恢复镜头和传感器损失的细节，让焦内更清晰。": {
+      "formats": [],
+      "source": "恢复镜头和传感器损失的细节，让焦内更清晰。"
     },
     "处理版本": {
       "formats": [],

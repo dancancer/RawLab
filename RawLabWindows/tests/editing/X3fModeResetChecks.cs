@@ -419,7 +419,7 @@ internal static class X3fModeResetChecks
             session.AdoptExternalProcessingMigration(committedMigrate);
 
             var receipt = store.ReadProcessingMigration(migrateX3f);
-            Check(committedMigrate.Edit!.Settings.Processing == ProcessingIdentity.Current &&
+            Check(committedMigrate.Edit!.Settings.Processing == ProcessingIdentity.V3 &&
                   committedMigrate.Edit.Settings.X3fMode == X3fMode.Normal &&
                   !committedMigrate.Edit.Settings.AIDenoiseEnabled &&
                   !committedMigrate.Edit.Settings.Lens!.Enabled &&

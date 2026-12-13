@@ -2,8 +2,8 @@ namespace RawLab.Windows;
 
 internal static class NeutralReference
 {
-    internal static bool Matches(NeutralReferenceKey? reference,OriginalIdentity? source,ProcessingIdentity processing,GeometrySettings geometry,LensSettings lens,int edge=640,bool hdr=false,X3fMode x3fMode=X3fMode.Normal,HDRCameraDevelopmentSettings? hdrCamera=null)=>
-        reference!=null && source!=null && reference.Source.SameFile(source) && reference.Processing==processing && reference.Geometry==geometry && reference.Lens==lens && reference.Edge==edge && reference.HDR==hdr && reference.X3fMode==x3fMode && reference.HDRCamera==hdrCamera;
+    internal static bool Matches(NeutralReferenceKey? reference,OriginalIdentity? source,ProcessingIdentity processing,GeometrySettings geometry,LensSettings lens,int edge=640,bool hdr=false,X3fMode x3fMode=X3fMode.Normal,HDRCameraDevelopmentSettings? hdrCamera=null,bool rawDetail=true)=>
+        reference!=null && source!=null && reference.Source.SameFile(source) && reference.Processing==processing && reference.RawDetail==rawDetail && reference.Geometry==geometry && reference.Lens==lens && reference.Edge==edge && reference.HDR==hdr && reference.X3fMode==x3fMode && reference.HDRCamera==hdrCamera;
     internal static HDRCameraDevelopmentSettings? HDRCameraSettings(HDRSettings? settings)
     {
         var camera = settings?.CameraSettings;
@@ -13,7 +13,7 @@ internal static class NeutralReference
     }
     internal static Adjustments Settings(string path,Adjustments committed)
     {
-        var result = PhotoInput.PrepareInputSettings(path, new Adjustments { Lens = committed.Lens, Processing = committed.Processing, X3fMode = committed.X3fMode });
+        var result = PhotoInput.PrepareInputSettings(path, new Adjustments { Lens = committed.Lens, Processing = committed.Processing, RawDetail = committed.RawDetail, X3fMode = committed.X3fMode });
         if (committed.HDR is { } hdr)
         {
             result.HDR = hdr.Reset() with { Mode = hdr.Mode,
@@ -85,4 +85,4 @@ internal static class PhotoViewProjection
 }
 
 internal sealed record NeutralReferenceKey(OriginalIdentity Source,bool Raster,ProcessingIdentity Processing,
-    GeometrySettings Geometry,LensSettings Lens,int Edge,bool HDR=false,X3fMode X3fMode=X3fMode.Normal,HDRCameraDevelopmentSettings? HDRCamera=null);
+    GeometrySettings Geometry,LensSettings Lens,int Edge,bool HDR=false,X3fMode X3fMode=X3fMode.Normal,HDRCameraDevelopmentSettings? HDRCamera=null,bool RawDetail=true);

@@ -231,7 +231,8 @@ internal sealed class PreviewRenderCoordinator : IDisposable
             RenderEdge(interacting),
             settings.IsHDREditing,
             settings.X3fMode,
-            NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null));
+            NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null),
+            file != null && !PhotoInput.IsRaster(file) && settings.Processing.Version == 4 ? settings.RawDetail : true);
 
     internal RenderEngine CreateRenderEngine(
         AppPaths appPaths,
@@ -585,16 +586,18 @@ internal sealed class PreviewRenderCoordinator : IDisposable
         var openRevision = host.GetOpenRevision();
         var source = CurrentViewSource(file, openRevision);
         var sourceGeneration = viewSourceState.Generation;
+        var isRaster = PhotoInput.IsRaster(file);
         var referenceKey = source == null ? null : new NeutralReferenceKey(
             source,
-            PhotoInput.IsRaster(file),
+            isRaster,
             previewSettings.Processing,
             previewSettings.Geometry,
             previewSettings.Lens,
             RenderEdge(proxy),
             previewSettings.IsHDREditing,
             previewSettings.X3fMode,
-            NeutralReference.HDRCameraSettings(previewSettings.IsHDREditing ? previewSettings.HDR : null));
+            NeutralReference.HDRCameraSettings(previewSettings.IsHDREditing ? previewSettings.HDR : null),
+            !isRaster && previewSettings.Processing.Version == 4 ? previewSettings.RawDetail : true);
         if (referenceKey == null ? acceptedReference != null : acceptedReference != referenceKey)
         {
             neutralResult = null;
@@ -814,16 +817,19 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                     {
                         var frameSource = effectiveSource!;
                         result = rendered;
+                        var workIsRaster = PhotoInput.IsRaster(work.File);
+                        var workRawDetail = !workIsRaster && work.Settings.Processing.Version == 4 ? work.Settings.RawDetail : true;
                         acceptedAfter = new(
                             frameSource,
-                            PhotoInput.IsRaster(work.File),
+                            workIsRaster,
                             work.Settings.Processing,
                             work.Settings.Geometry,
                             work.Settings.Lens,
                             work.Edge,
                             work.Settings.IsHDREditing,
                             work.Settings.X3fMode,
-                            NeutralReference.HDRCameraSettings(work.Settings.IsHDREditing ? work.Settings.HDR : null));
+                            NeutralReference.HDRCameraSettings(work.Settings.IsHDREditing ? work.Settings.HDR : null),
+                            workRawDetail);
                         // HDR camera rendering has no legacy RAW WB result. Keep the
                         // dormant SDR AsShot calibration intact across HDR previews.
                         if (!host.IsTransformActive() && rendered.WhiteBalance is { } whiteBalance)
@@ -850,14 +856,15 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                             neutralRevision = currentOpenRevision;
                             acceptedReference = new(
                                 frameSource,
-                                PhotoInput.IsRaster(work.File),
+                                workIsRaster,
                                 work.Settings.Processing,
                                 work.Settings.Geometry,
                                 work.Settings.Lens,
                                 work.Edge,
                                 work.Settings.IsHDREditing,
                                 work.Settings.X3fMode,
-                                NeutralReference.HDRCameraSettings(work.Settings.IsHDREditing ? work.Settings.HDR : null));
+                                NeutralReference.HDRCameraSettings(work.Settings.IsHDREditing ? work.Settings.HDR : null),
+                                workRawDetail);
                         }
                         else if (work.Source == null || !work.Source.SameFile(frameSource))
                         {

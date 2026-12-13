@@ -444,7 +444,11 @@
                     </StackPanel>
                     <StackPanel x:Name="SdrProcessingPanel">
                       <TextBlock Text="{DynamicResource '处理版本'}" Margin="0,0,0,4"/>
-                      <ComboBox x:Name="ProcessingVersion" SelectedIndex="2" SelectionChanged="ProcessingVersionChanged" AutomationProperties.Name="{DynamicResource '处理版本'}"><ComboBoxItem Content="{DynamicResource '处理 v1（旧版）'}"/><ComboBoxItem Content="{DynamicResource '处理 v2'}"/><ComboBoxItem Content="{DynamicResource '处理 v3'}"/></ComboBox>
+                      <ComboBox x:Name="ProcessingVersion" SelectedIndex="3" SelectionChanged="ProcessingVersionChanged" AutomationProperties.Name="{DynamicResource '处理版本'}" AutomationProperties.AutomationId="processing.version"><ComboBoxItem Content="{DynamicResource '处理 v1（旧版）'}"/><ComboBoxItem Content="{DynamicResource '处理 v2'}"/><ComboBoxItem Content="{DynamicResource '处理 v3'}"/><ComboBoxItem Content="{DynamicResource '处理 v4'}"/></ComboBox>
+                      <StackPanel x:Name="RawDetailPanel" Visibility="Collapsed" Margin="0,8,0,0">
+                        <CheckBox x:Name="RawDetailCheck" Content="{DynamicResource 'RAW 细节优化'}" Click="RawDetailClicked" AutomationProperties.Name="{DynamicResource 'RAW 细节优化'}" AutomationProperties.AutomationId="processing.rawDetail"/>
+                        <TextBlock x:Name="RawDetailCaption" Foreground="{DynamicResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap" AutomationProperties.AutomationId="processing.rawDetail.caption"/>
+                      </StackPanel>
                       <TextBlock x:Name="ProcessingMigrationState" Foreground="{DynamicResource Muted}" Margin="0,8,0,0" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
                       <Button x:Name="RollbackProcessingMigrationButton" Content="{DynamicResource '回到迁移前'}" Click="RollbackProcessingMigrationClicked" Margin="0,8,0,0" Padding="8,3" Style="{StaticResource QuietButton}" Visibility="Collapsed"/>
                       <StackPanel x:Name="X3fSettingsPanel" Visibility="Collapsed">

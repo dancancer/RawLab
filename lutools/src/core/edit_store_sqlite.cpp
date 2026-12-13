@@ -749,6 +749,9 @@ bool isSupportedWindowsSettings(const Json& settings) {
             return false;
         }
     }
+    if (settings.contains("RawDetail") && !settings.at("RawDetail").is_boolean()) {
+        return false;
+    }
     if (settings.contains("Values")) {
         const Json& vals = settings.at("Values");
         if (!vals.is_array() || vals.size() != 10) return false;
@@ -976,6 +979,15 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
         {"whiteBalanceMode", canonicalWbMode(inSettings.value("CameraWhiteBalance", Json(true)))},
     };
     if (inSettings.contains("Processing")) s["processing"] = inSettings.at("Processing");
+    if (inSettings.contains("RawDetail") && inSettings.at("RawDetail").is_boolean()) {
+        const bool isV4 = inSettings.contains("Processing") && inSettings.at("Processing").is_object() &&
+            inSettings.at("Processing").contains("version") &&
+            inSettings.at("Processing").at("version").is_number_integer() &&
+            inSettings.at("Processing").at("version").get<int>() == 4;
+        if (isV4 && !inSettings.at("RawDetail").get<bool>()) {
+            s["rawDetail"] = false;
+        }
+    }
     if (inSettings.contains("X3fMode")) s["x3fMode"] = inSettings.at("X3fMode");
     if (inSettings.contains("AIDenoiseEnabled")) s["aiDenoiseEnabled"] = inSettings.at("AIDenoiseEnabled");
     if (inSettings.contains("AIDenoiseBlend")) s["aiDenoiseBlend"] = inSettings.at("AIDenoiseBlend");
@@ -1117,7 +1129,7 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
         "Values", "ExposureMode", "CameraWhiteBalance", "AsShotTemperature", "AsShotTint",
         "Denoise", "Effects", "DisplayChromaDenoise", "Hsl", "MasterRecipeID",
         "MasterRecipeSettingsVersion", "Lens", "Geometry", "HDR", "SettingsVersion",
-        "Processing", "X3fMode", "AIDenoiseEnabled", "AIDenoiseBlend", "AIDenoiseMode", "hdrCameraAI",
+        "Processing", "RawDetail", "X3fMode", "AIDenoiseEnabled", "AIDenoiseBlend", "AIDenoiseMode", "hdrCameraAI",
         "ToneControls", "Atmosphere", "ColorGrading", "Curve", "CameraCalibration",
         "PointColor", "SelectiveColor", "BwMixer", "SharpenV2", "FilmOptics",
         "OpticalDiffusion", "FilmEmulsion", "LocalMasks", "SpotHeal", "SchemaVersion",
@@ -1576,6 +1588,7 @@ Json buildWindowsFallbackRecordFromCanonical(const Json& idJ, const Json& stJ) {
             winSettings["MasterRecipeSettingsVersion"] = inSettings.at("masterRecipeSettingsVersion");
         }
         if (inSettings.contains("processing")) winSettings["Processing"] = inSettings.at("processing");
+        if (inSettings.contains("rawDetail")) winSettings["RawDetail"] = inSettings.at("rawDetail");
         if (inSettings.contains("x3fMode")) winSettings["X3fMode"] = inSettings.at("x3fMode");
         if (inSettings.contains("aiDenoiseEnabled")) winSettings["AIDenoiseEnabled"] = inSettings.at("aiDenoiseEnabled");
         if (inSettings.contains("aiDenoiseBlend")) winSettings["AIDenoiseBlend"] = inSettings.at("aiDenoiseBlend");

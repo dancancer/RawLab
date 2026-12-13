@@ -53,6 +53,7 @@ internal static class ParamsBinaryTlv
         JpegQuality = 0x0008,
         OutputLongEdge = 0x0009,
         OutputSharpening = 0x000A,
+        RawDetail = 0x000B,
 
         // 0x0100-0x011F: Looks & Master Recipe
         LookPath = 0x0100,
@@ -242,6 +243,7 @@ internal static class ParamsBinaryTlv
     {
         var raw = (ushort)tag;
         return tag == Tag.ProcessingVersion ||
+               tag == Tag.RawDetail ||
                tag == Tag.X3fMode ||
                tag == Tag.RasterInput ||
                (raw >= 0x0102 && raw <= 0x0107) ||
@@ -731,6 +733,7 @@ internal static class ParamsBinaryTlv
     internal sealed record SdrSnapshot(
         uint SchemaVersion,
         uint ProcessingVersion,
+        uint RawDetail,
         uint X3fMode,
         bool RasterInput,
         string? LookPath,
@@ -867,8 +870,9 @@ internal static class ParamsBinaryTlv
                 !bwMixer.IsDefault || !sharpenV2.IsDefault || !filmOptics.IsDefault ||
                 atmosphere.Texture != 0 || effects.GrainToneCurve != RawLab.Windows.GrainToneCurve.Legacy ||
                 effects.GrainFormatPreset != RawLab.Windows.GrainFormatPreset.Custom || settings.Lens.HasDefringeSettings;
+            var rawDetailOff = !isRaster && processingVersion == 4 && !settings.RawDetail;
             var hasV22Features = !localMasks.IsDefault || !spotHeal.IsDefault;
-            uint schemaVersion = hasV22Features ? 22u : hasV14Features ? 20u : curve.HasFreeEndpointX ? 18u : hasV12Features ? 17u : (isRaster ? 5u : 7u);
+            uint schemaVersion = rawDetailOff ? 23u : hasV22Features ? 22u : hasV14Features ? 20u : curve.HasFreeEndpointX ? 18u : hasV12Features ? 17u : (isRaster ? 5u : 7u);
 
             uint exposureMode = isRaster
                 ? 2u
@@ -942,6 +946,7 @@ internal static class ParamsBinaryTlv
             return new SdrSnapshot(
                 SchemaVersion: schemaVersion,
                 ProcessingVersion: processingVersion,
+                RawDetail: rawDetailOff ? 0u : 1u,
                 X3fMode: isRaster ? 0u : (uint)settings.X3fMode,
                 RasterInput: isRaster,
                 LookPath: lookNorm,
@@ -1056,6 +1061,7 @@ internal static class ParamsBinaryTlv
             var fb = new FrameBuilder(FrameOp.FullSnapshot, FrameMode.Sdr);
             fb.AddU32(Tag.SchemaVersion, SchemaVersion);
             fb.AddU32(Tag.ProcessingVersion, ProcessingVersion);
+            if (RawDetail == 0u) fb.AddU32(Tag.RawDetail, RawDetail);
             fb.AddU32(Tag.X3fMode, X3fMode);
             fb.AddBool(Tag.RasterInput, RasterInput);
             fb.AddU32(Tag.OutputSharpening, OutputSharpening);
@@ -1177,6 +1183,7 @@ internal static class ParamsBinaryTlv
             var fb = new FrameBuilder(FrameOp.IncrementalPatch, FrameMode.Sdr);
             if (SchemaVersion != prev.SchemaVersion) fb.AddU32(Tag.SchemaVersion, SchemaVersion);
             if (ProcessingVersion != prev.ProcessingVersion) fb.AddU32(Tag.ProcessingVersion, ProcessingVersion);
+            if (RawDetail != prev.RawDetail) fb.AddU32(Tag.RawDetail, RawDetail);
             if (X3fMode != prev.X3fMode) fb.AddU32(Tag.X3fMode, X3fMode);
             if (RasterInput != prev.RasterInput) fb.AddBool(Tag.RasterInput, RasterInput);
             if (OutputSharpening != prev.OutputSharpening) fb.AddU32(Tag.OutputSharpening, OutputSharpening);

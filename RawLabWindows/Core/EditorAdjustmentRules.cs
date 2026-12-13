@@ -209,12 +209,18 @@ public static class EditorAdjustmentRules
             RequiresConfirmationFor(scope, materialized.Count),
             detached ? "Recipe values and white balance are materialized as independent adjustments." : null, materialized);
     }
+    public static bool ShowsRawDetailToggle(bool isRawSource, bool isX3fSource, Adjustments settings) =>
+        isRawSource && !isX3fSource && settings.Processing == ProcessingIdentity.V4 && !settings.IsHDREditing;
+    public static bool CanToggleRawDetail(bool isRawSource, bool isX3fSource, Adjustments settings, bool locked) =>
+        ShowsRawDetailToggle(isRawSource, isX3fSource, settings) && !settings.ActiveAIDenoise && !locked;
+
     private static readonly Parameter[] LightParameters = [Parameter.Exposure, Parameter.Contrast, Parameter.Highlights, Parameter.Shadows, Parameter.ToneCurve];
     private static readonly Parameter[] ColorParameters = [Parameter.Temperature, Parameter.Tint, Parameter.Saturation];
     private static SavedEdit Defaults(SavedEdit edit)
     {
         var state = new Adjustments {
             Processing = edit.Settings.Processing,
+            RawDetail = edit.Settings.EffectiveRawDetail,
             X3fMode = edit.Settings.X3fMode,
             HDR = edit.Settings.HDR,
             HDRCameraAIEnabled = edit.Settings.HDRCameraAIEnabled,

@@ -591,7 +591,7 @@ public sealed class AdjustmentPayload
             throw new AdjustmentTransferException(AdjustmentFailure.UnsupportedVersion);
         if (Values.Count == 0 && LocalMasks == null && SpotHeal == null)
             throw new AdjustmentTransferException(AdjustmentFailure.EmptyScope);
-        if (string.IsNullOrEmpty(Source.Identifier) || Source.ProcessingVersion is not (1 or 2 or 3) ||
+        if (string.IsNullOrEmpty(Source.Identifier) || Source.ProcessingVersion is not (1 or 2 or 3 or 4) ||
             Source.IsHDR && (Source.IsRaw || Source.Recipe != null)) throw Invalid("source");
         if (!Source.IsHDR && Values.Keys.Any(field => field.IsHDROnly())) throw Invalid("hdr context");
         if (Source.IsHDR && (LocalMasks != null || SpotHeal != null)) throw Invalid("hdr context");

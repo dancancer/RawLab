@@ -33,11 +33,13 @@ public sealed record ProcessingIdentity(
 {
     public static readonly ProcessingIdentity Legacy = new("rawlab", 1, "standard");
     public static readonly ProcessingIdentity C5 = new("rawlab", 2, "standard");
-    public static readonly ProcessingIdentity Current = new("rawlab", 3, "standard");
+    public static readonly ProcessingIdentity V3 = new("rawlab", 3, "standard");
+    public static readonly ProcessingIdentity V4 = new("rawlab", 4, "standard");
+    public static readonly ProcessingIdentity Current = V4;
 
     public static ProcessingIdentity Require(ProcessingIdentity? value)
     {
-        if (value is not { Family: "rawlab", Version: 1 or 2 or 3, Quality: "standard" })
+        if (value is not { Family: "rawlab", Version: 1 or 2 or 3 or 4, Quality: "standard" })
             throw new InvalidDataException(Loc.Text("不支持此处理版本，原有记录未被覆盖。"));
         return value;
     }
@@ -61,6 +63,11 @@ public sealed record AdjustmentSnapshot(
     public const int CurrentSettingsVersion = 2;
     public int SettingsVersion { get; init; }
     public ProcessingIdentity Processing { get; init; } = ProcessingIdentity.Legacy;
+    private readonly bool? rawDetail;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? RawDetail { get => rawDetail; init => rawDetail = value == false ? false : null; }
+    [JsonIgnore]
+    internal bool EffectiveRawDetail => Processing.Version == 4 ? (RawDetail ?? true) : true;
     public X3fMode X3fMode { get; init; } = X3fMode.Legacy;
     public bool AIDenoiseEnabled { get; init; }
     private readonly double? aiDenoiseBlend;
@@ -114,7 +121,7 @@ public sealed record AdjustmentSnapshot(
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public int? ProRAWDecodeVersion { get; init; }
     public Adjustments Restore() => Adjustments.FromSnapshot(this);
-    public bool SameAs(AdjustmentSnapshot other) => SettingsVersion == other.SettingsVersion && Processing == other.Processing && X3fMode == other.X3fMode &&
+    public bool SameAs(AdjustmentSnapshot other) => SettingsVersion == other.SettingsVersion && Processing == other.Processing && EffectiveRawDetail == other.EffectiveRawDetail && X3fMode == other.X3fMode &&
         AIDenoiseEnabled == other.AIDenoiseEnabled && MasterRecipeID == other.MasterRecipeID && MasterRecipeSettingsVersion == other.MasterRecipeSettingsVersion && ExposureMode == other.ExposureMode && CameraWhiteBalance == other.CameraWhiteBalance &&
         AsShotTemperature == other.AsShotTemperature && AsShotTint == other.AsShotTint && Values.SequenceEqual(other.Values) &&
         (Denoise ?? new()) == (other.Denoise ?? new()) &&
@@ -1162,6 +1169,7 @@ public sealed class EditStore : IDisposable
                     else if (sEl.TryGetProperty("masterRecipeID", out var mr2)) winSettings["MasterRecipeID"] = mr2.Clone();
                     if (sEl.TryGetProperty("masterRecipeSettingsVersion", out var mrsv)) winSettings["MasterRecipeSettingsVersion"] = mrsv.Clone();
                     if (sEl.TryGetProperty("processing", out var pr)) winSettings["Processing"] = pr.Clone();
+                    if (sEl.TryGetProperty("rawDetail", out var rd)) winSettings["RawDetail"] = rd.Clone();
                     if (sEl.TryGetProperty("x3fMode", out var xm)) winSettings["X3fMode"] = xm.Clone();
                     if (sEl.TryGetProperty("aiDenoiseEnabled", out var ade)) winSettings["AIDenoiseEnabled"] = ade.Clone();
                     if (sEl.TryGetProperty("aiDenoiseBlend", out var adb)) winSettings["AIDenoiseBlend"] = adb.Clone();

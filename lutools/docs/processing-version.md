@@ -24,8 +24,8 @@ Mac、Windows、iOS、Android 编辑与 CLI 使用独立的处理身份。旧像
 
 - 为编辑记录定义独立的处理身份，至少包含算法族、算法版本与影响像素的质量档位。
   缺字段的记录按该客户端明确冻结的旧处理基准解释，不能默认为加载它的软件的最新算法。
-- Mac 与 iOS（共用 Swift 层）新建编辑使用版本 4（WP1c-Mac 起），Windows、Android 新建编辑仍用版本 3。
-  后台迁移的目标仍是版本 3；版本 3 照片只能由用户在 Mac 处理版本选择里升级到 4。已有记录先按原版本加载与预览；
+- Mac、iOS、Android 与 Windows 新建编辑使用版本 4（WP1c）。
+  后台迁移的目标仍是版本 3；版本 3 照片只能由用户在各端处理版本选择里手动升级到 4。已有记录先按原版本加载与预览；
   打开后的后台迁移只有通过参数换算、完整源图误差验收和原子备份保存才升级。
   普通保存、批量任务与 CLI 不自行改写处理身份。
 - 旧版本绑定旧 Bayer 去马赛克与旧 SWT，包括采样、尺度、阈值、恢复公式和后端语义；
@@ -54,8 +54,8 @@ Mac、Windows、iOS、Android 编辑与 CLI 使用独立的处理身份。旧像
 非 Bayer 输入（X-Trans、四色 CFA、LinearRaw、Foveon）在所有版本下仍走 LibRaw 原有插值路径。
 Fuji SuperCCD（`fuji_width` 斜 45° 排列）是例外：LibRaw 自己的默认刻意避开 AHD 一族，
 我们也没有样张验证，所以版本 4 在这类传感器上仍用 VNG（不做双去马赛克），与版本 3 相同。
-Mac 与 iOS 客户端从 WP1c-Mac 起新建版本 4 并以 `rawDetail: false`（只在关闭时写）持久化 `raw_detail`；
-编辑库、传递载荷、预设和批量日志接受版本 1–4，载荷不携带 `raw_detail`。Windows、Android 客户端尚未切换。
+Mac、iOS、Android 与 Windows 客户端均新建版本 4 并仅在关闭时持久化 `rawDetail: false`（Windows 为 `RawDetail: false`）；
+编辑库、传递载荷、预设和批量日志接受版本 1–4，载荷不携带 `raw_detail`。
 版本 4 尚未随正式版发布，发布前像素仍可能变化，不能作为兼容基准。
 未知成员、算法族、版本或质量档位均拒绝；不能退回默认并覆盖编辑库或批量日志。
 

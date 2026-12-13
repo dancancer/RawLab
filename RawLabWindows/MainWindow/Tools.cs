@@ -1152,6 +1152,14 @@ public partial class MainWindow
                 ExposureMode.SelectedIndex = settings.ExposureMode;
                 ProcessingVersion.SelectedIndex = settings.Processing.Version - 1;
                 ProcessingVersion.IsEnabled = file != null && !exporting && !canvasController.Transform.Active && inspectorController.PendingAllReset == null;
+                var isRawSource = file != null && PhotoInput.IsRaw(file);
+                var isX3fSource = PhotoInput.IsX3f(file);
+                var showRawDetail = EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource, isX3fSource, settings);
+                var rawDetailLocked = exporting || canvasController.Transform.Active || inspectorController.PendingAllReset != null;
+                RawDetailPanel.Visibility = showRawDetail ? Visibility.Visible : Visibility.Collapsed;
+                RawDetailCheck.IsChecked = settings.RawDetail;
+                RawDetailCheck.IsEnabled = EditorAdjustmentRules.CanToggleRawDetail(isRawSource, isX3fSource, settings, rawDetailLocked);
+                RawDetailCaption.Text = Loc.Text(settings.ActiveAIDenoise ? "AI 降噪开启时不生效。" : "恢复镜头和传感器损失的细节，让焦内更清晰。");
                 InspectorLookButton.IsEnabled = file != null && !exporting && inspectorController.PendingAllReset == null;
                 RefreshProcessingMigrationControls();
                 ExposureMode.IsEnabled = ResetAllButton.IsEnabled = file != null && !exporting;

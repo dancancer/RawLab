@@ -1274,17 +1274,41 @@ void testProcessingV4AndRawDetailSync() {
     GuiStoreOptions winOpts = macOpts;
     winOpts.targetPlatform = GuiStorePlatform::Windows;
     const auto winData = guard.dir / "win";
-    const Json winReq = {
-        {"data_dir", pathToUtf8(winData)},
-        {"photo_path", photoPath},
-        {"is_raster", false},
-        {"adjustments", {{"processing_version", 4}}},
+    auto winSync = [&](const Json& adj, bool isRaster = false) {
+        const Json req = {
+            {"data_dir", pathToUtf8(winData)},
+            {"photo_path", photoPath},
+            {"is_raster", isRaster},
+            {"adjustments", adj},
+        };
+        return syncPhotoEditFromRequestJson(req.dump(), winOpts);
     };
-    r = syncPhotoEditFromRequestJson(winReq.dump(), winOpts);
+    auto winSettings = [&]() {
+        const Json snap = Json::parse(readRaw(winData / "Edits" / "edits.json"));
+        return snap.at("Records").at(photoPath).at("Settings");
+    };
+    r = winSync({{"processing_version", 4}, {"raw_detail", "off"}});
+    assert(r.ok);
+    Json wst = winSettings();
+    assert(wst.at("Processing").at("version") == 4 && wst.at("RawDetail") == false);
+    // Incremental edit preserves RawDetail:false on v4.
+    r = winSync({{"exposure", 0.5}});
+    assert(r.ok);
+    wst = winSettings();
+    assert(wst.at("Processing").at("version") == 4 && wst.at("RawDetail") == false);
+    // Turning raw_detail on erases RawDetail.
+    r = winSync({{"raw_detail", "on"}});
+    assert(r.ok && !winSettings().contains("RawDetail"));
+    // Turning raw_detail off again, then switching to v3 clears RawDetail; raw_detail:off on v3 is rejected.
+    r = winSync({{"raw_detail", "off"}});
+    assert(r.ok && winSettings().at("RawDetail") == false);
+    r = winSync({{"processing_version", 3}});
+    assert(r.ok);
+    wst = winSettings();
+    assert(wst.at("Processing").at("version") == 3 && !wst.contains("RawDetail"));
+    r = winSync({{"raw_detail", "off"}});
     assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
-    Json winDetail = winReq;
-    winDetail["adjustments"] = {{"raw_detail", "on"}};
-    r = syncPhotoEditFromRequestJson(winDetail.dump(), winOpts);
+    r = winSync({{"processing_version", 4}, {"raw_detail", "off"}}, true);
     assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
 
     const Json presetV4 = {
@@ -1301,14 +1325,17 @@ void testProcessingV4AndRawDetailSync() {
     const auto p5 = savePresetFromRequestJson(presetV5.dump());
     assert(!p5.ok && p5.status == GuiStoreStatus::InvalidArgument);
 
-    // Windows 客户端的预设读取只认 1–3，Windows 预设库不写 v4（否则预设被静默搁置）。
     GuiStoreOptions winPresetOpts;
     winPresetOpts.targetPlatform = GuiStorePlatform::Windows;
     Json winPreset = presetV4;
     winPreset["data_dir"] = pathToUtf8(guard.dir / "win-presets");
     winPreset["name"] = "Windows v4 look";
-    const auto w4 = savePresetFromRequestJson(winPreset.dump(), winPresetOpts);
-    assert(!w4.ok && w4.status == GuiStoreStatus::InvalidArgument);
+    assert(savePresetFromRequestJson(winPreset.dump(), winPresetOpts).ok);
+    winPreset["name"] = "Windows v5 look";
+    winPreset["processing_version"] = 5;
+    const auto w5 = savePresetFromRequestJson(winPreset.dump(), winPresetOpts);
+    assert(!w5.ok && w5.status == GuiStoreStatus::InvalidArgument);
+    winPreset["name"] = "Windows v3 look";
     winPreset["processing_version"] = 3;
     assert(savePresetFromRequestJson(winPreset.dump(), winPresetOpts).ok);
 }

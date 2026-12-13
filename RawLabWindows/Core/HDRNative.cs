@@ -89,15 +89,16 @@ internal static class HDRNative
 
     internal static HDRProbeState ProbeCameraRaw(string path, out HDRSourceInfo? info, int processingVersion = 3)
     {
+        var effectiveVersion = processingVersion == 4 ? 3 : processingVersion;
         var native = SourceInfo(); var diagnostic = Diagnostic();
-        var status = Native.sony2fuji_hdr_probe_camera_raw_with_processing(path, processingVersion, ref native, ref diagnostic);
+        var status = Native.sony2fuji_hdr_probe_camera_raw_with_processing(path, effectiveVersion, ref native, ref diagnostic);
         if (status == StatusOk)
         {
             info = new(HDRProbeState.Supported, native.Width, native.Height, native.Orientation, native.Container,
                 native.Protocol, native.ColorDescription, native.ContentHeadroom, native.HeadroomKind,
                 native.SourceSha256?.ToArray() ?? []) {
                 CameraStamp = HDRFileStamp.Read(path), SupportsBayerDevelopment = (native.CameraCapabilities & CameraSourceBayer) != 0,
-                CameraProcessingVersion = processingVersion
+                CameraProcessingVersion = effectiveVersion
             };
             return HDRProbeState.Supported;
         }
