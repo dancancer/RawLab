@@ -1045,7 +1045,7 @@ void testCameraDevelopmentLensFlagsContract(const TempDir& dir) {
         {"lens_auto_crop", false}
     });
     require(state.hdr.cameraDevelopment.lensFlags() == SONY2FUJI_HDR_CAMERA_LENS_VIGNETTING &&
-            state.toCameraRawDevSpec(false, 0, true).lensFlags == SONY2FUJI_HDR_CAMERA_LENS_VIGNETTING,
+            state.toCameraRawDevSpec(false, 0, ProcessingVersion::Legacy).lensFlags == SONY2FUJI_HDR_CAMERA_LENS_VIGNETTING,
         "lens_vignetting=true, lens_auto_crop=false must map to SONY2FUJI_HDR_CAMERA_LENS_VIGNETTING (8)",
         __FILE__, __LINE__);
 
@@ -1195,8 +1195,8 @@ void testCameraDevelopmentLensFlagsContract(const TempDir& dir) {
         }}
     }).dump();
     require(parseCanonicalEditState(disabledLensWithProfileJson, state, err, {RecipeParseMode::SessionState, true}) &&
-            state.toCameraRawDevSpec(false, 0, true).lensFlags == 0u &&
-            state.toCameraRawDevSpec(false, 0, true).lensProfileId == nullptr,
+            state.toCameraRawDevSpec(false, 0, ProcessingVersion::Legacy).lensFlags == 0u &&
+            state.toCameraRawDevSpec(false, 0, ProcessingVersion::Legacy).lensProfileId == nullptr,
         "toCameraRawDevSpec must clear lensProfileId when lensFlags == 0",
         __FILE__, __LINE__);
     HdrPairGuard disabledLensPair;
@@ -1208,6 +1208,33 @@ void testCameraDevelopmentLensFlagsContract(const TempDir& dir) {
             std::memcmp(disabledLensPair.value.hdr.data, asShotLegacyPair.value.hdr.data, asShotLegacyPair.value.hdr.size_bytes) == 0,
         "decode_camera_raw_json with lens_profile_id and disabled lens toggles must match legacy zero-lens-flags decode",
         __FILE__, __LINE__);
+
+    // 6. HDR camera_development.raw_detail SessionState JSON contract (v4-only).
+    parseCamDev({{"processing_version", 4}, {"raw_detail", "off"}});
+    require(state.hdr.cameraDevelopment.hasProcessingVersion &&
+            state.hdr.cameraDevelopment.processingVersion == ProcessingVersion::FrontEndV4 &&
+            !state.hdr.cameraDevelopment.rawDetail &&
+            state.toCameraRawDevSpec(false, 0, ProcessingVersion::Legacy).processingVersion == ProcessingVersion::FrontEndV4 &&
+            !state.toCameraRawDevSpec(false, 0, ProcessingVersion::Legacy).rawDetail,
+        "camera_development processing_version=4 + raw_detail=off must propagate to CameraRawDevelopmentSpec",
+        __FILE__, __LINE__);
+    parseCamDev({{"processing_version", 4}, {"raw_detail", "on"}});
+    require(state.hdr.cameraDevelopment.rawDetail &&
+            state.toCameraRawDevSpec(false, 0, ProcessingVersion::Legacy).rawDetail,
+        "camera_development processing_version=4 + raw_detail=on must keep rawDetail=true",
+        __FILE__, __LINE__);
+    for (const Json& badCamDev : {
+             Json{{"raw_detail", "off"}},
+             Json{{"raw_detail", "on"}},
+             Json{{"processing_version", 3}, {"raw_detail", "off"}},
+             Json{{"processing_version", 3}, {"raw_detail", "on"}},
+             Json{{"processing_version", 4}, {"raw_detail", "maybe"}}
+         }) {
+        const std::string badDoc = Json({{"camera_development", badCamDev}}).dump();
+        require(!parseCanonicalEditState(badDoc, state, err, {RecipeParseMode::SessionState, true}),
+            ("invalid camera_development raw_detail must be rejected: " + badDoc).c_str(),
+            __FILE__, __LINE__);
+    }
 }
 
 void testFreeEndpointXSessionVersions() {

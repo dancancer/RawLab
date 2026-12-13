@@ -9,6 +9,7 @@
 #include "ffi/session_internal.h"
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
+#include "sony2fuji/ffi/sony2fuji_hdr.h"
 
 #include <nlohmann/json.hpp>
 
@@ -123,6 +124,82 @@ void binaryFrames() {
     const auto hdrFrame = hdr.build();
     requirePass(!tlv::decodeEditStateBinaryFrame(hdrFrame.data(), hdrFrame.size(), false, {}, decoded, op, &error),
                 "TAG_RAW_DETAIL is SDR-only");
+
+    // HDR camera_development raw_detail (RFB1 tag 0x080F)
+    CanonicalEditState hdrState{};
+    hdrState.isHdr = true;
+    hdrState.schemaVersion = 19;
+    hdrState.hdr.processingVersion = 10;
+    hdrState.hdr.inputType = "raw";
+    hdrState.hdr.hasCameraDevelopment = true;
+    hdrState.hdr.cameraDevelopment.hasProcessingVersion = true;
+    hdrState.hdr.cameraDevelopment.processingVersion = ProcessingVersion::FrontEndV4;
+    hdrState.hdr.cameraDevelopment.rawDetail = true;
+    const auto hdrDefaultFrame = tlv::encodeFullSnapshot(hdrState);
+    hdrState.hdr.cameraDevelopment.rawDetail = false;
+    const auto hdrOffFrame = tlv::encodeFullSnapshot(hdrState);
+    requirePass(hdrOffFrame.size() > hdrDefaultFrame.size(), "HDR raw_detail off adds the 0x080F record");
+    requirePass(tlv::decodeEditStateBinaryFrame(hdrOffFrame.data(), hdrOffFrame.size(), false, {}, decoded, op, &error) &&
+                decoded.isHdr && decoded.hdr.hasCameraDevelopment &&
+                decoded.hdr.cameraDevelopment.hasProcessingVersion &&
+                decoded.hdr.cameraDevelopment.processingVersion == ProcessingVersion::FrontEndV4 &&
+                !decoded.hdr.cameraDevelopment.rawDetail,
+                "HDR raw_detail off survives binary round trip: " + error);
+    requirePass(tlv::decodeEditStateBinaryFrame(hdrDefaultFrame.data(), hdrDefaultFrame.size(), false, {}, decoded, op, &error) &&
+                decoded.hdr.cameraDevelopment.rawDetail,
+                "HDR frame without 0x080F defaults raw_detail to on");
+
+    // Incremental patch transitions for 0x080F
+    const CanonicalEditState hdrCommittedOff = hdrState;
+    {
+        tlv::FrameBuilder patchOn(tlv::FrameOp::IncrementalPatch, tlv::FrameMode::Hdr);
+        patchOn.addU32(tlv::Tag::HdrCamDevRawDetail, 1);
+        const auto f = patchOn.build();
+        requirePass(tlv::decodeEditStateBinaryFrame(f.data(), f.size(), true, hdrCommittedOff, decoded, op, &error) &&
+                    decoded.hdr.cameraDevelopment.rawDetail,
+                    "HDR incremental patch 0x080F=1 turns detail back on: " + error);
+    }
+    {
+        tlv::FrameBuilder patchV3Reset(tlv::FrameOp::IncrementalPatch, tlv::FrameMode::Hdr);
+        patchV3Reset.addU32(tlv::Tag::HdrCamDevProcessingVersion, 3);
+        patchV3Reset.addU32(tlv::Tag::HdrCamDevRawDetail, 1);
+        const auto f = patchV3Reset.build();
+        requirePass(tlv::decodeEditStateBinaryFrame(f.data(), f.size(), true, hdrCommittedOff, decoded, op, &error) &&
+                    decoded.hdr.cameraDevelopment.processingVersion == ProcessingVersion::BasicV3 &&
+                    decoded.hdr.cameraDevelopment.rawDetail,
+                    "HDR incremental patch v4+off -> v3+on succeeds: " + error);
+    }
+    {
+        tlv::FrameBuilder patchV3Bad(tlv::FrameOp::IncrementalPatch, tlv::FrameMode::Hdr);
+        patchV3Bad.addU32(tlv::Tag::HdrCamDevProcessingVersion, 3);
+        const auto f = patchV3Bad.build();
+        requirePass(!tlv::decodeEditStateBinaryFrame(f.data(), f.size(), true, hdrCommittedOff, decoded, op, &error),
+                    "HDR incremental patch v4+off -> v3 without 0x080F=1 is rejected");
+    }
+    {
+        tlv::FrameBuilder sdrBad(tlv::FrameOp::FullSnapshot, tlv::FrameMode::Sdr);
+        sdrBad.addU32(tlv::Tag::HdrCamDevRawDetail, 0);
+        const auto f = sdrBad.build();
+        requirePass(!tlv::decodeEditStateBinaryFrame(f.data(), f.size(), false, {}, decoded, op, &error),
+                    "0x080F is HDR-only");
+    }
+    {
+        tlv::FrameBuilder badVal(tlv::FrameOp::FullSnapshot, tlv::FrameMode::Hdr);
+        badVal.addBool(tlv::Tag::HdrCamDevPresent, true);
+        badVal.addU32(tlv::Tag::HdrCamDevProcessingVersion, 4);
+        badVal.addU32(tlv::Tag::HdrCamDevRawDetail, 2);
+        const auto f = badVal.build();
+        requirePass(!tlv::decodeEditStateBinaryFrame(f.data(), f.size(), false, {}, decoded, op, &error),
+                    "out-of-range 0x080F is rejected");
+    }
+    {
+        tlv::FrameBuilder conflict(tlv::FrameOp::FullSnapshot, tlv::FrameMode::Hdr);
+        conflict.addBool(tlv::Tag::HdrCamDevPresent, false);
+        conflict.addU32(tlv::Tag::HdrCamDevRawDetail, 0);
+        const auto f = conflict.build();
+        requirePass(!tlv::decodeEditStateBinaryFrame(f.data(), f.size(), false, {}, decoded, op, &error),
+                    "0x080F conflicts with HdrCamDevPresent=false");
+    }
 }
 
 struct Session {
@@ -232,6 +309,157 @@ void sessionToggle(const std::string& path) {
     }
 }
 
+void hdrSessionAndRoiToggle(const std::string& path) {
+    // 1. Probe capability flags on Bayer DNG (both default and versioned probe).
+    for (int pv : {0, 3, 4}) {
+        sony2fuji_hdr_camera_source_info_v1 info{};
+        info.base.version = SONY2FUJI_HDR_VERSION;
+        info.base.struct_size = sizeof(info);
+        sony2fuji_hdr_diagnostic_v1 diag{};
+        diag.version = SONY2FUJI_HDR_VERSION;
+        diag.struct_size = sizeof(diag);
+        const auto st = pv == 0
+            ? sony2fuji_hdr_probe_camera_raw(path.c_str(), &info.base, &diag)
+            : sony2fuji_hdr_probe_camera_raw_with_processing(
+                  path.c_str(), static_cast<sony2fuji_processing_version>(pv), &info.base, &diag);
+        requirePass(st == SONY2FUJI_STATUS_OK, "HDR camera RAW probe succeeded");
+        const uint32_t expectedCaps = SONY2FUJI_HDR_CAMERA_SOURCE_BAYER |
+            SONY2FUJI_HDR_CAMERA_SOURCE_CAPTURE_SHARPENING |
+            SONY2FUJI_HDR_CAMERA_SOURCE_DUAL_DEMOSAIC;
+        requirePass((info.capabilities & expectedCaps) == expectedCaps,
+                    "Bayer DNG probe reports BAYER | CAPTURE_SHARPENING | DUAL_DEMOSAIC");
+    }
+
+    auto decodeJson = [&](sony2fuji_session* s, const std::string& json) {
+        sony2fuji_hdr_decode_options_v1 opts{};
+        opts.version = SONY2FUJI_HDR_VERSION;
+        opts.struct_size = sizeof(opts);
+        opts.intent = SONY2FUJI_INTENT_FINAL;
+        sony2fuji_hdr_image_pair_v1 pair{};
+        pair.version = SONY2FUJI_HDR_VERSION;
+        pair.struct_size = sizeof(pair);
+        sony2fuji_hdr_diagnostic_v1 diag{};
+        diag.version = SONY2FUJI_HDR_VERSION;
+        diag.struct_size = sizeof(diag);
+        requirePass(sony2fuji_hdr_decode_camera_raw_json(s, path.c_str(), &opts, json.c_str(), &pair, &diag) ==
+                        SONY2FUJI_STATUS_OK,
+                    "HDR decode_camera_raw_json failed");
+        const auto* bytes = static_cast<const uint8_t*>(pair.hdr.data);
+        std::vector<uint8_t> out(bytes, bytes + pair.hdr.size_bytes);
+        sony2fuji_hdr_release_pair(&pair);
+        return out;
+    };
+
+    auto decodeLegacy = [&](sony2fuji_session* s) {
+        sony2fuji_hdr_decode_options_v1 opts{};
+        opts.version = SONY2FUJI_HDR_VERSION;
+        opts.struct_size = sizeof(opts);
+        opts.intent = SONY2FUJI_INTENT_FINAL;
+        sony2fuji_hdr_image_pair_v1 pair{};
+        pair.version = SONY2FUJI_HDR_VERSION;
+        pair.struct_size = sizeof(pair);
+        sony2fuji_hdr_diagnostic_v1 diag{};
+        diag.version = SONY2FUJI_HDR_VERSION;
+        diag.struct_size = sizeof(diag);
+        requirePass(sony2fuji_hdr_decode_camera_raw(s, path.c_str(), &opts, &pair, &diag) == SONY2FUJI_STATUS_OK,
+                    "HDR legacy decode failed");
+        const auto* bytes = static_cast<const uint8_t*>(pair.hdr.data);
+        std::vector<uint8_t> out(bytes, bytes + pair.hdr.size_bytes);
+        sony2fuji_hdr_release_pair(&pair);
+        return out;
+    };
+
+    Session session;
+    requirePass(sony2fuji_session_set_processing_version(session.handle, SONY2FUJI_PROCESSING_BASIC_V3) ==
+                    SONY2FUJI_STATUS_OK,
+                "set v3");
+    const auto v3Legacy = decodeLegacy(session.handle);
+    const auto v3Json = decodeJson(session.handle, Json({{"camera_development", {{"processing_version", 3}}}}).dump());
+    const auto v4Default = decodeJson(session.handle, Json({{"camera_development", {{"processing_version", 4}}}}).dump());
+    const auto v4On = decodeJson(session.handle, Json({{"camera_development", {{"processing_version", 4}, {"raw_detail", "on"}}}}).dump());
+    const auto v4Off = decodeJson(session.handle, Json({{"camera_development", {{"processing_version", 4}, {"raw_detail", "off"}}}}).dump());
+
+    requirePass(v3Json == v3Legacy, "HDR v3 JSON matches legacy v3 (AHD, no sharpening) bit-for-bit");
+    requirePass(v4Default == v4On, "HDR v4 absent raw_detail matches explicit raw_detail=on bit-for-bit");
+    requirePass(v4On != v3Json, "HDR v4 differs from HDR v3");
+    requirePass(v4Off != v4On, "HDR v4 raw_detail=off differs from raw_detail=on (capture sharpening active)");
+    requirePass(v4Off != v3Json, "HDR v4 raw_detail=off differs from HDR v3 (DualAAHDVNG active)");
+
+    // Committed RFB1 decode matches JSON bit-for-bit for v4+on and v4+off.
+    for (bool detailOn : {true, false}) {
+        CanonicalEditState st{};
+        st.isHdr = true;
+        st.schemaVersion = 19;
+        st.hdr.processingVersion = 10;
+        st.hdr.inputType = "raw";
+        st.hdr.hasCameraDevelopment = true;
+        st.hdr.cameraDevelopment.hasProcessingVersion = true;
+        st.hdr.cameraDevelopment.processingVersion = ProcessingVersion::FrontEndV4;
+        st.hdr.cameraDevelopment.rawDetail = detailOn;
+        const auto frame = tlv::encodeFullSnapshot(st);
+        requirePass(sony2fuji_apply_params_binary(session.handle, frame.data(), frame.size()) == SONY2FUJI_STATUS_OK,
+                    "apply HDR v4 binary snapshot");
+        sony2fuji_hdr_decode_options_v1 opts{};
+        opts.version = SONY2FUJI_HDR_VERSION;
+        opts.struct_size = sizeof(opts);
+        opts.intent = SONY2FUJI_INTENT_FINAL;
+        sony2fuji_hdr_image_pair_v1 pair{};
+        pair.version = SONY2FUJI_HDR_VERSION;
+        pair.struct_size = sizeof(pair);
+        sony2fuji_hdr_diagnostic_v1 diag{};
+        diag.version = SONY2FUJI_HDR_VERSION;
+        diag.struct_size = sizeof(diag);
+        requirePass(sony2fuji_hdr_decode_camera_raw_committed(session.handle, path.c_str(), &opts, &pair, &diag) ==
+                        SONY2FUJI_STATUS_OK,
+                    "HDR decode_camera_raw_committed failed");
+        const auto* bytes = static_cast<const uint8_t*>(pair.hdr.data);
+        std::vector<uint8_t> out(bytes, bytes + pair.hdr.size_bytes);
+        sony2fuji_hdr_release_pair(&pair);
+        requirePass(out == (detailOn ? v4On : v4Off),
+                    "HDR decode_camera_raw_committed matches _json bit-for-bit");
+    }
+
+    // ROI cache isolation on a single session: v3 -> v4+on -> v4+off -> v3.
+    auto renderRoi = [&](const std::string& json) {
+        sony2fuji_hdr_render_options_v1 execOpts{};
+        execOpts.version = SONY2FUJI_HDR_VERSION;
+        execOpts.struct_size = sizeof(execOpts);
+        execOpts.intent = SONY2FUJI_INTENT_FINAL;
+        sony2fuji_hdr_roi_v1 roi{};
+        roi.version = SONY2FUJI_HDR_VERSION;
+        roi.struct_size = sizeof(roi);
+        roi.norm_x0 = 0.0f; roi.norm_y0 = 0.0f; roi.norm_x1 = 1.0f; roi.norm_y1 = 1.0f;
+        roi.max_output_long_edge = 256;
+        roi.base_content_headroom = 2.0f;
+        sony2fuji_hdr_image_pair_v1 pair{};
+        pair.version = SONY2FUJI_HDR_VERSION;
+        pair.struct_size = sizeof(pair);
+        sony2fuji_hdr_roi_result_v1 roiRes{};
+        roiRes.version = SONY2FUJI_HDR_VERSION;
+        roiRes.struct_size = sizeof(roiRes);
+        sony2fuji_hdr_diagnostic_v1 diag{};
+        diag.version = SONY2FUJI_HDR_VERSION;
+        diag.struct_size = sizeof(diag);
+        requirePass(sony2fuji_hdr_render_camera_raw_roi_json(
+                        session.handle, path.c_str(), &execOpts, json.c_str(), &roi, &pair, &roiRes, &diag) ==
+                        SONY2FUJI_STATUS_OK,
+                    "HDR render_camera_raw_roi_json failed");
+        const auto* bytes = static_cast<const uint8_t*>(pair.hdr.data);
+        std::vector<uint8_t> out(bytes, bytes + pair.hdr.size_bytes);
+        sony2fuji_hdr_release_pair(&pair);
+        return out;
+    };
+
+    const auto roiV3First = renderRoi(Json({{"camera_development", {{"processing_version", 3}}}}).dump());
+    const auto roiV4On = renderRoi(Json({{"camera_development", {{"processing_version", 4}, {"raw_detail", "on"}}}}).dump());
+    const auto roiV4Off = renderRoi(Json({{"camera_development", {{"processing_version", 4}, {"raw_detail", "off"}}}}).dump());
+    const auto roiV3Second = renderRoi(Json({{"camera_development", {{"processing_version", 3}}}}).dump());
+    requirePass(roiV3First == roiV3Second, "ROI v3 -> v4 -> v3 returns identical v3 pixels");
+    requirePass(roiV4On != roiV3First, "ROI cache isolates v4+on from v3");
+    requirePass(roiV4Off != roiV4On, "ROI cache isolates v4+off from v4+on");
+    requirePass(roiV4Off != roiV3First, "ROI cache isolates v4+off from v3");
+}
+
 } // namespace
 
 int main() {
@@ -254,6 +482,7 @@ int main() {
         const auto scene = q::noisyCfaScene(q::detail::naturalTexture(), 9911);
         q::writeCfaDng(path, q::mosaicRggb(scene, q::kAsShotNeutral), scene.width, scene.height);
         sessionToggle(path.u8string());
+        hdrSessionAndRoiToggle(path.u8string());
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << '\n';
         return 1;

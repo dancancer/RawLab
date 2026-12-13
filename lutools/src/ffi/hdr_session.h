@@ -3,6 +3,7 @@
 #include "core/hdr_progress.h"
 #include "core/processing_cancellation.h"
 #include "sony2fuji/common.h"
+#include "sony2fuji/processing_version.h"
 #include "sony2fuji/gpu/lut_gpu.h"
 #include "sony2fuji/lens_correction.h"
 #include <memory>
@@ -35,6 +36,7 @@ private:
 bool hdrSessionForcesGPU(const SessionLease& session);
 sony2fuji::GpuMode hdrSessionGpuMode(const SessionLease& session);
 bool hdrSessionUsesLegacySonyCrop(const SessionLease& session);
+sony2fuji::ProcessingVersion hdrSessionProcessingVersion(const SessionLease& session);
 void hdrSessionDidRenderCPU(const SessionLease& session);
 void hdrSessionDidRenderBackend(const SessionLease& session, sony2fuji::RenderBackend backend);
 void hdrSessionDidDecodeRaw(const SessionLease& session);

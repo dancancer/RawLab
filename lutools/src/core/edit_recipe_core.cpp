@@ -871,7 +871,7 @@ void readCameraDevelopment(const Json& camera, const std::string& path, bool ses
             "lens_flags", "lens_distortion", "lens_tca", "lens_vignetting", "lens_auto_crop",
             "lens_profile", "lens_profile_id",
             "camera_profile", "camera_profile_path", "camera_profile_sha256",
-            "use_ai", "processing_version"
+            "use_ai", "processing_version", "raw_detail"
         });
     } else {
         fields(camera, path, {
@@ -1000,6 +1000,16 @@ void readCameraDevelopment(const Json& camera, const std::string& path, bool ses
             config.hasProcessingVersion = true;
             config.processingVersion = static_cast<ProcessingVersion>(
                 integer(camera.at("processing_version"), 1, 4, path + ".processing_version"));
+        }
+        if (camera.contains("raw_detail")) {
+            const auto detail = text(camera.at("raw_detail"), path + ".raw_detail");
+            if (detail != "on" && detail != "off") {
+                throw std::invalid_argument(path + ".raw_detail must be on or off");
+            }
+            if (!config.hasProcessingVersion || !usesCaptureSharpening(config.processingVersion)) {
+                throw std::invalid_argument(path + ".raw_detail requires processing_version 4");
+            }
+            config.rawDetail = (detail == "on");
         }
     }
 
@@ -1843,16 +1853,17 @@ HDRRenderOptions CanonicalEditState::toHdrRenderOptions(
 hdr::CameraRawDevelopmentSpec CanonicalEditState::toCameraRawDevSpec(
     bool preview,
     uint32_t longEdge,
-    bool defaultLegacySonyCrop
+    ProcessingVersion defaultProcessingVersion
 ) const {
     hdr::CameraRawDevelopmentSpec spec{};
     spec.preview = preview;
     spec.longEdge = longEdge;
     if (isHdr && hdr.hasCameraDevelopment) {
         const auto& dev = hdr.cameraDevelopment;
-        spec.legacySonyCrop = dev.hasProcessingVersion
-            ? sony2fuji::usesLegacySonyCrop(dev.processingVersion)
-            : defaultLegacySonyCrop;
+        const ProcessingVersion pv = dev.hasProcessingVersion ? dev.processingVersion : defaultProcessingVersion;
+        spec.processingVersion = pv;
+        spec.legacySonyCrop = sony2fuji::usesLegacySonyCrop(pv);
+        spec.rawDetail = dev.rawDetail;
         spec.hasDevelopment = true;
         spec.whiteBalance = static_cast<uint32_t>(dev.whiteBalance);
         spec.exposureReference = static_cast<uint32_t>(dev.exposureReference);
@@ -1873,9 +1884,13 @@ hdr::CameraRawDevelopmentSpec CanonicalEditState::toCameraRawDevSpec(
         spec.cameraProfileSha256 = spec.hasCameraProfile ? dev.cameraProfileSha256.c_str() : nullptr;
         spec.useAi = dev.useAi;
     } else if (!isHdr) {
+        spec.processingVersion = processingVersion;
         spec.legacySonyCrop = sony2fuji::usesLegacySonyCrop(processingVersion);
+        spec.rawDetail = rawDetail;
     } else {
-        spec.legacySonyCrop = defaultLegacySonyCrop;
+        spec.processingVersion = defaultProcessingVersion;
+        spec.legacySonyCrop = sony2fuji::usesLegacySonyCrop(defaultProcessingVersion);
+        spec.rawDetail = true;
     }
     return spec;
 }
@@ -2079,6 +2094,9 @@ bool CanonicalEditState::validateHdr(std::string* error) const {
         }
         if (dev.hasProcessingVersion && !validProcessingVersion(dev.processingVersion)) {
             return fail("Invalid HDR camera_development processing_version");
+        }
+        if (!dev.rawDetail && (!dev.hasProcessingVersion || !usesCaptureSharpening(dev.processingVersion))) {
+            return fail("HDR camera_development raw_detail off requires processing_version 4");
         }
     }
     try {

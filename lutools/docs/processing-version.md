@@ -75,14 +75,15 @@ RAW 解码、曝光锚点、降噪分析和结果缓存都必须包含相关处�
 版本 4 的 `raw_detail` 只进入整幅解码的缓存键，不进入曝光锚点的键：锚点在锐化之前测得，两种变体共用。
 版本 4 双去马赛克的噪声参数按照片与白平衡请求缓存在 RAWProcessor 里，换照片或重新解包时清空；
 ROI 窗口复用整幅参数，噪声参数与权重和整幅解码逐位一致；AAHD 本身按解码窗口取通道极值限幅，这部分沿用已有的逐窗口行为。
-目前只有相机 AI 高光保护的参照解码（`applyCameraAIHighlightProtectionROI`）会对 v4 做 ROI 解码，相机 HDR 用版本 1 的去马赛克，走不到这里。
+目前相机 AI 高光保护的参照解码（`applyCameraAIHighlightProtectionROI`）在 SDR v4 与相机 HDR v4 下都会对 v4 做 ROI 解码。
 旧、新版本交替渲染不能命中对方的像素或噪声模型。精确预览与 FINAL/导出仍不得复用
 近似交互结果。
 版本 1 和 2 的 Sony RAW 保留 `v0.10.0` 的画幅，版本 3 和 4 使用完整有效区。
-相机 RAW 的 HDR 探测和解码也沿用该处理版本的画幅；它的插值仍保持 LibRaw 默认选择，
-版本 4 的双去马赛克只作用于 SDR RAW 显影。无版本参数的 HDR 探测、默认 C session 和
-空 session 解码均使用版本 1 的画幅。HDR CLI 配方的 `rawlab_hdr` 版本只选择 HDR 调整算法，
-相机 RAW 解码沿用默认 C session 的画幅。
+相机 RAW 的 HDR 探测和解码也沿用该处理版本：版本 1–3 保持 LibRaw 默认 Bayer 插值（AHD）且不做捕获锐化，
+与既有 HDR 像素逐字节一致；版本 4 在整幅解码（`FINAL`、`renderCameraRawROI` 与启用 FBDD 的解码）下
+启用普通三色 Bayer 双去马赛克与捕获锐化（`raw_detail` 默认开，AI 降噪开启时跳过捕获锐化，半尺寸 `PREVIEW` 代理保持原样）。
+无版本参数的 HDR 探测、默认 C session 和空 session 解码均使用版本 1。HDR CLI 配方的 `rawlab_hdr` 版本只选择 HDR 调整算法，
+相机 RAW 解码沿用默认 C session 的处理版本。
 
 C5 使用六层 EAW、全图统一的样本校准和频带能量、软阈值，以及有限邻域的两遍分块处理。
 亮度、色度、粗色斑强度仍独立可调，零亮度和零色度组合为精确旁路。强降噪会压低弱纹理，

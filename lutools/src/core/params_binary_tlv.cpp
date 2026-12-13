@@ -925,6 +925,9 @@ std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
             } else {
                 fb.addNull(Tag::HdrCamDevProcessingVersion, ValueType::U32);
             }
+            if (!dev.rawDetail) {
+                fb.addU32(Tag::HdrCamDevRawDetail, 0u);
+            }
         }
     }
     return fb.build();
@@ -2004,6 +2007,15 @@ bool decodeEditStateBinaryFrame(
                 candidate.hdr.cameraDevelopment.hasProcessingVersion = true;
                 candidate.hdr.cameraDevelopment.processingVersion = pv;
             }
+            break;
+        }
+        case Tag::HdrCamDevRawDetail: {
+            if (sawCamDevFalse) return fail("camera_development tag conflicts with TAG_HDR_CAMDEV_PRESENT=false");
+            sawCamDevField = true;
+            uint32_t v = 0;
+            if (!readU32Val(v) || v > 1u) return fail("Invalid TAG_HDR_CAMDEV_RAW_DETAIL");
+            candidate.hdr.hasCameraDevelopment = true;
+            candidate.hdr.cameraDevelopment.rawDetail = (v == 1u);
             break;
         }
         case Tag::LocalMasks: {

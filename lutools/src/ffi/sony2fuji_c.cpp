@@ -297,6 +297,11 @@ bool hdrSessionUsesLegacySonyCrop(const SessionLease& session) {
     return raw ? raw->pipeline.usesLegacySonyCrop() : true;
 }
 
+sony2fuji::ProcessingVersion hdrSessionProcessingVersion(const SessionLease& session) {
+    const auto* raw = session.constRaw();
+    return raw ? raw->pipeline.processingVersion() : sony2fuji::ProcessingVersion::Legacy;
+}
+
 void hdrSessionDidRenderCPU(const SessionLease& session) {
     if (auto* raw = session.raw()) raw->pipeline.didRenderCpu();
 }

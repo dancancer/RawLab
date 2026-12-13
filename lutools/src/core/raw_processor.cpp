@@ -677,7 +677,7 @@ public:
         // 捕获锐化（v4）：有 AI Bayer 替换（任何强度，包括 0）时 AI 输出就是细节阶段，不锐化；半尺寸代理只在
         // 白平衡拖动期间存在，松手后的整幅解码会锐化。LibRaw 只在没有 FBDD 降噪时真正走半尺寸，判定与之相同。
         const bool effectiveHalfSize = options.halfSize && options.rawNoiseReduction == 0;
-        const bool sharpenSource = options.captureSharpening && !effectiveHalfSize && !replacement && !cameraProfile &&
+        const bool sharpenSource = options.captureSharpening && !effectiveHalfSize && !replacement &&
             detail::captureSharpeningSource(bayerSource_, xTransSource_, fujiRotate_);
 
         int width = 0, height = 0, channels = 0;
@@ -967,6 +967,11 @@ public:
     bool supportsNoiseReduction() const { return sourceReady_ && bayerSource_; }
     RawCfaKind getCfaKind() const { return sourceReady_ ? cfaKind_ : RawCfaKind::Unknown; }
     bool supportsCaptureSharpeningSource() const { return sourceReady_ && supportsCaptureSharpeningSource_; }
+    bool supportsCameraHDRCaptureSharpening() const {
+        return cameraHDRInspected_ && !sdkStage3_ &&
+            detail::captureSharpeningSource(bayerSource_, xTransSource_, fujiRotate_) &&
+            rawProcessor_ && !rawProcessor_->is_floating_point();
+    }
     bool supportsDualDemosaicSource() const { return sourceReady_ && supportsDualDemosaicSource_; }
     bool isDisplayReferred() const { return displayReferred_; }
     const std::string& getLastError() const { return lastError_; }
@@ -2299,6 +2304,10 @@ RawCfaKind RAWProcessor::getCfaKind() const {
 
 bool RAWProcessor::supportsCaptureSharpeningSource() const {
     return pImpl_->supportsCaptureSharpeningSource();
+}
+
+bool RAWProcessor::supportsCameraHDRCaptureSharpening() const {
+    return pImpl_->supportsCameraHDRCaptureSharpening();
 }
 
 bool RAWProcessor::supportsDualDemosaicSource() const {
