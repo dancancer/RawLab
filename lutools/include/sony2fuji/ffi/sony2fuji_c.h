@@ -2877,6 +2877,46 @@ sony2fuji_status sony2fuji_session_render_surface_committed(
 
 uint32_t sony2fuji_executor_recommended_concurrency(uint32_t stage_kind);
 
+/* Adobe XMP read-only import */
+
+typedef enum sony2fuji_xmp_kind {
+    SONY2FUJI_XMP_KIND_UNKNOWN = 0,
+    SONY2FUJI_XMP_KIND_ENHANCED_PROFILE = 1,
+    SONY2FUJI_XMP_KIND_PARAMETRIC_PRESET = 2
+} sony2fuji_xmp_kind;
+
+sony2fuji_status sony2fuji_xmp_inspect_file(
+    const char* path,
+    sony2fuji_xmp_kind* out_kind,
+    sony2fuji_blob* out_json_blob,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_xmp_inspect_bytes(
+    const void* data,
+    size_t size_bytes,
+    const char* source_name,
+    sony2fuji_xmp_kind* out_kind,
+    sony2fuji_blob* out_json_blob,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_xmp_convert_enhanced_profile_file(
+    const char* path,
+    sony2fuji_blob* out_cube_blob,
+    sony2fuji_blob* out_json_blob,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_xmp_convert_enhanced_profile_bytes(
+    const void* data,
+    size_t size_bytes,
+    const char* source_name,
+    sony2fuji_blob* out_cube_blob,
+    sony2fuji_blob* out_json_blob,
+    sony2fuji_blob* out_error_blob
+);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

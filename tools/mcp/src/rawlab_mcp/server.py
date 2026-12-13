@@ -193,6 +193,20 @@ class DeleteEditSnapshotArguments(Arguments):
     platform: _SNAPSHOT_PLATFORMS | None = Field(default=None, description="Optional target store platform override")
 
 
+class InspectXmpArguments(Arguments):
+    xmp_path: str = Field(min_length=1, description="Absolute path to a read-only Adobe .xmp preset or enhanced profile within an allowed read root")
+    output_look_path: str | None = Field(default=None, description="Optional .cube output path when converting an Enhanced Profile (RGBTable/LookTable)")
+    overwrite: bool = Field(default=False, description="Allow overwriting output_look_path if it already exists")
+
+
+class ImportXmpPresetArguments(Arguments):
+    xmp_path: str = Field(min_length=1, description="Absolute path to a read-only Adobe parametric .xmp preset within an allowed read root")
+    name: str | None = Field(default=None, description="Optional preset name override (defaults to XMP name or filename stem)")
+    is_raw: bool = Field(default=True, description="Whether preset targets RAW photos")
+    processing_version: int = Field(default=4, ge=1, le=4, description="Desktop processing version (1..4)")
+    overwrite: bool = Field(default=False, description="Allow overwriting an existing preset of the same name")
+
+
 READ_ONLY_TOOL_SPECS = {
     "capabilities": (Arguments, "capabilities", "Read negotiated capabilities of the configured RawLab CLI."),
     "validate_recipe": (RecipeArguments, "validate_recipe", "Validate a recipe (up to SDR v22, including the v21 optical_diffusion and film_emulsion fields) and return its normalized CLI representation."),
@@ -207,6 +221,11 @@ READ_ONLY_TOOL_SPECS = {
         "selective_color, bw.mixer, and lens defringe) on an image or recipe without writing output files.",
     ),
     "list_catalog_looks": (CatalogLooksArguments, "list_catalog_looks", "List bundled Master Recipes, Fuji F-Log2, SDR, and HDR looks from the RawLab catalog."),
+    "inspect_xmp": (
+        InspectXmpArguments,
+        "import_xmp",
+        "Inspect a read-only Adobe .xmp preset or Enhanced Profile (with optional .cube export for RGBTable/LookTable) without writing sidecar files.",
+    ),
 }
 
 GUI_SYNC_TOOL_SPECS = {
@@ -245,6 +264,11 @@ GUI_SYNC_TOOL_SPECS = {
         DeleteEditSnapshotArguments,
         "snapshots_delete",
         "Delete an edit snapshot (healthy or quarantined) by snapshot_id inside --data-dir (requires --enable-gui-sync).",
+    ),
+    "import_xmp_preset": (
+        ImportXmpPresetArguments,
+        "import_xmp_preset",
+        "Import mapped parametric adjustments from an Adobe .xmp preset into Presets/presets.json inside --data-dir without writing sidecars (requires --enable-gui-sync).",
     ),
 }
 

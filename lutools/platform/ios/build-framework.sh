@@ -96,6 +96,7 @@ build_slice() {
     cp -R "$core/x3f-rust-licenses/." "$framework/Licenses/x3f-rust/"
     cp -R "$core/licenses/libjpeg-turbo" "$framework/Licenses/"
     cp -R "$core/licenses/libultrahdr" "$framework/Licenses/"
+    cp -R "$core/licenses/pugixml" "$framework/Licenses/"
     mkdir -p "$framework/Headers"
     cp "$ROOT/include/sony2fuji/ffi/sony2fuji_c.h" "$ROOT/include/sony2fuji/ffi/sony2fuji_hdr.h" "$framework/Headers/"
     cp "$ROOT/platform/ios/ThirdPartyNotices.md" "$framework/Licenses/"

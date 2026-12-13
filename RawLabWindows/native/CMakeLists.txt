@@ -68,3 +68,5 @@ endforeach()
 configure_file("${zlib_SOURCE_DIR}/LICENSE" "${CMAKE_BINARY_DIR}/licenses/zlib-LICENSE" COPYONLY)
 configure_file("${REPO}/lutools/third_party/nlohmann/LICENSE.MIT"
     "${CMAKE_BINARY_DIR}/licenses/nlohmann-JSON-MIT.txt" COPYONLY)
+configure_file("${REPO}/lutools/third_party/pugixml/LICENSE.md"
+    "${CMAKE_BINARY_DIR}/licenses/pugixml-LICENSE.md" COPYONLY)

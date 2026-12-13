@@ -53,11 +53,13 @@ for slice in ios-arm64 ios-arm64_x86_64-simulator; do
         RawLab-GPL-3.0.txt RawLab-Aliyun-RUM-Exception.txt RawLab-Licensing.md \
         LibRaw-X3F-BSD.txt X3F-Dependencies.txt x3f-rust/COPYRIGHT-library.html libjpeg-turbo/LICENSE.md libjpeg-turbo/README.ijg \
         libultrahdr/image_io-LICENSE libultrahdr/modp_b64-LICENSE libultrahdr/adobe-hdr-gain-map-NOTICE libspng-LICENSE.txt \
+        pugixml/LICENSE.md \
         OpenCV/SoftFloat-COPYING.txt OpenCV/mscr-chi_table_LICENSE.txt OpenCV/contrib-LICENSE OpenCV/guided-filter-LICENSE; do
         test -f "$(dirname "$binary")/Licenses/$notice"
     done
     cmp "$ROOT/../LICENSE-ALIYUN-RUM-EXCEPTION" "$(dirname "$binary")/Licenses/RawLab-Aliyun-RUM-Exception.txt"
     cmp "$ROOT/third_party/nlohmann/LICENSE.MIT" "$(dirname "$binary")/Licenses/nlohmann-JSON-MIT.txt"
+    cmp "$ROOT/third_party/pugixml/LICENSE.md" "$(dirname "$binary")/Licenses/pugixml/LICENSE.md"
     for name in README.md LICENSE.LGPL-2.1; do
         cmp "$ROOT/third_party/nikon_he/$name" "$(dirname "$binary")/Licenses/nikon-he/$name"
     done

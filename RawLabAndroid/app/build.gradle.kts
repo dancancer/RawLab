@@ -139,6 +139,9 @@ val prepareAssets by tasks.registering(Sync::class) {
     from(repo.resolve("lutools/third_party/nlohmann/LICENSE.MIT")) {
         into("licenses"); rename { "nlohmann-JSON-MIT.txt" }
     }
+    from(repo.resolve("lutools/third_party/pugixml/LICENSE.md")) {
+        into("licenses"); rename { "pugixml-LICENSE.md" }
+    }
     from(repo.resolve("lutools/third_party/dng-sdk")) {
         into("licenses")
         include("*.txt")
@@ -261,11 +264,17 @@ val compileHostCameraJni by tasks.registering {
     val repoRoot = rootProject.projectDir.parentFile
     val sqlite3C = File(repoRoot, "lutools/third_party/sqlite3/sqlite3.c")
     val sqlite3Dir = File(repoRoot, "lutools/third_party/sqlite3")
+    val pugixmlCpp = File(repoRoot, "lutools/third_party/pugixml/pugixml.cpp")
+    val pugixmlDir = File(repoRoot, "lutools/third_party/pugixml")
     val thirdPartyDir = File(repoRoot, "lutools/third_party")
     val lutoolsCppSources = listOf(
         File(repoRoot, "lutools/src/platform/file_lock.cpp"),
         File(repoRoot, "lutools/src/core/atomic_output_transaction.cpp"),
+        File(repoRoot, "lutools/src/core/pinned_source_file.cpp"),
         File(repoRoot, "lutools/src/core/edit_store_sqlite.cpp"),
+        File(repoRoot, "lutools/src/core/lut_compatibility.cpp"),
+        File(repoRoot, "lutools/src/core/lut_parser.cpp"),
+        File(repoRoot, "lutools/src/core/xmp_import.cpp"),
         File(repoRoot, "lutools/src/core/cpu_executor.cpp"),
         File(repoRoot, "lutools/src/core/color_converter.cpp"),
         File(repoRoot, "lutools/src/core/photo_color.cpp"),
@@ -295,6 +304,7 @@ val compileHostCameraJni by tasks.registering {
         File(repoRoot, "lutools/src/ffi/domain_c.cpp"),
         File(repoRoot, "lutools/src/ffi/sony_ptpip_c.cpp"),
         File(repoRoot, "lutools/src/ffi/sony_ptpip_session_c.cpp"),
+        File(repoRoot, "lutools/src/ffi/xmp_c.cpp"),
     )
     val hostShimCpp = rootProject.file("tests/host_jni/host_blob_shim.cpp")
     val jniHostSources = listOf(
@@ -312,7 +322,7 @@ val compileHostCameraJni by tasks.registering {
     val includeDir = File(repoRoot, "lutools/include")
     val srcDir = File(repoRoot, "lutools/src")
 
-    inputs.files(sqlite3C, lutoolsCppSources, hostShimCpp, jniHostSources, jniHeaders)
+    inputs.files(sqlite3C, pugixmlCpp, lutoolsCppSources, hostShimCpp, jniHostSources, jniHeaders)
     inputs.property("osName", System.getProperty("os.name").orEmpty())
     inputs.property("osArch", System.getProperty("os.arch").orEmpty())
     outputs.file(hostCameraJniLib)
@@ -360,6 +370,7 @@ val compileHostCameraJni by tasks.registering {
         val outFile = hostCameraJniLib.get().asFile
         outFile.parentFile.mkdirs()
         val sqliteObj = File(outFile.parentFile, "sqlite3.o")
+        val pugixmlObj = File(outFile.parentFile, "pugixml.o")
 
         val archFlags = if (osInclude == "darwin") {
             when {
@@ -394,6 +405,25 @@ val compileHostCameraJni by tasks.registering {
             throw GradleException("compileHostCameraJni (sqlite3.c) failed:\n$cOut")
         }
 
+        val pugiCmd = mutableListOf(
+            compiler,
+            "-std=c++17",
+            "-O2",
+            "-fPIC",
+            "-w",
+        ) + archFlags + listOf(
+            "-I${pugixmlDir.absolutePath}",
+            "-c",
+            pugixmlCpp.absolutePath,
+            "-o",
+            pugixmlObj.absolutePath,
+        )
+        val pugiProc = ProcessBuilder(pugiCmd).redirectErrorStream(true).start()
+        val pugiOut = pugiProc.inputStream.bufferedReader().readText()
+        if (pugiProc.waitFor() != 0) {
+            throw GradleException("compileHostCameraJni (pugixml.cpp) failed:\n$pugiOut")
+        }
+
         val cmd = (listOf(
             compiler,
             "-std=c++17",
@@ -406,18 +436,20 @@ val compileHostCameraJni by tasks.registering {
             "-I${includeDir.absolutePath}",
             "-I${srcDir.absolutePath}",
             "-I${sqlite3Dir.absolutePath}",
+            "-I${pugixmlDir.absolutePath}",
             "-I${thirdPartyDir.absolutePath}",
             "-I${File(jdkHome, "include").absolutePath}",
             "-I${File(jdkHome, "include/$osInclude").absolutePath}",
             sqliteObj.absolutePath,
+            pugixmlObj.absolutePath,
             hostShimCpp.absolutePath,
         )).toMutableList()
         cmd += lutoolsCppSources.map { it.absolutePath }
         cmd += jniHostSources.map { it.absolutePath }
         if (osInclude == "darwin") {
-            cmd += listOf("-framework", "CoreFoundation")
+            cmd += listOf("-framework", "CoreFoundation", "-lz")
         } else {
-            cmd += listOf("-lpthread", "-ldl", "-lm")
+            cmd += listOf("-lpthread", "-ldl", "-lm", "-lz")
         }
         cmd += listOf(
             "-o",

@@ -28,6 +28,7 @@ void printUsage(const char* programName) {
     std::cout << "  " << programName << " --recipe <JSON> --analyze [--sample x,y[,label]] [--long-edge <pixels>] --json\n";
     std::cout << "  " << programName << " --input <image> --analyze [--sample x,y[,label]] [--long-edge <pixels>] --json\n";
     std::cout << "  " << programName << " --recipe <JSON> --print-transfer [--json]\n";
+    std::cout << "  " << programName << " --import-xmp <file.xmp> [--output-look <out.cube>] [--save-preset] [--name <name>] [--overwrite] [--json]\n";
     std::cout << "  --print-recipe 校验并输出补全默认值的配方，不处理图片\n\n";
     std::cout << "必需参数:\n";
     std::cout << "  <输入RAW文件>        Sony RAW 文件路径 (.ARW)\n";
@@ -231,6 +232,7 @@ static int runMain(int argc, char* argv[]) {
         const std::string arg = argv[i];
         if (arg == "--json" || arg == "--capabilities" || arg == "--info" || arg == "--preview" ||
             arg == "--analyze" || arg == "--print-transfer" || arg == "--sample" ||
+            arg == "--import-xmp" ||
             arg == "--save-preset" || arg == "--sync-photo-edit" ||
             arg == "--snapshots-list" || arg == "--snapshots-create" ||
             arg == "--snapshots-get" || arg == "--snapshots-rename" ||

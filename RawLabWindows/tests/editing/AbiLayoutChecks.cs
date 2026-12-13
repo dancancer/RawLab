@@ -260,6 +260,10 @@ internal static class AbiLayoutChecks
         "sony2fuji_sony_tap_focus_side",
         "sony2fuji_sony_validate_photo_header",
         "sony2fuji_status_message",
+        "sony2fuji_xmp_convert_enhanced_profile_bytes",
+        "sony2fuji_xmp_convert_enhanced_profile_file",
+        "sony2fuji_xmp_inspect_bytes",
+        "sony2fuji_xmp_inspect_file",
     };
 
     // Windows-local exports compiled into sony2fuji.dll (thumbnail.cpp)

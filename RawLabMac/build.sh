@@ -204,6 +204,7 @@ cp "$CHROMA_PREFIX/share/licenses/rawlab-dng-sdk/"*.txt "$APP/Contents/Resources
 cp -R "$BUILD/licenses/libultrahdr" "$APP/Contents/Resources/Licenses/"
 cp -R "$BUILD/licenses/libjpeg-turbo" "$APP/Contents/Resources/Licenses/"
 cp -R "$BUILD/licenses/libspng" "$APP/Contents/Resources/Licenses/"
+cp -R "$BUILD/licenses/pugixml" "$APP/Contents/Resources/Licenses/"
 SDK="$(rawlab_mac_sdk_path)"
 RAW_LIB="$(pkg-config --variable=libdir libraw_r)"
 SWIFTPM_FLAGS=(--package-path "$ROOT" --scratch-path "$BUILD/swiftpm" -c release --arch "$ARCH"
