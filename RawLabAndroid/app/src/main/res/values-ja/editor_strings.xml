@@ -560,6 +560,13 @@
     <string name="processing_migration_rollback_warning">"移行前のすべての調整を復元します。移行後の変更は置き換えられます。"</string>
     <string name="processing_migration_rolled_back">"復元しました。以前のバージョンを維持します。"</string>
     <string name="processing_migration_unavailable">"この写真は以前の処理バージョンを維持します。"</string>
+    <string name="processing_version">"処理バージョン"</string>
+    <string name="processing_version_v1">"処理 v1（旧版）"</string>
+    <string name="processing_version_v2">"処理 v2"</string>
+    <string name="processing_version_v3">"処理 v3"</string>
+    <string name="processing_version_v4">"処理 v4"</string>
+    <string name="raw_detail_optimization">"RAW ディテール最適化"</string>
+    <string name="raw_detail_optimization_description">"レンズとセンサーで失われたディテールを復元し、ピントの合った部分をよりシャープにします。"</string>
     <string name="remove_look_confirmation">"「%1$s」を削除しますか?"</string>
     <string name="reset_all_body">"現在のフィルムは保持します。レシピを解除し、他の調整を初期化します。写真、ルック、バッチタスクは保持します。"</string>
     <string name="reset_all_title">"すべての調整をリセットしますか？"</string>

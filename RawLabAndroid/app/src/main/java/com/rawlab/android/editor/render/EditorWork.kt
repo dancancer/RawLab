@@ -86,10 +86,11 @@ internal data class ComparisonPreviewKey(val inputPath: String, val geometry: Ge
     val lens: LensSettings, val edge: Int, val interactive: Boolean,
     val processing: ProcessingIdentity = ProcessingIdentity.CURRENT,
     val sourceIdentity: PhotoIdentity = PhotoIdentity(inputPath), val inputKind: PhotoInputKind = PhotoInputKind.RAW,
-    val x3fMode: X3fMode = X3fMode.NORMAL)
+    val x3fMode: X3fMode = X3fMode.NORMAL, val rawDetail: Boolean = true)
 
 internal data class NeutralSourceKey(val sourceIdentity: PhotoIdentity, val inputPath: String,
-    val inputKind: PhotoInputKind, val processing: ProcessingIdentity, val x3fMode: X3fMode = X3fMode.NORMAL)
+    val inputKind: PhotoInputKind, val processing: ProcessingIdentity, val x3fMode: X3fMode = X3fMode.NORMAL,
+    val rawDetail: Boolean = true)
 
 /** Mobile 100% remains the fixed comparison-preview pixels, independent of current render demand. */
 internal fun comparisonDimensions(width: Int, height: Int): Pair<Float, Float> {

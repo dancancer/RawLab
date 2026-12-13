@@ -47,7 +47,7 @@ internal object CanonicalEditRecipe {
         val root = JSONObject()
             .put("processing", JSONObject()
                 .put("family", "rawlab")
-                .put("version", processingVersion.coerceIn(1, 3))
+                .put("version", processingVersion.coerceIn(1, 4))
                 .put("quality", "standard"))
         if (exposureMode != null) {
             root.put("edits", JSONObject().put("exposure", JSONObject().put("mode", exposureMode)))
@@ -63,7 +63,7 @@ internal object CanonicalEditRecipe {
     ): String = JSONObject()
         .put("processing", JSONObject()
             .put("family", "rawlab")
-            .put("version", processingVersion.coerceIn(1, 3))
+            .put("version", processingVersion.coerceIn(1, 4))
             .put("quality", "standard"))
         .put("edits", JSONObject()
             .put("exposure", JSONObject()
@@ -345,6 +345,7 @@ private fun EditSettings.encodeSdrCore(
         edits.put("spot_heal", LocalMaskSpotHealJson.encodeSpotHealJson(spotHeal))
     }
 
+    val rawDetailOff = !isRaster && processing.version == 4 && !rawDetail
     val activeV22 = !localMasks.isDefault || !spotHeal.isDefault
     val activeV14 = !effectiveCalibration.isDefault || !pointColor.isDefault || !effectiveSelectiveColor.isDefault ||
         !bwMixer.isDefault || effectiveTexture != 0f || !sharpenV2.isDefault || lens.hasDefringe ||
@@ -354,13 +355,16 @@ private fun EditSettings.encodeSdrCore(
     val activeV012 = includeSessionState || renderCurve.hasV2Extensions || grading.hasV2Extensions ||
         rasterRelativeWb || outputSharpening != OutputSharpening.OFF
     val root = JSONObject()
-        .put("schema_version", if (activeV22) 22 else if (activeV21) 21 else if (activeV14) 20 else if (renderCurve.hasFreeEndpointX) 18 else if (activeV012) 17 else if (isRaster) 5 else 7)
+        .put("schema_version", if (rawDetailOff) 23 else if (activeV22) 22 else if (activeV21) 21 else if (activeV14) 20 else if (renderCurve.hasFreeEndpointX) 18 else if (activeV012) 17 else if (isRaster) 5 else 7)
         .put("processing", JSONObject()
             .put("family", processing.family)
             .put("version", processing.version)
             .put("quality", processing.quality))
         .put("input", JSONObject().put("type", if (isRaster) "raster" else "raw"))
         .put("edits", edits)
+    if (rawDetailOff) {
+        root.put("raw_detail", "off")
+    }
     if (outputSharpening != OutputSharpening.OFF) {
         root.put("output", JSONObject().put("output_sharpening", outputSharpening.wireValue))
     }

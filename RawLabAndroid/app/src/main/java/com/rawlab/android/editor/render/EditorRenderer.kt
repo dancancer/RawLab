@@ -965,20 +965,20 @@ internal class EditorRenderer(
                 null, film.histogram,
                 renderedGeometry = work.edits.geometry, nativeWidth = film.geometryWidth, nativeHeight = film.geometryHeight)
         }
-        val sourceKey = NeutralSourceKey(work.photo.identity, work.photo.file.absolutePath, work.photo.inputKind, work.edits.processing, work.edits.x3fMode)
+        val sourceKey = NeutralSourceKey(work.photo.identity, work.photo.file.absolutePath, work.photo.inputKind, work.edits.processing, work.edits.x3fMode, work.edits.rawDetail)
         if (original?.first != sourceKey) {
             original = null
             transformedNeutral = null
-            val source = native.preview(work.photo.file, null, EditSettings(processing = work.edits.processing, x3fMode = work.edits.x3fMode), 1600, false, work.photo.inputKind, generation, preferHw)
+            val source = native.preview(work.photo.file, null, EditSettings(processing = work.edits.processing, rawDetail = work.edits.rawDetail, x3fMode = work.edits.x3fMode), 1600, false, work.photo.inputKind, generation, preferHw)
             originalAspect = source.geometryWidth.toFloat() / source.geometryHeight
             original = sourceKey to ReferenceFrame(source.bitmap(), source.histogram)
         }
         val neutral = if (work.edits.geometry.isIdentity && !work.edits.lens.enabled) original!!.second else {
             val key = ComparisonPreviewKey(work.photo.file.absolutePath, work.edits.geometry, work.edits.lens, edge, work.interactive,
-                work.edits.processing, work.photo.identity, work.photo.inputKind, work.edits.x3fMode)
+                work.edits.processing, work.photo.identity, work.photo.inputKind, work.edits.x3fMode, work.edits.rawDetail)
             if (transformedNeutral?.first != key) {
                 transformedNeutral = null
-                val comparison = EditSettings(geometry = work.edits.geometry, lens = work.edits.lens, processing = work.edits.processing, x3fMode = work.edits.x3fMode)
+                val comparison = EditSettings(geometry = work.edits.geometry, lens = work.edits.lens, processing = work.edits.processing, rawDetail = work.edits.rawDetail, x3fMode = work.edits.x3fMode)
                 val frame = native.preview(work.photo.file, null, comparison, edge, work.interactive, work.photo.inputKind, generation, preferHw)
                 transformedNeutral = key to ReferenceFrame(frame.bitmap(), frame.histogram)
             }
@@ -993,7 +993,7 @@ internal class EditorRenderer(
 
     private fun hdrSourceInfo(photo: ImportedPhoto, edits: EditSettings): HDRSourceInfo {
         val info = checkNotNull(photo.hdrSource)
-        val version = edits.processing.version
+        val version = edits.processing.version.coerceIn(1, 3)
         val cached = hdrSource?.sourceInfo?.takeIf {
             info.isCameraRaw && hdrSourceKey?.first == photo.file.canonicalPath &&
                 it.cameraStamp == info.cameraStamp && it.cameraProcessingVersion == version
@@ -1245,6 +1245,7 @@ internal class EditorRenderer(
                     geometry = work.edits.geometry,
                     lens = work.edits.lens,
                     processing = work.edits.processing,
+                    rawDetail = work.edits.rawDetail,
                     x3fMode = work.edits.x3fMode,
                 )
                 val neutralBitmap = if (renderEdits == neutralSettings && lut == null) {

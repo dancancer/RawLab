@@ -203,6 +203,10 @@ class MasterRecipePreviewPlannerTest {
             baseKey,
             MasterRecipePreviewPlanner.makeKey("photo://a", base.copy(x3fMode = X3fMode.LEGACY), PhotoInputKind.RAW),
         )
+        assertNotEquals(
+            baseKey,
+            MasterRecipePreviewPlanner.makeKey("photo://a", base.copy(rawDetail = false), PhotoInputKind.RAW),
+        )
     }
 
     @Test
@@ -226,7 +230,7 @@ class MasterRecipePreviewPlannerTest {
             geometry = GeometrySettings(),
         )
         val keyA = requireNotNull(MasterRecipePreviewPlanner.makeKey("raster://1", rasterA, PhotoInputKind.RASTER))
-        val keyB = requireNotNull(MasterRecipePreviewPlanner.makeKey("raster://1", rasterB, PhotoInputKind.RASTER))
+        val keyB = requireNotNull(MasterRecipePreviewPlanner.makeKey("raster://1", rasterB.copy(rawDetail = false), PhotoInputKind.RASTER))
 
         assertEquals(keyA, keyB)
         assertNull(keyA.customTemperature)

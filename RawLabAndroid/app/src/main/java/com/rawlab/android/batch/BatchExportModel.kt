@@ -396,7 +396,7 @@ class BatchExportModel(
                     spaceDirectory = destination.parentFile ?: File("."),
                 )
                 val x3fMode = if (candidate.isX3f) x3fModeResolver()(candidate) else snapshot.source.settings.x3fMode
-                obtainProcessor().preview(destination, null, EditSettings(processing = snapshot.source.settings.processing, x3fMode = x3fMode), 256, false, inputKind)
+                obtainProcessor().preview(destination, null, EditSettings(processing = snapshot.source.settings.processing, rawDetail = snapshot.source.settings.rawDetail, x3fMode = x3fMode), 256, false, inputKind)
             } catch (error: Exception) { destination.delete(); throw error }
         }
         val hdrInfo = com.rawlab.android.engine.NativeHDRBridge.probeSource(destination, inputKind == PhotoInputKind.RAW)

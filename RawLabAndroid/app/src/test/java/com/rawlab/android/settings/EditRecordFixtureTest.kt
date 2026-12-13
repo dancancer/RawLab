@@ -285,7 +285,7 @@ class EditRecordFixtureTest {
 
         val proc = metadata.optJSONObject("processing")?.let {
             ProcessingIdentity(it.optString("family", "rawlab"), it.optInt("version", 3), it.optString("quality", "standard"))
-        } ?: ProcessingIdentity.CURRENT
+        } ?: ProcessingIdentity.V3
         val x3f = if (metadata.optString("x3f_mode", "normal-v1") == "legacy") X3fMode.LEGACY else X3fMode.NORMAL
         val mVer = if (metadata.has("master_recipe_settings_version") && !metadata.isNull("master_recipe_settings_version")) {
             metadata.getInt("master_recipe_settings_version")

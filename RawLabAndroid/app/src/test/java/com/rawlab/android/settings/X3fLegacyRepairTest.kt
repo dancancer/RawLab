@@ -360,10 +360,10 @@ class X3fLegacyRepairTest {
             assertFalse(repairedMigrate.settings!!.lens.enabled)
             val migrated = store.commitProcessingMigration(
                 repairedMigrate,
-                repairedMigrate.settings!!.copy(processing = ProcessingIdentity.CURRENT, exposure = 1.1f),
+                repairedMigrate.settings!!.copy(processing = ProcessingIdentity.V3, exposure = 1.1f),
                 ProcessingMigrationQuality(0.002f, 0.01f, 0.004f, 0.003f, 8),
             )
-            assertEquals(ProcessingIdentity.CURRENT, migrated.settings!!.processing)
+            assertEquals(ProcessingIdentity.V3, migrated.settings!!.processing)
             assertFalse(migrated.settings!!.lens.enabled)
             val rolledBack = store.rollbackProcessingMigration(migrated, isX3f = true)
             assertEquals(repairedMigrate.settings, rolledBack.settings)
@@ -532,7 +532,7 @@ class X3fLegacyRepairTest {
             )
             val migratedV3 = staleV2.selectX3fMode(X3fMode.NORMAL).copy(
                 exposure = 0.65f,
-                processing = ProcessingIdentity.CURRENT,
+                processing = ProcessingIdentity.V3,
             )
             val quality = ProcessingMigrationQuality(0.002f, 0.01f, 0.004f, 0.003f, 8)
 

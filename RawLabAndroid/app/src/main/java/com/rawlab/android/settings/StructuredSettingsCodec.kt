@@ -48,6 +48,7 @@ internal object StructuredSettingsCodec {
                 .put("perspectiveVertical", perspectiveVertical) })
             .put("processing", JSONObject().put("family", s.processing.family).put("version", s.processing.version)
                 .put("quality", s.processing.quality))
+        if (s.processing.version == 4 && !s.rawDetail) value.put("rawDetail", false)
         s.hdr?.let { value.put("hdr", hdrJSON(it)) }
         s.sdrSnapshot?.let { value.put("sdrSnapshot", it) }
         s.proRAWDecodeVersion?.let { value.put("proRAWDecodeVersion", it) }
@@ -100,6 +101,7 @@ internal object StructuredSettingsCodec {
         require(root.string("format") == format && root.integer("version") == version) { "Unsupported settings format" }
         val s = root.getJSONObject("settings").keysWithOptional(
             setOf("colorGrading", "curve", "atmosphere", "masterRecipeSettingsVersion", "hdr", "sdrSnapshot", "x3fMode", "proRAWDecodeVersion",
+                "rawDetail",
                 "cameraCalibration", "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics",
                 "opticalDiffusion", "filmEmulsion", "localMasks", "spotHeal"),
             "film", "strength", "exposure", "exposureMode", "highlights",
@@ -118,6 +120,9 @@ internal object StructuredSettingsCodec {
         val geometry = s.getJSONObject("geometry").keysExactly("cropX", "cropY", "cropWidth", "cropHeight", "quarterTurns",
             "flipHorizontal", "flipVertical", "straightenDegrees", "perspectiveHorizontal", "perspectiveVertical")
         val processing = s.getJSONObject("processing").keysExactly("family", "version", "quality")
+        val decodedProcessing = ProcessingIdentity(processing.string("family"), processing.integer("version"), processing.string("quality"))
+        val decodedRawDetail = if (s.has("rawDetail")) s.boolean("rawDetail") else true
+        val effectiveRawDetail = if (decodedProcessing.version == 4) decodedRawDetail else true
         val hdr = if (s.has("hdr")) decodeHDR(s.getJSONObject("hdr")) else null
         val sdrSnapshot = if (s.has("sdrSnapshot")) s.string("sdrSnapshot") else null
         val hsl = s.getJSONArray("hsl")
@@ -164,7 +169,8 @@ internal object StructuredSettingsCodec {
                 geometry.number("cropHeight", 0.0..1.0), geometry.integer("quarterTurns"), geometry.boolean("flipHorizontal"),
                 geometry.boolean("flipVertical"), geometry.number("straightenDegrees", -45.0..45.0), geometry.number("perspectiveHorizontal", -1.0..1.0),
                 geometry.number("perspectiveVertical", -1.0..1.0)),
-            processing = ProcessingIdentity(processing.string("family"), processing.integer("version"), processing.string("quality")),
+            processing = decodedProcessing,
+            rawDetail = effectiveRawDetail,
             hdr = hdr, sdrSnapshot = sdrSnapshot,
             proRAWDecodeVersion = if (s.has("proRAWDecodeVersion") && !s.isNull("proRAWDecodeVersion")) s.integer("proRAWDecodeVersion") else null,
             opticalDiffusionJson = optionalAnalogObjectJson(s, "opticalDiffusion"),

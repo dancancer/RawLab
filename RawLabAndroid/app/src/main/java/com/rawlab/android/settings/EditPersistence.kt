@@ -202,7 +202,7 @@ class EditStore internal constructor(
             runCatching { ProcessingMigrationReceipt.decode(raw) }.getOrNull()
         }
         if (previous?.shouldAttempt(before, before.processing.version) == false) throw AdjustmentOperationExpiredException()
-        if (candidate != null) require(candidate.processing == ProcessingIdentity.CURRENT && quality.passes)
+        if (candidate != null) require(candidate.processing == ProcessingIdentity.V3 && quality.passes)
         val nextSettings = (candidate ?: before).canonicalZeros()
         val receipt = ProcessingMigrationReceipt(
             if (candidate == null) ProcessingMigrationStatus.KEPT else ProcessingMigrationStatus.MIGRATED,

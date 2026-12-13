@@ -6270,6 +6270,48 @@
       "source": "将恢复迁移前的全部调整，之后的修改会被替换。",
       "types": []
     },
+    "processing_version": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "处理版本",
+      "types": []
+    },
+    "processing_version_v1": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "处理 v1（旧版）",
+      "types": []
+    },
+    "processing_version_v2": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "处理 v2",
+      "types": []
+    },
+    "processing_version_v3": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "处理 v3",
+      "types": []
+    },
+    "processing_version_v4": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "处理 v4",
+      "types": []
+    },
+    "raw_detail_optimization": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "RAW 细节优化",
+      "types": []
+    },
+    "raw_detail_optimization_description": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "恢复镜头和传感器损失的细节，让焦内更清晰。",
+      "types": []
+    },
     "processing_migration_rolled_back": {
       "file": "editor_strings.xml",
       "formats": [],

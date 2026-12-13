@@ -42,6 +42,22 @@ class AdjustmentTransferTest {
         assertEquals(applied, prepare(full, applied, raster))
     }
 
+    @Test fun copyFromV4RawDetailOffPreservesTargetIdentityAndSameAdjustmentsDistinguishesRawDetail() {
+        val sourceV4Off = EditSettings(exposure = 0.75f, processing = ProcessingIdentity.V4, rawDetail = false)
+        val captured = AdjustmentTransfer.capture(AdjustmentScope.All, sourceV4Off, context.copy(identifier = "src"))
+        assertEquals(4, captured.source.processingVersion)
+        val targetV3 = EditSettings(processing = ProcessingIdentity.V3, rawDetail = true)
+        val applied = prepare(captured, targetV3)
+        assertEquals(0.75f, applied.exposure)
+        assertEquals(ProcessingIdentity.V3, applied.processing)
+        assertTrue(applied.rawDetail)
+        assertFalse(AdjustmentTransfer.sameAdjustments(
+            EditSettings(processing = ProcessingIdentity.V4, rawDetail = true),
+            EditSettings(processing = ProcessingIdentity.V4, rawDetail = false),
+            isRaw = true,
+        ))
+    }
+
     @Test fun builtinRawRecipesMatchDirectRasterApplication() {
         val recipes = builtinRecipes()
         val raster = context.copy(isRaw = false, availableLookIDs = recipes.map { "recipe:${it.id}" }.toSet(),
@@ -1041,10 +1057,10 @@ class AdjustmentTransferTest {
         val notices = mutableListOf<AdjustmentTransferNotice>()
         val old = AdjustmentPayload(AdjustmentSource("old", true, 1), mapOf(F.EXPOSURE to AdjustmentValue.Number(.42)))
         val applied = prepare(old, context = context.copy(onTransferNotice = { notices.add(it) }))
-        assertEquals(.42f, applied.exposure); assertEquals(3, applied.processing.version)
+        assertEquals(.42f, applied.exposure); assertEquals(ProcessingIdentity.CURRENT.version, applied.processing.version)
         assertEquals(listOf(AdjustmentTransferNotice.RETAINED_TARGET_PROCESSING_VERSION), notices)
         val silent = mutableListOf<AdjustmentTransferNotice>()
-        val current = AdjustmentPayload(AdjustmentSource("same", true, 3), mapOf(F.EXPOSURE to AdjustmentValue.Number(.42)))
+        val current = AdjustmentPayload(AdjustmentSource("same", true, ProcessingIdentity.CURRENT.version), mapOf(F.EXPOSURE to AdjustmentValue.Number(.42)))
         prepare(current, context = context.copy(onTransferNotice = { silent.add(it) }))
         assertTrue(silent.isEmpty())
     }
@@ -1223,9 +1239,9 @@ class AdjustmentTransferTest {
             }
         }
         val initialSettings = when (kind) {
-            "sdr_raw" -> EditSettings()
-            "sdr_raster" -> EditSettings(exposureMode = 2)
-            "hdr" -> EditSettings().withHDRMode(true, true)
+            "sdr_raw" -> EditSettings(processing = ProcessingIdentity.V3)
+            "sdr_raster" -> EditSettings(exposureMode = 2, processing = ProcessingIdentity.V3)
+            "hdr" -> EditSettings(processing = ProcessingIdentity.V3).withHDRMode(true, true)
             else -> error("Scenario $id: unsupported target kind $kind")
         }
         val scenarioContext = AdjustmentTransferContext(

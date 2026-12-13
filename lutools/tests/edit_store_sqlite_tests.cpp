@@ -2008,6 +2008,66 @@ void testWave2LocalMasksSpotHealPersistenceAndUnknownSlices() {
     }
 }
 
+void testAndroidStructuredRawDetailMigration() {
+    TempDirGuard guard("rawlab-sqlite-android-rawdetail");
+    const auto dataDir = guard.dir / "data";
+    auto makeEnvelope = [](int procVer, const Json* rawDetailVal) {
+        Json s = {
+            {"film", "neutral"},
+            {"strength", 1.0},
+            {"exposure", 0.0},
+            {"exposureMode", 1},
+            {"highlights", 0.0},
+            {"shadows", 0.0},
+            {"contrast", 1.0},
+            {"toneCurve", 0.0},
+            {"saturation", 1.0},
+            {"sharpening", 0.0},
+            {"customWb", false},
+            {"temperature", 6500.0},
+            {"tint", 0.0},
+            {"recipeID", nullptr},
+            {"displayChromaDenoise", 0},
+            {"hsl", std::vector<double>(24, 0.0)},
+            {"tone", {{"blackPoint", 0.0}, {"whitePoint", 0.0}, {"vibrance", 0.0}}},
+            {"denoise", {{"enabled", false}, {"luma", 0.0}, {"chroma", 46.0}, {"coarse", 50.0}}},
+            {"effects", {{"vignetteAmount", 0.0}, {"vignetteMidpoint", 50.0}, {"vignetteRoundness", 0.0}, {"vignetteFeather", 50.0}, {"vignetteHighlights", 0.0}, {"grainAmount", 0.0}, {"grainSize", 25.0}, {"grainRoughness", 50.0}}},
+            {"lens", {{"distortion", false}, {"tca", false}, {"autoCrop", true}, {"manual", false}, {"profileId", nullptr}}},
+            {"geometry", {{"cropX", 0.0}, {"cropY", 0.0}, {"cropWidth", 1.0}, {"cropHeight", 1.0}, {"quarterTurns", 0}, {"flipHorizontal", false}, {"flipVertical", false}, {"straightenDegrees", 0.0}, {"perspectiveHorizontal", 0.0}, {"perspectiveVertical", 0.0}}},
+            {"processing", {{"family", "rawlab"}, {"version", procVer}, {"quality", "standard"}}},
+        };
+        if (rawDetailVal != nullptr) s["rawDetail"] = *rawDetailVal;
+        return Json{{"format", "photo_edit"}, {"version", 3}, {"settings", std::move(s)}};
+    };
+
+    const std::string idV4Off = "content://media/external/v4_off";
+    const std::string idV3Stale = "content://media/external/v3_stale";
+    const std::string idBadType = "content://media/external/bad_rawdetail";
+    const Json jFalse = false;
+    const Json jBad = "off";
+    const std::string props = "format.version=1\n"
+        "record." + base64UrlNoPad(idV4Off) + ".values=v3:" + makeEnvelope(4, &jFalse).dump() + "\n"
+        "record." + base64UrlNoPad(idV3Stale) + ".values=v3:" + makeEnvelope(3, &jFalse).dump() + "\n"
+        "record." + base64UrlNoPad(idBadType) + ".values=v3:" + makeEnvelope(4, &jBad).dump() + "\n";
+    writeRaw(dataDir / "Edits" / "edits.properties", props);
+
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::Android);
+    EditRecordEntry e;
+    assert(store->getEdit(idV4Off, false, e) && !e.isUnusable);
+    const Json stOff = Json::parse(e.canonicalStateJson).at("settings");
+    assert(stOff.contains("rawDetail") && stOff.at("rawDetail") == false);
+    const Json unkOff = Json::parse(e.unknownSlicesJson);
+    assert(!unkOff.contains("settings") || !unkOff.at("settings").contains("rawDetail"));
+
+    assert(store->getEdit(idV3Stale, false, e) && !e.isUnusable);
+    const Json stV3 = Json::parse(e.canonicalStateJson).at("settings");
+    assert(!stV3.contains("rawDetail"));
+    const Json unkV3 = Json::parse(e.unknownSlicesJson);
+    assert(!unkV3.contains("settings") || !unkV3.at("settings").contains("rawDetail"));
+
+    assert(store->getEdit(idBadType, false, e) && e.isUnusable);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2037,6 +2097,7 @@ int main(int argc, char** argv) {
     testWindowsTombstoneThenMixedCaseBridgeSync();
     testLargeStoreBridgeO1IncrementalSyncAndBackup();
     testWave2LocalMasksSpotHealPersistenceAndUnknownSlices();
+    testAndroidStructuredRawDetailMigration();
     std::cout << "edit_store_sqlite_tests passed\n";
     return 0;
 }
