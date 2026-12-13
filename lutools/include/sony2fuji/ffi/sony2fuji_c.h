@@ -2312,6 +2312,39 @@ sony2fuji_status sony2fuji_edits_get_migration(
     sony2fuji_blob* out_blob
 );
 
+sony2fuji_status sony2fuji_edits_snapshots_list(
+    sony2fuji_store* store,
+    const char* photo_key,
+    const char* rendition,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_edits_snapshots_create(
+    sony2fuji_store* store,
+    const char* request_json,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_edits_snapshots_get(
+    sony2fuji_store* store,
+    const char* snapshot_id,
+    int32_t* out_found,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_edits_snapshots_rename(
+    sony2fuji_store* store,
+    const char* snapshot_id,
+    const char* new_name,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_edits_snapshots_delete(
+    sony2fuji_store* store,
+    const char* snapshot_id,
+    int32_t* out_deleted
+);
+
 sony2fuji_status sony2fuji_presets_upsert(
     sony2fuji_store* store,
     const char* preset_json,

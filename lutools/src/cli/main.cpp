@@ -231,7 +231,10 @@ static int runMain(int argc, char* argv[]) {
         const std::string arg = argv[i];
         if (arg == "--json" || arg == "--capabilities" || arg == "--info" || arg == "--preview" ||
             arg == "--analyze" || arg == "--print-transfer" || arg == "--sample" ||
-            arg == "--save-preset" || arg == "--sync-photo-edit" || arg == "--request" ||
+            arg == "--save-preset" || arg == "--sync-photo-edit" ||
+            arg == "--snapshots-list" || arg == "--snapshots-create" ||
+            arg == "--snapshots-get" || arg == "--snapshots-rename" ||
+            arg == "--snapshots-delete" || arg == "--request" ||
             arg == "--worker" ||
             (i == 1 && (arg == "--recipe" || arg == "--lens-database" || arg == "--print-recipe" || arg == "--input")))
             return runAgentCommands(argc, argv);

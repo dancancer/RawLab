@@ -158,6 +158,41 @@ class SyncPhotoEditArguments(Arguments):
     master_recipe_id: str | None = Field(default=None, description="Optional MasterRecipe ID (e.g. hamada_daylight_v2)")
 
 
+_SNAPSHOT_PLATFORMS = Literal["canonical", "macos", "ios", "windows", "android"]
+
+
+class ListEditSnapshotsArguments(Arguments):
+    photo_key: str = Field(min_length=1, description="Absolute path/photo key within an allowed read root")
+    rendition: Literal["sdr", "hdr", ""] = Field(default="", description="Optional rendition filter: 'sdr', 'hdr', or '' for both")
+    platform: _SNAPSHOT_PLATFORMS | None = Field(default=None, description="Optional target store platform override")
+
+
+class GetEditSnapshotArguments(Arguments):
+    snapshot_id: str = Field(min_length=1, description="Canonical lowercase UUIDv4 snapshot_id")
+    platform: _SNAPSHOT_PLATFORMS | None = Field(default=None, description="Optional target store platform override")
+
+
+class CreateEditSnapshotArguments(Arguments):
+    photo_key: str = Field(min_length=1, description="Absolute path/photo key within an allowed read root")
+    rendition: Literal["sdr", "hdr"] = Field(description="Snapshot rendition: 'sdr' or 'hdr'")
+    name: str = Field(min_length=1, description="User-visible snapshot name (trimmed and normalized to NFC)")
+    payload: dict[str, Any] = Field(min_length=1, description="Canonical V2, Apple PhotoEditState, or Windows SavedEdit payload object")
+    schema_version: int = Field(default=23, ge=1, le=23, description="Edit/Transfer schema version (1..23)")
+    snapshot_id: str | None = Field(default=None, description="Optional lowercase UUIDv4 snapshot_id")
+    platform: _SNAPSHOT_PLATFORMS | None = Field(default=None, description="Optional target store platform override")
+
+
+class RenameEditSnapshotArguments(Arguments):
+    snapshot_id: str = Field(min_length=1, description="Canonical lowercase UUIDv4 snapshot_id")
+    name: str = Field(min_length=1, description="New user-visible snapshot name (trimmed and normalized to NFC)")
+    platform: _SNAPSHOT_PLATFORMS | None = Field(default=None, description="Optional target store platform override")
+
+
+class DeleteEditSnapshotArguments(Arguments):
+    snapshot_id: str = Field(min_length=1, description="Canonical lowercase UUIDv4 snapshot_id")
+    platform: _SNAPSHOT_PLATFORMS | None = Field(default=None, description="Optional target store platform override")
+
+
 READ_ONLY_TOOL_SPECS = {
     "capabilities": (Arguments, "capabilities", "Read negotiated capabilities of the configured RawLab CLI."),
     "validate_recipe": (RecipeArguments, "validate_recipe", "Validate a recipe (up to SDR v22, including the v21 optical_diffusion and film_emulsion fields) and return its normalized CLI representation."),
@@ -185,6 +220,31 @@ GUI_SYNC_TOOL_SPECS = {
         "sync_photo_edit",
         "Persist non-destructive SDR edits (including v0.14.0 blocks, v0.16.0 v22 local_masks/spot_heal, and explicit null/default resets while preserving hdr/aiDenoise/lutID and unknown fields) "
         "to desktop Edits/edits.json inside --data-dir (requires --enable-gui-sync).",
+    ),
+    "list_edit_snapshots": (
+        ListEditSnapshotsArguments,
+        "snapshots_list",
+        "List named edit snapshots (and any quarantined corrupt rows) for a photo inside --data-dir (requires --enable-gui-sync).",
+    ),
+    "get_edit_snapshot": (
+        GetEditSnapshotArguments,
+        "snapshots_get",
+        "Fetch a single named edit snapshot by snapshot_id from Edits/edits.db inside --data-dir (requires --enable-gui-sync).",
+    ),
+    "create_edit_snapshot": (
+        CreateEditSnapshotArguments,
+        "snapshots_create",
+        "Create a named SDR or HDR edit snapshot in Edits/edits.db inside --data-dir (requires --enable-gui-sync).",
+    ),
+    "rename_edit_snapshot": (
+        RenameEditSnapshotArguments,
+        "snapshots_rename",
+        "Rename an existing healthy named edit snapshot inside --data-dir (requires --enable-gui-sync).",
+    ),
+    "delete_edit_snapshot": (
+        DeleteEditSnapshotArguments,
+        "snapshots_delete",
+        "Delete an edit snapshot (healthy or quarantined) by snapshot_id inside --data-dir (requires --enable-gui-sync).",
     ),
 }
 

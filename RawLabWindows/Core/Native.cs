@@ -868,6 +868,34 @@ internal static partial class Native
     internal static extern int sony2fuji_presets_retire(
         IntPtr store,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string id);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edits_snapshots_list(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string photoKey,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? rendition,
+        ref DcpBlob outBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edits_snapshots_create(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson,
+        ref DcpBlob outBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edits_snapshots_get(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string snapshotId,
+        out int outFound,
+        ref DcpBlob outBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edits_snapshots_rename(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string snapshotId,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string newName,
+        ref DcpBlob outBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edits_snapshots_delete(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string snapshotId,
+        out int outDeleted);
 
     // ── F16: Domain Consolidation (Transfer, Recipe, Batch, Diag, AI Model) ─────
 

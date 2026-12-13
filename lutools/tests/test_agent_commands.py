@@ -22,6 +22,7 @@ ERROR_CODES = {
 COMMANDS = {
     "capabilities", "validate_recipe", "info", "preview", "export",
     "analyze", "print_transfer", "save_preset", "sync_photo_edit",
+    "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
 }
 
 
@@ -123,6 +124,7 @@ class AgentCommands(unittest.TestCase):
             "commands": [
                 "capabilities", "validate_recipe", "info", "preview", "export",
                 "analyze", "print_transfer", "save_preset", "sync_photo_edit",
+                "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
             ],
             "input_types": (["raw", "raster"] if sys.platform in ("darwin", "win32") else ["raw"])+(["hdr_raster"] if hdr else [])+(["proraw"] if proraw else []),
             "output_formats": ["jpeg", "png", "dng"]+(["hdr_jpeg"] if hdr else []),
@@ -1204,6 +1206,180 @@ class AgentCommands(unittest.TestCase):
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
+
+    def test_snapshots_cli_roundtrip_and_error_mapping(self):
+        data_dir = self.root / "snapshots-data"
+        photo_key = str((self.root / "sample.ARW").resolve())
+
+        def run_snap(flag, payload, *, use_json=True, expect_error=None):
+            req_path = self.root / f"snap_{flag.lstrip('-')}_{id(payload)}.json"
+            req_path.write_text(json.dumps(payload), encoding="utf-8")
+            args = [flag, "--request", req_path]
+            if use_json:
+                args.append("--json")
+            proc = self.run_cli(*args)
+            if use_json:
+                cmd = flag.lstrip("-").replace("-", "_")
+                return self.envelope(proc, cmd, error=expect_error)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return json.loads(proc.stdout)
+
+        # 1. Create SDR snapshot (processing v4 + rawDetail=false + dormant hdr stripped) & HDR snapshot with same name
+        sdr_created = run_snap("--snapshots-create", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "photo_key": photo_key,
+            "rendition": "sdr",
+            "name": "  Warm Film\u00a0",
+            "schema_version": 23,
+            "payload": {
+                "filmID": "builtin:classic_chrome",
+                "masterRecipeID": None,
+                "settings": {
+                    "settingsVersion": 2,
+                    "processing": {"family": "rawlab", "quality": "standard", "version": 4},
+                    "rawDetail": False,
+                    "exposure": 0.45,
+                    "hdr": {"mode": "sdr", "exposure_ev": -0.5},
+                },
+            },
+        })["result"]
+        sdr_id = sdr_created["snapshot_id"]
+        self.assertEqual(sdr_created["name"], "Warm Film")
+        self.assertEqual(sdr_created["rendition"], "sdr")
+        self.assertEqual(sdr_created["payload"]["settings"]["processing"]["version"], 4)
+        self.assertFalse(sdr_created["payload"]["settings"]["rawDetail"])
+        self.assertNotIn("hdr", sdr_created["payload"]["settings"])
+        self.assertTrue((data_dir / "Edits" / "edits.db").is_file())
+        self.assertTrue((data_dir / "Edits" / ".edits.notify").is_file())
+
+        hdr_created = run_snap("--snapshots-create", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "photo_key": photo_key,
+            "rendition": "hdr",
+            "name": "Warm Film",
+            "schema_version": 23,
+            "payload": {
+                "filmID": "builtin:velvia",
+                "masterRecipeID": None,
+                "settings": {
+                    "settingsVersion": 2,
+                    "processing": {"family": "rawlab", "quality": "standard", "version": 4},
+                    "hdr": {"mode": "hdr", "hdr_processing_version": 10, "exposure_ev": 0.75},
+                },
+            },
+        })["result"]
+        hdr_id = hdr_created["snapshot_id"]
+        self.assertNotEqual(hdr_id, sdr_id)
+        self.assertEqual(hdr_created["rendition"], "hdr")
+
+        # Duplicate active name in same (photo_key, rendition) -> invalid_argument (status 1)
+        dup_err = run_snap("--snapshots-create", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "photo_key": photo_key,
+            "rendition": "sdr",
+            "name": "Warm Film",
+            "payload": {"settings": {"settingsVersion": 2, "exposure": 0.1}},
+        }, expect_error="invalid_argument")
+        self.assertEqual(dup_err["error"]["status"], 1)
+
+        # 2. List SDR, HDR, and all renditions
+        listed_sdr = run_snap("--snapshots-list", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "photo_key": photo_key,
+            "rendition": "sdr",
+        })["result"]
+        self.assertEqual(listed_sdr["rendition"], "sdr")
+        self.assertEqual([s["snapshot_id"] for s in listed_sdr["snapshots"]], [sdr_id])
+        self.assertEqual(listed_sdr["quarantined"], [])
+
+        listed_all = run_snap("--snapshots-list", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "photo_key": photo_key,
+            "rendition": "",
+        })["result"]
+        self.assertIsNone(listed_all["rendition"])
+        self.assertEqual({s["snapshot_id"] for s in listed_all["snapshots"]}, {sdr_id, hdr_id})
+
+        # 3. Get existing & missing UUID
+        got = run_snap("--snapshots-get", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "snapshot_id": sdr_id,
+        })["result"]
+        self.assertTrue(got["found"])
+        self.assertEqual(got["snapshot"]["snapshot_id"], sdr_id)
+
+        not_found = run_snap("--snapshots-get", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "snapshot_id": "00000000-0000-4000-8000-000000000099",
+        })["result"]
+        self.assertFalse(not_found["found"])
+        self.assertIsNone(not_found["snapshot"])
+
+        # 4. Rename SDR snapshot (direct output without --json also adheres to protocol_version=1)
+        renamed = run_snap("--snapshots-rename", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "snapshot_id": sdr_id,
+            "name": "Cool  Film",
+        }, use_json=False)
+        self.assertEqual(renamed["protocol_version"], 1)
+        self.assertEqual(renamed["name"], "Cool  Film")
+
+        # 5. Delete SDR snapshot & verify HDR untouched
+        deleted = run_snap("--snapshots-delete", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "snapshot_id": sdr_id,
+        })["result"]
+        self.assertTrue(deleted["deleted"])
+        self.assertEqual(deleted["snapshot_id"], sdr_id)
+
+        listed_hdr_after = run_snap("--snapshots-list", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "photo_key": photo_key,
+            "rendition": "hdr",
+        })["result"]
+        self.assertEqual([s["snapshot_id"] for s in listed_hdr_after["snapshots"]], [hdr_id])
+
+        # 6. CLI error handling: missing --request & missing file & combined store commands
+        bad_arg = self.run_cli("--snapshots-list", "--json")
+        self.assertEqual(bad_arg.returncode, 1)
+        self.envelope(bad_arg, "snapshots_list", "invalid_argument")
+
+        missing_req = self.run_cli("--snapshots-get", "--request", self.root / "missing-snap.json", "--json")
+        self.assertEqual(missing_req.returncode, 3)
+        self.envelope(missing_req, "snapshots_get", "io_error")
+
+        combo = self.run_cli("--snapshots-list", "--snapshots-get", "--json")
+        self.assertEqual(combo.returncode, 1)
+        self.envelope(combo, error="invalid_argument")
+
+        # 7. Strict JSON parser rejects duplicate keys at nested depth, NaN/Inf, and NUL bytes
+        for raw_bad in (
+            '{"data_dir":' + json.dumps(str(data_dir))
+            + ',"photo_key":' + json.dumps(photo_key)
+            + ',"rendition":"sdr","name":"DupKey","payload":{"settings":{"settingsVersion":2,"exposure":0.1,"exposure":0.2}}}',
+            '{"data_dir":' + json.dumps(str(data_dir))
+            + ',"photo_key":' + json.dumps(photo_key)
+            + ',"rendition":"sdr","name":"NanKey","payload":{"settings":{"settingsVersion":2,"exposure":NaN}}}',
+            '{"data_dir":' + json.dumps(str(data_dir))
+            + ',"photo_key":' + json.dumps(photo_key)
+            + ',"rendition":"sdr","name":"NulKey","payload":{"settings":{"settingsVersion":2}}}\x00',
+        ):
+            bad_req = self.root / f"bad_strict_{abs(hash(raw_bad))}.json"
+            bad_req.write_bytes(raw_bad.encode("utf-8"))
+            bad_proc = self.run_cli("--snapshots-create", "--request", bad_req, "--json")
+            self.assertEqual(bad_proc.returncode, 1)
+            bad_env = self.envelope(bad_proc, "snapshots_create", "invalid_argument")
+            self.assertEqual(bad_env["error"]["status"], 1)
 
 
 if __name__ == "__main__":

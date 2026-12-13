@@ -120,6 +120,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     if command in (
                         "capabilities", "validate_recipe", "info", "preview", "export",
                         "analyze", "print_transfer", "save_preset", "sync_photo_edit",
+                        "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
                     )
                 ]
                 self.assertEqual(await call("capabilities"), capabilities)
@@ -1191,3 +1192,122 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                         self.assertNotIn("LocalMasks", st2)
                         self.assertNotIn("SpotHeal", st2)
                         self.assertNotIn("SchemaVersion", st2)
+
+    async def test_gui_sync_end_to_end_snapshots_roundtrip_and_isolation(self):
+        with tempfile.TemporaryDirectory(prefix="rawlab-mcp-snapshots-e2e-") as directory:
+            root = Path(directory).resolve()
+            data_dir = root / "appdata"
+            source = root / "photo.dng"
+            shutil.copyfile(ROOT / "lutools/tests/fixtures/linear-uncompressed.dng", source)
+
+            params = StdioServerParameters(command=sys.executable, args=[
+                "-m", "rawlab_mcp", "--cli", CLI,
+                "--read-root", str(root), "--write-root", str(root),
+                "--enable-gui-sync", "--data-dir", str(data_dir),
+            ], env={**os.environ, "PYTHONPATH": str(ROOT / "tools/mcp/src")})
+
+            async with Client(params) as client:
+                caps = await client.call_tool("capabilities", {})
+                self.assertFalse(caps.is_error, str(caps))
+                for cmd in ("snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete"):
+                    self.assertIn(cmd, caps.structured_content["result"]["commands"])
+
+                # Create SDR snapshot (processing v4 + rawDetail=false + dormant hdr stripped)
+                sdr_res = await client.call_tool("create_edit_snapshot", {
+                    "photo_key": str(source),
+                    "rendition": "sdr",
+                    "name": "  Golden  Hour\u00a0",
+                    "schema_version": 23,
+                    "payload": {
+                        "filmID": "builtin:classic_chrome",
+                        "masterRecipeID": None,
+                        "settings": {
+                            "settingsVersion": 2,
+                            "processing": {"family": "rawlab", "quality": "standard", "version": 4},
+                            "rawDetail": False,
+                            "exposure": 0.4,
+                            "hdr": {"mode": "sdr", "exposure_ev": -0.25},
+                        },
+                    },
+                })
+                self.assertFalse(sdr_res.is_error, str(sdr_res))
+                sdr_snap = sdr_res.structured_content["result"]
+                sdr_id = sdr_snap["snapshot_id"]
+                self.assertEqual(sdr_snap["name"], "Golden  Hour")
+                self.assertEqual(sdr_snap["payload"]["settings"]["processing"]["version"], 4)
+                self.assertFalse(sdr_snap["payload"]["settings"]["rawDetail"])
+                self.assertNotIn("hdr", sdr_snap["payload"]["settings"])
+                self.assertTrue((data_dir / "Edits" / "edits.db").is_file())
+                self.assertTrue((data_dir / "Edits" / ".edits.notify").is_file())
+
+                # Same name in HDR rendition succeeds independently
+                hdr_res = await client.call_tool("create_edit_snapshot", {
+                    "photo_key": str(source),
+                    "rendition": "hdr",
+                    "name": "Golden  Hour",
+                    "schema_version": 23,
+                    "payload": {
+                        "filmID": "builtin:velvia",
+                        "masterRecipeID": None,
+                        "settings": {
+                            "settingsVersion": 2,
+                            "processing": {"family": "rawlab", "quality": "standard", "version": 4},
+                            "hdr": {"mode": "hdr", "hdr_processing_version": 10, "exposure_ev": 0.8},
+                        },
+                    },
+                })
+                self.assertFalse(hdr_res.is_error, str(hdr_res))
+                hdr_id = hdr_res.structured_content["result"]["snapshot_id"]
+                self.assertNotEqual(hdr_id, sdr_id)
+
+                # Duplicate active name in same rendition fails with invalid_argument
+                dup_res = await client.call_tool("create_edit_snapshot", {
+                    "photo_key": str(source),
+                    "rendition": "sdr",
+                    "name": "Golden  Hour",
+                    "payload": {"settings": {"settingsVersion": 2, "exposure": 0.1}},
+                })
+                self.assertTrue(dup_res.is_error)
+                self.assertEqual(dup_res.structured_content["error"]["code"], "invalid_argument")
+
+                # List parity against direct CLI
+                list_all = await client.call_tool("list_edit_snapshots", {
+                    "photo_key": str(source),
+                    "rendition": "",
+                })
+                self.assertFalse(list_all.is_error, str(list_all))
+                direct_req = root / "direct_list.json"
+                direct_req.write_text(json.dumps({
+                    "data_dir": str(data_dir),
+                    "photo_key": str(source),
+                    "rendition": "",
+                }), encoding="utf-8")
+                direct_proc = subprocess.run(
+                    [CLI, "--snapshots-list", "--request", str(direct_req), "--json"],
+                    capture_output=True, encoding="utf-8", check=True, timeout=120,
+                )
+                self.assertEqual(list_all.structured_content["result"], json.loads(direct_proc.stdout)["result"])
+
+                # Get, rename, delete SDR while preserving HDR
+                got = await client.call_tool("get_edit_snapshot", {"snapshot_id": sdr_id})
+                self.assertFalse(got.is_error, str(got))
+                self.assertTrue(got.structured_content["result"]["found"])
+                self.assertEqual(got.structured_content["result"]["snapshot"]["snapshot_id"], sdr_id)
+
+                renamed = await client.call_tool("rename_edit_snapshot", {
+                    "snapshot_id": sdr_id,
+                    "name": "Silver Hour",
+                })
+                self.assertFalse(renamed.is_error, str(renamed))
+                self.assertEqual(renamed.structured_content["result"]["name"], "Silver Hour")
+
+                deleted = await client.call_tool("delete_edit_snapshot", {"snapshot_id": sdr_id})
+                self.assertFalse(deleted.is_error, str(deleted))
+                self.assertTrue(deleted.structured_content["result"]["deleted"])
+
+                hdr_after = await client.call_tool("list_edit_snapshots", {
+                    "photo_key": str(source),
+                    "rendition": "hdr",
+                })
+                self.assertFalse(hdr_after.is_error, str(hdr_after))
+                self.assertEqual([s["snapshot_id"] for s in hdr_after.structured_content["result"]["snapshots"]], [hdr_id])

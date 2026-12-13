@@ -2126,6 +2126,647 @@ void testAndroidStructuredRawDetailMigration() {
     assert(store->getEdit(idBadType, false, e) && e.isUnusable);
 }
 
+void testSnapshotSchemaV1ToV2MigrationIdempotent() {
+    TempDirGuard guard("rawlab-sqlite-snap-v1-v2");
+    const auto dataDir = guard.dir / "data";
+    const auto dbPath = dataDir / "Edits" / "edits.db";
+    std::filesystem::create_directories(dbPath.parent_path());
+
+    // Build an authentic schema_version="1" edits.db (no edit_snapshots table yet)
+    {
+        sqlite3* db = nullptr;
+        assert(sqlite3_open_v2(pathToUtf8(dbPath).c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) == SQLITE_OK);
+        const char* v1Ddl =
+            "CREATE TABLE store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+            "CREATE TABLE edit_records ("
+            "  photo_key TEXT PRIMARY KEY, lookup_key TEXT NOT NULL, platform_kind TEXT NOT NULL,"
+            "  identity_json TEXT NOT NULL, canonical_state_json TEXT NOT NULL, unknown_slices_json TEXT NOT NULL,"
+            "  is_unusable INTEGER NOT NULL DEFAULT 0, deleted_tombstone INTEGER NOT NULL DEFAULT 0,"
+            "  updated_at_ms INTEGER NOT NULL, raw_unusable_blob TEXT"
+            ");"
+            "CREATE TABLE processing_migrations (photo_key TEXT PRIMARY KEY, lookup_key TEXT NOT NULL, migration_json TEXT NOT NULL);"
+            "INSERT INTO store_meta(key, value) VALUES('schema_version', '1');"
+            "INSERT INTO store_meta(key, value) VALUES('notify_seq', '7');"
+            "INSERT INTO store_meta(key, value) VALUES('legacy_migrated', '1');"
+            "INSERT INTO store_meta(key, value) VALUES('root_unknown_json', '{\"customKeep\":123}');"
+            "INSERT INTO edit_records(photo_key, lookup_key, platform_kind, identity_json, canonical_state_json, unknown_slices_json, is_unusable, deleted_tombstone, updated_at_ms) "
+            "  VALUES('/V1/A.ARW', '/V1/A.ARW', 'macos', '{\"path\":\"/V1/A.ARW\"}', '{\"filmID\":\"builtin:provia\",\"settings\":{\"settingsVersion\":2,\"exposure\":0.4}}', '{}', 0, 0, 1700000000000);"
+            "INSERT INTO processing_migrations(photo_key, lookup_key, migration_json) "
+            "  VALUES('/V1/A.ARW', '/V1/A.ARW', '{\"status\":\"migrated\"}');";
+        char* err = nullptr;
+        assert(sqlite3_exec(db, v1Ddl, nullptr, nullptr, &err) == SQLITE_OK);
+        sqlite3_close(db);
+    }
+
+    {
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        assert(store->notifySequence(StoreDomain::Edits) == 8);
+        assert(std::stoull(readRaw(dataDir / "Edits" / ".edits.notify")) == 8);
+
+        EditRecordEntry rec;
+        assert(store->getEdit("/V1/A.ARW", false, rec) && !rec.isUnusable);
+        assert(Json::parse(rec.canonicalStateJson).at("settings").at("exposure") == 0.4);
+        std::string mig;
+        assert(store->getProcessingMigration("/V1/A.ARW", mig));
+        assert(Json::parse(mig).at("status") == "migrated");
+
+        const Json exported = Json::parse(store->exportEditsSnapshotJson());
+        assert(exported.at("snapshot_count") == 0);
+        assert(exported.at("root_unknown").at("customKeep") == 123);
+    }
+
+    // Verify schema_version == "2" + tables/indexes in SQLite, and reopen is an idempotent no-op
+    {
+        sqlite3* db = nullptr;
+        assert(sqlite3_open_v2(pathToUtf8(dbPath).c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+        auto queryText = [&](const char* sql) {
+            sqlite3_stmt* st = nullptr;
+            assert(sqlite3_prepare_v2(db, sql, -1, &st, nullptr) == SQLITE_OK);
+            assert(sqlite3_step(st) == SQLITE_ROW);
+            std::string val(reinterpret_cast<const char*>(sqlite3_column_text(st, 0)));
+            sqlite3_finalize(st);
+            return val;
+        };
+        auto queryInt = [&](const char* sql) {
+            sqlite3_stmt* st = nullptr;
+            assert(sqlite3_prepare_v2(db, sql, -1, &st, nullptr) == SQLITE_OK);
+            assert(sqlite3_step(st) == SQLITE_ROW);
+            int val = sqlite3_column_int(st, 0);
+            sqlite3_finalize(st);
+            return val;
+        };
+        assert(queryText("SELECT value FROM store_meta WHERE key='schema_version';") == "2");
+        assert(queryInt("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='edit_snapshots';") == 1);
+        assert(queryInt("SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_edit_snapshots_photo_rendition','idx_edit_snapshots_unique_name');") == 2);
+        sqlite3_close(db);
+    }
+    {
+        auto store2 = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        assert(store2->notifySequence(StoreDomain::Edits) == 8);
+    }
+
+    // Unrecognized schema_version ("99") is quarantined rather than silently accepted
+    {
+        TempDirGuard badGuard("rawlab-sqlite-snap-v99");
+        const auto badData = badGuard.dir / "data";
+        {
+            auto s = EditStoreSqlite::open(badData, StorePlatform::MacOS);
+            (void)s;
+        }
+        sqlite3* db = nullptr;
+        assert(sqlite3_open_v2(pathToUtf8(badData / "Edits" / "edits.db").c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+        assert(sqlite3_exec(db, "UPDATE store_meta SET value='99' WHERE key='schema_version';", nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_close(db);
+        auto recovered = EditStoreSqlite::open(badData, StorePlatform::MacOS);
+        const auto sum = recovered->migrateLegacy();
+        assert(!sum.quarantinedEditsPath.empty());
+    }
+}
+
+void testSnapshotSdrHdrIndependenceAndV4RawDetail() {
+    TempDirGuard guard("rawlab-sqlite-snap-rendition");
+    const auto dataDir = guard.dir / "data";
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+
+    const Json sdrReq = {
+        {"photo_key", "/Photos/Snap.ARW"},
+        {"rendition", "sdr"},
+        {"name", "  Look  A\xC2\xA0"},
+        {"schema_version", 23},
+        {"payload", {
+            {"filmID", "builtin:classic_chrome"},
+            {"masterRecipeID", nullptr},
+            {"settings", {
+                {"settingsVersion", 2},
+                {"processing", {{"family", "rawlab"}, {"quality", "standard"}, {"version", 4}}},
+                {"rawDetail", false},
+                {"exposure", -0.0},
+                {"hdr", {{"mode", "sdr"}, {"exposure_ev", -0.5}}},
+            }},
+        }},
+    };
+    const Json sdrCreated = Json::parse(store->createEditSnapshotJson(sdrReq.dump()));
+    const std::string sdrId = sdrCreated.at("snapshot_id").get<std::string>();
+    assert(sdrCreated.at("name") == "Look  A");
+    assert(sdrCreated.at("rendition") == "sdr");
+    assert(sdrCreated.at("payload").at("settings").at("processing").at("version") == 4);
+    assert(sdrCreated.at("payload").at("settings").at("rawDetail") == false);
+    assert(!sdrCreated.at("payload").at("settings").contains("hdr"));
+    assert(!std::signbit(sdrCreated.at("payload").at("settings").at("exposure").get<double>()));
+
+    // Same name in HDR rendition on same photo succeeds independently
+    const Json hdrReq = {
+        {"photo_key", "/Photos/Snap.ARW"},
+        {"rendition", "hdr"},
+        {"name", "Look  A"},
+        {"schema_version", 23},
+        {"payload", {
+            {"filmID", "builtin:velvia"},
+            {"masterRecipeID", nullptr},
+            {"settings", {
+                {"settingsVersion", 2},
+                {"processing", {{"family", "rawlab"}, {"quality", "standard"}, {"version", 4}}},
+                {"hdr", {{"mode", "hdr"}, {"hdr_processing_version", 10}, {"exposure_ev", 0.75}}},
+            }},
+        }},
+    };
+    const Json hdrCreated = Json::parse(store->createEditSnapshotJson(hdrReq.dump()));
+    const std::string hdrId = hdrCreated.at("snapshot_id").get<std::string>();
+    assert(hdrId != sdrId);
+
+    // Duplicate active name in same (photo_key, rendition) fails
+    bool threwDup = false;
+    try {
+        (void)store->createEditSnapshotJson(sdrReq.dump());
+    } catch (const StoreError& e) {
+        threwDup = (e.status == 2);
+    }
+    assert(threwDup);
+
+    // SDR list, HDR list, and all-rendition list
+    const Json listSdr = Json::parse(store->listEditSnapshotsJson("/Photos/Snap.ARW", "sdr"));
+    assert(listSdr.at("rendition") == "sdr");
+    assert(listSdr.at("snapshots").size() == 1);
+    assert(listSdr.at("snapshots")[0].at("snapshot_id") == sdrId);
+
+    const Json listHdr = Json::parse(store->listEditSnapshotsJson("/Photos/Snap.ARW", "hdr"));
+    assert(listHdr.at("rendition") == "hdr");
+    assert(listHdr.at("snapshots").size() == 1);
+    assert(listHdr.at("snapshots")[0].at("snapshot_id") == hdrId);
+
+    const Json listBoth = Json::parse(store->listEditSnapshotsJson("/Photos/Snap.ARW", ""));
+    assert(listBoth.at("rendition").is_null());
+    assert(listBoth.at("snapshots").size() == 2);
+
+    // Reject processing.version == 5, SDR with active hdr.mode=='hdr', and HDR without hdr object
+    for (const Json& badReq : {
+        Json{{"photo_key", "/Photos/Snap.ARW"}, {"rendition", "sdr"}, {"name", "BadV5"},
+             {"payload", {{"settings", {{"settingsVersion", 2}, {"processing", {{"family", "rawlab"}, {"quality", "standard"}, {"version", 5}}}}}}}},
+        Json{{"photo_key", "/Photos/Snap.ARW"}, {"rendition", "sdr"}, {"name", "BadSdrActiveHdr"},
+             {"payload", {{"settings", {{"settingsVersion", 2}, {"hdr", {{"mode", "hdr"}}}}}}}},
+        Json{{"photo_key", "/Photos/Snap.ARW"}, {"rendition", "hdr"}, {"name", "BadHdrNoObj"},
+             {"payload", {{"settings", {{"settingsVersion", 2}, {"exposure", 0.2}}}}}},
+    }) {
+        bool rejected = false;
+        try {
+            (void)store->createEditSnapshotJson(badReq.dump());
+        } catch (const StoreError& e) {
+            rejected = (e.status == 2);
+        }
+        assert(rejected);
+    }
+
+    // Rename & delete SDR leaves HDR untouched
+    const Json renamed = Json::parse(store->renameEditSnapshotJson(sdrId, "Renamed SDR"));
+    assert(renamed.at("name") == "Renamed SDR");
+    assert(store->deleteEditSnapshot(sdrId));
+    assert(Json::parse(store->listEditSnapshotsJson("/Photos/Snap.ARW", "sdr")).at("snapshots").empty());
+    assert(Json::parse(store->listEditSnapshotsJson("/Photos/Snap.ARW", "hdr")).at("snapshots").size() == 1);
+
+    // Windows SavedEdit v4 + RawDetail=false payload + ASCII-case-insensitive lookup_key
+    TempDirGuard winGuard("rawlab-sqlite-snap-win");
+    auto winStore = EditStoreSqlite::open(winGuard.dir / "data", StorePlatform::Windows);
+    const Json winReq = {
+        {"photo_key", "C:\\Photos\\WinSnap.ARW"},
+        {"rendition", "sdr"},
+        {"name", "Win Look"},
+        {"payload", {
+            {"Look", "builtin:astia"},
+            {"Settings", {
+                {"SettingsVersion", 2},
+                {"Values", Json::array({1.0, 0.25, 6500.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0})},
+                {"Processing", {{"family", "rawlab"}, {"quality", "standard"}, {"version", 4}}},
+                {"RawDetail", false},
+            }},
+        }},
+    };
+    const Json winCreated = Json::parse(winStore->createEditSnapshotJson(winReq.dump()));
+    assert(winCreated.at("payload").at("filmID") == "builtin:astia");
+    assert(winCreated.at("payload").at("settings").at("processing").at("version") == 4);
+    assert(winCreated.at("payload").at("settings").at("rawDetail") == false);
+    assert(Json::parse(winStore->listEditSnapshotsJson("c:\\photos\\winsnap.arw", "sdr")).at("snapshots").size() == 1);
+    bool winDup = false;
+    try {
+        Json dupWinReq = winReq;
+        dupWinReq["photo_key"] = "c:\\photos\\winsnap.arw";
+        (void)winStore->createEditSnapshotJson(dupWinReq.dump());
+    } catch (const StoreError& e) {
+        winDup = (e.status == 2);
+    }
+    assert(winDup);
+}
+
+void testReconcileExternalEditsJsonPreservesSnapshots() {
+    for (bool isWindows : {false, true}) {
+        TempDirGuard guard(isWindows ? "rawlab-sqlite-reconcile-win" : "rawlab-sqlite-reconcile-mac");
+        const auto dataDir = guard.dir / "data";
+        const auto editsJson = dataDir / "Edits" / "edits.json";
+        const std::string photoKey = isWindows ? "C:\\Photos\\Sync.ARW" : "/Photos/Sync.ARW";
+
+        if (isWindows) {
+            writeRaw(editsJson, Json{
+                {"Version", 1},
+                {"Records", {{photoKey, {{"Identity", {{"Path", photoKey}, {"Length", 100}}}, {"Look", nullptr},
+                                          {"Settings", {{"SettingsVersion", 2}, {"Values", Json::array({1, 0, 6500, 0, 1, 0, 0, 0, 1, 0})}}}}}}},
+            }.dump());
+        } else {
+            writeRaw(editsJson, Json{
+                {"version", 1},
+                {"records", {{photoKey, {{"identity", {{"path", photoKey}, {"size", 100}}},
+                                          {"state", {{"filmID", ""}, {"settings", {{"settingsVersion", 2}, {"exposure", 0.1}}}}}}}}},
+            }.dump());
+        }
+
+        auto store = EditStoreSqlite::open(dataDir, isWindows ? StorePlatform::Windows : StorePlatform::MacOS);
+        const std::string sdrId = Json::parse(store->createEditSnapshotJson(Json{
+            {"photo_key", photoKey},
+            {"rendition", "sdr"},
+            {"name", "Keep Me SDR"},
+            {"payload", {{"settings", {{"settingsVersion", 2}, {"exposure", 0.5}}}}},
+        }.dump())).at("snapshot_id").get<std::string>();
+        const std::string hdrId = Json::parse(store->createEditSnapshotJson(Json{
+            {"photo_key", photoKey},
+            {"rendition", "hdr"},
+            {"name", "Keep Me HDR"},
+            {"payload", {{"settings", {{"settingsVersion", 2}, {"hdr", {{"mode", "hdr"}, {"exposure_ev", 0.6}}}}}}},
+        }.dump())).at("snapshot_id").get<std::string>();
+
+        // Externally modify edits.json with a new SHA-256 so reconcileExternalEditsJsonLocked fires
+        if (isWindows) {
+            writeRaw(editsJson, Json{
+                {"Version", 1},
+                {"Records", {{photoKey, {{"Identity", {{"Path", photoKey}, {"Length", 100}}}, {"Look", "builtin:velvia"},
+                                          {"Settings", {{"SettingsVersion", 2}, {"Values", Json::array({1, 0.9, 6500, 0, 1, 0, 0, 0, 1, 0})}}}}}}},
+            }.dump());
+        } else {
+            writeRaw(editsJson, Json{
+                {"version", 1},
+                {"records", {{photoKey, {{"identity", {{"path", photoKey}, {"size", 100}}},
+                                          {"state", {{"filmID", "builtin:velvia"}, {"settings", {{"settingsVersion", 2}, {"exposure", 0.9}}}}}}}}},
+            }.dump());
+        }
+
+        store->syncEditWithJsonBridge(isWindows, photoKey, [&](const EditStoreSqlite::EditSyncBridgeContext& ctx) {
+            assert(ctx.existingRecordJson.has_value());
+            const Json existing = Json::parse(*ctx.existingRecordJson);
+            EditStoreSqlite::EditSyncBridgeUpdate upd;
+            if (isWindows) {
+                assert(existing.at("Look") == "builtin:velvia");
+                upd.identityJson = existing.at("Identity").dump();
+                upd.canonicalStateJson = R"({"filmID":"builtin:velvia","settings":{"settingsVersion":2,"exposure":0.95}})";
+                Json modified = existing;
+                modified["Settings"]["Values"][1] = 0.95;
+                upd.rawRecordSlice = modified.dump();
+            } else {
+                assert(existing.at("state").at("filmID") == "builtin:velvia");
+                upd.identityJson = existing.at("identity").dump();
+                upd.canonicalStateJson = R"({"filmID":"builtin:velvia","settings":{"settingsVersion":2,"exposure":0.95}})";
+                Json modified = existing;
+                modified["state"]["settings"]["exposure"] = 0.95;
+                upd.rawRecordSlice = modified.dump();
+            }
+            upd.updatedAtMs = 1700000005000LL;
+            return upd;
+        });
+
+        // Verify edit_records reconciled while edit_snapshots stayed 100% intact
+        EditRecordEntry rec;
+        assert(store->getEdit(photoKey, false, rec));
+        assert(std::abs(Json::parse(rec.canonicalStateJson).at("settings").at("exposure").get<double>() - 0.95) < 1e-9);
+        std::string gotSdr, gotHdr;
+        assert(store->getEditSnapshotJson(sdrId, gotSdr));
+        assert(store->getEditSnapshotJson(hdrId, gotHdr));
+        assert(Json::parse(gotSdr).at("name") == "Keep Me SDR");
+        assert(Json::parse(gotHdr).at("name") == "Keep Me HDR");
+    }
+}
+
+void testCorruptSnapshotIsolationAndRecovery() {
+    TempDirGuard guard("rawlab-sqlite-snap-corrupt");
+    const auto dataDir = guard.dir / "data";
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+    const std::string photoKey = "/Photos/CorruptMix.ARW";
+
+    // Seed healthy edit_record + healthy SDR & HDR snapshots
+    store->upsertEdit(photoKey, R"({"identity":{"path":"/Photos/CorruptMix.ARW"},"state":{"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.3}}})");
+    const std::string healthyId = Json::parse(store->createEditSnapshotJson(Json{
+        {"photo_key", photoKey},
+        {"rendition", "sdr"},
+        {"name", "Healthy Look"},
+        {"payload", {{"settings", {{"settingsVersion", 2}, {"exposure", 0.5}}}}},
+    }.dump())).at("snapshot_id").get<std::string>();
+
+    // Inject corrupt rows directly into edit_snapshots
+    const std::string badJsonId = "11111111-1111-4111-8111-111111111111";
+    const std::string dupKeyId  = "22222222-2222-4222-8222-222222222222";
+    const std::string arrayId   = "33333333-3333-4333-8333-333333333333";
+    const std::string nanId     = "44444444-4444-4444-8444-444444444444";
+    const std::string utf8Id    = "55555555-5555-4555-8555-555555555555";
+    const std::string nfdId     = "66666666-6666-4666-8666-666666666666";
+    const std::string hdrBadId  = "77777777-7777-4777-8777-777777777777";
+    const std::string getBadId  = "88888888-8888-4888-8888-888888888888";
+
+    {
+        sqlite3* db = nullptr;
+        assert(sqlite3_open_v2(pathToUtf8(dataDir / "Edits" / "edits.db").c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+        auto insertBad = [&](const std::string& sid, const std::string& rend, const std::string& name, const std::string& payload) {
+            sqlite3_stmt* st = nullptr;
+            assert(sqlite3_prepare_v2(db,
+                "INSERT INTO edit_snapshots(snapshot_id, photo_key, lookup_key, rendition, name, schema_version, payload_json, created_at, updated_at, is_unusable, raw_unusable_blob) "
+                "VALUES(?1, ?2, ?2, ?3, ?4, 23, ?5, 1000, 1000, 0, NULL);",
+                -1, &st, nullptr) == SQLITE_OK);
+            sqlite3_bind_text(st, 1, sid.c_str(), static_cast<int>(sid.size()), SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 2, photoKey.c_str(), static_cast<int>(photoKey.size()), SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 3, rend.c_str(), static_cast<int>(rend.size()), SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 4, name.c_str(), static_cast<int>(name.size()), SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 5, payload.c_str(), static_cast<int>(payload.size()), SQLITE_TRANSIENT);
+            assert(sqlite3_step(st) == SQLITE_DONE);
+            sqlite3_finalize(st);
+        };
+        insertBad(badJsonId, "sdr", "BrokenJson", "{not valid json");
+        insertBad(dupKeyId,  "sdr", "DupKey",     R"({"settings":{"settingsVersion":2,"exposure":0.1,"exposure":0.2}})");
+        insertBad(arrayId,   "sdr", "NonObj",     "[]");
+        insertBad(nanId,     "sdr", "NanToken",   R"({"settings":{"settingsVersion":2,"exposure":NaN}})");
+        insertBad(utf8Id,    "sdr", "Bad\xffName", std::string("{\"settings\":\xff}", 14));
+        insertBad(nfdId,     "sdr", "Cafe\xCC\x81", R"({"settings":{"settingsVersion":2,"exposure":0.1}})");
+        insertBad(hdrBadId,  "hdr", "HdrBroken",  "{bad hdr");
+        sqlite3_close(db);
+    }
+
+    // Listing SDR isolates only SDR corrupt rows; HDR corrupt row remains untouched (is_unusable=0)
+    const uint64_t seqBeforeList = store->notifySequence(StoreDomain::Edits);
+    const Json sdrList = Json::parse(store->listEditSnapshotsJson(photoKey, "sdr"));
+    const uint64_t seqAfterList = store->notifySequence(StoreDomain::Edits);
+    assert(seqAfterList == seqBeforeList + 1);
+    assert(std::stoull(readRaw(dataDir / "Edits" / ".edits.notify")) == seqAfterList);
+    assert(sdrList.at("snapshots").size() == 1);
+    assert(sdrList.at("snapshots")[0].at("snapshot_id") == healthyId);
+    assert(sdrList.at("quarantined").size() == 6);
+
+    // Second SDR list emits quarantined without bumping notify_seq again
+    const Json sdrList2 = Json::parse(store->listEditSnapshotsJson(photoKey, "sdr"));
+    assert(sdrList2.at("quarantined").size() == 6);
+    assert(store->notifySequence(StoreDomain::Edits) == seqAfterList);
+
+    // HDR row was NOT lazily quarantined by SDR-filtered list
+    {
+        sqlite3* db = nullptr;
+        assert(sqlite3_open_v2(pathToUtf8(dataDir / "Edits" / "edits.db").c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+        sqlite3_stmt* st = nullptr;
+        assert(sqlite3_prepare_v2(db, "SELECT is_unusable FROM edit_snapshots WHERE snapshot_id = ?1;", -1, &st, nullptr) == SQLITE_OK);
+        sqlite3_bind_text(st, 1, hdrBadId.c_str(), static_cast<int>(hdrBadId.size()), SQLITE_TRANSIENT);
+        assert(sqlite3_step(st) == SQLITE_ROW);
+        assert(sqlite3_column_int(st, 0) == 0);
+        sqlite3_finalize(st);
+        sqlite3_close(db);
+    }
+
+    // getEditSnapshotJson on unquarantined hdrBadId lazily quarantines, bumps notify_seq, and throws StoreError(3, "io_error")
+    bool threwIo = false;
+    try {
+        std::string tmp;
+        (void)store->getEditSnapshotJson(hdrBadId, tmp);
+    } catch (const StoreError& e) {
+        threwIo = (e.status == 3 && e.code == "io_error");
+    }
+    assert(threwIo);
+    const uint64_t seqAfterGetBad = store->notifySequence(StoreDomain::Edits);
+    assert(seqAfterGetBad == seqAfterList + 1);
+    assert(std::stoull(readRaw(dataDir / "Edits" / ".edits.notify")) == seqAfterGetBad);
+
+    // Inject another unquarantined corrupt row and verify rename throws StoreError(3, "io_error")
+    {
+        sqlite3* db = nullptr;
+        assert(sqlite3_open_v2(pathToUtf8(dataDir / "Edits" / "edits.db").c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+        sqlite3_stmt* st = nullptr;
+        assert(sqlite3_prepare_v2(db,
+            "INSERT INTO edit_snapshots(snapshot_id, photo_key, lookup_key, rendition, name, schema_version, payload_json, created_at, updated_at, is_unusable) "
+            "VALUES(?1, ?2, ?2, 'sdr', 'RenameCorrupt', 23, '{bad', 1000, 1000, 0);",
+            -1, &st, nullptr) == SQLITE_OK);
+        sqlite3_bind_text(st, 1, getBadId.c_str(), static_cast<int>(getBadId.size()), SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, photoKey.c_str(), static_cast<int>(photoKey.size()), SQLITE_TRANSIENT);
+        assert(sqlite3_step(st) == SQLITE_DONE);
+        sqlite3_finalize(st);
+        sqlite3_close(db);
+    }
+    bool renameThrewIo = false;
+    try {
+        (void)store->renameEditSnapshotJson(getBadId, "FixedName");
+    } catch (const StoreError& e) {
+        renameThrewIo = (e.status == 3 && e.code == "io_error");
+    }
+    assert(renameThrewIo);
+
+    // Mismatched photo_key vs lookup_key must be quarantined with reason "mismatched_lookup_key" on list/get/rename
+    const std::string mismatchListId   = "91111111-1111-4111-8111-111111111111";
+    const std::string mismatchGetId    = "92222222-2222-4222-8222-222222222222";
+    const std::string mismatchRenameId = "93333333-3333-4333-8333-333333333333";
+    {
+        sqlite3* db = nullptr;
+        assert(sqlite3_open_v2(pathToUtf8(dataDir / "Edits" / "edits.db").c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+        auto insertMismatch = [&](const std::string& sid, const std::string& name) {
+            sqlite3_stmt* st = nullptr;
+            assert(sqlite3_prepare_v2(db,
+                "INSERT INTO edit_snapshots(snapshot_id, photo_key, lookup_key, rendition, name, schema_version, payload_json, created_at, updated_at, is_unusable) "
+                "VALUES(?1, '/Photos/OtherMismatched.ARW', ?2, 'sdr', ?3, 23, '{\"settings\":{\"settingsVersion\":2,\"exposure\":0.25}}', 1000, 1000, 0);",
+                -1, &st, nullptr) == SQLITE_OK);
+            sqlite3_bind_text(st, 1, sid.c_str(), static_cast<int>(sid.size()), SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 2, photoKey.c_str(), static_cast<int>(photoKey.size()), SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 3, name.c_str(), static_cast<int>(name.size()), SQLITE_TRANSIENT);
+            assert(sqlite3_step(st) == SQLITE_DONE);
+            sqlite3_finalize(st);
+        };
+        insertMismatch(mismatchListId, "MismatchList");
+        insertMismatch(mismatchGetId, "MismatchGet");
+        insertMismatch(mismatchRenameId, "MismatchRename");
+        sqlite3_close(db);
+    }
+
+    // get/rename on unquarantined mismatched rows lazily quarantine and throw StoreError(3, "io_error")
+    bool getMismatchThrew = false;
+    try {
+        std::string tmp;
+        (void)store->getEditSnapshotJson(mismatchGetId, tmp);
+    } catch (const StoreError& e) {
+        getMismatchThrew = (e.status == 3 && e.code == "io_error");
+    }
+    assert(getMismatchThrew);
+
+    bool renameMismatchThrew = false;
+    try {
+        (void)store->renameEditSnapshotJson(mismatchRenameId, "RenamedMismatch");
+    } catch (const StoreError& e) {
+        renameMismatchThrew = (e.status == 3 && e.code == "io_error");
+    }
+    assert(renameMismatchThrew);
+
+    const Json listWithMismatch = Json::parse(store->listEditSnapshotsJson(photoKey, "sdr"));
+    int mismatchQuarantinedCount = 0;
+    for (const auto& q : listWithMismatch.at("quarantined")) {
+        const std::string qid = q.at("snapshot_id").get<std::string>();
+        if (qid == mismatchListId || qid == mismatchGetId || qid == mismatchRenameId) {
+            assert(q.at("reason") == "mismatched_lookup_key");
+            ++mismatchQuarantinedCount;
+        }
+    }
+    assert(mismatchQuarantinedCount == 3);
+    assert(store->deleteEditSnapshot(mismatchListId));
+    assert(store->deleteEditSnapshot(mismatchGetId));
+    assert(store->deleteEditSnapshot(mismatchRenameId));
+
+    // Creating a new snapshot with the same name as a quarantined row ("BrokenJson") succeeds!
+    const Json recreated = Json::parse(store->createEditSnapshotJson(Json{
+        {"photo_key", photoKey},
+        {"rendition", "sdr"},
+        {"name", "BrokenJson"},
+        {"payload", {{"settings", {{"settingsVersion", 2}, {"exposure", 0.2}}}}},
+    }.dump()));
+    assert(recreated.at("name") == "BrokenJson");
+
+    // exportEditsSnapshotJson counts both healthy (2) and quarantined (8) rows = 10
+    assert(Json::parse(store->exportEditsSnapshotJson()).at("snapshot_count") == 10);
+
+    // Deleting a quarantined snapshot succeeds and decrements snapshot_count
+    assert(store->deleteEditSnapshot(badJsonId));
+    assert(Json::parse(store->exportEditsSnapshotJson()).at("snapshot_count") == 9);
+
+    // Healthy edit_records unaffected
+    EditRecordEntry healthyEdit;
+    assert(store->getEdit(photoKey, false, healthyEdit) && !healthyEdit.isUnusable);
+    assert(std::abs(Json::parse(healthyEdit.canonicalStateJson).at("settings").at("exposure").get<double>() - 0.3) < 1e-9);
+}
+
+void testSnapshotConcurrencyNotifyAndCApi() {
+    TempDirGuard guard("rawlab-sqlite-snap-capi");
+    const auto dataDir = guard.dir / "data";
+    const std::string dataDirStr = pathToUtf8(dataDir);
+
+    // 1. Concurrent snapshot creation across threads (ScopedFileLock + WAL)
+    {
+        auto initStore = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        const uint64_t seq0 = initStore->notifySequence(StoreDomain::Edits);
+        constexpr int kThreads = 4;
+        constexpr int kPerThread = 10;
+        std::atomic<int> failures{0};
+        std::vector<std::thread> workers;
+        for (int t = 0; t < kThreads; ++t) {
+            workers.emplace_back([&, t]() {
+                try {
+                    auto local = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+                    for (int i = 0; i < kPerThread; ++i) {
+                        const Json req = {
+                            {"photo_key", "/Concurrent/Photo.ARW"},
+                            {"rendition", (i % 2 == 0) ? "sdr" : "hdr"},
+                            {"name", "Snap_" + std::to_string(t) + "_" + std::to_string(i)},
+                            {"payload", {
+                                {"settings", (i % 2 == 0)
+                                    ? Json{{"settingsVersion", 2}, {"exposure", 0.05 * i}}
+                                    : Json{{"settingsVersion", 2}, {"hdr", {{"mode", "hdr"}, {"exposure_ev", 0.05 * i}}}}},
+                            }},
+                        };
+                        (void)local->createEditSnapshotJson(req.dump());
+                    }
+                } catch (...) {
+                    failures.fetch_add(1);
+                }
+            });
+        }
+        for (auto& w : workers) w.join();
+        assert(failures.load() == 0);
+        const uint64_t seq1 = initStore->notifySequence(StoreDomain::Edits);
+        assert(seq1 == seq0 + static_cast<uint64_t>(kThreads * kPerThread));
+        assert(std::stoull(readRaw(dataDir / "Edits" / ".edits.notify")) == seq1);
+        assert(Json::parse(initStore->exportEditsSnapshotJson()).at("snapshot_count") == kThreads * kPerThread);
+    }
+
+    // 2. C ABI round-trip & status mapping (sony2fuji_edits_snapshots_*)
+    sony2fuji_store* store = nullptr;
+    assert(sony2fuji_store_open(dataDirStr.c_str(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) == SONY2FUJI_STATUS_OK);
+
+    sony2fuji_blob blob{};
+    int32_t found = 0;
+    int32_t deleted = 0;
+
+    // Invalid arguments
+    assert(sony2fuji_edits_snapshots_list(store, "", "sdr", &blob) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assert(sony2fuji_edits_snapshots_list(store, "/P.ARW", "bogus", &blob) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assert(sony2fuji_edits_snapshots_create(store, "{bad", &blob) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assert(sony2fuji_edits_snapshots_get(store, "", &found, &blob) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assert(sony2fuji_edits_snapshots_get(store, "not-a-uuid", &found, &blob) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assert(sony2fuji_edits_snapshots_rename(store, "00000000-0000-4000-8000-000000000001", "New", &blob) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assert(sony2fuji_edits_snapshots_delete(store, "not-a-uuid", &deleted) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+
+    // Create -> List -> Get -> Rename -> Delete via C ABI
+    const Json createReq = {
+        {"photo_key", "/Cabi/Photo.ARW"},
+        {"rendition", "sdr"},
+        {"name", "Cabi Snap"},
+        {"payload", {
+            {"filmID", "builtin:astia"},
+            {"settings", {
+                {"settingsVersion", 2},
+                {"processing", {{"family", "rawlab"}, {"quality", "standard"}, {"version", 4}}},
+                {"rawDetail", false},
+                {"exposure", 0.5},
+            }},
+        }},
+    };
+    assert(sony2fuji_edits_snapshots_create(store, createReq.dump().c_str(), &blob) == SONY2FUJI_STATUS_OK);
+    const Json created = Json::parse(std::string(static_cast<const char*>(blob.data), blob.size_bytes));
+    sony2fuji_release_blob(&blob);
+    const std::string sid = created.at("snapshot_id").get<std::string>();
+
+    // Duplicate name via C ABI -> SONY2FUJI_STATUS_INVALID_ARGUMENT
+    assert(sony2fuji_edits_snapshots_create(store, createReq.dump().c_str(), &blob) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assert(std::string(sony2fuji_store_last_error(store)).size() > 0);
+
+    assert(sony2fuji_edits_snapshots_list(store, "/Cabi/Photo.ARW", nullptr, &blob) == SONY2FUJI_STATUS_OK);
+    const Json listed = Json::parse(std::string(static_cast<const char*>(blob.data), blob.size_bytes));
+    sony2fuji_release_blob(&blob);
+    assert(listed.at("snapshots").size() == 1);
+
+    assert(sony2fuji_edits_snapshots_get(store, sid.c_str(), &found, &blob) == SONY2FUJI_STATUS_OK);
+    assert(found == 1);
+    assert(Json::parse(std::string(static_cast<const char*>(blob.data), blob.size_bytes)).at("name") == "Cabi Snap");
+    sony2fuji_release_blob(&blob);
+
+    assert(sony2fuji_edits_snapshots_get(store, "99999999-9999-4999-8999-999999999999", &found, &blob) == SONY2FUJI_STATUS_OK);
+    assert(found == 0);
+
+    assert(sony2fuji_edits_snapshots_rename(store, sid.c_str(), "Cabi Renamed", &blob) == SONY2FUJI_STATUS_OK);
+    assert(Json::parse(std::string(static_cast<const char*>(blob.data), blob.size_bytes)).at("name") == "Cabi Renamed");
+    sony2fuji_release_blob(&blob);
+
+    assert(sony2fuji_edits_snapshots_delete(store, sid.c_str(), &deleted) == SONY2FUJI_STATUS_OK);
+    assert(deleted == 1);
+    assert(sony2fuji_edits_snapshots_delete(store, sid.c_str(), &deleted) == SONY2FUJI_STATUS_OK);
+    assert(deleted == 0);
+
+    // Corrupt row accessed via C ABI get/rename -> SONY2FUJI_STATUS_IO_ERROR, delete -> SONY2FUJI_STATUS_OK
+    const std::string cabiCorruptId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    {
+        sqlite3* db = nullptr;
+        assert(sqlite3_open_v2(pathToUtf8(dataDir / "Edits" / "edits.db").c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+        sqlite3_stmt* st = nullptr;
+        assert(sqlite3_prepare_v2(db,
+            "INSERT INTO edit_snapshots(snapshot_id, photo_key, lookup_key, rendition, name, schema_version, payload_json, created_at, updated_at, is_unusable) "
+            "VALUES(?1, '/Cabi/Photo.ARW', '/Cabi/Photo.ARW', 'sdr', 'CorruptCabi', 23, '{bad', 1000, 1000, 0);",
+            -1, &st, nullptr) == SQLITE_OK);
+        sqlite3_bind_text(st, 1, cabiCorruptId.c_str(), static_cast<int>(cabiCorruptId.size()), SQLITE_TRANSIENT);
+        assert(sqlite3_step(st) == SQLITE_DONE);
+        sqlite3_finalize(st);
+        sqlite3_close(db);
+    }
+    assert(sony2fuji_edits_snapshots_get(store, cabiCorruptId.c_str(), &found, &blob) == SONY2FUJI_STATUS_IO_ERROR);
+    assert(found == 0);
+    assert(std::string(sony2fuji_store_last_error(store)).size() > 0);
+    assert(sony2fuji_edits_snapshots_rename(store, cabiCorruptId.c_str(), "NewName", &blob) == SONY2FUJI_STATUS_IO_ERROR);
+    assert(sony2fuji_edits_snapshots_delete(store, cabiCorruptId.c_str(), &deleted) == SONY2FUJI_STATUS_OK);
+    assert(deleted == 1);
+
+    sony2fuji_store_close(store);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2157,6 +2798,11 @@ int main(int argc, char** argv) {
     testLargeStoreBridgeO1IncrementalSyncAndBackup();
     testWave2LocalMasksSpotHealPersistenceAndUnknownSlices();
     testAndroidStructuredRawDetailMigration();
+    testSnapshotSchemaV1ToV2MigrationIdempotent();
+    testSnapshotSdrHdrIndependenceAndV4RawDetail();
+    testReconcileExternalEditsJsonPreservesSnapshots();
+    testCorruptSnapshotIsolationAndRecovery();
+    testSnapshotConcurrencyNotifyAndCApi();
     std::cout << "edit_store_sqlite_tests passed\n";
     return 0;
 }

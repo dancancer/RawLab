@@ -18,9 +18,16 @@ from .errors import AdapterError
 
 
 REQUIRED_COMMANDS = {"capabilities", "validate_recipe", "info", "preview", "export"}
-OPTIONAL_COMMANDS = {"analyze", "print_transfer", "save_preset", "sync_photo_edit"}
+OPTIONAL_COMMANDS = {
+    "analyze", "print_transfer", "save_preset", "sync_photo_edit",
+    "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
+}
 COMMANDS = REQUIRED_COMMANDS | OPTIONAL_COMMANDS
-_WORKER_COMMANDS = {"validate_recipe", "info", "preview", "export", "analyze", "save_preset", "sync_photo_edit", "print_transfer"}
+_WORKER_COMMANDS = {
+    "validate_recipe", "info", "preview", "export", "analyze",
+    "save_preset", "sync_photo_edit", "print_transfer",
+    "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
+}
 RECIPE_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23}
 MIN_NATIVE_STATUS = 1
 MAX_NATIVE_STATUS = 9
@@ -632,6 +639,110 @@ class CliAdapter:
             return Envelope("sync_photo_edit", True, result)
         except AdapterError as e:
             return failure("sync_photo_edit", e)
+
+    async def list_edit_snapshots(self, *, photo_key, rendition="", platform=None):
+        if not self.config.enable_gui_sync:
+            return failure("snapshots_list", AdapterError("GUI sync tools require --enable-gui-sync", "unsupported"))
+        from . import gui_sync
+
+        try:
+            checked = self._read_path(photo_key, require_file=False)
+            data_dir = self.config.data_dir or default_data_dir()
+            result = await gui_sync.list_edit_snapshots_async(
+                data_dir=data_dir,
+                photo_key=str(checked.canonical),
+                rendition=rendition,
+                platform=platform,
+                cli_runner=self._run,
+            )
+            return Envelope("snapshots_list", True, result)
+        except AdapterError as e:
+            return failure("snapshots_list", e)
+
+    async def get_edit_snapshot(self, *, snapshot_id, platform=None):
+        if not self.config.enable_gui_sync:
+            return failure("snapshots_get", AdapterError("GUI sync tools require --enable-gui-sync", "unsupported"))
+        from . import gui_sync
+
+        try:
+            data_dir = self.config.data_dir or default_data_dir()
+            result = await gui_sync.get_edit_snapshot_async(
+                data_dir=data_dir,
+                snapshot_id=snapshot_id,
+                platform=platform,
+                cli_runner=self._run,
+            )
+            return Envelope("snapshots_get", True, result)
+        except AdapterError as e:
+            return failure("snapshots_get", e)
+
+    async def create_edit_snapshot(
+        self,
+        *,
+        photo_key,
+        rendition,
+        name,
+        payload,
+        schema_version=23,
+        snapshot_id=None,
+        platform=None,
+    ):
+        if not self.config.enable_gui_sync:
+            return failure("snapshots_create", AdapterError("GUI sync tools require --enable-gui-sync", "unsupported"))
+        from . import gui_sync
+
+        try:
+            checked = self._read_path(photo_key, require_file=False)
+            data_dir = self.config.data_dir or default_data_dir()
+            result = await gui_sync.create_edit_snapshot_async(
+                data_dir=data_dir,
+                photo_key=str(checked.canonical),
+                rendition=rendition,
+                name=name,
+                payload=payload,
+                schema_version=schema_version,
+                snapshot_id=snapshot_id,
+                platform=platform,
+                cli_runner=self._run,
+            )
+            return Envelope("snapshots_create", True, result)
+        except AdapterError as e:
+            return failure("snapshots_create", e)
+
+    async def rename_edit_snapshot(self, *, snapshot_id, name, platform=None):
+        if not self.config.enable_gui_sync:
+            return failure("snapshots_rename", AdapterError("GUI sync tools require --enable-gui-sync", "unsupported"))
+        from . import gui_sync
+
+        try:
+            data_dir = self.config.data_dir or default_data_dir()
+            result = await gui_sync.rename_edit_snapshot_async(
+                data_dir=data_dir,
+                snapshot_id=snapshot_id,
+                name=name,
+                platform=platform,
+                cli_runner=self._run,
+            )
+            return Envelope("snapshots_rename", True, result)
+        except AdapterError as e:
+            return failure("snapshots_rename", e)
+
+    async def delete_edit_snapshot(self, *, snapshot_id, platform=None):
+        if not self.config.enable_gui_sync:
+            return failure("snapshots_delete", AdapterError("GUI sync tools require --enable-gui-sync", "unsupported"))
+        from . import gui_sync
+
+        try:
+            data_dir = self.config.data_dir or default_data_dir()
+            result = await gui_sync.delete_edit_snapshot_async(
+                data_dir=data_dir,
+                snapshot_id=snapshot_id,
+                platform=platform,
+                cli_runner=self._run,
+            )
+            return Envelope("snapshots_delete", True, result)
+        except AdapterError as e:
+            return failure("snapshots_delete", e)
 
     async def validate_recipe(self, recipe_path):
         return await self._render("validate_recipe", recipe_path)

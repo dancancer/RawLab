@@ -615,7 +615,8 @@ public sealed class EditStore : IDisposable
         var deletedEmpty = !root.TryGetProperty("deleted", out var d) || d.ValueKind != JsonValueKind.Array || d.GetArrayLength() == 0;
         var unusableEmpty = !root.TryGetProperty("unusable", out var u) || u.ValueKind != JsonValueKind.Object || !u.EnumerateObject().MoveNext();
         var migEmpty = !root.TryGetProperty("processing_migrations", out var m) || m.ValueKind != JsonValueKind.Object || !m.EnumerateObject().MoveNext();
-        return recordsEmpty && deletedEmpty && unusableEmpty && migEmpty;
+        var snapshotsEmpty = !root.TryGetProperty("snapshot_count", out var sc) || (sc.ValueKind == JsonValueKind.Number && sc.TryGetInt64(out var n) && n == 0);
+        return recordsEmpty && deletedEmpty && unusableEmpty && migEmpty && snapshotsEmpty;
     }
 
     private static void DeleteDbFilesIfPresent(string dbPath)
