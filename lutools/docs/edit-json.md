@@ -761,11 +761,15 @@ front-end capture-sharpening stage defined in the
 - **Binary channel**: the SDR-only `RFB1` tag `RawDetail` (`0x000B`, `U32`, 0 = off,
   1 = on) carries the same choice; full snapshots include it only when off, and a
   state with detail off and a version other than 4 is rejected atomically.
+  For Camera RAW HDR session state, `camera_development.raw_detail` (`"on" | "off"`,
+  session-mode JSON only; absent means `"on"`; rejected unless `camera_development.processing_version == 4`)
+  and the HDR-only `RFB1` tag `HdrCamDevRawDetail` (`0x080F`, `U32`, 0 = off, 1 = on)
+  carry the per-photo choice under the same atomic validation and incremental-patch rules.
   Incremental patches start from the committed state, so a patch without the tag
-  keeps the current value: turning detail back on needs `RawDetail = 1` explicitly,
-  and a patch that moves a version 4 state with detail off to version 3 without
-  also sending `RawDetail = 1` is rejected (the result would be version 3 with
-  detail off).
+  keeps the current value: turning detail back on needs `RawDetail = 1` (or `HdrCamDevRawDetail = 1`)
+  explicitly, and a patch that moves a version 4 state with detail off to version 3 without
+  also sending `RawDetail = 1` (or `HdrCamDevRawDetail = 1`) is rejected (the result would
+  be version 3 with detail off).
 - **ABI**: no `sony2fuji_session_set_*` setter is added. A read-only getter
   `sony2fuji_session_get_raw_source_info` (`sony2fuji_raw_source_info_v1` +
   `sony2fuji_raw_cfa_kind`) reports the last decoded RAW's CFA classification and source-level

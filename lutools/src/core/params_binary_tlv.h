@@ -229,6 +229,7 @@ enum class Tag : uint16_t {
     HdrCamDevCameraProfileSha256 = 0x080C,
     HdrCamDevUseAi = 0x080D,
     HdrCamDevProcessingVersion = 0x080E,
+    HdrCamDevRawDetail = 0x080F,
 
     // 0x0900-0x091F: Reserved for Analog extension (PR #767 coordination)
 

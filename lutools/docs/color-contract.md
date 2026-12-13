@@ -211,8 +211,9 @@ rendering cannot pair an AI result with a differently sharpened decode; the AI
 scene-RGB input decode also clears the flag itself. With AI on at strength 0 the
 photo shows the unsharpened version 4 decode, not the `raw_detail` result; turning
 AI off restores capture sharpening. `RAWProcessor` applies the same rule to any
-`bayerOverride`, whatever its blend. The stage is also skipped for camera-HDR
-profile decodes, Fuji SuperCCD, four-color CFA, LinearRaw, Foveon/X3F and
+`bayerOverride`, whatever its blend. Fixed D65 camera-HDR profiles (`hdrCameraProfile`)
+use their `balancedToSrgb` matrix for the capture-sharpening luminance calculation.
+The stage is skipped for Fuji SuperCCD, four-color CFA, LinearRaw, Foveon/X3F and
 non-square pixels.
 
 The stage is CPU-only in every GPU mode; Auto and Force are unaffected and Force

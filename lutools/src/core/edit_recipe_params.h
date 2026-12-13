@@ -71,6 +71,7 @@ struct CanonicalCameraDevelopment {
     bool useAi = false;
     bool hasProcessingVersion = false;
     ProcessingVersion processingVersion = ProcessingVersion::Legacy;
+    bool rawDetail = true;
 
     uint32_t lensFlags() const noexcept {
         uint32_t flags = (lensDistortion ? kHdrCameraLensDistortion : 0u) |
@@ -251,7 +252,7 @@ struct CanonicalEditState {
     hdr::CameraRawDevelopmentSpec toCameraRawDevSpec(
         bool preview,
         uint32_t longEdge,
-        bool defaultLegacySonyCrop
+        ProcessingVersion defaultProcessingVersion = ProcessingVersion::Legacy
     ) const;
     bool validateSdr(ValidatedSdrEditState& out) const;
     bool validateHdr(std::string* error = nullptr) const;

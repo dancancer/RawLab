@@ -94,8 +94,9 @@ struct RAWProcessOptions {
     const RAWBayerOverride* bayerOverride = nullptr;
     const HDRCameraProfile* hdrCameraProfile = nullptr;
     // 处理版本 4 的捕获锐化（“RAW 细节优化”），CPU 阶段。只作用于整幅 Bayer 与 X-Trans 解码；
-    // 半尺寸交互代理、AI Bayer 替换、相机 HDR 配置以及其他传感器类型（LinearRaw、四色、SuperCCD、
-    // Foveon/X3F、非方形像素）跳过。调用方只在 v4 时打开。
+    // 半尺寸交互代理、AI Bayer 替换以及其他传感器类型（LinearRaw、四色、SuperCCD、
+    // Foveon/X3F、非方形像素）跳过；相机 HDR 的 D65 配置（hdrCameraProfile）使用配置矩阵照常锐化。
+    // 调用方只在 v4 时打开。
     bool captureSharpening = false;
 
     RAWProcessOptions()
@@ -219,6 +220,7 @@ public:
     bool supportsNoiseReduction() const;
     RawCfaKind getCfaKind() const;
     bool supportsCaptureSharpeningSource() const;
+    bool supportsCameraHDRCaptureSharpening() const;
     bool supportsDualDemosaicSource() const;
     bool isDisplayReferred() const;
     const std::string& getLastError() const;
