@@ -37,6 +37,7 @@ final class RawEditorViewModel {
         var lookBrowser = LookBrowserState()
         var recentLooks = RecentLooks()
         var rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?
+        var rawSourceSupportsDetail: Bool = false
         var lensInfo: LensInfo?
         var masterRecipePreviews: [String: UIImage] = [:]
     }
@@ -381,6 +382,10 @@ final class RawEditorViewModel {
         get { settingsState.rawWhiteBalance }
         set { settingsState.rawWhiteBalance = newValue }
     }
+    var rawSourceSupportsDetail: Bool {
+        get { settingsState.rawSourceSupportsDetail }
+        set { settingsState.rawSourceSupportsDetail = newValue }
+    }
     var lensInfo: LensInfo? {
         get { settingsState.lensInfo }
         set { settingsState.lensInfo = newValue }
@@ -439,6 +444,7 @@ final class RawEditorViewModel {
         let basePreviewLens: LensCorrectionSettings
         let comparisonReferenceKey: ComparisonReferenceKey?
         let rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?
+        let rawSourceSupportsDetail: Bool
         let lensInfo: LensInfo?
         let sourceOrientation: CGImagePropertyOrientation?
 
@@ -459,6 +465,7 @@ final class RawEditorViewModel {
             basePreviewLens: LensCorrectionSettings,
             comparisonReferenceKey: ComparisonReferenceKey?,
             rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?,
+            rawSourceSupportsDetail: Bool = false,
             lensInfo: LensInfo?,
             sourceOrientation: CGImagePropertyOrientation?
         ) {
@@ -478,6 +485,7 @@ final class RawEditorViewModel {
             self.basePreviewLens = basePreviewLens
             self.comparisonReferenceKey = comparisonReferenceKey
             self.rawWhiteBalance = rawWhiteBalance
+            self.rawSourceSupportsDetail = rawSourceSupportsDetail
             self.lensInfo = lensInfo
             self.sourceOrientation = sourceOrientation
         }

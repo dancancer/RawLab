@@ -315,7 +315,8 @@ public partial class MainWindow
             documentController.File == null) return;
         var isRaw = PhotoInput.IsRaw(documentController.File);
         var isX3f = PhotoInput.IsX3f(documentController.File);
-        if (!EditorAdjustmentRules.CanToggleRawDetail(isRaw, isX3f, documentController.Settings, locked: false))
+        var sourceSupportsRawDetail = previewController.Result?.SupportsRawDetail ?? false;
+        if (!EditorAdjustmentRules.CanToggleRawDetail(isRaw, isX3f, documentController.Settings, locked: false, sourceSupportsRawDetail))
         {
             RefreshControls();
             return;

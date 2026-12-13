@@ -148,6 +148,7 @@ protocol EditorCoordinatorBackend: AnyObject {
     var isRawSource: Bool { get }
     var isRasterSource: Bool { get }
     var isX3fSource: Bool { get }
+    var rawSourceSupportsDetail: Bool { get }
     var sourceIdentity: PhotoIdentity? { get }
     var statusMessage: String? { get set }
     var cameraWhiteBalance: (temperature: Double, tint: Double, isCalibrated: Bool)? { get }
@@ -2155,7 +2156,8 @@ final class EditorCoordinator {
         EditorAdjustmentRules.showsRawDetailToggle(
             isRawSource: backend?.isRawSource == true,
             isX3fSource: backend?.isX3fSource == true,
-            settings: settings
+            settings: settings,
+            sourceSupportsRawDetail: backend?.rawSourceSupportsDetail == true
         )
     }
 
@@ -2164,7 +2166,8 @@ final class EditorCoordinator {
             isRawSource: backend?.isRawSource == true,
             isX3fSource: backend?.isX3fSource == true,
             settings: settings,
-            locked: isEditorDraftActive || editorBusy
+            locked: isEditorDraftActive || editorBusy,
+            sourceSupportsRawDetail: backend?.rawSourceSupportsDetail == true
         )
     }
 

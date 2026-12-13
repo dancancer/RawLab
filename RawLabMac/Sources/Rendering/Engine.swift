@@ -99,6 +99,7 @@ struct RenderedImage {
     let metadataEV: Double
     let asShotWhiteBalance: WhiteBalance?
     let supportsRawNoiseReduction: Bool
+    let supportsRawDetail: Bool
     var lensInfo: LensInfo? = nil
     var nativeWidth: Int? = nil
     var nativeHeight: Int? = nil
@@ -115,6 +116,7 @@ struct RenderedImage {
         metadataEV: Double,
         asShotWhiteBalance: WhiteBalance?,
         supportsRawNoiseReduction: Bool,
+        supportsRawDetail: Bool = false,
         lensInfo: LensInfo? = nil,
         nativeWidth: Int? = nil,
         nativeHeight: Int? = nil,
@@ -130,6 +132,7 @@ struct RenderedImage {
         self.metadataEV = metadataEV
         self.asShotWhiteBalance = asShotWhiteBalance
         self.supportsRawNoiseReduction = supportsRawNoiseReduction
+        self.supportsRawDetail = supportsRawDetail
         self.lensInfo = lensInfo
         self.nativeWidth = nativeWidth
         self.nativeHeight = nativeHeight
@@ -147,6 +150,7 @@ struct RenderedImage {
         metadataEV: Double,
         asShotWhiteBalance: WhiteBalance?,
         supportsRawNoiseReduction: Bool,
+        supportsRawDetail: Bool = false,
         lensInfo: LensInfo? = nil,
         nativeWidth: Int? = nil,
         nativeHeight: Int? = nil,
@@ -162,6 +166,7 @@ struct RenderedImage {
         self.metadataEV = metadataEV
         self.asShotWhiteBalance = asShotWhiteBalance
         self.supportsRawNoiseReduction = supportsRawNoiseReduction
+        self.supportsRawDetail = supportsRawDetail
         self.lensInfo = lensInfo
         self.nativeWidth = nativeWidth
         self.nativeHeight = nativeHeight
@@ -1624,7 +1629,16 @@ final class RenderEngine {
                 var temperature: Float = 0, tint: Float = 0
                 let calibrated = !raster && sony2fuji_session_get_effective_raw_white_balance(session, &temperature, &tint) == SONY2FUJI_STATUS_OK
                 var noiseReductionSupported: Int32 = 0
-                if !raster { _ = sony2fuji_session_get_raw_noise_reduction_support(session, &noiseReductionSupported) }
+                var rawDetailSupported = false
+                if !raster {
+                    _ = sony2fuji_session_get_raw_noise_reduction_support(session, &noiseReductionSupported)
+                    var sourceInfo = sony2fuji_raw_source_info_v1()
+                    sourceInfo.version = UInt32(SONY2FUJI_RAW_SOURCE_INFO_VERSION)
+                    sourceInfo.struct_size = UInt32(MemoryLayout<sony2fuji_raw_source_info_v1>.size)
+                    if sony2fuji_session_get_raw_source_info(session, &sourceInfo) == SONY2FUJI_STATUS_OK {
+                        rawDetailSupported = (sourceInfo.capabilities & UInt32(SONY2FUJI_RAW_CAP_CAPTURE_SHARPENING)) != 0
+                    }
+                }
                 let cameraWhiteBalance = calibrated ? WhiteBalance(temperature: Double(temperature), tint: Double(tint)) : nil
                 var nativeWidth: UInt32 = 0, nativeHeight: UInt32 = 0
                 guard sony2fuji_session_get_geometry_size(session, &nativeWidth, &nativeHeight) == SONY2FUJI_STATUS_OK else {
@@ -1655,6 +1669,7 @@ final class RenderEngine {
                         metadataEV: Double(metadata),
                         asShotWhiteBalance: cameraWhiteBalance,
                         supportsRawNoiseReduction: noiseReductionSupported == 1,
+                        supportsRawDetail: rawDetailSupported,
                         lensInfo: raster ? nil : lensInfo(for: url),
                         nativeWidth: Int(nativeWidth),
                         nativeHeight: Int(nativeHeight)
@@ -1709,7 +1724,16 @@ final class RenderEngine {
         var temperature: Float = 0, tint: Float = 0
         let calibrated = !raster && sony2fuji_session_get_effective_raw_white_balance(session, &temperature, &tint) == SONY2FUJI_STATUS_OK
         var noiseReductionSupported: Int32 = 0
-        if !raster { _ = sony2fuji_session_get_raw_noise_reduction_support(session, &noiseReductionSupported) }
+        var rawDetailSupported = false
+        if !raster {
+            _ = sony2fuji_session_get_raw_noise_reduction_support(session, &noiseReductionSupported)
+            var sourceInfo = sony2fuji_raw_source_info_v1()
+            sourceInfo.version = UInt32(SONY2FUJI_RAW_SOURCE_INFO_VERSION)
+            sourceInfo.struct_size = UInt32(MemoryLayout<sony2fuji_raw_source_info_v1>.size)
+            if sony2fuji_session_get_raw_source_info(session, &sourceInfo) == SONY2FUJI_STATUS_OK {
+                rawDetailSupported = (sourceInfo.capabilities & UInt32(SONY2FUJI_RAW_CAP_CAPTURE_SHARPENING)) != 0
+            }
+        }
         let cameraWhiteBalance = calibrated ? WhiteBalance(temperature: Double(temperature), tint: Double(tint)) : nil
         let width = Int(buffer.width), height = Int(buffer.height)
         var nativeWidth: UInt32 = 0, nativeHeight: UInt32 = 0
@@ -1738,7 +1762,8 @@ final class RenderEngine {
         return RenderedImage(image: image, isFullResolution: edge == nil && !referenceDownsampled, clipping: statistics?.clipping, histogram: statistics?.histogram ?? [],
             shadows: statistics?.shadows, highlights: statistics?.highlights,
             baselineEV: Double(baseline), metadataEV: Double(metadata), asShotWhiteBalance: cameraWhiteBalance,
-            supportsRawNoiseReduction: noiseReductionSupported == 1, lensInfo: raster ? nil : lensInfo(for: url),
+            supportsRawNoiseReduction: noiseReductionSupported == 1, supportsRawDetail: rawDetailSupported,
+            lensInfo: raster ? nil : lensInfo(for: url),
             nativeWidth: Int(nativeWidth), nativeHeight: Int(nativeHeight))
     }
 

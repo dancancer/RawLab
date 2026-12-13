@@ -965,6 +965,9 @@ public:
     }
 
     bool supportsNoiseReduction() const { return sourceReady_ && bayerSource_; }
+    RawCfaKind getCfaKind() const { return sourceReady_ ? cfaKind_ : RawCfaKind::Unknown; }
+    bool supportsCaptureSharpeningSource() const { return sourceReady_ && supportsCaptureSharpeningSource_; }
+    bool supportsDualDemosaicSource() const { return sourceReady_ && supportsDualDemosaicSource_; }
     bool isDisplayReferred() const { return displayReferred_; }
     const std::string& getLastError() const { return lastError_; }
     LensCorrectionReport getLensCorrectionReport() const { return lensReport_; }
@@ -1759,6 +1762,9 @@ private:
         asShotWbMul_ = {1.0f, 1.0f, 1.0f};
         bayerSource_ = false;
         xTransSource_ = false;
+        cfaKind_ = RawCfaKind::Unknown;
+        supportsCaptureSharpeningSource_ = false;
+        supportsDualDemosaicSource_ = false;
         lastCaptureSharpening_ = {};
         lastDualDemosaic_ = {};
         lastDualRun_ = {};
@@ -1843,6 +1849,38 @@ private:
         const float dngExposure = data.color.dng_levels.baseline_exposure;
         metadataExposureEV_ = std::isfinite(dngExposure) && std::abs(dngExposure) <= 8 ? dngExposure : 0;
         fujiRotate_ = data.rawdata.ioparams.fuji_width != 0;
+        const bool isFoveon = data.idata.is_foveon != 0 || hasX3fSignature(filepath_);
+        if (isFoveon) {
+            cfaKind_ = RawCfaKind::Foveon;
+        } else if (fujiRotate_) {
+            cfaKind_ = RawCfaKind::SuperCcd;
+        } else if (data.idata.colors == 4) {
+            cfaKind_ = RawCfaKind::FourColor;
+        } else if (!sdkStage3_ && bayerSource_) {
+            cfaKind_ = RawCfaKind::Bayer;
+        } else if (!sdkStage3_ && xTransSource_) {
+            cfaKind_ = RawCfaKind::XTrans;
+        } else if (data.idata.colors == 3 && (data.idata.filters == 0 || sdkStage3_)) {
+            cfaKind_ = RawCfaKind::LinearRaw;
+        } else {
+            cfaKind_ = RawCfaKind::Other;
+        }
+        supportsDualDemosaicSource_ = !isFoveon && !sdkStage3_ &&
+            detail::libRawBayerQuality(bayerSource_, fujiRotate_, BayerDemosaicMethod::DualAAHDVNG) == 12;
+        const auto& sizes = data.sizes;
+        const bool nonSquarePixel = std::isfinite(sizes.pixel_aspect) &&
+            sizes.pixel_aspect > 0.0 && std::abs(sizes.pixel_aspect - 1.0) > 0.005;
+        const bool clipMaskPossible = sourceUnpacked_ &&
+            data.rawdata.raw_image != nullptr &&
+            SensorSaturation(data).valid() &&
+            sizes.width > 0 && sizes.height > 0 &&
+            sizes.raw_pitch % sizeof(uint16_t) == 0 &&
+            sizes.raw_pitch / sizeof(uint16_t) >= sizes.raw_width &&
+            uint64_t(sizes.left_margin) + uint64_t(sizes.width) <= sizes.raw_width &&
+            uint64_t(sizes.top_margin) + uint64_t(sizes.height) <= sizes.raw_height;
+        supportsCaptureSharpeningSource_ = !isFoveon && !sdkStage3_ &&
+            detail::captureSharpeningSource(bayerSource_, xTransSource_, fujiRotate_) &&
+            !nonSquarePixel && clipMaskPossible;
         whiteBalance_ = std::make_unique<CameraWhiteBalance>(data);
         cameraColorMatrixValid_ = data.idata.colors == 3;
         const float xyz[3][3] = {
@@ -2019,6 +2057,9 @@ private:
     bool asShotWbValid_ = false;
     bool bayerSource_ = false;
     bool xTransSource_ = false;
+    RawCfaKind cfaKind_ = RawCfaKind::Unknown;
+    bool supportsCaptureSharpeningSource_ = false;
+    bool supportsDualDemosaicSource_ = false;
     RAWCaptureSharpeningReport lastCaptureSharpening_;
     RAWDualDemosaicReport lastDualDemosaic_;
     DualDemosaicRun lastDualRun_;
@@ -2250,6 +2291,18 @@ bool RAWProcessor::getCameraToSrgbMatrix(float matrix[3][3]) const {
 
 bool RAWProcessor::supportsNoiseReduction() const {
     return pImpl_->supportsNoiseReduction();
+}
+
+RawCfaKind RAWProcessor::getCfaKind() const {
+    return pImpl_->getCfaKind();
+}
+
+bool RAWProcessor::supportsCaptureSharpeningSource() const {
+    return pImpl_->supportsCaptureSharpeningSource();
+}
+
+bool RAWProcessor::supportsDualDemosaicSource() const {
+    return pImpl_->supportsDualDemosaicSource();
 }
 
 ErrorCode RAWProcessor::readLensMetadata(const std::string& filepath, LensMetadata& metadata) {

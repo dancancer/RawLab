@@ -678,7 +678,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                         }
                     }
                 }
-                if (EditorAdjustmentRules.showsRawDetailToggle(inputKind, x3fInput, edits)) {
+                if (EditorAdjustmentRules.showsRawDetailToggle(inputKind, x3fInput, edits, state.preview?.supportsRawDetail ?: false)) {
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         verticalAlignment = Alignment.CenterVertically,

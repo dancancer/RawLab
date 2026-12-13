@@ -327,6 +327,7 @@ extension EditorModel {
             )
         }
         if !request.value.settings.isHDREditing {
+            rawSourceSupportsDetail = request.value.source.raster ? false : result.supportsRawDetail
             updatingMetadata = true
             settings.resolveWhiteBalance(result.asShotWhiteBalance)
             settings.resolveRawNoiseReductionSupport(result.supportsRawNoiseReduction)
@@ -428,6 +429,7 @@ extension EditorModel {
                     clearSaveStatusLater()
                 }
                 if !request.value.settings.isHDREditing {
+                    rawSourceSupportsDetail = request.value.source.raster ? false : result.supportsRawDetail
                     updatingMetadata = true
                     settings.resolveWhiteBalance(result.asShotWhiteBalance)
                     settings.resolveRawNoiseReductionSupport(result.supportsRawNoiseReduction)

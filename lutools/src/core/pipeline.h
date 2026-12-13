@@ -257,6 +257,7 @@ public:
     RenderStatus setWaveletDenoise(bool enabled, float luma, float chroma, float coarse);
 
     RenderStatus getRawNoiseReductionSupport(int32_t& supported) const;
+    RenderStatus getRawSourceInfo(RawCfaKind& cfaKind, uint32_t& capabilities) const;
     RenderStatus getRawExposure(float& baselineEv, float& metadataEv) const;
     RenderStatus getRawWhiteBalance(float& temperature, float& tint) const;
     RenderStatus getEffectiveRawWhiteBalance(float& temperature, float& tint) const;

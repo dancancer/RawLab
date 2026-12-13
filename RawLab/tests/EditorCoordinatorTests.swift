@@ -59,6 +59,7 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var isRawSource = true
     var isRasterSource = false
     var isX3fSource = false
+    var rawSourceSupportsDetail = true
     var sourceIdentity: PhotoIdentity? = PhotoIdentity(resourceIdentifier: "coord-test-photo", contentIdentifier: "coord-bytes")
     var statusMessage: String?
     var cameraWhiteBalance: (temperature: Double, tint: Double, isCalibrated: Bool)? = (5500, 0, true)
@@ -1185,7 +1186,13 @@ struct EditorCoordinatorTests {
         backend.isRawSource = true
         backend.isRasterSource = false
         backend.isX3fSource = false
+        backend.rawSourceSupportsDetail = false
         coordinator.settings = RawSettings.default
+        check(coordinator.showsProcessingVersionPicker && !coordinator.showsRawDetailToggle && !coordinator.canToggleRawDetail,
+              "Unsupported CFA (ProRAW / LinearRaw) hides and disables RAW detail toggle")
+        coordinator.setRawDetail(false)
+        check(coordinator.settings.rawDetail, "Hidden RAW detail toggle ignores setRawDetail(false)")
+        backend.rawSourceSupportsDetail = true
         check(coordinator.settings.processing == .v4 && coordinator.settings.rawDetail,
               "Fresh RAW defaults to processing v4 with RAW detail on")
         check(coordinator.showsProcessingVersionPicker && coordinator.canChangeProcessingVersion,

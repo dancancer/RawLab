@@ -306,6 +306,11 @@ internal static class AbiLayoutChecks
         new("sony2fuji_intent", typeof(HDRIntent), "SONY2FUJI_INTENT_"),
         new("sony2fuji_gpu_surface_kind", typeof(Native.GpuSurfaceKind), "SONY2FUJI_GPU_SURFACE_"),
         new("sony2fuji_executor_stage_kind", typeof(Native.ExecutorStageKind), "SONY2FUJI_EXECUTOR_STAGE_"),
+        new("sony2fuji_raw_cfa_kind", typeof(Native.RawCfaKind), "SONY2FUJI_RAW_CFA_",
+            Renamed: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["SONY2FUJI_RAW_CFA_XTRANS"] = nameof(Native.RawCfaKind.XTrans),
+            }),
     };
 
     private static readonly ConstantMirror[] ConstantMirrors =
@@ -409,6 +414,15 @@ internal static class AbiLayoutChecks
                 ["version"] = nameof(Native.GpuConfig.Version),
                 ["struct_size"] = nameof(Native.GpuConfig.StructSize),
                 ["mode"] = nameof(Native.GpuConfig.Mode),
+            }),
+        ["sony2fuji_raw_source_info_v1"] = new(
+            typeof(Native.RawSourceInfoV1),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.RawSourceInfoV1.Version),
+                ["struct_size"] = nameof(Native.RawSourceInfoV1.StructSize),
+                ["cfa_kind"] = nameof(Native.RawSourceInfoV1.CfaKind),
+                ["capabilities"] = nameof(Native.RawSourceInfoV1.Capabilities),
             }),
         ["sony2fuji_recipe_wb_request"] = new(
             typeof(Native.RecipeWbRequest),

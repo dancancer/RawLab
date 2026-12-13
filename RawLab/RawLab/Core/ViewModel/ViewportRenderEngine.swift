@@ -130,6 +130,7 @@ final class ViewportRenderEngine {
             basePreviewLens: vm.basePreviewLens,
             comparisonReferenceKey: vm.comparisonReferenceKey,
             rawWhiteBalance: vm.rawWhiteBalance,
+            rawSourceSupportsDetail: vm.rawSourceSupportsDetail,
             lensInfo: vm.lensInfo,
             sourceOrientation: vm.sourceOrientation
         )

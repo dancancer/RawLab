@@ -75,7 +75,8 @@ data class PreviewPair(val neutral: Bitmap, val result: Bitmap, val temperature:
     val originalAspect: Float = neutral.width.toFloat() / neutral.height,
     val neutralHistogram: RgbHistogram? = null, val resultHistogram: RgbHistogram? = null,
     val hdr: HDRPreview? = null, val renderedGeometry: GeometrySettings = GeometrySettings(),
-    val nativeWidth: Int = result.width, val nativeHeight: Int = result.height)
+    val nativeWidth: Int = result.width, val nativeHeight: Int = result.height,
+    val supportsRawDetail: Boolean = false)
 
 /** 内接画布由共享渲染核心测量，供 SDR 和 HDR 的几何编辑使用。 */
 internal fun PreviewPair.uncroppedGeometrySize(geometry: GeometrySettings): IntArray =

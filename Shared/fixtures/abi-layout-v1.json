@@ -500,6 +500,16 @@
       ]
     },
     {
+      "name": "sony2fuji_raw_source_info_v1",
+      "size": 16,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "cfa_kind", "offset": 8, "size": 4},
+        {"name": "capabilities", "offset": 12, "size": 4}
+      ]
+    },
+    {
       "name": "sony2fuji_recipe_wb_request",
       "size": 48,
       "fields": [
@@ -1776,6 +1786,12 @@
       "return_type": "sony2fuji_status",
       "params": ["const sony2fuji_session*", "float*", "float*"],
       "symbol": "sony2fuji_session_get_effective_raw_white_balance"
+    },
+    {
+      "name": "sony2fuji_session_get_raw_source_info",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_session*", "sony2fuji_raw_source_info_v1*"],
+      "symbol": "sony2fuji_session_get_raw_source_info"
     },
     {
       "name": "sony2fuji_session_resolve_recipe_wb",
@@ -3650,6 +3666,20 @@
         {"name": "SONY2FUJI_HSL_CHANNEL_BLUE", "value": 5},
         {"name": "SONY2FUJI_HSL_CHANNEL_PURPLE", "value": 6},
         {"name": "SONY2FUJI_HSL_CHANNEL_MAGENTA", "value": 7}
+      ]
+    },
+    {
+      "enum": "sony2fuji_raw_cfa_kind",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_RAW_CFA_UNKNOWN", "value": 0},
+        {"name": "SONY2FUJI_RAW_CFA_BAYER", "value": 1},
+        {"name": "SONY2FUJI_RAW_CFA_XTRANS", "value": 2},
+        {"name": "SONY2FUJI_RAW_CFA_LINEAR_RAW", "value": 3},
+        {"name": "SONY2FUJI_RAW_CFA_FOVEON", "value": 4},
+        {"name": "SONY2FUJI_RAW_CFA_FOUR_COLOR", "value": 5},
+        {"name": "SONY2FUJI_RAW_CFA_SUPER_CCD", "value": 6},
+        {"name": "SONY2FUJI_RAW_CFA_OTHER", "value": 7}
       ]
     },
     {

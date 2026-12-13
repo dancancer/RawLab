@@ -22,7 +22,8 @@ internal sealed record RenderedImage(
     int NativeHeight = 0,
     HDRRenderedPair? HDR = null,
     Native.GpuFallbackReason FallbackReason = Native.GpuFallbackReason.None,
-    string? GpuError = null)
+    string? GpuError = null,
+    bool SupportsRawDetail = false)
 {
     private Func<BitmapSource>? lazyImageFactory;
     private BitmapSource? materializedImage = Image;
@@ -77,7 +78,8 @@ internal sealed record RenderedImage(
         int nativeHeight = 0,
         HDRRenderedPair? hdr = null,
         Native.GpuFallbackReason fallbackReason = Native.GpuFallbackReason.None,
-        string? gpuError = null)
+        string? gpuError = null,
+        bool supportsRawDetail = false)
     {
         return new RenderedImage(
             null,
@@ -93,7 +95,8 @@ internal sealed record RenderedImage(
             nativeHeight,
             hdr,
             fallbackReason,
-            gpuError)
+            gpuError,
+            supportsRawDetail)
         {
             lazyImageFactory = () => displayResource.FallbackImage,
             PixelWidth = displayResource.PixelWidth,
@@ -582,6 +585,7 @@ internal sealed partial class RenderEngine : IDisposable
             var raster=LibraryEntry.IsRaster(path);
             if(!raster)Native.Check(Native.sony2fuji_session_get_raw_exposure(session,out baseline,out _), session);
             var calibrated = !raster && Native.sony2fuji_session_get_effective_raw_white_balance(session,out temperature,out tint) == 0;
+            var supportsRawDetail = !raster && QueryRawSupportsDetail(session);
             var normalX3f = !raster && Native.sony2fuji_is_normal_x3f(path,settings.X3fMode) != 0;
             var count = (double)buffer.Width * buffer.Height;
             var fallbackReason = LastFallbackReason;
@@ -591,9 +595,21 @@ internal sealed partial class RenderEngine : IDisposable
             // Statistics consume RGBA before the private output buffers are swizzled for WPF.
             return new(Bitmap(buffer),!statisticsAvailable || mask.Data==IntPtr.Zero ? null : Bitmap(mask,false),bins,shadows/count,highlights/count,baseline,
                 calibrated ? ((double)temperature,(double)tint) : null,LastBackend,raster || normalX3f ? null : ReadLens(path),checked((int)nativeWidth),checked((int)nativeHeight),
-                FallbackReason: fallbackReason, GpuError: string.IsNullOrWhiteSpace(gpuError) ? null : gpuError);
+                FallbackReason: fallbackReason, GpuError: string.IsNullOrWhiteSpace(gpuError) ? null : gpuError,
+                SupportsRawDetail: supportsRawDetail);
         }
         finally { Native.sony2fuji_release_buffer(ref buffer); Native.sony2fuji_release_buffer(ref mask); }
+    }
+
+    private static bool QueryRawSupportsDetail(Native.Session session)
+    {
+        var info = new Native.RawSourceInfoV1
+        {
+            Version = Native.RawSourceInfoVersion,
+            StructSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<Native.RawSourceInfoV1>(),
+        };
+        return Native.sony2fuji_session_get_raw_source_info(session, ref info) == 0 &&
+               (info.Capabilities & Native.RawCapCaptureSharpening) != 0;
     }
 
     internal static (int Width, int Height) ComputePreviewTargetSize(uint nativeWidth, uint nativeHeight, int previewEdge)
@@ -713,6 +729,7 @@ internal sealed partial class RenderEngine : IDisposable
             var raster = LibraryEntry.IsRaster(path);
             if (!raster) Native.Check(Native.sony2fuji_session_get_raw_exposure(session, out baseline, out _), session);
             var calibrated = !raster && Native.sony2fuji_session_get_effective_raw_white_balance(session, out temperature, out tint) == 0;
+            var supportsRawDetail = !raster && QueryRawSupportsDetail(session);
             var normalX3f = !raster && Native.sony2fuji_is_normal_x3f(path, settings.X3fMode) != 0;
             var count = (double)targetWidth * targetHeight;
             var fallbackReason = LastFallbackReason;
@@ -743,7 +760,8 @@ internal sealed partial class RenderEngine : IDisposable
                 checked((int)nativeWidth),
                 checked((int)nativeHeight),
                 fallbackReason: fallbackReason,
-                gpuError: string.IsNullOrWhiteSpace(gpuError) ? null : gpuError);
+                gpuError: string.IsNullOrWhiteSpace(gpuError) ? null : gpuError,
+                supportsRawDetail: supportsRawDetail);
             return true;
         }
         catch

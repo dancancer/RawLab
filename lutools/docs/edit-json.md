@@ -766,11 +766,16 @@ front-end capture-sharpening stage defined in the
   and a patch that moves a version 4 state with detail off to version 3 without
   also sending `RawDetail = 1` is rejected (the result would be version 3 with
   detail off).
-- **ABI**: no `sony2fuji_session_set_*` setter is added and the C ABI structs are
-  unchanged. The public C++ headers did change layout: `EditRecipe` gained
+- **ABI**: no `sony2fuji_session_set_*` setter is added. A read-only getter
+  `sony2fuji_session_get_raw_source_info` (`sony2fuji_raw_source_info_v1` +
+  `sony2fuji_raw_cfa_kind`) reports the last decoded RAW's CFA classification and source-level
+  capability flags (`SONY2FUJI_RAW_CAP_NOISE_REDUCTION`, `SONY2FUJI_RAW_CAP_CAPTURE_SHARPENING`,
+  `SONY2FUJI_RAW_CAP_DUAL_DEMOSAIC`) so clients hide the RAW detail toggle on inputs where
+  capture sharpening does not apply (ProRAW, LinearRaw DNG, Foveon/X3F, SuperCCD, 4-color,
+  float DNG, non-square pixels). The public C++ headers did change layout: `EditRecipe` gained
   `rawDetail` and `RAWProcessOptions` gained `captureSharpening` (and `RAWProcessor`
-  gained `getCaptureSharpeningReport()`), so consumers that compile against those
-  C++ headers must rebuild with them; C ABI consumers are unaffected.
+  gained `getCaptureSharpeningReport()` and `getCfaKind()` / `supportsCaptureSharpeningSource()`),
+  so consumers that compile against those C++ headers must rebuild with them.
 - CLI capabilities list recipe version 23 and a `raw_detail` entry
   (`recipe_min_version` 23, `processing_version` 4, modes `on`/`off`, default `on`).
 - macOS, iOS, Android, and Windows clients create version 4 edits since WP1c and persist

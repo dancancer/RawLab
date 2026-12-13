@@ -963,7 +963,8 @@ internal class EditorRenderer(
             return PreviewPair(resultBitmap, resultBitmap, film.temperature, film.tint, film.lens,
                 dimensions.first, dimensions.second, film.geometryWidth.toFloat() / film.geometryHeight,
                 null, film.histogram,
-                renderedGeometry = work.edits.geometry, nativeWidth = film.geometryWidth, nativeHeight = film.geometryHeight)
+                renderedGeometry = work.edits.geometry, nativeWidth = film.geometryWidth, nativeHeight = film.geometryHeight,
+                supportsRawDetail = film.supportsRawDetail)
         }
         val sourceKey = NeutralSourceKey(work.photo.identity, work.photo.file.absolutePath, work.photo.inputKind, work.edits.processing, work.edits.x3fMode, work.edits.rawDetail)
         if (original?.first != sourceKey) {
@@ -988,7 +989,8 @@ internal class EditorRenderer(
         val dimensions = comparisonDimensions(film.geometryWidth, film.geometryHeight)
         return PreviewPair(neutral.bitmap, film.bitmap(), film.temperature, film.tint, film.lens,
             dimensions.first, dimensions.second, originalAspect, neutral.histogram, film.histogram,
-            renderedGeometry = work.edits.geometry, nativeWidth = film.geometryWidth, nativeHeight = film.geometryHeight)
+            renderedGeometry = work.edits.geometry, nativeWidth = film.geometryWidth, nativeHeight = film.geometryHeight,
+            supportsRawDetail = film.supportsRawDetail)
     }
 
     private fun hdrSourceInfo(photo: ImportedPhoto, edits: EditSettings): HDRSourceInfo {

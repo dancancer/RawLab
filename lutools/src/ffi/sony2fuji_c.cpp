@@ -802,6 +802,28 @@ sony2fuji_status sony2fuji_session_get_effective_raw_white_balance(
     return toFfiStatus(lease.constRaw()->pipeline.getEffectiveRawWhiteBalance(*temperature, *tint));
 }
 
+sony2fuji_status sony2fuji_session_get_raw_source_info(
+    const sony2fuji_session* handle,
+    sony2fuji_raw_source_info_v1* out_info
+) {
+    if (!out_info ||
+        out_info->version != SONY2FUJI_RAW_SOURCE_INFO_VERSION ||
+        out_info->struct_size != sizeof(*out_info)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    out_info->cfa_kind = SONY2FUJI_RAW_CFA_UNKNOWN;
+    out_info->capabilities = 0;
+    SessionLease lease;
+    if (!SessionLease::acquire(handle, lease)) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    sony2fuji::RawCfaKind cfaKind = sony2fuji::RawCfaKind::Unknown;
+    uint32_t capabilities = 0;
+    const auto status = lease.constRaw()->pipeline.getRawSourceInfo(cfaKind, capabilities);
+    if (status != sony2fuji::RenderStatus::Ok) return toFfiStatus(status);
+    out_info->cfa_kind = static_cast<sony2fuji_raw_cfa_kind>(cfaKind);
+    out_info->capabilities = capabilities;
+    return SONY2FUJI_STATUS_OK;
+}
+
 sony2fuji_status sony2fuji_session_resolve_recipe_wb(
     sony2fuji_session* handle,
     const sony2fuji_recipe_wb_request* request,

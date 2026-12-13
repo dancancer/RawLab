@@ -75,6 +75,8 @@ public sealed class ProcessingV4ModelTests
     {
         var v4Off = new Adjustments { Processing = ProcessingIdentity.V4, RawDetail = false };
         Assert.True(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: true, isX3fSource: false, v4Off));
+        Assert.False(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: true, isX3fSource: false, v4Off, sourceSupportsRawDetail: false));
+        Assert.False(EditorAdjustmentRules.CanToggleRawDetail(isRawSource: true, isX3fSource: false, v4Off, locked: false, sourceSupportsRawDetail: false));
         Assert.True(EditorAdjustmentRules.CanToggleRawDetail(isRawSource: true, isX3fSource: false, v4Off, locked: false));
         Assert.False(EditorAdjustmentRules.CanToggleRawDetail(isRawSource: true, isX3fSource: false, v4Off, locked: true));
 
