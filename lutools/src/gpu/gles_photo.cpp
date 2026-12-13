@@ -44,7 +44,7 @@ static_assert(sizeof(RGB) == GlesPhotoPixelContract::kSsboPixelBytes);
 
 struct alignas(16) CurveUbo {
     uint32_t curveCounts[4]{};     // master, R, G, B
-    uint32_t curveFlags[4]{};      // applyToLuminosity, parametricActive, displayInput, 0
+    uint32_t curveFlags[4]{};      // applyToLuminosity, parametricActive, displayInput, sceneGamutCompress
     float parametricAmps[4]{};     // shadows, darks, lights, highlights
     float parametricSplits[4]{};   // splitShadow, splitMidtone, splitHighlight, 0
     float curveRanges[128][4]{};   // 0..31 master, 32..63 R, 64..95 G, 96..127 B
@@ -958,7 +958,7 @@ struct GlesPhotoRenderer::Impl {
         dispatchSpatial(sp, srcIdx, dstIdx, 5);
     }
     void runSharpenV2Resident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, float amount,
-                              const SharpenV2Options& opts) {
+                              const SharpenV2Options& opts, bool unbounded = false) {
         glUseProgram(spatialProgram);
         uploadField(nullptr);
         const size_t bytes = static_cast<size_t>(w) * h * sizeof(RGB);
@@ -971,7 +971,7 @@ struct GlesPhotoRenderer::Impl {
         sp.rowOffset = 0u; sp.rows = h;
         sp.srcRowOffset = 0u; sp.auxRowOffset = 0u;
         sp.bandDims[0] = h; sp.bandDims[1] = h;
-        fillSpatialSharpenV2Params(amount, opts, sp);
+        fillSpatialSharpenV2Params(amount, opts, sp, unbounded);
         fillSpatialGaussianWeights(radius, 9, sp);
         const uint32_t rMask = opts.masking > 0.0f
             ? static_cast<uint32_t>(std::clamp(static_cast<int>(std::ceil(3.0f * 0.5f * radius)), 1, 5))
@@ -1053,7 +1053,8 @@ struct GlesPhotoRenderer::Impl {
         LocalMaskGpuPackResult pack;
         if (!packLocalMasksGpuDescriptor(
                 params.localMasks, params.precomputedLocalMaskAnchors,
-                static_cast<int>(w), static_cast<int>(h), lmRoiRect, pack)) {
+                static_cast<int>(w), static_cast<int>(h), lmRoiRect, pack,
+                usesSceneGamutCompression(params.processingVersion))) {
             throw GpuCapabilityLimitError("Local masks descriptor packing failed for GLES");
         }
         const size_t totalPixels = static_cast<size_t>(w) * h;
@@ -1138,7 +1139,8 @@ struct GlesPhotoRenderer::Impl {
             curIdx = dstIdx;
         }
     }
-    void runDetailResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, uint32_t direction, float amount) {
+    void runDetailResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, uint32_t direction, float amount,
+                           bool unbounded = false) {
         ensureFilterProgram();
         allocate(dstIdx, static_cast<size_t>(w) * h * sizeof(RGB));
         FilterParams fp{};
@@ -1148,10 +1150,12 @@ struct GlesPhotoRenderer::Impl {
         fp.strength = direction == 0u ? std::clamp(amount, 0.f, 1.f) : std::clamp(amount, 0.f, 2.f);
         fp.sourceRow = 0u; fp.outputRow = 0u;
         fp.count = w * h;
+        fp.roiFullSize[2] = unbounded ? 1u : 0u;
         dispatchFilter(fp, buffers[srcIdx], 0u, buffers[dstIdx]);
     }
     void runPhotoEffectsResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h,
-                                 const PhotoEffectsOptions& settings, const SubRectMap& roiMap = {}) {
+                                 const PhotoEffectsOptions& settings, const SubRectMap& roiMap = {},
+                                 bool unbounded = false) {
         ensureFilterProgram();
         allocate(dstIdx, static_cast<size_t>(w) * h * sizeof(RGB));
         FilterParams fp{};
@@ -1168,13 +1172,14 @@ struct GlesPhotoRenderer::Impl {
             fp.roiFullSize[0] = static_cast<uint32_t>(roiMap.fullWidth);
             fp.roiFullSize[1] = static_cast<uint32_t>(roiMap.fullHeight);
         }
+        fp.roiFullSize[2] = unbounded ? 1u : 0u;
         fp.sourceRow = 0u; fp.outputRow = 0u;
         fp.count = w * h;
         dispatchFilter(fp, buffers[srcIdx], 0u, buffers[dstIdx]);
     }
     bool runFilmOpticsResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, const FilmOpticsOptions& options,
                                const FilmOpticsField* precomputedField = nullptr,
-                               const SubRectMap& roiMap = {}) {
+                               const SubRectMap& roiMap = {}, bool unbounded = false) {
         ensureFilterProgram();
         const bool usePrecomputed = precomputedField && !precomputedField->empty();
         const bool hasHal = options.halationAmount > 0.0f &&
@@ -1311,6 +1316,7 @@ struct GlesPhotoRenderer::Impl {
         comp.vignette[1] = hasHal ? 1.0f : 0.0f;
         comp.vignette[2] = hasBloom ? 1.0f : 0.0f;
         fillRoiNormalizedRect(roiMap, comp.roiRect);
+        comp.roiFullSize[2] = unbounded ? 1u : 0u;
         comp.sourceRow = 0u; comp.outputRow = 0u;
         comp.count = w * h;
         comp.stage = static_cast<uint32_t>(FilterStage::FilmOpticsComposite);
@@ -2157,7 +2163,8 @@ struct GlesPhotoRenderer::Impl {
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
         checkGL();
     }
-    void runOutputSharpenResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, OutputSharpening level) {
+    void runOutputSharpenResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, OutputSharpening level,
+                                  bool unbounded = false) {
         ensureOutputPostProgram();
         float strength = 0.0f;
         switch (level) {
@@ -2172,6 +2179,7 @@ struct GlesPhotoRenderer::Impl {
         OutputPostUbo ubo{};
         ubo.dims[0] = w; ubo.dims[1] = h; ubo.dims[2] = 3u; ubo.dims[3] = 0u;
         ubo.cfg[0] = strength;
+        ubo.cfg[1] = unbounded ? 1.0f : 0.0f;
         glUseProgram(outputPostProgram);
         glBindBuffer(GL_UNIFORM_BUFFER, outputPostUbo);
         glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(OutputPostUbo), &ubo);
@@ -2606,14 +2614,14 @@ struct GlesPhotoRenderer::Impl {
     }
 
     void spatialSharpenV2Bands(const ImageData& input, ImageData& output, float amount,
-                               const SharpenV2Options& opts) {
+                               const SharpenV2Options& opts, bool unbounded = false) {
         glUseProgram(spatialProgram);
         uploadField(nullptr);
         const uint32_t w = static_cast<uint32_t>(input.width);
         const uint32_t h = static_cast<uint32_t>(input.height);
         const float radius = std::clamp(opts.radius, 0.5f, 3.0f);
         SpatialGpuParams spSharp{};
-        fillSpatialSharpenV2Params(amount, opts, spSharp);
+        fillSpatialSharpenV2Params(amount, opts, spSharp, unbounded);
         fillSpatialGaussianWeights(radius, 9, spSharp);
         const uint32_t rMask = opts.masking > 0.0f
             ? static_cast<uint32_t>(std::clamp(static_cast<int>(std::ceil(3.0f * 0.5f * radius)), 1, 5))
@@ -3332,7 +3340,8 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                             resolvedPtr = &localResolved;
                         }
                         const auto packedSpot = packSpotHealGpuDescriptor(
-                            curW, curH, params.roiMap, params.spotHeal, *resolvedPtr, params.spotHealAuxPatches.get());
+                            curW, curH, params.roiMap, params.spotHeal, *resolvedPtr, params.spotHealAuxPatches.get(),
+                            usesSceneGamutCompression(params.processingVersion));
                         if (packedSpot.valid && !packedSpot.items.empty()) {
                             context.ensureSpotHealProgram();
                             const size_t descBytes = packedSpot.descWords.size() * sizeof(uint32_t);
@@ -3705,27 +3714,28 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                     context.runTextureResident(cur, dst, curW, curH, texSigma, params.atmosphere.texture);
                     cur = dst;
                 }
+                const bool unboundedTail = usesSceneGamutCompression(params.processingVersion);
                 if (params.filmOptics.active()) {
                     const int dst = nextSlot();
                     if (context.runFilmOpticsResident(cur, dst, curW, curH, params.filmOptics,
-                                                      params.precomputedFilmOptics.get(), params.roiMap)) {
+                                                      params.precomputedFilmOptics.get(), params.roiMap, unboundedTail)) {
                         cur = dst;
                         usedFilterProgram = true;
                     }
                 }
                 if (sharpenV2Active) {
                     const int dst = nextSlot();
-                    context.runSharpenV2Resident(cur, dst, curW, curH, params.sharpening, params.sharpenV2);
+                    context.runSharpenV2Resident(cur, dst, curW, curH, params.sharpening, params.sharpenV2, unboundedTail);
                     cur = dst;
                 } else if (params.sharpening > 0) {
                     const int dst = nextSlot();
-                    context.runDetailResident(cur, dst, curW, curH, 1u, params.sharpening);
+                    context.runDetailResident(cur, dst, curW, curH, 1u, params.sharpening, unboundedTail);
                     cur = dst;
                     usedFilterProgram = true;
                 }
                 if (params.effects.active()) {
                     const int dst = nextSlot();
-                    context.runPhotoEffectsResident(cur, dst, curW, curH, params.effects, params.roiMap);
+                    context.runPhotoEffectsResident(cur, dst, curW, curH, params.effects, params.roiMap, unboundedTail);
                     cur = dst;
                     usedFilterProgram = true;
                 }
@@ -3747,7 +3757,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                 }
                 if (doOutSharpen) {
                     const int dst = nextSlot();
-                    context.runOutputSharpenResident(cur, dst, width, height, params.outputSharpening);
+                    context.runOutputSharpenResident(cur, dst, width, height, params.outputSharpening, unboundedTail);
                     cur = dst;
                     outcome.appliedOutputSharpening = true;
                 } else if (params.applyOutputSharpeningOnGpu) {
@@ -3971,25 +3981,26 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                     context.spatialTextureBands(native, textured, texSigma, params.atmosphere.texture);
                     native = std::move(textured);
                 }
+                const bool unboundedTail = usesSceneGamutCompression(params.processingVersion);
                 if (params.filmOptics.active()) {
                     lastGpuFilterOutcome() = {};
-                    if (!gpuFilmOptics(native, params.filmOptics, params.precomputedFilmOptics.get(), params.roiMap)) {
+                    if (!gpuFilmOptics(native, params.filmOptics, params.precomputedFilmOptics.get(), params.roiMap, unboundedTail)) {
                         return failFilter("GLES film optics filter failed");
                     }
                 }
                 if (sharpenV2Active) {
                     ImageData sharpened(pw, ph);
-                    context.spatialSharpenV2Bands(native, sharpened, params.sharpening, params.sharpenV2);
+                    context.spatialSharpenV2Bands(native, sharpened, params.sharpening, params.sharpenV2, unboundedTail);
                     native = std::move(sharpened);
                 } else if (params.sharpening > 0) {
                     lastGpuFilterOutcome() = {};
-                    if (!gpuDetailFilter(native, 0.0f, params.sharpening)) {
+                    if (!gpuDetailFilter(native, 0.0f, params.sharpening, unboundedTail)) {
                         return failFilter("GLES detail filter failed");
                     }
                 }
                 if (params.effects.active()) {
                     lastGpuFilterOutcome() = {};
-                    if (!gpuPhotoEffects(native, params.effects, params.roiMap)) {
+                    if (!gpuPhotoEffects(native, params.effects, params.roiMap, unboundedTail)) {
                         return failFilter("GLES photo effects failed");
                     }
                 }
@@ -4007,7 +4018,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                 glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(dstBytes), native.pixels.data());
                 checkGL();
                 if (doOutSharpen) {
-                    context.runOutputSharpenResident(0, 2, width, height, params.outputSharpening);
+                    context.runOutputSharpenResident(0, 2, width, height, params.outputSharpening, unboundedTail);
                     cur = 2;
                     outcome.appliedOutputSharpening = true;
                 } else if (params.applyOutputSharpeningOnGpu) {

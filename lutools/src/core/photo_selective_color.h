@@ -45,7 +45,7 @@ struct SelectiveColorOptions {
     }
 };
 
-RGB applySelectiveColorPixel(const RGB& pixel, const SelectiveColorOptions& options);
-void applySelectiveColor(ImageData& image, const SelectiveColorOptions& options);
+RGB applySelectiveColorPixel(const RGB& pixel, const SelectiveColorOptions& options, bool unbounded = false);
+void applySelectiveColor(ImageData& image, const SelectiveColorOptions& options, bool unbounded = false);
 
 } // namespace sony2fuji

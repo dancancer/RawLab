@@ -68,7 +68,7 @@ bool pointColorPreviewSwatch(
     float outSrcRgb[3],
     float outShiftedRgb[3]
 );
-RGB applyPointColorPixel(const RGB& pixel, const PointColorOptions& options);
-void applyPointColor(ImageData& image, const PointColorOptions& options);
+RGB applyPointColorPixel(const RGB& pixel, const PointColorOptions& options, bool unbounded = false);
+void applyPointColor(ImageData& image, const PointColorOptions& options, bool unbounded = false);
 
 } // namespace sony2fuji
