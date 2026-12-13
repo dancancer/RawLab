@@ -2877,6 +2877,94 @@ sony2fuji_status sony2fuji_session_render_surface_committed(
 
 uint32_t sony2fuji_executor_recommended_concurrency(uint32_t stage_kind);
 
+/* ── RAW Focus Point Inspection & Geometry/Lens Projection ─────────────── */
+
+typedef enum sony2fuji_focus_point_status {
+    SONY2FUJI_FOCUS_POINT_UNAVAILABLE = 0,
+    SONY2FUJI_FOCUS_POINT_AVAILABLE = 1,
+    SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS = 2,
+    SONY2FUJI_FOCUS_POINT_NO_AF_METADATA = 3,
+    SONY2FUJI_FOCUS_POINT_UNSUPPORTED_FORMAT = 4,
+    SONY2FUJI_FOCUS_POINT_OUTSIDE_CROP = 5,
+    SONY2FUJI_FOCUS_POINT_NOT_RAW = 6
+} sony2fuji_focus_point_status;
+
+typedef enum sony2fuji_focus_point_source {
+    SONY2FUJI_FOCUS_SOURCE_NONE = 0,
+    SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION = 1,
+    SONY2FUJI_FOCUS_SOURCE_SONY_FLEXIBLE_SPOT = 2,
+    SONY2FUJI_FOCUS_SOURCE_CANON_AF_INFO = 3,
+    SONY2FUJI_FOCUS_SOURCE_NIKON_AF_INFO = 4,
+    SONY2FUJI_FOCUS_SOURCE_FUJI_FOCUS_PIXEL = 5,
+    SONY2FUJI_FOCUS_SOURCE_OLYMPUS_AF = 6,
+    SONY2FUJI_FOCUS_SOURCE_PENTAX_RICOH_AF = 7,
+    SONY2FUJI_FOCUS_SOURCE_PANASONIC_AF = 8,
+    SONY2FUJI_FOCUS_SOURCE_EXIF_SUBJECT_AREA = 9
+} sony2fuji_focus_point_source;
+
+typedef enum sony2fuji_focus_mode_kind {
+    SONY2FUJI_FOCUS_MODE_UNKNOWN = 0,
+    SONY2FUJI_FOCUS_MODE_AUTO = 1,
+    SONY2FUJI_FOCUS_MODE_MANUAL = 2
+} sony2fuji_focus_mode_kind;
+
+#define SONY2FUJI_FOCUS_POINT_INFO_VERSION 1u
+typedef struct sony2fuji_focus_point_info {
+    uint32_t version;
+    uint32_t struct_size;
+    int32_t available;                    // 1 if valid AF point extracted, 0 otherwise
+    sony2fuji_focus_point_status status;
+    sony2fuji_focus_point_source source;
+    sony2fuji_focus_mode_kind focus_mode;
+    uint32_t oriented_source_width;
+    uint32_t oriented_source_height;
+    double norm_x;                        // [0, 1] in oriented uncropped source space
+    double norm_y;                        // [0, 1] in oriented uncropped source space
+    double norm_width;                    // [0, 1] box width when has_box != 0
+    double norm_height;                   // [0, 1] box height when has_box != 0
+    int32_t has_box;                      // 1 if box dimensions are valid, 0 for point-only
+    int32_t exif_orientation;             // EXIF 1..8 (or 0 if unknown)
+    int32_t raw_flip;                     // LibRaw sizes.flip bitmask 0..7 for exact Stage C <-> Stage A inversion
+    uint32_t reserved0;                   // must be 0
+} sony2fuji_focus_point_info;           // sizeof == 80, zero implicit padding
+
+#define SONY2FUJI_FOCUS_POINT_PROJECTION_VERSION 1u
+typedef struct sony2fuji_focus_point_projection {
+    uint32_t version;
+    uint32_t struct_size;
+    int32_t visible;                      // 1 if center projects inside output canvas
+    int32_t has_box;
+    double norm_x;                        // [0, 1] in output canvas space
+    double norm_y;                        // [0, 1] in output canvas space
+    double norm_width;
+    double norm_height;
+    uint32_t output_width;
+    uint32_t output_height;
+    uint32_t reserved0;                   // must be 0
+    uint32_t reserved1;                   // must be 0
+} sony2fuji_focus_point_projection;     // sizeof == 64, zero implicit padding
+
+sony2fuji_status sony2fuji_inspect_raw_focus_point(
+    const char* input_path,
+    sony2fuji_focus_point_info* out_info
+);
+
+sony2fuji_status sony2fuji_project_focus_point(
+    const sony2fuji_focus_point_info* info,
+    const sony2fuji_geometry_config* geometry,
+    const sony2fuji_perspective_config* perspective,
+    sony2fuji_focus_point_projection* out_projection
+);
+
+sony2fuji_status sony2fuji_session_project_focus_point(
+    sony2fuji_session* session,
+    const char* input_path,
+    const sony2fuji_focus_point_info* info,
+    const sony2fuji_geometry_config* geometry,
+    const sony2fuji_perspective_config* perspective,
+    sony2fuji_focus_point_projection* out_projection
+);
+
 /* Adobe XMP read-only import */
 
 typedef enum sony2fuji_xmp_kind {

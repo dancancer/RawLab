@@ -210,7 +210,7 @@ class ImportXmpPresetArguments(Arguments):
 READ_ONLY_TOOL_SPECS = {
     "capabilities": (Arguments, "capabilities", "Read negotiated capabilities of the configured RawLab CLI."),
     "validate_recipe": (RecipeArguments, "validate_recipe", "Validate a recipe (up to SDR v22, including the v21 optical_diffusion and film_emulsion fields) and return its normalized CLI representation."),
-    "image_info": (InfoArguments, "info", "Read image metadata without rendering or modifying the image."),
+    "image_info": (InfoArguments, "info", "Read image metadata (including RAW focus_point coordinates and availability status) without rendering or modifying the image."),
     "render_preview": (PreviewArguments, "preview", "Render a recipe preview into a new file without overwriting an existing output."),
     "export_photo": (RecipeArguments, "export", "Export a recipe into its output path without overwriting an existing output."),
     "diagnose_image": (

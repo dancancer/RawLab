@@ -10,6 +10,19 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
+
+
+FOCUS_POINT_STATUSES = {
+    "available", "manual_focus", "no_af_metadata", "unsupported_format",
+    "outside_crop", "not_raw", "unavailable",
+}
+FOCUS_POINT_SOURCES = {
+    "none", "sony_focus_location", "sony_flexible_spot", "canon_af_info",
+    "nikon_af_info", "fuji_focus_pixel", "olympus_af", "pentax_ricoh_af",
+    "panasonic_af", "exif_subject_area",
+}
+FOCUS_MODE_KINDS = {"unknown", "auto", "manual"}
 
 
 class RawInfoCLI(unittest.TestCase):
@@ -59,11 +72,53 @@ class RawInfoCLI(unittest.TestCase):
             self.skipTest(f"synthetic fixture {name} not provided")
         return FIXTURES / name
 
+    def assert_focus_point(self, focus_point):
+        self.assertIsInstance(focus_point, dict)
+        self.assertEqual(set(focus_point), {
+            "available", "status", "source", "focus_mode",
+            "oriented_source_size", "point", "box",
+        })
+        self.assertIs(type(focus_point["available"]), bool)
+        self.assertIn(focus_point["status"], FOCUS_POINT_STATUSES)
+        self.assertIn(focus_point["source"], FOCUS_POINT_SOURCES)
+        self.assertIn(focus_point["focus_mode"], FOCUS_MODE_KINDS)
+        oriented = focus_point["oriented_source_size"]
+        if oriented is not None:
+            self.assertEqual(set(oriented), {"width", "height"})
+            self.assertIs(type(oriented["width"]), int)
+            self.assertIs(type(oriented["height"]), int)
+            self.assertGreater(oriented["width"], 0)
+            self.assertGreater(oriented["height"], 0)
+        if focus_point["available"]:
+            self.assertEqual(focus_point["status"], "available")
+            self.assertNotEqual(focus_point["source"], "none")
+            point = focus_point["point"]
+            self.assertIsInstance(point, dict)
+            self.assertEqual(set(point), {"x", "y"})
+            for coord in (point["x"], point["y"]):
+                self.assertIn(type(coord), (int, float))
+                self.assertTrue(math.isfinite(coord))
+                self.assertGreaterEqual(coord, 0.0)
+                self.assertLessEqual(coord, 1.0)
+            box = focus_point["box"]
+            if box is not None:
+                self.assertEqual(set(box), {"width", "height"})
+                for dim in (box["width"], box["height"]):
+                    self.assertIn(type(dim), (int, float))
+                    self.assertTrue(math.isfinite(dim))
+                    self.assertGreater(dim, 0.0)
+        else:
+            self.assertNotEqual(focus_point["status"], "available")
+            self.assertEqual(focus_point["source"], "none")
+            self.assertIsNone(focus_point["point"])
+            self.assertIsNone(focus_point["box"])
+
     def assert_metadata(self, result, path):
         self.assertEqual(set(result), {
             "input_path", "camera", "lens", "identified_size", "rendered_size",
-            "capture", "as_shot_white_balance",
+            "capture", "as_shot_white_balance", "focus_point",
         })
+        self.assert_focus_point(result["focus_point"])
         reported_path = pathlib.Path(result["input_path"])
         self.assertTrue(reported_path.is_absolute())
         self.assertEqual(reported_path.resolve(), path.resolve())
@@ -222,6 +277,92 @@ class RawInfoCLI(unittest.TestCase):
         result = self.envelope(self.run_cli("--info", path.name, "--json", cwd=self.root))["result"]
         self.assert_metadata(result, path)
         self.assertIn(path.name, result["input_path"])
+
+    def test_raster_png_and_tiff_emit_not_raw_focus_point(self):
+        if sys.platform not in ("darwin", "win32"):
+            self.skipTest("raster --info requires Mac or Windows display image loader")
+
+        def write_png(path, width, height):
+            def chunk(kind, data):
+                return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+            raw_rows = b"".join(b"\x00" + b"\x80\x80\x80" * width for _ in range(height))
+            path.write_bytes(
+                b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw_rows))
+                + chunk(b"IEND", b"")
+            )
+
+        def write_tiff(path, width, height):
+            pixels = b"\x80\x80\x80" * (width * height)
+            payload = bytearray(b"II\x2a\x00\x00\x00\x00\x00")
+            px_off = len(payload)
+            payload.extend(pixels)
+            bps_off = len(payload)
+            payload.extend(struct.pack("<3H", 8, 8, 8))
+            ifd_off = len(payload)
+            entries = [
+                (256, 4, 1, width), (257, 4, 1, height), (258, 3, 3, bps_off),
+                (259, 3, 1, 1), (262, 3, 1, 2), (273, 4, 1, px_off),
+                (277, 3, 1, 3), (278, 4, 1, height), (279, 4, 1, len(pixels)),
+                (284, 3, 1, 1),
+            ]
+            struct.pack_into("<I", payload, 4, ifd_off)
+            payload.extend(struct.pack("<H", len(entries)))
+            for tag, kind, count, val in entries:
+                payload.extend(struct.pack("<HHII", tag, kind, count, val))
+            payload.extend(b"\x00" * 4)
+            path.write_bytes(payload)
+
+        png_path = self.root / "sample.png"
+        tiff_path = self.root / "sample.tif"
+        write_png(png_path, 8, 6)
+        write_tiff(tiff_path, 8, 6)
+        for path in (png_path, tiff_path):
+            with self.subTest(path=path.name):
+                result = self.envelope(self.run_cli("--info", path, "--json"))["result"]
+                self.assertEqual(result["input_type"], "raster")
+                fp = result["focus_point"]
+                self.assert_focus_point(fp)
+                self.assertFalse(fp["available"])
+                self.assertEqual(fp["status"], "not_raw")
+                self.assertEqual(fp["source"], "none")
+                self.assertEqual(fp["focus_mode"], "unknown")
+                self.assertEqual(fp["oriented_source_size"], {"width": 8, "height": 6})
+                self.assertIsNone(fp["point"])
+                self.assertIsNone(fp["box"])
+
+    def test_dng_with_exif_subject_area_focus_point(self):
+        original = self.fixture("linear-uncompressed.dng").read_bytes()
+        offset = struct.unpack_from("<I", original, 4)[0]
+        count = struct.unpack_from("<H", original, offset)[0]
+        entries = [original[offset + 2 + index * 12:offset + 14 + index * 12] for index in range(count)]
+        payload = bytearray(original)
+        subj_off = len(payload)
+        payload.extend(struct.pack("<4H", 16, 12, 8, 6))
+        exif_ifd_off = len(payload)
+        payload.extend(struct.pack("<H", 1))
+        payload.extend(struct.pack("<HHII", 0x9214, 3, 4, subj_off))
+        payload.extend(b"\x00" * 4)
+        entries.append(struct.pack("<HHII", 0x8769, 4, 1, exif_ifd_off))
+        entries.sort(key=lambda entry: struct.unpack_from("<H", entry)[0])
+        new_ifd0_off = len(payload)
+        struct.pack_into("<I", payload, 4, new_ifd0_off)
+        payload.extend(struct.pack("<H", len(entries)) + b"".join(entries) + b"\x00" * 4)
+        path = self.root / "subject-area.dng"
+        path.write_bytes(payload)
+        result = self.envelope(self.run_cli("--info", path, "--json"))["result"]
+        self.assert_metadata(result, path)
+        fp = result["focus_point"]
+        self.assertTrue(fp["available"])
+        self.assertEqual(fp["status"], "available")
+        self.assertEqual(fp["source"], "exif_subject_area")
+        self.assertEqual(fp["oriented_source_size"], {"width": 24, "height": 32})
+        # Storage is 32x24 with orientation 6 (flip=6: sv=1-v, swap(su,sv))
+        self.assertAlmostEqual(fp["point"]["x"], 1.0 - 12.5 / 24.0, places=6)
+        self.assertAlmostEqual(fp["point"]["y"], 16.5 / 32.0, places=6)
+        self.assertAlmostEqual(fp["box"]["width"], 6.0 / 24.0, places=6)
+        self.assertAlmostEqual(fp["box"]["height"], 8.0 / 32.0, places=6)
 
 
 if __name__ == "__main__":
