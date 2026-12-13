@@ -595,4 +595,18 @@ public enum EditorAdjustmentRules {
     }
 }
 
+public extension EditorAdjustmentRules {
+    /// RAW 细节优化只对处理 v4 的 RAW 有意义：核心只对 Bayer/X-Trans 做捕获锐化，
+    /// 普通图像、所有 X3F（旧版与正常显影）与 HDR 编辑都不显示开关。
+    static func showsRawDetailToggle(isRawSource: Bool, isX3fSource: Bool, settings: Adjustments) -> Bool {
+        isRawSource && !isX3fSource && settings.processing == .v4 && !settings.isHDREditing
+    }
+
+    /// AI 降噪开启时核心跳过捕获锐化，开关保留显示但不可用；编辑草稿或忙碌状态由调用方以 locked 传入。
+    static func canToggleRawDetail(isRawSource: Bool, isX3fSource: Bool, settings: Adjustments, locked: Bool) -> Bool {
+        showsRawDetailToggle(isRawSource: isRawSource, isX3fSource: isX3fSource, settings: settings) &&
+            !settings.activeAIDenoise && !locked
+    }
+}
+
 public typealias MacEditorAdjustmentRules = EditorAdjustmentRules

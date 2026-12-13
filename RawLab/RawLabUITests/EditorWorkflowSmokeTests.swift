@@ -149,4 +149,47 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         XCTAssertEqual(usage.value as? String, "1")
         importer.app.buttons["usage.done"].tap()
     }
+
+    func testProcessingVersionPickerAndRawDetailSheetSmoke() throws {
+        let (_, editor) = try launchWithSeededPhoto()
+        editor.openProcessingSettings()
+
+        let versionPicker = editor.app.descendants(matching: .any)["processing.version"].firstMatch
+        XCTAssertTrue(versionPicker.waitForExistence(timeout: 5), editor.app.debugDescription)
+        XCTAssertTrue(versionPicker.isEnabled, editor.app.debugDescription)
+
+        let detailSwitch = editor.app.switches["processing.rawDetail"].firstMatch
+        XCTAssertTrue(detailSwitch.waitForExistence(timeout: 5), editor.app.debugDescription)
+        XCTAssertTrue(detailSwitch.isEnabled, editor.app.debugDescription)
+        XCTAssertEqual(detailSwitch.value as? String, "1", editor.app.debugDescription)
+
+        let detailCaption = editor.app.staticTexts["processing.rawDetail.caption"].firstMatch
+        XCTAssertTrue(detailCaption.waitForExistence(timeout: 5), editor.app.debugDescription)
+
+        // Toggle RAW detail off
+        let innerSwitch = detailSwitch.switches.firstMatch
+        if innerSwitch.exists {
+            innerSwitch.tap()
+        } else {
+            detailSwitch.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        }
+        editor.waitForCondition(timeout: 5) { (detailSwitch.value as? String) == "0" }
+
+        // Switch processing version from v4+off to v3 -> toggle hides
+        versionPicker.tap()
+        let v3Option = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Processing v3", "处理 v3"])).firstMatch
+        XCTAssertTrue(v3Option.waitForExistence(timeout: 5), editor.app.debugDescription)
+        v3Option.tap()
+        editor.waitForCondition(timeout: 5) { !detailSwitch.exists }
+
+        // Switch back to v4 -> toggle reappears reset to on
+        versionPicker.tap()
+        let v4Option = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Processing v4", "处理 v4"])).firstMatch
+        XCTAssertTrue(v4Option.waitForExistence(timeout: 5), editor.app.debugDescription)
+        v4Option.tap()
+        XCTAssertTrue(detailSwitch.waitForExistence(timeout: 5), editor.app.debugDescription)
+        editor.waitForCondition(timeout: 5) { (detailSwitch.value as? String) == "1" }
+
+        editor.closeProcessingSettings()
+    }
 }

@@ -19,6 +19,7 @@
 "4:3" = "4:3";
 "50% 中性灰" = "50 % Neutralgrau";
 "AI 降噪" = "KI-Entrauschen";
+"AI 降噪开启时不生效。" = "Hat keine Wirkung, solange KI-Entrauschen aktiv ist.";
 "Analog Pro 已激活" = "Analog Pro aktiviert";
 "C-41 彩色负片" = "C-41 Farbnegativ";
 "DCP 使用三光源 HueSatMap，暂不支持转换。" = "Das DCP verwendet eine HueSatMap mit drei Lichtquellen, die für die Konvertierung noch nicht unterstützt wird.";
@@ -78,6 +79,7 @@
 "Pro 已激活" = "Pro aktiviert";
 "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。" = "Pro-Voreinstellungen bieten Echtzeit-Vollbildvorschau; für den Export ist eine Offline-Lizenz für RawLab Analog Pro erforderlich.";
 "RAW 照片" = "RAW-Foto";
+"RAW 细节优化" = "RAW-Detailoptimierung";
 "RAW 降噪" = "RAW-Rauschreduzierung";
 "RGB 直方图" = "RGB-Histogramm";
 "Raster decode failed." = "Rasterdekodierung fehlgeschlagen.";
@@ -346,7 +348,12 @@
 "增量导入" = "Inkrementeller Import";
 "增量导入完成" = "Inkrementeller Import abgeschlossen";
 "增量起点" = "Startzeit";
+"处理 v1（旧版）" = "Verarbeitung v1 (alt)";
+"处理 v2" = "Verarbeitung v2";
+"处理 v3" = "Verarbeitung v3";
+"处理 v4" = "Verarbeitung v4";
 "处理失败：%@" = "Verarbeitung fehlgeschlagen: %@";
+"处理版本" = "Verarbeitungsversion";
 "处理版本与来源不同，已沿用当前照片的处理版本" = "Verarbeitungsversion unterscheidet sich von der Quelle; die Verarbeitungsversion des aktuellen Fotos wird beibehalten";
 "复制密码" = "Passwort kopieren";
 "复制范围" = "Kopierumfang";
@@ -542,6 +549,7 @@
 "恢复旧调整" = "Frühere Anpassungen wiederherstellen";
 "恢复未完成的原件接收，不会自动补拍。" = "Den unvollständigen Empfang der Originale fortsetzen; es werden keine Fotos automatisch aufgenommen.";
 "恢复这张照片的旧调整？" = "Frühere Anpassungen für dieses Foto wiederherstellen?";
+"恢复镜头和传感器损失的细节，让焦内更清晰。" = "Stellt durch Objektiv und Sensor verlorene Details wieder her und macht scharf abgebildete Bereiche klarer.";
 "恢复阴影、中间调和高光的颜色分级默认值？" = "Color-Grading für Schatten, Mitteltöne und Lichter zurücksetzen?";
 "恢复默认" = "Standard wiederherstellen";
 "成功 %@ 张 · 失败 %@ 张 · 未处理 %@ 张" = "Erfolgreich %@ · Fehlgeschlagen %@ · Nicht verarbeitet %@";

@@ -19,6 +19,7 @@
 "4:3" = "4:3";
 "50% 中性灰" = "50% Neutral Gray";
 "AI 降噪" = "AI denoise";
+"AI 降噪开启时不生效。" = "Has no effect while AI denoise is on.";
 "Analog Pro 已激活" = "Analog Pro Active";
 "C-41 彩色负片" = "C-41 Color Negative";
 "DCP 使用三光源 HueSatMap，暂不支持转换。" = "The DCP uses a three-illuminant HueSatMap, which is not supported for conversion yet.";
@@ -78,6 +79,7 @@
 "Pro 已激活" = "Pro Active";
 "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。" = "Pro presets include real-time full-frame preview; exporting requires an offline RawLab Analog Pro license.";
 "RAW 照片" = "RAW Photo";
+"RAW 细节优化" = "RAW Detail Enhancement";
 "RAW 降噪" = "RAW noise reduction";
 "RGB 直方图" = "RGB Histogram";
 "Raster decode failed." = "Raster Decode Failed.";
@@ -346,7 +348,12 @@
 "增量导入" = "Incremental import";
 "增量导入完成" = "Incremental import complete";
 "增量起点" = "Start time";
+"处理 v1（旧版）" = "Processing v1 (Legacy)";
+"处理 v2" = "Processing v2";
+"处理 v3" = "Processing v3";
+"处理 v4" = "Processing v4";
 "处理失败：%@" = "Processing failed: %@";
+"处理版本" = "Processing version";
 "处理版本与来源不同，已沿用当前照片的处理版本" = "Processing version differs from the source; the current photo's processing version is kept";
 "复制密码" = "Copy Password";
 "复制范围" = "Copy scope";
@@ -542,6 +549,7 @@
 "恢复旧调整" = "Restore Previous Adjustments";
 "恢复未完成的原件接收，不会自动补拍。" = "Resume receiving unfinished originals; no photos will be captured automatically.";
 "恢复这张照片的旧调整？" = "Restore previous adjustments for this photo?";
+"恢复镜头和传感器损失的细节，让焦内更清晰。" = "Restores detail lost to the lens and sensor so in-focus areas look crisper.";
 "恢复阴影、中间调和高光的颜色分级默认值？" = "Restore default color grading for shadows, midtones, and highlights?";
 "恢复默认" = "Restore Default";
 "成功 %@ 张 · 失败 %@ 张 · 未处理 %@ 张" = "Succeeded %@ · Failed %@ · Unprocessed %@";
