@@ -2,6 +2,7 @@
 // Copyright 2006-2023 Adobe Systems Incorporated. All Rights Reserved.
 // See third_party/Adobe-DNG-SDK-LICENSE.txt for the retained Adobe license.
 #include "sony2fuji/dcp_look.h"
+#include "photo_gamut.h"
 #include "core/parsed_resource_cache.h"
 #include "core/pinned_source_file.h"
 #include "core/resource_file_stamp.h"
@@ -192,8 +193,9 @@ RGB DcpLook::apply(const RGB& linearSrgb) const {
     for (auto& channel : rgb)
         channel = lower + (upper - lower) * (maximum != minimum ? (channel - minimum) / (maximum - minimum) : 0);
     rgb = multiply(stages_.output, rgb);
-    return RGB(static_cast<float>(clip(encode(rgb[0]))), static_cast<float>(clip(encode(rgb[1]))),
-               static_cast<float>(clip(encode(rgb[2]))));
+    return preEncodeGamutMap(
+        RGB(static_cast<float>(encode(rgb[0])), static_cast<float>(encode(rgb[1])), static_cast<float>(encode(rgb[2]))),
+        TargetGamut::sRGB);
 }
 
 } // namespace sony2fuji

@@ -5,6 +5,7 @@
 #include "core/photo_point_color.h"
 #include "core/photo_selective_color.h"
 #include "core/render_params.h"
+#include "sony2fuji/processing_version.h"
 #include "gpu/photo_log_shader.h"
 
 #include <algorithm>
@@ -18,7 +19,7 @@ struct alignas(16) ColorScienceGpuParams {
     // x: calFlags (bit0=active, bit1=hasMatrix)
     // y: bwEnabled (0 or 1)
     // z: pointSwatchCount (0..8)
-    // w: selectiveFlags (bit0=active, bit1=absolute)
+    // w: selectiveFlags (bit0=active, bit1=absolute, bit2=unboundedIntermediates (v4))
     uint32_t csFlags[4]{};
     float csCalRow0[4]{1.0f, 0.0f, 0.0f, 0.0f}; // m00, m01, m02, shadowTint
     float csCalRow1[4]{0.0f, 1.0f, 0.0f, 0.0f}; // m10, m11, m12, 0
@@ -99,6 +100,9 @@ inline ColorScienceGpuParams colorScienceGpuParameters(const RenderParams& param
             gpu.csSelBands[i][2] = b.yellow;
             gpu.csSelBands[i][3] = b.black;
         }
+    }
+    if (usesSceneGamutCompression(params.processingVersion)) {
+        gpu.csFlags[3] |= 4u;
     }
     return gpu;
 }
@@ -402,7 +406,12 @@ CS_VEC3 csApplyPointColor(CS_VEC3 pix CS_PARAM_DECL) {
     }
 
     if (modified == 0u) return pix;
-    return csHsbToRgb(h, s, l);
+    CS_VEC3 rgbVal = csHsbToRgb(h, s, l);
+    if ((CS_FIELD(csFlags).w & 4u) != 0u) {
+        CS_VEC3 resVal = pix - clamp(pix, 0.0, 1.0);
+        return rgbVal + resVal;
+    }
+    return rgbVal;
 }
 
 CS_VEC3 csApplySelectiveColor(CS_VEC3 pix CS_PARAM_DECL) {
@@ -447,6 +456,10 @@ CS_VEC3 csApplySelectiveColor(CS_VEC3 pix CS_PARAM_DECL) {
         dC *= min(r, 1.0 - r);
         dM *= min(g, 1.0 - g);
         dY *= min(b, 1.0 - b);
+    }
+
+    if ((flags & 4u) != 0u) {
+        return CS_VEC3(pix.x + dC, pix.y + dM, pix.z + dY);
     }
 
     return CS_VEC3(

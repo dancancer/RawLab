@@ -2,6 +2,7 @@
 
 #include "gpu/photo_color_grading_shader.h"
 #include "gpu/photo_color_science_shader.h"
+#include "gpu/photo_gamut_shader.h"
 #include "gpu/photo_local_masks_shader.h"
 #include "gpu/photo_log_shader.h"
 #include "gpu/photo_spatial_shader.h"
@@ -18,7 +19,8 @@ inline const std::string& photoCoreMetalShaderSource() {
 #include <metal_stdlib>
 using namespace metal;
 )metal") + toneControlsShader("float3") + colorGradingShader("float3") + toneCurveShader("float3") +
-        photoLogShader(ShaderDialect::Metal) + colorScienceShader(ShaderDialect::Metal) + R"metal(
+        photoLogShader(ShaderDialect::Metal) + colorScienceShader(ShaderDialect::Metal) +
+        photoGamutShader(ShaderDialect::Metal) + R"metal(
 struct Params {
     uint srcWidth;
     uint srcHeight;
@@ -75,6 +77,7 @@ struct Params {
     float roiOffsetY;
     float roiScaleX;
     float roiScaleY;
+    uint sceneGamutCompress;
 };
 
 inline float customToneCurve(float x, constant Params& p) {
@@ -163,6 +166,11 @@ inline float neutralDisplay(float linear) {
     constexpr float gray = 0.1845f;
     float shoulder = (1.0f - gray) / gray * pow(gray / linear, 1.5f);
     return srgbGamma(1.0f / (1.0f + shoulder));
+}
+
+inline float3 neutralDisplay3(float3 v, bool compress) {
+    float3 c = compress ? gmCompressSceneSrgb(v) : v;
+    return float3(neutralDisplay(c.r), neutralDisplay(c.g), neutralDisplay(c.b));
 }
 
 inline float3 readLUT(
@@ -331,9 +339,10 @@ kernel void baseAndLUT(
         return;
     }
     float3 value = float3(source[gid]);
+    bool sceneCompress = params.sceneGamutCompress != 0u;
     float3 base = params.displayInput != 0u
         ? float3(srgbGamma(value.r), srgbGamma(value.g), srgbGamma(value.b))
-        : float3(neutralDisplay(value.r), neutralDisplay(value.g), neutralDisplay(value.b));
+        : neutralDisplay3(value, sceneCompress);
     if (params.useLut == 0u) {
         destination[gid] = packed_float3(base);
         return;
@@ -346,9 +355,11 @@ kernel void baseAndLUT(
     }
     float3 film = applyLUT(lut, filmInput, params);
     if (params.outputIsLog != 0u) {
-        film = float3(neutralDisplay(decodePhotoLog(film.r, params.outputIsFLog != 0u)),
-            neutralDisplay(decodePhotoLog(film.g, params.outputIsFLog != 0u)),
-            neutralDisplay(decodePhotoLog(film.b, params.outputIsFLog != 0u)));
+        float3 decodedFilm = float3(
+            decodePhotoLog(film.r, params.outputIsFLog != 0u),
+            decodePhotoLog(film.g, params.outputIsFLog != 0u),
+            decodePhotoLog(film.b, params.outputIsFLog != 0u));
+        film = neutralDisplay3(decodedFilm, sceneCompress);
     }
     destination[gid] = packed_float3(lerp3(base, film, params.lutStrength));
 }
@@ -529,7 +540,8 @@ kernel void sharpen(
     float strength = clamp(params.sharpening, 0.0f, 2.0f);
     float3 current = float3(source[gid]);
     float3 blurred = blur3x3(source, params.srcWidth, params.srcHeight, x, y);
-    current = clamp(current + strength * (current - blurred), 0.0f, 1.0f);
+    float3 sharpVal = current + strength * (current - blurred);
+    current = (params.sceneGamutCompress != 0u) ? sharpVal : clamp(sharpVal, 0.0f, 1.0f);
     destination[gid] = packed_float3(current);
 }
 
@@ -834,7 +846,8 @@ kernel void outputSharpen3x3(
     float detail = l11 - blurLuma;
     float weight = clamp((abs(detail) - 0.008f) / 0.032f, 0.0f, 1.0f);
     float delta = clamp(detail * weight * p.strength, -0.15f, 0.15f);
-    destination[gid] = packed_float3(clamp(cur + float3(delta), 0.0f, 1.0f));
+    float3 outRgb = cur + float3(delta);
+    destination[gid] = packed_float3((p.channels & 0x80000000u) != 0u ? outRgb : clamp(outRgb, 0.0f, 1.0f));
 }
 
 inline uchar quantizeTpdfChannel(float value, uint x, uint y) {

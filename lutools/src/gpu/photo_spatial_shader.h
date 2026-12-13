@@ -62,12 +62,17 @@ inline void fillSpatialDefringeParams(const DefringeOptions& options, SpatialGpu
     out.defringeGreenCenter = weights.greenCenter;
 }
 
-inline void fillSpatialSharpenV2Params(float amount, const SharpenV2Options& options, SpatialGpuParams& out) {
+inline void fillSpatialSharpenV2Params(float amount, const SharpenV2Options& options, SpatialGpuParams& out, bool unbounded = false) {
     const SharpenV2Coefficients coefficients = sharpenV2Coefficients(amount, options);
     out.strength = coefficients.detailGain;
     out.sharpenCoring = coefficients.coring;
     out.sharpenMaskLow = coefficients.maskLow;
     out.sharpenMaskSpan = coefficients.maskSpan;
+    if (unbounded) {
+        out.flags[0] |= 2u;
+    } else {
+        out.flags[0] &= ~2u;
+    }
 }
 
 inline void fillSpatialGaussianWeights(float sigma, int maxRadius, SpatialGpuParams& out) {
@@ -438,7 +443,9 @@ SP_FN SP_V3 spSharpenApplyPixel(int x, int y SP_CTX_DECL) {
     if (minC >= 0.0 && maxC <= 1.0) {
         delta = clamp(delta, -minC, 1.0 - maxC);
     }
-    return clamp(col + SP_V3C(delta, delta, delta), SP_V3C(0.0, 0.0, 0.0), SP_V3C(1.0, 1.0, 1.0));
+    SP_V3 resVal = col + SP_V3C(delta, delta, delta);
+    if ((SP_FLAGS.x & 2u) != 0u) return resVal;
+    return clamp(resVal, SP_V3C(0.0, 0.0, 0.0), SP_V3C(1.0, 1.0, 1.0));
 }
 )shader";
 }

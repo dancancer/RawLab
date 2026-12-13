@@ -113,8 +113,9 @@ struct PhotoParams {
     float roiOffsetY;
     float roiScaleX;
     float roiScaleY;
+    uint32_t sceneGamutCompress;
 };
-static_assert(sizeof(PhotoParams) == 3564, "Photo Metal parameter layout");
+static_assert(sizeof(PhotoParams) == 3568, "Photo Metal parameter layout");
 static_assert(offsetof(PhotoParams, hslHue) == 192, "HSL Metal options offset");
 static_assert(offsetof(PhotoParams, colorGrading) == 316, "Grading Metal options offset");
 static_assert(offsetof(PhotoParams, customCurveCount) == 388, "Curve Metal options offset");
@@ -860,6 +861,7 @@ PhotoParams makeParams(
         params.colorGradingBalance = grading.balance;
     }
     params.displayInput = renderParams.displayInput ? 1u : 0u;
+    params.sceneGamutCompress = sony2fuji::usesSceneGamutCompression(renderParams.processingVersion) ? 1u : 0u;
     float roiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
     sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, roiRect);
     params.roiOffsetX = roiRect[0];
@@ -2167,7 +2169,8 @@ bool renderPhotoMetalImpl(
 
                 const auto packedSpot = sony2fuji::packSpotHealGpuDescriptor(
                     processingWidth, processingHeight, renderParams.roiMap, renderParams.spotHeal,
-                    *resolvedPtr, renderParams.spotHealAuxPatches.get());
+                    *resolvedPtr, renderParams.spotHealAuxPatches.get(),
+                    sony2fuji::usesSceneGamutCompression(renderParams.processingVersion));
                 if (packedSpot.valid && !packedSpot.items.empty()) {
                     const size_t descBytes = packedSpot.descWords.size() * sizeof(uint32_t);
                     id<MTLBuffer> descBuf = nil;
@@ -2326,7 +2329,8 @@ bool renderPhotoMetalImpl(
             sony2fuji::LocalMaskGpuPackResult lmPack;
             if (!sony2fuji::packLocalMasksGpuDescriptor(
                     renderParams.localMasks, renderParams.precomputedLocalMaskAnchors,
-                    static_cast<int>(processingWidth), static_cast<int>(processingHeight), lmRoiRect, lmPack)) {
+                    static_cast<int>(processingWidth), static_cast<int>(processingHeight), lmRoiRect, lmPack,
+                    sony2fuji::usesSceneGamutCompression(renderParams.processingVersion))) {
                 return failWith(sony2fuji::GpuFailureKind::Unsupported,
                     sony2fuji::GpuBackendFault::UnsupportedCapability,
                     "Local masks descriptor packing failed for Metal");
@@ -3173,6 +3177,9 @@ bool renderPhotoMetalImpl(
                     comp.height = processingHeight;
                     comp.rowOffset = 0u;
                     comp.rows = processingHeight;
+                    if (sony2fuji::usesSceneGamutCompression(renderParams.processingVersion)) {
+                        comp.passFlags |= 2u;
+                    }
                     sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, comp.roiRect);
                     if (!dispatchFilmOpticsKernel(activeEnc, context.filmOpticsCompositePipeline, comp,
                         current, 0, next, 0, preFilmOpticsGlow, 0, processingCount)) {
@@ -3275,6 +3282,7 @@ bool renderPhotoMetalImpl(
                 comp.halationAmountNorm = sony2fuji::filmOpticsAmountNorm(opt.halationAmount);
                 comp.halationHueNorm = sony2fuji::filmOpticsHueNorm(opt.halationHue);
                 comp.bloomAmountNorm = sony2fuji::filmOpticsAmountNorm(opt.bloomAmount);
+                comp.passFlags = sony2fuji::usesSceneGamutCompression(renderParams.processingVersion) ? 2u : 0u;
                 sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, comp.roiRect);
                 if (!dispatchFilmOpticsKernel(activeEnc, context.filmOpticsCompositePipeline, comp,
                     current, 0, next, 0, glowBuf, 0, processingCount)) {
@@ -3288,7 +3296,8 @@ bool renderPhotoMetalImpl(
 
         if (sharpenV2Active) {
             auto spSharp = makeBaseSp();
-            sony2fuji::fillSpatialSharpenV2Params(renderParams.sharpening, renderParams.sharpenV2, spSharp);
+            sony2fuji::fillSpatialSharpenV2Params(renderParams.sharpening, renderParams.sharpenV2, spSharp,
+                sony2fuji::usesSceneGamutCompression(renderParams.processingVersion));
             sony2fuji::fillSpatialGaussianWeights(sharpSigma, 9, spSharp);
             if (!dispatchSpatialKernel(activeEnc, context.sharpenPrepHPipeline, spSharp, current, aux1, current, dummyFieldBuffer) ||
                 !dispatchSpatialKernel(activeEnc, context.sharpenPrepVPipeline, spSharp, aux1, aux2, aux1, dummyFieldBuffer)) {
@@ -3330,8 +3339,13 @@ bool renderPhotoMetalImpl(
                 ? static_cast<uint32_t>(renderParams.roiMap.fullWidth) : 0u;
             const uint32_t effFullH = renderParams.roiMap.active()
                 ? static_cast<uint32_t>(renderParams.roiMap.fullHeight) : 0u;
+            auto fxOpts = renderParams.effects;
+            if (sony2fuji::usesSceneGamutCompression(renderParams.processingVersion)) {
+                fxOpts.grainFormatPreset = static_cast<sony2fuji::GrainFormatPreset>(
+                    static_cast<uint32_t>(fxOpts.grainFormatPreset) | 0x80000000u);
+            }
             const PhotoEffectsParams values{
-                processingWidth, processingHeight, renderParams.effects, 0u, processingHeight,
+                processingWidth, processingHeight, fxOpts, 0u, processingHeight,
                 effFullW, effFullH, effRoiRect[0], effRoiRect[1], effRoiRect[2], effRoiRect[3]
             };
             if (!dispatchEffectsKernel(activeEnc, context.effectsPipeline, values, current, next, processingCount)) {
@@ -3415,7 +3429,8 @@ bool renderPhotoMetalImpl(
                         sony2fuji::GpuBackendFault::DeviceError,
                         "Failed to allocate Metal output sharpening buffer");
                 }
-                const OutputPostGpuParams osp{targetWidth, targetHeight, osStrength, 3u};
+                const uint32_t osFlags = 3u | (sony2fuji::usesSceneGamutCompression(renderParams.processingVersion) ? 0x80000000u : 0u);
+                const OutputPostGpuParams osp{targetWidth, targetHeight, osStrength, osFlags};
                 if (!dispatch1D(activeEnc, context.outputSharpen3x3Pipeline, osp, {finalBuf, sDst}, targetCount)) {
                     return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                         sony2fuji::GpuBackendFault::DeviceError,
@@ -4059,6 +4074,9 @@ bool renderPhotoMetalImpl(
                     comp.height = workHeight;
                     comp.rowOffset = work.first;
                     comp.rows = bandRows;
+                    if (sony2fuji::usesSceneGamutCompression(renderParams.processingVersion)) {
+                        comp.passFlags |= 2u;
+                    }
                     sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, comp.roiRect);
                     if (!dispatchFilmOpticsKernel(encoder, context.filmOpticsCompositePipeline, comp,
                         current, 0, next, 0, filmOpticsGlow, 0, size_t(workWidth) * bandRows)) {
@@ -4071,7 +4089,8 @@ bool renderPhotoMetalImpl(
                 if (stages & kStagePostOptics) {
                     if (sharpenV2Active) {
                         auto spSharp = makeBaseSp();
-                        sony2fuji::fillSpatialSharpenV2Params(renderParams.sharpening, renderParams.sharpenV2, spSharp);
+                        sony2fuji::fillSpatialSharpenV2Params(renderParams.sharpening, renderParams.sharpenV2, spSharp,
+                            sony2fuji::usesSceneGamutCompression(renderParams.processingVersion));
                         sony2fuji::fillSpatialGaussianWeights(sharpSigma, 9, spSharp);
                         if (!dispatchSpatialKernel(encoder, context.sharpenPrepHPipeline, spSharp,
                                                    current, aux1, current, dummyFieldBuffer) ||
@@ -4116,8 +4135,13 @@ bool renderPhotoMetalImpl(
                             ? static_cast<uint32_t>(renderParams.roiMap.fullWidth) : 0u;
                         const uint32_t effFullH = renderParams.roiMap.active()
                             ? static_cast<uint32_t>(renderParams.roiMap.fullHeight) : 0u;
+                        auto fxOpts = renderParams.effects;
+                        if (sony2fuji::usesSceneGamutCompression(renderParams.processingVersion)) {
+                            fxOpts.grainFormatPreset = static_cast<sony2fuji::GrainFormatPreset>(
+                                static_cast<uint32_t>(fxOpts.grainFormatPreset) | 0x80000000u);
+                        }
                         const PhotoEffectsParams values{
-                            workWidth, workHeight, renderParams.effects, work.first, bandRows,
+                            workWidth, workHeight, fxOpts, work.first, bandRows,
                             effFullW, effFullH, roiRect[0], roiRect[1], roiRect[2], roiRect[3]
                         };
                         if (!dispatchEffectsKernel(encoder, context.effectsPipeline, values,
