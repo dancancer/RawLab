@@ -14,6 +14,7 @@ internal data class HDRReferenceKey<Stamp : Any>(
     val edge: Int,
     val decodeVersion: Int?,
     val cameraProcessingVersion: Int,
+    val cameraRawDetail: Boolean = true,
 )
 
 internal data class HDRRenderPlan<Stamp : Any>(
@@ -31,11 +32,12 @@ internal fun <Stamp : Any> buildHDRRenderPlan(
     geometry: GeometrySettings,
     edge: Int,
     cameraProcessingVersion: Int,
+    cameraRawDetail: Boolean = true,
 ): HDRRenderPlan<Stamp> {
     val resultSettings = (edits.hdr ?: HDRSettings(mode = HDRMode.SDR)).copy(geometry = geometry)
     val neutralSettings = resultSettings.neutralGeometrySettings
     val referenceKey = stamp?.let {
-        HDRReferenceKey(it, photo, neutralSettings, edge, edits.proRAWDecodeVersion, cameraProcessingVersion)
+        HDRReferenceKey(it, photo, neutralSettings, edge, edits.proRAWDecodeVersion, cameraProcessingVersion, cameraRawDetail)
     }
     return HDRRenderPlan(
         resultSettings = resultSettings,

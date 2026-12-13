@@ -32,14 +32,16 @@ internal static class HDRSourceCache
         uint Edge,
         HDRCameraDevelopmentSettings? Development,
         string? LensDatabase,
-        string? CameraAIKey)
+        string? CameraAIKey,
+        bool RawDetail)
     {
         internal bool MatchesBase(CacheKey other) =>
             StringComparer.OrdinalIgnoreCase.Equals(Path, other.Path) &&
             StringComparer.Ordinal.Equals(Identity, other.Identity) &&
             EqualityComparer<HDRCameraDevelopmentSettings>.Default.Equals(Development, other.Development) &&
             StringComparer.Ordinal.Equals(LensDatabase, other.LensDatabase) &&
-            StringComparer.Ordinal.Equals(CameraAIKey, other.CameraAIKey);
+            StringComparer.Ordinal.Equals(CameraAIKey, other.CameraAIKey) &&
+            RawDetail == other.RawDetail;
     }
 
     private sealed class CacheKeyComparer : IEqualityComparer<CacheKey>
@@ -60,6 +62,7 @@ internal static class HDRSourceCache
             hash.Add(obj.Development);
             hash.Add(obj.LensDatabase, StringComparer.Ordinal);
             hash.Add(obj.CameraAIKey, StringComparer.Ordinal);
+            hash.Add(obj.RawDetail);
             return hash.ToHashCode();
         }
     }
@@ -79,6 +82,7 @@ internal static class HDRSourceCache
         HDRCameraDevelopmentSettings? development,
         string? lensDatabase,
         string? cameraAIKey,
+        bool rawDetail,
         HDRPairOwner owner,
         ulong bytes)
     {
@@ -87,6 +91,7 @@ internal static class HDRSourceCache
         internal readonly HDRCameraDevelopmentSettings? Development = development;
         internal readonly string? LensDatabase = lensDatabase;
         internal readonly string? CameraAIKey = cameraAIKey;
+        internal readonly bool RawDetail = rawDetail;
         internal readonly HDRPairOwner Owner = owner;
         internal readonly ulong Bytes = bytes;
         internal int Users;
@@ -113,14 +118,16 @@ internal static class HDRSourceCache
         string? temporaryRoot = null,
         string? cameraProfileDirectory = null,
         DecodeDelegate? decode = null,
-        ParamsBinaryTlv.SessionCommitTracker? commitTracker = null)
+        ParamsBinaryTlv.SessionCommitTracker? commitTracker = null,
+        bool rawDetail = true)
     {
+        var effectiveRawDetail = info.IsCameraRaw && !info.IsProRAW && info.CameraProcessingVersion == 4 ? rawDetail : true;
         if (final)
         {
             Clear();
             var owner = decode != null
                 ? decode(path, HDRIntent.Final, 0, info, session, development, cameraAIKey != null, temporaryRoot, cameraProfileDirectory)
-                : HDRNative.Decode(path, HDRIntent.Final, 0, info, session, development, cameraAIKey != null, temporaryRoot, cameraProfileDirectory, commitTracker);
+                : HDRNative.Decode(path, HDRIntent.Final, 0, info, session, development, cameraAIKey != null, temporaryRoot, cameraProfileDirectory, commitTracker, effectiveRawDetail);
             return new(owner, owner.Dispose);
         }
 
@@ -128,7 +135,7 @@ internal static class HDRSourceCache
         var identity = info.CacheIdentity;
         if (development is { IsDefault: true }) development = null;
         lensDatabase = development is { LensActive: true } ? lensDatabase : null;
-        var key = new CacheKey(canonical, identity, edge, development, lensDatabase, cameraAIKey);
+        var key = new CacheKey(canonical, identity, edge, development, lensDatabase, cameraAIKey, effectiveRawDetail);
 
         while (true)
         {
@@ -144,7 +151,7 @@ internal static class HDRSourceCache
                     if (!StringComparer.OrdinalIgnoreCase.Equals(value.Path, canonical)) { node = next; continue; }
                     if (value.Identity != identity) { Remove(node); node = next; continue; }
                     if (value.Edge < edge || value.Development != development || value.LensDatabase != lensDatabase ||
-                        value.CameraAIKey != cameraAIKey) { node = next; continue; }
+                        value.CameraAIKey != cameraAIKey || value.RawDetail != effectiveRawDetail) { node = next; continue; }
                     development?.CameraProfile?.RequireAsset(cameraProfileDirectory);
                     Entries.Remove(node);
                     Entries.AddFirst(node);
@@ -208,7 +215,7 @@ internal static class HDRSourceCache
             {
                 decoded = decode != null
                     ? decode(path, HDRIntent.Preview, edge, info, session, development, cameraAIKey != null, temporaryRoot, cameraProfileDirectory)
-                    : HDRNative.Decode(path, HDRIntent.Preview, edge, info, session, development, cameraAIKey != null, temporaryRoot, cameraProfileDirectory, commitTracker);
+                    : HDRNative.Decode(path, HDRIntent.Preview, edge, info, session, development, cameraAIKey != null, temporaryRoot, cameraProfileDirectory, commitTracker, effectiveRawDetail);
             }
             catch (OperationCanceledException oce)
             {
@@ -234,6 +241,7 @@ internal static class HDRSourceCache
                     development,
                     lensDatabase,
                     cameraAIKey,
+                    effectiveRawDetail,
                     decoded,
                     decoded.Pair.Hdr.SizeBytes + decoded.Pair.Sdr.SizeBytes)
                 {

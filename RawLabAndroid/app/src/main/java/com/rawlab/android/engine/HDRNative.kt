@@ -24,7 +24,7 @@ internal object NativeHDRBridge {
     fun probeLook(file: File): String = nativeProbeLook(file.absolutePath)
     fun probeCameraProfile(file: File): String = nativeProbeCameraProfile(file.absolutePath)
     fun probeCameraRaw(file: File, processingVersion: Int = 3): HDRSourceInfo? =
-        nativeProbeCameraRaw(file.absolutePath, processingVersion.coerceIn(1, 3))?.copy(
+        nativeProbeCameraRaw(file.absolutePath, processingVersion.coerceIn(1, 4))?.copy(
             cameraStamp = HDRSourceInfo.CameraStamp(file.length(), file.lastModified()),
         )
 
@@ -37,7 +37,7 @@ internal object NativeHDRBridge {
     }
 
     fun cameraFraming(file: File, info: HDRSourceInfo, processingVersion: Int): HDRSourceInfo {
-        val effectiveVersion = processingVersion.coerceIn(1, 3)
+        val effectiveVersion = processingVersion.coerceIn(1, 4)
         if (!info.isCameraRaw || info.isProRAW || info.cameraProcessingVersion == effectiveVersion) return info
         val result = requireNotNull(probeCameraRaw(file, effectiveVersion)) { "Camera RAW is unavailable" }
         require(!result.isProRAW && (info.cameraStamp == null || result.cameraStamp == info.cameraStamp)) { "HDR source changed" }
@@ -86,7 +86,8 @@ internal object NativeHDRBridge {
 
     fun decodeCameraRaw(processor: Long, file: File, info: HDRSourceInfo, edge: Int,
         cancellationGeneration: Long = -1L, camera: HDRCameraDevelopmentSettings = HDRCameraDevelopmentSettings(),
-        profileDirectory: File? = null, progress: HDRProgressListener? = null): NativeHDRImage {
+        profileDirectory: File? = null, progress: HDRProgressListener? = null,
+        rawDetail: Boolean = true): NativeHDRImage {
         require(info.isCameraRaw) { "Camera RAW HDR decode requires a camera RAW source" }
         require(!info.isProRAW || camera.isDefault) { "Camera development requires an ordinary Bayer RAW" }
         require(edge in 0..65535)
@@ -94,6 +95,7 @@ internal object NativeHDRBridge {
         val editStateJson = if (info.isProRAW) null else camera.toCameraDevelopmentJson(
             processingVersion = info.cameraProcessingVersion,
             profileDirectory = profileDirectory,
+            rawDetail = rawDetail,
         )
         val handle = nativeDecodeCameraRaw(processor, file.absolutePath, edge, cancellationGeneration,
             info.isProRAW, requireNotNull(file.parentFile).absolutePath, editStateJson, progress)
@@ -158,7 +160,8 @@ internal object NativeHDRBridge {
 
     fun renderCameraRawRoi(session: Long, file: File, info: HDRSourceInfo, settings: HDRSettings,
         x0: Float, y0: Float, x1: Float, y1: Float, maxOutputLongEdge: Int, baseContentHeadroom: Float,
-        cancellationGeneration: Long, lookDirectory: File?, profileDirectory: File?): NativeHDRRoiImage {
+        cancellationGeneration: Long, lookDirectory: File?, profileDirectory: File?,
+        rawDetail: Boolean = true): NativeHDRRoiImage {
         require(info.isCameraRaw && !info.isProRAW) { "Camera RAW HDR ROI requires a Bayer RAW source" }
         val clampedEdge = maxOutputLongEdge.coerceIn(1, 1280)
         val json = settings.toHdrSessionStateJson(
@@ -166,6 +169,7 @@ internal object NativeHDRBridge {
             camera = settings.cameraSettings,
             profileDirectory = profileDirectory,
             cameraProcessingVersion = info.cameraProcessingVersion,
+            cameraRawDetail = rawDetail,
         )
         val pair = checkNotNull(nativeRenderCameraRawRoi(session, file.absolutePath, json, clampedEdge,
             x0, y0, x1, y1, clampedEdge, baseContentHeadroom, cancellationGeneration))

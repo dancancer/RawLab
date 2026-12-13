@@ -53,7 +53,7 @@
     <init>(int);
 }
 -keep class com.rawlab.android.photo.HDRSourceInfo {
-    <init>(int, int, int, int, int, int, float, int, byte[], boolean, int);
+    <init>(int, int, int, int, int, int, float, int, byte[], boolean, boolean, int);
 }
 -keep class com.rawlab.android.engine.NativeRoiBounds {
     <init>(int, int, int, int, int, int);

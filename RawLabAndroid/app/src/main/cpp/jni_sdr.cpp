@@ -52,7 +52,7 @@ void initJniCache(JNIEnv* env) {
             {&c.hdrProcessingException.clazz, "com/rawlab/android/engine/HDRProcessingException", &c.hdrProcessingException.ctor, "(III)V"},
             {&c.dcpCompilationException.clazz, "com/rawlab/android/looks/DcpCompilationException", &c.dcpCompilationException.ctor, "(I)V"},
             {&c.lutColorContractException.clazz, "com/rawlab/android/engine/LUTColorContractException", &c.lutColorContractException.ctor, "(I)V"},
-            {&c.hdrSourceInfo.clazz, "com/rawlab/android/photo/HDRSourceInfo", &c.hdrSourceInfo.ctor, "(IIIIIIFI[BZI)V"},
+            {&c.hdrSourceInfo.clazz, "com/rawlab/android/photo/HDRSourceInfo", &c.hdrSourceInfo.ctor, "(IIIIIIFI[BZZI)V"},
             {&c.nativeRoiBounds.clazz, "com/rawlab/android/engine/NativeRoiBounds", &c.nativeRoiBounds.ctor, "(IIIIII)V"},
             {&c.nativeRoiFrame.clazz, "com/rawlab/android/engine/NativeRoiFrame", &c.nativeRoiFrame.ctor, "(Lcom/rawlab/android/engine/NativeFrame;Lcom/rawlab/android/engine/NativeRoiBounds;)V"},
             {&c.nativeWbProbeResult.clazz, "com/rawlab/android/engine/NativeWbProbeResult", &c.nativeWbProbeResult.ctor, "(IFFII)V"},

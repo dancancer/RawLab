@@ -459,8 +459,10 @@ class BatchExportModel(
                     val info = requireNotNull(com.rawlab.android.engine.NativeHDRBridge.probeSource(
                         target.sourceFile, target.inputKind == PhotoInputKind.RAW, settings.processing.version))
                     if (info.isProRAW) settings.requireProRAWDecoder()
+                    val rawDetail = if (info.isCameraRaw && !info.isProRAW && info.cameraProcessingVersion == 4) settings.rawDetail else true
                     val decoded = if (info.isCameraRaw) it.decodeHDRCamera(target.sourceFile, info, 1280,
-                        camera = requireNotNull(settings.hdr).cameraSettings, profileDirectory = storage.hdrCameraProfileDirectory)
+                        camera = requireNotNull(settings.hdr).cameraSettings, profileDirectory = storage.hdrCameraProfileDirectory,
+                        rawDetail = rawDetail)
                         else com.rawlab.android.engine.NativeHDRBridge.decode(target.sourceFile, info, 1280)
                     decoded.use { source ->
                         it.setGpuMode(NativeProcessor.CPU)

@@ -166,6 +166,16 @@ public sealed class ParamsBinaryTlvTests
         var hdrFb = new ParamsBinaryTlv.FrameBuilder(ParamsBinaryTlv.FrameOp.IncrementalPatch, ParamsBinaryTlv.FrameMode.Hdr);
         Assert.Throws<InvalidOperationException>(() => hdrFb.AddU32(ParamsBinaryTlv.Tag.RawDetail, 0u));
 
+        // HdrCamDevRawDetail (0x080F) is HDR-only and camera_development-scoped.
+        Assert.Equal((ushort)0x080F, (ushort)ParamsBinaryTlv.Tag.HdrCamDevRawDetail);
+        Assert.True(ParamsBinaryTlv.IsHdrOnlyTag(ParamsBinaryTlv.Tag.HdrCamDevRawDetail));
+        Assert.True(ParamsBinaryTlv.IsCamDevFieldTag(ParamsBinaryTlv.Tag.HdrCamDevRawDetail));
+        var sdrFb = new ParamsBinaryTlv.FrameBuilder(ParamsBinaryTlv.FrameOp.IncrementalPatch, ParamsBinaryTlv.FrameMode.Sdr);
+        Assert.Throws<InvalidOperationException>(() => sdrFb.AddU32(ParamsBinaryTlv.Tag.HdrCamDevRawDetail, 0u));
+        var camDevFalseFb = new ParamsBinaryTlv.FrameBuilder(ParamsBinaryTlv.FrameOp.IncrementalPatch, ParamsBinaryTlv.FrameMode.Hdr);
+        camDevFalseFb.AddBool(ParamsBinaryTlv.Tag.HdrCamDevPresent, false);
+        Assert.Throws<InvalidOperationException>(() => camDevFalseFb.AddU32(ParamsBinaryTlv.Tag.HdrCamDevRawDetail, 0u));
+
         // Canonical JSON: root-level "raw_detail":"off" + schema_version=23 only for non-raster v4+off.
         using (var docOff = System.Text.Json.JsonDocument.Parse(CanonicalEditRecipe.EncodeState(v4Off, isRaster: false)))
         {
@@ -184,14 +194,33 @@ public sealed class ParamsBinaryTlvTests
             Assert.False(docRaster.RootElement.TryGetProperty("raw_detail", out _));
         }
 
-        // HDR stays clamped to processing_version 1..3.
+        // HDR camera development and processing-only helpers support v1..v4 (clamping >4 to 4) and emit raw_detail="off" only on v4.
         using (var hdrCam = System.Text.Json.JsonDocument.Parse(HDRSettings.ToCameraDevelopmentEditStateJson(4, new HDRCameraDevelopmentSettings(), useAi: false)))
         {
-            Assert.Equal(3, hdrCam.RootElement.GetProperty("camera_development").GetProperty("processing_version").GetInt32());
+            Assert.Equal(4, hdrCam.RootElement.GetProperty("camera_development").GetProperty("processing_version").GetInt32());
+            Assert.False(hdrCam.RootElement.GetProperty("camera_development").TryGetProperty("raw_detail", out _));
+        }
+        using (var hdrCamOff = System.Text.Json.JsonDocument.Parse(HDRSettings.ToCameraDevelopmentEditStateJson(4, new HDRCameraDevelopmentSettings(), useAi: false, rawDetail: false)))
+        {
+            Assert.Equal(4, hdrCamOff.RootElement.GetProperty("camera_development").GetProperty("processing_version").GetInt32());
+            Assert.Equal("off", hdrCamOff.RootElement.GetProperty("camera_development").GetProperty("raw_detail").GetString());
+        }
+        using (var hdrCamClamp = System.Text.Json.JsonDocument.Parse(HDRSettings.ToCameraDevelopmentEditStateJson(5, new HDRCameraDevelopmentSettings(), useAi: false)))
+        {
+            Assert.Equal(4, hdrCamClamp.RootElement.GetProperty("camera_development").GetProperty("processing_version").GetInt32());
+        }
+        using (var hdrCamV3Off = System.Text.Json.JsonDocument.Parse(HDRSettings.ToCameraDevelopmentEditStateJson(3, new HDRCameraDevelopmentSettings(), useAi: false, rawDetail: false)))
+        {
+            Assert.Equal(3, hdrCamV3Off.RootElement.GetProperty("camera_development").GetProperty("processing_version").GetInt32());
+            Assert.False(hdrCamV3Off.RootElement.GetProperty("camera_development").TryGetProperty("raw_detail", out _));
         }
         using (var procOnly = System.Text.Json.JsonDocument.Parse(CanonicalEditRecipe.ProcessingStateJson(4)))
         {
-            Assert.Equal(3, procOnly.RootElement.GetProperty("processing").GetProperty("version").GetInt32());
+            Assert.Equal(4, procOnly.RootElement.GetProperty("processing").GetProperty("version").GetInt32());
+        }
+        using (var procOnlyClamp = System.Text.Json.JsonDocument.Parse(CanonicalEditRecipe.ProcessingStateJson(5)))
+        {
+            Assert.Equal(4, procOnlyClamp.RootElement.GetProperty("processing").GetProperty("version").GetInt32());
         }
     }
 

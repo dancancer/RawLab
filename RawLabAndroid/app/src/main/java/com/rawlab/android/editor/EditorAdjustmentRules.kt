@@ -89,15 +89,21 @@ object EditorAdjustmentRules {
     )
     fun isGroupVisible(group: EditorAdjustmentGroup, isHDREditing: Boolean): Boolean =
         group != EditorAdjustmentGroup.HDR_RENDITION || isHDREditing
-    fun showsProcessingVersionPicker(input: PhotoInputKind, isX3f: Boolean, edits: EditSettings): Boolean =
-        input == PhotoInputKind.RAW && !isX3f && !edits.isHDREditing
+    fun showsProcessingVersionPicker(
+        input: PhotoInputKind,
+        isX3f: Boolean,
+        edits: EditSettings,
+        isCameraRawHDR: Boolean = false,
+    ): Boolean =
+        input == PhotoInputKind.RAW && !isX3f && (!edits.isHDREditing || isCameraRawHDR)
     fun showsRawDetailToggle(
         input: PhotoInputKind,
         isX3f: Boolean,
         edits: EditSettings,
         sourceSupportsRawDetail: Boolean = true,
+        isCameraRawHDR: Boolean = false,
     ): Boolean =
-        showsProcessingVersionPicker(input, isX3f, edits) && edits.processing.version == 4 && sourceSupportsRawDetail
+        showsProcessingVersionPicker(input, isX3f, edits, isCameraRawHDR) && edits.processing.version == 4 && sourceSupportsRawDetail
     fun isGroupAvailable(group: EditorAdjustmentGroup, isHDREditing: Boolean): Boolean =
         !isHDREditing || tools(group).any(::supportsHDR)
     fun visibleGroups(isHDREditing: Boolean): List<EditorAdjustmentGroup> =

@@ -116,7 +116,7 @@ sony2fuji_hdr_roi_v1 makeHdrRoi(jfloat x0, jfloat y0, jfloat x1, jfloat y1,
 }
 
 jobject makeHdrSourceInfoObj(JNIEnv* env, const sony2fuji_hdr_source_info_v1& info,
-    jboolean supportsBayer, jint processingVersion) {
+    jboolean supportsBayer, jboolean supportsRawDetail, jint processingVersion) {
     LocalRef fp(env, env->NewByteArray(32));
     if (!fp) return nullptr;
     env->SetByteArrayRegion(fp.asByteArray(), 0, 32, reinterpret_cast<const jbyte*>(info.source_sha256));
@@ -127,7 +127,7 @@ jobject makeHdrSourceInfoObj(JNIEnv* env, const sony2fuji_hdr_source_info_v1& in
         static_cast<jint>(info.orientation), static_cast<jint>(info.container),
         static_cast<jint>(info.protocol), static_cast<jint>(info.color_description),
         info.content_headroom, static_cast<jint>(info.headroom_kind),
-        fp.get(), supportsBayer, processingVersion);
+        fp.get(), supportsBayer, supportsRawDetail, processingVersion);
 }
 
 jobject completeHdrRoiPair(JNIEnv* env, const CancellationScope& cancellation, sony2fuji_status status,
@@ -181,7 +181,7 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeProbe(JNIEnv* env, jclass, 
         const auto status = sony2fuji_hdr_probe(source.chars, &info, &diagnostic);
         if (status == SONY2FUJI_STATUS_UNSUPPORTED && diagnostic.reason == SONY2FUJI_HDR_REASON_NOT_HDR) return nullptr;
         if (status != SONY2FUJI_STATUS_OK) throw HDRStatusError(status, diagnostic);
-        return makeHdrSourceInfoObj(env, info, JNI_FALSE, 3);
+        return makeHdrSourceInfoObj(env, info, JNI_FALSE, JNI_FALSE, 3);
     } catch (...) { handleHdrException(env, "Not enough memory for HDR probe"); }
     return nullptr;
 }
@@ -204,8 +204,10 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeProbeCameraRaw(JNIEnv* env,
         if (status == SONY2FUJI_STATUS_UNSUPPORTED && diagnostic.reason == SONY2FUJI_HDR_REASON_UNSUPPORTED_RAW) return nullptr;
         if (status != SONY2FUJI_STATUS_OK) throw HDRStatusError(status, diagnostic);
         const jboolean supportsBayer = (camera.capabilities & SONY2FUJI_HDR_CAMERA_SOURCE_BAYER) != 0 ? JNI_TRUE : JNI_FALSE;
+        const jboolean supportsRawDetail = info.container != SONY2FUJI_HDR_CONTAINER_PRORAW &&
+            (camera.capabilities & SONY2FUJI_HDR_CAMERA_SOURCE_CAPTURE_SHARPENING) != 0 ? JNI_TRUE : JNI_FALSE;
         const jint effectiveVersion = info.container == SONY2FUJI_HDR_CONTAINER_PRORAW ? 3 : processingVersion;
-        return makeHdrSourceInfoObj(env, info, supportsBayer, effectiveVersion);
+        return makeHdrSourceInfoObj(env, info, supportsBayer, supportsRawDetail, effectiveVersion);
     } catch (...) { handleHdrException(env, "Not enough memory for camera RAW HDR probe"); }
     return nullptr;
 }

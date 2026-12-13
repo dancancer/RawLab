@@ -227,6 +227,7 @@ internal static class ParamsBinaryTlv
         HdrCamDevCameraProfileSha256 = 0x080C,
         HdrCamDevUseAi = 0x080D,
         HdrCamDevProcessingVersion = 0x080E,
+        HdrCamDevRawDetail = 0x080F,
 
         // 0x0A00-0x0A1F: Wave 2 Local Masks & Spot Heal (SDR-only)
         LocalMasks = 0x0A00,
@@ -266,7 +267,7 @@ internal static class ParamsBinaryTlv
     internal static bool IsCamDevFieldTag(Tag tag)
     {
         var raw = (ushort)tag;
-        return raw >= (ushort)Tag.HdrCamDevWbMode && raw <= (ushort)Tag.HdrCamDevProcessingVersion;
+        return raw >= (ushort)Tag.HdrCamDevWbMode && raw <= (ushort)Tag.HdrCamDevRawDetail;
     }
 
     internal sealed class FrameBuilder

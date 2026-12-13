@@ -100,9 +100,11 @@ internal class BatchOutputPublisher(
                 ) {
                     decodedHdr = if (hdrInfo.isCameraRaw) {
                         val (decProc, decGen) = obtainDecodeProcessor()
+                        val rawDetail = if (!hdrInfo.isProRAW && hdrInfo.cameraProcessingVersion == 4) settings.rawDetail else true
                         decProc.decodeHDRCamera(
                             target.sourceFile, hdrInfo, 0, decGen,
                             requireNotNull(settings.hdr).cameraSettings, storage.hdrCameraProfileDirectory,
+                            rawDetail = rawDetail,
                         )
                     } else {
                         NativeHDRBridge.decode(target.sourceFile, hdrInfo, 0, 0L, -1L)
@@ -153,8 +155,9 @@ internal class BatchOutputPublisher(
                         outputSharpening = outputSharpening)
                     return temporary
                 }
+                val rawDetail = if (hdrInfo.isCameraRaw && !hdrInfo.isProRAW && hdrInfo.cameraProcessingVersion == 4) settings.rawDetail else true
                 val source = prepared.hdrSource ?: if (hdrInfo.isCameraRaw) processor.decodeHDRCamera(target.sourceFile, hdrInfo, 0, generation,
-                    requireNotNull(settings.hdr).cameraSettings, storage.hdrCameraProfileDirectory)
+                    requireNotNull(settings.hdr).cameraSettings, storage.hdrCameraProfileDirectory, rawDetail = rawDetail)
                     else NativeHDRBridge.decode(target.sourceFile, hdrInfo, 0, processor.sessionHandle(), generation)
                 val rendered = try {
                     processor.setGpuMode(NativeProcessor.CPU)
