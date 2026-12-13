@@ -250,7 +250,7 @@ extension RawEditorViewModel {
                         let progressLock = NSLock()
                         try self.processor.exportHDR(url: sourceURL, settings: hdr, output: output, longEdge: longEdge,
                             outputSharpening: outputSharpening,
-                            processing: settings.processing, proRAWDecodeVersion: settings.proRAWDecodeVersion, format: hdrFormat,
+                            processing: settings.processing, rawDetail: settings.rawDetail, proRAWDecodeVersion: settings.proRAWDecodeVersion, format: hdrFormat,
                             progress: { [weak self] fraction in
                                 let clamped = min(1.0, max(0.0, fraction))
                                 let bucket = Int((clamped * 100.0).rounded())
@@ -413,7 +413,7 @@ extension RawEditorViewModel {
                         var lastPercent = -1
                         let progressLock = NSLock()
                         try self.processor.exportHDRDNG(url: sourceURL, settings: hdr, output: outputURL, longEdge: longEdge,
-                            processing: settings.processing, proRAWDecodeVersion: settings.proRAWDecodeVersion,
+                            processing: settings.processing, rawDetail: settings.rawDetail, proRAWDecodeVersion: settings.proRAWDecodeVersion,
                             progress: { [weak self] fraction in
                                 let clamped = min(1.0, max(0.0, fraction))
                                 let bucket = Int((clamped * 100.0).rounded())

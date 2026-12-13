@@ -243,11 +243,13 @@ extension RawEditorViewModel {
                         if let hdr=restoredSettings.hdr,restoredSettings.isHDREditing {
                             let edited=try self.processor.processHDR(url:localURL,settings:hdr.previewSettings(),
                                 previewLongEdge:Int(self.previewMaxDimension), processing:restoredSettings.processing,
+                                rawDetail:restoredSettings.rawDetail,
                                 cancelled:{ cancellation.isCancelled })
                             if cancellation.isCancelled { throw CancellationError() }
                             let neutral = hdr.neutralGeometrySettings
                             let original=try self.processor.processHDR(url:localURL,settings:neutral,
                                 previewLongEdge:Int(self.previewMaxDimension), processing:restoredSettings.processing,
+                                rawDetail:restoredSettings.rawDetail,
                                 cancelled:{ cancellation.isCancelled })
                             if cancellation.isCancelled { throw CancellationError() }
                             let presentation=try HDRPresentation(edited), reference=try HDRPresentation(original)
@@ -264,7 +266,9 @@ extension RawEditorViewModel {
                                 self.previewImage=UIImage(cgImage:presentation.sdrImage); self.basePreviewImage=UIImage(cgImage:reference.sdrImage)
                                 self.histogram=nil; self.baseHistogram=nil
                                 self.basePreviewGeometry=hdr.geometry; self.basePreviewProcessing=restoredSettings.processing
-                                self.rawWhiteBalance=nil; self.rawSourceSupportsDetail=false; self.lensInfo=nil
+                                self.rawWhiteBalance=nil
+                                self.rawSourceSupportsDetail = cameraHDR && (hdrInfo?.isCameraRAW == true && hdrInfo?.supportsRawDetail == true)
+                                self.lensInfo=nil
                                 self.nativeImageSize=CGSize(width:edited.outputNativeWidth,height:edited.outputNativeHeight)
                                 self.hasImage=true; self.isBusy=false; self.sourceRevision=UUID()
                                 self.statusMessage = hdr.missingResourceMessage

@@ -116,7 +116,7 @@ struct MacCollectionExportPreparation {
         var state = try record.state ?? MacPhotoEditState(settings: RenderEngine.defaultSettings(for: photo.url, sourceIsHDR: info != nil), filmID: "")
         if sdrFallback { state.settings.hdr?.mode = .sdr }
         if state.settings.isHDREditing {
-            guard let source = try info ?? HDRSourceInfo.probeRAW(photo.url) else { throw HDRSettings.ModeError.unsupportedSource }
+            guard let source = try info ?? HDRSourceInfo.probeRAW(photo.url, processing: state.settings.processing.core) else { throw HDRSettings.ModeError.unsupportedSource }
             try source.validateEditDecodeVersion(state.settings.proRAWDecodeVersion)
             if let profile = state.settings.hdr?.cameraDevelopmentSettings.cameraProfile {
                 try HDRCameraProfileAssetStore.url(for: profile)

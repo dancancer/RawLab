@@ -286,15 +286,17 @@ final class HDRImage {
                        longEdge: Int? = nil, session: OpaquePointer? = nil,
                        camera: HDRCameraDevelopmentSettings = HDRCameraDevelopmentSettings(),
                        cameraAIKey: String? = nil,
+                       rawDetail: Bool = true,
                        cancelled: () -> Bool = { false }) throws -> HDRImage {
         try decode(url, info: info, intent: intent, longEdge: longEdge, session: session,
-                   camera: camera, cameraAIKey: cameraAIKey, progress: nil, cancelled: cancelled)
+                   camera: camera, cameraAIKey: cameraAIKey, rawDetail: rawDetail, progress: nil, cancelled: cancelled)
     }
 
     static func decode(_ url: URL, info: HDRSourceInfo, intent: sony2fuji_intent,
                        longEdge: Int? = nil, session: OpaquePointer? = nil,
                        camera: HDRCameraDevelopmentSettings = HDRCameraDevelopmentSettings(),
                        cameraAIKey: String? = nil,
+                       rawDetail: Bool = true,
                        progress: ((Double) -> Void)?,
                        cancelled: () -> Bool = { false }) throws -> HDRImage {
         try withoutActuallyEscaping(cancelled) { cancelled in
@@ -328,7 +330,8 @@ final class HDRImage {
                             camera: camera,
                             cameraProfileURL: profileURL,
                             processingVersion: Int(info.cameraProcessingVersion.rawValue),
-                            useAI: cameraAIKey != nil
+                            useAI: cameraAIKey != nil,
+                            rawDetail: rawDetail
                         )
                     } catch {
                         throw HDRNativeError.invalidSettings
@@ -470,7 +473,8 @@ final class HDRImage {
 
     static func renderCameraRawROI(session: OpaquePointer, url: URL, info: HDRSourceInfo,
                                    settings: HDRSettings, roi: HDRViewportROI,
-                                   longEdge: Int? = nil, useAI: Bool = false) throws -> (image: HDRImage, result: HDRViewportROIResult) {
+                                   longEdge: Int? = nil, useAI: Bool = false,
+                                   rawDetail: Bool = true) throws -> (image: HDRImage, result: HDRViewportROIResult) {
         guard info.isCameraRAW else { throw HDRNativeError.invalidSettings }
         let camera = settings.cameraDevelopmentSettings
         guard camera.isValid else { throw HDRNativeError.invalidSettings }
@@ -481,7 +485,8 @@ final class HDRImage {
             camera: camera,
             cameraProfileURL: profileURL,
             cameraProcessingVersion: Int(info.cameraProcessingVersion.rawValue),
-            useCameraAI: useAI
+            useCameraAI: useAI,
+            cameraRawDetail: rawDetail
         )
         var nativeRoi = makeNativeRoi(roi)
         var result = emptyPair()
@@ -537,6 +542,7 @@ final class HDRImage {
     @discardableResult
     static func exportTiled(_ url: URL, info: HDRSourceInfo, settings: HDRSettings, output: URL,
                            longEdge: Int?, outputSharpening: OutputSharpening = .off, format: UInt32, session: OpaquePointer,
+                           rawDetail: Bool = true,
                            cancelled: () -> Bool = { false },
                            progress: ((Double) -> Void)? = nil) throws -> sony2fuji_hdr_stream_result_v1 {
         var options = try makeRenderOptions(intent: SONY2FUJI_INTENT_FINAL, longEdge: longEdge)
@@ -547,6 +553,7 @@ final class HDRImage {
             let source = info.isCameraRAW ? try decode(
                 url, info: info, intent: SONY2FUJI_INTENT_FINAL,
                 session: session, camera: settings.cameraDevelopmentSettings,
+                rawDetail: rawDetail,
                 progress: progress.map { report in { report($0 * decodeWeight) } },
                 cancelled: predicate
             ) : nil
@@ -736,7 +743,8 @@ final class HDRImage {
         camera: HDRCameraDevelopmentSettings? = nil,
         cameraProfileURL: URL? = nil,
         cameraProcessingVersion: Int? = nil,
-        useCameraAI: Bool = false
+        useCameraAI: Bool = false,
+        cameraRawDetail: Bool = true
     ) throws -> String {
         do {
             return try CanonicalEditRecipe.hdrSessionStateJSON(
@@ -746,7 +754,8 @@ final class HDRImage {
                 camera: camera,
                 cameraProfileURL: cameraProfileURL,
                 cameraProcessingVersion: cameraProcessingVersion,
-                useCameraAI: useCameraAI
+                useCameraAI: useCameraAI,
+                cameraRawDetail: cameraRawDetail
             )
         } catch {
             throw HDRNativeError.invalidSettings
@@ -766,6 +775,7 @@ final class HDRSourceCache {
         let fingerprint: Data
         let cameraStamp: HDRSourceInfo.CameraStamp?
         let cameraProcessingVersion: UInt32
+        let rawDetail: Bool
         let container: UInt32
         let camera: HDRCameraDevelopmentSettings
         let cameraAIKey: String?
@@ -783,6 +793,7 @@ final class HDRSourceCache {
     func preview(_ url: URL, info: HDRSourceInfo, longEdge: Int, session: OpaquePointer? = nil,
                  camera: HDRCameraDevelopmentSettings = HDRCameraDevelopmentSettings(), lensDatabase: URL? = nil,
                  cameraAIKey: String? = nil,
+                 rawDetail: Bool = true,
                  cancelled: () -> Bool = { false }) throws -> HDRImage {
         let longEdge = info.isProRAW ? min(longEdge, HDRSourceInfo.proRAWPreviewLimit) : longEdge
         lock.lock(); defer { lock.unlock() }
@@ -790,8 +801,9 @@ final class HDRSourceCache {
             entries.removeAll(); bytes=0
         }
         clock &+= 1
+        let effectiveRawDetail = info.cameraProcessingVersion == SONY2FUJI_PROCESSING_FRONTEND_V4 ? rawDetail : true
         let key=Key(url:url.standardizedFileURL,fingerprint:info.fingerprint,cameraStamp:info.cameraStamp,
-                    cameraProcessingVersion:info.cameraProcessingVersion.rawValue,container:info.native.container,
+                    cameraProcessingVersion:info.cameraProcessingVersion.rawValue,rawDetail:effectiveRawDetail,container:info.native.container,
                     camera:camera,cameraAIKey:cameraAIKey,
                     lensDatabase:camera.lensActive ? lensDatabase?.standardizedFileURL : nil,edge:longEdge)
         if var cached=entries[key] {
@@ -799,7 +811,7 @@ final class HDRSourceCache {
             cached.use=clock; entries[key]=cached; return cached.image
         }
         let image=try HDRImage.decode(url,info:info,intent:SONY2FUJI_INTENT_PREVIEW,longEdge:longEdge,session:session,
-                                      camera:camera,cameraAIKey:cameraAIKey,cancelled:cancelled)
+                                      camera:camera,cameraAIKey:cameraAIKey,rawDetail:rawDetail,cancelled:cancelled)
         if image.byteCount<=limit {
             while bytes+image.byteCount>limit, let oldest=entries.min(by:{ $0.value.use<$1.value.use }) {
                 bytes-=oldest.value.image.byteCount; entries.removeValue(forKey:oldest.key)
@@ -811,13 +823,15 @@ final class HDRSourceCache {
 
     func autoExposure(_ url: URL, settings: HDRSettings, proRAWDecodeVersion: Int?,
                       session: OpaquePointer?, lensDatabase: URL? = nil, cameraAIKey: String? = nil,
-                      processing: sony2fuji_processing_version = SONY2FUJI_PROCESSING_BASIC_V3) throws -> Double {
+                      processing: sony2fuji_processing_version = SONY2FUJI_PROCESSING_BASIC_V3,
+                      rawDetail: Bool = true) throws -> Double {
         guard let info = try HDRSourceInfo.probe(url) ?? HDRSourceInfo.probeRAW(url, processing: processing) else {
             throw HDRSettings.ModeError.unsupportedSource
         }
         if info.isProRAW { try HDRSourceInfo.validatedProRAWDecodeVersion(proRAWDecodeVersion) }
         let source = try preview(url, info: info, longEdge: 1280, session: info.isCameraRAW ? session : nil,
-                                 camera:settings.cameraDevelopmentSettings,lensDatabase:lensDatabase,cameraAIKey:cameraAIKey)
+                                 camera:settings.cameraDevelopmentSettings,lensDatabase:lensDatabase,cameraAIKey:cameraAIKey,
+                                 rawDetail:rawDetail)
         var exposure: Float = 0
         var diagnostic = sony2fuji_hdr_diagnostic_v1()
         diagnostic.version = SONY2FUJI_HDR_VERSION

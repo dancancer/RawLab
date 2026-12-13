@@ -182,6 +182,7 @@ private enum RFB1Tag: UInt16 {
     case hdrCamDevCameraProfileSha256 = 0x080C
     case hdrCamDevUseAi = 0x080D
     case hdrCamDevProcessingVersion = 0x080E
+    case hdrCamDevRawDetail = 0x080F
 
     case localMasks = 0x0A00
     case spotHeal = 0x0A01
@@ -454,6 +455,8 @@ public struct RFB1Snapshot: Equatable {
     public var hdrCamDevCameraProfileSha256: String?
     public var hdrCamDevUseAi: Bool
     public var hdrCamDevProcessingVersion: UInt32?
+    /// HdrCamDevRawDetail（0x080F）：1 = 开（默认），0 = 关；只有 Camera RAW HDR v4 能为 0。
+    public var hdrCamDevRawDetail: UInt32 = 1
 
     public static func sdr(
         _ settings: Adjustments,
@@ -715,7 +718,8 @@ public struct RFB1Snapshot: Equatable {
         camera: HDRCameraDevelopmentSettings? = nil,
         cameraProfileURL: URL? = nil,
         cameraProcessingVersion: Int? = nil,
-        useCameraAI: Bool = false
+        useCameraAI: Bool = false,
+        cameraRawDetail: Bool = true
     ) throws -> RFB1Snapshot {
         guard settings.mode == .hdr, settings.isValid, camera?.isValid ?? true else {
             throw RFB1ParamEncoderError.invalidHDRSettings
@@ -857,7 +861,8 @@ public struct RFB1Snapshot: Equatable {
             hdrCamDevCameraProfilePath: cameraProfileURL?.path,
             hdrCamDevCameraProfileSha256: camera?.cameraProfile?.sha256,
             hdrCamDevUseAi: useCameraAI,
-            hdrCamDevProcessingVersion: camera != nil ? UInt32(min(3, max(1, cameraProcessingVersion ?? 3))) : nil
+            hdrCamDevProcessingVersion: camera != nil ? UInt32(min(4, max(1, cameraProcessingVersion ?? 3))) : nil,
+            hdrCamDevRawDetail: (camera != nil && min(4, max(1, cameraProcessingVersion ?? 3)) == 4 && !cameraRawDetail) ? 0 : 1
         )
     }
 }
@@ -1209,6 +1214,9 @@ public enum RFB1ParamEncoder {
                 b.addBool(.hdrCamDevPresent, next.hdrCamDevPresent)
                 if next.hdrCamDevPresent {
                     addHdrCamDev(&b, next)
+                    if prev.hdrCamDevRawDetail != next.hdrCamDevRawDetail && next.hdrCamDevRawDetail != 0 {
+                        b.addU32(.hdrCamDevRawDetail, next.hdrCamDevRawDetail)
+                    }
                 }
             } else if next.hdrCamDevPresent {
                 if prev.hdrCamDevWbMode != next.hdrCamDevWbMode { b.addU32(.hdrCamDevWbMode, next.hdrCamDevWbMode) }
@@ -1230,6 +1238,9 @@ public enum RFB1ParamEncoder {
                     } else {
                         b.addNull(.hdrCamDevProcessingVersion, .u32)
                     }
+                }
+                if prev.hdrCamDevRawDetail != next.hdrCamDevRawDetail {
+                    b.addU32(.hdrCamDevRawDetail, next.hdrCamDevRawDetail)
                 }
             }
         }
@@ -1254,6 +1265,9 @@ public enum RFB1ParamEncoder {
             b.addU32(.hdrCamDevProcessingVersion, v)
         } else {
             b.addNull(.hdrCamDevProcessingVersion, .u32)
+        }
+        if s.hdrCamDevRawDetail == 0 {
+            b.addU32(.hdrCamDevRawDetail, 0)
         }
     }
 }

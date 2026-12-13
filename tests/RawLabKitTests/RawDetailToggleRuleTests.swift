@@ -3,15 +3,17 @@ import XCTest
 
 // RAW 细节优化开关的显示与可用规则，Mac 与 iOS 共用同一个纯函数。
 final class RawDetailToggleRuleTests: XCTestCase {
-    private func shows(raw: Bool = true, x3f: Bool = false, supported: Bool = true, _ settings: Adjustments) -> Bool {
+    private func shows(raw: Bool = true, x3f: Bool = false, supported: Bool = true, cameraRawHDR: Bool = false, _ settings: Adjustments) -> Bool {
         EditorAdjustmentRules.showsRawDetailToggle(
-            isRawSource: raw, isX3fSource: x3f, settings: settings, sourceSupportsRawDetail: supported
+            isRawSource: raw, isX3fSource: x3f, settings: settings, sourceSupportsRawDetail: supported,
+            isCameraRawHDR: cameraRawHDR
         )
     }
 
-    private func canToggle(raw: Bool = true, x3f: Bool = false, supported: Bool = true, locked: Bool = false, _ settings: Adjustments) -> Bool {
+    private func canToggle(raw: Bool = true, x3f: Bool = false, supported: Bool = true, cameraRawHDR: Bool = false, locked: Bool = false, _ settings: Adjustments) -> Bool {
         EditorAdjustmentRules.canToggleRawDetail(
-            isRawSource: raw, isX3fSource: x3f, settings: settings, locked: locked, sourceSupportsRawDetail: supported
+            isRawSource: raw, isX3fSource: x3f, settings: settings, locked: locked, sourceSupportsRawDetail: supported,
+            isCameraRawHDR: cameraRawHDR
         )
     }
 
@@ -34,7 +36,17 @@ final class RawDetailToggleRuleTests: XCTestCase {
         var hdr = v4
         hdr.hdr = HDRSettings()
         XCTAssertTrue(hdr.isHDREditing)
-        XCTAssertFalse(shows(hdr), "HDR editing")
+        XCTAssertFalse(shows(hdr), "Non-Camera-RAW HDR editing (Raster/ProRAW) hides toggle")
+        XCTAssertTrue(shows(cameraRawHDR: true, hdr), "Camera RAW HDR v4 with capture sharpening support shows toggle")
+        XCTAssertTrue(canToggle(cameraRawHDR: true, hdr), "Camera RAW HDR v4 enables toggle")
+        XCTAssertFalse(shows(supported: false, cameraRawHDR: true, hdr), "Camera RAW HDR without capture sharpening support hides toggle")
+        var hdrV3 = hdr
+        hdrV3.processing = .v3
+        XCTAssertFalse(shows(cameraRawHDR: true, hdrV3), "Camera RAW HDR v3 hides toggle")
+        var hdrAI = hdr
+        hdrAI.hdrCameraAIEnabled = true
+        XCTAssertTrue(shows(cameraRawHDR: true, hdrAI), "Camera RAW HDR AI denoise keeps toggle visible")
+        XCTAssertFalse(canToggle(cameraRawHDR: true, hdrAI), "Camera RAW HDR AI denoise disables toggle")
     }
 
     func testAIDenoiseKeepsToggleVisibleButDisabled() {

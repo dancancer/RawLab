@@ -39,7 +39,7 @@ final class IOSHDRBatchPreparation {
             for:target.sourceURL,isRaw:target.sourceKind == .raw,sourceIsHDR:info != nil,
             x3fDefaultMode:{ try Sony2FujiProcessor().x3fDefaultMode(for:$0) }))
         let rawInfo = target.sourceKind == .raw && previous.settings.isHDREditing
-            ? try HDRSourceInfo.probeRAW(target.sourceURL) : nil
+            ? try HDRSourceInfo.probeRAW(target.sourceURL, processing: previous.settings.processing.core) : nil
         if previous.settings.isHDREditing {
             guard let sourceInfo = info ?? rawInfo else { throw HDRSettings.ModeError.unsupportedSource }
             try sourceInfo.validateEditDecodeVersion(previous.settings.proRAWDecodeVersion)
@@ -90,7 +90,7 @@ extension BatchExportModel {
                 defer { try? FileManager.default.removeItem(at: output) }
                 try processor.exportHDR(url: target.sourceURL, settings: hdr, output: output, longEdge: longEdge,
                     outputSharpening: outputSharpening,
-                    processing: settings.processing, proRAWDecodeVersion: settings.proRAWDecodeVersion, format: hdrFormat,
+                    processing: settings.processing, rawDetail: settings.rawDetail, proRAWDecodeVersion: settings.proRAWDecodeVersion, format: hdrFormat,
                     cancelled: { self.isCancellationRequested })
                 return .encodedData(try Data(contentsOf: output))
             }
@@ -167,7 +167,7 @@ extension BatchExportModel {
             do {
                 if let hdr=settings.hdr,settings.isHDREditing {
                     try processor.exportHDRDNG(url: target.sourceURL, settings: hdr, output: output,
-                        longEdge: longEdge, processing: settings.processing,
+                        longEdge: longEdge, processing: settings.processing, rawDetail: settings.rawDetail,
                         proRAWDecodeVersion: settings.proRAWDecodeVersion,
                         cancelled: { self.isCancellationRequested })
                 } else if target.sourceKind == .raw {

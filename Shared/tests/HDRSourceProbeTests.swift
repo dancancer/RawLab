@@ -72,11 +72,11 @@ enum HDRSourceProbeTests {
             return SONY2FUJI_STATUS_OK
         }
         try require(supported?.native.width == 42, "successful HDR probes retain source information")
-        try cameraProbeKeepsV4AtV3()
+        try cameraProbePassesV4Through()
     }
 
-    // HDR 相机显影仍按 v3：v4 照片的相机 RAW 探测必须以 v3 调用核心，其余版本原样传递。
-    private static func cameraProbeKeepsV4AtV3() throws {
+    // HDR 相机显影已接入 v4：v4 照片的相机 RAW 探测必须原样透传 v4，不得再降级为 v3。
+    private static func cameraProbePassesV4Through() throws {
         guard #available(macOS 15, iOS 18, *) else { print("SKIP: camera RAW probe needs macOS 15"); return }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("probe-\(UUID().uuidString).ARW")
         try Data("raw".utf8).write(to: file)
@@ -85,10 +85,10 @@ enum HDRSourceProbeTests {
         cameraProbeRecorder = { seen.append($0) }
         let v4 = try HDRSourceInfo.probeCameraRAW(file, processing: SONY2FUJI_PROCESSING_FRONTEND_V4)
         let v2 = try HDRSourceInfo.probeCameraRAW(file, processing: SONY2FUJI_PROCESSING_C5_V2)
-        try require(seen == [SONY2FUJI_PROCESSING_BASIC_V3, SONY2FUJI_PROCESSING_C5_V2] &&
-                    v4?.cameraProcessingVersion == SONY2FUJI_PROCESSING_BASIC_V3 &&
+        try require(seen == [SONY2FUJI_PROCESSING_FRONTEND_V4, SONY2FUJI_PROCESSING_C5_V2] &&
+                    v4?.cameraProcessingVersion == SONY2FUJI_PROCESSING_FRONTEND_V4 &&
                     v2?.cameraProcessingVersion == SONY2FUJI_PROCESSING_C5_V2,
-                    "camera RAW HDR probes run v4 photos at v3 and pass other versions through")
+                    "camera RAW HDR probes pass v4 and other versions through to core")
     }
 
     private static func declaredGainMaps() throws {

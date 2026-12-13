@@ -19,7 +19,7 @@ extension RawEditorViewModel {
             do {
                 try sourceFile.withReadAccess { url in
                     _ = try self.processor.processHDR(url: url, settings: settings.hdr!,
-                        previewLongEdge: previewLongEdge, processing: settings.processing)
+                        previewLongEdge: previewLongEdge, processing: settings.processing, rawDetail: settings.rawDetail)
                 }
                 result = .success(())
             } catch {
@@ -208,15 +208,17 @@ extension RawEditorViewModel {
                     do {
                         let cancelled = { !self.isLatestRenderID(renderID) }
                         let edited=try self.processor.processHDR(url:url,settings:hdr.previewSettings(),previewLongEdge:maxDimension,
-                            processing:settings.processing,proRAWDecodeVersion:settings.proRAWDecodeVersion,
+                            processing:settings.processing,rawDetail:settings.rawDetail,proRAWDecodeVersion:settings.proRAWDecodeVersion,
                             interactive: quality == .interactive, cancelled:cancelled)
                         let neutral = hdr.neutralGeometrySettings
                         let reference = try existingHDRReference ?? HDRPresentation(self.processor.processHDR(
                             url:url,settings:neutral,previewLongEdge:maxDimension,
-                            processing:settings.processing,proRAWDecodeVersion:settings.proRAWDecodeVersion,cancelled:cancelled))
+                            processing:settings.processing,rawDetail:settings.rawDetail,proRAWDecodeVersion:settings.proRAWDecodeVersion,cancelled:cancelled))
                         let presentation=try HDRPresentation(edited)
                         self.resultDelivery {
                             guard self.sourceRevision==sourceRevision,self.isLatestRenderID(renderID) else { return }
+                            if edited.sourceInfo.isCameraRAW { self.rawHDRSource = edited.sourceInfo }
+                            self.rawSourceSupportsDetail = edited.sourceInfo.isCameraRAW && edited.sourceInfo.supportsRawDetail
                             self.hdrPresentation=presentation; self.hdrReference=reference
                             self.previewImage=UIImage(cgImage:presentation.sdrImage); self.basePreviewImage=UIImage(cgImage:reference.sdrImage)
                             self.histogram=nil; self.baseHistogram=nil

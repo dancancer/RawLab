@@ -141,9 +141,9 @@ public enum CanonicalEditRecipe {
         }
     }
 
-    // 只有 HDR 相机显影（AI 准备、自动曝光）调用：HDR 仍按 v3 处理，v4 照片在这里也按 v3。
+    // HDR 相机显影（AI 准备、自动曝光）调用：透传处理版本（v1–v4）。
     public static func processingSessionStateJSON(processingVersion: Int, aiDenoiseMode: AIDenoiseMode? = nil) -> String {
-        let clampedVersion = min(3, max(1, processingVersion))
+        let clampedVersion = min(4, max(1, processingVersion))
         let payload = SessionProcessingPayload(
             processing: .init(family: "rawlab", version: clampedVersion, quality: "standard"),
             aiDenoiseMode: aiDenoiseMode?.rawValue
@@ -1029,7 +1029,8 @@ public enum CanonicalEditRecipe {
         camera: HDRCameraDevelopmentSettings = HDRCameraDevelopmentSettings(),
         cameraProfileURL: URL? = nil,
         processingVersion: Int,
-        useAI: Bool = false
+        useAI: Bool = false,
+        rawDetail: Bool = true
     ) throws -> String {
         guard camera.isValid else { throw HDRRecipe.Failure.invalidSettings }
         let root: [String: Any] = [
@@ -1037,7 +1038,8 @@ public enum CanonicalEditRecipe {
                 camera: camera,
                 cameraProfileURL: cameraProfileURL,
                 processingVersion: processingVersion,
-                useAI: useAI
+                useAI: useAI,
+                rawDetail: rawDetail
             )
         ]
         let data = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
@@ -1051,7 +1053,8 @@ public enum CanonicalEditRecipe {
         camera: HDRCameraDevelopmentSettings? = nil,
         cameraProfileURL: URL? = nil,
         cameraProcessingVersion: Int? = nil,
-        useCameraAI: Bool = false
+        useCameraAI: Bool = false,
+        cameraRawDetail: Bool = true
     ) throws -> String {
         guard settings.mode == .hdr, settings.isValid, camera?.isValid ?? true else {
             throw HDRRecipe.Failure.invalidSettings
@@ -1163,7 +1166,8 @@ public enum CanonicalEditRecipe {
                 camera: camera,
                 cameraProfileURL: cameraProfileURL,
                 processingVersion: cameraProcessingVersion ?? 3,
-                useAI: useCameraAI
+                useAI: useCameraAI,
+                rawDetail: cameraRawDetail
             )
         }
         let data = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
@@ -1174,8 +1178,10 @@ public enum CanonicalEditRecipe {
         camera: HDRCameraDevelopmentSettings,
         cameraProfileURL: URL?,
         processingVersion: Int,
-        useAI: Bool
+        useAI: Bool,
+        rawDetail: Bool = true
     ) -> [String: Any] {
+        let clampedVersion = min(4, max(1, processingVersion))
         var object: [String: Any] = [
             "version": 1,
             "wb_mode": camera.whiteBalance == .asShot ? "as_shot" : "temperature",
@@ -1188,8 +1194,11 @@ public enum CanonicalEditRecipe {
             "lens_vignetting": camera.lensVignetting,
             "lens_auto_crop": camera.lensAutoCrop,
             "use_ai": useAI,
-            "processing_version": min(3, max(1, processingVersion))
+            "processing_version": clampedVersion
         ]
+        if clampedVersion == 4 && !rawDetail {
+            object["raw_detail"] = "off"
+        }
         if let lensProfile = camera.lensProfile {
             object["lens_profile_id"] = lensProfile
         }
