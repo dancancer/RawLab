@@ -208,7 +208,29 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         editor.settings.processing = .v4
         editor.settings.hdr = HDRSettings()
         editor.settings.hdr?.mode = .hdr
-        try check(editor.settings.isHDREditing && !editor.showsRawDetailToggle, "HDR editing hides the toggle")
+        try check(editor.settings.isHDREditing && !editor.showsProcessingVersionPicker && !editor.showsRawDetailToggle,
+                  "Non-Camera-RAW HDR editing hides processing picker and RAW detail toggle")
+        var camHDRNative = sony2fuji_hdr_source_info_v1()
+        camHDRNative.container = UInt32(SONY2FUJI_HDR_CONTAINER_CAMERA_RAW)
+        editor.rawHDRSource = HDRSourceInfo(native: camHDRNative, supportsBayerDevelopment: true,
+                                            supportsRawDetail: true, supportsDualDemosaic: true,
+                                            cameraProcessingVersion: SONY2FUJI_PROCESSING_FRONTEND_V4)
+        try check(editor.showsProcessingVersionPicker && editor.showsRawDetailToggle && editor.canToggleRawDetail,
+                  "Camera RAW HDR v4 shows processing picker and enabled RAW detail toggle")
+        editor.settings.hdrCameraAIEnabled = true
+        try check(editor.showsRawDetailToggle && !editor.canToggleRawDetail,
+                  "Camera RAW HDR AI denoise keeps RAW detail toggle visible but disabled")
+        editor.settings.hdrCameraAIEnabled = false
+        editor.settings.processing = .v3
+        try check(editor.showsProcessingVersionPicker && !editor.showsRawDetailToggle,
+                  "Camera RAW HDR v3 keeps processing picker visible and hides RAW detail toggle")
+        var proRAWNative = sony2fuji_hdr_source_info_v1()
+        proRAWNative.container = UInt32(SONY2FUJI_HDR_CONTAINER_PRORAW)
+        editor.settings.processing = .v4
+        editor.rawHDRSource = HDRSourceInfo(native: proRAWNative)
+        try check(!editor.showsProcessingVersionPicker && !editor.showsRawDetailToggle,
+                  "ProRAW HDR hides processing picker and RAW detail toggle")
+        editor.rawHDRSource = nil
         editor.settings.hdr = nil
         editor.updatingMetadata = true
         editor.file = root.appendingPathComponent("detail.png")

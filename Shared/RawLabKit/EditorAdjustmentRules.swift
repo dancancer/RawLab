@@ -597,15 +597,16 @@ public enum EditorAdjustmentRules {
 
 public extension EditorAdjustmentRules {
     /// RAW 细节优化只对处理 v4 且核心支持捕获锐化的 RAW 有意义：核心只对普通三色 Bayer/X-Trans 做捕获锐化，
-    /// 普通图像、所有 X3F（旧版与正常显影）、Apple ProRAW / LinearRaw DNG 等非生效源与 HDR 编辑都不显示开关。
+    /// 普通图像、所有 X3F（旧版与正常显影）、Apple ProRAW / LinearRaw DNG 以及非普通 Camera RAW 的 HDR 编辑都不显示开关。
     static func showsRawDetailToggle(
         isRawSource: Bool,
         isX3fSource: Bool,
         settings: Adjustments,
-        sourceSupportsRawDetail: Bool = true
+        sourceSupportsRawDetail: Bool = true,
+        isCameraRawHDR: Bool = false
     ) -> Bool {
         isRawSource && !isX3fSource && sourceSupportsRawDetail &&
-            settings.processing == .v4 && !settings.isHDREditing
+            settings.processing == .v4 && (!settings.isHDREditing || isCameraRawHDR)
     }
 
     /// AI 降噪开启时核心跳过捕获锐化，开关保留显示但不可用；编辑草稿或忙碌状态由调用方以 locked 传入。
@@ -614,13 +615,15 @@ public extension EditorAdjustmentRules {
         isX3fSource: Bool,
         settings: Adjustments,
         locked: Bool,
-        sourceSupportsRawDetail: Bool = true
+        sourceSupportsRawDetail: Bool = true,
+        isCameraRawHDR: Bool = false
     ) -> Bool {
         showsRawDetailToggle(
             isRawSource: isRawSource,
             isX3fSource: isX3fSource,
             settings: settings,
-            sourceSupportsRawDetail: sourceSupportsRawDetail
+            sourceSupportsRawDetail: sourceSupportsRawDetail,
+            isCameraRawHDR: isCameraRawHDR
         ) && !settings.activeAIDenoise && !locked
     }
 }

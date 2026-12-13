@@ -1435,6 +1435,7 @@ final class ViewportRenderEngine {
                                     baseContentHeadroom: baseHeadroom
                                 ),
                                 processing: settings.processing,
+                                rawDetail: settings.rawDetail,
                                 proRAWDecodeVersion: settings.proRAWDecodeVersion,
                                 cancelled: cancelled
                             )
@@ -1462,6 +1463,7 @@ final class ViewportRenderEngine {
                                         baseContentHeadroom: refHeadroom
                                     ),
                                     processing: settings.processing,
+                                    rawDetail: settings.rawDetail,
                                     proRAWDecodeVersion: settings.proRAWDecodeVersion,
                                     cancelled: cancelled
                                 )

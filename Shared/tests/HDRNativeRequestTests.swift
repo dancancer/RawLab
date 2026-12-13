@@ -202,8 +202,31 @@ import Foundation
                 camDev["temperature"] as? Double == 5400 &&
                 camDev["lens_profile_id"] as? String == "lens-42" &&
                 camDev["use_ai"] as? Bool == true &&
-                camDev["processing_version"] as? Int == 3,
+                camDev["processing_version"] as? Int == 3 &&
+                camDev["raw_detail"] == nil,
                 "HDR camera_development SessionState JSON mismatch")
+
+        let camV4On = try parse(try CanonicalEditRecipe.hdrCameraDevelopmentJSON(
+            camera: cam, processingVersion: 4, useAI: false, rawDetail: true
+        ))["camera_development"] as! [String: Any]
+        require(camV4On["processing_version"] as? Int == 4 && camV4On["raw_detail"] == nil,
+                "HDR v4 camera_development default raw_detail must be omitted")
+
+        let camV4Off = try parse(try CanonicalEditRecipe.hdrCameraDevelopmentJSON(
+            camera: cam, processingVersion: 4, useAI: false, rawDetail: false
+        ))["camera_development"] as! [String: Any]
+        require(camV4Off["processing_version"] as? Int == 4 && camV4Off["raw_detail"] as? String == "off",
+                "HDR v4 camera_development raw_detail off must emit raw_detail=off")
+
+        let camV3Off = try parse(try CanonicalEditRecipe.hdrCameraDevelopmentJSON(
+            camera: cam, processingVersion: 3, useAI: false, rawDetail: false
+        ))["camera_development"] as! [String: Any]
+        require(camV3Off["processing_version"] as? Int == 3 && camV3Off["raw_detail"] == nil,
+                "HDR v3 camera_development must never emit raw_detail=off")
+
+        let procV4 = try parse(CanonicalEditRecipe.processingSessionStateJSON(processingVersion: 4))
+        require((procV4["processing"] as? [String: Any])?["version"] as? Int == 4,
+                "processingSessionStateJSON must pass v4 through without clamping to v3")
 
         settings.mode = .sdr
         do {

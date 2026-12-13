@@ -979,7 +979,7 @@ extension EditorModel {
         scheduler.setInteracting(false)
         sourceRevision = UUID()
         file = url; sourceIsHDR=isHDR; rawHDRSource=cameraHDR; neutral=stagedNeutral; result=stagedResult
-        rawSourceSupportsDetail = stagedResult?.supportsRawDetail
+        rawSourceSupportsDetail = stagedResult?.supportsRawDetail ?? (candidate.isHDREditing ? cameraHDR?.supportsRawDetail : nil)
         if let cameraHDR {
             probedCameraRAWCache = (referenceSource(url), candidate.processing.core, cameraHDR)
         } else {

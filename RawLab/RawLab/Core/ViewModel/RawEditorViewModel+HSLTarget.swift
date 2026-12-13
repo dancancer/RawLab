@@ -26,6 +26,7 @@ extension RawEditorViewModel {
                         try file.withReadAccess { url in
                             sample = try self.processor.sampleHDRHSL(url: url, settings: hdr,
                                 processing: request.settings.processing,
+                                rawDetail: request.settings.rawDetail,
                                 proRAWDecodeVersion: request.settings.proRAWDecodeVersion,
                                 previewLongEdge: request.longEdge,
                                 interactive: request.quality == .interactive,

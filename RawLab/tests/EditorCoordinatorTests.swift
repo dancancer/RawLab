@@ -60,6 +60,7 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var isRasterSource = false
     var isX3fSource = false
     var rawSourceSupportsDetail = true
+    var isCameraRawHDR = false
     var sourceIdentity: PhotoIdentity? = PhotoIdentity(resourceIdentifier: "coord-test-photo", contentIdentifier: "coord-bytes")
     var statusMessage: String?
     var cameraWhiteBalance: (temperature: Double, tint: Double, isCalibrated: Bool)? = (5500, 0, true)
@@ -1265,11 +1266,28 @@ struct EditorCoordinatorTests {
         coordinator.selectProcessingVersion(.v4)
         coordinator.settings.hdr = HDRSettings()
         coordinator.settings.hdr?.mode = .hdr
+        backend.isCameraRawHDR = false
         check(!coordinator.showsProcessingVersionPicker && !coordinator.canChangeProcessingVersion &&
               !coordinator.showsRawDetailToggle,
-              "HDR editing hides processing version picker and RAW detail toggle")
+              "Non-Camera-RAW HDR editing hides processing version picker and RAW detail toggle")
         coordinator.selectProcessingVersion(.v3)
-        check(coordinator.settings.processing == .v4, "Hidden picker during HDR editing ignores changes")
+        check(coordinator.settings.processing == .v4, "Hidden picker during non-Camera-RAW HDR editing ignores changes")
+
+        backend.isCameraRawHDR = true
+        backend.rawSourceSupportsDetail = true
+        check(coordinator.showsProcessingVersionPicker && coordinator.canChangeProcessingVersion &&
+              coordinator.showsRawDetailToggle && coordinator.canToggleRawDetail,
+              "Camera RAW HDR v4 shows enabled processing version picker and RAW detail toggle")
+        coordinator.settings.hdrCameraAIEnabled = true
+        check(coordinator.showsRawDetailToggle && !coordinator.canToggleRawDetail,
+              "Camera RAW HDR AI denoise keeps RAW detail toggle visible but disabled")
+        coordinator.settings.hdrCameraAIEnabled = false
+        coordinator.selectProcessingVersion(.v3)
+        check(coordinator.settings.processing == .v3 && coordinator.showsProcessingVersionPicker &&
+              !coordinator.showsRawDetailToggle,
+              "Camera RAW HDR v3 keeps processing picker visible and hides RAW detail toggle")
+        coordinator.selectProcessingVersion(.v4)
+        backend.isCameraRawHDR = false
         coordinator.settings.hdr = nil
 
         backend.isX3fSource = true

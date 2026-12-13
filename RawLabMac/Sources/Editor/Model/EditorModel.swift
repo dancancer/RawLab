@@ -440,16 +440,29 @@ final class EditorModel {
     // 运行时解码源能力（不落盘）：仅在核心报告支持捕获锐化（Bayer / X-Trans）时显示 RAW 细节优化开关。
     var rawSourceSupportsDetail: Bool? = nil
 
+    var showsProcessingVersionPicker: Bool {
+        !settings.isHDREditing || sourceIsBayerHDR
+    }
+
+    private var effectiveRawSourceSupportsDetail: Bool {
+        if settings.isHDREditing {
+            return sourceIsBayerHDR && (rawHDRSource?.supportsRawDetail ?? (rawSourceSupportsDetail ?? false))
+        }
+        return rawSourceSupportsDetail ?? false
+    }
+
     // 显示与可用规则与 iOS 共用 EditorAdjustmentRules，Mac 只补充自己的来源判断和几何草稿锁。
     var showsRawDetailToggle: Bool {
         EditorAdjustmentRules.showsRawDetailToggle(isRawSource: file != nil && !RenderEngine.isRasterInput(file),
             isX3fSource: RenderEngine.isX3fInput(file), settings: settings,
-            sourceSupportsRawDetail: rawSourceSupportsDetail ?? false)
+            sourceSupportsRawDetail: effectiveRawSourceSupportsDetail,
+            isCameraRawHDR: sourceIsBayerHDR)
     }
     var canToggleRawDetail: Bool {
         EditorAdjustmentRules.canToggleRawDetail(isRawSource: file != nil && !RenderEngine.isRasterInput(file),
             isX3fSource: RenderEngine.isX3fInput(file), settings: settings, locked: geometryDraft != nil,
-            sourceSupportsRawDetail: rawSourceSupportsDetail ?? false)
+            sourceSupportsRawDetail: effectiveRawSourceSupportsDetail,
+            isCameraRawHDR: sourceIsBayerHDR)
     }
     func setRawDetail(_ on: Bool) {
         guard canToggleRawDetail, settings.rawDetail != on else { return }

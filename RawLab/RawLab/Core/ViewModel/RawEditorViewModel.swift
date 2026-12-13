@@ -202,6 +202,7 @@ final class RawEditorViewModel {
     }
     var sourceSupportsCameraHDR: Bool { rawHDRSource != nil }
     var sourceIsProRAW: Bool { rawHDRSource?.isProRAW == true }
+    var isCameraRawHDR: Bool { sourceSupportsCameraHDR && !sourceIsProRAW }
     var cameraHDRPreflight: Bool {
         get { documentState.cameraHDRPreflight }
         set { documentState.cameraHDRPreflight = newValue }

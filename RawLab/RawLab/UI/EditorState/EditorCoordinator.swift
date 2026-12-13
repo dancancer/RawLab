@@ -149,6 +149,7 @@ protocol EditorCoordinatorBackend: AnyObject {
     var isRasterSource: Bool { get }
     var isX3fSource: Bool { get }
     var rawSourceSupportsDetail: Bool { get }
+    var isCameraRawHDR: Bool { get }
     var sourceIdentity: PhotoIdentity? { get }
     var statusMessage: String? { get set }
     var cameraWhiteBalance: (temperature: Double, tint: Double, isCalibrated: Bool)? { get }
@@ -190,6 +191,7 @@ protocol EditorCoordinatorBackend: AnyObject {
 
 extension EditorCoordinatorBackend {
     var adjustmentAnalogAvailable: Bool { true }
+    var isCameraRawHDR: Bool { false }
     func isLookAvailable(for settings: RawSettings) -> Bool { true }
 }
 
@@ -2145,7 +2147,7 @@ final class EditorCoordinator {
 
     // 处理版本选择器与 RAW 细节优化（与 Mac 共用 EditorAdjustmentRules 规则）
     var showsProcessingVersionPicker: Bool {
-        backend?.isRawSource == true && !settings.isHDREditing
+        backend?.isRawSource == true && (!settings.isHDREditing || backend?.isCameraRawHDR == true)
     }
 
     var canChangeProcessingVersion: Bool {
@@ -2157,7 +2159,8 @@ final class EditorCoordinator {
             isRawSource: backend?.isRawSource == true,
             isX3fSource: backend?.isX3fSource == true,
             settings: settings,
-            sourceSupportsRawDetail: backend?.rawSourceSupportsDetail == true
+            sourceSupportsRawDetail: backend?.rawSourceSupportsDetail == true,
+            isCameraRawHDR: backend?.isCameraRawHDR == true
         )
     }
 
@@ -2167,7 +2170,8 @@ final class EditorCoordinator {
             isX3fSource: backend?.isX3fSource == true,
             settings: settings,
             locked: isEditorDraftActive || editorBusy,
-            sourceSupportsRawDetail: backend?.rawSourceSupportsDetail == true
+            sourceSupportsRawDetail: backend?.rawSourceSupportsDetail == true,
+            isCameraRawHDR: backend?.isCameraRawHDR == true
         )
     }
 

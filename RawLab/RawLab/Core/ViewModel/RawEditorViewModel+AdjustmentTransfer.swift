@@ -158,7 +158,7 @@ extension RawEditorViewModel {
                                         guard let hdr = candidate.hdr else { throw HDRNativeError.invalidSettings }
                                         _ = try file.withReadAccess {
                                             try processor.processHDR(url: $0, settings: hdr, previewLongEdge: 128,
-                                                processing: candidate.processing)
+                                                processing: candidate.processing, rawDetail: candidate.rawDetail)
                                         }
                                     }
                                 }

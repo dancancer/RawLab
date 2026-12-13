@@ -726,7 +726,7 @@ final class RenderEngine {
     static func validateAIInput(_ url: URL, settings: Adjustments) throws {
         if settings.isHDREditing {
             guard hdrCameraAIAvailable,
-                  isHDRCameraAICandidate(info: try HDRSourceInfo.probeRAW(url), settings: settings) else {
+                  isHDRCameraAICandidate(info: try HDRSourceInfo.probeRAW(url, processing: settings.processing.core), settings: settings) else {
                 throw RenderError.aiFailed(L10n.text("此照片或构建尚不能使用 AI 降噪。"))
             }
             guard resolvedAIModelDirectory != nil else {
@@ -806,7 +806,7 @@ final class RenderEngine {
         guard !progress.isCancelled else { throw RenderError.aiCancelled }
         if settings.isHDREditing {
             guard Self.hdrCameraAIAvailable,
-                  Self.isHDRCameraAICandidate(info: try HDRSourceInfo.probeRAW(url), settings: settings) else {
+                  Self.isHDRCameraAICandidate(info: try HDRSourceInfo.probeRAW(url, processing: settings.processing.core), settings: settings) else {
                 throw RenderError.aiFailed(L10n.text("此照片或构建尚不能使用 AI 降噪。"))
             }
             try applyProcessingOnly(settings.processing, aiDenoiseMode: settings.aiDenoiseMode)
@@ -865,10 +865,11 @@ final class RenderEngine {
                 throw HDRNativeError(status: SONY2FUJI_STATUS_UNSUPPORTED,
                     reason: UInt32(SONY2FUJI_HDR_REASON_UNSUPPORTED_GPU), field: UInt32(SONY2FUJI_HDR_FIELD_SESSION))
             }
-            let info = settings.hdrCameraAIEnabled ? try HDRSourceInfo.probeRAW(url) : nil
+            let info = settings.hdrCameraAIEnabled ? try HDRSourceInfo.probeRAW(url, processing: settings.processing.core) : nil
             return try withHDRCameraAI(url, settings: settings, info: info) { key in
                 try hdrSources.autoExposure(url, settings: hdr, proRAWDecodeVersion: settings.proRAWDecodeVersion,
-                    session: session, lensDatabase: lensDatabaseURL, cameraAIKey: key, processing: settings.processing.core)
+                    session: session, lensDatabase: lensDatabaseURL, cameraAIKey: key, processing: settings.processing.core,
+                    rawDetail: settings.rawDetail)
             }
         }
         let isRaster = Self.isRasterInput(url)
@@ -1121,7 +1122,8 @@ final class RenderEngine {
             let previewEdge = edge ?? 2000
             let source = try withHDRCameraAI(url, settings: settings, info: info) { key in
                 try hdrSources.preview(url, info: info, longEdge: previewEdge, session: session,
-                    camera: record.cameraDevelopmentSettings, lensDatabase: lensDatabaseURL, cameraAIKey: key)
+                    camera: record.cameraDevelopmentSettings, lensDatabase: lensDatabaseURL, cameraAIKey: key,
+                    rawDetail: settings.rawDetail)
             }
             var options = try HDRImage.makeRenderOptions(intent: SONY2FUJI_INTENT_PREVIEW, longEdge: previewEdge)
             if interactive {
@@ -1845,10 +1847,11 @@ final class RenderEngine {
         let source = try withHDRCameraAI(url, settings: settings, info: info) { key in
             if final {
                 return try HDRImage.decode(url, info: info, intent: SONY2FUJI_INTENT_FINAL, session: session,
-                    camera: record.cameraDevelopmentSettings, cameraAIKey: key)
+                    camera: record.cameraDevelopmentSettings, cameraAIKey: key, rawDetail: settings.rawDetail)
             }
             return try hdrSources.preview(url, info: info, longEdge: previewEdge!, session: session,
-                camera: record.cameraDevelopmentSettings, lensDatabase: lensDatabaseURL, cameraAIKey: key)
+                camera: record.cameraDevelopmentSettings, lensDatabase: lensDatabaseURL, cameraAIKey: key,
+                rawDetail: settings.rawDetail)
         }
         let rendered: HDRImage
         if record==HDRSettings() && longEdge==nil && effectiveSharpening == .off {
@@ -1876,6 +1879,7 @@ final class RenderEngine {
         return RenderedImage(image:presentation.sdrImage,isFullResolution:final,clipping:nil,histogram:[],
             shadows:nil,highlights:Double(presentation.statistics.aboveWhite)/Double(presentation.statistics.pixels),
             baselineEV:0,metadataEV:0,asShotWhiteBalance:nil,supportsRawNoiseReduction:false,
+            supportsRawDetail:info.isCameraRAW && info.supportsRawDetail,
             nativeWidth:rendered.outputNativeWidth,nativeHeight:rendered.outputNativeHeight,hdr:presentation)
     }
 

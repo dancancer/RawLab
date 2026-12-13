@@ -281,6 +281,37 @@ final class RFB1ParamEncoderV22Tests: XCTestCase {
         XCTAssertFalse(records.contains { $0.tag == 0x0A00 || $0.tag == 0x0A01 })
     }
 
+    func testHDRCameraDevelopmentV4AndRawDetailAtomicPatch() throws {
+        let hdr = HDRSettings()
+        let cam = HDRCameraDevelopmentSettings()
+
+        let snapV4On = try RFB1Snapshot.hdr(hdr, inputType: "raw", camera: cam, cameraProcessingVersion: 4, cameraRawDetail: true)
+        XCTAssertEqual(snapV4On.hdrCamDevProcessingVersion, 4)
+        XCTAssertEqual(snapV4On.hdrCamDevRawDetail, 1)
+        let fullV4On = try parseRFB1(RFB1ParamEncoder.encodeFullSnapshot(snapV4On))
+        let verOn = try XCTUnwrap(fullV4On.first { $0.tag == 0x080E })
+        XCTAssertEqual(readU32LE(verOn.payload, 0), 4)
+        XCTAssertFalse(fullV4On.contains { $0.tag == 0x080F }, "Default hdrCamDevRawDetail=on is sparse in full snapshot")
+
+        let snapV4Off = try RFB1Snapshot.hdr(hdr, inputType: "raw", camera: cam, cameraProcessingVersion: 4, cameraRawDetail: false)
+        XCTAssertEqual(snapV4Off.hdrCamDevProcessingVersion, 4)
+        XCTAssertEqual(snapV4Off.hdrCamDevRawDetail, 0)
+        let fullV4Off = try parseRFB1(RFB1ParamEncoder.encodeFullSnapshot(snapV4Off))
+        let rawDetailOff = try XCTUnwrap(fullV4Off.first { $0.tag == 0x080F })
+        XCTAssertEqual(readU32LE(rawDetailOff.payload, 0), 0)
+
+        // Transitioning v4+off -> v3 must atomically send both 0x080E=3 and 0x080F=1 in one patch.
+        let snapV3 = try RFB1Snapshot.hdr(hdr, inputType: "raw", camera: cam, cameraProcessingVersion: 3, cameraRawDetail: false)
+        XCTAssertEqual(snapV3.hdrCamDevProcessingVersion, 3)
+        XCTAssertEqual(snapV3.hdrCamDevRawDetail, 1)
+        let patchData = try XCTUnwrap(RFB1ParamEncoder.encodePatch(from: snapV4Off, to: snapV3))
+        let patchRecords = try parseRFB1(patchData)
+        let patchVer = try XCTUnwrap(patchRecords.first { $0.tag == 0x080E })
+        let patchDetail = try XCTUnwrap(patchRecords.first { $0.tag == 0x080F })
+        XCTAssertEqual(readU32LE(patchVer.payload, 0), 3)
+        XCTAssertEqual(readU32LE(patchDetail.payload, 0), 1)
+    }
+
     private func parseRFB1(_ data: Data) throws -> [DecodedTLVRecord] {
         XCTAssertGreaterThanOrEqual(data.count, 16)
         XCTAssertEqual(String(decoding: data.prefix(4), as: UTF8.self), "RFB1")

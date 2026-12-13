@@ -108,7 +108,7 @@ final class MacHDRBatchPreparation {
         let sourceIsHDR=try sourceIsHDR ?? (probeHDRSource(item.input,{ fallback=true }) != nil)
         var target=try record.state ?? MacPhotoEditState(settings:RenderEngine.defaultSettings(for:item.input,sourceIsHDR:sourceIsHDR),filmID:"")
         if fallback { target.settings.hdr?.mode = .sdr }
-        let rawInfo = !raster && target.settings.isHDREditing ? try HDRSourceInfo.probeRAW(item.input) : nil
+        let rawInfo = !raster && target.settings.isHDREditing ? try HDRSourceInfo.probeRAW(item.input, processing: target.settings.processing.core) : nil
         if target.settings.isHDREditing {
             guard sourceIsHDR || rawInfo != nil else { throw HDRSettings.ModeError.unsupportedSource }
             if let rawInfo { try rawInfo.validateEditDecodeVersion(target.settings.proRAWDecodeVersion) }

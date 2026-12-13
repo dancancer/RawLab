@@ -592,6 +592,25 @@ struct EditorView: View {
             luminanceCursor: model.inspectionLuminanceCursor(showingBefore: viewing.holdingBefore))
     }
 
+    @ViewBuilder
+    private var processingVersionAndDetailControls: some View {
+        Picker(L10n.text("处理版本"), selection: $model.settings.processing) {
+            Text(L10n.text("处理 v1（旧版）")).tag(ProcessingIdentity.legacy)
+            Text(L10n.text("处理 v2")).tag(ProcessingIdentity.c5)
+            Text(L10n.text("处理 v3")).tag(ProcessingIdentity.v3)
+            Text(L10n.text("处理 v4")).tag(ProcessingIdentity.v4)
+        }.id(localizationLocale.identifier).accessibilityIdentifier("processing.version")
+            .disabled(model.geometryDraft != nil)
+        if model.showsRawDetailToggle {
+            Toggle(L10n.text("RAW 细节优化"), isOn: Binding(get: { model.settings.rawDetail }, set: model.setRawDetail))
+                .disabled(!model.canToggleRawDetail)
+                .accessibilityIdentifier("processing.rawDetail")
+            Text(L10n.text(model.settings.activeAIDenoise ? "AI 降噪开启时不生效。" : "恢复镜头和传感器损失的细节，让焦内更清晰。"))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("processing.rawDetail.caption")
+        }
+    }
+
     private var processingSettings: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -608,25 +627,12 @@ struct EditorView: View {
                             apply: model.applyHDRCameraDevelopment,
                             onResourceRestored: { model.schedule(forceExact: true) })
                             .id(model.sourceRevision).disabled(!model.canApplyHDRCameraDevelopment)
+                        processingVersionAndDetailControls
                     }
                 } else {
                     Text(activeLookName)
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Picker(L10n.text("处理版本"), selection: $model.settings.processing) {
-                        Text(L10n.text("处理 v1（旧版）")).tag(ProcessingIdentity.legacy)
-                        Text(L10n.text("处理 v2")).tag(ProcessingIdentity.c5)
-                        Text(L10n.text("处理 v3")).tag(ProcessingIdentity.v3)
-                        Text(L10n.text("处理 v4")).tag(ProcessingIdentity.v4)
-                    }.id(localizationLocale.identifier).accessibilityIdentifier("processing.version")
-                        .disabled(model.geometryDraft != nil)
-                    if model.showsRawDetailToggle {
-                        Toggle(L10n.text("RAW 细节优化"), isOn: Binding(get: { model.settings.rawDetail }, set: model.setRawDetail))
-                            .disabled(!model.canToggleRawDetail)
-                            .accessibilityIdentifier("processing.rawDetail")
-                        Text(L10n.text(model.settings.activeAIDenoise ? "AI 降噪开启时不生效。" : "恢复镜头和传感器损失的细节，让焦内更清晰。"))
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("processing.rawDetail.caption")
-                    }
+                    processingVersionAndDetailControls
                     if let status = model.processingMigrationStatus {
                         Text(L10n.text(status)).font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
