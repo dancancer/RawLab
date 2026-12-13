@@ -146,7 +146,7 @@ class SyncPhotoEditArguments(Arguments):
             "lens_correction (including defringe_purple_amount/hue, defringe_green_amount/hue), "
             "master_recipe_settings_version (2, 3, 4, or 5; defaults to 5 for new/switched master recipes and preserves existing version on same-recipe incremental updates), and "
             "v0.16.0 SDR v22 keys: local_masks ({layers: [...] }) and spot_heal ({items: [...] }). "
-            "processing_version is 1..4 (4 only for the macOS desktop store); raw_detail ('on'|'off', default 'on') "
+            "processing_version is 1..4 (macOS and Windows desktop stores); raw_detail ('on'|'off', default 'on') "
             "applies to RAW photos at processing_version 4 only and is reset to 'on' when the version moves away from 4."
         ),
         json_schema_extra={

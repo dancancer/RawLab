@@ -785,6 +785,9 @@ internal static class EditRecordFixtureChecks
             4 => ProcessingIdentity.V4,
             _ => ProcessingIdentity.Current
         };
+        bool? rawDetail = metadata.TryGetProperty("raw_detail", out var rdEl) &&
+            (rdEl.ValueKind == JsonValueKind.True || rdEl.ValueKind == JsonValueKind.False)
+            ? rdEl.GetBoolean() : null;
         var x3fStr = metadata.TryGetProperty("x3f_mode", out var x3fEl) && x3fEl.ValueKind == JsonValueKind.String
             ? x3fEl.GetString() : "legacy";
         var x3fMode = x3fStr == "normal-v1" ? X3fMode.Normal : X3fMode.Legacy;
@@ -1023,6 +1026,7 @@ internal static class EditRecordFixtureChecks
         {
             SettingsVersion = AdjustmentSnapshot.CurrentSettingsVersion,
             Processing = processing,
+            RawDetail = rawDetail,
             X3fMode = x3fMode,
             AIDenoiseEnabled = aiDenoise,
             AIDenoiseBlend = aiDenoiseBlend,
@@ -1142,6 +1146,17 @@ internal static class EditRecordFixtureChecks
             Expect(s.Processing.Family == proc.GetProperty("family").GetString(), "Processing.Family");
             Expect(s.Processing.Version == proc.GetProperty("version").GetInt32(), "Processing.Version");
             Expect(s.Processing.Quality == proc.GetProperty("quality").GetString(), "Processing.Quality");
+        }
+        if (metadata.TryGetProperty("raw_detail", out var rd) &&
+            (rd.ValueKind == JsonValueKind.True || rd.ValueKind == JsonValueKind.False))
+        {
+            var expRd = rd.GetBoolean();
+            Expect(s.EffectiveRawDetail == expRd, $"RawDetail(exp={expRd},got={s.EffectiveRawDetail})");
+        }
+        else if (metadata.TryGetProperty("processing", out var pv) && pv.ValueKind == JsonValueKind.Object &&
+                 pv.TryGetProperty("version", out var pvVer) && pvVer.GetInt32() == 4)
+        {
+            Expect(s.EffectiveRawDetail, "RawDetail default true on v4");
         }
         if (metadata.TryGetProperty("x3f_mode", out var x3f) && x3f.ValueKind == JsonValueKind.String)
             Expect((s.X3fMode == X3fMode.Legacy ? "legacy" : "normal-v1") == x3f.GetString(), "X3fMode");

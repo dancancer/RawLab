@@ -332,6 +332,17 @@ void testWindowsProcessingV4RawDetailRecords() {
         assert(store->getEdit(unusable, true, u));
         assert(u.isUnusable);
     }
+
+    // Switching an existing Windows v4+off record back to v4+on (RawDetail omitted) must not resurrect RawDetail.
+    const std::string v4ReEnabled = "{\"Identity\": {\"Path\": \"C:/P/V4Off.ARW\", \"Size\": 1, \"LastWriteUtcTicks\": 100}, \"Look\": null, \"Settings\": {" +
+        baseVals + "\"Processing\": " + proc + "4}}}";
+    store->upsertEdit("C:/P/V4Off.ARW", v4ReEnabled);
+    EditRecordEntry eRe;
+    assert(store->getEdit("C:/P/V4Off.ARW", true, eRe) && !eRe.isUnusable);
+    const Json reSt = Json::parse(eRe.canonicalStateJson).at("settings");
+    assert(reSt.at("processing").at("version") == 4 && !reSt.contains("rawDetail"));
+    const Json reUnk = Json::parse(eRe.unknownSlicesJson);
+    assert(!reUnk.contains("settings") || !reUnk.at("settings").contains("RawDetail"));
 }
 
 void testIosLegacyMigrationWithTombstones() {

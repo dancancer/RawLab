@@ -286,6 +286,9 @@ class EditRecordFixtureTest {
         val proc = metadata.optJSONObject("processing")?.let {
             ProcessingIdentity(it.optString("family", "rawlab"), it.optInt("version", 3), it.optString("quality", "standard"))
         } ?: ProcessingIdentity.V3
+        val rawDetail = if (metadata.has("raw_detail") && !metadata.isNull("raw_detail")) {
+            metadata.getBoolean("raw_detail")
+        } else true
         val x3f = if (metadata.optString("x3f_mode", "normal-v1") == "legacy") X3fMode.LEGACY else X3fMode.NORMAL
         val mVer = if (metadata.has("master_recipe_settings_version") && !metadata.isNull("master_recipe_settings_version")) {
             metadata.getInt("master_recipe_settings_version")
@@ -476,6 +479,7 @@ class EditRecordFixtureTest {
             lens = lens,
             geometry = geom,
             processing = proc,
+            rawDetail = rawDetail,
             x3fMode = x3f,
             blackPoint = (num(sdrValues.opt("tone.black_point")) ?: 0.0).toFloat(),
             whitePoint = (num(sdrValues.opt("tone.white_point")) ?: 0.0).toFloat(),
@@ -618,6 +622,12 @@ class EditRecordFixtureTest {
             }
         }
         metadata.optJSONObject("processing")?.let { verify(s.processing.version == it.getInt("version"), "processing.version") }
+        if (metadata.has("raw_detail") && !metadata.isNull("raw_detail")) {
+            val expRd = metadata.getBoolean("raw_detail")
+            verify(s.rawDetail == expRd, "raw_detail(exp=$expRd,got=${s.rawDetail})")
+        } else if (metadata.optJSONObject("processing")?.optInt("version") == 4) {
+            verify(s.rawDetail, "raw_detail_default_true")
+        }
         metadata.optString("x3f_mode", "").takeIf { it.isNotEmpty() }?.let { verify(s.x3fMode.id == it, "x3fMode") }
         if (metadata.has("master_recipe_settings_version") && !metadata.isNull("master_recipe_settings_version")) {
             verify(s.masterRecipeSettingsVersion == metadata.getInt("master_recipe_settings_version"), "masterRecipeSettingsVersion")

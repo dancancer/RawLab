@@ -1195,7 +1195,7 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
 
 } // namespace
 
-// 处理 v4 与 raw_detail：只写 Mac 记录，关闭时写 rawDetail:false，且只对 v4 有效；Windows 客户端尚未支持 v4。
+// 处理 v4 与 raw_detail：Mac 与 Windows 均支持 v4，关闭时稀疏写入 rawDetail/RawDetail:false，且只对 v4 有效。
 void testProcessingV4AndRawDetailSync() {
     TempDirGuard guard("rawlab-gui-store-v4");
     const auto dataDir = guard.dir / "data";
@@ -1310,6 +1310,65 @@ void testProcessingV4AndRawDetailSync() {
     assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
     r = winSync({{"processing_version", 4}, {"raw_detail", "off"}}, true);
     assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+
+    // 遗留非 v4 记录里若带有脏 rawDetail/RawDetail:false，升级到 v4 且未显式传 raw_detail 时不得复活为关闭。
+    {
+        const auto macStaleDir = guard.dir / "mac-stale-v3";
+        const auto winStaleDir = guard.dir / "win-stale-v3";
+        const Json macSeed = {
+            {"version", 1},
+            {"records", {{photoPath, {
+                {"identity", {{"path", photoPath}, {"size", 7}, {"modified", 750000000.25}, {"fileNumber", 4}}},
+                {"state", {
+                    {"filmID", ""},
+                    {"masterRecipeID", nullptr},
+                    {"settings", {
+                        {"settingsVersion", 2},
+                        {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
+                        {"rawDetail", false},
+                    }},
+                }},
+            }}}},
+        };
+        writeRaw(macStaleDir / "Edits" / "edits.json", macSeed.dump());
+        const Json macUpgradeReq = {
+            {"data_dir", pathToUtf8(macStaleDir)},
+            {"photo_path", photoPath},
+            {"is_raster", false},
+            {"adjustments", {{"processing_version", 4}}},
+        };
+        assert(syncPhotoEditFromRequestJson(macUpgradeReq.dump(), macOpts).ok);
+        const Json macUpgraded = Json::parse(readRaw(macStaleDir / "Edits" / "edits.json"))
+            .at("records").at(photoPath).at("state").at("settings");
+        assert(macUpgraded.at("processing").at("version") == 4);
+        assert(!macUpgraded.contains("rawDetail"));
+
+        const Json winSeed = {
+            {"Version", 1},
+            {"Records", {{photoPath, {
+                {"Identity", {{"Path", photoPath}, {"Size", 7}, {"LastWriteUtcTicks", 100}}},
+                {"Look", nullptr},
+                {"Settings", {
+                    {"SettingsVersion", 2},
+                    {"Values", Json::array({1.0, 0.0, 6500.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0})},
+                    {"Processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
+                    {"RawDetail", false},
+                }},
+            }}}},
+        };
+        writeRaw(winStaleDir / "Edits" / "edits.json", winSeed.dump());
+        const Json winUpgradeReq = {
+            {"data_dir", pathToUtf8(winStaleDir)},
+            {"photo_path", photoPath},
+            {"is_raster", false},
+            {"adjustments", {{"processing_version", 4}}},
+        };
+        assert(syncPhotoEditFromRequestJson(winUpgradeReq.dump(), winOpts).ok);
+        const Json winUpgraded = Json::parse(readRaw(winStaleDir / "Edits" / "edits.json"))
+            .at("Records").at(photoPath).at("Settings");
+        assert(winUpgraded.at("Processing").at("version") == 4);
+        assert(!winUpgraded.contains("RawDetail"));
+    }
 
     const Json presetV4 = {
         {"data_dir", pathToUtf8(guard.dir / "presets")},

@@ -773,16 +773,17 @@ front-end capture-sharpening stage defined in the
   C++ headers must rebuild with them; C ABI consumers are unaffected.
 - CLI capabilities list recipe version 23 and a `raw_detail` entry
   (`recipe_min_version` 23, `processing_version` 4, modes `on`/`off`, default `on`).
-- Mac and iOS (shared Swift layer) create version 4 edits since WP1c-Mac and persist
-  the choice as `"rawDetail": false` in the settings record only when off (absent means
-  on). A stored `false` with any other version, or without a processing block, is read as
-  on by both the clients and the edit store: the edit store keeps the record usable, leaves
-  its raw bytes untouched and drops the stale key from the canonical state, so later writes
-  do not carry it. A non-boolean `rawDetail` makes the record unreadable. Edit records,
-  transfer payloads, presets and batch journals accept processing versions 1–4; transfer
-  payloads and presets never carry `raw_detail`. The GUI store (`sync_photo_edit`) accepts
-  `processing_version` 4 and `raw_detail` (`"on"` / `"off"`, null = on) for macOS records
-  only; moving a record away from version 4 resets it to on. `save_preset` refuses
-  `processing_version` 4 for a Windows preset store. Windows and Android clients still
-  create version 3 records.
+- macOS, iOS, Android, and Windows clients create version 4 edits since WP1c and persist
+  the choice as `"rawDetail": false` (or `"RawDetail": false` on Windows) in the settings
+  record only when off (absent means on). A stored `false` with any other version, or without
+  a processing block, is read as on by both the clients and the edit store: the edit store
+  keeps the record usable, leaves its raw bytes untouched and drops the stale key from the
+  canonical state, so later writes do not carry it. A non-boolean `rawDetail`/`RawDetail`
+  makes the record unreadable. Edit records, transfer payloads, presets and batch journals
+  accept processing versions 1–4; transfer payloads and presets never carry `raw_detail`.
+  The GUI store (`sync_photo_edit`) accepts `processing_version` 1–4 and `raw_detail`
+  (`"on"` / `"off"`, null = on) for both macOS and Windows desktop records; moving a record
+  away from version 4 resets it to on, and upgrading a legacy non-v4 record carrying a stale
+  `rawDetail`/`RawDetail: false` without explicit `raw_detail` clears it to on. `save_preset`
+  accepts `processing_version` 1–4 on both macOS and Windows preset stores.
 
