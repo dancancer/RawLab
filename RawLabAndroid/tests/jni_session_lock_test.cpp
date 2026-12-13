@@ -1194,6 +1194,21 @@ sony2fuji_status sony2fuji_session_get_geometry_size(const sony2fuji_session* s,
     *w = 64; *h = 64;
     return SONY2FUJI_STATUS_OK;
 }
+sony2fuji_status sony2fuji_session_get_raw_source_info(
+    const sony2fuji_session* s, sony2fuji_raw_source_info_v1* out_info
+) {
+    if (!out_info ||
+        out_info->version != SONY2FUJI_RAW_SOURCE_INFO_VERSION ||
+        out_info->struct_size != sizeof(*out_info)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    SessionCallScope scope(const_cast<sony2fuji_session*>(s));
+    out_info->cfa_kind = SONY2FUJI_RAW_CFA_BAYER;
+    out_info->capabilities = SONY2FUJI_RAW_CAP_NOISE_REDUCTION |
+                             SONY2FUJI_RAW_CAP_CAPTURE_SHARPENING |
+                             SONY2FUJI_RAW_CAP_DUAL_DEMOSAIC;
+    return SONY2FUJI_STATUS_OK;
+}
 sony2fuji_status sony2fuji_session_inspect_lens_v2(sony2fuji_session* s, const char*, sony2fuji_lens_report_v2* r,
     sony2fuji_lens_profile_v2*, uint32_t, uint32_t* count) {
     SessionCallScope scope(s);

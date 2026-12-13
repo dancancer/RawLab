@@ -498,22 +498,6 @@ Java_com_rawlab_android_engine_NativeProcessor_nativeGeometrySize(JNIEnv* env, j
     return nullptr;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_rawlab_android_engine_NativeProcessor_nativeRawSupportsDetail(JNIEnv* env, jobject, jlong id) {
-    try {
-        SessionGuard guard(id);
-        sony2fuji_raw_source_info_v1 info{};
-        info.version = SONY2FUJI_RAW_SOURCE_INFO_VERSION;
-        info.struct_size = sizeof(info);
-        if (sony2fuji_session_get_raw_source_info(guard.get(), &info) != SONY2FUJI_STATUS_OK) {
-            return JNI_FALSE;
-        }
-        return (info.capabilities & SONY2FUJI_RAW_CAP_CAPTURE_SHARPENING) != 0 ? JNI_TRUE : JNI_FALSE;
-    } catch (...) {
-        return JNI_FALSE;
-    }
-}
-
 extern "C" JNIEXPORT jobject JNICALL
 Java_com_rawlab_android_engine_NativeProcessor_nativeProcess(JNIEnv* env, jobject, jlong id,
     jstring editStateJson, jstring inputPath, jobject inputPixels, jint inputWidth, jint inputHeight,
