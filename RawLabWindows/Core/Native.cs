@@ -442,6 +442,79 @@ internal static partial class Native
         public double HueDeg, SaturationPct, BrightnessPct, Luminance;
     }
 
+    internal const uint FocusPointInfoVersion = 1u;
+    internal const uint FocusPointProjectionVersion = 1u;
+
+    internal enum FocusPointStatus : int
+    {
+        Unavailable = 0,
+        Available = 1,
+        ManualFocus = 2,
+        NoAfMetadata = 3,
+        UnsupportedFormat = 4,
+        OutsideCrop = 5,
+        NotRaw = 6,
+    }
+
+    internal enum FocusPointSource : int
+    {
+        None = 0,
+        SonyFocusLocation = 1,
+        SonyFlexibleSpot = 2,
+        CanonAfInfo = 3,
+        NikonAfInfo = 4,
+        FujiFocusPixel = 5,
+        OlympusAf = 6,
+        PentaxRicohAf = 7,
+        PanasonicAf = 8,
+        ExifSubjectArea = 9,
+    }
+
+    internal enum FocusModeKind : int
+    {
+        Unknown = 0,
+        Auto = 1,
+        Manual = 2,
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FocusPointInfo
+    {
+        public uint Version;
+        public uint StructSize;
+        public int Available;
+        public FocusPointStatus Status;
+        public FocusPointSource Source;
+        public FocusModeKind FocusMode;
+        public uint OrientedSourceWidth;
+        public uint OrientedSourceHeight;
+        public double NormX;
+        public double NormY;
+        public double NormWidth;
+        public double NormHeight;
+        public int HasBox;
+        public int ExifOrientation;
+        public int RawFlip;
+        public uint Reserved0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FocusPointProjection
+    {
+        public uint Version;
+        public uint StructSize;
+        public int Visible;
+        public int HasBox;
+        public double NormX;
+        public double NormY;
+        public double NormWidth;
+        public double NormHeight;
+        public uint OutputWidth;
+        public uint OutputHeight;
+        public uint Reserved0;
+        public uint Reserved1;
+    }
+
     internal const int StatusOk = 0;
     internal const int StatusInvalidArgument = 1;
     internal const int StatusUnsupported = 2;
@@ -752,6 +825,24 @@ internal static partial class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_render_sharpen_mask_preview(
         ref Buffer source, float radius, float masking, out Buffer outMask);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_inspect_raw_focus_point(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? inputPath,
+        ref FocusPointInfo outInfo);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_project_focus_point(
+        ref FocusPointInfo info,
+        ref GeometryConfig geometry,
+        ref PerspectiveConfig perspective,
+        ref FocusPointProjection outProjection);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_session_project_focus_point(
+        IntPtr session,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? inputPath,
+        ref FocusPointInfo info,
+        ref GeometryConfig geometry,
+        ref PerspectiveConfig perspective,
+        ref FocusPointProjection outProjection);
 
     // RawLab Analog Extension C ABI (host discovery, catalog, offline licensing, GPU cache trim)
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

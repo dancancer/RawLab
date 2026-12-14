@@ -3,6 +3,9 @@ package com.rawlab.android.engine
 import com.rawlab.android.adjustments.resolveSharedFixture
 import com.rawlab.android.camera.SonyCameraNative
 import com.rawlab.android.camera.protocol.SonyTetherSession
+import com.rawlab.android.editor.inspection.FocusModeKind
+import com.rawlab.android.editor.inspection.FocusPointSource
+import com.rawlab.android.editor.inspection.FocusPointStatus
 import com.rawlab.android.editor.inspection.InspectionOverlayMode
 import com.rawlab.android.editor.render.SONY2FUJI_HDR_DISPLAY_FALSE_COLOR
 import com.rawlab.android.editor.render.SONY2FUJI_HDR_DISPLAY_SDR
@@ -67,6 +70,18 @@ class AbiEnumMirrorTest {
         EnumMirror(
             "sony2fuji_sony_live_view_frame_kind", "SONY2FUJI_SONY_LIVE_FRAME_",
             members<SonyTetherSession.LiveViewFrameKind> { it.ordinal },
+        ),
+        EnumMirror(
+            "sony2fuji_focus_point_status", "SONY2FUJI_FOCUS_POINT_",
+            members<FocusPointStatus> { it.nativeValue },
+        ),
+        EnumMirror(
+            "sony2fuji_focus_point_source", "SONY2FUJI_FOCUS_SOURCE_",
+            members<FocusPointSource> { it.nativeValue },
+        ),
+        EnumMirror(
+            "sony2fuji_focus_mode_kind", "SONY2FUJI_FOCUS_MODE_",
+            members<FocusModeKind> { it.nativeValue },
         ),
     )
 

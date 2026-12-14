@@ -81,7 +81,7 @@ HWY_INLINE VF neutralDisplayVec(DF d, VF linear) {
     return hn::IfThenElse(hn::IsNaN(linear), linear, result);
 }
 
-void applyNeutralDisplayImpl(const RGB* src, RGB* dst, size_t count, bool sceneGamutCompress) {
+void applyNeutralDisplayImpl(const RGB* src, RGB* dst, size_t count, bool sceneGamutCompress, TargetGamut gamut) {
     using DF = hn::ScalableTag<float>;
     const DF d;
     const size_t lanes = hn::Lanes(d);
@@ -114,17 +114,23 @@ void applyNeutralDisplayImpl(const RGB* src, RGB* dst, size_t count, bool sceneG
         }
     };
 
-    if (!sceneGamutCompress) {
+    if (!sceneGamutCompress && gamut == TargetGamut::sRGB) {
         runSimd(src, dst, count);
         return;
     }
 
     constexpr size_t kChunk = 256;
     alignas(64) RGB compBuf[kChunk]{};
+    const bool convertTarget = (gamut != TargetGamut::sRGB);
+    const auto& toTarget = srgbToTargetMatrix(gamut);
     for (size_t offset = 0; offset < count; offset += kChunk) {
         const size_t n = std::min(kChunk, count - offset);
         for (size_t j = 0; j < n; ++j) {
-            compBuf[j] = compressSceneGamut(src[offset + j], TargetGamut::sRGB);
+            RGB p = src[offset + j];
+            if (convertTarget) {
+                p = applyGamutMat3(p, toTarget);
+            }
+            compBuf[j] = sceneGamutCompress ? compressSceneGamut(p, gamut) : p;
         }
         runSimd(compBuf, dst + offset, n);
     }
@@ -286,7 +292,7 @@ void applyMatrixAndLogEncodeImpl(
     }
 }
 
-void applyLogDecodeAndNeutralDisplayImpl(RGB* pixels, size_t count, bool isFLog, bool sceneGamutCompress) {
+void applyLogDecodeAndNeutralDisplayImpl(RGB* pixels, size_t count, bool isFLog, bool sceneGamutCompress, TargetGamut gamut) {
     const hn::ScalableTag<float> d;
     const size_t lanes = hn::Lanes(d);
     const auto vCut = hn::Set(d, isFLog ? 0.100537775223865f : 0.100686685370811f);
@@ -312,7 +318,7 @@ void applyLogDecodeAndNeutralDisplayImpl(RGB* pixels, size_t count, bool isFLog,
         return hn::IfThenElse(hn::IsNaN(e), e, decoded);
     };
 
-    if (sceneGamutCompress) {
+    if (sceneGamutCompress || gamut != TargetGamut::sRGB) {
         size_t i = 0;
         for (; i + lanes <= count; i += lanes) {
             hn::Vec<decltype(d)> r, g, b;
@@ -343,7 +349,7 @@ void applyLogDecodeAndNeutralDisplayImpl(RGB* pixels, size_t count, bool isFLog,
                 }
             }
         }
-        applyNeutralDisplayImpl(pixels, pixels, count, true);
+        applyNeutralDisplayImpl(pixels, pixels, count, sceneGamutCompress, gamut);
         return;
     }
 
@@ -432,15 +438,16 @@ void lerpRgbImpl(const RGB* base, const RGB* work, RGB* dst, size_t count, float
     }
 }
 
-void applyContrastSaturationImpl(RGB* pixels, size_t count, float contrast, float saturation) {
+void applyContrastSaturationImpl(RGB* pixels, size_t count, float contrast, float saturation, TargetGamut gamut) {
     const hn::ScalableTag<float> d;
     const size_t lanes = hn::Lanes(d);
     const auto vHalf = hn::Set(d, 0.5f);
     const auto vContrast = hn::Set(d, contrast);
     const auto vSat = hn::Set(d, saturation);
-    const auto vKr = hn::Set(d, 0.2126f);
-    const auto vKg = hn::Set(d, 0.7152f);
-    const auto vKb = hn::Set(d, 0.0722f);
+    const auto luma = targetGamutLumaCoeffs(gamut);
+    const auto vKr = hn::Set(d, luma[0]);
+    const auto vKg = hn::Set(d, luma[1]);
+    const auto vKb = hn::Set(d, luma[2]);
 
     size_t i = 0;
     for (; i + lanes <= count; i += lanes) {
@@ -478,7 +485,7 @@ void applyContrastSaturationImpl(RGB* pixels, size_t count, float contrast, floa
                 p.r = (p.r - 0.5f) * contrast + 0.5f;
                 p.g = (p.g - 0.5f) * contrast + 0.5f;
                 p.b = (p.b - 0.5f) * contrast + 0.5f;
-                const float l = 0.2126f * p.r + 0.7152f * p.g + 0.0722f * p.b;
+                const float l = luma[0] * p.r + luma[1] * p.g + luma[2] * p.b;
                 p.r = l + (p.r - l) * saturation;
                 p.g = l + (p.g - l) * saturation;
                 p.b = l + (p.b - l) * saturation;
@@ -500,9 +507,10 @@ HWY_EXPORT(applyLogDecodeAndNeutralDisplayImpl);
 HWY_EXPORT(lerpRgbImpl);
 HWY_EXPORT(applyContrastSaturationImpl);
 
-void applyNeutralDisplay(const RGB* src, RGB* dst, size_t count, bool sceneGamutCompress) noexcept {
+void applyNeutralDisplay(
+    const RGB* src, RGB* dst, size_t count, bool sceneGamutCompress, TargetGamut gamut) noexcept {
     if (!src || !dst || count == 0) return;
-    HWY_DYNAMIC_DISPATCH(applyNeutralDisplayImpl)(src, dst, count, sceneGamutCompress);
+    HWY_DYNAMIC_DISPATCH(applyNeutralDisplayImpl)(src, dst, count, sceneGamutCompress, gamut);
 }
 
 void applySrgbEncode(const RGB* src, RGB* dst, size_t count) noexcept {
@@ -522,9 +530,9 @@ void applyMatrixAndLogEncode(
 }
 
 void applyLogDecodeAndNeutralDisplay(
-    RGB* pixels, size_t count, bool isFLog, bool sceneGamutCompress) noexcept {
+    RGB* pixels, size_t count, bool isFLog, bool sceneGamutCompress, TargetGamut gamut) noexcept {
     if (!pixels || count == 0) return;
-    HWY_DYNAMIC_DISPATCH(applyLogDecodeAndNeutralDisplayImpl)(pixels, count, isFLog, sceneGamutCompress);
+    HWY_DYNAMIC_DISPATCH(applyLogDecodeAndNeutralDisplayImpl)(pixels, count, isFLog, sceneGamutCompress, gamut);
 }
 
 void lerpRgb(const RGB* base, const RGB* work, RGB* dst, size_t count, float strength) noexcept {
@@ -532,9 +540,10 @@ void lerpRgb(const RGB* base, const RGB* work, RGB* dst, size_t count, float str
     HWY_DYNAMIC_DISPATCH(lerpRgbImpl)(base, work, dst, count, strength);
 }
 
-void applyContrastSaturation(RGB* pixels, size_t count, float contrast, float saturation) noexcept {
+void applyContrastSaturation(
+    RGB* pixels, size_t count, float contrast, float saturation, TargetGamut gamut) noexcept {
     if (!pixels || count == 0) return;
-    HWY_DYNAMIC_DISPATCH(applyContrastSaturationImpl)(pixels, count, contrast, saturation);
+    HWY_DYNAMIC_DISPATCH(applyContrastSaturationImpl)(pixels, count, contrast, saturation, gamut);
 }
 
 } // namespace sony2fuji::photo_color_hwy

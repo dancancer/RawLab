@@ -1136,8 +1136,8 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     ExportColorSpace validatedEcs = ExportColorSpace::sRGB;
     if (!exportColorSpaceFromNative(recipe.exportColorSpace, validatedEcs))
         throw std::invalid_argument("Unsupported export color_space");
-    if (validatedEcs != ExportColorSpace::sRGB)
-        throw std::invalid_argument("Export color_space other than srgb is not supported yet");
+    if (recipe.outputFormat == SONY2FUJI_OUTPUT_DNG && validatedEcs != ExportColorSpace::sRGB)
+        throw std::invalid_argument("Export color_space other than srgb is not supported for DNG output");
     const bool requiresV24 = recipe.outputFormat == SONY2FUJI_OUTPUT_TIFF ||
                              recipe.tiffCompression != SONY2FUJI_TIFF_COMPRESSION_DEFLATE ||
                              recipe.exportColorSpace != SONY2FUJI_COLOR_SRGB;
@@ -1282,7 +1282,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
             document["output"]["tiff_compression"] =
                 recipe.tiffCompression == SONY2FUJI_TIFF_COMPRESSION_LZW ? "lzw" : "deflate";
         }
-        document["output"]["color_space"] = "srgb";
+        document["output"]["color_space"] = exportColorSpaceName(validatedEcs);
     }
     if (emittedSchema >= 5)
         document["processing"] = {{"family", "rawlab"}, {"version", static_cast<int>(recipe.processingVersion)},

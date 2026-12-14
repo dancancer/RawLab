@@ -199,3 +199,138 @@ Java_com_rawlab_android_editor_inspection_InspectionNative_nativePointColorPrevi
     env->SetFloatArrayRegion(out, 0, 6, values);
     return env->ExceptionCheck() ? nullptr : out;
 }
+
+namespace {
+
+#define FOCUS_INFO_PARAMS \
+    jboolean available, jint status, jint source, jint focusMode, \
+    jint orientedWidth, jint orientedHeight, \
+    jdouble normX, jdouble normY, jdouble normWidth, jdouble normHeight, \
+    jboolean hasBox, jint exifOrientation, jint rawFlip
+
+sony2fuji_focus_point_info makeFocusPointInfo(FOCUS_INFO_PARAMS) {
+    sony2fuji_focus_point_info info{};
+    info.version = SONY2FUJI_FOCUS_POINT_INFO_VERSION;
+    info.struct_size = sizeof(sony2fuji_focus_point_info);
+    info.available = available ? 1 : 0;
+    info.status = static_cast<sony2fuji_focus_point_status>(status);
+    info.source = static_cast<sony2fuji_focus_point_source>(source);
+    info.focus_mode = static_cast<sony2fuji_focus_mode_kind>(focusMode);
+    info.oriented_source_width = orientedWidth > 0 ? static_cast<uint32_t>(orientedWidth) : 0u;
+    info.oriented_source_height = orientedHeight > 0 ? static_cast<uint32_t>(orientedHeight) : 0u;
+    info.norm_x = normX;
+    info.norm_y = normY;
+    info.norm_width = normWidth;
+    info.norm_height = normHeight;
+    info.has_box = hasBox ? 1 : 0;
+    info.exif_orientation = exifOrientation;
+    info.raw_flip = rawFlip;
+    info.reserved0 = 0u;
+    return info;
+}
+
+jdoubleArray projectionToDoubleArray(JNIEnv* env, const sony2fuji_focus_point_projection& p) {
+    const jdouble values[8] = {
+        static_cast<jdouble>(p.visible),
+        static_cast<jdouble>(p.has_box),
+        p.norm_x,
+        p.norm_y,
+        p.norm_width,
+        p.norm_height,
+        static_cast<jdouble>(p.output_width),
+        static_cast<jdouble>(p.output_height),
+    };
+    jdoubleArray out = env->NewDoubleArray(8);
+    if (!out) return nullptr;
+    env->SetDoubleArrayRegion(out, 0, 8, values);
+    return env->ExceptionCheck() ? nullptr : out;
+}
+
+} // namespace
+
+extern "C" JNIEXPORT jdoubleArray JNICALL
+Java_com_rawlab_android_editor_inspection_InspectionNative_nativeInspectRawFocusPoint(
+    JNIEnv* env, jclass, jstring inputPath) {
+    try {
+        rawlab::jni::UtfChars path(env, inputPath);
+        if (!path.chars || !*path.chars) return nullptr;
+        sony2fuji_focus_point_info info{};
+        info.version = SONY2FUJI_FOCUS_POINT_INFO_VERSION;
+        info.struct_size = sizeof(sony2fuji_focus_point_info);
+        info.reserved0 = 0u;
+        if (sony2fuji_inspect_raw_focus_point(path.chars, &info) != SONY2FUJI_STATUS_OK) {
+            return nullptr;
+        }
+        const jdouble values[13] = {
+            static_cast<jdouble>(info.available),
+            static_cast<jdouble>(info.status),
+            static_cast<jdouble>(info.source),
+            static_cast<jdouble>(info.focus_mode),
+            static_cast<jdouble>(info.oriented_source_width),
+            static_cast<jdouble>(info.oriented_source_height),
+            info.norm_x,
+            info.norm_y,
+            info.norm_width,
+            info.norm_height,
+            static_cast<jdouble>(info.has_box),
+            static_cast<jdouble>(info.exif_orientation),
+            static_cast<jdouble>(info.raw_flip),
+        };
+        jdoubleArray out = env->NewDoubleArray(13);
+        if (!out) return nullptr;
+        env->SetDoubleArrayRegion(out, 0, 13, values);
+        return env->ExceptionCheck() ? nullptr : out;
+    } catch (...) {
+        rawlab::jni::handleSdrException(env, "Not enough memory to inspect focus point");
+    }
+    return nullptr;
+}
+
+extern "C" JNIEXPORT jdoubleArray JNICALL
+Java_com_rawlab_android_editor_inspection_InspectionNative_nativeProjectFocusPoint(
+    JNIEnv* env, jclass, FOCUS_INFO_PARAMS, GEOM_PARAMS) {
+    const auto info = makeFocusPointInfo(
+        available, status, source, focusMode, orientedWidth, orientedHeight,
+        normX, normY, normWidth, normHeight, hasBox, exifOrientation, rawFlip);
+    sony2fuji_geometry_config geom{};
+    sony2fuji_perspective_config persp{};
+    fillGeometryConfigs(cropX, cropY, cropWidth, cropHeight, quarterTurns, flipHorizontal,
+                        flipVertical, straightenDegrees, perspectiveHorizontal, perspectiveVertical, geom, persp);
+    sony2fuji_focus_point_projection proj{};
+    proj.version = SONY2FUJI_FOCUS_POINT_PROJECTION_VERSION;
+    proj.struct_size = sizeof(sony2fuji_focus_point_projection);
+    if (sony2fuji_project_focus_point(&info, &geom, &persp, &proj) != SONY2FUJI_STATUS_OK) {
+        return nullptr;
+    }
+    return projectionToDoubleArray(env, proj);
+}
+
+extern "C" JNIEXPORT jdoubleArray JNICALL
+Java_com_rawlab_android_editor_inspection_InspectionNative_nativeSessionProjectFocusPoint(
+    JNIEnv* env, jclass, jlong sessionId, jstring inputPath, FOCUS_INFO_PARAMS, GEOM_PARAMS) {
+    try {
+        rawlab::jni::UtfChars path(env, inputPath);
+        const auto info = makeFocusPointInfo(
+            available, status, source, focusMode, orientedWidth, orientedHeight,
+            normX, normY, normWidth, normHeight, hasBox, exifOrientation, rawFlip);
+        sony2fuji_geometry_config geom{};
+        sony2fuji_perspective_config persp{};
+        fillGeometryConfigs(cropX, cropY, cropWidth, cropHeight, quarterTurns, flipHorizontal,
+                            flipVertical, straightenDegrees, perspectiveHorizontal, perspectiveVertical, geom, persp);
+        sony2fuji_focus_point_projection proj{};
+        proj.version = SONY2FUJI_FOCUS_POINT_PROJECTION_VERSION;
+        proj.struct_size = sizeof(sony2fuji_focus_point_projection);
+        sony2fuji_status rc = SONY2FUJI_STATUS_PROCESSING_ERROR;
+        if (sessionId != 0) {
+            rawlab::jni::SessionGuard guard(sessionId);
+            rc = sony2fuji_session_project_focus_point(guard.get(), path.chars, &info, &geom, &persp, &proj);
+        } else {
+            rc = sony2fuji_session_project_focus_point(nullptr, path.chars, &info, &geom, &persp, &proj);
+        }
+        if (rc != SONY2FUJI_STATUS_OK) return nullptr;
+        return projectionToDoubleArray(env, proj);
+    } catch (...) {
+        rawlab::jni::handleSdrException(env, "Not enough memory to project focus point");
+    }
+    return nullptr;
+}

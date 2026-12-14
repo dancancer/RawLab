@@ -128,6 +128,7 @@
         <MenuItem Header="{DynamicResource '显示裁切提示'}" Click="ClippingClicked"/>
         <Separator/>
         <MenuItem x:Name="InspectionMonitorMenu" Header="{DynamicResource '取样监视'}" IsCheckable="True" Click="InspectionMonitorClicked"/>
+        <MenuItem x:Name="InspectionFocusPointMenu" Header="{DynamicResource '显示对焦点'}" IsCheckable="True" Click="InspectionFocusPointClicked" AutomationProperties.AutomationId="inspection.focusPoint.menu"/>
         <MenuItem x:Name="InspectionOverlayMenu" Header="{DynamicResource '观察层'}">
           <MenuItem x:Name="MenuOverlayNone" Header="{DynamicResource '关闭观察层'}" IsCheckable="True" IsChecked="True" Click="InspectionOverlayItemClicked" Tag="None"/>
           <MenuItem x:Name="MenuOverlaySketch" Header="{DynamicResource '素描明度'}" IsCheckable="True" Click="InspectionOverlayItemClicked" Tag="SketchLuminance"/>
@@ -181,6 +182,8 @@
                 <MenuItem x:Name="ToolbarInspectionMonitor" Header="{DynamicResource '取样监视'}" IsCheckable="True" Click="InspectionMonitorClicked"/>
                 <MenuItem x:Name="ToolbarInspectionPin" Header="{DynamicResource '点选添加锚点'}" IsCheckable="True" Click="InspectionPinModeClicked"/>
                 <MenuItem x:Name="ToolbarInspectionClear" Header="{DynamicResource '清除锚点'}" Click="InspectionClearAnchorsClicked"/>
+                <Separator/>
+                <MenuItem x:Name="ToolbarInspectionFocusPoint" Header="{DynamicResource '显示对焦点'}" IsCheckable="True" Click="InspectionFocusPointClicked" AutomationProperties.AutomationId="inspection.focusPoint"/>
                 <Separator/>
                 <MenuItem x:Name="ToolbarOverlayNone" Header="{DynamicResource '关闭观察层'}" IsCheckable="True" IsChecked="True" Click="InspectionOverlayItemClicked" Tag="None"/>
                 <MenuItem x:Name="ToolbarOverlaySketch" Header="{DynamicResource '素描明度'}" IsCheckable="True" Click="InspectionOverlayItemClicked" Tag="SketchLuminance"/>
@@ -321,12 +324,20 @@
           <Border x:Name="InfoOverlay" Grid.RowSpan="2" Grid.ColumnSpan="2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14" Background="{DynamicResource OverlaySurface}" CornerRadius="5" Padding="10,7" MaxWidth="380" Visibility="Collapsed" IsHitTestVisible="False">
             <StackPanel><TextBlock x:Name="InfoFileText" FontSize="{DynamicResource EditorBodySize}" TextWrapping="Wrap"/><TextBlock x:Name="InfoCaptureText" FontSize="{DynamicResource EditorBodySize}" Margin="0,4,0,0" TextWrapping="Wrap"/></StackPanel>
           </Border>
-          <Border x:Name="InspectionOverlayChip" Grid.RowSpan="2" Grid.ColumnSpan="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="14" Background="{DynamicResource OverlaySurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="8" Padding="10,5" Visibility="Collapsed" AutomationProperties.AutomationId="inspection.overlay.chip">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <TextBlock x:Name="InspectionOverlayLabel" FontWeight="SemiBold" VerticalAlignment="Center" FontSize="{DynamicResource EditorCaptionSize}"/>
-              <Button Content="{DynamicResource '关闭观察层'}" Click="InspectionOverlayClearClicked" Style="{StaticResource QuietButton}" Padding="6,2" MinHeight="22" Margin="8,0,0,0" FontSize="{DynamicResource EditorCaptionSize}"/>
-            </StackPanel>
-          </Border>
+          <StackPanel Grid.RowSpan="2" Grid.ColumnSpan="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="14">
+            <Border x:Name="InspectionOverlayChip" HorizontalAlignment="Right" Background="{DynamicResource OverlaySurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="8" Padding="10,5" Visibility="Collapsed" AutomationProperties.AutomationId="inspection.overlay.chip">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="InspectionOverlayLabel" FontWeight="SemiBold" VerticalAlignment="Center" FontSize="{DynamicResource EditorCaptionSize}"/>
+                <Button Content="{DynamicResource '关闭观察层'}" Click="InspectionOverlayClearClicked" Style="{StaticResource QuietButton}" Padding="6,2" MinHeight="22" Margin="8,0,0,0" FontSize="{DynamicResource EditorCaptionSize}"/>
+              </StackPanel>
+            </Border>
+            <Border x:Name="FocusPointUnavailableChip" HorizontalAlignment="Right" Background="{DynamicResource OverlaySurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="8" Padding="10,5" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AutomationId="inspection.focusPoint.unavailable">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="⚠" Foreground="#FFD60A" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="{DynamicResource EditorCaptionSize}"/>
+                <TextBlock x:Name="FocusPointUnavailableLabel" FontWeight="SemiBold" VerticalAlignment="Center" FontSize="{DynamicResource EditorCaptionSize}"/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
           <Border x:Name="InspectionHud" Grid.RowSpan="2" Grid.ColumnSpan="2" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="14" Background="{DynamicResource OverlaySurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="8" Padding="10,8" MaxWidth="360" Visibility="Collapsed" AutomationProperties.AutomationId="inspection.hud">
             <StackPanel x:Name="InspectionContent">
               <DockPanel Margin="0,0,0,4">

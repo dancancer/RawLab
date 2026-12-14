@@ -213,7 +213,7 @@ public sealed partial class PhotoCanvas : FrameworkElement
     public event Action? ImageBoundsChanged;
     public event Action? DividerChanged;
     public bool PhotoMargin {get=>photoMargin;set{if(photoMargin==value)return;photoMargin=value;UpdateTransform();}}
-    public bool ShowingBefore {get=>showingBefore;set{showingBefore=value;UpdateComparison();}}
+    public bool ShowingBefore {get=>showingBefore;set{if(showingBefore==value)return;showingBefore=value;DrawInspectionAnchors();UpdateComparison();}}
     internal ImageSource? ImageSource => image;
     internal BitmapSource? MaskSource => mask;
     internal Point? DragPoint => drag;
@@ -232,7 +232,7 @@ public sealed partial class PhotoCanvas : FrameworkElement
     private double divider=.5;
     internal int PreviewLongEdge { get; private set; } = 2000;
     internal event Action<int>? PreviewSizeChanged;
-    public bool ComparisonEnabled { get=>comparisonEnabled; set { comparisonEnabled=value;if(value)CancelHold();UpdateComparison(); } }
+    public bool ComparisonEnabled { get=>comparisonEnabled; set { if(comparisonEnabled==value)return;comparisonEnabled=value;if(value)CancelHold();DrawInspectionAnchors();UpdateComparison(); } }
     public double Divider { get=>divider; set { if(!double.IsFinite(value))throw new ArgumentOutOfRangeException(nameof(value));divider=Math.Clamp(value,0,1);UpdateComparison();DividerChanged?.Invoke(); } }
     public bool ShowClipping { get=>showClipping; set {if(showClipping==value)return;showClipping=value;DrawImages();} }
     public Viewport? Viewport { get => viewport; set { if(viewport!=null) viewport.Changed-=UpdateTransform; viewport=value; if(value!=null)value.Changed+=UpdateTransform;UpdateTransform(); } }

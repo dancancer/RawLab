@@ -96,6 +96,9 @@ public partial class MainWindow
                 previewController.NeutralResult = null;
                 previewController.AcceptedReference = null;
                 ClearReferenceView(evictCache: true);
+                canvasController.ClearFocusPointCache();
+                if (outcome == ViewSourceProbeOutcome.Replaced && canvasController.Inspection.FocusPointOverlayEnabled)
+                    RequestFocusPointInspection();
                 RefreshViewingFrames();
             }
             if ((scheduleOnRecovery || documentController.RenderFailed) &&

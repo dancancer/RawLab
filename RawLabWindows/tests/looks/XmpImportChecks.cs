@@ -336,7 +336,7 @@ public sealed class XmpImportChecks
             Assert.Equal("FallbackStem", stemImported.Name);
 
             // Zero-sidecar invariant in source directory
-            var filesAfter = Directory.GetFiles(sourceDir).Select(Path.GetFileName).Order().ToArray();
+            var filesAfter = Directory.GetFiles(sourceDir).Select(p => Path.GetFileName(p)!).Order().ToArray();
             Assert.Equal(["CompatGuard.cube", "FallbackStem.xmp", "KodakEktar.xmp"], filesAfter);
             Assert.Equal(sourceHashBefore, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(xmpPath))));
         }
@@ -381,7 +381,7 @@ public sealed class XmpImportChecks
             var summary = new AdjustmentSummary(listed.Payload);
             Assert.Equal(7, summary.FieldCount);
 
-            Assert.Equal(["WarmFilm.xmp"], Directory.GetFiles(sourceDir).Select(Path.GetFileName).ToArray());
+            Assert.Equal(["WarmFilm.xmp"], Directory.GetFiles(sourceDir).Select(p => Path.GetFileName(p)!).ToArray());
             Assert.True(xmpBytes.SequenceEqual(File.ReadAllBytes(xmpPath)));
         }
         finally
@@ -672,7 +672,7 @@ public sealed class XmpNativeChecks
             Assert.Equal(LookLibraryError.MissingReference, guardEx.Error);
 
             // Zero-sidecar assertion
-            var filesAfter = Directory.GetFiles(sourceDir).Select(Path.GetFileName).Order().ToArray();
+            var filesAfter = Directory.GetFiles(sourceDir).Select(p => Path.GetFileName(p)!).Order().ToArray();
             Assert.Equal(["BadXXE.xmp", "KodakEktar.xmp", "WarmFilm.xmp"], filesAfter);
             Assert.Equal(paramHashBefore, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(paramPath))));
         }

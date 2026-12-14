@@ -47,6 +47,7 @@ import com.rawlab.android.editor.canvas.PhotoCanvasState
 import com.rawlab.android.editor.canvas.photoViewMargin
 import com.rawlab.android.editor.canvas.rememberPhotoHDRPreview
 import com.rawlab.android.editor.geometry.GeometryCropCanvas
+import com.rawlab.android.editor.inspection.FocusPointProjection
 import com.rawlab.android.editor.inspection.InspectionSessionState
 import com.rawlab.android.photo.PhotoInfo
 import com.rawlab.android.settings.EditSettings
@@ -116,6 +117,7 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
     inspection: InspectionSessionState = InspectionSessionState(),
     onInspectionMove: (Float, Float) -> Unit = { _, _ -> },
     onInspectionAnchorSelect: (Long) -> Unit = {},
+    focusPointProjection: FocusPointProjection? = null,
     wbProbe: WbProbeActions? = null,
     pointColorProbe: PointColorProbeActions? = null,
     isAdjustingSlider: Boolean = false,
@@ -167,6 +169,7 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
                 inspection = if (state.draft?.group == AdjustmentGroup.GEOMETRY) InspectionSessionState() else inspection,
                 onInspectionMove = onInspectionMove,
                 onInspectionAnchorSelect = onInspectionAnchorSelect,
+                focusPointProjection = focusPointProjection.takeIf { state.draft?.group != AdjustmentGroup.GEOMETRY && inspection.focusPointOverlayEnabled },
                 onCanvasTap = { if (state.draft?.group != AdjustmentGroup.GEOMETRY) onCanvasTap() }, onHoldBefore = { onHoldBefore(it && state.draft?.group != AdjustmentGroup.GEOMETRY) },
                 onModeChange = onModeChange, onCompareClose = onCompareClose, viewingEnabled = state.draft?.group != AdjustmentGroup.GEOMETRY && state.controlsEnabled,
                 bottomOverlayInset = comparisonInset, bottomOverlay = {

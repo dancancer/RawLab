@@ -42,8 +42,6 @@ internal static class AbiLayoutChecks
         "sony2fuji_curve_point",
         "sony2fuji_detail_coverage_query_v1",
         "sony2fuji_fast_gpu_query_v1",
-        "sony2fuji_focus_point_info",
-        "sony2fuji_focus_point_projection",
         "sony2fuji_hdr_request_v1",
         "sony2fuji_hdr_request_v2",
         "sony2fuji_hdr_request_v3",
@@ -121,13 +119,11 @@ internal static class AbiLayoutChecks
         "sony2fuji_hdr_render_roi_json",
         "sony2fuji_hdr_roi_source_bounds",
         "sony2fuji_hdr_roi_source_bounds_json",
-        "sony2fuji_inspect_raw_focus_point",
         "sony2fuji_inspect_sdr_jpeg_mpf",
         "sony2fuji_list_dng_embedded_profiles",
         "sony2fuji_preview_lut_compatibility",
         "sony2fuji_probe_camera_input_profile",
         "sony2fuji_process",
-        "sony2fuji_project_focus_point",
         "sony2fuji_pyramid_level",
         "sony2fuji_pyramid_level0_grid",
         "sony2fuji_pyramid_tiles",
@@ -145,7 +141,7 @@ internal static class AbiLayoutChecks
         "sony2fuji_session_inspect_lens_v2",
         "sony2fuji_session_migrate_processing",
         "sony2fuji_session_prepare_ai",
-        "sony2fuji_session_project_focus_point",
+        // "sony2fuji_session_project_focus_point" bound in Native.cs
         // "sony2fuji_session_render_mask_overlay" bound in Native.cs
         "sony2fuji_session_render_rgba16",
         "sony2fuji_session_render_rgba16_with_options",
@@ -321,6 +317,9 @@ internal static class AbiLayoutChecks
             }),
         new("sony2fuji_tiff_compression", typeof(Native.TiffCompression), "SONY2FUJI_TIFF_COMPRESSION_"),
         new("sony2fuji_xmp_kind", typeof(Native.XmpKind), "SONY2FUJI_XMP_KIND_"),
+        new("sony2fuji_focus_point_status", typeof(Native.FocusPointStatus), "SONY2FUJI_FOCUS_POINT_"),
+        new("sony2fuji_focus_point_source", typeof(Native.FocusPointSource), "SONY2FUJI_FOCUS_SOURCE_"),
+        new("sony2fuji_focus_mode_kind", typeof(Native.FocusModeKind), "SONY2FUJI_FOCUS_MODE_"),
     };
 
     private static readonly ConstantMirror[] ConstantMirrors =
@@ -968,6 +967,44 @@ internal static class AbiLayoutChecks
                 ["saturation_pct"] = nameof(Native.InspectionSample.SaturationPct),
                 ["brightness_pct"] = nameof(Native.InspectionSample.BrightnessPct),
                 ["luminance"] = nameof(Native.InspectionSample.Luminance),
+            }),
+        ["sony2fuji_focus_point_info"] = new(
+            typeof(Native.FocusPointInfo),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.FocusPointInfo.Version),
+                ["struct_size"] = nameof(Native.FocusPointInfo.StructSize),
+                ["available"] = nameof(Native.FocusPointInfo.Available),
+                ["status"] = nameof(Native.FocusPointInfo.Status),
+                ["source"] = nameof(Native.FocusPointInfo.Source),
+                ["focus_mode"] = nameof(Native.FocusPointInfo.FocusMode),
+                ["oriented_source_width"] = nameof(Native.FocusPointInfo.OrientedSourceWidth),
+                ["oriented_source_height"] = nameof(Native.FocusPointInfo.OrientedSourceHeight),
+                ["norm_x"] = nameof(Native.FocusPointInfo.NormX),
+                ["norm_y"] = nameof(Native.FocusPointInfo.NormY),
+                ["norm_width"] = nameof(Native.FocusPointInfo.NormWidth),
+                ["norm_height"] = nameof(Native.FocusPointInfo.NormHeight),
+                ["has_box"] = nameof(Native.FocusPointInfo.HasBox),
+                ["exif_orientation"] = nameof(Native.FocusPointInfo.ExifOrientation),
+                ["raw_flip"] = nameof(Native.FocusPointInfo.RawFlip),
+                ["reserved0"] = nameof(Native.FocusPointInfo.Reserved0),
+            }),
+        ["sony2fuji_focus_point_projection"] = new(
+            typeof(Native.FocusPointProjection),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.FocusPointProjection.Version),
+                ["struct_size"] = nameof(Native.FocusPointProjection.StructSize),
+                ["visible"] = nameof(Native.FocusPointProjection.Visible),
+                ["has_box"] = nameof(Native.FocusPointProjection.HasBox),
+                ["norm_x"] = nameof(Native.FocusPointProjection.NormX),
+                ["norm_y"] = nameof(Native.FocusPointProjection.NormY),
+                ["norm_width"] = nameof(Native.FocusPointProjection.NormWidth),
+                ["norm_height"] = nameof(Native.FocusPointProjection.NormHeight),
+                ["output_width"] = nameof(Native.FocusPointProjection.OutputWidth),
+                ["output_height"] = nameof(Native.FocusPointProjection.OutputHeight),
+                ["reserved0"] = nameof(Native.FocusPointProjection.Reserved0),
+                ["reserved1"] = nameof(Native.FocusPointProjection.Reserved1),
             }),
         ["sony2fuji_hdr_look_info_v1"] = new(
             typeof(Native.HDRLookInfo),

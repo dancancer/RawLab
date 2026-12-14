@@ -411,9 +411,6 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
             !validExportColorSpace(state.exportColorSpace)) {
             return RenderStatus::InvalidArgument;
         }
-        if (state.exportColorSpace != ExportColorSpace::sRGB) {
-            return RenderStatus::Unsupported;
-        }
         ValidatedSdrEditState validated;
         if (!state.validateSdr(validated)) {
             return RenderStatus::InvalidArgument;
@@ -602,9 +599,6 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
             if (!validTiffCompression(s.tiffCompression) ||
                 !validExportColorSpace(s.exportColorSpace)) {
                 return RenderStatus::InvalidArgument;
-            }
-            if (s.exportColorSpace != ExportColorSpace::sRGB) {
-                return RenderStatus::Unsupported;
             }
             if (!s.validateSdr(validated)) {
                 return RenderStatus::InvalidArgument;

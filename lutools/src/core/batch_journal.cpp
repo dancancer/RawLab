@@ -331,9 +331,6 @@ void BatchFrozenSettings::validate() const {
     if (!validTiffCompression(tiffCompression) || !validExportColorSpace(exportColorSpace)) {
         throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Invalid frozen TIFF compression or color space");
     }
-    if (exportColorSpace != ExportColorSpace::sRGB) {
-        throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Non-sRGB frozen export color space is unsupported");
-    }
     if (inputSha256.has_value() && !isLowerHex64(*inputSha256)) {
         throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Invalid frozen input_sha256");
     }
@@ -503,9 +500,6 @@ void BatchJob::validate() const {
     }
     if (!validTiffCompression(tiffCompression) || !validExportColorSpace(exportColorSpace)) {
         throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Invalid job TIFF compression or color space");
-    }
-    if (exportColorSpace != ExportColorSpace::sRGB) {
-        throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Non-sRGB job export color space is unsupported");
     }
     if (aiBackend == 0) {
         const bool srcAi = source.is_object() && source.value("settings", Json::object()).value("ai_denoise_enabled", false);

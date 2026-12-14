@@ -113,6 +113,8 @@ internal sealed partial class RenderEngine : IDisposable
     private const int MaxCachedPreviewEntries = 16;
 
     internal delegate int StatisticsAnalyzer(ref Native.Buffer buffer,bool clipping,uint[] bins,out uint shadows,out uint highlights,out Native.Buffer mask);
+    private readonly object sessionHandleLock = new();
+    private bool disposed;
     private Native.Session session = new();
     private readonly ParamsBinaryTlv.SessionCommitTracker commitTracker = new();
     private int gpuMode;
@@ -168,21 +170,48 @@ internal sealed partial class RenderEngine : IDisposable
     public void SetGpuMode(int mode) { var config=new Native.GpuConfig{Version=1,StructSize=12,Mode=mode};Native.Check(Native.sony2fuji_session_set_gpu_config(session,ref config), session);gpuMode=mode; }
     private void RecreateSession()
     {
-        commitTracker.Invalidate();
-        session.Dispose();
-        session = new();
-        try
+        lock (sessionHandleLock)
         {
-            InitializeSession();
-            SetGpuMode(gpuMode);
-            if (cancellationCallback != null && cancellationHandle.IsAllocated)
-                Native.Check(Native.sony2fuji_session_set_cancellation_callback(session, cancellationCallback,
-                    GCHandle.ToIntPtr(cancellationHandle)), session);
-        }
-        catch
-        {
+            if (disposed) throw new ObjectDisposedException(nameof(RenderEngine));
+            commitTracker.Invalidate();
             session.Dispose();
-            throw;
+            session = new();
+            try
+            {
+                InitializeSession();
+                SetGpuMode(gpuMode);
+                if (cancellationCallback != null && cancellationHandle.IsAllocated)
+                    Native.Check(Native.sony2fuji_session_set_cancellation_callback(session, cancellationCallback,
+                        GCHandle.ToIntPtr(cancellationHandle)), session);
+            }
+            catch
+            {
+                session.Dispose();
+                throw;
+            }
+        }
+    }
+
+    internal FocusPointProjection? ProjectFocusPoint(FocusPointInfo info, string? inputPath, GeometrySettings geometry)
+    {
+        lock (sessionHandleLock)
+        {
+            if (disposed || session.IsInvalid || session.IsClosed)
+                return InspectionNative.ProjectFocusPoint(info, geometry);
+            var addedRef = false;
+            try
+            {
+                session.DangerousAddRef(ref addedRef);
+                return InspectionNative.ProjectFocusPoint(session.DangerousGetHandle(), inputPath, info, geometry);
+            }
+            catch (ObjectDisposedException)
+            {
+                return InspectionNative.ProjectFocusPoint(info, geometry);
+            }
+            finally
+            {
+                if (addedRef) session.DangerousRelease();
+            }
         }
     }
     internal void SetCancellation(CancellationToken token)
@@ -212,7 +241,12 @@ internal sealed partial class RenderEngine : IDisposable
         lastGeometryRenderSize = null;
         Native.sony2fuji_release_buffer(ref displayInput);
         inputStamp = null;
-        session.Dispose();
+        lock (sessionHandleLock)
+        {
+            if (disposed) return;
+            disposed = true;
+            session.Dispose();
+        }
     }
     public double AutoExposure(string path, Adjustments settings)
     {

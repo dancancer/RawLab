@@ -40,6 +40,7 @@ void printUsage(const char* programName) {
     std::cout << "  --no-lut               不应用 LUT,输出 sRGB 参考图像\n";
     std::cout << "  --format <fmt>         输出格式: jpeg, png, dng, tiff, tif (默认按扩展名推断)\n";
     std::cout << "  --tiff-compression <c> TIFF 压缩算法: deflate (默认), zip, lzw\n";
+    std::cout << "  --color-space <cs>     导出色彩空间: srgb (默认), display_p3, adobe_rgb, prophoto_rgb\n";
     std::cout << "  -q, --quality <1-100>  JPEG 质量 (默认: 95)\n";
     std::cout << "  --auto-wb              使用自动白平衡\n";
     std::cout << "  --camera-wb            使用相机白平衡 (默认)\n";
@@ -80,7 +81,12 @@ struct Options {
     OutputFormat outputFormat = OutputFormat::JPEG;
     bool hasTiffCompression = false;
     sony2fuji_tiff_compression tiffCompression = SONY2FUJI_TIFF_COMPRESSION_DEFLATE;
+    std::string colorSpace = "srgb";
 };
+
+inline bool isSupportedCliColorSpace(const std::string& cs) {
+    return cs == "srgb" || cs == "display_p3" || cs == "adobe_rgb" || cs == "prophoto_rgb";
+}
 
 bool parseArguments(int argc, char* argv[], Options& options) {
     if (argc < 2) {
@@ -192,6 +198,20 @@ bool parseArguments(int argc, char* argv[], Options& options) {
                 return false;
             }
             options.hasTiffCompression = true;
+        } else if (arg == "--color-space") {
+            if (i + 1 >= argc) {
+                std::cerr << "错误: " << arg << " 需要参数\n";
+                return false;
+            }
+            std::string cs = argv[++i];
+            std::transform(cs.begin(), cs.end(), cs.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (!isSupportedCliColorSpace(cs)) {
+                std::cerr << "错误: 不支持的导出色彩空间 '" << cs
+                          << "' (支持 srgb, display_p3, adobe_rgb, prophoto_rgb)\n";
+                return false;
+            }
+            options.colorSpace = cs;
         } else if (arg == "--no-lut") {
             options.noLut = true;
         } else if (arg[0] != '-') {
@@ -246,7 +266,8 @@ int processRequest(
     sony2fuji_raw_exposure_mode exposureMode,
     bool hasGpuMode,
     sony2fuji_gpu_mode gpuMode,
-    sony2fuji_tiff_compression tiffCompression
+    sony2fuji_tiff_compression tiffCompression,
+    const std::string& colorSpace
 ) {
     sony2fuji_session* session = nullptr;
     auto status = sony2fuji_session_create(&session);
@@ -258,12 +279,20 @@ int processRequest(
         const char* mode = exposureMode == SONY2FUJI_EXPOSURE_PREVIEW ? "preview"
             : exposureMode == SONY2FUJI_EXPOSURE_SENSOR ? "sensor" : "scene";
         std::string recipeJson;
-        if (request.output_format == SONY2FUJI_OUTPUT_TIFF) {
-            const char* compStr = tiffCompression == SONY2FUJI_TIFF_COMPRESSION_LZW ? "lzw" : "deflate";
+        if (request.output_format == SONY2FUJI_OUTPUT_TIFF || colorSpace != "srgb") {
+            const char* fmtStr = request.output_format == SONY2FUJI_OUTPUT_TIFF ? "tiff"
+                : request.output_format == SONY2FUJI_OUTPUT_PNG ? "png"
+                : request.output_format == SONY2FUJI_OUTPUT_DNG ? "dng" : "jpeg";
+            const char* csStr = colorSpace.c_str();
+            std::string compField;
+            if (request.output_format == SONY2FUJI_OUTPUT_TIFF) {
+                const char* compStr = tiffCompression == SONY2FUJI_TIFF_COMPRESSION_LZW ? "lzw" : "deflate";
+                compField = std::string(R"(,"tiff_compression":")") + compStr + "\"";
+            }
             recipeJson = std::string(
                 R"({"schema_version":24,"processing":{"family":"rawlab","version":4,"quality":"standard"},"input":{"path":"cli.arw","type":"raw"},"edits":{"exposure":{"mode":")") +
-                mode + R"("}},"output":{"path":"cli.tif","format":"tiff","tiff_compression":")" +
-                compStr + R"(","color_space":"srgb"}})";
+                mode + R"("}},"output":{"path":"cli.out","format":")" + fmtStr + "\"" + compField +
+                R"(,"color_space":")" + csStr + R"("}})";
         } else {
             recipeJson = std::string(
                 R"({"schema_version":5,"processing":{"family":"rawlab","version":1,"quality":"standard"},"input":{"path":"cli.arw","type":"raw"},"edits":{"exposure":{"mode":")") +
@@ -299,7 +328,7 @@ static int runMain(int argc, char* argv[]) {
         if (arg == "-o" || arg == "--output" || arg == "-l" || arg == "--lut" ||
             arg == "-q" || arg == "--quality" || arg == "--raw-exposure" || arg == "--gpu" ||
             arg == "--exposure" || arg == "--brightness" ||
-            arg == "--format" || arg == "--tiff-compression") {
+            arg == "--format" || arg == "--tiff-compression" || arg == "--color-space") {
             if (i + 1 < argc) ++i;
         }
     }
@@ -331,6 +360,10 @@ static int runMain(int argc, char* argv[]) {
         std::cerr << "错误: --tiff-compression 仅适用于 TIFF 输出\n";
         return 1;
     }
+    if (options.colorSpace != "srgb" && resolvedFormat == OutputFormat::DNG) {
+        std::cerr << "错误: --color-space 仅支持 jpeg, png, tiff 输出\n";
+        return 1;
+    }
     switch (resolvedFormat) {
         case OutputFormat::JPEG: request.output_format = SONY2FUJI_OUTPUT_JPEG; break;
         case OutputFormat::PNG: request.output_format = SONY2FUJI_OUTPUT_PNG; break;
@@ -338,7 +371,7 @@ static int runMain(int argc, char* argv[]) {
         case OutputFormat::TIFF: request.output_format = SONY2FUJI_OUTPUT_TIFF; break;
     }
     request.jpeg_quality = options.quality;
-    return processRequest(request, options.rawExposure, options.hasGpuMode, options.gpuMode, options.tiffCompression);
+    return processRequest(request, options.rawExposure, options.hasGpuMode, options.gpuMode, options.tiffCompression, options.colorSpace);
 }
 
 #if defined(_WIN32)

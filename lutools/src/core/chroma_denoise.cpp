@@ -1,4 +1,5 @@
 #include "chroma_denoise.h"
+#include "core/photo_gamut.h"
 #include "gpu/denoise.h"
 
 #if defined(SONY2FUJI_ENABLE_CHROMA_DENOISE)
@@ -83,12 +84,76 @@ bool periodic(const cv::Mat& residual) {
     return peak/std::max(total,1e-12) > .35;
 }
 
-NoiseProfile estimate(const cv::Mat& lab, bool rgbInput = false) {
+void convertTargetRgbToLabUnclamped(cv::Mat& rgb, sony2fuji::TargetGamut gamut) noexcept {
+    const auto m = sony2fuji::targetGamutToXyzD65NormMatrix(gamut);
+    constexpr float kEps = 0.008856f;
+    constexpr float kKappa = 7.787f;
+    constexpr float kOff = 16.0f / 116.0f;
+    for (int y = 0; y < rgb.rows; ++y) {
+        auto* row = rgb.ptr<cv::Vec3f>(y);
+        for (int x = 0; x < rgb.cols; ++x) {
+            const float r = sony2fuji::decodeSrgbWorkingTrc(row[x][0]);
+            const float g = sony2fuji::decodeSrgbWorkingTrc(row[x][1]);
+            const float b = sony2fuji::decodeSrgbWorkingTrc(row[x][2]);
+            const float X = m[0][0] * r + m[0][1] * g + m[0][2] * b;
+            const float Y = m[1][0] * r + m[1][1] * g + m[1][2] * b;
+            const float Z = m[2][0] * r + m[2][1] * g + m[2][2] * b;
+            const float fX = X > kEps ? std::cbrt(X) : (kKappa * X + kOff);
+            const float fY = Y > kEps ? std::cbrt(Y) : (kKappa * Y + kOff);
+            const float fZ = Z > kEps ? std::cbrt(Z) : (kKappa * Z + kOff);
+            const float L = Y > kEps ? (116.0f * fY - 16.0f) : (903.3f * Y);
+            const float A = 500.0f * (fX - fY);
+            const float B = 200.0f * (fY - fZ);
+            row[x] = cv::Vec3f(L, A, B);
+        }
+    }
+}
+
+void convertLabToTargetRgbUnclamped(cv::Mat& lab, sony2fuji::TargetGamut gamut) noexcept {
+    const auto m = sony2fuji::xyzD65NormToTargetGamutMatrix(gamut);
+    constexpr float kThresh = 6.0f / 29.0f;
+    constexpr float kKappa = 7.787f;
+    constexpr float kOff = 16.0f / 116.0f;
+    for (int y = 0; y < lab.rows; ++y) {
+        auto* row = lab.ptr<cv::Vec3f>(y);
+        for (int x = 0; x < lab.cols; ++x) {
+            const float li = row[x][0];
+            const float ai = row[x][1];
+            const float bi = row[x][2];
+            float yNorm = 0.0f, fy = 0.0f;
+            if (li <= 8.0f) {
+                yNorm = li / 903.3f;
+                fy = kKappa * yNorm + kOff;
+            } else {
+                fy = (li + 16.0f) / 116.0f;
+                yNorm = fy * fy * fy;
+            }
+            const float fx = ai / 500.0f + fy;
+            const float fz = fy - bi / 200.0f;
+            const float xNorm = fx <= kThresh ? ((fx - kOff) / kKappa) : (fx * fx * fx);
+            const float zNorm = fz <= kThresh ? ((fz - kOff) / kKappa) : (fz * fz * fz);
+            const float r = m[0][0] * xNorm + m[0][1] * yNorm + m[0][2] * zNorm;
+            const float g = m[1][0] * xNorm + m[1][1] * yNorm + m[1][2] * zNorm;
+            const float b = m[2][0] * xNorm + m[2][1] * yNorm + m[2][2] * zNorm;
+            row[x] = cv::Vec3f(
+                sony2fuji::encodeSrgbWorkingTrc(r),
+                sony2fuji::encodeSrgbWorkingTrc(g),
+                sony2fuji::encodeSrgbWorkingTrc(b));
+        }
+    }
+}
+
+NoiseProfile estimate(const cv::Mat& lab, bool rgbInput = false,
+                      sony2fuji::TargetGamut gamut = sony2fuji::TargetGamut::sRGB,
+                      bool useOpenCvSrgb = true) {
     std::vector<TileNoise> tiles;
     int total = 0;
     for (int y : positions(lab.rows)) for (int x : positions(lab.cols)) {
         cv::Mat patch = lab(cv::Rect(x,y,std::min(64,lab.cols-x),std::min(64,lab.rows-y))).clone();
-        if (rgbInput) cv::cvtColor(patch,patch,cv::COLOR_RGB2Lab);
+        if (rgbInput) {
+            if (useOpenCvSrgb) cv::cvtColor(patch,patch,cv::COLOR_RGB2Lab);
+            else convertTargetRgbToLabUnclamped(patch, gamut);
+        }
         if (std::min(patch.rows,patch.cols) < 16) continue;
         ++total;
         cv::Vec3f sigma;
@@ -328,7 +393,7 @@ bool chromaDenoiseAvailable() {
 #endif
 }
 
-ErrorCode applyChromaDenoise(ImageData& image, int mode, ChromaDenoiseDiagnostics* diagnostics, GpuMode gpuMode) {
+ErrorCode applyChromaDenoise(ImageData& image, int mode, ChromaDenoiseDiagnostics* diagnostics, GpuMode gpuMode, ExportColorSpace colorSpace, bool allowUnbounded) {
     if (diagnostics) *diagnostics = {};
     if (mode < 0 || mode > 2) return ErrorCode::InvalidFormat;
     if (mode == 0) return ErrorCode::Success;
@@ -338,7 +403,15 @@ ErrorCode applyChromaDenoise(ImageData& image, int mode, ChromaDenoiseDiagnostic
     static_assert(sizeof(RGB) == 3*sizeof(float));
     cv::Mat rgb(image.height,image.width,CV_32FC3,image.pixels.data()), lab;
     if (!cv::checkRange(rgb)) return ErrorCode::InvalidFormat;
-    cv::cvtColor(rgb,lab,cv::COLOR_RGB2Lab);
+    const TargetGamut gamut = targetGamutFromExportColorSpace(colorSpace);
+    const bool preserveUnbounded = allowUnbounded || (gamut != TargetGamut::sRGB);
+    const bool useOpenCvSrgb = !preserveUnbounded;
+    if (useOpenCvSrgb) {
+        cv::cvtColor(rgb,lab,cv::COLOR_RGB2Lab);
+    } else {
+        lab = rgb.clone();
+        convertTargetRgbToLabUnclamped(lab, gamut);
+    }
     const auto noise = estimate(lab);
     if (diagnostics) { diagnostics->flatTiles = noise.tiles; diagnostics->confidence = noise.confidence; }
     if (noise.confidence == 0) return ErrorCode::Success;
@@ -350,18 +423,25 @@ ErrorCode applyChromaDenoise(ImageData& image, int mode, ChromaDenoiseDiagnostic
             : failure.failure == GpuFailureKind::OutOfMemory ? ErrorCode::OutOfMemory
             : ErrorCode::ProcessingError;
     }
-    cv::cvtColor(lab,rgb,cv::COLOR_Lab2RGB);
+    if (useOpenCvSrgb) {
+        cv::cvtColor(lab,rgb,cv::COLOR_Lab2RGB);
+    } else {
+        convertLabToTargetRgbUnclamped(lab, gamut);
+        lab.copyTo(rgb);
+    }
     if (diagnostics) { diagnostics->applied = true; diagnostics->gpuUsed = gpuUsed; }
     return ErrorCode::Success;
 #else
     (void)image;
     (void)gpuMode;
+    (void)colorSpace;
+    (void)allowUnbounded;
     return ErrorCode::InvalidFormat;
 #endif
 }
 
 // 只用于调用方拥有、失败后可丢弃的工作图；公开入口保留失败不修改输入的语义。
-ErrorCode applyChromaDenoiseWorking(ImageData& image, int mode, ChromaDenoiseDiagnostics* diagnostics, GpuMode gpuMode) {
+ErrorCode applyChromaDenoiseWorking(ImageData& image, int mode, ChromaDenoiseDiagnostics* diagnostics, GpuMode gpuMode, ExportColorSpace colorSpace, bool allowUnbounded) {
     if (diagnostics) *diagnostics = {};
     if (mode < 0 || mode > 2) return ErrorCode::InvalidFormat;
     if (mode == 0) return ErrorCode::Success;
@@ -370,19 +450,28 @@ ErrorCode applyChromaDenoiseWorking(ImageData& image, int mode, ChromaDenoiseDia
         return ErrorCode::InvalidFormat;
     cv::Mat pixels(image.height, image.width, CV_32FC3, image.pixels.data());
     if (!cv::checkRange(pixels)) return ErrorCode::InvalidFormat;
-    const auto noise = estimate(pixels, true);
+    const TargetGamut gamut = targetGamutFromExportColorSpace(colorSpace);
+    const bool preserveUnbounded = allowUnbounded || (gamut != TargetGamut::sRGB);
+    const bool useOpenCvSrgb = !preserveUnbounded;
+    const auto noise = estimate(pixels, true, gamut, useOpenCvSrgb);
     if (diagnostics) { diagnostics->flatTiles = noise.tiles; diagnostics->confidence = noise.confidence; }
     if (noise.confidence == 0) return ErrorCode::Success;
     try {
-        const auto convertRows = [&](int conversion) {
+        const auto convertRows = [&](bool toLab) {
             for (int y = 0; y < pixels.rows; y += 64) {
                 auto rows = pixels.rowRange(y, std::min(pixels.rows, y + 64));
-                cv::Mat converted;
-                cv::cvtColor(rows, converted, conversion);
-                converted.copyTo(rows);
+                if (useOpenCvSrgb) {
+                    cv::Mat converted;
+                    cv::cvtColor(rows, converted, toLab ? cv::COLOR_RGB2Lab : cv::COLOR_Lab2RGB);
+                    converted.copyTo(rows);
+                } else if (toLab) {
+                    convertTargetRgbToLabUnclamped(rows, gamut);
+                } else {
+                    convertLabToTargetRgbUnclamped(rows, gamut);
+                }
             }
         };
-        convertRows(cv::COLOR_RGB2Lab);
+        convertRows(true);
         std::array<cv::Mat, 2> guides, corrections;
         if (mode == 2) {
             for (int i = 0; i < 2; ++i) {
@@ -429,7 +518,7 @@ ErrorCode applyChromaDenoiseWorking(ImageData& image, int mode, ChromaDenoiseDia
                 pixel[1] = corrected[0]; pixel[2] = corrected[1];
             }
         }
-        convertRows(cv::COLOR_Lab2RGB);
+        convertRows(false);
         if (diagnostics) { diagnostics->applied = true; diagnostics->gpuUsed = gpuUsed; }
         return ErrorCode::Success;
     } catch (const ChromaGpuFailure& failure) {
@@ -443,7 +532,7 @@ ErrorCode applyChromaDenoiseWorking(ImageData& image, int mode, ChromaDenoiseDia
         return error.code == cv::Error::StsNoMem ? ErrorCode::OutOfMemory : ErrorCode::ProcessingError;
     }
 #else
-    (void)image; (void)gpuMode;
+    (void)image; (void)gpuMode; (void)colorSpace; (void)allowUnbounded;
     return ErrorCode::InvalidFormat;
 #endif
 }
