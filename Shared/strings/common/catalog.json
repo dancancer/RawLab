@@ -1295,6 +1295,14 @@
     "ja": "CPUのみ",
     "zh-Hans": "仅 CPU"
   },
+  "仅 RAW 照片支持对焦点显示": {
+    "de": "Fokuspunkt-Anzeige wird nur für RAW-Fotos unterstützt",
+    "en": "Focus Point Display Is Only Supported for RAW Photos",
+    "es": "La visualización del punto de enfoque solo es compatible con fotos RAW",
+    "fr": "L’affichage du point AF est uniquement pris en charge pour les photos RAW",
+    "ja": "フォーカスポイント表示は RAW 写真のみ対応しています",
+    "zh-Hans": "仅 RAW 照片支持对焦点显示"
+  },
   "仅 RAW 照片支持镜头校正。": {
     "de": "Die Objektivkorrektur ist nur für RAW-Fotos verfügbar.",
     "en": "Lens correction is available only for RAW photos.",
@@ -3422,6 +3430,54 @@
     "fr": "Mode de mise au point",
     "ja": "フォーカスモード",
     "zh-Hans": "对焦模式"
+  },
+  "对焦点": {
+    "de": "Fokuspunkt",
+    "en": "Focus Point",
+    "es": "Punto de enfoque",
+    "fr": "Point de mise au point",
+    "ja": "フォーカスポイント",
+    "zh-Hans": "对焦点"
+  },
+  "对焦点不可用": {
+    "de": "Fokuspunkt nicht verfügbar",
+    "en": "Focus Point Unavailable",
+    "es": "Punto de enfoque no disponible",
+    "fr": "Point AF indisponible",
+    "ja": "フォーカスポイントを利用できません",
+    "zh-Hans": "对焦点不可用"
+  },
+  "对焦点不可用：手动对焦": {
+    "de": "Fokuspunkt nicht verfügbar: Manueller Fokus",
+    "en": "Focus Point Unavailable: Manual Focus",
+    "es": "Punto de enfoque no disponible: enfoque manual",
+    "fr": "Point AF indisponible : mise au point manuelle",
+    "ja": "フォーカスポイントを利用できません：マニュアルフォーカス",
+    "zh-Hans": "对焦点不可用：手动对焦"
+  },
+  "对焦点不可用：无对焦元数据": {
+    "de": "Fokuspunkt nicht verfügbar: Keine AF-Metadaten",
+    "en": "Focus Point Unavailable: No AF Metadata",
+    "es": "Punto de enfoque no disponible: sin metadatos AF",
+    "fr": "Point AF indisponible : aucune métadonnée AF",
+    "ja": "フォーカスポイントを利用できません：AFメタデータなし",
+    "zh-Hans": "对焦点不可用：无对焦元数据"
+  },
+  "对焦点不可用：暂不支持该机型的对焦点格式": {
+    "de": "Fokuspunkt nicht verfügbar: Kameraformat nicht unterstützt",
+    "en": "Focus Point Unavailable: Unsupported Camera Format",
+    "es": "Punto de enfoque no disponible: formato de cámara no compatible",
+    "fr": "Point AF indisponible : format d’appareil non pris en charge",
+    "ja": "フォーカスポイントを利用できません：この機種の形式は未対応です",
+    "zh-Hans": "对焦点不可用：暂不支持该机型的对焦点格式"
+  },
+  "对焦点已位于裁切区域外": {
+    "de": "Fokuspunkt außerhalb des Beschnitts",
+    "en": "Focus Point Outside Crop Area",
+    "es": "El punto de enfoque está fuera del recorte",
+    "fr": "Point AF hors de la zone de recadrage",
+    "ja": "フォーカスポイントは切り抜き範囲外にあります",
+    "zh-Hans": "对焦点已位于裁切区域外"
   },
   "对照参考图（可选）": {
     "de": "Mit einem Referenzbild vergleichen (optional)",
@@ -6366,6 +6422,14 @@
     "fr": "Afficher le mot de passe",
     "ja": "パスワードを表示",
     "zh-Hans": "显示密码"
+  },
+  "显示对焦点": {
+    "de": "Fokuspunkt anzeigen",
+    "en": "Show Focus Point",
+    "es": "Mostrar punto de enfoque",
+    "fr": "Afficher le point AF",
+    "ja": "フォーカスポイントを表示",
+    "zh-Hans": "显示对焦点"
   },
   "显示成片": {
     "de": "Exportiertes Foto anzeigen",

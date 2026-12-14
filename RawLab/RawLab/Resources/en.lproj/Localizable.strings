@@ -145,6 +145,7 @@
 "亮度降噪" = "Luma Noise Reduction";
 "亮部" = "Lights";
 "亮部羽化" = "High Feather";
+"仅 RAW 照片支持对焦点显示" = "Focus Point Display Is Only Supported for RAW Photos";
 "仅 RAW 照片支持镜头校正。" = "Lens correction is available only for RAW photos.";
 "仅作用于明度" = "Luminosity Only";
 "仅在暗角强度为负值时可用。" = "Available only when vignette intensity is negative.";
@@ -401,6 +402,12 @@
 "对比调整前与调整后" = "Compare Before & After";
 "对焦区域" = "Focus area";
 "对焦模式" = "Focus mode";
+"对焦点" = "Focus Point";
+"对焦点不可用" = "Focus Point Unavailable";
+"对焦点不可用：手动对焦" = "Focus Point Unavailable: Manual Focus";
+"对焦点不可用：无对焦元数据" = "Focus Point Unavailable: No AF Metadata";
+"对焦点不可用：暂不支持该机型的对焦点格式" = "Focus Point Unavailable: Unsupported Camera Format";
+"对焦点已位于裁切区域外" = "Focus Point Outside Crop Area";
 "对照参考图（可选）" = "Compare with a reference image (optional)";
 "导入 %@ 个文件" = "Import %@ files";
 "导入外观" = "Import Look";
@@ -753,6 +760,7 @@
 "明暗" = "Tone";
 "显示图像" = "Display image";
 "显示密码" = "Show password";
+"显示对焦点" = "Show Focus Point";
 "智能修图助手（v0.18 预留）" = "Smart Editing Assistant (Reserved for v0.18)";
 "智能助手" = "Smart Assistant";
 "暂停联机" = "Pause tethering";

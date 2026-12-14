@@ -169,6 +169,7 @@
 "亮部" = "Tons clairs";
 "亮部羽化" = "Contour progressif haut";
 "仅 CPU" = "CPU uniquement";
+"仅 RAW 照片支持对焦点显示" = "L’affichage du point AF est uniquement pris en charge pour les photos RAW";
 "仅 RAW 照片支持镜头校正。" = "La correction de l’objectif est réservée aux photos RAW.";
 "仅作用于明度" = "Luminance uniquement";
 "仅包含此目录中的 RAW，不包含子目录。" = "Seuls les RAW de ce dossier sont inclus, pas ceux des sous-dossiers.";
@@ -420,6 +421,12 @@
 "对比当前文件夹照片" = "Comparer avec une photo du dossier";
 "对比方式" = "Mode de comparaison";
 "对比调整前与调整后" = "Comparer avant et après";
+"对焦点" = "Point de mise au point";
+"对焦点不可用" = "Point AF indisponible";
+"对焦点不可用：手动对焦" = "Point AF indisponible : mise au point manuelle";
+"对焦点不可用：无对焦元数据" = "Point AF indisponible : aucune métadonnée AF";
+"对焦点不可用：暂不支持该机型的对焦点格式" = "Point AF indisponible : format d’appareil non pris en charge";
+"对焦点已位于裁切区域外" = "Point AF hors de la zone de recadrage";
 "对照参考图（可选）" = "Comparer à une image de référence (facultatif)";
 "导入外观" = "Importer un look";
 "导入外观…" = "Importer un look…";
@@ -775,6 +782,7 @@
 "显示 %@" = "Affichage de %@";
 "显示/隐藏洋红蒙版叠加 (O)" = "Afficher/Masquer l’incrustation magenta du masque (O)";
 "显示图像" = "Image affichée";
+"显示对焦点" = "Afficher le point AF";
 "显示成片" = "Afficher la photo exportée";
 "显示或收起文件树" = "Afficher ou masquer l’arborescence des fichiers";
 "显示裁切提示" = "Afficher les alertes d'écrêtage";

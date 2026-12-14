@@ -619,6 +619,10 @@
       "formats": [],
       "source": "亮部羽化"
     },
+    "仅 RAW 照片支持对焦点显示": {
+      "formats": [],
+      "source": "仅 RAW 照片支持对焦点显示"
+    },
     "仅 RAW 照片支持镜头校正。": {
       "formats": [],
       "source": "仅 RAW 照片支持镜头校正。"
@@ -1671,6 +1675,30 @@
     "对焦模式": {
       "formats": [],
       "source": "对焦模式"
+    },
+    "对焦点": {
+      "formats": [],
+      "source": "对焦点"
+    },
+    "对焦点不可用": {
+      "formats": [],
+      "source": "对焦点不可用"
+    },
+    "对焦点不可用：手动对焦": {
+      "formats": [],
+      "source": "对焦点不可用：手动对焦"
+    },
+    "对焦点不可用：无对焦元数据": {
+      "formats": [],
+      "source": "对焦点不可用：无对焦元数据"
+    },
+    "对焦点不可用：暂不支持该机型的对焦点格式": {
+      "formats": [],
+      "source": "对焦点不可用：暂不支持该机型的对焦点格式"
+    },
+    "对焦点已位于裁切区域外": {
+      "formats": [],
+      "source": "对焦点已位于裁切区域外"
     },
     "对照参考图（可选）": {
       "formats": [],
@@ -3174,6 +3202,10 @@
     "显示密码": {
       "formats": [],
       "source": "显示密码"
+    },
+    "显示对焦点": {
+      "formats": [],
+      "source": "显示对焦点"
     },
     "智能修图助手（v0.18 预留）": {
       "formats": [],
@@ -6125,6 +6157,14 @@
       "ja": "画像が読み込まれていません。",
       "zh-Hans": "尚未载入图片。"
     },
+    "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。": {
+      "de": "Pro-Voreinstellungen bieten Echtzeit-Vollbildvorschau; für den Export ist eine Offline-Lizenz für RawLab Analog Pro erforderlich.",
+      "en": "Pro presets include real-time full-frame preview; exporting requires an offline RawLab Analog Pro license.",
+      "es": "Los ajustes Pro incluyen vista previa en tiempo real; exportar requiere una licencia sin conexión de RawLab Analog Pro.",
+      "fr": "Les préréglages Pro offrent un aperçu plein cadre en temps réel ; l'exportation nécessite une licence hors ligne RawLab Analog Pro.",
+      "ja": "Pro プリセットはリアルタイムのフルサイズプレビューに対応しています。書き出しには RawLab Analog Pro オフラインライセンスが必要です。",
+      "zh-Hans": "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。"
+    },
     "Raster decode failed.": {
       "de": "Rasterdekodierung fehlgeschlagen.",
       "en": "Raster Decode Failed.",
@@ -6132,6 +6172,14 @@
       "fr": "Échec du décodage de l’image raster.",
       "ja": "ラスターのデコードに失敗しました。",
       "zh-Hans": "普通图片解码失败。"
+    },
+    "RawLab Analog 授权": {
+      "de": "RawLab Analog-Lizenz",
+      "en": "RawLab Analog License",
+      "es": "Licencia de RawLab Analog",
+      "fr": "Licence RawLab Analog",
+      "ja": "RawLab Analog ライセンス",
+      "zh-Hans": "RawLab Analog 授权"
     },
     "RawLab 内的相机原件": {
       "de": "Kameraoriginale in RawLab",
@@ -6332,6 +6380,14 @@
       "fr": "Vérifiez le brouillon et les réglages enregistrés de chaque photo, puis confirmez pour figer la tâche.",
       "ja": "各写真の下書きと保存済みの調整を確認してから、タスクを確定してください。",
       "zh-Hans": "先检查每张照片的草稿和已保存调整，再确认冻结任务。"
+    },
+    "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部预设均支持实时预览。粘贴您的离线授权码（RLA1-...）即可本地解锁全量导出。": {
+      "de": "Die kostenlose Version umfasst unbegrenzten Export für Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 und Tri-X 400 sowie Live-Vorschau für alle anderen Voreinstellungen. Fügen Sie Ihren Offline-Lizenzschlüssel (RLA1-...) ein, um den vollständigen Export lokal freizuschalten.",
+      "en": "The free sampler includes unlimited export for Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160, and Tri-X 400, plus live preview for all other presets. Paste your offline license key (RLA1-...) to unlock full export locally.",
+      "es": "La edición gratuita incluye exportación ilimitada para Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 y Tri-X 400, y vista previa en vivo para el resto. Pega tu clave sin conexión (RLA1-...) para desbloquear la exportación completa localmente.",
+      "fr": "L'édition gratuite inclut l'exportation illimitée pour Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 et Tri-X 400, et l'aperçu en direct pour tous les autres préréglages. Collez votre clé hors ligne (RLA1-...) pour débloquer localement l'exportation complète.",
+      "ja": "無料体験版では Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160、Tri-X 400 を無制限に書き出しでき、その他すべてのプリセットもリアルタイムプレビュー可能です。オフラインライセンスキー（RLA1-...）を貼り付けるとローカルで全書き出しが解除されます。",
+      "zh-Hans": "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部预设均支持实时预览。粘贴您的离线授权码（RLA1-...）即可本地解锁全量导出。"
     },
     "全部清除": {
       "de": "Alle löschen",
@@ -6629,6 +6685,14 @@
       "ja": "処理済み {0} / {1}",
       "zh-Hans": "已处理 {0} / {1}"
     },
+    "已接管传统外观渲染，关闭后将自动恢复原外观。": {
+      "de": "Übernimmt das klassische Look-Rendering; beim Deaktivieren wird der vorherige Look wiederhergestellt.",
+      "en": "Replaces legacy Look rendering while active; disabling restores your previous Look.",
+      "es": "Reemplaza el Look tradicional mientras está activo; al desactivarlo se restaurará el Look anterior.",
+      "fr": "Remplace le rendu du Look classique ; la désactivation restaure le Look précédent.",
+      "ja": "有効中は従来のルック描画を引き継ぎます。オフにすると元のルックへ復帰します。",
+      "zh-Hans": "已接管传统外观渲染，关闭后将自动恢复原外观。"
+    },
     "已获取相机 Wi-Fi 信息": {
       "de": "Kamera-Wi-Fi-Daten abgerufen",
       "en": "Camera Wi-Fi Credentials Ready",
@@ -6660,6 +6724,14 @@
       "fr": "Appliquer le brouillon et continuer",
       "ja": "下書きを適用して続行",
       "zh-Hans": "应用草稿并继续"
+    },
+    "当前状态": {
+      "de": "Aktueller Status",
+      "en": "Current Status",
+      "es": "Estado actual",
+      "fr": "État actuel",
+      "ja": "現在の状態",
+      "zh-Hans": "当前状态"
     },
     "当前画笔笔触已达上限。": {
       "de": "Maximale Anzahl an Pinselstrichen für diese Maske erreicht.",
@@ -6781,6 +6853,14 @@
       "ja": "写真に保存された結果を確認するためアクセスを許可",
       "zh-Hans": "授权核对相册中的保存结果"
     },
+    "授权状态": {
+      "de": "Lizenzstatus",
+      "en": "License Status",
+      "es": "Estado de licencia",
+      "fr": "État de la licence",
+      "ja": "ライセンス状態",
+      "zh-Hans": "授权状态"
+    },
     "放弃此任务？已保存的照片会保留。": {
       "de": "Aufgabe verwerfen? Gespeicherte Fotos bleiben erhalten.",
       "en": "Discard this task? Saved photos will be kept.",
@@ -6828,6 +6908,14 @@
       "fr": "Option 2 : Réveiller via Bluetooth et obtenir le mot de passe",
       "ja": "方法 2：Bluetooth で起動してパスワードを取得",
       "zh-Hans": "方式二：蓝牙唤醒并获取密码"
+    },
+    "无印片": {
+      "de": "Kein Kopierpapier",
+      "en": "No Print",
+      "es": "Sin papel",
+      "fr": "Sans tirage",
+      "ja": "プリントなし",
+      "zh-Hans": "无印片"
     },
     "无法保存照片，请在系统设置中允许 RawLab 添加照片。": {
       "de": "Fotos können nicht gespeichert werden. Erlauben Sie RawLab in den Systemeinstellungen, Fotos hinzuzufügen.",
@@ -7197,6 +7285,14 @@
       "ja": "ストロークを消去",
       "zh-Hans": "清空笔触"
     },
+    "滤镜": {
+      "de": "Filter",
+      "en": "Filter",
+      "es": "Filtro",
+      "fr": "Filtre",
+      "ja": "フィルター",
+      "zh-Hans": "滤镜"
+    },
     "点击“新建蒙版”添加渐变、画笔或范围选区，对局部区域进行独立调色。": {
       "de": "Tippe auf „Neue Maske“, um Verläufe, Pinsel oder Bereichsmasken hinzuzufügen.",
       "en": "Tap “New Mask” to add a gradient, brush, or range selection for local adjustments.",
@@ -7309,6 +7405,22 @@
       "ja": "書き出したカメラ原本をクリーンアップしますか？クリーンアップ後、これらの原本はアプリ内で開けなくなります。書き出した写真には影響しません。",
       "zh-Hans": "确认清理已导出的相机原件？清理后这些原件无法在应用内打开，已导出的照片不受影响。"
     },
+    "等效焦距：{0}mm（手动）": {
+      "de": "35-mm-Brennweite: {0}mm (Manuell)",
+      "en": "35mm Equiv. Focal: {0}mm (Manual)",
+      "es": "Focal eq. 35 mm: {0}mm (Manual)",
+      "fr": "Focale éq. 35 mm : {0}mm (Manuel)",
+      "ja": "35mm換算焦点距離：{0}mm（手動）",
+      "zh-Hans": "等效焦距：{0}mm（手动）"
+    },
+    "等效焦距：自动 EXIF（默认 50mm）": {
+      "de": "35-mm-Brennweite: Auto-EXIF (50 mm Standard)",
+      "en": "35mm Equiv. Focal: Auto EXIF (50mm default)",
+      "es": "Focal eq. 35 mm: EXIF auto (50 mm predeterminado)",
+      "fr": "Focale éq. 35 mm : EXIF auto (50 mm par défaut)",
+      "ja": "35mm換算焦点距離：自動 EXIF（既定 50mm）",
+      "zh-Hans": "等效焦距：自动 EXIF（默认 50mm）"
+    },
     "系统权限设置": {
       "de": "Systemberechtigungen",
       "en": "System permission settings",
@@ -7340,6 +7452,14 @@
       "fr": "Contour progressif {0}% · Glisser les poignées sur la photo",
       "ja": "フェザリング {0}% · 写真上の開始/終了点をドラッグ",
       "zh-Hans": "羽化 {0}% · 在照片上拖动起止控制点"
+    },
+    "胶片外观": {
+      "de": "Film-Looks",
+      "en": "Film Looks",
+      "es": "Looks de película",
+      "fr": "Looks film",
+      "ja": "フィルムルック",
+      "zh-Hans": "胶片外观"
     },
     "色彩容差": {
       "de": "Farbtoleranz",
@@ -7533,6 +7653,14 @@
       "ja": "Wi-Fi 名とパスワードを入力",
       "zh-Hans": "输入 Wi-Fi 名称与密码"
     },
+    "输入离线授权码": {
+      "de": "Offline-Lizenzschlüssel eingeben",
+      "en": "Enter Offline License Key",
+      "es": "Introducir clave sin conexión",
+      "fr": "Saisir la clé hors ligne",
+      "ja": "オフラインライセンスキーを入力",
+      "zh-Hans": "输入离线授权码"
+    },
     "过渡羽化": {
       "de": "Übergangsweichzeichnung",
       "en": "Transition Feather",
@@ -7629,6 +7757,14 @@
       "ja": "プライバシー設定",
       "zh-Hans": "隐私设置"
     },
+    "高光色相恢复": {
+      "de": "Spitzlicht-Farbwiederherstellung",
+      "en": "Highlight Hue Recovery",
+      "es": "Recuperación de tono en altas luces",
+      "fr": "Récupération de teinte des hautes lumières",
+      "ja": "ハイライト色相復元",
+      "zh-Hans": "高光色相恢复"
+    },
     "高级参数": {
       "de": "Erweiterte Parameter",
       "en": "Advanced Parameters",
@@ -7652,110 +7788,6 @@
       "fr": "Par défaut",
       "ja": "デフォルト",
       "zh-Hans": "默认"
-    },
-    "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。": {
-      "de": "Pro-Voreinstellungen bieten Echtzeit-Vollbildvorschau; für den Export ist eine Offline-Lizenz für RawLab Analog Pro erforderlich.",
-      "en": "Pro presets include real-time full-frame preview; exporting requires an offline RawLab Analog Pro license.",
-      "es": "Los ajustes Pro incluyen vista previa en tiempo real; exportar requiere una licencia sin conexión de RawLab Analog Pro.",
-      "fr": "Les préréglages Pro offrent un aperçu plein cadre en temps réel ; l'exportation nécessite une licence hors ligne RawLab Analog Pro.",
-      "ja": "Pro プリセットはリアルタイムのフルサイズプレビューに対応しています。書き出しには RawLab Analog Pro オフラインライセンスが必要です。",
-      "zh-Hans": "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。"
-    },
-    "RawLab Analog 授权": {
-      "de": "RawLab Analog-Lizenz",
-      "en": "RawLab Analog License",
-      "es": "Licencia de RawLab Analog",
-      "fr": "Licence RawLab Analog",
-      "ja": "RawLab Analog ライセンス",
-      "zh-Hans": "RawLab Analog 授权"
-    },
-    "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部预设均支持实时预览。粘贴您的离线授权码（RLA1-...）即可本地解锁全量导出。": {
-      "de": "Die kostenlose Version umfasst unbegrenzten Export für Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 und Tri-X 400 sowie Live-Vorschau für alle anderen Voreinstellungen. Fügen Sie Ihren Offline-Lizenzschlüssel (RLA1-...) ein, um den vollständigen Export lokal freizuschalten.",
-      "en": "The free sampler includes unlimited export for Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160, and Tri-X 400, plus live preview for all other presets. Paste your offline license key (RLA1-...) to unlock full export locally.",
-      "es": "La edición gratuita incluye exportación ilimitada para Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 y Tri-X 400, y vista previa en vivo para el resto. Pega tu clave sin conexión (RLA1-...) para desbloquear la exportación completa localmente.",
-      "fr": "L'édition gratuite inclut l'exportation illimitée pour Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 et Tri-X 400, et l'aperçu en direct pour tous les autres préréglages. Collez votre clé hors ligne (RLA1-...) pour débloquer localement l'exportation complète.",
-      "ja": "無料体験版では Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160、Tri-X 400 を無制限に書き出しでき、その他すべてのプリセットもリアルタイムプレビュー可能です。オフラインライセンスキー（RLA1-...）を貼り付けるとローカルで全書き出しが解除されます。",
-      "zh-Hans": "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部预设均支持实时预览。粘贴您的离线授权码（RLA1-...）即可本地解锁全量导出。"
-    },
-    "已接管传统外观渲染，关闭后将自动恢复原外观。": {
-      "de": "Übernimmt das klassische Look-Rendering; beim Deaktivieren wird der vorherige Look wiederhergestellt.",
-      "en": "Replaces legacy Look rendering while active; disabling restores your previous Look.",
-      "es": "Reemplaza el Look tradicional mientras está activo; al desactivarlo se restaurará el Look anterior.",
-      "fr": "Remplace le rendu du Look classique ; la désactivation restaure le Look précédent.",
-      "ja": "有効中は従来のルック描画を引き継ぎます。オフにすると元のルックへ復帰します。",
-      "zh-Hans": "已接管传统外观渲染，关闭后将自动恢复原外观。"
-    },
-    "当前状态": {
-      "de": "Aktueller Status",
-      "en": "Current Status",
-      "es": "Estado actual",
-      "fr": "État actuel",
-      "ja": "現在の状態",
-      "zh-Hans": "当前状态"
-    },
-    "授权状态": {
-      "de": "Lizenzstatus",
-      "en": "License Status",
-      "es": "Estado de licencia",
-      "fr": "État de la licence",
-      "ja": "ライセンス状態",
-      "zh-Hans": "授权状态"
-    },
-    "无印片": {
-      "de": "Kein Kopierpapier",
-      "en": "No Print",
-      "es": "Sin papel",
-      "fr": "Sans tirage",
-      "ja": "プリントなし",
-      "zh-Hans": "无印片"
-    },
-    "滤镜": {
-      "de": "Filter",
-      "en": "Filter",
-      "es": "Filtro",
-      "fr": "Filtre",
-      "ja": "フィルター",
-      "zh-Hans": "滤镜"
-    },
-    "等效焦距：{0}mm（手动）": {
-      "de": "35-mm-Brennweite: {0}mm (Manuell)",
-      "en": "35mm Equiv. Focal: {0}mm (Manual)",
-      "es": "Focal eq. 35 mm: {0}mm (Manual)",
-      "fr": "Focale éq. 35 mm : {0}mm (Manuel)",
-      "ja": "35mm換算焦点距離：{0}mm（手動）",
-      "zh-Hans": "等效焦距：{0}mm（手动）"
-    },
-    "等效焦距：自动 EXIF（默认 50mm）": {
-      "de": "35-mm-Brennweite: Auto-EXIF (50 mm Standard)",
-      "en": "35mm Equiv. Focal: Auto EXIF (50mm default)",
-      "es": "Focal eq. 35 mm: EXIF auto (50 mm predeterminado)",
-      "fr": "Focale éq. 35 mm : EXIF auto (50 mm par défaut)",
-      "ja": "35mm換算焦点距離：自動 EXIF（既定 50mm）",
-      "zh-Hans": "等效焦距：自动 EXIF（默认 50mm）"
-    },
-    "胶片外观": {
-      "de": "Film-Looks",
-      "en": "Film Looks",
-      "es": "Looks de película",
-      "fr": "Looks film",
-      "ja": "フィルムルック",
-      "zh-Hans": "胶片外观"
-    },
-    "输入离线授权码": {
-      "de": "Offline-Lizenzschlüssel eingeben",
-      "en": "Enter Offline License Key",
-      "es": "Introducir clave sin conexión",
-      "fr": "Saisir la clé hors ligne",
-      "ja": "オフラインライセンスキーを入力",
-      "zh-Hans": "输入离线授权码"
-    },
-    "高光色相恢复": {
-      "de": "Spitzlicht-Farbwiederherstellung",
-      "en": "Highlight Hue Recovery",
-      "es": "Recuperación de tono en altas luces",
-      "fr": "Récupération de teinte des hautes lumières",
-      "ja": "ハイライト色相復元",
-      "zh-Hans": "高光色相恢复"
     }
   }
 }

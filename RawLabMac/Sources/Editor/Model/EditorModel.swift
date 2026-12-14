@@ -131,6 +131,9 @@ final class EditorModel {
         var quarantinedEditSnapshots: [QuarantinedEditSnapshot] = []
         var snapshotLoadError: String?
         var snapshotActionError: String?
+        var cachedFocusPointInfo: FocusPointInfo?
+        var cachedFocusPointSourceRevision: UUID?
+        var focusPointLoading = false
     }
 
     @Observable
@@ -783,6 +786,7 @@ final class EditorModel {
             clearMaskOverlayCache()
             clearOpeningPreview()
             clearReferenceView(evictCache: true)
+            clearFocusPointCache()
         }
     }
     var file: URL? {
@@ -792,6 +796,7 @@ final class EditorModel {
             if newValue == nil {
                 clearOpeningPreview()
                 clearReferenceView(evictCache: true)
+                clearFocusPointCache()
                 documentState.editSnapshots = []
                 documentState.quarantinedEditSnapshots = []
                 documentState.snapshotLoadError = nil
@@ -1056,7 +1061,16 @@ final class EditorModel {
     @ObservationIgnored var immediateRenderScheduled = false
     @ObservationIgnored var viewportResizeWork: DispatchWorkItem?
     @ObservationIgnored var workerActive = false
-    @ObservationIgnored var engine: RenderEngine?
+    @ObservationIgnored private let focusPointEngineLock = NSLock()
+    @ObservationIgnored private weak var _focusPointEngine: RenderEngine?
+    var focusPointSessionEngine: RenderEngine? {
+        focusPointEngineLock.withLock { _focusPointEngine }
+    }
+    @ObservationIgnored var engine: RenderEngine? {
+        didSet {
+            focusPointEngineLock.withLock { _focusPointEngine = engine }
+        }
+    }
     // 仅在渲染队列访问：记录由 EditorModel 自行创建的默认引擎，避免外部/测试注入的自定义配置引擎被静默替换。
     @ObservationIgnored private var managedEngineID: ObjectIdentifier?
     @ObservationIgnored private let engineConfigLock = NSLock()
@@ -1385,6 +1399,7 @@ extension EditorModel {
         clearMaskOverlayCache()
         clearMasterRecipePreviews()
         clearDetailTiles(evictCache: true)
+        clearFocusPointCache()
         queue.async { [weak self] in
             if let self {
                 self.originalCache = nil

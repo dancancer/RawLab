@@ -145,6 +145,7 @@
 "亮度降噪" = "Reducción de ruido de luminancia";
 "亮部" = "Claros";
 "亮部羽化" = "Desvanecimiento alto";
+"仅 RAW 照片支持对焦点显示" = "La visualización del punto de enfoque solo es compatible con fotos RAW";
 "仅 RAW 照片支持镜头校正。" = "La corrección de lente solo está disponible para fotos RAW.";
 "仅作用于明度" = "Solo luminancia";
 "仅在暗角强度为负值时可用。" = "Disponible solo cuando la intensidad de la viñeta es negativa.";
@@ -401,6 +402,12 @@
 "对比调整前与调整后" = "Comparar antes y después";
 "对焦区域" = "Área de enfoque";
 "对焦模式" = "Modo de enfoque";
+"对焦点" = "Punto de enfoque";
+"对焦点不可用" = "Punto de enfoque no disponible";
+"对焦点不可用：手动对焦" = "Punto de enfoque no disponible: enfoque manual";
+"对焦点不可用：无对焦元数据" = "Punto de enfoque no disponible: sin metadatos AF";
+"对焦点不可用：暂不支持该机型的对焦点格式" = "Punto de enfoque no disponible: formato de cámara no compatible";
+"对焦点已位于裁切区域外" = "El punto de enfoque está fuera del recorte";
 "对照参考图（可选）" = "Comparar con una imagen de referencia (opcional)";
 "导入 %@ 个文件" = "Importar %@ archivos";
 "导入外观" = "Importar look";
@@ -753,6 +760,7 @@
 "明暗" = "Tono";
 "显示图像" = "Imagen de pantalla";
 "显示密码" = "Mostrar contraseña";
+"显示对焦点" = "Mostrar punto de enfoque";
 "智能修图助手（v0.18 预留）" = "Asistente de edición inteligente (reservado para v0.18)";
 "智能助手" = "Asistente inteligente";
 "暂停联机" = "Pausar el disparo conectado";

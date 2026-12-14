@@ -278,6 +278,14 @@
     <string name="editor_zoom_display">"Zoom y visualización"</string>
     <string name="empty_hint">"Elige un RAW de un álbum o impórtalo desde los archivos del sistema."</string>
     <string name="fine_adjustments">"Ajustes finos"</string>
+    <string name="focus_point_label">"Punto de enfoque"</string>
+    <string name="focus_point_not_raw">"La visualización del punto de enfoque solo es compatible con fotos RAW"</string>
+    <string name="focus_point_outside_crop">"El punto de enfoque está fuera del recorte"</string>
+    <string name="focus_point_toggle">"Mostrar punto de enfoque"</string>
+    <string name="focus_point_unavailable">"Punto de enfoque no disponible"</string>
+    <string name="focus_point_unavailable_manual_focus">"Punto de enfoque no disponible: enfoque manual"</string>
+    <string name="focus_point_unavailable_no_metadata">"Punto de enfoque no disponible: sin metadatos AF"</string>
+    <string name="focus_point_unavailable_unsupported_format">"Punto de enfoque no disponible: formato de cámara no compatible"</string>
     <string name="geometry_crop_tool">"Recorte"</string>
     <string name="geometry_drag_hint">"Selección de recorte"</string>
     <string name="geometry_full">"Restablecer recorte"</string>

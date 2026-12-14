@@ -136,4 +136,104 @@ extension EditorModel {
     func inspectionReferenceLuminanceCursor() -> Double? {
         inspectionReferenceLiveSample()?.luminance
     }
+
+    // MARK: - Transient RAW Focus Point Inspection & Projection
+
+    var cachedFocusPointInfo: FocusPointInfo? {
+        get { documentState.cachedFocusPointInfo }
+        set { documentState.cachedFocusPointInfo = newValue }
+    }
+
+    var cachedFocusPointSourceRevision: UUID? {
+        get { documentState.cachedFocusPointSourceRevision }
+        set { documentState.cachedFocusPointSourceRevision = newValue }
+    }
+
+    var focusPointLoading: Bool {
+        get { documentState.focusPointLoading }
+        set { documentState.focusPointLoading = newValue }
+    }
+
+    func clearFocusPointCache() {
+        cachedFocusPointInfo = nil
+        cachedFocusPointSourceRevision = nil
+        focusPointLoading = false
+    }
+
+    func setFocusPointOverlayEnabled(_ enabled: Bool) {
+        inspection.focusPointOverlayEnabled = enabled
+        if enabled {
+            loadFocusPointInfoIfNeeded()
+        }
+    }
+
+    func loadFocusPointInfoIfNeeded() {
+        guard let expectedFile = file else {
+            clearFocusPointCache()
+            return
+        }
+        let expectedRevision = sourceRevision
+        if cachedFocusPointSourceRevision == expectedRevision, cachedFocusPointInfo != nil {
+            return
+        }
+        if focusPointLoading && cachedFocusPointSourceRevision == expectedRevision {
+            return
+        }
+        cachedFocusPointSourceRevision = expectedRevision
+        cachedFocusPointInfo = nil
+        focusPointLoading = true
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let info = FocusPointNative.inspect(url: expectedFile)
+            DispatchQueue.main.async { [weak self] in
+                guard let self,
+                      self.sourceRevision == expectedRevision,
+                      self.file == expectedFile else {
+                    return
+                }
+                self.cachedFocusPointSourceRevision = expectedRevision
+                self.cachedFocusPointInfo = info
+                self.focusPointLoading = false
+            }
+        }
+    }
+
+    func activeFocusPointProjection() -> FocusPointProjection? {
+        guard inspection.focusPointOverlayEnabled,
+              result != nil,
+              geometryDraft == nil,
+              inspection.overlay != .neutralGray50,
+              cachedFocusPointSourceRevision == sourceRevision,
+              let info = cachedFocusPointInfo,
+              info.available else {
+            return nil
+        }
+        if let activeEngine = focusPointSessionEngine {
+            return activeEngine.projectFocusPoint(
+                info,
+                inputURL: file,
+                geometry: settings.geometrySettings
+            )
+        }
+        return FocusPointNative.project(info: info, geometry: settings.geometrySettings)
+    }
+
+    var focusPointUnavailableStatus: FocusPointStatus? {
+        guard inspection.focusPointOverlayEnabled,
+              result != nil,
+              geometryDraft == nil,
+              inspection.overlay != .neutralGray50,
+              cachedFocusPointSourceRevision == sourceRevision,
+              !focusPointLoading,
+              let info = cachedFocusPointInfo else {
+            return nil
+        }
+        if !info.available {
+            return info.status == .available ? .unavailable : info.status
+        }
+        if let projection = activeFocusPointProjection(), !projection.visible {
+            return .outsideCrop
+        }
+        return nil
+    }
 }

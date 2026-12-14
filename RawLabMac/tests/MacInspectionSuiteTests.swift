@@ -297,9 +297,26 @@ struct MacInspectionSuiteTests {
                   "Recipe JSON excludes inspection state for \(overlay.rawValue)")
         }
 
+        // 6b. Transient focus point state & honest unavailable keys (LibRaw-free)
+        var fpSession = InspectionSessionState()
+        check(!fpSession.focusPointOverlayEnabled, "focusPointOverlayEnabled defaults false")
+        fpSession.focusPointOverlayEnabled = true
+        check(fpSession.focusPointOverlayEnabled, "focusPointOverlayEnabled toggles true")
+        fpSession.resetForNewSource()
+        check(!fpSession.focusPointOverlayEnabled, "resetForNewSource clears focusPointOverlayEnabled")
+        check(FocusPointStatus.available.unavailableReasonKey == nil, "Available status has nil unavailable key")
+        check(FocusPointStatus.manualFocus.unavailableReasonKey == "对焦点不可用：手动对焦", "Manual focus key")
+        check(FocusPointStatus.noAfMetadata.unavailableReasonKey == "对焦点不可用：无对焦元数据", "No AF metadata key")
+        check(FocusPointStatus.unsupportedFormat.unavailableReasonKey == "对焦点不可用：暂不支持该机型的对焦点格式", "Unsupported format key")
+        check(FocusPointStatus.outsideCrop.unavailableReasonKey == "对焦点已位于裁切区域外", "Outside crop key")
+        check(FocusPointStatus.notRaw.unavailableReasonKey == "仅 RAW 照片支持对焦点显示", "Not RAW key")
+        check(FocusPointStatus.unavailable.unavailableReasonKey == "对焦点不可用", "Generic unavailable key")
+
         #if RAWLAB_NATIVE_EDITOR_MODEL
         if CommandLine.arguments.count >= 2 {
-            try runNativeHDRReopenExposureRegression(dngURL: URL(fileURLWithPath: CommandLine.arguments[1]))
+            let dngURL = URL(fileURLWithPath: CommandLine.arguments[1])
+            try runNativeHDRReopenExposureRegression(dngURL: dngURL)
+            try runNativeFocusPointTests(dngURL: dngURL)
         }
         #endif
     }
@@ -403,6 +420,324 @@ struct MacInspectionSuiteTests {
         reopened.sourceRevision = UUID()
         check(InspectionSamplerCache.shared.entryCount == 0 && InspectionOverlayRenderer.shared.entryCount == 0,
               "sourceRevision change clears InspectionSamplerCache and InspectionOverlayRenderer")
+    }
+
+    private struct SynthIFDEntry {
+        let tag: UInt16
+        let type: UInt16
+        let count: UInt32
+        let payload: [UInt8]
+        let isAbsoluteOffset: Bool
+        let directValue: UInt32
+    }
+
+    private static func appendU16(_ out: inout Data, _ v: UInt16) {
+        out.append(UInt8(v & 0xff))
+        out.append(UInt8((v >> 8) & 0xff))
+    }
+
+    private static func appendU32(_ out: inout Data, _ v: UInt32) {
+        out.append(UInt8(v & 0xff))
+        out.append(UInt8((v >> 8) & 0xff))
+        out.append(UInt8((v >> 16) & 0xff))
+        out.append(UInt8((v >> 24) & 0xff))
+    }
+
+    private static func u16Bytes(_ vals: [UInt16]) -> [UInt8] {
+        var out: [UInt8] = []
+        for v in vals {
+            out.append(UInt8(v & 0xff))
+            out.append(UInt8((v >> 8) & 0xff))
+        }
+        return out
+    }
+
+    private static func u32Bytes(_ vals: [UInt32]) -> [UInt8] {
+        var out: [UInt8] = []
+        for v in vals {
+            out.append(UInt8(v & 0xff))
+            out.append(UInt8((v >> 8) & 0xff))
+            out.append(UInt8((v >> 16) & 0xff))
+            out.append(UInt8((v >> 24) & 0xff))
+        }
+        return out
+    }
+
+    private static func writeSynthIFD(_ buf: inout Data, entries: [SynthIFDEntry]) -> UInt32 {
+        let sorted = entries.sorted { $0.tag < $1.tag }
+        var values: [UInt32] = Array(repeating: 0, count: sorted.count)
+        for (i, e) in sorted.enumerated() {
+            if e.isAbsoluteOffset || e.payload.isEmpty {
+                values[i] = e.directValue
+            } else if e.payload.count <= 4 {
+                var packed: UInt32 = 0
+                for (b, byte) in e.payload.enumerated() {
+                    packed |= UInt32(byte) << (8 * b)
+                }
+                values[i] = packed
+            } else {
+                if buf.count % 2 != 0 { buf.append(0) }
+                let off = UInt32(buf.count)
+                buf.append(contentsOf: e.payload)
+                values[i] = off
+            }
+        }
+        if buf.count % 2 != 0 { buf.append(0) }
+        let ifdOff = UInt32(buf.count)
+        appendU16(&buf, UInt16(sorted.count))
+        for (i, e) in sorted.enumerated() {
+            appendU16(&buf, e.tag)
+            appendU16(&buf, e.type)
+            appendU32(&buf, e.count)
+            appendU32(&buf, values[i])
+        }
+        appendU32(&buf, 0)
+        return ifdOff
+    }
+
+    private static func makeSyntheticDNG(
+        make: String,
+        model: String,
+        width: UInt32,
+        height: UInt32,
+        subjectArea: [UInt16]? = nil,
+        sonyManualFocusWithLocation: Bool = false
+    ) -> Data {
+        var buf = Data([0x49, 0x49, 0x2a, 0x00, 0x00, 0x00, 0x00, 0x00])
+        let stripSize = Int(width * height)
+        let stripOff = UInt32(buf.count)
+        buf.append(Data(repeating: 0x40, count: max(64, stripSize)))
+        buf.append(Data(repeating: 0, count: 32))
+
+        var exifEntries: [SynthIFDEntry] = []
+        if let subjectArea {
+            exifEntries.append(SynthIFDEntry(
+                tag: 0x9214,
+                type: 3,
+                count: UInt32(subjectArea.count),
+                payload: u16Bytes(subjectArea),
+                isAbsoluteOffset: false,
+                directValue: 0
+            ))
+        }
+        if sonyManualFocusWithLocation {
+            let mnStart = UInt32(buf.count)
+            let header: [UInt8] = Array("SONY DSC ".utf8) + [0, 0, 0]
+            buf.append(contentsOf: header)
+            let locOff = UInt32(buf.count)
+            buf.append(contentsOf: u16Bytes([UInt16(width), UInt16(height), UInt16(width / 2), UInt16(height / 2)]))
+            let mnIfdOff = UInt32(buf.count)
+            appendU16(&buf, 2)
+            // 0x201b FocusMode = 0 (MF)
+            appendU16(&buf, 0x201b)
+            appendU16(&buf, 1)
+            appendU32(&buf, 1)
+            appendU32(&buf, 0)
+            // 0x2027 FocusLocation[4]
+            appendU16(&buf, 0x2027)
+            appendU16(&buf, 3)
+            appendU32(&buf, 4)
+            appendU32(&buf, locOff)
+            appendU32(&buf, 0)
+            // Suppress unused warning while keeping header structure explicit
+            _ = mnIfdOff
+            let mnLen = UInt32(buf.count) - mnStart
+            buf.append(Data(repeating: 0, count: 64))
+            // LibRaw parses Sony MakerNote IFD starting right after 12-byte "SONY DSC \0\0\0"
+            // Re-build at mnStart + 12 cleanly by patching IFD right after header:
+            var mnBlob = Data(header)
+            let locRelOff = mnStart + UInt32(header.count) + 2 + 2 * 12 + 4
+            appendU16(&mnBlob, 2)
+            appendU16(&mnBlob, 0x201b)
+            appendU16(&mnBlob, 1)
+            appendU32(&mnBlob, 1)
+            appendU32(&mnBlob, 0)
+            appendU16(&mnBlob, 0x2027)
+            appendU16(&mnBlob, 3)
+            appendU32(&mnBlob, 4)
+            appendU32(&mnBlob, locRelOff)
+            appendU32(&mnBlob, 0)
+            mnBlob.append(contentsOf: u16Bytes([UInt16(width), UInt16(height), UInt16(width / 2), UInt16(height / 2)]))
+            buf.replaceSubrange(Int(mnStart)..<Int(mnStart + mnLen), with: mnBlob)
+            exifEntries.append(SynthIFDEntry(
+                tag: 0x927c,
+                type: 7,
+                count: UInt32(mnBlob.count),
+                payload: [],
+                isAbsoluteOffset: true,
+                directValue: mnStart
+            ))
+        }
+
+        let exifIfdOff = exifEntries.isEmpty ? 0 : writeSynthIFD(&buf, entries: exifEntries)
+        var ifd0: [SynthIFDEntry] = [
+            SynthIFDEntry(tag: 256, type: 4, count: 1, payload: [], isAbsoluteOffset: false, directValue: width),
+            SynthIFDEntry(tag: 257, type: 4, count: 1, payload: [], isAbsoluteOffset: false, directValue: height),
+            SynthIFDEntry(tag: 258, type: 3, count: 1, payload: u16Bytes([8]), isAbsoluteOffset: false, directValue: 0),
+            SynthIFDEntry(tag: 259, type: 3, count: 1, payload: u16Bytes([1]), isAbsoluteOffset: false, directValue: 0),
+            SynthIFDEntry(tag: 262, type: 3, count: 1, payload: u16Bytes([34892]), isAbsoluteOffset: false, directValue: 0),
+            SynthIFDEntry(tag: 271, type: 2, count: UInt32(make.utf8.count + 1), payload: Array(make.utf8) + [0], isAbsoluteOffset: false, directValue: 0),
+            SynthIFDEntry(tag: 272, type: 2, count: UInt32(model.utf8.count + 1), payload: Array(model.utf8) + [0], isAbsoluteOffset: false, directValue: 0),
+            SynthIFDEntry(tag: 273, type: 4, count: 1, payload: [], isAbsoluteOffset: true, directValue: stripOff),
+            SynthIFDEntry(tag: 274, type: 3, count: 1, payload: u16Bytes([1]), isAbsoluteOffset: false, directValue: 0),
+            SynthIFDEntry(tag: 277, type: 3, count: 1, payload: u16Bytes([1]), isAbsoluteOffset: false, directValue: 0),
+            SynthIFDEntry(tag: 278, type: 4, count: 1, payload: [], isAbsoluteOffset: false, directValue: height),
+            SynthIFDEntry(tag: 279, type: 4, count: 1, payload: [], isAbsoluteOffset: false, directValue: UInt32(max(64, stripSize))),
+            SynthIFDEntry(tag: 284, type: 3, count: 1, payload: u16Bytes([1]), isAbsoluteOffset: false, directValue: 0),
+            SynthIFDEntry(tag: 50706, type: 1, count: 4, payload: [1, 4, 0, 0], isAbsoluteOffset: false, directValue: 0),
+        ]
+        if exifIfdOff != 0 {
+            ifd0.append(SynthIFDEntry(tag: 0x8769, type: 13, count: 1, payload: [], isAbsoluteOffset: true, directValue: exifIfdOff))
+        }
+        let ifd0Off = writeSynthIFD(&buf, entries: ifd0)
+        buf[4] = UInt8(ifd0Off & 0xff)
+        buf[5] = UInt8((ifd0Off >> 8) & 0xff)
+        buf[6] = UInt8((ifd0Off >> 16) & 0xff)
+        buf[7] = UInt8((ifd0Off >> 24) & 0xff)
+        return buf
+    }
+
+    static func runNativeFocusPointTests(dngURL: URL) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-mac-focus-point-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // 1. Native extraction: SubjectArea AF DNG, Sony MF DNG, non-RAW PNG
+        let afDngURL = root.appendingPathComponent("af_subject_area.dng")
+        try makeSyntheticDNG(
+            make: "Apple",
+            model: "TestCam",
+            width: 400,
+            height: 300,
+            subjectArea: [100, 150, 40, 30]
+        ).write(to: afDngURL)
+
+        let afInfo = FocusPointNative.inspect(url: afDngURL)
+        check(afInfo.available && afInfo.status == .available, "Synthetic SubjectArea DNG reports available AF")
+        check(afInfo.source == .exifSubjectArea, "Synthetic SubjectArea source is exif_subject_area")
+        check(afInfo.hasBox, "SubjectArea len=4 reports hasBox")
+        check(abs(afInfo.normX - (100.5 / 400.0)) < 1e-6 && abs(afInfo.normY - (150.5 / 300.0)) < 1e-6,
+              "SubjectArea normalized center matches (x+0.5)/W, (y+0.5)/H")
+
+        let mfDngURL = root.appendingPathComponent("sony_mf.dng")
+        try makeSyntheticDNG(
+            make: "SONY",
+            model: "ILCE-7M4",
+            width: 400,
+            height: 300,
+            sonyManualFocusWithLocation: true
+        ).write(to: mfDngURL)
+        let mfInfo = FocusPointNative.inspect(url: mfDngURL)
+        check(!mfInfo.available && mfInfo.status == .manualFocus && mfInfo.focusMode == .manual,
+              "Sony MF rejects FocusLocation honestly as manual_focus")
+
+        let pngURL = root.appendingPathComponent("raster.png")
+        let pngImg = makeTestImage(width: 64, height: 64) { _, _ in (128, 128, 128) }
+        try encodeImage(pngImg, type: .png).write(to: pngURL)
+        let pngInfo = FocusPointNative.inspect(url: pngURL)
+        check(!pngInfo.available && pngInfo.status == .notRaw,
+              "Non-RAW PNG reports honest not_raw status")
+
+        // 2. Geometry projection parity (identity, 90deg rotate + crop, and outside crop)
+        let idProj = FocusPointNative.project(info: afInfo, geometry: GeometrySettings())
+        check(idProj?.visible == true && abs((idProj?.normX ?? 0) - afInfo.normX) < 1e-6 && abs((idProj?.normY ?? 0) - afInfo.normY) < 1e-6,
+              "Identity focus point projection preserves source coords")
+
+        let rotatedCrop = GeometrySettings(cropX: 0.1, cropY: 0.1, cropWidth: 0.8, cropHeight: 0.8, quarterTurns: 1)
+        let rotProj = FocusPointNative.project(info: afInfo, geometry: rotatedCrop)
+        let expectedRot = GeometryCoordinateMapper.sourceNormToOutputNorm(
+            CGPoint(x: afInfo.normX, y: afInfo.normY),
+            sourceSize: CGSize(width: afInfo.orientedSourceWidth, height: afInfo.orientedSourceHeight),
+            geometry: rotatedCrop
+        )
+        check(rotProj?.visible == true && expectedRot != nil &&
+              abs((rotProj?.normX ?? 0) - (expectedRot?.x ?? 0)) < 1e-4 &&
+              abs((rotProj?.normY ?? 0) - (expectedRot?.y ?? 0)) < 1e-4,
+              "Rotated + cropped focus point projection matches GeometryCoordinateMapper")
+
+        let tightOutsideCrop = GeometrySettings(cropX: 0.7, cropY: 0.7, cropWidth: 0.25, cropHeight: 0.25)
+        let outsideProj = FocusPointNative.project(info: afInfo, geometry: tightOutsideCrop)
+        check(outsideProj?.visible == false, "Focus point outside tight crop sets visible=false")
+
+        // 3. EditorModel async inspection, unavailable badge state, sourceRevision & memory-pressure clearing
+        let editor = EditorModel(
+            lookDirectory: root.appendingPathComponent("looks"),
+            editDirectory: root.appendingPathComponent("edits"),
+            batchDirectory: root.appendingPathComponent("batch")
+        )
+        editor.films = []
+        editor.updatePreviewLongEdge(512)
+
+        editor.open(pngURL)
+        try waitUntil("PNG open for focus point") { !editor.busy && editor.result != nil }
+        editor.setFocusPointOverlayEnabled(true)
+        try waitUntil("PNG async focus point inspect") {
+            !editor.focusPointLoading && editor.cachedFocusPointInfo != nil
+        }
+        check(editor.focusPointUnavailableStatus == .notRaw,
+              "EditorModel reports honest not_raw unavailable status for PNG")
+        check(editor.activeFocusPointProjection() == nil,
+              "EditorModel produces nil focus point projection for PNG")
+
+        let workDNG = root.appendingPathComponent(dngURL.lastPathComponent)
+        try FileManager.default.copyItem(at: dngURL, to: workDNG)
+        editor.open(workDNG)
+        try waitUntil("DNG open for focus point") { !editor.busy && editor.result != nil }
+        check(!editor.inspection.focusPointOverlayEnabled,
+              "Opening a new source resets focusPointOverlayEnabled to false")
+        check(editor.cachedFocusPointInfo == nil && editor.cachedFocusPointSourceRevision == nil,
+              "Opening a new source clears cached focus point info")
+
+        editor.setFocusPointOverlayEnabled(true)
+        try waitUntil("DNG async focus point inspect") {
+            !editor.focusPointLoading && editor.cachedFocusPointInfo != nil
+        }
+        let dngRev = editor.sourceRevision
+        check(editor.cachedFocusPointSourceRevision == dngRev,
+              "Cached focus point matches current sourceRevision")
+
+        editor.sourceRevision = UUID()
+        check(editor.cachedFocusPointInfo == nil && editor.cachedFocusPointSourceRevision == nil && !editor.inspection.focusPointOverlayEnabled,
+              "sourceRevision change clears focus point cache and transient toggle")
+
+        editor.setFocusPointOverlayEnabled(true)
+        try waitUntil("DNG async focus point re-inspect") {
+            !editor.focusPointLoading && editor.cachedFocusPointInfo != nil
+        }
+        editor.reclaimPreviewCaches()
+        check(editor.cachedFocusPointInfo == nil && editor.cachedFocusPointSourceRevision == nil,
+              "reclaimPreviewCaches (memoryPressureSource) clears cached focus point info")
+
+        // 4. Concurrent RenderEngine.recreateSession() + projectFocusPoint() stress check
+        let stressEngine = try RenderEngine()
+        let group = DispatchGroup()
+        let errorLock = NSLock()
+        var stressFailure: String?
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { group.leave() }
+            for _ in 0..<20 {
+                do {
+                    try stressEngine.recreateSession()
+                } catch {
+                    errorLock.withLock { stressFailure = "recreateSession failed: \(error)" }
+                    return
+                }
+            }
+        }
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { group.leave() }
+            for _ in 0..<100 {
+                guard let proj = stressEngine.projectFocusPoint(afInfo, inputURL: afDngURL, geometry: rotatedCrop),
+                      proj.visible else {
+                    errorLock.withLock { stressFailure = "projectFocusPoint returned nil or invisible during concurrent recreateSession" }
+                    return
+                }
+            }
+        }
+        group.wait()
+        check(stressFailure == nil, stressFailure ?? "Concurrent recreateSession + projectFocusPoint stays lock-safe and never drops projection")
     }
     #endif
 }

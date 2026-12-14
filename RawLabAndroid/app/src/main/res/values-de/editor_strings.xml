@@ -278,6 +278,14 @@
     <string name="editor_zoom_display">"Zoom und Anzeige"</string>
     <string name="empty_hint">"RAW aus einem Album auswählen oder aus Systemdateien importieren."</string>
     <string name="fine_adjustments">"Feinabstimmung"</string>
+    <string name="focus_point_label">"Fokuspunkt"</string>
+    <string name="focus_point_not_raw">"Fokuspunkt-Anzeige wird nur für RAW-Fotos unterstützt"</string>
+    <string name="focus_point_outside_crop">"Fokuspunkt außerhalb des Beschnitts"</string>
+    <string name="focus_point_toggle">"Fokuspunkt anzeigen"</string>
+    <string name="focus_point_unavailable">"Fokuspunkt nicht verfügbar"</string>
+    <string name="focus_point_unavailable_manual_focus">"Fokuspunkt nicht verfügbar: Manueller Fokus"</string>
+    <string name="focus_point_unavailable_no_metadata">"Fokuspunkt nicht verfügbar: Keine AF-Metadaten"</string>
+    <string name="focus_point_unavailable_unsupported_format">"Fokuspunkt nicht verfügbar: Kameraformat nicht unterstützt"</string>
     <string name="geometry_crop_tool">"Zuschneiden"</string>
     <string name="geometry_drag_hint">"Zuschnittauswahl"</string>
     <string name="geometry_full">"Zuschnitt zurücksetzen"</string>

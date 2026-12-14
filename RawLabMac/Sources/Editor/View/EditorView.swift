@@ -984,6 +984,12 @@ struct EditorView: View {
                 Button(L10n.text("清除锚点")) { model.inspection.clearAnchors() }
                     .disabled(model.inspection.anchors.isEmpty)
                 Divider()
+                Toggle(L10n.text("显示对焦点"), isOn: Binding(
+                    get: { model.inspection.focusPointOverlayEnabled },
+                    set: { model.setFocusPointOverlayEnabled($0) }
+                ))
+                    .accessibilityIdentifier("inspection.focusPoint")
+                Divider()
                 Section(L10n.text("观察层")) {
                     ForEach(InspectionOverlayMode.allCases) { mode in
                         Button {
@@ -999,7 +1005,7 @@ struct EditorView: View {
                 }
             } label: {
                 Image(systemName: "scope")
-                    .activeTint(model.inspection.overlay != .none || model.inspection.monitorEnabled || model.inspection.pinModeEnabled)
+                    .activeTint(model.inspection.overlay != .none || model.inspection.monitorEnabled || model.inspection.pinModeEnabled || model.inspection.focusPointOverlayEnabled)
             }
                 .help(L10n.text("观察层"))
                 .accessibilityLabel(L10n.text("观察层"))
@@ -1507,6 +1513,7 @@ struct EditorView: View {
         let localOverlayBuilder = localEditOverlayActive
             ? makeLocalEditOverlayBuilder(sourceSize: localEditSourceSize ?? CGSize(width: frame.pixelWidth, height: frame.pixelHeight))
             : nil
+        let isActiveResultPane = model.result?.storageIdentity === frame.storageIdentity && !wipe && !viewing.holdingBefore
         return PhotoCanvas(frame: frame, viewport: $viewport, sourceWidth: model.result?.nativeWidth ?? frame.pixelWidth,
                     clipping: showMask && !anyTargetActive, margins: viewing.margins, beforeFrame: wipe ? (wipeFrame ?? model.neutral) : nil,
                     split: wipe ? $viewing.split : nil,
@@ -1539,6 +1546,7 @@ struct EditorView: View {
                     inspectionOverlay: model.geometryDraft == nil ? model.inspection.overlay : .none,
                     inspectionAnchors: model.inspectionMarkerPoints(),
                     inspectionPinMode: model.geometryDraft == nil && model.inspection.pinModeEnabled,
+                    focusPointProjection: isActiveResultPane ? model.activeFocusPointProjection() : nil,
                     onInspectionHover: { point in model.updateInspectionHover(point) },
                     onInspectionPin: { point in _ = model.pinInspectionAnchor(atOutputPoint: point) },
                     sharpenMaskOverlay: model.geometryDraft == nil ? model.sharpenMaskOverlay : nil,

@@ -278,6 +278,14 @@
     <string name="editor_zoom_display">"缩放与显示"</string>
     <string name="empty_hint">"选择相册中的 RAW，或从系统文件中导入。"</string>
     <string name="fine_adjustments">"精细调整"</string>
+    <string name="focus_point_label">"对焦点"</string>
+    <string name="focus_point_not_raw">"仅 RAW 照片支持对焦点显示"</string>
+    <string name="focus_point_outside_crop">"对焦点已位于裁切区域外"</string>
+    <string name="focus_point_toggle">"显示对焦点"</string>
+    <string name="focus_point_unavailable">"对焦点不可用"</string>
+    <string name="focus_point_unavailable_manual_focus">"对焦点不可用：手动对焦"</string>
+    <string name="focus_point_unavailable_no_metadata">"对焦点不可用：无对焦元数据"</string>
+    <string name="focus_point_unavailable_unsupported_format">"对焦点不可用：暂不支持该机型的对焦点格式"</string>
     <string name="geometry_crop_tool">"裁切"</string>
     <string name="geometry_drag_hint">"裁切选区"</string>
     <string name="geometry_full">"重置裁切"</string>

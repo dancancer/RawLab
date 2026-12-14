@@ -228,21 +228,39 @@ struct MacInspectionOverlayChip: View {
 
     var body: some View {
         let _ = localizationLocale
-        if model.inspection.overlay != .none {
-            HStack(spacing: 6) {
-                Text("\(L10n.text("观察层")): \(L10n.text(model.inspection.overlay.titleKey))")
-                    .font(.caption.weight(.medium))
-                Button(L10n.text("关闭观察层")) {
-                    model.inspection.selectOverlay(.none)
+        let unavailableStatus = model.focusPointUnavailableStatus
+        if model.inspection.overlay != .none || unavailableStatus != nil {
+            VStack(alignment: .trailing, spacing: 6) {
+                if model.inspection.overlay != .none {
+                    HStack(spacing: 6) {
+                        Text("\(L10n.text("观察层")): \(L10n.text(model.inspection.overlay.titleKey))")
+                            .font(.caption.weight(.medium))
+                        Button(L10n.text("关闭观察层")) {
+                            model.inspection.selectOverlay(.none)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .accessibilityIdentifier("inspection.overlay.clear")
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 8))
+                    .accessibilityIdentifier("inspection.overlay.chip")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-                .accessibilityIdentifier("inspection.overlay.clear")
+                if let unavailableStatus {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(.yellow)
+                        Text(L10n.text(unavailableStatus.unavailableReasonKey ?? "对焦点不可用"))
+                            .font(.caption.weight(.medium))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 8))
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("inspection.focusPoint.unavailable")
+                }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 8))
-            .accessibilityIdentifier("inspection.overlay.chip")
         }
     }
 }
