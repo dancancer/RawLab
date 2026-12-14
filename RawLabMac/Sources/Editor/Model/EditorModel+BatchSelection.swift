@@ -140,7 +140,9 @@ extension EditorModel {
 
     private func collectionExportPreparation(skipping: Set<String>, format: ExportFormat, longEdge: Int?,
                                              directory: URL, adaptiveJPEG: Bool = false,
-                                             outputSharpening: OutputSharpening = .off) throws -> MacCollectionExportPreparation {
+                                             outputSharpening: OutputSharpening = .off,
+                                             tiffCompression: TiffCompression = .deflate,
+                                             exportColorSpace: ExportColorSpace = .sRGB) throws -> MacCollectionExportPreparation {
         _ = editStore?.flushPendingCommits()
         let session = try requireAdjustmentSession()
         let selection = batchSelection.targets()
@@ -148,15 +150,19 @@ extension EditorModel {
             drafts: Set(selection.filter(collectionHasDraft)), activeFile: file, activeRecord: committedEdit,
             activeRevision: editRevision, activeAIBusy: aiState.isRunning, store: editStore!, films: films,
             skipped: skipping, format: format, longEdge: longEdge, outputSharpening: outputSharpening,
+            tiffCompression: tiffCompression, exportColorSpace: exportColorSpace,
             directory: directory, adaptiveJPEG: adaptiveJPEG,
             probeHDRSource: probeHDRSource, editGeneration: session.editGeneration(for:))
     }
 
     func prepareCollectionExport(skipping: Set<String>, format: ExportFormat, longEdge: Int?,
                                  directory: URL, adaptiveJPEG: Bool = false,
-                                 outputSharpening: OutputSharpening = .off) throws -> MacCollectionExportReview {
+                                 outputSharpening: OutputSharpening = .off,
+                                 tiffCompression: TiffCompression = .deflate,
+                                 exportColorSpace: ExportColorSpace = .sRGB) throws -> MacCollectionExportReview {
         try collectionExportPreparation(skipping: skipping, format: format, longEdge: longEdge, directory: directory,
-                                        adaptiveJPEG: adaptiveJPEG, outputSharpening: outputSharpening).prepare()
+                                        adaptiveJPEG: adaptiveJPEG, outputSharpening: outputSharpening,
+                                        tiffCompression: tiffCompression, exportColorSpace: exportColorSpace).prepare()
     }
 
     func cancelCollectionExportPreparation() {
@@ -166,6 +172,8 @@ extension EditorModel {
 
     func startCollectionExport(skipping: Set<String>, format: ExportFormat, longEdge: Int?, directory: URL, adaptiveJPEG: Bool = false,
                                outputSharpening: OutputSharpening = .off,
+                               tiffCompression: TiffCompression = .deflate,
+                               exportColorSpace: ExportColorSpace = .sRGB,
                                observeFreezeStage: ((String, Bool) -> Void)? = nil,
                                completed: @escaping (UUID) -> Void = { _ in }) {
         guard !collectionExportPreparing, !exporting else { return }
@@ -173,7 +181,8 @@ extension EditorModel {
         do {
             _ = editStore?.flushPendingCommits()
             let input = try collectionExportPreparation(skipping: skipping, format: format, longEdge: longEdge, directory: directory,
-                                                       adaptiveJPEG: adaptiveJPEG, outputSharpening: outputSharpening)
+                                                       adaptiveJPEG: adaptiveJPEG, outputSharpening: outputSharpening,
+                                                       tiffCompression: tiffCompression, exportColorSpace: exportColorSpace)
             let generation = collectionExportGeneration, source = sourceRevision, revision = editRevision
             let prepare = prepareCollectionExportOperation
             let session = try requireAdjustmentSession(), journal = batchJournal

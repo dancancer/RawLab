@@ -73,6 +73,10 @@
       "formats": [],
       "source": "16-bit PNG"
     },
+    "16-bit TIFF": {
+      "formats": [],
+      "source": "16-bit TIFF"
+    },
     "16:9": {
       "formats": [],
       "source": "16:9"
@@ -108,6 +112,10 @@
     "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。": {
       "formats": [],
       "source": "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。"
+    },
+    "Adobe RGB (1998)": {
+      "formats": [],
+      "source": "Adobe RGB (1998)"
     },
     "Adobe 点颜色编码格式不兼容，已忽略。": {
       "formats": [],
@@ -194,6 +202,14 @@
     "DNG 已生成，但任务记录未更新，请先核对保存结果。": {
       "formats": [],
       "source": "DNG 已生成，但任务记录未更新，请先核对保存结果。"
+    },
+    "Deflate (ZIP)": {
+      "formats": [],
+      "source": "Deflate (ZIP)"
+    },
+    "Display P3": {
+      "formats": [],
+      "source": "Display P3"
     },
     "E-6 彩色反转片": {
       "formats": [],
@@ -361,6 +377,10 @@
       "formats": [],
       "source": "LUT 颜色说明无效或互相冲突，未导入。请核对来源。"
     },
+    "LZW": {
+      "formats": [],
+      "source": "LZW"
+    },
     "No image loaded.": {
       "formats": [],
       "source": "No image loaded."
@@ -372,6 +392,10 @@
     "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。": {
       "formats": [],
       "source": "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。"
+    },
+    "ProPhoto RGB": {
+      "formats": [],
+      "source": "ProPhoto RGB"
     },
     "RAW 照片": {
       "formats": [],
@@ -492,6 +516,10 @@
     "XMP 文件超过 16 MiB 安全大小限制。": {
       "formats": [],
       "source": "XMP 文件超过 16 MiB 安全大小限制。"
+    },
+    "sRGB": {
+      "formats": [],
+      "source": "sRGB"
     },
     "“%@”包含 %@ 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。": {
       "formats": [

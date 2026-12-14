@@ -1733,5 +1733,43 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                       "missing DCP hard-fails export without silently falling back")
             print("PASS: WP4 CameraInputProfileBridge, CameraInputProfileStore, tamper protection, and Engine preview/export fallback")
         }
+
+        // #782 Preflight: HDR photo + 16-bit TIFF format in MacCollectionExportPreparation must report an error row
+        do {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-782-preflight-\(UUID().uuidString)", isDirectory: true)
+            let outputDir = dir.appendingPathComponent("output")
+            try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let photoURL = dir.appendingPathComponent("hdr-candidate.png")
+            try writeRasterFixture(rasterFixtureImage(), to: photoURL, type: "public.png" as CFString)
+            let store = try MacEditPersistence(directory: dir.appendingPathComponent("edits"))
+            var hdrSettings = Adjustments()
+            hdrSettings.hdr = HDRSettings()
+            try store.save(photoURL, state: .init(settings: hdrSettings, filmID: ""))
+            let photo = try MacCollectionPhoto(photoURL)
+            let prep = MacCollectionExportPreparation(
+                selection: [photo.id],
+                photos: [photo.id: photo],
+                drafts: [],
+                activeFile: nil,
+                activeRecord: nil,
+                activeRevision: UUID(),
+                activeAIBusy: false,
+                store: store,
+                films: [],
+                skipped: [],
+                format: .tiff,
+                longEdge: nil,
+                directory: outputDir,
+                adaptiveJPEG: false,
+                probeHDRSource: { _, _ in HDRSourceInfo(native: sony2fuji_hdr_source_info_v1()) }
+            )
+            let review = try prep.prepare()
+            try check(!review.ready && review.rows.count == 1 && review.rows[0].error != nil,
+                      "MacCollectionExportPreparation rejects HDR photo with 16-bit TIFF during preflight")
+            try check(review.rows[0].error?.localizedDescription == L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。"),
+                      "MacCollectionExportPreparation surfaces localized HDR TIFF rejection message")
+            print("PASS: #782 MacCollectionExportPreparation HDR + 16-bit TIFF preflight rejection")
+        }
     }
 }

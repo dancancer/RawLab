@@ -176,7 +176,7 @@ struct BatchSelectionView: View {
     }
 }
 
-private struct BatchCollectionExportView: View {
+struct BatchCollectionExportView: View {
     @Bindable var model: EditorModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openWindow) private var openWindow
@@ -184,6 +184,8 @@ private struct BatchCollectionExportView: View {
     @State private var adaptiveJPEG = false
     @State private var longEdge: Int?
     @State private var outputSharpening: OutputSharpening = .off
+    @State private var tiffCompression: TiffCompression = .deflate
+    @State private var exportColorSpace: ExportColorSpace = .sRGB
     @State private var directory: URL?
     @State private var skipped = Set<String>()
     @State private var message: String?
@@ -219,6 +221,14 @@ private struct BatchCollectionExportView: View {
                     ))
                     .frame(width: 240, alignment: .leading)
                     .disabled(!adaptiveJPEG && format == .renderedDNG)
+                    if !adaptiveJPEG && format == .tiff {
+                        TiffCompressionPicker(compression: $tiffCompression)
+                            .frame(width: 180, alignment: .leading)
+                    }
+                    if !adaptiveJPEG && format.supportsExportColorSpace {
+                        ExportColorSpacePicker(colorSpace: $exportColorSpace)
+                            .frame(width: 160, alignment: .leading)
+                    }
                     Spacer(minLength: 0)
                 }
             }
@@ -262,6 +272,8 @@ private struct BatchCollectionExportView: View {
         .onChange(of: adaptiveJPEG) { _, _ in invalidate() }
         .onChange(of: longEdge) { _, _ in invalidate() }
         .onChange(of: outputSharpening) { _, _ in invalidate() }
+        .onChange(of: tiffCompression) { _, _ in invalidate() }
+        .onChange(of: exportColorSpace) { _, _ in invalidate() }
         .onChange(of: model.batchSelection.selected) { _, _ in invalidate() }
         .onChange(of: model.sourceRevision) { _, _ in invalidate() }
         .onChange(of: model.adjustmentHistoryRevision) { _, _ in model.cancelCollectionExportPreparation() }
@@ -318,6 +330,8 @@ private struct BatchCollectionExportView: View {
         model.startCollectionExport(skipping: skipped, format: format, longEdge: longEdge, directory: directory,
                                     adaptiveJPEG: adaptiveJPEG,
                                     outputSharpening: (!adaptiveJPEG && format == .renderedDNG) ? .off : outputSharpening,
+                                    tiffCompression: (!adaptiveJPEG && format == .tiff) ? tiffCompression : .deflate,
+                                    exportColorSpace: (!adaptiveJPEG && format.supportsExportColorSpace) ? exportColorSpace : .sRGB,
                                     completed: { _ in
             dismiss(); openWindow(id: "batch-export")
         })

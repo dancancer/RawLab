@@ -248,6 +248,19 @@ struct MacMenuAndSummaryTests {
         _ = LocalMaskInspector(model: model, resetVersion: 0).body
         _ = SpotHealInspector(model: model, resetVersion: 0).body
 
+        // 7. #782 ExportFormat.available, TiffCompressionPicker, ExportColorSpacePicker, BatchExportModel setters
+        check(ExportFormat.available(isHDR: false).contains(.tiff),
+              "SDR export menu/picker includes 16-bit TIFF")
+        check(!ExportFormat.available(isHDR: true).contains(.tiff),
+              "HDR export menu/picker excludes 16-bit TIFF")
+        model.exportTiffCompression = .lzw
+        model.exportColorSpace = .displayP3
+        _ = ExportSizeAccessory(model: model, showOutputSharpening: true, showTiffCompression: true, showColorSpace: true).body
+        var comp = TiffCompression.deflate
+        _ = TiffCompressionPicker(compression: Binding(get: { comp }, set: { comp = $0 })).body
+        var cs = ExportColorSpace.adobeRGB
+        _ = ExportColorSpacePicker(colorSpace: Binding(get: { cs }, set: { cs = $0 })).body
+
         print("PASS: \(count) Mac menu command and summary checks")
     }
 }

@@ -5,6 +5,8 @@ struct ExportSizeAccessory: View {
     @Environment(\.locale) private var localizationLocale
     @Bindable var model: EditorModel
     var showOutputSharpening = true
+    var showTiffCompression = false
+    var showColorSpace = false
     var body: some View {
         let _ = localizationLocale
         VStack(alignment: .leading, spacing: 10) {
@@ -12,6 +14,55 @@ struct ExportSizeAccessory: View {
             if showOutputSharpening {
                 OutputSharpeningPicker(outputSharpening: $model.exportOutputSharpening)
             }
+            if showTiffCompression {
+                TiffCompressionPicker(compression: $model.exportTiffCompression)
+            }
+            if showColorSpace {
+                ExportColorSpacePicker(
+                    colorSpace: $model.exportColorSpace,
+                    availableColorSpaces: ExportColorSpace.available(isHDR: model.settings.isHDREditing)
+                )
+            }
+        }
+    }
+}
+
+struct TiffCompressionPicker: View {
+    @Environment(\.locale) private var localizationLocale
+    @Binding var compression: TiffCompression
+    var body: some View {
+        let _ = localizationLocale
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L10n.text("TIFF 压缩")).font(.subheadline)
+            Picker(L10n.text("TIFF 压缩"), selection: $compression) {
+                ForEach(TiffCompression.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .id(localizationLocale.identifier)
+            .accessibilityIdentifier("export.tiffCompression")
+        }
+    }
+}
+
+struct ExportColorSpacePicker: View {
+    @Environment(\.locale) private var localizationLocale
+    @Binding var colorSpace: ExportColorSpace
+    var availableColorSpaces: [ExportColorSpace] = ExportColorSpace.allCases
+    var body: some View {
+        let _ = localizationLocale
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L10n.text("色彩空间")).font(.subheadline)
+            Picker(L10n.text("色彩空间"), selection: $colorSpace) {
+                ForEach(availableColorSpaces) { space in
+                    Text(space.title).tag(space)
+                }
+            }
+            .labelsHidden()
+            .id(localizationLocale.identifier)
+            .accessibilityIdentifier("export.colorSpace")
         }
     }
 }
