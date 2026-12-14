@@ -94,6 +94,9 @@ struct MacCollectionExportPreparation {
                 if !adaptiveJPEG && format.requiresHDR && !value.settings.isHDREditing {
                     throw RenderError.failed(format.hdrRequiredMessage)
                 }
+                if !adaptiveJPEG && format == .tiff && value.settings.isHDREditing {
+                    throw RenderError.failed(L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。"))
+                }
                 return .init(id: id, url: photo.url, hasDraft: false, skipped: false, snapshot: value, error: nil)
             } catch {
                 return .init(id: id, url: photo.url, hasDraft: draft, skipped: false, snapshot: nil, error: error)

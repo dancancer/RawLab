@@ -354,6 +354,51 @@ struct ExportMetadataTests {
         check(try hasPNGEXIF(png), "Core-generated PNG contains actual eXIf, not only XMP projection")
 
         try tiffAndWideGamutChecks(raw: raw, originalEXIF: originalEXIF, output: output)
+        try gcdBackgroundQueueTiffChecks(root: root, raw: raw, originalEXIF: originalEXIF, output: output)
+    }
+
+    static func gcdBackgroundQueueTiffChecks(root: URL, raw: URL, originalEXIF: [CFString: Any], output: URL) throws {
+        // Real macOS/iOS GCD worker threads have a 512 KB stack; LibRaw must never be stack-allocated in augmentWithLibRaw.
+        let bayerDNG = root.appendingPathComponent("lutools/tests/fixtures/bayer-demosaic.dng")
+        check(FileManager.default.fileExists(atPath: bayerDNG.path), "bayer-demosaic.dng fixture exists for GCD stack test")
+
+        let gcdQueue = DispatchQueue(label: "rawlab.test.gcd-tiff-512k", qos: .userInitiated)
+        let done = DispatchSemaphore(value: 0)
+        var capturedError: Error?
+
+        gcdQueue.async {
+            do {
+                let engine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
+                for (srcURL, outName, compression, space, expectTimestamp) in [
+                    (raw, "gcd-arw-deflate.tif", TiffCompression.deflate, ExportColorSpace.displayP3, true),
+                    (raw, "gcd-arw-lzw.tif", TiffCompression.lzw, ExportColorSpace.adobeRGB, true),
+                    (bayerDNG, "gcd-bayer-deflate.tif", TiffCompression.deflate, ExportColorSpace.sRGB, false)
+                ] {
+                    let tifURL = output.appendingPathComponent(outName)
+                    _ = try engine.render(
+                        srcURL, settings: Adjustments(), lut: nil, edge: nil, output: tifURL,
+                        exportLongEdge: 256, exportFormat: .tiff, tiffCompression: compression, exportColorSpace: space
+                    )
+                    let src = CGImageSourceCreateWithURL(tifURL as CFURL, nil)!
+                    check(CGImageSourceGetType(src) as String? == "public.tiff", "\(outName) on GCD 512KB worker is public.tiff")
+                    let img = decoded(tifURL)
+                    check(img.bitsPerComponent == 16 && img.width > 0 && img.height > 0, "\(outName) on GCD 512KB worker decodes 16-bit")
+                    if expectTimestamp {
+                        let props = properties(tifURL)
+                        let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any]
+                        check(exif?[kCGImagePropertyExifDateTimeOriginal] as? String == originalEXIF[kCGImagePropertyExifDateTimeOriginal] as? String,
+                              "\(outName) on GCD 512KB worker preserves RAW capture timestamp")
+                    }
+                }
+            } catch {
+                capturedError = error
+            }
+            done.signal()
+        }
+        check(done.wait(timeout: .now() + 60) == .success, "GCD 512KB worker TIFF export completed without timeout or crash")
+        if let capturedError {
+            throw capturedError
+        }
     }
 
     static func tiffAndWideGamutChecks(raw: URL, originalEXIF: [CFString: Any], output: URL) throws {

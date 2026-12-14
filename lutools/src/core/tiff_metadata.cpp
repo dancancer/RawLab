@@ -15,6 +15,7 @@
 #include <ctime>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -748,16 +749,17 @@ std::string cleanCStr(const char* s, size_t maxLen) {
 }
 
 void augmentWithLibRaw(const std::filesystem::path& sourcePath, TiffCaptureMetadata& out) {
-    LibRaw raw;
+    // LibRaw exceeds a macOS/iOS GCD worker thread's 512 KB default stack.
+    auto raw = std::make_unique<LibRaw>();
     const std::string utf8Path = sourcePath.u8string();
-    if (openRawFile(raw, utf8Path) != LIBRAW_SUCCESS) {
+    if (openRawFile(*raw, utf8Path) != LIBRAW_SUCCESS) {
         return;
     }
 
-    const auto& idata = raw.imgdata.idata;
-    const auto& other = raw.imgdata.other;
-    const auto& lens = raw.imgdata.lens;
-    const auto& shooting = raw.imgdata.shootinginfo;
+    const auto& idata = raw->imgdata.idata;
+    const auto& other = raw->imgdata.other;
+    const auto& lens = raw->imgdata.lens;
+    const auto& shooting = raw->imgdata.shootinginfo;
 
     assignIfEmpty(out.make, cleanCStr(idata.make, sizeof(idata.make)));
     assignIfEmpty(out.model, cleanCStr(idata.model, sizeof(idata.model)));
@@ -831,7 +833,7 @@ void augmentWithLibRaw(const std::filesystem::path& sourcePath, TiffCaptureMetad
         out.xmpPacket = sanitizeXmpPacket(reinterpret_cast<const uint8_t*>(idata.xmpdata), idata.xmplen);
     }
 
-    raw.recycle();
+    raw->recycle();
 }
 
 } // namespace
