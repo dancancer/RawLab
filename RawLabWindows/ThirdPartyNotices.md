@@ -93,7 +93,8 @@
   compiled into these modules (SoftFloat, MSCR chi table, opencv_contrib, guided filter)
   are in `Licenses/OpenCV/`.
 - libtiff 4.7.1: https://gitlab.com/libtiff/libtiff, libtiff license.
-  The static Windows build is used only by the rendered-DNG writer. The exact
+  The static Windows build supports rendered-DNG and 16-bit Deflate/LZW TIFF export
+  (with zlib and `tif_lzw` enabled). The exact
   source archive and SHA-256 are pinned in `lutools/cmake/tiff-dependencies.cmake`;
   its `LICENSE.md` is included in `Licenses/libtiff/`.
 - wavelib: https://github.com/rafat/wavelib/tree/7f61bf592f3c470b2a7d8199431fde821d7253ac, BSD 3-Clause.

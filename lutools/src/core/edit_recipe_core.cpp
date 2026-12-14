@@ -1592,7 +1592,10 @@ CanonicalEditState parseSdrState(
 
     if (!sessionMode || root.contains("output")) {
         const auto& output = required(root, "output", "recipe");
-        if (allowV12)
+        const bool allowV24Output = sessionMode || version >= 24;
+        if (allowV24Output)
+            fields(output, "output", {"path", "format", "jpeg_quality", "size", "output_sharpening", "tiff_compression", "color_space"});
+        else if (allowV12)
             fields(output, "output", {"path", "format", "jpeg_quality", "size", "output_sharpening"});
         else
             fields(output, "output", {"path", "format", "jpeg_quality", "size"});
@@ -1607,7 +1610,31 @@ CanonicalEditState parseSdrState(
             if (format == "jpeg") parsed.outputFormat = RenderOutputFormat::JPEG;
             else if (format == "png") parsed.outputFormat = RenderOutputFormat::PNG;
             else if (format == "dng") parsed.outputFormat = RenderOutputFormat::DNG;
-            else throw std::invalid_argument("output.format must be jpeg, png or dng");
+            else if (format == "tiff" || format == "tif") {
+                if (!allowV24Output) {
+                    throw std::invalid_argument("output.format tiff requires schema_version 24");
+                }
+                parsed.outputFormat = RenderOutputFormat::TIFF;
+            } else {
+                throw std::invalid_argument("output.format must be jpeg, png, dng or tiff");
+            }
+        }
+        if (output.contains("tiff_compression")) {
+            const auto comp = text(output.at("tiff_compression"), "output.tiff_compression");
+            if (comp == "deflate" || comp == "zip") parsed.tiffCompression = TiffCompression::Deflate;
+            else if (comp == "lzw") parsed.tiffCompression = TiffCompression::Lzw;
+            else throw std::invalid_argument("output.tiff_compression must be deflate, zip or lzw");
+        }
+        if (output.contains("color_space")) {
+            const auto cs = text(output.at("color_space"), "output.color_space");
+            ExportColorSpace parsedCs = ExportColorSpace::sRGB;
+            if (!parseExportColorSpace(cs, parsedCs)) {
+                throw std::invalid_argument("output.color_space must be srgb, display_p3, adobe_rgb or prophoto_rgb");
+            }
+            if (parsedCs != ExportColorSpace::sRGB) {
+                throw std::invalid_argument("output.color_space other than srgb is not supported yet");
+            }
+            parsed.exportColorSpace = parsedCs;
         }
         if (output.contains("jpeg_quality"))
             parsed.jpegQuality = integer(output.at("jpeg_quality"), 1, 100, "output.jpeg_quality");
@@ -1711,6 +1738,8 @@ RenderParams CanonicalSdrRecipe::toRenderParams() const {
     params.outputPath = outputPath;
     params.outputFormat = outputFormat;
     params.jpegQuality = jpegQuality;
+    params.tiffCompression = tiffCompression;
+    params.exportColorSpace = exportColorSpace;
     return params;
 }
 
@@ -1771,6 +1800,8 @@ CanonicalSdrRecipe CanonicalEditState::toCanonicalSdrRecipe() const {
     sdr.jpegQuality = jpegQuality;
     sdr.outputLongEdge = outputLongEdge;
     sdr.outputSharpening = outputSharpening;
+    sdr.tiffCompression = tiffCompression;
+    sdr.exportColorSpace = exportColorSpace;
     sdr.geometry = geometry;
     sdr.localMasks = localMasks;
     sdr.spotHeal = spotHeal;
@@ -1900,6 +1931,10 @@ bool CanonicalEditState::validateSdr(ValidatedSdrEditState& out) const {
         return false;
     }
     if (!validProcessingVersion(processingVersion)) {
+        return false;
+    }
+    if (!validTiffCompression(tiffCompression) ||
+        !validExportColorSpace(exportColorSpace)) {
         return false;
     }
     if (x3fMode != X3fMode::Legacy && x3fMode != X3fMode::Normal) {
@@ -2143,7 +2178,7 @@ bool parseCanonicalEditState(
             if (hdrVer != 0) {
                 isHdrFamily = true;
             } else if (version != 17 && version != 18 && version != 20 && version != 21 && version != 22 &&
-                       version != 23 &&
+                       version != 23 && version != 24 &&
                        (version < 1 || version > 7)) {
                 throw std::invalid_argument("Unsupported schema_version: " + std::to_string(version));
             }

@@ -113,7 +113,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 capabilities = direct("--capabilities")
                 capabilities["recipe_versions"] = [
                     version for version in capabilities["recipe_versions"]
-                    if version in range(1, 24)
+                    if version in range(1, 25)
                 ]
                 capabilities["commands"] = [
                     command for command in capabilities["commands"]
@@ -1343,3 +1343,58 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 })
                 self.assertFalse(hdr_after.is_error, str(hdr_after))
                 self.assertEqual([s["snapshot_id"] for s in hdr_after.structured_content["result"]["snapshots"]], [hdr_id])
+
+    async def test_v24_tiff_validate_and_export(self):
+        with tempfile.TemporaryDirectory(prefix="rawlab-mcp-v24-") as directory:
+            root = Path(directory).resolve()
+            source = root / "sample.dng"
+            shutil.copyfile(ROOT / "lutools/tests/fixtures/linear-uncompressed.dng", source)
+            output_tif = root / "export_lzw.tif"
+            recipe = root / "recipe_v24.json"
+            recipe.write_text(json.dumps({
+                "schema_version": 24,
+                "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+                "input": {"path": str(source), "type": "raw"},
+                "edits": {"exposure": {"mode": "scene", "ev": 0.0}},
+                "output": {
+                    "path": str(output_tif),
+                    "format": "tiff",
+                    "tiff_compression": "lzw",
+                    "color_space": "srgb",
+                    "size": {"mode": "limit_long_edge", "long_edge": 16},
+                },
+            }), encoding="utf-8")
+
+            params = StdioServerParameters(command=sys.executable, args=[
+                "-m", "rawlab_mcp", "--cli", CLI,
+                "--read-root", str(root), "--write-root", str(root),
+            ], env={**os.environ, "PYTHONPATH": str(ROOT / "tools/mcp/src")})
+
+            async with Client(params) as client:
+                caps = await client.call_tool("capabilities", {})
+                self.assertFalse(caps.is_error, str(caps))
+                self.assertIn(24, caps.structured_content["result"]["recipe_versions"])
+                self.assertIn("tiff", caps.structured_content["result"]["output_formats"])
+
+                val = await client.call_tool("validate_recipe", {"recipe_path": str(recipe)})
+                self.assertFalse(val.is_error, str(val))
+                self.assertEqual(val.structured_content["result"]["schema_version"], 24)
+                self.assertEqual(val.structured_content["result"]["output"]["format"], "tiff")
+
+                exp = await client.call_tool("export_photo", {"recipe_path": str(recipe)})
+                self.assertFalse(exp.is_error, str(exp))
+                self.assertEqual(exp.structured_content["result"]["format"], "tiff")
+                self.assertTrue(output_tif.is_file())
+                data = output_tif.read_bytes()
+                endian = "<" if data[:4] == b"II*\x00" else ">"
+                self.assertIn(data[:4], (b"II*\x00", b"MM\x00*"))
+                (ifd_off,) = struct.unpack(endian + "I", data[4:8])
+                (n_ent,) = struct.unpack(endian + "H", data[ifd_off:ifd_off + 2])
+                comp = None
+                for i in range(n_ent):
+                    off = ifd_off + 2 + i * 12
+                    tag, _, _, vraw = struct.unpack(endian + "HHI4s", data[off:off + 12])
+                    if tag == 259:
+                        comp = struct.unpack(endian + "H", vraw[:2])[0]
+                        break
+                self.assertEqual(comp, 5, "export_photo LZW TIFF must have TIFFTAG_COMPRESSION=5")

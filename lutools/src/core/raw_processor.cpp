@@ -2387,6 +2387,11 @@ void setDualDemosaicTrace(DualDemosaicTrace* trace) {
 // ImageEncoder Implementation
 // ============================================================================
 
+} // namespace sony2fuji
+#include "core/icc_profiles.h"
+#include "core/tiff_encoder.h"
+namespace sony2fuji {
+
 uint8_t ImageEncoder::floatToUint8(float value) {
     value = std::max(0.0f, std::min(1.0f, value));
     return static_cast<uint8_t>(value * 255.0f + 0.5f);
@@ -2410,6 +2415,23 @@ ErrorCode ImageEncoder::saveImage(
             return savePNG(image, filepath);
         case OutputFormat::DNG:
             return saveRenderedDNG(image, filepath);
+        case OutputFormat::TIFF: {
+            TiffWriteOptions tiffOpts;
+            tiffOpts.compression = TiffCompression::Deflate;
+            tiffOpts.colorSpace = ExportColorSpace::sRGB;
+            const TiffWriteStatus st = writeTiff16FromImageData(
+                std::filesystem::u8path(filepath), image, tiffOpts);
+            switch (st) {
+                case TiffWriteStatus::Ok: return ErrorCode::Success;
+                case TiffWriteStatus::Cancelled: throw ProcessingCancelled();
+                case TiffWriteStatus::InvalidArgument: return ErrorCode::InvalidFormat;
+                case TiffWriteStatus::Unsupported: return ErrorCode::Unsupported;
+                case TiffWriteStatus::OutOfMemory: return ErrorCode::OutOfMemory;
+                case TiffWriteStatus::PreCommitRejected:
+                case TiffWriteStatus::IoError:
+                default: return ErrorCode::IOError;
+            }
+        }
         default:
             return ErrorCode::InvalidFormat;
     }
@@ -2418,44 +2440,7 @@ ErrorCode ImageEncoder::saveImage(
 namespace {
 
 const std::vector<uint8_t>& srgbIccProfileBytes() {
-    static const std::vector<uint8_t> cached = []() -> std::vector<uint8_t> {
-#if defined(__APPLE__)
-        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        if (!space) return {};
-        CFDataRef data = CGColorSpaceCopyICCData(space);
-        CGColorSpaceRelease(space);
-        if (!data) return {};
-        const CFIndex len = CFDataGetLength(data);
-        const UInt8* ptr = CFDataGetBytePtr(data);
-        std::vector<uint8_t> bytes;
-        if (ptr && len > 0) {
-            bytes.assign(ptr, ptr + len);
-        }
-        CFRelease(data);
-        return bytes;
-#else
-        cmsHPROFILE profile = cmsCreate_sRGBProfile();
-        if (!profile) return {};
-        cmsUInt32Number size = 0;
-        std::vector<uint8_t> bytes;
-        if (cmsSaveProfileToMem(profile, nullptr, &size) && size > 0) {
-            bytes.resize(size);
-            if (!cmsSaveProfileToMem(profile, bytes.data(), &size)) {
-                bytes.clear();
-            }
-        }
-        cmsCloseProfile(profile);
-        // LittleCMS stamps Header.date (bytes 24..35) with time(NULL),
-        // making cross-process JPEG outputs non-deterministic across seconds.
-        if (bytes.size() >= 128 && std::memcmp(bytes.data() + 36, "acsp", 4) == 0) {
-            static constexpr uint8_t kFixedUtcDate[12] = {
-                0x07, 0xEA, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-            };
-            std::memcpy(bytes.data() + 24, kFixedUtcDate, sizeof(kFixedUtcDate));
-        }
-        return bytes;
-#endif
-    }();
+    static const std::vector<uint8_t> cached = iccProfileBytes(ExportColorSpace::sRGB);
     return cached;
 }
 
@@ -2696,22 +2681,15 @@ ErrorCode ImageEncoder::savePNG(
             return mapSpngError(err);
         }
 
-        if (metadata && !metadata->iccProfile.empty()) {
-            spng_iccp iccp{};
-            const std::string& profileName =
-                metadata->iccProfileName.empty() ? std::string("ICC Profile") : metadata->iccProfileName;
-            const size_t nameLen = std::min<size_t>(profileName.size(), sizeof(iccp.profile_name) - 1);
-            std::memcpy(iccp.profile_name, profileName.data(), nameLen);
-            iccp.profile_name[nameLen] = '\0';
-            iccp.profile_len = metadata->iccProfile.size();
-            iccp.profile = reinterpret_cast<char*>(const_cast<uint8_t*>(metadata->iccProfile.data()));
-            if (int err = spng_set_iccp(ctx, &iccp); err != 0) {
-                return mapSpngError(err);
-            }
-        } else {
-            if (int err = spng_set_srgb(ctx, 0); err != 0) {
-                return mapSpngError(err);
-            }
+        std::vector<uint8_t> pngIccStorage;
+        const std::vector<uint8_t>* customIcc = (metadata && !metadata->iccProfile.empty())
+            ? &metadata->iccProfile
+            : nullptr;
+        const char* customProfileName = (metadata && !metadata->iccProfileName.empty())
+            ? metadata->iccProfileName.c_str()
+            : "ICC Profile";
+        if (!applyPngColorProfile(ctx, ExportColorSpace::sRGB, pngIccStorage, customIcc, customProfileName)) {
+            return ErrorCode::ProcessingError;
         }
 
         if (metadata && !metadata->exif.empty()) {

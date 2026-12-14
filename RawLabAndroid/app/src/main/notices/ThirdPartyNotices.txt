@@ -34,8 +34,8 @@ Local stationary-wavelet column and inverse-transform optimizations are in
 lutools/cmake/wavelib-swt-columns.c.inc and wavelib-iswt2.c.inc.
 
 LibTIFF 4.7.1: https://libtiff.gitlab.io/libtiff/, libtiff-LICENSE.md.
-Only the static TIFF directory/strip writer is linked for rendered DNG output;
-optional codecs and tools are disabled.
+Statically linked for rendered DNG and 16-bit Deflate/LZW TIFF export (with zlib
+and tif_lzw enabled; other optional codecs and tools are disabled).
 
 LibRaw 0.22.2: https://github.com/LibRaw/LibRaw/tree/0.22.2
 Source archive: https://www.libraw.org/data/LibRaw-0.22.2.tar.gz

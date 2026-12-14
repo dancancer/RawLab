@@ -139,6 +139,9 @@ set(CORE_SOURCES
     src/core/white_balance.cpp
     src/core/preview_exposure.cpp
     src/core/rendered_dng.cpp
+    src/core/icc_profiles.cpp
+    src/core/tiff_metadata.cpp
+    src/core/tiff_encoder.cpp
     src/core/pinned_source_file.cpp
     src/core/atomic_output_transaction.cpp
     src/core/render_params.cpp
@@ -2410,6 +2413,23 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME icc_profiles
+        SOURCES tests/icc_profiles_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core rawlab_spng ${SONY2FUJI_TIFF_TARGET}
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME tiff_encoder
+        SOURCES tests/tiff_encoder_tests.cpp
+        DEFINES TEST_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples"
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core ${SONY2FUJI_TIFF_TARGET} ZLIB::ZLIB
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core recipe cli ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
         NAME gui_store

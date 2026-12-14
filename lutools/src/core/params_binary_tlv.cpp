@@ -135,7 +135,8 @@ bool isLowerHex64(const std::string& value) noexcept {
 }
 
 bool isValidSdrSchemaVersion(uint32_t v) noexcept {
-    return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u || v == 20u || v == 21u || v == 22u || v == 23u;
+    return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u ||
+           v == 20u || v == 21u || v == 22u || v == 23u || v == 24u;
 }
 
 inline constexpr uint32_t kLocalMasksBlobVersion = 1u;
@@ -732,6 +733,13 @@ std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
     fb.addU32(Tag::JpegQuality, state.jpegQuality);
     fb.addU32(Tag::OutputLongEdge, state.outputLongEdge);
     fb.addU32(Tag::OutputSharpening, static_cast<uint32_t>(state.outputSharpening));
+    if (!state.isHdr && (state.outputFormat == RenderOutputFormat::TIFF ||
+                         state.tiffCompression != TiffCompression::Deflate)) {
+        fb.addU32(Tag::TiffCompression, static_cast<uint32_t>(state.tiffCompression));
+    }
+    if (!state.isHdr && state.exportColorSpace != ExportColorSpace::sRGB) {
+        fb.addU32(Tag::ExportColorSpace, static_cast<uint32_t>(state.exportColorSpace));
+    }
 
     if (state.lookPath.empty()) {
         fb.addNull(Tag::LookPath, ValueType::Utf8);
@@ -1082,6 +1090,8 @@ bool decodeEditStateBinaryFrame(
                 t == Tag::ProcessingVersion ||
                 t == Tag::X3fMode ||
                 t == Tag::RawDetail ||
+                t == Tag::TiffCompression ||
+                t == Tag::ExportColorSpace ||
                 t == Tag::RasterInput ||
                 (tag >= 0x0102u && tag <= 0x0107u) ||
                 t == Tag::ExposureMode ||
@@ -1150,13 +1160,25 @@ bool decodeEditStateBinaryFrame(
         }
         case Tag::OutputFormat: {
             uint32_t v = 0;
-            if (!readU32Val(v) || v > 4u) return fail("Invalid TAG_OUTPUT_FORMAT");
+            if (!readU32Val(v) || v > 5u) return fail("Invalid TAG_OUTPUT_FORMAT");
             const auto fmt = static_cast<RenderOutputFormat>(v);
             if (isHdr && fmt != RenderOutputFormat::JPEG &&
                 fmt != RenderOutputFormat::PNG && fmt != RenderOutputFormat::DNG) {
                 return fail("Invalid HDR TAG_OUTPUT_FORMAT");
             }
             candidate.outputFormat = fmt;
+            break;
+        }
+        case Tag::TiffCompression: {
+            uint32_t v = 0;
+            if (!readU32Val(v) || v > 1u) return fail("Invalid TAG_TIFF_COMPRESSION");
+            candidate.tiffCompression = static_cast<TiffCompression>(v);
+            break;
+        }
+        case Tag::ExportColorSpace: {
+            uint32_t v = 0;
+            if (!readU32Val(v) || v > 3u) return fail("Invalid TAG_EXPORT_COLOR_SPACE");
+            candidate.exportColorSpace = static_cast<ExportColorSpace>(v);
             break;
         }
         case Tag::JpegQuality: {

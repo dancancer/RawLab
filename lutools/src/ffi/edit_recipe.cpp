@@ -140,6 +140,7 @@ const char* formatName(sony2fuji_output_format format) {
         case SONY2FUJI_OUTPUT_JPEG: return "jpeg";
         case SONY2FUJI_OUTPUT_PNG: return "png";
         case SONY2FUJI_OUTPUT_DNG: return "dng";
+        case SONY2FUJI_OUTPUT_TIFF: return "tiff";
         default: throw std::invalid_argument("Invalid file output format");
     }
 }
@@ -871,6 +872,12 @@ CanonicalSdrRecipe toCoreSdrRecipe(const EditRecipe& recipe) {
     core.jpegQuality = recipe.jpegQuality;
     core.outputLongEdge = recipe.outputLongEdge;
     core.outputSharpening = static_cast<OutputSharpening>(recipe.outputSharpening);
+    core.tiffCompression = static_cast<TiffCompression>(recipe.tiffCompression);
+    ExportColorSpace ecs = ExportColorSpace::sRGB;
+    if (!exportColorSpaceFromNative(recipe.exportColorSpace, ecs)) {
+        throw std::invalid_argument("Unsupported export color_space");
+    }
+    core.exportColorSpace = ecs;
     core.geometry = {
         recipe.geometry.crop_x, recipe.geometry.crop_y, recipe.geometry.crop_width, recipe.geometry.crop_height,
         recipe.geometry.quarter_turns, recipe.geometry.flip_horizontal != 0, recipe.geometry.flip_vertical != 0,
@@ -989,6 +996,8 @@ EditRecipe fromCoreEditState(const CanonicalEditState& core) {
     parsed.jpegQuality = core.jpegQuality;
     parsed.outputLongEdge = core.outputLongEdge;
     parsed.outputSharpening = static_cast<sony2fuji_output_sharpening>(core.outputSharpening);
+    parsed.tiffCompression = tiffCompressionToNative(core.tiffCompression);
+    parsed.exportColorSpace = exportColorSpaceToNative(core.exportColorSpace);
     parsed.localMasks = fromCoreLocalMasks(core.localMasks);
     parsed.spotHeal = fromCoreSpotHeal(core.spotHeal);
     parsed.geometry = {SONY2FUJI_GEOMETRY_CONFIG_VERSION, sizeof(sony2fuji_geometry_config),
@@ -1074,7 +1083,8 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
         throw std::invalid_argument("Channel curves require schema_version 5");
     if (recipe.schemaVersion != 17 && recipe.schemaVersion != 18 &&
         recipe.schemaVersion != 20 && recipe.schemaVersion != 21 && recipe.schemaVersion != 22 &&
-        recipe.schemaVersion != 23 && (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
+        recipe.schemaVersion != 23 && recipe.schemaVersion != 24 &&
+        (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
         throw std::invalid_argument("Unsupported schema_version");
     const auto v14Check = toCoreSdrRecipe(recipe);
     if (!v14Check.calibration.valid() || !v14Check.pointColor.valid() ||
@@ -1102,17 +1112,30 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
         throw std::invalid_argument("raw_detail requires a raw input");
     if (recipe.schemaVersion < 23 && !recipe.rawDetail)
         throw std::invalid_argument("raw_detail requires schema_version 23");
-    // raw_detail 缺省为开，只有关闭时需要 v23；其余照旧按最低兼容版本写出。
-    const uint32_t emittedSchema = !recipe.rawDetail ? 23u : activeV16
+    if (recipe.tiffCompression != SONY2FUJI_TIFF_COMPRESSION_DEFLATE &&
+        recipe.tiffCompression != SONY2FUJI_TIFF_COMPRESSION_LZW)
+        throw std::invalid_argument("Invalid TIFF compression");
+    ExportColorSpace validatedEcs = ExportColorSpace::sRGB;
+    if (!exportColorSpaceFromNative(recipe.exportColorSpace, validatedEcs))
+        throw std::invalid_argument("Unsupported export color_space");
+    if (validatedEcs != ExportColorSpace::sRGB)
+        throw std::invalid_argument("Export color_space other than srgb is not supported yet");
+    const bool requiresV24 = recipe.outputFormat == SONY2FUJI_OUTPUT_TIFF ||
+                             recipe.tiffCompression != SONY2FUJI_TIFF_COMPRESSION_DEFLATE ||
+                             recipe.exportColorSpace != SONY2FUJI_COLOR_SRGB;
+    if (recipe.schemaVersion < 24 && requiresV24)
+        throw std::invalid_argument("TIFF output options require schema_version 24");
+    // raw_detail 缺省为开，只有关闭时需要 v23；TIFF 导出需要 v24；其余照旧按最低兼容版本写出。
+    const uint32_t emittedSchema = requiresV24 ? 24u : (!recipe.rawDetail ? 23u : activeV16
         ? 22u
         : (activeAnalog
             ? 21u
             : (activeV14
                 ? 20u
                 : ((recipe.schemaVersion == 20 || recipe.schemaVersion == 21 || recipe.schemaVersion == 22 ||
-                    recipe.schemaVersion == 23)
+                    recipe.schemaVersion == 23 || recipe.schemaVersion == 24)
                     ? (anyFreeEndpointX(recipe) ? 18u : 17u)
-                    : recipe.schemaVersion)));
+                    : recipe.schemaVersion))));
     if (recipe.x3fMode != SONY2FUJI_X3F_LEGACY && recipe.x3fMode != SONY2FUJI_X3F_NORMAL)
         throw std::invalid_argument("Unsupported x3f_mode");
     if (recipe.schemaVersion < 7 && recipe.x3fMode != SONY2FUJI_X3F_LEGACY)
@@ -1208,6 +1231,14 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     };
     if (allowV12 && recipe.outputSharpening != SONY2FUJI_OUTPUT_SHARPENING_OFF) {
         document["output"]["output_sharpening"] = outputSharpeningName(recipe.outputSharpening);
+    }
+    if (emittedSchema >= 24) {
+        if (recipe.outputFormat == SONY2FUJI_OUTPUT_TIFF ||
+            recipe.tiffCompression != SONY2FUJI_TIFF_COMPRESSION_DEFLATE) {
+            document["output"]["tiff_compression"] =
+                recipe.tiffCompression == SONY2FUJI_TIFF_COMPRESSION_LZW ? "lzw" : "deflate";
+        }
+        document["output"]["color_space"] = "srgb";
     }
     if (emittedSchema >= 5)
         document["processing"] = {{"family", "rawlab"}, {"version", static_cast<int>(recipe.processingVersion)},

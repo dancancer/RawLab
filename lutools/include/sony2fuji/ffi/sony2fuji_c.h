@@ -121,8 +121,15 @@ typedef enum sony2fuji_output_format {
     SONY2FUJI_OUTPUT_RGB8 = 2,
     SONY2FUJI_OUTPUT_RGBA8 = 3,
     // Output-referred LinearRaw with baked edits, not original sensor data. FILE only.
-    SONY2FUJI_OUTPUT_DNG = 4
+    SONY2FUJI_OUTPUT_DNG = 4,
+    // 16-bit uncompressed/losslessly-compressed output-referred TIFF. FILE only.
+    SONY2FUJI_OUTPUT_TIFF = 5
 } sony2fuji_output_format;
+
+typedef enum sony2fuji_tiff_compression {
+    SONY2FUJI_TIFF_COMPRESSION_DEFLATE = 0,
+    SONY2FUJI_TIFF_COMPRESSION_LZW = 1
+} sony2fuji_tiff_compression;
 
 typedef enum sony2fuji_output_target {
     SONY2FUJI_TARGET_FILE = 0,
@@ -158,7 +165,9 @@ typedef enum sony2fuji_color_space {
     SONY2FUJI_COLOR_FGAMUT = 1,
     SONY2FUJI_COLOR_SONY_NATIVE = 2,
     SONY2FUJI_COLOR_ACESCG = 3,
-    SONY2FUJI_COLOR_ADOBE_RGB = 4
+    SONY2FUJI_COLOR_ADOBE_RGB = 4,
+    SONY2FUJI_COLOR_DISPLAY_P3 = 5,
+    SONY2FUJI_COLOR_PROPHOTO_RGB = 6
 } sony2fuji_color_space;
 
 typedef enum sony2fuji_gpu_mode {

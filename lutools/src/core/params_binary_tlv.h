@@ -56,6 +56,8 @@ enum class Tag : uint16_t {
     OutputSharpening = 0x000A,
     // v4 RAW 细节优化：U32，0 关、1 开；缺省开，快照只在关闭时写出。
     RawDetail = 0x000B,
+    TiffCompression = 0x000C,
+    ExportColorSpace = 0x000D,
 
     // 0x0100-0x011F: Looks & Master Recipe
     LookPath = 0x0100,

@@ -320,6 +320,7 @@ internal static class AbiLayoutChecks
             {
                 ["SONY2FUJI_RAW_CFA_XTRANS"] = nameof(Native.RawCfaKind.XTrans),
             }),
+        new("sony2fuji_tiff_compression", typeof(Native.TiffCompression), "SONY2FUJI_TIFF_COMPRESSION_"),
     };
 
     private static readonly ConstantMirror[] ConstantMirrors =
@@ -346,6 +347,11 @@ internal static class AbiLayoutChecks
         Mirror("SONY2FUJI_OUTPUT_JPEG", ExportFormat.Jpeg.NativeValue()),
         Mirror("SONY2FUJI_OUTPUT_PNG", ExportFormat.Png.NativeValue()),
         Mirror("SONY2FUJI_OUTPUT_DNG", ExportFormat.RenderedDng.NativeValue()),
+        Mirror("SONY2FUJI_OUTPUT_TIFF", Native.OutputTiff),
+        Mirror("SONY2FUJI_COLOR_SRGB", Native.ColorSpaceSrgb),
+        Mirror("SONY2FUJI_COLOR_ADOBE_RGB", Native.ColorSpaceAdobeRgb),
+        Mirror("SONY2FUJI_COLOR_DISPLAY_P3", Native.ColorSpaceDisplayP3),
+        Mirror("SONY2FUJI_COLOR_PROPHOTO_RGB", Native.ColorSpaceProPhotoRgb),
     };
 
     private static readonly Dictionary<string, StructMapping> Mappings = new(StringComparer.Ordinal)

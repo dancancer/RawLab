@@ -62,6 +62,8 @@ sony2fuji::ColorSpace toCoreColorSpace(sony2fuji_color_space space) noexcept {
         case SONY2FUJI_COLOR_SONY_NATIVE: return sony2fuji::ColorSpace::SonyNative;
         case SONY2FUJI_COLOR_ACESCG: return sony2fuji::ColorSpace::ACEScg;
         case SONY2FUJI_COLOR_ADOBE_RGB: return sony2fuji::ColorSpace::AdobeRGB;
+        case SONY2FUJI_COLOR_DISPLAY_P3: return sony2fuji::ColorSpace::DisplayP3;
+        case SONY2FUJI_COLOR_PROPHOTO_RGB: return sony2fuji::ColorSpace::ProPhotoRGB;
         default: return sony2fuji::ColorSpace::SonyNative;
     }
 }
@@ -1901,7 +1903,8 @@ sony2fuji_status sony2fuji_session_render_surface(
     if (!SessionLease::acquire(handle, lease) || !toCoreRenderExecutionOptions(options, execOpts)) {
         return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     }
-    if (execOpts.outputFormat == sony2fuji::RenderOutputFormat::DNG) {
+    if (execOpts.outputFormat == sony2fuji::RenderOutputFormat::DNG ||
+        execOpts.outputFormat == sony2fuji::RenderOutputFormat::TIFF) {
         return SONY2FUJI_STATUS_UNSUPPORTED;
     }
 

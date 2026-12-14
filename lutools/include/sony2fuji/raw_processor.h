@@ -300,12 +300,12 @@ public:
         const PngMetadata* metadata = nullptr
     );
 
+    // 将 float [0,1] 转换为 uint16_t
+    static uint16_t floatToUint16(float value);
+
 private:
     // 将 float [0,1] 转换为 uint8_t
     static uint8_t floatToUint8(float value);
-
-    // 将 float [0,1] 转换为 uint16_t
-    static uint16_t floatToUint16(float value);
 };
 
 } // namespace sony2fuji
