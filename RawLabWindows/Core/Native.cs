@@ -51,6 +51,60 @@ internal static partial class Native
         [MarshalAs(UnmanagedType.LPUTF8Str)] public string ProfilePath;
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = 65, ArraySubType = UnmanagedType.U1)] public byte[] ProfileSha256;
     }
+    internal const uint CameraInputProfileInfoVersion = 1u;
+    internal const uint CameraInputProfileFlagForwardMatrix = 1u;
+    internal const uint CameraInputProfileFlagHueSatMap = 2u;
+    internal const uint CameraInputProfileFlagLookTable = 4u;
+    internal const uint CameraInputProfileFlagToneCurve = 8u;
+
+    internal enum CameraInputProfileError : uint
+    {
+        Ok = 0,
+        Malformed = 1,
+        TooLarge = 2,
+        TripleIlluminant = 3,
+        UnsupportedIlluminant = 4,
+        InvalidCalibration = 5,
+        InvalidTable = 6,
+        InvalidToneCurve = 7,
+        UnsupportedStages = 8,
+        CameraModelMismatch = 9,
+        UnsupportedSource = 10,
+        UnsupportedProcessingVersion = 11,
+        NonIdentityDngCalibration = 12,
+        DngVersionTooNew = 13,
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct CameraInputProfileInfo
+    {
+        public uint Version;
+        public uint StructSize;
+        public uint ErrorCode;
+        public uint CalibrationCount;
+        public uint Illuminant1;
+        public uint Illuminant2;
+        public uint Flags;
+        public uint MatchesRaw;
+        public uint RawErrorCode;
+        public uint DefaultBlackRender;
+        public double BaselineExposureOffset;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 65, ArraySubType = UnmanagedType.U1)] public byte[] Sha256Hex;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 256, ArraySubType = UnmanagedType.U1)] public byte[] UniqueCameraModel;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 256, ArraySubType = UnmanagedType.U1)] public byte[] ProfileName;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 7, ArraySubType = UnmanagedType.U1)] public byte[] Reserved;
+
+        internal static CameraInputProfileInfo Create() => new()
+        {
+            Version = CameraInputProfileInfoVersion,
+            StructSize = (uint)Marshal.SizeOf<CameraInputProfileInfo>(),
+            Sha256Hex = new byte[65],
+            UniqueCameraModel = new byte[256],
+            ProfileName = new byte[256],
+            Reserved = new byte[7],
+        };
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct HDRCameraProfileInfo
     {
@@ -910,6 +964,19 @@ internal static partial class Native
         var text = ConsumeBlobUtf8(ref errorBlob);
         return string.IsNullOrWhiteSpace(text) ? fallback : text;
     }
+
+    // ── WP4: Camera Input Profile (DCP / DNG Embedded) ───────────────────────
+
+    [DllImport(Dll, EntryPoint = "sony2fuji_probe_camera_input_profile", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ProbeCameraInputProfile(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string dcpPath,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? rawPath,
+        ref CameraInputProfileInfo outInfo);
+
+    [DllImport(Dll, EntryPoint = "sony2fuji_list_dng_embedded_profiles", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ListDngEmbeddedProfiles(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string dngPath,
+        ref DcpBlob outJsonBlob);
 
     // ── Adobe XMP Read-Only Import ────────────────────────────────────────────
 

@@ -65,6 +65,7 @@ internal static class PhotoInput
             if (keepRasterRelativeWb) prepared.ClearAsShotWhiteBalance();
             else { prepared.ResolveWhiteBalance(null); prepared.ResetWhiteBalance(); }
         }
+        prepared.InputProfile = null;
         prepared.Lens = new(
             Distortion: false,
             Tca: false,
@@ -119,11 +120,14 @@ internal static class PhotoInput
 
     internal static Adjustments PrepareBatchSettings(string source,string target,Adjustments value,Func<string,X3fMode>? resolveX3fMode = null)
     {
-        if (IsRaster(target) && value.AIDenoiseEnabled && !value.IsHDREditing) {
-            // 普通图片目标只关闭 AI 降噪；曝光、白平衡和镜头仍由渲染时的输入归一化处理，快照保持原样。
-            var raster = value.Clone();
-            raster.AIDenoiseEnabled = false;
-            return raster;
+        if (IsRaster(target)) {
+            if ((value.AIDenoiseEnabled && !value.IsHDREditing) || value.InputProfile != null) {
+                var raster = value.Clone();
+                if (!value.IsHDREditing) raster.AIDenoiseEnabled = false;
+                raster.InputProfile = null;
+                return raster;
+            }
+            return value;
         }
         var prepared = value;
         if (IsRaster(source) && IsRaw(target)) {
@@ -136,6 +140,7 @@ internal static class PhotoInput
             if (ReferenceEquals(prepared, value)) prepared = value.Clone();
             var mode = (resolveX3fMode ?? CreateBatchX3fModeResolver())(target);
             prepared.SelectX3fMode(mode);
+            prepared.InputProfile = null;
         }
         return prepared;
     }

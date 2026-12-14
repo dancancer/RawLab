@@ -115,7 +115,8 @@ internal sealed partial class RenderEngine
             EnsureInput(path);
             options = BuildRenderOptions(path, 0, null, null, false, false);
             SetInput(ref options, path);
-            editStateJson = CanonicalEditRecipe.EncodeState(settings, PhotoInput.IsRaster(path), includeDenoise: false);
+            var (aiInputProfilePath, aiIncludeInputProfile) = ResolveInputProfile(path, settings, isExport: false, outputPath: null, out _);
+            editStateJson = CanonicalEditRecipe.EncodeState(settings, PhotoInput.IsRaster(path), includeDenoise: false, inputProfilePath: aiInputProfilePath, includeInputProfile: aiIncludeInputProfile);
         }
         ConfigureAI(true);
         Exception? callbackError=null;

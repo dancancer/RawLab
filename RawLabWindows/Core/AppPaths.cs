@@ -17,6 +17,7 @@ internal sealed class AppPaths
     internal string LooksDirectory => Path.Combine(Root, "Looks");
     internal string HdrLooksDirectory => Path.Combine(Root, "Looks", "HDR");
     internal string HdrCameraProfilesDirectory => Path.Combine(Root, "HDRCameraProfiles");
+    internal string CameraInputProfilesDirectory => Path.Combine(Root, "CameraInputProfiles");
     internal string UpdatesDirectory => Path.Combine(Root, "Updates");
     internal string EditedPhotoPreviewCacheDirectory => Path.Combine(Root, "Cache", "EditedPhotoPreviews");
     internal string DualDnModelDirectory => Path.Combine(Root, "AI", "DualDn");

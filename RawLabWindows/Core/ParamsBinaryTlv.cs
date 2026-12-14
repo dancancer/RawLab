@@ -56,6 +56,13 @@ internal static class ParamsBinaryTlv
         RawDetail = 0x000B,
         TiffCompression = 0x000C,
         ExportColorSpace = 0x000D,
+        InputProfileSource = 0x000E,
+        InputProfilePath = 0x000F,
+        InputProfileSha256 = 0x0010,
+        InputProfileName = 0x0011,
+        InputProfileCameraModel = 0x0012,
+        InputProfileDngIndex = 0x0013,
+        InputProfileFlags = 0x0014,
 
         // 0x0100-0x011F: Looks & Master Recipe
         LookPath = 0x0100,
@@ -249,6 +256,7 @@ internal static class ParamsBinaryTlv
                tag == Tag.RawDetail ||
                tag == Tag.TiffCompression ||
                tag == Tag.ExportColorSpace ||
+               (raw >= 0x000E && raw <= 0x0014) ||
                tag == Tag.X3fMode ||
                tag == Tag.RasterInput ||
                (raw >= 0x0102 && raw <= 0x0107) ||
@@ -841,7 +849,14 @@ internal static class ParamsBinaryTlv
         SpotHealSettings SpotHeal,
         uint OutputFormat = 0u,
         uint TiffCompression = 0u,
-        uint ExportColorSpace = 0u)
+        uint ExportColorSpace = 0u,
+        uint InputProfileSource = 0u,
+        string? InputProfilePath = null,
+        string? InputProfileSha256 = null,
+        string? InputProfileName = null,
+        string? InputProfileCameraModel = null,
+        uint InputProfileDngIndex = 0u,
+        uint InputProfileFlags = 3u)
     {
         public static SdrSnapshot FromSdr(
             Adjustments settings,
@@ -851,7 +866,9 @@ internal static class ParamsBinaryTlv
             string? lutPath = null,
             ExportFormat? outputFormat = null,
             TiffCompression tiffCompression = RawLab.Windows.TiffCompression.Deflate,
-            ExportColorSpace exportColorSpace = RawLab.Windows.ExportColorSpace.Srgb)
+            ExportColorSpace exportColorSpace = RawLab.Windows.ExportColorSpace.Srgb,
+            string? inputProfilePath = null,
+            bool includeInputProfile = true)
         {
             var processingVersion = checked((uint)ProcessingIdentity.Require(settings.Processing).Version);
             var tone = settings.RenderToneControls;
@@ -882,6 +899,14 @@ internal static class ParamsBinaryTlv
                 atmosphere.Texture != 0 || effects.GrainToneCurve != RawLab.Windows.GrainToneCurve.Legacy ||
                 effects.GrainFormatPreset != RawLab.Windows.GrainFormatPreset.Custom || settings.Lens.HasDefringeSettings;
             var rawDetailOff = !isRaster && processingVersion == 4 && !settings.RawDetail;
+            var activeInputProfile = includeInputProfile &&
+                !isRaster &&
+                processingVersion == 4 &&
+                settings.InputProfile is { IsValid: true } ip &&
+                (!ip.IsDcpFile || !string.IsNullOrEmpty(inputProfilePath))
+                ? ip
+                : null;
+            var hasInputProfile = activeInputProfile != null;
             var hasV22Features = !localMasks.IsDefault || !spotHeal.IsDefault;
             var effectiveOutputFormat = outputFormat ?? ExportFormat.Jpeg;
             var effectiveColorSpace = effectiveOutputFormat.SupportsExportColorSpace() ? exportColorSpace : RawLab.Windows.ExportColorSpace.Srgb;
@@ -889,7 +914,7 @@ internal static class ParamsBinaryTlv
             var hasV24OutputOptions = effectiveOutputFormat == ExportFormat.Tiff ||
                 effectiveTiffCompression != RawLab.Windows.TiffCompression.Deflate ||
                 effectiveColorSpace != RawLab.Windows.ExportColorSpace.Srgb;
-            uint schemaVersion = hasV24OutputOptions ? 24u : rawDetailOff ? 23u : hasV22Features ? 22u : hasV14Features ? 20u : curve.HasFreeEndpointX ? 18u : hasV12Features ? 17u : (isRaster ? 5u : 7u);
+            uint schemaVersion = hasInputProfile ? 25u : hasV24OutputOptions ? 24u : rawDetailOff ? 23u : hasV22Features ? 22u : hasV14Features ? 20u : curve.HasFreeEndpointX ? 18u : hasV12Features ? 17u : (isRaster ? 5u : 7u);
 
             uint exposureMode = isRaster
                 ? 2u
@@ -964,7 +989,7 @@ internal static class ParamsBinaryTlv
                 SchemaVersion: schemaVersion,
                 ProcessingVersion: processingVersion,
                 RawDetail: rawDetailOff ? 0u : 1u,
-                X3fMode: isRaster ? 0u : (uint)settings.X3fMode,
+                X3fMode: isRaster || hasInputProfile ? 0u : (uint)settings.X3fMode,
                 RasterInput: isRaster,
                 LookPath: lookNorm,
                 LookStrength: lookNorm != null ? (float)Math.Clamp(settings[Parameter.Strength], 0.0, 2.0) : 1.0f,
@@ -1066,7 +1091,14 @@ internal static class ParamsBinaryTlv
                 SpotHeal: spotHeal,
                 OutputFormat: checked((uint)effectiveOutputFormat.NativeValue()),
                 TiffCompression: checked((uint)effectiveTiffCompression.NativeValue()),
-                ExportColorSpace: (uint)effectiveColorSpace);
+                ExportColorSpace: (uint)effectiveColorSpace,
+                InputProfileSource: activeInputProfile == null ? 0u : (activeInputProfile.IsDcpFile ? 1u : 2u),
+                InputProfilePath: activeInputProfile is { IsDcpFile: true } ? inputProfilePath : null,
+                InputProfileSha256: activeInputProfile == null || string.IsNullOrEmpty(activeInputProfile.Sha256) ? null : activeInputProfile.Sha256,
+                InputProfileName: activeInputProfile == null || string.IsNullOrEmpty(activeInputProfile.ProfileName) ? null : activeInputProfile.ProfileName,
+                InputProfileCameraModel: activeInputProfile == null || string.IsNullOrEmpty(activeInputProfile.UniqueCameraModel) ? null : activeInputProfile.UniqueCameraModel,
+                InputProfileDngIndex: activeInputProfile is { IsDngEmbedded: true, DngProfileIndex: { } dngIdx } ? checked((uint)dngIdx) : 0u,
+                InputProfileFlags: activeInputProfile?.FlagBitmask ?? 3u);
         }
 
         public bool CanPatchFrom(SdrSnapshot previous)
@@ -1076,12 +1108,78 @@ internal static class ParamsBinaryTlv
             return true;
         }
 
+        private static void AppendNullableUtf8(FrameBuilder fb, Tag tag, string? value)
+        {
+            if (string.IsNullOrEmpty(value)) fb.AddNull(tag, ValueType.Utf8);
+            else fb.AddUtf8(tag, value);
+        }
+
+        private void AppendFullInputProfile(FrameBuilder fb)
+        {
+            if (InputProfileSource == 0u) return;
+            fb.AddU32(Tag.InputProfileSource, InputProfileSource);
+            if (InputProfileSource == 1u && !string.IsNullOrEmpty(InputProfilePath))
+                fb.AddUtf8(Tag.InputProfilePath, InputProfilePath);
+            if (!string.IsNullOrEmpty(InputProfileSha256))
+                fb.AddUtf8(Tag.InputProfileSha256, InputProfileSha256);
+            if (!string.IsNullOrEmpty(InputProfileName))
+                fb.AddUtf8(Tag.InputProfileName, InputProfileName);
+            if (!string.IsNullOrEmpty(InputProfileCameraModel))
+                fb.AddUtf8(Tag.InputProfileCameraModel, InputProfileCameraModel);
+            if (InputProfileSource == 2u)
+                fb.AddU32(Tag.InputProfileDngIndex, InputProfileDngIndex);
+            fb.AddU32(Tag.InputProfileFlags, InputProfileFlags);
+        }
+
+        private void AppendInputProfilePatch(FrameBuilder fb, SdrSnapshot prev)
+        {
+            if (InputProfileSource == prev.InputProfileSource &&
+                string.Equals(InputProfilePath, prev.InputProfilePath, StringComparison.Ordinal) &&
+                string.Equals(InputProfileSha256, prev.InputProfileSha256, StringComparison.Ordinal) &&
+                string.Equals(InputProfileName, prev.InputProfileName, StringComparison.Ordinal) &&
+                string.Equals(InputProfileCameraModel, prev.InputProfileCameraModel, StringComparison.Ordinal) &&
+                InputProfileDngIndex == prev.InputProfileDngIndex &&
+                InputProfileFlags == prev.InputProfileFlags)
+            {
+                return;
+            }
+            if (InputProfileSource == 0u)
+            {
+                if (prev.InputProfileSource != 0u)
+                    fb.AddU32(Tag.InputProfileSource, 0u);
+                return;
+            }
+            if (prev.InputProfileSource == 0u)
+            {
+                AppendFullInputProfile(fb);
+                return;
+            }
+            if (InputProfileSource != prev.InputProfileSource)
+                fb.AddU32(Tag.InputProfileSource, InputProfileSource);
+            if (!string.Equals(InputProfilePath, prev.InputProfilePath, StringComparison.Ordinal) ||
+                (prev.InputProfileSource == 1u && InputProfileSource == 2u))
+            {
+                AppendNullableUtf8(fb, Tag.InputProfilePath, InputProfilePath);
+            }
+            if (!string.Equals(InputProfileSha256, prev.InputProfileSha256, StringComparison.Ordinal))
+                AppendNullableUtf8(fb, Tag.InputProfileSha256, InputProfileSha256);
+            if (!string.Equals(InputProfileName, prev.InputProfileName, StringComparison.Ordinal))
+                AppendNullableUtf8(fb, Tag.InputProfileName, InputProfileName);
+            if (!string.Equals(InputProfileCameraModel, prev.InputProfileCameraModel, StringComparison.Ordinal))
+                AppendNullableUtf8(fb, Tag.InputProfileCameraModel, InputProfileCameraModel);
+            if (InputProfileSource == 2u && (prev.InputProfileSource != 2u || InputProfileDngIndex != prev.InputProfileDngIndex))
+                fb.AddU32(Tag.InputProfileDngIndex, InputProfileDngIndex);
+            if (InputProfileFlags != prev.InputProfileFlags)
+                fb.AddU32(Tag.InputProfileFlags, InputProfileFlags);
+        }
+
         public byte[] EncodeFullSnapshot()
         {
             var fb = new FrameBuilder(FrameOp.FullSnapshot, FrameMode.Sdr);
             fb.AddU32(Tag.SchemaVersion, SchemaVersion);
             fb.AddU32(Tag.ProcessingVersion, ProcessingVersion);
             if (RawDetail == 0u) fb.AddU32(Tag.RawDetail, RawDetail);
+            AppendFullInputProfile(fb);
             fb.AddU32(Tag.X3fMode, X3fMode);
             fb.AddBool(Tag.RasterInput, RasterInput);
             fb.AddU32(Tag.OutputSharpening, OutputSharpening);
@@ -1208,6 +1306,7 @@ internal static class ParamsBinaryTlv
             if (SchemaVersion != prev.SchemaVersion) fb.AddU32(Tag.SchemaVersion, SchemaVersion);
             if (ProcessingVersion != prev.ProcessingVersion) fb.AddU32(Tag.ProcessingVersion, ProcessingVersion);
             if (RawDetail != prev.RawDetail) fb.AddU32(Tag.RawDetail, RawDetail);
+            AppendInputProfilePatch(fb, prev);
             if (X3fMode != prev.X3fMode) fb.AddU32(Tag.X3fMode, X3fMode);
             if (RasterInput != prev.RasterInput) fb.AddBool(Tag.RasterInput, RasterInput);
             if (OutputSharpening != prev.OutputSharpening) fb.AddU32(Tag.OutputSharpening, OutputSharpening);
@@ -1709,13 +1808,15 @@ internal static class ParamsBinaryTlv
             Action<int>? statusHandler = null,
             ExportFormat? outputFormat = null,
             TiffCompression tiffCompression = TiffCompression.Deflate,
-            ExportColorSpace exportColorSpace = ExportColorSpace.Srgb)
+            ExportColorSpace exportColorSpace = ExportColorSpace.Srgb,
+            string? inputProfilePath = null,
+            bool includeInputProfile = true)
         {
             lock (gate)
             {
                 if (settings.OpticalDiffusionJson != null || settings.FilmEmulsionJson != null)
                 {
-                    var analogJson = CanonicalEditRecipe.EncodeState(settings, isRaster, includeDenoise, outputSharpening, lutPath, outputFormat, tiffCompression, exportColorSpace);
+                    var analogJson = CanonicalEditRecipe.EncodeState(settings, isRaster, includeDenoise, outputSharpening, lutPath, outputFormat, tiffCompression, exportColorSpace, inputProfilePath, includeInputProfile);
                     var analogStatus = Native.sony2fuji_apply_params_json(session, analogJson);
                     if (statusHandler != null) statusHandler(analogStatus);
                     else Native.Check(analogStatus, session);
@@ -1724,7 +1825,7 @@ internal static class ParamsBinaryTlv
                     committedHdr = null;
                     return;
                 }
-                var next = SdrSnapshot.FromSdr(settings, isRaster, includeDenoise, outputSharpening, lutPath, outputFormat, tiffCompression, exportColorSpace);
+                var next = SdrSnapshot.FromSdr(settings, isRaster, includeDenoise, outputSharpening, lutPath, outputFormat, tiffCompression, exportColorSpace, inputProfilePath, includeInputProfile);
                 if (interactive && committedSdr is { } prev && next.CanPatchFrom(prev))
                 {
                     var patch = next.EncodeIncrementalPatch(prev);
@@ -1750,7 +1851,7 @@ internal static class ParamsBinaryTlv
                     return;
                 }
 
-                var editStateJson = CanonicalEditRecipe.EncodeState(settings, isRaster, includeDenoise, outputSharpening, lutPath, outputFormat, tiffCompression, exportColorSpace);
+                var editStateJson = CanonicalEditRecipe.EncodeState(settings, isRaster, includeDenoise, outputSharpening, lutPath, outputFormat, tiffCompression, exportColorSpace, inputProfilePath, includeInputProfile);
                 var jsonStatus = Native.sony2fuji_apply_params_json(session, editStateJson);
                 if (statusHandler != null) statusHandler(jsonStatus);
                 else Native.Check(jsonStatus, session);

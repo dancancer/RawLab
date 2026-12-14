@@ -150,6 +150,7 @@ public partial class MainWindow
             AnalogBridge.TrimMemory();
             InvalidateMaskOverlayCache();
             ClearMasterRecipePreviews();
+            ResetCameraInputProfileUiState();
             previewResize.Stop();
             documentController.File = path;
             ReloadEditSnapshots();
@@ -187,6 +188,7 @@ public partial class MainWindow
             EnsureLookWatch(documentController.Lut);
             _ = LoadPhotoInfo(path, documentController.PhotoInfoRevision);
             RefreshControls();
+            RefreshCameraInputProfileStatusAsync();
             Schedule(initialPreview: true);
             BeginProcessingMigration(path);
             QueueThumbnailRefresh();

@@ -215,6 +215,10 @@ public static class EditorAdjustmentRules
         isRawSource && !isX3fSource && sourceSupportsRawDetail && settings.Processing == ProcessingIdentity.V4 && (!settings.IsHDREditing || isCameraRawHDR);
     public static bool CanToggleRawDetail(bool isRawSource, bool isX3fSource, Adjustments settings, bool locked, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>
         ShowsRawDetailToggle(isRawSource, isX3fSource, settings, sourceSupportsRawDetail, isCameraRawHDR) && !settings.ActiveAIDenoise && !locked;
+    public static bool ShowsCameraInputProfileSection(bool isRawSource, bool isX3fSource, Adjustments settings) =>
+        isRawSource && !isX3fSource && !settings.IsHDREditing && settings.Processing == ProcessingIdentity.V4;
+    public static bool CanEditCameraInputProfile(bool isRawSource, bool isX3fSource, Adjustments settings, bool locked) =>
+        ShowsCameraInputProfileSection(isRawSource, isX3fSource, settings) && !locked;
 
     private static readonly Parameter[] LightParameters = [Parameter.Exposure, Parameter.Contrast, Parameter.Highlights, Parameter.Shadows, Parameter.ToneCurve];
     private static readonly Parameter[] ColorParameters = [Parameter.Temperature, Parameter.Tint, Parameter.Saturation];
@@ -223,6 +227,7 @@ public static class EditorAdjustmentRules
         var state = new Adjustments {
             Processing = edit.Settings.Processing,
             RawDetail = edit.Settings.EffectiveRawDetail,
+            InputProfile = edit.Settings.EffectiveInputProfile,
             X3fMode = edit.Settings.X3fMode,
             HDR = edit.Settings.HDR,
             HDRCameraAIEnabled = edit.Settings.HDRCameraAIEnabled,

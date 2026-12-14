@@ -38,7 +38,6 @@ internal static class AbiLayoutChecks
         "sony2fuji_bsh_hsl_channel_stats",
         "sony2fuji_bsh_sample_query",
         "sony2fuji_bsh_sample_result",
-        "sony2fuji_camera_input_profile_info",
         "sony2fuji_curve_point",
         "sony2fuji_detail_coverage_query_v1",
         "sony2fuji_fast_gpu_query_v1",
@@ -120,9 +119,7 @@ internal static class AbiLayoutChecks
         "sony2fuji_hdr_roi_source_bounds",
         "sony2fuji_hdr_roi_source_bounds_json",
         "sony2fuji_inspect_sdr_jpeg_mpf",
-        "sony2fuji_list_dng_embedded_profiles",
         "sony2fuji_preview_lut_compatibility",
-        "sony2fuji_probe_camera_input_profile",
         "sony2fuji_process",
         "sony2fuji_pyramid_level",
         "sony2fuji_pyramid_level0_grid",
@@ -320,6 +317,7 @@ internal static class AbiLayoutChecks
         new("sony2fuji_focus_point_status", typeof(Native.FocusPointStatus), "SONY2FUJI_FOCUS_POINT_"),
         new("sony2fuji_focus_point_source", typeof(Native.FocusPointSource), "SONY2FUJI_FOCUS_SOURCE_"),
         new("sony2fuji_focus_mode_kind", typeof(Native.FocusModeKind), "SONY2FUJI_FOCUS_MODE_"),
+        new("sony2fuji_camera_input_profile_error", typeof(Native.CameraInputProfileError), "SONY2FUJI_INPUT_PROFILE_"),
     };
 
     private static readonly ConstantMirror[] ConstantMirrors =
@@ -362,6 +360,26 @@ internal static class AbiLayoutChecks
             {
                 ["data"] = nameof(Native.DcpBlob.Data),
                 ["size_bytes"] = nameof(Native.DcpBlob.SizeBytes),
+            }),
+        ["sony2fuji_camera_input_profile_info"] = new(
+            typeof(Native.CameraInputProfileInfo),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.CameraInputProfileInfo.Version),
+                ["struct_size"] = nameof(Native.CameraInputProfileInfo.StructSize),
+                ["error_code"] = nameof(Native.CameraInputProfileInfo.ErrorCode),
+                ["calibration_count"] = nameof(Native.CameraInputProfileInfo.CalibrationCount),
+                ["illuminant_1"] = nameof(Native.CameraInputProfileInfo.Illuminant1),
+                ["illuminant_2"] = nameof(Native.CameraInputProfileInfo.Illuminant2),
+                ["flags"] = nameof(Native.CameraInputProfileInfo.Flags),
+                ["matches_raw"] = nameof(Native.CameraInputProfileInfo.MatchesRaw),
+                ["raw_error_code"] = nameof(Native.CameraInputProfileInfo.RawErrorCode),
+                ["default_black_render"] = nameof(Native.CameraInputProfileInfo.DefaultBlackRender),
+                ["baseline_exposure_offset"] = nameof(Native.CameraInputProfileInfo.BaselineExposureOffset),
+                ["sha256_hex"] = nameof(Native.CameraInputProfileInfo.Sha256Hex),
+                ["unique_camera_model"] = nameof(Native.CameraInputProfileInfo.UniqueCameraModel),
+                ["profile_name"] = nameof(Native.CameraInputProfileInfo.ProfileName),
+                ["reserved"] = nameof(Native.CameraInputProfileInfo.Reserved),
             }),
         ["sony2fuji_request"] = new(
             typeof(Native.Request),
