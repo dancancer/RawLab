@@ -344,6 +344,120 @@ struct ViewingCanvasTests {
         probeCanvas.layoutIfNeeded()
         check(crosshair.isHidden, "inspection crosshair hides when probe disabled")
 
+        // Focus Point AF Overlay: rendering, distinct emerald green color, and hiding rules
+        let focusCanvas = PhotoCanvasView(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
+        let boxProjection = FocusPointProjection(
+            visible: true,
+            hasBox: true,
+            normX: 0.5,
+            normY: 0.5,
+            normWidth: 0.12,
+            normHeight: 0.15,
+            outputWidth: 600,
+            outputHeight: 400
+        )
+        focusCanvas.configure(image: image, reference: image, label: "After", state: PhotoViewingState(),
+                              viewport: PhotoViewport(), displayScale: 2, isDraft: false, interactionEnabled: true,
+                              focusPointProjection: boxProjection)
+        focusCanvas.layoutIfNeeded()
+        let focusOverlay = focusCanvas.subviews.first { $0.accessibilityIdentifier == "editor.focusPoint.overlay" }!
+        check(!focusOverlay.isHidden && !focusOverlay.isUserInteractionEnabled,
+              "AF focus point overlay is visible and strictly read-only when visible projection is active")
+        let afFormat = UIGraphicsImageRendererFormat()
+        afFormat.scale = 2
+        afFormat.opaque = false
+        afFormat.preferredRange = .standard
+        let afCG = UIGraphicsImageRenderer(size: focusOverlay.bounds.size, format: afFormat).image { _ in
+            focusOverlay.draw(focusOverlay.bounds)
+        }.cgImage!
+        let afW = afCG.width
+        let afH = afCG.height
+        var afRGBA = [UInt8](repeating: 0, count: afW * afH * 4)
+        afRGBA.withUnsafeMutableBytes { ptr in
+            let ctx = CGContext(
+                data: ptr.baseAddress,
+                width: afW,
+                height: afH,
+                bitsPerComponent: 8,
+                bytesPerRow: afW * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            ctx.draw(afCG, in: CGRect(x: 0, y: 0, width: afW, height: afH))
+        }
+        let centerIdx = ((afH / 2) * afW + (afW / 2)) * 4
+        let centerR = afRGBA[centerIdx]
+        let centerG = afRGBA[centerIdx + 1]
+        let centerB = afRGBA[centerIdx + 2]
+        let centerA = afRGBA[centerIdx + 3]
+        check(centerA > 200 && centerG > 180 && centerG > centerR && centerG > centerB,
+              "AF focus point overlay renders distinct green crosshair distinct from yellow live reticle")
+
+        let pointProjection = FocusPointProjection(
+            visible: true,
+            hasBox: false,
+            normX: 0.5,
+            normY: 0.5,
+            outputWidth: 600,
+            outputHeight: 400
+        )
+        focusCanvas.configure(image: image, reference: image, label: "After", state: PhotoViewingState(),
+                              viewport: PhotoViewport(), displayScale: 2, isDraft: false, interactionEnabled: true,
+                              focusPointProjection: pointProjection)
+        focusCanvas.layoutIfNeeded()
+        check(!focusOverlay.isHidden, "AF focus point overlay renders point-only reticle when hasBox is false")
+
+        focusCanvas.configure(image: image, reference: image, label: "After", state: PhotoViewingState(),
+                              viewport: PhotoViewport(), displayScale: 2, isDraft: true, interactionEnabled: true,
+                              focusPointProjection: boxProjection)
+        focusCanvas.layoutIfNeeded()
+        check(focusOverlay.isHidden, "AF focus point overlay hides during isDraft")
+
+        focusCanvas.configure(image: image, reference: image, label: "After", state: PhotoViewingState(),
+                              viewport: PhotoViewport(), displayScale: 2, isDraft: false, interactionEnabled: true,
+                              inspectionOverlay: .neutralGray50, focusPointProjection: boxProjection)
+        focusCanvas.layoutIfNeeded()
+        check(focusOverlay.isHidden, "AF focus point overlay hides during .neutralGray50")
+
+        var beforeHoldState = PhotoViewingState()
+        beforeHoldState.beginHolding(isDraft: false)
+        focusCanvas.configure(image: image, reference: image, label: "After", state: beforeHoldState,
+                              viewport: PhotoViewport(), displayScale: 2, isDraft: false, interactionEnabled: true,
+                              focusPointProjection: boxProjection)
+        focusCanvas.layoutIfNeeded()
+        check(focusOverlay.isHidden, "AF focus point overlay hides when holding Before/Neutral")
+
+        var sideRefState = PhotoViewingState()
+        sideRefState.selectMode(.sideBySide)
+        focusCanvas.configure(image: image, reference: image, label: "Current", state: sideRefState,
+                              viewport: PhotoViewport(), displayScale: 2, isDraft: false, interactionEnabled: true,
+                              isReferenceComparison: true, focusPointProjection: boxProjection)
+        focusCanvas.layoutIfNeeded()
+        let resultVisible = focusCanvas.result.visiblePhotoRect(in: focusCanvas)
+        check(!focusOverlay.isHidden &&
+              !focusOverlay.frame.intersects(focusCanvas.reference.frame) &&
+              resultVisible.contains(focusOverlay.frame),
+              "Side-by-side reference comparison keeps AF overlay in active result pane and off #783 reference pane")
+
+        var wipeRefState = PhotoViewingState()
+        wipeRefState.selectMode(.wipe)
+        wipeRefState.setSplit(0.6)
+        focusCanvas.configure(image: image, reference: image, label: "Current", state: wipeRefState,
+                              viewport: PhotoViewport(), displayScale: 2, isDraft: false, interactionEnabled: true,
+                              isReferenceComparison: true, focusPointProjection: boxProjection)
+        focusCanvas.layoutIfNeeded()
+        let wipeImgRect = focusCanvas.result.imageView.convert(focusCanvas.result.imageView.bounds, to: focusCanvas)
+        let splitX = wipeImgRect.minX + wipeImgRect.width * 0.6
+        check(!focusOverlay.isHidden && focusOverlay.frame.minX >= splitX - 0.5,
+              "Wipe reference comparison clips AF overlay strictly to active right half, hidden on #783 reference wipe half")
+
+        wipeRefState.setSplit(1.0)
+        focusCanvas.configure(image: image, reference: image, label: "Current", state: wipeRefState,
+                              viewport: PhotoViewport(), displayScale: 2, isDraft: false, interactionEnabled: true,
+                              isReferenceComparison: true, focusPointProjection: boxProjection)
+        focusCanvas.layoutIfNeeded()
+        check(focusOverlay.isHidden, "Full-wipe reference coverage hides AF overlay completely")
+
         exit(failures == 0 ? 0 : 1)
     }
 }

@@ -5,6 +5,8 @@ import com.rawlab.android.ui.AppIcons
 import com.rawlab.android.editor.controls.HslTargetActions
 import com.rawlab.android.editor.controls.PointColorProbeActions
 import com.rawlab.android.editor.controls.WbProbeActions
+import com.rawlab.android.editor.inspection.FocusPointProjection
+import com.rawlab.android.editor.inspection.FocusPointStatus
 import com.rawlab.android.editor.inspection.InspectionGeometryMapper
 import com.rawlab.android.editor.inspection.InspectionOverlayMode
 import com.rawlab.android.editor.inspection.InspectionSessionState
@@ -170,6 +172,9 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     onOpenReferenceExternal: () -> Unit = {},
     onSelectReferenceSavedSnapshot: (com.rawlab.android.settings.EditSnapshot) -> Unit = {},
     onClearReferenceView: () -> Unit = {},
+    focusPointProjection: FocusPointProjection? = null,
+    focusPointUnavailableStatus: FocusPointStatus? = null,
+    onFocusPointOverlayEnabledChange: (Boolean) -> Unit = {},
     onSettings: () -> Unit = {},
 ) {
     var view by rememberSaveable(stateSaver = listSaver<PhotoViewOptions, Any>(save = {
@@ -571,6 +576,10 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             referenceSnapshotPickerOpen = false
         }
     }
+    val liveOnFocusPointOverlayEnabledChange by rememberUpdatedState(onFocusPointOverlayEnabledChange)
+    LaunchedEffect(inspection.focusPointOverlayEnabled, sourceKey) {
+        liveOnFocusPointOverlayEnabledChange(inspection.focusPointOverlayEnabled)
+    }
     LaunchedEffect(state.draft != null) {
         if (state.draft != null) { photoCanvas.exitPure(); view = view.copy(purePreview = false, holdingBefore = false) }
     }
@@ -801,6 +810,16 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                                     inspection = inspection.copy(monitorEnabled = next)
                                     toolMenu = false
                                 })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.focus_point_toggle)) },
+                                modifier = Modifier.testTag("inspection-focus-point-toggle"),
+                                leadingIcon = { if (inspection.focusPointOverlayEnabled) Icon(Icons.Outlined.Check, null) },
+                                enabled = state.preview != null && state.draft?.group != AdjustmentGroup.GEOMETRY,
+                                onClick = {
+                                    val next = !inspection.focusPointOverlayEnabled
+                                    inspection = inspection.copy(focusPointOverlayEnabled = next)
+                                    onFocusPointOverlayEnabledChange(next)
+                                    toolMenu = false
+                                })
                             DropdownMenuItem(text = { Text(stringResource(R.string.overlay_gray_50)) },
                                 modifier = Modifier.testTag("inspection-gray50-menu"),
                                 leadingIcon = { if (inspection.overlay == InspectionOverlayMode.NEUTRAL_GRAY_50) Icon(Icons.Outlined.Check, null) },
@@ -973,6 +992,16 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                             inspection = inspection.copy(monitorEnabled = next)
                             menu = false
                         })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.focus_point_toggle)) },
+                        modifier = Modifier.testTag("inspection-focus-point-toggle"),
+                        leadingIcon = { if (inspection.focusPointOverlayEnabled) Icon(Icons.Outlined.Check, null) },
+                        enabled = state.preview != null && state.draft?.group != AdjustmentGroup.GEOMETRY,
+                        onClick = {
+                            val next = !inspection.focusPointOverlayEnabled
+                            inspection = inspection.copy(focusPointOverlayEnabled = next)
+                            onFocusPointOverlayEnabledChange(next)
+                            menu = false
+                        })
                     DropdownMenuItem(text = { Text(stringResource(R.string.overlay_gray_50)) },
                         modifier = Modifier.testTag("inspection-gray50-menu"),
                         leadingIcon = { if (inspection.overlay == InspectionOverlayMode.NEUTRAL_GRAY_50) Icon(Icons.Outlined.Check, null) },
@@ -1106,6 +1135,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                                     inspection = inspection,
                                     onInspectionMove = { x, y -> inspection = inspection.copy(liveOutputX = x, liveOutputY = y) },
                                     onInspectionAnchorSelect = { id -> inspection = inspection.copy(selectedAnchorId = id) },
+                                    focusPointProjection = focusPointProjection,
                                     wbProbe = canvasWbProbe,
                                     pointColorProbe = canvasPointColorProbe,
                                     isAdjustingSlider = adjusting,
@@ -1136,6 +1166,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                                     onCloseMonitor = { inspection = inspection.copy(monitorEnabled = false) },
                                     onHeightChanged = { h -> if (bottomControlsHeightPx != h) bottomControlsHeightPx = h },
                                     referenceView = referenceView,
+                                    focusPointUnavailableStatus = focusPointUnavailableStatus.takeIf { state.draft?.group != AdjustmentGroup.GEOMETRY },
                                     modifier = Modifier.align(Alignment.BottomCenter),
                                 ) {
                                     workspaceActions(Modifier)
@@ -1163,6 +1194,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                             inspection = inspection,
                             onInspectionMove = { x, y -> inspection = inspection.copy(liveOutputX = x, liveOutputY = y) },
                             onInspectionAnchorSelect = { id -> inspection = inspection.copy(selectedAnchorId = id) },
+                            focusPointProjection = focusPointProjection,
                             wbProbe = canvasWbProbe,
                             pointColorProbe = canvasPointColorProbe,
                             isAdjustingSlider = adjusting,
@@ -1193,6 +1225,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                             onCloseMonitor = { inspection = inspection.copy(monitorEnabled = false) },
                             onHeightChanged = { h -> if (bottomControlsHeightPx != h) bottomControlsHeightPx = h },
                             referenceView = referenceView,
+                            focusPointUnavailableStatus = focusPointUnavailableStatus.takeIf { state.draft?.group != AdjustmentGroup.GEOMETRY },
                             modifier = Modifier.align(Alignment.BottomCenter),
                         ) {
                             workspaceActions(Modifier)

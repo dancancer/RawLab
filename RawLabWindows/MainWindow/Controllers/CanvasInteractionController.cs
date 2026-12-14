@@ -74,6 +74,11 @@ internal sealed class CanvasInteractionController
     private bool inspectionBodyCollapsed;
     private (int Width, int Height)? sourceNativeSize;
     private readonly InspectionOverlayCache inspectionOverlayCache = new(maxEntries: 4);
+    private FocusPointInfo? cachedFocusPointInfo;
+    private string? cachedFocusPointFile;
+    private long cachedFocusPointOpenRevision = -1;
+    private long focusPointGeneration;
+    private bool focusPointLoading;
 
     private readonly CanvasProbeCoordinator canvasProbes = new();
     private readonly HslTargetInteraction hslTarget = new();
@@ -104,6 +109,9 @@ internal sealed class CanvasInteractionController
     internal bool InspectionBodyCollapsed { get => inspectionBodyCollapsed; set => inspectionBodyCollapsed = value; }
     internal (int Width, int Height)? SourceNativeSize { get => sourceNativeSize; set => sourceNativeSize = value; }
     internal InspectionOverlayCache InspectionOverlayCache => inspectionOverlayCache;
+    internal FocusPointInfo? CachedFocusPointInfo => cachedFocusPointInfo;
+    internal long CachedFocusPointOpenRevision => cachedFocusPointOpenRevision;
+    internal bool FocusPointLoading => focusPointLoading;
 
     internal CanvasProbeCoordinator CanvasProbes => canvasProbes;
     internal HslTargetInteraction HslTarget => hslTarget;
@@ -149,6 +157,126 @@ internal sealed class CanvasInteractionController
         liveReferenceOutputPointOverride = null;
         sourceNativeSize = null;
         inspectionOverlayCache.Clear();
+        ClearFocusPointCache();
+    }
+
+    internal void ClearFocusPointCache()
+    {
+        Interlocked.Increment(ref focusPointGeneration);
+        cachedFocusPointInfo = null;
+        cachedFocusPointFile = null;
+        cachedFocusPointOpenRevision = -1;
+        focusPointLoading = false;
+    }
+
+    internal void RequestFocusPointInspection(
+        string? file,
+        long openRevision,
+        Func<string?> getCurrentFile,
+        Func<long> getCurrentOpenRevision,
+        Func<bool> isClosing,
+        Action<Action> dispatchUi,
+        Action onCompleted,
+        Func<string, FocusPointInfo>? inspectHook = null)
+    {
+        if (string.IsNullOrEmpty(file))
+        {
+            ClearFocusPointCache();
+            return;
+        }
+        if (!focusPointLoading &&
+            cachedFocusPointOpenRevision == openRevision &&
+            StringComparer.OrdinalIgnoreCase.Equals(cachedFocusPointFile, file) &&
+            cachedFocusPointInfo != null)
+        {
+            return;
+        }
+        if (focusPointLoading &&
+            cachedFocusPointOpenRevision == openRevision &&
+            StringComparer.OrdinalIgnoreCase.Equals(cachedFocusPointFile, file))
+        {
+            return;
+        }
+
+        var generation = Interlocked.Increment(ref focusPointGeneration);
+        cachedFocusPointFile = file;
+        cachedFocusPointOpenRevision = openRevision;
+        cachedFocusPointInfo = null;
+        focusPointLoading = true;
+        var inspector = inspectHook ?? InspectionNative.InspectRawFocusPoint;
+        _ = Task.Run(() => inspector(file))
+            .ContinueWith(task => dispatchUi(() =>
+            {
+                if (isClosing() ||
+                    Volatile.Read(ref focusPointGeneration) != generation ||
+                    getCurrentOpenRevision() != openRevision ||
+                    !StringComparer.OrdinalIgnoreCase.Equals(getCurrentFile(), file))
+                {
+                    return;
+                }
+                cachedFocusPointOpenRevision = openRevision;
+                cachedFocusPointFile = file;
+                cachedFocusPointInfo = task.IsCompletedSuccessfully
+                    ? task.Result
+                    : new FocusPointInfo(Available: false, Status: FocusPointStatus.Unavailable);
+                focusPointLoading = false;
+                onCompleted();
+            }), TaskScheduler.Default);
+    }
+
+    internal FocusPointProjection? ActiveFocusPointProjection(
+        string? file,
+        long openRevision,
+        RenderedImage? result,
+        Adjustments settings,
+        RenderEngine? engine)
+    {
+        if (!inspection.FocusPointOverlayEnabled ||
+            string.IsNullOrEmpty(file) ||
+            result == null ||
+            (transform.Active && transform.Tool == TransformTool.Geometry) ||
+            inspection.Overlay.IsActive() ||
+            cachedFocusPointOpenRevision != openRevision ||
+            !StringComparer.OrdinalIgnoreCase.Equals(cachedFocusPointFile, file) ||
+            cachedFocusPointInfo is not { Available: true } info)
+        {
+            return null;
+        }
+        var geometry = PreviewGeometry(settings);
+        return engine != null
+            ? engine.ProjectFocusPoint(info, file, geometry)
+            : InspectionNative.ProjectFocusPoint(info, geometry);
+    }
+
+    internal FocusPointStatus? FocusPointUnavailableStatus(
+        string? file,
+        long openRevision,
+        RenderedImage? result,
+        Adjustments settings,
+        RenderEngine? engine)
+    {
+        if (!inspection.FocusPointOverlayEnabled ||
+            string.IsNullOrEmpty(file) ||
+            result == null ||
+            (transform.Active && transform.Tool == TransformTool.Geometry) ||
+            inspection.Overlay.IsActive() ||
+            focusPointLoading ||
+            cachedFocusPointOpenRevision != openRevision ||
+            !StringComparer.OrdinalIgnoreCase.Equals(cachedFocusPointFile, file) ||
+            cachedFocusPointInfo is not { } info)
+        {
+            return null;
+        }
+        if (!info.Available)
+        {
+            return info.Status == FocusPointStatus.Available ? FocusPointStatus.Unavailable : info.Status;
+        }
+        var projection = ActiveFocusPointProjection(file, openRevision, result, settings, engine);
+        if (projection is { Visible: false })
+        {
+            return FocusPointStatus.OutsideCrop;
+        }
+        return null;
     }
 
     internal void ClearReferenceInspectionHover()

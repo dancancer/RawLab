@@ -3,6 +3,9 @@ import Observation
 import PhotosUI
 import RawLabKit
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 import UniformTypeIdentifiers
 
 struct EditorOpaquePresentation: Identifiable {
@@ -241,6 +244,10 @@ final class EditorCoordinator {
         var toolWorkspaceOpen = false
         var workspaceDraftID = UUID()
         var inspection = InspectionSessionState()
+        var focusPointInfo: FocusPointInfo? = nil
+        var focusPointSourceRevision: UUID? = nil
+        var focusPointLoading: Bool = false
+        @ObservationIgnored var focusPointGeneration: UInt64 = 0
         var selectedGroup = EditorAdjustmentGroup.looks
         var localGroupSelected = false
         var selectedAdjustment: AdjustmentKind? = nil
@@ -379,6 +386,9 @@ final class EditorCoordinator {
     @ObservationIgnored private let draftStoreProvider: () throws -> any EditorToolDraftStoring
     @ObservationIgnored let photoSourceLoader: (PhotosPickerItem) async throws -> PhotoImportSource
     @ObservationIgnored private let releaseImportedFile: (URL) -> Void
+#if canImport(UIKit)
+    @ObservationIgnored nonisolated(unsafe) private var focusPointMemoryWarningObserver: NSObjectProtocol?
+#endif
 
     // MARK: - Recent photos & legacy asset edit state
     var showingRecentPhotos: Bool {
@@ -455,6 +465,29 @@ final class EditorCoordinator {
     var inspection: InspectionSessionState {
         get { toolState.inspection }
         set { toolState.inspection = newValue }
+    }
+    var focusPointInfo: FocusPointInfo? {
+        get { toolState.focusPointInfo }
+        set { toolState.focusPointInfo = newValue }
+    }
+    var focusPointSourceRevision: UUID? {
+        get { toolState.focusPointSourceRevision }
+        set { toolState.focusPointSourceRevision = newValue }
+    }
+    var focusPointLoading: Bool {
+        get { toolState.focusPointLoading }
+        set { toolState.focusPointLoading = newValue }
+    }
+    var focusPointGeneration: UInt64 {
+        get { toolState.focusPointGeneration }
+        set { toolState.focusPointGeneration = newValue }
+    }
+
+    func clearFocusPointCache() {
+        focusPointGeneration &+= 1
+        focusPointInfo = nil
+        focusPointSourceRevision = nil
+        focusPointLoading = false
     }
     var selectedGroup: EditorAdjustmentGroup {
         get { toolState.selectedGroup }
@@ -973,6 +1006,25 @@ final class EditorCoordinator {
         self.draftStoreProvider = draftStoreProvider
         self.photoSourceLoader = photoSourceLoader
         self.releaseImportedFile = releaseImportedFile
+#if canImport(UIKit)
+        focusPointMemoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.clearFocusPointCache()
+            }
+        }
+#endif
+    }
+
+    deinit {
+#if canImport(UIKit)
+        if let observer = focusPointMemoryWarningObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+#endif
     }
 
     func attachIfNeeded(backend: any EditorCoordinatorBackend) {
@@ -1614,6 +1666,7 @@ final class EditorCoordinator {
         referenceView.resetForPhotoSwitch()
         photoViewport = PhotoViewport()
         inspection.resetForNewSource()
+        clearFocusPointCache()
         pendingFileImport = false
         pendingPhotoImport = false
         photoPickerKind = .photo

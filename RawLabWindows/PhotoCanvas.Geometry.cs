@@ -12,7 +12,17 @@ public sealed partial class PhotoCanvas
     private CropHandle? cropHandle;
     private Point cropStart;
     private CropRect originalCrop;
-    public bool GeometryEditing { get; set; }
+    private bool geometryEditing;
+    public bool GeometryEditing
+    {
+        get => geometryEditing;
+        set
+        {
+            if (geometryEditing == value) return;
+            geometryEditing = value;
+            DrawInspectionAnchors();
+        }
+    }
     public event Action<GeometrySettings,bool>? CropChanged;
     public Func<bool>? PrepareCropInteraction { get; set; }
     public void SetCropDraft(GeometrySettings? value,double? aspect,bool grid)

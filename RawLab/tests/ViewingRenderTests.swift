@@ -614,5 +614,211 @@ struct ViewingRenderTests {
         } else {
             print("SKIP: HDR viewport checks require an HDR input via RAWLAB_TEST_HDR")
         }
+
+        try runIOSNativeFocusPointTests(out: out)
+    }
+
+    private struct SynthIFDEntry {
+        let tag: UInt16
+        let type: UInt16
+        let count: UInt32
+        let payload: [UInt8]
+        let isAbsoluteOffset: Bool
+        let directValue: UInt32
+    }
+
+    private static func appendU16(_ out: inout Data, _ v: UInt16) {
+        out.append(UInt8(v & 0xff))
+        out.append(UInt8((v >> 8) & 0xff))
+    }
+
+    private static func appendU32(_ out: inout Data, _ v: UInt32) {
+        out.append(UInt8(v & 0xff))
+        out.append(UInt8((v >> 8) & 0xff))
+        out.append(UInt8((v >> 16) & 0xff))
+        out.append(UInt8((v >> 24) & 0xff))
+    }
+
+    private static func u16Bytes(_ vals: [UInt16]) -> [UInt8] {
+        var out: [UInt8] = []
+        for v in vals {
+            out.append(UInt8(v & 0xff))
+            out.append(UInt8((v >> 8) & 0xff))
+        }
+        return out
+    }
+
+    private static func writeSynthIFD(_ buf: inout Data, entries: [SynthIFDEntry]) -> UInt32 {
+        let sorted = entries.sorted { $0.tag < $1.tag }
+        var values: [UInt32] = Array(repeating: 0, count: sorted.count)
+        for (i, e) in sorted.enumerated() {
+            if e.isAbsoluteOffset || e.payload.isEmpty {
+                values[i] = e.directValue
+            } else if e.payload.count <= 4 {
+                var packed: UInt32 = 0
+                for (b, byte) in e.payload.enumerated() {
+                    packed |= UInt32(byte) << (8 * b)
+                }
+                values[i] = packed
+            } else {
+                if buf.count % 2 != 0 { buf.append(0) }
+                let off = UInt32(buf.count)
+                buf.append(contentsOf: e.payload)
+                values[i] = off
+            }
+        }
+        if buf.count % 2 != 0 { buf.append(0) }
+        let ifdOff = UInt32(buf.count)
+        appendU16(&buf, UInt16(sorted.count))
+        for (i, e) in sorted.enumerated() {
+            appendU16(&buf, e.tag)
+            appendU16(&buf, e.type)
+            appendU32(&buf, e.count)
+            appendU32(&buf, values[i])
+        }
+        appendU32(&buf, 0)
+        return ifdOff
+    }
+
+    private static func makeSyntheticDNG(
+        make: String,
+        model: String,
+        width: UInt32,
+        height: UInt32,
+        subjectArea: [UInt16]? = nil,
+        sonyManualFocusWithLocation: Bool = false
+    ) -> Data {
+        var buf = Data([0x49, 0x49, 0x2a, 0x00, 0x00, 0x00, 0x00, 0x00])
+        let stripSize = Int(width * height)
+        let stripOff = UInt32(buf.count)
+        buf.append(Data(repeating: 0x40, count: max(64, stripSize)))
+        buf.append(Data(repeating: 0, count: 32))
+
+        var exifEntries: [SynthIFDEntry] = []
+        if let subjectArea {
+            exifEntries.append(SynthIFDEntry(
+                tag: 0x9214,
+                type: 3,
+                count: UInt32(subjectArea.count),
+                payload: u16Bytes(subjectArea),
+                isAbsoluteOffset: false,
+                directValue: 0
+            ))
+        }
+        if sonyManualFocusWithLocation {
+            let mnStart = UInt32(buf.count)
+            let header: [UInt8] = Array("SONY DSC ".utf8) + [0, 0, 0]
+            var mnBlob = Data(header)
+            let locRelOff = mnStart + UInt32(header.count) + 2 + 2 * 12 + 4
+            appendU16(&mnBlob, 2)
+            appendU16(&mnBlob, 0x201b)
+            appendU16(&mnBlob, 1)
+            appendU32(&mnBlob, 1)
+            appendU32(&mnBlob, 0)
+            appendU16(&mnBlob, 0x2027)
+            appendU16(&mnBlob, 3)
+            appendU32(&mnBlob, 4)
+            appendU32(&mnBlob, locRelOff)
+            appendU32(&mnBlob, 0)
+            mnBlob.append(contentsOf: u16Bytes([UInt16(width), UInt16(height), UInt16(width / 2), UInt16(height / 2)]))
+            buf.append(mnBlob)
+            exifEntries.append(SynthIFDEntry(
+                tag: 0x927c,
+                type: 7,
+                count: UInt32(mnBlob.count),
+                payload: [],
+                isAbsoluteOffset: true,
+                directValue: mnStart
+            ))
+        }
+
+        let exifIfdOff = exifEntries.isEmpty ? 0 : writeSynthIFD(&buf, entries: exifEntries)
+        var ifd0: [SynthIFDEntry] = [
+            SynthIFDEntry(tag: 256, type: 4, count: 1, payload: [], isAbsoluteOffset: false, directValue: width),
+            SynthIFDEntry(tag: 257, type: 4, count: 1, payload: [], isAbsoluteOffset: false, directValue: height),
+            SynthIFDEntry(tag: 258, type: 3, count: 1, payload: u16Bytes([8]), isAbsoluteOffset: false, directValue: 0),
+            SynthIFDEntry(tag: 259, type: 3, count: 1, payload: u16Bytes([1]), isAbsoluteOffset: false, directValue: 0),
+            SynthIFDEntry(tag: 262, type: 3, count: 1, payload: u16Bytes([34892]), isAbsoluteOffset: false, directValue: 0),
+            SynthIFDEntry(tag: 271, type: 2, count: UInt32(make.utf8.count + 1), payload: Array(make.utf8) + [0], isAbsoluteOffset: false, directValue: 0),
+            SynthIFDEntry(tag: 272, type: 2, count: UInt32(model.utf8.count + 1), payload: Array(model.utf8) + [0], isAbsoluteOffset: false, directValue: 0),
+            SynthIFDEntry(tag: 273, type: 4, count: 1, payload: [], isAbsoluteOffset: true, directValue: stripOff),
+            SynthIFDEntry(tag: 274, type: 3, count: 1, payload: u16Bytes([1]), isAbsoluteOffset: false, directValue: 0),
+            SynthIFDEntry(tag: 277, type: 3, count: 1, payload: u16Bytes([1]), isAbsoluteOffset: false, directValue: 0),
+            SynthIFDEntry(tag: 278, type: 4, count: 1, payload: [], isAbsoluteOffset: false, directValue: height),
+            SynthIFDEntry(tag: 279, type: 4, count: 1, payload: [], isAbsoluteOffset: false, directValue: UInt32(max(64, stripSize))),
+            SynthIFDEntry(tag: 284, type: 3, count: 1, payload: u16Bytes([1]), isAbsoluteOffset: false, directValue: 0),
+            SynthIFDEntry(tag: 50706, type: 1, count: 4, payload: [1, 4, 0, 0], isAbsoluteOffset: false, directValue: 0),
+        ]
+        if exifIfdOff != 0 {
+            ifd0.append(SynthIFDEntry(tag: 0x8769, type: 13, count: 1, payload: [], isAbsoluteOffset: true, directValue: exifIfdOff))
+        }
+        let ifd0Off = writeSynthIFD(&buf, entries: ifd0)
+        buf[4] = UInt8(ifd0Off & 0xff)
+        buf[5] = UInt8((ifd0Off >> 8) & 0xff)
+        buf[6] = UInt8((ifd0Off >> 16) & 0xff)
+        buf[7] = UInt8((ifd0Off >> 24) & 0xff)
+        return buf
+    }
+
+    @MainActor
+    static func runIOSNativeFocusPointTests(out: URL) throws {
+        let root = out.appendingPathComponent("ios-focus-point-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let afDngURL = root.appendingPathComponent("af_subject_area.dng")
+        try makeSyntheticDNG(
+            make: "Apple",
+            model: "TestCam",
+            width: 400,
+            height: 300,
+            subjectArea: [100, 150, 40, 30]
+        ).write(to: afDngURL)
+
+        let afInfo = FocusPointNative.inspect(url: afDngURL)
+        check(afInfo.available && afInfo.status == .available && afInfo.source == .exifSubjectArea && afInfo.hasBox,
+              "iOS native SubjectArea DNG reports available AF box")
+        check(abs(afInfo.normX - (100.5 / 400.0)) < 1e-6 && abs(afInfo.normY - (150.5 / 300.0)) < 1e-6,
+              "iOS native SubjectArea normalized center matches (x+0.5)/W, (y+0.5)/H")
+
+        let mfDngURL = root.appendingPathComponent("sony_mf.dng")
+        try makeSyntheticDNG(
+            make: "SONY",
+            model: "ILCE-7M4",
+            width: 400,
+            height: 300,
+            sonyManualFocusWithLocation: true
+        ).write(to: mfDngURL)
+        let mfInfo = FocusPointNative.inspect(url: mfDngURL)
+        check(!mfInfo.available && mfInfo.status == .manualFocus && mfInfo.focusMode == .manual,
+              "iOS native Sony MF rejects FocusLocation honestly as manual_focus")
+
+        let pngURL = out.appendingPathComponent("source.png")
+        let pngInfo = FocusPointNative.inspect(url: pngURL)
+        check(!pngInfo.available && pngInfo.status == .notRaw,
+              "iOS native PNG reports honest not_raw status")
+
+        let rotatedCrop = GeometrySettings(cropX: 0.1, cropY: 0.1, cropWidth: 0.8, cropHeight: 0.8, quarterTurns: 1)
+        let rotProj = FocusPointNative.project(info: afInfo, geometry: rotatedCrop)
+        let expectedRot = GeometryCoordinateMapper.sourceNormToOutputNorm(
+            CGPoint(x: afInfo.normX, y: afInfo.normY),
+            sourceSize: CGSize(width: afInfo.orientedSourceWidth, height: afInfo.orientedSourceHeight),
+            geometry: rotatedCrop
+        )
+        check(rotProj?.visible == true && expectedRot != nil &&
+              abs((rotProj?.normX ?? 0) - (expectedRot?.x ?? 0)) < 1e-4 &&
+              abs((rotProj?.normY ?? 0) - (expectedRot?.y ?? 0)) < 1e-4,
+              "iOS native rotated + cropped focus point projection matches GeometryCoordinateMapper")
+
+        let outsideCrop = GeometrySettings(cropX: 0.7, cropY: 0.7, cropWidth: 0.25, cropHeight: 0.25)
+        let outsideProj = FocusPointNative.project(info: afInfo, geometry: outsideCrop)
+        check(outsideProj?.visible == false, "iOS native projection outside crop sets visible=false")
+
+        let vm = RawEditorViewModel(editPersistence: try EditPersistence(directory: root.appendingPathComponent("fp-edits")))
+        vm.sourceFile = .externallyManaged(afDngURL)
+        let vmProj = vm.projectFocusPoint(afInfo, geometry: rotatedCrop)
+        check(vmProj?.visible == true && abs((vmProj?.normX ?? 0) - (rotProj?.normX ?? 0)) < 1e-6,
+              "RawEditorViewModel.projectFocusPoint matches FocusPointNative projection")
+        print("PASS: iOS native FocusPointNative extraction, MF rejection, and geometry projection parity")
     }
 }

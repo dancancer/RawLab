@@ -278,4 +278,164 @@ internal static class InspectionNative
         var lum = double.IsFinite(sample.BrightnessPct) ? Math.Clamp(sample.BrightnessPct / 100.0, 0.0, 1.0) : 0.0;
         return new PointColorSwatch(SrcHue: hue, SrcSaturation: sat, SrcLuminance: lum);
     }
+
+    internal static FocusPointInfo InspectRawFocusPoint(string? inputPath)
+    {
+        if (string.IsNullOrEmpty(inputPath))
+            return new FocusPointInfo(Available: false, Status: FocusPointStatus.Unavailable);
+
+        var native = new Native.FocusPointInfo
+        {
+            Version = Native.FocusPointInfoVersion,
+            StructSize = (uint)Marshal.SizeOf<Native.FocusPointInfo>(),
+            Reserved0 = 0,
+        };
+        var status = Native.sony2fuji_inspect_raw_focus_point(inputPath, ref native);
+        if (status != Native.StatusOk)
+            return new FocusPointInfo(Available: false, Status: FocusPointStatus.Unavailable);
+
+        return FromNative(native);
+    }
+
+    internal static FocusPointProjection? ProjectFocusPoint(FocusPointInfo info, GeometrySettings geometry) =>
+        ProjectFocusPoint(IntPtr.Zero, null, info, geometry, useSession: false);
+
+    internal static FocusPointProjection? ProjectFocusPoint(
+        IntPtr sessionHandle,
+        string? inputPath,
+        FocusPointInfo info,
+        GeometrySettings geometry,
+        bool useSession = true)
+    {
+        try
+        {
+            var nativeInfo = ToNative(info);
+            var geom = geometry.NativeConfig();
+            var persp = geometry.NativePerspectiveConfig();
+            var proj = new Native.FocusPointProjection
+            {
+                Version = Native.FocusPointProjectionVersion,
+                StructSize = (uint)Marshal.SizeOf<Native.FocusPointProjection>(),
+                Reserved0 = 0,
+                Reserved1 = 0,
+            };
+            var status = useSession
+                ? Native.sony2fuji_session_project_focus_point(sessionHandle, inputPath, ref nativeInfo, ref geom, ref persp, ref proj)
+                : Native.sony2fuji_project_focus_point(ref nativeInfo, ref geom, ref persp, ref proj);
+            return status == Native.StatusOk ? FromNative(proj) : null;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+    }
+
+    private static FocusPointStatus FromNative(Native.FocusPointStatus status) => status switch
+    {
+        Native.FocusPointStatus.Available => FocusPointStatus.Available,
+        Native.FocusPointStatus.ManualFocus => FocusPointStatus.ManualFocus,
+        Native.FocusPointStatus.NoAfMetadata => FocusPointStatus.NoAfMetadata,
+        Native.FocusPointStatus.UnsupportedFormat => FocusPointStatus.UnsupportedFormat,
+        Native.FocusPointStatus.OutsideCrop => FocusPointStatus.OutsideCrop,
+        Native.FocusPointStatus.NotRaw => FocusPointStatus.NotRaw,
+        _ => FocusPointStatus.Unavailable,
+    };
+
+    private static Native.FocusPointStatus ToNative(FocusPointStatus status) => status switch
+    {
+        FocusPointStatus.Available => Native.FocusPointStatus.Available,
+        FocusPointStatus.ManualFocus => Native.FocusPointStatus.ManualFocus,
+        FocusPointStatus.NoAfMetadata => Native.FocusPointStatus.NoAfMetadata,
+        FocusPointStatus.UnsupportedFormat => Native.FocusPointStatus.UnsupportedFormat,
+        FocusPointStatus.OutsideCrop => Native.FocusPointStatus.OutsideCrop,
+        FocusPointStatus.NotRaw => Native.FocusPointStatus.NotRaw,
+        _ => Native.FocusPointStatus.Unavailable,
+    };
+
+    private static FocusPointSource FromNative(Native.FocusPointSource source) => source switch
+    {
+        Native.FocusPointSource.SonyFocusLocation => FocusPointSource.SonyFocusLocation,
+        Native.FocusPointSource.SonyFlexibleSpot => FocusPointSource.SonyFlexibleSpot,
+        Native.FocusPointSource.CanonAfInfo => FocusPointSource.CanonAfInfo,
+        Native.FocusPointSource.NikonAfInfo => FocusPointSource.NikonAfInfo,
+        Native.FocusPointSource.FujiFocusPixel => FocusPointSource.FujiFocusPixel,
+        Native.FocusPointSource.OlympusAf => FocusPointSource.OlympusAf,
+        Native.FocusPointSource.PentaxRicohAf => FocusPointSource.PentaxRicohAf,
+        Native.FocusPointSource.PanasonicAf => FocusPointSource.PanasonicAf,
+        Native.FocusPointSource.ExifSubjectArea => FocusPointSource.ExifSubjectArea,
+        _ => FocusPointSource.None,
+    };
+
+    private static Native.FocusPointSource ToNative(FocusPointSource source) => source switch
+    {
+        FocusPointSource.SonyFocusLocation => Native.FocusPointSource.SonyFocusLocation,
+        FocusPointSource.SonyFlexibleSpot => Native.FocusPointSource.SonyFlexibleSpot,
+        FocusPointSource.CanonAfInfo => Native.FocusPointSource.CanonAfInfo,
+        FocusPointSource.NikonAfInfo => Native.FocusPointSource.NikonAfInfo,
+        FocusPointSource.FujiFocusPixel => Native.FocusPointSource.FujiFocusPixel,
+        FocusPointSource.OlympusAf => Native.FocusPointSource.OlympusAf,
+        FocusPointSource.PentaxRicohAf => Native.FocusPointSource.PentaxRicohAf,
+        FocusPointSource.PanasonicAf => Native.FocusPointSource.PanasonicAf,
+        FocusPointSource.ExifSubjectArea => Native.FocusPointSource.ExifSubjectArea,
+        _ => Native.FocusPointSource.None,
+    };
+
+    private static FocusModeKind FromNative(Native.FocusModeKind mode) => mode switch
+    {
+        Native.FocusModeKind.Auto => FocusModeKind.Auto,
+        Native.FocusModeKind.Manual => FocusModeKind.Manual,
+        _ => FocusModeKind.Unknown,
+    };
+
+    private static Native.FocusModeKind ToNative(FocusModeKind mode) => mode switch
+    {
+        FocusModeKind.Auto => Native.FocusModeKind.Auto,
+        FocusModeKind.Manual => Native.FocusModeKind.Manual,
+        _ => Native.FocusModeKind.Unknown,
+    };
+
+    private static FocusPointInfo FromNative(in Native.FocusPointInfo native) => new(
+        Available: native.Available != 0,
+        Status: FromNative(native.Status),
+        Source: FromNative(native.Source),
+        FocusMode: FromNative(native.FocusMode),
+        OrientedSourceWidth: (int)native.OrientedSourceWidth,
+        OrientedSourceHeight: (int)native.OrientedSourceHeight,
+        NormX: native.NormX,
+        NormY: native.NormY,
+        NormWidth: native.NormWidth,
+        NormHeight: native.NormHeight,
+        HasBox: native.HasBox != 0,
+        ExifOrientation: native.ExifOrientation,
+        RawFlip: native.RawFlip);
+
+    private static Native.FocusPointInfo ToNative(in FocusPointInfo info) => new()
+    {
+        Version = Native.FocusPointInfoVersion,
+        StructSize = (uint)Marshal.SizeOf<Native.FocusPointInfo>(),
+        Available = info.Available ? 1 : 0,
+        Status = ToNative(info.Status),
+        Source = ToNative(info.Source),
+        FocusMode = ToNative(info.FocusMode),
+        OrientedSourceWidth = (uint)Math.Max(0, info.OrientedSourceWidth),
+        OrientedSourceHeight = (uint)Math.Max(0, info.OrientedSourceHeight),
+        NormX = info.NormX,
+        NormY = info.NormY,
+        NormWidth = info.NormWidth,
+        NormHeight = info.NormHeight,
+        HasBox = info.HasBox ? 1 : 0,
+        ExifOrientation = info.ExifOrientation,
+        RawFlip = info.RawFlip,
+        Reserved0 = 0,
+    };
+
+    private static FocusPointProjection FromNative(in Native.FocusPointProjection native) => new(
+        Visible: native.Visible != 0,
+        HasBox: native.HasBox != 0,
+        NormX: native.NormX,
+        NormY: native.NormY,
+        NormWidth: native.NormWidth,
+        NormHeight: native.NormHeight,
+        OutputWidth: (int)native.OutputWidth,
+        OutputHeight: (int)native.OutputHeight);
 }

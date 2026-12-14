@@ -44,9 +44,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -67,6 +70,7 @@ import kotlin.math.max
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.rawlab.android.R
+import com.rawlab.android.editor.inspection.FocusPointProjection
 import com.rawlab.android.editor.inspection.InspectionBitmap
 import com.rawlab.android.editor.inspection.InspectionGeometryMapper
 import com.rawlab.android.editor.inspection.InspectionOverlayMode
@@ -191,6 +195,7 @@ internal fun PhotoCanvas(
     inspection: InspectionSessionState = InspectionSessionState(),
     onInspectionMove: (Float, Float) -> Unit = { _, _ -> },
     onInspectionAnchorSelect: (Long) -> Unit = {},
+    focusPointProjection: FocusPointProjection? = null,
     wbProbe: WbProbeActions? = null,
     pointColorProbe: PointColorProbeActions? = null,
     sharpenMaskBitmap: android.graphics.Bitmap? = null,
@@ -769,6 +774,33 @@ internal fun PhotoCanvas(
                     }
                 }
             }
+            val activeFocusProjection = focusPointProjection?.takeIf {
+                inspection.focusPointOverlayEnabled &&
+                    it.visible &&
+                    !before &&
+                    !(effectiveCompare && mode == ComparisonMode.WIPE) &&
+                    inspection.overlay != InspectionOverlayMode.NEUTRAL_GRAY_50
+            }
+            if (activeFocusProjection != null) {
+                val projected = state.view.project(primary)
+                val photoWidth = primary.imageWidth * projected.scale
+                val photoHeight = primary.imageHeight * projected.scale
+                val photoLeft = resultOrigin.x + (primary.width - photoWidth) / 2f + projected.x
+                val photoTop = resultOrigin.y + (primary.height - photoHeight) / 2f + projected.y
+                if (photoWidth > 0f && photoHeight > 0f) {
+                    Canvas(Modifier.fillMaxSize().testTag("inspection-focus-point-overlay")) {
+                        clipRect(photoLeft, photoTop, photoLeft + photoWidth, photoTop + photoHeight) {
+                            drawFocusPointReticle(
+                                projection = activeFocusProjection,
+                                photoLeft = photoLeft,
+                                photoTop = photoTop,
+                                photoWidth = photoWidth,
+                                photoHeight = photoHeight,
+                            )
+                        }
+                    }
+                }
+            }
             val liveLumCursor: Float? = if (hslTarget == null && wbProbe == null && (inspection.monitorEnabled || inspection.selectedAnchorId != null)) {
                 val activeTilesForSample = if (detailTiles.isNotEmpty() && pair.hdr == null) detailTiles else emptyList()
                 val activeDetailForSample = if (activeTilesForSample.isEmpty()) detail else null
@@ -941,6 +973,82 @@ private fun DrawScope.drawProbeReticle(
     drawLine(strokeColor, Offset(center.x, center.y - tickOuterPx), Offset(center.x, center.y - tickInnerPx), strokeWidth = strokeWidthPx, cap = StrokeCap.Round)
     drawLine(strokeColor, Offset(center.x, center.y + tickInnerPx), Offset(center.x, center.y + tickOuterPx), strokeWidth = strokeWidthPx, cap = StrokeCap.Round)
     drawCircle(strokeColor, centerDotPx, center)
+}
+
+private fun buildCornerBracketsPath(
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    leg: Float,
+): Path = Path().apply {
+    // Top-left
+    moveTo(left, top + leg)
+    lineTo(left, top)
+    lineTo(left + leg, top)
+    // Top-right
+    moveTo(right - leg, top)
+    lineTo(right, top)
+    lineTo(right, top + leg)
+    // Bottom-right
+    moveTo(right, bottom - leg)
+    lineTo(right, bottom)
+    lineTo(right - leg, bottom)
+    // Bottom-left
+    moveTo(left + leg, bottom)
+    lineTo(left, bottom)
+    lineTo(left, bottom - leg)
+}
+
+private fun DrawScope.drawFocusPointReticle(
+    projection: FocusPointProjection,
+    photoLeft: Float,
+    photoTop: Float,
+    photoWidth: Float,
+    photoHeight: Float,
+) {
+    val cx = photoLeft + projection.normX.toFloat() * photoWidth
+    val cy = photoTop + projection.normY.toFloat() * photoHeight
+    if (!cx.isFinite() || !cy.isFinite()) return
+
+    val afColor = Color(0.24f, 0.92f, 0.45f)
+    val haloColor = Color.Black.copy(alpha = 0.72f)
+    val haloStroke = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val fgStroke = Stroke(width = 1.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+    if (projection.hasBox && projection.normWidth > 0.0 && projection.normHeight > 0.0) {
+        val w = maxOf(14.dp.toPx(), projection.normWidth.toFloat() * photoWidth)
+        val h = maxOf(14.dp.toPx(), projection.normHeight.toFloat() * photoHeight)
+        val left = cx - w * 0.5f
+        val top = cy - h * 0.5f
+        val corner = minOf(14.dp.toPx(), minOf(w, h) * 0.28f).coerceAtLeast(4.dp.toPx())
+
+        drawRect(haloColor, Offset(left, top), Size(w, h), style = Stroke(width = 2.5.dp.toPx()))
+        drawRect(afColor.copy(alpha = 0.65f), Offset(left, top), Size(w, h), style = Stroke(width = 1.dp.toPx()))
+
+        val brackets = buildCornerBracketsPath(left, top, left + w, top + h, corner)
+        val crossHalf = minOf(4.dp.toPx(), minOf(w, h) * 0.2f)
+        drawPath(brackets, haloColor, style = haloStroke)
+        drawLine(haloColor, Offset(cx - crossHalf, cy), Offset(cx + crossHalf, cy), strokeWidth = 3.5.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(haloColor, Offset(cx, cy - crossHalf), Offset(cx, cy + crossHalf), strokeWidth = 3.5.dp.toPx(), cap = StrokeCap.Round)
+
+        drawPath(brackets, afColor, style = fgStroke)
+        drawLine(afColor, Offset(cx - crossHalf, cy), Offset(cx + crossHalf, cy), strokeWidth = 1.75.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(afColor, Offset(cx, cy - crossHalf), Offset(cx, cy + crossHalf), strokeWidth = 1.75.dp.toPx(), cap = StrokeCap.Round)
+    } else {
+        val side = 22.dp.toPx()
+        val half = side * 0.5f
+        val brackets = buildCornerBracketsPath(cx - half, cy - half, cx + half, cy + half, 6.dp.toPx())
+        val crossHalf = 5.dp.toPx()
+        drawPath(brackets, haloColor, style = haloStroke)
+        drawLine(haloColor, Offset(cx - crossHalf, cy), Offset(cx + crossHalf, cy), strokeWidth = 3.5.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(haloColor, Offset(cx, cy - crossHalf), Offset(cx, cy + crossHalf), strokeWidth = 3.5.dp.toPx(), cap = StrokeCap.Round)
+
+        drawPath(brackets, afColor, style = fgStroke)
+        drawLine(afColor, Offset(cx - crossHalf, cy), Offset(cx + crossHalf, cy), strokeWidth = 1.75.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(afColor, Offset(cx, cy - crossHalf), Offset(cx, cy + crossHalf), strokeWidth = 1.75.dp.toPx(), cap = StrokeCap.Round)
+        drawCircle(afColor, 1.75.dp.toPx(), Offset(cx, cy))
+    }
 }
 
 private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, area: PhotoViewport, wipe: Boolean,

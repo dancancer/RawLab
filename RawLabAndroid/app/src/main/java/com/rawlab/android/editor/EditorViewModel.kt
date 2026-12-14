@@ -17,6 +17,9 @@ import com.rawlab.android.adjustments.PreparedAdjustmentTransfer
 import com.rawlab.android.batch.BatchJob
 import com.rawlab.android.batch.CollectionExportReview
 import com.rawlab.android.editor.canvas.ViewportRoiRequest
+import com.rawlab.android.editor.inspection.FocusPointInfo
+import com.rawlab.android.editor.inspection.FocusPointProjection
+import com.rawlab.android.editor.inspection.FocusPointStatus
 import com.rawlab.android.editor.inspection.InspectionBitmap
 import com.rawlab.android.editor.inspection.InspectionColorMath
 import com.rawlab.android.editor.inspection.InspectionColorSample
@@ -87,6 +90,23 @@ class EditorViewModel internal constructor(
     private var sharpenMaskEpoch = 0L
     private var sharpenMaskJob: Job? = null
 
+    data class FocusPointUiState(
+        val projection: FocusPointProjection? = null,
+        val unavailableStatus: FocusPointStatus? = null,
+        val loading: Boolean = false,
+    )
+
+    private val _focusPointState = MutableStateFlow(FocusPointUiState())
+    val focusPointState: StateFlow<FocusPointUiState> = _focusPointState.asStateFlow()
+    private var focusPointOverlayEnabled = false
+    private var cachedFocusPointInfo: FocusPointInfo? = null
+    private var cachedFocusPointSourceRevision: Long? = null
+    private var focusPointLoading = false
+    private var focusPointInspectEpoch = 0L
+    private var focusPointProjectEpoch = 0L
+    private var focusPointInspectJob: Job? = null
+    private var focusPointProjectJob: Job? = null
+
     private val _localMaskOverlay = MutableStateFlow<Bitmap?>(null)
     val localMaskOverlay: StateFlow<Bitmap?> = _localMaskOverlay.asStateFlow()
     private val maskColorEyedropperState = MutableStateFlow(false)
@@ -114,6 +134,8 @@ class EditorViewModel internal constructor(
             pointColorEyedropperState.value = false
             maskColorEyedropperState.value = false
             selectedPointColorSwatchState.value = 0
+            focusPointOverlayEnabled = false
+            clearFocusPointCache()
             clearSharpenMaskPreviewCache()
             clearLocalMaskOverlayCache(releaseProcessor = true)
             masterRecipePreviewController.onPhotoSwitch()
@@ -252,6 +274,15 @@ class EditorViewModel internal constructor(
                         lastIsHdr = isHdr
                         referenceHolder.clearReferenceView()
                         snapshotHolder.onHdrModeChanged()
+                    }
+                }
+        }
+        scope.launch {
+            state.map { Triple(it.photo?.identity?.value, it.preview, it.draft?.group) }
+                .distinctUntilChanged()
+                .collect {
+                    if (focusPointOverlayEnabled) {
+                        refreshFocusPointState()
                     }
                 }
         }
@@ -407,10 +438,118 @@ class EditorViewModel internal constructor(
     fun clearMasterRecipePreviewCache() = masterRecipePreviewController.clear()
 
     fun clearTransientCaches() {
+        clearFocusPointCache()
         clearSharpenMaskPreviewCache()
         clearLocalMaskOverlayCache(releaseProcessor = true)
         clearMasterRecipePreviewCache()
         referenceHolder.releaseMemoryCaches()
+    }
+
+    fun clearFocusPointCache() {
+        focusPointInspectEpoch += 1L
+        focusPointProjectEpoch += 1L
+        focusPointInspectJob?.cancel()
+        focusPointInspectJob = null
+        focusPointProjectJob?.cancel()
+        focusPointProjectJob = null
+        cachedFocusPointInfo = null
+        cachedFocusPointSourceRevision = null
+        focusPointLoading = false
+        _focusPointState.value = FocusPointUiState()
+    }
+
+    fun setFocusPointOverlayEnabled(enabled: Boolean) {
+        if (focusPointOverlayEnabled == enabled) return
+        focusPointOverlayEnabled = enabled
+        if (!enabled) {
+            focusPointProjectEpoch += 1L
+            focusPointProjectJob?.cancel()
+            focusPointProjectJob = null
+            _focusPointState.value = FocusPointUiState()
+            return
+        }
+        refreshFocusPointState()
+    }
+
+    private fun refreshFocusPointState() {
+        val current = state.value
+        val photo = current.photo
+        if (!focusPointOverlayEnabled || photo == null || current.preview == null ||
+            current.draft?.group == AdjustmentGroup.GEOMETRY
+        ) {
+            focusPointProjectEpoch += 1L
+            focusPointProjectJob?.cancel()
+            focusPointProjectJob = null
+            _focusPointState.value = FocusPointUiState()
+            return
+        }
+        val expectedSource = sourceRevision
+        val expectedFile = photo.file
+        if (cachedFocusPointSourceRevision != expectedSource || cachedFocusPointInfo == null) {
+            if (!focusPointLoading || cachedFocusPointSourceRevision != expectedSource) {
+                cachedFocusPointSourceRevision = expectedSource
+                cachedFocusPointInfo = null
+                focusPointLoading = true
+                _focusPointState.value = FocusPointUiState(loading = true)
+                val epoch = ++focusPointInspectEpoch
+                focusPointInspectJob?.cancel()
+                focusPointInspectJob = scope.launch {
+                    val info = withContext(dependencies.ioDispatcher) {
+                        runCatching { dependencies.focusPointInspector(expectedFile) }
+                            .getOrElse { FocusPointInfo() }
+                    }
+                    if (session.disposed || sourceRevision != expectedSource ||
+                        focusPointInspectEpoch != epoch || state.value.photo?.file != expectedFile
+                    ) {
+                        return@launch
+                    }
+                    cachedFocusPointSourceRevision = expectedSource
+                    cachedFocusPointInfo = info
+                    focusPointLoading = false
+                    refreshFocusPointState()
+                }
+            } else {
+                _focusPointState.value = FocusPointUiState(loading = true)
+            }
+            return
+        }
+        val info = cachedFocusPointInfo ?: return
+        if (!info.available) {
+            val status = if (info.status == FocusPointStatus.AVAILABLE) FocusPointStatus.UNAVAILABLE else info.status
+            _focusPointState.value = FocusPointUiState(projection = null, unavailableStatus = status, loading = false)
+            return
+        }
+        val preview = current.preview
+        val geometry = preview.renderedGeometry
+        val sessionHandle = if (preview.lens?.appliedDistortion == true) {
+            dependencies.renderGateway.sessionHandle()
+        } else {
+            0L
+        }
+        val projEpoch = ++focusPointProjectEpoch
+        focusPointProjectJob?.cancel()
+        focusPointProjectJob = scope.launch {
+            val projection = withContext(dependencies.ioDispatcher) {
+                runCatching {
+                    dependencies.focusPointProjector(sessionHandle, expectedFile, info, geometry)
+                }.getOrNull()
+            }
+            if (session.disposed || sourceRevision != expectedSource ||
+                focusPointProjectEpoch != projEpoch || !focusPointOverlayEnabled
+            ) {
+                return@launch
+            }
+            val latest = state.value
+            if (latest.preview == null || latest.draft?.group == AdjustmentGroup.GEOMETRY) {
+                _focusPointState.value = FocusPointUiState()
+                return@launch
+            }
+            _focusPointState.value = when {
+                projection == null -> FocusPointUiState(unavailableStatus = FocusPointStatus.UNAVAILABLE)
+                !projection.visible -> FocusPointUiState(unavailableStatus = FocusPointStatus.OUTSIDE_CROP)
+                else -> FocusPointUiState(projection = projection)
+            }
+        }
     }
 
     fun clearSharpenMaskPreviewCache() {

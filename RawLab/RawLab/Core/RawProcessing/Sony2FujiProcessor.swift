@@ -359,10 +359,18 @@ struct Sony2FujiProcessor {
 
     private final class PreviewSession {
         private let lock = NSLock()
+        private let handleLock = NSLock()
         private var session: OpaquePointer?
         private let paramChannel = RFB1SessionChannelState()
 
-        deinit { if let session { sony2fuji_session_destroy(session) } }
+        deinit {
+            let old = handleLock.withLock { () -> OpaquePointer? in
+                let s = session
+                session = nil
+                return s
+            }
+            if let old { sony2fuji_session_destroy(old) }
+        }
 
         func use<T>(reuse: Bool, create: () throws -> OpaquePointer,
                     body: (OpaquePointer, RFB1SessionChannelState) throws -> T) throws -> T {
@@ -371,22 +379,34 @@ struct Sony2FujiProcessor {
             if !reuse {
                 // 导出与预览共享这把锁，先释放预览 RAW 再创建临时 session。
                 paramChannel.invalidate()
-                if let session { sony2fuji_session_destroy(session) }
-                session = nil
+                let old = handleLock.withLock { () -> OpaquePointer? in
+                    let s = session
+                    session = nil
+                    return s
+                }
+                if let old { sony2fuji_session_destroy(old) }
                 let temporary = try create()
                 defer { sony2fuji_session_destroy(temporary) }
                 let temporaryChannel = RFB1SessionChannelState()
                 return try body(temporary, temporaryChannel)
             }
-            if session == nil {
+            if handleLock.withLock({ session == nil }) {
                 paramChannel.invalidate()
-                session = try create()
+                let created = try create()
+                handleLock.withLock { session = created }
             }
-            do { return try body(session!, paramChannel) }
+            guard let activeSession = handleLock.withLock({ session }) else {
+                throw ProcessorError.sessionCreateFailed("Preview session unavailable")
+            }
+            do { return try body(activeSession, paramChannel) }
             catch {
                 paramChannel.invalidate()
-                if let session { sony2fuji_session_destroy(session) }
-                session = nil
+                let old = handleLock.withLock { () -> OpaquePointer? in
+                    let s = session
+                    session = nil
+                    return s
+                }
+                if let old { sony2fuji_session_destroy(old) }
                 throw error
             }
         }
@@ -394,10 +414,36 @@ struct Sony2FujiProcessor {
         func clearHDRCacheIfActive() {
             lock.lock()
             defer { lock.unlock() }
-            if let session {
+            if let session = handleLock.withLock({ self.session }) {
                 HDRImage.clearSessionCache(session: session)
             }
         }
+
+        func projectFocusPoint(
+            _ info: FocusPointInfo,
+            inputURL: URL?,
+            geometry: GeometrySettings
+        ) -> FocusPointProjection? {
+            handleLock.withLock {
+                if let session {
+                    return FocusPointNative.project(
+                        session: session,
+                        inputURL: inputURL,
+                        info: info,
+                        geometry: geometry
+                    )
+                }
+                return FocusPointNative.project(info: info, geometry: geometry)
+            }
+        }
+    }
+
+    func projectFocusPoint(
+        _ info: FocusPointInfo,
+        inputURL: URL?,
+        geometry: GeometrySettings
+    ) -> FocusPointProjection? {
+        previewSession.projectFocusPoint(info, inputURL: inputURL, geometry: geometry)
     }
 
     func withRawSession<T>(reuse: Bool, inputType: sony2fuji_input_type = SONY2FUJI_INPUT_RAW, body: (OpaquePointer) throws -> T) throws -> T {

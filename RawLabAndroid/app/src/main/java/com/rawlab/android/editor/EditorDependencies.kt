@@ -15,6 +15,9 @@ import com.rawlab.android.analytics.UsageEvent
 import com.rawlab.android.analytics.setup.UsageAnalyticsRegistry
 import com.rawlab.android.editor.canvas.NativeViewportTilePlanner
 import com.rawlab.android.editor.canvas.ViewportTilePlanner
+import com.rawlab.android.editor.inspection.FocusPointInfo
+import com.rawlab.android.editor.inspection.FocusPointNative
+import com.rawlab.android.editor.inspection.FocusPointProjection
 import com.rawlab.android.editor.render.EditorRenderer
 import com.rawlab.android.editor.render.ExportDestinationCleanup
 import com.rawlab.android.editor.render.LookResult
@@ -57,6 +60,7 @@ internal interface EditorRenderGateway {
         shouldContinue: () -> Boolean = { true },
     ): Bitmap? = null
     fun setExportProgressListener(listener: ((Work.Export, Float) -> Unit)?) = Unit
+    fun sessionHandle(): Long = 0L
     fun releaseDecodedRaster()
     fun close()
 }
@@ -73,6 +77,7 @@ internal class DefaultEditorRenderGateway(val renderer: EditorRenderer) : Editor
     override fun setExportProgressListener(listener: ((Work.Export, Float) -> Unit)?) {
         renderer.onExportProgress = listener ?: { _, _ -> }
     }
+    override fun sessionHandle(): Long = renderer.sessionHandle()
     override fun releaseDecodedRaster() = renderer.releaseDecodedRaster()
     override fun close() = renderer.close()
 }
@@ -183,6 +188,8 @@ internal class EditorDependencies(
     val referenceDispatcher: CoroutineDispatcher? = null,
     val albumPhotosLoader: () -> List<com.rawlab.android.photo.AlbumPhoto> = { storage.album() },
     val displayNameResolver: (Uri) -> String? = { uri -> uri.lastPathSegment?.substringAfterLast('/') },
+    val focusPointInspector: (File) -> FocusPointInfo = FocusPointNative::inspect,
+    val focusPointProjector: (Long, File?, FocusPointInfo, GeometrySettings) -> FocusPointProjection? = FocusPointNative::project,
 ) {
     companion object {
         fun production(

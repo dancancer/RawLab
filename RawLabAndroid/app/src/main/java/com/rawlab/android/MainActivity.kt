@@ -176,6 +176,7 @@ private fun RawLabApp(
     val snapshotLibrary by model.snapshotLibrary.collectAsStateWithLifecycle()
     val referenceView by model.referenceView.collectAsStateWithLifecycle()
     val referenceAlbumCandidates by model.referenceAlbumCandidates.collectAsStateWithLifecycle()
+    val focusPointState by model.focusPointState.collectAsStateWithLifecycle()
     var album by rememberSaveable { mutableStateOf(false) }
     var albumFromCamera by rememberSaveable { mutableStateOf(false) }
     var albumPhotoFocus by rememberSaveable { mutableStateOf(emptyList<String>()) }
@@ -340,6 +341,9 @@ private fun RawLabApp(
             onOpenReferenceExternal = { openReferenceExternal.launch(arrayOf("*/*")) },
             onSelectReferenceSavedSnapshot = model::selectReferenceSavedSnapshot,
             onClearReferenceView = model::clearReferenceView,
+            focusPointProjection = focusPointState.projection,
+            focusPointUnavailableStatus = focusPointState.unavailableStatus,
+            onFocusPointOverlayEnabledChange = model::setFocusPointOverlayEnabled,
             hslTarget = HslTargetActions(hslTarget, model::setHslTargetEnabled, model::setHslTargetAxis,
                 { x, y -> model.beginHslTarget(x, y) }, model::moveHslTarget, model::endHslTarget,
                 model::cancelHslTarget, model::keyHslTarget, model::rejectHslTarget,
