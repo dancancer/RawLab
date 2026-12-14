@@ -542,12 +542,13 @@ private func checkPerTargetSnapshots(_ root: URL) throws {
 
     var exposures: [Double] = []
     var published = 0
-    _ = try BatchExportRunner.run(job: frozen, journalStore: journal, render: { _, settings in
+    let serialBudget = BatchPipelineBudget(stage1Concurrency: 1, stage2Concurrency: 1, stage3Concurrency: 1, maxInFlight: 1)
+    _ = try BatchExportRunner.run(job: frozen, journalStore: journal, budget: serialBudget, render: { _, settings in
         exposures.append(settings.exposure)
     }, write: { _, _, _, _ in published += 1 }, shouldCancel: { published == 1 })
     var restored = try journal.load(id: frozen.id)!
     try BatchExportTests.require(exposures == [0.5], "cancel retains first item's distinct setting")
-    restored = try BatchExportRunner.run(job: restored, journalStore: journal, render: { target, settings in
+    restored = try BatchExportRunner.run(job: restored, journalStore: journal, budget: serialBudget, render: { target, settings in
         exposures.append(settings.exposure)
         if target.id == targets[1].id { throw BatchExportError.target("retry me") }
     }, write: { _, _, _, _ in })

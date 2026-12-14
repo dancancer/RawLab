@@ -84,6 +84,9 @@ struct TiffCompressionPicker: View {
                 Text(mode.title).tag(mode)
             }
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
         .id(localizationLocale.identifier)
         .accessibilityIdentifier("export.tiffCompression")
     }
@@ -178,7 +181,11 @@ struct ExportSizeSheet: View {
                             .accessibilityIdentifier("editor.export.sharpening")
                         }
                         if showTiffCompression {
-                            TiffCompressionPicker(compression: $tiffCompression)
+                            HStack {
+                                Text(L10n.text("TIFF 压缩"))
+                                Spacer(minLength: 12)
+                                TiffCompressionPicker(compression: $tiffCompression)
+                            }
                         }
                         if showColorSpace {
                             ExportColorSpacePicker(colorSpace: $exportColorSpace,

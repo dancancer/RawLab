@@ -316,8 +316,12 @@ private struct IOSCollectionExportView: View {
                     .accessibilityIdentifier("collection.export.sharpening")
                     .disabled(format == .renderedDNG)
                     if format == .tiff {
-                        TiffCompressionPicker(compression: $tiffCompression)
-                            .accessibilityIdentifier("collection.export.tiffCompression")
+                        HStack {
+                            Text(L10n.text("TIFF 压缩"))
+                            Spacer(minLength: 12)
+                            TiffCompressionPicker(compression: $tiffCompression)
+                                .accessibilityIdentifier("collection.export.tiffCompression")
+                        }
                     }
                     if format.supportsExportColorSpace {
                         ExportColorSpacePicker(colorSpace: $exportColorSpace)
