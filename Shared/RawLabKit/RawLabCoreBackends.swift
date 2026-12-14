@@ -231,6 +231,13 @@ public protocol CoreAIModelPackageBackend: AnyObject {
     func cleanupStaleTemp(storageRoot: URL) throws
 }
 
+public protocol CoreXmpImportBackend: AnyObject {
+    func inspectFile(at url: URL) throws -> XmpInspectionResult
+    func inspectBytes(_ data: Data, sourceName: String) throws -> XmpInspectionResult
+    func convertEnhancedProfileFile(at url: URL) throws -> XmpEnhancedProfileConversion
+    func convertEnhancedProfileBytes(_ data: Data, sourceName: String) throws -> XmpEnhancedProfileConversion
+}
+
 // MARK: - Global Backend Registry
 
 public enum RawLabCoreBackends {
@@ -242,6 +249,7 @@ public enum RawLabCoreBackends {
     private static var _batchJournal: CoreBatchJournalBackend?
     private static var _diagnostics: CoreDiagnosticsBackend?
     private static var _aiModelPackage: CoreAIModelPackageBackend?
+    private static var _xmpImport: CoreXmpImportBackend?
 
     public static var editStore: CoreEditStoreFactory? {
         get { lock.lock(); defer { lock.unlock() }; return _editStore }
@@ -276,5 +284,10 @@ public enum RawLabCoreBackends {
     public static var aiModelPackage: CoreAIModelPackageBackend? {
         get { lock.lock(); defer { lock.unlock() }; return _aiModelPackage }
         set { lock.lock(); defer { lock.unlock() }; _aiModelPackage = newValue }
+    }
+
+    public static var xmpImport: CoreXmpImportBackend? {
+        get { lock.lock(); defer { lock.unlock() }; return _xmpImport }
+        set { lock.lock(); defer { lock.unlock() }; _xmpImport = newValue }
     }
 }
