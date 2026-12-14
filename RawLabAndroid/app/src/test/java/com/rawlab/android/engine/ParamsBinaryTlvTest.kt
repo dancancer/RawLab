@@ -3,6 +3,8 @@ package com.rawlab.android.engine
 import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.TiffCompression
+import com.rawlab.android.settings.CameraInputProfileSettings
+import com.rawlab.android.settings.CameraInputProfileSource
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.HDRCameraDevelopmentSettings
 import com.rawlab.android.settings.HDRColorSettings
@@ -423,5 +425,26 @@ class ParamsBinaryTlvTest {
         assertThrows(IllegalArgumentException::class.java) {
             hdrFb.addU32(TlvTag.EXPORT_COLOR_SPACE, 1L)
         }
+
+        // Verify schema 25 (WP4 input_profile) coexists with TIFF (0x000C) and wide-gamut (0x000D) tags.
+        val v25TiffState = ParamsCanonicalState.fromSdr(
+            EditSettings(
+                processing = ProcessingIdentity.V4,
+                inputProfile = CameraInputProfileSettings(
+                    source = CameraInputProfileSource.DNG_EMBEDDED,
+                    dngProfileIndex = 0,
+                ),
+            ),
+            isRaster = false,
+            outputFormat = ExportFormat.TIFF,
+            tiffCompression = TiffCompression.LZW,
+            exportColorSpace = ExportColorSpace.PROPHOTO_RGB,
+        )
+        val v25Map = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(v25TiffState)).records.associateBy { it.tag }
+        assertEquals(25L, u32Of(v25Map.getValue(TlvTag.SCHEMA_VERSION)))
+        assertEquals(2L, u32Of(v25Map.getValue(TlvTag.INPUT_PROFILE_SOURCE)))
+        assertEquals(5L, u32Of(v25Map.getValue(TlvTag.OUTPUT_FORMAT)))
+        assertEquals(1L, u32Of(v25Map.getValue(TlvTag.TIFF_COMPRESSION)))
+        assertEquals(3L, u32Of(v25Map.getValue(TlvTag.EXPORT_COLOR_SPACE)))
     }
 }

@@ -6,6 +6,8 @@ import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.settings.BwMixerSettings
+import com.rawlab.android.settings.CameraInputProfileSettings
+import com.rawlab.android.settings.CameraInputProfileSource
 import com.rawlab.android.settings.BwMixerWeights
 import com.rawlab.android.settings.CameraCalibrationSettings
 import com.rawlab.android.settings.ColorGradingSettings
@@ -393,8 +395,28 @@ class CanonicalEditRecipeTest {
         }
         validateWithOutputPath(tiffRoot, "out.tif")
         validateWithOutputPath(jpegProPhoto, "out.jpg")
-        // Verify schema_version=25 (WP4) coexists with schema_version>=24 TIFF/wide-gamut output fields.
-        val v25Coexistence = JSONObject(tiffRoot.toString()).put("schema_version", 25)
+        // Verify schema_version=25 (WP4 input_profile) coexists with schema_version>=24 TIFF/wide-gamut output fields.
+        val v25Settings = EditSettings(
+            processing = ProcessingIdentity.V4,
+            inputProfile = CameraInputProfileSettings(
+                source = CameraInputProfileSource.DNG_EMBEDDED,
+                dngProfileIndex = 0,
+            ),
+        )
+        val v25Coexistence = JSONObject(
+            v25Settings.toCanonicalRecipeJson(
+                isRaster = false,
+                outputFormat = ExportFormat.TIFF,
+                tiffCompression = TiffCompression.LZW,
+                exportColorSpace = ExportColorSpace.PROPHOTO_RGB,
+            ),
+        )
+        assertEquals(25, v25Coexistence.getInt("schema_version"))
+        assertEquals("dng_embedded", v25Coexistence.getJSONObject("edits").getJSONObject("input_profile").getString("source"))
+        val v25Out = v25Coexistence.getJSONObject("output")
+        assertEquals("tiff", v25Out.getString("format"))
+        assertEquals("lzw", v25Out.getString("tiff_compression"))
+        assertEquals("prophoto_rgb", v25Out.getString("color_space"))
         validateWithOutputPath(v25Coexistence, "out.tif")
     }
 }

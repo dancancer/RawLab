@@ -125,6 +125,11 @@ data class EditorState(
     val processingMigration: com.rawlab.android.settings.ProcessingMigrationReceipt? = null,
     val matchingProcessing: Boolean = false,
     val exportProgress: Float? = null,
+    val dngEmbeddedProfiles: List<com.rawlab.android.engine.DngEmbeddedProfileEntry> = emptyList(),
+    val importedInputProfiles: List<com.rawlab.android.engine.StoredCameraInputProfileRecord> = emptyList(),
+    val inputProfileMissing: Boolean = false,
+    val inputProfileError: String? = null,
+    val importingInputProfile: Boolean = false,
 ) {
     val hdrCameraDraftSettings get() = edits.hdr?.cameraSettings?.let { baseline ->
         photo?.let { hdrCameraDraft?.valueFor(it.identity, baseline) } ?: baseline

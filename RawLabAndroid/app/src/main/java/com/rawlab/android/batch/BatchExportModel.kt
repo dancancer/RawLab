@@ -134,7 +134,9 @@ class BatchExportModel(
     source: BatchSourceSnapshot,
     initial: BatchJob? = null,
     private val gpuMode: Int = NativeProcessor.AUTO,
-    private val processorFactory: (Int, File?) -> NativeProcessor = { mode, database -> NativeProcessor(mode, database) },
+    private val processorFactory: (Int, File?) -> NativeProcessor = { mode, database ->
+        NativeProcessor(mode, database, storage.cameraInputProfileDirectory)
+    },
     private val onTerminal: (succeeded: Int, failed: Int, outcome: UsageBatchOutcome) -> Unit = { _, _, _ -> },
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -312,6 +314,19 @@ class BatchExportModel(
                     }
                     if (ready.settingsMode == BatchSettingsMode.UNIFORM_FROZEN && storage.requiresLutFile(ready.source.settings) && ready.source.lookFile?.isFile != true) {
                         throw BatchGlobalFailure(AppStrings.text(R.string.message_the_task_source_or_look_file_is))
+                    }
+                    if (ready.settingsMode == BatchSettingsMode.UNIFORM_FROZEN &&
+                        !ready.source.settings.isHDREditing &&
+                        ready.source.settings.processing.version == 4
+                    ) {
+                        val ip = ready.source.settings.inputProfile
+                        if (ip != null && ip.source == com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE) {
+                            try {
+                                com.rawlab.android.engine.CameraInputProfileStore.verifiedFile(ip, storage.cameraInputProfileDirectory)
+                            } catch (e: com.rawlab.android.engine.CameraInputProfileStoreError) {
+                                throw BatchGlobalFailure(e.localizedMessage(context))
+                            }
+                        }
                     }
                     ready
                 }

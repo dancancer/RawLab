@@ -78,6 +78,7 @@ class BatchSelectionExport(private val directory: File,
     private val validateSource: (BatchTarget) -> Unit = {},
     private val validateHDRSource: (BatchTarget, EditSettings) -> Unit = { _, settings -> settings.requireProRAWDecoder() },
     private val editGeneration: (PhotoIdentity) -> Long = { 0L },
+    private val validateInputProfile: (com.rawlab.android.settings.CameraInputProfileSettings) -> Unit = {},
 ) {
     fun prepare(selection: BatchSelectionState, skipping: Set<String>, format: ExportFormat, longEdge: Int?,
         destination: String?, validateActive: (String) -> Unit): CollectionExportReview =
@@ -107,6 +108,12 @@ class BatchSelectionExport(private val directory: File,
                 if (settings.isHDREditing && !photo.sourceIsHDR)
                     throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "hdr.source")
                 if (settings.isHDREditing) validateHDRSource(photo, settings)
+                else if (settings.processing.version == 4) {
+                    val ip = settings.inputProfile
+                    if (ip != null && ip.source == com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE) {
+                        validateInputProfile(ip)
+                    }
+                }
                 require(format != ExportFormat.HDR_JPEG || settings.isHDREditing) { "HDR JPEG requires HDR editing" }
                 require(format != ExportFormat.TIFF || !settings.isHDREditing) { "16-bit TIFF export is not supported in HDR mode" }
                 val look = if (settings.isHDREditing) null else resolveLook(settings)
@@ -126,6 +133,17 @@ class BatchSelectionExport(private val directory: File,
                 validateActive(row.target.id); validateSource(row.target)
                 if (editGeneration(row.target.identity) != row.editGeneration)
                     throw AdjustmentOperationExpiredException()
+                val rowSettings = row.settings
+                if (rowSettings != null && !rowSettings.isHDREditing && rowSettings.processing.version == 4) {
+                    val ip = rowSettings.inputProfile
+                    if (ip != null && ip.source == com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE) {
+                        try {
+                            validateInputProfile(ip)
+                        } catch (_: Exception) {
+                            throw AdjustmentOperationExpiredException()
+                        }
+                    }
+                }
             }
         }
         validateMetadata()

@@ -202,7 +202,8 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
         }
         val previewStatus = stringResource(when {
             state.operation == Operation.IMPORT -> R.string.importing
-            state.operation == Operation.IMPORT_LOOK || state.lookImportPreparing || state.importingHDRCameraProfile ->
+            state.operation == Operation.IMPORT_LOOK || state.lookImportPreparing ||
+                state.importingHDRCameraProfile || state.importingInputProfile ->
                 R.string.look_importing
             state.operation == Operation.PREPARE_EXPORT || state.operation == Operation.EXPORT -> R.string.exporting
             state.matchingProcessing -> R.string.processing_migration_matching

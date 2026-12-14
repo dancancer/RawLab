@@ -34,6 +34,15 @@
     <fields>;
 }
 -keep class com.rawlab.android.engine.NativeXmpBridge { *; }
+-keep class com.rawlab.android.engine.CameraInputProfileNativeException {
+    <init>(int, int, java.lang.String);
+    <fields>;
+}
+-keep class com.rawlab.android.engine.CameraInputProfileProbeNativeResult {
+    <init>(int, int, int, int, int, boolean, int, int, float, java.lang.String, java.lang.String, java.lang.String);
+    <fields>;
+}
+-keep class com.rawlab.android.engine.NativeCameraInputProfileBridge { *; }
 -keep class com.rawlab.android.camera.SonySessionNativeException {
     <init>(int, java.lang.String);
     <fields>;
