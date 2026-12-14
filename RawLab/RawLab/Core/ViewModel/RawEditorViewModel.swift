@@ -856,4 +856,13 @@ final class RawEditorViewModel {
         }
     }
 
+    func projectFocusPoint(_ info: FocusPointInfo, geometry: GeometrySettings) -> FocusPointProjection? {
+        if let sourceFile {
+            return sourceFile.withReadAccess { url in
+                processor.projectFocusPoint(info, inputURL: url, geometry: geometry)
+            }
+        }
+        return processor.projectFocusPoint(info, inputURL: nil, geometry: geometry)
+    }
+
 }

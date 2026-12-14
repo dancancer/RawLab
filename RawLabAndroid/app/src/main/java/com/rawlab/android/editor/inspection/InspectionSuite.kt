@@ -1,8 +1,11 @@
 package com.rawlab.android.editor.inspection
 
+import com.rawlab.android.R
 import com.rawlab.android.geometry.GeometrySettings
+import java.io.File
 import java.util.Locale
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 enum class InspectionOverlayMode {
     NONE,
@@ -54,6 +57,7 @@ data class InspectionSessionState(
     val overlay: InspectionOverlayMode = InspectionOverlayMode.NONE,
     val lastNonGrayOverlay: InspectionOverlayMode = InspectionOverlayMode.NONE,
     val nextAnchorId: Long = 1L,
+    val focusPointOverlayEnabled: Boolean = false,
 ) {
     val canPinMore: Boolean get() = anchors.size < InspectionAnchor.MAX_COUNT
 
@@ -125,6 +129,7 @@ data class InspectionSessionState(
             add(anchor.sourceX)
             add(anchor.sourceY)
         }
+        add(focusPointOverlayEnabled)
     }
 
     companion object {
@@ -141,8 +146,8 @@ data class InspectionSessionState(
             val entries = InspectionOverlayMode.entries
             val overlayMode = entries.getOrElse(overlayOrdinal) { InspectionOverlayMode.NONE }
             val lastMode = entries.getOrElse(lastOrdinal) { InspectionOverlayMode.NONE }
+            var idx = 8
             val restoredAnchors = buildList {
-                var idx = 8
                 for (i in 0 until anchorCount) {
                     if (idx + 2 >= raw.size) break
                     val id = (raw[idx] as? Number)?.toLong() ?: break
@@ -152,6 +157,7 @@ data class InspectionSessionState(
                     idx += 3
                 }
             }
+            val focusPointEnabled = raw.getOrNull(idx) as? Boolean ?: false
             return InspectionSessionState(
                 monitorEnabled = monitor,
                 liveOutputX = liveX,
@@ -161,8 +167,229 @@ data class InspectionSessionState(
                 overlay = overlayMode,
                 lastNonGrayOverlay = lastMode,
                 nextAnchorId = nextId,
+                focusPointOverlayEnabled = focusPointEnabled,
             )
         }
+    }
+}
+
+enum class FocusPointStatus(val nativeValue: Int) {
+    UNAVAILABLE(0),
+    AVAILABLE(1),
+    MANUAL_FOCUS(2),
+    NO_AF_METADATA(3),
+    UNSUPPORTED_FORMAT(4),
+    OUTSIDE_CROP(5),
+    NOT_RAW(6);
+
+    val unavailableReasonRes: Int?
+        get() = when (this) {
+            AVAILABLE -> null
+            MANUAL_FOCUS -> R.string.focus_point_unavailable_manual_focus
+            NO_AF_METADATA -> R.string.focus_point_unavailable_no_metadata
+            UNSUPPORTED_FORMAT -> R.string.focus_point_unavailable_unsupported_format
+            OUTSIDE_CROP -> R.string.focus_point_outside_crop
+            NOT_RAW -> R.string.focus_point_not_raw
+            UNAVAILABLE -> R.string.focus_point_unavailable
+        }
+
+    companion object {
+        fun fromNative(value: Int): FocusPointStatus =
+            entries.firstOrNull { it.nativeValue == value } ?: UNAVAILABLE
+    }
+}
+
+enum class FocusPointSource(val nativeValue: Int) {
+    NONE(0),
+    SONY_FOCUS_LOCATION(1),
+    SONY_FLEXIBLE_SPOT(2),
+    CANON_AF_INFO(3),
+    NIKON_AF_INFO(4),
+    FUJI_FOCUS_PIXEL(5),
+    OLYMPUS_AF(6),
+    PENTAX_RICOH_AF(7),
+    PANASONIC_AF(8),
+    EXIF_SUBJECT_AREA(9);
+
+    companion object {
+        fun fromNative(value: Int): FocusPointSource =
+            entries.firstOrNull { it.nativeValue == value } ?: NONE
+    }
+}
+
+enum class FocusModeKind(val nativeValue: Int) {
+    UNKNOWN(0),
+    AUTO(1),
+    MANUAL(2);
+
+    companion object {
+        fun fromNative(value: Int): FocusModeKind =
+            entries.firstOrNull { it.nativeValue == value } ?: UNKNOWN
+    }
+}
+
+data class FocusPointInfo(
+    val available: Boolean = false,
+    val status: FocusPointStatus = FocusPointStatus.UNAVAILABLE,
+    val source: FocusPointSource = FocusPointSource.NONE,
+    val focusMode: FocusModeKind = FocusModeKind.UNKNOWN,
+    val orientedSourceWidth: Int = 0,
+    val orientedSourceHeight: Int = 0,
+    val normX: Double = 0.0,
+    val normY: Double = 0.0,
+    val normWidth: Double = 0.0,
+    val normHeight: Double = 0.0,
+    val hasBox: Boolean = false,
+    val exifOrientation: Int = 0,
+    val rawFlip: Int = 0,
+)
+
+data class FocusPointProjection(
+    val visible: Boolean = false,
+    val hasBox: Boolean = false,
+    val normX: Double = 0.0,
+    val normY: Double = 0.0,
+    val normWidth: Double = 0.0,
+    val normHeight: Double = 0.0,
+    val outputWidth: Int = 0,
+    val outputHeight: Int = 0,
+)
+
+object FocusPointNative {
+    fun inspect(file: File): FocusPointInfo {
+        val path = file.path
+        if (path.isEmpty()) return FocusPointInfo()
+        return parseInfoArray(InspectionNative.nativeInspectRawFocusPoint(path))
+    }
+
+    fun project(info: FocusPointInfo, geometry: GeometrySettings): FocusPointProjection? =
+        parseProjectionArray(
+            InspectionNative.nativeProjectFocusPoint(
+                available = info.available,
+                status = info.status.nativeValue,
+                source = info.source.nativeValue,
+                focusMode = info.focusMode.nativeValue,
+                orientedWidth = info.orientedSourceWidth,
+                orientedHeight = info.orientedSourceHeight,
+                normX = info.normX,
+                normY = info.normY,
+                normWidth = info.normWidth,
+                normHeight = info.normHeight,
+                hasBox = info.hasBox,
+                exifOrientation = info.exifOrientation,
+                rawFlip = info.rawFlip,
+                cropX = geometry.cropX,
+                cropY = geometry.cropY,
+                cropWidth = geometry.cropWidth,
+                cropHeight = geometry.cropHeight,
+                quarterTurns = geometry.quarterTurns,
+                flipHorizontal = geometry.flipHorizontal,
+                flipVertical = geometry.flipVertical,
+                straightenDegrees = geometry.straightenDegrees,
+                perspectiveHorizontal = geometry.perspectiveHorizontal,
+                perspectiveVertical = geometry.perspectiveVertical,
+            )
+        )
+
+    fun project(
+        sessionHandle: Long,
+        inputFile: File?,
+        info: FocusPointInfo,
+        geometry: GeometrySettings,
+    ): FocusPointProjection? {
+        val arr = if (sessionHandle != 0L) {
+            runCatching {
+                InspectionNative.nativeSessionProjectFocusPoint(
+                    sessionId = sessionHandle,
+                    inputPath = inputFile?.path,
+                    available = info.available,
+                    status = info.status.nativeValue,
+                    source = info.source.nativeValue,
+                    focusMode = info.focusMode.nativeValue,
+                    orientedWidth = info.orientedSourceWidth,
+                    orientedHeight = info.orientedSourceHeight,
+                    normX = info.normX,
+                    normY = info.normY,
+                    normWidth = info.normWidth,
+                    normHeight = info.normHeight,
+                    hasBox = info.hasBox,
+                    exifOrientation = info.exifOrientation,
+                    rawFlip = info.rawFlip,
+                    cropX = geometry.cropX,
+                    cropY = geometry.cropY,
+                    cropWidth = geometry.cropWidth,
+                    cropHeight = geometry.cropHeight,
+                    quarterTurns = geometry.quarterTurns,
+                    flipHorizontal = geometry.flipHorizontal,
+                    flipVertical = geometry.flipVertical,
+                    straightenDegrees = geometry.straightenDegrees,
+                    perspectiveHorizontal = geometry.perspectiveHorizontal,
+                    perspectiveVertical = geometry.perspectiveVertical,
+                )
+            }.getOrNull() ?: return project(info, geometry)
+        } else {
+            InspectionNative.nativeSessionProjectFocusPoint(
+                sessionId = 0L,
+                inputPath = inputFile?.path,
+                available = info.available,
+                status = info.status.nativeValue,
+                source = info.source.nativeValue,
+                focusMode = info.focusMode.nativeValue,
+                orientedWidth = info.orientedSourceWidth,
+                orientedHeight = info.orientedSourceHeight,
+                normX = info.normX,
+                normY = info.normY,
+                normWidth = info.normWidth,
+                normHeight = info.normHeight,
+                hasBox = info.hasBox,
+                exifOrientation = info.exifOrientation,
+                rawFlip = info.rawFlip,
+                cropX = geometry.cropX,
+                cropY = geometry.cropY,
+                cropWidth = geometry.cropWidth,
+                cropHeight = geometry.cropHeight,
+                quarterTurns = geometry.quarterTurns,
+                flipHorizontal = geometry.flipHorizontal,
+                flipVertical = geometry.flipVertical,
+                straightenDegrees = geometry.straightenDegrees,
+                perspectiveHorizontal = geometry.perspectiveHorizontal,
+                perspectiveVertical = geometry.perspectiveVertical,
+            )
+        }
+        return parseProjectionArray(arr)
+    }
+
+    internal fun parseInfoArray(arr: DoubleArray?): FocusPointInfo {
+        if (arr == null || arr.size < 13) return FocusPointInfo()
+        return FocusPointInfo(
+            available = arr[0].roundToInt() != 0,
+            status = FocusPointStatus.fromNative(arr[1].roundToInt()),
+            source = FocusPointSource.fromNative(arr[2].roundToInt()),
+            focusMode = FocusModeKind.fromNative(arr[3].roundToInt()),
+            orientedSourceWidth = arr[4].roundToInt().coerceAtLeast(0),
+            orientedSourceHeight = arr[5].roundToInt().coerceAtLeast(0),
+            normX = arr[6],
+            normY = arr[7],
+            normWidth = arr[8],
+            normHeight = arr[9],
+            hasBox = arr[10].roundToInt() != 0,
+            exifOrientation = arr[11].roundToInt(),
+            rawFlip = arr[12].roundToInt(),
+        )
+    }
+
+    internal fun parseProjectionArray(arr: DoubleArray?): FocusPointProjection? {
+        if (arr == null || arr.size < 8) return null
+        return FocusPointProjection(
+            visible = arr[0].roundToInt() != 0,
+            hasBox = arr[1].roundToInt() != 0,
+            normX = arr[2],
+            normY = arr[3],
+            normWidth = arr[4],
+            normHeight = arr[5],
+            outputWidth = arr[6].roundToInt().coerceAtLeast(0),
+            outputHeight = arr[7].roundToInt().coerceAtLeast(0),
+        )
     }
 }
 

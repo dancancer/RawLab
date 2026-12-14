@@ -246,13 +246,130 @@ extension ContentView {
         inspectionReferenceLiveSample?.luminance
     }
 
+    // MARK: - Transient RAW Focus Point Inspection & Projection
+
+    func setFocusPointOverlayEnabled(_ enabled: Bool) {
+        coordinator.inspection.focusPointOverlayEnabled = enabled
+        if enabled {
+            loadFocusPointInfoIfNeeded()
+        }
+    }
+
+    func loadFocusPointInfoIfNeeded() {
+        guard viewModel.hasImage else {
+            coordinator.clearFocusPointCache()
+            return
+        }
+        let expectedRevision = viewModel.sourceRevision
+        if coordinator.focusPointSourceRevision == expectedRevision, coordinator.focusPointInfo != nil {
+            return
+        }
+        if coordinator.focusPointLoading && coordinator.focusPointSourceRevision == expectedRevision {
+            return
+        }
+        guard let expectedSourceFile = viewModel.sourceFile else {
+            coordinator.focusPointSourceRevision = expectedRevision
+            coordinator.focusPointInfo = FocusPointInfo(
+                available: false,
+                status: viewModel.sourceKind == .raster ? .notRaw : .unavailable,
+                source: .none,
+                focusMode: .unknown
+            )
+            coordinator.focusPointLoading = false
+            return
+        }
+
+        coordinator.focusPointGeneration &+= 1
+        let generation = coordinator.focusPointGeneration
+        coordinator.focusPointSourceRevision = expectedRevision
+        coordinator.focusPointInfo = nil
+        coordinator.focusPointLoading = true
+
+        let expectedIdentity = viewModel.sourceIdentity
+        let expectedKind = viewModel.sourceKind
+        let coordinatorRef = coordinator
+        let viewModelRef = viewModel
+        DispatchQueue.global(qos: .userInitiated).async { [weak coordinatorRef, weak viewModelRef] in
+            let inspected: FocusPointInfo = expectedSourceFile.withReadAccess { url in
+                FocusPointNative.inspect(url: url)
+            }
+            DispatchQueue.main.async { [weak coordinatorRef, weak viewModelRef] in
+                guard let coordinatorRef,
+                      let viewModelRef,
+                      coordinatorRef.focusPointGeneration == generation,
+                      viewModelRef.sourceRevision == expectedRevision,
+                      viewModelRef.sourceFile == expectedSourceFile,
+                      viewModelRef.sourceIdentity == expectedIdentity else {
+                    return
+                }
+                coordinatorRef.focusPointSourceRevision = expectedRevision
+                if expectedKind == .raster && !inspected.available && inspected.status == .unavailable {
+                    coordinatorRef.focusPointInfo = FocusPointInfo(
+                        available: false,
+                        status: .notRaw,
+                        source: .none,
+                        focusMode: .unknown
+                    )
+                } else {
+                    coordinatorRef.focusPointInfo = inspected
+                }
+                coordinatorRef.focusPointLoading = false
+            }
+        }
+    }
+
+    var activeFocusPointProjection: FocusPointProjection? {
+        guard coordinator.inspection.focusPointOverlayEnabled,
+              viewModel.hasImage,
+              !geometrySelected,
+              coordinator.inspection.overlay != .neutralGray50,
+              coordinator.focusPointSourceRevision == viewModel.sourceRevision,
+              let info = coordinator.focusPointInfo,
+              info.available else {
+            return nil
+        }
+        return viewModel.projectFocusPoint(info, geometry: workingSettings.geometrySettings)
+    }
+
+    var focusPointUnavailableStatus: FocusPointStatus? {
+        guard coordinator.inspection.focusPointOverlayEnabled,
+              viewModel.hasImage,
+              !geometrySelected,
+              coordinator.inspection.overlay != .neutralGray50,
+              coordinator.focusPointSourceRevision == viewModel.sourceRevision,
+              !coordinator.focusPointLoading,
+              let info = coordinator.focusPointInfo else {
+            return nil
+        }
+        if !info.available {
+            return info.status == .available ? .unavailable : info.status
+        }
+        if let projection = activeFocusPointProjection, !projection.visible {
+            return .outsideCrop
+        }
+        return nil
+    }
+
     @ViewBuilder
     var iosInspectionHUD: some View {
         let state = coordinator.inspection
-        let showPanel = state.monitorEnabled || !state.anchors.isEmpty || state.overlay != .none
+        let unavailableStatus = focusPointUnavailableStatus
+        let showPanel = state.monitorEnabled || !state.anchors.isEmpty || state.overlay != .none || unavailableStatus != nil
         if viewModel.hasImage && !photoViewing.previewOnly && !geometrySelected && showPanel {
             let live = inspectionLiveSample
             VStack(alignment: .leading, spacing: 6) {
+                if let unavailableStatus {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(.yellow)
+                            .font(.caption)
+                        Text(L10n.text(unavailableStatus.unavailableReasonKey ?? "对焦点不可用"))
+                            .font(.caption.weight(.medium))
+                            .lineLimit(2)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("inspection.focusPoint.unavailable")
+                }
                 if state.overlay != .none {
                     HStack(spacing: 8) {
                         Text(L10n.text(state.overlay.titleKey))
@@ -359,6 +476,7 @@ extension ContentView {
             .padding(.vertical, 8)
             .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 8))
             .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.14), lineWidth: 1) }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("inspection.hud")
         }
     }

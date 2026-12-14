@@ -89,4 +89,63 @@ internal object InspectionNative {
         saturationShift: Float,
         luminanceShift: Float,
     ): FloatArray?
+
+    @JvmStatic
+    external fun nativeInspectRawFocusPoint(inputPath: String): DoubleArray?
+
+    @JvmStatic
+    external fun nativeProjectFocusPoint(
+        available: Boolean,
+        status: Int,
+        source: Int,
+        focusMode: Int,
+        orientedWidth: Int,
+        orientedHeight: Int,
+        normX: Double,
+        normY: Double,
+        normWidth: Double,
+        normHeight: Double,
+        hasBox: Boolean,
+        exifOrientation: Int,
+        rawFlip: Int,
+        cropX: Float,
+        cropY: Float,
+        cropWidth: Float,
+        cropHeight: Float,
+        quarterTurns: Int,
+        flipHorizontal: Boolean,
+        flipVertical: Boolean,
+        straightenDegrees: Float,
+        perspectiveHorizontal: Float,
+        perspectiveVertical: Float,
+    ): DoubleArray?
+
+    @JvmStatic
+    external fun nativeSessionProjectFocusPoint(
+        sessionId: Long,
+        inputPath: String?,
+        available: Boolean,
+        status: Int,
+        source: Int,
+        focusMode: Int,
+        orientedWidth: Int,
+        orientedHeight: Int,
+        normX: Double,
+        normY: Double,
+        normWidth: Double,
+        normHeight: Double,
+        hasBox: Boolean,
+        exifOrientation: Int,
+        rawFlip: Int,
+        cropX: Float,
+        cropY: Float,
+        cropWidth: Float,
+        cropHeight: Float,
+        quarterTurns: Int,
+        flipHorizontal: Boolean,
+        flipVertical: Boolean,
+        straightenDegrees: Float,
+        perspectiveHorizontal: Float,
+        perspectiveVertical: Float,
+    ): DoubleArray?
 }

@@ -512,7 +512,10 @@ public partial class MainWindow
     internal void ReclaimPreviewCaches()
     {
         ClearReferenceView(evictCache: true);
+        canvasController.ClearFocusPointCache();
         AnalogBridge.TrimMemory();
+        if (!documentController.Closing)
+            RefreshInspection();
     }
 
     internal void OpenExternalReferenceDialog()

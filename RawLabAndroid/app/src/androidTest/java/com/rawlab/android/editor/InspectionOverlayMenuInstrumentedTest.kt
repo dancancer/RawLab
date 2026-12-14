@@ -17,6 +17,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.rawlab.android.RawLabTheme
+import com.rawlab.android.editor.inspection.FocusPointProjection
+import com.rawlab.android.editor.inspection.FocusPointStatus
 import com.rawlab.android.editor.inspection.InspectionBitmap
 import com.rawlab.android.editor.inspection.InspectionOverlayMode
 import com.rawlab.android.editor.render.PreviewPair
@@ -272,5 +274,79 @@ class InspectionOverlayMenuInstrumentedTest {
 
         assertNotEquals("Swapping source Bitmap must recompute overlay output", firstPx, secondPx)
         assertTrue("Warm source produces brighter Warm-Cool BW output ($secondPx > $firstPx)", secondPx > firstPx)
+    }
+
+    @Test fun focusPointToggleShowsOverlayOnResultHidesOnGray50AndCropAndShowsUnavailableChip() {
+        val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.rgb(64, 96, 128))
+        }
+        val edits = EditSettings()
+        val photo = ImportedPhoto(Uri.parse("content://rawlab.test/focus-point-ui"), "IMG_AF.DNG", File("fixture"))
+        val projectionState = androidx.compose.runtime.mutableStateOf<FocusPointProjection?>(
+            FocusPointProjection(visible = true, hasBox = true, normX = 0.5, normY = 0.5, normWidth = 0.1, normHeight = 0.1),
+        )
+        val unavailableState = androidx.compose.runtime.mutableStateOf<FocusPointStatus?>(null)
+        val draftState = androidx.compose.runtime.mutableStateOf<AdjustmentDraft?>(null)
+
+        compose.setContent {
+            RawLabTheme {
+                androidx.compose.foundation.layout.Box(Modifier.size(width = 390.dp, height = 844.dp)) {
+                    EditorScreen(
+                        state = EditorState(
+                            photo = photo,
+                            preview = PreviewPair(bitmap, bitmap, temperature = 6500f, tint = 0f),
+                            exact = true,
+                            edits = edits,
+                            draft = draftState.value,
+                        ),
+                        onAlbum = {},
+                        onFile = {},
+                        onEdit = { _, _ -> },
+                        onRetry = {},
+                        onExport = {},
+                        onMessageDismiss = {},
+                        onLicenses = {},
+                        onGpuChange = {},
+                        focusPointProjection = projectionState.value,
+                        focusPointUnavailableStatus = unavailableState.value,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        // Initially off -> overlay not shown
+        compose.onNodeWithTag("inspection-focus-point-overlay").assertDoesNotExist()
+        compose.onNodeWithTag("inspection-focus-point-unavailable").assertDoesNotExist()
+
+        // Toggle on from overview menu -> focus point overlay appears
+        compose.onNodeWithTag("editor-menu").performClick()
+        compose.onNodeWithTag("inspection-focus-point-toggle").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("inspection-focus-point-overlay").assertIsDisplayed()
+
+        // Toggle 50% Neutral Gray -> focus point overlay hidden
+        compose.onNodeWithTag("editor-menu").performClick()
+        compose.onNodeWithTag("inspection-gray50-menu").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("inspection-focus-point-overlay").assertDoesNotExist()
+
+        // Dismiss 50% Neutral Gray -> focus point overlay returns
+        compose.onNodeWithTag("inspection-overlay-clear").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("inspection-focus-point-overlay").assertIsDisplayed()
+
+        // Enter crop draft -> focus point overlay hidden
+        draftState.value = AdjustmentDraft(AdjustmentGroup.GEOMETRY, edits, edits)
+        compose.waitForIdle()
+        compose.onNodeWithTag("inspection-focus-point-overlay").assertDoesNotExist()
+
+        // Exit crop draft & simulate unavailable MF status -> honest unavailable chip shown
+        draftState.value = null
+        projectionState.value = null
+        unavailableState.value = FocusPointStatus.MANUAL_FOCUS
+        compose.waitForIdle()
+        compose.onNodeWithTag("inspection-focus-point-overlay").assertDoesNotExist()
+        compose.onNodeWithTag("inspection-focus-point-unavailable").assertIsDisplayed()
     }
 }

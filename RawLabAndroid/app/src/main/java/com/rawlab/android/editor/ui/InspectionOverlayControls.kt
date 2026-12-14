@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -39,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rawlab.android.R
 import com.rawlab.android.editor.ReferenceViewState
+import com.rawlab.android.editor.inspection.FocusPointStatus
 import com.rawlab.android.editor.inspection.InspectionBitmap
 import com.rawlab.android.editor.inspection.InspectionColorSample
 import com.rawlab.android.editor.inspection.InspectionGeometryMapper
@@ -199,10 +201,14 @@ internal fun InspectionSamplingHud(
     onToggleGray50: () -> Unit,
     onCloseMonitor: () -> Unit = {},
     referenceView: ReferenceViewState? = null,
+    focusPointUnavailableStatus: FocusPointStatus? = null,
     modifier: Modifier = Modifier,
 ) {
     val showSamplingCard = inspection.monitorEnabled || inspection.anchors.isNotEmpty()
-    val show = showSamplingCard || inspection.overlay.isActive
+    val showFocusPointUnavailable = focusPointUnavailableStatus != null &&
+        inspection.focusPointOverlayEnabled &&
+        inspection.overlay != InspectionOverlayMode.NEUTRAL_GRAY_50
+    val show = showSamplingCard || inspection.overlay.isActive || showFocusPointUnavailable
     if (!show) return
 
     var anchorsExpanded by rememberSaveable { mutableStateOf(true) }
@@ -220,6 +226,39 @@ internal fun InspectionSamplingHud(
                 overlay = inspection.overlay,
                 onSelectOverlay = onSelectOverlay,
             )
+        }
+
+        if (showFocusPointUnavailable) {
+            val reasonRes = focusPointUnavailableStatus!!.unavailableReasonRes ?: R.string.focus_point_unavailable
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = 420.dp)
+                    .testTag("inspection-focus-point-unavailable"),
+                shape = RoundedCornerShape(12.dp),
+                color = Color.Black.copy(alpha = 0.72f),
+                contentColor = Color.White,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = null,
+                        tint = Color(0xFFF2CE48),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(reasonRes),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
 
         if (showSamplingCard) {
@@ -549,6 +588,7 @@ internal fun EditorCanvasBottomStack(
     onCloseMonitor: () -> Unit,
     onHeightChanged: (Int) -> Unit = {},
     referenceView: ReferenceViewState? = null,
+    focusPointUnavailableStatus: FocusPointStatus? = null,
     modifier: Modifier = Modifier,
     workspaceActions: @Composable () -> Unit,
 ) {
@@ -579,6 +619,7 @@ internal fun EditorCanvasBottomStack(
                 onToggleGray50 = onToggleGray50,
                 onCloseMonitor = onCloseMonitor,
                 referenceView = referenceView,
+                focusPointUnavailableStatus = focusPointUnavailableStatus,
             )
         }
         workspaceActions()

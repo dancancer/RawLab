@@ -14,9 +14,10 @@ public partial class MainWindow
     {
         bool PointAllowed(PhotoCanvas canvas, Point point) => new FrameworkElement[]
         {
-            NeutralLabel, FilmLabel, InfoOverlay, ExternalReloadBanner, HslTargetBanner, InspectionOverlayChip, InspectionHud
+            NeutralLabel, FilmLabel, InfoOverlay, ExternalReloadBanner, HslTargetBanner, InspectionOverlayChip, FocusPointUnavailableChip, InspectionHud
         }.All(element => !element.IsVisible || !new Rect(element.TranslatePoint(new Point(), canvas), element.RenderSize).Contains(point));
 
+        NeutralCanvas.IsNeutralOrReferencePane = true;
         ResultCanvas.InspectionAllowed = p => PointAllowed(ResultCanvas, p);
         NeutralCanvas.InspectionAllowed = p => PointAllowed(NeutralCanvas, p);
         ResultCanvas.InspectionHoverChanged += pt => UpdateInspectionHover(pt);
@@ -221,10 +222,13 @@ public partial class MainWindow
 
         var overlay = inspection.Overlay;
         InspectionMonitorMenu.IsEnabled = hasResult && !geometryEditing;
+        InspectionFocusPointMenu.IsEnabled = hasResult && !geometryEditing;
         InspectionOverlayMenu.IsEnabled = hasResult && !geometryEditing;
         ToolbarInspectionMonitor.IsEnabled = hasResult && !geometryEditing;
         InspectionMonitorMenu.IsChecked = inspection.MonitorEnabled;
         ToolbarInspectionMonitor.IsChecked = inspection.MonitorEnabled;
+        InspectionFocusPointMenu.IsChecked = inspection.FocusPointOverlayEnabled;
+        ToolbarInspectionFocusPoint.IsChecked = inspection.FocusPointOverlayEnabled;
         ToolbarInspectionPin.IsChecked = inspection.PinModeEnabled;
         ToolbarInspectionPin.IsEnabled = hasResult && !geometryEditing && (inspection.CanPinMore || inspection.PinModeEnabled);
         ToolbarInspectionClear.IsEnabled = inspection.Anchors.Count > 0;
@@ -241,7 +245,7 @@ public partial class MainWindow
         InspectionGray50Button.IsEnabled = hasResult && !geometryEditing;
         InspectionOverlayButton.IsEnabled = hasResult && !geometryEditing;
         InspectionGray50Button.Tag = overlay == InspectionOverlayMode.NeutralGray50 ? "selected" : null;
-        InspectionOverlayButton.Tag = inspection.MonitorEnabled || inspection.PinModeEnabled || overlay.IsActive() ? "selected" : null;
+        InspectionOverlayButton.Tag = inspection.MonitorEnabled || inspection.PinModeEnabled || overlay.IsActive() || inspection.FocusPointOverlayEnabled ? "selected" : null;
 
         if (hasResult && !geometryEditing && overlay.IsActive())
         {
@@ -251,6 +255,41 @@ public partial class MainWindow
         else
         {
             InspectionOverlayChip.Visibility = Visibility.Collapsed;
+        }
+
+        var hideFocusPointForPane = !hasResult || geometryEditing || overlay.IsActive() ||
+            previewController.View.HoldingBefore || ResultCanvas.ComparisonEnabled;
+        var focusProjection = hideFocusPointForPane
+            ? null
+            : canvasController.ActiveFocusPointProjection(
+                documentController.File,
+                documentController.OpenRevision,
+                previewController.Result,
+                documentController.Settings,
+                previewController.Engine);
+        ResultCanvas.SetFocusPointProjection(focusProjection);
+        NeutralCanvas.SetFocusPointProjection(null);
+
+        var unavailableStatus = !hasResult || geometryEditing || overlay.IsActive() || previewController.View.HoldingBefore
+            ? null
+            : canvasController.FocusPointUnavailableStatus(
+                documentController.File,
+                documentController.OpenRevision,
+                previewController.Result,
+                documentController.Settings,
+                previewController.Engine);
+        if (unavailableStatus is { } fpStatus)
+        {
+            FocusPointUnavailableLabel.Text = Loc.Text(fpStatus.UnavailableReasonKey() ?? "对焦点不可用");
+            FocusPointUnavailableChip.Margin = InspectionOverlayChip.Visibility == Visibility.Visible
+                ? new Thickness(0, 6, 0, 0)
+                : new Thickness(0);
+            FocusPointUnavailableChip.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            FocusPointUnavailableChip.Visibility = Visibility.Collapsed;
+            FocusPointUnavailableLabel.Text = "";
         }
 
         InspectionAnchorsPanel.Children.Clear();
@@ -451,5 +490,31 @@ public partial class MainWindow
         if (canvasController.Transform.Active && canvasController.Transform.Tool == TransformTool.Geometry) return;
         canvasController.Inspection.SelectOverlay(InspectionOverlayMode.None);
         RefreshViewingFrames();
+    }
+
+    private void RequestFocusPointInspection()
+    {
+        canvasController.RequestFocusPointInspection(
+            documentController.File,
+            documentController.OpenRevision,
+            () => documentController.File,
+            () => documentController.OpenRevision,
+            () => documentController.Closing,
+            action => Dispatcher.BeginInvoke(action),
+            RefreshInspection);
+    }
+
+    private void InspectionFocusPointClicked(object sender, RoutedEventArgs e)
+    {
+        if (previewController.Result == null || (canvasController.Transform.Active && canvasController.Transform.Tool == TransformTool.Geometry))
+        {
+            RefreshInspection();
+            return;
+        }
+        var next = !canvasController.Inspection.FocusPointOverlayEnabled;
+        canvasController.Inspection.FocusPointOverlayEnabled = next;
+        if (next)
+            RequestFocusPointInspection();
+        RefreshInspection();
     }
 }

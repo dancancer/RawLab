@@ -128,7 +128,47 @@ extern "C" sony2fuji_status sony2fuji_point_color_preview_swatch(
     return SONY2FUJI_STATUS_UNSUPPORTED;
 }
 
+extern "C" sony2fuji_status sony2fuji_inspect_raw_focus_point(
+    const char*,
+    sony2fuji_focus_point_info*
+) {
+    return SONY2FUJI_STATUS_UNSUPPORTED;
+}
+
+extern "C" sony2fuji_status sony2fuji_project_focus_point(
+    const sony2fuji_focus_point_info*,
+    const sony2fuji_geometry_config*,
+    const sony2fuji_perspective_config*,
+    sony2fuji_focus_point_projection*
+) {
+    return SONY2FUJI_STATUS_UNSUPPORTED;
+}
+
+extern "C" sony2fuji_status sony2fuji_session_project_focus_point(
+    sony2fuji_session*,
+    const char*,
+    const sony2fuji_focus_point_info*,
+    const sony2fuji_geometry_config*,
+    const sony2fuji_perspective_config*,
+    sony2fuji_focus_point_projection*
+) {
+    return SONY2FUJI_STATUS_UNSUPPORTED;
+}
+
 namespace rawlab::jni {
+
+std::shared_ptr<Session> acquireSession(jlong) {
+    throw std::invalid_argument("Processor is closed");
+}
+
+void handleSdrException(JNIEnv* env, const char* fallbackMessage) noexcept {
+    if (env && !env->ExceptionCheck()) {
+        if (jclass clazz = env->FindClass("java/lang/IllegalArgumentException")) {
+            env->ThrowNew(clazz, fallbackMessage ? fallbackMessage : "Host JNI error");
+            env->DeleteLocalRef(clazz);
+        }
+    }
+}
 
 BitmapPixels::BitmapPixels(JNIEnv* e, jobject bitmap, jint, jint, jint, bool)
     : env(e), value(bitmap) {
