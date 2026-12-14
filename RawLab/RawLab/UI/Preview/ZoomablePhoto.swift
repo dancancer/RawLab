@@ -176,8 +176,8 @@ final class PhotoCanvasView: UIView {
     private let maskCanvasOverlayView = MaskOverlayCanvasView()
     private let sampleLoupe = PhotoSampleLoupe(frame: CGRect(x: 0, y: 0, width: 88, height: 88))
     private let sampleMarker = UIView()
-    private let inspectionCrosshair = UIView()
-    private let referenceInspectionCrosshair = UIView()
+    private let inspectionCrosshair = InspectionReticleView()
+    private let referenceInspectionCrosshair = InspectionReticleView()
     private var inspectionPinLabels: [UILabel] = []
     private var referencePinLabels: [UILabel] = []
     private var inspectionOverlay: InspectionOverlayMode = .none
@@ -284,16 +284,8 @@ final class PhotoCanvasView: UIView {
         sampleMarker.layer.shadowColor = UIColor.black.cgColor; sampleMarker.layer.shadowOpacity = 1
         sampleMarker.layer.shadowRadius = 1; sampleMarker.layer.shadowOffset = .zero
         inspectionCrosshair.isHidden = true; inspectionCrosshair.isUserInteractionEnabled = false
-        inspectionCrosshair.layer.cornerRadius = 11; inspectionCrosshair.layer.borderWidth = 2
-        inspectionCrosshair.layer.borderColor = UIColor.systemYellow.cgColor
-        inspectionCrosshair.layer.shadowColor = UIColor.black.cgColor; inspectionCrosshair.layer.shadowOpacity = 1
-        inspectionCrosshair.layer.shadowRadius = 1.5; inspectionCrosshair.layer.shadowOffset = .zero
         inspectionCrosshair.accessibilityIdentifier = "inspection.crosshair"
         referenceInspectionCrosshair.isHidden = true; referenceInspectionCrosshair.isUserInteractionEnabled = false
-        referenceInspectionCrosshair.layer.cornerRadius = 11; referenceInspectionCrosshair.layer.borderWidth = 2
-        referenceInspectionCrosshair.layer.borderColor = UIColor.systemYellow.cgColor
-        referenceInspectionCrosshair.layer.shadowColor = UIColor.black.cgColor; referenceInspectionCrosshair.layer.shadowOpacity = 1
-        referenceInspectionCrosshair.layer.shadowRadius = 1.5; referenceInspectionCrosshair.layer.shadowOffset = .zero
         referenceInspectionCrosshair.accessibilityIdentifier = "inspection.referenceCrosshair"
         for idx in 1...InspectionAnchor.maxCount {
             let badge = UILabel(frame: CGRect(x: 0, y: 0, width: 22, height: 22))
@@ -739,10 +731,10 @@ final class PhotoCanvasView: UIView {
         if showCrosshair {
             let pt = inspectionPoint ?? CGPoint(x: 0.5, y: 0.5)
             inspectionCrosshair.frame = CGRect(
-                x: imageRect.minX + pt.x * imageRect.width - 11,
-                y: imageRect.minY + pt.y * imageRect.height - 11,
-                width: 22,
-                height: 22
+                x: imageRect.minX + pt.x * imageRect.width - 13,
+                y: imageRect.minY + pt.y * imageRect.height - 13,
+                width: 26,
+                height: 26
             )
         }
         let refImageRect = side ? reference.imageView.convert(reference.imageView.bounds, to: self) : .zero
@@ -752,10 +744,10 @@ final class PhotoCanvasView: UIView {
         if showCrosshair && side && !refImageRect.isEmpty, let refPt = resolvedRefCrosshairPoint {
             referenceInspectionCrosshair.isHidden = false
             referenceInspectionCrosshair.frame = CGRect(
-                x: refImageRect.minX + refPt.x * refImageRect.width - 11,
-                y: refImageRect.minY + refPt.y * refImageRect.height - 11,
-                width: 22,
-                height: 22
+                x: refImageRect.minX + refPt.x * refImageRect.width - 13,
+                y: refImageRect.minY + refPt.y * refImageRect.height - 13,
+                width: 26,
+                height: 26
             )
         } else {
             referenceInspectionCrosshair.isHidden = true
@@ -1942,5 +1934,88 @@ private final class PhotoTouchMonitor: UIGestureRecognizer {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         onMultipleTouches?()
         state = .failed
+    }
+}
+
+private final class InspectionReticleView: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        configureView()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        configureView()
+    }
+
+    private func configureView() {
+        isOpaque = false
+        backgroundColor = .clear
+        contentScaleFactor = UIScreen.main.scale
+        isUserInteractionEnabled = false
+        contentMode = .redraw
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let ringRadius: CGFloat = 6.5
+        let tickInner: CGFloat = 3.5
+        let tickOuter: CGFloat = 11.0
+
+        func addReticlePath(to ctx: CGContext) {
+            ctx.addEllipse(in: CGRect(
+                x: center.x - ringRadius,
+                y: center.y - ringRadius,
+                width: ringRadius * 2,
+                height: ringRadius * 2
+            ))
+            ctx.move(to: CGPoint(x: center.x - tickOuter, y: center.y))
+            ctx.addLine(to: CGPoint(x: center.x - tickInner, y: center.y))
+            ctx.move(to: CGPoint(x: center.x + tickInner, y: center.y))
+            ctx.addLine(to: CGPoint(x: center.x + tickOuter, y: center.y))
+            ctx.move(to: CGPoint(x: center.x, y: center.y - tickOuter))
+            ctx.addLine(to: CGPoint(x: center.x, y: center.y - tickInner))
+            ctx.move(to: CGPoint(x: center.x, y: center.y + tickInner))
+            ctx.addLine(to: CGPoint(x: center.x, y: center.y + tickOuter))
+        }
+
+        // Pass 1: crisp dark halo underneath
+        ctx.saveGState()
+        ctx.setStrokeColor(UIColor.black.withAlphaComponent(0.85).cgColor)
+        ctx.setLineWidth(3.0)
+        ctx.setLineCap(.round)
+        ctx.beginPath()
+        addReticlePath(to: ctx)
+        ctx.strokePath()
+
+        let dotHaloRadius: CGFloat = 1.9
+        ctx.setFillColor(UIColor.black.withAlphaComponent(0.85).cgColor)
+        ctx.fillEllipse(in: CGRect(
+            x: center.x - dotHaloRadius,
+            y: center.y - dotHaloRadius,
+            width: dotHaloRadius * 2,
+            height: dotHaloRadius * 2
+        ))
+        ctx.restoreGState()
+
+        // Pass 2: bright yellow optical reticle foreground
+        ctx.saveGState()
+        ctx.setStrokeColor(UIColor.systemYellow.cgColor)
+        ctx.setLineWidth(1.4)
+        ctx.setLineCap(.butt)
+        ctx.beginPath()
+        addReticlePath(to: ctx)
+        ctx.strokePath()
+
+        let dotRadius: CGFloat = 1.1
+        ctx.setFillColor(UIColor.systemYellow.cgColor)
+        ctx.fillEllipse(in: CGRect(
+            x: center.x - dotRadius,
+            y: center.y - dotRadius,
+            width: dotRadius * 2,
+            height: dotRadius * 2
+        ))
+        ctx.restoreGState()
     }
 }

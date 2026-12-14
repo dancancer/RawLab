@@ -138,6 +138,29 @@ public sealed partial class PhotoCanvas
         }
     }
 
+    private static readonly SolidColorBrush InspectionReticleHaloBrush = CreateFrozenInspectionBrush(Color.FromArgb(216, 0, 0, 0));
+    private static readonly SolidColorBrush InspectionReticleStrokeBrush = CreateFrozenInspectionBrush(Color.FromRgb(255, 214, 10));
+    private static readonly Pen InspectionReticleHaloPen = CreateFrozenInspectionPen(InspectionReticleHaloBrush, 3.0);
+    private static readonly Pen InspectionReticleStrokePen = CreateFrozenInspectionPen(InspectionReticleStrokeBrush, 1.4);
+
+    private static SolidColorBrush CreateFrozenInspectionBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+
+    private static Pen CreateFrozenInspectionPen(Brush brush, double thickness)
+    {
+        var pen = new Pen(brush, thickness)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round
+        };
+        pen.Freeze();
+        return pen;
+    }
+
     private void DrawInspectionAnchors()
     {
         using var dc = inspectionDrawing.RenderOpen();
@@ -148,19 +171,26 @@ public sealed partial class PhotoCanvas
         {
             var lx = ImageBounds.X + lp.X * ImageBounds.Width;
             var ly = ImageBounds.Y + lp.Y * ImageBounds.Height;
-            const double arm = 8.0;
-            const double gap = 2.5;
-            var halo = new Pen(new SolidColorBrush(Color.FromArgb(200, 0, 0, 0)), 3.0);
-            var stroke = new Pen(Brushes.White, 1.25);
-            void DrawCrossLine(Point a, Point b)
-            {
-                dc.DrawLine(halo, a, b);
-                dc.DrawLine(stroke, a, b);
-            }
-            DrawCrossLine(new Point(lx - arm, ly), new Point(lx - gap, ly));
-            DrawCrossLine(new Point(lx + gap, ly), new Point(lx + arm, ly));
-            DrawCrossLine(new Point(lx, ly - arm), new Point(lx, ly - gap));
-            DrawCrossLine(new Point(lx, ly + gap), new Point(lx, ly + arm));
+            var center = new Point(lx, ly);
+            const double outerRadius = 6.5;
+            const double tickInner = 3.5;
+            const double tickOuter = 11.0;
+            const double centerDotRadius = 1.1;
+            const double haloDotExtra = (3.0 - 1.4) * 0.5;
+
+            dc.DrawEllipse(null, InspectionReticleHaloPen, center, outerRadius, outerRadius);
+            dc.DrawLine(InspectionReticleHaloPen, new Point(lx - tickOuter, ly), new Point(lx - tickInner, ly));
+            dc.DrawLine(InspectionReticleHaloPen, new Point(lx + tickInner, ly), new Point(lx + tickOuter, ly));
+            dc.DrawLine(InspectionReticleHaloPen, new Point(lx, ly - tickOuter), new Point(lx, ly - tickInner));
+            dc.DrawLine(InspectionReticleHaloPen, new Point(lx, ly + tickInner), new Point(lx, ly + tickOuter));
+            dc.DrawEllipse(InspectionReticleHaloBrush, null, center, centerDotRadius + haloDotExtra, centerDotRadius + haloDotExtra);
+
+            dc.DrawEllipse(null, InspectionReticleStrokePen, center, outerRadius, outerRadius);
+            dc.DrawLine(InspectionReticleStrokePen, new Point(lx - tickOuter, ly), new Point(lx - tickInner, ly));
+            dc.DrawLine(InspectionReticleStrokePen, new Point(lx + tickInner, ly), new Point(lx + tickOuter, ly));
+            dc.DrawLine(InspectionReticleStrokePen, new Point(lx, ly - tickOuter), new Point(lx, ly - tickInner));
+            dc.DrawLine(InspectionReticleStrokePen, new Point(lx, ly + tickInner), new Point(lx, ly + tickOuter));
+            dc.DrawEllipse(InspectionReticleStrokeBrush, null, center, centerDotRadius, centerDotRadius);
         }
 
         if (inspectionMarkers.Count == 0)

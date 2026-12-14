@@ -46,7 +46,9 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
@@ -623,8 +625,15 @@ internal fun PhotoCanvas(
                     val cy = inspection.liveOutputY ?: 0.5f
                     Canvas(Modifier.fillMaxSize().testTag("inspection-crosshair")) {
                         val pt = Offset(photoLeft + cx * photoWidth, photoTop + cy * photoHeight)
-                        drawCircle(Color.Black, 10.dp.toPx(), pt, style = Stroke(3.5.dp.toPx()))
-                        drawCircle(Color.Yellow, 10.dp.toPx(), pt, style = Stroke(1.8.dp.toPx()))
+                        drawProbeReticle(
+                            center = pt,
+                            outerRadiusPx = 6.5.dp.toPx(),
+                            tickInnerPx = 3.5.dp.toPx(),
+                            tickOuterPx = 11.dp.toPx(),
+                            centerDotPx = 1.1.dp.toPx(),
+                            haloWidthPx = 3.dp.toPx(),
+                            strokeWidthPx = 1.4.dp.toPx(),
+                        )
                     }
                     val finger = inspectionTouch
                     val anchor = inspectionAnchorPt
@@ -640,8 +649,15 @@ internal fun PhotoCanvas(
                             drawImage(loupeImg.asImageBitmap(), srcSize = IntSize(loupeImg.width, loupeImg.height),
                                 dstOffset = IntOffset((size.width / 2 - anchor.x * photoWidth * 3).roundToInt(), (size.height / 2 - anchor.y * photoHeight * 3).roundToInt()),
                                 dstSize = IntSize((photoWidth * 3).roundToInt().coerceAtLeast(1), (photoHeight * 3).roundToInt().coerceAtLeast(1)))
-                            drawCircle(Color.Black, 6.dp.toPx(), style = Stroke(4.dp.toPx()))
-                            drawCircle(Color.Yellow, 6.dp.toPx(), style = Stroke(2.dp.toPx()))
+                            drawProbeReticle(
+                                center = Offset(size.width / 2f, size.height / 2f),
+                                outerRadiusPx = 5.dp.toPx(),
+                                tickInnerPx = 2.8.dp.toPx(),
+                                tickOuterPx = 9.dp.toPx(),
+                                centerDotPx = 1.dp.toPx(),
+                                haloWidthPx = 2.8.dp.toPx(),
+                                strokeWidthPx = 1.3.dp.toPx(),
+                            )
                         }
                     }
                 }
@@ -707,8 +723,15 @@ internal fun PhotoCanvas(
                         if (refLivePt != null) {
                             Canvas(Modifier.fillMaxSize().testTag("inspection-reference-crosshair")) {
                                 val pt = Offset(refLeft + refLivePt.first * refWidth, refTop + refLivePt.second * refHeight)
-                                drawCircle(Color.Black, 10.dp.toPx(), pt, style = Stroke(3.5.dp.toPx()))
-                                drawCircle(Color.Yellow, 10.dp.toPx(), pt, style = Stroke(1.8.dp.toPx()))
+                                drawProbeReticle(
+                                    center = pt,
+                                    outerRadiusPx = 6.5.dp.toPx(),
+                                    tickInnerPx = 3.5.dp.toPx(),
+                                    tickOuterPx = 11.dp.toPx(),
+                                    centerDotPx = 1.1.dp.toPx(),
+                                    haloWidthPx = 3.dp.toPx(),
+                                    strokeWidthPx = 1.4.dp.toPx(),
+                                )
                             }
                         }
                     }
@@ -890,6 +913,34 @@ private fun InfoLine(title: String, value: String?) {
         style = MaterialTheme.typography.labelSmall,
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+private fun DrawScope.drawProbeReticle(
+    center: Offset,
+    outerRadiusPx: Float,
+    tickInnerPx: Float,
+    tickOuterPx: Float,
+    centerDotPx: Float,
+    haloWidthPx: Float,
+    strokeWidthPx: Float,
+    strokeColor: Color = Color.Yellow,
+) {
+    val haloColor = Color.Black.copy(alpha = 0.85f)
+    val haloExtra = ((haloWidthPx - strokeWidthPx) * 0.5f).coerceAtLeast(0f)
+
+    drawCircle(haloColor, outerRadiusPx, center, style = Stroke(width = haloWidthPx))
+    drawLine(haloColor, Offset(center.x - tickOuterPx, center.y), Offset(center.x - tickInnerPx, center.y), strokeWidth = haloWidthPx, cap = StrokeCap.Round)
+    drawLine(haloColor, Offset(center.x + tickInnerPx, center.y), Offset(center.x + tickOuterPx, center.y), strokeWidth = haloWidthPx, cap = StrokeCap.Round)
+    drawLine(haloColor, Offset(center.x, center.y - tickOuterPx), Offset(center.x, center.y - tickInnerPx), strokeWidth = haloWidthPx, cap = StrokeCap.Round)
+    drawLine(haloColor, Offset(center.x, center.y + tickInnerPx), Offset(center.x, center.y + tickOuterPx), strokeWidth = haloWidthPx, cap = StrokeCap.Round)
+    drawCircle(haloColor, centerDotPx + haloExtra, center)
+
+    drawCircle(strokeColor, outerRadiusPx, center, style = Stroke(width = strokeWidthPx))
+    drawLine(strokeColor, Offset(center.x - tickOuterPx, center.y), Offset(center.x - tickInnerPx, center.y), strokeWidth = strokeWidthPx, cap = StrokeCap.Round)
+    drawLine(strokeColor, Offset(center.x + tickInnerPx, center.y), Offset(center.x + tickOuterPx, center.y), strokeWidth = strokeWidthPx, cap = StrokeCap.Round)
+    drawLine(strokeColor, Offset(center.x, center.y - tickOuterPx), Offset(center.x, center.y - tickInnerPx), strokeWidth = strokeWidthPx, cap = StrokeCap.Round)
+    drawLine(strokeColor, Offset(center.x, center.y + tickInnerPx), Offset(center.x, center.y + tickOuterPx), strokeWidth = strokeWidthPx, cap = StrokeCap.Round)
+    drawCircle(strokeColor, centerDotPx, center)
 }
 
 private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, area: PhotoViewport, wipe: Boolean,
