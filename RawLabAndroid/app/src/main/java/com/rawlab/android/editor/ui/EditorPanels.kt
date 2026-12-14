@@ -40,6 +40,7 @@ import com.rawlab.android.editor.AdjustmentGroup
 import com.rawlab.android.editor.EditSaveState
 import com.rawlab.android.editor.EditorState
 import com.rawlab.android.editor.Operation
+import com.rawlab.android.editor.ReferenceViewState
 import com.rawlab.android.editor.canvas.MaskCanvasState
 import com.rawlab.android.editor.canvas.PhotoCanvas
 import com.rawlab.android.editor.canvas.PhotoCanvasState
@@ -125,6 +126,8 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
     onUpdateWorkspaceDraft: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
     onPickMaskColorRange: (Float, Float) -> Unit = { _, _ -> },
     onSwitchToNeutralLook: () -> Unit = {},
+    referenceView: ReferenceViewState? = null,
+    onClearReferenceView: () -> Unit = {},
 ) {
     val controlsBaseInset = if (workspaceControls) maxOf(64.dp, bottomControlsInset) else 12.dp
     val comparisonInset = if (compare) with(LocalDensity.current) {
@@ -175,6 +178,8 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
                     }
                 },
                 sharpenMaskBitmap = sharpenMaskOverlay.takeIf { state.draft?.group != AdjustmentGroup.GEOMETRY },
+                referenceView = referenceView.takeIf { state.draft?.group != AdjustmentGroup.GEOMETRY },
+                onReferenceClose = onClearReferenceView,
                 maskCanvas = state.draft?.takeIf {
                     !compare && !state.visibleEdits.isHDREditing &&
                         (it.group == AdjustmentGroup.LOCAL_MASKS || it.group == AdjustmentGroup.SPOT_HEAL)

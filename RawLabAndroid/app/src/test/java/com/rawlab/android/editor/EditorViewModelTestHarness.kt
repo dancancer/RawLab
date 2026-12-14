@@ -431,6 +431,10 @@ internal class EditorViewModelTestHarness : AutoCloseable {
         ioDispatcherOverride: CoroutineDispatcher = ioDispatcher,
         masterRecipePreviewDispatcher: CoroutineDispatcher = ioDispatcher,
         masterRecipePreviewDebounceMs: Long = 0L,
+        referenceRenderGateway: EditorReferenceRenderGateway = DefaultReferenceRenderGateway(storage),
+        referenceDispatcher: CoroutineDispatcher? = ioDispatcher,
+        albumPhotosLoader: () -> List<com.rawlab.android.photo.AlbumPhoto> = { emptyList() },
+        displayNameResolver: (Uri) -> String? = { uri -> uri.lastPathSegment?.substringAfterLast('/') },
     ): EditorDependencies {
         val editStore = EditorEditStore(File(app.filesDirectory, "edits"), editStoreFactory)
         val draftStore = EditorDraftStore(File(app.filesDirectory, "editor-draft"))
@@ -518,6 +522,10 @@ internal class EditorViewModelTestHarness : AutoCloseable {
             viewportTilePlanner = tilePlanner,
             masterRecipePreviewDispatcher = masterRecipePreviewDispatcher,
             masterRecipePreviewDebounceMs = masterRecipePreviewDebounceMs,
+            referenceRenderGateway = referenceRenderGateway,
+            referenceDispatcher = referenceDispatcher,
+            albumPhotosLoader = albumPhotosLoader,
+            displayNameResolver = displayNameResolver,
         )
     }
 
@@ -594,6 +602,10 @@ internal class EditorViewModelTestHarness : AutoCloseable {
         sourceValidator: (ImportedPhoto) -> () -> Unit = { photo -> { check(photo.file.isFile) } },
         masterRecipePreviewDispatcher: CoroutineDispatcher = ioDispatcher,
         masterRecipePreviewDebounceMs: Long = 0L,
+        referenceRenderGateway: EditorReferenceRenderGateway = DefaultReferenceRenderGateway(storage),
+        referenceDispatcher: CoroutineDispatcher? = ioDispatcher,
+        albumPhotosLoader: () -> List<com.rawlab.android.photo.AlbumPhoto> = { emptyList() },
+        displayNameResolver: (Uri) -> String? = { uri -> uri.lastPathSegment?.substringAfterLast('/') },
     ): EditorViewModel = onMain {
         EditorViewModel(
             app,
@@ -612,6 +624,10 @@ internal class EditorViewModelTestHarness : AutoCloseable {
                 sourceValidator = sourceValidator,
                 masterRecipePreviewDispatcher = masterRecipePreviewDispatcher,
                 masterRecipePreviewDebounceMs = masterRecipePreviewDebounceMs,
+                referenceRenderGateway = referenceRenderGateway,
+                referenceDispatcher = referenceDispatcher,
+                albumPhotosLoader = albumPhotosLoader,
+                displayNameResolver = displayNameResolver,
             ),
         )
     }

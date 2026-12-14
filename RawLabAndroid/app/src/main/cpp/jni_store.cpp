@@ -291,3 +291,99 @@ Java_com_rawlab_android_settings_StoreNative_nativePresetsRetire(JNIEnv* env, jc
         throwStoreError(env, status, store, "Failed to retire preset id");
     }
 }
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_rawlab_android_settings_StoreNative_nativeEditsSnapshotsList(
+    JNIEnv* env, jclass, jlong handle, jstring photoKey, jstring rendition) {
+    auto* store = toStore(handle);
+    if (!store || !photoKey) {
+        throwStoreError(env, SONY2FUJI_STATUS_INVALID_ARGUMENT, store, "Invalid snapshot list arguments");
+        return nullptr;
+    }
+    const std::string keyUtf8 = rawlab::jni_domain::fromJString(env, photoKey);
+    const std::string rendUtf8 = rendition ? rawlab::jni_domain::fromJString(env, rendition) : std::string();
+    const char* rendPtr = rendUtf8.empty() ? nullptr : rendUtf8.c_str();
+    rawlab::jni_domain::BlobGuard blob;
+    const sony2fuji_status status = sony2fuji_edits_snapshots_list(store, keyUtf8.c_str(), rendPtr, &blob.value);
+    if (status != SONY2FUJI_STATUS_OK) {
+        throwStoreError(env, status, store, "Failed to list edit snapshots");
+        return nullptr;
+    }
+    return rawlab::jni_domain::blobToJString(env, blob);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_rawlab_android_settings_StoreNative_nativeEditsSnapshotsCreate(
+    JNIEnv* env, jclass, jlong handle, jstring requestJson) {
+    auto* store = toStore(handle);
+    if (!store || !requestJson) {
+        throwStoreError(env, SONY2FUJI_STATUS_INVALID_ARGUMENT, store, "Invalid snapshot create arguments");
+        return nullptr;
+    }
+    const std::string reqUtf8 = rawlab::jni_domain::fromJString(env, requestJson);
+    rawlab::jni_domain::BlobGuard blob;
+    const sony2fuji_status status = sony2fuji_edits_snapshots_create(store, reqUtf8.c_str(), &blob.value);
+    if (status != SONY2FUJI_STATUS_OK) {
+        throwStoreError(env, status, store, "Failed to create edit snapshot");
+        return nullptr;
+    }
+    return rawlab::jni_domain::blobToJString(env, blob);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_rawlab_android_settings_StoreNative_nativeEditsSnapshotsGet(
+    JNIEnv* env, jclass, jlong handle, jstring snapshotId) {
+    auto* store = toStore(handle);
+    if (!store || !snapshotId) {
+        throwStoreError(env, SONY2FUJI_STATUS_INVALID_ARGUMENT, store, "Invalid snapshot get arguments");
+        return nullptr;
+    }
+    const std::string idUtf8 = rawlab::jni_domain::fromJString(env, snapshotId);
+    rawlab::jni_domain::BlobGuard blob;
+    int32_t found = 0;
+    const sony2fuji_status status = sony2fuji_edits_snapshots_get(store, idUtf8.c_str(), &found, &blob.value);
+    if (status != SONY2FUJI_STATUS_OK) {
+        throwStoreError(env, status, store, "Failed to read edit snapshot");
+        return nullptr;
+    }
+    if (!found) return nullptr;
+    return rawlab::jni_domain::blobToJString(env, blob);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_rawlab_android_settings_StoreNative_nativeEditsSnapshotsRename(
+    JNIEnv* env, jclass, jlong handle, jstring snapshotId, jstring newName) {
+    auto* store = toStore(handle);
+    if (!store || !snapshotId || !newName) {
+        throwStoreError(env, SONY2FUJI_STATUS_INVALID_ARGUMENT, store, "Invalid snapshot rename arguments");
+        return nullptr;
+    }
+    const std::string idUtf8 = rawlab::jni_domain::fromJString(env, snapshotId);
+    const std::string nameUtf8 = rawlab::jni_domain::fromJString(env, newName);
+    rawlab::jni_domain::BlobGuard blob;
+    const sony2fuji_status status = sony2fuji_edits_snapshots_rename(
+        store, idUtf8.c_str(), nameUtf8.c_str(), &blob.value);
+    if (status != SONY2FUJI_STATUS_OK) {
+        throwStoreError(env, status, store, "Failed to rename edit snapshot");
+        return nullptr;
+    }
+    return rawlab::jni_domain::blobToJString(env, blob);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_rawlab_android_settings_StoreNative_nativeEditsSnapshotsDelete(
+    JNIEnv* env, jclass, jlong handle, jstring snapshotId) {
+    auto* store = toStore(handle);
+    if (!store || !snapshotId) {
+        throwStoreError(env, SONY2FUJI_STATUS_INVALID_ARGUMENT, store, "Invalid snapshot delete arguments");
+        return JNI_FALSE;
+    }
+    const std::string idUtf8 = rawlab::jni_domain::fromJString(env, snapshotId);
+    int32_t deleted = 0;
+    const sony2fuji_status status = sony2fuji_edits_snapshots_delete(store, idUtf8.c_str(), &deleted);
+    if (status != SONY2FUJI_STATUS_OK) {
+        throwStoreError(env, status, store, "Failed to delete edit snapshot");
+        return JNI_FALSE;
+    }
+    return deleted ? JNI_TRUE : JNI_FALSE;
+}

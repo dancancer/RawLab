@@ -24,6 +24,14 @@ extension ContentView {
         viewModel.hdrReference?.sdrImage ?? viewModel.basePreviewImage?.cgImage
     }
 
+    var inspectionReferenceCGImage: CGImage? {
+        viewModel.referenceHDRPresentation?.sdrImage ?? viewModel.referencePreviewImage?.cgImage
+    }
+
+    var isReferenceComparisonActive: Bool {
+        viewModel.referenceSource != nil && photoViewing.enabled
+    }
+
     func sampleInspectionAfter(atOutputPoint point: CGPoint) -> InspectionColorSample? {
         if !geometrySelected {
             for tile in viewModel.detailTiles.sorted(by: { ($0.tileKey?.level ?? 0) < ($1.tileKey?.level ?? 0) }) {
@@ -82,6 +90,81 @@ extension ContentView {
         return InspectionSamplerCache.shared.sample(base, atNormalized: point, radiusPixels: 1)
     }
 
+    func sampleInspectionReference(atOutputPoint point: CGPoint) -> InspectionColorSample? {
+        guard let refCG = inspectionReferenceCGImage else { return nil }
+        return InspectionSamplerCache.shared.sample(refCG, atNormalized: point, radiusPixels: 1)
+    }
+
+    func inspectionReferenceOutputPoint(forActiveOutputPoint point: CGPoint) -> CGPoint? {
+        if case .snapshot = viewModel.referenceSource,
+           let sourceSize = effectiveInspectionSourceSize {
+            let refSourceSize = viewModel.referenceSourceSize ?? sourceSize
+            let refGeometry = viewModel.referenceGeometrySettings ?? settings.geometrySettings
+            if let sourcePoint = GeometryCoordinateMapper.outputNormToSourceNorm(
+                point,
+                sourceSize: sourceSize,
+                geometry: settings.geometrySettings
+            ) {
+                return GeometryCoordinateMapper.sourceNormToOutputNorm(
+                    sourcePoint,
+                    sourceSize: refSourceSize,
+                    geometry: refGeometry
+                )
+            }
+            return nil
+        }
+        return point
+    }
+
+    func activeOutputPoint(forReferenceOutputPoint point: CGPoint) -> CGPoint? {
+        if case .snapshot = viewModel.referenceSource,
+           let sourceSize = effectiveInspectionSourceSize {
+            let refSourceSize = viewModel.referenceSourceSize ?? sourceSize
+            let refGeometry = viewModel.referenceGeometrySettings ?? settings.geometrySettings
+            guard let sourcePoint = GeometryCoordinateMapper.outputNormToSourceNorm(
+                point,
+                sourceSize: refSourceSize,
+                geometry: refGeometry
+            ) else {
+                return nil
+            }
+            return GeometryCoordinateMapper.sourceNormToOutputNorm(
+                sourcePoint,
+                sourceSize: sourceSize,
+                geometry: settings.geometrySettings
+            )
+        }
+        return point
+    }
+
+    var inspectionReferenceLiveOutputPoint: CGPoint? {
+        guard isReferenceComparisonActive, !geometrySelected else { return nil }
+        let point = coordinator.inspection.liveOutputPoint
+            ?? (coordinator.inspection.monitorEnabled ? CGPoint(x: 0.5, y: 0.5) : nil)
+        if let point {
+            return inspectionReferenceOutputPoint(forActiveOutputPoint: point)
+        }
+        if let selectedID = coordinator.inspection.selectedAnchorID,
+           let anchor = coordinator.inspection.anchors.first(where: { $0.id == selectedID }) {
+            return inspectionReferenceDisplayPoint(for: anchor)
+        }
+        return nil
+    }
+
+    func inspectionReferenceDisplayPoint(for anchor: InspectionAnchor) -> CGPoint? {
+        if case .snapshot = viewModel.referenceSource {
+            guard let sourceSize = viewModel.referenceSourceSize ?? effectiveInspectionSourceSize else {
+                return nil
+            }
+            return GeometryCoordinateMapper.sourceNormToOutputNorm(
+                anchor.sourcePoint,
+                sourceSize: sourceSize,
+                geometry: viewModel.referenceGeometrySettings ?? settings.geometrySettings
+            )
+        }
+        return inspectionDisplayPoint(for: anchor)
+    }
+
     @discardableResult
     func pinInspectionAnchor(atOutputPoint point: CGPoint? = nil) -> InspectionAnchor? {
         guard let sourceSize = effectiveInspectionSourceSize else { return nil }
@@ -111,23 +194,56 @@ extension ContentView {
         }
     }
 
+    var referenceInspectionMarkerPoints: [(index: Int, point: CGPoint, selected: Bool)] {
+        guard isReferenceComparisonActive, !geometrySelected else { return [] }
+        return coordinator.inspection.anchors.enumerated().compactMap { idx, anchor in
+            guard let pt = inspectionReferenceDisplayPoint(for: anchor) else { return nil }
+            return (idx + 1, pt, coordinator.inspection.selectedAnchorID == anchor.id)
+        }
+    }
+
     var inspectionLiveSample: InspectionColorSample? {
         guard !geometrySelected else { return nil }
         let point = coordinator.inspection.liveOutputPoint
             ?? (coordinator.inspection.monitorEnabled ? CGPoint(x: 0.5, y: 0.5) : nil)
         if let point {
+            if isReferenceComparisonActive {
+                return sampleInspectionAfter(atOutputPoint: point)
+            }
             return showingBefore ? sampleInspectionBefore(atOutputPoint: point) : sampleInspectionAfter(atOutputPoint: point)
         }
         if let selectedID = coordinator.inspection.selectedAnchorID,
            let anchor = coordinator.inspection.anchors.first(where: { $0.id == selectedID }),
            let out = inspectionDisplayPoint(for: anchor) {
+            if isReferenceComparisonActive {
+                return sampleInspectionAfter(atOutputPoint: out)
+            }
             return showingBefore ? sampleInspectionBefore(atOutputPoint: out) : sampleInspectionAfter(atOutputPoint: out)
+        }
+        return nil
+    }
+
+    var inspectionReferenceLiveSample: InspectionColorSample? {
+        guard isReferenceComparisonActive, !geometrySelected else { return nil }
+        let point = coordinator.inspection.liveOutputPoint
+            ?? (coordinator.inspection.monitorEnabled ? CGPoint(x: 0.5, y: 0.5) : nil)
+        if let point, let refOut = inspectionReferenceOutputPoint(forActiveOutputPoint: point) {
+            return sampleInspectionReference(atOutputPoint: refOut)
+        }
+        if let selectedID = coordinator.inspection.selectedAnchorID,
+           let anchor = coordinator.inspection.anchors.first(where: { $0.id == selectedID }),
+           let refOut = inspectionReferenceDisplayPoint(for: anchor) {
+            return sampleInspectionReference(atOutputPoint: refOut)
         }
         return nil
     }
 
     var inspectionLuminanceCursor: Double? {
         inspectionLiveSample?.luminance
+    }
+
+    var inspectionReferenceLuminanceCursor: Double? {
+        inspectionReferenceLiveSample?.luminance
     }
 
     @ViewBuilder
@@ -153,17 +269,38 @@ extension ContentView {
                     }
                 }
                 if state.monitorEnabled || !state.anchors.isEmpty {
+                    let refComparing = isReferenceComparisonActive
+                    let refLive = refComparing ? inspectionReferenceLiveSample : nil
+                    if refComparing {
+                        HStack(spacing: 8) {
+                            if let refLive {
+                                Circle()
+                                    .fill(Color(red: Double(refLive.r) / 255.0, green: Double(refLive.g) / 255.0, blue: Double(refLive.b) / 255.0))
+                                    .frame(width: 10, height: 10)
+                                Text("\(L10n.text("参考")) \(refLive.rgbText) · \(refLive.hsbText)")
+                                    .font(.caption2.monospacedDigit())
+                                    .lineLimit(1)
+                                    .accessibilityIdentifier("inspection.hud.referenceLive")
+                            } else {
+                                Text("\(L10n.text("参考")) -- · --° --% --%")
+                                    .font(.caption2.monospacedDigit())
+                                    .accessibilityIdentifier("inspection.hud.referenceLive")
+                            }
+                        }
+                    }
                     HStack(spacing: 8) {
                         if let live {
                             Circle()
                                 .fill(Color(red: Double(live.r) / 255.0, green: Double(live.g) / 255.0, blue: Double(live.b) / 255.0))
                                 .frame(width: 10, height: 10)
-                            Text("RGB \(live.rgbText) · \(live.hsbText)")
+                            Text(refComparing ? "\(L10n.text("当前")) \(live.rgbText) · \(live.hsbText)" : "RGB \(live.rgbText) · \(live.hsbText)")
                                 .font(.caption2.monospacedDigit())
                                 .lineLimit(1)
+                                .accessibilityIdentifier("inspection.hud.activeLive")
                         } else {
-                            Text("RGB -- · --° --% --%")
+                            Text(refComparing ? "\(L10n.text("当前")) -- · --° --% --%" : "RGB -- · --° --% --%")
                                 .font(.caption2.monospacedDigit())
+                                .accessibilityIdentifier("inspection.hud.activeLive")
                         }
                         Button {
                             _ = pinInspectionAnchor()
@@ -189,15 +326,21 @@ extension ContentView {
 
                     ForEach(Array(state.anchors.enumerated()), id: \.element.id) { idx, anchor in
                         let pt = inspectionDisplayPoint(for: anchor)
-                        let before = pt.flatMap { sampleInspectionBefore(atOutputPoint: $0) }
-                        let after = pt.flatMap { sampleInspectionAfter(atOutputPoint: $0) }
+                        let refPt = refComparing ? inspectionReferenceDisplayPoint(for: anchor) : pt
+                        let leftSample = refComparing
+                            ? refPt.flatMap { sampleInspectionReference(atOutputPoint: $0) }
+                            : pt.flatMap { sampleInspectionBefore(atOutputPoint: $0) }
+                        let rightSample = pt.flatMap { sampleInspectionAfter(atOutputPoint: $0) }
+                        let leftTitle = L10n.text(refComparing ? "参考" : "调整前")
+                        let rightTitle = L10n.text(refComparing ? "当前" : "调整后")
                         HStack(spacing: 6) {
                             Text("#\(idx + 1)")
                                 .font(.caption2.weight(.bold).monospacedDigit())
                                 .foregroundStyle(state.selectedAnchorID == anchor.id ? .yellow : .white)
-                            Text("\(L10n.text("调整前")) \(before.map { "\($0.rgbText) \($0.hsbText)" } ?? "--") | \(L10n.text("调整后")) \(after.map { "\($0.rgbText) \($0.hsbText)" } ?? "--")")
+                            Text("\(leftTitle) \(leftSample.map { "\($0.rgbText) \($0.hsbText)" } ?? "--") | \(rightTitle) \(rightSample.map { "\($0.rgbText) \($0.hsbText)" } ?? "--")")
                                 .font(.system(size: 10, design: .monospaced))
                                 .lineLimit(1)
+                                .accessibilityIdentifier("inspection.hud.anchor.\(idx + 1)")
                             Button {
                                 coordinator.inspection.removeAnchor(id: anchor.id)
                             } label: {

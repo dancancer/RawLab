@@ -41,6 +41,12 @@ struct ZoomablePhoto: UIViewRepresentable {
     var localMaskOverlayImage: UIImage? = nil
     var maskToolInput: MaskCanvasToolInput? = nil
     var maskRenderState: MaskCanvasRenderOverlayState = .init()
+    var referenceLabel: String? = nil
+    var activeLabel: String? = nil
+    var isReferenceComparison: Bool = false
+    var referenceInspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = []
+    var referenceInspectionPoint: CGPoint? = nil
+    var onReferenceInspectionPointChange: ((CGPoint) -> Void)? = nil
 
     init(image: UIImage?, surface: IOSurfaceFrame? = nil, referenceImage: UIImage?, referenceSurface: IOSurfaceFrame? = nil, label: String,
          viewing: Binding<PhotoViewingState>, viewport: Binding<PhotoViewport>,
@@ -59,7 +65,13 @@ struct ZoomablePhoto: UIViewRepresentable {
          onInspectionPointChange: ((CGPoint) -> Void)? = nil,
          localMaskOverlayImage: UIImage? = nil,
          maskToolInput: MaskCanvasToolInput? = nil,
-         maskRenderState: MaskCanvasRenderOverlayState = .init()) {
+         maskRenderState: MaskCanvasRenderOverlayState = .init(),
+         referenceLabel: String? = nil,
+         activeLabel: String? = nil,
+         isReferenceComparison: Bool = false,
+         referenceInspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = [],
+         referenceInspectionPoint: CGPoint? = nil,
+         onReferenceInspectionPointChange: ((CGPoint) -> Void)? = nil) {
         self.image = image
         self.surface = surface
         self.referenceImage = referenceImage
@@ -88,6 +100,12 @@ struct ZoomablePhoto: UIViewRepresentable {
         self.localMaskOverlayImage = localMaskOverlayImage
         self.maskToolInput = maskToolInput
         self.maskRenderState = maskRenderState
+        self.referenceLabel = referenceLabel
+        self.activeLabel = activeLabel
+        self.isReferenceComparison = isReferenceComparison
+        self.referenceInspectionAnchors = referenceInspectionAnchors
+        self.referenceInspectionPoint = referenceInspectionPoint
+        self.onReferenceInspectionPointChange = onReferenceInspectionPointChange
     }
 
     // 批量结果查看沿用只读缩放接口，不启用编辑器的查看会话动作。
@@ -108,6 +126,7 @@ struct ZoomablePhoto: UIViewRepresentable {
         view.onPreviewSizeChange = onPreviewSizeChange
         view.onDetailRequest = onDetailRequest
         view.onInspectionPointChange = onInspectionPointChange
+        view.onReferenceInspectionPointChange = onReferenceInspectionPointChange
         view.configure(image: image, surface: surface, reference: referenceImage, referenceSurface: referenceSurface, label: label, state: viewing,
                        viewport: viewport, displayScale: displayScale, overlayAvoidanceRect: overlayAvoidanceRect,
                        isDraft: isDraft, interactionEnabled: interactionEnabled, hslTarget: hslTarget, hslTargetPoint: hslTargetPoint,
@@ -121,7 +140,12 @@ struct ZoomablePhoto: UIViewRepresentable {
                        inspectionAnchors: inspectionAnchors,
                        localMaskOverlayImage: localMaskOverlayImage,
                        maskToolInput: maskToolInput,
-                       maskRenderState: maskRenderState)
+                       maskRenderState: maskRenderState,
+                       referenceLabel: referenceLabel,
+                       activeLabel: activeLabel,
+                       isReferenceComparison: isReferenceComparison,
+                       referenceInspectionAnchors: referenceInspectionAnchors,
+                       referenceInspectionPoint: referenceInspectionPoint)
     }
 }
 
@@ -153,19 +177,27 @@ final class PhotoCanvasView: UIView {
     private let sampleLoupe = PhotoSampleLoupe(frame: CGRect(x: 0, y: 0, width: 88, height: 88))
     private let sampleMarker = UIView()
     private let inspectionCrosshair = UIView()
+    private let referenceInspectionCrosshair = UIView()
     private var inspectionPinLabels: [UILabel] = []
+    private var referencePinLabels: [UILabel] = []
     private var inspectionOverlay: InspectionOverlayMode = .none
     private var inspectionProbeEnabled = false
     private var inspectionPoint: CGPoint?
+    private var referenceInspectionPoint: CGPoint?
     private var inspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = []
+    private var referenceInspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = []
+    private var isReferenceComparison = false
     private var maskToolInput: MaskCanvasToolInput?
     private var maskRenderState: MaskCanvasRenderOverlayState = .init()
     private var localMaskOverlayImage: UIImage?
     private var unmaskedSampleImage: UIImage?
+    private var referenceSampleImage: UIImage?
     private var inspectionDragging = false
+    private var inspectionDragSourceIsReference = false
     private var overlayTokens: [String: UInt64] = [:]
     private var lastOverlayImages: [String: (mode: InspectionOverlayMode, image: UIImage)] = [:]
     var onInspectionPointChange: ((CGPoint) -> Void)?
+    var onReferenceInspectionPointChange: ((CGPoint) -> Void)?
     var onViewingChange: ((PhotoViewingState) -> Void)?
     var onViewportChange: ((PhotoViewport) -> Void)?
     var onPreviewSizeChange: ((Int) -> Void)?
@@ -257,6 +289,12 @@ final class PhotoCanvasView: UIView {
         inspectionCrosshair.layer.shadowColor = UIColor.black.cgColor; inspectionCrosshair.layer.shadowOpacity = 1
         inspectionCrosshair.layer.shadowRadius = 1.5; inspectionCrosshair.layer.shadowOffset = .zero
         inspectionCrosshair.accessibilityIdentifier = "inspection.crosshair"
+        referenceInspectionCrosshair.isHidden = true; referenceInspectionCrosshair.isUserInteractionEnabled = false
+        referenceInspectionCrosshair.layer.cornerRadius = 11; referenceInspectionCrosshair.layer.borderWidth = 2
+        referenceInspectionCrosshair.layer.borderColor = UIColor.systemYellow.cgColor
+        referenceInspectionCrosshair.layer.shadowColor = UIColor.black.cgColor; referenceInspectionCrosshair.layer.shadowOpacity = 1
+        referenceInspectionCrosshair.layer.shadowRadius = 1.5; referenceInspectionCrosshair.layer.shadowOffset = .zero
+        referenceInspectionCrosshair.accessibilityIdentifier = "inspection.referenceCrosshair"
         for idx in 1...InspectionAnchor.maxCount {
             let badge = UILabel(frame: CGRect(x: 0, y: 0, width: 22, height: 22))
             badge.font = .systemFont(ofSize: 10, weight: .bold)
@@ -268,6 +306,17 @@ final class PhotoCanvasView: UIView {
             badge.isHidden = true
             badge.isUserInteractionEnabled = false
             inspectionPinLabels.append(badge)
+
+            let refBadge = UILabel(frame: CGRect(x: 0, y: 0, width: 22, height: 22))
+            refBadge.font = .systemFont(ofSize: 10, weight: .bold)
+            refBadge.textAlignment = .center
+            refBadge.layer.cornerRadius = 11
+            refBadge.layer.masksToBounds = true
+            refBadge.layer.borderWidth = 1.5
+            refBadge.text = "\(idx)"
+            refBadge.isHidden = true
+            refBadge.isUserInteractionEnabled = false
+            referencePinLabels.append(refBadge)
         }
         for label in [beforeLabel, afterLabel] {
             label.font = .preferredFont(forTextStyle: .caption1)
@@ -282,7 +331,9 @@ final class PhotoCanvasView: UIView {
         addSubview(divider)
         addSubview(maskCanvasOverlayView)
         addSubview(inspectionCrosshair)
+        addSubview(referenceInspectionCrosshair)
         inspectionPinLabels.forEach { addSubview($0) }
+        referencePinLabels.forEach { addSubview($0) }
         addSubview(sampleMarker); addSubview(sampleLoupe)
         divider.onChange = { [weak self] value in
             guard let self, self.state.enabled, self.state.preferredMode == .wipe else { return }
@@ -352,7 +403,12 @@ final class PhotoCanvasView: UIView {
                    inspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = [],
                    localMaskOverlayImage: UIImage? = nil,
                    maskToolInput: MaskCanvasToolInput? = nil,
-                   maskRenderState: MaskCanvasRenderOverlayState = .init()) {
+                   maskRenderState: MaskCanvasRenderOverlayState = .init(),
+                   referenceLabel: String? = nil,
+                   activeLabel: String? = nil,
+                   isReferenceComparison: Bool = false,
+                   referenceInspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = [],
+                   referenceInspectionPoint: CGPoint? = nil) {
         let externalViewportChange = viewport != self.viewport && viewport != self.lastPublishedViewport
         if self.hslTarget?.scope != hslTarget?.scope || !interactionEnabled || isDraft || externalViewportChange {
             cancelTargetInput()
@@ -362,7 +418,7 @@ final class PhotoCanvasView: UIView {
         }
         var displayState = state
         if interactionEnabled && !isDraft && hslTarget != nil { displayState.endTemporaryViewing() }
-        if imageBefore == nil && surfaceBefore == nil {
+        if !isReferenceComparison && imageBefore == nil && surfaceBefore == nil {
             displayState.enabled = false
             displayState.endTemporaryViewing()
         }
@@ -374,6 +430,14 @@ final class PhotoCanvasView: UIView {
             .zero
         }
         let pixels = nativePixelSize ?? renderedPixels
+        let referenceRenderedPixels: CGSize = if let imageBefore {
+            CGSize(width: imageBefore.size.width * imageBefore.scale, height: imageBefore.size.height * imageBefore.scale)
+        } else if let surfaceBefore {
+            CGSize(width: surfaceBefore.width, height: surfaceBefore.height)
+        } else {
+            .zero
+        }
+        let referencePixels = (isReferenceComparison && referenceRenderedPixels != .zero) ? referenceRenderedPixels : pixels
         let sideBySide = displayState.enabled && displayState.preferredMode == .sideBySide && !isDraft
         let wipeActive = displayState.enabled && displayState.preferredMode == .wipe && !isDraft
         let compareBeforeNeeded = wipeActive || sideBySide || displayState.holdingBefore
@@ -396,6 +460,7 @@ final class PhotoCanvasView: UIView {
         }()
         let rawResultImage: UIImage? = activeSurface == nil ? (displayState.holdingBefore ? resolvedFallbackBeforeImage : resolvedFallbackResultImage) : nil
         unmaskedSampleImage = rawResultImage ?? resolvedFallbackResultImage
+        referenceSampleImage = resolvedFallbackBeforeImage
         let nextResultImage = activeSurface != nil ? nil : displayImage(
             for: rawResultImage,
             hdr: displayState.holdingBefore ? referenceHDR : hdr,
@@ -429,8 +494,12 @@ final class PhotoCanvasView: UIView {
         let nextAvoidance = displayState.enabled && !displayState.previewOnly && !isDraft ? overlayAvoidanceRect : .zero
         let anchorsChanged = self.inspectionAnchors.count != inspectionAnchors.count ||
             zip(self.inspectionAnchors, inspectionAnchors).contains { $0.0 != $1.0 || $0.1 != $1.1 || $0.2 != $1.2 }
+        let refAnchorsChanged = self.referenceInspectionAnchors.count != referenceInspectionAnchors.count ||
+            zip(self.referenceInspectionAnchors, referenceInspectionAnchors).contains { $0.0 != $1.0 || $0.1 != $1.1 || $0.2 != $1.2 }
         let viewportInputsChanged = externalViewportChange
             || result.pixels != pixels
+            || reference.pixels != referencePixels
+            || self.isReferenceComparison != isReferenceComparison
             || result.displayScale != displayScale
             || result.photoMargin != displayState.photoMargin
             || lastLayoutSide != sideBySide
@@ -442,7 +511,9 @@ final class PhotoCanvasView: UIView {
             || self.inspectionOverlay != activeOverlay
             || self.inspectionProbeEnabled != inspectionProbeEnabled
             || self.inspectionPoint != inspectionPoint
+            || self.referenceInspectionPoint != referenceInspectionPoint
             || anchorsChanged
+            || refAnchorsChanged
             || self.maskRenderState != maskRenderState
             || self.localMaskOverlayImage !== localMaskOverlayImage
             || result.imageView.image !== nextResultImage
@@ -463,7 +534,10 @@ final class PhotoCanvasView: UIView {
         self.inspectionOverlay = activeOverlay
         self.inspectionProbeEnabled = inspectionProbeEnabled && interactionEnabled && !isDraft && self.hslTarget == nil && self.maskToolInput == nil && activeOverlay != .neutralGray50
         self.inspectionPoint = inspectionPoint
+        self.referenceInspectionPoint = referenceInspectionPoint
         self.inspectionAnchors = inspectionAnchors
+        self.referenceInspectionAnchors = referenceInspectionAnchors
+        self.isReferenceComparison = isReferenceComparison
         inspectionRecognizer.isEnabled = self.inspectionProbeEnabled
         self.state = displayState
         self.overlayAvoidanceRect = nextAvoidance
@@ -491,14 +565,17 @@ final class PhotoCanvasView: UIView {
         let maxDetailEdge = hdr == nil ? 2048 : 1280
         result.maxDetailLongEdge = maxDetailEdge
         reference.maxDetailLongEdge = maxDetailEdge
+        result.pixels = pixels
+        reference.pixels = referencePixels
+        result.isReferenceComparison = isReferenceComparison
+        reference.isReferenceComparison = isReferenceComparison
         for scroll in [result, reference] {
-            scroll.pixels = pixels
             scroll.displayScale = displayScale
             scroll.photoMargin = displayState.photoMargin
             let toolTargetActive = self.hslTarget != nil || self.inspectionProbeEnabled || self.maskToolInput != nil
             scroll.targetMode = toolTargetActive
             scroll.canvasActionsEnabled = interactionEnabled && !isDraft && !toolTargetActive
-            scroll.holdEnabled = interactionEnabled && !isDraft && !displayState.enabled && (imageBefore != nil || surfaceBefore != nil) && !toolTargetActive
+            scroll.holdEnabled = interactionEnabled && !isDraft && !displayState.enabled && !isReferenceComparison && (imageBefore != nil || surfaceBefore != nil) && !toolTargetActive
             scroll.previewOnly = displayState.previewOnly
             scroll.refreshAccessibilityActionsIfNeeded()
         }
@@ -542,17 +619,21 @@ final class PhotoCanvasView: UIView {
                 }
             }.map { UIImage(cgImage: $0, scale: 1, orientation: .up) }
         } : nil
-        result.setDetailBacking(activeBacking, showBefore: displayState.holdingBefore, wipeBefore: wipeActive, overlay: activeOverlay)
-        result.setDetailTiles(useTiledSDR ? activeTiles : [], showBefore: displayState.holdingBefore, wipeBefore: wipeActive, overlay: activeOverlay)
+        let effectiveBeforeDetailImage = isReferenceComparison ? nil : beforeDetailImage
+        let effectiveBeforeHDRDetail = isReferenceComparison ? nil : activeDetail?.beforeHDR
+        result.setDetailBacking(activeBacking, showBefore: displayState.holdingBefore, wipeBefore: !isReferenceComparison && wipeActive, overlay: activeOverlay)
+        result.setDetailTiles(useTiledSDR ? activeTiles : [], showBefore: displayState.holdingBefore, wipeBefore: !isReferenceComparison && wipeActive, overlay: activeOverlay)
         result.setDetail(
-            image: displayState.holdingBefore ? beforeDetailImage : afterDetailImage,
-            hdr: activeOverlay == .none ? (displayState.holdingBefore ? activeDetail?.beforeHDR : activeDetail?.hdr) : nil,
-            beforeImage: wipeActive ? beforeDetailImage : nil,
-            beforeHDR: activeOverlay == .none && wipeActive ? activeDetail?.beforeHDR : nil,
+            image: displayState.holdingBefore ? effectiveBeforeDetailImage : afterDetailImage,
+            hdr: activeOverlay == .none ? (displayState.holdingBefore ? effectiveBeforeHDRDetail : activeDetail?.hdr) : nil,
+            beforeImage: (!isReferenceComparison && wipeActive) ? effectiveBeforeDetailImage : nil,
+            beforeHDR: (!isReferenceComparison && activeOverlay == .none && wipeActive) ? effectiveBeforeHDRDetail : nil,
             normalizedRect: activeDetail?.normalizedRect,
             state: hdrDisplay
         )
-        let nextResultLabel = displayState.holdingBefore ? L10n.text("调整前") : label
+        let resolvedRefLabel = referenceLabel ?? L10n.text("调整前")
+        let resolvedActiveLabel = activeLabel ?? label
+        let nextResultLabel = displayState.holdingBefore ? resolvedRefLabel : resolvedActiveLabel
         if result.accessibilityLabel != nextResultLabel {
             result.accessibilityLabel = nextResultLabel
         }
@@ -562,21 +643,21 @@ final class PhotoCanvasView: UIView {
             reference.imageView.image = effectiveRefImage
         }
         reference.setHDR(activeOverlay == .none ? referenceHDR : nil, before: nil, state: hdrDisplay)
-        reference.setDetailBacking(sideBySide ? activeBacking : nil, showBefore: true, wipeBefore: false, overlay: activeOverlay)
-        reference.setDetailTiles(useTiledSDR && sideBySide ? activeTiles : [], showBefore: true, wipeBefore: false, overlay: activeOverlay)
+        reference.setDetailBacking(!isReferenceComparison && sideBySide ? activeBacking : nil, showBefore: true, wipeBefore: false, overlay: activeOverlay)
+        reference.setDetailTiles(!isReferenceComparison && useTiledSDR && sideBySide ? activeTiles : [], showBefore: true, wipeBefore: false, overlay: activeOverlay)
         reference.setDetail(
-            image: sideBySide ? beforeDetailImage : nil,
-            hdr: activeOverlay == .none && sideBySide ? activeDetail?.beforeHDR : nil,
+            image: !isReferenceComparison && sideBySide ? effectiveBeforeDetailImage : nil,
+            hdr: activeOverlay == .none && !isReferenceComparison && sideBySide ? effectiveBeforeHDRDetail : nil,
             beforeImage: nil,
             beforeHDR: nil,
-            normalizedRect: sideBySide ? activeDetail?.normalizedRect : nil,
+            normalizedRect: !isReferenceComparison && sideBySide ? activeDetail?.normalizedRect : nil,
             state: hdrDisplay
         )
-        reference.accessibilityLabel = L10n.text("调整前")
+        reference.accessibilityLabel = resolvedRefLabel
         reference.accessibilityIdentifier = "editor.photo.before"
         reference.isHidden = !sideBySide
-        beforeLabel.text = L10n.text("调整前")
-        afterLabel.text = L10n.text("调整后")
+        beforeLabel.text = resolvedRefLabel
+        afterLabel.text = resolvedActiveLabel
         divider.accessibilityLabel = L10n.text("分割位置")
         divider.position = displayState.split
         if displayState.previewOnly && window != nil { becomeFirstResponder() }
@@ -664,6 +745,21 @@ final class PhotoCanvasView: UIView {
                 height: 22
             )
         }
+        let refImageRect = side ? reference.imageView.convert(reference.imageView.bounds, to: self) : .zero
+        let resolvedRefCrosshairPoint: CGPoint? = isReferenceComparison
+            ? referenceInspectionPoint
+            : (referenceInspectionPoint ?? inspectionPoint ?? CGPoint(x: 0.5, y: 0.5))
+        if showCrosshair && side && !refImageRect.isEmpty, let refPt = resolvedRefCrosshairPoint {
+            referenceInspectionCrosshair.isHidden = false
+            referenceInspectionCrosshair.frame = CGRect(
+                x: refImageRect.minX + refPt.x * refImageRect.width - 11,
+                y: refImageRect.minY + refPt.y * refImageRect.height - 11,
+                width: 22,
+                height: 22
+            )
+        } else {
+            referenceInspectionCrosshair.isHidden = true
+        }
         let showPins = !isDraft && inspectionOverlay != .neutralGray50 && !imageRect.isEmpty
         for (slot, badge) in inspectionPinLabels.enumerated() {
             if showPins, let anchor = inspectionAnchors.first(where: { $0.index == slot + 1 }) {
@@ -674,6 +770,21 @@ final class PhotoCanvasView: UIView {
                 badge.center = CGPoint(
                     x: imageRect.minX + anchor.point.x * imageRect.width,
                     y: imageRect.minY + anchor.point.y * imageRect.height
+                )
+            } else {
+                badge.isHidden = true
+            }
+        }
+        let showRefPins = !isDraft && side && inspectionOverlay != .neutralGray50 && !refImageRect.isEmpty
+        for (slot, badge) in referencePinLabels.enumerated() {
+            if showRefPins, let anchor = referenceInspectionAnchors.first(where: { $0.index == slot + 1 }) {
+                badge.isHidden = false
+                badge.backgroundColor = anchor.selected ? UIColor.systemYellow : UIColor.black.withAlphaComponent(0.75)
+                badge.textColor = anchor.selected ? .black : .white
+                badge.layer.borderColor = (anchor.selected ? UIColor.black : UIColor.white).cgColor
+                badge.center = CGPoint(
+                    x: refImageRect.minX + anchor.point.x * refImageRect.width,
+                    y: refImageRect.minY + anchor.point.y * refImageRect.height
                 )
             } else {
                 badge.isHidden = true
@@ -813,56 +924,100 @@ final class PhotoCanvasView: UIView {
             break
         }
     }
-    private func inspectionCoordinate(_ point: CGPoint) -> CGPoint? {
+    private func inspectionCoordinate(_ point: CGPoint, preferReference: Bool? = nil) -> (point: CGPoint, isReference: Bool)? {
         guard inspectionProbeEnabled, inspectionOverlay != .neutralGray50, interactionEnabled, !isDraft, !state.holdingBefore else { return nil }
-        let imagePoint = result.imageView.convert(point, from: self)
-        let rect = result.imageView.bounds
-        guard rect.width > 0, rect.height > 0 else { return nil }
-        if !inspectionDragging {
-            guard result.visiblePhotoRect(in: self).contains(point), !overlayAvoidanceRect.contains(point),
-                  divider.isHidden || !divider.frame.contains(point),
-                  rect.contains(imagePoint) else { return nil }
+        let useReference = preferReference ?? false
+        if !useReference {
+            let imagePoint = result.imageView.convert(point, from: self)
+            let rect = result.imageView.bounds
+            if rect.width > 0, rect.height > 0 {
+                if inspectionDragging {
+                    return (CGPoint(
+                        x: min(1.0, max(0.0, (imagePoint.x - rect.minX) / rect.width)),
+                        y: min(1.0, max(0.0, (imagePoint.y - rect.minY) / rect.height))
+                    ), false)
+                }
+                if result.visiblePhotoRect(in: self).contains(point), !overlayAvoidanceRect.contains(point),
+                   divider.isHidden || !divider.frame.contains(point),
+                   rect.contains(imagePoint) {
+                    return (CGPoint(
+                        x: min(1.0, max(0.0, (imagePoint.x - rect.minX) / rect.width)),
+                        y: min(1.0, max(0.0, (imagePoint.y - rect.minY) / rect.height))
+                    ), false)
+                }
+            }
         }
-        return CGPoint(
-            x: min(1.0, max(0.0, (imagePoint.x - rect.minX) / rect.width)),
-            y: min(1.0, max(0.0, (imagePoint.y - rect.minY) / rect.height))
-        )
+        if state.enabled, state.preferredMode == .sideBySide, !reference.isHidden, preferReference != false {
+            let refPoint = reference.imageView.convert(point, from: self)
+            let refRect = reference.imageView.bounds
+            if refRect.width > 0, refRect.height > 0 {
+                if inspectionDragging {
+                    return (CGPoint(
+                        x: min(1.0, max(0.0, (refPoint.x - refRect.minX) / refRect.width)),
+                        y: min(1.0, max(0.0, (refPoint.y - refRect.minY) / refRect.height))
+                    ), true)
+                }
+                if reference.visiblePhotoRect(in: self).contains(point), !overlayAvoidanceRect.contains(point),
+                   refRect.contains(refPoint) {
+                    return (CGPoint(
+                        x: min(1.0, max(0.0, (refPoint.x - refRect.minX) / refRect.width)),
+                        y: min(1.0, max(0.0, (refPoint.y - refRect.minY) / refRect.height))
+                    ), true)
+                }
+            }
+        }
+        return nil
     }
     @objc private func inspectionDragged(_ recognizer: PhotoHSLTargetRecognizer) {
         if !inspectionProbeEnabled || inspectionOverlay == .neutralGray50 {
             inspectionDragging = false
+            inspectionDragSourceIsReference = false
             sampleLoupe.isHidden = true
             return
         }
         switch recognizer.state {
         case .began:
-            guard let pt = inspectionCoordinate(recognizer.point) else { return }
+            guard let hit = inspectionCoordinate(recognizer.point) else { return }
             inspectionDragging = true
-            inspectionPoint = pt
-            onInspectionPointChange?(pt)
-            updateInspectionLoupe(at: recognizer.point, normalized: pt)
+            inspectionDragSourceIsReference = hit.isReference
+            if hit.isReference, let onReferenceInspectionPointChange {
+                referenceInspectionPoint = hit.point
+                onReferenceInspectionPointChange(hit.point)
+            } else {
+                inspectionPoint = hit.point
+                onInspectionPointChange?(hit.point)
+            }
+            updateInspectionLoupe(at: recognizer.point, normalized: hit.point, isReference: hit.isReference)
             layoutOverlays()
         case .changed:
-            guard let pt = inspectionCoordinate(recognizer.point) else { return }
-            inspectionPoint = pt
-            onInspectionPointChange?(pt)
-            updateInspectionLoupe(at: recognizer.point, normalized: pt)
+            guard let hit = inspectionCoordinate(recognizer.point, preferReference: inspectionDragSourceIsReference) else { return }
+            if hit.isReference, let onReferenceInspectionPointChange {
+                referenceInspectionPoint = hit.point
+                onReferenceInspectionPointChange(hit.point)
+            } else {
+                inspectionPoint = hit.point
+                onInspectionPointChange?(hit.point)
+            }
+            updateInspectionLoupe(at: recognizer.point, normalized: hit.point, isReference: hit.isReference)
             layoutOverlays()
         case .ended, .cancelled, .failed:
             inspectionDragging = false
+            inspectionDragSourceIsReference = false
             sampleLoupe.isHidden = true
         default:
             break
         }
     }
-    private func updateInspectionLoupe(at point: CGPoint, normalized: CGPoint) {
-        sampleLoupe.image = unmaskedSampleImage
+    private func updateInspectionLoupe(at point: CGPoint, normalized: CGPoint, isReference: Bool = false) {
+        let loupeImage = isReference ? referenceSampleImage : unmaskedSampleImage
+        let targetScroll = isReference ? reference : result
+        sampleLoupe.image = loupeImage
         sampleLoupe.normalizedPoint = normalized
-        sampleLoupe.displayWidth = result.imageView.convert(result.imageView.bounds, to: self).width
+        sampleLoupe.displayWidth = targetScroll.imageView.convert(targetScroll.imageView.bounds, to: self).width
         let x = min(max(44, point.x), max(44, bounds.width - 44))
         let desiredY = point.y >= 110 ? point.y - 72 : point.y + 72
         sampleLoupe.center = CGPoint(x: x, y: min(max(44, desiredY), max(44, bounds.height - 44)))
-        sampleLoupe.isHidden = unmaskedSampleImage == nil
+        sampleLoupe.isHidden = loupeImage == nil
         sampleLoupe.setNeedsDisplay()
     }
     @objc private func targeted(_ recognizer: PhotoHSLTargetRecognizer) {
@@ -1338,6 +1493,7 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
     var maxDetailLongEdge = 2048
     var displayScale: CGFloat = 1
     var photoMargin = true
+    var isReferenceComparison = false
     var canvasActionsEnabled = true
     var holdEnabled = true
     var previewOnly = false
@@ -1554,6 +1710,8 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
         defer { CATransaction.commit() }
 
         if comparisonImage != nil {
+            beforeImageView.contentMode = isReferenceComparison ? .scaleAspectFit : .scaleToFill
+            beforeImageView.backgroundColor = isReferenceComparison ? .black : .clear
             beforeImageView.frame = imageView.bounds
             beforeImageView.isHidden = false
             let maskRect = CGRect(x: 0, y: 0, width: imageView.bounds.width * wipePosition, height: imageView.bounds.height)

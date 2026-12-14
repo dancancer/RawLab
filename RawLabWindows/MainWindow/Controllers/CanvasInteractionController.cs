@@ -70,6 +70,7 @@ internal sealed class CanvasInteractionController
     private bool transformPreviewReady, savedTransformCompare;
 
     private readonly InspectionSessionState inspection = new();
+    private (double X, double Y)? liveReferenceOutputPointOverride;
     private bool inspectionBodyCollapsed;
     private (int Width, int Height)? sourceNativeSize;
     private readonly InspectionOverlayCache inspectionOverlayCache = new(maxEntries: 4);
@@ -145,8 +146,14 @@ internal sealed class CanvasInteractionController
     internal void ResetForNewSource()
     {
         inspection.ResetForNewSource();
+        liveReferenceOutputPointOverride = null;
         sourceNativeSize = null;
         inspectionOverlayCache.Clear();
+    }
+
+    internal void ClearReferenceInspectionHover()
+    {
+        liveReferenceOutputPointOverride = null;
     }
 
     internal (int Width, int Height)? EffectiveInspectionSourceSize(RenderedImage? result, Adjustments settings)
@@ -164,15 +171,172 @@ internal sealed class CanvasInteractionController
     internal bool UpdateInspectionHover(Point? normPoint)
     {
         (double X, double Y)? next = normPoint is { } p ? (p.X, p.Y) : null;
-        if (inspection.LiveOutputPoint == next) return false;
+        if (inspection.LiveOutputPoint == next && liveReferenceOutputPointOverride == null) return false;
+        liveReferenceOutputPointOverride = null;
         inspection.LiveOutputPoint = next;
         return true;
+    }
+
+    internal bool UpdateReferenceInspectionHover(
+        Point? refNormPoint,
+        ReferenceSourceKind? referenceSource,
+        (int Width, int Height)? referenceSourceSize,
+        GeometrySettings? referenceGeometry,
+        RenderedImage? result,
+        Adjustments settings)
+    {
+        if (refNormPoint is not { } rp)
+        {
+            if (inspection.LiveOutputPoint == null && liveReferenceOutputPointOverride == null) return false;
+            liveReferenceOutputPointOverride = null;
+            inspection.LiveOutputPoint = null;
+            return true;
+        }
+        if (referenceSource is { Kind: ReferenceSourceKindType.Snapshot })
+        {
+            (double X, double Y)? nextOverride = (rp.X, rp.Y);
+            var nextActive = ActiveOutputPointFromReference(rp.X, rp.Y, referenceSource, referenceSourceSize, referenceGeometry, result, settings);
+            if (liveReferenceOutputPointOverride == nextOverride && inspection.LiveOutputPoint == nextActive)
+                return false;
+            liveReferenceOutputPointOverride = nextOverride;
+            inspection.LiveOutputPoint = nextActive;
+            return true;
+        }
+        return UpdateInspectionHover(refNormPoint);
     }
 
     internal (double X, double Y)? InspectionDisplayPoint(InspectionAnchor anchor, RenderedImage? result, Adjustments settings)
     {
         if (EffectiveInspectionSourceSize(result, settings) is not { } srcSize) return null;
         return GeometryCoordinateMapper.SourceNormToOutputNorm(anchor.SourceX, anchor.SourceY, srcSize.Width, srcSize.Height, settings.Geometry);
+    }
+
+    internal (double X, double Y)? InspectionReferenceDisplayPoint(
+        InspectionAnchor anchor,
+        ReferenceSourceKind? referenceSource,
+        (int Width, int Height)? referenceSourceSize,
+        GeometrySettings? referenceGeometry,
+        RenderedImage? result,
+        Adjustments settings)
+    {
+        if (referenceSource == null) return null;
+        if (referenceSource.Kind == ReferenceSourceKindType.Snapshot)
+        {
+            if ((referenceSourceSize ?? EffectiveInspectionSourceSize(result, settings)) is not { } refSize ||
+                referenceGeometry is not { } refGeom)
+                return null;
+            return GeometryCoordinateMapper.SourceNormToOutputNorm(anchor.SourceX, anchor.SourceY, refSize.Width, refSize.Height, refGeom);
+        }
+        if (InspectionDisplayPoint(anchor, result, settings) is not { } activeOut)
+            return null;
+        if (!double.IsFinite(activeOut.X) || !double.IsFinite(activeOut.Y) ||
+            activeOut.X < 0.0 || activeOut.X > 1.0 || activeOut.Y < 0.0 || activeOut.Y > 1.0)
+            return null;
+        return activeOut;
+    }
+
+    internal (double X, double Y)? InspectionReferenceOutputPoint(
+        double activeOutX,
+        double activeOutY,
+        ReferenceSourceKind? referenceSource,
+        (int Width, int Height)? referenceSourceSize,
+        GeometrySettings? referenceGeometry,
+        RenderedImage? result,
+        Adjustments settings)
+    {
+        if (referenceSource == null) return null;
+        if (!double.IsFinite(activeOutX) || !double.IsFinite(activeOutY) ||
+            activeOutX < 0.0 || activeOutX > 1.0 || activeOutY < 0.0 || activeOutY > 1.0)
+            return null;
+        if (referenceSource.Kind != ReferenceSourceKindType.Snapshot)
+            return (activeOutX, activeOutY);
+        if (EffectiveInspectionSourceSize(result, settings) is not { } activeSize ||
+            referenceGeometry is not { } refGeom)
+            return null;
+        var refSize = referenceSourceSize ?? activeSize;
+        if (GeometryCoordinateMapper.OutputNormToSourceNorm(activeOutX, activeOutY, activeSize.Width, activeSize.Height, settings.Geometry) is not { } src)
+            return null;
+        if (GeometryCoordinateMapper.SourceNormToOutputNorm(src.X, src.Y, refSize.Width, refSize.Height, refGeom) is not { } refOut)
+            return null;
+        if (!double.IsFinite(refOut.X) || !double.IsFinite(refOut.Y) ||
+            refOut.X < 0.0 || refOut.X > 1.0 || refOut.Y < 0.0 || refOut.Y > 1.0)
+            return null;
+        return refOut;
+    }
+
+    internal (double X, double Y)? ActiveOutputPointFromReference(
+        double refOutX,
+        double refOutY,
+        ReferenceSourceKind? referenceSource,
+        (int Width, int Height)? referenceSourceSize,
+        GeometrySettings? referenceGeometry,
+        RenderedImage? result,
+        Adjustments settings)
+    {
+        if (!double.IsFinite(refOutX) || !double.IsFinite(refOutY) ||
+            refOutX < 0.0 || refOutX > 1.0 || refOutY < 0.0 || refOutY > 1.0)
+            return null;
+        if (referenceSource is not { Kind: ReferenceSourceKindType.Snapshot })
+            return (refOutX, refOutY);
+        if (EffectiveInspectionSourceSize(result, settings) is not { } activeSize ||
+            referenceGeometry is not { } refGeom)
+            return null;
+        var refSize = referenceSourceSize ?? activeSize;
+        if (GeometryCoordinateMapper.OutputNormToSourceNorm(refOutX, refOutY, refSize.Width, refSize.Height, refGeom) is not { } src)
+            return null;
+        if (GeometryCoordinateMapper.SourceNormToOutputNorm(src.X, src.Y, activeSize.Width, activeSize.Height, settings.Geometry) is not { } activeOut)
+            return null;
+        if (!double.IsFinite(activeOut.X) || !double.IsFinite(activeOut.Y) ||
+            activeOut.X < 0.0 || activeOut.X > 1.0 || activeOut.Y < 0.0 || activeOut.Y > 1.0)
+            return null;
+        return activeOut;
+    }
+
+    internal (double X, double Y)? InspectionReferenceLiveOutputPoint(
+        ReferenceSourceKind? referenceSource,
+        (int Width, int Height)? referenceSourceSize,
+        GeometrySettings? referenceGeometry,
+        RenderedImage? result,
+        Adjustments settings)
+    {
+        if (transform.Active && transform.Tool == TransformTool.Geometry) return null;
+        if (referenceSource == null) return null;
+        if (referenceSource.Kind == ReferenceSourceKindType.Snapshot && liveReferenceOutputPointOverride is { } overridePt)
+            return overridePt;
+        if (inspection.LiveOutputPoint is { } live)
+            return InspectionReferenceOutputPoint(live.X, live.Y, referenceSource, referenceSourceSize, referenceGeometry, result, settings);
+        return null;
+    }
+
+    internal InspectionColorSample? SampleInspectionReference(RenderedImage? referenceFrame, double outX, double outY) =>
+        referenceFrame?.Image is { } image ? InspectionOverlayRenderer.SampleBitmap(image, outX, outY) : null;
+
+    internal InspectionColorSample? SampleInspectionReferenceLive(
+        ReferenceSourceKind? referenceSource,
+        RenderedImage? referenceFrame,
+        GeometrySettings? referenceGeometry,
+        (int Width, int Height)? referenceSourceSize,
+        RenderedImage? result,
+        Adjustments settings)
+    {
+        if (transform.Active && transform.Tool == TransformTool.Geometry) return null;
+        if (referenceSource == null || referenceFrame?.Image is not { } refImage) return null;
+
+        if (inspection.LiveOutputPoint != null || liveReferenceOutputPointOverride != null)
+        {
+            return InspectionReferenceLiveOutputPoint(referenceSource, referenceSourceSize, referenceGeometry, result, settings) is { } liveRefPt
+                ? InspectionOverlayRenderer.SampleBitmap(refImage, liveRefPt.X, liveRefPt.Y)
+                : null;
+        }
+
+        if (inspection.SelectedAnchorId is { } selectedId)
+        {
+            var anchor = inspection.Anchors.FirstOrDefault(a => a.Id == selectedId);
+            if (anchor.Id == selectedId &&
+                InspectionReferenceDisplayPoint(anchor, referenceSource, referenceSourceSize, referenceGeometry, result, settings) is { } refPt)
+                return InspectionOverlayRenderer.SampleBitmap(refImage, refPt.X, refPt.Y);
+        }
+        return null;
     }
 
     internal InspectionColorSample? SampleInspectionLive(bool showingBefore, RenderedImage? reference, RenderedImage? result, Adjustments settings)

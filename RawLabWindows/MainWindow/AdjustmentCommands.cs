@@ -236,6 +236,7 @@ public partial class MainWindow
         PresetsAdjustmentMenu.IsEnabled = !documentController.Exporting && !documentController.Closing && !inspectorController.TransferPreparing;
         var enabled = documentController.File != null && !documentController.Exporting && !documentController.Closing &&
             !workspaceController.AiJob.State.IsRunning;
+        SnapshotsAdjustmentMenu.IsEnabled = enabled && !canvasController.Transform.Active;
         UndoAdjustmentMenu.IsEnabled = enabled && documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, true) != null;
         RedoAdjustmentMenu.IsEnabled = enabled && documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, false) != null;
         CopyAdjustmentMenu.IsEnabled = enabled && LookAvailable;

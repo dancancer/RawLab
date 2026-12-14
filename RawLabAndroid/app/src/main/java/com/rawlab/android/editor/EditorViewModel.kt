@@ -117,6 +117,8 @@ class EditorViewModel internal constructor(
             clearSharpenMaskPreviewCache()
             clearLocalMaskOverlayCache(releaseProcessor = true)
             masterRecipePreviewController.onPhotoSwitch()
+            referenceHolder.clearReferenceView()
+            snapshotHolder.onPhotoChanged()
         },
         onCurrentRevisionSynced = { currentRevision = it },
     )
@@ -155,6 +157,11 @@ class EditorViewModel internal constructor(
     private val importRecoveryHolder: EditorImportRecoveryStateHolder = EditorImportRecoveryStateHolder(session)
     private val draftHolder: EditorDraftStateHolder = EditorDraftStateHolder(session)
     private val previewCoordinator: EditorPreviewCoordinator = EditorPreviewCoordinator(session, viewport)
+    private val referenceHolder: EditorReferenceStateHolder = EditorReferenceStateHolder(session)
+    private val snapshotHolder: EditorSnapshotStateHolder = EditorSnapshotStateHolder(
+        session = session,
+        onSnapshotDeleted = { snapshotId -> referenceHolder.onSnapshotDeleted(snapshotId) },
+    )
 
     private val memoryCallbacks = object : ComponentCallbacks2 {
         override fun onTrimMemory(level: Int) {
@@ -178,6 +185,9 @@ class EditorViewModel internal constructor(
     val adjustmentClipboardSourceName get() = adjustmentTransferHolder.clipboardSourceName
     val adjustmentTransfer = adjustmentTransferHolder.transfer
     val quickPreset = adjustmentTransferHolder.quickPreset
+    val snapshotLibrary: StateFlow<SnapshotLibraryUiState> = snapshotHolder.state
+    val referenceView: StateFlow<ReferenceViewState> = referenceHolder.state
+    val referenceAlbumCandidates: StateFlow<List<com.rawlab.android.photo.AlbumPhoto>> = referenceHolder.albumCandidates
     val collection = collectionHolder.state
     val systemPhotoRequests = systemPhotoHolder.requests
     val batch = batchHolder.active
@@ -226,6 +236,24 @@ class EditorViewModel internal constructor(
                     canRender = canRenderMasterRecipePreviews(current),
                 )
             }
+        }
+        scope.launch {
+            var lastPhotoKey: String? = null
+            var lastIsHdr: Boolean? = null
+            state.map { Triple(it.photo?.identity?.value, it.visibleEdits.isHDREditing, it.operation == Operation.IMPORT) }
+                .distinctUntilChanged()
+                .collect { (photoKey, isHdr, importing) ->
+                    if (photoKey == null || importing) return@collect
+                    if (lastPhotoKey != photoKey) {
+                        lastPhotoKey = photoKey
+                        lastIsHdr = isHdr
+                        snapshotHolder.onPhotoChanged()
+                    } else if (lastIsHdr != isHdr) {
+                        lastIsHdr = isHdr
+                        referenceHolder.clearReferenceView()
+                        snapshotHolder.onHdrModeChanged()
+                    }
+                }
         }
         session.editStore.initialResult.let {
             mutable.value = mutable.value.copy(saveState = it.state, saveError = it.formatMessage(session.strings))
@@ -286,7 +314,17 @@ class EditorViewModel internal constructor(
         cancelMigration = processingMigrationHolder::cancel
         resumeDeferredMigrationPreviewIfReady = processingMigrationHolder::resumeDeferredPreviewIfReady
         onSourceRevisionChanged = processingMigrationHolder::onSourceRevisionChanged
-        onEditRevisionChanged = processingMigrationHolder::onEditRevisionChanged
+        onEditRevisionChanged = {
+            processingMigrationHolder.onEditRevisionChanged()
+            snapshotHolder.onManualEdit()
+        }
+        onHdrModeChanged = {
+            referenceHolder.clearReferenceView()
+            snapshotHolder.onHdrModeChanged()
+        }
+        onImportFailed = {
+            referenceHolder.clearReferenceView()
+        }
         cancelHslTarget = hslHolder::cancel
         clearHslTarget = hslHolder::clear
         recordHslAcceptedPreview = hslHolder::recordAcceptedPreview
@@ -372,6 +410,7 @@ class EditorViewModel internal constructor(
         clearSharpenMaskPreviewCache()
         clearLocalMaskOverlayCache(releaseProcessor = true)
         clearMasterRecipePreviewCache()
+        referenceHolder.releaseMemoryCaches()
     }
 
     fun clearSharpenMaskPreviewCache() {
@@ -802,6 +841,24 @@ class EditorViewModel internal constructor(
         exportHolder.export(destination, format, longEdge, outputSharpening)
     fun dismissMessage() { mutable.value = mutable.value.copy(message = null) }
 
+    fun reloadSnapshots() = snapshotHolder.reload()
+    fun createSnapshot(name: String, completed: (Boolean) -> Unit = {}) = snapshotHolder.createSnapshot(name, completed)
+    fun renameSnapshot(snapshot: com.rawlab.android.settings.EditSnapshot, newName: String, completed: (Boolean) -> Unit = {}) =
+        snapshotHolder.renameSnapshot(snapshot, newName, completed)
+    fun deleteSnapshot(snapshotId: String, completed: (Boolean) -> Unit = {}) =
+        snapshotHolder.deleteSnapshot(snapshotId, completed)
+    fun applySnapshot(snapshot: com.rawlab.android.settings.EditSnapshot, completed: (Boolean) -> Unit = {}) =
+        snapshotHolder.applySnapshot(snapshot, completed)
+    fun clearSnapshotNotices() = snapshotHolder.clearNotices()
+
+    fun loadReferenceAlbumCandidates() = referenceHolder.loadAlbumCandidates()
+    fun selectReferenceAlbumPhoto(albumPhoto: com.rawlab.android.photo.AlbumPhoto) =
+        referenceHolder.selectAlbumPhoto(albumPhoto)
+    fun selectReferenceExternalUri(uri: Uri) = referenceHolder.selectExternalUri(uri)
+    fun selectReferenceSavedSnapshot(snapshot: com.rawlab.android.settings.EditSnapshot) =
+        referenceHolder.selectSavedSnapshot(snapshot)
+    fun clearReferenceView() = referenceHolder.clearReferenceView()
+
     fun addCollectionPhotos(uris: List<Uri>) = collectionHolder.addPhotos(uris)
     fun retainCurrentInCollection() = collectionHolder.retainCurrent()
     fun selectCollectionPhoto(id: String, selected: Boolean) = collectionHolder.selectPhoto(id, selected)
@@ -906,6 +963,8 @@ class EditorViewModel internal constructor(
         adjustmentQueue.close()
         adjustmentTransferHolder.close()
         processingMigrationHolder.close()
+        snapshotHolder.close()
+        referenceHolder.close()
     }
 }
 

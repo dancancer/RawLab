@@ -86,6 +86,7 @@ public sealed class EditorIcon : FrameworkElement
         ,["SpotHeal"]=Geometry.Parse("M4,15 L15,4 A3.54,3.54 0 0 1 20,9 L9,20 A3.54,3.54 0 0 1 4,15 Z M7,12 L12,17 M12,7 L17,12 M12,12 H12.01")
         ,["Halation"]=Geometry.Parse("M12,5 A7,7 0 1 1 11.99,5 M12,9.5 A2.5,2.5 0 1 1 11.99,9.5 M12,1.5 V3.5 M12,20.5 V22.5 M1.5,12 H3.5 M20.5,12 H22.5")
         ,["Bloom"]=Geometry.Parse("M10.5,3 L12.5,8.2 L17.7,10.2 L12.5,12.2 L10.5,17.4 L8.5,12.2 L3.3,10.2 L8.5,8.2 Z M18.5,14.5 L19.4,16.9 L21.8,17.8 L19.4,18.7 L18.5,21.1 L17.6,18.7 L15.2,17.8 L17.6,16.9 Z")
+        ,["Snapshots"]=Geometry.Parse("M6,4 H18 A2,2 0 0 1 20,6 V21 L12,16.5 L4,21 V6 A2,2 0 0 1 6,4 Z")
     };
     protected override void OnRender(DrawingContext dc)
     {

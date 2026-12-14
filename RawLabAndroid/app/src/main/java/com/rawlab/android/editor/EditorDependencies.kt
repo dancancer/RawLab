@@ -179,6 +179,10 @@ internal class EditorDependencies(
     val viewportTilePlanner: ViewportTilePlanner = NativeViewportTilePlanner,
     val masterRecipePreviewDispatcher: CoroutineDispatcher = Dispatchers.Default,
     val masterRecipePreviewDebounceMs: Long = MasterRecipePreviewPlanner.REFRESH_DEBOUNCE_MS,
+    val referenceRenderGateway: EditorReferenceRenderGateway = DefaultReferenceRenderGateway(storage, batchProcessorFactory),
+    val referenceDispatcher: CoroutineDispatcher? = null,
+    val albumPhotosLoader: () -> List<com.rawlab.android.photo.AlbumPhoto> = { storage.album() },
+    val displayNameResolver: (Uri) -> String? = { uri -> uri.lastPathSegment?.substringAfterLast('/') },
 ) {
     companion object {
         fun production(
@@ -225,6 +229,21 @@ internal class EditorDependencies(
                 hdrSilverInstaller = storage::installHDRSilver,
                 hdrSilverMasterLoader = storage::hdrSilverMaster,
                 hdrCameraProfileImporter = storage::importHDRCameraProfile,
+                referenceRenderGateway = DefaultReferenceRenderGateway(storage, batchProcessorFactory),
+                albumPhotosLoader = { storage.album() },
+                displayNameResolver = { uri ->
+                    runCatching {
+                        application.contentResolver.query(
+                            uri,
+                            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                            null,
+                            null,
+                            null,
+                        )?.use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getString(0) else null
+                        }
+                    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+                },
             )
         }
     }

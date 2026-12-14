@@ -187,6 +187,7 @@ internal fun AdjustmentTransferSheet(model: EditorViewModel, kind: AdjustmentShe
                                         AdjustmentHistoryTransaction.Action.PRESET -> stringResource(R.string.preset_apply)
                                         AdjustmentHistoryTransaction.Action.EDIT -> stringResource(R.string.transfer_edit)
                                         AdjustmentHistoryTransaction.Action.SYNCHRONIZE -> stringResource(R.string.collection_sync)
+                                        AdjustmentHistoryTransaction.Action.SNAPSHOT -> stringResource(R.string.snapshot_applied_status)
                                     }, style = MaterialTheme.typography.titleMedium)
                                     Text(transaction.parts.joinToString(" · ") { it.displayName })
                                     TransactionButtons(model, transaction, busy || editor.committingAdjustments)

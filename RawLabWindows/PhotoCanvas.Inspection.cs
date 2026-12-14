@@ -13,6 +13,7 @@ public sealed partial class PhotoCanvas
     private bool pendingInspectionPin;
     private bool inspectionOverlayActive;
     private IReadOnlyList<(int Index, double X, double Y, bool Selected)> inspectionMarkers = [];
+    private Point? inspectionLivePoint;
 
     public event Action<Point?>? InspectionHoverChanged;
     public event Action<Point>? InspectionPinRequested;
@@ -26,6 +27,7 @@ public sealed partial class PhotoCanvas
             if (inspectionMonitorEnabled == value) return;
             inspectionMonitorEnabled = value;
             UpdateInspectionCursor();
+            DrawInspectionAnchors();
         }
     }
 
@@ -54,6 +56,18 @@ public sealed partial class PhotoCanvas
     public void SetInspectionMarkers(IReadOnlyList<(int Index, double X, double Y, bool Selected)> markers)
     {
         inspectionMarkers = markers;
+        DrawInspectionAnchors();
+    }
+
+    internal Point? InspectionLivePointForTests => inspectionLivePoint;
+
+    public void SetInspectionLivePoint(Point? normPoint)
+    {
+        Point? normalized = normPoint is { } p && double.IsFinite(p.X) && double.IsFinite(p.Y)
+            ? new Point(Math.Clamp(p.X, 0.0, 1.0), Math.Clamp(p.Y, 0.0, 1.0))
+            : null;
+        if (inspectionLivePoint == normalized) return;
+        inspectionLivePoint = normalized;
         DrawInspectionAnchors();
     }
 
@@ -127,7 +141,29 @@ public sealed partial class PhotoCanvas
     private void DrawInspectionAnchors()
     {
         using var dc = inspectionDrawing.RenderOpen();
-        if (GeometryEditing || inspectionOverlayActive || image == null || ImageBounds.IsEmpty || inspectionMarkers.Count == 0)
+        if (GeometryEditing || inspectionOverlayActive || image == null || ImageBounds.IsEmpty)
+            return;
+
+        if (inspectionMonitorEnabled && inspectionLivePoint is { } lp)
+        {
+            var lx = ImageBounds.X + lp.X * ImageBounds.Width;
+            var ly = ImageBounds.Y + lp.Y * ImageBounds.Height;
+            const double arm = 8.0;
+            const double gap = 2.5;
+            var halo = new Pen(new SolidColorBrush(Color.FromArgb(200, 0, 0, 0)), 3.0);
+            var stroke = new Pen(Brushes.White, 1.25);
+            void DrawCrossLine(Point a, Point b)
+            {
+                dc.DrawLine(halo, a, b);
+                dc.DrawLine(stroke, a, b);
+            }
+            DrawCrossLine(new Point(lx - arm, ly), new Point(lx - gap, ly));
+            DrawCrossLine(new Point(lx + gap, ly), new Point(lx + arm, ly));
+            DrawCrossLine(new Point(lx, ly - arm), new Point(lx, ly - gap));
+            DrawCrossLine(new Point(lx, ly + gap), new Point(lx, ly + arm));
+        }
+
+        if (inspectionMarkers.Count == 0)
             return;
 
         var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;

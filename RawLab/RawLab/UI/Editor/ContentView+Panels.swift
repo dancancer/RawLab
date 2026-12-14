@@ -132,7 +132,7 @@ extension ContentView {
                     }.disabled(!viewModel.hasImage)
                     Toggle(L10n.text("直方图"), isOn: $coordinator.histogramExpanded)
                         .disabled(!viewModel.hasImage)
-                    Menu(L10n.text("对比方式")) { comparisonModeMenu }
+                    Menu(L10n.text("对比与参考视图")) { comparisonModeMenu }
                         .disabled(!viewModel.hasImage)
                     Menu {
                         photoInfoModeMenu
@@ -291,15 +291,30 @@ extension ContentView {
             }
             .overlay(alignment: .topTrailing) {
                 if viewModel.hasImage && !photoViewing.previewOnly && coordinator.histogramExpanded {
-                    FloatingHistogram(histogram: currentHistogram, showingBefore: showingBefore,
-                                      availableSize: geometry.size, expanded: $coordinator.histogramExpanded,
-                                      hdr:(showingBefore ? viewModel.hdrReference : viewModel.hdrPresentation)?.statistics,
-                                      headroom:hdrDisplay.headroom,
-                                      luminanceCursor: inspectionLuminanceCursor)
-                        .frame(maxWidth: min(180, geometry.size.width * 0.48), alignment: .trailing)
-                        .padding(12)
-                        .padding(.top, 44)
-                        .opacity(rulerFocusOpacity)
+                    VStack(alignment: .trailing, spacing: 6) {
+                        FloatingHistogram(histogram: currentHistogram,
+                                          showingBefore: isReferenceComparisonActive ? false : showingBefore,
+                                          availableSize: geometry.size, expanded: $coordinator.histogramExpanded,
+                                          hdr: ((isReferenceComparisonActive ? false : showingBefore) ? viewModel.hdrReference : viewModel.hdrPresentation)?.statistics,
+                                          headroom: hdrDisplay.headroom,
+                                          luminanceCursor: inspectionLuminanceCursor,
+                                          sourceLabelOverride: isReferenceComparisonActive ? L10n.text("当前编辑") : nil,
+                                          identifierPrefix: "editor.histogram")
+                        if isReferenceComparisonActive {
+                            FloatingHistogram(histogram: viewModel.referenceHistogram,
+                                              showingBefore: true,
+                                              availableSize: geometry.size, expanded: $coordinator.histogramExpanded,
+                                              hdr: viewModel.referenceHDRPresentation?.statistics,
+                                              headroom: hdrDisplay.headroom,
+                                              luminanceCursor: inspectionReferenceLuminanceCursor,
+                                              sourceLabelOverride: viewModel.referenceDisplayTitle,
+                                              identifierPrefix: "editor.histogram.reference")
+                        }
+                    }
+                    .frame(maxWidth: min(180, geometry.size.width * 0.48), alignment: .trailing)
+                    .padding(12)
+                    .padding(.top, 44)
+                    .opacity(rulerFocusOpacity)
                 }
             }
             .overlay(alignment: .topLeading) {
@@ -434,8 +449,12 @@ extension ContentView {
             let maskOverlay = geometrySelected ? nil : viewModel.sharpenMaskOverlay
             let resolvedPreviewSurface = (maskOverlay == nil && viewModel.hdrPresentation == nil) ? (viewModel.previewSurface ?? viewModel.basePreviewSurface) : nil
             let resolvedPreviewImage = maskOverlay ?? (resolvedPreviewSurface == nil ? (image ?? viewModel.previewImage ?? viewModel.basePreviewImage) : nil)
-            let resolvedBaseSurface = viewModel.hdrReference == nil ? viewModel.basePreviewSurface : nil
-            let resolvedBaseImage = resolvedBaseSurface == nil ? viewModel.basePreviewImage : nil
+            let refComparing = isReferenceComparisonActive
+            let resolvedBaseSurface = refComparing ? nil : (viewModel.hdrReference == nil ? viewModel.basePreviewSurface : nil)
+            let resolvedBaseImage = refComparing
+                ? (viewModel.referenceHDRPresentation == nil ? viewModel.referencePreviewImage : nil)
+                : (resolvedBaseSurface == nil ? viewModel.basePreviewImage : nil)
+            let resolvedReferenceHDR = refComparing ? viewModel.referenceHDRPresentation : viewModel.hdrReference
             ZoomablePhoto(image: resolvedPreviewImage, surface: resolvedPreviewSurface,
                           referenceImage: resolvedBaseImage, referenceSurface: resolvedBaseSurface,
                           label: L10n.text("调整后"), viewing: $coordinator.photoViewing, viewport: $coordinator.photoViewport,
@@ -451,7 +470,7 @@ extension ContentView {
                           detailTiles: (geometrySelected || maskOverlay != nil) ? [] : viewModel.detailTiles,
                           detailBacking: (geometrySelected || maskOverlay != nil) ? nil : viewModel.detailBacking,
                           onDetailRequest: geometrySelected ? nil : { viewModel.updateDetailRequest($0) },
-                          hdr: maskOverlay != nil ? nil : viewModel.hdrPresentation, referenceHDR: viewModel.hdrReference, hdrDisplay: hdrDisplay,
+                          hdr: maskOverlay != nil ? nil : viewModel.hdrPresentation, referenceHDR: resolvedReferenceHDR, hdrDisplay: hdrDisplay,
                           inspectionOverlay: geometrySelected ? .none : coordinator.inspection.overlay,
                           inspectionProbeEnabled: !geometrySelected && !localMasksSelected && !spotHealSelected && !hslTargetActive && !curveTargetActive && !wbProbeActive && !pointColorEyedropperActive && coordinator.inspection.monitorEnabled,
                           inspectionPoint: coordinator.inspection.liveOutputPoint,
@@ -463,22 +482,120 @@ extension ContentView {
                           },
                           localMaskOverlayImage: (localMasksSelected && coordinator.maskOverlayVisible && !workingSettings.isHDREditing) ? viewModel.canvasState.localMaskOverlayImage : nil,
                           maskToolInput: maskToolInput,
-                          maskRenderState: maskRenderState)
+                          maskRenderState: maskRenderState,
+                          referenceLabel: refComparing ? viewModel.referenceDisplayTitle : nil,
+                          activeLabel: refComparing ? L10n.text("当前编辑") : nil,
+                          isReferenceComparison: refComparing,
+                          referenceInspectionAnchors: refComparing ? referenceInspectionMarkerPoints : [],
+                          referenceInspectionPoint: refComparing ? inspectionReferenceLiveOutputPoint : coordinator.inspection.liveOutputPoint,
+                          onReferenceInspectionPointChange: refComparing ? { refPt in
+                              let mapped = activeOutputPoint(forReferenceOutputPoint: refPt)
+                              if coordinator.inspection.liveOutputPoint != mapped {
+                                  coordinator.inspection.liveOutputPoint = mapped
+                              }
+                          } : nil)
+                .overlay(alignment: .topLeading) {
+                    if refComparing, let refError = viewModel.referenceError {
+                        Text(refError)
+                            .font(.caption2)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(.red.opacity(0.8), in: Capsule())
+                            .padding(.top, 52)
+                            .padding(.leading, 12)
+                            .accessibilityIdentifier("reference.errorBanner")
+                    } else if refComparing && viewModel.referenceLoading {
+                        ProgressView()
+                            .progressViewStyle(.circular)
+                            .controlSize(.small)
+                            .padding(8)
+                            .background(.black.opacity(0.5), in: Circle())
+                            .padding(.top, 52)
+                            .padding(.leading, 12)
+                            .accessibilityIdentifier("reference.loading")
+                    }
+                }
                 .allowsHitTesting(!geometrySelected)
         }
     }
 
     @ViewBuilder
     var comparisonModeMenu: some View {
-        Button(L10n.text("并排")) { photoViewing.selectMode(.sideBySide) }
-            .accessibilityIdentifier("editor.compare.sideBySide")
-            .disabled(viewModel.basePreviewImage == nil || geometrySelected)
-        Button(L10n.text("分割线")) { photoViewing.selectMode(.wipe) }
-            .accessibilityIdentifier("editor.compare.wipe")
-            .disabled(viewModel.basePreviewImage == nil || geometrySelected)
+        Button(L10n.text("并排")) {
+            coordinator.referenceView.layoutMode = .sideBySide
+            photoViewing.selectMode(.sideBySide)
+        }
+        .accessibilityIdentifier("editor.compare.sideBySide")
+        .disabled((viewModel.basePreviewImage == nil && viewModel.referenceSource == nil) || geometrySelected)
+
+        Button(L10n.text("分割线")) {
+            coordinator.referenceView.layoutMode = .wipe
+            photoViewing.selectMode(.wipe)
+        }
+        .accessibilityIdentifier("editor.compare.wipe")
+        .disabled((viewModel.basePreviewImage == nil && viewModel.referenceSource == nil) || geometrySelected)
+
         Button(L10n.text("重置分割线")) { photoViewing.setSplit(0.5) }
-        Button(L10n.text("关闭对比")) { if photoViewing.enabled { photoViewing.toggleComparison() } }
-            .accessibilityIdentifier("editor.compare.close")
+            .disabled(!photoViewing.enabled || photoViewing.preferredMode != .wipe)
+
+        Divider()
+
+        Button(L10n.text("对比调整前与调整后")) {
+            viewModel.clearReferenceView(evictCache: true)
+            coordinator.referenceView.close()
+            if !photoViewing.enabled {
+                let mode: PhotoComparisonMode = coordinator.referenceView.layoutMode == .wipe ? .wipe : .sideBySide
+                photoViewing.selectMode(mode)
+            }
+        }
+        .accessibilityIdentifier("editor.compare.beforeAfter")
+        .disabled(viewModel.basePreviewImage == nil || geometrySelected)
+
+        Button(L10n.text("对比当前文件夹照片")) {
+            coordinator.showingReferenceRecentPicker = true
+        }
+        .accessibilityIdentifier("editor.compare.folderPhoto")
+        .disabled(!viewModel.hasImage || geometrySelected)
+
+        Menu(L10n.text("打开外部参考图…")) {
+            Button(L10n.text("从照片图库导入")) {
+                coordinator.photoPickerKind = .referencePhoto
+                coordinator.showingPhotoImporter = true
+            }
+            .accessibilityIdentifier("editor.compare.externalPhotos")
+            Button(L10n.text("从文件导入")) {
+                coordinator.documentImportKind = .referencePhoto
+                coordinator.showingDocumentImporter = true
+            }
+            .accessibilityIdentifier("editor.compare.externalFiles")
+        }
+        .disabled(!viewModel.hasImage || geometrySelected)
+
+        Button(L10n.text("对比已保存快照")) {
+            coordinator.showingSnapshots = true
+        }
+        .accessibilityIdentifier("editor.compare.snapshots")
+        .disabled(!viewModel.hasImage || geometrySelected)
+
+        if viewModel.referenceSource != nil {
+            Divider()
+            Button(L10n.text("退出参考视图")) {
+                viewModel.clearReferenceView(evictCache: true)
+                coordinator.referenceView.close()
+                if photoViewing.enabled { photoViewing.toggleComparison() }
+            }
+            .accessibilityIdentifier("editor.compare.exitReference")
+        }
+
+        Button(L10n.text("关闭对比")) {
+            if photoViewing.enabled { photoViewing.toggleComparison() }
+            if viewModel.isReferenceViewActive {
+                viewModel.clearReferenceView(evictCache: true)
+                coordinator.referenceView.close()
+            }
+        }
+        .accessibilityIdentifier("editor.compare.close")
     }
 
     var photoInfoModeMenu: some View {
