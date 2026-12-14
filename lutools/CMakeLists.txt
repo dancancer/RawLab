@@ -94,6 +94,7 @@ set(CORE_SOURCES
     src/core/lut_hwy.cpp
     src/core/dcp_look.cpp
     src/core/dcp_compiler.cpp
+    src/core/camera_input_profile.cpp
     src/core/color_converter.cpp
     src/core/photo_color_hwy.cpp
     src/core/raw_processor.cpp
@@ -1448,6 +1449,17 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core
         LABELS dcp core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    rawlab_add_test(
+        NAME camera_input_profile
+        SOURCES tests/camera_input_profile_tests.cpp
+        INCLUDES src
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        LIBRARIES sony2fuji_core ${LIBRAW_LIBRARY} ${DNGSDK_LIBRARY}
+        LABELS dcp raw core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    if(SONY2FUJI_ENABLE_DNGSDK)
+        target_compile_definitions(camera_input_profile_tests PRIVATE SONY2FUJI_ENABLE_DNGSDK)
+    endif()
     if(SONY2FUJI_ENABLE_GPU AND APPLE)
         rawlab_add_test(
             NAME native_dcp_metal

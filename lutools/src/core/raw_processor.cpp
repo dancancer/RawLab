@@ -571,16 +571,31 @@ public:
         return ErrorCode::Success;
     }
 
-    bool supportsHDRCameraProfile(const HDRCameraProfile& profile) const {
-        if (!cameraHDRInspected_) return false;
-        const auto& data = rawProcessor_->imgdata;
+    struct ProfileCompatibilitySnapshot {
+        bool valid = false;
+        CameraInputProfileError sourceError = CameraInputProfileError::UnsupportedSource;
+        std::string canonicalModel;
+    };
+
+    static ProfileCompatibilitySnapshot buildProfileCompatibilitySnapshot(const libraw_data_t& data) {
+        ProfileCompatibilitySnapshot snap;
+        snap.valid = true;
+        if (data.idata.colors != 3 || data.idata.filters == 0 || data.idata.is_foveon) {
+            snap.sourceError = CameraInputProfileError::UnsupportedSource;
+            return snap;
+        }
         if (data.idata.dng_version) {
             // LibRaw exposes two individual calibrations. DNG 1.6 can carry a third.
-            if (data.idata.dng_version >= 0x01060000) return false;
+            if (data.idata.dng_version >= 0x01060000) {
+                snap.sourceError = CameraInputProfileError::DngVersionTooNew;
+                return snap;
+            }
             const auto& levels = data.color.dng_levels;
             // LibRaw copies these values from the IFD without its parsedfields bits.
-            if (!std::all_of(levels.analogbalance, levels.analogbalance + 3, [](float value) { return value == 1; }))
-                return false;
+            if (!std::all_of(levels.analogbalance, levels.analogbalance + 3, [](float value) { return value == 1; })) {
+                snap.sourceError = CameraInputProfileError::NonIdentityDngCalibration;
+                return snap;
+            }
             for (const auto& color : data.color.dng_color) {
                 bool empty = true, identity = true;
                 for (int row = 0; row < 3; ++row) for (int col = 0; col < 3; ++col) {
@@ -588,14 +603,59 @@ public:
                     empty &= coefficient == 0;
                     identity &= coefficient == (row == col ? 1 : 0);
                 }
-                if (!empty && !identity) return false;
+                if (!empty && !identity) {
+                    snap.sourceError = CameraInputProfileError::NonIdentityDngCalibration;
+                    return snap;
+                }
             }
         }
-        const std::string model = data.idata.dng_version ? data.color.UniqueCameraModel
+        snap.sourceError = CameraInputProfileError::None;
+        snap.canonicalModel = data.idata.dng_version ? data.color.UniqueCameraModel
             : std::string(data.idata.normalized_make) + ' ' + data.idata.normalized_model;
-        const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; };
-        return std::equal(model.begin(), model.end(), profile.cameraModel.begin(), profile.cameraModel.end(),
-                          [&](char a, char b) { return lower(a) == lower(b); });
+        return snap;
+    }
+
+    static bool checkCameraProfileCompatibility(
+        const ProfileCompatibilitySnapshot& snap,
+        std::string_view profileModel,
+        CameraInputProfileError& reason
+    ) {
+        if (!snap.valid) {
+            reason = CameraInputProfileError::UnsupportedSource;
+            return false;
+        }
+        if (snap.sourceError != CameraInputProfileError::None) {
+            reason = snap.sourceError;
+            return false;
+        }
+        if (!cameraProfileMatchesModel(snap.canonicalModel, profileModel)) {
+            reason = CameraInputProfileError::CameraModelMismatch;
+            return false;
+        }
+        reason = CameraInputProfileError::None;
+        return true;
+    }
+
+    bool supportsHDRCameraProfile(const HDRCameraProfile& profile) const {
+        if (!cameraHDRInspected_) return false;
+        CameraInputProfileError unused = CameraInputProfileError::None;
+        return checkCameraProfileCompatibility(profileSourceSnapshot_, profile.cameraModel, unused);
+    }
+
+    bool supportsCameraInputProfile(
+        const CameraInputProfile& profile,
+        CameraInputProfileError* reason
+    ) const {
+        CameraInputProfileError localReason = CameraInputProfileError::None;
+        if (!sourceReady_ || sdkStage3_ || profile.calibrations.empty()) {
+            localReason = CameraInputProfileError::UnsupportedSource;
+            if (reason) *reason = localReason;
+            return false;
+        }
+        const bool ok = checkCameraProfileCompatibility(
+            profileSourceSnapshot_, profile.uniqueCameraModel, localReason);
+        if (reason) *reason = localReason;
+        return ok;
     }
 
     ErrorCode unpackInspectedCameraHDR() {
@@ -618,6 +678,8 @@ public:
         lastCaptureSharpening_.requested = options.captureSharpening;
         lastDualDemosaic_ = {};
         lastDualDemosaic_.requested = options.bayerDemosaic == BayerDemosaicMethod::DualAAHDVNG;
+        lastInputProfile_ = {};
+        lastInputProfile_.requested = options.inputProfile != nullptr;
         if (filepath_.empty() || !sourceReady_) return ErrorCode::FileNotFound;
         if (options.rawNoiseReduction < 0 || options.rawNoiseReduction > 2 ||
             (options.rawNoiseReduction > 0 && !supportsNoiseReduction()))
@@ -631,9 +693,15 @@ public:
         const auto* cameraProfile = options.hdrCameraProfile;
         if (cameraProfile && (!options.outputLinear || !supportsHDRCameraProfile(*cameraProfile)))
             return ErrorCode::InvalidFormat;
+        const auto* inputProfile = options.inputProfile;
+        if (inputProfile) {
+            if (cameraProfile || options.processingVersion < 4 || !supportsCameraInputProfile(*inputProfile, nullptr))
+                return ErrorCode::InvalidFormat;
+        }
         displayReferred_ = false;
         lastError_.clear();
         const bool x3fSignature = options.x3fMode == X3fMode::Normal && hasX3fSignature(filepath_);
+        if (inputProfile && x3fSignature) return ErrorCode::InvalidFormat;
         if (options.x3fMode == X3fMode::Normal && !x3fSignature &&
             (rawProcessor_->imgdata.idata.is_foveon || hasX3fExtension(filepath_))) {
             lastError_ = "The X3F source does not contain a valid FOVb header";
@@ -657,10 +725,15 @@ public:
         const bool autoWB = options.useAutoWhiteBalance && !customWB;
         float multipliers[4];
         std::copy_n(options.customWhiteBalance, 4, multipliers);
-        if (options.useTemperatureWhiteBalance &&
-            (!whiteBalance_ || !whiteBalance_->multipliers(options.temperature, options.tint, multipliers,
-                cameraProfile ? &cameraProfile->xyzToCamera : nullptr)))
-            return ErrorCode::InvalidFormat;
+        if (options.useTemperatureWhiteBalance) {
+            if (inputProfile) {
+                if (!computeInputProfileWhiteBalance(*inputProfile, options.temperature, options.tint, multipliers))
+                    return ErrorCode::InvalidFormat;
+            } else if (!whiteBalance_ || !whiteBalance_->multipliers(options.temperature, options.tint, multipliers,
+                cameraProfile ? &cameraProfile->xyzToCamera : nullptr)) {
+                return ErrorCode::InvalidFormat;
+            }
+        }
         const auto* replacement = options.bayerOverride;
         const bool overrideMetadataReady = bayerMetadataReady_ || cfaMetadataReady_;
         const auto& overrideMetadata = bayerMetadataReady_ ? bayerMetadata_ : cfaMetadata_;
@@ -717,12 +790,38 @@ public:
 
         float profileMatrix[3][4]{};
         const float (*cameraMatrix)[4] = data.color.rgb_cam;
+        std::optional<ResolvedInputTransform> resolvedInput;
         if (cameraProfile) {
             for (int row = 0; row < 3; ++row)
                 std::copy(cameraProfile->balancedToSrgb[row].begin(), cameraProfile->balancedToSrgb[row].end(), profileMatrix[row]);
             cameraMatrix = profileMatrix;
+        } else if (inputProfile) {
+            if (channels != 3 || !std::isfinite(data.color.pre_mul[0]) || !std::isfinite(data.color.pre_mul[2]) ||
+                data.color.pre_mul[0] <= 0.0f || data.color.pre_mul[2] <= 0.0f) {
+                return ErrorCode::InvalidFormat;
+            }
+            const std::array<double, 3> cameraNeutral{
+                static_cast<double>(green) / static_cast<double>(data.color.pre_mul[0]),
+                1.0,
+                static_cast<double>(green) / static_cast<double>(data.color.pre_mul[2])};
+            resolvedInput = resolveInputTransform(*inputProfile, cameraNeutral, options.inputProfileOptions);
+            if (!resolvedInput) return ErrorCode::InvalidFormat;
+            for (int row = 0; row < 3; ++row) {
+                for (int col = 0; col < 3; ++col) {
+                    profileMatrix[row][col] = static_cast<float>(resolvedInput->cameraBalancedToLinearSrgb[row * 3 + col]);
+                }
+            }
+            cameraMatrix = profileMatrix;
+            lastInputProfile_.applied = true;
+            lastInputProfile_.usedForwardMatrix = resolvedInput->usedForwardMatrix;
+            lastInputProfile_.appliedHueSatMap = !resolvedInput->hueSatMap.entries.empty();
+            lastInputProfile_.appliedLookTable = !resolvedInput->lookTable.entries.empty();
+            lastInputProfile_.appliedToneCurve = resolvedInput->applyToneCurve;
+            lastInputProfile_.resolvedTemperatureK = resolvedInput->temperatureK;
+            lastInputProfile_.weight1 = resolvedInput->weight1;
         }
-        snapshotLastAppliedColor(data, channels, green, cameraProfile != nullptr || replacement != nullptr);
+        snapshotLastAppliedColor(data, channels, green,
+            cameraProfile != nullptr || resolvedInput.has_value() || replacement != nullptr);
         LensCorrectionTransform correction(options.lensDatabase, lensMetadata(*rawProcessor_, sdkStage3_),
             options.lensCorrection, width, height, channels);
         lensReport_ = correction.report();
@@ -756,11 +855,14 @@ public:
             (options.outputAces ? ColorSpace::ACES2065_1 : ColorSpace::sRGB);
         const auto matrix = ColorConverter::getConversionMatrix(ColorSpace::sRGB, target);
         outputSpace_ = options.outputLinear ? target : ColorSpace::sRGB;
+        const bool useNonLinearInput = resolvedInput.has_value() && resolvedInput->hasNonLinearStages();
+        std::atomic<uint64_t> outOfProPhotoTotal{0};
         parallelRowRanges(output.height, output.width, [&](int firstRow, int lastRow) {
             std::vector<float> coordinates;
             if (correction.hasGeometry()) {
                 coordinates.resize(static_cast<size_t>(output.width)*6);
             }
+            uint64_t localOutOfProPhoto = 0;
             for (int y = firstRow; y < lastRow; ++y) {
                 if (correction.hasGeometry()) {
                     if (flip & 4) correction.map((flip & 1) ? width-1-y : y, 0, 1, height, coordinates.data());
@@ -772,8 +874,16 @@ public:
                     if (flip & 2) row=height-1-row;
                     if (flip & 1) col=width-1-col;
                     const int mappedIndex = (flip & 4) ? row : col;
-                    auto rgb=sampleProcessedRGB(data, width, height, channels, cameraMatrix, scale,
-                        correction, replacement, row, col, coordinates.empty() ? nullptr : coordinates.data()+mappedIndex*6);
+                    const float* coordPtr = coordinates.empty() ? nullptr : coordinates.data() + mappedIndex * 6;
+                    RGB rgb{};
+                    if (useNonLinearInput) {
+                        const RGB balancedCam = sampleBalancedCameraRGB(data, width, height, channels, scale,
+                            correction, replacement, row, col, coordPtr);
+                        rgb = resolvedInput->applyPixel(balancedCam, &localOutOfProPhoto);
+                    } else {
+                        rgb = sampleProcessedRGB(data, width, height, channels, cameraMatrix, scale,
+                            correction, replacement, row, col, coordPtr);
+                    }
                     rgb=RGB(rgb.r*gain,rgb.g*gain,rgb.b*gain);
                     RGB pixel = ColorConverter::applyMatrix(rgb,matrix);
                     if (!options.outputLinear) {
@@ -787,7 +897,11 @@ public:
                     output.at(x,y)=pixel;
                 }
             }
+            if (localOutOfProPhoto > 0) {
+                outOfProPhotoTotal.fetch_add(localOutOfProPhoto, std::memory_order_relaxed);
+            }
         });
+        lastInputProfile_.outOfProPhotoPixels = outOfProPhotoTotal.load(std::memory_order_relaxed);
         return ErrorCode::Success;
     }
 
@@ -825,10 +939,31 @@ public:
         } imageGuard{rawProcessor_.get()};
         const auto& data = rawProcessor_->imgdata;
         const float scale = 1.0f / (65535.0f * green);
+        float profileMatrix[3][4]{};
+        const float (*cameraMatrix)[4] = data.color.rgb_cam;
+        if (options.inputProfile) {
+            if (options.processingVersion < 4 || !supportsCameraInputProfile(*options.inputProfile, nullptr) ||
+                channels != 3 || !std::isfinite(data.color.pre_mul[0]) || !std::isfinite(data.color.pre_mul[2]) ||
+                data.color.pre_mul[0] <= 0.0f || data.color.pre_mul[2] <= 0.0f) {
+                return ErrorCode::InvalidFormat;
+            }
+            const std::array<double, 3> cameraNeutral{
+                static_cast<double>(green) / static_cast<double>(data.color.pre_mul[0]),
+                1.0,
+                static_cast<double>(green) / static_cast<double>(data.color.pre_mul[2])};
+            const auto resolved = resolveInputTransform(*options.inputProfile, cameraNeutral, options.inputProfileOptions);
+            if (!resolved) return ErrorCode::InvalidFormat;
+            for (int row = 0; row < 3; ++row) {
+                for (int col = 0; col < 3; ++col) {
+                    profileMatrix[row][col] = static_cast<float>(resolved->cameraBalancedToLinearSrgb[row * 3 + col]);
+                }
+            }
+            cameraMatrix = profileMatrix;
+        }
         LensCorrectionTransform correction(options.lensDatabase, lensMetadata(*rawProcessor_, sdkStage3_),
             options.lensCorrection, width, height, channels);
         float previewEV = 0.0f;
-        outBaselineEV = measureBaselineEV(width, height, channels, data.color.rgb_cam, scale,
+        outBaselineEV = measureBaselineEV(width, height, channels, cameraMatrix, scale,
             correction, nullptr, options, &previewEV);
         return ErrorCode::Success;
     }
@@ -978,6 +1113,7 @@ public:
     LensCorrectionReport getLensCorrectionReport() const { return lensReport_; }
     RAWCaptureSharpeningReport getCaptureSharpeningReport() const { return lastCaptureSharpening_; }
     RAWDualDemosaicReport getDualDemosaicReport() const { return lastDualDemosaic_; }
+    RAWInputProfileReport getInputProfileReport() const { return lastInputProfile_; }
 
     bool getCameraColorMatrix(float matrix[3][3]) const {
         if (!cameraColorMatrixValid_) return false;
@@ -1482,6 +1618,45 @@ private:
         return std::isfinite(det) && std::abs(det) >= 1e-10f;
     }
 
+    static RGB sampleBalancedCameraRGB(
+        const libraw_data_t& data,
+        int width,
+        int height,
+        int channels,
+        float scale,
+        const LensCorrectionTransform& correction,
+        const RAWBayerOverride* replacement,
+        int row,
+        int col,
+        const float* coordinates
+    ) {
+        const auto& raw = data.image[static_cast<size_t>(row) * width + col];
+        float camera[3] = {};
+        float lensGains[3] = {1, 1, 1};
+        if (correction.report().appliedVignetting) {
+            lensGains[0] = correction.gainAt(coordinates ? coordinates[0] : float(col), coordinates ? coordinates[1] : float(row));
+            lensGains[1] = correction.report().appliedTCA ? correction.gainAt(coordinates[2], coordinates[3]) : lensGains[0];
+            lensGains[2] = correction.report().appliedTCA ? correction.gainAt(coordinates[4], coordinates[5]) : lensGains[0];
+        }
+        const int count = std::min(channels, 3);
+        for (int c = 0; c < count; ++c) {
+            const float sample = coordinates ? sampleCameraChannel(&data.image[0][0], width, height, c,
+                coordinates[c * 2], coordinates[c * 2 + 1]) : static_cast<float>(raw[c]);
+            camera[c] = sample * lensGains[c] * scale;
+        }
+        const float bayerBlend = replacement ? std::clamp(replacement->blend, 0.0f, 1.0f) : 0.0f;
+        if (replacement && !replacement->cameraCorrection.empty() && bayerBlend > 0.0f) {
+            const auto& value = replacement->cameraCorrection[size_t(row) * width + col];
+            for (int c = 0; c < 3; ++c) {
+                float delta = coordinates ? sampleCameraCorrection(replacement->cameraCorrection, width, height, c,
+                    coordinates[c * 2], coordinates[c * 2 + 1]) : (c == 0 ? value.r : (c == 1 ? value.g : value.b));
+                if (bayerBlend < 1.0f) delta *= bayerBlend;
+                camera[c] += delta * lensGains[c];
+            }
+        }
+        return RGB(camera[0], camera[1], camera[2]);
+    }
+
     static RGB sampleProcessedRGB(
         const libraw_data_t& data,
         int width,
@@ -1748,6 +1923,7 @@ private:
         filepath_.clear();
         sourceReady_ = false;
         sourceUnpacked_ = false;
+        profileSourceSnapshot_ = {};
         identificationCameraWB_ = false;
         identificationAutoWB_ = false;
         width_ = height_ = 0;
@@ -1842,6 +2018,7 @@ private:
 
     void snapshotCalibration() {
         const auto& data = rawProcessor_->imgdata;
+        profileSourceSnapshot_ = buildProfileCompatibilitySnapshot(data);
         bayerSource_ = data.idata.colors == 3 && data.idata.filters > 1000 && !data.idata.is_foveon;
         xTransSource_ = data.idata.colors == 3 && data.idata.filters == 9 && !data.idata.is_foveon;
         width_ = data.sizes.width;
@@ -2067,6 +2244,8 @@ private:
     bool supportsDualDemosaicSource_ = false;
     RAWCaptureSharpeningReport lastCaptureSharpening_;
     RAWDualDemosaicReport lastDualDemosaic_;
+    RAWInputProfileReport lastInputProfile_;
+    ProfileCompatibilitySnapshot profileSourceSnapshot_;
     DualDemosaicRun lastDualRun_;
     // 每张照片的双去马赛克噪声参数，按 dcraw 请求区分；换照片或重新解包时清空。
     std::vector<std::pair<DualNoiseKey, dual_demosaic::NoiseParams>> dualNoise_;
@@ -2221,6 +2400,11 @@ bool RAWProcessor::supportsHDRCameraProfile(const HDRCameraProfile& profile) con
     return pImpl_->supportsHDRCameraProfile(profile);
 }
 
+bool RAWProcessor::supportsCameraInputProfile(const CameraInputProfile& profile,
+                                              CameraInputProfileError* reason) const {
+    return pImpl_->supportsCameraInputProfile(profile, reason);
+}
+
 ErrorCode RAWProcessor::unpackInspectedCameraHDR() {
     return pImpl_->unpackInspectedCameraHDR();
 }
@@ -2286,6 +2470,20 @@ bool RAWProcessor::computeTemperatureWhiteBalanceMultipliers(float temperature, 
     return pImpl_->computeTemperatureWhiteBalanceMultipliers(temperature, tint, multipliers);
 }
 
+bool RAWProcessor::computeTemperatureWhiteBalanceMultipliers(float temperature, float tint, float multipliers[3],
+                                                             const CameraInputProfile* inputProfile) const {
+    if (!inputProfile) {
+        return computeTemperatureWhiteBalanceMultipliers(temperature, tint, multipliers);
+    }
+    if (!multipliers) return false;
+    float mul4[4]{};
+    if (!computeInputProfileWhiteBalance(*inputProfile, temperature, tint, mul4)) return false;
+    multipliers[0] = mul4[0];
+    multipliers[1] = mul4[1];
+    multipliers[2] = mul4[2];
+    return true;
+}
+
 bool RAWProcessor::getLastAppliedWhiteBalanceMultipliers(float multipliers[3]) const {
     return pImpl_->getLastAppliedWhiteBalanceMultipliers(multipliers);
 }
@@ -2326,6 +2524,7 @@ ErrorCode RAWProcessor::readLensMetadata(const std::string& filepath, LensMetada
 LensCorrectionReport RAWProcessor::getLensCorrectionReport() const { return pImpl_->getLensCorrectionReport(); }
 RAWCaptureSharpeningReport RAWProcessor::getCaptureSharpeningReport() const { return pImpl_->getCaptureSharpeningReport(); }
 RAWDualDemosaicReport RAWProcessor::getDualDemosaicReport() const { return pImpl_->getDualDemosaicReport(); }
+RAWInputProfileReport RAWProcessor::getInputProfileReport() const { return pImpl_->getInputProfileReport(); }
 
 bool RAWProcessor::getCameraColorMatrix(float matrix[3][3]) const {
     return pImpl_->getCameraColorMatrix(matrix);
