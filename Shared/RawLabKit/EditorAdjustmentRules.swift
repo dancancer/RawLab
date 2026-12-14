@@ -371,7 +371,7 @@ public enum EditorAdjustmentRules {
             }
             if context.requireCameraWhiteBalanceForColorReset {
                 var neutral = self.defaults(context)
-                neutral.processing = settings.processing; neutral.rawDetail = settings.rawDetail; neutral.x3fMode = settings.x3fMode
+                neutral.processing = settings.processing; neutral.rawDetail = settings.rawDetail; neutral.inputProfile = settings.inputProfile; neutral.x3fMode = settings.x3fMode
                 neutral.hdr = settings.hdr; neutral.proRAWDecodeVersion = settings.proRAWDecodeVersion
                 return keepingAnalog(neutral)
             }
@@ -625,6 +625,33 @@ public extension EditorAdjustmentRules {
             sourceSupportsRawDetail: sourceSupportsRawDetail,
             isCameraRawHDR: isCameraRawHDR
         ) && !settings.activeAIDenoise && !locked
+    }
+
+    /// WP4 相机输入配置仅对 SDR 普通三色 RAW（Bayer/X-Trans）且处理版本 v4 显示；
+    /// 光栅图、X3F、HDR 编辑及非 v4 照片不显示。
+    static func showsCameraInputProfileControls(
+        isRawSource: Bool,
+        isX3fSource: Bool,
+        settings: Adjustments,
+        sourceSupportsInputProfile: Bool = true
+    ) -> Bool {
+        isRawSource && !isX3fSource && !settings.isHDREditing &&
+            settings.processing == .v4 && sourceSupportsInputProfile
+    }
+
+    static func canEditCameraInputProfile(
+        isRawSource: Bool,
+        isX3fSource: Bool,
+        settings: Adjustments,
+        locked: Bool,
+        sourceSupportsInputProfile: Bool = true
+    ) -> Bool {
+        showsCameraInputProfileControls(
+            isRawSource: isRawSource,
+            isX3fSource: isX3fSource,
+            settings: settings,
+            sourceSupportsInputProfile: sourceSupportsInputProfile
+        ) && !locked
     }
 }
 

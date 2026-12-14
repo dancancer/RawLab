@@ -691,6 +691,88 @@ struct EditorView: View {
         }
     }
 
+    private var cameraInputProfileSelectionLabel: String {
+        guard let ip = model.settings.inputProfile else {
+            return L10n.text("内嵌矩阵")
+        }
+        switch ip.source {
+        case .dngEmbedded:
+            return String(format: L10n.text("DNG 内嵌：%@"), ip.displayName)
+        case .dcpFile:
+            return ip.displayName
+        }
+    }
+
+    @ViewBuilder
+    private var cameraInputProfileControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(L10n.text("相机输入配置"))
+                Spacer(minLength: 8)
+                Menu(cameraInputProfileSelectionLabel) {
+                    Button(L10n.text("内嵌矩阵"), action: model.selectEmbeddedMatrixInputProfile)
+                    if !model.dngEmbeddedProfiles.isEmpty {
+                        Divider()
+                        ForEach(model.dngEmbeddedProfiles) { entry in
+                            Button(String(format: L10n.text("DNG 内嵌：%@"), entry.displayName)) {
+                                model.selectDngEmbeddedInputProfile(index: entry.dngProfileIndex)
+                            }
+                        }
+                    }
+                    if !model.importedInputProfiles.isEmpty {
+                        Divider()
+                        ForEach(model.importedInputProfiles) { record in
+                            Button(record.displayName) {
+                                model.selectImportedInputProfile(record)
+                            }
+                        }
+                    }
+                    Divider()
+                    Button(L10n.text("导入 DCP…"), action: model.importCameraInputProfilePanel)
+                }
+                .disabled(!model.canEditCameraInputProfile)
+                .accessibilityIdentifier("processing.inputProfile.picker")
+            }
+
+            if model.inputProfileMissing {
+                Text(L10n.text("相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。"))
+                    .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("processing.inputProfile.missing")
+                HStack(spacing: 8) {
+                    Button(L10n.text("重新导入 DCP…"), action: model.importCameraInputProfilePanel)
+                        .disabled(!model.canEditCameraInputProfile)
+                    Button(L10n.text("改用内嵌矩阵"), action: model.selectEmbeddedMatrixInputProfile)
+                        .disabled(!model.canEditCameraInputProfile)
+                }
+            } else if let ip = model.settings.inputProfile {
+                Toggle(L10n.text("基础表（HueSatMap）"),
+                       isOn: Binding(get: { ip.hueSatMap }, set: model.setInputProfileHueSatMap))
+                    .disabled(!model.canEditCameraInputProfile)
+                    .accessibilityIdentifier("processing.inputProfile.hueSatMap")
+                Toggle(L10n.text("外观表（LookTable）"),
+                       isOn: Binding(get: { ip.lookTable }, set: model.setInputProfileLookTable))
+                    .disabled(!model.canEditCameraInputProfile)
+                    .accessibilityIdentifier("processing.inputProfile.lookTable")
+                Toggle(L10n.text("DCP 色调曲线"),
+                       isOn: Binding(get: { ip.toneCurve }, set: model.setInputProfileToneCurve))
+                    .disabled(!model.canEditCameraInputProfile)
+                    .accessibilityIdentifier("processing.inputProfile.toneCurve")
+                Text(L10n.text("开启后将与 RawLab 显示曲线叠加，观感更接近 Adobe。"))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("processing.inputProfile.toneCurve.caption")
+            }
+
+            if let errorMessage = model.inputProfileError {
+                Text(errorMessage)
+                    .font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("processing.inputProfile.error")
+            }
+        }
+        .onAppear { model.refreshInputProfileOptions() }
+        .onChange(of: model.sourceRevision) { _, _ in model.refreshInputProfileOptions() }
+        .onChange(of: model.settings.inputProfile) { _, _ in model.refreshInputProfileStatus() }
+    }
+
     private var processingSettings: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -713,6 +795,9 @@ struct EditorView: View {
                     Text(activeLookName)
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     processingVersionAndDetailControls
+                    if model.showsCameraInputProfileControls {
+                        cameraInputProfileControls
+                    }
                     if let status = model.processingMigrationStatus {
                         Text(L10n.text(status)).font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

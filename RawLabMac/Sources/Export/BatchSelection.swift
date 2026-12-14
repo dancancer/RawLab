@@ -129,6 +129,16 @@ struct MacCollectionExportPreparation {
             }
             let look = state.settings.hdr!.lookSettings
             guard look.assetIsAvailable() else { throw AdjustmentTransferError.missingLook(look.name ?? "HDR LUT") }
+        } else if state.settings.processing.version == 4,
+                  let inputProfile = state.settings.inputProfile,
+                  inputProfile.source == .dcpFile {
+            do {
+                try CameraInputProfileLibrary.verifiedURL(for: inputProfile)
+            } catch CameraInputProfileLibrary.LookupError.hashMismatch {
+                throw RenderError.failed(L10n.text("相机输入配置文件内容已变更或校验失败，请重新导入。"))
+            } catch {
+                throw RenderError.failed(L10n.text("找不到已导入的相机输入配置文件，请重新导入。"))
+            }
         }
         if state.settings.activeAIDenoise {
             try RenderEngine.validateAIInput(photo.url, settings: state.settings)

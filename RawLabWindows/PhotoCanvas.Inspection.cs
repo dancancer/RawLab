@@ -12,8 +12,10 @@ public sealed partial class PhotoCanvas
     private bool inspectionPinMode;
     private bool pendingInspectionPin;
     private bool inspectionOverlayActive;
+    private bool isNeutralOrReferencePane;
     private IReadOnlyList<(int Index, double X, double Y, bool Selected)> inspectionMarkers = [];
     private Point? inspectionLivePoint;
+    private FocusPointProjection? focusPointProjection;
 
     public event Action<Point?>? InspectionHoverChanged;
     public event Action<Point>? InspectionPinRequested;
@@ -52,6 +54,39 @@ public sealed partial class PhotoCanvas
             DrawInspectionAnchors();
         }
     }
+
+    public bool IsNeutralOrReferencePane
+    {
+        get => isNeutralOrReferencePane;
+        set
+        {
+            if (isNeutralOrReferencePane == value) return;
+            isNeutralOrReferencePane = value;
+            DrawInspectionAnchors();
+        }
+    }
+
+    internal FocusPointProjection? FocusPointProjectionForTests => focusPointProjection;
+    internal DrawingGroup? InspectionDrawingForTests => VisualTreeHelper.GetDrawing(inspectionDrawing);
+
+    public void SetFocusPointProjection(FocusPointProjection? projection)
+    {
+        if (focusPointProjection == projection) return;
+        focusPointProjection = projection;
+        DrawInspectionAnchors();
+    }
+
+    private bool ShouldDrawFocusPoint() =>
+        !isNeutralOrReferencePane &&
+        !showingBefore &&
+        !comparisonEnabled &&
+        !GeometryEditing &&
+        !inspectionOverlayActive &&
+        image != null &&
+        !ImageBounds.IsEmpty &&
+        ImageBounds.Width > 0 &&
+        ImageBounds.Height > 0 &&
+        focusPointProjection is { Visible: true };
 
     public void SetInspectionMarkers(IReadOnlyList<(int Index, double X, double Y, bool Selected)> markers)
     {
@@ -136,12 +171,42 @@ public sealed partial class PhotoCanvas
             rect.Intersect(VisibleImageBounds);
             if (!rect.IsEmpty) yield return rect;
         }
+        if (ShouldDrawFocusPoint() && focusPointProjection is { } fp && !VisibleImageBounds.IsEmpty)
+        {
+            var cx = ImageBounds.X + fp.NormX * ImageBounds.Width;
+            var cy = ImageBounds.Y + fp.NormY * ImageBounds.Height;
+            if (double.IsFinite(cx) && double.IsFinite(cy))
+            {
+                Rect fpRect;
+                if (fp.HasBox && fp.NormWidth > 0 && fp.NormHeight > 0)
+                {
+                    var w = Math.Max(14.0, fp.NormWidth * ImageBounds.Width);
+                    var h = Math.Max(14.0, fp.NormHeight * ImageBounds.Height);
+                    fpRect = new Rect(cx - w * 0.5 - 3.0, cy - h * 0.5 - 3.0, w + 6.0, h + 6.0);
+                }
+                else
+                {
+                    fpRect = new Rect(cx - 14.0, cy - 14.0, 28.0, 28.0);
+                }
+                fpRect.Intersect(VisibleImageBounds);
+                if (!fpRect.IsEmpty) yield return fpRect;
+            }
+        }
     }
 
     private static readonly SolidColorBrush InspectionReticleHaloBrush = CreateFrozenInspectionBrush(Color.FromArgb(216, 0, 0, 0));
     private static readonly SolidColorBrush InspectionReticleStrokeBrush = CreateFrozenInspectionBrush(Color.FromRgb(255, 214, 10));
     private static readonly Pen InspectionReticleHaloPen = CreateFrozenInspectionPen(InspectionReticleHaloBrush, 3.0);
     private static readonly Pen InspectionReticleStrokePen = CreateFrozenInspectionPen(InspectionReticleStrokeBrush, 1.4);
+
+    // Distinct AF green (#3DEB73) matching Mac 2B, visually separated from yellow (#FFD60A) live-sampling reticle.
+    private static readonly SolidColorBrush FocusPointHaloBrush = CreateFrozenInspectionBrush(Color.FromArgb(184, 0, 0, 0));
+    private static readonly SolidColorBrush FocusPointStrokeBrush = CreateFrozenInspectionBrush(Color.FromRgb(61, 235, 115));
+    private static readonly SolidColorBrush FocusPointBoxStrokeBrush = CreateFrozenInspectionBrush(Color.FromArgb(166, 61, 235, 115));
+    private static readonly Pen FocusPointBoxHaloPen = CreateFrozenInspectionPen(FocusPointHaloBrush, 2.5, PenLineCap.Square);
+    private static readonly Pen FocusPointBoxStrokePen = CreateFrozenInspectionPen(FocusPointBoxStrokeBrush, 1.0, PenLineCap.Square);
+    private static readonly Pen FocusPointBracketHaloPen = CreateFrozenInspectionPen(FocusPointHaloBrush, 3.5, PenLineCap.Round);
+    private static readonly Pen FocusPointBracketStrokePen = CreateFrozenInspectionPen(FocusPointStrokeBrush, 1.75, PenLineCap.Round);
 
     private static SolidColorBrush CreateFrozenInspectionBrush(Color color)
     {
@@ -150,15 +215,90 @@ public sealed partial class PhotoCanvas
         return brush;
     }
 
-    private static Pen CreateFrozenInspectionPen(Brush brush, double thickness)
+    private static Pen CreateFrozenInspectionPen(Brush brush, double thickness, PenLineCap cap = PenLineCap.Round)
     {
         var pen = new Pen(brush, thickness)
         {
-            StartLineCap = PenLineCap.Round,
-            EndLineCap = PenLineCap.Round
+            StartLineCap = cap,
+            EndLineCap = cap
         };
         pen.Freeze();
         return pen;
+    }
+
+    private static StreamGeometry BuildFocusBracketsGeometry(Rect rect, double leg, double cx, double cy, double crossHalf)
+    {
+        var geometry = new StreamGeometry();
+        using (var ctx = geometry.Open())
+        {
+            // Top-left
+            ctx.BeginFigure(new Point(rect.Left, rect.Top + leg), false, false);
+            ctx.LineTo(new Point(rect.Left, rect.Top), true, false);
+            ctx.LineTo(new Point(rect.Left + leg, rect.Top), true, false);
+            // Top-right
+            ctx.BeginFigure(new Point(rect.Right - leg, rect.Top), false, false);
+            ctx.LineTo(new Point(rect.Right, rect.Top), true, false);
+            ctx.LineTo(new Point(rect.Right, rect.Top + leg), true, false);
+            // Bottom-right
+            ctx.BeginFigure(new Point(rect.Right, rect.Bottom - leg), false, false);
+            ctx.LineTo(new Point(rect.Right, rect.Bottom), true, false);
+            ctx.LineTo(new Point(rect.Right - leg, rect.Bottom), true, false);
+            // Bottom-left
+            ctx.BeginFigure(new Point(rect.Left + leg, rect.Bottom), false, false);
+            ctx.LineTo(new Point(rect.Left, rect.Bottom), true, false);
+            ctx.LineTo(new Point(rect.Left, rect.Bottom - leg), true, false);
+            // Center crosshair
+            ctx.BeginFigure(new Point(cx - crossHalf, cy), false, false);
+            ctx.LineTo(new Point(cx + crossHalf, cy), true, false);
+            ctx.BeginFigure(new Point(cx, cy - crossHalf), false, false);
+            ctx.LineTo(new Point(cx, cy + crossHalf), true, false);
+        }
+        geometry.Freeze();
+        return geometry;
+    }
+
+    private void DrawFocusPointOverlay(DrawingContext dc)
+    {
+        if (!ShouldDrawFocusPoint() || focusPointProjection is not { } fp)
+            return;
+
+        var cx = ImageBounds.X + fp.NormX * ImageBounds.Width;
+        var cy = ImageBounds.Y + fp.NormY * ImageBounds.Height;
+        if (!double.IsFinite(cx) || !double.IsFinite(cy))
+            return;
+
+        dc.PushClip(new RectangleGeometry(ImageBounds));
+        try
+        {
+            if (fp.HasBox && fp.NormWidth > 0 && fp.NormHeight > 0)
+            {
+                var w = Math.Max(14.0, fp.NormWidth * ImageBounds.Width);
+                var h = Math.Max(14.0, fp.NormHeight * ImageBounds.Height);
+                var rect = new Rect(cx - w * 0.5, cy - h * 0.5, w, h);
+                var corner = Math.Max(4.0, Math.Min(14.0, Math.Min(w, h) * 0.28));
+
+                dc.DrawRectangle(null, FocusPointBoxHaloPen, rect);
+                dc.DrawRectangle(null, FocusPointBoxStrokePen, rect);
+
+                var crossHalf = Math.Min(4.0, Math.Min(w, h) * 0.2);
+                var brackets = BuildFocusBracketsGeometry(rect, corner, cx, cy, crossHalf);
+                dc.DrawGeometry(null, FocusPointBracketHaloPen, brackets);
+                dc.DrawGeometry(null, FocusPointBracketStrokePen, brackets);
+            }
+            else
+            {
+                const double side = 22.0;
+                var rect = new Rect(cx - side * 0.5, cy - side * 0.5, side, side);
+                var reticle = BuildFocusBracketsGeometry(rect, 6.0, cx, cy, 5.0);
+                dc.DrawGeometry(null, FocusPointBracketHaloPen, reticle);
+                dc.DrawGeometry(null, FocusPointBracketStrokePen, reticle);
+                dc.DrawEllipse(FocusPointStrokeBrush, null, new Point(cx, cy), 1.75, 1.75);
+            }
+        }
+        finally
+        {
+            dc.Pop();
+        }
     }
 
     private void DrawInspectionAnchors()
@@ -166,6 +306,8 @@ public sealed partial class PhotoCanvas
         using var dc = inspectionDrawing.RenderOpen();
         if (GeometryEditing || inspectionOverlayActive || image == null || ImageBounds.IsEmpty)
             return;
+
+        DrawFocusPointOverlay(dc);
 
         if (inspectionMonitorEnabled && inspectionLivePoint is { } lp)
         {

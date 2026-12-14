@@ -156,6 +156,12 @@ extension ContentView {
                     Button(L10n.text("清除锚点")) { coordinator.inspection.clearAnchors() }
                         .disabled(coordinator.inspection.anchors.isEmpty)
                         .accessibilityIdentifier("inspection.clearAnchors.menu")
+                    Toggle(L10n.text("显示对焦点"), isOn: Binding(
+                        get: { coordinator.inspection.focusPointOverlayEnabled },
+                        set: { setFocusPointOverlayEnabled($0) }
+                    ))
+                        .disabled(!viewModel.hasImage || geometrySelected)
+                        .accessibilityIdentifier("editor.inspection.focusPoint")
                     Button {
                         coordinator.inspection.toggleNeutralGray50()
                     } label: {
@@ -475,6 +481,7 @@ extension ContentView {
                           inspectionProbeEnabled: !geometrySelected && !localMasksSelected && !spotHealSelected && !hslTargetActive && !curveTargetActive && !wbProbeActive && !pointColorEyedropperActive && coordinator.inspection.monitorEnabled,
                           inspectionPoint: coordinator.inspection.liveOutputPoint,
                           inspectionAnchors: inspectionMarkerPoints,
+                          focusPointProjection: activeFocusPointProjection,
                           onInspectionPointChange: { pt in
                               if coordinator.inspection.liveOutputPoint != pt {
                                   coordinator.inspection.liveOutputPoint = pt

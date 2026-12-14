@@ -37,6 +37,7 @@ struct MacNeutralReferenceKey: Equatable {
     let source: MacReferenceSource
     let processing: ProcessingIdentity
     let rawDetail: Bool
+    let inputProfile: CameraInputProfileSettings?
     let x3fMode: X3fMode
     let geometry: GeometrySettings
     let lens: LensCorrectionSettings
@@ -48,6 +49,7 @@ struct MacNeutralReferenceKey: Equatable {
 
     init(source: MacReferenceSource, settings: Adjustments, edge: Int?) {
         self.source = source; processing = settings.processing; rawDetail = settings.rawDetail
+        inputProfile = settings.inputProfile
         x3fMode = settings.x3fMode
         geometry = settings.geometrySettings; lens = settings.lensSettings; self.edge = edge
         hdrMode=settings.hdr?.mode; hdrVersion=settings.hdr?.processingVersion
@@ -56,6 +58,7 @@ struct MacNeutralReferenceKey: Equatable {
     }
     func canServe(_ requested: MacNeutralReferenceKey, fullResolution: Bool) -> Bool {
         source == requested.source && processing == requested.processing && rawDetail == requested.rawDetail &&
+            inputProfile == requested.inputProfile &&
             x3fMode == requested.x3fMode &&
             geometry == requested.geometry && lens == requested.lens &&
             hdrMode == requested.hdrMode && hdrVersion == requested.hdrVersion && hdrCamera == requested.hdrCamera && proRAWDecodeVersion == requested.proRAWDecodeVersion &&

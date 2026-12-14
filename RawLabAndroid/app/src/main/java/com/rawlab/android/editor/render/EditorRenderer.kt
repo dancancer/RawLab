@@ -721,6 +721,7 @@ internal class EditorRenderer(
     }
 
     private var processor: RenderEngine? = null
+    @Volatile private var activeSessionHandle: Long = 0L
     private data class ReferenceFrame(val bitmap: Bitmap, val histogram: RgbHistogram?)
     private var original: Pair<NeutralSourceKey, ReferenceFrame>? = null
     private var originalAspect = 1f
@@ -749,9 +750,12 @@ internal class EditorRenderer(
     private var hdrSourceRawDetail: Boolean = true
     @Volatile private var closed = false
 
+    fun sessionHandle(): Long = if (closed) 0L else activeSessionHandle
+
     fun close() = synchronized(storage) {
         if (closed) return
         closed = true
+        activeSessionHandle = 0L
         releaseDecodedRaster()
         hdrBridge.clearCache()
         processor?.close()
@@ -768,7 +772,10 @@ internal class EditorRenderer(
         processor?.releaseRasterCache(); releaseHDRSource()
     }
 
-    private fun engine(): RenderEngine = processor ?: engineFactory().also { processor = it }
+    private fun engine(): RenderEngine = processor ?: engineFactory().also {
+        processor = it
+        activeSessionHandle = it.sessionHandle()
+    }
 
     fun renderRecipeThumbnail(
         photo: ImportedPhoto,

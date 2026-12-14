@@ -217,6 +217,73 @@ func runIOSInspectionSuite() throws {
     InspectionSamplerCache.shared.clear()
     check(InspectionOverlayRenderer.shared.entryCount == 0 && InspectionSamplerCache.shared.entryCount == 0,
           "second clear() leaves caches empty")
+
+    // 5. Transient focus point state, cache clearing, and honest unavailable status keys (LibRaw-free)
+    check(!coordinator.inspection.focusPointOverlayEnabled,
+          "iOS coordinator focusPointOverlayEnabled starts false")
+    check(coordinator.focusPointInfo == nil && coordinator.focusPointSourceRevision == nil && !coordinator.focusPointLoading,
+          "iOS coordinator focusPoint cache starts empty")
+    coordinator.inspection.focusPointOverlayEnabled = true
+    let rev = UUID()
+    let prevGen = coordinator.focusPointGeneration
+    coordinator.focusPointSourceRevision = rev
+    coordinator.focusPointLoading = true
+    coordinator.focusPointInfo = FocusPointInfo(
+        available: true,
+        status: .available,
+        source: .exifSubjectArea,
+        focusMode: .auto,
+        orientedSourceWidth: 4000,
+        orientedSourceHeight: 3000,
+        normX: 0.5,
+        normY: 0.4,
+        normWidth: 0.1,
+        normHeight: 0.1,
+        hasBox: true
+    )
+    check(coordinator.focusPointInfo?.available == true && coordinator.focusPointSourceRevision == rev,
+          "iOS coordinator holds transient FocusPointInfo for active sourceRevision")
+
+    coordinator.clearFocusPointCache()
+    check(coordinator.focusPointInfo == nil && coordinator.focusPointSourceRevision == nil &&
+          !coordinator.focusPointLoading && coordinator.focusPointGeneration == prevGen &+ 1,
+          "clearFocusPointCache clears cached info, revision, loading flag, and advances generation")
+
+    coordinator.inspection.focusPointOverlayEnabled = true
+    coordinator.focusPointSourceRevision = rev
+    coordinator.focusPointInfo = FocusPointInfo(available: false, status: .manualFocus, source: .none, focusMode: .manual)
+    let genBeforeReset = coordinator.focusPointGeneration
+    coordinator.resetForNewSource()
+    check(!coordinator.inspection.focusPointOverlayEnabled &&
+          coordinator.focusPointInfo == nil &&
+          coordinator.focusPointSourceRevision == nil &&
+          !coordinator.focusPointLoading &&
+          coordinator.focusPointGeneration == genBeforeReset &+ 1,
+          "resetForNewSource clears focusPointOverlayEnabled and transient focus point cache")
+
+    check(FocusPointStatus.available.unavailableReasonKey == nil, "Available status has nil unavailable key")
+    check(FocusPointStatus.manualFocus.unavailableReasonKey == "对焦点不可用：手动对焦", "Manual focus key")
+    check(FocusPointStatus.noAfMetadata.unavailableReasonKey == "对焦点不可用：无对焦元数据", "No AF metadata key")
+    check(FocusPointStatus.unsupportedFormat.unavailableReasonKey == "对焦点不可用：暂不支持该机型的对焦点格式", "Unsupported format key")
+    check(FocusPointStatus.outsideCrop.unavailableReasonKey == "对焦点已位于裁切区域外", "Outside crop key")
+    check(FocusPointStatus.notRaw.unavailableReasonKey == "仅 RAW 照片支持对焦点显示", "Not RAW key")
+    check(FocusPointStatus.unavailable.unavailableReasonKey == "对焦点不可用", "Generic unavailable key")
+
+    let boxProj = FocusPointProjection(visible: true, hasBox: true, normX: 0.5, normY: 0.4, normWidth: 0.2, normHeight: 0.1)
+    let rect = boxProj.normRect
+    check(rect != nil &&
+          abs(rect!.origin.x - 0.4) < 1e-9 &&
+          abs(rect!.origin.y - 0.35) < 1e-9 &&
+          abs(rect!.size.width - 0.2) < 1e-9 &&
+          abs(rect!.size.height - 0.1) < 1e-9,
+          "FocusPointProjection computes centered normRect when hasBox is true")
+    let ptProj = FocusPointProjection(visible: true, hasBox: false, normX: 0.5, normY: 0.4)
+    check(ptProj.normRect == nil, "FocusPointProjection returns nil normRect when hasBox is false")
+
+    coordinator.inspection.focusPointOverlayEnabled = true
+    let stateWithFocusEnabled = try encoder.encode(PhotoEditState(settings: raw, filmID: "VELVIA", updatedAt: fixedDate))
+    check(stateWithFocusEnabled == baseStateBytes,
+          "iOS PhotoEditState remains byte-identical when focusPointOverlayEnabled is true")
 }
 
 @main

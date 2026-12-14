@@ -37,6 +37,7 @@ struct ZoomablePhoto: UIViewRepresentable {
     var inspectionProbeEnabled: Bool = false
     var inspectionPoint: CGPoint? = nil
     var inspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = []
+    var focusPointProjection: FocusPointProjection? = nil
     var onInspectionPointChange: ((CGPoint) -> Void)? = nil
     var localMaskOverlayImage: UIImage? = nil
     var maskToolInput: MaskCanvasToolInput? = nil
@@ -62,6 +63,7 @@ struct ZoomablePhoto: UIViewRepresentable {
          inspectionProbeEnabled: Bool = false,
          inspectionPoint: CGPoint? = nil,
          inspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = [],
+         focusPointProjection: FocusPointProjection? = nil,
          onInspectionPointChange: ((CGPoint) -> Void)? = nil,
          localMaskOverlayImage: UIImage? = nil,
          maskToolInput: MaskCanvasToolInput? = nil,
@@ -96,6 +98,7 @@ struct ZoomablePhoto: UIViewRepresentable {
         self.inspectionProbeEnabled = inspectionProbeEnabled
         self.inspectionPoint = inspectionPoint
         self.inspectionAnchors = inspectionAnchors
+        self.focusPointProjection = focusPointProjection
         self.onInspectionPointChange = onInspectionPointChange
         self.localMaskOverlayImage = localMaskOverlayImage
         self.maskToolInput = maskToolInput
@@ -145,7 +148,8 @@ struct ZoomablePhoto: UIViewRepresentable {
                        activeLabel: activeLabel,
                        isReferenceComparison: isReferenceComparison,
                        referenceInspectionAnchors: referenceInspectionAnchors,
-                       referenceInspectionPoint: referenceInspectionPoint)
+                       referenceInspectionPoint: referenceInspectionPoint,
+                       focusPointProjection: focusPointProjection)
     }
 }
 
@@ -174,6 +178,7 @@ final class PhotoCanvasView: UIView {
     private let inspectionRecognizer = PhotoHSLTargetRecognizer()
     let maskToolRecognizer = PhotoMaskToolRecognizer()
     private let maskCanvasOverlayView = MaskOverlayCanvasView()
+    private let focusPointOverlay = FocusPointOverlayView()
     private let sampleLoupe = PhotoSampleLoupe(frame: CGRect(x: 0, y: 0, width: 88, height: 88))
     private let sampleMarker = UIView()
     private let inspectionCrosshair = InspectionReticleView()
@@ -186,6 +191,7 @@ final class PhotoCanvasView: UIView {
     private var referenceInspectionPoint: CGPoint?
     private var inspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = []
     private var referenceInspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = []
+    private var focusPointProjection: FocusPointProjection?
     private var isReferenceComparison = false
     private var maskToolInput: MaskCanvasToolInput?
     private var maskRenderState: MaskCanvasRenderOverlayState = .init()
@@ -322,6 +328,10 @@ final class PhotoCanvasView: UIView {
         afterLabel.accessibilityIdentifier = "editor.compare.after"
         addSubview(divider)
         addSubview(maskCanvasOverlayView)
+        focusPointOverlay.isHidden = true
+        focusPointOverlay.isUserInteractionEnabled = false
+        focusPointOverlay.accessibilityIdentifier = "editor.focusPoint.overlay"
+        insertSubview(focusPointOverlay, belowSubview: beforeLabel)
         addSubview(inspectionCrosshair)
         addSubview(referenceInspectionCrosshair)
         inspectionPinLabels.forEach { addSubview($0) }
@@ -400,7 +410,8 @@ final class PhotoCanvasView: UIView {
                    activeLabel: String? = nil,
                    isReferenceComparison: Bool = false,
                    referenceInspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = [],
-                   referenceInspectionPoint: CGPoint? = nil) {
+                   referenceInspectionPoint: CGPoint? = nil,
+                   focusPointProjection: FocusPointProjection? = nil) {
         let externalViewportChange = viewport != self.viewport && viewport != self.lastPublishedViewport
         if self.hslTarget?.scope != hslTarget?.scope || !interactionEnabled || isDraft || externalViewportChange {
             cancelTargetInput()
@@ -506,6 +517,7 @@ final class PhotoCanvasView: UIView {
             || self.referenceInspectionPoint != referenceInspectionPoint
             || anchorsChanged
             || refAnchorsChanged
+            || self.focusPointProjection != focusPointProjection
             || self.maskRenderState != maskRenderState
             || self.localMaskOverlayImage !== localMaskOverlayImage
             || result.imageView.image !== nextResultImage
@@ -529,6 +541,7 @@ final class PhotoCanvasView: UIView {
         self.referenceInspectionPoint = referenceInspectionPoint
         self.inspectionAnchors = inspectionAnchors
         self.referenceInspectionAnchors = referenceInspectionAnchors
+        self.focusPointProjection = focusPointProjection
         self.isReferenceComparison = isReferenceComparison
         inspectionRecognizer.isEnabled = self.inspectionProbeEnabled
         self.state = displayState
@@ -789,6 +802,45 @@ final class PhotoCanvasView: UIView {
             maskCanvasOverlayView.imageRect = imageRect
             maskCanvasOverlayView.renderState = maskRenderState
             maskCanvasOverlayView.setNeedsDisplay()
+        }
+        let showFocusPoint = !isDraft &&
+            inspectionOverlay != .neutralGray50 &&
+            !state.holdingBefore &&
+            !imageRect.isEmpty &&
+            !resultRect.isEmpty &&
+            (focusPointProjection?.visible == true) &&
+            (focusPointProjection?.normX.isFinite == true) &&
+            (focusPointProjection?.normY.isFinite == true)
+        if showFocusPoint, let projection = focusPointProjection {
+            let clipRect: CGRect
+            if state.enabled && state.preferredMode == .wipe {
+                let splitX = imageRect.minX + imageRect.width * state.split
+                let activeHalf = CGRect(
+                    x: splitX,
+                    y: imageRect.minY,
+                    width: max(0, imageRect.maxX - splitX),
+                    height: imageRect.height
+                )
+                clipRect = resultRect.intersection(activeHalf)
+            } else {
+                clipRect = resultRect
+            }
+            if clipRect.isNull || clipRect.isEmpty {
+                focusPointOverlay.isHidden = true
+            } else {
+                focusPointOverlay.isHidden = false
+                focusPointOverlay.frame = clipRect
+                focusPointOverlay.imageBounds = CGRect(
+                    x: imageRect.minX - clipRect.minX,
+                    y: imageRect.minY - clipRect.minY,
+                    width: imageRect.width,
+                    height: imageRect.height
+                )
+                focusPointOverlay.projection = projection
+                focusPointOverlay.setNeedsDisplay()
+            }
+        } else {
+            focusPointOverlay.isHidden = true
         }
     }
 
@@ -2017,5 +2069,134 @@ private final class InspectionReticleView: UIView {
             height: dotRadius * 2
         ))
         ctx.restoreGState()
+    }
+}
+
+private final class FocusPointOverlayView: UIView {
+    var projection: FocusPointProjection?
+    var imageBounds: CGRect = .zero
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        configureView()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        configureView()
+    }
+
+    private func configureView() {
+        isOpaque = false
+        backgroundColor = .clear
+        clipsToBounds = true
+        contentScaleFactor = UIScreen.main.scale
+        isUserInteractionEnabled = false
+        contentMode = .redraw
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext(),
+              let projection,
+              projection.visible,
+              imageBounds.width > 0,
+              imageBounds.height > 0 else { return }
+        let cx = imageBounds.minX + CGFloat(projection.normX) * imageBounds.width
+        let cy = imageBounds.minY + CGFloat(projection.normY) * imageBounds.height
+        guard cx.isFinite, cy.isFinite else { return }
+
+        let afColor = UIColor(red: 0.24, green: 0.92, blue: 0.45, alpha: 1.0)
+        let haloColor = UIColor.black.withAlphaComponent(0.72)
+
+        func addCornerBrackets(to path: CGMutablePath, rect: CGRect, leg: CGFloat) {
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY + leg))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.minX + leg, y: rect.minY))
+
+            path.move(to: CGPoint(x: rect.maxX - leg, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + leg))
+
+            path.move(to: CGPoint(x: rect.maxX, y: rect.maxY - leg))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.maxX - leg, y: rect.maxY))
+
+            path.move(to: CGPoint(x: rect.minX + leg, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - leg))
+        }
+
+        if projection.hasBox, projection.normWidth > 0, projection.normHeight > 0 {
+            let w = max(14, CGFloat(projection.normWidth) * imageBounds.width)
+            let h = max(14, CGFloat(projection.normHeight) * imageBounds.height)
+            let boxRect = CGRect(x: cx - w * 0.5, y: cy - h * 0.5, width: w, height: h)
+            let corner = max(4, min(14, min(w, h) * 0.28))
+
+            ctx.saveGState()
+            ctx.setStrokeColor(haloColor.cgColor)
+            ctx.setLineWidth(2.5)
+            ctx.stroke(boxRect)
+            ctx.setStrokeColor(afColor.withAlphaComponent(0.65).cgColor)
+            ctx.setLineWidth(1.0)
+            ctx.stroke(boxRect)
+            ctx.restoreGState()
+
+            let brackets = CGMutablePath()
+            addCornerBrackets(to: brackets, rect: boxRect, leg: corner)
+            let crossHalf = min(4.0, min(w, h) * 0.2)
+            brackets.move(to: CGPoint(x: cx - crossHalf, y: cy))
+            brackets.addLine(to: CGPoint(x: cx + crossHalf, y: cy))
+            brackets.move(to: CGPoint(x: cx, y: cy - crossHalf))
+            brackets.addLine(to: CGPoint(x: cx, y: cy + crossHalf))
+
+            ctx.saveGState()
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.setStrokeColor(haloColor.cgColor)
+            ctx.setLineWidth(3.5)
+            ctx.addPath(brackets)
+            ctx.strokePath()
+            ctx.restoreGState()
+
+            ctx.saveGState()
+            ctx.setLineCap(.butt)
+            ctx.setLineJoin(.miter)
+            ctx.setStrokeColor(afColor.cgColor)
+            ctx.setLineWidth(1.75)
+            ctx.addPath(brackets)
+            ctx.strokePath()
+            ctx.restoreGState()
+        } else {
+            let side: CGFloat = 22
+            let reticleRect = CGRect(x: cx - side * 0.5, y: cy - side * 0.5, width: side, height: side)
+            let reticle = CGMutablePath()
+            addCornerBrackets(to: reticle, rect: reticleRect, leg: 6)
+            reticle.move(to: CGPoint(x: cx - 5, y: cy))
+            reticle.addLine(to: CGPoint(x: cx + 5, y: cy))
+            reticle.move(to: CGPoint(x: cx, y: cy - 5))
+            reticle.addLine(to: CGPoint(x: cx, y: cy + 5))
+
+            ctx.saveGState()
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.setStrokeColor(haloColor.cgColor)
+            ctx.setLineWidth(3.5)
+            ctx.addPath(reticle)
+            ctx.strokePath()
+            ctx.restoreGState()
+
+            ctx.saveGState()
+            ctx.setLineCap(.butt)
+            ctx.setLineJoin(.miter)
+            ctx.setStrokeColor(afColor.cgColor)
+            ctx.setLineWidth(1.75)
+            ctx.addPath(reticle)
+            ctx.strokePath()
+
+            let dotRect = CGRect(x: cx - 1.75, y: cy - 1.75, width: 3.5, height: 3.5)
+            ctx.setFillColor(afColor.cgColor)
+            ctx.fillEllipse(in: dotRect)
+            ctx.restoreGState()
+        }
     }
 }
