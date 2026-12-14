@@ -1,4 +1,5 @@
 """Opt-in MCP/CLI parity checks using an explicit trusted CLI build."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -113,13 +114,14 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 capabilities = direct("--capabilities")
                 capabilities["recipe_versions"] = [
                     version for version in capabilities["recipe_versions"]
-                    if version in range(1, 25)
+                    if version in range(1, 26)
                 ]
                 capabilities["commands"] = [
                     command for command in capabilities["commands"]
                     if command in (
                         "capabilities", "validate_recipe", "info", "preview", "export",
-                        "analyze", "print_transfer", "import_xmp", "save_preset", "sync_photo_edit",
+                        "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
+                        "save_preset", "sync_photo_edit",
                         "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
                     )
                 ]
@@ -1398,3 +1400,133 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                         comp = struct.unpack(endian + "H", vraw[:2])[0]
                         break
                 self.assertEqual(comp, 5, "export_photo LZW TIFF must have TIFFTAG_COMPRESSION=5")
+
+    @staticmethod
+    def _build_synthetic_dcp(camera_model: str, profile_name: str) -> bytes:
+        cm1 = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        cm1_bytes = b"".join(struct.pack("<ii", int(round(v * 10000)), 10000) for v in cm1)
+        cam_bytes = camera_model.encode("utf-8") + b"\x00"
+        name_bytes = profile_name.encode("utf-8") + b"\x00"
+        entries = [
+            (50708, 2, len(cam_bytes), cam_bytes),
+            (50721, 10, 9, cm1_bytes),
+            (50778, 3, 1, struct.pack("<H", 21)),
+            (50936, 2, len(name_bytes), name_bytes),
+        ]
+        entries.sort(key=lambda item: item[0])
+        header_size = 8
+        ifd_size = 2 + len(entries) * 12 + 4
+        data_offset = header_size + ifd_size
+        ifd = bytearray(struct.pack("<H", len(entries)))
+        extra = bytearray()
+        for tag, typ, count, raw in entries:
+            if len(raw) <= 4:
+                val = raw + b"\x00" * (4 - len(raw))
+                ifd.extend(struct.pack("<HHI", tag, typ, count) + val)
+            else:
+                ifd.extend(struct.pack("<HHII", tag, typ, count, data_offset + len(extra)))
+                extra.extend(raw)
+                if len(extra) % 2:
+                    extra.append(0)
+        ifd.extend(struct.pack("<I", 0))
+        return b"II" + struct.pack("<HI", 0x4352, header_size) + bytes(ifd) + bytes(extra)
+
+    async def test_v25_camera_input_profile_tools_and_read_root(self):
+        with tempfile.TemporaryDirectory(prefix="rawlab-mcp-v25-") as directory, \
+             tempfile.TemporaryDirectory(prefix="rawlab-mcp-outside-") as outside_dir:
+            root = Path(directory).resolve()
+            outside = Path(outside_dir).resolve()
+            source = root / "bayer.dng"
+            shutil.copyfile(ROOT / "lutools/tests/fixtures/bayer-demosaic.dng", source)
+
+            dcp_bytes = self._build_synthetic_dcp("RawLab synthetic Bayer", "MCP Test Profile")
+            dcp_sha = hashlib.sha256(dcp_bytes).hexdigest()
+            dcp_inside = root / "profiles" / "camera.dcp"
+            dcp_inside.parent.mkdir(parents=True, exist_ok=True)
+            dcp_inside.write_bytes(dcp_bytes)
+
+            dcp_outside = outside / "outside.dcp"
+            dcp_outside.write_bytes(dcp_bytes)
+
+            params = StdioServerParameters(command=sys.executable, args=[
+                "-m", "rawlab_mcp", "--cli", CLI,
+                "--read-root", str(root), "--write-root", str(root),
+            ], env={**os.environ, "PYTHONPATH": str(ROOT / "tools/mcp/src")})
+
+            async with Client(params) as client:
+                caps = await client.call_tool("capabilities", {})
+                self.assertFalse(caps.is_error, str(caps))
+                self.assertIn(25, caps.structured_content["result"]["recipe_versions"])
+                self.assertEqual(caps.structured_content["result"]["camera_input_profile"]["recipe_min_version"], 25)
+
+                # 1. list_dng_embedded_profiles
+                listed = await client.call_tool("list_dng_embedded_profiles", {"dng_path": str(source)})
+                self.assertFalse(listed.is_error, str(listed))
+                self.assertGreaterEqual(len(listed.structured_content["result"]["profiles"]), 1)
+
+                # 2. probe_camera_input_profile (standalone + with matching raw + outside read_root rejection)
+                probed = await client.call_tool("probe_camera_input_profile", {"dcp_path": str(dcp_inside)})
+                self.assertFalse(probed.is_error, str(probed))
+                self.assertEqual(probed.structured_content["result"]["sha256"], dcp_sha)
+                self.assertEqual(probed.structured_content["result"]["profile_name"], "MCP Test Profile")
+
+                probed_match = await client.call_tool("probe_camera_input_profile", {
+                    "dcp_path": str(dcp_inside),
+                    "raw_path": str(source),
+                })
+                self.assertFalse(probed_match.is_error, str(probed_match))
+                self.assertTrue(probed_match.structured_content["result"]["matches_raw"])
+
+                probed_outside = await client.call_tool("probe_camera_input_profile", {"dcp_path": str(dcp_outside)})
+                self.assertTrue(probed_outside.is_error, "probe outside read_roots must fail")
+
+                # 3. v25 recipe validate + render_preview + read_root enforcement + overwrite protection
+                recipe = root / "recipe_v25.json"
+                preview_png = root / "preview_v25.png"
+                doc = {
+                    "schema_version": 25,
+                    "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+                    "input": {"path": source.name, "type": "raw"},
+                    "edits": {
+                        "exposure": {"mode": "scene", "ev": 0.0},
+                        "input_profile": {
+                            "source": "dcp_file",
+                            "path": "profiles/camera.dcp",
+                            "sha256": dcp_sha,
+                            "hue_sat_map": True,
+                            "look_table": True,
+                            "tone_curve": False,
+                        },
+                    },
+                    "output": {"path": "export_v25.png", "format": "png"},
+                }
+                recipe.write_text(json.dumps(doc), encoding="utf-8")
+
+                val = await client.call_tool("validate_recipe", {"recipe_path": str(recipe)})
+                self.assertFalse(val.is_error, str(val))
+                self.assertEqual(val.structured_content["result"]["schema_version"], 25)
+                self.assertEqual(val.structured_content["result"]["edits"]["input_profile"]["sha256"], dcp_sha)
+
+                ren = await client.call_tool("render_preview", {
+                    "recipe_path": str(recipe),
+                    "output_path": str(preview_png),
+                    "long_edge": 64,
+                })
+                self.assertFalse(ren.is_error, str(ren))
+                self.assertTrue(preview_png.is_file())
+
+                # Reject v25 recipe referencing a .dcp outside read_roots
+                doc_outside = json.loads(json.dumps(doc))
+                doc_outside["edits"]["input_profile"]["path"] = str(dcp_outside)
+                recipe_outside = root / "recipe_v25_outside.json"
+                recipe_outside.write_text(json.dumps(doc_outside), encoding="utf-8")
+                val_out = await client.call_tool("validate_recipe", {"recipe_path": str(recipe_outside)})
+                self.assertTrue(val_out.is_error, "v25 recipe with input_profile.path outside read_roots must fail")
+
+                # Reject export overwriting the referenced .dcp
+                doc_overwrite = json.loads(json.dumps(doc))
+                doc_overwrite["output"]["path"] = "profiles/camera.dcp"
+                recipe_overwrite = root / "recipe_v25_overwrite.json"
+                recipe_overwrite.write_text(json.dumps(doc_overwrite), encoding="utf-8")
+                exp_ow = await client.call_tool("export_photo", {"recipe_path": str(recipe_overwrite)})
+                self.assertTrue(exp_ow.is_error, "export_photo overwriting input_profile.path must fail")

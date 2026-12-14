@@ -39,6 +39,8 @@ struct PipelineEditState {
     X3fMode x3fMode = X3fMode::Legacy;
     // v4 RAW 细节优化（raw_detail），只在 v4 时进入 RAW 解码选项与缓存键。
     bool rawDetail = true;
+    // v25 WP4: 场景线性 DCP 相机输入配置（仅 SDR v4 普通 RAW）。
+    CanonicalInputProfile inputProfile{};
     WaveletDenoiseOptions waveletDenoise{false, 40, 46, 50, ProcessingVersion::Legacy};
     PhotoEffectsOptions photoEffects{};
     HslOptions hsl{};

@@ -796,3 +796,27 @@ front-end capture-sharpening stage defined in the
   `rawDetail`/`RawDetail: false` without explicit `raw_detail` clears it to on. `save_preset`
   accepts `processing_version` 1–4 on both macOS and Windows preset stores.
 
+## v25: Scene-Linear DCP Camera Input Profile (WP4)
+
+Schema v25 ([edit-json-v25.schema.json](edit-json-v25.schema.json)) adds optional `edits.input_profile` for processing version 4 SDR RAW recipes (see [camera-input-profile.md](camera-input-profile.md)):
+
+```json
+"input_profile": {
+  "source": "dcp_file",
+  "path": "profiles/camera.dcp",
+  "sha256": "<64-char lowercase hex>",
+  "profile_name": "Custom Standard",
+  "unique_camera_model": "Sony ILCE-7M2",
+  "hue_sat_map": true,
+  "look_table": true,
+  "tone_curve": false
+}
+```
+
+- `source: "dcp_file"` requires `path` and lowercase 64-hex `sha256` (forbids `dng_profile_index`).
+- `source: "dng_embedded"` requires integer `dng_profile_index >= 0` and accepts optional `sha256` (forbids `path`).
+- Absent or `null` means embedded LibRaw matrix; `serializeEditRecipe` omits `edits.input_profile` and downgrades to the lowest compatible schema version when inactive.
+- Rejected on `processing.version != 4`, `input.type == "raster"`, or `x3f_mode == "normal-v1"`.
+- `RFB1` TLV carries tags `0x000E..0x0014` (SDR-only). No new `sony2fuji_session_set_*` C ABI setters are added; read-only inspection is exposed via `sony2fuji_probe_camera_input_profile` and `sony2fuji_list_dng_embedded_profiles` (CLI: `--probe-input-profile`, `--list-dng-profiles`; MCP: `probe_camera_input_profile`, `list_dng_embedded_profiles`).
+
+

@@ -1030,6 +1030,27 @@ int main() {
                 ABI_FIELD(sony2fuji_focus_point_projection, reserved1),
             },
         },
+        {
+            "sony2fuji_camera_input_profile_info",
+            sizeof(sony2fuji_camera_input_profile_info),
+            {
+                ABI_FIELD(sony2fuji_camera_input_profile_info, version),
+                ABI_FIELD(sony2fuji_camera_input_profile_info, struct_size),
+                ABI_FIELD(sony2fuji_camera_input_profile_info, error_code),
+                ABI_FIELD(sony2fuji_camera_input_profile_info, calibration_count),
+                ABI_FIELD(sony2fuji_camera_input_profile_info, illuminant_1),
+                ABI_FIELD(sony2fuji_camera_input_profile_info, illuminant_2),
+                ABI_FIELD(sony2fuji_camera_input_profile_info, flags),
+                ABI_FIELD(sony2fuji_camera_input_profile_info, matches_raw),
+                ABI_FIELD(sony2fuji_camera_input_profile_info, raw_error_code),
+                ABI_FIELD(sony2fuji_camera_input_profile_info, default_black_render),
+                ABI_FIELD(sony2fuji_camera_input_profile_info, baseline_exposure_offset),
+                ABI_FIELD(sony2fuji_camera_input_profile_info, sha256_hex),
+                ABI_FIELD(sony2fuji_camera_input_profile_info, unique_camera_model),
+                ABI_FIELD(sony2fuji_camera_input_profile_info, profile_name),
+                ABI_FIELD(sony2fuji_camera_input_profile_info, reserved),
+            },
+        },
 
         // lutools/include/sony2fuji/ffi/sony2fuji_hdr.h
         {
