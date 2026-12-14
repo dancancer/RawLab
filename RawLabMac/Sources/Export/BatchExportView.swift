@@ -62,12 +62,12 @@ struct BatchExportView: View {
             HStack(spacing: 0) {
                 targetList.frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
-                ScrollView { sourceAndOutput.padding(20) }.frame(width: 340)
+                ScrollView { sourceAndOutput.padding(20) }.frame(width: 360)
             }
             Divider()
             footer
         }
-        .frame(minWidth: 900, minHeight: 620)
+        .frame(minWidth: 920, minHeight: 620)
         .preferredColorScheme(.dark)
         .navigationTitle(L10n.text("批量导出"))
         .sheet(isPresented:$showPreview,onDismiss:model.closePreview) { previewSheet }
@@ -168,10 +168,14 @@ struct BatchExportView: View {
             }
             Divider().padding(.vertical, 4)
             Text(L10n.text("输出")).font(.headline)
-            Picker(L10n.text("格式"), selection: Binding(get: { model.job.format }, set: model.setFormat)) {
-                ForEach(ExportFormat.available(isHDR:model.job.settings.isHDREditing)) { format in Text(format.title).tag(format) }
-            }.pickerStyle(.segmented).labelsHidden().id(localizationLocale.identifier)
-                .disabled(model.job.started || model.job.mode == .perTargetFrozen).accessibilityIdentifier("batch.format")
+            HStack {
+                Text(L10n.text("格式")).font(.subheadline)
+                Spacer(minLength: 10)
+                Picker(L10n.text("格式"), selection: Binding(get: { model.job.format }, set: model.setFormat)) {
+                    ForEach(ExportFormat.available(isHDR:model.job.settings.isHDREditing)) { format in Text(format.title).tag(format) }
+                }.labelsHidden().id(localizationLocale.identifier)
+                    .disabled(model.job.started || model.job.mode == .perTargetFrozen).accessibilityIdentifier("batch.format")
+            }
             ExportSizePicker(longEdge: Binding(get: { model.job.longEdge }, set: model.setLongEdge))
                 .disabled(model.job.started || model.job.mode == .perTargetFrozen)
             OutputSharpeningPicker(outputSharpening: Binding(
@@ -179,6 +183,23 @@ struct BatchExportView: View {
                 set: model.setOutputSharpening
             ))
             .disabled(model.job.started || model.job.mode == .perTargetFrozen || model.job.format == .renderedDNG)
+            if model.job.format == .tiff {
+                TiffCompressionPicker(compression: Binding(
+                    get: { model.job.effectiveTiffCompression },
+                    set: model.setTiffCompression
+                ))
+                .disabled(model.job.started || model.job.mode == .perTargetFrozen)
+            }
+            if !model.job.settings.isHDREditing && model.job.format.supportsExportColorSpace {
+                ExportColorSpacePicker(
+                    colorSpace: Binding(
+                        get: { model.job.effectiveExportColorSpace },
+                        set: model.setExportColorSpace
+                    ),
+                    availableColorSpaces: ExportColorSpace.available(isHDR: model.job.settings.isHDREditing, format: model.job.format)
+                )
+                .disabled(model.job.started || model.job.mode == .perTargetFrozen)
+            }
             HStack {
                 Text(L10n.text("保存到"))
                 Spacer(minLength: 10)

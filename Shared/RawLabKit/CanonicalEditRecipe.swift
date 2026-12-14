@@ -47,6 +47,9 @@ public enum CanonicalEditRecipe {
         public var chromaDenoise: Int
         public var rawNoiseReduction: Int
         public var outputSharpening: OutputSharpening
+        public var outputFormat: ExportFormat?
+        public var tiffCompression: TiffCompression
+        public var exportColorSpace: ExportColorSpace
         public var cameraCalibration: CameraCalibrationSettings
         public var pointColor: PointColorSettings
         public var selectiveColor: SelectiveColorSettings
@@ -78,6 +81,9 @@ public enum CanonicalEditRecipe {
             chromaDenoise: Int = 0,
             rawNoiseReduction: Int = 0,
             outputSharpening: OutputSharpening = .off,
+            outputFormat: ExportFormat? = nil,
+            tiffCompression: TiffCompression = .deflate,
+            exportColorSpace: ExportColorSpace = .sRGB,
             cameraCalibration: CameraCalibrationSettings = .init(),
             pointColor: PointColorSettings = .init(),
             selectiveColor: SelectiveColorSettings = .init(),
@@ -108,6 +114,9 @@ public enum CanonicalEditRecipe {
             self.chromaDenoise = chromaDenoise
             self.rawNoiseReduction = rawNoiseReduction
             self.outputSharpening = outputSharpening
+            self.outputFormat = outputFormat
+            self.tiffCompression = tiffCompression
+            self.exportColorSpace = exportColorSpace
             self.cameraCalibration = cameraCalibration
             self.pointColor = pointColor
             self.selectiveColor = selectiveColor
@@ -138,6 +147,22 @@ public enum CanonicalEditRecipe {
         /// 只有 v4 RAW 关闭细节时才需要写 raw_detail（核心拒绝其他组合）。
         public var sendsRawDetailOff: Bool {
             processing.version == 4 && !rawDetail && !isRaster
+        }
+
+        public var hasV24OutputOptions: Bool {
+            outputFormat == .tiff || tiffCompression != .deflate || exportColorSpace != .sRGB
+        }
+
+        fileprivate var outputPayload: OutputPayload? {
+            guard outputSharpening != .off || hasV24OutputOptions else { return nil }
+            return OutputPayload(
+                path: nil,
+                format: outputFormat?.rawValue,
+                size: nil,
+                outputSharpening: outputSharpening == .off ? nil : outputSharpening.rawValue,
+                tiffCompression: (outputFormat == .tiff || tiffCompression != .deflate) ? tiffCompression.rawValue : nil,
+                colorSpace: exportColorSpace != .sRGB ? exportColorSpace.rawValue : nil
+            )
         }
     }
 
@@ -198,7 +223,7 @@ public enum CanonicalEditRecipe {
         }
         let hasV12Features = state.toneCurve.hasV2Extensions || state.colorGrading.hasV2Extensions ||
             state.outputSharpening != .off || rasterRelativeActive
-        let schemaVersion = state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7))))
+        let schemaVersion = state.hasV24OutputOptions ? 24 : state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7))))
 
         var payload = Payload(
             schemaVersion: schemaVersion,
@@ -275,12 +300,7 @@ public enum CanonicalEditRecipe {
                 localMasks: state.localMasks.isEmpty ? nil : state.localMasks,
                 spotHeal: state.spotHeal.isEmpty ? nil : state.spotHeal
             ),
-            output: state.outputSharpening == .off ? nil : .init(
-                path: nil,
-                format: nil,
-                size: nil,
-                outputSharpening: state.outputSharpening.rawValue
-            )
+            output: state.outputPayload
         )
         if state.sendsRawDetailOff { payload.rawDetail = "off" }
 
@@ -350,19 +370,23 @@ public enum CanonicalEditRecipe {
         let type: String
     }
 
-    private struct OutputPayload: Encodable {
+    fileprivate struct OutputPayload: Encodable {
         let path: String?
         let format: String?
         let size: SizePayload?
         let outputSharpening: String?
+        let tiffCompression: String?
+        let colorSpace: String?
 
         enum CodingKeys: String, CodingKey {
             case path, format, size
             case outputSharpening = "output_sharpening"
+            case tiffCompression = "tiff_compression"
+            case colorSpace = "color_space"
         }
     }
 
-    private struct SizePayload: Encodable {
+    fileprivate struct SizePayload: Encodable {
         let mode: String
     }
 
@@ -936,7 +960,7 @@ public enum CanonicalEditRecipe {
 
         // 会话状态同样按 schema 校验曲线端点：端点 x 内移只在 v18 合法，v0.14.0 扩展只在 v20 合法，Analog 扩展在 v21 合法，v0.16.0 局部蒙版/污点修复只在 v22 合法。
         var payload = Payload(
-            schemaVersion: state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17))),
+            schemaVersion: state.hasV24OutputOptions ? 24 : state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17))),
             x3fMode: state.isRaster ? nil : state.x3fMode.rawValue,
             processing: .init(family: "rawlab", version: state.processing.version, quality: state.processing.quality),
             input: .init(path: nil, type: state.isRaster ? "raster" : "raw"),
@@ -1012,12 +1036,7 @@ public enum CanonicalEditRecipe {
                 localMasks: state.localMasks.isEmpty ? nil : state.localMasks,
                 spotHeal: state.spotHeal.isEmpty ? nil : state.spotHeal
             ),
-            output: state.outputSharpening == .off ? nil : .init(
-                path: nil,
-                format: nil,
-                size: nil,
-                outputSharpening: state.outputSharpening.rawValue
-            )
+            output: state.outputPayload
         )
         if state.sendsRawDetailOff { payload.rawDetail = "off" }
 
@@ -1213,7 +1232,14 @@ public enum CanonicalEditRecipe {
 }
 
 public extension Adjustments {
-    func canonicalEditState(isRaster: Bool = false, includeDenoise: Bool = true, outputSharpening: OutputSharpening = .off) -> CanonicalEditRecipe.State {
+    func canonicalEditState(
+        isRaster: Bool = false,
+        includeDenoise: Bool = true,
+        outputSharpening: OutputSharpening = .off,
+        outputFormat: ExportFormat? = nil,
+        tiffCompression: TiffCompression = .deflate,
+        exportColorSpace: ExportColorSpace = .sRGB
+    ) -> CanonicalEditRecipe.State {
         let exposureString: String
         switch exposureMode {
         case .scene: exposureString = "scene"
@@ -1244,6 +1270,9 @@ public extension Adjustments {
             chromaDenoise: chromaMode,
             rawNoiseReduction: legacyLevel,
             outputSharpening: outputSharpening,
+            outputFormat: outputFormat,
+            tiffCompression: tiffCompression,
+            exportColorSpace: exportColorSpace,
             cameraCalibration: renderCalibrationSettings,
             pointColor: pointColorSettings,
             selectiveColor: renderSelectiveColorSettings,
@@ -1257,8 +1286,24 @@ public extension Adjustments {
         )
     }
 
-    func canonicalParamsJSON(isRaster: Bool = false, includeDenoise: Bool = true, outputSharpening: OutputSharpening = .off) throws -> String {
-        try CanonicalEditRecipe.encode(canonicalEditState(isRaster: isRaster, includeDenoise: includeDenoise, outputSharpening: outputSharpening))
+    func canonicalParamsJSON(
+        isRaster: Bool = false,
+        includeDenoise: Bool = true,
+        outputSharpening: OutputSharpening = .off,
+        outputFormat: ExportFormat? = nil,
+        tiffCompression: TiffCompression = .deflate,
+        exportColorSpace: ExportColorSpace = .sRGB
+    ) throws -> String {
+        try CanonicalEditRecipe.encode(
+            canonicalEditState(
+                isRaster: isRaster,
+                includeDenoise: includeDenoise,
+                outputSharpening: outputSharpening,
+                outputFormat: outputFormat,
+                tiffCompression: tiffCompression,
+                exportColorSpace: exportColorSpace
+            )
+        )
     }
 
     func sdrSessionStateJSON(
@@ -1267,9 +1312,19 @@ public extension Adjustments {
         includeDenoise: Bool = true,
         aiDenoiseBlend: Double? = nil,
         aiDenoiseMode: AIDenoiseMode? = nil,
-        outputSharpening: OutputSharpening = .off
+        outputSharpening: OutputSharpening = .off,
+        outputFormat: ExportFormat? = nil,
+        tiffCompression: TiffCompression = .deflate,
+        exportColorSpace: ExportColorSpace = .sRGB
     ) throws -> String {
-        let state = canonicalEditState(isRaster: isRaster, includeDenoise: includeDenoise, outputSharpening: outputSharpening)
+        let state = canonicalEditState(
+            isRaster: isRaster,
+            includeDenoise: includeDenoise,
+            outputSharpening: outputSharpening,
+            outputFormat: outputFormat,
+            tiffCompression: tiffCompression,
+            exportColorSpace: exportColorSpace
+        )
         let resolved = resolvedRenderValues()
         let customWB = !usesAsShotWhiteBalance
         let effectiveMasterTemp = customWB ? temperature : 6500

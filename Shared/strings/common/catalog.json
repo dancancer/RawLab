@@ -31,6 +31,14 @@
     "ja": "16ビット PNG",
     "zh-Hans": "16 位 PNG"
   },
+  "16-bit TIFF": {
+    "de": "16-Bit-TIFF",
+    "en": "16-bit TIFF",
+    "es": "TIFF de 16 bits",
+    "fr": "TIFF 16 bits",
+    "ja": "16ビット TIFF",
+    "zh-Hans": "16 位 TIFF"
+  },
   "16:9": {
     "de": "16:9",
     "en": "16:9",
@@ -182,6 +190,14 @@
     "fr": "Le profil Adobe Enhanced est converti en un rendu LUT basé sur le développement neutre RawLab (sRGB). Le résultat peut différer de Camera Raw / Lightroom.",
     "ja": "Adobe Enhanced Profile は RawLab ニュートラル現像（sRGB）ベースの LUT ルックに変換されます。Camera Raw / Lightroom とは見た目が異なる場合があります。",
     "zh-Hans": "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。"
+  },
+  "Adobe RGB (1998)": {
+    "de": "Adobe RGB (1998)",
+    "en": "Adobe RGB (1998)",
+    "es": "Adobe RGB (1998)",
+    "fr": "Adobe RGB (1998)",
+    "ja": "Adobe RGB (1998)",
+    "zh-Hans": "Adobe RGB (1998)"
   },
   "Adobe 点颜色编码格式不兼容，已忽略。": {
     "de": "Das Adobe-Punktfarben-Format ist nicht kompatibel und wurde übersprungen.",
@@ -342,6 +358,22 @@
     "fr": "DNG créé, mais le suivi de la tâche n’a pas été mis à jour. Vérifiez d’abord le fichier enregistré.",
     "ja": "DNGは生成されましたが、タスク記録が更新されていません。保存結果を先に確認してください。",
     "zh-Hans": "DNG 已生成，但任务记录未更新，请先核对保存结果。"
+  },
+  "Deflate (ZIP)": {
+    "de": "Deflate (ZIP)",
+    "en": "Deflate (ZIP)",
+    "es": "Deflate (ZIP)",
+    "fr": "Deflate (ZIP)",
+    "ja": "Deflate (ZIP)",
+    "zh-Hans": "Deflate (ZIP)"
+  },
+  "Display P3": {
+    "de": "Display P3",
+    "en": "Display P3",
+    "es": "Display P3",
+    "fr": "Display P3",
+    "ja": "Display P3",
+    "zh-Hans": "Display P3"
   },
   "E-6 彩色反转片": {
     "de": "E-6 Farb-Diafilm",
@@ -615,6 +647,14 @@
     "ja": "LUT の色仕様が無効または矛盾しているため、読み込めませんでした。出典を確認してください。",
     "zh-Hans": "LUT 颜色说明无效或互相冲突，未导入。请核对来源。"
   },
+  "LZW": {
+    "de": "LZW",
+    "en": "LZW",
+    "es": "LZW",
+    "fr": "LZW",
+    "ja": "LZW",
+    "zh-Hans": "LZW"
+  },
   "Mac 需要同架构、已签名并公证的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。": {
     "de": "Für Mac ist eine signierte und notarisierte App derselben Architektur erforderlich. Für Windows ist ein x64-Setup-Installationsprogramm für den aktuellen Benutzer erforderlich. Migrieren Sie alte ZIP-Installationen zuerst über die offizielle Release-Seite auf eine updatefähige Version.",
     "en": "Mac requires a signed and notarized app for the same architecture. Windows requires an x64 per-user Setup installer. Migrate old ZIP installations from the official release page to a version that supports updates first.",
@@ -646,6 +686,14 @@
     "fr": "Pro activé",
     "ja": "Pro 有効",
     "zh-Hans": "Pro 已激活"
+  },
+  "ProPhoto RGB": {
+    "de": "ProPhoto RGB",
+    "en": "ProPhoto RGB",
+    "es": "ProPhoto RGB",
+    "fr": "ProPhoto RGB",
+    "ja": "ProPhoto RGB",
+    "zh-Hans": "ProPhoto RGB"
   },
   "RAW 照片": {
     "de": "RAW-Foto",
@@ -822,6 +870,14 @@
     "fr": "Le fichier XMP dépasse la taille maximale de 16 Mio.",
     "ja": "XMP ファイルが 16 MiB のサイズ上限を超えています。",
     "zh-Hans": "XMP 文件超过 16 MiB 安全大小限制。"
+  },
+  "sRGB": {
+    "de": "sRGB",
+    "en": "sRGB",
+    "es": "sRGB",
+    "fr": "sRGB",
+    "ja": "sRGB",
+    "zh-Hans": "sRGB"
   },
   "{0} · {1}": {
     "de": "{0} · {1}",

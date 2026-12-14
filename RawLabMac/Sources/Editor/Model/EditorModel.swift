@@ -149,6 +149,8 @@ final class EditorModel {
         var collectionError: String?
         var exportLongEdge: Int?
         var exportOutputSharpening: OutputSharpening = .off
+        var exportTiffCompression: TiffCompression = .deflate
+        var exportColorSpace: ExportColorSpace = .sRGB
     }
 
     @Observable
@@ -1030,6 +1032,14 @@ final class EditorModel {
     var exportOutputSharpening: OutputSharpening {
         get { exportState.exportOutputSharpening }
         set { exportState.exportOutputSharpening = newValue }
+    }
+    var exportTiffCompression: TiffCompression {
+        get { exportState.exportTiffCompression }
+        set { exportState.exportTiffCompression = newValue }
+    }
+    var exportColorSpace: ExportColorSpace {
+        get { exportState.exportColorSpace }
+        set { exportState.exportColorSpace = newValue }
     }
     let queue = DispatchQueue(label: "rawlab.render", qos: .userInitiated)
     let debounceQueue = DispatchQueue(label: "rawlab.render.debounce", qos: .userInitiated)

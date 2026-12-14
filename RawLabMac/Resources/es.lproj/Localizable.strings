@@ -18,6 +18,7 @@
 "120 中画幅" = "Formato medio 120";
 "135 胶片" = "Película 135";
 "16-bit PNG" = "PNG de 16 bits";
+"16-bit TIFF" = "TIFF de 16 bits";
 "16:9" = "16:9";
 "1:1" = "1:1";
 "3:2" = "3:2";
@@ -39,6 +40,7 @@
 "AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。" = "La reducción de ruido con IA requiere una GPU Apple Silicon y macOS 14.4 o posterior.";
 "AI 降噪（实验）" = "Reducción de ruido con IA (experimental)";
 "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。" = "Adobe Enhanced Profile se convierte en un look LUT basado en el revelado neutro de RawLab (sRGB). El resultado puede diferir de Camera Raw / Lightroom.";
+"Adobe RGB (1998)" = "Adobe RGB (1998)";
 "Adobe 点颜色编码格式不兼容，已忽略。" = "La codificación de Color de punto de Adobe no es compatible y se ha omitido.";
 "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。" = "El perfil de cámara de Adobe depende de un procesado propietario y RawLab no lo asigna.";
 "Agent 配方不支持 AI 降噪，请先关闭 AI 降噪。" = "Las recetas de Agent no admiten la reducción de ruido con IA. Desactívala primero.";
@@ -59,6 +61,8 @@
 "DNG 只能保存到文件" = "El DNG solo se puede guardar en Archivos";
 "DNG 已执行内嵌 Stage3 处理，未叠加校正" = "El procesamiento DNG Stage 3 integrado ya se aplicó; se omitió la corrección adicional";
 "DNG 已生成，但任务记录未更新，请先核对保存结果。" = "Se creó el DNG, pero no se actualizó el registro de la tarea. Verifique primero el archivo guardado.";
+"Deflate (ZIP)" = "Deflate (ZIP)";
+"Display P3" = "Display P3";
 "E-6 反转" = "Diapositiva E-6";
 "E-6 彩色反转片" = "Diapositiva color E-6";
 "Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。" = "Los parámetros de deslizadores adjuntos (crs:Parameters) del Enhanced Profile no se integran en la LUT independiente.";
@@ -78,6 +82,7 @@
 "HDR 处理失败（%@）。" = "Error de procesamiento HDR (%@).";
 "HDR 显示不可用，当前显示 SDR。" = "La visualización HDR no está disponible. Se muestra SDR.";
 "HDR 模式不支持局部蒙版或污点修复，请取消选择后再试。" = "Las máscaras locales y la corrección puntual no son compatibles con el modo HDR. Desmárcalas e inténtalo de nuevo.";
+"HDR 模式暂不支持 16-bit TIFF 导出。" = "La exportación a TIFF de 16 bits no es compatible en modo HDR.";
 "HDR 模式暂不支持局部蒙版。" = "Las máscaras locales no están disponibles en modo HDR.";
 "HDR 模式暂不支持局部蒙版与污点修复" = "Las máscaras locales y la corrección puntual no están disponibles en modo HDR.";
 "HDR 模式暂不支持局部蒙版或污点修复。" = "Las máscaras locales y la corrección puntual no están disponibles en modo HDR.";
@@ -98,11 +103,13 @@
 "LUT 缺少输入或输出颜色信息，未导入。请提供作者的颜色说明。" = "Falta información de color de entrada o salida. La LUT no se importó. Proporciona las especificaciones del autor.";
 "LUT 缺少颜色配置的参考依据，未导入。请提供来源和使用条件。" = "La configuración de color de la LUT no tiene una referencia y no se importó. Proporciona la fuente y las condiciones de uso.";
 "LUT 颜色说明无效或互相冲突，未导入。请核对来源。" = "Las especificaciones de color de la LUT son inválidas o contradictorias. No se importó. Comprueba la fuente.";
+"LZW" = "LZW";
 "Mac 需要同架构、已签名并公证的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。" = "En Mac se necesita una aplicación firmada y notarizada de la misma arquitectura. En Windows se necesita un instalador Setup x64 para el usuario actual. Migra primero las instalaciones antiguas en ZIP desde la página oficial de versiones a una versión compatible con actualizaciones.";
 "Mac 需要同架构、签名身份匹配的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。" = "Mac requiere una app de la misma arquitectura y con la misma identidad de firma. Windows requiere una instalación Setup x64 por usuario. Si usas una versión ZIP antigua, instala primero una versión compatible con actualizaciones desde la página oficial.";
 "PNG · 16-bit…" = "PNG · 16 bits…";
 "Pro 已激活" = "Pro activado";
 "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。" = "Los ajustes Pro incluyen vista previa en tiempo real; exportar requiere una licencia de RawLab Analog Pro.";
+"ProPhoto RGB" = "ProPhoto RGB";
 "RAW 照片" = "Foto RAW";
 "RAW 细节优化" = "Mejora de detalle RAW";
 "RAW 降噪" = "Reducción de ruido RAW";
@@ -118,6 +125,7 @@
 "SDR 底图对比度" = "Contraste de la base SDR";
 "SDR 底图曝光" = "Exposición de la base SDR";
 "SDR 底图饱和度" = "Saturación de la base SDR";
+"TIFF 压缩" = "Compresión TIFF";
 "Vision3 电影卷" = "Cine Vision3";
 "X3F 显影" = "Revelado X3F";
 "XMP 文件包含不受支持的 DTD 或实体声明，出于安全考虑已拒绝导入。" = "El archivo XMP contiene una declaración DTD o de entidad no admitida y se rechazó por seguridad.";
@@ -126,6 +134,7 @@
 "XMP 文件结构嵌套或节点数量超出安全限制。" = "El archivo XMP supera los límites de anidamiento o número de nodos.";
 "XMP 文件超出安全限制。" = "El archivo XMP supera los límites de seguridad.";
 "XMP 文件超过 16 MiB 安全大小限制。" = "El archivo XMP supera el límite de 16 MiB.";
+"sRGB" = "sRGB";
 "“%@”包含 %@ 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。" = "“%@” contiene %@ ajustes de revelado asignables (crs:*), pero no incluye RGBTable ni LookTable. Puedes importarlo a Mis ajustes preestablecidos, totalmente desvinculado del archivo original.";
 "一键云端上传" = "Subir a la nube";
 "三分网格" = "Cuadrícula de tercios";
@@ -459,6 +468,7 @@
 "导出" = "Exportar";
 "导出 %@ 张" = "Exportar fotos (%@)";
 "导出 16 位 PNG…" = "Exportar PNG de 16 bits…";
+"导出 16 位 TIFF…" = "Exportar TIFF de 16 bits…";
 "导出 HDR HEIF…" = "Exportar HEIF HDR…";
 "导出 HDR JPEG…" = "Exportar JPEG HDR…";
 "导出 JPEG…" = "Exportar JPEG…";
@@ -1219,6 +1229,7 @@
 "色度降噪" = "Reducción de ruido cromático";
 "色彩" = "Color";
 "色彩密度" = "Densidad de color";
+"色彩空间" = "Espacio de color";
 "色彩降噪" = "Reducción de ruido de crominancia";
 "色板" = "Muestra";
 "色温" = "Temperatura";

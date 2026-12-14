@@ -12,6 +12,7 @@
 "120 中画幅" = "120 Medium Format";
 "135 胶片" = "135 Film";
 "16-bit PNG" = "16-bit PNG";
+"16-bit TIFF" = "16-bit TIFF";
 "16:9" = "16:9";
 "1:1" = "1:1";
 "2. 返回 RawLab，点击“已连接，继续”。" = "2. Return to RawLab and tap “Connected, continue”.";
@@ -21,6 +22,7 @@
 "AI 降噪" = "AI denoise";
 "AI 降噪开启时不生效。" = "Has no effect while AI denoise is on.";
 "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。" = "Adobe Enhanced Profile is converted into a LUT look based on RawLab neutral rendering (sRGB). Results may differ from Camera Raw / Lightroom.";
+"Adobe RGB (1998)" = "Adobe RGB (1998)";
 "Adobe 点颜色编码格式不兼容，已忽略。" = "Adobe Point Color encoding is not compatible and was skipped.";
 "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。" = "Adobe Camera Profile relies on proprietary rendering and is not mapped by RawLab.";
 "Analog Pro 已激活" = "Analog Pro Active";
@@ -40,6 +42,8 @@
 "DNG 只能保存到文件" = "DNG Can Only Be Saved to Files";
 "DNG 已执行内嵌 Stage3 处理，未叠加校正" = "Embedded DNG Stage 3 Already Applied; Additional Correction Skipped";
 "DNG 已生成，但任务记录未更新，请先核对保存结果。" = "DNG Created, but the Task Record Was Not Updated. Verify the Saved File First.";
+"Deflate (ZIP)" = "Deflate (ZIP)";
+"Display P3" = "Display P3";
 "E-6 彩色反转片" = "E-6 Color Reversal";
 "Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。" = "Companion slider parameters (crs:Parameters) inside the Enhanced Profile are not baked into the standalone LUT.";
 "Failed to load the selected photo." = "Failed to Load the Selected Photo.";
@@ -79,9 +83,11 @@
 "LUT 缺少输入或输出颜色信息，未导入。请提供作者的颜色说明。" = "The LUT is missing input or output color information and was not imported. Provide the author’s color specification.";
 "LUT 缺少颜色配置的参考依据，未导入。请提供来源和使用条件。" = "The LUT has no reference for its color configuration and was not imported. Provide the source and usage conditions.";
 "LUT 颜色说明无效或互相冲突，未导入。请核对来源。" = "The LUT’s color specifications are invalid or conflicting. It was not imported. Check the source.";
+"LZW" = "LZW";
 "No image loaded." = "No Image Loaded.";
 "Pro 已激活" = "Pro Active";
 "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。" = "Pro presets include real-time full-frame preview; exporting requires an offline RawLab Analog Pro license.";
+"ProPhoto RGB" = "ProPhoto RGB";
 "RAW 照片" = "RAW Photo";
 "RAW 细节优化" = "RAW Detail Enhancement";
 "RAW 降噪" = "RAW noise reduction";
@@ -111,6 +117,7 @@
 "XMP 文件结构嵌套或节点数量超出安全限制。" = "The XMP file exceeds nesting depth or node count limits.";
 "XMP 文件超出安全限制。" = "The XMP file exceeds security limits.";
 "XMP 文件超过 16 MiB 安全大小限制。" = "The XMP file exceeds the 16 MiB size limit.";
+"sRGB" = "sRGB";
 "“%@”包含 %@ 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。" = "“%@” contains %@ mappable develop settings (crs:*), but no RGBTable or LookTable. You can import it into My Presets, completely detached from the original file.";
 "一并导入 %@ 个日期未知的文件" = "Include %@ undated files";
 "一键云端上传" = "Upload to Cloud";

@@ -855,6 +855,22 @@ private func journalWriteAmplification(root: URL, inputs: [URL], output: URL) th
         try check(v9Reloaded == nil && v9Journal.lastQuarantinedURL != nil &&
                   !FileManager.default.fileExists(atPath: v9URL.path),
                   "corrupted v9/v10 HDR job is quarantined rather than misclassified as future journal")
+
+        // #782 TIFF compression & wide-gamut color_space round-trip + mismatch check
+        var tiffJob = MacBatchExportJob(source: sampleInput, settings: Adjustments(), look: nil, lookName: "TiffWide")
+        tiffJob.outputDirectory = sampleJob.outputDirectory
+        tiffJob.outputFormat = .tiff
+        tiffJob.tiffCompression = .lzw
+        tiffJob.exportColorSpace = .displayP3
+        tiffJob.items = [try MacBatchExportItem(url: sampleInput)]
+        tiffJob.items[0].selected = true
+        let tiffDir = root.appendingPathComponent("tiff-wide-journal")
+        let tiffJournal = MacBatchJournal(directory: tiffDir)
+        try tiffJournal.save(tiffJob)
+        let loadedTiff = try tiffJournal.load()
+        try check(loadedTiff?.format == .tiff && loadedTiff?.effectiveTiffCompression == .lzw &&
+                  loadedTiff?.effectiveExportColorSpace == .displayP3 && loadedTiff?.suffix == "tif",
+                  "16-bit TIFF LZW + Display P3 round-trips cleanly through MacBatchJournal")
         _ = sampleInput
     }
 }

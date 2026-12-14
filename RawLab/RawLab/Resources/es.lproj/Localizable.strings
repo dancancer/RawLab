@@ -12,6 +12,7 @@
 "120 中画幅" = "Formato medio 120";
 "135 胶片" = "Película 135";
 "16-bit PNG" = "PNG de 16 bits";
+"16-bit TIFF" = "TIFF de 16 bits";
 "16:9" = "16:9";
 "1:1" = "1:1";
 "2. 返回 RawLab，点击“已连接，继续”。" = "2. Vuelve a RawLab y pulsa «Conectado, continuar».";
@@ -21,6 +22,7 @@
 "AI 降噪" = "Reducción de ruido con IA";
 "AI 降噪开启时不生效。" = "No tiene efecto mientras la reducción de ruido con IA está activada.";
 "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。" = "Adobe Enhanced Profile se convierte en un look LUT basado en el revelado neutro de RawLab (sRGB). El resultado puede diferir de Camera Raw / Lightroom.";
+"Adobe RGB (1998)" = "Adobe RGB (1998)";
 "Adobe 点颜色编码格式不兼容，已忽略。" = "La codificación de Color de punto de Adobe no es compatible y se ha omitido.";
 "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。" = "El perfil de cámara de Adobe depende de un procesado propietario y RawLab no lo asigna.";
 "Analog Pro 已激活" = "Analog Pro activado";
@@ -40,6 +42,8 @@
 "DNG 只能保存到文件" = "El DNG solo se puede guardar en Archivos";
 "DNG 已执行内嵌 Stage3 处理，未叠加校正" = "El procesamiento DNG Stage 3 integrado ya se aplicó; se omitió la corrección adicional";
 "DNG 已生成，但任务记录未更新，请先核对保存结果。" = "Se creó el DNG, pero no se actualizó el registro de la tarea. Verifique primero el archivo guardado.";
+"Deflate (ZIP)" = "Deflate (ZIP)";
+"Display P3" = "Display P3";
 "E-6 彩色反转片" = "Diapositiva color E-6";
 "Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。" = "Los parámetros de deslizadores adjuntos (crs:Parameters) del Enhanced Profile no se integran en la LUT independiente.";
 "Failed to load the selected photo." = "No se pudo cargar la foto seleccionada.";
@@ -79,9 +83,11 @@
 "LUT 缺少输入或输出颜色信息，未导入。请提供作者的颜色说明。" = "Falta información de color de entrada o salida. La LUT no se importó. Proporciona las especificaciones del autor.";
 "LUT 缺少颜色配置的参考依据，未导入。请提供来源和使用条件。" = "La configuración de color de la LUT no tiene una referencia y no se importó. Proporciona la fuente y las condiciones de uso.";
 "LUT 颜色说明无效或互相冲突，未导入。请核对来源。" = "Las especificaciones de color de la LUT son inválidas o contradictorias. No se importó. Comprueba la fuente.";
+"LZW" = "LZW";
 "No image loaded." = "No hay ninguna imagen cargada.";
 "Pro 已激活" = "Pro activado";
 "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。" = "Los ajustes Pro incluyen vista previa en tiempo real; exportar requiere una licencia sin conexión de RawLab Analog Pro.";
+"ProPhoto RGB" = "ProPhoto RGB";
 "RAW 照片" = "Foto RAW";
 "RAW 细节优化" = "Mejora de detalle RAW";
 "RAW 降噪" = "Reducción de ruido RAW";
@@ -111,6 +117,7 @@
 "XMP 文件结构嵌套或节点数量超出安全限制。" = "El archivo XMP supera los límites de anidamiento o número de nodos.";
 "XMP 文件超出安全限制。" = "El archivo XMP supera los límites de seguridad.";
 "XMP 文件超过 16 MiB 安全大小限制。" = "El archivo XMP supera el límite de 16 MiB.";
+"sRGB" = "sRGB";
 "“%@”包含 %@ 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。" = "“%@” contiene %@ ajustes de revelado asignables (crs:*), pero no incluye RGBTable ni LookTable. Puedes importarlo a Mis ajustes preestablecidos, totalmente desvinculado del archivo original.";
 "一并导入 %@ 个日期未知的文件" = "Incluir %@ archivos sin fecha";
 "一键云端上传" = "Subir a la nube";

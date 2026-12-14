@@ -9,9 +9,9 @@ import UniformTypeIdentifiers
 
 extension ExportFormat {
     static func available(isHDR: Bool) -> [ExportFormat] {
-        let sdr: [ExportFormat] = [.jpeg, .png, .renderedDNG]
+        let sdr: [ExportFormat] = [.jpeg, .png, .tiff, .renderedDNG]
         guard isHDR else { return sdr }
-        return (HDRImage.heifExportAvailable ? [.hdrJPEG, .hdrHEIF] : [.hdrJPEG]) + sdr
+        return (HDRImage.heifExportAvailable ? [.hdrJPEG, .hdrHEIF] : [.hdrJPEG]) + [.jpeg, .png, .renderedDNG]
     }
 
     var nativeFormat: sony2fuji_output_format? {
@@ -19,6 +19,7 @@ extension ExportFormat {
         case .hdrJPEG, .hdrHEIF: return nil
         case .jpeg: return SONY2FUJI_OUTPUT_JPEG
         case .png: return SONY2FUJI_OUTPUT_PNG
+        case .tiff: return SONY2FUJI_OUTPUT_TIFF
         case .renderedDNG: return SONY2FUJI_OUTPUT_DNG
         }
     }
@@ -572,8 +573,11 @@ final class RenderEngine {
     }
     private var lensCatalogKey: LensCatalogKey?
     private var lensCandidates: [LensCandidate] = []
+    private var usesCustomMetadataPreserver = false
     var metadataPreserver: (URL, URL, [CFString: Any]?) throws -> Void = { source, destination, fallback in
         try ExportMetadata.preserve(from: source, in: destination, fallbackSourceProperties: fallback)
+    } {
+        didSet { usesCustomMetadataPreserver = true }
     }
     init(gpuMode: sony2fuji_gpu_mode = SONY2FUJI_GPU_AUTO, lensDatabaseURL: URL? = nil,
          statisticsProviderWithClipping: ((inout sony2fuji_buffer, Bool) -> PreviewStatistics?)? = nil,
@@ -721,7 +725,10 @@ final class RenderEngine {
 
     private func encodeSessionSnapshot(_ settings: Adjustments, isRaster: Bool, lut: URL?, includeDenoise: Bool,
                                        aiDenoiseBlend: Double? = nil,
-                                       outputSharpening: OutputSharpening = .off) throws -> RFB1Snapshot {
+                                       outputSharpening: OutputSharpening = .off,
+                                       outputFormat: ExportFormat? = nil,
+                                       tiffCompression: TiffCompression = .deflate,
+                                       exportColorSpace: ExportColorSpace = .sRGB) throws -> RFB1Snapshot {
         do {
             return try RFB1Snapshot.sdr(
                 settings,
@@ -729,7 +736,10 @@ final class RenderEngine {
                 lutPath: lut?.path,
                 includeDenoise: includeDenoise,
                 aiDenoiseBlend: aiDenoiseBlend,
-                outputSharpening: outputSharpening
+                outputSharpening: outputSharpening,
+                outputFormat: outputFormat,
+                tiffCompression: tiffCompression,
+                exportColorSpace: exportColorSpace
             )
         } catch {
             throw RenderError.processing(SONY2FUJI_STATUS_INVALID_ARGUMENT)
@@ -738,14 +748,20 @@ final class RenderEngine {
 
     private func encodeSessionState(_ settings: Adjustments, isRaster: Bool, lut: URL?, includeDenoise: Bool,
                                     aiDenoiseBlend: Double? = nil,
-                                    outputSharpening: OutputSharpening = .off) throws -> String {
+                                    outputSharpening: OutputSharpening = .off,
+                                    outputFormat: ExportFormat? = nil,
+                                    tiffCompression: TiffCompression = .deflate,
+                                    exportColorSpace: ExportColorSpace = .sRGB) throws -> String {
         do {
             return try settings.sdrSessionStateJSON(
                 isRaster: isRaster,
                 lutPath: lut?.path,
                 includeDenoise: includeDenoise,
                 aiDenoiseBlend: aiDenoiseBlend,
-                outputSharpening: outputSharpening
+                outputSharpening: outputSharpening,
+                outputFormat: outputFormat,
+                tiffCompression: tiffCompression,
+                exportColorSpace: exportColorSpace
             )
         } catch let error as CanonicalEditRecipeError {
             throw RenderError.failed(validationMessage(for: error))
@@ -1076,7 +1092,10 @@ final class RenderEngine {
     private func photoRenderPlan(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, output: URL?,
                                  interactive: Bool, exportLongEdge: Int?, viewportPreview: Bool,
                                  referenceLongEdge: Int? = nil,
-                                 outputSharpening: OutputSharpening = .off) throws -> (settings: Adjustments, options: sony2fuji_render_options_v1, editStateJSON: String) {
+                                 exportFormat: ExportFormat? = nil,
+                                 outputSharpening: OutputSharpening = .off,
+                                 tiffCompression: TiffCompression = .deflate,
+                                 exportColorSpace: ExportColorSpace = .sRGB) throws -> (settings: Adjustments, options: sony2fuji_render_options_v1, editStateJSON: String) {
         if let exportLongEdge, !(1...65535).contains(exportLongEdge) {
             throw RenderError.failed(L10n.text("导出长边必须为 1-65535 像素。"))
         }
@@ -1088,12 +1107,20 @@ final class RenderEngine {
         if activeSettings.aiDenoiseEnabled && Self.isNormalX3f(url, settings: activeSettings) {
             throw RenderError.failed(L10n.text("此 X3F 显影模式不支持 AI 降噪。"))
         }
-        let effectiveSharpening: OutputSharpening = (output != nil && ExportFormat.forOutput(output!) != .renderedDNG)
+        let resolvedFormat = exportFormat ?? output.map { ExportFormat.forOutput($0) }
+        let effectiveSharpening: OutputSharpening = (output != nil && resolvedFormat != .renderedDNG)
             ? outputSharpening : .off
+        let effectiveCompression: TiffCompression = (output != nil && resolvedFormat == .tiff)
+            ? tiffCompression : .deflate
+        let effectiveColorSpace: ExportColorSpace = (output != nil && (resolvedFormat?.supportsExportColorSpace ?? true))
+            ? exportColorSpace : .sRGB
         let aiBlend = activeSettings.aiDenoiseEnabled ? (activeSettings.aiDenoiseStrength / 100.0) : 1.0
         let editStateJSON = try encodeSessionState(activeSettings, isRaster: isRaster, lut: lut,
                                                    includeDenoise: true, aiDenoiseBlend: aiBlend,
-                                                   outputSharpening: effectiveSharpening)
+                                                   outputSharpening: effectiveSharpening,
+                                                   outputFormat: output == nil ? nil : resolvedFormat,
+                                                   tiffCompression: effectiveCompression,
+                                                   exportColorSpace: effectiveColorSpace)
         try configureAI(enabled: activeSettings.aiDenoiseEnabled)
         if activeSettings.lensSettings.isEnabled {
             try ensureDefaultLensDatabaseConfigured()
@@ -1128,7 +1155,7 @@ final class RenderEngine {
         options.viewport_preview = viewportPreview && edge != nil && output == nil ? 1 : 0
         options.output_target = output == nil ? SONY2FUJI_TARGET_BUFFER : SONY2FUJI_TARGET_FILE
         if let output {
-            let format = ExportFormat.forOutput(output)
+            let format = resolvedFormat ?? ExportFormat.forOutput(output)
             guard let nativeFormat = format.nativeFormat else { throw RenderError.failed(format.hdrRequiredMessage) }
             options.output_format = nativeFormat
         } else {
@@ -1560,7 +1587,7 @@ final class RenderEngine {
     /// （`preview_long_edge = 0`、`interactive_preview = 0`、`viewport_preview = 0`）加
     /// 「只降不放大」的 `SIZE_LIMIT_LONG_EDGE` 长边封顶（Q8），在 >10.67 MP 原片上保留核内 RAW 缓存；
     /// `edge != nil` 的按需预览不受影响。
-    func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, output: URL? = nil, stageOutput: Bool = true, interactive: Bool = false, exportLongEdge: Int? = nil, viewportPreview: Bool = false, referenceLongEdge: Int? = nil, exportFormat: ExportFormat? = nil, outputSharpening: OutputSharpening = .off, includeStatistics: Bool = true, includeClipping: Bool = true) throws -> RenderedImage? {
+    func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, output: URL? = nil, stageOutput: Bool = true, interactive: Bool = false, exportLongEdge: Int? = nil, viewportPreview: Bool = false, referenceLongEdge: Int? = nil, exportFormat: ExportFormat? = nil, outputSharpening: OutputSharpening = .off, tiffCompression: TiffCompression = .deflate, exportColorSpace: ExportColorSpace = .sRGB, includeStatistics: Bool = true, includeClipping: Bool = true) throws -> RenderedImage? {
         if settings.isHDREditing {
             return try renderHDR(url, settings: settings, edge: edge, output: output, longEdge: exportLongEdge,
                                  format: exportFormat, outputSharpening: outputSharpening, interactive: interactive)
@@ -1568,16 +1595,18 @@ final class RenderEngine {
         if let exportFormat, exportFormat.requiresHDR {
             throw RenderError.failed(exportFormat.hdrRequiredMessage)
         }
-        let effectiveSharpening: OutputSharpening = (output != nil && exportFormat != .renderedDNG) ? outputSharpening : .off
+        let resolvedFormat = exportFormat ?? output.map { ExportFormat.forOutput($0) }
+        let effectiveSharpening: OutputSharpening = (output != nil && resolvedFormat != .renderedDNG) ? outputSharpening : .off
         let plan = try photoRenderPlan(url, settings: settings, lut: lut, edge: edge, output: output,
             interactive: interactive, exportLongEdge: exportLongEdge, viewportPreview: viewportPreview,
-            referenceLongEdge: referenceLongEdge, outputSharpening: effectiveSharpening)
+            referenceLongEdge: referenceLongEdge, exportFormat: resolvedFormat, outputSharpening: effectiveSharpening,
+            tiffCompression: tiffCompression, exportColorSpace: exportColorSpace)
         var options = plan.options
         var buffer = sony2fuji_buffer()
         defer { sony2fuji_release_buffer(&buffer) }
         var stagingURL: URL?
         var destinationURL = output
-        if let output, stageOutput, ExportFormat.forOutput(output) != .renderedDNG {
+        if let output, stageOutput, (resolvedFormat ?? ExportFormat.forOutput(output)) != .renderedDNG {
             // 核心层的覆盖保护检查的是真实输出；暂存重定向后它只会看到全新暂存文件，
             // 因此创建暂存前先在真实目标上复核「目标已存在且与原片/外观是同一路径或别名」，
             // 命中时映射到与核心一致的 INVALID_ARGUMENT 覆盖保护错误。
@@ -1737,10 +1766,16 @@ final class RenderEngine {
         }
         if let output {
             let targetURL = destinationURL ?? output
-            if ExportFormat.forOutput(targetURL) != .renderedDNG {
+            let finalFormat = resolvedFormat ?? ExportFormat.forOutput(targetURL)
+            if finalFormat != .renderedDNG && finalFormat != .tiff {
                 // 核心已成功解码；ImageIO 不识别的 RAW 仍写入输出尺寸和方向，不捏造拍摄 EXIF。
                 let fallback: [CFString: Any]? = Self.isRasterInput(url) ? nil : [:]
-                try metadataPreserver(url, targetURL, fallback)
+                let colorSpace: ExportColorSpace = finalFormat.supportsExportColorSpace ? exportColorSpace : .sRGB
+                if usesCustomMetadataPreserver {
+                    try metadataPreserver(url, targetURL, fallback)
+                } else {
+                    try ExportMetadata.preserve(from: url, in: targetURL, fallbackSourceProperties: fallback, exportColorSpace: colorSpace)
+                }
             }
             if let stagingURL {
                 // 发布前复核（TOCTOU）：元数据补写期间真实目标可能被换成原片/外观的别名，不得静默覆盖。
@@ -1864,6 +1899,9 @@ final class RenderEngine {
         if final && info.isDevelopedRAW { hdrSources.clear() }
         let selected = output.map { format ?? (ExportFormat.forOutput($0) == .jpeg ? .hdrJPEG : ExportFormat.forOutput($0)) }
         let effectiveSharpening: OutputSharpening = (output != nil && selected != .renderedDNG) ? outputSharpening : .off
+        if selected == .tiff {
+            throw RenderError.failed(L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。"))
+        }
         if selected == .hdrHEIF && !HDRImage.heifExportAvailable {
             throw RenderError.failed(L10n.text("不支持此 HDR 格式或颜色描述。"))
         }

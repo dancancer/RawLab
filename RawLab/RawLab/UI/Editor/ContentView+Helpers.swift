@@ -723,6 +723,7 @@ extension ContentView {
                 let type: UTType = switch format {
                 case .hdrHEIF: .heic
                 case .png: .png
+                case .tiff: .tiff
                 default: .jpeg
                 }
                 options.uniformTypeIdentifier = type.identifier

@@ -1421,8 +1421,18 @@ extension EditorModel {
         panel.nameFieldStringValue = file.deletingPathExtension().lastPathComponent + "-" +
             lookName + "." + format.suffix
         let showSharpening = format != .renderedDNG
-        let sizePicker = NSHostingView(rootView: ExportSizeAccessory(model: self, showOutputSharpening: showSharpening).padding(12).frame(width: 360))
-        sizePicker.frame = NSRect(x: 0, y: 0, width: 360, height: showSharpening ? 168 : 110)
+        let showTiffCompression = format == .tiff
+        let showColorSpace = !settings.isHDREditing && format.supportsExportColorSpace
+        let accessoryHeight = 110 + (showSharpening ? 58 : 0) + (showTiffCompression ? 58 : 0) + (showColorSpace ? 54 : 0)
+        let sizePicker = NSHostingView(
+            rootView: ExportSizeAccessory(
+                model: self,
+                showOutputSharpening: showSharpening,
+                showTiffCompression: showTiffCompression,
+                showColorSpace: showColorSpace
+            ).padding(12).frame(width: 360)
+        )
+        sizePicker.frame = NSRect(x: 0, y: 0, width: 360, height: accessoryHeight)
         panel.accessoryView = sizePicker
         guard panel.runModal() == .OK, let output = panel.url else { return }
         export(to: output,format:format)
@@ -1434,6 +1444,8 @@ extension EditorModel {
         let settings = settings, lut = settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url, longEdge = exportLongEdge
         let resolvedFormat = format ?? ExportFormat.forOutput(output)
         let sharpening: OutputSharpening = resolvedFormat == .renderedDNG ? .off : exportOutputSharpening
+        let compression: TiffCompression = resolvedFormat == .tiff ? exportTiffCompression : .deflate
+        let colorSpace: ExportColorSpace = (!settings.isHDREditing && resolvedFormat.supportsExportColorSpace) ? exportColorSpace : .sRGB
         let generation = aiGeneration
         let readerLease = aiModelAccessTracker.beginReader()
         queue.async { [weak self] in
@@ -1443,7 +1455,8 @@ extension EditorModel {
                 let activeEngine = try self.ensureEngine()
                 _ = try activeEngine.render(file, settings: settings, lut: lut, edge: nil, output: output,
                                             interactive: false, exportLongEdge: longEdge, exportFormat: format,
-                                            outputSharpening: sharpening)
+                                            outputSharpening: sharpening, tiffCompression: compression,
+                                            exportColorSpace: colorSpace)
                 DispatchQueue.main.async {
                     DiagnosticCenter.recordBreadcrumb(
                         category: "export",
