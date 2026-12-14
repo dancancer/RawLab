@@ -4176,12 +4176,6 @@
       "source": "此照片没有可编辑的 HDR 增益图。",
       "types": []
     },
-    "hdr_tiff_unsupported": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "HDR 模式暂不支持 16-bit TIFF 导出。",
-      "types": []
-    },
     "hdr_output_failed": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -4262,6 +4256,12 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "SDR 底图饱和度",
+      "types": []
+    },
+    "hdr_tiff_unsupported": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "HDR 模式暂不支持 16-bit TIFF 导出。",
       "types": []
     },
     "hdr_unsupported": {
@@ -9394,14 +9394,6 @@
       "ja": "Display P3 SDR ベース + HDR ゲインマップ · ISO / XMP",
       "zh-Hans": "Display P3 SDR 底图 + HDR 增益图 · ISO / XMP"
     },
-    "HDR 模式暂不支持 16-bit TIFF 导出。": {
-      "de": "Der 16-Bit-TIFF-Export wird im HDR-Modus nicht unterstützt.",
-      "en": "16-bit TIFF export is not supported in HDR mode.",
-      "es": "La exportación a TIFF de 16 bits no es compatible en modo HDR.",
-      "fr": "L’exportation TIFF 16 bits n’est pas prise en charge en mode HDR.",
-      "ja": "HDR モードでは 16-bit TIFF の書き出しに対応していません。",
-      "zh-Hans": "HDR 模式暂不支持 16-bit TIFF 导出。"
-    },
     "ISO": {
       "de": "ISO",
       "en": "ISO",
@@ -9425,14 +9417,6 @@
       "fr": "RawLab",
       "ja": "RawLab",
       "zh-Hans": "RawLab"
-    },
-    "TIFF 压缩": {
-      "de": "TIFF-Komprimierung",
-      "en": "TIFF Compression",
-      "es": "Compresión TIFF",
-      "fr": "Compression TIFF",
-      "ja": "TIFF 圧縮",
-      "zh-Hans": "TIFF 压缩"
     },
     "sRGB · 16 位无损图像 · 保留拍摄元数据": {
       "de": "sRGB · verlustfreie 16-Bit-Bilder · Aufnahmemetadaten",
@@ -10866,14 +10850,6 @@
       "ja": "出力先を選択",
       "zh-Hans": "选择输出目录"
     },
-    "色彩空间": {
-      "de": "Farbraum",
-      "en": "Color Space",
-      "es": "Espacio de color",
-      "fr": "Espace colorimétrique",
-      "ja": "色空間",
-      "zh-Hans": "色彩空间"
-    },
     "透视校正在旋转和翻转之后、拉直和裁切之前应用，画面自动裁边以避免黑边。": {
       "de": "Die Perspektivkorrektur folgt auf Drehung und Spiegelung, vor Begradigung und Zuschnitt. Das Bild wird beschnitten, um schwarze Ränder zu vermeiden.",
       "en": "Perspective follows rotation and flips, before straightening and cropping. The canvas is trimmed to avoid black edges.",
@@ -10953,22 +10929,6 @@
       "fr": "Limite du grand côté (px)",
       "ja": "長辺の上限（px）",
       "zh-Hans": "长边上限（px）"
-    },
-    "旧版": {
-      "de": "Legacy",
-      "en": "Legacy",
-      "es": "Heredado",
-      "fr": "Ancien",
-      "ja": "旧版",
-      "zh-Hans": "旧版"
-    },
-    "默认": {
-      "de": "Standard",
-      "en": "Default",
-      "es": "Predeterminado",
-      "fr": "Par défaut",
-      "ja": "デフォルト",
-      "zh-Hans": "默认"
     }
   }
 }

@@ -503,6 +503,14 @@
     "ja": "HDR 表示を利用できないため、SDR で表示しています。",
     "zh-Hans": "HDR 显示不可用，当前显示 SDR。"
   },
+  "HDR 模式暂不支持 16-bit TIFF 导出。": {
+    "de": "Der 16-Bit-TIFF-Export wird im HDR-Modus nicht unterstützt.",
+    "en": "16-bit TIFF export is not supported in HDR mode.",
+    "es": "La exportación a TIFF de 16 bits no es compatible en modo HDR.",
+    "fr": "L’exportation TIFF 16 bits n’est pas prise en charge en mode HDR.",
+    "ja": "HDR モードでは 16-bit TIFF の書き出しに対応していません。",
+    "zh-Hans": "HDR 模式暂不支持 16-bit TIFF 导出。"
+  },
   "HDR 模式暂不支持局部蒙版与污点修复": {
     "de": "Lokale Masken und Bereichsreparatur sind im HDR-Modus nicht verfügbar.",
     "en": "Local masks and spot heal are unavailable in HDR mode.",
@@ -806,6 +814,14 @@
     "fr": "Saturation de la base SDR",
     "ja": "SDR ベースの彩度",
     "zh-Hans": "SDR 底图饱和度"
+  },
+  "TIFF 压缩": {
+    "de": "TIFF-Komprimierung",
+    "en": "TIFF Compression",
+    "es": "Compresión TIFF",
+    "fr": "Compression TIFF",
+    "ja": "TIFF 圧縮",
+    "zh-Hans": "TIFF 压缩"
   },
   "Vision3 电影卷": {
     "de": "Vision3 Kinofilm",
@@ -3838,6 +3854,14 @@
     "fr": "Exporter",
     "ja": "書き出し",
     "zh-Hans": "导出"
+  },
+  "导出 16 位 TIFF…": {
+    "de": "16-Bit-TIFF exportieren…",
+    "en": "Export 16-bit TIFF…",
+    "es": "Exportar TIFF de 16 bits…",
+    "fr": "Exporter en TIFF 16 bits…",
+    "ja": "16-bit TIFF を書き出す…",
+    "zh-Hans": "导出 16 位 TIFF…"
   },
   "导出 {0} 张": {
     "de": "Fotos exportieren ({0})",
@@ -10390,6 +10414,14 @@
     "fr": "Densité couleur",
     "ja": "色濃度",
     "zh-Hans": "色彩密度"
+  },
+  "色彩空间": {
+    "de": "Farbraum",
+    "en": "Color Space",
+    "es": "Espacio de color",
+    "fr": "Espace colorimétrique",
+    "ja": "色空間",
+    "zh-Hans": "色彩空间"
   },
   "色彩降噪": {
     "de": "Chrominanz-Rauschreduzierung",

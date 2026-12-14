@@ -60,6 +60,7 @@
 "HDR 增益图损坏，无法还原此照片。" = "HDR 增益图损坏，无法还原此照片。";
 "HDR 处理失败（%@）。" = "HDR 处理失败（%@）。";
 "HDR 显示不可用，当前显示 SDR。" = "HDR 显示不可用，当前显示 SDR。";
+"HDR 模式暂不支持 16-bit TIFF 导出。" = "HDR 模式暂不支持 16-bit TIFF 导出。";
 "HDR 模式暂不支持此工具。" = "HDR 模式暂不支持此工具。";
 "HDR 照片需要 macOS 15 或 iOS 18 及以上版本。" = "HDR 照片需要 macOS 15 或 iOS 18 及以上版本。";
 "HDR 相机配置" = "HDR 相机配置";
@@ -107,6 +108,7 @@
 "Selected item is not a supported image." = "所选项目不是受支持的图片。";
 "Sony2Fuji output copy failed." = "无法复制处理结果。";
 "Sony2Fuji session create failed: %@" = "无法创建 Sony2Fuji 会话：%@";
+"TIFF 压缩" = "TIFF 压缩";
 "Vision3 电影卷" = "Vision3 电影卷";
 "Wi-Fi 名称" = "Wi-Fi 名称";
 "Wi-Fi 密码" = "Wi-Fi 密码";
@@ -1205,6 +1207,7 @@
 "色彩" = "色彩";
 "色彩容差" = "色彩容差";
 "色彩密度" = "色彩密度";
+"色彩空间" = "色彩空间";
 "色彩降噪" = "色彩降噪";
 "色板" = "色板";
 "色温" = "色温";

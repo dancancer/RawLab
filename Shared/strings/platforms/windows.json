@@ -6276,6 +6276,14 @@
       "ja": "DNG：レンダリング済みの出力で、元のセンサーデータや撮影時のEXIFは含まれません。",
       "zh-Hans": "DNG：渲染型成片，不含原始传感器数据或拍摄 EXIF。"
     },
+    "Deflate (ZIP)": {
+      "de": "Deflate (ZIP)",
+      "en": "Deflate (ZIP)",
+      "es": "Deflate (ZIP)",
+      "fr": "Deflate (ZIP)",
+      "ja": "Deflate (ZIP)",
+      "zh-Hans": "Deflate (ZIP)"
+    },
     "Direct3D 11 已被禁用（RAWLAB_DISABLE_D3D11）": {
       "de": "Direct3D 11 ist deaktiviert (RAWLAB_DISABLE_D3D11)",
       "en": "Direct3D 11 is disabled (RAWLAB_DISABLE_D3D11)",
@@ -6348,14 +6356,6 @@
       "ja": "GPU は CPU にフォールバックしました：{0}（{1}）",
       "zh-Hans": "GPU 已回退至 CPU：{0}（{1}）"
     },
-    "HDR 模式暂不支持 16-bit TIFF 导出。": {
-      "de": "Der 16-Bit-TIFF-Export wird im HDR-Modus nicht unterstützt.",
-      "en": "16-bit TIFF export is not supported in HDR mode.",
-      "es": "La exportación a TIFF de 16 bits no es compatible en modo HDR.",
-      "fr": "L’exportation TIFF 16 bits n’est pas prise en charge en mode HDR.",
-      "ja": "HDR モードでは 16-bit TIFF の書き出しに対応していません。",
-      "zh-Hans": "HDR 模式暂不支持 16-bit TIFF 导出。"
-    },
     "HDR 调整记录无效，原有文件未被覆盖。": {
       "de": "Der HDR-Anpassungsdatensatz ist ungültig. Die Originaldatei wurde beibehalten.",
       "en": "The HDR adjustment record is invalid. The original file was preserved.",
@@ -6379,6 +6379,14 @@
       "fr": "JPEG : qualité 95 ; les informations de prise de vue lisibles sont conservées.",
       "ja": "JPEG：品質 95、読み取り可能な撮影情報を保持。",
       "zh-Hans": "JPEG：质量 95，保留可读取拍摄信息。"
+    },
+    "LZW": {
+      "de": "LZW",
+      "en": "LZW",
+      "es": "LZW",
+      "fr": "LZW",
+      "ja": "LZW",
+      "zh-Hans": "LZW"
     },
     "PNG：16-bit，保留可读取拍摄信息。": {
       "de": "PNG: 16 Bit; lesbare Aufnahmedaten bleiben erhalten.",
@@ -6411,14 +6419,6 @@
       "fr": "RawLab · Exportation par lot",
       "ja": "RawLab · 一括書き出し",
       "zh-Hans": "RawLab · 批量导出"
-    },
-    "TIFF 压缩": {
-      "de": "TIFF-Komprimierung",
-      "en": "TIFF Compression",
-      "es": "Compresión TIFF",
-      "fr": "Compression TIFF",
-      "ja": "TIFF 圧縮",
-      "zh-Hans": "TIFF 压缩"
     },
     "TIFF：16-bit 无损压缩，保留可读取拍摄信息。": {
       "de": "TIFF: 16 Bit verlustfrei komprimiert; lesbare Aufnahmedaten bleiben erhalten.",
@@ -6707,14 +6707,6 @@
       "fr": "Importer des fichiers CUBE, RLOOK ou DCP compatibles ; plusieurs fichiers peuvent être sélectionnés",
       "ja": "互換性のあるCUBE、RLOOK、またはDCPファイルを読み込みます。複数選択できます",
       "zh-Hans": "导入兼容 CUBE、RLOOK 或 DCP，可选择多个文件"
-    },
-    "导出 16 位 TIFF…": {
-      "de": "16-Bit-TIFF exportieren…",
-      "en": "Export 16-bit TIFF…",
-      "es": "Exportar TIFF de 16 bits…",
-      "fr": "Exporter en TIFF 16 bits…",
-      "ja": "16-bit TIFF を書き出す…",
-      "zh-Hans": "导出 16 位 TIFF…"
     },
     "导出 AI 诊断包…": {
       "de": "KI-Diagnose exportieren…",
@@ -7131,14 +7123,6 @@
       "fr": "Impossible de lire ces réglages. Copiez-les à nouveau.",
       "ja": "この調整を読み取れません。もう一度コピーしてください。",
       "zh-Hans": "无法读取这份调整，请重新复制。"
-    },
-    "旧版": {
-      "de": "Legacy",
-      "en": "Legacy",
-      "es": "Heredado",
-      "fr": "Ancien",
-      "ja": "旧版",
-      "zh-Hans": "旧版"
     },
     "显示色彩降噪模式必须为 0、1 或 2。": {
       "de": "Der Anzeigefarb-Rauschreduzierungsmodus muss 0, 1 oder 2 sein.",
@@ -7612,14 +7596,6 @@
       "ja": "カスタム書き出しサイズ",
       "zh-Hans": "自定义导出尺寸"
     },
-    "色彩空间": {
-      "de": "Farbraum",
-      "en": "Color Space",
-      "es": "Espacio de color",
-      "fr": "Espace colorimétrique",
-      "ja": "色空間",
-      "zh-Hans": "色彩空间"
-    },
     "草稿未保存，请重试。": {
       "de": "Der Entwurf wurde nicht gespeichert. Versuchen Sie es erneut.",
       "en": "The draft was not saved. Try again.",
@@ -8083,14 +8059,6 @@
       "fr": "Seuil haut",
       "ja": "上限しきい値",
       "zh-Hans": "高端阈值"
-    },
-    "默认": {
-      "de": "Standard",
-      "en": "Default",
-      "es": "Predeterminado",
-      "fr": "Par défaut",
-      "ja": "デフォルト",
-      "zh-Hans": "默认"
     },
     "默认不包含几何与镜头。自定义可逐项选择。": {
       "de": "Geometrie und Objektiveinstellungen sind standardmäßig ausgeschlossen. Unter Benutzerdefiniert können Sie einzelne Anpassungen wählen.",
