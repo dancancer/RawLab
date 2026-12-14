@@ -203,7 +203,7 @@ public sealed class CameraInputProfileModelTests
             Assert.Equal((uint)Native.CameraInputProfileError.CameraModelMismatch, mismatchErr.NativeErrorCode);
 
             // Tampered DCP triggers HashMismatch and ResolvePathIfValid returns null
-            File.AppendAllBytes(installed.FilePath, [0x55]);
+            using (var fs = new FileStream(installed.FilePath, FileMode.Append, FileAccess.Write)) fs.WriteByte(0x55);
             var tamperErr = Assert.Throws<CameraInputProfileStoreException>(() =>
                 CameraInputProfileStore.VerifiedPath(installed.Settings, storeDir));
             Assert.Equal(CameraInputProfileStoreErrorKind.HashMismatch, tamperErr.Kind);
@@ -264,7 +264,7 @@ public sealed class CameraInputProfileModelTests
             Assert.True(validReview.Ready);
 
             // Tampering between Prepare and FreezeCore fails TOCTOU
-            File.AppendAllBytes(dcpPath, [0x01]);
+            using (var fs = new FileStream(dcpPath, FileMode.Append, FileAccess.Write)) fs.WriteByte(0x01);
             Assert.Throws<CameraInputProfileStoreException>(() =>
                 exporter.FreezeCore(validReview, [photo.ID], _ => null));
 
