@@ -207,8 +207,17 @@ public sealed class FrozenCollectionExport : IDisposable
 }
 
 public sealed class BatchSelectionExport(EditStore store,BatchJournal journal,Func<SavedEdit,string?> resolveLook,
-    Action<string>? validateAI=null,Func<string,long>? editGeneration=null)
+    Action<string>? validateAI=null,Func<string,long>? editGeneration=null,string? cameraInputProfileDirectory=null)
 {
+    private void ValidateInputProfile(string path, AdjustmentSnapshot settings)
+    {
+        if (PhotoInput.IsRaster(path) || PhotoInput.IsX3f(path) || settings.HDR is { Mode: HDRMode.Hdr })
+            return;
+        if (settings.EffectiveInputProfile is { IsDcpFile: true } ip)
+        {
+            CameraInputProfileStore.VerifiedPath(ip, cameraInputProfileDirectory ?? AppPaths.Default.CameraInputProfilesDirectory);
+        }
+    }
     internal static HDRSourceInfo? ValidateHDRFormat(string path, AdjustmentSnapshot settings, ExportFormat format)
     {
         if (settings.HDR is not { Mode: HDRMode.Hdr } hdr) {
@@ -250,6 +259,7 @@ public sealed class BatchSelectionExport(EditStore store,BatchJournal journal,Fu
                 if(!record.Identity.SameFile(photo.Identity))throw new PhotoChangedException();
                 var settings=record.Edit?.Settings ?? PhotoInput.PrepareDefaultSettings(photo.Path).Capture();
                 ValidateHDRFormat(photo.Path,settings,format);
+                ValidateInputProfile(photo.Path,settings);
                 var hdr = settings.HDR is { Mode: HDRMode.Hdr };
                 if(settings.ActiveAIDenoise) {
                     if(PhotoInput.IsX3f(photo.Path) && settings.X3fMode==X3fMode.Normal)throw new InvalidOperationException(Loc.Text("此 X3F 显影模式不支持 AI 降噪。"));
@@ -292,6 +302,7 @@ public sealed class BatchSelectionExport(EditStore store,BatchJournal journal,Fu
                 if((editGeneration?.Invoke(row.Photo.Path) ?? 0)!=row.EditGeneration)throw new AdjustmentOperationExpiredException();
                 var expected=row.Settings!;
                 ValidateHDRFormat(row.Photo.Path,expected,review.Format);
+                ValidateInputProfile(row.Photo.Path,expected);
                 if(expected.ActiveAIDenoise) {
                     if(PhotoInput.IsX3f(row.Photo.Path) && expected.X3fMode==X3fMode.Normal)throw new InvalidOperationException(Loc.Text("此 X3F 显影模式不支持 AI 降噪。"));
                     if(!PhotoInput.IsRaw(row.Photo.Path))throw new InvalidOperationException(Loc.Text("AI 降噪仅支持 RAW 照片。"));

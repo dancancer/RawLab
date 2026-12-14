@@ -105,7 +105,7 @@ internal sealed record RenderedImage(
         };
     }
 }
-internal sealed record PreviewFrame(RenderedImage Neutral,RenderedImage Result);
+internal sealed record PreviewFrame(RenderedImage Neutral,RenderedImage Result,bool InputProfileDegraded=false);
 internal sealed record EmbeddedPreview(BitmapSource? Image,int Width,int Height);
 internal sealed partial class RenderEngine : IDisposable
 {
@@ -372,9 +372,13 @@ internal sealed partial class RenderEngine : IDisposable
             var preparedRecipe = settings.IsHDREditing ? (PreparedRecipeSettings?)null : PrepareRecipe(path, settings);
             var isRaster = PhotoInput.IsRaster(path);
             var effectiveRawDetail = !isRaster && settings.Processing.Version == 4 ? settings.RawDetail : true;
+            var (previewInputProfilePath, previewIncludeInputProfile) = ResolveInputProfile(path, preparedRecipe?.Settings ?? settings, isExport: false, outputPath: null, out var inputProfileDegraded);
+            var effectiveInputProfile = !isRaster && !PhotoInput.IsX3f(path) && !settings.IsHDREditing && settings.Processing.Version == 4 && !inputProfileDegraded
+                ? settings.InputProfile
+                : null;
             // 与 PrepareExecution 为预览生成的编码一致：同一已解析配方设置、栅格判定和 LUT 路径。
             var editState = preparedRecipe is { } resolved
-                ? CanonicalEditRecipe.EncodeState(resolved.Settings, isRaster, lutPath: lut)
+                ? CanonicalEditRecipe.EncodeState(resolved.Settings, isRaster, lutPath: lut, inputProfilePath: previewInputProfilePath, includeInputProfile: previewIncludeInputProfile)
                 : null;
             var key=new PreviewKey(editState,settings.HDR,settings.ProRAWDecodeVersion,gpuMode,rawStamp,lutStamp,sourceFingerprint,effectiveRawDetail);
             var fingerprintChanged = lastSourceFingerprint != sourceFingerprint;
@@ -389,7 +393,7 @@ internal sealed partial class RenderEngine : IDisposable
                 EvictGpuDisplayCaches(clearAll: fileReplaced || photoSwitched || resized);
             }
             var referenceKey=(new NeutralReferenceKey(rawStamp,isRaster,settings.Processing,
-                settings.Geometry,settings.Lens,cacheEdge,settings.IsHDREditing,settings.X3fMode,NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null),effectiveRawDetail),gpuMode,settings.ProRAWDecodeVersion);
+                settings.Geometry,settings.Lens,cacheEdge,settings.IsHDREditing,settings.X3fMode,NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null),effectiveRawDetail,effectiveInputProfile),gpuMode,settings.ProRAWDecodeVersion);
             if(original?.Key!=referenceKey || fingerprintChanged)
             {
                 var oldOriginal = original;
@@ -398,7 +402,7 @@ internal sealed partial class RenderEngine : IDisposable
             }
             // AI 模型或磁盘结果可在 WPF 帧之外变化，必须经过 native 的完整性与身份检查。
             PreviewFrame? cached = null;
-            if(!settings.ActiveAIDenoise)
+            if(!settings.ActiveAIDenoise && !inputProfileDegraded)
             {
                 previewCache.TryGet(cacheKey, out cached);
                 if (cached != null) TouchMirrorCacheEntry(cacheKey);
@@ -431,8 +435,8 @@ internal sealed partial class RenderEngine : IDisposable
             }
             if (shouldCancel?.Invoke() == true) throw new OperationCanceledException();
             var result=cached?.Result ?? Render(path,settings,lut,edge,interactive,clipping:false,viewportPreview:true)!;
-            var frame=new PreviewFrame(neutral ?? result,result);
-            if(!interactive && !settings.ActiveAIDenoise && result.Histogram.Length==768 && (!compare || neutral?.Histogram.Length==768))
+            var frame=new PreviewFrame(neutral ?? result,result,inputProfileDegraded);
+            if(!interactive && !inputProfileDegraded && !settings.ActiveAIDenoise && result.Histogram.Length==768 && (!compare || neutral?.Histogram.Length==768))
             {
                 SetMirrorCacheAndSync(cacheKey, frame);
             }
@@ -469,7 +473,7 @@ internal sealed partial class RenderEngine : IDisposable
             if (shouldCancel?.Invoke() == true) throw new OperationCanceledException();
             if (!clipping || preview.Result.Histogram.Length != 768) return preview;
             var masked = preview.Result with { Clipping = CreateClippingMask(preview.Result.Image) };
-            return new(ReferenceEquals(preview.Neutral, preview.Result) ? masked : preview.Neutral, masked);
+            return new(ReferenceEquals(preview.Neutral, preview.Result) ? masked : preview.Neutral, masked, preview.InputProfileDegraded);
         }
     }
 
@@ -1138,8 +1142,45 @@ internal sealed partial class RenderEngine : IDisposable
         var options = BuildRenderOptions(path, edge, output, longEdge, interactive, viewportPreview);
         if (inputOverride is { } display) SetInput(ref options, display); else SetInput(ref options, path);
         var isRaster = inputOverride != null || PhotoInput.IsRaster(path);
-        var editStateJson = CanonicalEditRecipe.EncodeState(settings, isRaster, includeDenoise, outputSharpening, lut);
+        var (inputProfilePath, includeInputProfile) = isRaster
+            ? ((string?)null, false)
+            : ResolveInputProfile(path, settings, isExport: output != null, outputPath: output, out _);
+        var editStateJson = CanonicalEditRecipe.EncodeState(settings, isRaster, includeDenoise, outputSharpening, lut, inputProfilePath, includeInputProfile);
         return (options, editStateJson);
+    }
+
+    private (string? Path, bool Include) ResolveInputProfile(
+        string path,
+        Adjustments settings,
+        bool isExport,
+        string? outputPath,
+        out bool degraded)
+    {
+        degraded = false;
+        if (PhotoInput.IsRaster(path) || PhotoInput.IsX3f(path) || settings.IsHDREditing ||
+            settings.Processing.Version != 4 || settings.InputProfile is not { IsValid: true } ip)
+        {
+            return (null, false);
+        }
+        if (ip.IsDngEmbedded)
+            return (null, true);
+        if (isExport)
+        {
+            var verified = CameraInputProfileStore.VerifiedPath(ip, appPaths.CameraInputProfilesDirectory);
+            if (!string.IsNullOrEmpty(outputPath) &&
+                string.Equals(Path.GetFullPath(verified), Path.GetFullPath(outputPath), StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(Loc.Text("无法写入成片，请检查输出位置和剩余空间。"));
+            }
+            return (verified, true);
+        }
+        var resolved = CameraInputProfileStore.ResolvePathIfValid(ip, appPaths.CameraInputProfilesDirectory);
+        if (resolved == null)
+        {
+            degraded = true;
+            return (null, false);
+        }
+        return (resolved, true);
     }
 
     private (Native.RenderOptions Options, Adjustments ResolvedSettings) PrepareAndCommitSdr(
@@ -1164,11 +1205,14 @@ internal sealed partial class RenderEngine : IDisposable
         var options = BuildRenderOptions(path, edge, output, longEdge, interactive, viewportPreview);
         if (inputOverride is { } display) SetInput(ref options, display); else SetInput(ref options, path);
         var isRaster = inputOverride != null || PhotoInput.IsRaster(path);
+        var (inputProfilePath, includeInputProfile) = isRaster
+            ? ((string?)null, false)
+            : ResolveInputProfile(path, settings, isExport: output != null, outputPath: output, out _);
         commitTracker.CommitSdr(session, settings, isRaster, includeDenoise, outputSharpening, lut, interactive, status =>
         {
             if (settings.AIDenoiseEnabled) CheckAI(status);
             else Native.Check(status, session);
-        });
+        }, inputProfilePath, includeInputProfile);
         return (options, settings);
     }
     internal sealed record WbProbeSample(Native.WbProbeAvailability Availability, double Temperature, double Tint, uint ValidPixelCount, uint RejectedOverexposedCount);
@@ -1314,7 +1358,10 @@ internal sealed partial class RenderEngine : IDisposable
         var options = BuildRenderOptions(path, edge, null, null, false, true);
         if (input != null) SetInput(ref options, input.Buffer); else SetInput(ref options, path);
         var isRaster = input != null || PhotoInput.IsRaster(path);
-        var stage4Json = CanonicalEditRecipe.EncodeStage4ProbeState(prepared.Settings, isRaster);
+        var (stage4InputProfilePath, stage4IncludeInputProfile) = isRaster
+            ? ((string?)null, false)
+            : ResolveInputProfile(path, prepared.Settings, isExport: false, outputPath: null, out _);
+        var stage4Json = CanonicalEditRecipe.EncodeStage4ProbeState(prepared.Settings, isRaster, inputProfilePath: stage4InputProfilePath, includeInputProfile: stage4IncludeInputProfile);
         IntPtr probe = IntPtr.Zero;
         try
         {

@@ -964,7 +964,8 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                                 thumbnailAIDevice,
                                 appPaths.HdrLooksDirectory,
                                 appPaths.HdrCameraProfilesDirectory,
-                                modelDirectory);
+                                modelDirectory,
+                                appPaths.CameraInputProfilesDirectory);
                         }
                         catch { }
                     }
@@ -985,6 +986,10 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                         workerLookAvailable = false;
                         thumbnailResources = null;
                         frame = RenderWithLut(null);
+                    }
+                    if (frame.InputProfileDegraded)
+                    {
+                        thumbnailResources = null;
                     }
                     return (frame.Neutral, frame.Result);
                 }

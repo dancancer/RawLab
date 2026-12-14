@@ -522,7 +522,14 @@ public partial class MainWindow
     private void LensCategoryClicked(object sender, RoutedEventArgs e) => SelectTool(EditorAdjustmentTool.Lens);
     private void GeometryCategoryClicked(object sender, RoutedEventArgs e) { SelectTool(EditorAdjustmentTool.Geometry); if (inspectorController.ToolMode == EditorToolMode.Geometry) { GeometryEditor.ShowPerspective = false; RefreshControls(); } }
     private void PerspectiveCategoryClicked(object sender, RoutedEventArgs e) { SelectTool(EditorAdjustmentTool.Geometry); if (inspectorController.ToolMode == EditorToolMode.Geometry) { GeometryEditor.ShowPerspective = true; RefreshControls(); } }
-    private void ProcessingSettingsClicked(object sender, RoutedEventArgs e) => ProcessingPopup.IsOpen = !ProcessingPopup.IsOpen;
+    private void ProcessingSettingsClicked(object sender, RoutedEventArgs e)
+    {
+        ProcessingPopup.IsOpen = !ProcessingPopup.IsOpen;
+        if (ProcessingPopup.IsOpen)
+        {
+            RefreshCameraInputProfileCatalogAsync(force: false);
+        }
+    }
 
     private void InspectorLookClicked(object sender, RoutedEventArgs e)
     {
@@ -1167,6 +1174,7 @@ public partial class MainWindow
                 RawDetailCheck.IsChecked = settings.RawDetail;
                 RawDetailCheck.IsEnabled = EditorAdjustmentRules.CanToggleRawDetail(isRawSource, isX3fSource, settings, rawDetailLocked, sourceSupportsRawDetail, isCameraRawHDR);
                 RawDetailCaption.Text = Loc.Text(settings.ActiveAIDenoise ? "AI 降噪开启时不生效。" : "恢复镜头和传感器损失的细节，让焦内更清晰。");
+                RefreshCameraInputProfileControls();
                 InspectorLookButton.IsEnabled = file != null && !exporting && inspectorController.PendingAllReset == null;
                 RefreshProcessingMigrationControls();
                 ExposureMode.IsEnabled = ResetAllButton.IsEnabled = file != null && !exporting;

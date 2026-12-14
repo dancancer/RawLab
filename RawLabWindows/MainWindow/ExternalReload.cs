@@ -117,5 +117,6 @@ public partial class MainWindow
             ? documentController.EditStore?.ReadProcessingMigration(documentController.File)
             : null;
         RefreshProcessingMigrationControls();
+        RefreshCameraInputProfileStatusAsync();
     }
 }

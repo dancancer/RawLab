@@ -170,11 +170,16 @@ public sealed class Adjustments
         set
         {
             var next = value ?? ProcessingIdentity.Current;
-            if (next.Version != 4) RawDetail = true;
+            if (next.Version != 4)
+            {
+                RawDetail = true;
+                InputProfile = null;
+            }
             processing = next;
         }
     }
     public bool RawDetail { get; set; } = true;
+    public CameraInputProfileSettings? InputProfile { get; set; }
     public X3fMode X3fMode { get; set; } = X3fMode.Normal;
     public HDRSettings? HDR { get; set; }
     // Null keeps ordinary camera RAW and gain-map records on their existing
@@ -379,6 +384,7 @@ public sealed class Adjustments
         SettingsVersion = AdjustmentSnapshot.CurrentSettingsVersion,
         Processing = ProcessingIdentity.Require(Processing),
         RawDetail = Processing.Version == 4 && !RawDetail ? false : null,
+        InputProfile = Processing.Version == 4 && InputProfile is { IsValid: true } ip ? ip : null,
         X3fMode = X3fMode, AIDenoiseEnabled = AIDenoiseEnabled,
         AIDenoiseBlend = AIDenoiseStrength == 100.0 ? null : AIDenoiseStrength,
         AIDenoiseMode = AIDenoiseMode == "fast" ? null : AIDenoiseMode,
@@ -497,9 +503,12 @@ public sealed class Adjustments
         if (snapshot.AIDenoiseMode != null && snapshot.AIDenoiseMode != "fast" && snapshot.AIDenoiseMode != "quality")
             throw new System.IO.InvalidDataException(Loc.Text("调整记录无效，原有文件未被覆盖。"));
         var processing = ProcessingIdentity.Require(snapshot.Processing);
+        if (snapshot.InputProfile != null)
+            snapshot.InputProfile.Validate();
         var result = new Adjustments {
             Processing = processing,
             RawDetail = processing.Version == 4 ? (snapshot.RawDetail ?? true) : true,
+            InputProfile = processing.Version == 4 ? snapshot.InputProfile : null,
             X3fMode = snapshot.X3fMode,
             Denoise = denoise,
             AIDenoiseEnabled = snapshot.AIDenoiseEnabled,

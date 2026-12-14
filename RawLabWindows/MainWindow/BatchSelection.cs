@@ -224,7 +224,8 @@ public partial class MainWindow
             documentController.BatchJournal,
             ResolveLook,
             path => RenderEngine.ValidateAIInput(path, workspaceController.AiPreference.DeviceID, appPaths: documentController.Paths, modelStore: workspaceController.AiModelManager?.Store),
-            TransferSession.EditGeneration).Prepare(Collection, skipping, format, longEdge, directory, CollectionDraftFailure, outputSharpening);
+            TransferSession.EditGeneration,
+            documentController.Paths.CameraInputProfilesDirectory).Prepare(Collection, skipping, format, longEdge, directory, CollectionDraftFailure, outputSharpening);
     }
 
     internal async Task<CollectionExportReview?> PrepareCollectionExportAsync(IReadOnlyCollection<string> skipping, ExportFormat format, int? longEdge, string directory, OutputSharpening outputSharpening = OutputSharpening.Off)
@@ -244,7 +245,8 @@ public partial class MainWindow
             documentController.BatchJournal,
             ResolveLook,
             path => RenderEngine.ValidateAIInput(path, device, appPaths: documentController.Paths, modelStore: workspaceController.AiModelManager?.Store),
-            TransferSession.EditGeneration);
+            TransferSession.EditGeneration,
+            documentController.Paths.CameraInputProfilesDirectory);
         inspectorController.TransferPreparing = true;
         try
         {
@@ -287,7 +289,8 @@ public partial class MainWindow
             documentController.BatchJournal,
             ResolveLook,
             path => RenderEngine.ValidateAIInput(path, device, appPaths: documentController.Paths, modelStore: workspaceController.AiModelManager?.Store),
-            TransferSession.EditGeneration);
+            TransferSession.EditGeneration,
+            documentController.Paths.CameraInputProfilesDirectory);
         inspectorController.TransferPreparing = true;
         try
         {

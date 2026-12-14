@@ -484,6 +484,25 @@
                         <CheckBox x:Name="RawDetailCheck" Content="{DynamicResource 'RAW 细节优化'}" Click="RawDetailClicked" AutomationProperties.Name="{DynamicResource 'RAW 细节优化'}" AutomationProperties.AutomationId="processing.rawDetail"/>
                         <TextBlock x:Name="RawDetailCaption" Foreground="{DynamicResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap" AutomationProperties.AutomationId="processing.rawDetail.caption"/>
                       </StackPanel>
+                      <StackPanel x:Name="CameraInputProfilePanel" Visibility="Collapsed" Margin="0,10,0,0">
+                        <TextBlock Text="{DynamicResource '相机输入配置'}" Margin="0,0,0,4"/>
+                        <ComboBox x:Name="CameraInputProfilePicker" SelectionChanged="CameraInputProfileChanged" AutomationProperties.Name="{DynamicResource '相机输入配置'}" AutomationProperties.AutomationId="processing.inputProfile.picker"/>
+                        <Button x:Name="ImportCameraInputProfileButton" Content="{DynamicResource '导入 DCP…'}" Click="ImportCameraInputProfileClicked" Style="{StaticResource QuietButton}" Padding="8,3" Margin="0,6,0,0" HorizontalAlignment="Left" AutomationProperties.AutomationId="processing.inputProfile.import"/>
+                        <StackPanel x:Name="CameraInputProfileMissingPanel" Visibility="Collapsed" Margin="0,6,0,0">
+                          <TextBlock x:Name="CameraInputProfileMissingText" Text="{DynamicResource '相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。'}" Foreground="{DynamicResource ErrorForeground}" TextWrapping="Wrap" AutomationProperties.AutomationId="processing.inputProfile.missing"/>
+                          <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                            <Button x:Name="ReimportCameraInputProfileButton" Content="{DynamicResource '重新导入 DCP…'}" Click="ImportCameraInputProfileClicked" Style="{StaticResource QuietButton}" Padding="8,3" Margin="0,0,6,0" AutomationProperties.AutomationId="processing.inputProfile.reimport"/>
+                            <Button x:Name="FallbackCameraInputProfileButton" Content="{DynamicResource '改用内嵌矩阵'}" Click="UseEmbeddedMatrixInputProfileClicked" Style="{StaticResource QuietButton}" Padding="8,3" AutomationProperties.AutomationId="processing.inputProfile.fallback"/>
+                          </StackPanel>
+                        </StackPanel>
+                        <StackPanel x:Name="CameraInputProfileFlagsPanel" Visibility="Collapsed" Margin="0,6,0,0">
+                          <CheckBox x:Name="InputProfileHueSatMapCheck" Content="{DynamicResource '基础表（HueSatMap）'}" Click="CameraInputProfileFlagClicked" Margin="0,2" AutomationProperties.AutomationId="processing.inputProfile.hueSatMap"/>
+                          <CheckBox x:Name="InputProfileLookTableCheck" Content="{DynamicResource '外观表（LookTable）'}" Click="CameraInputProfileFlagClicked" Margin="0,2" AutomationProperties.AutomationId="processing.inputProfile.lookTable"/>
+                          <CheckBox x:Name="InputProfileToneCurveCheck" Content="{DynamicResource 'DCP 色调曲线'}" Click="CameraInputProfileFlagClicked" Margin="0,2" AutomationProperties.AutomationId="processing.inputProfile.toneCurve"/>
+                          <TextBlock x:Name="InputProfileToneCurveCaption" Text="{DynamicResource '开启后将与 RawLab 显示曲线叠加，观感更接近 Adobe。'}" Foreground="{DynamicResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap" AutomationProperties.AutomationId="processing.inputProfile.toneCurve.caption"/>
+                        </StackPanel>
+                        <TextBlock x:Name="CameraInputProfileErrorText" Foreground="{DynamicResource ErrorForeground}" Margin="0,6,0,0" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.AutomationId="processing.inputProfile.error"/>
+                      </StackPanel>
                     </StackPanel>
                     <StackPanel x:Name="SdrProcessingPanel">
                       <TextBlock x:Name="ProcessingMigrationState" Foreground="{DynamicResource Muted}" Margin="0,8,0,0" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
