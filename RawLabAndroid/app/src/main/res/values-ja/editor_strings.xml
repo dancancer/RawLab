@@ -278,6 +278,14 @@
     <string name="editor_zoom_display">"ズームと表示"</string>
     <string name="empty_hint">"アルバムの RAW を選択するか、システムファイルから読み込みます。"</string>
     <string name="fine_adjustments">"微調整"</string>
+    <string name="focus_point_label">"フォーカスポイント"</string>
+    <string name="focus_point_not_raw">"フォーカスポイント表示は RAW 写真のみ対応しています"</string>
+    <string name="focus_point_outside_crop">"フォーカスポイントは切り抜き範囲外にあります"</string>
+    <string name="focus_point_toggle">"フォーカスポイントを表示"</string>
+    <string name="focus_point_unavailable">"フォーカスポイントを利用できません"</string>
+    <string name="focus_point_unavailable_manual_focus">"フォーカスポイントを利用できません：マニュアルフォーカス"</string>
+    <string name="focus_point_unavailable_no_metadata">"フォーカスポイントを利用できません：AFメタデータなし"</string>
+    <string name="focus_point_unavailable_unsupported_format">"フォーカスポイントを利用できません：この機種の形式は未対応です"</string>
     <string name="geometry_crop_tool">"切り抜き"</string>
     <string name="geometry_drag_hint">"切り抜き範囲"</string>
     <string name="geometry_full">"切り抜きをリセット"</string>

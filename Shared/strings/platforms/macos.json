@@ -735,6 +735,10 @@
       "formats": [],
       "source": "仅 CPU"
     },
+    "仅 RAW 照片支持对焦点显示": {
+      "formats": [],
+      "source": "仅 RAW 照片支持对焦点显示"
+    },
     "仅 RAW 照片支持镜头校正。": {
       "formats": [],
       "source": "仅 RAW 照片支持镜头校正。"
@@ -1772,6 +1776,30 @@
     "对比调整前与调整后": {
       "formats": [],
       "source": "对比调整前与调整后"
+    },
+    "对焦点": {
+      "formats": [],
+      "source": "对焦点"
+    },
+    "对焦点不可用": {
+      "formats": [],
+      "source": "对焦点不可用"
+    },
+    "对焦点不可用：手动对焦": {
+      "formats": [],
+      "source": "对焦点不可用：手动对焦"
+    },
+    "对焦点不可用：无对焦元数据": {
+      "formats": [],
+      "source": "对焦点不可用：无对焦元数据"
+    },
+    "对焦点不可用：暂不支持该机型的对焦点格式": {
+      "formats": [],
+      "source": "对焦点不可用：暂不支持该机型的对焦点格式"
+    },
+    "对焦点已位于裁切区域外": {
+      "formats": [],
+      "source": "对焦点已位于裁切区域外"
     },
     "对照参考图（可选）": {
       "formats": [],
@@ -3283,6 +3311,10 @@
     "显示图像": {
       "formats": [],
       "source": "显示图像"
+    },
+    "显示对焦点": {
+      "formats": [],
+      "source": "显示对焦点"
     },
     "显示成片": {
       "formats": [],
@@ -6254,6 +6286,14 @@
       "ja": "AI ノイズ除去には Apple Silicon GPU と macOS 14.4 以降が必要です。",
       "zh-Hans": "AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。"
     },
+    "E-6 反转": {
+      "de": "E-6 Diafilm",
+      "en": "E-6 Reversal",
+      "es": "Diapositiva E-6",
+      "fr": "Inversible E-6",
+      "ja": "E-6 リバーサル",
+      "zh-Hans": "E-6 反转"
+    },
     "HDR Agent 配方仅支持 HDR JPEG 输出。": {
       "de": "HDR-Agent-Rezepte unterstützen nur HDR-JPEG als Ausgabe.",
       "en": "HDR Agent recipes support HDR JPEG output only.",
@@ -6310,6 +6350,30 @@
       "ja": "HDR 写真は HDR JPEG、その他は JPEG",
       "zh-Hans": "HDR 照片用 HDR JPEG，其余用 JPEG"
     },
+    "ISO {0}（原生）": {
+      "de": "ISO {0} (Nativ)",
+      "en": "ISO {0} (Native)",
+      "es": "ISO {0} (Nativo)",
+      "fr": "ISO {0} (Natif)",
+      "ja": "ISO {0}（ネイティブ）",
+      "zh-Hans": "ISO {0}（原生）"
+    },
+    "ISO {0}（手动）": {
+      "de": "ISO {0} (Manuell)",
+      "en": "ISO {0} (Manual)",
+      "es": "ISO {0} (Manual)",
+      "fr": "ISO {0} (Manuel)",
+      "ja": "ISO {0}（手動）",
+      "zh-Hans": "ISO {0}（手动）"
+    },
+    "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。": {
+      "de": "Pro-Voreinstellungen bieten Echtzeit-Vollbildvorschau; für den Export ist eine RawLab Analog Pro-Lizenz erforderlich.",
+      "en": "Pro presets include real-time full-frame preview; exporting requires a RawLab Analog Pro license.",
+      "es": "Los ajustes Pro incluyen vista previa en tiempo real; exportar requiere una licencia de RawLab Analog Pro.",
+      "fr": "Les préréglages Pro offrent un aperçu plein cadre en temps réel ; l'exportation nécessite une licence RawLab Analog Pro.",
+      "ja": "Pro プリセットはリアルタイムのフルサイズプレビューに対応しています。書き出しには RawLab Analog Pro ライセンスが必要です。",
+      "zh-Hans": "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。"
+    },
     "RGB 输出直方图": {
       "de": "RGB-Ausgabehistogramm",
       "en": "RGB output histogram",
@@ -6317,6 +6381,14 @@
       "fr": "Histogramme de sortie RVB",
       "ja": "RGB出力ヒストグラム",
       "zh-Hans": "RGB 输出直方图"
+    },
+    "RawLab Analog 离线授权": {
+      "de": "RawLab Analog Offline-Lizenz",
+      "en": "RawLab Analog Offline License",
+      "es": "Licencia sin conexión de RawLab Analog",
+      "fr": "Licence hors ligne RawLab Analog",
+      "ja": "RawLab Analog オフラインライセンス",
+      "zh-Hans": "RawLab Analog 离线授权"
     },
     "{0} · 大师配方": {
       "de": "{0} · Master-Rezept",
@@ -6510,6 +6582,22 @@
       "ja": "先に歪曲収差・倍率色収差・周辺光量補正のいずれかをオンにしてください",
       "zh-Hans": "先开启畸变、横向色差或暗角校正"
     },
+    "光晕扩散半径": {
+      "de": "Halationsradius",
+      "en": "Halation Spread",
+      "es": "Radio de halación",
+      "fr": "Rayon de halation",
+      "ja": "ハレーション拡散半径",
+      "zh-Hans": "光晕扩散半径"
+    },
+    "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。": {
+      "de": "Die kostenlose Version umfasst unbegrenzten Export für Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 und Tri-X 400 sowie Live-Vorschau für alle übrigen 50 Diffusionsfilter und 18 Filme. Fügen Sie Ihren Offline-Ed25519-Lizenzschlüssel (RLA1-...) ein, um den vollständigen Export lokal freizuschalten.",
+      "en": "The free sampler includes unlimited export for Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160, and Tri-X 400, plus live preview for all 50 other diffusion filters and 18 film stocks. Paste your offline Ed25519 license key (RLA1-...) to unlock full export locally without internet access.",
+      "es": "La edición gratuita incluye exportación ilimitada para Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 y Tri-X 400, además de vista previa en vivo para los otros 50 filtros y 18 películas. Pega tu clave sin conexión Ed25519 (RLA1-...) para desbloquear la exportación completa localmente.",
+      "fr": "L'édition gratuite inclut l'exportation illimitée pour Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 et Tri-X 400, ainsi que l'aperçu en direct pour les 50 autres filtres et 18 pellicules. Collez votre clé hors ligne Ed25519 (RLA1-...) pour débloquer localement l'exportation complète.",
+      "ja": "無料体験版では Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160、Tri-X 400 を無制限に書き出しでき、その他50種のディフュージョンと18種のフィルムもリアルタイムプレビュー可能です。オフライン Ed25519 ライセンスキー（RLA1-...）を貼り付けると通信不要で全書き出しが解除されます。",
+      "zh-Hans": "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。"
+    },
     "关于 RawLab…": {
       "de": "Über RawLab…",
       "en": "About RawLab…",
@@ -6557,6 +6645,14 @@
       "fr": "Supprimer le calque",
       "ja": "レイヤーを削除",
       "zh-Hans": "删除图层"
+    },
+    "单色银盐": {
+      "de": "Monochrom-Silber",
+      "en": "Monochrome Silver",
+      "es": "Plata monocroma",
+      "fr": "Argentique monochrome",
+      "ja": "モノクロ銀塩",
+      "zh-Hans": "单色银盐"
     },
     "原图与调整后对比": {
       "de": "Vergleich zwischen Originalbild und angepasstem Bild",
@@ -6790,6 +6886,14 @@
       "ja": "書き出し済み: {0}",
       "zh-Hans": "已导出：{0}"
     },
+    "已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。": {
+      "de": "Übernimmt die klassische Look-Farbwiedergabe; beim Deaktivieren wird der vorherige Look wiederhergestellt.",
+      "en": "Replaces legacy Look color rendering while active; disabling restores your previous Look.",
+      "es": "Reemplaza el color del Look tradicional mientras está activo; al desactivarlo se restaurará el Look anterior.",
+      "fr": "Remplace le rendu couleur du Look classique ; la désactivation restaure votre Look précédent.",
+      "ja": "有効中は従来のルック色処理を引き継ぎます。オフにすると元のルックへ自動復帰します。",
+      "zh-Hans": "已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。"
+    },
     "已有批量任务，请先完成或结束该任务。": {
       "de": "Schließen Sie zuerst die vorhandene Stapelaufgabe ab oder beenden Sie sie.",
       "en": "Finish or end the existing batch task first.",
@@ -6870,6 +6974,14 @@
       "ja": "選択したレンズを利用できません",
       "zh-Hans": "所选镜头不可用"
     },
+    "手动迫冲/降冲 ISO": {
+      "de": "Manuelles Push/Pull-ISO",
+      "en": "Manual Push/Pull ISO",
+      "es": "ISO forzado/retenido manual",
+      "fr": "ISO poussé/retenu manuel",
+      "ja": "手動増感/減感 ISO",
+      "zh-Hans": "手动迫冲/降冲 ISO"
+    },
     "手动选择": {
       "de": "Manuelle Auswahl",
       "en": "Manual Selection",
@@ -6925,6 +7037,14 @@
       "fr": "Application des valeurs effectives, intensité de la recette comprise.",
       "ja": "レシピの強度を含む実効値で適用します。",
       "zh-Hans": "按实际生效值应用，已包含配方强度。"
+    },
+    "授权码（RLA1-...）": {
+      "de": "Lizenzschlüssel (RLA1-...)",
+      "en": "License Key (RLA1-...)",
+      "es": "Clave de licencia (RLA1-...)",
+      "fr": "Clé de licence (RLA1-...)",
+      "ja": "ライセンスキー（RLA1-...）",
+      "zh-Hans": "授权码（RLA1-...）"
     },
     "控制点：{0}": {
       "de": "Punkte: {0}",
@@ -7230,6 +7350,14 @@
       "ja": "対象写真を確認…",
       "zh-Hans": "检查目标…"
     },
+    "模拟 ISO": {
+      "de": "Simuliertes ISO",
+      "en": "Emulated ISO",
+      "es": "ISO simulado",
+      "fr": "ISO simulé",
+      "ja": "シミュレーション ISO",
+      "zh-Hans": "模拟 ISO"
+    },
     "横向色差标定": {
       "de": "Kalibrierung der lateralen chromatischen Aberration",
       "en": "Lateral Chromatic Aberration Calibration",
@@ -7470,6 +7598,22 @@
       "ja": "写真またはホワイトバランスが変更されました。AI ノイズ除去を再度準備してください。",
       "zh-Hans": "照片或白平衡已变化，请重新准备 AI 降噪。"
     },
+    "版本": {
+      "de": "Version",
+      "en": "Edition",
+      "es": "Edición",
+      "fr": "Édition",
+      "ja": "エディション",
+      "zh-Hans": "版本"
+    },
+    "琥珀色比例": {
+      "de": "Bernstein-Anteil",
+      "en": "Amber Ratio",
+      "es": "Proporción ámbar",
+      "fr": "Ratio ambre",
+      "ja": "アンバー比率",
+      "zh-Hans": "琥珀色比例"
+    },
     "畸变未应用": {
       "de": "Verzeichnungskorrektur nicht angewendet",
       "en": "Distortion Correction Not Applied",
@@ -7493,6 +7637,14 @@
       "fr": "Le débruitage IA est activé sur la photo cible. Désactivez-le ou désélectionnez les réglages de débruitage standard.",
       "ja": "対象の写真で AI ノイズ除去が有効です。先に無効にするか、通常のノイズ除去項目を選択解除してください。",
       "zh-Hans": "目标已启用 AI 降噪。请先关闭 AI，或取消选择普通降噪字段。"
+    },
+    "直出负片（无印片）": {
+      "de": "Direktes Negativ (ohne Papier)",
+      "en": "Direct Negative (No Print)",
+      "es": "Negativo directo (sin papel)",
+      "fr": "Négatif direct (sans tirage)",
+      "ja": "ネガ直出し（プリントなし）",
+      "zh-Hans": "直出负片（无印片）"
     },
     "笔画：{0} / {1}": {
       "de": "Pinselstriche: {0} / {1}",
@@ -7549,6 +7701,14 @@
       "fr": "S’applique aux simulations de film, aux looks importés et aux recettes maîtres",
       "ja": "フィルムシミュレーション、読み込んだルック、マスターレシピに適用",
       "zh-Hans": "胶片、导入外观和大师配方共用"
+    },
+    "自动匹配原厂印片": {
+      "de": "Automatisches Originalpapier",
+      "en": "Auto Stock Print",
+      "es": "Papel original automático",
+      "fr": "Tirage d'origine auto",
+      "ja": "純正プリント自動一致",
+      "zh-Hans": "自动匹配原厂印片"
     },
     "自动蒙版（边缘感知）": {
       "de": "Automaskierung (kantenerkennend)",
@@ -7694,6 +7854,14 @@
       "ja": "調整パネルの高さ",
       "zh-Hans": "调整栏高度"
     },
+    "负片欠曝增强": {
+      "de": "Negativ-Schattenverstärkung",
+      "en": "Negative Shadow Boost",
+      "es": "Refuerzo en sombras de negativo",
+      "fr": "Renforcement ombres négatif",
+      "ja": "ネガ暗部グレイン強調",
+      "zh-Hans": "负片欠曝增强"
+    },
     "跳过本次导出": {
       "de": "Bei diesem Export überspringen",
       "en": "Skip this export",
@@ -7837,142 +8005,6 @@
       "fr": "Niveau de noir {0}",
       "ja": "黒レベル {0}",
       "zh-Hans": "黑位 {0}"
-    },
-    "E-6 反转": {
-      "de": "E-6 Diafilm",
-      "en": "E-6 Reversal",
-      "es": "Diapositiva E-6",
-      "fr": "Inversible E-6",
-      "ja": "E-6 リバーサル",
-      "zh-Hans": "E-6 反转"
-    },
-    "ISO {0}（原生）": {
-      "de": "ISO {0} (Nativ)",
-      "en": "ISO {0} (Native)",
-      "es": "ISO {0} (Nativo)",
-      "fr": "ISO {0} (Natif)",
-      "ja": "ISO {0}（ネイティブ）",
-      "zh-Hans": "ISO {0}（原生）"
-    },
-    "ISO {0}（手动）": {
-      "de": "ISO {0} (Manuell)",
-      "en": "ISO {0} (Manual)",
-      "es": "ISO {0} (Manual)",
-      "fr": "ISO {0} (Manuel)",
-      "ja": "ISO {0}（手動）",
-      "zh-Hans": "ISO {0}（手动）"
-    },
-    "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。": {
-      "de": "Pro-Voreinstellungen bieten Echtzeit-Vollbildvorschau; für den Export ist eine RawLab Analog Pro-Lizenz erforderlich.",
-      "en": "Pro presets include real-time full-frame preview; exporting requires a RawLab Analog Pro license.",
-      "es": "Los ajustes Pro incluyen vista previa en tiempo real; exportar requiere una licencia de RawLab Analog Pro.",
-      "fr": "Les préréglages Pro offrent un aperçu plein cadre en temps réel ; l'exportation nécessite une licence RawLab Analog Pro.",
-      "ja": "Pro プリセットはリアルタイムのフルサイズプレビューに対応しています。書き出しには RawLab Analog Pro ライセンスが必要です。",
-      "zh-Hans": "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。"
-    },
-    "RawLab Analog 离线授权": {
-      "de": "RawLab Analog Offline-Lizenz",
-      "en": "RawLab Analog Offline License",
-      "es": "Licencia sin conexión de RawLab Analog",
-      "fr": "Licence hors ligne RawLab Analog",
-      "ja": "RawLab Analog オフラインライセンス",
-      "zh-Hans": "RawLab Analog 离线授权"
-    },
-    "光晕扩散半径": {
-      "de": "Halationsradius",
-      "en": "Halation Spread",
-      "es": "Radio de halación",
-      "fr": "Rayon de halation",
-      "ja": "ハレーション拡散半径",
-      "zh-Hans": "光晕扩散半径"
-    },
-    "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。": {
-      "de": "Die kostenlose Version umfasst unbegrenzten Export für Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 und Tri-X 400 sowie Live-Vorschau für alle übrigen 50 Diffusionsfilter und 18 Filme. Fügen Sie Ihren Offline-Ed25519-Lizenzschlüssel (RLA1-...) ein, um den vollständigen Export lokal freizuschalten.",
-      "en": "The free sampler includes unlimited export for Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160, and Tri-X 400, plus live preview for all 50 other diffusion filters and 18 film stocks. Paste your offline Ed25519 license key (RLA1-...) to unlock full export locally without internet access.",
-      "es": "La edición gratuita incluye exportación ilimitada para Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 y Tri-X 400, además de vista previa en vivo para los otros 50 filtros y 18 películas. Pega tu clave sin conexión Ed25519 (RLA1-...) para desbloquear la exportación completa localmente.",
-      "fr": "L'édition gratuite inclut l'exportation illimitée pour Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 et Tri-X 400, ainsi que l'aperçu en direct pour les 50 autres filtres et 18 pellicules. Collez votre clé hors ligne Ed25519 (RLA1-...) pour débloquer localement l'exportation complète.",
-      "ja": "無料体験版では Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160、Tri-X 400 を無制限に書き出しでき、その他50種のディフュージョンと18種のフィルムもリアルタイムプレビュー可能です。オフライン Ed25519 ライセンスキー（RLA1-...）を貼り付けると通信不要で全書き出しが解除されます。",
-      "zh-Hans": "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。"
-    },
-    "单色银盐": {
-      "de": "Monochrom-Silber",
-      "en": "Monochrome Silver",
-      "es": "Plata monocroma",
-      "fr": "Argentique monochrome",
-      "ja": "モノクロ銀塩",
-      "zh-Hans": "单色银盐"
-    },
-    "已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。": {
-      "de": "Übernimmt die klassische Look-Farbwiedergabe; beim Deaktivieren wird der vorherige Look wiederhergestellt.",
-      "en": "Replaces legacy Look color rendering while active; disabling restores your previous Look.",
-      "es": "Reemplaza el color del Look tradicional mientras está activo; al desactivarlo se restaurará el Look anterior.",
-      "fr": "Remplace le rendu couleur du Look classique ; la désactivation restaure votre Look précédent.",
-      "ja": "有効中は従来のルック色処理を引き継ぎます。オフにすると元のルックへ自動復帰します。",
-      "zh-Hans": "已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。"
-    },
-    "手动迫冲/降冲 ISO": {
-      "de": "Manuelles Push/Pull-ISO",
-      "en": "Manual Push/Pull ISO",
-      "es": "ISO forzado/retenido manual",
-      "fr": "ISO poussé/retenu manuel",
-      "ja": "手動増感/減感 ISO",
-      "zh-Hans": "手动迫冲/降冲 ISO"
-    },
-    "授权码（RLA1-...）": {
-      "de": "Lizenzschlüssel (RLA1-...)",
-      "en": "License Key (RLA1-...)",
-      "es": "Clave de licencia (RLA1-...)",
-      "fr": "Clé de licence (RLA1-...)",
-      "ja": "ライセンスキー（RLA1-...）",
-      "zh-Hans": "授权码（RLA1-...）"
-    },
-    "模拟 ISO": {
-      "de": "Simuliertes ISO",
-      "en": "Emulated ISO",
-      "es": "ISO simulado",
-      "fr": "ISO simulé",
-      "ja": "シミュレーション ISO",
-      "zh-Hans": "模拟 ISO"
-    },
-    "版本": {
-      "de": "Version",
-      "en": "Edition",
-      "es": "Edición",
-      "fr": "Édition",
-      "ja": "エディション",
-      "zh-Hans": "版本"
-    },
-    "琥珀色比例": {
-      "de": "Bernstein-Anteil",
-      "en": "Amber Ratio",
-      "es": "Proporción ámbar",
-      "fr": "Ratio ambre",
-      "ja": "アンバー比率",
-      "zh-Hans": "琥珀色比例"
-    },
-    "直出负片（无印片）": {
-      "de": "Direktes Negativ (ohne Papier)",
-      "en": "Direct Negative (No Print)",
-      "es": "Negativo directo (sin papel)",
-      "fr": "Négatif direct (sans tirage)",
-      "ja": "ネガ直出し（プリントなし）",
-      "zh-Hans": "直出负片（无印片）"
-    },
-    "自动匹配原厂印片": {
-      "de": "Automatisches Originalpapier",
-      "en": "Auto Stock Print",
-      "es": "Papel original automático",
-      "fr": "Tirage d'origine auto",
-      "ja": "純正プリント自動一致",
-      "zh-Hans": "自动匹配原厂印片"
-    },
-    "负片欠曝增强": {
-      "de": "Negativ-Schattenverstärkung",
-      "en": "Negative Shadow Boost",
-      "es": "Refuerzo en sombras de negativo",
-      "fr": "Renforcement ombres négatif",
-      "ja": "ネガ暗部グレイン強調",
-      "zh-Hans": "负片欠曝增强"
     }
   }
 }

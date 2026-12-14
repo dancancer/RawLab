@@ -169,6 +169,7 @@
 "亮部" = "Lights";
 "亮部羽化" = "High Feather";
 "仅 CPU" = "CPU only";
+"仅 RAW 照片支持对焦点显示" = "Focus Point Display Is Only Supported for RAW Photos";
 "仅 RAW 照片支持镜头校正。" = "Lens correction is available only for RAW photos.";
 "仅作用于明度" = "Luminosity Only";
 "仅包含此目录中的 RAW，不包含子目录。" = "Only RAW files in this folder are included, not subfolders.";
@@ -420,6 +421,12 @@
 "对比当前文件夹照片" = "Compare Folder Photo";
 "对比方式" = "Comparison mode";
 "对比调整前与调整后" = "Compare Before & After";
+"对焦点" = "Focus Point";
+"对焦点不可用" = "Focus Point Unavailable";
+"对焦点不可用：手动对焦" = "Focus Point Unavailable: Manual Focus";
+"对焦点不可用：无对焦元数据" = "Focus Point Unavailable: No AF Metadata";
+"对焦点不可用：暂不支持该机型的对焦点格式" = "Focus Point Unavailable: Unsupported Camera Format";
+"对焦点已位于裁切区域外" = "Focus Point Outside Crop Area";
 "对照参考图（可选）" = "Compare with a reference image (optional)";
 "导入外观" = "Import Look";
 "导入外观…" = "Import Look…";
@@ -775,6 +782,7 @@
 "显示 %@" = "Showing %@";
 "显示/隐藏洋红蒙版叠加 (O)" = "Show/Hide Magenta Mask Overlay (O)";
 "显示图像" = "Display image";
+"显示对焦点" = "Show Focus Point";
 "显示成片" = "Show Exported Photo";
 "显示或收起文件树" = "Show or hide the file tree";
 "显示裁切提示" = "Show clipping warnings";

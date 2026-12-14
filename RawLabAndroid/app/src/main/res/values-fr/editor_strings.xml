@@ -278,6 +278,14 @@
     <string name="editor_zoom_display">"Zoom et affichage"</string>
     <string name="empty_hint">"Choisissez un RAW dans un album ou importez-le depuis les fichiers système."</string>
     <string name="fine_adjustments">"Réglages fins"</string>
+    <string name="focus_point_label">"Point de mise au point"</string>
+    <string name="focus_point_not_raw">"L’affichage du point AF est uniquement pris en charge pour les photos RAW"</string>
+    <string name="focus_point_outside_crop">"Point AF hors de la zone de recadrage"</string>
+    <string name="focus_point_toggle">"Afficher le point AF"</string>
+    <string name="focus_point_unavailable">"Point AF indisponible"</string>
+    <string name="focus_point_unavailable_manual_focus">"Point AF indisponible : mise au point manuelle"</string>
+    <string name="focus_point_unavailable_no_metadata">"Point AF indisponible : aucune métadonnée AF"</string>
+    <string name="focus_point_unavailable_unsupported_format">"Point AF indisponible : format d’appareil non pris en charge"</string>
     <string name="geometry_crop_tool">"Recadrage"</string>
     <string name="geometry_drag_hint">"Zone de recadrage"</string>
     <string name="geometry_full">"Réinitialiser le recadrage"</string>

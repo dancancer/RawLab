@@ -3616,6 +3616,54 @@
       "source": "精细调整",
       "types": []
     },
+    "focus_point_label": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "对焦点",
+      "types": []
+    },
+    "focus_point_not_raw": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "仅 RAW 照片支持对焦点显示",
+      "types": []
+    },
+    "focus_point_outside_crop": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "对焦点已位于裁切区域外",
+      "types": []
+    },
+    "focus_point_toggle": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "显示对焦点",
+      "types": []
+    },
+    "focus_point_unavailable": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "对焦点不可用",
+      "types": []
+    },
+    "focus_point_unavailable_manual_focus": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "对焦点不可用：手动对焦",
+      "types": []
+    },
+    "focus_point_unavailable_no_metadata": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "对焦点不可用：无对焦元数据",
+      "types": []
+    },
+    "focus_point_unavailable_unsupported_format": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "对焦点不可用：暂不支持该机型的对焦点格式",
+      "types": []
+    },
     "follow_system": {
       "file": "strings.xml",
       "formats": [],

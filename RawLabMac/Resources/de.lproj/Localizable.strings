@@ -169,6 +169,7 @@
 "亮部" = "Helle Mitteltöne";
 "亮部羽化" = "Obere weiche Kante";
 "仅 CPU" = "Nur CPU";
+"仅 RAW 照片支持对焦点显示" = "Fokuspunkt-Anzeige wird nur für RAW-Fotos unterstützt";
 "仅 RAW 照片支持镜头校正。" = "Die Objektivkorrektur ist nur für RAW-Fotos verfügbar.";
 "仅作用于明度" = "Nur Luminanz";
 "仅包含此目录中的 RAW，不包含子目录。" = "Nur RAWs aus diesem Ordner, ohne Unterordner.";
@@ -420,6 +421,12 @@
 "对比当前文件夹照片" = "Foto im aktuellen Ordner vergleichen";
 "对比方式" = "Vergleichsmodus";
 "对比调整前与调整后" = "Vorher & Nachher vergleichen";
+"对焦点" = "Fokuspunkt";
+"对焦点不可用" = "Fokuspunkt nicht verfügbar";
+"对焦点不可用：手动对焦" = "Fokuspunkt nicht verfügbar: Manueller Fokus";
+"对焦点不可用：无对焦元数据" = "Fokuspunkt nicht verfügbar: Keine AF-Metadaten";
+"对焦点不可用：暂不支持该机型的对焦点格式" = "Fokuspunkt nicht verfügbar: Kameraformat nicht unterstützt";
+"对焦点已位于裁切区域外" = "Fokuspunkt außerhalb des Beschnitts";
 "对照参考图（可选）" = "Mit einem Referenzbild vergleichen (optional)";
 "导入外观" = "Look importieren";
 "导入外观…" = "Look importieren…";
@@ -775,6 +782,7 @@
 "显示 %@" = "Zeigt %@";
 "显示/隐藏洋红蒙版叠加 (O)" = "Magenta-Maskenüberlagerung ein-/ausblenden (O)";
 "显示图像" = "Anzeigebild";
+"显示对焦点" = "Fokuspunkt anzeigen";
 "显示成片" = "Exportiertes Foto anzeigen";
 "显示或收起文件树" = "Dateibaum ein- oder ausblenden";
 "显示裁切提示" = "Clipping-Warnungen anzeigen";
