@@ -27,11 +27,74 @@ inline constexpr bool validExportColorSpace(ExportColorSpace cs) noexcept {
            cs == ExportColorSpace::AdobeRGB || cs == ExportColorSpace::ProPhotoRGB;
 }
 
-const char* exportColorSpaceName(ExportColorSpace cs) noexcept;
-bool parseExportColorSpace(std::string_view name, ExportColorSpace& out) noexcept;
-ColorSpace toColorSpace(ExportColorSpace cs) noexcept;
-bool exportColorSpaceFromNative(sony2fuji_color_space native, ExportColorSpace& out) noexcept;
-sony2fuji_color_space exportColorSpaceToNative(ExportColorSpace cs) noexcept;
+inline const char* exportColorSpaceName(ExportColorSpace cs) noexcept {
+    switch (cs) {
+        case ExportColorSpace::sRGB: return "srgb";
+        case ExportColorSpace::DisplayP3: return "display_p3";
+        case ExportColorSpace::AdobeRGB: return "adobe_rgb";
+        case ExportColorSpace::ProPhotoRGB: return "prophoto_rgb";
+    }
+    return "srgb";
+}
+
+inline bool parseExportColorSpace(std::string_view name, ExportColorSpace& out) noexcept {
+    if (name == "srgb") {
+        out = ExportColorSpace::sRGB;
+        return true;
+    }
+    if (name == "display_p3") {
+        out = ExportColorSpace::DisplayP3;
+        return true;
+    }
+    if (name == "adobe_rgb") {
+        out = ExportColorSpace::AdobeRGB;
+        return true;
+    }
+    if (name == "prophoto_rgb") {
+        out = ExportColorSpace::ProPhotoRGB;
+        return true;
+    }
+    return false;
+}
+
+inline ColorSpace toColorSpace(ExportColorSpace cs) noexcept {
+    switch (cs) {
+        case ExportColorSpace::sRGB: return ColorSpace::sRGB;
+        case ExportColorSpace::DisplayP3: return ColorSpace::DisplayP3;
+        case ExportColorSpace::AdobeRGB: return ColorSpace::AdobeRGB;
+        case ExportColorSpace::ProPhotoRGB: return ColorSpace::ProPhotoRGB;
+    }
+    return ColorSpace::sRGB;
+}
+
+inline bool exportColorSpaceFromNative(sony2fuji_color_space native, ExportColorSpace& out) noexcept {
+    switch (native) {
+        case SONY2FUJI_COLOR_SRGB:
+            out = ExportColorSpace::sRGB;
+            return true;
+        case SONY2FUJI_COLOR_DISPLAY_P3:
+            out = ExportColorSpace::DisplayP3;
+            return true;
+        case SONY2FUJI_COLOR_ADOBE_RGB:
+            out = ExportColorSpace::AdobeRGB;
+            return true;
+        case SONY2FUJI_COLOR_PROPHOTO_RGB:
+            out = ExportColorSpace::ProPhotoRGB;
+            return true;
+        default:
+            return false;
+    }
+}
+
+inline sony2fuji_color_space exportColorSpaceToNative(ExportColorSpace cs) noexcept {
+    switch (cs) {
+        case ExportColorSpace::sRGB: return SONY2FUJI_COLOR_SRGB;
+        case ExportColorSpace::DisplayP3: return SONY2FUJI_COLOR_DISPLAY_P3;
+        case ExportColorSpace::AdobeRGB: return SONY2FUJI_COLOR_ADOBE_RGB;
+        case ExportColorSpace::ProPhotoRGB: return SONY2FUJI_COLOR_PROPHOTO_RGB;
+    }
+    return SONY2FUJI_COLOR_SRGB;
+}
 
 // Returns encoded ICC profile bytes for the requested export gamut.
 // On Apple targets uses CoreGraphics system profiles; on non-Apple targets uses
