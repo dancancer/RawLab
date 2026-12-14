@@ -128,7 +128,16 @@ internal sealed class PreviewRenderCoordinator : IDisposable
     private readonly HashSet<HDRFloatImage> hdrFalseColorPending = new(ReferenceEqualityComparer.Instance);
 
     private RenderEngine? engine;
-    private RenderedImage? result, neutralResult;
+    private RenderEngine? referenceEngine;
+    private readonly object referenceEngineGate = new();
+    private readonly object referenceWorkerGate = new();
+    private Task referenceWorkerTask = Task.CompletedTask;
+    private Func<RenderEngine, RenderedImage?>? pendingReferenceRender;
+    private TaskCompletionSource<RenderedImage?>? pendingReferenceCompletion;
+    private (AppPaths AppPaths, string? ResolvedModel, AIDiagnosticStore AiDiagnostics, int GpuMode, string AiDeviceID) pendingReferenceEngineSpec;
+    private long pendingReferenceGeneration;
+    private bool referenceDisposeRequested;
+    private RenderedImage? result, neutralResult, referenceFrame;
     private long neutralRevision;
     private NeutralReferenceKey? acceptedReference, acceptedAfter;
     private int renderedGpuMode;
@@ -137,6 +146,11 @@ internal sealed class PreviewRenderCoordinator : IDisposable
     private bool previewDeferred;
     private bool lookDegraded;
     private long quietViewportRevision = -1;
+    private bool referenceLoading;
+    private string? referenceError;
+    private GeometrySettings? referenceGeometrySettings;
+    private (int Width, int Height)? referenceSourceSize;
+    private long referenceRenderGeneration;
     private bool clipping;
     private (BitmapSource Source, BitmapSource Mask)? clippingOverlay;
     private bool clippingOverlayPending;
@@ -169,6 +183,15 @@ internal sealed class PreviewRenderCoordinator : IDisposable
     internal RenderEngine? Engine { get => engine; set => engine = value; }
     internal RenderedImage? Result { get => result; set => result = value; }
     internal RenderedImage? NeutralResult { get => neutralResult; set => neutralResult = value; }
+    internal RenderedImage? ReferenceFrame { get => referenceFrame; set => referenceFrame = value; }
+    internal ReferenceSourceKind? ReferenceSource => view.ReferenceSource;
+    internal bool IsReferenceViewActive => view.IsReferenceActive;
+    internal bool ReferenceLoading { get => referenceLoading; set => referenceLoading = value; }
+    internal string? ReferenceError { get => referenceError; set => referenceError = value; }
+    internal GeometrySettings? ReferenceGeometrySettings { get => referenceGeometrySettings; set => referenceGeometrySettings = value; }
+    internal (int Width, int Height)? ReferenceSourceSize { get => referenceSourceSize; set => referenceSourceSize = value; }
+    internal long ReferenceRenderGeneration => Volatile.Read(ref referenceRenderGeneration);
+    internal long AdvanceReferenceGeneration() => Interlocked.Increment(ref referenceRenderGeneration);
     internal long NeutralRevision { get => neutralRevision; set => neutralRevision = value; }
     internal NeutralReferenceKey? AcceptedReference { get => acceptedReference; set => acceptedReference = value; }
     internal NeutralReferenceKey? AcceptedAfter { get => acceptedAfter; set => acceptedAfter = value; }
@@ -273,6 +296,250 @@ internal sealed class PreviewRenderCoordinator : IDisposable
         engine = null;
     }
 
+    internal RenderEngine EnsureReferenceEngine(
+        AppPaths appPaths,
+        string? resolvedModel,
+        AIDiagnosticStore aiDiagnostics,
+        int gpuMode,
+        string aiDeviceID)
+    {
+        lock (referenceEngineGate)
+        {
+            return EnsureReferenceEngineLocked(appPaths, resolvedModel, aiDiagnostics, gpuMode, aiDeviceID);
+        }
+    }
+
+    private RenderEngine EnsureReferenceEngineLocked(
+        AppPaths appPaths,
+        string? resolvedModel,
+        AIDiagnosticStore aiDiagnostics,
+        int gpuMode,
+        string aiDeviceID)
+    {
+        if (referenceEngine != null && !string.Equals(referenceEngine.CurrentAIModelDirectory, resolvedModel, StringComparison.OrdinalIgnoreCase))
+        {
+            referenceEngine.Dispose();
+            referenceEngine = null;
+        }
+        var active = referenceEngine ??= CreateRenderEngine(appPaths, resolvedModel, aiDiagnostics, gpuMode: gpuMode, aiDeviceID: aiDeviceID);
+        active.SetGpuMode(gpuMode);
+        active.SetAIDevice(aiDeviceID);
+        return active;
+    }
+
+    internal Task<RenderedImage?> ScheduleReferenceRenderAsync(
+        long generation,
+        AppPaths appPaths,
+        string? resolvedModel,
+        AIDiagnosticStore aiDiagnostics,
+        int gpuMode,
+        string aiDeviceID,
+        Func<RenderEngine, RenderedImage?> renderWithEngine)
+    {
+        if (disposed || ReferenceRenderGeneration != generation)
+            return Task.FromCanceled<RenderedImage?>(new CancellationToken(canceled: true));
+
+        var tcs = new TaskCompletionSource<RenderedImage?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (referenceWorkerGate)
+        {
+            if (disposed || ReferenceRenderGeneration != generation)
+            {
+                tcs.TrySetCanceled();
+                return tcs.Task;
+            }
+            pendingReferenceCompletion?.TrySetCanceled();
+            pendingReferenceCompletion = tcs;
+            pendingReferenceGeneration = generation;
+            pendingReferenceEngineSpec = (appPaths, resolvedModel, aiDiagnostics, gpuMode, aiDeviceID);
+            pendingReferenceRender = renderWithEngine;
+            if (referenceWorkerTask.IsCompleted)
+                referenceWorkerTask = Task.Run(RunReferenceWorkerLoop);
+        }
+        return tcs.Task;
+    }
+
+    private void RunReferenceWorkerLoop()
+    {
+        while (true)
+        {
+            bool disposeNow;
+            Func<RenderEngine, RenderedImage?>? work;
+            TaskCompletionSource<RenderedImage?>? tcs;
+            long generation;
+            (AppPaths AppPaths, string? ResolvedModel, AIDiagnosticStore AiDiagnostics, int GpuMode, string AiDeviceID) spec;
+
+            lock (referenceWorkerGate)
+            {
+                disposeNow = referenceDisposeRequested;
+                referenceDisposeRequested = false;
+                work = pendingReferenceRender;
+                tcs = pendingReferenceCompletion;
+                generation = pendingReferenceGeneration;
+                spec = pendingReferenceEngineSpec;
+                pendingReferenceRender = null;
+                pendingReferenceCompletion = null;
+
+                if (!disposeNow && work == null)
+                    return;
+            }
+
+            if (disposeNow)
+            {
+                lock (referenceEngineGate)
+                {
+                    referenceEngine?.Dispose();
+                    referenceEngine = null;
+                }
+            }
+
+            if (work == null)
+                continue;
+
+            if (disposed || ReferenceRenderGeneration != generation)
+            {
+                tcs?.TrySetCanceled();
+                continue;
+            }
+
+            try
+            {
+                RenderedImage? rendered;
+                bool canceled = false;
+                lock (referenceEngineGate)
+                {
+                    if (disposed || ReferenceRenderGeneration != generation)
+                    {
+                        canceled = true;
+                        rendered = null;
+                    }
+                    else
+                    {
+                        var engine = EnsureReferenceEngineLocked(
+                            spec.AppPaths,
+                            spec.ResolvedModel,
+                            spec.AiDiagnostics,
+                            spec.GpuMode,
+                            spec.AiDeviceID);
+                        rendered = work(engine);
+                    }
+                }
+                if (canceled)
+                    tcs?.TrySetCanceled();
+                else
+                    tcs?.TrySetResult(rendered);
+            }
+            catch (OperationCanceledException)
+            {
+                tcs?.TrySetCanceled();
+            }
+            catch (Exception error)
+            {
+                tcs?.TrySetException(error);
+            }
+        }
+    }
+
+    internal Task WaitForReferenceWorkerIdleAsync()
+    {
+        Task current;
+        lock (referenceWorkerGate)
+            current = referenceWorkerTask;
+        return current;
+    }
+
+    internal bool HasReferenceEngineForTests
+    {
+        get
+        {
+            if (Monitor.TryEnter(referenceEngineGate, 0))
+            {
+                try { return referenceEngine != null; }
+                finally { Monitor.Exit(referenceEngineGate); }
+            }
+            return true;
+        }
+    }
+
+    internal void DisposeReferenceEngine()
+    {
+        AdvanceReferenceGeneration();
+        lock (referenceWorkerGate)
+        {
+            pendingReferenceCompletion?.TrySetCanceled();
+            pendingReferenceCompletion = null;
+            pendingReferenceRender = null;
+            referenceDisposeRequested = false;
+        }
+        lock (referenceEngineGate)
+        {
+            referenceEngine?.Dispose();
+            referenceEngine = null;
+        }
+    }
+
+    internal void ClearReferenceView(bool evictCache = true)
+    {
+        var generation = AdvanceReferenceGeneration();
+        if (referenceFrame?.HDR?.HDR is { } oldHdr)
+        {
+            hdrFalseColorCache.Remove(oldHdr);
+            hdrFalseColorPending.Remove(oldHdr);
+        }
+        view.ClearReference();
+        referenceFrame = null;
+        referenceLoading = false;
+        referenceError = null;
+        referenceGeometrySettings = null;
+        referenceSourceSize = null;
+        if (!evictCache)
+        {
+            lock (referenceWorkerGate)
+            {
+                pendingReferenceCompletion?.TrySetCanceled();
+                pendingReferenceCompletion = null;
+                pendingReferenceRender = null;
+            }
+            return;
+        }
+
+        lock (referenceWorkerGate)
+        {
+            pendingReferenceCompletion?.TrySetCanceled();
+            pendingReferenceCompletion = null;
+            pendingReferenceRender = null;
+            referenceDisposeRequested = true;
+        }
+
+        if (Monitor.TryEnter(referenceEngineGate, 0))
+        {
+            try
+            {
+                if (ReferenceRenderGeneration == generation)
+                {
+                    referenceEngine?.Dispose();
+                    referenceEngine = null;
+                    lock (referenceWorkerGate)
+                    {
+                        if (ReferenceRenderGeneration == generation)
+                            referenceDisposeRequested = false;
+                    }
+                }
+            }
+            finally
+            {
+                Monitor.Exit(referenceEngineGate);
+            }
+        }
+        else
+        {
+            lock (referenceWorkerGate)
+            {
+                if (referenceWorkerTask.IsCompleted && referenceDisposeRequested)
+                    referenceWorkerTask = Task.Run(RunReferenceWorkerLoop);
+            }
+        }
+    }
+
     internal void TrackOpenViewSource(string path, long revision, OriginalIdentity? identity, Action<Action> dispatchUi, Action<string, long> onChanged)
     {
         viewSourceState.SetOpenPhoto(path, revision, identity);
@@ -338,10 +605,11 @@ internal sealed class PreviewRenderCoordinator : IDisposable
 
     internal void PrepareHDRFrames()
     {
-        if (!ReferenceEquals(hdrPresentationResult, result?.HDR) || !ReferenceEquals(hdrPresentationReference, neutralResult?.HDR))
+        var activeRefHdr = view.IsReferenceActive ? referenceFrame?.HDR : neutralResult?.HDR;
+        if (!ReferenceEquals(hdrPresentationResult, result?.HDR) || !ReferenceEquals(hdrPresentationReference, activeRefHdr))
         {
             hdrPresentationResult = result?.HDR;
-            hdrPresentationReference = neutralResult?.HDR;
+            hdrPresentationReference = activeRefHdr;
             InvalidateHDRFalseColor();
         }
     }
@@ -407,10 +675,11 @@ internal sealed class PreviewRenderCoordinator : IDisposable
         if (PreviewFallback.ShouldClearOpeningPreview(result != null, hasFile, isClosing))
             openingPreview = null;
 
-        var reference = isReferenceCurrent ? neutralResult : null;
+        var referenceMode = view.IsReferenceActive;
+        var reference = referenceMode ? referenceFrame : (isReferenceCurrent ? neutralResult : null);
         var needReferenceOverlay = Compare || view.HoldingBefore;
         var hdrFalseColorActive = hdrFalseColor && isHdrEditing;
-        var neutralFallback = PreviewFallback.ShouldShowOpeningPlaceholderOnNeutral(isRenderFailed) ? openingPreview : null;
+        var neutralFallback = !referenceMode && PreviewFallback.ShouldShowOpeningPlaceholderOnNeutral(isRenderFailed) ? openingPreview : null;
 
         // Preserve W5.0 DisplayImage pass-through on Neutral/Result/Comparison when inspection overlay and HDR false-color are inactive.
         ImageSource? neutralDisplay = needReferenceOverlay && isOverlayActive
@@ -435,19 +704,19 @@ internal sealed class PreviewRenderCoordinator : IDisposable
             ? ensureInspectionOverlayBitmap(getHdrPresentationBitmap(reference))
             : (hdrFalseColorActive && reference?.HDR?.HDR != null ? (ImageSource?)getHdrPresentationBitmap(reference) : reference?.DisplayImage);
 
-        var showingBefore = view.HoldingBefore && reference != null;
-        var shown = view.HoldingBefore ? reference : result;
+        var showingBefore = !referenceMode && view.HoldingBefore && reference != null;
+        var shown = showingBefore ? reference : result;
         var needSharpenMaskRefresh = sharpenMaskPreviewActive && !SharpenMaskPending && result?.Image is { } currentMaskSource &&
             (sharpenMaskOverlay is not { } currentMaskOverlay || !ReferenceEquals(currentMaskOverlay.Source, currentMaskSource) ||
              currentMaskOverlay.Radius != sharpenRadius || currentMaskOverlay.Masking != sharpenMasking);
 
         return new ViewingFrameDisplays(
             NeutralDisplay: neutralDisplay,
-            NeutralClipping: reference?.Clipping,
+            NeutralClipping: referenceMode ? null : reference?.Clipping,
             ResultDisplay: resultDisplay,
             ResultClipping: showingSharpenMask ? null : clippingOverlay?.Mask,
             ComparisonDisplay: comparisonDisplay,
-            ComparisonClipping: reference?.Clipping,
+            ComparisonClipping: referenceMode ? null : reference?.Clipping,
             ShowingBefore: showingBefore,
             ShownForHistogram: shown,
             NeedSharpenMaskRefresh: needSharpenMaskRefresh);
@@ -455,6 +724,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
 
     internal void ResetForNewSource(BitmapSource? placeholder)
     {
+        ClearReferenceView(evictCache: true);
         view.SourceChanged();
         neutralResult = null;
         previewLongEdge = requestedPreviewLongEdge = 2000;
@@ -1063,6 +1333,8 @@ internal sealed class PreviewRenderCoordinator : IDisposable
     public void Dispose()
     {
         disposed = true;
+        ClearReferenceView(evictCache: false);
+        DisposeReferenceEngine();
         DisposeSourceWatches();
         if (hdrPresentationCancellation is { } cts)
         {

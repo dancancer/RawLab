@@ -147,6 +147,7 @@ internal class EditorImportRecoveryStateHolder(
         clearUnusableImportRecovery()
         failedX3fImport = value.retry
         pendingPhotoImport.clear()
+        session.actions.onImportFailed()
         mutable.value = session.withFailure(
             EditorStateReducer.renderFinished(mutable.value).copy(
                 retryLegacyX3f = true,
@@ -161,6 +162,7 @@ internal class EditorImportRecoveryStateHolder(
         clearUnusableImportRecovery()
         failedUnusableImport = value.retry to value.identity
         pendingPhotoImport.clear()
+        session.actions.onImportFailed()
         val message = if (value.error is HDRModeError.InvalidSettings)
             strings.text(R.string.hdr_unsupported)
         else EditSaveResult(EditSaveState.FAILED, value.error, reading = true).formatMessage(strings) ?: session.failure(value.error)

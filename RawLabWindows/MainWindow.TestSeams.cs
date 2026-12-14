@@ -116,6 +116,20 @@ public partial class MainWindow
     internal InspectionSessionState InspectionState => canvasController.Inspection;
     internal void SetInspectionOverlayForTests(InspectionOverlayMode mode) { canvasController.Inspection.SelectOverlay(mode); RefreshViewingFrames(); }
     internal void PinInspectionAnchorForTests(double outX, double outY) => PinInspectionAnchor(outX, outY);
+    internal void PinInspectionAnchorFromReferenceForTests(double refOutX, double refOutY) => PinInspectionAnchorFromReference(refOutX, refOutY);
+    internal void UpdateInspectionHoverForTests(Point? normPoint) => UpdateInspectionHover(normPoint);
+    internal void UpdateReferenceInspectionHoverForTests(Point? normPoint) => UpdateReferenceInspectionHover(normPoint);
+    internal InspectionColorSample? SampleInspectionReferenceLiveForTests() => SampleInspectionReferenceLive();
+    internal (double X, double Y)? InspectionReferenceDisplayPointForTests(InspectionAnchor anchor) => InspectionReferenceDisplayPoint(anchor);
+    internal (double X, double Y)? InspectionReferenceLiveOutputPointForTests() =>
+        canvasController.InspectionReferenceLiveOutputPoint(
+            previewController.ReferenceSource,
+            previewController.ReferenceSourceSize,
+            previewController.ReferenceGeometrySettings,
+            previewController.Result,
+            documentController.Settings);
+    internal Task WaitForReferenceWorkerIdleForTestsAsync() => previewController.WaitForReferenceWorkerIdleAsync();
+    internal bool HasReferenceEngineForTests => previewController.HasReferenceEngineForTests;
 
     internal void SetPendingAllResetForTests(string? targetFile, long targetOpenRevision, EditorAdjustmentTool tool, EditorAdjustmentGroup? group) =>
         inspectorController.PendingAllReset = targetFile == null ? null : new PendingAllReset(targetFile, targetOpenRevision, tool, group);

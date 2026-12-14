@@ -38,11 +38,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rawlab.android.R
+import com.rawlab.android.editor.ReferenceViewState
 import com.rawlab.android.editor.inspection.InspectionBitmap
 import com.rawlab.android.editor.inspection.InspectionColorSample
 import com.rawlab.android.editor.inspection.InspectionGeometryMapper
 import com.rawlab.android.editor.inspection.InspectionOverlayMode
 import com.rawlab.android.editor.inspection.InspectionSessionState
+import com.rawlab.android.editor.inspection.ReferenceInspectionTarget
+import com.rawlab.android.editor.inspection.resolveReferenceAnchorOutput
+import com.rawlab.android.editor.inspection.resolveReferenceLiveOutput
 import com.rawlab.android.editor.render.PreviewDetailOverlay
 import com.rawlab.android.editor.render.PreviewPair
 import com.rawlab.android.ui.AppIcons
@@ -194,6 +198,7 @@ internal fun InspectionSamplingHud(
     onSelectOverlay: (InspectionOverlayMode) -> Unit,
     onToggleGray50: () -> Unit,
     onCloseMonitor: () -> Unit = {},
+    referenceView: ReferenceViewState? = null,
     modifier: Modifier = Modifier,
 ) {
     val showSamplingCard = inspection.monitorEnabled || inspection.anchors.isNotEmpty()
@@ -202,6 +207,8 @@ internal fun InspectionSamplingHud(
 
     var anchorsExpanded by rememberSaveable { mutableStateOf(true) }
     val accent = MaterialTheme.colorScheme.primary
+    val activeReference = referenceView?.takeIf { it.isActive }
+    val refFrame = activeReference?.frame
 
     Column(
         modifier = modifier.testTag("inspection-sampling-hud"),
@@ -218,6 +225,11 @@ internal fun InspectionSamplingHud(
         if (showSamplingCard) {
             val liveX = inspection.liveOutputX ?: if (inspection.monitorEnabled) 0.5f else null
             val liveY = inspection.liveOutputY ?: if (inspection.monitorEnabled) 0.5f else null
+            val srcSize = InspectionGeometryMapper.inferSourceSize(
+                pair.nativeWidth,
+                pair.nativeHeight,
+                pair.renderedGeometry,
+            )
             val liveSample: InspectionColorSample? = if (liveX != null && liveY != null) {
                 InspectionBitmap.samplePreview(
                     base = if (holdingBefore) pair.neutral else pair.result,
@@ -228,12 +240,32 @@ internal fun InspectionSamplingHud(
                     normY = liveY,
                 )
             } else null
-
-            val srcSize = InspectionGeometryMapper.inferSourceSize(
-                pair.nativeWidth,
-                pair.nativeHeight,
-                pair.renderedGeometry,
-            )
+            val refLivePoint: Pair<Float, Float>? = if (activeReference != null && refFrame != null && liveX != null && liveY != null) {
+                resolveReferenceLiveOutput(
+                    activeOutX = liveX,
+                    activeOutY = liveY,
+                    activeSourceWidth = srcSize.first,
+                    activeSourceHeight = srcSize.second,
+                    activeGeometry = pair.renderedGeometry,
+                    reference = ReferenceInspectionTarget(
+                        bitmap = refFrame.bitmap,
+                        sourceWidth = refFrame.sourceWidth,
+                        sourceHeight = refFrame.sourceHeight,
+                        renderedGeometry = refFrame.renderedGeometry,
+                        isSnapshot = activeReference.isSnapshotReference,
+                    ),
+                )
+            } else null
+            val refLiveSample: InspectionColorSample? = if (refFrame != null && refLivePoint != null) {
+                InspectionBitmap.samplePreview(
+                    base = refFrame.bitmap,
+                    detailTiles = emptyList(),
+                    detailOverlay = null,
+                    useNeutral = false,
+                    normX = refLivePoint.first,
+                    normY = refLivePoint.second,
+                )
+            } else null
 
             Surface(
                 modifier = Modifier
@@ -253,6 +285,8 @@ internal fun InspectionSamplingHud(
                     ),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    val refShortLabel = stringResource(R.string.reference_short)
+                    val activeShortLabel = stringResource(R.string.active_short)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -266,14 +300,36 @@ internal fun InspectionSamplingHud(
                                 )
                                 .border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape),
                         )
-                        Text(
-                            text = liveSample?.let { "${it.rgbText} · ${it.hsbText}" } ?: "-- · --° --% --%",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                        if (activeReference != null) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    text = "$refShortLabel  ${refLiveSample?.let { "${it.rgbText} · ${it.hsbText}" } ?: "-- · --° --% --%"}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("inspection-live-reference"),
+                                )
+                                Text(
+                                    text = "$activeShortLabel  ${liveSample?.let { "${it.rgbText} · ${it.hsbText}" } ?: "-- · --° --% --%"}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("inspection-live-active"),
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = liveSample?.let { "${it.rgbText} · ${it.hsbText}" } ?: "-- · --° --% --%",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(0.dp),
@@ -370,6 +426,23 @@ internal fun InspectionSamplingHud(
                                 val after = outPt?.let {
                                     InspectionBitmap.samplePreview(pair.result, detailTiles, detailOverlay, false, it.first, it.second)
                                 }
+                                val refAnchor = if (activeReference != null && refFrame != null) {
+                                    resolveReferenceAnchorOutput(
+                                        anchor = anchor,
+                                        activeSourceWidth = srcSize.first,
+                                        activeSourceHeight = srcSize.second,
+                                        activeGeometry = pair.renderedGeometry,
+                                        reference = ReferenceInspectionTarget(
+                                            bitmap = refFrame.bitmap,
+                                            sourceWidth = refFrame.sourceWidth,
+                                            sourceHeight = refFrame.sourceHeight,
+                                            renderedGeometry = refFrame.renderedGeometry,
+                                            isSnapshot = activeReference.isSnapshotReference,
+                                        ),
+                                    )?.let { (rx, ry) ->
+                                        InspectionBitmap.samplePreview(refFrame.bitmap, emptyList(), null, false, rx, ry)
+                                    }
+                                } else null
                                 val selected = inspection.selectedAnchorId == anchor.id
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -400,22 +473,43 @@ internal fun InspectionSamplingHud(
                                         modifier = Modifier.weight(1f),
                                         verticalArrangement = Arrangement.spacedBy(1.dp),
                                     ) {
-                                        Text(
-                                            text = "$beforeLabel  ${before?.let { "${it.rgbText} · ${it.hsbText}" } ?: "--"}",
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 10.sp,
-                                            color = Color.White.copy(alpha = 0.72f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = "$afterLabel  ${after?.let { "${it.rgbText} · ${it.hsbText}" } ?: "--"}",
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 10.sp,
-                                            color = Color.White,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                        if (activeReference != null) {
+                                            Text(
+                                                text = "$refShortLabel  ${refAnchor?.let { "${it.rgbText} · ${it.hsbText}" } ?: "--"}",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp,
+                                                color = Color.White.copy(alpha = 0.72f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.testTag("inspection-anchor-ref-${idx + 1}"),
+                                            )
+                                            Text(
+                                                text = "$activeShortLabel  ${after?.let { "${it.rgbText} · ${it.hsbText}" } ?: "--"}",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp,
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.testTag("inspection-anchor-active-${idx + 1}"),
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "$beforeLabel  ${before?.let { "${it.rgbText} · ${it.hsbText}" } ?: "--"}",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp,
+                                                color = Color.White.copy(alpha = 0.72f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = "$afterLabel  ${after?.let { "${it.rgbText} · ${it.hsbText}" } ?: "--"}",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp,
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                     IconButton(
                                         onClick = { onRemoveAnchor(anchor.id) },
@@ -454,6 +548,7 @@ internal fun EditorCanvasBottomStack(
     onToggleGray50: () -> Unit,
     onCloseMonitor: () -> Unit,
     onHeightChanged: (Int) -> Unit = {},
+    referenceView: ReferenceViewState? = null,
     modifier: Modifier = Modifier,
     workspaceActions: @Composable () -> Unit,
 ) {
@@ -483,6 +578,7 @@ internal fun EditorCanvasBottomStack(
                 onSelectOverlay = onSelectOverlay,
                 onToggleGray50 = onToggleGray50,
                 onCloseMonitor = onCloseMonitor,
+                referenceView = referenceView,
             )
         }
         workspaceActions()

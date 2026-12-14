@@ -20,7 +20,7 @@ data class PreparedAdjustmentTransfer(val id: UUID, val payload: AdjustmentPaylo
         val notices: List<AdjustmentTransferNotice> = emptyList())
 }
 data class AdjustmentHistoryTransaction(val id: UUID, val action: Action, val fields: Set<AdjustmentField>, val parts: List<Part>) {
-    enum class Action { PASTE, EDIT, PRESET, SYNCHRONIZE }
+    enum class Action { PASTE, EDIT, PRESET, SYNCHRONIZE, SNAPSHOT }
     enum class State { APPLIED, UNDONE, REDO_INVALIDATED }
     data class Part(val id: UUID, val priorHead: UUID?, val identity: PhotoIdentity, val displayName: String,
         val before: EditSettings?, val after: EditSettings?, val state: State)
@@ -181,6 +181,62 @@ class AdjustmentTransferSession(private val store: EditStore) {
             }
         } catch (error: PhotoChangedException) { AdjustmentOutcome(id, AdjustmentStatus.CONFLICT, error = error) }
           catch (error: Exception) { AdjustmentOutcome(id, AdjustmentStatus.FAILED, error = error) }
+    }
+
+    /**
+     * Atomically applies an [EditSnapshot] onto the photo's latest committed settings as a single
+     * undoable/redoable [AdjustmentHistoryTransaction.Action.SNAPSHOT] step.
+     * Applying an SDR snapshot preserves any dormant HDR settings on the target photo.
+     */
+    fun applySnapshotOperation(
+        before: PhotoEditState,
+        snapshot: EditSnapshot,
+        displayName: String = before.identity.value,
+        defaultSettings: EditSettings? = null,
+        isCurrent: () -> Boolean = { true },
+        validateSource: (() -> Unit)? = null,
+        validateHistorySource: (() -> Unit)? = validateSource,
+        acceptCommit: (PhotoEditState) -> Boolean = { true },
+    ): AdjustmentOutcome {
+        val id = before.identity.value
+        if (!isCurrent()) return AdjustmentOutcome(id, AdjustmentStatus.BLOCKED, error = draftError())
+        return try {
+            validateSource?.invoke()
+            if (!isCurrent()) return AdjustmentOutcome(id, AdjustmentStatus.BLOCKED, error = draftError())
+            val current = synchronized(stateLock) { knownRecords[id]?.takeIf { it.identity == before.identity } ?: before }
+            val currentSettings = current.settings ?: defaultSettings
+                ?: return AdjustmentOutcome(id, AdjustmentStatus.BLOCKED, error = AdjustmentNotReadyException())
+            val desired = snapshot.applyOnto(currentSettings)
+            if (desired == current.settings) {
+                synchronized(stateLock) {
+                    if (acceptCommit(current)) {
+                        if (validateHistorySource != null) sourceValidators[id] = validateHistorySource
+                        knownRecords.putIfAbsent(id, current)
+                    }
+                }
+                AdjustmentOutcome(id, AdjustmentStatus.UNCHANGED, saved = current)
+            } else {
+                val saved = store.save(current.identity, desired)
+                synchronized(stateLock) {
+                    if (acceptCommit(saved)) {
+                        record(
+                            id = UUID.randomUUID(),
+                            action = AdjustmentHistoryTransaction.Action.SNAPSHOT,
+                            fields = AdjustmentField.entries.toSet(),
+                            displayName = displayName,
+                            before = current,
+                            after = saved,
+                            validateSource = validateHistorySource,
+                        )
+                    }
+                }
+                AdjustmentOutcome(id, AdjustmentStatus.APPLIED, saved = saved)
+            }
+        } catch (error: PhotoChangedException) {
+            AdjustmentOutcome(id, AdjustmentStatus.CONFLICT, error = error)
+        } catch (error: Exception) {
+            AdjustmentOutcome(id, AdjustmentStatus.FAILED, error = error)
+        }
     }
 
     fun canUndoPhoto(identity: PhotoIdentity) = photoHistoryID(identity, true) != null

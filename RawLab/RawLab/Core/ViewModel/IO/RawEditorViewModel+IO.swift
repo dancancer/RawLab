@@ -133,6 +133,7 @@ extension RawEditorViewModel {
         onSettingsRestored: ((RawSettings) -> Void)? = nil
     ) -> UUID {
         cancelQueuedSettingsSave()
+        clearReferenceView(evictCache: true)
         adjustmentInteraction = nil
         adjustmentInteractionRejected = false
         statusMessage = nil
@@ -473,6 +474,7 @@ extension RawEditorViewModel {
                         guard self.activeImportRevision == importRevision else { return }
                         self.invalidatePreviewRequests()
                         self.activeImportRevision = nil
+                        self.clearReferenceView(evictCache: true)
                         let canRecover = isUnusableRecord && importIdentity != nil && failedSource != nil && self.editPersistence != nil
                         let customMessage = canRecover
                             ? "\(error.localizedDescription)\n\n\(L10n.text("恢复当前照片的全部调整，不改写原始照片。"))"
@@ -531,6 +533,7 @@ extension RawEditorViewModel {
         activeImportCancellation?.cancel()
         activeImportCancellation = nil
         invalidatePreviewRequests()
+        clearReferenceView(evictCache: true)
         sourceRevision = importPreviousRevision ?? UUID()
         importPreviousRevision=nil
         isBusy = false

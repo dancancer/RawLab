@@ -17,9 +17,49 @@ for source in core/cpu_executor core/photo_geometry core/inspection_overlay ffi/
         -I "$ROOT/lutools/include" -I "$ROOT/lutools/src" \
         -c "$ROOT/lutools/src/$source.cpp" -o "$OUT/cpps/$(basename "$source").o"
 done
+cat > "$OUT/MaskCanvasStubs.swift" <<'SWIFT'
+import CoreGraphics
+import UIKit
+
+struct MaskCanvasRenderOverlayState: Equatable {
+    var isLocalMasksActive: Bool = false
+    var isSpotHealActive: Bool = false
+}
+
+struct MaskCanvasToolInput {
+    let scope: String
+    let canAcceptPoint: (_ viewPoint: CGPoint, _ imageRect: CGRect) -> Bool
+    let begin: (_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect) -> Void
+    let change: (_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect) -> Void
+    let end: (_ viewPoint: CGPoint, _ outputNorm: CGPoint, _ imageRect: CGRect) -> Void
+    let cancel: () -> Void
+}
+
+enum MaskCanvasGeometry {
+    static func viewPointToOutputNorm(_ viewPoint: CGPoint, imageRect: CGRect) -> CGPoint? {
+        guard imageRect.width > 0, imageRect.height > 0 else { return nil }
+        return CGPoint(
+            x: (viewPoint.x - imageRect.minX) / imageRect.width,
+            y: (viewPoint.y - imageRect.minY) / imageRect.height
+        )
+    }
+}
+
+final class PhotoMaskToolRecognizer: UIGestureRecognizer {
+    var canBegin: ((CGPoint) -> Bool)?
+    var point: CGPoint = .zero
+    func consumePendingBeginPoint() -> CGPoint? { nil }
+}
+
+final class MaskOverlayCanvasView: UIView {
+    var imageRect: CGRect = .zero
+    var renderState: MaskCanvasRenderOverlayState = .init()
+}
+SWIFT
 rawlabnative_flags link "$OUT/swiftpm" iphonesimulator 0 inspection
 rawlab_ios_sim_swiftc "${RAWLABNATIVE_SWIFTC_FLAGS[@]}" -DRAWLAB_INSPECTION_NATIVE_ONLY -module-cache-path "$OUT/module-cache" \
     "$ROOT/RawLab/RawLab/UI/Preview/PhotoZoomGeometry.swift" \
+    "$OUT/MaskCanvasStubs.swift" \
     "$ROOT/RawLab/RawLab/UI/Preview/ZoomablePhoto.swift" \
     "$ROOT/RawLab/RawLab/UI/Preview/PhotoHSLTargetInput.swift" \
     "$ROOT/Shared/Native/HDRCanvas.swift" \
