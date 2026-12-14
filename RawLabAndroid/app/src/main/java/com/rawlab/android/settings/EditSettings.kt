@@ -55,6 +55,7 @@ data class EditSettings(
     val geometry: GeometrySettings = GeometrySettings(),
     val processing: ProcessingIdentity = ProcessingIdentity.CURRENT,
     val rawDetail: Boolean = true,
+    val inputProfile: CameraInputProfileSettings? = null,
     val x3fMode: X3fMode = X3fMode.NORMAL,
     val blackPoint: Float = 0f,
     val whitePoint: Float = 0f,
@@ -103,6 +104,7 @@ data class EditSettings(
         require(displayChromaDenoise in f.DETAIL_DENOISE_CHROMA_MODE.androidModel.min!!.toInt()..f.DETAIL_DENOISE_CHROMA_MODE.androidModel.max!!.toInt())
         if (hdr == null) require(sdrSnapshot == null)
         else require(sdrSnapshot == null || sdrSnapshot.startsWith("v2:") || sdrSnapshot.startsWith("v3:"))
+        require(inputProfile == null || (processing.version == 4 && inputProfile.isValid))
     }
     val isHDREditing get() = hdr?.mode == HDRMode.HDR
     val hasLook get() = !isHDREditing && (film != "neutral" || recipeID != null)
@@ -116,12 +118,13 @@ data class EditSettings(
     }
 
     fun reset(): EditSettings = if (isHDREditing) hdrDefaults()
-    else EditSettings(film = film, processing = processing, rawDetail = rawDetail, x3fMode = x3fMode, hdr = hdr,
-        proRAWDecodeVersion = proRAWDecodeVersion)
+    else EditSettings(film = film, processing = processing, rawDetail = rawDetail, inputProfile = inputProfile,
+        x3fMode = x3fMode, hdr = hdr, proRAWDecodeVersion = proRAWDecodeVersion)
 
     fun selectProcessing(identity: ProcessingIdentity): EditSettings = copy(
         processing = identity,
         rawDetail = if (identity.version == 4) rawDetail else true,
+        inputProfile = if (identity.version == 4) inputProfile else null,
     )
 
     fun selectProcessingVersion(version: Int): EditSettings = selectProcessing(ProcessingIdentity(version = version))
@@ -145,6 +148,7 @@ data class EditSettings(
             customWb = false,
             temperature = if (keepRelativeWb) temperature else 6500f,
             tint = if (keepRelativeWb) tint else 0f,
+            inputProfile = null,
         )
     } else this
     fun resetWhiteBalance(asShotTemperature: Float?, asShotTint: Float?): EditSettings = copy(

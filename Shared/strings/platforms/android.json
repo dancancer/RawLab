@@ -1530,6 +1530,184 @@
         "d"
       ]
     },
+    "camera_input_profile": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "相机输入配置",
+      "types": []
+    },
+    "camera_input_profile_dng_embedded": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "DNG 内嵌：{0}",
+      "types": [
+        "s"
+      ]
+    },
+    "camera_input_profile_embedded_matrix": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "内嵌矩阵",
+      "types": []
+    },
+    "camera_input_profile_error_camera_model_mismatch": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "该相机配置文件与当前照片的相机型号不匹配。",
+      "types": []
+    },
+    "camera_input_profile_error_dng_version_too_new": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "相机配置文件的 DNG 版本过高，暂不支持。",
+      "types": []
+    },
+    "camera_input_profile_error_hash_mismatch": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "相机输入配置文件内容已变更或校验失败，请重新导入。",
+      "types": []
+    },
+    "camera_input_profile_error_invalid_calibration": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "相机配置文件的色彩标定矩阵无效。",
+      "types": []
+    },
+    "camera_input_profile_error_invalid_table": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "相机配置文件的色相饱和度表或外观表无效。",
+      "types": []
+    },
+    "camera_input_profile_error_invalid_tone_curve": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "相机配置文件的色调曲线无效。",
+      "types": []
+    },
+    "camera_input_profile_error_io_failed": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "无法读取相机配置文件。",
+      "types": []
+    },
+    "camera_input_profile_error_malformed": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "相机配置文件格式无效或已损坏。",
+      "types": []
+    },
+    "camera_input_profile_error_missing": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "找不到已导入的相机输入配置文件，请重新导入。",
+      "types": []
+    },
+    "camera_input_profile_error_non_identity_dng_calibration": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "当前 DNG 包含非单位相机校准矩阵，暂不支持相机输入配置。",
+      "types": []
+    },
+    "camera_input_profile_error_not_dcp": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "请选择 .dcp 格式的相机配置文件。",
+      "types": []
+    },
+    "camera_input_profile_error_too_large": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "相机配置文件过大（上限 128 MB）。",
+      "types": []
+    },
+    "camera_input_profile_error_triple_illuminant": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "暂不支持三光源（DNG 1.6）相机配置文件。",
+      "types": []
+    },
+    "camera_input_profile_error_unsupported_illuminant": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "相机配置文件包含不支持的标准光源。",
+      "types": []
+    },
+    "camera_input_profile_error_unsupported_processing_version": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "相机输入配置仅支持处理版本 v4。",
+      "types": []
+    },
+    "camera_input_profile_error_unsupported_source": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "当前照片不支持相机输入配置（仅支持普通三色 RAW）。",
+      "types": []
+    },
+    "camera_input_profile_error_unsupported_stages": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "相机配置文件包含暂不支持的处理阶段。",
+      "types": []
+    },
+    "camera_input_profile_error_validation_failed": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "相机配置文件校验失败。",
+      "types": []
+    },
+    "camera_input_profile_hue_sat_map": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "基础表（HueSatMap）",
+      "types": []
+    },
+    "camera_input_profile_import_dcp": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "导入 DCP…",
+      "types": []
+    },
+    "camera_input_profile_look_table": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "外观表（LookTable）",
+      "types": []
+    },
+    "camera_input_profile_missing_fallback": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。",
+      "types": []
+    },
+    "camera_input_profile_reimport_dcp": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "重新导入 DCP…",
+      "types": []
+    },
+    "camera_input_profile_tone_curve": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "DCP 色调曲线",
+      "types": []
+    },
+    "camera_input_profile_tone_curve_caption": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "开启后将与 RawLab 显示曲线叠加，观感更接近 Adobe。",
+      "types": []
+    },
+    "camera_input_profile_use_embedded_matrix": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "改用内嵌矩阵",
+      "types": []
+    },
     "camera_intro": {
       "file": "strings.xml",
       "formats": [],

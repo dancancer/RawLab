@@ -1,6 +1,7 @@
 package com.rawlab.android.engine
 
 import com.rawlab.android.format.OutputSharpening
+import com.rawlab.android.settings.CameraInputProfileSource
 import com.rawlab.android.settings.ColorGradingWheel
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.HDRCameraDevelopmentSettings
@@ -8,6 +9,7 @@ import com.rawlab.android.settings.HDRSettings
 import com.rawlab.android.settings.LocalMaskSpotHealJson
 import com.rawlab.android.settings.ToneCurveMode
 import com.rawlab.android.settings.ToneCurveShape
+import com.rawlab.android.settings.X3fMode
 import com.rawlab.android.settings.canonicalZero
 import org.json.JSONArray
 import org.json.JSONObject
@@ -80,11 +82,15 @@ internal fun EditSettings.toCanonicalRecipeJson(
     isRaster: Boolean = false,
     includeDenoise: Boolean = true,
     outputSharpening: OutputSharpening = OutputSharpening.OFF,
+    inputProfilePath: String? = null,
+    includeInputProfile: Boolean = true,
 ): String = encodeSdrCore(
     isRaster = isRaster,
     lutPath = null,
     includeDenoise = includeDenoise,
     outputSharpening = outputSharpening,
+    inputProfilePath = inputProfilePath,
+    includeInputProfile = includeInputProfile,
     includeSessionState = false,
 )
 
@@ -93,11 +99,15 @@ internal fun EditSettings.toSdrSessionStateJson(
     lutPath: String? = null,
     includeDenoise: Boolean = true,
     outputSharpening: OutputSharpening = OutputSharpening.OFF,
+    inputProfilePath: String? = null,
+    includeInputProfile: Boolean = true,
 ): String = encodeSdrCore(
     isRaster = isRaster,
     lutPath = lutPath,
     includeDenoise = includeDenoise,
     outputSharpening = outputSharpening,
+    inputProfilePath = inputProfilePath,
+    includeInputProfile = includeInputProfile,
     includeSessionState = true,
 )
 
@@ -106,6 +116,8 @@ private fun EditSettings.encodeSdrCore(
     lutPath: String?,
     includeDenoise: Boolean,
     outputSharpening: OutputSharpening,
+    inputProfilePath: String?,
+    includeInputProfile: Boolean,
     includeSessionState: Boolean,
 ): String {
     val exposureString = if (isRaster) {
@@ -345,6 +357,36 @@ private fun EditSettings.encodeSdrCore(
         edits.put("spot_heal", LocalMaskSpotHealJson.encodeSpotHealJson(spotHeal))
     }
 
+    val activeInputProfile = if (
+        includeInputProfile &&
+        !isRaster &&
+        processing.version == 4 &&
+        inputProfile != null &&
+        inputProfile.isValid &&
+        (inputProfile.source != CameraInputProfileSource.DCP_FILE || !inputProfilePath.isNullOrEmpty())
+    ) {
+        inputProfile
+    } else {
+        null
+    }
+    val sendsInputProfile = activeInputProfile != null
+    if (activeInputProfile != null) {
+        val ipObj = JSONObject().put("source", activeInputProfile.source.wireValue)
+        if (activeInputProfile.source == CameraInputProfileSource.DCP_FILE && !inputProfilePath.isNullOrEmpty()) {
+            ipObj.put("path", inputProfilePath)
+        }
+        activeInputProfile.sha256?.takeIf { it.isNotEmpty() }?.let { ipObj.put("sha256", it) }
+        activeInputProfile.profileName?.takeIf { it.isNotEmpty() }?.let { ipObj.put("profile_name", it) }
+        activeInputProfile.uniqueCameraModel?.takeIf { it.isNotEmpty() }?.let { ipObj.put("unique_camera_model", it) }
+        if (activeInputProfile.source == CameraInputProfileSource.DNG_EMBEDDED && activeInputProfile.dngProfileIndex != null) {
+            ipObj.put("dng_profile_index", activeInputProfile.dngProfileIndex)
+        }
+        ipObj.put("hue_sat_map", activeInputProfile.hueSatMap)
+        ipObj.put("look_table", activeInputProfile.lookTable)
+        ipObj.put("tone_curve", activeInputProfile.toneCurve)
+        edits.put("input_profile", ipObj)
+    }
+
     val rawDetailOff = !isRaster && processing.version == 4 && !rawDetail
     val activeV22 = !localMasks.isDefault || !spotHeal.isDefault
     val activeV14 = !effectiveCalibration.isDefault || !pointColor.isDefault || !effectiveSelectiveColor.isDefault ||
@@ -355,7 +397,7 @@ private fun EditSettings.encodeSdrCore(
     val activeV012 = includeSessionState || renderCurve.hasV2Extensions || grading.hasV2Extensions ||
         rasterRelativeWb || outputSharpening != OutputSharpening.OFF
     val root = JSONObject()
-        .put("schema_version", if (rawDetailOff) 23 else if (activeV22) 22 else if (activeV21) 21 else if (activeV14) 20 else if (renderCurve.hasFreeEndpointX) 18 else if (activeV012) 17 else if (isRaster) 5 else 7)
+        .put("schema_version", if (sendsInputProfile) 25 else if (rawDetailOff) 23 else if (activeV22) 22 else if (activeV21) 21 else if (activeV14) 20 else if (renderCurve.hasFreeEndpointX) 18 else if (activeV012) 17 else if (isRaster) 5 else 7)
         .put("processing", JSONObject()
             .put("family", processing.family)
             .put("version", processing.version)
@@ -369,7 +411,7 @@ private fun EditSettings.encodeSdrCore(
         root.put("output", JSONObject().put("output_sharpening", outputSharpening.wireValue))
     }
     if (!isRaster) {
-        root.put("x3f_mode", x3fMode.id)
+        root.put("x3f_mode", if (sendsInputProfile) X3fMode.LEGACY.id else x3fMode.id)
     }
     return root.toString()
 }

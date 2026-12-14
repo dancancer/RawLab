@@ -87,11 +87,13 @@ internal data class ComparisonPreviewKey(val inputPath: String, val geometry: Ge
     val lens: LensSettings, val edge: Int, val interactive: Boolean,
     val processing: ProcessingIdentity = ProcessingIdentity.CURRENT,
     val sourceIdentity: PhotoIdentity = PhotoIdentity(inputPath), val inputKind: PhotoInputKind = PhotoInputKind.RAW,
-    val x3fMode: X3fMode = X3fMode.NORMAL, val rawDetail: Boolean = true)
+    val x3fMode: X3fMode = X3fMode.NORMAL, val rawDetail: Boolean = true,
+    val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null)
 
 internal data class NeutralSourceKey(val sourceIdentity: PhotoIdentity, val inputPath: String,
     val inputKind: PhotoInputKind, val processing: ProcessingIdentity, val x3fMode: X3fMode = X3fMode.NORMAL,
-    val rawDetail: Boolean = true)
+    val rawDetail: Boolean = true,
+    val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null)
 
 /** Mobile 100% remains the fixed comparison-preview pixels, independent of current render demand. */
 internal fun comparisonDimensions(width: Int, height: Int): Pair<Float, Float> {
@@ -142,7 +144,12 @@ internal sealed interface Work {
 internal sealed interface WorkResult {
     data class X3fImportFailure(val retry: Work.Import, val error: Throwable) : WorkResult
     data class UnusableEditImportFailure(val retry: Work.Import, val identity: PhotoIdentity, val error: Throwable) : WorkResult
-    data class Preview(val request: Work.Preview, val pair: PreviewPair, val lookDegraded: Boolean = false) : WorkResult
+    data class Preview(
+        val request: Work.Preview,
+        val pair: PreviewPair,
+        val lookDegraded: Boolean = false,
+        val inputProfileDegraded: Boolean = false,
+    ) : WorkResult
     data class DetailPreview(val request: Work.DetailPreview, val overlay: PreviewDetailOverlay?) : WorkResult
     data class MissingLook(val photo: ImportedPhoto, val edits: EditSettings, val importedRecord: PhotoEditState?,
         val persistOnImport: Boolean = false, val ownsImportedInput: Boolean = false, val pair: PreviewPair? = null) : WorkResult

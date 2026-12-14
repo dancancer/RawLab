@@ -140,6 +140,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     processingContext: Boolean = false, onDismissProcessingContext: () -> Unit = {},
     onToolUnavailable: (String) -> Unit = {},
     hdrProcessingContent: @Composable () -> Unit = {},
+    inputProfileProcessingContent: @Composable () -> Unit = {},
     workspaceIsCurrent: () -> Boolean = { true },
     onSharpenMaskPreviewChange: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
     onSharpenMaskSettingsChange: (Float, Float) -> Unit = { _, _ -> },
@@ -704,6 +705,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                         modifier = Modifier.testTag("processing.rawDetail.caption"),
                     )
                 }
+                inputProfileProcessingContent()
                 if (x3fInput) {
                     val available = remember { NativeProcessor.nativeX3fAvailable() }
                     Text(stringResource(R.string.x3f_rendering), style = MaterialTheme.typography.titleSmall)

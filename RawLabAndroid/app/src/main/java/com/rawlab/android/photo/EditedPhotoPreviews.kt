@@ -87,8 +87,10 @@ internal class EditedPhotoPreviews(context: Context) : AutoCloseable {
             val result = renderer.perform(thumbnailPreviewWork(imported, settings), cancellation) as WorkResult.Preview
             cancellation.check()
             requireCurrent(record, photo.uri, stamp, resources, isX3f)
-            val bytes = encode(result.pair.result)
-            runCatching { cache.write(key, bytes) }
+            if (!result.inputProfileDegraded) {
+                val bytes = encode(result.pair.result)
+                runCatching { cache.write(key, bytes) }
+            }
             result.pair.result
         } finally {
             if (rendererDelegate.isInitialized()) renderer.releaseDecodedRaster()
@@ -127,7 +129,17 @@ internal class EditedPhotoPreviews(context: Context) : AutoCloseable {
             if (!hdr.lookSettings.assetIsAvailable(storage.hdrLookDirectory)) throw IOException("HDR look is unavailable")
             hdr.lookSettings.asset(storage.hdrLookDirectory)?.let(files::add)
             hdr.cameraDevelopment?.cameraProfile?.let { files += it.asset(storage.hdrCameraProfileDirectory) }
-        } else storage.lookPath(settings)?.let(files::add)
+        } else {
+            storage.lookPath(settings)?.let(files::add)
+            if (settings.processing.version == 4) {
+                val ip = settings.inputProfile
+                if (ip != null && ip.source == com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE) {
+                    com.rawlab.android.engine.CameraInputProfileStore
+                        .resolveFileIfValid(ip, storage.cameraInputProfileDirectory)
+                        ?.let(files::add)
+                }
+            }
+        }
         return files.joinToString(":") { file ->
             file.inputStream().use { input ->
                 val digest = MessageDigest.getInstance("SHA-256")

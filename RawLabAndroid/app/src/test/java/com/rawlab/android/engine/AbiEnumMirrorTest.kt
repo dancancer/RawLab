@@ -83,6 +83,10 @@ class AbiEnumMirrorTest {
             "sony2fuji_focus_mode_kind", "SONY2FUJI_FOCUS_MODE_",
             members<FocusModeKind> { it.nativeValue },
         ),
+        EnumMirror(
+            "sony2fuji_camera_input_profile_error", "SONY2FUJI_INPUT_PROFILE_",
+            members<CameraInputProfileErrorCode> { it.code },
+        ),
     )
 
     private val constantMirrors = listOf(

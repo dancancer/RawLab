@@ -43,7 +43,13 @@ internal class EditorCollections(private val storage: PhotoStorage, parentScope:
         if (!look.assetIsAvailable(storage.hdrLookDirectory))
             throw com.rawlab.android.adjustments.AdjustmentTransferException(
                 com.rawlab.android.adjustments.AdjustmentFailure.MISSING_LOOK, look.name ?: "HDR LUT")
-    }, editGeneration)
+    }, editGeneration, validateInputProfile = { profile ->
+        try {
+            com.rawlab.android.engine.CameraInputProfileStore.verifiedFile(profile, storage.cameraInputProfileDirectory)
+        } catch (e: com.rawlab.android.engine.CameraInputProfileStoreError) {
+            throw IllegalStateException(e.localizedMessage(storage.appContext), e)
+        }
+    })
 
     fun close(onReleased: () -> Unit) {
         val job = scope.coroutineContext[Job]!!

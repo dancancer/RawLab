@@ -95,7 +95,7 @@ data class BatchSourceSnapshot(
     /** Resolve camera-only state for a target without mutating the frozen source edit. */
     fun settingsFor(targetKind: PhotoInputKind): EditSettings {
         if (inputKind == PhotoInputKind.RAW && targetKind == PhotoInputKind.RASTER)
-            return settings.copy(lens = settings.lens.defringeOnly())
+            return settings.copy(lens = settings.lens.defringeOnly(), inputProfile = null)
         if (inputKind != PhotoInputKind.RASTER || targetKind != PhotoInputKind.RAW) return settings
         return settings.copy(
             exposureMode = EditSettings().exposureMode,
@@ -111,7 +111,7 @@ data class BatchSourceSnapshot(
         resolveX3fMode: (BatchTarget) -> X3fMode = BatchJob.x3fModeResolver(),
     ): EditSettings {
         val resolved = settingsFor(target.inputKind)
-        return if (target.isX3f) resolved.selectX3fMode(resolveX3fMode(target)) else resolved
+        return if (target.isX3f) resolved.selectX3fMode(resolveX3fMode(target)).copy(inputProfile = null) else resolved
     }
 }
 

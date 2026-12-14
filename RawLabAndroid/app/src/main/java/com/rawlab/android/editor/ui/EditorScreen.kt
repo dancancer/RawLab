@@ -97,6 +97,14 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     onHDRCameraDevelopment: (HDRCameraDevelopmentSettings) -> Unit = {},
     onImportHDRCameraProfile: () -> Unit = {},
     onHDRCameraDraftChange: (HDRCameraDevelopmentSettings) -> Unit = {},
+    onRefreshCameraInputProfileOptions: () -> Unit = {},
+    onSelectEmbeddedMatrixInputProfile: () -> Unit = {},
+    onSelectDngEmbeddedInputProfile: (com.rawlab.android.engine.DngEmbeddedProfileEntry) -> Unit = {},
+    onSelectImportedCameraInputProfile: (com.rawlab.android.engine.StoredCameraInputProfileRecord) -> Unit = {},
+    onImportCameraInputProfile: () -> Unit = {},
+    onCameraInputProfileHueSatMapChange: (Boolean) -> Unit = {},
+    onCameraInputProfileLookTableChange: (Boolean) -> Unit = {},
+    onCameraInputProfileToneCurveChange: (Boolean) -> Unit = {},
     onSaveRetry: () -> Unit = {},
     onCancelAdjustment: () -> Unit = {},
     cameraOriginalsInspect: suspend () -> CameraOriginalsSummary? = { null },
@@ -580,6 +588,12 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     LaunchedEffect(inspection.focusPointOverlayEnabled, sourceKey) {
         liveOnFocusPointOverlayEnabledChange(inspection.focusPointOverlayEnabled)
     }
+    val liveOnRefreshCameraInputProfileOptions by rememberUpdatedState(onRefreshCameraInputProfileOptions)
+    LaunchedEffect(processingContext, state.photo?.identity) {
+        if (processingContext && state.photo != null) {
+            liveOnRefreshCameraInputProfileOptions()
+        }
+    }
     LaunchedEffect(state.draft != null) {
         if (state.draft != null) { photoCanvas.exitPure(); view = view.copy(purePreview = false, holdingBefore = false) }
     }
@@ -682,6 +696,18 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                             state.hdrCameraDraftSettings ?: hdr.cameraSettings, onHDRCameraDraftChange)
                     }
                 }
+            },
+            inputProfileProcessingContent = {
+                CameraInputProfileProcessingSection(
+                    state = state,
+                    onSelectEmbeddedMatrix = onSelectEmbeddedMatrixInputProfile,
+                    onSelectDngEmbedded = onSelectDngEmbeddedInputProfile,
+                    onSelectImported = onSelectImportedCameraInputProfile,
+                    onImportDcp = onImportCameraInputProfile,
+                    onHueSatMapChange = onCameraInputProfileHueSatMapChange,
+                    onLookTableChange = onCameraInputProfileLookTableChange,
+                    onToneCurveChange = onCameraInputProfileToneCurveChange,
+                )
             },
             workspaceIsCurrent = { toolOpen && tool == dockTool && !pendingAll },
             onSharpenMaskPreviewChange = onSharpenMaskPreviewChange,
@@ -1386,5 +1412,161 @@ private fun ReferenceCompareDropdownMenu(
                 onClick = onExitReference,
             )
         }
+    }
+}
+
+@Composable
+private fun CameraInputProfileProcessingSection(
+    state: EditorState,
+    onSelectEmbeddedMatrix: () -> Unit,
+    onSelectDngEmbedded: (com.rawlab.android.engine.DngEmbeddedProfileEntry) -> Unit,
+    onSelectImported: (com.rawlab.android.engine.StoredCameraInputProfileRecord) -> Unit,
+    onImportDcp: () -> Unit,
+    onHueSatMapChange: (Boolean) -> Unit,
+    onLookTableChange: (Boolean) -> Unit,
+    onToneCurveChange: (Boolean) -> Unit,
+) {
+    val photo = state.photo ?: return
+    val edits = state.visibleEdits
+    if (!com.rawlab.android.editor.EditorAdjustmentRules.showsCameraInputProfileControls(
+            input = photo.inputKind,
+            isX3f = photo.isX3f,
+            edits = edits,
+        )
+    ) return
+    val controlsAllowed = state.controlsEnabled &&
+        state.draft == null &&
+        !state.matchingProcessing &&
+        !state.importingInputProfile &&
+        com.rawlab.android.editor.EditorAdjustmentRules.canEditCameraInputProfile(
+            input = photo.inputKind,
+            isX3f = photo.isX3f,
+            edits = edits,
+            locked = false,
+        )
+    val activeProfile = edits.inputProfile
+    val currentLabel = when (activeProfile?.source) {
+        null -> stringResource(R.string.camera_input_profile_embedded_matrix)
+        com.rawlab.android.settings.CameraInputProfileSource.DNG_EMBEDDED ->
+            stringResource(R.string.camera_input_profile_dng_embedded, activeProfile.displayName)
+        com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE ->
+            activeProfile.displayName
+    }
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Text(stringResource(R.string.camera_input_profile), style = MaterialTheme.typography.titleSmall)
+    Box(Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = { menuExpanded = true },
+            enabled = controlsAllowed,
+            modifier = Modifier.fillMaxWidth().testTag("processing.inputProfile.picker"),
+        ) {
+            Text(currentLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.camera_input_profile_embedded_matrix)) },
+                onClick = {
+                    menuExpanded = false
+                    onSelectEmbeddedMatrix()
+                },
+            )
+            state.dngEmbeddedProfiles.forEach { entry ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.camera_input_profile_dng_embedded, entry.displayName)) },
+                    onClick = {
+                        menuExpanded = false
+                        onSelectDngEmbedded(entry)
+                    },
+                )
+            }
+            if (state.importedInputProfiles.isNotEmpty()) {
+                HorizontalDivider()
+                state.importedInputProfiles.forEach { record ->
+                    DropdownMenuItem(
+                        text = { Text(record.displayName) },
+                        onClick = {
+                            menuExpanded = false
+                            onSelectImported(record)
+                        },
+                    )
+                }
+            }
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.camera_input_profile_import_dcp)) },
+                onClick = {
+                    menuExpanded = false
+                    onImportDcp()
+                },
+            )
+        }
+    }
+    if (state.inputProfileMissing && activeProfile?.source == com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE) {
+        Text(
+            text = stringResource(R.string.camera_input_profile_missing_fallback),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("processing.inputProfile.missing"),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(
+                onClick = onImportDcp,
+                enabled = controlsAllowed,
+                modifier = Modifier.testTag("processing.inputProfile.reimport"),
+            ) {
+                Text(stringResource(R.string.camera_input_profile_reimport_dcp))
+            }
+            TextButton(
+                onClick = onSelectEmbeddedMatrix,
+                enabled = controlsAllowed,
+                modifier = Modifier.testTag("processing.inputProfile.fallback"),
+            ) {
+                Text(stringResource(R.string.camera_input_profile_use_embedded_matrix))
+            }
+        }
+    }
+    if (activeProfile != null) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.camera_input_profile_hue_sat_map), Modifier.weight(1f))
+            Switch(
+                checked = activeProfile.hueSatMap,
+                onCheckedChange = onHueSatMapChange,
+                enabled = controlsAllowed,
+                modifier = Modifier.testTag("processing.inputProfile.hueSatMap"),
+            )
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.camera_input_profile_look_table), Modifier.weight(1f))
+            Switch(
+                checked = activeProfile.lookTable,
+                onCheckedChange = onLookTableChange,
+                enabled = controlsAllowed,
+                modifier = Modifier.testTag("processing.inputProfile.lookTable"),
+            )
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.camera_input_profile_tone_curve), Modifier.weight(1f))
+            Switch(
+                checked = activeProfile.toneCurve,
+                onCheckedChange = onToneCurveChange,
+                enabled = controlsAllowed,
+                modifier = Modifier.testTag("processing.inputProfile.toneCurve"),
+            )
+        }
+        Text(
+            text = stringResource(R.string.camera_input_profile_tone_curve_caption),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("processing.inputProfile.toneCurve.caption"),
+        )
+    }
+    state.inputProfileError?.let { errorText ->
+        Text(
+            text = errorText,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("processing.inputProfile.error"),
+        )
     }
 }
