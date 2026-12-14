@@ -35,8 +35,10 @@
 "DCP 没有内嵌色调曲线。" = "Le DCP ne contient pas de courbe tonale intégrée.";
 "DCP 的 HueSatMap/LookTable 数据、维度或编码不受支持。" = "Les données, dimensions ou l’encodage HueSatMap/LookTable du DCP ne sont pas pris en charge.";
 "DCP 缺少唯一、有效的 D65 ColorMatrix/ForwardMatrix，无法转换。" = "Le DCP ne contient pas de ColorMatrix/ForwardMatrix D65 unique et valide ; conversion impossible.";
+"DCP 色调曲线" = "Courbe tonale DCP";
 "DCP 要求自动黑位处理。" = "Le DCP demande un réglage automatique du niveau de noir.";
 "DNG · 渲染型" = "DNG · Développé";
+"DNG 内嵌：%@" = "DNG intégré : %@";
 "DNG 只能保存到文件" = "Le DNG ne peut être enregistré que dans Fichiers";
 "DNG 已执行内嵌 Stage3 处理，未叠加校正" = "Traitement DNG Stage 3 intégré déjà appliqué ; correction supplémentaire ignorée";
 "DNG 已生成，但任务记录未更新，请先核对保存结果。" = "DNG créé, mais le suivi de la tâche n’a pas été mis à jour. Vérifiez d’abord le fichier enregistré.";
@@ -261,6 +263,7 @@
 "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。" = "Mémoire insuffisante pour traiter cette photo HDR en pleine résolution. Fermez les autres photos et réessayez.";
 "内存不足，无法解码普通图片。" = "Mémoire insuffisante pour décoder l’image.";
 "内容容量 %@ EV" = "Marge du contenu %@ EV";
+"内嵌矩阵" = "Matrice intégrée";
 "内置" = "Intégré";
 "冲印暗房调色 (Lab)" = "Étalonnage labo (Lab)";
 "冷暖反差黑白" = "N&B chaud/froid";
@@ -368,6 +371,7 @@
 "垂直透视" = "Perspective verticale";
 "基础图像" = "Image de base";
 "基础显影、白平衡、曝光和 LUT 强度与上述预览条件一致" = "Le rendu de base, la balance des blancs, l’exposition et l’intensité de la LUT correspondent aux conditions d’aperçu ci-dessus";
+"基础表（HueSatMap）" = "Table de base (HueSatMap)";
 "增量导入" = "Importation incrémentielle";
 "增量导入完成" = "Importation incrémentielle terminée";
 "增量起点" = "Date de début";
@@ -391,6 +395,7 @@
 "外观名称不能为空或包含控制字符。" = "Le nom du look ne peut pas être vide ni contenir de caractères de contrôle.";
 "外观强度" = "Intensité du look";
 "外观文件损坏或不兼容；需要兼容的 CUBE 或 RLOOK 文件。" = "Le fichier de look est endommagé ou incompatible ; un fichier CUBE ou RLOOK compatible est requis.";
+"外观表（LookTable）" = "Table de rendu (LookTable)";
 "外部参考 · %@" = "Référence externe · %@";
 "多点曲线" = "Courbe à points";
 "多点曲线将从直线开始，旧 S 曲线数值会保留。" = "La courbe à points commence par une droite. La valeur de courbe en S est conservée.";
@@ -426,6 +431,7 @@
 "对焦点已位于裁切区域外" = "Point AF hors de la zone de recadrage";
 "对照参考图（可选）" = "Comparer à une image de référence (facultatif)";
 "导入 %@ 个文件" = "Importer %@ fichiers";
+"导入 DCP…" = "Importer un DCP…";
 "导入 Enhanced Profile 外观" = "Importer le rendu Enhanced Profile";
 "导入 XMP 预设" = "Importer un paramètre prédéfini XMP";
 "导入 XMP 预设…" = "Importer un paramètre prédéfini XMP…";
@@ -558,6 +564,7 @@
 "应用草稿并继续" = "Appliquer le brouillon et continuer";
 "应用预设" = "Appliquer le préréglage";
 "开启" = "Activé";
+"开启后将与 RawLab 显示曲线叠加，观感更接近 Adobe。" = "Se cumule avec la courbe d'affichage RawLab pour un rendu plus proche d'Adobe.";
 "开启后，由阿里云处理功能使用次数，数据存储在中国大陆；SDK 可能采集设备标识、设备与系统信息、网络/IP、地区及会话信息。" = "Lorsque cette option est activée, Aliyun traite le nombre d’utilisations des fonctionnalités et stocke les données en Chine continentale. Le SDK peut collecter des identifiants d’appareil, des informations sur l’appareil et le système, le réseau/IP, la région et les sessions.";
 "开启对比" = "Activer la comparaison";
 "开始导出 %@ 张" = "Lancer l’exportation (%@)";
@@ -674,6 +681,7 @@
 "收起其他方案" = "Masquer les autres options";
 "收起直方图" = "Réduire l'histogramme";
 "改用中性外观" = "Passer au look neutre";
+"改用内嵌矩阵" = "Utiliser la matrice intégrée";
 "放大 · 点按还原" = "Agrandie · Toucher pour ajuster";
 "放大预览" = "Aperçu agrandi";
 "放弃任务" = "Abandonner la tâche";
@@ -1080,8 +1088,10 @@
 "相机菜单会随型号和固件变化，请按机身提供的手机连接方式操作。" = "Les menus varient selon le modèle et le firmware. Suivez les étapes de connexion au smartphone affichées sur votre appareil.";
 "相机裁切系数" = "Facteur de recadrage du boîtier";
 "相机访问验证" = "Authentification d'accès à l'appareil photo";
+"相机输入配置" = "Profil d'entrée caméra";
 "相机输入配置仅支持处理版本 v4。" = "Les profils d'entrée caméra nécessitent la version de traitement v4.";
 "相机输入配置文件内容已变更或校验失败，请重新导入。" = "Le fichier du profil d'entrée caméra a été modifié ou sa vérification a échoué. Veuillez le réimporter.";
+"相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。" = "Le profil d'entrée caméra est introuvable. Rendu avec la matrice intégrée ; vos réglages enregistrés sont conservés.";
 "相机连接已断开。已保存的照片仍可查看。" = "L’appareil photo est déconnecté. Les photos enregistrées restent disponibles.";
 "相机配置文件包含不支持的标准光源。" = "Le profil caméra utilise un illuminant d'étalonnage non pris en charge.";
 "相机配置文件包含暂不支持的处理阶段。" = "Le profil caméra contient des étapes de traitement non prises en charge.";
@@ -1379,6 +1389,7 @@
 "重命名蒙版" = "Renommer le masque";
 "重命名预设" = "Renommer le préréglage";
 "重复" = "Répéter";
+"重新导入 DCP…" = "Réimporter le DCP…";
 "重新扫描" = "Analyser à nouveau";
 "重新检查" = "Vérifier à nouveau";
 "重新载入" = "Recharger";

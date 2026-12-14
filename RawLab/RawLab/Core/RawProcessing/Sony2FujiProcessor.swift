@@ -63,12 +63,52 @@ struct Sony2FujiProcessor {
 
     let gpuMode: sony2fuji_gpu_mode
     let lensDatabaseURL: URL?
+    let inputProfileDirectory: URL
     let lensCatalog = LensCatalogCache()
 
-    init(gpuMode: sony2fuji_gpu_mode = SONY2FUJI_GPU_AUTO, lensDatabaseURL: URL? = nil) {
+    init(gpuMode: sony2fuji_gpu_mode = SONY2FUJI_GPU_AUTO,
+         lensDatabaseURL: URL? = nil,
+         inputProfileDirectory: URL = CameraInputProfileStore.directory) {
         self.gpuMode = gpuMode
         self.lensDatabaseURL = lensDatabaseURL
+        self.inputProfileDirectory = inputProfileDirectory
         AnalogBridge.restorePersistedLicenseIfNeeded()
+    }
+
+    func resolveInputProfile(
+        for settings: RawSettings,
+        isRaster: Bool,
+        isExport: Bool
+    ) throws -> (path: String?, include: Bool) {
+        guard !isRaster,
+              !settings.isHDREditing,
+              settings.processing.version == 4,
+              let profile = settings.inputProfile,
+              profile.isValid else {
+            return (nil, false)
+        }
+        switch profile.source {
+        case .dngEmbedded:
+            return (nil, true)
+        case .dcpFile:
+            do {
+                let url = try CameraInputProfileStore.verifiedURL(for: profile, in: inputProfileDirectory)
+                return (url.path, true)
+            } catch let error as CameraInputProfileStoreError {
+                if isExport {
+                    throw ProcessorError.nativeFailure(SONY2FUJI_STATUS_IO_ERROR, error.localizedMessage)
+                }
+                return (nil, false)
+            } catch {
+                if isExport {
+                    throw ProcessorError.nativeFailure(
+                        SONY2FUJI_STATUS_IO_ERROR,
+                        CameraInputProfileStoreError.ioFailed.localizedMessage
+                    )
+                }
+                return (nil, false)
+            }
+        }
     }
 
     private let previewSession = PreviewSession()
@@ -867,16 +907,17 @@ struct Sony2FujiProcessor {
 
                     if box.check() { throw CancellationError() }
                     try configureGPU(session)
-                    let effectiveSharpening: OutputSharpening = (previewLongEdge == nil || exportLongEdge != nil) ? outputSharpening : .off
+                    let isExport = (previewLongEdge == nil || exportLongEdge != nil)
+                    let effectiveSharpening: OutputSharpening = isExport ? outputSharpening : .off
                     let useBinary = isInteractivePreview && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
                     if !useBinary { paramChannel.invalidate() }
                     let editStateJSON = useBinary
                         ? ""
                         : try encodeSessionState(settings, inputType: SONY2FUJI_INPUT_RAW, lutPath: lutURL?.path,
-                                                 outputSharpening: effectiveSharpening)
+                                                 outputSharpening: effectiveSharpening, isExport: isExport)
                     let binarySnapshot = useBinary
                         ? try encodeSessionSnapshot(settings, inputType: SONY2FUJI_INPUT_RAW, lutPath: lutURL?.path,
-                                                    outputSharpening: effectiveSharpening)
+                                                    outputSharpening: effectiveSharpening, isExport: isExport)
                         : nil
                     var options = makeRenderOptions(
                         inputType: SONY2FUJI_INPUT_RAW,
@@ -1572,7 +1613,14 @@ struct Sony2FujiProcessor {
         _ = try url.checkResourceIsReachable()
         try withRawSession(reuse: false) { session in
             try configureGPU(session)
-            let editStateJSON = try encodeSessionState(settings, inputType: SONY2FUJI_INPUT_RAW, lutPath: lutURL?.path)
+            let resolvedProfile = try resolveInputProfile(for: settings, isRaster: false, isExport: true)
+            let inputProfileURL = resolvedProfile.path.map { URL(fileURLWithPath: $0) }
+            if let inputProfileURL, aliases(inputProfileURL, outputURL) {
+                throw processingFailure(SONY2FUJI_STATUS_INVALID_ARGUMENT, input: url, look: lutURL,
+                                        inputProfile: inputProfileURL, output: outputURL)
+            }
+            let editStateJSON = try encodeSessionState(settings, inputType: SONY2FUJI_INPUT_RAW, lutPath: lutURL?.path,
+                                                       isExport: true)
             var options = makeRenderOptions(
                 inputType: SONY2FUJI_INPUT_RAW,
                 exportLongEdge: exportLongEdge,
@@ -1592,7 +1640,8 @@ struct Sony2FujiProcessor {
                 if let failure = masterRecipeFailureIfNeeded(status, settings: settings, inputType: SONY2FUJI_INPUT_RAW, session: session) {
                     throw failure
                 }
-                throw processingFailure(status, input: url, look: lutURL, output: outputURL, session: session)
+                throw processingFailure(status, input: url, look: lutURL, inputProfile: inputProfileURL,
+                                        output: outputURL, session: session)
             }
         }
     }
@@ -1653,8 +1702,14 @@ struct Sony2FujiProcessor {
         _ = try url.checkResourceIsReachable()
         try withRawSession(reuse: false) { session in
             try configureGPU(session)
+            let resolvedProfile = try resolveInputProfile(for: settings, isRaster: false, isExport: true)
+            let inputProfileURL = resolvedProfile.path.map { URL(fileURLWithPath: $0) }
+            if let inputProfileURL, aliases(inputProfileURL, outputURL) {
+                throw processingFailure(SONY2FUJI_STATUS_INVALID_ARGUMENT, input: url, look: lutURL,
+                                        inputProfile: inputProfileURL, output: outputURL)
+            }
             let editStateJSON = try encodeSessionState(settings, inputType: SONY2FUJI_INPUT_RAW, lutPath: lutURL?.path,
-                                                       outputSharpening: outputSharpening)
+                                                       outputSharpening: outputSharpening, isExport: true)
             var options = makeRenderOptions(
                 inputType: SONY2FUJI_INPUT_RAW,
                 exportLongEdge: exportLongEdge,
@@ -1674,7 +1729,8 @@ struct Sony2FujiProcessor {
                 if let failure = masterRecipeFailureIfNeeded(status, settings: settings, inputType: SONY2FUJI_INPUT_RAW, session: session) {
                     throw failure
                 }
-                throw processingFailure(status, input: url, look: lutURL, output: outputURL, session: session)
+                throw processingFailure(status, input: url, look: lutURL, inputProfile: inputProfileURL,
+                                        output: outputURL, session: session)
             }
         }
         try ExportMetadata.preserve(from: url, in: outputURL, fallbackSourceProperties: [:])

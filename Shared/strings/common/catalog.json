@@ -303,6 +303,14 @@
     "ja": "DCP に一意で有効な D65 ColorMatrix/ForwardMatrix がないため、変換できません。",
     "zh-Hans": "DCP 缺少唯一、有效的 D65 ColorMatrix/ForwardMatrix，无法转换。"
   },
+  "DCP 色调曲线": {
+    "de": "DCP-Tonwertkurve",
+    "en": "DCP Tone Curve",
+    "es": "Curva tonal DCP",
+    "fr": "Courbe tonale DCP",
+    "ja": "DCP トーンカーブ",
+    "zh-Hans": "DCP 色调曲线"
+  },
   "DCP 要求自动黑位处理。": {
     "de": "Das DCP fordert eine automatische Schwarzwertverarbeitung an.",
     "en": "The DCP requests automatic black-level processing.",
@@ -318,6 +326,14 @@
     "fr": "DNG · Développé",
     "ja": "DNG · 現像済み",
     "zh-Hans": "DNG · 渲染型"
+  },
+  "DNG 内嵌：{0}": {
+    "de": "DNG eingebettet: {0}",
+    "en": "DNG Embedded: {0}",
+    "es": "DNG integrado: {0}",
+    "fr": "DNG intégré : {0}",
+    "ja": "DNG 埋め込み: {0}",
+    "zh-Hans": "DNG 内嵌：{0}"
   },
   "DNG 只能保存到文件": {
     "de": "DNG kann nur in Dateien gespeichert werden",
@@ -2207,6 +2223,14 @@
     "ja": "画像のヘッドルーム {0} EV",
     "zh-Hans": "内容容量 {0} EV"
   },
+  "内嵌矩阵": {
+    "de": "Eingebettete Matrix",
+    "en": "Embedded Matrix",
+    "es": "Matriz integrada",
+    "fr": "Matrice intégrée",
+    "ja": "内蔵マトリクス",
+    "zh-Hans": "内嵌矩阵"
+  },
   "内置": {
     "de": "Integriert",
     "en": "Built-in",
@@ -3119,6 +3143,14 @@
     "ja": "ベース現像、ホワイトバランス、露出、LUT 強度が上記のプレビュー条件と一致",
     "zh-Hans": "基础显影、白平衡、曝光和 LUT 强度与上述预览条件一致"
   },
+  "基础表（HueSatMap）": {
+    "de": "Basistabelle (HueSatMap)",
+    "en": "Base Table (HueSatMap)",
+    "es": "Tabla base (HueSatMap)",
+    "fr": "Table de base (HueSatMap)",
+    "ja": "ベーステーブル (HueSatMap)",
+    "zh-Hans": "基础表（HueSatMap）"
+  },
   "增量导入": {
     "de": "Inkrementeller Import",
     "en": "Incremental import",
@@ -3310,6 +3342,14 @@
     "fr": "Le fichier de look est endommagé ou incompatible ; un fichier CUBE ou RLOOK compatible est requis.",
     "ja": "ルックファイルが壊れているか互換性がありません。互換性のある CUBE または RLOOK ファイルが必要です。",
     "zh-Hans": "外观文件损坏或不兼容；需要兼容的 CUBE 或 RLOOK 文件。"
+  },
+  "外观表（LookTable）": {
+    "de": "Look-Tabelle (LookTable)",
+    "en": "Look Table (LookTable)",
+    "es": "Tabla de aspecto (LookTable)",
+    "fr": "Table de rendu (LookTable)",
+    "ja": "ルックテーブル (LookTable)",
+    "zh-Hans": "外观表（LookTable）"
   },
   "外部参考 · {0}": {
     "de": "Externe Referenz · {0}",
@@ -3614,6 +3654,14 @@
     "fr": "Comparer à une image de référence (facultatif)",
     "ja": "参照画像と比較（任意）",
     "zh-Hans": "对照参考图（可选）"
+  },
+  "导入 DCP…": {
+    "de": "DCP importieren…",
+    "en": "Import DCP…",
+    "es": "Importar DCP…",
+    "fr": "Importer un DCP…",
+    "ja": "DCP を読み込む…",
+    "zh-Hans": "导入 DCP…"
   },
   "导入 Enhanced Profile 外观": {
     "de": "Enhanced Profile als Look importieren",
@@ -4703,6 +4751,14 @@
     "ja": "オン",
     "zh-Hans": "开启"
   },
+  "开启后将与 RawLab 显示曲线叠加，观感更接近 Adobe。": {
+    "de": "Wird mit der RawLab-Anzeigekurve kombiniert und ähnelt stärker dem Adobe-Look.",
+    "en": "Stacks with RawLab's display curve for a look closer to Adobe.",
+    "es": "Se combina con la curva de visualización de RawLab para un aspecto más cercano a Adobe.",
+    "fr": "Se cumule avec la courbe d'affichage RawLab pour un rendu plus proche d'Adobe.",
+    "ja": "有効にすると RawLab の表示カーブに重ねて適用され、Adobe に近い見た目になります。",
+    "zh-Hans": "开启后将与 RawLab 显示曲线叠加，观感更接近 Adobe。"
+  },
   "开启后，由阿里云处理功能使用次数，数据存储在中国大陆；SDK 可能采集设备标识、设备与系统信息、网络/IP、地区及会话信息。": {
     "de": "Wenn aktiviert, verarbeitet Aliyun die Anzahl der Funktionsaufrufe und speichert die Daten in Festlandchina. Das SDK kann Gerätekennungen, Geräte- und Systeminformationen, Netzwerk/IP, Region und Sitzungsdaten erfassen.",
     "en": "When enabled, Aliyun processes feature usage counts and stores data in mainland China. The SDK may collect device identifiers, device and system information, network/IP, region, and session data.",
@@ -5790,6 +5846,14 @@
     "fr": "Passer au look neutre",
     "ja": "ニュートラルルックに切り替え",
     "zh-Hans": "改用中性外观"
+  },
+  "改用内嵌矩阵": {
+    "de": "Eingebettete Matrix verwenden",
+    "en": "Use Embedded Matrix",
+    "es": "Usar matriz integrada",
+    "fr": "Utiliser la matrice intégrée",
+    "ja": "内蔵マトリクスを使用",
+    "zh-Hans": "改用内嵌矩阵"
   },
   "放大": {
     "de": "Vergrößern",
@@ -9247,6 +9311,14 @@
     "ja": "カメラのアクセス認証",
     "zh-Hans": "相机访问验证"
   },
+  "相机输入配置": {
+    "de": "Kamera-Eingabeprofil",
+    "en": "Camera Input Profile",
+    "es": "Perfil de entrada de cámara",
+    "fr": "Profil d'entrée caméra",
+    "ja": "カメラ入力プロファイル",
+    "zh-Hans": "相机输入配置"
+  },
   "相机输入配置仅支持处理版本 v4。": {
     "de": "Kamera-Eingabeprofile erfordern Verarbeitungsversion v4.",
     "en": "Camera input profiles require Processing v4.",
@@ -9262,6 +9334,14 @@
     "fr": "Le fichier du profil d'entrée caméra a été modifié ou sa vérification a échoué. Veuillez le réimporter.",
     "ja": "カメラ入力プロファイルの内容が変更されたか検証に失敗しました。再度読み込んでください。",
     "zh-Hans": "相机输入配置文件内容已变更或校验失败，请重新导入。"
+  },
+  "相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。": {
+    "de": "Kamera-Eingabeprofil fehlt. Derzeit wird die eingebettete Matrix verwendet; die gespeicherte Bearbeitung bleibt unverändert.",
+    "en": "Camera input profile is missing. Rendering with the embedded matrix; your saved edit record is preserved.",
+    "es": "Falta el perfil de entrada de cámara. Se está usando la matriz integrada; tu edición guardada se conserva intacta.",
+    "fr": "Le profil d'entrée caméra est introuvable. Rendu avec la matrice intégrée ; vos réglages enregistrés sont conservés.",
+    "ja": "カメラ入力プロファイルが見つかりません。内蔵マトリクスで表示していますが、保存済みの編集記録は保持されています。",
+    "zh-Hans": "相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。"
   },
   "相机连接已断开。已保存的照片仍可查看。": {
     "de": "Die Kamera wurde getrennt. Gespeicherte Fotos können weiterhin angezeigt werden.",
@@ -11806,6 +11886,14 @@
     "fr": "Reconstruire les réglages de mise à jour",
     "ja": "更新設定を再作成",
     "zh-Hans": "重建更新设置"
+  },
+  "重新导入 DCP…": {
+    "de": "DCP erneut importieren…",
+    "en": "Re-import DCP…",
+    "es": "Reimportar DCP…",
+    "fr": "Réimporter le DCP…",
+    "ja": "DCP を再読み込み…",
+    "zh-Hans": "重新导入 DCP…"
   },
   "重新扫描": {
     "de": "Erneut suchen",

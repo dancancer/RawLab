@@ -813,6 +813,9 @@ extension ContentView {
                                 .accessibilityIdentifier("processing.rawDetail.caption")
                         }
                     }
+                    if coordinator.showsCameraInputProfileControls {
+                        IOSCameraInputProfileControls(coordinator: coordinator, viewModel: viewModel)
+                    }
                     if viewModel.sourceIsX3f {
                         Picker(L10n.text("X3F 显影"), selection: Binding(get: { settings.x3fMode }, set: { mode in
                             var next = settings

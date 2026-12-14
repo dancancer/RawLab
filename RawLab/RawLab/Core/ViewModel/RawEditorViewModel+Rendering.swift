@@ -124,6 +124,8 @@ extension RawEditorViewModel {
         previewWorkItem = nil
         let sourceRevision = self.sourceRevision
         let sdrMissingLook = !settings.isHDREditing && !isLookAvailable(for: settings)
+        let sdrMissingInputProfile = !settings.isHDREditing && settings.processing == .v4 &&
+            settings.inputProfile?.source == .dcpFile && inputProfileMissing
         let lutURL = sdrMissingLook ? nil : self.lutURL(for: settings)
         let cacheKey = PreviewCacheKey(sourceRevision: sourceRevision, settings: settings,
                                        referenceKey: referenceKey, lut: previewLUTIdentity(for: lutURL),
@@ -158,7 +160,7 @@ extension RawEditorViewModel {
         cancelHistogramWorkItem()
 
         let finalHistogramDelay = histogramDelay ?? ((includeHistogram && quality == .final) ? self.histogramDelay : 0)
-        if !sdrMissingLook, let cached = completedPreview(for: cacheKey) {
+        if !sdrMissingLook, !sdrMissingInputProfile, let cached = completedPreview(for: cacheKey) {
             applyCachedPreview(cached, request: request, renderID: renderID)
             if let input = cached.histogramInput {
                 scheduleHistogramUpdate(for: input, renderID: renderID, sourceRevision: sourceRevision,
@@ -257,7 +259,8 @@ extension RawEditorViewModel {
                         let comparison = comparisonChanged ? try self.renderComparisonFrame(
                             url: sourceURL, buffer: nil, geometry: referenceSettings.geometrySettings, processing: referenceSettings.processing,
                             rawDetail: referenceSettings.rawDetail,
-                            x3fMode: referenceSettings.x3fMode, lens: referenceSettings.lensSettings, longEdge: maxDimension) : nil
+                            x3fMode: referenceSettings.x3fMode, inputProfile: referenceSettings.inputProfile,
+                            lens: referenceSettings.lensSettings, longEdge: maxDimension) : nil
                         if let surfaceResult = try self.processor.processRawSurfacePreview(
                             url: sourceURL,
                             settings: settings,
@@ -292,7 +295,7 @@ extension RawEditorViewModel {
                                 if self.sourceOrientation == nil {
                                     self.sourceOrientation = surfaceResult.orientation
                                 }
-                                if !sdrMissingLook {
+                                if !sdrMissingLook, !sdrMissingInputProfile {
                                     self.cacheCompletedPreview(for: cacheKey, histogramInput: nil)
                                 }
                             }
@@ -335,7 +338,7 @@ extension RawEditorViewModel {
                             if self.sourceOrientation == nil {
                                 self.sourceOrientation = result.orientation
                             }
-                            if !sdrMissingLook {
+                            if !sdrMissingLook, !sdrMissingInputProfile {
                                 self.cacheCompletedPreview(for: cacheKey, histogramInput: includeHistogram ? result.buffer : nil)
                             }
                         }
@@ -399,7 +402,8 @@ extension RawEditorViewModel {
                 comparison = comparisonChanged ? try self.renderComparisonFrame(
                     url: nil, buffer: inputBuffer, geometry: referenceSettings.geometrySettings, processing: referenceSettings.processing,
                             rawDetail: referenceSettings.rawDetail,
-                            x3fMode: referenceSettings.x3fMode, lens: referenceSettings.lensSettings, longEdge: referenceEdge) : nil
+                            x3fMode: referenceSettings.x3fMode, inputProfile: referenceSettings.inputProfile,
+                            lens: referenceSettings.lensSettings, longEdge: referenceEdge) : nil
                 if let surf = try self.processor.processBufferSurfacePreview(
                     buffer: inputBuffer,
                     settings: settings,
@@ -573,12 +577,14 @@ extension RawEditorViewModel {
 
     func renderComparisonFrame(url: URL?, buffer: Sony2FujiProcessor.Buffer?,
                                geometry: GeometrySettings, processing: ProcessingIdentity, rawDetail: Bool = true,
-                               x3fMode: X3fMode = .normal, lens: LensCorrectionSettings = LensCorrectionSettings(), longEdge: Int? = nil) throws -> ComparisonFrameResult {
+                               x3fMode: X3fMode = .normal, inputProfile: CameraInputProfileSettings? = nil,
+                              lens: LensCorrectionSettings = LensCorrectionSettings(), longEdge: Int? = nil) throws -> ComparisonFrameResult {
         var neutral = RawSettings.default
         neutral.geometry = geometry
         neutral.processing = processing
         neutral.rawDetail = rawDetail
         neutral.x3fMode = x3fMode
+        neutral.inputProfile = inputProfile
         neutral.lensCorrection = lens
         let edge = CGFloat(longEdge ?? Int(previewMaxDimension))
         if let url, let surf = try processor.processRawSurfacePreview(
@@ -594,7 +600,7 @@ extension RawEditorViewModel {
             return ComparisonFrameResult(image: nil, surface: surf.surface, histogram: surf.histogram)
         }
         let legacy = try renderComparison(url: url, buffer: buffer, geometry: geometry, processing: processing, rawDetail: rawDetail,
-                                          x3fMode: x3fMode, lens: lens, longEdge: longEdge)
+                                          x3fMode: x3fMode, inputProfile: inputProfile, lens: lens, longEdge: longEdge)
         return ComparisonFrameResult(image: legacy.0, surface: nil, histogram: legacy.1)
     }
 
@@ -614,12 +620,14 @@ extension RawEditorViewModel {
 
     func renderComparison(url: URL?, buffer: Sony2FujiProcessor.Buffer?,
                           geometry: GeometrySettings, processing: ProcessingIdentity, rawDetail: Bool = true,
-                          x3fMode: X3fMode = .normal, lens: LensCorrectionSettings = LensCorrectionSettings(), longEdge: Int? = nil) throws -> (UIImage?, Sony2FujiProcessor.RGBHistogram?) {
+                          x3fMode: X3fMode = .normal, inputProfile: CameraInputProfileSettings? = nil,
+                          lens: LensCorrectionSettings = LensCorrectionSettings(), longEdge: Int? = nil) throws -> (UIImage?, Sony2FujiProcessor.RGBHistogram?) {
         var neutral = RawSettings.default
         neutral.geometry = geometry
         neutral.processing = processing
         neutral.rawDetail = rawDetail
         neutral.x3fMode = x3fMode
+        neutral.inputProfile = inputProfile
         neutral.lensCorrection = lens
         let output: Sony2FujiProcessor.Buffer
         if let url {
@@ -645,7 +653,8 @@ extension RawEditorViewModel {
 
     func comparisonKey(settings: RawSettings, longEdge: Int) -> ComparisonReferenceKey {
         ComparisonReferenceKey(sourceRevision: sourceRevision, file: sourceFile, identity: sourceIdentity,
-                               kind: sourceKind, processing: settings.processing, rawDetail: settings.rawDetail, x3fMode: settings.x3fMode, geometry: settings.geometrySettings,
+                               kind: sourceKind, processing: settings.processing, rawDetail: settings.rawDetail, x3fMode: settings.x3fMode,
+                               inputProfile: settings.inputProfile, geometry: settings.geometrySettings,
                                lens: settings.lensSettings, longEdge: longEdge,hdrMode:settings.hdr?.mode,
                                hdrCamera: settings.isHDREditing ? settings.hdr?.neutralGeometrySettings.cameraDevelopmentSettings : nil)
     }

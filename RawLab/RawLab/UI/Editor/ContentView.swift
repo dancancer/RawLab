@@ -113,7 +113,11 @@ struct ContentView: View {
                     coordinator.recentFailedPhoto = nil
                 }
             } message: { Text(coordinator.recentOpenError ?? "") }
-            .onChange(of: viewModel.importedPhotoRevision) { _, _ in recordRecentPhoto(); restoreEditorDraft() }
+            .onChange(of: viewModel.importedPhotoRevision) { _, _ in
+                recordRecentPhoto()
+                restoreEditorDraft()
+                viewModel.refreshInputProfileStatus(settings: coordinator.settings)
+            }
             .onChange(of: viewModel.hslFrameRevision) { _, _ in cacheCurrentPhotoPreview() }
             .onChange(of: viewModel.adjustmentHistoryRevision) { _, _ in
                 cacheCurrentPhotoPreview()
@@ -371,6 +375,9 @@ struct ContentView: View {
         .onChange(of: coordinator.editorDraftSnapshot) { old, draft in
             coordinator.handleDraftSnapshotChange(old: old, draft: draft)
         }
+        .onChange(of: coordinator.settings.inputProfile) { _, _ in
+            viewModel.refreshInputProfileStatus(settings: coordinator.settings)
+        }
         .onChange(of: coordinator.geometryDraftState) { _, _ in coordinator.syncGeometryDraft() }
         .onChange(of: coordinator.geometryDraft) { _, _ in coordinator.syncGeometryDraft() }
         .onChange(of: coordinator.lensDraft) { _, _ in coordinator.syncGeometryDraft() }
@@ -378,6 +385,7 @@ struct ContentView: View {
             viewModel.clearLocalMaskOverlayCache()
             coordinator.resetForNewSource()
             photoComparisonControlBounds = .zero
+            viewModel.refreshInputProfileStatus(settings: coordinator.settings)
         }
         .onChange(of: coordinator.localMasksSelected) { _, active in
             if active {

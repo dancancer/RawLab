@@ -126,15 +126,19 @@ extension Sony2FujiProcessor {
         _ settings: RawSettings,
         inputType: sony2fuji_input_type,
         lutPath: String?,
-        outputSharpening: OutputSharpening = .off
+        outputSharpening: OutputSharpening = .off,
+        isExport: Bool = false
     ) throws -> String {
         let (prepared, isRaster) = prepareSessionState(settings, inputType: inputType)
+        let resolvedInputProfile = try resolveInputProfile(for: prepared, isRaster: isRaster, isExport: isExport)
         do {
             return try prepared.sdrSessionStateJSON(
                 isRaster: isRaster,
                 lutPath: lutPath,
                 includeDenoise: true,
-                outputSharpening: outputSharpening
+                outputSharpening: outputSharpening,
+                inputProfilePath: resolvedInputProfile.path,
+                includeInputProfile: resolvedInputProfile.include
             )
         } catch let error as CanonicalEditRecipeError {
             throw ProcessorError.processFailed(validationMessage(for: error))
@@ -147,16 +151,20 @@ extension Sony2FujiProcessor {
         _ settings: RawSettings,
         inputType: sony2fuji_input_type,
         lutPath: String?,
-        outputSharpening: OutputSharpening = .off
+        outputSharpening: OutputSharpening = .off,
+        isExport: Bool = false
     ) throws -> RFB1Snapshot {
         let (prepared, isRaster) = prepareSessionState(settings, inputType: inputType)
+        let resolvedInputProfile = try resolveInputProfile(for: prepared, isRaster: isRaster, isExport: isExport)
         do {
             return try RFB1Snapshot.sdr(
                 prepared,
                 isRaster: isRaster,
                 lutPath: lutPath,
                 includeDenoise: true,
-                outputSharpening: outputSharpening
+                outputSharpening: outputSharpening,
+                inputProfilePath: resolvedInputProfile.path,
+                includeInputProfile: resolvedInputProfile.include
             )
         } catch {
             throw processingFailure(SONY2FUJI_STATUS_INVALID_ARGUMENT)

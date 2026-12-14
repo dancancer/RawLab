@@ -2259,6 +2259,25 @@ final class EditorCoordinator {
         )
     }
 
+    var showsCameraInputProfileControls: Bool {
+        EditorAdjustmentRules.showsCameraInputProfileControls(
+            isRawSource: backend?.isRawSource == true,
+            isX3fSource: backend?.isX3fSource == true,
+            settings: settings,
+            sourceSupportsInputProfile: backend?.rawSourceSupportsDetail == true
+        )
+    }
+
+    var canEditCameraInputProfile: Bool {
+        EditorAdjustmentRules.canEditCameraInputProfile(
+            isRawSource: backend?.isRawSource == true,
+            isX3fSource: backend?.isX3fSource == true,
+            settings: settings,
+            locked: isEditorDraftActive || editorBusy,
+            sourceSupportsInputProfile: backend?.rawSourceSupportsDetail == true
+        )
+    }
+
     func selectProcessingVersion(_ processing: ProcessingIdentity) {
         guard canChangeProcessingVersion, settings.processing != processing else { return }
         var next = settings
@@ -2270,6 +2289,44 @@ final class EditorCoordinator {
         guard canToggleRawDetail, settings.rawDetail != on else { return }
         var next = settings
         next.rawDetail = on
+        settings = next
+    }
+
+    func selectEmbeddedMatrixInputProfile() {
+        guard canEditCameraInputProfile, settings.inputProfile != nil else { return }
+        var next = settings
+        next.inputProfile = nil
+        settings = next
+    }
+
+    func applyCameraInputProfile(_ profile: CameraInputProfileSettings) {
+        guard canEditCameraInputProfile, settings.inputProfile != profile else { return }
+        var next = settings
+        next.inputProfile = profile
+        settings = next
+    }
+
+    func setInputProfileHueSatMap(_ enabled: Bool) {
+        guard canEditCameraInputProfile, var profile = settings.inputProfile, profile.hueSatMap != enabled else { return }
+        profile.hueSatMap = enabled
+        var next = settings
+        next.inputProfile = profile
+        settings = next
+    }
+
+    func setInputProfileLookTable(_ enabled: Bool) {
+        guard canEditCameraInputProfile, var profile = settings.inputProfile, profile.lookTable != enabled else { return }
+        profile.lookTable = enabled
+        var next = settings
+        next.inputProfile = profile
+        settings = next
+    }
+
+    func setInputProfileToneCurve(_ enabled: Bool) {
+        guard canEditCameraInputProfile, var profile = settings.inputProfile, profile.toneCurve != enabled else { return }
+        profile.toneCurve = enabled
+        var next = settings
+        next.inputProfile = profile
         settings = next
     }
 

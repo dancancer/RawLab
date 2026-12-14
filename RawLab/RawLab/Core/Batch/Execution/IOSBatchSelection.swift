@@ -137,15 +137,18 @@ public final class IOSBatchSelection: ObservableObject {
                               x3fDefaultMode: (URL) throws -> X3fMode, probeHDR: (URL) throws -> Bool, validateActive: (String) throws -> Void,
                               resolveLook: (RawSettings) throws -> (URL?, String?),
                               validateCameraProfile: (HDRCameraProfile) throws -> Void = { _ in },
+                              validateInputProfile: (CameraInputProfileSettings) throws -> Void = IOSCollectionExportInput.defaultValidateInputProfile,
                               editGeneration: (String) -> UInt64 = { _ in 0 }) -> IOSCollectionExportReview {
         exportInput.prepareExport(store: store, skipping: skipping, format: format, longEdge: longEdge,
             outputSharpening: outputSharpening,
             x3fDefaultMode: x3fDefaultMode, probeHDR: probeHDR, validateActive: validateActive,
-            resolveLook: resolveLook, validateCameraProfile: validateCameraProfile, editGeneration: editGeneration)
+            resolveLook: resolveLook, validateCameraProfile: validateCameraProfile,
+            validateInputProfile: validateInputProfile, editGeneration: editGeneration)
     }
 
     public func freeze(_ review: IOSCollectionExportReview, store: EditPersistence, journal: BatchJournalStore,
                        validateActive: (String) throws -> Void,
+                       validateInputProfile: (CameraInputProfileSettings) throws -> Void = IOSCollectionExportInput.defaultValidateInputProfile,
                        editGeneration: (String) -> UInt64 = { _ in 0 }) throws -> BatchExportJob {
         try exportInput.freeze(review, store: store, journal: journal, validateActive: { key in
             guard selection.targets() == review.selection,
@@ -153,7 +156,7 @@ public final class IOSBatchSelection: ObservableObject {
                 throw AdjustmentCommitError.expired
             }
             try validateActive(key)
-        }, editGeneration: editGeneration)
+        }, validateInputProfile: validateInputProfile, editGeneration: editGeneration)
     }
 }
 
@@ -167,6 +170,16 @@ public struct IOSCollectionExportInput {
         self.photos = photos
     }
 
+    public static func defaultValidateInputProfile(_ profile: CameraInputProfileSettings) throws {
+        do {
+            _ = try CameraInputProfileLibrary.verifiedURL(for: profile)
+        } catch CameraInputProfileLibrary.LookupError.hashMismatch {
+            throw BatchExportError.target(L10n.text("相机输入配置文件内容已变更或校验失败，请重新导入。"))
+        } catch {
+            throw BatchExportError.target(L10n.text("找不到已导入的相机输入配置文件，请重新导入。"))
+        }
+    }
+
     public func prepareExport(store: EditPersistence, skipping: Set<String>, format: BatchOutputFormat, longEdge: Int?,
                               outputSharpening: OutputSharpening = .off,
                               x3fDefaultMode: (URL) throws -> X3fMode, probeHDR: (URL) throws -> Bool,
@@ -176,6 +189,7 @@ public struct IOSCollectionExportInput {
                                   throw HDRSettings.ModeError.unsupportedSource
                               },
                               validateCameraProfile: (HDRCameraProfile) throws -> Void = { _ in },
+                              validateInputProfile: (CameraInputProfileSettings) throws -> Void = IOSCollectionExportInput.defaultValidateInputProfile,
                               editGeneration: (String) -> UInt64 = { _ in 0 }) -> IOSCollectionExportReview {
         let selected = selection
         let rows = selected.filter { !skipping.contains($0) }.compactMap { id -> IOSCollectionExportReview.Row? in
@@ -206,6 +220,10 @@ public struct IOSCollectionExportInput {
                     guard look.assetIsAvailable() else {
                         throw BatchExportError.target(L10n.text("目标所需的外观不可用，请先导入外观。"))
                     }
+                } else if settings.processing.version == 4,
+                          let inputProfile = settings.inputProfile,
+                          inputProfile.source == .dcpFile {
+                    try validateInputProfile(inputProfile)
                 }
                 let (look, name) = try settings.isHDREditing ? (nil, nil) : resolveLook(settings)
                 if settings.requiresLUTFile && look == nil {
@@ -225,6 +243,7 @@ public struct IOSCollectionExportInput {
 
     public func freeze(_ review: IOSCollectionExportReview, store: EditPersistence, journal: BatchJournalStore,
                        validateActive: (String) throws -> Void,
+                       validateInputProfile: (CameraInputProfileSettings) throws -> Void = IOSCollectionExportInput.defaultValidateInputProfile,
                        editGeneration: (String) -> UInt64 = { _ in 0 }) throws -> BatchExportJob {
         func validateReview() throws {
             guard review.ready, selection == review.selection else { throw AdjustmentCommitError.expired }
@@ -238,6 +257,17 @@ public struct IOSCollectionExportInput {
                 }
                 if let look = row.look, try PhotoIdentity.cachedFallback(for: look).contentIdentifier != row.lookSHA256 {
                     throw AdjustmentCommitError.expired
+                }
+                if let settings = row.settings,
+                   !settings.isHDREditing,
+                   settings.processing.version == 4,
+                   let inputProfile = settings.inputProfile,
+                   inputProfile.source == .dcpFile {
+                    do {
+                        try validateInputProfile(inputProfile)
+                    } catch {
+                        throw AdjustmentCommitError.expired
+                    }
                 }
             }
         }
