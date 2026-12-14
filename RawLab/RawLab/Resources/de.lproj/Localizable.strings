@@ -567,6 +567,7 @@
 "强度为 0，其他参数会保留。" = "Die Stärke ist 0. Andere Einstellungen bleiben erhalten.";
 "强明暗对比，深沉冷青暗部，大面积克制黑阶与点睛暖光" = "Starker Hell-Dunkel-Kontrast, tiefe kühl-cyane Schatten, kontrollierte Schwarztöne und warme Akzentlichter";
 "当前" = "Aktuell";
+"当前 DNG 包含非单位相机校准矩阵，暂不支持相机输入配置。" = "Diese DNG-Datei enthält eine nicht-identische Kamerakalibrierung und unterstützt derzeit keine Kamera-Eingabeprofile.";
 "当前 SDR 调整包含 HDR 暂不支持的工具。请先重置这些工具，再启用 HDR。" = "Die SDR-Bearbeitung nutzt noch nicht von HDR unterstützte Werkzeuge. Setzen Sie diese vor dem Aktivieren von HDR zurück.";
 "当前为手动对焦（MF），无法选择对焦点。" = "Manueller Fokus (MF) ist aktiv; Tippen zum Fokussieren ist nicht verfügbar.";
 "当前存储不支持调色快照。" = "Der aktuelle Speicher unterstützt keine Schnappschüsse.";
@@ -575,6 +576,7 @@
 "当前显示 SDR 兼容预览。" = "Die SDR-kompatible Vorschau wird angezeigt.";
 "当前构建未配置使用统计，未采集或上报。" = "Die Nutzungsanalyse ist in dieser Version nicht konfiguriert. Es werden keine Daten erfasst oder übermittelt.";
 "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。" = "GPU erzwingen ist für dieses Foto, diesen Look oder diese Verarbeitungsart nicht verfügbar. Wechseln Sie für den Fallback zu Auto.";
+"当前照片不支持相机输入配置（仅支持普通三色 RAW）。" = "Das aktuelle Foto unterstützt keine Kamera-Eingabeprofile (nur reguläres 3-Kanal-RAW).";
 "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。" = "Dieses Foto verwendet eine RawLab Analog Pro-Voreinstellung oder erweiterte Dunkelkammer-Parameter. Die Live-Vorschau ist freigeschaltet; für den Export ist eine Offline-Lizenz für RawLab Analog Pro erforderlich.";
 "当前照片或调整记录无效，无法安全重置。" = "Das aktuelle Foto oder der gespeicherte Bearbeitungsstand ist ungültig und kann nicht sicher zurückgesetzt werden.";
 "当前照片的设置尚不可用。" = "Die Einstellungen für das aktuelle Foto sind noch nicht verfügbar.";
@@ -629,6 +631,7 @@
 "批量导出" = "Stapel-Export";
 "批量编辑" = "Stapelbearbeitung";
 "找不到 HDR 相机配置，请重新导入。" = "Das HDR-Kameraprofil fehlt. Importieren Sie es erneut.";
+"找不到已导入的相机输入配置文件，请重新导入。" = "Das importierte Kamera-Eingabeprofil wurde nicht gefunden. Bitte erneut importieren.";
 "拆分点" = "Trennpunkte";
 "拉直" = "Begradigen";
 "拍后审片" = "Nach der Aufnahme prüfen";
@@ -761,6 +764,7 @@
 "无法读取此条目，原文已保留" = "Dieser Eintrag konnte nicht gelesen werden; der Originaltext bleibt erhalten.";
 "无法读取照片，请检查文件和访问权限。" = "Das Foto kann nicht gelesen werden. Prüfen Sie die Datei und Zugriffsrechte.";
 "无法读取相机 Wi-Fi 信息，请手动连接。" = "Die Wi-Fi-Informationen der Kamera konnten nicht gelesen werden. Verbinden Sie manuell.";
+"无法读取相机配置文件。" = "Die Kameraprofil-Datei konnte nicht gelesen werden.";
 "无法读取统计设置，已保持关闭。" = "Die Analyseeinstellung konnte nicht gelesen werden. Die Analyse bleibt deaktiviert.";
 "无法读取调整记录：%@" = "Anpassungsdatensatz konnte nicht gelesen werden: %@";
 "无法读取镜头校正状态" = "Status der Objektivkorrektur konnte nicht gelesen werden";
@@ -791,6 +795,7 @@
 "显示对焦点" = "Fokuspunkt anzeigen";
 "智能修图助手（v0.18 预留）" = "Intelligenter Bearbeitungsassistent (Reserviert für v0.18)";
 "智能助手" = "Intelligenter Assistent";
+"暂不支持三光源（DNG 1.6）相机配置文件。" = "Kameraprofile mit drei Lichtarten (DNG 1.6) werden derzeit nicht unterstützt.";
 "暂不支持导入此 XMP 文件。" = "Der Import dieser XMP-Datei wird nicht unterstützt.";
 "暂停联机" = "Tether-Aufnahme pausieren";
 "暂无可导出的错误日志。" = "Es ist kein Fehlerprotokoll zum Exportieren vorhanden.";
@@ -1075,7 +1080,18 @@
 "相机菜单会随型号和固件变化，请按机身提供的手机连接方式操作。" = "Kameramenüs unterscheiden sich je nach Modell und Firmware. Folgen Sie den Smartphone-Verbindungsschritten Ihrer Kamera.";
 "相机裁切系数" = "Crop-Faktor der Kamera";
 "相机访问验证" = "Kamera-Zugriffsauthentifizierung";
+"相机输入配置仅支持处理版本 v4。" = "Kamera-Eingabeprofile erfordern Verarbeitungsversion v4.";
+"相机输入配置文件内容已变更或校验失败，请重新导入。" = "Die Datei des Kamera-Eingabeprofils wurde geändert oder die Prüfsumme stimmt nicht. Bitte erneut importieren.";
 "相机连接已断开。已保存的照片仍可查看。" = "Die Kamera wurde getrennt. Gespeicherte Fotos können weiterhin angezeigt werden.";
+"相机配置文件包含不支持的标准光源。" = "Das Kameraprofil enthält eine nicht unterstützte Standardlichtart.";
+"相机配置文件包含暂不支持的处理阶段。" = "Das Kameraprofil enthält derzeit nicht unterstützte Verarbeitungsstufen.";
+"相机配置文件校验失败。" = "Die Überprüfung des Kameraprofils ist fehlgeschlagen.";
+"相机配置文件格式无效或已损坏。" = "Das Kameraprofil ist ungültig oder beschädigt.";
+"相机配置文件的 DNG 版本过高，暂不支持。" = "Die DNG-Version des Kameraprofils ist zu neu und wird noch nicht unterstützt.";
+"相机配置文件的色彩标定矩阵无效。" = "Die Farbkalibrierungsmatrix des Kameraprofils ist ungültig.";
+"相机配置文件的色相饱和度表或外观表无效。" = "Die HueSatMap- oder LookTable-Daten des Kameraprofils sind ungültig.";
+"相机配置文件的色调曲线无效。" = "Die Tonwertkurve des Kameraprofils ist ungültig.";
+"相机配置文件过大（上限 128 MB）。" = "Das Kameraprofil ist zu groß (maximal 128 MB).";
 "省略自动黑位" = "Automatische Schwarzwertkorrektur auslassen";
 "确定" = "OK";
 "确认兼容导入" = "Mit diesen Einstellungen importieren";
@@ -1234,6 +1250,7 @@
 "诊断码：%@" = "Diagnosecode: %@";
 "试用方案 · 无颜色依据" = "Testoption · Keine Farbbasis";
 "试试其他编辑状态。" = "Wähle einen anderen Bearbeitungsstatus.";
+"该相机配置文件与当前照片的相机型号不匹配。" = "Dieses Kameraprofil passt nicht zum Kameramodell des aktuellen Fotos.";
 "语言" = "Sprache";
 "请使用 %@ 的步进。" = "Verwende eine Schrittweite von %@.";
 "请允许系统连接相机 Wi-Fi" = "Erlauben Sie dem System, eine Verbindung mit dem Kamera-WLAN herzustellen";
@@ -1266,6 +1283,7 @@
 "请输入相机显示的 Wi-Fi 名称和密码。" = "Geben Sie den Wi-Fi-Namen und das Passwort der Kamera ein.";
 "请输入预设名称。" = "Geben Sie einen Namen für die Vorgabe ein.";
 "请选择" = "Auswählen…";
+"请选择 .dcp 格式的相机配置文件。" = "Bitte wähle eine Kameraprofil-Datei im .dcp-Format.";
 "请选择不透明的 SDR 图像：8 位 JPEG、PNG、TIFF、HEIF，或 16 位 RGB PNG、TIFF。" = "Wähle ein undurchsichtiges SDR-Bild: JPEG, PNG, TIFF oder HEIF mit 8 Bit oder RGB-PNG bzw. -TIFF mit 16 Bit.";
 "调整" = "Anpassungen";
 "调整内容无法读取，请重新复制。" = "Die Anpassungen können nicht gelesen werden. Kopieren Sie sie erneut.";

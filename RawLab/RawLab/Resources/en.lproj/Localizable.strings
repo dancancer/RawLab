@@ -567,6 +567,7 @@
 "强度为 0，其他参数会保留。" = "Intensity is 0. Other settings are retained.";
 "强明暗对比，深沉冷青暗部，大面积克制黑阶与点睛暖光" = "Strong light-dark contrast, deep cool-cyan shadows, restrained blacks and warm accent light";
 "当前" = "Active";
+"当前 DNG 包含非单位相机校准矩阵，暂不支持相机输入配置。" = "This DNG has non-identity camera calibration and does not support camera input profiles yet.";
 "当前 SDR 调整包含 HDR 暂不支持的工具。请先重置这些工具，再启用 HDR。" = "The SDR edits use tools that HDR does not support yet. Reset those tools before enabling HDR.";
 "当前为手动对焦（MF），无法选择对焦点。" = "Manual focus (MF) is active; tap to focus is unavailable.";
 "当前存储不支持调色快照。" = "Current store does not support edit snapshots.";
@@ -575,6 +576,7 @@
 "当前显示 SDR 兼容预览。" = "Showing the SDR-compatible preview.";
 "当前构建未配置使用统计，未采集或上报。" = "Usage analytics is not configured in this build; nothing is collected or reported.";
 "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。" = "Force GPU is unavailable for this photo, look, or processing mode. Switch to Auto to fall back.";
+"当前照片不支持相机输入配置（仅支持普通三色 RAW）。" = "Camera input profiles are not supported for this photo (standard 3-channel RAW only).";
 "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。" = "This photo uses a RawLab Analog Pro preset or advanced darkroom controls. Live preview is unlocked; exporting requires activating an offline RawLab Analog Pro license.";
 "当前照片或调整记录无效，无法安全重置。" = "The current photo or edit record is invalid and cannot be reset safely.";
 "当前照片的设置尚不可用。" = "The settings for the current photo are not available yet.";
@@ -629,6 +631,7 @@
 "批量导出" = "Batch Export";
 "批量编辑" = "Batch editing";
 "找不到 HDR 相机配置，请重新导入。" = "The HDR camera profile is missing. Import it again.";
+"找不到已导入的相机输入配置文件，请重新导入。" = "The imported camera input profile is missing. Please re-import it.";
 "拆分点" = "Split Points";
 "拉直" = "Straighten";
 "拍后审片" = "Review after capture";
@@ -761,6 +764,7 @@
 "无法读取此条目，原文已保留" = "This entry could not be read; the original text is preserved.";
 "无法读取照片，请检查文件和访问权限。" = "Unable to read the photo. Check the file and access permissions.";
 "无法读取相机 Wi-Fi 信息，请手动连接。" = "Unable to read the camera’s Wi-Fi information. Connect manually.";
+"无法读取相机配置文件。" = "Unable to read the camera profile file.";
 "无法读取统计设置，已保持关闭。" = "The analytics setting could not be read, so analytics stays off.";
 "无法读取调整记录：%@" = "Unable to read adjustment record: %@";
 "无法读取镜头校正状态" = "Could Not Read Lens Correction Status";
@@ -791,6 +795,7 @@
 "显示对焦点" = "Show Focus Point";
 "智能修图助手（v0.18 预留）" = "Smart Editing Assistant (Reserved for v0.18)";
 "智能助手" = "Smart Assistant";
+"暂不支持三光源（DNG 1.6）相机配置文件。" = "Triple-illuminant (DNG 1.6) camera profiles are not supported yet.";
 "暂不支持导入此 XMP 文件。" = "Importing this XMP file is not supported.";
 "暂停联机" = "Pause tethering";
 "暂无可导出的错误日志。" = "There is no error log to export.";
@@ -1075,7 +1080,18 @@
 "相机菜单会随型号和固件变化，请按机身提供的手机连接方式操作。" = "Camera menus vary by model and firmware. Follow the smartphone connection steps shown on your camera.";
 "相机裁切系数" = "Camera crop factor";
 "相机访问验证" = "Camera Access Authentication";
+"相机输入配置仅支持处理版本 v4。" = "Camera input profiles require Processing v4.";
+"相机输入配置文件内容已变更或校验失败，请重新导入。" = "The camera input profile file was modified or failed checksum verification. Please re-import it.";
 "相机连接已断开。已保存的照片仍可查看。" = "The camera was disconnected. Saved photos are still available.";
+"相机配置文件包含不支持的标准光源。" = "The camera profile uses an unsupported calibration illuminant.";
+"相机配置文件包含暂不支持的处理阶段。" = "The camera profile contains unsupported processing stages.";
+"相机配置文件校验失败。" = "Camera profile validation failed.";
+"相机配置文件格式无效或已损坏。" = "The camera profile file is invalid or corrupted.";
+"相机配置文件的 DNG 版本过高，暂不支持。" = "The camera profile's DNG version is too new to be supported.";
+"相机配置文件的色彩标定矩阵无效。" = "The camera profile contains an invalid color calibration matrix.";
+"相机配置文件的色相饱和度表或外观表无效。" = "The camera profile contains an invalid HueSatMap or LookTable.";
+"相机配置文件的色调曲线无效。" = "The camera profile contains an invalid tone curve.";
+"相机配置文件过大（上限 128 MB）。" = "The camera profile file is too large (128 MB limit).";
 "省略自动黑位" = "Omit automatic black rendering";
 "确定" = "OK";
 "确认兼容导入" = "Import with these settings";
@@ -1234,6 +1250,7 @@
 "诊断码：%@" = "Diagnostic Code: %@";
 "试用方案 · 无颜色依据" = "Trial option · No color basis";
 "试试其他编辑状态。" = "Try another edit status.";
+"该相机配置文件与当前照片的相机型号不匹配。" = "This camera profile does not match the current photo's camera model.";
 "语言" = "Language";
 "请使用 %@ 的步进。" = "Use increments of %@.";
 "请允许系统连接相机 Wi-Fi" = "Allow the system to connect to the camera’s Wi-Fi";
@@ -1266,6 +1283,7 @@
 "请输入相机显示的 Wi-Fi 名称和密码。" = "Enter the Wi-Fi name and password shown on the camera.";
 "请输入预设名称。" = "Enter a preset name.";
 "请选择" = "Choose…";
+"请选择 .dcp 格式的相机配置文件。" = "Please select a .dcp camera profile file.";
 "请选择不透明的 SDR 图像：8 位 JPEG、PNG、TIFF、HEIF，或 16 位 RGB PNG、TIFF。" = "Choose an opaque SDR image: 8-bit JPEG, PNG, TIFF, or HEIF, or 16-bit RGB PNG or TIFF.";
 "调整" = "Adjustments";
 "调整内容无法读取，请重新复制。" = "The adjustments cannot be read. Copy them again.";

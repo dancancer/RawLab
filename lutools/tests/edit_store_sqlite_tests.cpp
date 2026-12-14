@@ -2767,6 +2767,146 @@ void testSnapshotConcurrencyNotifyAndCApi() {
     sony2fuji_store_close(store);
 }
 
+void testWp4InputProfilePersistenceAndUnknownSlices() {
+    const Json sampleProfile = {
+        {"source", "dcp_file"},
+        {"sha256", std::string(64, 'a')},
+        {"profileName", "Camera Standard"},
+        {"uniqueCameraModel", "SONY ILCE-7RM5"},
+        {"hueSatMap", true},
+        {"lookTable", true},
+        {"toneCurve", false},
+    };
+
+    // 1. Apple (macOS/iOS) & Android: persists inputProfile on v4, strips stale unknown_slices,
+    // clears cleanly without resurrection, and drops on non-v4.
+    for (StorePlatform plat : {StorePlatform::MacOS, StorePlatform::IOS, StorePlatform::Android}) {
+        TempDirGuard guard("rawlab-sqlite-wp4-apple-android");
+        const auto dataDir = guard.dir / "data";
+        auto store = EditStoreSqlite::open(dataDir, plat);
+        const std::string key = (plat == StorePlatform::Android)
+            ? "content://media/external/wp4_1"
+            : "/Photos/WP4.ARW";
+
+        const Json initialRec = {
+            {"identity", {{"path", key}, {"size", 2048}}},
+            {"state", {
+                {"filmID", "builtin:provia"},
+                {"masterRecipeID", nullptr},
+                {"settings", {
+                    {"settingsVersion", 2},
+                    {"processing", {{"family", "rawlab"}, {"version", 4}, {"quality", "standard"}}},
+                    {"exposure", 0.1},
+                    {"inputProfile", sampleProfile},
+                }},
+            }},
+            {"unknown_slices", {
+                {"settings", {
+                    {"futureV26Key", "keep-me"},
+                    {"inputProfile", {{"source", "dcp_file"}, {"sha256", std::string(64, 'f')}}},
+                }},
+            }},
+        };
+        store->upsertEdit(key, initialRec.dump());
+
+        EditRecordEntry e1;
+        assert(store->getEdit(key, false, e1));
+        const Json st1 = Json::parse(e1.canonicalStateJson).at("settings");
+        assert(st1.at("inputProfile") == sampleProfile);
+        const Json unk1 = Json::parse(e1.unknownSlicesJson);
+        assert(unk1.at("settings").at("futureV26Key") == "keep-me");
+        assert(!unk1.at("settings").contains("inputProfile"));
+
+        // Clear inputProfile -> must NOT resurrect from stale unknown_slices
+        const Json clearedRec = {
+            {"identity", {{"path", key}, {"size", 2048}}},
+            {"state", {
+                {"filmID", "builtin:provia"},
+                {"masterRecipeID", nullptr},
+                {"settings", {
+                    {"settingsVersion", 2},
+                    {"processing", {{"family", "rawlab"}, {"version", 4}, {"quality", "standard"}}},
+                    {"exposure", 0.1},
+                }},
+            }},
+            {"unknown_slices", {
+                {"settings", {
+                    {"futureV26Key", "keep-me"},
+                    {"inputProfile", sampleProfile},
+                }},
+            }},
+        };
+        store->upsertEdit(key, clearedRec.dump());
+        EditRecordEntry e2;
+        assert(store->getEdit(key, false, e2));
+        const Json st2 = Json::parse(e2.canonicalStateJson).at("settings");
+        assert(!st2.contains("inputProfile"));
+        const Json unk2 = Json::parse(e2.unknownSlicesJson);
+        assert(unk2.at("settings").at("futureV26Key") == "keep-me");
+        assert(!unk2.at("settings").contains("inputProfile"));
+    }
+
+    // 2. Windows: persists InputProfile on v4, projects canonical -> Windows InputProfile,
+    // and clears cleanly without resurrection.
+    {
+        TempDirGuard guard("rawlab-sqlite-wp4-windows");
+        const auto dataDir = guard.dir / "data";
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::Windows);
+        const std::string key = "C:\\Photos\\WP4.ARW";
+        const Json winRec = {
+            {"Identity", {{"Path", key}, {"Length", 4096}}},
+            {"Look", "builtin:provia"},
+            {"Settings", {
+                {"SettingsVersion", 2},
+                {"Values", Json::array({1.0, 0.0, 6500.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0})},
+                {"ExposureMode", 1},
+                {"CameraWhiteBalance", true},
+                {"Processing", {{"family", "rawlab"}, {"version", 4}, {"quality", "standard"}}},
+                {"InputProfile", sampleProfile},
+            }},
+            {"unknown_slices", {
+                {"settings", {
+                    {"FutureWinV26Key", 7},
+                    {"InputProfile", {{"source", "dcp_file"}, {"sha256", std::string(64, 'e')}}},
+                }},
+            }},
+        };
+        store->upsertEdit(key, winRec.dump());
+        EditRecordEntry e1;
+        assert(store->getEdit(key, false, e1));
+        const Json st1 = Json::parse(e1.canonicalStateJson).at("settings");
+        assert(st1.at("inputProfile") == sampleProfile);
+        const Json unk1 = Json::parse(e1.unknownSlicesJson);
+        assert(unk1.at("settings").at("FutureWinV26Key") == 7);
+        assert(!unk1.at("settings").contains("InputProfile"));
+
+        const Json winCleared = {
+            {"Identity", {{"Path", key}, {"Length", 4096}}},
+            {"Look", "builtin:provia"},
+            {"Settings", {
+                {"SettingsVersion", 2},
+                {"Values", Json::array({1.0, 0.0, 6500.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0})},
+                {"ExposureMode", 1},
+                {"CameraWhiteBalance", true},
+                {"Processing", {{"family", "rawlab"}, {"version", 4}, {"quality", "standard"}}},
+            }},
+            {"unknown_slices", {
+                {"settings", {
+                    {"FutureWinV26Key", 7},
+                    {"InputProfile", sampleProfile},
+                }},
+            }},
+        };
+        store->upsertEdit(key, winCleared.dump());
+        EditRecordEntry e2;
+        assert(store->getEdit(key, false, e2));
+        const Json st2 = Json::parse(e2.canonicalStateJson).at("settings");
+        assert(!st2.contains("inputProfile"));
+        const Json unk2 = Json::parse(e2.unknownSlicesJson);
+        assert(!unk2.contains("settings") || !unk2.at("settings").contains("InputProfile"));
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2803,6 +2943,7 @@ int main(int argc, char** argv) {
     testReconcileExternalEditsJsonPreservesSnapshots();
     testCorruptSnapshotIsolationAndRecovery();
     testSnapshotConcurrencyNotifyAndCApi();
+    testWp4InputProfilePersistenceAndUnknownSlices();
     std::cout << "edit_store_sqlite_tests passed\n";
     return 0;
 }

@@ -259,6 +259,10 @@
       "formats": [],
       "source": "DCP 缺少唯一、有效的 D65 ColorMatrix/ForwardMatrix，无法转换。"
     },
+    "DCP 色调曲线": {
+      "formats": [],
+      "source": "DCP 色调曲线"
+    },
     "DCP 要求自动黑位处理。": {
       "formats": [],
       "source": "DCP 要求自动黑位处理。"
@@ -266,6 +270,12 @@
     "DNG · 渲染型": {
       "formats": [],
       "source": "DNG · 渲染型"
+    },
+    "DNG 内嵌：%@": {
+      "formats": [
+        "%@"
+      ],
+      "source": "DNG 内嵌：{0}"
     },
     "DNG 只能保存到文件": {
       "formats": [],
@@ -1212,6 +1222,10 @@
       ],
       "source": "内容容量 {0} EV"
     },
+    "内嵌矩阵": {
+      "formats": [],
+      "source": "内嵌矩阵"
+    },
     "内置": {
       "formats": [],
       "source": "内置"
@@ -1668,6 +1682,10 @@
       "formats": [],
       "source": "基础曝光偏移"
     },
+    "基础表（HueSatMap）": {
+      "formats": [],
+      "source": "基础表（HueSatMap）"
+    },
     "处理 v1（旧版）": {
       "formats": [],
       "source": "处理 v1（旧版）"
@@ -1753,6 +1771,10 @@
     "外观文件损坏或不兼容；需要兼容的 CUBE 或 RLOOK 文件。": {
       "formats": [],
       "source": "外观文件损坏或不兼容；需要兼容的 CUBE 或 RLOOK 文件。"
+    },
+    "外观表（LookTable）": {
+      "formats": [],
+      "source": "外观表（LookTable）"
     },
     "外部参考 · %@": {
       "formats": [
@@ -1873,6 +1895,10 @@
     "对照参考图（可选）": {
       "formats": [],
       "source": "对照参考图（可选）"
+    },
+    "导入 DCP…": {
+      "formats": [],
+      "source": "导入 DCP…"
     },
     "导入 Enhanced Profile 外观": {
       "formats": [],
@@ -2504,6 +2530,10 @@
       "formats": [],
       "source": "开启"
     },
+    "开启后将与 RawLab 显示曲线叠加，观感更接近 Adobe。": {
+      "formats": [],
+      "source": "开启后将与 RawLab 显示曲线叠加，观感更接近 Adobe。"
+    },
     "开启后，由阿里云处理功能使用次数，数据存储在中国大陆；SDK 可能采集设备标识、设备与系统信息、网络/IP、地区及会话信息。": {
       "formats": [],
       "source": "开启后，由阿里云处理功能使用次数，数据存储在中国大陆；SDK 可能采集设备标识、设备与系统信息、网络/IP、地区及会话信息。"
@@ -2538,6 +2568,10 @@
       "formats": [],
       "source": "当前"
     },
+    "当前 DNG 包含非单位相机校准矩阵，暂不支持相机输入配置。": {
+      "formats": [],
+      "source": "当前 DNG 包含非单位相机校准矩阵，暂不支持相机输入配置。"
+    },
     "当前 SDR 调整包含 HDR 暂不支持的工具。请先重置这些工具，再启用 HDR。": {
       "formats": [],
       "source": "当前 SDR 调整包含 HDR 暂不支持的工具。请先重置这些工具，再启用 HDR。"
@@ -2569,6 +2603,10 @@
     "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。": {
       "formats": [],
       "source": "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。"
+    },
+    "当前照片不支持相机输入配置（仅支持普通三色 RAW）。": {
+      "formats": [],
+      "source": "当前照片不支持相机输入配置（仅支持普通三色 RAW）。"
     },
     "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。": {
       "formats": [],
@@ -2765,6 +2803,10 @@
     "找不到 HDR 相机配置，请重新导入。": {
       "formats": [],
       "source": "找不到 HDR 相机配置，请重新导入。"
+    },
+    "找不到已导入的相机输入配置文件，请重新导入。": {
+      "formats": [],
+      "source": "找不到已导入的相机输入配置文件，请重新导入。"
     },
     "拆分点": {
       "formats": [],
@@ -2964,6 +3006,10 @@
     "改用中性外观": {
       "formats": [],
       "source": "改用中性外观"
+    },
+    "改用内嵌矩阵": {
+      "formats": [],
+      "source": "改用内嵌矩阵"
     },
     "放大": {
       "formats": [],
@@ -3323,6 +3369,10 @@
       "formats": [],
       "source": "无法读取照片，请检查文件和访问权限。"
     },
+    "无法读取相机配置文件。": {
+      "formats": [],
+      "source": "无法读取相机配置文件。"
+    },
     "无法读取统计设置，已保持关闭。": {
       "formats": [],
       "source": "无法读取统计设置，已保持关闭。"
@@ -3472,6 +3522,10 @@
     "智能助手": {
       "formats": [],
       "source": "智能助手"
+    },
+    "暂不支持三光源（DNG 1.6）相机配置文件。": {
+      "formats": [],
+      "source": "暂不支持三光源（DNG 1.6）相机配置文件。"
     },
     "暂不支持导入此 XMP 文件。": {
       "formats": [],
@@ -4669,6 +4723,58 @@
       "formats": [],
       "source": "相机白平衡（按目标照片）"
     },
+    "相机输入配置": {
+      "formats": [],
+      "source": "相机输入配置"
+    },
+    "相机输入配置仅支持处理版本 v4。": {
+      "formats": [],
+      "source": "相机输入配置仅支持处理版本 v4。"
+    },
+    "相机输入配置文件内容已变更或校验失败，请重新导入。": {
+      "formats": [],
+      "source": "相机输入配置文件内容已变更或校验失败，请重新导入。"
+    },
+    "相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。": {
+      "formats": [],
+      "source": "相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。"
+    },
+    "相机配置文件包含不支持的标准光源。": {
+      "formats": [],
+      "source": "相机配置文件包含不支持的标准光源。"
+    },
+    "相机配置文件包含暂不支持的处理阶段。": {
+      "formats": [],
+      "source": "相机配置文件包含暂不支持的处理阶段。"
+    },
+    "相机配置文件校验失败。": {
+      "formats": [],
+      "source": "相机配置文件校验失败。"
+    },
+    "相机配置文件格式无效或已损坏。": {
+      "formats": [],
+      "source": "相机配置文件格式无效或已损坏。"
+    },
+    "相机配置文件的 DNG 版本过高，暂不支持。": {
+      "formats": [],
+      "source": "相机配置文件的 DNG 版本过高，暂不支持。"
+    },
+    "相机配置文件的色彩标定矩阵无效。": {
+      "formats": [],
+      "source": "相机配置文件的色彩标定矩阵无效。"
+    },
+    "相机配置文件的色相饱和度表或外观表无效。": {
+      "formats": [],
+      "source": "相机配置文件的色相饱和度表或外观表无效。"
+    },
+    "相机配置文件的色调曲线无效。": {
+      "formats": [],
+      "source": "相机配置文件的色调曲线无效。"
+    },
+    "相机配置文件过大（上限 128 MB）。": {
+      "formats": [],
+      "source": "相机配置文件过大（上限 128 MB）。"
+    },
     "省略自动黑位": {
       "formats": [],
       "source": "省略自动黑位"
@@ -5360,6 +5466,10 @@
       "formats": [],
       "source": "试用方案 · 无颜色依据"
     },
+    "该相机配置文件与当前照片的相机型号不匹配。": {
+      "formats": [],
+      "source": "该相机配置文件与当前照片的相机型号不匹配。"
+    },
     "语言": {
       "formats": [],
       "source": "语言"
@@ -5473,6 +5583,10 @@
     "请选择": {
       "formats": [],
       "source": "请选择"
+    },
+    "请选择 .dcp 格式的相机配置文件。": {
+      "formats": [],
+      "source": "请选择 .dcp 格式的相机配置文件。"
     },
     "请选择不透明的 SDR 图像：8 位 JPEG、PNG、TIFF、HEIF，或 16 位 RGB PNG、TIFF。": {
       "formats": [],
@@ -5750,6 +5864,10 @@
       "formats": [],
       "source": "选择照片和方案后显示预览"
     },
+    "选择相机 DCP 配置文件": {
+      "formats": [],
+      "source": "选择相机 DCP 配置文件"
+    },
     "选择胶片模拟": {
       "formats": [],
       "source": "选择胶片模拟"
@@ -5858,6 +5976,10 @@
     "重建更新设置": {
       "formats": [],
       "source": "重建更新设置"
+    },
+    "重新导入 DCP…": {
+      "formats": [],
+      "source": "重新导入 DCP…"
     },
     "重新检查": {
       "formats": [],
@@ -6471,6 +6593,22 @@
       "ja": "AI ノイズ除去には Apple Silicon GPU と macOS 14.4 以降が必要です。",
       "zh-Hans": "AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。"
     },
+    "DCP 色调曲线": {
+      "de": "DCP-Tonwertkurve",
+      "en": "DCP Tone Curve",
+      "es": "Curva tonal DCP",
+      "fr": "Courbe tonale DCP",
+      "ja": "DCP トーンカーブ",
+      "zh-Hans": "DCP 色调曲线"
+    },
+    "DNG 内嵌：{0}": {
+      "de": "DNG eingebettet: {0}",
+      "en": "DNG Embedded: {0}",
+      "es": "DNG integrado: {0}",
+      "fr": "DNG intégré : {0}",
+      "ja": "DNG 埋め込み: {0}",
+      "zh-Hans": "DNG 内嵌：{0}"
+    },
     "E-6 反转": {
       "de": "E-6 Diafilm",
       "en": "E-6 Reversal",
@@ -6807,6 +6945,14 @@
       "ja": "レンズの選択を閉じる",
       "zh-Hans": "关闭镜头选择"
     },
+    "内嵌矩阵": {
+      "de": "Eingebettete Matrix",
+      "en": "Embedded Matrix",
+      "es": "Matriz integrada",
+      "fr": "Matrice intégrée",
+      "ja": "内蔵マトリクス",
+      "zh-Hans": "内嵌矩阵"
+    },
     "减少边缘彩色条纹": {
       "de": "Farbsäume verringern",
       "en": "Reduce Color Fringing",
@@ -6935,6 +7081,14 @@
       "ja": "基本露出オフセット",
       "zh-Hans": "基础曝光偏移"
     },
+    "基础表（HueSatMap）": {
+      "de": "Basistabelle (HueSatMap)",
+      "en": "Base Table (HueSatMap)",
+      "es": "Tabla base (HueSatMap)",
+      "fr": "Table de base (HueSatMap)",
+      "ja": "ベーステーブル (HueSatMap)",
+      "zh-Hans": "基础表（HueSatMap）"
+    },
     "处理结果为空": {
       "de": "Das Verarbeitungsergebnis ist leer",
       "en": "The processing result is empty",
@@ -6943,6 +7097,14 @@
       "ja": "処理結果は空です",
       "zh-Hans": "处理结果为空"
     },
+    "外观表（LookTable）": {
+      "de": "Look-Tabelle (LookTable)",
+      "en": "Look Table (LookTable)",
+      "es": "Tabla de aspecto (LookTable)",
+      "fr": "Table de rendu (LookTable)",
+      "ja": "ルックテーブル (LookTable)",
+      "zh-Hans": "外观表（LookTable）"
+    },
     "大师配方外观文件不可用。": {
       "de": "Die Look-Datei des Master-Rezepts ist nicht verfügbar.",
       "en": "The master recipe look file is unavailable.",
@@ -6950,6 +7112,14 @@
       "fr": "Le fichier de look de la recette maître est indisponible.",
       "ja": "マスターレシピのルックファイルを利用できません。",
       "zh-Hans": "大师配方外观文件不可用。"
+    },
+    "导入 DCP…": {
+      "de": "DCP importieren…",
+      "en": "Import DCP…",
+      "es": "Importar DCP…",
+      "fr": "Importer un DCP…",
+      "ja": "DCP を読み込む…",
+      "zh-Hans": "导入 DCP…"
     },
     "导出 16 位 PNG…": {
       "de": "16-Bit-PNG exportieren…",
@@ -7151,6 +7321,14 @@
       "ja": "入力を適用",
       "zh-Hans": "应用输入"
     },
+    "开启后将与 RawLab 显示曲线叠加，观感更接近 Adobe。": {
+      "de": "Wird mit der RawLab-Anzeigekurve kombiniert und ähnelt stärker dem Adobe-Look.",
+      "en": "Stacks with RawLab's display curve for a look closer to Adobe.",
+      "es": "Se combina con la curva de visualización de RawLab para un aspecto más cercano a Adobe.",
+      "fr": "Se cumule avec la courbe d'affichage RawLab pour un rendu plus proche d'Adobe.",
+      "ja": "有効にすると RawLab の表示カーブに重ねて適用され、Adobe に近い見た目になります。",
+      "zh-Hans": "开启后将与 RawLab 显示曲线叠加，观感更接近 Adobe。"
+    },
     "所选镜头不可用": {
       "de": "Gewähltes Objektiv nicht verfügbar",
       "en": "Selected Lens Unavailable",
@@ -7254,6 +7432,14 @@
       "fr": "Masquer les réglages fins",
       "ja": "微調整を折りたたむ",
       "zh-Hans": "收起精细调整"
+    },
+    "改用内嵌矩阵": {
+      "de": "Eingebettete Matrix verwenden",
+      "en": "Use Embedded Matrix",
+      "es": "Usar matriz integrada",
+      "fr": "Utiliser la matrice intégrée",
+      "ja": "内蔵マトリクスを使用",
+      "zh-Hans": "改用内嵌矩阵"
     },
     "放弃输入": {
       "de": "Eingabe verwerfen",
@@ -7831,6 +8017,22 @@
       "ja": "ネガ直出し（プリントなし）",
       "zh-Hans": "直出负片（无印片）"
     },
+    "相机输入配置": {
+      "de": "Kamera-Eingabeprofil",
+      "en": "Camera Input Profile",
+      "es": "Perfil de entrada de cámara",
+      "fr": "Profil d'entrée caméra",
+      "ja": "カメラ入力プロファイル",
+      "zh-Hans": "相机输入配置"
+    },
+    "相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。": {
+      "de": "Kamera-Eingabeprofil fehlt. Derzeit wird die eingebettete Matrix verwendet; die gespeicherte Bearbeitung bleibt unverändert.",
+      "en": "Camera input profile is missing. Rendering with the embedded matrix; your saved edit record is preserved.",
+      "es": "Falta el perfil de entrada de cámara. Se está usando la matriz integrada; tu edición guardada se conserva intacta.",
+      "fr": "Le profil d'entrée caméra est introuvable. Rendu avec la matrice intégrée ; vos réglages enregistrés sont conservés.",
+      "ja": "カメラ入力プロファイルが見つかりません。内蔵マトリクスで表示していますが、保存済みの編集記録は保持されています。",
+      "zh-Hans": "相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。"
+    },
     "笔画：{0} / {1}": {
       "de": "Pinselstriche: {0} / {1}",
       "en": "Strokes: {0} / {1}",
@@ -8087,6 +8289,14 @@
       "ja": "写真を選び、調整を同期するか、1枚ずつ微調整できます。",
       "zh-Hans": "选择一组照片，再同步调整或逐张微调。"
     },
+    "选择相机 DCP 配置文件": {
+      "de": "Kamera-DCP-Profil auswählen",
+      "en": "Choose Camera DCP Profile",
+      "es": "Elegir perfil DCP de cámara",
+      "fr": "Choisir un profil DCP caméra",
+      "ja": "カメラ DCP プロファイルを選択",
+      "zh-Hans": "选择相机 DCP 配置文件"
+    },
     "选择要编辑的照片": {
       "de": "Fotos zum Bearbeiten wählen",
       "en": "Choose photos to edit",
@@ -8126,6 +8336,14 @@
       "fr": "Renommer le calque",
       "ja": "レイヤー名を変更",
       "zh-Hans": "重命名图层"
+    },
+    "重新导入 DCP…": {
+      "de": "DCP erneut importieren…",
+      "en": "Re-import DCP…",
+      "es": "Reimportar DCP…",
+      "fr": "Réimporter le DCP…",
+      "ja": "DCP を再読み込み…",
+      "zh-Hans": "重新导入 DCP…"
     },
     "重置全部污点": {
       "de": "Alle Stellen zurücksetzen",

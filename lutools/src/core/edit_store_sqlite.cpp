@@ -727,6 +727,9 @@ bool isSupportedMacOrIosSettings(const Json& settings) {
     // rawDetail 只在关闭时写成 false，必须是布尔值（与 Swift 解码一致，非布尔视为不可读）。
     // 非 v4 的 false 由规范化按开启读取（见 canonicalizeAppleState），记录仍可用。
     if (settings.contains("rawDetail") && !settings.at("rawDetail").is_boolean()) return false;
+    if (settings.contains("inputProfile") && !settings.at("inputProfile").is_null() && !settings.at("inputProfile").is_object()) {
+        return false;
+    }
     return true;
 }
 
@@ -750,6 +753,9 @@ bool isSupportedWindowsSettings(const Json& settings) {
         }
     }
     if (settings.contains("RawDetail") && !settings.at("RawDetail").is_boolean()) {
+        return false;
+    }
+    if (settings.contains("InputProfile") && !settings.at("InputProfile").is_null() && !settings.at("InputProfile").is_object()) {
         return false;
     }
     if (settings.contains("Values")) {
@@ -887,9 +893,17 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
             s.at("processing").contains("version") && isStrictIntJson(s.at("processing").at("version"), pv) && pv == 4;
         if (s.at("rawDetail").get<bool>() || !v4) s.erase("rawDetail");
     }
+    if (s.contains("inputProfile")) {
+        int64_t pv = 0;
+        const bool v4 = s.contains("processing") && s.at("processing").is_object() &&
+            s.at("processing").contains("version") && isStrictIntJson(s.at("processing").at("version"), pv) && pv == 4;
+        if (s.at("inputProfile").is_null() || !s.at("inputProfile").is_object() || !v4) {
+            s.erase("inputProfile");
+        }
+    }
 
     static const std::unordered_set<std::string> kKnownAppleSettings = {
-        "settingsVersion", "processing", "x3fMode", "rawDetail", "exposureMode", "exposure",
+        "settingsVersion", "processing", "x3fMode", "rawDetail", "inputProfile", "exposureMode", "exposure",
         "temperature", "tint", "whiteBalanceMode", "asShotWhiteBalance", "strength",
         "contrast", "highlights", "shadows", "toneCurve", "saturation", "sharpening",
         "rawNoiseReduction", "chromaNoiseReduction", "displayChromaDenoise",
@@ -986,6 +1000,15 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
             inSettings.at("Processing").at("version").get<int>() == 4;
         if (isV4 && !inSettings.at("RawDetail").get<bool>()) {
             s["rawDetail"] = false;
+        }
+    }
+    if (inSettings.contains("InputProfile") && inSettings.at("InputProfile").is_object()) {
+        const bool isV4 = inSettings.contains("Processing") && inSettings.at("Processing").is_object() &&
+            inSettings.at("Processing").contains("version") &&
+            inSettings.at("Processing").at("version").is_number_integer() &&
+            inSettings.at("Processing").at("version").get<int>() == 4;
+        if (isV4) {
+            s["inputProfile"] = inSettings.at("InputProfile");
         }
     }
     if (inSettings.contains("X3fMode")) s["x3fMode"] = inSettings.at("X3fMode");
@@ -1129,7 +1152,7 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
         "Values", "ExposureMode", "CameraWhiteBalance", "AsShotTemperature", "AsShotTint",
         "Denoise", "Effects", "DisplayChromaDenoise", "Hsl", "MasterRecipeID",
         "MasterRecipeSettingsVersion", "Lens", "Geometry", "HDR", "SettingsVersion",
-        "Processing", "RawDetail", "X3fMode", "AIDenoiseEnabled", "AIDenoiseBlend", "AIDenoiseMode", "hdrCameraAI",
+        "Processing", "RawDetail", "InputProfile", "X3fMode", "AIDenoiseEnabled", "AIDenoiseBlend", "AIDenoiseMode", "hdrCameraAI",
         "ToneControls", "Atmosphere", "ColorGrading", "Curve", "CameraCalibration",
         "PointColor", "SelectiveColor", "BwMixer", "SharpenV2", "FilmOptics",
         "OpticalDiffusion", "FilmEmulsion", "LocalMasks", "SpotHeal", "SchemaVersion",
@@ -1265,10 +1288,18 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
                 s["rawDetail"] = false;
             }
         }
+        if (sIn.contains("inputProfile") && !sIn.at("inputProfile").is_null()) {
+            if (!sIn.at("inputProfile").is_object()) {
+                throw StoreError(6, "output_io_error", "Invalid inputProfile in Android structured settings");
+            }
+            if (procVer == 4) {
+                s["inputProfile"] = sIn.at("inputProfile");
+            }
+        }
 
         Json unknownSettings = Json::object();
         static const std::unordered_set<std::string> kKnownAndroid = {
-            "film", "strength", "x3fMode", "rawDetail", "exposure", "exposureMode", "highlights", "shadows",
+            "film", "strength", "x3fMode", "rawDetail", "inputProfile", "exposure", "exposureMode", "highlights", "shadows",
             "contrast", "toneCurve", "saturation", "sharpening", "curve", "customWb", "temperature",
             "tint", "recipeID", "displayChromaDenoise", "masterRecipeSettingsVersion", "hsl",
             "colorGrading", "tone", "denoise", "effects", "lens", "geometry", "processing",
@@ -1589,6 +1620,9 @@ Json buildWindowsFallbackRecordFromCanonical(const Json& idJ, const Json& stJ) {
         }
         if (inSettings.contains("processing")) winSettings["Processing"] = inSettings.at("processing");
         if (inSettings.contains("rawDetail")) winSettings["RawDetail"] = inSettings.at("rawDetail");
+        if (inSettings.contains("inputProfile") && inSettings.at("inputProfile").is_object()) {
+            winSettings["InputProfile"] = inSettings.at("inputProfile");
+        }
         if (inSettings.contains("x3fMode")) winSettings["X3fMode"] = inSettings.at("x3fMode");
         if (inSettings.contains("aiDenoiseEnabled")) winSettings["AIDenoiseEnabled"] = inSettings.at("aiDenoiseEnabled");
         if (inSettings.contains("aiDenoiseBlend")) winSettings["AIDenoiseBlend"] = inSettings.at("aiDenoiseBlend");
@@ -1740,10 +1774,12 @@ void stripKnownWave2UnknownSettings(Json& unknownSlices, bool isWindows) {
         unkSettings.erase("LocalMasks");
         unkSettings.erase("SpotHeal");
         unkSettings.erase("SchemaVersion");
+        unkSettings.erase("InputProfile");
     } else {
         unkSettings.erase("localMasks");
         unkSettings.erase("spotHeal");
         unkSettings.erase("schemaVersion");
+        unkSettings.erase("inputProfile");
     }
     if (unkSettings.empty()) {
         unknownSlices.erase("settings");

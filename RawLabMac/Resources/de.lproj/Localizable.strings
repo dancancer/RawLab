@@ -54,8 +54,10 @@
 "DCP 没有内嵌色调曲线。" = "Das DCP enthält keine eingebettete Tonwertkurve.";
 "DCP 的 HueSatMap/LookTable 数据、维度或编码不受支持。" = "Die HueSatMap-/LookTable-Daten, Dimensionen oder Kodierung des DCP werden nicht unterstützt.";
 "DCP 缺少唯一、有效的 D65 ColorMatrix/ForwardMatrix，无法转换。" = "Dem DCP fehlt eine eindeutige, gültige D65 ColorMatrix/ForwardMatrix; die Konvertierung ist nicht möglich.";
+"DCP 色调曲线" = "DCP-Tonwertkurve";
 "DCP 要求自动黑位处理。" = "Das DCP fordert eine automatische Schwarzwertverarbeitung an.";
 "DNG · 渲染型" = "DNG · Entwickelt";
+"DNG 内嵌：%@" = "DNG eingebettet: %@";
 "DNG 只能保存到文件" = "DNG kann nur in Dateien gespeichert werden";
 "DNG 已执行内嵌 Stage3 处理，未叠加校正" = "Eingebettete DNG-Stage-3-Verarbeitung bereits angewendet; zusätzliche Korrektur übersprungen";
 "DNG 已生成，但任务记录未更新，请先核对保存结果。" = "DNG erstellt, aber der Auftragsdatensatz wurde nicht aktualisiert. Prüfen Sie zuerst die gespeicherte Datei.";
@@ -285,6 +287,7 @@
 "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。" = "Nicht genügend Speicher für dieses HDR-Foto in voller Auflösung. Schließen Sie andere Fotos und versuchen Sie es erneut.";
 "内存不足，无法解码普通图片。" = "Nicht genügend Speicher zum Dekodieren des Bildes.";
 "内容容量 %@ EV" = "Inhaltsspielraum %@ EV";
+"内嵌矩阵" = "Eingebettete Matrix";
 "内置" = "Integriert";
 "冲印暗房调色 (Lab)" = "Labor-Farbabstimmung (Lab)";
 "冷暖反差黑白" = "Warm/Kalt-SW";
@@ -394,6 +397,7 @@
 "基础图像" = "Basisbild";
 "基础显影、白平衡、曝光和 LUT 强度与上述预览条件一致" = "Basisentwicklung, Weißabgleich, Belichtung und LUT-Stärke entsprechen den obigen Vorschau-Bedingungen";
 "基础曝光偏移" = "Basisbelichtungsversatz";
+"基础表（HueSatMap）" = "Basistabelle (HueSatMap)";
 "处理 v1（旧版）" = "Verarbeitung v1 (alt)";
 "处理 v2" = "Verarbeitung v2";
 "处理 v3" = "Verarbeitung v3";
@@ -415,6 +419,7 @@
 "外观名称不能为空或包含控制字符。" = "Der Name des Looks darf nicht leer sein und keine Steuerzeichen enthalten.";
 "外观强度" = "Look-Intensität";
 "外观文件损坏或不兼容；需要兼容的 CUBE 或 RLOOK 文件。" = "Die Look-Datei ist beschädigt oder inkompatibel; eine kompatible CUBE- oder RLOOK-Datei ist erforderlich.";
+"外观表（LookTable）" = "Look-Tabelle (LookTable)";
 "外部参考 · %@" = "Externe Referenz · %@";
 "多点曲线" = "Punktkurve";
 "多点曲线将从直线开始，旧 S 曲线数值会保留。" = "Die Punktkurve beginnt als Gerade. Der S-Kurvenwert bleibt erhalten.";
@@ -444,6 +449,7 @@
 "对焦点不可用：暂不支持该机型的对焦点格式" = "Fokuspunkt nicht verfügbar: Kameraformat nicht unterstützt";
 "对焦点已位于裁切区域外" = "Fokuspunkt außerhalb des Beschnitts";
 "对照参考图（可选）" = "Mit einem Referenzbild vergleichen (optional)";
+"导入 DCP…" = "DCP importieren…";
 "导入 Enhanced Profile 外观" = "Enhanced Profile als Look importieren";
 "导入 XMP 预设" = "XMP-Preset importieren";
 "导入 XMP 预设…" = "XMP-Preset importieren…";
@@ -588,6 +594,7 @@
 "应用输入" = "Eingabe anwenden";
 "应用预设" = "Vorgabe anwenden";
 "开启" = "Ein";
+"开启后将与 RawLab 显示曲线叠加，观感更接近 Adobe。" = "Wird mit der RawLab-Anzeigekurve kombiniert und ähnelt stärker dem Adobe-Look.";
 "开启后，由阿里云处理功能使用次数，数据存储在中国大陆；SDK 可能采集设备标识、设备与系统信息、网络/IP、地区及会话信息。" = "Wenn aktiviert, verarbeitet Aliyun die Anzahl der Funktionsaufrufe und speichert die Daten in Festlandchina. Das SDK kann Gerätekennungen, Geräte- und Systeminformationen, Netzwerk/IP, Region und Sitzungsdaten erfassen.";
 "开启对比" = "Vergleich einschalten";
 "开始导出 %@ 张" = "Export starten (%@)";
@@ -596,6 +603,7 @@
 "强度为 0，其他参数会保留。" = "Die Stärke ist 0. Andere Einstellungen bleiben erhalten.";
 "强明暗对比，深沉冷青暗部，大面积克制黑阶与点睛暖光" = "Starker Hell-Dunkel-Kontrast, tiefe kühl-cyane Schatten, kontrollierte Schwarztöne und warme Akzentlichter";
 "当前" = "Aktuell";
+"当前 DNG 包含非单位相机校准矩阵，暂不支持相机输入配置。" = "Diese DNG-Datei enthält eine nicht-identische Kamerakalibrierung und unterstützt derzeit keine Kamera-Eingabeprofile.";
 "当前 SDR 调整包含 HDR 暂不支持的工具。请先重置这些工具，再启用 HDR。" = "Die SDR-Bearbeitung nutzt noch nicht von HDR unterstützte Werkzeuge. Setzen Sie diese vor dem Aktivieren von HDR zurück.";
 "当前外观" = "Aktueller Look";
 "当前存储不支持调色快照。" = "Der aktuelle Speicher unterstützt keine Schnappschüsse.";
@@ -604,6 +612,7 @@
 "当前构建未配置使用统计，未采集或上报。" = "Die Nutzungsanalyse ist in dieser Version nicht konfiguriert. Es werden keine Daten erfasst oder übermittelt.";
 "当前照片" = "Aktuelles Foto";
 "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。" = "GPU erzwingen ist für dieses Foto, diesen Look oder diese Verarbeitungsart nicht verfügbar. Wechseln Sie für den Fallback zu Auto.";
+"当前照片不支持相机输入配置（仅支持普通三色 RAW）。" = "Das aktuelle Foto unterstützt keine Kamera-Eingabeprofile (nur reguläres 3-Kanal-RAW).";
 "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。" = "Dieses Foto verwendet eine RawLab Analog Pro-Voreinstellung oder erweiterte Dunkelkammer-Parameter. Die Live-Vorschau ist freigeschaltet; für den Export ist eine Offline-Lizenz für RawLab Analog Pro erforderlich.";
 "当前照片或调整记录无效，无法安全重置。" = "Das aktuelle Foto oder der gespeicherte Bearbeitungsstand ist ungültig und kann nicht sicher zurückgesetzt werden.";
 "当前照片的设置尚不可用。" = "Die Einstellungen für das aktuelle Foto sind noch nicht verfügbar.";
@@ -651,6 +660,7 @@
 "批量编辑" = "Stapelbearbeitung";
 "批量编辑…" = "Stapelbearbeitung…";
 "找不到 HDR 相机配置，请重新导入。" = "Das HDR-Kameraprofil fehlt. Importieren Sie es erneut.";
+"找不到已导入的相机输入配置文件，请重新导入。" = "Das importierte Kamera-Eingabeprofil wurde nicht gefunden. Bitte erneut importieren.";
 "拆分点" = "Trennpunkte";
 "拉直" = "Begradigen";
 "拍摄参数" = "Aufnahmeparameter";
@@ -698,6 +708,7 @@
 "收起调整栏" = "Anpassungsbereich einklappen";
 "收起预览" = "Vorschau ausblenden";
 "改用中性外观" = "Auf neutralen Look wechseln";
+"改用内嵌矩阵" = "Eingebettete Matrix verwenden";
 "放大" = "Vergrößern";
 "放弃修改" = "Änderungen verwerfen";
 "放弃草稿" = "Entwurf verwerfen";
@@ -784,6 +795,7 @@
 "无法读取此快照，已跳过应用" = "Schnappschuss nicht lesbar; Anwendung übersprungen.";
 "无法读取此条目，原文已保留" = "Dieser Eintrag konnte nicht gelesen werden; der Originaltext bleibt erhalten.";
 "无法读取照片，请检查文件和访问权限。" = "Das Foto kann nicht gelesen werden. Prüfen Sie die Datei und Zugriffsrechte.";
+"无法读取相机配置文件。" = "Die Kameraprofil-Datei konnte nicht gelesen werden.";
 "无法读取统计设置，已保持关闭。" = "Die Analyseeinstellung konnte nicht gelesen werden. Die Analyse bleibt deaktiviert.";
 "无法读取调整记录：%@" = "Anpassungsdatensatz konnte nicht gelesen werden: %@";
 "无法读取镜头校正状态" = "Status der Objektivkorrektur konnte nicht gelesen werden";
@@ -820,6 +832,7 @@
 "普通降噪参数已保留，关闭 AI 降噪即可恢复。" = "Die üblichen Entrauschungseinstellungen bleiben erhalten. Deaktivieren Sie KI-Entrauschen, um sie wieder zu verwenden.";
 "智能修图助手（v0.18 预留）" = "Intelligenter Bearbeitungsassistent (Reserviert für v0.18)";
 "智能助手" = "Intelligenter Assistent";
+"暂不支持三光源（DNG 1.6）相机配置文件。" = "Kameraprofile mit drei Lichtarten (DNG 1.6) werden derzeit nicht unterstützt.";
 "暂不支持导入此 XMP 文件。" = "Der Import dieser XMP-Datei wird nicht unterstützt.";
 "暂无可导出的错误日志。" = "Es ist kein Fehlerprotokoll zum Exportieren vorhanden.";
 "暂无局部蒙版图层。点击「新建蒙版」添加线性渐变、径向渐变、画笔或范围蒙版。" = "Noch keine Maskenebenen. Klicke auf „Neue Maske“, um Verlauf, Pinsel oder Bereichsmaske hinzuzufügen.";
@@ -1112,6 +1125,19 @@
 "相对白平衡增量不参与 XMP 预设导入。" = "Relative Weißabgleich-Versätze werden beim XMP-Preset-Import nicht übernommen.";
 "相机校准" = "Kamerakalibrierung";
 "相机白平衡（按目标照片）" = "Kamera-Weißabgleich (pro Zielfoto)";
+"相机输入配置" = "Kamera-Eingabeprofil";
+"相机输入配置仅支持处理版本 v4。" = "Kamera-Eingabeprofile erfordern Verarbeitungsversion v4.";
+"相机输入配置文件内容已变更或校验失败，请重新导入。" = "Die Datei des Kamera-Eingabeprofils wurde geändert oder die Prüfsumme stimmt nicht. Bitte erneut importieren.";
+"相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。" = "Kamera-Eingabeprofil fehlt. Derzeit wird die eingebettete Matrix verwendet; die gespeicherte Bearbeitung bleibt unverändert.";
+"相机配置文件包含不支持的标准光源。" = "Das Kameraprofil enthält eine nicht unterstützte Standardlichtart.";
+"相机配置文件包含暂不支持的处理阶段。" = "Das Kameraprofil enthält derzeit nicht unterstützte Verarbeitungsstufen.";
+"相机配置文件校验失败。" = "Die Überprüfung des Kameraprofils ist fehlgeschlagen.";
+"相机配置文件格式无效或已损坏。" = "Das Kameraprofil ist ungültig oder beschädigt.";
+"相机配置文件的 DNG 版本过高，暂不支持。" = "Die DNG-Version des Kameraprofils ist zu neu und wird noch nicht unterstützt.";
+"相机配置文件的色彩标定矩阵无效。" = "Die Farbkalibrierungsmatrix des Kameraprofils ist ungültig.";
+"相机配置文件的色相饱和度表或外观表无效。" = "Die HueSatMap- oder LookTable-Daten des Kameraprofils sind ungültig.";
+"相机配置文件的色调曲线无效。" = "Die Tonwertkurve des Kameraprofils ist ungültig.";
+"相机配置文件过大（上限 128 MB）。" = "Das Kameraprofil ist zu groß (maximal 128 MB).";
 "省略自动黑位" = "Automatische Schwarzwertkorrektur auslassen";
 "确定" = "OK";
 "确定删除已下载的 AI 降噪模型？" = "Heruntergeladene KI-Entrauschungsmodelle entfernen?";
@@ -1279,6 +1305,7 @@
 "诊断包已保存，可通过微信、小红书或 Issue 发送给开发者。" = "Diagnosepaket gespeichert. Sie können die ZIP-Datei über GitHub Issues oder Messenger an den Entwickler senden.";
 "诊断码：%@" = "Diagnosecode: %@";
 "试用方案 · 无颜色依据" = "Testoption · Keine Farbbasis";
+"该相机配置文件与当前照片的相机型号不匹配。" = "Dieses Kameraprofil passt nicht zum Kameramodell des aktuellen Fotos.";
 "语言" = "Sprache";
 "请使用 %@ 的步进。" = "Verwende eine Schrittweite von %@.";
 "请保留现有应用和数据，处理问题后重新启动。" = "Behalten Sie die vorhandene App und die Daten, beheben Sie das Problem und starten Sie anschließend neu.";
@@ -1307,6 +1334,7 @@
 "请返回编辑器完成有效输入后重试。" = "Kehren Sie zum Editor zurück, geben Sie einen gültigen Wert ein und versuchen Sie es erneut.";
 "请返回编辑器应用或放弃草稿和未提交输入" = "Kehren Sie zum Editor zurück und übernehmen oder verwerfen Sie den Entwurf und nicht übernommene Eingaben.";
 "请选择" = "Auswählen…";
+"请选择 .dcp 格式的相机配置文件。" = "Bitte wähle eine Kameraprofil-Datei im .dcp-Format.";
 "请选择不透明的 SDR 图像：8 位 JPEG、PNG、TIFF、HEIF，或 16 位 RGB PNG、TIFF。" = "Wähle ein undurchsichtiges SDR-Bild: JPEG, PNG, TIFF oder HEIF mit 8 Bit oder RGB-PNG bzw. -TIFF mit 16 Bit.";
 "调整亮度、色彩和粗色斑降噪" = "Luminanz-, Farb- und Farbfleck-Rauschreduzierung einstellen";
 "调整内容无法读取，请重新复制。" = "Die Anpassungen können nicht gelesen werden. Kopieren Sie sie erneut.";
@@ -1375,6 +1403,7 @@
 "选择此组" = "Gruppe auswählen";
 "选择照片…" = "Foto auswählen…";
 "选择照片和方案后显示预览" = "Wählen Sie ein Foto und eine Option für die Vorschau";
+"选择相机 DCP 配置文件" = "Kamera-DCP-Profil auswählen";
 "选择胶片模拟" = "Filmsimulation auswählen";
 "选择要编辑的照片" = "Fotos zum Bearbeiten wählen";
 "选择输出文件夹" = "Ausgabeordner auswählen";
@@ -1401,6 +1430,7 @@
 "重命名预设" = "Vorgabe umbenennen";
 "重复" = "Wiederholen";
 "重建更新设置" = "Update-Einstellungen neu erstellen";
+"重新导入 DCP…" = "DCP erneut importieren…";
 "重新检查" = "Erneut prüfen";
 "重新读取目录" = "Ordner neu einlesen";
 "重新载入" = "Neu laden";

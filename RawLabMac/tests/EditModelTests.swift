@@ -1581,5 +1581,157 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         } else {
             print("SKIP: Real RAW save/reopen, denoise and native-size parity require a RAW fixture argument")
         }
+
+        // WP4 Phase 3A: CameraInputProfileBridge, CameraInputProfileStore & RenderEngine parity/fallback
+        do {
+            func makeSyntheticDcp(cameraModel: String, profileName: String, cm1: [Double]) -> Data {
+                var cm1Bytes = Data()
+                for v in cm1 {
+                    var num = Int32(v * 10000.0).littleEndian
+                    var den = Int32(10000).littleEndian
+                    withUnsafeBytes(of: &num) { cm1Bytes.append(contentsOf: $0) }
+                    withUnsafeBytes(of: &den) { cm1Bytes.append(contentsOf: $0) }
+                }
+                var camBytes = Data(cameraModel.utf8); camBytes.append(0)
+                var nameBytes = Data(profileName.utf8); nameBytes.append(0)
+                var illumBytes = Data()
+                var d65 = UInt16(21).littleEndian
+                withUnsafeBytes(of: &d65) { illumBytes.append(contentsOf: $0) }
+                let entries: [(UInt16, UInt16, UInt32, Data)] = [
+                    (50708, 2, UInt32(camBytes.count), camBytes),
+                    (50721, 10, 9, cm1Bytes),
+                    (50778, 3, 1, illumBytes),
+                    (50936, 2, UInt32(nameBytes.count), nameBytes),
+                ].sorted { $0.0 < $1.0 }
+                let headerSize: UInt32 = 8
+                let ifdSize = UInt32(2 + entries.count * 12 + 4)
+                let dataOffset = headerSize + ifdSize
+                var ifd = Data()
+                var count16 = UInt16(entries.count).littleEndian
+                withUnsafeBytes(of: &count16) { ifd.append(contentsOf: $0) }
+                var extra = Data()
+                for (tag, typ, cnt, raw) in entries {
+                    var t = tag.littleEndian, ty = typ.littleEndian, c = cnt.littleEndian
+                    withUnsafeBytes(of: &t) { ifd.append(contentsOf: $0) }
+                    withUnsafeBytes(of: &ty) { ifd.append(contentsOf: $0) }
+                    withUnsafeBytes(of: &c) { ifd.append(contentsOf: $0) }
+                    if raw.count <= 4 {
+                        ifd.append(raw)
+                        if raw.count < 4 { ifd.append(Data(repeating: 0, count: 4 - raw.count)) }
+                    } else {
+                        var off = (dataOffset + UInt32(extra.count)).littleEndian
+                        withUnsafeBytes(of: &off) { ifd.append(contentsOf: $0) }
+                        extra.append(raw)
+                        if extra.count % 2 != 0 { extra.append(0) }
+                    }
+                }
+                var nextIfd = UInt32(0).littleEndian
+                withUnsafeBytes(of: &nextIfd) { ifd.append(contentsOf: $0) }
+                var out = Data([0x49, 0x49])
+                var magic = UInt16(0x4352).littleEndian
+                var off = headerSize.littleEndian
+                withUnsafeBytes(of: &magic) { out.append(contentsOf: $0) }
+                withUnsafeBytes(of: &off) { out.append(contentsOf: $0) }
+                out.append(ifd)
+                out.append(extra)
+                return out
+            }
+
+            let rootDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            let bayerDng = rootDir.appendingPathComponent("lutools/tests/fixtures/bayer-demosaic.dng")
+            try check(FileManager.default.isReadableFile(atPath: bayerDng.path), "bayer-demosaic.dng fixture exists")
+
+            let embedded = try CameraInputProfileBridge.listDngEmbeddedProfiles(dngURL: bayerDng)
+            try check(!embedded.isEmpty, "listDngEmbeddedProfiles returns >= 1 profile for Bayer DNG")
+            let camModel = embedded[0].uniqueCameraModel
+            try check(camModel == "RawLab synthetic Bayer", "expected RawLab synthetic Bayer camera model, got \(camModel)")
+
+            let tmpProfileDir = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-wp4-mac-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: tmpProfileDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tmpProfileDir) }
+
+            let dcpSource = tmpProfileDir.appendingPathComponent("matching.dcp")
+            try makeSyntheticDcp(cameraModel: camModel, profileName: "Mac Test Profile",
+                                 cm1: [1.35, -0.15, -0.05, -0.10, 1.10, -0.05, -0.05, -0.10, 1.30]).write(to: dcpSource)
+            let storeDir = tmpProfileDir.appendingPathComponent("store", isDirectory: true)
+            let installed = try CameraInputProfileStore.install(from: dcpSource, matchingRawURL: bayerDng, in: storeDir)
+            try check(installed.info.matchesRaw, "matching DCP installs cleanly")
+            try check(installed.settings.isValid, "installed CameraInputProfileSettings is valid")
+            let listed = CameraInputProfileStore.listImportedProfiles(matchingCameraModel: camModel, in: storeDir)
+            try check(listed.contains { $0.sha256 == installed.settings.sha256 }, "listImportedProfiles returns installed DCP")
+
+            // Mismatched camera model is rejected with typed cameraModelMismatch error
+            let wrongDcp = tmpProfileDir.appendingPathComponent("wrong.dcp")
+            try makeSyntheticDcp(cameraModel: "Other Camera Model", profileName: "Wrong",
+                                 cm1: [1, 0, 0, 0, 1, 0, 0, 0, 1]).write(to: wrongDcp)
+            var mismatchRejected = false
+            do {
+                _ = try CameraInputProfileStore.install(from: wrongDcp, matchingRawURL: bayerDng, in: storeDir)
+            } catch let err as CameraInputProfileStoreError {
+                mismatchRejected = (err == .incompatible(.cameraModelMismatch))
+            }
+            try check(mismatchRejected, "mismatched camera model DCP rejected with typed cameraModelMismatch")
+
+            // Active DCP vs embedded matrix end-to-end render pixel diff through RenderEngine
+            let engine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
+            engine.inputProfileDirectory = storeDir
+            func rgbaBytes(_ cgImage: CGImage) -> Data {
+                let w = cgImage.width, h = cgImage.height
+                var buf = Data(count: w * h * 4)
+                buf.withUnsafeMutableBytes { ptr in
+                    if let ctx = CGContext(
+                        data: ptr.baseAddress, width: w, height: h,
+                        bitsPerComponent: 8, bytesPerRow: w * 4,
+                        space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                    ) {
+                        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+                    }
+                }
+                return buf
+            }
+            var baselineSettings = Adjustments()
+            baselineSettings.processing = .v4
+            let baseRender = try engine.render(bayerDng, settings: baselineSettings, lut: nil, edge: 64)
+            var dcpSettings = baselineSettings
+            dcpSettings.inputProfile = installed.settings
+            let dcpRender = try engine.render(bayerDng, settings: dcpSettings, lut: nil, edge: 64)
+            try check(baseRender != nil && dcpRender != nil, "RenderEngine renders both embedded matrix and active DCP")
+            if let bImg = baseRender?.image, let dImg = dcpRender?.image {
+                try check(rgbaBytes(bImg) != rgbaBytes(dImg), "active non-identity DCP alters rendered pixels vs embedded matrix")
+            }
+
+            // SHA-256 tamper detection
+            let storedURL = try CameraInputProfileStore.verifiedURL(for: installed.settings, in: storeDir)
+            try Data("tampered-bytes".utf8).write(to: storedURL, options: .atomic)
+            var tamperDetected = false
+            do {
+                _ = try CameraInputProfileStore.verifiedURL(for: installed.settings, in: storeDir)
+            } catch let err as CameraInputProfileStoreError {
+                tamperDetected = (err == .hashMismatch)
+            }
+            try check(tamperDetected, "tampered DCP at stored path is rejected with hashMismatch")
+
+            // Missing DCP: Engine preview degrades cleanly to embedded matrix, while export hard-fails
+            var missingSettings = Adjustments()
+            missingSettings.processing = .v4
+            missingSettings.inputProfile = CameraInputProfileSettings(
+                source: .dcpFile,
+                sha256: String(repeating: "c", count: 64),
+                profileName: "Missing Profile"
+            )
+            let degradedPreview = try engine.render(bayerDng, settings: missingSettings, lut: nil, edge: 64)
+            try check((degradedPreview?.image.width ?? 0) > 0, "missing DCP degrades cleanly to embedded matrix in preview")
+            var exportHardFailed = false
+            let outPng = tmpProfileDir.appendingPathComponent("should_not_exist.png")
+            do {
+                _ = try engine.render(bayerDng, settings: missingSettings, lut: nil, edge: nil, output: outPng)
+            } catch {
+                exportHardFailed = true
+            }
+            try check(exportHardFailed && !FileManager.default.fileExists(atPath: outPng.path),
+                      "missing DCP hard-fails export without silently falling back")
+            print("PASS: WP4 CameraInputProfileBridge, CameraInputProfileStore, tamper protection, and Engine preview/export fallback")
+        }
     }
 }

@@ -719,9 +719,39 @@ final class RenderEngine {
         }
     }
 
+    var inputProfileDirectory: URL = CameraInputProfileStore.directory
+
+    private func resolveInputProfile(for settings: Adjustments, isRaster: Bool, isExport: Bool) throws -> (path: String?, include: Bool) {
+        guard !isRaster, !settings.isHDREditing, settings.processing.version == 4,
+              let profile = settings.inputProfile, profile.isValid else {
+            return (nil, false)
+        }
+        switch profile.source {
+        case .dngEmbedded:
+            return (nil, true)
+        case .dcpFile:
+            do {
+                let url = try CameraInputProfileStore.verifiedURL(for: profile, in: inputProfileDirectory)
+                return (url.path, true)
+            } catch let error as CameraInputProfileStoreError {
+                if isExport {
+                    throw RenderError.failed(error.localizedMessage)
+                }
+                return (nil, false)
+            } catch {
+                if isExport {
+                    throw RenderError.failed(CameraInputProfileStoreError.missingProfile.localizedMessage)
+                }
+                return (nil, false)
+            }
+        }
+    }
+
     private func encodeSessionSnapshot(_ settings: Adjustments, isRaster: Bool, lut: URL?, includeDenoise: Bool,
                                        aiDenoiseBlend: Double? = nil,
-                                       outputSharpening: OutputSharpening = .off) throws -> RFB1Snapshot {
+                                       outputSharpening: OutputSharpening = .off,
+                                       isExport: Bool = false) throws -> RFB1Snapshot {
+        let resolvedProfile = try resolveInputProfile(for: settings, isRaster: isRaster, isExport: isExport)
         do {
             return try RFB1Snapshot.sdr(
                 settings,
@@ -729,7 +759,9 @@ final class RenderEngine {
                 lutPath: lut?.path,
                 includeDenoise: includeDenoise,
                 aiDenoiseBlend: aiDenoiseBlend,
-                outputSharpening: outputSharpening
+                outputSharpening: outputSharpening,
+                inputProfilePath: resolvedProfile.path,
+                includeInputProfile: resolvedProfile.include
             )
         } catch {
             throw RenderError.processing(SONY2FUJI_STATUS_INVALID_ARGUMENT)
@@ -738,14 +770,18 @@ final class RenderEngine {
 
     private func encodeSessionState(_ settings: Adjustments, isRaster: Bool, lut: URL?, includeDenoise: Bool,
                                     aiDenoiseBlend: Double? = nil,
-                                    outputSharpening: OutputSharpening = .off) throws -> String {
+                                    outputSharpening: OutputSharpening = .off,
+                                    isExport: Bool = false) throws -> String {
+        let resolvedProfile = try resolveInputProfile(for: settings, isRaster: isRaster, isExport: isExport)
         do {
             return try settings.sdrSessionStateJSON(
                 isRaster: isRaster,
                 lutPath: lut?.path,
                 includeDenoise: includeDenoise,
                 aiDenoiseBlend: aiDenoiseBlend,
-                outputSharpening: outputSharpening
+                outputSharpening: outputSharpening,
+                inputProfilePath: resolvedProfile.path,
+                includeInputProfile: resolvedProfile.include
             )
         } catch let error as CanonicalEditRecipeError {
             throw RenderError.failed(validationMessage(for: error))
@@ -1093,7 +1129,8 @@ final class RenderEngine {
         let aiBlend = activeSettings.aiDenoiseEnabled ? (activeSettings.aiDenoiseStrength / 100.0) : 1.0
         let editStateJSON = try encodeSessionState(activeSettings, isRaster: isRaster, lut: lut,
                                                    includeDenoise: true, aiDenoiseBlend: aiBlend,
-                                                   outputSharpening: effectiveSharpening)
+                                                   outputSharpening: effectiveSharpening,
+                                                   isExport: output != nil)
         try configureAI(enabled: activeSettings.aiDenoiseEnabled)
         if activeSettings.lensSettings.isEnabled {
             try ensureDefaultLensDatabaseConfigured()
@@ -1582,6 +1619,10 @@ final class RenderEngine {
             // 因此创建暂存前先在真实目标上复核「目标已存在且与原片/外观是同一路径或别名」，
             // 命中时映射到与核心一致的 INVALID_ARGUMENT 覆盖保护错误。
             try Self.rejectSourceOverwrite(output, input: url, look: lut)
+            if let ip = plan.settings.inputProfile, ip.source == .dcpFile,
+               let dcpURL = CameraInputProfileStore.resolveURLIfValid(for: ip, in: inputProfileDirectory) {
+                try Self.rejectSourceOverwrite(output, input: dcpURL, look: nil)
+            }
             let directory = output.deletingLastPathComponent()
             let suffix = output.pathExtension.isEmpty ? ExportFormat.forOutput(output).suffix : output.pathExtension
             let staging = directory.appendingPathComponent(".rawlab-\(UUID().uuidString).\(suffix)")
@@ -1745,6 +1786,10 @@ final class RenderEngine {
             if let stagingURL {
                 // 发布前复核（TOCTOU）：元数据补写期间真实目标可能被换成原片/外观的别名，不得静默覆盖。
                 try Self.rejectSourceOverwrite(output, input: url, look: lut)
+                if let ip = plan.settings.inputProfile, ip.source == .dcpFile,
+                   let dcpURL = CameraInputProfileStore.resolveURLIfValid(for: ip, in: inputProfileDirectory) {
+                    try Self.rejectSourceOverwrite(output, input: dcpURL, look: nil)
+                }
                 try Self.publish(staging: stagingURL, to: output)
                 cleanupStaging = nil
             }

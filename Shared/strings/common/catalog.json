@@ -4791,6 +4791,14 @@
     "ja": "現在",
     "zh-Hans": "当前"
   },
+  "当前 DNG 包含非单位相机校准矩阵，暂不支持相机输入配置。": {
+    "de": "Diese DNG-Datei enthält eine nicht-identische Kamerakalibrierung und unterstützt derzeit keine Kamera-Eingabeprofile.",
+    "en": "This DNG has non-identity camera calibration and does not support camera input profiles yet.",
+    "es": "Este DNG contiene una calibración de cámara no identidad y aún no admite perfiles de entrada de cámara.",
+    "fr": "Ce DNG contient un étalonnage caméra non unitaire et ne prend pas encore en charge les profils d'entrée caméra.",
+    "ja": "この DNG には単位行列以外のカメラキャリブレーションが含まれているため、カメラ入力プロファイルは未対応です。",
+    "zh-Hans": "当前 DNG 包含非单位相机校准矩阵，暂不支持相机输入配置。"
+  },
   "当前 SDR 调整包含 HDR 暂不支持的工具。请先重置这些工具，再启用 HDR。": {
     "de": "Die SDR-Bearbeitung nutzt noch nicht von HDR unterstützte Werkzeuge. Setzen Sie diese vor dem Aktivieren von HDR zurück.",
     "en": "The SDR edits use tools that HDR does not support yet. Reset those tools before enabling HDR.",
@@ -4894,6 +4902,14 @@
     "fr": "Le mode GPU forcé n’est pas disponible pour cette photo, ce look ou ce mode de traitement. Passez en mode Auto pour revenir en repli.",
     "ja": "この写真、ルック、または処理方法では強制 GPU を利用できません。フォールバックするには自動（Auto）に切り替えてください。",
     "zh-Hans": "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。"
+  },
+  "当前照片不支持相机输入配置（仅支持普通三色 RAW）。": {
+    "de": "Das aktuelle Foto unterstützt keine Kamera-Eingabeprofile (nur reguläres 3-Kanal-RAW).",
+    "en": "Camera input profiles are not supported for this photo (standard 3-channel RAW only).",
+    "es": "Los perfiles de entrada de cámara no son compatibles con esta foto (solo RAW estándar de 3 canales).",
+    "fr": "Les profils d'entrée caméra ne sont pas pris en charge pour cette photo (RAW standard 3 canaux uniquement).",
+    "ja": "この写真はカメラ入力プロファイルに対応していません（通常の 3 チャンネル RAW のみ）。",
+    "zh-Hans": "当前照片不支持相机输入配置（仅支持普通三色 RAW）。"
   },
   "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。": {
     "de": "Dieses Foto verwendet eine RawLab Analog Pro-Voreinstellung oder erweiterte Dunkelkammer-Parameter. Die Live-Vorschau ist freigeschaltet; für den Export ist eine Offline-Lizenz für RawLab Analog Pro erforderlich.",
@@ -5366,6 +5382,14 @@
     "fr": "Le profil de caméra HDR est introuvable. Importez-le à nouveau.",
     "ja": "HDR カメラプロファイルが見つかりません。再度読み込んでください。",
     "zh-Hans": "找不到 HDR 相机配置，请重新导入。"
+  },
+  "找不到已导入的相机输入配置文件，请重新导入。": {
+    "de": "Das importierte Kamera-Eingabeprofil wurde nicht gefunden. Bitte erneut importieren.",
+    "en": "The imported camera input profile is missing. Please re-import it.",
+    "es": "No se encuentra el perfil de entrada de cámara importado. Vuelve a importarlo.",
+    "fr": "Le profil d'entrée caméra importé est introuvable. Veuillez le réimporter.",
+    "ja": "読み込んだカメラ入力プロファイルが見つかりません。再度読み込んでください。",
+    "zh-Hans": "找不到已导入的相机输入配置文件，请重新导入。"
   },
   "拆分点": {
     "de": "Trennpunkte",
@@ -6423,6 +6447,14 @@
     "ja": "写真を読み取れません。ファイルとアクセス権を確認してください。",
     "zh-Hans": "无法读取照片，请检查文件和访问权限。"
   },
+  "无法读取相机配置文件。": {
+    "de": "Die Kameraprofil-Datei konnte nicht gelesen werden.",
+    "en": "Unable to read the camera profile file.",
+    "es": "No se pudo leer el archivo de perfil de cámara.",
+    "fr": "Impossible de lire le fichier de profil caméra.",
+    "ja": "カメラプロファイルファイルを読み込めませんでした。",
+    "zh-Hans": "无法读取相机配置文件。"
+  },
   "无法读取统计设置，已保持关闭。": {
     "de": "Die Analyseeinstellung konnte nicht gelesen werden. Die Analyse bleibt deaktiviert.",
     "en": "The analytics setting could not be read, so analytics stays off.",
@@ -6718,6 +6750,14 @@
     "fr": "Assistant intelligent",
     "ja": "スマートアシスタント",
     "zh-Hans": "智能助手"
+  },
+  "暂不支持三光源（DNG 1.6）相机配置文件。": {
+    "de": "Kameraprofile mit drei Lichtarten (DNG 1.6) werden derzeit nicht unterstützt.",
+    "en": "Triple-illuminant (DNG 1.6) camera profiles are not supported yet.",
+    "es": "Los perfiles de cámara de triple iluminante (DNG 1.6) aún no son compatibles.",
+    "fr": "Les profils caméra à triple illuminant (DNG 1.6) ne sont pas encore pris en charge.",
+    "ja": "3光源（DNG 1.6）カメラプロファイルは現在サポートされていません。",
+    "zh-Hans": "暂不支持三光源（DNG 1.6）相机配置文件。"
   },
   "暂不支持导入此 XMP 文件。": {
     "de": "Der Import dieser XMP-Datei wird nicht unterstützt.",
@@ -9207,6 +9247,22 @@
     "ja": "カメラのアクセス認証",
     "zh-Hans": "相机访问验证"
   },
+  "相机输入配置仅支持处理版本 v4。": {
+    "de": "Kamera-Eingabeprofile erfordern Verarbeitungsversion v4.",
+    "en": "Camera input profiles require Processing v4.",
+    "es": "Los perfiles de entrada de cámara requieren la versión de procesamiento v4.",
+    "fr": "Les profils d'entrée caméra nécessitent la version de traitement v4.",
+    "ja": "カメラ入力プロファイルには処理バージョン v4 が必要です。",
+    "zh-Hans": "相机输入配置仅支持处理版本 v4。"
+  },
+  "相机输入配置文件内容已变更或校验失败，请重新导入。": {
+    "de": "Die Datei des Kamera-Eingabeprofils wurde geändert oder die Prüfsumme stimmt nicht. Bitte erneut importieren.",
+    "en": "The camera input profile file was modified or failed checksum verification. Please re-import it.",
+    "es": "El archivo del perfil de entrada de cámara se modificó o falló la verificación. Vuelve a importarlo.",
+    "fr": "Le fichier du profil d'entrée caméra a été modifié ou sa vérification a échoué. Veuillez le réimporter.",
+    "ja": "カメラ入力プロファイルの内容が変更されたか検証に失敗しました。再度読み込んでください。",
+    "zh-Hans": "相机输入配置文件内容已变更或校验失败，请重新导入。"
+  },
   "相机连接已断开。已保存的照片仍可查看。": {
     "de": "Die Kamera wurde getrennt. Gespeicherte Fotos können weiterhin angezeigt werden.",
     "en": "The camera was disconnected. Saved photos are still available.",
@@ -9214,6 +9270,78 @@
     "fr": "L’appareil photo est déconnecté. Les photos enregistrées restent disponibles.",
     "ja": "カメラとの接続が切れました。保存済みの写真は引き続き表示できます。",
     "zh-Hans": "相机连接已断开。已保存的照片仍可查看。"
+  },
+  "相机配置文件包含不支持的标准光源。": {
+    "de": "Das Kameraprofil enthält eine nicht unterstützte Standardlichtart.",
+    "en": "The camera profile uses an unsupported calibration illuminant.",
+    "es": "El perfil de cámara utiliza un iluminante de calibración no compatible.",
+    "fr": "Le profil caméra utilise un illuminant d'étalonnage non pris en charge.",
+    "ja": "カメラプロファイルに未対応のキャリブレーション光源が含まれています。",
+    "zh-Hans": "相机配置文件包含不支持的标准光源。"
+  },
+  "相机配置文件包含暂不支持的处理阶段。": {
+    "de": "Das Kameraprofil enthält derzeit nicht unterstützte Verarbeitungsstufen.",
+    "en": "The camera profile contains unsupported processing stages.",
+    "es": "El perfil de cámara contiene etapas de procesamiento no compatibles.",
+    "fr": "Le profil caméra contient des étapes de traitement non prises en charge.",
+    "ja": "カメラプロファイルに未対応の処理ステージが含まれています。",
+    "zh-Hans": "相机配置文件包含暂不支持的处理阶段。"
+  },
+  "相机配置文件校验失败。": {
+    "de": "Die Überprüfung des Kameraprofils ist fehlgeschlagen.",
+    "en": "Camera profile validation failed.",
+    "es": "Error al validar el perfil de cámara.",
+    "fr": "La validation du profil caméra a échoué.",
+    "ja": "カメラプロファイルの検証に失敗しました。",
+    "zh-Hans": "相机配置文件校验失败。"
+  },
+  "相机配置文件格式无效或已损坏。": {
+    "de": "Das Kameraprofil ist ungültig oder beschädigt.",
+    "en": "The camera profile file is invalid or corrupted.",
+    "es": "El archivo de perfil de cámara no es válido o está dañado.",
+    "fr": "Le fichier de profil caméra est invalide ou endommagé.",
+    "ja": "カメラプロファイルファイルが無効または破損しています。",
+    "zh-Hans": "相机配置文件格式无效或已损坏。"
+  },
+  "相机配置文件的 DNG 版本过高，暂不支持。": {
+    "de": "Die DNG-Version des Kameraprofils ist zu neu und wird noch nicht unterstützt.",
+    "en": "The camera profile's DNG version is too new to be supported.",
+    "es": "La versión DNG del perfil de cámara es demasiado reciente para ser compatible.",
+    "fr": "La version DNG du profil caméra est trop récente pour être prise en charge.",
+    "ja": "カメラプロファイルの DNG バージョンが新しすぎるため未対応です。",
+    "zh-Hans": "相机配置文件的 DNG 版本过高，暂不支持。"
+  },
+  "相机配置文件的色彩标定矩阵无效。": {
+    "de": "Die Farbkalibrierungsmatrix des Kameraprofils ist ungültig.",
+    "en": "The camera profile contains an invalid color calibration matrix.",
+    "es": "El perfil de cámara contiene una matriz de calibración de color no válida.",
+    "fr": "Le profil caméra contient une matrice d'étalonnage couleur invalide.",
+    "ja": "カメラプロファイルのカラーキャリブレーション行列が無効です。",
+    "zh-Hans": "相机配置文件的色彩标定矩阵无效。"
+  },
+  "相机配置文件的色相饱和度表或外观表无效。": {
+    "de": "Die HueSatMap- oder LookTable-Daten des Kameraprofils sind ungültig.",
+    "en": "The camera profile contains an invalid HueSatMap or LookTable.",
+    "es": "El perfil de cámara contiene una tabla HueSatMap o LookTable no válida.",
+    "fr": "Le profil caméra contient une table HueSatMap ou LookTable invalide.",
+    "ja": "カメラプロファイルの HueSatMap または LookTable が無効です。",
+    "zh-Hans": "相机配置文件的色相饱和度表或外观表无效。"
+  },
+  "相机配置文件的色调曲线无效。": {
+    "de": "Die Tonwertkurve des Kameraprofils ist ungültig.",
+    "en": "The camera profile contains an invalid tone curve.",
+    "es": "El perfil de cámara contiene una curva tonal no válida.",
+    "fr": "Le profil caméra contient une courbe tonale invalide.",
+    "ja": "カメラプロファイルのトーンカーブが無効です。",
+    "zh-Hans": "相机配置文件的色调曲线无效。"
+  },
+  "相机配置文件过大（上限 128 MB）。": {
+    "de": "Das Kameraprofil ist zu groß (maximal 128 MB).",
+    "en": "The camera profile file is too large (128 MB limit).",
+    "es": "El archivo de perfil de cámara es demasiado grande (límite de 128 MB).",
+    "fr": "Le fichier de profil caméra est trop volumineux (limite de 128 Mo).",
+    "ja": "カメラプロファイルが大きすぎます（上限 128 MB）。",
+    "zh-Hans": "相机配置文件过大（上限 128 MB）。"
   },
   "省略自动黑位": {
     "de": "Automatische Schwarzwertkorrektur auslassen",
@@ -10607,6 +10735,14 @@
     "ja": "試用案 · 色の根拠なし",
     "zh-Hans": "试用方案 · 无颜色依据"
   },
+  "该相机配置文件与当前照片的相机型号不匹配。": {
+    "de": "Dieses Kameraprofil passt nicht zum Kameramodell des aktuellen Fotos.",
+    "en": "This camera profile does not match the current photo's camera model.",
+    "es": "Este perfil de cámara no coincide con el modelo de cámara de la foto actual.",
+    "fr": "Ce profil caméra ne correspond pas au modèle d'appareil de la photo actuelle.",
+    "ja": "このカメラプロファイルは現在の写真のカメラ機種と一致しません。",
+    "zh-Hans": "该相机配置文件与当前照片的相机型号不匹配。"
+  },
   "语言": {
     "de": "Sprache",
     "en": "Language",
@@ -10854,6 +10990,14 @@
     "fr": "Choisir…",
     "ja": "選択してください",
     "zh-Hans": "请选择"
+  },
+  "请选择 .dcp 格式的相机配置文件。": {
+    "de": "Bitte wähle eine Kameraprofil-Datei im .dcp-Format.",
+    "en": "Please select a .dcp camera profile file.",
+    "es": "Selecciona un archivo de perfil de cámara en formato .dcp.",
+    "fr": "Veuillez sélectionner un fichier de profil caméra au format .dcp.",
+    "ja": ".dcp 形式のカメラプロファイルファイルを選択してください。",
+    "zh-Hans": "请选择 .dcp 格式的相机配置文件。"
   },
   "请选择不透明的 SDR 图像：8 位 JPEG、PNG、TIFF、HEIF，或 16 位 RGB PNG、TIFF。": {
     "de": "Wähle ein undurchsichtiges SDR-Bild: JPEG, PNG, TIFF oder HEIF mit 8 Bit oder RGB-PNG bzw. -TIFF mit 16 Bit.",
