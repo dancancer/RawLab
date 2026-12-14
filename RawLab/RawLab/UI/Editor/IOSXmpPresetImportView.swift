@@ -99,11 +99,6 @@ struct IOSXmpPresetImportView: View {
                     }
                 }
 
-                Section {
-                    Button(L10n.text("导入预设"), action: confirmImport)
-                        .disabled(AdjustmentPreset.normalizedName(presetName).isEmpty || report.presetPayload == nil)
-                        .accessibilityIdentifier("xmpPreset.confirm")
-                }
             }
             .navigationTitle(L10n.text("导入 XMP 预设"))
             .navigationBarTitleDisplayMode(.inline)
@@ -111,6 +106,11 @@ struct IOSXmpPresetImportView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(L10n.text("取消"), action: onCancel)
                         .accessibilityIdentifier("xmpPreset.cancel")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L10n.text("导入预设"), action: confirmImport)
+                        .disabled(AdjustmentPreset.normalizedName(presetName).isEmpty || report.presetPayload == nil)
+                        .accessibilityIdentifier("xmpPreset.confirm")
                 }
             }
         }
