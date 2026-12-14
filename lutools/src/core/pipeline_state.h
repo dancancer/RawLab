@@ -67,6 +67,8 @@ struct PipelineEditState {
     CanonicalEditState committedEditState{};
     MasterRecipeWbConfig masterRecipeWb{};
     OutputSharpening outputSharpening = OutputSharpening::Off;
+    TiffCompression tiffCompression = TiffCompression::Deflate;
+    ExportColorSpace exportColorSpace = ExportColorSpace::sRGB;
     bool rasterRelativeWbActive = false;
     float rasterRelativeTemp = 6500.0f;
     float rasterRelativeTint = 0.0f;

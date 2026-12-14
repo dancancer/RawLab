@@ -96,6 +96,7 @@ private:
     static Matrix3x3 getProPhotoToXYZ();
     static Matrix3x3 getAdobeRGBToXYZ();
     static Matrix3x3 getSRGBToXYZ();
+    static Matrix3x3 getDisplayP3ToXYZ();
 
     // 从 XYZ 返回各色彩空间的矩阵 (即上述矩阵的逆)
     static Matrix3x3 getXYZToColorSpace(ColorSpace cs);

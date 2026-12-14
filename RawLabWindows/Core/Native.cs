@@ -344,6 +344,16 @@ internal static partial class Native
     internal const int OutputTargetFile = 0;
     internal const int OutputTargetBuffer = 1;
     internal const int OutputTargetGpuSurface = 2;
+    internal const int OutputTiff = 5;
+    internal const int ColorSpaceSrgb = 0;
+    internal const int ColorSpaceAdobeRgb = 4;
+    internal const int ColorSpaceDisplayP3 = 5;
+    internal const int ColorSpaceProPhotoRgb = 6;
+    internal enum TiffCompression
+    {
+        Deflate = 0,
+        Lzw = 1,
+    }
     internal const uint GpuSurfaceDescVersion = 1u;
     internal const uint GpuSurfaceCapsVersion = 1u;
     internal const uint ImageStatsResultVersion = 1u;

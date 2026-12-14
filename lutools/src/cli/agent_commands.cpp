@@ -42,7 +42,12 @@ const char* statusCode(sony2fuji_status status) {
 }
 
 const char* formatName(sony2fuji_output_format format) {
-    return format == SONY2FUJI_OUTPUT_PNG ? "png" : format == SONY2FUJI_OUTPUT_DNG ? "dng" : "jpeg";
+    switch (format) {
+        case SONY2FUJI_OUTPUT_PNG: return "png";
+        case SONY2FUJI_OUTPUT_DNG: return "dng";
+        case SONY2FUJI_OUTPUT_TIFF: return "tiff";
+        default: return "jpeg";
+    }
 }
 
 Json envelope(const std::string& command, const Json& result, const Json& error = nullptr) {
@@ -596,7 +601,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
 #endif
             Json inputs = {"raw"};
             Json raster = nullptr;
-            Json versions={1,2,3,4,5},formats={"jpeg","png","dng"},hdr=nullptr;
+            Json versions={1,2,3,4,5},formats={"jpeg","png","dng","tiff"},hdr=nullptr;
             if (hdrAvailable()) {
                 versions.push_back(6); formats.push_back("hdr_jpeg");
                 hdr={{"processing_version",1},{"recipe_min_version",6},{"probe",true},{"decode",true},
@@ -648,6 +653,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             versions.push_back(21);
             versions.push_back(22);
             versions.push_back(23);
+            versions.push_back(24);
             std::cout << machineJson(envelope(command, {{"recipe_versions", versions},
                 {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "import_xmp", "save_preset", "sync_photo_edit", "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete"}},
                 {"worker_protocol", 1},
@@ -658,6 +664,8 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                     {"recipe_min_version",7},{"modes",{"legacy","normal-v1"}}}},
                 {"raw_detail", {{"recipe_min_version",23},{"processing_version",4},{"modes",{"on","off"}},
                     {"default","on"}}},
+                {"tiff_export", {{"recipe_min_version",24},{"bits_per_component",16},
+                    {"compressions",{"deflate","lzw"}},{"color_spaces",{"srgb"}}}},
                 {"output_formats", formats}, {"exposure_modes", {"scene", "preview", "sensor"}},
                 {"geometry_operations", {"crop", "quarter_turns", "flip_horizontal", "flip_vertical", "straighten", "perspective"}},
                 {"edit_groups", {"exposure", "white_balance", "look", "geometry", "tone", "color", "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction", "local_masks", "spot_heal"}},

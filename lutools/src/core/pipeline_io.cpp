@@ -9,6 +9,7 @@
 #include "core/parallel_pixels.h"
 #include "core/photo_pipeline_stages.h"
 #include "core/quantize_dither.h"
+#include "core/tiff_encoder.h"
 
 #include <algorithm>
 #include <atomic>
@@ -231,6 +232,38 @@ ImageData Pipeline::extractImageSubRect(const ImageData& source, const RoiSubRec
 RenderStatus Pipeline::writeOutputFile(const RenderParams& params, const ImageData& image) {
     if (params.outputPath.empty()) {
         return RenderStatus::InvalidArgument;
+    }
+    if (params.exportColorSpace != ExportColorSpace::sRGB) {
+        return RenderStatus::Unsupported;
+    }
+
+    if (params.outputFormat == RenderOutputFormat::TIFF) {
+        TiffWriteOptions tiffOpts;
+        tiffOpts.compression = params.tiffCompression;
+        tiffOpts.colorSpace = params.exportColorSpace;
+        if (!params.inputPath.empty()) {
+#ifdef _WIN32
+            tiffOpts.metadataSourcePath = std::filesystem::u8path(params.inputPath);
+#else
+            tiffOpts.metadataSourcePath = std::filesystem::path(params.inputPath);
+#endif
+        }
+#ifdef _WIN32
+        const std::filesystem::path outPath = std::filesystem::u8path(params.outputPath);
+#else
+        const std::filesystem::path outPath = std::filesystem::path(params.outputPath);
+#endif
+        const TiffWriteStatus st = writeTiff16FromImageData(outPath, image, tiffOpts);
+        switch (st) {
+            case TiffWriteStatus::Ok: return RenderStatus::Ok;
+            case TiffWriteStatus::Cancelled: return RenderStatus::Cancelled;
+            case TiffWriteStatus::OutOfMemory: return RenderStatus::OutOfMemory;
+            case TiffWriteStatus::Unsupported: return RenderStatus::Unsupported;
+            case TiffWriteStatus::InvalidArgument: return RenderStatus::InvalidArgument;
+            case TiffWriteStatus::PreCommitRejected:
+            case TiffWriteStatus::IoError:
+            default: return RenderStatus::IoError;
+        }
     }
 
     OutputFormat format = OutputFormat::JPEG;

@@ -120,14 +120,14 @@ class AgentCommands(unittest.TestCase):
         else:
             expected_gpu_backend, expected_gpu_force = "cpu", "unsupported"
         expected = {
-            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23],
+            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23, 24],
             "commands": [
                 "capabilities", "validate_recipe", "info", "preview", "export",
                 "analyze", "print_transfer", "import_xmp", "save_preset", "sync_photo_edit",
                 "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
             ],
             "input_types": (["raw", "raster"] if sys.platform in ("darwin", "win32") else ["raw"])+(["hdr_raster"] if hdr else [])+(["proraw"] if proraw else []),
-            "output_formats": ["jpeg", "png", "dng"]+(["hdr_jpeg"] if hdr else []),
+            "output_formats": ["jpeg", "png", "dng", "tiff"]+(["hdr_jpeg"] if hdr else []),
             "exposure_modes": ["scene", "preview", "sensor"],
             "geometry_operations": ["crop", "quarter_turns", "flip_horizontal", "flip_vertical", "straighten", "perspective"],
         }
@@ -163,6 +163,9 @@ class AgentCommands(unittest.TestCase):
                 self.assertEqual(x3f["modes"], ["legacy", "normal-v1"])
                 self.assertEqual(result["result"]["raw_detail"], {
                     "recipe_min_version": 23, "processing_version": 4, "modes": ["on", "off"], "default": "on"})
+                self.assertEqual(result["result"]["tiff_export"], {
+                    "recipe_min_version": 24, "bits_per_component": 16,
+                    "compressions": ["deflate", "lzw"], "color_spaces": ["srgb"]})
                 features = result["result"]["optional_features"]
                 self.assertEqual(result["result"]["tone_controls"], {
                     "version": 1, "recipe_min_version": 5, "range": [-1, 1],
@@ -1425,6 +1428,76 @@ class AgentCommands(unittest.TestCase):
             self.assertNotEqual(bad_xml.returncode, 0)
             bad_xml_env = self.envelope(bad_xml, "import_xmp", "invalid_argument")
             self.assertIn("[unterminated_tag]", bad_xml_env["error"]["message"])
+
+    @staticmethod
+    def _read_tiff_compression(path):
+        data = path.read_bytes()
+        magic = data[:4]
+        endian = "<" if magic == b"II*\x00" else ">"
+        if magic not in (b"II*\x00", b"MM\x00*"):
+            raise AssertionError(f"Invalid TIFF header: {magic!r}")
+        (ifd_offset,) = struct.unpack(endian + "I", data[4:8])
+        (entry_count,) = struct.unpack(endian + "H", data[ifd_offset:ifd_offset + 2])
+        for idx in range(entry_count):
+            off = ifd_offset + 2 + idx * 12
+            tag, typ, count, val_raw = struct.unpack(endian + "HHI4s", data[off:off + 12])
+            if tag == 259:
+                return struct.unpack(endian + "H", val_raw[:2])[0]
+        raise AssertionError("TIFF Compression tag (259) missing from IFD0")
+
+    def test_v24_tiff_export_and_4a_admission(self):
+        fixture = pathlib.Path(__file__).parent / "fixtures/bayer-demosaic.dng"
+        with tempfile.TemporaryDirectory(prefix="rawlab-cli-tiff-") as tmp:
+            root = pathlib.Path(tmp)
+            for compression, alias, expected_tag in (("deflate", "tiff", 8), ("lzw", "tif", 5)):
+                out_path = root / f"out_{compression}.tif"
+                self.document = {
+                    "schema_version": 24,
+                    "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+                    "input": {"path": str(fixture), "type": "raw"},
+                    "edits": {"exposure": {"mode": "scene", "ev": 0.0}},
+                    "output": {
+                        "path": str(out_path),
+                        "format": alias,
+                        "tiff_compression": compression,
+                        "color_space": "srgb",
+                        "size": {"mode": "limit_long_edge", "long_edge": 16},
+                    },
+                }
+                self.write_recipe()
+                exported = self.envelope(self.run_cli("--recipe", self.recipe, "--json"), "export")["result"]
+                self.assertEqual(exported["format"], "tiff")
+                self.assertTrue(out_path.is_file())
+                self.assertEqual(self._read_tiff_compression(out_path), expected_tag)
+
+            # Classic CLI flags --format tiff/tif and --tiff-compression deflate/lzw + usage help.
+            help_res = self.run_cli("--help")
+            self.assertIn(help_res.returncode, (0, 1))
+            self.assertIn("--format", help_res.stdout)
+            self.assertIn("--tiff-compression", help_res.stdout)
+
+            cli_lzw = root / "cli_lzw.tif"
+            cli_res = self.run_cli(
+                fixture, "-o", cli_lzw, "--no-lut",
+                "--format", "tiff", "--tiff-compression", "lzw",
+            )
+            self.assertEqual(cli_res.returncode, 0, cli_res.stderr)
+            self.assertEqual(self._read_tiff_compression(cli_lzw), 5)
+
+            cli_def = root / "cli_deflate.tif"
+            cli_def_res = self.run_cli(
+                fixture, "-o", cli_def, "--no-lut",
+                "--format", "tif", "--tiff-compression", "deflate",
+            )
+            self.assertEqual(cli_def_res.returncode, 0, cli_def_res.stderr)
+            self.assertEqual(self._read_tiff_compression(cli_def), 8)
+
+            # 4A admission: non-sRGB export color_space must fail recipe validation.
+            for wide_cs in ("display_p3", "adobe_rgb", "prophoto_rgb"):
+                self.document["output"]["color_space"] = wide_cs
+                self.write_recipe()
+                self.envelope(self.run_cli("--recipe", self.recipe, "--print-recipe", "--json"),
+                              "validate_recipe", "invalid_recipe")
 
 
 if __name__ == "__main__":

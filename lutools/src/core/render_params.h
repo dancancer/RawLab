@@ -4,7 +4,9 @@
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/dcp_look.h"
 #include "sony2fuji/lut_parser.h"
+#include "core/icc_profiles.h"
 #include "core/pixel_buffer.h"
+#include "core/tiff_encoder.h"
 #include "core/photo_basic_controls_v3.h"
 #include "core/photo_atmosphere.h"
 #include "core/photo_bw_mixer.h"
@@ -103,7 +105,8 @@ enum class RenderOutputFormat : int32_t {
     PNG = 1,
     RGB8 = 2,
     RGBA8 = 3,
-    DNG = 4
+    DNG = 4,
+    TIFF = 5
 };
 
 enum class RenderSizeMode : int32_t {
@@ -210,6 +213,8 @@ struct RenderParams {
     RenderOutputFormat outputFormat = RenderOutputFormat::RGB8;
     std::string outputPath;
     uint32_t jpegQuality = 95;
+    TiffCompression tiffCompression = TiffCompression::Deflate;
+    ExportColorSpace exportColorSpace = ExportColorSpace::sRGB;
 
     RenderSizeMode sizeMode = RenderSizeMode::Native;
     uint32_t targetWidth = 0;
@@ -302,13 +307,16 @@ struct RenderParams {
                parametricCurve.valid() &&
                std::isfinite(aiDenoiseBlend) && aiDenoiseBlend >= 0.0f && aiDenoiseBlend <= 1.0f &&
                outputSharpening >= OutputSharpening::Off && outputSharpening <= OutputSharpening::High &&
-               chromaDenoise >= 0 && chromaDenoise <= 2;
+               chromaDenoise >= 0 && chromaDenoise <= 2 &&
+               validTiffCompression(tiffCompression) &&
+               validExportColorSpace(exportColorSpace);
     }
 };
 
 bool exceedsOutputPixelCap(uint32_t width, uint32_t height);
 bool isJpegFileOutput(const RenderParams& params);
 bool isDngFileOutput(const RenderParams& params);
+bool isTiffFileOutput(const RenderParams& params);
 bool exceedsOutputTargetCap(const RenderParams& params, uint32_t width, uint32_t height);
 bool needsSourceSizePreflight(const RenderParams& params);
 

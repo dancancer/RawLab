@@ -98,6 +98,9 @@ ColorConverter::Matrix3x3 ColorConverter::getConversionMatrix(ColorSpace from, C
         case ColorSpace::sRGB:
             fromToXYZ = getSRGBToXYZ();
             break;
+        case ColorSpace::DisplayP3:
+            fromToXYZ = getDisplayP3ToXYZ();
+            break;
     }
 
     // 获取 XYZ -> to 矩阵
@@ -242,6 +245,15 @@ ColorConverter::Matrix3x3 ColorConverter::getSRGBToXYZ() {
     }};
 }
 
+ColorConverter::Matrix3x3 ColorConverter::getDisplayP3ToXYZ() {
+    // Display P3 (SMPTE RP 431-2 primaries, D65 whitepoint) 到 XYZ
+    return Matrix3x3{{
+        {0.4865688f, 0.2656727f, 0.1982285f},
+        {0.2289736f, 0.6917516f, 0.0792748f},
+        {0.0000000f, 0.0451142f, 1.0437158f}
+    }};
+}
+
 ColorConverter::Matrix3x3 ColorConverter::getXYZToColorSpace(ColorSpace cs) {
     Matrix3x3 toXYZ;
 
@@ -270,6 +282,9 @@ ColorConverter::Matrix3x3 ColorConverter::getXYZToColorSpace(ColorSpace cs) {
         case ColorSpace::sRGB:
             toXYZ = getSRGBToXYZ();
             break;
+        case ColorSpace::DisplayP3:
+            toXYZ = getDisplayP3ToXYZ();
+            break;
     }
 
     return invertMatrix(toXYZ);
@@ -292,7 +307,8 @@ ColorConverter::XYZ ColorConverter::getWhitePointXYZ(ColorSpace cs) {
         XYZ{{0.96422f, 1.00000f, 0.82521f}},  // ProPhotoRGB (D50)
         XYZ{{0.95047f, 1.00000f, 1.08883f}},
         XYZ{{0.95047f, 1.00000f, 1.08883f}},  // sRGB (D65)
-        XYZ{{0.9520f, 1.0000f, 1.0080f}}      // ACES2065-1 (D60)
+        XYZ{{0.9520f, 1.0000f, 1.0080f}},     // ACES2065-1 (D60)
+        XYZ{{0.95047f, 1.00000f, 1.08883f}}   // DisplayP3 (D65)
     };
 
     size_t index = static_cast<size_t>(cs);

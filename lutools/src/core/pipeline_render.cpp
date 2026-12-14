@@ -706,6 +706,10 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     local_.parametricCurve = state.parametricCurve;
     local_.aiDenoiseBlend = state.aiDenoiseBlend;
     local_.outputSharpening = state.outputSharpening;
+    if (state.hasCommittedEditState) {
+        local_.tiffCompression = state.tiffCompression;
+        local_.exportColorSpace = state.exportColorSpace;
+    }
     local_.basicV3 = basicV3_;
     local_.basicTone = basicV3_ ? basicTone_ : BasicToneV3{};
     local_.dehazeCache = &caches.dehazeAnalysis;

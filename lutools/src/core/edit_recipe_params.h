@@ -166,6 +166,8 @@ struct CanonicalSdrRecipe {
     uint32_t jpegQuality = 95;
     uint32_t outputLongEdge = 0;
     OutputSharpening outputSharpening = OutputSharpening::Off;
+    TiffCompression tiffCompression = TiffCompression::Deflate;
+    ExportColorSpace exportColorSpace = ExportColorSpace::sRGB;
     GeometryOptions geometry{};
     LocalMaskStackOptions localMasks{};
     SpotHealOptions spotHeal{};
@@ -237,6 +239,8 @@ struct CanonicalEditState {
     uint32_t jpegQuality = 95;
     uint32_t outputLongEdge = 0;
     OutputSharpening outputSharpening = OutputSharpening::Off;
+    TiffCompression tiffCompression = TiffCompression::Deflate;
+    ExportColorSpace exportColorSpace = ExportColorSpace::sRGB;
     GeometryOptions geometry{};
     LocalMaskStackOptions localMasks{};
     SpotHealOptions spotHeal{};

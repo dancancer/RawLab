@@ -370,6 +370,9 @@ struct EditRecipe {
     // v22 (reserves v21 for rawlab-analog): v0.16.0 SDR Mask Stack v1 & Spot Heal v1.
     EditLocalMaskStackConfig localMasks{};
     EditSpotHealConfig spotHeal{};
+    // v24 (v0.17.0): 16-bit TIFF output compression & export color space.
+    sony2fuji_tiff_compression tiffCompression = SONY2FUJI_TIFF_COMPRESSION_DEFLATE;
+    sony2fuji_color_space exportColorSpace = SONY2FUJI_COLOR_SRGB;
 
     // String pointers borrow this recipe; keep it alive and unchanged while used.
     sony2fuji_request toRequest() const;

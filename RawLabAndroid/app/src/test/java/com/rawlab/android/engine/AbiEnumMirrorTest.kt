@@ -45,7 +45,11 @@ class AbiEnumMirrorTest {
         EnumMirror(
             "sony2fuji_output_format", "SONY2FUJI_OUTPUT_", members<ExportFormat> { it.nativeValue },
             clientOnly = setOf(ExportFormat.HDR_JPEG.name),
-            unmirrored = setOf("SONY2FUJI_OUTPUT_RGB8", "SONY2FUJI_OUTPUT_RGBA8"),
+            unmirrored = setOf(
+                "SONY2FUJI_OUTPUT_RGB8",
+                "SONY2FUJI_OUTPUT_RGBA8",
+                "SONY2FUJI_OUTPUT_TIFF", // Deferred to PR-4A-3
+            ),
         ),
         // 以下客户端枚举按 ordinal 与核心取值互转。
         EnumMirror(

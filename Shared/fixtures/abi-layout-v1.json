@@ -3593,7 +3593,16 @@
         {"name": "SONY2FUJI_OUTPUT_PNG", "value": 1},
         {"name": "SONY2FUJI_OUTPUT_RGB8", "value": 2},
         {"name": "SONY2FUJI_OUTPUT_RGBA8", "value": 3},
-        {"name": "SONY2FUJI_OUTPUT_DNG", "value": 4}
+        {"name": "SONY2FUJI_OUTPUT_DNG", "value": 4},
+        {"name": "SONY2FUJI_OUTPUT_TIFF", "value": 5}
+      ]
+    },
+    {
+      "enum": "sony2fuji_tiff_compression",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_TIFF_COMPRESSION_DEFLATE", "value": 0},
+        {"name": "SONY2FUJI_TIFF_COMPRESSION_LZW", "value": 1}
       ]
     },
     {
@@ -3642,7 +3651,9 @@
         {"name": "SONY2FUJI_COLOR_FGAMUT", "value": 1},
         {"name": "SONY2FUJI_COLOR_SONY_NATIVE", "value": 2},
         {"name": "SONY2FUJI_COLOR_ACESCG", "value": 3},
-        {"name": "SONY2FUJI_COLOR_ADOBE_RGB", "value": 4}
+        {"name": "SONY2FUJI_COLOR_ADOBE_RGB", "value": 4},
+        {"name": "SONY2FUJI_COLOR_DISPLAY_P3", "value": 5},
+        {"name": "SONY2FUJI_COLOR_PROPHOTO_RGB", "value": 6}
       ]
     },
     {

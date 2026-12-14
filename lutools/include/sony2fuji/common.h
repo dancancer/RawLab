@@ -70,14 +70,16 @@ enum class ColorSpace {
     ProPhotoRGB,   // ProPhoto RGB
     AdobeRGB,
     sRGB,          // sRGB
-    ACES2065_1     // ACES2065-1 (AP0)
+    ACES2065_1,    // ACES2065-1 (AP0)
+    DisplayP3      // Display P3 (D65)
 };
 
 // 输出格式
 enum class OutputFormat {
     JPEG,
     PNG,
-    DNG
+    DNG,
+    TIFF
 };
 
 // 错误码

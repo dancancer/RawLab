@@ -14,7 +14,7 @@ set_property(TARGET zlibstatic PROPERTY INTERFACE_INCLUDE_DIRECTORIES
     "$<BUILD_INTERFACE:${zlib_SOURCE_DIR}>;$<BUILD_INTERFACE:${zlib_BINARY_DIR}>;$<INSTALL_INTERFACE:include>")
 install(TARGETS zlibstatic EXPORT OpenCVModules ARCHIVE DESTINATION lib)
 set(ZLIB_LIBRARY zlibstatic CACHE STRING "Target zlib library" FORCE)
-set(ZLIB_INCLUDE_DIR "${zlib_SOURCE_DIR}" CACHE PATH "Target zlib headers" FORCE)
+set(ZLIB_INCLUDE_DIR "${zlib_SOURCE_DIR};${zlib_BINARY_DIR}" CACHE PATH "Target zlib headers" FORCE)
 get_filename_component(REPO "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 add_subdirectory("${REPO}/RawLabWindows/Rendering/HDR" "${CMAKE_BINARY_DIR}/hdr-display-build")
 include("${REPO}/lutools/cmake/libraw/libraw.cmake")

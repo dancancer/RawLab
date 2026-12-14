@@ -394,6 +394,8 @@ RenderStatus Pipeline::applyParams(const CanonicalSdrRecipe& recipe) {
     state.masterRecipe = recipe.masterRecipe;
     state.outputFormat = recipe.outputFormat;
     state.jpegQuality = recipe.jpegQuality;
+    state.tiffCompression = recipe.tiffCompression;
+    state.exportColorSpace = recipe.exportColorSpace;
     state.outputLongEdge = recipe.outputLongEdge;
     state.outputSharpening = recipe.outputSharpening;
     state.geometry = recipe.geometry;
@@ -404,6 +406,13 @@ RenderStatus Pipeline::applyParams(const CanonicalSdrRecipe& recipe) {
 
 RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool preserveUnsetAiBlend) {
     try {
+        if (!validTiffCompression(state.tiffCompression) ||
+            !validExportColorSpace(state.exportColorSpace)) {
+            return RenderStatus::InvalidArgument;
+        }
+        if (state.exportColorSpace != ExportColorSpace::sRGB) {
+            return RenderStatus::Unsupported;
+        }
         ValidatedSdrEditState validated;
         if (!state.validateSdr(validated)) {
             return RenderStatus::InvalidArgument;
@@ -462,6 +471,8 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         }
         state_->aiDenoiseMode = state.aiDenoiseMode;
         state_->outputSharpening = state.outputSharpening;
+        state_->tiffCompression = state.tiffCompression;
+        state_->exportColorSpace = state.exportColorSpace;
         if (state.rasterInput && state.whiteBalanceMode == RenderWhiteBalanceMode::Relative) {
             state_->rasterRelativeWbActive = true;
             state_->rasterRelativeTemp = state.temperatureKelvin;
@@ -586,6 +597,13 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
         }
 
         auto checkSdrSupport = [](const CanonicalEditState& s, ValidatedSdrEditState& validated, LensCorrectionOptions& lens) -> RenderStatus {
+            if (!validTiffCompression(s.tiffCompression) ||
+                !validExportColorSpace(s.exportColorSpace)) {
+                return RenderStatus::InvalidArgument;
+            }
+            if (s.exportColorSpace != ExportColorSpace::sRGB) {
+                return RenderStatus::Unsupported;
+            }
             if (!s.validateSdr(validated)) {
                 return RenderStatus::InvalidArgument;
             }
@@ -665,6 +683,8 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
         state_->aiDenoiseBlend = candidate.aiDenoiseBlend;
         state_->aiDenoiseMode = candidate.aiDenoiseMode;
         state_->outputSharpening = candidate.outputSharpening;
+        state_->tiffCompression = candidate.tiffCompression;
+        state_->exportColorSpace = candidate.exportColorSpace;
         if (candidate.rasterInput && candidate.whiteBalanceMode == RenderWhiteBalanceMode::Relative) {
             state_->rasterRelativeWbActive = true;
             state_->rasterRelativeTemp = candidate.temperatureKelvin;
