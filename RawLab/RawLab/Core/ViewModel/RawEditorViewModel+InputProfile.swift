@@ -113,7 +113,8 @@ extension RawEditorViewModel {
                 switch result {
                 case .success(let info):
                     guard info.matchesRaw else {
-                        self.inputProfileError = CameraInputProfileStoreError.incompatible(info.errorCode).localizedMessage
+                        let code = info.rawErrorCode == .ok ? CameraInputProfileErrorCode.cameraModelMismatch : info.rawErrorCode
+                        self.inputProfileError = CameraInputProfileStoreError.incompatible(code).localizedMessage
                         return
                     }
                     let profile = CameraInputProfileSettings(
