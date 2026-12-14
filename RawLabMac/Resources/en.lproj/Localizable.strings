@@ -38,6 +38,9 @@
 "AI 降噪结果连续未就绪，请重试。" = "AI denoise results are still unavailable. Please retry.";
 "AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。" = "AI denoising requires an Apple Silicon GPU and macOS 14.4 or newer.";
 "AI 降噪（实验）" = "AI denoise (experimental)";
+"Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。" = "Adobe Enhanced Profile is converted into a LUT look based on RawLab neutral rendering (sRGB). Results may differ from Camera Raw / Lightroom.";
+"Adobe 点颜色编码格式不兼容，已忽略。" = "Adobe Point Color encoding is not compatible and was skipped.";
+"Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。" = "Adobe Camera Profile relies on proprietary rendering and is not mapped by RawLab.";
 "Agent 配方不支持 AI 降噪，请先关闭 AI 降噪。" = "Agent recipes do not support AI denoise. Turn off AI denoise first.";
 "Analog Pro 已激活" = "Analog Pro Active";
 "C-41 彩色负片" = "C-41 Color Negative";
@@ -58,6 +61,7 @@
 "DNG 已生成，但任务记录未更新，请先核对保存结果。" = "DNG Created, but the Task Record Was Not Updated. Verify the Saved File First.";
 "E-6 反转" = "E-6 Reversal";
 "E-6 彩色反转片" = "E-6 Color Reversal";
+"Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。" = "Companion slider parameters (crs:Parameters) inside the Enhanced Profile are not baked into the standalone LUT.";
 "Fuji" = "Fuji";
 "GPU 自动" = "GPU automatic";
 "GPU 自动会在硬件不可用或显存不足时自动回退至 CPU；强制 GPU 在失败时直接报错，不静默回退。" = "GPU automatic falls back to CPU when hardware or memory is unavailable; Force GPU fails explicitly instead of falling back silently.";
@@ -116,6 +120,13 @@
 "SDR 底图饱和度" = "SDR Base Saturation";
 "Vision3 电影卷" = "Vision3 Cinema";
 "X3F 显影" = "X3F rendering";
+"XMP 文件包含不受支持的 DTD 或实体声明，出于安全考虑已拒绝导入。" = "The XMP file contains an unsupported DTD or entity declaration and was rejected for security.";
+"XMP 文件格式无效或已损坏。" = "The XMP file is invalid or damaged.";
+"XMP 文件格式无效：%@" = "Invalid XMP file: %@";
+"XMP 文件结构嵌套或节点数量超出安全限制。" = "The XMP file exceeds nesting depth or node count limits.";
+"XMP 文件超出安全限制。" = "The XMP file exceeds security limits.";
+"XMP 文件超过 16 MiB 安全大小限制。" = "The XMP file exceeds the 16 MiB size limit.";
+"“%@”包含 %@ 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。" = "“%@” contains %@ mappable develop settings (crs:*), but no RGBTable or LookTable. You can import it into My Presets, completely detached from the original file.";
 "一键云端上传" = "Upload to Cloud";
 "三分网格" = "Rule of Thirds Grid";
 "三线性" = "Trilinear";
@@ -177,6 +188,7 @@
 "仅在暗角强度为负值时可用。" = "Available only when vignette intensity is negative.";
 "仅大类互斥（细项可多开）" = "Category Exclusive (Multi Sub-items)";
 "仅已修改" = "Modified only";
+"仅支持标准暗角样式（Style 1），已忽略此样式设置。" = "Only standard vignette style (Style 1) is supported; this style setting was skipped.";
 "仅用于已显影且基础风格匹配的照片，不能直接用于 RAW。" = "Only for rendered photos with the matching base style. Cannot be applied directly to RAW.";
 "仅用于本次导出，保留各照片原有调整" = "For This Export Only; Each Photo’s Existing Adjustments Are Preserved";
 "仍需假设：%@" = "Assumptions remain: %@";
@@ -297,6 +309,7 @@
 "前往下载 %@" = "Download %@";
 "加入选片集合" = "Add to Photo Selection";
 "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感" = "California sunlight blended with Japanese film, diffused urban gold and clear warm glow";
+"包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。" = "Contains RAW-only white balance (Temperature/Tint), which cannot be applied to raster photos such as JPEG, PNG, or TIFF.";
 "包含几何或镜头调整。" = "Geometry or lens adjustments are included.";
 "化学边缘锐度 (Acutance)" = "Chemical Acutance";
 "匹配内嵌预览" = "Match embedded preview";
@@ -319,8 +332,10 @@
 "去紫边" = "Purple Defringe";
 "去绿边" = "Green Defringe";
 "去边" = "Defringe";
+"参数值格式无效或超出支持范围，已忽略。" = "Invalid or out-of-range value; skipped.";
 "参数或输出路径无效。" = "Invalid parameters or output path.";
 "参数曲线" = "Parametric Curve";
+"参数预设 XMP 文件" = "Parametric XMP Preset";
 "参考" = "Reference";
 "参考 · %@" = "Reference · %@";
 "参考图" = "Reference image";
@@ -360,6 +375,7 @@
 "含免费" = "Free Included";
 "启用黑白" = "Enable B&W";
 "吸管取样" = "Eyedropper Sample";
+"命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Named white balance presets cannot be converted directly to Kelvin/Tint and were skipped.";
 "四面体" = "Tetrahedral";
 "回到迁移前" = "Restore original settings";
 "圆度" = "Roundness";
@@ -428,11 +444,18 @@
 "对焦点不可用：暂不支持该机型的对焦点格式" = "Focus Point Unavailable: Unsupported Camera Format";
 "对焦点已位于裁切区域外" = "Focus Point Outside Crop Area";
 "对照参考图（可选）" = "Compare with a reference image (optional)";
+"导入 Enhanced Profile 外观" = "Import Enhanced Profile Look";
+"导入 XMP 预设" = "Import XMP Preset";
+"导入 XMP 预设…" = "Import XMP Preset…";
+"导入到我的预设…" = "Import to My Presets…";
+"导入后将保存至 RawLab 外观库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。" = "Once imported, this look is stored in RawLab's library and completely detached from the source XMP file. No sidecar files are written next to the XMP or photos.";
+"导入后将保存至 RawLab 预设库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。" = "Once imported, this preset is stored in RawLab's preset library and completely detached from the source XMP file. No sidecar files are written next to the XMP or photos.";
 "导入外观" = "Import Look";
 "导入外观…" = "Import Look…";
 "导入相机配置…" = "Import camera profile…";
 "导入结果" = "Import results";
 "导入调整参数 JSON…" = "Import Adjustments JSON…";
+"导入预设" = "Import Preset";
 "导出" = "Export";
 "导出 %@ 张" = "Export Photos (%@)";
 "导出 16 位 PNG…" = "Export 16-bit PNG…";
@@ -474,6 +497,7 @@
 "尚未选择照片" = "No Photos Selected";
 "局部" = "Local";
 "局部蒙版" = "Local Masks";
+"局部蒙版、AI 选区或污点修复不参与 XMP 预设导入。" = "Local masks, AI selections, and spot healing are not mapped during XMP preset import.";
 "局部调整" = "Local Adjustments";
 "屏幕容量 %@ EV" = "Display Headroom %@ EV";
 "展开%@组" = "Expand %@ group";
@@ -511,6 +535,7 @@
 "已应用 AI 降噪；曝光和外观调整复用结果。" = "AI denoise applied. Exposure and look adjustments reuse the result.";
 "已应用调色快照" = "Applied Edit Snapshot";
 "已开启" = "On";
+"已忽略 / 不支持项（%@ 项）" = "Skipped / Unsupported Items (%@)";
 "已忽略旧版 RAW 降噪（FBDD）" = "Legacy RAW denoise (FBDD) ignored";
 "已忽略渲染后 RGB 降噪" = "Post-render RGB denoise ignored";
 "已忽略目标不支持的普通降噪设置" = "Standard denoise settings unsupported by the target were ignored";
@@ -535,6 +560,7 @@
 "已自动升级，原设置已保留。" = "Updated automatically. Original settings are saved.";
 "已调整" = "Adjusted";
 "已跳过" = "Skipped";
+"已近似映射项（%@ 项）" = "Approximately Mapped Items (%@)";
 "已选" = "Selected";
 "已选 %@ 张" = "%@ selected";
 "已选 %@ 项" = "%@ selected";
@@ -748,6 +774,7 @@
 "无法识别原始照片，调整尚未保存。" = "Unable to Identify the Original Photo; Adjustments Were Not Saved.";
 "无法读取 HDR 相机配置，或配置与当前相机不匹配。" = "The HDR camera profile could not be read or does not match this camera.";
 "无法读取 X3F 显影模式：%@" = "Unable to read X3F rendering mode: %@";
+"无法读取 XMP 文件。" = "Unable to read the XMP file.";
 "无法读取上次批量任务：%@" = "Unable to read last batch task: %@";
 "无法读取基础曝光" = "Unable to read base exposure";
 "无法读取外观文件。" = "Unable to read the look file.";
@@ -769,6 +796,7 @@
 "日系通透水光肌，空气感透明青蓝，暗部大面积展开与柔润高光" = "Japanese luminous skin, airy transparent blue-cyan, open shadows and soft highlights";
 "日系青空 · 高调日光" = "Japanese blue sky · high-key daylight";
 "旧版 FBDD" = "Legacy FBDD";
+"旧版处理流程（PV2003 / PV2010）参数不支持映射。" = "Legacy Process Version (PV2003 / PV2010) parameters are not supported.";
 "旧版色度降噪" = "Legacy Chroma Noise Reduction";
 "旧版降噪" = "Legacy noise reduction";
 "旧版：%@" = "Legacy: %@";
@@ -792,6 +820,7 @@
 "普通降噪参数已保留，关闭 AI 降噪即可恢复。" = "Standard denoise settings are retained. Turn off AI denoise to restore them.";
 "智能修图助手（v0.18 预留）" = "Smart Editing Assistant (Reserved for v0.18)";
 "智能助手" = "Smart Assistant";
+"暂不支持导入此 XMP 文件。" = "Importing this XMP file is not supported.";
 "暂无可导出的错误日志。" = "There is no error log to export.";
 "暂无局部蒙版图层。点击「新建蒙版」添加线性渐变、径向渐变、画笔或范围蒙版。" = "No mask layers yet. Click “New Mask” to add a linear gradient, radial gradient, brush, or range mask.";
 "暂无快照" = "No Snapshots";
@@ -831,6 +860,7 @@
 "未匹配镜头，请手动选择" = "No Lens Match; Choose Manually";
 "未发现适用于此 Mac 的新版本" = "No new version found for this Mac";
 "未变化" = "Unchanged";
+"未命名 XMP" = "Untitled XMP";
 "未处理" = "Not Processed";
 "未应用 LUT" = "LUT not applied";
 "未打开照片" = "No Photo Open";
@@ -934,9 +964,14 @@
 "正在读取镜头信息…" = "Reading Lens Information…";
 "正在预览镜头校正…" = "Previewing Lens Correction…";
 "正常显影" = "Normal rendering";
+"此 Adobe Camera Raw XMP 标签暂不支持映射。" = "This Adobe Camera Raw XMP tag is not mapped.";
 "此 LUT 缺少完整颜色说明。请确认处理方式；导入后会标记为兼容模式，效果尚未验证。" = "This LUT lacks complete color information. Confirm how to apply it. It will be marked as compatible, with an unverified appearance.";
 "此 RAW 无法解析拍摄白平衡，不能应用配方色调。" = "This RAW’s as-shot white balance could not be parsed; the recipe tint cannot be applied.";
 "此 X3F 显影模式不支持 AI 降噪。" = "AI denoising is not supported in this X3F rendering mode.";
+"此 XMP 文件不含嵌入 LUT 查找表（RGBTable / LookTable）。" = "This XMP file does not contain an embedded LUT table (RGBTable / LookTable).";
+"此 XMP 文件为 Enhanced Profile（含 LUT 查找表），请通过「外观 → 导入外观」导入。" = "This XMP file is an Enhanced Profile with an embedded LUT. Please import it via Looks → Import Look.";
+"此 XMP 文件为参数预设，不含 LUT 查找表" = "This XMP file is a parametric preset without a LUT table";
+"此 XMP 文件没有可导入的调整参数。" = "This XMP file contains no mappable adjustment parameters.";
 "此像素不可取样。" = "This pixel cannot be sampled.";
 "此图层暂无组件。使用 +、−、∩ 添加蒙版组件。" = "No components in this layer. Use +, −, or ∩ to add a mask component.";
 "此外观已不在外观库中。" = "This look is no longer in the look library.";
@@ -980,7 +1015,9 @@
 "没有可处理目标，请重新选择照片。" = "No photos remain to process. Select photos again.";
 "没有可复制的调整，请选择其他范围。" = "No adjustments to copy. Choose a different scope.";
 "没有可导出的照片。请取消部分跳过，或返回集合重新选择。" = "No photos to export. Unskip some photos or return to the collection to select again.";
+"没有可映射的调整参数。" = "No mappable adjustment parameters.";
 "没有批量任务" = "No Batch Task";
+"没有被忽略或不支持的项。" = "No skipped or unsupported items.";
 "油润复古 · 城市胶片" = "Rich vintage · urban film";
 "洋红" = "Magenta";
 "洋红 (M)" = "Magenta (M)";
@@ -1072,6 +1109,7 @@
 "直方图" = "Histogram";
 "相对" = "Relative";
 "相对白平衡" = "Relative White Balance";
+"相对白平衡增量不参与 XMP 预设导入。" = "Relative white balance offsets are not mapped during XMP preset import.";
 "相机校准" = "Camera Calibration";
 "相机白平衡（按目标照片）" = "Camera white balance (per target photo)";
 "省略自动黑位" = "Omit automatic black rendering";
@@ -1148,6 +1186,7 @@
 "缩小" = "Zoom out";
 "缩放" = "Zoom";
 "缩放与显示" = "Zoom and display";
+"缺少完整色温信息，无法建立自定义白平衡。" = "Incomplete white balance metadata; custom Kelvin white balance could not be established.";
 "缺少拍摄时白平衡数据，无法保留配方效果。" = "As-shot white balance data is missing, so the recipe's appearance cannot be preserved.";
 "羽化" = "Feather";
 "肤色色相放大" = "Skin Hue Amplification";
@@ -1175,6 +1214,7 @@
 "自动（按目标照片）" = "Automatic (per target photo)";
 "自定义" = "Custom";
 "自由" = "Free";
+"自适应或专有 Adobe 参数无法映射，已忽略。" = "Adaptive or proprietary Adobe parameters cannot be mapped and were skipped.";
 "致密城市肌理，硬朗大S曲线，浓郁橙青与紫金冷暖对撞" = "Dense urban texture, bold S-curve, saturated orange-cyan and purple-gold clash";
 "色度降噪" = "Chroma noise reduction";
 "色彩" = "Color";
@@ -1189,6 +1229,7 @@
 "色相范围" = "Hue Range";
 "色相：向相邻颜色偏移。" = "Hue: shift toward neighboring colors.";
 "色调" = "Tint";
+"色调曲线已近似调整（超过 33 点重采样或非单调过冲钳制）。" = "Tone curve was approximately adjusted (resampled to 33 points or clamped for monotonicity).";
 "色调曲线（JSON）" = "Tone curve (JSON)";
 "苍茫雪山与森林雾气，去除数码刺眼生绿，苔原冷绿与柔和暖金交织" = "Vast snowy mountains and forest mist, removing harsh digital greens; tundra cool greens blend with soft warm gold";
 "英国乡村秋日油画风，厚重大地色，枯草金黄与深林墨绿交织" = "British countryside autumn oil-painting look, rich earth tones, golden dry grass and deep forest green";
@@ -1222,6 +1263,7 @@
 "裁切左上角" = "Crop Top-Left Corner";
 "裁切左下角" = "Crop Bottom-Left Corner";
 "裁切左边" = "Crop left";
+"裁切或透视等几何参数不随 XMP 预设迁移。" = "Geometry settings such as crop and perspective are not transferred with XMP presets.";
 "裁切选区" = "Crop Selection";
 "裁切高度" = "Crop height";
 "裁边 %@%%" = "Crop %@%%";
@@ -1291,6 +1333,7 @@
 "跳过以上目标后重试" = "Skip Listed Photos and Retry";
 "跳过本次导出" = "Skip this export";
 "跳过此版本" = "Skip this version";
+"转换 XMP 文件时发生错误。" = "An error occurred while converting the XMP file.";
 "软件更新" = "Software Update";
 "软件更新…" = "Software Update…";
 "轻度" = "Mild";
@@ -1411,6 +1454,7 @@
 "镜头校正已关闭" = "Lens Correction Off";
 "镜头畸变和横向色差校正" = "Lens Distortion and Lateral Chromatic Aberration Correction";
 "镜头配置" = "Lens Profiles";
+"镜头配置文件或 Adobe 降噪参数不参与 XMP 预设导入。" = "Lens profile and Adobe noise-reduction parameters are not mapped during XMP preset import.";
 "长边" = "Long edge";
 "长边 %@ px" = "Long Edge %@ px";
 "问题简述（选填，勿填个人隐私）" = "Brief issue note (optional, omit personal info)";

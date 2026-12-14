@@ -6,6 +6,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 typealias MacDCPOptionsPrompt = (URL, DCPCompilerError, @escaping (DCPImportOptions?) -> Void) -> Void
+typealias MacXmpLookPrompt = (URL, XmpEnhancedProfileConversion, @escaping (Bool) -> Void) -> Void
+typealias MacXmpParametricRoutePrompt = (URL, XmpInspectionResult, @escaping (Bool) -> Void) -> Void
 
 extension EditorModel {
     func editState(settings: Adjustments) -> MacPhotoEditState {
@@ -1157,7 +1159,7 @@ extension EditorModel {
         guard !lookLibraryBusy, !exporting, geometryDraft == nil else { return }
         let panel = NSOpenPanel()
         panel.title = L10n.text("导入外观")
-        panel.allowedContentTypes = ["cube", "vlt", "rlook", "dcp"].map { UTType(filenameExtension: $0) ?? .data }
+        panel.allowedContentTypes = ["cube", "vlt", "rlook", "dcp", "xmp"].map { UTType(filenameExtension: $0) ?? .data }
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
         if panel.runModal() == .OK {
@@ -1169,9 +1171,17 @@ extension EditorModel {
         importLooks([url], dcpOptionsPrompt: dcpOptionsPrompt())
     }
 
-    func importLooks(_ urls: [URL], dcpOptionsPrompt: MacDCPOptionsPrompt? = nil) {
+    func importLooks(
+        _ urls: [URL],
+        dcpOptionsPrompt: MacDCPOptionsPrompt? = nil,
+        xmpLookPrompt: MacXmpLookPrompt? = nil,
+        xmpParametricRoutePrompt: MacXmpParametricRoutePrompt? = nil
+    ) {
         guard !urls.isEmpty else { return }
         let previewPhoto = file.map { LUTPreviewSource(localURL: $0) }
+        let resolveXmpLookPrompt = xmpLookPrompt ?? defaultXmpLookPrompt()
+        let resolveXmpParametricPrompt = xmpParametricRoutePrompt ?? defaultXmpParametricRoutePrompt()
+        var routedPresetDraft: XmpPresetImportDraft?
         changeLookLibrary { library in
             var selectedID: String?
             var imported = 0
@@ -1180,6 +1190,42 @@ extension EditorModel {
                 do {
                     let access = url.startAccessingSecurityScopedResource()
                     defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    if url.pathExtension.lowercased() == "xmp" {
+                        let backend = RawLabCoreBackends.xmpImport
+                        let inspection = try (backend?.inspectFile(at: url) ?? XmpImportNative.inspect(fileAt: url))
+                        switch inspection.report.kind {
+                        case .enhancedProfile:
+                            let conversion = try (backend?.convertEnhancedProfileFile(at: url) ?? XmpImportNative.convertEnhancedProfile(fileAt: url))
+                            let completion = DispatchSemaphore(value: 0)
+                            var confirmed = false
+                            resolveXmpLookPrompt(url, conversion) { accepted in
+                                confirmed = accepted
+                                completion.signal()
+                            }
+                            completion.wait()
+                            guard confirmed else { continue }
+                            selectedID = try library.importEnhancedProfileXmp(from: url, conversion: conversion).id
+                            imported += 1
+                        case .parametricPreset:
+                            guard inspection.report.presetPayload != nil else {
+                                throw XmpImportError.nothingMappable
+                            }
+                            let completion = DispatchSemaphore(value: 0)
+                            var routeToPresets = false
+                            resolveXmpParametricPrompt(url, inspection) { accepted in
+                                routeToPresets = accepted
+                                completion.signal()
+                            }
+                            completion.wait()
+                            if routeToPresets {
+                                routedPresetDraft = XmpPresetImportDraft(sourceURL: url, inspection: inspection)
+                            }
+                            continue
+                        case .unknown:
+                            throw XmpImportError.nothingMappable
+                        }
+                        continue
+                    }
                     do {
                         selectedID = try library.importLook(from: url).id
                     } catch {
@@ -1233,6 +1279,33 @@ extension EditorModel {
             let report = failures.isEmpty ? nil :
                 L10n.format("已导入 %@ 个外观，%@ 个文件导入失败：\n", String(describing: imported), String(describing: failures.count)) + failures.joined(separator: "\n")
             return (selectedID, report)
+        } onFinished: { [weak self] in
+            if let draft = routedPresetDraft {
+                self?.openXmpPresetImport(draft)
+            }
+        }
+    }
+
+    func openXmpPresetImport(_ draft: XmpPresetImportDraft) {
+        pendingXmpPresetImport = draft
+        if adjustmentSheet == nil {
+            requestAdjustmentSheet(.presets)
+        }
+    }
+
+    private func defaultXmpLookPrompt() -> MacXmpLookPrompt {
+        { source, conversion, finish in
+            DispatchQueue.main.async {
+                XmpLookImportDialog.presentEnhancedProfile(source: source, conversion: conversion, finish: finish)
+            }
+        }
+    }
+
+    private func defaultXmpParametricRoutePrompt() -> MacXmpParametricRoutePrompt {
+        { source, inspection, finish in
+            DispatchQueue.main.async {
+                XmpLookImportDialog.presentParametricRouting(source: source, inspection: inspection, finish: finish)
+            }
         }
     }
 
@@ -1279,7 +1352,10 @@ extension EditorModel {
         if alert.runModal() == .alertFirstButtonReturn { removeLook(id: id) }
     }
 
-    private func changeLookLibrary(_ operation: @escaping (LookLibrary) throws -> (selectedID: String?, report: String?)) {
+    private func changeLookLibrary(
+        _ operation: @escaping (LookLibrary) throws -> (selectedID: String?, report: String?),
+        onFinished: (() -> Void)? = nil
+    ) {
         guard !lookLibraryBusy, !exporting else { return }
         guard let library = lookLibrary else { error = LookLibraryError.invalidRegistry.localizedDescription; return }
         lookLibraryBusy = true
@@ -1317,6 +1393,7 @@ extension EditorModel {
                         self.schedule()
                     }
                     self.lookImportReport = change.report
+                    onFinished?()
                 }
             } catch {
                 DispatchQueue.main.async {

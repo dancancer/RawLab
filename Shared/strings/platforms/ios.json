@@ -105,6 +105,18 @@
       "formats": [],
       "source": "AI 降噪开启时不生效。"
     },
+    "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。": {
+      "formats": [],
+      "source": "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。"
+    },
+    "Adobe 点颜色编码格式不兼容，已忽略。": {
+      "formats": [],
+      "source": "Adobe 点颜色编码格式不兼容，已忽略。"
+    },
+    "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。": {
+      "formats": [],
+      "source": "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。"
+    },
     "Analog Pro 已激活": {
       "formats": [],
       "source": "Analog Pro 已激活"
@@ -176,6 +188,10 @@
     "E-6 彩色反转片": {
       "formats": [],
       "source": "E-6 彩色反转片"
+    },
+    "Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。": {
+      "formats": [],
+      "source": "Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。"
     },
     "Failed to load the selected photo.": {
       "formats": [],
@@ -441,6 +457,39 @@
       "formats": [],
       "source": "X3F 显影"
     },
+    "XMP 文件包含不受支持的 DTD 或实体声明，出于安全考虑已拒绝导入。": {
+      "formats": [],
+      "source": "XMP 文件包含不受支持的 DTD 或实体声明，出于安全考虑已拒绝导入。"
+    },
+    "XMP 文件格式无效或已损坏。": {
+      "formats": [],
+      "source": "XMP 文件格式无效或已损坏。"
+    },
+    "XMP 文件格式无效：%@": {
+      "formats": [
+        "%@"
+      ],
+      "source": "XMP 文件格式无效：{0}"
+    },
+    "XMP 文件结构嵌套或节点数量超出安全限制。": {
+      "formats": [],
+      "source": "XMP 文件结构嵌套或节点数量超出安全限制。"
+    },
+    "XMP 文件超出安全限制。": {
+      "formats": [],
+      "source": "XMP 文件超出安全限制。"
+    },
+    "XMP 文件超过 16 MiB 安全大小限制。": {
+      "formats": [],
+      "source": "XMP 文件超过 16 MiB 安全大小限制。"
+    },
+    "“%@”包含 %@ 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。": {
+      "formats": [
+        "%@",
+        "%@"
+      ],
+      "source": "“{0}”包含 {1} 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。"
+    },
     "一并导入 %@ 个日期未知的文件": {
       "formats": [
         "%@"
@@ -638,6 +687,10 @@
     "仅已修改": {
       "formats": [],
       "source": "仅已修改"
+    },
+    "仅支持标准暗角样式（Style 1），已忽略此样式设置。": {
+      "formats": [],
+      "source": "仅支持标准暗角样式（Style 1），已忽略此样式设置。"
     },
     "仅显示在本机用 RawLab 打开过的照片。": {
       "formats": [],
@@ -1138,6 +1191,10 @@
       "formats": [],
       "source": "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感"
     },
+    "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。": {
+      "formats": [],
+      "source": "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。"
+    },
     "包含几何或镜头调整。": {
       "formats": [],
       "source": "包含几何或镜头调整。"
@@ -1230,6 +1287,10 @@
       "formats": [],
       "source": "去雾"
     },
+    "参数值格式无效或超出支持范围，已忽略。": {
+      "formats": [],
+      "source": "参数值格式无效或超出支持范围，已忽略。"
+    },
     "参数或输出路径无效。": {
       "formats": [],
       "source": "参数或输出路径无效。"
@@ -1237,6 +1298,10 @@
     "参数曲线": {
       "formats": [],
       "source": "参数曲线"
+    },
+    "参数预设 XMP 文件": {
+      "formats": [],
+      "source": "参数预设 XMP 文件"
     },
     "参考": {
       "formats": [],
@@ -1401,6 +1466,10 @@
     "吸管取样": {
       "formats": [],
       "source": "吸管取样"
+    },
+    "命名白平衡预设无法直接换算为色温/色调，已忽略。": {
+      "formats": [],
+      "source": "命名白平衡预设无法直接换算为色温/色调，已忽略。"
     },
     "四分之一灵敏度": {
       "formats": [],
@@ -1710,6 +1779,30 @@
       ],
       "source": "导入 {0} 个文件"
     },
+    "导入 Enhanced Profile 外观": {
+      "formats": [],
+      "source": "导入 Enhanced Profile 外观"
+    },
+    "导入 XMP 预设": {
+      "formats": [],
+      "source": "导入 XMP 预设"
+    },
+    "导入 XMP 预设…": {
+      "formats": [],
+      "source": "导入 XMP 预设…"
+    },
+    "导入到我的预设…": {
+      "formats": [],
+      "source": "导入到我的预设…"
+    },
+    "导入后将保存至 RawLab 外观库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。": {
+      "formats": [],
+      "source": "导入后将保存至 RawLab 外观库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。"
+    },
+    "导入后将保存至 RawLab 预设库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。": {
+      "formats": [],
+      "source": "导入后将保存至 RawLab 预设库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。"
+    },
     "导入外观": {
       "formats": [],
       "source": "导入外观"
@@ -1749,6 +1842,10 @@
     "导入记录": {
       "formats": [],
       "source": "导入记录"
+    },
+    "导入预设": {
+      "formats": [],
+      "source": "导入预设"
     },
     "导出": {
       "formats": [],
@@ -1906,6 +2003,10 @@
       "formats": [],
       "source": "局部蒙版"
     },
+    "局部蒙版、AI 选区或污点修复不参与 XMP 预设导入。": {
+      "formats": [],
+      "source": "局部蒙版、AI 选区或污点修复不参与 XMP 预设导入。"
+    },
     "屏幕容量 %@ EV": {
       "formats": [
         "%@"
@@ -2051,6 +2152,12 @@
       "formats": [],
       "source": "已开启"
     },
+    "已忽略 / 不支持项（%@ 项）": {
+      "formats": [
+        "%@"
+      ],
+      "source": "已忽略 / 不支持项（{0} 项）"
+    },
     "已忽略旧版 RAW 降噪（FBDD）": {
       "formats": [],
       "source": "已忽略旧版 RAW 降噪（FBDD）"
@@ -2170,6 +2277,12 @@
     "已跳过": {
       "formats": [],
       "source": "已跳过"
+    },
+    "已近似映射项（%@ 项）": {
+      "formats": [
+        "%@"
+      ],
+      "source": "已近似映射项（{0} 项）"
     },
     "已连接 · 自动接收原件": {
       "formats": [],
@@ -3053,6 +3166,10 @@
       "formats": [],
       "source": "无法读取 HDR 相机配置，或配置与当前相机不匹配。"
     },
+    "无法读取 XMP 文件。": {
+      "formats": [],
+      "source": "无法读取 XMP 文件。"
+    },
     "无法读取上次批量任务：%@": {
       "formats": [
         "%@"
@@ -3149,6 +3266,10 @@
       "formats": [],
       "source": "旧版 FBDD"
     },
+    "旧版处理流程（PV2003 / PV2010）参数不支持映射。": {
+      "formats": [],
+      "source": "旧版处理流程（PV2003 / PV2010）参数不支持映射。"
+    },
     "旧版记录只有相册标识。确认当前照片与原来的照片一致后，可恢复旧调整。": {
       "formats": [],
       "source": "旧版记录只有相册标识。确认当前照片与原来的照片一致后，可恢复旧调整。"
@@ -3214,6 +3335,10 @@
     "智能助手": {
       "formats": [],
       "source": "智能助手"
+    },
+    "暂不支持导入此 XMP 文件。": {
+      "formats": [],
+      "source": "暂不支持导入此 XMP 文件。"
     },
     "暂停联机": {
       "formats": [],
@@ -3370,6 +3495,10 @@
     "未变化": {
       "formats": [],
       "source": "未变化"
+    },
+    "未命名 XMP": {
+      "formats": [],
+      "source": "未命名 XMP"
     },
     "未在当前 Wi-Fi 发现相机。请先在系统 Wi-Fi 设置连接相机热点，再返回继续。": {
       "formats": [],
@@ -3726,6 +3855,10 @@
       "formats": [],
       "source": "正常显影"
     },
+    "此 Adobe Camera Raw XMP 标签暂不支持映射。": {
+      "formats": [],
+      "source": "此 Adobe Camera Raw XMP 标签暂不支持映射。"
+    },
     "此 JPEG 含 HDR 增益图。请选择原样保存以保留 HDR。": {
       "formats": [],
       "source": "此 JPEG 含 HDR 增益图。请选择原样保存以保留 HDR。"
@@ -3737,6 +3870,22 @@
     "此 RAW 无法解析拍摄白平衡，不能应用配方色调。": {
       "formats": [],
       "source": "此 RAW 无法解析拍摄白平衡，不能应用配方色调。"
+    },
+    "此 XMP 文件不含嵌入 LUT 查找表（RGBTable / LookTable）。": {
+      "formats": [],
+      "source": "此 XMP 文件不含嵌入 LUT 查找表（RGBTable / LookTable）。"
+    },
+    "此 XMP 文件为 Enhanced Profile（含 LUT 查找表），请通过「外观 → 导入外观」导入。": {
+      "formats": [],
+      "source": "此 XMP 文件为 Enhanced Profile（含 LUT 查找表），请通过「外观 → 导入外观」导入。"
+    },
+    "此 XMP 文件为参数预设，不含 LUT 查找表": {
+      "formats": [],
+      "source": "此 XMP 文件为参数预设，不含 LUT 查找表"
+    },
+    "此 XMP 文件没有可导入的调整参数。": {
+      "formats": [],
+      "source": "此 XMP 文件没有可导入的调整参数。"
     },
     "此像素不可取样。": {
       "formats": [],
@@ -3884,6 +4033,10 @@
       "formats": [],
       "source": "没有可复制的调整，请选择其他范围。"
     },
+    "没有可映射的调整参数。": {
+      "formats": [],
+      "source": "没有可映射的调整参数。"
+    },
     "没有找到相机。请保持相机处于等待连接画面。": {
       "formats": [],
       "source": "没有找到相机。请保持相机处于等待连接画面。"
@@ -3899,6 +4052,10 @@
     "没有符合筛选的照片": {
       "formats": [],
       "source": "没有符合筛选的照片"
+    },
+    "没有被忽略或不支持的项。": {
+      "formats": [],
+      "source": "没有被忽略或不支持的项。"
     },
     "油润复古 · 城市胶片": {
       "formats": [],
@@ -4249,6 +4406,10 @@
     "相对白平衡": {
       "formats": [],
       "source": "相对白平衡"
+    },
+    "相对白平衡增量不参与 XMP 预设导入。": {
+      "formats": [],
+      "source": "相对白平衡增量不参与 XMP 预设导入。"
     },
     "相机": {
       "formats": [],
@@ -4602,6 +4763,10 @@
       "formats": [],
       "source": "缩放与显示"
     },
+    "缺少完整色温信息，无法建立自定义白平衡。": {
+      "formats": [],
+      "source": "缺少完整色温信息，无法建立自定义白平衡。"
+    },
     "缺少拍摄时白平衡数据，无法保留配方效果。": {
       "formats": [],
       "source": "缺少拍摄时白平衡数据，无法保留配方效果。"
@@ -4704,6 +4869,10 @@
       "formats": [],
       "source": "自由"
     },
+    "自适应或专有 Adobe 参数无法映射，已忽略。": {
+      "formats": [],
+      "source": "自适应或专有 Adobe 参数无法映射，已忽略。"
+    },
     "致密城市肌理，硬朗大S曲线，浓郁橙青与紫金冷暖对撞": {
       "formats": [],
       "source": "致密城市肌理，硬朗大S曲线，浓郁橙青与紫金冷暖对撞"
@@ -4763,6 +4932,10 @@
     "色调偏移": {
       "formats": [],
       "source": "色调偏移"
+    },
+    "色调曲线已近似调整（超过 33 点重采样或非单调过冲钳制）。": {
+      "formats": [],
+      "source": "色调曲线已近似调整（超过 33 点重采样或非单调过冲钳制）。"
     },
     "色调曲线（JSON）": {
       "formats": [],
@@ -4889,6 +5062,10 @@
     "裁切左边": {
       "formats": [],
       "source": "裁切左边"
+    },
+    "裁切或透视等几何参数不随 XMP 预设迁移。": {
+      "formats": [],
+      "source": "裁切或透视等几何参数不随 XMP 预设迁移。"
     },
     "裁切选区": {
       "formats": [],
@@ -5187,6 +5364,10 @@
     "跳过以上目标后重试": {
       "formats": [],
       "source": "跳过以上目标后重试"
+    },
+    "转换 XMP 文件时发生错误。": {
+      "formats": [],
+      "source": "转换 XMP 文件时发生错误。"
     },
     "轻度": {
       "formats": [],
@@ -5692,6 +5873,10 @@
     "镜头配置": {
       "formats": [],
       "source": "镜头配置"
+    },
+    "镜头配置文件或 Adobe 降噪参数不参与 XMP 预设导入。": {
+      "formats": [],
+      "source": "镜头配置文件或 Adobe 降噪参数不参与 XMP 预设导入。"
     },
     "长边": {
       "formats": [],

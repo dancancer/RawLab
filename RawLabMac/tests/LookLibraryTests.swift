@@ -387,6 +387,17 @@ struct LookLibraryTests {
         rejects("failed DCP index installation rolls back converted bytes") { _ = try rollback.importLook(from: dcpSource) }
         check(try manager.contentsOfDirectory(atPath: rollbackDirectory.path) == ["registry.json"], "DCP index failure leaves no converted file behind")
 
+        // XMP Enhanced Profile confirmed import & preserved .cube guard
+        let xmpSource = root.appendingPathComponent("EnhancedLook.xmp")
+        let xmpHeader = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\" crs:Name=\"Test XMP\"/></rdf:RDF></x:xmpmeta>"
+        try xmpHeader.write(to: xmpSource, atomically: true, encoding: .utf8)
+        rejects("unconfirmed XMP Enhanced Profile call is rejected") {
+            _ = try dcpLibrary.importEnhancedProfileXmp(from: xmpSource, confirmed: false)
+        }
+        rejects("parametric-only XMP cannot enter LookLibrary via importLook") {
+            _ = try dcpLibrary.importLook(from: xmpSource)
+        }
+
         if failures != 0 { exit(1) }
     }
 }
