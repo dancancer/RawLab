@@ -42,7 +42,6 @@
 "DNG 只能保存到文件" = "DNG Can Only Be Saved to Files";
 "DNG 已执行内嵌 Stage3 处理，未叠加校正" = "Embedded DNG Stage 3 Already Applied; Additional Correction Skipped";
 "DNG 已生成，但任务记录未更新，请先核对保存结果。" = "DNG Created, but the Task Record Was Not Updated. Verify the Saved File First.";
-"Deflate (ZIP)" = "Deflate (ZIP)";
 "Display P3" = "Display P3";
 "E-6 彩色反转片" = "E-6 Color Reversal";
 "Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。" = "Companion slider parameters (crs:Parameters) inside the Enhanced Profile are not baked into the standalone LUT.";
@@ -83,7 +82,6 @@
 "LUT 缺少输入或输出颜色信息，未导入。请提供作者的颜色说明。" = "The LUT is missing input or output color information and was not imported. Provide the author’s color specification.";
 "LUT 缺少颜色配置的参考依据，未导入。请提供来源和使用条件。" = "The LUT has no reference for its color configuration and was not imported. Provide the source and usage conditions.";
 "LUT 颜色说明无效或互相冲突，未导入。请核对来源。" = "The LUT’s color specifications are invalid or conflicting. It was not imported. Check the source.";
-"LZW" = "LZW";
 "No image loaded." = "No Image Loaded.";
 "Pro 已激活" = "Pro Active";
 "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。" = "Pro presets include real-time full-frame preview; exporting requires an offline RawLab Analog Pro license.";
@@ -784,6 +782,7 @@
 "日志体积超出云端单次上限，请使用「保存到设备」导出诊断包。" = "The log exceeds the single-upload size limit. Use Save to Device to export the diagnostic package.";
 "日系通透水光肌，空气感透明青蓝，暗部大面积展开与柔润高光" = "Japanese luminous skin, airy transparent blue-cyan, open shadows and soft highlights";
 "日系青空 · 高调日光" = "Japanese blue sky · high-key daylight";
+"旧版" = "Legacy";
 "旧版 FBDD" = "Legacy FBDD";
 "旧版处理流程（PV2003 / PV2010）参数不支持映射。" = "Legacy Process Version (PV2003 / PV2010) parameters are not supported.";
 "旧版记录只有相册标识。确认当前照片与原来的照片一致后，可恢复旧调整。" = "The older edit was saved using only the Photos identifier. Restore it if this is the same original photo.";

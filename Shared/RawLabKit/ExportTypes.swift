@@ -108,8 +108,8 @@ public enum TiffCompression: String, CaseIterable, Codable, Identifiable, Equata
 
     public var title: String {
         switch self {
-        case .deflate: return L10n.text("Deflate (ZIP)")
-        case .lzw: return L10n.text("LZW")
+        case .deflate: return L10n.text("默认")
+        case .lzw: return L10n.text("旧版")
         }
     }
 }

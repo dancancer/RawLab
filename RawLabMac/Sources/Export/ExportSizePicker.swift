@@ -42,6 +42,7 @@ struct TiffCompressionPicker: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .id(localizationLocale.identifier)
+            .help(L10n.text("默认使用 Deflate (ZIP) 无损压缩；旧版使用 LZW 压缩以兼容旧软件。"))
             .accessibilityIdentifier("export.tiffCompression")
         }
     }

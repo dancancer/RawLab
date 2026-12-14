@@ -297,10 +297,6 @@
       "formats": [],
       "source": "DNG 已生成，但任务记录未更新，请先核对保存结果。"
     },
-    "Deflate (ZIP)": {
-      "formats": [],
-      "source": "Deflate (ZIP)"
-    },
     "Display P3": {
       "formats": [],
       "source": "Display P3"
@@ -470,10 +466,6 @@
     "LUT 颜色说明无效或互相冲突，未导入。请核对来源。": {
       "formats": [],
       "source": "LUT 颜色说明无效或互相冲突，未导入。请核对来源。"
-    },
-    "LZW": {
-      "formats": [],
-      "source": "LZW"
     },
     "Mac 需要同架构、已签名并公证的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。": {
       "formats": [],
@@ -3458,6 +3450,10 @@
     "日系青空 · 高调日光": {
       "formats": [],
       "source": "日系青空 · 高调日光"
+    },
+    "旧版": {
+      "formats": [],
+      "source": "旧版"
     },
     "旧版 FBDD": {
       "formats": [],
@@ -6581,6 +6577,14 @@
       "formats": [],
       "source": "黑色 (K)"
     },
+    "默认": {
+      "formats": [],
+      "source": "默认"
+    },
+    "默认使用 Deflate (ZIP) 无损压缩；旧版使用 LZW 压缩以兼容旧软件。": {
+      "formats": [],
+      "source": "默认使用 Deflate (ZIP) 无损压缩；旧版使用 LZW 压缩以兼容旧软件。"
+    },
     "默认值：%@；范围：%@ 至 %@；步进：%@。": {
       "formats": [
         "%@",
@@ -8484,6 +8488,14 @@
       "fr": "Niveau de noir {0}",
       "ja": "黒レベル {0}",
       "zh-Hans": "黑位 {0}"
+    },
+    "默认使用 Deflate (ZIP) 无损压缩；旧版使用 LZW 压缩以兼容旧软件。": {
+      "de": "Standard nutzt verlustfreies Deflate (ZIP); Legacy nutzt LZW für ältere Software.",
+      "en": "Default uses lossless Deflate (ZIP); Legacy uses LZW compression for older apps.",
+      "es": "Predeterminado usa Deflate (ZIP) sin pérdida; Heredado usa compresión LZW para software antiguo.",
+      "fr": "Par défaut utilise Deflate (ZIP) sans perte ; Ancien utilise LZW pour les logiciels plus anciens.",
+      "ja": "デフォルトは可逆の Deflate (ZIP)、旧版は旧ソフト互換の LZW 圧縮を使用します。",
+      "zh-Hans": "默认使用 Deflate (ZIP) 无损压缩；旧版使用 LZW 压缩以兼容旧软件。"
     }
   }
 }

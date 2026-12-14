@@ -41,12 +41,30 @@ final class TiffAndColorSpaceTests: XCTestCase {
         XCTAssertEqual(ExportFormat.forOutput(URL(fileURLWithPath: "/tmp/a.tif")), .tiff)
         XCTAssertEqual(ExportFormat.forOutput(URL(fileURLWithPath: "/tmp/a.TIFF")), .tiff)
 
+        XCTAssertEqual(TiffCompression.deflate.rawValue, "deflate")
+        XCTAssertEqual(TiffCompression.lzw.rawValue, "lzw")
         XCTAssertEqual(TiffCompression.deflate.coreCode, 0)
         XCTAssertEqual(TiffCompression.lzw.coreCode, 1)
         XCTAssertEqual(TiffCompression(coreCode: 0), .deflate)
         XCTAssertEqual(TiffCompression(coreCode: 1), .lzw)
-        XCTAssertFalse(TiffCompression.deflate.title.isEmpty)
-        XCTAssertFalse(TiffCompression.lzw.title.isEmpty)
+        XCTAssertEqual(TiffCompression.deflate.title, L10n.text("默认"))
+        XCTAssertEqual(TiffCompression.lzw.title, L10n.text("旧版"))
+
+        let resourceRoot = RawLabKitTestSupport.repoRoot.appendingPathComponent("RawLabMac/Resources")
+        let expectedLabels: [(String, String, String)] = [
+            ("zh-Hans", "默认", "旧版"),
+            ("en", "Default", "Legacy"),
+            ("de", "Standard", "Legacy"),
+            ("fr", "Par défaut", "Ancien"),
+            ("ja", "デフォルト", "旧版"),
+            ("es", "Predeterminado", "Heredado"),
+        ]
+        for (lang, expectedDeflate, expectedLzw) in expectedLabels {
+            let stringsURL = resourceRoot.appendingPathComponent("\(lang).lproj/Localizable.strings")
+            let dict = NSDictionary(contentsOf: stringsURL) as? [String: String]
+            XCTAssertEqual(dict?["默认"], expectedDeflate, "\(lang) deflate display label")
+            XCTAssertEqual(dict?["旧版"], expectedLzw, "\(lang) lzw display label")
+        }
 
         XCTAssertEqual(ExportColorSpace.sRGB.coreCode, 0)
         XCTAssertEqual(ExportColorSpace.displayP3.coreCode, 1)
