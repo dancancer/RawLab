@@ -30,6 +30,30 @@ struct DCPImportOptionsPresentation: Identifiable {
     }
 }
 
+struct XmpLookImportPresentation: Identifiable {
+    let id: UUID
+    let source: URL
+    let conversion: XmpEnhancedProfileConversion
+
+    init(id: UUID = UUID(), source: URL, conversion: XmpEnhancedProfileConversion) {
+        self.id = id
+        self.source = source
+        self.conversion = conversion
+    }
+}
+
+struct XmpParametricRoutePresentation: Identifiable {
+    let id: UUID
+    let source: URL
+    let inspection: XmpInspectionResult
+
+    init(id: UUID = UUID(), source: URL, inspection: XmpInspectionResult) {
+        self.id = id
+        self.source = source
+        self.inspection = inspection
+    }
+}
+
 struct ContentView: View {
     @Environment(\.locale) var localizationLocale
     @AppStorage(L10n.preferenceKey) var languagePreference = AppLanguage.system.rawValue
@@ -252,6 +276,36 @@ struct ContentView: View {
             IOSDCPImportOptionsView(source: pending.source, reason: pending.reason) { options in
                 coordinator.confirmedDCPImportOptions = options
                 coordinator.pendingDCPImportOptions = nil
+            }
+        }
+        .sheet(item: Binding<XmpLookImportPresentation?>(
+            get: { coordinator.pendingXmpLookImport.flatMap { $0.value as? XmpLookImportPresentation } },
+            set: { coordinator.pendingXmpLookImport = $0.map { EditorOpaquePresentation(value: $0) } }
+        ), onDismiss: {
+            let completion = coordinator.xmpLookImportCompletion as? (Bool) -> Void
+            let confirmed = coordinator.confirmedXmpLookImport ?? false
+            coordinator.xmpLookImportCompletion = nil
+            coordinator.confirmedXmpLookImport = nil
+            completion?(confirmed)
+        }) { pending in
+            IOSXmpEnhancedProfileImportView(source: pending.source, conversion: pending.conversion) { accepted in
+                coordinator.confirmedXmpLookImport = accepted
+                coordinator.pendingXmpLookImport = nil
+            }
+        }
+        .sheet(item: Binding<XmpParametricRoutePresentation?>(
+            get: { coordinator.pendingXmpParametricRoute.flatMap { $0.value as? XmpParametricRoutePresentation } },
+            set: { coordinator.pendingXmpParametricRoute = $0.map { EditorOpaquePresentation(value: $0) } }
+        ), onDismiss: {
+            let completion = coordinator.xmpParametricRouteCompletion as? (Bool) -> Void
+            let confirmed = coordinator.confirmedXmpParametricRoute ?? false
+            coordinator.xmpParametricRouteCompletion = nil
+            coordinator.confirmedXmpParametricRoute = nil
+            completion?(confirmed)
+        }) { pending in
+            IOSXmpParametricLookRoutingView(source: pending.source, inspection: pending.inspection) { routeToPresets in
+                coordinator.confirmedXmpParametricRoute = routeToPresets
+                coordinator.pendingXmpParametricRoute = nil
             }
         }
         .alert(L10n.text("重命名外观"), isPresented: $coordinator.showingLookRename) {
@@ -511,8 +565,15 @@ struct ContentView: View {
         .sheet(item: $coordinator.adjustmentSheet, onDismiss: finishAdjustmentSheet) { kind in
             switch kind {
             case .presets, .presetSave:
-                IOSAdjustmentPresetView(model: viewModel, settings: settings, initialSave: kind == .presetSave,
-                    requestPhotoAction: queuePresetAction)
+                IOSAdjustmentPresetView(
+                    model: viewModel,
+                    settings: settings,
+                    initialSave: kind == .presetSave,
+                    initialXmpImport: coordinator.pendingXmpPresetImport,
+                    onConsumeInitialXmpImport: { coordinator.pendingXmpPresetImport = nil },
+                    onLibraryChanged: { coordinator.presetLibraryRevision = UUID() },
+                    requestPhotoAction: queuePresetAction
+                )
             case .presetApply:
                 if let applyingPreset = coordinator.applyingPreset {
                     IOSAdjustmentTransferView(model: viewModel, kind: .paste, settings: settings, preset: applyingPreset)

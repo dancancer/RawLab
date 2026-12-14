@@ -233,6 +233,87 @@ internal sealed class LookLibrary
         }
     }
 
+    // 显式确认后导入 Adobe Enhanced Profile（.xmp -> 已转换 .cube，强制 CompatibilityMode=8 / AppearanceUnverified=true）。
+    // 保留 .cube/.vlt 对未确认 #RawLabCompatibility: 的拒绝守卫；绝不在源 .xmp 或照片旁写 sidecar。
+    internal ManagedLook ImportEnhancedProfileXmp(
+        string source,
+        XmpEnhancedProfileConversion? conversion = null,
+        bool confirmed = true)
+    {
+        if (!confirmed)
+            throw new LookLibraryException(LookLibraryError.MissingReference);
+
+        var fullSource = Path.GetFullPath(source);
+        if (!Path.GetExtension(fullSource).Equals(".xmp", StringComparison.OrdinalIgnoreCase))
+            throw new LookLibraryException(LookLibraryError.InvalidLook);
+        if (!File.Exists(fullSource) || (File.GetAttributes(fullSource) & FileAttributes.Directory) != 0)
+            throw new LookLibraryException(LookLibraryError.UnreadableSource);
+
+        var resolved = conversion ?? XmpImporter.ConvertEnhancedProfileFile(fullSource);
+        if (resolved.Report.Kind != XmpImportKind.EnhancedProfile || resolved.CubeData.Length == 0)
+            throw new LookLibraryException(LookLibraryError.InvalidLook);
+        if (resolved.CubeData.LongLength > DcpCompiler.MaxOutputBytes)
+            throw new LookLibraryException(LookLibraryError.TooLarge);
+
+        Directory.CreateDirectory(directory);
+        var id = AllocateId();
+        var staging = Path.Combine(directory, $".import-{id}.cube");
+        var fileName = $"{id}.cube";
+        var installed = Path.Combine(directory, fileName);
+        try
+        {
+            File.WriteAllBytes(staging, resolved.CubeData);
+            var validation = validateLook(staging);
+            if (validation.Format != LookFormat.Cube ||
+                validation.FormatVersion != 0 ||
+                validation.CompatibilityMode != Native.LutColorApproximateBase)
+                throw new LookLibraryException(LookLibraryError.InvalidLook);
+
+            var rawName = resolved.Report.ResolvedDisplayName(dcTitle: resolved.DcTitle, sourcePath: fullSource);
+            var displayName = new string(rawName.Where(ch => !char.IsControl(ch)).ToArray()).Trim();
+            if (string.IsNullOrWhiteSpace(displayName))
+                displayName = Path.GetFileNameWithoutExtension(fullSource).Trim();
+            if (string.IsNullOrWhiteSpace(displayName))
+                displayName = Loc.Text("未命名 XMP");
+
+            var look = new ManagedLook(
+                id,
+                displayName,
+                fileName,
+                Path.GetFileName(fullSource),
+                validation.Format,
+                validation.FormatVersion)
+            {
+                Path = installed,
+                AppearanceUnverified = true,
+                CompatibilityMode = Native.LutColorApproximateBase
+            };
+            File.Move(staging, installed);
+            try
+            {
+                lock (writeGate)
+                {
+                    if (looks.Any(item => StringComparer.OrdinalIgnoreCase.Equals(item.Id, id)) ||
+                        unreadableLooks.Any(item => StringComparer.OrdinalIgnoreCase.Equals(item.Id, id)))
+                        throw new LookLibraryException(LookLibraryError.InvalidRegistry);
+                    var changed = looks.Append(look).ToImmutableArray();
+                    Persist(changed.ToList(), unreadableLooks);
+                    looks = changed;
+                }
+            }
+            catch
+            {
+                TryDelete(installed);
+                throw;
+            }
+            return look;
+        }
+        finally
+        {
+            TryDelete(staging);
+        }
+    }
+
     private string AllocateId()
     {
         lock (writeGate)

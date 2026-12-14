@@ -1,4 +1,5 @@
 import RawLabKit
+import RawLabNative
 import Foundation
 
 enum IOSQuickPresetState {
@@ -127,6 +128,10 @@ extension RawEditorViewModel {
         try adjustmentSourceValidator?()
         // 保存预设复用纯 capture，不能改变当前复制内容或照片历史。
         return try IOSAdjustmentTransfer.capture(scope: scope, snapshot: snapshot, context: context)
+    }
+
+    func inspectXmpPreset(at url: URL) throws -> XmpInspectionResult {
+        try (RawLabCoreBackends.xmpImport?.inspectFile(at: url) ?? XmpImportNative.inspect(fileAt: url))
     }
 
     func presetErrorMessage(_ error: Error) -> String {

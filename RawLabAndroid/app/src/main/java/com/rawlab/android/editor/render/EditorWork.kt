@@ -231,6 +231,25 @@ internal fun runLookWork(storage: PhotoStorage, work: LookWork): LookResult = sy
             val pending = mutableListOf<PendingLookImport>()
             for (uri in work.uris) {
                 try { imported += storage.importLook(uri, work.compatibility, work.dcp) }
+                catch (pendingXmp: com.rawlab.android.photo.PendingXmpLookException) {
+                    val item = pendingXmp.pending
+                    val draft = LUTCompatibility(
+                        sourceHash = item.sourceHash,
+                        inputSpace = "srgb",
+                        inputReference = "display",
+                        inputRange = "full",
+                        outputSpace = "srgb",
+                        outputReference = "display",
+                        outputRange = "full",
+                        interpolation = "tetrahedral",
+                        base = "rawlab-neutral-v1",
+                        fixedContract = true,
+                        photoStyle = "",
+                        extremeValues = false,
+                        hasHints = false,
+                    )
+                    pending += com.rawlab.android.editor.PendingLookCompatibility(uri, item.sourceName, draft, xmp = item)
+                }
                 catch (error: Exception) {
                     val causes = generateSequence<Throwable>(error) { it.cause }.toList()
                     val colorReason = causes.filterIsInstance<com.rawlab.android.engine.LUTColorContractException>().firstOrNull()?.reason

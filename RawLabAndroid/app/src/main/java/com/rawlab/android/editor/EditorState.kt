@@ -20,6 +20,27 @@ import android.net.Uri
 import com.rawlab.android.settings.AdjustmentOperationExpiredException
 import kotlinx.coroutines.CancellationException
 
+sealed interface PendingXmpLook {
+    val sourceName: String
+    val sourceHash: String
+
+    data class EnhancedProfile(
+        override val sourceName: String,
+        val conversion: com.rawlab.android.looks.XmpEnhancedProfileConversion,
+    ) : PendingXmpLook {
+        override val sourceHash: String
+            get() = conversion.report.sourceSHA256?.takeIf { it.isNotEmpty() } ?: sourceName
+    }
+
+    data class ParametricRouting(
+        override val sourceName: String,
+        val inspection: com.rawlab.android.looks.XmpInspectionResult,
+    ) : PendingXmpLook {
+        override val sourceHash: String
+            get() = "parametric:$sourceName"
+    }
+}
+
 sealed interface PendingLookImport {
     val uri: Uri
     val name: String
@@ -28,7 +49,8 @@ sealed interface PendingLookImport {
 data class PendingLookCompatibility(
     override val uri: Uri,
     override val name: String,
-    val draft: LUTCompatibility
+    val draft: LUTCompatibility,
+    val xmp: PendingXmpLook? = null,
 ) : PendingLookImport
 
 data class PendingDcpImport(

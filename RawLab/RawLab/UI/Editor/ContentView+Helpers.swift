@@ -441,6 +441,18 @@ extension ContentView {
                 coordinator.pendingDCPImportOptions = EditorOpaquePresentation(
                     value: DCPImportOptionsPresentation(source: source, reason: reason)
                 )
+            }, xmpLookPrompt: { source, conversion, finish in
+                coordinator.xmpLookImportCompletion = finish
+                coordinator.confirmedXmpLookImport = nil
+                coordinator.pendingXmpLookImport = EditorOpaquePresentation(
+                    value: XmpLookImportPresentation(source: source, conversion: conversion)
+                )
+            }, xmpParametricRoutePrompt: { source, inspection, finish in
+                coordinator.xmpParametricRouteCompletion = finish
+                coordinator.confirmedXmpParametricRoute = nil
+                coordinator.pendingXmpParametricRoute = EditorOpaquePresentation(
+                    value: XmpParametricRoutePresentation(source: source, inspection: inspection)
+                )
             }) { report in
                 guard workspaceDraftID == draftID, viewModel.sourceRevision == source else { return }
                 if case .select(let selectedID) = LookImportSelection.decision(previousID: workingSettings.lutID,
@@ -451,6 +463,9 @@ extension ContentView {
                     }
                     updated.lutID = selectedID
                     applySettingsChange(updated)
+                }
+                if let routedDraft = report.routedPresetDrafts.last {
+                    coordinator.openXmpPresetImport(routedDraft)
                 }
                 guard let first = report.failures.first else { return }
                 let prefix = L10n.format("已导入 %@ 个外观，%@ 个文件导入失败：\n",
