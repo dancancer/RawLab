@@ -1327,13 +1327,15 @@ CanonicalEditState parseSdrState(
     const bool allowV14 = version >= 20 || sessionMode;
     const bool allowAnalog = version >= 21 || sessionMode;
     const bool allowV16 = version >= 22 || sessionMode;
+    const bool allowInputProfile = version >= 25 || sessionMode;
     if (!sessionMode || root.contains("edits")) {
         const auto& edits = required(root, "edits", "recipe");
         if (sessionMode) {
             fields(edits, "edits", {
                 "exposure", "white_balance", "look", "geometry", "tone", "color",
                 "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction",
-                "local_masks", "spot_heal", "ai_denoise_blend", "ai_denoise_mode", "master_recipe", "optical_diffusion", "film_emulsion"
+                "local_masks", "spot_heal", "ai_denoise_blend", "ai_denoise_mode", "master_recipe",
+                "optical_diffusion", "film_emulsion", "input_profile"
             });
         } else if (version == 1) {
             fields(edits, "edits", {"exposure", "white_balance", "look"});
@@ -1341,6 +1343,8 @@ CanonicalEditState parseSdrState(
             fields(edits, "edits", {"exposure", "white_balance", "look", "geometry"});
         } else if (version == 4) {
             fields(edits, "edits", {"exposure", "white_balance", "look", "geometry", "tone", "detail", "hsl", "effects", "denoise", "lens_correction"});
+        } else if (version >= 25) {
+            fields(edits, "edits", {"exposure", "white_balance", "look", "geometry", "tone", "color", "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction", "local_masks", "spot_heal", "optical_diffusion", "film_emulsion", "input_profile"});
         } else if (version >= 22) {
             fields(edits, "edits", {"exposure", "white_balance", "look", "geometry", "tone", "color", "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction", "local_masks", "spot_heal", "optical_diffusion", "film_emulsion"});
         } else if (version == 21) {
@@ -1421,6 +1425,70 @@ CanonicalEditState parseSdrState(
 
         if (edits.contains("geometry")) {
             readGeometry(edits.at("geometry"), parsed, version != 2);
+        }
+        if (allowInputProfile && edits.contains("input_profile") && !edits.at("input_profile").is_null()) {
+            const auto& ip = edits.at("input_profile");
+            fields(ip, "edits.input_profile", {
+                "source", "path", "sha256", "profile_name", "unique_camera_model",
+                "dng_profile_index", "hue_sat_map", "look_table", "tone_curve"
+            });
+            const auto src = text(required(ip, "source", "edits.input_profile"), "edits.input_profile.source");
+            CanonicalInputProfile parsedIp{};
+            if (src == "dcp_file") {
+                parsedIp.source = CanonicalInputProfileSource::DcpFile;
+                parsedIp.path = text(required(ip, "path", "edits.input_profile"), "edits.input_profile.path");
+                parsedIp.sha256 = text(required(ip, "sha256", "edits.input_profile"), "edits.input_profile.sha256");
+                if (!isLowerHex64(parsedIp.sha256)) {
+                    throw std::invalid_argument("edits.input_profile.sha256 must be a lowercase SHA-256 digest");
+                }
+                if (ip.contains("dng_profile_index") && !ip.at("dng_profile_index").is_null()) {
+                    throw std::invalid_argument("edits.input_profile.dng_profile_index is only valid for dng_embedded");
+                }
+            } else if (src == "dng_embedded") {
+                parsedIp.source = CanonicalInputProfileSource::DngEmbedded;
+                if (ip.contains("path") && !ip.at("path").is_null()) {
+                    throw std::invalid_argument("edits.input_profile.path is only valid for dcp_file");
+                }
+                parsedIp.dngProfileIndex = integer(
+                    required(ip, "dng_profile_index", "edits.input_profile"),
+                    0, 1024, "edits.input_profile.dng_profile_index");
+                if (ip.contains("sha256") && !ip.at("sha256").is_null()) {
+                    parsedIp.sha256 = text(ip.at("sha256"), "edits.input_profile.sha256");
+                    if (!isLowerHex64(parsedIp.sha256)) {
+                        throw std::invalid_argument("edits.input_profile.sha256 must be a lowercase SHA-256 digest");
+                    }
+                }
+            } else {
+                throw std::invalid_argument("edits.input_profile.source must be dcp_file or dng_embedded");
+            }
+            if (ip.contains("profile_name") && !ip.at("profile_name").is_null()) {
+                parsedIp.profileName = optionalText(ip.at("profile_name"), "edits.input_profile.profile_name", sessionMode);
+            }
+            if (ip.contains("unique_camera_model") && !ip.at("unique_camera_model").is_null()) {
+                parsedIp.uniqueCameraModel = optionalText(ip.at("unique_camera_model"), "edits.input_profile.unique_camera_model", sessionMode);
+            }
+            if (ip.contains("hue_sat_map")) {
+                if (!ip.at("hue_sat_map").is_boolean()) throw std::invalid_argument("edits.input_profile.hue_sat_map must be a boolean");
+                parsedIp.hueSatMap = ip.at("hue_sat_map").get<bool>();
+            }
+            if (ip.contains("look_table")) {
+                if (!ip.at("look_table").is_boolean()) throw std::invalid_argument("edits.input_profile.look_table must be a boolean");
+                parsedIp.lookTable = ip.at("look_table").get<bool>();
+            }
+            if (ip.contains("tone_curve")) {
+                if (!ip.at("tone_curve").is_boolean()) throw std::invalid_argument("edits.input_profile.tone_curve must be a boolean");
+                parsedIp.toneCurve = ip.at("tone_curve").get<bool>();
+            }
+            if (parsed.processingVersion != ProcessingVersion::FrontEndV4) {
+                throw std::invalid_argument("edits.input_profile requires processing version 4");
+            }
+            if (parsed.rasterInput) {
+                throw std::invalid_argument("edits.input_profile requires a raw input");
+            }
+            if (parsed.x3fMode == X3fMode::Normal) {
+                throw std::invalid_argument("edits.input_profile is not supported with normal-v1 x3f_mode");
+            }
+            parsed.inputProfile = std::move(parsedIp);
         }
         if (allowAnalog && edits.contains("optical_diffusion")) {
             const auto& diff = edits.at("optical_diffusion");
@@ -1805,6 +1873,7 @@ CanonicalSdrRecipe CanonicalEditState::toCanonicalSdrRecipe() const {
     sdr.geometry = geometry;
     sdr.localMasks = localMasks;
     sdr.spotHeal = spotHeal;
+    sdr.inputProfile = inputProfile;
     return sdr;
 }
 
@@ -1942,6 +2011,23 @@ bool CanonicalEditState::validateSdr(ValidatedSdrEditState& out) const {
     }
     if (!rawDetail && (!usesCaptureSharpening(processingVersion) || rasterInput)) {
         return false;
+    }
+    if (inputProfile.active()) {
+        if (processingVersion != ProcessingVersion::FrontEndV4 || rasterInput || x3fMode == X3fMode::Normal) {
+            return false;
+        }
+        if (inputProfile.source == CanonicalInputProfileSource::DcpFile) {
+            if (inputProfile.path.empty() || !isLowerHex64(inputProfile.sha256)) {
+                return false;
+            }
+        } else if (inputProfile.source == CanonicalInputProfileSource::DngEmbedded) {
+            if (!inputProfile.path.empty() || inputProfile.dngProfileIndex > 1024u ||
+                (!inputProfile.sha256.empty() && !isLowerHex64(inputProfile.sha256))) {
+                return false;
+            }
+        } else {
+            return false;
+        }
     }
     if (exposureMode < RawExposureMode::Scene || exposureMode > RawExposureMode::Sensor) {
         return false;
@@ -2178,7 +2264,7 @@ bool parseCanonicalEditState(
             if (hdrVer != 0) {
                 isHdrFamily = true;
             } else if (version != 17 && version != 18 && version != 20 && version != 21 && version != 22 &&
-                       version != 23 && version != 24 &&
+                       version != 23 && version != 24 && version != 25 &&
                        (version < 1 || version > 7)) {
                 throw std::invalid_argument("Unsupported schema_version: " + std::to_string(version));
             }

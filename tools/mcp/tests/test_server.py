@@ -64,6 +64,7 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({tool.name for tool in tools}, {
                 "capabilities", "validate_recipe", "image_info", "render_preview", "export_photo",
                 "diagnose_image", "list_catalog_looks", "inspect_xmp",
+                "probe_camera_input_profile", "list_dng_embedded_profiles",
             })
             # v21 is the schema version that carries the Analog fields the adapter accepts; the tool
             # schema must not tell clients it is reserved.
@@ -156,6 +157,7 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({tool.name for tool in tools}, {
                 "capabilities", "validate_recipe", "image_info", "render_preview", "export_photo",
                 "diagnose_image", "list_catalog_looks", "inspect_xmp",
+                "probe_camera_input_profile", "list_dng_embedded_profiles",
                 "save_preset", "sync_photo_edit", "import_xmp_preset",
                 "list_edit_snapshots", "get_edit_snapshot", "create_edit_snapshot",
                 "rename_edit_snapshot", "delete_edit_snapshot",

@@ -454,6 +454,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
     bool xmpOverwrite = false;
     std::string recipeFile, inputFile, infoFile, previewFile, lensDatabase, requestFile;
     std::string importXmpFile, outputLookFile, xmpName, xmpDataDir;
+    std::string probeInputProfileFile, listDngProfilesFile;
     std::vector<std::string> rawSamples;
     uint32_t previewEdge = 1280;
     bool hasGpuOverride = false;
@@ -476,16 +477,30 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         snapshotsDelete |= arg == "--snapshots-delete";
         xmpOverwrite |= arg == "--overwrite";
         if (arg == "--import-xmp" && importXmpFile.empty() && i + 1 < argc) importXmpFile = argv[++i];
+        if (arg == "--probe-input-profile" && probeInputProfileFile.empty() && i + 1 < argc) probeInputProfileFile = argv[++i];
+        if (arg == "--list-dng-profiles" && listDngProfilesFile.empty() && i + 1 < argc) listDngProfilesFile = argv[++i];
     }
     const bool isImportXmp = !importXmpFile.empty() || [&]() {
         for (int i = 1; i < argc; ++i) if (std::string_view(argv[i]) == "--import-xmp") return true;
         return false;
     }();
+    const bool isProbeInputProfile = !probeInputProfileFile.empty() || [&]() {
+        for (int i = 1; i < argc; ++i) if (std::string_view(argv[i]) == "--probe-input-profile") return true;
+        return false;
+    }();
+    const bool isListDngProfiles = !listDngProfilesFile.empty() || [&]() {
+        for (int i = 1; i < argc; ++i) if (std::string_view(argv[i]) == "--list-dng-profiles") return true;
+        return false;
+    }();
     importXmpFile.clear();
+    probeInputProfileFile.clear();
+    listDngProfilesFile.clear();
     const bool isSnapshotCommand =
         snapshotsList || snapshotsCreate || snapshotsGet || snapshotsRename || snapshotsDelete;
     const std::string command = capabilities ? "capabilities"
         : isImportXmp ? "import_xmp"
+        : isProbeInputProfile ? "probe_input_profile"
+        : isListDngProfiles ? "list_dng_profiles"
         : info ? "info"
         : printRecipe ? "validate_recipe"
         : printTransfer ? "print_transfer"
@@ -542,6 +557,10 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             else if (arg == "--overwrite" && !seenOverwrite) seenOverwrite = true;
             else if (arg == "--import-xmp" && importXmpFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
                 importXmpFile = argv[++i];
+            else if (arg == "--probe-input-profile" && probeInputProfileFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                probeInputProfileFile = argv[++i];
+            else if (arg == "--list-dng-profiles" && listDngProfilesFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                listDngProfilesFile = argv[++i];
             else if (arg == "--output-look" && outputLookFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
                 outputLookFile = argv[++i];
             else if (arg == "--name" && xmpName.empty() && i + 1 < argc && argv[i + 1][0] != '-')
@@ -654,8 +673,9 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             versions.push_back(22);
             versions.push_back(23);
             versions.push_back(24);
+            versions.push_back(25);
             std::cout << machineJson(envelope(command, {{"recipe_versions", versions},
-                {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "import_xmp", "save_preset", "sync_photo_edit", "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete"}},
+                {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles", "save_preset", "sync_photo_edit", "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete"}},
                 {"worker_protocol", 1},
                 {"input_types", inputs},
                 {"raster_input", raster},
@@ -666,6 +686,9 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                     {"default","on"}}},
                 {"tiff_export", {{"recipe_min_version",24},{"bits_per_component",16},
                     {"compressions",{"deflate","lzw"}},{"color_spaces",{"srgb"}}}},
+                {"camera_input_profile", {{"recipe_min_version",25},{"processing_version",4},
+                    {"sources",{"dcp_file","dng_embedded"}},
+                    {"options",{"hue_sat_map","look_table","tone_curve"}}}},
                 {"output_formats", formats}, {"exposure_modes", {"scene", "preview", "sensor"}},
                 {"geometry_operations", {"crop", "quarter_turns", "flip_horizontal", "flip_vertical", "straighten", "perspective"}},
                 {"edit_groups", {"exposure", "white_balance", "look", "geometry", "tone", "color", "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction", "local_masks", "spot_heal"}},
@@ -687,6 +710,73 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 {"xmp_import", {{"version",1},{"read_only",true},
                     {"formats",{"enhanced_profile","parametric_preset"}},{"sidecar_writes",false}}},
                 {"optional_features", optionalFeatures()}})) << '\n';
+            return 0;
+        }
+        if (isProbeInputProfile) {
+            if (probeInputProfileFile.empty()) {
+                return fail("invalid_argument", "--probe-input-profile requires a .dcp file path", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+            }
+            if (!recipeFile.empty() || printRecipe || printTransfer || info || preview || analyze ||
+                isListDngProfiles || isImportXmp || savePreset || syncPhotoEdit || isSnapshotCommand || !requestFile.empty()) {
+                return fail("invalid_argument", "--probe-input-profile cannot be combined with other commands", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+            }
+            sony2fuji_camera_input_profile_info profInfo{};
+            profInfo.version = SONY2FUJI_CAMERA_INPUT_PROFILE_INFO_VERSION;
+            profInfo.struct_size = sizeof(profInfo);
+            const sony2fuji_status st = sony2fuji_probe_camera_input_profile(
+                probeInputProfileFile.c_str(),
+                inputFile.empty() ? nullptr : inputFile.c_str(),
+                &profInfo);
+            if (st != SONY2FUJI_STATUS_OK) {
+                return fail(statusCode(st),
+                    "Camera input profile probe failed (error_code=" + std::to_string(profInfo.error_code) + ")",
+                    static_cast<int>(st));
+            }
+            Json result = {
+                {"dcp_path", probeInputProfileFile},
+                {"error_code", profInfo.error_code},
+                {"sha256", std::string(profInfo.sha256_hex)},
+                {"unique_camera_model", std::string(profInfo.unique_camera_model)},
+                {"profile_name", std::string(profInfo.profile_name)},
+                {"calibration_count", profInfo.calibration_count},
+                {"illuminant_1", profInfo.illuminant_1},
+                {"illuminant_2", profInfo.illuminant_2},
+                {"has_forward_matrix", (profInfo.flags & SONY2FUJI_INPUT_PROFILE_FLAG_FORWARD_MATRIX) != 0u},
+                {"has_hue_sat_map", (profInfo.flags & SONY2FUJI_INPUT_PROFILE_FLAG_HUE_SAT_MAP) != 0u},
+                {"has_look_table", (profInfo.flags & SONY2FUJI_INPUT_PROFILE_FLAG_LOOK_TABLE) != 0u},
+                {"has_tone_curve", (profInfo.flags & SONY2FUJI_INPUT_PROFILE_FLAG_TONE_CURVE) != 0u},
+                {"baseline_exposure_offset", profInfo.baseline_exposure_offset},
+                {"default_black_render", profInfo.default_black_render},
+            };
+            if (!inputFile.empty()) {
+                result["raw_path"] = inputFile;
+                result["matches_raw"] = profInfo.matches_raw != 0u;
+                result["raw_error_code"] = profInfo.raw_error_code;
+            }
+            std::cout << (jsonOutput ? machineJson(envelope(command, result)) + "\n" : result.dump(2) + "\n");
+            return 0;
+        }
+        if (isListDngProfiles) {
+            if (listDngProfilesFile.empty()) {
+                return fail("invalid_argument", "--list-dng-profiles requires a DNG file path", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+            }
+            if (!recipeFile.empty() || !inputFile.empty() || printRecipe || printTransfer || info || preview || analyze ||
+                isProbeInputProfile || isImportXmp || savePreset || syncPhotoEdit || isSnapshotCommand || !requestFile.empty()) {
+                return fail("invalid_argument", "--list-dng-profiles cannot be combined with other commands", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+            }
+            sony2fuji_blob blob{};
+            const sony2fuji_status st = sony2fuji_list_dng_embedded_profiles(listDngProfilesFile.c_str(), &blob);
+            if (st != SONY2FUJI_STATUS_OK) {
+                sony2fuji_release_blob(&blob);
+                return fail(statusCode(st), std::string(sony2fuji_status_message(st)), static_cast<int>(st));
+            }
+            const std::string textBlob = blob.data ? std::string(static_cast<const char*>(blob.data), blob.size_bytes) : "[]";
+            sony2fuji_release_blob(&blob);
+            Json result = {
+                {"dng_path", listDngProfilesFile},
+                {"profiles", Json::parse(textBlob)},
+            };
+            std::cout << (jsonOutput ? machineJson(envelope(command, result)) + "\n" : result.dump(2) + "\n");
             return 0;
         }
         if (isImportXmp) {
@@ -1146,6 +1236,9 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             resolve(recipe.outputPath);
             resolve(recipe.lookPath);
             if (recipe.hdr) resolve(recipe.hdr->cameraProfilePath);
+            if (recipe.inputProfile.source == EditInputProfileSource::DcpFile) {
+                resolve(recipe.inputProfile.path);
+            }
             if (recipe.schemaVersion == 7 && sony2fuji_is_normal_x3f(recipe.inputPath.c_str(), SONY2FUJI_X3F_NORMAL) == 0)
                 return fail("invalid_argument", "schema_version 7 requires an actual FOVb X3F source",
                     SONY2FUJI_STATUS_INVALID_ARGUMENT);
@@ -1225,6 +1318,9 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 return fail("invalid_argument", "Output must not overwrite the look", SONY2FUJI_STATUS_INVALID_ARGUMENT);
             if (recipe.hdr && !recipe.hdr->cameraProfilePath.empty() && overwrites(std::filesystem::u8path(recipe.hdr->cameraProfilePath)))
                 return fail("invalid_argument", "Output must not overwrite the camera profile", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+            if (recipe.inputProfile.source == EditInputProfileSource::DcpFile && !recipe.inputProfile.path.empty() &&
+                overwrites(std::filesystem::u8path(recipe.inputProfile.path)))
+                return fail("invalid_argument", "Output must not overwrite the camera input profile", SONY2FUJI_STATUS_INVALID_ARGUMENT);
             if (!lensDatabase.empty() && overwrites(std::filesystem::u8path(lensDatabase)))
                 return fail("invalid_argument", "Output must not overwrite the lens database", SONY2FUJI_STATUS_INVALID_ARGUMENT);
         }

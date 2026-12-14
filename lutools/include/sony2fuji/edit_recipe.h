@@ -258,6 +258,33 @@ struct EditSpotHealConfig {
     std::vector<EditSpotHealItemConfig> items;
 };
 
+enum class EditInputProfileSource : uint8_t {
+    None = 0,
+    DcpFile = 1,
+    DngEmbedded = 2
+};
+
+struct EditInputProfileConfig {
+    EditInputProfileSource source = EditInputProfileSource::None;
+    std::string path;
+    std::string sha256;
+    std::string profileName;
+    std::string uniqueCameraModel;
+    uint32_t dngProfileIndex = 0;
+    bool hueSatMap = true;
+    bool lookTable = true;
+    bool toneCurve = false;
+
+    bool active() const noexcept { return source != EditInputProfileSource::None; }
+    bool operator==(const EditInputProfileConfig& o) const noexcept {
+        return source == o.source && path == o.path && sha256 == o.sha256 &&
+               profileName == o.profileName && uniqueCameraModel == o.uniqueCameraModel &&
+               dngProfileIndex == o.dngProfileIndex && hueSatMap == o.hueSatMap &&
+               lookTable == o.lookTable && toneCurve == o.toneCurve;
+    }
+    bool operator!=(const EditInputProfileConfig& o) const noexcept { return !(*this == o); }
+};
+
 struct HDRRecipeSettings {
     std::string inputType = "hdr_raster";
     bool hdrOutput = true;
@@ -373,6 +400,8 @@ struct EditRecipe {
     // v24 (v0.17.0): 16-bit TIFF output compression & export color space.
     sony2fuji_tiff_compression tiffCompression = SONY2FUJI_TIFF_COMPRESSION_DEFLATE;
     sony2fuji_color_space exportColorSpace = SONY2FUJI_COLOR_SRGB;
+    // v25 (WP4): scene-linear DCP camera input calibration (SDR v4 RAW only).
+    EditInputProfileConfig inputProfile{};
 
     // String pointers borrow this recipe; keep it alive and unchanged while used.
     sony2fuji_request toRequest() const;

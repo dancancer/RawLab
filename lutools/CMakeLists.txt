@@ -191,6 +191,7 @@ set(CORE_SOURCES
     src/ffi/sony2fuji_hdr.cpp
     src/ffi/store_c.cpp
     src/ffi/dcp_compiler_c.cpp
+    src/ffi/camera_input_profile_c.cpp
     src/ffi/lut_compatibility_c.cpp
     src/ffi/xmp_c.cpp
     src/gpu/lut_gpu.cpp
@@ -1460,6 +1461,14 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
     if(SONY2FUJI_ENABLE_DNGSDK)
         target_compile_definitions(camera_input_profile_tests PRIVATE SONY2FUJI_ENABLE_DNGSDK)
     endif()
+    rawlab_add_test(
+        NAME camera_input_profile_protocol
+        SOURCES tests/camera_input_profile_protocol_tests.cpp
+        INCLUDES src third_party
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        LIBRARIES sony2fuji_core
+        LABELS dcp raw core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
     if(SONY2FUJI_ENABLE_GPU AND APPLE)
         rawlab_add_test(
             NAME native_dcp_metal

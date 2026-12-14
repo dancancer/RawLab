@@ -19,16 +19,18 @@ from .errors import AdapterError
 
 REQUIRED_COMMANDS = {"capabilities", "validate_recipe", "info", "preview", "export"}
 OPTIONAL_COMMANDS = {
-    "analyze", "print_transfer", "import_xmp", "save_preset", "sync_photo_edit",
+    "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
+    "save_preset", "sync_photo_edit",
     "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
 }
 COMMANDS = REQUIRED_COMMANDS | OPTIONAL_COMMANDS
 _WORKER_COMMANDS = {
     "validate_recipe", "info", "preview", "export", "analyze",
     "save_preset", "sync_photo_edit", "print_transfer", "import_xmp",
+    "probe_input_profile", "list_dng_profiles",
     "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
 }
-RECIPE_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24}
+RECIPE_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25}
 MIN_NATIVE_STATUS = 1
 MAX_NATIVE_STATUS = 9
 VALID_ERROR_CODES = frozenset({
@@ -473,6 +475,12 @@ class CliAdapter:
                 protected.add(profile_path.canonical)
                 if not validating:
                     profile["path"] = str(profile_path.lexical)
+            input_profile = recipe.get("edits", {}).get("input_profile")
+            if isinstance(input_profile, dict) and input_profile.get("source") == "dcp_file":
+                ip_path = self._read_path(reference(input_profile["path"]), require_file=not validating)
+                protected.add(ip_path.canonical)
+                if not validating:
+                    input_profile["path"] = str(ip_path.lexical)
             if ignore_output:
                 output = None
             else:
@@ -907,5 +915,35 @@ class CliAdapter:
                 cli_runner=self._run,
             )
             return Envelope(command, True, {"import": inspect_res.result, "preset": saved})
+        except AdapterError as e:
+            return failure(command, e)
+
+    async def probe_camera_input_profile(
+        self,
+        *,
+        dcp_path: str,
+        raw_path: str | None = None,
+    ) -> Envelope:
+        command = "probe_input_profile"
+        try:
+            dcp = self._read_path(dcp_path)
+            args = ["--probe-input-profile", str(dcp.lexical)]
+            if raw_path is not None:
+                raw = self._read_path(raw_path)
+                args.extend(["--input", str(raw.lexical)])
+            args.append("--json")
+            return await self._run(command, args)
+        except AdapterError as e:
+            return failure(command, e)
+
+    async def list_dng_embedded_profiles(
+        self,
+        *,
+        dng_path: str,
+    ) -> Envelope:
+        command = "list_dng_profiles"
+        try:
+            dng = self._read_path(dng_path)
+            return await self._run(command, ["--list-dng-profiles", str(dng.lexical), "--json"])
         except AdapterError as e:
             return failure(command, e)

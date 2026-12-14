@@ -606,10 +606,10 @@ void v20SdrContractsAndStubs() {
 }
 
 void v22LocalMasksAndSpotHealContracts() {
-    // 1. Unsupported schema_version (25; 24 adds 16-bit TIFF export) and v22 fields under schema_version 21 are rejected without mutating destination.
+    // 1. Unsupported schema_version (26; 25 adds WP4 input_profile) and v22 fields under schema_version 21 are rejected without mutating destination.
     {
-        const std::string doc25 = R"({
-            "schema_version": 25,
+        const std::string doc26 = R"({
+            "schema_version": 26,
             "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
             "input": {"path": "photo.ARW", "type": "raw"},
             "edits": {"exposure": {"mode": "preview", "ev": 0}},
@@ -618,10 +618,10 @@ void v22LocalMasksAndSpotHealContracts() {
         sony2fuji::EditRecipe r;
         r.exposureEv = 1.25f;
         std::string err;
-        check(!sony2fuji::parseEditRecipe(doc25, r, err) &&
-              err.find("Unsupported schema_version: 25") != std::string::npos &&
+        check(!sony2fuji::parseEditRecipe(doc26, r, err) &&
+              err.find("Unsupported schema_version: 26") != std::string::npos &&
               r.exposureEv == 1.25f,
-              "unsupported schema_version 25 is rejected without mutating destination");
+              "unsupported schema_version 26 is rejected without mutating destination");
 
         const std::string doc21WithMasks = R"({
             "schema_version": 21,
