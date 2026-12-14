@@ -34,10 +34,15 @@ public partial class MainWindow
         }
         CancelViewingInput();
         if (enabled) previewController.View.Select(sliding ? ComparisonMode.Wipe : ComparisonMode.SideBySide);
-        else previewController.View.SetEnabled(false);
+        else
+        {
+            previewController.ClearReferenceView(evictCache: true);
+            previewController.View.SetEnabled(false);
+        }
         RefreshComparisonLayout();
         RefreshControls();
         RefreshViewingFrames();
+        RefreshHistogramWorkspace();
         if (previewController.View.NeedsReference && !ReferenceCurrent) Schedule();
     }
 
@@ -46,10 +51,18 @@ public partial class MainWindow
         var compare = previewController.Compare;
         var swipe = previewController.Swipe;
         var view = previewController.View;
+        var isReference = previewController.IsReferenceViewActive;
         var canCompare = documentController.File != null && !canvasController.Transform.Active && !documentController.Exporting;
         CompareOff.IsChecked = MenuCompareOff.IsChecked = !compare;
         CompareSide.IsChecked = MenuCompareSide.IsChecked = compare && !swipe;
         CompareSwipe.IsChecked = MenuCompareSwipe.IsChecked = swipe;
+        CompareBeforeAfter.IsChecked = MenuCompareBeforeAfter.IsChecked = compare && !isReference;
+        CompareBeforeAfter.IsEnabled = MenuCompareBeforeAfter.IsEnabled = canCompare;
+        CompareFolderPhoto.IsEnabled = MenuCompareFolderPhoto.IsEnabled = canCompare;
+        CompareExternal.IsEnabled = MenuCompareExternal.IsEnabled = canCompare;
+        CompareSnapshot.IsEnabled = MenuCompareSnapshot.IsEnabled = canCompare;
+        ExitReferenceMenu.Visibility = MenuExitReference.Visibility = isReference ? Visibility.Visible : Visibility.Collapsed;
+        ExitReferenceMenu.IsEnabled = MenuExitReference.IsEnabled = isReference && canCompare;
         CompareButton.Tag = compare ? "selected" : null;
         AutomationProperties.SetItemStatus(CompareButton, Loc.Text(!compare ? "关闭对比" : swipe ? "分割线" : "并排"));
         CompareButton.ToolTip = Loc.Text(compare ? "关闭对比" : "开启对比");
@@ -70,13 +83,15 @@ public partial class MainWindow
             previewController.Swipe,
             PhotoArea.ActualWidth,
             PhotoArea.ActualHeight);
+        var isReference = previewController.IsReferenceViewActive;
+        NeutralCanvas.UseOwnImageAspectRatio = isReference && previewController.ReferenceSource?.Kind != ReferenceSourceKindType.Snapshot;
         NeutralCanvas.Visibility = placement.ShowsNeutralCanvas ? Visibility.Visible : Visibility.Collapsed;
         NeutralColumn.Width = placement.ShowsNeutralCanvas && !placement.StackedVertically ? new(1, GridUnitType.Star) : new(0);
         NeutralRow.Height = placement.StackedVertically ? new(1, GridUnitType.Star) : new(0);
         Grid.SetRow(NeutralCanvas, placement.NeutralRow);
         Grid.SetRow(ResultCanvas, placement.ResultRow);
         Grid.SetColumn(NeutralCanvas, placement.NeutralColumn);
-        ResultCanvas.ComparisonEnabled = placement.ShowWipeOverlay && ReferenceCurrent;
+        ResultCanvas.ComparisonEnabled = placement.ShowWipeOverlay && (isReference ? previewController.ReferenceFrame != null : ReferenceCurrent);
         RefreshPhotoLabels();
     }
 
@@ -656,6 +671,7 @@ public partial class MainWindow
             batch.Close();
             if (batch.IsVisible && !batch.Busy) { e.Cancel = true; RecoverFailedClose(batch); return; }
         }
+        ClearReferenceView(evictCache: true);
         RefreshViewingFrames();
         thumbnailRefresh.Stop();
         foreach (var entry in workspaceController.ActiveThumbnails) entry.ReleaseThumbnail();

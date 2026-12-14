@@ -12,16 +12,22 @@ struct EditorOpaquePresentation: Identifiable {
 
 enum EditorDocumentImportKind {
     case photo
+    case referencePhoto
     case looks
 
     var contentTypes: [UTType] {
         switch self {
-        case .photo: PhotoImportFile.photoPickerContentTypes
+        case .photo, .referencePhoto: PhotoImportFile.photoPickerContentTypes
         case .looks: PhotoImportFile.supportedLookContentTypes
         }
     }
 
     var allowsMultipleSelection: Bool { self == .looks }
+}
+
+enum EditorPhotoPickerKind {
+    case photo
+    case referencePhoto
 }
 
 enum RulerFocusPhase: Equatable {
@@ -210,6 +216,7 @@ final class EditorCoordinator {
         var geometryPerspective = false
         var geometryRotation = false
         var histogramExpanded = false
+        var referenceView = ReferenceViewState()
     }
 
     @Observable
@@ -329,6 +336,9 @@ final class EditorCoordinator {
         var queuedPresetAction: IOSAdjustmentAction?
         var applyingPreset: AdjustmentPreset?
         var returnToPresetLibrary = false
+        var photoPickerKind = EditorPhotoPickerKind.photo
+        var showingSnapshots = false
+        var showingReferenceRecentPicker = false
     }
 
     @Observable
@@ -489,6 +499,10 @@ final class EditorCoordinator {
     var histogramExpanded: Bool {
         get { canvasState.histogramExpanded }
         set { canvasState.histogramExpanded = newValue }
+    }
+    var referenceView: ReferenceViewState {
+        get { canvasState.referenceView }
+        set { canvasState.referenceView = newValue }
     }
     var pendingToolSelection: EditorToolSelection? {
         get { toolState.pendingToolSelection }
@@ -863,6 +877,18 @@ final class EditorCoordinator {
     var returnToPresetLibrary: Bool {
         get { documentState.returnToPresetLibrary }
         set { documentState.returnToPresetLibrary = newValue }
+    }
+    var photoPickerKind: EditorPhotoPickerKind {
+        get { documentState.photoPickerKind }
+        set { documentState.photoPickerKind = newValue }
+    }
+    var showingSnapshots: Bool {
+        get { documentState.showingSnapshots }
+        set { documentState.showingSnapshots = newValue }
+    }
+    var showingReferenceRecentPicker: Bool {
+        get { documentState.showingReferenceRecentPicker }
+        set { documentState.showingReferenceRecentPicker = newValue }
     }
     var presetLibraryRevision: UUID {
         get { settingsState.presetLibraryRevision }
@@ -1585,10 +1611,14 @@ final class EditorCoordinator {
         gradingZone = .shadows
         gradingGlobalSelected = false
         photoViewing.sourceChanged()
+        referenceView.resetForPhotoSwitch()
         photoViewport = PhotoViewport()
         inspection.resetForNewSource()
         pendingFileImport = false
         pendingPhotoImport = false
+        photoPickerKind = .photo
+        showingSnapshots = false
+        showingReferenceRecentPicker = false
         pendingAdjustmentAction = nil
         queuedPresetAction = nil
         applyingPreset = nil
@@ -2063,6 +2093,7 @@ final class EditorCoordinator {
         guard pendingFileImport || pendingPhotoImport else { return }
         guard backend?.saveCurrentSettings(settings) == true else { return }
         if pendingFileImport { documentImportKind = .photo }
+        if pendingPhotoImport { photoPickerKind = .photo }
         showingDocumentImporter = pendingFileImport
         showingPhotoImporter = pendingPhotoImport
         pendingFileImport = false

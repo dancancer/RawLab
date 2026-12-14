@@ -22,6 +22,12 @@ final class EditorModel {
         var clippingOverlayEnabled = false
         var fullResolution = false
         var previewOutdated = false
+        var referenceFrame: RenderedImage?
+        var referenceSource: ReferenceSourceKind?
+        var referenceLoading = false
+        var referenceError: String?
+        var referenceGeometrySettings: GeometrySettings?
+        var referenceSourceSize: CGSize?
     }
 
     @Observable
@@ -121,6 +127,14 @@ final class EditorModel {
         var resetBlockedMessage: String?
         var quickPresetsVisible = false
         var quickPresetState = QuickPresetState.idle
+        var editSnapshots: [EditSnapshotEntry] = []
+        var quarantinedEditSnapshots: [QuarantinedEditSnapshot] = []
+        var snapshotLoadError: String?
+        var snapshotActionError: String?
+        var cachedFocusPointInfo: FocusPointInfo?
+        var cachedFocusPointSourceRevision: UUID?
+        var focusPointLoading = false
+        var pendingXmpPresetImport: XmpPresetImportDraft?
     }
 
     @Observable
@@ -182,6 +196,9 @@ final class EditorModel {
     @ObservationIgnored let viewportTileEngine = MacViewportTileEngine()
     @ObservationIgnored var activeDetailRequest: PhotoDetailRequest?
     @ObservationIgnored var openingPreviewTask: Task<Void, Never>?
+    @ObservationIgnored var referenceRenderGeneration = UUID()
+    @ObservationIgnored var referenceEngine: RenderEngine?
+    let referenceQueue = DispatchQueue(label: "rawlab.reference.render", qos: .userInitiated)
     enum AIDenoiseState: Equatable {
         case idle, running(Int, UInt64, UInt64), ready, cancelled, failed(String)
         var isRunning: Bool { if case .running = self { return true }; return false }
@@ -769,13 +786,23 @@ final class EditorModel {
             clearSharpenMaskPreviewCache()
             clearMaskOverlayCache()
             clearOpeningPreview()
+            clearReferenceView(evictCache: true)
+            clearFocusPointCache()
         }
     }
     var file: URL? {
         get { documentState.file }
         set {
             documentState.file = newValue
-            if newValue == nil { clearOpeningPreview() }
+            if newValue == nil {
+                clearOpeningPreview()
+                clearReferenceView(evictCache: true)
+                clearFocusPointCache()
+                documentState.editSnapshots = []
+                documentState.quarantinedEditSnapshots = []
+                documentState.snapshotLoadError = nil
+                documentState.snapshotActionError = nil
+            }
         }
     }
     var sourceIsHDR: Bool {
@@ -1035,7 +1062,16 @@ final class EditorModel {
     @ObservationIgnored var immediateRenderScheduled = false
     @ObservationIgnored var viewportResizeWork: DispatchWorkItem?
     @ObservationIgnored var workerActive = false
-    @ObservationIgnored var engine: RenderEngine?
+    @ObservationIgnored private let focusPointEngineLock = NSLock()
+    @ObservationIgnored private weak var _focusPointEngine: RenderEngine?
+    var focusPointSessionEngine: RenderEngine? {
+        focusPointEngineLock.withLock { _focusPointEngine }
+    }
+    @ObservationIgnored var engine: RenderEngine? {
+        didSet {
+            focusPointEngineLock.withLock { _focusPointEngine = engine }
+        }
+    }
     // 仅在渲染队列访问：记录由 EditorModel 自行创建的默认引擎，避免外部/测试注入的自定义配置引擎被静默替换。
     @ObservationIgnored private var managedEngineID: ObjectIdentifier?
     @ObservationIgnored private let engineConfigLock = NSLock()
@@ -1106,6 +1142,10 @@ final class EditorModel {
     var adjustmentSheet: AdjustmentSheetKind? {
         get { documentState.adjustmentSheet }
         set { documentState.adjustmentSheet = newValue }
+    }
+    var pendingXmpPresetImport: XmpPresetImportDraft? {
+        get { documentState.pendingXmpPresetImport }
+        set { documentState.pendingXmpPresetImport = newValue }
     }
     var sharpenMaskPreviewActive: Bool {
         get { canvasState.sharpenMaskPreviewActive }
@@ -1331,6 +1371,7 @@ final class EditorModel {
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
         externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel()
+        referenceRenderGeneration = UUID()
         viewportTileEngine.reset(forNewSource: true)
     }
 }
@@ -1353,6 +1394,7 @@ extension EditorModel {
 
     func reclaimPreviewCaches() {
         clearOpeningPreview()
+        clearReferenceView(evictCache: true)
         exactPreviewCache.useScope(nil)
         completedEditPreview = nil
         InspectionSamplerCache.shared.clear()
@@ -1362,6 +1404,7 @@ extension EditorModel {
         clearMaskOverlayCache()
         clearMasterRecipePreviews()
         clearDetailTiles(evictCache: true)
+        clearFocusPointCache()
         queue.async { [weak self] in
             if let self {
                 self.originalCache = nil

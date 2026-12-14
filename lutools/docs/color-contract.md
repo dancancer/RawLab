@@ -130,6 +130,8 @@ design and uses no third-party code.
 
 ### Capture Sharpening (processing version 4)
 
+See also [camera-input-profile.md](camera-input-profile.md) for processing version 4 scene-linear DCP camera input calibration (`edits.input_profile`, schema v25), which replaces the embedded `rgb_cam` matrix while remaining orthogonal to `.rlook` display looks.
+
 Processing version 4 adds a capture-sharpening stage to the RAW front end, shown
 to users as "RAW detail" (RAW 细节优化). It is on by default for version 4 and can
 be turned off per photo with the recipe root field `raw_detail: "off"` (schema 23;
@@ -949,7 +951,10 @@ Automatic import requires an embedded tone curve and explicit
 of up to 1 MiB when the embedded curve is missing. An explicit flag can omit
 `DefaultBlackRender=Auto`.
 Import never substitutes the donor profile for the target RAW calibration/WB,
-and it does not enable a new GPU backend or change rendering results.
+and it does not enable a new GPU backend or change rendering results. For
+scene-linear RAW input calibration with standalone `.dcp` or DNG embedded
+profiles (processing version 4, schema v25), see
+[camera-input-profile.md](camera-input-profile.md).
 
 Native DCP now runs on Metal, GLES, and D3D11 using the same immutable decoded
 stages and float32 arithmetic. CPU double evaluation remains the reference.

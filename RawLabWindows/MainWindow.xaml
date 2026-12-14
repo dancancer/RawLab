@@ -107,6 +107,7 @@
         <Separator/>
         <MenuItem x:Name="HistoryAdjustmentMenu" Header="{DynamicResource '本次会话历史…'}" Click="ShowAdjustmentHistoryClicked" AutomationProperties.AutomationId="adjustment.history.open"/>
         <MenuItem x:Name="PresetsAdjustmentMenu" Header="{DynamicResource '我的预设'}" Click="ShowPresetsClicked" AutomationProperties.AutomationId="preset.library.open"/>
+        <MenuItem x:Name="SnapshotsAdjustmentMenu" Header="{DynamicResource '调色快照'}" Click="ShowSnapshotsClicked" AutomationProperties.AutomationId="snapshots.open"/>
         <Separator/>
         <!-- 打开编辑菜单时按当前工具重建，与调整栏的重置菜单同源。 -->
       </MenuItem>
@@ -135,7 +136,7 @@
           <MenuItem x:Name="MenuOverlaySkin" Header="{DynamicResource '肤色色相放大'}" IsCheckable="True" Click="InspectionOverlayItemClicked" Tag="SkinHueAmplification"/>
           <MenuItem x:Name="MenuOverlayGray50" Header="{DynamicResource '50% 中性灰'}" IsCheckable="True" InputGestureText="Shift+G" Click="InspectionOverlayItemClicked" Tag="NeutralGray50"/>
         </MenuItem>
-        <Separator/><MenuItem Header="{DynamicResource '对比方式'}"><MenuItem x:Name="MenuCompareOff" Header="{DynamicResource '关闭对比'}" IsCheckable="True" Click="CompareOffClicked"/><MenuItem x:Name="MenuCompareSide" Header="{DynamicResource '并排'}" IsCheckable="True" InputGestureText="Y" Click="CompareSideClicked"/><MenuItem x:Name="MenuCompareSwipe" Header="{DynamicResource '分割线'}" IsCheckable="True" InputGestureText="Shift+Y" Click="CompareSwipeClicked"/></MenuItem>
+        <Separator/><MenuItem Header="{DynamicResource '对比方式'}"><MenuItem x:Name="MenuCompareOff" Header="{DynamicResource '关闭对比'}" IsCheckable="True" Click="CompareOffClicked"/><MenuItem x:Name="MenuCompareSide" Header="{DynamicResource '并排'}" IsCheckable="True" InputGestureText="Y" Click="CompareSideClicked"/><MenuItem x:Name="MenuCompareSwipe" Header="{DynamicResource '分割线'}" IsCheckable="True" InputGestureText="Shift+Y" Click="CompareSwipeClicked"/><Separator/><MenuItem x:Name="MenuCompareBeforeAfter" Header="{DynamicResource '对比调整前与调整后'}" IsCheckable="True" Click="CompareBeforeAfterClicked"/><MenuItem x:Name="MenuCompareFolderPhoto" Header="{DynamicResource '对比当前文件夹照片'}" SubmenuOpened="CompareFolderPhotoSubmenuOpened"/><MenuItem x:Name="MenuCompareExternal" Header="{DynamicResource '打开外部参考图…'}" Click="OpenExternalReferenceClicked"/><MenuItem x:Name="MenuCompareSnapshot" Header="{DynamicResource '对比已保存快照'}" Click="ShowSnapshotsClicked"/><MenuItem x:Name="MenuExitReference" Header="{DynamicResource '退出参考视图'}" Click="ExitReferenceViewClicked" Visibility="Collapsed"/></MenuItem>
         <MenuItem Header="{DynamicResource '缩放'}"><MenuItem Header="{DynamicResource '适合窗口'}" InputGestureText="Ctrl+0" Click="FitClicked"/><MenuItem Header="{DynamicResource '实际像素 · 100%'}" InputGestureText="Z" Click="ActualClicked"/><MenuItem Header="{DynamicResource '放大'}" InputGestureText="Ctrl++" Click="ZoomInClicked"/><MenuItem Header="{DynamicResource '缩小'}" InputGestureText="Ctrl+-" Click="ZoomOutClicked"/></MenuItem>
       </MenuItem>
       <MenuItem x:Name="ToolsMenu" Header="{DynamicResource '工具(_T)'}"><MenuItem x:Name="MenuAutoExposure" Header="{DynamicResource '自动调整曝光'}" InputGestureText="Ctrl+U" Click="AutoExposureClicked" IsEnabled="False"/><MenuItem x:Name="MenuAsShot" Header="{DynamicResource '拍摄时白平衡'}" Click="AsShotClicked" IsEnabled="False"/><Separator/><MenuItem Header="{DynamicResource '设置'}" InputGestureText="Ctrl+," Click="SettingsClicked"/></MenuItem>
@@ -167,9 +168,10 @@
           <Button x:Name="HistogramButton" Click="HistogramClicked" Style="{StaticResource ToolbarButton}" Visibility="Collapsed" AutomationProperties.Name="{DynamicResource '直方图'}" AutomationProperties.AutomationId="workspace.histogram.toggle"><local:EditorIcon Kind="Histogram" Width="22" Height="22"/></Button>
           <Button x:Name="CompareButton" Click="CompareClicked" Style="{StaticResource ToolbarButton}" ToolTip="{DynamicResource '对比模式：并排 / 滑动'}" AutomationProperties.Name="{DynamicResource '对比模式'}">
             <local:EditorIcon Kind="Compare" Width="22" Height="22"/>
-            <Button.ContextMenu><ContextMenu><MenuItem x:Name="CompareOff" Header="{DynamicResource '关闭对比'}" IsCheckable="True" IsChecked="True" Click="CompareOffClicked"/><MenuItem x:Name="CompareSide" Header="{DynamicResource '并排'}" IsCheckable="True" Click="CompareSideClicked"/><MenuItem x:Name="CompareSwipe" Header="{DynamicResource '分割线'}" IsCheckable="True" Click="CompareSwipeClicked"/></ContextMenu></Button.ContextMenu>
+            <Button.ContextMenu><ContextMenu><MenuItem x:Name="CompareOff" Header="{DynamicResource '关闭对比'}" IsCheckable="True" IsChecked="True" Click="CompareOffClicked"/><MenuItem x:Name="CompareSide" Header="{DynamicResource '并排'}" IsCheckable="True" Click="CompareSideClicked"/><MenuItem x:Name="CompareSwipe" Header="{DynamicResource '分割线'}" IsCheckable="True" Click="CompareSwipeClicked"/><Separator/><MenuItem x:Name="CompareBeforeAfter" Header="{DynamicResource '对比调整前与调整后'}" IsCheckable="True" Click="CompareBeforeAfterClicked"/><MenuItem x:Name="CompareFolderPhoto" Header="{DynamicResource '对比当前文件夹照片'}" SubmenuOpened="CompareFolderPhotoSubmenuOpened" AutomationProperties.AutomationId="reference.folder.menu"/><MenuItem x:Name="CompareExternal" Header="{DynamicResource '打开外部参考图…'}" Click="OpenExternalReferenceClicked" AutomationProperties.AutomationId="reference.external.open"/><MenuItem x:Name="CompareSnapshot" Header="{DynamicResource '对比已保存快照'}" Click="ShowSnapshotsClicked" AutomationProperties.AutomationId="reference.snapshot.open"/><MenuItem x:Name="ExitReferenceMenu" Header="{DynamicResource '退出参考视图'}" Click="ExitReferenceViewClicked" Visibility="Collapsed" AutomationProperties.AutomationId="reference.exit"/></ContextMenu></Button.ContextMenu>
           </Button>
           <Button x:Name="CompareModeButton" Click="CompareModeClicked" Style="{StaticResource ToolbarButton}" Width="24" Padding="3" ToolTip="{DynamicResource '对比方式'}" AutomationProperties.Name="{DynamicResource '对比方式'}"><local:EditorIcon Kind="ChevronDown" Width="14" Height="14"/></Button>
+          <Button x:Name="SnapshotsButton" Click="ShowSnapshotsClicked" Style="{StaticResource ToolbarButton}" ToolTip="{DynamicResource '调色快照'}" AutomationProperties.Name="{DynamicResource '调色快照'}" AutomationProperties.AutomationId="snapshots.toolbar.open"><local:EditorIcon Kind="Snapshots" Width="22" Height="22"/></Button>
           <Button x:Name="ZoomButton" Click="ZoomClicked" Style="{StaticResource ToolbarButton}" ToolTip="{DynamicResource '缩放与显示'}" AutomationProperties.Name="{DynamicResource '缩放与显示'}"><local:EditorIcon Kind="Zoom" Width="22" Height="22"/><Button.ContextMenu><ContextMenu><MenuItem Header="{DynamicResource '适合窗口'}" InputGestureText="Ctrl+0" Click="FitClicked"/><MenuItem Header="{DynamicResource '实际像素 · 100%'}" InputGestureText="Z" Click="ActualClicked"/><Separator/><MenuItem Header="{DynamicResource '放大'}" InputGestureText="Ctrl++" Click="ZoomInClicked"/><MenuItem Header="{DynamicResource '缩小'}" InputGestureText="Ctrl+−" Click="ZoomOutClicked"/></ContextMenu></Button.ContextMenu></Button>
           <Button x:Name="ClippingButton" Click="ClippingClicked" Style="{StaticResource ToolbarButton}" ToolTip="{DynamicResource '显示输出高光与黑位裁切'}" AutomationProperties.Name="{DynamicResource '显示裁切提示'}"><local:EditorIcon Kind="Clipping" Width="22" Height="22"/></Button>
           <Button x:Name="InspectionOverlayButton" Click="InspectionMenuButtonClicked" Style="{StaticResource ToolbarButton}" ToolTip="{DynamicResource '观察层'}" AutomationProperties.Name="{DynamicResource '观察层'}" AutomationProperties.AutomationId="inspection.menu">
@@ -313,7 +315,7 @@
           </StackPanel>
           <Grid x:Name="BusyIndicator" Grid.RowSpan="2" Grid.ColumnSpan="2" Height="2" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.Name="{DynamicResource '正在显影…'}"><ProgressBar x:Name="BusyAnimation" Height="2" Foreground="{DynamicResource Indicator}" Background="{DynamicResource ProgressSurface}" IsIndeterminate="True"/><Border x:Name="BusyStill" Background="{DynamicResource Indicator}" Visibility="Collapsed"/></Grid>
           <Canvas x:Name="PhotoLabels" Grid.RowSpan="2" Grid.ColumnSpan="2" IsHitTestVisible="False" ClipToBounds="True">
-            <Border x:Name="NeutralLabel" Background="{DynamicResource OverlaySurface}" CornerRadius="4" Padding="9,5" Visibility="Collapsed"><TextBlock Text="{DynamicResource '调整前'}" FontSize="{DynamicResource EditorBodySize}" TextWrapping="Wrap"/></Border>
+            <Border x:Name="NeutralLabel" Background="{DynamicResource OverlaySurface}" CornerRadius="4" Padding="9,5" Visibility="Collapsed"><TextBlock x:Name="NeutralLabelText" Text="{DynamicResource '调整前'}" FontSize="{DynamicResource EditorBodySize}" TextWrapping="Wrap"/></Border>
             <Border x:Name="FilmLabel" Background="{DynamicResource OverlaySurface}" CornerRadius="4" Padding="9,5" Visibility="Collapsed"><TextBlock x:Name="FilmLabelText" Text="{DynamicResource '调整后'}" FontSize="{DynamicResource EditorBodySize}" TextWrapping="Wrap"/></Border>
           </Canvas>
           <Border x:Name="InfoOverlay" Grid.RowSpan="2" Grid.ColumnSpan="2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14" Background="{DynamicResource OverlaySurface}" CornerRadius="5" Padding="10,7" MaxWidth="380" Visibility="Collapsed" IsHitTestVisible="False">
@@ -335,6 +337,13 @@
                 <TextBlock x:Name="InspectionFloatingTitle" Text="{DynamicResource '取样监视'}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
               </DockPanel>
               <StackPanel Margin="0,2,0,2">
+                <StackPanel x:Name="InspectionReferenceReadoutRow" Visibility="Collapsed" Margin="0,0,0,4" AutomationProperties.AutomationId="inspection.liveReadout.reference">
+                  <StackPanel Orientation="Horizontal">
+                    <Border x:Name="InspectionReferenceSwatch" Width="10" Height="10" CornerRadius="5" Margin="0,0,6,0" VerticalAlignment="Center" Background="Transparent" BorderBrush="{DynamicResource Outline}" BorderThickness="1"/>
+                    <TextBlock x:Name="InspectionReferenceLiveRgb" Typography.NumeralAlignment="Tabular" FontSize="{DynamicResource EditorCaptionSize}" VerticalAlignment="Center"/>
+                  </StackPanel>
+                  <TextBlock x:Name="InspectionReferenceLiveHsb" Typography.NumeralAlignment="Tabular" FontSize="{DynamicResource EditorCaptionSize}" Foreground="{DynamicResource Muted}" Margin="16,2,0,0"/>
+                </StackPanel>
                 <StackPanel Orientation="Horizontal">
                   <Border x:Name="InspectionSwatch" Width="10" Height="10" CornerRadius="5" Margin="0,0,6,0" VerticalAlignment="Center" Background="Transparent" BorderBrush="{DynamicResource Outline}" BorderThickness="1"/>
                   <TextBlock x:Name="InspectionLiveRgb" Typography.NumeralAlignment="Tabular" FontSize="{DynamicResource EditorCaptionSize}" VerticalAlignment="Center"/>
@@ -396,11 +405,26 @@
                     <StackPanel Orientation="Horizontal"><local:EditorIcon Kind="ChevronDown" Width="14" Height="14"/><TextBlock x:Name="HistogramHeading" Text="{DynamicResource 'RGB 直方图'}" FontWeight="SemiBold" Margin="6,0,0,0"/></StackPanel>
                   </Button>
                   <Grid x:Name="HistogramHost">
-              <Grid x:Name="HistogramPanel"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <Grid x:Name="HistogramPanel"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                 <TextBlock x:Name="HistogramTitle" Text="{DynamicResource 'RGB 直方图'}" FontSize="{DynamicResource EditorCaptionSize}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                <TextBlock x:Name="HistogramSource" Grid.Row="1" Margin="0,4,0,0" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="Wrap"/>
-                <local:HistogramView x:Name="Histogram" Grid.Row="2" Height="68" Margin="2,8"/>
-                <TextBlock x:Name="ClipStats" Grid.Row="3" FontSize="{DynamicResource EditorCaptionSize}" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+                <Grid Grid.Row="1">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="ReferenceHistogramColumn" Width="0"/>
+                    <ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <Grid x:Name="ReferenceHistogramContainer" Grid.Column="0" Visibility="Collapsed" Margin="0,0,8,0" AutomationProperties.AutomationId="histogram.reference">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <TextBlock x:Name="ReferenceHistogramSource" Margin="0,4,0,0" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="Wrap"/>
+                    <local:HistogramView x:Name="ReferenceHistogram" Grid.Row="1" Height="68" Margin="2,8"/>
+                    <TextBlock x:Name="ReferenceClipStats" Grid.Row="2" FontSize="{DynamicResource EditorCaptionSize}" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+                  </Grid>
+                  <Grid x:Name="ActiveHistogramContainer" Grid.Column="1" AutomationProperties.AutomationId="histogram.active">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <TextBlock x:Name="HistogramSource" Margin="0,4,0,0" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="Wrap"/>
+                    <local:HistogramView x:Name="Histogram" Grid.Row="1" Height="68" Margin="2,8"/>
+                    <TextBlock x:Name="ClipStats" Grid.Row="2" FontSize="{DynamicResource EditorCaptionSize}" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+                  </Grid>
+                </Grid>
               </Grid>
                   </Grid>
                 </DockPanel>

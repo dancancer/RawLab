@@ -973,6 +973,27 @@
       ]
     },
     {
+      "name": "sony2fuji_camera_input_profile_info",
+      "size": 632,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "error_code", "offset": 8, "size": 4},
+        {"name": "calibration_count", "offset": 12, "size": 4},
+        {"name": "illuminant_1", "offset": 16, "size": 4},
+        {"name": "illuminant_2", "offset": 20, "size": 4},
+        {"name": "flags", "offset": 24, "size": 4},
+        {"name": "matches_raw", "offset": 28, "size": 4},
+        {"name": "raw_error_code", "offset": 32, "size": 4},
+        {"name": "default_black_render", "offset": 36, "size": 4},
+        {"name": "baseline_exposure_offset", "offset": 40, "size": 8},
+        {"name": "sha256_hex", "offset": 48, "size": 65},
+        {"name": "unique_camera_model", "offset": 113, "size": 256},
+        {"name": "profile_name", "offset": 369, "size": 256},
+        {"name": "reserved", "offset": 625, "size": 7}
+      ]
+    },
+    {
       "name": "sony2fuji_hdr_diagnostic_v1",
       "size": 16,
       "fields": [
@@ -3088,6 +3109,18 @@
       "symbol": "sony2fuji_xmp_convert_enhanced_profile_bytes"
     },
     {
+      "name": "sony2fuji_probe_camera_input_profile",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "const char*", "sony2fuji_camera_input_profile_info*"],
+      "symbol": "sony2fuji_probe_camera_input_profile"
+    },
+    {
+      "name": "sony2fuji_list_dng_embedded_profiles",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_list_dng_embedded_profiles"
+    },
+    {
       "name": "sony2fuji_hdr_probe",
       "return_type": "sony2fuji_status",
       "params": ["const char*", "sony2fuji_hdr_source_info_v1*", "sony2fuji_hdr_diagnostic_v1*"],
@@ -3988,6 +4021,26 @@
         {"name": "SONY2FUJI_XMP_KIND_UNKNOWN", "value": 0},
         {"name": "SONY2FUJI_XMP_KIND_ENHANCED_PROFILE", "value": 1},
         {"name": "SONY2FUJI_XMP_KIND_PARAMETRIC_PRESET", "value": 2}
+      ]
+    },
+    {
+      "enum": "sony2fuji_camera_input_profile_error",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_INPUT_PROFILE_OK", "value": 0},
+        {"name": "SONY2FUJI_INPUT_PROFILE_MALFORMED", "value": 1},
+        {"name": "SONY2FUJI_INPUT_PROFILE_TOO_LARGE", "value": 2},
+        {"name": "SONY2FUJI_INPUT_PROFILE_TRIPLE_ILLUMINANT", "value": 3},
+        {"name": "SONY2FUJI_INPUT_PROFILE_UNSUPPORTED_ILLUMINANT", "value": 4},
+        {"name": "SONY2FUJI_INPUT_PROFILE_INVALID_CALIBRATION", "value": 5},
+        {"name": "SONY2FUJI_INPUT_PROFILE_INVALID_TABLE", "value": 6},
+        {"name": "SONY2FUJI_INPUT_PROFILE_INVALID_TONE_CURVE", "value": 7},
+        {"name": "SONY2FUJI_INPUT_PROFILE_UNSUPPORTED_STAGES", "value": 8},
+        {"name": "SONY2FUJI_INPUT_PROFILE_CAMERA_MODEL_MISMATCH", "value": 9},
+        {"name": "SONY2FUJI_INPUT_PROFILE_UNSUPPORTED_SOURCE", "value": 10},
+        {"name": "SONY2FUJI_INPUT_PROFILE_UNSUPPORTED_PROCESSING_VERSION", "value": 11},
+        {"name": "SONY2FUJI_INPUT_PROFILE_NON_IDENTITY_DNG_CALIBRATION", "value": 12},
+        {"name": "SONY2FUJI_INPUT_PROFILE_DNG_VERSION_TOO_NEW", "value": 13}
       ]
     },
     {

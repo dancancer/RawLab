@@ -58,6 +58,14 @@ enum class Tag : uint16_t {
     RawDetail = 0x000B,
     TiffCompression = 0x000C,
     ExportColorSpace = 0x000D,
+    // v25 WP4: SDR v4 scene-linear DCP camera input calibration (0x000E-0x0014).
+    InputProfileSource = 0x000E,
+    InputProfilePath = 0x000F,
+    InputProfileSha256 = 0x0010,
+    InputProfileName = 0x0011,
+    InputProfileCameraModel = 0x0012,
+    InputProfileDngIndex = 0x0013,
+    InputProfileFlags = 0x0014,
 
     // 0x0100-0x011F: Looks & Master Recipe
     LookPath = 0x0100,

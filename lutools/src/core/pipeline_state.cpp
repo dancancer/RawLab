@@ -401,6 +401,7 @@ RenderStatus Pipeline::applyParams(const CanonicalSdrRecipe& recipe) {
     state.geometry = recipe.geometry;
     state.localMasks = recipe.localMasks;
     state.spotHeal = recipe.spotHeal;
+    state.inputProfile = recipe.inputProfile;
     return applyEditState(state, /*preserveUnsetAiBlend=*/true);
 }
 
@@ -436,6 +437,7 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         state_->processingVersion = state.processingVersion;
         state_->x3fMode = state.x3fMode;
         state_->rawDetail = state.rawDetail;
+        state_->inputProfile = state.inputProfile;
         fieldCaches_->x3fError.clear();
         fieldCaches_->unsupportedReason = UnsupportedReason::None;
         fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;
@@ -647,6 +649,8 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
         }
         state_->processingVersion = candidate.processingVersion;
         state_->x3fMode = candidate.x3fMode;
+        state_->rawDetail = candidate.rawDetail;
+        state_->inputProfile = candidate.inputProfile;
         fieldCaches_->x3fError.clear();
         fieldCaches_->unsupportedReason = UnsupportedReason::None;
         fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;

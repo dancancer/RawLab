@@ -179,6 +179,11 @@ extension EditorModel {
                 } else {
                     sourceReplaced = false
                 }
+                if sourceReplaced {
+                    DispatchQueue.main.async { [weak self] in
+                        self?.clearReferenceView(evictCache: true)
+                    }
+                }
                 let activeEngine = try self.ensureEngine(forceRecreate: sourceReplaced)
                 if work.settings.isHDREditing {
                     self.originalCache = nil
@@ -361,6 +366,7 @@ extension EditorModel {
         switch completion {
         case .publishInteractive, .publishExact:
             if sameFile, request.value.source != file.map({ referenceSource($0) }) {
+                clearReferenceView(evictCache: true)
                 if scheduler.latest?.id == request.id {
                     previewOutdated = true; error = L10n.text("预览未更新")
                 }

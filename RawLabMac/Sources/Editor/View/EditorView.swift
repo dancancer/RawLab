@@ -35,6 +35,7 @@ struct EditorView: View {
     @State private var windowWidth: CGFloat = 1320
     @State private var showsProcessingSettings = false
     @State private var showsHistogram = false
+    @State private var showsSnapshots = false
     @State private var viewport = PhotoViewport()
     @State private var actualToFitRatio: CGFloat = 1
     @State private var spacePanHeld = false
@@ -223,6 +224,7 @@ struct EditorView: View {
                     MacInspectionReadoutPill(
                         model: model,
                         showingBefore: viewing.holdingBefore,
+                        showingReference: isReferenceCompareActive,
                         showLiveReadout: !showInspector
                     )
                     .padding(.leading, 10)
@@ -322,6 +324,16 @@ struct EditorView: View {
             fit()
             workspaceLayout.photoOpened()
         }
+        .onChange(of: model.referenceSource) { _, next in
+            if next == nil && viewing.compareSource.isReference {
+                viewing.close()
+            }
+        }
+        .onChange(of: viewing.enabled) { _, enabled in
+            if !enabled && model.referenceSource != nil {
+                model.clearReferenceView(evictCache: true)
+            }
+        }
         .onChange(of: library.roots.map(\.id), initial: true) { _, _ in
             browser.reconcile(with: library)
         }
@@ -362,6 +374,7 @@ struct EditorView: View {
             InspectionSamplerCache.shared.clear()
             InspectionOverlayRenderer.shared.clear()
             model.clearMaskOverlayCache()
+            model.clearReferenceView(evictCache: true)
         }
         .onChange(of: currentViewCommandSnapshot, initial: true) { _, _ in
             syncViewCommands()
@@ -396,7 +409,7 @@ struct EditorView: View {
         }
         .background(MacViewingKeyboard(
             canHold: canHoldBefore,
-            canSpacePan: showsPhotoWorkspace && model.result != nil && model.geometryDraft == nil && !showsProcessingSettings && !showsHistogram,
+            canSpacePan: showsPhotoWorkspace && model.result != nil && model.geometryDraft == nil && !showsProcessingSettings && !showsHistogram && !showsSnapshots,
             onHold: { viewing.hold($0, allowed: canHoldBefore) },
             onSpaceHoldChanged: { held, cancelled in
                 if held {
@@ -426,6 +439,7 @@ struct EditorView: View {
                       model.lookImportReport == nil,
                       !showsProcessingSettings,
                       !showsHistogram,
+                      !showsSnapshots,
                       model.result != nil,
                       model.geometryDraft == nil,
                       showsPhotoWorkspace else { return false }
@@ -434,6 +448,7 @@ struct EditorView: View {
             },
             onCommandKeyDown: handleCommandShortcut,
             onEscape: {
+                if showsSnapshots { showsSnapshots = false; return true }
                 if workspaceLayout.dismissDrawer() { return true }
                 if model.quickPresetsVisible { model.closeQuickPresets(); return true }
                 if model.isMaskBrushStrokeActive {
@@ -455,13 +470,23 @@ struct EditorView: View {
                 }
                 if model.inspection.handleEscape() { return true }
                 if workspaceLayout.dismissTransient() { return true }
-                if viewing.enabled { viewing.close(); return true }
+                if viewing.enabled {
+                    viewing.close()
+                    model.clearReferenceView(evictCache: true)
+                    return true
+                }
                 return false
             },
             onKeyDown: handleEditorShortcut).frame(width: 0, height: 0))
-        .background(MacGeometryWindowGuard(model: model) { window in
-            viewCommands?.attachEditorWindow(window)
-        }.frame(width: 0, height: 0))
+        .background(MacGeometryWindowGuard(
+            model: model,
+            onWillClose: { [weak model = self.model] in
+                model?.clearReferenceView(evictCache: true)
+            },
+            onWindowChange: { window in
+                viewCommands?.attachEditorWindow(window)
+            }
+        ).frame(width: 0, height: 0))
         .sheet(isPresented: Binding(get: { model.geometryDraftDeparturePending && model.adjustmentSheet != .presets }, set: { _ in })) {
             MacGeometryDeparturePrompt(model: model)
         }
@@ -544,6 +569,22 @@ struct EditorView: View {
             HStack(spacing: 9) {
                 Text(L10n.text("调整栏")).font(.system(size: 13, weight: .semibold))
                 Spacer(minLength: 6)
+                Button {
+                    showsSnapshots.toggle()
+                } label: {
+                    Image(systemName: "photo.stack")
+                        .activeTint(showsSnapshots || !model.quarantinedEditSnapshots.isEmpty)
+                }
+                .buttonStyle(.borderless)
+                .help(L10n.text("调色快照"))
+                .accessibilityLabel(L10n.text("调色快照"))
+                .accessibilityIdentifier("snapshots.open")
+                .disabled(model.file == nil || model.exporting || model.importing)
+                .popover(isPresented: $showsSnapshots) {
+                    SnapshotLibraryPopover(model: model) { snapshot in
+                        compareSnapshotInReferenceView(snapshot)
+                    }
+                }
                 resetMenu
                 Button(action: toggleInspector) { Image(systemName: "sidebar.right") }
                     .buttonStyle(.borderless).help(L10n.text("收起调整栏"))
@@ -553,7 +594,7 @@ struct EditorView: View {
             histogram
             if model.geometryDraft == nil {
                 Divider()
-                MacInspectionHUD(model: model, showingBefore: viewing.holdingBefore)
+                MacInspectionHUD(model: model, showingBefore: viewing.holdingBefore, showingReference: isReferenceCompareActive)
             }
             Divider()
             AdjustmentDock(model: model, resetVersion: resetVersion)
@@ -585,11 +626,50 @@ struct EditorView: View {
             .accessibilityLabel(L10n.text("调整栏")).accessibilityIdentifier("workspace.inspector")
     }
 
+    private var isReferenceCompareActive: Bool {
+        viewing.enabled && viewing.compareSource.isReference && model.canComparePreview && model.referenceSource != nil
+    }
+
+    @ViewBuilder
     private var histogram: some View {
-        WorkspaceHistogram(frame: viewing.holdingBefore ? model.neutral : model.result,
-            before: viewing.holdingBefore, clipping: $clipping, expanded: $histogramExpanded,
-            hdrDisplay: hdrDisplay, clippingEnabled: model.geometryDraft == nil,
-            luminanceCursor: model.inspectionLuminanceCursor(showingBefore: viewing.holdingBefore))
+        if isReferenceCompareActive {
+            HStack(alignment: .top, spacing: 4) {
+                WorkspaceHistogram(
+                    frame: model.referenceFrame,
+                    before: true,
+                    clipping: .constant(false),
+                    expanded: $histogramExpanded,
+                    hdrDisplay: hdrDisplay,
+                    collapsible: true,
+                    clippingEnabled: false,
+                    luminanceCursor: model.inspectionReferenceLuminanceCursor(),
+                    sourceLabelOverride: L10n.text("参考"),
+                    showClippingToggle: false,
+                    compact: true,
+                    accessibilityPrefix: "histogram.reference"
+                )
+                Divider()
+                WorkspaceHistogram(
+                    frame: model.result,
+                    before: false,
+                    clipping: $clipping,
+                    expanded: $histogramExpanded,
+                    hdrDisplay: hdrDisplay,
+                    collapsible: true,
+                    clippingEnabled: model.geometryDraft == nil,
+                    luminanceCursor: model.inspectionLuminanceCursor(showingBefore: false),
+                    sourceLabelOverride: L10n.text("当前"),
+                    showClippingToggle: true,
+                    compact: true,
+                    accessibilityPrefix: "histogram"
+                )
+            }
+        } else {
+            WorkspaceHistogram(frame: viewing.holdingBefore ? model.neutral : model.result,
+                before: viewing.holdingBefore, clipping: $clipping, expanded: $histogramExpanded,
+                hdrDisplay: hdrDisplay, clippingEnabled: model.geometryDraft == nil,
+                luminanceCursor: model.inspectionLuminanceCursor(showingBefore: viewing.holdingBefore))
+        }
     }
 
     @ViewBuilder
@@ -670,7 +750,9 @@ struct EditorView: View {
     @ViewBuilder private var workspace: some View {
         if let result = model.result {
             GeometryReader { area in
-                let comparing = viewing.enabled && model.canComparePreview && model.neutral != nil
+                let comparingNeutral = viewing.enabled && !viewing.compareSource.isReference && model.canComparePreview && model.neutral != nil
+                let comparingReference = isReferenceCompareActive
+                let comparing = comparingNeutral || comparingReference
                 let horizontal = MacViewingState.horizontalPanes(in: area.size)
                 let paired = comparing && viewing.preferredMode == .sideBySide
                 let pane = paired ? CGSize(width: horizontal ? (area.size.width - 1) / 2 : area.size.width,
@@ -681,13 +763,32 @@ struct EditorView: View {
                 let displayedEdge = viewport.displayedLongEdge(canvas: pane, displayScale: displayScale, source: source,
                     margin: viewing.margins ? 12 : 0)
                 Group {
-                    if paired, let before = model.neutral {
+                    if paired, comparingReference {
+                        if horizontal {
+                            HStack(spacing: 1) {
+                                referencePane(title: model.referenceDisplayTitle)
+                                imagePane(result, title: L10n.text("当前编辑"), showMask: clipping)
+                            }
+                        } else {
+                            VStack(spacing: 1) {
+                                referencePane(title: model.referenceDisplayTitle)
+                                imagePane(result, title: L10n.text("当前编辑"), showMask: clipping)
+                            }
+                        }
+                    } else if comparingReference, viewing.preferredMode == .wipe {
+                        if let refFrame = model.referenceFrame {
+                            imagePane(result, title: model.referenceDisplayTitle, showMask: false,
+                                      wipe: true, wipeFrame: refFrame, activeTitle: L10n.text("当前编辑"))
+                        } else {
+                            referencePane(title: model.referenceDisplayTitle)
+                        }
+                    } else if paired, let before = model.neutral {
                         if horizontal {
                             HStack(spacing: 1) { imagePane(before, title: L10n.text("调整前"), showMask: false); imagePane(result, title: L10n.text("调整后"), showMask: clipping) }
                         } else {
                             VStack(spacing: 1) { imagePane(before, title: L10n.text("调整前"), showMask: false); imagePane(result, title: L10n.text("调整后"), showMask: clipping) }
                         }
-                    } else if comparing, viewing.preferredMode == .wipe {
+                    } else if comparingNeutral, viewing.preferredMode == .wipe {
                         imagePane(result, title: L10n.text("调整前"), showMask: false, wipe: true)
                     } else {
                         imagePane(viewing.holdingBefore ? model.neutral ?? result : result,
@@ -825,11 +926,44 @@ struct EditorView: View {
                 .help(L10n.text("更多编辑操作")).accessibilityLabel(L10n.text("更多编辑操作"))
                 .accessibilityIdentifier("adjustment.more").disabled(model.exporting)
                 .popover(isPresented: $showsHistogram) {
-                    WorkspaceHistogram(frame: viewing.holdingBefore ? model.neutral : model.result,
-                        before: viewing.holdingBefore, clipping: $clipping, expanded: .constant(true),
-                        hdrDisplay: hdrDisplay, collapsible: false, clippingEnabled: model.geometryDraft == nil,
-                        luminanceCursor: model.inspectionLuminanceCursor(showingBefore: viewing.holdingBefore))
-                        .frame(width: 286)
+                    if isReferenceCompareActive {
+                        HStack(alignment: .top, spacing: 8) {
+                            WorkspaceHistogram(
+                                frame: model.referenceFrame,
+                                before: true,
+                                clipping: .constant(false),
+                                expanded: .constant(true),
+                                hdrDisplay: hdrDisplay,
+                                collapsible: false,
+                                clippingEnabled: false,
+                                luminanceCursor: model.inspectionReferenceLuminanceCursor(),
+                                sourceLabelOverride: model.referenceDisplayTitle,
+                                showClippingToggle: false,
+                                accessibilityPrefix: "histogram.reference"
+                            )
+                            Divider()
+                            WorkspaceHistogram(
+                                frame: model.result,
+                                before: false,
+                                clipping: $clipping,
+                                expanded: .constant(true),
+                                hdrDisplay: hdrDisplay,
+                                collapsible: false,
+                                clippingEnabled: model.geometryDraft == nil,
+                                luminanceCursor: model.inspectionLuminanceCursor(showingBefore: false),
+                                sourceLabelOverride: L10n.text("当前编辑"),
+                                showClippingToggle: true,
+                                accessibilityPrefix: "histogram"
+                            )
+                        }
+                        .frame(width: 540)
+                    } else {
+                        WorkspaceHistogram(frame: viewing.holdingBefore ? model.neutral : model.result,
+                            before: viewing.holdingBefore, clipping: $clipping, expanded: .constant(true),
+                            hdrDisplay: hdrDisplay, collapsible: false, clippingEnabled: model.geometryDraft == nil,
+                            luminanceCursor: model.inspectionLuminanceCursor(showingBefore: viewing.holdingBefore))
+                            .frame(width: 286)
+                    }
                 }
             Menu {
                 Toggle(L10n.text("取样监视"), isOn: Binding(
@@ -850,6 +984,12 @@ struct EditorView: View {
                 Button(L10n.text("清除锚点")) { model.inspection.clearAnchors() }
                     .disabled(model.inspection.anchors.isEmpty)
                 Divider()
+                Toggle(L10n.text("显示对焦点"), isOn: Binding(
+                    get: { model.inspection.focusPointOverlayEnabled },
+                    set: { model.setFocusPointOverlayEnabled($0) }
+                ))
+                    .accessibilityIdentifier("inspection.focusPoint")
+                Divider()
                 Section(L10n.text("观察层")) {
                     ForEach(InspectionOverlayMode.allCases) { mode in
                         Button {
@@ -865,7 +1005,7 @@ struct EditorView: View {
                 }
             } label: {
                 Image(systemName: "scope")
-                    .activeTint(model.inspection.overlay != .none || model.inspection.monitorEnabled || model.inspection.pinModeEnabled)
+                    .activeTint(model.inspection.overlay != .none || model.inspection.monitorEnabled || model.inspection.pinModeEnabled || model.inspection.focusPointOverlayEnabled)
             }
                 .help(L10n.text("观察层"))
                 .accessibilityLabel(L10n.text("观察层"))
@@ -882,13 +1022,63 @@ struct EditorView: View {
             Menu {
                 Button(L10n.text("并排")) { viewing.select(.sideBySide) }
                 Button(L10n.text("分割线")) { viewing.select(.wipe) }
-                Button(L10n.text("关闭对比")) { viewing.close() }
+                if viewing.compareSource.isReference {
+                    Button(L10n.text("对比调整前与调整后")) {
+                        model.clearReferenceView(evictCache: true)
+                        viewing.select(viewing.preferredMode, source: .beforeNeutral)
+                    }
+                }
+                Button(L10n.text("关闭对比")) {
+                    viewing.close()
+                    model.clearReferenceView(evictCache: true)
+                }
+                Divider()
+                let folderCandidates = model.activeFolderReferenceCandidates(folderPhotos: browser.folder?.photos)
+                Menu(L10n.text("对比当前文件夹照片")) {
+                    if folderCandidates.isEmpty {
+                        Text(L10n.text("当前文件夹没有其他照片"))
+                    } else {
+                        ForEach(folderCandidates, id: \.self) { url in
+                            Button(url.lastPathComponent) {
+                                model.pinFolderReferencePhoto(url)
+                                viewing.selectReference(.folderPhoto(url))
+                            }
+                        }
+                    }
+                }
+                Button(L10n.text("打开外部参考图…")) {
+                    model.openExternalReferencePanel()
+                    if let kind = model.referenceSource {
+                        viewing.selectReference(kind)
+                    }
+                }
+                Menu(L10n.text("对比已保存快照")) {
+                    if model.editSnapshots.isEmpty {
+                        Text(L10n.text("暂无快照"))
+                    } else {
+                        ForEach(model.editSnapshots) { snapshot in
+                            Button(snapshot.name) {
+                                compareSnapshotInReferenceView(snapshot)
+                            }
+                        }
+                    }
+                }
+                if isReferenceCompareActive {
+                    Divider()
+                    Button(L10n.text("退出参考视图")) {
+                        viewing.close()
+                        model.clearReferenceView(evictCache: true)
+                    }
+                }
             } label: {
                 Image(systemName: "rectangle.split.2x1").activeTint(viewing.enabled)
             } primaryAction: {
                 viewing.toggle()
+                if !viewing.enabled {
+                    model.clearReferenceView(evictCache: true)
+                }
             }
-                .help(L10n.text("中性显影与调整后对比")).accessibilityLabel(L10n.text("对比"))
+                .help(L10n.text("对比与参考视图")).accessibilityLabel(L10n.text("对比"))
                 .accessibilityValue(viewing.enabled ? L10n.text("已开启") : L10n.text("已关闭"))
                 .accessibilityIdentifier("compare.toggle").disabled(model.result == nil || !model.canComparePreview || !showsPhotoWorkspace)
             Button { infoMode = infoMode.next } label: { Image(systemName: "info.circle").activeTint(infoMode != .hidden) }
@@ -1138,9 +1328,15 @@ struct EditorView: View {
                 savedPhotoMargins = $0
             }
         }
-        viewCommands.toggleCompare = { viewing.toggle() }
+        viewCommands.toggleCompare = {
+            viewing.toggle()
+            if !viewing.enabled { model.clearReferenceView(evictCache: true) }
+        }
         viewCommands.selectCompareMode = { viewing.select($0) }
-        viewCommands.closeCompare = { viewing.close() }
+        viewCommands.closeCompare = {
+            viewing.close()
+            model.clearReferenceView(evictCache: true)
+        }
         viewCommands.setClipping = { clipping = $0 }
         viewCommands.cycleInfo = { infoMode = infoMode.next }
     }
@@ -1220,7 +1416,81 @@ struct EditorView: View {
             exit: exitPointColorEyedropper)
     }
 
-    private func imagePane(_ frame: RenderedImage, title: String, showMask: Bool, wipe: Bool = false) -> some View {
+    @ViewBuilder
+    private func referencePane(title: String) -> some View {
+        if let refFrame = model.referenceFrame {
+            referenceImagePane(refFrame, title: title)
+        } else if model.referenceLoading {
+            VStack(spacing: 10) {
+                ProgressView()
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityIdentifier("reference.loading")
+        } else {
+            VStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(.yellow)
+                Text(model.referenceError ?? L10n.text("无法加载参考图像"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 280)
+                Button(L10n.text("退出参考视图")) {
+                    viewing.close()
+                    model.clearReferenceView(evictCache: true)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityIdentifier("reference.error")
+        }
+    }
+
+    private func compareSnapshotInReferenceView(_ snapshot: EditSnapshotEntry) {
+        guard model.geometryDraft == nil, model.result != nil else { return }
+        model.pinSnapshotReference(snapshot)
+        viewing.selectReference(.snapshot(id: snapshot.snapshotID, name: snapshot.name))
+    }
+
+    private func referenceImagePane(_ refFrame: RenderedImage, title: String) -> some View {
+        PhotoCanvas(
+            frame: refFrame,
+            viewport: $viewport,
+            sourceWidth: refFrame.nativeWidth ?? refFrame.pixelWidth,
+            clipping: false,
+            margins: viewing.margins,
+            comparisonLabel: title,
+            canHold: false,
+            spacePanActive: spacePanHeld,
+            onSingleClickPoint: { point in
+                if model.geometryDraft == nil { toggleActualPixels(at: point) }
+            },
+            onDoubleClick: {
+                if model.geometryDraft == nil { toggleActualPixels() }
+            },
+            onDoubleClickPoint: { point in
+                if model.geometryDraft == nil { toggleActualPixels(at: point) }
+            },
+            onSpacePanActivity: { spaceDidDrag = true },
+            contextMenuProvider: { point in buildCanvasContextMenu(at: point) },
+            sourceHeight: refFrame.nativeHeight ?? refFrame.pixelHeight,
+            hdrDisplay: hdrDisplay,
+            inspectionOverlay: .none,
+            inspectionAnchors: model.referenceInspectionMarkerPoints(),
+            inspectionPinMode: model.geometryDraft == nil && model.inspection.pinModeEnabled,
+            onInspectionHover: { point in model.updateInspectionHover(point) },
+            onInspectionPin: { point in _ = model.pinInspectionAnchor(atOutputPoint: point) }
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("reference.pane")
+    }
+
+    private func imagePane(_ frame: RenderedImage, title: String, showMask: Bool, wipe: Bool = false, wipeFrame: RenderedImage? = nil, activeTitle: String? = nil) -> some View {
         let activeTargetInput: HSLTargetCanvasInput? = {
             guard model.result?.storageIdentity === frame.storageIdentity else { return nil }
             if model.pointColorEyedropperActive { return pointColorEyedropperInput }
@@ -1243,10 +1513,12 @@ struct EditorView: View {
         let localOverlayBuilder = localEditOverlayActive
             ? makeLocalEditOverlayBuilder(sourceSize: localEditSourceSize ?? CGSize(width: frame.pixelWidth, height: frame.pixelHeight))
             : nil
+        let isActiveResultPane = model.result?.storageIdentity === frame.storageIdentity && !wipe && !viewing.holdingBefore
         return PhotoCanvas(frame: frame, viewport: $viewport, sourceWidth: model.result?.nativeWidth ?? frame.pixelWidth,
-                    clipping: showMask && !anyTargetActive, margins: viewing.margins, beforeFrame: wipe ? model.neutral : nil,
+                    clipping: showMask && !anyTargetActive, margins: viewing.margins, beforeFrame: wipe ? (wipeFrame ?? model.neutral) : nil,
                     split: wipe ? $viewing.split : nil,
                     comparisonLabel: (viewing.enabled && model.canComparePreview) || viewing.holdingBefore ? title : nil,
+                    activeComparisonLabel: activeTitle,
                     hslTarget: activeTargetInput,
                     hslTargetPoint: activeTargetPoint,
                     canHold: canHoldBefore, spacePanActive: spacePanHeld,
@@ -1274,6 +1546,7 @@ struct EditorView: View {
                     inspectionOverlay: model.geometryDraft == nil ? model.inspection.overlay : .none,
                     inspectionAnchors: model.inspectionMarkerPoints(),
                     inspectionPinMode: model.geometryDraft == nil && model.inspection.pinModeEnabled,
+                    focusPointProjection: isActiveResultPane ? model.activeFocusPointProjection() : nil,
                     onInspectionHover: { point in model.updateInspectionHover(point) },
                     onInspectionPin: { point in _ = model.pinInspectionAnchor(atOutputPoint: point) },
                     sharpenMaskOverlay: model.geometryDraft == nil ? model.sharpenMaskOverlay : nil,
@@ -1387,7 +1660,8 @@ struct EditorView: View {
               model.resetBlockedMessage == nil,
               model.lookImportReport == nil,
               !showsProcessingSettings,
-              !showsHistogram else { return false }
+              !showsHistogram,
+              !showsSnapshots else { return false }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if mods == .command {
@@ -1446,7 +1720,7 @@ struct EditorView: View {
     }
 
     private func handleEditorShortcut(_ event: NSEvent) -> Bool {
-        guard model.adjustmentSheet == nil, !showsProcessingSettings, !showsHistogram else { return false }
+        guard model.adjustmentSheet == nil, !showsProcessingSettings, !showsHistogram, !showsSnapshots else { return false }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         guard mods.isSubset(of: [.shift]) else { return false }
         let shift = mods.contains(.shift)
@@ -1771,6 +2045,11 @@ struct EditorView: View {
     private func geometryEditingChanged(_ editing: Bool) {
         if editing {
             viewing.holdingBefore = false
+            if viewing.compareSource.isReference || viewing.enabled {
+                viewing.close()
+                model.clearReferenceView(evictCache: true)
+            }
+            showsSnapshots = false
             geometryViewState = GeometryViewState(file: model.file, viewport: viewport,
                 fullResolution: model.fullResolution)
             workspaceLayout.setMode(.editing)

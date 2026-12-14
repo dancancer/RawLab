@@ -68,6 +68,7 @@ public sealed class EditWorkflowTests
             CameraRawHDRChecks.Run();
             ProRAWHDRChecks.Run(Check);
             AdjustmentSummaryChecks.Run();
+            SnapshotAndReferenceChecks.RunManaged();
             ForceGpuErrorMessageChecks();
         }
         finally

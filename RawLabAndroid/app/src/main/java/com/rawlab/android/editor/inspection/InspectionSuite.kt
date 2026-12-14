@@ -266,3 +266,129 @@ object InspectionGeometryMapper {
         return pt[0] to pt[1]
     }
 }
+
+internal data class ReferenceInspectionTarget(
+    val bitmap: android.graphics.Bitmap,
+    val sourceWidth: Int,
+    val sourceHeight: Int,
+    val renderedGeometry: GeometrySettings,
+    val isSnapshot: Boolean,
+)
+
+/**
+ * Maps an [InspectionAnchor] (stored in active-photo source normalized coordinates) onto the
+ * output-normalized coordinates `[0, 1]^2` of [reference].
+ * - For saved snapshots of the same photo, maps through [reference]'s own geometry via `lutools`.
+ * - For album/external reference photos, uses the active photo's output-normalized coordinate when inside `[0, 1]^2`.
+ */
+internal fun resolveReferenceAnchorOutput(
+    anchor: InspectionAnchor,
+    activeSourceWidth: Int,
+    activeSourceHeight: Int,
+    activeGeometry: GeometrySettings,
+    reference: ReferenceInspectionTarget,
+): Pair<Float, Float>? {
+    return if (reference.isSnapshot) {
+        val refSrc = InspectionGeometryMapper.inferSourceSize(
+            reference.sourceWidth,
+            reference.sourceHeight,
+            reference.renderedGeometry,
+        )
+        InspectionGeometryMapper.sourceNormToOutputNorm(
+            anchor.sourceX,
+            anchor.sourceY,
+            refSrc.first,
+            refSrc.second,
+            reference.renderedGeometry,
+        )
+    } else {
+        val activeOut = InspectionGeometryMapper.sourceNormToOutputNorm(
+            anchor.sourceX,
+            anchor.sourceY,
+            activeSourceWidth,
+            activeSourceHeight,
+            activeGeometry,
+        ) ?: return null
+        if (activeOut.first in 0f..1f && activeOut.second in 0f..1f) activeOut else null
+    }
+}
+
+/**
+ * Projects a live output-normalized point `[0, 1]^2` from the active image onto [reference]'s output `[0, 1]^2`.
+ * - For saved snapshots of the same photo, maps `active output -> source -> reference output` via `lutools`.
+ * - Returns `null` when the projected coordinate lies outside [reference]'s cropped bounds.
+ * - For album/external reference photos, returns the active output coordinate as-is when in `[0, 1]^2`.
+ */
+internal fun resolveReferenceLiveOutput(
+    activeOutX: Float,
+    activeOutY: Float,
+    activeSourceWidth: Int,
+    activeSourceHeight: Int,
+    activeGeometry: GeometrySettings,
+    reference: ReferenceInspectionTarget,
+): Pair<Float, Float>? {
+    if (!activeOutX.isFinite() || !activeOutY.isFinite()) return null
+    if (!reference.isSnapshot) {
+        return if (activeOutX in 0f..1f && activeOutY in 0f..1f) activeOutX to activeOutY else null
+    }
+    val srcPt = InspectionGeometryMapper.outputNormToSourceNorm(
+        activeOutX,
+        activeOutY,
+        activeSourceWidth,
+        activeSourceHeight,
+        activeGeometry,
+    ) ?: return null
+    val refSrc = InspectionGeometryMapper.inferSourceSize(
+        reference.sourceWidth,
+        reference.sourceHeight,
+        reference.renderedGeometry,
+    )
+    val refOut = InspectionGeometryMapper.sourceNormToOutputNorm(
+        srcPt.first,
+        srcPt.second,
+        refSrc.first,
+        refSrc.second,
+        reference.renderedGeometry,
+    ) ?: return null
+    return if (refOut.first in 0f..1f && refOut.second in 0f..1f) refOut else null
+}
+
+/**
+ * Projects a touch/hover output-normalized point `[0, 1]^2` from the left [reference] pane back onto the
+ * active image's output `[0, 1]^2` so probing the reference pane moves the active probe consistently.
+ * - For saved snapshots of the same photo, maps `reference output -> source -> active output` via `lutools`.
+ * - Returns `null` when the projected coordinate lies outside the active crop bounds.
+ */
+internal fun resolveActiveOutputFromReference(
+    refOutX: Float,
+    refOutY: Float,
+    activeSourceWidth: Int,
+    activeSourceHeight: Int,
+    activeGeometry: GeometrySettings,
+    reference: ReferenceInspectionTarget,
+): Pair<Float, Float>? {
+    if (!refOutX.isFinite() || !refOutY.isFinite()) return null
+    if (!reference.isSnapshot) {
+        return refOutX.coerceIn(0f, 1f) to refOutY.coerceIn(0f, 1f)
+    }
+    val refSrc = InspectionGeometryMapper.inferSourceSize(
+        reference.sourceWidth,
+        reference.sourceHeight,
+        reference.renderedGeometry,
+    )
+    val srcPt = InspectionGeometryMapper.outputNormToSourceNorm(
+        refOutX,
+        refOutY,
+        refSrc.first,
+        refSrc.second,
+        reference.renderedGeometry,
+    ) ?: return null
+    val activeOut = InspectionGeometryMapper.sourceNormToOutputNorm(
+        srcPt.first,
+        srcPt.second,
+        activeSourceWidth,
+        activeSourceHeight,
+        activeGeometry,
+    ) ?: return null
+    return if (activeOut.first in 0f..1f && activeOut.second in 0f..1f) activeOut else null
+}

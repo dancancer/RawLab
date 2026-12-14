@@ -431,6 +431,7 @@ final class RenderEngine {
         }
     }
     private var session: OpaquePointer?
+    private let sessionHandleLock = NSLock()
     private let paramChannel = RFB1SessionChannelState()
     private let aiModelDirectory: URL?
     private let aiCacheDirectory: URL
@@ -623,22 +624,27 @@ final class RenderEngine {
     private func resetSession() throws {
         AnalogBridge.restorePersistedLicenseIfNeeded()
         paramChannel.invalidate()
-        sony2fuji_session_destroy(session)
-        session = nil
+        let oldSession = sessionHandleLock.withLock { () -> OpaquePointer? in
+            let old = session
+            session = nil
+            return old
+        }
+        sony2fuji_session_destroy(oldSession)
         lensCatalogKey = nil
         lensCandidates = []
-        guard sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK else {
+        var createdSession: OpaquePointer?
+        guard sony2fuji_session_create(&createdSession) == SONY2FUJI_STATUS_OK, let createdSession else {
             throw RenderError.failed(L10n.text("无法创建处理会话"))
         }
         var config = sony2fuji_gpu_config()
         config.version = SONY2FUJI_GPU_CONFIG_VERSION
         config.struct_size = UInt32(MemoryLayout<sony2fuji_gpu_config>.size)
         config.mode = gpuMode
-        _ = sony2fuji_session_set_gpu_config(session, &config)
+        _ = sony2fuji_session_set_gpu_config(createdSession, &config)
         pendingDefaultLensDatabaseURL = nil
         if let database = lensDatabaseURL {
-            guard database.path.withCString({ sony2fuji_session_set_lens_database(session, $0) }) == SONY2FUJI_STATUS_OK else {
-                sony2fuji_session_destroy(session); session = nil
+            guard database.path.withCString({ sony2fuji_session_set_lens_database(createdSession, $0) }) == SONY2FUJI_STATUS_OK else {
+                sony2fuji_session_destroy(createdSession)
                 throw RenderError.failed(L10n.text("镜头数据库不可用"))
             }
         } else if let database = Bundle.main.url(forResource: "Lensfun", withExtension: nil) {
@@ -647,8 +653,33 @@ final class RenderEngine {
             pendingDefaultLensDatabaseURL = database
             Self.warmLensDatabaseIfNeeded(database)
         }
+        sessionHandleLock.withLock {
+            session = createdSession
+        }
     }
-    deinit { sony2fuji_session_destroy(session) }
+    deinit {
+        let oldSession = sessionHandleLock.withLock { () -> OpaquePointer? in
+            let old = session
+            session = nil
+            return old
+        }
+        sony2fuji_session_destroy(oldSession)
+    }
+
+    func projectFocusPoint(
+        _ info: FocusPointInfo,
+        inputURL: URL?,
+        geometry: GeometrySettings
+    ) -> FocusPointProjection? {
+        sessionHandleLock.withLock {
+            FocusPointNative.project(
+                session: session,
+                inputURL: inputURL,
+                info: info,
+                geometry: geometry
+            )
+        }
+    }
 
     var lastBackend: sony2fuji_render_backend { sony2fuji_session_get_last_backend(session) }
     var lastAIBackend: String { String(cString: sony2fuji_session_get_ai_backend(session)) }

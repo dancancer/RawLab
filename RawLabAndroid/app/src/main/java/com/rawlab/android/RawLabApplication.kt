@@ -15,6 +15,7 @@ class RawLabApplication : Application() {
             com.rawlab.android.engine.HDRSourceCache.clearAsync()
             com.rawlab.android.engine.AnalogBridge.trimMemory()
             com.rawlab.android.editor.inspection.InspectionBitmap.clearOverlayCache()
+            com.rawlab.android.editor.ReferenceCacheRegistry.trimMemory()
             com.rawlab.android.diagnostics.DiagnosticRegistry.peek()?.recordBreadcrumb(
                 level = "warn",
                 category = "memory",

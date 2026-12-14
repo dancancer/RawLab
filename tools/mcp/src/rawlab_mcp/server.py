@@ -177,9 +177,18 @@ class CreateEditSnapshotArguments(Arguments):
     rendition: Literal["sdr", "hdr"] = Field(description="Snapshot rendition: 'sdr' or 'hdr'")
     name: str = Field(min_length=1, description="User-visible snapshot name (trimmed and normalized to NFC)")
     payload: dict[str, Any] = Field(min_length=1, description="Canonical V2, Apple PhotoEditState, or Windows SavedEdit payload object")
-    schema_version: int = Field(default=23, ge=1, le=24, description="Edit/Transfer schema version (1..24)")
+    schema_version: int = Field(default=23, ge=1, le=25, description="Edit/Transfer schema version (1..25)")
     snapshot_id: str | None = Field(default=None, description="Optional lowercase UUIDv4 snapshot_id")
     platform: _SNAPSHOT_PLATFORMS | None = Field(default=None, description="Optional target store platform override")
+
+
+class ProbeCameraInputProfileArguments(Arguments):
+    dcp_path: str = Field(min_length=1, description="Absolute path to a .dcp file within an allowed read root")
+    raw_path: str | None = Field(default=None, description="Optional absolute path to a RAW file within an allowed read root for camera compatibility check")
+
+
+class ListDngEmbeddedProfilesArguments(Arguments):
+    dng_path: str = Field(min_length=1, description="Absolute path to a DNG file within an allowed read root")
 
 
 class RenameEditSnapshotArguments(Arguments):
@@ -209,7 +218,7 @@ class ImportXmpPresetArguments(Arguments):
 
 READ_ONLY_TOOL_SPECS = {
     "capabilities": (Arguments, "capabilities", "Read negotiated capabilities of the configured RawLab CLI."),
-    "validate_recipe": (RecipeArguments, "validate_recipe", "Validate a recipe (up to SDR v24, including 16-bit TIFF output, wide-gamut export color_space, raw_detail, local_masks/spot_heal, and Analog fields) and return its normalized CLI representation."),
+    "validate_recipe": (RecipeArguments, "validate_recipe", "Validate a recipe (up to SDR v25, including camera input_profile, 16-bit TIFF output, wide-gamut export color_space, raw_detail, local_masks/spot_heal, and Analog fields) and return its normalized CLI representation."),
     "image_info": (InfoArguments, "info", "Read image metadata (including RAW focus_point coordinates and availability status) without rendering or modifying the image."),
     "render_preview": (PreviewArguments, "preview", "Render a recipe preview into a new file without overwriting an existing output."),
     "export_photo": (RecipeArguments, "export", "Export a recipe into its output path without overwriting an existing output."),
@@ -225,6 +234,16 @@ READ_ONLY_TOOL_SPECS = {
         InspectXmpArguments,
         "import_xmp",
         "Inspect a read-only Adobe .xmp preset or Enhanced Profile (with optional .cube export for RGBTable/LookTable) without writing sidecar files.",
+    ),
+    "probe_camera_input_profile": (
+        ProbeCameraInputProfileArguments,
+        "probe_input_profile",
+        "Probe and validate a standalone .dcp camera input profile (and optionally check camera/source compatibility against a RAW file).",
+    ),
+    "list_dng_embedded_profiles": (
+        ListDngEmbeddedProfilesArguments,
+        "list_dng_profiles",
+        "List embedded camera input profiles (IFD0 and ExtraCameraProfiles tag 50933) inside a DNG file.",
     ),
 }
 

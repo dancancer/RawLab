@@ -87,6 +87,7 @@ public struct InspectionSessionState: Equatable, Sendable {
     public var selectedAnchorID: UUID? = nil
     public var overlay: InspectionOverlayMode = .none
     public var lastNonGrayOverlay: InspectionOverlayMode = .none
+    public var focusPointOverlayEnabled: Bool = false
 
     public init(
         monitorEnabled: Bool = false,
@@ -95,7 +96,8 @@ public struct InspectionSessionState: Equatable, Sendable {
         anchors: [InspectionAnchor] = [],
         selectedAnchorID: UUID? = nil,
         overlay: InspectionOverlayMode = .none,
-        lastNonGrayOverlay: InspectionOverlayMode = .none
+        lastNonGrayOverlay: InspectionOverlayMode = .none,
+        focusPointOverlayEnabled: Bool = false
     ) {
         self.monitorEnabled = monitorEnabled
         self.pinModeEnabled = pinModeEnabled
@@ -104,6 +106,7 @@ public struct InspectionSessionState: Equatable, Sendable {
         self.selectedAnchorID = selectedAnchorID
         self.overlay = overlay
         self.lastNonGrayOverlay = lastNonGrayOverlay
+        self.focusPointOverlayEnabled = focusPointOverlayEnabled
     }
 
     public var canPinMore: Bool { anchors.count < InspectionAnchor.maxCount }
@@ -152,6 +155,7 @@ public struct InspectionSessionState: Equatable, Sendable {
         selectedAnchorID = nil
         overlay = .none
         lastNonGrayOverlay = .none
+        focusPointOverlayEnabled = false
     }
 
     @discardableResult
@@ -175,5 +179,146 @@ public struct InspectionSessionState: Equatable, Sendable {
             return true
         }
         return false
+    }
+}
+
+// MARK: - Transient RAW Focus Point Types (Read-only view overlay; never persisted)
+
+public enum FocusPointStatus: String, CaseIterable, Equatable, Sendable {
+    case unavailable
+    case available
+    case manualFocus = "manual_focus"
+    case noAfMetadata = "no_af_metadata"
+    case unsupportedFormat = "unsupported_format"
+    case outsideCrop = "outside_crop"
+    case notRaw = "not_raw"
+
+    public var unavailableReasonKey: String? {
+        switch self {
+        case .available:
+            return nil
+        case .manualFocus:
+            return "对焦点不可用：手动对焦"
+        case .noAfMetadata:
+            return "对焦点不可用：无对焦元数据"
+        case .unsupportedFormat:
+            return "对焦点不可用：暂不支持该机型的对焦点格式"
+        case .outsideCrop:
+            return "对焦点已位于裁切区域外"
+        case .notRaw:
+            return "仅 RAW 照片支持对焦点显示"
+        case .unavailable:
+            return "对焦点不可用"
+        }
+    }
+}
+
+public enum FocusPointSource: String, CaseIterable, Equatable, Sendable {
+    case none
+    case sonyFocusLocation = "sony_focus_location"
+    case sonyFlexibleSpot = "sony_flexible_spot"
+    case canonAfInfo = "canon_af_info"
+    case nikonAfInfo = "nikon_af_info"
+    case fujiFocusPixel = "fuji_focus_pixel"
+    case olympusAf = "olympus_af"
+    case pentaxRicohAf = "pentax_ricoh_af"
+    case panasonicAf = "panasonic_af"
+    case exifSubjectArea = "exif_subject_area"
+}
+
+public enum FocusModeKind: String, CaseIterable, Equatable, Sendable {
+    case unknown
+    case auto
+    case manual
+}
+
+public struct FocusPointInfo: Equatable, Sendable {
+    public let available: Bool
+    public let status: FocusPointStatus
+    public let source: FocusPointSource
+    public let focusMode: FocusModeKind
+    public let orientedSourceWidth: Int
+    public let orientedSourceHeight: Int
+    public let normX: Double
+    public let normY: Double
+    public let normWidth: Double
+    public let normHeight: Double
+    public let hasBox: Bool
+    public let exifOrientation: Int
+    public let rawFlip: Int
+
+    public init(
+        available: Bool = false,
+        status: FocusPointStatus = .unavailable,
+        source: FocusPointSource = .none,
+        focusMode: FocusModeKind = .unknown,
+        orientedSourceWidth: Int = 0,
+        orientedSourceHeight: Int = 0,
+        normX: Double = 0,
+        normY: Double = 0,
+        normWidth: Double = 0,
+        normHeight: Double = 0,
+        hasBox: Bool = false,
+        exifOrientation: Int = 0,
+        rawFlip: Int = 0
+    ) {
+        self.available = available
+        self.status = status
+        self.source = source
+        self.focusMode = focusMode
+        self.orientedSourceWidth = orientedSourceWidth
+        self.orientedSourceHeight = orientedSourceHeight
+        self.normX = normX
+        self.normY = normY
+        self.normWidth = normWidth
+        self.normHeight = normHeight
+        self.hasBox = hasBox
+        self.exifOrientation = exifOrientation
+        self.rawFlip = rawFlip
+    }
+}
+
+public struct FocusPointProjection: Equatable, Sendable {
+    public let visible: Bool
+    public let hasBox: Bool
+    public let normX: Double
+    public let normY: Double
+    public let normWidth: Double
+    public let normHeight: Double
+    public let outputWidth: Int
+    public let outputHeight: Int
+
+    public init(
+        visible: Bool = false,
+        hasBox: Bool = false,
+        normX: Double = 0,
+        normY: Double = 0,
+        normWidth: Double = 0,
+        normHeight: Double = 0,
+        outputWidth: Int = 0,
+        outputHeight: Int = 0
+    ) {
+        self.visible = visible
+        self.hasBox = hasBox
+        self.normX = normX
+        self.normY = normY
+        self.normWidth = normWidth
+        self.normHeight = normHeight
+        self.outputWidth = outputWidth
+        self.outputHeight = outputHeight
+    }
+
+    public var normPoint: CGPoint {
+        CGPoint(x: normX, y: normY)
+    }
+
+    public var normRect: CGRect? {
+        guard hasBox, normWidth > 0, normHeight > 0 else { return nil }
+        return CGRect(
+            x: normX - normWidth * 0.5,
+            y: normY - normHeight * 0.5,
+            width: normWidth,
+            height: normHeight
+        )
     }
 }

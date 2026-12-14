@@ -1,5 +1,5 @@
+import RawLabInspectionNative
 import RawLabKit
-import RawLabNative
 import SwiftUI
 
 struct PhotoCanvas: View {
@@ -11,6 +11,7 @@ struct PhotoCanvas: View {
     var beforeFrame: RenderedImage? = nil
     var split: Binding<Double>? = nil
     var comparisonLabel: String? = nil
+    var activeComparisonLabel: String? = nil
     var hslTarget: HSLTargetCanvasInput? = nil
     var hslTargetPoint: CGPoint? = nil
     var canHold = false
@@ -35,6 +36,7 @@ struct PhotoCanvas: View {
     var inspectionOverlay: InspectionOverlayMode = .none
     var inspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = []
     var inspectionPinMode: Bool = false
+    var focusPointProjection: FocusPointProjection? = nil
     var onInspectionHover: ((CGPoint?) -> Void)? = nil
     var onInspectionPin: ((CGPoint) -> Void)? = nil
     var sharpenMaskOverlay: CGImage? = nil
@@ -127,8 +129,22 @@ struct PhotoCanvas: View {
                     .frame(width: CGFloat(frame.pixelWidth) * factor, height: CGFloat(frame.pixelHeight) * factor)
                     .overlay(alignment: .leading) {
                         if let beforeFrame, let split {
-                            photo(beforeFrame)
-                                .mask(alignment: .leading) { Rectangle().frame(width: rendered.width * factor * split.wrappedValue) }
+                            Group {
+                                if beforeFrame.pixelWidth == frame.pixelWidth && beforeFrame.pixelHeight == frame.pixelHeight {
+                                    photo(beforeFrame)
+                                } else {
+                                    photo(beforeFrame)
+                                        .aspectRatio(
+                                            CGSize(width: max(1, beforeFrame.pixelWidth), height: max(1, beforeFrame.pixelHeight)),
+                                            contentMode: .fit
+                                        )
+                                        .frame(
+                                            width: CGFloat(frame.pixelWidth) * factor,
+                                            height: CGFloat(frame.pixelHeight) * factor
+                                        )
+                                }
+                            }
+                            .mask(alignment: .leading) { Rectangle().frame(width: rendered.width * factor * split.wrappedValue) }
                         }
                     }
                     .overlay {
@@ -289,7 +305,7 @@ struct PhotoCanvas: View {
                         HStack {
                             if let comparisonLabel { photoLabel(comparisonLabel) }
                             Spacer(minLength: 8)
-                            if beforeFrame != nil { photoLabel(L10n.text("调整后")) }
+                            if beforeFrame != nil { photoLabel(activeComparisonLabel ?? L10n.text("调整后")) }
                         }.padding(8).frame(width: visibleImage.width, height: visibleImage.height, alignment: .bottom)
                             .position(x: visibleImage.midX, y: visibleImage.midY).allowsHitTesting(false)
                     }
@@ -303,6 +319,22 @@ struct PhotoCanvas: View {
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
                     if cropSettings == nil, inspectionOverlay != .neutralGray50 {
+                        if let focusPoint = focusPointProjection,
+                           focusPoint.visible,
+                           pendingGeometry == nil,
+                           beforeFrame == nil,
+                           sourceBounds.width > 0,
+                           sourceBounds.height > 0 {
+                            FocusPointOverlayView(projection: focusPoint, sourceBounds: sourceBounds)
+                                .frame(width: geometry.size.width, height: geometry.size.height)
+                                .mask {
+                                    Rectangle()
+                                        .frame(width: sourceBounds.width, height: sourceBounds.height)
+                                        .position(x: sourceBounds.midX, y: sourceBounds.midY)
+                                }
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
                         ForEach(inspectionAnchors, id: \.index) { marker in
                             let x = sourceBounds.minX + marker.point.x * sourceBounds.width
                             let y = sourceBounds.minY + marker.point.y * sourceBounds.height
@@ -394,6 +426,77 @@ struct PhotoCanvas: View {
             .background { GeometryReader { geometry in
                 Color.clear.preference(key: PhotoLabelBounds.self, value: [geometry.frame(in: .named("photoCanvas"))])
             } }
+    }
+}
+
+private struct FocusPointOverlayView: View {
+    let projection: FocusPointProjection
+    let sourceBounds: CGRect
+
+    var body: some View {
+        Canvas { context, _ in
+            let cx = sourceBounds.minX + CGFloat(projection.normX) * sourceBounds.width
+            let cy = sourceBounds.minY + CGFloat(projection.normY) * sourceBounds.height
+            guard cx.isFinite, cy.isFinite else { return }
+
+            let afColor = Color(red: 0.24, green: 0.92, blue: 0.45)
+            let haloColor = Color.black.opacity(0.72)
+
+            if projection.hasBox, projection.normWidth > 0, projection.normHeight > 0 {
+                let w = max(14, CGFloat(projection.normWidth) * sourceBounds.width)
+                let h = max(14, CGFloat(projection.normHeight) * sourceBounds.height)
+                let rect = CGRect(x: cx - w * 0.5, y: cy - h * 0.5, width: w, height: h)
+                let corner = max(4, min(14, min(w, h) * 0.28))
+
+                var boxPath = Path()
+                boxPath.addRect(rect)
+                context.stroke(boxPath, with: .color(haloColor), lineWidth: 2.5)
+                context.stroke(boxPath, with: .color(afColor.opacity(0.65)), lineWidth: 1.0)
+
+                var brackets = cornerBracketsPath(for: rect, leg: corner)
+                let crossHalf = min(4.0, min(w, h) * 0.2)
+                brackets.move(to: CGPoint(x: cx - crossHalf, y: cy))
+                brackets.addLine(to: CGPoint(x: cx + crossHalf, y: cy))
+                brackets.move(to: CGPoint(x: cx, y: cy - crossHalf))
+                brackets.addLine(to: CGPoint(x: cx, y: cy + crossHalf))
+                context.stroke(brackets, with: .color(haloColor), lineWidth: 3.5)
+                context.stroke(brackets, with: .color(afColor), lineWidth: 1.75)
+            } else {
+                let side: CGFloat = 22
+                let rect = CGRect(x: cx - side * 0.5, y: cy - side * 0.5, width: side, height: side)
+                var reticle = cornerBracketsPath(for: rect, leg: 6)
+                reticle.move(to: CGPoint(x: cx - 5, y: cy))
+                reticle.addLine(to: CGPoint(x: cx + 5, y: cy))
+                reticle.move(to: CGPoint(x: cx, y: cy - 5))
+                reticle.addLine(to: CGPoint(x: cx, y: cy + 5))
+                context.stroke(reticle, with: .color(haloColor), lineWidth: 3.5)
+                context.stroke(reticle, with: .color(afColor), lineWidth: 1.75)
+
+                let dotRect = CGRect(x: cx - 1.75, y: cy - 1.75, width: 3.5, height: 3.5)
+                context.fill(Path(ellipseIn: dotRect), with: .color(afColor))
+            }
+        }
+    }
+
+    private func cornerBracketsPath(for rect: CGRect, leg: CGFloat) -> Path {
+        var p = Path()
+        // Top-left
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY + leg))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.minX + leg, y: rect.minY))
+        // Top-right
+        p.move(to: CGPoint(x: rect.maxX - leg, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + leg))
+        // Bottom-right
+        p.move(to: CGPoint(x: rect.maxX, y: rect.maxY - leg))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.maxX - leg, y: rect.maxY))
+        // Bottom-left
+        p.move(to: CGPoint(x: rect.minX + leg, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - leg))
+        return p
     }
 }
 

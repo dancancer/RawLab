@@ -61,10 +61,12 @@ extension EditorModel {
 
     private func activateHDRMode(_ snapshot: MacPhotoEditState) {
         guard commitAdjustment(snapshot) else { return }
+        clearReferenceView(evictCache: true)
         resetAITask(); cancelHSLTarget(); cancelCurveTarget()
         restoreAdjustmentState(snapshot)
         dirty = false
         editRevision = UUID()
+        reloadEditSnapshots()
         normalizeAdjustmentNavigation()
         if inspectorExpansionMode.allowsToolCoExpansion {
             var nav = adjustmentNavigation

@@ -885,6 +885,15 @@ CanonicalSdrRecipe toCoreSdrRecipe(const EditRecipe& recipe) {
     };
     core.localMasks = toCoreLocalMasks(recipe.localMasks);
     core.spotHeal = toCoreSpotHeal(recipe.spotHeal);
+    core.inputProfile.source = static_cast<CanonicalInputProfileSource>(recipe.inputProfile.source);
+    core.inputProfile.path = recipe.inputProfile.path;
+    core.inputProfile.sha256 = recipe.inputProfile.sha256;
+    core.inputProfile.profileName = recipe.inputProfile.profileName;
+    core.inputProfile.uniqueCameraModel = recipe.inputProfile.uniqueCameraModel;
+    core.inputProfile.dngProfileIndex = recipe.inputProfile.dngProfileIndex;
+    core.inputProfile.hueSatMap = recipe.inputProfile.hueSatMap;
+    core.inputProfile.lookTable = recipe.inputProfile.lookTable;
+    core.inputProfile.toneCurve = recipe.inputProfile.toneCurve;
     return core;
 }
 
@@ -1000,6 +1009,15 @@ EditRecipe fromCoreEditState(const CanonicalEditState& core) {
     parsed.exportColorSpace = exportColorSpaceToNative(core.exportColorSpace);
     parsed.localMasks = fromCoreLocalMasks(core.localMasks);
     parsed.spotHeal = fromCoreSpotHeal(core.spotHeal);
+    parsed.inputProfile.source = static_cast<EditInputProfileSource>(core.inputProfile.source);
+    parsed.inputProfile.path = core.inputProfile.path;
+    parsed.inputProfile.sha256 = core.inputProfile.sha256;
+    parsed.inputProfile.profileName = core.inputProfile.profileName;
+    parsed.inputProfile.uniqueCameraModel = core.inputProfile.uniqueCameraModel;
+    parsed.inputProfile.dngProfileIndex = core.inputProfile.dngProfileIndex;
+    parsed.inputProfile.hueSatMap = core.inputProfile.hueSatMap;
+    parsed.inputProfile.lookTable = core.inputProfile.lookTable;
+    parsed.inputProfile.toneCurve = core.inputProfile.toneCurve;
     parsed.geometry = {SONY2FUJI_GEOMETRY_CONFIG_VERSION, sizeof(sony2fuji_geometry_config),
         core.geometry.crop_x, core.geometry.crop_y, core.geometry.crop_width, core.geometry.crop_height,
         core.geometry.quarter_turns, core.geometry.flip_horizontal ? 1 : 0, core.geometry.flip_vertical ? 1 : 0,
@@ -1083,7 +1101,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
         throw std::invalid_argument("Channel curves require schema_version 5");
     if (recipe.schemaVersion != 17 && recipe.schemaVersion != 18 &&
         recipe.schemaVersion != 20 && recipe.schemaVersion != 21 && recipe.schemaVersion != 22 &&
-        recipe.schemaVersion != 23 && recipe.schemaVersion != 24 &&
+        recipe.schemaVersion != 23 && recipe.schemaVersion != 24 && recipe.schemaVersion != 25 &&
         (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
         throw std::invalid_argument("Unsupported schema_version");
     const auto v14Check = toCoreSdrRecipe(recipe);
@@ -1125,17 +1143,43 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
                              recipe.exportColorSpace != SONY2FUJI_COLOR_SRGB;
     if (recipe.schemaVersion < 24 && requiresV24)
         throw std::invalid_argument("TIFF output options require schema_version 24");
-    // raw_detail 缺省为开，只有关闭时需要 v23；TIFF 导出需要 v24；其余照旧按最低兼容版本写出。
-    const uint32_t emittedSchema = requiresV24 ? 24u : (!recipe.rawDetail ? 23u : activeV16
+    const bool requiresV25 = recipe.inputProfile.active();
+    if (requiresV25) {
+        if (recipe.schemaVersion < 25)
+            throw std::invalid_argument("edits.input_profile requires schema_version 25");
+        if (recipe.processingVersion != SONY2FUJI_PROCESSING_FRONTEND_V4)
+            throw std::invalid_argument("edits.input_profile requires processing version 4");
+        if (recipe.rasterInput)
+            throw std::invalid_argument("edits.input_profile requires a raw input");
+        if (recipe.x3fMode == SONY2FUJI_X3F_NORMAL)
+            throw std::invalid_argument("edits.input_profile is not supported with normal-v1 x3f_mode");
+        auto isHex64 = [](const std::string& v) {
+            return v.size() == 64 && std::all_of(v.begin(), v.end(), [](char c) {
+                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            });
+        };
+        if (recipe.inputProfile.source == EditInputProfileSource::DcpFile) {
+            if (recipe.inputProfile.path.empty() || !isHex64(recipe.inputProfile.sha256))
+                throw std::invalid_argument("edits.input_profile dcp_file requires path and lowercase SHA-256");
+        } else if (recipe.inputProfile.source == EditInputProfileSource::DngEmbedded) {
+            if (!recipe.inputProfile.path.empty() || recipe.inputProfile.dngProfileIndex > 1024u ||
+                (!recipe.inputProfile.sha256.empty() && !isHex64(recipe.inputProfile.sha256)))
+                throw std::invalid_argument("edits.input_profile dng_embedded has invalid path, index or sha256");
+        } else {
+            throw std::invalid_argument("edits.input_profile has unsupported source");
+        }
+    }
+    // raw_detail 缺省为开，只有关闭时需要 v23；TIFF 导出需要 v24；input_profile 需要 v25；其余按最低兼容版本写出。
+    const uint32_t emittedSchema = requiresV25 ? 25u : (requiresV24 ? 24u : (!recipe.rawDetail ? 23u : activeV16
         ? 22u
         : (activeAnalog
             ? 21u
             : (activeV14
                 ? 20u
                 : ((recipe.schemaVersion == 20 || recipe.schemaVersion == 21 || recipe.schemaVersion == 22 ||
-                    recipe.schemaVersion == 23 || recipe.schemaVersion == 24)
+                    recipe.schemaVersion == 23 || recipe.schemaVersion == 24 || recipe.schemaVersion == 25)
                     ? (anyFreeEndpointX(recipe) ? 18u : 17u)
-                    : recipe.schemaVersion))));
+                    : recipe.schemaVersion)))));
     if (recipe.x3fMode != SONY2FUJI_X3F_LEGACY && recipe.x3fMode != SONY2FUJI_X3F_NORMAL)
         throw std::invalid_argument("Unsupported x3f_mode");
     if (recipe.schemaVersion < 7 && recipe.x3fMode != SONY2FUJI_X3F_LEGACY)
@@ -1426,6 +1470,25 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
             if (!recipe.spotHeal.items.empty()) {
                 edits["spot_heal"] = writeSpotHeal(recipe.spotHeal);
             }
+        }
+        if (emittedSchema >= 25 && recipe.inputProfile.active()) {
+            const auto& ip = recipe.inputProfile;
+            Json ipJson = Json::object();
+            if (ip.source == EditInputProfileSource::DcpFile) {
+                ipJson["source"] = "dcp_file";
+                ipJson["path"] = ip.path;
+                ipJson["sha256"] = ip.sha256;
+            } else {
+                ipJson["source"] = "dng_embedded";
+                ipJson["dng_profile_index"] = ip.dngProfileIndex;
+                if (!ip.sha256.empty()) ipJson["sha256"] = ip.sha256;
+            }
+            if (!ip.profileName.empty()) ipJson["profile_name"] = ip.profileName;
+            if (!ip.uniqueCameraModel.empty()) ipJson["unique_camera_model"] = ip.uniqueCameraModel;
+            ipJson["hue_sat_map"] = ip.hueSatMap;
+            ipJson["look_table"] = ip.lookTable;
+            ipJson["tone_curve"] = ip.toneCurve;
+            edits["input_profile"] = std::move(ipJson);
         }
     }
     return document.dump(2) + "\n";

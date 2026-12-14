@@ -3014,6 +3014,64 @@ sony2fuji_status sony2fuji_xmp_convert_enhanced_profile_bytes(
     sony2fuji_blob* out_error_blob
 );
 
+/* WP4 scene-linear DCP camera input calibration (read-only inspection) */
+
+typedef enum sony2fuji_camera_input_profile_error {
+    SONY2FUJI_INPUT_PROFILE_OK = 0,
+    SONY2FUJI_INPUT_PROFILE_MALFORMED = 1,
+    SONY2FUJI_INPUT_PROFILE_TOO_LARGE = 2,
+    SONY2FUJI_INPUT_PROFILE_TRIPLE_ILLUMINANT = 3,
+    SONY2FUJI_INPUT_PROFILE_UNSUPPORTED_ILLUMINANT = 4,
+    SONY2FUJI_INPUT_PROFILE_INVALID_CALIBRATION = 5,
+    SONY2FUJI_INPUT_PROFILE_INVALID_TABLE = 6,
+    SONY2FUJI_INPUT_PROFILE_INVALID_TONE_CURVE = 7,
+    SONY2FUJI_INPUT_PROFILE_UNSUPPORTED_STAGES = 8,
+    SONY2FUJI_INPUT_PROFILE_CAMERA_MODEL_MISMATCH = 9,
+    SONY2FUJI_INPUT_PROFILE_UNSUPPORTED_SOURCE = 10,
+    SONY2FUJI_INPUT_PROFILE_UNSUPPORTED_PROCESSING_VERSION = 11,
+    SONY2FUJI_INPUT_PROFILE_NON_IDENTITY_DNG_CALIBRATION = 12,
+    SONY2FUJI_INPUT_PROFILE_DNG_VERSION_TOO_NEW = 13
+} sony2fuji_camera_input_profile_error;
+
+#define SONY2FUJI_CAMERA_INPUT_PROFILE_INFO_VERSION 1u
+#define SONY2FUJI_INPUT_PROFILE_FLAG_FORWARD_MATRIX 1u
+#define SONY2FUJI_INPUT_PROFILE_FLAG_HUE_SAT_MAP    2u
+#define SONY2FUJI_INPUT_PROFILE_FLAG_LOOK_TABLE     4u
+#define SONY2FUJI_INPUT_PROFILE_FLAG_TONE_CURVE     8u
+
+typedef struct sony2fuji_camera_input_profile_info {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t error_code;           /* sony2fuji_camera_input_profile_error */
+    uint32_t calibration_count;
+    uint32_t illuminant_1;
+    uint32_t illuminant_2;
+    uint32_t flags;                /* SONY2FUJI_INPUT_PROFILE_FLAG_* bitmask */
+    uint32_t matches_raw;          /* 1 if raw_path provided and compatible, else 0 */
+    uint32_t raw_error_code;       /* sony2fuji_camera_input_profile_error when raw_path provided */
+    uint32_t default_black_render;
+    double baseline_exposure_offset;
+    char sha256_hex[65];
+    char unique_camera_model[256];
+    char profile_name[256];
+    uint8_t reserved[7];
+} sony2fuji_camera_input_profile_info;
+
+/* Probes and validates a standalone .dcp file; when raw_path is non-NULL and non-empty,
+   also inspects the RAW source and checks camera model / source compatibility. */
+sony2fuji_status sony2fuji_probe_camera_input_profile(
+    const char* dcp_path,
+    const char* raw_path,
+    sony2fuji_camera_input_profile_info* out_info
+);
+
+/* Lists embedded camera profiles (IFD0 + ExtraCameraProfiles tag 50933) from a DNG file
+   as a UTF-8 JSON array in out_json_blob (release via sony2fuji_release_blob). */
+sony2fuji_status sony2fuji_list_dng_embedded_profiles(
+    const char* dng_path,
+    sony2fuji_blob* out_json_blob
+);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

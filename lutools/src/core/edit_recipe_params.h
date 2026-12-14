@@ -109,6 +109,33 @@ struct CanonicalHdrSettings {
     HdrBaseColor baseColor = HdrBaseColor::Srgb;
 };
 
+enum class CanonicalInputProfileSource : uint8_t {
+    None = 0,
+    DcpFile = 1,
+    DngEmbedded = 2
+};
+
+struct CanonicalInputProfile {
+    CanonicalInputProfileSource source = CanonicalInputProfileSource::None;
+    std::string path;
+    std::string sha256;
+    std::string profileName;
+    std::string uniqueCameraModel;
+    uint32_t dngProfileIndex = 0;
+    bool hueSatMap = true;
+    bool lookTable = true;
+    bool toneCurve = false;
+
+    bool active() const noexcept { return source != CanonicalInputProfileSource::None; }
+    bool operator==(const CanonicalInputProfile& o) const noexcept {
+        return source == o.source && path == o.path && sha256 == o.sha256 &&
+               profileName == o.profileName && uniqueCameraModel == o.uniqueCameraModel &&
+               dngProfileIndex == o.dngProfileIndex && hueSatMap == o.hueSatMap &&
+               lookTable == o.lookTable && toneCurve == o.toneCurve;
+    }
+    bool operator!=(const CanonicalInputProfile& o) const noexcept { return !(*this == o); }
+};
+
 struct CanonicalSdrRecipe {
     uint32_t schemaVersion = 1;
     ProcessingVersion processingVersion = ProcessingVersion::Legacy;
@@ -171,6 +198,7 @@ struct CanonicalSdrRecipe {
     GeometryOptions geometry{};
     LocalMaskStackOptions localMasks{};
     SpotHealOptions spotHeal{};
+    CanonicalInputProfile inputProfile{};
 
     RenderParams toRenderParams() const;
 };
@@ -244,6 +272,7 @@ struct CanonicalEditState {
     GeometryOptions geometry{};
     LocalMaskStackOptions localMasks{};
     SpotHealOptions spotHeal{};
+    CanonicalInputProfile inputProfile{};
     CanonicalHdrSettings hdr{};
 
     CanonicalSdrRecipe toCanonicalSdrRecipe() const;

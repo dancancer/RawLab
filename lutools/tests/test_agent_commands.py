@@ -1,6 +1,7 @@
 """Agent CLI contract tests; all outputs live in a temporary directory."""
 import argparse
 import errno
+import hashlib
 import itertools
 import json
 import os
@@ -21,7 +22,8 @@ ERROR_CODES = {
 }
 COMMANDS = {
     "capabilities", "validate_recipe", "info", "preview", "export",
-    "analyze", "print_transfer", "import_xmp", "save_preset", "sync_photo_edit",
+    "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
+    "save_preset", "sync_photo_edit",
     "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
 }
 
@@ -120,10 +122,11 @@ class AgentCommands(unittest.TestCase):
         else:
             expected_gpu_backend, expected_gpu_force = "cpu", "unsupported"
         expected = {
-            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23, 24],
+            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23, 24, 25],
             "commands": [
                 "capabilities", "validate_recipe", "info", "preview", "export",
-                "analyze", "print_transfer", "import_xmp", "save_preset", "sync_photo_edit",
+                "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
+                "save_preset", "sync_photo_edit",
                 "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
             ],
             "input_types": (["raw", "raster"] if sys.platform in ("darwin", "win32") else ["raw"])+(["hdr_raster"] if hdr else [])+(["proraw"] if proraw else []),
@@ -169,6 +172,10 @@ class AgentCommands(unittest.TestCase):
                     "color_spaces": ["srgb", "display_p3", "adobe_rgb", "prophoto_rgb"]})
                 self.assertEqual(result["result"]["export_color_spaces"],
                                  ["srgb", "display_p3", "adobe_rgb", "prophoto_rgb"])
+                self.assertEqual(result["result"]["camera_input_profile"], {
+                    "recipe_min_version": 25, "processing_version": 4,
+                    "sources": ["dcp_file", "dng_embedded"],
+                    "options": ["hue_sat_map", "look_table", "tone_curve"]})
                 features = result["result"]["optional_features"]
                 self.assertEqual(result["result"]["tone_controls"], {
                     "version": 1, "recipe_min_version": 5, "range": [-1, 1],
@@ -1522,6 +1529,135 @@ class AgentCommands(unittest.TestCase):
             self.write_recipe()
             self.envelope(self.run_cli("--recipe", self.recipe, "--print-recipe", "--json"),
                           "validate_recipe", "invalid_recipe")
+
+    @staticmethod
+    def _build_synthetic_dcp(camera_model: str, profile_name: str) -> bytes:
+        # Minimal valid little-endian DCP (magic 0x4352): UniqueCameraModel (50708),
+        # ColorMatrix1 (50721), CalibrationIlluminant1 (50778), ProfileName (50936).
+        cm1 = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        cm1_bytes = b"".join(struct.pack("<ii", int(round(v * 10000)), 10000) for v in cm1)
+        cam_bytes = camera_model.encode("utf-8") + b"\x00"
+        name_bytes = profile_name.encode("utf-8") + b"\x00"
+        entries = [
+            (50708, 2, len(cam_bytes), cam_bytes),      # UniqueCameraModel (ASCII)
+            (50721, 10, 9, cm1_bytes),                  # ColorMatrix1 (SRATIONAL x9)
+            (50778, 3, 1, struct.pack("<H", 21)),       # CalibrationIlluminant1 = D65 (SHORT)
+            (50936, 2, len(name_bytes), name_bytes),    # ProfileName (ASCII)
+        ]
+        entries.sort(key=lambda item: item[0])
+        header_size = 8
+        ifd_size = 2 + len(entries) * 12 + 4
+        data_offset = header_size + ifd_size
+        ifd = bytearray(struct.pack("<H", len(entries)))
+        extra = bytearray()
+        for tag, typ, count, raw in entries:
+            if len(raw) <= 4:
+                val = raw + b"\x00" * (4 - len(raw))
+                ifd.extend(struct.pack("<HHI", tag, typ, count) + val)
+            else:
+                ifd.extend(struct.pack("<HHII", tag, typ, count, data_offset + len(extra)))
+                extra.extend(raw)
+                if len(extra) % 2:
+                    extra.append(0)
+        ifd.extend(struct.pack("<I", 0))
+        return b"II" + struct.pack("<HI", 0x4352, header_size) + bytes(ifd) + bytes(extra)
+
+    def test_v25_camera_input_profile_commands_and_recipe(self):
+        fixture = pathlib.Path(__file__).resolve().parent / "fixtures" / "bayer-demosaic.dng"
+        self.assertTrue(fixture.is_file(), f"Missing Bayer DNG fixture: {fixture}")
+
+        # Discover exact UniqueCameraModel from --list-dng-profiles on the fixture.
+        listed = self.envelope(self.run_cli("--list-dng-profiles", fixture, "--json"), "list_dng_profiles")["result"]
+        self.assertIsInstance(listed["profiles"], list)
+        self.assertGreaterEqual(len(listed["profiles"]), 1)
+        unique_model = listed["profiles"][0]["unique_camera_model"] or "RawLab synthetic Bayer"
+
+        dcp_dir = self.root / "profiles"
+        dcp_dir.mkdir(parents=True, exist_ok=True)
+        dcp_good = dcp_dir / "good.dcp"
+        dcp_good_bytes = self._build_synthetic_dcp(unique_model, "CLI Test Profile")
+        dcp_good.write_bytes(dcp_good_bytes)
+        dcp_good_sha = hashlib.sha256(dcp_good_bytes).hexdigest()
+
+        dcp_other = dcp_dir / "other.dcp"
+        dcp_other.write_bytes(self._build_synthetic_dcp("Other Camera X", "Other Profile"))
+
+        dcp_bad = dcp_dir / "broken.dcp"
+        dcp_bad.write_bytes(b"not a valid dcp")
+
+        # 1. --probe-input-profile standalone + with matching/mismatched RAW + malformed DCP
+        probed = self.envelope(self.run_cli("--probe-input-profile", dcp_good, "--json"), "probe_input_profile")["result"]
+        self.assertEqual(probed["error_code"], 0)
+        self.assertEqual(probed["sha256"], dcp_good_sha)
+        self.assertEqual(probed["profile_name"], "CLI Test Profile")
+        self.assertEqual(probed["calibration_count"], 1)
+        self.assertEqual(probed["illuminant_1"], 21)
+
+        probed_match = self.envelope(
+            self.run_cli("--probe-input-profile", dcp_good, "--input", fixture, "--json"),
+            "probe_input_profile",
+        )["result"]
+        self.assertTrue(probed_match["matches_raw"])
+        self.assertEqual(probed_match["raw_error_code"], 0)
+
+        probed_mismatch = self.envelope(
+            self.run_cli("--probe-input-profile", dcp_other, "--input", fixture, "--json"),
+            "probe_input_profile",
+        )["result"]
+        self.assertFalse(probed_mismatch["matches_raw"])
+        self.assertNotEqual(probed_mismatch["raw_error_code"], 0)
+
+        self.envelope(self.run_cli("--probe-input-profile", dcp_bad, "--json"),
+                      "probe_input_profile", "unsupported")
+
+        # 2. --list-dng-profiles on DNG and non-DNG
+        listed = self.envelope(self.run_cli("--list-dng-profiles", fixture, "--json"), "list_dng_profiles")["result"]
+        self.assertIsInstance(listed["profiles"], list)
+        self.assertGreaterEqual(len(listed["profiles"]), 1)
+
+        non_dng = self.root / "not_a_dng.bin"
+        non_dng.write_bytes(b"plain bytes")
+        listed_non_dng = self.envelope(
+            self.run_cli("--list-dng-profiles", non_dng, "--json"), "list_dng_profiles"
+        )["result"]
+        self.assertEqual(listed_non_dng["profiles"], [])
+
+        # 3. Schema v25 recipe validation, relative .dcp path resolution during export, and overwrite protection
+        out_png = self.root / "v25_out.png"
+        self.document = {
+            "schema_version": 25,
+            "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+            "input": {"path": str(fixture), "type": "raw"},
+            "edits": {
+                "exposure": {"mode": "scene", "ev": 0.0},
+                "input_profile": {
+                    "source": "dcp_file",
+                    "path": "profiles/good.dcp",
+                    "sha256": dcp_good_sha,
+                    "profile_name": "CLI Test Profile",
+                    "hue_sat_map": True,
+                    "look_table": True,
+                    "tone_curve": False,
+                },
+            },
+            "output": {"path": str(out_png), "format": "png"},
+        }
+        self.write_recipe()
+        validated = self.envelope(
+            self.run_cli("--recipe", self.recipe, "--print-recipe", "--json"), "validate_recipe"
+        )["result"]
+        self.assertEqual(validated["schema_version"], 25)
+        self.assertEqual(validated["edits"]["input_profile"]["source"], "dcp_file")
+        self.assertEqual(validated["edits"]["input_profile"]["sha256"], dcp_good_sha)
+
+        exported = self.envelope(self.run_cli("--recipe", self.recipe, "--json"), "export")["result"]
+        self.assertEqual(exported["format"], "png")
+        self.assertTrue(out_png.is_file())
+
+        # Overwrite protection: output path cannot overwrite the referenced .dcp file
+        self.document["output"]["path"] = "profiles/good.dcp"
+        self.write_recipe()
+        self.envelope(self.run_cli("--recipe", self.recipe, "--json"), "export", "invalid_argument")
 
 
 if __name__ == "__main__":

@@ -155,6 +155,18 @@ public sealed class Viewport
         }
         return new(value.X,value.Y,value.Width,value.Height);
     }
+    internal Rect ProjectReadOnly(Size area,Size source,DpiScale dpi,double margin)
+    {
+        var value=PhotoViewProjection.Project(area.Width,area.Height,source.Width,source.Height,Zoom,focusX,focusY,margin,
+            ActualPixels ? 1/dpi.DpiScaleX : 0,ActualPixels ? 1/dpi.DpiScaleY : 0);
+        if(area.Width>0 && area.Height>0 && value.Width>0 && value.Height>0)
+        {
+            var clampedX=PhotoViewProjection.ClampFocus(focusX,area.Width,value.Width);
+            var clampedY=PhotoViewProjection.ClampFocus(focusY,area.Height,value.Height);
+            return new(area.Width/2-clampedX*value.Width,area.Height/2-clampedY*value.Height,value.Width,value.Height);
+        }
+        return new(value.X,value.Y,value.Width,value.Height);
+    }
     internal int PreviewLongEdge(Size area,DpiScale dpi,Size fallback)
     {
         if(ActualPixels)return 0;
@@ -208,7 +220,8 @@ public sealed partial class PhotoCanvas : FrameworkElement
     internal DispatcherTimer HoldTimer => holdTimer;
     internal Rect VisibleImageBounds=>Rect.Intersect(ImageBounds,new Rect(RenderSize));
     private double DividerX=>ImageBounds.X+ImageBounds.Width*Divider;
-    private bool showClipping;
+    private bool showClipping,useOwnImageAspectRatio;
+    internal bool UseOwnImageAspectRatio {get=>useOwnImageAspectRatio;set{if(useOwnImageAspectRatio==value)return;useOwnImageAspectRatio=value;UpdateTransform();}}
     private readonly VisualCollection layers;
     private readonly ContainerVisual referenceLayer=new(),editedLayer=new();
     private readonly DrawingVisual referenceDrawing=new(),editedDrawing=new(),overlay=new();
@@ -444,21 +457,26 @@ public sealed partial class PhotoCanvas : FrameworkElement
     private void UpdateTransform()
     {
         if(Viewport==null)return;
-        var size=Viewport.SourceSize.Width>0 ? Viewport.SourceSize : image!=null ? ImagePixelSize(image) : default;
+        var size=(UseOwnImageAspectRatio && image!=null) ? ImagePixelSize(image) : (Viewport.SourceSize.Width>0 ? Viewport.SourceSize : image!=null ? ImagePixelSize(image) : default);
         var dpi=VisualTreeHelper.GetDpi(this);
         var margin=WorkspaceLayout.ContentCanvasMargin(PhotoMargin);
         if(image!=null)
         {
             var oldBounds=ImageBounds;
-            ImageBounds=Viewport.Project(RenderSize,size,dpi,margin);
+            ImageBounds=UseOwnImageAspectRatio
+                ? Viewport.ProjectReadOnly(RenderSize,size,dpi,margin)
+                : Viewport.Project(RenderSize,size,dpi,margin);
             if(oldBounds!=ImageBounds)CancelHslPointer();
             var w=ImageBounds.Width;var h=ImageBounds.Height;
             // Keep image drawing commands and bitmap resources resident while panning.
             imageTransform.Matrix=new Matrix(w,0,0,h,ImageBounds.X,ImageBounds.Y);
         }
-        var demand=PhotoMargin ? new Size(Math.Max(1,ActualWidth-margin*2),Math.Max(1,ActualHeight-margin*2)) : RenderSize;
-        var edge=Viewport.PreviewLongEdge(demand,dpi,size);
-        if(edge!=PreviewLongEdge){PreviewLongEdge=edge;PreviewSizeChanged?.Invoke(edge);}
+        if(!UseOwnImageAspectRatio)
+        {
+            var demand=PhotoMargin ? new Size(Math.Max(1,ActualWidth-margin*2),Math.Max(1,ActualHeight-margin*2)) : RenderSize;
+            var edge=Viewport.PreviewLongEdge(demand,dpi,size);
+            if(edge!=PreviewLongEdge){PreviewLongEdge=edge;PreviewSizeChanged?.Invoke(edge);}
+        }
         DrawCrop();DrawHslTarget();DrawLocalOverlay();DrawInspectionAnchors();UpdateComparison();ImageBoundsChanged?.Invoke();
     }
     private void UpdateComparison()

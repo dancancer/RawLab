@@ -60,6 +60,84 @@ public struct CoreEditStoreList: Sendable {
     }
 }
 
+public struct CoreEditSnapshotRecord: Codable, Equatable, Sendable {
+    public let snapshotID: String
+    public let photoKey: String
+    public let rendition: String
+    public let name: String
+    public let schemaVersion: Int
+    public let payloadJSON: Data
+    public let createdAtMs: Int64
+    public let updatedAtMs: Int64
+
+    public init(
+        snapshotID: String,
+        photoKey: String,
+        rendition: String,
+        name: String,
+        schemaVersion: Int,
+        payloadJSON: Data,
+        createdAtMs: Int64,
+        updatedAtMs: Int64
+    ) {
+        self.snapshotID = snapshotID
+        self.photoKey = photoKey
+        self.rendition = rendition
+        self.name = name
+        self.schemaVersion = schemaVersion
+        self.payloadJSON = payloadJSON
+        self.createdAtMs = createdAtMs
+        self.updatedAtMs = updatedAtMs
+    }
+}
+
+public struct CoreQuarantinedSnapshot: Codable, Equatable, Sendable {
+    public let snapshotID: String
+    public let photoKey: String
+    public let rendition: String
+    public let name: String
+    public let reason: String
+    public let rawUnusableBlob: String
+
+    public init(
+        snapshotID: String,
+        photoKey: String,
+        rendition: String,
+        name: String,
+        reason: String,
+        rawUnusableBlob: String
+    ) {
+        self.snapshotID = snapshotID
+        self.photoKey = photoKey
+        self.rendition = rendition
+        self.name = name
+        self.reason = reason
+        self.rawUnusableBlob = rawUnusableBlob
+    }
+}
+
+public struct CoreEditSnapshotList: Codable, Equatable, Sendable {
+    public let schemaVersion: Int
+    public let photoKey: String
+    public let rendition: String?
+    public let snapshots: [CoreEditSnapshotRecord]
+    public let quarantined: [CoreQuarantinedSnapshot]
+
+    public init(
+        schemaVersion: Int = 2,
+        photoKey: String,
+        rendition: String?,
+        snapshots: [CoreEditSnapshotRecord],
+        quarantined: [CoreQuarantinedSnapshot]
+    ) {
+        self.schemaVersion = schemaVersion
+        self.photoKey = photoKey
+        self.rendition = rendition
+        self.snapshots = snapshots
+        self.quarantined = quarantined
+    }
+}
+
 public protocol CoreEditStoreInstance: AnyObject {
     func notifySequence() throws -> UInt64
     func getEdit(photoKey: String, includeTombstone: Bool) throws -> CoreEditStoreEntry?
@@ -69,6 +147,11 @@ public protocol CoreEditStoreInstance: AnyObject {
     func exportSnapshot() throws -> Data
     func getMigration(photoKey: String) throws -> Data?
     func upsertMigration(photoKey: String, migrationJSON: String) throws
+    func listSnapshots(photoKey: String, rendition: String) throws -> CoreEditSnapshotList
+    func createSnapshot(requestJSON: String) throws -> CoreEditSnapshotRecord
+    func getSnapshot(snapshotID: String) throws -> CoreEditSnapshotRecord?
+    func renameSnapshot(snapshotID: String, newName: String) throws -> CoreEditSnapshotRecord
+    func deleteSnapshot(snapshotID: String) throws -> Bool
 }
 
 public protocol CoreEditStoreFactory: AnyObject {
@@ -148,6 +231,13 @@ public protocol CoreAIModelPackageBackend: AnyObject {
     func cleanupStaleTemp(storageRoot: URL) throws
 }
 
+public protocol CoreXmpImportBackend: AnyObject {
+    func inspectFile(at url: URL) throws -> XmpInspectionResult
+    func inspectBytes(_ data: Data, sourceName: String) throws -> XmpInspectionResult
+    func convertEnhancedProfileFile(at url: URL) throws -> XmpEnhancedProfileConversion
+    func convertEnhancedProfileBytes(_ data: Data, sourceName: String) throws -> XmpEnhancedProfileConversion
+}
+
 // MARK: - Global Backend Registry
 
 public enum RawLabCoreBackends {
@@ -159,6 +249,7 @@ public enum RawLabCoreBackends {
     private static var _batchJournal: CoreBatchJournalBackend?
     private static var _diagnostics: CoreDiagnosticsBackend?
     private static var _aiModelPackage: CoreAIModelPackageBackend?
+    private static var _xmpImport: CoreXmpImportBackend?
 
     public static var editStore: CoreEditStoreFactory? {
         get { lock.lock(); defer { lock.unlock() }; return _editStore }
@@ -193,5 +284,10 @@ public enum RawLabCoreBackends {
     public static var aiModelPackage: CoreAIModelPackageBackend? {
         get { lock.lock(); defer { lock.unlock() }; return _aiModelPackage }
         set { lock.lock(); defer { lock.unlock() }; _aiModelPackage = newValue }
+    }
+
+    public static var xmpImport: CoreXmpImportBackend? {
+        get { lock.lock(); defer { lock.unlock() }; return _xmpImport }
+        set { lock.lock(); defer { lock.unlock() }; _xmpImport = newValue }
     }
 }

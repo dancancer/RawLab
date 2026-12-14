@@ -13,6 +13,7 @@ public sealed partial class PhotoCanvas
     private bool pendingInspectionPin;
     private bool inspectionOverlayActive;
     private IReadOnlyList<(int Index, double X, double Y, bool Selected)> inspectionMarkers = [];
+    private Point? inspectionLivePoint;
 
     public event Action<Point?>? InspectionHoverChanged;
     public event Action<Point>? InspectionPinRequested;
@@ -26,6 +27,7 @@ public sealed partial class PhotoCanvas
             if (inspectionMonitorEnabled == value) return;
             inspectionMonitorEnabled = value;
             UpdateInspectionCursor();
+            DrawInspectionAnchors();
         }
     }
 
@@ -54,6 +56,18 @@ public sealed partial class PhotoCanvas
     public void SetInspectionMarkers(IReadOnlyList<(int Index, double X, double Y, bool Selected)> markers)
     {
         inspectionMarkers = markers;
+        DrawInspectionAnchors();
+    }
+
+    internal Point? InspectionLivePointForTests => inspectionLivePoint;
+
+    public void SetInspectionLivePoint(Point? normPoint)
+    {
+        Point? normalized = normPoint is { } p && double.IsFinite(p.X) && double.IsFinite(p.Y)
+            ? new Point(Math.Clamp(p.X, 0.0, 1.0), Math.Clamp(p.Y, 0.0, 1.0))
+            : null;
+        if (inspectionLivePoint == normalized) return;
+        inspectionLivePoint = normalized;
         DrawInspectionAnchors();
     }
 
@@ -124,10 +138,62 @@ public sealed partial class PhotoCanvas
         }
     }
 
+    private static readonly SolidColorBrush InspectionReticleHaloBrush = CreateFrozenInspectionBrush(Color.FromArgb(216, 0, 0, 0));
+    private static readonly SolidColorBrush InspectionReticleStrokeBrush = CreateFrozenInspectionBrush(Color.FromRgb(255, 214, 10));
+    private static readonly Pen InspectionReticleHaloPen = CreateFrozenInspectionPen(InspectionReticleHaloBrush, 3.0);
+    private static readonly Pen InspectionReticleStrokePen = CreateFrozenInspectionPen(InspectionReticleStrokeBrush, 1.4);
+
+    private static SolidColorBrush CreateFrozenInspectionBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+
+    private static Pen CreateFrozenInspectionPen(Brush brush, double thickness)
+    {
+        var pen = new Pen(brush, thickness)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round
+        };
+        pen.Freeze();
+        return pen;
+    }
+
     private void DrawInspectionAnchors()
     {
         using var dc = inspectionDrawing.RenderOpen();
-        if (GeometryEditing || inspectionOverlayActive || image == null || ImageBounds.IsEmpty || inspectionMarkers.Count == 0)
+        if (GeometryEditing || inspectionOverlayActive || image == null || ImageBounds.IsEmpty)
+            return;
+
+        if (inspectionMonitorEnabled && inspectionLivePoint is { } lp)
+        {
+            var lx = ImageBounds.X + lp.X * ImageBounds.Width;
+            var ly = ImageBounds.Y + lp.Y * ImageBounds.Height;
+            var center = new Point(lx, ly);
+            const double outerRadius = 6.5;
+            const double tickInner = 3.5;
+            const double tickOuter = 11.0;
+            const double centerDotRadius = 1.1;
+            const double haloDotExtra = (3.0 - 1.4) * 0.5;
+
+            dc.DrawEllipse(null, InspectionReticleHaloPen, center, outerRadius, outerRadius);
+            dc.DrawLine(InspectionReticleHaloPen, new Point(lx - tickOuter, ly), new Point(lx - tickInner, ly));
+            dc.DrawLine(InspectionReticleHaloPen, new Point(lx + tickInner, ly), new Point(lx + tickOuter, ly));
+            dc.DrawLine(InspectionReticleHaloPen, new Point(lx, ly - tickOuter), new Point(lx, ly - tickInner));
+            dc.DrawLine(InspectionReticleHaloPen, new Point(lx, ly + tickInner), new Point(lx, ly + tickOuter));
+            dc.DrawEllipse(InspectionReticleHaloBrush, null, center, centerDotRadius + haloDotExtra, centerDotRadius + haloDotExtra);
+
+            dc.DrawEllipse(null, InspectionReticleStrokePen, center, outerRadius, outerRadius);
+            dc.DrawLine(InspectionReticleStrokePen, new Point(lx - tickOuter, ly), new Point(lx - tickInner, ly));
+            dc.DrawLine(InspectionReticleStrokePen, new Point(lx + tickInner, ly), new Point(lx + tickOuter, ly));
+            dc.DrawLine(InspectionReticleStrokePen, new Point(lx, ly - tickOuter), new Point(lx, ly - tickInner));
+            dc.DrawLine(InspectionReticleStrokePen, new Point(lx, ly + tickInner), new Point(lx, ly + tickOuter));
+            dc.DrawEllipse(InspectionReticleStrokeBrush, null, center, centerDotRadius, centerDotRadius);
+        }
+
+        if (inspectionMarkers.Count == 0)
             return;
 
         var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;

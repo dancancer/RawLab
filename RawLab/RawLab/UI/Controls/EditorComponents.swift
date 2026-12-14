@@ -77,8 +77,10 @@ struct FloatingHistogram: View {
     var hdr: HDRStatistics? = nil
     var headroom: Double = 1
     var luminanceCursor: Double? = nil
+    var sourceLabelOverride: String? = nil
+    var identifierPrefix: String = "editor.histogram"
 
-    private var source: String { L10n.text(showingBefore ? "调整前" : "调整后") }
+    private var source: String { sourceLabelOverride ?? L10n.text(showingBefore ? "调整前" : "调整后") }
     private var title: String { L10n.text(hdr == nil ? "RGB 直方图" : "HDR 亮度直方图") }
     private var usesPopover: Bool { dynamicTypeSize.isAccessibilitySize || availableSize.height < 160 }
     private var inlineExpanded: Bool { expanded && !usesPopover }
@@ -103,7 +105,7 @@ struct FloatingHistogram: View {
             .accessibilityValue(([expanded ? L10n.text("已展开") : L10n.text("已收起"), source]
                 + (histogram == nil && hdr == nil ? [L10n.text("统计不可用")] : [])).joined(separator: ", "))
             .accessibilityHint(L10n.text(expanded ? "收起直方图" : "展开直方图"))
-            .accessibilityIdentifier("editor.histogram")
+            .accessibilityIdentifier(identifierPrefix)
             if inlineExpanded {
                 contents(graphHeight: 54).padding(.horizontal, 12).padding(.bottom, 12)
             }
@@ -121,7 +123,7 @@ struct FloatingHistogram: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .accessibilityLabel(L10n.text("收起直方图"))
-                .accessibilityIdentifier("editor.histogram.close")
+                .accessibilityIdentifier("\(identifierPrefix).close")
                 ScrollView {
                     VStack(spacing: 12) {
                         Text(title).font(.headline)
@@ -130,12 +132,12 @@ struct FloatingHistogram: View {
                         contents(graphHeight: 80)
                     }
                 }
-                .accessibilityIdentifier("editor.histogram.scroll")
+                .accessibilityIdentifier("\(identifierPrefix).scroll")
             }
             .padding(16)
             .frame(width: min(320, availableSize.width - 24), height: 300)
             .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("editor.histogram.popover")
+            .accessibilityIdentifier("\(identifierPrefix).popover")
             .presentationCompactAdaptation(.popover)
         }
     }
@@ -160,7 +162,7 @@ struct FloatingHistogram: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(source)
             .accessibilityValue(hdr != nil ? L10n.text("HDR 亮度直方图") : (histogram == nil ? L10n.text("统计不可用") : "R, G, B"))
-            .accessibilityIdentifier("editor.histogram.plot")
+            .accessibilityIdentifier("\(identifierPrefix).plot")
         }
     }
 }

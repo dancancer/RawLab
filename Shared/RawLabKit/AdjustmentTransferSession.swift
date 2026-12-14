@@ -237,6 +237,29 @@ public final class EditTransferSession<Identity: Equatable, Record: Equatable> {
     }
 
     @discardableResult
+    public func applySnapshotOperation(
+        expected: Record,
+        state: PhotoEditState,
+        displayName: String = "",
+        isCurrent: () -> Bool = { true },
+        validateSource: (() throws -> Void)? = nil
+    ) -> SharedAdjustmentTransferOutcome<Record> {
+        syncLock.lock(); defer { syncLock.unlock() }
+        _ = backend.storeFlushPendingCommits()
+        let key = backend.keyOf(backend.identityOf(expected))
+        defaultStates[key] = defaultStates[key] ?? backend.stateOf(expected) ?? state
+        return ledger.commitEdit(
+            expected: expected,
+            displayName: displayName,
+            rememberUnchanged: backend.rememberUnchanged,
+            isCurrent: isCurrent,
+            validateBeforeSave: { try self.backend.validateCommitState(state); try validateSource?() },
+            save: { try self.backend.saveEdited(self.backend.identityOf($0), self.backend.prepareCommitState(state, $0, nil), false) },
+            onRemembered: { saved in if let validateSource { self.setSourceValidator(validateSource, forKey: self.backend.keyOf(self.backend.identityOf(saved))) } }
+        )
+    }
+
+    @discardableResult
     public func commitEditAsync(expected: Record, state: PhotoEditState, displayName: String = "",
                                 clearsProcessingMigration: Bool = false, isCurrent: () -> Bool = { true },
                                 completion: ((SharedAdjustmentTransferOutcome<Record>, Record?) -> Void)? = nil) -> SharedAdjustmentTransferOutcome<Record> {

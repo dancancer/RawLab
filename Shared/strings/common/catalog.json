@@ -175,6 +175,30 @@
     "ja": "AI ノイズ除去（実験的）",
     "zh-Hans": "AI 降噪（实验）"
   },
+  "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。": {
+    "de": "Adobe Enhanced Profile wird in einen LUT-Look auf Basis der neutralen RawLab-Entwicklung (sRGB) konvertiert. Die Ergebnisse können von Camera Raw / Lightroom abweichen.",
+    "en": "Adobe Enhanced Profile is converted into a LUT look based on RawLab neutral rendering (sRGB). Results may differ from Camera Raw / Lightroom.",
+    "es": "Adobe Enhanced Profile se convierte en un look LUT basado en el revelado neutro de RawLab (sRGB). El resultado puede diferir de Camera Raw / Lightroom.",
+    "fr": "Le profil Adobe Enhanced est converti en un rendu LUT basé sur le développement neutre RawLab (sRGB). Le résultat peut différer de Camera Raw / Lightroom.",
+    "ja": "Adobe Enhanced Profile は RawLab ニュートラル現像（sRGB）ベースの LUT ルックに変換されます。Camera Raw / Lightroom とは見た目が異なる場合があります。",
+    "zh-Hans": "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。"
+  },
+  "Adobe 点颜色编码格式不兼容，已忽略。": {
+    "de": "Das Adobe-Punktfarben-Format ist nicht kompatibel und wurde übersprungen.",
+    "en": "Adobe Point Color encoding is not compatible and was skipped.",
+    "es": "La codificación de Color de punto de Adobe no es compatible y se ha omitido.",
+    "fr": "L'encodage Adobe Point Color n'est pas compatible et a été ignoré.",
+    "ja": "Adobe ポイントカラー形式には互換性がないためスキップされました。",
+    "zh-Hans": "Adobe 点颜色编码格式不兼容，已忽略。"
+  },
+  "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。": {
+    "de": "Adobe-Kameraprofile verwenden eine proprietäre Entwicklung und werden von RawLab nicht abgebildet.",
+    "en": "Adobe Camera Profile relies on proprietary rendering and is not mapped by RawLab.",
+    "es": "El perfil de cámara de Adobe depende de un procesado propietario y RawLab no lo asigna.",
+    "fr": "Les profils d'appareil Adobe reposent sur un rendu propriétaire et ne sont pas mappés par RawLab.",
+    "ja": "Adobe カメラプロファイルは独自現像に依存するため RawLab ではマッピングされません。",
+    "zh-Hans": "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。"
+  },
   "Agent 配方不支持 AI 降噪，请先关闭 AI 降噪。": {
     "de": "Agent-Rezepte unterstützen keine KI-Entrauschung. Deaktivieren Sie diese zuerst.",
     "en": "Agent recipes do not support AI denoise. Turn off AI denoise first.",
@@ -326,6 +350,14 @@
     "fr": "Diapositive couleur E-6",
     "ja": "E-6 カラーリバーサル",
     "zh-Hans": "E-6 彩色反转片"
+  },
+  "Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。": {
+    "de": "Zusätzliche Reglerparameter (crs:Parameters) im Enhanced Profile werden nicht in die eigenständige LUT eingebacken.",
+    "en": "Companion slider parameters (crs:Parameters) inside the Enhanced Profile are not baked into the standalone LUT.",
+    "es": "Los parámetros de deslizadores adjuntos (crs:Parameters) del Enhanced Profile no se integran en la LUT independiente.",
+    "fr": "Les paramètres de curseurs associés (crs:Parameters) du profil Enhanced ne sont pas intégrés dans la LUT autonome.",
+    "ja": "Enhanced Profile に付随するスライダー設定（crs:Parameters）は独立した LUT には焼き込まれません。",
+    "zh-Hans": "Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。"
   },
   "Fuji": {
     "de": "Fuji",
@@ -743,6 +775,54 @@
     "ja": "X3F 現像",
     "zh-Hans": "X3F 显影"
   },
+  "XMP 文件包含不受支持的 DTD 或实体声明，出于安全考虑已拒绝导入。": {
+    "de": "Die XMP-Datei enthält eine nicht unterstützte DTD- oder Entitätsdeklaration und wurde aus Sicherheitsgründen abgelehnt.",
+    "en": "The XMP file contains an unsupported DTD or entity declaration and was rejected for security.",
+    "es": "El archivo XMP contiene una declaración DTD o de entidad no admitida y se rechazó por seguridad.",
+    "fr": "Le fichier XMP contient une déclaration DTD ou d'entité non prise en charge et a été refusé par sécurité.",
+    "ja": "XMP ファイルに非対応の DTD またはエンティティ宣言が含まれているため、セキュリティ上インポートを拒否しました。",
+    "zh-Hans": "XMP 文件包含不受支持的 DTD 或实体声明，出于安全考虑已拒绝导入。"
+  },
+  "XMP 文件格式无效或已损坏。": {
+    "de": "Die XMP-Datei ist ungültig oder beschädigt.",
+    "en": "The XMP file is invalid or damaged.",
+    "es": "El archivo XMP no es válido o está dañado.",
+    "fr": "Le fichier XMP est invalide ou endommagé.",
+    "ja": "XMP ファイルの形式が無効または破損しています。",
+    "zh-Hans": "XMP 文件格式无效或已损坏。"
+  },
+  "XMP 文件格式无效：{0}": {
+    "de": "Ungültige XMP-Datei: {0}",
+    "en": "Invalid XMP file: {0}",
+    "es": "Archivo XMP no válido: {0}",
+    "fr": "Fichier XMP invalide : {0}",
+    "ja": "無効な XMP ファイル：{0}",
+    "zh-Hans": "XMP 文件格式无效：{0}"
+  },
+  "XMP 文件结构嵌套或节点数量超出安全限制。": {
+    "de": "Die XMP-Datei überschreitet die zulässige Verschachtelungstiefe oder Knotenanzahl.",
+    "en": "The XMP file exceeds nesting depth or node count limits.",
+    "es": "El archivo XMP supera los límites de anidamiento o número de nodos.",
+    "fr": "Le fichier XMP dépasse la profondeur d'imbrication ou le nombre de nœuds autorisé.",
+    "ja": "XMP ファイルの階層またはノード数が安全上限を超えています。",
+    "zh-Hans": "XMP 文件结构嵌套或节点数量超出安全限制。"
+  },
+  "XMP 文件超出安全限制。": {
+    "de": "Die XMP-Datei überschreitet die Sicherheitsgrenzwerte.",
+    "en": "The XMP file exceeds security limits.",
+    "es": "El archivo XMP supera los límites de seguridad.",
+    "fr": "Le fichier XMP dépasse les limites de sécurité.",
+    "ja": "XMP ファイルがセキュリティ制限を超えています。",
+    "zh-Hans": "XMP 文件超出安全限制。"
+  },
+  "XMP 文件超过 16 MiB 安全大小限制。": {
+    "de": "Die XMP-Datei überschreitet das Größenlimit von 16 MiB.",
+    "en": "The XMP file exceeds the 16 MiB size limit.",
+    "es": "El archivo XMP supera el límite de 16 MiB.",
+    "fr": "Le fichier XMP dépasse la taille maximale de 16 Mio.",
+    "ja": "XMP ファイルが 16 MiB のサイズ上限を超えています。",
+    "zh-Hans": "XMP 文件超过 16 MiB 安全大小限制。"
+  },
   "{0} · {1}": {
     "de": "{0} · {1}",
     "en": "{0} · {1}",
@@ -830,6 +910,14 @@
     "fr": "Valeur de {0}",
     "ja": "{0}の数値",
     "zh-Hans": "{0}数值"
+  },
+  "“{0}”包含 {1} 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。": {
+    "de": "„{0}“ enthält {1} übertragbare Entwicklungsparameter (crs:*), aber keine RGBTable oder LookTable. Sie können es vollständig getrennt von der Originaldatei in „Meine Presets“ importieren.",
+    "en": "“{0}” contains {1} mappable develop settings (crs:*), but no RGBTable or LookTable. You can import it into My Presets, completely detached from the original file.",
+    "es": "“{0}” contiene {1} ajustes de revelado asignables (crs:*), pero no incluye RGBTable ni LookTable. Puedes importarlo a Mis ajustes preestablecidos, totalmente desvinculado del archivo original.",
+    "fr": "« {0} » contient {1} réglages de développement mappables (crs:*), mais aucune table RGBTable ou LookTable. Vous pouvez l'importer dans Mes préréglages, totalement détaché du fichier source.",
+    "ja": "「{0}」には {1} 件のマッピング可能な現像パラメータ（crs:*）が含まれていますが、RGBTable / LookTable は含まれていません。元のファイルとは切り離して「マイプリセット」に読み込めます。",
+    "zh-Hans": "“{0}”包含 {1} 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。"
   },
   "一并导入 {0} 个日期未知的文件": {
     "de": "{0} Dateien ohne Datum einbeziehen",
@@ -1295,6 +1383,14 @@
     "ja": "CPUのみ",
     "zh-Hans": "仅 CPU"
   },
+  "仅 RAW 照片支持对焦点显示": {
+    "de": "Fokuspunkt-Anzeige wird nur für RAW-Fotos unterstützt",
+    "en": "Focus Point Display Is Only Supported for RAW Photos",
+    "es": "La visualización del punto de enfoque solo es compatible con fotos RAW",
+    "fr": "L’affichage du point AF est uniquement pris en charge pour les photos RAW",
+    "ja": "フォーカスポイント表示は RAW 写真のみ対応しています",
+    "zh-Hans": "仅 RAW 照片支持对焦点显示"
+  },
   "仅 RAW 照片支持镜头校正。": {
     "de": "Die Objektivkorrektur ist nur für RAW-Fotos verfügbar.",
     "en": "Lens correction is available only for RAW photos.",
@@ -1334,6 +1430,14 @@
     "fr": "Modifiés uniquement",
     "ja": "変更した項目のみ",
     "zh-Hans": "仅已修改"
+  },
+  "仅支持标准暗角样式（Style 1），已忽略此样式设置。": {
+    "de": "Nur der Standard-Vignettenstil (Style 1) wird unterstützt; diese Einstellung wurde übersprungen.",
+    "en": "Only standard vignette style (Style 1) is supported; this style setting was skipped.",
+    "es": "Solo se admite el estilo de viñeta estándar (Style 1); este ajuste se ha omitido.",
+    "fr": "Seul le style de vignettage standard (Style 1) est pris en charge ; ce réglage a été ignoré.",
+    "ja": "標準ビネットスタイル（Style 1）のみ対応しているため、このスタイル設定はスキップされました。",
+    "zh-Hans": "仅支持标准暗角样式（Style 1），已忽略此样式设置。"
   },
   "仅本次跳过": {
     "de": "Nur diesmal überspringen",
@@ -1678,6 +1782,14 @@
     "fr": "Enregistrer les réglages actuels comme préréglage…",
     "ja": "現在の調整をプリセットとして保存…",
     "zh-Hans": "保存当前调整为预设…"
+  },
+  "保存快照": {
+    "de": "Schnappschuss sichern",
+    "en": "Save Snapshot",
+    "es": "Guardar instantánea",
+    "fr": "Enregistrer l’instantané",
+    "ja": "スナップショットを保存",
+    "zh-Hans": "保存快照"
   },
   "保存所选调整，之后可应用到其他照片。": {
     "de": "Speichern Sie ausgewählte Anpassungen, um sie später auf andere Fotos anzuwenden.",
@@ -2271,6 +2383,14 @@
     "ja": "カリフォルニアの陽光と日系フィルムの融合、都市に広がる金光、透明で温かな微光感",
     "zh-Hans": "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感"
   },
+  "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。": {
+    "de": "Enthält einen nur für RAW verfügbaren Weißabgleich (Temperatur/Farbton), der nicht auf Rasterfotos wie JPEG, PNG oder TIFF angewendet werden kann.",
+    "en": "Contains RAW-only white balance (Temperature/Tint), which cannot be applied to raster photos such as JPEG, PNG, or TIFF.",
+    "es": "Contiene un balance de blancos exclusivo para RAW (Temperatura/Matiz) que no puede aplicarse a fotos raster como JPEG, PNG o TIFF.",
+    "fr": "Contient une balance des blancs réservée aux fichiers RAW (Température/Teinte), inapplicable aux images matricielles telles que JPEG, PNG ou TIFF.",
+    "ja": "RAW 専用ホワイトバランス（色温度／色かぶり補正）を含むため、JPEG・PNG・TIFF などのラスター写真には適用できません。",
+    "zh-Hans": "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。"
+  },
   "包含几何或镜头调整。": {
     "de": "Geometrie- oder Objektivanpassungen sind enthalten.",
     "en": "Geometry or lens adjustments are included.",
@@ -2495,6 +2615,14 @@
     "ja": "フリンジ軽減",
     "zh-Hans": "去边"
   },
+  "参数值格式无效或超出支持范围，已忽略。": {
+    "de": "Ungültiger oder außerhalb des Bereichs liegender Wert; übersprungen.",
+    "en": "Invalid or out-of-range value; skipped.",
+    "es": "Valor no válido o fuera de rango; omitido.",
+    "fr": "Valeur invalide ou hors limites ; ignorée.",
+    "ja": "値または形式が無効か範囲外のためスキップされました。",
+    "zh-Hans": "参数值格式无效或超出支持范围，已忽略。"
+  },
   "参数或输出路径无效。": {
     "de": "Ungültige Parameter oder ungültiger Ausgabepfad.",
     "en": "Invalid parameters or output path.",
@@ -2510,6 +2638,30 @@
     "fr": "Courbe paramétrique",
     "ja": "パラメトリックカーブ",
     "zh-Hans": "参数曲线"
+  },
+  "参数预设 XMP 文件": {
+    "de": "Parametrisches XMP-Preset",
+    "en": "Parametric XMP Preset",
+    "es": "Ajuste preestablecido XMP paramétrico",
+    "fr": "Paramètre prédéfini XMP",
+    "ja": "パラメトリック XMP プリセット",
+    "zh-Hans": "参数预设 XMP 文件"
+  },
+  "参考": {
+    "de": "Referenz",
+    "en": "Reference",
+    "es": "Referencia",
+    "fr": "Référence",
+    "ja": "参照",
+    "zh-Hans": "参考"
+  },
+  "参考 · {0}": {
+    "de": "Referenz · {0}",
+    "en": "Reference · {0}",
+    "es": "Referencia · {0}",
+    "fr": "Référence · {0}",
+    "ja": "参照 · {0}",
+    "zh-Hans": "参考 · {0}"
   },
   "参考图": {
     "de": "Referenzbild",
@@ -2590,6 +2742,14 @@
     "fr": "Inverser",
     "ja": "反転",
     "zh-Hans": "反转"
+  },
+  "发现 {0} 个损坏快照，已隔离": {
+    "de": "{0} beschädigte Schnappschüsse isoliert",
+    "en": "{0} damaged snapshots isolated",
+    "es": "Se aislaron {0} instantáneas dañadas",
+    "fr": "{0} instantanés endommagés isolés",
+    "ja": "破損したスナップショット {0} 件を隔離しました",
+    "zh-Hans": "发现 {0} 个损坏快照，已隔离"
   },
   "发现新版本 {0}": {
     "de": "Neue Version verfügbar: {0}",
@@ -2743,6 +2903,14 @@
     "ja": "壮大な自然 · 霧のクールシアン",
     "zh-Hans": "史诗自然 · 雾气冷青"
   },
+  "同名快照已存在，请使用其他名称。": {
+    "de": "Ein Schnappschuss mit diesem Namen existiert bereits. Bitte einen anderen Namen wählen.",
+    "en": "A snapshot with this name already exists. Use another name.",
+    "es": "Ya existe una instantánea con ese nombre. Usa otro nombre.",
+    "fr": "Un instantané portant ce nom existe déjà. Choisissez un autre nom.",
+    "ja": "同じ名前のスナップショットが既にあります。別の名前を入力してください。",
+    "zh-Hans": "同名快照已存在，请使用其他名称。"
+  },
   "同名预设已存在，请使用其他名称。": {
     "de": "Eine Vorgabe mit diesem Namen ist bereits vorhanden. Verwenden Sie einen anderen Namen.",
     "en": "A preset with this name already exists. Use another name.",
@@ -2815,6 +2983,14 @@
     "ja": "スポイトサンプル",
     "zh-Hans": "吸管取样"
   },
+  "命名白平衡预设无法直接换算为色温/色调，已忽略。": {
+    "de": "Benannte Weißabgleich-Vorgaben können nicht direkt in Kelvin/Farbton umgerechnet werden und wurden übersprungen.",
+    "en": "Named white balance presets cannot be converted directly to Kelvin/Tint and were skipped.",
+    "es": "Los ajustes preestablecidos de balance de blancos con nombre no se pueden convertir directamente a Kelvin/Matiz y se han omitido.",
+    "fr": "Les préréglages de balance des blancs nommés ne peuvent pas être convertis directement en Kelvin/Teinte et ont été ignorés.",
+    "ja": "名前付きホワイトバランス設定は色温度／色かぶりに直接換算できないためスキップされました。",
+    "zh-Hans": "命名白平衡预设无法直接换算为色温/色调，已忽略。"
+  },
   "四面体": {
     "de": "Tetraedrisch",
     "en": "Tetrahedral",
@@ -2838,6 +3014,14 @@
     "fr": "Rondeur",
     "ja": "真円度",
     "zh-Hans": "圆度"
+  },
+  "在参考视图中对比": {
+    "de": "In Referenzansicht vergleichen",
+    "en": "Compare in Reference View",
+    "es": "Comparar en la vista de referencia",
+    "fr": "Comparer dans la vue de référence",
+    "ja": "参照ビューで比較",
+    "zh-Hans": "在参考视图中对比"
   },
   "在照片上取色并上下拖动": {
     "de": "Wählen Sie eine Farbe im Foto und ziehen Sie nach oben oder unten",
@@ -3127,6 +3311,14 @@
     "ja": "ルックファイルが壊れているか互換性がありません。互換性のある CUBE または RLOOK ファイルが必要です。",
     "zh-Hans": "外观文件损坏或不兼容；需要兼容的 CUBE 或 RLOOK 文件。"
   },
+  "外部参考 · {0}": {
+    "de": "Externe Referenz · {0}",
+    "en": "External Reference · {0}",
+    "es": "Referencia externa · {0}",
+    "fr": "Référence externe · {0}",
+    "ja": "外部参照 · {0}",
+    "zh-Hans": "外部参考 · {0}"
+  },
   "多点曲线": {
     "de": "Punktkurve",
     "en": "Point curve",
@@ -3303,6 +3495,22 @@
     "ja": "比較",
     "zh-Hans": "对比"
   },
+  "对比与参考视图": {
+    "de": "Vergleichs- & Referenzansicht",
+    "en": "Compare & Reference View",
+    "es": "Comparación y vista de referencia",
+    "fr": "Comparaison et vue de référence",
+    "ja": "比較と参照ビュー",
+    "zh-Hans": "对比与参考视图"
+  },
+  "对比已保存快照": {
+    "de": "Gesicherten Schnappschuss vergleichen",
+    "en": "Compare Saved Snapshot",
+    "es": "Comparar instantánea guardada",
+    "fr": "Comparer l’instantané enregistré",
+    "ja": "保存済みスナップショットと比較",
+    "zh-Hans": "对比已保存快照"
+  },
   "对比度": {
     "de": "Kontrast",
     "en": "Contrast",
@@ -3311,6 +3519,14 @@
     "ja": "コントラスト",
     "zh-Hans": "对比度"
   },
+  "对比当前文件夹照片": {
+    "de": "Foto im aktuellen Ordner vergleichen",
+    "en": "Compare Folder Photo",
+    "es": "Comparar con foto de la carpeta",
+    "fr": "Comparer avec une photo du dossier",
+    "ja": "現在のフォルダ内の写真と比較",
+    "zh-Hans": "对比当前文件夹照片"
+  },
   "对比方式": {
     "de": "Vergleichsmodus",
     "en": "Comparison mode",
@@ -3318,6 +3534,14 @@
     "fr": "Mode de comparaison",
     "ja": "比較方法",
     "zh-Hans": "对比方式"
+  },
+  "对比调整前与调整后": {
+    "de": "Vorher & Nachher vergleichen",
+    "en": "Compare Before & After",
+    "es": "Comparar antes y después",
+    "fr": "Comparer avant et après",
+    "ja": "編集前後を比較",
+    "zh-Hans": "对比调整前与调整后"
   },
   "对焦区域": {
     "de": "Fokusfeld",
@@ -3335,6 +3559,54 @@
     "ja": "フォーカスモード",
     "zh-Hans": "对焦模式"
   },
+  "对焦点": {
+    "de": "Fokuspunkt",
+    "en": "Focus Point",
+    "es": "Punto de enfoque",
+    "fr": "Point de mise au point",
+    "ja": "フォーカスポイント",
+    "zh-Hans": "对焦点"
+  },
+  "对焦点不可用": {
+    "de": "Fokuspunkt nicht verfügbar",
+    "en": "Focus Point Unavailable",
+    "es": "Punto de enfoque no disponible",
+    "fr": "Point AF indisponible",
+    "ja": "フォーカスポイントを利用できません",
+    "zh-Hans": "对焦点不可用"
+  },
+  "对焦点不可用：手动对焦": {
+    "de": "Fokuspunkt nicht verfügbar: Manueller Fokus",
+    "en": "Focus Point Unavailable: Manual Focus",
+    "es": "Punto de enfoque no disponible: enfoque manual",
+    "fr": "Point AF indisponible : mise au point manuelle",
+    "ja": "フォーカスポイントを利用できません：マニュアルフォーカス",
+    "zh-Hans": "对焦点不可用：手动对焦"
+  },
+  "对焦点不可用：无对焦元数据": {
+    "de": "Fokuspunkt nicht verfügbar: Keine AF-Metadaten",
+    "en": "Focus Point Unavailable: No AF Metadata",
+    "es": "Punto de enfoque no disponible: sin metadatos AF",
+    "fr": "Point AF indisponible : aucune métadonnée AF",
+    "ja": "フォーカスポイントを利用できません：AFメタデータなし",
+    "zh-Hans": "对焦点不可用：无对焦元数据"
+  },
+  "对焦点不可用：暂不支持该机型的对焦点格式": {
+    "de": "Fokuspunkt nicht verfügbar: Kameraformat nicht unterstützt",
+    "en": "Focus Point Unavailable: Unsupported Camera Format",
+    "es": "Punto de enfoque no disponible: formato de cámara no compatible",
+    "fr": "Point AF indisponible : format d’appareil non pris en charge",
+    "ja": "フォーカスポイントを利用できません：この機種の形式は未対応です",
+    "zh-Hans": "对焦点不可用：暂不支持该机型的对焦点格式"
+  },
+  "对焦点已位于裁切区域外": {
+    "de": "Fokuspunkt außerhalb des Beschnitts",
+    "en": "Focus Point Outside Crop Area",
+    "es": "El punto de enfoque está fuera del recorte",
+    "fr": "Point AF hors de la zone de recadrage",
+    "ja": "フォーカスポイントは切り抜き範囲外にあります",
+    "zh-Hans": "对焦点已位于裁切区域外"
+  },
   "对照参考图（可选）": {
     "de": "Mit einem Referenzbild vergleichen (optional)",
     "en": "Compare with a reference image (optional)",
@@ -3343,6 +3615,30 @@
     "ja": "参照画像と比較（任意）",
     "zh-Hans": "对照参考图（可选）"
   },
+  "导入 Enhanced Profile 外观": {
+    "de": "Enhanced Profile als Look importieren",
+    "en": "Import Enhanced Profile Look",
+    "es": "Importar apariencia de Enhanced Profile",
+    "fr": "Importer le rendu Enhanced Profile",
+    "ja": "Enhanced Profile ルックを読み込む",
+    "zh-Hans": "导入 Enhanced Profile 外观"
+  },
+  "导入 XMP 预设": {
+    "de": "XMP-Preset importieren",
+    "en": "Import XMP Preset",
+    "es": "Importar ajuste preestablecido XMP",
+    "fr": "Importer un paramètre prédéfini XMP",
+    "ja": "XMP プリセットを読み込む",
+    "zh-Hans": "导入 XMP 预设"
+  },
+  "导入 XMP 预设…": {
+    "de": "XMP-Preset importieren…",
+    "en": "Import XMP Preset…",
+    "es": "Importar ajuste preestablecido XMP…",
+    "fr": "Importer un paramètre prédéfini XMP…",
+    "ja": "XMP プリセットを読み込む…",
+    "zh-Hans": "导入 XMP 预设…"
+  },
   "导入 {0} 个文件": {
     "de": "{0} Dateien importieren",
     "en": "Import {0} files",
@@ -3350,6 +3646,30 @@
     "fr": "Importer {0} fichiers",
     "ja": "{0} 個のファイルを読み込む",
     "zh-Hans": "导入 {0} 个文件"
+  },
+  "导入到我的预设…": {
+    "de": "In Meine Presets importieren…",
+    "en": "Import to My Presets…",
+    "es": "Importar a Mis ajustes preestablecidos…",
+    "fr": "Importer dans Mes préréglages…",
+    "ja": "マイプリセットに読み込む…",
+    "zh-Hans": "导入到我的预设…"
+  },
+  "导入后将保存至 RawLab 外观库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。": {
+    "de": "Nach dem Import wird dieser Look in der RawLab-Bibliothek gespeichert und vollständig von der XMP-Datei getrennt. Es werden keine Sidecar-Dateien neben der XMP-Datei oder den Fotos erstellt.",
+    "en": "Once imported, this look is stored in RawLab's library and completely detached from the source XMP file. No sidecar files are written next to the XMP or photos.",
+    "es": "Una vez importada, esta apariencia se guarda en la biblioteca de RawLab y queda totalmente desvinculada del archivo XMP original. No se escriben archivos sidecar.",
+    "fr": "Une fois importée, cette apparence est enregistrée dans la bibliothèque RawLab et totalement détachée du fichier XMP source. Aucun fichier annexe n'est écrit.",
+    "ja": "読み込み後は RawLab のルックライブラリに保存され、元の XMP ファイルとは完全に切り離されます。サイドカーファイルは一切書き込まれません。",
+    "zh-Hans": "导入后将保存至 RawLab 外观库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。"
+  },
+  "导入后将保存至 RawLab 预设库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。": {
+    "de": "Nach dem Import wird dieses Preset in der RawLab-Bibliothek gespeichert und vollständig von der XMP-Datei getrennt. Es werden keine Sidecar-Dateien neben der XMP-Datei oder den Fotos erstellt.",
+    "en": "Once imported, this preset is stored in RawLab's preset library and completely detached from the source XMP file. No sidecar files are written next to the XMP or photos.",
+    "es": "Una vez importado, este ajuste se guarda en la biblioteca de RawLab y queda totalmente desvinculado del archivo XMP original. No se escriben archivos sidecar.",
+    "fr": "Une fois importé, ce préréglage est enregistré dans la bibliothèque RawLab et totalement détaché du fichier XMP source. Aucun fichier annexe n'est écrit.",
+    "ja": "読み込み後は RawLab のプリセットライブラリに保存され、元の XMP ファイルとは完全に切り離されます。サイドカーファイルは一切書き込まれません。",
+    "zh-Hans": "导入后将保存至 RawLab 预设库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。"
   },
   "导入外观": {
     "de": "Look importieren",
@@ -3414,6 +3734,14 @@
     "fr": "Importer les réglages JSON…",
     "ja": "調整パラメータ JSON を読み込む…",
     "zh-Hans": "导入调整参数 JSON…"
+  },
+  "导入预设": {
+    "de": "Preset importieren",
+    "en": "Import Preset",
+    "es": "Importar ajuste",
+    "fr": "Importer le préréglage",
+    "ja": "プリセットを読み込む",
+    "zh-Hans": "导入预设"
   },
   "导出": {
     "de": "Exportieren",
@@ -3551,6 +3879,14 @@
     "ja": "次回、通常終了時にアップデートを再確認してインストールします",
     "zh-Hans": "将在下次正常退出时重新检查并安装"
   },
+  "将当前调整保存为快照，随时切换或对比。": {
+    "de": "Aktuelle Anpassungen als Schnappschuss sichern, um jederzeit umzuschalten oder zu vergleichen.",
+    "en": "Save current adjustments as a snapshot to switch or compare anytime.",
+    "es": "Guarda los ajustes actuales como instantánea para alternar o comparar cuando quieras.",
+    "fr": "Enregistrez les réglages actuels comme instantané pour basculer ou comparer à tout moment.",
+    "ja": "現在の調整をスナップショットとして保存し、いつでも切り替えや比較ができます。",
+    "zh-Hans": "将当前调整保存为快照，随时切换或对比。"
+  },
   "将恢复迁移前的全部调整，之后的修改会被替换。": {
     "de": "Alle Einstellungen vor der Aktualisierung werden wiederhergestellt. Spätere Änderungen werden ersetzt.",
     "en": "All settings from before the update will be restored. Later changes will be replaced.",
@@ -3687,6 +4023,14 @@
     "ja": "部分マスク",
     "zh-Hans": "局部蒙版"
   },
+  "局部蒙版、AI 选区或污点修复不参与 XMP 预设导入。": {
+    "de": "Lokale Masken, KI-Auswahlen und Bereichsreparaturen werden beim XMP-Preset-Import nicht übernommen.",
+    "en": "Local masks, AI selections, and spot healing are not mapped during XMP preset import.",
+    "es": "Las máscaras locales, selecciones de IA y correcciones puntuales no se importan desde XMP.",
+    "fr": "Les masques locaux, sélections IA et retouches de taches ne sont pas importés depuis XMP.",
+    "ja": "部分マスク・AI マスク・スポット修復は XMP プリセットのインポート対象外です。",
+    "zh-Hans": "局部蒙版、AI 选区或污点修复不参与 XMP 预设导入。"
+  },
   "局部调整": {
     "de": "Lokale Anpassungen",
     "en": "Local Adjustments",
@@ -3790,6 +4134,14 @@
     "fr": "L’original enregistré est introuvable ou a changé et ne peut pas être ouvert.",
     "ja": "保存済みの元ファイルが見つからないか変更されているため、開けません。",
     "zh-Hans": "已保存的原件缺失或已改变，无法打开。"
+  },
+  "已保存调色快照": {
+    "de": "Bearbeitungsschnappschuss gesichert",
+    "en": "Saved Edit Snapshot",
+    "es": "Instantánea guardada",
+    "fr": "Instantané enregistré",
+    "ja": "編集スナップショットを保存しました",
+    "zh-Hans": "已保存调色快照"
   },
   "已停用": {
     "de": "Deaktiviert",
@@ -3927,6 +4279,14 @@
     "ja": "AI ノイズ除去を適用しました。露出やルックの調整では結果を再利用します。",
     "zh-Hans": "已应用 AI 降噪；曝光和外观调整复用结果。"
   },
+  "已应用调色快照": {
+    "de": "Bearbeitungsschnappschuss angewendet",
+    "en": "Applied Edit Snapshot",
+    "es": "Instantánea aplicada",
+    "fr": "Instantané appliqué",
+    "ja": "編集スナップショットを適用しました",
+    "zh-Hans": "已应用调色快照"
+  },
   "已开启": {
     "de": "Ein",
     "en": "On",
@@ -3934,6 +4294,14 @@
     "fr": "Activé",
     "ja": "オン",
     "zh-Hans": "已开启"
+  },
+  "已忽略 / 不支持项（{0} 项）": {
+    "de": "Übersprungene / nicht unterstützte Elemente ({0})",
+    "en": "Skipped / Unsupported Items ({0})",
+    "es": "Elementos omitidos / no compatibles ({0})",
+    "fr": "Éléments ignorés / non pris en charge ({0})",
+    "ja": "スキップ／非対応項目（{0} 件）",
+    "zh-Hans": "已忽略 / 不支持项（{0} 项）"
   },
   "已忽略旧版 RAW 降噪（FBDD）": {
     "de": "Frühere RAW-Rauschunterdrückung (FBDD) ignoriert",
@@ -4142,6 +4510,14 @@
     "fr": "Ignorée",
     "ja": "スキップ済み",
     "zh-Hans": "已跳过"
+  },
+  "已近似映射项（{0} 项）": {
+    "de": "Näherungsweise übernommene Elemente ({0})",
+    "en": "Approximately Mapped Items ({0})",
+    "es": "Elementos asignados de forma aproximada ({0})",
+    "fr": "Éléments mappés approximativement ({0})",
+    "ja": "近似マッピング項目（{0} 件）",
+    "zh-Hans": "已近似映射项（{0} 项）"
   },
   "已连接 · 自动接收原件": {
     "de": "Verbunden · Originale empfangen",
@@ -4407,6 +4783,14 @@
     "ja": "強い明暗コントラスト、深いクールシアンのシャドウ、抑えた黒階調と暖色のアクセント光",
     "zh-Hans": "强明暗对比，深沉冷青暗部，大面积克制黑阶与点睛暖光"
   },
+  "当前": {
+    "de": "Aktuell",
+    "en": "Active",
+    "es": "Actual",
+    "fr": "Actif",
+    "ja": "現在",
+    "zh-Hans": "当前"
+  },
   "当前 SDR 调整包含 HDR 暂不支持的工具。请先重置这些工具，再启用 HDR。": {
     "de": "Die SDR-Bearbeitung nutzt noch nicht von HDR unterstützte Werkzeuge. Setzen Sie diese vor dem Aktivieren von HDR zurück.",
     "en": "The SDR edits use tools that HDR does not support yet. Reset those tools before enabling HDR.",
@@ -4455,6 +4839,14 @@
     "ja": "現在のルック",
     "zh-Hans": "当前外观"
   },
+  "当前存储不支持调色快照。": {
+    "de": "Der aktuelle Speicher unterstützt keine Schnappschüsse.",
+    "en": "Current store does not support edit snapshots.",
+    "es": "El almacenamiento actual no admite instantáneas.",
+    "fr": "Le stockage actuel ne prend pas en charge les instantanés.",
+    "ja": "現在のストレージは編集スナップショットに対応していません。",
+    "zh-Hans": "当前存储不支持调色快照。"
+  },
   "当前拍摄模式下不可调整": {
     "de": "Im aktuellen Aufnahmemodus nicht einstellbar",
     "en": "Cannot adjust in the current shooting mode",
@@ -4462,6 +4854,14 @@
     "fr": "Non réglable dans le mode de prise de vue actuel",
     "ja": "現在の撮影モードでは調整できません",
     "zh-Hans": "当前拍摄模式下不可调整"
+  },
+  "当前文件夹没有其他照片": {
+    "de": "Keine weiteren Fotos im aktuellen Ordner",
+    "en": "No other photos in current folder",
+    "es": "No hay otras fotos en la carpeta actual",
+    "fr": "Aucune autre photo dans le dossier actuel",
+    "ja": "現在のフォルダに他の写真がありません",
+    "zh-Hans": "当前文件夹没有其他照片"
   },
   "当前显示 SDR 兼容预览。": {
     "de": "Die SDR-kompatible Vorschau wird angezeigt.",
@@ -4534,6 +4934,14 @@
     "fr": "Ce mode d’appareil ne prend pas en charge la sélection à distance du point de mise au point.",
     "ja": "このカメラモードではリモートでのピント位置選択に対応していません。",
     "zh-Hans": "当前相机模式不支持远程选择对焦点。"
+  },
+  "当前编辑": {
+    "de": "Aktuelle Bearbeitung",
+    "en": "Current Edit",
+    "es": "Edición actual",
+    "fr": "Édition actuelle",
+    "ja": "現在の編集",
+    "zh-Hans": "当前编辑"
   },
   "当前通道 {0}，修改仅作用于该颜色。": {
     "de": "Aktueller Kanal: {0}. Änderungen gelten nur für diese Farbe.",
@@ -4614,6 +5022,46 @@
     "fr": "Oublier les identifiants enregistrés",
     "ja": "保存済みの認証情報を削除",
     "zh-Hans": "忘记已保存凭据"
+  },
+  "快照 · {0}": {
+    "de": "Schnappschuss · {0}",
+    "en": "Snapshot · {0}",
+    "es": "Instantánea · {0}",
+    "fr": "Instantané · {0}",
+    "ja": "スナップショット · {0}",
+    "zh-Hans": "快照 · {0}"
+  },
+  "快照与当前编辑模式（SDR/HDR）不匹配。": {
+    "de": "Schnappschuss passt nicht zum aktuellen Bearbeitungsmodus (SDR/HDR).",
+    "en": "Snapshot does not match current edit mode (SDR/HDR).",
+    "es": "La instantánea no coincide con el modo de edición actual (SDR/HDR).",
+    "fr": "L’instantané ne correspond pas au mode d’édition actuel (SDR/HDR).",
+    "ja": "スナップショットが現在の編集モード（SDR/HDR）と一致しません。",
+    "zh-Hans": "快照与当前编辑模式（SDR/HDR）不匹配。"
+  },
+  "快照名称": {
+    "de": "Schnappschussname",
+    "en": "Snapshot Name",
+    "es": "Nombre de la instantánea",
+    "fr": "Nom de l’instantané",
+    "ja": "スナップショット名",
+    "zh-Hans": "快照名称"
+  },
+  "快照操作失败，请重试。": {
+    "de": "Schnappschuss-Vorgang fehlgeschlagen. Bitte erneut versuchen.",
+    "en": "Snapshot operation failed. Please try again.",
+    "es": "Error en la operación de instantánea. Inténtalo de nuevo.",
+    "fr": "Échec de l’opération sur l’instantané. Veuillez réessayer.",
+    "ja": "スナップショットの操作に失敗しました。もう一度お試しください。",
+    "zh-Hans": "快照操作失败，请重试。"
+  },
+  "快照数据无效。": {
+    "de": "Ungültige Schnappschussdaten.",
+    "en": "Invalid snapshot payload.",
+    "es": "Datos de instantánea no válidos.",
+    "fr": "Données d’instantané invalides.",
+    "ja": "スナップショットデータが無効です。",
+    "zh-Hans": "快照数据无效。"
   },
   "快门": {
     "de": "Verschluss",
@@ -4814,6 +5262,14 @@
     "fr": "Ouvrir une photo RAW",
     "ja": "RAW写真を開く",
     "zh-Hans": "打开 RAW 照片"
+  },
+  "打开外部参考图…": {
+    "de": "Externe Referenz öffnen…",
+    "en": "Open External Reference…",
+    "es": "Abrir referencia externa…",
+    "fr": "Ouvrir une référence externe…",
+    "ja": "外部参照画像を開く…",
+    "zh-Hans": "打开外部参考图…"
   },
   "打开文件夹": {
     "de": "Ordner öffnen",
@@ -5046,6 +5502,14 @@
     "fr": "Look endommagé",
     "ja": "破損したルック",
     "zh-Hans": "损坏的外观"
+  },
+  "损坏的快照": {
+    "de": "Beschädigter Schnappschuss",
+    "en": "Damaged Snapshot",
+    "es": "Instantánea dañada",
+    "fr": "Instantané endommagé",
+    "ja": "破損したスナップショット",
+    "zh-Hans": "损坏的快照"
   },
   "损坏的预设": {
     "de": "Beschädigte Vorgabe",
@@ -5767,6 +6231,14 @@
     "ja": "ダウンロード済みモデルファイルを削除できませんでした。再試行してください。",
     "zh-Hans": "无法删除已下载的模型文件，请重试。"
   },
+  "无法加载参考图像": {
+    "de": "Referenzbild konnte nicht geladen werden",
+    "en": "Unable to Load Reference Image",
+    "es": "No se pudo cargar la imagen de referencia",
+    "fr": "Impossible de charger l’image de référence",
+    "ja": "参照画像を読み込めません",
+    "zh-Hans": "无法加载参考图像"
+  },
   "无法在本机安全保存授权码，请稍后重试。": {
     "de": "Der Lizenzschlüssel konnte auf diesem Gerät nicht sicher gespeichert werden. Versuchen Sie es später erneut.",
     "en": "Couldn't store the license code securely on this device. Try again later.",
@@ -5879,6 +6351,14 @@
     "ja": "HDR カメラプロファイルを読み込めないか、このカメラに対応していません。",
     "zh-Hans": "无法读取 HDR 相机配置，或配置与当前相机不匹配。"
   },
+  "无法读取 XMP 文件。": {
+    "de": "Die XMP-Datei konnte nicht gelesen werden.",
+    "en": "Unable to read the XMP file.",
+    "es": "No se puede leer el archivo XMP.",
+    "fr": "Impossible de lire le fichier XMP.",
+    "ja": "XMP ファイルを読み込めませんでした。",
+    "zh-Hans": "无法读取 XMP 文件。"
+  },
   "无法读取上次批量任务：{0}": {
     "de": "Der letzte Stapel-Export konnte nicht gelesen werden: {0}",
     "en": "Unable to read last batch task: {0}",
@@ -5918,6 +6398,14 @@
     "fr": "Impossible de lire ou d’écrire le fichier. Vérifiez le chemin et les autorisations d’accès.",
     "ja": "ファイルの読み取りまたは書き込みができません。パスとアクセス許可を確認してください。",
     "zh-Hans": "无法读取或写入文件，请检查路径和访问权限。"
+  },
+  "无法读取此快照，已跳过应用": {
+    "de": "Schnappschuss nicht lesbar; Anwendung übersprungen.",
+    "en": "Unreadable snapshot; skipped applying.",
+    "es": "No se pudo leer la instantánea; se omitió.",
+    "fr": "Instantané illisible ; application ignorée.",
+    "ja": "このスナップショットを読み込めないため適用をスキップしました",
+    "zh-Hans": "无法读取此快照，已跳过应用"
   },
   "无法读取此条目，原文已保留": {
     "de": "Dieser Eintrag konnte nicht gelesen werden; der Originaltext bleibt erhalten.",
@@ -6039,6 +6527,14 @@
     "ja": "旧方式 FBDD",
     "zh-Hans": "旧版 FBDD"
   },
+  "旧版处理流程（PV2003 / PV2010）参数不支持映射。": {
+    "de": "Parameter älterer Prozessversionen (PV2003 / PV2010) werden nicht unterstützt.",
+    "en": "Legacy Process Version (PV2003 / PV2010) parameters are not supported.",
+    "es": "Los parámetros de versiones de proceso heredadas (PV2003 / PV2010) no son compatibles.",
+    "fr": "Les paramètres d'anciennes versions de processus (PV2003 / PV2010) ne sont pas pris en charge.",
+    "ja": "旧プロセスバージョン（PV2003 / PV2010）のパラメータは非対応です。",
+    "zh-Hans": "旧版处理流程（PV2003 / PV2010）参数不支持映射。"
+  },
   "旧版降噪": {
     "de": "Frühere Rauschreduzierung",
     "en": "Legacy noise reduction",
@@ -6151,6 +6647,14 @@
     "ja": "パスワードを表示",
     "zh-Hans": "显示密码"
   },
+  "显示对焦点": {
+    "de": "Fokuspunkt anzeigen",
+    "en": "Show Focus Point",
+    "es": "Mostrar punto de enfoque",
+    "fr": "Afficher le point AF",
+    "ja": "フォーカスポイントを表示",
+    "zh-Hans": "显示对焦点"
+  },
   "显示成片": {
     "de": "Exportiertes Foto anzeigen",
     "en": "Show Exported Photo",
@@ -6215,6 +6719,14 @@
     "ja": "スマートアシスタント",
     "zh-Hans": "智能助手"
   },
+  "暂不支持导入此 XMP 文件。": {
+    "de": "Der Import dieser XMP-Datei wird nicht unterstützt.",
+    "en": "Importing this XMP file is not supported.",
+    "es": "No se admite la importación de este archivo XMP.",
+    "fr": "L'importation de ce fichier XMP n'est pas prise en charge.",
+    "ja": "この XMP ファイルの読み込みには対応していません。",
+    "zh-Hans": "暂不支持导入此 XMP 文件。"
+  },
   "暂停联机": {
     "de": "Tether-Aufnahme pausieren",
     "en": "Pause tethering",
@@ -6230,6 +6742,14 @@
     "fr": "Aucun journal des erreurs à exporter.",
     "ja": "書き出せるエラーログがありません。",
     "zh-Hans": "暂无可导出的错误日志。"
+  },
+  "暂无快照": {
+    "de": "Keine Schnappschüsse",
+    "en": "No Snapshots",
+    "es": "Sin instantáneas",
+    "fr": "Aucun instantané",
+    "ja": "スナップショットはありません",
+    "zh-Hans": "暂无快照"
   },
   "暂无编辑历史。": {
     "de": "Noch kein Bearbeitungsverlauf.",
@@ -6583,6 +7103,14 @@
     "ja": "変更なし",
     "zh-Hans": "未变化"
   },
+  "未命名 XMP": {
+    "de": "Unbenanntes XMP",
+    "en": "Untitled XMP",
+    "es": "XMP sin título",
+    "fr": "XMP sans titre",
+    "ja": "名称未設定 XMP",
+    "zh-Hans": "未命名 XMP"
+  },
   "未处理": {
     "de": "Nicht verarbeitet",
     "en": "Not Processed",
@@ -6606,6 +7134,14 @@
     "fr": "Informations du boîtier ou du capteur manquantes",
     "ja": "カメラまたはセンサーサイズの情報がありません",
     "zh-Hans": "未找到机身或传感器尺寸信息"
+  },
+  "未找到此快照，可能已被删除。": {
+    "de": "Schnappschuss nicht gefunden. Er wurde möglicherweise gelöscht.",
+    "en": "Snapshot not found. It may have been deleted.",
+    "es": "No se encontró la instantánea. Es posible que se haya eliminado.",
+    "fr": "Instantané introuvable. Il a peut-être été supprimé.",
+    "ja": "このスナップショットは見つかりません。削除された可能性があります。",
+    "zh-Hans": "未找到此快照，可能已被删除。"
   },
   "未找到镜头": {
     "de": "Keine Objektive gefunden",
@@ -7455,6 +7991,14 @@
     "ja": "通常現像",
     "zh-Hans": "正常显影"
   },
+  "此 Adobe Camera Raw XMP 标签暂不支持映射。": {
+    "de": "Dieses Adobe Camera Raw XMP-Tag wird nicht abgebildet.",
+    "en": "This Adobe Camera Raw XMP tag is not mapped.",
+    "es": "Esta etiqueta XMP de Adobe Camera Raw no está asignada.",
+    "fr": "Cette balise XMP Adobe Camera Raw n'est pas prise en charge.",
+    "ja": "この Adobe Camera Raw XMP タグはマッピング非対応です。",
+    "zh-Hans": "此 Adobe Camera Raw XMP 标签暂不支持映射。"
+  },
   "此 JPEG 含 HDR 增益图。请选择原样保存以保留 HDR。": {
     "de": "Dieses JPEG enthält eine HDR-Gainmap. Speichern Sie das Original, um HDR zu erhalten.",
     "en": "This JPEG contains an HDR gain map. Keep the original to preserve HDR.",
@@ -7487,6 +8031,38 @@
     "ja": "この X3F 現像モードでは AI ノイズ除去を使用できません。",
     "zh-Hans": "此 X3F 显影模式不支持 AI 降噪。"
   },
+  "此 XMP 文件不含嵌入 LUT 查找表（RGBTable / LookTable）。": {
+    "de": "Diese XMP-Datei enthält keine eingebettete LUT-Tabelle (RGBTable / LookTable).",
+    "en": "This XMP file does not contain an embedded LUT table (RGBTable / LookTable).",
+    "es": "Este archivo XMP no contiene ninguna tabla LUT integrada (RGBTable / LookTable).",
+    "fr": "Ce fichier XMP ne contient pas de table LUT intégrée (RGBTable / LookTable).",
+    "ja": "この XMP ファイルには埋め込み LUT テーブル（RGBTable / LookTable）が含まれていません。",
+    "zh-Hans": "此 XMP 文件不含嵌入 LUT 查找表（RGBTable / LookTable）。"
+  },
+  "此 XMP 文件为 Enhanced Profile（含 LUT 查找表），请通过「外观 → 导入外观」导入。": {
+    "de": "Diese XMP-Datei ist ein Enhanced Profile mit eingebetteter LUT. Bitte importieren Sie es über Looks → Look importieren.",
+    "en": "This XMP file is an Enhanced Profile with an embedded LUT. Please import it via Looks → Import Look.",
+    "es": "Este archivo XMP es un Enhanced Profile con LUT integrada. Impórtalo desde Apariencias → Importar apariencia.",
+    "fr": "Ce fichier XMP est un profil Enhanced contenant une LUT. Importez-le via Rendus → Importer un rendu.",
+    "ja": "この XMP ファイルは LUT を含む Enhanced Profile です。「ルック → ルックを読み込む」から読み込んでください。",
+    "zh-Hans": "此 XMP 文件为 Enhanced Profile（含 LUT 查找表），请通过「外观 → 导入外观」导入。"
+  },
+  "此 XMP 文件为参数预设，不含 LUT 查找表": {
+    "de": "Diese XMP-Datei ist ein parametrisches Preset ohne LUT-Tabelle",
+    "en": "This XMP file is a parametric preset without a LUT table",
+    "es": "Este archivo XMP es un ajuste preestablecido paramétrico sin tabla LUT",
+    "fr": "Ce fichier XMP est un préréglage paramétrique sans table LUT",
+    "ja": "この XMP ファイルは LUT テーブルを含まないパラメトリックプリセットです",
+    "zh-Hans": "此 XMP 文件为参数预设，不含 LUT 查找表"
+  },
+  "此 XMP 文件没有可导入的调整参数。": {
+    "de": "Diese XMP-Datei enthält keine übertragbaren Anpassungsparameter.",
+    "en": "This XMP file contains no mappable adjustment parameters.",
+    "es": "Este archivo XMP no contiene parámetros de ajuste asignables.",
+    "fr": "Ce fichier XMP ne contient aucun paramètre de réglage mappable.",
+    "ja": "この XMP ファイルには読み込み可能な調整パラメータが含まれていません。",
+    "zh-Hans": "此 XMP 文件没有可导入的调整参数。"
+  },
   "此像素不可取样。": {
     "de": "Dieses Pixel kann nicht erfasst werden.",
     "en": "This pixel cannot be sampled.",
@@ -7518,6 +8094,14 @@
     "fr": "Cette installation ne prend pas encore en charge les mises à jour automatiques",
     "ja": "このインストール形式は自動アップデートにまだ対応していません",
     "zh-Hans": "此安装暂不支持自动安装更新"
+  },
+  "此快照已损坏并被隔离，无法应用。": {
+    "de": "Dieser Schnappschuss ist beschädigt und isoliert und kann nicht angewendet werden.",
+    "en": "This snapshot is damaged and isolated, so it cannot be applied.",
+    "es": "Esta instantánea está dañada y aislada; no se puede aplicar.",
+    "fr": "Cet instantané est endommagé et isolé ; il ne peut pas être appliqué.",
+    "ja": "このスナップショットは破損し隔離されているため適用できません。",
+    "zh-Hans": "此快照已损坏并被隔离，无法应用。"
   },
   "此授权码不支持当前主版本。": {
     "de": "Dieser Lizenzschlüssel deckt die aktuelle Hauptversion nicht ab.",
@@ -7735,6 +8319,14 @@
     "ja": "書き出す写真がありません。スキップを解除するか選び直してください。",
     "zh-Hans": "没有可导出的照片，请取消跳过或重新选择。"
   },
+  "没有可映射的调整参数。": {
+    "de": "Keine übertragbaren Anpassungsparameter.",
+    "en": "No mappable adjustment parameters.",
+    "es": "No hay parámetros de ajuste asignables.",
+    "fr": "Aucun paramètre de réglage mappable.",
+    "ja": "マッピング可能な調整パラメータはありません。",
+    "zh-Hans": "没有可映射的调整参数。"
+  },
   "没有找到相机。请保持相机处于等待连接画面。": {
     "de": "Keine Kamera gefunden. Lassen Sie die Kamera im Bildschirm zum Warten auf eine Verbindung.",
     "en": "No camera found. Keep the camera on its connection-waiting screen.",
@@ -7766,6 +8358,14 @@
     "fr": "Aucune photo ne correspond à ce filtre",
     "ja": "条件に一致する写真はありません",
     "zh-Hans": "没有符合筛选的照片"
+  },
+  "没有被忽略或不支持的项。": {
+    "de": "Keine übersprungenen oder nicht unterstützten Elemente.",
+    "en": "No skipped or unsupported items.",
+    "es": "No hay elementos omitidos ni no compatibles.",
+    "fr": "Aucun élément ignoré ou non pris en charge.",
+    "ja": "スキップまたは非対応の項目はありません。",
+    "zh-Hans": "没有被忽略或不支持的项。"
   },
   "油润复古 · 城市胶片": {
     "de": "Sattes Vintage · urbaner Filmlook",
@@ -8478,6 +9078,14 @@
     "fr": "Balance des blancs relative",
     "ja": "相対ホワイトバランス",
     "zh-Hans": "相对白平衡"
+  },
+  "相对白平衡增量不参与 XMP 预设导入。": {
+    "de": "Relative Weißabgleich-Versätze werden beim XMP-Preset-Import nicht übernommen.",
+    "en": "Relative white balance offsets are not mapped during XMP preset import.",
+    "es": "Los desplazamientos relativos del balance de blancos no se asignan al importar desde XMP.",
+    "fr": "Les décalages relatifs de balance des blancs ne sont pas mappés lors de l'importation XMP.",
+    "ja": "相対ホワイトバランス補正は XMP プリセットのインポート対象外です。",
+    "zh-Hans": "相对白平衡增量不参与 XMP 预设导入。"
   },
   "相机": {
     "de": "Kamera",
@@ -9239,6 +9847,14 @@
     "ja": "ズームと表示",
     "zh-Hans": "缩放与显示"
   },
+  "缺少完整色温信息，无法建立自定义白平衡。": {
+    "de": "Unvollständige Weißabgleichdaten; benutzerdefinierter Kelvin-Weißabgleich konnte nicht erstellt werden.",
+    "en": "Incomplete white balance metadata; custom Kelvin white balance could not be established.",
+    "es": "Metadatos de balance de blancos incompletos; no se pudo establecer el balance en Kelvin.",
+    "fr": "Métadonnées de balance des blancs incomplètes ; impossible d'établir une balance en Kelvin.",
+    "ja": "色温度情報が不完全なため、カスタムホワイトバランスを設定できませんでした。",
+    "zh-Hans": "缺少完整色温信息，无法建立自定义白平衡。"
+  },
   "缺少拍摄时白平衡数据，无法保留配方效果。": {
     "de": "Die Weißabgleichsdaten der Aufnahme fehlen. Die Wirkung des Rezepts kann daher nicht beibehalten werden.",
     "en": "As-shot white balance data is missing, so the recipe's appearance cannot be preserved.",
@@ -9471,6 +10087,14 @@
     "ja": "自由",
     "zh-Hans": "自由"
   },
+  "自适应或专有 Adobe 参数无法映射，已忽略。": {
+    "de": "Adaptive oder proprietäre Adobe-Parameter können nicht abgebildet werden und wurden übersprungen.",
+    "en": "Adaptive or proprietary Adobe parameters cannot be mapped and were skipped.",
+    "es": "Los parámetros adaptativos o propietarios de Adobe no se pueden asignar y se han omitido.",
+    "fr": "Les paramètres Adobe adaptatifs ou propriétaires ne peuvent pas être mappés et ont été ignorés.",
+    "ja": "適応機能や Adobe 独自パラメータはマッピングできないためスキップされました。",
+    "zh-Hans": "自适应或专有 Adobe 参数无法映射，已忽略。"
+  },
   "致密城市肌理，硬朗大S曲线，浓郁橙青与紫金冷暖对撞": {
     "de": "Dichte urbane Textur, markante S-Kurve, kräftiger Orange-Cyan- und Violett-Gold-Kontrast",
     "en": "Dense urban texture, bold S-curve, saturated orange-cyan and purple-gold clash",
@@ -9582,6 +10206,14 @@
     "fr": "Teinte",
     "ja": "色かぶり",
     "zh-Hans": "色调"
+  },
+  "色调曲线已近似调整（超过 33 点重采样或非单调过冲钳制）。": {
+    "de": "Die Tonwertkurve wurde näherungsweise angepasst (auf 33 Punkte reduziert oder monoton begrenzt).",
+    "en": "Tone curve was approximately adjusted (resampled to 33 points or clamped for monotonicity).",
+    "es": "La curva de tonos se ajustó de forma aproximada (remuestreada a 33 puntos o limitada para mantener monotonicidad).",
+    "fr": "La courbe des tonalités a été ajustée approximativement (rééchantillonnée à 33 points ou bornée pour rester monotone).",
+    "ja": "トーンカーブは近似調整されました（33 点以下への間引き、または単調性クランプ）。",
+    "zh-Hans": "色调曲线已近似调整（超过 33 点重采样或非单调过冲钳制）。"
   },
   "色调曲线（JSON）": {
     "de": "Tonwertkurve (JSON)",
@@ -9822,6 +10454,14 @@
     "fr": "Bord gauche",
     "ja": "切り抜き左端",
     "zh-Hans": "裁切左边"
+  },
+  "裁切或透视等几何参数不随 XMP 预设迁移。": {
+    "de": "Geometrieeinstellungen wie Zuschnitt und Perspektive werden mit XMP-Presets nicht übertragen.",
+    "en": "Geometry settings such as crop and perspective are not transferred with XMP presets.",
+    "es": "Los ajustes de geometría como el recorte y la perspectiva no se transfieren con los ajustes XMP.",
+    "fr": "Les réglages géométriques tels que le recadrage et la perspective ne sont pas transférés avec les préréglages XMP.",
+    "ja": "切り抜きや遠近補正などのジオメトリ設定は XMP プリセットでは移行されません。",
+    "zh-Hans": "裁切或透视等几何参数不随 XMP 预设迁移。"
   },
   "裁切选区": {
     "de": "Zuschnittauswahl",
@@ -10167,6 +10807,14 @@
     "ja": "別のプリセット名を入力してください。",
     "zh-Hans": "请输入不同的预设名称。"
   },
+  "请输入快照名称。": {
+    "de": "Bitte einen Schnappschussnamen eingeben.",
+    "en": "Please enter a snapshot name.",
+    "es": "Introduce un nombre para la instantánea.",
+    "fr": "Veuillez saisir un nom d’instantané.",
+    "ja": "スナップショット名を入力してください。",
+    "zh-Hans": "请输入快照名称。"
+  },
   "请输入有效数字": {
     "de": "Bitte geben Sie eine gültige Zahl ein",
     "en": "Please enter a valid number",
@@ -10335,6 +10983,14 @@
     "ja": "調整軸",
     "zh-Hans": "调整轴"
   },
+  "调色快照": {
+    "de": "Bearbeitungsschnappschüsse",
+    "en": "Edit Snapshots",
+    "es": "Instantáneas de edición",
+    "fr": "Instantanés de retouche",
+    "ja": "編集スナップショット",
+    "zh-Hans": "调色快照"
+  },
   "负片非对称": {
     "de": "Negativ asymmetrisch",
     "en": "Negative Asymmetric",
@@ -10382,6 +11038,14 @@
     "fr": "Ignorer cette version",
     "ja": "このバージョンをスキップ",
     "zh-Hans": "跳过此版本"
+  },
+  "转换 XMP 文件时发生错误。": {
+    "de": "Beim Konvertieren der XMP-Datei ist ein Fehler aufgetreten.",
+    "en": "An error occurred while converting the XMP file.",
+    "es": "Se produjo un error al convertir el archivo XMP.",
+    "fr": "Une erreur est survenue lors de la conversion du fichier XMP.",
+    "ja": "XMP ファイルの変換中にエラーが発生しました。",
+    "zh-Hans": "转换 XMP 文件时发生错误。"
   },
   "软件更新": {
     "de": "Softwareupdate",
@@ -10655,6 +11319,14 @@
     "ja": "接続のトラブル",
     "zh-Hans": "连接遇到问题"
   },
+  "退出参考视图": {
+    "de": "Referenzansicht beenden",
+    "en": "Exit Reference View",
+    "es": "Salir de la vista de referencia",
+    "fr": "Quitter la vue de référence",
+    "ja": "参照ビューを終了",
+    "zh-Hans": "退出参考视图"
+  },
   "退出目标调整": {
     "de": "Gezielte Anpassung beenden",
     "en": "Exit target adjustment",
@@ -10702,6 +11374,14 @@
     "fr": "Choisir une image de référence",
     "ja": "参照画像を選択",
     "zh-Hans": "选择参考图"
+  },
+  "选择外部参考图像": {
+    "de": "Externes Referenzbild auswählen",
+    "en": "Choose External Reference Image",
+    "es": "Elegir imagen de referencia externa",
+    "fr": "Choisir une image de référence externe",
+    "ja": "外部参照画像を選択",
+    "zh-Hans": "选择外部参考图像"
   },
   "选择大师配方": {
     "de": "Master-Rezept auswählen",
@@ -11406,6 +12086,14 @@
     "fr": "Profils d’objectifs",
     "ja": "レンズプロファイル",
     "zh-Hans": "镜头配置"
+  },
+  "镜头配置文件或 Adobe 降噪参数不参与 XMP 预设导入。": {
+    "de": "Objektivprofile und Adobe-Rauschreduzierung werden beim XMP-Preset-Import nicht übernommen.",
+    "en": "Lens profile and Adobe noise-reduction parameters are not mapped during XMP preset import.",
+    "es": "Los perfiles de lente y los parámetros de reducción de ruido de Adobe no se importan desde XMP.",
+    "fr": "Les profils d'objectif et la réduction du bruit Adobe ne sont pas importés depuis XMP.",
+    "ja": "レンズプロファイルおよび Adobe ノイズ低減パラメータは XMP プリセットのインポート対象外です。",
+    "zh-Hans": "镜头配置文件或 Adobe 降噪参数不参与 XMP 预设导入。"
   },
   "长边": {
     "de": "Lange Seite",

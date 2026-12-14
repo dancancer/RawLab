@@ -183,6 +183,162 @@ class EditStore internal constructor(
         state
     }
 
+    fun listSnapshots(
+        identity: PhotoIdentity,
+        rendition: EditSnapshotRendition? = null,
+    ): EditSnapshotListResult = withStoreLock(createDirIfMissing = false) {
+        if (!hasBackedStorage()) {
+            return@withStoreLock EditSnapshotListResult(
+                photoKey = identity.value,
+                renditionFilter = rendition,
+            )
+        }
+        val dataDir = resolveDataDir()
+        runNativeSnapshotOp(dataDir, runMigration = true) { handle ->
+            val rawJson = StoreNative.nativeEditsSnapshotsList(handle, identity.value, rendition?.wireValue)
+            val seq = syncNotifySequenceLocked(handle)
+            EditSnapshotListResult.fromJson(rawJson, notifySequence = seq)
+        }
+    }
+
+    fun createSnapshot(
+        identity: PhotoIdentity,
+        rendition: EditSnapshotRendition,
+        name: String,
+        edits: EditSettings,
+        clockMillis: Long? = null,
+        snapshotId: String? = null,
+    ): EditSnapshot = withStoreLock(createDirIfMissing = true) {
+        val normalized = EditSnapshot.normalizedName(name)
+        if (normalized.isEmpty()) {
+            throw EditSnapshotException(EditSnapshotFailure.EMPTY_NAME, "Snapshot name cannot be empty")
+        }
+        val payloadJson = EditSnapshot.encodeSnapshotPayloadJson(edits, rendition)
+        val req = JSONObject()
+            .put("photo_key", identity.value)
+            .put("rendition", rendition.wireValue)
+            .put("name", normalized)
+            .put("schema_version", EditSnapshot.CANONICAL_SCHEMA_VERSION)
+            .put("payload", JSONObject(payloadJson))
+        if (clockMillis != null) {
+            req.put("created_at", clockMillis)
+            req.put("updated_at", clockMillis)
+        }
+        if (snapshotId != null) {
+            req.put("snapshot_id", snapshotId)
+        }
+        val dataDir = resolveDataDir()
+        runNativeSnapshotOp(dataDir, runMigration = true) { handle ->
+            val createdJson = StoreNative.nativeEditsSnapshotsCreate(handle, req.toString())
+            syncNotifySequenceLocked(handle)
+            EditSnapshot.fromJson(JSONObject(createdJson))
+        }
+    }
+
+    fun getSnapshot(snapshotId: String): EditSnapshot? = withStoreLock(createDirIfMissing = false) {
+        if (snapshotId.isEmpty()) {
+            throw EditSnapshotException(EditSnapshotFailure.INVALID_PAYLOAD, "Snapshot ID cannot be empty")
+        }
+        if (!hasBackedStorage()) return@withStoreLock null
+        val dataDir = resolveDataDir()
+        runNativeSnapshotOp(dataDir, runMigration = true) { handle ->
+            val rawJson = try {
+                StoreNative.nativeEditsSnapshotsGet(handle, snapshotId)
+            } finally {
+                syncNotifySequenceLocked(handle)
+            }
+            rawJson?.let { EditSnapshot.fromJson(JSONObject(it)) }
+        }
+    }
+
+    fun renameSnapshot(snapshotId: String, newName: String): EditSnapshot = withStoreLock(createDirIfMissing = false) {
+        if (snapshotId.isEmpty()) {
+            throw EditSnapshotException(EditSnapshotFailure.INVALID_PAYLOAD, "Snapshot ID cannot be empty")
+        }
+        val normalized = EditSnapshot.normalizedName(newName)
+        if (normalized.isEmpty()) {
+            throw EditSnapshotException(EditSnapshotFailure.EMPTY_NAME, "Snapshot name cannot be empty")
+        }
+        if (!hasBackedStorage()) {
+            throw EditSnapshotException(EditSnapshotFailure.NOT_FOUND, "Snapshot not found: $snapshotId")
+        }
+        val dataDir = resolveDataDir()
+        runNativeSnapshotOp(dataDir, runMigration = true) { handle ->
+            val rawJson = try {
+                StoreNative.nativeEditsSnapshotsRename(handle, snapshotId, normalized)
+            } finally {
+                syncNotifySequenceLocked(handle)
+            }
+            EditSnapshot.fromJson(JSONObject(rawJson))
+        }
+    }
+
+    fun deleteSnapshot(snapshotId: String): Boolean = withStoreLock(createDirIfMissing = false) {
+        if (snapshotId.isEmpty()) {
+            throw EditSnapshotException(EditSnapshotFailure.INVALID_PAYLOAD, "Snapshot ID cannot be empty")
+        }
+        if (!hasBackedStorage()) return@withStoreLock false
+        val dataDir = resolveDataDir()
+        runNativeSnapshotOp(dataDir, runMigration = true) { handle ->
+            val deleted = StoreNative.nativeEditsSnapshotsDelete(handle, snapshotId)
+            syncNotifySequenceLocked(handle)
+            deleted
+        }
+    }
+
+    fun currentNotifySequence(): Long = withStoreLock(createDirIfMissing = false) {
+        if (!hasBackedStorage()) return@withStoreLock 0L
+        val dataDir = resolveDataDir()
+        runNativeSnapshotOp(dataDir, runMigration = false) { handle ->
+            syncNotifySequenceLocked(handle)
+        }
+    }
+
+    private fun syncNotifySequenceLocked(handle: Long): Long {
+        val seq = StoreNative.nativeNotifySequence(handle, StoreNative.DOMAIN_EDITS)
+        val prev = cachedNotifySeq
+        if (prev != null && prev != seq) {
+            cachedSnapshot = null
+            cachedNotifySeq = null
+        }
+        return seq
+    }
+
+    private inline fun <T> runNativeSnapshotOp(
+        dataDir: File,
+        runMigration: Boolean,
+        noinline block: (Long) -> T,
+    ): T {
+        return try {
+            runNativeStore(dataDir, runMigration = runMigration, block = block)
+        } catch (err: EditSnapshotException) {
+            throw err
+        } catch (err: StoreNativeException) {
+            throw mapSnapshotStoreException(err)
+        }
+    }
+
+    private fun mapSnapshotStoreException(err: StoreNativeException): EditSnapshotException {
+        val msg = err.message.orEmpty()
+        val reason = when {
+            msg.contains("already exists", ignoreCase = true) -> EditSnapshotFailure.DUPLICATE_NAME
+            msg.contains("cannot be empty", ignoreCase = true) ||
+                msg.contains("control characters", ignoreCase = true) -> EditSnapshotFailure.EMPTY_NAME
+            msg.contains("not found", ignoreCase = true) -> EditSnapshotFailure.NOT_FOUND
+            msg.contains("corrupt", ignoreCase = true) ||
+                msg.contains("quarantined", ignoreCase = true) -> EditSnapshotFailure.CORRUPT_OR_QUARANTINED
+            msg.contains("rendition", ignoreCase = true) -> EditSnapshotFailure.RENDITION_MISMATCH
+            err.status == StoreNative.ABI_STATUS_UNSUPPORTED ||
+                msg.contains("unsupported", ignoreCase = true) -> EditSnapshotFailure.UNSUPPORTED
+            err.status == StoreNative.ABI_STATUS_INVALID_ARGUMENT ||
+                msg.contains("payload", ignoreCase = true) ||
+                msg.contains("schema_version", ignoreCase = true) ||
+                msg.contains("uuidv4", ignoreCase = true) -> EditSnapshotFailure.INVALID_PAYLOAD
+            else -> EditSnapshotFailure.STORE_IO
+        }
+        return EditSnapshotException(reason, msg.ifEmpty { reason.name }, err)
+    }
+
     fun processingMigration(identity: PhotoIdentity): ProcessingMigrationReceipt? =
         withStoreLock(createDirIfMissing = false) {
             val raw = read().migrations[identity] ?: return@withStoreLock null

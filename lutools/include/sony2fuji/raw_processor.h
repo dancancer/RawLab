@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sony2fuji/camera_input_profile.h"
 #include "sony2fuji/common.h"
 #include "sony2fuji/lens_correction.h"
 #include <string>
@@ -93,6 +94,10 @@ struct RAWProcessOptions {
     LensCorrectionOptions lensCorrection;
     const RAWBayerOverride* bayerOverride = nullptr;
     const HDRCameraProfile* hdrCameraProfile = nullptr;
+    // WP4: Scene-linear DCP camera input profile (SDR ordinary RAW, processingVersion >= 4 only).
+    int processingVersion = 0;
+    const CameraInputProfile* inputProfile = nullptr;
+    InputProfileOptions inputProfileOptions{};
     // 处理版本 4 的捕获锐化（“RAW 细节优化”），CPU 阶段。只作用于整幅 Bayer 与 X-Trans 解码；
     // 半尺寸交互代理、AI Bayer 替换以及其他传感器类型（LinearRaw、四色、SuperCCD、
     // Foveon/X3F、非方形像素）跳过；相机 HDR 的 D65 配置（hdrCameraProfile）使用配置矩阵照常锐化。
@@ -144,6 +149,19 @@ struct RAWDualDemosaicReport {
     double vngShare = 0;        // 权重为 0 的像素比例
 };
 
+// 最近一次 process() 的 WP4 DCP 输入校准报告，供测试与诊断。
+struct RAWInputProfileReport {
+    bool requested = false;
+    bool applied = false;
+    bool usedForwardMatrix = false;
+    bool appliedHueSatMap = false;
+    bool appliedLookTable = false;
+    bool appliedToneCurve = false;
+    double resolvedTemperatureK = 0.0;
+    double weight1 = 0.0;
+    uint64_t outOfProPhotoPixels = 0;
+};
+
 /**
  * @brief RAW 文件处理器
  *
@@ -178,6 +196,8 @@ public:
     // Inspects a supported camera HDR source without unpacking the mosaic.
     ErrorCode inspectCameraHDR(const std::string& filepath, int& width, int& height, uint64_t& sensorPixels);
     bool supportsHDRCameraProfile(const HDRCameraProfile& profile) const;
+    bool supportsCameraInputProfile(const CameraInputProfile& profile,
+                                    CameraInputProfileError* reason = nullptr) const;
     ErrorCode unpackInspectedCameraHDR();
 
     /**
@@ -215,6 +235,8 @@ public:
     bool getAsShotWhiteBalance(float& temperature, float& tint) const;
     bool getAsShotWhiteBalanceMultipliers(float multipliers[3]) const;
     bool computeTemperatureWhiteBalanceMultipliers(float temperature, float tint, float multipliers[3]) const;
+    bool computeTemperatureWhiteBalanceMultipliers(float temperature, float tint, float multipliers[3],
+                                                   const CameraInputProfile* inputProfile) const;
     bool getLastAppliedWhiteBalanceMultipliers(float multipliers[3]) const;
     bool getCameraToSrgbMatrix(float matrix[3][3]) const;
     bool supportsNoiseReduction() const;
@@ -228,6 +250,7 @@ public:
     LensCorrectionReport getLensCorrectionReport() const;
     RAWCaptureSharpeningReport getCaptureSharpeningReport() const;
     RAWDualDemosaicReport getDualDemosaicReport() const;
+    RAWInputProfileReport getInputProfileReport() const;
 
     /**
      * @brief 获取相机色彩矩阵 (Camera RGB -> XYZ)
