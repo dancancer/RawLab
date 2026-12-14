@@ -24,6 +24,30 @@ internal object PhotoFiles {
     }
 
     fun accepts(name: String, mime: String?): Boolean = kind(name, mime) != null
+
+    fun isTiffOutput(name: String, mime: String? = null): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return ext == "tif" || ext == "tiff" || mime?.equals("image/tiff", ignoreCase = true) == true
+    }
+
+    fun exportFormatFor(name: String, mime: String? = null): ExportFormat? {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return when {
+            ext == "tif" || ext == "tiff" || mime?.equals("image/tiff", ignoreCase = true) == true -> ExportFormat.TIFF
+            ext == "png" || mime?.equals("image/png", ignoreCase = true) == true -> ExportFormat.PNG
+            ext == "dng" || mime?.equals("image/x-adobe-dng", ignoreCase = true) == true -> ExportFormat.DNG
+            ext == "jpg" || ext == "jpeg" || mime?.equals("image/jpeg", ignoreCase = true) == true -> ExportFormat.JPEG
+            else -> null
+        }
+    }
+
+    fun mimeTypeForExtension(extension: String): String? = when (extension.lowercase()) {
+        "tif", "tiff" -> "image/tiff"
+        "jpg", "jpeg" -> "image/jpeg"
+        "png" -> "image/png"
+        "dng" -> "image/x-adobe-dng"
+        else -> null
+    }
 }
 
 internal object RasterFiles {

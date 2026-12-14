@@ -99,7 +99,10 @@ public partial class MainWindow
     {
         ExportJpeg.Header = Loc.Text("JPEG…");
         ExportPng.Header = Loc.Text("PNG · 16-bit…");
+        ExportTiff.Header = Loc.Text("导出 16 位 TIFF…");
         RefreshExportSharpeningMenu();
+        RefreshExportTiffCompressionMenu();
+        RefreshExportColorSpaceMenu();
         RefreshStateToolTips();
     }
 
@@ -461,6 +464,7 @@ public partial class MainWindow
     private void ExportHdrJpegClicked(object sender, RoutedEventArgs e) => Export(ExportFormat.HdrJpeg);
     private void ExportSdrJpegClicked(object sender, RoutedEventArgs e) => Export(ExportFormat.SdrJpeg);
     private void ExportPngClicked(object sender, RoutedEventArgs e) => Export(ExportFormat.Png);
+    private void ExportTiffClicked(object sender, RoutedEventArgs e) => Export(ExportFormat.Tiff);
     private void ExportDngClicked(object sender, RoutedEventArgs e) => Export(ExportFormat.RenderedDng);
 
     private void ExportOriginalSizeClicked(object sender, RoutedEventArgs e)
@@ -519,10 +523,51 @@ public partial class MainWindow
         ExportSharpeningHigh.IsChecked = exportOutputSharpening == OutputSharpening.High;
     }
 
+    private void ExportTiffCompressionClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string text } && int.TryParse(text, out var value) && Enum.IsDefined((TiffCompression)value))
+        {
+            documentController.ExportTiffCompression = (TiffCompression)value;
+            RefreshExportTiffCompressionMenu();
+        }
+    }
+
+    private void RefreshExportTiffCompressionMenu()
+    {
+        if (ExportTiffCompressionDeflate == null) return;
+        var compression = documentController.ExportTiffCompression;
+        ExportTiffCompressionDeflate.IsChecked = compression == TiffCompression.Deflate;
+        ExportTiffCompressionLzw.IsChecked = compression == TiffCompression.Lzw;
+    }
+
+    private void ExportColorSpaceClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string text } && int.TryParse(text, out var value) && Enum.IsDefined((ExportColorSpace)value))
+        {
+            documentController.ExportColorSpace = (ExportColorSpace)value;
+            RefreshExportColorSpaceMenu();
+        }
+    }
+
+    private void RefreshExportColorSpaceMenu()
+    {
+        if (ExportColorSpaceSrgb == null) return;
+        var colorSpace = documentController.ExportColorSpace;
+        ExportColorSpaceSrgb.IsChecked = colorSpace == ExportColorSpace.Srgb;
+        ExportColorSpaceDisplayP3.IsChecked = colorSpace == ExportColorSpace.DisplayP3;
+        ExportColorSpaceAdobeRgb.IsChecked = colorSpace == ExportColorSpace.AdobeRgb;
+        ExportColorSpaceProPhotoRgb.IsChecked = colorSpace == ExportColorSpace.ProPhotoRgb;
+    }
+
     private async void Export(ExportFormat format)
     {
         if (AIBlocksOutput || !documentController.ExactReady || previewController.Scheduler.Busy ||
             previewResize.IsEnabled || documentController.Exporting || documentController.File == null) return;
+        if (documentController.Settings.IsHDREditing && format == ExportFormat.Tiff)
+        {
+            SetStatus(() => Loc.Text("HDR 模式暂不支持 16-bit TIFF 导出。"), true);
+            return;
+        }
         var suffix = format.Suffix();
         var dialog = new SaveFileDialog
         {
@@ -531,6 +576,7 @@ public partial class MainWindow
             {
                 ExportFormat.Jpeg or ExportFormat.HdrJpeg or ExportFormat.SdrJpeg => format.Title() + "|*.jpg;*.jpeg",
                 ExportFormat.Png => format.Title() + "|*.png",
+                ExportFormat.Tiff => format.Title() + "|*.tif;*.tiff",
                 ExportFormat.RenderedDng => Loc.Text("DNG · 渲染型") + "|*.dng",
                 _ => throw new ArgumentOutOfRangeException(nameof(format))
             },
@@ -573,6 +619,10 @@ public partial class MainWindow
         var stagingDirectory = exportStagingDirectory;
         var size = documentController.ExportLongEdge;
         var sharpening = format == ExportFormat.RenderedDng ? OutputSharpening.Off : documentController.ExportOutputSharpening;
+        var tiffCompression = format.SupportsTiffCompression() ? documentController.ExportTiffCompression : TiffCompression.Deflate;
+        var colorSpace = !documentController.Settings.IsHDREditing && format.SupportsExportColorSpace()
+            ? documentController.ExportColorSpace
+            : ExportColorSpace.Srgb;
         documentController.ForegroundBusy = true;
         RefreshControls();
         SetStatus(() => Loc.Text("正在导出…"));
@@ -590,7 +640,7 @@ public partial class MainWindow
                 TempCleanup.SweepExpiredExportStagingInDirectory(Path.GetDirectoryName(temp)!, DateTime.UtcNow, TempCleanup.DefaultRetention, stagingDirectory);
                 staging = TempCleanup.BeginExportStaging(temp, stagingDirectory);
                 var activeEngine = EnsureRenderEngine(gpuMode, aiDevice);
-                activeEngine.Render(input, adjustment, film, 0, false, temp, longEdge: size, formatOverride: format, outputSharpening: sharpening);
+                activeEngine.Render(input, adjustment, film, 0, false, temp, longEdge: size, formatOverride: format, outputSharpening: sharpening, tiffCompression: tiffCompression, exportColorSpace: colorSpace);
                 lastBackend = activeEngine.LastBackend;
             });
             if (WindowsFileIdentity.IsSameFile(sourceLock, destination))

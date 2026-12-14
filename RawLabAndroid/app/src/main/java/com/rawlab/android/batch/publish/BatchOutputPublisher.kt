@@ -10,6 +10,8 @@ import com.rawlab.android.batch.asBatchOutputFailure
 import com.rawlab.android.engine.HDRProcessingException
 import com.rawlab.android.engine.NativeHDRImage
 import com.rawlab.android.engine.NativeProcessor
+import com.rawlab.android.format.ExportColorSpace
+import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.engine.NativeHDRBridge
 import com.rawlab.android.i18n.AppStrings
 import com.rawlab.android.photo.BatchGlobalFailure
@@ -88,6 +90,7 @@ internal class BatchOutputPublisher(
                 settings.processing.version,
             )
             if (settings.isHDREditing) {
+                require(format != ExportFormat.TIFF) { "16-bit TIFF export is not supported in HDR mode" }
                 requireNotNull(hdrInfo) { "HDR editing requires an HDR source" }
                 val edge = job.longEdgeFor(target) ?: 0
                 if (edge !in 0..65535) throw IOException("Invalid output size")
@@ -140,6 +143,7 @@ internal class BatchOutputPublisher(
         try {
             val hdrInfo = prepared.hdrInfo
             if (settings.isHDREditing) {
+                require(format != ExportFormat.TIFF) { "16-bit TIFF export is not supported in HDR mode" }
                 requireNotNull(hdrInfo) { "HDR editing requires an HDR source" }
                 val edge = job.longEdgeFor(target) ?: 0
                 if (edge !in 0..65535) throw IOException("Invalid output size")
@@ -176,8 +180,15 @@ internal class BatchOutputPublisher(
                 } finally { rendered.close() }
                 return temporary
             }
+            val tiffCompression = job.tiffCompressionFor(target)
+            val exportColorSpace = if (format.supportsExportColorSpace) {
+                job.exportColorSpaceFor(target)
+            } else {
+                ExportColorSpace.SRGB
+            }
             val backend = processor.export(target.sourceFile, job.lookFor(target), settings,
-                temporary, format, job.longEdgeFor(target), target.inputKind, cancellationGeneration, outputSharpening)
+                temporary, format, job.longEdgeFor(target), target.inputKind, cancellationGeneration,
+                outputSharpening, tiffCompression, exportColorSpace)
             android.util.Log.i("RawLabBatch", "job=${job.id} exportBackend=$backend")
             return temporary
         } catch (error: Throwable) {

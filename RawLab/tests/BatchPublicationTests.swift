@@ -111,6 +111,91 @@ struct BatchPublicationTests {
                 CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }?.bitsPerComponent == 16
         }, "Batch model publishes readable 16-bit PNG output for every mixed target")
 
+        try require(BatchOutputFormat.available(isHDR: false).contains(.tiff) &&
+                    !BatchOutputFormat.available(isHDR: true).contains(.tiff),
+                    "BatchOutputFormat.available includes .tiff in SDR and excludes .tiff in HDR")
+
+        var hdrSettings = RawSettings.default
+        hdrSettings.hdr = HDRSettings()
+        let hdrFallbackSource = BatchSourceSnapshot(
+            identity: PhotoIdentity(resourceIdentifier: "hdr-raster-source"),
+            sourceFile: .externallyManaged(rasterURL),
+            displayName: "hdr-batch-source.jpg",
+            sourceKind: .raster,
+            settings: hdrSettings
+        )
+        let hdrFallbackModel = BatchExportModel(
+            job: BatchExportJob(source: hdrFallbackSource, targets: [rasterTarget], outputFormat: .hdrJPEG),
+            journalStore: journal
+        )
+        hdrFallbackModel.setFormat(.tiff)
+        try require(hdrFallbackModel.job.outputFormat == .hdrJPEG,
+                    "BatchExportModel.setFormat(.tiff) in HDR mode auto-falls back to .hdrJPEG")
+
+        let hdrRejectedTiffModel = BatchExportModel(
+            job: BatchExportJob(source: hdrFallbackSource, targets: [rasterTarget], outputFormat: .tiff),
+            journalStore: journal,
+            jpegWriter: { _, _, _, _ in
+                throw NSError(domain: "BatchPublicationRegression", code: 99,
+                              userInfo: [NSLocalizedDescriptionKey: "HDR + TIFF should not reach writer"])
+            }
+        )
+        hdrRejectedTiffModel.start()
+        try await waitForCompletion(hdrRejectedTiffModel)
+        try require(hdrRejectedTiffModel.validationMessage == L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。"),
+                    "BatchExportModel rejects HDR + .tiff with explicit localized error")
+
+        let tiffDirectory = root.appendingPathComponent("tiff-output", isDirectory: true)
+        try FileManager.default.createDirectory(at: tiffDirectory, withIntermediateDirectories: true)
+        let tiffModel = BatchExportModel(
+            job: BatchExportJob(source: source, targets: targets, outputFormat: .tiff,
+                                outputSharpening: .low, tiffCompression: .lzw, exportColorSpace: .displayP3),
+            journalStore: journal,
+            jpegWriter: { data, name, _, checkpoint in
+                let destination = tiffDirectory.appendingPathComponent(name)
+                try data.write(to: destination)
+                try checkpoint("file:\(destination.path)")
+            })
+        tiffModel.start()
+        try await waitForCompletion(tiffModel)
+        try require(tiffModel.job.status == .completed && tiffModel.job.targets.allSatisfy { $0.status == .succeeded },
+                    "Batch model completes mixed raster/RAW 16-bit LZW Display P3 TIFF rendering")
+        let tiffOutputs = try FileManager.default.contentsOfDirectory(at: tiffDirectory, includingPropertiesForKeys: nil)
+        try require(tiffOutputs.count == targets.count && tiffOutputs.allSatisfy { url in
+            guard url.pathExtension.lowercased() == "tif",
+                  let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  CGImageSourceGetType(src) as String? == "public.tiff",
+                  let img = CGImageSourceCreateImageAtIndex(src, 0, nil),
+                  let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+                  let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] else { return false }
+            return img.bitsPerComponent == 16 &&
+                   img.colorSpace?.name != CGColorSpace.sRGB &&
+                   exif[kCGImagePropertyExifColorSpace] as? Int == 65535
+        }, "Batch model publishes readable 16-bit Display P3 .tif output for every mixed target")
+
+        let wideJpegDirectory = root.appendingPathComponent("wide-jpeg-output", isDirectory: true)
+        try FileManager.default.createDirectory(at: wideJpegDirectory, withIntermediateDirectories: true)
+        let wideJpegModel = BatchExportModel(
+            job: BatchExportJob(source: source, targets: targets, outputFormat: .jpeg, exportColorSpace: .adobeRGB),
+            journalStore: journal,
+            jpegWriter: { data, name, _, checkpoint in
+                let destination = wideJpegDirectory.appendingPathComponent(name)
+                try data.write(to: destination)
+                try checkpoint("file:\(destination.path)")
+            })
+        wideJpegModel.start()
+        try await waitForCompletion(wideJpegModel)
+        let wideJpegOutputs = try FileManager.default.contentsOfDirectory(at: wideJpegDirectory, includingPropertiesForKeys: nil)
+        try require(wideJpegModel.job.status == .completed &&
+                    wideJpegOutputs.count == targets.count && wideJpegOutputs.allSatisfy { url in
+            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let img = CGImageSourceCreateImageAtIndex(src, 0, nil),
+                  let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+                  let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] else { return false }
+            return img.colorSpace?.name == CGColorSpace.adobeRGB1998 &&
+                   exif[kCGImagePropertyExifColorSpace] as? Int != 1
+        }, "Batch model publishes wide-gamut Adobe RGB JPEG output for every mixed target")
+
         let job = BatchExportJob(source: source, targets: targets, outputFormat: .renderedDNG)
         let model = BatchExportModel(job: job, journalStore: journal)
         model.start()
@@ -129,12 +214,16 @@ struct BatchPublicationTests {
     }
 
     @MainActor static func main() async throws {
-        try require(PHPhotoLibrary.authorizationStatus(for: .readWrite) == .denied,
-                    "test process has no Photos access")
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("batch-publication-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
+        if ProcessInfo.processInfo.environment["RAWLAB_TEST_PHOTO_LIBRARY"] == "1" {
+            try await testPhotoLibraryTiffRoundTrip(root: root)
+            return
+        }
+        try require(PHPhotoLibrary.authorizationStatus(for: .readWrite) == .denied,
+                    "test process has no Photos access")
         let journal = try BatchJournalStore(directory: root.appendingPathComponent("journal"))
         try await testRasterBatchRender(root: root, journal: journal)
         let source = BatchSourceSnapshot(identity: PhotoIdentity(resourceIdentifier: "source"),
@@ -198,5 +287,61 @@ struct BatchPublicationTests {
                     jpegUnsaved.job.targets[0].outputAssetIdentifier == nil,
                     "JPEG manual unsaved confirmation allows a deliberate retry")
         print("PASS: batch publication model regressions")
+    }
+
+    @MainActor static func testPhotoLibraryTiffRoundTrip(root: URL) async throws {
+        try require(PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized,
+                    "Photos probe has authorized readWrite access")
+        let rasterURL = root.appendingPathComponent("photos-tiff-source.jpg")
+        try writeRasterFixture(to: rasterURL)
+        let processor = Sony2FujiProcessor(gpuMode: SONY2FUJI_GPU_OFF)
+        let loaded = try processor.loadRasterBuffer(url: rasterURL)
+        for (compression, space, label) in [
+            (TiffCompression.deflate, ExportColorSpace.sRGB, "photos-deflate-srgb"),
+            (TiffCompression.deflate, ExportColorSpace.displayP3, "photos-deflate-p3"),
+            (TiffCompression.lzw, ExportColorSpace.adobeRGB, "photos-lzw-adobe"),
+            (TiffCompression.lzw, ExportColorSpace.proPhotoRGB, "photos-lzw-prophoto")
+        ] {
+            let outURL = root.appendingPathComponent("\(label).tif")
+            try processor.exportTIFF(
+                buffer: loaded.buffer, settings: .default, lutURL: nil,
+                sourceURL: rasterURL, outputURL: outURL,
+                exportLongEdge: nil, outputSharpening: .off,
+                tiffCompression: compression, exportColorSpace: space
+            )
+            let data = try Data(contentsOf: outURL)
+            let target = BatchTarget(identity: PhotoIdentity(resourceIdentifier: label),
+                                     sourceURL: rasterURL, displayName: "\(label).tif", sourceKind: .raster)
+            var assetID: String?
+            try PhotoLibraryBatchWriter.write(data: data, outputName: "\(label).tif", target: target) { identifier in
+                assetID = identifier
+            }
+            guard let assetID,
+                  let asset = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil).firstObject else {
+                try require(false, "\(label): PHAsset created in Photos")
+                continue
+            }
+            let resources = PHAssetResource.assetResources(for: asset)
+            guard let resource = resources.first(where: { $0.type == .photo }) ?? resources.first else {
+                try require(false, "\(label): PHAssetResource exists")
+                continue
+            }
+            let readBack = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+                var buffer = Data()
+                let opts = PHAssetResourceRequestOptions()
+                opts.isNetworkAccessAllowed = true
+                PHAssetResourceManager.default().requestData(for: resource, options: opts, dataReceivedHandler: { chunk in
+                    buffer.append(chunk)
+                }, completionHandler: { error in
+                    if let error { continuation.resume(throwing: error) }
+                    else { continuation.resume(returning: buffer) }
+                })
+            }
+            let src = CGImageSourceCreateWithData(readBack as CFData, nil)
+            let uti = src.flatMap { CGImageSourceGetType($0) as String? }
+            let img = src.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+            try require(uti == "public.tiff" && img?.bitsPerComponent == 16 && readBack.count == data.count,
+                        "\(label): Photos retains exact 16-bit TIFF bytes (uti=\(uti ?? "nil"), bpc=\(img?.bitsPerComponent ?? -1), bytes=\(readBack.count)/\(data.count), cs=\(img?.colorSpace?.name as String? ?? "nil"))")
+        }
     }
 }

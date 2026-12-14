@@ -10,6 +10,7 @@ import com.rawlab.android.editor.inspection.InspectionOverlayMode
 import com.rawlab.android.editor.render.SONY2FUJI_HDR_DISPLAY_FALSE_COLOR
 import com.rawlab.android.editor.render.SONY2FUJI_HDR_DISPLAY_SDR
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.looks.DcpFailureReason
 import com.rawlab.android.settings.HslTargetAvailability
 import com.rawlab.android.settings.ToneCurveMode
@@ -51,9 +52,9 @@ class AbiEnumMirrorTest {
             unmirrored = setOf(
                 "SONY2FUJI_OUTPUT_RGB8",
                 "SONY2FUJI_OUTPUT_RGBA8",
-                "SONY2FUJI_OUTPUT_TIFF", // Deferred to PR-4A-3
             ),
         ),
+        EnumMirror("sony2fuji_tiff_compression", "SONY2FUJI_TIFF_COMPRESSION_", members<TiffCompression> { it.nativeValue }),
         // 以下客户端枚举按 ordinal 与核心取值互转。
         EnumMirror(
             "sony2fuji_wb_probe_availability", "SONY2FUJI_WB_PROBE_",

@@ -60,6 +60,7 @@
 "HDR 增益图损坏，无法还原此照片。" = "La carte de gain HDR est endommagée. Impossible de reconstruire cette photo.";
 "HDR 处理失败（%@）。" = "Échec du traitement HDR (%@).";
 "HDR 显示不可用，当前显示 SDR。" = "Affichage HDR indisponible. Affichage en SDR.";
+"HDR 模式暂不支持 16-bit TIFF 导出。" = "L’exportation TIFF 16 bits n’est pas prise en charge en mode HDR.";
 "HDR 模式暂不支持此工具。" = "Cet outil n’est pas encore disponible en mode HDR.";
 "HDR 照片需要 macOS 15 或 iOS 18 及以上版本。" = "Les photos HDR nécessitent macOS 15 ou iOS 18 ou ultérieur.";
 "HDR 相机配置" = "Profil de caméra HDR";
@@ -107,6 +108,7 @@
 "Selected item is not a supported image." = "L’élément sélectionné n’est pas une image prise en charge.";
 "Sony2Fuji output copy failed." = "Échec de la copie de la sortie Sony2Fuji.";
 "Sony2Fuji session create failed: %@" = "Échec de la création de la session Sony2Fuji : %@";
+"TIFF 压缩" = "Compression TIFF";
 "Vision3 电影卷" = "Cinéma Vision3";
 "Wi-Fi 名称" = "Nom du Wi-Fi";
 "Wi-Fi 密码" = "Mot de passe Wi-Fi";
@@ -1205,6 +1207,7 @@
 "色彩" = "Couleur";
 "色彩容差" = "Tolérance couleur";
 "色彩密度" = "Densité couleur";
+"色彩空间" = "Espace colorimétrique";
 "色彩降噪" = "Réduction du bruit de chrominance";
 "色板" = "Échantillon";
 "色温" = "Température";

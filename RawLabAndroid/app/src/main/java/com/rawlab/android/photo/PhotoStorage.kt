@@ -544,34 +544,7 @@ class PhotoStorage(
 
     fun saveAlbum(file: File, format: ExportFormat, outputName: String? = null, onCreated: (Uri) -> Unit = {}): Uri {
         check(Build.VERSION.SDK_INT >= 29)
-        require(format.allowsGallery) { "${format.name} export cannot be saved to the gallery" }
-        val names = mutableSetOf<String>()
-        resolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Images.Media.DISPLAY_NAME),
-            "${MediaStore.Images.Media.RELATIVE_PATH} = ?", arrayOf("Pictures/RawLab/"), null)?.use { cursor ->
-            while (cursor.moveToNext()) names += cursor.getString(0).lowercase()
-        }
-        val name = outputName ?: "RawLab-${System.currentTimeMillis()}${format.suffix}"
-        var candidate = name
-        var suffix = 2
-        while (candidate.lowercase() in names) candidate = "${name.substringBeforeLast('.')}-${suffix++}.${name.substringAfterLast('.')}"
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, candidate)
-            put(MediaStore.Images.Media.MIME_TYPE, format.mimeType)
-            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/RawLab")
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Cannot create image")
-        try {
-            onCreated(uri)
-            val output = resolver.openOutputStream(uri) ?: throw IOException("Cannot write image")
-            output.use { to -> file.inputStream().use { it.copyTo(to) } }
-            val published = resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-            if (published != 1) throw IOException("Cannot publish image")
-            return uri
-        } catch (error: Throwable) {
-            if (runCatching { resolver.delete(uri, null, null) }.getOrDefault(0) != 1) throw BatchPublicationUncertain(AppStrings.text(R.string.message_could_not_confirm_whether_the_photo_was), error)
-            throw error
-        }
+        return saveAlbumToMediaStore(ResolverAlbumMediaStore(resolver), file, format, outputName, onCreated = onCreated)
     }
 
     override fun close() { directory.deleteRecursively() }

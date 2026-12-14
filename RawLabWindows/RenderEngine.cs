@@ -540,15 +540,18 @@ internal sealed partial class RenderEngine : IDisposable
             Native.sony2fuji_release_buffer(ref outMask);
         }
     }
-    public RenderedImage? Render(string path, Adjustments settings, string? lut, int edge, bool interactive = false, string? output = null, bool statistics = true, bool clipping = true, int? longEdge = null, bool viewportPreview = false, ExportFormat? formatOverride = null, OutputSharpening outputSharpening = OutputSharpening.Off)
+    public RenderedImage? Render(string path, Adjustments settings, string? lut, int edge, bool interactive = false, string? output = null, bool statistics = true, bool clipping = true, int? longEdge = null, bool viewportPreview = false, ExportFormat? formatOverride = null, OutputSharpening outputSharpening = OutputSharpening.Off, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb)
     {
         BeginAIOperation(output==null ? "preview" : "export",path);
-        try{return RenderCore(path,settings,lut,edge,interactive,output,statistics,clipping,longEdge,viewportPreview,formatOverride,outputSharpening);}
+        try{return RenderCore(path,settings,lut,edge,interactive,output,statistics,clipping,longEdge,viewportPreview,formatOverride,outputSharpening,tiffCompression,exportColorSpace);}
         catch(Exception error) when(settings.ActiveAIDenoise && error is not OperationCanceledException && error is not AINotReadyException)
         {CaptureAIFailure(error);throw;}
     }
-    private RenderedImage? RenderCore(string path,Adjustments settings,string? lut,int edge,bool interactive,string? output,bool statistics,bool clipping,int? longEdge,bool viewportPreview,ExportFormat? formatOverride,OutputSharpening outputSharpening)
+    private RenderedImage? RenderCore(string path,Adjustments settings,string? lut,int edge,bool interactive,string? output,bool statistics,bool clipping,int? longEdge,bool viewportPreview,ExportFormat? formatOverride,OutputSharpening outputSharpening,TiffCompression tiffCompression,ExportColorSpace exportColorSpace)
     {
+        var requestedFormat = output == null ? (ExportFormat?)null : formatOverride ?? ExportFormatExtensions.FromPath(output);
+        if (output != null && settings.IsHDREditing && requestedFormat == ExportFormat.Tiff)
+            throw new InvalidOperationException(Loc.Text("HDR 模式暂不支持 16-bit TIFF 导出。"));
         if (output != null && formatOverride == ExportFormat.HdrJpeg &&
             (settings.HDR is not { Mode: HDRMode.Hdr } ||
              !(PhotoInput.IsHDRContainer(path) || PhotoInput.IsRaw(path))))
@@ -564,18 +567,23 @@ internal sealed partial class RenderEngine : IDisposable
         if (PhotoInput.IsHDRContainer(path))
         {
             var probe = PhotoInput.ProbeHDR(path, out var info);
-            if (probe == HDRProbeState.Supported) return RenderHDR(path, settings, lut, edge, output, longEdge, formatOverride,info!,statistics,clipping,outputSharpening,interactive);
+            if (probe == HDRProbeState.Supported) return RenderHDR(path, settings, lut, edge, output, longEdge, formatOverride,info!,statistics,clipping,outputSharpening,interactive,tiffCompression,exportColorSpace);
             if (settings.IsHDREditing) throw new HDRModeException(HDRModeFailure.UnsupportedSource);
         }
         else if (settings.IsHDREditing && PhotoInput.IsRaw(path))
         {
             var probe = PhotoInput.ProbeCameraRaw(path, out var info, settings.Processing.Version);
-            if (probe == HDRProbeState.Supported) return RenderHDR(path, settings, lut, edge, output, longEdge, formatOverride, info!, statistics, clipping,outputSharpening,interactive);
+            if (probe == HDRProbeState.Supported) return RenderHDR(path, settings, lut, edge, output, longEdge, formatOverride, info!, statistics, clipping,outputSharpening,interactive,tiffCompression,exportColorSpace);
             throw new HDRModeException(HDRModeFailure.UnsupportedSource);
         }
         var format=output==null ? (ExportFormat?)null : formatOverride ?? ExportFormatExtensions.FromPath(output);
         var effectiveSharpening = output == null || format == ExportFormat.RenderedDng ? OutputSharpening.Off : outputSharpening;
-        var (options, _) = PrepareAndCommitSdr(path, settings, lut, edge, interactive, output, longEdge, viewportPreview, outputSharpening: effectiveSharpening);
+        var effectiveCompression = output != null && format == ExportFormat.Tiff ? tiffCompression : TiffCompression.Deflate;
+        var effectiveColorSpace = output != null && format is { } outFmt && outFmt.SupportsExportColorSpace()
+            ? exportColorSpace
+            : ExportColorSpace.Srgb;
+        var (options, _) = PrepareAndCommitSdr(path, settings, lut, edge, interactive, output, longEdge, viewportPreview,
+            outputSharpening: effectiveSharpening, outputFormat: format, tiffCompression: effectiveCompression, exportColorSpace: effectiveColorSpace);
         if (output == null)
         {
             var rawStamp = OriginalIdentity.Read(path);
@@ -594,9 +602,9 @@ internal sealed partial class RenderEngine : IDisposable
                 throw new OutputWriteException(Loc.Text("无法写入成片，请检查输出位置和剩余空间。"));
             if(settings.AIDenoiseEnabled)CheckAI(status);else Native.Check(status,session);
             if (output != null) {
-                if (format != ExportFormat.RenderedDng)
+                if (format != ExportFormat.RenderedDng && format != ExportFormat.Tiff)
                 {
-                    try { ExportMetadata.Preserve(path,output); }
+                    try { ExportMetadata.Preserve(path, output, effectiveColorSpace); }
                     catch (IOException error) { throw new OutputWriteException(Loc.Text("无法完成成片元数据写入：") + error.Message, error); }
                 }
                 return null;
@@ -1007,12 +1015,18 @@ internal sealed partial class RenderEngine : IDisposable
 
     private static int HDRPreviewEdge(int edge) => Math.Clamp(edge <= 0 ? 2000 : edge, 1, 2000);
     private RenderedImage? RenderHDR(string path, Adjustments settings, string? lut, int edge, string? output,
-        int? longEdge, ExportFormat? formatOverride,HDRSourceInfo info,bool statistics,bool clipping,OutputSharpening outputSharpening = OutputSharpening.Off, bool interactive = false)
+        int? longEdge, ExportFormat? formatOverride,HDRSourceInfo info,bool statistics,bool clipping,OutputSharpening outputSharpening = OutputSharpening.Off, bool interactive = false, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb)
     {
         ValidateHDRRender(settings, info.IsProRAW);
         var final = output != null;
-        var format = output == null ? (ExportFormat?)null : formatOverride ?? (Path.GetExtension(output).Equals(".dng", StringComparison.OrdinalIgnoreCase)
-            ? ExportFormat.RenderedDng : ExportFormat.HdrJpeg);
+        var format = output == null
+            ? (ExportFormat?)null
+            : formatOverride ?? (settings.IsHDREditing
+                ? (Path.GetExtension(output).Equals(".dng", StringComparison.OrdinalIgnoreCase) ? ExportFormat.RenderedDng : ExportFormat.HdrJpeg)
+                : ExportFormatExtensions.FromPath(output));
+        if (final && settings.IsHDREditing &&
+            (format == ExportFormat.Tiff || (formatOverride == null && ExportFormatExtensions.FromPath(output!) == ExportFormat.Tiff)))
+            throw new InvalidOperationException(Loc.Text("HDR 模式暂不支持 16-bit TIFF 导出。"));
         var effectiveSharpening = final && format != ExportFormat.RenderedDng ? outputSharpening : OutputSharpening.Off;
         var camera = settings.IsHDREditing ? settings.HDR!.CameraDevelopment : null;
         if (camera is { IsDefault:false } && (!info.IsCameraRaw || info.IsProRAW))
@@ -1031,7 +1045,7 @@ internal sealed partial class RenderEngine : IDisposable
         if (!settings.IsHDREditing && formatOverride == ExportFormat.HdrJpeg)
             throw new InvalidOperationException(Loc.Text("HDR JPEG 需要启用 HDR 编辑。"));
         if (!settings.IsHDREditing)
-            return RenderHDRAsSDR(path, settings, lut, edge, output, longEdge, formatOverride, source.Owner,statistics,clipping,effectiveSharpening,interactive);
+            return RenderHDRAsSDR(path, settings, lut, edge, output, longEdge, formatOverride, source.Owner,statistics,clipping,effectiveSharpening,interactive,tiffCompression,exportColorSpace);
 
         using var rendered = HDRNative.Render(session, source.Owner, settings.HDR!, final ? HDRIntent.Final : HDRIntent.Preview,
             final ? checked((uint)Math.Clamp(longEdge ?? 0, 0, 65535)) : edgeValue, appPaths.HdrLooksDirectory, effectiveSharpening,
@@ -1064,13 +1078,18 @@ internal sealed partial class RenderEngine : IDisposable
     }
 
     private RenderedImage? RenderHDRAsSDR(string path, Adjustments settings, string? lut, int edge, string? output,
-        int? longEdge, ExportFormat? formatOverride, HDRPairOwner source,bool statistics,bool clipping,OutputSharpening outputSharpening = OutputSharpening.Off, bool interactive = false)
+        int? longEdge, ExportFormat? formatOverride, HDRPairOwner source,bool statistics,bool clipping,OutputSharpening outputSharpening = OutputSharpening.Off, bool interactive = false, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb)
     {
         var pair = HDRDisplay.CopySDROnly(source.Pair);
         using var input = new HDRSdrInput(pair.SDR);
         var format = output == null ? (ExportFormat?)null : formatOverride ?? ExportFormatExtensions.FromPath(output);
         var effectiveSharpening = (output == null || format == ExportFormat.RenderedDng) ? OutputSharpening.Off : outputSharpening;
-        var (options, _) = PrepareAndCommitSdr(path, settings, lut, edge, interactive && output == null, output, longEdge, output == null, input.Buffer, outputSharpening: effectiveSharpening);
+        var effectiveCompression = output != null && format == ExportFormat.Tiff ? tiffCompression : TiffCompression.Deflate;
+        var effectiveColorSpace = output != null && format is { } outFmt && outFmt.SupportsExportColorSpace()
+            ? exportColorSpace
+            : ExportColorSpace.Srgb;
+        var (options, _) = PrepareAndCommitSdr(path, settings, lut, edge, interactive && output == null, output, longEdge, output == null, input.Buffer,
+            outputSharpening: effectiveSharpening, outputFormat: format, tiffCompression: effectiveCompression, exportColorSpace: effectiveColorSpace);
         Native.Buffer buffer = default, mask = default;
         try
         {
@@ -1083,7 +1102,8 @@ internal sealed partial class RenderEngine : IDisposable
                 if (HDRNative.Probe(path, out var currentSource) != HDRProbeState.Supported || currentSource == null ||
                     !currentSource.SourceSha256.SequenceEqual(pair.SourceSha256))
                     throw new HDRSourceException(1, 9, 1);
-                if (format != ExportFormat.RenderedDng) ExportMetadata.Preserve(path, output);
+                if (format != ExportFormat.RenderedDng && format != ExportFormat.Tiff)
+                    ExportMetadata.Preserve(path, output, effectiveColorSpace);
                 return null;
             }
             var (nativeWidth,nativeHeight)=HDRNative.GeometrySize(pair.NativeWidth,pair.NativeHeight,settings.Geometry);
@@ -1100,7 +1120,7 @@ internal sealed partial class RenderEngine : IDisposable
         finally { Native.sony2fuji_release_buffer(ref buffer); Native.sony2fuji_release_buffer(ref mask); }
     }
 
-    private static Native.RenderOptions BuildRenderOptions(string path, int edge, string? output, int? longEdge, bool interactive, bool viewportPreview)
+    private static Native.RenderOptions BuildRenderOptions(string path, int edge, string? output, int? longEdge, bool interactive, bool viewportPreview, ExportFormat? formatOverride = null)
     {
         if (longEdge is { } requested && !ExportSize.IsValid(requested))
             throw new ArgumentOutOfRangeException(nameof(longEdge), Loc.Text("导出长边必须为 1-65535 像素。"));
@@ -1117,7 +1137,7 @@ internal sealed partial class RenderEngine : IDisposable
             InteractivePreview = interactive && edge > 0 && output == null ? 1 : 0,
             ViewportPreview = viewportPreview && edge > 0 && output == null ? 1 : 0,
             OutputTarget = output == null ? 1 : 0,
-            OutputFormat = output == null ? 3 : ExportFormatExtensions.FromPath(output).NativeValue(),
+            OutputFormat = output == null ? 3 : (formatOverride ?? ExportFormatExtensions.FromPath(output)).NativeValue(),
             OutputPath = output,
             JpegQuality = 95
         };
@@ -1153,7 +1173,10 @@ internal sealed partial class RenderEngine : IDisposable
         bool viewportPreview,
         Native.Buffer? inputOverride = null,
         OutputSharpening outputSharpening = OutputSharpening.Off,
-        bool includeDenoise = true)
+        bool includeDenoise = true,
+        ExportFormat? outputFormat = null,
+        TiffCompression tiffCompression = TiffCompression.Deflate,
+        ExportColorSpace exportColorSpace = ExportColorSpace.Srgb)
     {
         var prepared = PrepareRecipe(path, settings);
         settings = prepared.Settings;
@@ -1161,14 +1184,14 @@ internal sealed partial class RenderEngine : IDisposable
         if (settings.AIDenoiseEnabled && Native.sony2fuji_is_normal_x3f(path, settings.X3fMode) != 0)
             throw new AIDenoiseException(Loc.Text("此 X3F 显影模式不支持 AI 降噪。"));
         ConfigureAI(settings.AIDenoiseEnabled);
-        var options = BuildRenderOptions(path, edge, output, longEdge, interactive, viewportPreview);
+        var options = BuildRenderOptions(path, edge, output, longEdge, interactive, viewportPreview, outputFormat);
         if (inputOverride is { } display) SetInput(ref options, display); else SetInput(ref options, path);
         var isRaster = inputOverride != null || PhotoInput.IsRaster(path);
         commitTracker.CommitSdr(session, settings, isRaster, includeDenoise, outputSharpening, lut, interactive, status =>
         {
             if (settings.AIDenoiseEnabled) CheckAI(status);
             else Native.Check(status, session);
-        });
+        }, outputFormat, tiffCompression, exportColorSpace);
         return (options, settings);
     }
     internal sealed record WbProbeSample(Native.WbProbeAvailability Availability, double Temperature, double Tint, uint ValidPixelCount, uint RejectedOverexposedCount);

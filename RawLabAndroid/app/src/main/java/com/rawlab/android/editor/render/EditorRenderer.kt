@@ -14,9 +14,11 @@ import com.rawlab.android.settings.HDRCameraDevelopmentSettings
 import com.rawlab.android.settings.withHDRMode
 import com.rawlab.android.settings.requireProRAWDecoder
 import com.rawlab.android.settings.requireHDRDecodeVersion
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.PhotoInputKind
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.engine.NativeFrame
 import com.rawlab.android.engine.NativeRoiBounds
@@ -151,6 +153,19 @@ internal class EditorRenderer(
             cancellationGeneration: Long,
             outputSharpening: OutputSharpening,
         ): Int = export(input, lut, settings, output, format, longEdge, inputKind, cancellationGeneration)
+        fun export(
+            input: File,
+            lut: File?,
+            settings: EditSettings,
+            output: File,
+            format: ExportFormat,
+            longEdge: Int?,
+            inputKind: PhotoInputKind,
+            cancellationGeneration: Long,
+            outputSharpening: OutputSharpening,
+            tiffCompression: TiffCompression,
+            exportColorSpace: ExportColorSpace,
+        ): Int = export(input, lut, settings, output, format, longEdge, inputKind, cancellationGeneration, outputSharpening)
         fun autoExposure(input: File, settings: EditSettings, inputKind: PhotoInputKind): Float
         fun decodeHDRCamera(
             file: File,
@@ -450,8 +465,23 @@ internal class EditorRenderer(
             inputKind: PhotoInputKind,
             cancellationGeneration: Long,
             outputSharpening: OutputSharpening,
+        ): Int = export(input, lut, settings, output, format, longEdge, inputKind, cancellationGeneration,
+            outputSharpening, TiffCompression.DEFLATE, ExportColorSpace.SRGB)
+        override fun export(
+            input: File,
+            lut: File?,
+            settings: EditSettings,
+            output: File,
+            format: ExportFormat,
+            longEdge: Int?,
+            inputKind: PhotoInputKind,
+            cancellationGeneration: Long,
+            outputSharpening: OutputSharpening,
+            tiffCompression: TiffCompression,
+            exportColorSpace: ExportColorSpace,
         ): Int {
-            return native.export(input, lut, settings, output, format, longEdge, inputKind, cancellationGeneration, outputSharpening)
+            return native.export(input, lut, settings, output, format, longEdge, inputKind,
+                cancellationGeneration, outputSharpening, tiffCompression, exportColorSpace)
         }
         override fun autoExposure(input: File, settings: EditSettings, inputKind: PhotoInputKind): Float =
             native.autoExposure(input, settings, inputKind)
@@ -923,7 +953,8 @@ internal class EditorRenderer(
             try {
                 native.setGpuMode(work.gpuMode)
                 native.export(work.photo.file, storage.lookPath(work.edits), work.edits, output,
-                    work.format, work.longEdge, work.photo.inputKind, generation, work.outputSharpening)
+                    work.format, work.longEdge, work.photo.inputKind, generation, work.outputSharpening,
+                    work.tiffCompression, work.exportColorSpace)
                 // Q12: native.export 正常返回即已过提交点（提交点前的取消在 export 内抛 CANCELLED）。
                 // 提交点之后迟到的取消不删已渲染文件，继续入库/写文档并按「已完成」收尾。
                 if (work.destination == null) storage.saveAlbum(output, work.format)

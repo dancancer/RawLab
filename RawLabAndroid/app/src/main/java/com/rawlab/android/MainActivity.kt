@@ -64,15 +64,19 @@ import com.rawlab.android.editor.ui.AdjustmentPresetSheet
 import com.rawlab.android.editor.ui.AdjustmentPresetAction
 import com.rawlab.android.editor.ui.QuickPresetContent
 import com.rawlab.android.presets.AdjustmentPreset
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.ExportSize
 import com.rawlab.android.format.ExportSizeChoice
 import com.rawlab.android.format.OutputSharpening
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.i18n.AppStrings
 import com.rawlab.android.ui.EditorSheetSystemBars
+import com.rawlab.android.ui.ExportColorSpaceControls
 import com.rawlab.android.ui.ExportFormatControls
 import com.rawlab.android.ui.ExportSizeControls
 import com.rawlab.android.ui.OutputSharpeningControls
+import com.rawlab.android.ui.TiffCompressionControls
 
 class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) {
@@ -223,6 +227,8 @@ private fun RawLabApp(
     var exportCustomSize by rememberSaveable { mutableStateOf("") }
     var pendingExportLongEdgeText by rememberSaveable { mutableStateOf("") }
     var outputSharpening by rememberSaveable { mutableStateOf(OutputSharpening.OFF) }
+    var tiffCompression by rememberSaveable { mutableStateOf(TiffCompression.DEFLATE) }
+    var exportColorSpace by rememberSaveable { mutableStateOf(ExportColorSpace.SRGB) }
     var licenses by rememberSaveable { mutableStateOf(false) }
     val screenState = rememberSaveableStateHolder()
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -245,11 +251,18 @@ private fun RawLabApp(
     val openCameraInputProfile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::finishCameraInputProfileImport)
     val saveJpeg = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")) {
         if (it == null) model.returnToExportOptions()
-        else model.export(it, format, pendingExportLongEdgeText.toIntOrNull(), outputSharpening)
+        else model.export(it, format, pendingExportLongEdgeText.toIntOrNull(), outputSharpening,
+            exportColorSpace = if (!state.edits.isHDREditing && format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB)
     }
     val savePng = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) {
         if (it == null) model.returnToExportOptions()
-        else model.export(it, ExportFormat.PNG, pendingExportLongEdgeText.toIntOrNull(), outputSharpening)
+        else model.export(it, ExportFormat.PNG, pendingExportLongEdgeText.toIntOrNull(), outputSharpening,
+            exportColorSpace = if (!state.edits.isHDREditing) exportColorSpace else ExportColorSpace.SRGB)
+    }
+    val saveTiff = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/tiff")) {
+        if (it == null) model.returnToExportOptions()
+        else model.export(it, ExportFormat.TIFF, pendingExportLongEdgeText.toIntOrNull(), outputSharpening,
+            tiffCompression, exportColorSpace)
     }
     val saveDng = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/x-adobe-dng")) {
         if (it == null) model.returnToExportOptions()
@@ -393,6 +406,8 @@ private fun RawLabApp(
                 exportSizeKey = ExportSizeChoice.ORIGINAL.key
                 exportCustomSize = ""
                 outputSharpening = OutputSharpening.OFF
+                tiffCompression = TiffCompression.DEFLATE
+                exportColorSpace = ExportColorSpace.SRGB
                 format = if (state.edits.isHDREditing) ExportFormat.HDR_JPEG else ExportFormat.JPEG
                 model.beginExport()
             },
@@ -462,7 +477,14 @@ private fun RawLabApp(
             val longEdge = ExportSize.parse(selectedSize, exportCustomSize)
             val sizeValid = selectedSize != ExportSizeChoice.CUSTOM || longEdge != null
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                ExportFormatControls(format, { format = it }, hdrEditing = state.edits.isHDREditing)
+                ExportFormatControls(
+                    format,
+                    { next ->
+                        format = next
+                        if (!next.supportsExportColorSpace) exportColorSpace = ExportColorSpace.SRGB
+                    },
+                    hdrEditing = state.edits.isHDREditing,
+                )
                 ExportSizeControls(
                     selected = selectedSize,
                     customText = exportCustomSize,
@@ -475,6 +497,20 @@ private fun RawLabApp(
                     onSelected = { outputSharpening = it },
                     enabled = format != ExportFormat.DNG,
                 )
+                if (format == ExportFormat.TIFF) {
+                    TiffCompressionControls(
+                        selected = tiffCompression,
+                        onSelected = { tiffCompression = it },
+                    )
+                }
+                if (!state.edits.isHDREditing && format.supportsExportColorSpace) {
+                    ExportColorSpaceControls(
+                        selected = exportColorSpace,
+                        onSelected = { exportColorSpace = it },
+                        hdrEditing = state.edits.isHDREditing,
+                        format = format,
+                    )
+                }
                 Text(stringResource(R.string.output_destination), style = MaterialTheme.typography.titleSmall)
                 if (Build.VERSION.SDK_INT >= 29 && format.allowsGallery) {
                     OutlinedButton(onClick = { exportToAlbum = true }, modifier = Modifier.fillMaxWidth()) {
@@ -488,7 +524,9 @@ private fun RawLabApp(
             Button(onClick = {
                     if (!model.state.value.exportOptionsVisible) return@Button
                     if (exportToAlbum && format.allowsGallery && Build.VERSION.SDK_INT >= 29) {
-                        model.export(null, format, longEdge, outputSharpening)
+                        val effectiveCompression = if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
+                        val effectiveColorSpace = if (!state.edits.isHDREditing && format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
+                        model.export(null, format, longEdge, outputSharpening, effectiveCompression, effectiveColorSpace)
                         return@Button
                     }
                     pendingExportLongEdgeText = longEdge?.toString().orEmpty()
@@ -497,6 +535,7 @@ private fun RawLabApp(
                     when (format) {
                         ExportFormat.JPEG, ExportFormat.HDR_JPEG -> saveJpeg.launch("$name.jpg")
                         ExportFormat.PNG -> savePng.launch("$name.png")
+                        ExportFormat.TIFF -> saveTiff.launch("$name.tif")
                         ExportFormat.DNG -> saveDng.launch("$name.dng")
                     }
                 }, enabled = sizeValid, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(stringResource(R.string.export)) }

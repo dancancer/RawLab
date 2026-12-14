@@ -216,7 +216,7 @@ public partial class MainWindow
         dialog.ShowDialog();
     }
 
-    internal CollectionExportReview PrepareCollectionExport(IReadOnlyCollection<string> skipping, ExportFormat format, int? longEdge, string directory, OutputSharpening outputSharpening = OutputSharpening.Off)
+    internal CollectionExportReview PrepareCollectionExport(IReadOnlyCollection<string> skipping, ExportFormat format, int? longEdge, string directory, OutputSharpening outputSharpening = OutputSharpening.Off, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb)
     {
         var activeEditStore = documentController.Persistence.EnsureStore();
         return new BatchSelectionExport(
@@ -224,10 +224,10 @@ public partial class MainWindow
             documentController.BatchJournal,
             ResolveLook,
             path => RenderEngine.ValidateAIInput(path, workspaceController.AiPreference.DeviceID, appPaths: documentController.Paths, modelStore: workspaceController.AiModelManager?.Store),
-            TransferSession.EditGeneration).Prepare(Collection, skipping, format, longEdge, directory, CollectionDraftFailure, outputSharpening);
+            TransferSession.EditGeneration).Prepare(Collection, skipping, format, longEdge, directory, CollectionDraftFailure, outputSharpening, tiffCompression, exportColorSpace);
     }
 
-    internal async Task<CollectionExportReview?> PrepareCollectionExportAsync(IReadOnlyCollection<string> skipping, ExportFormat format, int? longEdge, string directory, OutputSharpening outputSharpening = OutputSharpening.Off)
+    internal async Task<CollectionExportReview?> PrepareCollectionExportAsync(IReadOnlyCollection<string> skipping, ExportFormat format, int? longEdge, string directory, OutputSharpening outputSharpening = OutputSharpening.Off, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb)
     {
         if (CollectionBusy) return null;
         var activeEditStore = documentController.Persistence.EnsureStore();
@@ -248,7 +248,7 @@ public partial class MainWindow
         inspectorController.TransferPreparing = true;
         try
         {
-            var result = await Task.Run(() => exporter.Prepare(photos, skipped, format, longEdge, directory, id => failures.GetValueOrDefault(id), outputSharpening));
+            var result = await Task.Run(() => exporter.Prepare(photos, skipped, format, longEdge, directory, id => failures.GetValueOrDefault(id), outputSharpening, tiffCompression, exportColorSpace));
             return !documentController.Closing && generation == inspectorController.TransferGeneration &&
                 opened == documentController.OpenRevision && revision == documentController.EditRevision &&
                 documentController.File == current &&

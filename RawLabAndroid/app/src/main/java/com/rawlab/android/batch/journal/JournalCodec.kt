@@ -7,10 +7,12 @@ import com.rawlab.android.batch.BatchSourceSnapshot
 import com.rawlab.android.batch.BatchTarget
 import com.rawlab.android.batch.BatchSettingsMode
 import com.rawlab.android.batch.BatchFrozenSettings
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.ExportSize
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.PhotoInputKind
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.settings.PhotoIdentity
 import com.rawlab.android.settings.SettingsCodec
 import java.io.File
@@ -40,6 +42,12 @@ internal object JournalCodec {
         setProperty("output.png", (job.outputFormat == ExportFormat.PNG).toString())
         setProperty("output.longEdge", job.outputLongEdge?.toString().orEmpty())
         setProperty("output.sharpening", job.effectiveOutputSharpening.wireValue)
+        if (job.outputFormat == ExportFormat.TIFF || job.effectiveTiffCompression != TiffCompression.DEFLATE) {
+            setProperty("output.tiffCompression", job.effectiveTiffCompression.wireValue)
+        }
+        if (job.effectiveExportColorSpace != ExportColorSpace.SRGB) {
+            setProperty("output.colorSpace", job.effectiveExportColorSpace.wireValue)
+        }
         setProperty("output.destination", job.destination.orEmpty())
         setProperty("row.count", job.rows.size.toString())
         job.rows.forEachIndexed { index, row ->
@@ -61,6 +69,12 @@ internal object JournalCodec {
                 setProperty(prefix + "frozen.format", frozen.outputFormat.name.lowercase())
                 setProperty(prefix + "frozen.longEdge", frozen.longEdge?.toString().orEmpty())
                 setProperty(prefix + "frozen.outputSharpening", frozen.effectiveOutputSharpening.wireValue)
+                if (frozen.outputFormat == ExportFormat.TIFF || frozen.effectiveTiffCompression != TiffCompression.DEFLATE) {
+                    setProperty(prefix + "frozen.tiffCompression", frozen.effectiveTiffCompression.wireValue)
+                }
+                if (frozen.effectiveExportColorSpace != ExportColorSpace.SRGB) {
+                    setProperty(prefix + "frozen.colorSpace", frozen.effectiveExportColorSpace.wireValue)
+                }
             }
             putAll(rowState(row, prefix))
         }
@@ -106,7 +120,9 @@ internal object JournalCodec {
         val base = BatchJob(source, targets, id = id, outputFormat = format,
             outputLongEdge = properties.getProperty("output.longEdge").orEmpty().toIntOrNull()?.takeIf { ExportSize.isValid(it) },
             destination = properties.getProperty("output.destination").orEmpty().ifBlank { null }, settingsMode = mode,
-            outputSharpening = OutputSharpening.fromWireValue(properties.getProperty("output.sharpening")))
+            outputSharpening = OutputSharpening.fromWireValue(properties.getProperty("output.sharpening")),
+            tiffCompression = TiffCompression.fromWireValue(properties.getProperty("output.tiffCompression")),
+            exportColorSpace = ExportColorSpace.fromWireValue(properties.getProperty("output.colorSpace")))
         if (mode == BatchSettingsMode.PER_TARGET_FROZEN && base.rows.size != count) throw IOException("Duplicate frozen target")
         return base.withRows(base.rows.mapIndexed { index, row -> readRow(properties, row, "row.$index.") },
             properties.getProperty("global.error").orEmpty().ifBlank { null }).also { it.validate() }
@@ -119,7 +135,9 @@ internal object JournalCodec {
             inputSHA256 = field("inputSHA256"), lookFile = field("look").ifBlank { null }?.let(::File),
             lookSHA256 = field("lookSHA256").ifBlank { null }, outputFormat = ExportFormat.fromPersisted(field("format")),
             longEdge = field("longEdge").takeIf { it.isNotEmpty() }?.toInt(),
-            outputSharpening = OutputSharpening.fromWireValue(properties.getProperty(prefix + "outputSharpening"))).also { it.validate() }
+            outputSharpening = OutputSharpening.fromWireValue(properties.getProperty(prefix + "outputSharpening")),
+            tiffCompression = TiffCompression.fromWireValue(properties.getProperty(prefix + "tiffCompression")),
+            exportColorSpace = ExportColorSpace.fromWireValue(properties.getProperty(prefix + "colorSpace"))).also { it.validate() }
     }
 
     private fun String?.toInputKind(): PhotoInputKind = runCatching {

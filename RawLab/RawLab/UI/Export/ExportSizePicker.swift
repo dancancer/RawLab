@@ -73,11 +73,52 @@ struct ExportSizePicker: View {
     }
 }
 
+struct TiffCompressionPicker: View {
+    @Environment(\.locale) private var localizationLocale
+    @Binding var compression: TiffCompression
+
+    var body: some View {
+        let _ = localizationLocale
+        Picker(L10n.text("TIFF 压缩"), selection: $compression) {
+            ForEach(TiffCompression.allCases) { mode in
+                Text(mode.title).tag(mode)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .id(localizationLocale.identifier)
+        .accessibilityIdentifier("export.tiffCompression")
+    }
+}
+
+struct ExportColorSpacePicker: View {
+    @Environment(\.locale) private var localizationLocale
+    @Binding var colorSpace: ExportColorSpace
+    var availableColorSpaces: [ExportColorSpace] = ExportColorSpace.allCases
+
+    var body: some View {
+        let _ = localizationLocale
+        Picker(L10n.text("色彩空间"), selection: $colorSpace) {
+            ForEach(availableColorSpaces) { space in
+                Text(space.title).tag(space)
+            }
+        }
+        .id(localizationLocale.identifier)
+        .accessibilityIdentifier("export.colorSpace")
+    }
+}
+
 struct ExportSizeSheet: View {
     @Environment(\.locale) private var localizationLocale
     @Binding var longEdge: Int?
     @Binding var outputSharpening: OutputSharpening
+    @Binding var tiffCompression: TiffCompression
+    @Binding var exportColorSpace: ExportColorSpace
     var showOutputSharpening: Bool
+    var showTiffCompression: Bool
+    var showColorSpace: Bool
+    var availableColorSpaces: [ExportColorSpace]
     var title = "保存当前照片"
     let onExport: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -86,19 +127,36 @@ struct ExportSizeSheet: View {
     init(
         longEdge: Binding<Int?>,
         outputSharpening: Binding<OutputSharpening> = .constant(.off),
+        tiffCompression: Binding<TiffCompression> = .constant(.deflate),
+        exportColorSpace: Binding<ExportColorSpace> = .constant(.sRGB),
         showOutputSharpening: Bool = false,
+        showTiffCompression: Bool = false,
+        showColorSpace: Bool = false,
+        availableColorSpaces: [ExportColorSpace] = ExportColorSpace.allCases,
         title: String = "保存当前照片",
         onExport: @escaping () -> Void
     ) {
         _longEdge = longEdge
         _outputSharpening = outputSharpening
+        _tiffCompression = tiffCompression
+        _exportColorSpace = exportColorSpace
         self.showOutputSharpening = showOutputSharpening
+        self.showTiffCompression = showTiffCompression
+        self.showColorSpace = showColorSpace
+        self.availableColorSpaces = availableColorSpaces
         self.title = title
         self.onExport = onExport
     }
 
     private var canExport: Bool {
         sizeIsValid
+    }
+
+    private var detentHeight: CGFloat {
+        290
+            + (showOutputSharpening ? 70 : 0)
+            + (showTiffCompression ? 70 : 0)
+            + (showColorSpace ? 70 : 0)
     }
 
     var body: some View {
@@ -112,14 +170,27 @@ struct ExportSizeSheet: View {
                     Text(L10n.text(title)).font(.headline).foregroundStyle(.primary)
                         .textCase(nil).fixedSize(horizontal: false, vertical: true)
                 }
-                if showOutputSharpening {
+                if showOutputSharpening || showTiffCompression || showColorSpace {
                     Section {
-                        Picker(L10n.text("输出锐化"), selection: $outputSharpening) {
-                            ForEach(OutputSharpening.allCases, id: \.self) { level in
-                                Text(level.title).tag(level)
+                        if showOutputSharpening {
+                            Picker(L10n.text("输出锐化"), selection: $outputSharpening) {
+                                ForEach(OutputSharpening.allCases, id: \.self) { level in
+                                    Text(level.title).tag(level)
+                                }
+                            }
+                            .accessibilityIdentifier("editor.export.sharpening")
+                        }
+                        if showTiffCompression {
+                            HStack {
+                                Text(L10n.text("TIFF 压缩"))
+                                Spacer(minLength: 12)
+                                TiffCompressionPicker(compression: $tiffCompression)
                             }
                         }
-                        .accessibilityIdentifier("editor.export.sharpening")
+                        if showColorSpace {
+                            ExportColorSpacePicker(colorSpace: $exportColorSpace,
+                                                   availableColorSpaces: availableColorSpaces)
+                        }
                     }
                 }
             }
@@ -135,7 +206,7 @@ struct ExportSizeSheet: View {
                 }
             }
         }
-        .presentationDetents([.height(showOutputSharpening ? 360 : 290)])
+        .presentationDetents([.height(detentHeight), .large])
         .preferredColorScheme(.dark)
         .tint(.yellow)
     }
