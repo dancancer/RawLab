@@ -2432,6 +2432,15 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LABELS core recipe cli ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
+        NAME wide_gamut_export
+        SOURCES tests/wide_gamut_export_tests.cpp
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core rawlab_jpeg rawlab_spng ${SONY2FUJI_TIFF_TARGET} ZLIB::ZLIB
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core recipe d6 ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
         NAME gui_store
         SOURCES tests/gui_store_tests.cpp
         INCLUDES src third_party

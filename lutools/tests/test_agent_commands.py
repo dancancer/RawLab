@@ -165,7 +165,10 @@ class AgentCommands(unittest.TestCase):
                     "recipe_min_version": 23, "processing_version": 4, "modes": ["on", "off"], "default": "on"})
                 self.assertEqual(result["result"]["tiff_export"], {
                     "recipe_min_version": 24, "bits_per_component": 16,
-                    "compressions": ["deflate", "lzw"], "color_spaces": ["srgb"]})
+                    "compressions": ["deflate", "lzw"],
+                    "color_spaces": ["srgb", "display_p3", "adobe_rgb", "prophoto_rgb"]})
+                self.assertEqual(result["result"]["export_color_spaces"],
+                                 ["srgb", "display_p3", "adobe_rgb", "prophoto_rgb"])
                 features = result["result"]["optional_features"]
                 self.assertEqual(result["result"]["tone_controls"], {
                     "version": 1, "recipe_min_version": 5, "range": [-1, 1],
@@ -1492,12 +1495,33 @@ class AgentCommands(unittest.TestCase):
             self.assertEqual(cli_def_res.returncode, 0, cli_def_res.stderr)
             self.assertEqual(self._read_tiff_compression(cli_def), 8)
 
-            # 4A admission: non-sRGB export color_space must fail recipe validation.
+            # 4B wide-gamut export: valid wide color_spaces validate and export; DNG + non-sRGB fails.
             for wide_cs in ("display_p3", "adobe_rgb", "prophoto_rgb"):
+                self.document["output"]["format"] = "tiff"
                 self.document["output"]["color_space"] = wide_cs
+                wide_out = root / f"wide_{wide_cs}.tif"
+                self.document["output"]["path"] = str(wide_out)
                 self.write_recipe()
-                self.envelope(self.run_cli("--recipe", self.recipe, "--print-recipe", "--json"),
-                              "validate_recipe", "invalid_recipe")
+                val = self.envelope(self.run_cli("--recipe", self.recipe, "--print-recipe", "--json"),
+                                    "validate_recipe")["result"]
+                self.assertEqual(val["output"]["color_space"], wide_cs)
+                exp = self.envelope(self.run_cli("--recipe", self.recipe, "--json"), "export")["result"]
+                self.assertEqual(exp["format"], "tiff")
+                self.assertTrue(wide_out.is_file())
+
+                cli_wide = root / f"cli_{wide_cs}.png"
+                cli_wres = self.run_cli(
+                    fixture, "-o", cli_wide, "--no-lut", "--color-space", wide_cs,
+                )
+                self.assertEqual(cli_wres.returncode, 0, cli_wres.stderr)
+                self.assertTrue(cli_wide.is_file())
+
+            self.document["output"]["format"] = "dng"
+            self.document["output"]["color_space"] = "display_p3"
+            self.document["output"]["path"] = str(root / "bad.dng")
+            self.write_recipe()
+            self.envelope(self.run_cli("--recipe", self.recipe, "--print-recipe", "--json"),
+                          "validate_recipe", "invalid_recipe")
 
 
 if __name__ == "__main__":

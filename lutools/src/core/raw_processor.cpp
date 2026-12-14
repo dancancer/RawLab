@@ -2408,17 +2408,28 @@ ErrorCode ImageEncoder::saveImage(
     OutputFormat format,
     int quality
 ) {
+    return saveImage(image, filepath, format, quality, ExportColorSpace::sRGB);
+}
+
+ErrorCode ImageEncoder::saveImage(
+    const ImageData& image,
+    const std::string& filepath,
+    OutputFormat format,
+    int quality,
+    ExportColorSpace colorSpace
+) {
     switch (format) {
         case OutputFormat::JPEG:
-            return saveJPEG(image, filepath, quality);
+            return saveJPEG(image, filepath, quality, colorSpace);
         case OutputFormat::PNG:
-            return savePNG(image, filepath);
+            return savePNG(image, filepath, nullptr, colorSpace);
         case OutputFormat::DNG:
+            if (colorSpace != ExportColorSpace::sRGB) return ErrorCode::Unsupported;
             return saveRenderedDNG(image, filepath);
         case OutputFormat::TIFF: {
             TiffWriteOptions tiffOpts;
             tiffOpts.compression = TiffCompression::Deflate;
-            tiffOpts.colorSpace = ExportColorSpace::sRGB;
+            tiffOpts.colorSpace = colorSpace;
             const TiffWriteStatus st = writeTiff16FromImageData(
                 std::filesystem::u8path(filepath), image, tiffOpts);
             switch (st) {
@@ -2439,9 +2450,19 @@ ErrorCode ImageEncoder::saveImage(
 
 namespace {
 
-const std::vector<uint8_t>& srgbIccProfileBytes() {
-    static const std::vector<uint8_t> cached = iccProfileBytes(ExportColorSpace::sRGB);
-    return cached;
+const std::vector<uint8_t>& cachedIccProfileBytes(ExportColorSpace cs) {
+    static const std::vector<uint8_t> kSrgb = iccProfileBytes(ExportColorSpace::sRGB);
+    static const std::vector<uint8_t> kP3 = iccProfileBytes(ExportColorSpace::DisplayP3);
+    static const std::vector<uint8_t> kAdobe = iccProfileBytes(ExportColorSpace::AdobeRGB);
+    static const std::vector<uint8_t> kProPhoto = iccProfileBytes(ExportColorSpace::ProPhotoRGB);
+    switch (cs) {
+        case ExportColorSpace::DisplayP3: return kP3;
+        case ExportColorSpace::AdobeRGB: return kAdobe;
+        case ExportColorSpace::ProPhotoRGB: return kProPhoto;
+        case ExportColorSpace::sRGB:
+        default:
+            return kSrgb;
+    }
 }
 
 // libjpeg-turbo 扫描线编码器：写入 EncodedStagingFile 的暂存 FILE（stdio 目标管理器），
@@ -2465,8 +2486,8 @@ struct TurboJpegEncoder {
     }
 
     // 返回 false 表示 libjpeg 报错：按 outOfMemory 或 FILE 错误位分类。
-    bool encode(int width, int height, const uint8_t* data, int quality) {
-        const auto& icc = srgbIccProfileBytes();
+    bool encode(int width, int height, const uint8_t* data, int quality, ExportColorSpace colorSpace) {
+        const auto& icc = cachedIccProfileBytes(colorSpace);
         if (icc.empty()) return false;
         codec.err = jpeg_std_error(&manager);
         manager.error_exit = &TurboJpegEncoder::fail;
@@ -2511,6 +2532,18 @@ ErrorCode ImageEncoder::saveJPEG(
     const std::string& filepath,
     int quality
 ) {
+    return saveJPEG(image, filepath, quality, ExportColorSpace::sRGB);
+}
+
+ErrorCode ImageEncoder::saveJPEG(
+    const ImageData& image,
+    const std::string& filepath,
+    int quality,
+    ExportColorSpace colorSpace
+) {
+    if (!validExportColorSpace(colorSpace)) {
+        return ErrorCode::InvalidFormat;
+    }
     if (filepath.empty() || filepath.find('\0') != std::string::npos ||
         image.width <= 0 || image.height <= 0 ||
         image.width > 65500 || image.height > 65500 ||
@@ -2575,7 +2608,7 @@ ErrorCode ImageEncoder::saveJPEG(
         }
 
         TurboJpegEncoder encoder(stagingFile);
-        if (!encoder.encode(image.width, image.height, data.data(), quality)) {
+        if (!encoder.encode(image.width, image.height, data.data(), quality, colorSpace)) {
             std::cerr << "保存 JPEG 失败: " << filepath << std::endl;
             if (encoder.outOfMemory) return ErrorCode::OutOfMemory;
             return std::ferror(stagingFile) != 0 ? ErrorCode::IOError : ErrorCode::ProcessingError;
@@ -2604,6 +2637,18 @@ ErrorCode ImageEncoder::savePNG(
     const std::string& filepath,
     const PngMetadata* metadata
 ) {
+    return savePNG(image, filepath, metadata, ExportColorSpace::sRGB);
+}
+
+ErrorCode ImageEncoder::savePNG(
+    const ImageData& image,
+    const std::string& filepath,
+    const PngMetadata* metadata,
+    ExportColorSpace colorSpace
+) {
+    if (!validExportColorSpace(colorSpace)) {
+        return ErrorCode::InvalidFormat;
+    }
     if (filepath.empty() || filepath.find('\0') != std::string::npos ||
         image.width <= 0 || image.height <= 0 ||
         image.pixels.size() != static_cast<size_t>(image.width) * static_cast<size_t>(image.height)) {
@@ -2688,7 +2733,7 @@ ErrorCode ImageEncoder::savePNG(
         const char* customProfileName = (metadata && !metadata->iccProfileName.empty())
             ? metadata->iccProfileName.c_str()
             : "ICC Profile";
-        if (!applyPngColorProfile(ctx, ExportColorSpace::sRGB, pngIccStorage, customIcc, customProfileName)) {
+        if (!applyPngColorProfile(ctx, colorSpace, pngIccStorage, customIcc, customProfileName)) {
             return ErrorCode::ProcessingError;
         }
 

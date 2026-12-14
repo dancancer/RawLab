@@ -8,6 +8,8 @@
 
 namespace sony2fuji {
 
+enum class TargetGamut;
+
 struct DcpTable {
     uint32_t hues = 0, saturations = 0, values = 0, encoding = 0;
     std::vector<RGB> entries;
@@ -26,6 +28,7 @@ class DcpLook {
 public:
     static std::shared_ptr<const DcpLook> loadCached(const std::string& path);
     RGB apply(const RGB& linearSrgb) const;
+    RGB apply(const RGB& linearSrgb, TargetGamut targetGamut) const;
     const DcpStages& stages() const { return stages_; }
     uint32_t formatVersion() const { return version_; }
 

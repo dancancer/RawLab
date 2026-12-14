@@ -1398,3 +1398,87 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                         comp = struct.unpack(endian + "H", vraw[:2])[0]
                         break
                 self.assertEqual(comp, 5, "export_photo LZW TIFF must have TIFFTAG_COMPRESSION=5")
+
+    async def test_v24_wide_gamut_validate_and_export(self):
+        with tempfile.TemporaryDirectory(prefix="rawlab-mcp-v24-gamut-") as directory:
+            root = Path(directory).resolve()
+            source = root / "photo.dng"
+            shutil.copyfile(ROOT / "lutools/tests/fixtures/linear-uncompressed.dng", source)
+
+            params = StdioServerParameters(command=sys.executable, args=[
+                "-m", "rawlab_mcp", "--cli", CLI,
+                "--read-root", str(root), "--write-root", str(root),
+            ], env={**os.environ, "PYTHONPATH": str(ROOT / "tools/mcp/src")})
+
+            async with Client(params) as client:
+                caps = (await client.call_tool("capabilities", {})).structured_content["result"]
+                self.assertEqual(caps.get("export_color_spaces"), ["srgb", "display_p3", "adobe_rgb", "prophoto_rgb"])
+                self.assertEqual(caps.get("tiff_export", {}).get("color_spaces"), ["srgb", "display_p3", "adobe_rgb", "prophoto_rgb"])
+
+                for cs in ("display_p3", "adobe_rgb", "prophoto_rgb"):
+                    for fmt, ext in (("tiff", ".tif"), ("png", ".png"), ("jpeg", ".jpg")):
+                        mcp_out = root / f"mcp_{cs}{ext}"
+                        cli_out = root / f"cli_{cs}{ext}"
+                        recipe = root / f"recipe_{cs}_{fmt}.json"
+                        doc = {
+                            "schema_version": 24,
+                            "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+                            "input": {"path": source.name, "type": "raw"},
+                            "edits": {
+                                "exposure": {"mode": "scene", "ev": 0.1, "brightness": 1.0},
+                                "white_balance": {"mode": "camera"},
+                            },
+                            "output": {
+                                "path": mcp_out.name,
+                                "format": fmt,
+                                "color_space": cs,
+                                **({"tiff_compression": "lzw"} if fmt == "tiff" else {}),
+                            },
+                        }
+                        recipe.write_text(json.dumps(doc), encoding="utf-8")
+                        val = await client.call_tool("validate_recipe", {"recipe_path": str(recipe)})
+                        self.assertFalse(val.is_error, str(val))
+                        exp = await client.call_tool("export_photo", {"recipe_path": str(recipe)})
+                        self.assertFalse(exp.is_error, str(exp))
+
+                        doc["output"]["path"] = cli_out.name
+                        recipe.write_text(json.dumps(doc), encoding="utf-8")
+                        subprocess.run([CLI, "--recipe", str(recipe), "--json"], capture_output=True, check=True, timeout=120)
+                        self.assertEqual(mcp_out.read_bytes(), cli_out.read_bytes())
+
+                        if fmt == "png":
+                            raw = mcp_out.read_bytes()
+                            self.assertIn(b"iCCP", raw)
+                            self.assertNotIn(b"sRGB", raw)
+                        elif fmt == "tiff":
+                            data = mcp_out.read_bytes()
+                            endian = "<" if data[:2] == b"II" else ">"
+                            (ifd_off,) = struct.unpack(endian + "I", data[4:8])
+                            (n_ent,) = struct.unpack(endian + "H", data[ifd_off:ifd_off + 2])
+                            tags = {}
+                            for i in range(n_ent):
+                                off = ifd_off + 2 + i * 12
+                                tag, ttype, count, vraw = struct.unpack(endian + "HHI4s", data[off:off + 12])
+                                tags[tag] = (ttype, count, vraw)
+                            self.assertIn(0x8773, tags, f"TIFF must embed Tag 34675 ICC for {cs}")
+                            if 0x8769 in tags:
+                                (exif_off,) = struct.unpack(endian + "I", tags[0x8769][2])
+                                (en_cnt,) = struct.unpack(endian + "H", data[exif_off:exif_off + 2])
+                                exif_cs = None
+                                for i in range(en_cnt):
+                                    off = exif_off + 2 + i * 12
+                                    tag, _, _, vraw = struct.unpack(endian + "HHI4s", data[off:off + 12])
+                                    if tag == 0xA001:
+                                        exif_cs = struct.unpack(endian + "H", vraw[:2])[0]
+                                self.assertEqual(exif_cs, 65535, f"TIFF ExifIFD:ColorSpace must be 65535 for {cs}")
+
+                bad_recipe = root / "bad_dng_p3.json"
+                bad_recipe.write_text(json.dumps({
+                    "schema_version": 24,
+                    "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+                    "input": {"path": source.name, "type": "raw"},
+                    "edits": {"exposure": {"mode": "scene", "ev": 0.0, "brightness": 1.0}, "white_balance": {"mode": "camera"}},
+                    "output": {"path": "bad.dng", "format": "dng", "color_space": "display_p3"},
+                }), encoding="utf-8")
+                bad_val = await client.call_tool("validate_recipe", {"recipe_path": str(bad_recipe)})
+                self.assertTrue(bad_val.is_error)

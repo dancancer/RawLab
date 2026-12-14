@@ -287,6 +287,9 @@ struct PreparedPostLook {
     float highlights = 0.0f;
     float shadows = 0.0f;
     float y0Linear = 0.0f;
+    TargetGamut targetGamut = TargetGamut::sRGB;
+    float lumaYr = 0.2126f;
+    float lumaYb = 0.0722f;
 
     ToneCurvePoints curve{};
     BwMixerOptions bw{};
@@ -313,6 +316,7 @@ struct PreparedPostLook {
         unbounded(usesSceneGamutCompression(params.processingVersion)),
         useCurve(params.toneCurve != 0.0f),
         curveApplyToLuminosity(params.curveApplyToLuminosity),
+        targetGamut(targetGamutFromExportColorSpace(params.exportColorSpace)),
         contrast(clampFloat(params.contrast, 0.0f, 2.0f)),
         saturation(clampFloat(params.saturation, 0.0f, 2.0f)),
         highlights(clampFloat(params.highlights, -1.0f, 1.0f)),
@@ -344,6 +348,9 @@ struct PreparedPostLook {
         gradingActive = applyHslAndGrading && cgOpts.active();
         anyActive = bwMixerActive || bwV3Active || bwLegacyActive || toneActive || vibranceActive ||
             hslActive || pointColorActive || selectiveColorActive || gradingActive;
+        const auto luma = targetGamutLumaCoeffs(targetGamut);
+        lumaYr = luma[0];
+        lumaYb = luma[2];
         if (gradingActive) {
             gradingParams = colorGradingParameters(cgOpts);
         }
@@ -385,7 +392,7 @@ struct PreparedPostLook {
                     }
                     if (doLumCurve) {
                         const RGB pL(srgbLut.decode(pixel.r), srgbLut.decode(pixel.g), srgbLut.decode(pixel.b));
-                        const float Y = tcLuminosityLinearY(pL);
+                        const float Y = tcLuminosityLinearYWithLuma(pL, lumaYr, lumaYb);
                         const float u = srgbLut.encode(std::max(0.0f, Y));
                         const float uPrime = evalMaster(u);
                         pixel = tcLuminosityFinish(pL, Y, uPrime, y0Linear);
@@ -408,7 +415,7 @@ struct PreparedPostLook {
                 }
             }
             if (doCs) {
-                photo_color_hwy::applyContrastSaturation(block, count, basicV3 ? 1.0f : contrast, saturation);
+                photo_color_hwy::applyContrastSaturation(block, count, basicV3 ? 1.0f : contrast, saturation, targetGamut);
             }
         }
         if (vibranceActive) {
@@ -429,6 +436,7 @@ struct PreparedPhotoLook {
     float strength = 1.0f;
     bool displayInput = false;
     bool sceneGamutCompress = false;
+    TargetGamut targetGamut = TargetGamut::sRGB;
     bool gpuLookTransaction = false;
     bool srgbLookInput = false;
     bool diagnosticBlocks = false;
@@ -449,13 +457,15 @@ struct PreparedPhotoLook {
         bool inDisplayInput,
         const GpuConfig& config,
         PreparedPhotoLook& out,
-        bool inSceneGamutCompress = false
+        bool inSceneGamutCompress = false,
+        TargetGamut inTargetGamut = TargetGamut::sRGB
     ) {
         out.lut = inLut;
         out.dcp = inDcp;
         out.strength = inStrength;
         out.displayInput = inDisplayInput;
         out.sceneGamutCompress = inSceneGamutCompress;
+        out.targetGamut = inTargetGamut;
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES)
         out.gpuLookTransaction = config.mode != GpuMode::Off && inLut && !inDcp && !inLut->requiresCPU();
 #else
@@ -463,7 +473,7 @@ struct PreparedPhotoLook {
         out.gpuLookTransaction = false;
 #endif
         if (inLut && inLut->hasColorContract()) {
-            out.contract = std::make_unique<ContractLUTEvaluator>(inLut, inSceneGamutCompress);
+            out.contract = std::make_unique<ContractLUTEvaluator>(inLut, inSceneGamutCompress, inTargetGamut);
             if (!out.contract->supportsInput(inDisplayInput)) return RenderStatus::Unsupported;
         }
         out.srgbLookInput = inLut && !inDcp && !out.contract &&
@@ -492,11 +502,46 @@ struct PreparedPhotoLook {
         return RenderStatus::Ok;
     }
 
-    inline void encodeDisplay(const RGB* src, RGB* dst, size_t count) const noexcept {
+    inline void convertDisplaySrgbBufferToTarget(RGB* buf, size_t count) const noexcept {
+        if (targetGamut == TargetGamut::sRGB) return;
+        const auto& toTarget = srgbToTargetMatrix(targetGamut);
+        for (size_t i = 0; i < count; ++i) {
+            const RGB lin(
+                decodeSrgbWorkingTrc(buf[i].r),
+                decodeSrgbWorkingTrc(buf[i].g),
+                decodeSrgbWorkingTrc(buf[i].b));
+            const RGB mapped = preEncodeGamutMap(applyGamutMat3(lin, toTarget), targetGamut);
+            buf[i] = RGB(
+                encodeSrgbWorkingTrc(mapped.r),
+                encodeSrgbWorkingTrc(mapped.g),
+                encodeSrgbWorkingTrc(mapped.b));
+        }
+    }
+
+    inline void encodeDisplaySrgbOnly(const RGB* src, RGB* dst, size_t count) const noexcept {
         if (displayInput) {
             photo_color_hwy::applySrgbEncode(src, dst, count);
         } else {
-            photo_color_hwy::applyNeutralDisplay(src, dst, count, sceneGamutCompress);
+            photo_color_hwy::applyNeutralDisplay(src, dst, count, sceneGamutCompress, TargetGamut::sRGB);
+        }
+    }
+
+    inline void encodeDisplay(const RGB* src, RGB* dst, size_t count) const noexcept {
+        if (displayInput) {
+            if (targetGamut == TargetGamut::sRGB) {
+                photo_color_hwy::applySrgbEncode(src, dst, count);
+            } else {
+                const auto& toTarget = srgbToTargetMatrix(targetGamut);
+                for (size_t i = 0; i < count; ++i) {
+                    const RGB tgt = applyGamutMat3(src[i], toTarget);
+                    dst[i] = RGB(
+                        GammaConverter::applySRGBGamma(tgt.r),
+                        GammaConverter::applySRGBGamma(tgt.g),
+                        GammaConverter::applySRGBGamma(tgt.b));
+                }
+            }
+        } else {
+            photo_color_hwy::applyNeutralDisplay(src, dst, count, sceneGamutCompress, targetGamut);
         }
     }
 
@@ -516,11 +561,23 @@ struct PreparedPhotoLook {
         }
         const bool exactOne = (strength == 1.0f);
         if (srgbLookInput && !contract && !dcp && outputTransfer == LUTTransfer::Display) {
-            encodeDisplay(src, baseBuf, count);
+            if (targetGamut == TargetGamut::sRGB) {
+                encodeDisplay(src, baseBuf, count);
+                if (exactOne) {
+                    lut_hwy::applyLutBuffer(table, lutSize, low, high, isVlt, tetrahedral, baseBuf, dst, count);
+                } else {
+                    lut_hwy::applyLutBuffer(table, lutSize, low, high, isVlt, tetrahedral, baseBuf, workBuf, count);
+                    photo_color_hwy::lerpRgb(baseBuf, workBuf, dst, count, strength);
+                }
+                return;
+            }
+            encodeDisplaySrgbOnly(src, workBuf, count);
+            lut_hwy::applyLutBuffer(table, lutSize, low, high, isVlt, tetrahedral, workBuf, workBuf, count);
+            convertDisplaySrgbBufferToTarget(workBuf, count);
             if (exactOne) {
-                lut_hwy::applyLutBuffer(table, lutSize, low, high, isVlt, tetrahedral, baseBuf, dst, count);
+                if (workBuf != dst) std::memcpy(dst, workBuf, count * sizeof(RGB));
             } else {
-                lut_hwy::applyLutBuffer(table, lutSize, low, high, isVlt, tetrahedral, baseBuf, workBuf, count);
+                encodeDisplay(src, baseBuf, count);
                 photo_color_hwy::lerpRgb(baseBuf, workBuf, dst, count, strength);
             }
             return;
@@ -530,7 +587,7 @@ struct PreparedPhotoLook {
         }
         if (dcp) {
             for (size_t i = 0; i < count; ++i) {
-                workBuf[i] = dcp->apply(src[i]);
+                workBuf[i] = dcp->apply(src[i], targetGamut);
             }
         } else if (contract) {
             if (nonFinite.load(std::memory_order_acquire)) return;
@@ -544,10 +601,10 @@ struct PreparedPhotoLook {
             }
         } else {
             if (srgbLookInput) {
-                if (!exactOne) {
+                if (targetGamut == TargetGamut::sRGB && !exactOne) {
                     std::memcpy(workBuf, baseBuf, count * sizeof(RGB));
                 } else {
-                    encodeDisplay(src, workBuf, count);
+                    encodeDisplaySrgbOnly(src, workBuf, count);
                 }
             } else {
                 if (localDiag) {
@@ -569,7 +626,9 @@ struct PreparedPhotoLook {
             lut_hwy::applyLutBuffer(table, lutSize, low, high, isVlt, tetrahedral, workBuf, workBuf, count);
             if (outputTransfer != LUTTransfer::Display) {
                 photo_color_hwy::applyLogDecodeAndNeutralDisplay(
-                    workBuf, count, outputTransfer == LUTTransfer::FLog, sceneGamutCompress);
+                    workBuf, count, outputTransfer == LUTTransfer::FLog, sceneGamutCompress, targetGamut);
+            } else if (targetGamut != TargetGamut::sRGB) {
+                convertDisplaySrgbBufferToTarget(workBuf, count);
             }
         }
         if (exactOne) {
@@ -1398,12 +1457,13 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         image.pixels.size() == static_cast<size_t>(image.width) * static_cast<size_t>(image.height);
 
     const bool sceneGamutCompress = usesSceneGamutCompression(params.processingVersion);
+    const TargetGamut targetGamut = targetGamutFromExportColorSpace(params.exportColorSpace);
     PreparedPhotoLook prepLook;
     const RenderStatus lookPrepStatus = params.analog.filmEnabled
         ? RenderStatus::Ok
         : PreparedPhotoLook::create(
             params.lut, params.dcp, params.lutStrength, pass.displayInput, pass.lookConfig, prepLook,
-            sceneGamutCompress);
+            sceneGamutCompress, targetGamut);
     const bool canFuseLook = fullPixelGrid && !deferBasicTone && !params.defringe.active() &&
         !params.analog.active() && !hasPreLook && !prepLook.gpuLookTransaction && !(guide && !guideNeedsLook);
 
@@ -1629,9 +1689,20 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                 analogFullH,
                 guide ? SubRectMap{} : pass.roiMap,
                 pass.displayInput, analogPurpose, /*seed=*/0u);
+            if (status == RenderStatus::Ok && targetGamut != TargetGamut::sRGB) {
+                const auto& toTarget = srgbToTargetMatrix(targetGamut);
+                parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
+                    for (size_t i = first; i < last; ++i) {
+                        RGB& p = image.pixels[i];
+                        const RGB lin(decodeSrgbWorkingTrc(p.r), decodeSrgbWorkingTrc(p.g), decodeSrgbWorkingTrc(p.b));
+                        const RGB mapped = preEncodeGamutMap(applyGamutMat3(lin, toTarget), targetGamut);
+                        p = RGB(encodeSrgbWorkingTrc(mapped.r), encodeSrgbWorkingTrc(mapped.g), encodeSrgbWorkingTrc(mapped.b));
+                    }
+                });
+            }
         } else {
             status = applyPhotoLook(image, params.lut, params.dcp, params.lutStrength,
-                pass.displayInput, pass.lookConfig, sceneGamutCompress);
+                pass.displayInput, pass.lookConfig, sceneGamutCompress, targetGamut);
         }
         if (status != RenderStatus::Ok) return status;
         checkProcessingCancellation();
@@ -1690,7 +1761,9 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     }
 
     if (!guide) {
-        const auto chromaResult = applyChromaDenoiseWorking(image, params.chromaDenoise);
+        const bool allowUnboundedChroma = sceneGamutCompress || (targetGamut != TargetGamut::sRGB);
+        const auto chromaResult = applyChromaDenoiseWorking(
+            image, params.chromaDenoise, nullptr, GpuMode::Off, params.exportColorSpace, allowUnboundedChroma);
         checkProcessingCancellation();
         if (chromaResult != ErrorCode::Success) return mapErrorCode(chromaResult);
     }
@@ -1752,7 +1825,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     return RenderStatus::Ok;
 }
 
-void applyOutputSharpening(ImageData& image, OutputSharpening level, bool unbounded) {
+void applyOutputSharpening(ImageData& image, OutputSharpening level, bool unbounded, ExportColorSpace exportColorSpace) {
     if (level == OutputSharpening::Off || image.width <= 1 || image.height <= 1 || image.pixels.empty()) {
         return;
     }
@@ -1770,11 +1843,12 @@ void applyOutputSharpening(ImageData& image, OutputSharpening level, bool unboun
     if (image.pixels.size() != pixelCount) {
         return;
     }
+    const auto lumaCoeffs = targetGamutLumaCoeffs(targetGamutFromExportColorSpace(exportColorSpace));
 
     auto extractLumaRow = [&](const RGB* srcRow, float* dstRow) noexcept {
         for (int x = 0; x < width; ++x) {
             const RGB& p = srcRow[x];
-            dstRow[x] = 0.2126f * p.r + 0.7152f * p.g + 0.0722f * p.b;
+            dstRow[x] = lumaCoeffs[0] * p.r + lumaCoeffs[1] * p.g + lumaCoeffs[2] * p.b;
         }
     };
 
@@ -1860,11 +1934,12 @@ RenderStatus applyPhotoLook(
     float strength,
     bool displayInput,
     const GpuConfig& config,
-    bool sceneGamutCompress
+    bool sceneGamutCompress,
+    TargetGamut targetGamut
 ) {
     PreparedPhotoLook prep;
     const RenderStatus prepStatus = PreparedPhotoLook::create(
-        lut, dcp, strength, displayInput, config, prep, sceneGamutCompress);
+        lut, dcp, strength, displayInput, config, prep, sceneGamutCompress, targetGamut);
     if (prepStatus != RenderStatus::Ok) return prepStatus;
 
     if (!prep.gpuLookTransaction) {
@@ -1916,40 +1991,63 @@ RenderStatus applyPhotoLook(
     const bool srgbLookInput = prep.srgbLookInput;
     const auto& contract = prep.contract;
     const bool diagnosticBlocks = prep.diagnosticBlocks;
+    const auto toTarget = srgbToTargetMatrix(targetGamut);
     GammaConverter::FLog2Diagnostics diagnostics;
     diagnostics.min_linear = std::numeric_limits<float>::max();
     diagnostics.max_linear = std::numeric_limits<float>::lowest();
 
+    auto convertWorkingSrgbToTarget = [&](ImageData& buf) {
+        if (targetGamut == TargetGamut::sRGB) return;
+        parallelPixelRanges(buf.pixels.size(), [&](size_t first, size_t last) {
+            for (size_t i = first; i < last; ++i) {
+                RGB& p = buf.pixels[i];
+                const RGB lin(decodeSrgbWorkingTrc(p.r), decodeSrgbWorkingTrc(p.g), decodeSrgbWorkingTrc(p.b));
+                const RGB mapped = preEncodeGamutMap(applyGamutMat3(lin, toTarget), targetGamut);
+                p = RGB(encodeSrgbWorkingTrc(mapped.r), encodeSrgbWorkingTrc(mapped.g), encodeSrgbWorkingTrc(mapped.b));
+            }
+        });
+    };
+
     auto render = [&](ImageData& working) {
         checkProcessingCancellation();
-        auto encodeInPlace = [&](std::vector<RGB>& pixels) {
+        auto encodeInPlace = [&](std::vector<RGB>& pixels, TargetGamut encGamut) {
+            const auto& encMat = srgbToTargetMatrix(encGamut);
             parallelPixelRanges(pixels.size(), [&](size_t first, size_t last) {
                 for (size_t i = first; i < last; ++i) {
                     auto& p = pixels[i];
                     if (displayInput) {
+                        const RGB tgt = (encGamut == TargetGamut::sRGB) ? p : applyGamutMat3(p, encMat);
                         p = RGB(
-                            GammaConverter::applySRGBGamma(p.r),
-                            GammaConverter::applySRGBGamma(p.g),
-                            GammaConverter::applySRGBGamma(p.b));
+                            GammaConverter::applySRGBGamma(tgt.r),
+                            GammaConverter::applySRGBGamma(tgt.g),
+                            GammaConverter::applySRGBGamma(tgt.b));
                     } else {
-                        p = neutralDisplayRgb(p, sceneGamutCompress);
+                        p = (encGamut == TargetGamut::sRGB)
+                            ? neutralDisplayRgb(p, sceneGamutCompress)
+                            : neutralDisplayFromLinearSrgb(p, sceneGamutCompress, encGamut);
                     }
                 }
             });
         };
         ImageData base;
         if (srgbLookInput) {
-            // sRGB 输入 LUT 直接编码工作像素，编码后再取混合基准，省一次整幅回拷。
-            encodeInPlace(working.pixels);
-            base = working;
+            if (targetGamut == TargetGamut::sRGB) {
+                // sRGB 输入 LUT 直接编码工作像素，编码后再取混合基准，省一次整幅回拷。
+                encodeInPlace(working.pixels, TargetGamut::sRGB);
+                base = working;
+            } else {
+                base = working;
+                encodeInPlace(base.pixels, targetGamut);
+                encodeInPlace(working.pixels, TargetGamut::sRGB);
+            }
         } else {
             base = working;
-            encodeInPlace(base.pixels);
+            encodeInPlace(base.pixels, targetGamut);
         }
         if (dcp) {
             parallelPixelRanges(working.pixels.size(), [&](size_t first, size_t last) {
                 for (size_t i = first; i < last; ++i) {
-                    working.pixels[i] = dcp->apply(working.pixels[i]);
+                    working.pixels[i] = dcp->apply(working.pixels[i], targetGamut);
                 }
             });
         } else if (contract) {
@@ -1978,7 +2076,11 @@ RenderStatus applyPhotoLook(
             const auto result = applyLUTWithConfig(lut, working, config);
             checkProcessingCancellation();
             if (result != ErrorCode::Success) return mapErrorCode(result);
-            renderPhotoLUTOutput(working, lut->outputTransfer(), sceneGamutCompress);
+            if (lut->outputTransfer() != LUTTransfer::Display) {
+                renderPhotoLUTOutput(working, lut->outputTransfer(), sceneGamutCompress, targetGamut);
+            } else {
+                convertWorkingSrgbToTarget(working);
+            }
         }
         parallelPixelRanges(working.pixels.size(), [&](size_t first, size_t last) {
             for (size_t i = first; i < last; ++i) {

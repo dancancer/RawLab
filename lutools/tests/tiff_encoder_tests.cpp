@@ -630,12 +630,16 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
     require(validateRenderOutputFormat(p) == RenderStatus::Unsupported, "TIFF Buffer must fail", __FILE__, __LINE__);
     p.outputTarget = RenderOutputTarget::File;
 
-    // 4A Admission Rule: Pipeline / RenderParams / FFI / Recipe reject non-sRGB export_color_space.
+    // 4B Admission Rule: Pipeline / RenderParams / FFI / Recipe accept wide-gamut on non-DNG Final exports.
     for (ExportColorSpace wide : {ExportColorSpace::DisplayP3, ExportColorSpace::AdobeRGB, ExportColorSpace::ProPhotoRGB}) {
         p.exportColorSpace = wide;
-        require(validateRenderOutputFormat(p) == RenderStatus::Unsupported,
-                "4A must reject non-sRGB in validateRenderOutputFormat", __FILE__, __LINE__);
+        require(validateRenderOutputFormat(p) == RenderStatus::Ok,
+                "4B must accept non-sRGB in validateRenderOutputFormat", __FILE__, __LINE__);
     }
+    p.outputFormat = RenderOutputFormat::DNG;
+    p.exportColorSpace = ExportColorSpace::DisplayP3;
+    require(validateRenderOutputFormat(p) == RenderStatus::Unsupported,
+            "DNG export must still reject non-sRGB in validateRenderOutputFormat", __FILE__, __LINE__);
 
     // 2. Pipeline end-to-end raster->TIFF write with LZW & sharpening enabled.
     Pipeline pipe;
@@ -650,8 +654,8 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
     require(pipe.applyEditState(st) == RenderStatus::Ok, "applyEditState sRGB TIFF failed", __FILE__, __LINE__);
 
     st.exportColorSpace = ExportColorSpace::DisplayP3;
-    require(pipe.applyEditState(st) == RenderStatus::Unsupported,
-            "4A Pipeline::applyEditState must reject DisplayP3 with Unsupported", __FILE__, __LINE__);
+    require(pipe.applyEditState(st) == RenderStatus::Ok,
+            "4B Pipeline::applyEditState must accept DisplayP3", __FILE__, __LINE__);
     st.exportColorSpace = ExportColorSpace::sRGB;
 
     std::vector<uint8_t> rasterIn(16 * 16 * 4u, 180u);
@@ -718,12 +722,12 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
             decodedSnap.exportColorSpace == ExportColorSpace::sRGB,
             "TLV v24 TIFF fields roundtrip mismatch", __FILE__, __LINE__);
 
-    // Wire-level TLV supports 0x000D values 0..3; 4A C ABI rejects non-sRGB with UNSUPPORTED.
+    // Wire-level TLV supports 0x000D values 0..3; 4B C ABI accepts non-sRGB wide gamuts.
     CanonicalEditState wideSnap = snap;
     wideSnap.exportColorSpace = ExportColorSpace::DisplayP3;
     std::vector<uint8_t> wideBytes = tlv::encodeFullSnapshot(wideSnap);
-    require(sony2fuji_apply_params_binary(sess, wideBytes.data(), wideBytes.size()) == SONY2FUJI_STATUS_UNSUPPORTED,
-            "4A C ABI binary params must reject DisplayP3 with UNSUPPORTED", __FILE__, __LINE__);
+    require(sony2fuji_apply_params_binary(sess, wideBytes.data(), wideBytes.size()) == SONY2FUJI_STATUS_OK,
+            "4B C ABI binary params must accept DisplayP3", __FILE__, __LINE__);
 
     // HDR TLV rejects TIFF & 0x000C / 0x000D.
     CanonicalEditState hdrSnap;
@@ -843,18 +847,39 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
             roundJson.at("output").at("color_space") == "srgb",
             "serialized v24 recipe mismatch", __FILE__, __LINE__);
 
-    // Non-sRGB recipe rejected in 4A.
-    for (const char* cs : {"display_p3", "adobe_rgb", "prophoto_rgb"}) {
+    // Non-sRGB recipe accepted & roundtripped in 4B (DNG + non-sRGB rejected).
+    for (const auto& [csStr, csEnum] : std::vector<std::pair<std::string, sony2fuji_color_space>>{
+             {"display_p3", SONY2FUJI_COLOR_DISPLAY_P3},
+             {"adobe_rgb", SONY2FUJI_COLOR_ADOBE_RGB},
+             {"prophoto_rgb", SONY2FUJI_COLOR_PROPHOTO_RGB},
+         }) {
         const std::string wideRecipe = std::string(R"({
             "schema_version": 24,
             "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
             "input": {"path": "in.arw", "type": "raw"},
             "edits": {"exposure": {"mode": "sensor", "ev": 0.0}},
-            "output": {"path": "out.tif", "format": "tiff", "color_space": ")") + cs + R"("}
+            "output": {"path": "out.tif", "format": "tiff", "color_space": ")") + csStr + R"("}
         })";
-        EditRecipe dummy{};
-        require(!parseEditRecipe(wideRecipe, dummy, rErr),
-                std::string("4A recipe parser must reject ") + cs, __FILE__, __LINE__);
+        EditRecipe wideParsed{};
+        require(parseEditRecipe(wideRecipe, wideParsed, rErr),
+                "4B recipe parser must accept " + csStr + ": " + rErr, __FILE__, __LINE__);
+        require(wideParsed.exportColorSpace == csEnum,
+                "4B recipe parsed color_space mismatch for " + csStr, __FILE__, __LINE__);
+        const Json wideRound = Json::parse(serializeEditRecipe(wideParsed));
+        require(wideRound.at("schema_version") == 24 &&
+                wideRound.at("output").at("color_space") == csStr,
+                "4B serialized recipe color_space mismatch for " + csStr, __FILE__, __LINE__);
+
+        const std::string badDngWide = std::string(R"({
+            "schema_version": 24,
+            "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+            "input": {"path": "in.arw", "type": "raw"},
+            "edits": {"exposure": {"mode": "sensor", "ev": 0.0}},
+            "output": {"path": "out.dng", "format": "dng", "color_space": ")") + csStr + R"("}
+        })";
+        EditRecipe dummyDng{};
+        require(!parseEditRecipe(badDngWide, dummyDng, rErr),
+                "DNG + non-sRGB recipe must be rejected for " + csStr, __FILE__, __LINE__);
     }
 
     // v23 rejects format="tiff" and tiff_compression.
@@ -897,30 +922,21 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
             tifAliasJob.tiffCompression == TiffCompression::Deflate,
             "BatchJob tif alias & legacy defaults failed", __FILE__, __LINE__);
 
-    // 6. BatchJournal 4A admission: validate() must reject non-sRGB exportColorSpace.
+    // 6. BatchJournal 4B admission: validate() accepts all valid ExportColorSpace values.
     job.generation = "1";
     job.validate(); // sRGB OK
     for (ExportColorSpace wideCs : {ExportColorSpace::DisplayP3, ExportColorSpace::AdobeRGB, ExportColorSpace::ProPhotoRGB}) {
-        auto badJob = job;
-        badJob.exportColorSpace = wideCs;
-        bool threw = false;
-        try {
-            badJob.validate();
-        } catch (const batch::BatchJournalError&) {
-            threw = true;
-        }
-        require(threw, "BatchJob::validate must reject non-sRGB exportColorSpace in 4A", __FILE__, __LINE__);
+        auto okJob = job;
+        okJob.exportColorSpace = wideCs;
+        okJob.validate();
+        const auto rtJob = batch::BatchJob::fromJson(okJob.toJson());
+        require(rtJob.exportColorSpace == wideCs,
+                "BatchJob exportColorSpace roundtrip mismatch", __FILE__, __LINE__);
 
         batch::BatchFrozenSettings fs;
         fs.outputFormat = batch::BatchOutputFormat::Tiff;
         fs.exportColorSpace = wideCs;
-        bool fsThrew = false;
-        try {
-            fs.validate();
-        } catch (const batch::BatchJournalError&) {
-            fsThrew = true;
-        }
-        require(fsThrew, "BatchFrozenSettings::validate must reject non-sRGB exportColorSpace in 4A", __FILE__, __LINE__);
+        fs.validate();
     }
 }
 

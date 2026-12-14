@@ -1240,6 +1240,10 @@ CanonicalEditState parseHdrState(
             else if (size.contains("long_edge"))
                 throw std::invalid_argument("output.size.long_edge requires limit_long_edge mode");
         }
+        if (parsed.outputFormat == RenderOutputFormat::DNG &&
+            parsed.exportColorSpace != ExportColorSpace::sRGB) {
+            throw std::invalid_argument("output.color_space other than srgb is not supported for DNG output");
+        }
     }
 
     return parsed;
@@ -1620,19 +1624,22 @@ CanonicalEditState parseSdrState(
             }
         }
         if (output.contains("tiff_compression")) {
+            if (!allowV24Output) {
+                throw std::invalid_argument("output.tiff_compression requires schema_version 24");
+            }
             const auto comp = text(output.at("tiff_compression"), "output.tiff_compression");
             if (comp == "deflate" || comp == "zip") parsed.tiffCompression = TiffCompression::Deflate;
             else if (comp == "lzw") parsed.tiffCompression = TiffCompression::Lzw;
             else throw std::invalid_argument("output.tiff_compression must be deflate, zip or lzw");
         }
         if (output.contains("color_space")) {
+            if (!allowV24Output) {
+                throw std::invalid_argument("output.color_space requires schema_version 24");
+            }
             const auto cs = text(output.at("color_space"), "output.color_space");
             ExportColorSpace parsedCs = ExportColorSpace::sRGB;
             if (!parseExportColorSpace(cs, parsedCs)) {
                 throw std::invalid_argument("output.color_space must be srgb, display_p3, adobe_rgb or prophoto_rgb");
-            }
-            if (parsedCs != ExportColorSpace::sRGB) {
-                throw std::invalid_argument("output.color_space other than srgb is not supported yet");
             }
             parsed.exportColorSpace = parsedCs;
         }
@@ -1657,6 +1664,10 @@ CanonicalEditState parseSdrState(
                 throw std::invalid_argument("output.size.mode must be native or limit_long_edge");
             else if (size.contains("long_edge"))
                 throw std::invalid_argument("output.size.long_edge requires limit_long_edge mode");
+        }
+        if (parsed.outputFormat == RenderOutputFormat::DNG &&
+            parsed.exportColorSpace != ExportColorSpace::sRGB) {
+            throw std::invalid_argument("output.color_space other than srgb is not supported for DNG output");
         }
     }
 

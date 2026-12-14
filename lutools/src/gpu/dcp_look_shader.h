@@ -144,7 +144,7 @@ DCP_FN DCP_V3 dcpEvalHsv(DCP_V3 col, DCP_U4 dimsVec, uint tableOffset DCP_CTX_DE
     return clamp(outRgb + DCP_V3C(val - chroma, val - chroma, val - chroma),
                  DCP_V3C(0.0, 0.0, 0.0), DCP_V3C(1.0, 1.0, 1.0));
 }
-DCP_FN DCP_V3 dcpApplyLookPixel(
+DCP_FN DCP_V3 dcpApplyLookPixelForGamut(
     DCP_V3 linearSrgb,
     DCP_V3 inRow0, DCP_V3 inRow1, DCP_V3 inRow2,
     DCP_V3 outRow0, DCP_V3 outRow1, DCP_V3 outRow2,
@@ -153,11 +153,13 @@ DCP_FN DCP_V3 dcpApplyLookPixel(
     uint lookStart, uint toneStart,
     float blendStrength,
     bool displayInput,
-    bool sceneGamutCompress DCP_CTX_DECL
+    bool sceneGamutCompress,
+    uint targetGamut DCP_CTX_DECL
 ) {
+    DCP_V3 targetLinear = DCP_LINEAR_TO_TARGET(linearSrgb, targetGamut);
     DCP_V3 baseDisplay = displayInput
-        ? DCP_V3C(DCP_SRGB_GAMMA(linearSrgb.x), DCP_SRGB_GAMMA(linearSrgb.y), DCP_SRGB_GAMMA(linearSrgb.z))
-        : DCP_NEUTRAL3(linearSrgb, sceneGamutCompress);
+        ? DCP_V3C(DCP_SRGB_GAMMA(targetLinear.x), DCP_SRGB_GAMMA(targetLinear.y), DCP_SRGB_GAMMA(targetLinear.z))
+        : DCP_NEUTRAL3_GAMUT(targetLinear, sceneGamutCompress, targetGamut);
     DCP_V3 col = dcpApplyMat(linearSrgb, inRow0, inRow1, inRow2);
     if (!DCP_FINITE(col)) { DCP_MARK_INVALID; return DCP_V3C(0.0, 0.0, 0.0); }
     col = dcpEvalHsv(col, calibDims, 0u DCP_CTX_ARG) * expScale;
@@ -172,9 +174,26 @@ DCP_FN DCP_V3 dcpApplyLookPixel(
     col = DCP_V3C(lower, lower, lower) + (upper - lower) * scaleVec;
     col = dcpApplyMat(col, outRow0, outRow1, outRow2);
     if (!DCP_FINITE(col)) { DCP_MARK_INVALID; return DCP_V3C(0.0, 0.0, 0.0); }
-    DCP_V3 filmDisplay = DCP_PREENCODE_SRGB(
-        DCP_V3C(DCP_SRGB_GAMMA(col.x), DCP_SRGB_GAMMA(col.y), DCP_SRGB_GAMMA(col.z)));
+    col = DCP_LINEAR_TO_TARGET(col, targetGamut);
+    DCP_V3 filmDisplay = DCP_PREENCODE_GAMUT(
+        DCP_V3C(DCP_SRGB_GAMMA(col.x), DCP_SRGB_GAMMA(col.y), DCP_SRGB_GAMMA(col.z)), targetGamut);
     return DCP_LERP3(baseDisplay, filmDisplay, blendStrength);
+}
+DCP_FN DCP_V3 dcpApplyLookPixel(
+    DCP_V3 linearSrgb,
+    DCP_V3 inRow0, DCP_V3 inRow1, DCP_V3 inRow2,
+    DCP_V3 outRow0, DCP_V3 outRow1, DCP_V3 outRow2,
+    float expScale,
+    DCP_U4 calibDims, DCP_U4 lookDims,
+    uint lookStart, uint toneStart,
+    float blendStrength,
+    bool displayInput,
+    bool sceneGamutCompress DCP_CTX_DECL
+) {
+    return dcpApplyLookPixelForGamut(
+        linearSrgb, inRow0, inRow1, inRow2, outRow0, outRow1, outRow2,
+        expScale, calibDims, lookDims, lookStart, toneStart,
+        blendStrength, displayInput, sceneGamutCompress, 0u DCP_CTX_ARG);
 }
 )shader";
 }

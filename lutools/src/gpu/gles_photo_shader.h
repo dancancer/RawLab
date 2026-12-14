@@ -85,8 +85,26 @@ vec3 neutral3(vec3 v, bool comp) {
     vec3 c = comp ? gmCompressSceneSrgb(v) : v;
     return vec3(neutral(c.r), neutral(c.g), neutral(c.b));
 }
+vec3 neutral3Gamut(vec3 v, bool comp, uint targetGamut) {
+    vec3 c = comp ? gmCompressSceneForGamut(v, targetGamut) : v;
+    return vec3(neutral(c.r), neutral(c.g), neutral(c.b));
+}
 float dcpSrgbGamma(float x) {
     return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(max(x, 0.0), 1.0 / 2.4) - 0.055;
+}
+float glSrgbToLinearSigned(float c) {
+    float a = abs(c);
+    float lin = a <= 0.04045 ? a / 12.92 : pow((a + 0.055) / 1.055, 2.4);
+    return c < 0.0 ? -lin : lin;
+}
+vec3 glConvertDisplaySrgbToTarget(vec3 displaySrgb, uint targetGamut) {
+    if (targetGamut == 0u) return displaySrgb;
+    vec3 lin = vec3(
+        glSrgbToLinearSigned(displaySrgb.r),
+        glSrgbToLinearSigned(displaySrgb.g),
+        glSrgbToLinearSigned(displaySrgb.b));
+    vec3 tgt = gmPreEncodeForGamut(gmLinearSrgbToTarget(lin, targetGamut), targetGamut);
+    return vec3(dcpSrgbGamma(tgt.r), dcpSrgbGamma(tgt.g), dcpSrgbGamma(tgt.b));
 }
 #define DCP_FN
 #define DCP_V3 vec3
@@ -98,7 +116,10 @@ float dcpSrgbGamma(float x) {
 #define DCP_CTX_ARG
 #define DCP_SRGB_GAMMA(x) dcpSrgbGamma(x)
 #define DCP_NEUTRAL3(v, comp) neutral3((v), (comp))
+#define DCP_NEUTRAL3_GAMUT(v, comp, g) neutral3Gamut((v), (comp), (g))
+#define DCP_LINEAR_TO_TARGET(v, g) gmLinearSrgbToTarget((v), (g))
 #define DCP_PREENCODE_SRGB(v) gmPreEncodeSrgb(v)
+#define DCP_PREENCODE_GAMUT(v, g) gmPreEncodeForGamut((v), (g))
 #define DCP_LERP3(a, b, t) mix((a), (b), (t))
 #define DCP_FINITE(v) (abs((v).x) <= 3.4e38 && abs((v).y) <= 3.4e38 && abs((v).z) <= 3.4e38)
 #define DCP_DATA(idx) auxField[dcpOffsets.z + (idx)]
@@ -114,7 +135,10 @@ float dcpSrgbGamma(float x) {
 #undef DCP_CTX_ARG
 #undef DCP_SRGB_GAMMA
 #undef DCP_NEUTRAL3
+#undef DCP_NEUTRAL3_GAMUT
+#undef DCP_LINEAR_TO_TARGET
 #undef DCP_PREENCODE_SRGB
+#undef DCP_PREENCODE_GAMUT
 #undef DCP_LERP3
 #undef DCP_FINITE
 #undef DCP_DATA
@@ -225,6 +249,10 @@ vec2 sampleBasicToneField(uvec2 coord, uvec2 coordSize) {
 
 vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
     vec3 pixel = inputColor;
+    uint targetGamut = (curveFlags.w >> 1u) & 3u;
+    if (evalPhase == 6) {
+        return targetGamut != 0u ? glConvertDisplaySrgbToTarget(inputColor, targetGamut) : inputColor;
+    }
     if (evalPhase != 2 && evalPhase != 3 && evalPhase != 5) {
         vec3 linear = csApplyCalibration((toSrgb * inputColor) * exposureWB);
         if (basicToneActive != 0) {
@@ -237,34 +265,44 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
     if (evalPhase != 3) {
         vec3 linear = inputColor;
         bool isDisplay = curveFlags.z != 0u;
-        bool sceneCompress = curveFlags.w != 0u;
+        bool sceneCompress = (curveFlags.w & 1u) != 0u;
         if (dcpOffsets.w != 0u) {
-            pixel = dcpApplyLookPixel(
+            pixel = dcpApplyLookPixelForGamut(
                 linear,
                 dcpInput[0].xyz, dcpInput[1].xyz, dcpInput[2].xyz,
                 dcpOutput[0].xyz, dcpOutput[1].xyz, dcpOutput[2].xyz,
                 dcpExposure.x,
-                dcpCalib, dcpLook, dcpOffsets.x, dcpOffsets.y, strength, isDisplay, sceneCompress);
+                dcpCalib, dcpLook, dcpOffsets.x, dcpOffsets.y, strength, isDisplay, sceneCompress, targetGamut);
         } else {
+            vec3 targetLinear = gmLinearSrgbToTarget(linear, targetGamut);
             pixel = isDisplay
-                ? vec3(dcpSrgbGamma(linear.r), dcpSrgbGamma(linear.g), dcpSrgbGamma(linear.b))
-                : neutral3(linear, sceneCompress);
+                ? vec3(dcpSrgbGamma(targetLinear.r), dcpSrgbGamma(targetLinear.g), dcpSrgbGamma(targetLinear.b))
+                : neutral3Gamut(targetLinear, sceneCompress, targetGamut);
             if (useLut) {
                 vec3 lookInput = pixel;
-                if (!inputIsSRGB) {
+                if (inputIsSRGB) {
+                    if (targetGamut != 0u) {
+                        lookInput = isDisplay
+                            ? vec3(dcpSrgbGamma(linear.r), dcpSrgbGamma(linear.g), dcpSrgbGamma(linear.b))
+                            : neutral3(linear, sceneCompress);
+                    }
+                } else {
                     vec3 fgamut = toFGamut * linear;
                     lookInput = vec3(encodePhotoLog(fgamut.r, inputIsFLog), encodePhotoLog(fgamut.g, inputIsFLog), encodePhotoLog(fgamut.b, inputIsFLog));
                 }
                 vec3 look = lookup(lookInput);
                 if (outputIsLog) {
                     vec3 decodedLook = vec3(decodePhotoLog(look.r, outputIsFLog), decodePhotoLog(look.g, outputIsFLog), decodePhotoLog(look.b, outputIsFLog));
-                    look = neutral3(decodedLook, sceneCompress);
+                    look = neutral3Gamut(gmLinearSrgbToTarget(decodedLook, targetGamut), sceneCompress, targetGamut);
+                } else if (targetGamut != 0u) {
+                    look = glConvertDisplaySrgbToTarget(look, targetGamut);
                 }
                 pixel = mix(pixel, look, strength);
             }
         }
         if (evalPhase == 2 || evalPhase == 4) return pixel;
     }
+    vec3 lumaC = gmTargetGamutLuma(targetGamut);
     pixel = csApplyBwMixer(pixel);
     pixel = basicV3 != 0 ? tcBasicBlackWhiteV3(pixel, toneControls.x, toneControls.y)
         : tcBlackWhite(pixel, toneControls.x, toneControls.y);
@@ -275,7 +313,7 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
     if (masterActive) {
         if (curveFlags.x != 0u) {
             vec3 pL = vec3(tcSrgbToLinear(pixel.r), tcSrgbToLinear(pixel.g), tcSrgbToLinear(pixel.b));
-            float Y = tcLuminosityLinearY(pL);
+            float Y = tcLuminosityLinearYWithLuma(pL, lumaC.x, lumaC.z);
             float u = tcLinearToSrgb(max(0.0, Y));
             float uPrime = evalMasterTone(u);
             float Y0 = tcSrgbToLinear(evalMasterTone(0.0));
@@ -292,7 +330,7 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
     }
     if ((basicV3 == 0 && tone.x != 1.0) || tone.y != 1.0) {
         if (basicV3 == 0) pixel = (pixel - 0.5) * tone.x + 0.5;
-        float luminance = dot(pixel, vec3(0.2126, 0.7152, 0.0722));
+        float luminance = dot(pixel, lumaC);
         pixel = vec3(luminance) + (pixel - luminance) * tone.y;
     }
     vec3 vibranced = basicV3 != 0 ? tcBasicVibranceV3(pixel, toneControls.z) : tcVibrance(pixel, toneControls.z);
@@ -1111,13 +1149,59 @@ shared float gsRedA[128];
 shared float gsRedB[128];
 
 float cdSrgbDecode(float c) {
-    float x = clamp(c, 0.0, 1.0);
-    return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4);
+    float a = abs(c);
+    float lin = a <= 0.04045 ? a / 12.92 : pow((a + 0.055) / 1.055, 2.4);
+    return c < 0.0 ? -lin : lin;
 }
 
 float cdSrgbEncode(float x) {
-    float c = clamp(x, 0.0, 1.0);
-    return c <= 0.0031308 ? c * 12.92 : (1.055 * pow(c, 1.0 / 2.4) - 0.055);
+    float a = abs(x);
+    float enc = a <= 0.0031308 ? a * 12.92 : (1.055 * pow(a, 1.0 / 2.4) - 0.055);
+    return x < 0.0 ? -enc : enc;
+}
+
+vec3 cdTargetToSrgbLin(float r, float g, float b, uint targetGamut) {
+    if (targetGamut == 1u) {
+        return vec3(
+            1.224740028 * r - 0.224908710 * g + 0.000168768 * b,
+            -0.042057820 * r + 1.042100787 * g - 0.000043081 * b,
+            -0.019642184 * r - 0.078656398 * g + 1.098298669 * b);
+    }
+    if (targetGamut == 2u) {
+        return vec3(
+            1.398283362 * r - 0.398283184 * g,
+            g,
+            -0.042938285 * g + 1.042938232 * b);
+    }
+    if (targetGamut == 3u) {
+        return vec3(
+            2.034076452 * r - 0.727334321 * g - 0.306741774 * b,
+            -0.228813529 * r + 1.231730223 * g - 0.002916921 * b,
+            -0.008569776 * r - 0.153286621 * g + 1.161856651 * b);
+    }
+    return vec3(r, g, b);
+}
+
+vec3 cdSrgbLinToTarget(float r, float g, float b, uint targetGamut) {
+    if (targetGamut == 1u) {
+        return vec3(
+            0.822594106 * r + 0.177525222 * g - 0.000119479 * b,
+            0.033199582 * r + 0.966767907 * g + 0.000032819 * b,
+            0.017089067 * r + 0.072411507 * g + 0.910499394 * b);
+    }
+    if (targetGamut == 2u) {
+        return vec3(
+            0.715162575 * r + 0.284837186 * g,
+            g,
+            0.041170489 * g + 0.958829522 * b);
+    }
+    if (targetGamut == 3u) {
+        return vec3(
+            0.529345930 * r + 0.330072820 * g + 0.140581265 * b,
+            0.098374397 * r + 0.873461008 * g + 0.028164698 * b,
+            0.016883194 * r + 0.117672488 * g + 0.865444303 * b);
+    }
+    return vec3(r, g, b);
 }
 
 int cdReflect101(int index, int length) {
@@ -1301,12 +1385,23 @@ void main() {
     if (stage == 0u) {
         if (gid >= totalPx) return;
         uint off = gid * 3u;
-        float r = cdSrgbDecode(cBuf0[off]);
-        float g = cdSrgbDecode(cBuf0[off + 1u]);
-        float b = cdSrgbDecode(cBuf0[off + 2u]);
-        float X = (0.412453 * r + 0.357580 * g + 0.180423 * b) / 0.950456;
-        float Y = (0.212671 * r + 0.715160 * g + 0.072169 * b);
-        float Z = (0.019334 * r + 0.119193 * g + 0.950227 * b) / 1.088754;
+        uint chGamut = cExtra.w & 0xFFu;
+        bool chUnbounded = (cExtra.w & 0x100u) != 0u;
+        float pR = cBuf0[off];
+        float pG = cBuf0[off + 1u];
+        float pB = cBuf0[off + 2u];
+        if (!chUnbounded && chGamut == 0u) {
+            pR = clamp(pR, 0.0, 1.0);
+            pG = clamp(pG, 0.0, 1.0);
+            pB = clamp(pB, 0.0, 1.0);
+        }
+        float r = cdSrgbDecode(pR);
+        float g = cdSrgbDecode(pG);
+        float b = cdSrgbDecode(pB);
+        vec3 sl = cdTargetToSrgbLin(r, g, b, chGamut);
+        float X = (0.412453 * sl.x + 0.357580 * sl.y + 0.180423 * sl.z) / 0.950456;
+        float Y = (0.212671 * sl.x + 0.715160 * sl.y + 0.072169 * sl.z);
+        float Z = (0.019334 * sl.x + 0.119193 * sl.y + 0.950227 * sl.z) / 1.088754;
         float fX = X > 0.008856 ? pow(X, 1.0 / 3.0) : (7.787 * X + 16.0 / 116.0);
         float fY = Y > 0.008856 ? pow(Y, 1.0 / 3.0) : (7.787 * Y + 16.0 / 116.0);
         float fZ = Z > 0.008856 ? pow(Z, 1.0 / 3.0) : (7.787 * Z + 16.0 / 116.0);
@@ -1721,7 +1816,7 @@ void main() {
         uint ly = gid / bw;
         int gx0 = int(cBand.x);
         int gy = cdReflect101(int(cBand.y) + int(ly), int(h));
-        float w3[7] = float[7](0.000272, 0.011344, 0.140460, 0.695848, 0.140460, 0.011344, 0.000272);
+        float w3[7] = float[7](0.000059, 0.009619, 0.205400, 0.569846, 0.205400, 0.009619, 0.000059);
         vec3 acc = vec3(0.0);
         for (int k = -3; k <= 3; ++k) {
             int sx = cdReflect101(gx0 + int(lx) + k, int(w));
@@ -1741,7 +1836,7 @@ void main() {
         if (gid >= bandPx) return;
         uint lx = gid % bw;
         uint ly = gid / bw;
-        float w3[7] = float[7](0.000272, 0.011344, 0.140460, 0.695848, 0.140460, 0.011344, 0.000272);
+        float w3[7] = float[7](0.000059, 0.009619, 0.205400, 0.569846, 0.205400, 0.009619, 0.000059);
         vec3 acc = vec3(0.0);
         for (int k = -3; k <= 3; ++k) {
             int gy = cdReflect101(int(cBand.y) + int(ly) + k, int(h));
@@ -2176,10 +2271,16 @@ void main() {
         float rLin =  3.240479 * x - 1.537150 * y - 0.498535 * z;
         float gLin = -0.969256 * x + 1.875992 * y + 0.041556 * z;
         float bLin =  0.055648 * x - 0.204043 * y + 1.057311 * z;
+        uint chGamut = cExtra.w & 0xFFu;
+        bool chUnbounded = (cExtra.w & 0x100u) != 0u;
+        vec3 tgt = cdSrgbLinToTarget(rLin, gLin, bLin, chGamut);
+        if (!chUnbounded && chGamut == 0u) {
+            tgt = clamp(tgt, 0.0, 1.0);
+        }
         uint off = gid * 3u;
-        cBuf2[off] = cdSrgbEncode(rLin);
-        cBuf2[off + 1u] = cdSrgbEncode(gLin);
-        cBuf2[off + 2u] = cdSrgbEncode(bLin);
+        cBuf2[off] = cdSrgbEncode(tgt.x);
+        cBuf2[off + 1u] = cdSrgbEncode(tgt.y);
+        cBuf2[off + 2u] = cdSrgbEncode(tgt.z);
         return;
     }
 }
@@ -2335,8 +2436,35 @@ layout(std140, binding = 0) uniform OutputPostParams {
     vec4 pCfg;        // strength, pad0, pad1, pad2
 };
 
-float outSharpenLuma(vec3 p) {
+float outSharpenLuma(vec3 p, uint targetGamut) {
+    if (targetGamut == 1u) return 0.2289746 * p.x + 0.6917385 * p.y + 0.0792869 * p.z;
+    if (targetGamut == 2u) return 0.2973610 * p.x + 0.6273550 * p.y + 0.0752840 * p.z;
+    if (targetGamut == 3u) return 0.2880402 * p.x + 0.7118741 * p.y + 0.0000857 * p.z;
     return 0.2126 * p.x + 0.7152 * p.y + 0.0722 * p.z;
+}
+
+float opSrgbToLinSigned(float c) {
+    float a = abs(c);
+    float lin = a <= 0.04045 ? a / 12.92 : pow((a + 0.055) / 1.055, 2.4);
+    return c < 0.0 ? -lin : lin;
+}
+
+float opEncodeTargetTrc(float lin, uint targetGamut) {
+    if (!(lin > 0.0)) return 0.0;
+    float c = lin >= 1.0 ? 1.0 : lin;
+    if (targetGamut == 2u) return pow(c, 256.0 / 563.0);
+    if (targetGamut == 3u) return c < (1.0 / 512.0) ? (16.0 * c) : pow(c, 1.0 / 1.8);
+    return c <= 0.0031308 ? (12.92 * c) : (1.055 * pow(c, 1.0 / 2.4) - 0.055);
+}
+
+vec3 opSrgbWorkingToTargetTrc(vec3 p, uint targetGamut) {
+    if (targetGamut == 0u) return p;
+    if (targetGamut == 1u) return clamp(p, 0.0, 1.0);
+    vec3 lin = clamp(vec3(opSrgbToLinSigned(p.x), opSrgbToLinSigned(p.y), opSrgbToLinSigned(p.z)), 0.0, 1.0);
+    return vec3(
+        opEncodeTargetTrc(lin.x, targetGamut),
+        opEncodeTargetTrc(lin.y, targetGamut),
+        opEncodeTargetTrc(lin.z, targetGamut));
 }
 
 vec3 loadPostRgb(uint w, uint x, uint y) {
@@ -2364,7 +2492,8 @@ void main() {
     uint gid = gl_GlobalInvocationID.x;
     uint w = pDims.x;
     uint h = pDims.y;
-    uint channels = pDims.z;
+    uint channels = pDims.z & 0xFFu;
+    uint tGamut = (pDims.z >> 28u) & 3u;
     uint stage = pDims.w;
 
     if (stage == 0u) {
@@ -2378,15 +2507,15 @@ void main() {
             uint xp = (x + 1u < w) ? (x + 1u) : (w - 1u);
             uint ym = y > 0u ? (y - 1u) : 0u;
             uint yp = (y + 1u < h) ? (y + 1u) : (h - 1u);
-            float l00 = outSharpenLuma(loadPostRgb(w, xm, ym));
-            float l10 = outSharpenLuma(loadPostRgb(w, x, ym));
-            float l20 = outSharpenLuma(loadPostRgb(w, xp, ym));
-            float l01 = outSharpenLuma(loadPostRgb(w, xm, y));
-            float l11 = outSharpenLuma(cur);
-            float l21 = outSharpenLuma(loadPostRgb(w, xp, y));
-            float l02 = outSharpenLuma(loadPostRgb(w, xm, yp));
-            float l12 = outSharpenLuma(loadPostRgb(w, x, yp));
-            float l22 = outSharpenLuma(loadPostRgb(w, xp, yp));
+            float l00 = outSharpenLuma(loadPostRgb(w, xm, ym), tGamut);
+            float l10 = outSharpenLuma(loadPostRgb(w, x, ym), tGamut);
+            float l20 = outSharpenLuma(loadPostRgb(w, xp, ym), tGamut);
+            float l01 = outSharpenLuma(loadPostRgb(w, xm, y), tGamut);
+            float l11 = outSharpenLuma(cur, tGamut);
+            float l21 = outSharpenLuma(loadPostRgb(w, xp, y), tGamut);
+            float l02 = outSharpenLuma(loadPostRgb(w, xm, yp), tGamut);
+            float l12 = outSharpenLuma(loadPostRgb(w, x, yp), tGamut);
+            float l22 = outSharpenLuma(loadPostRgb(w, xp, yp), tGamut);
             float row0 = (l00 + 2.0 * l10 + l20) * 0.25;
             float row1 = (l01 + 2.0 * l11 + l21) * 0.25;
             float row2 = (l02 + 2.0 * l12 + l22) * 0.25;
@@ -2417,7 +2546,9 @@ void main() {
         if (ch < 3u) {
             uint x = pxIdx % w;
             uint y = pxIdx / w;
-            bVal = quantizeTpdfChannel(postSrc[pxIdx * 3u + ch], x, y);
+            vec3 qPx = opSrgbWorkingToTargetTrc(loadPostRgb(w, x, y), tGamut);
+            float qChan = (ch == 0u) ? qPx.x : ((ch == 1u) ? qPx.y : qPx.z);
+            bVal = quantizeTpdfChannel(qChan, x, y);
         }
         word |= (bVal << (k * 8u));
     }

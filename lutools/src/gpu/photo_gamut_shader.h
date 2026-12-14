@@ -221,8 +221,81 @@ GM_FN GM_V3 gmCompressSceneSrgb(GM_V3 col) {
     );
 }
 
+GM_FN GM_V3 gmCompressSceneForGamut(GM_V3 col, uint targetGamut) {
+    if (targetGamut == 1u) {
+        return gmCompressSceneWithM1(
+            col,
+            GM_V3C(0.4813798544, 0.4621183697, 0.0565017758),
+            GM_V3C(0.2288319449, 0.6532168128, 0.1179512422),
+            GM_V3C(0.0839457557, 0.2241652689, 0.6918889754),
+            GM_V3C( 3.1277689867, -2.2571357955,  0.1293668086),
+            GM_V3C(-1.0910090474,  2.4133317583, -0.3223227107),
+            GM_V3C(-0.0260108132, -0.5080413257,  1.5340521389)
+        );
+    }
+    if (targetGamut == 2u) {
+        return gmCompressSceneWithM1(
+            col,
+            GM_V3C(0.5764322615, 0.3699132211, 0.0536545174),
+            GM_V3C(0.2963164739, 0.5916761266, 0.1120073994),
+            GM_V3C(0.1234782548, 0.2194986958, 0.6570230494),
+            GM_V3C( 2.5540368479, -1.6219762026,  0.0679393546),
+            GM_V3C(-1.2684380041,  2.6097574007, -0.3413193963),
+            GM_V3C(-0.0562347472, -0.5670418341,  1.6232765812)
+        );
+    }
+    if (targetGamut == 3u) {
+        return gmCompressSceneWithM1(
+            col,
+            GM_V3C(0.7154424272, 0.3527978350, -0.0682402623),
+            GM_V3C(0.2744081529, 0.6678051474,  0.0577866996),
+            GM_V3C(0.1097832179, 0.1862005159,  0.7040162663),
+            GM_V3C( 1.7383710577, -0.9879649045,  0.2495938467),
+            GM_V3C(-0.7070394029,  1.9343467487, -0.2273073456),
+            GM_V3C(-0.0840788343, -0.3575405970,  1.4416194312)
+        );
+    }
+    return gmCompressSceneSrgb(col);
+}
+
+GM_FN GM_V3 gmLinearSrgbToTarget(GM_V3 col, uint targetGamut) {
+    if (targetGamut == 1u) {
+        return GM_V3C(
+            0.822594106 * col.x + 0.177525222 * col.y - 0.000119479 * col.z,
+            0.033199582 * col.x + 0.966767907 * col.y + 0.000032819 * col.z,
+            0.017089067 * col.x + 0.072411507 * col.y + 0.910499394 * col.z
+        );
+    }
+    if (targetGamut == 2u) {
+        return GM_V3C(
+            0.715162575 * col.x + 0.284837186 * col.y,
+            col.y,
+            0.041170489 * col.y + 0.958829522 * col.z
+        );
+    }
+    if (targetGamut == 3u) {
+        return GM_V3C(
+            0.529345930 * col.x + 0.330072820 * col.y + 0.140581265 * col.z,
+            0.098374397 * col.x + 0.873461008 * col.y + 0.028164698 * col.z,
+            0.016883194 * col.x + 0.117672488 * col.y + 0.865444303 * col.z
+        );
+    }
+    return col;
+}
+
+GM_FN GM_V3 gmTargetGamutLuma(uint targetGamut) {
+    if (targetGamut == 1u) return GM_V3C(0.2289746, 0.6917385, 0.0792869);
+    if (targetGamut == 2u) return GM_V3C(0.2973610, 0.6273550, 0.0752840);
+    if (targetGamut == 3u) return GM_V3C(0.2880402, 0.7118741, 0.0000857);
+    return GM_V3C(0.2126, 0.7152, 0.0722);
+}
+
 GM_FN GM_V3 gmPreEncodeSrgb(GM_V3 col) {
     return clamp(col, GM_V3C(0.0, 0.0, 0.0), GM_V3C(1.0, 1.0, 1.0));
+}
+
+GM_FN GM_V3 gmPreEncodeForGamut(GM_V3 col, uint targetGamut) {
+    return gmPreEncodeSrgb(col);
 }
 )shader" + R"undef(
 #undef GM_FN

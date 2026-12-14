@@ -7,6 +7,7 @@
 
 #include "sony2fuji/sony2fuji.h"
 #include "core/parallel_pixels.h"
+#include "core/photo_gamut.h"
 #include "core/photo_pipeline_stages.h"
 #include "core/quantize_dither.h"
 #include "core/tiff_encoder.h"
@@ -233,9 +234,6 @@ RenderStatus Pipeline::writeOutputFile(const RenderParams& params, const ImageDa
     if (params.outputPath.empty()) {
         return RenderStatus::InvalidArgument;
     }
-    if (params.exportColorSpace != ExportColorSpace::sRGB) {
-        return RenderStatus::Unsupported;
-    }
 
     if (params.outputFormat == RenderOutputFormat::TIFF) {
         TiffWriteOptions tiffOpts;
@@ -278,7 +276,7 @@ RenderStatus Pipeline::writeOutputFile(const RenderParams& params, const ImageDa
         quality = 95;
     }
 
-    ErrorCode result = ImageEncoder::saveImage(image, params.outputPath, format, quality);
+    ErrorCode result = ImageEncoder::saveImage(image, params.outputPath, format, quality, params.exportColorSpace);
     return mapErrorCode(result);
 }
 
@@ -368,7 +366,11 @@ RenderStatus Pipeline::finishOutput(
         return RenderStatus::Ok;
     }
     if (!gpuAppliedOutputSharpening && !gpuWroteDirectBuffer && params.outputFormat != RenderOutputFormat::DNG) {
-        applyOutputSharpening(image, params.outputSharpening, usesSceneGamutCompression(params.processingVersion));
+        applyOutputSharpening(image, params.outputSharpening,
+            usesSceneGamutCompression(params.processingVersion), params.exportColorSpace);
+    }
+    if (!gpuWroteDirectBuffer && params.outputFormat != RenderOutputFormat::DNG) {
+        applyTargetEncodeFromWorkingSrgb(image, params.exportColorSpace);
     }
     if (outImage) {
         *outImage = image;
