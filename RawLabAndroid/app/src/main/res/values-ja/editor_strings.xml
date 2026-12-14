@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 由 scripts/localization/generate.py 生成，勿手改 -->
 <resources>
+    <string name="active_edit_label">"現在の編集"</string>
+    <string name="active_short">"現在"</string>
     <string name="adjustment_apply">"適用"</string>
     <string name="adjustment_continue">"編集を続ける"</string>
     <string name="adjustment_discard">"変更を破棄"</string>
@@ -166,6 +168,10 @@
     <string name="collection_sync_history">"前回の同期履歴"</string>
     <string name="collection_title">"一括編集"</string>
     <string name="color_grading">"カラーグレーディング"</string>
+    <string name="compare_and_reference_view">"比較と参照ビュー"</string>
+    <string name="compare_before_and_after">"編集前後を比較"</string>
+    <string name="compare_folder_photo">"現在のフォルダ内の写真と比較"</string>
+    <string name="compare_saved_snapshot">"保存済みスナップショットと比較"</string>
     <string name="curve_add_point">"制御点を追加"</string>
     <string name="curve_custom">"ポイントカーブ"</string>
     <string name="curve_darks">"ダーク"</string>
@@ -206,6 +212,7 @@
     <string name="dehaze">"かすみの除去"</string>
     <string name="dng_description">"最終的なルックを焼き込んで保存します。センサー RAW ではありません。編集履歴と撮影 EXIF は含まず、ファイルのみに保存します。"</string>
     <string name="edit_read_error">"調整レコードを読み取れません: %1$s"</string>
+    <string name="edit_snapshots_title">"編集スナップショット"</string>
     <string name="edit_store_unavailable">"調整記録は一時的に利用できません。後でもう一度お試しください。"</string>
     <string name="edit_unsaved_detail">"調整が保存されませんでした: %1$s"</string>
     <string name="editor_adjusted">"調整済み"</string>
@@ -567,6 +574,14 @@
     <string name="processing_version_v4">"処理 v4"</string>
     <string name="raw_detail_optimization">"RAW ディテール最適化"</string>
     <string name="raw_detail_optimization_description">"レンズとセンサーで失われたディテールを復元し、ピントの合った部分をよりシャープにします。"</string>
+    <string name="reference_choose_external_image">"外部参照画像を選択"</string>
+    <string name="reference_exit_view">"参照ビューを終了"</string>
+    <string name="reference_external_with_name">"外部参照 · %1$s"</string>
+    <string name="reference_load_failed">"参照画像を読み込めません"</string>
+    <string name="reference_no_other_folder_photos">"現在のフォルダに他の写真がありません"</string>
+    <string name="reference_open_external">"外部参照画像を開く…"</string>
+    <string name="reference_short">"参照"</string>
+    <string name="reference_with_name">"参照 · %1$s"</string>
     <string name="remove_look_confirmation">"「%1$s」を削除しますか?"</string>
     <string name="reset_all_body">"現在のフィルムは保持します。レシピを解除し、他の調整を初期化します。写真、ルック、バッチタスクは保持します。"</string>
     <string name="reset_all_title">"すべての調整をリセットしますか？"</string>
@@ -598,6 +613,25 @@
     <string name="sharpening_masking_short">"マスク"</string>
     <string name="sharpening_radius">"シャープ半径"</string>
     <string name="sharpening_radius_short">"半径"</string>
+    <string name="snapshot_applied_status">"編集スナップショットを適用しました"</string>
+    <string name="snapshot_compare_in_reference">"参照ビューで比較"</string>
+    <string name="snapshot_damaged_title">"破損したスナップショット"</string>
+    <string name="snapshot_duplicate_name_error">"同じ名前のスナップショットが既にあります。別の名前を入力してください。"</string>
+    <string name="snapshot_enter_name_prompt">"スナップショット名を入力してください。"</string>
+    <string name="snapshot_invalid_payload">"スナップショットデータが無効です。"</string>
+    <string name="snapshot_name_placeholder">"スナップショット名"</string>
+    <string name="snapshot_not_found">"このスナップショットは見つかりません。削除された可能性があります。"</string>
+    <string name="snapshot_operation_failed">"スナップショットの操作に失敗しました。もう一度お試しください。"</string>
+    <string name="snapshot_quarantined_unusable">"このスナップショットは破損し隔離されているため適用できません。"</string>
+    <string name="snapshot_rendition_mismatch">"スナップショットが現在の編集モード（SDR/HDR）と一致しません。"</string>
+    <string name="snapshot_save">"スナップショットを保存"</string>
+    <string name="snapshot_saved_status">"編集スナップショットを保存しました"</string>
+    <string name="snapshot_store_unsupported">"現在のストレージは編集スナップショットに対応していません。"</string>
+    <string name="snapshot_unreadable_skipped">"このスナップショットを読み込めないため適用をスキップしました"</string>
+    <string name="snapshot_with_name">"スナップショット · %1$s"</string>
+    <string name="snapshots_empty_hint">"現在の調整をスナップショットとして保存し、いつでも切り替えや比較ができます。"</string>
+    <string name="snapshots_empty_title">"スナップショットはありません"</string>
+    <string name="snapshots_quarantined_count">"破損したスナップショット %1$s 件を隔離しました"</string>
     <string name="spot_heal">"スポット修復"</string>
     <string name="spot_heal_count">"%1$d 箇所"</string>
     <string name="spot_heal_empty_hint">"写真をタップまたはドラッグして、シミやキズを修復・複製します。"</string>

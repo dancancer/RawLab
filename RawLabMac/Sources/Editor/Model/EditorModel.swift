@@ -22,6 +22,12 @@ final class EditorModel {
         var clippingOverlayEnabled = false
         var fullResolution = false
         var previewOutdated = false
+        var referenceFrame: RenderedImage?
+        var referenceSource: ReferenceSourceKind?
+        var referenceLoading = false
+        var referenceError: String?
+        var referenceGeometrySettings: GeometrySettings?
+        var referenceSourceSize: CGSize?
     }
 
     @Observable
@@ -121,6 +127,10 @@ final class EditorModel {
         var resetBlockedMessage: String?
         var quickPresetsVisible = false
         var quickPresetState = QuickPresetState.idle
+        var editSnapshots: [EditSnapshotEntry] = []
+        var quarantinedEditSnapshots: [QuarantinedEditSnapshot] = []
+        var snapshotLoadError: String?
+        var snapshotActionError: String?
     }
 
     @Observable
@@ -182,6 +192,9 @@ final class EditorModel {
     @ObservationIgnored let viewportTileEngine = MacViewportTileEngine()
     @ObservationIgnored var activeDetailRequest: PhotoDetailRequest?
     @ObservationIgnored var openingPreviewTask: Task<Void, Never>?
+    @ObservationIgnored var referenceRenderGeneration = UUID()
+    @ObservationIgnored var referenceEngine: RenderEngine?
+    let referenceQueue = DispatchQueue(label: "rawlab.reference.render", qos: .userInitiated)
     enum AIDenoiseState: Equatable {
         case idle, running(Int, UInt64, UInt64), ready, cancelled, failed(String)
         var isRunning: Bool { if case .running = self { return true }; return false }
@@ -769,13 +782,21 @@ final class EditorModel {
             clearSharpenMaskPreviewCache()
             clearMaskOverlayCache()
             clearOpeningPreview()
+            clearReferenceView(evictCache: true)
         }
     }
     var file: URL? {
         get { documentState.file }
         set {
             documentState.file = newValue
-            if newValue == nil { clearOpeningPreview() }
+            if newValue == nil {
+                clearOpeningPreview()
+                clearReferenceView(evictCache: true)
+                documentState.editSnapshots = []
+                documentState.quarantinedEditSnapshots = []
+                documentState.snapshotLoadError = nil
+                documentState.snapshotActionError = nil
+            }
         }
     }
     var sourceIsHDR: Bool {
@@ -1331,6 +1352,7 @@ final class EditorModel {
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
         externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel()
+        referenceRenderGeneration = UUID()
         viewportTileEngine.reset(forNewSource: true)
     }
 }
@@ -1353,6 +1375,7 @@ extension EditorModel {
 
     func reclaimPreviewCaches() {
         clearOpeningPreview()
+        clearReferenceView(evictCache: true)
         exactPreviewCache.useScope(nil)
         completedEditPreview = nil
         InspectionSamplerCache.shared.clear()

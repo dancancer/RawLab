@@ -197,6 +197,7 @@
 "保存失败，请重试。" = "Échec de l’enregistrement. Réessayez.";
 "保存当前照片" = "Enregistrer la photo actuelle";
 "保存当前调整为预设…" = "Enregistrer les réglages actuels comme préréglage…";
+"保存快照" = "Enregistrer l’instantané";
 "保存所选调整，之后可应用到其他照片。" = "Enregistrez les réglages sélectionnés pour les appliquer ensuite à d’autres photos.";
 "保存时发生中断，请先核对照片图库，避免重复生成。" = "Une interruption s’est produite lors de l’enregistrement. Vérifiez Photos avant de générer à nouveau.";
 "保存结果待确认" = "Confirmation de l’enregistrement requise";
@@ -294,6 +295,8 @@
 "去雾" = "Correction du voile";
 "参数或输出路径无效。" = "Paramètres ou chemin de sortie non valides.";
 "参数曲线" = "Courbe paramétrique";
+"参考" = "Référence";
+"参考 · %@" = "Référence · %@";
 "参考图" = "Image de référence";
 "参考图与预览的比例或尺寸不一致，仅可目视比较。" = "La référence et l’aperçu ont des proportions ou dimensions différentes ; seule une comparaison visuelle est possible.";
 "参考图来自同一张原图" = "L’image de référence provient du même original";
@@ -303,6 +306,7 @@
 "参考输出为 sRGB，或已按正确配置转换为 sRGB" = "La sortie de référence est en sRGB ou a été convertie en sRGB avec la configuration correcte";
 "双击名称或轨道恢复默认值。" = "Touchez deux fois le nom ou la piste pour rétablir la valeur par défaut.";
 "反相" = "Inverser";
+"发现 %@ 个损坏快照，已隔离" = "%@ instantanés endommagés isolés";
 "取景已暂停" = "Visée en direct en pause";
 "取样失败，请重试。" = "Échec de l’échantillonnage. Veuillez réessayer.";
 "取样源" = "Source";
@@ -322,6 +326,7 @@
 "可用功能取决于相机当前的连接方式和拍摄模式。" = "Les fonctions disponibles dépendent du mode de connexion et du mode de prise de vue de l’appareil.";
 "可选颜色" = "Correction sélective";
 "史诗自然 · 雾气冷青" = "Nature épique · cyan froid brumeux";
+"同名快照已存在，请使用其他名称。" = "Un instantané portant ce nom existe déjà. Choisissez un autre nom.";
 "同名预设已存在，请使用其他名称。" = "Un préréglage porte déjà ce nom. Utilisez un autre nom.";
 "同步范围" = "Portée de synchronisation";
 "同步调整" = "Synchroniser les réglages";
@@ -333,6 +338,7 @@
 "四面体" = "Tétraédrique";
 "回到迁移前" = "Restaurer les réglages d’origine";
 "圆度" = "Rondeur";
+"在参考视图中对比" = "Comparer dans la vue de référence";
 "在照片上取色并上下拖动" = "Prélevez une couleur dans la photo, puis faites glisser vers le haut ou le bas";
 "在相机上选择单张拍摄，并将原件同时保留在存储卡。手机收到的取景图和缩略图不是原件保存成功的凭据。" = "Sélectionnez la prise de vue unique et conservez les originaux sur la carte mémoire. Les images de visée et miniatures ne confirment pas l’enregistrement des originaux.";
 "在相机打开智能手机连接，查看机身显示的 Wi-Fi 名称和密码。你也可以先在系统 Wi-Fi 设置中连接，再返回继续。" = "Ouvrez Connexion smartphone sur l’appareil et consultez son nom Wi-Fi et son mot de passe. Vous pouvez aussi vous connecter dans les réglages Wi-Fi du système, puis revenir.";
@@ -368,6 +374,7 @@
 "外观名称不能为空或包含控制字符。" = "Le nom du look ne peut pas être vide ni contenir de caractères de contrôle.";
 "外观强度" = "Intensité du look";
 "外观文件损坏或不兼容；需要兼容的 CUBE 或 RLOOK 文件。" = "Le fichier de look est endommagé ou incompatible ; un fichier CUBE ou RLOOK compatible est requis.";
+"外部参考 · %@" = "Référence externe · %@";
 "多点曲线" = "Courbe à points";
 "多点曲线将从直线开始，旧 S 曲线数值会保留。" = "La courbe à points commence par une droite. La valeur de courbe en S est conservée.";
 "多点曲线（%d 个控制点）" = "Courbe à points (%d points)";
@@ -386,8 +393,12 @@
 "密码已复制，仅本机可用，2 分钟后自动清除。" = "Mot de passe copié (appareil local uniquement ; effacé dans 2 minutes).";
 "对准相机「智能手机连接」画面中的二维码" = "Visez le QR code affiché dans « Connexion smartphone » sur l’appareil";
 "对比" = "Comparaison";
+"对比与参考视图" = "Comparaison et vue de référence";
+"对比已保存快照" = "Comparer l’instantané enregistré";
 "对比度" = "Contraste";
+"对比当前文件夹照片" = "Comparer avec une photo du dossier";
 "对比方式" = "Mode de comparaison";
+"对比调整前与调整后" = "Comparer avant et après";
 "对焦区域" = "Zone de mise au point";
 "对焦模式" = "Mode de mise au point";
 "对照参考图（可选）" = "Comparer à une image de référence (facultatif)";
@@ -420,6 +431,7 @@
 "导出长边像素" = "Bord long à l’export (pixels)";
 "导出长边必须为 1-65535 像素。" = "Le bord long doit être compris entre 1 et 65535 pixels.";
 "将以下项目转为独立调整，以保留其他分组的当前效果：%@" = "Les éléments suivants seront convertis en réglages indépendants pour préserver le rendu actuel des autres groupes : %@";
+"将当前调整保存为快照，随时切换或对比。" = "Enregistrez les réglages actuels comme instantané pour basculer ou comparer à tout moment.";
 "将恢复迁移前的全部调整，之后的修改会被替换。" = "Tous les réglages antérieurs à la mise à jour seront restaurés. Les modifications ultérieures seront remplacées.";
 "将按各自调整导出 %@ 张照片。" = "Exporter avec les réglages individuels · Photos : %@";
 "将按每张照片已保存的调整导出。跳过只影响本次导出。" = "Chaque photo utilise ses réglages enregistrés. L’exclusion ne concerne que cette exportation.";
@@ -450,6 +462,7 @@
 "已保存到照片。" = "Enregistré dans Photos.";
 "已保存到相册" = "Enregistrée dans Photos";
 "已保存的原件缺失或已改变，无法打开。" = "L’original enregistré est introuvable ou a changé et ne peut pas être ouvert.";
+"已保存调色快照" = "Instantané enregistré";
 "已允许使用统计；可随时关闭。" = "L’analyse d’utilisation est autorisée. Vous pouvez la désactiver à tout moment.";
 "已到上限" = "Limite maximale atteinte";
 "已到下限" = "Limite minimale atteinte";
@@ -465,6 +478,7 @@
 "已导出 %@ 个渲染型 DNG" = "Fichiers DNG développés exportés : %@";
 "已导出渲染型 DNG。" = "DNG développé exporté.";
 "已展开" = "Développé";
+"已应用调色快照" = "Instantané appliqué";
 "已开启" = "Activé";
 "已忽略旧版 RAW 降噪（FBDD）" = "Réduction du bruit RAW héritée (FBDD) ignorée";
 "已忽略渲染后 RGB 降噪" = "Réduction du bruit RVB post-rendu ignorée";
@@ -519,9 +533,12 @@
 "强度" = "Intensité";
 "强度为 0，其他参数会保留。" = "L’intensité est à 0. Les autres réglages sont conservés.";
 "强明暗对比，深沉冷青暗部，大面积克制黑阶与点睛暖光" = "Contraste marqué, ombres cyan froid profond, noirs maîtrisés et touches de lumière chaude";
+"当前" = "Actif";
 "当前 SDR 调整包含 HDR 暂不支持的工具。请先重置这些工具，再启用 HDR。" = "Les réglages SDR utilisent des outils encore incompatibles avec le HDR. Réinitialisez-les avant d’activer le HDR.";
 "当前为手动对焦（MF），无法选择对焦点。" = "La mise au point manuelle (MF) est active ; impossible de choisir le point de mise au point.";
+"当前存储不支持调色快照。" = "Le stockage actuel ne prend pas en charge les instantanés.";
 "当前拍摄模式下不可调整" = "Non réglable dans le mode de prise de vue actuel";
+"当前文件夹没有其他照片" = "Aucune autre photo dans le dossier actuel";
 "当前显示 SDR 兼容预览。" = "L’aperçu compatible SDR est affiché.";
 "当前构建未配置使用统计，未采集或上报。" = "L’analyse d’utilisation n’est pas configurée dans cette version. Aucune donnée n’est collectée ni transmise.";
 "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。" = "Le mode GPU forcé n’est pas disponible pour cette photo, ce look ou ce mode de traitement. Passez en mode Auto pour revenir en repli.";
@@ -535,6 +552,7 @@
 "当前相机模式不支持远程选择对焦点。" = "Ce mode d’appareil ne prend pas en charge la sélection à distance du point de mise au point.";
 "当前相机模式未提供此功能。" = "Cette fonction est indisponible dans le mode actuel de l’appareil.";
 "当前签名未启用系统自动加入 Wi-Fi，请返回上一页使用系统 Wi-Fi 方式连接。" = "Cette signature ne permet pas de rejoindre le Wi-Fi automatiquement. Revenez à l’écran précédent et utilisez les Réglages Wi-Fi.";
+"当前编辑" = "Édition actuelle";
 "当前蒙版画笔点数已达上限。" = "Nombre maximal de points de pinceau atteint pour ce masque.";
 "当前配方不可用，无法安全重置外观。" = "La recette actuelle est indisponible ; son rendu ne peut donc pas être réinitialisé en toute sécurité.";
 "径向渐变" = "Dégradé radial";
@@ -543,6 +561,11 @@
 "待接收 %d 张。" = "%d photos en attente de réception.";
 "待选择的镜头配置" = "Sélection du profil d’objectif requise";
 "忘记已保存凭据" = "Oublier les identifiants enregistrés";
+"快照 · %@" = "Instantané · %@";
+"快照与当前编辑模式（SDR/HDR）不匹配。" = "L’instantané ne correspond pas au mode d’édition actuel (SDR/HDR).";
+"快照名称" = "Nom de l’instantané";
+"快照操作失败，请重试。" = "Échec de l’opération sur l’instantané. Veuillez réessayer.";
+"快照数据无效。" = "Données d’instantané invalides.";
 "快门" = "Obturateur";
 "恢复上次联机" = "Reprendre la dernière prise de vue connectée";
 "恢复当前照片的全部调整，不改写原始照片。" = "Réinitialiser tous les réglages de la photo actuelle. La photo d’origine ne sera pas modifiée.";
@@ -564,6 +587,7 @@
 "手动连接 Wi-Fi" = "Se connecter manuellement au Wi-Fi";
 "手动选片" = "Sélection manuelle";
 "打开" = "Ouvrir";
+"打开外部参考图…" = "Ouvrir une référence externe…";
 "打开相机智能手机连接，在系统「设置 → 无线局域网」加入相机显示的 Wi-Fi（无互联网属正常情况），再返回点击“已连接，继续”。" = "Ouvrez la connexion smartphone sur l’appareil, rejoignez son réseau dans « Réglages → Wi-Fi » (sans accès Internet est normal), puis revenez toucher « Connecté, continuer ».";
 "打开系统设置" = "Ouvrir les réglages système";
 "打开编辑" = "Ouvrir dans l’éditeur";
@@ -592,6 +616,7 @@
 "按每张调整导出" = "Exporter avec les réglages de chaque photo";
 "按每张调整导出…" = "Exporter avec les réglages de chaque photo…";
 "损坏的外观" = "Look endommagé";
+"损坏的快照" = "Instantané endommagé";
 "损坏的预设" = "Préréglage endommagé";
 "授权核对相册中的保存结果" = "Autoriser l’accès pour vérifier les résultats enregistrés dans Photos";
 "授权状态" = "État de la licence";
@@ -674,6 +699,7 @@
 "无法写入输出目录，请检查访问权限和剩余空间。" = "Impossible d’écrire dans le dossier de sortie. Vérifiez les autorisations d’accès et l’espace disponible.";
 "无法创建新的预设标识，请重试。" = "Impossible de créer un nouvel identifiant de préréglage. Réessayez.";
 "无法加入最近打开：%@" = "Impossible d’ajouter aux photos récentes : %@";
+"无法加载参考图像" = "Impossible de charger l’image de référence";
 "无法取得 RAW 原片，请在系统设置中授权访问这张照片后重试。" = "Impossible de récupérer le RAW original. Autorisez l’accès à cette photo dans les réglages système, puis réessayez.";
 "无法在本机安全保存授权码，请稍后重试。" = "Impossible d’enregistrer la clé de licence de façon sécurisée sur cet appareil. Réessayez plus tard.";
 "无法导出诊断包。" = "Impossible d’exporter l’archive de diagnostic.";
@@ -697,6 +723,7 @@
 "无法读取已保存的调整，原有记录未被覆盖。" = "Impossible de lire les réglages enregistrés ; l’enregistrement existant n’a pas été remplacé.";
 "无法读取或写入文件，请检查路径和访问权限。" = "Impossible de lire ou d’écrire le fichier. Vérifiez le chemin et les autorisations d’accès.";
 "无法读取最近打开的照片，原有记录未被覆盖。" = "Impossible de lire les photos récentes. Les entrées existantes n’ont pas été écrasées.";
+"无法读取此快照，已跳过应用" = "Instantané illisible ; application ignorée.";
 "无法读取此条目，原文已保留" = "Cette entrée n'a pas pu être lue ; le texte d'origine est conservé.";
 "无法读取照片，请检查文件和访问权限。" = "Impossible de lire la photo. Vérifiez le fichier et les autorisations d’accès.";
 "无法读取相机 Wi-Fi 信息，请手动连接。" = "Impossible de lire les informations Wi-Fi de l’appareil. Connectez-vous manuellement.";
@@ -730,6 +757,7 @@
 "智能助手" = "Assistant intelligent";
 "暂停联机" = "Mettre la prise de vue connectée en pause";
 "暂无可导出的错误日志。" = "Aucun journal des erreurs à exporter.";
+"暂无快照" = "Aucun instantané";
 "暂无编辑历史。" = "Aucun historique de modification.";
 "暖调日系 · 漫射金光" = "Style japonais chaud · lumière dorée diffuse";
 "暖金光影 · 质感人像" = "Lumière dorée chaude · portrait texturé";
@@ -770,6 +798,7 @@
 "未处理" = "Non traité";
 "未应用 LUT" = "LUT non appliquée";
 "未找到机身或传感器尺寸信息" = "Informations du boîtier ou du capteur manquantes";
+"未找到此快照，可能已被删除。" = "Instantané introuvable. Il a peut-être été supprimé.";
 "未找到胶片 LUT" = "Aucun LUT de film trouvé";
 "未找到镜头" = "Aucun objectif trouvé";
 "未编辑" = "Non modifiée";
@@ -858,6 +887,7 @@
 "此像素不可取样。" = "Ce pixel ne peut pas être échantillonné.";
 "此外观已不在外观库中。" = "Ce look n'est plus dans la bibliothèque de looks.";
 "此外观无法读取，可能已损坏或来自不兼容版本。" = "Ce look ne peut pas être lu. Il est peut-être endommagé ou provient d’une version incompatible.";
+"此快照已损坏并被隔离，无法应用。" = "Cet instantané est endommagé et isolé ; il ne peut pas être appliqué.";
 "此授权码不支持当前主版本。" = "Cette clé ne couvre pas la version majeure actuelle.";
 "此授权码已过期。" = "Cette clé de licence a expiré.";
 "此操作只恢复%@组内的调整，其他分组保持不变。" = "Seuls les réglages du groupe %@ seront réinitialisés. Les autres groupes resteront inchangés.";
@@ -1182,6 +1212,7 @@
 "请至少选择一张照片。" = "Veuillez sélectionner au moins une photo.";
 "请输入 1–65535 之间的像素数" = "Entrez un nombre de pixels compris entre 1 et 65 535";
 "请输入不同的预设名称。" = "Saisissez un autre nom pour le préréglage.";
+"请输入快照名称。" = "Veuillez saisir un nom d’instantané.";
 "请输入相机显示的 Wi-Fi 名称和密码。" = "Saisissez le nom Wi-Fi et le mot de passe affichés par l’appareil.";
 "请输入预设名称。" = "Saisissez un nom pour le préréglage.";
 "请选择" = "Choisir…";
@@ -1202,6 +1233,7 @@
 "调整记录已恢复，请重试保存。" = "Les réglages enregistrés sont à nouveau disponibles. Réessayez d’enregistrer.";
 "调整记录暂不可用，请稍后重试。" = "Les réglages enregistrés sont temporairement indisponibles. Réessayez plus tard.";
 "调整轴" = "Axe de réglage";
+"调色快照" = "Instantanés de retouche";
 "负片非对称" = "Négatif asymétrique";
 "赛博朋克 · 极致反差" = "Cyberpunk · contraste extrême";
 "跟随系统" = "Suivre le système";
@@ -1240,6 +1272,7 @@
 "连接相机以导入" = "Connecter pour importer";
 "连接相机以拍摄" = "Connecter pour photographier";
 "连接遇到问题" = "Problème de connexion";
+"退出参考视图" = "Quitter la vue de référence";
 "退出目标调整" = "Quitter le réglage ciblé";
 "退出纯预览" = "Quitter l’aperçu immersif";
 "适合窗口" = "Ajuster à la fenêtre";
@@ -1248,6 +1281,7 @@
 "选择" = "Sélectionner";
 "选择一张照片即可比较方案；也可以展开高级设置手动配置。" = "Choisissez une photo pour comparer les options, ou ouvrez les réglages avancés pour les configurer manuellement.";
 "选择参考图" = "Choisir une image de référence";
+"选择外部参考图像" = "Choisir une image de référence externe";
 "选择曲线文件…" = "Choisir le fichier de courbe…";
 "选择此组" = "Sélectionner ce groupe";
 "选择照片…" = "Sélectionner des photos…";

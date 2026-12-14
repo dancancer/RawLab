@@ -352,6 +352,11 @@
       "kind": "local_native_targeted",
       "note": "Local targeted native rendering/export harness."
     },
+    "RawLabMac/tests/snapshot-reference.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
     "RawLabMac/tests/sparkle-bundle.sh": {
       "platform": "macos",
       "kind": "local_targeted",

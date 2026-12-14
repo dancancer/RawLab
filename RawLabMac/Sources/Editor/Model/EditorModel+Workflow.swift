@@ -855,12 +855,14 @@ extension EditorModel {
         do { info=try probeHDRSource(url, { sdrFallback = true }) }
         catch {
             DiagnosticCenter.appErrorDiagnostics.record(error as NSError, operation: .photoImport, stage: "probeHDR", context: openContext)
+            clearReferenceView(evictCache: true)
             self.error=error.localizedDescription; return
         }
         var candidate: Adjustments
         do { candidate = try restoredRecord.state?.settings ?? RenderEngine.defaultSettings(for: url, sourceIsHDR: info != nil) }
         catch {
             DiagnosticCenter.appErrorDiagnostics.record(error as NSError, operation: .photoImport, stage: "defaultSettings", context: openContext)
+            clearReferenceView(evictCache: true)
             self.error=error.localizedDescription; return
         }
         if sdrFallback { candidate.hdr?.mode = .sdr }
@@ -868,6 +870,7 @@ extension EditorModel {
         // 仅已保存 HDR 编辑态时同步探测以校验 ProRAW 解码版本与进入 HDR 打开分支。
         var cameraHDR = (info == nil && candidate.isHDREditing) ? try? probeCameraRAWSource(url, candidate.processing.core) : nil
         guard !candidate.isHDREditing || info != nil || cameraHDR != nil else {
+            clearReferenceView(evictCache: true)
             self.error=L10n.text("此照片没有可编辑的 HDR 增益图。")
             return
         }
@@ -877,14 +880,16 @@ extension EditorModel {
             } catch HDRSettings.ModeError.invalidSettings {
                 let message = HDRSettings.ModeError.invalidSettings.localizedDescription
                 guard let cleared = recoverUnusableRecordOnOpen(url, message: message, session: session) else {
+                    clearReferenceView(evictCache: true)
                     return
                 }
                 restoredRecord = cleared
                 do { candidate = try RenderEngine.defaultSettings(for: url, sourceIsHDR: info != nil) }
-                catch { self.error = error.localizedDescription; return }
+                catch { clearReferenceView(evictCache: true); self.error = error.localizedDescription; return }
                 if sdrFallback { candidate.hdr?.mode = .sdr }
                 cameraHDR = (info == nil && candidate.isHDREditing) ? try? probeCameraRAWSource(url, candidate.processing.core) : nil
             } catch {
+                clearReferenceView(evictCache: true)
                 self.error = error.localizedDescription
                 return
             }
@@ -924,7 +929,9 @@ extension EditorModel {
                 } catch {
                     DispatchQueue.main.async {
                         guard self.pendingOpenID==opening else { return }
-                        self.importing=false; self.error=error.localizedDescription
+                        self.importing=false
+                        self.clearReferenceView(evictCache: true)
+                        self.error=error.localizedDescription
                     }
                 }
             }
@@ -1038,6 +1045,7 @@ extension EditorModel {
             schedule(immediate: true)
         }
         if settings.isHDREditing { error = settings.hdr?.missingResourceMessage }
+        reloadEditSnapshots()
         startProcessingMigrationIfNeeded()
     }
 

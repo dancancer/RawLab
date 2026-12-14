@@ -197,6 +197,7 @@
 "保存失败，请重试。" = "Save Failed. Try Again.";
 "保存当前照片" = "Save Current Photo";
 "保存当前调整为预设…" = "Save Current Adjustments as Preset…";
+"保存快照" = "Save Snapshot";
 "保存所选调整，之后可应用到其他照片。" = "Save selected adjustments to apply them to other photos later.";
 "保存时发生中断，请先核对照片图库，避免重复生成。" = "An interruption occurred while saving. Check Photos before generating again.";
 "保存结果待确认" = "Save Result Needs Confirmation";
@@ -294,6 +295,8 @@
 "去雾" = "Dehaze";
 "参数或输出路径无效。" = "Invalid parameters or output path.";
 "参数曲线" = "Parametric Curve";
+"参考" = "Reference";
+"参考 · %@" = "Reference · %@";
 "参考图" = "Reference image";
 "参考图与预览的比例或尺寸不一致，仅可目视比较。" = "The reference and preview have different proportions or dimensions; visual comparison only.";
 "参考图来自同一张原图" = "Reference image comes from the same original";
@@ -303,6 +306,7 @@
 "参考输出为 sRGB，或已按正确配置转换为 sRGB" = "Reference output is sRGB or was converted to sRGB with the correct settings";
 "双击名称或轨道恢复默认值。" = "Double-tap the name or track to restore the default.";
 "反相" = "Invert";
+"发现 %@ 个损坏快照，已隔离" = "%@ damaged snapshots isolated";
 "取景已暂停" = "Live view paused";
 "取样失败，请重试。" = "Sampling failed. Please try again.";
 "取样源" = "Source";
@@ -322,6 +326,7 @@
 "可用功能取决于相机当前的连接方式和拍摄模式。" = "Available features depend on the camera’s current connection method and shooting mode.";
 "可选颜色" = "Selective Color";
 "史诗自然 · 雾气冷青" = "Epic nature · misty cool cyan";
+"同名快照已存在，请使用其他名称。" = "A snapshot with this name already exists. Use another name.";
 "同名预设已存在，请使用其他名称。" = "A preset with this name already exists. Use another name.";
 "同步范围" = "Sync scope";
 "同步调整" = "Sync adjustments";
@@ -333,6 +338,7 @@
 "四面体" = "Tetrahedral";
 "回到迁移前" = "Restore original settings";
 "圆度" = "Roundness";
+"在参考视图中对比" = "Compare in Reference View";
 "在照片上取色并上下拖动" = "Sample the photo and drag up or down";
 "在相机上选择单张拍摄，并将原件同时保留在存储卡。手机收到的取景图和缩略图不是原件保存成功的凭据。" = "Select single shooting on the camera and keep originals on its memory card. Live-view images and thumbnails do not confirm that originals were saved.";
 "在相机打开智能手机连接，查看机身显示的 Wi-Fi 名称和密码。你也可以先在系统 Wi-Fi 设置中连接，再返回继续。" = "Open Smartphone Connection on the camera and check its Wi-Fi name and password. You can also connect in system Wi-Fi settings, then return to continue.";
@@ -368,6 +374,7 @@
 "外观名称不能为空或包含控制字符。" = "The look name cannot be empty or contain control characters.";
 "外观强度" = "Look Strength";
 "外观文件损坏或不兼容；需要兼容的 CUBE 或 RLOOK 文件。" = "The look file is damaged or incompatible; a compatible CUBE or RLOOK file is required.";
+"外部参考 · %@" = "External Reference · %@";
 "多点曲线" = "Point curve";
 "多点曲线将从直线开始，旧 S 曲线数值会保留。" = "The point curve starts as a straight line. Your S-curve value is retained.";
 "多点曲线（%d 个控制点）" = "Point curve (%d points)";
@@ -386,8 +393,12 @@
 "密码已复制，仅本机可用，2 分钟后自动清除。" = "Password copied (local device only; clears in 2 minutes).";
 "对准相机「智能手机连接」画面中的二维码" = "Point at the QR code on the camera’s Smartphone Connection screen";
 "对比" = "Comparison";
+"对比与参考视图" = "Compare & Reference View";
+"对比已保存快照" = "Compare Saved Snapshot";
 "对比度" = "Contrast";
+"对比当前文件夹照片" = "Compare Folder Photo";
 "对比方式" = "Comparison mode";
+"对比调整前与调整后" = "Compare Before & After";
 "对焦区域" = "Focus area";
 "对焦模式" = "Focus mode";
 "对照参考图（可选）" = "Compare with a reference image (optional)";
@@ -420,6 +431,7 @@
 "导出长边像素" = "Export Long Edge (Pixels)";
 "导出长边必须为 1-65535 像素。" = "The long edge must be 1-65535 pixels.";
 "将以下项目转为独立调整，以保留其他分组的当前效果：%@" = "The following will become independent adjustments to preserve the current appearance of other groups: %@";
+"将当前调整保存为快照，随时切换或对比。" = "Save current adjustments as a snapshot to switch or compare anytime.";
 "将恢复迁移前的全部调整，之后的修改会被替换。" = "All settings from before the update will be restored. Later changes will be replaced.";
 "将按各自调整导出 %@ 张照片。" = "Export with individual adjustments · Photos: %@";
 "将按每张照片已保存的调整导出。跳过只影响本次导出。" = "Each photo uses its saved adjustments. Skipping only affects this export.";
@@ -450,6 +462,7 @@
 "已保存到照片。" = "Saved to Photos.";
 "已保存到相册" = "Saved to Photos";
 "已保存的原件缺失或已改变，无法打开。" = "The saved original is missing or has changed and cannot be opened.";
+"已保存调色快照" = "Saved Edit Snapshot";
 "已允许使用统计；可随时关闭。" = "Usage analytics is allowed; you can turn it off at any time.";
 "已到上限" = "Maximum Reached";
 "已到下限" = "Minimum Reached";
@@ -465,6 +478,7 @@
 "已导出 %@ 个渲染型 DNG" = "Rendered DNG Files Exported: %@";
 "已导出渲染型 DNG。" = "Rendered DNG Exported.";
 "已展开" = "Expanded";
+"已应用调色快照" = "Applied Edit Snapshot";
 "已开启" = "On";
 "已忽略旧版 RAW 降噪（FBDD）" = "Legacy RAW denoise (FBDD) ignored";
 "已忽略渲染后 RGB 降噪" = "Post-render RGB denoise ignored";
@@ -519,9 +533,12 @@
 "强度" = "Intensity";
 "强度为 0，其他参数会保留。" = "Intensity is 0. Other settings are retained.";
 "强明暗对比，深沉冷青暗部，大面积克制黑阶与点睛暖光" = "Strong light-dark contrast, deep cool-cyan shadows, restrained blacks and warm accent light";
+"当前" = "Active";
 "当前 SDR 调整包含 HDR 暂不支持的工具。请先重置这些工具，再启用 HDR。" = "The SDR edits use tools that HDR does not support yet. Reset those tools before enabling HDR.";
 "当前为手动对焦（MF），无法选择对焦点。" = "Manual focus (MF) is active; tap to focus is unavailable.";
+"当前存储不支持调色快照。" = "Current store does not support edit snapshots.";
 "当前拍摄模式下不可调整" = "Cannot adjust in the current shooting mode";
+"当前文件夹没有其他照片" = "No other photos in current folder";
 "当前显示 SDR 兼容预览。" = "Showing the SDR-compatible preview.";
 "当前构建未配置使用统计，未采集或上报。" = "Usage analytics is not configured in this build; nothing is collected or reported.";
 "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。" = "Force GPU is unavailable for this photo, look, or processing mode. Switch to Auto to fall back.";
@@ -535,6 +552,7 @@
 "当前相机模式不支持远程选择对焦点。" = "This camera mode does not support remote focus point selection.";
 "当前相机模式未提供此功能。" = "This feature is unavailable in the current camera mode.";
 "当前签名未启用系统自动加入 Wi-Fi，请返回上一页使用系统 Wi-Fi 方式连接。" = "This build signing cannot auto-join Wi-Fi. Go back and connect using System Wi-Fi.";
+"当前编辑" = "Current Edit";
 "当前蒙版画笔点数已达上限。" = "Maximum brush points reached for this mask.";
 "当前配方不可用，无法安全重置外观。" = "The current recipe is unavailable, so its look cannot be reset safely.";
 "径向渐变" = "Radial Gradient";
@@ -543,6 +561,11 @@
 "待接收 %d 张。" = "%d photos waiting to be received.";
 "待选择的镜头配置" = "Lens profile selection required";
 "忘记已保存凭据" = "Forget saved credentials";
+"快照 · %@" = "Snapshot · %@";
+"快照与当前编辑模式（SDR/HDR）不匹配。" = "Snapshot does not match current edit mode (SDR/HDR).";
+"快照名称" = "Snapshot Name";
+"快照操作失败，请重试。" = "Snapshot operation failed. Please try again.";
+"快照数据无效。" = "Invalid snapshot payload.";
 "快门" = "Shutter";
 "恢复上次联机" = "Resume last tethering";
 "恢复当前照片的全部调整，不改写原始照片。" = "Reset all adjustments for the current photo. The original photo will not be modified.";
@@ -564,6 +587,7 @@
 "手动连接 Wi-Fi" = "Connect to Wi-Fi manually";
 "手动选片" = "Manual selection";
 "打开" = "Open";
+"打开外部参考图…" = "Open External Reference…";
 "打开相机智能手机连接，在系统「设置 → 无线局域网」加入相机显示的 Wi-Fi（无互联网属正常情况），再返回点击“已连接，继续”。" = "Open Smartphone Connection on the camera, join its Wi-Fi in “Settings → Wi-Fi” (no internet is normal), then return and tap “Connected, continue”.";
 "打开系统设置" = "Open System Settings";
 "打开编辑" = "Open in editor";
@@ -592,6 +616,7 @@
 "按每张调整导出" = "Export with each photo’s adjustments";
 "按每张调整导出…" = "Export with each photo’s adjustments…";
 "损坏的外观" = "Damaged look";
+"损坏的快照" = "Damaged Snapshot";
 "损坏的预设" = "Damaged preset";
 "授权核对相册中的保存结果" = "Authorize Access to Verify Saved Results in Photos";
 "授权状态" = "License Status";
@@ -674,6 +699,7 @@
 "无法写入输出目录，请检查访问权限和剩余空间。" = "Unable to write to the output folder. Check access permissions and free space.";
 "无法创建新的预设标识，请重试。" = "Could not create a new preset identifier. Try again.";
 "无法加入最近打开：%@" = "Could not add to recently opened: %@";
+"无法加载参考图像" = "Unable to Load Reference Image";
 "无法取得 RAW 原片，请在系统设置中授权访问这张照片后重试。" = "Unable to Retrieve the Original RAW. Authorize Access to This Photo in System Settings, Then Try Again.";
 "无法在本机安全保存授权码，请稍后重试。" = "Couldn't store the license code securely on this device. Try again later.";
 "无法导出诊断包。" = "Could not export the diagnostic package.";
@@ -697,6 +723,7 @@
 "无法读取已保存的调整，原有记录未被覆盖。" = "Unable to Read Saved Adjustments; Existing Record Was Not Overwritten.";
 "无法读取或写入文件，请检查路径和访问权限。" = "Unable to read or write the file. Check the path and access permissions.";
 "无法读取最近打开的照片，原有记录未被覆盖。" = "Recently opened photos could not be read. Existing records have not been overwritten.";
+"无法读取此快照，已跳过应用" = "Unreadable snapshot; skipped applying.";
 "无法读取此条目，原文已保留" = "This entry could not be read; the original text is preserved.";
 "无法读取照片，请检查文件和访问权限。" = "Unable to read the photo. Check the file and access permissions.";
 "无法读取相机 Wi-Fi 信息，请手动连接。" = "Unable to read the camera’s Wi-Fi information. Connect manually.";
@@ -730,6 +757,7 @@
 "智能助手" = "Smart Assistant";
 "暂停联机" = "Pause tethering";
 "暂无可导出的错误日志。" = "There is no error log to export.";
+"暂无快照" = "No Snapshots";
 "暂无编辑历史。" = "No edit history yet.";
 "暖调日系 · 漫射金光" = "Warm Japanese · diffused golden light";
 "暖金光影 · 质感人像" = "Warm golden light · textured portrait";
@@ -770,6 +798,7 @@
 "未处理" = "Not Processed";
 "未应用 LUT" = "LUT not applied";
 "未找到机身或传感器尺寸信息" = "Camera or Sensor Size Information Missing";
+"未找到此快照，可能已被删除。" = "Snapshot not found. It may have been deleted.";
 "未找到胶片 LUT" = "No Film LUTs Found";
 "未找到镜头" = "No Lenses Found";
 "未编辑" = "Unedited";
@@ -858,6 +887,7 @@
 "此像素不可取样。" = "This pixel cannot be sampled.";
 "此外观已不在外观库中。" = "This look is no longer in the look library.";
 "此外观无法读取，可能已损坏或来自不兼容版本。" = "This look cannot be read. It may be damaged or from an incompatible version.";
+"此快照已损坏并被隔离，无法应用。" = "This snapshot is damaged and isolated, so it cannot be applied.";
 "此授权码不支持当前主版本。" = "This license key does not cover the current major version.";
 "此授权码已过期。" = "This license key has expired.";
 "此操作只恢复%@组内的调整，其他分组保持不变。" = "Only adjustments in the %@ group will be reset. Other groups will stay unchanged.";
@@ -1182,6 +1212,7 @@
 "请至少选择一张照片。" = "Please select at least one photo.";
 "请输入 1–65535 之间的像素数" = "Enter a pixel count from 1 to 65,535";
 "请输入不同的预设名称。" = "Enter a different preset name.";
+"请输入快照名称。" = "Please enter a snapshot name.";
 "请输入相机显示的 Wi-Fi 名称和密码。" = "Enter the Wi-Fi name and password shown on the camera.";
 "请输入预设名称。" = "Enter a preset name.";
 "请选择" = "Choose…";
@@ -1202,6 +1233,7 @@
 "调整记录已恢复，请重试保存。" = "Adjustment records are available again. Retry saving.";
 "调整记录暂不可用，请稍后重试。" = "Adjustment records are temporarily unavailable. Try again later.";
 "调整轴" = "Adjustment axis";
+"调色快照" = "Edit Snapshots";
 "负片非对称" = "Negative Asymmetric";
 "赛博朋克 · 极致反差" = "Cyberpunk · extreme contrast";
 "跟随系统" = "Follow system";
@@ -1240,6 +1272,7 @@
 "连接相机以导入" = "Connect to import";
 "连接相机以拍摄" = "Connect to shoot";
 "连接遇到问题" = "Trouble connecting";
+"退出参考视图" = "Exit Reference View";
 "退出目标调整" = "Exit target adjustment";
 "退出纯预览" = "Exit immersive preview";
 "适合窗口" = "Fit to window";
@@ -1248,6 +1281,7 @@
 "选择" = "Select";
 "选择一张照片即可比较方案；也可以展开高级设置手动配置。" = "Choose a photo to compare the options, or expand Advanced settings to configure them manually.";
 "选择参考图" = "Choose reference image";
+"选择外部参考图像" = "Choose External Reference Image";
 "选择曲线文件…" = "Choose curve file…";
 "选择此组" = "Select Group";
 "选择照片…" = "Select Photos…";
