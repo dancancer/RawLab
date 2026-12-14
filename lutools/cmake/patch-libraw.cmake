@@ -1726,3 +1726,220 @@ void LibRaw::blend_highlights()
   RUN_CALLBACK(LIBRAW_PROGRESS_HIGHLIGHTS, 1, 2);
 }
 ]=])
+
+# Preprocessing: partition copy_bayer by output row so half-size (IO.shrink != 0)
+# X-Trans rows sharing an output pixel execute in exact single-threaded order,
+# serialize copy_fuji_uncropped when shrunk, and route both through the shared pool.
+set(raw2img src/preprocessing/raw2image.cpp)
+replace_libraw(${raw2img}
+    "#include \"../../internal/libraw_cxx_defs.h\""
+    "#include \"../../internal/libraw_cxx_defs.h\"\n#include <atomic>\n#include \"../demosaic/rawlab_libraw_parallel.inc\"")
+replace_libraw(${raw2img} [=[
+void LibRaw::copy_fuji_uncropped(unsigned short cblack[4],
+                                 unsigned short *dmaxp)
+{
+#if defined(LIBRAW_USE_OPENMP)
+#pragma omp parallel for schedule(dynamic) default(none) firstprivate(cblack) shared(dmaxp)
+#endif
+  for (int row = 0; row < int(S.raw_height) - int(S.top_margin) * 2; row++)
+  {
+    int col;
+    unsigned short ldmax = 0;
+    for (col = 0;
+         col < IO.fuji_width << int(!libraw_internal_data.unpacker_data.fuji_layout)
+         && col + int(S.left_margin) < int(S.raw_width);
+         col++)
+    {
+      unsigned r, c;
+      if (libraw_internal_data.unpacker_data.fuji_layout)
+      {
+        r = IO.fuji_width - 1 - col + (row >> 1);
+        c = col + ((row + 1) >> 1);
+      }
+      else
+      {
+        r = IO.fuji_width - 1 + row - (col >> 1);
+        c = row + ((col + 1) >> 1);
+      }
+      if (r < S.height && c < S.width)
+      {
+        unsigned short val =
+            imgdata.rawdata.raw_image[(row + S.top_margin) * S.raw_pitch / 2 +
+                                      (col + S.left_margin)];
+        int cc = FC(r, c);
+        if (val > cblack[cc])
+        {
+          val -= cblack[cc];
+          if (val > ldmax)
+            ldmax = val;
+        }
+        else
+          val = 0;
+        imgdata.image[((r) >> IO.shrink) * S.iwidth + ((c) >> IO.shrink)][cc] =
+            val;
+      }
+    }
+#if defined(LIBRAW_USE_OPENMP)
+#pragma omp critical(dataupdate)
+#endif
+    {
+      if (*dmaxp < ldmax)
+        *dmaxp = ldmax;
+    }
+  }
+}
+]=] [=[
+void LibRaw::copy_fuji_uncropped(unsigned short cblack[4],
+                                 unsigned short *dmaxp)
+{
+  const int row_count = int(S.raw_height) - int(S.top_margin) * 2;
+  if (row_count <= 0)
+    return;
+  std::atomic<unsigned int> shared_dmax{*dmaxp};
+  const auto update_dmax = [&](unsigned short ldmax) {
+    unsigned int prev = shared_dmax.load(std::memory_order_relaxed);
+    while (ldmax > prev &&
+           !shared_dmax.compare_exchange_weak(
+               prev, static_cast<unsigned int>(ldmax),
+               std::memory_order_relaxed, std::memory_order_relaxed))
+    {
+    }
+  };
+  const auto process_row = [&](int row) {
+    unsigned short ldmax = 0;
+    for (int col = 0;
+         col < IO.fuji_width << int(!libraw_internal_data.unpacker_data.fuji_layout)
+         && col + int(S.left_margin) < int(S.raw_width);
+         col++)
+    {
+      unsigned r, c;
+      if (libraw_internal_data.unpacker_data.fuji_layout)
+      {
+        r = IO.fuji_width - 1 - col + (row >> 1);
+        c = col + ((row + 1) >> 1);
+      }
+      else
+      {
+        r = IO.fuji_width - 1 + row - (col >> 1);
+        c = row + ((col + 1) >> 1);
+      }
+      if (r < S.height && c < S.width)
+      {
+        unsigned short val =
+            imgdata.rawdata.raw_image[(row + S.top_margin) * S.raw_pitch / 2 +
+                                      (col + S.left_margin)];
+        int cc = FC(r, c);
+        if (val > cblack[cc])
+        {
+          val -= cblack[cc];
+          if (val > ldmax)
+            ldmax = val;
+        }
+        else
+          val = 0;
+        imgdata.image[size_t((r) >> IO.shrink) * S.iwidth + ((c) >> IO.shrink)][cc] =
+            val;
+      }
+    }
+    if (ldmax > 0)
+      update_dmax(ldmax);
+  };
+  if (IO.shrink != 0)
+  {
+    for (int row = 0; row < row_count; ++row)
+      process_row(row);
+  }
+  else
+  {
+    rawlab_libraw_parallel_for_each(row_count, [&](int row) { process_row(row); });
+  }
+  *dmaxp = static_cast<unsigned short>(shared_dmax.load(std::memory_order_relaxed));
+}
+]=])
+replace_libraw(${raw2img} [=[
+void LibRaw::copy_bayer(unsigned short cblack[4], unsigned short *dmaxp)
+{
+  // Both cropped and uncropped
+  int maxHeight = MIN(int(S.height),int(S.raw_height)-int(S.top_margin));
+#if defined(LIBRAW_USE_OPENMP)
+#pragma omp parallel for schedule(dynamic) default(none) shared(dmaxp) firstprivate(cblack, maxHeight)
+#endif
+  for (int row = 0; row < maxHeight ; row++)
+  {
+    int col;
+    unsigned short ldmax = 0;
+    for (col = 0; col < S.width && col + S.left_margin < S.raw_width; col++)
+    {
+      unsigned short val =
+          imgdata.rawdata.raw_image[(row + S.top_margin) * S.raw_pitch / 2 +
+                                    (col + S.left_margin)];
+      int cc = fcol(row, col);
+      if (val > cblack[cc])
+      {
+        val -= cblack[cc];
+        if (val > ldmax)
+          ldmax = val;
+      }
+      else
+        val = 0;
+      imgdata.image[((row) >> IO.shrink) * S.iwidth + ((col) >> IO.shrink)][cc] = val;
+    }
+#if defined(LIBRAW_USE_OPENMP)
+#pragma omp critical(dataupdate)
+#endif
+    {
+      if (*dmaxp < ldmax)
+        *dmaxp = ldmax;
+    }
+  }
+}
+]=] [=[
+void LibRaw::copy_bayer(unsigned short cblack[4], unsigned short *dmaxp)
+{
+  // Both cropped and uncropped.
+  // Partition by output row so half-size (IO.shrink != 0) X-Trans rows that map
+  // to the same imgdata.image row execute sequentially with exact single-thread order.
+  const int maxHeight = MIN(int(S.height), int(S.raw_height) - int(S.top_margin));
+  if (maxHeight <= 0)
+    return;
+  const int shrink = static_cast<int>(IO.shrink);
+  const int row_step = 1 << shrink;
+  const int out_rows = (maxHeight + row_step - 1) >> shrink;
+  std::atomic<unsigned int> shared_dmax{*dmaxp};
+  rawlab_libraw_parallel_for_each(out_rows, [&](int out_row) {
+    const int row_start = out_row << shrink;
+    const int row_end = MIN(row_start + row_step, maxHeight);
+    unsigned short ldmax = 0;
+    for (int row = row_start; row < row_end; ++row)
+    {
+      for (int col = 0; col < S.width && col + S.left_margin < S.raw_width; col++)
+      {
+        unsigned short val =
+            imgdata.rawdata.raw_image[(row + S.top_margin) * S.raw_pitch / 2 +
+                                      (col + S.left_margin)];
+        int cc = fcol(row, col);
+        if (val > cblack[cc])
+        {
+          val -= cblack[cc];
+          if (val > ldmax)
+            ldmax = val;
+        }
+        else
+          val = 0;
+        imgdata.image[size_t(out_row) * S.iwidth + ((col) >> shrink)][cc] = val;
+      }
+    }
+    if (ldmax > 0)
+    {
+      unsigned int prev = shared_dmax.load(std::memory_order_relaxed);
+      while (ldmax > prev &&
+             !shared_dmax.compare_exchange_weak(
+                 prev, static_cast<unsigned int>(ldmax),
+                 std::memory_order_relaxed, std::memory_order_relaxed))
+      {
+      }
+    }
+  });
+  *dmaxp = static_cast<unsigned short>(shared_dmax.load(std::memory_order_relaxed));
+}
+]=])
