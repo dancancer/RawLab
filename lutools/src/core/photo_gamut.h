@@ -1,8 +1,11 @@
 #pragma once
 
+#include "core/icc_profiles.h"
 #include "sony2fuji/common.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 
 namespace sony2fuji {
 
@@ -283,6 +286,227 @@ inline RGB preEncodeGamutMap(const RGB& p, TargetGamut gamut = TargetGamut::sRGB
         return v >= 1.0f ? 1.0f : v;
     };
     return RGB(clamp01(p.r), clamp01(p.g), clamp01(p.b));
+}
+
+inline TargetGamut targetGamutFromExportColorSpace(ExportColorSpace cs) noexcept {
+    switch (cs) {
+        case ExportColorSpace::DisplayP3: return TargetGamut::DisplayP3;
+        case ExportColorSpace::AdobeRGB: return TargetGamut::AdobeRGB;
+        case ExportColorSpace::ProPhotoRGB: return TargetGamut::ProPhotoRGB;
+        case ExportColorSpace::sRGB:
+        default:
+            return TargetGamut::sRGB;
+    }
+}
+
+inline ExportColorSpace exportColorSpaceFromTargetGamut(TargetGamut gamut) noexcept {
+    switch (gamut) {
+        case TargetGamut::DisplayP3: return ExportColorSpace::DisplayP3;
+        case TargetGamut::AdobeRGB: return ExportColorSpace::AdobeRGB;
+        case TargetGamut::ProPhotoRGB: return ExportColorSpace::ProPhotoRGB;
+        case TargetGamut::sRGB:
+        default:
+            return ExportColorSpace::sRGB;
+    }
+}
+
+using GamutMat3 = std::array<std::array<float, 3>, 3>;
+
+inline const GamutMat3& srgbToTargetMatrix(TargetGamut gamut) noexcept {
+    static constexpr GamutMat3 kSrgb{{
+        {1.0f, 0.0f, 0.0f},
+        {0.0f, 1.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f}
+    }};
+    static constexpr GamutMat3 kDisplayP3{{
+        {0.822594106f, 0.177525222f, -0.000119479f},
+        {0.033199582f, 0.966767907f, 0.000032819f},
+        {0.017089067f, 0.072411507f, 0.910499394f}
+    }};
+    static constexpr GamutMat3 kAdobeRgb{{
+        {0.715162575f, 0.284837186f, 0.0f},
+        {0.0f, 1.0f, 0.0f},
+        {0.0f, 0.041170489f, 0.958829522f}
+    }};
+    // Bradford D65 -> D50 adapted ROMM / ProPhoto RGB
+    static constexpr GamutMat3 kProPhotoRgb{{
+        {0.529345930f, 0.330072820f, 0.140581265f},
+        {0.098374397f, 0.873461008f, 0.028164698f},
+        {0.016883194f, 0.117672488f, 0.865444303f}
+    }};
+    switch (gamut) {
+        case TargetGamut::DisplayP3: return kDisplayP3;
+        case TargetGamut::AdobeRGB: return kAdobeRgb;
+        case TargetGamut::ProPhotoRGB: return kProPhotoRgb;
+        case TargetGamut::sRGB:
+        default:
+            return kSrgb;
+    }
+}
+
+inline const GamutMat3& targetToSrgbMatrix(TargetGamut gamut) noexcept {
+    static constexpr GamutMat3 kSrgb{{
+        {1.0f, 0.0f, 0.0f},
+        {0.0f, 1.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f}
+    }};
+    static constexpr GamutMat3 kDisplayP3{{
+        {1.224740028f, -0.224908710f, 0.000168768f},
+        {-0.042057820f, 1.042100787f, -0.000043081f},
+        {-0.019642184f, -0.078656398f, 1.098298669f}
+    }};
+    static constexpr GamutMat3 kAdobeRgb{{
+        {1.398283362f, -0.398283184f, 0.0f},
+        {0.0f, 1.0f, 0.0f},
+        {0.0f, -0.042938285f, 1.042938232f}
+    }};
+    static constexpr GamutMat3 kProPhotoRgb{{
+        {2.034076452f, -0.727334321f, -0.306741774f},
+        {-0.228813529f, 1.231730223f, -0.002916921f},
+        {-0.008569776f, -0.153286621f, 1.161856651f}
+    }};
+    switch (gamut) {
+        case TargetGamut::DisplayP3: return kDisplayP3;
+        case TargetGamut::AdobeRGB: return kAdobeRgb;
+        case TargetGamut::ProPhotoRGB: return kProPhotoRgb;
+        case TargetGamut::sRGB:
+        default:
+            return kSrgb;
+    }
+}
+
+inline RGB applyGamutMat3(const RGB& p, const GamutMat3& m) noexcept {
+    return RGB(
+        m[0][0] * p.r + m[0][1] * p.g + m[0][2] * p.b,
+        m[1][0] * p.r + m[1][1] * p.g + m[1][2] * p.b,
+        m[2][0] * p.r + m[2][1] * p.g + m[2][2] * p.b
+    );
+}
+
+inline GamutMat3 mulGamutMat3(const GamutMat3& a, const GamutMat3& b) noexcept {
+    GamutMat3 out{};
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            double acc = 0.0;
+            for (int k = 0; k < 3; ++k) {
+                acc += static_cast<double>(a[r][k]) * static_cast<double>(b[k][c]);
+            }
+            out[r][c] = static_cast<float>(acc);
+        }
+    }
+    return out;
+}
+
+inline std::array<float, 3> targetGamutLumaCoeffs(TargetGamut gamut) noexcept {
+    switch (gamut) {
+        case TargetGamut::DisplayP3: return {0.2289746f, 0.6917385f, 0.0792869f};
+        case TargetGamut::AdobeRGB: return {0.2973610f, 0.6273550f, 0.0752840f};
+        case TargetGamut::ProPhotoRGB: return {0.2880402f, 0.7118741f, 0.0000857f};
+        case TargetGamut::sRGB:
+        default:
+            return {0.2126f, 0.7152f, 0.0722f};
+    }
+}
+
+// Target RGB -> normalized XYZ_D65 (row sums = 1.0) for Chroma Denoise CIE Lab roundtrip (#21)
+inline GamutMat3 targetGamutToXyzD65NormMatrix(TargetGamut gamut) noexcept {
+    static constexpr GamutMat3 kSrgbToXyzNorm{{
+        {0.412453f / 0.950456f, 0.357580f / 0.950456f, 0.180423f / 0.950456f},
+        {0.212671f, 0.715160f, 0.072169f},
+        {0.019334f / 1.088754f, 0.119193f / 1.088754f, 0.950227f / 1.088754f}
+    }};
+    if (gamut == TargetGamut::sRGB) {
+        return kSrgbToXyzNorm;
+    }
+    return mulGamutMat3(kSrgbToXyzNorm, targetToSrgbMatrix(gamut));
+}
+
+inline GamutMat3 xyzD65NormToTargetGamutMatrix(TargetGamut gamut) noexcept {
+    static constexpr GamutMat3 kXyzNormToSrgb{{
+        {3.240479f * 0.950456f, -1.537150f, -0.498535f * 1.088754f},
+        {-0.969256f * 0.950456f, 1.875991f, 0.041556f * 1.088754f},
+        {0.055648f * 0.950456f, -0.204043f, 1.057311f * 1.088754f}
+    }};
+    if (gamut == TargetGamut::sRGB) {
+        return kXyzNormToSrgb;
+    }
+    return mulGamutMat3(srgbToTargetMatrix(gamut), kXyzNormToSrgb);
+}
+
+inline float decodeSrgbWorkingTrc(float v) noexcept {
+    if (!std::isfinite(v)) return 0.0f;
+    const float a = std::abs(v);
+    const float lin = (a <= 0.04045f) ? (a / 12.92f) : std::pow((a + 0.055f) / 1.055f, 2.4f);
+    return v < 0.0f ? -lin : lin;
+}
+
+inline float encodeSrgbWorkingTrc(float v) noexcept {
+    if (!std::isfinite(v)) return 0.0f;
+    const float a = std::abs(v);
+    const float enc = (a <= 0.0031308f) ? (a * 12.92f) : (1.055f * std::pow(a, 1.0f / 2.4f) - 0.055f);
+    return v < 0.0f ? -enc : enc;
+}
+
+inline float encodeTargetTrc(float linear, TargetGamut gamut) noexcept {
+    if (!(linear > 0.0f)) return 0.0f;
+    const float clamped = linear >= 1.0f ? 1.0f : linear;
+    switch (gamut) {
+        case TargetGamut::AdobeRGB:
+            return std::pow(clamped, 256.0f / 563.0f);
+        case TargetGamut::ProPhotoRGB:
+            return clamped < (1.0f / 512.0f) ? (16.0f * clamped) : std::pow(clamped, 1.0f / 1.8f);
+        case TargetGamut::sRGB:
+        case TargetGamut::DisplayP3:
+        default:
+            return clamped <= 0.0031308f ? (12.92f * clamped) : (1.055f * std::pow(clamped, 1.0f / 2.4f) - 0.055f);
+    }
+}
+
+inline float decodeTargetTrc(float encoded, TargetGamut gamut) noexcept {
+    if (!(encoded > 0.0f)) return 0.0f;
+    const float clamped = encoded >= 1.0f ? 1.0f : encoded;
+    switch (gamut) {
+        case TargetGamut::AdobeRGB:
+            return std::pow(clamped, 563.0f / 256.0f);
+        case TargetGamut::ProPhotoRGB:
+            return clamped < (16.0f / 512.0f) ? (clamped / 16.0f) : std::pow(clamped, 1.8f);
+        case TargetGamut::sRGB:
+        case TargetGamut::DisplayP3:
+        default:
+            return clamped <= 0.04045f ? (clamped / 12.92f) : std::pow((clamped + 0.055f) / 1.055f, 2.4f);
+    }
+}
+
+// Convert final display-domain working buffer (Target Primaries + sRGB working TRC)
+// into clamped Target ICC TRC for export encoding. Zero-op for sRGB (0-delta lock).
+inline void applyTargetEncodeFromWorkingSrgb(ImageData& image, ExportColorSpace cs) noexcept {
+    if (cs == ExportColorSpace::sRGB) {
+        return;
+    }
+    const TargetGamut gamut = targetGamutFromExportColorSpace(cs);
+    if (gamut == TargetGamut::DisplayP3) {
+        for (auto& px : image.pixels) {
+            auto clamp01 = [](float v) noexcept {
+                if (!(v > 0.0f)) return 0.0f;
+                return v >= 1.0f ? 1.0f : v;
+            };
+            px.r = clamp01(px.r);
+            px.g = clamp01(px.g);
+            px.b = clamp01(px.b);
+        }
+        return;
+    }
+    for (auto& px : image.pixels) {
+        const RGB lin(
+            decodeSrgbWorkingTrc(px.r),
+            decodeSrgbWorkingTrc(px.g),
+            decodeSrgbWorkingTrc(px.b)
+        );
+        const RGB mapped = preEncodeGamutMap(lin, gamut);
+        px.r = encodeTargetTrc(mapped.r, gamut);
+        px.g = encodeTargetTrc(mapped.g, gamut);
+        px.b = encodeTargetTrc(mapped.b, gamut);
+    }
 }
 
 } // namespace sony2fuji

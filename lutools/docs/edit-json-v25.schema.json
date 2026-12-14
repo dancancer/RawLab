@@ -2015,7 +2015,10 @@
         },
         "color_space": {
           "enum": [
-            "srgb"
+            "srgb",
+            "display_p3",
+            "adobe_rgb",
+            "prophoto_rgb"
           ],
           "default": "srgb"
         }

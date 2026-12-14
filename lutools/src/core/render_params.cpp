@@ -221,9 +221,8 @@ RenderStatus validateRenderOutputFormat(const RenderParams& params) {
         !validExportColorSpace(params.exportColorSpace)) {
         return RenderStatus::InvalidArgument;
     }
-    // Track 4 Milestone 4A admission rule: non-sRGB export color spaces are rejected
-    // until 4B enables full wide-gamut pipeline rendering.
-    if (params.exportColorSpace != ExportColorSpace::sRGB) {
+    if (params.outputFormat == RenderOutputFormat::DNG &&
+        params.exportColorSpace != ExportColorSpace::sRGB) {
         return RenderStatus::Unsupported;
     }
     if ((params.outputFormat == RenderOutputFormat::DNG ||

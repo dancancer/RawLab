@@ -183,6 +183,10 @@ static std::array<double, 3> applyTable(std::array<double, 3> rgb, const DcpTabl
 }
 
 RGB DcpLook::apply(const RGB& linearSrgb) const {
+    return apply(linearSrgb, TargetGamut::sRGB);
+}
+
+RGB DcpLook::apply(const RGB& linearSrgb, TargetGamut targetGamut) const {
     auto rgb = multiply(stages_.input, {linearSrgb.r, linearSrgb.g, linearSrgb.b});
     if (!stages_.calibration.entries.empty()) rgb = applyTable(rgb, stages_.calibration);
     for (auto& value : rgb) value *= stages_.exposure;
@@ -193,9 +197,15 @@ RGB DcpLook::apply(const RGB& linearSrgb) const {
     for (auto& channel : rgb)
         channel = lower + (upper - lower) * (maximum != minimum ? (channel - minimum) / (maximum - minimum) : 0);
     rgb = multiply(stages_.output, rgb);
+    RGB outLinear(static_cast<float>(rgb[0]), static_cast<float>(rgb[1]), static_cast<float>(rgb[2]));
+    if (targetGamut != TargetGamut::sRGB) {
+        outLinear = applyGamutMat3(outLinear, srgbToTargetMatrix(targetGamut));
+    }
     return preEncodeGamutMap(
-        RGB(static_cast<float>(encode(rgb[0])), static_cast<float>(encode(rgb[1])), static_cast<float>(encode(rgb[2]))),
-        TargetGamut::sRGB);
+        RGB(static_cast<float>(encode(outLinear.r)),
+            static_cast<float>(encode(outLinear.g)),
+            static_cast<float>(encode(outLinear.b))),
+        targetGamut);
 }
 
 } // namespace sony2fuji

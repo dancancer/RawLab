@@ -43,15 +43,22 @@ inline void encodePhotoLUTInput(ImageData& image, LUTTransfer transfer) {
     });
 }
 
-inline void renderPhotoLUTOutput(ImageData& image, LUTTransfer transfer, bool sceneGamutCompress = false) {
+inline void renderPhotoLUTOutput(
+    ImageData& image,
+    LUTTransfer transfer,
+    bool sceneGamutCompress = false,
+    TargetGamut targetGamut = TargetGamut::sRGB
+) {
     if (transfer == LUTTransfer::Display) return;
-    // 合同已要求输出 BT.709/D65；Log 解码后可直接使用线性 sRGB 显示转换。
+    // 合同已要求输出 BT.709/D65；Log 解码后可直接使用线性 sRGB 显示转换（或转换到目标色域）。
     parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
         for (size_t i = first; i < last; ++i) {
             auto& p = image.pixels[i];
             const RGB decoded(decodePhotoLog(p.r, transfer), decodePhotoLog(p.g, transfer),
                 decodePhotoLog(p.b, transfer));
-            p = neutralDisplayRgb(decoded, sceneGamutCompress);
+            p = (targetGamut == TargetGamut::sRGB)
+                ? neutralDisplayRgb(decoded, sceneGamutCompress)
+                : neutralDisplayFromLinearSrgb(decoded, sceneGamutCompress, targetGamut);
         }
     });
 }

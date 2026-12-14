@@ -44,11 +44,16 @@ inline ColorConverter::Matrix3x3 contractToLinearSRGB(LUTColorSpace space) {
 
 class ContractLUTEvaluator {
 public:
-    explicit ContractLUTEvaluator(std::shared_ptr<LUT3D> lut, bool sceneGamutCompress = false)
+    explicit ContractLUTEvaluator(
+        std::shared_ptr<LUT3D> lut,
+        bool sceneGamutCompress = false,
+        TargetGamut targetGamut = TargetGamut::sRGB
+    )
         : contract_(lut->colorContract()), table_(std::move(lut)),
           input_(ColorConverter::invertMatrix(contractToLinearSRGB(contract_.input.space))),
           output_(contractToLinearSRGB(contract_.output.space)),
-          sceneGamutCompress_(sceneGamutCompress) {}
+          sceneGamutCompress_(sceneGamutCompress),
+          targetGamut_(targetGamut) {}
 
     bool supportsInput(bool displayInput) const {
         if (displayInput) return contract_.input.reference == LUTReference::Display && contract_.base == LUTBaseRendering::SourceDisplay;
@@ -73,18 +78,23 @@ public:
         };
         const auto output = ColorConverter::applyMatrix(RGB(decode(result.r),decode(result.g),decode(result.b)),output_);
         if (!std::isfinite(output.r) || !std::isfinite(output.g) || !std::isfinite(output.b)) return RGB(NAN,NAN,NAN);
+        const RGB targetOutput = (targetGamut_ == TargetGamut::sRGB)
+            ? output
+            : applyGamutMat3(output, srgbToTargetMatrix(targetGamut_));
         if (contract_.output.reference == LUTReference::Scene) {
-            return preEncodeGamutMap(neutralDisplayRgb(output, sceneGamutCompress_), TargetGamut::sRGB);
+            return preEncodeGamutMap(neutralDisplayRgb(targetOutput, sceneGamutCompress_, targetGamut_), targetGamut_);
         }
+        auto clamp01 = [](float v) { return std::clamp(v, 0.f, 1.f); };
         return RGB(
-            std::clamp(GammaConverter::applySRGBGamma(output.r), 0.f, 1.f),
-            std::clamp(GammaConverter::applySRGBGamma(output.g), 0.f, 1.f),
-            std::clamp(GammaConverter::applySRGBGamma(output.b), 0.f, 1.f));
+            clamp01(GammaConverter::applySRGBGamma(targetOutput.r)),
+            clamp01(GammaConverter::applySRGBGamma(targetOutput.g)),
+            clamp01(GammaConverter::applySRGBGamma(targetOutput.b)));
     }
 private:
     LUTColorContract contract_;
     LUTApplicator table_;
     ColorConverter::Matrix3x3 input_, output_;
     bool sceneGamutCompress_ = false;
+    TargetGamut targetGamut_ = TargetGamut::sRGB;
 };
 }

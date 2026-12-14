@@ -7,6 +7,7 @@
 #include "sony2fuji/processing_version.h"
 #include "sony2fuji/sony2fuji.h"
 #include "core/pixel_buffer.h"
+#include "core/photo_gamut.h"
 #include "core/photo_geometry.h"
 #include "core/photo_sharpen_v2.h"
 #include "core/photo_tone_curve.h"
@@ -128,7 +129,12 @@ void applyDetailAdjustments(
 // Basic v3 影调生效后 params 的 highlights/shadows 归零，后续影调阶段不再重复应用。
 RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuStagePass& pass);
 
-void applyOutputSharpening(ImageData& image, OutputSharpening level, bool unbounded = false);
+void applyOutputSharpening(
+    ImageData& image,
+    OutputSharpening level,
+    bool unbounded = false,
+    ExportColorSpace exportColorSpace = ExportColorSpace::sRGB
+);
 
 RenderStatus applyPhotoLook(
     ImageData& image,
@@ -137,7 +143,8 @@ RenderStatus applyPhotoLook(
     float strength,
     bool displayInput,
     const GpuConfig& config,
-    bool sceneGamutCompress = false
+    bool sceneGamutCompress = false,
+    TargetGamut targetGamut = TargetGamut::sRGB
 );
 
 RenderStatus ensureLinear(

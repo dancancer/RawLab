@@ -274,8 +274,10 @@ private:
 /**
  * @brief 图像编码器
  *
- * 将 ImageData 保存为 JPEG/PNG
+ * 将 ImageData 保存为 JPEG/PNG/TIFF/DNG
  */
+enum class ExportColorSpace : uint32_t;
+
 class ImageEncoder {
 public:
     /**
@@ -297,6 +299,14 @@ public:
         int quality = 95
     );
 
+    static ErrorCode saveImage(
+        const ImageData& image,
+        const std::string& filepath,
+        OutputFormat format,
+        int quality,
+        ExportColorSpace colorSpace
+    );
+
     /**
      * @brief 保存为 JPEG
      * @note 取消语义同 saveImage：取消重抛 ProcessingCancelled，不退化成错误码。
@@ -305,6 +315,13 @@ public:
         const ImageData& image,
         const std::string& filepath,
         int quality = 95
+    );
+
+    static ErrorCode saveJPEG(
+        const ImageData& image,
+        const std::string& filepath,
+        int quality,
+        ExportColorSpace colorSpace
     );
 
     struct PngMetadata {
@@ -321,6 +338,13 @@ public:
         const ImageData& image,
         const std::string& filepath,
         const PngMetadata* metadata = nullptr
+    );
+
+    static ErrorCode savePNG(
+        const ImageData& image,
+        const std::string& filepath,
+        const PngMetadata* metadata,
+        ExportColorSpace colorSpace
     );
 
     // 将 float [0,1] 转换为 uint16_t
