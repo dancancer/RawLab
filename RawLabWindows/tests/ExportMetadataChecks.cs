@@ -78,6 +78,16 @@ internal static class ExportMetadataChecks
             if (png) check(File.ReadAllBytes(path)[24]==16 &&
                 File.ReadAllBytes(path).AsSpan().IndexOf("eXIf"u8)>=0,"16-bit PNG contains a standard eXIf chunk");
         }
+        var p3Path = Path.Combine(directory, "导出-P3.jpg");
+        Encode(p3Path, false);
+        ExportMetadata.Preserve(source, p3Path, ExportColorSpace.DisplayP3);
+        var p3Tags = Read(p3Path);
+        check(p3Tags.GetProperty("ColorSpace").GetInt32() == 65535,
+            "Wide-gamut export writes EXIF ColorSpace=65535 instead of sRGB");
+        var missingTiff = Path.Combine(directory, "跳过-16bit.tif");
+        ExportMetadata.Preserve(source, missingTiff, ExportColorSpace.AdobeRgb);
+        check(!File.Exists(missingTiff),
+            "TIFF targets skip WIC/ExifTool metadata rewrite completely");
         var plain=Path.Combine(directory,"无拍摄信息.png"); Encode(plain,true);
         var emptyOutput=Path.Combine(directory,"空元数据.jpg"); Encode(emptyOutput,false);
         ExportMetadata.Preserve(plain,emptyOutput);

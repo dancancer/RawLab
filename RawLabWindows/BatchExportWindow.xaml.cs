@@ -22,7 +22,7 @@ public partial class BatchExportWindow : Window
     private readonly BatchHDRPreparation? hdrPreparation;
     private readonly ObservableCollection<BatchRow> rows = [];
     private CancellationTokenSource cancellation = new();
-    private bool ready, refreshingSize, refreshingSharpening, editingCustomSize, preflighting, closed, lastReportedBusy;
+    private bool ready, refreshingSize, refreshingSharpening, refreshingTiffCompression, refreshingColorSpace, editingCustomSize, preflighting, closed, lastReportedBusy;
     private int activeInspections;
     private volatile bool closeRequested;
     private Task? thumbnailLoading;
@@ -62,6 +62,7 @@ public partial class BatchExportWindow : Window
         HdrJpeg.IsChecked = job.Format == ExportFormat.HdrJpeg;
         SdrJpeg.IsChecked = job.Format == ExportFormat.SdrJpeg;
         Png.IsChecked = job.Format == ExportFormat.Png;
+        Tiff.IsChecked = job.Format == ExportFormat.Tiff;
         Dng.IsChecked = job.Format == ExportFormat.RenderedDng;
         SourceName.Text = Path.GetFileName(job.Source); SourceName.ToolTip = job.Source;
         Loaded += async (_, _) => {
@@ -127,11 +128,20 @@ public partial class BatchExportWindow : Window
         }
         SelectionActions.Visibility = job.Started || Frozen ? Visibility.Collapsed : Visibility.Visible;
         SelectionActions.IsEnabled=!preflighting;
+        var isHdr = job.Settings.HDR is { Mode: HDRMode.Hdr };
         FormatOptions.IsEnabled = !Frozen && !job.Started && !Running && !preflighting; ChooseFolder.IsEnabled = !Frozen && !Running && !preflighting;
+        Tiff.Visibility = isHdr ? Visibility.Collapsed : Visibility.Visible;
+        Tiff.IsEnabled = !isHdr && FormatOptions.IsEnabled;
         SizeSelection.IsEnabled = CustomLongEdge.IsEnabled = !Frozen && !job.Started && !Running && !preflighting;
         RefreshSizeControls();
         SharpeningSelection.IsEnabled = !Frozen && !job.Started && !Running && !preflighting && job.Format != ExportFormat.RenderedDng;
         RefreshSharpeningControls();
+        TiffCompressionPanel.Visibility = !isHdr && job.Format == ExportFormat.Tiff ? Visibility.Visible : Visibility.Collapsed;
+        TiffCompressionSelection.IsEnabled = !Frozen && !job.Started && !Running && !preflighting && !isHdr && job.Format == ExportFormat.Tiff;
+        RefreshTiffCompressionControls();
+        ColorSpacePanel.Visibility = !isHdr && job.Format.SupportsExportColorSpace() ? Visibility.Visible : Visibility.Collapsed;
+        ColorSpaceSelection.IsEnabled = !Frozen && !job.Started && !Running && !preflighting && !isHdr && job.Format.SupportsExportColorSpace();
+        RefreshColorSpaceControls();
         Destination.Text = job.OutputDirectory == null ? Loc.Text("未选择") : Path.GetFileName(job.OutputDirectory.TrimEnd(Path.DirectorySeparatorChar));
         Destination.ToolTip = job.OutputDirectory;
         EmptyState.Visibility = job.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -268,8 +278,20 @@ public partial class BatchExportWindow : Window
     {
         if (!ready || Frozen || job.Started || Running || preflighting || closed) return;
         var format = Dng.IsChecked == true ? ExportFormat.RenderedDng :
+            Tiff.IsChecked == true ? ExportFormat.Tiff :
             Png.IsChecked == true ? ExportFormat.Png : HdrJpeg.IsChecked == true ? ExportFormat.HdrJpeg :
             SdrJpeg.IsChecked == true ? ExportFormat.SdrJpeg : ExportFormat.Jpeg;
+        if (job.Settings.HDR is { Mode: HDRMode.Hdr } && format == ExportFormat.Tiff)
+        {
+            job.Error = Loc.Text("HDR 模式暂不支持 16-bit TIFF 导出。");
+            var fallback = job.Format switch {
+                ExportFormat.HdrJpeg => HdrJpeg, ExportFormat.SdrJpeg => SdrJpeg,
+                ExportFormat.Png => Png, ExportFormat.RenderedDng => Dng, _ => Jpeg
+            };
+            fallback.IsChecked = true;
+            Refresh();
+            return;
+        }
         if (job.Format == format) return;
         if (job.Items.All(item => item.HDRJpegIncompatible != null) ||
             job.Format != ExportFormat.HdrJpeg && format != ExportFormat.HdrJpeg) {
@@ -305,7 +327,7 @@ public partial class BatchExportWindow : Window
             if (!closed) {
                 var previous = job.Format switch {
                     ExportFormat.HdrJpeg => HdrJpeg, ExportFormat.SdrJpeg => SdrJpeg,
-                    ExportFormat.Png => Png, ExportFormat.RenderedDng => Dng, _ => Jpeg
+                    ExportFormat.Png => Png, ExportFormat.Tiff => Tiff, ExportFormat.RenderedDng => Dng, _ => Jpeg
                 };
                 previous.IsChecked=true;
                 job.Error=AdjustmentTransferPresentation.Detail(error);
@@ -350,6 +372,46 @@ public partial class BatchExportWindow : Window
         var selected = Enum.IsDefined((OutputSharpening)raw) ? (OutputSharpening)raw : OutputSharpening.Off;
         if (job.EffectiveOutputSharpening == selected) return;
         job.OutputSharpening = selected;
+        SaveDraft();
+    }
+    private void RefreshTiffCompressionControls()
+    {
+        refreshingTiffCompression = true;
+        try
+        {
+            var effective = job.EffectiveTiffCompression;
+            TiffCompressionSelection.SelectedIndex = Math.Clamp((int)effective, 0, 1);
+        }
+        finally { refreshingTiffCompression = false; }
+    }
+    private void TiffCompressionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (Frozen || !ready || refreshingTiffCompression || job.Started || Running || preflighting || closed) return;
+        if (job.Format != ExportFormat.Tiff) return;
+        if (TiffCompressionSelection.SelectedItem is not ComboBoxItem { Tag: string tag } || !int.TryParse(tag, out var raw)) return;
+        var selected = Enum.IsDefined((TiffCompression)raw) ? (TiffCompression)raw : TiffCompression.Deflate;
+        if (job.TiffCompression == selected) return;
+        job.TiffCompression = selected;
+        SaveDraft();
+    }
+    private void RefreshColorSpaceControls()
+    {
+        refreshingColorSpace = true;
+        try
+        {
+            var effective = job.EffectiveExportColorSpace;
+            ColorSpaceSelection.SelectedIndex = Math.Clamp((int)effective, 0, 3);
+        }
+        finally { refreshingColorSpace = false; }
+    }
+    private void ColorSpaceChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (Frozen || !ready || refreshingColorSpace || job.Started || Running || preflighting || closed) return;
+        if (job.Settings.HDR is { Mode: HDRMode.Hdr } || !job.Format.SupportsExportColorSpace()) return;
+        if (ColorSpaceSelection.SelectedItem is not ComboBoxItem { Tag: string tag } || !int.TryParse(tag, out var raw)) return;
+        var selected = Enum.IsDefined((ExportColorSpace)raw) ? (ExportColorSpace)raw : ExportColorSpace.Srgb;
+        if (job.ExportColorSpace == selected) return;
+        job.ExportColorSpace = selected;
         SaveDraft();
     }
     private void ExportSizeChanged(object sender, SelectionChangedEventArgs e)
@@ -429,7 +491,7 @@ public partial class BatchExportWindow : Window
                         runFailed.Add(item.Id);
                 }
                 var previousStatuses = work.Items.ToDictionary(item => item.Id, item => item.Status);
-                if (work.Format is not (ExportFormat.RenderedDng or ExportFormat.HdrJpeg)) ExportMetadata.VerifyAvailable();
+                if (work.Format is not (ExportFormat.RenderedDng or ExportFormat.HdrJpeg or ExportFormat.Tiff)) ExportMetadata.VerifyAvailable();
                 using var engine = createEngine(work.AIBackend);engine.SetAIDevice(work.AIDeviceID);
                 BatchRunner.Run(work, journal, failuresOnly, cancellation.Token,
                     (updated, _) => {
@@ -441,7 +503,7 @@ public partial class BatchExportWindow : Window
                         }
                         Dispatcher.BeginInvoke(new Action(() => SetRunJob(updated)));
                     },
-                    (input, settings, look, destination, longEdge, outputSharpening) => {
+                    (input, settings, look, destination, longEdge, outputSharpening, format, tiffCompression, exportColorSpace) => {
                         if(settings.ActiveAIDenoise) {
                             using var progress=new AIPreparation((phase,done,total)=>
                                 Dispatcher.BeginInvoke(new Action(()=>{aiProgress=new(AIDenoiseStatus.Running,phase,done,total);Refresh();})));
@@ -454,7 +516,7 @@ public partial class BatchExportWindow : Window
                                 Dispatcher.BeginInvoke(new Action(()=>{aiProgress=null;Refresh();}));
                             }
                         }
-                        engine.Render(input, settings, look, 0, output: destination, longEdge: longEdge, formatOverride: work.Format, outputSharpening: outputSharpening);
+                        engine.Render(input, settings, look, 0, output: destination, longEdge: longEdge, formatOverride: format, outputSharpening: outputSharpening, tiffCompression: tiffCompression, exportColorSpace: exportColorSpace);
                     },
                     resolveX3fMode: null,
                     prepareStage1: static (input, _, token) => PrefetchInputFile(input, token));

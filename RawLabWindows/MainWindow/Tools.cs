@@ -1437,13 +1437,20 @@ public partial class MainWindow
         var exportReady = ShowsPhotoWorkspace && inspectorController.PendingAllReset == null && !AIBlocksOutput &&
             documentController.ExactReady && !schedulerBusy && !previewResize.IsEnabled && !exporting &&
             result != null && LookAvailable && !canvasController.Transform.Active;
+        var hdrEditing = documentController.Settings.IsHDREditing;
         ExportJpeg.IsEnabled = ExportSdrJpeg.IsEnabled = ExportPng.IsEnabled = ExportDng.IsEnabled = BatchExportMenu.IsEnabled = exportReady;
-        ExportHdrJpeg.IsEnabled = exportReady && documentController.Settings.IsHDREditing;
+        ExportTiff.IsEnabled = exportReady && !hdrEditing;
+        ExportTiff.Visibility = hdrEditing ? Visibility.Collapsed : Visibility.Visible;
+        ExportTiffCompressionMenu.IsEnabled = !hdrEditing;
+        ExportTiffCompressionMenu.Visibility = hdrEditing ? Visibility.Collapsed : Visibility.Visible;
+        ExportColorSpaceMenu.IsEnabled = !hdrEditing;
+        ExportColorSpaceMenu.Visibility = hdrEditing ? Visibility.Collapsed : Visibility.Visible;
+        ExportHdrJpeg.IsEnabled = exportReady && hdrEditing;
         ViewBatchMenu.IsEnabled = CurrentBatch != null;
         MenuViewBatch.IsEnabled = ViewBatchMenu.IsEnabled;
         AutoExposureButton.IsEnabled = MenuAutoExposure.IsEnabled = CanAutoExpose;
         MenuAsShot.IsEnabled = AsShotButton.IsEnabled;
-        ExportButton.IsEnabled = ExportJpeg.IsEnabled || ExportHdrJpeg.IsEnabled || ExportSdrJpeg.IsEnabled || ExportPng.IsEnabled || ExportDng.IsEnabled || ViewBatchMenu.IsEnabled;
+        ExportButton.IsEnabled = ExportJpeg.IsEnabled || ExportHdrJpeg.IsEnabled || ExportSdrJpeg.IsEnabled || ExportPng.IsEnabled || ExportTiff.IsEnabled || ExportDng.IsEnabled || ViewBatchMenu.IsEnabled;
         MenuExport.IsEnabled = ExportJpeg.IsEnabled;
         MenuBatch.IsEnabled = BatchExportMenu.IsEnabled;
         ApplyDraftButton.IsEnabled = CanApplyTransform;
@@ -1497,6 +1504,7 @@ public partial class MainWindow
         ToolTipService.SetShowOnDisabled(ExportHdrJpeg, true);
         ToolTipService.SetShowOnDisabled(ExportSdrJpeg, true);
         ToolTipService.SetShowOnDisabled(ExportPng, true);
+        ToolTipService.SetShowOnDisabled(ExportTiff, true);
         ToolTipService.SetShowOnDisabled(ExportDng, true);
     }
 

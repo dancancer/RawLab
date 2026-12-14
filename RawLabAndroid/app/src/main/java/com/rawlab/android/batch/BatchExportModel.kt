@@ -32,11 +32,13 @@ import com.rawlab.android.analytics.UsageBatchOutcome
 import com.rawlab.android.batch.journal.BatchJournal
 import com.rawlab.android.batch.publish.BatchOutputPublisher
 import com.rawlab.android.engine.NativeProcessor
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.ExportSize
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.PhotoFiles
 import com.rawlab.android.format.PhotoInputKind
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.i18n.AppStrings
 import com.rawlab.android.photo.BatchGlobalFailure
 import com.rawlab.android.photo.PhotoStorage
@@ -78,16 +80,25 @@ data class BatchExportState(
         destination: Uri?,
         longEdge: Int?,
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
     ): BatchExportState {
         val effectiveSharpening = if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
+        val effectiveCompression = if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
+        val effectiveColorSpace = if (format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
         require(job.settingsMode != BatchSettingsMode.PER_TARGET_FROZEN ||
             (format == job.outputFormat && longEdge == job.outputLongEdge &&
-                effectiveSharpening == job.effectiveOutputSharpening && destination?.toString() == job.destination)) {
+                effectiveSharpening == job.effectiveOutputSharpening &&
+                effectiveCompression == job.effectiveTiffCompression &&
+                effectiveColorSpace == job.effectiveExportColorSpace &&
+                destination?.toString() == job.destination)) {
             "Frozen export settings cannot be changed"
         }
         return copy(
         job = job.copy(outputFormat = format, destination = destination?.toString(), outputLongEdge = longEdge,
             outputSharpening = effectiveSharpening,
+            tiffCompression = effectiveCompression,
+            exportColorSpace = effectiveColorSpace,
             rows = job.rows.map { if (it.status == BatchRowStatus.SUCCESS) it else it.copy(outputName = it.outputName.substringBeforeLast('.') + format.suffix) }),
         phase = BatchPhase.PREPARING, outputFormat = format, destination = destination, error = null, stopping = false)
     }
@@ -214,7 +225,9 @@ class BatchExportModel(
                 current.copy(job = BatchJob(current.job.source, all,
                     id = current.job.id, outputFormat = current.job.outputFormat,
                     outputLongEdge = current.job.outputLongEdge, destination = current.job.destination,
-                    outputSharpening = current.job.outputSharpening),
+                    outputSharpening = current.job.outputSharpening,
+                    tiffCompression = current.job.tiffCompression,
+                    exportColorSpace = current.job.exportColorSpace),
                     phase = BatchPhase.SELECTING, stopping = false, error = error)
             }
         }
@@ -227,7 +240,9 @@ class BatchExportModel(
                 current.copy(job = BatchJob(current.job.source, targets,
                     id = current.job.id, outputFormat = current.job.outputFormat,
                     outputLongEdge = current.job.outputLongEdge, destination = current.job.destination,
-                    outputSharpening = current.job.outputSharpening))
+                    outputSharpening = current.job.outputSharpening,
+                    tiffCompression = current.job.tiffCompression,
+                    exportColorSpace = current.job.exportColorSpace))
             }
         }
     }
@@ -237,8 +252,10 @@ class BatchExportModel(
         destination: Uri?,
         longEdge: Int? = null,
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
     ) {
-        startInternal(format, destination, longEdge, outputSharpening, retry = false)
+        startInternal(format, destination, longEdge, outputSharpening, tiffCompression, exportColorSpace, retry = false)
     }
 
     private fun startInternal(
@@ -246,14 +263,22 @@ class BatchExportModel(
         destination: Uri?,
         longEdge: Int?,
         outputSharpening: OutputSharpening,
+        tiffCompression: TiffCompression,
+        exportColorSpace: ExportColorSpace,
         retry: Boolean,
     ) {
         val effectiveSharpening = if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
+        val effectiveCompression = if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
+        val effectiveColorSpace = if (format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
         val validationError = when {
             mutable.value.job.settingsMode == BatchSettingsMode.PER_TARGET_FROZEN &&
                 (format != mutable.value.job.outputFormat || longEdge != mutable.value.job.outputLongEdge ||
                     effectiveSharpening != mutable.value.job.effectiveOutputSharpening ||
+                    effectiveCompression != mutable.value.job.effectiveTiffCompression ||
+                    effectiveColorSpace != mutable.value.job.effectiveExportColorSpace ||
                     destination?.toString() != mutable.value.job.destination) -> "Frozen export settings cannot be changed"
+            mutable.value.job.source.settings.isHDREditing && format == ExportFormat.TIFF ->
+                AppStrings.text(R.string.hdr_tiff_unsupported)
             !ExportSize.isValid(longEdge) -> AppStrings.text(R.string.message_enter_a_pixel_count_between_1_and)
             destination == null && !format.allowsGallery -> AppStrings.text(R.string.dng_file_only)
             else -> null
@@ -263,7 +288,9 @@ class BatchExportModel(
             return
         }
         val previous = mutable.getAndUpdate {
-            if (it.canStart(retry)) it.configuredFor(format, destination, longEdge, effectiveSharpening) else it
+            if (it.canStart(retry)) it.configuredFor(
+                format, destination, longEdge, effectiveSharpening, effectiveCompression, effectiveColorSpace,
+            ) else it
         }
         if (!previous.canStart(retry)) return
         val successBefore = previous.successCount
@@ -374,13 +401,15 @@ class BatchExportModel(
     fun continueUnfinished() {
         val current = mutable.value
         startInternal(current.outputFormat, current.destination, current.job.outputLongEdge,
-            current.job.effectiveOutputSharpening, retry = false)
+            current.job.effectiveOutputSharpening, current.job.effectiveTiffCompression,
+            current.job.effectiveExportColorSpace, retry = false)
     }
 
     fun retryFailed() {
         val current = mutable.value
         startInternal(current.outputFormat, current.destination, current.job.outputLongEdge,
-            current.job.effectiveOutputSharpening, retry = true)
+            current.job.effectiveOutputSharpening, current.job.effectiveTiffCompression,
+            current.job.effectiveExportColorSpace, retry = true)
     }
 
     fun cancel(forBackground: Boolean = false) {

@@ -38,6 +38,7 @@ enum PhotoLibraryBatchWriter {
             let ext = (outputName as NSString).pathExtension.lowercased()
             if ext == "heic" { options.uniformTypeIdentifier = UTType.heic.identifier }
             else if ext == "png" { options.uniformTypeIdentifier = UTType.png.identifier }
+            else if ext == "tif" || ext == "tiff" { options.uniformTypeIdentifier = UTType.tiff.identifier }
             request.addResource(with: .photo, data: data, options: options)
             if let identifier = request.placeholderForCreatedAsset?.localIdentifier {
                 do { try checkpoint(identifier) } catch { checkpointError = error }

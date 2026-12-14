@@ -127,16 +127,25 @@ extension Sony2FujiProcessor {
         inputType: sony2fuji_input_type,
         lutPath: String?,
         outputSharpening: OutputSharpening = .off,
+        outputFormat: ExportFormat? = nil,
+        tiffCompression: TiffCompression = .deflate,
+        exportColorSpace: ExportColorSpace = .sRGB,
         isExport: Bool = false
     ) throws -> String {
         let (prepared, isRaster) = prepareSessionState(settings, inputType: inputType)
         let resolvedInputProfile = try resolveInputProfile(for: prepared, isRaster: isRaster, isExport: isExport)
+        let effectiveCompression: TiffCompression = (isExport && outputFormat == .tiff) ? tiffCompression : .deflate
+        let effectiveColorSpace: ExportColorSpace = (isExport && (outputFormat?.supportsExportColorSpace ?? true))
+            ? exportColorSpace : .sRGB
         do {
             return try prepared.sdrSessionStateJSON(
                 isRaster: isRaster,
                 lutPath: lutPath,
                 includeDenoise: true,
                 outputSharpening: outputSharpening,
+                outputFormat: isExport ? outputFormat : nil,
+                tiffCompression: effectiveCompression,
+                exportColorSpace: effectiveColorSpace,
                 inputProfilePath: resolvedInputProfile.path,
                 includeInputProfile: resolvedInputProfile.include
             )
@@ -152,10 +161,16 @@ extension Sony2FujiProcessor {
         inputType: sony2fuji_input_type,
         lutPath: String?,
         outputSharpening: OutputSharpening = .off,
+        outputFormat: ExportFormat? = nil,
+        tiffCompression: TiffCompression = .deflate,
+        exportColorSpace: ExportColorSpace = .sRGB,
         isExport: Bool = false
     ) throws -> RFB1Snapshot {
         let (prepared, isRaster) = prepareSessionState(settings, inputType: inputType)
         let resolvedInputProfile = try resolveInputProfile(for: prepared, isRaster: isRaster, isExport: isExport)
+        let effectiveCompression: TiffCompression = (isExport && outputFormat == .tiff) ? tiffCompression : .deflate
+        let effectiveColorSpace: ExportColorSpace = (isExport && (outputFormat?.supportsExportColorSpace ?? true))
+            ? exportColorSpace : .sRGB
         do {
             return try RFB1Snapshot.sdr(
                 prepared,
@@ -163,6 +178,9 @@ extension Sony2FujiProcessor {
                 lutPath: lutPath,
                 includeDenoise: true,
                 outputSharpening: outputSharpening,
+                outputFormat: isExport ? outputFormat : nil,
+                tiffCompression: effectiveCompression,
+                exportColorSpace: effectiveColorSpace,
                 inputProfilePath: resolvedInputProfile.path,
                 includeInputProfile: resolvedInputProfile.include
             )
@@ -298,19 +316,14 @@ extension Sony2FujiProcessor {
         options: inout sony2fuji_render_options_v1,
         editStateJSON: String,
         buffer: Buffer,
+        inputPath: String? = nil,
         outputPath: String? = nil,
         outBuffer: UnsafeMutablePointer<sony2fuji_buffer>? = nil,
         outROI: UnsafeMutablePointer<sony2fuji_viewport_roi_result>? = nil,
         paramChannel: RFB1SessionChannelState? = nil,
         binarySnapshot: RFB1Snapshot? = nil
     ) -> sony2fuji_status {
-        buffer.data.withUnsafeBytes { bytes in
-            options.input_pixels = bytes.baseAddress
-            options.input_width = UInt32(buffer.width)
-            options.input_height = UInt32(buffer.height)
-            options.input_pixel_format = buffer.pixelFormat
-            options.input_color_space = SONY2FUJI_COLOR_SRGB
-            options.input_is_linear = 0
+        func executeRender() -> sony2fuji_status {
             if let paramChannel, let binarySnapshot {
                 let applyStatus = paramChannel.apply(binarySnapshot) { ptr, count in
                     sony2fuji_apply_params_binary(session, ptr, count)
@@ -336,6 +349,22 @@ extension Sony2FujiProcessor {
                 options.output_path = nil
                 return sony2fuji_session_render(session, &options, jsonPtr, outBuffer, outROI)
             }
+        }
+        return buffer.data.withUnsafeBytes { bytes in
+            options.input_pixels = bytes.baseAddress
+            options.input_width = UInt32(buffer.width)
+            options.input_height = UInt32(buffer.height)
+            options.input_pixel_format = buffer.pixelFormat
+            options.input_color_space = SONY2FUJI_COLOR_SRGB
+            options.input_is_linear = 0
+            if let inputPath {
+                return inputPath.withCString { inputPtr in
+                    options.input_path = inputPtr
+                    return executeRender()
+                }
+            }
+            options.input_path = nil
+            return executeRender()
         }
     }
 
@@ -625,7 +654,7 @@ extension Sony2FujiProcessor {
         )
     }
 
-    func makeCGImage(from buffer: Buffer) -> CGImage? {
+    func makeCGImage(from buffer: Buffer, colorSpace: ExportColorSpace = .sRGB) -> CGImage? {
         guard let provider = CGDataProvider(data: buffer.data as CFData) else {
             return nil
         }
@@ -640,7 +669,7 @@ extension Sony2FujiProcessor {
             bitsPerComponent: bitsPerComponent,
             bitsPerPixel: bitsPerPixel,
             bytesPerRow: buffer.stride,
-            space: outputColorSpace(),
+            space: outputColorSpace(for: colorSpace),
             bitmapInfo: bitmapInfo(for: channels),
             provider: provider,
             decode: nil,
@@ -763,6 +792,16 @@ extension Sony2FujiProcessor {
 
     func outputColorSpace() -> CGColorSpace {
         CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    }
+
+    func outputColorSpace(for exportColorSpace: ExportColorSpace) -> CGColorSpace {
+        let name: CFString = switch exportColorSpace {
+        case .sRGB: CGColorSpace.sRGB
+        case .displayP3: CGColorSpace.displayP3
+        case .adobeRGB: CGColorSpace.adobeRGB1998
+        case .proPhotoRGB: CGColorSpace.rommrgb
+        }
+        return CGColorSpace(name: name) ?? outputColorSpace()
     }
 
     func bitmapInfo(for channels: Int) -> CGBitmapInfo {

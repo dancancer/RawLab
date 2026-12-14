@@ -368,6 +368,8 @@ final class EditorCoordinator {
         var showingAbout = false
         var exportLongEdge: Int?
         var exportOutputSharpening: OutputSharpening = .off
+        var exportTiffCompression: TiffCompression = .deflate
+        var exportColorSpace: ExportColorSpace = .sRGB
         var singleExportFormat: BatchOutputFormat = .jpeg
         var fileExportRequest: FileExportRequest?
     }
@@ -1024,6 +1026,14 @@ final class EditorCoordinator {
     var exportOutputSharpening: OutputSharpening {
         get { exportState.exportOutputSharpening }
         set { exportState.exportOutputSharpening = newValue }
+    }
+    var exportTiffCompression: TiffCompression {
+        get { exportState.exportTiffCompression }
+        set { exportState.exportTiffCompression = newValue }
+    }
+    var exportColorSpace: ExportColorSpace {
+        get { exportState.exportColorSpace }
+        set { exportState.exportColorSpace = newValue }
     }
     var singleExportFormat: BatchOutputFormat {
         get { exportState.singleExportFormat }

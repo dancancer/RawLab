@@ -5,11 +5,17 @@ import SwiftUI
 import UIKit
 
 extension BatchOutputFormat {
+    static func available(isHDR: Bool) -> [BatchOutputFormat] {
+        let sdr: [BatchOutputFormat] = [.jpeg, .png, .tiff, .renderedDNG]
+        guard isHDR else { return sdr }
+        return [.jpeg, .png, .hdrJPEG] + (HDRImage.heifExportAvailable ? [.hdrHEIF] : []) + [.renderedDNG]
+    }
+
     var hdrPhotoFormat: Sony2FujiProcessor.HDRPhotoFormat? {
         switch self {
         case .jpeg: return .sdrJPEG
         case .png: return .sdrPNG
-        case .tiff: return nil
+        case .tiff: return .sdrTIFF
         case .hdrJPEG: return .hdrJPEG
         case .hdrHEIF: return .hdrHEIF
         case .renderedDNG: return nil
@@ -32,7 +38,10 @@ final class IOSHDRBatchPreparation {
         self.source=source; store=editor.editPersistence
         looks=editor.lutMap.mapValues(\.sourceURL)
     }
-    func prepare(_ target: BatchTarget,ordinal: Int,format: BatchOutputFormat,longEdge: Int?,outputSharpening: OutputSharpening = .off) throws -> BatchFrozenSettings {
+    func prepare(_ target: BatchTarget,ordinal: Int,format: BatchOutputFormat,longEdge: Int?,
+                 outputSharpening: OutputSharpening = .off,
+                 tiffCompression: TiffCompression = .deflate,
+                 exportColorSpace: ExportColorSpace = .sRGB) throws -> BatchFrozenSettings {
         guard let store else { throw EditPersistenceError.corruptStore }
         let record=try store.readState(for:target.identity, isX3f: target.isX3f)
         let info=try HDRSourceInfo.probe(target.sourceURL)
@@ -54,6 +63,9 @@ final class IOSHDRBatchPreparation {
         if format.requiresHDR && !settings.isHDREditing {
             throw BatchExportError.target(format.hdrRequiredMessage)
         }
+        if format == .tiff && settings.isHDREditing {
+            throw BatchExportError.target(L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。"))
+        }
         try format.validateHDRHEIF()
         let look: URL?
         if settings.isHDREditing { look=nil }
@@ -65,13 +77,15 @@ final class IOSHDRBatchPreparation {
         return BatchFrozenSettings(ordinal:ordinal,settings:settings,inputSHA256:hash,lookURL:look,
             lookSHA256:try look.flatMap { try PhotoIdentity.cachedFallback(for:$0).contentIdentifier },
             lookName:settings.isHDREditing ? "HDR" : settings.masterRecipe?.name,outputFormat:format,longEdge:longEdge,
-            outputSharpening:format == .renderedDNG || outputSharpening == .off ? nil : outputSharpening)
+            outputSharpening:format == .renderedDNG || outputSharpening == .off ? nil : outputSharpening,
+            tiffCompression: format == .tiff && tiffCompression != .deflate ? tiffCompression : nil,
+            exportColorSpace: (!settings.isHDREditing && format.supportsExportColorSpace && exportColorSpace != .sRGB) ? exportColorSpace : nil)
     }
 }
 
 enum BatchExportRenderPayload {
     case encodedData(Data)
-    case developedBuffer(result: Sony2FujiProcessor.ProcessResult, sourceURL: URL, isRaw: Bool)
+    case developedBuffer(result: Sony2FujiProcessor.ProcessResult, sourceURL: URL, isRaw: Bool, exportColorSpace: ExportColorSpace = .sRGB)
 }
 
 extension BatchExportModel {
@@ -81,8 +95,13 @@ extension BatchExportModel {
         look: URL?,
         longEdge: Int?,
         format: BatchOutputFormat = .jpeg,
-        outputSharpening: OutputSharpening = .off
+        outputSharpening: OutputSharpening = .off,
+        tiffCompression: TiffCompression = .deflate,
+        exportColorSpace: ExportColorSpace = .sRGB
     ) throws -> BatchExportRenderPayload {
+        if settings.isHDREditing && format == .tiff {
+            throw BatchExportError.target(L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。"))
+        }
         guard let hdrFormat = format.hdrPhotoFormat else { throw CocoaError(.fileWriteUnsupportedScheme) }
         return try autoreleasepool {
             let processor = Sony2FujiProcessor()
@@ -96,37 +115,63 @@ extension BatchExportModel {
                 return .encodedData(try Data(contentsOf: output))
             }
             guard !format.requiresHDR else { throw BatchExportError.target(format.hdrRequiredMessage) }
+            let effectiveCompression: TiffCompression = format == .tiff ? tiffCompression : .deflate
+            let effectiveColorSpace: ExportColorSpace = format.supportsExportColorSpace ? exportColorSpace : .sRGB
             let result: Sony2FujiProcessor.ProcessResult
             if target.sourceKind == .raw {
+                if format == .tiff {
+                    let output = FileManager.default.temporaryDirectory.appendingPathComponent("RawLab-batch-\(UUID().uuidString).tif")
+                    defer { try? FileManager.default.removeItem(at: output) }
+                    try processor.exportTIFF(url: target.sourceURL, settings: settings, lutURL: look,
+                                             outputURL: output, exportLongEdge: longEdge,
+                                             outputSharpening: outputSharpening,
+                                             tiffCompression: effectiveCompression,
+                                             exportColorSpace: effectiveColorSpace)
+                    return .encodedData(try Data(contentsOf: output))
+                }
                 if format == .png {
                     let output = FileManager.default.temporaryDirectory.appendingPathComponent("RawLab-batch-\(UUID().uuidString).png")
                     defer { try? FileManager.default.removeItem(at: output) }
                     try processor.exportPNG(url: target.sourceURL, settings: settings, lutURL: look,
                                             outputURL: output, exportLongEdge: longEdge,
-                                            outputSharpening: outputSharpening)
+                                            outputSharpening: outputSharpening,
+                                            exportColorSpace: effectiveColorSpace)
                     return .encodedData(try Data(contentsOf: output))
                 }
                 result = try processor.processRaw(url: target.sourceURL, settings: settings,
                                                   previewLongEdge: nil, lutURL: look,
                                                   exportLongEdge: longEdge,
-                                                  outputSharpening: outputSharpening)
+                                                  outputSharpening: outputSharpening,
+                                                  exportColorSpace: effectiveColorSpace)
             } else {
                 let raster = try processor.loadRasterBuffer(url: target.sourceURL)
+                if format == .tiff {
+                    let output = FileManager.default.temporaryDirectory.appendingPathComponent("RawLab-batch-\(UUID().uuidString).tif")
+                    defer { try? FileManager.default.removeItem(at: output) }
+                    try processor.exportTIFF(buffer: raster.buffer, settings: settings, lutURL: look,
+                                             sourceURL: target.sourceURL, outputURL: output,
+                                             exportLongEdge: longEdge, outputSharpening: outputSharpening,
+                                             tiffCompression: effectiveCompression,
+                                             exportColorSpace: effectiveColorSpace)
+                    return .encodedData(try Data(contentsOf: output))
+                }
                 if format == .png {
                     let output = FileManager.default.temporaryDirectory.appendingPathComponent("RawLab-batch-\(UUID().uuidString).png")
                     defer { try? FileManager.default.removeItem(at: output) }
                     try processor.exportPNG(buffer: raster.buffer, settings: settings, lutURL: look,
                                             sourceURL: target.sourceURL, outputURL: output,
-                                            exportLongEdge: longEdge, outputSharpening: outputSharpening)
+                                            exportLongEdge: longEdge, outputSharpening: outputSharpening,
+                                            exportColorSpace: effectiveColorSpace)
                     return .encodedData(try Data(contentsOf: output))
                 }
                 let buffer = try processor.processBuffer(buffer: raster.buffer, settings: settings,
                                                          previewLongEdge: nil, lutURL: look,
                                                          exportLongEdge: longEdge,
-                                                         outputSharpening: outputSharpening)
+                                                         outputSharpening: outputSharpening,
+                                                         exportColorSpace: effectiveColorSpace)
                 result = Sony2FujiProcessor.ProcessResult(buffer: buffer, orientation: .up, rawWhiteBalance: nil)
             }
-            return .developedBuffer(result: result, sourceURL: target.sourceURL, isRaw: target.sourceKind == .raw)
+            return .developedBuffer(result: result, sourceURL: target.sourceURL, isRaw: target.sourceKind == .raw, exportColorSpace: effectiveColorSpace)
         }
     }
 
@@ -134,28 +179,33 @@ extension BatchExportModel {
         switch payload {
         case .encodedData(let data):
             return data
-        case .developedBuffer(let result, let sourceURL, let isRaw):
+        case .developedBuffer(let result, let sourceURL, let isRaw, let exportColorSpace):
             return try autoreleasepool {
                 try Sony2FujiProcessor().makeJPEGData(
                     from: result.buffer,
                     sourceURL: sourceURL,
                     orientation: result.orientation,
                     quality: 0.92,
-                    sourceIsRaw: isRaw
+                    sourceIsRaw: isRaw,
+                    exportColorSpace: exportColorSpace
                 )
             }
         }
     }
 
     func render(target: BatchTarget, settings: RawSettings, look: URL?, longEdge: Int?,
-                format: BatchOutputFormat = .jpeg, outputSharpening: OutputSharpening = .off) throws -> Data {
+                format: BatchOutputFormat = .jpeg, outputSharpening: OutputSharpening = .off,
+                tiffCompression: TiffCompression = .deflate,
+                exportColorSpace: ExportColorSpace = .sRGB) throws -> Data {
         let payload = try renderDevelopPayload(
             target: target,
             settings: settings,
             look: look,
             longEdge: longEdge,
             format: format,
-            outputSharpening: outputSharpening
+            outputSharpening: outputSharpening,
+            tiffCompression: tiffCompression,
+            exportColorSpace: exportColorSpace
         )
         return try encodeRenderPayload(payload)
     }

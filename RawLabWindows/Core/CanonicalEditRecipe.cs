@@ -45,8 +45,8 @@ internal static class CanonicalEditRecipe
         return JsonSerializer.Serialize(payload, SerializerOptions);
     }
 
-    internal static string Encode(Adjustments settings, bool isRaster, bool includeDenoise = true, OutputSharpening outputSharpening = OutputSharpening.Off, string? inputPath = null, string? outputPath = null, string? inputProfilePath = null, bool includeInputProfile = true) =>
-        EncodeCore(settings, isRaster, includeDenoise, outputSharpening, lutPath: null, includeSessionState: false, inputPath: inputPath, outputPath: outputPath, inputProfilePath: inputProfilePath, includeInputProfile: includeInputProfile);
+    internal static string Encode(Adjustments settings, bool isRaster, bool includeDenoise = true, OutputSharpening outputSharpening = OutputSharpening.Off, string? inputPath = null, string? outputPath = null, ExportFormat? outputFormat = null, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb, string? inputProfilePath = null, bool includeInputProfile = true) =>
+        EncodeCore(settings, isRaster, includeDenoise, outputSharpening, lutPath: null, includeSessionState: false, inputPath: inputPath, outputPath: outputPath, outputFormat: outputFormat, tiffCompression: tiffCompression, exportColorSpace: exportColorSpace, inputProfilePath: inputProfilePath, includeInputProfile: includeInputProfile);
 
     internal static void ValidateRecipeJson(string recipeJson)
     {
@@ -92,8 +92,8 @@ internal static class CanonicalEditRecipe
         return payload;
     }
 
-    internal static string EncodeState(Adjustments settings, bool isRaster, bool includeDenoise = true, OutputSharpening outputSharpening = OutputSharpening.Off, string? lutPath = null, string? inputProfilePath = null, bool includeInputProfile = true) =>
-        EncodeCore(settings, isRaster, includeDenoise, outputSharpening, lutPath, includeSessionState: true, inputProfilePath: inputProfilePath, includeInputProfile: includeInputProfile);
+    internal static string EncodeState(Adjustments settings, bool isRaster, bool includeDenoise = true, OutputSharpening outputSharpening = OutputSharpening.Off, string? lutPath = null, ExportFormat? outputFormat = null, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb, string? inputProfilePath = null, bool includeInputProfile = true) =>
+        EncodeCore(settings, isRaster, includeDenoise, outputSharpening, lutPath, includeSessionState: true, outputFormat: outputFormat, tiffCompression: tiffCompression, exportColorSpace: exportColorSpace, inputProfilePath: inputProfilePath, includeInputProfile: includeInputProfile);
 
     internal static string EncodeStage4ProbeState(Adjustments settings, bool isRaster, string? _lutPath = null, string? inputProfilePath = null, bool includeInputProfile = true)
     {
@@ -150,7 +150,7 @@ internal static class CanonicalEditRecipe
         return EncodeCore(probe, isRaster, includeDenoise: true, OutputSharpening.Off, lutPath: null, includeSessionState: true, inputProfilePath: inputProfilePath, includeInputProfile: includeInputProfile);
     }
 
-    private static string EncodeCore(Adjustments settings, bool isRaster, bool includeDenoise, OutputSharpening outputSharpening, string? lutPath, bool includeSessionState, string? inputPath = null, string? outputPath = null, string? inputProfilePath = null, bool includeInputProfile = true)
+    private static string EncodeCore(Adjustments settings, bool isRaster, bool includeDenoise, OutputSharpening outputSharpening, string? lutPath, bool includeSessionState, string? inputPath = null, string? outputPath = null, ExportFormat? outputFormat = null, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb, string? inputProfilePath = null, bool includeInputProfile = true)
     {
         var processingVersion = ProcessingIdentity.Require(settings.Processing).Version;
         if (!Enum.IsDefined(settings.X3fMode))
@@ -264,6 +264,27 @@ internal static class CanonicalEditRecipe
         var filmEmulsionElement = ParseEnabledAnalogJson(settings.FilmEmulsionJson);
         var hasV21Features = opticalDiffusionElement.HasValue || filmEmulsionElement.HasValue;
 
+        var resolvedOutputFormat = outputFormat ?? (outputPath != null ? ExportFormatExtensions.FromPath(outputPath) : null);
+        var outputFormatWire = resolvedOutputFormat switch
+        {
+            ExportFormat.Jpeg or ExportFormat.HdrJpeg or ExportFormat.SdrJpeg => "jpeg",
+            ExportFormat.Png => "png",
+            ExportFormat.Tiff => "tiff",
+            ExportFormat.RenderedDng => "dng",
+            _ => outputPath == null ? null : "jpeg"
+        };
+        var effectiveTiffCompression = resolvedOutputFormat?.SupportsTiffCompression() == true
+            ? tiffCompression
+            : TiffCompression.Deflate;
+        var effectiveColorSpace = resolvedOutputFormat == null || resolvedOutputFormat.Value.SupportsExportColorSpace()
+            ? exportColorSpace
+            : ExportColorSpace.Srgb;
+        var includeTiffCompression = resolvedOutputFormat == ExportFormat.Tiff || effectiveTiffCompression != TiffCompression.Deflate;
+        var includeColorSpace = effectiveColorSpace != ExportColorSpace.Srgb;
+        var hasV24OutputOptions = resolvedOutputFormat == ExportFormat.Tiff ||
+            includeTiffCompression ||
+            includeColorSpace;
+
         var rawDetailOff = !isRaster && processingVersion == 4 && !settings.RawDetail;
         var activeInputProfile = includeInputProfile &&
             !isRaster &&
@@ -286,7 +307,7 @@ internal static class CanonicalEditRecipe
                 LookTable: activeInputProfile.LookTable,
                 ToneCurve: activeInputProfile.ToneCurve);
         var payload = new Payload(
-            SchemaVersion: hasInputProfile ? 25 : rawDetailOff ? 23 : hasV22Features ? 22 : hasV21Features ? 21 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7),
+            SchemaVersion: hasInputProfile ? 25 : hasV24OutputOptions ? 24 : rawDetailOff ? 23 : hasV22Features ? 22 : hasV21Features ? 21 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7),
             X3fMode: isRaster ? null : (hasInputProfile ? "legacy" : (settings.X3fMode == X3fMode.Normal ? "normal-v1" : "legacy")),
             RawDetail: rawDetailOff ? "off" : null,
             Processing: new ProcessingPayload("rawlab", processingVersion, "standard"),
@@ -412,13 +433,15 @@ internal static class CanonicalEditRecipe
                 LocalMasks: localMasks,
                 SpotHeal: spotHeal,
                 InputProfile: inputProfilePayload),
-            Output: outputSharpening == OutputSharpening.Off && outputPath == null
+            Output: outputSharpening == OutputSharpening.Off && outputPath == null && outputFormatWire == null && !includeTiffCompression && !includeColorSpace
                 ? null
                 : new OutputPayload(
                     outputPath,
-                    outputPath == null ? null : "jpeg",
+                    outputFormatWire,
                     null,
-                    outputSharpening == OutputSharpening.Off ? null : outputSharpening.WireValue()));
+                    outputSharpening == OutputSharpening.Off ? null : outputSharpening.WireValue(),
+                    includeTiffCompression ? effectiveTiffCompression.WireValue() : null,
+                    includeColorSpace ? effectiveColorSpace.WireValue() : null));
 
         return JsonSerializer.Serialize(payload, SerializerOptions);
     }
@@ -468,7 +491,9 @@ internal static class CanonicalEditRecipe
         [property: JsonPropertyName("path")] string? Path,
         [property: JsonPropertyName("format")] string? Format,
         [property: JsonPropertyName("size")] SizePayload? Size,
-        [property: JsonPropertyName("output_sharpening")] string? OutputSharpening);
+        [property: JsonPropertyName("output_sharpening")] string? OutputSharpening,
+        [property: JsonPropertyName("tiff_compression")] string? TiffCompression,
+        [property: JsonPropertyName("color_space")] string? ColorSpace);
 
     private sealed record SizePayload(
         [property: JsonPropertyName("mode")] string Mode);

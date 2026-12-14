@@ -271,6 +271,10 @@
       "formats": [],
       "source": "HDR 显示不可用，当前显示 SDR。"
     },
+    "HDR 模式暂不支持 16-bit TIFF 导出。": {
+      "formats": [],
+      "source": "HDR 模式暂不支持 16-bit TIFF 导出。"
+    },
     "HDR 模式暂不支持此工具。": {
       "formats": [],
       "source": "HDR 模式暂不支持此工具。"
@@ -466,6 +470,10 @@
         "%@"
       ],
       "source": "Sony2Fuji session create failed: {0}"
+    },
+    "TIFF 压缩": {
+      "formats": [],
+      "source": "TIFF 压缩"
     },
     "Vision3 电影卷": {
       "formats": [],
@@ -5022,6 +5030,10 @@
     "色彩密度": {
       "formats": [],
       "source": "色彩密度"
+    },
+    "色彩空间": {
+      "formats": [],
+      "source": "色彩空间"
     },
     "色彩降噪": {
       "formats": [],

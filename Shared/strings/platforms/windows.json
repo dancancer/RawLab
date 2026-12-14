@@ -44,6 +44,10 @@
       "formats": [],
       "source": "16-bit PNG"
     },
+    "16-bit TIFF": {
+      "formats": [],
+      "source": "16-bit TIFF"
+    },
     "2. 胶片显影": {
       "formats": [],
       "source": "2. 胶片显影"
@@ -144,6 +148,10 @@
       "formats": [],
       "source": "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。"
     },
+    "Adobe RGB (1998)": {
+      "formats": [],
+      "source": "Adobe RGB (1998)"
+    },
     "Adobe 点颜色编码格式不兼容，已忽略。": {
       "formats": [],
       "source": "Adobe 点颜色编码格式不兼容，已忽略。"
@@ -234,6 +242,10 @@
       "formats": [],
       "source": "DNG：渲染型成片，不含原始传感器数据或拍摄 EXIF。"
     },
+    "Deflate (ZIP)": {
+      "formats": [],
+      "source": "Deflate (ZIP)"
+    },
     "Direct3D 11 已被禁用（RAWLAB_DISABLE_D3D11）": {
       "formats": [],
       "source": "Direct3D 11 已被禁用（RAWLAB_DISABLE_D3D11）"
@@ -249,6 +261,10 @@
     "Direct3D 11 设备正在恢复冷却中": {
       "formats": [],
       "source": "Direct3D 11 设备正在恢复冷却中"
+    },
+    "Display P3": {
+      "formats": [],
+      "source": "Display P3"
     },
     "EXIF 参数不能包含 -execute。": {
       "formats": [],
@@ -325,6 +341,10 @@
       "formats": [],
       "source": "HDR 显示不可用，当前显示 SDR。"
     },
+    "HDR 模式暂不支持 16-bit TIFF 导出。": {
+      "formats": [],
+      "source": "HDR 模式暂不支持 16-bit TIFF 导出。"
+    },
     "HDR 模式暂不支持局部蒙版与污点修复": {
       "formats": [],
       "source": "HDR 模式暂不支持局部蒙版与污点修复"
@@ -389,6 +409,10 @@
       "formats": [],
       "source": "LUT 颜色说明无效或互相冲突，未导入。请核对来源。"
     },
+    "LZW": {
+      "formats": [],
+      "source": "LZW"
+    },
     "Mac 需要同架构、已签名并公证的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。": {
       "formats": [],
       "source": "Mac 需要同架构、已签名并公证的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。"
@@ -404,6 +428,10 @@
     "PNG：16-bit，保留可读取拍摄信息。": {
       "formats": [],
       "source": "PNG：16-bit，保留可读取拍摄信息。"
+    },
+    "ProPhoto RGB": {
+      "formats": [],
+      "source": "ProPhoto RGB"
     },
     "RAW 显影失败。": {
       "formats": [],
@@ -471,6 +499,14 @@
       "formats": [],
       "source": "SDR 底图饱和度"
     },
+    "TIFF 压缩": {
+      "formats": [],
+      "source": "TIFF 压缩"
+    },
+    "TIFF：16-bit 无损压缩，保留可读取拍摄信息。": {
+      "formats": [],
+      "source": "TIFF：16-bit 无损压缩，保留可读取拍摄信息。"
+    },
     "X3F 显影": {
       "formats": [],
       "source": "X3F 显影"
@@ -500,6 +536,10 @@
     "XMP 文件超过 16 MiB 安全大小限制。": {
       "formats": [],
       "source": "XMP 文件超过 16 MiB 安全大小限制。"
+    },
+    "sRGB": {
+      "formats": [],
+      "source": "sRGB"
     },
     "{0} · {1}": {
       "formats": [
@@ -1851,6 +1891,10 @@
       "formats": [],
       "source": "导出"
     },
+    "导出 16 位 TIFF…": {
+      "formats": [],
+      "source": "导出 16 位 TIFF…"
+    },
     "导出 AI 诊断包…": {
       "formats": [],
       "source": "导出 AI 诊断包…"
@@ -3144,6 +3188,10 @@
     "日系青空 · 高调日光": {
       "formats": [],
       "source": "日系青空 · 高调日光"
+    },
+    "旧版": {
+      "formats": [],
+      "source": "旧版"
     },
     "旧版处理流程（PV2003 / PV2010）参数不支持映射。": {
       "formats": [],
@@ -4855,6 +4903,10 @@
       "formats": [],
       "source": "色彩分离 [Pro]"
     },
+    "色彩空间": {
+      "formats": [],
+      "source": "色彩空间"
+    },
     "色彩降噪": {
       "formats": [],
       "source": "色彩降噪"
@@ -6165,6 +6217,10 @@
       "formats": [],
       "source": "黑色 (K)"
     },
+    "默认": {
+      "formats": [],
+      "source": "默认"
+    },
     "默认不包含几何与镜头。自定义可逐项选择。": {
       "formats": [],
       "source": "默认不包含几何与镜头。自定义可逐项选择。"
@@ -6338,6 +6394,14 @@
       "ja": "DNG：レンダリング済みの出力で、元のセンサーデータや撮影時のEXIFは含まれません。",
       "zh-Hans": "DNG：渲染型成片，不含原始传感器数据或拍摄 EXIF。"
     },
+    "Deflate (ZIP)": {
+      "de": "Deflate (ZIP)",
+      "en": "Deflate (ZIP)",
+      "es": "Deflate (ZIP)",
+      "fr": "Deflate (ZIP)",
+      "ja": "Deflate (ZIP)",
+      "zh-Hans": "Deflate (ZIP)"
+    },
     "Direct3D 11 已被禁用（RAWLAB_DISABLE_D3D11）": {
       "de": "Direct3D 11 ist deaktiviert (RAWLAB_DISABLE_D3D11)",
       "en": "Direct3D 11 is disabled (RAWLAB_DISABLE_D3D11)",
@@ -6434,6 +6498,14 @@
       "ja": "JPEG：品質 95、読み取り可能な撮影情報を保持。",
       "zh-Hans": "JPEG：质量 95，保留可读取拍摄信息。"
     },
+    "LZW": {
+      "de": "LZW",
+      "en": "LZW",
+      "es": "LZW",
+      "fr": "LZW",
+      "ja": "LZW",
+      "zh-Hans": "LZW"
+    },
     "PNG：16-bit，保留可读取拍摄信息。": {
       "de": "PNG: 16 Bit; lesbare Aufnahmedaten bleiben erhalten.",
       "en": "PNG: 16-bit; preserves readable capture metadata.",
@@ -6465,6 +6537,14 @@
       "fr": "RawLab · Exportation par lot",
       "ja": "RawLab · 一括書き出し",
       "zh-Hans": "RawLab · 批量导出"
+    },
+    "TIFF：16-bit 无损压缩，保留可读取拍摄信息。": {
+      "de": "TIFF: 16 Bit verlustfrei komprimiert; lesbare Aufnahmedaten bleiben erhalten.",
+      "en": "TIFF: 16-bit lossless compressed; preserves readable capture metadata.",
+      "es": "TIFF: 16 bits con compresión sin pérdida; conserva los datos de captura legibles.",
+      "fr": "TIFF : 16 bits compressé sans perte ; les informations de prise de vue lisibles sont conservées.",
+      "ja": "TIFF：16-bit 可逆圧縮、読み取り可能な撮影情報を保持。",
+      "zh-Hans": "TIFF：16-bit 无损压缩，保留可读取拍摄信息。"
     },
     "{0} · {1}/{2}": {
       "de": "{0} · {1}/{2}",

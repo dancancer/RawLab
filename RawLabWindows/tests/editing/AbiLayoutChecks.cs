@@ -344,11 +344,11 @@ internal static class AbiLayoutChecks
         Mirror("SONY2FUJI_OUTPUT_JPEG", ExportFormat.Jpeg.NativeValue()),
         Mirror("SONY2FUJI_OUTPUT_PNG", ExportFormat.Png.NativeValue()),
         Mirror("SONY2FUJI_OUTPUT_DNG", ExportFormat.RenderedDng.NativeValue()),
-        Mirror("SONY2FUJI_OUTPUT_TIFF", Native.OutputTiff),
-        Mirror("SONY2FUJI_COLOR_SRGB", Native.ColorSpaceSrgb),
-        Mirror("SONY2FUJI_COLOR_ADOBE_RGB", Native.ColorSpaceAdobeRgb),
-        Mirror("SONY2FUJI_COLOR_DISPLAY_P3", Native.ColorSpaceDisplayP3),
-        Mirror("SONY2FUJI_COLOR_PROPHOTO_RGB", Native.ColorSpaceProPhotoRgb),
+        Mirror("SONY2FUJI_OUTPUT_TIFF", ExportFormat.Tiff.NativeValue()),
+        Mirror("SONY2FUJI_COLOR_SRGB", ExportColorSpace.Srgb.NativeColorSpace()),
+        Mirror("SONY2FUJI_COLOR_ADOBE_RGB", ExportColorSpace.AdobeRgb.NativeColorSpace()),
+        Mirror("SONY2FUJI_COLOR_DISPLAY_P3", ExportColorSpace.DisplayP3.NativeColorSpace()),
+        Mirror("SONY2FUJI_COLOR_PROPHOTO_RGB", ExportColorSpace.ProPhotoRgb.NativeColorSpace()),
         Mirror("SONY2FUJI_LUT_APPROXIMATE_BASE", Native.LutColorApproximateBase),
     };
 

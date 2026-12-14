@@ -2728,6 +2728,30 @@
       "source": "颜色分级",
       "types": []
     },
+    "color_space_adobe_rgb": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "Adobe RGB (1998)",
+      "types": []
+    },
+    "color_space_display_p3": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "Display P3",
+      "types": []
+    },
+    "color_space_prophoto_rgb": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "ProPhoto RGB",
+      "types": []
+    },
+    "color_space_srgb": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "sRGB",
+      "types": []
+    },
     "compare": {
       "file": "strings.xml",
       "formats": [],
@@ -3734,6 +3758,12 @@
       "source": "导出",
       "types": []
     },
+    "export_color_space": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "色彩空间",
+      "types": []
+    },
     "export_done": {
       "file": "strings.xml",
       "formats": [],
@@ -4404,6 +4434,12 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "SDR 底图饱和度",
+      "types": []
+    },
+    "hdr_tiff_unsupported": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "HDR 模式暂不支持 16-bit TIFF 导出。",
       "types": []
     },
     "hdr_unsupported": {
@@ -8154,6 +8190,36 @@
       "source": "阈值",
       "types": []
     },
+    "tiff": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "16-bit TIFF",
+      "types": []
+    },
+    "tiff_compression": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "TIFF 压缩",
+      "types": []
+    },
+    "tiff_compression_deflate": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "默认",
+      "types": []
+    },
+    "tiff_compression_lzw": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "旧版",
+      "types": []
+    },
+    "tiff_description": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "16 位无损压缩 TIFF · 保留拍摄元数据",
+      "types": []
+    },
     "tint": {
       "file": "strings.xml",
       "formats": [],
@@ -9481,6 +9547,14 @@
       "fr": "Le PNG 16 bits dépasse la limite de décodage de 32 Mpx.",
       "ja": "16ビットPNGはデコード上限の3200万画素を超えています。",
       "zh-Hans": "16 位 PNG 超过 3200 万像素解码上限。"
+    },
+    "16 位无损压缩 TIFF · 保留拍摄元数据": {
+      "de": "Verlustfrei komprimiertes 16-Bit-TIFF · Aufnahmemetadaten",
+      "en": "16-bit lossless compressed TIFF · capture metadata",
+      "es": "TIFF de 16 bits con compresión sin pérdida · metadatos de captura",
+      "fr": "TIFF 16 bits compressé sans perte · métadonnées de prise de vue",
+      "ja": "16 ビット可逆圧縮 TIFF · 撮影メタデータ",
+      "zh-Hans": "16 位无损压缩 TIFF · 保留拍摄元数据"
     },
     "1–65535 像素": {
       "de": "1–65535 Pixel",

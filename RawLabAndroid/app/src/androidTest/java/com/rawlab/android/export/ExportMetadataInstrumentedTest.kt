@@ -11,6 +11,7 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.File
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportMetadata
 
 class ExportMetadataInstrumentedTest {
@@ -80,6 +81,42 @@ class ExportMetadataInstrumentedTest {
             assertNull(result.latLong)
             assertThrows(IllegalArgumentException::class.java) { ExportMetadata.preserve(input, input) }
         } finally { input.delete(); output.delete() }
+    }
+
+    @Test fun wideGamutExportsSetUncalibratedExifColorSpaceAndTiffIsSkipped() {
+        val directory = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val input = File(directory, "wide-gamut-source.jpg")
+        val jpgOut = File(directory, "wide-gamut-out.jpg")
+        val pngOut = File(directory, "wide-gamut-out.png")
+        val tifOut = File(directory, "wide-gamut-out.tif")
+        try {
+            writeImage(input, Bitmap.CompressFormat.JPEG, 40, 30)
+            ExifInterface(input).apply {
+                setAttribute(TAG_MAKE, "SONY")
+                saveAttributes()
+            }
+            writeImage(jpgOut, Bitmap.CompressFormat.JPEG, 40, 30)
+            writeImage(pngOut, Bitmap.CompressFormat.PNG, 40, 30)
+            val sentinel = byteArrayOf(0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00, 77, 88)
+            tifOut.writeBytes(sentinel)
+
+            ExportMetadata.preserve(input, jpgOut, exportColorSpace = ExportColorSpace.DISPLAY_P3)
+            assertEquals("65535", ExifInterface(jpgOut).getAttribute(TAG_COLOR_SPACE))
+
+            ExportMetadata.preserve(input, pngOut, exportColorSpace = ExportColorSpace.PROPHOTO_RGB)
+            assertEquals("65535", ExifInterface(pngOut).getAttribute(TAG_COLOR_SPACE))
+
+            ExportMetadata.preserve(input, jpgOut, exportColorSpace = ExportColorSpace.SRGB)
+            assertEquals("1", ExifInterface(jpgOut).getAttribute(TAG_COLOR_SPACE))
+
+            ExportMetadata.preserve(input, tifOut, exportColorSpace = ExportColorSpace.ADOBE_RGB)
+            assertArrayEquals(sentinel, tifOut.readBytes())
+        } finally {
+            input.delete()
+            jpgOut.delete()
+            pngOut.delete()
+            tifOut.delete()
+        }
     }
 
     private fun writeImage(file: File, format: Bitmap.CompressFormat, width: Int, height: Int) {

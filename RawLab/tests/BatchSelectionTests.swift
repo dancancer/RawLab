@@ -8,6 +8,7 @@ func checkBatchSelection(_ root: URL) throws {
     try checkCollectionLookDedupe(root)
     try checkLegacyNormalX3fCollectionRepair(root)
     try checkCameraInputProfileBatchValidation(root)
+    try checkCollectionTiffAndWideGamut(root)
     func check(_ value: Bool, _ message: String) throws { try BatchExportTests.require(value, message) }
     func rejected(_ body: () throws -> Void) -> Bool { do { try body(); return false } catch { return true } }
     let store = try EditPersistence(directory: root.appendingPathComponent("collection-edits"))
@@ -432,4 +433,76 @@ private func checkCameraInputProfileBatchValidation(_ root: URL) throws {
     }
     try BatchExportTests.require(freezeRejected, "TOCTOU tampered DCP between review and freeze throws expired")
     print("PASS: iOS batch selection validates camera input profiles and rejects missing/tampered DCPs")
+}
+
+private func checkCollectionTiffAndWideGamut(_ root: URL) throws {
+    let store = try EditPersistence(directory: root.appendingPathComponent("collection-tiff-edits"))
+    let journal = try BatchJournalStore(directory: root.appendingPathComponent("collection-tiff-jobs"))
+    let collection = IOSBatchSelection()
+    for (id, isHDR) in [("hdr", true), ("sdr", false)] {
+        let source = root.appendingPathComponent("collection-tiff-\(id).jpg")
+        try Data(id.utf8).write(to: source)
+        let identity = PhotoIdentity(resourceIdentifier: "tiff-\(id)")
+        collection.append(.init(identity: identity, displayName: source.lastPathComponent,
+                                file: .externallyManaged(source), isRaw: false))
+        var settings = RawSettings.default
+        if isHDR { settings.hdr = HDRSettings() }
+        try store.save(identity, state: .init(settings: settings))
+    }
+
+    // Collection preflight must reject HDR + 16-bit TIFF explicitly with the dedicated message.
+    let mixedTiffReview = collection.prepareExport(
+        store: store, skipping: [], format: .tiff, longEdge: 1024,
+        outputSharpening: .low, tiffCompression: .lzw, exportColorSpace: .displayP3,
+        x3fDefaultMode: { _ in .legacy }, probeHDR: { _ in false },
+        validateActive: { _ in }, resolveLook: { _ in (nil, nil) }
+    )
+    try BatchExportTests.require(
+        !mixedTiffReview.ready &&
+        mixedTiffReview.rows.count == 2 &&
+        mixedTiffReview.rows[0].error?.localizedDescription == L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。") &&
+        mixedTiffReview.rows[1].error == nil,
+        "Collection preflight rejects HDR + 16-bit TIFF with explicit error while passing SDR photo"
+    )
+
+    // Skipping the HDR row freezes 16-bit TIFF + LZW + Display P3 cleanly.
+    let sdrOnlyReview = collection.exportInput.prepareExport(
+        store: store, skipping: ["photo:tiff-hdr"], format: .tiff, longEdge: 1024,
+        outputSharpening: .low, tiffCompression: .lzw, exportColorSpace: .displayP3,
+        x3fDefaultMode: { _ in .legacy }, probeHDR: { _ in false },
+        validateActive: { _ in }, resolveLook: { _ in (nil, nil) }
+    )
+    try BatchExportTests.require(
+        sdrOnlyReview.ready &&
+        sdrOnlyReview.tiffCompression == .lzw &&
+        sdrOnlyReview.exportColorSpace == .displayP3,
+        "Skipping HDR photo prepares ready 16-bit TIFF LZW + Display P3 collection review"
+    )
+    let tiffJob = try collection.freeze(sdrOnlyReview, store: store, journal: journal, validateActive: { _ in })
+    try BatchExportTests.require(
+        tiffJob.outputFormat == .tiff &&
+        tiffJob.effectiveTiffCompression == .lzw &&
+        tiffJob.effectiveExportColorSpace == .displayP3 &&
+        tiffJob.targets.count == 1 &&
+        tiffJob.targets[0].outputName.hasSuffix(".tif") &&
+        tiffJob.targets[0].frozen?.effectiveTiffCompression == .lzw &&
+        tiffJob.targets[0].frozen?.effectiveExportColorSpace == .displayP3,
+        "Collection freeze persists 16-bit TIFF (.tif) + LZW + Display P3 into BatchExportJob and target snapshot"
+    )
+
+    // Rendered DNG clears wide-gamut color space and TIFF compression on freeze.
+    let dngReview = collection.exportInput.prepareExport(
+        store: store, skipping: ["photo:tiff-hdr"], format: .renderedDNG, longEdge: nil,
+        outputSharpening: .high, tiffCompression: .lzw, exportColorSpace: .proPhotoRGB,
+        x3fDefaultMode: { _ in .legacy }, probeHDR: { _ in false },
+        validateActive: { _ in }, resolveLook: { _ in (nil, nil) }
+    )
+    let dngJob = try collection.freeze(dngReview, store: store, journal: journal, validateActive: { _ in })
+    try BatchExportTests.require(
+        dngJob.effectiveTiffCompression == .deflate &&
+        dngJob.effectiveExportColorSpace == .sRGB &&
+        dngJob.effectiveOutputSharpening == .off &&
+        dngJob.targets[0].frozen?.effectiveExportColorSpace == .sRGB,
+        "Collection freeze resets tiffCompression, exportColorSpace, and outputSharpening for rendered DNG"
+    )
 }

@@ -8,6 +8,7 @@ extension Sony2FujiProcessor {
         case processFailed(String, status: sony2fuji_status? = nil)
         case nativeFailure(sony2fuji_status, String)
         case outputIO, bufferCopyFailed, rasterDecodeFailed, invalidExportSize
+        case unsupportedHDRTIFF
         case analogLicenseRequired
 
         var isAnalogLicenseRequired: Bool {
@@ -37,6 +38,7 @@ extension Sony2FujiProcessor {
             case .bufferCopyFailed: return L10n.text("Sony2Fuji output copy failed.")
             case .rasterDecodeFailed: return L10n.text("Raster decode failed.")
             case .invalidExportSize: return L10n.text("导出长边必须为 1-65535 像素。")
+            case .unsupportedHDRTIFF: return L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。")
             case .analogLicenseRequired:
                 return L10n.text("当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。")
             }

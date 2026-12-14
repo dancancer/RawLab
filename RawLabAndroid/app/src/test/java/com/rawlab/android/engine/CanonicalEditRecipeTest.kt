@@ -1,8 +1,13 @@
 package com.rawlab.android.engine
 
+import com.rawlab.android.format.ExportColorSpace
+import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.OutputSharpening
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.settings.BwMixerSettings
+import com.rawlab.android.settings.CameraInputProfileSettings
+import com.rawlab.android.settings.CameraInputProfileSource
 import com.rawlab.android.settings.BwMixerWeights
 import com.rawlab.android.settings.CameraCalibrationSettings
 import com.rawlab.android.settings.ColorGradingSettings
@@ -314,5 +319,104 @@ class CanonicalEditRecipeTest {
             rejected = true
         }
         assertTrue(rejected)
+    }
+
+    @Test
+    fun tiffAndWideGamutOptionsPromoteToSchema24WhileDngForcesSrgb() {
+        val base = EditSettings()
+
+        val tiffRoot = JSONObject(
+            base.toCanonicalRecipeJson(
+                isRaster = false,
+                outputFormat = ExportFormat.TIFF,
+                tiffCompression = TiffCompression.LZW,
+                exportColorSpace = ExportColorSpace.DISPLAY_P3,
+            ),
+        )
+        assertEquals(24, tiffRoot.getInt("schema_version"))
+        val tiffOutput = tiffRoot.getJSONObject("output")
+        assertEquals("tiff", tiffOutput.getString("format"))
+        assertEquals("lzw", tiffOutput.getString("tiff_compression"))
+        assertEquals("display_p3", tiffOutput.getString("color_space"))
+
+        val tiffDefaultDeflate = JSONObject(
+            base.toCanonicalRecipeJson(
+                isRaster = false,
+                outputFormat = ExportFormat.TIFF,
+                tiffCompression = TiffCompression.DEFLATE,
+                exportColorSpace = ExportColorSpace.SRGB,
+            ),
+        )
+        assertEquals(24, tiffDefaultDeflate.getInt("schema_version"))
+        assertEquals("deflate", tiffDefaultDeflate.getJSONObject("output").getString("tiff_compression"))
+        assertFalse(tiffDefaultDeflate.getJSONObject("output").has("color_space"))
+
+        val jpegProPhoto = JSONObject(
+            base.toCanonicalRecipeJson(
+                isRaster = false,
+                outputFormat = ExportFormat.JPEG,
+                exportColorSpace = ExportColorSpace.PROPHOTO_RGB,
+            ),
+        )
+        assertEquals(24, jpegProPhoto.getInt("schema_version"))
+        val jpegOutput = jpegProPhoto.getJSONObject("output")
+        assertEquals("jpeg", jpegOutput.getString("format"))
+        assertFalse(jpegOutput.has("tiff_compression"))
+        assertEquals("prophoto_rgb", jpegOutput.getString("color_space"))
+
+        val dngIgnoredWideGamut = JSONObject(
+            base.toCanonicalRecipeJson(
+                isRaster = false,
+                outputFormat = ExportFormat.DNG,
+                tiffCompression = TiffCompression.LZW,
+                exportColorSpace = ExportColorSpace.ADOBE_RGB,
+            ),
+        )
+        assertEquals(7, dngIgnoredWideGamut.getInt("schema_version"))
+        assertFalse(dngIgnoredWideGamut.has("output"))
+
+        val sessionState = JSONObject(
+            base.toSdrSessionStateJson(
+                isRaster = false,
+                outputFormat = ExportFormat.TIFF,
+                tiffCompression = TiffCompression.LZW,
+                exportColorSpace = ExportColorSpace.ADOBE_RGB,
+            ),
+        )
+        assertTrue(sessionState.getInt("schema_version") >= 24)
+        assertEquals("lzw", sessionState.getJSONObject("output").getString("tiff_compression"))
+        assertEquals("adobe_rgb", sessionState.getJSONObject("output").getString("color_space"))
+
+        fun validateWithOutputPath(recipe: JSONObject, outPath: String) {
+            val copy = JSONObject(recipe.toString())
+            copy.getJSONObject("input").put("path", "test.dng")
+            copy.getJSONObject("output").put("path", outPath)
+            CanonicalEditRecipe.validateRecipeJson(copy.toString())
+        }
+        validateWithOutputPath(tiffRoot, "out.tif")
+        validateWithOutputPath(jpegProPhoto, "out.jpg")
+        // Verify schema_version=25 (WP4 input_profile) coexists with schema_version>=24 TIFF/wide-gamut output fields.
+        val v25Settings = EditSettings(
+            processing = ProcessingIdentity.V4,
+            inputProfile = CameraInputProfileSettings(
+                source = CameraInputProfileSource.DNG_EMBEDDED,
+                dngProfileIndex = 0,
+            ),
+        )
+        val v25Coexistence = JSONObject(
+            v25Settings.toCanonicalRecipeJson(
+                isRaster = false,
+                outputFormat = ExportFormat.TIFF,
+                tiffCompression = TiffCompression.LZW,
+                exportColorSpace = ExportColorSpace.PROPHOTO_RGB,
+            ),
+        )
+        assertEquals(25, v25Coexistence.getInt("schema_version"))
+        assertEquals("dng_embedded", v25Coexistence.getJSONObject("edits").getJSONObject("input_profile").getString("source"))
+        val v25Out = v25Coexistence.getJSONObject("output")
+        assertEquals("tiff", v25Out.getString("format"))
+        assertEquals("lzw", v25Out.getString("tiff_compression"))
+        assertEquals("prophoto_rgb", v25Out.getString("color_space"))
+        validateWithOutputPath(v25Coexistence, "out.tif")
     }
 }

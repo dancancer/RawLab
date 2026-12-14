@@ -189,6 +189,27 @@ import UIKit
         while invalidFormat.isRunning && Date()<rejectedDeadline { RunLoop.main.run(until:Date().addingTimeInterval(0.01)) }
         check(invalidFormat.validationMessage != nil && invalidFormat.canChangeTargets,
             "format preflight failure locked the draft instead of letting the user choose SDR JPEG")
+
+        do {
+            _ = try preparation.prepare(a, ordinal: 0, format: .tiff, longEdge: 32)
+            fatalError("HDR target accepted 16-bit TIFF batch preparation")
+        } catch let error as BatchExportError {
+            check(error.localizedDescription == L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。"),
+                  "HDR batch preparation rejects 16-bit TIFF with explicit error")
+        }
+        let invalidTiffBatch = BatchExportModel(
+            job: BatchExportJob(source: source, targets: [a], outputFormat: .tiff, longEdge: 32),
+            journalStore: journal,
+            jpegWriter: { _, _, _, _ in fatalError("HDR + TIFF reached output") },
+            editor: editor
+        )
+        invalidTiffBatch.start()
+        let tiffRejectedDeadline = Date().addingTimeInterval(30)
+        while invalidTiffBatch.isRunning && Date() < tiffRejectedDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        check(invalidTiffBatch.validationMessage == L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。"),
+              "HDR batch rejects 16-bit TIFF with dedicated message")
         let job=BatchExportJob(source:source,targets:[a,b],outputFormat:.jpeg,longEdge:32)
         let output=root.appendingPathComponent("outputs"); try FileManager.default.createDirectory(at:output,withIntermediateDirectories:true)
         var outputs=[String]()

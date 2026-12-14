@@ -379,6 +379,7 @@ struct BatchExportTests {
         }
         try testDNGCheckpointFailure(source: source, targets: Array(targets.prefix(2)), root: root)
         try testDNGDirectoryFailures(source: source, targets: Array(targets.prefix(2)), root: root)
+        try checkTiffAndWideGamutBatchModel(root: root, source: source, target: targets[0])
         print("PASS: batch export regression suite")
     }
 
@@ -541,12 +542,13 @@ private func checkPerTargetSnapshots(_ root: URL) throws {
 
     var exposures: [Double] = []
     var published = 0
-    _ = try BatchExportRunner.run(job: frozen, journalStore: journal, render: { _, settings in
+    let serialBudget = BatchPipelineBudget(stage1Concurrency: 1, stage2Concurrency: 1, stage3Concurrency: 1, maxInFlight: 1)
+    _ = try BatchExportRunner.run(job: frozen, journalStore: journal, budget: serialBudget, render: { _, settings in
         exposures.append(settings.exposure)
     }, write: { _, _, _, _ in published += 1 }, shouldCancel: { published == 1 })
     var restored = try journal.load(id: frozen.id)!
     try BatchExportTests.require(exposures == [0.5], "cancel retains first item's distinct setting")
-    restored = try BatchExportRunner.run(job: restored, journalStore: journal, render: { target, settings in
+    restored = try BatchExportRunner.run(job: restored, journalStore: journal, budget: serialBudget, render: { target, settings in
         exposures.append(settings.exposure)
         if target.id == targets[1].id { throw BatchExportError.target("retry me") }
     }, write: { _, _, _, _ in })
@@ -1082,4 +1084,109 @@ private func checkUniformBatchX3fTargetMode(_ root: URL) throws {
             runnerRendered?.lensCorrection?.vignetting == false,
         "BatchExportRunner uniform export resolves saved X3F target mode from appStore and clears lens flags"
     )
+}
+
+private func checkTiffAndWideGamutBatchModel(root: URL, source: BatchSourceSnapshot, target: BatchTarget) throws {
+    try BatchExportTests.require(
+        BatchOutputFormat.tiff.suffix == "tif" &&
+        BatchOutputFormat.tiff.contentType == .tiff &&
+        BatchOutputFormat.tiff.publishesToPhotos &&
+        BatchOutputFormat.tiff.supportsTIFFCompression &&
+        BatchOutputFormat.tiff.supportsExportColorSpace &&
+        ExportFormat.forOutput(URL(fileURLWithPath: "/tmp/example.tif")) == .tiff &&
+        ExportFormat.forOutput(URL(fileURLWithPath: "/tmp/example.tiff")) == .tiff,
+        "BatchOutputFormat.tiff exposes .tif suffix, UTType.tiff, Photos publication, and format parsing"
+    )
+    try BatchExportTests.require(
+        ExportColorSpace.available(isHDR: false, format: .tiff) == ExportColorSpace.allCases &&
+        ExportColorSpace.available(isHDR: true, format: .jpeg) == [.sRGB] &&
+        ExportColorSpace.available(isHDR: false, format: .renderedDNG) == [.sRGB],
+        "ExportColorSpace.available gates wide gamut by HDR and format capability"
+    )
+
+    // Verify Info.plist declares public.tiff and tif/tiff extensions for document export/import consistency.
+    let plistURL = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("RawLab/Resources/Info.plist")
+    let plistData = try Data(contentsOf: plistURL)
+    let plist = try PropertyListSerialization.propertyList(from: plistData, format: nil) as! [String: Any]
+    let docTypes = plist["CFBundleDocumentTypes"] as? [[String: Any]] ?? []
+    let contentTypes = docTypes.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] }
+    let extensions = Set(docTypes.flatMap { $0["CFBundleTypeExtensions"] as? [String] ?? [] }.map { $0.lowercased() })
+    try BatchExportTests.require(
+        contentTypes.contains("public.tiff") && extensions.contains("tif") && extensions.contains("tiff"),
+        "iOS Info.plist declares public.tiff and .tif/.tiff extensions"
+    )
+
+    // Verify ExportMetadata.preserve skips .tif/.tiff without touching bytes or failing on non-ImageIO payload.
+    let fakeTif = root.appendingPathComponent("skip-metadata.tif")
+    let fakeSrc = root.appendingPathComponent("skip-source.ARW")
+    let fakeBytes = Data("II*\0fake-tiff-bytes".utf8)
+    try fakeBytes.write(to: fakeTif)
+    try Data("raw".utf8).write(to: fakeSrc)
+    try ExportMetadata.preserve(from: fakeSrc, in: fakeTif, fallbackSourceProperties: [:], exportColorSpace: .proPhotoRGB)
+    let afterTifBytes = try Data(contentsOf: fakeTif)
+    try BatchExportTests.require(afterTifBytes == fakeBytes,
+                                 "ExportMetadata.preserve skips .tif files without modifying bytes")
+
+    // Verify BatchExportJob + BatchJournalStore round-trips tiff_compression and color_space.
+    let tiffJournal = try BatchJournalStore(directory: root.appendingPathComponent("tiff-wide-journal", isDirectory: true))
+    let tiffJob = BatchExportJob(
+        source: source,
+        targets: [target],
+        outputFormat: .tiff,
+        longEdge: 2048,
+        outputSharpening: .low,
+        tiffCompression: .lzw,
+        exportColorSpace: .displayP3
+    )
+    try BatchExportTests.require(
+        tiffJob.targets[0].outputName.hasSuffix(".tif") &&
+        tiffJob.effectiveTiffCompression == .lzw &&
+        tiffJob.effectiveExportColorSpace == .displayP3,
+        "16-bit TIFF batch job assigns .tif suffix and retains LZW + Display P3"
+    )
+    try tiffJournal.save(tiffJob)
+    let loadedTiff = try tiffJournal.load(id: tiffJob.id)
+    try BatchExportTests.require(
+        loadedTiff?.outputFormat == .tiff &&
+        loadedTiff?.effectiveTiffCompression == .lzw &&
+        loadedTiff?.effectiveExportColorSpace == .displayP3 &&
+        loadedTiff?.targets[0].outputName.hasSuffix(".tif") == true,
+        "16-bit TIFF LZW + Display P3 batch job round-trips through iOS BatchJournalStore"
+    )
+
+    // Verify wide-gamut JPEG job round-trip and per-target frozen mismatch rejection.
+    let wideJpegJob = BatchExportJob(
+        source: source,
+        targets: [target],
+        outputFormat: .jpeg,
+        exportColorSpace: .proPhotoRGB
+    )
+    try tiffJournal.save(wideJpegJob)
+    let loadedWideJpeg = try tiffJournal.load(id: wideJpegJob.id)
+    try BatchExportTests.require(
+        loadedWideJpeg?.effectiveExportColorSpace == .proPhotoRGB &&
+        loadedWideJpeg?.effectiveTiffCompression == .deflate,
+        "Wide-gamut JPEG batch job round-trips ProPhoto RGB through BatchJournalStore"
+    )
+
+    var mismatched = loadedTiff!
+    mismatched.version = 2
+    mismatched.settingsMode = .perTargetFrozen
+    mismatched.targets[0].frozen = BatchFrozenSettings(
+        ordinal: 0,
+        settings: source.settings,
+        inputSHA256: try PhotoIdentity.cachedFallback(for: target.sourceURL).contentIdentifier!,
+        outputFormat: .tiff,
+        longEdge: 2048,
+        outputSharpening: .low,
+        tiffCompression: .deflate,
+        exportColorSpace: .displayP3
+    )
+    var mismatchRejected = false
+    do { try mismatched.validate() } catch { mismatchRejected = true }
+    try BatchExportTests.require(mismatchRejected,
+                                 "per_target_frozen job validation rejects mismatched tiffCompression")
 }

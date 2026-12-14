@@ -1,6 +1,9 @@
 package com.rawlab.android.engine
 
+import com.rawlab.android.format.ExportColorSpace
+import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.OutputSharpening
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.settings.CameraInputProfileSource
 import com.rawlab.android.settings.ColorGradingWheel
 import com.rawlab.android.settings.EditSettings
@@ -82,6 +85,9 @@ internal fun EditSettings.toCanonicalRecipeJson(
     isRaster: Boolean = false,
     includeDenoise: Boolean = true,
     outputSharpening: OutputSharpening = OutputSharpening.OFF,
+    outputFormat: ExportFormat? = null,
+    tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+    exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
     inputProfilePath: String? = null,
     includeInputProfile: Boolean = true,
 ): String = encodeSdrCore(
@@ -89,6 +95,9 @@ internal fun EditSettings.toCanonicalRecipeJson(
     lutPath = null,
     includeDenoise = includeDenoise,
     outputSharpening = outputSharpening,
+    outputFormat = outputFormat,
+    tiffCompression = tiffCompression,
+    exportColorSpace = exportColorSpace,
     inputProfilePath = inputProfilePath,
     includeInputProfile = includeInputProfile,
     includeSessionState = false,
@@ -99,6 +108,9 @@ internal fun EditSettings.toSdrSessionStateJson(
     lutPath: String? = null,
     includeDenoise: Boolean = true,
     outputSharpening: OutputSharpening = OutputSharpening.OFF,
+    outputFormat: ExportFormat? = null,
+    tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+    exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
     inputProfilePath: String? = null,
     includeInputProfile: Boolean = true,
 ): String = encodeSdrCore(
@@ -106,6 +118,9 @@ internal fun EditSettings.toSdrSessionStateJson(
     lutPath = lutPath,
     includeDenoise = includeDenoise,
     outputSharpening = outputSharpening,
+    outputFormat = outputFormat,
+    tiffCompression = tiffCompression,
+    exportColorSpace = exportColorSpace,
     inputProfilePath = inputProfilePath,
     includeInputProfile = includeInputProfile,
     includeSessionState = true,
@@ -116,6 +131,9 @@ private fun EditSettings.encodeSdrCore(
     lutPath: String?,
     includeDenoise: Boolean,
     outputSharpening: OutputSharpening,
+    outputFormat: ExportFormat?,
+    tiffCompression: TiffCompression,
+    exportColorSpace: ExportColorSpace,
     inputProfilePath: String?,
     includeInputProfile: Boolean,
     includeSessionState: Boolean,
@@ -357,6 +375,12 @@ private fun EditSettings.encodeSdrCore(
         edits.put("spot_heal", LocalMaskSpotHealJson.encodeSpotHealJson(spotHeal))
     }
 
+    val effectiveTiffCompression = if (outputFormat == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
+    val effectiveColorSpace = if (outputFormat == ExportFormat.DNG) ExportColorSpace.SRGB else exportColorSpace
+    val hasV24OutputOptions = outputFormat == ExportFormat.TIFF ||
+        effectiveTiffCompression != TiffCompression.DEFLATE ||
+        effectiveColorSpace != ExportColorSpace.SRGB
+
     val activeInputProfile = if (
         includeInputProfile &&
         !isRaster &&
@@ -397,7 +421,7 @@ private fun EditSettings.encodeSdrCore(
     val activeV012 = includeSessionState || renderCurve.hasV2Extensions || grading.hasV2Extensions ||
         rasterRelativeWb || outputSharpening != OutputSharpening.OFF
     val root = JSONObject()
-        .put("schema_version", if (sendsInputProfile) 25 else if (rawDetailOff) 23 else if (activeV22) 22 else if (activeV21) 21 else if (activeV14) 20 else if (renderCurve.hasFreeEndpointX) 18 else if (activeV012) 17 else if (isRaster) 5 else 7)
+        .put("schema_version", if (sendsInputProfile) 25 else if (hasV24OutputOptions) 24 else if (rawDetailOff) 23 else if (activeV22) 22 else if (activeV21) 21 else if (activeV14) 20 else if (renderCurve.hasFreeEndpointX) 18 else if (activeV012) 17 else if (isRaster) 5 else 7)
         .put("processing", JSONObject()
             .put("family", processing.family)
             .put("version", processing.version)
@@ -407,8 +431,27 @@ private fun EditSettings.encodeSdrCore(
     if (rawDetailOff) {
         root.put("raw_detail", "off")
     }
-    if (outputSharpening != OutputSharpening.OFF) {
-        root.put("output", JSONObject().put("output_sharpening", outputSharpening.wireValue))
+    if (outputSharpening != OutputSharpening.OFF || hasV24OutputOptions) {
+        val outputObj = JSONObject()
+        if (outputSharpening != OutputSharpening.OFF) {
+            outputObj.put("output_sharpening", outputSharpening.wireValue)
+        }
+        if (outputFormat != null && (outputFormat == ExportFormat.TIFF || hasV24OutputOptions)) {
+            val formatWire = when (outputFormat) {
+                ExportFormat.JPEG, ExportFormat.HDR_JPEG -> "jpeg"
+                ExportFormat.PNG -> "png"
+                ExportFormat.TIFF -> "tiff"
+                ExportFormat.DNG -> "dng"
+            }
+            outputObj.put("format", formatWire)
+        }
+        if (outputFormat == ExportFormat.TIFF || effectiveTiffCompression != TiffCompression.DEFLATE) {
+            outputObj.put("tiff_compression", effectiveTiffCompression.wireValue)
+        }
+        if (effectiveColorSpace != ExportColorSpace.SRGB) {
+            outputObj.put("color_space", effectiveColorSpace.wireValue)
+        }
+        root.put("output", outputObj)
     }
     if (!isRaster) {
         root.put("x3f_mode", if (sendsInputProfile) X3fMode.LEGACY.id else x3fMode.id)

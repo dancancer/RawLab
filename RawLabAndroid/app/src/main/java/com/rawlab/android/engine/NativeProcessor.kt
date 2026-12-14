@@ -9,12 +9,14 @@ import android.os.Build
 import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayInputStream
 import com.rawlab.android.R
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.ExportMetadata
 import com.rawlab.android.format.ExportSize
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.PhotoFiles
 import com.rawlab.android.format.PhotoInputKind
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.i18n.AppStrings
 import com.rawlab.android.looks.DcpCompilationException
 import com.rawlab.android.looks.DcpFailureReason
@@ -258,6 +260,9 @@ class NativeProcessor(
         lutPath: String?,
         includeDenoise: Boolean,
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        outputFormat: ExportFormat? = null,
+        tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
         interactive: Boolean,
         isExport: Boolean = false,
     ): String? {
@@ -268,6 +273,9 @@ class NativeProcessor(
             lutPath = lutPath,
             includeDenoise = includeDenoise,
             outputSharpening = outputSharpening,
+            outputFormat = outputFormat,
+            tiffCompression = tiffCompression,
+            exportColorSpace = exportColorSpace,
             inputProfilePath = ipPath,
             includeInputProfile = ipInclude,
         )
@@ -278,6 +286,9 @@ class NativeProcessor(
                 lutPath = lutPath,
                 includeDenoise = includeDenoise,
                 outputSharpening = outputSharpening,
+                outputFormat = outputFormat,
+                tiffCompression = tiffCompression,
+                exportColorSpace = exportColorSpace,
                 inputProfilePath = ipPath,
                 includeInputProfile = ipInclude,
             )
@@ -294,6 +305,9 @@ class NativeProcessor(
                     lutPath = lutPath,
                     includeDenoise = includeDenoise,
                     outputSharpening = outputSharpening,
+                    outputFormat = outputFormat,
+                    tiffCompression = tiffCompression,
+                    exportColorSpace = exportColorSpace,
                     inputProfilePath = ipPath,
                     includeInputProfile = ipInclude,
                 )
@@ -681,13 +695,18 @@ class NativeProcessor(
     fun export(input: File, lut: File?, settings: EditSettings, output: File, format: ExportFormat, longEdge: Int? = null,
         inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
         cancellationGeneration: Long = -1L,
-        outputSharpening: OutputSharpening = OutputSharpening.OFF): Int {
+        outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB): Int {
         check(handle != 0L) { "Processor is closed" }
         awaitAnalogReadyIfNeeded()
         require(format != ExportFormat.HDR_JPEG) { "HDR JPEG requires HDR editing" }
+        require(!settings.isHDREditing || format != ExportFormat.TIFF) { "16-bit TIFF export is not supported in HDR mode" }
         require(input.canonicalPath != output.canonicalPath)
         require(ExportSize.isValid(longEdge)) { "Invalid output long edge" }
         val effectiveSharpening = if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
+        val effectiveCompression = if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
+        val effectiveColorSpace = if (format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
         val generation = if (cancellationGeneration >= 0L) cancellationGeneration else -1L
         val cancelled = { generation >= 0L && cancellationGeneration() != generation }
         return executeExport(
@@ -707,6 +726,9 @@ class NativeProcessor(
                     lutPath = lut?.path,
                     includeDenoise = true,
                     outputSharpening = effectiveSharpening,
+                    outputFormat = format,
+                    tiffCompression = effectiveCompression,
+                    exportColorSpace = effectiveColorSpace,
                     interactive = false,
                     isExport = true,
                 )
@@ -726,8 +748,13 @@ class NativeProcessor(
                 backend[0]
             },
             preserveMetadata = { staging ->
-                if (format != ExportFormat.DNG) {
-                    ExportMetadata.preserve(input, staging, allowUnreadableSource = PhotoFiles.isX3f(input))
+                if (format != ExportFormat.DNG && format != ExportFormat.TIFF) {
+                    ExportMetadata.preserve(
+                        input,
+                        staging,
+                        allowUnreadableSource = PhotoFiles.isX3f(input),
+                        exportColorSpace = effectiveColorSpace,
+                    )
                 }
             },
         )

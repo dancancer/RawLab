@@ -29,4 +29,47 @@ class ExportMetadataTest {
             assertNull(ExportMetadata.shutter(value))
         }
     }
+
+    @Test fun exportFormatTiffAndWideGamutContracts() {
+        assertEquals(listOf(ExportFormat.JPEG, ExportFormat.PNG, ExportFormat.TIFF, ExportFormat.DNG), ExportFormat.available(hdrEditing = false))
+        assertEquals(listOf(ExportFormat.JPEG, ExportFormat.HDR_JPEG, ExportFormat.PNG, ExportFormat.DNG), ExportFormat.available(hdrEditing = true))
+        assertEquals(ExportFormat.TIFF, ExportFormat.fromPersisted("tif"))
+        assertEquals(ExportFormat.TIFF, ExportFormat.fromPersisted("TIFF"))
+        assertEquals(ExportFormat.TIFF, ExportFormat.fromNativeValue(5))
+        assertTrue(ExportFormat.TIFF.supportsTiffCompression)
+        assertTrue(ExportFormat.TIFF.supportsExportColorSpace)
+        assertTrue(ExportFormat.JPEG.supportsExportColorSpace)
+        assertTrue(ExportFormat.PNG.supportsExportColorSpace)
+        assertFalse(ExportFormat.DNG.supportsExportColorSpace)
+
+        assertEquals(TiffCompression.DEFLATE, TiffCompression.fromWireValue("zip"))
+        assertEquals(TiffCompression.LZW, TiffCompression.fromWireValue("lzw"))
+        assertEquals(ExportColorSpace.DISPLAY_P3, ExportColorSpace.fromWireValue("display_p3"))
+        assertEquals(ExportColorSpace.ADOBE_RGB, ExportColorSpace.fromWireValue("adobe_rgb"))
+        assertEquals(ExportColorSpace.PROPHOTO_RGB, ExportColorSpace.fromWireValue("prophoto_rgb"))
+        assertEquals("1", ExportColorSpace.SRGB.exifColorSpaceTag)
+        assertEquals("65535", ExportColorSpace.DISPLAY_P3.exifColorSpaceTag)
+        assertEquals("65535", ExportColorSpace.ADOBE_RGB.exifColorSpaceTag)
+        assertEquals("65535", ExportColorSpace.PROPHOTO_RGB.exifColorSpaceTag)
+
+        assertTrue(PhotoFiles.isTiffOutput("export.tif"))
+        assertTrue(PhotoFiles.isTiffOutput("export.TIFF"))
+        assertFalse(PhotoFiles.isTiffOutput("export.jpg"))
+        assertEquals(ExportFormat.TIFF, PhotoFiles.exportFormatFor("photo.tif", null))
+        assertEquals(ExportFormat.TIFF, PhotoFiles.exportFormatFor("photo", "image/tiff"))
+        assertEquals("image/tiff", PhotoFiles.mimeTypeForExtension("tif"))
+        assertEquals("image/tiff", PhotoFiles.mimeTypeForExtension("tiff"))
+    }
+
+    @Test fun preserveSkipsTiffFilesWithoutRewritingBytes() {
+        val dir = java.nio.file.Files.createTempDirectory("rawlab-tiff-meta").toFile()
+        try {
+            val input = java.io.File(dir, "in.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val output = java.io.File(dir, "out.tif").apply { writeBytes(byteArrayOf(0x49, 0x49, 0x2A, 0x00, 99)) }
+            ExportMetadata.preserve(input, output, exportColorSpace = ExportColorSpace.DISPLAY_P3)
+            assertArrayEquals(byteArrayOf(0x49, 0x49, 0x2A, 0x00, 99), output.readBytes())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

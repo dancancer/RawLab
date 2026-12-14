@@ -16,10 +16,13 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import com.rawlab.android.engine.NativeProcessor
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.settings.DenoisePreset
 import com.rawlab.android.settings.DenoiseSettings
 import com.rawlab.android.settings.EditSettings
+import com.rawlab.android.settings.withHDRMode
 
 @RunWith(AndroidJUnit4::class)
 class NativeMemoryTest {
@@ -103,5 +106,107 @@ class NativeMemoryTest {
             sampler.join()
             input.delete()
         }
+    }
+
+    @Test fun native16BitTiffExportsDeflateAndLzwWithIccAndExifAndRejectsHdr() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val directory = File(instrumentation.targetContext.filesDir, "tiff-probe").apply { mkdirs() }
+        val input = File(directory, "bayer-demosaic.dng")
+        val deflateTif = File(directory, "out-deflate.tif")
+        val lzwTif = File(directory, "out-lzw.tif")
+        try {
+            instrumentation.context.assets.open("bayer-demosaic.dng").use { from ->
+                input.outputStream().use { from.copyTo(it) }
+            }
+            NativeProcessor(NativeProcessor.CPU).use { processor ->
+                val settings = EditSettings()
+                processor.export(
+                    input = input,
+                    lut = null,
+                    settings = settings,
+                    output = deflateTif,
+                    format = ExportFormat.TIFF,
+                    tiffCompression = TiffCompression.DEFLATE,
+                    exportColorSpace = ExportColorSpace.DISPLAY_P3,
+                )
+                processor.export(
+                    input = input,
+                    lut = null,
+                    settings = settings,
+                    output = lzwTif,
+                    format = ExportFormat.TIFF,
+                    tiffCompression = TiffCompression.LZW,
+                    exportColorSpace = ExportColorSpace.PROPHOTO_RGB,
+                )
+                assertThrows(IllegalArgumentException::class.java) {
+                    processor.export(
+                        input = input,
+                        lut = null,
+                        settings = settings.withHDRMode(true, false, cameraRaw = true),
+                        output = deflateTif,
+                        format = ExportFormat.TIFF,
+                    )
+                }
+            }
+
+            val deflateTags = parseLittleEndianTiffIfdTags(deflateTif.readBytes())
+            assertEquals(listOf(16, 16, 16), deflateTags.bitsPerSample)
+            assertEquals(8, deflateTags.compression)
+            assertEquals(2, deflateTags.predictor)
+            assertTrue(deflateTags.hasIccProfile)
+            assertTrue(deflateTags.hasExifIfd)
+
+            val lzwTags = parseLittleEndianTiffIfdTags(lzwTif.readBytes())
+            assertEquals(listOf(16, 16, 16), lzwTags.bitsPerSample)
+            assertEquals(5, lzwTags.compression)
+            assertEquals(2, lzwTags.predictor)
+            assertTrue(lzwTags.hasIccProfile)
+            assertTrue(lzwTags.hasExifIfd)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    private data class TiffIfdSummary(
+        val bitsPerSample: List<Int>,
+        val compression: Int,
+        val predictor: Int,
+        val hasIccProfile: Boolean,
+        val hasExifIfd: Boolean,
+    )
+
+    private fun parseLittleEndianTiffIfdTags(bytes: ByteArray): TiffIfdSummary {
+        assertTrue(bytes.size >= 16)
+        assertEquals('I'.code.toByte(), bytes[0])
+        assertEquals('I'.code.toByte(), bytes[1])
+        val buf = ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        assertEquals(42, buf.getShort(2).toInt() and 0xFFFF)
+        val ifdOffset = buf.getInt(4)
+        val entryCount = buf.getShort(ifdOffset).toInt() and 0xFFFF
+        var bitsPerSample = emptyList<Int>()
+        var compression = -1
+        var predictor = -1
+        var hasIcc = false
+        var hasExif = false
+        for (i in 0 until entryCount) {
+            val base = ifdOffset + 2 + i * 12
+            val tag = buf.getShort(base).toInt() and 0xFFFF
+            val count = buf.getInt(base + 4)
+            val valueOrOffset = buf.getInt(base + 8)
+            when (tag) {
+                258 -> if (count == 3) {
+                    bitsPerSample = listOf(
+                        buf.getShort(valueOrOffset).toInt() and 0xFFFF,
+                        buf.getShort(valueOrOffset + 2).toInt() and 0xFFFF,
+                        buf.getShort(valueOrOffset + 4).toInt() and 0xFFFF,
+                    )
+                }
+                259 -> compression = valueOrOffset and 0xFFFF
+                317 -> predictor = valueOrOffset and 0xFFFF
+                34675 -> hasIcc = count > 0
+                34665 -> hasExif = valueOrOffset > 0
+            }
+        }
+        return TiffIfdSummary(bitsPerSample, compression, predictor, hasIcc, hasExif)
     }
 }

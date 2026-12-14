@@ -1,5 +1,10 @@
 package com.rawlab.android.engine
 
+import com.rawlab.android.format.ExportColorSpace
+import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.TiffCompression
+import com.rawlab.android.settings.CameraInputProfileSettings
+import com.rawlab.android.settings.CameraInputProfileSource
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.HDRCameraDevelopmentSettings
 import com.rawlab.android.settings.HDRColorSettings
@@ -376,5 +381,70 @@ class ParamsBinaryTlvTest {
         assertThrows(IllegalArgumentException::class.java) {
             hdrFb.addU32(TlvTag.HDR_CAMDEV_RAW_DETAIL, 0L)
         }
+    }
+
+    @Test
+    fun tiffAndWideGamutTagsEncodeSchema24AndEnforceSdrOnlyIsolation() {
+        fun u32Of(rec: ParsedRecord): Long =
+            ByteBuffer.wrap(rec.payload).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFF_FFFFL
+
+        assertEquals(0x000C, TlvTag.TIFF_COMPRESSION)
+        assertEquals(0x000D, TlvTag.EXPORT_COLOR_SPACE)
+        assertEquals(5, ExportFormat.TIFF.nativeValue)
+
+        val defaultState = ParamsCanonicalState.fromSdr(EditSettings(), isRaster = false)
+        val defaultMap = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(defaultState)).records.associateBy { it.tag }
+        assertEquals(17L, u32Of(defaultMap.getValue(TlvTag.SCHEMA_VERSION)))
+        assertFalse(defaultMap.containsKey(TlvTag.TIFF_COMPRESSION))
+        assertFalse(defaultMap.containsKey(TlvTag.EXPORT_COLOR_SPACE))
+
+        val tiffState = ParamsCanonicalState.fromSdr(
+            EditSettings(),
+            isRaster = false,
+            outputFormat = ExportFormat.TIFF,
+            tiffCompression = TiffCompression.LZW,
+            exportColorSpace = ExportColorSpace.DISPLAY_P3,
+        )
+        val tiffMap = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(tiffState)).records.associateBy { it.tag }
+        assertEquals(24L, u32Of(tiffMap.getValue(TlvTag.SCHEMA_VERSION)))
+        assertEquals(5L, u32Of(tiffMap.getValue(TlvTag.OUTPUT_FORMAT)))
+        assertEquals(1L, u32Of(tiffMap.getValue(TlvTag.TIFF_COMPRESSION)))
+        assertEquals(1L, u32Of(tiffMap.getValue(TlvTag.EXPORT_COLOR_SPACE)))
+
+        val patchBackToDefault = ParamsBinaryTlv.encodeIncrementalPatch(tiffState, defaultState)
+        assertNotNull(patchBackToDefault)
+        val patchMap = parseFrame(patchBackToDefault!!).records.associateBy { it.tag }
+        assertEquals(0L, u32Of(patchMap.getValue(TlvTag.OUTPUT_FORMAT)))
+        assertEquals(0L, u32Of(patchMap.getValue(TlvTag.TIFF_COMPRESSION)))
+        assertEquals(0L, u32Of(patchMap.getValue(TlvTag.EXPORT_COLOR_SPACE)))
+
+        val hdrFb = TlvFrameBuilder(TlvOp.INCREMENTAL_PATCH, TlvMode.HDR)
+        assertThrows(IllegalArgumentException::class.java) {
+            hdrFb.addU32(TlvTag.TIFF_COMPRESSION, 1L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            hdrFb.addU32(TlvTag.EXPORT_COLOR_SPACE, 1L)
+        }
+
+        // Verify schema 25 (WP4 input_profile) coexists with TIFF (0x000C) and wide-gamut (0x000D) tags.
+        val v25TiffState = ParamsCanonicalState.fromSdr(
+            EditSettings(
+                processing = ProcessingIdentity.V4,
+                inputProfile = CameraInputProfileSettings(
+                    source = CameraInputProfileSource.DNG_EMBEDDED,
+                    dngProfileIndex = 0,
+                ),
+            ),
+            isRaster = false,
+            outputFormat = ExportFormat.TIFF,
+            tiffCompression = TiffCompression.LZW,
+            exportColorSpace = ExportColorSpace.PROPHOTO_RGB,
+        )
+        val v25Map = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(v25TiffState)).records.associateBy { it.tag }
+        assertEquals(25L, u32Of(v25Map.getValue(TlvTag.SCHEMA_VERSION)))
+        assertEquals(2L, u32Of(v25Map.getValue(TlvTag.INPUT_PROFILE_SOURCE)))
+        assertEquals(5L, u32Of(v25Map.getValue(TlvTag.OUTPUT_FORMAT)))
+        assertEquals(1L, u32Of(v25Map.getValue(TlvTag.TIFF_COMPRESSION)))
+        assertEquals(3L, u32Of(v25Map.getValue(TlvTag.EXPORT_COLOR_SPACE)))
     }
 }

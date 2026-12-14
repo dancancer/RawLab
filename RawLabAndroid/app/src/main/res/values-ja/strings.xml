@@ -589,6 +589,7 @@
     <string name="tether_unknown">"撮影結果をまだ確認できません。カメラを確認してください。再接続ではオリジナルの受信だけを再開します。"</string>
     <string name="tether_unsupported">"このカメラまたはファームウェアはテザー撮影に対応していません。"</string>
     <string name="tether_waiting">"カメラの保存を待っています"</string>
+    <string name="tiff">"16ビット TIFF"</string>
     <string name="tint">"色かぶり"</string>
     <string name="tone_curve">"S字カーブ"</string>
     <string name="update_available">"新しいバージョンがあります: %1$s"</string>

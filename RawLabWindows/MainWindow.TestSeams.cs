@@ -47,6 +47,8 @@ public partial class MainWindow
     internal long OpenRevision => documentController.OpenRevision;
     internal int? ExportLongEdge { get => documentController.ExportLongEdge; set => documentController.ExportLongEdge = value; }
     internal OutputSharpening ExportOutputSharpening { get => documentController.ExportOutputSharpening; set { documentController.ExportOutputSharpening = value; RefreshExportSharpeningMenu(); } }
+    internal TiffCompression ExportTiffCompression { get => documentController.ExportTiffCompression; set { documentController.ExportTiffCompression = value; RefreshExportTiffCompressionMenu(); } }
+    internal ExportColorSpace ExportColorSpace { get => documentController.ExportColorSpace; set { documentController.ExportColorSpace = value; RefreshExportColorSpaceMenu(); } }
     internal string? LastExportedPath => documentController.LastExportedPath;
     internal int PreviewLongEdge { get => previewController.PreviewLongEdge; set => previewController.PreviewLongEdge = value; }
     internal int RequestedPreviewLongEdge { get => previewController.RequestedPreviewLongEdge; set => previewController.RequestedPreviewLongEdge = value; }
