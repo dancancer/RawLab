@@ -251,12 +251,12 @@ public sealed class CameraInputProfileModelTests
             store.Save(rawPath, new Adjustments { Processing = ProcessingIdentity.V4, InputProfile = dcpProfile }.Capture(), null);
             var journal = new BatchJournal(batchDir);
             var exporter = new BatchSelectionExport(store, journal, _ => null, cameraInputProfileDirectory: profileDir);
-            var photo = new CollectionPhoto("sample", rawPath, OriginalIdentity.Read(rawPath));
+            var photo = CollectionPhoto.Read(rawPath);
 
             // Missing DCP blocks Prepare
             var missingReview = exporter.Prepare([photo], [], ExportFormat.Jpeg, null, outDir, _ => null);
             Assert.False(missingReview.Ready);
-            Assert.NotNull(missingReview.Rows[0].Error);
+            Assert.Equal(CameraInputProfileStoreException.MissingProfile().Message, missingReview.Rows[0].Error);
 
             // Valid DCP passes Prepare
             File.WriteAllBytes(dcpPath, payload);
@@ -265,8 +265,9 @@ public sealed class CameraInputProfileModelTests
 
             // Tampering between Prepare and FreezeCore fails TOCTOU
             using (var fs = new FileStream(dcpPath, FileMode.Append, FileAccess.Write)) fs.WriteByte(0x01);
-            Assert.Throws<CameraInputProfileStoreException>(() =>
+            var toctouErr = Assert.Throws<CameraInputProfileStoreException>(() =>
                 exporter.FreezeCore(validReview, [photo.ID], _ => null));
+            Assert.Equal(CameraInputProfileStoreErrorKind.HashMismatch, toctouErr.Kind);
 
             // DNG embedded profile passes without external file
             var dngProfile = SampleDng(index: 0);
