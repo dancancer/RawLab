@@ -63,7 +63,6 @@
 "DNG 只能保存到文件" = "Le DNG ne peut être enregistré que dans Fichiers";
 "DNG 已执行内嵌 Stage3 处理，未叠加校正" = "Traitement DNG Stage 3 intégré déjà appliqué ; correction supplémentaire ignorée";
 "DNG 已生成，但任务记录未更新，请先核对保存结果。" = "DNG créé, mais le suivi de la tâche n’a pas été mis à jour. Vérifiez d’abord le fichier enregistré.";
-"Deflate (ZIP)" = "Deflate (ZIP)";
 "Display P3" = "Display P3";
 "E-6 反转" = "Inversible E-6";
 "E-6 彩色反转片" = "Diapositive couleur E-6";
@@ -105,7 +104,6 @@
 "LUT 缺少输入或输出颜色信息，未导入。请提供作者的颜色说明。" = "Les informations colorimétriques d’entrée ou de sortie manquent. La LUT n’a pas été importée. Fournissez les spécifications de l’auteur.";
 "LUT 缺少颜色配置的参考依据，未导入。请提供来源和使用条件。" = "La configuration colorimétrique de la LUT n’a pas de référence. Elle n’a pas été importée. Précisez la source et les conditions d’utilisation.";
 "LUT 颜色说明无效或互相冲突，未导入。请核对来源。" = "Les spécifications colorimétriques de la LUT sont invalides ou contradictoires. Elle n’a pas été importée. Vérifiez la source.";
-"LZW" = "LZW";
 "Mac 需要同架构、已签名并公证的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。" = "Sur Mac, l’application doit être signée, notarisée et utiliser la même architecture. Sous Windows, un programme d’installation Setup x64 pour l’utilisateur actuel est requis. Migrez d’abord les anciennes installations ZIP depuis la page officielle des versions vers une version compatible avec les mises à jour.";
 "Mac 需要同架构、签名身份匹配的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。" = "Mac nécessite une app de même architecture avec une identité de signature correspondante. Windows nécessite une installation Setup x64 par utilisateur. Pour une ancienne version ZIP, installez d’abord une version compatible avec les mises à jour depuis la page officielle.";
 "PNG · 16-bit…" = "PNG · 16 bits…";
@@ -817,6 +815,7 @@
 "日志体积超出云端单次上限，请使用「保存到设备」导出诊断包。" = "Le journal dépasse la taille maximale d’envoi cloud. Utilisez « Enregistrer sur l’appareil ».";
 "日系通透水光肌，空气感透明青蓝，暗部大面积展开与柔润高光" = "Peau lumineuse japonaise, bleu cyan transparent et aérien, ombres ouvertes et hautes lumières douces";
 "日系青空 · 高调日光" = "Ciel bleu japonais · lumière du jour high-key";
+"旧版" = "Ancien";
 "旧版 FBDD" = "Ancien FBDD";
 "旧版处理流程（PV2003 / PV2010）参数不支持映射。" = "Les paramètres d'anciennes versions de processus (PV2003 / PV2010) ne sont pas pris en charge.";
 "旧版色度降噪" = "Ancienne réduction du bruit chroma";
@@ -1576,6 +1575,8 @@
 "黑白银盐" = "Noir et blanc argentique";
 "黑色" = "Noirs";
 "黑色 (K)" = "Noir (K)";
+"默认" = "Par défaut";
+"默认使用 Deflate (ZIP) 无损压缩；旧版使用 LZW 压缩以兼容旧软件。" = "Par défaut utilise Deflate (ZIP) sans perte ; Ancien utilise LZW pour les logiciels plus anciens.";
 "默认值：%@；范围：%@ 至 %@；步进：%@。" = "Valeur par défaut : %@ ; plage : de %@ à %@ ; pas : %@.";
 "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。" = "Désactivé par défaut. Activez cette option pour reproduire un problème, puis enregistrez l’archive sur l’appareil ou envoyez-la.";
 "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。" = "Entièrement hors ligne par défaut. Les futures suggestions en langage naturel et clés API personnalisées seront configurées ici sans téléverser les photos originales.";

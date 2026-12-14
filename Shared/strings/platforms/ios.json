@@ -203,10 +203,6 @@
       "formats": [],
       "source": "DNG 已生成，但任务记录未更新，请先核对保存结果。"
     },
-    "Deflate (ZIP)": {
-      "formats": [],
-      "source": "Deflate (ZIP)"
-    },
     "Display P3": {
       "formats": [],
       "source": "Display P3"
@@ -380,10 +376,6 @@
     "LUT 颜色说明无效或互相冲突，未导入。请核对来源。": {
       "formats": [],
       "source": "LUT 颜色说明无效或互相冲突，未导入。请核对来源。"
-    },
-    "LZW": {
-      "formats": [],
-      "source": "LZW"
     },
     "No image loaded.": {
       "formats": [],
@@ -3347,6 +3339,10 @@
     "日系青空 · 高调日光": {
       "formats": [],
       "source": "日系青空 · 高调日光"
+    },
+    "旧版": {
+      "formats": [],
+      "source": "旧版"
     },
     "旧版 FBDD": {
       "formats": [],
@@ -8147,14 +8143,6 @@
       "fr": "Noirs",
       "ja": "黒レベル",
       "zh-Hans": "黑色色阶"
-    },
-    "默认": {
-      "de": "Standard",
-      "en": "Default",
-      "es": "Predeterminado",
-      "fr": "Par défaut",
-      "ja": "デフォルト",
-      "zh-Hans": "默认"
     }
   }
 }

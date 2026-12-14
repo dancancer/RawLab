@@ -375,14 +375,6 @@
     "ja": "DNGは生成されましたが、タスク記録が更新されていません。保存結果を先に確認してください。",
     "zh-Hans": "DNG 已生成，但任务记录未更新，请先核对保存结果。"
   },
-  "Deflate (ZIP)": {
-    "de": "Deflate (ZIP)",
-    "en": "Deflate (ZIP)",
-    "es": "Deflate (ZIP)",
-    "fr": "Deflate (ZIP)",
-    "ja": "Deflate (ZIP)",
-    "zh-Hans": "Deflate (ZIP)"
-  },
   "Display P3": {
     "de": "Display P3",
     "en": "Display P3",
@@ -662,14 +654,6 @@
     "fr": "Les spécifications colorimétriques de la LUT sont invalides ou contradictoires. Elle n’a pas été importée. Vérifiez la source.",
     "ja": "LUT の色仕様が無効または矛盾しているため、読み込めませんでした。出典を確認してください。",
     "zh-Hans": "LUT 颜色说明无效或互相冲突，未导入。请核对来源。"
-  },
-  "LZW": {
-    "de": "LZW",
-    "en": "LZW",
-    "es": "LZW",
-    "fr": "LZW",
-    "ja": "LZW",
-    "zh-Hans": "LZW"
   },
   "Mac 需要同架构、已签名并公证的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。": {
     "de": "Für Mac ist eine signierte und notarisierte App derselben Architektur erforderlich. Für Windows ist ein x64-Setup-Installationsprogramm für den aktuellen Benutzer erforderlich. Migrieren Sie alte ZIP-Installationen zuerst über die offizielle Release-Seite auf eine updatefähige Version.",
@@ -6670,6 +6654,14 @@
     "fr": "Ciel bleu japonais · lumière du jour high-key",
     "ja": "日系の青空 · ハイキーな日光",
     "zh-Hans": "日系青空 · 高调日光"
+  },
+  "旧版": {
+    "de": "Legacy",
+    "en": "Legacy",
+    "es": "Heredado",
+    "fr": "Ancien",
+    "ja": "旧版",
+    "zh-Hans": "旧版"
   },
   "旧版 FBDD": {
     "de": "Älteres FBDD",
@@ -13086,6 +13078,14 @@
     "fr": "Noir (K)",
     "ja": "ブラック (K)",
     "zh-Hans": "黑色 (K)"
+  },
+  "默认": {
+    "de": "Standard",
+    "en": "Default",
+    "es": "Predeterminado",
+    "fr": "Par défaut",
+    "ja": "デフォルト",
+    "zh-Hans": "默认"
   },
   "默认值：{0}；范围：{1} 至 {2}；步进：{3}。": {
     "de": "Standard: {0}; Bereich: {1} bis {2}; Schrittweite: {3}.",
