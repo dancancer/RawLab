@@ -46,7 +46,10 @@ object AdjustmentTransfer {
             return left.synchronizeHDR() == right.synchronizeHDR()
         }
         val context = AdjustmentTransferContext("comparison", isRaw)
-        return left.processing == right.processing && left.rawDetail == right.rawDetail && left.x3fMode == right.x3fMode && left.masterRecipeSettingsVersion == right.masterRecipeSettingsVersion &&
+        val leftInputProfile = if (isRaw) left.inputProfile else null
+        val rightInputProfile = if (isRaw) right.inputProfile else null
+        return left.processing == right.processing && left.rawDetail == right.rawDetail && leftInputProfile == rightInputProfile &&
+            left.x3fMode == right.x3fMode && left.masterRecipeSettingsVersion == right.masterRecipeSettingsVersion &&
             left.localMasks == right.localMasks && left.spotHeal == right.spotHeal &&
             AdjustmentTransferValues.values(left, context) == AdjustmentTransferValues.values(right, context)
     }

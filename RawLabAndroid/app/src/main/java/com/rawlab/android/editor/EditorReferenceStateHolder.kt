@@ -112,7 +112,9 @@ internal interface EditorReferenceRenderGateway {
 
 internal class DefaultReferenceRenderGateway(
     private val storage: PhotoStorage,
-    private val processorFactory: (Int, File?) -> NativeProcessor = { mode, db -> NativeProcessor(mode, db) },
+    private val processorFactory: (Int, File?) -> NativeProcessor = { mode, db ->
+        NativeProcessor(mode, db, storage.cameraInputProfileDirectory)
+    },
 ) : EditorReferenceRenderGateway {
     private val lock = Any()
     private var processor: NativeProcessor? = null

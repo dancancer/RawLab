@@ -242,6 +242,7 @@ private fun RawLabApp(
     }
     val openHDRLook = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::finishHDRLookImport)
     val openHDRCameraProfile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::finishHDRCameraProfileImport)
+    val openCameraInputProfile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), model::finishCameraInputProfileImport)
     val saveJpeg = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")) {
         if (it == null) model.returnToExportOptions()
         else model.export(it, format, pendingExportLongEdgeText.toIntOrNull(), outputSharpening)
@@ -408,6 +409,14 @@ private fun RawLabApp(
             onHDRCameraDevelopment = model::applyHDRCameraDevelopment,
             onHDRCameraDraftChange = model::changeHDRCameraDraft,
             onImportHDRCameraProfile = { if (model.beginHDRCameraProfileImport()) openHDRCameraProfile.launch(arrayOf("*/*")) },
+            onRefreshCameraInputProfileOptions = { model.refreshCameraInputProfileOptions(force = false) },
+            onSelectEmbeddedMatrixInputProfile = model::selectEmbeddedMatrixInputProfile,
+            onSelectDngEmbeddedInputProfile = model::selectDngEmbeddedInputProfile,
+            onSelectImportedCameraInputProfile = model::selectImportedCameraInputProfile,
+            onImportCameraInputProfile = { if (model.beginCameraInputProfileImport()) openCameraInputProfile.launch(arrayOf("*/*")) },
+            onCameraInputProfileHueSatMapChange = model::setCameraInputProfileHueSatMap,
+            onCameraInputProfileLookTableChange = model::setCameraInputProfileLookTable,
+            onCameraInputProfileToneCurveChange = model::setCameraInputProfileToneCurve,
             onImportLook = { openLook.launch(arrayOf("*/*")) }, onRenameLook = model::renameLook,
             onImportHDRLook = { if (model.beginHDRLookImport()) openHDRLook.launch(arrayOf("*/*")) },
             onApplyHDRSilver = model::applyHDRSilver,

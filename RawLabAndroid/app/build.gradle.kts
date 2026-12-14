@@ -272,6 +272,8 @@ val compileHostCameraJni by tasks.registering {
         File(repoRoot, "lutools/src/core/atomic_output_transaction.cpp"),
         File(repoRoot, "lutools/src/core/pinned_source_file.cpp"),
         File(repoRoot, "lutools/src/core/edit_store_sqlite.cpp"),
+        File(repoRoot, "lutools/src/core/camera_input_profile.cpp"),
+        File(repoRoot, "lutools/src/core/white_balance.cpp"),
         File(repoRoot, "lutools/src/core/lut_compatibility.cpp"),
         File(repoRoot, "lutools/src/core/lut_parser.cpp"),
         File(repoRoot, "lutools/src/core/xmp_import.cpp"),
@@ -317,11 +319,13 @@ val compileHostCameraJni by tasks.registering {
         file("src/main/cpp/jni_domain.cpp"),
         file("src/main/cpp/jni_sony_session.cpp"),
         file("src/main/cpp/jni_xmp.cpp"),
+        file("src/main/cpp/jni_input_profile.cpp"),
     )
     val jniHeaders = listOf(
         file("src/main/cpp/jni_camera_common.h"),
         file("src/main/cpp/jni_utf8_helper.h"),
         File(repoRoot, "lutools/include/sony2fuji/ffi/sony2fuji_c.h"),
+        rootProject.file("tests/host_jni/libraw/libraw_types.h"),
     )
     val includeDir = File(repoRoot, "lutools/include")
     val srcDir = File(repoRoot, "lutools/src")

@@ -155,7 +155,9 @@ internal class EditorDependencies(
     val systemPhotoPreferencesFactory: () -> SharedPreferences,
     val usageFactory: () -> UsageAnalytics,
     val recordUsage: (UsageEvent) -> Unit = { usageFactory().record(it) },
-    val batchProcessorFactory: (Int, File?) -> NativeProcessor = { mode, database -> NativeProcessor(mode, database) },
+    val batchProcessorFactory: (Int, File?) -> NativeProcessor = { mode, database ->
+        NativeProcessor(mode, database, storage.cameraInputProfileDirectory)
+    },
     val migrationProcessorFactory: (Int, File?) -> NativeProcessor = batchProcessorFactory,
     val masterRecipesLoader: () -> List<MasterRecipe>,
     val lookWorkRunner: (LookWork) -> LookResult = { runLookWork(storage, it) },
@@ -190,14 +192,19 @@ internal class EditorDependencies(
     val displayNameResolver: (Uri) -> String? = { uri -> uri.lastPathSegment?.substringAfterLast('/') },
     val focusPointInspector: (File) -> FocusPointInfo = FocusPointNative::inspect,
     val focusPointProjector: (Long, File?, FocusPointInfo, GeometrySettings) -> FocusPointProjection? = FocusPointNative::project,
+    val cameraInputProfileGateway: com.rawlab.android.engine.CameraInputProfileNativeGateway =
+        com.rawlab.android.engine.DefaultCameraInputProfileNativeGateway,
 ) {
     companion object {
         fun production(
             application: Application,
             editStoreFactory: (File) -> EditStore = { EditStore(it) },
-            batchProcessorFactory: (Int, File?) -> NativeProcessor = { mode, database -> NativeProcessor(mode, database) },
+            batchProcessorFactory: ((Int, File?) -> NativeProcessor)? = null,
         ): EditorDependencies {
             val storage = PhotoStorage(application)
+            val resolvedBatchProcessorFactory = batchProcessorFactory ?: { mode, database ->
+                NativeProcessor(mode, database, storage.cameraInputProfileDirectory)
+            }
             val editStore = EditorEditStore(File(application.filesDir, "edits"), editStoreFactory)
             val draftStore = EditorDraftStore(File(application.filesDir, "editor-draft"))
             val debuggable = (application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -228,15 +235,15 @@ internal class EditorDependencies(
                 lookPreferencesFactory = { application.getSharedPreferences("look-browser", Context.MODE_PRIVATE) },
                 systemPhotoPreferencesFactory = { application.getSharedPreferences("system-photo-requests", Context.MODE_PRIVATE) },
                 usageFactory = { usageLazy.value },
-                batchProcessorFactory = batchProcessorFactory,
-                migrationProcessorFactory = batchProcessorFactory,
+                batchProcessorFactory = resolvedBatchProcessorFactory,
+                migrationProcessorFactory = resolvedBatchProcessorFactory,
                 masterRecipesLoader = { MasterRecipe.load(application) },
                 lookWorkRunner = { runLookWork(storage, it) },
                 hdrLookImporter = storage::importHDRLook,
                 hdrSilverInstaller = storage::installHDRSilver,
                 hdrSilverMasterLoader = storage::hdrSilverMaster,
                 hdrCameraProfileImporter = storage::importHDRCameraProfile,
-                referenceRenderGateway = DefaultReferenceRenderGateway(storage, batchProcessorFactory),
+                referenceRenderGateway = DefaultReferenceRenderGateway(storage, resolvedBatchProcessorFactory),
                 albumPhotosLoader = { storage.album() },
                 displayNameResolver = { uri ->
                     runCatching {

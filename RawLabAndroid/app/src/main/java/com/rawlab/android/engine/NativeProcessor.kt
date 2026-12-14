@@ -77,6 +77,7 @@ class NativeProcessingException @JvmOverloads constructor(
         get() = status == LICENSE_REQUIRED
 
     companion object {
+        const val INVALID_ARGUMENT = 1
         const val UNSUPPORTED = 2
         const val IO_ERROR = 3
         const val OUTPUT_IO_ERROR = 6
@@ -134,7 +135,11 @@ class NativeFrame(
     }
 }
 
-class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoCloseable {
+class NativeProcessor(
+    mode: Int = AUTO,
+    lensDatabase: File? = null,
+    private val inputProfileDirectory: File? = null,
+) : AutoCloseable {
     @Volatile private var handle = nativeCreate(mode).also { check(it != 0L) }
     private var currentGpuMode = mode
     private val paramShadow: ParamsSessionShadow get() = ParamsBinarySessions.shadowFor(handle)
@@ -176,6 +181,43 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         if (AnalogBridge.isAvailable()) AnalogBridge.awaitReady()
     }
 
+    private fun resolveInputProfile(
+        settings: EditSettings,
+        isRaster: Boolean,
+        isExport: Boolean,
+    ): Pair<String?, Boolean> {
+        if (isRaster || settings.isHDREditing || settings.processing.version != 4) return null to false
+        val profile = settings.inputProfile ?: return null to false
+        if (!profile.isValid) return null to false
+        return when (profile.source) {
+            com.rawlab.android.settings.CameraInputProfileSource.DNG_EMBEDDED -> null to true
+            com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE -> {
+                val dir = inputProfileDirectory
+                if (dir == null) {
+                    if (isExport) {
+                        throw NativeProcessingException(
+                            NativeProcessingException.IO_ERROR,
+                            CameraInputProfileStoreError.MissingProfile().fallbackMessage,
+                        )
+                    }
+                    return null to false
+                }
+                try {
+                    val file = CameraInputProfileStore.verifiedFile(profile, dir)
+                    file.absolutePath to true
+                } catch (e: CameraInputProfileStoreError) {
+                    if (isExport) {
+                        throw NativeProcessingException(
+                            NativeProcessingException.IO_ERROR,
+                            e.fallbackMessage,
+                        )
+                    }
+                    null to false
+                }
+            }
+        }
+    }
+
     @Synchronized
     internal fun supportsFastFullResGpu(
         input: File,
@@ -190,10 +232,13 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         awaitAnalogReadyIfNeeded()
         if (settings.isHDREditing || inputKind != PhotoInputKind.RAW) return false
         val effective = settings.effectiveFor(inputKind)
+        val (ipPath, ipInclude) = resolveInputProfile(effective, isRaster = false, isExport = false)
         val json = effective.toSdrSessionStateJson(
             isRaster = false,
             lutPath = lut?.path,
             includeDenoise = true,
+            inputProfilePath = ipPath,
+            includeInputProfile = ipInclude,
         )
         paramShadow.reset()
         return nativeSupportsFastFullResGpu(
@@ -214,13 +259,17 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         includeDenoise: Boolean,
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
         interactive: Boolean,
-    ) {
+        isExport: Boolean = false,
+    ): String? {
+        val (ipPath, ipInclude) = resolveInputProfile(settings, isRaster = isRaster, isExport = isExport)
         val canonical = ParamsCanonicalState.fromSdr(
             settings = settings,
             isRaster = isRaster,
             lutPath = lutPath,
             includeDenoise = includeDenoise,
             outputSharpening = outputSharpening,
+            inputProfilePath = ipPath,
+            includeInputProfile = ipInclude,
         )
         val hasAnalog = settings.opticalDiffusionJson != null || settings.filmEmulsionJson != null
         if (hasAnalog) {
@@ -229,10 +278,12 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
                 lutPath = lutPath,
                 includeDenoise = includeDenoise,
                 outputSharpening = outputSharpening,
+                inputProfilePath = ipPath,
+                includeInputProfile = ipInclude,
             )
             nativeApplyParamsJson(handle, json)
             paramShadow.reset()
-            return
+            return ipPath
         }
         paramShadow.apply(
             next = canonical,
@@ -243,6 +294,8 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
                     lutPath = lutPath,
                     includeDenoise = includeDenoise,
                     outputSharpening = outputSharpening,
+                    inputProfilePath = ipPath,
+                    includeInputProfile = ipInclude,
                 )
                 nativeApplyParamsJson(handle, json)
             },
@@ -250,6 +303,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
                 nativeApplyParamsBinary(handle, frameBytes)
             },
         )
+        return ipPath
     }
 
     private fun applyHdrParams(
@@ -491,10 +545,14 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         val effective = settings.effectiveFor(inputKind)
         val pixels = rasterInput(input, inputKind, edge)
         configureDisplayLens(effective.lens)
+        val isRaster = pixels != null || inputKind != PhotoInputKind.RAW
+        val (ipPath, ipInclude) = resolveInputProfile(effective, isRaster = isRaster, isExport = false)
         val json = effective.toSdrSessionStateJson(
-            isRaster = pixels != null || inputKind != PhotoInputKind.RAW,
+            isRaster = isRaster,
             lutPath = lut?.path,
             includeDenoise = true,
+            inputProfilePath = ipPath,
+            includeInputProfile = ipInclude,
         )
         paramShadow.reset()
         val result = checkNotNull(nativeSampleWbProbe(
@@ -547,10 +605,14 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         val stage4 = stage4ProbeSettings(settings, inputKind)
         val pixels = rasterInput(input, inputKind, edge)
         configureDisplayLens(stage4.lens)
+        val isRaster = pixels != null || inputKind != PhotoInputKind.RAW
+        val (ipPath, ipInclude) = resolveInputProfile(stage4, isRaster = isRaster, isExport = false)
         val json = stage4.toSdrSessionStateJson(
-            isRaster = pixels != null || inputKind != PhotoInputKind.RAW,
+            isRaster = isRaster,
             lutPath = null,
             includeDenoise = true,
+            inputProfilePath = ipPath,
+            includeInputProfile = ipInclude,
         )
         return checkNotNull(nativeSampleHsl(
             handle, json, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
@@ -639,14 +701,21 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
                     throw NativeProcessingException(NativeProcessingException.CANCELLED, "Processing cancelled")
                 }
                 configureDisplayLens(effective.lens)
-                applySdrParams(
+                val resolvedDcpPath = applySdrParams(
                     settings = effective,
                     isRaster = pixels != null || inputKind != PhotoInputKind.RAW,
                     lutPath = lut?.path,
                     includeDenoise = true,
                     outputSharpening = effectiveSharpening,
                     interactive = false,
+                    isExport = true,
                 )
+                if (resolvedDcpPath != null && File(resolvedDcpPath).canonicalFile == output.canonicalFile) {
+                    throw NativeProcessingException(
+                        NativeProcessingException.INVALID_ARGUMENT,
+                        "Cannot overwrite active camera input profile",
+                    )
+                }
                 val backend = intArrayOf(-1)
                 nativeProcessCommitted(
                     handle, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
@@ -672,10 +741,14 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         val effective = settings.effectiveFor(inputKind)
         val pixels = rasterInput(input, inputKind, 1280)
         configureDisplayLens(effective.lens)
+        val isRaster = pixels != null || inputKind != PhotoInputKind.RAW
+        val (ipPath, ipInclude) = resolveInputProfile(effective, isRaster = isRaster, isExport = false)
         val json = effective.toSdrSessionStateJson(
-            isRaster = pixels != null || inputKind != PhotoInputKind.RAW,
+            isRaster = isRaster,
             lutPath = null,
             includeDenoise = false,
+            inputProfilePath = ipPath,
+            includeInputProfile = ipInclude,
         )
         paramShadow.reset()
         return nativeAutoExposure(handle, json, input.path, pixels?.pixels, pixels?.width ?: 0,
@@ -879,9 +952,13 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
             nativeSetDisplayLensMetadata(handle, null, floatArrayOf(0f, 0f, 0f), 1)
             null
         }
+        val isRaster = inputKind != PhotoInputKind.RAW
+        val (ipPath, ipInclude) = resolveInputProfile(effective, isRaster = isRaster, isExport = false)
         val json = effective.toSdrSessionStateJson(
-            isRaster = inputKind != PhotoInputKind.RAW,
+            isRaster = isRaster,
             includeDenoise = false,
+            inputProfilePath = ipPath,
+            includeInputProfile = ipInclude,
         )
         paramShadow.reset()
         val inspection = checkNotNull(nativeInspectLens(handle, json, if (metadata == null) input.path else null))

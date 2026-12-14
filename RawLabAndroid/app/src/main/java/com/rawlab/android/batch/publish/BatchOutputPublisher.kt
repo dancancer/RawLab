@@ -56,7 +56,7 @@ internal class BatchOutputPublisher(
         val existing = decodeProcessor
         if (existing != null) return existing to decodeCancelGen
         val created = decodeProcessorFactory?.invoke()
-            ?: NativeProcessor(NativeProcessor.CPU, storage.lensDatabase())
+            ?: NativeProcessor(NativeProcessor.CPU, storage.lensDatabase(), storage.cameraInputProfileDirectory)
         created.setGpuMode(NativeProcessor.CPU)
         val gen = created.cancellationGeneration()
         decodeProcessor = created

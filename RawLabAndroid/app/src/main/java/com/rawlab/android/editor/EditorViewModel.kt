@@ -69,7 +69,7 @@ class EditorViewModel internal constructor(
     constructor(
         application: Application,
         editStoreFactory: (File) -> EditStore = { EditStore(it) },
-        batchProcessorFactory: (Int, File?) -> NativeProcessor = { mode, database -> NativeProcessor(mode, database) },
+        batchProcessorFactory: ((Int, File?) -> NativeProcessor)? = null,
     ) : this(application, EditorDependencies.production(application, editStoreFactory, batchProcessorFactory))
 
     private val scope = dependencies.scope ?: viewModelScope
@@ -141,6 +141,7 @@ class EditorViewModel internal constructor(
             masterRecipePreviewController.onPhotoSwitch()
             referenceHolder.clearReferenceView()
             snapshotHolder.onPhotoChanged()
+            cameraInputProfileHolder.onPhotoSwitch()
         },
         onCurrentRevisionSynced = { currentRevision = it },
     )
@@ -171,6 +172,8 @@ class EditorViewModel internal constructor(
     private val hslHolder: EditorHslEyedropperStateHolder = EditorHslEyedropperStateHolder(session)
     private val wbHolder: EditorWbEyedropperStateHolder = EditorWbEyedropperStateHolder(session)
     private val hdrHolder: EditorHdrStateHolder = EditorHdrStateHolder(session)
+    private val cameraInputProfileHolder: EditorCameraInputProfileStateHolder =
+        EditorCameraInputProfileStateHolder(appContext, session)
     private val exportHolder: EditorExportStateHolder = EditorExportStateHolder(session)
     private val processingMigrationHolder: EditorProcessingMigrationStateHolder = EditorProcessingMigrationStateHolder(session)
     private val adjustmentTransferHolder: EditorAdjustmentTransferStateHolder = EditorAdjustmentTransferStateHolder(appContext, session)
@@ -578,7 +581,7 @@ class EditorViewModel internal constructor(
 
     private fun acquireMaskProcessor(): NativeProcessor {
         maskNativeProcessor?.let { return it }
-        return NativeProcessor(NativeProcessor.CPU, storage.lensDatabase()).also {
+        return NativeProcessor(NativeProcessor.CPU, storage.lensDatabase(), storage.cameraInputProfileDirectory).also {
             maskNativeProcessor = it
         }
     }
@@ -871,6 +874,25 @@ class EditorViewModel internal constructor(
     fun changeHDRCameraDraft(settings: HDRCameraDevelopmentSettings) = hdrHolder.changeHDRCameraDraft(settings)
     fun beginHDRCameraProfileImport(): Boolean = hdrHolder.beginHDRCameraProfileImport()
     fun finishHDRCameraProfileImport(uri: Uri?) = hdrHolder.finishHDRCameraProfileImport(uri)
+
+    fun refreshCameraInputProfileOptions(force: Boolean = false) =
+        cameraInputProfileHolder.refreshOptions(force)
+    fun selectEmbeddedMatrixInputProfile() =
+        cameraInputProfileHolder.selectEmbeddedMatrix()
+    fun selectDngEmbeddedInputProfile(entry: com.rawlab.android.engine.DngEmbeddedProfileEntry) =
+        cameraInputProfileHolder.selectDngEmbedded(entry)
+    fun selectImportedCameraInputProfile(record: com.rawlab.android.engine.StoredCameraInputProfileRecord) =
+        cameraInputProfileHolder.selectImportedProfile(record)
+    fun setCameraInputProfileHueSatMap(enabled: Boolean) =
+        cameraInputProfileHolder.setHueSatMap(enabled)
+    fun setCameraInputProfileLookTable(enabled: Boolean) =
+        cameraInputProfileHolder.setLookTable(enabled)
+    fun setCameraInputProfileToneCurve(enabled: Boolean) =
+        cameraInputProfileHolder.setToneCurve(enabled)
+    fun beginCameraInputProfileImport(): Boolean =
+        cameraInputProfileHolder.beginImport()
+    fun finishCameraInputProfileImport(uri: Uri?) =
+        cameraInputProfileHolder.finishImport(uri)
 
     fun edit(requested: EditSettings, interactive: Boolean = false, clearProcessingMigration: Boolean = false) =
         previewCoordinator.edit(requested, interactive, clearProcessingMigration)

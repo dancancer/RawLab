@@ -99,6 +99,7 @@ class PhotoStorage(
     private val lookLibrary = LookLibrary(looksDirectory, lookValidator, dcpCompiler)
     internal val hdrLookDirectory = File(looksDirectory, "HDR")
     internal val hdrCameraProfileDirectory = File(context.filesDir, "HDRCameraProfiles")
+    internal val cameraInputProfileDirectory = File(context.filesDir, "CameraInputProfiles")
     private val films = Film.all + (bundledFilms ?: BundledLooks.load(context))
     private var lensDirectory: File? = null
 

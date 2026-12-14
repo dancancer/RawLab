@@ -47,7 +47,14 @@ internal class EditorRenderer(
     private val destinationDeleter: ExportDestinationDeleter = ExportDestinationDeleter { destination, original ->
         storage.deleteIncompleteDocument(destination, original)
     },
-    private val engineFactory: () -> RenderEngine = { NativeRenderEngine(NativeProcessor(lensDatabase = storage.lensDatabase())) },
+    private val engineFactory: () -> RenderEngine = {
+        NativeRenderEngine(
+            NativeProcessor(
+                lensDatabase = storage.lensDatabase(),
+                inputProfileDirectory = storage.cameraInputProfileDirectory,
+            )
+        )
+    },
     private val hdrBridge: HdrRenderBridge = NativeHdrRenderBridge,
     private val repairOnOpen: (PhotoIdentity, Boolean) -> com.rawlab.android.settings.OpenX3fRepairResult? = { identity, isX3f ->
         restore(identity, isX3f)?.let { com.rawlab.android.settings.OpenX3fRepairResult(it) }
@@ -736,7 +743,7 @@ internal class EditorRenderer(
         }
     }
     private data class PreviewScope(val photo: ImportedPhoto, val source: FileStamp, val lut: FileStamp?,
-        val edits: EditSettings, val gpuMode: Int)
+        val inputProfile: FileStamp?, val edits: EditSettings, val gpuMode: Int)
     private var previewScope: PreviewScope? = null
     private val previews = LinkedHashMap<Int, PreviewPair>(3, .75f, true)
     private val heapLimit = Runtime.getRuntime().maxMemory()
@@ -869,8 +876,8 @@ internal class EditorRenderer(
             }
         }
         is Work.Preview -> {
-            val (pair, lookDegraded) = preview(work, generation)
-            WorkResult.Preview(work, pair, lookDegraded)
+            val (pair, lookDegraded, inputProfileDegraded) = preview(work, generation)
+            WorkResult.Preview(work, pair, lookDegraded, inputProfileDegraded)
         }
         is Work.DetailPreview -> performDetail(work, generation)
         is Work.HslProbe -> {
@@ -939,28 +946,41 @@ internal class EditorRenderer(
         }
     } }
 
-    private fun preview(work: Work.Preview, generation: Long): Pair<PreviewPair, Boolean> {
+    private fun preview(work: Work.Preview, generation: Long): Triple<PreviewPair, Boolean, Boolean> {
         val hdr = work.photo.hdrSource != null && work.edits.isHDREditing
         val resolvedLut = if (hdr) Result.success(null) else runCatching { storage.lookPath(work.edits) }
         val lookDegraded = !hdr && resolvedLut.isFailure
         val lut = resolvedLut.getOrNull()
+        val activeDcpProfile = if (
+            !hdr &&
+            work.photo.inputKind == PhotoInputKind.RAW &&
+            !work.photo.isX3f &&
+            work.edits.processing.version == 4 &&
+            work.edits.inputProfile?.source == com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE
+        ) work.edits.inputProfile else null
+        val resolvedInputProfileFile = activeDcpProfile?.let {
+            com.rawlab.android.engine.CameraInputProfileStore.resolveFileIfValid(it, storage.cameraInputProfileDirectory)
+        }
+        val inputProfileDegraded = activeDcpProfile != null && resolvedInputProfileFile == null
         val source = FileStamp.read(work.photo.file)
         val lutStamp = lut?.let { FileStamp.read(it) }
+        val inputProfileStamp = resolvedInputProfileFile?.let { FileStamp.read(it) }
         // 拍摄白平衡的显示值会随首帧回填；配方的相对色调与普通照片的相对白平衡仍是渲染输入。
         val edits = when {
             work.edits.customWb -> work.edits
             work.photo.inputKind == PhotoInputKind.RASTER && work.edits.recipeID == null -> work.edits
             else -> work.edits.copy(temperature = 6500f, tint = if (work.edits.recipeID == null) 0f else work.edits.tint)
         }
-        val scope = if (lookDegraded || work.interactive || work.draft || !work.includeNeutral || source == null || (lut != null && lutStamp == null)) null
-            else PreviewScope(work.photo, source, lutStamp, edits, work.gpuMode)
+        val scope = if (lookDegraded || inputProfileDegraded || work.interactive || work.draft || !work.includeNeutral ||
+            source == null || (lut != null && lutStamp == null) || (resolvedInputProfileFile != null && inputProfileStamp == null)) null
+            else PreviewScope(work.photo, source, lutStamp, inputProfileStamp, edits, work.gpuMode)
         if (previewScope != scope) {
             previews.clear()
             previewScope = scope
         }
-        if (scope != null) previews[work.edge]?.let { return it to false }
+        if (scope != null) previews[work.edge]?.let { return Triple(it, false, false) }
 
-        val pair = if (hdr) performHDR(work, source, generation) else performSDR(work, lut, generation, lookDegraded)
+        val pair = if (hdr) performHDR(work, source, generation) else performSDR(work, lut, generation, lookDegraded, inputProfileDegraded)
         if (scope != null && (pair.hdr != null || pair.resultHistogram != null && pair.neutralHistogram != null)) {
             val previewBudget = if (pair.hdr != null) minOf(128L * 1024 * 1024, heapLimit / 3)
                 else minOf(64L * 1024 * 1024, heapLimit / 8)
@@ -971,7 +991,7 @@ internal class EditorRenderer(
                 previews[work.edge] = pair
             }
         }
-        return pair to lookDegraded
+        return Triple(pair, lookDegraded, inputProfileDegraded)
     }
 
     private fun previewBytes(pairs: List<PreviewPair>): Long {
@@ -996,13 +1016,14 @@ internal class EditorRenderer(
             nativePairs.keys.sumOf { it.byteCount }
     }
 
-    private fun performSDR(work: Work.Preview, lut: File?, generation: Long, lookDegraded: Boolean = false): PreviewPair {
+    private fun performSDR(work: Work.Preview, lut: File?, generation: Long, lookDegraded: Boolean = false, inputProfileDegraded: Boolean = false): PreviewPair {
         if (hdrSource != null) releaseHDRSource()
         val edge = work.edge
         val native = engine()
         native.setGpuMode(work.gpuMode)
         val preferHw = work.preferHardwareBuffer && work.gpuMode != NativeProcessor.CPU
         val renderEdits = if (lookDegraded) work.edits.copy(film = "neutral", recipeID = null) else work.edits
+        val effectiveInputProfile = if (inputProfileDegraded) null else work.edits.inputProfile
         val effectiveLut = if (lookDegraded) null else lut
         if (!work.includeNeutral) {
             val film = native.preview(work.photo.file, effectiveLut, renderEdits, edge, work.interactive, work.photo.inputKind, generation, preferHw)
@@ -1014,20 +1035,20 @@ internal class EditorRenderer(
                 renderedGeometry = work.edits.geometry, nativeWidth = film.geometryWidth, nativeHeight = film.geometryHeight,
                 supportsRawDetail = film.supportsRawDetail)
         }
-        val sourceKey = NeutralSourceKey(work.photo.identity, work.photo.file.absolutePath, work.photo.inputKind, work.edits.processing, work.edits.x3fMode, work.edits.rawDetail)
+        val sourceKey = NeutralSourceKey(work.photo.identity, work.photo.file.absolutePath, work.photo.inputKind, work.edits.processing, work.edits.x3fMode, work.edits.rawDetail, effectiveInputProfile)
         if (original?.first != sourceKey) {
             original = null
             transformedNeutral = null
-            val source = native.preview(work.photo.file, null, EditSettings(processing = work.edits.processing, rawDetail = work.edits.rawDetail, x3fMode = work.edits.x3fMode), 1600, false, work.photo.inputKind, generation, preferHw)
+            val source = native.preview(work.photo.file, null, EditSettings(processing = work.edits.processing, rawDetail = work.edits.rawDetail, inputProfile = effectiveInputProfile, x3fMode = work.edits.x3fMode), 1600, false, work.photo.inputKind, generation, preferHw)
             originalAspect = source.geometryWidth.toFloat() / source.geometryHeight
             original = sourceKey to ReferenceFrame(source.bitmap(), source.histogram)
         }
         val neutral = if (work.edits.geometry.isIdentity && !work.edits.lens.enabled) original!!.second else {
             val key = ComparisonPreviewKey(work.photo.file.absolutePath, work.edits.geometry, work.edits.lens, edge, work.interactive,
-                work.edits.processing, work.photo.identity, work.photo.inputKind, work.edits.x3fMode, work.edits.rawDetail)
+                work.edits.processing, work.photo.identity, work.photo.inputKind, work.edits.x3fMode, work.edits.rawDetail, effectiveInputProfile)
             if (transformedNeutral?.first != key) {
                 transformedNeutral = null
-                val comparison = EditSettings(geometry = work.edits.geometry, lens = work.edits.lens, processing = work.edits.processing, rawDetail = work.edits.rawDetail, x3fMode = work.edits.x3fMode)
+                val comparison = EditSettings(geometry = work.edits.geometry, lens = work.edits.lens, processing = work.edits.processing, rawDetail = work.edits.rawDetail, inputProfile = effectiveInputProfile, x3fMode = work.edits.x3fMode)
                 val frame = native.preview(work.photo.file, null, comparison, edge, work.interactive, work.photo.inputKind, generation, preferHw)
                 transformedNeutral = key to ReferenceFrame(frame.bitmap(), frame.histogram)
             }
@@ -1310,6 +1331,7 @@ internal class EditorRenderer(
                     lens = work.edits.lens,
                     processing = work.edits.processing,
                     rawDetail = work.edits.rawDetail,
+                    inputProfile = work.edits.inputProfile,
                     x3fMode = work.edits.x3fMode,
                 )
                 val neutralBitmap = if (renderEdits == neutralSettings && lut == null) {
