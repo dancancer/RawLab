@@ -136,11 +136,18 @@ public struct Adjustments: Equatable, Codable {
     }
 
     public var processing = ProcessingIdentity.current {
-        // 核心只接受 v4 的 raw_detail off：版本切离 v4（选择器、迁移、回退）时在同一次修改里恢复开启。
-        didSet { if processing.version != 4 { rawDetail = true } }
+        // 核心只接受 v4 的 raw_detail off 与 input_profile：版本切离 v4（选择器、迁移、回退）时在同一次修改里恢复默认。
+        didSet {
+            if processing.version != 4 {
+                rawDetail = true
+                inputProfile = nil
+            }
+        }
     }
     /// RAW 细节优化（处理 v4 的捕获锐化）。属于处理身份：不随复位、复制粘贴或预设改变，只在关闭时落盘。
     public var rawDetail = true
+    /// WP4 相机输入配置（外部 `.dcp` 或 DNG 内嵌配置）。属于处理身份：仅对 v4 普通 RAW 有效，默认 nil 时不落盘。
+    public var inputProfile: CameraInputProfileSettings? = nil
     public var x3fMode = X3fMode.normal
     public var hdr: HDRSettings?
     public var proRAWDecodeVersion: Int?
@@ -307,7 +314,7 @@ public struct Adjustments: Equatable, Codable {
 
     public var neutralSettings: Adjustments {
         if isHDREditing { var n = self; n.hdr?.reset(); n.hdrCameraAIEnabled = false; n.aiDenoiseMode = .fast; return n }
-        var n = Adjustments(); n.processing = processing; n.rawDetail = rawDetail; n.x3fMode = x3fMode; return n
+        var n = Adjustments(); n.processing = processing; n.rawDetail = rawDetail; n.inputProfile = inputProfile; n.x3fMode = x3fMode; return n
     }
     public var neutralGeometrySettings: Adjustments {
         var n = neutralSettings; n.setGeometrySettings(geometrySettings)
@@ -622,7 +629,8 @@ public struct Adjustments: Equatable, Codable {
         if isHDREditing { hdr?.reset(); hdrCameraAIEnabled = false; aiDenoiseMode = .fast; return }
         let (h, hAI, d, p, x, c, n) = (hdr, hdrCameraAI, proRAWDecodeVersion, processing, x3fMode, asShotWhiteBalance, supportsRawNoiseReduction)
         let detail = rawDetail
-        self = Adjustments(); hdr = h; hdrCameraAI = hAI; proRAWDecodeVersion = d; processing = p; rawDetail = detail; x3fMode = x
+        let profile = inputProfile
+        self = Adjustments(); hdr = h; hdrCameraAI = hAI; proRAWDecodeVersion = d; processing = p; rawDetail = detail; inputProfile = profile; x3fMode = x
         resolveWhiteBalance(c); resolveRawNoiseReductionSupport(n)
     }
     public var isDefault: Bool {
@@ -637,6 +645,7 @@ public struct Adjustments: Equatable, Codable {
             state.whiteBalanceMode = .asShot; state.resolveWhiteBalance(nil); state.temperature = 6500; state.tint = 0
         }
         state.rawNoiseReduction = 0; state.aiDenoiseEnabled = false
+        state.inputProfile = nil
         state.lensCorrection = state.lensCorrection?.defringeOnly
         return state
     }
@@ -666,6 +675,11 @@ public struct Adjustments: Equatable, Codable {
         if let cam = asShotWhiteBalance {
             guard cam.temperature.isFinite, cam.tint.isFinite, AdjustmentParameter.temperature.spec.range.contains(cam.temperature),
                   AdjustmentParameter.tint.spec.range.contains(cam.tint) else { throw EditorResetBlockedReason.invalidSnapshot("asShotWhiteBalance") }
+        }
+        if let ip = inputProfile {
+            guard processing.version == 4, ip.isValid else {
+                throw EditorResetBlockedReason.invalidSnapshot("inputProfile")
+            }
         }
         if masterRecipeID != nil {
             guard masterRecipe != nil, [2, 3, 4, 5].contains(masterRecipeSettingsVersion ?? 2) else {
@@ -734,7 +748,7 @@ public struct Adjustments: Equatable, Codable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case settingsVersion, toneCurveConfig, colorGrading, atmosphere, toneControls, processing, rawDetail, x3fMode, hdr, proRAWDecodeVersion
+        case settingsVersion, toneCurveConfig, colorGrading, atmosphere, toneControls, processing, rawDetail, inputProfile, x3fMode, hdr, proRAWDecodeVersion
         case exposureMode, exposure, temperature, tint, whiteBalanceMode, asShotWhiteBalance, strength, contrast, highlights, shadows
         case toneCurve, saturation, sharpening, rawNoiseReduction, chromaNoiseReduction, waveletNoiseReduction, aiDenoiseEnabled, aiDenoiseBlend, aiDenoiseMode, hdrCameraAI
         case photoEffects, hsl, lensCorrection, geometry, supportsRawNoiseReduction, masterRecipeID, masterRecipeSettingsVersion
@@ -752,6 +766,9 @@ public struct Adjustments: Equatable, Codable {
         try c.encodeIfPresent(atmosphere, forKey: .atmosphere); try c.encodeIfPresent(toneControls, forKey: .toneControls)
         try c.encode(processing, forKey: .processing); try c.encode(x3fMode, forKey: .x3fMode)
         if !rawDetail { try c.encode(false, forKey: .rawDetail) }
+        if processing.version == 4, let ip = inputProfile, ip.isValid {
+            try c.encode(ip, forKey: .inputProfile)
+        }
         try c.encodeIfPresent(hdr, forKey: .hdr); try c.encodeIfPresent(proRAWDecodeVersion, forKey: .proRAWDecodeVersion)
         try c.encode(exposureMode, forKey: .exposureMode); try c.encode(exposure, forKey: .exposure)
         try c.encode(temperature, forKey: .temperature); try c.encode(tint, forKey: .tint)
@@ -819,6 +836,11 @@ public struct Adjustments: Equatable, Codable {
         // 缺省即开；false 只对 v4 有效，其他版本按开启修复读取，不让整条记录失效。
         let storedRawDetail = try v.decodeIfPresent(Bool.self, forKey: .rawDetail)
         rawDetail = processing.version != 4 || storedRawDetail != false
+        if processing.version == 4, let decodedIP = try? v.decodeIfPresent(CameraInputProfileSettings.self, forKey: .inputProfile), decodedIP.isValid {
+            inputProfile = decodedIP
+        } else {
+            inputProfile = nil
+        }
         hdr = try v.decodeIfPresent(HDRSettings.self, forKey: .hdr); proRAWDecodeVersion = try v.decodeIfPresent(Int.self, forKey: .proRAWDecodeVersion)
         toneCurveConfig = try v.decodeIfPresent(ToneCurveSettings.self, forKey: .toneCurveConfig); if toneCurveConfig?.isDefault == true { toneCurveConfig = nil }
         colorGrading = try v.decodeIfPresent(ColorGradingSettings.self, forKey: .colorGrading); if colorGrading?.isDefault == true { colorGrading = nil }
