@@ -25,6 +25,15 @@
     <init>(int, java.lang.String);
     <fields>;
 }
+-keep class com.rawlab.android.engine.XmpNativeException {
+    <init>(int, java.lang.String, java.lang.String);
+    <fields>;
+}
+-keep class com.rawlab.android.engine.XmpNativeConversionResult {
+    <init>(byte[], java.lang.String);
+    <fields>;
+}
+-keep class com.rawlab.android.engine.NativeXmpBridge { *; }
 -keep class com.rawlab.android.camera.SonySessionNativeException {
     <init>(int, java.lang.String);
     <fields>;

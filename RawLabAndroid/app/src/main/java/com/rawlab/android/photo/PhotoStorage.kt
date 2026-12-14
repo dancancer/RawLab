@@ -30,12 +30,17 @@ import com.rawlab.android.looks.LookLibrary
 import com.rawlab.android.looks.LookValidator
 import com.rawlab.android.looks.ManagedLook
 import com.rawlab.android.looks.LUTCompatibility
+import com.rawlab.android.looks.XmpImport
+import com.rawlab.android.looks.XmpImportError
+import com.rawlab.android.looks.XmpImportException
+import com.rawlab.android.looks.XmpImportKind
 import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.engine.NativeHDRBridge
 import com.rawlab.android.engine.HDRProcessingException
 import com.rawlab.android.settings.HDRLookSettings
 import com.rawlab.android.settings.HDRCameraProfile
 import com.rawlab.android.editor.PendingLookCompatibility
+import com.rawlab.android.editor.PendingXmpLook
 import com.rawlab.android.looks.MasterRecipe
 import com.rawlab.android.looks.NativeDcpCompiler
 import com.rawlab.android.looks.NativeLookValidator
@@ -85,6 +90,7 @@ class PhotoStorage(
     dcpCompiler: DcpCompiler = NativeDcpCompiler,
     bundledFilms: List<Film>? = null,
 ) : AutoCloseable {
+    internal val appContext: Context get() = context
     private val resolver = context.contentResolver
     private val mediaLibrary = MediaPhotoLibrary(context)
     private val directory = File(context.cacheDir, "rawlab-${UUID.randomUUID()}").also(WorkingCopyCleanup::protect)
@@ -403,6 +409,23 @@ class PhotoStorage(
     fun importLook(uri: Uri, compatibility: LUTCompatibility? = null, dcp: DcpImportChoices? = null): ManagedLook {
         val name = lookSourceName(uri)
         try {
+            if (name.endsWith(".xmp", ignoreCase = true)) {
+                val stream = openStream(uri) ?: throw IOException("Cannot open look")
+                val xmlBytes = stream.use { XmpImport.readBoundedBytes(it) }
+                if (compatibility == null) {
+                    val inspection = XmpImport.inspectBytes(xmlBytes, name)
+                    if (inspection.report.kind == XmpImportKind.ENHANCED_PROFILE) {
+                        val conversion = XmpImport.convertEnhancedProfileBytes(xmlBytes, name)
+                        throw PendingXmpLookException(PendingXmpLook.EnhancedProfile(name, conversion))
+                    }
+                    if (inspection.report.presetPayload != null) {
+                        throw PendingXmpLookException(PendingXmpLook.ParametricRouting(name, inspection))
+                    }
+                    throw XmpImportException(XmpImportError.NothingMappable)
+                }
+                val conversion = XmpImport.convertEnhancedProfileBytes(xmlBytes, name)
+                return lookLibrary.importEnhancedProfileXmp(conversion, name, confirmed = true)
+            }
             val curve = dcp?.toneCurve?.let { curveUri ->
                 val input = openStream(curveUri) ?: throw IOException("Cannot open tone curve")
                 input.use { readDcpInput(it, 1024 * 1024) }.also {
@@ -411,6 +434,8 @@ class PhotoStorage(
             }
             val stream = openStream(uri) ?: throw IOException("Cannot open look")
             return stream.use { lookLibrary.importLook(it, name, compatibility, curve, dcp?.omitAutomaticBlack == true) }
+        } catch (pending: PendingXmpLookException) {
+            throw pending
         } catch (error: Exception) {
             throw IOException("${name}: ${error.message ?: error.javaClass.simpleName}", error)
         }
@@ -550,3 +575,5 @@ class PhotoStorage(
 
     override fun close() { directory.deleteRecursively() }
 }
+
+internal class PendingXmpLookException(val pending: PendingXmpLook) : Exception()

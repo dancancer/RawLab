@@ -21,11 +21,12 @@ public partial class MainWindow
     private async void ImportClicked(object sender, RoutedEventArgs e)
     {
         if (documentController.Exporting || !ResolveTransformDraft()) return;
+        var baseFilter = Loc.Text("胶片外观|*.cube;*.vlt;*.rlook;*.dcp|CUBE / VLT LUT|*.cube;*.vlt|RawLab RLOOK 外观|*.rlook|DCP 外观|*.dcp");
         var dialog = new OpenFileDialog
         {
             Title = Loc.Text("导入外观"),
             Multiselect = true,
-            Filter = Loc.Text("胶片外观|*.cube;*.vlt;*.rlook;*.dcp|CUBE / VLT LUT|*.cube;*.vlt|RawLab RLOOK 外观|*.rlook|DCP 外观|*.dcp")
+            Filter = baseFilter.Replace("*.cube;*.vlt;*.rlook;*.dcp", "*.cube;*.vlt;*.rlook;*.dcp;*.xmp", StringComparison.Ordinal) + "|Adobe XMP (*.xmp)|*.xmp"
         };
         if (dialog.ShowDialog(this) != true) return;
         var errors = await ImportLookFiles(dialog.FileNames);
@@ -45,6 +46,7 @@ public partial class MainWindow
         SetStatus(() => Loc.Text("正在显影…"));
         var errors = new List<string>();
         var accepted = new List<(string Path, string Name, bool AppearanceUnverified, int CompatibilityMode)>();
+        XmpPresetImportDraft? routedPresetDraft = null;
         try
         {
             foreach (var path in selected)
@@ -52,6 +54,40 @@ public partial class MainWindow
                 if (documentController.Closing) break;
                 try
                 {
+                    if (Path.GetExtension(path).Equals(".xmp", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var inspection = await Task.Run(() => XmpImporter.InspectFile(path));
+                        if (documentController.Closing) break;
+                        switch (inspection.Report.Kind)
+                        {
+                            case XmpImportKind.EnhancedProfile:
+                            {
+                                var conversion = await Task.Run(() => XmpImporter.ConvertEnhancedProfileFile(path));
+                                if (documentController.Closing) break;
+                                var dialog = new XmpEnhancedProfileDialog(this, path, conversion);
+                                if (dialog.ShowDialog() == true)
+                                {
+                                    if (library == null) throw libraryLoadError ?? new LookLibraryException(LookLibraryError.InvalidRegistry);
+                                    var imported = await Task.Run(() => library.ImportEnhancedProfileXmp(path, conversion, confirmed: true));
+                                    accepted.Add((imported.Path, imported.Name, imported.AppearanceUnverified, imported.CompatibilityMode));
+                                }
+                                break;
+                            }
+                            case XmpImportKind.ParametricPreset:
+                            {
+                                if (inspection.Report.PresetPayload == null)
+                                    throw new XmpImportException(XmpImportErrorKind.NothingMappable);
+                                var dialog = new XmpParametricRoutingDialog(this, path, inspection);
+                                if (dialog.ShowDialog() == true)
+                                    routedPresetDraft = new XmpPresetImportDraft(path, inspection);
+                                break;
+                            }
+                            default:
+                                throw new XmpImportException(XmpImportErrorKind.NothingMappable);
+                        }
+                        if (documentController.Closing) break;
+                        continue;
+                    }
                     try { accepted.Add(await ImportOne(path, null)); }
                     catch (DcpCompileException error) when (error.Reason is DcpErrorReason.MissingToneCurve or DcpErrorReason.AutomaticBlack)
                     {
@@ -94,6 +130,8 @@ public partial class MainWindow
             if (documentController.Closing) FinishClose();
             else ResumePreview();
         }
+        if (!documentController.Closing && routedPresetDraft != null)
+            ShowXmpPresetImport(routedPresetDraft);
         return errors;
 
         async Task<(string Path, string Name, bool AppearanceUnverified, int CompatibilityMode)?> ImportDcpWithOptions(string path, DcpCompileException failure)

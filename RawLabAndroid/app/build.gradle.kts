@@ -316,6 +316,7 @@ val compileHostCameraJni by tasks.registering {
         file("src/main/cpp/jni_store.cpp"),
         file("src/main/cpp/jni_domain.cpp"),
         file("src/main/cpp/jni_sony_session.cpp"),
+        file("src/main/cpp/jni_xmp.cpp"),
     )
     val jniHeaders = listOf(
         file("src/main/cpp/jni_camera_common.h"),

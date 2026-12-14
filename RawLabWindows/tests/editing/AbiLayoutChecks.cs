@@ -268,10 +268,6 @@ internal static class AbiLayoutChecks
         "sony2fuji_sony_tap_focus_side",
         "sony2fuji_sony_validate_photo_header",
         "sony2fuji_status_message",
-        "sony2fuji_xmp_convert_enhanced_profile_bytes",
-        "sony2fuji_xmp_convert_enhanced_profile_file",
-        "sony2fuji_xmp_inspect_bytes",
-        "sony2fuji_xmp_inspect_file",
     };
 
     // Windows-local exports compiled into sony2fuji.dll (thumbnail.cpp)
@@ -324,6 +320,7 @@ internal static class AbiLayoutChecks
                 ["SONY2FUJI_RAW_CFA_XTRANS"] = nameof(Native.RawCfaKind.XTrans),
             }),
         new("sony2fuji_tiff_compression", typeof(Native.TiffCompression), "SONY2FUJI_TIFF_COMPRESSION_"),
+        new("sony2fuji_xmp_kind", typeof(Native.XmpKind), "SONY2FUJI_XMP_KIND_"),
     };
 
     private static readonly ConstantMirror[] ConstantMirrors =
@@ -355,6 +352,7 @@ internal static class AbiLayoutChecks
         Mirror("SONY2FUJI_COLOR_ADOBE_RGB", Native.ColorSpaceAdobeRgb),
         Mirror("SONY2FUJI_COLOR_DISPLAY_P3", Native.ColorSpaceDisplayP3),
         Mirror("SONY2FUJI_COLOR_PROPHOTO_RGB", Native.ColorSpaceProPhotoRgb),
+        Mirror("SONY2FUJI_LUT_APPROXIMATE_BASE", Native.LutColorApproximateBase),
     };
 
     private static readonly Dictionary<string, StructMapping> Mappings = new(StringComparer.Ordinal)

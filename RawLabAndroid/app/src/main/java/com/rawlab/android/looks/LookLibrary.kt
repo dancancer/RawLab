@@ -107,6 +107,70 @@ class LookLibrary(
     fun importLook(source: File, originalName: String = source.name): ManagedLook =
         source.inputStream().use { importLook(it, originalName) }
 
+    fun importEnhancedProfileXmp(
+        source: File,
+        conversion: XmpEnhancedProfileConversion? = null,
+        confirmed: Boolean = true,
+    ): ManagedLook {
+        if (!confirmed) throw com.rawlab.android.engine.LUTColorContractException(1)
+        if (!source.name.endsWith(".xmp", ignoreCase = true)) throw InvalidLookException("Expected .xmp file")
+        if (!source.isFile) throw IOException("Unreadable XMP source")
+        val resolved = conversion ?: XmpImport.convertEnhancedProfileFile(source)
+        return importEnhancedProfileXmp(resolved, source.name, confirmed = true)
+    }
+
+    fun importEnhancedProfileXmp(
+        conversion: XmpEnhancedProfileConversion,
+        originalName: String = "",
+        confirmed: Boolean = true,
+    ): ManagedLook = locked {
+        if (!confirmed) throw com.rawlab.android.engine.LUTColorContractException(1)
+        if (conversion.report.kind != XmpImportKind.ENHANCED_PROFILE || conversion.cubeData.isEmpty()) {
+            throw InvalidLookException("XMP is not an Enhanced Profile")
+        }
+        val id = UUID.randomUUID().toString()
+        val transaction = File(root, ".import-$id.pending")
+        check(transaction.createNewFile()) { "Cannot record look import" }
+        val staged = File(root, ".${id}.stage.cube")
+        try {
+            staged.outputStream().use { it.write(conversion.cubeData) }
+            val validation = try { validator.validate(staged) }
+            catch (error: IllegalArgumentException) { throw InvalidLookException(error.message ?: "Invalid look", error) }
+            catch (error: UnsupportedOperationException) { throw InvalidLookException(error.message ?: "Invalid look", error) }
+            if (validation.format != LookFormat.CUBE ||
+                !validVersion(LookFormat.CUBE, validation.version) ||
+                validation.colorState != APPROXIMATE_BASE_MODE
+            ) {
+                throw InvalidLookException("Converted Enhanced Profile failed validation")
+            }
+            val relativePath = "$id.cube"
+            val destination = File(root, relativePath)
+            replaceFileAtomically(staged, destination)
+            val validatedSize = destination.length()
+            val validatedModified = destination.lastModified()
+            val cleanOriginalName = originalName.trim().ifEmpty { "${conversion.displayName}.xmp" }
+            val name = conversion.displayName.trim().ifEmpty { "Look.cube" }
+            val imported = ManagedLook(
+                id = id,
+                name = name,
+                originalName = cleanOriginalName,
+                format = LookFormat.CUBE,
+                version = validation.version,
+                relativePath = relativePath,
+                appearanceUnverified = true,
+                compatibilityMode = APPROXIMATE_BASE_MODE,
+            )
+            val state = readRegistry()
+            writeRegistry(state.entries + RegistryEntry(imported, validatedSize, validatedModified), state.unreadable)
+            validationCache[id] = ValidationStamp(validatedSize, validatedModified, LookFormat.CUBE, validation.version, available = true)
+            transaction.delete()
+            imported
+        } catch (error: Throwable) {
+            runCatching { recoverInterruptedImports() }
+            throw error
+        }
+    }
+
     fun importLook(input: InputStream, originalName: String, compatibility: LUTCompatibility? = null,
         toneCurve: ByteArray? = null, omitAutomaticBlack: Boolean = false): ManagedLook = locked {
         val id = UUID.randomUUID().toString()
@@ -371,6 +435,7 @@ class LookLibrary(
         private val monitors = ConcurrentHashMap<String, Any>()
         private const val REGISTRY_NAME = "registry.properties"
         private const val REGISTRY_VERSION = 1
+        private const val APPROXIMATE_BASE_MODE = 8
         private const val MAX_DCP_SOURCE_BYTES = 128 * 1024 * 1024
         private const val MAX_DCP_OUTPUT_BYTES = 64 * 1024 * 1024
         private val RLOOK_MAGIC = "RLOOKDCP".toByteArray()

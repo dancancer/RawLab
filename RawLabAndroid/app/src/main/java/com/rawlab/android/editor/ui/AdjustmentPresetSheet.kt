@@ -1,5 +1,7 @@
 package com.rawlab.android.editor.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -29,12 +31,20 @@ import com.rawlab.android.editor.EditorViewModel
 import com.rawlab.android.editor.adjustmentErrorMessage
 import com.rawlab.android.editor.adjustmentTransferFields
 import com.rawlab.android.i18n.AppStrings
+import com.rawlab.android.looks.XmpImport
+import com.rawlab.android.looks.XmpImportError
+import com.rawlab.android.looks.XmpImportException
+import com.rawlab.android.looks.XmpImportKind
+import com.rawlab.android.looks.XmpPresetImportDraft
 import com.rawlab.android.presets.*
 import com.rawlab.android.settings.PhotoChangedException
 import com.rawlab.android.settings.AdjustmentOperationExpiredException
 import com.rawlab.android.settings.AdjustmentHistoryOrderException
 import com.rawlab.android.settings.AdjustmentNotReadyException
 import com.rawlab.android.ui.EditorSheetSystemBars
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface AdjustmentPresetAction {
     data object Save : AdjustmentPresetAction
@@ -66,6 +76,9 @@ internal fun AdjustmentPresetSheet(model: EditorViewModel, saving: Boolean = fal
     var deleting by remember { mutableStateOf<AdjustmentPreset?>(null) }
     var deletingUnreadable by remember { mutableStateOf<UnreadablePreset?>(null) }
     var overwrite by remember { mutableStateOf<Pair<AdjustmentPreset, AdjustmentPayload>?>(null) }
+    var xmpDraft by remember { mutableStateOf<XmpPresetImportDraft?>(null) }
+    var importingXmp by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
     // 重命名目标是内存中的预设对象，重建后不恢复，界面退回预设列表；新建预设的名称与范围选择会保留。
     var name by rememberSaveable { mutableStateOf(if (saving) AppStrings.text(R.string.preset_new_name) else "") }
     fun reload() {
@@ -75,6 +88,40 @@ internal fun AdjustmentPresetSheet(model: EditorViewModel, saving: Boolean = fal
     fun finish() { creating = false; rename = null; name = ""; reload() }
     fun operation(action: () -> Unit) {
         try { action(); finish() } catch (failure: Exception) { error = presetErrorMessage(failure) }
+    }
+    val openXmpPreset = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        importingXmp = true
+        error = null
+        coroutineScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val (fileName, bytes) = readXmpDocumentFromUri(context, uri)
+                    fileName to XmpImport.inspectBytes(bytes, fileName)
+                }
+            }
+            importingXmp = false
+            outcome.fold(
+                onSuccess = { (fileName, inspection) ->
+                    val report = inspection.report
+                    when {
+                        report.kind == XmpImportKind.ENHANCED_PROFILE && report.presetPayload == null -> {
+                            error = AppStrings.text(R.string.xmp_error_enhanced_in_preset_picker)
+                        }
+                        report.presetPayload == null -> {
+                            error = XmpImportError.NothingMappable.localizedMessage()
+                        }
+                        else -> {
+                            xmpDraft = XmpPresetImportDraft(fileName, inspection)
+                        }
+                    }
+                },
+                onFailure = { failure ->
+                    error = if (failure is XmpImportException) failure.error.localizedMessage()
+                    else presetErrorMessage(failure)
+                },
+            )
+        }
     }
     LaunchedEffect(model) { reload() }
     ModalBottomSheet(onDismissRequest = ::close,
@@ -134,6 +181,11 @@ internal fun AdjustmentPresetSheet(model: EditorViewModel, saving: Boolean = fal
                         enabled = loaded && canCreatePresetFromEditor(editor.controlsEnabled, editor.lookDegraded),
                         modifier = Modifier.testTag("preset-create"),
                     ) { Text(stringResource(R.string.preset_create)) }
+                    OutlinedButton(
+                        onClick = { openXmpPreset.launch(arrayOf("*/*")) },
+                        enabled = loaded && !importingXmp,
+                        modifier = Modifier.testTag("preset-import-xmp"),
+                    ) { Text(stringResource(R.string.xmp_import_preset_button)) }
                     if (loaded && presets.isEmpty() && unreadable.isEmpty()) {
                         Text(stringResource(R.string.preset_empty), style = MaterialTheme.typography.titleMedium)
                         Text(stringResource(R.string.preset_empty_hint))
@@ -210,6 +262,18 @@ internal fun AdjustmentPresetSheet(model: EditorViewModel, saving: Boolean = fal
                 TextButton(onClick = { deleting = null; operation { model.presetStore.delete(expected) } },
                     modifier = Modifier.testTag("preset-delete-confirm")) { Text(stringResource(R.string.preset_delete)) }
             }, dismissButton = { TextButton(onClick = { deleting = null }, modifier = Modifier.testTag("preset-delete-cancel")) { Text(stringResource(R.string.cancel)) } })
+    }
+    xmpDraft?.let { draft ->
+        XmpPresetImportDialog(
+            draft = draft,
+            presetStore = model.presetStore,
+            lookName = model::adjustmentSummaryLookName,
+            onCancel = { xmpDraft = null },
+            onImported = {
+                xmpDraft = null
+                finish()
+            },
+        )
     }
 }
 

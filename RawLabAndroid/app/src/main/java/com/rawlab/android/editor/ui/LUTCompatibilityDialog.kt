@@ -69,6 +69,10 @@ internal fun DcpImportDialog(pending: PendingDcpImport, finish: (DcpImportChoice
 @Composable
 internal fun LUTCompatibilityDialog(pending: PendingLookCompatibility, photo: ImportedPhoto?, storage: PhotoStorage,
     finish: (LUTCompatibility?) -> Unit) {
+    pending.xmp?.let { xmp ->
+        XmpLookImportDialogHost(pending = pending, xmp = xmp, storage = storage, finish = finish)
+        return
+    }
     var draft by rememberSaveable(pending.uri.toString(), pending.draft.sourceHash) { mutableStateOf(pending.draft) }
     var conditions by rememberSaveable(pending.uri.toString()) { mutableStateOf(LUTReferenceConditions()) }
     var advanced by rememberSaveable { mutableStateOf(false) }

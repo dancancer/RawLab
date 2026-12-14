@@ -446,9 +446,18 @@ internal static partial class Native
     internal const int StatusInvalidArgument = 1;
     internal const int StatusUnsupported = 2;
     internal const int StatusIoError = 3;
+    internal const int StatusProcessingError = 4;
     internal const int StatusOutOfMemory = 5;
     internal const int StatusCancelled = 7;
     internal const int StatusLicenseRequired = 9;
+    internal const int LutColorApproximateBase = 8;
+
+    internal enum XmpKind : int
+    {
+        Unknown = 0,
+        EnhancedProfile = 1,
+        ParametricPreset = 2,
+    }
 
     internal sealed class AnalogLicenseRequiredException(string message) : InvalidOperationException(message);
 
@@ -780,16 +789,16 @@ internal static partial class Native
         return loaded;
     }
 
-    internal static string ConsumeBlobUtf8(ref DcpBlob blob)
+    internal static byte[] ConsumeBlobBytes(ref DcpBlob blob)
     {
         try
         {
             if (blob.Data == IntPtr.Zero || blob.SizeBytes == 0)
-                return string.Empty;
+                return [];
             var length = checked((int)blob.SizeBytes);
             var bytes = new byte[length];
             Marshal.Copy(blob.Data, bytes, 0, length);
-            return System.Text.Encoding.UTF8.GetString(bytes);
+            return bytes;
         }
         finally
         {
@@ -799,11 +808,51 @@ internal static partial class Native
         }
     }
 
+    internal static string ConsumeBlobUtf8(ref DcpBlob blob)
+    {
+        var bytes = ConsumeBlobBytes(ref blob);
+        return bytes.Length == 0 ? string.Empty : System.Text.Encoding.UTF8.GetString(bytes);
+    }
+
     internal static string ConsumeErrorBlob(ref DcpBlob errorBlob, string fallback = "Native operation failed.")
     {
         var text = ConsumeBlobUtf8(ref errorBlob);
         return string.IsNullOrWhiteSpace(text) ? fallback : text;
     }
+
+    // ── Adobe XMP Read-Only Import ────────────────────────────────────────────
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_xmp_inspect_file(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        out XmpKind outKind,
+        ref DcpBlob outJsonBlob,
+        ref DcpBlob outErrorBlob);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_xmp_inspect_bytes(
+        IntPtr data,
+        nuint sizeBytes,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? sourceName,
+        out XmpKind outKind,
+        ref DcpBlob outJsonBlob,
+        ref DcpBlob outErrorBlob);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_xmp_convert_enhanced_profile_file(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        ref DcpBlob outCubeBlob,
+        ref DcpBlob outJsonBlob,
+        ref DcpBlob outErrorBlob);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_xmp_convert_enhanced_profile_bytes(
+        IntPtr data,
+        nuint sizeBytes,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? sourceName,
+        ref DcpBlob outCubeBlob,
+        ref DcpBlob outJsonBlob,
+        ref DcpBlob outErrorBlob);
 
     // ── F15: Unified Store (SQLite WAL + legacy migration + edits + presets) ────
 

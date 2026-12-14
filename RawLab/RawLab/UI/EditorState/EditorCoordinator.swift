@@ -339,6 +339,13 @@ final class EditorCoordinator {
         var photoPickerKind = EditorPhotoPickerKind.photo
         var showingSnapshots = false
         var showingReferenceRecentPicker = false
+
+        // MARK: - XMP Look & Preset Import
+        var pendingXmpLookImport: EditorOpaquePresentation?
+        var confirmedXmpLookImport: Bool?
+        var pendingXmpParametricRoute: EditorOpaquePresentation?
+        var confirmedXmpParametricRoute: Bool?
+        var pendingXmpPresetImport: EditorOpaquePresentation?
     }
 
     @Observable
@@ -812,6 +819,37 @@ final class EditorCoordinator {
     var confirmedDCPImportOptions: Any? {
         get { documentState.confirmedDCPImportOptions }
         set { documentState.confirmedDCPImportOptions = newValue }
+    }
+
+    // MARK: - XMP Look & Preset Import
+    var pendingXmpLookImport: EditorOpaquePresentation? {
+        get { documentState.pendingXmpLookImport }
+        set { documentState.pendingXmpLookImport = newValue }
+    }
+    @ObservationIgnored var xmpLookImportCompletion: Any?
+    var confirmedXmpLookImport: Bool? {
+        get { documentState.confirmedXmpLookImport }
+        set { documentState.confirmedXmpLookImport = newValue }
+    }
+    var pendingXmpParametricRoute: EditorOpaquePresentation? {
+        get { documentState.pendingXmpParametricRoute }
+        set { documentState.pendingXmpParametricRoute = newValue }
+    }
+    @ObservationIgnored var xmpParametricRouteCompletion: Any?
+    var confirmedXmpParametricRoute: Bool? {
+        get { documentState.confirmedXmpParametricRoute }
+        set { documentState.confirmedXmpParametricRoute = newValue }
+    }
+    var pendingXmpPresetImport: XmpPresetImportDraft? {
+        get { documentState.pendingXmpPresetImport?.value as? XmpPresetImportDraft }
+        set { documentState.pendingXmpPresetImport = newValue.map { EditorOpaquePresentation(value: $0) } }
+    }
+
+    func openXmpPresetImport(_ draft: XmpPresetImportDraft) {
+        pendingXmpPresetImport = draft
+        if adjustmentSheet == nil {
+            adjustmentSheet = .presets
+        }
     }
     var renamingLook: EditorRenamingLook? {
         get { documentState.renamingLook }

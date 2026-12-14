@@ -54,6 +54,8 @@ enum class LookFormat(val extension: String) {
 
 data class LookValidation(val format: LookFormat, val version: Int, val colorState: Int = 5)
 class LUTColorContractException(val reason: Int) : IllegalArgumentException("LUT color contract requires attention")
+class XmpNativeException(val status: Int, val errorJson: String, message: String) : IOException(message)
+class XmpNativeConversionResult(val cubeBytes: ByteArray, val reportJson: String)
 
 class NativeProcessingException @JvmOverloads constructor(
     val status: Int,
@@ -1084,6 +1086,14 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
             }
         }
 
+        fun inspectXmpFile(path: String): String = NativeXmpBridge.inspectFile(path)
+        fun inspectXmpBytes(data: ByteArray, sourceName: String = ""): String =
+            NativeXmpBridge.inspectBytes(data, sourceName)
+        fun convertEnhancedProfileXmpFile(path: String): XmpNativeConversionResult =
+            NativeXmpBridge.convertEnhancedProfileFile(path)
+        fun convertEnhancedProfileXmpBytes(data: ByteArray, sourceName: String = ""): XmpNativeConversionResult =
+            NativeXmpBridge.convertEnhancedProfileBytes(data, sourceName)
+
         private const val MAX_DCP_SOURCE_BYTES = 128 * 1024 * 1024L
         private const val MAX_DCP_OUTPUT_BYTES = 64 * 1024 * 1024L
     }
@@ -1098,6 +1108,13 @@ private object NativeLookBridge {
 
 private object NativeDcpBridge {
     @JvmStatic external fun compile(source: ByteArray, sourceNameUtf8: ByteArray, toneCurve: ByteArray?, omitAutomaticBlack: Boolean): ByteArray
+}
+
+private object NativeXmpBridge {
+    @JvmStatic external fun inspectFile(path: String): String
+    @JvmStatic external fun inspectBytes(xmlBytes: ByteArray, sourceName: String): String
+    @JvmStatic external fun convertEnhancedProfileFile(path: String): XmpNativeConversionResult
+    @JvmStatic external fun convertEnhancedProfileBytes(xmlBytes: ByteArray, sourceName: String): XmpNativeConversionResult
 }
 
 internal fun exportStagingFile(

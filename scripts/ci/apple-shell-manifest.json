@@ -167,6 +167,11 @@
       "kind": "local_x3f_native",
       "note": "Local X3F workflow harness (requires Sigma X3F support/fixtures)."
     },
+    "RawLab/tests/xmp-import.sh": {
+      "platform": "ios",
+      "kind": "local_native_targeted",
+      "note": "Local targeted iOS Adobe XMP import (Enhanced Profile & parametric preset) harness."
+    },
     "RawLabMac/tests/agent-sdr-fallback.sh": {
       "platform": "macos",
       "kind": "local_targeted",
