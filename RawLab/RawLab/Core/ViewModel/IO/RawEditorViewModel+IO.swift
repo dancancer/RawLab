@@ -50,12 +50,14 @@ extension RawEditorViewModel {
 
     func buildRawPreviewBase(url: URL, geometry: GeometrySettings = GeometrySettings(),
                              processing: ProcessingIdentity = .current, rawDetail: Bool = true, x3fMode: X3fMode = .normal,
+                             inputProfile: CameraInputProfileSettings? = nil,
                              lens: LensCorrectionSettings = LensCorrectionSettings(),
                              cancelled: () -> Bool = { false }) throws -> RawPreviewBase {
         var neutral = RawSettings.default
         neutral.processing = processing
         neutral.rawDetail = rawDetail
         neutral.x3fMode = x3fMode
+        neutral.inputProfile = inputProfile
         neutral.geometry = geometry
         neutral.lensCorrection = lens
         let comparison = try processor.processRaw(
@@ -282,13 +284,14 @@ extension RawEditorViewModel {
                                 onSettingsRestored?(restoredSettings); self.importedPhotoRevision = UUID(); onImported?()
                             }
                         } else if sourceKind == .raw {
-                            let rawBase = try self.buildRawPreviewBase(url: localURL, geometry: restoredSettings.geometrySettings, processing: restoredSettings.processing, rawDetail: restoredSettings.rawDetail, x3fMode: restoredSettings.x3fMode, lens: restoredSettings.lensSettings, cancelled: { cancellation.isCancelled })
+                            let rawBase = try self.buildRawPreviewBase(url: localURL, geometry: restoredSettings.geometrySettings, processing: restoredSettings.processing, rawDetail: restoredSettings.rawDetail, x3fMode: restoredSettings.x3fMode, inputProfile: restoredSettings.inputProfile, lens: restoredSettings.lensSettings, cancelled: { cancellation.isCancelled })
                             if cancellation.isCancelled { throw CancellationError() }
                             let lutURL = self.lutURL(for: restoredSettings)
                             var comparisonNeutral = RawSettings.default
                             comparisonNeutral.processing = restoredSettings.processing
                             comparisonNeutral.rawDetail = restoredSettings.rawDetail
                             comparisonNeutral.x3fMode = restoredSettings.x3fMode
+                            comparisonNeutral.inputProfile = restoredSettings.inputProfile
                             comparisonNeutral.setGeometrySettings(restoredSettings.geometrySettings)
                             comparisonNeutral.lensCorrection = restoredSettings.lensCorrection
                             let previewResult: Sony2FujiProcessor.ProcessResult

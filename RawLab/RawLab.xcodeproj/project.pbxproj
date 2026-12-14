@@ -48,6 +48,8 @@
 		EC14BD5D2B2BC66F70E833AC /* RawEditorViewModel+AdjustmentTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 224CEF0627771E199495F46F /* RawEditorViewModel+AdjustmentTransfer.swift */; };
 		D6F055FF2048FFEF4ED1FBFA /* RawEditorViewModel+AdjustmentHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DEF2D58795BEAC7AE14A5A5 /* RawEditorViewModel+AdjustmentHistory.swift */; };
 		C78300010000000000000001 /* RawEditorViewModel+Snapshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = C78300010000000000000011 /* RawEditorViewModel+Snapshots.swift */; };
+		C86000010000000000000001 /* RawEditorViewModel+InputProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = C86000010000000000000011 /* RawEditorViewModel+InputProfile.swift */; };
+		C86000020000000000000001 /* IOSCameraInputProfileControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = C86000020000000000000011 /* IOSCameraInputProfileControls.swift */; };
 		C78300010000000000000002 /* RawEditorViewModel+ReferenceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C78300010000000000000012 /* RawEditorViewModel+ReferenceView.swift */; };
 		C78300010000000000000003 /* IOSSnapshotSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C78300010000000000000013 /* IOSSnapshotSheet.swift */; };
 		AB2300000000000000000001 /* EditorResetTransaction.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB2300000000000000000002 /* EditorResetTransaction.swift */; };
@@ -275,6 +277,8 @@
 		224CEF0627771E199495F46F /* RawEditorViewModel+AdjustmentTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RawEditorViewModel+AdjustmentTransfer.swift"; path = "RawLab/Core/ViewModel/RawEditorViewModel+AdjustmentTransfer.swift"; sourceTree = SOURCE_ROOT; };
 		3DEF2D58795BEAC7AE14A5A5 /* RawEditorViewModel+AdjustmentHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RawEditorViewModel+AdjustmentHistory.swift"; path = "RawLab/Core/ViewModel/RawEditorViewModel+AdjustmentHistory.swift"; sourceTree = SOURCE_ROOT; };
 		C78300010000000000000011 /* RawEditorViewModel+Snapshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RawEditorViewModel+Snapshots.swift"; path = "RawLab/Core/ViewModel/RawEditorViewModel+Snapshots.swift"; sourceTree = SOURCE_ROOT; };
+		C86000010000000000000011 /* RawEditorViewModel+InputProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RawEditorViewModel+InputProfile.swift"; path = "RawLab/Core/ViewModel/RawEditorViewModel+InputProfile.swift"; sourceTree = SOURCE_ROOT; };
+		C86000020000000000000011 /* IOSCameraInputProfileControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSCameraInputProfileControls.swift"; path = "RawLab/UI/Controls/IOSCameraInputProfileControls.swift"; sourceTree = SOURCE_ROOT; };
 		C78300010000000000000012 /* RawEditorViewModel+ReferenceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RawEditorViewModel+ReferenceView.swift"; path = "RawLab/Core/ViewModel/RawEditorViewModel+ReferenceView.swift"; sourceTree = SOURCE_ROOT; };
 		C78300010000000000000013 /* IOSSnapshotSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSSnapshotSheet.swift"; path = "RawLab/UI/Editor/IOSSnapshotSheet.swift"; sourceTree = SOURCE_ROOT; };
 		AB2300000000000000000002 /* EditorResetTransaction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorResetTransaction.swift; sourceTree = "<group>"; };
@@ -813,6 +817,7 @@
 				224CEF0627771E199495F46F /* RawEditorViewModel+AdjustmentTransfer.swift */,
 				3DEF2D58795BEAC7AE14A5A5 /* RawEditorViewModel+AdjustmentHistory.swift */,
 				C78300010000000000000011 /* RawEditorViewModel+Snapshots.swift */,
+				C86000010000000000000011 /* RawEditorViewModel+InputProfile.swift */,
 				C78300010000000000000012 /* RawEditorViewModel+ReferenceView.swift */,
 				8CA9FA3A0CD1617F35B39A4E /* RawEditorViewModel+ProcessingMigration.swift */,
 				AB2300000000000000000002 /* EditorResetTransaction.swift */,
@@ -976,6 +981,7 @@
 				D00200000000000000000012,
 				AB1200000000000000000011,
 				D00300000000000000000012,
+				C86000020000000000000011 /* IOSCameraInputProfileControls.swift */,
 			);
 			name = Controls;
 			sourceTree = "<group>";
@@ -1397,6 +1403,8 @@
 				EC14BD5D2B2BC66F70E833AC /* RawEditorViewModel+AdjustmentTransfer.swift in Sources */,
 				D6F055FF2048FFEF4ED1FBFA /* RawEditorViewModel+AdjustmentHistory.swift in Sources */,
 				C78300010000000000000001 /* RawEditorViewModel+Snapshots.swift in Sources */,
+				C86000010000000000000001 /* RawEditorViewModel+InputProfile.swift in Sources */,
+				C86000020000000000000001 /* IOSCameraInputProfileControls.swift in Sources */,
 				C78300010000000000000002 /* RawEditorViewModel+ReferenceView.swift in Sources */,
 				C78300010000000000000003 /* IOSSnapshotSheet.swift in Sources */,
 				9171D9624EE7BCB6F01BAA38 /* IOSAdjustmentScopeEditor.swift in Sources */,

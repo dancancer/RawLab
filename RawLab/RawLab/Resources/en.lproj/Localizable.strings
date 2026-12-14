@@ -35,8 +35,10 @@
 "DCP 没有内嵌色调曲线。" = "The DCP has no embedded tone curve.";
 "DCP 的 HueSatMap/LookTable 数据、维度或编码不受支持。" = "The DCP HueSatMap/LookTable data, dimensions, or encoding are unsupported.";
 "DCP 缺少唯一、有效的 D65 ColorMatrix/ForwardMatrix，无法转换。" = "The DCP lacks a unique, valid D65 ColorMatrix/ForwardMatrix and cannot be converted.";
+"DCP 色调曲线" = "DCP Tone Curve";
 "DCP 要求自动黑位处理。" = "The DCP requests automatic black-level processing.";
 "DNG · 渲染型" = "DNG · Rendered";
+"DNG 内嵌：%@" = "DNG Embedded: %@";
 "DNG 只能保存到文件" = "DNG Can Only Be Saved to Files";
 "DNG 已执行内嵌 Stage3 处理，未叠加校正" = "Embedded DNG Stage 3 Already Applied; Additional Correction Skipped";
 "DNG 已生成，但任务记录未更新，请先核对保存结果。" = "DNG Created, but the Task Record Was Not Updated. Verify the Saved File First.";
@@ -261,6 +263,7 @@
 "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。" = "Not enough memory to process this HDR photo at full resolution. Close other photos and try again.";
 "内存不足，无法解码普通图片。" = "Not enough memory to decode the image.";
 "内容容量 %@ EV" = "Content Headroom %@ EV";
+"内嵌矩阵" = "Embedded Matrix";
 "内置" = "Built-in";
 "冲印暗房调色 (Lab)" = "Lab Print Color";
 "冷暖反差黑白" = "Warm/Cool B&W";
@@ -368,6 +371,7 @@
 "垂直透视" = "Vertical perspective";
 "基础图像" = "Base image";
 "基础显影、白平衡、曝光和 LUT 强度与上述预览条件一致" = "Base rendering, white balance, exposure, and LUT strength match the preview conditions above";
+"基础表（HueSatMap）" = "Base Table (HueSatMap)";
 "增量导入" = "Incremental import";
 "增量导入完成" = "Incremental import complete";
 "增量起点" = "Start time";
@@ -391,6 +395,7 @@
 "外观名称不能为空或包含控制字符。" = "The look name cannot be empty or contain control characters.";
 "外观强度" = "Look Strength";
 "外观文件损坏或不兼容；需要兼容的 CUBE 或 RLOOK 文件。" = "The look file is damaged or incompatible; a compatible CUBE or RLOOK file is required.";
+"外观表（LookTable）" = "Look Table (LookTable)";
 "外部参考 · %@" = "External Reference · %@";
 "多点曲线" = "Point curve";
 "多点曲线将从直线开始，旧 S 曲线数值会保留。" = "The point curve starts as a straight line. Your S-curve value is retained.";
@@ -426,6 +431,7 @@
 "对焦点已位于裁切区域外" = "Focus Point Outside Crop Area";
 "对照参考图（可选）" = "Compare with a reference image (optional)";
 "导入 %@ 个文件" = "Import %@ files";
+"导入 DCP…" = "Import DCP…";
 "导入 Enhanced Profile 外观" = "Import Enhanced Profile Look";
 "导入 XMP 预设" = "Import XMP Preset";
 "导入 XMP 预设…" = "Import XMP Preset…";
@@ -558,6 +564,7 @@
 "应用草稿并继续" = "Apply draft and continue";
 "应用预设" = "Apply Preset";
 "开启" = "On";
+"开启后将与 RawLab 显示曲线叠加，观感更接近 Adobe。" = "Stacks with RawLab's display curve for a look closer to Adobe.";
 "开启后，由阿里云处理功能使用次数，数据存储在中国大陆；SDK 可能采集设备标识、设备与系统信息、网络/IP、地区及会话信息。" = "When enabled, Aliyun processes feature usage counts and stores data in mainland China. The SDK may collect device identifiers, device and system information, network/IP, region, and session data.";
 "开启对比" = "Turn on comparison";
 "开始导出 %@ 张" = "Start Export (%@)";
@@ -674,6 +681,7 @@
 "收起其他方案" = "Hide other options";
 "收起直方图" = "Collapse histogram";
 "改用中性外观" = "Switch to Neutral Look";
+"改用内嵌矩阵" = "Use Embedded Matrix";
 "放大 · 点按还原" = "Zoomed · Tap to fit";
 "放大预览" = "Zoom preview";
 "放弃任务" = "Discard Task";
@@ -1080,8 +1088,10 @@
 "相机菜单会随型号和固件变化，请按机身提供的手机连接方式操作。" = "Camera menus vary by model and firmware. Follow the smartphone connection steps shown on your camera.";
 "相机裁切系数" = "Camera crop factor";
 "相机访问验证" = "Camera Access Authentication";
+"相机输入配置" = "Camera Input Profile";
 "相机输入配置仅支持处理版本 v4。" = "Camera input profiles require Processing v4.";
 "相机输入配置文件内容已变更或校验失败，请重新导入。" = "The camera input profile file was modified or failed checksum verification. Please re-import it.";
+"相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。" = "Camera input profile is missing. Rendering with the embedded matrix; your saved edit record is preserved.";
 "相机连接已断开。已保存的照片仍可查看。" = "The camera was disconnected. Saved photos are still available.";
 "相机配置文件包含不支持的标准光源。" = "The camera profile uses an unsupported calibration illuminant.";
 "相机配置文件包含暂不支持的处理阶段。" = "The camera profile contains unsupported processing stages.";
@@ -1379,6 +1389,7 @@
 "重命名蒙版" = "Rename Mask";
 "重命名预设" = "Rename Preset";
 "重复" = "Repeat";
+"重新导入 DCP…" = "Re-import DCP…";
 "重新扫描" = "Scan again";
 "重新检查" = "Check Again";
 "重新载入" = "Reload";

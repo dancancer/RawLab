@@ -19,7 +19,7 @@ extension ContentView {
     }
 
     func cacheCurrentPhotoPreview() {
-        guard !isEditorDraftActive, !viewModel.previewFailed, let source = currentPhotoPreviewSource,
+        guard !isEditorDraftActive, !viewModel.previewFailed, !viewModel.inputProfileMissing, let source = currentPhotoPreviewSource,
               let record = viewModel.loadedEditRecord, let saved = record.state,
               let request = viewModel.acceptedPreviewRequest, request.quality == .final,
               viewModel.isLookAvailable(for: request.settings),

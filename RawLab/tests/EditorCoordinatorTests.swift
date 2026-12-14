@@ -285,6 +285,7 @@ struct EditorCoordinatorTests {
         testObservableSliceIsolationAndLifetime()
         testLocalMasksAndSpotHealWorkspaces()
         testProcessingVersionPickerAndRawDetailToggle()
+        testCameraInputProfileControls()
         print("PASS: all EditorCoordinator unit tests passed")
     }
 
@@ -1310,5 +1311,93 @@ struct EditorCoordinatorTests {
               "Raster photo hides processing version picker and RAW detail toggle")
         coordinator.selectProcessingVersion(.v3)
         check(coordinator.settings.processing == .v4, "Raster photo ignores selectProcessingVersion(.v3)")
+    }
+
+    static func testCameraInputProfileControls() {
+        let backend = MockCoordinatorBackend()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("coord-input-profile-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let coordinator = EditorCoordinator(backend: backend, draftStoreProvider: { EditorToolDraftStore(directory: tempDir) })
+
+        backend.isRawSource = true
+        backend.isRasterSource = false
+        backend.isX3fSource = false
+        backend.rawSourceSupportsDetail = true
+        coordinator.settings = RawSettings.default
+        check(coordinator.showsCameraInputProfileControls && coordinator.canEditCameraInputProfile,
+              "v4 SDR RAW with supported CFA shows and enables camera input profile controls")
+
+        let dcp = CameraInputProfileSettings(
+            source: .dcpFile,
+            sha256: String(repeating: "a", count: 64),
+            profileName: "iOS Test DCP",
+            uniqueCameraModel: "Sony ILCE-7M4",
+            hueSatMap: true,
+            lookTable: true,
+            toneCurve: false
+        )
+        coordinator.applyCameraInputProfile(dcp)
+        check(coordinator.settings.inputProfile == dcp, "applyCameraInputProfile sets inputProfile on settings")
+
+        coordinator.setInputProfileHueSatMap(false)
+        coordinator.setInputProfileLookTable(false)
+        coordinator.setInputProfileToneCurve(true)
+        check(coordinator.settings.inputProfile?.hueSatMap == false &&
+              coordinator.settings.inputProfile?.lookTable == false &&
+              coordinator.settings.inputProfile?.toneCurve == true,
+              "inputProfile toggle mutations update sub-flags")
+
+        // Reset All preserves inputProfile as processing identity
+        coordinator.settings.exposure = 1.2
+        let resetPrep = EditorAdjustmentRules.prepareReset(
+            .all,
+            snapshot: PhotoEditState(settings: coordinator.settings),
+            context: .init(isRaw: true, defaultExposureMode: RawSettings.default.exposureMode, analogAvailable: true)
+        )
+        if case .candidate(let candidate, _) = resetPrep {
+            check(candidate.settings.exposure == 0 && candidate.settings.inputProfile == coordinator.settings.inputProfile,
+                  "Reset All preserves camera input profile identity")
+        } else {
+            check(false, "Reset All must produce candidate preserving camera input profile identity")
+        }
+
+        // Locked while busy or draft active
+        backend.isBusy = true
+        check(coordinator.showsCameraInputProfileControls && !coordinator.canEditCameraInputProfile,
+              "Busy editor keeps input profile controls visible but disabled")
+        coordinator.selectEmbeddedMatrixInputProfile()
+        check(coordinator.settings.inputProfile != nil, "Disabled input profile ignores selectEmbeddedMatrixInputProfile")
+        backend.isBusy = false
+
+        // Embedded matrix clears inputProfile
+        coordinator.selectEmbeddedMatrixInputProfile()
+        check(coordinator.settings.inputProfile == nil, "selectEmbeddedMatrixInputProfile clears inputProfile")
+
+        // Switching v4 -> v3 clears inputProfile and hides controls
+        coordinator.applyCameraInputProfile(dcp)
+        coordinator.selectProcessingVersion(.v3)
+        check(coordinator.settings.inputProfile == nil && !coordinator.showsCameraInputProfileControls,
+              "Switching v4 to v3 clears inputProfile and hides camera input profile controls")
+        coordinator.selectProcessingVersion(.v4)
+
+        // Exclusions: HDR, X3F, raster, unsupported CFA
+        coordinator.settings.hdr = HDRSettings()
+        coordinator.settings.hdr?.mode = .hdr
+        check(!coordinator.showsCameraInputProfileControls && !coordinator.canEditCameraInputProfile,
+              "HDR editing hides camera input profile controls")
+        coordinator.settings.hdr = nil
+
+        backend.isX3fSource = true
+        check(!coordinator.showsCameraInputProfileControls, "X3F hides camera input profile controls")
+        backend.isX3fSource = false
+
+        backend.rawSourceSupportsDetail = false
+        check(!coordinator.showsCameraInputProfileControls, "Unsupported CFA hides camera input profile controls")
+        backend.rawSourceSupportsDetail = true
+
+        backend.isRawSource = false
+        backend.isRasterSource = true
+        check(!coordinator.showsCameraInputProfileControls, "Raster photo hides camera input profile controls")
+        print("PASS: iOS EditorCoordinator camera input profile controls, visibility, locking, and lifecycle")
     }
 }

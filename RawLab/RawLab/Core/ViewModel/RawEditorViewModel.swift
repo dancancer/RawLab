@@ -78,6 +78,12 @@ final class RawEditorViewModel {
         var quarantinedEditSnapshots: [QuarantinedEditSnapshot] = []
         var snapshotLoadError: String?
         var snapshotActionError: String?
+        var dngEmbeddedProfiles: [DngEmbeddedProfileEntry] = []
+        var importedInputProfiles: [StoredCameraInputProfileRecord] = []
+        var inputProfileError: String?
+        var inputProfileMissing = false
+        var isImportingInputProfile = false
+        var inputProfileCatalogRevision: UUID?
     }
 
     @Observable
@@ -345,6 +351,7 @@ final class RawEditorViewModel {
         let processing: ProcessingIdentity
         let rawDetail: Bool
         let x3fMode: X3fMode
+        let inputProfile: CameraInputProfileSettings?
         let geometry: GeometrySettings
         let lens: LensCorrectionSettings
         let longEdge: Int
@@ -524,6 +531,7 @@ final class RawEditorViewModel {
     let referenceQueue = DispatchQueue(label: "com.rawlab.reference-preview", qos: .userInitiated)
     @ObservationIgnored var referenceRenderGeneration = UUID()
     @ObservationIgnored var referenceProcessor: Sony2FujiProcessor?
+    @ObservationIgnored var inputProfileStatusEpoch: UInt64 = 0
     var sourceFile: PhotoSourceFile? {
         get { documentState.sourceFile }
         set { documentState.sourceFile = newValue }
@@ -553,6 +561,13 @@ final class RawEditorViewModel {
             quarantinedEditSnapshots = []
             snapshotLoadError = nil
             snapshotActionError = nil
+            dngEmbeddedProfiles = []
+            importedInputProfiles = []
+            inputProfileError = nil
+            inputProfileMissing = false
+            isImportingInputProfile = false
+            inputProfileCatalogRevision = nil
+            inputProfileStatusEpoch &+= 1
             closeQuickPresets()
         }
     }

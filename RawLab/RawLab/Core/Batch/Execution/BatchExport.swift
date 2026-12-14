@@ -280,6 +280,21 @@ final class BatchExportModel {
             validationMessage = L10n.text("任务使用的外观文件不可用，请重新创建任务。")
             return false
         }
+        if snapshot.settingsMode != .perTargetFrozen,
+           !snapshot.source.settings.isHDREditing,
+           snapshot.source.settings.processing.version == 4,
+           let inputProfile = snapshot.source.settings.inputProfile,
+           inputProfile.source == .dcpFile {
+            do {
+                _ = try CameraInputProfileLibrary.verifiedURL(for: inputProfile)
+            } catch CameraInputProfileLibrary.LookupError.hashMismatch {
+                validationMessage = L10n.text("相机输入配置文件内容已变更或校验失败，请重新导入。")
+                return false
+            } catch {
+                validationMessage = L10n.text("找不到已导入的相机输入配置文件，请重新导入。")
+                return false
+            }
+        }
         isRunning = true; isStopping = false; validationMessage = nil
         cancellation.lock(); didCancel = false; cancellation.unlock()
         backgroundInterruption = false

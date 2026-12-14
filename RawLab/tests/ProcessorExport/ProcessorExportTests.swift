@@ -17,6 +17,7 @@ struct ProcessorExportTests {
         try checkNativeBufferOwnership()
         checkRGBHistogram()
         try checkRasterLensDatabase(root: root, output: output)
+        try checkCameraInputProfileExport(root: root, output: output)
         let lensDatabase = root.appendingPathComponent("lutools/third_party/lensfun/version_1")
         let processor = Sony2FujiProcessor(lensDatabaseURL: lensDatabase)
         checkProcessorErrorMapping(processor)

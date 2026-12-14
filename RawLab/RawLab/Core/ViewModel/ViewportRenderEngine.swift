@@ -472,6 +472,7 @@ final class ViewportRenderEngine {
         neutral.processing = referenceSettings.processing
         neutral.rawDetail = referenceSettings.rawDetail
         neutral.x3fMode = referenceSettings.x3fMode
+        neutral.inputProfile = referenceSettings.inputProfile
         neutral.lensCorrection = referenceSettings.lensSettings
         return neutral
     }
