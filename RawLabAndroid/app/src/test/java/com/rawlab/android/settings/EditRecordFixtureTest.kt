@@ -276,6 +276,21 @@ class EditRecordFixtureTest {
         )
     }
 
+    private fun parseInputProfile(obj: JSONObject?): CameraInputProfileSettings? {
+        if (obj == null) return null
+        val source = CameraInputProfileSource.fromWireValue(obj.optString("source", "")) ?: return null
+        return CameraInputProfileSettings(
+            source = source,
+            sha256 = if (obj.has("sha256") && !obj.isNull("sha256")) obj.getString("sha256") else null,
+            dngProfileIndex = if (obj.has("dng_profile_index") && !obj.isNull("dng_profile_index")) obj.getInt("dng_profile_index") else null,
+            profileName = if (obj.has("profile_name") && !obj.isNull("profile_name")) obj.getString("profile_name") else null,
+            uniqueCameraModel = if (obj.has("unique_camera_model") && !obj.isNull("unique_camera_model")) obj.getString("unique_camera_model") else null,
+            hueSatMap = obj.optBoolean("hue_sat_map", true),
+            lookTable = obj.optBoolean("look_table", true),
+            toneCurve = obj.optBoolean("tone_curve", false),
+        )
+    }
+
     private fun buildSettings(record: JSONObject): EditSettings {
         val metadata = record.optJSONObject("metadata") ?: JSONObject()
         val sdrValues = record.optJSONObject("sdr_values") ?: JSONObject()
@@ -289,6 +304,7 @@ class EditRecordFixtureTest {
         val rawDetail = if (metadata.has("raw_detail") && !metadata.isNull("raw_detail")) {
             metadata.getBoolean("raw_detail")
         } else true
+        val inputProfile = parseInputProfile(metadata.optJSONObject("input_profile"))
         val x3f = if (metadata.optString("x3f_mode", "normal-v1") == "legacy") X3fMode.LEGACY else X3fMode.NORMAL
         val mVer = if (metadata.has("master_recipe_settings_version") && !metadata.isNull("master_recipe_settings_version")) {
             metadata.getInt("master_recipe_settings_version")
@@ -480,6 +496,7 @@ class EditRecordFixtureTest {
             geometry = geom,
             processing = proc,
             rawDetail = rawDetail,
+            inputProfile = inputProfile,
             x3fMode = x3f,
             blackPoint = (num(sdrValues.opt("tone.black_point")) ?: 0.0).toFloat(),
             whitePoint = (num(sdrValues.opt("tone.white_point")) ?: 0.0).toFloat(),
@@ -627,6 +644,12 @@ class EditRecordFixtureTest {
             verify(s.rawDetail == expRd, "raw_detail(exp=$expRd,got=${s.rawDetail})")
         } else if (metadata.optJSONObject("processing")?.optInt("version") == 4) {
             verify(s.rawDetail, "raw_detail_default_true")
+        }
+        val expectedIP = parseInputProfile(metadata.optJSONObject("input_profile"))
+        if (expectedIP != null) {
+            verify(s.inputProfile == expectedIP, "input_profile(exp=$expectedIP,got=${s.inputProfile})")
+        } else {
+            verify(s.inputProfile == null, "input_profile_default_null(got=${s.inputProfile})")
         }
         metadata.optString("x3f_mode", "").takeIf { it.isNotEmpty() }?.let { verify(s.x3fMode.id == it, "x3fMode") }
         if (metadata.has("master_recipe_settings_version") && !metadata.isNull("master_recipe_settings_version")) {

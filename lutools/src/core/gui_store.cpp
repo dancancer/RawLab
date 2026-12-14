@@ -1575,6 +1575,9 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
         if ((!oldProcVer.has_value() || *oldProcVer != 4) && !adj.rawDetail.has_value()) {
             mergedSettings.erase("rawDetail");
         }
+        if (!oldProcVer.has_value() || *oldProcVer != 4 || newProcVer != 4) {
+            mergedSettings.erase("inputProfile");
+        }
         if (adj.rawDetail.has_value()) {
             if (*adj.rawDetail) mergedSettings.erase("rawDetail");
             else mergedSettings["rawDetail"] = false;
@@ -1931,6 +1934,9 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         }
         if ((!oldProcVer.has_value() || *oldProcVer != 4) && !adj.rawDetail.has_value()) {
             mergedSettings.erase("RawDetail");
+        }
+        if (!oldProcVer.has_value() || *oldProcVer != 4 || newProcVer != 4) {
+            mergedSettings.erase("InputProfile");
         }
         if (adj.rawDetail.has_value()) {
             if (*adj.rawDetail) mergedSettings.erase("RawDetail");

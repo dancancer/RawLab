@@ -1399,6 +1399,196 @@ void testProcessingV4AndRawDetailSync() {
     assert(savePresetFromRequestJson(winPreset.dump(), winPresetOpts).ok);
 }
 
+void testWp4InputProfileV4Hygiene() {
+    TempDirGuard guard("rawlab-gui-store-wp4-ip");
+    const auto photo = guard.dir / "wp4_input.ARW";
+    writeRaw(photo, "RAWDATA");
+    const std::string photoPath = pathToUtf8(photo);
+    const Json sampleProfile = {
+        {"source", "dcp_file"},
+        {"sha256", std::string(64, 'a')},
+        {"profileName", "Camera Neutral Custom"},
+        {"uniqueCameraModel", "Sony ILCE-7M4"},
+        {"hueSatMap", true},
+        {"lookTable", false},
+        {"toneCurve", true},
+    };
+
+    GuiStoreOptions macOpts;
+    macOpts.targetPlatform = GuiStorePlatform::MacOS;
+    macOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 7;
+        id.macModified = 750000000.25;
+        id.macFileNumber = 14;
+        return id;
+    };
+
+    GuiStoreOptions winOpts;
+    winOpts.targetPlatform = GuiStorePlatform::Windows;
+    winOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 7;
+        id.winModifiedTicks = 100;
+        id.winCreatedTicks = 50;
+        id.winFileId = "wp4-win-id";
+        return id;
+    };
+
+    // 1. macOS: v4 orthogonal tweak preserves inputProfile; v4 -> v3 clears it.
+    {
+        const auto macDir = guard.dir / "mac-v4";
+        const Json macSeed = {
+            {"version", 1},
+            {"records", {{photoPath, {
+                {"identity", {{"path", photoPath}, {"size", 7}, {"modified", 750000000.25}, {"fileNumber", 14}}},
+                {"state", {
+                    {"filmID", ""},
+                    {"masterRecipeID", nullptr},
+                    {"settings", {
+                        {"settingsVersion", 2},
+                        {"processing", {{"family", "rawlab"}, {"version", 4}, {"quality", "standard"}}},
+                        {"inputProfile", sampleProfile},
+                    }},
+                }},
+            }}}},
+        };
+        writeRaw(macDir / "Edits" / "edits.json", macSeed.dump());
+
+        const Json tweakReq = {
+            {"data_dir", pathToUtf8(macDir)},
+            {"photo_path", photoPath},
+            {"is_raster", false},
+            {"adjustments", {{"exposure", 0.25}}},
+        };
+        assert(syncPhotoEditFromRequestJson(tweakReq.dump(), macOpts).ok);
+        Json st = Json::parse(readRaw(macDir / "Edits" / "edits.json"))
+            .at("records").at(photoPath).at("state").at("settings");
+        assert(st.at("processing").at("version") == 4);
+        assert(st.at("exposure") == 0.25);
+        assert(st.at("inputProfile") == sampleProfile);
+
+        const Json downgradeReq = {
+            {"data_dir", pathToUtf8(macDir)},
+            {"photo_path", photoPath},
+            {"is_raster", false},
+            {"adjustments", {{"processing_version", 3}}},
+        };
+        assert(syncPhotoEditFromRequestJson(downgradeReq.dump(), macOpts).ok);
+        st = Json::parse(readRaw(macDir / "Edits" / "edits.json"))
+            .at("records").at(photoPath).at("state").at("settings");
+        assert(st.at("processing").at("version") == 3);
+        assert(!st.contains("inputProfile"));
+    }
+
+    // 2. macOS: stale dirty inputProfile on v3 record must NOT resurrect on upgrade to v4.
+    {
+        const auto macStaleDir = guard.dir / "mac-stale-v3";
+        const Json macSeed = {
+            {"version", 1},
+            {"records", {{photoPath, {
+                {"identity", {{"path", photoPath}, {"size", 7}, {"modified", 750000000.25}, {"fileNumber", 14}}},
+                {"state", {
+                    {"filmID", ""},
+                    {"masterRecipeID", nullptr},
+                    {"settings", {
+                        {"settingsVersion", 2},
+                        {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
+                        {"inputProfile", sampleProfile},
+                    }},
+                }},
+            }}}},
+        };
+        writeRaw(macStaleDir / "Edits" / "edits.json", macSeed.dump());
+        const Json upgradeReq = {
+            {"data_dir", pathToUtf8(macStaleDir)},
+            {"photo_path", photoPath},
+            {"is_raster", false},
+            {"adjustments", {{"processing_version", 4}}},
+        };
+        assert(syncPhotoEditFromRequestJson(upgradeReq.dump(), macOpts).ok);
+        const Json st = Json::parse(readRaw(macStaleDir / "Edits" / "edits.json"))
+            .at("records").at(photoPath).at("state").at("settings");
+        assert(st.at("processing").at("version") == 4);
+        assert(!st.contains("inputProfile"));
+    }
+
+    // 3. Windows: v4 orthogonal tweak preserves InputProfile; v4 -> v3 clears it.
+    {
+        const auto winDir = guard.dir / "win-v4";
+        const Json winSeed = {
+            {"Version", 1},
+            {"Records", {{photoPath, {
+                {"Identity", {{"Path", photoPath}, {"Size", 7}, {"LastWriteUtcTicks", 100}}},
+                {"Look", nullptr},
+                {"Settings", {
+                    {"SettingsVersion", 2},
+                    {"Values", Json::array({1.0, 0.0, 6500.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0})},
+                    {"Processing", {{"family", "rawlab"}, {"version", 4}, {"quality", "standard"}}},
+                    {"InputProfile", sampleProfile},
+                }},
+            }}}},
+        };
+        writeRaw(winDir / "Edits" / "edits.json", winSeed.dump());
+
+        const Json tweakReq = {
+            {"data_dir", pathToUtf8(winDir)},
+            {"photo_path", photoPath},
+            {"is_raster", false},
+            {"adjustments", {{"exposure", 0.3}}},
+        };
+        assert(syncPhotoEditFromRequestJson(tweakReq.dump(), winOpts).ok);
+        Json st = Json::parse(readRaw(winDir / "Edits" / "edits.json"))
+            .at("Records").at(photoPath).at("Settings");
+        assert(st.at("Processing").at("version") == 4);
+        assert(st.at("InputProfile") == sampleProfile);
+
+        const Json downgradeReq = {
+            {"data_dir", pathToUtf8(winDir)},
+            {"photo_path", photoPath},
+            {"is_raster", false},
+            {"adjustments", {{"processing_version", 3}}},
+        };
+        assert(syncPhotoEditFromRequestJson(downgradeReq.dump(), winOpts).ok);
+        st = Json::parse(readRaw(winDir / "Edits" / "edits.json"))
+            .at("Records").at(photoPath).at("Settings");
+        assert(st.at("Processing").at("version") == 3);
+        assert(!st.contains("InputProfile"));
+    }
+
+    // 4. Windows: stale dirty InputProfile on v3 record must NOT resurrect on upgrade to v4.
+    {
+        const auto winStaleDir = guard.dir / "win-stale-v3";
+        const Json winSeed = {
+            {"Version", 1},
+            {"Records", {{photoPath, {
+                {"Identity", {{"Path", photoPath}, {"Size", 7}, {"LastWriteUtcTicks", 100}}},
+                {"Look", nullptr},
+                {"Settings", {
+                    {"SettingsVersion", 2},
+                    {"Values", Json::array({1.0, 0.0, 6500.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0})},
+                    {"Processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
+                    {"InputProfile", sampleProfile},
+                }},
+            }}}},
+        };
+        writeRaw(winStaleDir / "Edits" / "edits.json", winSeed.dump());
+        const Json upgradeReq = {
+            {"data_dir", pathToUtf8(winStaleDir)},
+            {"photo_path", photoPath},
+            {"is_raster", false},
+            {"adjustments", {{"processing_version", 4}}},
+        };
+        assert(syncPhotoEditFromRequestJson(upgradeReq.dump(), winOpts).ok);
+        const Json st = Json::parse(readRaw(winStaleDir / "Edits" / "edits.json"))
+            .at("Records").at(photoPath).at("Settings");
+        assert(st.at("Processing").at("version") == 4);
+        assert(!st.contains("InputProfile"));
+    }
+}
+
 int main() {
     testPresetLifecycleAndUnreadablePreservation();
     testHdrVersionsAndValidation();
@@ -1411,6 +1601,7 @@ int main() {
     testAnalogPresetValidationAndDesktopEditSync();
     testMasterRecipeSettingsVersionDefaultsAndPreservation();
     testProcessingV4AndRawDetailSync();
+    testWp4InputProfileV4Hygiene();
     std::cout << "gui_store_tests passed\n";
     return 0;
 }
