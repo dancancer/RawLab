@@ -1,5 +1,8 @@
+import AppKit
 import RawLabKit
+import RawLabNative
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct AdjustmentPresetView: View {
     @Bindable var model: EditorModel
@@ -17,6 +20,7 @@ struct AdjustmentPresetView: View {
     @State private var fields = AdjustmentTransferField.common
     @State private var applying: AdjustmentPreset?
     @State private var confirmation: Confirmation?
+    @State private var xmpImportDraft: XmpPresetImportDraft?
     @FocusState private var nameFocused: Bool
 
     private enum Confirmation {
@@ -48,6 +52,14 @@ struct AdjustmentPresetView: View {
             if let applying {
                 AdjustmentTransferView(model: model, kind: .paste, preset: applying, onClose: { self.applying = nil; reload() })
                     .id(applying.id)
+            } else if let draft = xmpImportDraft {
+                XmpPresetImportView(
+                    model: model,
+                    draft: draft,
+                    onCancel: { xmpImportDraft = nil; message = nil },
+                    onImported: { xmpImportDraft = nil; saved() }
+                )
+                .id(draft.id)
             } else {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack {
@@ -66,7 +78,22 @@ struct AdjustmentPresetView: View {
                 }.padding(24).frame(width: 600).frame(minHeight: 380, maxHeight: 680).tint(.yellow)
             }
         }
-        .onAppear { reload(); if startSaving && libraryError == nil && model.canCapturePresetPhoto { startEditor() } }
+        .onAppear {
+            reload()
+            if let pending = model.pendingXmpPresetImport {
+                model.pendingXmpPresetImport = nil
+                xmpImportDraft = pending
+            } else if startSaving && libraryError == nil && model.canCapturePresetPhoto {
+                startEditor()
+            }
+        }
+        .onChange(of: model.pendingXmpPresetImport) { _, pending in
+            if let pending {
+                model.pendingXmpPresetImport = nil
+                editing = false; renaming = nil; message = nil
+                xmpImportDraft = pending
+            }
+        }
         .onChange(of: model.presetLibraryRevision) { _, _ in reload() }
         .sheet(isPresented: Binding(get: { model.geometryDraftDeparturePending }, set: { _ in })) {
             MacGeometryDeparturePrompt(model: model)
@@ -89,10 +116,16 @@ struct AdjustmentPresetView: View {
 
     private var libraryContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Button(L10n.text("保存当前调整为预设…")) {
-                model.preparePresetAction(startEditor)
-            }.buttonStyle(.borderedProminent).disabled(!model.canCapturePresetPhoto || libraryError != nil)
-                .accessibilityIdentifier("preset.create")
+            HStack(spacing: 10) {
+                Button(L10n.text("保存当前调整为预设…")) {
+                    model.preparePresetAction(startEditor)
+                }.buttonStyle(.borderedProminent).disabled(!model.canCapturePresetPhoto || libraryError != nil)
+                    .accessibilityIdentifier("preset.create")
+                Button(L10n.text("导入 XMP 预设…")) {
+                    importXmpPreset()
+                }.disabled(libraryError != nil)
+                    .accessibilityIdentifier("preset.importXmp")
+            }
             if let libraryError {
                 Text(libraryError).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("preset.libraryError")
@@ -195,5 +228,26 @@ struct AdjustmentPresetView: View {
             libraryError = nil
         }
         catch { presets = []; unreadable = []; libraryError = model.presetErrorMessage(error) }
+    }
+    private func importXmpPreset() {
+        let panel = NSOpenPanel()
+        panel.title = L10n.text("导入 XMP 预设")
+        panel.allowedContentTypes = [UTType(filenameExtension: "xmp") ?? .xml]
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let inspection = try (RawLabCoreBackends.xmpImport?.inspectFile(at: url) ?? XmpImportNative.inspect(fileAt: url))
+            if inspection.report.presetPayload != nil {
+                message = nil
+                xmpImportDraft = XmpPresetImportDraft(sourceURL: url, inspection: inspection)
+            } else if inspection.report.kind == .enhancedProfile {
+                message = L10n.text("此 XMP 文件为 Enhanced Profile（含 LUT 查找表），请通过「外观 → 导入外观」导入。")
+            } else {
+                message = XmpImportError.nothingMappable.localizedDescription
+            }
+        } catch {
+            message = error.localizedDescription
+        }
     }
 }

@@ -106,6 +106,7 @@ public partial class MainWindow
             !UpdateInstallationActive && inspectorController.PendingAllReset == null;
         EditingWorkspaceButton.IsEnabled = SelectionWorkspaceButton.IsEnabled = canSwitch;
         PreviewWorkspaceButton.IsEnabled = canSwitch && previewController.Result != null;
+        SnapshotsButton.IsEnabled = canSwitch && documentController.File != null && ShowsPhotoWorkspace;
         LibraryToggleButton.IsEnabled = canSwitch && workspaceController.WorkspaceLayout.Mode != WorkspaceMode.Preview;
         AdjustToggleButton.IsEnabled = canSwitch && workspaceController.WorkspaceLayout.Mode == WorkspaceMode.Editing && documentController.File != null;
         LibraryToggleButton.Tag = LibraryPanel.Visibility == Visibility.Visible ? "selected" : null;

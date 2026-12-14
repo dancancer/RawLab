@@ -106,7 +106,7 @@ struct FilmDock: View {
                     Text(name).font(.system(size: 11, weight: selected ? .semibold : .regular))
                         .lineLimit(colorNotice == nil ? 2 : 1).multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let colorNotice { Text(colorNotice).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1) }
+                    if let colorNotice { Text(colorNotice).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75) }
                 }.frame(height: 29)
             }.padding(4).frame(maxWidth: .infinity)
                 .contentShape(Rectangle())

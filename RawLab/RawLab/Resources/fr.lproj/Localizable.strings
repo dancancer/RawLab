@@ -20,6 +20,9 @@
 "50% 中性灰" = "Gris neutre 50 %";
 "AI 降噪" = "Débruitage IA";
 "AI 降噪开启时不生效。" = "Sans effet tant que le débruitage IA est activé.";
+"Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。" = "Le profil Adobe Enhanced est converti en un rendu LUT basé sur le développement neutre RawLab (sRGB). Le résultat peut différer de Camera Raw / Lightroom.";
+"Adobe 点颜色编码格式不兼容，已忽略。" = "L'encodage Adobe Point Color n'est pas compatible et a été ignoré.";
+"Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。" = "Les profils d'appareil Adobe reposent sur un rendu propriétaire et ne sont pas mappés par RawLab.";
 "Analog Pro 已激活" = "Analog Pro activé";
 "C-41 彩色负片" = "Négatif couleur C-41";
 "DCP 使用三光源 HueSatMap，暂不支持转换。" = "Le DCP utilise une HueSatMap à trois illuminants, qui n’est pas encore prise en charge pour la conversion.";
@@ -38,6 +41,7 @@
 "DNG 已执行内嵌 Stage3 处理，未叠加校正" = "Traitement DNG Stage 3 intégré déjà appliqué ; correction supplémentaire ignorée";
 "DNG 已生成，但任务记录未更新，请先核对保存结果。" = "DNG créé, mais le suivi de la tâche n’a pas été mis à jour. Vérifiez d’abord le fichier enregistré.";
 "E-6 彩色反转片" = "Diapositive couleur E-6";
+"Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。" = "Les paramètres de curseurs associés (crs:Parameters) du profil Enhanced ne sont pas intégrés dans la LUT autonome.";
 "Failed to load the selected photo." = "Impossible de charger la photo sélectionnée.";
 "Fit %@" = "Adapter %@";
 "Fuji" = "Fuji";
@@ -101,6 +105,13 @@
 "Wi-Fi 名称" = "Nom du Wi-Fi";
 "Wi-Fi 密码" = "Mot de passe Wi-Fi";
 "X3F 显影" = "Développement X3F";
+"XMP 文件包含不受支持的 DTD 或实体声明，出于安全考虑已拒绝导入。" = "Le fichier XMP contient une déclaration DTD ou d'entité non prise en charge et a été refusé par sécurité.";
+"XMP 文件格式无效或已损坏。" = "Le fichier XMP est invalide ou endommagé.";
+"XMP 文件格式无效：%@" = "Fichier XMP invalide : %@";
+"XMP 文件结构嵌套或节点数量超出安全限制。" = "Le fichier XMP dépasse la profondeur d'imbrication ou le nombre de nœuds autorisé.";
+"XMP 文件超出安全限制。" = "Le fichier XMP dépasse les limites de sécurité.";
+"XMP 文件超过 16 MiB 安全大小限制。" = "Le fichier XMP dépasse la taille maximale de 16 Mio.";
+"“%@”包含 %@ 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。" = "« %@ » contient %@ réglages de développement mappables (crs:*), mais aucune table RGBTable ou LookTable. Vous pouvez l'importer dans Mes préréglages, totalement détaché du fichier source.";
 "一并导入 %@ 个日期未知的文件" = "Inclure %@ fichiers sans date";
 "一键云端上传" = "Envoyer vers le cloud";
 "三分网格" = "Grille des tiers";
@@ -150,6 +161,7 @@
 "仅作用于明度" = "Luminance uniquement";
 "仅在暗角强度为负值时可用。" = "Disponible uniquement lorsque l’intensité du vignettage est négative.";
 "仅已修改" = "Modifiés uniquement";
+"仅支持标准暗角样式（Style 1），已忽略此样式设置。" = "Seul le style de vignettage standard (Style 1) est pris en charge ; ce réglage a été ignoré.";
 "仅显示在本机用 RawLab 打开过的照片。" = "Photos ouvertes avec RawLab sur cet appareil.";
 "仅显示选中蒙版叠加" = "Afficher uniquement le masque sélectionné";
 "仅用于已显影且基础风格匹配的照片，不能直接用于 RAW。" = "Réservé aux photos développées avec le style de base correspondant. Non applicable directement aux RAW.";
@@ -271,6 +283,7 @@
 "删除选区" = "Supprimer le composant";
 "删除预设？" = "Supprimer le préréglage ?";
 "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感" = "Soleil californien mêlé à un film japonais, or urbain diffus et lueur chaude transparente";
+"包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。" = "Contient une balance des blancs réservée aux fichiers RAW (Température/Teinte), inapplicable aux images matricielles telles que JPEG, PNG ou TIFF.";
 "包含几何或镜头调整。" = "Les réglages de géométrie ou d’objectif sont inclus.";
 "包含筛选范围外的已选照片" = "Contient des photos sélectionnées hors du filtre";
 "化学边缘锐度 (Acutance)" = "Acutance chimique";
@@ -294,8 +307,10 @@
 "去绿边" = "Franges vertes";
 "去边" = "Suppression des franges";
 "去雾" = "Correction du voile";
+"参数值格式无效或超出支持范围，已忽略。" = "Valeur invalide ou hors limites ; ignorée.";
 "参数或输出路径无效。" = "Paramètres ou chemin de sortie non valides.";
 "参数曲线" = "Courbe paramétrique";
+"参数预设 XMP 文件" = "Paramètre prédéfini XMP";
 "参考" = "Référence";
 "参考 · %@" = "Référence · %@";
 "参考图" = "Image de référence";
@@ -335,6 +350,7 @@
 "向左旋转 90°" = "Pivoter de 90° à gauche";
 "启用黑白" = "Activer N&B";
 "吸管取样" = "Échantillon pipette";
+"命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Les préréglages de balance des blancs nommés ne peuvent pas être convertis directement en Kelvin/Teinte et ont été ignorés.";
 "四分之一灵敏度" = "Sensibilité divisée par quatre";
 "四面体" = "Tétraédrique";
 "回到迁移前" = "Restaurer les réglages d’origine";
@@ -410,6 +426,12 @@
 "对焦点已位于裁切区域外" = "Point AF hors de la zone de recadrage";
 "对照参考图（可选）" = "Comparer à une image de référence (facultatif)";
 "导入 %@ 个文件" = "Importer %@ fichiers";
+"导入 Enhanced Profile 外观" = "Importer le rendu Enhanced Profile";
+"导入 XMP 预设" = "Importer un paramètre prédéfini XMP";
+"导入 XMP 预设…" = "Importer un paramètre prédéfini XMP…";
+"导入到我的预设…" = "Importer dans Mes préréglages…";
+"导入后将保存至 RawLab 外观库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。" = "Une fois importée, cette apparence est enregistrée dans la bibliothèque RawLab et totalement détachée du fichier XMP source. Aucun fichier annexe n'est écrit.";
+"导入后将保存至 RawLab 预设库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。" = "Une fois importé, ce préréglage est enregistré dans la bibliothèque RawLab et totalement détaché du fichier XMP source. Aucun fichier annexe n'est écrit.";
 "导入外观" = "Importer un look";
 "导入外观…" = "Importer un look…";
 "导入并打开一张照片后，可在这里继续编辑。" = "Importez et ouvrez une photo pour poursuivre sa modification ici.";
@@ -420,6 +442,7 @@
 "导入相机配置…" = "Importer un profil de caméra…";
 "导入结果" = "Résultat de l’importation";
 "导入记录" = "Historique des importations";
+"导入预设" = "Importer le préréglage";
 "导出" = "Exporter";
 "导出 %@ 张" = "Exporter les photos (%@)";
 "导出不能覆盖原始照片。请选择其他文件。" = "L’export ne peut pas écraser la photo d’origine. Choisissez un autre fichier.";
@@ -457,6 +480,7 @@
 "尺寸" = "Dimensions";
 "局部" = "Local";
 "局部蒙版" = "Masques locaux";
+"局部蒙版、AI 选区或污点修复不参与 XMP 预设导入。" = "Les masques locaux, sélections IA et retouches de taches ne sont pas importés depuis XMP.";
 "屏幕容量 %@ EV" = "Marge de l’écran %@ EV";
 "展开直方图" = "Développer l'histogramme";
 "已保存" = "Enregistré";
@@ -487,6 +511,7 @@
 "已展开" = "Développé";
 "已应用调色快照" = "Instantané appliqué";
 "已开启" = "Activé";
+"已忽略 / 不支持项（%@ 项）" = "Éléments ignorés / non pris en charge (%@)";
 "已忽略旧版 RAW 降噪（FBDD）" = "Réduction du bruit RAW héritée (FBDD) ignorée";
 "已忽略渲染后 RGB 降噪" = "Réduction du bruit RVB post-rendu ignorée";
 "已忽略目标不支持的普通降噪设置" = "Les réglages de réduction du bruit standard non pris en charge par la cible ont été ignorés";
@@ -514,6 +539,7 @@
 "已获取相机 Wi-Fi 信息" = "Identifiants Wi-Fi de l’appareil prêts";
 "已调整" = "Ajusté";
 "已跳过" = "Ignorée";
+"已近似映射项（%@ 项）" = "Éléments mappés approximativement (%@)";
 "已连接 · 自动接收原件" = "Connecté · Réception des originaux";
 "已连接，继续" = "Connecté, continuer";
 "已选 %@ 张" = "Sélection : %@";
@@ -727,6 +753,7 @@
 "无法解码普通图片：%@" = "Impossible de décoder l’image : %@";
 "无法识别原始照片，调整尚未保存。" = "Impossible d’identifier la photo originale ; les réglages n’ont pas été enregistrés.";
 "无法读取 HDR 相机配置，或配置与当前相机不匹配。" = "Le profil de caméra HDR est illisible ou ne correspond pas à cet appareil.";
+"无法读取 XMP 文件。" = "Impossible de lire le fichier XMP.";
 "无法读取上次批量任务：%@" = "Impossible de lire la dernière exportation par lots : %@";
 "无法读取外观文件。" = "Impossible de lire le fichier de look.";
 "无法读取已保存的外观库，原有记录未被覆盖。" = "La bibliothèque de looks enregistrée est illisible ; les enregistrements d’origine n’ont pas été écrasés.";
@@ -751,6 +778,7 @@
 "日系通透水光肌，空气感透明青蓝，暗部大面积展开与柔润高光" = "Peau lumineuse japonaise, bleu cyan transparent et aérien, ombres ouvertes et hautes lumières douces";
 "日系青空 · 高调日光" = "Ciel bleu japonais · lumière du jour high-key";
 "旧版 FBDD" = "Ancien FBDD";
+"旧版处理流程（PV2003 / PV2010）参数不支持映射。" = "Les paramètres d'anciennes versions de processus (PV2003 / PV2010) ne sont pas pris en charge.";
 "旧版记录只有相册标识。确认当前照片与原来的照片一致后，可恢复旧调整。" = "Les anciens réglages ont été enregistrés avec le seul identifiant Photos. Restaurez-les si la photo d’origine est la même.";
 "旧版降噪" = "Ancienne réduction du bruit";
 "旧版：%@" = "Ancien : %@";
@@ -768,6 +796,7 @@
 "智能修图助手（v0.18 预留）" = "Assistant de retouche intelligent (réservé pour v0.18)";
 "智能助手" = "Assistant intelligent";
 "暂不支持三光源（DNG 1.6）相机配置文件。" = "Les profils caméra à triple illuminant (DNG 1.6) ne sont pas encore pris en charge.";
+"暂不支持导入此 XMP 文件。" = "L'importation de ce fichier XMP n'est pas prise en charge.";
 "暂停联机" = "Mettre la prise de vue connectée en pause";
 "暂无可导出的错误日志。" = "Aucun journal des erreurs à exporter.";
 "暂无快照" = "Aucun instantané";
@@ -807,6 +836,7 @@
 "未匹配镜头，请手动选择" = "Aucun objectif correspondant ; choisissez manuellement";
 "未发现相机。请打开相机的智能手机连接。" = "Aucun appareil photo trouvé. Ouvrez la connexion smartphone de l’appareil.";
 "未变化" = "Inchangée";
+"未命名 XMP" = "XMP sans titre";
 "未在当前 Wi-Fi 发现相机。请先在系统 Wi-Fi 设置连接相机热点，再返回继续。" = "Aucun appareil détecté sur ce Wi-Fi. Rejoignez d’abord le Wi-Fi de l’appareil dans les réglages, puis revenez.";
 "未处理" = "Non traité";
 "未应用 LUT" = "LUT non appliquée";
@@ -894,9 +924,14 @@
 "正在连接相机…" = "Connexion à l’appareil photo…";
 "正在验证访问凭据…" = "Vérification des identifiants d'accès…";
 "正常显影" = "Développement normal";
+"此 Adobe Camera Raw XMP 标签暂不支持映射。" = "Cette balise XMP Adobe Camera Raw n'est pas prise en charge.";
 "此 JPEG 含 HDR 增益图。请选择原样保存以保留 HDR。" = "Ce JPEG contient une carte de gain HDR. Conservez l’original pour préserver le HDR.";
 "此 LUT 缺少完整颜色说明。请确认处理方式；导入后会标记为兼容模式，效果尚未验证。" = "Les informations colorimétriques de cette LUT sont incomplètes. Confirmez son traitement. Elle sera marquée comme compatible, avec un rendu non vérifié.";
 "此 RAW 无法解析拍摄白平衡，不能应用配方色调。" = "La balance des blancs prise de vue de ce RAW n’a pas pu être analysée ; la teinte de la recette ne peut pas être appliquée.";
+"此 XMP 文件不含嵌入 LUT 查找表（RGBTable / LookTable）。" = "Ce fichier XMP ne contient pas de table LUT intégrée (RGBTable / LookTable).";
+"此 XMP 文件为 Enhanced Profile（含 LUT 查找表），请通过「外观 → 导入外观」导入。" = "Ce fichier XMP est un profil Enhanced contenant une LUT. Importez-le via Rendus → Importer un rendu.";
+"此 XMP 文件为参数预设，不含 LUT 查找表" = "Ce fichier XMP est un préréglage paramétrique sans table LUT";
+"此 XMP 文件没有可导入的调整参数。" = "Ce fichier XMP ne contient aucun paramètre de réglage mappable.";
 "此像素不可取样。" = "Ce pixel ne peut pas être échantillonné.";
 "此外观已不在外观库中。" = "Ce look n'est plus dans la bibliothèque de looks.";
 "此外观无法读取，可能已损坏或来自不兼容版本。" = "Ce look ne peut pas être lu. Il est peut-être endommagé ou provient d’une version incompatible.";
@@ -933,10 +968,12 @@
 "没有匹配的外观" = "Aucun rendu correspondant";
 "没有可处理目标，请重新选择照片。" = "Aucune photo à traiter. Sélectionnez à nouveau des photos.";
 "没有可复制的调整，请选择其他范围。" = "Aucun réglage à copier. Choisissez une autre sélection.";
+"没有可映射的调整参数。" = "Aucun paramètre de réglage mappable.";
 "没有找到相机。请保持相机处于等待连接画面。" = "Aucun appareil photo trouvé. Laissez l’appareil sur l’écran d’attente de connexion.";
 "没有新的照片" = "Aucune nouvelle photo";
 "没有符合筛选条件的照片。" = "Aucune photo ne correspond au filtre actuel.";
 "没有符合筛选的照片" = "Aucune photo ne correspond à ce filtre";
+"没有被忽略或不支持的项。" = "Aucun élément ignoré ou non pris en charge.";
 "油润复古 · 城市胶片" = "Vintage riche · film urbain";
 "洋红" = "Magenta";
 "洋红 (M)" = "Magenta (M)";
@@ -1023,6 +1060,7 @@
 "相交" = "Intersection";
 "相对" = "Relatif";
 "相对白平衡" = "Balance des blancs relative";
+"相对白平衡增量不参与 XMP 预设导入。" = "Les décalages relatifs de balance des blancs ne sont pas mappés lors de l'importation XMP.";
 "相机" = "Appareil photo";
 "相机 Wi-Fi 正在启动，请稍候…" = "Le Wi-Fi de l’appareil démarre, veuillez patienter…";
 "相机 Wi-Fi 通常无法访问互联网，请保持连接。" = "Le Wi-Fi de l’appareil n’a généralement pas accès à Internet. Restez connecté.";
@@ -1119,6 +1157,7 @@
 "编辑控制点" = "Modifier le point";
 "编辑状态" = "État de modification";
 "缩放与显示" = "Zoom et affichage";
+"缺少完整色温信息，无法建立自定义白平衡。" = "Métadonnées de balance des blancs incomplètes ; impossible d'établir une balance en Kelvin.";
 "缺少拍摄时白平衡数据，无法保留配方效果。" = "Les données de balance des blancs à la prise de vue sont manquantes ; le rendu de la recette ne peut donc pas être préservé.";
 "缺少有效相机校准，保留拍摄时白平衡" = "Étalonnage de l’appareil photo invalide ; conservation de la balance des blancs de la prise de vue";
 "羽化" = "Contour progressif";
@@ -1144,6 +1183,7 @@
 "自动（按目标照片）" = "Automatique (pour chaque photo cible)";
 "自定义" = "Personnalisé";
 "自由" = "Libre";
+"自适应或专有 Adobe 参数无法映射，已忽略。" = "Les paramètres Adobe adaptatifs ou propriétaires ne peuvent pas être mappés et ont été ignorés.";
 "致密城市肌理，硬朗大S曲线，浓郁橙青与紫金冷暖对撞" = "Texture urbaine dense, courbe en S marquée, affrontement orange-cyan et violet-or saturés";
 "色度降噪" = "Réduction du bruit chroma";
 "色彩" = "Couleur";
@@ -1159,6 +1199,7 @@
 "色相：向相邻颜色偏移。" = "Teinte : décalage vers les couleurs voisines.";
 "色调" = "Teinte";
 "色调偏移" = "Décalage de teinte";
+"色调曲线已近似调整（超过 33 点重采样或非单调过冲钳制）。" = "La courbe des tonalités a été ajustée approximativement (rééchantillonnée à 33 points ou bornée pour rester monotone).";
 "色调曲线（JSON）" = "Courbe de tonalité (JSON)";
 "苍茫雪山与森林雾气，去除数码刺眼生绿，苔原冷绿与柔和暖金交织" = "Montagnes enneigées et brume forestière, verts numériques agressifs supprimés ; verts froids de toundra et or chaud doux";
 "英国乡村秋日油画风，厚重大地色，枯草金黄与深林墨绿交织" = "Look de peinture à l'huile d'un automne rural britannique, tons terreux riches, herbes dorées et vert profond";
@@ -1190,6 +1231,7 @@
 "裁切左上角" = "Coin supérieur gauche du recadrage";
 "裁切左下角" = "Coin inférieur gauche du recadrage";
 "裁切左边" = "Bord gauche";
+"裁切或透视等几何参数不随 XMP 预设迁移。" = "Les réglages géométriques tels que le recadrage et la perspective ne sont pas transférés avec les préréglages XMP.";
 "裁切选区" = "Zone de recadrage";
 "裁切高度" = "Hauteur du recadrage";
 "裁边 %@%%" = "Recadrage %@%%";
@@ -1265,6 +1307,7 @@
 "跟随系统" = "Suivre le système";
 "跳过" = "Ignorer";
 "跳过以上目标后重试" = "Ignorer les photos ci-dessus et réessayer";
+"转换 XMP 文件时发生错误。" = "Une erreur est survenue lors de la conversion du fichier XMP.";
 "轻度" = "Doux";
 "轻触或涂抹照片中的瑕疵以创建修复点；拖动边缘绿环可手动设置取样源。" = "Touchez ou glissez sur les défauts à corriger ; déplacez l’anneau vert pour la source manuelle.";
 "输入 Wi-Fi 名称与密码" = "Saisir le nom et le mot de passe Wi-Fi";
@@ -1387,6 +1430,7 @@
 "镜头校正已关闭" = "Correction optique désactivée";
 "镜头畸变和横向色差校正" = "Correction de la distorsion et des aberrations chromatiques latérales";
 "镜头配置" = "Profils d’objectifs";
+"镜头配置文件或 Adobe 降噪参数不参与 XMP 预设导入。" = "Les profils d'objectif et la réduction du bruit Adobe ne sont pas importés depuis XMP.";
 "长边" = "Bord long";
 "长边 %@ px" = "Bord long %@ px";
 "闪光灯" = "Flash";

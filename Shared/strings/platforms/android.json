@@ -8954,6 +8954,288 @@
       "source": "使用旧版显影重试",
       "types": []
     },
+    "xmp_detached_look_notice": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "导入后将保存至 RawLab 外观库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。",
+      "types": []
+    },
+    "xmp_detached_preset_notice": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "导入后将保存至 RawLab 预设库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。",
+      "types": []
+    },
+    "xmp_enhanced_profile_conversion_note": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。",
+      "types": []
+    },
+    "xmp_error_enhanced_in_preset_picker": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "此 XMP 文件为 Enhanced Profile（含 LUT 查找表），请通过「外观 → 导入外观」导入。",
+      "types": []
+    },
+    "xmp_error_forbidden_dtd": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "XMP 文件包含不受支持的 DTD 或实体声明，出于安全考虑已拒绝导入。",
+      "types": []
+    },
+    "xmp_error_invalid_xml": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "XMP 文件格式无效或已损坏。",
+      "types": []
+    },
+    "xmp_error_invalid_xml_detail": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "XMP 文件格式无效：{0}",
+      "types": [
+        "s"
+      ]
+    },
+    "xmp_error_io": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "无法读取 XMP 文件。",
+      "types": []
+    },
+    "xmp_error_not_enhanced_profile": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "此 XMP 文件不含嵌入 LUT 查找表（RGBTable / LookTable）。",
+      "types": []
+    },
+    "xmp_error_nothing_mappable": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "此 XMP 文件没有可导入的调整参数。",
+      "types": []
+    },
+    "xmp_error_processing": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "转换 XMP 文件时发生错误。",
+      "types": []
+    },
+    "xmp_error_security_limit": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "XMP 文件超出安全限制。",
+      "types": []
+    },
+    "xmp_error_structure_limit": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "XMP 文件结构嵌套或节点数量超出安全限制。",
+      "types": []
+    },
+    "xmp_error_too_large": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "XMP 文件超过 16 MiB 安全大小限制。",
+      "types": []
+    },
+    "xmp_error_unsupported": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "暂不支持导入此 XMP 文件。",
+      "types": []
+    },
+    "xmp_import_enhanced_profile_title": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "导入 Enhanced Profile 外观",
+      "types": []
+    },
+    "xmp_import_preset_button": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "导入 XMP 预设…",
+      "types": []
+    },
+    "xmp_import_preset_confirm": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "导入预设",
+      "types": []
+    },
+    "xmp_import_preset_title": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "导入 XMP 预设",
+      "types": []
+    },
+    "xmp_mapped_items_section": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "已近似映射项（{0} 项）",
+      "types": [
+        "s"
+      ]
+    },
+    "xmp_no_mapped_items": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "没有可映射的调整参数。",
+      "types": []
+    },
+    "xmp_no_skipped_items": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "没有被忽略或不支持的项。",
+      "types": []
+    },
+    "xmp_parametric_look_routing_body": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s",
+        "%2$s"
+      ],
+      "source": "“{0}”包含 {1} 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。",
+      "types": [
+        "s",
+        "s"
+      ]
+    },
+    "xmp_parametric_look_routing_title": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "此 XMP 文件为参数预设，不含 LUT 查找表",
+      "types": []
+    },
+    "xmp_parametric_title": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "参数预设 XMP 文件",
+      "types": []
+    },
+    "xmp_route_to_presets_button": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "导入到我的预设…",
+      "types": []
+    },
+    "xmp_skipped_adaptive_proprietary": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "自适应或专有 Adobe 参数无法映射，已忽略。",
+      "types": []
+    },
+    "xmp_skipped_camera_profile": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。",
+      "types": []
+    },
+    "xmp_skipped_geometry_or_denoise": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "裁切或透视等几何参数不随 XMP 预设迁移。",
+      "types": []
+    },
+    "xmp_skipped_incomplete_wb": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "缺少完整色温信息，无法建立自定义白平衡。",
+      "types": []
+    },
+    "xmp_skipped_invalid_value": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "参数值格式无效或超出支持范围，已忽略。",
+      "types": []
+    },
+    "xmp_skipped_items_section": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "已忽略 / 不支持项（{0} 项）",
+      "types": [
+        "s"
+      ]
+    },
+    "xmp_skipped_legacy_pv": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "旧版处理流程（PV2003 / PV2010）参数不支持映射。",
+      "types": []
+    },
+    "xmp_skipped_lens_or_denoise": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "镜头配置文件或 Adobe 降噪参数不参与 XMP 预设导入。",
+      "types": []
+    },
+    "xmp_skipped_local_mask": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "局部蒙版、AI 选区或污点修复不参与 XMP 预设导入。",
+      "types": []
+    },
+    "xmp_skipped_named_wb": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "命名白平衡预设无法直接换算为色温/色调，已忽略。",
+      "types": []
+    },
+    "xmp_skipped_point_color": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "Adobe 点颜色编码格式不兼容，已忽略。",
+      "types": []
+    },
+    "xmp_skipped_relative_wb": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "相对白平衡增量不参与 XMP 预设导入。",
+      "types": []
+    },
+    "xmp_skipped_tag": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "此 Adobe Camera Raw XMP 标签暂不支持映射。",
+      "types": []
+    },
+    "xmp_skipped_vignette_style": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "仅支持标准暗角样式（Style 1），已忽略此样式设置。",
+      "types": []
+    },
+    "xmp_untitled": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "未命名 XMP",
+      "types": []
+    },
+    "xmp_warning_companion_parameters": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。",
+      "types": []
+    },
+    "xmp_warning_raw_only_wb": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。",
+      "types": []
+    },
+    "xmp_warning_tone_curve_approx": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "色调曲线已近似调整（超过 33 点重采样或非单调过冲钳制）。",
+      "types": []
+    },
     "zoom_fit": {
       "file": "strings.xml",
       "formats": [],

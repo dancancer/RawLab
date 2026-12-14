@@ -30,6 +30,10 @@ internal object StoreNative {
     const val STATUS_OUTPUT_IO_ERROR = 6
     const val STATUS_CANCELLED = 7
 
+    const val ABI_STATUS_INVALID_ARGUMENT = 1
+    const val ABI_STATUS_UNSUPPORTED = 2
+    const val ABI_STATUS_IO_ERROR = 3
+
     @JvmStatic external fun nativeOpenStore(dataDir: String, platform: Int): Long
     @JvmStatic external fun nativeCloseStore(handle: Long)
     @JvmStatic external fun nativeLastError(handle: Long): String
@@ -49,4 +53,10 @@ internal object StoreNative {
     @JvmStatic external fun nativePresetsList(handle: Long): String
     @JvmStatic external fun nativePresetsDelete(handle: Long, id: String, retireId: Boolean): Boolean
     @JvmStatic external fun nativePresetsRetire(handle: Long, id: String)
+
+    @JvmStatic external fun nativeEditsSnapshotsList(handle: Long, photoKey: String, rendition: String?): String
+    @JvmStatic external fun nativeEditsSnapshotsCreate(handle: Long, requestJson: String): String
+    @JvmStatic external fun nativeEditsSnapshotsGet(handle: Long, snapshotId: String): String?
+    @JvmStatic external fun nativeEditsSnapshotsRename(handle: Long, snapshotId: String, newName: String): String
+    @JvmStatic external fun nativeEditsSnapshotsDelete(handle: Long, snapshotId: String): Boolean
 }

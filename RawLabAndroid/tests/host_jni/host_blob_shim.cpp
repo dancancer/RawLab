@@ -1,4 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
+#include "jni_internal.h"
 #include "core/wavelet_denoise.h"
 #include "core/hdr_rendering.h"
 #include "core/hdr_pipeline.h"
@@ -113,3 +114,30 @@ void sobelMagnitudeRow(const float* r0, const float* r1, const float* r2, float*
 } // namespace simd_hwy
 
 } // namespace sony2fuji
+
+extern "C" sony2fuji_status sony2fuji_point_color_preview_swatch(
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float*,
+    float*
+) {
+    return SONY2FUJI_STATUS_UNSUPPORTED;
+}
+
+namespace rawlab::jni {
+
+BitmapPixels::BitmapPixels(JNIEnv* e, jobject bitmap, jint, jint, jint, bool)
+    : env(e), value(bitmap) {
+    throw std::runtime_error("BitmapPixels is not supported in host JVM test shim");
+}
+
+OutputBitmapLock::OutputBitmapLock(JNIEnv* e, jobject bmp, AndroidBitmapInfo&, uint32_t, uint32_t)
+    : env(e), bitmap(bmp) {
+    throw std::runtime_error("OutputBitmapLock is not supported in host JVM test shim");
+}
+
+} // namespace rawlab::jni

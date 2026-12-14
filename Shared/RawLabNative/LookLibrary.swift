@@ -189,6 +189,65 @@ public final class LookLibrary {
         return look
     }
 
+    /// 显式确认后导入 Adobe Enhanced Profile（`.xmp` -> 已转换 `.cube`，强制 `approximate-base` 状态）。
+    /// 保留 `.cube`/`.vlt` 对未确认 `#RawLabCompatibility:` 的拒绝守卫；绝不在源 `.xmp` 或照片旁写 sidecar。
+    @discardableResult
+    public func importEnhancedProfileXmp(
+        from source: URL,
+        conversion: XmpEnhancedProfileConversion? = nil,
+        confirmed: Bool = true
+    ) throws -> UserLook {
+        let access = source.startAccessingSecurityScopedResource()
+        defer { if access { source.stopAccessingSecurityScopedResource() } }
+        guard confirmed else { throw LookLibraryError.missingReference }
+        guard source.pathExtension.lowercased() == "xmp" else { throw LookLibraryError.invalidLook }
+        guard (try? source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
+            throw LookLibraryError.unreadableSource
+        }
+
+        let resolved = try conversion ?? XmpImportNative.convertEnhancedProfile(fileAt: source)
+        guard resolved.report.kind == .enhancedProfile, !resolved.cubeData.isEmpty else {
+            throw LookLibraryError.invalidLook
+        }
+
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let id = UUID().uuidString
+        let staging = directory.appendingPathComponent(".import-\(id).cube")
+        defer { try? manager.removeItem(at: staging) }
+        try resolved.cubeData.write(to: staging, options: .withoutOverwriting)
+
+        var format = SONY2FUJI_LOOK_UNKNOWN
+        var version: UInt32 = 0
+        let status = staging.path.withCString { sony2fuji_validate_look($0, &format, &version) }
+        let color = staging.path.withCString { sony2fuji_inspect_lut_color($0) }
+        guard status == SONY2FUJI_STATUS_OK,
+              format == SONY2FUJI_LOOK_CUBE,
+              color == SONY2FUJI_LUT_APPROXIMATE_BASE else {
+            throw LookLibraryError.invalidLook
+        }
+
+        let displayName = resolved.report.resolvedDisplayName(dcTitle: resolved.dcTitle, sourceURL: source)
+        let look = UserLook(
+            id: id,
+            name: displayName,
+            fileName: "\(id).cube",
+            sourceName: source.lastPathComponent,
+            format: "cube",
+            formatVersion: version,
+            colorState: "approximate-base"
+        )
+        let installed = url(for: look)
+        try manager.moveItem(at: staging, to: installed)
+        do {
+            try persist(looks + [look])
+        } catch {
+            try? manager.removeItem(at: installed)
+            throw error
+        }
+        looks.append(look)
+        return look
+    }
+
     public func rename(id: String, to proposed: String) throws {
         let name = proposed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty && name.rangeOfCharacter(from: .controlCharacters) == nil else {

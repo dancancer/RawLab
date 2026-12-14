@@ -86,6 +86,8 @@ internal class SessionActions {
     var resumeDeferredMigrationPreviewIfReady: () -> Unit = {}
     var onSourceRevisionChanged: () -> Unit = {}
     var onEditRevisionChanged: () -> Unit = {}
+    var onHdrModeChanged: () -> Unit = {}
+    var onImportFailed: () -> Unit = {}
     var cancelHslTarget: () -> Unit = {}
     var clearHslTarget: (Boolean) -> Unit = {}
     var recordHslAcceptedPreview: (Work.Preview, EditSettings, Long, Long) -> Unit = { _, _, _, _ -> }

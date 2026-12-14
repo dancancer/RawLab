@@ -23,6 +23,7 @@ public struct UserLook: Codable, Equatable, Identifiable, Sendable {
     }
 
     public var isCompatibility: Bool { colorState == "compatibility" || colorState == "approximate-base" }
+    public var appearanceUnverified: Bool { colorState != nil }
 
     public var colorNotice: String? {
         switch colorState {

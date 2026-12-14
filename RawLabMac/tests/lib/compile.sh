@@ -137,6 +137,7 @@ rawlab_mac_editor_model_sources() {
         "$ROOT/RawLabMac/Sources/Library/FileLibrary.swift"
         "$ROOT/RawLabMac/Sources/Library/FileBrowser.swift"
         "$ROOT/RawLabMac/Sources/Looks/LUTCompatibilityDialog.swift"
+        "$ROOT/RawLabMac/Sources/Looks/XmpLookImportDialog.swift"
         "$ROOT/Shared/LUTCompatibilityView.swift"
         "$ROOT/Shared/LUTCompatibilityPreview.swift"
         "$ROOT/RawLabMac/Sources/Presentation/MacNeutralReference.swift"

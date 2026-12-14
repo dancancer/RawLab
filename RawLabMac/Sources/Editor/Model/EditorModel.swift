@@ -139,6 +139,7 @@ final class EditorModel {
         var inputProfileError: String?
         var inputProfileMissing = false
         var inputProfileCatalogRevision: UUID?
+        var pendingXmpPresetImport: XmpPresetImportDraft?
     }
 
     @Observable
@@ -1342,6 +1343,10 @@ final class EditorModel {
     var adjustmentSheet: AdjustmentSheetKind? {
         get { documentState.adjustmentSheet }
         set { documentState.adjustmentSheet = newValue }
+    }
+    var pendingXmpPresetImport: XmpPresetImportDraft? {
+        get { documentState.pendingXmpPresetImport }
+        set { documentState.pendingXmpPresetImport = newValue }
     }
     var sharpenMaskPreviewActive: Bool {
         get { canvasState.sharpenMaskPreviewActive }

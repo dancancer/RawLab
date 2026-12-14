@@ -22,6 +22,14 @@ final class RawEditorViewModel {
         var detailBacking: PhotoDetailBacking?
         var hdrPresentation: HDRPresentation?
         var hdrReference: HDRPresentation?
+        var referencePreviewImage: UIImage?
+        var referenceHDRPresentation: HDRPresentation?
+        var referenceHistogram: Sony2FujiProcessor.RGBHistogram?
+        var referenceSource: ReferenceSourceKind?
+        var referenceLoading = false
+        var referenceError: String?
+        var referenceGeometrySettings: GeometrySettings?
+        var referenceSourceSize: CGSize?
         var nativeImageSize: CGSize?
         var sourceNativeSize: CGSize?
         var hasImage = false
@@ -66,6 +74,10 @@ final class RawEditorViewModel {
         var matchingProcessing = false
         var quickPresetsVisible = false
         var quickPresetState = IOSQuickPresetState.idle
+        var editSnapshots: [EditSnapshotEntry] = []
+        var quarantinedEditSnapshots: [QuarantinedEditSnapshot] = []
+        var snapshotLoadError: String?
+        var snapshotActionError: String?
     }
 
     @Observable
@@ -509,6 +521,9 @@ final class RawEditorViewModel {
     let processor = Sony2FujiProcessor()
     let renderQueue = DispatchQueue(label: "com.rawlab.preview", qos: .userInitiated)
     let renderStateLock = NSLock()
+    let referenceQueue = DispatchQueue(label: "com.rawlab.reference-preview", qos: .userInitiated)
+    @ObservationIgnored var referenceRenderGeneration = UUID()
+    @ObservationIgnored var referenceProcessor: Sony2FujiProcessor?
     var sourceFile: PhotoSourceFile? {
         get { documentState.sourceFile }
         set { documentState.sourceFile = newValue }
@@ -533,6 +548,11 @@ final class RawEditorViewModel {
             clearSharpenMaskPreviewCache()
             clearLocalMaskOverlayCache()
             clearMasterRecipePreviews()
+            clearReferenceView(evictCache: true)
+            editSnapshots = []
+            quarantinedEditSnapshots = []
+            snapshotLoadError = nil
+            snapshotActionError = nil
             closeQuickPresets()
         }
     }
@@ -667,7 +687,16 @@ final class RawEditorViewModel {
     var requestedPreviewLongEdge = 1280
     var previewResizeWorkItem: DispatchWorkItem?
     var currentPreviewSettings = RawSettings.default {
-        didSet { if oldValue != currentPreviewSettings { cancelProcessingMigration() } }
+        didSet {
+            if oldValue != currentPreviewSettings { cancelProcessingMigration() }
+            if oldValue.isHDREditing != currentPreviewSettings.isHDREditing {
+                clearReferenceView(evictCache: true)
+                editSnapshots = []
+                quarantinedEditSnapshots = []
+                snapshotLoadError = nil
+                snapshotActionError = nil
+            }
+        }
     }
     let previewMaxDimension: CGFloat = 1280
     let interactivePreviewMaxDimension: CGFloat = 720
@@ -729,6 +758,7 @@ final class RawEditorViewModel {
             self.clearSharpenMaskPreviewCache()
             self.clearLocalMaskOverlayCache()
             self.clearMasterRecipePreviews()
+            self.clearReferenceView(evictCache: true)
             self.renderQueue.async { [weak self] in
                 self?.processor.clearHDRSessionCache()
                 self?.processor.clearSurfaceCaches()

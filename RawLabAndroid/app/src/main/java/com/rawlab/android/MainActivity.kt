@@ -173,6 +173,9 @@ private fun RawLabApp(
     val cameraState by camera.state.collectAsStateWithLifecycle()
     val tetherState by camera.tether.state.collectAsStateWithLifecycle()
     val transferState by model.adjustmentTransfer.collectAsStateWithLifecycle()
+    val snapshotLibrary by model.snapshotLibrary.collectAsStateWithLifecycle()
+    val referenceView by model.referenceView.collectAsStateWithLifecycle()
+    val referenceAlbumCandidates by model.referenceAlbumCandidates.collectAsStateWithLifecycle()
     var album by rememberSaveable { mutableStateOf(false) }
     var albumFromCamera by rememberSaveable { mutableStateOf(false) }
     var albumPhotoFocus by rememberSaveable { mutableStateOf(emptyList<String>()) }
@@ -227,6 +230,11 @@ private fun RawLabApp(
             model.receiveSystemPhotos(listOf(uri))
         } else model.importPhoto(uri) { accepted -> if (accepted) album = false }
         fileFromCameraAlbum = false
+    }
+    val openReferenceExternal = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            model.selectReferenceExternalUri(uri)
+        }
     }
     val openLook = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         model.importLooks(uris)
@@ -318,6 +326,20 @@ private fun RawLabApp(
             onPickMaskColorRange = model::sampleMaskColorRange,
             masterRecipePreviews = masterRecipePreviews,
             onMasterRecipePickerVisibilityChange = model::setMasterRecipePickerVisible,
+            snapshotLibrary = snapshotLibrary,
+            onReloadSnapshots = model::reloadSnapshots,
+            onCreateSnapshot = { name -> model.createSnapshot(name) },
+            onApplySnapshot = { snapshot -> model.applySnapshot(snapshot) },
+            onRenameSnapshot = { snapshot, newName -> model.renameSnapshot(snapshot, newName) },
+            onDeleteSnapshot = { id -> model.deleteSnapshot(id) },
+            onClearSnapshotNotices = model::clearSnapshotNotices,
+            referenceView = referenceView,
+            referenceAlbumCandidates = referenceAlbumCandidates,
+            onLoadReferenceAlbumCandidates = model::loadReferenceAlbumCandidates,
+            onSelectReferenceAlbumPhoto = model::selectReferenceAlbumPhoto,
+            onOpenReferenceExternal = { openReferenceExternal.launch(arrayOf("*/*")) },
+            onSelectReferenceSavedSnapshot = model::selectReferenceSavedSnapshot,
+            onClearReferenceView = model::clearReferenceView,
             hslTarget = HslTargetActions(hslTarget, model::setHslTargetEnabled, model::setHslTargetAxis,
                 { x, y -> model.beginHslTarget(x, y) }, model::moveHslTarget, model::endHslTarget,
                 model::cancelHslTarget, model::keyHslTarget, model::rejectHslTarget,

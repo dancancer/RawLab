@@ -45,6 +45,11 @@ public partial class MainWindow
     private void HandleExternalEditsFileChange()
     {
         if (documentController.Closing) return;
+        if (documentController.File != null &&
+            documentController.EditStore?.HasExternalChangeSinceLastWrite(out _) == true)
+        {
+            ReloadEditSnapshots();
+        }
         var reloadResult = documentController.HandleExternalEditsFileChange(CaptureExternalUiState, () => PhotoPreviewReady(""));
         ApplyExternalReloadResult(reloadResult);
     }
@@ -107,6 +112,7 @@ public partial class MainWindow
         CancelCanvasProbeInputs();
         CancelProcessingMigration();
         ApplyAdoptedEditToUi(reloadResult.AdoptedRecord, reloadResult.PreviousRecord);
+        ReloadEditSnapshots();
         documentController.ProcessingMigrationReceipt = documentController.File != null
             ? documentController.EditStore?.ReadProcessingMigration(documentController.File)
             : null;

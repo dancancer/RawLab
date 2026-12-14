@@ -302,14 +302,17 @@ val compileHostCameraJni by tasks.registering {
         File(repoRoot, "lutools/src/core/sony_ptpip_session.cpp"),
         File(repoRoot, "lutools/src/ffi/store_c.cpp"),
         File(repoRoot, "lutools/src/ffi/domain_c.cpp"),
+        File(repoRoot, "lutools/src/ffi/inspection_c.cpp"),
         File(repoRoot, "lutools/src/ffi/sony_ptpip_c.cpp"),
         File(repoRoot, "lutools/src/ffi/sony_ptpip_session_c.cpp"),
         File(repoRoot, "lutools/src/ffi/xmp_c.cpp"),
+        File(repoRoot, "lutools/src/core/inspection_overlay.cpp"),
     )
     val hostShimCpp = rootProject.file("tests/host_jni/host_blob_shim.cpp")
     val jniHostSources = listOf(
         file("src/main/cpp/jni_camera_protocol.cpp"),
         file("src/main/cpp/jni_camera_focus.cpp"),
+        file("src/main/cpp/jni_inspection.cpp"),
         file("src/main/cpp/jni_store.cpp"),
         file("src/main/cpp/jni_domain.cpp"),
         file("src/main/cpp/jni_sony_session.cpp"),
@@ -435,6 +438,8 @@ val compileHostCameraJni by tasks.registering {
         ) + archFlags + listOf(
             "-I${includeDir.absolutePath}",
             "-I${srcDir.absolutePath}",
+            "-I${file("src/main/cpp").absolutePath}",
+            "-I${rootProject.file("tests/host_jni").absolutePath}",
             "-I${sqlite3Dir.absolutePath}",
             "-I${pugixmlDir.absolutePath}",
             "-I${thirdPartyDir.absolutePath}",

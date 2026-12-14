@@ -275,6 +275,75 @@ struct ViewingCanvasTests {
         check(canvas.result.detailBackingLayer.isHidden && canvas.result.beforeDetailBackingLayer.isHidden,
               "draft mode hides after and before detailBackingLayers")
 
+        let probeCanvas = PhotoCanvasView(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        probeCanvas.configure(image: image, reference: image, label: "After", state: PhotoViewingState(),
+                              viewport: PhotoViewport(), displayScale: 3, isDraft: false, interactionEnabled: true,
+                              inspectionProbeEnabled: true, inspectionPoint: CGPoint(x: 0.5, y: 0.5))
+        probeCanvas.layoutIfNeeded()
+        let crosshair = probeCanvas.subviews.first { $0.accessibilityIdentifier == "inspection.crosshair" }!
+        check(!crosshair.isHidden &&
+              crosshair.bounds.size == CGSize(width: 26, height: 26) &&
+              !crosshair.isOpaque &&
+              crosshair.backgroundColor == .clear &&
+              crosshair.layer.cornerRadius == 0 &&
+              crosshair.layer.borderWidth == 0 &&
+              crosshair.layer.shadowOpacity == 0,
+              "inspection crosshair is visible 26x26 vector reticle without CALayer border/corner/shadow")
+        let reticleFormat = UIGraphicsImageRendererFormat()
+        reticleFormat.scale = 3
+        reticleFormat.opaque = false
+        reticleFormat.preferredRange = .standard
+        let reticleCG = UIGraphicsImageRenderer(size: crosshair.bounds.size, format: reticleFormat).image { _ in
+            crosshair.draw(crosshair.bounds)
+        }.cgImage!
+        let rw = reticleCG.width
+        let rh = reticleCG.height
+        var reticleRGBA = [UInt8](repeating: 0, count: rw * rh * 4)
+        reticleRGBA.withUnsafeMutableBytes { ptr in
+            let ctx = CGContext(
+                data: ptr.baseAddress,
+                width: rw,
+                height: rh,
+                bitsPerComponent: 8,
+                bytesPerRow: rw * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            ctx.draw(reticleCG, in: CGRect(x: 0, y: 0, width: rw, height: rh))
+        }
+        func reticlePixel(ptX: CGFloat, ptY: CGFloat) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+            let px = min(rw - 1, max(0, Int((ptX * 3).rounded(.down))))
+            let py = min(rh - 1, max(0, Int((ptY * 3).rounded(.down))))
+            let off = (py * rw + px) * 4
+            return (reticleRGBA[off], reticleRGBA[off + 1], reticleRGBA[off + 2], reticleRGBA[off + 3])
+        }
+        func isYellow(_ p: (r: UInt8, g: UInt8, b: UInt8, a: UInt8)) -> Bool {
+            p.r > 200 && p.g > 170 && p.b < 80 && p.a > 200
+        }
+        func isDarkHalo(_ p: (r: UInt8, g: UInt8, b: UInt8, a: UInt8)) -> Bool {
+            p.r < 40 && p.g < 40 && p.b < 40 && p.a > 150
+        }
+        check(isYellow(reticlePixel(ptX: 13.0, ptY: 13.0)),
+              "reticle renders yellow center aiming dot")
+        check(isYellow(reticlePixel(ptX: 22.5, ptY: 13.0)) &&
+              isYellow(reticlePixel(ptX: 3.5, ptY: 13.0)) &&
+              isYellow(reticlePixel(ptX: 13.0, ptY: 22.5)) &&
+              isYellow(reticlePixel(ptX: 13.0, ptY: 3.5)),
+              "reticle renders 4 yellow cardinal ticks extending past outer ring")
+        check(isYellow(reticlePixel(ptX: 17.6, ptY: 17.6)) &&
+              reticlePixel(ptX: 19.7, ptY: 19.7).a == 0,
+              "reticle renders outer ring at r=6.5 and stays transparent off-axis outside ring")
+        check(isDarkHalo(reticlePixel(ptX: 22.5, ptY: 14.2)),
+              "reticle renders crisp dark halo around yellow ticks")
+        check(reticlePixel(ptX: 15.5, ptY: 15.5).a == 0 &&
+              reticlePixel(ptX: 15.5, ptY: 13.0).r < 40,
+              "reticle preserves transparent off-axis aiming gap and yellow-free inner cardinal gap")
+        probeCanvas.configure(image: image, reference: image, label: "After", state: PhotoViewingState(),
+                              viewport: PhotoViewport(), displayScale: 3, isDraft: false, interactionEnabled: true,
+                              inspectionProbeEnabled: false, inspectionPoint: CGPoint(x: 0.5, y: 0.5))
+        probeCanvas.layoutIfNeeded()
+        check(crosshair.isHidden, "inspection crosshair hides when probe disabled")
+
         exit(failures == 0 ? 0 : 1)
     }
 }

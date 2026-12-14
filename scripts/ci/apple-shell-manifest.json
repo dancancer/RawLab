@@ -137,6 +137,11 @@
       "kind": "local_simulator_helper",
       "note": "Seeds the Photos library fixtures expected by EditorUITests / EditorV4UITests on a dedicated iOS simulator."
     },
+    "RawLab/tests/snapshot-reference.sh": {
+      "platform": "ios",
+      "kind": "local_native_targeted",
+      "note": "Local targeted Apple snapshot persistence, reference view lifecycle, and cross-image inspection harness."
+    },
     "RawLab/tests/subtool-menu-draft.sh": {
       "platform": "ios",
       "kind": "local_targeted",
@@ -386,6 +391,11 @@
       "platform": "macos",
       "kind": "local_x3f_native",
       "note": "Local X3F workflow harness (requires Sigma X3F support/fixtures)."
+    },
+    "RawLabMac/tests/xmp-import.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted Adobe XMP import (Enhanced Profile & parametric preset) harness."
     }
   }
 }

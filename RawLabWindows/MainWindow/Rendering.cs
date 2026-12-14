@@ -152,6 +152,7 @@ public partial class MainWindow
             ClearMasterRecipePreviews();
             previewResize.Stop();
             documentController.File = path;
+            ReloadEditSnapshots();
             sourceChanged = true;
             documentController.RenderFailed = false;
             documentController.Interacting = false;
@@ -192,6 +193,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
+            ClearReferenceView(evictCache: true);
             if (sourceChanged)
             {
                 documentController.Syncing = false;

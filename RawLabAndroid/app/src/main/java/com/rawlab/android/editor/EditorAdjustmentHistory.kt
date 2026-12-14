@@ -244,6 +244,50 @@ internal class EditorAdjustmentHistory(
         return EditSaveResult(EditSaveState.FAILED, result.error ?: IOException("Could not save adjustments"))
     }
 
+    internal data class SnapshotApplyResult(
+        val saveResult: EditSaveResult,
+        val appliedState: PhotoEditState? = null,
+        val status: AdjustmentStatus = AdjustmentStatus.FAILED,
+    )
+
+    fun applySnapshot(photo: ImportedPhoto, snapshot: EditSnapshot): SnapshotApplyResult {
+        val baseline = state.get()
+        if (baseline.interaction != null) {
+            return SnapshotApplyResult(EditSaveResult(EditSaveState.FAILED, IOException("Finish or cancel the active adjustment")))
+        }
+        val expected = baseline.loaded
+        val currentSession = session
+        if (expected == null || currentSession == null) {
+            return SnapshotApplyResult(EditSaveResult(EditSaveState.FAILED, AdjustmentNotReadyException(), reading = true))
+        }
+        val path = photo.file.absolutePath
+        if (expected.identity != photo.identity || baseline.sourcePath != path) {
+            return SnapshotApplyResult(EditSaveResult(EditSaveState.FAILED, PhotoChangedException()))
+        }
+        val outcome = currentSession.applySnapshotOperation(
+            before = expected,
+            snapshot = snapshot,
+            displayName = photo.name,
+            defaultSettings = sourceDefaults(photo, expected),
+            validateSource = {
+                if (state.get().sourceToken != baseline.sourceToken) throw PhotoChangedException()
+                baseline.validator?.invoke()
+                if (state.get().sourceToken != baseline.sourceToken) throw PhotoChangedException()
+            },
+            validateHistorySource = historyValidation(photo),
+            acceptCommit = { saved -> publishCommitted(baseline.sourceToken, saved) },
+        )
+        return if (outcome.saved != null) {
+            val saveState = if (outcome.status == AdjustmentStatus.APPLIED) EditSaveState.SAVED else EditSaveState.NONE
+            SnapshotApplyResult(EditSaveResult(saveState), appliedState = outcome.saved, status = outcome.status)
+        } else {
+            SnapshotApplyResult(
+                EditSaveResult(EditSaveState.FAILED, outcome.error ?: IOException("Could not apply snapshot")),
+                status = outcome.status,
+            )
+        }
+    }
+
     private fun historyValidation(photo: ImportedPhoto): () -> Unit =
         photo.validateOriginal ?: validateSource(photo)
 

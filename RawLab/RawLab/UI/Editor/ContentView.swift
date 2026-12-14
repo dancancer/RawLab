@@ -211,6 +211,7 @@ struct ContentView: View {
                       allowsMultipleSelection: importKind.allowsMultipleSelection) { result in
             switch importKind {
             case .photo: importFromFile(result)
+            case .referencePhoto: importReferenceFromFile(result)
             case .looks: importLooks(result)
             }
         }
@@ -331,12 +332,23 @@ struct ContentView: View {
         }
         .onChange(of: coordinator.selectedPhotoItem) { _, newItem in
             guard let newItem else { return }
-            coordinator.photoImportTask?.cancel()
-            let requestID = UUID()
-            coordinator.photoImportRequestID = requestID
-            viewModel.cancelImageImport()
-            coordinator.photoImportTask = Task {
-                await importFromPhotoItem(newItem, requestID: requestID)
+            handlePhotoItemSelection(newItem)
+        }
+        .onChange(of: viewModel.referenceSource) { _, source in
+            if let source {
+                coordinator.referenceView.pin(source)
+            } else {
+                coordinator.referenceView.close()
+            }
+        }
+        .onChange(of: coordinator.photoViewing.enabled) { _, enabled in
+            if !enabled {
+                if viewModel.isReferenceViewActive {
+                    viewModel.clearReferenceView(evictCache: true)
+                }
+                if coordinator.referenceView.isActive {
+                    coordinator.referenceView.close()
+                }
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -521,6 +533,14 @@ struct ContentView: View {
                 BatchExportView(model: batchModel)
             }
         }
+        .sheet(isPresented: $coordinator.showingSnapshots) {
+            IOSSnapshotSheet(viewModel: viewModel, coordinator: coordinator, settings: $coordinator.settings)
+                .preferredColorScheme(.dark)
+        }
+        .sheet(isPresented: $coordinator.showingReferenceRecentPicker) {
+            IOSReferenceRecentPhotoSheet(viewModel: viewModel, coordinator: coordinator, photoPreviews: photoPreviews)
+                .preferredColorScheme(.dark)
+        }
         .sheet(isPresented: $coordinator.showingExportSize) {
             ExportSizeSheet(longEdge: $coordinator.exportLongEdge,
                             outputSharpening: $coordinator.exportOutputSharpening,
@@ -575,6 +595,45 @@ struct ContentView: View {
             InspectionSamplerCache.shared.clear()
             InspectionOverlayRenderer.shared.clear()
             testHooks.onDisappear?()
+        }
+    }
+
+    private func handlePhotoItemSelection(_ newItem: PhotosPickerItem) {
+        if coordinator.photoPickerKind == .referencePhoto {
+            coordinator.photoPickerKind = .photo
+            coordinator.selectedPhotoItem = nil
+            let mode: PhotoComparisonMode = coordinator.referenceView.layoutMode == .wipe ? .wipe : .sideBySide
+            if !coordinator.photoViewing.enabled || coordinator.photoViewing.preferredMode != mode {
+                coordinator.photoViewing.selectMode(mode)
+            }
+            viewModel.pinExternalReference(from: newItem) {
+                if let src = viewModel.referenceSource {
+                    coordinator.referenceView.pin(src)
+                }
+            }
+            return
+        }
+        coordinator.photoImportTask?.cancel()
+        let requestID = UUID()
+        coordinator.photoImportRequestID = requestID
+        viewModel.cancelImageImport()
+        coordinator.photoImportTask = Task {
+            await importFromPhotoItem(newItem, requestID: requestID)
+        }
+    }
+
+    private func importReferenceFromFile(_ result: Result<[URL], Error>) {
+        coordinator.documentImportKind = .photo
+        let urls = PhotoImportFile.fileURLs(from: (try? result.get()) ?? [])
+        guard let url = urls.first else { return }
+        let mode: PhotoComparisonMode = coordinator.referenceView.layoutMode == .wipe ? .wipe : .sideBySide
+        if !coordinator.photoViewing.enabled || coordinator.photoViewing.preferredMode != mode {
+            coordinator.photoViewing.selectMode(mode)
+        }
+        viewModel.pinExternalReference(fromFile: url) {
+            if let src = viewModel.referenceSource {
+                coordinator.referenceView.pin(src)
+            }
         }
     }
 

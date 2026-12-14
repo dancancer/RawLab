@@ -27,19 +27,37 @@ internal static class NeutralReference
 
 internal enum ComparisonMode { SideBySide,Wipe }
 
+internal enum ReferenceSourceKindType { FolderPhoto, ExternalImage, Snapshot }
+
+internal sealed record ReferenceSourceKind(
+    ReferenceSourceKindType Kind,
+    string? Path = null,
+    string? SnapshotId = null,
+    string? SnapshotName = null)
+{
+    internal static ReferenceSourceKind FolderPhoto(string path) => new(ReferenceSourceKindType.FolderPhoto, Path: path);
+    internal static ReferenceSourceKind ExternalImage(string path) => new(ReferenceSourceKindType.ExternalImage, Path: path);
+    internal static ReferenceSourceKind Snapshot(string id, string name) => new(ReferenceSourceKindType.Snapshot, SnapshotId: id, SnapshotName: name);
+}
+
 internal sealed class EditorViewState
 {
     internal bool Enabled { get; private set; }
     internal ComparisonMode PreferredMode { get; private set; }=ComparisonMode.SideBySide;
     internal bool HoldingBefore { get; private set; }
     internal bool PhotoMargin { get; set; }
-    internal bool NeedsReference=>Enabled || HoldingBefore;
-    internal void Toggle(){Enabled=!Enabled;HoldingBefore=false;}
+    internal ReferenceSourceKind? ReferenceSource { get; private set; }
+    internal bool IsReferenceActive => Enabled && ReferenceSource != null;
+    internal bool NeedsReference=>Enabled && ReferenceSource == null || HoldingBefore;
+    internal void Toggle(){Enabled=!Enabled;HoldingBefore=false;if(!Enabled)ReferenceSource=null;}
     internal void Select(ComparisonMode mode){PreferredMode=mode;Enabled=true;HoldingBefore=false;}
-    internal void SetEnabled(bool value){Enabled=value;HoldingBefore=false;}
+    internal void SelectBeforeAfter(ComparisonMode? mode = null){ReferenceSource=null;if(mode is { } m)PreferredMode=m;Enabled=true;HoldingBefore=false;}
+    internal void SelectReference(ReferenceSourceKind source,ComparisonMode? mode = null){ReferenceSource=source ?? throw new ArgumentNullException(nameof(source));if(mode is { } m)PreferredMode=m;Enabled=true;HoldingBefore=false;}
+    internal void ClearReference(){ReferenceSource=null;}
+    internal void SetEnabled(bool value){Enabled=value;HoldingBefore=false;if(!value)ReferenceSource=null;}
     internal bool BeginHold(bool draft){if(Enabled || draft)return false;HoldingBefore=true;return true;}
     internal void EndHold()=>HoldingBefore=false;
-    internal void SourceChanged(){Enabled=false;HoldingBefore=false;}
+    internal void SourceChanged(){Enabled=false;HoldingBefore=false;ReferenceSource=null;}
 }
 
 internal readonly record struct ViewRectangle(double X,double Y,double Width,double Height);
