@@ -2550,6 +2550,30 @@
       "source": "颜色分级",
       "types": []
     },
+    "color_space_adobe_rgb": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "Adobe RGB (1998)",
+      "types": []
+    },
+    "color_space_display_p3": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "Display P3",
+      "types": []
+    },
+    "color_space_prophoto_rgb": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "ProPhoto RGB",
+      "types": []
+    },
+    "color_space_srgb": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "sRGB",
+      "types": []
+    },
     "compare": {
       "file": "strings.xml",
       "formats": [],
@@ -3556,6 +3580,12 @@
       "source": "导出",
       "types": []
     },
+    "export_color_space": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "色彩空间",
+      "types": []
+    },
     "export_done": {
       "file": "strings.xml",
       "formats": [],
@@ -4144,6 +4174,12 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "此照片没有可编辑的 HDR 增益图。",
+      "types": []
+    },
+    "hdr_tiff_unsupported": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "HDR 模式暂不支持 16-bit TIFF 导出。",
       "types": []
     },
     "hdr_output_failed": {
@@ -7976,6 +8012,36 @@
       "source": "阈值",
       "types": []
     },
+    "tiff": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "16-bit TIFF",
+      "types": []
+    },
+    "tiff_compression": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "TIFF 压缩",
+      "types": []
+    },
+    "tiff_compression_deflate": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "默认",
+      "types": []
+    },
+    "tiff_compression_lzw": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "旧版",
+      "types": []
+    },
+    "tiff_description": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "16 位无损压缩 TIFF · 保留拍摄元数据",
+      "types": []
+    },
     "tint": {
       "file": "strings.xml",
       "formats": [],
@@ -9304,6 +9370,14 @@
       "ja": "16ビットPNGはデコード上限の3200万画素を超えています。",
       "zh-Hans": "16 位 PNG 超过 3200 万像素解码上限。"
     },
+    "16 位无损压缩 TIFF · 保留拍摄元数据": {
+      "de": "Verlustfrei komprimiertes 16-Bit-TIFF · Aufnahmemetadaten",
+      "en": "16-bit lossless compressed TIFF · capture metadata",
+      "es": "TIFF de 16 bits con compresión sin pérdida · metadatos de captura",
+      "fr": "TIFF 16 bits compressé sans perte · métadonnées de prise de vue",
+      "ja": "16 ビット可逆圧縮 TIFF · 撮影メタデータ",
+      "zh-Hans": "16 位无损压缩 TIFF · 保留拍摄元数据"
+    },
     "1–65535 像素": {
       "de": "1–65535 Pixel",
       "en": "1–65535 pixels",
@@ -9319,6 +9393,14 @@
       "fr": "Base SDR Display P3 + carte de gain HDR · ISO / XMP",
       "ja": "Display P3 SDR ベース + HDR ゲインマップ · ISO / XMP",
       "zh-Hans": "Display P3 SDR 底图 + HDR 增益图 · ISO / XMP"
+    },
+    "HDR 模式暂不支持 16-bit TIFF 导出。": {
+      "de": "Der 16-Bit-TIFF-Export wird im HDR-Modus nicht unterstützt.",
+      "en": "16-bit TIFF export is not supported in HDR mode.",
+      "es": "La exportación a TIFF de 16 bits no es compatible en modo HDR.",
+      "fr": "L’exportation TIFF 16 bits n’est pas prise en charge en mode HDR.",
+      "ja": "HDR モードでは 16-bit TIFF の書き出しに対応していません。",
+      "zh-Hans": "HDR 模式暂不支持 16-bit TIFF 导出。"
     },
     "ISO": {
       "de": "ISO",
@@ -9343,6 +9425,14 @@
       "fr": "RawLab",
       "ja": "RawLab",
       "zh-Hans": "RawLab"
+    },
+    "TIFF 压缩": {
+      "de": "TIFF-Komprimierung",
+      "en": "TIFF Compression",
+      "es": "Compresión TIFF",
+      "fr": "Compression TIFF",
+      "ja": "TIFF 圧縮",
+      "zh-Hans": "TIFF 压缩"
     },
     "sRGB · 16 位无损图像 · 保留拍摄元数据": {
       "de": "sRGB · verlustfreie 16-Bit-Bilder · Aufnahmemetadaten",
@@ -10776,6 +10866,14 @@
       "ja": "出力先を選択",
       "zh-Hans": "选择输出目录"
     },
+    "色彩空间": {
+      "de": "Farbraum",
+      "en": "Color Space",
+      "es": "Espacio de color",
+      "fr": "Espace colorimétrique",
+      "ja": "色空間",
+      "zh-Hans": "色彩空间"
+    },
     "透视校正在旋转和翻转之后、拉直和裁切之前应用，画面自动裁边以避免黑边。": {
       "de": "Die Perspektivkorrektur folgt auf Drehung und Spiegelung, vor Begradigung und Zuschnitt. Das Bild wird beschnitten, um schwarze Ränder zu vermeiden.",
       "en": "Perspective follows rotation and flips, before straightening and cropping. The canvas is trimmed to avoid black edges.",
@@ -10855,6 +10953,22 @@
       "fr": "Limite du grand côté (px)",
       "ja": "長辺の上限（px）",
       "zh-Hans": "长边上限（px）"
+    },
+    "旧版": {
+      "de": "Legacy",
+      "en": "Legacy",
+      "es": "Heredado",
+      "fr": "Ancien",
+      "ja": "旧版",
+      "zh-Hans": "旧版"
+    },
+    "默认": {
+      "de": "Standard",
+      "en": "Default",
+      "es": "Predeterminado",
+      "fr": "Par défaut",
+      "ja": "デフォルト",
+      "zh-Hans": "默认"
     }
   }
 }

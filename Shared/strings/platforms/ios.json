@@ -275,6 +275,10 @@
       "formats": [],
       "source": "HDR 显示不可用，当前显示 SDR。"
     },
+    "HDR 模式暂不支持 16-bit TIFF 导出。": {
+      "formats": [],
+      "source": "HDR 模式暂不支持 16-bit TIFF 导出。"
+    },
     "HDR 模式暂不支持此工具。": {
       "formats": [],
       "source": "HDR 模式暂不支持此工具。"
@@ -474,6 +478,10 @@
         "%@"
       ],
       "source": "Sony2Fuji session create failed: {0}"
+    },
+    "TIFF 压缩": {
+      "formats": [],
+      "source": "TIFF 压缩"
     },
     "Vision3 电影卷": {
       "formats": [],
@@ -5027,6 +5035,10 @@
       "formats": [],
       "source": "色彩密度"
     },
+    "色彩空间": {
+      "formats": [],
+      "source": "色彩空间"
+    },
     "色彩降噪": {
       "formats": [],
       "source": "色彩降噪"
@@ -6432,6 +6444,14 @@
       "ja": "画面に合わせる {0}",
       "zh-Hans": "适应 {0}"
     },
+    "HDR 模式暂不支持 16-bit TIFF 导出。": {
+      "de": "Der 16-Bit-TIFF-Export wird im HDR-Modus nicht unterstützt.",
+      "en": "16-bit TIFF export is not supported in HDR mode.",
+      "es": "La exportación a TIFF de 16 bits no es compatible en modo HDR.",
+      "fr": "L’exportation TIFF 16 bits n’est pas prise en charge en mode HDR.",
+      "ja": "HDR モードでは 16-bit TIFF の書き出しに対応していません。",
+      "zh-Hans": "HDR 模式暂不支持 16-bit TIFF 导出。"
+    },
     "Image metadata has invalid dimensions.": {
       "de": "Die Bildmetadaten enthalten ungültige Abmessungen.",
       "en": "Image Metadata Has Invalid Dimensions.",
@@ -6559,6 +6579,14 @@
       "fr": "Échec de la création de la session Sony2Fuji : {0}",
       "ja": "Sony2Fujiセッションの作成に失敗しました：{0}",
       "zh-Hans": "无法创建 Sony2Fuji 会话：{0}"
+    },
+    "TIFF 压缩": {
+      "de": "TIFF-Komprimierung",
+      "en": "TIFF Compression",
+      "es": "Compresión TIFF",
+      "fr": "Compression TIFF",
+      "ja": "TIFF 圧縮",
+      "zh-Hans": "TIFF 压缩"
     },
     "Wi-Fi 名称": {
       "de": "Wi-Fi-Name",
@@ -7799,6 +7827,14 @@
       "fr": "Tolérance couleur",
       "ja": "色許容値",
       "zh-Hans": "色彩容差"
+    },
+    "色彩空间": {
+      "de": "Farbraum",
+      "en": "Color Space",
+      "es": "Espacio de color",
+      "fr": "Espace colorimétrique",
+      "ja": "色空間",
+      "zh-Hans": "色彩空间"
     },
     "色调偏移": {
       "de": "Tönungsversatz",

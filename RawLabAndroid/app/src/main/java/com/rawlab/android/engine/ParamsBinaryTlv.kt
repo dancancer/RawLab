@@ -1,6 +1,9 @@
 package com.rawlab.android.engine
 
+import com.rawlab.android.format.ExportColorSpace
+import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.OutputSharpening
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.settings.BwMixerSettings
 import com.rawlab.android.settings.ColorGradingSettings
@@ -60,6 +63,8 @@ internal object TlvTag {
     const val OUTPUT_LONG_EDGE = 0x0009
     const val OUTPUT_SHARPENING = 0x000A
     const val RAW_DETAIL = 0x000B
+    const val TIFF_COMPRESSION = 0x000C
+    const val EXPORT_COLOR_SPACE = 0x000D
 
     const val LOOK_PATH = 0x0100
     const val LOOK_STRENGTH = 0x0101
@@ -208,6 +213,8 @@ internal object TlvTag {
     fun isSdrOnlyTag(tag: Int): Boolean =
         tag == PROCESSING_VERSION ||
             tag == RAW_DETAIL ||
+            tag == TIFF_COMPRESSION ||
+            tag == EXPORT_COLOR_SPACE ||
             tag == X3F_MODE ||
             tag == RASTER_INPUT ||
             tag in 0x0102..0x0107 ||
@@ -365,6 +372,9 @@ internal class ParamsCanonicalState private constructor(
             lutPath: String? = null,
             includeDenoise: Boolean = true,
             outputSharpening: OutputSharpening = OutputSharpening.OFF,
+            outputFormat: ExportFormat? = null,
+            tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+            exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
         ): ParamsCanonicalState {
             val scale = settings.recipeScale
             val clampedStrength = settings.strength.coerceIn(0f, 2f)
@@ -451,6 +461,11 @@ internal class ParamsCanonicalState private constructor(
                 for (i in arr.indices) arr[i] = arr[i].canonicalZero()
             }
 
+            val effectiveTiffCompression = if (outputFormat == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
+            val effectiveColorSpace = if (outputFormat == ExportFormat.DNG) ExportColorSpace.SRGB else exportColorSpace
+            val hasV24OutputOptions = outputFormat == ExportFormat.TIFF ||
+                effectiveTiffCompression != TiffCompression.DEFLATE ||
+                effectiveColorSpace != ExportColorSpace.SRGB
             val rawDetailOff = !isRaster && settings.processing.version == 4 && !settings.rawDetail
             val activeV22 = !settings.localMasks.isDefault || !settings.spotHeal.isDefault
             val activeV14 = !renderCal.isDefault || !settings.pointColor.isDefault ||
@@ -459,11 +474,18 @@ internal class ParamsCanonicalState private constructor(
                 renderEff.grainToneCurve != GrainToneCurve.LEGACY ||
                 renderEff.grainFormatPreset != GrainFormatPreset.CUSTOM
             val schemaVersion = when {
+                hasV24OutputOptions -> 24L
                 rawDetailOff -> 23L
                 activeV22 -> 22L
                 activeV14 -> 20L
                 renderCurve.hasFreeEndpointX -> 18L
                 else -> 17L
+            }
+            val outputFormatCode = when (outputFormat) {
+                ExportFormat.PNG -> 1L
+                ExportFormat.DNG -> 4L
+                ExportFormat.TIFF -> 5L
+                else -> 0L
             }
 
             val rec = RecordAssembler()
@@ -474,10 +496,12 @@ internal class ParamsCanonicalState private constructor(
             rec.utf8(TlvTag.INPUT_PATH, "")
             rec.bool(TlvTag.RASTER_INPUT, isRaster)
             rec.utf8(TlvTag.OUTPUT_PATH, "")
-            rec.u32(TlvTag.OUTPUT_FORMAT, 0L)
+            rec.u32(TlvTag.OUTPUT_FORMAT, outputFormatCode)
             rec.u32(TlvTag.JPEG_QUALITY, 95L)
             rec.u32(TlvTag.OUTPUT_LONG_EDGE, 0L)
             rec.u32(TlvTag.OUTPUT_SHARPENING, outputSharpening.nativeValue.toLong())
+            rec.u32(TlvTag.TIFF_COMPRESSION, effectiveTiffCompression.nativeValue.toLong())
+            rec.u32(TlvTag.EXPORT_COLOR_SPACE, effectiveColorSpace.nativeValue.toLong())
 
             if (hasLut) rec.utf8(TlvTag.LOOK_PATH, lutPath!!) else rec.nullUtf8(TlvTag.LOOK_PATH)
             rec.f32(TlvTag.LOOK_STRENGTH, if (hasLut) clampedStrength else 0f)
@@ -953,12 +977,24 @@ internal object ParamsBinaryTlv {
 
     fun encodeFullSnapshot(state: ParamsCanonicalState): ByteArray {
         val fb = TlvFrameBuilder(TlvOp.FULL_SNAPSHOT, state.mode)
+        val outputFormatCode = state.records[TlvTag.OUTPUT_FORMAT]?.payload?.takeIf { it.size == 4 }
+            ?.let { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).int } ?: 0
         for ((tag, record) in state.records) {
             if (state.mode == TlvMode.HDR && tag in 0x0801..0x080F && !state.hdrCamDevPresent) {
                 continue
             }
             if ((tag == TlvTag.RAW_DETAIL || tag == TlvTag.HDR_CAMDEV_RAW_DETAIL) && record.payload.size == 4 &&
                 ByteBuffer.wrap(record.payload).order(ByteOrder.LITTLE_ENDIAN).int == 1
+            ) {
+                continue
+            }
+            if (tag == TlvTag.TIFF_COMPRESSION && outputFormatCode != 5 && record.payload.size == 4 &&
+                ByteBuffer.wrap(record.payload).order(ByteOrder.LITTLE_ENDIAN).int == 0
+            ) {
+                continue
+            }
+            if (tag == TlvTag.EXPORT_COLOR_SPACE && record.payload.size == 4 &&
+                ByteBuffer.wrap(record.payload).order(ByteOrder.LITTLE_ENDIAN).int == 0
             ) {
                 continue
             }

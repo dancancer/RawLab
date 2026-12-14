@@ -178,10 +178,14 @@ extension ContentView {
         return settings.customWhiteBalance(cameraTemperature: camera.temperature, cameraTint: camera.tint)
     }
 
-    func exportPhoto(longEdge: Int?, format: BatchOutputFormat, outputSharpening: OutputSharpening = .off) {
+    func exportPhoto(longEdge: Int?, format: BatchOutputFormat, outputSharpening: OutputSharpening = .off,
+                     tiffCompression: TiffCompression = .deflate, exportColorSpace: ExportColorSpace = .sRGB) {
         guard !isEditorDraftActive else { return }
         isSaving = true
-        viewModel.exportPhoto(settings: settings, longEdge: longEdge, format: format, outputSharpening: outputSharpening) { result in
+        viewModel.exportPhoto(settings: settings, longEdge: longEdge, format: format,
+                              outputSharpening: outputSharpening,
+                              tiffCompression: tiffCompression,
+                              exportColorSpace: exportColorSpace) { result in
             switch result {
             case .success(let data):
                 saveToPhotoLibrary(data, format: format)
@@ -735,6 +739,8 @@ extension ContentView {
             PHPhotoLibrary.shared().performChanges({
                 let request = PHAssetCreationRequest.forAsset()
                 let options = PHAssetResourceCreationOptions()
+                let baseName = URL(fileURLWithPath: viewModel.sourceDisplayName ?? "RawLab").deletingPathExtension().lastPathComponent
+                options.originalFilename = "\(baseName.isEmpty ? "RawLab" : baseName).\(format.suffix)"
                 let type: UTType = switch format {
                 case .hdrHEIF: .heic
                 case .png: .png

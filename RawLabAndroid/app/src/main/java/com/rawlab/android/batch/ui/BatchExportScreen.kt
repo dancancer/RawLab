@@ -41,10 +41,12 @@ import com.rawlab.android.batch.BatchSettingsMode
 import com.rawlab.android.batch.BatchPhase
 import com.rawlab.android.batch.BatchRow
 import com.rawlab.android.batch.BatchRowStatus
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.ExportSize
 import com.rawlab.android.format.ExportSizeChoice
 import com.rawlab.android.format.OutputSharpening
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.i18n.AppStrings
 import com.rawlab.android.looks.BundledLooks
 import com.rawlab.android.looks.MasterRecipe
@@ -53,9 +55,11 @@ import com.rawlab.android.photo.PhotoStorage
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.Film
 import com.rawlab.android.settings.canonicalZero
+import com.rawlab.android.ui.ExportColorSpaceControls
 import com.rawlab.android.ui.ExportFormatControls
 import com.rawlab.android.ui.ExportSizeControls
 import com.rawlab.android.ui.OutputSharpeningControls
+import com.rawlab.android.ui.TiffCompressionControls
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,6 +82,8 @@ fun BatchExportScreen(
             state.job.outputLongEdge.toString() else "")
     }
     var outputSharpening by rememberSaveable(state.job.id) { mutableStateOf(state.job.effectiveOutputSharpening) }
+    var tiffCompression by rememberSaveable(state.job.id) { mutableStateOf(state.job.effectiveTiffCompression) }
+    var exportColorSpace by rememberSaveable(state.job.id) { mutableStateOf(state.job.effectiveExportColorSpace) }
     var destination by rememberSaveable(state.job.id) { mutableStateOf<Uri?>(state.job.destination?.let(Uri::parse)) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { model.addUris(it) }
     val directory = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -114,10 +120,17 @@ fun BatchExportScreen(
                     FrozenBatchContent(state, { effectTarget = it }, model::continueUnfinished, { discard = true })
                 else BatchConfirmContent(state, storage, format, destination,
                     ExportSizeChoice.fromKey(exportSizeKey), exportCustomSize, outputSharpening,
+                    tiffCompression, exportColorSpace,
                     onAlbum = { album = true }, onFiles = { files.launch(arrayOf("*/*")) },
-                    onDirectory = { directory.launch(null) }, onAlbumOutput = { destination = null; model.setDestination(null) }, onFormat = { format = it },
+                    onDirectory = { directory.launch(null) }, onAlbumOutput = { destination = null; model.setDestination(null) },
+                    onFormat = { next ->
+                        format = next
+                        if (!next.supportsExportColorSpace) exportColorSpace = ExportColorSpace.SRGB
+                    },
                     onSize = { choice -> exportSizeKey = choice.key }, onCustomSize = { exportCustomSize = it },
                     onOutputSharpening = { outputSharpening = it },
+                    onTiffCompression = { tiffCompression = it },
+                    onExportColorSpace = { exportColorSpace = it },
                     onRemove = model::remove, onInspect = { effectTarget = it },
                     onStart = {
                         model.start(
@@ -125,6 +138,12 @@ fun BatchExportScreen(
                             destination,
                             ExportSize.parse(ExportSizeChoice.fromKey(exportSizeKey), exportCustomSize),
                             if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening,
+                            if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE,
+                            if (!state.job.source.settings.isHDREditing && format.supportsExportColorSpace) {
+                                exportColorSpace
+                            } else {
+                                ExportColorSpace.SRGB
+                            },
                         )
                     })
                 BatchPhase.PREPARING, BatchPhase.RUNNING -> BatchProgressContent(state, model::cancel)
@@ -167,6 +186,8 @@ private fun BatchConfirmContent(
     sizeChoice: ExportSizeChoice,
     customSize: String,
     outputSharpening: OutputSharpening,
+    tiffCompression: TiffCompression,
+    exportColorSpace: ExportColorSpace,
     onAlbum: () -> Unit,
     onFiles: () -> Unit,
     onDirectory: () -> Unit,
@@ -175,6 +196,8 @@ private fun BatchConfirmContent(
     onSize: (ExportSizeChoice) -> Unit,
     onCustomSize: (String) -> Unit,
     onOutputSharpening: (OutputSharpening) -> Unit,
+    onTiffCompression: (TiffCompression) -> Unit,
+    onExportColorSpace: (ExportColorSpace) -> Unit,
     onRemove: (String) -> Unit,
     onInspect: (BatchRow) -> Unit,
     onStart: () -> Unit,
@@ -256,6 +279,22 @@ private fun BatchConfirmContent(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 enabled = format != ExportFormat.DNG,
             )
+            if (format == ExportFormat.TIFF) {
+                TiffCompressionControls(
+                    selected = tiffCompression,
+                    onSelected = onTiffCompression,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                )
+            }
+            if (!state.job.source.settings.isHDREditing && format.supportsExportColorSpace) {
+                ExportColorSpaceControls(
+                    selected = exportColorSpace,
+                    onSelected = onExportColorSpace,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    hdrEditing = state.job.source.settings.isHDREditing,
+                    format = format,
+                )
+            }
             Text(destination?.lastPathSegment ?: if (format.allowsGallery) AppStrings.text(R.string.message_photo_gallery)
                 else AppStrings.text(R.string.message_choose_directory),
                 Modifier.padding(horizontal = 20.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)

@@ -615,6 +615,13 @@ struct EditorCoordinatorTests {
               "requestSingleExport commits active draft and opens export size sheet")
 
         coordinator.showingExportSize = false
+        coordinator.exportTiffCompression = .lzw
+        coordinator.exportColorSpace = .displayP3
+        coordinator.requestSingleExport(.tiff)
+        check(coordinator.showingExportSize && coordinator.singleExportFormat == .tiff &&
+              coordinator.exportTiffCompression == .lzw && coordinator.exportColorSpace == .displayP3,
+              "requestSingleExport remembers tiffCompression and exportColorSpace across single exports")
+        coordinator.showingExportSize = false
         coordinator.openBatchSelection()
         check(coordinator.showingBatchSelection && backend.appendedBatchSelectionCount == 1,
               "openBatchSelection appends current photo and opens collection sheet")

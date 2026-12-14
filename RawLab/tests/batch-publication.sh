@@ -36,3 +36,7 @@ if [[ -n "${RAWLAB_TEST_RAW:-}" ]]; then
 else
     xcrun simctl spawn "$DEVICE" "$HARNESS/batch-publication"
 fi
+if [[ "${RAWLAB_TEST_PHOTO_LIBRARY:-0}" == "1" ]]; then
+    xcrun simctl privacy "$DEVICE" grant photos "$BUNDLE_ID"
+    SIMCTL_CHILD_RAWLAB_TEST_PHOTO_LIBRARY=1 xcrun simctl spawn "$DEVICE" "$HARNESS/batch-publication"
+fi

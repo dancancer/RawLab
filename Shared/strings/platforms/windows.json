@@ -44,6 +44,10 @@
       "formats": [],
       "source": "16-bit PNG"
     },
+    "16-bit TIFF": {
+      "formats": [],
+      "source": "16-bit TIFF"
+    },
     "2. 胶片显影": {
       "formats": [],
       "source": "2. 胶片显影"
@@ -144,6 +148,10 @@
       "formats": [],
       "source": "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。"
     },
+    "Adobe RGB (1998)": {
+      "formats": [],
+      "source": "Adobe RGB (1998)"
+    },
     "Adobe 点颜色编码格式不兼容，已忽略。": {
       "formats": [],
       "source": "Adobe 点颜色编码格式不兼容，已忽略。"
@@ -224,6 +232,10 @@
       "formats": [],
       "source": "DNG：渲染型成片，不含原始传感器数据或拍摄 EXIF。"
     },
+    "Deflate (ZIP)": {
+      "formats": [],
+      "source": "Deflate (ZIP)"
+    },
     "Direct3D 11 已被禁用（RAWLAB_DISABLE_D3D11）": {
       "formats": [],
       "source": "Direct3D 11 已被禁用（RAWLAB_DISABLE_D3D11）"
@@ -239,6 +251,10 @@
     "Direct3D 11 设备正在恢复冷却中": {
       "formats": [],
       "source": "Direct3D 11 设备正在恢复冷却中"
+    },
+    "Display P3": {
+      "formats": [],
+      "source": "Display P3"
     },
     "EXIF 参数不能包含 -execute。": {
       "formats": [],
@@ -315,6 +331,10 @@
       "formats": [],
       "source": "HDR 显示不可用，当前显示 SDR。"
     },
+    "HDR 模式暂不支持 16-bit TIFF 导出。": {
+      "formats": [],
+      "source": "HDR 模式暂不支持 16-bit TIFF 导出。"
+    },
     "HDR 模式暂不支持局部蒙版与污点修复": {
       "formats": [],
       "source": "HDR 模式暂不支持局部蒙版与污点修复"
@@ -379,6 +399,10 @@
       "formats": [],
       "source": "LUT 颜色说明无效或互相冲突，未导入。请核对来源。"
     },
+    "LZW": {
+      "formats": [],
+      "source": "LZW"
+    },
     "Mac 需要同架构、已签名并公证的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。": {
       "formats": [],
       "source": "Mac 需要同架构、已签名并公证的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。"
@@ -394,6 +418,10 @@
     "PNG：16-bit，保留可读取拍摄信息。": {
       "formats": [],
       "source": "PNG：16-bit，保留可读取拍摄信息。"
+    },
+    "ProPhoto RGB": {
+      "formats": [],
+      "source": "ProPhoto RGB"
     },
     "RAW 显影失败。": {
       "formats": [],
@@ -461,6 +489,14 @@
       "formats": [],
       "source": "SDR 底图饱和度"
     },
+    "TIFF 压缩": {
+      "formats": [],
+      "source": "TIFF 压缩"
+    },
+    "TIFF：16-bit 无损压缩，保留可读取拍摄信息。": {
+      "formats": [],
+      "source": "TIFF：16-bit 无损压缩，保留可读取拍摄信息。"
+    },
     "X3F 显影": {
       "formats": [],
       "source": "X3F 显影"
@@ -490,6 +526,10 @@
     "XMP 文件超过 16 MiB 安全大小限制。": {
       "formats": [],
       "source": "XMP 文件超过 16 MiB 安全大小限制。"
+    },
+    "sRGB": {
+      "formats": [],
+      "source": "sRGB"
     },
     "{0} · {1}": {
       "formats": [
@@ -1825,6 +1865,10 @@
       "formats": [],
       "source": "导出"
     },
+    "导出 16 位 TIFF…": {
+      "formats": [],
+      "source": "导出 16 位 TIFF…"
+    },
     "导出 AI 诊断包…": {
       "formats": [],
       "source": "导出 AI 诊断包…"
@@ -3094,6 +3138,10 @@
     "日系青空 · 高调日光": {
       "formats": [],
       "source": "日系青空 · 高调日光"
+    },
+    "旧版": {
+      "formats": [],
+      "source": "旧版"
     },
     "旧版处理流程（PV2003 / PV2010）参数不支持映射。": {
       "formats": [],
@@ -4749,6 +4797,10 @@
       "formats": [],
       "source": "色彩分离 [Pro]"
     },
+    "色彩空间": {
+      "formats": [],
+      "source": "色彩空间"
+    },
     "色彩降噪": {
       "formats": [],
       "source": "色彩降噪"
@@ -6047,6 +6099,10 @@
       "formats": [],
       "source": "黑色 (K)"
     },
+    "默认": {
+      "formats": [],
+      "source": "默认"
+    },
     "默认不包含几何与镜头。自定义可逐项选择。": {
       "formats": [],
       "source": "默认不包含几何与镜头。自定义可逐项选择。"
@@ -6292,6 +6348,14 @@
       "ja": "GPU は CPU にフォールバックしました：{0}（{1}）",
       "zh-Hans": "GPU 已回退至 CPU：{0}（{1}）"
     },
+    "HDR 模式暂不支持 16-bit TIFF 导出。": {
+      "de": "Der 16-Bit-TIFF-Export wird im HDR-Modus nicht unterstützt.",
+      "en": "16-bit TIFF export is not supported in HDR mode.",
+      "es": "La exportación a TIFF de 16 bits no es compatible en modo HDR.",
+      "fr": "L’exportation TIFF 16 bits n’est pas prise en charge en mode HDR.",
+      "ja": "HDR モードでは 16-bit TIFF の書き出しに対応していません。",
+      "zh-Hans": "HDR 模式暂不支持 16-bit TIFF 导出。"
+    },
     "HDR 调整记录无效，原有文件未被覆盖。": {
       "de": "Der HDR-Anpassungsdatensatz ist ungültig. Die Originaldatei wurde beibehalten.",
       "en": "The HDR adjustment record is invalid. The original file was preserved.",
@@ -6347,6 +6411,22 @@
       "fr": "RawLab · Exportation par lot",
       "ja": "RawLab · 一括書き出し",
       "zh-Hans": "RawLab · 批量导出"
+    },
+    "TIFF 压缩": {
+      "de": "TIFF-Komprimierung",
+      "en": "TIFF Compression",
+      "es": "Compresión TIFF",
+      "fr": "Compression TIFF",
+      "ja": "TIFF 圧縮",
+      "zh-Hans": "TIFF 压缩"
+    },
+    "TIFF：16-bit 无损压缩，保留可读取拍摄信息。": {
+      "de": "TIFF: 16 Bit verlustfrei komprimiert; lesbare Aufnahmedaten bleiben erhalten.",
+      "en": "TIFF: 16-bit lossless compressed; preserves readable capture metadata.",
+      "es": "TIFF: 16 bits con compresión sin pérdida; conserva los datos de captura legibles.",
+      "fr": "TIFF : 16 bits compressé sans perte ; les informations de prise de vue lisibles sont conservées.",
+      "ja": "TIFF：16-bit 可逆圧縮、読み取り可能な撮影情報を保持。",
+      "zh-Hans": "TIFF：16-bit 无损压缩，保留可读取拍摄信息。"
     },
     "{0} · {1}/{2}": {
       "de": "{0} · {1}/{2}",
@@ -6627,6 +6707,14 @@
       "fr": "Importer des fichiers CUBE, RLOOK ou DCP compatibles ; plusieurs fichiers peuvent être sélectionnés",
       "ja": "互換性のあるCUBE、RLOOK、またはDCPファイルを読み込みます。複数選択できます",
       "zh-Hans": "导入兼容 CUBE、RLOOK 或 DCP，可选择多个文件"
+    },
+    "导出 16 位 TIFF…": {
+      "de": "16-Bit-TIFF exportieren…",
+      "en": "Export 16-bit TIFF…",
+      "es": "Exportar TIFF de 16 bits…",
+      "fr": "Exporter en TIFF 16 bits…",
+      "ja": "16-bit TIFF を書き出す…",
+      "zh-Hans": "导出 16 位 TIFF…"
     },
     "导出 AI 诊断包…": {
       "de": "KI-Diagnose exportieren…",
@@ -7043,6 +7131,14 @@
       "fr": "Impossible de lire ces réglages. Copiez-les à nouveau.",
       "ja": "この調整を読み取れません。もう一度コピーしてください。",
       "zh-Hans": "无法读取这份调整，请重新复制。"
+    },
+    "旧版": {
+      "de": "Legacy",
+      "en": "Legacy",
+      "es": "Heredado",
+      "fr": "Ancien",
+      "ja": "旧版",
+      "zh-Hans": "旧版"
     },
     "显示色彩降噪模式必须为 0、1 或 2。": {
       "de": "Der Anzeigefarb-Rauschreduzierungsmodus muss 0, 1 oder 2 sein.",
@@ -7516,6 +7612,14 @@
       "ja": "カスタム書き出しサイズ",
       "zh-Hans": "自定义导出尺寸"
     },
+    "色彩空间": {
+      "de": "Farbraum",
+      "en": "Color Space",
+      "es": "Espacio de color",
+      "fr": "Espace colorimétrique",
+      "ja": "色空間",
+      "zh-Hans": "色彩空间"
+    },
     "草稿未保存，请重试。": {
       "de": "Der Entwurf wurde nicht gespeichert. Versuchen Sie es erneut.",
       "en": "The draft was not saved. Try again.",
@@ -7979,6 +8083,14 @@
       "fr": "Seuil haut",
       "ja": "上限しきい値",
       "zh-Hans": "高端阈值"
+    },
+    "默认": {
+      "de": "Standard",
+      "en": "Default",
+      "es": "Predeterminado",
+      "fr": "Par défaut",
+      "ja": "デフォルト",
+      "zh-Hans": "默认"
     },
     "默认不包含几何与镜头。自定义可逐项选择。": {
       "de": "Geometrie und Objektiveinstellungen sind standardmäßig ausgeschlossen. Unter Benutzerdefiniert können Sie einzelne Anpassungen wählen.",

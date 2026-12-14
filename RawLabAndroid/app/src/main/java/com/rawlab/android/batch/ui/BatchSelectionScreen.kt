@@ -32,9 +32,11 @@ import com.rawlab.android.editor.ui.AdjustmentScopeEditor
 import com.rawlab.android.editor.ui.AdjustmentSheet
 import com.rawlab.android.editor.ui.AdjustmentTransferSheet
 import com.rawlab.android.format.*
+import com.rawlab.android.ui.ExportColorSpaceControls
 import com.rawlab.android.ui.ExportFormatControls
 import com.rawlab.android.ui.ExportSizeControls
 import com.rawlab.android.ui.OutputSharpeningControls
+import com.rawlab.android.ui.TiffCompressionControls
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -169,6 +171,8 @@ private fun CollectionExportSheet(model: EditorViewModel, onClose: () -> Unit) {
     var size by rememberSaveable { mutableStateOf(ExportSizeChoice.ORIGINAL) }
     var custom by rememberSaveable { mutableStateOf("") }
     var outputSharpening by rememberSaveable { mutableStateOf(OutputSharpening.OFF) }
+    var tiffCompression by rememberSaveable { mutableStateOf(TiffCompression.DEFLATE) }
+    var exportColorSpace by rememberSaveable { mutableStateOf(ExportColorSpace.SRGB) }
     // 目录选择时已取得持久授权，进程重建后仍可写入，故与其他导出选项一起恢复。
     var destination by rememberSaveable { mutableStateOf<Uri?>(null) }
     val review = flow.review
@@ -179,6 +183,8 @@ private fun CollectionExportSheet(model: EditorViewModel, onClose: () -> Unit) {
     }
     LaunchedEffect(supportsHDR) {
         if (!supportsHDR && format == ExportFormat.HDR_JPEG) format = ExportFormat.JPEG
+        if (supportsHDR && format == ExportFormat.TIFF) format = ExportFormat.JPEG
+        if (supportsHDR) exportColorSpace = ExportColorSpace.SRGB
     }
     val directory = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -187,7 +193,7 @@ private fun CollectionExportSheet(model: EditorViewModel, onClose: () -> Unit) {
             destination = uri
         }
     }
-    LaunchedEffect(collection.selected, editor.adjustmentRevision, editor.photo?.identity, format, size, custom, outputSharpening, destination, skipped) {
+    LaunchedEffect(collection.selected, editor.adjustmentRevision, editor.photo?.identity, format, size, custom, outputSharpening, tiffCompression, exportColorSpace, destination, skipped) {
         model.cancelCollectionExport()
     }
     DisposableEffect(model) { onDispose { model.cancelCollectionExport() } }
@@ -197,10 +203,27 @@ private fun CollectionExportSheet(model: EditorViewModel, onClose: () -> Unit) {
             Text(stringResource(R.string.collection_export), style = MaterialTheme.typography.titleLarge)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (!busy) {
-                    ExportFormatControls(format, { format = it },
-                        hdrEditing = supportsHDR)
+                    ExportFormatControls(
+                        format,
+                        { next ->
+                            format = next
+                            if (!next.supportsExportColorSpace) exportColorSpace = ExportColorSpace.SRGB
+                        },
+                        hdrEditing = supportsHDR,
+                    )
                     ExportSizeControls(size, custom, { size = it }, { custom = it })
                     OutputSharpeningControls(outputSharpening, { outputSharpening = it }, enabled = format != ExportFormat.DNG)
+                    if (format == ExportFormat.TIFF) {
+                        TiffCompressionControls(tiffCompression, { tiffCompression = it })
+                    }
+                    if (!supportsHDR && format.supportsExportColorSpace) {
+                        ExportColorSpaceControls(
+                            exportColorSpace,
+                            { exportColorSpace = it },
+                            hdrEditing = supportsHDR,
+                            format = format,
+                        )
+                    }
                     TextButton(onClick = { directory.launch(destination) }) { Text(destination?.toString() ?: stringResource(R.string.collection_output_directory)) }
                     if (Build.VERSION.SDK_INT >= 29 && format.allowsGallery) TextButton(onClick = { destination = null }) { Text(stringResource(R.string.save_album)) }
                 }
@@ -240,8 +263,15 @@ private fun CollectionExportSheet(model: EditorViewModel, onClose: () -> Unit) {
                 Text(stringResource(R.string.collection_preparing_export))
             }
             Button(onClick = {
-                model.startCollectionExport(skipped, format, edge, destination,
-                    if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening) { if (it) onClose() }
+                model.startCollectionExport(
+                    skipped,
+                    format,
+                    edge,
+                    destination,
+                    if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening,
+                    if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE,
+                    if (!supportsHDR && format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB,
+                ) { if (it) onClose() }
             },
                 enabled = !busy && valid && count > 0, modifier = Modifier.fillMaxWidth().testTag("collection-export-start")) {
                 Text(stringResource(R.string.collection_start_export, count))

@@ -588,4 +588,32 @@ class BatchJournalTest {
             journal.discard(id)
         }
     }
+
+    @Test
+    fun tiffCompressionAndExportColorSpaceRoundTripThroughJournalCodec() {
+        val job = BatchJob(
+            source = BatchSourceSnapshot(PhotoIdentity("src"), File(root, "src.arw"), EditSettings()),
+            targets = listOf(BatchTarget(PhotoIdentity("tgt"), File(root, "tgt.arw"), "tgt.arw")),
+            outputFormat = ExportFormat.TIFF,
+            tiffCompression = com.rawlab.android.format.TiffCompression.LZW,
+            exportColorSpace = com.rawlab.android.format.ExportColorSpace.ADOBE_RGB,
+        )
+        val props = JournalCodec.snapshot(job, "gen-1")
+        assertEquals("tiff", props.getProperty("output.format"))
+        assertEquals("lzw", props.getProperty("output.tiffCompression"))
+        assertEquals("adobe_rgb", props.getProperty("output.colorSpace"))
+
+        val decoded = JournalCodec.readSnapshot(job.id, props)
+        assertEquals(ExportFormat.TIFF, decoded.outputFormat)
+        assertEquals(com.rawlab.android.format.TiffCompression.LZW, decoded.tiffCompression)
+        assertEquals(com.rawlab.android.format.ExportColorSpace.ADOBE_RGB, decoded.exportColorSpace)
+
+        val dngJob = job.copy(
+            outputFormat = ExportFormat.DNG,
+            exportColorSpace = com.rawlab.android.format.ExportColorSpace.PROPHOTO_RGB,
+        )
+        val dngDecoded = JournalCodec.readSnapshot(dngJob.id, JournalCodec.snapshot(dngJob, "gen-2"))
+        assertEquals(ExportFormat.DNG, dngDecoded.outputFormat)
+        assertEquals(com.rawlab.android.format.ExportColorSpace.SRGB, dngDecoded.exportColorSpace)
+    }
 }

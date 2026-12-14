@@ -168,6 +168,10 @@
     <string name="collection_sync_history">"上次同步记录"</string>
     <string name="collection_title">"批量编辑"</string>
     <string name="color_grading">"颜色分级"</string>
+    <string name="color_space_adobe_rgb">"Adobe RGB (1998)"</string>
+    <string name="color_space_display_p3">"Display P3"</string>
+    <string name="color_space_prophoto_rgb">"ProPhoto RGB"</string>
+    <string name="color_space_srgb">"sRGB"</string>
     <string name="compare_and_reference_view">"对比与参考视图"</string>
     <string name="compare_before_and_after">"对比调整前与调整后"</string>
     <string name="compare_folder_photo">"对比当前文件夹照片"</string>
@@ -277,6 +281,7 @@
     <string name="editor_statistics_unavailable">"统计不可用"</string>
     <string name="editor_zoom_display">"缩放与显示"</string>
     <string name="empty_hint">"选择相册中的 RAW，或从系统文件中导入。"</string>
+    <string name="export_color_space">"色彩空间"</string>
     <string name="fine_adjustments">"精细调整"</string>
     <string name="focus_point_label">"对焦点"</string>
     <string name="focus_point_not_raw">"仅 RAW 照片支持对焦点显示"</string>
@@ -346,6 +351,7 @@
     <string name="hdr_sdr_contrast">"SDR 底图对比度"</string>
     <string name="hdr_sdr_exposure">"SDR 底图曝光"</string>
     <string name="hdr_sdr_saturation">"SDR 底图饱和度"</string>
+    <string name="hdr_tiff_unsupported">"HDR 模式暂不支持 16-bit TIFF 导出。"</string>
     <string name="hdr_unsupported">"不支持此 HDR 格式或颜色描述。"</string>
     <string name="hsl_target">"目标调整"</string>
     <string name="hsl_target_active">"目标调整：%1$s"</string>
@@ -668,6 +674,10 @@
     <string name="system_open_unsupported_photo">"不是支持的图像文件"</string>
     <string name="texture">"纹理"</string>
     <string name="threshold_short">"阈值"</string>
+    <string name="tiff_compression">"TIFF 压缩"</string>
+    <string name="tiff_compression_deflate">"默认"</string>
+    <string name="tiff_compression_lzw">"旧版"</string>
+    <string name="tiff_description">"16 位无损压缩 TIFF · 保留拍摄元数据"</string>
     <string name="tool_raw_lens_only">"仅 RAW 照片支持镜头校正。"</string>
     <string name="tool_select_look_first">"请先选择外观或配方。"</string>
     <string name="tool_unavailable_hdr">"HDR 模式暂不支持此工具。"</string>

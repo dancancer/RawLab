@@ -6,8 +6,10 @@ import com.rawlab.android.analytics.UsageEvent
 import com.rawlab.android.editor.render.ExportDestinationCleanup
 import com.rawlab.android.editor.render.WorkResult
 import com.rawlab.android.editor.render.discardOwnedInput
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.OutputSharpening
+import com.rawlab.android.format.TiffCompression
 
 internal class EditorExportStateHolder(
     private val session: EditorDocumentSession,
@@ -103,6 +105,8 @@ internal class EditorExportStateHolder(
         format: ExportFormat,
         longEdge: Int? = null,
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
     ) {
         when (val submission = prepareExportSubmission(
             mutable.value,
@@ -113,6 +117,8 @@ internal class EditorExportStateHolder(
             exportDestinationCleanup,
             session.disposed,
             outputSharpening,
+            tiffCompression,
+            exportColorSpace,
         )) {
             is ExportSubmission.Rejected -> {
                 val next = if (submission.errorKey != null) {

@@ -54,6 +54,8 @@ internal static class ParamsBinaryTlv
         OutputLongEdge = 0x0009,
         OutputSharpening = 0x000A,
         RawDetail = 0x000B,
+        TiffCompression = 0x000C,
+        ExportColorSpace = 0x000D,
 
         // 0x0100-0x011F: Looks & Master Recipe
         LookPath = 0x0100,
@@ -245,6 +247,8 @@ internal static class ParamsBinaryTlv
         var raw = (ushort)tag;
         return tag == Tag.ProcessingVersion ||
                tag == Tag.RawDetail ||
+               tag == Tag.TiffCompression ||
+               tag == Tag.ExportColorSpace ||
                tag == Tag.X3fMode ||
                tag == Tag.RasterInput ||
                (raw >= 0x0102 && raw <= 0x0107) ||
@@ -834,14 +838,20 @@ internal static class ParamsBinaryTlv
         float DefringeGreenHue,
         uint OutputSharpening,
         LocalMaskStackSettings LocalMasks,
-        SpotHealSettings SpotHeal)
+        SpotHealSettings SpotHeal,
+        uint OutputFormat = 0u,
+        uint TiffCompression = 0u,
+        uint ExportColorSpace = 0u)
     {
         public static SdrSnapshot FromSdr(
             Adjustments settings,
             bool isRaster,
             bool includeDenoise = true,
             OutputSharpening outputSharpening = RawLab.Windows.OutputSharpening.Off,
-            string? lutPath = null)
+            string? lutPath = null,
+            ExportFormat? outputFormat = null,
+            TiffCompression tiffCompression = RawLab.Windows.TiffCompression.Deflate,
+            ExportColorSpace exportColorSpace = RawLab.Windows.ExportColorSpace.Srgb)
         {
             var processingVersion = checked((uint)ProcessingIdentity.Require(settings.Processing).Version);
             var tone = settings.RenderToneControls;
@@ -873,7 +883,13 @@ internal static class ParamsBinaryTlv
                 effects.GrainFormatPreset != RawLab.Windows.GrainFormatPreset.Custom || settings.Lens.HasDefringeSettings;
             var rawDetailOff = !isRaster && processingVersion == 4 && !settings.RawDetail;
             var hasV22Features = !localMasks.IsDefault || !spotHeal.IsDefault;
-            uint schemaVersion = rawDetailOff ? 23u : hasV22Features ? 22u : hasV14Features ? 20u : curve.HasFreeEndpointX ? 18u : hasV12Features ? 17u : (isRaster ? 5u : 7u);
+            var effectiveOutputFormat = outputFormat ?? ExportFormat.Jpeg;
+            var effectiveColorSpace = effectiveOutputFormat.SupportsExportColorSpace() ? exportColorSpace : RawLab.Windows.ExportColorSpace.Srgb;
+            var effectiveTiffCompression = effectiveOutputFormat.SupportsTiffCompression() ? tiffCompression : RawLab.Windows.TiffCompression.Deflate;
+            var hasV24OutputOptions = effectiveOutputFormat == ExportFormat.Tiff ||
+                effectiveTiffCompression != RawLab.Windows.TiffCompression.Deflate ||
+                effectiveColorSpace != RawLab.Windows.ExportColorSpace.Srgb;
+            uint schemaVersion = hasV24OutputOptions ? 24u : rawDetailOff ? 23u : hasV22Features ? 22u : hasV14Features ? 20u : curve.HasFreeEndpointX ? 18u : hasV12Features ? 17u : (isRaster ? 5u : 7u);
 
             uint exposureMode = isRaster
                 ? 2u
@@ -1047,7 +1063,10 @@ internal static class ParamsBinaryTlv
                 DefringeGreenHue: (float)settings.Lens.DefringeGreenHue,
                 OutputSharpening: (uint)outputSharpening,
                 LocalMasks: localMasks,
-                SpotHeal: spotHeal);
+                SpotHeal: spotHeal,
+                OutputFormat: checked((uint)effectiveOutputFormat.NativeValue()),
+                TiffCompression: checked((uint)effectiveTiffCompression.NativeValue()),
+                ExportColorSpace: (uint)effectiveColorSpace);
         }
 
         public bool CanPatchFrom(SdrSnapshot previous)
@@ -1066,6 +1085,10 @@ internal static class ParamsBinaryTlv
             fb.AddU32(Tag.X3fMode, X3fMode);
             fb.AddBool(Tag.RasterInput, RasterInput);
             fb.AddU32(Tag.OutputSharpening, OutputSharpening);
+            if (OutputFormat != 0u) fb.AddU32(Tag.OutputFormat, OutputFormat);
+            if (OutputFormat == (uint)Native.OutputTiff || TiffCompression != 0u)
+                fb.AddU32(Tag.TiffCompression, TiffCompression);
+            if (ExportColorSpace != 0u) fb.AddU32(Tag.ExportColorSpace, ExportColorSpace);
 
             if (LookPath == null) fb.AddNull(Tag.LookPath, ValueType.Utf8);
             else fb.AddUtf8(Tag.LookPath, LookPath);
@@ -1188,6 +1211,10 @@ internal static class ParamsBinaryTlv
             if (X3fMode != prev.X3fMode) fb.AddU32(Tag.X3fMode, X3fMode);
             if (RasterInput != prev.RasterInput) fb.AddBool(Tag.RasterInput, RasterInput);
             if (OutputSharpening != prev.OutputSharpening) fb.AddU32(Tag.OutputSharpening, OutputSharpening);
+            if (OutputFormat != prev.OutputFormat) fb.AddU32(Tag.OutputFormat, OutputFormat);
+            if (TiffCompression != prev.TiffCompression || (OutputFormat == (uint)Native.OutputTiff && prev.OutputFormat != (uint)Native.OutputTiff))
+                fb.AddU32(Tag.TiffCompression, TiffCompression);
+            if (ExportColorSpace != prev.ExportColorSpace) fb.AddU32(Tag.ExportColorSpace, ExportColorSpace);
 
             if (!string.Equals(LookPath, prev.LookPath, StringComparison.Ordinal))
             {
@@ -1679,13 +1706,16 @@ internal static class ParamsBinaryTlv
             OutputSharpening outputSharpening,
             string? lutPath,
             bool interactive,
-            Action<int>? statusHandler = null)
+            Action<int>? statusHandler = null,
+            ExportFormat? outputFormat = null,
+            TiffCompression tiffCompression = TiffCompression.Deflate,
+            ExportColorSpace exportColorSpace = ExportColorSpace.Srgb)
         {
             lock (gate)
             {
                 if (settings.OpticalDiffusionJson != null || settings.FilmEmulsionJson != null)
                 {
-                    var analogJson = CanonicalEditRecipe.EncodeState(settings, isRaster, includeDenoise, outputSharpening, lutPath);
+                    var analogJson = CanonicalEditRecipe.EncodeState(settings, isRaster, includeDenoise, outputSharpening, lutPath, outputFormat, tiffCompression, exportColorSpace);
                     var analogStatus = Native.sony2fuji_apply_params_json(session, analogJson);
                     if (statusHandler != null) statusHandler(analogStatus);
                     else Native.Check(analogStatus, session);
@@ -1694,7 +1724,7 @@ internal static class ParamsBinaryTlv
                     committedHdr = null;
                     return;
                 }
-                var next = SdrSnapshot.FromSdr(settings, isRaster, includeDenoise, outputSharpening, lutPath);
+                var next = SdrSnapshot.FromSdr(settings, isRaster, includeDenoise, outputSharpening, lutPath, outputFormat, tiffCompression, exportColorSpace);
                 if (interactive && committedSdr is { } prev && next.CanPatchFrom(prev))
                 {
                     var patch = next.EncodeIncrementalPatch(prev);
@@ -1720,7 +1750,7 @@ internal static class ParamsBinaryTlv
                     return;
                 }
 
-                var editStateJson = CanonicalEditRecipe.EncodeState(settings, isRaster, includeDenoise, outputSharpening, lutPath);
+                var editStateJson = CanonicalEditRecipe.EncodeState(settings, isRaster, includeDenoise, outputSharpening, lutPath, outputFormat, tiffCompression, exportColorSpace);
                 var jsonStatus = Native.sony2fuji_apply_params_json(session, editStateJson);
                 if (statusHandler != null) statusHandler(jsonStatus);
                 else Native.Check(jsonStatus, session);

@@ -27,8 +27,10 @@ import com.rawlab.android.editor.inspection.InspectionNative
 import com.rawlab.android.editor.render.EditorRenderer
 import com.rawlab.android.editor.render.ViewportRenderEngine
 import com.rawlab.android.engine.NativeProcessor
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.OutputSharpening
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.geometry.GeometryRatio
 import com.rawlab.android.looks.DcpImportChoices
 import com.rawlab.android.looks.LUTCompatibility
@@ -976,8 +978,10 @@ class EditorViewModel internal constructor(
     fun returnToExportOptions() = exportHolder.returnToExportOptions()
     fun cancelExport() = exportHolder.cancelExport()
     fun export(destination: Uri?, format: ExportFormat, longEdge: Int? = null,
-        outputSharpening: OutputSharpening = OutputSharpening.OFF) =
-        exportHolder.export(destination, format, longEdge, outputSharpening)
+        outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB) =
+        exportHolder.export(destination, format, longEdge, outputSharpening, tiffCompression, exportColorSpace)
     fun dismissMessage() { mutable.value = mutable.value.copy(message = null) }
 
     fun reloadSnapshots() = snapshotHolder.reload()
@@ -1013,13 +1017,21 @@ class EditorViewModel internal constructor(
         collectionHolder.captureSynchronization(scope, completed)
     fun prepareCollectionExport(skipping: Set<String>, format: ExportFormat, longEdge: Int?, destination: Uri?,
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
-        completed: (CollectionExportReview?) -> Unit) = collectionHolder.prepareExport(skipping, format, longEdge, destination, completed, outputSharpening)
+        tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        completed: (CollectionExportReview?) -> Unit) =
+        collectionHolder.prepareExport(skipping, format, longEdge, destination, completed,
+            outputSharpening, tiffCompression, exportColorSpace)
     fun freezeCollectionExport(review: CollectionExportReview, completed: (Boolean) -> Unit) =
         collectionHolder.freezeExport(review, completed)
     fun cancelCollectionExport() = collectionHolder.cancelExport()
     fun startCollectionExport(skipping: Set<String>, format: ExportFormat, longEdge: Int?, destination: Uri?,
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
-        completed: (Boolean) -> Unit = {}) = collectionHolder.startExport(skipping, format, longEdge, destination, outputSharpening, completed)
+        tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        completed: (Boolean) -> Unit = {}) =
+        collectionHolder.startExport(skipping, format, longEdge, destination,
+            outputSharpening, tiffCompression, exportColorSpace, completed)
 
     fun beginBatch() = batchHolder.beginBatch()
     fun resumeBatch(job: BatchJob) = batchHolder.resumeBatch(job)

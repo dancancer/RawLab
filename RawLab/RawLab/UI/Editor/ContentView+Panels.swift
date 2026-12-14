@@ -86,6 +86,10 @@ extension ContentView {
                             requestSingleExport(.png)
                         }
                         .disabled(!viewModel.hasImage || editorBusy || viewModel.previewRendering || viewModel.previewResizePending || viewModel.previewFailed || !viewModel.isLookAvailable(for: settings))
+                        Button(BatchOutputFormat.tiff.title) {
+                            requestSingleExport(.tiff)
+                        }
+                        .disabled(!viewModel.hasImage || editorBusy || viewModel.previewRendering || viewModel.previewResizePending || viewModel.previewFailed || !viewModel.isLookAvailable(for: settings))
                     }
                     Button(L10n.text("导出渲染型 DNG…")) {
                         requestSingleExport(.renderedDNG)

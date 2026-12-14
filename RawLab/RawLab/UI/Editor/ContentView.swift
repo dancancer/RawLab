@@ -611,19 +611,29 @@ struct ContentView: View {
                 .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $coordinator.showingExportSize) {
+            let format = coordinator.singleExportFormat
+            let showColorSpace = !settings.isHDREditing && format.supportsExportColorSpace
             ExportSizeSheet(longEdge: $coordinator.exportLongEdge,
                             outputSharpening: $coordinator.exportOutputSharpening,
-                            showOutputSharpening: coordinator.singleExportFormat != .renderedDNG,
-                            title: coordinator.singleExportFormat == .renderedDNG ? "导出渲染型 DNG" :
-                                coordinator.singleExportFormat == .hdrHEIF ? coordinator.singleExportFormat.title :
-                                coordinator.singleExportFormat == .png ? BatchOutputFormat.png.title : "保存当前照片") {
+                            tiffCompression: $coordinator.exportTiffCompression,
+                            exportColorSpace: $coordinator.exportColorSpace,
+                            showOutputSharpening: format != .renderedDNG,
+                            showTiffCompression: format == .tiff,
+                            showColorSpace: showColorSpace,
+                            availableColorSpaces: ExportColorSpace.available(isHDR: settings.isHDREditing, format: format),
+                            title: format == .renderedDNG ? "导出渲染型 DNG" :
+                                format == .hdrHEIF ? format.title :
+                                format == .tiff ? "16-bit TIFF" :
+                                format == .png ? BatchOutputFormat.png.title : "保存当前照片") {
                 coordinator.showingExportSize = false
-                if coordinator.singleExportFormat == .renderedDNG {
+                if format == .renderedDNG {
                     exportDNG(longEdge: coordinator.exportLongEdge)
                 } else {
                     exportPhoto(longEdge: coordinator.exportLongEdge,
-                                format: coordinator.singleExportFormat,
-                                outputSharpening: coordinator.exportOutputSharpening)
+                                format: format,
+                                outputSharpening: coordinator.exportOutputSharpening,
+                                tiffCompression: format == .tiff ? coordinator.exportTiffCompression : .deflate,
+                                exportColorSpace: showColorSpace ? coordinator.exportColorSpace : .sRGB)
                 }
             }
         }

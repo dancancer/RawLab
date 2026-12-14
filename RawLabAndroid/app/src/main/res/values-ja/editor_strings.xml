@@ -168,6 +168,10 @@
     <string name="collection_sync_history">"前回の同期履歴"</string>
     <string name="collection_title">"一括編集"</string>
     <string name="color_grading">"カラーグレーディング"</string>
+    <string name="color_space_adobe_rgb">"Adobe RGB (1998)"</string>
+    <string name="color_space_display_p3">"Display P3"</string>
+    <string name="color_space_prophoto_rgb">"ProPhoto RGB"</string>
+    <string name="color_space_srgb">"sRGB"</string>
     <string name="compare_and_reference_view">"比較と参照ビュー"</string>
     <string name="compare_before_and_after">"編集前後を比較"</string>
     <string name="compare_folder_photo">"現在のフォルダ内の写真と比較"</string>
@@ -277,6 +281,7 @@
     <string name="editor_statistics_unavailable">"統計を利用できません"</string>
     <string name="editor_zoom_display">"ズームと表示"</string>
     <string name="empty_hint">"アルバムの RAW を選択するか、システムファイルから読み込みます。"</string>
+    <string name="export_color_space">"色空間"</string>
     <string name="fine_adjustments">"微調整"</string>
     <string name="focus_point_label">"フォーカスポイント"</string>
     <string name="focus_point_not_raw">"フォーカスポイント表示は RAW 写真のみ対応しています"</string>
@@ -346,6 +351,7 @@
     <string name="hdr_sdr_contrast">"SDR ベースのコントラスト"</string>
     <string name="hdr_sdr_exposure">"SDR ベースの露出"</string>
     <string name="hdr_sdr_saturation">"SDR ベースの彩度"</string>
+    <string name="hdr_tiff_unsupported">"HDR モードでは 16-bit TIFF の書き出しに対応していません。"</string>
     <string name="hdr_unsupported">"この HDR 形式または色の記述には対応していません。"</string>
     <string name="hsl_target">"ターゲット調整"</string>
     <string name="hsl_target_active">"ターゲット調整：%1$s"</string>
@@ -668,6 +674,10 @@
     <string name="system_open_unsupported_photo">"対応していない画像ファイル"</string>
     <string name="texture">"テクスチャ"</string>
     <string name="threshold_short">"しきい値"</string>
+    <string name="tiff_compression">"TIFF 圧縮"</string>
+    <string name="tiff_compression_deflate">"デフォルト"</string>
+    <string name="tiff_compression_lzw">"旧版"</string>
+    <string name="tiff_description">"16 ビット可逆圧縮 TIFF · 撮影メタデータ"</string>
     <string name="tool_raw_lens_only">"レンズ補正はRAW写真でのみ使用できます。"</string>
     <string name="tool_select_look_first">"先にルックまたはレシピを選択してください。"</string>
     <string name="tool_unavailable_hdr">"このツールはHDRモードではまだ使用できません。"</string>

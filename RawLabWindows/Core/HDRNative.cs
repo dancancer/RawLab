@@ -385,6 +385,7 @@ internal static class HDRNative
             ExportFormat.Jpeg or ExportFormat.SdrJpeg => OutputJpeg,
             ExportFormat.Png => OutputPng,
             ExportFormat.RenderedDng => OutputDng,
+            ExportFormat.Tiff => throw new InvalidOperationException(Loc.Text("HDR 模式暂不支持 16-bit TIFF 导出。")),
             _ => throw new ArgumentOutOfRangeException(nameof(format))
         };
         var config = new Native.HDRSdrExportConfig {

@@ -168,6 +168,10 @@
     <string name="collection_sync_history">"Historique de la dernière synchronisation"</string>
     <string name="collection_title">"Retouche par lot"</string>
     <string name="color_grading">"Étalonnage des couleurs"</string>
+    <string name="color_space_adobe_rgb">"Adobe RGB (1998)"</string>
+    <string name="color_space_display_p3">"Display P3"</string>
+    <string name="color_space_prophoto_rgb">"ProPhoto RGB"</string>
+    <string name="color_space_srgb">"sRGB"</string>
     <string name="compare_and_reference_view">"Comparaison et vue de référence"</string>
     <string name="compare_before_and_after">"Comparer avant et après"</string>
     <string name="compare_folder_photo">"Comparer avec une photo du dossier"</string>
@@ -277,6 +281,7 @@
     <string name="editor_statistics_unavailable">"Statistiques indisponibles"</string>
     <string name="editor_zoom_display">"Zoom et affichage"</string>
     <string name="empty_hint">"Choisissez un RAW dans un album ou importez-le depuis les fichiers système."</string>
+    <string name="export_color_space">"Espace colorimétrique"</string>
     <string name="fine_adjustments">"Réglages fins"</string>
     <string name="focus_point_label">"Point de mise au point"</string>
     <string name="focus_point_not_raw">"L’affichage du point AF est uniquement pris en charge pour les photos RAW"</string>
@@ -346,6 +351,7 @@
     <string name="hdr_sdr_contrast">"Contraste de la base SDR"</string>
     <string name="hdr_sdr_exposure">"Exposition de la base SDR"</string>
     <string name="hdr_sdr_saturation">"Saturation de la base SDR"</string>
+    <string name="hdr_tiff_unsupported">"L’exportation TIFF 16 bits n’est pas prise en charge en mode HDR."</string>
     <string name="hdr_unsupported">"Ce format HDR ou cette description colorimétrique n’est pas pris en charge."</string>
     <string name="hsl_target">"Réglage ciblé"</string>
     <string name="hsl_target_active">"Réglage ciblé : %1$s"</string>
@@ -668,6 +674,10 @@
     <string name="system_open_unsupported_photo">"Fichier image non pris en charge"</string>
     <string name="texture">"Texture"</string>
     <string name="threshold_short">"Seuil"</string>
+    <string name="tiff_compression">"Compression TIFF"</string>
+    <string name="tiff_compression_deflate">"Par défaut"</string>
+    <string name="tiff_compression_lzw">"Ancien"</string>
+    <string name="tiff_description">"TIFF 16 bits compressé sans perte · métadonnées de prise de vue"</string>
     <string name="tool_raw_lens_only">"La correction de l’objectif est réservée aux photos RAW."</string>
     <string name="tool_select_look_first">"Sélectionnez d’abord un look ou une recette."</string>
     <string name="tool_unavailable_hdr">"Cet outil n’est pas encore disponible en mode HDR."</string>

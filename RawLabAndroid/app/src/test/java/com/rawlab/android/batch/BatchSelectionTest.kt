@@ -371,4 +371,54 @@ class BatchSelectionTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun tiffPreflightRejectsHdrPhotosAndFreezesSdrCompressionAndColorSpace() {
+        val root = Files.createTempDirectory("rawlab-selection-tiff").toFile()
+        try {
+            val batchDir = File(root, "batch").apply { mkdirs() }
+            val sdrFile = File(root, "sdr.dng").apply { writeBytes(ByteArray(32) { 1 }) }
+            val hdrFile = File(root, "hdr.dng").apply { writeBytes(ByteArray(32) { 2 }) }
+            val sdrPhoto = BatchTarget(PhotoIdentity("sdr"), sdrFile, "sdr.dng", inputKind = PhotoInputKind.RAW)
+            val hdrPhoto = BatchTarget(PhotoIdentity("hdr"), hdrFile, "hdr.dng", inputKind = PhotoInputKind.RAW, sourceIsHDR = true)
+            val store = EditStore(File(root, "edits"))
+            store.save(hdrPhoto.identity, EditSettings().withHDRMode(true, false, cameraRaw = true))
+
+            val exporter = BatchSelectionExport(
+                directory = batchDir,
+                readRecord = store::readState,
+                resolveLook = { null },
+            )
+            val mixedReview = exporter.prepare(
+                selection = BatchSelectionState().append(listOf(sdrPhoto, hdrPhoto)),
+                skipping = emptySet(),
+                format = ExportFormat.TIFF,
+                longEdge = 2048,
+                destination = null,
+                outputSharpening = OutputSharpening.OFF,
+                tiffCompression = com.rawlab.android.format.TiffCompression.LZW,
+                exportColorSpace = com.rawlab.android.format.ExportColorSpace.PROPHOTO_RGB,
+            ) {}
+            assertFalse(mixedReview.ready)
+            assertNull(mixedReview.rows[0].error)
+            assertEquals("16-bit TIFF export is not supported in HDR mode", mixedReview.rows[1].error)
+
+            val sdrSelection = BatchSelectionState().append(listOf(sdrPhoto))
+            val sdrReview = exporter.prepare(
+                selection = sdrSelection,
+                skipping = emptySet(),
+                format = ExportFormat.TIFF,
+                longEdge = 2048,
+                destination = null,
+                outputSharpening = OutputSharpening.OFF,
+                tiffCompression = com.rawlab.android.format.TiffCompression.LZW,
+                exportColorSpace = com.rawlab.android.format.ExportColorSpace.PROPHOTO_RGB,
+            ) {}
+            assertTrue(sdrReview.ready)
+            val job = exporter.freeze(sdrSelection, sdrReview) {}
+            val frozen = job.rows.single().target.frozen!!
+            assertEquals(ExportFormat.TIFF, frozen.outputFormat)
+            assertEquals(com.rawlab.android.format.TiffCompression.LZW, frozen.tiffCompression)
+            assertEquals(com.rawlab.android.format.ExportColorSpace.PROPHOTO_RGB, frozen.exportColorSpace)
+        } finally { root.deleteRecursively() }
+    }
+
 }

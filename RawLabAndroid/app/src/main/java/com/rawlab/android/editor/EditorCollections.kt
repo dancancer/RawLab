@@ -4,7 +4,9 @@ import com.rawlab.android.engine.requireAsset
 
 import android.net.Uri
 import com.rawlab.android.batch.*
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.photo.PhotoStorage
 import com.rawlab.android.photo.SystemPhotoStorageFull
@@ -147,7 +149,9 @@ internal class EditorCollections(private val storage: PhotoStorage, parentScope:
     }
     fun prepare(skipping: Set<String>, format: ExportFormat, longEdge: Int?, destination: Uri?,
         completed: (CollectionExportReview?) -> Unit,
-        outputSharpening: com.rawlab.android.format.OutputSharpening = com.rawlab.android.format.OutputSharpening.OFF) {
+        outputSharpening: com.rawlab.android.format.OutputSharpening = com.rawlab.android.format.OutputSharpening.OFF,
+        tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB) {
         if (mutable.value.busy) { completed(null); return }
         val selection = mutable.value
         mutable.update { it.copy(busy = true, error = null) }
@@ -155,7 +159,8 @@ internal class EditorCollections(private val storage: PhotoStorage, parentScope:
             val review = try {
                 prepareCollectionReview(awaitPendingEdits, captureActiveValidation) { validateActive ->
                     withContext(Dispatchers.IO) { synchronized(storage) {
-                        exporter.prepare(selection, skipping, format, longEdge, destination?.toString(), outputSharpening, validateActive)
+                        exporter.prepare(selection, skipping, format, longEdge, destination?.toString(),
+                            outputSharpening, tiffCompression, exportColorSpace, validateActive)
                     } }
                 }
             } catch (error: Exception) { failure(error.message); null }
@@ -192,6 +197,7 @@ data class CollectionExportFlow(val preparing: Boolean = false, val freezing: Bo
 internal fun collectionMessage(message: String): String {
     val resource = when (message) {
         "Invalid output size" -> com.rawlab.android.R.string.output_size_error
+        "16-bit TIFF export is not supported in HDR mode" -> com.rawlab.android.R.string.hdr_tiff_unsupported
         "Photo look is unavailable" -> com.rawlab.android.R.string.collection_look_unavailable
         "Photo look changed" -> com.rawlab.android.R.string.collection_look_changed
         "Review the selected photos again" -> com.rawlab.android.R.string.collection_selection_changed

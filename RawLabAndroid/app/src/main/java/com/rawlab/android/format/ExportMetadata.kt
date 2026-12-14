@@ -36,8 +36,16 @@ internal object ExportMetadata {
         TAG_GPS_DIFFERENTIAL, TAG_GPS_H_POSITIONING_ERROR,
     )
 
-    fun preserve(input: File, output: File, allowUnreadableSource: Boolean = false) {
+    fun preserve(
+        input: File,
+        output: File,
+        allowUnreadableSource: Boolean = false,
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+    ) {
         require(input.canonicalPath != output.canonicalPath)
+        if (PhotoFiles.isTiffOutput(output.name)) {
+            return
+        }
         val source = try { ExifInterface(input) } catch (error: java.io.IOException) {
             if (!allowUnreadableSource) throw error
             null
@@ -60,7 +68,7 @@ internal object ExportMetadata {
         destination.setAttribute(TAG_IMAGE_LENGTH, bounds.outHeight.toString())
         destination.setAttribute(TAG_PIXEL_X_DIMENSION, bounds.outWidth.toString())
         destination.setAttribute(TAG_PIXEL_Y_DIMENSION, bounds.outHeight.toString())
-        destination.setAttribute(TAG_COLOR_SPACE, "1")
+        destination.setAttribute(TAG_COLOR_SPACE, exportColorSpace.exifColorSpaceTag)
         destination.setAttribute(TAG_SOFTWARE, "RawLab")
         destination.saveAttributes()
     }
