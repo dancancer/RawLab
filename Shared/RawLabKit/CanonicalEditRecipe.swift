@@ -47,6 +47,9 @@ public enum CanonicalEditRecipe {
         public var chromaDenoise: Int
         public var rawNoiseReduction: Int
         public var outputSharpening: OutputSharpening
+        public var outputFormat: ExportFormat?
+        public var tiffCompression: TiffCompression
+        public var exportColorSpace: ExportColorSpace
         public var cameraCalibration: CameraCalibrationSettings
         public var pointColor: PointColorSettings
         public var selectiveColor: SelectiveColorSettings
@@ -81,6 +84,9 @@ public enum CanonicalEditRecipe {
             chromaDenoise: Int = 0,
             rawNoiseReduction: Int = 0,
             outputSharpening: OutputSharpening = .off,
+            outputFormat: ExportFormat? = nil,
+            tiffCompression: TiffCompression = .deflate,
+            exportColorSpace: ExportColorSpace = .sRGB,
             cameraCalibration: CameraCalibrationSettings = .init(),
             pointColor: PointColorSettings = .init(),
             selectiveColor: SelectiveColorSettings = .init(),
@@ -113,6 +119,9 @@ public enum CanonicalEditRecipe {
             self.chromaDenoise = chromaDenoise
             self.rawNoiseReduction = rawNoiseReduction
             self.outputSharpening = outputSharpening
+            self.outputFormat = outputFormat
+            self.tiffCompression = tiffCompression
+            self.exportColorSpace = exportColorSpace
             self.cameraCalibration = cameraCalibration
             self.pointColor = pointColor
             self.selectiveColor = selectiveColor
@@ -147,7 +156,23 @@ public enum CanonicalEditRecipe {
             processing.version == 4 && !rawDetail && !isRaster
         }
 
-        /// 只有 v4 普通 RAW 且配置有效（dcp_file 需提供路径）时才发送 edits.input_profile（schema 25）。
+        public var hasV24OutputOptions: Bool {
+            outputFormat == .tiff || tiffCompression != .deflate || exportColorSpace != .sRGB
+        }
+
+        fileprivate var outputPayload: OutputPayload? {
+            guard outputSharpening != .off || hasV24OutputOptions else { return nil }
+            return OutputPayload(
+                path: nil,
+                format: outputFormat?.rawValue,
+                size: nil,
+                outputSharpening: outputSharpening == .off ? nil : outputSharpening.rawValue,
+                tiffCompression: (outputFormat == .tiff || tiffCompression != .deflate) ? tiffCompression.rawValue : nil,
+                colorSpace: exportColorSpace != .sRGB ? exportColorSpace.rawValue : nil
+            )
+        }
+
+        /// 只有 v4 RAW 且配置有效（dcp_file 需提供路径）时才发送 edits.input_profile（schema 25）。
         public var sendsInputProfile: Bool {
             guard !isRaster, processing.version == 4, let ip = inputProfile, ip.isValid else {
                 return false
@@ -216,7 +241,7 @@ public enum CanonicalEditRecipe {
         }
         let hasV12Features = state.toneCurve.hasV2Extensions || state.colorGrading.hasV2Extensions ||
             state.outputSharpening != .off || rasterRelativeActive
-        let schemaVersion = state.sendsInputProfile ? 25 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7)))))
+        let schemaVersion = state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7))))))
         let effectiveX3fMode: String? = state.isRaster ? nil : (state.sendsInputProfile ? X3fMode.legacy.rawValue : state.x3fMode.rawValue)
         let inputProfilePayload = state.sendsInputProfile ? state.inputProfile.map { InputProfilePayload($0, path: state.inputProfilePath) } : nil
 
@@ -296,12 +321,7 @@ public enum CanonicalEditRecipe {
                 spotHeal: state.spotHeal.isEmpty ? nil : state.spotHeal,
                 inputProfile: inputProfilePayload
             ),
-            output: state.outputSharpening == .off ? nil : .init(
-                path: nil,
-                format: nil,
-                size: nil,
-                outputSharpening: state.outputSharpening.rawValue
-            )
+            output: state.outputPayload
         )
         if state.sendsRawDetailOff { payload.rawDetail = "off" }
 
@@ -371,19 +391,23 @@ public enum CanonicalEditRecipe {
         let type: String
     }
 
-    private struct OutputPayload: Encodable {
+    fileprivate struct OutputPayload: Encodable {
         let path: String?
         let format: String?
         let size: SizePayload?
         let outputSharpening: String?
+        let tiffCompression: String?
+        let colorSpace: String?
 
         enum CodingKeys: String, CodingKey {
             case path, format, size
             case outputSharpening = "output_sharpening"
+            case tiffCompression = "tiff_compression"
+            case colorSpace = "color_space"
         }
     }
 
-    private struct SizePayload: Encodable {
+    fileprivate struct SizePayload: Encodable {
         let mode: String
     }
 
@@ -995,7 +1019,7 @@ public enum CanonicalEditRecipe {
         let sessionInputProfilePayload = state.sendsInputProfile ? state.inputProfile.map { InputProfilePayload($0, path: state.inputProfilePath) } : nil
         let sessionX3fMode: String? = state.isRaster ? nil : (state.sendsInputProfile ? X3fMode.legacy.rawValue : state.x3fMode.rawValue)
         var payload = Payload(
-            schemaVersion: state.sendsInputProfile ? 25 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17)))),
+            schemaVersion: state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17))))),
             x3fMode: sessionX3fMode,
             processing: .init(family: "rawlab", version: state.processing.version, quality: state.processing.quality),
             input: .init(path: nil, type: state.isRaster ? "raster" : "raw"),
@@ -1072,12 +1096,7 @@ public enum CanonicalEditRecipe {
                 spotHeal: state.spotHeal.isEmpty ? nil : state.spotHeal,
                 inputProfile: sessionInputProfilePayload
             ),
-            output: state.outputSharpening == .off ? nil : .init(
-                path: nil,
-                format: nil,
-                size: nil,
-                outputSharpening: state.outputSharpening.rawValue
-            )
+            output: state.outputPayload
         )
         if state.sendsRawDetailOff { payload.rawDetail = "off" }
 
@@ -1277,6 +1296,9 @@ public extension Adjustments {
         isRaster: Bool = false,
         includeDenoise: Bool = true,
         outputSharpening: OutputSharpening = .off,
+        outputFormat: ExportFormat? = nil,
+        tiffCompression: TiffCompression = .deflate,
+        exportColorSpace: ExportColorSpace = .sRGB,
         inputProfilePath: String? = nil,
         includeInputProfile: Bool = true
     ) -> CanonicalEditRecipe.State {
@@ -1310,6 +1332,9 @@ public extension Adjustments {
             chromaDenoise: chromaMode,
             rawNoiseReduction: legacyLevel,
             outputSharpening: outputSharpening,
+            outputFormat: outputFormat,
+            tiffCompression: tiffCompression,
+            exportColorSpace: exportColorSpace,
             cameraCalibration: renderCalibrationSettings,
             pointColor: pointColorSettings,
             selectiveColor: renderSelectiveColorSettings,
@@ -1329,16 +1354,24 @@ public extension Adjustments {
         isRaster: Bool = false,
         includeDenoise: Bool = true,
         outputSharpening: OutputSharpening = .off,
+        outputFormat: ExportFormat? = nil,
+        tiffCompression: TiffCompression = .deflate,
+        exportColorSpace: ExportColorSpace = .sRGB,
         inputProfilePath: String? = nil,
         includeInputProfile: Bool = true
     ) throws -> String {
-        try CanonicalEditRecipe.encode(canonicalEditState(
-            isRaster: isRaster,
-            includeDenoise: includeDenoise,
-            outputSharpening: outputSharpening,
-            inputProfilePath: inputProfilePath,
-            includeInputProfile: includeInputProfile
-        ))
+        try CanonicalEditRecipe.encode(
+            canonicalEditState(
+                isRaster: isRaster,
+                includeDenoise: includeDenoise,
+                outputSharpening: outputSharpening,
+                outputFormat: outputFormat,
+                tiffCompression: tiffCompression,
+                exportColorSpace: exportColorSpace,
+                inputProfilePath: inputProfilePath,
+                includeInputProfile: includeInputProfile
+            )
+        )
     }
 
     func sdrSessionStateJSON(
@@ -1348,6 +1381,9 @@ public extension Adjustments {
         aiDenoiseBlend: Double? = nil,
         aiDenoiseMode: AIDenoiseMode? = nil,
         outputSharpening: OutputSharpening = .off,
+        outputFormat: ExportFormat? = nil,
+        tiffCompression: TiffCompression = .deflate,
+        exportColorSpace: ExportColorSpace = .sRGB,
         inputProfilePath: String? = nil,
         includeInputProfile: Bool = true
     ) throws -> String {
@@ -1355,6 +1391,9 @@ public extension Adjustments {
             isRaster: isRaster,
             includeDenoise: includeDenoise,
             outputSharpening: outputSharpening,
+            outputFormat: outputFormat,
+            tiffCompression: tiffCompression,
+            exportColorSpace: exportColorSpace,
             inputProfilePath: inputProfilePath,
             includeInputProfile: includeInputProfile
         )

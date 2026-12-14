@@ -51,6 +51,8 @@ struct MacCollectionExportReview {
     let format: ExportFormat
     let longEdge: Int?
     var outputSharpening: OutputSharpening = .off
+    var tiffCompression: TiffCompression = .deflate
+    var exportColorSpace: ExportColorSpace = .sRGB
     let directory: URL
     var adaptiveJPEG = false
     var snapshots: [Snapshot] { rows.compactMap(\.snapshot) }
@@ -72,6 +74,8 @@ struct MacCollectionExportPreparation {
     let format: ExportFormat
     let longEdge: Int?
     var outputSharpening: OutputSharpening = .off
+    var tiffCompression: TiffCompression = .deflate
+    var exportColorSpace: ExportColorSpace = .sRGB
     let directory: URL
     var adaptiveJPEG = false
     var probeHDRSource: HDRSourceInfo.Probe = { try HDRSourceInfo.probe($0, onSDRFallback: $1) }
@@ -90,6 +94,9 @@ struct MacCollectionExportPreparation {
                 if !adaptiveJPEG && format.requiresHDR && !value.settings.isHDREditing {
                     throw RenderError.failed(format.hdrRequiredMessage)
                 }
+                if !adaptiveJPEG && format == .tiff && value.settings.isHDREditing {
+                    throw RenderError.failed(L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。"))
+                }
                 return .init(id: id, url: photo.url, hasDraft: false, skipped: false, snapshot: value, error: nil)
             } catch {
                 return .init(id: id, url: photo.url, hasDraft: draft, skipped: false, snapshot: nil, error: error)
@@ -98,6 +105,8 @@ struct MacCollectionExportPreparation {
         return MacCollectionExportReview(selection: selection, skipped: skipped, rows: rows,
             format: format, longEdge: longEdge,
             outputSharpening: (!adaptiveJPEG && format == .renderedDNG) ? .off : outputSharpening,
+            tiffCompression: (!adaptiveJPEG && format == .tiff) ? tiffCompression : .deflate,
+            exportColorSpace: (!adaptiveJPEG && format.supportsExportColorSpace) ? exportColorSpace : .sRGB,
             directory: directory, adaptiveJPEG: adaptiveJPEG)
     }
 
@@ -198,9 +207,15 @@ struct MacCollectionExportFreeze {
         let effectiveFormat = review.adaptiveJPEG ? .jpeg : review.format
         let effectiveSharpening: OutputSharpening? = (effectiveFormat == .renderedDNG || review.outputSharpening == .off)
             ? nil : review.outputSharpening
+        let effectiveCompression: TiffCompression? = effectiveFormat == .tiff
+            ? (review.tiffCompression == .deflate ? nil : review.tiffCompression) : nil
+        let effectiveColorSpace: ExportColorSpace? = (!review.adaptiveJPEG && effectiveFormat.supportsExportColorSpace && review.exportColorSpace != .sRGB)
+            ? review.exportColorSpace : nil
         job.format = effectiveFormat
         job.longEdge = review.longEdge
         job.outputSharpening = effectiveSharpening
+        job.tiffCompression = effectiveCompression
+        job.exportColorSpace = effectiveColorSpace
         job.outputDirectory = review.directory
         var ownedLooks = [URL]()
         do {
@@ -219,7 +234,9 @@ struct MacCollectionExportFreeze {
                     lookSHA256: snapshot.lookSHA256, lookName: snapshot.lookName,
                     outputFormat: itemFormat,
                     longEdge: review.longEdge,
-                    outputSharpening: itemFormat == .renderedDNG ? nil : effectiveSharpening)
+                    outputSharpening: itemFormat == .renderedDNG ? nil : effectiveSharpening,
+                    tiffCompression: itemFormat == .tiff ? effectiveCompression : nil,
+                    exportColorSpace: itemFormat.supportsExportColorSpace ? effectiveColorSpace : nil)
                 try item.frozen!.verifyLook(); job.items.append(item)
             }
             try validate()

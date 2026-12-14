@@ -43,6 +43,8 @@ private enum RFB1Tag: UInt16 {
     case outputLongEdge = 0x0009
     case outputSharpening = 0x000A
     case rawDetail = 0x000B
+    case tiffCompression = 0x000C
+    case exportColorSpace = 0x000D
     case inputProfileSource = 0x000E
     case inputProfilePath = 0x000F
     case inputProfileSha256 = 0x0010
@@ -325,6 +327,8 @@ public struct RFB1Snapshot: Equatable {
     public var jpegQuality: UInt32
     public var outputLongEdge: UInt32
     public var outputSharpening: UInt32
+    public var tiffCompression: UInt32 = 0
+    public var exportColorSpace: UInt32 = 0
 
     public var lookPath: String?
     public var lookStrength: Float
@@ -480,6 +484,9 @@ public struct RFB1Snapshot: Equatable {
         includeDenoise: Bool = true,
         aiDenoiseBlend: Double? = nil,
         outputSharpening: OutputSharpening = .off,
+        outputFormat: ExportFormat? = nil,
+        tiffCompression: TiffCompression = .deflate,
+        exportColorSpace: ExportColorSpace = .sRGB,
         inputProfilePath: String? = nil,
         includeInputProfile: Bool = true
     ) throws -> RFB1Snapshot {
@@ -487,6 +494,9 @@ public struct RFB1Snapshot: Equatable {
             isRaster: isRaster,
             includeDenoise: includeDenoise,
             outputSharpening: outputSharpening,
+            outputFormat: outputFormat,
+            tiffCompression: tiffCompression,
+            exportColorSpace: exportColorSpace,
             inputProfilePath: inputProfilePath,
             includeInputProfile: includeInputProfile
         )
@@ -566,7 +576,15 @@ public struct RFB1Snapshot: Equatable {
             effectiveBlend = nil
         }
 
-        let schemaVer: UInt32 = state.sendsInputProfile ? 25 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17)))
+        let schemaVer: UInt32 = state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17))))
+        let outputFormatCode: UInt32 = {
+            switch outputFormat {
+            case .png: return 1
+            case .renderedDNG: return 4
+            case .tiff: return 5
+            default: return 0
+            }
+        }()
         let ipActive = state.sendsInputProfile
         let ip = ipActive ? state.inputProfile : nil
         let ipSource: UInt32 = {
@@ -609,10 +627,12 @@ public struct RFB1Snapshot: Equatable {
             inputPath: "",
             rasterInput: isRaster,
             outputPath: "",
-            outputFormat: 0,
+            outputFormat: outputFormatCode,
             jpegQuality: 95,
             outputLongEdge: 0,
             outputSharpening: sharpeningCode,
+            tiffCompression: tiffCompression.coreCode,
+            exportColorSpace: exportColorSpace.coreCode,
             lookPath: (lutPath?.isEmpty == false) ? lutPath : nil,
             lookStrength: lutPath == nil ? 0 : normalize0(settings.clampedLUTStrength),
             masterRecipeActive: hasMaster,
@@ -802,6 +822,8 @@ public struct RFB1Snapshot: Equatable {
             jpegQuality: 95,
             outputLongEdge: 0,
             outputSharpening: sharpeningCode,
+            tiffCompression: 0,
+            exportColorSpace: 0,
             lookPath: (lookAsset?.isEmpty == false) ? lookAsset : nil,
             lookStrength: version >= 7 ? normalize0(Float(settings.lookSettings.strength)) : 1.0,
             masterRecipeActive: false,
@@ -937,6 +959,12 @@ public enum RFB1ParamEncoder {
         b.addU32(.jpegQuality, s.jpegQuality)
         b.addU32(.outputLongEdge, s.outputLongEdge)
         b.addU32(.outputSharpening, s.outputSharpening)
+        if s.mode == .sdr && (s.outputFormat == 5 || s.tiffCompression != 0) {
+            b.addU32(.tiffCompression, s.tiffCompression)
+        }
+        if s.mode == .sdr && s.exportColorSpace != 0 {
+            b.addU32(.exportColorSpace, s.exportColorSpace)
+        }
 
         b.addOptUtf8(.lookPath, s.lookPath)
         b.addF32(.lookStrength, s.lookStrength)
@@ -1131,6 +1159,17 @@ public enum RFB1ParamEncoder {
         if prev.jpegQuality != next.jpegQuality { b.addU32(.jpegQuality, next.jpegQuality) }
         if prev.outputLongEdge != next.outputLongEdge { b.addU32(.outputLongEdge, next.outputLongEdge) }
         if prev.outputSharpening != next.outputSharpening { b.addU32(.outputSharpening, next.outputSharpening) }
+        if next.mode == .sdr {
+            let prevSendsTiff = prev.mode == .sdr && (prev.outputFormat == 5 || prev.tiffCompression != 0)
+            let nextSendsTiff = next.outputFormat == 5 || next.tiffCompression != 0
+            if (nextSendsTiff && (!prevSendsTiff || prev.tiffCompression != next.tiffCompression))
+                || (prevSendsTiff && !nextSendsTiff) {
+                b.addU32(.tiffCompression, next.tiffCompression)
+            }
+            if prev.exportColorSpace != next.exportColorSpace {
+                b.addU32(.exportColorSpace, next.exportColorSpace)
+            }
+        }
 
         if prev.lookPath != next.lookPath { b.addOptUtf8(.lookPath, next.lookPath) }
         if prev.lookStrength != next.lookStrength { b.addF32(.lookStrength, next.lookStrength) }

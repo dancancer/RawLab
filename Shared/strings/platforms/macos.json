@@ -113,6 +113,10 @@
       "formats": [],
       "source": "16-bit PNG"
     },
+    "16-bit TIFF": {
+      "formats": [],
+      "source": "16-bit TIFF"
+    },
     "16:9": {
       "formats": [],
       "source": "16:9"
@@ -198,6 +202,10 @@
     "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。": {
       "formats": [],
       "source": "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。"
+    },
+    "Adobe RGB (1998)": {
+      "formats": [],
+      "source": "Adobe RGB (1998)"
     },
     "Adobe 点颜色编码格式不兼容，已忽略。": {
       "formats": [],
@@ -289,6 +297,10 @@
       "formats": [],
       "source": "DNG 已生成，但任务记录未更新，请先核对保存结果。"
     },
+    "Display P3": {
+      "formats": [],
+      "source": "Display P3"
+    },
     "E-6 反转": {
       "formats": [],
       "source": "E-6 反转"
@@ -366,6 +378,10 @@
     "HDR 模式不支持局部蒙版或污点修复，请取消选择后再试。": {
       "formats": [],
       "source": "HDR 模式不支持局部蒙版或污点修复，请取消选择后再试。"
+    },
+    "HDR 模式暂不支持 16-bit TIFF 导出。": {
+      "formats": [],
+      "source": "HDR 模式暂不支持 16-bit TIFF 导出。"
     },
     "HDR 模式暂不支持局部蒙版。": {
       "formats": [],
@@ -471,6 +487,10 @@
       "formats": [],
       "source": "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。"
     },
+    "ProPhoto RGB": {
+      "formats": [],
+      "source": "ProPhoto RGB"
+    },
     "RAW 照片": {
       "formats": [],
       "source": "RAW 照片"
@@ -533,6 +553,10 @@
       "formats": [],
       "source": "SDR 底图饱和度"
     },
+    "TIFF 压缩": {
+      "formats": [],
+      "source": "TIFF 压缩"
+    },
     "Vision3 电影卷": {
       "formats": [],
       "source": "Vision3 电影卷"
@@ -566,6 +590,10 @@
     "XMP 文件超过 16 MiB 安全大小限制。": {
       "formats": [],
       "source": "XMP 文件超过 16 MiB 安全大小限制。"
+    },
+    "sRGB": {
+      "formats": [],
+      "source": "sRGB"
     },
     "“%@”包含 %@ 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。": {
       "formats": [
@@ -1961,6 +1989,10 @@
     "导出 16 位 PNG…": {
       "formats": [],
       "source": "导出 16 位 PNG…"
+    },
+    "导出 16 位 TIFF…": {
+      "formats": [],
+      "source": "导出 16 位 TIFF…"
     },
     "导出 HDR HEIF…": {
       "formats": [],
@@ -3418,6 +3450,10 @@
     "日系青空 · 高调日光": {
       "formats": [],
       "source": "日系青空 · 高调日光"
+    },
+    "旧版": {
+      "formats": [],
+      "source": "旧版"
     },
     "旧版 FBDD": {
       "formats": [],
@@ -5220,6 +5256,10 @@
       "formats": [],
       "source": "色彩密度"
     },
+    "色彩空间": {
+      "formats": [],
+      "source": "色彩空间"
+    },
     "色彩降噪": {
       "formats": [],
       "source": "色彩降噪"
@@ -6537,6 +6577,14 @@
       "formats": [],
       "source": "黑色 (K)"
     },
+    "默认": {
+      "formats": [],
+      "source": "默认"
+    },
+    "默认使用 Deflate (ZIP) 无损压缩；旧版使用 LZW 压缩以兼容旧软件。": {
+      "formats": [],
+      "source": "默认使用 Deflate (ZIP) 无损压缩；旧版使用 LZW 压缩以兼容旧软件。"
+    },
     "默认值：%@；范围：%@ 至 %@；步进：%@。": {
       "formats": [
         "%@",
@@ -6625,6 +6673,14 @@
       "ja": "HDR モードでは部分マスクとスポット修復はサポートされていません。選択を解除して再試行してください。",
       "zh-Hans": "HDR 模式不支持局部蒙版或污点修复，请取消选择后再试。"
     },
+    "HDR 模式暂不支持 16-bit TIFF 导出。": {
+      "de": "Der 16-Bit-TIFF-Export wird im HDR-Modus nicht unterstützt.",
+      "en": "16-bit TIFF export is not supported in HDR mode.",
+      "es": "La exportación a TIFF de 16 bits no es compatible en modo HDR.",
+      "fr": "L’exportation TIFF 16 bits n’est pas prise en charge en mode HDR.",
+      "ja": "HDR モードでは 16-bit TIFF の書き出しに対応していません。",
+      "zh-Hans": "HDR 模式暂不支持 16-bit TIFF 导出。"
+    },
     "HDR 模式暂不支持局部蒙版。": {
       "de": "Lokale Masken sind im HDR-Modus nicht verfügbar.",
       "en": "Local masks are unavailable in HDR mode.",
@@ -6696,6 +6752,14 @@
       "fr": "Licence hors ligne RawLab Analog",
       "ja": "RawLab Analog オフラインライセンス",
       "zh-Hans": "RawLab Analog 离线授权"
+    },
+    "TIFF 压缩": {
+      "de": "TIFF-Komprimierung",
+      "en": "TIFF Compression",
+      "es": "Compresión TIFF",
+      "fr": "Compression TIFF",
+      "ja": "TIFF 圧縮",
+      "zh-Hans": "TIFF 压缩"
     },
     "{0} · 大师配方": {
       "de": "{0} · Master-Rezept",
@@ -7080,6 +7144,14 @@
       "fr": "Exporter en PNG 16 bits…",
       "ja": "16-bit PNG を書き出す…",
       "zh-Hans": "导出 16 位 PNG…"
+    },
+    "导出 16 位 TIFF…": {
+      "de": "16-Bit-TIFF exportieren…",
+      "en": "Export 16-bit TIFF…",
+      "es": "Exportar TIFF de 16 bits…",
+      "fr": "Exporter en TIFF 16 bits…",
+      "ja": "16-bit TIFF を書き出す…",
+      "zh-Hans": "导出 16 位 TIFF…"
     },
     "导出 HDR HEIF…": {
       "de": "HDR-HEIF exportieren…",
@@ -8025,6 +8097,14 @@
       "ja": "自動マスク（エッジ検出）",
       "zh-Hans": "自动蒙版（边缘感知）"
     },
+    "色彩空间": {
+      "de": "Farbraum",
+      "en": "Color Space",
+      "es": "Espacio de color",
+      "fr": "Espace colorimétrique",
+      "ja": "色空間",
+      "zh-Hans": "色彩空间"
+    },
     "色相、饱和度和明度": {
       "de": "Farbton, Sättigung und Helligkeit",
       "en": "Hue, saturation, and lightness",
@@ -8320,6 +8400,14 @@
       "fr": "Niveau de noir {0}",
       "ja": "黒レベル {0}",
       "zh-Hans": "黑位 {0}"
+    },
+    "默认使用 Deflate (ZIP) 无损压缩；旧版使用 LZW 压缩以兼容旧软件。": {
+      "de": "Standard nutzt verlustfreies Deflate (ZIP); Legacy nutzt LZW für ältere Software.",
+      "en": "Default uses lossless Deflate (ZIP); Legacy uses LZW compression for older apps.",
+      "es": "Predeterminado usa Deflate (ZIP) sin pérdida; Heredado usa compresión LZW para software antiguo.",
+      "fr": "Par défaut utilise Deflate (ZIP) sans perte ; Ancien utilise LZW pour les logiciels plus anciens.",
+      "ja": "デフォルトは可逆の Deflate (ZIP)、旧版は旧ソフト互換の LZW 圧縮を使用します。",
+      "zh-Hans": "默认使用 Deflate (ZIP) 无损压缩；旧版使用 LZW 压缩以兼容旧软件。"
     }
   }
 }

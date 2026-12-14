@@ -18,6 +18,7 @@
 "120 中画幅" = "120-Mittelformat";
 "135 胶片" = "135-Kleinbild";
 "16-bit PNG" = "16-Bit-PNG";
+"16-bit TIFF" = "16-Bit-TIFF";
 "16:9" = "16:9";
 "1:1" = "1:1";
 "3:2" = "3:2";
@@ -39,6 +40,7 @@
 "AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。" = "KI-Entrauschen erfordert eine Apple-Silicon-GPU und macOS 14.4 oder neuer.";
 "AI 降噪（实验）" = "KI-Entrauschen (experimentell)";
 "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。" = "Adobe Enhanced Profile wird in einen LUT-Look auf Basis der neutralen RawLab-Entwicklung (sRGB) konvertiert. Die Ergebnisse können von Camera Raw / Lightroom abweichen.";
+"Adobe RGB (1998)" = "Adobe RGB (1998)";
 "Adobe 点颜色编码格式不兼容，已忽略。" = "Das Adobe-Punktfarben-Format ist nicht kompatibel und wurde übersprungen.";
 "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。" = "Adobe-Kameraprofile verwenden eine proprietäre Entwicklung und werden von RawLab nicht abgebildet.";
 "Agent 配方不支持 AI 降噪，请先关闭 AI 降噪。" = "Agent-Rezepte unterstützen keine KI-Entrauschung. Deaktivieren Sie diese zuerst.";
@@ -61,6 +63,7 @@
 "DNG 只能保存到文件" = "DNG kann nur in Dateien gespeichert werden";
 "DNG 已执行内嵌 Stage3 处理，未叠加校正" = "Eingebettete DNG-Stage-3-Verarbeitung bereits angewendet; zusätzliche Korrektur übersprungen";
 "DNG 已生成，但任务记录未更新，请先核对保存结果。" = "DNG erstellt, aber der Auftragsdatensatz wurde nicht aktualisiert. Prüfen Sie zuerst die gespeicherte Datei.";
+"Display P3" = "Display P3";
 "E-6 反转" = "E-6 Diafilm";
 "E-6 彩色反转片" = "E-6 Farb-Diafilm";
 "Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。" = "Zusätzliche Reglerparameter (crs:Parameters) im Enhanced Profile werden nicht in die eigenständige LUT eingebacken.";
@@ -80,6 +83,7 @@
 "HDR 处理失败（%@）。" = "HDR-Verarbeitung fehlgeschlagen (%@).";
 "HDR 显示不可用，当前显示 SDR。" = "HDR-Anzeige nicht verfügbar. SDR wird angezeigt.";
 "HDR 模式不支持局部蒙版或污点修复，请取消选择后再试。" = "Lokale Masken und Bereichsreparatur werden im HDR-Modus nicht unterstützt. Deaktiviere sie und versuche es erneut.";
+"HDR 模式暂不支持 16-bit TIFF 导出。" = "Der 16-Bit-TIFF-Export wird im HDR-Modus nicht unterstützt.";
 "HDR 模式暂不支持局部蒙版。" = "Lokale Masken sind im HDR-Modus nicht verfügbar.";
 "HDR 模式暂不支持局部蒙版与污点修复" = "Lokale Masken und Bereichsreparatur sind im HDR-Modus nicht verfügbar.";
 "HDR 模式暂不支持局部蒙版或污点修复。" = "Lokale Masken und Bereichsreparatur sind im HDR-Modus nicht verfügbar.";
@@ -105,6 +109,7 @@
 "PNG · 16-bit…" = "PNG · 16 Bit…";
 "Pro 已激活" = "Pro aktiviert";
 "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。" = "Pro-Voreinstellungen bieten Echtzeit-Vollbildvorschau; für den Export ist eine RawLab Analog Pro-Lizenz erforderlich.";
+"ProPhoto RGB" = "ProPhoto RGB";
 "RAW 照片" = "RAW-Foto";
 "RAW 细节优化" = "RAW-Detailoptimierung";
 "RAW 降噪" = "RAW-Rauschreduzierung";
@@ -120,6 +125,7 @@
 "SDR 底图对比度" = "Kontrast der SDR-Basis";
 "SDR 底图曝光" = "Belichtung der SDR-Basis";
 "SDR 底图饱和度" = "Sättigung der SDR-Basis";
+"TIFF 压缩" = "TIFF-Komprimierung";
 "Vision3 电影卷" = "Vision3 Kinofilm";
 "X3F 显影" = "X3F-Entwicklung";
 "XMP 文件包含不受支持的 DTD 或实体声明，出于安全考虑已拒绝导入。" = "Die XMP-Datei enthält eine nicht unterstützte DTD- oder Entitätsdeklaration und wurde aus Sicherheitsgründen abgelehnt.";
@@ -128,6 +134,7 @@
 "XMP 文件结构嵌套或节点数量超出安全限制。" = "Die XMP-Datei überschreitet die zulässige Verschachtelungstiefe oder Knotenanzahl.";
 "XMP 文件超出安全限制。" = "Die XMP-Datei überschreitet die Sicherheitsgrenzwerte.";
 "XMP 文件超过 16 MiB 安全大小限制。" = "Die XMP-Datei überschreitet das Größenlimit von 16 MiB.";
+"sRGB" = "sRGB";
 "“%@”包含 %@ 项可映射的调色参数（crs:*），但不含 RGBTable 或 LookTable。你可以将其导入「我的预设」，导入后与原文件完全脱离。" = "„%@“ enthält %@ übertragbare Entwicklungsparameter (crs:*), aber keine RGBTable oder LookTable. Sie können es vollständig getrennt von der Originaldatei in „Meine Presets“ importieren.";
 "一键云端上传" = "In die Cloud hochladen";
 "三分网格" = "Drittelraster";
@@ -465,6 +472,7 @@
 "导出" = "Exportieren";
 "导出 %@ 张" = "Fotos exportieren (%@)";
 "导出 16 位 PNG…" = "16-Bit-PNG exportieren…";
+"导出 16 位 TIFF…" = "16-Bit-TIFF exportieren…";
 "导出 HDR HEIF…" = "HDR-HEIF exportieren…";
 "导出 HDR JPEG…" = "HDR-JPEG exportieren…";
 "导出 JPEG…" = "JPEG exportieren…";
@@ -807,6 +815,7 @@
 "日志体积超出云端单次上限，请使用「保存到设备」导出诊断包。" = "Das Protokoll überschreitet das Größenlimit für den Cloud-Upload. Verwenden Sie „Auf Gerät speichern“.";
 "日系通透水光肌，空气感透明青蓝，暗部大面积展开与柔润高光" = "Japanisch leuchtende Haut, luftiges transparentes Blaucyan, offene Schatten und weiche Lichter";
 "日系青空 · 高调日光" = "Japanischer blauer Himmel · High-Key-Tageslicht";
+"旧版" = "Legacy";
 "旧版 FBDD" = "Älteres FBDD";
 "旧版处理流程（PV2003 / PV2010）参数不支持映射。" = "Parameter älterer Prozessversionen (PV2003 / PV2010) werden nicht unterstützt.";
 "旧版色度降噪" = "Ältere Chroma-Rauschreduzierung";
@@ -1245,6 +1254,7 @@
 "色度降噪" = "Reduzierung des Chroma-Rauschens";
 "色彩" = "Farbe";
 "色彩密度" = "Farbdichte";
+"色彩空间" = "Farbraum";
 "色彩降噪" = "Chrominanz-Rauschreduzierung";
 "色板" = "Farbfeld";
 "色温" = "Temperatur";
@@ -1565,6 +1575,8 @@
 "黑白银盐" = "S/W-Silberfilm";
 "黑色" = "Schwarztöne";
 "黑色 (K)" = "Schwarz (K)";
+"默认" = "Standard";
+"默认使用 Deflate (ZIP) 无损压缩；旧版使用 LZW 压缩以兼容旧软件。" = "Standard nutzt verlustfreies Deflate (ZIP); Legacy nutzt LZW für ältere Software.";
 "默认值：%@；范围：%@ 至 %@；步进：%@。" = "Standard: %@; Bereich: %@ bis %@; Schrittweite: %@.";
 "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。" = "Standardmäßig deaktiviert. Aktivieren Sie diese Option zur Fehlerreproduktion und speichern Sie das Diagnosepaket anschließend auf dem Gerät oder laden Sie es hoch.";
 "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。" = "Standardmäßig vollständig offline. Künftige Vorschläge in natürlicher Sprache und eigene API-Schlüssel werden hier konfiguriert, ohne Originalfotos hochzuladen.";

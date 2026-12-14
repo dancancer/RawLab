@@ -9,6 +9,7 @@ extension BatchOutputFormat {
         switch self {
         case .jpeg: return .sdrJPEG
         case .png: return .sdrPNG
+        case .tiff: return nil
         case .hdrJPEG: return .hdrJPEG
         case .hdrHEIF: return .hdrHEIF
         case .renderedDNG: return nil
