@@ -390,8 +390,9 @@ MetalContext& metalContext() {
             }
             NSString* source = [NSString stringWithUTF8String:kShaderSource.c_str()];
             NSError* error = nil;
+            MTLCompileOptions* coreOptions = sony2fuji::createSafeMetalCompileOptions(true);
             auto coreLoaded = sony2fuji::loadMetalLibraryForName(
-                context.device, "photo_core", source, nil, &error);
+                context.device, "photo_core", source, coreOptions, &error);
             if (!coreLoaded.library) {
                 NSLog(@"RawLab core Metal compilation failed: %@", error);
                 return;
