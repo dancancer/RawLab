@@ -20,7 +20,7 @@ class RecipeArguments(Arguments):
         min_length=1,
         description=(
             "Absolute path to an existing recipe JSON file in a version advertised by the capabilities tool "
-            "(up to SDR v22, with v21 reserved, including calibration, point_color, selective_color, bw, texture, grain presets, halation, bloom, sharpen_v2, defringe, local_masks, spot_heal)"
+            "(up to SDR v22, including calibration, point_color, selective_color, bw, texture, grain presets, halation, bloom, sharpen_v2, defringe, local_masks, spot_heal; optical_diffusion and film_emulsion from v21)"
         ),
     )
 
@@ -125,7 +125,7 @@ class SavePresetArguments(Arguments):
         json_schema_extra={"x_v014_transfer_fields": list(_V014_TRANSFER_FIELDS)},
     )
     is_raw: bool | None = Field(default=None, description="Whether source adjustments came from a RAW image (defaults to false for HDR presets, true for SDR)")
-    processing_version: int = Field(default=3, ge=1, le=3, description="RawLab SDR processing version (1..3)")
+    processing_version: int = Field(default=3, ge=1, le=4, description="RawLab SDR processing version of the source (1..4)")
     overwrite: bool = Field(default=False, description="Allow overwriting an existing preset with the same normalized name")
     recipe_context: dict[str, Any] | None = Field(default=None, description="Optional recipe context {id, strength, settings_version}")
     hdr_processing_version: int | None = Field(default=None, ge=1, le=10, description="Optional HDR processing version when saving an HDR preset (1..10)")
@@ -145,7 +145,9 @@ class SyncPhotoEditArguments(Arguments):
             "photo_effects (including grain_tone_curve, grain_format_preset), "
             "lens_correction (including defringe_purple_amount/hue, defringe_green_amount/hue), "
             "master_recipe_settings_version (2, 3, 4, or 5; defaults to 5 for new/switched master recipes and preserves existing version on same-recipe incremental updates), and "
-            "v0.16.0 SDR v22 keys: local_masks ({layers: [...] }) and spot_heal ({items: [...] })."
+            "v0.16.0 SDR v22 keys: local_masks ({layers: [...] }) and spot_heal ({items: [...] }). "
+            "processing_version is 1..4 (macOS and Windows desktop stores); raw_detail ('on'|'off', default 'on') "
+            "applies to RAW photos at processing_version 4 only and is reset to 'on' when the version moves away from 4."
         ),
         json_schema_extra={
             "x_v014_adjustment_keys": list(_V014_ADJUSTMENT_KEYS),
@@ -156,10 +158,68 @@ class SyncPhotoEditArguments(Arguments):
     master_recipe_id: str | None = Field(default=None, description="Optional MasterRecipe ID (e.g. hamada_daylight_v2)")
 
 
+_SNAPSHOT_PLATFORMS = Literal["canonical", "macos", "ios", "windows", "android"]
+
+
+class ListEditSnapshotsArguments(Arguments):
+    photo_key: str = Field(min_length=1, description="Absolute path/photo key within an allowed read root")
+    rendition: Literal["sdr", "hdr", ""] = Field(default="", description="Optional rendition filter: 'sdr', 'hdr', or '' for both")
+    platform: _SNAPSHOT_PLATFORMS | None = Field(default=None, description="Optional target store platform override")
+
+
+class GetEditSnapshotArguments(Arguments):
+    snapshot_id: str = Field(min_length=1, description="Canonical lowercase UUIDv4 snapshot_id")
+    platform: _SNAPSHOT_PLATFORMS | None = Field(default=None, description="Optional target store platform override")
+
+
+class CreateEditSnapshotArguments(Arguments):
+    photo_key: str = Field(min_length=1, description="Absolute path/photo key within an allowed read root")
+    rendition: Literal["sdr", "hdr"] = Field(description="Snapshot rendition: 'sdr' or 'hdr'")
+    name: str = Field(min_length=1, description="User-visible snapshot name (trimmed and normalized to NFC)")
+    payload: dict[str, Any] = Field(min_length=1, description="Canonical V2, Apple PhotoEditState, or Windows SavedEdit payload object")
+    schema_version: int = Field(default=23, ge=1, le=25, description="Edit/Transfer schema version (1..25)")
+    snapshot_id: str | None = Field(default=None, description="Optional lowercase UUIDv4 snapshot_id")
+    platform: _SNAPSHOT_PLATFORMS | None = Field(default=None, description="Optional target store platform override")
+
+
+class ProbeCameraInputProfileArguments(Arguments):
+    dcp_path: str = Field(min_length=1, description="Absolute path to a .dcp file within an allowed read root")
+    raw_path: str | None = Field(default=None, description="Optional absolute path to a RAW file within an allowed read root for camera compatibility check")
+
+
+class ListDngEmbeddedProfilesArguments(Arguments):
+    dng_path: str = Field(min_length=1, description="Absolute path to a DNG file within an allowed read root")
+
+
+class RenameEditSnapshotArguments(Arguments):
+    snapshot_id: str = Field(min_length=1, description="Canonical lowercase UUIDv4 snapshot_id")
+    name: str = Field(min_length=1, description="New user-visible snapshot name (trimmed and normalized to NFC)")
+    platform: _SNAPSHOT_PLATFORMS | None = Field(default=None, description="Optional target store platform override")
+
+
+class DeleteEditSnapshotArguments(Arguments):
+    snapshot_id: str = Field(min_length=1, description="Canonical lowercase UUIDv4 snapshot_id")
+    platform: _SNAPSHOT_PLATFORMS | None = Field(default=None, description="Optional target store platform override")
+
+
+class InspectXmpArguments(Arguments):
+    xmp_path: str = Field(min_length=1, description="Absolute path to a read-only Adobe .xmp preset or enhanced profile within an allowed read root")
+    output_look_path: str | None = Field(default=None, description="Optional .cube output path when converting an Enhanced Profile (RGBTable/LookTable)")
+    overwrite: bool = Field(default=False, description="Allow overwriting output_look_path if it already exists")
+
+
+class ImportXmpPresetArguments(Arguments):
+    xmp_path: str = Field(min_length=1, description="Absolute path to a read-only Adobe parametric .xmp preset within an allowed read root")
+    name: str | None = Field(default=None, description="Optional preset name override (defaults to XMP name or filename stem)")
+    is_raw: bool | None = Field(default=None, description="Optional RAW target override (defaults to inspected preset_payload.source.is_raw)")
+    processing_version: int | None = Field(default=None, ge=1, le=4, description="Optional desktop processing version (1..4; defaults to inspected preset_payload.source.processing_version = 3)")
+    overwrite: bool = Field(default=False, description="Allow overwriting an existing preset of the same name")
+
+
 READ_ONLY_TOOL_SPECS = {
     "capabilities": (Arguments, "capabilities", "Read negotiated capabilities of the configured RawLab CLI."),
-    "validate_recipe": (RecipeArguments, "validate_recipe", "Validate a recipe (including SDR v22; v21 reserved) and return its normalized CLI representation."),
-    "image_info": (InfoArguments, "info", "Read image metadata without rendering or modifying the image."),
+    "validate_recipe": (RecipeArguments, "validate_recipe", "Validate a recipe (up to SDR v25, including camera input_profile, 16-bit TIFF output, wide-gamut export color_space, raw_detail, local_masks/spot_heal, and Analog fields) and return its normalized CLI representation."),
+    "image_info": (InfoArguments, "info", "Read image metadata (including RAW focus_point coordinates and availability status) without rendering or modifying the image."),
     "render_preview": (PreviewArguments, "preview", "Render a recipe preview into a new file without overwriting an existing output."),
     "export_photo": (RecipeArguments, "export", "Export a recipe into its output path without overwriting an existing output."),
     "diagnose_image": (
@@ -170,6 +230,21 @@ READ_ONLY_TOOL_SPECS = {
         "selective_color, bw.mixer, and lens defringe) on an image or recipe without writing output files.",
     ),
     "list_catalog_looks": (CatalogLooksArguments, "list_catalog_looks", "List bundled Master Recipes, Fuji F-Log2, SDR, and HDR looks from the RawLab catalog."),
+    "inspect_xmp": (
+        InspectXmpArguments,
+        "import_xmp",
+        "Inspect a read-only Adobe .xmp preset or Enhanced Profile (with optional .cube export for RGBTable/LookTable) without writing sidecar files.",
+    ),
+    "probe_camera_input_profile": (
+        ProbeCameraInputProfileArguments,
+        "probe_input_profile",
+        "Probe and validate a standalone .dcp camera input profile (and optionally check camera/source compatibility against a RAW file).",
+    ),
+    "list_dng_embedded_profiles": (
+        ListDngEmbeddedProfilesArguments,
+        "list_dng_profiles",
+        "List embedded camera input profiles (IFD0 and ExtraCameraProfiles tag 50933) inside a DNG file.",
+    ),
 }
 
 GUI_SYNC_TOOL_SPECS = {
@@ -183,6 +258,36 @@ GUI_SYNC_TOOL_SPECS = {
         "sync_photo_edit",
         "Persist non-destructive SDR edits (including v0.14.0 blocks, v0.16.0 v22 local_masks/spot_heal, and explicit null/default resets while preserving hdr/aiDenoise/lutID and unknown fields) "
         "to desktop Edits/edits.json inside --data-dir (requires --enable-gui-sync).",
+    ),
+    "list_edit_snapshots": (
+        ListEditSnapshotsArguments,
+        "snapshots_list",
+        "List named edit snapshots (and any quarantined corrupt rows) for a photo inside --data-dir (requires --enable-gui-sync).",
+    ),
+    "get_edit_snapshot": (
+        GetEditSnapshotArguments,
+        "snapshots_get",
+        "Fetch a single named edit snapshot by snapshot_id from Edits/edits.db inside --data-dir (requires --enable-gui-sync).",
+    ),
+    "create_edit_snapshot": (
+        CreateEditSnapshotArguments,
+        "snapshots_create",
+        "Create a named SDR or HDR edit snapshot in Edits/edits.db inside --data-dir (requires --enable-gui-sync).",
+    ),
+    "rename_edit_snapshot": (
+        RenameEditSnapshotArguments,
+        "snapshots_rename",
+        "Rename an existing healthy named edit snapshot inside --data-dir (requires --enable-gui-sync).",
+    ),
+    "delete_edit_snapshot": (
+        DeleteEditSnapshotArguments,
+        "snapshots_delete",
+        "Delete an edit snapshot (healthy or quarantined) by snapshot_id inside --data-dir (requires --enable-gui-sync).",
+    ),
+    "import_xmp_preset": (
+        ImportXmpPresetArguments,
+        "import_xmp_preset",
+        "Import mapped parametric adjustments from an Adobe .xmp preset into Presets/presets.json inside --data-dir without writing sidecars (requires --enable-gui-sync).",
     ),
 }
 

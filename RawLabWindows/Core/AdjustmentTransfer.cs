@@ -179,8 +179,10 @@ public sealed record AdjustmentTransferContext(string Identifier,bool IsRaw,
     IReadOnlySet<string>? AvailableLookIDs=null,int DefaultExposureMode=1,bool HasUncommittedDraft=false,Action<LensSettings>? ValidateLens=null,
     (double Temperature,double Tint)? CameraWhiteBalance=null, bool IsProRAW=false, bool SupportsCameraHDR=false,
     Action<Adjustments>? ValidateHDRCamera=null,Action<AdjustmentTransferNotice>? OnTransferNotice=null,
-    string? HdrLooksDirectory = null)
+    string? HdrLooksDirectory = null, bool? AnalogAvailable = null)
 {
+    // null 表示按运行时引擎可用性；测试可显式注入。
+    internal bool AnalogEnabled => AnalogAvailable ?? AnalogBridge.IsAvailable;
     internal bool SupportsHDRCameraDevelopment => IsRaw && SupportsCameraHDR && !IsProRAW;
 }
 
@@ -191,7 +193,10 @@ public static class AdjustmentTransfer
         var live = AdjustmentTransferValues.Values(snapshot, context);
         var saved = AdjustmentTransferValues.Values(committed, context);
         if (!snapshot.Identity.SameFile(committed.Identity) || snapshot.Settings.Processing != committed.Settings.Processing ||
+            snapshot.Settings.EffectiveRawDetail != committed.Settings.EffectiveRawDetail ||
+            snapshot.Settings.EffectiveInputProfile != committed.Settings.EffectiveInputProfile ||
             snapshot.Settings.HDR != committed.Settings.HDR || snapshot.Settings.AIDenoiseEnabled != committed.Settings.AIDenoiseEnabled ||
+            snapshot.Settings.AIDenoiseMode != committed.Settings.AIDenoiseMode ||
             snapshot.Settings.HDRCameraAIEnabled != committed.Settings.HDRCameraAIEnabled ||
             snapshot.Settings.MasterRecipeSettingsVersion != committed.Settings.MasterRecipeSettingsVersion ||
             live.Count != saved.Count || live.Any(pair => !saved.TryGetValue(pair.Key, out var value) || !Same(pair.Value, value)))
@@ -205,6 +210,11 @@ public static class AdjustmentTransfer
         return s.MasterRecipeID is {} id ? new(id,s.Values[(int)Parameter.Strength],s.MasterRecipeSettingsVersion) : null;
     }
     public static AdjustmentPayload Capture(AdjustmentScope scope,SavedEdit edit,AdjustmentTransferContext context)
+    {
+        var payload = CaptureCore(scope, edit, context);
+        return context.AnalogEnabled ? payload : payload.WithoutAnalog();
+    }
+    private static AdjustmentPayload CaptureCore(AdjustmentScope scope,SavedEdit edit,AdjustmentTransferContext context)
     {
         if(context.HasUncommittedDraft) throw new AdjustmentTransferException(AdjustmentFailure.Draft);
         if (edit.Settings.HDR is { Mode: HDRMode.Hdr })
@@ -279,6 +289,8 @@ public static class AdjustmentTransfer
     }
     public static SavedEdit Prepare(AdjustmentPayload payload,SavedEdit target,AdjustmentTransferContext context)
     {
+        // 没有引擎时不套用 Analog 字段，目标照片上已有的值保持不动。
+        if(!context.AnalogEnabled) payload=payload.WithoutAnalog();
         try { return PrepareChecked(payload,target,context); }
         catch(AdjustmentTransferException) {throw;}
         catch(Exception error) when(error is ArgumentException or System.IO.InvalidDataException) {

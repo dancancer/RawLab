@@ -15,30 +15,39 @@ internal static class EditedPhotoPreviewKey
         PrepareState(store.ReadState(path));
     internal static PhotoEditState ReadState(EditStore store, OriginalIdentity identity) =>
         PrepareState(store.ReadState(identity));
-    internal static bool IsEdited(PhotoEditState state) => state.Edit is {} edit &&
-        EditorAdjustmentRules.IsModified(new(EditorResetKind.All), edit);
+    // 角标与编辑器“已修改”一致：无引擎时不计 Analog；持久化不经过这里，不过滤。
+    internal static bool IsEdited(PhotoEditState state, bool? analogAvailable = null) => state.Edit is {} edit &&
+        EditorAdjustmentRules.IsModified(new(EditorResetKind.All), edit, analogAvailable);
 
     internal static string Create(PhotoEditState state, string? look, int edge = Edge, int aiBackend = 2, string aiDevice = "", string? rendererVersion = null,
-        string? hdrLookDirectory = null, string? hdrCameraProfileDirectory = null, string? aiModelDirectory = null)
+        string? hdrLookDirectory = null, string? hdrCameraProfileDirectory = null, string? aiModelDirectory = null, bool? analogAvailable = null, string? cameraInputProfileDirectory = null)
     {
         if (state.Edit == null) throw new AdjustmentOperationExpiredException();
-        var resources = ResourceFingerprint(state.Edit.Settings, look, FileDigestCache.Shared, aiBackend, aiDevice, hdrLookDirectory, hdrCameraProfileDirectory, aiModelDirectory);
+        var resources = ResourceFingerprint(state.Edit.Settings, look, FileDigestCache.Shared, aiBackend, aiDevice, hdrLookDirectory, hdrCameraProfileDirectory, aiModelDirectory, cameraInputProfileDirectory);
+        var renderer = rendererVersion ?? typeof(EditedPhotoPreviewKey).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "development";
+        // 只有设置里有已启用的 Analog 时，引擎可用性才影响出图，才进键；其他照片的键保持不变。
+        if (HasEnabledAnalog(state.Edit.Settings))
+            return Digest(JsonSerializer.SerializeToUtf8Bytes(new { Schema = 1, Renderer = renderer, Source = state.Identity,
+                Adjustments = state.Edit, Resources = resources, Edge = edge, AnalogAvailable = analogAvailable ?? AnalogBridge.IsAvailable }));
         return Digest(JsonSerializer.SerializeToUtf8Bytes(new { Schema = 1,
-            Renderer = rendererVersion ?? typeof(EditedPhotoPreviewKey).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "development",
+            Renderer = renderer,
             Source = state.Identity,
             Adjustments = state.Edit, Resources = resources, Edge = edge }));
     }
+    private static bool HasEnabledAnalog(AdjustmentSnapshot settings) =>
+        (settings.OpticalDiffusion != null && OpticalDiffusionSettings.FromJson(settings.OpticalDiffusion).Enabled) ||
+        (settings.FilmEmulsion != null && FilmEmulsionSettings.FromJson(settings.FilmEmulsion).Enabled);
 
     internal static string ResourceFingerprint(AdjustmentSnapshot settings, string? look, int aiBackend = 2, string aiDevice = "",
-        string? hdrLookDirectory = null, string? hdrCameraProfileDirectory = null, string? aiModelDirectory = null) =>
-        ResourceFingerprint(settings, look, FileDigestCache.Shared, aiBackend, aiDevice, hdrLookDirectory, hdrCameraProfileDirectory, aiModelDirectory);
+        string? hdrLookDirectory = null, string? hdrCameraProfileDirectory = null, string? aiModelDirectory = null, string? cameraInputProfileDirectory = null) =>
+        ResourceFingerprint(settings, look, FileDigestCache.Shared, aiBackend, aiDevice, hdrLookDirectory, hdrCameraProfileDirectory, aiModelDirectory, cameraInputProfileDirectory);
 
     internal static string ResourceFingerprint(AdjustmentSnapshot settings, string? look, FileDigestCache digestCache, int aiBackend = 2, string aiDevice = "",
-        string? hdrLookDirectory = null, string? hdrCameraProfileDirectory = null, string? aiModelDirectory = null)
+        string? hdrLookDirectory = null, string? hdrCameraProfileDirectory = null, string? aiModelDirectory = null, string? cameraInputProfileDirectory = null)
     {
         if (settings.HDR is { Mode: HDRMode.Hdr } hdr && !hdr.LookSettings.AssetIsAvailable(hdrLookDirectory, digestCache))
             throw new FileNotFoundException(Loc.Text("外观不可用。"));
-        var fingerprints = ResourcePaths(settings, look, hdrLookDirectory, hdrCameraProfileDirectory, aiModelDirectory).Select(path => {
+        var fingerprints = ResourcePaths(settings, look, hdrLookDirectory, hdrCameraProfileDirectory, aiModelDirectory, cameraInputProfileDirectory).Select(path => {
             var (identity, sha256) = digestCache.GetDigest(path);
             return new { Identity = identity, SHA256 = sha256 };
         }).ToArray();
@@ -46,12 +55,21 @@ internal static class EditedPhotoPreviewKey
             Backend = settings.ActiveAIDenoise ? aiBackend : 0, Device = settings.ActiveAIDenoise ? aiDevice : "" }));
     }
     internal static IEnumerable<string> ResourcePaths(AdjustmentSnapshot settings, string? look,
-        string? hdrLookDirectory = null, string? hdrCameraProfileDirectory = null, string? aiModelDirectory = null)
+        string? hdrLookDirectory = null, string? hdrCameraProfileDirectory = null, string? aiModelDirectory = null, string? cameraInputProfileDirectory = null)
     {
         if (settings.HDR is { Mode: HDRMode.Hdr } hdr) {
             if (hdr.LookSettings.AssetPath(hdrLookDirectory) is {} hdrLook) yield return hdrLook;
             if (hdr.CameraDevelopment?.CameraProfile is {} profile) yield return profile.AssetPathFor(hdrCameraProfileDirectory);
-        } else if (look != null) yield return look;
+        } else {
+            if (look != null) yield return look;
+            if (settings.EffectiveInputProfile is { IsDcpFile: true } inputProfile &&
+                CameraInputProfileSettings.IsValidLowerHexSha256(inputProfile.Sha256))
+            {
+                yield return CameraInputProfileStore.AssetPath(
+                    inputProfile.Sha256!,
+                    cameraInputProfileDirectory ?? AppPaths.Default.CameraInputProfilesDirectory);
+            }
+        }
         if (settings.ActiveAIDenoise) {
             var resolved = aiModelDirectory ?? AIModelPackageStore.ResolveDefaultModelDirectory() ?? AIModelPackageStore.BundledModelDirectory;
             yield return Path.Combine(resolved, "manifest.json");

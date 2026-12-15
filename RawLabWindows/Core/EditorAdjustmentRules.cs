@@ -107,18 +107,19 @@ public static class EditorAdjustmentRules
         EditorAdjustmentTool.Saturation => Parameter.Saturation, EditorAdjustmentTool.Sharpening => Parameter.Sharpening,
         _ => throw new ArgumentOutOfRangeException(nameof(tool))
     };
-    public static bool IsModified(EditorResetScope scope, SavedEdit edit)
+    public static bool IsModified(EditorResetScope scope, SavedEdit edit, bool? analogAvailable = null)
     {
         Validate(scope, edit);
         if (edit.Settings.HDR is { Mode: HDRMode.Hdr }) return ResetHDR(scope, edit.Settings) != edit.Settings;
-        return !SameScope(scope, edit, Defaults(edit));
+        return !SameScope(scope, edit, Defaults(edit), analogAvailable ?? AnalogBridge.IsAvailable);
     }
     private static bool RequiresConfirmationFor(EditorResetScope scope, int materializedCount = 0) =>
         scope.Kind is EditorResetKind.All or EditorResetKind.AllHsl or EditorResetKind.AllGrading or EditorResetKind.Group ||
         scope.Kind == EditorResetKind.Tool && scope.Tool is (EditorAdjustmentTool.Hsl or EditorAdjustmentTool.ColorGrading) ||
         materializedCount > 0;
-    public static EditorResetCandidate PrepareReset(EditorResetScope scope, SavedEdit edit)
+    public static EditorResetCandidate PrepareReset(EditorResetScope scope, SavedEdit edit, bool? analogAvailable = null)
     {
+        var analog = analogAvailable ?? AnalogBridge.IsAvailable;
         try { Validate(scope, edit); }
         catch (Exception error) when (error is ArgumentException or System.IO.InvalidDataException or NullReferenceException) {
             return new(EditorResetStatus.Invalid, Reason: error.Message);
@@ -133,7 +134,7 @@ public static class EditorAdjustmentRules
         if (edit.Settings.MasterRecipeID is {} recipe && MasterRecipe.Find(recipe) == null)
             return new(EditorResetStatus.Blocked, Reason: "Unknown master recipe.");
         var defaults = Defaults(edit);
-        if (SameScope(scope, edit, defaults)) return new(EditorResetStatus.NoChange);
+        if (SameScope(scope, edit, defaults, analog)) return new(EditorResetStatus.NoChange);
         var source = edit.Settings.Normalized().Copy();
         var candidate = source.Copy();
         var look = edit.Look;
@@ -163,9 +164,14 @@ public static class EditorAdjustmentRules
                 detached = true;
             }
             if (detached || scope.Kind != EditorResetKind.Tool) candidate.Values[(int)Parameter.Strength] = 1;
+            if (scope.Kind != EditorResetKind.Tool) {
+                candidate = candidate with { OpticalDiffusion = null, FilmEmulsion = null };
+            }
             look = null;
         }
         else candidate = ResetGroup(scope.Group, candidate, defaults.Settings);
+        // 没有引擎时 Analog 数据对用户不可见，任何复位都原样保留已存的这两个块。
+        if (!analog) candidate = candidate with { OpticalDiffusion = edit.Settings.OpticalDiffusion, FilmEmulsion = edit.Settings.FilmEmulsion };
         var result = new SavedEdit(edit.Identity, candidate, look);
         try { Validate(scope, result); }
         catch (Exception error) when (error is ArgumentException or System.IO.InvalidDataException) {
@@ -203,12 +209,25 @@ public static class EditorAdjustmentRules
             RequiresConfirmationFor(scope, materialized.Count),
             detached ? "Recipe values and white balance are materialized as independent adjustments." : null, materialized);
     }
+    public static bool ShowsProcessingVersionPicker(bool isRawSource, bool isX3fSource, Adjustments settings, bool isCameraRawHDR = false) =>
+        isRawSource && !isX3fSource && (!settings.IsHDREditing || isCameraRawHDR);
+    public static bool ShowsRawDetailToggle(bool isRawSource, bool isX3fSource, Adjustments settings, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>
+        isRawSource && !isX3fSource && sourceSupportsRawDetail && settings.Processing == ProcessingIdentity.V4 && (!settings.IsHDREditing || isCameraRawHDR);
+    public static bool CanToggleRawDetail(bool isRawSource, bool isX3fSource, Adjustments settings, bool locked, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>
+        ShowsRawDetailToggle(isRawSource, isX3fSource, settings, sourceSupportsRawDetail, isCameraRawHDR) && !settings.ActiveAIDenoise && !locked;
+    public static bool ShowsCameraInputProfileSection(bool isRawSource, bool isX3fSource, Adjustments settings) =>
+        isRawSource && !isX3fSource && !settings.IsHDREditing && settings.Processing == ProcessingIdentity.V4;
+    public static bool CanEditCameraInputProfile(bool isRawSource, bool isX3fSource, Adjustments settings, bool locked) =>
+        ShowsCameraInputProfileSection(isRawSource, isX3fSource, settings) && !locked;
+
     private static readonly Parameter[] LightParameters = [Parameter.Exposure, Parameter.Contrast, Parameter.Highlights, Parameter.Shadows, Parameter.ToneCurve];
     private static readonly Parameter[] ColorParameters = [Parameter.Temperature, Parameter.Tint, Parameter.Saturation];
     private static SavedEdit Defaults(SavedEdit edit)
     {
         var state = new Adjustments {
             Processing = edit.Settings.Processing,
+            RawDetail = edit.Settings.EffectiveRawDetail,
+            InputProfile = edit.Settings.EffectiveInputProfile,
             X3fMode = edit.Settings.X3fMode,
             HDR = edit.Settings.HDR,
             HDRCameraAIEnabled = edit.Settings.HDRCameraAIEnabled,
@@ -234,7 +253,7 @@ public static class EditorAdjustmentRules
                 CameraCalibration = null, PointColor = null, SelectiveColor = null, BwMixer = null,
                 AsShotTemperature = defaults.AsShotTemperature, AsShotTint = defaults.AsShotTint },
             EditorAdjustmentGroup.Effects => value with { Effects = defaults.Effects, Atmosphere = null, FilmOptics = null },
-            EditorAdjustmentGroup.Detail => value with { Denoise = defaults.Denoise, DisplayChromaDenoise = defaults.DisplayChromaDenoise, AIDenoiseEnabled = false, AIDenoiseBlend = null, SharpenV2 = null },
+            EditorAdjustmentGroup.Detail => value with { Denoise = defaults.Denoise, DisplayChromaDenoise = defaults.DisplayChromaDenoise, AIDenoiseEnabled = false, AIDenoiseBlend = null, AIDenoiseMode = null, SharpenV2 = null },
             EditorAdjustmentGroup.Geometry => value with { Geometry = defaults.Geometry, Lens = defaults.Lens },
             _ => value
         };
@@ -274,7 +293,7 @@ public static class EditorAdjustmentRules
             case EditorAdjustmentTool.Bloom:
                 var resetBloom = (value.FilmOptics ?? new()).ResetBloom();
                 return value with { FilmOptics = resetBloom.IsDefault ? null : resetBloom };
-            case EditorAdjustmentTool.Denoise: return value with { Denoise = defaults.Denoise, DisplayChromaDenoise = defaults.DisplayChromaDenoise, AIDenoiseEnabled = false, AIDenoiseBlend = null };
+            case EditorAdjustmentTool.Denoise: return value with { Denoise = defaults.Denoise, DisplayChromaDenoise = defaults.DisplayChromaDenoise, AIDenoiseEnabled = false, AIDenoiseBlend = null, AIDenoiseMode = null };
             case EditorAdjustmentTool.Sharpening:
                 value.Values[(int)Parameter.Sharpening] = defaults.Values[(int)Parameter.Sharpening];
                 return value with { SharpenV2 = null };
@@ -296,8 +315,10 @@ public static class EditorAdjustmentRules
         PhotoEffectParameter.GrainRoughness => effects with { GrainRoughness = 50 },
         _ => throw new ArgumentOutOfRangeException(nameof(parameter))
     };
-    private static bool SameScope(EditorResetScope scope, SavedEdit value, SavedEdit defaults)
+    private static bool SameScope(EditorResetScope scope, SavedEdit value, SavedEdit defaults, bool analogAvailable)
     {
+        // 没有引擎的开源构建不展示 Analog，即使这两个块非默认也不让任何范围亮起“已修改”。
+        if (!analogAvailable) value = value with { Settings = value.Settings with { OpticalDiffusion = null, FilmEmulsion = null } };
         value = value with { Settings = value.Settings.Normalized() };
         if (value.Settings.HDR is { Mode: HDRMode.Hdr }) return ResetHDR(scope, value.Settings) == value.Settings;
         if (PhotoInput.IsRaster(value.Identity.Path)) {
@@ -328,7 +349,7 @@ public static class EditorAdjustmentRules
             if (scope.Tool == EditorAdjustmentTool.MasterRecipe) return value.Settings.MasterRecipeID == null;
             return value.Settings.SameAs(ResetTool(scope.Tool, value.Settings.Copy(), defaults.Settings));
         }
-        if (scope.Group == EditorAdjustmentGroup.Looks) return value.Look == null && value.Settings.MasterRecipeID == null && value.Settings.Values[0] == 1;
+        if (scope.Group == EditorAdjustmentGroup.Looks) return value.Look == null && value.Settings.MasterRecipeID == null && value.Settings.Values[0] == 1 && value.Settings.OpticalDiffusion == null && value.Settings.FilmEmulsion == null;
         // 配方 tint 是相对偏移，默认 0；不能与相机绝对 tint 比较。
         var groupDefaults = defaults.Settings.Copy();
         if (scope.Group == EditorAdjustmentGroup.Color && value.Settings.MasterRecipeID != null) groupDefaults.Values[(int)Parameter.Tint] = 0;
@@ -343,7 +364,7 @@ public static class EditorAdjustmentRules
     internal static bool ClearsMigrationReceipt(EditorResetScope scope) => scope.Kind == EditorResetKind.All;
 
     private static AdjustmentSnapshot ResetHDR(EditorResetScope scope, AdjustmentSnapshot settings) =>
-        settings with { HDR = ResetHDR(scope, settings.HDR!), HDRCameraAIEnabled = settings.HDRCameraAIEnabled && !ResetsAI(scope) };
+        settings with { HDR = ResetHDR(scope, settings.HDR!), HDRCameraAIEnabled = settings.HDRCameraAIEnabled && !ResetsAI(scope), AIDenoiseMode = ResetsAI(scope) ? null : settings.AIDenoiseMode };
 
     private static HDRSettings ResetHDR(EditorResetScope scope, HDRSettings value)
     {
@@ -433,7 +454,7 @@ public static class EditorAdjustmentRules
             x.Shadows == y.Shadows && x.Saturation == y.Saturation && x.ToneCurve == y.ToneCurve && x.Sharpening == y.Sharpening &&
             x.WbMode == y.WbMode && x.Temperature == y.Temperature && x.Tint == y.Tint && a.ExposureMode == b.ExposureMode &&
             a.RenderHsl.Values.Select(v => (float)v).SequenceEqual(b.RenderHsl.Values.Select(v => (float)v)) &&
-            a.RenderToneControls == b.RenderToneControls && a.RenderAtmosphere == b.RenderAtmosphere && a.RenderGrading == b.RenderGrading && a.RenderCurve == b.RenderCurve && a.AIDenoiseEnabled == b.AIDenoiseEnabled && a.AIDenoiseStrength == b.AIDenoiseStrength && a.RenderEffects == b.RenderEffects && a.Denoise == b.Denoise && a.DisplayChromaDenoise == b.DisplayChromaDenoise && a.Geometry == b.Geometry && a.Lens == b.Lens &&
+            a.RenderToneControls == b.RenderToneControls && a.RenderAtmosphere == b.RenderAtmosphere && a.RenderGrading == b.RenderGrading && a.RenderCurve == b.RenderCurve && a.AIDenoiseEnabled == b.AIDenoiseEnabled && a.AIDenoiseStrength == b.AIDenoiseStrength && a.AIDenoiseMode == b.AIDenoiseMode && a.RenderEffects == b.RenderEffects && a.Denoise == b.Denoise && a.DisplayChromaDenoise == b.DisplayChromaDenoise && a.Geometry == b.Geometry && a.Lens == b.Lens &&
             a.RenderCalibration == b.RenderCalibration && a.PointColor == b.PointColor && a.RenderSelectiveColor == b.RenderSelectiveColor && a.BwMixer == b.BwMixer && a.SharpenV2 == b.SharpenV2 && a.RenderFilmOptics == b.RenderFilmOptics;
     }
 

@@ -29,7 +29,11 @@ struct DcpParams {
 #define DCP_CTX_DECL , device const float* dcpData, device atomic_uint* dcpInvalid
 #define DCP_CTX_ARG , dcpData, dcpInvalid
 #define DCP_SRGB_GAMMA(x) srgbGamma(x)
-#define DCP_NEUTRAL(x) neutralDisplay(x)
+#define DCP_NEUTRAL3(v, comp) neutralDisplay3((v), (comp))
+#define DCP_NEUTRAL3_GAMUT(v, comp, g) neutralDisplay3Gamut((v), (comp), (g))
+#define DCP_LINEAR_TO_TARGET(v, g) gmLinearSrgbToTarget((v), (g))
+#define DCP_PREENCODE_SRGB(v) gmPreEncodeSrgb(v)
+#define DCP_PREENCODE_GAMUT(v, g) gmPreEncodeForGamut((v), (g))
 #define DCP_LERP3(a, b, t) lerp3((a), (b), (t))
 #define DCP_FINITE(v) all(isfinite(v))
 #define DCP_DATA(idx) dcpData[(idx)]
@@ -44,7 +48,11 @@ struct DcpParams {
 #undef DCP_CTX_DECL
 #undef DCP_CTX_ARG
 #undef DCP_SRGB_GAMMA
-#undef DCP_NEUTRAL
+#undef DCP_NEUTRAL3
+#undef DCP_NEUTRAL3_GAMUT
+#undef DCP_LINEAR_TO_TARGET
+#undef DCP_PREENCODE_SRGB
+#undef DCP_PREENCODE_GAMUT
 #undef DCP_LERP3
 #undef DCP_FINITE
 #undef DCP_DATA
@@ -68,10 +76,11 @@ kernel void baseAndDcp(
     float3 outR2 = float3(dcp.output[6], dcp.output[7], dcp.output[8]);
     uint4 cal = uint4(dcp.calibration[0], dcp.calibration[1], dcp.calibration[2], dcp.calibration[3]);
     uint4 lk = uint4(dcp.look[0], dcp.look[1], dcp.look[2], dcp.look[3]);
-    destination[gid] = packed_float3(dcpApplyLookPixel(
+    destination[gid] = packed_float3(dcpApplyLookPixelForGamut(
         inCol, inR0, inR1, inR2, outR0, outR1, outR2,
         dcp.exposure, cal, lk, dcp.lookOffset, dcp.toneOffset,
-        params.lutStrength, params.displayInput != 0u, data, invalid));
+        params.lutStrength, params.displayInput != 0u, params.sceneGamutCompress != 0u,
+        params.targetGamut, data, invalid));
 }
 )metal";
 }

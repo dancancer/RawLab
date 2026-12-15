@@ -720,9 +720,15 @@ bool isSupportedMacOrIosSettings(const Json& settings) {
             return false;
         }
         int64_t pv = 0;
-        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) || pv < 1 || pv > 3) {
+        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) || pv < 1 || pv > 4) {
             return false;
         }
+    }
+    // rawDetail 只在关闭时写成 false，必须是布尔值（与 Swift 解码一致，非布尔视为不可读）。
+    // 非 v4 的 false 由规范化按开启读取（见 canonicalizeAppleState），记录仍可用。
+    if (settings.contains("rawDetail") && !settings.at("rawDetail").is_boolean()) return false;
+    if (settings.contains("inputProfile") && !settings.at("inputProfile").is_null() && !settings.at("inputProfile").is_object()) {
+        return false;
     }
     return true;
 }
@@ -742,9 +748,15 @@ bool isSupportedWindowsSettings(const Json& settings) {
             return false;
         }
         int64_t pv = 0;
-        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) || pv < 1 || pv > 3) {
+        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) || pv < 1 || pv > 4) {
             return false;
         }
+    }
+    if (settings.contains("RawDetail") && !settings.at("RawDetail").is_boolean()) {
+        return false;
+    }
+    if (settings.contains("InputProfile") && !settings.at("InputProfile").is_null() && !settings.at("InputProfile").is_object()) {
+        return false;
     }
     if (settings.contains("Values")) {
         const Json& vals = settings.at("Values");
@@ -873,17 +885,33 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
     if (s.contains("schemaVersion") && s.at("schemaVersion").is_null()) {
         s.erase("schemaVersion");
     }
+    // 与 Swift 读取一致：rawDetail:false 只对处理 v4 有效，其他版本（含没有处理块的旧记录）按开启读取。
+    // 规范状态去掉过期键，之后由规范状态写回时不会再带出；原始字节保留在 raw_bridge_slice。
+    if (s.contains("rawDetail") && s.at("rawDetail").is_boolean()) {
+        int64_t pv = 0;
+        const bool v4 = s.contains("processing") && s.at("processing").is_object() &&
+            s.at("processing").contains("version") && isStrictIntJson(s.at("processing").at("version"), pv) && pv == 4;
+        if (s.at("rawDetail").get<bool>() || !v4) s.erase("rawDetail");
+    }
+    if (s.contains("inputProfile")) {
+        int64_t pv = 0;
+        const bool v4 = s.contains("processing") && s.at("processing").is_object() &&
+            s.at("processing").contains("version") && isStrictIntJson(s.at("processing").at("version"), pv) && pv == 4;
+        if (s.at("inputProfile").is_null() || !s.at("inputProfile").is_object() || !v4) {
+            s.erase("inputProfile");
+        }
+    }
 
     static const std::unordered_set<std::string> kKnownAppleSettings = {
-        "settingsVersion", "processing", "x3fMode", "exposureMode", "exposure",
+        "settingsVersion", "processing", "x3fMode", "rawDetail", "inputProfile", "exposureMode", "exposure",
         "temperature", "tint", "whiteBalanceMode", "asShotWhiteBalance", "strength",
         "contrast", "highlights", "shadows", "toneCurve", "saturation", "sharpening",
         "rawNoiseReduction", "chromaNoiseReduction", "displayChromaDenoise",
-        "waveletNoiseReduction", "denoise", "aiDenoiseEnabled", "aiDenoiseBlend",
+        "waveletNoiseReduction", "denoise", "aiDenoiseEnabled", "aiDenoiseBlend", "aiDenoiseMode",
         "hdrCameraAI", "hdr", "proRAWDecodeVersion", "toneControls", "atmosphere",
         "toneCurveConfig", "colorGrading", "hsl", "photoEffects", "lensCorrection",
         "geometry", "cameraCalibration", "pointColor", "selectiveColor", "bwMixer",
-        "sharpenV2", "filmOptics", "localMasks", "spotHeal", "schemaVersion",
+        "sharpenV2", "filmOptics", "opticalDiffusion", "filmEmulsion", "localMasks", "spotHeal", "schemaVersion",
         "supportsRawNoiseReduction", "masterRecipeID",
         "masterRecipeSettingsVersion", "lutID", "lutStrength",
     };
@@ -965,9 +993,28 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
         {"whiteBalanceMode", canonicalWbMode(inSettings.value("CameraWhiteBalance", Json(true)))},
     };
     if (inSettings.contains("Processing")) s["processing"] = inSettings.at("Processing");
+    if (inSettings.contains("RawDetail") && inSettings.at("RawDetail").is_boolean()) {
+        const bool isV4 = inSettings.contains("Processing") && inSettings.at("Processing").is_object() &&
+            inSettings.at("Processing").contains("version") &&
+            inSettings.at("Processing").at("version").is_number_integer() &&
+            inSettings.at("Processing").at("version").get<int>() == 4;
+        if (isV4 && !inSettings.at("RawDetail").get<bool>()) {
+            s["rawDetail"] = false;
+        }
+    }
+    if (inSettings.contains("InputProfile") && inSettings.at("InputProfile").is_object()) {
+        const bool isV4 = inSettings.contains("Processing") && inSettings.at("Processing").is_object() &&
+            inSettings.at("Processing").contains("version") &&
+            inSettings.at("Processing").at("version").is_number_integer() &&
+            inSettings.at("Processing").at("version").get<int>() == 4;
+        if (isV4) {
+            s["inputProfile"] = inSettings.at("InputProfile");
+        }
+    }
     if (inSettings.contains("X3fMode")) s["x3fMode"] = inSettings.at("X3fMode");
     if (inSettings.contains("AIDenoiseEnabled")) s["aiDenoiseEnabled"] = inSettings.at("AIDenoiseEnabled");
     if (inSettings.contains("AIDenoiseBlend")) s["aiDenoiseBlend"] = inSettings.at("AIDenoiseBlend");
+    if (inSettings.contains("AIDenoiseMode")) s["aiDenoiseMode"] = inSettings.at("AIDenoiseMode");
     if (inSettings.contains("hdrCameraAI")) s["hdrCameraAI"] = inSettings.at("hdrCameraAI");
     if (inSettings.contains("DisplayChromaDenoise")) s["chromaNoiseReduction"] = inSettings.at("DisplayChromaDenoise");
     if (inSettings.contains("ProRAWDecodeVersion")) s["proRAWDecodeVersion"] = inSettings.at("ProRAWDecodeVersion");
@@ -1088,6 +1135,8 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
     if (inSettings.contains("BwMixer")) s["bwMixer"] = inSettings.at("BwMixer");
     if (inSettings.contains("SharpenV2")) s["sharpenV2"] = inSettings.at("SharpenV2");
     if (inSettings.contains("FilmOptics")) s["filmOptics"] = inSettings.at("FilmOptics");
+    if (inSettings.contains("OpticalDiffusion")) s["opticalDiffusion"] = inSettings.at("OpticalDiffusion");
+    if (inSettings.contains("FilmEmulsion")) s["filmEmulsion"] = inSettings.at("FilmEmulsion");
     if (inSettings.contains("LocalMasks") && !inSettings.at("LocalMasks").is_null()) {
         s["localMasks"] = inSettings.at("LocalMasks");
     }
@@ -1103,10 +1152,10 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
         "Values", "ExposureMode", "CameraWhiteBalance", "AsShotTemperature", "AsShotTint",
         "Denoise", "Effects", "DisplayChromaDenoise", "Hsl", "MasterRecipeID",
         "MasterRecipeSettingsVersion", "Lens", "Geometry", "HDR", "SettingsVersion",
-        "Processing", "X3fMode", "AIDenoiseEnabled", "AIDenoiseBlend", "hdrCameraAI",
+        "Processing", "RawDetail", "InputProfile", "X3fMode", "AIDenoiseEnabled", "AIDenoiseBlend", "AIDenoiseMode", "hdrCameraAI",
         "ToneControls", "Atmosphere", "ColorGrading", "Curve", "CameraCalibration",
         "PointColor", "SelectiveColor", "BwMixer", "SharpenV2", "FilmOptics",
-        "LocalMasks", "SpotHeal", "SchemaVersion",
+        "OpticalDiffusion", "FilmEmulsion", "LocalMasks", "SpotHeal", "SchemaVersion",
         "ProRAWDecodeVersion",
     };
     for (const auto& kv : inSettings.items()) {
@@ -1169,7 +1218,7 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
         }
         const Json& proc = sIn.at("processing");
         int64_t procVer = 0;
-        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), procVer) || procVer < 1 || procVer > 3) {
+        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), procVer) || procVer < 1 || procVer > 4) {
             throw StoreError(6, "output_io_error", "Unsupported Android processing version");
         }
 
@@ -1223,22 +1272,40 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
         if (sIn.contains("bwMixer")) s["bwMixer"] = sIn.at("bwMixer");
         if (sIn.contains("sharpenV2")) s["sharpenV2"] = sIn.at("sharpenV2");
         if (sIn.contains("filmOptics")) s["filmOptics"] = sIn.at("filmOptics");
+        if (sIn.contains("opticalDiffusion")) s["opticalDiffusion"] = sIn.at("opticalDiffusion");
+        if (sIn.contains("filmEmulsion")) s["filmEmulsion"] = sIn.at("filmEmulsion");
         if (sIn.contains("localMasks") && !sIn.at("localMasks").is_null()) s["localMasks"] = sIn.at("localMasks");
         if (sIn.contains("spotHeal") && !sIn.at("spotHeal").is_null()) s["spotHeal"] = sIn.at("spotHeal");
         if (sIn.contains("schemaVersion") && !sIn.at("schemaVersion").is_null()) s["schemaVersion"] = sIn.at("schemaVersion");
         if (sIn.contains("hdr")) s["hdr"] = sIn.at("hdr");
         if (sIn.contains("proRAWDecodeVersion")) s["proRAWDecodeVersion"] = sIn.at("proRAWDecodeVersion");
         if (sIn.contains("sdrSnapshot")) s["sdrSnapshot"] = sIn.at("sdrSnapshot");
+        if (sIn.contains("rawDetail")) {
+            if (!sIn.at("rawDetail").is_boolean()) {
+                throw StoreError(6, "output_io_error", "Invalid rawDetail in Android structured settings");
+            }
+            if (procVer == 4 && !sIn.at("rawDetail").get<bool>()) {
+                s["rawDetail"] = false;
+            }
+        }
+        if (sIn.contains("inputProfile") && !sIn.at("inputProfile").is_null()) {
+            if (!sIn.at("inputProfile").is_object()) {
+                throw StoreError(6, "output_io_error", "Invalid inputProfile in Android structured settings");
+            }
+            if (procVer == 4) {
+                s["inputProfile"] = sIn.at("inputProfile");
+            }
+        }
 
         Json unknownSettings = Json::object();
         static const std::unordered_set<std::string> kKnownAndroid = {
-            "film", "strength", "x3fMode", "exposure", "exposureMode", "highlights", "shadows",
+            "film", "strength", "x3fMode", "rawDetail", "inputProfile", "exposure", "exposureMode", "highlights", "shadows",
             "contrast", "toneCurve", "saturation", "sharpening", "curve", "customWb", "temperature",
             "tint", "recipeID", "displayChromaDenoise", "masterRecipeSettingsVersion", "hsl",
             "colorGrading", "tone", "denoise", "effects", "lens", "geometry", "processing",
             "hdr", "sdrSnapshot", "proRAWDecodeVersion", "atmosphere", "cameraCalibration",
             "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics",
-            "localMasks", "spotHeal", "schemaVersion",
+            "opticalDiffusion", "filmEmulsion", "localMasks", "spotHeal", "schemaVersion",
         };
         for (const auto& kv : sIn.items()) {
             if (kKnownAndroid.find(kv.key()) == kKnownAndroid.end()) {
@@ -1343,7 +1410,7 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
             throw StoreError(6, "output_io_error", "Invalid Android legacy processing identity");
         }
         const int64_t pv = parseStrictInt64(parts[1], "Invalid Android legacy processing version");
-        if (pv < 1 || pv > 3) throw StoreError(6, "output_io_error", "Unsupported Android legacy processing version");
+        if (pv < 1 || pv > 4) throw StoreError(6, "output_io_error", "Unsupported Android legacy processing version");
         procObj["version"] = pv;
     }
 
@@ -1552,9 +1619,14 @@ Json buildWindowsFallbackRecordFromCanonical(const Json& idJ, const Json& stJ) {
             winSettings["MasterRecipeSettingsVersion"] = inSettings.at("masterRecipeSettingsVersion");
         }
         if (inSettings.contains("processing")) winSettings["Processing"] = inSettings.at("processing");
+        if (inSettings.contains("rawDetail")) winSettings["RawDetail"] = inSettings.at("rawDetail");
+        if (inSettings.contains("inputProfile") && inSettings.at("inputProfile").is_object()) {
+            winSettings["InputProfile"] = inSettings.at("inputProfile");
+        }
         if (inSettings.contains("x3fMode")) winSettings["X3fMode"] = inSettings.at("x3fMode");
         if (inSettings.contains("aiDenoiseEnabled")) winSettings["AIDenoiseEnabled"] = inSettings.at("aiDenoiseEnabled");
         if (inSettings.contains("aiDenoiseBlend")) winSettings["AIDenoiseBlend"] = inSettings.at("aiDenoiseBlend");
+        if (inSettings.contains("aiDenoiseMode")) winSettings["AIDenoiseMode"] = inSettings.at("aiDenoiseMode");
         if (inSettings.contains("hdrCameraAI")) winSettings["hdrCameraAI"] = inSettings.at("hdrCameraAI");
         if (inSettings.contains("chromaNoiseReduction")) winSettings["DisplayChromaDenoise"] = inSettings.at("chromaNoiseReduction");
         if (inSettings.contains("proRAWDecodeVersion")) winSettings["ProRAWDecodeVersion"] = inSettings.at("proRAWDecodeVersion");
@@ -1671,6 +1743,8 @@ Json buildWindowsFallbackRecordFromCanonical(const Json& idJ, const Json& stJ) {
         if (inSettings.contains("bwMixer")) winSettings["BwMixer"] = inSettings.at("bwMixer");
         if (inSettings.contains("sharpenV2")) winSettings["SharpenV2"] = inSettings.at("sharpenV2");
         if (inSettings.contains("filmOptics")) winSettings["FilmOptics"] = inSettings.at("filmOptics");
+        if (inSettings.contains("opticalDiffusion")) winSettings["OpticalDiffusion"] = inSettings.at("opticalDiffusion");
+        if (inSettings.contains("filmEmulsion")) winSettings["FilmEmulsion"] = inSettings.at("filmEmulsion");
         if (inSettings.contains("localMasks") && !inSettings.at("localMasks").is_null()) {
             winSettings["LocalMasks"] = inSettings.at("localMasks");
         }
@@ -1700,10 +1774,12 @@ void stripKnownWave2UnknownSettings(Json& unknownSlices, bool isWindows) {
         unkSettings.erase("LocalMasks");
         unkSettings.erase("SpotHeal");
         unkSettings.erase("SchemaVersion");
+        unkSettings.erase("InputProfile");
     } else {
         unkSettings.erase("localMasks");
         unkSettings.erase("spotHeal");
         unkSettings.erase("schemaVersion");
+        unkSettings.erase("inputProfile");
     }
     if (unkSettings.empty()) {
         unknownSlices.erase("settings");
@@ -1725,6 +1801,343 @@ void mergeUnknownSlices(Json& dst, const Json& src) {
             dst[kv.key()] = kv.value();
         }
     }
+}
+
+std::string encodeHexLower(const std::string& bytes) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(bytes.size() * 2);
+    for (unsigned char b : bytes) {
+        out.push_back(kHex[(b >> 4) & 0x0Fu]);
+        out.push_back(kHex[b & 0x0Fu]);
+    }
+    return out;
+}
+
+std::string sanitizeUtf8StringField(const std::string& s) {
+    if (isValidUtf8Strict(s) && s.find('\0') == std::string::npos) {
+        return s;
+    }
+    std::string noNul;
+    noNul.reserve(s.size());
+    for (unsigned char b : s) {
+        if (b == 0) {
+            noNul.append("\xEF\xBF\xBD");
+        } else {
+            noNul.push_back(static_cast<char>(b));
+        }
+    }
+    const std::string dumped = Json(noNul).dump(-1, ' ', false, Json::error_handler_t::replace);
+    try {
+        return Json::parse(dumped).get<std::string>();
+    } catch (...) {
+        return "hex:" + encodeHexLower(s);
+    }
+}
+
+std::string safeRawUnusableBlobForJson(const std::string& rawBytes) {
+    if (isValidUtf8Strict(rawBytes) && rawBytes.find('\0') == std::string::npos) {
+        return rawBytes;
+    }
+    return "hex:" + encodeHexLower(rawBytes);
+}
+
+std::string dumpSafeJson(const Json& j) {
+    return j.dump(-1, ' ', false, Json::error_handler_t::replace);
+}
+
+bool hasInvalidSnapshotText(const std::string& s) {
+    return !isValidUtf8Strict(s) || s.find('\0') != std::string::npos;
+}
+
+void validateSnapshotHdrBlock(const Json& hdr) {
+    if (!hdr.is_object() || hdr.empty()) {
+        throw StoreError(2, "invalid_argument", "HDR snapshot requires a non-empty hdr object");
+    }
+    if (hdr.contains("mode")) {
+        if (!hdr.at("mode").is_string() || hdr.at("mode").get<std::string>() != "hdr") {
+            throw StoreError(2, "invalid_argument", "HDR snapshot hdr.mode must be 'hdr'");
+        }
+    } else {
+        bool hasAnyHdrBlock = false;
+        for (const char* k : {"rendition", "tone", "color", "detail", "look", "camera_development", "cameraDevelopment"}) {
+            if (hdr.contains(k) && hdr.at(k).is_object()) {
+                hasAnyHdrBlock = true;
+                break;
+            }
+        }
+        if (!hasAnyHdrBlock) {
+            throw StoreError(2, "invalid_argument", "HDR snapshot hdr object missing mode or valid HDR block");
+        }
+    }
+    for (const char* objKey : {"tone", "color", "rendition", "effects", "detail", "look",
+                               "camera_development", "cameraDevelopment", "geometry"}) {
+        if (hdr.contains(objKey) && !hdr.at(objKey).is_object()) {
+            throw StoreError(2, "invalid_argument", std::string("HDR snapshot hdr.") + objKey + " must be an object");
+        }
+    }
+    if (hdr.contains("hdr_processing_version")) {
+        int64_t hv = 0;
+        if (!isStrictIntJson(hdr.at("hdr_processing_version"), hv) || hv < 1 || hv > 10) {
+            throw StoreError(2, "invalid_argument", "HDR snapshot hdr_processing_version must be 1..10");
+        }
+    }
+    if (hdr.contains("record_version")) {
+        int64_t rv = 0;
+        if (!isStrictIntJson(hdr.at("record_version"), rv) || rv < 1) {
+            throw StoreError(2, "invalid_argument", "HDR snapshot record_version must be >= 1");
+        }
+    }
+    auto checkRange = [&](const char* k, double lo, double hi) {
+        if (!hdr.contains(k)) return;
+        if (!isFiniteNumberJson(hdr.at(k))) {
+            throw StoreError(2, "invalid_argument", std::string("HDR snapshot hdr.") + k + " must be a finite number");
+        }
+        const double v = hdr.at(k).get<double>();
+        if (v < lo || v > hi) {
+            throw StoreError(2, "invalid_argument", std::string("HDR snapshot hdr.") + k + " out of range");
+        }
+    };
+    checkRange("exposure_ev", -4.0, 4.0);
+    checkRange("relative_temperature", 2000.0, 50000.0);
+    checkRange("relative_tint", -150.0, 150.0);
+    for (const char* k : {"contrast", "highlights", "shadows", "saturation"}) {
+        checkRange(k, -100.0, 100.0);
+    }
+}
+
+Json canonicalizeAndValidateSnapshotPayload(const Json& rawPayload, const std::string& rendition, bool isIos) {
+    if (rendition != "sdr" && rendition != "hdr") {
+        throw StoreError(2, "invalid_argument", "Snapshot rendition must be 'sdr' or 'hdr'");
+    }
+    if (!rawPayload.is_object()) {
+        throw StoreError(2, "invalid_argument", "Snapshot payload must be a JSON object");
+    }
+
+    Json canonical;
+    if (rawPayload.contains("Settings")) {
+        if (!rawPayload.at("Settings").is_object() || !isSupportedWindowsSettings(rawPayload.at("Settings"))) {
+            throw StoreError(2, "invalid_argument", "Unsupported or invalid Windows snapshot settings");
+        }
+        const Json& winSettings = rawPayload.at("Settings");
+        if (winSettings.contains("SchemaVersion") && !winSettings.at("SchemaVersion").is_null()) {
+            int64_t sv = 0;
+            if (!isStrictIntJson(winSettings.at("SchemaVersion"), sv) || sv < 1 || sv > 23) {
+                throw StoreError(2, "invalid_argument", "Snapshot SchemaVersion must be an integer in 1..23");
+            }
+        }
+        if (rawPayload.contains("Look") && !rawPayload.at("Look").is_null() && !rawPayload.at("Look").is_string()) {
+            throw StoreError(2, "invalid_argument", "Snapshot Look must be a string or null");
+        }
+        canonical = canonicalizeWindowsRecord(rawPayload).first;
+    } else {
+        const Json* statePtr = &rawPayload;
+        if (rawPayload.contains("state")) {
+            if (!rawPayload.at("state").is_object()) {
+                throw StoreError(2, "invalid_argument", "Snapshot payload.state must be an object");
+            }
+            statePtr = &rawPayload.at("state");
+        }
+        if (!statePtr->contains("settings") || !statePtr->at("settings").is_object()) {
+            throw StoreError(2, "invalid_argument", "Snapshot payload must contain a settings object");
+        }
+        if (statePtr->contains("filmID") && !statePtr->at("filmID").is_null() && !statePtr->at("filmID").is_string()) {
+            throw StoreError(2, "invalid_argument", "Snapshot filmID must be a string or null");
+        }
+        if (statePtr->contains("masterRecipeID") && !statePtr->at("masterRecipeID").is_null() && !statePtr->at("masterRecipeID").is_string()) {
+            throw StoreError(2, "invalid_argument", "Snapshot masterRecipeID must be a string or null");
+        }
+        const Json& inSettings = statePtr->at("settings");
+        if (!isSupportedMacOrIosSettings(inSettings)) {
+            throw StoreError(2, "invalid_argument", "Unsupported or invalid snapshot settings");
+        }
+        if (inSettings.contains("schemaVersion") && !inSettings.at("schemaVersion").is_null()) {
+            int64_t sv = 0;
+            if (!isStrictIntJson(inSettings.at("schemaVersion"), sv) || sv < 1 || sv > 23) {
+                throw StoreError(2, "invalid_argument", "Snapshot settings.schemaVersion must be an integer in 1..23");
+            }
+        }
+        canonical = canonicalizeAppleState(*statePtr, isIos).first;
+    }
+
+    if (!canonical.is_object() || !canonical.contains("settings") || !canonical.at("settings").is_object()) {
+        throw StoreError(2, "invalid_argument", "Canonical snapshot payload missing settings object");
+    }
+    Json& settings = canonical.at("settings");
+    if (!isSupportedMacOrIosSettings(settings)) {
+        throw StoreError(2, "invalid_argument", "Unsupported canonical snapshot settings");
+    }
+    if (settings.contains("schemaVersion")) {
+        int64_t sv = 0;
+        if (!isStrictIntJson(settings.at("schemaVersion"), sv) || sv < 1 || sv > 23) {
+            throw StoreError(2, "invalid_argument", "Snapshot settings.schemaVersion must be an integer in 1..23");
+        }
+    }
+
+    if (rendition == "sdr") {
+        if (settings.contains("hdr")) {
+            const Json& hdrVal = settings.at("hdr");
+            if (!hdrVal.is_null() && !hdrVal.is_object()) {
+                throw StoreError(2, "invalid_argument", "Invalid hdr field in SDR snapshot payload");
+            }
+            if (hdrVal.is_object() && hdrVal.contains("mode")) {
+                if (!hdrVal.at("mode").is_string()) {
+                    throw StoreError(2, "invalid_argument", "Invalid hdr.mode in SDR snapshot payload");
+                }
+                if (hdrVal.at("mode").get<std::string>() == "hdr") {
+                    throw StoreError(2, "invalid_argument", "SDR snapshot cannot contain active hdr.mode == 'hdr'");
+                }
+            }
+            settings.erase("hdr");
+        }
+    } else {
+        if (!settings.contains("hdr") || !settings.at("hdr").is_object()) {
+            throw StoreError(2, "invalid_argument", "HDR snapshot requires a valid payload.settings.hdr object");
+        }
+        validateSnapshotHdrBlock(settings.at("hdr"));
+    }
+
+    normalizeNegativeZeroJson(canonical);
+    return canonical;
+}
+
+bool validateSnapshotRow(
+    const std::string& snapshotId,
+    const std::string& photoKey,
+    const std::string& rowLookupKey,
+    const std::string& expectedLookupKey,
+    const std::string& rendition,
+    const std::string& name,
+    int64_t schemaVersion,
+    const std::string& payloadJson,
+    int64_t createdAt,
+    int64_t updatedAt,
+    bool isUnusableFlag,
+    Json& outParsedPayload,
+    std::string& outReason) {
+    if (hasInvalidSnapshotText(snapshotId) || !isCanonicalUuidLower(snapshotId)) {
+        outReason = "invalid_snapshot_id";
+        return false;
+    }
+    if (photoKey.empty() || hasInvalidSnapshotText(photoKey)) {
+        outReason = "invalid_photo_key";
+        return false;
+    }
+    if (hasInvalidSnapshotText(rowLookupKey) || rowLookupKey != expectedLookupKey) {
+        outReason = "mismatched_lookup_key";
+        return false;
+    }
+    if (rendition != "sdr" && rendition != "hdr") {
+        outReason = "invalid_rendition";
+        return false;
+    }
+    if (name.empty() || hasInvalidSnapshotText(name) || hasControlChars(name)) {
+        outReason = "invalid_name";
+        return false;
+    }
+    try {
+        if (platform::normalizePresetNameUtf8(name) != name) {
+            outReason = "invalid_name";
+            return false;
+        }
+    } catch (const StoreError&) {
+        outReason = "invalid_name";
+        return false;
+    }
+    if (schemaVersion < 1) {
+        outReason = "invalid_schema_version";
+        return false;
+    }
+    if (createdAt < 0 || updatedAt < createdAt) {
+        outReason = "invalid_timestamps";
+        return false;
+    }
+    if (hasInvalidSnapshotText(payloadJson)) {
+        outReason = "corrupt_payload_json";
+        return false;
+    }
+    try {
+        outParsedPayload = parseStrictJsonObject(payloadJson, 6, "output_io_error");
+    } catch (const StoreError&) {
+        outReason = "corrupt_payload_json";
+        return false;
+    }
+    if (!outParsedPayload.contains("settings") || !outParsedPayload.at("settings").is_object()) {
+        outReason = "corrupt_payload_json";
+        return false;
+    }
+    if (outParsedPayload.contains("filmID") && !outParsedPayload.at("filmID").is_null() &&
+        !outParsedPayload.at("filmID").is_string()) {
+        outReason = "corrupt_payload_json";
+        return false;
+    }
+    if (outParsedPayload.contains("masterRecipeID") && !outParsedPayload.at("masterRecipeID").is_null() &&
+        !outParsedPayload.at("masterRecipeID").is_string()) {
+        outReason = "corrupt_payload_json";
+        return false;
+    }
+    const Json& settings = outParsedPayload.at("settings");
+    if (!isSupportedMacOrIosSettings(settings)) {
+        outReason = "unsupported_settings";
+        return false;
+    }
+    if (settings.contains("schemaVersion")) {
+        int64_t sv = 0;
+        if (!isStrictIntJson(settings.at("schemaVersion"), sv) || sv < 1 || sv > 23) {
+            outReason = "invalid_schema_version";
+            return false;
+        }
+    }
+    if (rendition == "sdr") {
+        if (settings.contains("hdr") && !settings.at("hdr").is_null()) {
+            const Json& hdrVal = settings.at("hdr");
+            if (!hdrVal.is_object()) {
+                outReason = "invalid_hdr_payload";
+                return false;
+            }
+            if (hdrVal.contains("mode") && (!hdrVal.at("mode").is_string() || hdrVal.at("mode").get<std::string>() == "hdr")) {
+                outReason = "invalid_hdr_payload";
+                return false;
+            }
+        }
+    } else {
+        if (!settings.contains("hdr") || !settings.at("hdr").is_object()) {
+            outReason = "invalid_hdr_payload";
+            return false;
+        }
+        try {
+            validateSnapshotHdrBlock(settings.at("hdr"));
+        } catch (const StoreError&) {
+            outReason = "invalid_hdr_payload";
+            return false;
+        }
+    }
+    if (isUnusableFlag) {
+        outReason = "quarantined";
+        return false;
+    }
+    return true;
+}
+
+Json snapshotEntryToJson(
+    const std::string& snapshotId,
+    const std::string& photoKey,
+    const std::string& rendition,
+    const std::string& name,
+    int64_t schemaVersion,
+    const Json& payload,
+    int64_t createdAt,
+    int64_t updatedAt) {
+    return Json{
+        {"snapshot_id", snapshotId},
+        {"photo_key", photoKey},
+        {"rendition", rendition},
+        {"name", name},
+        {"schema_version", schemaVersion},
+        {"payload", payload},
+        {"created_at", createdAt},
+        {"updated_at", updatedAt},
+    };
 }
 
 } // namespace
@@ -2471,6 +2884,212 @@ void validateRecipeContext(const Json& rc) {
     }
 }
 
+void validateOpticalDiffusionObject(const Json& val, const std::string& prefix) {
+    if (!val.is_object()) {
+        throw StoreError(2, "invalid_argument", prefix + " must be an object");
+    }
+    static const std::unordered_set<std::string> kAllowed = {
+        "enabled", "family", "preset", "intensity", "focal_mm",
+        "edge_mode", "edge_gain", "highlight_boost_ev", "highlight_recovery",
+    };
+    for (const auto& kv : val.items()) {
+        if (kAllowed.find(kv.key()) == kAllowed.end()) {
+            throw StoreError(2, "invalid_argument", prefix + " contains unexpected key: " + kv.key());
+        }
+    }
+    if (!val.contains("enabled") || !val.at("enabled").is_boolean()) {
+        throw StoreError(2, "invalid_argument", prefix + ".enabled must be a boolean");
+    }
+    auto checkOptStr = [&](const char* k) {
+        if (!val.contains(k)) return;
+        if (!val.at(k).is_string() || val.at(k).get<std::string>().empty()) {
+            throw StoreError(2, "invalid_argument", prefix + "." + k + " must be a non-empty string");
+        }
+    };
+    auto checkOptNum = [&](const Json& obj, const std::string& pfx, const char* k, double lo, double hi, bool allowNull = false) {
+        if (!obj.contains(k)) return;
+        const Json& node = obj.at(k);
+        if (allowNull && node.is_null()) return;
+        if (!isFiniteNumberJson(node)) {
+            throw StoreError(2, "invalid_argument", pfx + "." + k + " must be a finite number");
+        }
+        const double v = node.get<double>();
+        if (v < lo || v > hi) {
+            throw StoreError(2, "invalid_argument", pfx + "." + k + " out of range");
+        }
+    };
+    checkOptStr("family");
+    checkOptStr("preset");
+    checkOptNum(val, prefix, "intensity", 0.0, 3.0);
+    checkOptNum(val, prefix, "focal_mm", 12.0, 300.0, true);
+    if (val.contains("edge_mode")) {
+        if (!val.at("edge_mode").is_string()) {
+            throw StoreError(2, "invalid_argument", prefix + ".edge_mode must be a string");
+        }
+        const std::string mode = val.at("edge_mode").get<std::string>();
+        if (mode != "mirrored" && mode != "repeated" && mode != "vignette") {
+            throw StoreError(2, "invalid_argument", prefix + ".edge_mode is invalid");
+        }
+    }
+    checkOptNum(val, prefix, "edge_gain", 0.0, 3.0);
+    checkOptNum(val, prefix, "highlight_boost_ev", 0.0, 4.0);
+    if (val.contains("highlight_recovery")) {
+        const Json& hr = val.at("highlight_recovery");
+        if (!hr.is_object()) {
+            throw StoreError(2, "invalid_argument", prefix + ".highlight_recovery must be an object");
+        }
+        static const std::unordered_set<std::string> kHrKeys = {
+            "enabled", "radius", "saturation", "clip_start",
+        };
+        for (const auto& kv : hr.items()) {
+            if (kHrKeys.find(kv.key()) == kHrKeys.end()) {
+                throw StoreError(2, "invalid_argument", prefix + ".highlight_recovery unexpected key: " + kv.key());
+            }
+        }
+        if (hr.contains("enabled") && !hr.at("enabled").is_boolean()) {
+            throw StoreError(2, "invalid_argument", prefix + ".highlight_recovery.enabled must be boolean");
+        }
+        const std::string hrPfx = prefix + ".highlight_recovery";
+        checkOptNum(hr, hrPfx, "radius", 1.0, 32.0);
+        checkOptNum(hr, hrPfx, "saturation", 0.0, 3.0);
+        checkOptNum(hr, hrPfx, "clip_start", 0.5, 8.0);
+    }
+}
+
+void validateFilmEmulsionObject(const Json& val, const std::string& prefix) {
+    if (!val.is_object()) {
+        throw StoreError(2, "invalid_argument", prefix + " must be an object");
+    }
+    static const std::unordered_set<std::string> kAllowed = {
+        "enabled", "stock", "print_profile", "format", "strength",
+        "exposure_ev", "halation", "grain", "lab", "acutance",
+    };
+    for (const auto& kv : val.items()) {
+        if (kAllowed.find(kv.key()) == kAllowed.end()) {
+            throw StoreError(2, "invalid_argument", prefix + " contains unexpected key: " + kv.key());
+        }
+    }
+    if (!val.contains("enabled") || !val.at("enabled").is_boolean()) {
+        throw StoreError(2, "invalid_argument", prefix + ".enabled must be a boolean");
+    }
+    auto checkOptStr = [&](const char* k) {
+        if (!val.contains(k)) return;
+        if (!val.at(k).is_string() || val.at(k).get<std::string>().empty()) {
+            throw StoreError(2, "invalid_argument", prefix + "." + k + " must be a non-empty string");
+        }
+    };
+    auto checkOptNum = [&](const Json& obj, const std::string& pfx, const char* k, double lo, double hi, bool allowNull = false) {
+        if (!obj.contains(k)) return;
+        const Json& node = obj.at(k);
+        if (allowNull && node.is_null()) return;
+        if (!isFiniteNumberJson(node)) {
+            throw StoreError(2, "invalid_argument", pfx + "." + k + " must be a finite number");
+        }
+        const double v = node.get<double>();
+        if (v < lo || v > hi) {
+            throw StoreError(2, "invalid_argument", pfx + "." + k + " out of range");
+        }
+    };
+    checkOptStr("stock");
+    checkOptStr("print_profile");
+    if (val.contains("format")) {
+        static const std::unordered_set<std::string> kFormats = {
+            "8mm", "16mm", "35mm", "135", "120", "645", "65mm", "6x7", "4x5",
+        };
+        if (!val.at("format").is_string() || kFormats.find(val.at("format").get<std::string>()) == kFormats.end()) {
+            throw StoreError(2, "invalid_argument", prefix + ".format is invalid");
+        }
+    }
+    checkOptNum(val, prefix, "strength", 0.0, 1.0);
+    checkOptNum(val, prefix, "exposure_ev", -4.0, 4.0);
+    if (val.contains("halation")) {
+        const Json& hal = val.at("halation");
+        if (!hal.is_object()) {
+            throw StoreError(2, "invalid_argument", prefix + ".halation must be an object");
+        }
+        static const std::unordered_set<std::string> kHalKeys = {
+            "enabled", "amount", "threshold_ev", "radius_scale", "amber_ratio",
+        };
+        for (const auto& kv : hal.items()) {
+            if (kHalKeys.find(kv.key()) == kHalKeys.end()) {
+                throw StoreError(2, "invalid_argument", prefix + ".halation unexpected key: " + kv.key());
+            }
+        }
+        if (hal.contains("enabled") && !hal.at("enabled").is_boolean()) {
+            throw StoreError(2, "invalid_argument", prefix + ".halation.enabled must be boolean");
+        }
+        const std::string pfx = prefix + ".halation";
+        checkOptNum(hal, pfx, "amount", 0.0, 2.5);
+        checkOptNum(hal, pfx, "threshold_ev", -1.0, 5.0);
+        checkOptNum(hal, pfx, "radius_scale", 0.25, 4.0);
+        checkOptNum(hal, pfx, "amber_ratio", 0.0, 1.0);
+    }
+    if (val.contains("grain")) {
+        const Json& gr = val.at("grain");
+        if (!gr.is_object()) {
+            throw StoreError(2, "invalid_argument", prefix + ".grain must be an object");
+        }
+        static const std::unordered_set<std::string> kGrKeys = {
+            "enabled", "amount", "iso", "chroma_coupling", "exposure_coupling", "seed",
+        };
+        for (const auto& kv : gr.items()) {
+            if (kGrKeys.find(kv.key()) == kGrKeys.end()) {
+                throw StoreError(2, "invalid_argument", prefix + ".grain unexpected key: " + kv.key());
+            }
+        }
+        if (gr.contains("enabled") && !gr.at("enabled").is_boolean()) {
+            throw StoreError(2, "invalid_argument", prefix + ".grain.enabled must be boolean");
+        }
+        const std::string pfx = prefix + ".grain";
+        checkOptNum(gr, pfx, "amount", 0.0, 2.5);
+        checkOptNum(gr, pfx, "iso", 0.0, 6400.0, true);
+        checkOptNum(gr, pfx, "chroma_coupling", 0.0, 1.0, true);
+        checkOptNum(gr, pfx, "exposure_coupling", 0.0, 2.0);
+        if (gr.contains("seed") && !gr.at("seed").is_null()) {
+            int64_t seedVal = 0;
+            if (!isStrictIntJson(gr.at("seed"), seedVal) || seedVal < 0 ||
+                seedVal > static_cast<int64_t>(std::numeric_limits<uint32_t>::max())) {
+                throw StoreError(2, "invalid_argument", pfx + ".seed must be a uint32 integer");
+            }
+        }
+    }
+    if (val.contains("lab")) {
+        const Json& lab = val.at("lab");
+        if (!lab.is_object()) {
+            throw StoreError(2, "invalid_argument", prefix + ".lab must be an object");
+        }
+        static const std::unordered_set<std::string> kLabKeys = {"vibrance", "density", "separation"};
+        for (const auto& kv : lab.items()) {
+            if (kLabKeys.find(kv.key()) == kLabKeys.end()) {
+                throw StoreError(2, "invalid_argument", prefix + ".lab unexpected key: " + kv.key());
+            }
+        }
+        const std::string pfx = prefix + ".lab";
+        checkOptNum(lab, pfx, "vibrance", -1.0, 1.0);
+        checkOptNum(lab, pfx, "density", -1.0, 1.0);
+        checkOptNum(lab, pfx, "separation", -1.0, 1.0);
+    }
+    if (val.contains("acutance")) {
+        const Json& acu = val.at("acutance");
+        if (!acu.is_object()) {
+            throw StoreError(2, "invalid_argument", prefix + ".acutance must be an object");
+        }
+        static const std::unordered_set<std::string> kAcuKeys = {"enabled", "amount", "radius", "ringing"};
+        for (const auto& kv : acu.items()) {
+            if (kAcuKeys.find(kv.key()) == kAcuKeys.end()) {
+                throw StoreError(2, "invalid_argument", prefix + ".acutance unexpected key: " + kv.key());
+            }
+        }
+        if (acu.contains("enabled") && !acu.at("enabled").is_boolean()) {
+            throw StoreError(2, "invalid_argument", prefix + ".acutance.enabled must be boolean");
+        }
+        const std::string pfx = prefix + ".acutance";
+        checkOptNum(acu, pfx, "amount", 0.0, 1.5);
+        checkOptNum(acu, pfx, "radius", 0.4, 6.0);
+        checkOptNum(acu, pfx, "ringing", 0.0, 1.0);
+    }
+}
+
 void validateTransferValues(
     const Json& values,
     bool isHdr,
@@ -2551,6 +3170,10 @@ void validateTransferValues(
                     throw StoreError(2, "invalid_argument", "Invalid looks.reference.id");
                 }
             }
+        } else if (key == "looks.optical_diffusion") {
+            validateOpticalDiffusionObject(val, "looks.optical_diffusion");
+        } else if (key == "looks.film_emulsion") {
+            validateFilmEmulsionObject(val, "looks.film_emulsion");
         } else if (key == "light.curve") {
             if (!val.is_object() || !val.contains("mode") || !val.contains("points")) {
                 throw StoreError(2, "invalid_argument", "light.curve must include mode and points");
@@ -2874,7 +3497,7 @@ bool isCanonicalPresetEntry(const Json& entry) {
     if (!source.at("is_raw").is_boolean()) return false;
     const bool isRaw = source.at("is_raw").get<bool>();
     int64_t procVer = 0;
-    if (!isStrictIntJson(source.at("processing_version"), procVer) || procVer < 1 || procVer > 3) return false;
+    if (!isStrictIntJson(source.at("processing_version"), procVer) || procVer < 1 || procVer > 4) return false;
 
     std::optional<int> hdrVer;
     const bool hasHdrField = source.contains("hdr_processing_version") && !source.at("hdr_processing_version").is_null();
@@ -3102,7 +3725,14 @@ void EditStoreSqlite::ensureEditsOpenLocked(bool allowMigrate) {
                     if (!stReq.stepRow(editsDb_) || stReq.colInt(0) != 3) {
                         return false;
                     }
-                    schemaReady = (getMetaValue(editsDb_, "schema_version") == "1");
+                    const std::string schemaVer = getMetaValue(editsDb_, "schema_version");
+                    if (schemaVer != "1" && schemaVer != "2") {
+                        return false;
+                    }
+                    SqliteStmt stSnap(editsDb_,
+                        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='edit_snapshots';");
+                    const bool hasSnapshotsTable = stSnap.stepRow(editsDb_) && stSnap.colInt(0) == 1;
+                    schemaReady = (schemaVer == "2") && hasSnapshotsTable;
                 }
             }
             bool alreadyWal = false;
@@ -3158,10 +3788,30 @@ void EditStoreSqlite::ensureEditsOpenLocked(bool allowMigrate) {
         "  lookup_key TEXT NOT NULL,"
         "  migration_json TEXT NOT NULL"
         ");"
-        "CREATE INDEX IF NOT EXISTS idx_processing_migrations_lookup ON processing_migrations(lookup_key);");
+        "CREATE INDEX IF NOT EXISTS idx_processing_migrations_lookup ON processing_migrations(lookup_key);"
+        "CREATE TABLE IF NOT EXISTS edit_snapshots ("
+        "  snapshot_id TEXT PRIMARY KEY,"
+        "  photo_key TEXT NOT NULL,"
+        "  lookup_key TEXT NOT NULL,"
+        "  rendition TEXT NOT NULL CHECK (rendition IN ('sdr', 'hdr')),"
+        "  name TEXT NOT NULL,"
+        "  schema_version INTEGER NOT NULL,"
+        "  payload_json TEXT NOT NULL,"
+        "  created_at INTEGER NOT NULL,"
+        "  updated_at INTEGER NOT NULL,"
+        "  is_unusable INTEGER NOT NULL DEFAULT 0,"
+        "  raw_unusable_blob TEXT"
+        ");"
+        "CREATE INDEX IF NOT EXISTS idx_edit_snapshots_photo_rendition "
+        "  ON edit_snapshots(lookup_key, rendition, created_at ASC, snapshot_id ASC);"
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_edit_snapshots_unique_name "
+        "  ON edit_snapshots(lookup_key, rendition, name) "
+        "  WHERE is_unusable = 0;");
 
-    if (getMetaValue(editsDb_, "schema_version").empty()) {
-        setMetaValue(editsDb_, "schema_version", "1");
+    const std::string prevSchemaVer = getMetaValue(editsDb_, "schema_version");
+    const bool upgradedFromV1 = (prevSchemaVer == "1");
+    if (prevSchemaVer.empty() || prevSchemaVer == "1") {
+        setMetaValue(editsDb_, "schema_version", "2");
     }
     if (getMetaValue(editsDb_, "notify_seq").empty()) {
         setMetaValue(editsDb_, "notify_seq", "0");
@@ -3170,6 +3820,8 @@ void EditStoreSqlite::ensureEditsOpenLocked(bool allowMigrate) {
     std::optional<uint64_t> migratedSeq;
     if (allowMigrate && getMetaValue(editsDb_, "legacy_migrated") != "1") {
         migrateLegacyEditsInTxLocked();
+        migratedSeq = bumpNotifySeqInTxLocked(editsDb_);
+    } else if (upgradedFromV1) {
         migratedSeq = bumpNotifySeqInTxLocked(editsDb_);
     }
     tx.commit();
@@ -4240,9 +4892,18 @@ std::string EditStoreSqlite::exportEditsSnapshotJson() {
             } catch (...) {}
         }
 
+        int64_t snapshotCount = 0;
+        {
+            SqliteStmt stSnap(editsDb_, "SELECT count(*) FROM edit_snapshots;");
+            if (stSnap.stepRow(editsDb_)) {
+                snapshotCount = stSnap.colInt64(0);
+            }
+        }
+
         out = dumpCompactJson(Json{
             {"schema_version", 1},
             {"notify_seq", std::stoull(getMetaValue(editsDb_, "notify_seq", "0"))},
+            {"snapshot_count", snapshotCount},
             {"records", std::move(records)},
             {"deleted", std::move(deleted)},
             {"unusable", std::move(unusable)},
@@ -4307,6 +4968,549 @@ bool EditStoreSqlite::getProcessingMigration(const std::string& photoKey, std::s
         found = true;
     });
     return found;
+}
+
+std::string EditStoreSqlite::createEditSnapshotJson(const std::string& requestJson, const PresetCallbacks& callbacks) {
+    const Json req = parseStrictJsonObject(requestJson, 2, "invalid_argument");
+
+    if (!req.contains("photo_key") || !req.at("photo_key").is_string()) {
+        throw StoreError(2, "invalid_argument", "Snapshot create requires nonempty string 'photo_key'");
+    }
+    const std::string photoKey = req.at("photo_key").get<std::string>();
+    requireValidPhotoKey(photoKey);
+
+    if (!req.contains("rendition") || !req.at("rendition").is_string()) {
+        throw StoreError(2, "invalid_argument", "Snapshot create requires string 'rendition' ('sdr' or 'hdr')");
+    }
+    const std::string rendition = req.at("rendition").get<std::string>();
+    if (rendition != "sdr" && rendition != "hdr") {
+        throw StoreError(2, "invalid_argument", "Snapshot rendition must be 'sdr' or 'hdr'");
+    }
+
+    if (!req.contains("name") || !req.at("name").is_string()) {
+        throw StoreError(2, "invalid_argument", "Snapshot create requires string 'name'");
+    }
+    const std::string rawName = req.at("name").get<std::string>();
+    const std::string normalizedName = platform::normalizePresetNameUtf8(rawName);
+    if (normalizedName.empty() || hasControlChars(normalizedName)) {
+        throw StoreError(2, "invalid_argument", "Snapshot name cannot be empty or contain control characters");
+    }
+
+    Json rawPayload;
+    const bool hasPayloadObj = req.contains("payload");
+    const bool hasPayloadStr = req.contains("payload_json");
+    if (hasPayloadObj == hasPayloadStr) {
+        throw StoreError(2, "invalid_argument", "Snapshot create requires exactly one of 'payload' object or 'payload_json' string");
+    }
+    if (hasPayloadObj) {
+        if (!req.at("payload").is_object()) {
+            throw StoreError(2, "invalid_argument", "Snapshot 'payload' must be a JSON object");
+        }
+        rawPayload = req.at("payload");
+    } else {
+        if (!req.at("payload_json").is_string()) {
+            throw StoreError(2, "invalid_argument", "Snapshot 'payload_json' must be a JSON string");
+        }
+        rawPayload = parseStrictJsonObject(req.at("payload_json").get<std::string>(), 2, "invalid_argument");
+    }
+
+    Json canonicalPayload = canonicalizeAndValidateSnapshotPayload(rawPayload, rendition, platform_ == StorePlatform::IOS);
+
+    int64_t schemaVersion = 0;
+    if (req.contains("schema_version") && !req.at("schema_version").is_null()) {
+        if (!isStrictIntJson(req.at("schema_version"), schemaVersion) || schemaVersion < 1 || schemaVersion > 23) {
+            throw StoreError(2, "invalid_argument", "Snapshot schema_version must be an integer in 1..23");
+        }
+    } else if (canonicalPayload.at("settings").contains("schemaVersion")) {
+        schemaVersion = canonicalPayload.at("settings").at("schemaVersion").get<int64_t>();
+    } else {
+        schemaVersion = 23;
+    }
+
+    std::optional<std::string> requestedId;
+    if (req.contains("snapshot_id") && !req.at("snapshot_id").is_null()) {
+        if (!req.at("snapshot_id").is_string() || !isCanonicalUuidLower(req.at("snapshot_id").get<std::string>())) {
+            throw StoreError(2, "invalid_argument", "snapshot_id must be a lowercase UUIDv4");
+        }
+        requestedId = req.at("snapshot_id").get<std::string>();
+    }
+
+    const int64_t defaultNowMs = callbacks.clockMillis ? callbacks.clockMillis() : platform::currentUnixMillis();
+    int64_t createdAt = defaultNowMs;
+    if (req.contains("created_at") && !req.at("created_at").is_null()) {
+        if (!isStrictIntJson(req.at("created_at"), createdAt) || createdAt < 0) {
+            throw StoreError(2, "invalid_argument", "created_at must be a non-negative integer");
+        }
+    } else if (req.contains("created_at_ms") && !req.at("created_at_ms").is_null()) {
+        if (!isStrictIntJson(req.at("created_at_ms"), createdAt) || createdAt < 0) {
+            throw StoreError(2, "invalid_argument", "created_at_ms must be a non-negative integer");
+        }
+    }
+    int64_t updatedAt = createdAt;
+    if (req.contains("updated_at") && !req.at("updated_at").is_null()) {
+        if (!isStrictIntJson(req.at("updated_at"), updatedAt) || updatedAt < createdAt) {
+            throw StoreError(2, "invalid_argument", "updated_at must be >= created_at");
+        }
+    } else if (req.contains("updated_at_ms") && !req.at("updated_at_ms").is_null()) {
+        if (!isStrictIntJson(req.at("updated_at_ms"), updatedAt) || updatedAt < createdAt) {
+            throw StoreError(2, "invalid_argument", "updated_at_ms must be >= created_at");
+        }
+    }
+    if (createdAt < 0) {
+        throw StoreError(2, "invalid_argument", "created_at must be non-negative");
+    }
+
+    const std::string lookupKey = makeLookupKey(photoKey, platform_);
+    const std::string payloadStr = dumpCompactJson(canonicalPayload);
+
+    std::lock_guard<std::mutex> lk(editsMutex_);
+    ScopedFileLock fileLock(editsLockPath_);
+
+    uint64_t seq = 0;
+    std::string outJson;
+    executeWithEditsCorruptRecoveryLocked([&]() {
+        // Enforce unique healthy name within (lookup_key, rendition)
+        {
+            SqliteStmt dupSt(editsDb_,
+                "SELECT 1 FROM edit_snapshots "
+                "WHERE lookup_key = ?1 AND rendition = ?2 AND name = ?3 AND is_unusable = 0 LIMIT 1;");
+            dupSt.bindText(1, lookupKey);
+            dupSt.bindText(2, rendition);
+            dupSt.bindText(3, normalizedName);
+            if (dupSt.stepRow(editsDb_)) {
+                throw StoreError(2, "invalid_argument",
+                    "Snapshot '" + normalizedName + "' already exists for this photo and rendition");
+            }
+        }
+
+        auto idExists = [&](const std::string& cand) -> bool {
+            SqliteStmt idSt(editsDb_, "SELECT 1 FROM edit_snapshots WHERE snapshot_id = ?1 LIMIT 1;");
+            idSt.bindText(1, cand);
+            return idSt.stepRow(editsDb_);
+        };
+
+        std::string sid;
+        if (requestedId.has_value()) {
+            if (idExists(*requestedId)) {
+                throw StoreError(2, "invalid_argument", "Snapshot id already exists: " + *requestedId);
+            }
+            sid = *requestedId;
+        } else {
+            for (int attempt = 0; attempt < 16; ++attempt) {
+                const std::string cand = callbacks.generateUuid ? callbacks.generateUuid() : platform::generateUuidV4Lowercase();
+                if (isCanonicalUuidLower(cand) && !idExists(cand)) {
+                    sid = cand;
+                    break;
+                }
+            }
+            if (sid.empty()) {
+                throw StoreError(6, "output_io_error", "Failed to allocate unique snapshot UUID");
+            }
+        }
+
+        {
+            SqliteTx tx(editsDb_);
+            SqliteStmt insSt(editsDb_,
+                "INSERT INTO edit_snapshots("
+                "  snapshot_id, photo_key, lookup_key, rendition, name, schema_version, "
+                "  payload_json, created_at, updated_at, is_unusable, raw_unusable_blob"
+                ") VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, NULL);");
+            insSt.bindText(1, sid);
+            insSt.bindText(2, photoKey);
+            insSt.bindText(3, lookupKey);
+            insSt.bindText(4, rendition);
+            insSt.bindText(5, normalizedName);
+            insSt.bindInt64(6, schemaVersion);
+            insSt.bindText(7, payloadStr);
+            insSt.bindInt64(8, createdAt);
+            insSt.bindInt64(9, updatedAt);
+            insSt.stepDone(editsDb_);
+            seq = bumpNotifySeqInTxLocked(editsDb_);
+            tx.commit();
+        }
+
+        outJson = dumpCompactJson(snapshotEntryToJson(
+            sid, photoKey, rendition, normalizedName, schemaVersion, canonicalPayload, createdAt, updatedAt));
+    });
+
+    writeNotifyFileLocked(editsNotifyPath_, seq);
+    return outJson;
+}
+
+std::string EditStoreSqlite::listEditSnapshotsJson(const std::string& photoKey, const std::string& rendition) {
+    requireValidPhotoKey(photoKey);
+    if (!rendition.empty() && rendition != "sdr" && rendition != "hdr") {
+        throw StoreError(2, "invalid_argument", "Snapshot rendition filter must be 'sdr', 'hdr', or empty");
+    }
+
+    const std::string lookupKey = makeLookupKey(photoKey, platform_);
+    std::lock_guard<std::mutex> lk(editsMutex_);
+    ScopedFileLock fileLock(editsLockPath_);
+
+    std::optional<uint64_t> quarantineSeq;
+    std::string outJson;
+    executeWithEditsCorruptRecoveryLocked([&]() {
+        quarantineSeq.reset();
+        Json healthy = Json::array();
+        Json quarantined = Json::array();
+
+        struct PendingQuarantine {
+            int64_t rowid = 0;
+            std::string rawBlob;
+        };
+        std::vector<PendingQuarantine> toQuarantine;
+
+        const char* sql = rendition.empty()
+            ? "SELECT rowid, snapshot_id, photo_key, lookup_key, rendition, name, schema_version, payload_json, "
+              "created_at, updated_at, is_unusable, raw_unusable_blob "
+              "FROM edit_snapshots WHERE lookup_key = ?1 ORDER BY created_at ASC, snapshot_id ASC;"
+            : "SELECT rowid, snapshot_id, photo_key, lookup_key, rendition, name, schema_version, payload_json, "
+              "created_at, updated_at, is_unusable, raw_unusable_blob "
+              "FROM edit_snapshots WHERE lookup_key = ?1 AND rendition = ?2 ORDER BY created_at ASC, snapshot_id ASC;";
+
+        {
+            SqliteStmt st(editsDb_, sql);
+            st.bindText(1, lookupKey);
+            if (!rendition.empty()) {
+                st.bindText(2, rendition);
+            }
+            while (st.stepRow(editsDb_)) {
+                const int64_t rowid = st.colInt64(0);
+                const std::string sid = st.colText(1);
+                const std::string pKey = st.colText(2);
+                const std::string lKey = st.colText(3);
+                const std::string rend = st.colText(4);
+                const std::string name = st.colText(5);
+                const int64_t schemaVer = st.colInt64(6);
+                const std::string payloadRaw = st.colText(7);
+                const int64_t createdAt = st.colInt64(8);
+                const int64_t updatedAt = st.colInt64(9);
+                const bool isUnusable = st.colInt(10) != 0;
+                const bool hasRawBlob = !st.colIsNull(11);
+                const std::string existingRawBlob = hasRawBlob ? st.colText(11) : "";
+                const std::string expectedLookup = pKey.empty() ? std::string() : makeLookupKey(pKey, platform_);
+
+                Json parsedPayload;
+                std::string reason;
+                if (validateSnapshotRow(sid, pKey, lKey, expectedLookup, rend, name, schemaVer, payloadRaw,
+                                        createdAt, updatedAt, isUnusable, parsedPayload, reason)) {
+                    healthy.push_back(snapshotEntryToJson(
+                        sid, pKey, rend, name, schemaVer, parsedPayload, createdAt, updatedAt));
+                } else {
+                    const std::string fallbackBlob = (reason == "corrupt_payload_json")
+                        ? payloadRaw
+                        : dumpSafeJson(Json{
+                            {"reason", reason},
+                            {"snapshot_id", sanitizeUtf8StringField(sid)},
+                            {"photo_key", sanitizeUtf8StringField(pKey)},
+                            {"lookup_key", sanitizeUtf8StringField(lKey)},
+                            {"name", sanitizeUtf8StringField(name)},
+                            {"schema_version", schemaVer},
+                            {"created_at", createdAt},
+                            {"updated_at", updatedAt},
+                            {"payload_json", safeRawUnusableBlobForJson(payloadRaw)},
+                        });
+                    const std::string effectiveRawBlob = hasRawBlob ? existingRawBlob : fallbackBlob;
+                    if (!isUnusable) {
+                        toQuarantine.push_back(PendingQuarantine{rowid, fallbackBlob});
+                    }
+                    quarantined.push_back(Json{
+                        {"snapshot_id", sanitizeUtf8StringField(sid)},
+                        {"photo_key", sanitizeUtf8StringField(pKey)},
+                        {"rendition", sanitizeUtf8StringField(rend)},
+                        {"name", sanitizeUtf8StringField(name)},
+                        {"reason", reason},
+                        {"raw_unusable_blob", safeRawUnusableBlobForJson(effectiveRawBlob)},
+                    });
+                }
+            }
+        }
+
+        if (!toQuarantine.empty()) {
+            SqliteTx tx(editsDb_);
+            SqliteStmt upSt(editsDb_,
+                "UPDATE edit_snapshots "
+                "SET is_unusable = 1, raw_unusable_blob = COALESCE(raw_unusable_blob, ?2) "
+                "WHERE rowid = ?1;");
+            for (const auto& item : toQuarantine) {
+                upSt.reset();
+                upSt.bindInt64(1, item.rowid);
+                upSt.bindText(2, item.rawBlob);
+                upSt.stepDone(editsDb_);
+            }
+            quarantineSeq = bumpNotifySeqInTxLocked(editsDb_);
+            tx.commit();
+        }
+
+        outJson = dumpSafeJson(Json{
+            {"schema_version", 2},
+            {"photo_key", photoKey},
+            {"rendition", rendition.empty() ? Json(nullptr) : Json(rendition)},
+            {"snapshots", std::move(healthy)},
+            {"quarantined", std::move(quarantined)},
+        });
+    });
+
+    if (quarantineSeq.has_value()) {
+        writeNotifyFileLocked(editsNotifyPath_, *quarantineSeq);
+    }
+    return outJson;
+}
+
+bool EditStoreSqlite::getEditSnapshotJson(const std::string& snapshotId, std::string& outSnapshotJson) {
+    if (snapshotId.empty()) {
+        throw StoreError(2, "invalid_argument", "snapshot_id cannot be empty");
+    }
+    requireValidUtf8(snapshotId, "snapshot_id");
+
+    std::lock_guard<std::mutex> lk(editsMutex_);
+    ScopedFileLock fileLock(editsLockPath_);
+
+    bool foundHealthy = false;
+    bool foundCorrupt = false;
+    std::optional<uint64_t> quarantineSeq;
+
+    executeWithEditsCorruptRecoveryLocked([&]() {
+        foundHealthy = false;
+        foundCorrupt = false;
+        quarantineSeq.reset();
+
+        SqliteStmt st(editsDb_,
+            "SELECT rowid, snapshot_id, photo_key, lookup_key, rendition, name, schema_version, payload_json, "
+            "created_at, updated_at, is_unusable "
+            "FROM edit_snapshots WHERE snapshot_id = ?1 LIMIT 1;");
+        st.bindText(1, snapshotId);
+        if (!st.stepRow(editsDb_)) {
+            if (!isCanonicalUuidLower(snapshotId)) {
+                throw StoreError(2, "invalid_argument", "snapshot_id must be a lowercase UUIDv4");
+            }
+            return;
+        }
+
+        const int64_t rowid = st.colInt64(0);
+        const std::string sid = st.colText(1);
+        const std::string pKey = st.colText(2);
+        const std::string lKey = st.colText(3);
+        const std::string rend = st.colText(4);
+        const std::string name = st.colText(5);
+        const int64_t schemaVer = st.colInt64(6);
+        const std::string payloadRaw = st.colText(7);
+        const int64_t createdAt = st.colInt64(8);
+        const int64_t updatedAt = st.colInt64(9);
+        const bool isUnusable = st.colInt(10) != 0;
+        const std::string expectedLookup = pKey.empty() ? std::string() : makeLookupKey(pKey, platform_);
+
+        Json parsedPayload;
+        std::string reason;
+        if (validateSnapshotRow(sid, pKey, lKey, expectedLookup, rend, name, schemaVer, payloadRaw,
+                                createdAt, updatedAt, isUnusable, parsedPayload, reason)) {
+            outSnapshotJson = dumpCompactJson(snapshotEntryToJson(
+                sid, pKey, rend, name, schemaVer, parsedPayload, createdAt, updatedAt));
+            foundHealthy = true;
+            return;
+        }
+
+        if (!isUnusable) {
+            const std::string fallbackBlob = (reason == "corrupt_payload_json")
+                ? payloadRaw
+                : dumpSafeJson(Json{
+                    {"reason", reason},
+                    {"snapshot_id", sanitizeUtf8StringField(sid)},
+                    {"photo_key", sanitizeUtf8StringField(pKey)},
+                    {"lookup_key", sanitizeUtf8StringField(lKey)},
+                    {"name", sanitizeUtf8StringField(name)},
+                    {"schema_version", schemaVer},
+                    {"created_at", createdAt},
+                    {"updated_at", updatedAt},
+                    {"payload_json", safeRawUnusableBlobForJson(payloadRaw)},
+                });
+            SqliteTx tx(editsDb_);
+            SqliteStmt upSt(editsDb_,
+                "UPDATE edit_snapshots "
+                "SET is_unusable = 1, raw_unusable_blob = COALESCE(raw_unusable_blob, ?2) "
+                "WHERE rowid = ?1;");
+            upSt.bindInt64(1, rowid);
+            upSt.bindText(2, fallbackBlob);
+            upSt.stepDone(editsDb_);
+            quarantineSeq = bumpNotifySeqInTxLocked(editsDb_);
+            tx.commit();
+        }
+        foundCorrupt = true;
+    });
+
+    if (quarantineSeq.has_value()) {
+        writeNotifyFileLocked(editsNotifyPath_, *quarantineSeq);
+    }
+    if (foundCorrupt) {
+        throw StoreError(3, "io_error", "Snapshot is corrupt and quarantined");
+    }
+    return foundHealthy;
+}
+
+std::string EditStoreSqlite::renameEditSnapshotJson(
+    const std::string& snapshotId,
+    const std::string& newName,
+    const PresetCallbacks& callbacks) {
+    if (snapshotId.empty()) {
+        throw StoreError(2, "invalid_argument", "snapshot_id cannot be empty");
+    }
+    requireValidUtf8(snapshotId, "snapshot_id");
+    const std::string normalizedName = platform::normalizePresetNameUtf8(newName);
+    if (normalizedName.empty() || hasControlChars(normalizedName)) {
+        throw StoreError(2, "invalid_argument", "Snapshot name cannot be empty or contain control characters");
+    }
+
+    std::lock_guard<std::mutex> lk(editsMutex_);
+    ScopedFileLock fileLock(editsLockPath_);
+
+    std::optional<uint64_t> quarantineSeq;
+    bool foundCorrupt = false;
+    uint64_t writeSeq = 0;
+    std::string outJson;
+
+    executeWithEditsCorruptRecoveryLocked([&]() {
+        quarantineSeq.reset();
+        foundCorrupt = false;
+        writeSeq = 0;
+
+        SqliteStmt st(editsDb_,
+            "SELECT rowid, snapshot_id, photo_key, lookup_key, rendition, name, schema_version, payload_json, "
+            "created_at, updated_at, is_unusable "
+            "FROM edit_snapshots WHERE snapshot_id = ?1 LIMIT 1;");
+        st.bindText(1, snapshotId);
+        if (!st.stepRow(editsDb_)) {
+            if (!isCanonicalUuidLower(snapshotId)) {
+                throw StoreError(2, "invalid_argument", "snapshot_id must be a lowercase UUIDv4");
+            }
+            throw StoreError(2, "invalid_argument", "Snapshot not found: " + snapshotId);
+        }
+
+        const int64_t rowid = st.colInt64(0);
+        const std::string sid = st.colText(1);
+        const std::string pKey = st.colText(2);
+        const std::string lKey = st.colText(3);
+        const std::string rend = st.colText(4);
+        const std::string oldName = st.colText(5);
+        const int64_t schemaVer = st.colInt64(6);
+        const std::string payloadRaw = st.colText(7);
+        const int64_t createdAt = st.colInt64(8);
+        const int64_t oldUpdatedAt = st.colInt64(9);
+        const bool isUnusable = st.colInt(10) != 0;
+
+        const std::string expectedLookup = pKey.empty() ? std::string() : makeLookupKey(pKey, platform_);
+        Json parsedPayload;
+        std::string reason;
+        if (!validateSnapshotRow(sid, pKey, lKey, expectedLookup, rend, oldName, schemaVer, payloadRaw,
+                                 createdAt, oldUpdatedAt, isUnusable, parsedPayload, reason)) {
+            if (!isUnusable) {
+                const std::string fallbackBlob = (reason == "corrupt_payload_json")
+                    ? payloadRaw
+                    : dumpSafeJson(Json{
+                        {"reason", reason},
+                        {"snapshot_id", sanitizeUtf8StringField(sid)},
+                        {"photo_key", sanitizeUtf8StringField(pKey)},
+                        {"lookup_key", sanitizeUtf8StringField(lKey)},
+                        {"name", sanitizeUtf8StringField(oldName)},
+                        {"schema_version", schemaVer},
+                        {"created_at", createdAt},
+                        {"updated_at", oldUpdatedAt},
+                        {"payload_json", safeRawUnusableBlobForJson(payloadRaw)},
+                    });
+                SqliteTx tx(editsDb_);
+                SqliteStmt upSt(editsDb_,
+                    "UPDATE edit_snapshots "
+                    "SET is_unusable = 1, raw_unusable_blob = COALESCE(raw_unusable_blob, ?2) "
+                    "WHERE rowid = ?1;");
+                upSt.bindInt64(1, rowid);
+                upSt.bindText(2, fallbackBlob);
+                upSt.stepDone(editsDb_);
+                quarantineSeq = bumpNotifySeqInTxLocked(editsDb_);
+                tx.commit();
+            }
+            foundCorrupt = true;
+            return;
+        }
+
+        {
+            SqliteStmt dupSt(editsDb_,
+                "SELECT 1 FROM edit_snapshots "
+                "WHERE lookup_key = ?1 AND rendition = ?2 AND name = ?3 AND is_unusable = 0 AND snapshot_id != ?4 LIMIT 1;");
+            dupSt.bindText(1, lKey);
+            dupSt.bindText(2, rend);
+            dupSt.bindText(3, normalizedName);
+            dupSt.bindText(4, sid);
+            if (dupSt.stepRow(editsDb_)) {
+                throw StoreError(2, "invalid_argument",
+                    "Snapshot '" + normalizedName + "' already exists for this photo and rendition");
+            }
+        }
+
+        const int64_t nowMs = callbacks.clockMillis ? callbacks.clockMillis() : platform::currentUnixMillis();
+        const int64_t newUpdatedAt = std::max<int64_t>(nowMs, oldUpdatedAt + 1);
+        {
+            SqliteTx tx(editsDb_);
+            SqliteStmt updSt(editsDb_,
+                "UPDATE edit_snapshots SET name = ?1, updated_at = ?2 WHERE snapshot_id = ?3;");
+            updSt.bindText(1, normalizedName);
+            updSt.bindInt64(2, newUpdatedAt);
+            updSt.bindText(3, sid);
+            updSt.stepDone(editsDb_);
+            writeSeq = bumpNotifySeqInTxLocked(editsDb_);
+            tx.commit();
+        }
+
+        outJson = dumpCompactJson(snapshotEntryToJson(
+            sid, pKey, rend, normalizedName, schemaVer, parsedPayload, createdAt, newUpdatedAt));
+    });
+
+    if (quarantineSeq.has_value()) {
+        writeNotifyFileLocked(editsNotifyPath_, *quarantineSeq);
+    }
+    if (foundCorrupt) {
+        throw StoreError(3, "io_error", "Snapshot is corrupt and quarantined");
+    }
+    if (writeSeq > 0) {
+        writeNotifyFileLocked(editsNotifyPath_, writeSeq);
+    }
+    return outJson;
+}
+
+bool EditStoreSqlite::deleteEditSnapshot(const std::string& snapshotId) {
+    if (snapshotId.empty()) {
+        throw StoreError(2, "invalid_argument", "snapshot_id cannot be empty");
+    }
+    requireValidUtf8(snapshotId, "snapshot_id");
+
+    std::lock_guard<std::mutex> lk(editsMutex_);
+    ScopedFileLock fileLock(editsLockPath_);
+
+    bool deleted = false;
+    uint64_t seq = 0;
+    executeWithEditsCorruptRecoveryLocked([&]() {
+        deleted = false;
+        seq = 0;
+        {
+            SqliteStmt findSt(editsDb_, "SELECT 1 FROM edit_snapshots WHERE snapshot_id = ?1 LIMIT 1;");
+            findSt.bindText(1, snapshotId);
+            deleted = findSt.stepRow(editsDb_);
+        }
+        if (!deleted) {
+            if (!isCanonicalUuidLower(snapshotId)) {
+                throw StoreError(2, "invalid_argument", "snapshot_id must be a lowercase UUIDv4");
+            }
+            return;
+        }
+        SqliteTx tx(editsDb_);
+        SqliteStmt delSt(editsDb_, "DELETE FROM edit_snapshots WHERE snapshot_id = ?1;");
+        delSt.bindText(1, snapshotId);
+        delSt.stepDone(editsDb_);
+        seq = bumpNotifySeqInTxLocked(editsDb_);
+        tx.commit();
+    });
+    if (seq > 0) {
+        writeNotifyFileLocked(editsNotifyPath_, seq);
+    }
+    return deleted;
 }
 
 std::string EditStoreSqlite::upsertPresetJson(const std::string& presetJson, const PresetCallbacks& callbacks) {

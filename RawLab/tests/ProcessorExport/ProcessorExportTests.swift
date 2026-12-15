@@ -17,6 +17,7 @@ struct ProcessorExportTests {
         try checkNativeBufferOwnership()
         checkRGBHistogram()
         try checkRasterLensDatabase(root: root, output: output)
+        try checkCameraInputProfileExport(root: root, output: output)
         let lensDatabase = root.appendingPathComponent("lutools/third_party/lensfun/version_1")
         let processor = Sony2FujiProcessor(lensDatabaseURL: lensDatabase)
         checkProcessorErrorMapping(processor)
@@ -281,8 +282,25 @@ struct ProcessorExportTests {
               exif[kCGImagePropertyExifPixelYDimension] as? Int == 2,
               "Raster export keeps the orientation of unrotated buffer pixels")
         try jpeg.write(to: output.appendingPathComponent("ios-raster-exif.jpg"))
+
         let raw = ProcessInfo.processInfo.environment["RAWLAB_TEST_RAW"].map { URL(fileURLWithPath: $0) }
             ?? root.appendingPathComponent("lutools/examples/DSC06251.ARW")
+        let tiffTestRaw = FileManager.default.fileExists(atPath: raw.path)
+            ? raw
+            : root.appendingPathComponent("lutools/tests/fixtures/bayer-demosaic.dng")
+        let tiffTestRawExif: [CFString: Any] = CGImageSourceCreateWithURL(tiffTestRaw as CFURL, nil)
+            .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+            .flatMap { $0[kCGImagePropertyExifDictionary] as? [CFString: Any] } ?? [:]
+        try checkTiffAndWideGamutExport(
+            processor: processor,
+            cpuProcessor: cpuProcessor,
+            raw: tiffTestRaw,
+            sourceEXIF: tiffTestRawExif,
+            rasterSource: original,
+            rasterBuffer: raster.buffer,
+            output: output
+        )
+
         guard FileManager.default.fileExists(atPath: raw.path) else {
             print("SKIP: RAW sample unavailable; buffer export checks above passed")
             return
@@ -485,5 +503,152 @@ struct ProcessorExportTests {
         } else {
             check(false, "iOS RAW PNG export produces readable PNG images")
         }
+
+        // Wide-gamut 16-bit TIFF, JPEG, and PNG checks already ran above via checkTiffAndWideGamutExport.
+    }
+
+    static func checkTiffAndWideGamutExport(
+        processor: Sony2FujiProcessor,
+        cpuProcessor: Sony2FujiProcessor,
+        raw: URL,
+        sourceEXIF: [CFString: Any],
+        rasterSource: URL,
+        rasterBuffer: Sony2FujiProcessor.Buffer,
+        output: URL
+    ) throws {
+        // 1. 16-bit TIFF export (Deflate + LZW) across RAW + Raster + wide-gamut color spaces
+        //    skips Swift ExportMetadata.preserve and embeds EXIF/ICC directly in lutools.
+        let splicesBefore = ExportMetadata.pngExifSpliceCount
+        let reencodesBefore = ExportMetadata.pngPixelReencodeCount
+
+        for (compression, space, label) in [
+            (TiffCompression.deflate, ExportColorSpace.sRGB, "raw-deflate-srgb"),
+            (TiffCompression.deflate, ExportColorSpace.displayP3, "raw-deflate-p3"),
+            (TiffCompression.lzw, ExportColorSpace.adobeRGB, "raw-lzw-adobe"),
+            (TiffCompression.lzw, ExportColorSpace.proPhotoRGB, "raw-lzw-prophoto")
+        ] {
+            let tifURL = output.appendingPathComponent("ios-\(label).tif")
+            try cpuProcessor.exportTIFF(
+                url: raw, settings: .default, lutURL: nil, outputURL: tifURL,
+                exportLongEdge: 128, outputSharpening: .low,
+                tiffCompression: compression, exportColorSpace: space
+            )
+            guard let src = CGImageSourceCreateWithURL(tifURL as CFURL, nil) else {
+                check(false, "\(label): CGImageSourceCreateWithURL failed")
+                continue
+            }
+            check(CGImageSourceGetType(src) as String? == "public.tiff",
+                  "\(label): output has public.tiff UTI")
+            guard let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+                check(false, "\(label): CGImageSourceCreateImageAtIndex failed")
+                continue
+            }
+            check(img.bitsPerComponent == 16 && img.width > 0 && img.height > 0 && max(img.width, img.height) <= 128,
+                  "\(label): 16-bit TIFF honors long-edge cap")
+            let props = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]) ?? [:]
+            let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any]
+            check(props[kCGImagePropertyOrientation] as? Int == 1,
+                  "\(label): 16-bit TIFF orientation is upright")
+            if let expectedDate = sourceEXIF[kCGImagePropertyExifDateTimeOriginal] as? String {
+                check(exif?[kCGImagePropertyExifDateTimeOriginal] as? String == expectedDate,
+                      "\(label): 16-bit TIFF embeds RAW capture DateTimeOriginal via lutools")
+            }
+            check(exif?[kCGImagePropertyExifColorSpace] as? Int == space.exifColorSpaceTag,
+                  "\(label): 16-bit TIFF marks ExifIFD ColorSpace=\(space.exifColorSpaceTag)")
+            if space == .sRGB {
+                check(img.colorSpace?.name == CGColorSpace.sRGB,
+                      "\(label): sRGB 16-bit TIFF embeds sRGB ICC profile")
+            } else {
+                check(img.colorSpace?.name != CGColorSpace.sRGB,
+                      "\(label): wide-gamut 16-bit TIFF embeds non-sRGB ICC profile")
+            }
+        }
+
+        // Raster 16-bit TIFF export must pass sourceURL.path so lutools embeds raster capture EXIF/GPS.
+        let rasterTifURL = output.appendingPathComponent("ios-raster-lzw-p3.tif")
+        try processor.exportTIFF(
+            buffer: rasterBuffer, settings: .default, lutURL: nil,
+            sourceURL: rasterSource, outputURL: rasterTifURL,
+            exportLongEdge: nil, outputSharpening: .off,
+            tiffCompression: .lzw, exportColorSpace: .displayP3
+        )
+        let rasterSrc = CGImageSourceCreateWithURL(rasterTifURL as CFURL, nil)!
+        let rasterImg = CGImageSourceCreateImageAtIndex(rasterSrc, 0, nil)!
+        let rasterProps = (CGImageSourceCopyPropertiesAtIndex(rasterSrc, 0, nil) as? [CFString: Any]) ?? [:]
+        let rasterExif = rasterProps[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        let rasterGPS = rasterProps[kCGImagePropertyGPSDictionary] as? [CFString: Any]
+        check(rasterImg.bitsPerComponent == 16 &&
+              rasterExif?[kCGImagePropertyExifDateTimeOriginal] as? String == "2021:03:04 05:06:07" &&
+              rasterExif?[kCGImagePropertyExifColorSpace] as? Int == 65535 &&
+              rasterGPS?[kCGImagePropertyGPSLatitudeRef] as? String == "N",
+              "iOS raster 16-bit TIFF preserves capture EXIF/GPS and wide-gamut ColorSpace via lutools")
+        check(ExportMetadata.pngExifSpliceCount == splicesBefore &&
+              ExportMetadata.pngPixelReencodeCount == reencodesBefore,
+              "16-bit TIFF export does not touch Swift ExportMetadata PNG/JPEG pathways")
+
+        // Overwrite protection for raster TIFF
+        var rasterAliasRejected = false
+        do {
+            try processor.exportTIFF(
+                buffer: rasterBuffer, settings: .default, lutURL: nil,
+                sourceURL: rasterSource, outputURL: rasterSource
+            )
+        } catch {
+            rasterAliasRejected = true
+        }
+        check(rasterAliasRejected, "iOS raster exportTIFF rejects overwriting source file")
+
+        // 2. Wide-gamut JPEG and PNG export preserve exact ICC profile, do not mislabel EXIF ColorSpace as sRGB(1), and retain EXIF
+        for (space, expectedName, tag) in [
+            (ExportColorSpace.displayP3, CGColorSpace.displayP3, "p3"),
+            (ExportColorSpace.adobeRGB, CGColorSpace.adobeRGB1998, "adobe"),
+            (ExportColorSpace.proPhotoRGB, CGColorSpace.rommrgb, "prophoto")
+        ] {
+            let jpegResult = try cpuProcessor.processRaw(
+                url: raw, settings: .default, previewLongEdge: nil, lutURL: nil,
+                exportLongEdge: 128, outputSharpening: .off, exportColorSpace: space
+            )
+            let jpegData = try cpuProcessor.makeJPEGData(
+                from: jpegResult.buffer, sourceURL: raw, orientation: jpegResult.orientation,
+                quality: 0.92, sourceIsRaw: true, exportColorSpace: space
+            )
+            let jpegSrc = CGImageSourceCreateWithData(jpegData as CFData, nil)!
+            let jpegImg = CGImageSourceCreateImageAtIndex(jpegSrc, 0, nil)!
+            let jpegProps = (CGImageSourceCopyPropertiesAtIndex(jpegSrc, 0, nil) as? [CFString: Any]) ?? [:]
+            let jpegExif = jpegProps[kCGImagePropertyExifDictionary] as? [CFString: Any]
+            let expectedExifDate = sourceEXIF[kCGImagePropertyExifDateTimeOriginal] as? String
+            check(jpegImg.colorSpace?.name == expectedName &&
+                  jpegExif?[kCGImagePropertyExifColorSpace] as? Int != 1 &&
+                  (expectedExifDate == nil || jpegExif?[kCGImagePropertyExifDateTimeOriginal] as? String == expectedExifDate),
+                  "iOS wide-gamut JPEG (\(tag)) embeds exact \(expectedName) ICC, does not mislabel ColorSpace=1, and retains EXIF")
+
+            let pngURL = output.appendingPathComponent("ios-wide-\(tag).png")
+            try cpuProcessor.exportPNG(
+                url: raw, settings: .default, lutURL: nil, outputURL: pngURL,
+                exportLongEdge: 128, outputSharpening: .off, exportColorSpace: space
+            )
+            let pngSrc = CGImageSourceCreateWithURL(pngURL as CFURL, nil)!
+            let pngImg = CGImageSourceCreateImageAtIndex(pngSrc, 0, nil)!
+            let pngProps = (CGImageSourceCopyPropertiesAtIndex(pngSrc, 0, nil) as? [CFString: Any]) ?? [:]
+            let pngExif = pngProps[kCGImagePropertyExifDictionary] as? [CFString: Any]
+            check(pngImg.bitsPerComponent == 16 &&
+                  pngImg.colorSpace?.name == expectedName &&
+                  pngExif?[kCGImagePropertyExifColorSpace] as? Int != 1 &&
+                  (expectedExifDate == nil || pngExif?[kCGImagePropertyExifDateTimeOriginal] as? String == expectedExifDate),
+                  "iOS wide-gamut 16-bit PNG (\(tag)) embeds exact \(expectedName) ICC, does not mislabel ColorSpace=1, and retains EXIF")
+        }
+
+        // 3. HDR + 16-bit TIFF explicit rejection at processor layer
+        var hdrRejectionCaught = false
+        do {
+            try processor.exportHDR(
+                url: raw, settings: HDRSettings(),
+                output: output.appendingPathComponent("hdr-rejected.tif"),
+                longEdge: 128, format: .sdrTIFF
+            )
+        } catch {
+            hdrRejectionCaught = error.localizedDescription == L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。")
+        }
+        check(hdrRejectionCaught, "Sony2FujiProcessor.exportHDR rejects .sdrTIFF with dedicated localized message")
     }
 }

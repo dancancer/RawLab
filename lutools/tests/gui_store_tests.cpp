@@ -898,6 +898,152 @@ void testV014MacAndWindowsRoundTripExplicitResetsAndOrthogonalPreservation() {
     assert(wStEnd.at("FutureWin") == 99);
 }
 
+void testAnalogPresetValidationAndDesktopEditSync() {
+    TempDirGuard guard("rawlab-gui-store-analog");
+    const auto macDir = guard.dir / "mac";
+    const auto winDir = guard.dir / "win";
+    std::filesystem::create_directories(macDir);
+    std::filesystem::create_directories(winDir);
+
+    const Json diffObj = {
+        {"enabled", true},
+        {"family", "Black Pro-Mist"},
+        {"preset", "Quarter"},
+        {"intensity", 1.25},
+        {"focal_mm", 50.0},
+        {"edge_mode", "repeated"},
+        {"edge_gain", 1.15},
+        {"highlight_boost_ev", 0.5},
+        {"highlight_recovery", {{"enabled", true}, {"radius", 10.0}, {"saturation", 1.75}, {"clip_start", 1.0}}},
+    };
+    const Json filmObj = {
+        {"enabled", true},
+        {"stock", "Portra 400"},
+        {"print_profile", "Kodak 2383"},
+        {"format", "35mm"},
+        {"strength", 0.85},
+        {"exposure_ev", 0.25},
+        {"halation", {{"enabled", true}, {"amount", 0.75}, {"threshold_ev", 1.4}, {"radius_scale", 1.2}, {"amber_ratio", 0.3}}},
+        {"grain", {{"enabled", true}, {"amount", 0.8}, {"iso", 400.0}, {"chroma_coupling", 0.5}, {"exposure_coupling", 1.1}, {"seed", 42}}},
+        {"lab", {{"vibrance", 0.15}, {"density", -0.1}, {"separation", 0.2}}},
+        {"acutance", {{"enabled", true}, {"amount", 0.4}, {"radius", 1.5}, {"ringing", 0.2}}},
+    };
+
+    // 1. Preset save accepts valid active Analog objects and explicit nulls
+    GuiStoreOptions macOpts;
+    macOpts.targetPlatform = GuiStorePlatform::MacOS;
+    // Windows 宿主上没有 macOS 文件身份，同块里其他用例都注入了读取函数。
+    macOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 7;
+        id.macModified = 750000000.25;
+        id.macFileNumber = 777;
+        return id;
+    };
+    const Json validPreset = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"name", "Analog Portra"},
+        {"values", {{"looks.optical_diffusion", diffObj}, {"looks.film_emulsion", filmObj}}},
+    };
+    assert(savePresetFromRequestJson(validPreset.dump(), macOpts).ok);
+
+    const Json nullPreset = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"name", "Analog Clear"},
+        {"values", {{"looks.optical_diffusion", nullptr}, {"looks.film_emulsion", nullptr}}},
+    };
+    assert(savePresetFromRequestJson(nullPreset.dump(), macOpts).ok);
+
+    // 2. Preset save rejects invalid Analog payloads (out-of-range, unknown key, bad enum, bad seed)
+    auto expectPresetReject = [&](const Json& values) {
+        const Json req = {{"data_dir", pathToUtf8(macDir)}, {"name", "Bad"}, {"values", values}};
+        const auto res = savePresetFromRequestJson(req.dump(), macOpts);
+        assert(!res.ok);
+    };
+    expectPresetReject({{"looks.optical_diffusion", {{"enabled", true}, {"intensity", 5.0}}}});
+    expectPresetReject({{"looks.optical_diffusion", {{"enabled", true}, {"unknown_key", 1}}}});
+    expectPresetReject({{"looks.optical_diffusion", {{"family", "Black Pro-Mist"}}}});
+    expectPresetReject({{"looks.film_emulsion", {{"enabled", true}, {"format", "999mm"}}}});
+    expectPresetReject({{"looks.film_emulsion", {{"enabled", true}, {"grain", {{"seed", -1}}}}}});
+    expectPresetReject({{"looks.film_emulsion", {{"enabled", true}, {"lab", {{"vibrance", 2.0}}}}}});
+
+    // 3. Desktop macOS & Windows sync_photo_edit round-trip + explicit null reset
+    const auto photo = guard.dir / "analog_sample.ARW";
+    writeRaw(photo, "rawbytes");
+    const Json macSync = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", pathToUtf8(photo)},
+        {"is_raster", false},
+        {"adjustments", {{"optical_diffusion", diffObj}, {"film_emulsion", filmObj}}},
+    };
+    assert(syncPhotoEditFromRequestJson(macSync.dump(), macOpts).ok);
+    Json macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    const auto& macRec = macDoc.at("records").begin().value().at("state").at("settings");
+    assert(macRec.at("opticalDiffusion").at("preset") == "Quarter");
+    assert(macRec.at("filmEmulsion").at("stock") == "Portra 400");
+
+    // Partial update without touching Analog preserves both blocks
+    const Json macTouchExp = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", pathToUtf8(photo)},
+        {"is_raster", false},
+        {"adjustments", {{"exposure", 0.5}}},
+    };
+    assert(syncPhotoEditFromRequestJson(macTouchExp.dump(), macOpts).ok);
+    macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    assert(macDoc.at("records").begin().value().at("state").at("settings").contains("opticalDiffusion"));
+    assert(macDoc.at("records").begin().value().at("state").at("settings").contains("filmEmulsion"));
+
+    // Explicit null clears both blocks
+    const Json macClear = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", pathToUtf8(photo)},
+        {"is_raster", false},
+        {"adjustments", {{"optical_diffusion", nullptr}, {"film_emulsion", nullptr}}},
+    };
+    assert(syncPhotoEditFromRequestJson(macClear.dump(), macOpts).ok);
+    macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    assert(!macDoc.at("records").begin().value().at("state").at("settings").contains("opticalDiffusion"));
+    assert(!macDoc.at("records").begin().value().at("state").at("settings").contains("filmEmulsion"));
+
+    // Windows sync round-trip + explicit null clear
+    GuiStoreOptions winOpts;
+    winOpts.targetPlatform = GuiStorePlatform::Windows;
+    winOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 8;
+        id.winModifiedTicks = 638500000000000000LL;
+        id.winCreatedTicks = 638400000000000000LL;
+        id.winFileId = "analog-win-id";
+        return id;
+    };
+    const std::string winPhoto = "C:\\Photos\\Analog.ARW";
+    const Json winSync = {
+        {"data_dir", pathToUtf8(winDir)},
+        {"photo_path", winPhoto},
+        {"is_raster", false},
+        {"adjustments", {{"optical_diffusion", diffObj}, {"film_emulsion", filmObj}}},
+    };
+    assert(syncPhotoEditFromRequestJson(winSync.dump(), winOpts).ok);
+    Json winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
+    const auto& winSt = winDoc.at("Records").at(winPhoto).at("Settings");
+    assert(winSt.at("OpticalDiffusion").at("preset") == "Quarter");
+    assert(winSt.at("FilmEmulsion").at("stock") == "Portra 400");
+
+    const Json winClear = {
+        {"data_dir", pathToUtf8(winDir)},
+        {"photo_path", winPhoto},
+        {"is_raster", false},
+        {"adjustments", {{"optical_diffusion", nullptr}, {"film_emulsion", nullptr}}},
+    };
+    assert(syncPhotoEditFromRequestJson(winClear.dump(), winOpts).ok);
+    winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
+    assert(!winDoc.at("Records").at(winPhoto).at("Settings").contains("OpticalDiffusion"));
+    assert(!winDoc.at("Records").at(winPhoto).at("Settings").contains("FilmEmulsion"));
+}
+
 void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
     TempDirGuard guard("rawlab-gui-store-v5");
     const auto macDir = guard.dir / "mac";
@@ -1049,6 +1195,400 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
 
 } // namespace
 
+// 处理 v4 与 raw_detail：Mac 与 Windows 均支持 v4，关闭时稀疏写入 rawDetail/RawDetail:false，且只对 v4 有效。
+void testProcessingV4AndRawDetailSync() {
+    TempDirGuard guard("rawlab-gui-store-v4");
+    const auto dataDir = guard.dir / "data";
+    const auto photo = guard.dir / "IMG_0400.ARW";
+    writeRaw(photo, "RAWDATA");
+    GuiStoreOptions macOpts;
+    macOpts.targetPlatform = GuiStorePlatform::MacOS;
+    macOpts.readIdentity = [&](const std::string& path, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = path;
+        id.size = 7;
+        id.macModified = 750000000.25;
+        id.macFileNumber = 4;
+        return id;
+    };
+    const std::string photoPath = pathToUtf8(photo);
+    auto sync = [&](const Json& adjustments, bool isRaster = false, const GuiStoreOptions* opts = nullptr) {
+        const Json req = {
+            {"data_dir", pathToUtf8(dataDir)},
+            {"photo_path", photoPath},
+            {"is_raster", isRaster},
+            {"adjustments", adjustments},
+        };
+        return syncPhotoEditFromRequestJson(req.dump(), opts ? *opts : macOpts);
+    };
+    auto settings = [&]() {
+        return Json::parse(readRaw(dataDir / "Edits" / "edits.json")).at("records").at(photoPath).at("state").at("settings");
+    };
+
+    // 新记录默认仍是 v3，raw_detail off 需要显式 v4。
+    auto r = sync({{"raw_detail", "off"}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    assert(!std::filesystem::exists(dataDir / "Edits" / "edits.json"));
+    r = sync({{"processing_version", 5}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = sync({{"processing_version", 4}, {"raw_detail", true}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = sync({{"processing_version", 4}, {"raw_detail", "maybe"}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = sync({{"processing_version", 4}, {"raw_detail", "off"}}, true);
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+
+    r = sync({{"processing_version", 4}, {"raw_detail", "off"}});
+    assert(r.ok);
+    Json st = settings();
+    assert(st.at("processing").at("version") == 4);
+    assert(st.at("rawDetail") == false);
+
+    // 已有 v4 记录：不带版本的增量更新保留 v4 与关闭状态。
+    r = sync({{"exposure", 0.3}});
+    assert(r.ok);
+    st = settings();
+    assert(st.at("processing").at("version") == 4 && st.at("rawDetail") == false);
+
+    r = sync({{"raw_detail", "on"}});
+    assert(r.ok);
+    st = settings();
+    assert(st.at("processing").at("version") == 4 && !st.contains("rawDetail"));
+
+    r = sync({{"raw_detail", "off"}});
+    assert(r.ok && settings().at("rawDetail") == false);
+    r = sync({{"processing_version", 3}, {"raw_detail", "off"}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    assert(settings().at("rawDetail") == false);
+
+    // 版本切离 v4 时同步恢复默认开启，否则核心会拒绝 v3 + off。
+    r = sync({{"processing_version", 3}});
+    assert(r.ok);
+    st = settings();
+    assert(st.at("processing").at("version") == 3 && !st.contains("rawDetail"));
+    r = sync({{"raw_detail", "off"}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = sync({{"raw_detail", "on"}});
+    assert(r.ok && !settings().contains("rawDetail"));
+
+    GuiStoreOptions winOpts = macOpts;
+    winOpts.targetPlatform = GuiStorePlatform::Windows;
+    const auto winData = guard.dir / "win";
+    auto winSync = [&](const Json& adj, bool isRaster = false) {
+        const Json req = {
+            {"data_dir", pathToUtf8(winData)},
+            {"photo_path", photoPath},
+            {"is_raster", isRaster},
+            {"adjustments", adj},
+        };
+        return syncPhotoEditFromRequestJson(req.dump(), winOpts);
+    };
+    auto winSettings = [&]() {
+        const Json snap = Json::parse(readRaw(winData / "Edits" / "edits.json"));
+        return snap.at("Records").at(photoPath).at("Settings");
+    };
+    r = winSync({{"processing_version", 4}, {"raw_detail", "off"}});
+    assert(r.ok);
+    Json wst = winSettings();
+    assert(wst.at("Processing").at("version") == 4 && wst.at("RawDetail") == false);
+    // Incremental edit preserves RawDetail:false on v4.
+    r = winSync({{"exposure", 0.5}});
+    assert(r.ok);
+    wst = winSettings();
+    assert(wst.at("Processing").at("version") == 4 && wst.at("RawDetail") == false);
+    // Turning raw_detail on erases RawDetail.
+    r = winSync({{"raw_detail", "on"}});
+    assert(r.ok && !winSettings().contains("RawDetail"));
+    // Turning raw_detail off again, then switching to v3 clears RawDetail; raw_detail:off on v3 is rejected.
+    r = winSync({{"raw_detail", "off"}});
+    assert(r.ok && winSettings().at("RawDetail") == false);
+    r = winSync({{"processing_version", 3}});
+    assert(r.ok);
+    wst = winSettings();
+    assert(wst.at("Processing").at("version") == 3 && !wst.contains("RawDetail"));
+    r = winSync({{"raw_detail", "off"}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = winSync({{"processing_version", 4}, {"raw_detail", "off"}}, true);
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+
+    // 遗留非 v4 记录里若带有脏 rawDetail/RawDetail:false，升级到 v4 且未显式传 raw_detail 时不得复活为关闭。
+    {
+        const auto macStaleDir = guard.dir / "mac-stale-v3";
+        const auto winStaleDir = guard.dir / "win-stale-v3";
+        const Json macSeed = {
+            {"version", 1},
+            {"records", {{photoPath, {
+                {"identity", {{"path", photoPath}, {"size", 7}, {"modified", 750000000.25}, {"fileNumber", 4}}},
+                {"state", {
+                    {"filmID", ""},
+                    {"masterRecipeID", nullptr},
+                    {"settings", {
+                        {"settingsVersion", 2},
+                        {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
+                        {"rawDetail", false},
+                    }},
+                }},
+            }}}},
+        };
+        writeRaw(macStaleDir / "Edits" / "edits.json", macSeed.dump());
+        const Json macUpgradeReq = {
+            {"data_dir", pathToUtf8(macStaleDir)},
+            {"photo_path", photoPath},
+            {"is_raster", false},
+            {"adjustments", {{"processing_version", 4}}},
+        };
+        assert(syncPhotoEditFromRequestJson(macUpgradeReq.dump(), macOpts).ok);
+        const Json macUpgraded = Json::parse(readRaw(macStaleDir / "Edits" / "edits.json"))
+            .at("records").at(photoPath).at("state").at("settings");
+        assert(macUpgraded.at("processing").at("version") == 4);
+        assert(!macUpgraded.contains("rawDetail"));
+
+        const Json winSeed = {
+            {"Version", 1},
+            {"Records", {{photoPath, {
+                {"Identity", {{"Path", photoPath}, {"Size", 7}, {"LastWriteUtcTicks", 100}}},
+                {"Look", nullptr},
+                {"Settings", {
+                    {"SettingsVersion", 2},
+                    {"Values", Json::array({1.0, 0.0, 6500.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0})},
+                    {"Processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
+                    {"RawDetail", false},
+                }},
+            }}}},
+        };
+        writeRaw(winStaleDir / "Edits" / "edits.json", winSeed.dump());
+        const Json winUpgradeReq = {
+            {"data_dir", pathToUtf8(winStaleDir)},
+            {"photo_path", photoPath},
+            {"is_raster", false},
+            {"adjustments", {{"processing_version", 4}}},
+        };
+        assert(syncPhotoEditFromRequestJson(winUpgradeReq.dump(), winOpts).ok);
+        const Json winUpgraded = Json::parse(readRaw(winStaleDir / "Edits" / "edits.json"))
+            .at("Records").at(photoPath).at("Settings");
+        assert(winUpgraded.at("Processing").at("version") == 4);
+        assert(!winUpgraded.contains("RawDetail"));
+    }
+
+    const Json presetV4 = {
+        {"data_dir", pathToUtf8(guard.dir / "presets")},
+        {"name", "V4 look"},
+        {"is_raw", true},
+        {"processing_version", 4},
+        {"values", {{"light.exposure", 0.25}}},
+    };
+    assert(savePresetFromRequestJson(presetV4.dump()).ok);
+    Json presetV5 = presetV4;
+    presetV5["name"] = "V5 look";
+    presetV5["processing_version"] = 5;
+    const auto p5 = savePresetFromRequestJson(presetV5.dump());
+    assert(!p5.ok && p5.status == GuiStoreStatus::InvalidArgument);
+
+    GuiStoreOptions winPresetOpts;
+    winPresetOpts.targetPlatform = GuiStorePlatform::Windows;
+    Json winPreset = presetV4;
+    winPreset["data_dir"] = pathToUtf8(guard.dir / "win-presets");
+    winPreset["name"] = "Windows v4 look";
+    assert(savePresetFromRequestJson(winPreset.dump(), winPresetOpts).ok);
+    winPreset["name"] = "Windows v5 look";
+    winPreset["processing_version"] = 5;
+    const auto w5 = savePresetFromRequestJson(winPreset.dump(), winPresetOpts);
+    assert(!w5.ok && w5.status == GuiStoreStatus::InvalidArgument);
+    winPreset["name"] = "Windows v3 look";
+    winPreset["processing_version"] = 3;
+    assert(savePresetFromRequestJson(winPreset.dump(), winPresetOpts).ok);
+}
+
+void testWp4InputProfileV4Hygiene() {
+    TempDirGuard guard("rawlab-gui-store-wp4-ip");
+    const auto photo = guard.dir / "wp4_input.ARW";
+    writeRaw(photo, "RAWDATA");
+    const std::string photoPath = pathToUtf8(photo);
+    const Json sampleProfile = {
+        {"source", "dcp_file"},
+        {"sha256", std::string(64, 'a')},
+        {"profileName", "Camera Neutral Custom"},
+        {"uniqueCameraModel", "Sony ILCE-7M4"},
+        {"hueSatMap", true},
+        {"lookTable", false},
+        {"toneCurve", true},
+    };
+
+    GuiStoreOptions macOpts;
+    macOpts.targetPlatform = GuiStorePlatform::MacOS;
+    macOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 7;
+        id.macModified = 750000000.25;
+        id.macFileNumber = 14;
+        return id;
+    };
+
+    GuiStoreOptions winOpts;
+    winOpts.targetPlatform = GuiStorePlatform::Windows;
+    winOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 7;
+        id.winModifiedTicks = 100;
+        id.winCreatedTicks = 50;
+        id.winFileId = "wp4-win-id";
+        return id;
+    };
+
+    // 1. macOS: v4 orthogonal tweak preserves inputProfile; v4 -> v3 clears it.
+    {
+        const auto macDir = guard.dir / "mac-v4";
+        const Json macSeed = {
+            {"version", 1},
+            {"records", {{photoPath, {
+                {"identity", {{"path", photoPath}, {"size", 7}, {"modified", 750000000.25}, {"fileNumber", 14}}},
+                {"state", {
+                    {"filmID", ""},
+                    {"masterRecipeID", nullptr},
+                    {"settings", {
+                        {"settingsVersion", 2},
+                        {"processing", {{"family", "rawlab"}, {"version", 4}, {"quality", "standard"}}},
+                        {"inputProfile", sampleProfile},
+                    }},
+                }},
+            }}}},
+        };
+        writeRaw(macDir / "Edits" / "edits.json", macSeed.dump());
+
+        const Json tweakReq = {
+            {"data_dir", pathToUtf8(macDir)},
+            {"photo_path", photoPath},
+            {"is_raster", false},
+            {"adjustments", {{"exposure", 0.25}}},
+        };
+        assert(syncPhotoEditFromRequestJson(tweakReq.dump(), macOpts).ok);
+        Json st = Json::parse(readRaw(macDir / "Edits" / "edits.json"))
+            .at("records").at(photoPath).at("state").at("settings");
+        assert(st.at("processing").at("version") == 4);
+        assert(st.at("exposure") == 0.25);
+        assert(st.at("inputProfile") == sampleProfile);
+
+        const Json downgradeReq = {
+            {"data_dir", pathToUtf8(macDir)},
+            {"photo_path", photoPath},
+            {"is_raster", false},
+            {"adjustments", {{"processing_version", 3}}},
+        };
+        assert(syncPhotoEditFromRequestJson(downgradeReq.dump(), macOpts).ok);
+        st = Json::parse(readRaw(macDir / "Edits" / "edits.json"))
+            .at("records").at(photoPath).at("state").at("settings");
+        assert(st.at("processing").at("version") == 3);
+        assert(!st.contains("inputProfile"));
+    }
+
+    // 2. macOS: stale dirty inputProfile on v3 record must NOT resurrect on upgrade to v4.
+    {
+        const auto macStaleDir = guard.dir / "mac-stale-v3";
+        const Json macSeed = {
+            {"version", 1},
+            {"records", {{photoPath, {
+                {"identity", {{"path", photoPath}, {"size", 7}, {"modified", 750000000.25}, {"fileNumber", 14}}},
+                {"state", {
+                    {"filmID", ""},
+                    {"masterRecipeID", nullptr},
+                    {"settings", {
+                        {"settingsVersion", 2},
+                        {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
+                        {"inputProfile", sampleProfile},
+                    }},
+                }},
+            }}}},
+        };
+        writeRaw(macStaleDir / "Edits" / "edits.json", macSeed.dump());
+        const Json upgradeReq = {
+            {"data_dir", pathToUtf8(macStaleDir)},
+            {"photo_path", photoPath},
+            {"is_raster", false},
+            {"adjustments", {{"processing_version", 4}}},
+        };
+        assert(syncPhotoEditFromRequestJson(upgradeReq.dump(), macOpts).ok);
+        const Json st = Json::parse(readRaw(macStaleDir / "Edits" / "edits.json"))
+            .at("records").at(photoPath).at("state").at("settings");
+        assert(st.at("processing").at("version") == 4);
+        assert(!st.contains("inputProfile"));
+    }
+
+    // 3. Windows: v4 orthogonal tweak preserves InputProfile; v4 -> v3 clears it.
+    {
+        const auto winDir = guard.dir / "win-v4";
+        const Json winSeed = {
+            {"Version", 1},
+            {"Records", {{photoPath, {
+                {"Identity", {{"Path", photoPath}, {"Size", 7}, {"LastWriteUtcTicks", 100}}},
+                {"Look", nullptr},
+                {"Settings", {
+                    {"SettingsVersion", 2},
+                    {"Values", Json::array({1.0, 0.0, 6500.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0})},
+                    {"Processing", {{"family", "rawlab"}, {"version", 4}, {"quality", "standard"}}},
+                    {"InputProfile", sampleProfile},
+                }},
+            }}}},
+        };
+        writeRaw(winDir / "Edits" / "edits.json", winSeed.dump());
+
+        const Json tweakReq = {
+            {"data_dir", pathToUtf8(winDir)},
+            {"photo_path", photoPath},
+            {"is_raster", false},
+            {"adjustments", {{"exposure", 0.3}}},
+        };
+        assert(syncPhotoEditFromRequestJson(tweakReq.dump(), winOpts).ok);
+        Json st = Json::parse(readRaw(winDir / "Edits" / "edits.json"))
+            .at("Records").at(photoPath).at("Settings");
+        assert(st.at("Processing").at("version") == 4);
+        assert(st.at("InputProfile") == sampleProfile);
+
+        const Json downgradeReq = {
+            {"data_dir", pathToUtf8(winDir)},
+            {"photo_path", photoPath},
+            {"is_raster", false},
+            {"adjustments", {{"processing_version", 3}}},
+        };
+        assert(syncPhotoEditFromRequestJson(downgradeReq.dump(), winOpts).ok);
+        st = Json::parse(readRaw(winDir / "Edits" / "edits.json"))
+            .at("Records").at(photoPath).at("Settings");
+        assert(st.at("Processing").at("version") == 3);
+        assert(!st.contains("InputProfile"));
+    }
+
+    // 4. Windows: stale dirty InputProfile on v3 record must NOT resurrect on upgrade to v4.
+    {
+        const auto winStaleDir = guard.dir / "win-stale-v3";
+        const Json winSeed = {
+            {"Version", 1},
+            {"Records", {{photoPath, {
+                {"Identity", {{"Path", photoPath}, {"Size", 7}, {"LastWriteUtcTicks", 100}}},
+                {"Look", nullptr},
+                {"Settings", {
+                    {"SettingsVersion", 2},
+                    {"Values", Json::array({1.0, 0.0, 6500.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0})},
+                    {"Processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
+                    {"InputProfile", sampleProfile},
+                }},
+            }}}},
+        };
+        writeRaw(winStaleDir / "Edits" / "edits.json", winSeed.dump());
+        const Json upgradeReq = {
+            {"data_dir", pathToUtf8(winStaleDir)},
+            {"photo_path", photoPath},
+            {"is_raster", false},
+            {"adjustments", {{"processing_version", 4}}},
+        };
+        assert(syncPhotoEditFromRequestJson(upgradeReq.dump(), winOpts).ok);
+        const Json st = Json::parse(readRaw(winStaleDir / "Edits" / "edits.json"))
+            .at("Records").at(photoPath).at("Settings");
+        assert(st.at("Processing").at("version") == 4);
+        assert(!st.contains("InputProfile"));
+    }
+}
+
 int main() {
     testPresetLifecycleAndUnreadablePreservation();
     testHdrVersionsAndValidation();
@@ -1058,7 +1598,10 @@ int main() {
     testMacPartialMergeAndZeroResets();
     testOverflowVersionAndNormalizedUnreadablePresetCollision();
     testV014MacAndWindowsRoundTripExplicitResetsAndOrthogonalPreservation();
+    testAnalogPresetValidationAndDesktopEditSync();
     testMasterRecipeSettingsVersionDefaultsAndPreservation();
+    testProcessingV4AndRawDetailSync();
+    testWp4InputProfileV4Hygiene();
     std::cout << "gui_store_tests passed\n";
     return 0;
 }

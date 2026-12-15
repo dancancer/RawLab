@@ -41,10 +41,26 @@ PLATFORMS = ("macos-arm64", "windows-x64")
 REPLAY_KIND = "replay-tensors"
 ASSETS_RELEASE_URL_PREFIX = "https://github.com/dancancer/RawLab/releases/download/assets-v1"
 LICENSE_FILES = ("DualDn-LICENSE.txt", "Restormer-LICENSE.txt")
+V2_PROTOCOL = "rawlab-ai-denoise-v2"
+V2_LICENSE_FILES = ("Ansel-LICENSE.txt", "DualDn-LICENSE.txt", "NAFNet-LICENSE.txt")
 # 平台包完整性是发布规则，不是核心协议：核心把 Core ML 和通用 RGB 模型当作可选项，
 # 缺了它们的包能通过核心校验，却不能在对应平台上运行 AI 降噪。
 ONNX_FILES = ("raw.onnx", "isp.onnx", "rgb.onnx", "blind_rgb.onnx")
 COREML_BUNDLES = ("raw.mlmodelc", "rgb.mlmodelc", "blind_rgb.mlmodelc")
+V2_ONNX_FILES = (
+    "ansel_coarse_bayer.onnx",
+    "ansel_coarse_xtrans.onnx",
+    "ansel_fine.onnx",
+    "raw.onnx",
+    "blind_rgb.onnx",
+)
+V2_COREML_BUNDLES = (
+    "ansel_coarse_bayer.mlmodelc",
+    "ansel_coarse_xtrans.mlmodelc",
+    "ansel_fine.mlmodelc",
+    "raw.mlmodelc",
+    "blind_rgb.mlmodelc",
+)
 SOURCE_ONLY_TEST_TENSORS = frozenset("""
     blind_rgb-encoded_rgb.f32 blind_rgb-expected.f32 isp-camera_to_xyz.f32 isp-expected.f32
     isp-mosaic.f32 isp-wb.f32 raw-b.f32 raw-expected.f32 raw-k.f32 raw-packed_raw.f32
@@ -186,12 +202,35 @@ def _walk_model_tree(root: Path) -> tuple[dict[str, Path], set[str]]:
     return files, directories
 
 
-def _check_platform_files(platform: str, files) -> None:
+def _is_v2_manifest(manifest: dict) -> bool:
+    return manifest.get("protocol") == V2_PROTOCOL
+
+
+def _license_files_for(manifest: dict) -> tuple[str, ...]:
+    return V2_LICENSE_FILES if _is_v2_manifest(manifest) else LICENSE_FILES
+
+
+def _check_platform_files(platform: str, files, *, v2: bool = False) -> None:
     present = set(files)
+    bundles = {path.split("/", 1)[0] for path in present if "/" in path and path.split("/", 1)[0].endswith(".mlmodelc")}
+    if v2:
+        onnx_present = {path for path in present if path.endswith(".onnx")}
+        if platform == "macos-arm64":
+            for name in V2_COREML_BUNDLES:
+                if name not in bundles:
+                    raise ValueError(f"{platform} package is missing Core ML model {name}")
+            if onnx_present:
+                raise ValueError(f"{platform} v2 package must not contain ONNX model {sorted(onnx_present)[0]}")
+        else:
+            for name in V2_ONNX_FILES:
+                if name not in present:
+                    raise ValueError(f"{platform} package is missing {name}")
+            if bundles:
+                raise ValueError(f"{platform} package must not contain Core ML model {sorted(bundles)[0]}")
+        return
     for name in ONNX_FILES:
         if name not in present:
             raise ValueError(f"{platform} package is missing {name}")
-    bundles = {path.split("/", 1)[0] for path in present if "/" in path and path.split("/", 1)[0].endswith(".mlmodelc")}
     if platform == "macos-arm64":
         for name in COREML_BUNDLES:
             if name not in bundles:
@@ -211,9 +250,11 @@ def validate_model_tree(root: Path | str, platform: str, *, source_package: bool
     root_path = Path(root)
     files, _ = _walk_model_tree(root_path)
     manifest = _read_manifest(root_path)
+    is_v2 = _is_v2_manifest(manifest)
+    license_files = _license_files_for(manifest)
     records = _manifest_file_records(manifest)
-    expected = {"manifest.json", *records, *LICENSE_FILES}
-    allowed_source_extras = SOURCE_ONLY_TEST_TENSORS if source_package else frozenset()
+    expected = {"manifest.json", *records, *license_files}
+    allowed_source_extras = SOURCE_ONLY_TEST_TENSORS if (source_package and not is_v2) else frozenset()
     missing = sorted(expected - set(files))
     if missing:
         raise ValueError(f"Missing required model file: {missing[0]}")
@@ -227,21 +268,37 @@ def validate_model_tree(root: Path | str, platform: str, *, source_package: bool
                 f"Manifest digest mismatch for {relative}: expected sha256={expected_sha} bytes={expected_size}, "
                 f"got sha256={actual_sha} bytes={actual_size}"
             )
-    for relative in LICENSE_FILES:
+    for relative in license_files:
         if files[relative].stat().st_size == 0:
             raise ValueError(f"Required licence is empty: {relative}")
     if not source_package:
-        _check_platform_files(platform, files)
+        _check_platform_files(platform, files, v2=is_v2)
     return manifest
 
 
 def strip_coreml_fields(manifest: dict) -> dict:
     """Apply the Windows manifest transformation used by the existing build script."""
     result = copy.deepcopy(manifest)
+    if _is_v2_manifest(result):
+        for section in ("ansel", "dualdn_raw", "blind_rgb"):
+            block = result.get(section)
+            if isinstance(block, dict):
+                block.pop("coreml", None)
+        return result
     result.pop("coreml", None)
     blind = result.get("blind_rgb")
     if isinstance(blind, dict):
         blind.pop("coreml", None)
+    return result
+
+
+def strip_onnx_fields_v2(manifest: dict) -> dict:
+    """Apply the macOS v2 manifest transformation (Core ML GPU-only, no duplicate ONNX)."""
+    result = copy.deepcopy(manifest)
+    for section in ("ansel", "dualdn_raw", "blind_rgb"):
+        block = result.get(section)
+        if isinstance(block, dict):
+            block.pop("onnx", None)
     return result
 
 
@@ -261,10 +318,20 @@ def prepare_model_tree(source: Path | str, platform: str, destination: Path | st
     if _path_is_inside(destination_path, source_path):
         raise ValueError(f"Output path must be outside source model directory: {destination_path}")
     manifest = validate_model_tree(source_path, platform, source_package=True)
+    is_v2 = _is_v2_manifest(manifest)
+    license_files = _license_files_for(manifest)
     all_source_files, _ = _walk_model_tree(source_path)
-    output_manifest = strip_coreml_fields(manifest) if platform == "windows-x64" else manifest
-    expected_files = {"manifest.json", *(_manifest_file_records(output_manifest)), *LICENSE_FILES}
-    _check_platform_files(platform, expected_files)
+    rewrite_manifest = False
+    if platform == "windows-x64":
+        output_manifest = strip_coreml_fields(manifest)
+        rewrite_manifest = True
+    elif is_v2 and platform == "macos-arm64":
+        output_manifest = strip_onnx_fields_v2(manifest)
+        rewrite_manifest = True
+    else:
+        output_manifest = manifest
+    expected_files = {"manifest.json", *(_manifest_file_records(output_manifest)), *license_files}
+    _check_platform_files(platform, expected_files, v2=is_v2)
     if destination_path.exists() or destination_path.is_symlink():
         raise ValueError(f"Destination already exists: {destination_path}")
     try:
@@ -272,7 +339,7 @@ def prepare_model_tree(source: Path | str, platform: str, destination: Path | st
         for relative in sorted(expected_files):
             destination_file = destination_path / relative
             destination_file.parent.mkdir(parents=True, exist_ok=True)
-            if relative == "manifest.json" and platform == "windows-x64":
+            if relative == "manifest.json" and rewrite_manifest:
                 destination_file.write_text(
                     json.dumps(output_manifest, ensure_ascii=False, separators=(",", ":")) + "\n",
                     encoding="utf-8",

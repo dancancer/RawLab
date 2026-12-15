@@ -83,7 +83,7 @@ public partial class MainWindow
         var overlays = hdrOverlayElements ??=
         [
             NeutralLabel, FilmLabel, InfoOverlay, LibraryOverlay, BusyIndicator, HslTargetBanner,
-            ExternalReloadBanner, LookDegradedBanner, CanvasErrorBanner, CanvasEmptyStatus, UpdateLockBanner, InspectionOverlayChip, InspectionHud
+            ExternalReloadBanner, LookDegradedBanner, CanvasErrorBanner, CanvasEmptyStatus, UpdateLockBanner, InspectionOverlayChip, FocusPointUnavailableChip, InspectionHud
         ];
         var resultPresented = false;
         void Present(HDRSurface surface, PhotoCanvas canvas, HDRFloatImage? image, HDRFloatImage? reference)
@@ -99,21 +99,40 @@ public partial class MainWindow
             var presented = surface.ShowFrame(active ? image : null, reference, canvas, previewController.HdrSdrPreview, previewController.HdrFalseColor, overlays);
             if (ReferenceEquals(surface, ResultHDRSurface)) resultPresented = presented;
         }
+        var isReference = previewController.IsReferenceViewActive;
         var referenceCurrent = ReferenceCurrent;
-        var reference = referenceCurrent ? previewController.NeutralResult?.HDR?.HDR : null;
+        var reference = isReference
+            ? previewController.ReferenceFrame?.HDR?.HDR
+            : (referenceCurrent ? previewController.NeutralResult?.HDR?.HDR : null);
         Present(ResultHDRSurface, ResultCanvas, previewController.Result?.HDR?.HDR, reference);
         Present(NeutralHDRSurface, NeutralCanvas, reference, null);
-        var shown = previewController.View.HoldingBefore && referenceCurrent ? previewController.NeutralResult?.HDR : previewController.Result?.HDR;
+        var shown = !isReference && previewController.View.HoldingBefore && referenceCurrent ? previewController.NeutralResult?.HDR : previewController.Result?.HDR;
         Histogram.SetHdrStatistics(active ? shown?.Statistics.Bins : null, ResultHDRSurface.Headroom);
         if (active && shown != null)
         {
             HistogramTitle.Text = Loc.Text("HDR 亮度直方图");
-            HistogramSource.Text = Loc.Text(previewController.HdrFalseColor ? "HDR 假色" : previewController.HdrSdrPreview ? "SDR 兼容预览" : resultPresented ? "自动 HDR" : "HDR 显示不可用，当前显示 SDR。");
+            HistogramSource.Text = isReference
+                ? Loc.Text("当前")
+                : Loc.Text(previewController.HdrFalseColor ? "HDR 假色" : previewController.HdrSdrPreview ? "SDR 兼容预览" : resultPresented ? "自动 HDR" : "HDR 显示不可用，当前显示 SDR。");
             ClipStats.Text = Loc.Format("参考白以上 {0}", shown.Statistics.AboveWhite.ToString("P1", System.Globalization.CultureInfo.CurrentCulture));
         }
         else
         {
             HistogramTitle.Text = Loc.Text("RGB 直方图");
+        }
+        if (isReference)
+        {
+            var refHdr = previewController.ReferenceFrame?.HDR;
+            ReferenceHistogram.SetHdrStatistics(active && refHdr != null ? refHdr.Statistics.Bins : null, NeutralHDRSurface.Headroom);
+            if (active && refHdr != null)
+            {
+                ReferenceHistogramSource.Text = Loc.Text("参考");
+                ReferenceClipStats.Text = Loc.Format("参考白以上 {0}", refHdr.Statistics.AboveWhite.ToString("P1", System.Globalization.CultureInfo.CurrentCulture));
+            }
+        }
+        else
+        {
+            ReferenceHistogram.SetHdrStatistics(null, 1);
         }
         HistogramHeading.Text = HistogramTitle.Text;
         previewController.HdrPresentationCoordinator.RecordPresentation(
@@ -148,6 +167,12 @@ public partial class MainWindow
             HDRFalseColorMenu.IsChecked = previewController.HdrFalseColor;
 
             HdrProcessingPanel.Visibility = hdrSource != null ? Visibility.Visible : Visibility.Collapsed;
+            var isRawSource = documentController.File != null && PhotoInput.IsRaw(documentController.File);
+            var isX3fSource = PhotoInput.IsX3f(documentController.File);
+            var isCameraRawHDR = hdrSource is { IsCameraRaw: true, IsProRAW: false };
+            ProcessingVersionPanel.Visibility = EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource, isX3fSource, documentController.Settings, isCameraRawHDR)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
             SdrProcessingPanel.Visibility = isHdr ? Visibility.Collapsed : Visibility.Visible;
             ProcessingHdrEditCheck.IsEnabled = HDREditMenu.IsEnabled;
             ProcessingHdrEditCheck.IsChecked = isHdr;
@@ -231,11 +256,13 @@ public partial class MainWindow
             }
 
             ResetAITask();
+            ClearReferenceView(evictCache: true);
             documentController.Settings = candidate;
             if (candidate.IsHDREditing) ClearMasterRecipePreviews();
             MarkEdited();
             if (!await FlushSaveEditsAsync()) { documentController.Settings = before; RefreshControls(); return; }
             previewController.HdrModeSwitching = false;
+            ReloadEditSnapshots();
             RefreshControls();
             Schedule();
         }

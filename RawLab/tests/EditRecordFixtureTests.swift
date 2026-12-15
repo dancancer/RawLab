@@ -249,6 +249,24 @@ struct Harness {
         return hdr
     }
 
+    static func parseInputProfile(_ raw: Any?) -> CameraInputProfileSettings? {
+        guard let obj = raw as? [String: Any],
+              let srcRaw = obj["source"] as? String,
+              let source = CameraInputProfileSource(rawValue: srcRaw) else {
+            return nil
+        }
+        return CameraInputProfileSettings(
+            source: source,
+            sha256: obj["sha256"] as? String,
+            dngProfileIndex: intVal(obj["dng_profile_index"]),
+            profileName: obj["profile_name"] as? String,
+            uniqueCameraModel: obj["unique_camera_model"] as? String,
+            hueSatMap: obj["hue_sat_map"] as? Bool ?? true,
+            lookTable: obj["look_table"] as? Bool ?? true,
+            toneCurve: obj["tone_curve"] as? Bool ?? false
+        )
+    }
+
     static func buildState(from record: [String: Any]) throws -> (state: PhotoEditState, isRaw: Bool, metadata: [String: Any]) {
         let photo = record["photo"] as? [String: Any] ?? [:]
         let isRaw = photo["is_raw"] as? Bool ?? true
@@ -261,7 +279,13 @@ struct Harness {
         var settings = RawSettings.default
         if let procObj = metadata["processing"] as? [String: Any] {
             let ver = procObj["version"] as? Int ?? 3
-            settings.processing = ver == 1 ? .legacy : ver == 2 ? .c5 : .current
+            settings.processing = ver == 1 ? .legacy : ver == 2 ? .c5 : ver == 3 ? .v3 : .v4
+        }
+        if let rd = metadata["raw_detail"] as? Bool {
+            settings.rawDetail = rd
+        }
+        if let ip = parseInputProfile(metadata["input_profile"]) {
+            settings.inputProfile = ip
         }
         if let x3f = metadata["x3f_mode"] as? String {
             settings.x3fMode = x3f == "legacy" ? .legacy : .normal
@@ -396,6 +420,16 @@ struct Harness {
         if let v = num(sdrValues["effects.bloom.threshold"]) { fo.bloomThreshold = v }
         if let v = num(sdrValues["effects.bloom.radius"]) { fo.bloomRadius = v }
         settings.filmOpticsSettings = fo
+        if let odObj = sdrValues["looks.optical_diffusion"] as? [String: Any],
+           let odData = try? JSONSerialization.data(withJSONObject: odObj),
+           let od = try? JSONDecoder().decode(OpticalDiffusionSettings.self, from: odData) {
+            settings.opticalDiffusionSettings = od
+        }
+        if let feObj = sdrValues["looks.film_emulsion"] as? [String: Any],
+           let feData = try? JSONSerialization.data(withJSONObject: feObj),
+           let fe = try? JSONDecoder().decode(FilmEmulsionSettings.self, from: feData) {
+            settings.filmEmulsionSettings = fe
+        }
         if let v = num(sdrValues["detail.sharpening"]) { settings.sharpening = v }
         if let v = intVal(sdrValues["detail.denoise.chroma_mode"]) { settings.displayChromaDenoise = v }
         if let wObj = sdrValues["detail.denoise.wavelet"] as? [String: Any] {
@@ -548,6 +582,16 @@ struct Harness {
         if let proc = metadata["processing"] as? [String: Any], let v = proc["version"] as? Int {
             verify(s.processing.version == v, "processing.version")
         }
+        if let rd = metadata["raw_detail"] as? Bool {
+            verify(s.rawDetail == rd, "raw_detail(exp=\(rd),got=\(s.rawDetail))")
+        } else if (metadata["processing"] as? [String: Any])?["version"] as? Int == 4 {
+            verify(s.rawDetail == true, "raw_detail_default_true")
+        }
+        if let expectedIP = parseInputProfile(metadata["input_profile"]) {
+            verify(s.inputProfile == expectedIP, "input_profile(exp=\(expectedIP),got=\(String(describing: s.inputProfile)))")
+        } else {
+            verify(s.inputProfile == nil, "input_profile_default_nil(got=\(String(describing: s.inputProfile)))")
+        }
         if let x3f = metadata["x3f_mode"] as? String {
             verify(s.x3fMode.rawValue == x3f, "x3fMode")
         }
@@ -646,6 +690,16 @@ struct Harness {
         if let v = num(sdrValues["effects.bloom.amount"]) { verify(approx(s.filmOpticsSettings.bloomAmount, v), "bloom.amount") }
         if let v = num(sdrValues["effects.bloom.threshold"]) { verify(approx(s.filmOpticsSettings.bloomThreshold, v), "bloom.threshold") }
         if let v = num(sdrValues["effects.bloom.radius"]) { verify(approx(s.filmOpticsSettings.bloomRadius, v), "bloom.radius") }
+        if let odObj = sdrValues["looks.optical_diffusion"] as? [String: Any],
+           let odData = try? JSONSerialization.data(withJSONObject: odObj),
+           let expOd = try? JSONDecoder().decode(OpticalDiffusionSettings.self, from: odData) {
+            verify(s.opticalDiffusion == expOd, "looks.optical_diffusion")
+        }
+        if let feObj = sdrValues["looks.film_emulsion"] as? [String: Any],
+           let feData = try? JSONSerialization.data(withJSONObject: feObj),
+           let expFe = try? JSONDecoder().decode(FilmEmulsionSettings.self, from: feData) {
+            verify(s.filmEmulsion == expFe, "looks.film_emulsion")
+        }
         if let v = num(sdrValues["detail.sharpening"]) { verify(approx(s.sharpening, v), "detail.sharpening") }
         if let v = intVal(sdrValues["detail.denoise.chroma_mode"]) { verify(s.displayChromaDenoise == v, "detail.denoise.chroma_mode") }
         if let w = sdrValues["detail.denoise.wavelet"] as? [String: Any] {
@@ -1059,7 +1113,7 @@ struct Harness {
                     let url = try touchPhoto(tempRoot, name: "c-rst-\(id).ARW")
                     try store.save(url, state: built)
                     eval(id) {
-                        let ctx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, cameraTemperature: 5400, cameraTint: -4)
+                        let ctx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, cameraTemperature: 5400, cameraTint: -4, analogAvailable: true)
                         let resetRes = EditorAdjustmentRules.prepareReset(.all, snapshot: built, context: ctx)
                         guard case .candidate(let resetState, _) = resetRes else {
                             throw ExpectationMismatch.mismatch("\(id): expected .candidate from prepareReset(.all)")

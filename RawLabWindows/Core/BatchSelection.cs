@@ -125,7 +125,8 @@ public sealed class BatchSelectionSession
 public sealed record CollectionExportRow(CollectionPhoto Photo,PhotoEditState? Record=null,
     AdjustmentSnapshot? Settings=null,string? Look=null,string? LookSHA256=null,string? LookName=null,string? Error=null,long EditGeneration=0);
 public sealed record CollectionExportReview(IReadOnlyList<string> SelectionIDs,IReadOnlyList<CollectionExportRow> Rows,
-    ExportFormat Format,int? LongEdge,string OutputDirectory,OutputSharpening OutputSharpening=OutputSharpening.Off)
+    ExportFormat Format,int? LongEdge,string OutputDirectory,OutputSharpening OutputSharpening=OutputSharpening.Off,
+    TiffCompression TiffCompression=TiffCompression.Deflate,ExportColorSpace ExportColorSpace=ExportColorSpace.Srgb)
 {
     public bool Ready=>Rows.Count>0 && Rows.All(row=>row.Error==null && row.Record!=null && row.Settings!=null);
 }
@@ -207,16 +208,26 @@ public sealed class FrozenCollectionExport : IDisposable
 }
 
 public sealed class BatchSelectionExport(EditStore store,BatchJournal journal,Func<SavedEdit,string?> resolveLook,
-    Action<string>? validateAI=null,Func<string,long>? editGeneration=null)
+    Action<string>? validateAI=null,Func<string,long>? editGeneration=null,string? cameraInputProfileDirectory=null)
 {
+    private void ValidateInputProfile(string path, AdjustmentSnapshot settings)
+    {
+        if (PhotoInput.IsRaster(path) || PhotoInput.IsX3f(path) || settings.HDR is { Mode: HDRMode.Hdr })
+            return;
+        if (settings.EffectiveInputProfile is { IsDcpFile: true } ip)
+        {
+            CameraInputProfileStore.VerifiedPath(ip, cameraInputProfileDirectory ?? AppPaths.Default.CameraInputProfilesDirectory);
+        }
+    }
     internal static HDRSourceInfo? ValidateHDRFormat(string path, AdjustmentSnapshot settings, ExportFormat format)
     {
         if (settings.HDR is not { Mode: HDRMode.Hdr } hdr) {
             if (format == ExportFormat.HdrJpeg) throw new InvalidOperationException(Loc.Text("HDR JPEG 需要启用 HDR 编辑。"));
             return null;
         }
+        if (format == ExportFormat.Tiff) throw new InvalidOperationException(Loc.Text("HDR 模式暂不支持 16-bit TIFF 导出。"));
         var raw = PhotoInput.IsRaw(path);
-        var probe = raw ? PhotoInput.ProbeCameraRaw(path,out var info) : PhotoInput.ProbeHDR(path,out info);
+        var probe = raw ? PhotoInput.ProbeCameraRaw(path,out var info,settings.Processing.Version) : PhotoInput.ProbeHDR(path,out info);
         if (probe != HDRProbeState.Supported || info == null)
             throw new InvalidOperationException(Loc.Text(raw ? "不支持此相机 RAW 的 HDR 显影。" : "此照片没有可编辑的 HDR 增益图。"));
         if (settings.ProRAWDecodeVersion != (info.IsProRAW ? HDRNative.ProRAWDecodeVersion : (int?)null))
@@ -233,13 +244,19 @@ public sealed class BatchSelectionExport(EditStore store,BatchJournal journal,Fu
 
     public CollectionExportReview Prepare(BatchSelectionSession selection,IReadOnlyCollection<string> skipping,
         ExportFormat format,int? longEdge,string outputDirectory,Func<string,string?> activeFailure,
-        OutputSharpening outputSharpening=OutputSharpening.Off)
-        =>Prepare(selection.SelectedPhotos.ToArray(),skipping,format,longEdge,outputDirectory,activeFailure,outputSharpening);
+        OutputSharpening outputSharpening=OutputSharpening.Off,
+        TiffCompression tiffCompression=TiffCompression.Deflate,
+        ExportColorSpace exportColorSpace=ExportColorSpace.Srgb)
+        =>Prepare(selection.SelectedPhotos.ToArray(),skipping,format,longEdge,outputDirectory,activeFailure,outputSharpening,tiffCompression,exportColorSpace);
     public CollectionExportReview Prepare(IReadOnlyList<CollectionPhoto> photos,IReadOnlyCollection<string> skipping,
         ExportFormat format,int? longEdge,string outputDirectory,Func<string,string?> activeFailure,
-        OutputSharpening outputSharpening=OutputSharpening.Off)
+        OutputSharpening outputSharpening=OutputSharpening.Off,
+        TiffCompression tiffCompression=TiffCompression.Deflate,
+        ExportColorSpace exportColorSpace=ExportColorSpace.Srgb)
     {
-        if(!Enum.IsDefined(format) || !Enum.IsDefined(outputSharpening) || longEdge is {} edge && !ExportSize.IsValid(edge))throw new ArgumentException("Invalid output settings");
+        if(!Enum.IsDefined(format) || !Enum.IsDefined(outputSharpening) ||
+           !Enum.IsDefined(tiffCompression) || !Enum.IsDefined(exportColorSpace) ||
+           longEdge is {} edge && !ExportSize.IsValid(edge))throw new ArgumentException("Invalid output settings");
         if(!Directory.Exists(outputDirectory))throw new DirectoryNotFoundException(Loc.Text("请选择输出文件夹。"));
         var rows=new List<CollectionExportRow>();
         foreach(var photo in photos.Where(photo=>!skipping.Contains(photo.ID))) {
@@ -250,6 +267,7 @@ public sealed class BatchSelectionExport(EditStore store,BatchJournal journal,Fu
                 if(!record.Identity.SameFile(photo.Identity))throw new PhotoChangedException();
                 var settings=record.Edit?.Settings ?? PhotoInput.PrepareDefaultSettings(photo.Path).Capture();
                 ValidateHDRFormat(photo.Path,settings,format);
+                ValidateInputProfile(photo.Path,settings);
                 var hdr = settings.HDR is { Mode: HDRMode.Hdr };
                 if(settings.ActiveAIDenoise) {
                     if(PhotoInput.IsX3f(photo.Path) && settings.X3fMode==X3fMode.Normal)throw new InvalidOperationException(Loc.Text("此 X3F 显影模式不支持 AI 降噪。"));
@@ -266,7 +284,9 @@ public sealed class BatchSelectionExport(EditStore store,BatchJournal journal,Fu
             }catch(Exception error){rows.Add(new(photo,Error:AdjustmentTransferPresentation.Detail(error)));}
         }
         var effectiveSharpening = format == ExportFormat.RenderedDng ? OutputSharpening.Off : outputSharpening;
-        return new(photos.Select(photo=>photo.ID).ToArray(),rows,format,longEdge,System.IO.Path.GetFullPath(outputDirectory),effectiveSharpening);
+        var effectiveCompression = format.SupportsTiffCompression() ? tiffCompression : TiffCompression.Deflate;
+        var effectiveColorSpace = format.SupportsExportColorSpace() ? exportColorSpace : ExportColorSpace.Srgb;
+        return new(photos.Select(photo=>photo.ID).ToArray(),rows,format,longEdge,System.IO.Path.GetFullPath(outputDirectory),effectiveSharpening,effectiveCompression,effectiveColorSpace);
     }
     private BatchJob? EnsureNoUnfinishedTask()
     {
@@ -292,6 +312,7 @@ public sealed class BatchSelectionExport(EditStore store,BatchJournal journal,Fu
                 if((editGeneration?.Invoke(row.Photo.Path) ?? 0)!=row.EditGeneration)throw new AdjustmentOperationExpiredException();
                 var expected=row.Settings!;
                 ValidateHDRFormat(row.Photo.Path,expected,review.Format);
+                ValidateInputProfile(row.Photo.Path,expected);
                 if(expected.ActiveAIDenoise) {
                     if(PhotoInput.IsX3f(row.Photo.Path) && expected.X3fMode==X3fMode.Normal)throw new InvalidOperationException(Loc.Text("此 X3F 显影模式不支持 AI 降噪。"));
                     if(!PhotoInput.IsRaw(row.Photo.Path))throw new InvalidOperationException(Loc.Text("AI 降噪仅支持 RAW 照片。"));
@@ -313,9 +334,15 @@ public sealed class BatchSelectionExport(EditStore store,BatchJournal journal,Fu
                     owned.Add(look);File.Copy(row.Look,look);
                     if(BatchFrozenSettings.Checksum(look)!=row.LookSHA256)throw new IOException("Look changed while freezing");
                 }
+                var rowColorSpace = row.Settings?.HDR is { Mode: HDRMode.Hdr } || !review.Format.SupportsExportColorSpace()
+                    ? ExportColorSpace.Srgb
+                    : review.ExportColorSpace;
+                var rowCompression = review.Format.SupportsTiffCompression()
+                    ? review.TiffCompression
+                    : TiffCompression.Deflate;
                 return new BatchItem(id,row.Photo.Path,row.Photo.Identity){Selected=true,Frozen=new(){Ordinal=index,
                     Settings=row.Settings!,Look=look,LookSha256=row.LookSHA256,LookName=row.LookName!,
-                    OutputFormat=review.Format,LongEdge=review.LongEdge,
+                    OutputFormat=review.Format,TiffCompression=rowCompression,ExportColorSpace=rowColorSpace,LongEdge=review.LongEdge,
                     OutputSharpening=review.Format == ExportFormat.RenderedDng ? OutputSharpening.Off : review.OutputSharpening}};
             }).ToList();
             Validate();
@@ -325,6 +352,8 @@ public sealed class BatchSelectionExport(EditStore store,BatchJournal journal,Fu
                     items[0].Frozen!.Settings.ProRAWDecodeVersion == HDRNative.ProRAWDecodeVersion,
                 SourceSupportsCameraHDR=items[0].Frozen!.Settings.HDR is { Mode: HDRMode.Hdr } && PhotoInput.IsRaw(items[0].Input),
                 Settings=items[0].Frozen!.Settings,Items=items,OutputFormat=review.Format,Png=review.Format==ExportFormat.Png,
+                TiffCompression=review.Format.SupportsTiffCompression() ? review.TiffCompression : TiffCompression.Deflate,
+                ExportColorSpace=review.Format.SupportsExportColorSpace() ? review.ExportColorSpace : ExportColorSpace.Srgb,
                 LongEdge=review.LongEdge,OutputSharpening=effectiveSharpening,OutputDirectory=review.OutputDirectory};
             return new FrozenCollectionExport(job,journal,previousCompletedJob,owned);
         }catch {foreach(var path in owned)if(File.Exists(path))File.Delete(path);throw;}
@@ -384,7 +413,10 @@ internal sealed class BatchHDRPreparation(EditStore store, Func<SavedEdit,string
         var frozen = new BatchFrozenSettings { Ordinal=ordinal,Settings=prepared.Settings,Look=look,
             LookSha256=look == null ? null : BatchFrozenSettings.Checksum(look),
             LookName=lookName,
-            OutputFormat=job.Format,LongEdge=job.LongEdge,
+            OutputFormat=job.Format,
+            TiffCompression=job.EffectiveTiffCompression,
+            ExportColorSpace=isHDR || !job.Format.SupportsExportColorSpace() ? ExportColorSpace.Srgb : job.ExportColorSpace,
+            LongEdge=job.LongEdge,
             OutputSharpening=job.Format == ExportFormat.RenderedDng ? OutputSharpening.Off : job.EffectiveOutputSharpening };
         frozen.Validate();
         return (record,frozen);

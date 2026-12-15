@@ -86,6 +86,10 @@ extension EditorModel {
         }
         guard let store = try? (editStore ?? MacEditPersistence(directory: editDirectory)) else { return }
         if editStore == nil { editStore = store }
+        if let acceptedOriginalSource, acceptedOriginalSource != referenceSource(file) {
+            clearReferenceView(evictCache: true)
+        }
+        reloadEditSnapshots()
         guard let diskRecord = try? store.readState(for: file) else { return }
         evaluateExternalEditsRecord(diskRecord, fingerprint: currentFingerprint)
     }
@@ -178,6 +182,7 @@ extension EditorModel {
         pendingAllResetRevision = nil
         adjustmentHistoryRevision &+= 1
         editRevision = UUID()
+        reloadEditSnapshots()
         schedule(forceExact: true)
         invalidateEditedThumbnail(for: file)
     }

@@ -45,6 +45,9 @@ SHARED_SHADER_BODIES = {
     "photo_color_science_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],
+    "photo_gamut_shader.h": [
+        r'R"shader\((.*?)\)shader"',
+    ],
     "dcp_look_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],

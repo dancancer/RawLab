@@ -4,7 +4,7 @@ import XCTest
 @testable import RawLabNativeTypes
 
 final class MacControlGroupTests: XCTestCase {
-    private let rawContext = MacEditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "neutral")
+    private let rawContext = MacEditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "neutral", analogAvailable: true)
 
     private func state(_ settings: Adjustments = Adjustments()) -> MacPhotoEditState {
         MacPhotoEditState(settings: settings, filmID: "neutral", masterRecipeID: settings.masterRecipeID)
@@ -302,7 +302,7 @@ final class MacControlGroupTests: XCTestCase {
         let resetLegacy = try candidate(.group(.detail), state(legacy))
         XCTAssertTrue(resetLegacy.settings.rawNoiseReduction == 0 && resetLegacy.settings.waveletNoiseReduction == WaveletDenoiseSettings(),
               "Reset legacy denoise does not enable a different algorithm")
-        let raster = MacEditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, neutralFilmID: "neutral")
+        let raster = MacEditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, neutralFilmID: "neutral", analogAvailable: true)
         let resetRaster = try candidate(.all, source, context: raster)
         XCTAssertTrue(resetRaster.settings.exposureMode == .sensor && resetRaster.filmID == "neutral",
               "Full raster reset uses the existing sensor default")
@@ -349,7 +349,7 @@ final class MacControlGroupTests: XCTestCase {
             XCTAssertTrue(true, "Nonfinite source values are rejected before conversion")
         } else { XCTFail("Nonfinite source values are rejected before conversion") }
 
-        let raster = MacEditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, neutralFilmID: "neutral")
+        let raster = MacEditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, neutralFilmID: "neutral", analogAvailable: true)
         XCTAssertTrue(!MacEditorAdjustmentRules.isModified(scope: .group(.light), snapshot: state(), context: raster),
               "Raster effective sensor mode does not mark untouched stored preview mode")
         var rgb = Adjustments()

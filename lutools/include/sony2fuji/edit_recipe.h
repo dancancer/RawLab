@@ -83,6 +83,15 @@ struct FilmOpticsConfig {
     float bloomRadius = 40.0f;
 };
 
+struct AnalogConfig {
+    bool diffusionPresent = false;
+    bool diffusionEnabled = false;
+    std::string diffusionJson;
+    bool filmPresent = false;
+    bool filmEnabled = false;
+    std::string filmJson;
+};
+
 enum class EditGrainToneCurve : uint32_t {
     Legacy = 0,
     NegativeAsymmetric = 1
@@ -249,6 +258,33 @@ struct EditSpotHealConfig {
     std::vector<EditSpotHealItemConfig> items;
 };
 
+enum class EditInputProfileSource : uint8_t {
+    None = 0,
+    DcpFile = 1,
+    DngEmbedded = 2
+};
+
+struct EditInputProfileConfig {
+    EditInputProfileSource source = EditInputProfileSource::None;
+    std::string path;
+    std::string sha256;
+    std::string profileName;
+    std::string uniqueCameraModel;
+    uint32_t dngProfileIndex = 0;
+    bool hueSatMap = true;
+    bool lookTable = true;
+    bool toneCurve = false;
+
+    bool active() const noexcept { return source != EditInputProfileSource::None; }
+    bool operator==(const EditInputProfileConfig& o) const noexcept {
+        return source == o.source && path == o.path && sha256 == o.sha256 &&
+               profileName == o.profileName && uniqueCameraModel == o.uniqueCameraModel &&
+               dngProfileIndex == o.dngProfileIndex && hueSatMap == o.hueSatMap &&
+               lookTable == o.lookTable && toneCurve == o.toneCurve;
+    }
+    bool operator!=(const EditInputProfileConfig& o) const noexcept { return !(*this == o); }
+};
+
 struct HDRRecipeSettings {
     std::string inputType = "hdr_raster";
     bool hdrOutput = true;
@@ -279,6 +315,8 @@ struct EditRecipe {
     uint32_t schemaVersion = 1;
     sony2fuji_processing_version processingVersion = SONY2FUJI_PROCESSING_LEGACY;
     sony2fuji_x3f_mode x3fMode = SONY2FUJI_X3F_LEGACY;
+    // 配方根字段 raw_detail（schema 23）：v4 RAW 细节优化，缺省开；关只对处理版本 4 的 RAW 合法。
+    bool rawDetail = true;
     std::string inputPath;
     bool rasterInput = false;
     // HDR 配方使用独立的相对白平衡和处理版本。
@@ -353,11 +391,17 @@ struct EditRecipe {
     SharpenV2Config sharpenV2{};
     DefringeConfig defringe{};
     FilmOpticsConfig filmOptics{};
+    AnalogConfig analog{};
     EditGrainToneCurve grainToneCurve = EditGrainToneCurve::Legacy;
     EditGrainFormatPreset grainFormatPreset = EditGrainFormatPreset::Custom;
     // v22 (reserves v21 for rawlab-analog): v0.16.0 SDR Mask Stack v1 & Spot Heal v1.
     EditLocalMaskStackConfig localMasks{};
     EditSpotHealConfig spotHeal{};
+    // v24 (v0.17.0): 16-bit TIFF output compression & export color space.
+    sony2fuji_tiff_compression tiffCompression = SONY2FUJI_TIFF_COMPRESSION_DEFLATE;
+    sony2fuji_color_space exportColorSpace = SONY2FUJI_COLOR_SRGB;
+    // v25 (WP4): scene-linear DCP camera input calibration (SDR v4 RAW only).
+    EditInputProfileConfig inputProfile{};
 
     // String pointers borrow this recipe; keep it alive and unchanged while used.
     sony2fuji_request toRequest() const;

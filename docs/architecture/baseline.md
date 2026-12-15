@@ -52,7 +52,7 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + 阿�
   - [store_c.cpp](../../lutools/src/ffi/store_c.cpp)：统一 SQLite 存储 C ABI（`sony2fuji_store_*` / `sony2fuji_edits_*` / `sony2fuji_presets_*`）。
   - [sony2fuji_buffer_c.cpp](../../lutools/src/ffi/sony2fuji_buffer_c.cpp) / [inspection_c.cpp](../../lutools/src/ffi/inspection_c.cpp)：图像加载、直方图、B→S→H 量化分析与非破坏视觉检视层。
   - [sony_ptpip_c.cpp](../../lutools/src/ffi/sony_ptpip_c.cpp) / [sony_ptpip_session_c.cpp](../../lutools/src/ffi/sony_ptpip_session_c.cpp)：Sony Wi-Fi PTP/IP 联机与会话状态机。
-- **CLI 安全公共头**：[processing_version.h](../../lutools/include/sony2fuji/processing_version.h)（`Legacy = 1`、`C5V2 = 2`、`BasicV3 = 3`）、[edit_recipe_transfer.h](../../lutools/include/sony2fuji/edit_recipe_transfer.h)（`recipeToTransferPayload`）、[worker_session.h](../../lutools/include/sony2fuji/worker_session.h)（长生命周期 worker 跨精确渲染缓存保留）。
+- **CLI 安全公共头**：[processing_version.h](../../lutools/include/sony2fuji/processing_version.h)（`Legacy = 1`、`C5V2 = 2`、`BasicV3 = 3`、未发布的 `FrontEndV4 = 4`）、[edit_recipe_transfer.h](../../lutools/include/sony2fuji/edit_recipe_transfer.h)（`recipeToTransferPayload`）、[worker_session.h](../../lutools/include/sony2fuji/worker_session.h)（长生命周期 worker 跨精确渲染缓存保留）。
 
 ## 3. 渲染、色彩、GPU 与 AI 管线
 

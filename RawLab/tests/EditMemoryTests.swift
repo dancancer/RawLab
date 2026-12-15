@@ -14,7 +14,7 @@ struct EditMemoryTests {
 
     static func resetAll(_ settings: RawSettings,
                          context: EditorAdjustmentContext = .init(isRaw: true, defaultExposureMode: .scene,
-                                                                  cameraTemperature: 6500, cameraTint: 0)) -> RawSettings {
+                                                                  cameraTemperature: 6500, cameraTint: 0, analogAvailable: true)) -> RawSettings {
         switch EditorAdjustmentRules.prepareReset(.all, snapshot: PhotoEditState(settings: settings), context: context) {
         case .candidate(let state, _): return state.settings
         case .unchanged: return settings
@@ -24,7 +24,7 @@ struct EditMemoryTests {
 
     static func main() throws {
         let defaultObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(RawSettings.default)) as! [String: Any]
-        check((defaultObject["processing"] as? [String: Any])?["version"] as? Int == 3,
+        check((defaultObject["processing"] as? [String: Any])?["version"] as? Int == 4,
               "new settings persist current processing identity")
         check(defaultObject["x3fMode"] as? String == "normal-v1", "fresh settings select normal X3F rendering")
         var oldObject = defaultObject
@@ -174,7 +174,7 @@ struct EditMemoryTests {
         scopedSource.x3fMode = .legacy
         scopedSource.exposure = 1
         let scopedContext = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .scene,
-                                                     cameraTemperature: 5200, cameraTint: 8)
+                                                     cameraTemperature: 5200, cameraTint: 8, analogAvailable: true)
         guard case .candidate(let scopedReset, _) = EditorAdjustmentRules.prepareReset(.all,
             snapshot: PhotoEditState(settings: scopedSource), context: scopedContext) else {
             fatalError("expected legacy reset candidate")
@@ -187,7 +187,7 @@ struct EditMemoryTests {
         var modeHDR = try modeSource.withHDRMode(true, sourceIsHDR: true)
         AdjustmentKind.exposure.setValue(2, in: &modeHDR)
         let modeSDR = try modeHDR.withHDRMode(false, sourceIsHDR: true)
-        let modeContext = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor)
+        let modeContext = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, analogAvailable: true)
         var cleanSDR = modeSDR
         cleanSDR.exposure = 0
         check(!EditorAdjustmentRules.isModified(.all, snapshot: PhotoEditState(settings: cleanSDR), context: modeContext),
@@ -227,8 +227,8 @@ struct EditMemoryTests {
         check(try scopedStore.state(for: resetIdentity)?.settings.processing == .legacy,
               "scoped legacy reset survives save and reopen")
         check(try reopened.state(for: first)?.settings.processing == .current, "processing identity survives restart")
-        check(ProcessingIdentity.current.version == 3, "new edits use basic controls v3")
-        for version in [1, 2, 3] {
+        check(ProcessingIdentity.current.version == 4, "new edits use processing v4")
+        for version in [1, 2, 3, 4] {
             var versioned = defaultObject
             versioned["processing"] = ["family": "rawlab", "version": version, "quality": "standard"]
             var settings = try JSONDecoder().decode(RawSettings.self,
@@ -238,7 +238,7 @@ struct EditMemoryTests {
             check(settings.processing.version == version, "reset preserves every supported processing version")
         }
         for identity: Any in [NSNull(), ["family": "other", "version": 2, "quality": "standard"],
-                             ["family": "rawlab", "version": 4, "quality": "standard"],
+                             ["family": "rawlab", "version": 5, "quality": "standard"],
                              ["family": "rawlab", "version": 2, "quality": "fast"],
                              ["family": "rawlab", "version": 2, "quality": "standard", "future": true]] {
             var invalid = defaultObject
@@ -383,9 +383,9 @@ extension EditMemoryTests {
               !visibleTools.contains(.adjustment(.tint)),
               "legacy tint maps to color without becoming a second visible WB tool")
         let context = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview,
-                                              cameraTemperature: 5200, cameraTint: 8)
-        let noCamera = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview)
-        let raster = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor)
+                                              cameraTemperature: 5200, cameraTint: 8, analogAvailable: true)
+        let noCamera = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, analogAvailable: true)
+        let raster = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, analogAvailable: true)
         let rasterDefault = PhotoEditState(settings: .default)
         for scope in [EditorAdjustmentScope.all, .group(.light), .group(.color)] {
             check(!EditorAdjustmentRules.isModified(scope, snapshot: rasterDefault, context: raster),

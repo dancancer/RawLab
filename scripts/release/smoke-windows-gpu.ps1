@@ -159,7 +159,7 @@ try {
     $probe = Join-Path $package 'dualdn_probe.exe'
     Copy-Item -LiteralPath $DualDnProbe -Destination $probe -Force
     $validated = Invoke-Native $probe ('--validate "{0}"' -f $model) 'dualdn_probe --validate'
-    if ($validated -notmatch 'Validated DualDn package') { throw "Unexpected validate output: $validated" }
+    if ($validated -notmatch 'Validated (DualDn|AI denoise) package') { throw "Unexpected validate output: $validated" }
     Pass 'dualdn_probe --validate on external ModelDir'
 
     $probeOut = (Join-Path $WorkRoot 'dualdn-pipeline').TrimEnd('\', '/')

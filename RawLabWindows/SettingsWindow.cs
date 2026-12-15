@@ -647,7 +647,7 @@ public sealed class SettingsWindow : Window
 
         aiModelHeading.Text = Loc.Text("AI 降噪模型管理");
         AutomationProperties.SetName(aiModelProgress, Loc.Text("正在下载 AI 降噪模型…"));
-        aiModelNotice.Text = Loc.Text("模型（DualDn、Restormer）仅限非商业用途。");
+        aiModelNotice.Text = Loc.Text("模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。");
         aiModelDownload.Content = Loc.Text("下载模型");
         aiModelRetry.Content = Loc.Text("重试");
         aiModelCancel.Content = Loc.Text("取消");

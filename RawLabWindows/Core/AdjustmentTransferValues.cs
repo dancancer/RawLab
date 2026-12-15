@@ -106,6 +106,14 @@ internal static class AdjustmentTransferValues
         else if(edit.Look.StartsWith("builtin:",StringComparison.Ordinal)) { kind="builtin";id=edit.Look[8..]; }
         else { kind="managed";id=edit.Look; }
         Put(F.Look,new {kind,id});
+        result[F.OpticalDiffusion] = s.OpticalDiffusion is { } od
+            && OpticalDiffusionSettings.FromJson(od).ToNormalizedJsonElement() is { } normOd
+            ? normOd
+            : Value<object?>(null);
+        result[F.FilmEmulsion] = s.FilmEmulsion is { } fe
+            && FilmEmulsionSettings.FromJson(fe).ToNormalizedJsonElement() is { } normFe
+            ? normFe
+            : Value<object?>(null);
         Put(F.ExposureMode,context.IsRaw ? new[]{"scene","preview","sensor"}[s.ExposureMode] : "sensor");
         if (!context.IsRaw) {
             var rasterRelative = s.MasterRecipeID == null && (s.Values[(int)Parameter.Temperature] != 6500 || s.Values[(int)Parameter.Tint] != 0);
@@ -225,6 +233,12 @@ internal static class AdjustmentTransferValues
         }
         if (p[F.PointColor] is {} pcElem && PointColorValue(pcElem) is {} pcVal) {
             s = s with { PointColor = pcVal.IsDefault ? null : pcVal };
+        }
+        if (p[F.OpticalDiffusion] is {} odElem) {
+            s = s with { OpticalDiffusion = Null(odElem) ? null : OpticalDiffusionSettings.FromJson(odElem).ToNormalizedJsonElement() };
+        }
+        if (p[F.FilmEmulsion] is {} feElem) {
+            s = s with { FilmEmulsion = Null(feElem) ? null : FilmEmulsionSettings.FromJson(feElem).ToNormalizedJsonElement() };
         }
         if (p[F.BwEnabled] != null || p[F.BwMixer] != null) {
             var bw = s.BwMixer ?? new();

@@ -17,6 +17,9 @@ import com.rawlab.android.editor.canvas.DetailTileKey
 import com.rawlab.android.editor.canvas.DetailTileSpec
 import com.rawlab.android.editor.canvas.NormalizedRect
 import com.rawlab.android.editor.canvas.ViewportTilePlanner
+import com.rawlab.android.editor.inspection.FocusPointInfo
+import com.rawlab.android.editor.inspection.FocusPointNative
+import com.rawlab.android.editor.inspection.FocusPointProjection
 import com.rawlab.android.editor.render.ExportDestinationCleanup
 import com.rawlab.android.editor.render.LookResult
 import com.rawlab.android.editor.render.LookWork
@@ -431,6 +434,24 @@ internal class EditorViewModelTestHarness : AutoCloseable {
         ioDispatcherOverride: CoroutineDispatcher = ioDispatcher,
         masterRecipePreviewDispatcher: CoroutineDispatcher = ioDispatcher,
         masterRecipePreviewDebounceMs: Long = 0L,
+        referenceRenderGateway: EditorReferenceRenderGateway = DefaultReferenceRenderGateway(storage),
+        referenceDispatcher: CoroutineDispatcher? = ioDispatcher,
+        albumPhotosLoader: () -> List<com.rawlab.android.photo.AlbumPhoto> = { emptyList() },
+        displayNameResolver: (Uri) -> String? = { uri -> uri.lastPathSegment?.substringAfterLast('/') },
+        focusPointInspector: (File) -> FocusPointInfo = { FocusPointInfo() },
+        focusPointProjector: (Long, File?, FocusPointInfo, GeometrySettings) -> FocusPointProjection? = { _, _, info, _ ->
+            if (!info.available) FocusPointProjection(visible = false)
+            else FocusPointProjection(
+                visible = true,
+                hasBox = info.hasBox,
+                normX = info.normX,
+                normY = info.normY,
+                normWidth = info.normWidth,
+                normHeight = info.normHeight,
+                outputWidth = info.orientedSourceWidth,
+                outputHeight = info.orientedSourceHeight,
+            )
+        },
     ): EditorDependencies {
         val editStore = EditorEditStore(File(app.filesDirectory, "edits"), editStoreFactory)
         val draftStore = EditorDraftStore(File(app.filesDirectory, "editor-draft"))
@@ -518,6 +539,12 @@ internal class EditorViewModelTestHarness : AutoCloseable {
             viewportTilePlanner = tilePlanner,
             masterRecipePreviewDispatcher = masterRecipePreviewDispatcher,
             masterRecipePreviewDebounceMs = masterRecipePreviewDebounceMs,
+            referenceRenderGateway = referenceRenderGateway,
+            referenceDispatcher = referenceDispatcher,
+            albumPhotosLoader = albumPhotosLoader,
+            displayNameResolver = displayNameResolver,
+            focusPointInspector = focusPointInspector,
+            focusPointProjector = focusPointProjector,
         )
     }
 
@@ -594,6 +621,24 @@ internal class EditorViewModelTestHarness : AutoCloseable {
         sourceValidator: (ImportedPhoto) -> () -> Unit = { photo -> { check(photo.file.isFile) } },
         masterRecipePreviewDispatcher: CoroutineDispatcher = ioDispatcher,
         masterRecipePreviewDebounceMs: Long = 0L,
+        referenceRenderGateway: EditorReferenceRenderGateway = DefaultReferenceRenderGateway(storage),
+        referenceDispatcher: CoroutineDispatcher? = ioDispatcher,
+        albumPhotosLoader: () -> List<com.rawlab.android.photo.AlbumPhoto> = { emptyList() },
+        displayNameResolver: (Uri) -> String? = { uri -> uri.lastPathSegment?.substringAfterLast('/') },
+        focusPointInspector: (File) -> FocusPointInfo = { FocusPointInfo() },
+        focusPointProjector: (Long, File?, FocusPointInfo, GeometrySettings) -> FocusPointProjection? = { _, _, info, _ ->
+            if (!info.available) FocusPointProjection(visible = false)
+            else FocusPointProjection(
+                visible = true,
+                hasBox = info.hasBox,
+                normX = info.normX,
+                normY = info.normY,
+                normWidth = info.normWidth,
+                normHeight = info.normHeight,
+                outputWidth = info.orientedSourceWidth,
+                outputHeight = info.orientedSourceHeight,
+            )
+        },
     ): EditorViewModel = onMain {
         EditorViewModel(
             app,
@@ -612,6 +657,12 @@ internal class EditorViewModelTestHarness : AutoCloseable {
                 sourceValidator = sourceValidator,
                 masterRecipePreviewDispatcher = masterRecipePreviewDispatcher,
                 masterRecipePreviewDebounceMs = masterRecipePreviewDebounceMs,
+                referenceRenderGateway = referenceRenderGateway,
+                referenceDispatcher = referenceDispatcher,
+                albumPhotosLoader = albumPhotosLoader,
+                displayNameResolver = displayNameResolver,
+                focusPointInspector = focusPointInspector,
+                focusPointProjector = focusPointProjector,
             ),
         )
     }

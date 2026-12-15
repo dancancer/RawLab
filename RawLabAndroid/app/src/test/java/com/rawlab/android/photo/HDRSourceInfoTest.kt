@@ -31,7 +31,8 @@ class HDRSourceInfoTest {
             headroomKind = 1,
             fingerprint = fingerprint,
             supportsBayerDevelopment = true,
-            cameraProcessingVersion = 2,
+            supportsRawDetail = true,
+            cameraProcessingVersion = 4,
         )
 
         assertEquals(4000, info.width)
@@ -42,7 +43,8 @@ class HDRSourceInfoTest {
         assertEquals(0, info.fingerprint.first().toInt())
         assertEquals(31, info.fingerprint.last().toInt())
         assertTrue(info.supportsBayerDevelopment)
-        assertEquals(2, info.cameraProcessingVersion)
+        assertTrue(info.supportsRawDetail)
+        assertEquals(4, info.cameraProcessingVersion)
     }
 
     @Test

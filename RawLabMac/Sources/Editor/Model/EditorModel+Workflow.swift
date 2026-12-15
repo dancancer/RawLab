@@ -6,6 +6,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 typealias MacDCPOptionsPrompt = (URL, DCPCompilerError, @escaping (DCPImportOptions?) -> Void) -> Void
+typealias MacXmpLookPrompt = (URL, XmpEnhancedProfileConversion, @escaping (Bool) -> Void) -> Void
+typealias MacXmpParametricRoutePrompt = (URL, XmpInspectionResult, @escaping (Bool) -> Void) -> Void
 
 extension EditorModel {
     func editState(settings: Adjustments) -> MacPhotoEditState {
@@ -23,7 +25,8 @@ extension EditorModel {
         }
         guard invalidGeometryDraftInputs.isEmpty else { return .blocked(.invalidDraftInputs) }
         let context = MacEditorAdjustmentContext(isRaw: !RenderEngine.isRasterInput(file),
-                                              defaultExposureMode: RenderEngine.isRasterInput(file) ? .sensor : Adjustments().exposureMode, neutralFilmID: "")
+                                              defaultExposureMode: RenderEngine.isRasterInput(file) ? .sensor : Adjustments().exposureMode, neutralFilmID: "",
+                                              analogAvailable: adjustmentAnalogAvailable)
         let original = editState(settings: settings)
         var snapshot = original
         if let draft = geometryDraft {
@@ -75,9 +78,15 @@ extension EditorModel {
         return true
     }
 
+    /// 开源构建没有 Analog 引擎，前台不暴露物理柔光镜/胶片显影（数据保持原样）。
+    var adjustmentAnalogAvailable: Bool { Self.analogAvailabilityOverride ?? AnalogBridge.isAvailable }
+    /// 仅测试用：模拟“已注册 Analog 引擎”的宿主。
+    static var analogAvailabilityOverride: Bool?
+
     var adjustmentContext: MacEditorAdjustmentContext {
         MacEditorAdjustmentContext(isRaw: !RenderEngine.isRasterInput(file),
-            defaultExposureMode: RenderEngine.isRasterInput(file) ? .sensor : Adjustments().exposureMode, neutralFilmID: "")
+            defaultExposureMode: RenderEngine.isRasterInput(file) ? .sensor : Adjustments().exposureMode, neutralFilmID: "",
+            analogAvailable: adjustmentAnalogAvailable)
     }
 
     func isAdjustmentModified(_ scope: EditorResetScope) -> Bool {
@@ -107,7 +116,8 @@ extension EditorModel {
         guard let state = record.state else { return false }
         let raw = !RenderEngine.isRasterInput(URL(fileURLWithPath: record.identity.path))
         let context = MacEditorAdjustmentContext(isRaw: raw,
-            defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: "")
+            defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: "",
+            analogAvailable: adjustmentAnalogAvailable)
         return MacEditorAdjustmentRules.isModified(scope: .all, snapshot: state, context: context)
     }
 
@@ -807,6 +817,7 @@ extension EditorModel {
         }
         if hasActiveInteractiveCurveOrGrading { cancelAdjustmentInteraction() }
         if scheduler.interacting { setInteracting(false) }
+        AnalogBridge.trimMemory()
         guard saveEdits() else { return }
         let session: AdjustmentTransferSession
         do {
@@ -846,12 +857,14 @@ extension EditorModel {
         do { info=try probeHDRSource(url, { sdrFallback = true }) }
         catch {
             DiagnosticCenter.appErrorDiagnostics.record(error as NSError, operation: .photoImport, stage: "probeHDR", context: openContext)
+            clearReferenceView(evictCache: true)
             self.error=error.localizedDescription; return
         }
         var candidate: Adjustments
         do { candidate = try restoredRecord.state?.settings ?? RenderEngine.defaultSettings(for: url, sourceIsHDR: info != nil) }
         catch {
             DiagnosticCenter.appErrorDiagnostics.record(error as NSError, operation: .photoImport, stage: "defaultSettings", context: openContext)
+            clearReferenceView(evictCache: true)
             self.error=error.localizedDescription; return
         }
         if sdrFallback { candidate.hdr?.mode = .sdr }
@@ -859,6 +872,7 @@ extension EditorModel {
         // 仅已保存 HDR 编辑态时同步探测以校验 ProRAW 解码版本与进入 HDR 打开分支。
         var cameraHDR = (info == nil && candidate.isHDREditing) ? try? probeCameraRAWSource(url, candidate.processing.core) : nil
         guard !candidate.isHDREditing || info != nil || cameraHDR != nil else {
+            clearReferenceView(evictCache: true)
             self.error=L10n.text("此照片没有可编辑的 HDR 增益图。")
             return
         }
@@ -868,14 +882,16 @@ extension EditorModel {
             } catch HDRSettings.ModeError.invalidSettings {
                 let message = HDRSettings.ModeError.invalidSettings.localizedDescription
                 guard let cleared = recoverUnusableRecordOnOpen(url, message: message, session: session) else {
+                    clearReferenceView(evictCache: true)
                     return
                 }
                 restoredRecord = cleared
                 do { candidate = try RenderEngine.defaultSettings(for: url, sourceIsHDR: info != nil) }
-                catch { self.error = error.localizedDescription; return }
+                catch { clearReferenceView(evictCache: true); self.error = error.localizedDescription; return }
                 if sdrFallback { candidate.hdr?.mode = .sdr }
                 cameraHDR = (info == nil && candidate.isHDREditing) ? try? probeCameraRAWSource(url, candidate.processing.core) : nil
             } catch {
+                clearReferenceView(evictCache: true)
                 self.error = error.localizedDescription
                 return
             }
@@ -915,7 +931,9 @@ extension EditorModel {
                 } catch {
                     DispatchQueue.main.async {
                         guard self.pendingOpenID==opening else { return }
-                        self.importing=false; self.error=error.localizedDescription
+                        self.importing=false
+                        self.clearReferenceView(evictCache: true)
+                        self.error=error.localizedDescription
                     }
                 }
             }
@@ -970,6 +988,7 @@ extension EditorModel {
         scheduler.setInteracting(false)
         sourceRevision = UUID()
         file = url; sourceIsHDR=isHDR; rawHDRSource=cameraHDR; neutral=stagedNeutral; result=stagedResult
+        rawSourceSupportsDetail = stagedResult?.supportsRawDetail ?? (candidate.isHDREditing ? cameraHDR?.supportsRawDetail : nil)
         if let cameraHDR {
             probedCameraRAWCache = (referenceSource(url), candidate.processing.core, cameraHDR)
         } else {
@@ -1028,6 +1047,7 @@ extension EditorModel {
             schedule(immediate: true)
         }
         if settings.isHDREditing { error = settings.hdr?.missingResourceMessage }
+        reloadEditSnapshots()
         startProcessingMigrationIfNeeded()
     }
 
@@ -1139,7 +1159,7 @@ extension EditorModel {
         guard !lookLibraryBusy, !exporting, geometryDraft == nil else { return }
         let panel = NSOpenPanel()
         panel.title = L10n.text("导入外观")
-        panel.allowedContentTypes = ["cube", "vlt", "rlook", "dcp"].map { UTType(filenameExtension: $0) ?? .data }
+        panel.allowedContentTypes = ["cube", "vlt", "rlook", "dcp", "xmp"].map { UTType(filenameExtension: $0) ?? .data }
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
         if panel.runModal() == .OK {
@@ -1151,9 +1171,17 @@ extension EditorModel {
         importLooks([url], dcpOptionsPrompt: dcpOptionsPrompt())
     }
 
-    func importLooks(_ urls: [URL], dcpOptionsPrompt: MacDCPOptionsPrompt? = nil) {
+    func importLooks(
+        _ urls: [URL],
+        dcpOptionsPrompt: MacDCPOptionsPrompt? = nil,
+        xmpLookPrompt: MacXmpLookPrompt? = nil,
+        xmpParametricRoutePrompt: MacXmpParametricRoutePrompt? = nil
+    ) {
         guard !urls.isEmpty else { return }
         let previewPhoto = file.map { LUTPreviewSource(localURL: $0) }
+        let resolveXmpLookPrompt = xmpLookPrompt ?? defaultXmpLookPrompt()
+        let resolveXmpParametricPrompt = xmpParametricRoutePrompt ?? defaultXmpParametricRoutePrompt()
+        var routedPresetDraft: XmpPresetImportDraft?
         changeLookLibrary { library in
             var selectedID: String?
             var imported = 0
@@ -1162,6 +1190,42 @@ extension EditorModel {
                 do {
                     let access = url.startAccessingSecurityScopedResource()
                     defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    if url.pathExtension.lowercased() == "xmp" {
+                        let backend = RawLabCoreBackends.xmpImport
+                        let inspection = try (backend?.inspectFile(at: url) ?? XmpImportNative.inspect(fileAt: url))
+                        switch inspection.report.kind {
+                        case .enhancedProfile:
+                            let conversion = try (backend?.convertEnhancedProfileFile(at: url) ?? XmpImportNative.convertEnhancedProfile(fileAt: url))
+                            let completion = DispatchSemaphore(value: 0)
+                            var confirmed = false
+                            resolveXmpLookPrompt(url, conversion) { accepted in
+                                confirmed = accepted
+                                completion.signal()
+                            }
+                            completion.wait()
+                            guard confirmed else { continue }
+                            selectedID = try library.importEnhancedProfileXmp(from: url, conversion: conversion).id
+                            imported += 1
+                        case .parametricPreset:
+                            guard inspection.report.presetPayload != nil else {
+                                throw XmpImportError.nothingMappable
+                            }
+                            let completion = DispatchSemaphore(value: 0)
+                            var routeToPresets = false
+                            resolveXmpParametricPrompt(url, inspection) { accepted in
+                                routeToPresets = accepted
+                                completion.signal()
+                            }
+                            completion.wait()
+                            if routeToPresets {
+                                routedPresetDraft = XmpPresetImportDraft(sourceURL: url, inspection: inspection)
+                            }
+                            continue
+                        case .unknown:
+                            throw XmpImportError.nothingMappable
+                        }
+                        continue
+                    }
                     do {
                         selectedID = try library.importLook(from: url).id
                     } catch {
@@ -1215,6 +1279,33 @@ extension EditorModel {
             let report = failures.isEmpty ? nil :
                 L10n.format("已导入 %@ 个外观，%@ 个文件导入失败：\n", String(describing: imported), String(describing: failures.count)) + failures.joined(separator: "\n")
             return (selectedID, report)
+        } onFinished: { [weak self] in
+            if let draft = routedPresetDraft {
+                self?.openXmpPresetImport(draft)
+            }
+        }
+    }
+
+    func openXmpPresetImport(_ draft: XmpPresetImportDraft) {
+        pendingXmpPresetImport = draft
+        if adjustmentSheet == nil {
+            requestAdjustmentSheet(.presets)
+        }
+    }
+
+    private func defaultXmpLookPrompt() -> MacXmpLookPrompt {
+        { source, conversion, finish in
+            DispatchQueue.main.async {
+                XmpLookImportDialog.presentEnhancedProfile(source: source, conversion: conversion, finish: finish)
+            }
+        }
+    }
+
+    private func defaultXmpParametricRoutePrompt() -> MacXmpParametricRoutePrompt {
+        { source, inspection, finish in
+            DispatchQueue.main.async {
+                XmpLookImportDialog.presentParametricRouting(source: source, inspection: inspection, finish: finish)
+            }
         }
     }
 
@@ -1261,7 +1352,10 @@ extension EditorModel {
         if alert.runModal() == .alertFirstButtonReturn { removeLook(id: id) }
     }
 
-    private func changeLookLibrary(_ operation: @escaping (LookLibrary) throws -> (selectedID: String?, report: String?)) {
+    private func changeLookLibrary(
+        _ operation: @escaping (LookLibrary) throws -> (selectedID: String?, report: String?),
+        onFinished: (() -> Void)? = nil
+    ) {
         guard !lookLibraryBusy, !exporting else { return }
         guard let library = lookLibrary else { error = LookLibraryError.invalidRegistry.localizedDescription; return }
         lookLibraryBusy = true
@@ -1299,6 +1393,7 @@ extension EditorModel {
                         self.schedule()
                     }
                     self.lookImportReport = change.report
+                    onFinished?()
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -1326,8 +1421,18 @@ extension EditorModel {
         panel.nameFieldStringValue = file.deletingPathExtension().lastPathComponent + "-" +
             lookName + "." + format.suffix
         let showSharpening = format != .renderedDNG
-        let sizePicker = NSHostingView(rootView: ExportSizeAccessory(model: self, showOutputSharpening: showSharpening).padding(12).frame(width: 360))
-        sizePicker.frame = NSRect(x: 0, y: 0, width: 360, height: showSharpening ? 168 : 110)
+        let showTiffCompression = format == .tiff
+        let showColorSpace = !settings.isHDREditing && format.supportsExportColorSpace
+        let accessoryHeight = 110 + (showSharpening ? 58 : 0) + (showTiffCompression ? 58 : 0) + (showColorSpace ? 54 : 0)
+        let sizePicker = NSHostingView(
+            rootView: ExportSizeAccessory(
+                model: self,
+                showOutputSharpening: showSharpening,
+                showTiffCompression: showTiffCompression,
+                showColorSpace: showColorSpace
+            ).padding(12).frame(width: 360)
+        )
+        sizePicker.frame = NSRect(x: 0, y: 0, width: 360, height: accessoryHeight)
         panel.accessoryView = sizePicker
         guard panel.runModal() == .OK, let output = panel.url else { return }
         export(to: output,format:format)
@@ -1339,6 +1444,8 @@ extension EditorModel {
         let settings = settings, lut = settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url, longEdge = exportLongEdge
         let resolvedFormat = format ?? ExportFormat.forOutput(output)
         let sharpening: OutputSharpening = resolvedFormat == .renderedDNG ? .off : exportOutputSharpening
+        let compression: TiffCompression = resolvedFormat == .tiff ? exportTiffCompression : .deflate
+        let colorSpace: ExportColorSpace = (!settings.isHDREditing && resolvedFormat.supportsExportColorSpace) ? exportColorSpace : .sRGB
         let generation = aiGeneration
         let readerLease = aiModelAccessTracker.beginReader()
         queue.async { [weak self] in
@@ -1348,7 +1455,8 @@ extension EditorModel {
                 let activeEngine = try self.ensureEngine()
                 _ = try activeEngine.render(file, settings: settings, lut: lut, edge: nil, output: output,
                                             interactive: false, exportLongEdge: longEdge, exportFormat: format,
-                                            outputSharpening: sharpening)
+                                            outputSharpening: sharpening, tiffCompression: compression,
+                                            exportColorSpace: colorSpace)
                 DispatchQueue.main.async {
                     DiagnosticCenter.recordBreadcrumb(
                         category: "export",
@@ -1367,7 +1475,12 @@ extension EditorModel {
                         stage: "exportFile",
                         context: ["format": resolvedFormat.suffix]
                     )
-                    self.exporting = false; self.error = error.localizedDescription
+                    self.exporting = false
+                    if let renderError = error as? RenderError, renderError.isAnalogLicenseRequired {
+                        self.analogLicensePromptMessage = renderError.localizedDescription
+                    } else {
+                        self.error = error.localizedDescription
+                    }
                     if self.file == file, self.settings == settings, self.aiGeneration == generation {
                         self.handleAIFailure(error)
                     }

@@ -80,6 +80,8 @@ extension RawEditorViewModel {
 
     func importLooks(from sources: [URL], compatibilityPrompt: LookImportCoordinator.CompatibilityPrompt? = nil,
                      dcpOptionsPrompt: LookImportCoordinator.DCPOptionsPrompt? = nil,
+                     xmpLookPrompt: LookImportCoordinator.XmpLookPrompt? = nil,
+                     xmpParametricRoutePrompt: LookImportCoordinator.XmpParametricRoutePrompt? = nil,
                      completion: @escaping (LookImportBatchResult) -> Void) {
         guard !sources.isEmpty, !isLookLibraryBusy else {
             completion(LookImportBatchResult(imported: [], failures: []))
@@ -87,7 +89,9 @@ extension RawEditorViewModel {
         }
         isImportingLooks = true
         lookImportCoordinator.importLooks(from: sources, compatibilityPrompt: compatibilityPrompt,
-                                          dcpOptionsPrompt: dcpOptionsPrompt) { [weak self] result in
+                                          dcpOptionsPrompt: dcpOptionsPrompt,
+                                          xmpLookPrompt: xmpLookPrompt,
+                                          xmpParametricRoutePrompt: xmpParametricRoutePrompt) { [weak self] result in
             guard let self else { return }
             self.resultDelivery {
                 let custom = self.customLUTs(from: result.imported)

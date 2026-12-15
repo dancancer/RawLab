@@ -135,8 +135,8 @@ bool isLowerHex64(const std::string& value) noexcept {
 }
 
 bool isValidSdrSchemaVersion(uint32_t v) noexcept {
-    // schema_version 21 is reserved for rawlab-analog (PR #767).
-    return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u || v == 20u || v == 22u;
+    return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u ||
+           v == 20u || v == 21u || v == 22u || v == 23u || v == 24u || v == 25u;
 }
 
 inline constexpr uint32_t kLocalMasksBlobVersion = 1u;
@@ -724,6 +724,7 @@ std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
     if (!state.isHdr) {
         fb.addU32(Tag::ProcessingVersion, static_cast<uint32_t>(state.processingVersion));
         fb.addU32(Tag::X3fMode, static_cast<uint32_t>(state.x3fMode));
+        if (!state.rawDetail) fb.addU32(Tag::RawDetail, 0u);
         fb.addBool(Tag::RasterInput, state.rasterInput);
     }
     fb.addUtf8(Tag::InputPath, state.inputPath);
@@ -732,6 +733,33 @@ std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
     fb.addU32(Tag::JpegQuality, state.jpegQuality);
     fb.addU32(Tag::OutputLongEdge, state.outputLongEdge);
     fb.addU32(Tag::OutputSharpening, static_cast<uint32_t>(state.outputSharpening));
+    if (!state.isHdr && (state.outputFormat == RenderOutputFormat::TIFF ||
+                         state.tiffCompression != TiffCompression::Deflate)) {
+        fb.addU32(Tag::TiffCompression, static_cast<uint32_t>(state.tiffCompression));
+    }
+    if (!state.isHdr && state.exportColorSpace != ExportColorSpace::sRGB) {
+        fb.addU32(Tag::ExportColorSpace, static_cast<uint32_t>(state.exportColorSpace));
+    }
+    if (!state.isHdr && state.inputProfile.active()) {
+        const auto& ip = state.inputProfile;
+        fb.addU32(Tag::InputProfileSource, static_cast<uint32_t>(ip.source));
+        if (ip.path.empty()) fb.addNull(Tag::InputProfilePath, ValueType::Utf8);
+        else fb.addUtf8(Tag::InputProfilePath, ip.path);
+        if (ip.sha256.empty()) fb.addNull(Tag::InputProfileSha256, ValueType::Utf8);
+        else fb.addUtf8(Tag::InputProfileSha256, ip.sha256);
+        if (ip.profileName.empty()) fb.addNull(Tag::InputProfileName, ValueType::Utf8);
+        else fb.addUtf8(Tag::InputProfileName, ip.profileName);
+        if (ip.uniqueCameraModel.empty()) fb.addNull(Tag::InputProfileCameraModel, ValueType::Utf8);
+        else fb.addUtf8(Tag::InputProfileCameraModel, ip.uniqueCameraModel);
+        if (ip.source == CanonicalInputProfileSource::DngEmbedded) {
+            fb.addU32(Tag::InputProfileDngIndex, ip.dngProfileIndex);
+        }
+        const uint32_t ipFlags =
+            (ip.hueSatMap ? 1u : 0u) |
+            (ip.lookTable ? 2u : 0u) |
+            (ip.toneCurve ? 4u : 0u);
+        fb.addU32(Tag::InputProfileFlags, ipFlags);
+    }
 
     if (state.lookPath.empty()) {
         fb.addNull(Tag::LookPath, ValueType::Utf8);
@@ -832,6 +860,9 @@ std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
         if (state.hasAiDenoiseBlend) {
             fb.addF32(Tag::AiDenoiseBlend, state.aiDenoiseBlend);
         }
+        if (state.hasAiDenoiseMode) {
+            fb.addU32(Tag::AiDenoiseMode, static_cast<uint32_t>(state.aiDenoiseMode));
+        }
     }
 
     fb.addF32(Tag::CropX, state.geometry.crop_x);
@@ -921,6 +952,9 @@ std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
                 fb.addU32(Tag::HdrCamDevProcessingVersion, static_cast<uint32_t>(dev.processingVersion));
             } else {
                 fb.addNull(Tag::HdrCamDevProcessingVersion, ValueType::U32);
+            }
+            if (!dev.rawDetail) {
+                fb.addU32(Tag::HdrCamDevRawDetail, 0u);
             }
         }
     }
@@ -1075,6 +1109,10 @@ bool decodeEditStateBinaryFrame(
             const bool sdrOnly =
                 t == Tag::ProcessingVersion ||
                 t == Tag::X3fMode ||
+                t == Tag::RawDetail ||
+                t == Tag::TiffCompression ||
+                t == Tag::ExportColorSpace ||
+                (tag >= 0x000Eu && tag <= 0x0014u) ||
                 t == Tag::RasterInput ||
                 (tag >= 0x0102u && tag <= 0x0107u) ||
                 t == Tag::ExposureMode ||
@@ -1123,6 +1161,12 @@ bool decodeEditStateBinaryFrame(
             candidate.x3fMode = static_cast<X3fMode>(v);
             break;
         }
+        case Tag::RawDetail: {
+            uint32_t v = 0;
+            if (!readU32Val(v) || v > 1u) return fail("Invalid TAG_RAW_DETAIL");
+            candidate.rawDetail = v == 1u;
+            break;
+        }
         case Tag::InputPath: {
             if (!readUtf8Val(candidate.inputPath, false)) return fail("Invalid TAG_INPUT_PATH");
             break;
@@ -1137,13 +1181,75 @@ bool decodeEditStateBinaryFrame(
         }
         case Tag::OutputFormat: {
             uint32_t v = 0;
-            if (!readU32Val(v) || v > 4u) return fail("Invalid TAG_OUTPUT_FORMAT");
+            if (!readU32Val(v) || v > 5u) return fail("Invalid TAG_OUTPUT_FORMAT");
             const auto fmt = static_cast<RenderOutputFormat>(v);
             if (isHdr && fmt != RenderOutputFormat::JPEG &&
                 fmt != RenderOutputFormat::PNG && fmt != RenderOutputFormat::DNG) {
                 return fail("Invalid HDR TAG_OUTPUT_FORMAT");
             }
             candidate.outputFormat = fmt;
+            break;
+        }
+        case Tag::TiffCompression: {
+            uint32_t v = 0;
+            if (!readU32Val(v) || v > 1u) return fail("Invalid TAG_TIFF_COMPRESSION");
+            candidate.tiffCompression = static_cast<TiffCompression>(v);
+            break;
+        }
+        case Tag::ExportColorSpace: {
+            uint32_t v = 0;
+            if (!readU32Val(v) || v > 3u) return fail("Invalid TAG_EXPORT_COLOR_SPACE");
+            candidate.exportColorSpace = static_cast<ExportColorSpace>(v);
+            break;
+        }
+        case Tag::InputProfileSource: {
+            uint32_t v = 0;
+            if (!readU32Val(v) || v > 2u) return fail("Invalid TAG_INPUT_PROFILE_SOURCE");
+            const auto src = static_cast<CanonicalInputProfileSource>(v);
+            if (src == CanonicalInputProfileSource::None) {
+                candidate.inputProfile = CanonicalInputProfile{};
+            } else {
+                candidate.inputProfile.source = src;
+            }
+            break;
+        }
+        case Tag::InputProfilePath: {
+            std::string s;
+            if (!readUtf8Val(s, true)) return fail("Invalid TAG_INPUT_PROFILE_PATH");
+            candidate.inputProfile.path = std::move(s);
+            break;
+        }
+        case Tag::InputProfileSha256: {
+            std::string s;
+            if (!readUtf8Val(s, true)) return fail("Invalid TAG_INPUT_PROFILE_SHA256");
+            if (!s.empty() && !isLowerHex64(s)) return fail("Invalid TAG_INPUT_PROFILE_SHA256 digest");
+            candidate.inputProfile.sha256 = std::move(s);
+            break;
+        }
+        case Tag::InputProfileName: {
+            std::string s;
+            if (!readUtf8Val(s, true)) return fail("Invalid TAG_INPUT_PROFILE_NAME");
+            candidate.inputProfile.profileName = std::move(s);
+            break;
+        }
+        case Tag::InputProfileCameraModel: {
+            std::string s;
+            if (!readUtf8Val(s, true)) return fail("Invalid TAG_INPUT_PROFILE_CAMERA_MODEL");
+            candidate.inputProfile.uniqueCameraModel = std::move(s);
+            break;
+        }
+        case Tag::InputProfileDngIndex: {
+            uint32_t v = 0;
+            if (!readU32Val(v) || v > 1024u) return fail("Invalid TAG_INPUT_PROFILE_DNG_INDEX");
+            candidate.inputProfile.dngProfileIndex = v;
+            break;
+        }
+        case Tag::InputProfileFlags: {
+            uint32_t v = 0;
+            if (!readU32Val(v) || v > 7u) return fail("Invalid TAG_INPUT_PROFILE_FLAGS");
+            candidate.inputProfile.hueSatMap = (v & 1u) != 0u;
+            candidate.inputProfile.lookTable = (v & 2u) != 0u;
+            candidate.inputProfile.toneCurve = (v & 4u) != 0u;
             break;
         }
         case Tag::JpegQuality: {
@@ -1658,6 +1764,13 @@ bool decodeEditStateBinaryFrame(
             candidate.hasAiDenoiseBlend = true;
             break;
         }
+        case Tag::AiDenoiseMode: {
+            uint32_t mode = 0;
+            if (!readU32Val(mode) || mode > 1u) return fail("Invalid TAG_AI_DENOISE_MODE");
+            candidate.aiDenoiseMode = static_cast<uint8_t>(mode);
+            candidate.hasAiDenoiseMode = true;
+            break;
+        }
         case Tag::CropX: {
             if (!readF32Val(candidate.geometry.crop_x, 0.0f, 1.0f)) return fail("Invalid TAG_CROP_X");
             break;
@@ -1987,6 +2100,15 @@ bool decodeEditStateBinaryFrame(
                 candidate.hdr.cameraDevelopment.hasProcessingVersion = true;
                 candidate.hdr.cameraDevelopment.processingVersion = pv;
             }
+            break;
+        }
+        case Tag::HdrCamDevRawDetail: {
+            if (sawCamDevFalse) return fail("camera_development tag conflicts with TAG_HDR_CAMDEV_PRESENT=false");
+            sawCamDevField = true;
+            uint32_t v = 0;
+            if (!readU32Val(v) || v > 1u) return fail("Invalid TAG_HDR_CAMDEV_RAW_DETAIL");
+            candidate.hdr.hasCameraDevelopment = true;
+            candidate.hdr.cameraDevelopment.rawDetail = (v == 1u);
             break;
         }
         case Tag::LocalMasks: {

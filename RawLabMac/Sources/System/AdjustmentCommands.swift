@@ -118,6 +118,9 @@ struct FileMenuCommands: Commands {
                     .keyboardShortcut("e", modifiers: [.command, .shift]).disabled(!model.canExport)
             }
             Button(L10n.text("导出 16 位 PNG…")) { model.export(format: .png) }.disabled(!model.canExport)
+            if !model.settings.isHDREditing {
+                Button(L10n.text("导出 16 位 TIFF…")) { model.export(format: .tiff) }.disabled(!model.canExport)
+            }
             Button(L10n.text("导出渲染型 DNG…")) { model.export(format: .renderedDNG) }.disabled(!model.canExport)
             Divider()
             Button(L10n.text("使用当前调整批量导出…")) {

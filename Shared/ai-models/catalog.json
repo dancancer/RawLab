@@ -4,13 +4,19 @@
     "macos-arm64": {
       "schemaVersion": 1,
       "platform": "macos-arm64",
-      "url": "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-macos-arm64-049e6acf5d19.tar.gz",
-      "archiveName": "rawlab-ai-macos-arm64-049e6acf5d19.tar.gz",
-      "archiveSha256": "049e6acf5d19ec6959052fa24870eb7fdc87d8e406298c24555d001933160c56",
-      "archiveBytes": 588218971,
-      "manifestSha256": "38cbd6884bb181db859ffc668cf754a55331be732592e0d4cdf9a2d41a19486a",
-      "unpackedBytes": 652138326,
+      "url": "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-macos-arm64-03eb83b91343.tar.gz",
+      "archiveName": "rawlab-ai-macos-arm64-03eb83b91343.tar.gz",
+      "archiveSha256": "03eb83b9134304f0795d9b6ac5ddf970f0cea20c7dbd4f6378a166574e0516ec",
+      "archiveBytes": 123823298,
+      "manifestSha256": "01f7402acd3d4e40e707257a904fd24e8753d46fba9b59deba83476a4efbe0b4",
+      "unpackedBytes": 135375107,
       "entries": [
+        {
+          "path": "Ansel-LICENSE.txt",
+          "kind": "file",
+          "bytes": 35147,
+          "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+        },
         {
           "path": "DualDn-LICENSE.txt",
           "kind": "file",
@@ -18,10 +24,127 @@
           "sha256": "566b84c659cfed1d2e6ca015e86c0db07e68b70a607161885fcccbad8ae27a5f"
         },
         {
-          "path": "Restormer-LICENSE.txt",
+          "path": "NAFNet-LICENSE.txt",
           "kind": "file",
-          "bytes": 1349,
-          "sha256": "50fdf21f3caa7c42c51e0145d6cdb70a4f0d456955797d1f94de14c640a2c702"
+          "bytes": 1069,
+          "sha256": "47e516d920e1fdd93cbb2a6a3992bfe4c7313b95a0b9f033bf6a39f1e170e9b4"
+        },
+        {
+          "path": "ansel_coarse_bayer.mlmodelc",
+          "kind": "directory",
+          "bytes": 0
+        },
+        {
+          "path": "ansel_coarse_bayer.mlmodelc/analytics",
+          "kind": "directory",
+          "bytes": 0
+        },
+        {
+          "path": "ansel_coarse_bayer.mlmodelc/analytics/coremldata.bin",
+          "kind": "file",
+          "bytes": 243,
+          "sha256": "9126eec62cab4273f84112e7d6782d9b1dde3c67258d8c8c2556e646d5c0b25c"
+        },
+        {
+          "path": "ansel_coarse_bayer.mlmodelc/coremldata.bin",
+          "kind": "file",
+          "bytes": 160,
+          "sha256": "bae2b6a7d6fc85f41622a795bbdcbeaef2c9110f0811ac391725f58b460cdd62"
+        },
+        {
+          "path": "ansel_coarse_bayer.mlmodelc/model.mil",
+          "kind": "file",
+          "bytes": 42144,
+          "sha256": "e44011d01c4a48dc707511fc0734f9e42a459d86bf59b4b208a99a250775bcd2"
+        },
+        {
+          "path": "ansel_coarse_bayer.mlmodelc/weights",
+          "kind": "directory",
+          "bytes": 0
+        },
+        {
+          "path": "ansel_coarse_bayer.mlmodelc/weights/weight.bin",
+          "kind": "file",
+          "bytes": 3771712,
+          "sha256": "3809d780f6c1b21029459c7a99e42c173effb424b5cf81814add0b5ced70bf1b"
+        },
+        {
+          "path": "ansel_coarse_xtrans.mlmodelc",
+          "kind": "directory",
+          "bytes": 0
+        },
+        {
+          "path": "ansel_coarse_xtrans.mlmodelc/analytics",
+          "kind": "directory",
+          "bytes": 0
+        },
+        {
+          "path": "ansel_coarse_xtrans.mlmodelc/analytics/coremldata.bin",
+          "kind": "file",
+          "bytes": 243,
+          "sha256": "6511158e590285b6dc30daf9e81c7d0fe6f662f0ed5d8ce5a6d5459297ec936e"
+        },
+        {
+          "path": "ansel_coarse_xtrans.mlmodelc/coremldata.bin",
+          "kind": "file",
+          "bytes": 160,
+          "sha256": "081ccf9a8ed241205822ec2a8ff55d6cefd100a40f68a9dfe3eb60ac9472ee0b"
+        },
+        {
+          "path": "ansel_coarse_xtrans.mlmodelc/model.mil",
+          "kind": "file",
+          "bytes": 42108,
+          "sha256": "f1967e3b908d5ef174b201c658c60b2f8a2b6eb008786893d1c3d4edb30912c7"
+        },
+        {
+          "path": "ansel_coarse_xtrans.mlmodelc/weights",
+          "kind": "directory",
+          "bytes": 0
+        },
+        {
+          "path": "ansel_coarse_xtrans.mlmodelc/weights/weight.bin",
+          "kind": "file",
+          "bytes": 3771712,
+          "sha256": "3809d780f6c1b21029459c7a99e42c173effb424b5cf81814add0b5ced70bf1b"
+        },
+        {
+          "path": "ansel_fine.mlmodelc",
+          "kind": "directory",
+          "bytes": 0
+        },
+        {
+          "path": "ansel_fine.mlmodelc/analytics",
+          "kind": "directory",
+          "bytes": 0
+        },
+        {
+          "path": "ansel_fine.mlmodelc/analytics/coremldata.bin",
+          "kind": "file",
+          "bytes": 243,
+          "sha256": "3f919f4c86ad5a85ae8bdca358a2b9d412dffceb9cb9a9e939b80d0f9afd3e75"
+        },
+        {
+          "path": "ansel_fine.mlmodelc/coremldata.bin",
+          "kind": "file",
+          "bytes": 167,
+          "sha256": "bd4519ee8e3cd9760ff80eaac4b734b338c531bdb63cabc95ae511ec582e91af"
+        },
+        {
+          "path": "ansel_fine.mlmodelc/model.mil",
+          "kind": "file",
+          "bytes": 53953,
+          "sha256": "98873b4ddffa65d649103227c3d67cdf3e35c6135745fa674f6048e876b0b0ca"
+        },
+        {
+          "path": "ansel_fine.mlmodelc/weights",
+          "kind": "directory",
+          "bytes": 0
+        },
+        {
+          "path": "ansel_fine.mlmodelc/weights/weight.bin",
+          "kind": "file",
+          "bytes": 15179840,
+          "sha256": "91780b16341f2cdd1ad8888a0415e02e58458fcf0dd52aff759ce4b33811ec28"
         },
         {
           "path": "blind_rgb.mlmodelc",
@@ -37,19 +160,19 @@
           "path": "blind_rgb.mlmodelc/analytics/coremldata.bin",
           "kind": "file",
           "bytes": 243,
-          "sha256": "d2424b8e5cc6ea7f0b2f437a949b2896e1001ee851704f104d36d14fa83f15c2"
+          "sha256": "49e835eea35def33aed25222386aeabcf8dfc19982741678ca69ec9c1aef9475"
         },
         {
           "path": "blind_rgb.mlmodelc/coremldata.bin",
           "kind": "file",
           "bytes": 165,
-          "sha256": "5effb8207b905be0ed27f36780c4237762533da3fddfd50eab011a269fa40985"
+          "sha256": "60045b9daa194e144c2470de6ea78c93ce3a6d1d79485e4f0c6327a708109ccc"
         },
         {
           "path": "blind_rgb.mlmodelc/model.mil",
           "kind": "file",
-          "bytes": 909707,
-          "sha256": "1237c6d7253a3b4754592eac74b1351032ac8a9a2073d57feb4c1d4159764dfb"
+          "bytes": 568189,
+          "sha256": "bb5f36e9d07a8179a96581f4d7637d887616aef01f768809e25c00f246f52ac2"
         },
         {
           "path": "blind_rgb.mlmodelc/weights",
@@ -59,26 +182,14 @@
         {
           "path": "blind_rgb.mlmodelc/weights/weight.bin",
           "kind": "file",
-          "bytes": 104469888,
-          "sha256": "27afa92ad985004f8f9e1afc38f5b5232d2ef19614d340e683f4f9087a5a43a5"
-        },
-        {
-          "path": "blind_rgb.onnx",
-          "kind": "file",
-          "bytes": 105453667,
-          "sha256": "0f4d73f779abae52796507d5bd3386c2e08d030277dc62530f4495b91e9c7768"
-        },
-        {
-          "path": "isp.onnx",
-          "kind": "file",
-          "bytes": 14787523,
-          "sha256": "a4484516b8b6fba56d0838a9ab1f800445f1ad8dcea41a6fbfa37d0ce45fd07c"
+          "bytes": 58326976,
+          "sha256": "90a2538b1881275d5aa964b6aa6451baffe32b3167db3a526d9a123a3e818d5f"
         },
         {
           "path": "manifest.json",
           "kind": "file",
-          "bytes": 8193,
-          "sha256": "38cbd6884bb181db859ffc668cf754a55331be732592e0d4cdf9a2d41a19486a"
+          "bytes": 4179,
+          "sha256": "01f7402acd3d4e40e707257a904fd24e8753d46fba9b59deba83476a4efbe0b4"
         },
         {
           "path": "raw.mlmodelc",
@@ -94,19 +205,19 @@
           "path": "raw.mlmodelc/analytics/coremldata.bin",
           "kind": "file",
           "bytes": 243,
-          "sha256": "47ff37d9f3ed74eab8e8a34f12f5cf5bdb99139131953ecefff30d9a6d787429"
+          "sha256": "d0f217d70610a6d83849cce4b2bd5374ede4744c353e6b5d6642a6f9b9d673bb"
         },
         {
           "path": "raw.mlmodelc/coremldata.bin",
           "kind": "file",
           "bytes": 199,
-          "sha256": "cf3d8949ffdbcdeb30b5ca84af20a1587de05890579838e2c2c68b4783ecdca8"
+          "sha256": "b18e8bf33469a8e1692227bcb6360f31b78510bdb77a385ea8d73e3cfb9121b1"
         },
         {
           "path": "raw.mlmodelc/model.mil",
           "kind": "file",
-          "bytes": 468066,
-          "sha256": "372e14aacd0355278ad9fe49afb04a3a00f94b684b459b8331f6b9fddb8733fb"
+          "bytes": 511051,
+          "sha256": "cb32678d1195168050baacfc76d3fd2eac1341f3105e8c17a21ad0eaff5b0954"
         },
         {
           "path": "raw.mlmodelc/weights",
@@ -116,72 +227,27 @@
         {
           "path": "raw.mlmodelc/weights/weight.bin",
           "kind": "file",
-          "bytes": 106107392,
-          "sha256": "3fb957af75c27a6b6b943ca0495bbeecc80e3da828052a5c50a1ea48149d9169"
-        },
-        {
-          "path": "raw.onnx",
-          "kind": "file",
-          "bytes": 106678694,
-          "sha256": "10b0890a383a933bb3f48f53e0ce9407861a230349e779b6ba86993d432191e4"
-        },
-        {
-          "path": "rgb.mlmodelc",
-          "kind": "directory",
-          "bytes": 0
-        },
-        {
-          "path": "rgb.mlmodelc/analytics",
-          "kind": "directory",
-          "bytes": 0
-        },
-        {
-          "path": "rgb.mlmodelc/analytics/coremldata.bin",
-          "kind": "file",
-          "bytes": 243,
-          "sha256": "20786e9244c40e39833870c39beda86fc65674150b99275476a67c5e72bd14d2"
-        },
-        {
-          "path": "rgb.mlmodelc/coremldata.bin",
-          "kind": "file",
-          "bytes": 191,
-          "sha256": "6f5407701ee1d5e54e944ad5208f2f465884461d4f8f2007cc56f283b7ab09df"
-        },
-        {
-          "path": "rgb.mlmodelc/model.mil",
-          "kind": "file",
-          "bytes": 466913,
-          "sha256": "dfad2a74af5874881c81cf2b79d7bb5b53a319455239a77a0c0c51dadd0ae8a1"
-        },
-        {
-          "path": "rgb.mlmodelc/weights",
-          "kind": "directory",
-          "bytes": 0
-        },
-        {
-          "path": "rgb.mlmodelc/weights/weight.bin",
-          "kind": "file",
-          "bytes": 106106624,
-          "sha256": "89fefcd9e29be1b0359904693d0caf3fe4735ece4b41e618c44cd4d072a30cdb"
-        },
-        {
-          "path": "rgb.onnx",
-          "kind": "file",
-          "bytes": 106677489,
-          "sha256": "e9f7b95787e7e7495fbc6ff82dbb36790eac30f4504ca600291eb5f823796616"
+          "bytes": 53063424,
+          "sha256": "7988a728ca448f6533492257a98982cf264e5f8164d66c6e7c983d4f5dcff7ef"
         }
       ]
     },
     "windows-x64": {
       "schemaVersion": 1,
       "platform": "windows-x64",
-      "url": "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-windows-x64-86fb75845dc5.tar.gz",
-      "archiveName": "rawlab-ai-windows-x64-86fb75845dc5.tar.gz",
-      "archiveSha256": "86fb75845dc5f270c3aac4d53d2c75413eba5049ecdc87e11c09e3f068291748",
-      "archiveBytes": 294125075,
-      "manifestSha256": "7bfabad6667ee02aad9722493b2cec9dd9dc0d2db3f8fef5b86e8432fbd6e890",
-      "unpackedBytes": 333603381,
+      "url": "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-windows-x64-1b821f236e91.tar.gz",
+      "archiveName": "rawlab-ai-windows-x64-1b821f236e91.tar.gz",
+      "archiveSha256": "1b821f236e91122b6abdbe7e67d860a73735cb36b31789c35b58ab0d7475dbdd",
+      "archiveBytes": 248803849,
+      "manifestSha256": "2e42c4e3525b10d7d342413695c695247bd69177c614b730ccba976dc66f9d2a",
+      "unpackedBytes": 269209881,
       "entries": [
+        {
+          "path": "Ansel-LICENSE.txt",
+          "kind": "file",
+          "bytes": 35147,
+          "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+        },
         {
           "path": "DualDn-LICENSE.txt",
           "kind": "file",
@@ -189,40 +255,46 @@
           "sha256": "566b84c659cfed1d2e6ca015e86c0db07e68b70a607161885fcccbad8ae27a5f"
         },
         {
-          "path": "Restormer-LICENSE.txt",
+          "path": "NAFNet-LICENSE.txt",
           "kind": "file",
-          "bytes": 1349,
-          "sha256": "50fdf21f3caa7c42c51e0145d6cdb70a4f0d456955797d1f94de14c640a2c702"
+          "bytes": 1069,
+          "sha256": "47e516d920e1fdd93cbb2a6a3992bfe4c7313b95a0b9f033bf6a39f1e170e9b4"
+        },
+        {
+          "path": "ansel_coarse_bayer.onnx",
+          "kind": "file",
+          "bytes": 7557899,
+          "sha256": "e1798a1042e42cba75c48f3e4f805a808344bfd49f6fd14c82ec73c1f5314bb9"
+        },
+        {
+          "path": "ansel_coarse_xtrans.onnx",
+          "kind": "file",
+          "bytes": 7557899,
+          "sha256": "4c3697f65ab43d7d2efc91184c250a7cd4a7cfcce027b3e0c40565349be15feb"
+        },
+        {
+          "path": "ansel_fine.onnx",
+          "kind": "file",
+          "bytes": 30378023,
+          "sha256": "f9b537dd8d500c9100f69b7e8e6226499025bd2fba050c7280f79bffee0340fe"
         },
         {
           "path": "blind_rgb.onnx",
           "kind": "file",
-          "bytes": 105453667,
-          "sha256": "0f4d73f779abae52796507d5bd3386c2e08d030277dc62530f4495b91e9c7768"
-        },
-        {
-          "path": "isp.onnx",
-          "kind": "file",
-          "bytes": 14787523,
-          "sha256": "a4484516b8b6fba56d0838a9ab1f800445f1ad8dcea41a6fbfa37d0ce45fd07c"
+          "bytes": 117099428,
+          "sha256": "b185c6cb017c3dd701100eb872ae6c7f3598b432e8351259e489374a702b7414"
         },
         {
           "path": "manifest.json",
           "kind": "file",
-          "bytes": 3122,
-          "sha256": "7bfabad6667ee02aad9722493b2cec9dd9dc0d2db3f8fef5b86e8432fbd6e890"
+          "bytes": 2057,
+          "sha256": "2e42c4e3525b10d7d342413695c695247bd69177c614b730ccba976dc66f9d2a"
         },
         {
           "path": "raw.onnx",
           "kind": "file",
-          "bytes": 106678694,
-          "sha256": "10b0890a383a933bb3f48f53e0ce9407861a230349e779b6ba86993d432191e4"
-        },
-        {
-          "path": "rgb.onnx",
-          "kind": "file",
-          "bytes": 106677489,
-          "sha256": "e9f7b95787e7e7495fbc6ff82dbb36790eac30f4504ca600291eb5f823796616"
+          "bytes": 106576822,
+          "sha256": "0ea56885f21d702df81bc987f98b68509f2eaab89fe18b33d948dd793f6d23de"
         }
       ]
     }

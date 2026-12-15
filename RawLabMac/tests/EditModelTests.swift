@@ -56,7 +56,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try store.save(healthyPNG, state: MacPhotoEditState(settings: c5, filmID: ""))
         try store.save(brokenPNG, state: MacPhotoEditState(settings: c5, filmID: ""))
         let quality = ProcessingMigrationQuality(rgbRMSE: 0.001, p99Error: 0.002, worstTileRMSE: 0.002, detailRMSE: 0.001, evaluations: 24)
-        var migrated = c5; migrated.processing = .current
+        var migrated = c5; migrated.processing = .v3
         _ = try store.commitProcessingMigration(expected: store.readState(for: healthyPNG),
                                                 candidate: MacPhotoEditState(settings: migrated, filmID: ""),
                                                 quality: quality)
@@ -177,6 +177,119 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try waitForRender(reopened, "legacy reset")
         try check(reopened.settings.processing == .legacy, "reset cannot upgrade a legacy record")
         print("PASS: Real RAW unversioned restore, explicit conversion, original-cache isolation and legacy save/reopen")
+    }
+
+    // RAW 细节优化开关的显示条件、AI 降噪时禁用，以及中性参考帧缓存键随 rawDetail 变化。
+    static func rawDetailToggleChecks(root: URL) throws {
+        let editor = EditorModel(lookDirectory: root.appendingPathComponent("detail-looks"),
+                                 editDirectory: root.appendingPathComponent("detail-edits"),
+                                 batchDirectory: root.appendingPathComponent("detail-batch"))
+        editor.updatingMetadata = true
+        editor.file = root.appendingPathComponent("detail.ARW")
+        editor.settings = Adjustments()
+        editor.updatingMetadata = false
+        try check(editor.settings.processing == .v4 && editor.settings.rawDetail, "a fresh RAW edit is v4 with detail on")
+        try check(!editor.showsRawDetailToggle && !editor.canToggleRawDetail, "unknown CFA before first decode hides RAW detail toggle")
+        editor.rawSourceSupportsDetail = false
+        try check(!editor.showsRawDetailToggle && !editor.canToggleRawDetail, "unsupported CFA (ProRAW/LinearRaw) hides RAW detail toggle")
+        editor.setRawDetail(false)
+        try check(editor.settings.rawDetail, "hidden toggle ignores changes")
+        editor.rawSourceSupportsDetail = true
+        try check(editor.showsRawDetailToggle && editor.canToggleRawDetail, "v4 Bayer/X-Trans RAW shows an enabled RAW detail toggle")
+        editor.setRawDetail(false)
+        try check(!editor.settings.rawDetail && editor.dirty, "turning RAW detail off is an edit")
+        editor.settings.aiDenoiseEnabled = true
+        try check(editor.showsRawDetailToggle && !editor.canToggleRawDetail, "AI denoise keeps the toggle visible but disabled")
+        editor.setRawDetail(true)
+        try check(!editor.settings.rawDetail, "a disabled toggle ignores changes")
+        editor.settings.aiDenoiseEnabled = false
+        editor.settings.processing = .v3
+        try check(!editor.showsRawDetailToggle && editor.settings.rawDetail, "v3 hides the toggle and resets detail to on")
+        editor.settings.processing = .v4
+        editor.settings.hdr = HDRSettings()
+        editor.settings.hdr?.mode = .hdr
+        try check(editor.settings.isHDREditing && !editor.showsProcessingVersionPicker && !editor.showsRawDetailToggle,
+                  "Non-Camera-RAW HDR editing hides processing picker and RAW detail toggle")
+        var camHDRNative = sony2fuji_hdr_source_info_v1()
+        camHDRNative.container = UInt32(SONY2FUJI_HDR_CONTAINER_CAMERA_RAW)
+        editor.rawHDRSource = HDRSourceInfo(native: camHDRNative, supportsBayerDevelopment: true,
+                                            supportsRawDetail: true, supportsDualDemosaic: true,
+                                            cameraProcessingVersion: SONY2FUJI_PROCESSING_FRONTEND_V4)
+        try check(editor.showsProcessingVersionPicker && editor.showsRawDetailToggle && editor.canToggleRawDetail,
+                  "Camera RAW HDR v4 shows processing picker and enabled RAW detail toggle")
+        editor.settings.hdrCameraAIEnabled = true
+        try check(editor.showsRawDetailToggle && !editor.canToggleRawDetail,
+                  "Camera RAW HDR AI denoise keeps RAW detail toggle visible but disabled")
+        editor.settings.hdrCameraAIEnabled = false
+        editor.settings.processing = .v3
+        try check(editor.showsProcessingVersionPicker && !editor.showsRawDetailToggle,
+                  "Camera RAW HDR v3 keeps processing picker visible and hides RAW detail toggle")
+        var proRAWNative = sony2fuji_hdr_source_info_v1()
+        proRAWNative.container = UInt32(SONY2FUJI_HDR_CONTAINER_PRORAW)
+        editor.settings.processing = .v4
+        editor.rawHDRSource = HDRSourceInfo(native: proRAWNative)
+        try check(!editor.showsProcessingVersionPicker && !editor.showsRawDetailToggle,
+                  "ProRAW HDR hides processing picker and RAW detail toggle")
+        editor.rawHDRSource = nil
+        editor.settings.hdr = nil
+        editor.updatingMetadata = true
+        editor.file = root.appendingPathComponent("detail.png")
+        editor.updatingMetadata = false
+        try check(!editor.showsRawDetailToggle, "raster photos hide the toggle")
+        editor.updatingMetadata = true
+        editor.file = root.appendingPathComponent("detail.X3F")
+        editor.settings.x3fMode = .normal
+        editor.updatingMetadata = false
+        try check(!editor.showsRawDetailToggle, "normal-mode X3F hides the toggle")
+        editor.updatingMetadata = true
+        editor.settings.x3fMode = .legacy
+        editor.updatingMetadata = false
+        try check(!editor.showsRawDetailToggle, "legacy-mode X3F hides the toggle too (the core never capture-sharpens X3F)")
+
+        let source = MacReferenceSource(root.appendingPathComponent("detail.ARW"), raster: false)
+        var off = Adjustments()
+        off.rawDetail = false
+        let onKey = MacNeutralReferenceKey(source: source, settings: Adjustments(), edge: 512)
+        let offKey = MacNeutralReferenceKey(source: source, settings: off, edge: 512)
+        try check(!onKey.canServe(offKey, fullResolution: true) && !offKey.canServe(onKey, fullResolution: true) &&
+                  onKey.canServe(onKey, fullResolution: false),
+                  "the neutral reference cache misses when only RAW detail changes")
+        print("PASS: RAW detail toggle visibility, AI-denoise disable and neutral cache key")
+    }
+
+    // 真实 RAW：未编辑照片按 v4 打开；关闭细节后切到 v3 仍能渲染与导出；保存的 v3 记录保持 v3。
+    static func rawDetailRealRAWChecks(root: URL, input: URL) throws {
+        let directory = root.appendingPathComponent("detail-real-edits")
+        func makeEditor() -> EditorModel {
+            EditorModel(lookDirectory: root.appendingPathComponent("detail-real-looks"), editDirectory: directory,
+                        batchDirectory: root.appendingPathComponent("detail-real-batch"))
+        }
+        let editor = makeEditor()
+        editor.open(input)
+        try waitForRender(editor, "never-edited real RAW")
+        try check(editor.settings.processing == .v4 && editor.settings.rawDetail && editor.showsRawDetailToggle,
+                  "a never-edited RAW opens as processing v4 with RAW detail on")
+        let onPixels = pixels(editor.result!.image)
+        let onNeutral = editor.neutral!.image
+        editor.setRawDetail(false)
+        try waitForRender(editor, "RAW detail off")
+        try check(pixels(editor.result!.image) != onPixels && editor.neutral!.image !== onNeutral,
+                  "turning RAW detail off re-renders the result and the original reference")
+        try check(editor.saveEdits(), "v4 with RAW detail off saves")
+        editor.settings.processing = .v3
+        try check(editor.settings.rawDetail, "leaving v4 resets RAW detail in the same mutation")
+        try waitForRender(editor, "v4 detail off switched to v3")
+        let output = root.appendingPathComponent("detail-v3-export.jpg")
+        _ = try RenderEngine().render(input, settings: editor.settings, lut: nil, edge: nil, output: output,
+                                      exportLongEdge: 512, exportFormat: .jpeg)
+        try check(FileManager.default.fileExists(atPath: output.path), "the next export after v4-off -> v3 succeeds")
+        try check(editor.saveEdits(), "the v3 record saves")
+        let reopened = makeEditor()
+        reopened.open(input)
+        try waitForRender(reopened, "saved v3 real RAW")
+        try check(reopened.settings.processing == .v3 && reopened.settings.rawDetail && !reopened.showsRawDetailToggle,
+                  "a RAW saved as v3 stays v3 when reopened")
+        print("PASS: Real RAW opens v4, RAW detail re-renders, v4-off -> v3 renders and exports, saved v3 stays v3")
     }
 
     static func protectedRestoreCheck(root: URL, input: URL) throws {
@@ -643,6 +756,45 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         print("PASS: Memory-pressure reclaim clears rebuildable caches, preserves displayed/edit state and reproduces exact pixels")
     }
 
+    /// 复位走宿主入口（EditorModel.prepareReset），没有 Analog 引擎时已保存的 Analog 数据必须原样保留。
+    static func analogResetHostChecks(root: URL, source: URL) throws {
+        defer { EditorModel.analogAvailabilityOverride = nil }
+        for available in [false, true] {
+            EditorModel.analogAvailabilityOverride = available
+            for scope in [EditorResetScope.all, .group(.looks)] {
+                let model = EditorModel(lookDirectory: root.appendingPathComponent("analog-reset-looks-\(available)"),
+                                        editDirectory: root.appendingPathComponent("analog-reset-edits-\(available)"),
+                                        batchDirectory: root.appendingPathComponent("analog-reset-batch-\(available)"))
+                model.file = source
+                model.debounceTimer?.cancel(); model.debounceTimer = nil
+                var diffusion = OpticalDiffusionSettings(); diffusion.enabled = true; diffusion.intensity = 1.5
+                var film = FilmEmulsionSettings(); film.enabled = true; film.stock = "Portra 400"
+                model.settings.opticalDiffusionSettings = diffusion
+                model.settings.filmEmulsionSettings = film
+                model.settings.exposure = 1
+                let result = model.prepareReset(scope: scope)
+                if !available && scope == .group(.looks) {
+                    try check(result == .unchanged && model.settings.opticalDiffusionSettings == diffusion &&
+                              model.settings.filmEmulsionSettings == film,
+                              "looks-group reset without an engine leaves saved Analog data and changes nothing")
+                    continue
+                }
+                guard case .prepared(let prepared) = result else {
+                    throw Failure(message: "analog reset must prepare (available=\(available), scope=\(scope)): \(result)")
+                }
+                try check(model.commitReset(prepared), "analog reset commits (available=\(available), scope=\(scope))")
+                if available {
+                    try check(model.settings.opticalDiffusion == nil && model.settings.filmEmulsion == nil,
+                              "reset clears Analog when the engine is registered (scope=\(scope))")
+                } else {
+                    try check(model.settings.opticalDiffusionSettings == diffusion && model.settings.filmEmulsionSettings == film,
+                              "reset keeps saved Analog data without an engine (scope=\(scope))")
+                }
+                if scope == .all { try check(model.settings.exposure == 0, "all-reset still clears other fields") }
+            }
+        }
+    }
+
     static func resetTransactionChecks(root: URL, source: URL, otherSource: URL) throws {
         let model = EditorModel(lookDirectory: root.appendingPathComponent("reset-looks"),
                                 editDirectory: root.appendingPathComponent("reset-edits"),
@@ -796,7 +948,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         var legacySettings = Adjustments(); legacySettings.processing = .c5; legacySettings.exposure = 0.7; legacySettings.saturation = 1.12
         let legacyState = MacPhotoEditState(settings: legacySettings, filmID: "")
         try migrationStore.save(source, state: legacyState)
-        var migratedSettings = legacySettings; migratedSettings.processing = .current
+        var migratedSettings = legacySettings; migratedSettings.processing = .v3
         let migratedState = MacPhotoEditState(settings: migratedSettings, filmID: "")
         let quality = ProcessingMigrationQuality(rgbRMSE: 0.001, p99Error: 0.002, worstTileRMSE: 0.002, detailRMSE: 0.001, evaluations: 20)
         let migratedRecord = try migrationStore.commitProcessingMigration(expected: try migrationStore.readState(for: source),
@@ -820,7 +972,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(model.commitReset(fullReset) && model.saveEdits() &&
                   model.processingMigrationReceipt == nil && !model.canRollbackProcessingMigration &&
                   model.processingMigrationStatus == nil &&
-                  (try migrationStore.state(for: source))?.settings.processing == .current &&
+                  (try migrationStore.state(for: source))?.settings.processing == .v3 &&
                   (try migrationStore.processingMigration(for: source)) == nil,
                   "reset all persists neutral current record and clears migration receipt in EditorModel memory and on disk")
         do {
@@ -1122,6 +1274,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(x3f.canUseLensCorrection, "X3F mode does not disable lens correction for other RAW formats")
         x3f.file = nil
         try resetTransactionChecks(root: root, source: a, otherSource: b)
+        try analogResetHostChecks(root: root, source: a)
         try largeRawOpenLatencyChecks(root: root)
         let selection = model()
         selection.settings.exposure = 2
@@ -1276,6 +1429,15 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try x3fOpenRepairFailureAndLedgerChecks(root: root)
         print("PASS: EditorModel persistent restore, unseen defaults, reset and failed-save protection")
         try referenceFrameCapChecks(root: root)
+        try rawDetailToggleChecks(root: root)
+        let detailRAW = CommandLine.arguments.count > 1 ? URL(fileURLWithPath: CommandLine.arguments[1]) :
+            URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("../../lutools/examples/DJI_20250602164503_0444_D.DNG").standardizedFileURL
+        if FileManager.default.fileExists(atPath: detailRAW.path) {
+            try autoreleasepool { try rawDetailRealRAWChecks(root: root, input: detailRAW) }
+        } else {
+            print("SKIP: real RAW detail checks — sample not found at \(detailRAW.path)")
+        }
         if CommandLine.arguments.count > 1 {
             fputs("[RAW SUCCESS REQUIRED] EditModelTests.realRAW: \(CommandLine.arguments[1]) must render successfully; decoder failures for this input are not expected.\n", stderr)
             let raw = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -1418,6 +1580,196 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             print("PASS: Save-panel size accessory updates its numeric input")
         } else {
             print("SKIP: Real RAW save/reopen, denoise and native-size parity require a RAW fixture argument")
+        }
+
+        // WP4 Phase 3A: CameraInputProfileBridge, CameraInputProfileStore & RenderEngine parity/fallback
+        do {
+            func makeSyntheticDcp(cameraModel: String, profileName: String, cm1: [Double]) -> Data {
+                var cm1Bytes = Data()
+                for v in cm1 {
+                    var num = Int32(v * 10000.0).littleEndian
+                    var den = Int32(10000).littleEndian
+                    withUnsafeBytes(of: &num) { cm1Bytes.append(contentsOf: $0) }
+                    withUnsafeBytes(of: &den) { cm1Bytes.append(contentsOf: $0) }
+                }
+                var camBytes = Data(cameraModel.utf8); camBytes.append(0)
+                var nameBytes = Data(profileName.utf8); nameBytes.append(0)
+                var illumBytes = Data()
+                var d65 = UInt16(21).littleEndian
+                withUnsafeBytes(of: &d65) { illumBytes.append(contentsOf: $0) }
+                let entries: [(UInt16, UInt16, UInt32, Data)] = [
+                    (50708, 2, UInt32(camBytes.count), camBytes),
+                    (50721, 10, 9, cm1Bytes),
+                    (50778, 3, 1, illumBytes),
+                    (50936, 2, UInt32(nameBytes.count), nameBytes),
+                ].sorted { $0.0 < $1.0 }
+                let headerSize: UInt32 = 8
+                let ifdSize = UInt32(2 + entries.count * 12 + 4)
+                let dataOffset = headerSize + ifdSize
+                var ifd = Data()
+                var count16 = UInt16(entries.count).littleEndian
+                withUnsafeBytes(of: &count16) { ifd.append(contentsOf: $0) }
+                var extra = Data()
+                for (tag, typ, cnt, raw) in entries {
+                    var t = tag.littleEndian, ty = typ.littleEndian, c = cnt.littleEndian
+                    withUnsafeBytes(of: &t) { ifd.append(contentsOf: $0) }
+                    withUnsafeBytes(of: &ty) { ifd.append(contentsOf: $0) }
+                    withUnsafeBytes(of: &c) { ifd.append(contentsOf: $0) }
+                    if raw.count <= 4 {
+                        ifd.append(raw)
+                        if raw.count < 4 { ifd.append(Data(repeating: 0, count: 4 - raw.count)) }
+                    } else {
+                        var off = (dataOffset + UInt32(extra.count)).littleEndian
+                        withUnsafeBytes(of: &off) { ifd.append(contentsOf: $0) }
+                        extra.append(raw)
+                        if extra.count % 2 != 0 { extra.append(0) }
+                    }
+                }
+                var nextIfd = UInt32(0).littleEndian
+                withUnsafeBytes(of: &nextIfd) { ifd.append(contentsOf: $0) }
+                var out = Data([0x49, 0x49])
+                var magic = UInt16(0x4352).littleEndian
+                var off = headerSize.littleEndian
+                withUnsafeBytes(of: &magic) { out.append(contentsOf: $0) }
+                withUnsafeBytes(of: &off) { out.append(contentsOf: $0) }
+                out.append(ifd)
+                out.append(extra)
+                return out
+            }
+
+            let rootDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            let bayerDng = rootDir.appendingPathComponent("lutools/tests/fixtures/bayer-demosaic.dng")
+            try check(FileManager.default.isReadableFile(atPath: bayerDng.path), "bayer-demosaic.dng fixture exists")
+
+            let embedded = try CameraInputProfileBridge.listDngEmbeddedProfiles(dngURL: bayerDng)
+            try check(!embedded.isEmpty, "listDngEmbeddedProfiles returns >= 1 profile for Bayer DNG")
+            let camModel = embedded[0].uniqueCameraModel
+            try check(camModel == "RawLab synthetic Bayer", "expected RawLab synthetic Bayer camera model, got \(camModel)")
+
+            let tmpProfileDir = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-wp4-mac-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: tmpProfileDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tmpProfileDir) }
+
+            let dcpSource = tmpProfileDir.appendingPathComponent("matching.dcp")
+            try makeSyntheticDcp(cameraModel: camModel, profileName: "Mac Test Profile",
+                                 cm1: [1.35, -0.15, -0.05, -0.10, 1.10, -0.05, -0.05, -0.10, 1.30]).write(to: dcpSource)
+            let storeDir = tmpProfileDir.appendingPathComponent("store", isDirectory: true)
+            let installed = try CameraInputProfileStore.install(from: dcpSource, matchingRawURL: bayerDng, in: storeDir)
+            try check(installed.info.matchesRaw, "matching DCP installs cleanly")
+            try check(installed.settings.isValid, "installed CameraInputProfileSettings is valid")
+            let listed = CameraInputProfileStore.listImportedProfiles(matchingCameraModel: camModel, in: storeDir)
+            try check(listed.contains { $0.sha256 == installed.settings.sha256 }, "listImportedProfiles returns installed DCP")
+
+            // Mismatched camera model is rejected with typed cameraModelMismatch error
+            let wrongDcp = tmpProfileDir.appendingPathComponent("wrong.dcp")
+            try makeSyntheticDcp(cameraModel: "Other Camera Model", profileName: "Wrong",
+                                 cm1: [1, 0, 0, 0, 1, 0, 0, 0, 1]).write(to: wrongDcp)
+            var mismatchRejected = false
+            do {
+                _ = try CameraInputProfileStore.install(from: wrongDcp, matchingRawURL: bayerDng, in: storeDir)
+            } catch let err as CameraInputProfileStoreError {
+                mismatchRejected = (err == .incompatible(.cameraModelMismatch))
+            }
+            try check(mismatchRejected, "mismatched camera model DCP rejected with typed cameraModelMismatch")
+
+            // Active DCP vs embedded matrix end-to-end render pixel diff through RenderEngine
+            let engine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
+            engine.inputProfileDirectory = storeDir
+            func rgbaBytes(_ cgImage: CGImage) -> Data {
+                let w = cgImage.width, h = cgImage.height
+                var buf = Data(count: w * h * 4)
+                buf.withUnsafeMutableBytes { ptr in
+                    if let ctx = CGContext(
+                        data: ptr.baseAddress, width: w, height: h,
+                        bitsPerComponent: 8, bytesPerRow: w * 4,
+                        space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                    ) {
+                        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+                    }
+                }
+                return buf
+            }
+            var baselineSettings = Adjustments()
+            baselineSettings.processing = .v4
+            let baseRender = try engine.render(bayerDng, settings: baselineSettings, lut: nil, edge: 64)
+            var dcpSettings = baselineSettings
+            dcpSettings.inputProfile = installed.settings
+            let dcpRender = try engine.render(bayerDng, settings: dcpSettings, lut: nil, edge: 64)
+            try check(baseRender != nil && dcpRender != nil, "RenderEngine renders both embedded matrix and active DCP")
+            if let bImg = baseRender?.image, let dImg = dcpRender?.image {
+                try check(rgbaBytes(bImg) != rgbaBytes(dImg), "active non-identity DCP alters rendered pixels vs embedded matrix")
+            }
+
+            // SHA-256 tamper detection
+            let storedURL = try CameraInputProfileStore.verifiedURL(for: installed.settings, in: storeDir)
+            try Data("tampered-bytes".utf8).write(to: storedURL, options: .atomic)
+            var tamperDetected = false
+            do {
+                _ = try CameraInputProfileStore.verifiedURL(for: installed.settings, in: storeDir)
+            } catch let err as CameraInputProfileStoreError {
+                tamperDetected = (err == .hashMismatch)
+            }
+            try check(tamperDetected, "tampered DCP at stored path is rejected with hashMismatch")
+
+            // Missing DCP: Engine preview degrades cleanly to embedded matrix, while export hard-fails
+            var missingSettings = Adjustments()
+            missingSettings.processing = .v4
+            missingSettings.inputProfile = CameraInputProfileSettings(
+                source: .dcpFile,
+                sha256: String(repeating: "c", count: 64),
+                profileName: "Missing Profile"
+            )
+            let degradedPreview = try engine.render(bayerDng, settings: missingSettings, lut: nil, edge: 64)
+            try check((degradedPreview?.image.width ?? 0) > 0, "missing DCP degrades cleanly to embedded matrix in preview")
+            var exportHardFailed = false
+            let outPng = tmpProfileDir.appendingPathComponent("should_not_exist.png")
+            do {
+                _ = try engine.render(bayerDng, settings: missingSettings, lut: nil, edge: nil, output: outPng)
+            } catch {
+                exportHardFailed = true
+            }
+            try check(exportHardFailed && !FileManager.default.fileExists(atPath: outPng.path),
+                      "missing DCP hard-fails export without silently falling back")
+            print("PASS: WP4 CameraInputProfileBridge, CameraInputProfileStore, tamper protection, and Engine preview/export fallback")
+        }
+
+        // #782 Preflight: HDR photo + 16-bit TIFF format in MacCollectionExportPreparation must report an error row
+        do {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-782-preflight-\(UUID().uuidString)", isDirectory: true)
+            let outputDir = dir.appendingPathComponent("output")
+            try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let photoURL = dir.appendingPathComponent("hdr-candidate.png")
+            try writeRasterFixture(rasterFixtureImage(), to: photoURL, type: "public.png" as CFString)
+            let store = try MacEditPersistence(directory: dir.appendingPathComponent("edits"))
+            var hdrSettings = Adjustments()
+            hdrSettings.hdr = HDRSettings()
+            try store.save(photoURL, state: .init(settings: hdrSettings, filmID: ""))
+            let photo = try MacCollectionPhoto(photoURL)
+            let prep = MacCollectionExportPreparation(
+                selection: [photo.id],
+                photos: [photo.id: photo],
+                drafts: [],
+                activeFile: nil,
+                activeRecord: nil,
+                activeRevision: UUID(),
+                activeAIBusy: false,
+                store: store,
+                films: [],
+                skipped: [],
+                format: .tiff,
+                longEdge: nil,
+                directory: outputDir,
+                adaptiveJPEG: false,
+                probeHDRSource: { _, _ in HDRSourceInfo(native: sony2fuji_hdr_source_info_v1()) }
+            )
+            let review = try prep.prepare()
+            try check(!review.ready && review.rows.count == 1 && review.rows[0].error != nil,
+                      "MacCollectionExportPreparation rejects HDR photo with 16-bit TIFF during preflight")
+            try check(review.rows[0].error?.localizedDescription == L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。"),
+                      "MacCollectionExportPreparation surfaces localized HDR TIFF rejection message")
+            print("PASS: #782 MacCollectionExportPreparation HDR + 16-bit TIFF preflight rejection")
         }
     }
 }

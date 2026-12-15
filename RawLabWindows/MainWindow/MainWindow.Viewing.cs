@@ -95,6 +95,10 @@ public partial class MainWindow
             {
                 previewController.NeutralResult = null;
                 previewController.AcceptedReference = null;
+                ClearReferenceView(evictCache: true);
+                canvasController.ClearFocusPointCache();
+                if (outcome == ViewSourceProbeOutcome.Replaced && canvasController.Inspection.FocusPointOverlayEnabled)
+                    RequestFocusPointInspection();
                 RefreshViewingFrames();
             }
             if ((scheduleOnRecovery || documentController.RenderFailed) &&
@@ -371,13 +375,40 @@ public partial class MainWindow
         ResultCanvas.SetComparison(displays.ComparisonDisplay, displays.ComparisonClipping);
         ResultCanvas.ShowingBefore = displays.ShowingBefore;
 
+        var isReference = previewController.IsReferenceViewActive;
         var shown = displays.ShownForHistogram;
         Histogram.Bins = shown?.Histogram is { Length: 768 } bins ? bins : null;
         Histogram.InvalidateVisual();
-        HistogramSource.Text = Loc.Text(previewController.View.HoldingBefore ? "调整前" : "调整后");
+        HistogramSource.Text = isReference
+            ? Loc.Text("当前")
+            : Loc.Text(previewController.View.HoldingBefore ? "调整前" : "调整后");
         ClipStats.Text = shown?.Histogram.Length == 768
             ? Loc.Format("暗部 {0:P1}   高光 {1:P1} · 显示图统计", shown.Shadows, shown.Highlights)
             : Loc.Text("统计不可用");
+
+        if (isReference)
+        {
+            var refFrame = previewController.ReferenceFrame;
+            ReferenceHistogramColumn.Width = new GridLength(1, GridUnitType.Star);
+            ReferenceHistogramContainer.Visibility = Visibility.Visible;
+            ReferenceHistogram.Bins = refFrame?.Histogram is { Length: 768 } refBins ? refBins : null;
+            ReferenceHistogram.InvalidateVisual();
+            ReferenceHistogramSource.Text = Loc.Text("参考");
+            ReferenceClipStats.Text = refFrame?.Histogram.Length == 768
+                ? Loc.Format("暗部 {0:P1}   高光 {1:P1} · 显示图统计", refFrame.Shadows, refFrame.Highlights)
+                : Loc.Text("统计不可用");
+            HistogramPopupContent.Width = 420;
+        }
+        else
+        {
+            ReferenceHistogramColumn.Width = new GridLength(0);
+            ReferenceHistogramContainer.Visibility = Visibility.Collapsed;
+            ReferenceHistogram.Bins = null;
+            ReferenceHistogram.SetHdrStatistics(null, 1);
+            ReferenceHistogram.SetLuminanceCursor(null);
+            ReferenceHistogram.InvalidateVisual();
+            HistogramPopupContent.Width = 280;
+        }
         RefreshPhotoLabels();
         RefreshInspection();
         RefreshHDRPresentation();
@@ -488,7 +519,12 @@ public partial class MainWindow
         if (PhotoLabels == null || !IsLoaded) return;
         var compare = previewController.Compare;
         var swipe = previewController.Swipe;
-        var visible = ReferenceCurrent && documentController.File != null && (compare || previewController.View.HoldingBefore);
+        var isReference = previewController.IsReferenceViewActive;
+        var visible = documentController.File != null && (isReference
+            ? compare && previewController.ReferenceFrame != null
+            : ReferenceCurrent && (compare || previewController.View.HoldingBefore));
+        NeutralLabelText.Text = isReference ? ReferenceDisplayTitle : Loc.Text("调整前");
+        FilmLabelText.Text = isReference ? Loc.Text("当前编辑") : Loc.Text("调整后");
         NeutralLabel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         FilmLabel.Visibility = visible && compare ? Visibility.Visible : Visibility.Collapsed;
         if (!visible) return;

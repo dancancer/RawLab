@@ -1,4 +1,5 @@
 """Opt-in MCP/CLI parity checks using an explicit trusted CLI build."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -113,17 +114,51 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 capabilities = direct("--capabilities")
                 capabilities["recipe_versions"] = [
                     version for version in capabilities["recipe_versions"]
-                    if version in (*range(1, 21), 22)
+                    if version in range(1, 26)
                 ]
                 capabilities["commands"] = [
                     command for command in capabilities["commands"]
                     if command in (
                         "capabilities", "validate_recipe", "info", "preview", "export",
-                        "analyze", "print_transfer", "save_preset", "sync_photo_edit",
+                        "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
+                        "save_preset", "sync_photo_edit",
+                        "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
                     )
                 ]
                 self.assertEqual(await call("capabilities"), capabilities)
-                self.assertEqual(await call("image_info", image_path=str(source)), direct("--info", source))
+                raw_info = await call("image_info", image_path=str(source))
+                self.assertEqual(raw_info, direct("--info", source))
+                self.assertEqual(set(raw_info["focus_point"]), {
+                    "available", "status", "source", "focus_mode",
+                    "oriented_source_size", "point", "box",
+                })
+                self.assertFalse(raw_info["focus_point"]["available"])
+                self.assertEqual(raw_info["focus_point"]["status"], "no_af_metadata")
+                self.assertEqual(raw_info["focus_point"]["source"], "none")
+                self.assertEqual(raw_info["focus_point"]["focus_mode"], "unknown")
+                self.assertEqual(raw_info["focus_point"]["oriented_source_size"], {"width": 24, "height": 32})
+                self.assertIsNone(raw_info["focus_point"]["point"])
+                self.assertIsNone(raw_info["focus_point"]["box"])
+                if sys.platform in ("darwin", "win32"):
+                    raster_png = root / "raster.png"
+                    ihdr = struct.pack(">IIBBBBB", 4, 3, 8, 2, 0, 0, 0)
+                    raw_rows = b"".join(b"\x00" + b"\x80\x80\x80" * 4 for _ in range(3))
+                    def png_chunk(kind: bytes, data: bytes) -> bytes:
+                        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+                    raster_png.write_bytes(
+                        b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr) + png_chunk(b"IDAT", zlib.compress(raw_rows)) + png_chunk(b"IEND", b"")
+                    )
+                    raster_info = await call("image_info", image_path=str(raster_png))
+                    self.assertEqual(raster_info, direct("--info", raster_png))
+                    self.assertEqual(raster_info["focus_point"], {
+                        "available": False,
+                        "status": "not_raw",
+                        "source": "none",
+                        "focus_mode": "unknown",
+                        "oriented_source_size": {"width": 4, "height": 3},
+                        "point": None,
+                        "box": None,
+                    })
                 self.assertEqual(await call("validate_recipe", recipe_path=str(recipe)),
                                  direct("--recipe", recipe, "--print-recipe"))
                 preview = root / "mcp-preview.png"
@@ -988,6 +1023,72 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(st2["lutID"], "builtin:classic_chrome")
                     self.assertEqual(st2["FutureV15Field"], {"nested": [1, 2, 3]})
 
+    async def test_v21_analog_mcp_validate_transfer_and_save_preset(self):
+        with tempfile.TemporaryDirectory(prefix="rawlab-mcp-v21-") as directory:
+            root = Path(directory).resolve()
+            data_dir = root / "app-data"
+            source = root / "sample.dng"
+            shutil.copyfile(ROOT / "lutools/tests/fixtures/linear-uncompressed.dng", source)
+
+            diff_obj = {"enabled": True, "family": "Black Pro-Mist", "preset": "Quarter", "intensity": 1.1}
+            film_obj = {
+                "enabled": True,
+                "stock": "Portra 400",
+                "format": "35mm",
+                "strength": 0.85,
+                "grain": {"enabled": False, "amount": 1.0, "exposure_coupling": 1.0},
+            }
+            recipe = root / "recipe_v21.json"
+            recipe.write_text(json.dumps({
+                "schema_version": 21,
+                "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
+                "input": {"path": source.name, "type": "raw"},
+                "edits": {
+                    "exposure": {"mode": "preview", "ev": 0.0, "brightness": 1.0},
+                    "white_balance": {"mode": "camera"},
+                    "optical_diffusion": diff_obj,
+                    "film_emulsion": film_obj,
+                },
+                "output": {"path": "unused.png", "format": "png"},
+            }), encoding="utf-8")
+
+            transfer = subprocess.run(
+                [CLI, "--recipe", str(recipe), "--print-transfer", "--json"],
+                capture_output=True, encoding="utf-8", check=False, timeout=120,
+            )
+            self.assertEqual(transfer.returncode, 0, f"stdout={transfer.stdout} stderr={transfer.stderr}")
+            transfer_payload = json.loads(transfer.stdout)["result"]
+            transfer_values = transfer_payload["values"]
+            self.assertEqual(transfer_values["looks.optical_diffusion"], diff_obj)
+            self.assertEqual(transfer_values["looks.film_emulsion"], film_obj)
+
+            params = StdioServerParameters(command=sys.executable, args=[
+                "-m", "rawlab_mcp", "--cli", CLI,
+                "--read-root", str(root), "--write-root", str(root),
+                "--enable-gui-sync", "--data-dir", str(data_dir),
+            ], env={**os.environ, "PYTHONPATH": str(ROOT / "tools/mcp/src")})
+
+            async with Client(params) as client:
+                caps = await client.call_tool("capabilities", {})
+                self.assertFalse(caps.is_error, str(caps))
+                self.assertIn(21, caps.structured_content["result"]["recipe_versions"])
+
+                validated = await client.call_tool("validate_recipe", {"recipe_path": str(recipe)})
+                self.assertFalse(validated.is_error, str(validated))
+                self.assertEqual(validated.structured_content["result"]["schema_version"], 21)
+
+                saved = await client.call_tool("save_preset", {
+                    "name": "V21 Analog RoundTrip",
+                    "values": transfer_values,
+                    "is_raw": transfer_payload["source"]["is_raw"],
+                    "processing_version": transfer_payload["source"]["processing_version"],
+                })
+                self.assertFalse(saved.is_error, str(saved))
+                presets_doc = json.loads((data_dir / "Presets" / "presets.json").read_text(encoding="utf-8"))
+                saved_vals = presets_doc["presets"][0]["payload"]["values"]
+                self.assertEqual(saved_vals["looks.optical_diffusion"], diff_obj)
+                self.assertEqual(saved_vals["looks.film_emulsion"], film_obj)
+
     async def test_v22_local_masks_and_spot_heal_parity_and_sync(self):
         with tempfile.TemporaryDirectory(prefix="rawlab-mcp-v22-") as directory:
             root = Path(directory).resolve()
@@ -1125,3 +1226,391 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                         self.assertNotIn("LocalMasks", st2)
                         self.assertNotIn("SpotHeal", st2)
                         self.assertNotIn("SchemaVersion", st2)
+
+    async def test_gui_sync_end_to_end_snapshots_roundtrip_and_isolation(self):
+        with tempfile.TemporaryDirectory(prefix="rawlab-mcp-snapshots-e2e-") as directory:
+            root = Path(directory).resolve()
+            data_dir = root / "appdata"
+            source = root / "photo.dng"
+            shutil.copyfile(ROOT / "lutools/tests/fixtures/linear-uncompressed.dng", source)
+
+            params = StdioServerParameters(command=sys.executable, args=[
+                "-m", "rawlab_mcp", "--cli", CLI,
+                "--read-root", str(root), "--write-root", str(root),
+                "--enable-gui-sync", "--data-dir", str(data_dir),
+            ], env={**os.environ, "PYTHONPATH": str(ROOT / "tools/mcp/src")})
+
+            async with Client(params) as client:
+                caps = await client.call_tool("capabilities", {})
+                self.assertFalse(caps.is_error, str(caps))
+                for cmd in ("snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete"):
+                    self.assertIn(cmd, caps.structured_content["result"]["commands"])
+
+                # Create SDR snapshot (processing v4 + rawDetail=false + dormant hdr stripped)
+                sdr_res = await client.call_tool("create_edit_snapshot", {
+                    "photo_key": str(source),
+                    "rendition": "sdr",
+                    "name": "  Golden  Hour\u00a0",
+                    "schema_version": 23,
+                    "payload": {
+                        "filmID": "builtin:classic_chrome",
+                        "masterRecipeID": None,
+                        "settings": {
+                            "settingsVersion": 2,
+                            "processing": {"family": "rawlab", "quality": "standard", "version": 4},
+                            "rawDetail": False,
+                            "exposure": 0.4,
+                            "hdr": {"mode": "sdr", "exposure_ev": -0.25},
+                        },
+                    },
+                })
+                self.assertFalse(sdr_res.is_error, str(sdr_res))
+                sdr_snap = sdr_res.structured_content["result"]
+                sdr_id = sdr_snap["snapshot_id"]
+                self.assertEqual(sdr_snap["name"], "Golden  Hour")
+                self.assertEqual(sdr_snap["payload"]["settings"]["processing"]["version"], 4)
+                self.assertFalse(sdr_snap["payload"]["settings"]["rawDetail"])
+                self.assertNotIn("hdr", sdr_snap["payload"]["settings"])
+                self.assertTrue((data_dir / "Edits" / "edits.db").is_file())
+                self.assertTrue((data_dir / "Edits" / ".edits.notify").is_file())
+
+                # Same name in HDR rendition succeeds independently
+                hdr_res = await client.call_tool("create_edit_snapshot", {
+                    "photo_key": str(source),
+                    "rendition": "hdr",
+                    "name": "Golden  Hour",
+                    "schema_version": 23,
+                    "payload": {
+                        "filmID": "builtin:velvia",
+                        "masterRecipeID": None,
+                        "settings": {
+                            "settingsVersion": 2,
+                            "processing": {"family": "rawlab", "quality": "standard", "version": 4},
+                            "hdr": {"mode": "hdr", "hdr_processing_version": 10, "exposure_ev": 0.8},
+                        },
+                    },
+                })
+                self.assertFalse(hdr_res.is_error, str(hdr_res))
+                hdr_id = hdr_res.structured_content["result"]["snapshot_id"]
+                self.assertNotEqual(hdr_id, sdr_id)
+
+                # Duplicate active name in same rendition fails with invalid_argument
+                dup_res = await client.call_tool("create_edit_snapshot", {
+                    "photo_key": str(source),
+                    "rendition": "sdr",
+                    "name": "Golden  Hour",
+                    "payload": {"settings": {"settingsVersion": 2, "exposure": 0.1}},
+                })
+                self.assertTrue(dup_res.is_error)
+                self.assertEqual(dup_res.structured_content["error"]["code"], "invalid_argument")
+
+                # List parity against direct CLI
+                list_all = await client.call_tool("list_edit_snapshots", {
+                    "photo_key": str(source),
+                    "rendition": "",
+                })
+                self.assertFalse(list_all.is_error, str(list_all))
+                direct_req = root / "direct_list.json"
+                direct_req.write_text(json.dumps({
+                    "data_dir": str(data_dir),
+                    "photo_key": str(source),
+                    "rendition": "",
+                }), encoding="utf-8")
+                direct_proc = subprocess.run(
+                    [CLI, "--snapshots-list", "--request", str(direct_req), "--json"],
+                    capture_output=True, encoding="utf-8", check=True, timeout=120,
+                )
+                self.assertEqual(list_all.structured_content["result"], json.loads(direct_proc.stdout)["result"])
+
+                # Get, rename, delete SDR while preserving HDR
+                got = await client.call_tool("get_edit_snapshot", {"snapshot_id": sdr_id})
+                self.assertFalse(got.is_error, str(got))
+                self.assertTrue(got.structured_content["result"]["found"])
+                self.assertEqual(got.structured_content["result"]["snapshot"]["snapshot_id"], sdr_id)
+
+                renamed = await client.call_tool("rename_edit_snapshot", {
+                    "snapshot_id": sdr_id,
+                    "name": "Silver Hour",
+                })
+                self.assertFalse(renamed.is_error, str(renamed))
+                self.assertEqual(renamed.structured_content["result"]["name"], "Silver Hour")
+
+                deleted = await client.call_tool("delete_edit_snapshot", {"snapshot_id": sdr_id})
+                self.assertFalse(deleted.is_error, str(deleted))
+                self.assertTrue(deleted.structured_content["result"]["deleted"])
+
+                hdr_after = await client.call_tool("list_edit_snapshots", {
+                    "photo_key": str(source),
+                    "rendition": "hdr",
+                })
+                self.assertFalse(hdr_after.is_error, str(hdr_after))
+                self.assertEqual([s["snapshot_id"] for s in hdr_after.structured_content["result"]["snapshots"]], [hdr_id])
+
+    async def test_v24_tiff_validate_and_export(self):
+        with tempfile.TemporaryDirectory(prefix="rawlab-mcp-v24-") as directory:
+            root = Path(directory).resolve()
+            source = root / "sample.dng"
+            shutil.copyfile(ROOT / "lutools/tests/fixtures/linear-uncompressed.dng", source)
+            output_tif = root / "export_lzw.tif"
+            recipe = root / "recipe_v24.json"
+            recipe.write_text(json.dumps({
+                "schema_version": 24,
+                "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+                "input": {"path": str(source), "type": "raw"},
+                "edits": {"exposure": {"mode": "scene", "ev": 0.0}},
+                "output": {
+                    "path": str(output_tif),
+                    "format": "tiff",
+                    "tiff_compression": "lzw",
+                    "color_space": "srgb",
+                    "size": {"mode": "limit_long_edge", "long_edge": 16},
+                },
+            }), encoding="utf-8")
+
+            params = StdioServerParameters(command=sys.executable, args=[
+                "-m", "rawlab_mcp", "--cli", CLI,
+                "--read-root", str(root), "--write-root", str(root),
+            ], env={**os.environ, "PYTHONPATH": str(ROOT / "tools/mcp/src")})
+
+            async with Client(params) as client:
+                caps = await client.call_tool("capabilities", {})
+                self.assertFalse(caps.is_error, str(caps))
+                self.assertIn(24, caps.structured_content["result"]["recipe_versions"])
+                self.assertIn("tiff", caps.structured_content["result"]["output_formats"])
+
+                val = await client.call_tool("validate_recipe", {"recipe_path": str(recipe)})
+                self.assertFalse(val.is_error, str(val))
+                self.assertEqual(val.structured_content["result"]["schema_version"], 24)
+                self.assertEqual(val.structured_content["result"]["output"]["format"], "tiff")
+
+                exp = await client.call_tool("export_photo", {"recipe_path": str(recipe)})
+                self.assertFalse(exp.is_error, str(exp))
+                self.assertEqual(exp.structured_content["result"]["format"], "tiff")
+                self.assertTrue(output_tif.is_file())
+                data = output_tif.read_bytes()
+                endian = "<" if data[:4] == b"II*\x00" else ">"
+                self.assertIn(data[:4], (b"II*\x00", b"MM\x00*"))
+                (ifd_off,) = struct.unpack(endian + "I", data[4:8])
+                (n_ent,) = struct.unpack(endian + "H", data[ifd_off:ifd_off + 2])
+                comp = None
+                for i in range(n_ent):
+                    off = ifd_off + 2 + i * 12
+                    tag, _, _, vraw = struct.unpack(endian + "HHI4s", data[off:off + 12])
+                    if tag == 259:
+                        comp = struct.unpack(endian + "H", vraw[:2])[0]
+                        break
+                self.assertEqual(comp, 5, "export_photo LZW TIFF must have TIFFTAG_COMPRESSION=5")
+
+    async def test_v24_wide_gamut_validate_and_export(self):
+        with tempfile.TemporaryDirectory(prefix="rawlab-mcp-v24-gamut-") as directory:
+            root = Path(directory).resolve()
+            source = root / "photo.dng"
+            shutil.copyfile(ROOT / "lutools/tests/fixtures/linear-uncompressed.dng", source)
+
+            params = StdioServerParameters(command=sys.executable, args=[
+                "-m", "rawlab_mcp", "--cli", CLI,
+                "--read-root", str(root), "--write-root", str(root),
+            ], env={**os.environ, "PYTHONPATH": str(ROOT / "tools/mcp/src")})
+
+            async with Client(params) as client:
+                caps = (await client.call_tool("capabilities", {})).structured_content["result"]
+                self.assertEqual(caps.get("export_color_spaces"), ["srgb", "display_p3", "adobe_rgb", "prophoto_rgb"])
+                self.assertEqual(caps.get("tiff_export", {}).get("color_spaces"), ["srgb", "display_p3", "adobe_rgb", "prophoto_rgb"])
+
+                for cs in ("display_p3", "adobe_rgb", "prophoto_rgb"):
+                    for fmt, ext in (("tiff", ".tif"), ("png", ".png"), ("jpeg", ".jpg")):
+                        mcp_out = root / f"mcp_{cs}{ext}"
+                        cli_out = root / f"cli_{cs}{ext}"
+                        recipe = root / f"recipe_{cs}_{fmt}.json"
+                        doc = {
+                            "schema_version": 24,
+                            "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+                            "input": {"path": source.name, "type": "raw"},
+                            "edits": {
+                                "exposure": {"mode": "scene", "ev": 0.1, "brightness": 1.0},
+                                "white_balance": {"mode": "camera"},
+                            },
+                            "output": {
+                                "path": mcp_out.name,
+                                "format": fmt,
+                                "color_space": cs,
+                                **({"tiff_compression": "lzw"} if fmt == "tiff" else {}),
+                            },
+                        }
+                        recipe.write_text(json.dumps(doc), encoding="utf-8")
+                        val = await client.call_tool("validate_recipe", {"recipe_path": str(recipe)})
+                        self.assertFalse(val.is_error, str(val))
+                        exp = await client.call_tool("export_photo", {"recipe_path": str(recipe)})
+                        self.assertFalse(exp.is_error, str(exp))
+
+                        doc["output"]["path"] = cli_out.name
+                        recipe.write_text(json.dumps(doc), encoding="utf-8")
+                        subprocess.run([CLI, "--recipe", str(recipe), "--json"], capture_output=True, check=True, timeout=120)
+                        self.assertEqual(mcp_out.read_bytes(), cli_out.read_bytes())
+
+                        if fmt == "png":
+                            raw = mcp_out.read_bytes()
+                            self.assertIn(b"iCCP", raw)
+                            self.assertNotIn(b"sRGB", raw)
+                        elif fmt == "tiff":
+                            data = mcp_out.read_bytes()
+                            endian = "<" if data[:2] == b"II" else ">"
+                            (ifd_off,) = struct.unpack(endian + "I", data[4:8])
+                            (n_ent,) = struct.unpack(endian + "H", data[ifd_off:ifd_off + 2])
+                            tags = {}
+                            for i in range(n_ent):
+                                off = ifd_off + 2 + i * 12
+                                tag, ttype, count, vraw = struct.unpack(endian + "HHI4s", data[off:off + 12])
+                                tags[tag] = (ttype, count, vraw)
+                            self.assertIn(0x8773, tags, f"TIFF must embed Tag 34675 ICC for {cs}")
+                            if 0x8769 in tags:
+                                (exif_off,) = struct.unpack(endian + "I", tags[0x8769][2])
+                                (en_cnt,) = struct.unpack(endian + "H", data[exif_off:exif_off + 2])
+                                exif_cs = None
+                                for i in range(en_cnt):
+                                    off = exif_off + 2 + i * 12
+                                    tag, _, _, vraw = struct.unpack(endian + "HHI4s", data[off:off + 12])
+                                    if tag == 0xA001:
+                                        exif_cs = struct.unpack(endian + "H", vraw[:2])[0]
+                                self.assertEqual(exif_cs, 65535, f"TIFF ExifIFD:ColorSpace must be 65535 for {cs}")
+
+                bad_recipe = root / "bad_dng_p3.json"
+                bad_recipe.write_text(json.dumps({
+                    "schema_version": 24,
+                    "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+                    "input": {"path": source.name, "type": "raw"},
+                    "edits": {"exposure": {"mode": "scene", "ev": 0.0, "brightness": 1.0}, "white_balance": {"mode": "camera"}},
+                    "output": {"path": "bad.dng", "format": "dng", "color_space": "display_p3"},
+                }), encoding="utf-8")
+                bad_val = await client.call_tool("validate_recipe", {"recipe_path": str(bad_recipe)})
+                self.assertTrue(bad_val.is_error)
+
+    @staticmethod
+    def _build_synthetic_dcp(camera_model: str, profile_name: str) -> bytes:
+        cm1 = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        cm1_bytes = b"".join(struct.pack("<ii", int(round(v * 10000)), 10000) for v in cm1)
+        cam_bytes = camera_model.encode("utf-8") + b"\x00"
+        name_bytes = profile_name.encode("utf-8") + b"\x00"
+        entries = [
+            (50708, 2, len(cam_bytes), cam_bytes),
+            (50721, 10, 9, cm1_bytes),
+            (50778, 3, 1, struct.pack("<H", 21)),
+            (50936, 2, len(name_bytes), name_bytes),
+        ]
+        entries.sort(key=lambda item: item[0])
+        header_size = 8
+        ifd_size = 2 + len(entries) * 12 + 4
+        data_offset = header_size + ifd_size
+        ifd = bytearray(struct.pack("<H", len(entries)))
+        extra = bytearray()
+        for tag, typ, count, raw in entries:
+            if len(raw) <= 4:
+                val = raw + b"\x00" * (4 - len(raw))
+                ifd.extend(struct.pack("<HHI", tag, typ, count) + val)
+            else:
+                ifd.extend(struct.pack("<HHII", tag, typ, count, data_offset + len(extra)))
+                extra.extend(raw)
+                if len(extra) % 2:
+                    extra.append(0)
+        ifd.extend(struct.pack("<I", 0))
+        return b"II" + struct.pack("<HI", 0x4352, header_size) + bytes(ifd) + bytes(extra)
+
+    async def test_v25_camera_input_profile_tools_and_read_root(self):
+        with tempfile.TemporaryDirectory(prefix="rawlab-mcp-v25-") as directory, \
+             tempfile.TemporaryDirectory(prefix="rawlab-mcp-outside-") as outside_dir:
+            root = Path(directory).resolve()
+            outside = Path(outside_dir).resolve()
+            source = root / "bayer.dng"
+            shutil.copyfile(ROOT / "lutools/tests/fixtures/bayer-demosaic.dng", source)
+
+            dcp_bytes = self._build_synthetic_dcp("RawLab synthetic Bayer", "MCP Test Profile")
+            dcp_sha = hashlib.sha256(dcp_bytes).hexdigest()
+            dcp_inside = root / "profiles" / "camera.dcp"
+            dcp_inside.parent.mkdir(parents=True, exist_ok=True)
+            dcp_inside.write_bytes(dcp_bytes)
+
+            dcp_outside = outside / "outside.dcp"
+            dcp_outside.write_bytes(dcp_bytes)
+
+            params = StdioServerParameters(command=sys.executable, args=[
+                "-m", "rawlab_mcp", "--cli", CLI,
+                "--read-root", str(root), "--write-root", str(root),
+            ], env={**os.environ, "PYTHONPATH": str(ROOT / "tools/mcp/src")})
+
+            async with Client(params) as client:
+                caps = await client.call_tool("capabilities", {})
+                self.assertFalse(caps.is_error, str(caps))
+                self.assertIn(25, caps.structured_content["result"]["recipe_versions"])
+                self.assertEqual(caps.structured_content["result"]["camera_input_profile"]["recipe_min_version"], 25)
+
+                # 1. list_dng_embedded_profiles
+                listed = await client.call_tool("list_dng_embedded_profiles", {"dng_path": str(source)})
+                self.assertFalse(listed.is_error, str(listed))
+                self.assertGreaterEqual(len(listed.structured_content["result"]["profiles"]), 1)
+
+                # 2. probe_camera_input_profile (standalone + with matching raw + outside read_root rejection)
+                probed = await client.call_tool("probe_camera_input_profile", {"dcp_path": str(dcp_inside)})
+                self.assertFalse(probed.is_error, str(probed))
+                self.assertEqual(probed.structured_content["result"]["sha256"], dcp_sha)
+                self.assertEqual(probed.structured_content["result"]["profile_name"], "MCP Test Profile")
+
+                probed_match = await client.call_tool("probe_camera_input_profile", {
+                    "dcp_path": str(dcp_inside),
+                    "raw_path": str(source),
+                })
+                self.assertFalse(probed_match.is_error, str(probed_match))
+                self.assertTrue(probed_match.structured_content["result"]["matches_raw"])
+
+                probed_outside = await client.call_tool("probe_camera_input_profile", {"dcp_path": str(dcp_outside)})
+                self.assertTrue(probed_outside.is_error, "probe outside read_roots must fail")
+
+                # 3. v25 recipe validate + render_preview + read_root enforcement + overwrite protection
+                recipe = root / "recipe_v25.json"
+                preview_png = root / "preview_v25.png"
+                doc = {
+                    "schema_version": 25,
+                    "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+                    "input": {"path": source.name, "type": "raw"},
+                    "edits": {
+                        "exposure": {"mode": "scene", "ev": 0.0},
+                        "input_profile": {
+                            "source": "dcp_file",
+                            "path": "profiles/camera.dcp",
+                            "sha256": dcp_sha,
+                            "hue_sat_map": True,
+                            "look_table": True,
+                            "tone_curve": False,
+                        },
+                    },
+                    "output": {"path": "export_v25.png", "format": "png"},
+                }
+                recipe.write_text(json.dumps(doc), encoding="utf-8")
+
+                val = await client.call_tool("validate_recipe", {"recipe_path": str(recipe)})
+                self.assertFalse(val.is_error, str(val))
+                self.assertEqual(val.structured_content["result"]["schema_version"], 25)
+                self.assertEqual(val.structured_content["result"]["edits"]["input_profile"]["sha256"], dcp_sha)
+
+                ren = await client.call_tool("render_preview", {
+                    "recipe_path": str(recipe),
+                    "output_path": str(preview_png),
+                    "long_edge": 64,
+                })
+                self.assertFalse(ren.is_error, str(ren))
+                self.assertTrue(preview_png.is_file())
+
+                # Reject v25 recipe referencing a .dcp outside read_roots
+                doc_outside = json.loads(json.dumps(doc))
+                doc_outside["edits"]["input_profile"]["path"] = str(dcp_outside)
+                recipe_outside = root / "recipe_v25_outside.json"
+                recipe_outside.write_text(json.dumps(doc_outside), encoding="utf-8")
+                val_out = await client.call_tool("validate_recipe", {"recipe_path": str(recipe_outside)})
+                self.assertTrue(val_out.is_error, "v25 recipe with input_profile.path outside read_roots must fail")
+
+                # Reject export overwriting the referenced .dcp
+                doc_overwrite = json.loads(json.dumps(doc))
+                doc_overwrite["output"]["path"] = "profiles/camera.dcp"
+                recipe_overwrite = root / "recipe_v25_overwrite.json"
+                recipe_overwrite.write_text(json.dumps(doc_overwrite), encoding="utf-8")
+                exp_ow = await client.call_tool("export_photo", {"recipe_path": str(recipe_overwrite)})
+                self.assertTrue(exp_ow.is_error, "export_photo overwriting input_profile.path must fail")

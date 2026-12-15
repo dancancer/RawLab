@@ -3,6 +3,59 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.17.0]
+
+### Added
+
+- **RAW Front-End Processing v4, Working Color Space & DCP Camera Input Profiles (`#815`, `#822`, `#824`, `#831`, `#832`, `#834`–`#842`, `#846`, `#848`, `#856`, `#859`, `#860`, `#863`, `#865`, `#867`, `#868`)**:
+  Added Processing Version 4 (`rawlab/4/standard`, default for new RAW edits) with
+  parallel striped AAHD + VNG noise-adaptive dual Bayer demosaic, front-end
+  capture sharpening (`raw_detail`, schema `v23`), CFA source capability gating,
+  Camera RAW HDR v4 parity across all four platforms, scene-side `OkLCh_LMSReg`
+  hue-preserving gamut compression with 9-stage intermediate clamp remediation
+  across CPU/SIMD/Metal/D3D11/GLES 3.1, and scene-linear DCP Camera Input
+  Profiles (dual-illuminant mired interpolation, DNG embedded profiles, SHA-256
+  profile library, schema `v25`) across macOS, iOS, Android, Windows, CLI, and
+  `rawlab_mcp`.
+- **Wide-Gamut Export & 16-bit Lossless Compressed TIFF (`#782`, `#852`, `#857`, `#864`, `#866`)**:
+  Added SDR wide-gamut export (`sRGB`, `Display P3`, `Adobe RGB (1998)`,
+  `ProPhoto RGB`) with real ICC embedding and `16-bit` lossless compressed TIFF
+  export (`Default` Deflate/ZIP predictor 2 & `Legacy` LZW, `< 4 GiB` Classic
+  TIFF guard, Android strip/streaming write & memory preflight, schema `v24`)
+  across all four platforms, `BatchJournal`, CLI, and `rawlab_mcp`.
+- **Named Edit Snapshots & Reference Photo Split View (`#783`, `#847`, `#850`, `#855`)**:
+  Added SDR/HDR-independent named snapshots in SQLite WAL `edits.db`
+  (`schema_version = 2` idempotent upgrade, corrupt-row quarantine, single-step
+  Undo restore) and Side-by-Side / Wipe Reference View (saved snapshot, folder
+  photo, or read-only external image) with dual histograms and cross-image
+  `RGB + HSB` vector crosshair probes across all four platforms.
+- **Read-Only RAW Focus Point Display — Phase 1 (`#844`, `#849`, `#854`, `#861`)**:
+  Added LibRaw `0.22.2` single-point / `AFInfo` / EXIF `SubjectArea` extraction,
+  `lutools` geometry projection, honest unavailable badges, and view-only
+  four-platform canvas overlays plus CLI/`rawlab_mcp` metadata output.
+- **Read-Only Adobe XMP Import — Phase 1 (`#845`, `#851`, `#858`, `#862`)**:
+  Vendored `pugixml` v1.15 (`MIT`) for one-way `.xmp` preset import into
+  `presets.db` (approximate-mapped vs skipped summary) and Enhanced Profile LUT
+  import with `Approximate base · Unverified` badges and zero sidecar writeback.
+- **AI Denoise v2 Dual-Mode Hardware GPU (`#833`)**:
+  Upgraded desktop hardware-GPU AI denoising to dual-mode `Fast` (Ansel) +
+  `Quality` (DualDn RAW + NAFNet) with smaller on-demand downloads (`~124 MB`
+  Apple Silicon macOS, `~249 MB` Windows x64).
+
+### Fixed
+
+- **Half-Size X-Trans Concurrency Determinism (`#853`)**: Eliminated LibRaw
+  `copy_bayer()` / `copy_fuji_uncropped()` OpenMP race conditions on half-size
+  X-Trans decodes.
+- **Sigma DP1S X3F Full Highlight Range & Mac Legacy Retry (`#827`)**: Widened
+  DP1S saved `highlight` admission to full SPP `[-2.0, +2.0]` (ISO 50
+  `[-2.0, +2.8]`), added offending-field rejection diagnostics, and added a
+  one-click macOS legacy-develop retry button.
+
+Version `0.17.0`, build `32`. See the
+[release notes](docs/releases/v0.17/v0.17.0.md) for compatibility, known
+issues, and coverage.
+
 ## [0.16.1]
 
 ### Added

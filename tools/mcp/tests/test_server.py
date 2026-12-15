@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from pathlib import Path
 import sys
@@ -62,13 +63,31 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             tools = (await client.list_tools()).tools
             self.assertEqual({tool.name for tool in tools}, {
                 "capabilities", "validate_recipe", "image_info", "render_preview", "export_photo",
-                "diagnose_image", "list_catalog_looks",
+                "diagnose_image", "list_catalog_looks", "inspect_xmp",
+                "probe_camera_input_profile", "list_dng_embedded_profiles",
             })
+            # v21 is the schema version that carries the Analog fields the adapter accepts; the tool
+            # schema must not tell clients it is reserved.
+            by_name = {tool.name: tool for tool in tools}
+            for name in ("validate_recipe", "render_preview", "export_photo"):
+                schema_text = (by_name[name].description or "") + json.dumps(by_name[name].input_schema)
+                self.assertNotIn("reserved", schema_text, name)
+            recipe_path_doc = by_name["validate_recipe"].input_schema["properties"]["recipe_path"]["description"]
+            self.assertIn("optical_diffusion", recipe_path_doc)
+            self.assertIn("film_emulsion", recipe_path_doc)
             # Write/sync tools MUST NOT be exposed or callable by default
-            self.assertNotIn("save_preset", {tool.name for tool in tools})
-            self.assertNotIn("sync_photo_edit", {tool.name for tool in tools})
+            for hidden_tool in (
+                "save_preset", "sync_photo_edit", "import_xmp_preset",
+                "list_edit_snapshots", "get_edit_snapshot", "create_edit_snapshot",
+                "rename_edit_snapshot", "delete_edit_snapshot",
+            ):
+                self.assertNotIn(hidden_tool, {tool.name for tool in tools})
             denied = await client.call_tool("save_preset", {"name": "Blocked", "values": {"light.exposure": 0.5}})
             self.assertTrue(denied.is_error)
+            denied_xmp = await client.call_tool("import_xmp_preset", {"xmp_path": str(f.read_root / "missing.xmp")})
+            self.assertTrue(denied_xmp.is_error)
+            denied_snap = await client.call_tool("list_edit_snapshots", {"photo_key": str(f.input_path)})
+            self.assertTrue(denied_snap.is_error)
 
             catalog_res = await client.call_tool("list_catalog_looks", {"category": "master_recipe"})
             self.assertFalse(catalog_res.is_error, str(catalog_res))
@@ -137,7 +156,11 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             tools = (await client.list_tools()).tools
             self.assertEqual({tool.name for tool in tools}, {
                 "capabilities", "validate_recipe", "image_info", "render_preview", "export_photo",
-                "diagnose_image", "list_catalog_looks", "save_preset", "sync_photo_edit",
+                "diagnose_image", "list_catalog_looks", "inspect_xmp",
+                "probe_camera_input_profile", "list_dng_embedded_profiles",
+                "save_preset", "sync_photo_edit", "import_xmp_preset",
+                "list_edit_snapshots", "get_edit_snapshot", "create_edit_snapshot",
+                "rename_edit_snapshot", "delete_edit_snapshot",
             })
             extra_rejected = await client.call_tool("save_preset", {
                 "name": "P", "values": {"light.exposure": 0.2}, "unexpected": True,
@@ -164,6 +187,37 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
                 },
             })
             self.assertFalse(saved_hdr.is_error, str(saved_hdr))
+
+            snap_created = await client.call_tool("create_edit_snapshot", {
+                "photo_key": str(f.input_path),
+                "rendition": "sdr",
+                "name": "Server Snapshot",
+                "payload": {"filmID": "builtin:provia", "settings": {"settingsVersion": 2, "exposure": 0.3}},
+            })
+            self.assertFalse(snap_created.is_error, str(snap_created))
+            snap_id = snap_created.structured_content["result"]["snapshot_id"]
+
+            snap_listed = await client.call_tool("list_edit_snapshots", {
+                "photo_key": str(f.input_path),
+                "rendition": "sdr",
+            })
+            self.assertFalse(snap_listed.is_error, str(snap_listed))
+            self.assertEqual([s["snapshot_id"] for s in snap_listed.structured_content["result"]["snapshots"]], [snap_id])
+
+            snap_got = await client.call_tool("get_edit_snapshot", {"snapshot_id": snap_id})
+            self.assertFalse(snap_got.is_error, str(snap_got))
+            self.assertTrue(snap_got.structured_content["result"]["found"])
+
+            snap_renamed = await client.call_tool("rename_edit_snapshot", {
+                "snapshot_id": snap_id,
+                "name": "Server Snapshot Renamed",
+            })
+            self.assertFalse(snap_renamed.is_error, str(snap_renamed))
+            self.assertEqual(snap_renamed.structured_content["result"]["name"], "Server Snapshot Renamed")
+
+            snap_deleted = await client.call_tool("delete_edit_snapshot", {"snapshot_id": snap_id})
+            self.assertFalse(snap_deleted.is_error, str(snap_deleted))
+            self.assertTrue(snap_deleted.structured_content["result"]["deleted"])
 
 
 if __name__ == "__main__":

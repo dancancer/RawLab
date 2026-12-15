@@ -18,6 +18,8 @@ public enum CanonicalEditRecipeError: Error, Equatable {
     case invalidBwMixer
     case invalidSharpenV2
     case invalidFilmOptics
+    case invalidOpticalDiffusion
+    case invalidFilmEmulsion
     case invalidLensCorrection
     case invalidLocalMasks
     case invalidSpotHeal
@@ -26,6 +28,8 @@ public enum CanonicalEditRecipeError: Error, Equatable {
 public enum CanonicalEditRecipe {
     public struct State: Equatable {
         public var processing: ProcessingIdentity
+        /// 处理 v4 的 RAW 细节优化；关闭只对 v4 RAW 有效，编码时只在关闭时写 `raw_detail: "off"`（schema 23）。
+        public var rawDetail: Bool
         public var x3fMode: X3fMode
         public var exposureMode: String
         public var isRaster: Bool
@@ -43,17 +47,26 @@ public enum CanonicalEditRecipe {
         public var chromaDenoise: Int
         public var rawNoiseReduction: Int
         public var outputSharpening: OutputSharpening
+        public var outputFormat: ExportFormat?
+        public var tiffCompression: TiffCompression
+        public var exportColorSpace: ExportColorSpace
         public var cameraCalibration: CameraCalibrationSettings
         public var pointColor: PointColorSettings
         public var selectiveColor: SelectiveColorSettings
         public var bwMixer: BwMixerSettings
         public var sharpenV2: SharpenV2Settings
         public var filmOptics: FilmOpticsSettings
+        public var opticalDiffusion: OpticalDiffusionSettings
+        public var filmEmulsion: FilmEmulsionSettings
         public var localMasks: LocalMaskStackSettings
         public var spotHeal: SpotHealSettings
+        /// WP4 相机输入配置（仅对 v4 普通 RAW 有效；`.dcpFile` 需提供已解析路径）。
+        public var inputProfile: CameraInputProfileSettings?
+        public var inputProfilePath: String?
 
         public init(
             processing: ProcessingIdentity = .current,
+            rawDetail: Bool = true,
             x3fMode: X3fMode = .normal,
             exposureMode: String = "preview",
             isRaster: Bool = false,
@@ -71,16 +84,24 @@ public enum CanonicalEditRecipe {
             chromaDenoise: Int = 0,
             rawNoiseReduction: Int = 0,
             outputSharpening: OutputSharpening = .off,
+            outputFormat: ExportFormat? = nil,
+            tiffCompression: TiffCompression = .deflate,
+            exportColorSpace: ExportColorSpace = .sRGB,
             cameraCalibration: CameraCalibrationSettings = .init(),
             pointColor: PointColorSettings = .init(),
             selectiveColor: SelectiveColorSettings = .init(),
             bwMixer: BwMixerSettings = .init(),
             sharpenV2: SharpenV2Settings = .init(),
             filmOptics: FilmOpticsSettings = .init(),
+            opticalDiffusion: OpticalDiffusionSettings = .init(),
+            filmEmulsion: FilmEmulsionSettings = .init(),
             localMasks: LocalMaskStackSettings = .init(),
-            spotHeal: SpotHealSettings = .init()
+            spotHeal: SpotHealSettings = .init(),
+            inputProfile: CameraInputProfileSettings? = nil,
+            inputProfilePath: String? = nil
         ) {
             self.processing = processing
+            self.rawDetail = rawDetail
             self.x3fMode = x3fMode
             self.exposureMode = exposureMode
             self.isRaster = isRaster
@@ -98,14 +119,21 @@ public enum CanonicalEditRecipe {
             self.chromaDenoise = chromaDenoise
             self.rawNoiseReduction = rawNoiseReduction
             self.outputSharpening = outputSharpening
+            self.outputFormat = outputFormat
+            self.tiffCompression = tiffCompression
+            self.exportColorSpace = exportColorSpace
             self.cameraCalibration = cameraCalibration
             self.pointColor = pointColor
             self.selectiveColor = selectiveColor
             self.bwMixer = bwMixer
             self.sharpenV2 = sharpenV2
             self.filmOptics = filmOptics
+            self.opticalDiffusion = opticalDiffusion
+            self.filmEmulsion = filmEmulsion
             self.localMasks = localMasks
             self.spotHeal = spotHeal
+            self.inputProfile = inputProfile
+            self.inputProfilePath = inputProfilePath
         }
 
         public var hasV14Features: Bool {
@@ -115,15 +143,53 @@ public enum CanonicalEditRecipe {
                 || photoEffects.grainToneCurve != .legacy || photoEffects.grainFormatPreset != .custom
         }
 
+        public var hasV21Features: Bool {
+            opticalDiffusion.enabled || filmEmulsion.enabled
+        }
+
         public var hasV22Features: Bool {
             !localMasks.isEmpty || !spotHeal.isEmpty
         }
+
+        /// 只有 v4 RAW 关闭细节时才需要写 raw_detail（核心拒绝其他组合）。
+        public var sendsRawDetailOff: Bool {
+            processing.version == 4 && !rawDetail && !isRaster
+        }
+
+        public var hasV24OutputOptions: Bool {
+            outputFormat == .tiff || tiffCompression != .deflate || exportColorSpace != .sRGB
+        }
+
+        fileprivate var outputPayload: OutputPayload? {
+            guard outputSharpening != .off || hasV24OutputOptions else { return nil }
+            return OutputPayload(
+                path: nil,
+                format: outputFormat?.rawValue,
+                size: nil,
+                outputSharpening: outputSharpening == .off ? nil : outputSharpening.rawValue,
+                tiffCompression: (outputFormat == .tiff || tiffCompression != .deflate) ? tiffCompression.rawValue : nil,
+                colorSpace: exportColorSpace != .sRGB ? exportColorSpace.rawValue : nil
+            )
+        }
+
+        /// 只有 v4 RAW 且配置有效（dcp_file 需提供路径）时才发送 edits.input_profile（schema 25）。
+        public var sendsInputProfile: Bool {
+            guard !isRaster, processing.version == 4, let ip = inputProfile, ip.isValid else {
+                return false
+            }
+            if ip.source == .dcpFile {
+                return inputProfilePath?.isEmpty == false
+            }
+            return true
+        }
     }
 
-    public static func processingSessionStateJSON(processingVersion: Int) -> String {
-        let clampedVersion = min(3, max(1, processingVersion))
+    // HDR 相机显影（AI 准备、自动曝光）调用：透传处理版本（v1–v4）。
+    public static func processingSessionStateJSON(processingVersion: Int, aiDenoiseMode: AIDenoiseMode? = nil) -> String {
+        let clampedVersion = min(4, max(1, processingVersion))
         let payload = SessionProcessingPayload(
-            processing: .init(family: "rawlab", version: clampedVersion, quality: "standard")
+            processing: .init(family: "rawlab", version: clampedVersion, quality: "standard"),
+            aiDenoiseMode: aiDenoiseMode?.rawValue
         )
         let data = try! encoder.encode(payload)
         return String(decoding: data, as: UTF8.self)
@@ -144,6 +210,8 @@ public enum CanonicalEditRecipe {
         guard state.bwMixer.isValid else { throw CanonicalEditRecipeError.invalidBwMixer }
         guard state.sharpenV2.isValid else { throw CanonicalEditRecipeError.invalidSharpenV2 }
         guard state.filmOptics.isValid else { throw CanonicalEditRecipeError.invalidFilmOptics }
+        guard state.opticalDiffusion.isValid else { throw CanonicalEditRecipeError.invalidOpticalDiffusion }
+        guard state.filmEmulsion.isValid else { throw CanonicalEditRecipeError.invalidFilmEmulsion }
         guard state.localMasks.isValid else { throw CanonicalEditRecipeError.invalidLocalMasks }
         guard state.spotHeal.isValid else { throw CanonicalEditRecipeError.invalidSpotHeal }
         if let wavelet = state.waveletDenoise {
@@ -173,11 +241,13 @@ public enum CanonicalEditRecipe {
         }
         let hasV12Features = state.toneCurve.hasV2Extensions || state.colorGrading.hasV2Extensions ||
             state.outputSharpening != .off || rasterRelativeActive
-        let schemaVersion = state.hasV22Features ? 22 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7)))
+        let schemaVersion = state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7))))))
+        let effectiveX3fMode: String? = state.isRaster ? nil : (state.sendsInputProfile ? X3fMode.legacy.rawValue : state.x3fMode.rawValue)
+        let inputProfilePayload = state.sendsInputProfile ? state.inputProfile.map { InputProfilePayload($0, path: state.inputProfilePath) } : nil
 
-        let payload = Payload(
+        var payload = Payload(
             schemaVersion: schemaVersion,
-            x3fMode: state.isRaster ? nil : state.x3fMode.rawValue,
+            x3fMode: effectiveX3fMode,
             processing: .init(family: "rawlab", version: state.processing.version, quality: state.processing.quality),
             input: .init(path: nil, type: state.isRaster ? "raster" : "raw"),
             edits: .init(
@@ -240,20 +310,20 @@ public enum CanonicalEditRecipe {
                     wavelet: state.waveletDenoise.map {
                         WaveletPayload(enabled: $0.enabled, luma: $0.luma, chroma: $0.chroma, coarse: $0.coarse)
                     },
-                    aiDenoiseBlend: nil
+                    aiDenoiseBlend: nil,
+                    aiDenoiseMode: nil
                 ),
                 lensCorrection: .init(state.lensCorrection, profileId: profileID),
                 masterRecipe: nil,
+                opticalDiffusion: state.opticalDiffusion.enabled ? state.opticalDiffusion : nil,
+                filmEmulsion: state.filmEmulsion.enabled ? state.filmEmulsion : nil,
                 localMasks: state.localMasks.isEmpty ? nil : state.localMasks,
-                spotHeal: state.spotHeal.isEmpty ? nil : state.spotHeal
+                spotHeal: state.spotHeal.isEmpty ? nil : state.spotHeal,
+                inputProfile: inputProfilePayload
             ),
-            output: state.outputSharpening == .off ? nil : .init(
-                path: nil,
-                format: nil,
-                size: nil,
-                outputSharpening: state.outputSharpening.rawValue
-            )
+            output: state.outputPayload
         )
+        if state.sendsRawDetailOff { payload.rawDetail = "off" }
 
         let data = try encoder.encode(payload)
         return String(decoding: data, as: UTF8.self)
@@ -285,6 +355,12 @@ public enum CanonicalEditRecipe {
 
     private struct SessionProcessingPayload: Encodable {
         let processing: ProcessingPayload
+        let aiDenoiseMode: String?
+
+        enum CodingKeys: String, CodingKey {
+            case processing
+            case aiDenoiseMode = "ai_denoise_mode"
+        }
     }
 
     private struct Payload: Encodable {
@@ -294,10 +370,12 @@ public enum CanonicalEditRecipe {
         let input: InputPayload
         let edits: EditsPayload
         let output: OutputPayload?
+        var rawDetail: String? = nil
 
         enum CodingKeys: String, CodingKey {
             case schemaVersion = "schema_version"
             case x3fMode = "x3f_mode"
+            case rawDetail = "raw_detail"
             case processing, input, edits, output
         }
     }
@@ -313,19 +391,23 @@ public enum CanonicalEditRecipe {
         let type: String
     }
 
-    private struct OutputPayload: Encodable {
+    fileprivate struct OutputPayload: Encodable {
         let path: String?
         let format: String?
         let size: SizePayload?
         let outputSharpening: String?
+        let tiffCompression: String?
+        let colorSpace: String?
 
         enum CodingKeys: String, CodingKey {
             case path, format, size
             case outputSharpening = "output_sharpening"
+            case tiffCompression = "tiff_compression"
+            case colorSpace = "color_space"
         }
     }
 
-    private struct SizePayload: Encodable {
+    fileprivate struct SizePayload: Encodable {
         let mode: String
     }
 
@@ -360,8 +442,11 @@ public enum CanonicalEditRecipe {
         let denoise: DenoisePayload?
         let lensCorrection: LensCorrectionPayload?
         let masterRecipe: MasterRecipePayload?
+        let opticalDiffusion: OpticalDiffusionSettings?
+        let filmEmulsion: FilmEmulsionSettings?
         let localMasks: LocalMaskStackSettings?
         let spotHeal: SpotHealSettings?
+        let inputProfile: InputProfilePayload?
 
         enum CodingKeys: String, CodingKey {
             case exposure
@@ -371,8 +456,45 @@ public enum CanonicalEditRecipe {
             case detail, hsl, effects, denoise
             case lensCorrection = "lens_correction"
             case masterRecipe = "master_recipe"
+            case opticalDiffusion = "optical_diffusion"
+            case filmEmulsion = "film_emulsion"
             case localMasks = "local_masks"
             case spotHeal = "spot_heal"
+            case inputProfile = "input_profile"
+        }
+    }
+
+    private struct InputProfilePayload: Encodable {
+        let source: String
+        let path: String?
+        let sha256: String?
+        let profileName: String?
+        let uniqueCameraModel: String?
+        let dngProfileIndex: Int?
+        let hueSatMap: Bool
+        let lookTable: Bool
+        let toneCurve: Bool
+
+        init(_ settings: CameraInputProfileSettings, path: String?) {
+            self.source = settings.source.rawValue
+            self.path = settings.source == .dcpFile ? path : nil
+            self.sha256 = (settings.sha256?.isEmpty == false) ? settings.sha256 : nil
+            self.profileName = (settings.profileName?.isEmpty == false) ? settings.profileName : nil
+            self.uniqueCameraModel = (settings.uniqueCameraModel?.isEmpty == false) ? settings.uniqueCameraModel : nil
+            self.dngProfileIndex = settings.source == .dngEmbedded ? settings.dngProfileIndex : nil
+            self.hueSatMap = settings.hueSatMap
+            self.lookTable = settings.lookTable
+            self.toneCurve = settings.toneCurve
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case source, path, sha256
+            case profileName = "profile_name"
+            case uniqueCameraModel = "unique_camera_model"
+            case dngProfileIndex = "dng_profile_index"
+            case hueSatMap = "hue_sat_map"
+            case lookTable = "look_table"
+            case toneCurve = "tone_curve"
         }
     }
 
@@ -747,12 +869,14 @@ public enum CanonicalEditRecipe {
         let chromaMode: Int
         let wavelet: WaveletPayload?
         let aiDenoiseBlend: Double?
+        let aiDenoiseMode: String?
 
         enum CodingKeys: String, CodingKey {
             case rawLevel = "raw_level"
             case chromaMode = "chroma_mode"
             case wavelet
             case aiDenoiseBlend = "ai_denoise_blend"
+            case aiDenoiseMode = "ai_denoise_mode"
         }
     }
 
@@ -801,7 +925,8 @@ public enum CanonicalEditRecipe {
         lutPath: String?,
         lutStrength: Double,
         masterRecipe: (active: Bool, customWB: Bool, temperature: Double, tint: Double)?,
-        aiDenoiseBlend: Double?
+        aiDenoiseBlend: Double?,
+        aiDenoiseMode: AIDenoiseMode? = nil
     ) throws -> String {
         guard state.toneControls.isValid else { throw CanonicalEditRecipeError.invalidToneControls }
         guard state.atmosphere.isValid else { throw CanonicalEditRecipeError.invalidAtmosphere }
@@ -817,6 +942,8 @@ public enum CanonicalEditRecipe {
         guard state.bwMixer.isValid else { throw CanonicalEditRecipeError.invalidBwMixer }
         guard state.sharpenV2.isValid else { throw CanonicalEditRecipeError.invalidSharpenV2 }
         guard state.filmOptics.isValid else { throw CanonicalEditRecipeError.invalidFilmOptics }
+        guard state.opticalDiffusion.isValid else { throw CanonicalEditRecipeError.invalidOpticalDiffusion }
+        guard state.filmEmulsion.isValid else { throw CanonicalEditRecipeError.invalidFilmEmulsion }
         guard state.localMasks.isValid else { throw CanonicalEditRecipeError.invalidLocalMasks }
         guard state.spotHeal.isValid else { throw CanonicalEditRecipeError.invalidSpotHeal }
         if let wavelet = state.waveletDenoise {
@@ -888,10 +1015,12 @@ public enum CanonicalEditRecipe {
             }
         }
 
-        // 会话状态同样按 schema 校验曲线端点：端点 x 内移只在 v18 合法，v0.14.0 扩展只在 v20 合法，v0.16.0 局部蒙版/污点修复只在 v22 合法。
-        let payload = Payload(
-            schemaVersion: state.hasV22Features ? 22 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17)),
-            x3fMode: state.isRaster ? nil : state.x3fMode.rawValue,
+        // 会话状态同样按 schema 校验曲线端点：端点 x 内移只在 v18 合法，v0.14.0 扩展只在 v20 合法，Analog 扩展在 v21 合法，v0.16.0 局部蒙版/污点修复只在 v22 合法，WP4 输入配置只在 v25 合法。
+        let sessionInputProfilePayload = state.sendsInputProfile ? state.inputProfile.map { InputProfilePayload($0, path: state.inputProfilePath) } : nil
+        let sessionX3fMode: String? = state.isRaster ? nil : (state.sendsInputProfile ? X3fMode.legacy.rawValue : state.x3fMode.rawValue)
+        var payload = Payload(
+            schemaVersion: state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17))))),
+            x3fMode: sessionX3fMode,
             processing: .init(family: "rawlab", version: state.processing.version, quality: state.processing.quality),
             input: .init(path: nil, type: state.isRaster ? "raster" : "raw"),
             edits: .init(
@@ -956,20 +1085,20 @@ public enum CanonicalEditRecipe {
                     wavelet: state.waveletDenoise.map {
                         WaveletPayload(enabled: $0.enabled, luma: $0.luma, chroma: $0.chroma, coarse: $0.coarse)
                     },
-                    aiDenoiseBlend: aiDenoiseBlend.map { min(1.0, max(0.0, $0)) }
+                    aiDenoiseBlend: aiDenoiseBlend.map { min(1.0, max(0.0, $0)) },
+                    aiDenoiseMode: aiDenoiseMode?.rawValue
                 ),
                 lensCorrection: .init(state.lensCorrection, profileId: profileID),
                 masterRecipe: masterRecipePayload,
+                opticalDiffusion: state.opticalDiffusion.enabled ? state.opticalDiffusion : nil,
+                filmEmulsion: state.filmEmulsion.enabled ? state.filmEmulsion : nil,
                 localMasks: state.localMasks.isEmpty ? nil : state.localMasks,
-                spotHeal: state.spotHeal.isEmpty ? nil : state.spotHeal
+                spotHeal: state.spotHeal.isEmpty ? nil : state.spotHeal,
+                inputProfile: sessionInputProfilePayload
             ),
-            output: state.outputSharpening == .off ? nil : .init(
-                path: nil,
-                format: nil,
-                size: nil,
-                outputSharpening: state.outputSharpening.rawValue
-            )
+            output: state.outputPayload
         )
+        if state.sendsRawDetailOff { payload.rawDetail = "off" }
 
         let data = try encoder.encode(payload)
         return String(decoding: data, as: UTF8.self)
@@ -979,7 +1108,8 @@ public enum CanonicalEditRecipe {
         camera: HDRCameraDevelopmentSettings = HDRCameraDevelopmentSettings(),
         cameraProfileURL: URL? = nil,
         processingVersion: Int,
-        useAI: Bool = false
+        useAI: Bool = false,
+        rawDetail: Bool = true
     ) throws -> String {
         guard camera.isValid else { throw HDRRecipe.Failure.invalidSettings }
         let root: [String: Any] = [
@@ -987,7 +1117,8 @@ public enum CanonicalEditRecipe {
                 camera: camera,
                 cameraProfileURL: cameraProfileURL,
                 processingVersion: processingVersion,
-                useAI: useAI
+                useAI: useAI,
+                rawDetail: rawDetail
             )
         ]
         let data = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
@@ -1001,7 +1132,8 @@ public enum CanonicalEditRecipe {
         camera: HDRCameraDevelopmentSettings? = nil,
         cameraProfileURL: URL? = nil,
         cameraProcessingVersion: Int? = nil,
-        useCameraAI: Bool = false
+        useCameraAI: Bool = false,
+        cameraRawDetail: Bool = true
     ) throws -> String {
         guard settings.mode == .hdr, settings.isValid, camera?.isValid ?? true else {
             throw HDRRecipe.Failure.invalidSettings
@@ -1113,7 +1245,8 @@ public enum CanonicalEditRecipe {
                 camera: camera,
                 cameraProfileURL: cameraProfileURL,
                 processingVersion: cameraProcessingVersion ?? 3,
-                useAI: useCameraAI
+                useAI: useCameraAI,
+                rawDetail: cameraRawDetail
             )
         }
         let data = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
@@ -1124,8 +1257,10 @@ public enum CanonicalEditRecipe {
         camera: HDRCameraDevelopmentSettings,
         cameraProfileURL: URL?,
         processingVersion: Int,
-        useAI: Bool
+        useAI: Bool,
+        rawDetail: Bool = true
     ) -> [String: Any] {
+        let clampedVersion = min(4, max(1, processingVersion))
         var object: [String: Any] = [
             "version": 1,
             "wb_mode": camera.whiteBalance == .asShot ? "as_shot" : "temperature",
@@ -1138,8 +1273,11 @@ public enum CanonicalEditRecipe {
             "lens_vignetting": camera.lensVignetting,
             "lens_auto_crop": camera.lensAutoCrop,
             "use_ai": useAI,
-            "processing_version": min(3, max(1, processingVersion))
+            "processing_version": clampedVersion
         ]
+        if clampedVersion == 4 && !rawDetail {
+            object["raw_detail"] = "off"
+        }
         if let lensProfile = camera.lensProfile {
             object["lens_profile_id"] = lensProfile
         }
@@ -1154,7 +1292,16 @@ public enum CanonicalEditRecipe {
 }
 
 public extension Adjustments {
-    func canonicalEditState(isRaster: Bool = false, includeDenoise: Bool = true, outputSharpening: OutputSharpening = .off) -> CanonicalEditRecipe.State {
+    func canonicalEditState(
+        isRaster: Bool = false,
+        includeDenoise: Bool = true,
+        outputSharpening: OutputSharpening = .off,
+        outputFormat: ExportFormat? = nil,
+        tiffCompression: TiffCompression = .deflate,
+        exportColorSpace: ExportColorSpace = .sRGB,
+        inputProfilePath: String? = nil,
+        includeInputProfile: Bool = true
+    ) -> CanonicalEditRecipe.State {
         let exposureString: String
         switch exposureMode {
         case .scene: exposureString = "scene"
@@ -1167,6 +1314,7 @@ public extension Adjustments {
         let legacyLevel = (includeDenoise && !hasWavelet && chromaMode == 0) ? Int(rawNoiseReduction) : 0
         return CanonicalEditRecipe.State(
             processing: processing,
+            rawDetail: rawDetail,
             x3fMode: x3fMode,
             exposureMode: isRaster ? "sensor" : exposureString,
             isRaster: isRaster,
@@ -1184,19 +1332,46 @@ public extension Adjustments {
             chromaDenoise: chromaMode,
             rawNoiseReduction: legacyLevel,
             outputSharpening: outputSharpening,
+            outputFormat: outputFormat,
+            tiffCompression: tiffCompression,
+            exportColorSpace: exportColorSpace,
             cameraCalibration: renderCalibrationSettings,
             pointColor: pointColorSettings,
             selectiveColor: renderSelectiveColorSettings,
             bwMixer: bwMixerSettings,
             sharpenV2: sharpenV2Settings,
             filmOptics: renderFilmOpticsSettings,
+            opticalDiffusion: opticalDiffusionSettings,
+            filmEmulsion: filmEmulsionSettings,
             localMasks: localMaskSettings,
-            spotHeal: spotHealSettings
+            spotHeal: spotHealSettings,
+            inputProfile: (includeInputProfile && !isRaster) ? inputProfile : nil,
+            inputProfilePath: (includeInputProfile && !isRaster) ? inputProfilePath : nil
         )
     }
 
-    func canonicalParamsJSON(isRaster: Bool = false, includeDenoise: Bool = true, outputSharpening: OutputSharpening = .off) throws -> String {
-        try CanonicalEditRecipe.encode(canonicalEditState(isRaster: isRaster, includeDenoise: includeDenoise, outputSharpening: outputSharpening))
+    func canonicalParamsJSON(
+        isRaster: Bool = false,
+        includeDenoise: Bool = true,
+        outputSharpening: OutputSharpening = .off,
+        outputFormat: ExportFormat? = nil,
+        tiffCompression: TiffCompression = .deflate,
+        exportColorSpace: ExportColorSpace = .sRGB,
+        inputProfilePath: String? = nil,
+        includeInputProfile: Bool = true
+    ) throws -> String {
+        try CanonicalEditRecipe.encode(
+            canonicalEditState(
+                isRaster: isRaster,
+                includeDenoise: includeDenoise,
+                outputSharpening: outputSharpening,
+                outputFormat: outputFormat,
+                tiffCompression: tiffCompression,
+                exportColorSpace: exportColorSpace,
+                inputProfilePath: inputProfilePath,
+                includeInputProfile: includeInputProfile
+            )
+        )
     }
 
     func sdrSessionStateJSON(
@@ -1204,9 +1379,24 @@ public extension Adjustments {
         lutPath: String? = nil,
         includeDenoise: Bool = true,
         aiDenoiseBlend: Double? = nil,
-        outputSharpening: OutputSharpening = .off
+        aiDenoiseMode: AIDenoiseMode? = nil,
+        outputSharpening: OutputSharpening = .off,
+        outputFormat: ExportFormat? = nil,
+        tiffCompression: TiffCompression = .deflate,
+        exportColorSpace: ExportColorSpace = .sRGB,
+        inputProfilePath: String? = nil,
+        includeInputProfile: Bool = true
     ) throws -> String {
-        let state = canonicalEditState(isRaster: isRaster, includeDenoise: includeDenoise, outputSharpening: outputSharpening)
+        let state = canonicalEditState(
+            isRaster: isRaster,
+            includeDenoise: includeDenoise,
+            outputSharpening: outputSharpening,
+            outputFormat: outputFormat,
+            tiffCompression: tiffCompression,
+            exportColorSpace: exportColorSpace,
+            inputProfilePath: inputProfilePath,
+            includeInputProfile: includeInputProfile
+        )
         let resolved = resolvedRenderValues()
         let customWB = !usesAsShotWhiteBalance
         let effectiveMasterTemp = customWB ? temperature : 6500
@@ -1222,13 +1412,16 @@ public extension Adjustments {
         } else {
             effectiveBlend = nil
         }
+        let resolvedMode = aiDenoiseMode ?? self.aiDenoiseMode
+        let effectiveMode: AIDenoiseMode? = (isRaster || resolvedMode == .fast) ? nil : resolvedMode
         return try CanonicalEditRecipe.encodeSDRSessionState(
             state,
             resolved: resolved,
             lutPath: lutPath,
             lutStrength: Double(clampedLUTStrength),
             masterRecipe: master,
-            aiDenoiseBlend: effectiveBlend
+            aiDenoiseBlend: effectiveBlend,
+            aiDenoiseMode: effectiveMode
         )
     }
 }

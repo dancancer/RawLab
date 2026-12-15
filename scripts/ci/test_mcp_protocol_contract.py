@@ -412,19 +412,18 @@ class McpProtocolContractTests(unittest.TestCase):
         )
         self.assertTrue(find_direct_store_writes("bad.py", "import fcntl\n"))
 
-        drifted_header = """
-        typedef enum sony2fuji_status {
+        adapter_max = parse_adapter_constants(MCP_ADAPTER.read_text(encoding="utf-8"))["MAX_NATIVE_STATUS"]
+        drifted_status = adapter_max + 1
+        drifted_header = f"""
+        typedef enum sony2fuji_status {{
             SONY2FUJI_STATUS_OK = 0,
-            SONY2FUJI_STATUS_AI_NOT_READY = 8,
-            SONY2FUJI_STATUS_NEW_ERROR = 9
-        } sony2fuji_status;
+            SONY2FUJI_STATUS_LICENSE_REQUIRED = {adapter_max},
+            SONY2FUJI_STATUS_NEW_ERROR = {drifted_status}
+        }} sony2fuji_status;
         """
         parsed = parse_c_status_enum(drifted_header)
-        self.assertEqual(max(parsed.values()), 9)
-        self.assertNotEqual(
-            max(parsed.values()),
-            parse_adapter_constants(MCP_ADAPTER.read_text(encoding="utf-8"))["MAX_NATIVE_STATUS"],
-        )
+        self.assertEqual(max(parsed.values()), drifted_status)
+        self.assertNotEqual(max(parsed.values()), adapter_max)
 
 
 if __name__ == "__main__":

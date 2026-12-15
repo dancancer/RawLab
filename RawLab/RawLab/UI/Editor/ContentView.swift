@@ -30,6 +30,30 @@ struct DCPImportOptionsPresentation: Identifiable {
     }
 }
 
+struct XmpLookImportPresentation: Identifiable {
+    let id: UUID
+    let source: URL
+    let conversion: XmpEnhancedProfileConversion
+
+    init(id: UUID = UUID(), source: URL, conversion: XmpEnhancedProfileConversion) {
+        self.id = id
+        self.source = source
+        self.conversion = conversion
+    }
+}
+
+struct XmpParametricRoutePresentation: Identifiable {
+    let id: UUID
+    let source: URL
+    let inspection: XmpInspectionResult
+
+    init(id: UUID = UUID(), source: URL, inspection: XmpInspectionResult) {
+        self.id = id
+        self.source = source
+        self.inspection = inspection
+    }
+}
+
 struct ContentView: View {
     @Environment(\.locale) var localizationLocale
     @AppStorage(L10n.preferenceKey) var languagePreference = AppLanguage.system.rawValue
@@ -113,7 +137,11 @@ struct ContentView: View {
                     coordinator.recentFailedPhoto = nil
                 }
             } message: { Text(coordinator.recentOpenError ?? "") }
-            .onChange(of: viewModel.importedPhotoRevision) { _, _ in recordRecentPhoto(); restoreEditorDraft() }
+            .onChange(of: viewModel.importedPhotoRevision) { _, _ in
+                recordRecentPhoto()
+                restoreEditorDraft()
+                viewModel.refreshInputProfileStatus(settings: coordinator.settings)
+            }
             .onChange(of: viewModel.hslFrameRevision) { _, _ in cacheCurrentPhotoPreview() }
             .onChange(of: viewModel.adjustmentHistoryRevision) { _, _ in
                 cacheCurrentPhotoPreview()
@@ -189,11 +217,29 @@ struct ContentView: View {
             .preferredColorScheme(.dark)
             .tint(.yellow)
         }
+        .sheet(isPresented: $coordinator.showingAnalogLicenseSheet) {
+            IOSAnalogLicenseSheet(licenseVersion: $coordinator.analogLicenseVersion)
+        }
+        .alert(L10n.text("需要 RawLab Analog Pro 授权"), isPresented: Binding(
+            get: { coordinator.analogLicensePromptMessage != nil },
+            set: { if !$0 { coordinator.analogLicensePromptMessage = nil } }
+        )) {
+            Button(L10n.text("输入离线授权码…")) {
+                coordinator.analogLicensePromptMessage = nil
+                coordinator.showingAnalogLicenseSheet = true
+            }
+            Button(L10n.text("取消"), role: .cancel) {
+                coordinator.analogLicensePromptMessage = nil
+            }
+        } message: {
+            Text(coordinator.analogLicensePromptMessage ?? "")
+        }
         .fileImporter(isPresented: $coordinator.showingDocumentImporter,
                       allowedContentTypes: importKind.contentTypes,
                       allowsMultipleSelection: importKind.allowsMultipleSelection) { result in
             switch importKind {
             case .photo: importFromFile(result)
+            case .referencePhoto: importReferenceFromFile(result)
             case .looks: importLooks(result)
             }
         }
@@ -230,6 +276,36 @@ struct ContentView: View {
             IOSDCPImportOptionsView(source: pending.source, reason: pending.reason) { options in
                 coordinator.confirmedDCPImportOptions = options
                 coordinator.pendingDCPImportOptions = nil
+            }
+        }
+        .sheet(item: Binding<XmpLookImportPresentation?>(
+            get: { coordinator.pendingXmpLookImport.flatMap { $0.value as? XmpLookImportPresentation } },
+            set: { coordinator.pendingXmpLookImport = $0.map { EditorOpaquePresentation(value: $0) } }
+        ), onDismiss: {
+            let completion = coordinator.xmpLookImportCompletion as? (Bool) -> Void
+            let confirmed = coordinator.confirmedXmpLookImport ?? false
+            coordinator.xmpLookImportCompletion = nil
+            coordinator.confirmedXmpLookImport = nil
+            completion?(confirmed)
+        }) { pending in
+            IOSXmpEnhancedProfileImportView(source: pending.source, conversion: pending.conversion) { accepted in
+                coordinator.confirmedXmpLookImport = accepted
+                coordinator.pendingXmpLookImport = nil
+            }
+        }
+        .sheet(item: Binding<XmpParametricRoutePresentation?>(
+            get: { coordinator.pendingXmpParametricRoute.flatMap { $0.value as? XmpParametricRoutePresentation } },
+            set: { coordinator.pendingXmpParametricRoute = $0.map { EditorOpaquePresentation(value: $0) } }
+        ), onDismiss: {
+            let completion = coordinator.xmpParametricRouteCompletion as? (Bool) -> Void
+            let confirmed = coordinator.confirmedXmpParametricRoute ?? false
+            coordinator.xmpParametricRouteCompletion = nil
+            coordinator.confirmedXmpParametricRoute = nil
+            completion?(confirmed)
+        }) { pending in
+            IOSXmpParametricLookRoutingView(source: pending.source, inspection: pending.inspection) { routeToPresets in
+                coordinator.confirmedXmpParametricRoute = routeToPresets
+                coordinator.pendingXmpParametricRoute = nil
             }
         }
         .alert(L10n.text("重命名外观"), isPresented: $coordinator.showingLookRename) {
@@ -314,12 +390,23 @@ struct ContentView: View {
         }
         .onChange(of: coordinator.selectedPhotoItem) { _, newItem in
             guard let newItem else { return }
-            coordinator.photoImportTask?.cancel()
-            let requestID = UUID()
-            coordinator.photoImportRequestID = requestID
-            viewModel.cancelImageImport()
-            coordinator.photoImportTask = Task {
-                await importFromPhotoItem(newItem, requestID: requestID)
+            handlePhotoItemSelection(newItem)
+        }
+        .onChange(of: viewModel.referenceSource) { _, source in
+            if let source {
+                coordinator.referenceView.pin(source)
+            } else {
+                coordinator.referenceView.close()
+            }
+        }
+        .onChange(of: coordinator.photoViewing.enabled) { _, enabled in
+            if !enabled {
+                if viewModel.isReferenceViewActive {
+                    viewModel.clearReferenceView(evictCache: true)
+                }
+                if coordinator.referenceView.isActive {
+                    coordinator.referenceView.close()
+                }
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -342,6 +429,9 @@ struct ContentView: View {
         .onChange(of: coordinator.editorDraftSnapshot) { old, draft in
             coordinator.handleDraftSnapshotChange(old: old, draft: draft)
         }
+        .onChange(of: coordinator.settings.inputProfile) { _, _ in
+            viewModel.refreshInputProfileStatus(settings: coordinator.settings)
+        }
         .onChange(of: coordinator.geometryDraftState) { _, _ in coordinator.syncGeometryDraft() }
         .onChange(of: coordinator.geometryDraft) { _, _ in coordinator.syncGeometryDraft() }
         .onChange(of: coordinator.lensDraft) { _, _ in coordinator.syncGeometryDraft() }
@@ -349,6 +439,7 @@ struct ContentView: View {
             viewModel.clearLocalMaskOverlayCache()
             coordinator.resetForNewSource()
             photoComparisonControlBounds = .zero
+            viewModel.refreshInputProfileStatus(settings: coordinator.settings)
         }
         .onChange(of: coordinator.localMasksSelected) { _, active in
             if active {
@@ -474,8 +565,15 @@ struct ContentView: View {
         .sheet(item: $coordinator.adjustmentSheet, onDismiss: finishAdjustmentSheet) { kind in
             switch kind {
             case .presets, .presetSave:
-                IOSAdjustmentPresetView(model: viewModel, settings: settings, initialSave: kind == .presetSave,
-                    requestPhotoAction: queuePresetAction)
+                IOSAdjustmentPresetView(
+                    model: viewModel,
+                    settings: settings,
+                    initialSave: kind == .presetSave,
+                    initialXmpImport: coordinator.pendingXmpPresetImport,
+                    onConsumeInitialXmpImport: { coordinator.pendingXmpPresetImport = nil },
+                    onLibraryChanged: { coordinator.presetLibraryRevision = UUID() },
+                    requestPhotoAction: queuePresetAction
+                )
             case .presetApply:
                 if let applyingPreset = coordinator.applyingPreset {
                     IOSAdjustmentTransferView(model: viewModel, kind: .paste, settings: settings, preset: applyingPreset)
@@ -504,20 +602,38 @@ struct ContentView: View {
                 BatchExportView(model: batchModel)
             }
         }
+        .sheet(isPresented: $coordinator.showingSnapshots) {
+            IOSSnapshotSheet(viewModel: viewModel, coordinator: coordinator, settings: $coordinator.settings)
+                .preferredColorScheme(.dark)
+        }
+        .sheet(isPresented: $coordinator.showingReferenceRecentPicker) {
+            IOSReferenceRecentPhotoSheet(viewModel: viewModel, coordinator: coordinator, photoPreviews: photoPreviews)
+                .preferredColorScheme(.dark)
+        }
         .sheet(isPresented: $coordinator.showingExportSize) {
+            let format = coordinator.singleExportFormat
+            let showColorSpace = !settings.isHDREditing && format.supportsExportColorSpace
             ExportSizeSheet(longEdge: $coordinator.exportLongEdge,
                             outputSharpening: $coordinator.exportOutputSharpening,
-                            showOutputSharpening: coordinator.singleExportFormat != .renderedDNG,
-                            title: coordinator.singleExportFormat == .renderedDNG ? "导出渲染型 DNG" :
-                                coordinator.singleExportFormat == .hdrHEIF ? coordinator.singleExportFormat.title :
-                                coordinator.singleExportFormat == .png ? BatchOutputFormat.png.title : "保存当前照片") {
+                            tiffCompression: $coordinator.exportTiffCompression,
+                            exportColorSpace: $coordinator.exportColorSpace,
+                            showOutputSharpening: format != .renderedDNG,
+                            showTiffCompression: format == .tiff,
+                            showColorSpace: showColorSpace,
+                            availableColorSpaces: ExportColorSpace.available(isHDR: settings.isHDREditing, format: format),
+                            title: format == .renderedDNG ? "导出渲染型 DNG" :
+                                format == .hdrHEIF ? format.title :
+                                format == .tiff ? "16-bit TIFF" :
+                                format == .png ? BatchOutputFormat.png.title : "保存当前照片") {
                 coordinator.showingExportSize = false
-                if coordinator.singleExportFormat == .renderedDNG {
+                if format == .renderedDNG {
                     exportDNG(longEdge: coordinator.exportLongEdge)
                 } else {
                     exportPhoto(longEdge: coordinator.exportLongEdge,
-                                format: coordinator.singleExportFormat,
-                                outputSharpening: coordinator.exportOutputSharpening)
+                                format: format,
+                                outputSharpening: coordinator.exportOutputSharpening,
+                                tiffCompression: format == .tiff ? coordinator.exportTiffCompression : .deflate,
+                                exportColorSpace: showColorSpace ? coordinator.exportColorSpace : .sRGB)
                 }
             }
         }
@@ -558,6 +674,45 @@ struct ContentView: View {
             InspectionSamplerCache.shared.clear()
             InspectionOverlayRenderer.shared.clear()
             testHooks.onDisappear?()
+        }
+    }
+
+    private func handlePhotoItemSelection(_ newItem: PhotosPickerItem) {
+        if coordinator.photoPickerKind == .referencePhoto {
+            coordinator.photoPickerKind = .photo
+            coordinator.selectedPhotoItem = nil
+            let mode: PhotoComparisonMode = coordinator.referenceView.layoutMode == .wipe ? .wipe : .sideBySide
+            if !coordinator.photoViewing.enabled || coordinator.photoViewing.preferredMode != mode {
+                coordinator.photoViewing.selectMode(mode)
+            }
+            viewModel.pinExternalReference(from: newItem) {
+                if let src = viewModel.referenceSource {
+                    coordinator.referenceView.pin(src)
+                }
+            }
+            return
+        }
+        coordinator.photoImportTask?.cancel()
+        let requestID = UUID()
+        coordinator.photoImportRequestID = requestID
+        viewModel.cancelImageImport()
+        coordinator.photoImportTask = Task {
+            await importFromPhotoItem(newItem, requestID: requestID)
+        }
+    }
+
+    private func importReferenceFromFile(_ result: Result<[URL], Error>) {
+        coordinator.documentImportKind = .photo
+        let urls = PhotoImportFile.fileURLs(from: (try? result.get()) ?? [])
+        guard let url = urls.first else { return }
+        let mode: PhotoComparisonMode = coordinator.referenceView.layoutMode == .wipe ? .wipe : .sideBySide
+        if !coordinator.photoViewing.enabled || coordinator.photoViewing.preferredMode != mode {
+            coordinator.photoViewing.selectMode(mode)
+        }
+        viewModel.pinExternalReference(fromFile: url) {
+            if let src = viewModel.referenceSource {
+                coordinator.referenceView.pin(src)
+            }
         }
     }
 

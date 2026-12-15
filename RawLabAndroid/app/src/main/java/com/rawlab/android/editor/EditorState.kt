@@ -4,9 +4,11 @@ import com.rawlab.android.editor.render.ExportDestinationCleanup
 import com.rawlab.android.editor.render.PreviewDetailOverlay
 import com.rawlab.android.editor.render.PreviewPair
 import com.rawlab.android.editor.render.Work
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.ExportSize
 import com.rawlab.android.format.OutputSharpening
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.R
 import com.rawlab.android.settings.EditSettings
@@ -20,6 +22,27 @@ import android.net.Uri
 import com.rawlab.android.settings.AdjustmentOperationExpiredException
 import kotlinx.coroutines.CancellationException
 
+sealed interface PendingXmpLook {
+    val sourceName: String
+    val sourceHash: String
+
+    data class EnhancedProfile(
+        override val sourceName: String,
+        val conversion: com.rawlab.android.looks.XmpEnhancedProfileConversion,
+    ) : PendingXmpLook {
+        override val sourceHash: String
+            get() = conversion.report.sourceSHA256?.takeIf { it.isNotEmpty() } ?: sourceName
+    }
+
+    data class ParametricRouting(
+        override val sourceName: String,
+        val inspection: com.rawlab.android.looks.XmpInspectionResult,
+    ) : PendingXmpLook {
+        override val sourceHash: String
+            get() = "parametric:$sourceName"
+    }
+}
+
 sealed interface PendingLookImport {
     val uri: Uri
     val name: String
@@ -28,7 +51,8 @@ sealed interface PendingLookImport {
 data class PendingLookCompatibility(
     override val uri: Uri,
     override val name: String,
-    val draft: LUTCompatibility
+    val draft: LUTCompatibility,
+    val xmp: PendingXmpLook? = null,
 ) : PendingLookImport
 
 data class PendingDcpImport(
@@ -89,6 +113,8 @@ data class EditorState(
     val lookImportReport: String? = null,
     val importingHDRCameraProfile: Boolean = false,
     val importingHDRLook: Boolean = false,
+    val showAnalogLicenseDialog: Boolean = false,
+    val analogLicenseVersion: Int = 0,
     val hdrCameraDraft: HDRCameraPanelDraft? = null,
     val pendingLookImports: List<PendingLookImport> = emptyList(),
     val lookImportPreparing: Boolean = false,
@@ -99,6 +125,11 @@ data class EditorState(
     val processingMigration: com.rawlab.android.settings.ProcessingMigrationReceipt? = null,
     val matchingProcessing: Boolean = false,
     val exportProgress: Float? = null,
+    val dngEmbeddedProfiles: List<com.rawlab.android.engine.DngEmbeddedProfileEntry> = emptyList(),
+    val importedInputProfiles: List<com.rawlab.android.engine.StoredCameraInputProfileRecord> = emptyList(),
+    val inputProfileMissing: Boolean = false,
+    val inputProfileError: String? = null,
+    val importingInputProfile: Boolean = false,
 ) {
     val hdrCameraDraftSettings get() = edits.hdr?.cameraSettings?.let { baseline ->
         photo?.let { hdrCameraDraft?.valueFor(it.identity, baseline) } ?: baseline
@@ -206,6 +237,7 @@ internal fun EditorState.resetContext(): EditorResetContext = EditorResetContext
     preview?.takeIf { it.temperature.isFinite() && it.tint.isFinite() }
         ?.let { AsShotWhiteBalance(it.temperature, it.tint) },
     edits.recipeID?.let(::setOf) ?: emptySet(),
+    com.rawlab.android.engine.AnalogBridge.isAvailable(),
 )
 
 internal sealed interface ExportSubmission {
@@ -226,11 +258,20 @@ internal fun prepareExportSubmission(
     cleanup: ExportDestinationCleanup,
     disposed: Boolean = false,
     outputSharpening: OutputSharpening = OutputSharpening.OFF,
+    tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+    exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
 ): ExportSubmission {
     val photo = current.photo
     if (disposed || current.operation != Operation.PICK_EXPORT || photo == null || current.lookDegraded) {
         cleanup.scheduleDelete(destination, photo?.uri)
         return ExportSubmission.Rejected(current)
+    }
+    if (current.edits.isHDREditing && format == ExportFormat.TIFF) {
+        cleanup.scheduleDelete(destination, photo.uri)
+        return ExportSubmission.Rejected(
+            current.copy(operation = Operation.NONE, exportStep = SingleExportStep.NONE),
+            errorKey = R.string.hdr_tiff_unsupported,
+        )
     }
     if (destination == null && !format.allowsGallery) {
         return ExportSubmission.Rejected(
@@ -247,8 +288,15 @@ internal fun prepareExportSubmission(
         )
     }
     val effectiveSharpening = if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
+    val effectiveCompression = if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
+    val effectiveColorSpace = if (!current.edits.isHDREditing && format.supportsExportColorSpace) {
+        exportColorSpace
+    } else {
+        ExportColorSpace.SRGB
+    }
     return ExportSubmission.Ready(
-        Work.Export(photo, current.edits, destination, format, longEdge, gpuMode, effectiveSharpening),
+        Work.Export(photo, current.edits, destination, format, longEdge, gpuMode,
+            effectiveSharpening, effectiveCompression, effectiveColorSpace),
         current.copy(
             operation = Operation.EXPORT,
             exportStep = SingleExportStep.WRITING,

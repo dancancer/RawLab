@@ -272,8 +272,9 @@ void testLocalMasksAndSpotHealContracts() {
     };
     {
         tlv::FrameBuilder b(tlv::FrameOp::IncrementalPatch, tlv::FrameMode::Sdr);
-        b.addU32(tlv::Tag::SchemaVersion, 21u);
-        expectRollback(b.build(), "reserved schema_version 21 must rollback in RFB1");
+        // 25 加入 WP4 input_profile 后成为合法版本，未知版本改用 26。
+        b.addU32(tlv::Tag::SchemaVersion, 26u);
+        expectRollback(b.build(), "unsupported schema_version 26 must rollback in RFB1");
     }
     {
         const uint8_t badBlob[8] = {2, 0, 0, 0, 0, 0, 0, 0};

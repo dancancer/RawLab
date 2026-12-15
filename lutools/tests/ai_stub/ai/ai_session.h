@@ -23,6 +23,7 @@ enum class Phase {
     RGB = 3,
     Saving = 4
 };
+enum class Mode : uint8_t { Fast = 0, Quality = 1 };
 
 using JobProgress = std::function<bool(Phase, size_t, size_t)>;
 
@@ -104,6 +105,8 @@ public:
     }
 
     void setDevice(std::string) {}
+    void setMode(Mode) {}
+    Mode mode() const noexcept { return Mode::Fast; }
     void beginOperation(const char*) {}
     const char* diagnosticsJSON() const { return "{\"version\":1,\"logs\":[]}"; }
     void recordFailure(int, const std::string&) noexcept {}

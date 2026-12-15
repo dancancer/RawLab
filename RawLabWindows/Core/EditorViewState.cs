@@ -2,8 +2,8 @@ namespace RawLab.Windows;
 
 internal static class NeutralReference
 {
-    internal static bool Matches(NeutralReferenceKey? reference,OriginalIdentity? source,ProcessingIdentity processing,GeometrySettings geometry,LensSettings lens,int edge=640,bool hdr=false,X3fMode x3fMode=X3fMode.Normal,HDRCameraDevelopmentSettings? hdrCamera=null)=>
-        reference!=null && source!=null && reference.Source.SameFile(source) && reference.Processing==processing && reference.Geometry==geometry && reference.Lens==lens && reference.Edge==edge && reference.HDR==hdr && reference.X3fMode==x3fMode && reference.HDRCamera==hdrCamera;
+    internal static bool Matches(NeutralReferenceKey? reference,OriginalIdentity? source,ProcessingIdentity processing,GeometrySettings geometry,LensSettings lens,int edge=640,bool hdr=false,X3fMode x3fMode=X3fMode.Normal,HDRCameraDevelopmentSettings? hdrCamera=null,bool rawDetail=true,CameraInputProfileSettings? inputProfile=null)=>
+        reference!=null && source!=null && reference.Source.SameFile(source) && reference.Processing==processing && reference.RawDetail==rawDetail && reference.InputProfile==inputProfile && reference.Geometry==geometry && reference.Lens==lens && reference.Edge==edge && reference.HDR==hdr && reference.X3fMode==x3fMode && reference.HDRCamera==hdrCamera;
     internal static HDRCameraDevelopmentSettings? HDRCameraSettings(HDRSettings? settings)
     {
         var camera = settings?.CameraSettings;
@@ -13,7 +13,7 @@ internal static class NeutralReference
     }
     internal static Adjustments Settings(string path,Adjustments committed)
     {
-        var result = PhotoInput.PrepareInputSettings(path, new Adjustments { Lens = committed.Lens, Processing = committed.Processing, X3fMode = committed.X3fMode });
+        var result = PhotoInput.PrepareInputSettings(path, new Adjustments { Lens = committed.Lens, Processing = committed.Processing, RawDetail = committed.RawDetail, InputProfile = committed.InputProfile, X3fMode = committed.X3fMode });
         if (committed.HDR is { } hdr)
         {
             result.HDR = hdr.Reset() with { Mode = hdr.Mode,
@@ -27,19 +27,37 @@ internal static class NeutralReference
 
 internal enum ComparisonMode { SideBySide,Wipe }
 
+internal enum ReferenceSourceKindType { FolderPhoto, ExternalImage, Snapshot }
+
+internal sealed record ReferenceSourceKind(
+    ReferenceSourceKindType Kind,
+    string? Path = null,
+    string? SnapshotId = null,
+    string? SnapshotName = null)
+{
+    internal static ReferenceSourceKind FolderPhoto(string path) => new(ReferenceSourceKindType.FolderPhoto, Path: path);
+    internal static ReferenceSourceKind ExternalImage(string path) => new(ReferenceSourceKindType.ExternalImage, Path: path);
+    internal static ReferenceSourceKind Snapshot(string id, string name) => new(ReferenceSourceKindType.Snapshot, SnapshotId: id, SnapshotName: name);
+}
+
 internal sealed class EditorViewState
 {
     internal bool Enabled { get; private set; }
     internal ComparisonMode PreferredMode { get; private set; }=ComparisonMode.SideBySide;
     internal bool HoldingBefore { get; private set; }
     internal bool PhotoMargin { get; set; }
-    internal bool NeedsReference=>Enabled || HoldingBefore;
-    internal void Toggle(){Enabled=!Enabled;HoldingBefore=false;}
+    internal ReferenceSourceKind? ReferenceSource { get; private set; }
+    internal bool IsReferenceActive => Enabled && ReferenceSource != null;
+    internal bool NeedsReference=>Enabled && ReferenceSource == null || HoldingBefore;
+    internal void Toggle(){Enabled=!Enabled;HoldingBefore=false;if(!Enabled)ReferenceSource=null;}
     internal void Select(ComparisonMode mode){PreferredMode=mode;Enabled=true;HoldingBefore=false;}
-    internal void SetEnabled(bool value){Enabled=value;HoldingBefore=false;}
+    internal void SelectBeforeAfter(ComparisonMode? mode = null){ReferenceSource=null;if(mode is { } m)PreferredMode=m;Enabled=true;HoldingBefore=false;}
+    internal void SelectReference(ReferenceSourceKind source,ComparisonMode? mode = null){ReferenceSource=source ?? throw new ArgumentNullException(nameof(source));if(mode is { } m)PreferredMode=m;Enabled=true;HoldingBefore=false;}
+    internal void ClearReference(){ReferenceSource=null;}
+    internal void SetEnabled(bool value){Enabled=value;HoldingBefore=false;if(!value)ReferenceSource=null;}
     internal bool BeginHold(bool draft){if(Enabled || draft)return false;HoldingBefore=true;return true;}
     internal void EndHold()=>HoldingBefore=false;
-    internal void SourceChanged(){Enabled=false;HoldingBefore=false;}
+    internal void SourceChanged(){Enabled=false;HoldingBefore=false;ReferenceSource=null;}
 }
 
 internal readonly record struct ViewRectangle(double X,double Y,double Width,double Height);
@@ -85,4 +103,4 @@ internal static class PhotoViewProjection
 }
 
 internal sealed record NeutralReferenceKey(OriginalIdentity Source,bool Raster,ProcessingIdentity Processing,
-    GeometrySettings Geometry,LensSettings Lens,int Edge,bool HDR=false,X3fMode X3fMode=X3fMode.Normal,HDRCameraDevelopmentSettings? HDRCamera=null);
+    GeometrySettings Geometry,LensSettings Lens,int Edge,bool HDR=false,X3fMode X3fMode=X3fMode.Normal,HDRCameraDevelopmentSettings? HDRCamera=null,bool RawDetail=true,CameraInputProfileSettings? InputProfile=null);

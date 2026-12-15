@@ -469,7 +469,7 @@ final class EditRecordPersistenceTests: XCTestCase {
         var settings = sampleMacAdjustmentsFull()
         settings.hdrCameraAIEnabled = true
         let snapshot = MacPhotoEditState(settings: settings, filmID: "velvia")
-        let context = MacEditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "")
+        let context = MacEditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "", analogAvailable: true)
         guard case .candidate(let resetCandidate) = MacEditorAdjustmentRules.prepareReset(scope: .all, snapshot: snapshot, context: context) else {
             XCTFail("Expected reset candidate")
             return
@@ -1031,16 +1031,52 @@ final class EditRecordPersistenceTests: XCTestCase {
             let path = "/tmp/parity-sample.\(ext)"
             let url = URL(fileURLWithPath: path)
             XCTAssertTrue(PhotoInputClassification.isRasterInput(url), "\(ext) should be classified as raster")
-            XCTAssertNil(MacEditPersistence.editedRevision(for: sensorState, atPath: path),
+            XCTAssertNil(MacEditPersistence.editedRevision(for: sensorState, atPath: path, analogAvailable: true),
                          "Neutral .sensor state should be unedited for \(ext)")
-            XCTAssertNotNil(MacEditPersistence.editedRevision(for: modifiedState, atPath: path),
+            XCTAssertNotNil(MacEditPersistence.editedRevision(for: modifiedState, atPath: path, analogAvailable: true),
                             "Exposure-modified state should have editedRevision for \(ext)")
         }
 
         let rawPath = "/tmp/parity-sample.arw"
         XCTAssertFalse(PhotoInputClassification.isRasterInput(URL(fileURLWithPath: rawPath)))
-        XCTAssertNotNil(MacEditPersistence.editedRevision(for: sensorState, atPath: rawPath),
+        XCTAssertNotNil(MacEditPersistence.editedRevision(for: sensorState, atPath: rawPath, analogAvailable: true),
                         "RAW .sensor state differs from default .preview")
+    }
+
+    // 存储层广播的已编辑版本表要跟随 App 启动时写入的 Analog 开关：没有引擎时只含 Analog 的记录不算已编辑。
+    func testEditedRevisionBroadcastFollowsAnalogAvailability() throws {
+        let original = MacEditPersistence.analogAvailable
+        defer { MacEditPersistence.analogAvailable = original }
+        var settings = Adjustments()
+        var diffusion = OpticalDiffusionSettings(); diffusion.enabled = true; diffusion.intensity = 1.25
+        settings.opticalDiffusionSettings = diffusion
+        let analogOnly = MacPhotoEditState(settings: settings, filmID: "")
+
+        for available in [false, true] {
+            MacEditPersistence.analogAvailable = available
+            let dir = temporaryRoot.appendingPathComponent("analog-availability-\(available)", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let photo = try makeTempFile(named: "analog-only-\(available).ARW")
+            let path = try OriginalFileIdentity(photo).path
+            let store = try MacEditPersistence(directory: dir)
+
+            var broadcast: [String: String]?
+            let token = NotificationCenter.default.addObserver(
+                forName: MacEditPersistence.didChangeRecordsNotification, object: nil, queue: nil
+            ) { note in
+                guard note.userInfo?[MacEditPersistence.directoryPathUserInfoKey] as? String == store.canonicalDirectoryPath else { return }
+                broadcast = note.userInfo?[MacEditPersistence.editedRevisionsUserInfoKey] as? [String: String]
+            }
+            defer { NotificationCenter.default.removeObserver(token) }
+
+            try store.save(photo, state: analogOnly)
+            let revisions = try XCTUnwrap(broadcast, "save must broadcast the edited revisions (analogAvailable=\(available))")
+            if available {
+                XCTAssertNotNil(revisions[path], "Analog-only record counts as edited when the engine is registered")
+            } else {
+                XCTAssertNil(revisions[path], "Analog-only record must not count as edited without the engine")
+            }
+        }
     }
 
     func testScanPathsReferencingFilmsReportsCorruptRecordsAndUnreadableRegistryWithoutDeletion() throws {

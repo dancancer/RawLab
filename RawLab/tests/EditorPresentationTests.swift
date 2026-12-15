@@ -179,7 +179,7 @@ struct EditorPresentationTests {
         settings.effectSettings.grainSize = 60
         AdjustmentKind.grain.reset(in: &settings)
         check(settings.effectSettings == PhotoEffectsSettings(), "Grain group reset restores all defaults")
-        let opticsContext = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview)
+        let opticsContext = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, analogAvailable: true)
         var opticsSettings = Adjustments()
         check(!EditorAdjustmentRules.isModified(.tool(.adjustment(.grain)), snapshot: PhotoEditState(settings: opticsSettings), context: opticsContext) &&
               !EditorAdjustmentRules.isModified(.tool(.halation), snapshot: PhotoEditState(settings: opticsSettings), context: opticsContext) &&

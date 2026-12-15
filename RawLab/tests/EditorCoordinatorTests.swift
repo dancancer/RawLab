@@ -32,6 +32,7 @@ final class RawEditorViewModel {
     var persistedEditorSettings: PersistedEditorSettings?
     var editSaveState: EditSaveState = .idle
     var pendingSettings: RawSettings?
+    var adjustmentAnalogAvailable = true
 
     func cancelQueuedSettingsSave() { pendingSettings = nil }
     func persistEditCandidate(_ candidate: PhotoEditState, source: EditorEditSource) -> Bool { true }
@@ -58,6 +59,8 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var isRawSource = true
     var isRasterSource = false
     var isX3fSource = false
+    var rawSourceSupportsDetail = true
+    var isCameraRawHDR = false
     var sourceIdentity: PhotoIdentity? = PhotoIdentity(resourceIdentifier: "coord-test-photo", contentIdentifier: "coord-bytes")
     var statusMessage: String?
     var cameraWhiteBalance: (temperature: Double, tint: Double, isCalibrated: Bool)? = (5500, 0, true)
@@ -144,7 +147,7 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
         let source = EditorEditSource(file: .externallyManaged(URL(fileURLWithPath: "/tmp/coord.arw")), identity: sourceIdentity, revision: sourceRevision)
         let committed = PhotoEditState(settings: settings, updatedAt: Date(timeIntervalSince1970: 0))
         let context = EditorAdjustmentContext(isRaw: isRawSource, defaultExposureMode: RawSettings.default.exposureMode,
-                                              cameraTemperature: cameraWhiteBalance?.temperature, cameraTint: cameraWhiteBalance?.tint)
+                                              cameraTemperature: cameraWhiteBalance?.temperature, cameraTint: cameraWhiteBalance?.tint, analogAvailable: true)
         let snap = EditorEditSnapshot(source: source, editRevision: revision, committed: committed, draft: draft,
                                       context: context, whiteBalance: nil)
         return PreparedEditorDraft(original: snap, candidate: committed.replacing(settings: projected, preservingFilmID: committed.filmID))
@@ -181,7 +184,7 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
         }
         let snapshot = PhotoEditState(settings: draft.isActive ? draft.projecting(on: settings) : settings, updatedAt: Date(timeIntervalSince1970: 0))
         let context = EditorAdjustmentContext(isRaw: isRawSource, defaultExposureMode: RawSettings.default.exposureMode,
-                                              cameraTemperature: cameraWhiteBalance?.temperature, cameraTint: cameraWhiteBalance?.tint)
+                                              cameraTemperature: cameraWhiteBalance?.temperature, cameraTint: cameraWhiteBalance?.tint, analogAvailable: true)
         switch EditorAdjustmentRules.prepareReset(scope, snapshot: snapshot, context: context) {
         case .unchanged: return .unchanged
         case .blocked(let reason): return .blocked(.adjustment(reason))
@@ -281,6 +284,8 @@ struct EditorCoordinatorTests {
         testWBProbeAvailability()
         testObservableSliceIsolationAndLifetime()
         testLocalMasksAndSpotHealWorkspaces()
+        testProcessingVersionPickerAndRawDetailToggle()
+        testCameraInputProfileControls()
         print("PASS: all EditorCoordinator unit tests passed")
     }
 
@@ -609,6 +614,13 @@ struct EditorCoordinatorTests {
               coordinator.singleExportFormat == .renderedDNG && abs(coordinator.settings.contrast - 1.2) < 0.0001,
               "requestSingleExport commits active draft and opens export size sheet")
 
+        coordinator.showingExportSize = false
+        coordinator.exportTiffCompression = .lzw
+        coordinator.exportColorSpace = .displayP3
+        coordinator.requestSingleExport(.tiff)
+        check(coordinator.showingExportSize && coordinator.singleExportFormat == .tiff &&
+              coordinator.exportTiffCompression == .lzw && coordinator.exportColorSpace == .displayP3,
+              "requestSingleExport remembers tiffCompression and exportColorSpace across single exports")
         coordinator.showingExportSize = false
         coordinator.openBatchSelection()
         check(coordinator.showingBatchSelection && backend.appendedBatchSelectionCount == 1,
@@ -1157,7 +1169,7 @@ struct EditorCoordinatorTests {
         coordinator.selectEditorTool(.film)
         var detachToFilm = coordinator.workingSettings
         let resetCtx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: RawSettings.default.exposureMode,
-                                               cameraTemperature: 5500, cameraTint: 0)
+                                               cameraTemperature: 5500, cameraTint: 0, analogAvailable: true)
         check(detachToFilm.clearMasterRecipe(context: resetCtx) == nil,
               "clearMasterRecipe succeeds for v5 recipe at strength=0.5")
         detachToFilm.lutID = "builtin:provia"
@@ -1171,5 +1183,228 @@ struct EditorCoordinatorTests {
               abs(coordinator.settings.effectSettings.grainAmount - expectedScaledGrain) < 1e-6 &&
               coordinator.settings.effectSettings.vignetteAmount == -22,
               "Detaching v5 recipe at strength=0.5 inside .film draft preserves materialized calibration, selectiveColor, filmOptics, grain, and untouched vignette")
+    }
+
+    static func testProcessingVersionPickerAndRawDetailToggle() {
+        let backend = MockCoordinatorBackend()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("coord-proc-v4-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let coordinator = EditorCoordinator(backend: backend, draftStoreProvider: { EditorToolDraftStore(directory: tempDir) })
+
+        // 1. Fresh v4 RAW shows enabled processing version picker and enabled RAW detail toggle
+        backend.isRawSource = true
+        backend.isRasterSource = false
+        backend.isX3fSource = false
+        backend.rawSourceSupportsDetail = false
+        coordinator.settings = RawSettings.default
+        check(coordinator.showsProcessingVersionPicker && !coordinator.showsRawDetailToggle && !coordinator.canToggleRawDetail,
+              "Unsupported CFA (ProRAW / LinearRaw) hides and disables RAW detail toggle")
+        coordinator.setRawDetail(false)
+        check(coordinator.settings.rawDetail, "Hidden RAW detail toggle ignores setRawDetail(false)")
+        backend.rawSourceSupportsDetail = true
+        check(coordinator.settings.processing == .v4 && coordinator.settings.rawDetail,
+              "Fresh RAW defaults to processing v4 with RAW detail on")
+        check(coordinator.showsProcessingVersionPicker && coordinator.canChangeProcessingVersion,
+              "v4 RAW shows enabled processing version picker")
+        check(coordinator.showsRawDetailToggle && coordinator.canToggleRawDetail,
+              "v4 RAW shows enabled RAW detail toggle")
+
+        // 2. Turning RAW detail off mutates settings and dispatches save + final preview via handleSettingsChange
+        backend.savedSettingsHistory.removeAll()
+        backend.previewUpdates.removeAll()
+        coordinator.setRawDetail(false)
+        check(!coordinator.settings.rawDetail, "setRawDetail(false) turns RAW detail off")
+        coordinator.handleSettingsChange(coordinator.settings)
+        check(backend.savedSettingsHistory.last?.rawDetail == false &&
+              backend.previewUpdates.last?.quality == .final &&
+              backend.previewUpdates.last?.settings.rawDetail == false,
+              "handleSettingsChange saves RAW detail off and requests final preview")
+
+        // 3. AI denoise keeps toggle visible but disabled and ignores mutations
+        coordinator.settings.aiDenoiseEnabled = true
+        check(coordinator.showsRawDetailToggle && !coordinator.canToggleRawDetail,
+              "AI denoise keeps RAW detail toggle visible but disabled")
+        coordinator.setRawDetail(true)
+        check(!coordinator.settings.rawDetail, "Disabled RAW detail toggle ignores setRawDetail(true)")
+        coordinator.settings.aiDenoiseEnabled = false
+
+        // 4. Draft lock & busy lock disable both picker and toggle (Review Focus 5)
+        coordinator.selectEditorTool(.geometry)
+        check(coordinator.isEditorDraftActive &&
+              !coordinator.canChangeProcessingVersion &&
+              !coordinator.canToggleRawDetail,
+              "Active geometry draft disables processing version picker and RAW detail toggle")
+        coordinator.selectProcessingVersion(.v3)
+        coordinator.setRawDetail(true)
+        check(coordinator.settings.processing == .v4 && !coordinator.settings.rawDetail,
+              "Processing picker and RAW detail toggle ignore changes while draft is active")
+        coordinator.cancelEditorDraft()
+
+        backend.isBusy = true
+        check(!coordinator.canChangeProcessingVersion && !coordinator.canToggleRawDetail,
+              "Busy editor disables processing version picker and RAW detail toggle")
+        coordinator.selectProcessingVersion(.v3)
+        coordinator.setRawDetail(true)
+        check(coordinator.settings.processing == .v4 && !coordinator.settings.rawDetail,
+              "Processing picker and RAW detail toggle ignore changes while editor is busy")
+        backend.isBusy = false
+
+        // 5. Switching v4 + detail off -> v3 resets rawDetail to on in the same mutation and hides toggle
+        backend.savedSettingsHistory.removeAll()
+        backend.previewUpdates.removeAll()
+        coordinator.selectProcessingVersion(.v3)
+        check(coordinator.settings.processing == .v3 && coordinator.settings.rawDetail,
+              "Switching v4+off to v3 resets rawDetail to on in the same mutation")
+        check(coordinator.showsProcessingVersionPicker && !coordinator.showsRawDetailToggle,
+              "v3 keeps processing picker visible and hides RAW detail toggle")
+        coordinator.handleSettingsChange(coordinator.settings)
+        check(backend.savedSettingsHistory.last?.processing == .v3 &&
+              backend.savedSettingsHistory.last?.rawDetail == true &&
+              backend.previewUpdates.last?.quality == .final,
+              "Switching to v3 saves v3+detail-on and requests final preview")
+
+        // 6. Visibility exclusions (Review Focus 3): v1, v2, HDR editing, X3F (normal & legacy), raster
+        coordinator.selectProcessingVersion(.legacy)
+        check(coordinator.showsProcessingVersionPicker && !coordinator.showsRawDetailToggle,
+              "v1 hides RAW detail toggle")
+        coordinator.selectProcessingVersion(.c5)
+        check(coordinator.showsProcessingVersionPicker && !coordinator.showsRawDetailToggle,
+              "v2 hides RAW detail toggle")
+
+        coordinator.selectProcessingVersion(.v4)
+        coordinator.settings.hdr = HDRSettings()
+        coordinator.settings.hdr?.mode = .hdr
+        backend.isCameraRawHDR = false
+        check(!coordinator.showsProcessingVersionPicker && !coordinator.canChangeProcessingVersion &&
+              !coordinator.showsRawDetailToggle,
+              "Non-Camera-RAW HDR editing hides processing version picker and RAW detail toggle")
+        coordinator.selectProcessingVersion(.v3)
+        check(coordinator.settings.processing == .v4, "Hidden picker during non-Camera-RAW HDR editing ignores changes")
+
+        backend.isCameraRawHDR = true
+        backend.rawSourceSupportsDetail = true
+        check(coordinator.showsProcessingVersionPicker && coordinator.canChangeProcessingVersion &&
+              coordinator.showsRawDetailToggle && coordinator.canToggleRawDetail,
+              "Camera RAW HDR v4 shows enabled processing version picker and RAW detail toggle")
+        coordinator.settings.hdrCameraAIEnabled = true
+        check(coordinator.showsRawDetailToggle && !coordinator.canToggleRawDetail,
+              "Camera RAW HDR AI denoise keeps RAW detail toggle visible but disabled")
+        coordinator.settings.hdrCameraAIEnabled = false
+        coordinator.selectProcessingVersion(.v3)
+        check(coordinator.settings.processing == .v3 && coordinator.showsProcessingVersionPicker &&
+              !coordinator.showsRawDetailToggle,
+              "Camera RAW HDR v3 keeps processing picker visible and hides RAW detail toggle")
+        coordinator.selectProcessingVersion(.v4)
+        backend.isCameraRawHDR = false
+        coordinator.settings.hdr = nil
+
+        backend.isX3fSource = true
+        coordinator.settings.x3fMode = .normal
+        check(coordinator.showsProcessingVersionPicker && !coordinator.showsRawDetailToggle,
+              "Normal-mode X3F keeps version picker visible and hides RAW detail toggle")
+        coordinator.setRawDetail(false)
+        check(coordinator.settings.rawDetail, "Normal-mode X3F ignores setRawDetail(false)")
+        coordinator.settings.x3fMode = .legacy
+        check(coordinator.showsProcessingVersionPicker && !coordinator.showsRawDetailToggle,
+              "Legacy-mode X3F keeps version picker visible and hides RAW detail toggle")
+        coordinator.setRawDetail(false)
+        check(coordinator.settings.rawDetail, "Legacy-mode X3F ignores setRawDetail(false)")
+        backend.isX3fSource = false
+
+        backend.isRawSource = false
+        backend.isRasterSource = true
+        check(!coordinator.showsProcessingVersionPicker && !coordinator.canChangeProcessingVersion &&
+              !coordinator.showsRawDetailToggle,
+              "Raster photo hides processing version picker and RAW detail toggle")
+        coordinator.selectProcessingVersion(.v3)
+        check(coordinator.settings.processing == .v4, "Raster photo ignores selectProcessingVersion(.v3)")
+    }
+
+    static func testCameraInputProfileControls() {
+        let backend = MockCoordinatorBackend()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("coord-input-profile-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let coordinator = EditorCoordinator(backend: backend, draftStoreProvider: { EditorToolDraftStore(directory: tempDir) })
+
+        backend.isRawSource = true
+        backend.isRasterSource = false
+        backend.isX3fSource = false
+        backend.rawSourceSupportsDetail = true
+        coordinator.settings = RawSettings.default
+        check(coordinator.showsCameraInputProfileControls && coordinator.canEditCameraInputProfile,
+              "v4 SDR RAW with supported CFA shows and enables camera input profile controls")
+
+        let dcp = CameraInputProfileSettings(
+            source: .dcpFile,
+            sha256: String(repeating: "a", count: 64),
+            profileName: "iOS Test DCP",
+            uniqueCameraModel: "Sony ILCE-7M4",
+            hueSatMap: true,
+            lookTable: true,
+            toneCurve: false
+        )
+        coordinator.applyCameraInputProfile(dcp)
+        check(coordinator.settings.inputProfile == dcp, "applyCameraInputProfile sets inputProfile on settings")
+
+        coordinator.setInputProfileHueSatMap(false)
+        coordinator.setInputProfileLookTable(false)
+        coordinator.setInputProfileToneCurve(true)
+        check(coordinator.settings.inputProfile?.hueSatMap == false &&
+              coordinator.settings.inputProfile?.lookTable == false &&
+              coordinator.settings.inputProfile?.toneCurve == true,
+              "inputProfile toggle mutations update sub-flags")
+
+        // Reset All preserves inputProfile as processing identity
+        coordinator.settings.exposure = 1.2
+        let resetPrep = EditorAdjustmentRules.prepareReset(
+            .all,
+            snapshot: PhotoEditState(settings: coordinator.settings),
+            context: .init(isRaw: true, defaultExposureMode: RawSettings.default.exposureMode, analogAvailable: true)
+        )
+        if case .candidate(let candidate, _) = resetPrep {
+            check(candidate.settings.exposure == 0 && candidate.settings.inputProfile == coordinator.settings.inputProfile,
+                  "Reset All preserves camera input profile identity")
+        } else {
+            check(false, "Reset All must produce candidate preserving camera input profile identity")
+        }
+
+        // Locked while busy or draft active
+        backend.isBusy = true
+        check(coordinator.showsCameraInputProfileControls && !coordinator.canEditCameraInputProfile,
+              "Busy editor keeps input profile controls visible but disabled")
+        coordinator.selectEmbeddedMatrixInputProfile()
+        check(coordinator.settings.inputProfile != nil, "Disabled input profile ignores selectEmbeddedMatrixInputProfile")
+        backend.isBusy = false
+
+        // Embedded matrix clears inputProfile
+        coordinator.selectEmbeddedMatrixInputProfile()
+        check(coordinator.settings.inputProfile == nil, "selectEmbeddedMatrixInputProfile clears inputProfile")
+
+        // Switching v4 -> v3 clears inputProfile and hides controls
+        coordinator.applyCameraInputProfile(dcp)
+        coordinator.selectProcessingVersion(.v3)
+        check(coordinator.settings.inputProfile == nil && !coordinator.showsCameraInputProfileControls,
+              "Switching v4 to v3 clears inputProfile and hides camera input profile controls")
+        coordinator.selectProcessingVersion(.v4)
+
+        // Exclusions: HDR, X3F, raster, unsupported CFA
+        coordinator.settings.hdr = HDRSettings()
+        coordinator.settings.hdr?.mode = .hdr
+        check(!coordinator.showsCameraInputProfileControls && !coordinator.canEditCameraInputProfile,
+              "HDR editing hides camera input profile controls")
+        coordinator.settings.hdr = nil
+
+        backend.isX3fSource = true
+        check(!coordinator.showsCameraInputProfileControls, "X3F hides camera input profile controls")
+        backend.isX3fSource = false
+
+        backend.rawSourceSupportsDetail = false
+        check(!coordinator.showsCameraInputProfileControls, "Unsupported CFA hides camera input profile controls")
+        backend.rawSourceSupportsDetail = true
+
+        backend.isRawSource = false
+        backend.isRasterSource = true
+        check(!coordinator.showsCameraInputProfileControls, "Raster photo hides camera input profile controls")
+        print("PASS: iOS EditorCoordinator camera input profile controls, visibility, locking, and lifecycle")
     }
 }

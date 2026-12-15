@@ -240,6 +240,8 @@
           "light.highlights": 0,
           "light.s_curve": 0,
           "light.shadows": 0,
+          "looks.film_emulsion": null,
+          "looks.optical_diffusion": null,
           "looks.reference": {
             "id": null,
             "kind": "neutral"
@@ -682,6 +684,8 @@
           "light.highlights": 0,
           "light.s_curve": 0,
           "light.shadows": 0,
+          "looks.film_emulsion": null,
+          "looks.optical_diffusion": null,
           "looks.reference": {
             "id": null,
             "kind": "neutral"
@@ -1846,6 +1850,8 @@
           "light.highlights": 0,
           "light.s_curve": 0,
           "light.shadows": 0,
+          "looks.film_emulsion": null,
+          "looks.optical_diffusion": null,
           "looks.reference": {
             "id": null,
             "kind": "neutral"

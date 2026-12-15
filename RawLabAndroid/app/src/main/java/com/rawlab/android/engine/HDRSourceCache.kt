@@ -19,7 +19,8 @@ internal class HDRSourceLease(val image: NativeHDRImage, private val release: ()
 internal object HDRSourceCache {
     private const val BUDGET=128L*1024*1024
     private class Entry(val path: String, val fingerprint: ByteArray, val cameraStamp: HDRSourceInfo.CameraStamp?,
-        val edge: Int, val camera: HDRCameraDevelopmentSettings?, val lensDatabase: File?, val image: NativeHDRImage) {
+        val edge: Int, val camera: HDRCameraDevelopmentSettings?, val lensDatabase: File?,
+        val rawDetail: Boolean, val image: NativeHDRImage) {
         val bytes=image.width.toLong()*image.height*24
         var users=0
         var retained=false
@@ -29,11 +30,13 @@ internal object HDRSourceCache {
     private val cleanup=CoroutineScope(SupervisorJob()+Dispatchers.Default)
     @Synchronized fun acquire(file: File, info: HDRSourceInfo, edge: Int,
         camera: HDRCameraDevelopmentSettings? = null, lensDatabase: File? = null,
+        rawDetail: Boolean = true,
         decoder: (() -> NativeHDRImage)? = null): HDRSourceLease {
         require(edge>0)
         info.cameraStamp?.let { expected ->
             require(expected == HDRSourceInfo.CameraStamp(file.length(), file.lastModified())) { "HDR source changed" }
         }
+        val effectiveRawDetail = if (info.isCameraRaw && !info.isProRAW && info.cameraProcessingVersion == 4) rawDetail else true
         val path=file.canonicalPath
         val iterator=entries.iterator()
         while(iterator.hasNext()) {
@@ -43,10 +46,11 @@ internal object HDRSourceCache {
                 entry.cameraStamp == info.cameraStamp else entry.fingerprint.contentEquals(info.fingerprint)
             if(!sameSource) {iterator.remove();detach(entry);continue}
             if(entry.edge<edge || entry.camera!=camera || entry.lensDatabase!=lensDatabase ||
+                entry.rawDetail!=effectiveRawDetail ||
                 entry.image.sourceInfo.cameraProcessingVersion!=info.cameraProcessingVersion)continue
             iterator.remove();entries.addFirst(entry);return lease(entry)
         }
-        val entry=Entry(path, info.fingerprint.copyOf(), info.cameraStamp, edge, camera, lensDatabase,
+        val entry=Entry(path, info.fingerprint.copyOf(), info.cameraStamp, edge, camera, lensDatabase, effectiveRawDetail,
             decoder?.invoke() ?: NativeHDRBridge.decode(file,info,edge))
         if(entry.bytes<=BUDGET) {
             while(bytes+entry.bytes>BUDGET && entries.isNotEmpty())detach(entries.removeLast())

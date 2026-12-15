@@ -48,6 +48,10 @@ internal object StructuredSettingsCodec {
                 .put("perspectiveVertical", perspectiveVertical) })
             .put("processing", JSONObject().put("family", s.processing.family).put("version", s.processing.version)
                 .put("quality", s.processing.quality))
+        if (s.processing.version == 4 && !s.rawDetail) value.put("rawDetail", false)
+        if (s.processing.version == 4 && s.inputProfile != null && s.inputProfile.isValid) {
+            value.put("inputProfile", inputProfileJSON(s.inputProfile))
+        }
         s.hdr?.let { value.put("hdr", hdrJSON(it)) }
         s.sdrSnapshot?.let { value.put("sdrSnapshot", it) }
         s.proRAWDecodeVersion?.let { value.put("proRAWDecodeVersion", it) }
@@ -81,6 +85,8 @@ internal object StructuredSettingsCodec {
                 .put("halationRadius", halationRadius).put("halationHue", halationHue)
                 .put("bloomAmount", bloomAmount).put("bloomThreshold", bloomThreshold).put("bloomRadius", bloomRadius)
         })
+        s.opticalDiffusionJson?.let { value.put("opticalDiffusion", JSONObject(it)) }
+        s.filmEmulsionJson?.let { value.put("filmEmulsion", JSONObject(it)) }
         if (!s.localMasks.isDefault) value.put("localMasks", LocalMaskSpotHealJson.encodeLocalMasksJson(s.localMasks))
         if (!s.spotHeal.isDefault) value.put("spotHeal", LocalMaskSpotHealJson.encodeSpotHealJson(s.spotHeal))
         return "v3:" + JSONObject().put("format", format).put("version", 3).put("settings", value).toString()
@@ -93,13 +99,14 @@ internal object StructuredSettingsCodec {
             else -> throw IllegalArgumentException("Unsupported settings encoding")
         }
         val json = encoded.removePrefix("v$version:")
-        val root = parseStrictJSONObject(json, setOf("version", "masterRecipeSettingsVersion", "exposureMode", "displayChromaDenoise", "quarterTurns", "proRAWDecodeVersion"))
+        val root = parseStrictJSONObject(json, setOf("version", "masterRecipeSettingsVersion", "exposureMode", "displayChromaDenoise", "quarterTurns", "proRAWDecodeVersion", "dngProfileIndex"))
             .keysExactly("format", "version", "settings")
         require(root.string("format") == format && root.integer("version") == version) { "Unsupported settings format" }
         val s = root.getJSONObject("settings").keysWithOptional(
             setOf("colorGrading", "curve", "atmosphere", "masterRecipeSettingsVersion", "hdr", "sdrSnapshot", "x3fMode", "proRAWDecodeVersion",
+                "rawDetail", "inputProfile",
                 "cameraCalibration", "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics",
-                "localMasks", "spotHeal"),
+                "opticalDiffusion", "filmEmulsion", "localMasks", "spotHeal"),
             "film", "strength", "exposure", "exposureMode", "highlights",
             "shadows", "contrast", "toneCurve", "saturation", "sharpening", "customWb", "temperature", "tint",
             "recipeID", "displayChromaDenoise", "hsl", "tone", "denoise", "effects", "lens", "geometry", "processing")
@@ -116,6 +123,13 @@ internal object StructuredSettingsCodec {
         val geometry = s.getJSONObject("geometry").keysExactly("cropX", "cropY", "cropWidth", "cropHeight", "quarterTurns",
             "flipHorizontal", "flipVertical", "straightenDegrees", "perspectiveHorizontal", "perspectiveVertical")
         val processing = s.getJSONObject("processing").keysExactly("family", "version", "quality")
+        val decodedProcessing = ProcessingIdentity(processing.string("family"), processing.integer("version"), processing.string("quality"))
+        val decodedRawDetail = if (s.has("rawDetail")) s.boolean("rawDetail") else true
+        val effectiveRawDetail = if (decodedProcessing.version == 4) decodedRawDetail else true
+        val decodedInputProfile = if (s.has("inputProfile") && !s.isNull("inputProfile")) {
+            decodeInputProfile(s.getJSONObject("inputProfile"))
+        } else null
+        val effectiveInputProfile = if (decodedProcessing.version == 4) decodedInputProfile else null
         val hdr = if (s.has("hdr")) decodeHDR(s.getJSONObject("hdr")) else null
         val sdrSnapshot = if (s.has("sdrSnapshot")) s.string("sdrSnapshot") else null
         val hsl = s.getJSONArray("hsl")
@@ -162,11 +176,61 @@ internal object StructuredSettingsCodec {
                 geometry.number("cropHeight", 0.0..1.0), geometry.integer("quarterTurns"), geometry.boolean("flipHorizontal"),
                 geometry.boolean("flipVertical"), geometry.number("straightenDegrees", -45.0..45.0), geometry.number("perspectiveHorizontal", -1.0..1.0),
                 geometry.number("perspectiveVertical", -1.0..1.0)),
-            processing = ProcessingIdentity(processing.string("family"), processing.integer("version"), processing.string("quality")),
+            processing = decodedProcessing,
+            rawDetail = effectiveRawDetail,
+            inputProfile = effectiveInputProfile,
             hdr = hdr, sdrSnapshot = sdrSnapshot,
-            proRAWDecodeVersion = if (s.has("proRAWDecodeVersion")) s.integer("proRAWDecodeVersion") else null,
+            proRAWDecodeVersion = if (s.has("proRAWDecodeVersion") && !s.isNull("proRAWDecodeVersion")) s.integer("proRAWDecodeVersion") else null,
+            opticalDiffusionJson = optionalAnalogObjectJson(s, "opticalDiffusion"),
+            filmEmulsionJson = optionalAnalogObjectJson(s, "filmEmulsion"),
             localMasks = if (s.has("localMasks")) LocalMaskSpotHealJson.decodeLocalMasksJson(s.getJSONObject("localMasks")) else LocalMaskStackSettings(),
             spotHeal = if (s.has("spotHeal")) LocalMaskSpotHealJson.decodeSpotHealJson(s.getJSONObject("spotHeal")) else SpotHealSettings())
+    }
+
+    private fun optionalAnalogObjectJson(s: JSONObject, key: String): String? {
+        if (!s.has(key) || s.isNull(key)) return null
+        val value = s.get(key)
+        require(value is JSONObject) { "$key must be a JSON object" }
+        return value.toString()
+    }
+
+    private fun inputProfileJSON(profile: CameraInputProfileSettings): JSONObject = JSONObject().apply {
+        put("source", profile.source.wireValue)
+        profile.sha256?.takeIf { it.isNotEmpty() }?.let { put("sha256", it) }
+        profile.dngProfileIndex?.let { put("dngProfileIndex", it) }
+        profile.profileName?.takeIf { it.isNotEmpty() }?.let { put("profileName", it) }
+        profile.uniqueCameraModel?.takeIf { it.isNotEmpty() }?.let { put("uniqueCameraModel", it) }
+        put("hueSatMap", profile.hueSatMap)
+        put("lookTable", profile.lookTable)
+        put("toneCurve", profile.toneCurve)
+    }
+
+    private fun decodeInputProfile(raw: JSONObject): CameraInputProfileSettings {
+        val obj = raw.keysWithOptional(
+            setOf("sha256", "dngProfileIndex", "profileName", "uniqueCameraModel", "hueSatMap", "lookTable", "toneCurve"),
+            "source",
+        )
+        val source = CameraInputProfileSource.fromWireValue(obj.string("source"))
+            ?: throw IllegalArgumentException("Unsupported inputProfile.source")
+        val sha256 = if (obj.has("sha256") && !obj.isNull("sha256")) obj.string("sha256") else null
+        val dngProfileIndex = if (obj.has("dngProfileIndex") && !obj.isNull("dngProfileIndex")) obj.integer("dngProfileIndex") else null
+        val profileName = if (obj.has("profileName") && !obj.isNull("profileName")) obj.string("profileName") else null
+        val uniqueCameraModel = if (obj.has("uniqueCameraModel") && !obj.isNull("uniqueCameraModel")) obj.string("uniqueCameraModel") else null
+        val hueSatMap = if (obj.has("hueSatMap")) obj.boolean("hueSatMap") else true
+        val lookTable = if (obj.has("lookTable")) obj.boolean("lookTable") else true
+        val toneCurve = if (obj.has("toneCurve")) obj.boolean("toneCurve") else false
+        val decoded = CameraInputProfileSettings(
+            source = source,
+            sha256 = sha256,
+            dngProfileIndex = dngProfileIndex,
+            profileName = profileName,
+            uniqueCameraModel = uniqueCameraModel,
+            hueSatMap = hueSatMap,
+            lookTable = lookTable,
+            toneCurve = toneCurve,
+        )
+        require(decoded.isValid) { "Invalid inputProfile settings" }
+        return decoded
     }
 
     private fun hdrJSON(value: HDRSettings): JSONObject = JSONObject()

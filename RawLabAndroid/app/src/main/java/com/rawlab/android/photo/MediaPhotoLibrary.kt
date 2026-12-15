@@ -5,8 +5,12 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import com.rawlab.android.R
+import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.i18n.AppStrings
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -196,4 +200,124 @@ internal class MediaPhotoLibrary(private val context: Context) : MediaPhotoAcces
     }
     private fun collection(): Uri = if (Build.VERSION.SDK_INT >= 29)
         MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+}
+
+internal enum class AlbumMediaCollection { IMAGES, DOWNLOADS }
+
+internal interface AlbumMediaStore<U> {
+    fun queryDisplayNames(collection: AlbumMediaCollection, relativePathPrefix: String): Set<String>
+    fun insertPending(collection: AlbumMediaCollection, displayName: String, mimeType: String, relativePath: String): U?
+    fun writeFile(handle: U, source: File)
+    fun clearPending(handle: U): Boolean
+    fun delete(handle: U): Int
+}
+
+@androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+internal class ResolverAlbumMediaStore(
+    private val resolver: android.content.ContentResolver,
+) : AlbumMediaStore<Uri> {
+    private fun collectionUri(collection: AlbumMediaCollection): Uri = when (collection) {
+        AlbumMediaCollection.IMAGES -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        AlbumMediaCollection.DOWNLOADS -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
+    }
+
+    override fun queryDisplayNames(collection: AlbumMediaCollection, relativePathPrefix: String): Set<String> {
+        val names = mutableSetOf<String>()
+        resolver.query(
+            collectionUri(collection),
+            arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+            "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
+            arrayOf(relativePathPrefix),
+            null,
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                cursor.getString(0)?.let { names += it.lowercase(java.util.Locale.ROOT) }
+            }
+        }
+        return names
+    }
+
+    override fun insertPending(
+        collection: AlbumMediaCollection,
+        displayName: String,
+        mimeType: String,
+        relativePath: String,
+    ): Uri? {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        return resolver.insert(collectionUri(collection), values)
+    }
+
+    override fun writeFile(handle: Uri, source: File) {
+        val output = resolver.openOutputStream(handle) ?: throw IOException("Cannot write image")
+        output.use { to -> source.inputStream().use { it.copyTo(to) } }
+    }
+
+    override fun clearPending(handle: Uri): Boolean =
+        resolver.update(handle, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) == 1
+
+    override fun delete(handle: Uri): Int = resolver.delete(handle, null, null)
+}
+
+internal fun <U> saveAlbumToMediaStore(
+    store: AlbumMediaStore<U>,
+    file: File,
+    format: ExportFormat,
+    outputName: String? = null,
+    picturesDirectory: String = Environment.DIRECTORY_PICTURES ?: "Pictures",
+    downloadsDirectory: String = Environment.DIRECTORY_DOWNLOADS ?: "Downloads",
+    uncertainMessage: () -> String = { AppStrings.text(R.string.message_could_not_confirm_whether_the_photo_was) },
+    onCreated: (U) -> Unit = {},
+): U {
+    require(format.allowsGallery) { "${format.name} export cannot be saved to the gallery" }
+    val baseName = outputName ?: "RawLab-${System.currentTimeMillis()}${format.suffix}"
+
+    fun uniqueCandidate(existing: Set<String>): String {
+        var candidate = baseName
+        var suffix = 2
+        while (candidate.lowercase(java.util.Locale.ROOT) in existing) {
+            val stem = baseName.substringBeforeLast('.')
+            val ext = baseName.substringAfterLast('.', format.extension)
+            candidate = "$stem-${suffix++}.$ext"
+        }
+        return candidate
+    }
+
+    fun tryInsert(collection: AlbumMediaCollection, relativePath: String): U? {
+        val existing = store.queryDisplayNames(collection, "$relativePath/")
+        val candidate = uniqueCandidate(existing)
+        return store.insertPending(collection, candidate, format.mimeType, relativePath)
+    }
+
+    val picturesPath = "$picturesDirectory/RawLab"
+    val primaryHandle = try {
+        tryInsert(AlbumMediaCollection.IMAGES, picturesPath)
+    } catch (error: IllegalArgumentException) {
+        if (format == ExportFormat.TIFF) null else throw error
+    } catch (error: UnsupportedOperationException) {
+        if (format == ExportFormat.TIFF) null else throw error
+    }
+
+    val handle = primaryHandle ?: if (format == ExportFormat.TIFF) {
+        val downloadsPath = "$downloadsDirectory/RawLab"
+        tryInsert(AlbumMediaCollection.DOWNLOADS, downloadsPath)
+    } else {
+        null
+    } ?: throw IOException("Cannot create image")
+
+    try {
+        onCreated(handle)
+        store.writeFile(handle, file)
+        if (!store.clearPending(handle)) throw IOException("Cannot publish image")
+        return handle
+    } catch (error: Throwable) {
+        if (runCatching { store.delete(handle) }.getOrDefault(0) != 1) {
+            throw BatchPublicationUncertain(uncertainMessage(), error)
+        }
+        throw error
+    }
 }

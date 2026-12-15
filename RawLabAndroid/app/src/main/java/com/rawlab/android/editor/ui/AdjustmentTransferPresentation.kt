@@ -14,6 +14,8 @@ internal val AdjustmentField.title: String get() {
     return AppStrings.text(when (this) {
         AdjustmentField.LOOK, AdjustmentField.HDR_LOOK -> R.string.transfer_field_look
         AdjustmentField.STRENGTH -> R.string.transfer_field_strength
+        AdjustmentField.OPTICAL_DIFFUSION -> R.string.analog_optical_diffusion
+        AdjustmentField.FILM_EMULSION -> R.string.analog_film_emulsion
         AdjustmentField.EXPOSURE -> R.string.transfer_field_exposure
         AdjustmentField.EXPOSURE_MODE -> R.string.transfer_field_exposure_mode
         AdjustmentField.CONTRAST -> R.string.transfer_field_contrast

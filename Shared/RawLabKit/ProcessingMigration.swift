@@ -44,7 +44,8 @@ public struct ProcessingMigrationReceipt<Snapshot: Codable & Equatable>: Codable
 
     public init(status: Status, original: Snapshot, quality: ProcessingMigrationQuality? = nil) {
         policyVersion = 1
-        targetVersion = 3
+        // 自动迁移只升到 v3；v4 只由用户在处理版本选择里手动升级。
+        targetVersion = ProcessingIdentity.v3.version
         self.status = status
         self.original = original
         self.quality = quality
@@ -62,7 +63,7 @@ public struct ProcessingMigrationReceipt<Snapshot: Codable & Equatable>: Codable
         status = try values.decode(Status.self, forKey: .status)
         original = try values.decode(Snapshot.self, forKey: .original)
         quality = try values.decodeIfPresent(ProcessingMigrationQuality.self, forKey: .quality)
-        guard policyVersion == 1, targetVersion == 3, quality?.isValid != false else {
+        guard policyVersion == 1, targetVersion == ProcessingIdentity.v3.version, quality?.isValid != false else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
                 debugDescription: "Unsupported processing migration receipt"))
         }

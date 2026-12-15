@@ -17,6 +17,7 @@ internal sealed class AppPaths
     internal string LooksDirectory => Path.Combine(Root, "Looks");
     internal string HdrLooksDirectory => Path.Combine(Root, "Looks", "HDR");
     internal string HdrCameraProfilesDirectory => Path.Combine(Root, "HDRCameraProfiles");
+    internal string CameraInputProfilesDirectory => Path.Combine(Root, "CameraInputProfiles");
     internal string UpdatesDirectory => Path.Combine(Root, "Updates");
     internal string EditedPhotoPreviewCacheDirectory => Path.Combine(Root, "Cache", "EditedPhotoPreviews");
     internal string DualDnModelDirectory => Path.Combine(Root, "AI", "DualDn");
@@ -31,6 +32,7 @@ internal sealed class AppPaths
     internal string FoldersPath => Path.Combine(Root, "folders.json");
     internal string RecentLooksPath => Path.Combine(Root, "recent-looks.json");
     internal string WorkspaceWidthsPath => Path.Combine(Root, "workspace-widths.json");
+    internal string AnalogLicensePath => Path.Combine(Root, "analog-license.dat");
     internal string UsageSettingsPath => Path.Combine(Root,
 #if RAWLAB_RUM_LOCAL
         "usage-local.json");

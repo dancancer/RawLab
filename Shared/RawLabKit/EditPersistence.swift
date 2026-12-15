@@ -96,11 +96,11 @@ internal enum EditRecordCodec {
     private static let knownStateKeys: Set<String> = ["settings", "filmID", "masterRecipeID", "updatedAt"]
     private static let knownAdjustmentKeys: Set<String> = [
         "settingsVersion", "schemaVersion", "toneCurveConfig", "colorGrading", "atmosphere", "toneControls",
-        "processing", "x3fMode", "hdr", "proRAWDecodeVersion", "exposureMode", "exposure",
+        "processing", "rawDetail", "inputProfile", "x3fMode", "hdr", "proRAWDecodeVersion", "exposureMode", "exposure",
         "temperature", "tint", "whiteBalanceMode", "asShotWhiteBalance", "strength",
         "contrast", "highlights", "shadows", "toneCurve", "saturation", "sharpening",
         "rawNoiseReduction", "chromaNoiseReduction", "waveletNoiseReduction",
-        "aiDenoiseEnabled", "aiDenoiseBlend", "hdrCameraAI", "photoEffects", "hsl",
+        "aiDenoiseEnabled", "aiDenoiseBlend", "aiDenoiseMode", "hdrCameraAI", "photoEffects", "hsl",
         "lensCorrection", "geometry", "localMasks", "spotHeal",
         "supportsRawNoiseReduction", "masterRecipeID", "masterRecipeSettingsVersion",
         "lutID", "lutStrength", "denoise", "displayChromaDenoise",
@@ -195,7 +195,7 @@ internal enum EditRecordCodec {
         }
         if let candidate {
             if isMac { try validateState(candidate, isMac: true) }
-            guard candidate.settings.processing == .current, quality.passes else { throw AdjustmentCommitError.expired }
+            guard candidate.settings.processing == .v3, quality.passes else { throw AdjustmentCommitError.expired }
             envelope.records[key] = try encodeRecord(candidate)
             if !isMac { envelope.deleted?.remove(key) }
         }
@@ -220,6 +220,48 @@ internal enum EditRecordCodec {
         receipts[key] = try encodeMigration(StoredMigration(identity: stored.identity, receipt: receipt))
         envelope.processingMigrations = receipts
         try core.writeEnvelope(&envelope)
+    }
+
+    static func encodeSnapshotCreateRequest(
+        photoKey: String,
+        rendition: EditSnapshotRendition,
+        name: String,
+        schemaVersion: Int,
+        payloadData: Data
+    ) throws -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw EditSnapshotError.emptyName }
+        guard let payloadObj = (try? JSONSerialization.jsonObject(with: payloadData)) as? [String: Any] else {
+            throw EditSnapshotError.invalidPayload("")
+        }
+        let req: [String: Any] = [
+            "photo_key": photoKey,
+            "rendition": rendition.rawValue,
+            "name": name,
+            "schema_version": schemaVersion,
+            "payload": payloadObj,
+        ]
+        let reqData = try JSONSerialization.data(withJSONObject: req, options: [.sortedKeys])
+        return String(decoding: reqData, as: UTF8.self)
+    }
+
+    static func mapSnapshotError(_ error: Error) -> Error {
+        if let snapshotError = error as? EditSnapshotError { return snapshotError }
+        guard let coreError = error as? CoreBackendError else { return error }
+        let msg = coreError.message
+        if coreError.status == 1 {
+            if msg.localizedCaseInsensitiveContains("already exists") {
+                return EditSnapshotError.duplicateName
+            }
+            if msg.localizedCaseInsensitiveContains("cannot be empty") {
+                return EditSnapshotError.emptyName
+            }
+            return EditSnapshotError.invalidPayload(msg)
+        }
+        if coreError.status == 3 {
+            return EditSnapshotError.quarantined(msg)
+        }
+        return EditSnapshotError.storeError(msg)
     }
 }
 
@@ -498,7 +540,7 @@ public final class EditPersistence: @unchecked Sendable {
                 throw AdjustmentCommitError.expired
             }
             if let candidate {
-                guard candidate.settings.processing == .current, quality.passes else { throw AdjustmentCommitError.expired }
+                guard candidate.settings.processing == .v3, quality.passes else { throw AdjustmentCommitError.expired }
             }
             let receipt = ProcessingMigrationReceipt(status: candidate == nil ? .kept : .migrated, original: original, quality: quality)
             let stored = StoredMigration(identity: expected.identity, receipt: receipt)
@@ -821,6 +863,142 @@ public final class EditPersistence: @unchecked Sendable {
         }
         return try coreRecord(identity, sqlStore: sqlStore)
     }
+
+    // MARK: - iOS Edit Snapshots
+
+    public func listSnapshots(for photoKey: String, rendition: EditSnapshotRendition) throws -> EditSnapshotListResult {
+        guard let sqlStore else { throw EditSnapshotError.storeUnavailable }
+        do {
+            return EditSnapshotListResult(coreList: try sqlStore.listSnapshots(photoKey: photoKey, rendition: rendition.rawValue))
+        } catch {
+            throw EditRecordCodec.mapSnapshotError(error)
+        }
+    }
+
+    public func listSnapshots(for identity: PhotoIdentity, rendition: EditSnapshotRendition) throws -> EditSnapshotListResult {
+        try validate(identity)
+        guard let sqlStore else { throw EditSnapshotError.storeUnavailable }
+        let resolvedKey = (try? resolveCoreEntry(identity, sqlStore: sqlStore).resolvedKey) ?? identity.editKey
+        let primary = try listSnapshots(for: resolvedKey, rendition: rendition)
+        if !primary.snapshots.isEmpty || !primary.quarantined.isEmpty || identity.resourceIdentifier == nil {
+            return primary
+        }
+        var fallbackKeys = [identity.key]
+        for content in [identity.contentIdentifier, identity.legacyContentIdentifier].compactMap({ $0 }) {
+            fallbackKeys.append(PhotoIdentity(contentIdentifier: content).key)
+        }
+        for key in fallbackKeys where key != resolvedKey {
+            let candidate = try listSnapshots(for: key, rendition: rendition)
+            if !candidate.snapshots.isEmpty || !candidate.quarantined.isEmpty {
+                return candidate
+            }
+        }
+        return primary
+    }
+
+    @discardableResult
+    public func createSnapshot(
+        for photoKey: String,
+        rendition: EditSnapshotRendition,
+        name: String,
+        schemaVersion: Int = 23,
+        payloadData: Data
+    ) throws -> EditSnapshotEntry {
+        guard let sqlStore else { throw EditSnapshotError.storeUnavailable }
+        let requestJSON = try EditRecordCodec.encodeSnapshotCreateRequest(
+            photoKey: photoKey,
+            rendition: rendition,
+            name: name,
+            schemaVersion: schemaVersion,
+            payloadData: payloadData
+        )
+        writeLock.lock(); defer { writeLock.unlock() }
+        do {
+            try runCustomWriteHook()
+            let created = try sqlStore.createSnapshot(requestJSON: requestJSON)
+            guard let entry = EditSnapshotEntry(coreRecord: created) else {
+                throw EditSnapshotError.invalidPayload("")
+            }
+            return entry
+        } catch {
+            throw EditRecordCodec.mapSnapshotError(error)
+        }
+    }
+
+    @discardableResult
+    public func createSnapshot(
+        for identity: PhotoIdentity,
+        rendition: EditSnapshotRendition,
+        name: String,
+        schemaVersion: Int = 23,
+        payloadData: Data
+    ) throws -> EditSnapshotEntry {
+        try validate(identity)
+        guard let sqlStore else { throw EditSnapshotError.storeUnavailable }
+        writeLock.lock(); defer { writeLock.unlock() }
+        let resolvedKey = try resolveCoreEntry(identity, sqlStore: sqlStore).resolvedKey
+        let requestJSON = try EditRecordCodec.encodeSnapshotCreateRequest(
+            photoKey: resolvedKey,
+            rendition: rendition,
+            name: name,
+            schemaVersion: schemaVersion,
+            payloadData: payloadData
+        )
+        do {
+            try runCustomWriteHook()
+            let created = try sqlStore.createSnapshot(requestJSON: requestJSON)
+            guard let entry = EditSnapshotEntry(coreRecord: created) else {
+                throw EditSnapshotError.invalidPayload("")
+            }
+            return entry
+        } catch {
+            throw EditRecordCodec.mapSnapshotError(error)
+        }
+    }
+
+    public func getSnapshot(id: String) throws -> EditSnapshotEntry? {
+        guard let sqlStore else { throw EditSnapshotError.storeUnavailable }
+        do {
+            guard let record = try sqlStore.getSnapshot(snapshotID: id) else { return nil }
+            guard let entry = EditSnapshotEntry(coreRecord: record) else {
+                throw EditSnapshotError.invalidPayload("")
+            }
+            return entry
+        } catch {
+            throw EditRecordCodec.mapSnapshotError(error)
+        }
+    }
+
+    @discardableResult
+    public func renameSnapshot(id: String, newName: String) throws -> EditSnapshotEntry {
+        guard let sqlStore else { throw EditSnapshotError.storeUnavailable }
+        guard !newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw EditSnapshotError.emptyName
+        }
+        writeLock.lock(); defer { writeLock.unlock() }
+        do {
+            try runCustomWriteHook()
+            let updated = try sqlStore.renameSnapshot(snapshotID: id, newName: newName)
+            guard let entry = EditSnapshotEntry(coreRecord: updated) else {
+                throw EditSnapshotError.invalidPayload("")
+            }
+            return entry
+        } catch {
+            throw EditRecordCodec.mapSnapshotError(error)
+        }
+    }
+
+    @discardableResult
+    public func deleteSnapshot(id: String) throws -> Bool {
+        guard let sqlStore else { throw EditSnapshotError.storeUnavailable }
+        writeLock.lock(); defer { writeLock.unlock() }
+        do {
+            try runCustomWriteHook()
+            return try sqlStore.deleteSnapshot(snapshotID: id)
+        } catch {
+            throw EditRecordCodec.mapSnapshotError(error)
+        }
+    }
 }
 
 public final class MacEditPersistence: @unchecked Sendable {
@@ -1080,13 +1258,17 @@ public final class MacEditPersistence: @unchecked Sendable {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    public static func editedRevision(for state: PhotoEditState?, atPath path: String) -> String? {
+    /// 由 App 启动时按 Analog 引擎是否注册写入；存储层广播的已编辑版本号要与界面判定一致。
+    public static var analogAvailable = true
+
+    public static func editedRevision(for state: PhotoEditState?, atPath path: String, analogAvailable: Bool) -> String? {
         guard let state else { return nil }
         let url = URL(fileURLWithPath: path)
         let isX3f = url.pathExtension.lowercased() == "x3f"
         let repaired = state.repairingLegacyNormalX3f(isX3f: isX3f).state
         let raw = !PhotoInputClassification.isRasterInput(url)
-        let ctx = EditorAdjustmentContext(isRaw: raw, defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: "")
+        let ctx = EditorAdjustmentContext(isRaw: raw, defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: "",
+                                       analogAvailable: analogAvailable)
         return EditorAdjustmentRules.isModified(scope: .all, snapshot: repaired, context: ctx) ? stateRevisionDigest(for: repaired) : nil
     }
 
@@ -1095,7 +1277,7 @@ public final class MacEditPersistence: @unchecked Sendable {
         var revisions = [String: String](), identities = [String: (UInt64, Date, UInt64)]()
         for (path, record) in changes {
             identities[path] = (record.identity.size, record.identity.modified, record.identity.fileNumber)
-            if let revision = Self.editedRevision(for: record.state, atPath: path) { revisions[path] = revision }
+            if let revision = Self.editedRevision(for: record.state, atPath: path, analogAvailable: Self.analogAvailable) { revisions[path] = revision }
         }
         return PreparedRecordsChange(changes: changes, editedRevisions: revisions, fileIdentities: identities)
     }
@@ -1149,7 +1331,7 @@ public final class MacEditPersistence: @unchecked Sendable {
                     }
                     if let candidate {
                         try EditRecordCodec.validateState(candidate, isMac: true)
-                        guard candidate.settings.processing == .current, quality.passes else { throw AdjustmentCommitError.expired }
+                        guard candidate.settings.processing == .v3, quality.passes else { throw AdjustmentCommitError.expired }
                     }
                     let receipt = ProcessingMigrationReceipt(status: candidate == nil ? .kept : .migrated, original: original, quality: quality)
                     let stored = StoredMigration(identity: expected.identity, receipt: receipt)
@@ -1425,6 +1607,132 @@ public final class MacEditPersistence: @unchecked Sendable {
         }
         let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         try sqlStore.upsertEdit(photoKey: identity.path, recordJSON: String(decoding: jsonData, as: UTF8.self))
+    }
+
+    // MARK: - Mac Edit Snapshots
+
+    public func listSnapshots(for photoKey: String, rendition: EditSnapshotRendition) throws -> EditSnapshotListResult {
+        guard let sqlStore else { throw EditSnapshotError.storeUnavailable }
+        let seqBefore = try? sqlStore.notifySequence()
+        do {
+            let list = try sqlStore.listSnapshots(photoKey: photoKey, rendition: rendition.rawValue)
+            let seqAfter = try? sqlStore.notifySequence()
+            if let seqAfter, seqBefore == nil || seqAfter > seqBefore! {
+                recordCoreWriteFingerprint(sqlStore)
+            }
+            return EditSnapshotListResult(coreList: list)
+        } catch {
+            let seqAfter = try? sqlStore.notifySequence()
+            if let seqAfter, seqBefore == nil || seqAfter > seqBefore! {
+                recordCoreWriteFingerprint(sqlStore)
+            }
+            throw EditRecordCodec.mapSnapshotError(error)
+        }
+    }
+
+    @discardableResult
+    public func createSnapshot(
+        for photoKey: String,
+        rendition: EditSnapshotRendition,
+        name: String,
+        schemaVersion: Int = 23,
+        payloadData: Data
+    ) throws -> EditSnapshotEntry {
+        guard let sqlStore else { throw EditSnapshotError.storeUnavailable }
+        let requestJSON = try EditRecordCodec.encodeSnapshotCreateRequest(
+            photoKey: photoKey,
+            rendition: rendition,
+            name: name,
+            schemaVersion: schemaVersion,
+            payloadData: payloadData
+        )
+        return try core.performSync {
+            try core.withWriteLock {
+                do {
+                    try runCustomWriteHook()
+                    let created = try sqlStore.createSnapshot(requestJSON: requestJSON)
+                    recordCoreWriteFingerprint(sqlStore)
+                    guard let entry = EditSnapshotEntry(coreRecord: created) else {
+                        throw EditSnapshotError.invalidPayload("")
+                    }
+                    return entry
+                } catch {
+                    throw EditRecordCodec.mapSnapshotError(error)
+                }
+            }
+        }
+    }
+
+    public func getSnapshot(id: String) throws -> EditSnapshotEntry? {
+        guard let sqlStore else { throw EditSnapshotError.storeUnavailable }
+        let seqBefore = try? sqlStore.notifySequence()
+        do {
+            let record = try sqlStore.getSnapshot(snapshotID: id)
+            let seqAfter = try? sqlStore.notifySequence()
+            if let seqAfter, seqBefore == nil || seqAfter > seqBefore! {
+                recordCoreWriteFingerprint(sqlStore)
+            }
+            guard let record else { return nil }
+            guard let entry = EditSnapshotEntry(coreRecord: record) else {
+                throw EditSnapshotError.invalidPayload("")
+            }
+            return entry
+        } catch {
+            let seqAfter = try? sqlStore.notifySequence()
+            if let seqAfter, seqBefore == nil || seqAfter > seqBefore! {
+                recordCoreWriteFingerprint(sqlStore)
+            }
+            throw EditRecordCodec.mapSnapshotError(error)
+        }
+    }
+
+    @discardableResult
+    public func renameSnapshot(id: String, newName: String) throws -> EditSnapshotEntry {
+        guard let sqlStore else { throw EditSnapshotError.storeUnavailable }
+        guard !newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw EditSnapshotError.emptyName
+        }
+        return try core.performSync {
+            try core.withWriteLock {
+                let seqBefore = try? sqlStore.notifySequence()
+                do {
+                    try runCustomWriteHook()
+                    let updated = try sqlStore.renameSnapshot(snapshotID: id, newName: newName)
+                    recordCoreWriteFingerprint(sqlStore)
+                    guard let entry = EditSnapshotEntry(coreRecord: updated) else {
+                        throw EditSnapshotError.invalidPayload("")
+                    }
+                    return entry
+                } catch {
+                    let seqAfter = try? sqlStore.notifySequence()
+                    if let seqAfter, seqBefore == nil || seqAfter > seqBefore! {
+                        recordCoreWriteFingerprint(sqlStore)
+                    }
+                    throw EditRecordCodec.mapSnapshotError(error)
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    public func deleteSnapshot(id: String) throws -> Bool {
+        guard let sqlStore else { throw EditSnapshotError.storeUnavailable }
+        return try core.performSync {
+            try core.withWriteLock {
+                let seqBefore = try? sqlStore.notifySequence()
+                do {
+                    try runCustomWriteHook()
+                    let deleted = try sqlStore.deleteSnapshot(snapshotID: id)
+                    let seqAfter = try? sqlStore.notifySequence()
+                    if deleted || (seqAfter != nil && (seqBefore == nil || seqAfter! > seqBefore!)) {
+                        recordCoreWriteFingerprint(sqlStore)
+                    }
+                    return deleted
+                } catch {
+                    throw EditRecordCodec.mapSnapshotError(error)
+                }
+            }
+        }
     }
 }
 

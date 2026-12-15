@@ -84,15 +84,21 @@ public struct IOSCollectionExportReview {
     public let format: BatchOutputFormat
     public let longEdge: Int?
     public let outputSharpening: OutputSharpening
+    public let tiffCompression: TiffCompression
+    public let exportColorSpace: ExportColorSpace
     public var ready: Bool { !rows.isEmpty && rows.allSatisfy { $0.error == nil && $0.record != nil && $0.settings != nil } }
 
     public init(selection: [String], rows: [Row], format: BatchOutputFormat, longEdge: Int?,
-                outputSharpening: OutputSharpening = .off) {
+                outputSharpening: OutputSharpening = .off,
+                tiffCompression: TiffCompression = .deflate,
+                exportColorSpace: ExportColorSpace = .sRGB) {
         self.selection = selection
         self.rows = rows
         self.format = format
         self.longEdge = longEdge
         self.outputSharpening = outputSharpening
+        self.tiffCompression = tiffCompression
+        self.exportColorSpace = exportColorSpace
     }
 }
 
@@ -134,18 +140,25 @@ public final class IOSBatchSelection: ObservableObject {
 
     public func prepareExport(store: EditPersistence, skipping: Set<String>, format: BatchOutputFormat, longEdge: Int?,
                               outputSharpening: OutputSharpening = .off,
+                              tiffCompression: TiffCompression = .deflate,
+                              exportColorSpace: ExportColorSpace = .sRGB,
                               x3fDefaultMode: (URL) throws -> X3fMode, probeHDR: (URL) throws -> Bool, validateActive: (String) throws -> Void,
                               resolveLook: (RawSettings) throws -> (URL?, String?),
                               validateCameraProfile: (HDRCameraProfile) throws -> Void = { _ in },
+                              validateInputProfile: (CameraInputProfileSettings) throws -> Void = IOSCollectionExportInput.defaultValidateInputProfile,
                               editGeneration: (String) -> UInt64 = { _ in 0 }) -> IOSCollectionExportReview {
         exportInput.prepareExport(store: store, skipping: skipping, format: format, longEdge: longEdge,
             outputSharpening: outputSharpening,
+            tiffCompression: tiffCompression,
+            exportColorSpace: exportColorSpace,
             x3fDefaultMode: x3fDefaultMode, probeHDR: probeHDR, validateActive: validateActive,
-            resolveLook: resolveLook, validateCameraProfile: validateCameraProfile, editGeneration: editGeneration)
+            resolveLook: resolveLook, validateCameraProfile: validateCameraProfile,
+            validateInputProfile: validateInputProfile, editGeneration: editGeneration)
     }
 
     public func freeze(_ review: IOSCollectionExportReview, store: EditPersistence, journal: BatchJournalStore,
                        validateActive: (String) throws -> Void,
+                       validateInputProfile: (CameraInputProfileSettings) throws -> Void = IOSCollectionExportInput.defaultValidateInputProfile,
                        editGeneration: (String) -> UInt64 = { _ in 0 }) throws -> BatchExportJob {
         try exportInput.freeze(review, store: store, journal: journal, validateActive: { key in
             guard selection.targets() == review.selection,
@@ -153,7 +166,7 @@ public final class IOSBatchSelection: ObservableObject {
                 throw AdjustmentCommitError.expired
             }
             try validateActive(key)
-        }, editGeneration: editGeneration)
+        }, validateInputProfile: validateInputProfile, editGeneration: editGeneration)
     }
 }
 
@@ -167,8 +180,20 @@ public struct IOSCollectionExportInput {
         self.photos = photos
     }
 
+    public static func defaultValidateInputProfile(_ profile: CameraInputProfileSettings) throws {
+        do {
+            _ = try CameraInputProfileLibrary.verifiedURL(for: profile)
+        } catch CameraInputProfileLibrary.LookupError.hashMismatch {
+            throw BatchExportError.target(L10n.text("相机输入配置文件内容已变更或校验失败，请重新导入。"))
+        } catch {
+            throw BatchExportError.target(L10n.text("找不到已导入的相机输入配置文件，请重新导入。"))
+        }
+    }
+
     public func prepareExport(store: EditPersistence, skipping: Set<String>, format: BatchOutputFormat, longEdge: Int?,
                               outputSharpening: OutputSharpening = .off,
+                              tiffCompression: TiffCompression = .deflate,
+                              exportColorSpace: ExportColorSpace = .sRGB,
                               x3fDefaultMode: (URL) throws -> X3fMode, probeHDR: (URL) throws -> Bool,
                               validateActive: (String) throws -> Void,
                               resolveLook: (RawSettings) throws -> (URL?, String?),
@@ -176,6 +201,7 @@ public struct IOSCollectionExportInput {
                                   throw HDRSettings.ModeError.unsupportedSource
                               },
                               validateCameraProfile: (HDRCameraProfile) throws -> Void = { _ in },
+                              validateInputProfile: (CameraInputProfileSettings) throws -> Void = IOSCollectionExportInput.defaultValidateInputProfile,
                               editGeneration: (String) -> UInt64 = { _ in 0 }) -> IOSCollectionExportReview {
         let selected = selection
         let rows = selected.filter { !skipping.contains($0) }.compactMap { id -> IOSCollectionExportReview.Row? in
@@ -196,6 +222,9 @@ public struct IOSCollectionExportInput {
                     }
                 }
                 if format.requiresHDR && !settings.isHDREditing { throw BatchExportError.target(format.hdrRequiredMessage) }
+                if format == .tiff && settings.isHDREditing {
+                    throw BatchExportError.target(L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。"))
+                }
                 if settings.isHDREditing {
                     guard let file = photo.photo.file else { throw CocoaError(.fileReadNoSuchFile) }
                     try file.withReadAccess { try validateHDRSource($0, settings.proRAWDecodeVersion) }
@@ -206,6 +235,10 @@ public struct IOSCollectionExportInput {
                     guard look.assetIsAvailable() else {
                         throw BatchExportError.target(L10n.text("目标所需的外观不可用，请先导入外观。"))
                     }
+                } else if settings.processing.version == 4,
+                          let inputProfile = settings.inputProfile,
+                          inputProfile.source == .dcpFile {
+                    try validateInputProfile(inputProfile)
                 }
                 let (look, name) = try settings.isHDREditing ? (nil, nil) : resolveLook(settings)
                 if settings.requiresLUTFile && look == nil {
@@ -220,11 +253,14 @@ public struct IOSCollectionExportInput {
             }
         }
         return .init(selection: selected, rows: rows, format: format, longEdge: longEdge,
-                     outputSharpening: format == .renderedDNG ? .off : outputSharpening)
+                     outputSharpening: format == .renderedDNG ? .off : outputSharpening,
+                     tiffCompression: format == .tiff ? tiffCompression : .deflate,
+                     exportColorSpace: format.supportsExportColorSpace ? exportColorSpace : .sRGB)
     }
 
     public func freeze(_ review: IOSCollectionExportReview, store: EditPersistence, journal: BatchJournalStore,
                        validateActive: (String) throws -> Void,
+                       validateInputProfile: (CameraInputProfileSettings) throws -> Void = IOSCollectionExportInput.defaultValidateInputProfile,
                        editGeneration: (String) -> UInt64 = { _ in 0 }) throws -> BatchExportJob {
         func validateReview() throws {
             guard review.ready, selection == review.selection else { throw AdjustmentCommitError.expired }
@@ -238,6 +274,17 @@ public struct IOSCollectionExportInput {
                 }
                 if let look = row.look, try PhotoIdentity.cachedFallback(for: look).contentIdentifier != row.lookSHA256 {
                     throw AdjustmentCommitError.expired
+                }
+                if let settings = row.settings,
+                   !settings.isHDREditing,
+                   settings.processing.version == 4,
+                   let inputProfile = settings.inputProfile,
+                   inputProfile.source == .dcpFile {
+                    do {
+                        try validateInputProfile(inputProfile)
+                    } catch {
+                        throw AdjustmentCommitError.expired
+                    }
                 }
             }
         }
@@ -263,9 +310,14 @@ public struct IOSCollectionExportInput {
                     sourceKind: photo.isRaw ? .raw : .raster)
                 let effectiveSharpening: OutputSharpening? = review.format == .renderedDNG || review.outputSharpening == .off
                     ? nil : review.outputSharpening
+                let effectiveCompression: TiffCompression? = review.format == .tiff
+                    ? (review.tiffCompression == .deflate ? nil : review.tiffCompression) : nil
+                let effectiveColorSpace: ExportColorSpace? = (review.format.supportsExportColorSpace && review.exportColorSpace != .sRGB)
+                    ? review.exportColorSpace : nil
                 target.frozen = .init(ordinal: ordinal, settings: row.settings!, inputSHA256: row.photo.inputSHA256!,
                     lookURL: look, lookSHA256: row.lookSHA256, lookName: row.lookName, outputFormat: review.format,
-                    longEdge: review.longEdge, outputSharpening: effectiveSharpening)
+                    longEdge: review.longEdge, outputSharpening: effectiveSharpening,
+                    tiffCompression: effectiveCompression, exportColorSpace: effectiveColorSpace)
                 try target.frozen!.verifyFiles(input: input)
                 targets.append(target)
             }
@@ -274,8 +326,13 @@ public struct IOSCollectionExportInput {
                 displayName: first.displayName, sourceKind: first.sourceKind, settings: first.frozen!.settings)
             let effectiveSharpening: OutputSharpening? = review.format == .renderedDNG || review.outputSharpening == .off
                 ? nil : review.outputSharpening
+            let effectiveCompression: TiffCompression? = review.format == .tiff
+                ? (review.tiffCompression == .deflate ? nil : review.tiffCompression) : nil
+            let effectiveColorSpace: ExportColorSpace? = (review.format.supportsExportColorSpace && review.exportColorSpace != .sRGB)
+                ? review.exportColorSpace : nil
             var job = BatchExportJob(id: jobID, source: source, targets: targets, outputFormat: review.format,
-                longEdge: review.longEdge, outputSharpening: effectiveSharpening)
+                longEdge: review.longEdge, outputSharpening: effectiveSharpening,
+                tiffCompression: effectiveCompression, exportColorSpace: effectiveColorSpace)
             job.version = 2; job.settingsMode = .perTargetFrozen
             try validateReview()
             try journal.save(job)

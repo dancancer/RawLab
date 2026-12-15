@@ -30,12 +30,17 @@ import com.rawlab.android.looks.LookLibrary
 import com.rawlab.android.looks.LookValidator
 import com.rawlab.android.looks.ManagedLook
 import com.rawlab.android.looks.LUTCompatibility
+import com.rawlab.android.looks.XmpImport
+import com.rawlab.android.looks.XmpImportError
+import com.rawlab.android.looks.XmpImportException
+import com.rawlab.android.looks.XmpImportKind
 import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.engine.NativeHDRBridge
 import com.rawlab.android.engine.HDRProcessingException
 import com.rawlab.android.settings.HDRLookSettings
 import com.rawlab.android.settings.HDRCameraProfile
 import com.rawlab.android.editor.PendingLookCompatibility
+import com.rawlab.android.editor.PendingXmpLook
 import com.rawlab.android.looks.MasterRecipe
 import com.rawlab.android.looks.NativeDcpCompiler
 import com.rawlab.android.looks.NativeLookValidator
@@ -85,6 +90,7 @@ class PhotoStorage(
     dcpCompiler: DcpCompiler = NativeDcpCompiler,
     bundledFilms: List<Film>? = null,
 ) : AutoCloseable {
+    internal val appContext: Context get() = context
     private val resolver = context.contentResolver
     private val mediaLibrary = MediaPhotoLibrary(context)
     private val directory = File(context.cacheDir, "rawlab-${UUID.randomUUID()}").also(WorkingCopyCleanup::protect)
@@ -93,6 +99,7 @@ class PhotoStorage(
     private val lookLibrary = LookLibrary(looksDirectory, lookValidator, dcpCompiler)
     internal val hdrLookDirectory = File(looksDirectory, "HDR")
     internal val hdrCameraProfileDirectory = File(context.filesDir, "HDRCameraProfiles")
+    internal val cameraInputProfileDirectory = File(context.filesDir, "CameraInputProfiles")
     private val films = Film.all + (bundledFilms ?: BundledLooks.load(context))
     private var lensDirectory: File? = null
 
@@ -403,6 +410,23 @@ class PhotoStorage(
     fun importLook(uri: Uri, compatibility: LUTCompatibility? = null, dcp: DcpImportChoices? = null): ManagedLook {
         val name = lookSourceName(uri)
         try {
+            if (name.endsWith(".xmp", ignoreCase = true)) {
+                val stream = openStream(uri) ?: throw IOException("Cannot open look")
+                val xmlBytes = stream.use { XmpImport.readBoundedBytes(it) }
+                if (compatibility == null) {
+                    val inspection = XmpImport.inspectBytes(xmlBytes, name)
+                    if (inspection.report.kind == XmpImportKind.ENHANCED_PROFILE) {
+                        val conversion = XmpImport.convertEnhancedProfileBytes(xmlBytes, name)
+                        throw PendingXmpLookException(PendingXmpLook.EnhancedProfile(name, conversion))
+                    }
+                    if (inspection.report.presetPayload != null) {
+                        throw PendingXmpLookException(PendingXmpLook.ParametricRouting(name, inspection))
+                    }
+                    throw XmpImportException(XmpImportError.NothingMappable)
+                }
+                val conversion = XmpImport.convertEnhancedProfileBytes(xmlBytes, name)
+                return lookLibrary.importEnhancedProfileXmp(conversion, name, confirmed = true)
+            }
             val curve = dcp?.toneCurve?.let { curveUri ->
                 val input = openStream(curveUri) ?: throw IOException("Cannot open tone curve")
                 input.use { readDcpInput(it, 1024 * 1024) }.also {
@@ -411,6 +435,8 @@ class PhotoStorage(
             }
             val stream = openStream(uri) ?: throw IOException("Cannot open look")
             return stream.use { lookLibrary.importLook(it, name, compatibility, curve, dcp?.omitAutomaticBlack == true) }
+        } catch (pending: PendingXmpLookException) {
+            throw pending
         } catch (error: Exception) {
             throw IOException("${name}: ${error.message ?: error.javaClass.simpleName}", error)
         }
@@ -517,36 +543,13 @@ class PhotoStorage(
     }
 
     fun saveAlbum(file: File, format: ExportFormat, outputName: String? = null, onCreated: (Uri) -> Unit = {}): Uri {
-        check(Build.VERSION.SDK_INT >= 29)
-        require(format.allowsGallery) { "${format.name} export cannot be saved to the gallery" }
-        val names = mutableSetOf<String>()
-        resolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Images.Media.DISPLAY_NAME),
-            "${MediaStore.Images.Media.RELATIVE_PATH} = ?", arrayOf("Pictures/RawLab/"), null)?.use { cursor ->
-            while (cursor.moveToNext()) names += cursor.getString(0).lowercase()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            throw IllegalStateException("Saving to album requires Android 10 or later")
         }
-        val name = outputName ?: "RawLab-${System.currentTimeMillis()}${format.suffix}"
-        var candidate = name
-        var suffix = 2
-        while (candidate.lowercase() in names) candidate = "${name.substringBeforeLast('.')}-${suffix++}.${name.substringAfterLast('.')}"
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, candidate)
-            put(MediaStore.Images.Media.MIME_TYPE, format.mimeType)
-            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/RawLab")
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Cannot create image")
-        try {
-            onCreated(uri)
-            val output = resolver.openOutputStream(uri) ?: throw IOException("Cannot write image")
-            output.use { to -> file.inputStream().use { it.copyTo(to) } }
-            val published = resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-            if (published != 1) throw IOException("Cannot publish image")
-            return uri
-        } catch (error: Throwable) {
-            if (runCatching { resolver.delete(uri, null, null) }.getOrDefault(0) != 1) throw BatchPublicationUncertain(AppStrings.text(R.string.message_could_not_confirm_whether_the_photo_was), error)
-            throw error
-        }
+        return saveAlbumToMediaStore(ResolverAlbumMediaStore(resolver), file, format, outputName, onCreated = onCreated)
     }
 
     override fun close() { directory.deleteRecursively() }
 }
+
+internal class PendingXmpLookException(val pending: PendingXmpLook) : Exception()

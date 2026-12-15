@@ -148,6 +148,10 @@ void Pipeline::releaseWorkspaces() noexcept {
         viewportCache_->clearRoiCaches();
         clearViewportRawCache();
     }
+    if (rawCache_) {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        rawCache_->resetFocusLensCache();
+    }
     if (runtime_) {
         runtime_->releaseGpuWorkspaces();
     }
@@ -163,6 +167,10 @@ void Pipeline::releaseCaches() noexcept {
     if (viewportCache_) {
         viewportCache_->clearRoiCaches();
         clearViewportRawCache();
+    }
+    if (rawCache_) {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        rawCache_->resetFocusLensCache();
     }
     if (runtime_) {
         runtime_->releaseGpuSourceCaches();

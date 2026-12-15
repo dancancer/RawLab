@@ -51,7 +51,7 @@ struct alignas(16) LocalMaskGpuHeader {
     uint32_t pointsWordOffset = 0u;
     uint32_t totalWords = 0u;
     uint32_t totalPoints = 0u;
-    uint32_t flags = 0u; // bit 0 = anyAutoMask, bit 1 = anySpatialOps
+    uint32_t flags = 0u; // bit 0 = anyAutoMask, bit 1 = anySpatialOps, bit 2 = unboundedIntermediates (v4)
 };
 static_assert(sizeof(LocalMaskGpuHeader) == 64, "LocalMaskGpuHeader layout");
 static_assert(sizeof(LocalMaskGpuHeader) == kLocalMaskGpuHeaderWords * 4u, "LocalMaskGpuHeader words");
@@ -224,7 +224,8 @@ inline bool packLocalMasksGpuDescriptor(
     int workW,
     int workH,
     const float roiRect[4],
-    LocalMaskGpuPackResult& out
+    LocalMaskGpuPackResult& out,
+    bool unbounded = false
 ) {
     out = LocalMaskGpuPackResult{};
     if (workW <= 0 || workH <= 0 || !options.valid() || !options.active()) {
@@ -516,7 +517,7 @@ inline bool packLocalMasksGpuDescriptor(
     hdr.totalWords = hdr.pointsWordOffset +
         static_cast<uint32_t>(gpuPoints.size()) * kLocalMaskGpuPointWords;
     hdr.totalPoints = static_cast<uint32_t>(gpuPoints.size());
-    hdr.flags = (out.anyAutoMask ? 1u : 0u) | (out.anySpatialOps ? 2u : 0u);
+    hdr.flags = (out.anyAutoMask ? 1u : 0u) | (out.anySpatialOps ? 2u : 0u) | (unbounded ? 4u : 0u);
 
     out.totalPoints = hdr.totalPoints;
     out.words.reserve(hdr.totalWords);
@@ -1015,9 +1016,11 @@ LM_FN LM_V3 lmNonSpatialLayerPixel(
     LM_V3 extS = lmExtLinearToSrgb(expLin);
     LM_V3 s = lmClamp01_v3(extS);
     LM_V3 hr = max(extS - LM_V3C(1.0, 1.0, 1.0), LM_V3C(0.0, 0.0, 0.0));
+    bool keepNeg = (LM_DESC_U(15u) & 4u) != 0u;
+    LM_V3 negRes = keepNeg ? min(extS, LM_V3C(0.0, 0.0, 0.0)) : LM_V3C(0.0, 0.0, 0.0);
     float hrScale = LM_DESC_F(layerBase + 10u);
     LM_V3 sAdj = lmApplyToneAndColorPostDehaze(s, layerBase LM_CTX_ARG);
-    LM_V3 outExt = LM_V3C(sAdj.x + hr.x * hrScale, sAdj.y + hr.y * hrScale, sAdj.z + hr.z * hrScale);
+    LM_V3 outExt = LM_V3C(sAdj.x + hr.x * hrScale + negRes.x, sAdj.y + hr.y * hrScale + negRes.y, sAdj.z + hr.z * hrScale + negRes.z);
     LM_V3 outLin = lmExtSrgbToLinear(outExt);
     return LM_LERP(baseLin, outLin, finalW);
 }
@@ -1054,9 +1057,11 @@ LM_FN LM_V3 lmSpatialBlendPixel(
     LM_V3 expLin = LM_V3C(baseLin.x * expMul * wbGain.x, baseLin.y * expMul * wbGain.y, baseLin.z * expMul * wbGain.z);
     LM_V3 extS = lmExtLinearToSrgb(expLin);
     LM_V3 hr = max(extS - LM_V3C(1.0, 1.0, 1.0), LM_V3C(0.0, 0.0, 0.0));
+    bool keepNeg = (LM_DESC_U(15u) & 4u) != 0u;
+    LM_V3 negRes = keepNeg ? min(extS, LM_V3C(0.0, 0.0, 0.0)) : LM_V3C(0.0, 0.0, 0.0);
     float hrScale = LM_DESC_F(layerBase + 10u);
     LM_V3 sAdj = LM_AUX_LOAD(x, y);
-    LM_V3 outExt = LM_V3C(sAdj.x + hr.x * hrScale, sAdj.y + hr.y * hrScale, sAdj.z + hr.z * hrScale);
+    LM_V3 outExt = LM_V3C(sAdj.x + hr.x * hrScale + negRes.x, sAdj.y + hr.y * hrScale + negRes.y, sAdj.z + hr.z * hrScale + negRes.z);
     LM_V3 outLin = lmExtSrgbToLinear(outExt);
     return LM_LERP(baseLin, outLin, finalW);
 }

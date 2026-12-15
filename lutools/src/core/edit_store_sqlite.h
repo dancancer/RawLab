@@ -89,6 +89,8 @@ struct GradingWheelVal {
     double luminance = 0.0;
 };
 GradingWheelVal validateGradingWheel(const Json& val, const std::string& fieldName);
+void validateOpticalDiffusionObject(const Json& val, const std::string& prefix);
+void validateFilmEmulsionObject(const Json& val, const std::string& prefix);
 void validateRecipeContext(const Json& rc);
 void validateTransferValues(
     const Json& values,
@@ -128,6 +130,16 @@ struct PresetCallbacks {
     std::function<std::string()> generateUuid;
 };
 
+struct EditSnapshotCreateRequest {
+    std::string photoKey;
+    std::string rendition;      // "sdr" | "hdr"
+    std::string name;
+    int64_t schemaVersion = 0;
+    std::string payloadJson;
+    std::optional<std::string> snapshotId; // optional UUIDv4; generated if omitted
+    std::optional<int64_t> createdAtMs;    // optional; currentUnixMillis() if omitted
+};
+
 class EditStoreSqlite {
 public:
     static std::unique_ptr<EditStoreSqlite> open(
@@ -159,6 +171,13 @@ public:
 
     void upsertProcessingMigration(const std::string& photoKey, const std::string& migrationJson);
     bool getProcessingMigration(const std::string& photoKey, std::string& outMigrationJson);
+
+    // O(1) Named Edit Snapshots API (direct SQLite WAL, schema v2+)
+    std::string createEditSnapshotJson(const std::string& requestJson, const PresetCallbacks& callbacks = {});
+    std::string listEditSnapshotsJson(const std::string& photoKey, const std::string& rendition);
+    bool getEditSnapshotJson(const std::string& snapshotId, std::string& outSnapshotJson);
+    std::string renameEditSnapshotJson(const std::string& snapshotId, const std::string& newName, const PresetCallbacks& callbacks = {});
+    bool deleteEditSnapshot(const std::string& snapshotId);
 
     // O(1) Presets API (direct SQLite WAL)
     std::string upsertPresetJson(const std::string& presetJson, const PresetCallbacks& callbacks = {});

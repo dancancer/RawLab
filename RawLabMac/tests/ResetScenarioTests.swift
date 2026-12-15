@@ -119,7 +119,7 @@ struct ResetScenarioTests {
         let scopeObj = scenario["scope"] as! [String: Any]
         let scope = try resetScope(scopeObj)
         let resetContext = MacEditorAdjustmentContext(isRaw: kind == "sdr_raw",
-            defaultExposureMode: kind == "sdr_raw" ? .preview : .sensor, neutralFilmID: "")
+            defaultExposureMode: kind == "sdr_raw" ? .preview : .sensor, neutralFilmID: "", analogAvailable: true)
         let expect = scenario["expect"] as! [String: Any]
         let expectValuesRaw = expect["values"] as! [String: Any]
         let untouched = expect["untouched"] as! [String]

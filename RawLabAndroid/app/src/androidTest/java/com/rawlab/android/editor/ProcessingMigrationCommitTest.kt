@@ -60,7 +60,7 @@ class ProcessingMigrationCommitTest {
         val quality = ProcessingMigrationQuality(.001f, .003f, .002f, .001f, 20)
         store.save(identity, original)
         store.commitProcessingMigration(store.readState(identity, isX3f = false),
-            if (status == ProcessingMigrationStatus.KEPT) null else original.copy(processing = ProcessingIdentity.CURRENT), quality)
+            if (status == ProcessingMigrationStatus.KEPT) null else original.copy(processing = ProcessingIdentity.V3), quality)
         if (status == ProcessingMigrationStatus.ROLLED_BACK) store.rollbackProcessingMigration(store.readState(identity, isX3f = false), isX3f = false)
         val receipt = requireNotNull(store.processingMigration(identity))
         val owner = ViewModelStore()
@@ -142,7 +142,7 @@ class ProcessingMigrationCommitTest {
                 assertTrue("activation must start migration when import already finished", model.state.value.matchingProcessing)
             }
             releaseFit.countDown()
-            await { model.state.value.canExport && model.state.value.edits.processing == ProcessingIdentity.CURRENT }
+            await { model.state.value.canExport && model.state.value.edits.processing == ProcessingIdentity.V3 }
             assertEquals(ProcessingMigrationStatus.MIGRATED, model.state.value.processingMigration?.status)
         } finally {
             releaseFit.countDown()
@@ -200,7 +200,7 @@ class ProcessingMigrationCommitTest {
             await { !model.state.value.committingAdjustments }
             main {
                 val saved = store.readState(identity, isX3f = false)
-                assertEquals(ProcessingIdentity.CURRENT, saved.settings!!.processing)
+                assertEquals(ProcessingIdentity.V3, saved.settings!!.processing)
                 assertEquals("durable success must reach the current editor", saved.settings, model.state.value.edits)
                 val history = field(model, "adjustmentHistory") as EditorAdjustmentHistory
                 assertEquals(saved, history.snapshot().loaded)
@@ -227,7 +227,7 @@ class ProcessingMigrationCommitTest {
                 model.state.value.preview!!.result.sameAs(reopened.state.value.preview!!.result))
             main { model.edit(model.state.value.edits.copy(exposure = .5f)) }
             await { model.state.value.canExport && model.state.value.edits.exposure == .5f }
-            assertEquals(ProcessingIdentity.CURRENT, store.readState(identity, isX3f = false).settings!!.processing)
+            assertEquals(ProcessingIdentity.V3, store.readState(identity, isX3f = false).settings!!.processing)
             assertEquals(.5f, store.readState(identity, isX3f = false).settings!!.exposure, 0f)
         } finally {
             releaseFit.countDown(); releaseWrite.countDown()
@@ -246,7 +246,7 @@ class ProcessingMigrationCommitTest {
         val quality = ProcessingMigrationQuality(.001f, .003f, .002f, .001f, 20)
         store.save(identity, EditSettings(exposure = .5f, saturation = 1.2f, processing = ProcessingIdentity.C5))
         store.commitProcessingMigration(store.readState(identity, isX3f = false),
-            EditSettings(exposure = .6f, saturation = 1.2f, processing = ProcessingIdentity.CURRENT), quality)
+            EditSettings(exposure = .6f, saturation = 1.2f, processing = ProcessingIdentity.V3), quality)
         val owner = ViewModelStore()
         lateinit var model: EditorViewModel
         try {
@@ -266,7 +266,7 @@ class ProcessingMigrationCommitTest {
             assertNull("Reset All must clear EditorState.processingMigration in memory", model.state.value.processingMigration)
             assertNull("Reset All must clear persisted migration receipt", store.processingMigration(identity))
             val resetStored = requireNotNull(store.load(identity))
-            assertEquals(ProcessingIdentity.CURRENT, resetStored.processing)
+            assertEquals(ProcessingIdentity.V3, resetStored.processing)
             assertEquals(model.state.value.edits, resetStored)
             assertThrows(AdjustmentOperationExpiredException::class.java) {
                 store.rollbackProcessingMigration(store.readState(identity, isX3f = false), isX3f = false)
@@ -311,7 +311,7 @@ class ProcessingMigrationCommitTest {
         val quality = ProcessingMigrationQuality(.001f, .003f, .002f, .001f, 20)
         store.save(identity, EditSettings(exposure = .5f, saturation = 1.2f, processing = ProcessingIdentity.C5))
         store.commitProcessingMigration(store.readState(identity, isX3f = false),
-            EditSettings(exposure = .6f, saturation = 1.2f, processing = ProcessingIdentity.CURRENT), quality)
+            EditSettings(exposure = .6f, saturation = 1.2f, processing = ProcessingIdentity.V3), quality)
         val owner = ViewModelStore()
         lateinit var model: EditorViewModel
         try {
@@ -358,7 +358,7 @@ class ProcessingMigrationCommitTest {
         val quality = ProcessingMigrationQuality(.001f, .003f, .002f, .001f, 20)
         store.save(identity, EditSettings(exposure = .5f, processing = ProcessingIdentity.C5))
         store.commitProcessingMigration(store.readState(identity, isX3f = false),
-            EditSettings(exposure = .6f, processing = ProcessingIdentity.CURRENT), quality)
+            EditSettings(exposure = .6f, processing = ProcessingIdentity.V3), quality)
         val owner = ViewModelStore()
         val failWrites = AtomicBoolean(false)
         lateinit var model: EditorViewModel

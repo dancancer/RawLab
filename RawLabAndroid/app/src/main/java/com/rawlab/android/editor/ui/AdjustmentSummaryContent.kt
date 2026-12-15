@@ -17,7 +17,9 @@ import com.rawlab.android.i18n.AppStrings
 @Composable
 internal fun adjustmentSummary(payload: AdjustmentPayload): AdjustmentSummary {
     val context = AppStrings.localizedContext(LocalContext.current)
-    return AdjustmentSummary(payload, context.resources.configuration.locales[0], ::summaryText)
+    return AdjustmentSummary(payload, context.resources.configuration.locales[0], ::summaryText).also {
+        it.analogAvailable = com.rawlab.android.engine.AnalogBridge.isAvailable()
+    }
 }
 
 @Composable

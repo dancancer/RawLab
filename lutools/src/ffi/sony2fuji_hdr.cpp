@@ -327,7 +327,9 @@ hdr::CameraRawDevelopmentSpec buildCameraRawDevSpec(
     hdr::CameraRawDevelopmentSpec spec;
     spec.preview = preview;
     spec.longEdge = longEdge;
-    spec.legacySonyCrop = hdrSessionUsesLegacySonyCrop(session);
+    spec.processingVersion = hdrSessionProcessingVersion(session);
+    spec.legacySonyCrop = usesLegacySonyCrop(spec.processingVersion);
+    spec.rawDetail = true;
     spec.useAi = ai;
     if (ai) {
         spec.aiKeyForFile = [&session](const char* f) { return hdrSessionCameraAIKey(session, f); };
@@ -529,7 +531,7 @@ hdr::CameraRawDevelopmentSpec buildCameraRawDevSpecFromState(
     std::string& outProfilePath
 ) {
     outProfilePath.clear();
-    auto spec = state.toCameraRawDevSpec(preview, longEdge, hdrSessionUsesLegacySonyCrop(session));
+    auto spec = state.toCameraRawDevSpec(preview, longEdge, hdrSessionProcessingVersion(session));
     if (spec.hasDevelopment) {
         if (spec.lensFlags) {
             spec.getLensDatabase = [&session] { return hdrSessionLensDatabase(session); };
@@ -1040,7 +1042,10 @@ sony2fuji_status sony2fuji_hdr_probe_camera_raw_with_processing(const char* file
         info->container = SONY2FUJI_HDR_CONTAINER_CAMERA_RAW; info->color_description = SONY2FUJI_HDR_COLOR_SRGB;
         info->width = probed.width; info->height = probed.height; info->orientation = 1;
         if (info->struct_size >= sizeof(sony2fuji_hdr_camera_source_info_v1)) {
-            const uint32_t caps = probed.supportsNoiseReduction ? SONY2FUJI_HDR_CAMERA_SOURCE_BAYER : 0;
+            uint32_t caps = 0;
+            if (probed.supportsNoiseReduction) caps |= SONY2FUJI_HDR_CAMERA_SOURCE_BAYER;
+            if (probed.supportsCaptureSharpening) caps |= SONY2FUJI_HDR_CAMERA_SOURCE_CAPTURE_SHARPENING;
+            if (probed.supportsDualDemosaic) caps |= SONY2FUJI_HDR_CAMERA_SOURCE_DUAL_DEMOSAIC;
             std::memcpy(reinterpret_cast<unsigned char*>(info) + offsetof(sony2fuji_hdr_camera_source_info_v1, capabilities), &caps, sizeof(caps));
         }
     });

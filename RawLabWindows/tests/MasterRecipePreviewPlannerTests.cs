@@ -211,6 +211,8 @@ public sealed class MasterRecipePreviewPlannerTests
             Calibration = new CameraCalibrationSettings(ShadowTint: -10, GreenHue: 15),
             BwMixer = new BwMixerSettings(true, new BwMixerWeights(Orange: 25)),
             FilmOptics = new FilmOpticsSettings(HalationAmount: 50, BloomAmount: 35),
+            OpticalDiffusionJson = """{"enabled":true,"family":"Black Pro-Mist","preset":"Quarter","intensity":0.85}""",
+            FilmEmulsionJson = """{"enabled":true,"stock":"Portra 160","format":"120","strength":0.9}""",
             Effects = new PhotoEffectsSettings(VignetteAmount: -30, GrainAmount: 25),
             Geometry = new GeometrySettings(CropX: 0.1, CropY: 0.1, CropWidth: 0.8, CropHeight: 0.8, QuarterTurns: 1),
             Lens = new LensSettings(Distortion: true, Tca: true, Vignetting: true)
@@ -240,6 +242,8 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.True(preview.SpotHeal.IsDefault);
         Assert.True(preview.PointColor.IsDefault);
         Assert.True(preview.BwMixer.IsDefault);
+        Assert.Null(preview.OpticalDiffusionJson);
+        Assert.Null(preview.FilmEmulsionJson);
 
         // Baseline decode/geometry/lens/custom WB preserved.
         Assert.False(preview.CameraWhiteBalance);

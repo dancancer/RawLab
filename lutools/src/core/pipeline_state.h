@@ -37,6 +37,10 @@ struct PipelineEditState {
     int32_t chromaDenoise = 0;
     ProcessingVersion processingVersion = ProcessingVersion::Legacy;
     X3fMode x3fMode = X3fMode::Legacy;
+    // v4 RAW 细节优化（raw_detail），只在 v4 时进入 RAW 解码选项与缓存键。
+    bool rawDetail = true;
+    // v25 WP4: 场景线性 DCP 相机输入配置（仅 SDR v4 普通 RAW）。
+    CanonicalInputProfile inputProfile{};
     WaveletDenoiseOptions waveletDenoise{false, 40, 46, 50, ProcessingVersion::Legacy};
     PhotoEffectsOptions photoEffects{};
     HslOptions hsl{};
@@ -50,6 +54,7 @@ struct PipelineEditState {
     SharpenV2Options sharpenV2{};
     DefringeOptions defringe{};
     FilmOpticsOptions filmOptics{};
+    AnalogOptions analog{};
     LocalMaskStackOptions localMasks{};
     SpotHealOptions spotHeal{};
     ToneCurve toneCurve{};
@@ -57,12 +62,15 @@ struct PipelineEditState {
     bool curveApplyToLuminosity = false;
     ToneCurveParametricConfig parametricCurve{};
     float aiDenoiseBlend = 1.0f;
+    uint8_t aiDenoiseMode = 0; // 0 = fast, 1 = quality
     bool hasCommittedEditState = false;
     bool retainCachesAcrossExactRender = false;
     uint64_t editStateRevision = 0;
     CanonicalEditState committedEditState{};
     MasterRecipeWbConfig masterRecipeWb{};
     OutputSharpening outputSharpening = OutputSharpening::Off;
+    TiffCompression tiffCompression = TiffCompression::Deflate;
+    ExportColorSpace exportColorSpace = ExportColorSpace::sRGB;
     bool rasterRelativeWbActive = false;
     float rasterRelativeTemp = 6500.0f;
     float rasterRelativeTint = 0.0f;
@@ -74,6 +82,14 @@ struct PipelineEditState {
     LensMetadata displayLensMetadata{};
     bool hasDisplayLensMetadata = false;
     int displayLensOrientation = 1;
+
+    // 栅格输入交给 Analog 的 35mm 等效焦距；没有元数据或裁切系数未知时为 0
+    // （ABI 约定 <= 0 表示未知，与 RAW 路径一致），不能把物理焦距当作等效焦距。
+    float displayFocal35mm() const noexcept {
+        if (!hasDisplayLensMetadata || !(displayLensMetadata.focalLength > 0.0f)) return 0.0f;
+        if (!(displayLensMetadata.cropFactor > 0.1f)) return 0.0f;
+        return displayLensMetadata.focalLength * displayLensMetadata.cropFactor;
+    }
 };
 
 struct TransientPreviewGuard {

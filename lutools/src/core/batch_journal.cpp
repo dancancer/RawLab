@@ -116,6 +116,7 @@ BatchOutputFormat parseOutputFormat(const std::string& s) {
     if (lower == "jpeg" || lower == "jpg") return BatchOutputFormat::Jpeg;
     if (lower == "png") return BatchOutputFormat::Png;
     if (lower == "rendered_dng" || lower == "rendereddng" || lower == "dng") return BatchOutputFormat::RenderedDng;
+    if (lower == "tiff" || lower == "tif") return BatchOutputFormat::Tiff;
     throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Invalid output format: " + s);
 }
 
@@ -124,8 +125,25 @@ std::string outputFormatToString(BatchOutputFormat fmt) {
         case BatchOutputFormat::Jpeg: return "jpeg";
         case BatchOutputFormat::Png: return "png";
         case BatchOutputFormat::RenderedDng: return "rendered_dng";
+        case BatchOutputFormat::Tiff: return "tiff";
     }
     return "jpeg";
+}
+
+TiffCompression parseTiffCompression(const std::string& s) {
+    const std::string lower = store::asciiLower(s);
+    if (lower == "deflate" || lower == "zip") return TiffCompression::Deflate;
+    if (lower == "lzw") return TiffCompression::Lzw;
+    throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Invalid tiff compression: " + s);
+}
+
+ExportColorSpace parseBatchColorSpace(const std::string& s) {
+    const std::string lower = store::asciiLower(s);
+    ExportColorSpace cs = ExportColorSpace::sRGB;
+    if (!parseExportColorSpace(lower, cs)) {
+        throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Invalid export color space: " + s);
+    }
+    return cs;
 }
 
 BatchOutputSharpening parseOutputSharpening(const std::string& s) {
@@ -310,6 +328,9 @@ void BatchFrozenSettings::validate() const {
     if (longEdge.has_value() && (*longEdge < 1 || *longEdge > 65535)) {
         throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Invalid frozen longEdge bounds (must be 1..65535)");
     }
+    if (!validTiffCompression(tiffCompression) || !validExportColorSpace(exportColorSpace)) {
+        throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Invalid frozen TIFF compression or color space");
+    }
     if (inputSha256.has_value() && !isLowerHex64(*inputSha256)) {
         throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Invalid frozen input_sha256");
     }
@@ -377,6 +398,18 @@ BatchFrozenSettings BatchFrozenSettings::fromJson(const Json& j) {
             break;
         }
     }
+    for (const char* tcKey : {"tiff_compression", "tiffCompression", "TiffCompression"}) {
+        if (j.contains(tcKey) && j.at(tcKey).is_string()) {
+            f.tiffCompression = parseTiffCompression(j.at(tcKey).get<std::string>());
+            break;
+        }
+    }
+    for (const char* csKey : {"color_space", "colorSpace", "ColorSpace", "export_color_space"}) {
+        if (j.contains(csKey) && j.at(csKey).is_string()) {
+            f.exportColorSpace = parseBatchColorSpace(j.at(csKey).get<std::string>());
+            break;
+        }
+    }
     f.validate();
     return f;
 }
@@ -390,6 +423,13 @@ Json BatchFrozenSettings::toJson() const {
         {"output_format", outputFormatToString(outputFormat)},
         {"output_sharpening", outputSharpeningToString(effectiveOutputSharpening())},
     };
+    if (outputFormat == BatchOutputFormat::Tiff ||
+        tiffCompression != TiffCompression::Deflate) {
+        out["tiff_compression"] = tiffCompressionName(tiffCompression);
+    }
+    if (exportColorSpace != ExportColorSpace::sRGB) {
+        out["color_space"] = exportColorSpaceName(exportColorSpace);
+    }
     if (inputSha256.has_value()) out["input_sha256"] = *inputSha256;
     if (lookPath.has_value()) out["look"] = *lookPath;
     if (lookSha256.has_value()) out["look_sha256"] = *lookSha256;
@@ -458,6 +498,9 @@ void BatchJob::validate() const {
     if (longEdge.has_value() && (*longEdge < 1 || *longEdge > 65535)) {
         throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Invalid job longEdge bounds (1..65535)");
     }
+    if (!validTiffCompression(tiffCompression) || !validExportColorSpace(exportColorSpace)) {
+        throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Invalid job TIFF compression or color space");
+    }
     if (aiBackend == 0) {
         const bool srcAi = source.is_object() && source.value("settings", Json::object()).value("ai_denoise_enabled", false);
         bool rowAi = false;
@@ -499,6 +542,8 @@ void BatchJob::validate() const {
         if (r.frozen->ordinal != static_cast<int>(i) ||
             r.frozen->outputFormat != outputFormat ||
             r.frozen->longEdge != longEdge ||
+            r.frozen->tiffCompression != tiffCompression ||
+            r.frozen->exportColorSpace != exportColorSpace ||
             r.frozen->effectiveOutputSharpening() != effectiveOutputSharpening()) {
             throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Frozen row mismatch against job settings");
         }
@@ -544,6 +589,18 @@ BatchJob BatchJob::fromJson(const Json& j) {
             break;
         }
     }
+    for (const char* tcKey : {"tiff_compression", "tiffCompression", "TiffCompression"}) {
+        if (j.contains(tcKey) && j.at(tcKey).is_string()) {
+            job.tiffCompression = parseTiffCompression(j.at(tcKey).get<std::string>());
+            break;
+        }
+    }
+    for (const char* csKey : {"color_space", "colorSpace", "ColorSpace", "export_color_space"}) {
+        if (j.contains(csKey) && j.at(csKey).is_string()) {
+            job.exportColorSpace = parseBatchColorSpace(j.at(csKey).get<std::string>());
+            break;
+        }
+    }
     job.aiBackend = j.value("ai_backend", j.value("AIBackend", 2));
     job.aiDeviceId = j.value("ai_device_id", j.value("AIDeviceID", std::string("")));
     if (j.contains("global_error") && j.at("global_error").is_string()) {
@@ -575,6 +632,13 @@ Json BatchJob::toJson() const {
         {"ai_device_id", aiDeviceId},
         {"rows", std::move(rowsArr)},
     };
+    if (outputFormat == BatchOutputFormat::Tiff ||
+        tiffCompression != TiffCompression::Deflate) {
+        out["tiff_compression"] = tiffCompressionName(tiffCompression);
+    }
+    if (exportColorSpace != ExportColorSpace::sRGB) {
+        out["color_space"] = exportColorSpaceName(exportColorSpace);
+    }
     if (longEdge.has_value()) out["long_edge"] = *longEdge;
     if (globalError.has_value()) out["global_error"] = *globalError;
     return out;

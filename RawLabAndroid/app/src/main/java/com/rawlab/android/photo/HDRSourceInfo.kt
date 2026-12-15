@@ -13,6 +13,7 @@ data class HDRSourceInfo(
     val fingerprint: ByteArray,
     val cameraStamp: CameraStamp? = null,
     val supportsBayerDevelopment: Boolean = false,
+    val supportsRawDetail: Boolean = false,
     val cameraProcessingVersion: Int = 3,
 ) {
     internal constructor(
@@ -26,6 +27,7 @@ data class HDRSourceInfo(
         headroomKind: Int,
         fingerprint: ByteArray,
         supportsBayerDevelopment: Boolean,
+        supportsRawDetail: Boolean,
         cameraProcessingVersion: Int,
     ) : this(
         width = width,
@@ -39,6 +41,7 @@ data class HDRSourceInfo(
         fingerprint = fingerprint,
         cameraStamp = null,
         supportsBayerDevelopment = supportsBayerDevelopment,
+        supportsRawDetail = supportsRawDetail,
         cameraProcessingVersion = cameraProcessingVersion,
     )
 

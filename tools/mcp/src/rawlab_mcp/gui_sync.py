@@ -123,6 +123,14 @@ def _build_save_preset_request(
     }
 
 
+def _validate_edits_controlled_paths(data_dir: Path) -> None:
+    resolve_controlled_subpath(data_dir, "Edits", "edits.json")
+    lock_name = "edits.json.lock" if os.name == "nt" else ".edits.lock"
+    resolve_controlled_subpath(data_dir, "Edits", lock_name)
+    for store_file in ("edits.db", "edits.db-wal", "edits.db-shm", "edits.db-journal", ".edits.notify", "edits.properties"):
+        resolve_controlled_subpath(data_dir, "Edits", store_file)
+
+
 def _build_sync_photo_edit_request(
     *,
     data_dir: Path,
@@ -132,11 +140,7 @@ def _build_sync_photo_edit_request(
     film_id: str = "",
     master_recipe_id: str | None = None,
 ) -> dict[str, Any]:
-    resolve_controlled_subpath(data_dir, "Edits", "edits.json")
-    lock_name = "edits.json.lock" if os.name == "nt" else ".edits.lock"
-    resolve_controlled_subpath(data_dir, "Edits", lock_name)
-    for store_file in ("edits.db", "edits.db-wal", "edits.db-shm", "edits.db-journal", ".edits.notify", "edits.properties"):
-        resolve_controlled_subpath(data_dir, "Edits", store_file)
+    _validate_edits_controlled_paths(data_dir)
     return {
         "data_dir": str(data_dir),
         "photo_path": str(photo_canonical),
@@ -145,6 +149,101 @@ def _build_sync_photo_edit_request(
         "film_id": film_id,
         "master_recipe_id": master_recipe_id,
     }
+
+
+def _build_snapshots_list_request(
+    *,
+    data_dir: Path,
+    photo_key: str,
+    rendition: str = "",
+    platform: str | None = None,
+) -> dict[str, Any]:
+    _validate_edits_controlled_paths(data_dir)
+    payload: dict[str, Any] = {
+        "data_dir": str(data_dir),
+        "photo_key": photo_key,
+        "rendition": rendition,
+    }
+    if platform is not None:
+        payload["platform"] = platform
+    return payload
+
+
+def _build_snapshots_create_request(
+    *,
+    data_dir: Path,
+    photo_key: str,
+    rendition: str,
+    name: str,
+    payload: dict[str, Any],
+    schema_version: int = 23,
+    snapshot_id: str | None = None,
+    platform: str | None = None,
+) -> dict[str, Any]:
+    _validate_edits_controlled_paths(data_dir)
+    req: dict[str, Any] = {
+        "data_dir": str(data_dir),
+        "photo_key": photo_key,
+        "rendition": rendition,
+        "name": name,
+        "schema_version": schema_version,
+        "payload": payload,
+    }
+    if snapshot_id is not None:
+        req["snapshot_id"] = snapshot_id
+    if platform is not None:
+        req["platform"] = platform
+    return req
+
+
+def _build_snapshots_get_request(
+    *,
+    data_dir: Path,
+    snapshot_id: str,
+    platform: str | None = None,
+) -> dict[str, Any]:
+    _validate_edits_controlled_paths(data_dir)
+    req: dict[str, Any] = {
+        "data_dir": str(data_dir),
+        "snapshot_id": snapshot_id,
+    }
+    if platform is not None:
+        req["platform"] = platform
+    return req
+
+
+def _build_snapshots_rename_request(
+    *,
+    data_dir: Path,
+    snapshot_id: str,
+    name: str,
+    platform: str | None = None,
+) -> dict[str, Any]:
+    _validate_edits_controlled_paths(data_dir)
+    req: dict[str, Any] = {
+        "data_dir": str(data_dir),
+        "snapshot_id": snapshot_id,
+        "name": name,
+    }
+    if platform is not None:
+        req["platform"] = platform
+    return req
+
+
+def _build_snapshots_delete_request(
+    *,
+    data_dir: Path,
+    snapshot_id: str,
+    platform: str | None = None,
+) -> dict[str, Any]:
+    _validate_edits_controlled_paths(data_dir)
+    req: dict[str, Any] = {
+        "data_dir": str(data_dir),
+        "snapshot_id": snapshot_id,
+    }
+    if platform is not None:
+        req["platform"] = platform
+    return req
 
 
 def _encode_request_json(payload: dict[str, Any]) -> str:
@@ -341,3 +440,138 @@ def sync_photo_edit(
         req_file.write_text(encoded, encoding="utf-8")
         envelope = runner("sync_photo_edit", ["--sync-photo-edit", "--request", str(req_file), "--json"])
     return _unwrap_envelope(envelope)
+
+
+async def _run_staged_store_request_async(
+    *,
+    command: str,
+    flag: str,
+    prefix: str,
+    payload: dict[str, Any],
+    cli_runner: Callable[[str, list[str]], Awaitable[Any]],
+) -> dict[str, Any]:
+    encoded = _encode_request_json(payload)
+    with tempfile.TemporaryDirectory(prefix=prefix) as tmp_dir:
+        req_file = Path(tmp_dir) / "request.json"
+        req_file.write_text(encoded, encoding="utf-8")
+        envelope = await cli_runner(command, [flag, "--request", str(req_file), "--json"])
+    return _unwrap_envelope(envelope)
+
+
+async def list_edit_snapshots_async(
+    *,
+    data_dir: Path,
+    photo_key: str,
+    rendition: str = "",
+    platform: str | None = None,
+    cli_runner: Callable[[str, list[str]], Awaitable[Any]],
+) -> dict[str, Any]:
+    payload = _build_snapshots_list_request(
+        data_dir=data_dir,
+        photo_key=photo_key,
+        rendition=rendition,
+        platform=platform,
+    )
+    return await _run_staged_store_request_async(
+        command="snapshots_list",
+        flag="--snapshots-list",
+        prefix="rawlab-mcp-snap-list-",
+        payload=payload,
+        cli_runner=cli_runner,
+    )
+
+
+async def create_edit_snapshot_async(
+    *,
+    data_dir: Path,
+    photo_key: str,
+    rendition: str,
+    name: str,
+    payload: dict[str, Any],
+    schema_version: int = 23,
+    snapshot_id: str | None = None,
+    platform: str | None = None,
+    cli_runner: Callable[[str, list[str]], Awaitable[Any]],
+) -> dict[str, Any]:
+    req = _build_snapshots_create_request(
+        data_dir=data_dir,
+        photo_key=photo_key,
+        rendition=rendition,
+        name=name,
+        payload=payload,
+        schema_version=schema_version,
+        snapshot_id=snapshot_id,
+        platform=platform,
+    )
+    return await _run_staged_store_request_async(
+        command="snapshots_create",
+        flag="--snapshots-create",
+        prefix="rawlab-mcp-snap-create-",
+        payload=req,
+        cli_runner=cli_runner,
+    )
+
+
+async def get_edit_snapshot_async(
+    *,
+    data_dir: Path,
+    snapshot_id: str,
+    platform: str | None = None,
+    cli_runner: Callable[[str, list[str]], Awaitable[Any]],
+) -> dict[str, Any]:
+    req = _build_snapshots_get_request(
+        data_dir=data_dir,
+        snapshot_id=snapshot_id,
+        platform=platform,
+    )
+    return await _run_staged_store_request_async(
+        command="snapshots_get",
+        flag="--snapshots-get",
+        prefix="rawlab-mcp-snap-get-",
+        payload=req,
+        cli_runner=cli_runner,
+    )
+
+
+async def rename_edit_snapshot_async(
+    *,
+    data_dir: Path,
+    snapshot_id: str,
+    name: str,
+    platform: str | None = None,
+    cli_runner: Callable[[str, list[str]], Awaitable[Any]],
+) -> dict[str, Any]:
+    req = _build_snapshots_rename_request(
+        data_dir=data_dir,
+        snapshot_id=snapshot_id,
+        name=name,
+        platform=platform,
+    )
+    return await _run_staged_store_request_async(
+        command="snapshots_rename",
+        flag="--snapshots-rename",
+        prefix="rawlab-mcp-snap-rename-",
+        payload=req,
+        cli_runner=cli_runner,
+    )
+
+
+async def delete_edit_snapshot_async(
+    *,
+    data_dir: Path,
+    snapshot_id: str,
+    platform: str | None = None,
+    cli_runner: Callable[[str, list[str]], Awaitable[Any]],
+) -> dict[str, Any]:
+    req = _build_snapshots_delete_request(
+        data_dir=data_dir,
+        snapshot_id=snapshot_id,
+        platform=platform,
+    )
+    return await _run_staged_store_request_async(
+        command="snapshots_delete",
+        flag="--snapshots-delete",
+        prefix="rawlab-mcp-snap-delete-",
+        payload=req,
+        cli_runner=cli_runner,
+    )

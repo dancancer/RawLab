@@ -62,12 +62,17 @@ inline void fillSpatialDefringeParams(const DefringeOptions& options, SpatialGpu
     out.defringeGreenCenter = weights.greenCenter;
 }
 
-inline void fillSpatialSharpenV2Params(float amount, const SharpenV2Options& options, SpatialGpuParams& out) {
+inline void fillSpatialSharpenV2Params(float amount, const SharpenV2Options& options, SpatialGpuParams& out, bool unbounded = false) {
     const SharpenV2Coefficients coefficients = sharpenV2Coefficients(amount, options);
     out.strength = coefficients.detailGain;
     out.sharpenCoring = coefficients.coring;
     out.sharpenMaskLow = coefficients.maskLow;
     out.sharpenMaskSpan = coefficients.maskSpan;
+    if (unbounded) {
+        out.flags[0] |= 2u;
+    } else {
+        out.flags[0] &= ~2u;
+    }
 }
 
 inline void fillSpatialGaussianWeights(float sigma, int maxRadius, SpatialGpuParams& out) {
@@ -103,8 +108,8 @@ inline void packDehazeAnalysisBuffer(
     outParams.airlight[0] = analysis.airlight.r;
     outParams.airlight[1] = analysis.airlight.g;
     outParams.airlight[2] = analysis.airlight.b;
-    outParams.airlight[3] = analysis.processingVersion == ProcessingVersion::BasicV3 ? 0.2f : 0.5f;
-    outParams.flags[0] = analysis.processingVersion == ProcessingVersion::BasicV3 ? 1u : 0u;
+    outParams.airlight[3] = usesBasicV3Controls(analysis.processingVersion) ? 0.2f : 0.5f;
+    outParams.flags[0] = usesBasicV3Controls(analysis.processingVersion) ? 1u : 0u;
     outParams.flags[1] = static_cast<uint32_t>(analysis.width);
     outParams.flags[2] = static_cast<uint32_t>(analysis.height);
     outParams.flags[3] = 0u;
@@ -119,7 +124,7 @@ inline void packClarityFieldBuffer(
     outData.resize(n * 2u);
     std::copy(field.medium.begin(), field.medium.end(), outData.begin());
     std::copy(field.residual.begin(), field.residual.end(), outData.begin() + static_cast<ptrdiff_t>(n));
-    outParams.flags[0] = field.version == ProcessingVersion::BasicV3 ? 1u : 0u;
+    outParams.flags[0] = usesBasicV3Controls(field.version) ? 1u : 0u;
     outParams.flags[1] = static_cast<uint32_t>(field.width);
     outParams.flags[2] = static_cast<uint32_t>(field.height);
     outParams.flags[3] = 0u;
@@ -438,7 +443,9 @@ SP_FN SP_V3 spSharpenApplyPixel(int x, int y SP_CTX_DECL) {
     if (minC >= 0.0 && maxC <= 1.0) {
         delta = clamp(delta, -minC, 1.0 - maxC);
     }
-    return clamp(col + SP_V3C(delta, delta, delta), SP_V3C(0.0, 0.0, 0.0), SP_V3C(1.0, 1.0, 1.0));
+    SP_V3 resVal = col + SP_V3C(delta, delta, delta);
+    if ((SP_FLAGS.x & 2u) != 0u) return resVal;
+    return clamp(resVal, SP_V3C(0.0, 0.0, 0.0), SP_V3C(1.0, 1.0, 1.0));
 }
 )shader";
 }

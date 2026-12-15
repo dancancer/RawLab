@@ -446,7 +446,7 @@ struct ThumbnailCacheTests {
 
         // Verify idempotency: duplicate notifications / reconcile calls for the same edit state must not re-advance.
         let editedRecord1 = commit1.saved!
-        let rev1 = MacEditPersistence.editedRevision(for: state1, atPath: path1)!
+        let rev1 = MacEditPersistence.editedRevision(for: state1, atPath: path1, analogAvailable: true)!
         let editedRev1 = PhotoThumbnails.EditedRevision(
             identity: editedRecord1.identity.thumbnailFileIdentity,
             revision: rev1
@@ -560,7 +560,7 @@ struct ThumbnailCacheTests {
         check(!MacPhotoPreviewPlan.isEdited(initialA) && thumbnails.editGeneration(forPath: path3) == 0,
               "Photo 3 (idA) starts unedited at editGeneration 0")
 
-        let rev3 = MacEditPersistence.editedRevision(for: state1, atPath: path3)!
+        let rev3 = MacEditPersistence.editedRevision(for: state1, atPath: path3, analogAvailable: true)!
         let commitA = session.commitEdit(expected: initialA, state: state1)
         check(commitA.status == .applied && thumbnails.editGeneration(forPath: path3) == 1,
               "Editing idA advances editGeneration from 0 to 1")
@@ -591,7 +591,7 @@ struct ThumbnailCacheTests {
         let previewInvBeforeB = previews.editedInvalidationCount
         let commitB = session.commitEdit(expected: unmodifiedB, state: state1)
         let savedB = commitB.saved!
-        check(commitB.status == .applied && MacEditPersistence.editedRevision(for: savedB.state, atPath: path3) == rev3,
+        check(commitB.status == .applied && MacEditPersistence.editedRevision(for: savedB.state, atPath: path3, analogAvailable: true) == rev3,
               "Committed identical edit parameters (same revision R1) onto replacement file idB")
         check(thumbnails.editGeneration(forPath: path3) == genAfterReplaceInvalidate + 1,
               "Recommitting identical edit parameters onto replaced file idB advances editGeneration")

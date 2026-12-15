@@ -178,10 +178,14 @@ extension ContentView {
         return settings.customWhiteBalance(cameraTemperature: camera.temperature, cameraTint: camera.tint)
     }
 
-    func exportPhoto(longEdge: Int?, format: BatchOutputFormat, outputSharpening: OutputSharpening = .off) {
+    func exportPhoto(longEdge: Int?, format: BatchOutputFormat, outputSharpening: OutputSharpening = .off,
+                     tiffCompression: TiffCompression = .deflate, exportColorSpace: ExportColorSpace = .sRGB) {
         guard !isEditorDraftActive else { return }
         isSaving = true
-        viewModel.exportPhoto(settings: settings, longEdge: longEdge, format: format, outputSharpening: outputSharpening) { result in
+        viewModel.exportPhoto(settings: settings, longEdge: longEdge, format: format,
+                              outputSharpening: outputSharpening,
+                              tiffCompression: tiffCompression,
+                              exportColorSpace: exportColorSpace) { result in
             switch result {
             case .success(let data):
                 saveToPhotoLibrary(data, format: format)
@@ -189,6 +193,8 @@ extension ContentView {
                 isSaving = false
                 if error is CancellationError {
                     viewModel.statusMessage = L10n.text("导出已取消")
+                } else if let procErr = error as? Sony2FujiProcessor.ProcessorError, procErr.isAnalogLicenseRequired {
+                    coordinator.analogLicensePromptMessage = procErr.localizedDescription
                 } else {
                     viewModel.reportError(error, operation: .photoExport, stage: "renderPhoto",
                                           context: ["outputFormat": format.rawValue])
@@ -215,6 +221,8 @@ extension ContentView {
                 isSaving = false
                 if error is CancellationError {
                     viewModel.statusMessage = L10n.text("导出已取消")
+                } else if let procErr = error as? Sony2FujiProcessor.ProcessorError, procErr.isAnalogLicenseRequired {
+                    coordinator.analogLicensePromptMessage = procErr.localizedDescription
                 } else {
                     viewModel.reportError(error, operation: .photoExport, stage: "renderDNG")
                 }
@@ -437,6 +445,18 @@ extension ContentView {
                 coordinator.pendingDCPImportOptions = EditorOpaquePresentation(
                     value: DCPImportOptionsPresentation(source: source, reason: reason)
                 )
+            }, xmpLookPrompt: { source, conversion, finish in
+                coordinator.xmpLookImportCompletion = finish
+                coordinator.confirmedXmpLookImport = nil
+                coordinator.pendingXmpLookImport = EditorOpaquePresentation(
+                    value: XmpLookImportPresentation(source: source, conversion: conversion)
+                )
+            }, xmpParametricRoutePrompt: { source, inspection, finish in
+                coordinator.xmpParametricRouteCompletion = finish
+                coordinator.confirmedXmpParametricRoute = nil
+                coordinator.pendingXmpParametricRoute = EditorOpaquePresentation(
+                    value: XmpParametricRoutePresentation(source: source, inspection: inspection)
+                )
             }) { report in
                 guard workspaceDraftID == draftID, viewModel.sourceRevision == source else { return }
                 if case .select(let selectedID) = LookImportSelection.decision(previousID: workingSettings.lutID,
@@ -447,6 +467,9 @@ extension ContentView {
                     }
                     updated.lutID = selectedID
                     applySettingsChange(updated)
+                }
+                if let routedDraft = report.routedPresetDrafts.last {
+                    coordinator.openXmpPresetImport(routedDraft)
                 }
                 guard let first = report.failures.first else { return }
                 let prefix = L10n.format("已导入 %@ 个外观，%@ 个文件导入失败：\n",
@@ -716,9 +739,12 @@ extension ContentView {
             PHPhotoLibrary.shared().performChanges({
                 let request = PHAssetCreationRequest.forAsset()
                 let options = PHAssetResourceCreationOptions()
+                let baseName = URL(fileURLWithPath: viewModel.sourceDisplayName ?? "RawLab").deletingPathExtension().lastPathComponent
+                options.originalFilename = "\(baseName.isEmpty ? "RawLab" : baseName).\(format.suffix)"
                 let type: UTType = switch format {
                 case .hdrHEIF: .heic
                 case .png: .png
+                case .tiff: .tiff
                 default: .jpeg
                 }
                 options.uniformTypeIdentifier = type.identifier

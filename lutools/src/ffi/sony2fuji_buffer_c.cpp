@@ -321,6 +321,7 @@ const char* sony2fuji_status_message(sony2fuji_status status) {
         case SONY2FUJI_STATUS_OUT_OF_MEMORY: return "out of memory";
         case SONY2FUJI_STATUS_CANCELLED: return "cancelled";
         case SONY2FUJI_STATUS_AI_NOT_READY: return "AI denoising result is not ready";
+        case SONY2FUJI_STATUS_LICENSE_REQUIRED: return "RawLab Analog license required";
         default: return "unknown";
     }
 }

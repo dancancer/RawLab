@@ -33,6 +33,7 @@ public sealed record HDRSourceInfo(
     public bool IsProRAW => Container == HDRNative.ContainerProRAW;
     public bool IsCameraRaw => Container is HDRNative.ContainerCameraRaw or HDRNative.ContainerProRAW;
     internal bool SupportsBayerDevelopment { get; init; }
+    internal bool SupportsRawDetail { get; init; }
     internal int CameraProcessingVersion { get; init; } = 3;
 
     // Camera RAW and ProRAW probes do not hash or unpack the source. Keep the

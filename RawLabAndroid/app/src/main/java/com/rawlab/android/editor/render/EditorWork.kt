@@ -8,9 +8,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import com.rawlab.android.engine.LensInfo
 import com.rawlab.android.engine.RgbHistogram
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.PhotoInputKind
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.geometry.uncropped
 import com.rawlab.android.engine.NativeHDRBridge
@@ -75,7 +77,8 @@ data class PreviewPair(val neutral: Bitmap, val result: Bitmap, val temperature:
     val originalAspect: Float = neutral.width.toFloat() / neutral.height,
     val neutralHistogram: RgbHistogram? = null, val resultHistogram: RgbHistogram? = null,
     val hdr: HDRPreview? = null, val renderedGeometry: GeometrySettings = GeometrySettings(),
-    val nativeWidth: Int = result.width, val nativeHeight: Int = result.height)
+    val nativeWidth: Int = result.width, val nativeHeight: Int = result.height,
+    val supportsRawDetail: Boolean = false)
 
 /** 内接画布由共享渲染核心测量，供 SDR 和 HDR 的几何编辑使用。 */
 internal fun PreviewPair.uncroppedGeometrySize(geometry: GeometrySettings): IntArray =
@@ -86,10 +89,13 @@ internal data class ComparisonPreviewKey(val inputPath: String, val geometry: Ge
     val lens: LensSettings, val edge: Int, val interactive: Boolean,
     val processing: ProcessingIdentity = ProcessingIdentity.CURRENT,
     val sourceIdentity: PhotoIdentity = PhotoIdentity(inputPath), val inputKind: PhotoInputKind = PhotoInputKind.RAW,
-    val x3fMode: X3fMode = X3fMode.NORMAL)
+    val x3fMode: X3fMode = X3fMode.NORMAL, val rawDetail: Boolean = true,
+    val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null)
 
 internal data class NeutralSourceKey(val sourceIdentity: PhotoIdentity, val inputPath: String,
-    val inputKind: PhotoInputKind, val processing: ProcessingIdentity, val x3fMode: X3fMode = X3fMode.NORMAL)
+    val inputKind: PhotoInputKind, val processing: ProcessingIdentity, val x3fMode: X3fMode = X3fMode.NORMAL,
+    val rawDetail: Boolean = true,
+    val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null)
 
 /** Mobile 100% remains the fixed comparison-preview pixels, independent of current render demand. */
 internal fun comparisonDimensions(width: Int, height: Int): Pair<Float, Float> {
@@ -133,14 +139,21 @@ internal sealed interface Work {
     data class CameraHDRPreflight(val photo: ImportedPhoto, val before: EditSettings, val edits: EditSettings,
         val gpuMode: Int, val sourceRevision: Long, val edge: Int = 1600) : Work
     data class Export(val photo: ImportedPhoto, val edits: EditSettings, val destination: Uri?, val format: ExportFormat,
-        val longEdge: Int?, val gpuMode: Int, val outputSharpening: OutputSharpening = OutputSharpening.OFF) : Work
+        val longEdge: Int?, val gpuMode: Int, val outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        val tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+        val exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB) : Work
     data class AutoExposure(val photo: ImportedPhoto, val edits: EditSettings, val gpuMode: Int,
         val sourceRevision: Long = 0, val draftRevision: Long = 0, val activationRevision: Long = 0) : Work
 }
 internal sealed interface WorkResult {
     data class X3fImportFailure(val retry: Work.Import, val error: Throwable) : WorkResult
     data class UnusableEditImportFailure(val retry: Work.Import, val identity: PhotoIdentity, val error: Throwable) : WorkResult
-    data class Preview(val request: Work.Preview, val pair: PreviewPair, val lookDegraded: Boolean = false) : WorkResult
+    data class Preview(
+        val request: Work.Preview,
+        val pair: PreviewPair,
+        val lookDegraded: Boolean = false,
+        val inputProfileDegraded: Boolean = false,
+    ) : WorkResult
     data class DetailPreview(val request: Work.DetailPreview, val overlay: PreviewDetailOverlay?) : WorkResult
     data class MissingLook(val photo: ImportedPhoto, val edits: EditSettings, val importedRecord: PhotoEditState?,
         val persistOnImport: Boolean = false, val ownsImportedInput: Boolean = false, val pair: PreviewPair? = null) : WorkResult
@@ -229,6 +242,25 @@ internal fun runLookWork(storage: PhotoStorage, work: LookWork): LookResult = sy
             val pending = mutableListOf<PendingLookImport>()
             for (uri in work.uris) {
                 try { imported += storage.importLook(uri, work.compatibility, work.dcp) }
+                catch (pendingXmp: com.rawlab.android.photo.PendingXmpLookException) {
+                    val item = pendingXmp.pending
+                    val draft = LUTCompatibility(
+                        sourceHash = item.sourceHash,
+                        inputSpace = "srgb",
+                        inputReference = "display",
+                        inputRange = "full",
+                        outputSpace = "srgb",
+                        outputReference = "display",
+                        outputRange = "full",
+                        interpolation = "tetrahedral",
+                        base = "rawlab-neutral-v1",
+                        fixedContract = true,
+                        photoStyle = "",
+                        extremeValues = false,
+                        hasHints = false,
+                    )
+                    pending += com.rawlab.android.editor.PendingLookCompatibility(uri, item.sourceName, draft, xmp = item)
+                }
                 catch (error: Exception) {
                     val causes = generateSequence<Throwable>(error) { it.cause }.toList()
                     val colorReason = causes.filterIsInstance<com.rawlab.android.engine.LUTColorContractException>().firstOrNull()?.reason

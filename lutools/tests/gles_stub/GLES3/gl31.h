@@ -29,6 +29,8 @@ typedef float GLfloat;
 #define GL_CONTEXT_LOST 0x0507
 
 #define GL_UNPACK_ALIGNMENT 0x0CF5
+#define GL_MAX_TEXTURE_SIZE 0x0D33
+#define GL_TEXTURE_2D 0x0DE1
 #define GL_RGBA 0x1908
 #define GL_FLOAT 0x1406
 #define GL_RENDERER 0x1F01
@@ -46,6 +48,8 @@ typedef float GLfloat;
 #define GL_MINOR_VERSION 0x821C
 #define GL_TEXTURE0 0x84C0
 #define GL_RGBA32F 0x8814
+#define GL_READ_ONLY 0x88B8
+#define GL_WRITE_ONLY 0x88B9
 #define GL_DYNAMIC_DRAW 0x88E8
 #define GL_DYNAMIC_COPY 0x88EA
 #define GL_UNIFORM_BUFFER 0x8A11
@@ -60,6 +64,8 @@ typedef float GLfloat;
 #define GL_PROGRAM_BINARY_FORMATS 0x87FF
 #define GL_MAX_COMPUTE_SHARED_MEMORY_SIZE 0x8262
 #define GL_MAP_READ_BIT 0x0001
+#define GL_TEXTURE_FETCH_BARRIER_BIT 0x00000008
+#define GL_SHADER_IMAGE_ACCESS_BARRIER_BIT 0x00000020
 #define GL_BUFFER_UPDATE_BARRIER_BIT 0x00000200
 #define GL_SHADER_STORAGE_BARRIER_BIT 0x00002000
 #define GL_SHADER_STORAGE_BUFFER 0x90D2
@@ -109,6 +115,8 @@ void glBindTexture(GLenum target, GLuint texture);
 void glTexParameteri(GLenum target, GLenum pname, GLint param);
 void glPixelStorei(GLenum pname, GLint param);
 void glTexImage3D(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const void* pixels);
+void glTexStorage2D(GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height);
+void glBindImageTexture(GLuint unit, GLuint texture, GLint level, GLboolean layered, GLint layer, GLenum access, GLenum format);
 void glActiveTexture(GLenum texture);
 void glDeleteTextures(GLsizei n, const GLuint* textures);
 

@@ -10,31 +10,40 @@ public struct AdjustmentTransferSummary {
     }
 
     public let payload: AdjustmentTransferPayload
+    /// 没有 Analog 引擎的构建不展示物理柔光镜/胶片显影（已保存的预设里即使带有也隐藏）。
+    public let analogAvailable: Bool
     private let locale: Locale
     private let text: (String) -> String
 
-    public init(payload: AdjustmentTransferPayload,
+    public init(payload: AdjustmentTransferPayload, analogAvailable: Bool = true,
          locale: Locale = L10n.locale,
          text: @escaping (String) -> String = { L10n.text($0) }) {
         self.payload = payload
+        self.analogAvailable = analogAvailable
         self.locale = locale
         self.text = text
+    }
+
+    private var visibleFields: Set<AdjustmentTransferField> {
+        analogAvailable ? payload.fields : payload.fields.subtracting(AdjustmentTransferField.analogFields)
     }
 
     public var groups: [Group] {
         ["looks", "light", "color", "effects", "detail", "geometry"].compactMap { group in
             let fields = AdjustmentTransferField.allCases.filter {
-                $0.group == group && payload.fields.contains($0)
+                $0.group == group && visibleFields.contains($0)
             }
             return fields.isEmpty ? nil : Group(id: group, fields: fields)
         }
     }
 
+    public var fieldCount: Int { visibleFields.count }
+
     public var count: Int {
-        payload.fields.count + (payload.localMasks != nil ? 1 : 0) + (payload.spotHeal != nil ? 1 : 0)
+        fieldCount + (payload.localMasks != nil ? 1 : 0) + (payload.spotHeal != nil ? 1 : 0)
     }
 
-    public var includesGeometry: Bool { payload.fields.contains { $0.group == "geometry" } }
+    public var includesGeometry: Bool { visibleFields.contains { $0.group == "geometry" } }
     public var includesLocalMasks: Bool { payload.localMasks != nil }
     public var includesSpotHeal: Bool { payload.spotHeal != nil }
     public var localMaskLayerCount: Int? { payload.localMasks?.layers.count }
@@ -95,6 +104,12 @@ public struct AdjustmentTransferSummary {
             let denoise = camera.fbddLevel == 0 ? text("关闭") : "FBDD \(camera.fbddLevel)"
             return [whiteBalance, exposure, denoise].joined(separator: " · ")
         case .strength: return number((value.number ?? 0) * 100) + "%"
+        case .opticalDiffusion:
+            guard value != .null, let diff = value.opticalDiffusionSettings, diff.enabled else { return text("停用") }
+            return diff.family + " · " + diff.preset + " · " + percent(diff.intensity, signed: false)
+        case .filmEmulsion:
+            guard value != .null, let film = value.filmEmulsionSettings, film.enabled else { return text("停用") }
+            return film.stock + " · " + film.format.rawValue + " · " + percent(film.strength, signed: false)
         case .exposure, .hdrSDRExposure: return number(value.number ?? 0, minimumFractionDigits: 2, signed: true) + " EV"
         case .hdrPeakLimit:
             return value.number == 0 ? text("不限") : number(value.number ?? 0, signed: true) + " EV"

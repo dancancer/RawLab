@@ -41,6 +41,8 @@ inline constexpr int kDetailDenoiseChromaModeAllowedInts[] = {0, 1, 2};
 inline constexpr TransferField kTransferFields[] = {
     {"looks.reference", ValueType::Object, false, false, 0.0, false, 0.0, false, false, false, false, nullptr, 0, nullptr, 0},
     {"looks.strength", ValueType::Number, false, true, 0.0, true, 2.0, false, false, false, false, nullptr, 0, nullptr, 0},
+    {"looks.optical_diffusion", ValueType::Object, true, false, 0.0, false, 0.0, false, false, false, false, nullptr, 0, nullptr, 0},
+    {"looks.film_emulsion", ValueType::Object, true, false, 0.0, false, 0.0, false, false, false, false, nullptr, 0, nullptr, 0},
     {"light.exposure", ValueType::Number, false, true, -20.0, true, 20.0, false, false, false, false, nullptr, 0, nullptr, 0},
     {"light.exposure_mode", ValueType::String, false, false, 0.0, false, 0.0, false, false, false, false, detail::kLightExposureModeAllowedStrings, 3, nullptr, 0},
     {"light.contrast", ValueType::Number, false, true, 0.0, true, 2.0, false, false, false, false, nullptr, 0, nullptr, 0},

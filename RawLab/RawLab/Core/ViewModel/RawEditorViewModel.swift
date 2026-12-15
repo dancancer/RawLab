@@ -22,6 +22,14 @@ final class RawEditorViewModel {
         var detailBacking: PhotoDetailBacking?
         var hdrPresentation: HDRPresentation?
         var hdrReference: HDRPresentation?
+        var referencePreviewImage: UIImage?
+        var referenceHDRPresentation: HDRPresentation?
+        var referenceHistogram: Sony2FujiProcessor.RGBHistogram?
+        var referenceSource: ReferenceSourceKind?
+        var referenceLoading = false
+        var referenceError: String?
+        var referenceGeometrySettings: GeometrySettings?
+        var referenceSourceSize: CGSize?
         var nativeImageSize: CGSize?
         var sourceNativeSize: CGSize?
         var hasImage = false
@@ -37,6 +45,7 @@ final class RawEditorViewModel {
         var lookBrowser = LookBrowserState()
         var recentLooks = RecentLooks()
         var rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?
+        var rawSourceSupportsDetail: Bool = false
         var lensInfo: LensInfo?
         var masterRecipePreviews: [String: UIImage] = [:]
     }
@@ -65,6 +74,16 @@ final class RawEditorViewModel {
         var matchingProcessing = false
         var quickPresetsVisible = false
         var quickPresetState = IOSQuickPresetState.idle
+        var editSnapshots: [EditSnapshotEntry] = []
+        var quarantinedEditSnapshots: [QuarantinedEditSnapshot] = []
+        var snapshotLoadError: String?
+        var snapshotActionError: String?
+        var dngEmbeddedProfiles: [DngEmbeddedProfileEntry] = []
+        var importedInputProfiles: [StoredCameraInputProfileRecord] = []
+        var inputProfileError: String?
+        var inputProfileMissing = false
+        var isImportingInputProfile = false
+        var inputProfileCatalogRevision: UUID?
     }
 
     @Observable
@@ -201,6 +220,7 @@ final class RawEditorViewModel {
     }
     var sourceSupportsCameraHDR: Bool { rawHDRSource != nil }
     var sourceIsProRAW: Bool { rawHDRSource?.isProRAW == true }
+    var isCameraRawHDR: Bool { sourceSupportsCameraHDR && !sourceIsProRAW }
     var cameraHDRPreflight: Bool {
         get { documentState.cameraHDRPreflight }
         set { documentState.cameraHDRPreflight = newValue }
@@ -329,7 +349,9 @@ final class RawEditorViewModel {
         let identity: PhotoIdentity?
         let kind: ImageSourceKind?
         let processing: ProcessingIdentity
+        let rawDetail: Bool
         let x3fMode: X3fMode
+        let inputProfile: CameraInputProfileSettings?
         let geometry: GeometrySettings
         let lens: LensCorrectionSettings
         let longEdge: Int
@@ -379,6 +401,10 @@ final class RawEditorViewModel {
     var rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance? {
         get { settingsState.rawWhiteBalance }
         set { settingsState.rawWhiteBalance = newValue }
+    }
+    var rawSourceSupportsDetail: Bool {
+        get { settingsState.rawSourceSupportsDetail }
+        set { settingsState.rawSourceSupportsDetail = newValue }
     }
     var lensInfo: LensInfo? {
         get { settingsState.lensInfo }
@@ -438,6 +464,7 @@ final class RawEditorViewModel {
         let basePreviewLens: LensCorrectionSettings
         let comparisonReferenceKey: ComparisonReferenceKey?
         let rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?
+        let rawSourceSupportsDetail: Bool
         let lensInfo: LensInfo?
         let sourceOrientation: CGImagePropertyOrientation?
 
@@ -458,6 +485,7 @@ final class RawEditorViewModel {
             basePreviewLens: LensCorrectionSettings,
             comparisonReferenceKey: ComparisonReferenceKey?,
             rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?,
+            rawSourceSupportsDetail: Bool = false,
             lensInfo: LensInfo?,
             sourceOrientation: CGImagePropertyOrientation?
         ) {
@@ -477,6 +505,7 @@ final class RawEditorViewModel {
             self.basePreviewLens = basePreviewLens
             self.comparisonReferenceKey = comparisonReferenceKey
             self.rawWhiteBalance = rawWhiteBalance
+            self.rawSourceSupportsDetail = rawSourceSupportsDetail
             self.lensInfo = lensInfo
             self.sourceOrientation = sourceOrientation
         }
@@ -499,6 +528,10 @@ final class RawEditorViewModel {
     let processor = Sony2FujiProcessor()
     let renderQueue = DispatchQueue(label: "com.rawlab.preview", qos: .userInitiated)
     let renderStateLock = NSLock()
+    let referenceQueue = DispatchQueue(label: "com.rawlab.reference-preview", qos: .userInitiated)
+    @ObservationIgnored var referenceRenderGeneration = UUID()
+    @ObservationIgnored var referenceProcessor: Sony2FujiProcessor?
+    @ObservationIgnored var inputProfileStatusEpoch: UInt64 = 0
     var sourceFile: PhotoSourceFile? {
         get { documentState.sourceFile }
         set { documentState.sourceFile = newValue }
@@ -523,6 +556,18 @@ final class RawEditorViewModel {
             clearSharpenMaskPreviewCache()
             clearLocalMaskOverlayCache()
             clearMasterRecipePreviews()
+            clearReferenceView(evictCache: true)
+            editSnapshots = []
+            quarantinedEditSnapshots = []
+            snapshotLoadError = nil
+            snapshotActionError = nil
+            dngEmbeddedProfiles = []
+            importedInputProfiles = []
+            inputProfileError = nil
+            inputProfileMissing = false
+            isImportingInputProfile = false
+            inputProfileCatalogRevision = nil
+            inputProfileStatusEpoch &+= 1
             closeQuickPresets()
         }
     }
@@ -657,7 +702,16 @@ final class RawEditorViewModel {
     var requestedPreviewLongEdge = 1280
     var previewResizeWorkItem: DispatchWorkItem?
     var currentPreviewSettings = RawSettings.default {
-        didSet { if oldValue != currentPreviewSettings { cancelProcessingMigration() } }
+        didSet {
+            if oldValue != currentPreviewSettings { cancelProcessingMigration() }
+            if oldValue.isHDREditing != currentPreviewSettings.isHDREditing {
+                clearReferenceView(evictCache: true)
+                editSnapshots = []
+                quarantinedEditSnapshots = []
+                snapshotLoadError = nil
+                snapshotActionError = nil
+            }
+        }
     }
     let previewMaxDimension: CGFloat = 1280
     let interactivePreviewMaxDimension: CGFloat = 720
@@ -719,6 +773,7 @@ final class RawEditorViewModel {
             self.clearSharpenMaskPreviewCache()
             self.clearLocalMaskOverlayCache()
             self.clearMasterRecipePreviews()
+            self.clearReferenceView(evictCache: true)
             self.renderQueue.async { [weak self] in
                 self?.processor.clearHDRSessionCache()
                 self?.processor.clearSurfaceCaches()
@@ -814,6 +869,15 @@ final class RawEditorViewModel {
                 self.sharpenMaskOverlay = maskImage
             }
         }
+    }
+
+    func projectFocusPoint(_ info: FocusPointInfo, geometry: GeometrySettings) -> FocusPointProjection? {
+        if let sourceFile {
+            return sourceFile.withReadAccess { url in
+                processor.projectFocusPoint(info, inputURL: url, geometry: geometry)
+            }
+        }
+        return processor.projectFocusPoint(info, inputURL: nil, geometry: geometry)
     }
 
 }

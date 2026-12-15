@@ -7,6 +7,10 @@ public struct MasterRecipePreviewKey: Equatable {
     public let customTemperature: Double?
     public let exposureMode: ExposureMode
     public let processing: ProcessingIdentity
+    /// RAW 细节优化改变解码基线，缩略图需随之重渲染。
+    public let rawDetail: Bool
+    /// WP4 相机输入配置改变 RAW 色彩解码基线，缩略图需随之重渲染。
+    public let inputProfile: CameraInputProfileSettings?
     public let x3fMode: X3fMode
     public let rawNoiseReduction: Double
     public let geometry: GeometrySettings
@@ -17,6 +21,8 @@ public struct MasterRecipePreviewKey: Equatable {
         customTemperature: Double?,
         exposureMode: ExposureMode,
         processing: ProcessingIdentity,
+        rawDetail: Bool = true,
+        inputProfile: CameraInputProfileSettings? = nil,
         x3fMode: X3fMode,
         rawNoiseReduction: Double,
         geometry: GeometrySettings,
@@ -26,6 +32,8 @@ public struct MasterRecipePreviewKey: Equatable {
         self.customTemperature = customTemperature
         self.exposureMode = exposureMode
         self.processing = processing
+        self.rawDetail = rawDetail
+        self.inputProfile = inputProfile
         self.x3fMode = x3fMode
         self.rawNoiseReduction = rawNoiseReduction
         self.geometry = geometry
@@ -51,6 +59,8 @@ public enum MasterRecipePreviewPlan {
             customTemperature: customTemp,
             exposureMode: isRaw ? settings.exposureMode : .sensor,
             processing: settings.processing,
+            rawDetail: isRaw ? settings.rawDetail : true,
+            inputProfile: isRaw ? settings.inputProfile : nil,
             x3fMode: isRaw ? settings.x3fMode : .legacy,
             rawNoiseReduction: isRaw ? settings.rawNoiseReduction : 0,
             geometry: settings.geometrySettings,
@@ -60,9 +70,10 @@ public enum MasterRecipePreviewPlan {
 
     /// Builds lightweight thumbnail render settings for one master recipe on top of the photo's recipe-independent baseline.
     /// Keeps RAW decode parameters (`exposureMode`, `x3fMode`, `rawNoiseReduction`, `processing`) intact so the active
-    /// native RAW cache hits without re-decoding, while stripping heavy or non-baseline stages (HDR, AI/wavelet/chroma
-    /// denoise, sharpening, local masks, spot heal, point/selective color, calibration, B&W mixer, film optics,
-    /// photo effects, and base tone/curve/atmosphere/grading).
+    /// native RAW cache hits without re-decoding, while stripping heavy or non-baseline user post-stages (HDR,
+    /// AI/wavelet/chroma denoise, sharpening, local masks, spot heal, point/selective color, calibration, B&W mixer,
+    /// film optics, Analog optical diffusion / film emulsion, photo effects, and base tone/curve/atmosphere/grading)
+    /// before applying the recipe's own v5 parameters.
     public static func previewSettings(from base: Adjustments, recipe: MasterRecipe) -> Adjustments {
         var result = base
         result.hdr = nil
@@ -81,6 +92,8 @@ public enum MasterRecipePreviewPlan {
         result.cameraCalibration = nil
         result.selectiveColor = nil
         result.filmOptics = nil
+        result.opticalDiffusion = nil
+        result.filmEmulsion = nil
         result.localMasks = nil
         result.spotHeal = nil
         result.pointColor = nil

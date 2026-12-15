@@ -62,6 +62,8 @@ data class EditorResetContext(
     val defaults: EditSettings,
     val asShot: AsShotWhiteBalance? = null,
     val knownRecipeIds: Set<String> = emptySet(),
+    /** 没有注册 Analog 引擎时为 false：Analog 参数不计入“已修改”，复位也不触碰这些数据。 */
+    val analogAvailable: Boolean = true,
 )
 
 sealed interface EditorResetResult {
@@ -87,6 +89,21 @@ object EditorAdjustmentRules {
     )
     fun isGroupVisible(group: EditorAdjustmentGroup, isHDREditing: Boolean): Boolean =
         group != EditorAdjustmentGroup.HDR_RENDITION || isHDREditing
+    fun showsProcessingVersionPicker(
+        input: PhotoInputKind,
+        isX3f: Boolean,
+        edits: EditSettings,
+        isCameraRawHDR: Boolean = false,
+    ): Boolean =
+        input == PhotoInputKind.RAW && !isX3f && (!edits.isHDREditing || isCameraRawHDR)
+    fun showsRawDetailToggle(
+        input: PhotoInputKind,
+        isX3f: Boolean,
+        edits: EditSettings,
+        sourceSupportsRawDetail: Boolean = true,
+        isCameraRawHDR: Boolean = false,
+    ): Boolean =
+        showsProcessingVersionPicker(input, isX3f, edits, isCameraRawHDR) && edits.processing.version == 4 && sourceSupportsRawDetail
     fun isGroupAvailable(group: EditorAdjustmentGroup, isHDREditing: Boolean): Boolean =
         !isHDREditing || tools(group).any(::supportsHDR)
     fun visibleGroups(isHDREditing: Boolean): List<EditorAdjustmentGroup> =
@@ -106,8 +123,11 @@ object EditorAdjustmentRules {
     fun supportsHDR(tool: Int) = tool == 0 || tool in 2..14 || tool in 17..27
 
     fun isModified(scope: EditorResetScope, snapshot: EditSettings, context: EditorResetContext): Boolean =
-        valid(scope, snapshot, context) && markerSnapshot(snapshot, context) !=
-            markerSnapshot(resetStored(scope, snapshot, defaults(scope, snapshot, context)), context)
+        valid(scope, snapshot, context) && markerSnapshot(snapshot, context).ignoringUnavailableAnalog(context) !=
+            markerSnapshot(resetStored(scope, snapshot, defaults(scope, snapshot, context)), context).ignoringUnavailableAnalog(context)
+
+    private fun EditSettings.ignoringUnavailableAnalog(context: EditorResetContext): EditSettings =
+        if (context.analogAvailable) this else copy(opticalDiffusionJson = null, filmEmulsionJson = null)
 
     fun prepareReset(scope: EditorResetScope, snapshot: EditSettings, context: EditorResetContext): EditorResetResult {
         if (!snapshot.isHDREditing && scope != EditorResetScope.All && snapshot.recipeID != null && snapshot.recipeID !in context.knownRecipeIds)
@@ -122,7 +142,20 @@ object EditorAdjustmentRules {
                 (snapshot.customWb || snapshot.tint != 0f)) "Missing white balance calibration"
                 else "Recipe values cannot be represented without loss")
         else snapshot
-        val candidate = (if (clearsRecipe) independent else resetStored(scope, snapshot, defaults(scope, snapshot, context))).canonicalZeros()
+        val baseCandidate = if (clearsRecipe) {
+            if (scope == EditorResetScope.Group(EditorAdjustmentGroup.LOOKS)) {
+                independent.copy(opticalDiffusionJson = null, filmEmulsionJson = null)
+            } else {
+                independent
+            }
+        } else {
+            resetStored(scope, snapshot, defaults(scope, snapshot, context))
+        }
+        val candidate = baseCandidate.canonicalZeros().let {
+            // 开源构建不暴露 Analog：复位其他参数时原样保留已存的 Analog 数据。
+            if (context.analogAvailable || snapshot.isHDREditing) it
+            else it.copy(opticalDiffusionJson = snapshot.opticalDiffusionJson, filmEmulsionJson = snapshot.filmEmulsionJson)
+        }
         val converted = if (clearsRecipe) changedFields(snapshot, candidate) else emptySet()
         return EditorResetResult.Ready(candidate,
             scope is EditorResetScope.Group || scope == EditorResetScope.All || scope == EditorResetScope.AllHsl || scope == EditorResetScope.Tool(14) || scope == EditorResetScope.AllGrading || scope == EditorResetScope.Tool(21) ||
@@ -148,6 +181,7 @@ object EditorAdjustmentRules {
             customWb = false,
             temperature = if (!snapshot.customWb && snapshot.recipeID == null) snapshot.temperature else 6500f,
             tint = if (!snapshot.customWb || snapshot.recipeID != null) snapshot.tint else 0f,
+            inputProfile = null,
         )
         !snapshot.customWb -> snapshot.copy(temperature = 6500f,
             tint = if (snapshot.recipeID != null) snapshot.tint else 0f)
@@ -160,7 +194,12 @@ object EditorAdjustmentRules {
 
     private fun defaults(scope: EditorResetScope, snapshot: EditSettings, context: EditorResetContext): EditSettings {
         if (snapshot.isHDREditing) return snapshot.hdrDefaults()
-        val defaults = context.defaults.effectiveFor(context.input).copy(processing = snapshot.processing, x3fMode = snapshot.x3fMode)
+        val defaults = context.defaults.effectiveFor(context.input).copy(
+            processing = snapshot.processing,
+            rawDetail = snapshot.rawDetail,
+            inputProfile = if (context.input == PhotoInputKind.RASTER) null else snapshot.inputProfile,
+            x3fMode = snapshot.x3fMode,
+        )
         if (context.input == PhotoInputKind.RAW && includesWhiteBalance(scope) && context.asShot != null) {
             val source = if (scope == EditorResetScope.All) snapshot.copy(recipeID = null) else snapshot
             val wb = source.resetWhiteBalance(context.asShot.temperature, context.asShot.tint)
@@ -183,6 +222,7 @@ object EditorAdjustmentRules {
         is EditorResetScope.Group -> {
             val base = tools(scope.group).fold(s) { state, id -> resetTool(id, state, d) }
             if (s.isHDREditing) base else when (scope.group) {
+                EditorAdjustmentGroup.LOOKS -> base.copy(opticalDiffusionJson = null, filmEmulsionJson = null)
                 EditorAdjustmentGroup.COLOR -> base.copy(calibration = d.calibration, pointColor = d.pointColor,
                     selectiveColor = d.selectiveColor, bwMixer = d.bwMixer)
                 EditorAdjustmentGroup.EFFECTS -> base.copy(texture = d.texture, filmOptics = d.filmOptics)
@@ -265,4 +305,28 @@ object EditorAdjustmentRules {
             before.filmOptics.bloomRadius != after.filmOptics.bloomRadius) add("bloom")
         if (before.effects.grainAmount != after.effects.grainAmount) add("grain")
     }
+
+    fun showsCameraInputProfileControls(
+        input: PhotoInputKind,
+        isX3f: Boolean,
+        edits: EditSettings,
+        sourceSupportsInputProfile: Boolean = true,
+    ): Boolean = input == PhotoInputKind.RAW &&
+        !isX3f &&
+        !edits.isHDREditing &&
+        edits.processing.version == 4 &&
+        sourceSupportsInputProfile
+
+    fun canEditCameraInputProfile(
+        input: PhotoInputKind,
+        isX3f: Boolean,
+        edits: EditSettings,
+        locked: Boolean,
+        sourceSupportsInputProfile: Boolean = true,
+    ): Boolean = showsCameraInputProfileControls(
+        input = input,
+        isX3f = isX3f,
+        edits = edits,
+        sourceSupportsInputProfile = sourceSupportsInputProfile,
+    ) && !locked
 }

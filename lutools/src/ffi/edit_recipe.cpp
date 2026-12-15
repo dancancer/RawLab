@@ -140,6 +140,7 @@ const char* formatName(sony2fuji_output_format format) {
         case SONY2FUJI_OUTPUT_JPEG: return "jpeg";
         case SONY2FUJI_OUTPUT_PNG: return "png";
         case SONY2FUJI_OUTPUT_DNG: return "dng";
+        case SONY2FUJI_OUTPUT_TIFF: return "tiff";
         default: throw std::invalid_argument("Invalid file output format");
     }
 }
@@ -769,6 +770,7 @@ CanonicalSdrRecipe toCoreSdrRecipe(const EditRecipe& recipe) {
     core.schemaVersion = recipe.schemaVersion;
     core.processingVersion = static_cast<ProcessingVersion>(recipe.processingVersion);
     core.x3fMode = static_cast<X3fMode>(recipe.x3fMode);
+    core.rawDetail = recipe.rawDetail;
     core.inputPath = recipe.inputPath;
     core.rasterInput = recipe.rasterInput;
     core.outputPath = recipe.outputPath;
@@ -853,6 +855,10 @@ CanonicalSdrRecipe toCoreSdrRecipe(const EditRecipe& recipe) {
         recipe.filmOptics.bloomAmount, recipe.filmOptics.bloomThreshold,
         recipe.filmOptics.bloomRadius
     };
+    core.analog = {
+        recipe.analog.diffusionPresent, recipe.analog.diffusionEnabled, recipe.analog.diffusionJson,
+        recipe.analog.filmPresent, recipe.analog.filmEnabled, recipe.analog.filmJson
+    };
     core.lensDistortion = recipe.lensDistortion;
     core.lensTca = recipe.lensTca;
     core.lensVignetting = recipe.lensVignetting;
@@ -866,6 +872,12 @@ CanonicalSdrRecipe toCoreSdrRecipe(const EditRecipe& recipe) {
     core.jpegQuality = recipe.jpegQuality;
     core.outputLongEdge = recipe.outputLongEdge;
     core.outputSharpening = static_cast<OutputSharpening>(recipe.outputSharpening);
+    core.tiffCompression = static_cast<TiffCompression>(recipe.tiffCompression);
+    ExportColorSpace ecs = ExportColorSpace::sRGB;
+    if (!exportColorSpaceFromNative(recipe.exportColorSpace, ecs)) {
+        throw std::invalid_argument("Unsupported export color_space");
+    }
+    core.exportColorSpace = ecs;
     core.geometry = {
         recipe.geometry.crop_x, recipe.geometry.crop_y, recipe.geometry.crop_width, recipe.geometry.crop_height,
         recipe.geometry.quarter_turns, recipe.geometry.flip_horizontal != 0, recipe.geometry.flip_vertical != 0,
@@ -873,6 +885,15 @@ CanonicalSdrRecipe toCoreSdrRecipe(const EditRecipe& recipe) {
     };
     core.localMasks = toCoreLocalMasks(recipe.localMasks);
     core.spotHeal = toCoreSpotHeal(recipe.spotHeal);
+    core.inputProfile.source = static_cast<CanonicalInputProfileSource>(recipe.inputProfile.source);
+    core.inputProfile.path = recipe.inputProfile.path;
+    core.inputProfile.sha256 = recipe.inputProfile.sha256;
+    core.inputProfile.profileName = recipe.inputProfile.profileName;
+    core.inputProfile.uniqueCameraModel = recipe.inputProfile.uniqueCameraModel;
+    core.inputProfile.dngProfileIndex = recipe.inputProfile.dngProfileIndex;
+    core.inputProfile.hueSatMap = recipe.inputProfile.hueSatMap;
+    core.inputProfile.lookTable = recipe.inputProfile.lookTable;
+    core.inputProfile.toneCurve = recipe.inputProfile.toneCurve;
     return core;
 }
 
@@ -881,6 +902,7 @@ EditRecipe fromCoreEditState(const CanonicalEditState& core) {
     parsed.schemaVersion = core.schemaVersion;
     parsed.processingVersion = static_cast<sony2fuji_processing_version>(core.processingVersion);
     parsed.x3fMode = static_cast<sony2fuji_x3f_mode>(core.x3fMode);
+    parsed.rawDetail = core.rawDetail;
     parsed.inputPath = core.inputPath;
     parsed.rasterInput = core.rasterInput;
     parsed.outputPath = core.outputPath;
@@ -966,6 +988,10 @@ EditRecipe fromCoreEditState(const CanonicalEditState& core) {
         core.filmOptics.bloomAmount, core.filmOptics.bloomThreshold,
         core.filmOptics.bloomRadius
     };
+    parsed.analog = {
+        core.analog.diffusionPresent, core.analog.diffusionEnabled, core.analog.diffusionJson,
+        core.analog.filmPresent, core.analog.filmEnabled, core.analog.filmJson
+    };
     parsed.lensDistortion = core.lensDistortion;
     parsed.lensTca = core.lensTca;
     parsed.lensVignetting = core.lensVignetting;
@@ -979,8 +1005,19 @@ EditRecipe fromCoreEditState(const CanonicalEditState& core) {
     parsed.jpegQuality = core.jpegQuality;
     parsed.outputLongEdge = core.outputLongEdge;
     parsed.outputSharpening = static_cast<sony2fuji_output_sharpening>(core.outputSharpening);
+    parsed.tiffCompression = tiffCompressionToNative(core.tiffCompression);
+    parsed.exportColorSpace = exportColorSpaceToNative(core.exportColorSpace);
     parsed.localMasks = fromCoreLocalMasks(core.localMasks);
     parsed.spotHeal = fromCoreSpotHeal(core.spotHeal);
+    parsed.inputProfile.source = static_cast<EditInputProfileSource>(core.inputProfile.source);
+    parsed.inputProfile.path = core.inputProfile.path;
+    parsed.inputProfile.sha256 = core.inputProfile.sha256;
+    parsed.inputProfile.profileName = core.inputProfile.profileName;
+    parsed.inputProfile.uniqueCameraModel = core.inputProfile.uniqueCameraModel;
+    parsed.inputProfile.dngProfileIndex = core.inputProfile.dngProfileIndex;
+    parsed.inputProfile.hueSatMap = core.inputProfile.hueSatMap;
+    parsed.inputProfile.lookTable = core.inputProfile.lookTable;
+    parsed.inputProfile.toneCurve = core.inputProfile.toneCurve;
     parsed.geometry = {SONY2FUJI_GEOMETRY_CONFIG_VERSION, sizeof(sony2fuji_geometry_config),
         core.geometry.crop_x, core.geometry.crop_y, core.geometry.crop_width, core.geometry.crop_height,
         core.geometry.quarter_turns, core.geometry.flip_horizontal ? 1 : 0, core.geometry.flip_vertical ? 1 : 0,
@@ -1063,7 +1100,8 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     if (hasChannelCurves(recipe) && recipe.schemaVersion < 5)
         throw std::invalid_argument("Channel curves require schema_version 5");
     if (recipe.schemaVersion != 17 && recipe.schemaVersion != 18 &&
-        recipe.schemaVersion != 20 && recipe.schemaVersion != 22 &&
+        recipe.schemaVersion != 20 && recipe.schemaVersion != 21 && recipe.schemaVersion != 22 &&
+        recipe.schemaVersion != 23 && recipe.schemaVersion != 24 && recipe.schemaVersion != 25 &&
         (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
         throw std::invalid_argument("Unsupported schema_version");
     const auto v14Check = toCoreSdrRecipe(recipe);
@@ -1071,25 +1109,77 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
         !v14Check.selectiveColor.valid() || !v14Check.bw.valid() ||
         !v14Check.atmosphere.valid() || !v14Check.sharpenV2.valid() ||
         !v14Check.defringe.valid() || !v14Check.filmOptics.valid() ||
-        !v14Check.effects.valid()) {
+        !v14Check.analog.valid() || !v14Check.effects.valid()) {
         throw std::invalid_argument("Invalid SDR v0.14 configuration");
     }
     if (!v14Check.localMasks.valid() || !v14Check.spotHeal.valid()) {
         throw std::invalid_argument("Invalid SDR v0.16 local_masks or spot_heal configuration");
     }
+    const bool activeAnalog = recipe.analog.diffusionPresent || recipe.analog.filmPresent;
+    if (recipe.schemaVersion < 21 && activeAnalog)
+        throw std::invalid_argument("RawLab Analog fields require schema_version 21");
     const bool activeV14 = hasV14Features(recipe);
     const bool activeV16 = hasV16Features(recipe);
     if (recipe.schemaVersion < 20 && activeV14)
         throw std::invalid_argument("SDR v0.14 fields require schema_version 20");
     if (recipe.schemaVersion < 22 && activeV16)
         throw std::invalid_argument("SDR v0.16 local_masks/spot_heal fields require schema_version 22");
-    const uint32_t emittedSchema = activeV16
+    if (!recipe.rawDetail && recipe.processingVersion != SONY2FUJI_PROCESSING_FRONTEND_V4)
+        throw std::invalid_argument("raw_detail requires processing version 4");
+    if (!recipe.rawDetail && recipe.rasterInput)
+        throw std::invalid_argument("raw_detail requires a raw input");
+    if (recipe.schemaVersion < 23 && !recipe.rawDetail)
+        throw std::invalid_argument("raw_detail requires schema_version 23");
+    if (recipe.tiffCompression != SONY2FUJI_TIFF_COMPRESSION_DEFLATE &&
+        recipe.tiffCompression != SONY2FUJI_TIFF_COMPRESSION_LZW)
+        throw std::invalid_argument("Invalid TIFF compression");
+    ExportColorSpace validatedEcs = ExportColorSpace::sRGB;
+    if (!exportColorSpaceFromNative(recipe.exportColorSpace, validatedEcs))
+        throw std::invalid_argument("Unsupported export color_space");
+    if (recipe.outputFormat == SONY2FUJI_OUTPUT_DNG && validatedEcs != ExportColorSpace::sRGB)
+        throw std::invalid_argument("Export color_space other than srgb is not supported for DNG output");
+    const bool requiresV24 = recipe.outputFormat == SONY2FUJI_OUTPUT_TIFF ||
+                             recipe.tiffCompression != SONY2FUJI_TIFF_COMPRESSION_DEFLATE ||
+                             recipe.exportColorSpace != SONY2FUJI_COLOR_SRGB;
+    if (recipe.schemaVersion < 24 && requiresV24)
+        throw std::invalid_argument("TIFF output options require schema_version 24");
+    const bool requiresV25 = recipe.inputProfile.active();
+    if (requiresV25) {
+        if (recipe.schemaVersion < 25)
+            throw std::invalid_argument("edits.input_profile requires schema_version 25");
+        if (recipe.processingVersion != SONY2FUJI_PROCESSING_FRONTEND_V4)
+            throw std::invalid_argument("edits.input_profile requires processing version 4");
+        if (recipe.rasterInput)
+            throw std::invalid_argument("edits.input_profile requires a raw input");
+        if (recipe.x3fMode == SONY2FUJI_X3F_NORMAL)
+            throw std::invalid_argument("edits.input_profile is not supported with normal-v1 x3f_mode");
+        auto isHex64 = [](const std::string& v) {
+            return v.size() == 64 && std::all_of(v.begin(), v.end(), [](char c) {
+                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            });
+        };
+        if (recipe.inputProfile.source == EditInputProfileSource::DcpFile) {
+            if (recipe.inputProfile.path.empty() || !isHex64(recipe.inputProfile.sha256))
+                throw std::invalid_argument("edits.input_profile dcp_file requires path and lowercase SHA-256");
+        } else if (recipe.inputProfile.source == EditInputProfileSource::DngEmbedded) {
+            if (!recipe.inputProfile.path.empty() || recipe.inputProfile.dngProfileIndex > 1024u ||
+                (!recipe.inputProfile.sha256.empty() && !isHex64(recipe.inputProfile.sha256)))
+                throw std::invalid_argument("edits.input_profile dng_embedded has invalid path, index or sha256");
+        } else {
+            throw std::invalid_argument("edits.input_profile has unsupported source");
+        }
+    }
+    // raw_detail 缺省为开，只有关闭时需要 v23；TIFF 导出需要 v24；input_profile 需要 v25；其余按最低兼容版本写出。
+    const uint32_t emittedSchema = requiresV25 ? 25u : (requiresV24 ? 24u : (!recipe.rawDetail ? 23u : activeV16
         ? 22u
-        : (activeV14
-            ? 20u
-            : ((recipe.schemaVersion == 20 || recipe.schemaVersion == 22)
-                ? (anyFreeEndpointX(recipe) ? 18u : 17u)
-                : recipe.schemaVersion));
+        : (activeAnalog
+            ? 21u
+            : (activeV14
+                ? 20u
+                : ((recipe.schemaVersion == 20 || recipe.schemaVersion == 21 || recipe.schemaVersion == 22 ||
+                    recipe.schemaVersion == 23 || recipe.schemaVersion == 24 || recipe.schemaVersion == 25)
+                    ? (anyFreeEndpointX(recipe) ? 18u : 17u)
+                    : recipe.schemaVersion)))));
     if (recipe.x3fMode != SONY2FUJI_X3F_LEGACY && recipe.x3fMode != SONY2FUJI_X3F_NORMAL)
         throw std::invalid_argument("Unsupported x3f_mode");
     if (recipe.schemaVersion < 7 && recipe.x3fMode != SONY2FUJI_X3F_LEGACY)
@@ -1104,9 +1194,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     if (!allowV12 && (recipe.curveApplyToLuminosity || !isDefaultParametricCurve(recipe.parametricCurve) ||
         recipe.outputSharpening != SONY2FUJI_OUTPUT_SHARPENING_OFF))
         throw std::invalid_argument("SDR v0.12 fields require schema_version 17");
-    if (recipe.processingVersion != SONY2FUJI_PROCESSING_LEGACY &&
-        recipe.processingVersion != SONY2FUJI_PROCESSING_C5_V2 &&
-        recipe.processingVersion != SONY2FUJI_PROCESSING_BASIC_V3)
+    if (!validProcessingVersion(static_cast<ProcessingVersion>(recipe.processingVersion)))
         throw std::invalid_argument("Unsupported processing.version");
     if (recipe.schemaVersion < 5 && recipe.processingVersion != SONY2FUJI_PROCESSING_LEGACY)
         throw std::invalid_argument("processing.version requires schema_version 5");
@@ -1188,11 +1276,20 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     if (allowV12 && recipe.outputSharpening != SONY2FUJI_OUTPUT_SHARPENING_OFF) {
         document["output"]["output_sharpening"] = outputSharpeningName(recipe.outputSharpening);
     }
+    if (emittedSchema >= 24) {
+        if (recipe.outputFormat == SONY2FUJI_OUTPUT_TIFF ||
+            recipe.tiffCompression != SONY2FUJI_TIFF_COMPRESSION_DEFLATE) {
+            document["output"]["tiff_compression"] =
+                recipe.tiffCompression == SONY2FUJI_TIFF_COMPRESSION_LZW ? "lzw" : "deflate";
+        }
+        document["output"]["color_space"] = exportColorSpaceName(validatedEcs);
+    }
     if (emittedSchema >= 5)
         document["processing"] = {{"family", "rawlab"}, {"version", static_cast<int>(recipe.processingVersion)},
             {"quality", "standard"}};
     if (emittedSchema == 7 || (emittedSchema >= 17 && !recipe.rasterInput && recipe.x3fMode == SONY2FUJI_X3F_NORMAL))
         document["x3f_mode"] = recipe.x3fMode == SONY2FUJI_X3F_NORMAL ? "normal-v1" : "legacy";
+    if (!recipe.rawDetail) document["raw_detail"] = "off";
     if (emittedSchema >= 2) {
         const auto& geo = recipe.geometry;
         document["edits"]["geometry"] = {
@@ -1344,6 +1441,28 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
             if (recipe.defringe.greenHue != 50.0f)
                 edits["lens_correction"]["defringe_green_hue"] = recipe.defringe.greenHue;
         }
+        if (emittedSchema >= 21) {
+            auto parseAnalogObject = [](const std::string& raw, const char* fieldName) -> Json {
+                if (raw.empty()) {
+                    throw std::invalid_argument(std::string(fieldName) + " JSON payload cannot be empty");
+                }
+                try {
+                    Json parsed = Json::parse(raw);
+                    if (!parsed.is_object()) {
+                        throw std::invalid_argument(std::string(fieldName) + " must be a JSON object");
+                    }
+                    return parsed;
+                } catch (const Json::parse_error& e) {
+                    throw std::invalid_argument(std::string("Invalid ") + fieldName + " JSON: " + e.what());
+                }
+            };
+            if (recipe.analog.diffusionPresent) {
+                edits["optical_diffusion"] = parseAnalogObject(recipe.analog.diffusionJson, "edits.optical_diffusion");
+            }
+            if (recipe.analog.filmPresent) {
+                edits["film_emulsion"] = parseAnalogObject(recipe.analog.filmJson, "edits.film_emulsion");
+            }
+        }
         if (emittedSchema >= 22) {
             if (!recipe.localMasks.layers.empty()) {
                 edits["local_masks"] = writeLocalMasks(recipe.localMasks);
@@ -1351,6 +1470,25 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
             if (!recipe.spotHeal.items.empty()) {
                 edits["spot_heal"] = writeSpotHeal(recipe.spotHeal);
             }
+        }
+        if (emittedSchema >= 25 && recipe.inputProfile.active()) {
+            const auto& ip = recipe.inputProfile;
+            Json ipJson = Json::object();
+            if (ip.source == EditInputProfileSource::DcpFile) {
+                ipJson["source"] = "dcp_file";
+                ipJson["path"] = ip.path;
+                ipJson["sha256"] = ip.sha256;
+            } else {
+                ipJson["source"] = "dng_embedded";
+                ipJson["dng_profile_index"] = ip.dngProfileIndex;
+                if (!ip.sha256.empty()) ipJson["sha256"] = ip.sha256;
+            }
+            if (!ip.profileName.empty()) ipJson["profile_name"] = ip.profileName;
+            if (!ip.uniqueCameraModel.empty()) ipJson["unique_camera_model"] = ip.uniqueCameraModel;
+            ipJson["hue_sat_map"] = ip.hueSatMap;
+            ipJson["look_table"] = ip.lookTable;
+            ipJson["tone_curve"] = ip.toneCurve;
+            edits["input_profile"] = std::move(ipJson);
         }
     }
     return document.dump(2) + "\n";

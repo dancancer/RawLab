@@ -43,19 +43,19 @@ public sealed class AIModelPackageStoreTests : IDisposable
         Assert.Equal(1, catalog.SchemaVersion);
 
         var win = catalog.DescriptorFor(AIModelCatalog.WindowsX64Platform);
-        Assert.Equal("rawlab-ai-windows-x64-86fb75845dc5.tar.gz", win.ArchiveName);
-        Assert.Equal("https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-windows-x64-86fb75845dc5.tar.gz", win.Url);
-        Assert.Equal(294_125_075UL, win.ArchiveBytes);
-        Assert.Equal(333_603_381UL, win.UnpackedBytes);
-        Assert.Equal("86fb75845dc5f270c3aac4d53d2c75413eba5049ecdc87e11c09e3f068291748", win.ArchiveSha256);
-        Assert.Equal("7bfabad6667ee02aad9722493b2cec9dd9dc0d2db3f8fef5b86e8432fbd6e890", win.ManifestSha256);
-        Assert.Equal(7, win.Entries.Count);
+        Assert.Equal("rawlab-ai-windows-x64-1b821f236e91.tar.gz", win.ArchiveName);
+        Assert.Equal("https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-windows-x64-1b821f236e91.tar.gz", win.Url);
+        Assert.Equal(248_803_849UL, win.ArchiveBytes);
+        Assert.Equal(269_209_881UL, win.UnpackedBytes);
+        Assert.Equal("1b821f236e91122b6abdbe7e67d860a73735cb36b31789c35b58ab0d7475dbdd", win.ArchiveSha256);
+        Assert.Equal("2e42c4e3525b10d7d342413695c695247bd69177c614b730ccba976dc66f9d2a", win.ManifestSha256);
+        Assert.Equal(9, win.Entries.Count);
 
         var mac = catalog.DescriptorFor(AIModelCatalog.MacOSArm64Platform);
-        Assert.Equal("rawlab-ai-macos-arm64-049e6acf5d19.tar.gz", mac.ArchiveName);
-        Assert.Equal(588_218_971UL, mac.ArchiveBytes);
-        Assert.Equal(652_138_326UL, mac.UnpackedBytes);
-        Assert.Equal(28, mac.Entries.Count);
+        Assert.Equal("rawlab-ai-macos-arm64-03eb83b91343.tar.gz", mac.ArchiveName);
+        Assert.Equal(123_823_298UL, mac.ArchiveBytes);
+        Assert.Equal(135_375_107UL, mac.UnpackedBytes);
+        Assert.Equal(39, mac.Entries.Count);
 
         // Bundled copy next to the built app/test output also loads and validates cleanly
         var bundled = AIModelCatalog.BundledDescriptor(AIModelCatalog.WindowsX64Platform);

@@ -51,6 +51,60 @@ internal static partial class Native
         [MarshalAs(UnmanagedType.LPUTF8Str)] public string ProfilePath;
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = 65, ArraySubType = UnmanagedType.U1)] public byte[] ProfileSha256;
     }
+    internal const uint CameraInputProfileInfoVersion = 1u;
+    internal const uint CameraInputProfileFlagForwardMatrix = 1u;
+    internal const uint CameraInputProfileFlagHueSatMap = 2u;
+    internal const uint CameraInputProfileFlagLookTable = 4u;
+    internal const uint CameraInputProfileFlagToneCurve = 8u;
+
+    internal enum CameraInputProfileError : uint
+    {
+        Ok = 0,
+        Malformed = 1,
+        TooLarge = 2,
+        TripleIlluminant = 3,
+        UnsupportedIlluminant = 4,
+        InvalidCalibration = 5,
+        InvalidTable = 6,
+        InvalidToneCurve = 7,
+        UnsupportedStages = 8,
+        CameraModelMismatch = 9,
+        UnsupportedSource = 10,
+        UnsupportedProcessingVersion = 11,
+        NonIdentityDngCalibration = 12,
+        DngVersionTooNew = 13,
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct CameraInputProfileInfo
+    {
+        public uint Version;
+        public uint StructSize;
+        public uint ErrorCode;
+        public uint CalibrationCount;
+        public uint Illuminant1;
+        public uint Illuminant2;
+        public uint Flags;
+        public uint MatchesRaw;
+        public uint RawErrorCode;
+        public uint DefaultBlackRender;
+        public double BaselineExposureOffset;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 65, ArraySubType = UnmanagedType.U1)] public byte[] Sha256Hex;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 256, ArraySubType = UnmanagedType.U1)] public byte[] UniqueCameraModel;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 256, ArraySubType = UnmanagedType.U1)] public byte[] ProfileName;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 7, ArraySubType = UnmanagedType.U1)] public byte[] Reserved;
+
+        internal static CameraInputProfileInfo Create() => new()
+        {
+            Version = CameraInputProfileInfoVersion,
+            StructSize = (uint)Marshal.SizeOf<CameraInputProfileInfo>(),
+            Sha256Hex = new byte[65],
+            UniqueCameraModel = new byte[256],
+            ProfileName = new byte[256],
+            Reserved = new byte[7],
+        };
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct HDRCameraProfileInfo
     {
@@ -182,6 +236,28 @@ internal static partial class Native
         public float ExposureEv, Contrast, Highlights, Shadows, Saturation;
         public float BlackPoint, WhitePoint, Vibrance, Clarity, Dehaze;
         public float RgbRmse, P99Error, WorstTileRmse, DetailRmse;
+    }
+    internal const uint RawSourceInfoVersion = 1;
+    internal const uint RawCapNoiseReduction = 1u << 0;
+    internal const uint RawCapCaptureSharpening = 1u << 1;
+    internal const uint RawCapDualDemosaic = 1u << 2;
+    internal enum RawCfaKind : int
+    {
+        Unknown = 0,
+        Bayer = 1,
+        XTrans = 2,
+        LinearRaw = 3,
+        Foveon = 4,
+        FourColor = 5,
+        SuperCcd = 6,
+        Other = 7,
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RawSourceInfoV1
+    {
+        public uint Version, StructSize;
+        public RawCfaKind CfaKind;
+        public uint Capabilities;
     }
     [StructLayout(LayoutKind.Sequential)]
     internal struct RecipeWbRequest
@@ -322,6 +398,16 @@ internal static partial class Native
     internal const int OutputTargetFile = 0;
     internal const int OutputTargetBuffer = 1;
     internal const int OutputTargetGpuSurface = 2;
+    internal const int OutputTiff = 5;
+    internal const int ColorSpaceSrgb = 0;
+    internal const int ColorSpaceAdobeRgb = 4;
+    internal const int ColorSpaceDisplayP3 = 5;
+    internal const int ColorSpaceProPhotoRgb = 6;
+    internal enum TiffCompression
+    {
+        Deflate = 0,
+        Lzw = 1,
+    }
     internal const uint GpuSurfaceDescVersion = 1u;
     internal const uint GpuSurfaceCapsVersion = 1u;
     internal const uint ImageStatsResultVersion = 1u;
@@ -410,12 +496,97 @@ internal static partial class Native
         public double HueDeg, SaturationPct, BrightnessPct, Luminance;
     }
 
+    internal const uint FocusPointInfoVersion = 1u;
+    internal const uint FocusPointProjectionVersion = 1u;
+
+    internal enum FocusPointStatus : int
+    {
+        Unavailable = 0,
+        Available = 1,
+        ManualFocus = 2,
+        NoAfMetadata = 3,
+        UnsupportedFormat = 4,
+        OutsideCrop = 5,
+        NotRaw = 6,
+    }
+
+    internal enum FocusPointSource : int
+    {
+        None = 0,
+        SonyFocusLocation = 1,
+        SonyFlexibleSpot = 2,
+        CanonAfInfo = 3,
+        NikonAfInfo = 4,
+        FujiFocusPixel = 5,
+        OlympusAf = 6,
+        PentaxRicohAf = 7,
+        PanasonicAf = 8,
+        ExifSubjectArea = 9,
+    }
+
+    internal enum FocusModeKind : int
+    {
+        Unknown = 0,
+        Auto = 1,
+        Manual = 2,
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FocusPointInfo
+    {
+        public uint Version;
+        public uint StructSize;
+        public int Available;
+        public FocusPointStatus Status;
+        public FocusPointSource Source;
+        public FocusModeKind FocusMode;
+        public uint OrientedSourceWidth;
+        public uint OrientedSourceHeight;
+        public double NormX;
+        public double NormY;
+        public double NormWidth;
+        public double NormHeight;
+        public int HasBox;
+        public int ExifOrientation;
+        public int RawFlip;
+        public uint Reserved0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FocusPointProjection
+    {
+        public uint Version;
+        public uint StructSize;
+        public int Visible;
+        public int HasBox;
+        public double NormX;
+        public double NormY;
+        public double NormWidth;
+        public double NormHeight;
+        public uint OutputWidth;
+        public uint OutputHeight;
+        public uint Reserved0;
+        public uint Reserved1;
+    }
+
     internal const int StatusOk = 0;
     internal const int StatusInvalidArgument = 1;
     internal const int StatusUnsupported = 2;
     internal const int StatusIoError = 3;
+    internal const int StatusProcessingError = 4;
     internal const int StatusOutOfMemory = 5;
     internal const int StatusCancelled = 7;
+    internal const int StatusLicenseRequired = 9;
+    internal const int LutColorApproximateBase = 8;
+
+    internal enum XmpKind : int
+    {
+        Unknown = 0,
+        EnhancedProfile = 1,
+        ParametricPreset = 2,
+    }
+
+    internal sealed class AnalogLicenseRequiredException(string message) : InvalidOperationException(message);
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct DcpBlob
@@ -488,6 +659,7 @@ internal static partial class Native
                 ? Loc.Format("照片处理失败：{0}", gpuError)
                 : Loc.Text("照片处理失败。"),
             5 => Loc.Text("内存不足，请关闭其他大型应用或使用适合窗口预览。"),
+            9 => Loc.Text("当前光学暗房配方需要 RawLab Analog Pro 离线授权才能导出。"),
             _ => Loc.Text("照片处理失败。")
         };
     }
@@ -496,6 +668,8 @@ internal static partial class Native
         ArgumentNullException.ThrowIfNull(session);
         if (status == 0) return;
         if (status == StatusCancelled) throw new OperationCanceledException();
+        if (status == StatusLicenseRequired)
+            throw new AnalogLicenseRequiredException(FormatErrorMessage(status, null));
         var detail = Marshal.PtrToStringUTF8(sony2fuji_session_x3f_error(session));
         var unsupportedReason = status == 2
             ? (UnsupportedReason)sony2fuji_session_get_unsupported_reason(session)
@@ -550,6 +724,7 @@ internal static partial class Native
         ref ToneCurveConfig config, IntPtr parametric, [In] double[] x, [Out] double[] y, uint count);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_session_get_raw_exposure(Session session,out float baseline,out float metadata);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_session_get_effective_raw_white_balance(Session session,out float temperature,out float tint);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_session_get_raw_source_info(Session session, ref RawSourceInfoV1 outInfo);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_session_resolve_recipe_wb(Session session,ref RecipeWbRequest request,out RecipeWbResult result);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_session_sample_wb_probe_json(
         Session session, ref RenderOptions options, [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson,
@@ -704,6 +879,41 @@ internal static partial class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_render_sharpen_mask_preview(
         ref Buffer source, float radius, float masking, out Buffer outMask);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_inspect_raw_focus_point(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? inputPath,
+        ref FocusPointInfo outInfo);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_project_focus_point(
+        ref FocusPointInfo info,
+        ref GeometryConfig geometry,
+        ref PerspectiveConfig perspective,
+        ref FocusPointProjection outProjection);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_session_project_focus_point(
+        IntPtr session,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? inputPath,
+        ref FocusPointInfo info,
+        ref GeometryConfig geometry,
+        ref PerspectiveConfig perspective,
+        ref FocusPointProjection outProjection);
+
+    // RawLab Analog Extension C ABI (host discovery, catalog, offline licensing, GPU cache trim)
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_analog_available(out uint outCapabilities);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_analog_copy_catalog_json(out IntPtr outJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_analog_copy_license_status_json(out IntPtr outJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_analog_activate_license(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string token, out IntPtr outStatusJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_analog_clear_license();
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void sony2fuji_analog_trim_memory();
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void sony2fuji_analog_free_string(IntPtr ptr);
 
     // ── Native availability & UTF-8 blob helpers ─────────────────────────────────
 
@@ -724,16 +934,16 @@ internal static partial class Native
         return loaded;
     }
 
-    internal static string ConsumeBlobUtf8(ref DcpBlob blob)
+    internal static byte[] ConsumeBlobBytes(ref DcpBlob blob)
     {
         try
         {
             if (blob.Data == IntPtr.Zero || blob.SizeBytes == 0)
-                return string.Empty;
+                return [];
             var length = checked((int)blob.SizeBytes);
             var bytes = new byte[length];
             Marshal.Copy(blob.Data, bytes, 0, length);
-            return System.Text.Encoding.UTF8.GetString(bytes);
+            return bytes;
         }
         finally
         {
@@ -743,11 +953,64 @@ internal static partial class Native
         }
     }
 
+    internal static string ConsumeBlobUtf8(ref DcpBlob blob)
+    {
+        var bytes = ConsumeBlobBytes(ref blob);
+        return bytes.Length == 0 ? string.Empty : System.Text.Encoding.UTF8.GetString(bytes);
+    }
+
     internal static string ConsumeErrorBlob(ref DcpBlob errorBlob, string fallback = "Native operation failed.")
     {
         var text = ConsumeBlobUtf8(ref errorBlob);
         return string.IsNullOrWhiteSpace(text) ? fallback : text;
     }
+
+    // ── WP4: Camera Input Profile (DCP / DNG Embedded) ───────────────────────
+
+    [DllImport(Dll, EntryPoint = "sony2fuji_probe_camera_input_profile", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ProbeCameraInputProfile(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string dcpPath,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? rawPath,
+        ref CameraInputProfileInfo outInfo);
+
+    [DllImport(Dll, EntryPoint = "sony2fuji_list_dng_embedded_profiles", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ListDngEmbeddedProfiles(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string dngPath,
+        ref DcpBlob outJsonBlob);
+
+    // ── Adobe XMP Read-Only Import ────────────────────────────────────────────
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_xmp_inspect_file(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        out XmpKind outKind,
+        ref DcpBlob outJsonBlob,
+        ref DcpBlob outErrorBlob);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_xmp_inspect_bytes(
+        IntPtr data,
+        nuint sizeBytes,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? sourceName,
+        out XmpKind outKind,
+        ref DcpBlob outJsonBlob,
+        ref DcpBlob outErrorBlob);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_xmp_convert_enhanced_profile_file(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        ref DcpBlob outCubeBlob,
+        ref DcpBlob outJsonBlob,
+        ref DcpBlob outErrorBlob);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_xmp_convert_enhanced_profile_bytes(
+        IntPtr data,
+        nuint sizeBytes,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? sourceName,
+        ref DcpBlob outCubeBlob,
+        ref DcpBlob outJsonBlob,
+        ref DcpBlob outErrorBlob);
 
     // ── F15: Unified Store (SQLite WAL + legacy migration + edits + presets) ────
 
@@ -822,6 +1085,34 @@ internal static partial class Native
     internal static extern int sony2fuji_presets_retire(
         IntPtr store,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string id);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edits_snapshots_list(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string photoKey,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? rendition,
+        ref DcpBlob outBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edits_snapshots_create(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson,
+        ref DcpBlob outBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edits_snapshots_get(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string snapshotId,
+        out int outFound,
+        ref DcpBlob outBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edits_snapshots_rename(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string snapshotId,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string newName,
+        ref DcpBlob outBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edits_snapshots_delete(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string snapshotId,
+        out int outDeleted);
 
     // ── F16: Domain Consolidation (Transfer, Recipe, Batch, Diag, AI Model) ─────
 

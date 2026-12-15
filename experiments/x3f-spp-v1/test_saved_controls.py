@@ -65,11 +65,14 @@ class SavedControlTests(unittest.TestCase):
         }
         grid = np.linspace(0.0, 1.0, 1025)
         np.testing.assert_array_equal(c.apply_highlight_shoulder(grid, 0.0, shoulder), grid)
-        for amount in (-0.5, 0.0, 0.3, 0.5, 0.8, 1.3):
+        for amount in (-2.0, -1.2, -0.6, -0.5, 0.0, 0.3, 0.5, 0.8, 1.3, 2.0, 2.8):
             out = c.apply_highlight_shoulder(grid, amount, shoulder)
             self.assertGreaterEqual(float(np.min(np.diff(out))), 0.0)
             self.assertAlmostEqual(float(out[0]), 0.0, places=7)
             self.assertLessEqual(float(out[-1]), 1.0)
+        for bad in (-2.1, 2.9):
+            with self.assertRaises(ValueError):
+                c.apply_highlight_shoulder(grid, bad, shoulder)
         self.assertAlmostEqual(float(c.apply_highlight_shoulder(np.array([0.94]), 0.8, shoulder)[0]), 1.0, places=4)
 
 

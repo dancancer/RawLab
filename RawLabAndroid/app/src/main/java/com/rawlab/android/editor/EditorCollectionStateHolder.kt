@@ -6,8 +6,10 @@ import com.rawlab.android.adjustments.AdjustmentTransfer
 import com.rawlab.android.batch.BatchJob
 import com.rawlab.android.batch.CollectionExportReview
 import com.rawlab.android.editor.storage.EditSaveResult
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.PhotoInputKind
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.settings.AdjustmentNotReadyException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -227,7 +229,10 @@ internal class EditorCollectionStateHolder(
         destination: Uri?,
         completed: (CollectionExportReview?) -> Unit,
         outputSharpening: com.rawlab.android.format.OutputSharpening = com.rawlab.android.format.OutputSharpening.OFF,
-    ) = collections.prepare(skipping, format, longEdge, destination, completed, outputSharpening)
+        tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+    ) = collections.prepare(skipping, format, longEdge, destination, completed,
+        outputSharpening, tiffCompression, exportColorSpace)
 
     fun freezeExport(review: CollectionExportReview, completed: (Boolean) -> Unit) {
         freezeAndAttachExport(review, false, { true }) { _, attached -> completed(attached) }
@@ -244,6 +249,8 @@ internal class EditorCollectionStateHolder(
         longEdge: Int?,
         destination: Uri?,
         outputSharpening: com.rawlab.android.format.OutputSharpening = com.rawlab.android.format.OutputSharpening.OFF,
+        tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
         completed: (Boolean) -> Unit = {},
     ) {
         if (mutableExport.value.preparing || mutableExport.value.freezing || state.value.busy) return
@@ -276,7 +283,7 @@ internal class EditorCollectionStateHolder(
                     if (job != null) completed(true)
                 }
             }
-        }, outputSharpening)
+        }, outputSharpening, tiffCompression, exportColorSpace)
     }
 
     private fun freezeAndAttachExport(

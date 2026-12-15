@@ -306,7 +306,7 @@ void analyzeDehaze(const ImageData& image,DehazeAnalysis& result,ProcessingVersi
         }
     });
     dark=minimum(dark,width,height,radius);
-    const float minimumTransmission = version == ProcessingVersion::BasicV3 ? .2f : .5f;
+    const float minimumTransmission = usesBasicV3Controls(version) ? .2f : .5f;
     parallelPixelRanges(pixelCount, [&](size_t first, size_t last) {
         for(size_t i=first;i<last;++i) dark[i]=std::clamp(1-.85f*dark[i],minimumTransmission,1.f);
     });
@@ -338,7 +338,7 @@ RGB softBoundedMove(const RGB& p,const RGB& delta) {
 void analyzeClarity(const ImageData& analysis, ClarityField& result, ProcessingVersion version) {
     const int width = analysis.width, height = analysis.height;
     const int radius = std::max(1, int(std::lround(std::max(width, height) * .01)));
-    const bool basicV3 = version == ProcessingVersion::BasicV3;
+    const bool basicV3 = usesBasicV3Controls(version);
     auto guide = lumaPlane(analysis);
     if (basicV3) {
         parallelPixelRanges(guide.size(), [&](size_t first, size_t last) {
@@ -425,7 +425,7 @@ void applyClarityRowWithField(const RGB* srcRow, RGB* dstRow, int imgWidth, int 
         if (srcRow != dstRow && imgWidth > 0) std::memcpy(dstRow, srcRow, static_cast<size_t>(imgWidth) * sizeof(RGB));
         return;
     }
-    const bool basicV3 = field.version == ProcessingVersion::BasicV3;
+    const bool basicV3 = usesBasicV3Controls(field.version);
     const bool hasRoi = roiMap.active();
     const int width = field.width, height = field.height;
     const auto& srgbLut = simd::SrgbTransferLut::instance();
@@ -567,7 +567,7 @@ DehazeAnalysis buildDehazeAnalysis(const ImageData& image, int sourceWidth, int 
 void applyDehazeRowWithAnalysis(RGB* row, int count, int xOffset, int y, int imgWidth, int imgHeight,
     float amount, const DehazeAnalysis& state, const SubRectMap& roiMap) noexcept {
     if (amount == 0 || count <= 0 || imgWidth <= 0 || imgHeight <= 0 || state.slope.empty() || state.width <= 0 || state.height <= 0) return;
-    const bool basicV3 = state.processingVersion == ProcessingVersion::BasicV3;
+    const bool basicV3 = usesBasicV3Controls(state.processingVersion);
     const bool hasRoi = roiMap.active();
     const auto a = state.airlight;
     const int sw = state.width, sh = state.height;

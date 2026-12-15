@@ -4,6 +4,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cmp "$ROOT/Shared/master-recipes.json" "${1:-$ROOT/build/RawLab Mac.app}/Contents/Resources/master-recipes.json"
 APP="${1:-$ROOT/build/RawLab Mac.app}"
 cmp "$ROOT/lutools/third_party/nlohmann/LICENSE.MIT" "$APP/Contents/Resources/Licenses/nlohmann-JSON-MIT.txt"
+cmp "$ROOT/lutools/third_party/pugixml/LICENSE.md" "$APP/Contents/Resources/Licenses/pugixml/LICENSE.md"
 for name in README.md LICENSE.LGPL-2.1; do
     cmp "$ROOT/lutools/third_party/nikon_he/$name" "$APP/Contents/Resources/Licenses/nikon-he/$name"
 done
@@ -30,10 +31,11 @@ for asset in "$ROOT"/RawLabMac/Resources/MasterRecipes/*.cube "$ROOT"/RawLabMac/
         echo "FAIL: missing or stale recipe asset $(basename "$asset")"; exit 1;
     }
 done
-for notice in RawLab-GPL-3.0.txt RawLab-Aliyun-RUM-Exception.txt RawLab-Licensing.md libtiff-LICENSE.md; do
+for notice in RawLab-GPL-3.0.txt RawLab-Aliyun-RUM-Exception.txt RawLab-Analog-Exception.txt RawLab-Licensing.md libtiff-LICENSE.md; do
     test -f "$APP/Contents/Resources/Licenses/$notice"
 done
 cmp "$ROOT/LICENSE-ALIYUN-RUM-EXCEPTION" "$APP/Contents/Resources/Licenses/RawLab-Aliyun-RUM-Exception.txt"
+cmp "$ROOT/LICENSE-RAWLAB-ANALOG-EXCEPTION" "$APP/Contents/Resources/Licenses/RawLab-Analog-Exception.txt"
 for notice in GLib-COPYING PCRE2-LICENCE proxy-libintl-COPYING zlib-LICENSE; do
     test -f "$APP/Contents/Resources/Licenses/Lensfun/$notice"
 done
@@ -112,5 +114,29 @@ if [ -n "${RAWLAB_RUM_EXPECTED:-}" ]; then
     done
     test "$linked" = "$RAWLAB_RUM_EXPECTED" || { echo "FAIL: RUM SDK link state $linked, expected $RAWLAB_RUM_EXPECTED"; exit 1; }
     test -f "$APP/Contents/Resources/Licenses/libcurl-COPYING.txt"
+fi
+# RawLab Analog Pro 资产包：Pro 构建必须含完整物理光学/胶片包，纯开源构建不得残留
+if [ -n "${RAWLAB_ANALOG_EXPECTED:-}" ]; then
+    if [ "$RAWLAB_ANALOG_EXPECTED" = 1 ]; then
+        for asset in diffusion_catalog.roptics film_pack_v3.rfilm; do
+            test -s "$APP/Contents/Resources/AnalogAssets/$asset" || {
+                echo "FAIL: missing or empty Analog asset $asset in $APP" >&2; exit 1
+            }
+        done
+        test -s "$APP/Contents/Frameworks/librawlab_analog.dylib" || {
+            echo "FAIL: missing Analog engine library" >&2; exit 1
+        }
+    else
+        if [ -e "$APP/Contents/Resources/AnalogAssets" ]; then
+            echo "FAIL: OSS bundle must not contain AnalogAssets: $APP/Contents/Resources/AnalogAssets" >&2; exit 1
+        fi
+        if [ -e "$APP/Contents/Frameworks/librawlab_analog.dylib" ]; then
+            echo "FAIL: OSS bundle must not contain the Analog engine library" >&2; exit 1
+        fi
+    fi
+    # 引擎闭源，主程序里不得带任何引擎符号（引擎只能经动态库加载）
+    if nm -gU "$APP/Contents/MacOS/RawLabMac" 2>/dev/null | grep -F '_rawlab_analog_' >/dev/null; then
+        echo "FAIL: main binary must not contain Analog engine symbols" >&2; exit 1
+    fi
 fi
 echo 'PASS: all non-system dynamic dependencies are bundled and signed'

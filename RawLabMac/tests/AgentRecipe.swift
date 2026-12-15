@@ -32,11 +32,13 @@ extension RenderEngine {
         resolved.apply(to: &request)
         let raster = Self.isRasterInput(url)
         let isX3f = Self.isX3fInput(url)
+        let exportFormat = ExportFormat.forOutput(output)
         let format: String
-        switch ExportFormat.forOutput(output) {
+        switch exportFormat {
         case .jpeg, .hdrJPEG: format = "jpeg"
         case .hdrHEIF: throw RenderError.failed(L10n.text("不支持此 HDR 格式或颜色描述。"))
         case .png: format = "png"
+        case .tiff: format = "tiff"
         case .renderedDNG: format = "dng"
         }
         let size: [String: Any] = exportLongEdge.map { ["mode": "limit_long_edge", "long_edge": $0] } ?? ["mode": "native"]
@@ -55,10 +57,11 @@ extension RenderEngine {
         let rasterRelativeActive = raster && (canonicalState.relativeTemperature != 6500 || canonicalState.relativeTint != 0)
         let hasV12Features = canonicalState.toneCurve.hasV2Extensions || canonicalState.colorGrading.hasV2Extensions ||
             canonicalState.outputSharpening != .off || rasterRelativeActive
-        let schemaVersion = canonicalState.hasV22Features ? 22 :
+        let schemaVersion = exportFormat == .tiff ? 24 :
+            (canonicalState.hasV22Features ? 22 :
             (canonicalState.hasV14Features ? 20 :
                 (canonicalState.toneCurve.hasFreeEndpointX ? 18 :
-                    (hasV12Features ? 17 : (isX3f ? 7 : 5))))
+                    (hasV12Features ? 17 : (isX3f ? 7 : 5)))))
         document["schema_version"] = schemaVersion
         document["input"] = ["path": url.standardizedFileURL.path, "type": raster ? "raster" : "raw"]
         document["output"] = ["path": output.standardizedFileURL.path, "format": format, "jpeg_quality": 95, "size": size]

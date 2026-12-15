@@ -107,7 +107,7 @@ final class SpotHealModelTests: XCTestCase {
         settings.spotHealSettings = SpotHealSettings(items: [SpotHealItem(id: "h1")])
         XCTAssertFalse(settings.isDefault)
 
-        let context = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "")
+        let context = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "", analogAvailable: true)
         let snapshot = PhotoEditState(settings: settings, filmID: "")
         XCTAssertTrue(EditorAdjustmentRules.isModified(.all, snapshot: snapshot, context: context))
 

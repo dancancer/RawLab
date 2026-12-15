@@ -6,9 +6,10 @@ struct IOSAdjustmentSummaryView: View {
     let lookName: (String, String) -> String?
     var identifier = "adjustment.summary"
     var showsGroups = true
+    var analogAvailable = true
 
     var body: some View {
-        let summary = AdjustmentTransferSummary(payload: payload)
+        let summary = AdjustmentTransferSummary(payload: payload, analogAvailable: analogAvailable)
         VStack(alignment: .leading, spacing: 8) {
             Text(L10n.format("将覆盖以下 %@ 项调整；其他调整保留目标原值。", String(summary.count)))
                 .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier(identifier + ".count")

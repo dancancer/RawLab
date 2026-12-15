@@ -108,7 +108,7 @@ final class MacHDRBatchPreparation {
         let sourceIsHDR=try sourceIsHDR ?? (probeHDRSource(item.input,{ fallback=true }) != nil)
         var target=try record.state ?? MacPhotoEditState(settings:RenderEngine.defaultSettings(for:item.input,sourceIsHDR:sourceIsHDR),filmID:"")
         if fallback { target.settings.hdr?.mode = .sdr }
-        let rawInfo = !raster && target.settings.isHDREditing ? try HDRSourceInfo.probeRAW(item.input) : nil
+        let rawInfo = !raster && target.settings.isHDREditing ? try HDRSourceInfo.probeRAW(item.input, processing: target.settings.processing.core) : nil
         if target.settings.isHDREditing {
             guard sourceIsHDR || rawInfo != nil else { throw HDRSettings.ModeError.unsupportedSource }
             if let rawInfo { try rawInfo.validateEditDecodeVersion(target.settings.proRAWDecodeVersion) }
@@ -483,7 +483,13 @@ final class BatchExportModel {
     func setFormat(_ value: ExportFormat) {
         guard job.mode == .uniformFrozen, !running, !job.started else { return }
         job.format = value
-        if value == .renderedDNG { job.outputSharpening = nil }
+        if value == .renderedDNG {
+            job.outputSharpening = nil
+            job.exportColorSpace = nil
+        }
+        if value != .tiff {
+            job.tiffCompression = nil
+        }
         saveDraft()
     }
 
@@ -495,6 +501,18 @@ final class BatchExportModel {
     func setOutputSharpening(_ value: OutputSharpening) {
         guard job.mode == .uniformFrozen, !running, !job.started else { return }
         job.outputSharpening = value == .off ? nil : value; saveDraft()
+    }
+
+    func setTiffCompression(_ value: TiffCompression) {
+        guard job.mode == .uniformFrozen, !running, !job.started else { return }
+        job.tiffCompression = value == .deflate ? nil : value
+        saveDraft()
+    }
+
+    func setExportColorSpace(_ value: ExportColorSpace) {
+        guard job.mode == .uniformFrozen, !running, !job.started else { return }
+        job.exportColorSpace = value == .sRGB ? nil : value
+        saveDraft()
     }
 
     private static func quarantineNotice(for error: Error) -> String {
@@ -654,7 +672,9 @@ final class BatchExportModel {
                     _ = try workerEngine.render(input, settings: settings, lut: look, edge: nil, output: output,
                         stageOutput: false,
                         exportLongEdge:frozen.longEdge,exportFormat:frozen.outputFormat,
-                        outputSharpening: frozen.outputFormat == .renderedDNG ? .off : frozen.effectiveOutputSharpening)
+                        outputSharpening: frozen.outputFormat == .renderedDNG ? .off : frozen.effectiveOutputSharpening,
+                        tiffCompression: frozen.effectiveTiffCompression,
+                        exportColorSpace: (!settings.isHDREditing && frozen.outputFormat.supportsExportColorSpace) ? frozen.effectiveExportColorSpace : .sRGB)
                 }
             } catch {
                 failure = error.localizedDescription

@@ -4,7 +4,9 @@
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/dcp_look.h"
 #include "sony2fuji/lut_parser.h"
+#include "core/icc_profiles.h"
 #include "core/pixel_buffer.h"
+#include "core/tiff_encoder.h"
 #include "core/photo_basic_controls_v3.h"
 #include "core/photo_atmosphere.h"
 #include "core/photo_bw_mixer.h"
@@ -14,6 +16,7 @@
 #include "core/photo_defringe.h"
 #include "core/photo_effects.h"
 #include "core/photo_film_optics.h"
+#include "core/analog_internal.h"
 #include "core/photo_geometry.h"
 #include "core/photo_local_masks.h"
 #include "core/photo_point_color.h"
@@ -102,7 +105,8 @@ enum class RenderOutputFormat : int32_t {
     PNG = 1,
     RGB8 = 2,
     RGBA8 = 3,
-    DNG = 4
+    DNG = 4,
+    TIFF = 5
 };
 
 enum class RenderSizeMode : int32_t {
@@ -151,6 +155,8 @@ struct RenderParams {
 
     PhotoEffectsOptions effects{};
     FilmOpticsOptions filmOptics{};
+    AnalogOptions analog{};
+    float exifFocal35mm = 0.0f;
     AtmosphereOptions atmosphere{};
     int chromaDenoise = 0;
     bool preserveSourceResolution = false;
@@ -207,6 +213,8 @@ struct RenderParams {
     RenderOutputFormat outputFormat = RenderOutputFormat::RGB8;
     std::string outputPath;
     uint32_t jpegQuality = 95;
+    TiffCompression tiffCompression = TiffCompression::Deflate;
+    ExportColorSpace exportColorSpace = ExportColorSpace::sRGB;
 
     RenderSizeMode sizeMode = RenderSizeMode::Native;
     uint32_t targetWidth = 0;
@@ -289,7 +297,7 @@ struct RenderParams {
                std::isfinite(toneCurve) && std::isfinite(noiseReduction) &&
                std::isfinite(sharpening) && std::isfinite(lutStrength) &&
                std::isfinite(relativeWB.r) && std::isfinite(relativeWB.g) && std::isfinite(relativeWB.b) &&
-               effects.valid() && filmOptics.valid() && atmosphere.valid() &&
+               effects.valid() && filmOptics.valid() && analog.valid() && atmosphere.valid() &&
                hsl.valid() && toneControls.valid() && colorGrading.valid() &&
                calibration.valid() && pointColor.valid() && selectiveColor.valid() &&
                bw.valid() && sharpenV2.valid() && defringe.valid() &&
@@ -299,13 +307,16 @@ struct RenderParams {
                parametricCurve.valid() &&
                std::isfinite(aiDenoiseBlend) && aiDenoiseBlend >= 0.0f && aiDenoiseBlend <= 1.0f &&
                outputSharpening >= OutputSharpening::Off && outputSharpening <= OutputSharpening::High &&
-               chromaDenoise >= 0 && chromaDenoise <= 2;
+               chromaDenoise >= 0 && chromaDenoise <= 2 &&
+               validTiffCompression(tiffCompression) &&
+               validExportColorSpace(exportColorSpace);
     }
 };
 
 bool exceedsOutputPixelCap(uint32_t width, uint32_t height);
 bool isJpegFileOutput(const RenderParams& params);
 bool isDngFileOutput(const RenderParams& params);
+bool isTiffFileOutput(const RenderParams& params);
 bool exceedsOutputTargetCap(const RenderParams& params, uint32_t width, uint32_t height);
 bool needsSourceSizePreflight(const RenderParams& params);
 

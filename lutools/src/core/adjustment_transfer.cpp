@@ -565,14 +565,28 @@ nlohmann::json recipeToTransferPayload(const EditRecipe& recipe) {
         values["geometry.lens.defringe_green_amount"] = recipe.defringe.greenAmount;
         values["geometry.lens.defringe_green_hue"] = recipe.defringe.greenHue;
     }
+    if (recipe.schemaVersion >= 21) {
+        values["looks.optical_diffusion"] = (recipe.analog.diffusionPresent && !recipe.analog.diffusionJson.empty())
+            ? Json::parse(recipe.analog.diffusionJson)
+            : Json(nullptr);
+        values["looks.film_emulsion"] = (recipe.analog.filmPresent && !recipe.analog.filmJson.empty())
+            ? Json::parse(recipe.analog.filmJson)
+            : Json(nullptr);
+    }
     const int procVer = static_cast<int>(recipe.processingVersion);
+    // 传递载荷收版本 1–4（客户端自 WP1c 起创建 v4）；更高版本明确拒绝，不能静默写成 v1。
+    // raw_detail 属于处理身份，不随载荷传递，目标保留自己的设置。
+    if (procVer < 1 || procVer > 4) {
+        throw transfer::TransferError(transfer::TransferErrorReason::UnsupportedVersion,
+            "Transfer payloads support processing versions 1-4");
+    }
     Json payload = {
         {"payload_version", 1},
         {"scope_version", 1},
         {"source", {
             {"identifier", recipe.inputPath},
             {"is_raw", isRaw},
-            {"processing_version", (procVer >= 1 && procVer <= 3) ? procVer : 1},
+            {"processing_version", procVer},
         }},
         {"values", std::move(values)},
     };
@@ -812,6 +826,8 @@ Json defaultSdrNeutralValues(bool targetIsRaw) {
     Json v = Json::object();
     v["looks.reference"] = {{"kind", "neutral"}, {"id", nullptr}};
     v["looks.strength"] = 1.0;
+    v["looks.optical_diffusion"] = nullptr;
+    v["looks.film_emulsion"] = nullptr;
     v["light.exposure"] = 0.0;
     v["light.exposure_mode"] = targetIsRaw ? "preview" : "sensor";
     v["light.contrast"] = 1.0;
@@ -1377,7 +1393,8 @@ void TransferPayload::validate() const {
     if (!values.is_object() || (values.empty() && !localMasks.has_value() && !spotHeal.has_value())) {
         throw TransferError(TransferErrorReason::EmptyScope, "Transfer payload values cannot be empty");
     }
-    if (source.identifier.empty() || source.processingVersion < 1 || source.processingVersion > 3) {
+    // 与客户端解析器一致收 1–4。
+    if (source.identifier.empty() || source.processingVersion < 1 || source.processingVersion > 4) {
         throw TransferError(TransferErrorReason::InvalidPayload, "source");
     }
 

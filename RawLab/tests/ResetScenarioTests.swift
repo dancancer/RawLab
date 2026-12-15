@@ -119,7 +119,7 @@ struct IOSResetScenarioTests {
         let scope = resetScope(scenario["scope"] as! [String: Any])
         let resetContext = EditorAdjustmentContext(isRaw: kind == "sdr_raw",
             defaultExposureMode: kind == "sdr_raw" ? .preview : .sensor,
-            cameraTemperature: asShot?[0], cameraTint: asShot?[1])
+            cameraTemperature: asShot?[0], cameraTint: asShot?[1], analogAvailable: true)
         let expect = scenario["expect"] as! [String: Any]
         let expectValuesRaw = expect["values"] as! [String: Any]
         let untouched = expect["untouched"] as! [String]

@@ -29,20 +29,20 @@ final class AIModelPackageStoreTests: XCTestCase {
         XCTAssertEqual(catalog.schemaVersion, 1)
 
         let mac = try catalog.descriptor(for: AIModelCatalog.macOSArm64Platform)
-        XCTAssertEqual(mac.archiveName, "rawlab-ai-macos-arm64-049e6acf5d19.tar.gz")
-        XCTAssertEqual(mac.url, "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-macos-arm64-049e6acf5d19.tar.gz")
-        XCTAssertEqual(mac.archiveBytes, 588_218_971)
-        XCTAssertEqual(mac.unpackedBytes, 652_138_326)
-        XCTAssertEqual(mac.archiveSha256, "049e6acf5d19ec6959052fa24870eb7fdc87d8e406298c24555d001933160c56")
-        XCTAssertEqual(mac.manifestSha256, "38cbd6884bb181db859ffc668cf754a55331be732592e0d4cdf9a2d41a19486a")
-        XCTAssertEqual(mac.entries.count, 28)
+        XCTAssertEqual(mac.archiveName, "rawlab-ai-macos-arm64-03eb83b91343.tar.gz")
+        XCTAssertEqual(mac.url, "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-macos-arm64-03eb83b91343.tar.gz")
+        XCTAssertEqual(mac.archiveBytes, 123_823_298)
+        XCTAssertEqual(mac.unpackedBytes, 135_375_107)
+        XCTAssertEqual(mac.archiveSha256, "03eb83b9134304f0795d9b6ac5ddf970f0cea20c7dbd4f6378a166574e0516ec")
+        XCTAssertEqual(mac.manifestSha256, "01f7402acd3d4e40e707257a904fd24e8753d46fba9b59deba83476a4efbe0b4")
+        XCTAssertEqual(mac.entries.count, 39)
 
         let win = try catalog.descriptor(for: AIModelCatalog.windowsX64Platform)
-        XCTAssertEqual(win.archiveName, "rawlab-ai-windows-x64-86fb75845dc5.tar.gz")
-        XCTAssertEqual(win.url, "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-windows-x64-86fb75845dc5.tar.gz")
-        XCTAssertEqual(win.archiveBytes, 294_125_075)
-        XCTAssertEqual(win.unpackedBytes, 333_603_381)
-        XCTAssertEqual(win.entries.count, 7)
+        XCTAssertEqual(win.archiveName, "rawlab-ai-windows-x64-1b821f236e91.tar.gz")
+        XCTAssertEqual(win.url, "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-windows-x64-1b821f236e91.tar.gz")
+        XCTAssertEqual(win.archiveBytes, 248_803_849)
+        XCTAssertEqual(win.unpackedBytes, 269_209_881)
+        XCTAssertEqual(win.entries.count, 9)
     }
 
     func testHTTPSOnlyEnforcement() throws {

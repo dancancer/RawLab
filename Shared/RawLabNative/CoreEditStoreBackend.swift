@@ -149,6 +149,145 @@ private final class NativeEditStoreInstance: CoreEditStoreInstance {
         }
         guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
     }
+
+    private func parseSnapshotRecord(from obj: [String: Any]) throws -> CoreEditSnapshotRecord {
+        guard let snapshotID = obj["snapshot_id"] as? String,
+              let photoKey = obj["photo_key"] as? String,
+              let rendition = obj["rendition"] as? String,
+              let name = obj["name"] as? String,
+              let payloadObj = obj["payload"] as? [String: Any] else {
+            throw CoreBackendError(
+                status: Int32(SONY2FUJI_STATUS_IO_ERROR.rawValue),
+                reason: "corrupt",
+                message: "Invalid edit snapshot JSON"
+            )
+        }
+        let schemaVersion = (obj["schema_version"] as? NSNumber)?.intValue ?? 23
+        let createdAtMs = (obj["created_at"] as? NSNumber)?.int64Value ?? 0
+        let updatedAtMs = (obj["updated_at"] as? NSNumber)?.int64Value ?? createdAtMs
+        let payloadData = try JSONSerialization.data(withJSONObject: payloadObj, options: [.sortedKeys])
+        return CoreEditSnapshotRecord(
+            snapshotID: snapshotID,
+            photoKey: photoKey,
+            rendition: rendition,
+            name: name,
+            schemaVersion: schemaVersion,
+            payloadJSON: payloadData,
+            createdAtMs: createdAtMs,
+            updatedAtMs: updatedAtMs
+        )
+    }
+
+    func listSnapshots(photoKey: String, rendition: String) throws -> CoreEditSnapshotList {
+        lock.lock(); defer { lock.unlock() }
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status = photoKey.withCString { keyPtr in
+            rendition.withCString { rendPtr in
+                sony2fuji_edits_snapshots_list(store, keyPtr, rendPtr, &blob)
+            }
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        let data = takeBlobData(&blob)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CoreBackendError(
+                status: Int32(SONY2FUJI_STATUS_IO_ERROR.rawValue),
+                reason: "corrupt",
+                message: "Invalid edit snapshot list JSON"
+            )
+        }
+        let rawSnapshots = obj["snapshots"] as? [[String: Any]] ?? []
+        let snapshots = try rawSnapshots.map { try parseSnapshotRecord(from: $0) }
+        let rawQuarantined = obj["quarantined"] as? [[String: Any]] ?? []
+        let quarantined = rawQuarantined.map { item in
+            CoreQuarantinedSnapshot(
+                snapshotID: item["snapshot_id"] as? String ?? "",
+                photoKey: item["photo_key"] as? String ?? photoKey,
+                rendition: item["rendition"] as? String ?? "",
+                name: item["name"] as? String ?? "",
+                reason: item["reason"] as? String ?? "",
+                rawUnusableBlob: item["raw_unusable_blob"] as? String ?? ""
+            )
+        }
+        return CoreEditSnapshotList(
+            schemaVersion: (obj["schema_version"] as? NSNumber)?.intValue ?? 2,
+            photoKey: obj["photo_key"] as? String ?? photoKey,
+            rendition: obj["rendition"] as? String,
+            snapshots: snapshots,
+            quarantined: quarantined
+        )
+    }
+
+    func createSnapshot(requestJSON: String) throws -> CoreEditSnapshotRecord {
+        lock.lock(); defer { lock.unlock() }
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status = requestJSON.withCString { reqPtr in
+            sony2fuji_edits_snapshots_create(store, reqPtr, &blob)
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        let data = takeBlobData(&blob)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CoreBackendError(
+                status: Int32(SONY2FUJI_STATUS_IO_ERROR.rawValue),
+                reason: "corrupt",
+                message: "Invalid created edit snapshot JSON"
+            )
+        }
+        return try parseSnapshotRecord(from: obj)
+    }
+
+    func getSnapshot(snapshotID: String) throws -> CoreEditSnapshotRecord? {
+        lock.lock(); defer { lock.unlock() }
+        var found: Int32 = 0
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status = snapshotID.withCString { idPtr in
+            sony2fuji_edits_snapshots_get(store, idPtr, &found, &blob)
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        guard found != 0 else { return nil }
+        let data = takeBlobData(&blob)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CoreBackendError(
+                status: Int32(SONY2FUJI_STATUS_IO_ERROR.rawValue),
+                reason: "corrupt",
+                message: "Invalid edit snapshot JSON"
+            )
+        }
+        return try parseSnapshotRecord(from: obj)
+    }
+
+    func renameSnapshot(snapshotID: String, newName: String) throws -> CoreEditSnapshotRecord {
+        lock.lock(); defer { lock.unlock() }
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status = snapshotID.withCString { idPtr in
+            newName.withCString { namePtr in
+                sony2fuji_edits_snapshots_rename(store, idPtr, namePtr, &blob)
+            }
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        let data = takeBlobData(&blob)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CoreBackendError(
+                status: Int32(SONY2FUJI_STATUS_IO_ERROR.rawValue),
+                reason: "corrupt",
+                message: "Invalid renamed edit snapshot JSON"
+            )
+        }
+        return try parseSnapshotRecord(from: obj)
+    }
+
+    func deleteSnapshot(snapshotID: String) throws -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        var deleted: Int32 = 0
+        let status = snapshotID.withCString { idPtr in
+            sony2fuji_edits_snapshots_delete(store, idPtr, &deleted)
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        return deleted != 0
+    }
 }
 
 private final class NativePresetStoreInstance: CorePresetStoreInstance {

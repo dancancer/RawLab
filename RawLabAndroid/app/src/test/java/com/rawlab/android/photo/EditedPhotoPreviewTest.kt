@@ -17,6 +17,8 @@ import com.rawlab.android.geometry.GeometrySettings
 import android.net.TestUri
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import com.rawlab.android.engine.FilmEmulsionSettings
+import com.rawlab.android.engine.OpticalDiffusionSettings
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -51,6 +53,20 @@ class EditedPhotoPreviewTest {
             assertNull(cache.read(key)); assertNotNull(cache.read(next))
             cache.write(key, ByteArray(10)); assertNull(cache.read(key))
         } finally { root.deleteRecursively() }
+    }
+    @Test fun cacheKeyTracksEngineAvailabilityOnlyWhenAnalogIsEnabled() {
+        val analog = EditSettings(exposure = .5f, opticalDiffusionJson = OpticalDiffusionSettings(enabled = true).toJson())
+        assertNotEquals(EditedPhotoPreviewKey.create("s", analog, "r", analogAvailable = true),
+            EditedPhotoPreviewKey.create("s", analog, "r", analogAvailable = false))
+        val film = EditSettings(filmEmulsionJson = FilmEmulsionSettings(enabled = true).toJson())
+        assertNotEquals(EditedPhotoPreviewKey.create("s", film, "r", analogAvailable = true),
+            EditedPhotoPreviewKey.create("s", film, "r", analogAvailable = false))
+        val plain = EditSettings(exposure = .5f)
+        assertEquals(EditedPhotoPreviewKey.create("s", plain, "r", analogAvailable = true),
+            EditedPhotoPreviewKey.create("s", plain, "r", analogAvailable = false))
+        val dormant = EditSettings(opticalDiffusionJson = OpticalDiffusionSettings(enabled = false, intensity = 1.7).toJson())
+        assertEquals(EditedPhotoPreviewKey.create("s", dormant, "r", analogAvailable = true),
+            EditedPhotoPreviewKey.create("s", dormant, "r", analogAvailable = false))
     }
     @Test fun cacheUsesLruIndexWithoutReEnumeratingDirectory() {
         val root = Files.createTempDirectory("rawlab-preview-lru").toFile()

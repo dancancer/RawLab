@@ -27,7 +27,7 @@ bool SelectiveColorOptions::active() const {
     return false;
 }
 
-RGB applySelectiveColorPixel(const RGB& pixel, const SelectiveColorOptions& options) {
+RGB applySelectiveColorPixel(const RGB& pixel, const SelectiveColorOptions& options, bool unbounded) {
     if (!options.active()) return pixel;
 
     const float r = std::clamp(pixel.r, 0.0f, 1.0f);
@@ -73,6 +73,10 @@ RGB applySelectiveColorPixel(const RGB& pixel, const SelectiveColorOptions& opti
         dY *= std::min(b, 1.0f - b);
     }
 
+    if (unbounded) {
+        return RGB(pixel.r + dC, pixel.g + dM, pixel.b + dY);
+    }
+
     return RGB(
         std::clamp(r + dC, 0.0f, 1.0f),
         std::clamp(g + dM, 0.0f, 1.0f),
@@ -80,12 +84,12 @@ RGB applySelectiveColorPixel(const RGB& pixel, const SelectiveColorOptions& opti
     );
 }
 
-void applySelectiveColor(ImageData& image, const SelectiveColorOptions& options) {
+void applySelectiveColor(ImageData& image, const SelectiveColorOptions& options, bool unbounded) {
     if (!options.valid() || !options.active()) return;
 
     parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
         for (size_t i = first; i < last; ++i) {
-            image.pixels[i] = applySelectiveColorPixel(image.pixels[i], options);
+            image.pixels[i] = applySelectiveColorPixel(image.pixels[i], options, unbounded);
         }
     });
 }

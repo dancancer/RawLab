@@ -12,7 +12,7 @@ internal static class AdjustmentTransferChecks
         RecipeSourceScalesOnHDRTarget();
         FullNeutralRecipeOnRaster();
         BuiltinRawRecipesOnRaster();
-        var context = new AdjustmentTransferContext("source", true);
+        var context = new AdjustmentTransferContext("source", true, AnalogAvailable: true);
         var identity = new OriginalIdentity("photo.arw", 1, 2, 3);
         var settings = new Adjustments(); settings.Set(Parameter.Exposure, 1.25);
         var source = new SavedEdit(identity, settings.Capture(), null);
@@ -31,7 +31,8 @@ internal static class AdjustmentTransferChecks
     private static void Reject(Action action,string message)
     {try {action();}catch(AdjustmentTransferException){return;}throw new Exception(message);}
     private static readonly OriginalIdentity Identity=new("test.arw",1,2,3);
-    private static readonly AdjustmentTransferContext Context=new("source",true);
+    // 共享场景夹具覆盖 Analog 字段，按“有引擎”的完整字段集校验；无引擎的过滤见 AnalogAvailabilityGatingTests。
+    private static readonly AdjustmentTransferContext Context=new("source",true,AnalogAvailable:true);
     private static SavedEdit Edit(Adjustments? value=null,string? look=null)=>new(Identity,(value ?? new()).Capture(),look);
     private static AdjustmentPayload Payload(params (F Field,object? Value)[] values)=>new(new("source",true,2),values.ToDictionary(p=>p.Field,p=>Value(p.Value)));
     private static SavedEdit Prepare(AdjustmentPayload payload,Adjustments? target=null,AdjustmentTransferContext? context=null)=>AdjustmentTransfer.Prepare(payload,Edit(target),context ?? Context);
@@ -186,15 +187,16 @@ internal static class AdjustmentTransferChecks
         var targetIdentity = new OriginalIdentity(kind == "sdr_raw" ? "scenario-target.arw" : "scenario-target.jpg", 1, 2, 3);
         var initialSettings = kind switch
         {
-            "sdr_raw" => new Adjustments(),
-            "sdr_raster" => new Adjustments { ExposureMode = 2 },
-            "hdr" => new Adjustments { HDR = new HDRSettings { Mode = HDRMode.Hdr } },
+            "sdr_raw" => new Adjustments { Processing = ProcessingIdentity.V3 },
+            "sdr_raster" => new Adjustments { ExposureMode = 2, Processing = ProcessingIdentity.V3 },
+            "hdr" => new Adjustments { Processing = ProcessingIdentity.V3, HDR = new HDRSettings { Mode = HDRMode.Hdr } },
             _ => throw new Exception($"Scenario {id}: unsupported target kind {kind}")
         };
         if (kind == "sdr_raw" && asShot is { } wb) initialSettings.ResolveWhiteBalance(wb);
         var scenarioContext = new AdjustmentTransferContext(
             "scenario-target",
             kind == "sdr_raw",
+            AnalogAvailable: true,
             AvailableLookIDs: availableLooks,
             DefaultExposureMode: kind == "sdr_raw" ? 1 : 2,
             ValidateLens: lensValid ? (_ => { }) : null,

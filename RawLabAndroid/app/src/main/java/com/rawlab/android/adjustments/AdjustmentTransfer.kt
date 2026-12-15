@@ -13,7 +13,9 @@ data class AdjustmentTransferContext(val identifier: String, val isRaw: Boolean,
     val validateHDRCamera: ((EditSettings) -> Unit)? = null, val recipeTintDefaults: Map<String, Float> = emptyMap(),
     val recipeLegacyTintDefaults: Map<String, Float> = emptyMap(),
     val onTransferNotice: ((AdjustmentTransferNotice) -> Unit)? = null,
-    val cameraWhiteBalanceProvider: (() -> Pair<Float, Float>?)? = null) {
+    val cameraWhiteBalanceProvider: (() -> Pair<Float, Float>?)? = null,
+    /** 没有注册 Analog 引擎时为 false：复制/套用都不包含物理柔光镜与胶片显影，目标上已有的值保持不动。 */
+    val analogAvailable: Boolean = true) {
     val supportsHDRCameraDevelopment get() = isRaw && sourceSupportsCameraHDR && !sourceIsProRAW
 }
 
@@ -44,11 +46,29 @@ object AdjustmentTransfer {
             return left.synchronizeHDR() == right.synchronizeHDR()
         }
         val context = AdjustmentTransferContext("comparison", isRaw)
-        return left.processing == right.processing && left.x3fMode == right.x3fMode && left.masterRecipeSettingsVersion == right.masterRecipeSettingsVersion &&
+        val leftInputProfile = if (isRaw) left.inputProfile else null
+        val rightInputProfile = if (isRaw) right.inputProfile else null
+        return left.processing == right.processing && left.rawDetail == right.rawDetail && leftInputProfile == rightInputProfile &&
+            left.x3fMode == right.x3fMode && left.masterRecipeSettingsVersion == right.masterRecipeSettingsVersion &&
             left.localMasks == right.localMasks && left.spotHeal == right.spotHeal &&
             AdjustmentTransferValues.values(left, context) == AdjustmentTransferValues.values(right, context)
     }
     fun capture(scope: AdjustmentScope, settings: EditSettings, context: AdjustmentTransferContext): AdjustmentPayload {
+        if (context.analogAvailable || settings.isHDREditing) return captureAll(scope, settings, context)
+        val limited = if (scope is AdjustmentScope.Custom)
+            scope.copy(fields = AdjustmentField.withoutUnavailableAnalog(scope.fields, false)) else scope
+        return withoutAnalog(captureAll(limited, settings, context))
+    }
+
+    private fun withoutAnalog(payload: AdjustmentPayload): AdjustmentPayload {
+        if (payload.fields.none { it in AdjustmentField.ANALOG }) return payload
+        val kept = payload.values.filterKeys { it !in AdjustmentField.ANALOG }
+        if (kept.isEmpty() && payload.localMasks == null && payload.spotHeal == null)
+            throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
+        return AdjustmentPayload(payload.source, kept, payload.localMasks, payload.spotHeal)
+    }
+
+    private fun captureAll(scope: AdjustmentScope, settings: EditSettings, context: AdjustmentTransferContext): AdjustmentPayload {
         if (context.hasUncommittedDraft) throw AdjustmentTransferException(AdjustmentFailure.DRAFT)
         if (settings.isHDREditing) {
             if (scope.includeMasks) throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "local_masks")
@@ -100,6 +120,11 @@ object AdjustmentTransfer {
     }
 
     fun prepare(payload: AdjustmentPayload, target: EditSettings, context: AdjustmentTransferContext): EditSettings {
+        val applied = if (context.analogAvailable || target.isHDREditing) payload else withoutAnalog(payload)
+        return prepareUnfiltered(applied, target, context)
+    }
+
+    private fun prepareUnfiltered(payload: AdjustmentPayload, target: EditSettings, context: AdjustmentTransferContext): EditSettings {
         return try {
             if (context.hasUncommittedDraft) throw AdjustmentTransferException(AdjustmentFailure.DRAFT)
             if (target.isHDREditing) prepareHDR(payload, target, context) else {

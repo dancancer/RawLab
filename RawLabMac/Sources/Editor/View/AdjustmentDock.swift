@@ -1,4 +1,5 @@
 import RawLabKit
+import RawLabNative
 import SwiftUI
 import AppKit
 
@@ -25,6 +26,7 @@ struct AdjustmentDock: View {
     @Bindable var model: EditorModel
     let resetVersion: Int
     @State private var showFineAdjustments = false
+    @State private var showsAnalogDarkroom = false
     private var navigation: EditorAdjustmentNavigation {
         model.adjustmentNavigation.normalized(isHDREditing: model.settings.isHDREditing)
     }
@@ -470,11 +472,37 @@ struct AdjustmentDock: View {
             }
         }
         if group == .looks {
+            if !model.settings.isHDREditing && AnalogBridge.isAvailable {
+                analogDarkroomSection
+            }
             Button(action: model.showQuickPresets) {
                 Label(L10n.text("我的预设"), systemImage: "bookmark")
                     .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).padding(.horizontal, 10).disabled(model.lookLibraryBusy)
                 .accessibilityIdentifier("preset.library")
+        }
+    }
+
+    private var analogDarkroomSection: some View {
+        let isDefault = model.settings.isAnalogDefault
+        return section(
+            title: L10n.text("光学暗房"),
+            id: "tool.analogDarkroom",
+            open: showsAnalogDarkroom,
+            available: model.result != nil,
+            changed: !isDefault,
+            toggle: {
+                ParameterValueField.cancelPendingInputs()
+                showsAnalogDarkroom.toggle()
+            }
+        ) {
+            MacAnalogDarkroomControls(model: model).id("analogDarkroom.\(resetVersion)")
+        }
+        .contextMenu {
+            Button(L10n.text("重置光学暗房")) {
+                ParameterValueField.cancelPendingInputs()
+                model.settings.resetAnalog()
+            }.disabled(isDefault)
         }
     }
 

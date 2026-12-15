@@ -339,4 +339,40 @@ public sealed class HDRSourceCacheTests
             HDRSourceCache.Clear();
         }
     }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public void V4CameraRawDistinguishesRawDetailInCacheKey()
+    {
+        HDRSourceCache.Clear();
+        try
+        {
+            var camV4 = new HDRSourceInfo(
+                HDRProbeState.Supported, 1000, 800, 1, HDRNative.ContainerCameraRaw, 0, HDRNative.ColorSrgb, 0f, HDRNative.HeadroomUnknown, new byte[32])
+            {
+                CameraStamp = new HDRFileStamp(100, 200, 300),
+                CameraProcessingVersion = 4,
+                SupportsRawDetail = true
+            };
+            var decodes = 0;
+            using var leaseOn = HDRSourceCache.Acquire(
+                "cam-v4.dng", camV4, final: false, edge: 1200, rawDetail: true,
+                decode: (_, _, _, _, _, _, _, _, _) => { Interlocked.Increment(ref decodes); return MakeOwner(1024, 1024); });
+            using var leaseOnAgain = HDRSourceCache.Acquire(
+                "cam-v4.dng", camV4, final: false, edge: 1200, rawDetail: true,
+                decode: (_, _, _, _, _, _, _, _, _) => { Interlocked.Increment(ref decodes); return MakeOwner(1024, 1024); });
+            Assert.Equal(1, decodes);
+            Assert.True(ReferenceEquals(leaseOn.Owner, leaseOnAgain.Owner));
+
+            using var leaseOff = HDRSourceCache.Acquire(
+                "cam-v4.dng", camV4, final: false, edge: 1200, rawDetail: false,
+                decode: (_, _, _, _, _, _, _, _, _) => { Interlocked.Increment(ref decodes); return MakeOwner(1024, 1024); });
+            Assert.Equal(2, decodes);
+            Assert.False(ReferenceEquals(leaseOn.Owner, leaseOff.Owner));
+        }
+        finally
+        {
+            HDRSourceCache.Clear();
+        }
+    }
 }

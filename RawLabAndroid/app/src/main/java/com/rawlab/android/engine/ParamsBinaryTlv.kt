@@ -1,6 +1,9 @@
 package com.rawlab.android.engine
 
+import com.rawlab.android.format.ExportColorSpace
+import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.OutputSharpening
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.settings.BwMixerSettings
 import com.rawlab.android.settings.ColorGradingSettings
@@ -59,6 +62,16 @@ internal object TlvTag {
     const val JPEG_QUALITY = 0x0008
     const val OUTPUT_LONG_EDGE = 0x0009
     const val OUTPUT_SHARPENING = 0x000A
+    const val RAW_DETAIL = 0x000B
+    const val TIFF_COMPRESSION = 0x000C
+    const val EXPORT_COLOR_SPACE = 0x000D
+    const val INPUT_PROFILE_SOURCE = 0x000E
+    const val INPUT_PROFILE_PATH = 0x000F
+    const val INPUT_PROFILE_SHA256 = 0x0010
+    const val INPUT_PROFILE_NAME = 0x0011
+    const val INPUT_PROFILE_CAMERA_MODEL = 0x0012
+    const val INPUT_PROFILE_DNG_INDEX = 0x0013
+    const val INPUT_PROFILE_FLAGS = 0x0014
 
     const val LOOK_PATH = 0x0100
     const val LOOK_STRENGTH = 0x0101
@@ -199,12 +212,17 @@ internal object TlvTag {
     const val HDR_CAMDEV_CAMERA_PROFILE_SHA256 = 0x080C
     const val HDR_CAMDEV_USE_AI = 0x080D
     const val HDR_CAMDEV_PROCESSING_VERSION = 0x080E
+    const val HDR_CAMDEV_RAW_DETAIL = 0x080F
 
     const val LOCAL_MASKS = 0x0A00
     const val SPOT_HEAL = 0x0A01
 
     fun isSdrOnlyTag(tag: Int): Boolean =
         tag == PROCESSING_VERSION ||
+            tag == RAW_DETAIL ||
+            tag == TIFF_COMPRESSION ||
+            tag == EXPORT_COLOR_SPACE ||
+            tag in 0x000E..0x0014 ||
             tag == X3F_MODE ||
             tag == RASTER_INPUT ||
             tag in 0x0102..0x0107 ||
@@ -312,7 +330,7 @@ internal class TlvFrameBuilder(
                 require(!sawCamDevField) { "TAG_HDR_CAMDEV_PRESENT=false conflicts with camera_development tags" }
                 sawCamDevFalse = true
             }
-        } else if (tag in 0x0801..0x080E) {
+        } else if (tag in 0x0801..0x080F) {
             require(!sawCamDevFalse) { "camera_development tag conflicts with TAG_HDR_CAMDEV_PRESENT=false" }
             sawCamDevField = true
         }
@@ -349,11 +367,22 @@ internal class TlvFrameBuilder(
     }
 }
 
+internal data class InputProfileTlvState(
+    val source: Int = 0, // 0=None, 1=DcpFile, 2=DngEmbedded
+    val path: String? = null,
+    val sha256: String? = null,
+    val name: String? = null,
+    val cameraModel: String? = null,
+    val dngIndex: Int = 0,
+    val flags: Long = 3L,
+)
+
 internal class ParamsCanonicalState private constructor(
     val mode: TlvMode,
     val records: LinkedHashMap<Int, TlvRecord>,
     val hsl: FloatArray,
     val hdrCamDevPresent: Boolean,
+    val inputProfileState: InputProfileTlvState = InputProfileTlvState(),
 ) {
     companion object {
         fun fromSdr(
@@ -362,6 +391,11 @@ internal class ParamsCanonicalState private constructor(
             lutPath: String? = null,
             includeDenoise: Boolean = true,
             outputSharpening: OutputSharpening = OutputSharpening.OFF,
+            outputFormat: ExportFormat? = null,
+            tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+            exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+            inputProfilePath: String? = null,
+            includeInputProfile: Boolean = true,
         ): ParamsCanonicalState {
             val scale = settings.recipeScale
             val clampedStrength = settings.strength.coerceIn(0f, 2f)
@@ -448,6 +482,45 @@ internal class ParamsCanonicalState private constructor(
                 for (i in arr.indices) arr[i] = arr[i].canonicalZero()
             }
 
+            val effectiveTiffCompression = if (outputFormat == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
+            val effectiveColorSpace = if (outputFormat == ExportFormat.DNG) ExportColorSpace.SRGB else exportColorSpace
+            val hasV24OutputOptions = outputFormat == ExportFormat.TIFF ||
+                effectiveTiffCompression != TiffCompression.DEFLATE ||
+                effectiveColorSpace != ExportColorSpace.SRGB
+
+            val activeInputProfile = if (
+                includeInputProfile &&
+                !isRaster &&
+                settings.processing.version == 4 &&
+                settings.inputProfile != null &&
+                settings.inputProfile.isValid &&
+                (settings.inputProfile.source != com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE ||
+                    !inputProfilePath.isNullOrEmpty())
+            ) {
+                settings.inputProfile
+            } else {
+                null
+            }
+            val sendsInputProfile = activeInputProfile != null
+            val inputProfileTlv = if (activeInputProfile != null) {
+                val srcCode = when (activeInputProfile.source) {
+                    com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE -> 1
+                    com.rawlab.android.settings.CameraInputProfileSource.DNG_EMBEDDED -> 2
+                }
+                InputProfileTlvState(
+                    source = srcCode,
+                    path = if (srcCode == 1) inputProfilePath else null,
+                    sha256 = activeInputProfile.sha256?.takeIf { it.isNotEmpty() },
+                    name = activeInputProfile.profileName?.takeIf { it.isNotEmpty() },
+                    cameraModel = activeInputProfile.uniqueCameraModel?.takeIf { it.isNotEmpty() },
+                    dngIndex = activeInputProfile.dngProfileIndex ?: 0,
+                    flags = activeInputProfile.flagBitmask,
+                )
+            } else {
+                InputProfileTlvState()
+            }
+
+            val rawDetailOff = !isRaster && settings.processing.version == 4 && !settings.rawDetail
             val activeV22 = !settings.localMasks.isDefault || !settings.spotHeal.isDefault
             val activeV14 = !renderCal.isDefault || !settings.pointColor.isDefault ||
                 !renderSc.isDefault || !settings.bwMixer.isDefault || renderTex != 0f ||
@@ -455,23 +528,35 @@ internal class ParamsCanonicalState private constructor(
                 renderEff.grainToneCurve != GrainToneCurve.LEGACY ||
                 renderEff.grainFormatPreset != GrainFormatPreset.CUSTOM
             val schemaVersion = when {
+                sendsInputProfile -> 25L
+                hasV24OutputOptions -> 24L
+                rawDetailOff -> 23L
                 activeV22 -> 22L
                 activeV14 -> 20L
                 renderCurve.hasFreeEndpointX -> 18L
                 else -> 17L
             }
+            val outputFormatCode = when (outputFormat) {
+                ExportFormat.PNG -> 1L
+                ExportFormat.DNG -> 4L
+                ExportFormat.TIFF -> 5L
+                else -> 0L
+            }
 
             val rec = RecordAssembler()
             rec.u32(TlvTag.SCHEMA_VERSION, schemaVersion)
             rec.u32(TlvTag.PROCESSING_VERSION, settings.processing.version.toLong())
-            rec.u32(TlvTag.X3F_MODE, settings.x3fMode.nativeValue.toLong())
+            rec.u32(TlvTag.RAW_DETAIL, if (rawDetailOff) 0L else 1L)
+            rec.u32(TlvTag.X3F_MODE, if (sendsInputProfile) 0L else settings.x3fMode.nativeValue.toLong())
             rec.utf8(TlvTag.INPUT_PATH, "")
             rec.bool(TlvTag.RASTER_INPUT, isRaster)
             rec.utf8(TlvTag.OUTPUT_PATH, "")
-            rec.u32(TlvTag.OUTPUT_FORMAT, 0L)
+            rec.u32(TlvTag.OUTPUT_FORMAT, outputFormatCode)
             rec.u32(TlvTag.JPEG_QUALITY, 95L)
             rec.u32(TlvTag.OUTPUT_LONG_EDGE, 0L)
             rec.u32(TlvTag.OUTPUT_SHARPENING, outputSharpening.nativeValue.toLong())
+            rec.u32(TlvTag.TIFF_COMPRESSION, effectiveTiffCompression.nativeValue.toLong())
+            rec.u32(TlvTag.EXPORT_COLOR_SPACE, effectiveColorSpace.nativeValue.toLong())
 
             if (hasLut) rec.utf8(TlvTag.LOOK_PATH, lutPath!!) else rec.nullUtf8(TlvTag.LOOK_PATH)
             rec.f32(TlvTag.LOOK_STRENGTH, if (hasLut) clampedStrength else 0f)
@@ -576,7 +661,13 @@ internal class ParamsCanonicalState private constructor(
                 rec.blob(TlvTag.SPOT_HEAL, ParamsBinaryTlv.encodeSpotHealBlob(settings.spotHeal))
             }
 
-            return ParamsCanonicalState(TlvMode.SDR, rec.map, hslArr, hdrCamDevPresent = false)
+            return ParamsCanonicalState(
+                TlvMode.SDR,
+                rec.map,
+                hslArr,
+                hdrCamDevPresent = false,
+                inputProfileState = inputProfileTlv,
+            )
         }
 
         fun fromHdr(
@@ -589,6 +680,7 @@ internal class ParamsCanonicalState private constructor(
             profileDirectory: File? = null,
             cameraProcessingVersion: Int? = null,
             useCameraAi: Boolean = false,
+            cameraRawDetail: Boolean = true,
         ): ParamsCanonicalState {
             val effectiveVersion = maxOf(settings.processingVersion, if (outputSharpening != OutputSharpening.OFF) 9 else 1)
             val schemaVersion = when (effectiveVersion) {
@@ -771,7 +863,9 @@ internal class ParamsCanonicalState private constructor(
                     rec.nullUtf8(TlvTag.HDR_CAMDEV_CAMERA_PROFILE_SHA256)
                 }
                 rec.bool(TlvTag.HDR_CAMDEV_USE_AI, useCameraAi)
-                rec.u32(TlvTag.HDR_CAMDEV_PROCESSING_VERSION, (cameraProcessingVersion ?: 3).coerceIn(1, 3).toLong())
+                val effectiveCamVersion = (cameraProcessingVersion ?: 3).coerceIn(1, 4)
+                rec.u32(TlvTag.HDR_CAMDEV_PROCESSING_VERSION, effectiveCamVersion.toLong())
+                rec.u32(TlvTag.HDR_CAMDEV_RAW_DETAIL, if (effectiveCamVersion == 4 && !cameraRawDetail) 0L else 1L)
             }
 
             return ParamsCanonicalState(TlvMode.HDR, rec.map, hslArr, hdrCamDevPresent = camDevPresent)
@@ -944,8 +1038,25 @@ internal object ParamsBinaryTlv {
 
     fun encodeFullSnapshot(state: ParamsCanonicalState): ByteArray {
         val fb = TlvFrameBuilder(TlvOp.FULL_SNAPSHOT, state.mode)
+        val outputFormatCode = state.records[TlvTag.OUTPUT_FORMAT]?.payload?.takeIf { it.size == 4 }
+            ?.let { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).int } ?: 0
         for ((tag, record) in state.records) {
-            if (state.mode == TlvMode.HDR && tag in 0x0801..0x080E && !state.hdrCamDevPresent) {
+            if (state.mode == TlvMode.HDR && tag in 0x0801..0x080F && !state.hdrCamDevPresent) {
+                continue
+            }
+            if ((tag == TlvTag.RAW_DETAIL || tag == TlvTag.HDR_CAMDEV_RAW_DETAIL) && record.payload.size == 4 &&
+                ByteBuffer.wrap(record.payload).order(ByteOrder.LITTLE_ENDIAN).int == 1
+            ) {
+                continue
+            }
+            if (tag == TlvTag.TIFF_COMPRESSION && outputFormatCode != 5 && record.payload.size == 4 &&
+                ByteBuffer.wrap(record.payload).order(ByteOrder.LITTLE_ENDIAN).int == 0
+            ) {
+                continue
+            }
+            if (tag == TlvTag.EXPORT_COLOR_SPACE && record.payload.size == 4 &&
+                ByteBuffer.wrap(record.payload).order(ByteOrder.LITTLE_ENDIAN).int == 0
+            ) {
                 continue
             }
             fb.addRecord(record)
@@ -955,6 +1066,9 @@ internal object ParamsBinaryTlv {
         }
         if (!state.records.containsKey(TlvTag.GRADING_BALANCE)) {
             fb.addBlob(TlvTag.HSL_ALL, encodeHslAll(state.hsl))
+        }
+        if (state.mode == TlvMode.SDR && state.inputProfileState.source != 0) {
+            appendFullInputProfile(fb, state.inputProfileState)
         }
         return fb.build()
     }
@@ -974,7 +1088,7 @@ internal object ParamsBinaryTlv {
                 }
                 continue
             }
-            if (next.mode == TlvMode.HDR && tag in 0x0801..0x080E) {
+            if (next.mode == TlvMode.HDR && tag in 0x0801..0x080F) {
                 if (!next.hdrCamDevPresent) continue
                 if (!previous.hdrCamDevPresent) {
                     fb.addRecord(nextRecord)
@@ -995,6 +1109,10 @@ internal object ParamsBinaryTlv {
             if (tag !in next.records && (tag == TlvTag.LOCAL_MASKS || tag == TlvTag.SPOT_HEAL)) {
                 fb.addNull(tag, prevRecord.valueType)
             }
+        }
+
+        if (next.mode == TlvMode.SDR) {
+            appendInputProfilePatch(fb, previous.inputProfileState, next.inputProfileState)
         }
 
         // 2. Emit HSL changes using individual tags for sparse edits (<= 6), or HSL_ALL for bulk edits.
@@ -1020,6 +1138,66 @@ internal object ParamsBinaryTlv {
         }
 
         return if (fb.count == 0) null else fb.build()
+    }
+
+    private fun appendNullableUtf8(fb: TlvFrameBuilder, tag: Int, value: String?) {
+        if (value.isNullOrEmpty()) {
+            fb.addNull(tag, TlvValueType.UTF8)
+        } else {
+            fb.addUtf8(tag, value)
+        }
+    }
+
+    private fun appendFullInputProfile(fb: TlvFrameBuilder, ip: InputProfileTlvState) {
+        fb.addU32(TlvTag.INPUT_PROFILE_SOURCE, ip.source.toLong())
+        appendNullableUtf8(fb, TlvTag.INPUT_PROFILE_PATH, ip.path)
+        appendNullableUtf8(fb, TlvTag.INPUT_PROFILE_SHA256, ip.sha256)
+        appendNullableUtf8(fb, TlvTag.INPUT_PROFILE_NAME, ip.name)
+        appendNullableUtf8(fb, TlvTag.INPUT_PROFILE_CAMERA_MODEL, ip.cameraModel)
+        if (ip.source == 2) {
+            fb.addU32(TlvTag.INPUT_PROFILE_DNG_INDEX, ip.dngIndex.toLong())
+        }
+        fb.addU32(TlvTag.INPUT_PROFILE_FLAGS, ip.flags)
+    }
+
+    private fun appendInputProfilePatch(
+        fb: TlvFrameBuilder,
+        prev: InputProfileTlvState,
+        next: InputProfileTlvState,
+    ) {
+        if (prev == next) return
+        if (next.source == 0) {
+            // Core clears the entire input_profile struct when InputProfileSource = 0.
+            if (prev.source != 0) {
+                fb.addU32(TlvTag.INPUT_PROFILE_SOURCE, 0L)
+            }
+            return
+        }
+        if (prev.source == 0) {
+            appendFullInputProfile(fb, next)
+            return
+        }
+        if (prev.source != next.source) {
+            fb.addU32(TlvTag.INPUT_PROFILE_SOURCE, next.source.toLong())
+        }
+        if (prev.path != next.path || (prev.source == 1 && next.source == 2)) {
+            appendNullableUtf8(fb, TlvTag.INPUT_PROFILE_PATH, next.path)
+        }
+        if (prev.sha256 != next.sha256) {
+            appendNullableUtf8(fb, TlvTag.INPUT_PROFILE_SHA256, next.sha256)
+        }
+        if (prev.name != next.name) {
+            appendNullableUtf8(fb, TlvTag.INPUT_PROFILE_NAME, next.name)
+        }
+        if (prev.cameraModel != next.cameraModel) {
+            appendNullableUtf8(fb, TlvTag.INPUT_PROFILE_CAMERA_MODEL, next.cameraModel)
+        }
+        if (next.source == 2 && (prev.source != 2 || prev.dngIndex != next.dngIndex)) {
+            fb.addU32(TlvTag.INPUT_PROFILE_DNG_INDEX, next.dngIndex.toLong())
+        }
+        if (prev.flags != next.flags) {
+            fb.addU32(TlvTag.INPUT_PROFILE_FLAGS, next.flags)
+        }
     }
 
     private fun encodeHslAll(hsl: FloatArray): ByteArray {

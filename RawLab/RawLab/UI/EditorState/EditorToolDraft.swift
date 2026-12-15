@@ -191,6 +191,7 @@ public extension EditorToolSelection {
             copyChanged(\.whiteBalanceMode); copyChanged(\.temperature); copyChanged(\.tint)
             copyChanged(\.hsl); copyChanged(\.toneControls); copyChanged(\.atmosphere)
             copyChanged(\.colorGrading); copyChanged(\.toneCurveConfig)
+            copyChanged(\.opticalDiffusion); copyChanged(\.filmEmulsion)
             copyChanged(\.cameraCalibration); copyChanged(\.selectiveColor); copyChanged(\.filmOptics)
             if !result.isHDREditing {
                 let origEffects = original.effectSettings

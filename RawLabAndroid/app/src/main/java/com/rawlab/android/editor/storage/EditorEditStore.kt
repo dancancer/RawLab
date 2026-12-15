@@ -5,6 +5,9 @@ import com.rawlab.android.editor.EditSaveState
 import com.rawlab.android.editor.EditorStrings
 import com.rawlab.android.i18n.AppStrings
 import com.rawlab.android.settings.EditSettings
+import com.rawlab.android.settings.EditSnapshot
+import com.rawlab.android.settings.EditSnapshotListResult
+import com.rawlab.android.settings.EditSnapshotRendition
 import com.rawlab.android.settings.EditStore
 import com.rawlab.android.settings.PhotoIdentity
 import com.rawlab.android.settings.PhotoEditState
@@ -78,6 +81,41 @@ internal class EditorEditStore(private val directory: File, private val createSt
         var current = handles.get()
         if (current.store == null) current = rebuild()
         return checkNotNull(current.adjustmentSession).resetToUnmodified(identity)
+    }
+
+    fun listSnapshots(identity: PhotoIdentity, rendition: EditSnapshotRendition? = null): EditSnapshotListResult {
+        var current = handles.get()
+        if (current.store == null) current = rebuild()
+        return checkNotNull(current.store).listSnapshots(identity, rendition)
+    }
+
+    fun createSnapshot(
+        identity: PhotoIdentity,
+        rendition: EditSnapshotRendition,
+        name: String,
+        edits: EditSettings,
+    ): EditSnapshot {
+        var current = handles.get()
+        if (current.store == null) current = rebuild()
+        return checkNotNull(current.store).createSnapshot(identity, rendition, name, edits)
+    }
+
+    fun getSnapshot(snapshotId: String): EditSnapshot? {
+        var current = handles.get()
+        if (current.store == null) current = rebuild()
+        return checkNotNull(current.store).getSnapshot(snapshotId)
+    }
+
+    fun renameSnapshot(snapshotId: String, newName: String): EditSnapshot {
+        var current = handles.get()
+        if (current.store == null) current = rebuild()
+        return checkNotNull(current.store).renameSnapshot(snapshotId, newName)
+    }
+
+    fun deleteSnapshot(snapshotId: String): Boolean {
+        var current = handles.get()
+        if (current.store == null) current = rebuild()
+        return checkNotNull(current.store).deleteSnapshot(snapshotId)
     }
 
     fun save(identity: PhotoIdentity, settings: EditSettings): EditSaveResult = try {

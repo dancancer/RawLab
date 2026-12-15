@@ -115,7 +115,8 @@ internal sealed partial class RenderEngine
             EnsureInput(path);
             options = BuildRenderOptions(path, 0, null, null, false, false);
             SetInput(ref options, path);
-            editStateJson = CanonicalEditRecipe.EncodeState(settings, PhotoInput.IsRaster(path), includeDenoise: false);
+            var (aiInputProfilePath, aiIncludeInputProfile) = ResolveInputProfile(path, settings, isExport: false, outputPath: null, out _);
+            editStateJson = CanonicalEditRecipe.EncodeState(settings, PhotoInput.IsRaster(path), includeDenoise: false, inputProfilePath: aiInputProfilePath, includeInputProfile: aiIncludeInputProfile);
         }
         ConfigureAI(true);
         Exception? callbackError=null;
@@ -129,7 +130,7 @@ internal sealed partial class RenderEngine
             aiNativeOperationStarted=true;
             if (settings.IsHDREditing)
             {
-                ApplyProcessingOnly(settings.Processing);
+                ApplyProcessingOnly(settings.Processing, settings.AIDenoiseMode);
                 var diagnostic=HDRNative.Diagnostic();
                 status=Native.sony2fuji_hdr_prepare_camera_raw_ai(session,path,callback,IntPtr.Zero,ref diagnostic);
             }
@@ -147,13 +148,14 @@ internal sealed partial class RenderEngine
     private HDRSourceLease AcquireHDRSource(string path,HDRSourceInfo info,bool final,uint edge,Adjustments settings)
     {
         var camera = settings.IsHDREditing ? settings.HDR!.CameraDevelopment : null;
+        var effectiveRawDetail = info.IsCameraRaw && !info.IsProRAW && info.CameraProcessingVersion == 4 ? settings.RawDetail : true;
         if (!settings.IsHDREditing || !settings.HDRCameraAIEnabled)
             return HDRSourceCache.Acquire(path,info,final,edge,session,camera,lensDatabase,
                 temporaryRoot:appPaths.HdrCacheDirectory,cameraProfileDirectory:appPaths.HdrCameraProfilesDirectory,
-                commitTracker:commitTracker);
+                commitTracker:commitTracker,rawDetail:effectiveRawDetail);
         if (!PhotoInput.IsHDRCameraAICandidate(info))
             throw new AIDenoiseException(Loc.Text("此照片或构建尚不能使用 AI 降噪。"));
-        if (info.IsCameraRaw && !info.IsProRAW) ApplyProcessingOnly(settings.Processing);
+        if (info.IsCameraRaw && !info.IsProRAW) ApplyProcessingOnly(settings.Processing, settings.AIDenoiseMode);
         ConfigureAI(true);
         aiNativeOperationStarted=true;
         var diagnostic=HDRNative.Diagnostic();
@@ -163,7 +165,7 @@ internal sealed partial class RenderEngine
         {
             return HDRSourceCache.Acquire(path,info,final,edge,session,camera,lensDatabase,
                 System.Text.Encoding.ASCII.GetString(key,0,64),appPaths.HdrCacheDirectory,appPaths.HdrCameraProfilesDirectory,
-                commitTracker:commitTracker);
+                commitTracker:commitTracker,rawDetail:effectiveRawDetail);
         }
         catch (HDRSourceException error) when (error.Status==8 || error.Reason==HDRNative.ReasonCameraAI)
         {

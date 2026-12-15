@@ -157,6 +157,22 @@ struct MacAIDenoiseControls: View {
                     Text(L10n.text("支持多种 RAW 格式。首次处理时间取决于设备，完成后可复用结果。"))
                 }
             }
+            if model.canStartAI || model.settings.activeAIDenoise || model.aiManuallyRequested {
+                Picker(L10n.text("AI 降噪模式"), selection: Binding(
+                    get: { model.settings.aiDenoiseMode },
+                    set: { model.setAIDenoiseMode($0) }
+                )) {
+                    Text(L10n.text("标准（极速）")).tag(AIDenoiseMode.fast)
+                    Text(L10n.text("极致细节")).tag(AIDenoiseMode.quality)
+                }.pickerStyle(.menu).controlSize(.small)
+                    .id(localizationLocale.identifier)
+                    .disabled(model.aiState.isRunning || model.exporting)
+                    .accessibilityIdentifier("denoise.ai.mode")
+                if model.settings.aiDenoiseMode == .quality {
+                    Text(L10n.text("极致细节模式用于 Bayer RAW，速度较慢但细节更细腻；其他格式自动使用极速模型。"))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if !model.settings.isHDREditing && (model.settings.activeAIDenoise || model.aiManuallyRequested) {
                 ParameterRow(title: L10n.text("AI 降噪强度"), value: Binding(
                     get: { model.settings.aiDenoiseStrength },
@@ -189,7 +205,7 @@ struct MacAIDenoiseControls: View {
                                  AIModelPackageError.formatMegabytes(downloadBytes)))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("denoise.ai.model.notInstalled")
-                Text(L10n.text("模型（DualDn、Restormer）仅限非商业用途。"))
+                Text(L10n.text("模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。"))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("denoise.ai.model.licenseNotice")
                 ViewThatFits(in: .horizontal) {
@@ -273,7 +289,7 @@ struct MacAIDenoiseControls: View {
                 Text(L10n.format("尚未下载 AI 降噪模型（约 %@ MB）。",
                                  AIModelPackageError.formatMegabytes(downloadBytes)))
                     .fixedSize(horizontal: false, vertical: true)
-                Text(L10n.text("模型（DualDn、Restormer）仅限非商业用途。"))
+                Text(L10n.text("模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。"))
                     .fixedSize(horizontal: false, vertical: true)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
@@ -309,7 +325,7 @@ struct MacAIDenoiseControls: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("denoise.ai.model.error")
-                Text(L10n.text("模型（DualDn、Restormer）仅限非商业用途。"))
+                Text(L10n.text("模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。"))
                     .fixedSize(horizontal: false, vertical: true)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
@@ -387,22 +403,34 @@ struct MacAIModelLicenseSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.text("AI 降噪模型许可")).font(.headline)
-            Text(L10n.text("以下模型仅限非商业用途，各自沿用原作者的许可，不适用 RawLab 的 GPL 许可。"))
+            Text(L10n.text("以下模型各自沿用原作者的许可；其中 DualDn 仅限非商业用途，不适用 RawLab 的 GPL 许可。"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     licenseBlock(
+                        title: "Ansel Denoise (GPL-3.0)",
+                        text: anselLicenseText,
+                        url: URL(string: "https://www.gnu.org/licenses/gpl-3.0.html")!
+                    )
+                    licenseBlock(
+                        title: "NAFNet (MIT)",
+                        text: nafnetLicenseText,
+                        url: URL(string: "https://github.com/megvii-research/NAFNet")!
+                    )
+                    licenseBlock(
                         title: "DualDn (CC BY-NC 4.0)",
                         text: dualDnLicenseText,
                         url: URL(string: "https://creativecommons.org/licenses/by-nc/4.0/")!
                     )
-                    licenseBlock(
-                        title: "Restormer (Academic Public License)",
-                        text: restormerLicenseText,
-                        url: URL(string: "https://github.com/swz30/Restormer")!
-                    )
+                    if hasRestormerLicense {
+                        licenseBlock(
+                            title: "Restormer (Academic Public License)",
+                            text: restormerLicenseText,
+                            url: URL(string: "https://github.com/swz30/Restormer")!
+                        )
+                    }
                 }
             }
             .frame(height: 300)
@@ -451,6 +479,51 @@ struct MacAIModelLicenseSheet: View {
             return licenses
         }
         return nil
+    }
+
+    private var hasRestormerLicense: Bool {
+        let candidates: [URL?] = [
+            installedDirectory?.appendingPathComponent("Restormer-LICENSE.txt"),
+            Bundle.main.url(forResource: "Restormer-LICENSE", withExtension: "txt", subdirectory: "Licenses/DualDn"),
+            Bundle.main.url(forResource: "Restormer-LICENSE", withExtension: "txt", subdirectory: "AI/DualDn"),
+        ]
+        return candidates.compactMap { $0 }.contains { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    private var anselLicenseText: String {
+        let candidates: [URL?] = [
+            installedDirectory?.appendingPathComponent("Ansel-LICENSE.txt"),
+            Bundle.main.url(forResource: "Ansel-LICENSE", withExtension: "txt", subdirectory: "Licenses/DualDn"),
+            Bundle.main.url(forResource: "Ansel-LICENSE", withExtension: "txt", subdirectory: "AI/DualDn"),
+        ]
+        for case let url? in candidates {
+            if let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty {
+                return text
+            }
+        }
+        return """
+        GNU General Public License v3.0 (GPL-3.0)
+        Ansel MSUNet Denoise model weights and architecture.
+        Full license: https://www.gnu.org/licenses/gpl-3.0.html
+        """
+    }
+
+    private var nafnetLicenseText: String {
+        let candidates: [URL?] = [
+            installedDirectory?.appendingPathComponent("NAFNet-LICENSE.txt"),
+            Bundle.main.url(forResource: "NAFNet-LICENSE", withExtension: "txt", subdirectory: "Licenses/DualDn"),
+            Bundle.main.url(forResource: "NAFNet-LICENSE", withExtension: "txt", subdirectory: "AI/DualDn"),
+        ]
+        for case let url? in candidates {
+            if let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty {
+                return text
+            }
+        }
+        return """
+        MIT License
+        Copyright (c) 2022 megvii-model (NAFNet)
+        Source: https://github.com/megvii-research/NAFNet
+        """
     }
 
     private var dualDnLicenseText: String {

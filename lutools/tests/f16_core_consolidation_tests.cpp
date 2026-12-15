@@ -83,8 +83,8 @@ bool approxEqualJson(const Json& a, const Json& b, double tol = 1e-4) {
 void testAdjustmentTransferAndFixtures() {
     using namespace sony2fuji::transfer;
 
-    // 1. All 115 fields present
-    assert(allTransferFieldIds().size() == 115);
+    // 1. All 117 fields present (115 baseline + looks.optical_diffusion + looks.film_emulsion)
+    assert(allTransferFieldIds().size() == 117);
 
     // 2. D-05 decimal preservation + integer-rejected fractional validation + HDR version gating
     {
@@ -832,6 +832,26 @@ void testBatchJournal() {
     assert(!isUnsupportedFutureJournal("{\"version\":3,\"id\":\"x\"}", kMaxPropertiesJournalVersion));
     assert(sony2fuji_batch_journal_is_future_bytes(
                reinterpret_cast<const uint8_t*>("journal.version=9\n"), 18, kMaxPropertiesJournalVersion) == 1);
+    // 客户端从 WP1c 起创建处理 v4：冻结 v4 设置的任务不是“未来版本”，v5 才是。
+    {
+        auto frozenJob = [](int version) {
+            return Json{{"version", 3}, {"id", "x"}, {"rows", {{
+                {"id", "r1"},
+                {"frozen", {{"version", 1}, {"settings", {
+                    {"processing", {{"family", "rawlab"}, {"quality", "standard"}, {"version", version}}},
+                    {"rawDetail", false},
+                }}}},
+            }}}}.dump();
+        };
+        assert(!isUnsupportedFutureJournal(frozenJob(4), kMaxPropertiesJournalVersion));
+        assert(isUnsupportedFutureJournal(frozenJob(5), kMaxPropertiesJournalVersion));
+        std::string fields;
+        for (int i = 0; i < 53; ++i) fields += "0|";
+        const std::string v4Props = "journal.version=1\nsource.settings=" + fields + "rawlab,4\n";
+        const std::string v5Props = "journal.version=1\nsource.settings=" + fields + "rawlab,5\n";
+        assert(!isUnsupportedFutureJournal(v4Props, kMaxPropertiesJournalVersion));
+        assert(isUnsupportedFutureJournal(v5Props, kMaxPropertiesJournalVersion));
+    }
 
     // 3. RenderedDng forces outputSharpening off; invalid longEdge or non-hex64 sha256 rejected
     {

@@ -50,7 +50,7 @@ internal class ProcessingMigrationOutcome private constructor(
         require(settings == before)
         if (result.disposition != 1) return null
         return settings.copy(
-            processing = ProcessingIdentity.CURRENT,
+            processing = ProcessingIdentity.V3,
             exposure = result.exposureEv,
             contrast = result.contrast,
             highlights = result.highlights,

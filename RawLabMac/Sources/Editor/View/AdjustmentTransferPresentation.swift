@@ -24,7 +24,7 @@ extension AdjustmentTransferField {
             return L10n.text(HSLSettings.channelNames[location.channel]) + " · " + HSLAxis(rawValue: location.axis)!.title
         }
         let labels: [Self: String] = [
-            .look: "外观", .hdrLook: "外观", .strength: "强度", .exposure: "曝光", .exposureMode: "曝光模式",
+            .look: "外观", .hdrLook: "外观", .strength: "强度", .opticalDiffusion: "物理柔光镜", .filmEmulsion: "胶片显影", .exposure: "曝光", .exposureMode: "曝光模式",
             .blackPoint: "黑场", .whitePoint: "白场", .vibrance: "鲜艳度", .clarity: "清晰度", .dehaze: "去朦胧", .texture: "纹理",
             .contrast: "对比度", .highlights: "高光", .shadows: "阴影", .sCurve: "S 曲线", .curve: "曲线模式与控制点",
             .curveApplyToLuminosity: "仅作用于明度", .curveParametric: "参数曲线",

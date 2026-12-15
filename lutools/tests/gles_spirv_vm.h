@@ -178,6 +178,8 @@ constexpr uint16_t CompositeExtract = 81;
 constexpr uint16_t CompositeInsert = 82;
 constexpr uint16_t CopyObject = 83;
 constexpr uint16_t ImageFetch = 95;
+constexpr uint16_t ImageRead = 98;
+constexpr uint16_t ImageWrite = 99;
 constexpr uint16_t Image = 100;
 constexpr uint16_t ConvertFToU = 109;
 constexpr uint16_t ConvertFToS = 110;
@@ -335,6 +337,12 @@ struct Texture3DView {
     const std::vector<float>* data = nullptr;
 };
 
+struct Image2DView {
+    int width = 0;
+    int height = 0;
+    std::vector<float>* data = nullptr;
+};
+
 struct RuntimeBindings {
     const std::unordered_map<std::string, std::vector<uint32_t>>* uniforms = nullptr;
     std::array<std::vector<uint8_t>*, 8> ssbo{};
@@ -344,6 +352,7 @@ struct RuntimeBindings {
     std::array<uint32_t, 3> localId{0, 0, 0};
     uint32_t localIndex = 0;
     Texture3DView tex3d;
+    std::array<Image2DView, 8> images{};
 };
 
 class Module {
@@ -1126,6 +1135,45 @@ private:
                     ssa[words[pc + 2]] = out;
                     break;
                 }
+                case op::ImageRead: {
+                    Val out;
+                    out.type = words[pc + 1];
+                    out.n = 4;
+                    const uint32_t unit = ssa[words[pc + 3]].w[0];
+                    const Val& coord = ssa[words[pc + 4]];
+                    if (unit < bindings.images.size() && bindings.images[unit].data &&
+                        bindings.images[unit].width > 0 && bindings.images[unit].height > 0) {
+                        const auto& img = bindings.images[unit];
+                        const int ix = std::clamp(bitsToInt(coord.w[0]), 0, img.width - 1);
+                        const int iy = std::clamp(bitsToInt(coord.w[1]), 0, img.height - 1);
+                        const size_t base = (size_t(iy) * size_t(img.width) + size_t(ix)) * 4u;
+                        for (uint8_t c = 0; c < 4; ++c) {
+                            out.w[c] = (base + c < img.data->size()) ? floatToBits((*img.data)[base + c]) : 0u;
+                        }
+                    } else {
+                        out.w.fill(0);
+                    }
+                    ssa[words[pc + 2]] = out;
+                    break;
+                }
+                case op::ImageWrite: {
+                    const uint32_t unit = ssa[words[pc + 1]].w[0];
+                    const Val& coord = ssa[words[pc + 2]];
+                    const Val& texel = ssa[words[pc + 3]];
+                    if (unit < bindings.images.size() && bindings.images[unit].data &&
+                        bindings.images[unit].width > 0 && bindings.images[unit].height > 0) {
+                        auto& img = bindings.images[unit];
+                        const int ix = bitsToInt(coord.w[0]);
+                        const int iy = bitsToInt(coord.w[1]);
+                        if (ix >= 0 && ix < img.width && iy >= 0 && iy < img.height) {
+                            const size_t base = (size_t(iy) * size_t(img.width) + size_t(ix)) * 4u;
+                            for (uint8_t c = 0; c < 4 && c < texel.n; ++c) {
+                                if (base + c < img.data->size()) (*img.data)[base + c] = bitsToFloat(texel.w[c]);
+                            }
+                        }
+                    }
+                    break;
+                }
                 case op::Bitcast: {
                     Val out = ssa[words[pc + 3]];
                     out.type = words[pc + 1];
@@ -1486,6 +1534,7 @@ struct GlContextState {
     GLuint activeProgram = 0;
     GLuint activeTexUnit = 0;
     std::array<GLuint, 8> boundTex3D{};
+    std::array<GLuint, 8> boundImages{};
     GLuint boundArraySsbo = 0;
     GLuint boundArrayUbo = 0;
     GLuint boundCopyRead = 0;
@@ -1936,6 +1985,7 @@ void glGetIntegerv(GLenum pname, GLint* data) {
         case GL_MINOR_VERSION: *data = 1; break;
         case GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS: *data = cfg.maxComputeWorkGroupInvocations; break;
         case GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS: *data = 8; break;
+        case GL_MAX_TEXTURE_SIZE: *data = 8192; break;
         case GL_MAX_COMPUTE_SHARED_MEMORY_SIZE: *data = cfg.maxComputeSharedMemorySize; break;
         case GL_MAX_3D_TEXTURE_SIZE: *data = cfg.maxTexture3DSize; break;
         case GL_NUM_PROGRAM_BINARY_FORMATS: *data = cfg.numProgramBinaryFormats; break;
@@ -2030,6 +2080,19 @@ void glTexImage3D(GLenum, GLint, GLint internalformat, GLsizei width, GLsizei he
             }
         }
     }
+}
+void glTexStorage2D(GLenum, GLsizei, GLenum, GLsizei width, GLsizei height) {
+    auto& s = detail::state();
+    auto& c = detail::ctxState();
+    auto& tex = s.textures[c.boundTex3D[c.activeTexUnit]];
+    tex.width = width;
+    tex.height = height;
+    tex.depth = 1;
+    tex.data.assign(size_t(width) * size_t(height) * 4, 0.0f);
+}
+void glBindImageTexture(GLuint unit, GLuint texture, GLint, GLboolean, GLint, GLenum, GLenum) {
+    auto& c = detail::ctxState();
+    if (unit < c.boundImages.size()) c.boundImages[unit] = texture;
 }
 void glActiveTexture(GLenum texture) {
     auto& c = detail::ctxState();
@@ -2158,6 +2221,12 @@ void glDispatchCompute(GLuint gx, GLuint gy, GLuint gz) {
     if (c.boundTex3D[0]) {
         const auto& t = s.textures[c.boundTex3D[0]];
         bindings.tex3d = {t.width, t.height, t.depth, &t.data};
+    }
+    for (size_t i = 0; i < bindings.images.size(); ++i) {
+        if (c.boundImages[i]) {
+            auto& t = s.textures[c.boundImages[i]];
+            bindings.images[i] = {t.width, t.height, &t.data};
+        }
     }
     p.module.dispatch(gx, gy, gz, bindings);
 }

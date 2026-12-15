@@ -17,6 +17,16 @@ final class MasterRecipePreviewPlanTests: XCTestCase {
         XCTAssertNotNil(MasterRecipePreviewPlan.makeKey(sourceID: "photo-1", settings: settings, isRaw: true))
     }
 
+    func testKeyTracksRawDetailAndPreviewKeepsIt() {
+        let on = Adjustments()
+        var off = Adjustments()
+        off.rawDetail = false
+        XCTAssertNotEqual(MasterRecipePreviewPlan.makeKey(sourceID: "a.ARW", settings: on, isRaw: true),
+                          MasterRecipePreviewPlan.makeKey(sourceID: "a.ARW", settings: off, isRaw: true),
+                          "RAW detail changes the decoded baseline, so recipe thumbnails must re-render")
+        XCTAssertFalse(MasterRecipePreviewPlan.previewSettings(from: off, recipe: .hamadaDaylightV2).rawDetail)
+    }
+
     func testKeyIgnoresRecipeOwnedControlsAndTracksBaselineChanges() {
         var base = Adjustments()
         base.exposureMode = .preview
@@ -104,6 +114,8 @@ final class MasterRecipePreviewPlanTests: XCTestCase {
             bands: SelectiveColorBands(reds: SelectiveColorBand(cyan: 12, yellow: -14))
         )
         base.filmOptics = FilmOpticsSettings(halationAmount: 55, bloomAmount: 35)
+        base.opticalDiffusion = OpticalDiffusionSettings(enabled: true)
+        base.filmEmulsion = FilmEmulsionSettings(enabled: true)
         base.photoEffects = PhotoEffectsSettings(vignetteAmount: -25, grainAmount: 30)
         base.pointColor = PointColorSettings(swatches: [PointColorSwatch(srcHue: 30, hueShift: 12)])
         base.bwMixer = BwMixerSettings(enabled: true, mixer: BwMixerChannelWeights(red: 25))
@@ -138,6 +150,8 @@ final class MasterRecipePreviewPlanTests: XCTestCase {
         XCTAssertEqual(preview.filmOpticsSettings, MasterRecipe.takashiYasuiZen.filmOptics ?? FilmOpticsSettings())
         XCTAssertEqual(preview.effectSettings.vignetteAmount, 0)
         XCTAssertEqual(preview.effectSettings.grainAmount, MasterRecipe.takashiYasuiZen.grain?.amount ?? 0)
+        XCTAssertNil(preview.opticalDiffusion)
+        XCTAssertNil(preview.filmEmulsion)
         XCTAssertNil(preview.spotHeal)
         XCTAssertNil(preview.localMasks)
     }

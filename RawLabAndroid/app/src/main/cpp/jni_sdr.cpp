@@ -52,7 +52,7 @@ void initJniCache(JNIEnv* env) {
             {&c.hdrProcessingException.clazz, "com/rawlab/android/engine/HDRProcessingException", &c.hdrProcessingException.ctor, "(III)V"},
             {&c.dcpCompilationException.clazz, "com/rawlab/android/looks/DcpCompilationException", &c.dcpCompilationException.ctor, "(I)V"},
             {&c.lutColorContractException.clazz, "com/rawlab/android/engine/LUTColorContractException", &c.lutColorContractException.ctor, "(I)V"},
-            {&c.hdrSourceInfo.clazz, "com/rawlab/android/photo/HDRSourceInfo", &c.hdrSourceInfo.ctor, "(IIIIIIFI[BZI)V"},
+            {&c.hdrSourceInfo.clazz, "com/rawlab/android/photo/HDRSourceInfo", &c.hdrSourceInfo.ctor, "(IIIIIIFI[BZZI)V"},
             {&c.nativeRoiBounds.clazz, "com/rawlab/android/engine/NativeRoiBounds", &c.nativeRoiBounds.ctor, "(IIIIII)V"},
             {&c.nativeRoiFrame.clazz, "com/rawlab/android/engine/NativeRoiFrame", &c.nativeRoiFrame.ctor, "(Lcom/rawlab/android/engine/NativeFrame;Lcom/rawlab/android/engine/NativeRoiBounds;)V"},
             {&c.nativeWbProbeResult.clazz, "com/rawlab/android/engine/NativeWbProbeResult", &c.nativeWbProbeResult.ctor, "(IFFII)V"},
@@ -160,7 +160,8 @@ void handleSdrException(JNIEnv* env, const char* oomMessage) noexcept {
 }
 
 void check(sony2fuji_status status, sony2fuji_session* session) {
-    if (status != SONY2FUJI_STATUS_OK && status != SONY2FUJI_STATUS_CANCELLED && session) {
+    if (status != SONY2FUJI_STATUS_OK && status != SONY2FUJI_STATUS_CANCELLED &&
+        status != SONY2FUJI_STATUS_OUT_OF_MEMORY && session) {
         const char* message = sony2fuji_session_x3f_error(session);
         if (message && *message) throw std::runtime_error(message);
     }
@@ -169,7 +170,7 @@ void check(sony2fuji_status status, sony2fuji_session* session) {
             session ? sony2fuji_session_get_unsupported_reason(session) : SONY2FUJI_UNSUPPORTED_NONE);
     }
     if (status == SONY2FUJI_STATUS_IO_ERROR || status == SONY2FUJI_STATUS_OUTPUT_IO_ERROR ||
-        status == SONY2FUJI_STATUS_CANCELLED) {
+        status == SONY2FUJI_STATUS_CANCELLED || status == SONY2FUJI_STATUS_LICENSE_REQUIRED) {
         throw NativeStatusError(status);
     }
     if (status == SONY2FUJI_STATUS_OUT_OF_MEMORY) throw std::bad_alloc();
@@ -327,7 +328,8 @@ sony2fuji_render_options_v1 makeRenderOptions(const char* inputPath, const Bitma
     jint longEdge, bool interactive, bool viewportPreview, const sony2fuji_viewport_roi* roi,
     bool allowZeroPreviewEdge) {
     if (!inputPath || !*inputPath) throw std::invalid_argument("Missing input path");
-    if (outputPath && format != SONY2FUJI_OUTPUT_JPEG && format != SONY2FUJI_OUTPUT_PNG && format != SONY2FUJI_OUTPUT_DNG) {
+    if (outputPath && format != SONY2FUJI_OUTPUT_JPEG && format != SONY2FUJI_OUTPUT_PNG &&
+        format != SONY2FUJI_OUTPUT_DNG && format != SONY2FUJI_OUTPUT_TIFF) {
         throw std::invalid_argument("Invalid output format");
     }
     if (!outputPath && (allowZeroPreviewEdge ? (edge < 0 || edge > 1600) : (edge < 1 || edge > 1600))) {

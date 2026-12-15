@@ -54,6 +54,18 @@ enum class Tag : uint16_t {
     JpegQuality = 0x0008,
     OutputLongEdge = 0x0009,
     OutputSharpening = 0x000A,
+    // v4 RAW 细节优化：U32，0 关、1 开；缺省开，快照只在关闭时写出。
+    RawDetail = 0x000B,
+    TiffCompression = 0x000C,
+    ExportColorSpace = 0x000D,
+    // v25 WP4: SDR v4 scene-linear DCP camera input calibration (0x000E-0x0014).
+    InputProfileSource = 0x000E,
+    InputProfilePath = 0x000F,
+    InputProfileSha256 = 0x0010,
+    InputProfileName = 0x0011,
+    InputProfileCameraModel = 0x0012,
+    InputProfileDngIndex = 0x0013,
+    InputProfileFlags = 0x0014,
 
     // 0x0100-0x011F: Looks & Master Recipe
     LookPath = 0x0100,
@@ -170,6 +182,7 @@ enum class Tag : uint16_t {
     ChromaDenoise = 0x0506,
     WaveletDenoise = 0x0507,
     AiDenoiseBlend = 0x0508,
+    AiDenoiseMode = 0x0509,
 
     // 0x0600-0x062F: Geometry, Lens Correction & Defringe
     CropX = 0x0600,
@@ -226,6 +239,7 @@ enum class Tag : uint16_t {
     HdrCamDevCameraProfileSha256 = 0x080C,
     HdrCamDevUseAi = 0x080D,
     HdrCamDevProcessingVersion = 0x080E,
+    HdrCamDevRawDetail = 0x080F,
 
     // 0x0900-0x091F: Reserved for Analog extension (PR #767 coordination)
 

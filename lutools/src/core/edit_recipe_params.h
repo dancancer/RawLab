@@ -11,6 +11,7 @@
 #include "core/photo_defringe.h"
 #include "core/photo_effects.h"
 #include "core/photo_film_optics.h"
+#include "core/analog_internal.h"
 #include "core/photo_geometry.h"
 #include "core/photo_local_masks.h"
 #include "core/photo_point_color.h"
@@ -70,6 +71,7 @@ struct CanonicalCameraDevelopment {
     bool useAi = false;
     bool hasProcessingVersion = false;
     ProcessingVersion processingVersion = ProcessingVersion::Legacy;
+    bool rawDetail = true;
 
     uint32_t lensFlags() const noexcept {
         uint32_t flags = (lensDistortion ? kHdrCameraLensDistortion : 0u) |
@@ -107,10 +109,39 @@ struct CanonicalHdrSettings {
     HdrBaseColor baseColor = HdrBaseColor::Srgb;
 };
 
+enum class CanonicalInputProfileSource : uint8_t {
+    None = 0,
+    DcpFile = 1,
+    DngEmbedded = 2
+};
+
+struct CanonicalInputProfile {
+    CanonicalInputProfileSource source = CanonicalInputProfileSource::None;
+    std::string path;
+    std::string sha256;
+    std::string profileName;
+    std::string uniqueCameraModel;
+    uint32_t dngProfileIndex = 0;
+    bool hueSatMap = true;
+    bool lookTable = true;
+    bool toneCurve = false;
+
+    bool active() const noexcept { return source != CanonicalInputProfileSource::None; }
+    bool operator==(const CanonicalInputProfile& o) const noexcept {
+        return source == o.source && path == o.path && sha256 == o.sha256 &&
+               profileName == o.profileName && uniqueCameraModel == o.uniqueCameraModel &&
+               dngProfileIndex == o.dngProfileIndex && hueSatMap == o.hueSatMap &&
+               lookTable == o.lookTable && toneCurve == o.toneCurve;
+    }
+    bool operator!=(const CanonicalInputProfile& o) const noexcept { return !(*this == o); }
+};
+
 struct CanonicalSdrRecipe {
     uint32_t schemaVersion = 1;
     ProcessingVersion processingVersion = ProcessingVersion::Legacy;
     X3fMode x3fMode = X3fMode::Legacy;
+    // raw_detail：v4 RAW 细节优化（捕获锐化）开关，缺省开；关只对 v4 RAW 合法。
+    bool rawDetail = true;
     std::string inputPath;
     bool rasterInput = false;
     std::string outputPath;
@@ -146,6 +177,7 @@ struct CanonicalSdrRecipe {
     HslOptions hsl{};
     PhotoEffectsOptions effects{};
     FilmOpticsOptions filmOptics{};
+    AnalogOptions analog{};
     bool lensDistortion = false;
     bool lensTca = false;
     bool lensVignetting = false;
@@ -154,14 +186,19 @@ struct CanonicalSdrRecipe {
     DefringeOptions defringe{};
     bool hasAiDenoiseBlend = false;
     float aiDenoiseBlend = 1.0f;
+    bool hasAiDenoiseMode = false;
+    uint8_t aiDenoiseMode = 0; // 0 = fast, 1 = quality
     MasterRecipeWbConfig masterRecipe{};
     RenderOutputFormat outputFormat = RenderOutputFormat::JPEG;
     uint32_t jpegQuality = 95;
     uint32_t outputLongEdge = 0;
     OutputSharpening outputSharpening = OutputSharpening::Off;
+    TiffCompression tiffCompression = TiffCompression::Deflate;
+    ExportColorSpace exportColorSpace = ExportColorSpace::sRGB;
     GeometryOptions geometry{};
     LocalMaskStackOptions localMasks{};
     SpotHealOptions spotHeal{};
+    CanonicalInputProfile inputProfile{};
 
     RenderParams toRenderParams() const;
 };
@@ -178,6 +215,7 @@ struct CanonicalEditState {
     uint32_t schemaVersion = 17;
     ProcessingVersion processingVersion = ProcessingVersion::Legacy;
     X3fMode x3fMode = X3fMode::Legacy;
+    bool rawDetail = true;
     std::string inputPath;
     bool rasterInput = false;
     std::string outputPath;
@@ -213,6 +251,7 @@ struct CanonicalEditState {
     HslOptions hsl{};
     PhotoEffectsOptions effects{};
     FilmOpticsOptions filmOptics{};
+    AnalogOptions analog{};
     bool lensDistortion = false;
     bool lensTca = false;
     bool lensVignetting = false;
@@ -221,14 +260,19 @@ struct CanonicalEditState {
     DefringeOptions defringe{};
     bool hasAiDenoiseBlend = false;
     float aiDenoiseBlend = 1.0f;
+    bool hasAiDenoiseMode = false;
+    uint8_t aiDenoiseMode = 0; // 0 = fast, 1 = quality
     MasterRecipeWbConfig masterRecipe{};
     RenderOutputFormat outputFormat = RenderOutputFormat::JPEG;
     uint32_t jpegQuality = 95;
     uint32_t outputLongEdge = 0;
     OutputSharpening outputSharpening = OutputSharpening::Off;
+    TiffCompression tiffCompression = TiffCompression::Deflate;
+    ExportColorSpace exportColorSpace = ExportColorSpace::sRGB;
     GeometryOptions geometry{};
     LocalMaskStackOptions localMasks{};
     SpotHealOptions spotHeal{};
+    CanonicalInputProfile inputProfile{};
     CanonicalHdrSettings hdr{};
 
     CanonicalSdrRecipe toCanonicalSdrRecipe() const;
@@ -241,7 +285,7 @@ struct CanonicalEditState {
     hdr::CameraRawDevelopmentSpec toCameraRawDevSpec(
         bool preview,
         uint32_t longEdge,
-        bool defaultLegacySonyCrop
+        ProcessingVersion defaultProcessingVersion = ProcessingVersion::Legacy
     ) const;
     bool validateSdr(ValidatedSdrEditState& out) const;
     bool validateHdr(std::string* error = nullptr) const;

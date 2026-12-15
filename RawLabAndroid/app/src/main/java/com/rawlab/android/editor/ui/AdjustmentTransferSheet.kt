@@ -112,7 +112,7 @@ internal fun AdjustmentTransferSheet(model: EditorViewModel, kind: AdjustmentShe
                         if (model.copyAdjustments(scope) != null) onClose()
                     }
                     AdjustmentSheet.PASTE -> if (payload == null) Text(stringResource(R.string.transfer_no_clipboard)) else {
-                        val totalItems = payload.fields.size + (if (payload.localMasks != null) 1 else 0) + (if (payload.spotHeal != null) 1 else 0)
+                        val totalItems = payload.transferItemCount(com.rawlab.android.engine.AnalogBridge.isAvailable())
                         Text(stringResource(R.string.transfer_source, sourceName, totalItems.toString()),
                             style = MaterialTheme.typography.titleMedium)
                         TransferDisclosure(stringResource(R.string.transfer_range), "adjustment-paste-range") {
@@ -187,6 +187,7 @@ internal fun AdjustmentTransferSheet(model: EditorViewModel, kind: AdjustmentShe
                                         AdjustmentHistoryTransaction.Action.PRESET -> stringResource(R.string.preset_apply)
                                         AdjustmentHistoryTransaction.Action.EDIT -> stringResource(R.string.transfer_edit)
                                         AdjustmentHistoryTransaction.Action.SYNCHRONIZE -> stringResource(R.string.collection_sync)
+                                        AdjustmentHistoryTransaction.Action.SNAPSHOT -> stringResource(R.string.snapshot_applied_status)
                                     }, style = MaterialTheme.typography.titleMedium)
                                     Text(transaction.parts.joinToString(" · ") { it.displayName })
                                     TransactionButtons(model, transaction, busy || editor.committingAdjustments)

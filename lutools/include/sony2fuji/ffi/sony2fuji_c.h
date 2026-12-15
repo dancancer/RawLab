@@ -28,7 +28,8 @@ typedef enum sony2fuji_status {
     SONY2FUJI_STATUS_OUT_OF_MEMORY = 5,
     SONY2FUJI_STATUS_OUTPUT_IO_ERROR = 6,
     SONY2FUJI_STATUS_CANCELLED = 7,
-    SONY2FUJI_STATUS_AI_NOT_READY = 8
+    SONY2FUJI_STATUS_AI_NOT_READY = 8,
+    SONY2FUJI_STATUS_LICENSE_REQUIRED = 9
 } sony2fuji_status;
 
 typedef enum sony2fuji_unsupported_reason {
@@ -120,8 +121,15 @@ typedef enum sony2fuji_output_format {
     SONY2FUJI_OUTPUT_RGB8 = 2,
     SONY2FUJI_OUTPUT_RGBA8 = 3,
     // Output-referred LinearRaw with baked edits, not original sensor data. FILE only.
-    SONY2FUJI_OUTPUT_DNG = 4
+    SONY2FUJI_OUTPUT_DNG = 4,
+    // 16-bit uncompressed/losslessly-compressed output-referred TIFF. FILE only.
+    SONY2FUJI_OUTPUT_TIFF = 5
 } sony2fuji_output_format;
+
+typedef enum sony2fuji_tiff_compression {
+    SONY2FUJI_TIFF_COMPRESSION_DEFLATE = 0,
+    SONY2FUJI_TIFF_COMPRESSION_LZW = 1
+} sony2fuji_tiff_compression;
 
 typedef enum sony2fuji_output_target {
     SONY2FUJI_TARGET_FILE = 0,
@@ -157,7 +165,9 @@ typedef enum sony2fuji_color_space {
     SONY2FUJI_COLOR_FGAMUT = 1,
     SONY2FUJI_COLOR_SONY_NATIVE = 2,
     SONY2FUJI_COLOR_ACESCG = 3,
-    SONY2FUJI_COLOR_ADOBE_RGB = 4
+    SONY2FUJI_COLOR_ADOBE_RGB = 4,
+    SONY2FUJI_COLOR_DISPLAY_P3 = 5,
+    SONY2FUJI_COLOR_PROPHOTO_RGB = 6
 } sony2fuji_color_space;
 
 typedef enum sony2fuji_gpu_mode {
@@ -175,7 +185,9 @@ typedef enum sony2fuji_raw_exposure_mode {
 typedef enum sony2fuji_processing_version {
     SONY2FUJI_PROCESSING_LEGACY = 1,
     SONY2FUJI_PROCESSING_C5_V2 = 2,
-    SONY2FUJI_PROCESSING_BASIC_V3 = 3
+    SONY2FUJI_PROCESSING_BASIC_V3 = 3,
+    // Unreleased: v3 plus the AAHD/VNG dual demosaic for Bayer; pixels may change until clients switch.
+    SONY2FUJI_PROCESSING_FRONTEND_V4 = 4
 } sony2fuji_processing_version;
 
 typedef enum sony2fuji_x3f_mode {
@@ -928,8 +940,9 @@ sony2fuji_status sony2fuji_session_set_chroma_denoise(sony2fuji_session* session
 // Exact previews and exports filter at source resolution. Explicit interactive
 // buffer previews may use a reduced image; final/file output is never downgraded.
 // Version 1 retains tiled SWT acceleration on Metal/GLES/D3D11 and CPU fallback.
-// Version 2 (C5) filters on CPU; Auto may retain GPU display rendering.
-// Force rejects active C5 filtering; it never substitutes CPU for a required GPU.
+// Version 2 (C5) analyses on CPU and filters on Metal/D3D11/GLES when built in:
+// Auto falls back to the same CPU filter; Force reports an error instead of
+// substituting CPU (a build without a GPU backend rejects active C5 under Force).
 // Old FBDD/display-chroma settings are independent; clients choose whether to stack.
 sony2fuji_status sony2fuji_session_set_wavelet_denoise(
     sony2fuji_session* session, const sony2fuji_wavelet_denoise_config* config
@@ -1096,6 +1109,40 @@ sony2fuji_status sony2fuji_session_get_raw_white_balance(
 // (returns fixed 6500/0 for normal X3F; UNSUPPORTED for raster or uncalibrated files).
 sony2fuji_status sony2fuji_session_get_effective_raw_white_balance(
     const sony2fuji_session* session, float* temperature, float* tint
+);
+
+typedef enum sony2fuji_raw_cfa_kind {
+    SONY2FUJI_RAW_CFA_UNKNOWN = 0,
+    SONY2FUJI_RAW_CFA_BAYER = 1,
+    SONY2FUJI_RAW_CFA_XTRANS = 2,
+    SONY2FUJI_RAW_CFA_LINEAR_RAW = 3,
+    SONY2FUJI_RAW_CFA_FOVEON = 4,
+    SONY2FUJI_RAW_CFA_FOUR_COLOR = 5,
+    SONY2FUJI_RAW_CFA_SUPER_CCD = 6,
+    SONY2FUJI_RAW_CFA_OTHER = 7
+} sony2fuji_raw_cfa_kind;
+
+#define SONY2FUJI_RAW_SOURCE_INFO_VERSION 1u
+#define SONY2FUJI_RAW_CAP_NOISE_REDUCTION    (1u << 0)
+#define SONY2FUJI_RAW_CAP_CAPTURE_SHARPENING (1u << 1)
+#define SONY2FUJI_RAW_CAP_DUAL_DEMOSAIC      (1u << 2)
+
+typedef struct sony2fuji_raw_source_info_v1 {
+    uint32_t version;
+    uint32_t struct_size;
+    sony2fuji_raw_cfa_kind cfa_kind;
+    uint32_t capabilities;
+} sony2fuji_raw_source_info_v1;
+
+// Source CFA classification and source-level capability flags of the last
+// successfully decoded RAW (independent of transient half-size, AI denoise,
+// or raw_detail toggle state). Caller must initialize version =
+// SONY2FUJI_RAW_SOURCE_INFO_VERSION and struct_size = sizeof(sony2fuji_raw_source_info_v1).
+// Returns INVALID_ARGUMENT on null/invalid header or before any render,
+// UNSUPPORTED after a raster render; errors with a valid header zero cfa_kind/capabilities.
+sony2fuji_status sony2fuji_session_get_raw_source_info(
+    const sony2fuji_session* session,
+    sony2fuji_raw_source_info_v1* out_info
 );
 
 #define SONY2FUJI_RECIPE_WB_REQUEST_VERSION 1u
@@ -2184,6 +2231,17 @@ sony2fuji_status sony2fuji_point_color_preview_swatch(
     float* out_shifted_rgb
 );
 
+// RawLab Analog host discovery, assets dir, catalog, offline license & cache trim helpers.
+// Safe no-ops / unavailable status in standalone open-source builds without a provider.
+int32_t sony2fuji_analog_available(uint32_t* out_capabilities);
+int32_t sony2fuji_analog_set_assets_dir(const char* dir);
+int32_t sony2fuji_analog_copy_catalog_json(char** out_json);
+int32_t sony2fuji_analog_copy_license_status_json(char** out_json);
+int32_t sony2fuji_analog_activate_license(const char* token, char** out_status_json);
+int32_t sony2fuji_analog_clear_license(void);
+void sony2fuji_analog_trim_memory(void);
+void sony2fuji_analog_free_string(char* ptr);
+
 // ============================================================================
 // Unified Persistence Store (SQLite WAL + OS Lock Parity + Legacy Migration)
 // ============================================================================
@@ -2261,6 +2319,39 @@ sony2fuji_status sony2fuji_edits_get_migration(
     const char* photo_key,
     int32_t* out_found,
     sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_edits_snapshots_list(
+    sony2fuji_store* store,
+    const char* photo_key,
+    const char* rendition,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_edits_snapshots_create(
+    sony2fuji_store* store,
+    const char* request_json,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_edits_snapshots_get(
+    sony2fuji_store* store,
+    const char* snapshot_id,
+    int32_t* out_found,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_edits_snapshots_rename(
+    sony2fuji_store* store,
+    const char* snapshot_id,
+    const char* new_name,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_edits_snapshots_delete(
+    sony2fuji_store* store,
+    const char* snapshot_id,
+    int32_t* out_deleted
 );
 
 sony2fuji_status sony2fuji_presets_upsert(
@@ -2794,6 +2885,192 @@ sony2fuji_status sony2fuji_session_render_surface_committed(
 );
 
 uint32_t sony2fuji_executor_recommended_concurrency(uint32_t stage_kind);
+
+/* ── RAW Focus Point Inspection & Geometry/Lens Projection ─────────────── */
+
+typedef enum sony2fuji_focus_point_status {
+    SONY2FUJI_FOCUS_POINT_UNAVAILABLE = 0,
+    SONY2FUJI_FOCUS_POINT_AVAILABLE = 1,
+    SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS = 2,
+    SONY2FUJI_FOCUS_POINT_NO_AF_METADATA = 3,
+    SONY2FUJI_FOCUS_POINT_UNSUPPORTED_FORMAT = 4,
+    SONY2FUJI_FOCUS_POINT_OUTSIDE_CROP = 5,
+    SONY2FUJI_FOCUS_POINT_NOT_RAW = 6
+} sony2fuji_focus_point_status;
+
+typedef enum sony2fuji_focus_point_source {
+    SONY2FUJI_FOCUS_SOURCE_NONE = 0,
+    SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION = 1,
+    SONY2FUJI_FOCUS_SOURCE_SONY_FLEXIBLE_SPOT = 2,
+    SONY2FUJI_FOCUS_SOURCE_CANON_AF_INFO = 3,
+    SONY2FUJI_FOCUS_SOURCE_NIKON_AF_INFO = 4,
+    SONY2FUJI_FOCUS_SOURCE_FUJI_FOCUS_PIXEL = 5,
+    SONY2FUJI_FOCUS_SOURCE_OLYMPUS_AF = 6,
+    SONY2FUJI_FOCUS_SOURCE_PENTAX_RICOH_AF = 7,
+    SONY2FUJI_FOCUS_SOURCE_PANASONIC_AF = 8,
+    SONY2FUJI_FOCUS_SOURCE_EXIF_SUBJECT_AREA = 9
+} sony2fuji_focus_point_source;
+
+typedef enum sony2fuji_focus_mode_kind {
+    SONY2FUJI_FOCUS_MODE_UNKNOWN = 0,
+    SONY2FUJI_FOCUS_MODE_AUTO = 1,
+    SONY2FUJI_FOCUS_MODE_MANUAL = 2
+} sony2fuji_focus_mode_kind;
+
+#define SONY2FUJI_FOCUS_POINT_INFO_VERSION 1u
+typedef struct sony2fuji_focus_point_info {
+    uint32_t version;
+    uint32_t struct_size;
+    int32_t available;                    // 1 if valid AF point extracted, 0 otherwise
+    sony2fuji_focus_point_status status;
+    sony2fuji_focus_point_source source;
+    sony2fuji_focus_mode_kind focus_mode;
+    uint32_t oriented_source_width;
+    uint32_t oriented_source_height;
+    double norm_x;                        // [0, 1] in oriented uncropped source space
+    double norm_y;                        // [0, 1] in oriented uncropped source space
+    double norm_width;                    // [0, 1] box width when has_box != 0
+    double norm_height;                   // [0, 1] box height when has_box != 0
+    int32_t has_box;                      // 1 if box dimensions are valid, 0 for point-only
+    int32_t exif_orientation;             // EXIF 1..8 (or 0 if unknown)
+    int32_t raw_flip;                     // LibRaw sizes.flip bitmask 0..7 for exact Stage C <-> Stage A inversion
+    uint32_t reserved0;                   // must be 0
+} sony2fuji_focus_point_info;           // sizeof == 80, zero implicit padding
+
+#define SONY2FUJI_FOCUS_POINT_PROJECTION_VERSION 1u
+typedef struct sony2fuji_focus_point_projection {
+    uint32_t version;
+    uint32_t struct_size;
+    int32_t visible;                      // 1 if center projects inside output canvas
+    int32_t has_box;
+    double norm_x;                        // [0, 1] in output canvas space
+    double norm_y;                        // [0, 1] in output canvas space
+    double norm_width;
+    double norm_height;
+    uint32_t output_width;
+    uint32_t output_height;
+    uint32_t reserved0;                   // must be 0
+    uint32_t reserved1;                   // must be 0
+} sony2fuji_focus_point_projection;     // sizeof == 64, zero implicit padding
+
+sony2fuji_status sony2fuji_inspect_raw_focus_point(
+    const char* input_path,
+    sony2fuji_focus_point_info* out_info
+);
+
+sony2fuji_status sony2fuji_project_focus_point(
+    const sony2fuji_focus_point_info* info,
+    const sony2fuji_geometry_config* geometry,
+    const sony2fuji_perspective_config* perspective,
+    sony2fuji_focus_point_projection* out_projection
+);
+
+sony2fuji_status sony2fuji_session_project_focus_point(
+    sony2fuji_session* session,
+    const char* input_path,
+    const sony2fuji_focus_point_info* info,
+    const sony2fuji_geometry_config* geometry,
+    const sony2fuji_perspective_config* perspective,
+    sony2fuji_focus_point_projection* out_projection
+);
+
+/* Adobe XMP read-only import */
+
+typedef enum sony2fuji_xmp_kind {
+    SONY2FUJI_XMP_KIND_UNKNOWN = 0,
+    SONY2FUJI_XMP_KIND_ENHANCED_PROFILE = 1,
+    SONY2FUJI_XMP_KIND_PARAMETRIC_PRESET = 2
+} sony2fuji_xmp_kind;
+
+sony2fuji_status sony2fuji_xmp_inspect_file(
+    const char* path,
+    sony2fuji_xmp_kind* out_kind,
+    sony2fuji_blob* out_json_blob,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_xmp_inspect_bytes(
+    const void* data,
+    size_t size_bytes,
+    const char* source_name,
+    sony2fuji_xmp_kind* out_kind,
+    sony2fuji_blob* out_json_blob,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_xmp_convert_enhanced_profile_file(
+    const char* path,
+    sony2fuji_blob* out_cube_blob,
+    sony2fuji_blob* out_json_blob,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_xmp_convert_enhanced_profile_bytes(
+    const void* data,
+    size_t size_bytes,
+    const char* source_name,
+    sony2fuji_blob* out_cube_blob,
+    sony2fuji_blob* out_json_blob,
+    sony2fuji_blob* out_error_blob
+);
+
+/* WP4 scene-linear DCP camera input calibration (read-only inspection) */
+
+typedef enum sony2fuji_camera_input_profile_error {
+    SONY2FUJI_INPUT_PROFILE_OK = 0,
+    SONY2FUJI_INPUT_PROFILE_MALFORMED = 1,
+    SONY2FUJI_INPUT_PROFILE_TOO_LARGE = 2,
+    SONY2FUJI_INPUT_PROFILE_TRIPLE_ILLUMINANT = 3,
+    SONY2FUJI_INPUT_PROFILE_UNSUPPORTED_ILLUMINANT = 4,
+    SONY2FUJI_INPUT_PROFILE_INVALID_CALIBRATION = 5,
+    SONY2FUJI_INPUT_PROFILE_INVALID_TABLE = 6,
+    SONY2FUJI_INPUT_PROFILE_INVALID_TONE_CURVE = 7,
+    SONY2FUJI_INPUT_PROFILE_UNSUPPORTED_STAGES = 8,
+    SONY2FUJI_INPUT_PROFILE_CAMERA_MODEL_MISMATCH = 9,
+    SONY2FUJI_INPUT_PROFILE_UNSUPPORTED_SOURCE = 10,
+    SONY2FUJI_INPUT_PROFILE_UNSUPPORTED_PROCESSING_VERSION = 11,
+    SONY2FUJI_INPUT_PROFILE_NON_IDENTITY_DNG_CALIBRATION = 12,
+    SONY2FUJI_INPUT_PROFILE_DNG_VERSION_TOO_NEW = 13
+} sony2fuji_camera_input_profile_error;
+
+#define SONY2FUJI_CAMERA_INPUT_PROFILE_INFO_VERSION 1u
+#define SONY2FUJI_INPUT_PROFILE_FLAG_FORWARD_MATRIX 1u
+#define SONY2FUJI_INPUT_PROFILE_FLAG_HUE_SAT_MAP    2u
+#define SONY2FUJI_INPUT_PROFILE_FLAG_LOOK_TABLE     4u
+#define SONY2FUJI_INPUT_PROFILE_FLAG_TONE_CURVE     8u
+
+typedef struct sony2fuji_camera_input_profile_info {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t error_code;           /* sony2fuji_camera_input_profile_error */
+    uint32_t calibration_count;
+    uint32_t illuminant_1;
+    uint32_t illuminant_2;
+    uint32_t flags;                /* SONY2FUJI_INPUT_PROFILE_FLAG_* bitmask */
+    uint32_t matches_raw;          /* 1 if raw_path provided and compatible, else 0 */
+    uint32_t raw_error_code;       /* sony2fuji_camera_input_profile_error when raw_path provided */
+    uint32_t default_black_render;
+    double baseline_exposure_offset;
+    char sha256_hex[65];
+    char unique_camera_model[256];
+    char profile_name[256];
+    uint8_t reserved[7];
+} sony2fuji_camera_input_profile_info;
+
+/* Probes and validates a standalone .dcp file; when raw_path is non-NULL and non-empty,
+   also inspects the RAW source and checks camera model / source compatibility. */
+sony2fuji_status sony2fuji_probe_camera_input_profile(
+    const char* dcp_path,
+    const char* raw_path,
+    sony2fuji_camera_input_profile_info* out_info
+);
+
+/* Lists embedded camera profiles (IFD0 + ExtraCameraProfiles tag 50933) from a DNG file
+   as a UTF-8 JSON array in out_json_blob (release via sony2fuji_release_blob). */
+sony2fuji_status sony2fuji_list_dng_embedded_profiles(
+    const char* dng_path,
+    sony2fuji_blob* out_json_blob
+);
 
 #ifdef __cplusplus
 } // extern "C"

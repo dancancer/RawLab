@@ -6,7 +6,11 @@
 #include "core/pipeline_viewport_cache.h"
 
 #include "core/image_header_probe.h"
+#include "core/parsed_resource_cache.h"
+#include "core/pinned_source_file.h"
+#include "core/sha256.h"
 #include "core/x3f_processor.h"
+#include "sony2fuji/camera_input_profile.h"
 
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
 #include "ai/ai_session.h"
@@ -18,11 +22,183 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <vector>
 
 namespace sony2fuji {
+namespace {
+
+constexpr uint64_t kMaxInputProfileBytes = 128ull * 1024ull * 1024ull;
+constexpr uint64_t kMaxDngFileBytes = 512ull * 1024ull * 1024ull;
+
+struct CachedDcpProfile {
+    std::shared_ptr<const CameraInputProfile> profile;
+};
+
+struct CachedDngEmbeddedList {
+    std::shared_ptr<const std::vector<CameraInputProfile>> profiles;
+};
+
+ParsedResourceCache<CachedDcpProfile, 8>& dcpInputProfileCache() {
+    static ParsedResourceCache<CachedDcpProfile, 8> cache;
+    return cache;
+}
+
+ParsedResourceCache<CachedDngEmbeddedList, 8>& dngEmbeddedProfileCache() {
+    static ParsedResourceCache<CachedDngEmbeddedList, 8> cache;
+    return cache;
+}
+
+std::string sha256HexFromArray(const std::array<uint8_t, 32>& digest) {
+    return hash::detail::formatDigest(digest.data(), digest.size());
+}
+
+RenderStatus resolvePipelineInputProfile(
+    const CanonicalInputProfile& spec,
+    const std::string& rawPath,
+    std::shared_ptr<const CameraInputProfile>& outProfile,
+    std::string& outError
+) {
+    outProfile.reset();
+    outError.clear();
+    if (!spec.active()) return RenderStatus::Ok;
+
+    if (spec.source == CanonicalInputProfileSource::DcpFile) {
+        if (spec.path.empty() || spec.sha256.size() != 64) {
+            outError = "Camera input profile requires path and lowercase SHA-256";
+            return RenderStatus::InvalidArgument;
+        }
+        std::error_code ec;
+        const auto fsPath = std::filesystem::u8path(spec.path);
+        if (!std::filesystem::exists(fsPath, ec) || ec) {
+            dcpInputProfileCache().evict(spec.path);
+            outError = "Camera input profile file not found: " + spec.path;
+            return RenderStatus::IoError;
+        }
+        PinnedSourceFile pinned;
+        const SourcePinStatus idSt = PinnedSourceFile::pinIdentity(fsPath, false, pinned, &outError);
+        if (idSt != SourcePinStatus::Ok) {
+            dcpInputProfileCache().evict(spec.path);
+            return idSt == SourcePinStatus::TooLarge ? RenderStatus::InvalidArgument : RenderStatus::IoError;
+        }
+        const std::string cacheDigest = resourceFileStampKey(pinned.stamp()) + ":" + spec.sha256;
+        if (const auto hit = dcpInputProfileCache().find(spec.path, cacheDigest)) {
+            if (pinned.verifyUnchanged()) {
+                outProfile = hit->profile;
+                return RenderStatus::Ok;
+            }
+            dcpInputProfileCache().evict(spec.path);
+        }
+        PinnedSourceOptions pinOpts;
+        pinOpts.maxBytes = kMaxInputProfileBytes;
+        pinOpts.allowEmpty = false;
+        pinOpts.checkCancellation = false;
+        pinOpts.computeSha256 = true;
+        std::vector<uint8_t> bytes;
+        const SourcePinStatus readSt = PinnedSourceFile::pinAndRead(fsPath, pinOpts, pinned, bytes, &outError);
+        if (readSt != SourcePinStatus::Ok) {
+            dcpInputProfileCache().evict(spec.path);
+            return readSt == SourcePinStatus::TooLarge ? RenderStatus::InvalidArgument : RenderStatus::IoError;
+        }
+        const std::string actualSha = sha256HexFromArray(pinned.sha256());
+        if (actualSha != spec.sha256) {
+            dcpInputProfileCache().evict(spec.path);
+            outError = "Camera input profile SHA-256 mismatch (file replaced or modified)";
+            return RenderStatus::InvalidArgument;
+        }
+        CameraInputProfileError err = CameraInputProfileError::None;
+        auto parsed = parseCameraInputProfile(bytes.data(), bytes.size(), err);
+        if (!parsed.has_value()) {
+            dcpInputProfileCache().evict(spec.path);
+            outError = "Invalid camera input profile (error=" + std::to_string(static_cast<uint32_t>(err)) + ")";
+            return RenderStatus::InvalidArgument;
+        }
+        const std::string finalDigest = resourceFileStampKey(pinned.stamp()) + ":" + spec.sha256;
+        auto shared = std::make_shared<const CameraInputProfile>(std::move(*parsed));
+        dcpInputProfileCache().put(spec.path, finalDigest, CachedDcpProfile{shared});
+        outProfile = std::move(shared);
+        return RenderStatus::Ok;
+    }
+
+    if (spec.source == CanonicalInputProfileSource::DngEmbedded) {
+        if (rawPath.empty()) {
+            outError = "DNG embedded input profile requires a RAW source path";
+            return RenderStatus::InvalidArgument;
+        }
+        const auto fsPath = std::filesystem::u8path(rawPath);
+        PinnedSourceFile pinned;
+        const SourcePinStatus idSt = PinnedSourceFile::pinIdentity(fsPath, false, pinned, &outError);
+        if (idSt != SourcePinStatus::Ok) {
+            dngEmbeddedProfileCache().evict(rawPath);
+            return RenderStatus::IoError;
+        }
+        const std::string stampKey = resourceFileStampKey(pinned.stamp());
+        std::shared_ptr<const std::vector<CameraInputProfile>> list;
+        if (const auto hit = dngEmbeddedProfileCache().find(rawPath, stampKey)) {
+            if (pinned.verifyUnchanged()) {
+                list = hit->profiles;
+            } else {
+                dngEmbeddedProfileCache().evict(rawPath);
+            }
+        }
+        if (!list) {
+            PinnedSourceOptions pinOpts;
+            pinOpts.maxBytes = kMaxDngFileBytes;
+            pinOpts.allowEmpty = false;
+            pinOpts.checkCancellation = false;
+            pinOpts.computeSha256 = false;
+            std::vector<uint8_t> bytes;
+            const SourcePinStatus readSt = PinnedSourceFile::pinAndRead(fsPath, pinOpts, pinned, bytes, &outError);
+            if (readSt != SourcePinStatus::Ok) {
+                dngEmbeddedProfileCache().evict(rawPath);
+                return readSt == SourcePinStatus::TooLarge ? RenderStatus::InvalidArgument : RenderStatus::IoError;
+            }
+            auto parsedList = std::make_shared<const std::vector<CameraInputProfile>>(
+                readDngEmbeddedProfiles(bytes.data(), bytes.size()));
+            dngEmbeddedProfileCache().put(rawPath, resourceFileStampKey(pinned.stamp()),
+                                          CachedDngEmbeddedList{parsedList});
+            list = std::move(parsedList);
+        }
+        if (spec.dngProfileIndex >= list->size()) {
+            outError = "Requested DNG embedded profile index is out of range";
+            return RenderStatus::InvalidArgument;
+        }
+        const auto& chosen = (*list)[spec.dngProfileIndex];
+        if (!spec.sha256.empty() && sha256HexFromArray(chosen.sha256) != spec.sha256) {
+            outError = "DNG embedded profile SHA-256 mismatch";
+            return RenderStatus::InvalidArgument;
+        }
+        outProfile = std::shared_ptr<const CameraInputProfile>(list, &chosen);
+        return RenderStatus::Ok;
+    }
+
+    outError = "Unsupported camera input profile source";
+    return RenderStatus::InvalidArgument;
+}
+
+std::string inputProfileCacheSuffix(const CanonicalInputProfile& spec) {
+    if (!spec.active()) return {};
+    std::string key = ":ip:" + std::to_string(static_cast<int>(spec.source)) + ":";
+    if (spec.source == CanonicalInputProfileSource::DcpFile) {
+        key += spec.sha256 + ":" + spec.path;
+    } else {
+        key += std::to_string(spec.dngProfileIndex) + ":" + spec.sha256;
+    }
+    key += ":" + std::to_string(spec.hueSatMap ? 1 : 0) +
+           ":" + std::to_string(spec.lookTable ? 1 : 0) +
+           ":" + std::to_string(spec.toneCurve ? 1 : 0);
+    return key;
+}
+
+} // namespace
 
 uint64_t Pipeline::rawDecodeCount() const noexcept {
     return rawCache_->rawDecodeCount;
+}
+
+uint64_t Pipeline::previewAnchorEstimateCount() const noexcept {
+    return rawCache_->previewAnchorEstimateCount;
 }
 
 void Pipeline::didDecodeRaw() noexcept {
@@ -36,6 +212,19 @@ PreviewExposureDiagnostics Pipeline::previewExposureDiagnostics() const {
 RenderStatus Pipeline::getRawNoiseReductionSupport(int32_t& supported) const {
     if (rawCache_->rawKey.empty()) return RenderStatus::InvalidArgument;
     supported = rawCache_->rawNoiseReductionSupported ? 1 : 0;
+    return RenderStatus::Ok;
+}
+
+RenderStatus Pipeline::getRawSourceInfo(RawCfaKind& cfaKind, uint32_t& capabilities) const {
+    cfaKind = RawCfaKind::Unknown;
+    capabilities = 0;
+    if (!fieldCaches_->lastRenderRendered) return RenderStatus::InvalidArgument;
+    if (!fieldCaches_->lastRenderWasRaw) return RenderStatus::Unsupported;
+    if (rawCache_->rawKey.empty()) return RenderStatus::InvalidArgument;
+    cfaKind = rawCache_->rawCfaKind;
+    if (rawCache_->rawNoiseReductionSupported) capabilities |= (1u << 0);
+    if (rawCache_->rawCaptureSharpeningSupported) capabilities |= (1u << 1);
+    if (rawCache_->rawDualDemosaicSupported) capabilities |= (1u << 2);
     return RenderStatus::Ok;
 }
 
@@ -74,10 +263,9 @@ RenderStatus Pipeline::getEffectiveRawWhiteBalance(float& temperature, float& ti
 
 RAWProcessOptions Pipeline::rawWhiteBalanceOptions(const RenderParams& params) const {
     RAWProcessOptions options;
+    options.processingVersion = static_cast<int>(state_->processingVersion);
     options.legacySonyCrop = sony2fuji::usesLegacySonyCrop(state_->processingVersion);
-    options.bayerDemosaic = state_->processingVersion == ProcessingVersion::Legacy
-        ? BayerDemosaicMethod::Legacy
-        : BayerDemosaicMethod::VNG;
+    options.bayerDemosaic = bayerDemosaicFor(state_->processingVersion);
     options.useCameraWhiteBalance = params.wbMode == RenderWhiteBalanceMode::Camera;
     options.useAutoWhiteBalance = params.wbMode == RenderWhiteBalanceMode::Auto;
     options.useCustomWhiteBalance = params.wbMode == RenderWhiteBalanceMode::Custom;
@@ -88,6 +276,12 @@ RAWProcessOptions Pipeline::rawWhiteBalanceOptions(const RenderParams& params) c
     options.lensDatabase = state_->lensDatabase;
     options.lensCorrection = state_->lensCorrection;
     options.x3fMode = state_->x3fMode;
+    options.captureSharpening = captureSharpeningActive();
+    if (state_->inputProfile.active()) {
+        options.inputProfileOptions.hueSatMap = state_->inputProfile.hueSatMap;
+        options.inputProfileOptions.lookTable = state_->inputProfile.lookTable;
+        options.inputProfileOptions.toneCurve = state_->inputProfile.toneCurve;
+    }
     if (options.x3fMode == X3fMode::Normal && !params.inputPath.empty() &&
         hasX3fSignature(params.inputPath)) {
         // 正常 X3F 的保存 WB 已显影；用户调整在 display-linear RGB 上相对应用。
@@ -124,10 +318,13 @@ bool Pipeline::buildRawCacheWbKeys(
             state_->lensCorrection.profileID;
     }
     const int rawNoiseReduction = aiEnabled() ? 0 : state_->rawNoiseReduction;
-    // 预览锚点要与按拍摄白平衡渲染时的测光一致，后者带着当前 FBDD 档位；档位进键，切换后色温路径也会重新估计。
-    outPreviewExposureKey = outFileKey + processingKey + ":nr:" + std::to_string(rawNoiseReduction) + lensKey;
+    const std::string inputProfileKey = inputProfileCacheSuffix(state_->inputProfile);
+    // 预览锚点要与按拍摄白平衡渲染时的测光一致，后者带着当前 FBDD 档位与输入配置；切换后色温路径也会重新估计。
+    outPreviewExposureKey = outFileKey + processingKey + ":nr:" + std::to_string(rawNoiseReduction) + lensKey + inputProfileKey;
+    // 捕获锐化在测光之后运行：只进整幅解码的键，不进预览曝光锚点的键，两种变体共用一次锚点估计。
+    const bool captureSharpening = captureSharpeningActive();
     outWbBaseKey = outFileKey + processingKey + ":" + std::to_string(static_cast<int>(state_->rawExposureMode)) +
-        ":" + std::to_string(rawNoiseReduction) + lensKey;
+        ":" + std::to_string(rawNoiseReduction) + lensKey + inputProfileKey + (captureSharpening ? ":detail-v1" : "");
     return true;
 }
 
@@ -152,6 +349,7 @@ RenderStatus Pipeline::loadRawImage(
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
     std::string aiSourceIdentity;
     if (useAI) {
+        runtime_->ai->setMode(state_->aiDenoiseMode == 1 ? ai::Mode::Quality : ai::Mode::Fast);
         aiSourceIdentity = ai::sourceIdentityKey(params.inputPath.c_str());
         aiKey = ":ai:" + runtime_->ai->renderKey(params.inputPath.c_str(), wbOptions, aiSourceIdentity);
     }
@@ -160,6 +358,25 @@ RenderStatus Pipeline::loadRawImage(
     if (normalX3f && useAI) {
         fieldCaches_->x3fError = "AI RAW replacement is not supported for normal X3F rendering";
         return RenderStatus::Unsupported;
+    }
+    std::shared_ptr<const CameraInputProfile> resolvedInputProfile;
+    if (state_->inputProfile.active()) {
+        if (state_->processingVersion != ProcessingVersion::FrontEndV4) {
+            fieldCaches_->x3fError = "Camera input profile requires processing version 4";
+            return RenderStatus::InvalidArgument;
+        }
+        if (normalX3f) {
+            fieldCaches_->x3fError = "Camera input profile is not supported for normal X3F rendering";
+            return RenderStatus::Unsupported;
+        }
+        std::string profileErr;
+        const RenderStatus profStatus = resolvePipelineInputProfile(
+            state_->inputProfile, params.inputPath, resolvedInputProfile, profileErr);
+        if (profStatus != RenderStatus::Ok) {
+            fieldCaches_->x3fError = std::move(profileErr);
+            return profStatus;
+        }
+        wbOptions.inputProfile = resolvedInputProfile.get();
     }
     const bool interactive = !forceFullResolution && !normalX3f && !useAI && viewportCache_->interactivePreview &&
         state_->rawNoiseReduction == 0 && state_->chromaDenoise == 0 && !state_->photoEffects.active() &&
@@ -172,7 +389,7 @@ RenderStatus Pipeline::loadRawImage(
     key += aiKey;
     if (useAI) {
         const float blend = std::clamp(state_->aiDenoiseBlend, 0.0f, 1.0f) + 0.0f;
-        key += ":ai-blend:" + std::to_string(blend);
+        key += ":ai-blend:" + std::to_string(blend) + ":ai-mode:" + std::to_string(state_->aiDenoiseMode);
     }
     if (params.wbMode == RenderWhiteBalanceMode::Temperature)
         key += ":" + std::to_string(params.temperature) + ":" + std::to_string(params.tint);
@@ -208,6 +425,14 @@ RenderStatus Pipeline::loadRawImage(
             rawCache_->processorKey = fileKey;
         }
         auto& processor = *rawCache_->rawProcessor;
+        if (resolvedInputProfile) {
+            CameraInputProfileError compatReason = CameraInputProfileError::None;
+            if (!processor.supportsCameraInputProfile(*resolvedInputProfile, &compatReason)) {
+                fieldCaches_->x3fError = "Camera input profile incompatible with RAW source (reason=" +
+                    std::to_string(static_cast<uint32_t>(compatReason)) + ")";
+                return RenderStatus::Unsupported;
+            }
+        }
         const bool anchoredPreview = !normalX3f && state_->rawExposureMode == RawExposureMode::Preview &&
             (params.wbMode == RenderWhiteBalanceMode::Temperature || useAI);
         if (anchoredPreview && rawCache_->previewExposureKey != previewExposureKey) {
@@ -241,6 +466,7 @@ RenderStatus Pipeline::loadRawImage(
             }
             rawCache_->previewExposureKey = previewExposureKey;
             rawCache_->previewCameraEv = anchorBaselineEv;
+            ++rawCache_->previewAnchorEstimateCount;
         }
         auto options = wbOptions;
         options.halfSize = halfSize;
@@ -256,8 +482,8 @@ RenderStatus Pipeline::loadRawImage(
         std::optional<ai::PreparedDenoise> prepared;
         if (useAI) {
             RAWBayerSource metadata;
-            const bool bayer = processor.getBayerMetadata(metadata);
-            prepared = runtime_->ai->takeResult(params.inputPath.c_str(), wbOptions, bayer ? &metadata : nullptr, aiSourceIdentity);
+            const bool hasCfa = processor.getCfaMetadata(metadata);
+            prepared = runtime_->ai->takeResult(params.inputPath.c_str(), wbOptions, hasCfa ? &metadata : nullptr, aiSourceIdentity);
             if (!prepared->isSceneRGB()) {
                 prepared->bayer.blend = std::clamp(state_->aiDenoiseBlend, 0.0f, 1.0f);
                 options.bayerOverride = &prepared->bayer;
@@ -311,15 +537,35 @@ RenderStatus Pipeline::loadRawImage(
         if (runtime_) runtime_->rawRevision = ++runtime_->gpuRevision;
         rawCache_->rawKey = key;
         rawCache_->rawNoiseReductionSupported = processor.supportsNoiseReduction();
+        rawCache_->rawCfaKind = processor.getCfaKind();
+        rawCache_->rawCaptureSharpeningSupported = processor.supportsCaptureSharpeningSource();
+        rawCache_->rawDualDemosaicSupported = processor.supportsDualDemosaicSource();
         rawCache_->baselineEv = anchoredPreview ? rawCache_->previewCameraEv : processor.getBaselineExposureEV();
         rawCache_->metadataEv = processor.getMetadataExposureEV();
+        rawCache_->rawFocal35mm = processor.getFocalLength35mm();
         rawCache_->calibratedWb = processor.getAsShotWhiteBalance(rawCache_->asShotTemperature, rawCache_->asShotTint);
+        if (resolvedInputProfile) {
+            float asShotMul[3]{1.0f, 1.0f, 1.0f};
+            if (processor.getAsShotWhiteBalanceMultipliers(asShotMul) &&
+                asShotMul[0] > 0.0f && asShotMul[1] > 0.0f && asShotMul[2] > 0.0f) {
+                const std::array<double, 3> neutral{
+                    static_cast<double>(asShotMul[1]) / static_cast<double>(asShotMul[0]),
+                    1.0,
+                    static_cast<double>(asShotMul[1]) / static_cast<double>(asShotMul[2])};
+                double t = 0.0, ti = 0.0;
+                if (solveInputProfileTemperatureTint(*resolvedInputProfile, neutral, t, ti)) {
+                    rawCache_->asShotTemperature = static_cast<float>(t);
+                    rawCache_->asShotTint = static_cast<float>(ti);
+                    rawCache_->calibratedWb = true;
+                }
+            }
+        }
         rawCache_->hasCachedRawWb = false;
         double wbFirst[3][3]{}, wbSecond[3][3]{};
         double wbFirstTemp = 0.0, wbSecondTemp = 0.0;
         float rgbCam[3][3]{};
         float wbUsed[3]{1.0f, 1.0f, 1.0f};
-        if (rawCache_->calibratedWb && !normalX3f &&
+        if (rawCache_->calibratedWb && !normalX3f && !resolvedInputProfile &&
             processor.getWhiteBalanceCalibration(wbFirst, wbSecond, wbFirstTemp, wbSecondTemp) &&
             processor.getLastRgbCam(rgbCam) &&
             processor.getLastWbUsed(wbUsed)) {
@@ -340,21 +586,24 @@ RenderStatus Pipeline::loadRawImage(
             std::string wbFileKey;
             if (buildFileIdentityKey(params.inputPath.c_str(), wbFileKey)) {
                 if (!fieldCaches_->rawLensReport.metadata.embeddedGeometry) {
+                    std::lock_guard<std::mutex> stateLock(stateMutex_);
                     rawCache_->lensMetadataKey = wbFileKey;
                     rawCache_->cachedLensMetadata = fieldCaches_->rawLensReport.metadata;
                 }
-                rawCache_->recipeWbCache.valid = true;
-                rawCache_->recipeWbCache.fileKey = std::move(wbFileKey);
-                rawCache_->recipeWbCache.processingVersion = state_->processingVersion;
-                rawCache_->recipeWbCache.x3fMode = state_->x3fMode;
-                rawCache_->recipeWbCache.exposureMode = state_->rawExposureMode;
-                rawCache_->recipeWbCache.calibrated = rawCache_->calibratedWb;
-                rawCache_->recipeWbCache.temperature = rawCache_->calibratedWb ? std::round(rawCache_->asShotTemperature) : 0.0f;
-                rawCache_->recipeWbCache.tint = rawCache_->calibratedWb ? std::round(rawCache_->asShotTint) : 0.0f;
+                if (!resolvedInputProfile) {
+                    rawCache_->recipeWbCache.valid = true;
+                    rawCache_->recipeWbCache.fileKey = std::move(wbFileKey);
+                    rawCache_->recipeWbCache.processingVersion = state_->processingVersion;
+                    rawCache_->recipeWbCache.x3fMode = state_->x3fMode;
+                    rawCache_->recipeWbCache.exposureMode = state_->rawExposureMode;
+                    rawCache_->recipeWbCache.calibrated = rawCache_->calibratedWb;
+                    rawCache_->recipeWbCache.temperature = rawCache_->calibratedWb ? std::round(rawCache_->asShotTemperature) : 0.0f;
+                    rawCache_->recipeWbCache.tint = rawCache_->calibratedWb ? std::round(rawCache_->asShotTint) : 0.0f;
+                }
             }
         }
         rawCache_->rawCacheWbBaseKey = wbBaseKey;
-        rawCache_->rawCacheWbValid = !normalX3f && !useAI && !rawCache_->rawDisplayReferred &&
+        rawCache_->rawCacheWbValid = !normalX3f && !useAI && !resolvedInputProfile && !rawCache_->rawDisplayReferred &&
             processor.getLastAppliedWhiteBalanceMultipliers(rawCache_->rawCacheAppliedWbMul.data()) &&
             processor.getCameraToSrgbMatrix(rawCache_->rawCacheCamToSrgb) &&
             processor.getAsShotWhiteBalanceMultipliers(rawCache_->rawCacheAsShotWbMul.data());

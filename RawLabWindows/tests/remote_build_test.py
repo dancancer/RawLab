@@ -6,7 +6,9 @@ import json
 import io
 import importlib.util
 from pathlib import Path
+import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -76,7 +78,8 @@ class SourcePackageTest(unittest.TestCase):
             (root / 'lutools/deleted.cpp').unlink()
             for name in ['lutools/cmake/patch-libraw.cmake',
                          'lutools/third_party/rawspeed-camera-calibration.inc',
-                         'LICENSE', 'LICENSE-ALIYUN-RUM-EXCEPTION', 'docs/reference/licensing.md',
+                         'LICENSE', 'LICENSE-ALIYUN-RUM-EXCEPTION', 'LICENSE-RAWLAB-ANALOG-EXCEPTION',
+                         'docs/reference/licensing.md',
                          'lutools/tests/fixtures/bayer-demosaic.dng',
                          'lutools/tests/fixtures/linear-jxl.dng',
                          'lutools/tests/fixtures/linear-uncompressed.dng',
@@ -103,6 +106,7 @@ class SourcePackageTest(unittest.TestCase):
             self.assertIn('lutools/third_party/rawspeed-camera-calibration.inc', files)
             self.assertIn('LICENSE', files)
             self.assertIn('LICENSE-ALIYUN-RUM-EXCEPTION', files)
+            self.assertIn('LICENSE-RAWLAB-ANALOG-EXCEPTION', files)
             self.assertIn('docs/reference/licensing.md', files)
             self.assertNotIn('lutools/deleted.cpp', files)
             self.assertNotIn('build/cache.bin', files)
@@ -121,6 +125,7 @@ class SourcePackageTest(unittest.TestCase):
                 self.assertEqual(package.read('RawLabWindows/build.ps1'), b'current dirty contents')
                 self.assertIn('lutools/tests/fixtures/bayer-demosaic.dng', package.namelist())
                 self.assertEqual(package.read('LICENSE-ALIYUN-RUM-EXCEPTION'), b'fixture')
+                self.assertEqual(package.read('LICENSE-RAWLAB-ANALOG-EXCEPTION'), b'fixture')
 
 
 
@@ -390,6 +395,142 @@ class VerifyModeTest(unittest.TestCase):
         self.assertTrue(any(command[0] == 'scp' and command[-1].endswith('/changes.zip') for command in calls))
         self.assertEqual(len(remote_scripts), 1)
         self.assertIn('windows-models.ps1', remote_scripts[0])
+
+
+class AnalogEngineUploadTest(unittest.TestCase):
+    """--analog-dir 只上传私有引擎仓库已提交的 HEAD（git archive，只含已跟踪文件），远端放进工作区 rawlab-analog/ 并传给 build.ps1"""
+
+    def setUp(self):
+        self.module = load_module()
+        self.settings = settings_for(self.module, PROFILE)
+
+    def engine_repo(self, folder):
+        repo = Path(folder) / 'engine'
+        (repo / 'src').mkdir(parents=True)
+        subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+        (repo / 'CMakeLists.txt').write_text('committed cmake')
+        (repo / 'src/engine.cpp').write_text('committed source')
+        subprocess.run(['git', '-C', str(repo), 'add', '.'], check=True)
+        subprocess.run(['git', '-C', str(repo), '-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
+                        '-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '-m', 'engine'], check=True)
+        # Local edits, untracked files and build outputs never leave the machine.
+        (repo / 'src/engine.cpp').write_text('uncommitted edit')
+        (repo / 'local-notes.txt').write_text('untracked')
+        (repo / 'build').mkdir()
+        (repo / 'build/rawlab_analog.dll').write_text('local build output')
+        return repo
+
+    def run_main(self, argv):
+        uploads, scripts = {}, []
+        # Local paths the private archive was uploaded from, and the run's output directory (where changes.zip lives).
+        self.archive_sources, self.outputs = [], []
+
+        def fake_run(command, *args, **kwargs):
+            if command[0] == 'scp':
+                source = Path(command[-2])
+                if source.name == 'changes.zip':
+                    self.outputs.append(source.parent)
+                if source.name == self.module.ANALOG_ARCHIVE:
+                    self.archive_sources.append(source)
+                    with tarfile.open(source) as archive:
+                        uploads[command[-1]] = {member.name: archive.extractfile(member).read()
+                                                for member in archive.getmembers() if member.isfile()}
+                return subprocess.CompletedProcess(command, 0, '', '')
+            if command[0] == 'ssh':
+                return subprocess.CompletedProcess(command, 0, '', '')
+            return real_run(command, *args, **kwargs)
+
+        real_run = subprocess.run
+        with mock.patch.object(self.module.subprocess, 'run', side_effect=fake_run), \
+                mock.patch.object(self.module, 'run_remote',
+                                  side_effect=lambda settings, script, log, incoming: scripts.append(script) or 0), \
+                mock.patch.object(self.module, 'ensure_lut_assets'), \
+                mock.patch.object(self.module, 'source_files', return_value=[]), \
+                mock.patch('sys.stdout', new=io.TextIOWrapper(io.BytesIO())):
+            self.module.main(['--host', 'builder@windows.example', '--workspace', 'C:/RawLabBuild/verify/x', *argv])
+        self.assertEqual(len(scripts), 1)
+        return uploads, scripts[0]
+
+    def test_archive_holds_only_committed_tracked_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = self.engine_repo(folder)
+            archive = Path(folder) / 'engine.tar'
+            self.module.analog_archive(repo, archive)
+            with tarfile.open(archive) as package:
+                files = {member.name: package.extractfile(member).read()
+                         for member in package.getmembers() if member.isfile()}
+        self.assertEqual(files, {'CMakeLists.txt': b'committed cmake', 'src/engine.cpp': b'committed source'})
+
+    def test_analog_dir_uploads_head_and_passes_the_remote_copy_to_build_ps1(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = self.engine_repo(folder)
+            uploads, script = self.run_main(['--verify', '--ctest-filter', 'analog', '--analog-dir', str(repo)])
+        [(destination, files)] = uploads.items()
+        self.assertRegex(destination, r'^builder@windows\.example:C:/RawLabBuild/incoming/[^/]+/rawlab-analog\.tar$')
+        self.assertEqual(files, {'CMakeLists.txt': b'committed cmake', 'src/engine.cpp': b'committed source'})
+        self.assertIn('-AnalogDir "$workspace/rawlab-analog"', script)
+        # Unpacked inside the workspace lock, after the main sync and before build.ps1 runs.
+        self.assertLess(script.index('Expand-Archive'), script.index('rawlab-analog.tar'))
+        self.assertLess(script.index('rawlab-analog.tar'), script.index('build.ps1'))
+        [source] = self.archive_sources
+        self.assertFalse(source.exists(), 'the private archive must not outlive the upload')
+
+    def test_build_mode_leaves_no_private_archive_in_the_repository(self):
+        # Build mode keeps build/windows-remote/<stamp> (downloaded app, remote.log) inside the open-source worktree.
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                repo = self.engine_repo(folder)
+                uploads, script = self.run_main(['--no-rum-sdk', '--analog-dir', str(repo)])
+            [output] = self.outputs
+            self.assertEqual(output.parent, Path(__file__).resolve().parents[2] / 'build/windows-remote')
+            self.assertEqual(len(uploads), 1)
+            self.assertIn('-AnalogDir "$workspace/rawlab-analog"', script)
+            [source] = self.archive_sources
+            self.assertFalse(source.exists(), 'the private archive must not outlive the upload')
+            self.assertNotEqual(source.parent, output)
+            self.assertEqual([path for path in output.rglob('*') if path.suffix == '.tar'], [])
+        finally:
+            for output in self.outputs:
+                shutil.rmtree(output, ignore_errors=True)
+
+    def test_without_analog_dir_nothing_is_uploaded_or_passed(self):
+        uploads, script = self.run_main(['--verify', '--ctest-filter', 'analog'])
+        self.assertEqual(uploads, {})
+        self.assertNotIn('-AnalogDir', script)
+        self.assertNotIn('rawlab-analog', script)
+
+    def test_build_mode_script_passes_the_engine_only_when_asked(self):
+        incoming = 'C:/RawLabBuild/incoming/1'
+        with_engine = self.module.build_script(self.settings, incoming, '', '', analog=True)
+        self.assertIn('-AnalogDir "$workspace/rawlab-analog"', with_engine)
+        self.assertLess(with_engine.index('rawlab-analog.tar'), with_engine.index('build.ps1'))
+        without = self.module.build_script(self.settings, incoming, '', '')
+        self.assertNotIn('-AnalogDir', without)
+        self.assertNotIn('rawlab-analog', without)
+
+    def test_remote_engine_sync_keeps_unchanged_files_and_drops_removed_ones(self):
+        block = self.module.ANALOG_SYNC_BLOCK
+        # System32 bsdtar: a Git-for-Windows GNU tar on PATH would read "C:" as a remote host.
+        self.assertIn('System32/tar.exe', block)
+        self.assertIn('-eq (Get-FileHash', block)
+        self.assertLess(block.index('-eq (Get-FileHash'), block.index('Copy-Item -LiteralPath'))
+        self.assertIn('.LastWriteTime = $analogNow', block)
+        self.assertIn('Remove-Item -LiteralPath $file.FullName', block)
+
+    def test_analog_dir_is_validated(self):
+        parser = self.module.build_parser()
+        with tempfile.TemporaryDirectory() as folder:
+            empty = Path(folder)
+            for argv in (['--analog-dir', str(empty)], ['--analog-dir', str(empty / 'missing')]):
+                with self.subTest(argv=argv):
+                    with self.assertRaises(SystemExit):
+                        self.module.validate_args(parser, parser.parse_args(argv))
+            (empty / 'CMakeLists.txt').write_text('x')
+            self.module.validate_args(parser, parser.parse_args(['--analog-dir', str(empty)]))
+            self.module.validate_args(parser, parser.parse_args(['--verify', '--ctest-filter', 'a', '--analog-dir', str(empty)]))
+            # --models alone never builds, so an engine would be uploaded for nothing.
+            with self.assertRaises(SystemExit):
+                self.module.validate_args(parser, parser.parse_args(['--verify', '--models', '--analog-dir', str(empty)]))
 
 
 if __name__ == '__main__':

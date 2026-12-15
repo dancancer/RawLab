@@ -17,5 +17,6 @@ public enum RawLabNativeBootstrap {
         RawLabCoreBackends.batchJournal = CoreBatchJournalBackendImpl()
         RawLabCoreBackends.diagnostics = CoreDiagnosticsBackendImpl()
         RawLabCoreBackends.aiModelPackage = CoreAIModelPackageBackendImpl()
+        RawLabCoreBackends.xmpImport = CoreXmpImportBackendImpl()
     }
 }

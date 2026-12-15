@@ -17,7 +17,8 @@ enum class RenderStatus : int32_t {
     OutOfMemory = 5,
     OutputIoError = 6,
     Cancelled = 7,
-    AiNotReady = 8
+    AiNotReady = 8,
+    LicenseRequired = 9
 };
 
 enum class PixelBufferFormat : int32_t {

@@ -123,7 +123,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
             "Atmosphere is independent of zero recipe strength"
         )
         var effects = RawSettings.default; effects.clarity = 31; effects.dehaze = -23; effects.vibrance = 19
-        let resetContext = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor)
+        let resetContext = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, analogAvailable: true)
         XCTAssertTrue(EditorAdjustmentRules.isModified(.group(.effects), snapshot: state(effects), context: resetContext), "Atmosphere-only edits mark effects group modified")
         if case .candidate(let reset, _) = EditorAdjustmentRules.prepareReset(.group(.effects), snapshot: state(effects), context: resetContext) {
             XCTAssertTrue(reset.settings.atmosphereSettings.isIdentity && reset.settings.vibrance == 19, "Effects reset clears atmosphere and preserves color")
@@ -178,7 +178,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         )
         var resetSource = source; resetSource.masterRecipeID = nil
         let snapshot = state(resetSource)
-        let resetContext = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor)
+        let resetContext = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, analogAvailable: true)
         XCTAssertTrue(
             EditorAdjustmentRules.isModified(.group(.light), snapshot: snapshot, context: resetContext) &&
                 EditorAdjustmentRules.isModified(.tool(.adjustment(.vibrance)), snapshot: snapshot, context: resetContext),
@@ -296,7 +296,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         }
         var resetSource = RawSettings.default
         resetSource.gradingSettings = source.gradingSettings
-        let context = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor)
+        let context = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, analogAvailable: true)
         let snapshot = state(resetSource)
         if case .candidate(let reset, _) = EditorAdjustmentRules.prepareReset(.gradingZone(.midtones), snapshot: snapshot, context: context) {
             XCTAssertTrue(
@@ -353,6 +353,21 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         }
     }
 
+    // 处理身份（版本与 RAW 细节优化）不随复制粘贴改变。
+    func testCopyFromV4DetailOffKeepsTargetProcessingIdentity() throws {
+        var source = RawSettings.default
+        source.rawDetail = false
+        source.exposure = 0.4
+        let payload = try IOSAdjustmentTransfer.capture(scope: .all, snapshot: state(source), context: raw)
+        XCTAssertEqual(payload.source.processingVersion, 4)
+        var v3Target = RawSettings.default
+        v3Target.processing = .v3
+        let pasted = try IOSAdjustmentTransfer.prepare(payload: payload, target: state(v3Target), context: raw)
+        XCTAssertEqual(pasted.settings.processing, .v3)
+        XCTAssertTrue(pasted.settings.rawDetail)
+        XCTAssertEqual(pasted.settings.exposure, 0.4)
+    }
+
     // Q3/Q4：iOS 不建模解马赛克前 FBDD，非 0 值忽略并提示；处理版本沿用目标，不拒绝粘贴。
     func testIgnoreNoticesAndVersion() throws {
         var notices = [AdjustmentTransferNotice]()
@@ -364,7 +379,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
             "light.exposure": .number(0.33), "detail.denoise.raw_level": .number(1), "detail.denoise.post_rgb": .number(0.5)])
         let result = try IOSAdjustmentTransfer.prepare(payload: payload, target: state(target), context: context)
         XCTAssertTrue(
-            result.settings.exposure == 0.33 && result.settings.processing.version == 3,
+            result.settings.exposure == 0.33 && result.settings.processing == .current,
             "iOS ignores raw_level and SDR post_rgb and keeps the target processing version on mismatch"
         )
         XCTAssertEqual(
@@ -375,7 +390,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         var silentNotices = [AdjustmentTransferNotice]()
         var quiet = raw
         quiet.transferNotices = { silentNotices.append($0) }
-        let current = AdjustmentTransferSource(identifier: "new", isRaw: true, processingVersion: 3, recipe: nil)
+        let current = AdjustmentTransferSource(identifier: "new", isRaw: true, processingVersion: ProcessingIdentity.current.version, recipe: nil)
         let silent = try AdjustmentTransferPayload(source: current, values: ["detail.denoise.raw_level": .number(0)])
         _ = try IOSAdjustmentTransfer.prepare(payload: silent, target: state(target), context: quiet)
         XCTAssertTrue(silentNotices.isEmpty, "Matching processing version and zero placeholders prompt nothing")
@@ -392,7 +407,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
             let expected = source.renderedRecipe(cameraTemperature: 5200, cameraTint: 10)
             var cleared = source
             let removal = cleared.clearMasterRecipe(context: .init(isRaw: true, defaultExposureMode: .preview,
-                cameraTemperature: 5200, cameraTint: 10))
+                cameraTemperature: 5200, cameraTint: 10, analogAvailable: true))
             XCTAssertTrue(
                 removal == nil && cleared.masterRecipeID == nil && cleared.toneSettings == expected.toneSettings &&
                     cleared.curveSettings == expected.curveSettings && cleared.gradingSettings == expected.gradingSettings &&
@@ -421,7 +436,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         let unchanged = extreme
         XCTAssertTrue(
             extreme.clearMasterRecipe(context: .init(isRaw: true, defaultExposureMode: .preview,
-                cameraTemperature: 5200, cameraTint: 10)) == .unrepresentable && extreme == unchanged,
+                cameraTemperature: 5200, cameraTint: 10, analogAvailable: true)) == .unrepresentable && extreme == unchanged,
             "Unrepresentable direct removal keeps the original edit"
         )
         let removed = source.renderedRecipe(cameraTemperature: 5200, cameraTint: 10)
@@ -1003,6 +1018,8 @@ final class IOSAdjustmentTransferTests: XCTestCase {
             }
 
             var initialSettings = RawSettings.default
+            // 共享场景按 v3 目标编写（与 Windows/Android 默认一致）；新建编辑改为 v4 后在此固定目标版本。
+            initialSettings.processing = .v3
             if kind == "sdr_raster" { initialSettings.exposureMode = .sensor }
             if kind == "hdr" { initialSettings.hdr = HDRSettings() }
             let context = IOSAdjustmentTransferContext(

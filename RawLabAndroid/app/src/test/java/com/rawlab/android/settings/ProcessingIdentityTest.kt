@@ -1,5 +1,10 @@
 package com.rawlab.android.settings
 
+import com.rawlab.android.editor.EditorAdjustmentRules
+import com.rawlab.android.editor.EditorResetContext
+import com.rawlab.android.editor.EditorResetResult
+import com.rawlab.android.editor.EditorResetScope
+import com.rawlab.android.format.PhotoInputKind
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -17,18 +22,70 @@ class ProcessingIdentityTest {
     }
 
     @Test fun settingsAndBatchSnapshotsPreserveIdentity() {
-        assertEquals(3, ProcessingIdentity.CURRENT.version)
+        assertEquals(4, ProcessingIdentity.CURRENT.version)
+        assertEquals(3, ProcessingIdentity.V3.version)
+        assertEquals(4, ProcessingIdentity.V4.version)
+        assertEquals(ProcessingIdentity.V4, ProcessingIdentity.CURRENT)
         assertEquals(ProcessingIdentity.CURRENT, EditSettings().processing)
-        for (identity in listOf(ProcessingIdentity.LEGACY, ProcessingIdentity.C5, ProcessingIdentity.CURRENT)) {
+        assertTrue(EditSettings().rawDetail)
+        for (identity in listOf(ProcessingIdentity.LEGACY, ProcessingIdentity.C5, ProcessingIdentity.V3, ProcessingIdentity.V4)) {
             val settings = EditSettings(exposure = .5f, processing = identity)
             assertEquals(settings, SettingsCodec.decode(SettingsCodec.encode(settings)))
             assertEquals(identity, settings.reset().processing)
         }
         val old = legacyPipeSettings(EditSettings()).split('|').take(53).joinToString("|")
         assertEquals(ProcessingIdentity.LEGACY, SettingsCodec.decode(old).processing)
-        for (invalid in listOf("rawlab,4,standard", "other,2,standard", "rawlab,2,fast", "", "rawlab,2,standard,x")) {
+        assertEquals(ProcessingIdentity.V4, SettingsCodec.decode("$old|rawlab,4,standard").processing)
+        for (invalid in listOf("rawlab,5,standard", "other,2,standard", "rawlab,2,fast", "", "rawlab,2,standard,x")) {
             assertThrows(IllegalArgumentException::class.java) { SettingsCodec.decode("$old|$invalid") }
         }
+    }
+
+    @Test fun rawDetailIdentitySemanticsAndVisibilityRules() {
+        val v4Off = EditSettings(exposure = 0.75f, processing = ProcessingIdentity.V4, rawDetail = false)
+        assertFalse(v4Off.reset().rawDetail)
+        assertEquals(ProcessingIdentity.V4, v4Off.reset().processing)
+
+        val downgraded = v4Off.selectProcessing(ProcessingIdentity.V3)
+        assertEquals(ProcessingIdentity.V3, downgraded.processing)
+        assertTrue(downgraded.rawDetail)
+
+        val downgradedByVersion = v4Off.selectProcessingVersion(3)
+        assertEquals(ProcessingIdentity.V3, downgradedByVersion.processing)
+        assertTrue(downgradedByVersion.rawDetail)
+
+        val keptV4 = v4Off.selectProcessingVersion(4)
+        assertEquals(ProcessingIdentity.V4, keptV4.processing)
+        assertFalse(keptV4.rawDetail)
+
+        val resetContext = EditorResetContext(PhotoInputKind.RAW, EditSettings())
+        val v4DefaultOff = EditSettings(processing = ProcessingIdentity.V4, rawDetail = false)
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.All, v4DefaultOff, resetContext))
+        val afterResetAll = (EditorAdjustmentRules.prepareReset(EditorResetScope.All, v4Off, resetContext) as EditorResetResult.Ready).candidate
+        assertEquals(0f, afterResetAll.exposure)
+        assertFalse(afterResetAll.rawDetail)
+
+        assertTrue(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RAW, isX3f = false, v4Off))
+        assertTrue(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RAW, isX3f = false, v4Off))
+        assertFalse(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RAW, isX3f = false, v4Off, sourceSupportsRawDetail = false))
+        assertFalse(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RASTER, isX3f = false, v4Off))
+        assertFalse(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RASTER, isX3f = false, v4Off))
+        assertFalse(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RAW, isX3f = true, v4Off.copy(x3fMode = X3fMode.LEGACY)))
+        assertFalse(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RAW, isX3f = true, v4Off.copy(x3fMode = X3fMode.LEGACY)))
+        assertFalse(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RAW, isX3f = true, v4Off.copy(x3fMode = X3fMode.NORMAL)))
+        assertFalse(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RAW, isX3f = true, v4Off.copy(x3fMode = X3fMode.NORMAL)))
+        assertFalse(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RAW, isX3f = false, v4Off.withHDRMode(true, true)))
+        assertFalse(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RAW, isX3f = false, v4Off.withHDRMode(true, true)))
+        val camHdrV4Off = v4Off.withHDRMode(true, true)
+        assertTrue(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RAW, isX3f = false, camHdrV4Off, isCameraRawHDR = true))
+        assertTrue(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RAW, isX3f = false, camHdrV4Off, sourceSupportsRawDetail = true, isCameraRawHDR = true))
+        assertFalse(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RAW, isX3f = false, camHdrV4Off, sourceSupportsRawDetail = false, isCameraRawHDR = true))
+        assertFalse(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RAW, isX3f = false, camHdrV4Off, isCameraRawHDR = false))
+        assertFalse(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RAW, isX3f = false, camHdrV4Off, sourceSupportsRawDetail = true, isCameraRawHDR = false))
+        assertTrue(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RAW, isX3f = false, downgraded.withHDRMode(true, true), isCameraRawHDR = true))
+        assertFalse(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RAW, isX3f = false, downgraded.withHDRMode(true, true), sourceSupportsRawDetail = true, isCameraRawHDR = true))
+        assertTrue(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RAW, isX3f = false, downgraded))
+        assertFalse(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RAW, isX3f = false, downgraded))
     }
 
     @Test fun storeRoundTripAndMissingIdentityPreserveReleasedProcessing() {

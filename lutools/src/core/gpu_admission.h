@@ -27,6 +27,7 @@ struct ActiveFeatures {
     bool channelCurves = false;
     bool defringe = false;
     bool sharpenV2Luminance = false;
+    bool analog = false;
     bool spotHeal = false;
     bool localMasks = false;
 
@@ -36,7 +37,7 @@ struct ActiveFeatures {
     bool stagedOperatorActive() const noexcept {
         return neighborhood() || basicControls || hsl || toneControls || colorGrading || calibration ||
             bwMixer || pointColor || selectiveColor || chromaDenoise || wavelet || effects || filmOptics ||
-            hasPreLookOps();
+            analog || hasPreLookOps();
     }
 };
 
@@ -45,6 +46,7 @@ struct GpuAdmissionFacts {
     GpuMode gpuMode = GpuMode::Off;     // 会话配置，不因 CPU 分析渲染改写
     bool cpuAnalysis = false;           // HSL 取样等 CPU 分析渲染，按 GpuMode::Off 判定
     bool gpuBackendCompiled = false;    // Metal / GLES / D3D11 任一编译进来
+    bool analogGpuSupported = false;    // 当前编译 GPU 后端具备 RawLab Analog 原生 GPU 能力
     bool displayInput = false;          // 显示参考输入：DisplayBuffer 或普通 X3F
     bool normalX3f = false;
     bool rawNoiseReduction = false;

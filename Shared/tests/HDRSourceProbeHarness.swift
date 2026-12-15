@@ -17,7 +17,7 @@ func unusedNativeProbe(_ path: UnsafePointer<CChar>?, _ info: UnsafeMutablePoint
 func unusedCameraProbe(_ path: UnsafePointer<CChar>?, _ processing: sony2fuji_processing_version,
                        _ info: UnsafeMutablePointer<sony2fuji_hdr_source_info_v1>?,
                        _ diagnostic: UnsafeMutablePointer<sony2fuji_hdr_diagnostic_v1>?) -> sony2fuji_status {
-    fatalError("unexpected camera RAW probe")
+    fatalError("camera RAW probe must be injected")
 }
 
 @main enum HDRSourceProbeHarness {

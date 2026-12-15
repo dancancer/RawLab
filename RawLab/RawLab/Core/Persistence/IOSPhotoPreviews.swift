@@ -27,13 +27,18 @@ struct IOSPhotoPreviewPlan {
     private let core: PhotoPreviewPlan
     var key: PhotoPreviewCacheKey { core.key }
 
+    /// 启动时由 App 按 Analog 引擎是否注册写入；没有引擎时角标不计 Analog 参数（与编辑器“已修改”一致，不影响持久化）。
+    static var analogAvailable = true
+
     static func isEdited(_ record: PhotoEditRecord, isRaw: Bool, isX3f: Bool) -> Bool {
         guard let state = record.repairingLegacyNormalX3f(isX3f: isX3f).record.state else { return false }
         return EditorAdjustmentRules.isModified(.all, snapshot: state,
-            context: .init(isRaw: isRaw, defaultExposureMode: isRaw ? RawSettings.default.exposureMode : .sensor))
+            context: .init(isRaw: isRaw, defaultExposureMode: isRaw ? RawSettings.default.exposureMode : .sensor,
+                          analogAvailable: analogAvailable))
     }
 
     init(source: IOSPhotoPreviewSource, record: PhotoEditRecord, look: URL?,
+         inputProfileDirectory: URL = CameraInputProfileLibrary.directory,
          digestCache: FileDigestCache = .shared) throws {
         let isX3f = source.isX3f
         let repairedRecord = record.repairingLegacyNormalX3f(isX3f: isX3f).record
@@ -58,6 +63,11 @@ struct IOSPhotoPreviewPlan {
                 hdr: hdr,
                 profileURLProvider: { try HDRCameraProfileAssetStore.url(for: $0) }
             ))
+        } else if state.settings.processing.version == 4,
+                  let inputProfile = state.settings.inputProfile,
+                  inputProfile.source == .dcpFile,
+                  let profileURL = CameraInputProfileLibrary.resolveURLIfValid(for: inputProfile, in: inputProfileDirectory) {
+            specs.append(PhotoPreviewResourceSpec(url: profileURL))
         }
         let (requirements, encodedResources) = try PhotoPreviewPlan.evaluateResources(
             specs,
@@ -67,7 +77,8 @@ struct IOSPhotoPreviewPlan {
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
         let cacheKey = PhotoPreviewCacheKey(
             identity: try encoder.encode(stable),
-            adjustments: try encoder.encode(state.withUpdatedAt(Date(timeIntervalSince1970: 0))),
+            adjustments: state.settings.previewCacheAdjustments(
+                try encoder.encode(state.withUpdatedAt(Date(timeIntervalSince1970: 0))), analogAvailable: Self.analogAvailable),
             resources: encodedResources,
             edge: Self.edge
         )
@@ -578,6 +589,7 @@ private actor IOSPhotoPreviewWorker {
                         if settings.isHDREditing {
                             let frame = try processor.processHDR(url: url, settings: settings.hdr!.previewSettings(),
                                 previewLongEdge: IOSPhotoPreviewPlan.edge, processing: settings.processing,
+                                rawDetail: settings.rawDetail,
                                 proRAWDecodeVersion: settings.proRAWDecodeVersion,
                                 cancelled: { Task.isCancelled })
                             return try UIImage(cgImage: HDRPresentation.makeSDRImage(frame))

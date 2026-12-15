@@ -24,7 +24,8 @@ Mac、Windows、iOS、Android 编辑与 CLI 使用独立的处理身份。旧像
 
 - 为编辑记录定义独立的处理身份，至少包含算法族、算法版本与影响像素的质量档位。
   缺字段的记录按该客户端明确冻结的旧处理基准解释，不能默认为加载它的软件的最新算法。
-- Mac、Windows、iOS、Android 新建编辑使用版本 3。已有记录先按原版本加载与预览；
+- Mac、iOS、Android 与 Windows 新建编辑使用版本 4（WP1c）。
+  后台迁移的目标仍是版本 3；版本 3 照片只能由用户在各端处理版本选择里手动升级到 4。已有记录先按原版本加载与预览；
   打开后的后台迁移只有通过参数换算、完整源图误差验收和原子备份保存才升级。
   普通保存、批量任务与 CLI 不自行改写处理身份。
 - 旧版本绑定旧 Bayer 去马赛克与旧 SWT，包括采样、尺度、阈值、恢复公式和后端语义；
@@ -36,16 +37,31 @@ Mac、Windows、iOS、Android 编辑与 CLI 使用独立的处理身份。旧像
 
 ## 共享核心边界
 
-处理身份固定为 `{"family":"rawlab","version":1|2|3,"quality":"standard"}`。
+处理身份固定为 `{"family":"rawlab","version":1|2|3|4,"quality":"standard"}`。
 版本 1 使用 LibRaw 原默认插值选择（普通三色 Bayer 为 AHD）和旧 SWT；
 版本 2 使用 Bayer VNG 和 C5 EAW。版本 3 沿用版本 2 的去马赛克和降噪，
 采用基础调节 v3 (`lutools/docs/basic-controls-v3.md` in git history `079a60a7b`)的高光、阴影、对比度、黑白场、鲜艳度与氛围处理。
-曝光仍为线性光中的 EV 倍率，饱和度保留现有亮度与色差混合。非 Bayer 输入仍走 LibRaw 原有插值路径。
+曝光仍为线性光中的 EV 倍率，饱和度保留现有亮度与色差混合。
+版本 4 在版本 3 的基础上把普通三色 Bayer 的去马赛克换成双去马赛克：LibRaw 自带的 AAHD（`user_qual=12`）
+与 VNG 各插值一次，按照片自身的噪声逐像素混合，平坦噪声区取 VNG（没有 AAHD 的蠕虫纹），纹理与边缘取 AAHD；
+噪声模型不足以拟合（平坦样块少于 8 个）时整幅取 AAHD。权重公式、所在位置与一致性见
+[色彩契约](color-contract.md#dual-demosaic-processing-version-4)。
+版本 4 还在 RAW 前端加入捕获锐化（“RAW 细节优化”）：对普通三色 Bayer 与 X-Trans 的整幅解码默认开，
+可按照片用配方根字段 `raw_detail: "off"`（schema 23，RFB1 标签 `0x000B`）关闭，缺省即开；
+版本 1–3 拒绝该字段，像素不变。方法、顺序、适用范围与过曝保护见
+[色彩契约](color-contract.md#capture-sharpening-processing-version-4)。
+基础调节、氛围、C5 降噪、Sony 画幅和迁移语义都与版本 3 相同。
+非 Bayer 输入（X-Trans、四色 CFA、LinearRaw、Foveon）在所有版本下仍走 LibRaw 原有插值路径。
+Fuji SuperCCD（`fuji_width` 斜 45° 排列）是例外：LibRaw 自己的默认刻意避开 AHD 一族，
+我们也没有样张验证，所以版本 4 在这类传感器上仍用 VNG（不做双去马赛克），与版本 3 相同。
+Mac、iOS、Android 与 Windows 客户端均新建版本 4 并仅在关闭时持久化 `rawDetail: false`（Windows 为 `RawDetail: false`）；
+编辑库、传递载荷、预设和批量日志接受版本 1–4，载荷不携带 `raw_detail`。
+版本 4 尚未随正式版发布，发布前像素仍可能变化，不能作为兼容基准。
 未知成员、算法族、版本或质量档位均拒绝；不能退回默认并覆盖编辑库或批量日志。
 
 独立的 additive C setter `sony2fuji_session_set_processing_version` 接受
-`SONY2FUJI_PROCESSING_LEGACY=1`、`SONY2FUJI_PROCESSING_C5_V2=2` 和
-`SONY2FUJI_PROCESSING_BASIC_V3=3`。
+`SONY2FUJI_PROCESSING_LEGACY=1`、`SONY2FUJI_PROCESSING_C5_V2=2`、
+`SONY2FUJI_PROCESSING_BASIC_V3=3` 和 `SONY2FUJI_PROCESSING_FRONTEND_V4=4`。
 新 C session 默认版本 1，保护未主动选择新版的调用方，没有调用 setter 的外部宿主也保持旧行为。
 无效 setter 不改变已有 session。它不重解释现有配置结构版本，也不改变 request v2
 布局。C++ 选项、session 状态与客户端持久化使用一致的身份含义，但每个客户端可以
@@ -56,18 +72,28 @@ Mac、Windows、iOS、Android 编辑与 CLI 使用独立的处理身份。旧像
 统一配置，而不是分别猜测 RAW 与降噪的版本。
 
 RAW 解码、曝光锚点、降噪分析和结果缓存都必须包含相关处理版本，或在切换时完整失效。
+版本 4 的 `raw_detail` 只进入整幅解码的缓存键，不进入曝光锚点的键：锚点在锐化之前测得，两种变体共用。
+版本 4 双去马赛克的噪声参数按照片与白平衡请求缓存在 RAWProcessor 里，换照片或重新解包时清空；
+ROI 窗口复用整幅参数，噪声参数与权重和整幅解码逐位一致；AAHD 本身按解码窗口取通道极值限幅，这部分沿用已有的逐窗口行为。
+目前相机 AI 高光保护的参照解码（`applyCameraAIHighlightProtectionROI`）在 SDR v4 与相机 HDR v4 下都会对 v4 做 ROI 解码。
 旧、新版本交替渲染不能命中对方的像素或噪声模型。精确预览与 FINAL/导出仍不得复用
 近似交互结果。
-版本 1 和 2 的 Sony RAW 保留 `v0.10.0` 的画幅，版本 3 使用完整有效区。
-相机 RAW 的 HDR 探测和解码也沿用该处理版本。无版本参数的 HDR 探测、默认 C session 和
-空 session 解码均使用版本 1 的画幅。HDR CLI 配方的 `rawlab_hdr` 版本只选择 HDR 调整算法，
-相机 RAW 解码沿用默认 C session 的画幅。
+版本 1 和 2 的 Sony RAW 保留 `v0.10.0` 的画幅，版本 3 和 4 使用完整有效区。
+相机 RAW 的 HDR 探测和解码也沿用该处理版本：版本 1–3 保持 LibRaw 默认 Bayer 插值（AHD）且不做捕获锐化，
+与既有 HDR 像素逐字节一致；版本 4 在整幅解码（`FINAL`、`renderCameraRawROI` 与启用 FBDD 的解码）下
+启用普通三色 Bayer 双去马赛克与捕获锐化（`raw_detail` 默认开，AI 降噪开启时跳过捕获锐化，半尺寸 `PREVIEW` 代理保持原样）。
+无版本参数的 HDR 探测、默认 C session 和空 session 解码均使用版本 1。HDR CLI 配方的 `rawlab_hdr` 版本只选择 HDR 调整算法，
+相机 RAW 解码沿用默认 C session 的处理版本。
 
 C5 使用六层 EAW、全图统一的样本校准和频带能量、软阈值，以及有限邻域的两遍分块处理。
 亮度、色度、粗色斑强度仍独立可调，零亮度和零色度组合为精确旁路。强降噪会压低弱纹理，
 用户可以降低强度保留细节；预设不是普适画质门限。低噪声保护依据拟合模型在 0.18 处的相对
 标准差：不超过 0.02 时旁路，0.02–0.04 连续放大到全强度。这是工程保护，不是 ISO 或相机标定。
-C5 目前只实现 CPU 滤波；Auto 仍可接续平台 GPU 显示渲染，Force 对需要执行 C5 的请求报错。
+C5 的样本选择、噪声模型拟合和频带统计始终在 CPU 上完成。滤波本身自 `c42850f59` 起
+在编译了 Metal、D3D11 或 GLES 后端的构建中于 GPU 执行。Auto 先尝试 GPU 滤波，失败时
+改用同一算法的 CPU 滤波；Force 要求 GPU 滤波成功，GPU 不支持、内存不足或执行失败时
+报错，不拿 CPU 结果冒充；未编译 GPU 后端的构建在 Force 下直接拒绝需要执行 C5 的请求。
+Off 只走 CPU。
 移动端沿用预览缩放和完整导出两条路径，不在资源不足时静默替换算法；内存分配失败保留输入并报错。
 
 旧版本不能无条件改走 CPU 后声称复现历史 GPU 像素。应保留并验证相应后端语义，
@@ -81,13 +107,16 @@ OpenMP 时仍走原实现，非 Bayer VNG 也不启用此优化。性能优化�
 
 ## 客户端与配方
 
-- Mac、Windows 在调整栏提供每张照片的处理版本选择。选择立即参与重渲染和本地保存，
-  并保留所有滑块与外观参数；重置调整不改变处理版本。
+- Mac、iOS、Android 与 Windows 在“照片处理设置”提供每张照片的处理版本选择，并在 v4 下对
+  `sony2fuji_session_get_raw_source_info` 报告支持 `SONY2FUJI_RAW_CAP_CAPTURE_SHARPENING`
+  的 RAW 源（普通三色 Bayer 与 X-Trans，排除 Apple ProRAW / LinearRaw DNG / Foveon / SuperCCD /
+  四色 / 浮点 / 非方形像素等不生效输入）展示“RAW 细节优化”开关。选择立即参与重渲染和本地保存，
+  并保留所有滑块与外观参数；重置调整不改变处理版本与细节开关。
 - 中性原图、几何对比图、白平衡探测、自动曝光和批量任务均沿用所选身份。
   批量任务保持冻结快照，不把来源照片的处理版本替换成当前应用默认。
 - CLI schema 5 要求根字段 `processing`，两端 Agent recipe 序列化使用 schema 5。
   schema 1–4 保留原有严格字段集合，隐式采用版本 1；不允许附加 `processing`。
-  把版本 2 或 3 序列化为 schema 1–4 会报错，不允许丢弃身份后输出旧格式。
+  把版本 2、3 或 4 序列化为 schema 1–4 会报错，不允许丢弃身份后输出旧格式。
 - 无法理解的编辑库阻止照片恢复；无法理解的批量日志阻止恢复和隐式替换。
   这些拒绝不改写原有文件。
 

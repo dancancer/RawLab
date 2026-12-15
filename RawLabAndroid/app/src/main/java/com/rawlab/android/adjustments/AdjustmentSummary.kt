@@ -7,8 +7,15 @@ import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.abs
 
+/** 面向用户的项数：没有 Analog 引擎时不计入物理柔光镜、胶片显影。 */
+fun AdjustmentPayload.transferItemCount(analogAvailable: Boolean): Int =
+    AdjustmentField.withoutUnavailableAnalog(fields, analogAvailable).size +
+        (if (localMasks != null) 1 else 0) + (if (spotHeal != null) 1 else 0)
+
 class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Locale = Locale.getDefault(),
     private val text: (String) -> String = { it }) {
+    /** 没有注册 Analog 引擎时为 false：分组与计数不列出物理柔光镜、胶片显影。 */
+    var analogAvailable: Boolean = true
     data class Group(val id: String, val fields: List<AdjustmentField>)
 
     val nativeSummary: JSONObject by lazy {
@@ -24,13 +31,14 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
         }
     }
     val groups get() = listOf("looks", "light", "color", "effects", "detail", "geometry").mapNotNull { id ->
-        fieldOrder.filter { it.group == id && it in payload.fields }.takeIf { it.isNotEmpty() }?.let { Group(id, it) }
+        fieldOrder.filter { it.group == id && it in payload.fields && (analogAvailable || it !in AdjustmentField.ANALOG) }.takeIf { it.isNotEmpty() }?.let { Group(id, it) }
     }
     val hasLocalMasks get() = payload.localMasks != null
     val localMaskLayerCount get() = payload.localMasks?.layers?.size ?: 0
     val hasSpotHeal get() = payload.spotHeal != null
     val spotHealItemCount get() = payload.spotHeal?.items?.size ?: 0
-    val count get() = nativeSummary.optInt("count", payload.fields.size + (if (hasLocalMasks) 1 else 0) + (if (hasSpotHeal) 1 else 0))
+    private val hiddenCount get() = if (analogAvailable) 0 else payload.fields.count { it in AdjustmentField.ANALOG }
+    val count: Int get() = nativeSummary.optInt("count", payload.fields.size + (if (hasLocalMasks) 1 else 0) + (if (hasSpotHeal) 1 else 0)) - hiddenCount
     val includesGeometry get() = nativeSummary.optBoolean("includes_geometry", payload.fields.any { it.group == "geometry" })
     val recipeNote get() = payload.source.recipe?.let {
         format("以下为配方逻辑值；强度为 %s。部分范围会按此强度换算。", number(it.strength * 100) + "%")
@@ -51,6 +59,26 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
                 listOf(whiteBalance, exposure, denoise).joinToString(" · ")
             }.orEmpty()
             STRENGTH -> number(number * 100) + "%"
+            OPTICAL_DIFFUSION -> {
+                val obj = value.objectValue
+                if (obj == null || obj["enabled"]?.boolean != true) text("停用")
+                else {
+                    val family = obj["family"]?.text ?: "Black Pro-Mist"
+                    val preset = obj["preset"]?.text ?: "Quarter"
+                    val intensity = obj["intensity"]?.number ?: 1.0
+                    "$family · $preset · ${percent(intensity, false)}"
+                }
+            }
+            FILM_EMULSION -> {
+                val obj = value.objectValue
+                if (obj == null || obj["enabled"]?.boolean != true) text("停用")
+                else {
+                    val stock = obj["stock"]?.text ?: "Portra 160"
+                    val format = obj["format"]?.text ?: "35mm"
+                    val strength = obj["strength"]?.number ?: 1.0
+                    "$stock · $format · ${percent(strength, false)}"
+                }
+            }
             EXPOSURE, HDR_SDR_EXPOSURE -> number(number, minimum = 2, signed = true) + " EV"
             HDR_PEAK_LIMIT -> if (number == 0.0) text("不限") else number(number, signed = true) + " EV"
             EXPOSURE_MODE -> text(when (value.text) { "scene" -> "场景"; "preview" -> "预览"; else -> "传感器基准" })

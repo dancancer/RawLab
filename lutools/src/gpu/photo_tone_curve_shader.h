@@ -45,8 +45,11 @@ inline ToneCurveParametricGpuParameters toneCurveParametricGpuParameters(
 }
 
 #define RAWLAB_TONE_CURVE_LUMINOSITY_BODY \
+TCV_FN float tcLuminosityLinearYWithLuma(TCV_RGB pL, float yr, float yb) { \
+    return pL.g + yr * (pL.r - pL.g) + yb * (pL.b - pL.g); \
+} \
 TCV_FN float tcLuminosityLinearY(TCV_RGB pL) { \
-    return pL.g + 0.2126 * (pL.r - pL.g) + 0.0722 * (pL.b - pL.g); \
+    return tcLuminosityLinearYWithLuma(pL, 0.2126, 0.0722); \
 } \
 TCV_FN TCV_RGB tcLuminosityFinish(TCV_RGB pL, float Y, float uPrime, float Y0) { \
     float Yp = TCV_SRGB_TO_LINEAR(uPrime); \

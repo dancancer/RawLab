@@ -107,6 +107,18 @@ class LocalMaskSpotHealStage4AndGeometryTest {
         assertEquals(LocalMaskStackSettings(), stage4.localMasks)
     }
 
+    @Test fun stage4ProbeKeepsOpticalDiffusionAndStripsFilmEmulsion() {
+        // Hook 1 (光学柔光) 在 Stage 4 之前，Hook 2 (胶片显影) 在其之后。
+        val diffusion = """{"enabled":true,"intensity":1.0}"""
+        val emulsion = """{"enabled":true,"stock":"portra400"}"""
+        val stage4 = stage4ProbeSettings(
+            EditSettings(opticalDiffusionJson = diffusion, filmEmulsionJson = emulsion),
+            PhotoInputKind.RAW,
+        )
+        assertEquals(diffusion, stage4.opticalDiffusionJson)
+        assertNull(stage4.filmEmulsionJson)
+    }
+
     @Test fun stage4ProbeScalesV5CameraCalibrationByRecipeStrength() {
         val baseCal = CameraCalibrationSettings(shadowTint = 10f, redHue = -12f, greenHue = 12f, blueHue = -16f, blueSaturation = 20f)
         val v5 = EditSettings(

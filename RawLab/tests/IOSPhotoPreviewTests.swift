@@ -64,7 +64,7 @@ struct Sony2FujiProcessor {
     }
     func defaultSettings(for url: URL, isRaw: Bool) throws -> RawSettings { .default }
     func processHDR(url: URL, settings: HDRSettings, previewLongEdge: Int?, exportLongEdge: Int? = nil,
-                    processing: ProcessingIdentity = .current, proRAWDecodeVersion: Int? = nil,
+                    processing: ProcessingIdentity = .current, rawDetail: Bool = true, proRAWDecodeVersion: Int? = nil,
                     cancelled: () -> Bool = { false }) throws -> HDRImage {
         _ = sessionToken
         Self.onBeforeRender?(url)
@@ -107,6 +107,7 @@ struct Sony2FujiProcessor {
         try await verifyHundredPhotoReloadAndPartialCorruption(in: root)
         try await verifyPreviewHashDeduplicationAndCurrency(in: root)
         try await verifyLegacyNormalX3fPreviewRepair(in: root)
+        try await verifyCameraInputProfilePreviewInvalidation(in: root)
         try await verifyProcessorReuseAndLifecycleReclamation(in: root)
     }
 
@@ -336,8 +337,26 @@ struct Sony2FujiProcessor {
         let flagsRecord = try await library.record(for: flagsID, isX3f: flagsRecent.isX3f, editDirectory: editsDir)
         try check(!IOSPhotoPreviewPlan.isEdited(flagsRecord, isRaw: flagsRecent.isRaw, isX3f: flagsRecent.isX3f),
                   "Thumbnail load path for flags-only normal X3F must evaluate as unedited")
+        var analogOnlySettings = RawSettings.default
+        var diffusion = OpticalDiffusionSettings(); diffusion.enabled = true; diffusion.intensity = 1.25
+        analogOnlySettings.opticalDiffusionSettings = diffusion
+        let analogRecord = PhotoEditRecord(identity: flagsRecord.identity, state: PhotoEditState(settings: analogOnlySettings))
+        IOSPhotoPreviewPlan.analogAvailable = false
+        try check(!IOSPhotoPreviewPlan.isEdited(analogRecord, isRaw: false, isX3f: false), "Analog-only photo is unedited without an Analog engine")
+        IOSPhotoPreviewPlan.analogAvailable = true
+        try check(IOSPhotoPreviewPlan.isEdited(analogRecord, isRaw: false, isX3f: false), "Analog-only photo is edited with an Analog engine")
         let rawRecord = try await library.record(for: editedID, isX3f: editedRecent.isX3f, editDirectory: editsDir)
         let plan = try IOSPhotoPreviewPlan(source: editedSource, record: rawRecord, look: nil)
+        let analogKeyRecord = PhotoEditRecord(identity: rawRecord.identity, state: PhotoEditState(settings: analogOnlySettings))
+        IOSPhotoPreviewPlan.analogAvailable = true
+        let analogKeyOn = try IOSPhotoPreviewPlan(source: editedSource, record: analogKeyRecord, look: nil).key
+        let plainKeyOn = try IOSPhotoPreviewPlan(source: editedSource, record: rawRecord, look: nil).key
+        IOSPhotoPreviewPlan.analogAvailable = false
+        let analogKeyOff = try IOSPhotoPreviewPlan(source: editedSource, record: analogKeyRecord, look: nil).key
+        let plainKeyOff = try IOSPhotoPreviewPlan(source: editedSource, record: rawRecord, look: nil).key
+        IOSPhotoPreviewPlan.analogAvailable = true
+        try check(analogKeyOn != analogKeyOff, "thumbnail cache key differs by engine availability when Analog is enabled")
+        try check(plainKeyOn == plainKeyOff, "thumbnail cache key is unchanged by engine availability without enabled Analog")
         try check(plan.settings.aiDenoiseEnabled == false &&
                   plan.settings.lensSettings.isEnabled == false &&
                   plan.settings.lensCorrection?.profileID == "sigma-35" &&
@@ -531,5 +550,60 @@ struct Sony2FujiProcessor {
         try check(await library.hasCachedProcessor() == false && Sony2FujiProcessor.SessionToken.liveCount == 0,
                   "No processor session remains cached after explicit reclaim batch completes")
         print("PASS: iOS photo preview worker batch reuse, queue-drain release, editor-busy release, and memory-warning reclamation")
+    }
+
+    private static func verifyCameraInputProfilePreviewInvalidation(in root: URL) async throws {
+        let editsDir = root.appendingPathComponent("dcp-preview-edits")
+        let profileDir = root.appendingPathComponent("dcp-preview-profiles", isDirectory: true)
+        try FileManager.default.createDirectory(at: profileDir, withIntermediateDirectories: true)
+        let editStore = try EditPersistence(directory: editsDir)
+        let digestCache = FileDigestCache()
+
+        let rawFile = root.appendingPathComponent("dcp-preview.dng")
+        try Data("II*\0dcp-preview".utf8).write(to: rawFile)
+        let rawID = try PhotoIdentity.fallback(for: rawFile, resourceIdentifier: "dcp-preview-id")
+        let source = IOSPhotoPreviewSource(identity: rawID, file: .externallyManaged(rawFile), displayName: "dcp-preview.dng", isRaw: true)
+
+        let dcpBytes = Data("synthetic-ios-dcp-payload".utf8)
+        let sha = SHA256.hash(data: dcpBytes).map { String(format: "%02x", $0) }.joined()
+        let profile = CameraInputProfileSettings(source: .dcpFile, sha256: sha, profileName: "Preview DCP")
+        var settings = RawSettings.default
+        settings.processing = .v4
+        settings.inputProfile = profile
+        try editStore.save(rawID, state: PhotoEditState(settings: settings))
+        let record = try editStore.readState(for: rawID, isX3f: false)
+
+        // 1. Missing DCP produces a degraded cache key distinct from present DCP
+        let missingPlan = try IOSPhotoPreviewPlan(
+            source: source, record: record, look: nil,
+            inputProfileDirectory: profileDir, digestCache: digestCache
+        )
+
+        // 2. Present DCP hashes the profile asset into resources
+        let dcpURL = CameraInputProfileLibrary.assetURL(forSHA256: sha, in: profileDir)
+        try dcpBytes.write(to: dcpURL)
+        let presentPlan = try IOSPhotoPreviewPlan(
+            source: source, record: record, look: nil,
+            inputProfileDirectory: profileDir, digestCache: digestCache
+        )
+        try check(missingPlan.key != presentPlan.key,
+                  "IOSPhotoPreviewPlan cache key differentiates missing DCP from present DCP")
+        try check(try presentPlan.isCurrent(in: editStore, digestCache: digestCache),
+                  "Present DCP preview plan is current while file is intact")
+
+        // 3. Modifying or removing the DCP file invalidates isCurrent
+        try Data("tampered-dcp-bytes".utf8).write(to: dcpURL)
+        try check(try presentPlan.isCurrent(in: editStore, digestCache: digestCache) == false,
+                  "Tampering with DCP file marks IOSPhotoPreviewPlan non-current")
+        try FileManager.default.removeItem(at: dcpURL)
+        let removedInvalidated: Bool
+        do {
+            removedInvalidated = (try presentPlan.isCurrent(in: editStore, digestCache: digestCache) == false)
+        } catch let err as CocoaError where err.code == .fileNoSuchFile || err.code == .fileReadNoSuchFile {
+            removedInvalidated = true
+        }
+        try check(removedInvalidated,
+                  "Removing DCP file invalidates IOSPhotoPreviewPlan")
+        print("PASS: iOS photo preview plan tracks DCP resource digest and invalidates on missing/modified DCP")
     }
 }

@@ -50,6 +50,8 @@ struct HDRSourceInfo {
     let native: sony2fuji_hdr_source_info_v1
     var cameraStamp: CameraStamp? = nil
     var supportsBayerDevelopment = false
+    var supportsRawDetail = false
+    var supportsDualDemosaic = false
     var cameraProcessingVersion = SONY2FUJI_PROCESSING_BASIC_V3
     var isProRAW: Bool { native.container == UInt32(SONY2FUJI_HDR_CONTAINER_PRORAW) }
     var isDevelopedRAW: Bool { isCameraRAW || isProRAW }
@@ -109,7 +111,11 @@ struct HDRSourceInfo {
         return try probeCameraRAW(url, processing: processing)
     }
 
-    static func probeCameraRAW(_ url: URL, processing: sony2fuji_processing_version = SONY2FUJI_PROCESSING_BASIC_V3) throws -> HDRSourceInfo? {
+    static func probeCameraRAW(
+        _ url: URL,
+        processing: sony2fuji_processing_version = SONY2FUJI_PROCESSING_BASIC_V3,
+        nativeProbe: CameraNativeProbe = sony2fuji_hdr_probe_camera_raw_with_processing
+    ) throws -> HDRSourceInfo? {
         guard #available(macOS 15, iOS 18, *) else { return nil }
         let stamp = try CameraStamp(url)
         var camera = sony2fuji_hdr_camera_source_info_v1()
@@ -121,13 +127,15 @@ struct HDRSourceInfo {
         let status = url.path.withCString { path in
             withUnsafeMutablePointer(to: &camera) { pointer in
                 pointer.withMemoryRebound(to: sony2fuji_hdr_source_info_v1.self, capacity: 1) {
-                    sony2fuji_hdr_probe_camera_raw_with_processing(path, processing, $0, &diagnostic)
+                    nativeProbe(path, processing, $0, &diagnostic)
                 }
             }
         }
         if status == SONY2FUJI_STATUS_OK {
             return HDRSourceInfo(native: camera.base, cameraStamp: stamp,
                 supportsBayerDevelopment: camera.capabilities & UInt32(SONY2FUJI_HDR_CAMERA_SOURCE_BAYER) != 0,
+                supportsRawDetail: camera.capabilities & UInt32(SONY2FUJI_HDR_CAMERA_SOURCE_CAPTURE_SHARPENING) != 0,
+                supportsDualDemosaic: camera.capabilities & UInt32(SONY2FUJI_HDR_CAMERA_SOURCE_DUAL_DEMOSAIC) != 0,
                 cameraProcessingVersion: processing)
         }
         if status == SONY2FUJI_STATUS_UNSUPPORTED &&
@@ -138,6 +146,9 @@ struct HDRSourceInfo {
 
     typealias NativeProbe = (UnsafePointer<CChar>?, UnsafeMutablePointer<sony2fuji_hdr_source_info_v1>?,
                             UnsafeMutablePointer<sony2fuji_hdr_diagnostic_v1>?) -> sony2fuji_status
+    typealias CameraNativeProbe = (UnsafePointer<CChar>?, sony2fuji_processing_version,
+                                   UnsafeMutablePointer<sony2fuji_hdr_source_info_v1>?,
+                                   UnsafeMutablePointer<sony2fuji_hdr_diagnostic_v1>?) -> sony2fuji_status
     typealias Probe = (URL, () -> Void) throws -> HDRSourceInfo?
     static var systemSupportsHDR: Bool {
         if #available(macOS 15, iOS 18, *) { return true }

@@ -17,6 +17,9 @@ import com.rawlab.android.adjustments.PreparedAdjustmentTransfer
 import com.rawlab.android.batch.BatchJob
 import com.rawlab.android.batch.CollectionExportReview
 import com.rawlab.android.editor.canvas.ViewportRoiRequest
+import com.rawlab.android.editor.inspection.FocusPointInfo
+import com.rawlab.android.editor.inspection.FocusPointProjection
+import com.rawlab.android.editor.inspection.FocusPointStatus
 import com.rawlab.android.editor.inspection.InspectionBitmap
 import com.rawlab.android.editor.inspection.InspectionColorMath
 import com.rawlab.android.editor.inspection.InspectionColorSample
@@ -24,8 +27,10 @@ import com.rawlab.android.editor.inspection.InspectionNative
 import com.rawlab.android.editor.render.EditorRenderer
 import com.rawlab.android.editor.render.ViewportRenderEngine
 import com.rawlab.android.engine.NativeProcessor
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.OutputSharpening
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.geometry.GeometryRatio
 import com.rawlab.android.looks.DcpImportChoices
 import com.rawlab.android.looks.LUTCompatibility
@@ -66,7 +71,7 @@ class EditorViewModel internal constructor(
     constructor(
         application: Application,
         editStoreFactory: (File) -> EditStore = { EditStore(it) },
-        batchProcessorFactory: (Int, File?) -> NativeProcessor = { mode, database -> NativeProcessor(mode, database) },
+        batchProcessorFactory: ((Int, File?) -> NativeProcessor)? = null,
     ) : this(application, EditorDependencies.production(application, editStoreFactory, batchProcessorFactory))
 
     private val scope = dependencies.scope ?: viewModelScope
@@ -86,6 +91,23 @@ class EditorViewModel internal constructor(
     private var sharpenMaskMasking = 0f
     private var sharpenMaskEpoch = 0L
     private var sharpenMaskJob: Job? = null
+
+    data class FocusPointUiState(
+        val projection: FocusPointProjection? = null,
+        val unavailableStatus: FocusPointStatus? = null,
+        val loading: Boolean = false,
+    )
+
+    private val _focusPointState = MutableStateFlow(FocusPointUiState())
+    val focusPointState: StateFlow<FocusPointUiState> = _focusPointState.asStateFlow()
+    private var focusPointOverlayEnabled = false
+    private var cachedFocusPointInfo: FocusPointInfo? = null
+    private var cachedFocusPointSourceRevision: Long? = null
+    private var focusPointLoading = false
+    private var focusPointInspectEpoch = 0L
+    private var focusPointProjectEpoch = 0L
+    private var focusPointInspectJob: Job? = null
+    private var focusPointProjectJob: Job? = null
 
     private val _localMaskOverlay = MutableStateFlow<Bitmap?>(null)
     val localMaskOverlay: StateFlow<Bitmap?> = _localMaskOverlay.asStateFlow()
@@ -114,9 +136,14 @@ class EditorViewModel internal constructor(
             pointColorEyedropperState.value = false
             maskColorEyedropperState.value = false
             selectedPointColorSwatchState.value = 0
+            focusPointOverlayEnabled = false
+            clearFocusPointCache()
             clearSharpenMaskPreviewCache()
             clearLocalMaskOverlayCache(releaseProcessor = true)
             masterRecipePreviewController.onPhotoSwitch()
+            referenceHolder.clearReferenceView()
+            snapshotHolder.onPhotoChanged()
+            cameraInputProfileHolder.onPhotoSwitch()
         },
         onCurrentRevisionSynced = { currentRevision = it },
     )
@@ -147,6 +174,8 @@ class EditorViewModel internal constructor(
     private val hslHolder: EditorHslEyedropperStateHolder = EditorHslEyedropperStateHolder(session)
     private val wbHolder: EditorWbEyedropperStateHolder = EditorWbEyedropperStateHolder(session)
     private val hdrHolder: EditorHdrStateHolder = EditorHdrStateHolder(session)
+    private val cameraInputProfileHolder: EditorCameraInputProfileStateHolder =
+        EditorCameraInputProfileStateHolder(appContext, session)
     private val exportHolder: EditorExportStateHolder = EditorExportStateHolder(session)
     private val processingMigrationHolder: EditorProcessingMigrationStateHolder = EditorProcessingMigrationStateHolder(session)
     private val adjustmentTransferHolder: EditorAdjustmentTransferStateHolder = EditorAdjustmentTransferStateHolder(appContext, session)
@@ -155,16 +184,23 @@ class EditorViewModel internal constructor(
     private val importRecoveryHolder: EditorImportRecoveryStateHolder = EditorImportRecoveryStateHolder(session)
     private val draftHolder: EditorDraftStateHolder = EditorDraftStateHolder(session)
     private val previewCoordinator: EditorPreviewCoordinator = EditorPreviewCoordinator(session, viewport)
+    private val referenceHolder: EditorReferenceStateHolder = EditorReferenceStateHolder(session)
+    private val snapshotHolder: EditorSnapshotStateHolder = EditorSnapshotStateHolder(
+        session = session,
+        onSnapshotDeleted = { snapshotId -> referenceHolder.onSnapshotDeleted(snapshotId) },
+    )
 
     private val memoryCallbacks = object : ComponentCallbacks2 {
         override fun onTrimMemory(level: Int) {
             viewport.reclaimMemory(level, keepLastRequest = true)
+            com.rawlab.android.engine.AnalogBridge.trimMemory()
             clearTransientCaches()
         }
         override fun onConfigurationChanged(newConfig: Configuration) = Unit
         @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
         override fun onLowMemory() {
             viewport.reclaimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW, keepLastRequest = true)
+            com.rawlab.android.engine.AnalogBridge.trimMemory()
             clearTransientCaches()
         }
     }
@@ -176,6 +212,9 @@ class EditorViewModel internal constructor(
     val adjustmentClipboardSourceName get() = adjustmentTransferHolder.clipboardSourceName
     val adjustmentTransfer = adjustmentTransferHolder.transfer
     val quickPreset = adjustmentTransferHolder.quickPreset
+    val snapshotLibrary: StateFlow<SnapshotLibraryUiState> = snapshotHolder.state
+    val referenceView: StateFlow<ReferenceViewState> = referenceHolder.state
+    val referenceAlbumCandidates: StateFlow<List<com.rawlab.android.photo.AlbumPhoto>> = referenceHolder.albumCandidates
     val collection = collectionHolder.state
     val systemPhotoRequests = systemPhotoHolder.requests
     val batch = batchHolder.active
@@ -224,6 +263,33 @@ class EditorViewModel internal constructor(
                     canRender = canRenderMasterRecipePreviews(current),
                 )
             }
+        }
+        scope.launch {
+            var lastPhotoKey: String? = null
+            var lastIsHdr: Boolean? = null
+            state.map { Triple(it.photo?.identity?.value, it.visibleEdits.isHDREditing, it.operation == Operation.IMPORT) }
+                .distinctUntilChanged()
+                .collect { (photoKey, isHdr, importing) ->
+                    if (photoKey == null || importing) return@collect
+                    if (lastPhotoKey != photoKey) {
+                        lastPhotoKey = photoKey
+                        lastIsHdr = isHdr
+                        snapshotHolder.onPhotoChanged()
+                    } else if (lastIsHdr != isHdr) {
+                        lastIsHdr = isHdr
+                        referenceHolder.clearReferenceView()
+                        snapshotHolder.onHdrModeChanged()
+                    }
+                }
+        }
+        scope.launch {
+            state.map { Triple(it.photo?.identity?.value, it.preview, it.draft?.group) }
+                .distinctUntilChanged()
+                .collect {
+                    if (focusPointOverlayEnabled) {
+                        refreshFocusPointState()
+                    }
+                }
         }
         session.editStore.initialResult.let {
             mutable.value = mutable.value.copy(saveState = it.state, saveError = it.formatMessage(session.strings))
@@ -284,7 +350,17 @@ class EditorViewModel internal constructor(
         cancelMigration = processingMigrationHolder::cancel
         resumeDeferredMigrationPreviewIfReady = processingMigrationHolder::resumeDeferredPreviewIfReady
         onSourceRevisionChanged = processingMigrationHolder::onSourceRevisionChanged
-        onEditRevisionChanged = processingMigrationHolder::onEditRevisionChanged
+        onEditRevisionChanged = {
+            processingMigrationHolder.onEditRevisionChanged()
+            snapshotHolder.onManualEdit()
+        }
+        onHdrModeChanged = {
+            referenceHolder.clearReferenceView()
+            snapshotHolder.onHdrModeChanged()
+        }
+        onImportFailed = {
+            referenceHolder.clearReferenceView()
+        }
         cancelHslTarget = hslHolder::cancel
         clearHslTarget = hslHolder::clear
         recordHslAcceptedPreview = hslHolder::recordAcceptedPreview
@@ -367,9 +443,118 @@ class EditorViewModel internal constructor(
     fun clearMasterRecipePreviewCache() = masterRecipePreviewController.clear()
 
     fun clearTransientCaches() {
+        clearFocusPointCache()
         clearSharpenMaskPreviewCache()
         clearLocalMaskOverlayCache(releaseProcessor = true)
         clearMasterRecipePreviewCache()
+        referenceHolder.releaseMemoryCaches()
+    }
+
+    fun clearFocusPointCache() {
+        focusPointInspectEpoch += 1L
+        focusPointProjectEpoch += 1L
+        focusPointInspectJob?.cancel()
+        focusPointInspectJob = null
+        focusPointProjectJob?.cancel()
+        focusPointProjectJob = null
+        cachedFocusPointInfo = null
+        cachedFocusPointSourceRevision = null
+        focusPointLoading = false
+        _focusPointState.value = FocusPointUiState()
+    }
+
+    fun setFocusPointOverlayEnabled(enabled: Boolean) {
+        if (focusPointOverlayEnabled == enabled) return
+        focusPointOverlayEnabled = enabled
+        if (!enabled) {
+            focusPointProjectEpoch += 1L
+            focusPointProjectJob?.cancel()
+            focusPointProjectJob = null
+            _focusPointState.value = FocusPointUiState()
+            return
+        }
+        refreshFocusPointState()
+    }
+
+    private fun refreshFocusPointState() {
+        val current = state.value
+        val photo = current.photo
+        if (!focusPointOverlayEnabled || photo == null || current.preview == null ||
+            current.draft?.group == AdjustmentGroup.GEOMETRY
+        ) {
+            focusPointProjectEpoch += 1L
+            focusPointProjectJob?.cancel()
+            focusPointProjectJob = null
+            _focusPointState.value = FocusPointUiState()
+            return
+        }
+        val expectedSource = sourceRevision
+        val expectedFile = photo.file
+        if (cachedFocusPointSourceRevision != expectedSource || cachedFocusPointInfo == null) {
+            if (!focusPointLoading || cachedFocusPointSourceRevision != expectedSource) {
+                cachedFocusPointSourceRevision = expectedSource
+                cachedFocusPointInfo = null
+                focusPointLoading = true
+                _focusPointState.value = FocusPointUiState(loading = true)
+                val epoch = ++focusPointInspectEpoch
+                focusPointInspectJob?.cancel()
+                focusPointInspectJob = scope.launch {
+                    val info = withContext(dependencies.ioDispatcher) {
+                        runCatching { dependencies.focusPointInspector(expectedFile) }
+                            .getOrElse { FocusPointInfo() }
+                    }
+                    if (session.disposed || sourceRevision != expectedSource ||
+                        focusPointInspectEpoch != epoch || state.value.photo?.file != expectedFile
+                    ) {
+                        return@launch
+                    }
+                    cachedFocusPointSourceRevision = expectedSource
+                    cachedFocusPointInfo = info
+                    focusPointLoading = false
+                    refreshFocusPointState()
+                }
+            } else {
+                _focusPointState.value = FocusPointUiState(loading = true)
+            }
+            return
+        }
+        val info = cachedFocusPointInfo ?: return
+        if (!info.available) {
+            val status = if (info.status == FocusPointStatus.AVAILABLE) FocusPointStatus.UNAVAILABLE else info.status
+            _focusPointState.value = FocusPointUiState(projection = null, unavailableStatus = status, loading = false)
+            return
+        }
+        val preview = current.preview
+        val geometry = preview.renderedGeometry
+        val sessionHandle = if (preview.lens?.appliedDistortion == true) {
+            dependencies.renderGateway.sessionHandle()
+        } else {
+            0L
+        }
+        val projEpoch = ++focusPointProjectEpoch
+        focusPointProjectJob?.cancel()
+        focusPointProjectJob = scope.launch {
+            val projection = withContext(dependencies.ioDispatcher) {
+                runCatching {
+                    dependencies.focusPointProjector(sessionHandle, expectedFile, info, geometry)
+                }.getOrNull()
+            }
+            if (session.disposed || sourceRevision != expectedSource ||
+                focusPointProjectEpoch != projEpoch || !focusPointOverlayEnabled
+            ) {
+                return@launch
+            }
+            val latest = state.value
+            if (latest.preview == null || latest.draft?.group == AdjustmentGroup.GEOMETRY) {
+                _focusPointState.value = FocusPointUiState()
+                return@launch
+            }
+            _focusPointState.value = when {
+                projection == null -> FocusPointUiState(unavailableStatus = FocusPointStatus.UNAVAILABLE)
+                !projection.visible -> FocusPointUiState(unavailableStatus = FocusPointStatus.OUTSIDE_CROP)
+                else -> FocusPointUiState(projection = projection)
+            }
+        }
     }
 
     fun clearSharpenMaskPreviewCache() {
@@ -398,7 +583,7 @@ class EditorViewModel internal constructor(
 
     private fun acquireMaskProcessor(): NativeProcessor {
         maskNativeProcessor?.let { return it }
-        return NativeProcessor(NativeProcessor.CPU, storage.lensDatabase()).also {
+        return NativeProcessor(NativeProcessor.CPU, storage.lensDatabase(), storage.cameraInputProfileDirectory).also {
             maskNativeProcessor = it
         }
     }
@@ -692,6 +877,25 @@ class EditorViewModel internal constructor(
     fun beginHDRCameraProfileImport(): Boolean = hdrHolder.beginHDRCameraProfileImport()
     fun finishHDRCameraProfileImport(uri: Uri?) = hdrHolder.finishHDRCameraProfileImport(uri)
 
+    fun refreshCameraInputProfileOptions(force: Boolean = false) =
+        cameraInputProfileHolder.refreshOptions(force)
+    fun selectEmbeddedMatrixInputProfile() =
+        cameraInputProfileHolder.selectEmbeddedMatrix()
+    fun selectDngEmbeddedInputProfile(entry: com.rawlab.android.engine.DngEmbeddedProfileEntry) =
+        cameraInputProfileHolder.selectDngEmbedded(entry)
+    fun selectImportedCameraInputProfile(record: com.rawlab.android.engine.StoredCameraInputProfileRecord) =
+        cameraInputProfileHolder.selectImportedProfile(record)
+    fun setCameraInputProfileHueSatMap(enabled: Boolean) =
+        cameraInputProfileHolder.setHueSatMap(enabled)
+    fun setCameraInputProfileLookTable(enabled: Boolean) =
+        cameraInputProfileHolder.setLookTable(enabled)
+    fun setCameraInputProfileToneCurve(enabled: Boolean) =
+        cameraInputProfileHolder.setToneCurve(enabled)
+    fun beginCameraInputProfileImport(): Boolean =
+        cameraInputProfileHolder.beginImport()
+    fun finishCameraInputProfileImport(uri: Uri?) =
+        cameraInputProfileHolder.finishImport(uri)
+
     fun edit(requested: EditSettings, interactive: Boolean = false, clearProcessingMigration: Boolean = false) =
         previewCoordinator.edit(requested, interactive, clearProcessingMigration)
     fun updatePreviewSize(edge: Int) = draftHolder.updatePreviewSize(edge)
@@ -796,9 +1000,29 @@ class EditorViewModel internal constructor(
     fun returnToExportOptions() = exportHolder.returnToExportOptions()
     fun cancelExport() = exportHolder.cancelExport()
     fun export(destination: Uri?, format: ExportFormat, longEdge: Int? = null,
-        outputSharpening: OutputSharpening = OutputSharpening.OFF) =
-        exportHolder.export(destination, format, longEdge, outputSharpening)
+        outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB) =
+        exportHolder.export(destination, format, longEdge, outputSharpening, tiffCompression, exportColorSpace)
     fun dismissMessage() { mutable.value = mutable.value.copy(message = null) }
+
+    fun reloadSnapshots() = snapshotHolder.reload()
+    fun createSnapshot(name: String, completed: (Boolean) -> Unit = {}) = snapshotHolder.createSnapshot(name, completed)
+    fun renameSnapshot(snapshot: com.rawlab.android.settings.EditSnapshot, newName: String, completed: (Boolean) -> Unit = {}) =
+        snapshotHolder.renameSnapshot(snapshot, newName, completed)
+    fun deleteSnapshot(snapshotId: String, completed: (Boolean) -> Unit = {}) =
+        snapshotHolder.deleteSnapshot(snapshotId, completed)
+    fun applySnapshot(snapshot: com.rawlab.android.settings.EditSnapshot, completed: (Boolean) -> Unit = {}) =
+        snapshotHolder.applySnapshot(snapshot, completed)
+    fun clearSnapshotNotices() = snapshotHolder.clearNotices()
+
+    fun loadReferenceAlbumCandidates() = referenceHolder.loadAlbumCandidates()
+    fun selectReferenceAlbumPhoto(albumPhoto: com.rawlab.android.photo.AlbumPhoto) =
+        referenceHolder.selectAlbumPhoto(albumPhoto)
+    fun selectReferenceExternalUri(uri: Uri) = referenceHolder.selectExternalUri(uri)
+    fun selectReferenceSavedSnapshot(snapshot: com.rawlab.android.settings.EditSnapshot) =
+        referenceHolder.selectSavedSnapshot(snapshot)
+    fun clearReferenceView() = referenceHolder.clearReferenceView()
 
     fun addCollectionPhotos(uris: List<Uri>) = collectionHolder.addPhotos(uris)
     fun retainCurrentInCollection() = collectionHolder.retainCurrent()
@@ -815,18 +1039,35 @@ class EditorViewModel internal constructor(
         collectionHolder.captureSynchronization(scope, completed)
     fun prepareCollectionExport(skipping: Set<String>, format: ExportFormat, longEdge: Int?, destination: Uri?,
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
-        completed: (CollectionExportReview?) -> Unit) = collectionHolder.prepareExport(skipping, format, longEdge, destination, completed, outputSharpening)
+        tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        completed: (CollectionExportReview?) -> Unit) =
+        collectionHolder.prepareExport(skipping, format, longEdge, destination, completed,
+            outputSharpening, tiffCompression, exportColorSpace)
     fun freezeCollectionExport(review: CollectionExportReview, completed: (Boolean) -> Unit) =
         collectionHolder.freezeExport(review, completed)
     fun cancelCollectionExport() = collectionHolder.cancelExport()
     fun startCollectionExport(skipping: Set<String>, format: ExportFormat, longEdge: Int?, destination: Uri?,
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
-        completed: (Boolean) -> Unit = {}) = collectionHolder.startExport(skipping, format, longEdge, destination, outputSharpening, completed)
+        tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        completed: (Boolean) -> Unit = {}) =
+        collectionHolder.startExport(skipping, format, longEdge, destination,
+            outputSharpening, tiffCompression, exportColorSpace, completed)
 
     fun beginBatch() = batchHolder.beginBatch()
     fun resumeBatch(job: BatchJob) = batchHolder.resumeBatch(job)
     fun closeBatch() = batchHolder.closeBatch()
     fun onBackground() = previewCoordinator.onBackground()
+    fun openAnalogLicenseDialog() {
+        mutable.value = mutable.value.copy(showAnalogLicenseDialog = true)
+    }
+    fun dismissAnalogLicenseDialog() {
+        mutable.value = mutable.value.copy(showAnalogLicenseDialog = false)
+    }
+    fun notifyAnalogLicenseChanged() {
+        mutable.value = mutable.value.copy(analogLicenseVersion = mutable.value.analogLicenseVersion + 1)
+    }
 
     internal fun protectedWorkingCopyFiles(): Set<File> {
         val result = LinkedHashSet<File>()
@@ -895,6 +1136,8 @@ class EditorViewModel internal constructor(
         adjustmentQueue.close()
         adjustmentTransferHolder.close()
         processingMigrationHolder.close()
+        snapshotHolder.close()
+        referenceHolder.close()
     }
 }
 

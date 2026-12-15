@@ -26,11 +26,13 @@ void saveImage(const std::filesystem::path& root, const std::string& name, Image
         throw std::runtime_error("failed to save probe PNG");
 }
 
-void probePipeline(const std::string& input, const std::string& model, const std::filesystem::path& root, Backend backend) {
+void probePipeline(const std::string& input, const std::string& model, const std::filesystem::path& root, Backend backend,
+                   Mode aiMode = Mode::Fast) {
     if (!std::filesystem::create_directory(root)) throw std::runtime_error("new output directory required");
     RAWProcessOptions options;
     options.bayerDemosaic = BayerDemosaicMethod::VNG; options.applyBaselineExposure = false;
     AISession session;
+    session.setMode(aiMode);
     session.configure(model,(root/"cache").u8string(),backend);
     const auto report = session.prepare(input,options,[](Phase phase,size_t done,size_t total) {
         if (done == 0 || done == total || done % 10 == 0) std::cerr << "phase=" << int(phase) << ' ' << done << '/' << total << '\n';
@@ -38,19 +40,23 @@ void probePipeline(const std::string& input, const std::string& model, const std
     });
     RAWProcessor processor; RAWBayerSource metadata;
     if (processor.loadFile(input) != ErrorCode::Success) throw std::runtime_error("RAW load failed");
-    const bool bayer = processor.getBayerMetadata(metadata);
+    const bool cfa = processor.getCfaMetadata(metadata);
     ImageData image;
     if (processor.process(options,image) != ErrorCode::Success) throw std::runtime_error("native render failed");
     const int width = image.width, height = image.height;
     saveImage(root,"native",std::move(image));
-    const auto& result = session.result(input,options,bayer ? &metadata : nullptr);
+    const auto& result = session.result(input,options,cfa ? &metadata : nullptr);
     if (!result.isSceneRGB()) options.bayerOverride = &result.bayer;
     if (processor.process(options,image) != ErrorCode::Success) throw std::runtime_error("AI render failed");
     if (result.isSceneRGB()) applySceneRGBCorrection(image,result.scene,ColorSpace::sRGB,1);
     saveImage(root,"full",std::move(image));
     const auto second = session.prepare(input,options,{});
-    if (!second.rgbCacheHit || (report.route == "Bayer" && !second.rawCacheHit)) throw std::runtime_error("pipeline cache reuse failed");
+    const bool expectedRawHit = report.route == "Bayer" || report.route == "AnselBayer" || report.route == "AnselXTrans" || report.route == "DualDnRaw";
+    const bool expectedRgbHit = report.route == "Bayer" || report.route == "SceneRGB";
+    if ((expectedRawHit && !second.rawCacheHit) || (expectedRgbHit && !second.rgbCacheHit))
+        throw std::runtime_error("pipeline cache reuse failed");
     const Json diagnostics = {{"camera",processor.getCameraModel()}, {"width",width}, {"height",height},
+        {"mode", aiMode == Mode::Quality ? "quality" : "fast"},
         {"route",report.route}, {"route_reason",report.routeReason}, {"producer",session.lastBackend},
         {"noise_profile",report.noise.calibrationID}, {"k",report.noise.k}, {"b",report.noise.b},
         {"noise_samples",report.noise.samples}, {"noise_span",report.noise.signalSpan}, {"noise_fit_error",report.noise.relativeError},
@@ -65,16 +71,30 @@ int main(int argc, char** argv) {
     try {
         if (argc == 3 && std::string(argv[1]) == "--validate") {
             const auto package = loadModelPackage(argv[2]);
-            if (package.tileSize != 640) throw std::runtime_error("production package requires 640-pixel tiles");
-            std::cout << "Validated DualDn package " << package.digest << '\n';
+            if (package.isV2()) {
+                if (package.anselTileSize != 480 || package.rawTileSize != 320 || package.blindRGBTileSize != 512)
+                    throw std::runtime_error("production v2 package tile sizes mismatch");
+            } else if (package.tileSize != 640) {
+                throw std::runtime_error("production package requires 640-pixel tiles");
+            }
+            std::cout << "Validated AI denoise package " << package.digest << '\n';
             return 0;
         }
         if (argc != 6 && argc != 8)
-            throw std::runtime_error("usage: dualdn_probe RAW MODEL_DIR NEW_OUTPUT raw|full|pipeline auto|coreml|directml [EXPERIMENT_K EXPERIMENT_B | --raw-result PREVIOUS_OUTPUT]");
+            throw std::runtime_error("usage: dualdn_probe RAW MODEL_DIR NEW_OUTPUT raw|full|pipeline auto|coreml|directml [EXPERIMENT_K EXPERIMENT_B | --raw-result PREVIOUS_OUTPUT | --mode fast|quality]");
         const std::string mode = argv[4], requested = argv[5];
         const auto backend = requested == "auto" ? Backend::Auto :
             requested == "coreml" ? Backend::CoreML : requested == "directml" ? Backend::DirectML : throw std::invalid_argument("invalid backend");
-        if (mode == "pipeline" && argc == 6) { probePipeline(argv[1],argv[2],std::filesystem::u8path(argv[3]),backend); return 0; }
+        if (mode == "pipeline" && (argc == 6 || (argc == 8 && std::string(argv[6]) == "--mode"))) {
+            Mode aiMode = Mode::Fast;
+            if (argc == 8) {
+                const std::string m = argv[7];
+                if (m == "quality") aiMode = Mode::Quality;
+                else if (m != "fast") throw std::invalid_argument("invalid --mode (expected fast or quality)");
+            }
+            probePipeline(argv[1],argv[2],std::filesystem::u8path(argv[3]),backend,aiMode);
+            return 0;
+        }
         if (mode != "raw" && mode != "full") throw std::invalid_argument("invalid output mode");
         const auto package = loadModelPackage(argv[2]);
         RAWProcessor processor;

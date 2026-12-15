@@ -5,6 +5,7 @@ import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.looks.MasterRecipe
 import com.rawlab.android.looks.applyRecipe
 import com.rawlab.android.photo.ImportedPhoto
+import com.rawlab.android.settings.CameraInputProfileSettings
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.LensSettings
 import com.rawlab.android.settings.ProcessingIdentity
@@ -15,6 +16,8 @@ internal data class MasterRecipePreviewKey(
     val customTemperature: Float?,
     val exposureMode: Int,
     val processing: ProcessingIdentity,
+    val rawDetail: Boolean = true,
+    val inputProfile: CameraInputProfileSettings? = null,
     val x3fMode: X3fMode,
     val rawDenoise: Int,
     val geometry: GeometrySettings,
@@ -41,6 +44,8 @@ internal object MasterRecipePreviewPlanner {
                 customTemperature = if (!settings.customWb) null else settings.temperature,
                 exposureMode = settings.exposureMode,
                 processing = settings.processing,
+                rawDetail = if (settings.processing.version == 4) settings.rawDetail else true,
+                inputProfile = if (settings.processing.version == 4) settings.inputProfile else null,
                 x3fMode = settings.x3fMode,
                 rawDenoise = 0,
                 geometry = settings.geometry,
@@ -52,6 +57,7 @@ internal object MasterRecipePreviewPlanner {
                 customTemperature = if (settings.temperature != 6500f) settings.temperature else null,
                 exposureMode = EXPOSURE_MODE_SENSOR,
                 processing = settings.processing,
+                rawDetail = true,
                 x3fMode = X3fMode.LEGACY,
                 rawDenoise = 0,
                 geometry = settings.geometry,
@@ -72,6 +78,8 @@ internal object MasterRecipePreviewPlanner {
             lens = base.lens,
             geometry = base.geometry,
             processing = base.processing,
+            rawDetail = base.rawDetail,
+            inputProfile = base.inputProfile,
             x3fMode = base.x3fMode,
         )
         return cleaned.applyRecipe(recipe)

@@ -50,8 +50,12 @@ struct PipelineRawCache {
     PreviewExposureCache previewExposureCache{};
 
     bool rawNoiseReductionSupported = false;
+    RawCfaKind rawCfaKind = RawCfaKind::Unknown;
+    bool rawCaptureSharpeningSupported = false;
+    bool rawDualDemosaicSupported = false;
     float baselineEv = 0.0f;
     float metadataEv = 0.0f;
+    float rawFocal35mm = 0.0f;
     float asShotTemperature = 6500.0f;
     float asShotTint = 0.0f;
     bool calibratedWb = false;
@@ -62,9 +66,26 @@ struct PipelineRawCache {
     float cachedBaselineEv = 0.0f;
     RecipeWbCacheEntry recipeWbCache{};
     uint64_t rawDecodeCount = 0;
+    // 预览曝光锚点估计次数（测试用：锚点不随捕获锐化开关重算）。
+    uint64_t previewAnchorEstimateCount = 0;
     bool rawDisplayReferred = false;
     std::string lensMetadataKey;
     LensMetadata cachedLensMetadata{};
+    std::string focusLensKeyFile;
+    uint32_t focusLensActiveW = 0;
+    uint32_t focusLensActiveH = 0;
+    uint64_t focusLensDbRevision = 0;
+    LensCorrectionOptions focusLensOptions{};
+    std::shared_ptr<const LensCorrectionTransform> focusLensTransform;
+
+    void resetFocusLensCache() noexcept {
+        focusLensKeyFile.clear();
+        focusLensActiveW = 0;
+        focusLensActiveH = 0;
+        focusLensDbRevision = 0;
+        focusLensOptions = {};
+        focusLensTransform.reset();
+    }
 
     void resetProcessorAndWbValidity() noexcept {
         rawProcessor.reset();
@@ -79,6 +100,10 @@ struct PipelineRawCache {
         rawCacheWbBaseKey.clear();
         rawCacheWbValid = false;
         rawCacheAnchoredPreview = false;
+        rawNoiseReductionSupported = false;
+        rawCfaKind = RawCfaKind::Unknown;
+        rawCaptureSharpeningSupported = false;
+        rawDualDemosaicSupported = false;
     }
 };
 

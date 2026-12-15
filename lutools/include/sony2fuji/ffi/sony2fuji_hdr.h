@@ -72,7 +72,11 @@ typedef struct sony2fuji_hdr_source_info_v1 {
     uint8_t source_sha256[32];
 } sony2fuji_hdr_source_info_v1;
 
-enum { SONY2FUJI_HDR_CAMERA_SOURCE_BAYER = 1 };
+enum {
+    SONY2FUJI_HDR_CAMERA_SOURCE_BAYER = 1,
+    SONY2FUJI_HDR_CAMERA_SOURCE_CAPTURE_SHARPENING = 2,
+    SONY2FUJI_HDR_CAMERA_SOURCE_DUAL_DEMOSAIC = 4
+};
 // Optional camera probe result tail. Set base.struct_size to sizeof this struct.
 typedef struct sony2fuji_hdr_camera_source_info_v1 {
     sony2fuji_hdr_source_info_v1 base;

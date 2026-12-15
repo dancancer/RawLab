@@ -10,6 +10,7 @@ internal static class X3fModeReset
         settings.X3fMode = mode;
         if (mode != X3fMode.Normal) return;
         settings.AIDenoiseEnabled = false;
+        settings.InputProfile = null;
         settings.Lens = settings.Lens with { Distortion = false, Tca = false, Vignetting = false };
     }
 

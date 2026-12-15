@@ -8,8 +8,10 @@
 #include "core/photo_color_grading.h"
 #include "core/photo_effects.h"
 #include "core/photo_film_optics.h"
+#include "core/photo_gamut.h"
 #include "core/photo_lut.h"
 #include "core/photo_rendering.h"
+#include "core/quantize_dither.h"
 #include "core/photo_tone_controls.h"
 #include "core/photo_basic_controls_v3.h"
 #include "core/photo_bw_mixer.h"
@@ -26,6 +28,7 @@
 #include "gpu/gles_photo.h"
 #include "gpu/photo_tone_curve_shader.h"
 #include "sony2fuji/color_converter.h"
+#include "sony2fuji/ffi/analog_extension.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/lut_parser.h"
 
@@ -2172,6 +2175,600 @@ void testCombinedSpotHealAndLocalMasksGlesParity() {
               "GLES combined render applies LocalMasks on post-SpotHeal pixels (delta=" + std::to_string(lmDelta) + " DN)");
 }
 
+void testFrontEndV4SceneGamutCompression() {
+    constexpr int W = 16, H = 16;
+    sony2fuji::ImageData input;
+    input.width = W;
+    input.height = H;
+    input.pixels.resize(static_cast<size_t>(W) * H);
+    uint32_t rng = 0x51A7BEEFu;
+    auto nextF = [&]() {
+        rng = rng * 1664525u + 1013904223u;
+        return static_cast<float>((rng >> 8) & 0x00FFFFFFu) / static_cast<float>(0x01000000u);
+    };
+    for (int i = 0; i < W * H; ++i) {
+        if (i < 64) {
+            input.pixels[i] = sony2fuji::RGB(0.15f + 1.0f * nextF(), 0.15f + 1.0f * nextF(), 0.15f + 1.0f * nextF());
+        } else if (i < 192) {
+            input.pixels[i] = sony2fuji::RGB(-0.55f + 2.2f * nextF(), -0.55f + 2.2f * nextF(), -0.55f + 2.2f * nextF());
+        } else {
+            input.pixels[i] = sony2fuji::RGB(-0.04f + 0.08f * nextF(), -0.04f + 0.08f * nextF(), -0.04f + 0.08f * nextF());
+        }
+    }
+
+    sony2fuji::GlesPhotoRenderer renderer;
+    sony2fuji::RenderParams paramsV4;
+    paramsV4.inputType = sony2fuji::RenderInputType::Raw;
+    paramsV4.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
+    paramsV4.basicV3 = true;
+
+    sony2fuji::ImageData gpuV4;
+    const bool okV4 = renderer.render(input, sony2fuji::ColorSpace::sRGB, paramsV4, W, H, 101, gpuV4);
+    sony2fuji::ImageData cpuV4 = input;
+    for (size_t i = 0; i < input.pixels.size(); ++i) {
+        cpuV4.pixels[i] = sony2fuji::neutralDisplayRgb(input.pixels[i], true);
+    }
+    const float diffSingle = maxPixelDiff(gpuV4, cpuV4);
+    checkPass(okV4 && diffSingle <= 5e-5f,
+              "GLES FrontEndV4 single-stage scene gamut compression parity <= 5e-5 maxDiff=" + std::to_string(diffSingle));
+
+    // Confirm v3 stays unchanged on the same out-of-gamut grid.
+    sony2fuji::RenderParams paramsV3 = paramsV4;
+    paramsV3.processingVersion = sony2fuji::ProcessingVersion::BasicV3;
+    sony2fuji::ImageData gpuV3;
+    const bool okV3 = renderer.render(input, sony2fuji::ColorSpace::sRGB, paramsV3, W, H, 102, gpuV3);
+    sony2fuji::ImageData cpuV3 = input;
+    for (size_t i = 0; i < input.pixels.size(); ++i) {
+        cpuV3.pixels[i] = sony2fuji::neutralDisplayRgb(input.pixels[i], false);
+    }
+    const float diffV3 = maxPixelDiff(gpuV3, cpuV3);
+    const float v3VsV4 = maxPixelDiff(gpuV3, gpuV4);
+    checkPass(okV3 && diffV3 <= 5e-5f,
+              "GLES BasicV3 neutral display unchanged parity <= 5e-5 maxDiff=" + std::to_string(diffV3));
+    checkPass(v3VsV4 > 0.02f,
+              "GLES FrontEndV4 differs from BasicV3 on out-of-gamut pixels diff=" + std::to_string(v3VsV4));
+}
+
+void testFrontEndV4AppendixUnboundedClamps() {
+    constexpr uint32_t W = 24, H = 24;
+    sony2fuji::ImageData base(static_cast<int>(W), static_cast<int>(H));
+    for (uint32_t y = 0; y < H; ++y) {
+        for (uint32_t x = 0; x < W; ++x) {
+            const bool hi = ((x + y) & 1u) == 0u;
+            if (x < W / 2) {
+                base.pixels[static_cast<size_t>(y) * W + x] = hi
+                    ? sony2fuji::RGB(0.95f, 0.02f, 0.08f)
+                    : sony2fuji::RGB(0.40f, 0.01f, 0.05f);
+            } else {
+                base.pixels[static_cast<size_t>(y) * W + x] = hi
+                    ? sony2fuji::RGB(0.92f, 0.88f, 0.01f)
+                    : sony2fuji::RGB(0.10f, 0.70f, 0.04f);
+            }
+        }
+    }
+
+    sony2fuji::GlesPhotoRenderer renderer;
+    sony2fuji::RenderParams pV4;
+    pV4.inputType = sony2fuji::RenderInputType::DisplayBuffer;
+    pV4.displayInput = true;
+    pV4.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
+    pV4.basicV3 = true;
+    pV4.saturation = 1.85f;
+    pV4.pointColor.swatchCount = 1;
+    pV4.pointColor.swatches[0].enabled = true;
+    pV4.pointColor.swatches[0].srcHue = 0.0f;
+    pV4.pointColor.swatches[0].srcSaturation = 1.0f;
+    pV4.pointColor.swatches[0].srcLuminance = 1.0f;
+    pV4.pointColor.swatches[0].hueShift = 10.0f;
+    pV4.pointColor.swatches[0].range = 80.0f;
+    pV4.selectiveColor.method = sony2fuji::SelectiveColorMethod::Absolute;
+    pV4.selectiveColor.bands[0].cyan = -15.0f;
+    pV4.filmOptics.halationAmount = 35.0f;
+    pV4.filmOptics.halationThreshold = 55.0f;
+    pV4.filmOptics.halationRadius = 25.0f;
+    pV4.sharpening = 0.5f;
+    pV4.sharpenV2.luminanceV2 = true;
+    pV4.sharpenV2.radius = 1.0f;
+    pV4.effects.grainAmount = 30.0f;
+    pV4.effects.grainSize = 25.0f;
+    pV4.effects.grainRoughness = 50.0f;
+
+    sony2fuji::RenderParams pV3 = pV4;
+    pV3.processingVersion = sony2fuji::ProcessingVersion::BasicV3;
+
+    sony2fuji::ImageData gpuV4, gpuV3;
+    const bool ok4 = renderer.render(base, sony2fuji::ColorSpace::sRGB, pV4, W, H, 201, gpuV4);
+    const bool ok3 = renderer.render(base, sony2fuji::ColorSpace::sRGB, pV3, W, H, 202, gpuV3);
+
+    auto runCpu = [&](bool unbounded) {
+        sony2fuji::ImageData img = base;
+        for (auto& px : img.pixels) {
+            px = sony2fuji::RGB(
+                sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                sony2fuji::GammaConverter::applySRGBGamma(px.b));
+            const float luma = 0.2126f * px.r + 0.7152f * px.g + 0.0722f * px.b;
+            px = sony2fuji::RGB(
+                luma + (px.r - luma) * pV4.saturation,
+                luma + (px.g - luma) * pV4.saturation,
+                luma + (px.b - luma) * pV4.saturation);
+        }
+        sony2fuji::applyPointColor(img, pV4.pointColor, unbounded);
+        sony2fuji::applySelectiveColor(img, pV4.selectiveColor, unbounded);
+        sony2fuji::applyFilmOptics(img, pV4.filmOptics, unbounded);
+        sony2fuji::applySharpenV2(img, pV4.sharpening, pV4.sharpenV2, unbounded);
+        sony2fuji::applyPhotoEffects(img, pV4.effects, unbounded);
+        return img;
+    };
+    const sony2fuji::ImageData cpuV4 = runCpu(true);
+    const sony2fuji::ImageData cpuV3 = runCpu(false);
+
+    float minV4 = 1e9f, maxV4 = -1e9f, minV3 = 1e9f, maxV3 = -1e9f;
+    for (const auto& px : gpuV4.pixels) {
+        minV4 = std::min({minV4, px.r, px.g, px.b});
+        maxV4 = std::max({maxV4, px.r, px.g, px.b});
+    }
+    for (const auto& px : gpuV3.pixels) {
+        minV3 = std::min({minV3, px.r, px.g, px.b});
+        maxV3 = std::max({maxV3, px.r, px.g, px.b});
+    }
+    const float diffV4 = maxPixelDiff(gpuV4, cpuV4);
+    const float diffV3 = maxPixelDiff(gpuV3, cpuV3);
+    checkPass(ok4 && minV4 < -0.05f && maxV4 > 1.05f && diffV4 <= 5e-4f,
+              "GLES FrontEndV4 preserves unbounded display intermediates (min=" + std::to_string(minV4) +
+              ", max=" + std::to_string(maxV4) + ", maxDiff=" + std::to_string(diffV4) + ")");
+    checkPass(ok3 && minV3 >= -1e-6f && maxV3 <= 1.0f + 1e-6f && diffV3 <= 5e-4f,
+              "GLES BasicV3 clamps display intermediates to [0, 1] (maxDiff=" + std::to_string(diffV3) + ")");
+}
+
+void testWideGamutExportGlesParity() {
+    constexpr uint32_t W = 16, H = 16;
+    sony2fuji::ImageData input(static_cast<int>(W), static_cast<int>(H));
+    // Include out-of-sRGB-in-P3/Adobe/ProPhoto linear values plus neutral/skin in-gamut values.
+    const std::array<sony2fuji::RGB, 6> samples = {{
+        {0.95f, -0.04f, -0.02f}, // P3 crimson (negative G/B in linear sRGB)
+        {-0.06f, 0.85f, 0.12f},  // P3/Adobe emerald green
+        {-0.05f, 0.45f, 0.92f},  // Adobe/ProPhoto cyan-blue
+        {0.85f, -0.03f, 0.72f},  // P3/ProPhoto magenta
+        {0.35f, 0.20f, 0.14f},   // BT.709 skin tone
+        {0.25f, 0.25f, 0.25f}    // Neutral gray
+    }};
+    for (uint32_t y = 0; y < H; ++y) {
+        for (uint32_t x = 0; x < W; ++x) {
+            input.pixels[size_t(y) * W + x] = samples[(y / 2 + x / 2) % samples.size()];
+        }
+    }
+
+    sony2fuji::GlesPhotoRenderer renderer;
+    const sony2fuji::ToneCurve lumCurve(
+        {sony2fuji::ToneCurveMode::Custom, 3, {{{0.0, 0.0}, {0.5, 0.62}, {1.0, 1.0}}}},
+        sony2fuji::ToneCurveEndpoints::Free);
+
+    for (sony2fuji::ExportColorSpace cs : {
+             sony2fuji::ExportColorSpace::sRGB,
+             sony2fuji::ExportColorSpace::DisplayP3,
+             sony2fuji::ExportColorSpace::AdobeRGB,
+             sony2fuji::ExportColorSpace::ProPhotoRGB}) {
+        const char* csName =
+            cs == sony2fuji::ExportColorSpace::DisplayP3 ? "display_p3" :
+            cs == sony2fuji::ExportColorSpace::AdobeRGB ? "adobe_rgb" :
+            cs == sony2fuji::ExportColorSpace::ProPhotoRGB ? "prophoto_rgb" : "srgb";
+
+        sony2fuji::RenderParams rp;
+        rp.inputType = sony2fuji::RenderInputType::Raw;
+        rp.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
+        rp.basicV3 = true;
+        rp.contrast = 1.12f;
+        rp.saturation = 1.15f;
+        rp.customCurve = lumCurve;
+        rp.curveApplyToLuminosity = true;
+        rp.exportColorSpace = cs;
+        rp.outputSharpening = sony2fuji::OutputSharpening::Standard;
+        rp.applyOutputSharpeningOnGpu = true;
+        rp.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+        rp.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
+
+        // CPU reference matching target-gamut v4 stages + target-luma output sharpening
+        const sony2fuji::TargetGamut tg = sony2fuji::targetGamutFromExportColorSpace(cs);
+        const auto lumaC = sony2fuji::targetGamutLumaCoeffs(tg);
+        sony2fuji::ImageData cpuWorking = input;
+        for (sony2fuji::RGB& pixel : cpuWorking.pixels) {
+            pixel = sony2fuji::neutralDisplayFromLinearSrgb(pixel, true, tg);
+            // #13 Luminosity curve using target-gamut luma coeffs
+            const float pr = sony2fuji::decodeSrgbWorkingTrc(pixel.r);
+            const float pg = sony2fuji::decodeSrgbWorkingTrc(pixel.g);
+            const float pb = sony2fuji::decodeSrgbWorkingTrc(pixel.b);
+            const float Y = pg + lumaC[0] * (pr - pg) + lumaC[2] * (pb - pg);
+            const float u = sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, Y));
+            const float uPrime = static_cast<float>(lumCurve.evaluate(u));
+            const float Yp = sony2fuji::decodeSrgbWorkingTrc(uPrime);
+            const float Y0 = sony2fuji::decodeSrgbWorkingTrc(static_cast<float>(lumCurve.evaluate(0.0)));
+            if (Yp <= 0.0f) {
+                pixel = {0.0f, 0.0f, 0.0f};
+            } else if (Yp >= 1.0f) {
+                pixel = {1.0f, 1.0f, 1.0f};
+            } else if (Y <= 1e-7f) {
+                pixel = {uPrime, uPrime, uPrime};
+            } else {
+                const float s = std::max(0.0f, Yp - Y0) / Y;
+                const float dr = (pr - Y) * s, dg = (pg - Y) * s, db = (pb - Y) * s;
+                float t = 1.0f;
+                for (float d : {dr, dg, db}) {
+                    if (d > 0.0f) t = std::min(t, (1.0f - Yp) / d);
+                    else if (d < 0.0f) t = std::min(t, -Yp / d);
+                }
+                pixel = {
+                    sony2fuji::encodeSrgbWorkingTrc(std::clamp(Yp + dr * t, 0.0f, 1.0f)),
+                    sony2fuji::encodeSrgbWorkingTrc(std::clamp(Yp + dg * t, 0.0f, 1.0f)),
+                    sony2fuji::encodeSrgbWorkingTrc(std::clamp(Yp + db * t, 0.0f, 1.0f))};
+            }
+            pixel = {sony2fuji::basicContrastV3(pixel.r, rp.contrast - 1.0f),
+                     sony2fuji::basicContrastV3(pixel.g, rp.contrast - 1.0f),
+                     sony2fuji::basicContrastV3(pixel.b, rp.contrast - 1.0f)};
+            const float lum = pixel.r * lumaC[0] + pixel.g * lumaC[1] + pixel.b * lumaC[2];
+            pixel = {lum + (pixel.r - lum) * rp.saturation,
+                     lum + (pixel.g - lum) * rp.saturation,
+                     lum + (pixel.b - lum) * rp.saturation};
+        }
+        // #26 Output sharpening (Standard = 0.40) using target-gamut luma coeffs
+        {
+            std::vector<float> yBuf(size_t(W) * H);
+            for (size_t i = 0; i < cpuWorking.pixels.size(); ++i) {
+                const auto& p = cpuWorking.pixels[i];
+                yBuf[i] = lumaC[0] * p.r + lumaC[1] * p.g + lumaC[2] * p.b;
+            }
+            auto sampleY = [&](int x, int y) {
+                const int cx = std::clamp(x, 0, int(W) - 1);
+                const int cy = std::clamp(y, 0, int(H) - 1);
+                return yBuf[size_t(cy) * W + size_t(cx)];
+            };
+            std::vector<float> blurH(size_t(W) * H);
+            for (int y = 0; y < int(H); ++y) {
+                for (int x = 0; x < int(W); ++x) {
+                    blurH[size_t(y) * W + size_t(x)] =
+                        (sampleY(x - 1, y) + 2.0f * sampleY(x, y) + sampleY(x + 1, y)) * 0.25f;
+                }
+            }
+            for (int y = 0; y < int(H); ++y) {
+                for (int x = 0; x < int(W); ++x) {
+                    const size_t idx = size_t(y) * W + size_t(x);
+                    const float b = (blurH[size_t(std::max(0, y - 1)) * W + size_t(x)] +
+                                     2.0f * blurH[idx] +
+                                     blurH[size_t(std::min(int(H) - 1, y + 1)) * W + size_t(x)]) * 0.25f;
+                    const float detail = yBuf[idx] - b;
+                    const float weight = std::clamp((std::abs(detail) - 0.008f) / 0.032f, 0.0f, 1.0f);
+                    const float delta = std::clamp(detail * weight * 0.40f, -0.15f, 0.15f);
+                    cpuWorking.pixels[idx].r += delta;
+                    cpuWorking.pixels[idx].g += delta;
+                    cpuWorking.pixels[idx].b += delta;
+                }
+            }
+        }
+
+        sony2fuji::ImageData gpuWorking;
+        const uint64_t revBase = 400u + static_cast<uint64_t>(cs) * 2u;
+        const bool okWork = renderer.render(input, sony2fuji::ColorSpace::sRGB, rp, W, H, revBase, gpuWorking);
+        const float workDiff = okWork ? maxPixelDiff(gpuWorking, cpuWorking) : std::numeric_limits<float>::infinity();
+        checkPass(okWork && workDiff <= 5e-4f,
+                  std::string("GLES wide-gamut working parity [") + csName +
+                  "] maxDiff=" + std::to_string(workDiff));
+
+        // Direct GPU RGB8 TPDF Target TRC parity (especially Adobe 563/256 & ProPhoto ROMM TRC)
+        sony2fuji::OwnedPixelBuffer gpuDirect{};
+        sony2fuji::RenderParams rpDirect = rp;
+        rpDirect.directOutBuffer = &gpuDirect;
+        sony2fuji::ImageData unusedOut;
+        const bool okDirect = renderer.render(input, sony2fuji::ColorSpace::sRGB, rpDirect, W, H, revBase + 1u, unusedOut);
+        sony2fuji::ImageData cpuEncoded = cpuWorking;
+        sony2fuji::applyTargetEncodeFromWorkingSrgb(cpuEncoded, cs);
+        int maxDn = 0;
+        if (okDirect && gpuDirect.data && gpuDirect.sizeBytes == size_t(W) * H * 3u) {
+            const auto* gpuBytes = static_cast<const uint8_t*>(gpuDirect.data);
+            for (uint32_t y = 0; y < H; ++y) {
+                for (uint32_t x = 0; x < W; ++x) {
+                    const size_t i = size_t(y) * W + x;
+                    const sony2fuji::RGB& px = cpuEncoded.pixels[i];
+                    const uint8_t cr = sony2fuji::quantizeFloatToUint8Dithered(px.r, x, y);
+                    const uint8_t cg = sony2fuji::quantizeFloatToUint8Dithered(px.g, x, y);
+                    const uint8_t cb = sony2fuji::quantizeFloatToUint8Dithered(px.b, x, y);
+                    maxDn = std::max({maxDn,
+                        std::abs(int(gpuBytes[i * 3 + 0]) - int(cr)),
+                        std::abs(int(gpuBytes[i * 3 + 1]) - int(cg)),
+                        std::abs(int(gpuBytes[i * 3 + 2]) - int(cb))});
+                }
+            }
+        } else {
+            maxDn = 255;
+        }
+        gpuDirect.reset();
+        checkPass(okDirect && maxDn <= 2,
+                  std::string("GLES wide-gamut direct TPDF parity [") + csName +
+                  "] maxDn=" + std::to_string(maxDn));
+    }
+
+    // 2. #21 Chroma Denoise wide-gamut unbounded parity & BasicV3 sRGB [0,1]-clamped lock
+    // Use 256x128 flat tiles (8 64x64 tiles, >= 8 required by chroma noise estimator).
+    {
+        constexpr uint32_t CW = 256, CH = 128;
+        sony2fuji::ImageData noisyWg(static_cast<int>(CW), static_cast<int>(CH));
+        std::mt19937 rng(7319);
+        std::normal_distribution<float> dist(0.f, 0.025f);
+        for (uint32_t y = 0; y < CH; ++y) {
+            for (uint32_t x = 0; x < CW; ++x) {
+                const bool left = (x < CW / 2u);
+                const sony2fuji::RGB base = left
+                    ? sony2fuji::RGB(0.88f, -0.05f, -0.02f)
+                    : sony2fuji::RGB(-0.05f, 0.80f, 0.14f);
+                noisyWg.pixels[size_t(y) * CW + x] = {
+                    base.r + dist(rng), base.g + dist(rng), base.b + dist(rng)};
+            }
+        }
+
+        // 2a. FrontEndV4 chromaDenoise=1 across all 4 export color spaces (allowUnbounded=true)
+        for (sony2fuji::ExportColorSpace cs : {
+                 sony2fuji::ExportColorSpace::sRGB,
+                 sony2fuji::ExportColorSpace::DisplayP3,
+                 sony2fuji::ExportColorSpace::AdobeRGB,
+                 sony2fuji::ExportColorSpace::ProPhotoRGB}) {
+            const char* csName =
+                cs == sony2fuji::ExportColorSpace::DisplayP3 ? "display_p3" :
+                cs == sony2fuji::ExportColorSpace::AdobeRGB ? "adobe_rgb" :
+                cs == sony2fuji::ExportColorSpace::ProPhotoRGB ? "prophoto_rgb" : "srgb";
+            sony2fuji::RenderParams rp;
+            rp.inputType = sony2fuji::RenderInputType::Raw;
+            rp.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
+            rp.chromaDenoise = 1;
+            rp.exportColorSpace = cs;
+
+            const sony2fuji::TargetGamut tg = sony2fuji::targetGamutFromExportColorSpace(cs);
+            sony2fuji::ImageData cpuRef = noisyWg;
+            for (sony2fuji::RGB& px : cpuRef.pixels) {
+                px = sony2fuji::neutralDisplayFromLinearSrgb(px, true, tg);
+            }
+            sony2fuji::ChromaDenoiseDiagnostics diag{};
+            const auto err = sony2fuji::applyChromaDenoiseWorking(
+                cpuRef, 1, &diag, sony2fuji::GpuMode::Off, cs, /*allowUnbounded=*/true);
+            checkPass(err == sony2fuji::ErrorCode::Success && diag.confidence > 0.f && diag.flatTiles >= 8 && diag.applied,
+                      std::string("CPU chroma denoise wide-gamut applied [") + csName + "]");
+
+            sony2fuji::ImageData gpuOut;
+            const uint64_t rev = 600u + static_cast<uint64_t>(cs);
+            const bool ok = renderer.render(noisyWg, sony2fuji::ColorSpace::sRGB, rp, CW, CH, rev, gpuOut);
+            const float diff = ok ? maxPixelDiff(gpuOut, cpuRef) : std::numeric_limits<float>::infinity();
+            if (!ok || diff > 6e-3f) {
+                int bx = -1, by = -1;
+                float best = -1.f;
+                for (uint32_t yy = 0; ok && yy < CH; ++yy) {
+                    for (uint32_t xx = 0; xx < CW; ++xx) {
+                        const auto& gp = gpuOut.pixels[size_t(yy) * CW + xx];
+                        const auto& cp = cpuRef.pixels[size_t(yy) * CW + xx];
+                        const float d = std::max({std::abs(gp.r - cp.r), std::abs(gp.g - cp.g), std::abs(gp.b - cp.b)});
+                        if (d > best) { best = d; bx = int(xx); by = int(yy); }
+                    }
+                }
+                if (bx >= 0) {
+                    const auto& gp = gpuOut.pixels[size_t(by) * CW + size_t(bx)];
+                    const auto& cp = cpuRef.pixels[size_t(by) * CW + size_t(bx)];
+                    std::cout << "  diag[" << csName << "] at (" << bx << "," << by << ") gpu=("
+                              << gp.r << "," << gp.g << "," << gp.b << ") cpu=("
+                              << cp.r << "," << cp.g << "," << cp.b << ") flatTiles="
+                              << diag.flatTiles << " conf=" << diag.confidence << "\n";
+                }
+            }
+            checkPass(ok && diff <= 6e-3f,
+                      std::string("GLES wide-gamut chromaDenoise=1 parity [") + csName +
+                      "] maxDiff=" + std::to_string(diff));
+        }
+
+        // 2b. BasicV3 + sRGB + saturation=1.75 + chromaDenoise=1 MUST keep strict [0,1] clamp
+        {
+            sony2fuji::RenderParams rp;
+            rp.inputType = sony2fuji::RenderInputType::Raw;
+            rp.processingVersion = sony2fuji::ProcessingVersion::BasicV3;
+            rp.basicV3 = true;
+            rp.saturation = 1.75f;
+            rp.chromaDenoise = 1;
+            rp.exportColorSpace = sony2fuji::ExportColorSpace::sRGB;
+
+            sony2fuji::ImageData cpuRef = noisyWg;
+            for (sony2fuji::RGB& px : cpuRef.pixels) {
+                px = {
+                    std::clamp(sony2fuji::neutralDisplay(px.r), 0.f, 1.f),
+                    std::clamp(sony2fuji::neutralDisplay(px.g), 0.f, 1.f),
+                    std::clamp(sony2fuji::neutralDisplay(px.b), 0.f, 1.f)};
+                const float lum = 0.2126f * px.r + 0.7152f * px.g + 0.0722f * px.b;
+                px = {
+                    lum + (px.r - lum) * rp.saturation,
+                    lum + (px.g - lum) * rp.saturation,
+                    lum + (px.b - lum) * rp.saturation};
+            }
+            const auto err = sony2fuji::applyChromaDenoiseWorking(
+                cpuRef, 1, nullptr, sony2fuji::GpuMode::Off, sony2fuji::ExportColorSpace::sRGB, /*allowUnbounded=*/false);
+            checkPass(err == sony2fuji::ErrorCode::Success, "CPU BasicV3 sRGB chroma denoise reference succeeds");
+
+            sony2fuji::ImageData gpuOut;
+            const bool ok = renderer.render(noisyWg, sony2fuji::ColorSpace::sRGB, rp, CW, CH, 650u, gpuOut);
+            float minCh = 1e9f, maxCh = -1e9f;
+            for (const sony2fuji::RGB& px : gpuOut.pixels) {
+                minCh = std::min({minCh, px.r, px.g, px.b});
+                maxCh = std::max({maxCh, px.r, px.g, px.b});
+            }
+            const float diff = ok ? maxPixelDiff(gpuOut, cpuRef) : std::numeric_limits<float>::infinity();
+            checkPass(ok && minCh >= -1e-6f && maxCh <= 1.f + 1e-6f && diff <= 1e-2f,
+                      "GLES BasicV3 sRGB sat=1.75 chromaDenoise=1 [0,1]-clamp parity min=" +
+                      std::to_string(minCh) + " max=" + std::to_string(maxCh) +
+                      " maxDiff=" + std::to_string(diff));
+        }
+    }
+
+    // 3. Dehaze + wide gamut (DisplayP3 & ProPhotoRGB) CPU vs GLES parity
+    for (sony2fuji::ExportColorSpace cs : {
+             sony2fuji::ExportColorSpace::DisplayP3,
+             sony2fuji::ExportColorSpace::ProPhotoRGB}) {
+        const char* csName = cs == sony2fuji::ExportColorSpace::DisplayP3 ? "display_p3" : "prophoto_rgb";
+        sony2fuji::RenderParams rp;
+        rp.inputType = sony2fuji::RenderInputType::Raw;
+        rp.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
+        rp.basicV3 = true;
+        rp.atmosphere.dehaze = 0.65f;
+        rp.contrast = 1.08f;
+        rp.saturation = 1.15f;
+        rp.exportColorSpace = cs;
+
+        const sony2fuji::TargetGamut tg = sony2fuji::targetGamutFromExportColorSpace(cs);
+        const auto lumaC = sony2fuji::targetGamutLumaCoeffs(tg);
+        sony2fuji::ImageData cpuRef = input;
+        for (sony2fuji::RGB& px : cpuRef.pixels) {
+            px = sony2fuji::neutralDisplayFromLinearSrgb(px, true, tg);
+        }
+        sony2fuji::applyDehaze(cpuRef, rp.atmosphere.dehaze, nullptr, int(W), int(H), rp.processingVersion);
+        for (sony2fuji::RGB& px : cpuRef.pixels) {
+            px = {
+                sony2fuji::basicContrastV3(px.r, rp.contrast - 1.f),
+                sony2fuji::basicContrastV3(px.g, rp.contrast - 1.f),
+                sony2fuji::basicContrastV3(px.b, rp.contrast - 1.f)};
+            const float lum = px.r * lumaC[0] + px.g * lumaC[1] + px.b * lumaC[2];
+            px = {
+                lum + (px.r - lum) * rp.saturation,
+                lum + (px.g - lum) * rp.saturation,
+                lum + (px.b - lum) * rp.saturation};
+        }
+
+        sony2fuji::ImageData gpuOut;
+        const uint64_t rev = 700u + static_cast<uint64_t>(cs);
+        const bool ok = renderer.render(input, sony2fuji::ColorSpace::sRGB, rp, W, H, rev, gpuOut);
+        const float diff = ok ? maxPixelDiff(gpuOut, cpuRef) : std::numeric_limits<float>::infinity();
+        checkPass(ok && diff <= 1e-3f,
+                  std::string("GLES wide-gamut Dehaze parity [") + csName +
+                  "] maxDiff=" + std::to_string(diff));
+    }
+
+    // 4. Analog Film + Exposure + Calibration + Dehaze + wide gamut (exercises GLES evalPhase == 6)
+    {
+        struct AnalogCleanup {
+            ~AnalogCleanup() { sony2fuji_unregister_analog_extension(); }
+        } cleanup;
+        auto diffCpu = [](void*, const rawlab_analog_linear_view_v1*, const rawlab_analog_diffusion_exec_v1*) -> int32_t {
+            return RAWLAB_ANALOG_OK;
+        };
+        auto filmCpu = [](void*, const rawlab_analog_linear_view_v1* inView,
+                          const rawlab_analog_linear_view_v1* outView,
+                          const rawlab_analog_film_exec_v1*) -> int32_t {
+            const size_t n = static_cast<size_t>(inView->width) * static_cast<size_t>(inView->height);
+            for (size_t i = 0; i < n; ++i) {
+                outView->rgb[i * 3 + 0] = std::clamp(inView->rgb[i * 3 + 0] * 1.12f, 0.f, 1.f);
+                outView->rgb[i * 3 + 1] = std::clamp(inView->rgb[i * 3 + 1] * 0.92f + 0.04f, 0.f, 1.f);
+                outView->rgb[i * 3 + 2] = std::clamp(inView->rgb[i * 3 + 2] * 0.85f, 0.f, 1.f);
+            }
+            return RAWLAB_ANALOG_OK;
+        };
+        auto diffGles = [](void*, const rawlab_analog_gles_view_v1*, const rawlab_analog_diffusion_exec_v1*) -> int32_t {
+            return RAWLAB_ANALOG_OK;
+        };
+        auto filmGles = [](void*, const rawlab_analog_gles_view_v1* view,
+                           const rawlab_analog_film_exec_v1*) -> int32_t {
+            auto& textures = rawlabtest::detail::state().textures;
+            auto itIn = textures.find(view->linear_in_tex);
+            auto itOut = textures.find(view->output_tex);
+            if (itIn == textures.end() || itOut == textures.end()) return RAWLAB_ANALOG_PROCESSING_ERROR;
+            const size_t n = static_cast<size_t>(view->width) * static_cast<size_t>(view->height);
+            if (itIn->second.data.size() < n * 4u || itOut->second.data.size() < n * 4u) return RAWLAB_ANALOG_PROCESSING_ERROR;
+            for (size_t i = 0; i < n; ++i) {
+                itOut->second.data[i * 4 + 0] = std::clamp(itIn->second.data[i * 4 + 0] * 1.12f, 0.f, 1.f);
+                itOut->second.data[i * 4 + 1] = std::clamp(itIn->second.data[i * 4 + 1] * 0.92f + 0.04f, 0.f, 1.f);
+                itOut->second.data[i * 4 + 2] = std::clamp(itIn->second.data[i * 4 + 2] * 0.85f, 0.f, 1.f);
+                itOut->second.data[i * 4 + 3] = 1.f;
+            }
+            return RAWLAB_ANALOG_OK;
+        };
+        auto zeroHalo = [](void*, const rawlab_analog_halo_query_v1*, int32_t* outHalo) -> int32_t {
+            *outHalo = 0;
+            return RAWLAB_ANALOG_OK;
+        };
+        auto noopRelease = [](void*, uint32_t, void*) {};
+
+        rawlab_analog_v1 provider{};
+        provider.abi_version = RAWLAB_ANALOG_ABI_VERSION;
+        provider.struct_size = sizeof(provider);
+        provider.capabilities = RAWLAB_ANALOG_CAP_CPU | RAWLAB_ANALOG_CAP_GLES;
+        provider.run_diffusion_cpu = +diffCpu;
+        provider.run_film_cpu = +filmCpu;
+        provider.run_diffusion_gles = +diffGles;
+        provider.run_film_gles = +filmGles;
+        provider.query_roi_halo_px = +zeroHalo;
+        provider.release_gpu_device = +noopRelease;
+        checkPass(sony2fuji_register_analog_extension(&provider) == RAWLAB_ANALOG_OK,
+                  "Register GLES analog test provider for evalPhase == 6 test");
+
+        for (sony2fuji::ExportColorSpace cs : {
+                 sony2fuji::ExportColorSpace::DisplayP3,
+                 sony2fuji::ExportColorSpace::ProPhotoRGB}) {
+            const char* csName = cs == sony2fuji::ExportColorSpace::DisplayP3 ? "display_p3" : "prophoto_rgb";
+            sony2fuji::RenderParams rp;
+            rp.inputType = sony2fuji::RenderInputType::Raw;
+            rp.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
+            rp.basicV3 = true;
+            rp.exposureEV = 0.6f;
+            rp.calibration = {-25.f, 15.f, 0.f, 0.f, 0.f, 0.f, 20.f};
+            rp.analog.filmPresent = true;
+            rp.analog.filmEnabled = true;
+            rp.analog.filmJson = R"({"enabled":true,"stock":"TestGlesEvalPhase6"})";
+            rp.atmosphere.dehaze = 0.65f;
+            rp.contrast = 1.08f;
+            rp.saturation = 1.15f;
+            rp.exportColorSpace = cs;
+
+            const sony2fuji::TargetGamut tg = sony2fuji::targetGamutFromExportColorSpace(cs);
+            const auto lumaC = sony2fuji::targetGamutLumaCoeffs(tg);
+            const auto prepCal = sony2fuji::prepareCameraCalibration(rp.calibration);
+            const float expScale = std::exp2(rp.exposureEV);
+            const auto& toTgt = sony2fuji::srgbToTargetMatrix(tg);
+
+            sony2fuji::ImageData cpuRef = input;
+            for (sony2fuji::RGB& px : cpuRef.pixels) {
+                px = sony2fuji::applyCameraCalibrationPixel(
+                    {px.r * expScale, px.g * expScale, px.b * expScale}, prepCal);
+                // Display-sRGB Analog Film output
+                px = {
+                    std::clamp(px.r * 1.12f, 0.f, 1.f),
+                    std::clamp(px.g * 0.92f + 0.04f, 0.f, 1.f),
+                    std::clamp(px.b * 0.85f, 0.f, 1.f)};
+                // Convert Display-sRGB -> targetGamut before Dehaze (evalPhase == 6)
+                const sony2fuji::RGB lin(
+                    sony2fuji::decodeSrgbWorkingTrc(px.r),
+                    sony2fuji::decodeSrgbWorkingTrc(px.g),
+                    sony2fuji::decodeSrgbWorkingTrc(px.b));
+                const sony2fuji::RGB mapped = sony2fuji::preEncodeGamutMap(
+                    sony2fuji::applyGamutMat3(lin, toTgt), tg);
+                px = {
+                    sony2fuji::encodeSrgbWorkingTrc(mapped.r),
+                    sony2fuji::encodeSrgbWorkingTrc(mapped.g),
+                    sony2fuji::encodeSrgbWorkingTrc(mapped.b)};
+            }
+            sony2fuji::applyDehaze(cpuRef, rp.atmosphere.dehaze, nullptr, int(W), int(H), rp.processingVersion);
+            for (sony2fuji::RGB& px : cpuRef.pixels) {
+                px = {
+                    sony2fuji::basicContrastV3(px.r, rp.contrast - 1.f),
+                    sony2fuji::basicContrastV3(px.g, rp.contrast - 1.f),
+                    sony2fuji::basicContrastV3(px.b, rp.contrast - 1.f)};
+                const float lum = px.r * lumaC[0] + px.g * lumaC[1] + px.b * lumaC[2];
+                px = {
+                    lum + (px.r - lum) * rp.saturation,
+                    lum + (px.g - lum) * rp.saturation,
+                    lum + (px.b - lum) * rp.saturation};
+            }
+
+            sony2fuji::ImageData gpuOut;
+            const uint64_t rev = 800u + static_cast<uint64_t>(cs);
+            const bool ok = renderer.render(input, sony2fuji::ColorSpace::sRGB, rp, W, H, rev, gpuOut);
+            const float diff = ok ? maxPixelDiff(gpuOut, cpuRef) : std::numeric_limits<float>::infinity();
+            checkPass(ok && diff <= 1e-4f,
+                      std::string("GLES Analog Film + Exposure + Calibration + Dehaze evalPhase=6 parity [") +
+                      csName + "] maxDiff=" + std::to_string(diff));
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2198,6 +2795,9 @@ int main(int argc, char** argv) {
     testSpotHealGlesParity();
     testLocalMasksGlesParity();
     testCombinedSpotHealAndLocalMasksGlesParity();
+    testFrontEndV4SceneGamutCompression();
+    testFrontEndV4AppendixUnboundedClamps();
+    testWideGamutExportGlesParity();
 
     if (rawlab::test::failureCount() != 0) {
         std::cerr << rawlab::test::failureCount() << " checkPass(s) failed\n";

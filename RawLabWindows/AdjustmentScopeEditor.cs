@@ -14,6 +14,7 @@ internal sealed class AdjustmentScopeEditor : Grid
     internal CheckBox? MasksCheckBox => masksCheck;
     internal CheckBox? HealCheckBox => healCheck;
     private readonly bool hdr;
+    private readonly bool? analogAvailable;
     private readonly Func<AdjustmentScope, AdjustmentPayload>? capture;
     private readonly Func<string, string, string?>? lookName;
     private readonly string prefix;
@@ -36,9 +37,9 @@ internal sealed class AdjustmentScopeEditor : Grid
     };
 
     internal AdjustmentScopeEditor(string prefix,bool hdr=false, Func<AdjustmentScope, AdjustmentPayload>? capture=null,
-        Func<string, string, string?>? lookName=null,bool cameraRaw=false)
+        Func<string, string, string?>? lookName=null,bool cameraRaw=false,bool? analogAvailable=null)
     {
-        this.hdr=hdr; this.capture=capture; this.lookName=lookName; this.prefix=prefix;
+        this.analogAvailable=analogAvailable; this.hdr=hdr; this.capture=capture; this.lookName=lookName; this.prefix=prefix;
         RowDefinitions.Add(new() { Height = GridLength.Auto }); RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) });
         var heading = new StackPanel(); Children.Add(heading);
         foreach (var key in new[] { "默认范围", "全部调整", "仅已修改", "自定义" }) scope.Items.Add(Loc.Text(key));
@@ -51,8 +52,7 @@ internal sealed class AdjustmentScopeEditor : Grid
             if (healCheck != null) healCheck.IsChecked = false;
         });
         clear.HorizontalAlignment = HorizontalAlignment.Left; content.Children.Add(clear);
-        var allowed=hdr ? AdjustmentFields.HDRTransferFields(cameraRaw) : AdjustmentFields.All.ToHashSet();
-        var defaults=hdr ? AdjustmentFields.HDRCommon : AdjustmentFields.Common;
+        var (allowed,defaults)=ScopeFields(hdr,cameraRaw,analogAvailable ?? AnalogBridge.IsAvailable);
         foreach (var group in allowed.OrderBy(field=>(int)field).GroupBy(field => field.Group())) {
             var title = AdjustmentDialogLayout.Text(AdjustmentTransferPresentation.Group(group.Key));
             title.FontWeight = FontWeights.SemiBold; title.Margin = new Thickness(0, 14, 0, 6); content.Children.Add(title);
@@ -103,6 +103,10 @@ internal sealed class AdjustmentScopeEditor : Grid
         scope.SelectedIndex = 0;
     }
 
+    internal static (IReadOnlySet<AdjustmentField> Allowed, IReadOnlySet<AdjustmentField> Defaults) ScopeFields(bool hdr, bool cameraRaw, bool analogAvailable) => (
+        AdjustmentFields.Visible(hdr ? AdjustmentFields.HDRTransferFields(cameraRaw) : AdjustmentFields.All.ToHashSet(), analogAvailable),
+        AdjustmentFields.Visible(hdr ? AdjustmentFields.HDRCommon : AdjustmentFields.Common, analogAvailable));
+
     private void Changed()
     {
         summary.Children.Clear(); preview = null;
@@ -119,7 +123,7 @@ internal sealed class AdjustmentScopeEditor : Grid
                 summary.Children.Add(message);
             }
         }
-        var model = preview == null ? null : new AdjustmentSummary(preview);
+        var model = preview == null ? null : new AdjustmentSummary(preview, analogAvailable: analogAvailable);
         foreach (var pair in values) {
             var selected = preview?.Fields.Contains(pair.Key) == true;
             pair.Value.Text = selected ? model!.ValueText(pair.Key, lookName) : "";

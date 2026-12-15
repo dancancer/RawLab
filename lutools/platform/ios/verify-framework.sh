@@ -25,9 +25,24 @@ for slice in ios-arm64 ios-arm64_x86_64-simulator; do
     done
     nm -gU "$binary" | grep -F '_sony2fuji_session_set_lens_correction' >/dev/null
     nm -gU "$binary" | grep -F '_sony2fuji_session_set_hdr_progress_callback' >/dev/null
-    for symbol in session_set_x3f_mode session_x3f_error x3f_available; do
+    for symbol in session_set_x3f_mode session_x3f_error x3f_available analog_available; do
         nm -gU "$binary" | grep -F "_sony2fuji_$symbol" >/dev/null
     done
+    if [ -n "${RAWLAB_ANALOG_EXPECTED:-}" ]; then
+        if [ "$RAWLAB_ANALOG_EXPECTED" = 1 ]; then
+            for asset in diffusion_catalog.roptics film_pack_v3.rfilm; do
+                test -s "$(dirname "$binary")/AnalogAssets/$asset" || {
+                    echo "FAIL: $slice is missing or empty Analog asset: $asset" >&2
+                    exit 1
+                }
+            done
+        else
+            if [ -e "$(dirname "$binary")/AnalogAssets" ]; then
+                echo "FAIL: $slice OSS framework must not contain AnalogAssets" >&2
+                exit 1
+            fi
+        fi
+    fi
     dependencies="$(otool -L "$binary")"
     if printf '%s\n' "$dependencies" | sed -n '/^[[:space:]]/p' | grep -Ev '(@rpath/sony2fuji.framework/sony2fuji|/usr/lib/|/System/Library/)' | grep .; then
         echo "FAIL: $slice has a non-system runtime dependency" >&2
@@ -38,11 +53,13 @@ for slice in ios-arm64 ios-arm64_x86_64-simulator; do
         RawLab-GPL-3.0.txt RawLab-Aliyun-RUM-Exception.txt RawLab-Licensing.md \
         LibRaw-X3F-BSD.txt X3F-Dependencies.txt x3f-rust/COPYRIGHT-library.html libjpeg-turbo/LICENSE.md libjpeg-turbo/README.ijg \
         libultrahdr/image_io-LICENSE libultrahdr/modp_b64-LICENSE libultrahdr/adobe-hdr-gain-map-NOTICE libspng-LICENSE.txt \
+        pugixml/LICENSE.md \
         OpenCV/SoftFloat-COPYING.txt OpenCV/mscr-chi_table_LICENSE.txt OpenCV/contrib-LICENSE OpenCV/guided-filter-LICENSE; do
         test -f "$(dirname "$binary")/Licenses/$notice"
     done
     cmp "$ROOT/../LICENSE-ALIYUN-RUM-EXCEPTION" "$(dirname "$binary")/Licenses/RawLab-Aliyun-RUM-Exception.txt"
     cmp "$ROOT/third_party/nlohmann/LICENSE.MIT" "$(dirname "$binary")/Licenses/nlohmann-JSON-MIT.txt"
+    cmp "$ROOT/third_party/pugixml/LICENSE.md" "$(dirname "$binary")/Licenses/pugixml/LICENSE.md"
     for name in README.md LICENSE.LGPL-2.1; do
         cmp "$ROOT/third_party/nikon_he/$name" "$(dirname "$binary")/Licenses/nikon-he/$name"
     done
@@ -52,6 +69,9 @@ for slice in ios-arm64 ios-arm64_x86_64-simulator; do
     for symbol in probe decode decode_with_session probe_camera_raw probe_camera_profile decode_camera_raw camera_ai_key decode_camera_raw_with_ai \
         probe_proraw decode_proraw export_proraw render export_jpeg export_jpeg_with_session export_heif_with_session export_sdr export_sdr_with_session export_stream export_tiled release_pair; do
         nm -gU "$binary" | grep -E " _sony2fuji_hdr_${symbol}$" >/dev/null
+    done
+    for symbol in inspect_file inspect_bytes convert_enhanced_profile_file convert_enhanced_profile_bytes; do
+        nm -gU "$binary" | grep -E " _sony2fuji_xmp_${symbol}$" >/dev/null
     done
     for header in sony2fuji_c.h sony2fuji_hdr.h; do
         cmp "$ROOT/include/sony2fuji/ffi/$header" "$(dirname "$binary")/Headers/$header"

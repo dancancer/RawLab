@@ -63,6 +63,7 @@ public sealed class InspectionSessionState
     public Guid? SelectedAnchorId { get; set; }
     public InspectionOverlayMode Overlay { get; private set; } = InspectionOverlayMode.None;
     public InspectionOverlayMode LastNonGrayOverlay { get; private set; } = InspectionOverlayMode.None;
+    public bool FocusPointOverlayEnabled { get; set; }
 
     public bool NeedsReference => MonitorEnabled || anchors.Count > 0;
     public bool CanPinMore => anchors.Count < InspectionAnchor.MaxCount;
@@ -119,6 +120,7 @@ public sealed class InspectionSessionState
         SelectedAnchorId = null;
         Overlay = InspectionOverlayMode.None;
         LastNonGrayOverlay = InspectionOverlayMode.None;
+        FocusPointOverlayEnabled = false;
     }
 
     public bool HandleEscape()
@@ -208,3 +210,74 @@ public static class GeometryCoordinateMapper
         GeometrySettings geometry) =>
         InspectionNative.SourceNormToOutputNorm(srcX, srcY, sourceWidth, sourceHeight, geometry);
 }
+
+public enum FocusPointStatus
+{
+    Unavailable,
+    Available,
+    ManualFocus,
+    NoAfMetadata,
+    UnsupportedFormat,
+    OutsideCrop,
+    NotRaw,
+}
+
+public static class FocusPointStatusExtensions
+{
+    public static string? UnavailableReasonKey(this FocusPointStatus status) => status switch
+    {
+        FocusPointStatus.Available => null,
+        FocusPointStatus.ManualFocus => "对焦点不可用：手动对焦",
+        FocusPointStatus.NoAfMetadata => "对焦点不可用：无对焦元数据",
+        FocusPointStatus.UnsupportedFormat => "对焦点不可用：暂不支持该机型的对焦点格式",
+        FocusPointStatus.OutsideCrop => "对焦点已位于裁切区域外",
+        FocusPointStatus.NotRaw => "仅 RAW 照片支持对焦点显示",
+        _ => "对焦点不可用",
+    };
+}
+
+public enum FocusPointSource
+{
+    None,
+    SonyFocusLocation,
+    SonyFlexibleSpot,
+    CanonAfInfo,
+    NikonAfInfo,
+    FujiFocusPixel,
+    OlympusAf,
+    PentaxRicohAf,
+    PanasonicAf,
+    ExifSubjectArea,
+}
+
+public enum FocusModeKind
+{
+    Unknown,
+    Auto,
+    Manual,
+}
+
+public readonly record struct FocusPointInfo(
+    bool Available = false,
+    FocusPointStatus Status = FocusPointStatus.Unavailable,
+    FocusPointSource Source = FocusPointSource.None,
+    FocusModeKind FocusMode = FocusModeKind.Unknown,
+    int OrientedSourceWidth = 0,
+    int OrientedSourceHeight = 0,
+    double NormX = 0.0,
+    double NormY = 0.0,
+    double NormWidth = 0.0,
+    double NormHeight = 0.0,
+    bool HasBox = false,
+    int ExifOrientation = 0,
+    int RawFlip = 0);
+
+public readonly record struct FocusPointProjection(
+    bool Visible = false,
+    bool HasBox = false,
+    double NormX = 0.0,
+    double NormY = 0.0,
+    double NormWidth = 0.0,
+    double NormHeight = 0.0,
+    int OutputWidth = 0,
+    int OutputHeight = 0);

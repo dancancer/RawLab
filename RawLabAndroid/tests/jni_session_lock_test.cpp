@@ -86,6 +86,14 @@ jint JNICALL Java_com_rawlab_android_editor_inspection_InspectionNative_nativeOv
     JNIEnv*, jclass, jint, jint, jint, jint);
 jboolean JNICALL Java_com_rawlab_android_editor_inspection_InspectionNative_nativeRenderOverlay(
     JNIEnv*, jclass, jobject, jobject, jint);
+jdoubleArray JNICALL Java_com_rawlab_android_editor_inspection_InspectionNative_nativeInspectRawFocusPoint(
+    JNIEnv*, jclass, jstring);
+jdoubleArray JNICALL Java_com_rawlab_android_editor_inspection_InspectionNative_nativeProjectFocusPoint(
+    JNIEnv*, jclass, jboolean, jint, jint, jint, jint, jint, jdouble, jdouble, jdouble, jdouble, jboolean, jint, jint,
+    jfloat, jfloat, jfloat, jfloat, jint, jboolean, jboolean, jfloat, jfloat, jfloat);
+jdoubleArray JNICALL Java_com_rawlab_android_editor_inspection_InspectionNative_nativeSessionProjectFocusPoint(
+    JNIEnv*, jclass, jlong, jstring, jboolean, jint, jint, jint, jint, jint, jdouble, jdouble, jdouble, jdouble, jboolean, jint, jint,
+    jfloat, jfloat, jfloat, jfloat, jint, jboolean, jboolean, jfloat, jfloat, jfloat);
 jboolean JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeSupportsFastFullResGpu(
     JNIEnv*, jobject, jlong, jint, jint, jint, jint, jstring, jstring);
 jboolean JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeSupportsHardwareBufferDisplay(
@@ -923,6 +931,11 @@ std::string gCapturedFastGpuEditJson;
 bool gCapturedFastGpuEditJsonPresent = false;
 int32_t gMockFastGpuSupported = 1;
 sony2fuji_status gMockFastGpuStatus = SONY2FUJI_STATUS_OK;
+sony2fuji_status gMockInspectFocusStatus = SONY2FUJI_STATUS_OK;
+sony2fuji_focus_point_info gMockFocusPointInfo{};
+std::string gCapturedFocusInspectPath;
+std::string gCapturedFocusProjectPath;
+sony2fuji_session* gCapturedFocusProjectSession = nullptr;
 
 void unblockAllWaitersForCleanup() {
     std::lock_guard<std::mutex> lock(gCoreMutex);
@@ -1031,6 +1044,11 @@ void resetMocks() {
     gCapturedFastGpuEditJsonPresent = false;
     gMockFastGpuSupported = 1;
     gMockFastGpuStatus = SONY2FUJI_STATUS_OK;
+    gMockInspectFocusStatus = SONY2FUJI_STATUS_OK;
+    gMockFocusPointInfo = {};
+    gCapturedFocusInspectPath.clear();
+    gCapturedFocusProjectPath.clear();
+    gCapturedFocusProjectSession = nullptr;
 }
 
 class SessionCallScope {
@@ -1192,6 +1210,21 @@ sony2fuji_status sony2fuji_session_set_perspective(sony2fuji_session* s, const s
 sony2fuji_status sony2fuji_session_get_geometry_size(const sony2fuji_session* s, uint32_t* w, uint32_t* h) {
     SessionCallScope scope(const_cast<sony2fuji_session*>(s));
     *w = 64; *h = 64;
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_session_get_raw_source_info(
+    const sony2fuji_session* s, sony2fuji_raw_source_info_v1* out_info
+) {
+    if (!out_info ||
+        out_info->version != SONY2FUJI_RAW_SOURCE_INFO_VERSION ||
+        out_info->struct_size != sizeof(*out_info)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    SessionCallScope scope(const_cast<sony2fuji_session*>(s));
+    out_info->cfa_kind = SONY2FUJI_RAW_CFA_BAYER;
+    out_info->capabilities = SONY2FUJI_RAW_CAP_NOISE_REDUCTION |
+                             SONY2FUJI_RAW_CAP_CAPTURE_SHARPENING |
+                             SONY2FUJI_RAW_CAP_DUAL_DEMOSAIC;
     return SONY2FUJI_STATUS_OK;
 }
 sony2fuji_status sony2fuji_session_inspect_lens_v2(sony2fuji_session* s, const char*, sony2fuji_lens_report_v2* r,
@@ -1517,6 +1550,78 @@ sony2fuji_status sony2fuji_hsl_probe_sample(const sony2fuji_hsl_probe*, const so
     sony2fuji_hsl_probe_result* out) {
     std::memset(out, 0, sizeof(*out));
     return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_inspect_raw_focus_point(const char* input_path, sony2fuji_focus_point_info* out_info) {
+    if (!out_info || out_info->version != SONY2FUJI_FOCUS_POINT_INFO_VERSION ||
+        out_info->struct_size != sizeof(*out_info) || out_info->reserved0 != 0 ||
+        !input_path || !*input_path) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    {
+        std::lock_guard<std::mutex> lock(gCoreMutex);
+        gCapturedFocusInspectPath = input_path;
+    }
+    if (gMockInspectFocusStatus != SONY2FUJI_STATUS_OK) return gMockInspectFocusStatus;
+    *out_info = gMockFocusPointInfo;
+    out_info->version = SONY2FUJI_FOCUS_POINT_INFO_VERSION;
+    out_info->struct_size = sizeof(*out_info);
+    out_info->reserved0 = 0;
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_project_focus_point(
+    const sony2fuji_focus_point_info* info,
+    const sony2fuji_geometry_config* geometry,
+    const sony2fuji_perspective_config*,
+    sony2fuji_focus_point_projection* out_projection) {
+    if (!info || !out_projection ||
+        info->version != SONY2FUJI_FOCUS_POINT_INFO_VERSION ||
+        info->struct_size != sizeof(*info) ||
+        out_projection->version != SONY2FUJI_FOCUS_POINT_PROJECTION_VERSION ||
+        out_projection->struct_size != sizeof(*out_projection) ||
+        out_projection->reserved0 != 0 || out_projection->reserved1 != 0) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    std::memset(out_projection, 0, sizeof(*out_projection));
+    out_projection->version = SONY2FUJI_FOCUS_POINT_PROJECTION_VERSION;
+    out_projection->struct_size = sizeof(*out_projection);
+    out_projection->output_width = info->oriented_source_width;
+    out_projection->output_height = info->oriented_source_height;
+    if (!info->available) {
+        out_projection->visible = 0;
+        return SONY2FUJI_STATUS_OK;
+    }
+    const double cx = geometry ? geometry->crop_x : 0.0;
+    const double cy = geometry ? geometry->crop_y : 0.0;
+    const double cw = geometry ? geometry->crop_width : 1.0;
+    const double ch = geometry ? geometry->crop_height : 1.0;
+    const bool inside = cw > 0.0 && ch > 0.0 &&
+        info->norm_x >= cx && info->norm_x <= cx + cw &&
+        info->norm_y >= cy && info->norm_y <= cy + ch;
+    out_projection->visible = inside ? 1 : 0;
+    if (inside) {
+        out_projection->norm_x = (info->norm_x - cx) / cw;
+        out_projection->norm_y = (info->norm_y - cy) / ch;
+        out_projection->has_box = info->has_box;
+        out_projection->norm_width = info->has_box ? (info->norm_width / cw) : 0.0;
+        out_projection->norm_height = info->has_box ? (info->norm_height / ch) : 0.0;
+    }
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_session_project_focus_point(
+    sony2fuji_session* session,
+    const char* input_path,
+    const sony2fuji_focus_point_info* info,
+    const sony2fuji_geometry_config* geometry,
+    const sony2fuji_perspective_config* perspective,
+    sony2fuji_focus_point_projection* out_projection) {
+    std::optional<SessionCallScope> scope;
+    if (session != nullptr) scope.emplace(session);
+    {
+        std::lock_guard<std::mutex> lock(gCoreMutex);
+        gCapturedFocusProjectSession = session;
+        gCapturedFocusProjectPath = input_path ? input_path : "";
+    }
+    return sony2fuji_project_focus_point(info, geometry, perspective, out_projection);
 }
 
 // HDR C API mocks
@@ -3263,6 +3368,103 @@ void testInspectionJniRoundTripAndPaddedBitmapHooks() {
     std::cout << "PASS: testInspectionJniRoundTripAndPaddedBitmapHooks" << std::endl;
 }
 
+void testFocusPointJniRoundTripAndSessionGuard() {
+    resetMocks();
+    LocalEnv env;
+
+    // 1. Inspect available AF point
+    gMockFocusPointInfo = {};
+    gMockFocusPointInfo.available = 1;
+    gMockFocusPointInfo.status = SONY2FUJI_FOCUS_POINT_AVAILABLE;
+    gMockFocusPointInfo.source = SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION;
+    gMockFocusPointInfo.focus_mode = SONY2FUJI_FOCUS_MODE_AUTO;
+    gMockFocusPointInfo.oriented_source_width = 7008;
+    gMockFocusPointInfo.oriented_source_height = 4672;
+    gMockFocusPointInfo.norm_x = 0.4;
+    gMockFocusPointInfo.norm_y = 0.6;
+    gMockFocusPointInfo.norm_width = 0.05;
+    gMockFocusPointInfo.norm_height = 0.08;
+    gMockFocusPointInfo.has_box = 1;
+    gMockFocusPointInfo.exif_orientation = 1;
+    gMockFocusPointInfo.raw_flip = 0;
+
+    jdoubleArray inspected = Java_com_rawlab_android_editor_inspection_InspectionNative_nativeInspectRawFocusPoint(
+        env.ptr(), nullptr, makeJString("/tmp/test.arw"));
+    auto ex = consumeException();
+    require(inspected != nullptr && !ex.active && asFake(inspected)->doubles.size() == 13,
+        "nativeInspectRawFocusPoint returns 13-double array");
+    const auto& d = asFake(inspected)->doubles;
+    require(d[0] == 1.0 && d[1] == SONY2FUJI_FOCUS_POINT_AVAILABLE &&
+            d[2] == SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION && d[3] == SONY2FUJI_FOCUS_MODE_AUTO &&
+            d[4] == 7008.0 && d[5] == 4672.0 &&
+            std::abs(d[6] - 0.4) < 1e-9 && std::abs(d[7] - 0.6) < 1e-9 &&
+            d[10] == 1.0 && d[11] == 1.0 && d[12] == 0.0,
+        "nativeInspectRawFocusPoint marshalled all fields");
+    require(gCapturedFocusInspectPath == "/tmp/test.arw", "nativeInspectRawFocusPoint forwarded path");
+
+    // Empty path returns null without throwing
+    jdoubleArray emptyInspect = Java_com_rawlab_android_editor_inspection_InspectionNative_nativeInspectRawFocusPoint(
+        env.ptr(), nullptr, makeJString(""));
+    ex = consumeException();
+    require(emptyInspect == nullptr && !ex.active, "Empty path returns null");
+
+    // 2. Stateless project focus point (inside crop & outside crop)
+    jdoubleArray projIn = Java_com_rawlab_android_editor_inspection_InspectionNative_nativeProjectFocusPoint(
+        env.ptr(), nullptr,
+        JNI_TRUE, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION, SONY2FUJI_FOCUS_MODE_AUTO,
+        7008, 4672, 0.4, 0.6, 0.05, 0.08, JNI_TRUE, 1, 0,
+        0.2f, 0.2f, 0.5f, 0.5f, 0, JNI_FALSE, JNI_FALSE, 0.0f, 0.0f, 0.0f);
+    require(projIn != nullptr && asFake(projIn)->doubles.size() == 8, "nativeProjectFocusPoint succeeds");
+    const auto& p = asFake(projIn)->doubles;
+    require(p[0] == 1.0 && p[1] == 1.0 &&
+            std::abs(p[2] - 0.4) < 1e-6 && std::abs(p[3] - 0.8) < 1e-6 &&
+            p[6] == 7008.0 && p[7] == 4672.0,
+        "nativeProjectFocusPoint mapped crop coordinates");
+
+    jdoubleArray projOut = Java_com_rawlab_android_editor_inspection_InspectionNative_nativeProjectFocusPoint(
+        env.ptr(), nullptr,
+        JNI_TRUE, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION, SONY2FUJI_FOCUS_MODE_AUTO,
+        7008, 4672, 0.1, 0.1, 0.05, 0.08, JNI_TRUE, 1, 0,
+        0.2f, 0.2f, 0.5f, 0.5f, 0, JNI_FALSE, JNI_FALSE, 0.0f, 0.0f, 0.0f);
+    require(projOut != nullptr && asFake(projOut)->doubles[0] == 0.0,
+        "nativeProjectFocusPoint reports visible=0 when outside crop");
+
+    // 3. Session project focus point (0L -> null session, active session -> SessionCallScope, destroyed -> throws)
+    jdoubleArray sessNull = Java_com_rawlab_android_editor_inspection_InspectionNative_nativeSessionProjectFocusPoint(
+        env.ptr(), nullptr, 0L, nullptr,
+        JNI_TRUE, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION, SONY2FUJI_FOCUS_MODE_AUTO,
+        7008, 4672, 0.5, 0.5, 0.0, 0.0, JNI_FALSE, 1, 0,
+        0.0f, 0.0f, 1.0f, 1.0f, 0, JNI_FALSE, JNI_FALSE, 0.0f, 0.0f, 0.0f);
+    ex = consumeException();
+    require(sessNull != nullptr && !ex.active && gCapturedFocusProjectSession == nullptr &&
+            asFake(sessNull)->doubles[0] == 1.0,
+        "nativeSessionProjectFocusPoint handles sessionId=0L");
+
+    const jlong s = Java_com_rawlab_android_engine_NativeProcessor_nativeCreate(env.ptr(), nullptr, 0);
+    require(s > 0 && !consumeException().active, "Create session for focus point projection");
+    jdoubleArray sessActive = Java_com_rawlab_android_editor_inspection_InspectionNative_nativeSessionProjectFocusPoint(
+        env.ptr(), nullptr, s, makeJString("/tmp/test.arw"),
+        JNI_TRUE, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION, SONY2FUJI_FOCUS_MODE_AUTO,
+        7008, 4672, 0.5, 0.5, 0.0, 0.0, JNI_FALSE, 1, 0,
+        0.0f, 0.0f, 1.0f, 1.0f, 0, JNI_FALSE, JNI_FALSE, 0.0f, 0.0f, 0.0f);
+    ex = consumeException();
+    require(sessActive != nullptr && !ex.active && gCapturedFocusProjectSession != nullptr &&
+            gCapturedFocusProjectPath == "/tmp/test.arw",
+        "nativeSessionProjectFocusPoint forwards active session and path");
+
+    Java_com_rawlab_android_engine_NativeProcessor_nativeDestroy(env.ptr(), nullptr, s);
+    jdoubleArray sessClosed = Java_com_rawlab_android_editor_inspection_InspectionNative_nativeSessionProjectFocusPoint(
+        env.ptr(), nullptr, s, makeJString("/tmp/test.arw"),
+        JNI_TRUE, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION, SONY2FUJI_FOCUS_MODE_AUTO,
+        7008, 4672, 0.5, 0.5, 0.0, 0.0, JNI_FALSE, 1, 0,
+        0.0f, 0.0f, 1.0f, 1.0f, 0, JNI_FALSE, JNI_FALSE, 0.0f, 0.0f, 0.0f);
+    ex = consumeException();
+    require(sessClosed == nullptr && ex.active && ex.className == "java/lang/IllegalArgumentException",
+        "nativeSessionProjectFocusPoint rejects destroyed session via SessionGuard");
+
+    std::cout << "PASS: testFocusPointJniRoundTripAndSessionGuard" << std::endl;
+}
+
 void testViewportJniRoundTripAndSessionGuard() {
     resetMocks();
     LocalEnv env;
@@ -3645,6 +3847,7 @@ int main() {
         {"testHdrV9GradingV2AndWbProbe", testHdrV9GradingV2AndWbProbe},
         {"testNativeProcessRoiClearsViewportRoiForSubsequentProcess", testNativeProcessRoiClearsViewportRoiForSubsequentProcess},
         {"testInspectionJniRoundTripAndPaddedBitmapHooks", testInspectionJniRoundTripAndPaddedBitmapHooks},
+        {"testFocusPointJniRoundTripAndSessionGuard", testFocusPointJniRoundTripAndSessionGuard},
         {"testViewportJniRoundTripAndSessionGuard", testViewportJniRoundTripAndSessionGuard},
         {"testSharpenMaskPreviewJniRoundTrip", testSharpenMaskPreviewJniRoundTrip},
         {"testHdrDisplayDirectBitmapAndRetain", testHdrDisplayDirectBitmapAndRetain},

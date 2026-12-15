@@ -166,7 +166,7 @@ bool pointColorPreviewSwatch(
     return true;
 }
 
-RGB applyPointColorPixel(const RGB& pixel, const PointColorOptions& options) {
+RGB applyPointColorPixel(const RGB& pixel, const PointColorOptions& options, bool unbounded) {
     if (!options.active()) return pixel;
 
     float h = 0.0f;
@@ -200,15 +200,21 @@ RGB applyPointColorPixel(const RGB& pixel, const PointColorOptions& options) {
     if (!modified) return pixel;
     float rgb[3]{};
     pointColorHsbToRgb(h, s, l, rgb);
+    if (unbounded) {
+        const float resR = pixel.r - std::clamp(pixel.r, 0.0f, 1.0f);
+        const float resG = pixel.g - std::clamp(pixel.g, 0.0f, 1.0f);
+        const float resB = pixel.b - std::clamp(pixel.b, 0.0f, 1.0f);
+        return RGB(rgb[0] + resR, rgb[1] + resG, rgb[2] + resB);
+    }
     return RGB(rgb[0], rgb[1], rgb[2]);
 }
 
-void applyPointColor(ImageData& image, const PointColorOptions& options) {
+void applyPointColor(ImageData& image, const PointColorOptions& options, bool unbounded) {
     if (!options.valid() || !options.active()) return;
 
     parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
         for (size_t i = first; i < last; ++i) {
-            image.pixels[i] = applyPointColorPixel(image.pixels[i], options);
+            image.pixels[i] = applyPointColorPixel(image.pixels[i], options, unbounded);
         }
     });
 }

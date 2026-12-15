@@ -1332,6 +1332,25 @@ class WorkflowContractTests(unittest.TestCase):
                                 "RAWLAB_CI_NATIVE": native, "RAWLAB_ARCH": arch, "RAWLAB_CI_CHECKS": checks})
             return calls.read_text().splitlines()
 
+    def test_offline_gles_shader_validator_runs_only_on_arm64(self):
+        steps = self.workflow["jobs"]["macos"]["steps"]
+        glslang = next(s for s in steps if s.get("name") == "Install offline GLES shader validator")
+        self.assertIn("HOMEBREW_NO_AUTO_UPDATE=1", glslang["run"])
+        for checks in ("models", "build", "native", "full"):
+            outputs = {
+                "checks": checks,
+                "models": "true" if checks in ("models", "full") else "false",
+                "build": "true" if checks in ("build", "native", "full") else "false",
+                "native": "true" if checks in ("native", "full") else "false",
+                "cold": "false",
+            }
+            rows = macos_matrix("models", core_ctest=True) if checks == "models" else macos_matrix(checks)
+            for row in rows:
+                with self.subTest(checks=checks, arch=row["arch"], suite=row["suite"]):
+                    ctx = {"_success": True, "needs": {"changes": {"outputs": outputs}}, "matrix": row}
+                    expected = row["arch"] == "arm64" and (checks in ("native", "full") or row["suite"] == "ctest")
+                    self.assertEqual(self._runs(glslang, ctx), expected)
+
     def test_ctest_row_builds_only_the_core_and_runs_the_whole_label_set(self):
         calls = self._run_mac_build("ctest", "false")
         self.assertIn("env RAWLAB_CORE_ONLY=1 bash RawLabMac/build.sh", calls)

@@ -43,6 +43,7 @@ final class AdjustmentTransferSummaryTests: XCTestCase {
         for field in AdjustmentTransferField.legacyFields {
             switch field {
             case .look: values[field] = .object(["kind": .string("neutral"), "id": .null])
+            case .opticalDiffusion, .filmEmulsion: values[field] = .null
             case .exposureMode: values[field] = .string("scene")
             case .whiteBalanceMode: values[field] = .string("camera")
             case .temperature, .tint, .lensProfile: values[field] = .null

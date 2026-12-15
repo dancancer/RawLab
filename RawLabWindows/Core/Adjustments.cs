@@ -163,7 +163,23 @@ public sealed class Adjustments
     internal const int CurrentProRAWDecodeVersion = 2;
     private double[] values = [1,0,6500,0,1,0,0,0,1,0];
     private GeometrySettings geometry = new();
-    public ProcessingIdentity Processing { get; set; } = ProcessingIdentity.Current;
+    private ProcessingIdentity processing = ProcessingIdentity.Current;
+    public ProcessingIdentity Processing
+    {
+        get => processing;
+        set
+        {
+            var next = value ?? ProcessingIdentity.Current;
+            if (next.Version != 4)
+            {
+                RawDetail = true;
+                InputProfile = null;
+            }
+            processing = next;
+        }
+    }
+    public bool RawDetail { get; set; } = true;
+    public CameraInputProfileSettings? InputProfile { get; set; }
     public X3fMode X3fMode { get; set; } = X3fMode.Normal;
     public HDRSettings? HDR { get; set; }
     // Null keeps ordinary camera RAW and gain-map records on their existing
@@ -184,6 +200,17 @@ public sealed class Adjustments
             aiDenoiseStrength = Math.Clamp(value, 0.0, 100.0);
         }
     }
+    private string aiDenoiseMode = "fast";
+    public string AIDenoiseMode
+    {
+        get => aiDenoiseMode;
+        set
+        {
+            if (string.IsNullOrEmpty(value) || value == "fast") { aiDenoiseMode = "fast"; return; }
+            if (value == "quality") { aiDenoiseMode = "quality"; return; }
+            throw new ArgumentOutOfRangeException(nameof(value));
+        }
+    }
     internal bool HDRCameraAIEnabled { get; set; }
     internal bool ActiveAIDenoise
     {
@@ -196,6 +223,8 @@ public sealed class Adjustments
     }
     public PhotoEffectsSettings Effects { get; set; } = new();
     public ColorGradingSettings ColorGrading { get; set; } = new();
+    public string? OpticalDiffusionJson { get; set; }
+    public string? FilmEmulsionJson { get; set; }
     internal HslSettings EditingHsl
     {
         get => IsHDREditing ? HDR!.ColorSettings.Hsl : Hsl;
@@ -353,8 +382,12 @@ public sealed class Adjustments
         return new((double[])values.Clone(), ExposureMode, CameraWhiteBalance, AsShot?.Temperature, AsShot?.Tint,
         Denoise, Effects, DisplayChromaDenoise, Hsl, MasterRecipeID, Lens, geometry) {
         SettingsVersion = AdjustmentSnapshot.CurrentSettingsVersion,
-        Processing = ProcessingIdentity.Require(Processing), X3fMode = X3fMode, AIDenoiseEnabled = AIDenoiseEnabled,
+        Processing = ProcessingIdentity.Require(Processing),
+        RawDetail = Processing.Version == 4 && !RawDetail ? false : null,
+        InputProfile = Processing.Version == 4 && InputProfile is { IsValid: true } ip ? ip : null,
+        X3fMode = X3fMode, AIDenoiseEnabled = AIDenoiseEnabled,
         AIDenoiseBlend = AIDenoiseStrength == 100.0 ? null : AIDenoiseStrength,
+        AIDenoiseMode = AIDenoiseMode == "fast" ? null : AIDenoiseMode,
         MasterRecipeSettingsVersion = MasterRecipeSettingsVersion,
         HDR = HDR, HDRCameraAIEnabled = HDRCameraAIEnabled,
         ProRAWDecodeVersion = ProRAWDecodeVersion,
@@ -368,9 +401,28 @@ public sealed class Adjustments
         BwMixer = BwMixer.IsDefault ? null : BwMixer,
         SharpenV2 = SharpenV2.IsDefault ? null : SharpenV2,
         FilmOptics = FilmOptics.IsDefault ? null : FilmOptics,
+        OpticalDiffusion = ParseOptionalJsonObject(OpticalDiffusionJson),
+        FilmEmulsion = ParseOptionalJsonObject(FilmEmulsionJson),
         LocalMasks = LocalMasks.NormalizedOrNull(),
         SpotHeal = SpotHeal.NormalizedOrNull()
         };
+    }
+
+    private static JsonElement? ParseOptionalJsonObject(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        using var doc = JsonDocument.Parse(raw);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            throw new System.IO.InvalidDataException("Invalid Analog JSON object");
+        return doc.RootElement.Clone();
+    }
+    private static string? NormalizeOptionalJsonObject(JsonElement? element)
+    {
+        if (!element.HasValue || element.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            return null;
+        if (element.Value.ValueKind != JsonValueKind.Object)
+            throw new System.IO.InvalidDataException("Invalid Analog JSON object");
+        return JsonSerializer.Serialize(element.Value);
     }
     public static Adjustments FromSnapshot(AdjustmentSnapshot snapshot)
     {
@@ -448,12 +500,20 @@ public sealed class Adjustments
             throw new System.IO.InvalidDataException("调整记录中的显示色彩降噪模式无效，原有文件未被覆盖。");
         if (!double.IsFinite(snapshot.AIDenoiseStrength) || snapshot.AIDenoiseStrength is < 0 or > 100)
             throw new System.IO.InvalidDataException(Loc.Text("调整记录无效，原有文件未被覆盖。"));
+        if (snapshot.AIDenoiseMode != null && snapshot.AIDenoiseMode != "fast" && snapshot.AIDenoiseMode != "quality")
+            throw new System.IO.InvalidDataException(Loc.Text("调整记录无效，原有文件未被覆盖。"));
+        var processing = ProcessingIdentity.Require(snapshot.Processing);
+        if (snapshot.InputProfile != null)
+            snapshot.InputProfile.Validate();
         var result = new Adjustments {
-            Processing = ProcessingIdentity.Require(snapshot.Processing),
+            Processing = processing,
+            RawDetail = processing.Version == 4 ? (snapshot.RawDetail ?? true) : true,
+            InputProfile = processing.Version == 4 ? snapshot.InputProfile : null,
             X3fMode = snapshot.X3fMode,
             Denoise = denoise,
             AIDenoiseEnabled = snapshot.AIDenoiseEnabled,
             AIDenoiseStrength = snapshot.AIDenoiseStrength,
+            AIDenoiseMode = snapshot.AIDenoiseMode ?? "fast",
             HDRCameraAIEnabled = snapshot.HDRCameraAIEnabled,
             Effects = effects,
             ToneControls = tone,
@@ -466,6 +526,8 @@ public sealed class Adjustments
             BwMixer = bwMixer,
             SharpenV2 = sharpenV2,
             FilmOptics = filmOptics,
+            OpticalDiffusionJson = NormalizeOptionalJsonObject(snapshot.OpticalDiffusion),
+            FilmEmulsionJson = NormalizeOptionalJsonObject(snapshot.FilmEmulsion),
             LocalMasks = localMasks,
             SpotHeal = spotHeal,
             Hsl = snapshot.Hsl ?? new HslSettings(),
@@ -651,7 +713,7 @@ public sealed class Adjustments
         if (group == "输入") { ExposureMode = 1; ResetWhiteBalance(); }
         if (group == "色彩") { ColorGrading = new(); Hsl = new(); ToneControls = ToneControls with { Vibrance = 0 }; Calibration = new(); PointColor = new(); SelectiveColor = new(); BwMixer = new(); }
         if (group == "明暗") { Curve = new(); ToneControls = ToneControls with { BlackPoint = 0, WhitePoint = 0 }; }
-        if (group == "细节") { ActiveAIDenoise = false; AIDenoiseStrength = 100.0; Denoise = new(); DisplayChromaDenoise = 0; SharpenV2 = new(); }
+        if (group == "细节") { ActiveAIDenoise = false; AIDenoiseStrength = 100.0; AIDenoiseMode = "fast"; Denoise = new(); DisplayChromaDenoise = 0; SharpenV2 = new(); }
         if (group == "效果") { Effects = new(); Atmosphere = new(); FilmOptics = new(); }
         if (group == "局部") { LocalMasks = new(); SpotHeal = new(); }
         if (group == "镜头") Lens = new();

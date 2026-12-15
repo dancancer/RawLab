@@ -20,9 +20,12 @@ def validate_settings(settings):
         raise ValueError(f"Unknown nonzero saved adjustments: {settings.unknown_adjustments}")
     if settings.sharpness != 0:
         raise ValueError("Nonzero saved sharpness is not implemented")
-    for name in ("contrast", "shadow", "highlight", "saturation"):
-        if abs(getattr(settings, name)) > .500001:
+    for name in ("contrast", "shadow", "saturation"):
+        value = getattr(settings, name)
+        if not np.isfinite(value) or abs(value) > .500001:
             raise ValueError(f"Saved {name} is outside the calibrated range")
+    if not np.isfinite(settings.highlight) or abs(settings.highlight) > 2.000001:
+        raise ValueError("Saved highlight is outside the supported Classic shoulder range")
     if not -.500001 <= settings.fill_light <= .600001:
         raise ValueError("Saved Fill Light is outside the experimental range")
 

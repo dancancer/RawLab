@@ -73,8 +73,8 @@ internal object CanonicalStateCodec {
         "photoEffects", "effects", "lensCorrection", "lens", "geometry", "processing",
         "toneCurveConfig", "curve", "colorGrading", "atmosphere", "cameraCalibration",
         "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics",
-        "localMasks", "spotHeal",
-        "hdr", "proRAWDecodeVersion", "sdrSnapshot",
+        "opticalDiffusion", "filmEmulsion", "localMasks", "spotHeal",
+        "hdr", "proRAWDecodeVersion", "sdrSnapshot", "rawDetail", "inputProfile",
     )
 
     private val allowedTier1ExtensionKeys: Map<String, Set<String>> = mapOf(
@@ -174,11 +174,15 @@ internal object CanonicalStateCodec {
         if (v3Settings.has("bwMixer")) canonicalSettings.put("bwMixer", v3Settings.getJSONObject("bwMixer"))
         if (v3Settings.has("sharpenV2")) canonicalSettings.put("sharpenV2", v3Settings.getJSONObject("sharpenV2"))
         if (v3Settings.has("filmOptics")) canonicalSettings.put("filmOptics", v3Settings.getJSONObject("filmOptics"))
+        if (v3Settings.has("opticalDiffusion")) canonicalSettings.put("opticalDiffusion", v3Settings.getJSONObject("opticalDiffusion"))
+        if (v3Settings.has("filmEmulsion")) canonicalSettings.put("filmEmulsion", v3Settings.getJSONObject("filmEmulsion"))
         if (v3Settings.has("localMasks")) canonicalSettings.put("localMasks", v3Settings.getJSONObject("localMasks"))
         if (v3Settings.has("spotHeal")) canonicalSettings.put("spotHeal", v3Settings.getJSONObject("spotHeal"))
         if (v3Settings.has("hdr")) canonicalSettings.put("hdr", v3Settings.getJSONObject("hdr"))
         if (v3Settings.has("sdrSnapshot")) canonicalSettings.put("sdrSnapshot", v3Settings.get("sdrSnapshot"))
         if (v3Settings.has("proRAWDecodeVersion")) canonicalSettings.put("proRAWDecodeVersion", v3Settings.get("proRAWDecodeVersion"))
+        if (v3Settings.has("rawDetail")) canonicalSettings.put("rawDetail", v3Settings.getBoolean("rawDetail"))
+        if (v3Settings.has("inputProfile")) canonicalSettings.put("inputProfile", v3Settings.getJSONObject("inputProfile"))
 
         val stateObj = JSONObject()
             .put("filmID", filmId)

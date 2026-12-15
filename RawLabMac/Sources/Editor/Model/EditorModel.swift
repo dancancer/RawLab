@@ -22,6 +22,12 @@ final class EditorModel {
         var clippingOverlayEnabled = false
         var fullResolution = false
         var previewOutdated = false
+        var referenceFrame: RenderedImage?
+        var referenceSource: ReferenceSourceKind?
+        var referenceLoading = false
+        var referenceError: String?
+        var referenceGeometrySettings: GeometrySettings?
+        var referenceSourceSize: CGSize?
     }
 
     @Observable
@@ -121,6 +127,19 @@ final class EditorModel {
         var resetBlockedMessage: String?
         var quickPresetsVisible = false
         var quickPresetState = QuickPresetState.idle
+        var editSnapshots: [EditSnapshotEntry] = []
+        var quarantinedEditSnapshots: [QuarantinedEditSnapshot] = []
+        var snapshotLoadError: String?
+        var snapshotActionError: String?
+        var cachedFocusPointInfo: FocusPointInfo?
+        var cachedFocusPointSourceRevision: UUID?
+        var focusPointLoading = false
+        var dngEmbeddedProfiles: [DngEmbeddedProfileEntry] = []
+        var importedInputProfiles: [StoredCameraInputProfileRecord] = []
+        var inputProfileError: String?
+        var inputProfileMissing = false
+        var inputProfileCatalogRevision: UUID?
+        var pendingXmpPresetImport: XmpPresetImportDraft?
     }
 
     @Observable
@@ -135,6 +154,8 @@ final class EditorModel {
         var collectionError: String?
         var exportLongEdge: Int?
         var exportOutputSharpening: OutputSharpening = .off
+        var exportTiffCompression: TiffCompression = .deflate
+        var exportColorSpace: ExportColorSpace = .sRGB
     }
 
     @Observable
@@ -182,6 +203,9 @@ final class EditorModel {
     @ObservationIgnored let viewportTileEngine = MacViewportTileEngine()
     @ObservationIgnored var activeDetailRequest: PhotoDetailRequest?
     @ObservationIgnored var openingPreviewTask: Task<Void, Never>?
+    @ObservationIgnored var referenceRenderGeneration = UUID()
+    @ObservationIgnored var referenceEngine: RenderEngine?
+    let referenceQueue = DispatchQueue(label: "rawlab.reference.render", qos: .userInitiated)
     enum AIDenoiseState: Equatable {
         case idle, running(Int, UInt64, UInt64), ready, cancelled, failed(String)
         var isRunning: Bool { if case .running = self { return true }; return false }
@@ -202,6 +226,7 @@ final class EditorModel {
         let x3fMode: X3fMode
         let whiteBalance: [Float]
         let lens: LensCorrectionSettings
+        let mode: AIDenoiseMode
         init(_ file: URL, settings: Adjustments) throws {
             source = try RawWhiteBalanceCacheKey(file)
             isHDR = settings.isHDREditing
@@ -209,6 +234,7 @@ final class EditorModel {
             x3fMode = settings.x3fMode
             whiteBalance = settings.aiWhiteBalanceSignature
             lens = settings.lensSettings
+            mode = settings.aiDenoiseMode
         }
     }
     enum ResetBlockedReason: Equatable {
@@ -380,6 +406,9 @@ final class EditorModel {
         get { documentState.resetBlockedMessage }
         set { documentState.resetBlockedMessage = newValue }
     }
+    var showingAnalogLicenseSheet = false
+    var analogLicensePromptMessage: String?
+    var analogLicenseVersion = 0
     @ObservationIgnored var resetReturnTool: EditorAdjustmentTool?
     @ObservationIgnored var resetReturnGeometryTab: MacGeometryTab?
     @ObservationIgnored var resetSource: URL?
@@ -430,6 +459,231 @@ final class EditorModel {
         var next = settings
         // 一次提交显影身份和兼容设置，保存与预览始终使用同一候选状态。
         next.selectX3fMode(mode)
+        settings = next
+    }
+    // 运行时解码源能力（不落盘）：仅在核心报告支持捕获锐化（Bayer / X-Trans）时显示 RAW 细节优化开关。
+    var rawSourceSupportsDetail: Bool? = nil
+
+    var showsProcessingVersionPicker: Bool {
+        !settings.isHDREditing || sourceIsBayerHDR
+    }
+
+    private var effectiveRawSourceSupportsDetail: Bool {
+        if settings.isHDREditing {
+            return sourceIsBayerHDR && (rawHDRSource?.supportsRawDetail ?? (rawSourceSupportsDetail ?? false))
+        }
+        return rawSourceSupportsDetail ?? false
+    }
+
+    // 显示与可用规则与 iOS 共用 EditorAdjustmentRules，Mac 只补充自己的来源判断和几何草稿锁。
+    var showsRawDetailToggle: Bool {
+        EditorAdjustmentRules.showsRawDetailToggle(isRawSource: file != nil && !RenderEngine.isRasterInput(file),
+            isX3fSource: RenderEngine.isX3fInput(file), settings: settings,
+            sourceSupportsRawDetail: effectiveRawSourceSupportsDetail,
+            isCameraRawHDR: sourceIsBayerHDR)
+    }
+    var canToggleRawDetail: Bool {
+        EditorAdjustmentRules.canToggleRawDetail(isRawSource: file != nil && !RenderEngine.isRasterInput(file),
+            isX3fSource: RenderEngine.isX3fInput(file), settings: settings, locked: geometryDraft != nil,
+            sourceSupportsRawDetail: effectiveRawSourceSupportsDetail,
+            isCameraRawHDR: sourceIsBayerHDR)
+    }
+    func setRawDetail(_ on: Bool) {
+        guard canToggleRawDetail, settings.rawDetail != on else { return }
+        // 与 X3F 显影一样整体提交，撤销历史与保存走同一条设置路径。
+        var next = settings
+        next.rawDetail = on
+        settings = next
+    }
+
+    var dngEmbeddedProfiles: [DngEmbeddedProfileEntry] {
+        get { documentState.dngEmbeddedProfiles }
+        set { documentState.dngEmbeddedProfiles = newValue }
+    }
+    var importedInputProfiles: [StoredCameraInputProfileRecord] {
+        get { documentState.importedInputProfiles }
+        set { documentState.importedInputProfiles = newValue }
+    }
+    var inputProfileError: String? {
+        get { documentState.inputProfileError }
+        set { documentState.inputProfileError = newValue }
+    }
+    var showsCameraInputProfileControls: Bool {
+        EditorAdjustmentRules.showsCameraInputProfileControls(
+            isRawSource: file != nil && !RenderEngine.isRasterInput(file),
+            isX3fSource: RenderEngine.isX3fInput(file),
+            settings: settings,
+            sourceSupportsInputProfile: effectiveRawSourceSupportsDetail
+        )
+    }
+    var canEditCameraInputProfile: Bool {
+        EditorAdjustmentRules.canEditCameraInputProfile(
+            isRawSource: file != nil && !RenderEngine.isRasterInput(file),
+            isX3fSource: RenderEngine.isX3fInput(file),
+            settings: settings,
+            locked: geometryDraft != nil || exporting || aiState.isRunning,
+            sourceSupportsInputProfile: effectiveRawSourceSupportsDetail
+        )
+    }
+    var inputProfileMissing: Bool {
+        documentState.inputProfileMissing
+    }
+
+    func refreshInputProfileStatus() {
+        guard !settings.isHDREditing, settings.processing == .v4,
+              let ip = settings.inputProfile, ip.source == .dcpFile else {
+            documentState.inputProfileMissing = false
+            return
+        }
+        let rev = sourceRevision
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let isMissing = CameraInputProfileLibrary.resolveURLIfValid(for: ip) == nil
+            DispatchQueue.main.async {
+                guard let self, self.sourceRevision == rev, self.settings.inputProfile == ip else { return }
+                self.documentState.inputProfileMissing = isMissing
+            }
+        }
+    }
+
+    func refreshInputProfileOptions(force: Bool = false) {
+        refreshInputProfileStatus()
+        guard let url = file, !RenderEngine.isRasterInput(url), !RenderEngine.isX3fInput(url) else {
+            dngEmbeddedProfiles = []
+            importedInputProfiles = []
+            documentState.inputProfileCatalogRevision = nil
+            return
+        }
+        let rev = sourceRevision
+        if !force, documentState.inputProfileCatalogRevision == rev { return }
+        documentState.inputProfileCatalogRevision = rev
+        let isDng = url.pathExtension.lowercased() == "dng"
+        let currentCamera = settings.inputProfile?.uniqueCameraModel
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let dngList: [DngEmbeddedProfileEntry] = isDng
+                ? ((try? CameraInputProfileBridge.listDngEmbeddedProfiles(dngURL: url)) ?? [])
+                : []
+            let cameraModel = dngList.first?.uniqueCameraModel.isEmpty == false
+                ? dngList.first?.uniqueCameraModel
+                : currentCamera
+            let imported = CameraInputProfileStore.listImportedProfiles(matchingCameraModel: cameraModel)
+            DispatchQueue.main.async {
+                guard let self, self.sourceRevision == rev else { return }
+                self.dngEmbeddedProfiles = dngList
+                self.importedInputProfiles = imported
+            }
+        }
+    }
+
+    func selectEmbeddedMatrixInputProfile() {
+        guard canEditCameraInputProfile else { return }
+        inputProfileError = nil
+        guard settings.inputProfile != nil else { return }
+        var next = settings
+        next.inputProfile = nil
+        settings = next
+        refreshInputProfileStatus()
+    }
+
+    func selectDngEmbeddedInputProfile(index: Int) {
+        guard canEditCameraInputProfile,
+              let entry = dngEmbeddedProfiles.first(where: { $0.dngProfileIndex == index }) else { return }
+        inputProfileError = nil
+        let existing = settings.inputProfile
+        var next = settings
+        next.inputProfile = CameraInputProfileSettings(
+            source: .dngEmbedded,
+            sha256: entry.sha256.isEmpty ? nil : entry.sha256,
+            dngProfileIndex: entry.dngProfileIndex,
+            profileName: entry.profileName.isEmpty ? nil : entry.profileName,
+            uniqueCameraModel: entry.uniqueCameraModel.isEmpty ? nil : entry.uniqueCameraModel,
+            hueSatMap: existing?.hueSatMap ?? true,
+            lookTable: existing?.lookTable ?? true,
+            toneCurve: existing?.toneCurve ?? false
+        )
+        settings = next
+        refreshInputProfileStatus()
+    }
+
+    func selectImportedInputProfile(_ record: StoredCameraInputProfileRecord) {
+        guard canEditCameraInputProfile, let file else { return }
+        inputProfileError = nil
+        let url = CameraInputProfileStore.assetURL(forSHA256: record.sha256)
+        do {
+            let info = try CameraInputProfileBridge.probe(dcpURL: url, rawURL: file)
+            guard info.matchesRaw else {
+                let code = info.rawErrorCode == .ok ? CameraInputProfileErrorCode.cameraModelMismatch : info.rawErrorCode
+                inputProfileError = CameraInputProfileStoreError.incompatible(code).localizedMessage
+                return
+            }
+            let existing = settings.inputProfile
+            var next = settings
+            next.inputProfile = CameraInputProfileSettings(
+                source: .dcpFile,
+                sha256: record.sha256,
+                dngProfileIndex: nil,
+                profileName: record.displayName,
+                uniqueCameraModel: record.uniqueCameraModel.isEmpty ? nil : record.uniqueCameraModel,
+                hueSatMap: existing?.hueSatMap ?? true,
+                lookTable: existing?.lookTable ?? true,
+                toneCurve: existing?.toneCurve ?? false
+            )
+            settings = next
+        } catch let error as CameraInputProfileStoreError {
+            inputProfileError = error.localizedMessage
+        } catch {
+            inputProfileError = CameraInputProfileStoreError.probeFailed(.malformed).localizedMessage
+        }
+    }
+
+    func importCameraInputProfilePanel() {
+        guard canEditCameraInputProfile, let file else { return }
+        let panel = NSOpenPanel()
+        panel.title = L10n.text("选择相机 DCP 配置文件")
+        if let dcpType = UTType(filenameExtension: "dcp", conformingTo: .data) {
+            panel.allowedContentTypes = [dcpType]
+        }
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let selectedURL = panel.url else { return }
+        importCameraInputProfile(from: selectedURL, for: file)
+    }
+
+    func importCameraInputProfile(from sourceURL: URL, for rawURL: URL) {
+        inputProfileError = nil
+        do {
+            let installed = try CameraInputProfileStore.install(from: sourceURL, matchingRawURL: rawURL)
+            var next = settings
+            next.inputProfile = installed.settings
+            settings = next
+            refreshInputProfileOptions(force: true)
+        } catch let error as CameraInputProfileStoreError {
+            inputProfileError = error.localizedMessage
+        } catch {
+            inputProfileError = CameraInputProfileStoreError.ioFailed.localizedMessage
+        }
+    }
+
+    func setInputProfileHueSatMap(_ on: Bool) {
+        guard canEditCameraInputProfile, var ip = settings.inputProfile, ip.hueSatMap != on else { return }
+        ip.hueSatMap = on
+        var next = settings
+        next.inputProfile = ip
+        settings = next
+    }
+
+    func setInputProfileLookTable(_ on: Bool) {
+        guard canEditCameraInputProfile, var ip = settings.inputProfile, ip.lookTable != on else { return }
+        ip.lookTable = on
+        var next = settings
+        next.inputProfile = ip
+        settings = next
+    }
+
+    func setInputProfileToneCurve(_ on: Bool) {
+        guard canEditCameraInputProfile, var ip = settings.inputProfile, ip.toneCurve != on else { return }
+        ip.toneCurve = on
+        var next = settings
+        next.inputProfile = ip
         settings = next
     }
     var canUseLensPanel: Bool {
@@ -730,13 +984,28 @@ final class EditorModel {
             clearSharpenMaskPreviewCache()
             clearMaskOverlayCache()
             clearOpeningPreview()
+            clearReferenceView(evictCache: true)
+            clearFocusPointCache()
+            documentState.dngEmbeddedProfiles = []
+            documentState.importedInputProfiles = []
+            documentState.inputProfileError = nil
+            documentState.inputProfileMissing = false
+            documentState.inputProfileCatalogRevision = nil
         }
     }
     var file: URL? {
         get { documentState.file }
         set {
             documentState.file = newValue
-            if newValue == nil { clearOpeningPreview() }
+            if newValue == nil {
+                clearOpeningPreview()
+                clearReferenceView(evictCache: true)
+                clearFocusPointCache()
+                documentState.editSnapshots = []
+                documentState.quarantinedEditSnapshots = []
+                documentState.snapshotLoadError = nil
+                documentState.snapshotActionError = nil
+            }
         }
     }
     var sourceIsHDR: Bool {
@@ -965,6 +1234,14 @@ final class EditorModel {
         get { exportState.exportOutputSharpening }
         set { exportState.exportOutputSharpening = newValue }
     }
+    var exportTiffCompression: TiffCompression {
+        get { exportState.exportTiffCompression }
+        set { exportState.exportTiffCompression = newValue }
+    }
+    var exportColorSpace: ExportColorSpace {
+        get { exportState.exportColorSpace }
+        set { exportState.exportColorSpace = newValue }
+    }
     let queue = DispatchQueue(label: "rawlab.render", qos: .userInitiated)
     let debounceQueue = DispatchQueue(label: "rawlab.render.debounce", qos: .userInitiated)
     @ObservationIgnored var scheduler = RenderScheduler<RenderWork>()
@@ -996,7 +1273,16 @@ final class EditorModel {
     @ObservationIgnored var immediateRenderScheduled = false
     @ObservationIgnored var viewportResizeWork: DispatchWorkItem?
     @ObservationIgnored var workerActive = false
-    @ObservationIgnored var engine: RenderEngine?
+    @ObservationIgnored private let focusPointEngineLock = NSLock()
+    @ObservationIgnored private weak var _focusPointEngine: RenderEngine?
+    var focusPointSessionEngine: RenderEngine? {
+        focusPointEngineLock.withLock { _focusPointEngine }
+    }
+    @ObservationIgnored var engine: RenderEngine? {
+        didSet {
+            focusPointEngineLock.withLock { _focusPointEngine = engine }
+        }
+    }
     // 仅在渲染队列访问：记录由 EditorModel 自行创建的默认引擎，避免外部/测试注入的自定义配置引擎被静默替换。
     @ObservationIgnored private var managedEngineID: ObjectIdentifier?
     @ObservationIgnored private let engineConfigLock = NSLock()
@@ -1067,6 +1353,10 @@ final class EditorModel {
     var adjustmentSheet: AdjustmentSheetKind? {
         get { documentState.adjustmentSheet }
         set { documentState.adjustmentSheet = newValue }
+    }
+    var pendingXmpPresetImport: XmpPresetImportDraft? {
+        get { documentState.pendingXmpPresetImport }
+        set { documentState.pendingXmpPresetImport = newValue }
     }
     var sharpenMaskPreviewActive: Bool {
         get { canvasState.sharpenMaskPreviewActive }
@@ -1292,6 +1582,7 @@ final class EditorModel {
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
         externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel()
+        referenceRenderGeneration = UUID()
         viewportTileEngine.reset(forNewSource: true)
     }
 }
@@ -1314,14 +1605,17 @@ extension EditorModel {
 
     func reclaimPreviewCaches() {
         clearOpeningPreview()
+        clearReferenceView(evictCache: true)
         exactPreviewCache.useScope(nil)
         completedEditPreview = nil
         InspectionSamplerCache.shared.clear()
         InspectionOverlayRenderer.shared.clear()
         clearSharpenMaskPreviewCache()
+        AnalogBridge.trimMemory()
         clearMaskOverlayCache()
         clearMasterRecipePreviews()
         clearDetailTiles(evictCache: true)
+        clearFocusPointCache()
         queue.async { [weak self] in
             if let self {
                 self.originalCache = nil
@@ -1584,6 +1878,18 @@ extension EditorModel {
             let wasEnabled = settings.activeAIDenoise
             resetAITask(); settings.activeAIDenoise = false
             if !wasEnabled { schedule() }
+        }
+    }
+
+    func setAIDenoiseMode(_ mode: AIDenoiseMode) {
+        guard settings.aiDenoiseMode != mode else { return }
+        settings.aiDenoiseMode = mode
+        if settings.activeAIDenoise || aiManuallyRequested {
+            aiRequiresExplicitRetry = false
+            scheduler.invalidatePending()
+            previewOutdated = true
+            refreshBusy()
+            synchronizeAI(delay: 0)
         }
     }
 

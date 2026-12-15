@@ -3,6 +3,9 @@ import Observation
 import PhotosUI
 import RawLabKit
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 import UniformTypeIdentifiers
 
 struct EditorOpaquePresentation: Identifiable {
@@ -12,16 +15,22 @@ struct EditorOpaquePresentation: Identifiable {
 
 enum EditorDocumentImportKind {
     case photo
+    case referencePhoto
     case looks
 
     var contentTypes: [UTType] {
         switch self {
-        case .photo: PhotoImportFile.photoPickerContentTypes
+        case .photo, .referencePhoto: PhotoImportFile.photoPickerContentTypes
         case .looks: PhotoImportFile.supportedLookContentTypes
         }
     }
 
     var allowsMultipleSelection: Bool { self == .looks }
+}
+
+enum EditorPhotoPickerKind {
+    case photo
+    case referencePhoto
 }
 
 enum RulerFocusPhase: Equatable {
@@ -148,6 +157,8 @@ protocol EditorCoordinatorBackend: AnyObject {
     var isRawSource: Bool { get }
     var isRasterSource: Bool { get }
     var isX3fSource: Bool { get }
+    var rawSourceSupportsDetail: Bool { get }
+    var isCameraRawHDR: Bool { get }
     var sourceIdentity: PhotoIdentity? { get }
     var statusMessage: String? { get set }
     var cameraWhiteBalance: (temperature: Double, tint: Double, isCalibrated: Bool)? { get }
@@ -184,9 +195,12 @@ protocol EditorCoordinatorBackend: AnyObject {
     func renameLook(id: String, name: String)
     func removeLook(id: String)
     func isLookAvailable(for settings: RawSettings) -> Bool
+    var adjustmentAnalogAvailable: Bool { get }
 }
 
 extension EditorCoordinatorBackend {
+    var adjustmentAnalogAvailable: Bool { true }
+    var isCameraRawHDR: Bool { false }
     func isLookAvailable(for settings: RawSettings) -> Bool { true }
 }
 
@@ -205,6 +219,7 @@ final class EditorCoordinator {
         var geometryPerspective = false
         var geometryRotation = false
         var histogramExpanded = false
+        var referenceView = ReferenceViewState()
     }
 
     @Observable
@@ -229,6 +244,10 @@ final class EditorCoordinator {
         var toolWorkspaceOpen = false
         var workspaceDraftID = UUID()
         var inspection = InspectionSessionState()
+        var focusPointInfo: FocusPointInfo? = nil
+        var focusPointSourceRevision: UUID? = nil
+        var focusPointLoading: Bool = false
+        @ObservationIgnored var focusPointGeneration: UInt64 = 0
         var selectedGroup = EditorAdjustmentGroup.looks
         var localGroupSelected = false
         var selectedAdjustment: AdjustmentKind? = nil
@@ -324,6 +343,16 @@ final class EditorCoordinator {
         var queuedPresetAction: IOSAdjustmentAction?
         var applyingPreset: AdjustmentPreset?
         var returnToPresetLibrary = false
+        var photoPickerKind = EditorPhotoPickerKind.photo
+        var showingSnapshots = false
+        var showingReferenceRecentPicker = false
+
+        // MARK: - XMP Look & Preset Import
+        var pendingXmpLookImport: EditorOpaquePresentation?
+        var confirmedXmpLookImport: Bool?
+        var pendingXmpParametricRoute: EditorOpaquePresentation?
+        var confirmedXmpParametricRoute: Bool?
+        var pendingXmpPresetImport: EditorOpaquePresentation?
     }
 
     @Observable
@@ -339,6 +368,8 @@ final class EditorCoordinator {
         var showingAbout = false
         var exportLongEdge: Int?
         var exportOutputSharpening: OutputSharpening = .off
+        var exportTiffCompression: TiffCompression = .deflate
+        var exportColorSpace: ExportColorSpace = .sRGB
         var singleExportFormat: BatchOutputFormat = .jpeg
         var fileExportRequest: FileExportRequest?
     }
@@ -364,6 +395,9 @@ final class EditorCoordinator {
     @ObservationIgnored private let draftStoreProvider: () throws -> any EditorToolDraftStoring
     @ObservationIgnored let photoSourceLoader: (PhotosPickerItem) async throws -> PhotoImportSource
     @ObservationIgnored private let releaseImportedFile: (URL) -> Void
+#if canImport(UIKit)
+    @ObservationIgnored nonisolated(unsafe) private var focusPointMemoryWarningObserver: NSObjectProtocol?
+#endif
 
     // MARK: - Recent photos & legacy asset edit state
     var showingRecentPhotos: Bool {
@@ -441,6 +475,29 @@ final class EditorCoordinator {
         get { toolState.inspection }
         set { toolState.inspection = newValue }
     }
+    var focusPointInfo: FocusPointInfo? {
+        get { toolState.focusPointInfo }
+        set { toolState.focusPointInfo = newValue }
+    }
+    var focusPointSourceRevision: UUID? {
+        get { toolState.focusPointSourceRevision }
+        set { toolState.focusPointSourceRevision = newValue }
+    }
+    var focusPointLoading: Bool {
+        get { toolState.focusPointLoading }
+        set { toolState.focusPointLoading = newValue }
+    }
+    var focusPointGeneration: UInt64 {
+        get { toolState.focusPointGeneration }
+        set { toolState.focusPointGeneration = newValue }
+    }
+
+    func clearFocusPointCache() {
+        focusPointGeneration &+= 1
+        focusPointInfo = nil
+        focusPointSourceRevision = nil
+        focusPointLoading = false
+    }
     var selectedGroup: EditorAdjustmentGroup {
         get { toolState.selectedGroup }
         set { toolState.selectedGroup = newValue }
@@ -484,6 +541,10 @@ final class EditorCoordinator {
     var histogramExpanded: Bool {
         get { canvasState.histogramExpanded }
         set { canvasState.histogramExpanded = newValue }
+    }
+    var referenceView: ReferenceViewState {
+        get { canvasState.referenceView }
+        set { canvasState.referenceView = newValue }
     }
     var pendingToolSelection: EditorToolSelection? {
         get { toolState.pendingToolSelection }
@@ -794,6 +855,37 @@ final class EditorCoordinator {
         get { documentState.confirmedDCPImportOptions }
         set { documentState.confirmedDCPImportOptions = newValue }
     }
+
+    // MARK: - XMP Look & Preset Import
+    var pendingXmpLookImport: EditorOpaquePresentation? {
+        get { documentState.pendingXmpLookImport }
+        set { documentState.pendingXmpLookImport = newValue }
+    }
+    @ObservationIgnored var xmpLookImportCompletion: Any?
+    var confirmedXmpLookImport: Bool? {
+        get { documentState.confirmedXmpLookImport }
+        set { documentState.confirmedXmpLookImport = newValue }
+    }
+    var pendingXmpParametricRoute: EditorOpaquePresentation? {
+        get { documentState.pendingXmpParametricRoute }
+        set { documentState.pendingXmpParametricRoute = newValue }
+    }
+    @ObservationIgnored var xmpParametricRouteCompletion: Any?
+    var confirmedXmpParametricRoute: Bool? {
+        get { documentState.confirmedXmpParametricRoute }
+        set { documentState.confirmedXmpParametricRoute = newValue }
+    }
+    var pendingXmpPresetImport: XmpPresetImportDraft? {
+        get { documentState.pendingXmpPresetImport?.value as? XmpPresetImportDraft }
+        set { documentState.pendingXmpPresetImport = newValue.map { EditorOpaquePresentation(value: $0) } }
+    }
+
+    func openXmpPresetImport(_ draft: XmpPresetImportDraft) {
+        pendingXmpPresetImport = draft
+        if adjustmentSheet == nil {
+            adjustmentSheet = .presets
+        }
+    }
     var renamingLook: EditorRenamingLook? {
         get { documentState.renamingLook }
         set { documentState.renamingLook = newValue }
@@ -859,6 +951,18 @@ final class EditorCoordinator {
         get { documentState.returnToPresetLibrary }
         set { documentState.returnToPresetLibrary = newValue }
     }
+    var photoPickerKind: EditorPhotoPickerKind {
+        get { documentState.photoPickerKind }
+        set { documentState.photoPickerKind = newValue }
+    }
+    var showingSnapshots: Bool {
+        get { documentState.showingSnapshots }
+        set { documentState.showingSnapshots = newValue }
+    }
+    var showingReferenceRecentPicker: Bool {
+        get { documentState.showingReferenceRecentPicker }
+        set { documentState.showingReferenceRecentPicker = newValue }
+    }
     var presetLibraryRevision: UUID {
         get { settingsState.presetLibraryRevision }
         set { settingsState.presetLibraryRevision = newValue }
@@ -911,6 +1015,10 @@ final class EditorCoordinator {
         get { exportState.showingAbout }
         set { exportState.showingAbout = newValue }
     }
+    var showingAnalogDarkroomTab = false
+    var showingAnalogLicenseSheet = false
+    var analogLicensePromptMessage: String?
+    var analogLicenseVersion = 0
     var exportLongEdge: Int? {
         get { exportState.exportLongEdge }
         set { exportState.exportLongEdge = newValue }
@@ -918,6 +1026,14 @@ final class EditorCoordinator {
     var exportOutputSharpening: OutputSharpening {
         get { exportState.exportOutputSharpening }
         set { exportState.exportOutputSharpening = newValue }
+    }
+    var exportTiffCompression: TiffCompression {
+        get { exportState.exportTiffCompression }
+        set { exportState.exportTiffCompression = newValue }
+    }
+    var exportColorSpace: ExportColorSpace {
+        get { exportState.exportColorSpace }
+        set { exportState.exportColorSpace = newValue }
     }
     var singleExportFormat: BatchOutputFormat {
         get { exportState.singleExportFormat }
@@ -938,6 +1054,25 @@ final class EditorCoordinator {
         self.draftStoreProvider = draftStoreProvider
         self.photoSourceLoader = photoSourceLoader
         self.releaseImportedFile = releaseImportedFile
+#if canImport(UIKit)
+        focusPointMemoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.clearFocusPointCache()
+            }
+        }
+#endif
+    }
+
+    deinit {
+#if canImport(UIKit)
+        if let observer = focusPointMemoryWarningObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+#endif
     }
 
     func attachIfNeeded(backend: any EditorCoordinatorBackend) {
@@ -1097,7 +1232,8 @@ final class EditorCoordinator {
             isRaw: backend?.isRawSource == true,
             defaultExposureMode: RawSettings.default.exposureMode,
             cameraTemperature: wb?.isCalibrated == true ? wb?.temperature : nil,
-            cameraTint: wb?.isCalibrated == true ? wb?.tint : nil
+            cameraTint: wb?.isCalibrated == true ? wb?.tint : nil,
+            analogAvailable: backend?.adjustmentAnalogAvailable ?? true
         )
     }
 
@@ -1575,10 +1711,15 @@ final class EditorCoordinator {
         gradingZone = .shadows
         gradingGlobalSelected = false
         photoViewing.sourceChanged()
+        referenceView.resetForPhotoSwitch()
         photoViewport = PhotoViewport()
         inspection.resetForNewSource()
+        clearFocusPointCache()
         pendingFileImport = false
         pendingPhotoImport = false
+        photoPickerKind = .photo
+        showingSnapshots = false
+        showingReferenceRecentPicker = false
         pendingAdjustmentAction = nil
         queuedPresetAction = nil
         applyingPreset = nil
@@ -2053,6 +2194,7 @@ final class EditorCoordinator {
         guard pendingFileImport || pendingPhotoImport else { return }
         guard backend?.saveCurrentSettings(settings) == true else { return }
         if pendingFileImport { documentImportKind = .photo }
+        if pendingPhotoImport { photoPickerKind = .photo }
         showingDocumentImporter = pendingFileImport
         showingPhotoImporter = pendingPhotoImport
         pendingFileImport = false
@@ -2133,6 +2275,107 @@ final class EditorCoordinator {
 
     func dismissProcessingContext() {
         showingProcessingContext = false
+    }
+
+    // 处理版本选择器与 RAW 细节优化（与 Mac 共用 EditorAdjustmentRules 规则）
+    var showsProcessingVersionPicker: Bool {
+        backend?.isRawSource == true && (!settings.isHDREditing || backend?.isCameraRawHDR == true)
+    }
+
+    var canChangeProcessingVersion: Bool {
+        showsProcessingVersionPicker && !isEditorDraftActive && !editorBusy
+    }
+
+    var showsRawDetailToggle: Bool {
+        EditorAdjustmentRules.showsRawDetailToggle(
+            isRawSource: backend?.isRawSource == true,
+            isX3fSource: backend?.isX3fSource == true,
+            settings: settings,
+            sourceSupportsRawDetail: backend?.rawSourceSupportsDetail == true,
+            isCameraRawHDR: backend?.isCameraRawHDR == true
+        )
+    }
+
+    var canToggleRawDetail: Bool {
+        EditorAdjustmentRules.canToggleRawDetail(
+            isRawSource: backend?.isRawSource == true,
+            isX3fSource: backend?.isX3fSource == true,
+            settings: settings,
+            locked: isEditorDraftActive || editorBusy,
+            sourceSupportsRawDetail: backend?.rawSourceSupportsDetail == true,
+            isCameraRawHDR: backend?.isCameraRawHDR == true
+        )
+    }
+
+    var showsCameraInputProfileControls: Bool {
+        EditorAdjustmentRules.showsCameraInputProfileControls(
+            isRawSource: backend?.isRawSource == true,
+            isX3fSource: backend?.isX3fSource == true,
+            settings: settings,
+            sourceSupportsInputProfile: backend?.rawSourceSupportsDetail == true
+        )
+    }
+
+    var canEditCameraInputProfile: Bool {
+        EditorAdjustmentRules.canEditCameraInputProfile(
+            isRawSource: backend?.isRawSource == true,
+            isX3fSource: backend?.isX3fSource == true,
+            settings: settings,
+            locked: isEditorDraftActive || editorBusy,
+            sourceSupportsInputProfile: backend?.rawSourceSupportsDetail == true
+        )
+    }
+
+    func selectProcessingVersion(_ processing: ProcessingIdentity) {
+        guard canChangeProcessingVersion, settings.processing != processing else { return }
+        var next = settings
+        next.processing = processing
+        settings = next
+    }
+
+    func setRawDetail(_ on: Bool) {
+        guard canToggleRawDetail, settings.rawDetail != on else { return }
+        var next = settings
+        next.rawDetail = on
+        settings = next
+    }
+
+    func selectEmbeddedMatrixInputProfile() {
+        guard canEditCameraInputProfile, settings.inputProfile != nil else { return }
+        var next = settings
+        next.inputProfile = nil
+        settings = next
+    }
+
+    func applyCameraInputProfile(_ profile: CameraInputProfileSettings) {
+        guard canEditCameraInputProfile, settings.inputProfile != profile else { return }
+        var next = settings
+        next.inputProfile = profile
+        settings = next
+    }
+
+    func setInputProfileHueSatMap(_ enabled: Bool) {
+        guard canEditCameraInputProfile, var profile = settings.inputProfile, profile.hueSatMap != enabled else { return }
+        profile.hueSatMap = enabled
+        var next = settings
+        next.inputProfile = profile
+        settings = next
+    }
+
+    func setInputProfileLookTable(_ enabled: Bool) {
+        guard canEditCameraInputProfile, var profile = settings.inputProfile, profile.lookTable != enabled else { return }
+        profile.lookTable = enabled
+        var next = settings
+        next.inputProfile = profile
+        settings = next
+    }
+
+    func setInputProfileToneCurve(_ enabled: Bool) {
+        guard canEditCameraInputProfile, var profile = settings.inputProfile, profile.toneCurve != enabled else { return }
+        profile.toneCurve = enabled
+        var next = settings
+        next.inputProfile = profile
+        settings = next
     }
 
     func presentPrivacy() {

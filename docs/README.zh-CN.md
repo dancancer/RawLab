@@ -22,7 +22,7 @@
   <a href="https://raw-lab.io/zh/"><b>官网</b></a> ·
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>下载</b></a> ·
   <a href="guides/user-manual.zh-CN.md">用户操作手册</a> ·
-  <a href="releases/v0.16/v0.16.1.md">0.16.1 发布说明</a> ·
+  <a href="releases/v0.17/v0.17.0.md">0.17.0 发布说明</a> ·
   <a href="README.md">文档索引</a> ·
   <a href="../CHANGELOG.md">更新日志</a> ·
   <a href="../README.md">English</a>
@@ -39,17 +39,17 @@
 - **拍完无线直传，量化检视与全端同核同色。** Android 端**正式支持**（iOS 端为**预览**状态）通过二维码扫码 Wi-Fi、SSH 访问认证、双卡槽与增量导图以及实时联机取景直连 Sony 相机；内置量化 RGB/HSB 采样与 5 种非破坏视觉检视层，macOS、iOS/iPadOS、Android、Windows、CLI 与 MCP 共用同一套 C++17 核心。
 - **本机离线运行，自由开源。** 项目源码采用 `GPL-3.0-only` 许可，无账号体系、无云端上传、无订阅门槛，所有显影、调色与导出均在本机完成；桌面端可选按需下载仅硬件 GPU 运行的 AI 降噪模型。
 
-## 0.16 新特性
+## 0.17 新特性
 
 | | |
 | --- | --- |
-| 🎭 **Mask Stack v1 非破坏性局部蒙版** | 支持最多 `16` 层 × `16` 子组件（线性渐变、径向渐变、边缘感知画笔、亮度范围、颜色范围、低饱和保护），提供 `加/减/交/反转` 布尔合成、**16 项局部算子**（含自由端点色调曲线）、洋红遮罩检视层及 **Metal / D3D11 / GLES 3.1** 三端 GPU 加速（误差 `<= 2` RGB8 DN）。 |
-| 🩹 **Spot Heal / Clone v1 轻量污点修复** | 在 Stage `[3]` 提供最多 `128` 个圆形/胶囊涂抹修复点，支持 `Heal` 局部背景色彩迁移与 `Clone` 仿制、确定性 `Auto` 纹理相似寻源、手动源点拖拽、跨边界 `ViewportROI` 远距源块采样与三端 GPU 同色。 |
-| 🖥️ **全局设置整合与 Lightroom 桌面工作流** | 四端统一**设置**分类与精简**关于**页，桌面端新增 3 种调整栏展开模式（`全部互斥` / `仅大类互斥` / `并行`）、单参数内联项、缺失外部 LUT 降级编辑、`.x3f` 内嵌缩略图、120fps 解耦 GPU 画笔预览、单击 `适合窗口 ↔ 100%` 贴边缩放、`Space` 抓手平移、单键快捷键与右键菜单。 |
-| ⚡ **Windows 缩略图缓存与 SMB 快速解码** | 引入有界 LRU `PhotoThumbnailCache`（`512` 条 / `64 MiB`）、优先级 `ThumbnailWorkQueue`、超扫预取、戳记校验 SQLite 索引缓存、`64 KiB` 分块 MPF 扫描、单遍顺序预读与旋转前 WIC JPEG DCT 降采样缩放。 |
-| 📷 **经典 X3F 高光中和与 ROI 小波降噪一致** | 修复 Sigma Classic TRUE（DP1/DP1S/SD14/SD15 等）X3F 过曝粉红高光并引入 ISO 50 高光肩部（重拟合 `dp1s-v1.json`）；在 `ViewportROI` 缓存全局小波噪声/EAW 模型，消除放大纯纹理区域时的水彩斑块伪影。 |
+| 🔬 **RAW 前端处理 v4、工作色域与 DCP 输入校准** | 新增处理版本 `v4`（并行分条 AAHD + VNG 噪声自适应混合去马赛克、前端捕获锐化 `raw_detail`、四端相机 RAW HDR v4）、场景端 `OkLCh_LMSReg` 保色相软压缩与 9 处中间阶段去夹值，以及四端场景线性 **DCP 相机输入配置**（双光源色温插值、DNG 内嵌配置与 SHA-256 配置库）。 |
+| 🌈 **广色域导出与 16 位无损压缩 TIFF** | 支持 **`sRGB`**、**`Display P3`**、**`Adobe RGB (1998)`** 与 **`ProPhoto RGB`** 真 ICC 嵌入导出，以及四端同期开放的 **`16-bit` 无损压缩 TIFF**（`默认` Deflate/ZIP 与 `旧版` LZW、Classic TIFF `< 4 GiB` 溢出预检、Android 分条流式写盘与原生内存预算校验）。 |
+| 📌 **SQLite 命名快照与同屏样片对照** | 在 `edits.db`（`schema_version = 2` 无损幂等升级）中支持每张照片 SDR / HDR 独立的命名编辑快照与单步撤销恢复，并新增并排 / 卷帘**参考样片对照**（支持快照、文件夹照片或只读外部样片）、双直方图及跨图 `RGB + HSB` 矢量准星探针。 |
+| 🎯 **RAW 对焦点只读叠加与 Adobe XMP 只读导入** | 基于 LibRaw `0.22.2` 解析主流品牌单点 / `AFInfo` / EXIF `SubjectArea`，经 `lutools` 几何投影对齐旋转裁切并诚实提示手动对焦不可用；引入 MIT `pugixml` v1.15 支持 `.xmp` 预设与 Enhanced Profile 单向导入（列明近似映射与跳过项、零 sidecar 回写）。 |
+| ⚡ **AI 降噪 v2 与经典 DP1S X3F 补齐** | 桌面硬件 GPU AI 降噪升级为双模式 `Fast`（Ansel）+ `Quality`（DualDn RAW + NAFNet），按需下载体积降至 Mac 约 `124 MB` / Windows 约 `249 MB`；修复半尺寸 X-Trans 并发不确定性，补齐 DP1S X3F 全范围高光支持与 Mac 一键旧版重试。 |
 
-SDR Edit JSON Schema 在启用 `local_masks` 或 `spot_heal` 时升至 `22`（为在途 PR `#767` 预留 `21`；未启用时继续输出最低兼容 Schema `<= 20`），并继续由 SQLite 3.54.1 WAL 数据库（`edits.db` / `presets.db`）持久化。完整条目、兼容边界与已知限制请参阅 [v0.16.1 发布说明](releases/v0.16/v0.16.1.md)（基线特性见 [v0.16.0](releases/v0.16/v0.16.0.md)）。
+SDR Edit JSON Schema 演进至 `25`（`v23` `raw_detail`、`v24` 广色域与 TIFF 导出、`v25` DCP 输入配置；未启用新字段时继续输出最低兼容版本），并由 SQLite 3.54.1 WAL 数据库（`edits.db` v2 / `presets.db`）持久化。官方 `0.17.0` 正式包为纯开源（OSS）构建。完整条目、兼容边界与已知限制请参阅 [v0.17.0 发布说明](releases/v0.17/v0.17.0.md)（前序版本见 [v0.16.1](releases/v0.16/v0.16.1.md) / [v0.16.0](releases/v0.16/v0.16.0.md)）。
 
 ## 界面预览
 
@@ -207,7 +207,7 @@ bash lutools/build.sh ios
 
 ## 相关文档与架构资料
 
-- [用户操作手册（v0.16.0）](guides/user-manual.zh-CN.md)（[English](guides/user-manual.md)） · [架构基线（同步 `079a60a7b` / 0.15 切出基线）](architecture/baseline.md) · [总文档索引](README.md) · [v0.16.1 发布说明（构建 31）](releases/v0.16/v0.16.1.md) · [更新日志](../CHANGELOG.md)
+- [用户操作手册（v0.16.0）](guides/user-manual.zh-CN.md)（[English](guides/user-manual.md)） · [架构基线（同步 `079a60a7b` / 0.15 切出基线）](architecture/baseline.md) · [总文档索引](README.md) · [v0.17.0 发布说明（构建 32）](releases/v0.17/v0.17.0.md) · [更新日志](../CHANGELOG.md)
 - [RAW 格式支持清单](reference/raw-format-support.md) · [格式契约](reference/formats/) · [镜头校正](reference/platforms/lens-correction.md) · [LUT 来源审计](luts/README.md)
 - [产品路线图](architecture/roadmap.md)（0.15 之前历史路线图见 `079a60a7b`） · 活动架构评审 (`docs/architecture/architecture-and-performance-review-2026-10-18.md` in git history `079a60a7b`) · 跨相机路线图 (`docs/architecture/cross-camera-presets-roadmap.md` in git history `079a60a7b`)
 - 编辑迭代总需求 (`docs/design/editing-iteration/requirements.md` in git history `079a60a7b`)与技术方案 (`docs/design/editing-iteration/technical-design.md` in git history `079a60a7b`) · 四端设计资产 (`docs/design/README.md` in git history `079a60a7b`)
@@ -224,6 +224,6 @@ bash lutools/build.sh ios
 
 ## 开源许可
 
-Copyright (c) 2026 RawLab contributors。本项目原创代码采用 [GNU General Public License v3.0 only](../LICENSE)（`GPL-3.0-only`），并依据 GPLv3 第 7 节提供范围明确的[阿里云 RUM SDK 链接例外](../LICENSE-ALIYUN-RUM-EXCEPTION)。第三方依赖库、胶片 LUT、AI 降噪模型与其他附带资源均保留其原有许可证与版权声明，详见[许可与归属说明](reference/licensing.md)。
+Copyright (c) 2026 RawLab contributors。本项目原创代码采用 [GNU General Public License v3.0 only](../LICENSE)（`GPL-3.0-only`），并依据 GPLv3 第 7 节提供范围明确的[阿里云 RUM SDK 链接例外](../LICENSE-ALIYUN-RUM-EXCEPTION)和 [RawLab 官方模块链接例外](../LICENSE-RAWLAB-ANALOG-EXCEPTION)。后者覆盖官方闭源模块（目前是 RawLab Analog 引擎）与 Google Play Billing Library，只涉及 RawLab 自有原创代码，不涉及第三方代码；引擎是单独的动态库，运行时加载，核心与 LGPL 库全部由开源代码构建，用户可以替换 LGPL 库后重新构建；开源构建不含任何闭源模块。第三方依赖库、胶片 LUT、AI 降噪模型与其他附带资源均保留其原有许可证与版权声明，详见[许可与归属说明](reference/licensing.md)。
 
 RawLab 为独立开源项目，与富士（Fujifilm）、索尼（Sony）或其他任何相机厂商均无关联或授权关系，所提供的胶片外观不承诺与相机机身直出 JPEG 完全一致。

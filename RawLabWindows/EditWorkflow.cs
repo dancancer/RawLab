@@ -330,6 +330,14 @@ public partial class MainWindow
                 documentController.BatchWindow = null;
             }
             if (previous != null) documentController.BatchJournal.Discard(previous);
+            if (!documentController.Settings.IsHDREditing &&
+                !PhotoInput.IsRaster(documentController.File) &&
+                !PhotoInput.IsX3f(documentController.File) &&
+                documentController.Settings.Processing.Version == 4 &&
+                documentController.Settings.InputProfile is { IsDcpFile: true } activeIp)
+            {
+                CameraInputProfileStore.VerifiedPath(activeIp, documentController.Paths.CameraInputProfilesDirectory);
+            }
             var job = BatchJob.Create(
                 documentController.File,
                 documentController.Settings.Capture(),
