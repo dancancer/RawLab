@@ -543,7 +543,9 @@ class PhotoStorage(
     }
 
     fun saveAlbum(file: File, format: ExportFormat, outputName: String? = null, onCreated: (Uri) -> Unit = {}): Uri {
-        check(Build.VERSION.SDK_INT >= 29)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            throw IllegalStateException("Saving to album requires Android 10 or later")
+        }
         return saveAlbumToMediaStore(ResolverAlbumMediaStore(resolver), file, format, outputName, onCreated = onCreated)
     }
 
