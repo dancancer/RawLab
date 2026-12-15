@@ -29,6 +29,8 @@ flowchart LR
     V190["v0.19.0 AI 蒙版\n语义与人像五官\n+ 三维景深蒙版"]
     V100["v1.0.0 旗舰收官\nAI 2x 超分 + HDR 齐平\n+ 多相机定量校准"]
     V150 --> V151 --> V160 --> V170 --> V180 --> V190 --> V100
+    ANA["并行轨道 · Analog\n开源并入 + 胶片数据重建\n+ 逐层光谱引擎"]
+    V170 -.-> ANA
 ```
 
 | 里程碑 | 阶段主题 | 追踪 Issue | 核心交付摘要 |
@@ -39,6 +41,7 @@ flowchart LR
 | **`v0.18.0`** | 原生智能暗房助手 v1 | [#784](https://github.com/dancancer/RawLab/issues/784) | macOS / Windows 桌面端先行，BYOK 云端 + 本地离线 VLM，首版联动全局 + `Mask Stack v1` 渐变/范围蒙版与单步 Undo |
 | **`v0.19.0`** | 端侧 AI 语义与景深蒙版 | [#785](https://github.com/dancancer/RawLab/issues/785) | 硬件加速专用 `Mask Stack v2`（5 类通用语义 + 6 类人像五官）+ 多摄原生/单目 `16-bit` 深度蒙版 + `catalog.json` v2 |
 | **`v1.0.0`** | 全平台旗舰收官 | [#786](https://github.com/dancancer/RawLab/issues/786) | AI 2× 分块超分（硬件 GPU 专用）+ HDR 算子齐平 + 多品牌相机同场景定量 `ΔE` 校准门禁 |
+| **并行轨道** | Analog 开源并入与胶片光谱引擎 | 待建 Issue | Analog 引擎并入主仓、按 `GPL-3.0-only` 开源；用来源可查、许可证清晰的数据重新生成胶片、相纸、柔光资源，资源和数据工具随仓库公开；引擎从整片 3D LUT 逐步升级为逐层光谱模型（O1、A0–A6，见第 5 节和 [调研报告](film-simulation-data-survey-2026-12-16.md)） *(与版本里程碑正交，可并行)* |
 
 ---
 
@@ -95,6 +98,38 @@ flowchart LR
 - **`v0.18.0` 原生智能暗房助手 v1（[#784](https://github.com/dancancer/RawLab/issues/784)）**：默认离线；云端 BYOK 密钥存 Keychain / DPAPI（日志脱敏），首次外发图像须显式知情同意；本地 VLM 结合 `B→S→H` 遥测；2–3 步有界推演 + 最多 1 次自动收敛；四重护栏（Schema 钳位防 `NaN/Inf`、激进跃变二次确认、零落盘分屏试看、单步原子 Undo）。
 - **`v0.19.0` AI 语义与景深蒙版（[#785](https://github.com/dancancer/RawLab/issues/785)）**：仅硬件加速后端（Apple Vision/Core ML、Windows DirectML、Android GPU/NNAPI），**绝不静默回退 CPU 神经网络推理**；扩展 [catalog.json](../../Shared/ai-models/catalog.json) v2 前须完成权重许可证审计（优先系统原生 API 或商用友好许可，与 `GPL-3.0-only` 核心隔离）。
 - **`v1.0.0` 收官（[#786](https://github.com/dancancer/RawLab/issues/786)）**：AI 2× 超分复用 DualDn 分块调度与硬件专用边界；HDR 管线（[sony2fuji_hdr.h](../../lutools/include/sony2fuji/ffi/sony2fuji_hdr.h)、[hdr-color-contract.md](../../lutools/docs/hdr-color-contract.md)）择优补齐 `v0.14` 色彩/光学算子与 `Mask Stack`；主流相机同场景受控 `ΔE` 校准验证。
+- **并行轨道 · Analog 开源并入与胶片光谱引擎（2026-12-16 规划，待建 Issue；调研见 [film-simulation-data-survey-2026-12-16.md](film-simulation-data-survey-2026-12-16.md)）**：
+  - **目标：**
+    - Analog 引擎并入主仓，按 `GPL-3.0-only` 开源。
+    - 只用来源可查、许可证允许公开再分发的数据，重新生成胶片、相纸、柔光资源；资源、数据工具和来源清单都随仓库公开。
+  - **数据许可：**
+    - 可用：MIT、BSD、Apache-2.0、CC BY、CC0、公有领域和自行数字化的数据。
+    - CC BY-SA 数据如果使用，改编后的数据按原许可证公开并署名。
+    - 不用：第三方 GPL 代码（主仓的链接例外只覆盖 RawLab 原创代码）、SMPTE 等保留全部权利的表格。
+  - **顺序：** O1 与 A0 并行，接着 A1、A5，再做 A6；A2–A4 随后逐步推进。
+  - **O1 引擎并入**：
+    - CPU 实现、Metal、D3D11、GLES 内核、ROI 光晕和资源读取用新提交并入主仓，旧资源包和原有的授权校验不随之并入。
+    - 干净资源到位前，Analog 面板保持隐藏。
+    - `scripts/ci` 中有关 Analog 的打包断言需要相应修改，按治理规则另行批准。
+  - **A0 来源登记**：
+    - 建立来源清单（文档编号、版本、SHA-256、许可证、用途）和排除清单。
+    - 导入 spectral_film_lut 和 alcedo-film-lab 的 MIT 数据，固定提交号。
+    - 缺数据的型号（Ilford 黑白、富士 Acros II 等）从 PDF 矢量路径自行数字化。
+  - **A1 离线光谱烘焙**：
+    - 离线脚本按"光谱重建 → 逐层曝光 → 染料量 → 负片光谱密度 → 印片与观察"的顺序生成新的胶片资源包。
+    - 运行时仍沿用"负片段 LUT → 颗粒 → 印片段 LUT"的结构，附加的密度、反差类 LUT 改成参数化运算。
+  - **A2 逐层空间效果**：
+    - 拆成四步：逐点曝光 → 逐层光扩散与光晕 → 两步显影抑制 → 以负片密度为坐标的 65³ 印片表。
+    - Metal、D3D11、GLES 3.1 三端都实现，复用 Analog 已有的 ROI 光晕留边。
+    - 遵守 GPU `Auto` 保留 CPU 兜底、`Force` 失败如实报错的规则；CPU 实现同时作为数值参照。
+  - **A3 负片扫描输出**：理想高斯光带扫描仪，默认中性扫描，可选自动校色（取偏色较小的估计），作为印片之外的第二种出图方式。
+  - **A4 颗粒数据化**：按数据手册的 RMS 颗粒度或 PGI 给每款胶片定颗粒强度，刻度锚点自行确定；沿用现有的程序化颗粒渲染。
+  - **A5 柔光资源重建**：用参数化散射模型，档位按目视选定，名称改为描述性名称，不出现滤镜品牌商标。
+  - **A6 发布前许可审计**：
+    - 资源包里每个数据块都能追溯到来源清单，并且许可证在允许范围内，由主仓的检查脚本保证。
+    - 各端的第三方声明页加入 MIT、Apache、CC BY（以及用到时的 CC BY-SA）署名和胶片商标声明。
+  - **拍摄色温**：核对引擎是否已拿到 RAW 拍摄色温和色调，供"按拍摄参数"场景光使用；没有就补只读字段。现有参数化胶片 LUT（`#813`）与 Analog 面板怎么共存，在 O1 的详细计划里定。
+  - **验收：** 每一步只要改变像素，就出 200% 对比图逐款目视签字；性能目标在 A2 的详细计划中确定。
 
 ---
 
