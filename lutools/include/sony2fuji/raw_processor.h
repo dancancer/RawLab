@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sony2fuji/camera_input_profile.h"
 #include "sony2fuji/common.h"
 #include "sony2fuji/lens_correction.h"
 #include <string>
@@ -15,10 +16,24 @@ enum class BayerDemosaicMethod {
     Legacy,
     VNG,
     DHT,
-    AAHD
+    AAHD,
+    // 处理版本 4：VNG 与 AAHD 各插值一次，按照片自身噪声逐像素混合（平坦噪声区取 VNG，纹理取 AAHD）。
+    // 只作用于普通三色 Bayer（非 SuperCCD）；AAHD 保留为单独的选项，供测试对照。
+    DualAAHDVNG
 };
 
 enum class X3fMode { Legacy = 0, Normal = 1 };
+
+enum class RawCfaKind : int32_t {
+    Unknown = 0,
+    Bayer = 1,
+    XTrans = 2,
+    LinearRaw = 3,
+    Foveon = 4,
+    FourColor = 5,
+    SuperCcd = 6,
+    Other = 7
+};
 
 enum class ProbeSizeResult {
     Probed,
@@ -32,11 +47,14 @@ struct RAWBayerSource {
     int width = 0, height = 0, flip = 0;
     std::vector<uint16_t> pixels;
     std::array<int, 4> pattern{};
+    int cfaPeriod = 2; // 2 = Bayer 2x2, 6 = Fuji X-Trans 6x6
+    std::array<uint8_t, 36> xtransPattern{}; // row-major 6x6 color index in {0=R, 1=G, 2=B}
     std::array<float, 4> black{}, whiteBalance{};
     float white = 0, iso = 0, shutterSeconds = 0;
     unsigned rawBits = 0, sonyRawType = 0;
     std::string cameraModel;
     std::array<std::array<float, 3>, 3> cameraCalibration{}, cameraToSrgb{};
+    bool isXTrans() const noexcept { return cfaPeriod == 6; }
 };
 
 // 只在一次 process 调用中覆盖内存像素，不修改源文件或保留的解包数据。
@@ -76,6 +94,15 @@ struct RAWProcessOptions {
     LensCorrectionOptions lensCorrection;
     const RAWBayerOverride* bayerOverride = nullptr;
     const HDRCameraProfile* hdrCameraProfile = nullptr;
+    // WP4: Scene-linear DCP camera input profile (SDR ordinary RAW, processingVersion >= 4 only).
+    int processingVersion = 0;
+    const CameraInputProfile* inputProfile = nullptr;
+    InputProfileOptions inputProfileOptions{};
+    // 处理版本 4 的捕获锐化（“RAW 细节优化”），CPU 阶段。只作用于整幅 Bayer 与 X-Trans 解码；
+    // 半尺寸交互代理、AI Bayer 替换以及其他传感器类型（LinearRaw、四色、SuperCCD、
+    // Foveon/X3F、非方形像素）跳过；相机 HDR 的 D65 配置（hdrCameraProfile）使用配置矩阵照常锐化。
+    // 调用方只在 v4 时打开。
+    bool captureSharpening = false;
 
     RAWProcessOptions()
         : useAutoWhiteBalance(false)
@@ -96,6 +123,43 @@ struct RAWProcessOptions {
         , matchEmbeddedPreviewExposure(false)
         , applyBaselineExposure(true)
     {}
+};
+
+// 最近一次 process() 的捕获锐化结果，供测试与诊断。
+struct RAWCaptureSharpeningReport {
+    bool requested = false;   // options.captureSharpening
+    bool eligible = false;    // 输入与解码方式在适用范围内
+    bool applied = false;     // 阶段实际运行并写回
+    int noiseTiles = 0;
+    size_t clippedPixels = 0;  // 3×3 邻域内有饱和原始样本的像素数（外扩 3 像素之前）
+    double meanMask = 0;
+};
+
+// 最近一次 process() 的 v4 双去马赛克结果，供测试与诊断。
+struct RAWDualDemosaicReport {
+    bool requested = false;     // options.bayerDemosaic == DualAAHDVNG
+    bool applied = false;       // 两次插值都跑完并已混合
+    bool reusedNoise = false;   // 噪声参数取自同一照片、同一白平衡请求先前的整幅解码
+    float noiseA = 0, noiseB = 0;   // VNG 亮度噪声 varY = a·Y + b（线性 sRGB，按绿通道归一）
+    float kPixel = 0, kWindow = 0;  // 平坦样块上的能量标定中位数
+    int flatTiles = 0;
+    bool constantNoiseFallback = false;
+    double meanWeight = 0;      // 平均 AAHD 权重
+    double aahdShare = 0;       // 权重为 1 的像素比例
+    double vngShare = 0;        // 权重为 0 的像素比例
+};
+
+// 最近一次 process() 的 WP4 DCP 输入校准报告，供测试与诊断。
+struct RAWInputProfileReport {
+    bool requested = false;
+    bool applied = false;
+    bool usedForwardMatrix = false;
+    bool appliedHueSatMap = false;
+    bool appliedLookTable = false;
+    bool appliedToneCurve = false;
+    double resolvedTemperatureK = 0.0;
+    double weight1 = 0.0;
+    uint64_t outOfProPhotoPixels = 0;
 };
 
 /**
@@ -132,6 +196,8 @@ public:
     // Inspects a supported camera HDR source without unpacking the mosaic.
     ErrorCode inspectCameraHDR(const std::string& filepath, int& width, int& height, uint64_t& sensorPixels);
     bool supportsHDRCameraProfile(const HDRCameraProfile& profile) const;
+    bool supportsCameraInputProfile(const CameraInputProfile& profile,
+                                    CameraInputProfileError* reason = nullptr) const;
     ErrorCode unpackInspectedCameraHDR();
 
     /**
@@ -148,6 +214,8 @@ public:
     ErrorCode estimatePreviewExposure(const RAWProcessOptions& options, float& outBaselineEV);
     ErrorCode readBayerSource(const RAWProcessOptions& options, RAWBayerSource& output);
     bool getBayerMetadata(RAWBayerSource& output) const;
+    ErrorCode readCfaSource(const RAWProcessOptions& options, RAWBayerSource& output);
+    bool getCfaMetadata(RAWBayerSource& output) const;
 
     /**
      * @brief 获取原始图像信息
@@ -167,13 +235,22 @@ public:
     bool getAsShotWhiteBalance(float& temperature, float& tint) const;
     bool getAsShotWhiteBalanceMultipliers(float multipliers[3]) const;
     bool computeTemperatureWhiteBalanceMultipliers(float temperature, float tint, float multipliers[3]) const;
+    bool computeTemperatureWhiteBalanceMultipliers(float temperature, float tint, float multipliers[3],
+                                                   const CameraInputProfile* inputProfile) const;
     bool getLastAppliedWhiteBalanceMultipliers(float multipliers[3]) const;
     bool getCameraToSrgbMatrix(float matrix[3][3]) const;
     bool supportsNoiseReduction() const;
+    RawCfaKind getCfaKind() const;
+    bool supportsCaptureSharpeningSource() const;
+    bool supportsCameraHDRCaptureSharpening() const;
+    bool supportsDualDemosaicSource() const;
     bool isDisplayReferred() const;
     const std::string& getLastError() const;
     static ErrorCode readLensMetadata(const std::string& filepath, LensMetadata& metadata);
     LensCorrectionReport getLensCorrectionReport() const;
+    RAWCaptureSharpeningReport getCaptureSharpeningReport() const;
+    RAWDualDemosaicReport getDualDemosaicReport() const;
+    RAWInputProfileReport getInputProfileReport() const;
 
     /**
      * @brief 获取相机色彩矩阵 (Camera RGB -> XYZ)
@@ -197,8 +274,10 @@ private:
 /**
  * @brief 图像编码器
  *
- * 将 ImageData 保存为 JPEG/PNG
+ * 将 ImageData 保存为 JPEG/PNG/TIFF/DNG
  */
+enum class ExportColorSpace : uint32_t;
+
 class ImageEncoder {
 public:
     /**
@@ -220,6 +299,14 @@ public:
         int quality = 95
     );
 
+    static ErrorCode saveImage(
+        const ImageData& image,
+        const std::string& filepath,
+        OutputFormat format,
+        int quality,
+        ExportColorSpace colorSpace
+    );
+
     /**
      * @brief 保存为 JPEG
      * @note 取消语义同 saveImage：取消重抛 ProcessingCancelled，不退化成错误码。
@@ -228,6 +315,13 @@ public:
         const ImageData& image,
         const std::string& filepath,
         int quality = 95
+    );
+
+    static ErrorCode saveJPEG(
+        const ImageData& image,
+        const std::string& filepath,
+        int quality,
+        ExportColorSpace colorSpace
     );
 
     struct PngMetadata {
@@ -246,12 +340,19 @@ public:
         const PngMetadata* metadata = nullptr
     );
 
-private:
-    // 将 float [0,1] 转换为 uint8_t
-    static uint8_t floatToUint8(float value);
+    static ErrorCode savePNG(
+        const ImageData& image,
+        const std::string& filepath,
+        const PngMetadata* metadata,
+        ExportColorSpace colorSpace
+    );
 
     // 将 float [0,1] 转换为 uint16_t
     static uint16_t floatToUint16(float value);
+
+private:
+    // 将 float [0,1] 转换为 uint8_t
+    static uint8_t floatToUint8(float value);
 };
 
 } // namespace sony2fuji

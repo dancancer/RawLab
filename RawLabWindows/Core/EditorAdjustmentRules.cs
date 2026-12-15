@@ -209,12 +209,25 @@ public static class EditorAdjustmentRules
             RequiresConfirmationFor(scope, materialized.Count),
             detached ? "Recipe values and white balance are materialized as independent adjustments." : null, materialized);
     }
+    public static bool ShowsProcessingVersionPicker(bool isRawSource, bool isX3fSource, Adjustments settings, bool isCameraRawHDR = false) =>
+        isRawSource && !isX3fSource && (!settings.IsHDREditing || isCameraRawHDR);
+    public static bool ShowsRawDetailToggle(bool isRawSource, bool isX3fSource, Adjustments settings, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>
+        isRawSource && !isX3fSource && sourceSupportsRawDetail && settings.Processing == ProcessingIdentity.V4 && (!settings.IsHDREditing || isCameraRawHDR);
+    public static bool CanToggleRawDetail(bool isRawSource, bool isX3fSource, Adjustments settings, bool locked, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>
+        ShowsRawDetailToggle(isRawSource, isX3fSource, settings, sourceSupportsRawDetail, isCameraRawHDR) && !settings.ActiveAIDenoise && !locked;
+    public static bool ShowsCameraInputProfileSection(bool isRawSource, bool isX3fSource, Adjustments settings) =>
+        isRawSource && !isX3fSource && !settings.IsHDREditing && settings.Processing == ProcessingIdentity.V4;
+    public static bool CanEditCameraInputProfile(bool isRawSource, bool isX3fSource, Adjustments settings, bool locked) =>
+        ShowsCameraInputProfileSection(isRawSource, isX3fSource, settings) && !locked;
+
     private static readonly Parameter[] LightParameters = [Parameter.Exposure, Parameter.Contrast, Parameter.Highlights, Parameter.Shadows, Parameter.ToneCurve];
     private static readonly Parameter[] ColorParameters = [Parameter.Temperature, Parameter.Tint, Parameter.Saturation];
     private static SavedEdit Defaults(SavedEdit edit)
     {
         var state = new Adjustments {
             Processing = edit.Settings.Processing,
+            RawDetail = edit.Settings.EffectiveRawDetail,
+            InputProfile = edit.Settings.EffectiveInputProfile,
             X3fMode = edit.Settings.X3fMode,
             HDR = edit.Settings.HDR,
             HDRCameraAIEnabled = edit.Settings.HDRCameraAIEnabled,
@@ -240,7 +253,7 @@ public static class EditorAdjustmentRules
                 CameraCalibration = null, PointColor = null, SelectiveColor = null, BwMixer = null,
                 AsShotTemperature = defaults.AsShotTemperature, AsShotTint = defaults.AsShotTint },
             EditorAdjustmentGroup.Effects => value with { Effects = defaults.Effects, Atmosphere = null, FilmOptics = null },
-            EditorAdjustmentGroup.Detail => value with { Denoise = defaults.Denoise, DisplayChromaDenoise = defaults.DisplayChromaDenoise, AIDenoiseEnabled = false, AIDenoiseBlend = null, SharpenV2 = null },
+            EditorAdjustmentGroup.Detail => value with { Denoise = defaults.Denoise, DisplayChromaDenoise = defaults.DisplayChromaDenoise, AIDenoiseEnabled = false, AIDenoiseBlend = null, AIDenoiseMode = null, SharpenV2 = null },
             EditorAdjustmentGroup.Geometry => value with { Geometry = defaults.Geometry, Lens = defaults.Lens },
             _ => value
         };
@@ -280,7 +293,7 @@ public static class EditorAdjustmentRules
             case EditorAdjustmentTool.Bloom:
                 var resetBloom = (value.FilmOptics ?? new()).ResetBloom();
                 return value with { FilmOptics = resetBloom.IsDefault ? null : resetBloom };
-            case EditorAdjustmentTool.Denoise: return value with { Denoise = defaults.Denoise, DisplayChromaDenoise = defaults.DisplayChromaDenoise, AIDenoiseEnabled = false, AIDenoiseBlend = null };
+            case EditorAdjustmentTool.Denoise: return value with { Denoise = defaults.Denoise, DisplayChromaDenoise = defaults.DisplayChromaDenoise, AIDenoiseEnabled = false, AIDenoiseBlend = null, AIDenoiseMode = null };
             case EditorAdjustmentTool.Sharpening:
                 value.Values[(int)Parameter.Sharpening] = defaults.Values[(int)Parameter.Sharpening];
                 return value with { SharpenV2 = null };
@@ -351,7 +364,7 @@ public static class EditorAdjustmentRules
     internal static bool ClearsMigrationReceipt(EditorResetScope scope) => scope.Kind == EditorResetKind.All;
 
     private static AdjustmentSnapshot ResetHDR(EditorResetScope scope, AdjustmentSnapshot settings) =>
-        settings with { HDR = ResetHDR(scope, settings.HDR!), HDRCameraAIEnabled = settings.HDRCameraAIEnabled && !ResetsAI(scope) };
+        settings with { HDR = ResetHDR(scope, settings.HDR!), HDRCameraAIEnabled = settings.HDRCameraAIEnabled && !ResetsAI(scope), AIDenoiseMode = ResetsAI(scope) ? null : settings.AIDenoiseMode };
 
     private static HDRSettings ResetHDR(EditorResetScope scope, HDRSettings value)
     {
@@ -441,7 +454,7 @@ public static class EditorAdjustmentRules
             x.Shadows == y.Shadows && x.Saturation == y.Saturation && x.ToneCurve == y.ToneCurve && x.Sharpening == y.Sharpening &&
             x.WbMode == y.WbMode && x.Temperature == y.Temperature && x.Tint == y.Tint && a.ExposureMode == b.ExposureMode &&
             a.RenderHsl.Values.Select(v => (float)v).SequenceEqual(b.RenderHsl.Values.Select(v => (float)v)) &&
-            a.RenderToneControls == b.RenderToneControls && a.RenderAtmosphere == b.RenderAtmosphere && a.RenderGrading == b.RenderGrading && a.RenderCurve == b.RenderCurve && a.AIDenoiseEnabled == b.AIDenoiseEnabled && a.AIDenoiseStrength == b.AIDenoiseStrength && a.RenderEffects == b.RenderEffects && a.Denoise == b.Denoise && a.DisplayChromaDenoise == b.DisplayChromaDenoise && a.Geometry == b.Geometry && a.Lens == b.Lens &&
+            a.RenderToneControls == b.RenderToneControls && a.RenderAtmosphere == b.RenderAtmosphere && a.RenderGrading == b.RenderGrading && a.RenderCurve == b.RenderCurve && a.AIDenoiseEnabled == b.AIDenoiseEnabled && a.AIDenoiseStrength == b.AIDenoiseStrength && a.AIDenoiseMode == b.AIDenoiseMode && a.RenderEffects == b.RenderEffects && a.Denoise == b.Denoise && a.DisplayChromaDenoise == b.DisplayChromaDenoise && a.Geometry == b.Geometry && a.Lens == b.Lens &&
             a.RenderCalibration == b.RenderCalibration && a.PointColor == b.PointColor && a.RenderSelectiveColor == b.RenderSelectiveColor && a.BwMixer == b.BwMixer && a.SharpenV2 == b.SharpenV2 && a.RenderFilmOptics == b.RenderFilmOptics;
     }
 

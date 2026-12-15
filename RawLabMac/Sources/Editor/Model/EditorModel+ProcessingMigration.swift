@@ -71,7 +71,7 @@ extension EditorModel {
                     if fitted.accepted && fitted.quality.passes {
                         var adjusted = original.settings
                         let p = fitted.parameters
-                        adjusted.processing = .current
+                        adjusted.processing = .v3
                         adjusted.exposure = p.exposure
                         adjusted.contrast = p.contrast
                         adjusted.highlights = p.highlights

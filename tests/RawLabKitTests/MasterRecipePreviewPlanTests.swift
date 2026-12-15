@@ -17,6 +17,16 @@ final class MasterRecipePreviewPlanTests: XCTestCase {
         XCTAssertNotNil(MasterRecipePreviewPlan.makeKey(sourceID: "photo-1", settings: settings, isRaw: true))
     }
 
+    func testKeyTracksRawDetailAndPreviewKeepsIt() {
+        let on = Adjustments()
+        var off = Adjustments()
+        off.rawDetail = false
+        XCTAssertNotEqual(MasterRecipePreviewPlan.makeKey(sourceID: "a.ARW", settings: on, isRaw: true),
+                          MasterRecipePreviewPlan.makeKey(sourceID: "a.ARW", settings: off, isRaw: true),
+                          "RAW detail changes the decoded baseline, so recipe thumbnails must re-render")
+        XCTAssertFalse(MasterRecipePreviewPlan.previewSettings(from: off, recipe: .hamadaDaylightV2).rawDetail)
+    }
+
     func testKeyIgnoresRecipeOwnedControlsAndTracksBaselineChanges() {
         var base = Adjustments()
         base.exposureMode = .preview

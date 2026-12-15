@@ -175,9 +175,11 @@ extension EditorModel {
         saveWork?.cancel()
         scheduler.setInteracting(false)
         let aiChanged = settings.aiDenoiseEnabled != entry.settings.aiDenoiseEnabled ||
+            settings.aiDenoiseMode != entry.settings.aiDenoiseMode ||
             settings.hdrCameraAIEnabled != entry.settings.hdrCameraAIEnabled
         var restored = entry
         restored.settings.aiDenoiseEnabled = settings.aiDenoiseEnabled
+        restored.settings.aiDenoiseMode = settings.aiDenoiseMode
         restored.settings.hdrCameraAIEnabled = settings.hdrCameraAIEnabled
         restoreAdjustmentState(restored)
         dirty = interactionWasDirty || aiChanged

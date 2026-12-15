@@ -7,6 +7,10 @@ public struct MasterRecipePreviewKey: Equatable {
     public let customTemperature: Double?
     public let exposureMode: ExposureMode
     public let processing: ProcessingIdentity
+    /// RAW 细节优化改变解码基线，缩略图需随之重渲染。
+    public let rawDetail: Bool
+    /// WP4 相机输入配置改变 RAW 色彩解码基线，缩略图需随之重渲染。
+    public let inputProfile: CameraInputProfileSettings?
     public let x3fMode: X3fMode
     public let rawNoiseReduction: Double
     public let geometry: GeometrySettings
@@ -17,6 +21,8 @@ public struct MasterRecipePreviewKey: Equatable {
         customTemperature: Double?,
         exposureMode: ExposureMode,
         processing: ProcessingIdentity,
+        rawDetail: Bool = true,
+        inputProfile: CameraInputProfileSettings? = nil,
         x3fMode: X3fMode,
         rawNoiseReduction: Double,
         geometry: GeometrySettings,
@@ -26,6 +32,8 @@ public struct MasterRecipePreviewKey: Equatable {
         self.customTemperature = customTemperature
         self.exposureMode = exposureMode
         self.processing = processing
+        self.rawDetail = rawDetail
+        self.inputProfile = inputProfile
         self.x3fMode = x3fMode
         self.rawNoiseReduction = rawNoiseReduction
         self.geometry = geometry
@@ -51,6 +59,8 @@ public enum MasterRecipePreviewPlan {
             customTemperature: customTemp,
             exposureMode: isRaw ? settings.exposureMode : .sensor,
             processing: settings.processing,
+            rawDetail: isRaw ? settings.rawDetail : true,
+            inputProfile: isRaw ? settings.inputProfile : nil,
             x3fMode: isRaw ? settings.x3fMode : .legacy,
             rawNoiseReduction: isRaw ? settings.rawNoiseReduction : 0,
             geometry: settings.geometrySettings,

@@ -6,13 +6,15 @@ import com.rawlab.android.adjustments.AdjustmentFieldSpec
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.geometry.GeometrySettings
 
-data class ProcessingIdentity(val family: String = "rawlab", val version: Int = 3, val quality: String = "standard") {
-    init { require(family == "rawlab" && version in 1..3 && quality == "standard") }
+data class ProcessingIdentity(val family: String = "rawlab", val version: Int = 4, val quality: String = "standard") {
+    init { require(family == "rawlab" && version in 1..4 && quality == "standard") }
     fun encode() = "$family,$version,$quality"
     companion object {
         val LEGACY = ProcessingIdentity(version = 1)
         val C5 = ProcessingIdentity(version = 2)
-        val CURRENT = ProcessingIdentity()
+        val V3 = ProcessingIdentity(version = 3)
+        val V4 = ProcessingIdentity(version = 4)
+        val CURRENT = V4
         fun decode(value: String?): ProcessingIdentity {
             if (value == null) return LEGACY
             val fields = value.split(',')
@@ -52,6 +54,8 @@ data class EditSettings(
     val lens: LensSettings = LensSettings(),
     val geometry: GeometrySettings = GeometrySettings(),
     val processing: ProcessingIdentity = ProcessingIdentity.CURRENT,
+    val rawDetail: Boolean = true,
+    val inputProfile: CameraInputProfileSettings? = null,
     val x3fMode: X3fMode = X3fMode.NORMAL,
     val blackPoint: Float = 0f,
     val whitePoint: Float = 0f,
@@ -100,6 +104,7 @@ data class EditSettings(
         require(displayChromaDenoise in f.DETAIL_DENOISE_CHROMA_MODE.androidModel.min!!.toInt()..f.DETAIL_DENOISE_CHROMA_MODE.androidModel.max!!.toInt())
         if (hdr == null) require(sdrSnapshot == null)
         else require(sdrSnapshot == null || sdrSnapshot.startsWith("v2:") || sdrSnapshot.startsWith("v3:"))
+        require(inputProfile == null || (processing.version == 4 && inputProfile.isValid))
     }
     val isHDREditing get() = hdr?.mode == HDRMode.HDR
     val hasLook get() = !isHDREditing && (film != "neutral" || recipeID != null)
@@ -113,8 +118,16 @@ data class EditSettings(
     }
 
     fun reset(): EditSettings = if (isHDREditing) hdrDefaults()
-    else EditSettings(film = film, processing = processing, x3fMode = x3fMode, hdr = hdr,
-        proRAWDecodeVersion = proRAWDecodeVersion)
+    else EditSettings(film = film, processing = processing, rawDetail = rawDetail, inputProfile = inputProfile,
+        x3fMode = x3fMode, hdr = hdr, proRAWDecodeVersion = proRAWDecodeVersion)
+
+    fun selectProcessing(identity: ProcessingIdentity): EditSettings = copy(
+        processing = identity,
+        rawDetail = if (identity.version == 4) rawDetail else true,
+        inputProfile = if (identity.version == 4) inputProfile else null,
+    )
+
+    fun selectProcessingVersion(version: Int): EditSettings = selectProcessing(ProcessingIdentity(version = version))
 
     fun selectX3fMode(mode: X3fMode): EditSettings = if (mode == X3fMode.NORMAL) copy(
         x3fMode = mode,
@@ -135,6 +148,7 @@ data class EditSettings(
             customWb = false,
             temperature = if (keepRelativeWb) temperature else 6500f,
             tint = if (keepRelativeWb) tint else 0f,
+            inputProfile = null,
         )
     } else this
     fun resetWhiteBalance(asShotTemperature: Float?, asShotTint: Float?): EditSettings = copy(

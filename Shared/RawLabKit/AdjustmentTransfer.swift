@@ -856,7 +856,7 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
         if let spotHeal {
             guard spotHeal.isValid else { throw AdjustmentTransferError.invalidPayload("spot_heal") }
         }
-        guard !source.identifier.isEmpty, [1, 2, 3].contains(source.processingVersion) else {
+        guard !source.identifier.isEmpty, (1...4).contains(source.processingVersion) else {
             throw AdjustmentTransferError.invalidPayload("source")
         }
         if let recipe = source.recipe {
@@ -1057,6 +1057,7 @@ public enum AdjustmentTransfer {
         let saved = committed ?? PhotoEditState(settings: defaults, filmID: context.neutralFilmID)
         guard snapshot.settings.hdr == saved.settings.hdr, snapshot.settings.processing == saved.settings.processing,
               snapshot.settings.aiDenoiseEnabled == saved.settings.aiDenoiseEnabled,
+              snapshot.settings.aiDenoiseMode == saved.settings.aiDenoiseMode,
               snapshot.settings.recipeSettingsVersion == saved.settings.recipeSettingsVersion,
               snapshot.settings.waveletNoiseReduction == saved.settings.waveletNoiseReduction,
               snapshot.settings.chromaNoiseReduction == saved.settings.chromaNoiseReduction,

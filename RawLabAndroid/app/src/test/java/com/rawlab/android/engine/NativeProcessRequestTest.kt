@@ -28,7 +28,7 @@ class NativeProcessRequestTest {
             tint = 14f,
             sharpening = 0.9f,
             exposureMode = 0,
-            processing = ProcessingIdentity.CURRENT,
+            processing = ProcessingIdentity.V3,
             x3fMode = X3fMode.LEGACY,
         )
         val json = settings.toSdrSessionStateJson(

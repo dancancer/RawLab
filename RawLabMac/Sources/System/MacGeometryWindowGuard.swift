@@ -4,15 +4,20 @@ import SwiftUI
 /// Keep the editor's native close action inside the same draft transaction.
 struct MacGeometryWindowGuard: NSViewRepresentable {
     let model: EditorModel
+    var onWillClose: (() -> Void)? = nil
     var onWindowChange: ((NSWindow?) -> Void)? = nil
 
     func makeNSView(context: Context) -> GuardView {
         let view = GuardView(model: model)
+        view.onWillClose = onWillClose
+        view.proxy.onWillClose = onWillClose
         view.onWindowChange = onWindowChange
         return view
     }
     func updateNSView(_ view: GuardView, context: Context) {
         view.proxy.model = model
+        view.onWillClose = onWillClose
+        view.proxy.onWillClose = onWillClose
         view.onWindowChange = onWindowChange
         view.notifyWindowIfAttached()
     }
@@ -20,6 +25,9 @@ struct MacGeometryWindowGuard: NSViewRepresentable {
 
     final class GuardView: NSView {
         let proxy: CloseDelegate
+        var onWillClose: (() -> Void)? {
+            didSet { proxy.onWillClose = onWillClose }
+        }
         var onWindowChange: ((NSWindow?) -> Void)?
         private weak var guardedWindow: NSWindow?
 
@@ -58,6 +66,7 @@ struct MacGeometryWindowGuard: NSViewRepresentable {
     final class CloseDelegate: NSObject, NSWindowDelegate {
         weak var model: EditorModel?
         weak var previous: NSWindowDelegate?
+        var onWillClose: (() -> Void)?
         private weak var closeAfterSheet: NSWindow?
         init(model: EditorModel) { self.model = model }
 
@@ -75,7 +84,11 @@ struct MacGeometryWindowGuard: NSViewRepresentable {
             }
             guard model.saveEdits() else { return false }
             model.cancelGeometryDraft()
-            return previous?.windowShouldClose?(sender) ?? true
+            let shouldClose = previous?.windowShouldClose?(sender) ?? true
+            if shouldClose {
+                onWillClose?()
+            }
+            return shouldClose
         }
 
         func windowDidEndSheet(_ notification: Notification) {

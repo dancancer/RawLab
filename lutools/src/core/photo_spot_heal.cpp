@@ -569,8 +569,8 @@ bool projectSpotHealPointSourceToOutput(
     return true;
 }
 
-void applySpotHeal(ImageData& image, const SpotHealOptions& options) {
-    applySpotHeal(image, options, SubRectMap{}, nullptr, nullptr);
+void applySpotHeal(ImageData& image, const SpotHealOptions& options, bool unbounded) {
+    applySpotHeal(image, options, SubRectMap{}, nullptr, nullptr, unbounded);
 }
 
 void applySpotHeal(
@@ -578,7 +578,8 @@ void applySpotHeal(
     const SpotHealOptions& options,
     const SubRectMap& roiMap,
     const std::vector<ResolvedSpotHealItem>* resolvedItems,
-    const SpotHealAuxPatchSet* auxPatches
+    const SpotHealAuxPatchSet* auxPatches,
+    bool unbounded
 ) {
     if (!options.valid() || !options.active()) return;
     if (image.width <= 0 || image.height <= 0 ||
@@ -719,9 +720,12 @@ void applySpotHeal(
                         srcBg.g *= invWSum;
                         srcBg.b *= invWSum;
 
-                        blended.r = std::max(0.0f, dstBg.r + (srcSample.r - srcBg.r));
-                        blended.g = std::max(0.0f, dstBg.g + (srcSample.g - srcBg.g));
-                        blended.b = std::max(0.0f, dstBg.b + (srcSample.b - srcBg.b));
+                        const float hrR = dstBg.r + (srcSample.r - srcBg.r);
+                        const float hrG = dstBg.g + (srcSample.g - srcBg.g);
+                        const float hrB = dstBg.b + (srcSample.b - srcBg.b);
+                        blended.r = unbounded ? hrR : std::max(0.0f, hrR);
+                        blended.g = unbounded ? hrG : std::max(0.0f, hrG);
+                        blended.b = unbounded ? hrB : std::max(0.0f, hrB);
                     }
 
                     dstPixels[pixIdx].r = dstPix.r + alpha * (blended.r - dstPix.r);

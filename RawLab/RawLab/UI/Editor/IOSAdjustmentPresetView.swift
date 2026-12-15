@@ -1,10 +1,14 @@
 import RawLabKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct IOSAdjustmentPresetView: View {
     @Bindable var model: RawEditorViewModel
     let settings: RawSettings
     var initialSave = false
+    var initialXmpImport: XmpPresetImportDraft? = nil
+    var onConsumeInitialXmpImport: (() -> Void)? = nil
+    var onLibraryChanged: (() -> Void)? = nil
     let requestPhotoAction: (IOSAdjustmentAction) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var presets: [AdjustmentPreset] = []
@@ -18,6 +22,8 @@ struct IOSAdjustmentPresetView: View {
     @State private var fields = AdjustmentTransferField.common
     @State private var confirmation: Confirmation?
     @State private var started = false
+    @State private var choosingXmpPreset = false
+    @State private var xmpImportDraft: XmpPresetImportDraft?
     @FocusState private var nameFocused: Bool
 
     private enum Confirmation {
@@ -42,30 +48,66 @@ struct IOSAdjustmentPresetView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if editing { editorContent } else { libraryContent }
-                if let message {
-                    Section { Text(message).foregroundStyle(.secondary).accessibilityIdentifier("preset.message") }
+        Group {
+            if let draft = xmpImportDraft {
+                IOSXmpPresetImportView(
+                    model: model,
+                    draft: draft,
+                    onCancel: { xmpImportDraft = nil; message = nil },
+                    onImported: {
+                        xmpImportDraft = nil
+                        saved()
+                        onLibraryChanged?()
+                    }
+                )
+                .id(draft.id)
+            } else {
+                NavigationStack {
+                    Form {
+                        if editing { editorContent } else { libraryContent }
+                        if let message {
+                            Section { Text(message).foregroundStyle(.secondary).accessibilityIdentifier("preset.message") }
+                        }
+                    }
+                    .navigationTitle(L10n.text(title)).navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) {
+                        Button(L10n.text(editing ? "取消" : "关闭")) {
+                            if editing { editing = false; renaming = nil; message = nil; nameFocused = false }
+                            else { dismiss() }
+                        }.accessibilityIdentifier("preset.close")
+                    } }
                 }
             }
-            .navigationTitle(L10n.text(title)).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) {
-                Button(L10n.text(editing ? "取消" : "关闭")) {
-                    if editing { editing = false; renaming = nil; message = nil; nameFocused = false }
-                    else { dismiss() }
-                }.accessibilityIdentifier("preset.close")
-            } }
         }
         .tint(.yellow)
         .onAppear {
             reload()
+            if let pending = initialXmpImport {
+                onConsumeInitialXmpImport?()
+                editing = false; renaming = nil; message = nil; nameFocused = false
+                xmpImportDraft = pending
+            }
             guard !started else { return }
             started = true
-            if initialSave && libraryError == nil && model.isLookAvailable(for: settings) {
+            if initialSave && xmpImportDraft == nil && libraryError == nil && model.isLookAvailable(for: settings) {
                 fields=settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common(analogAvailable: model.adjustmentAnalogAvailable)
                 name = L10n.text("新预设"); editing = true; nameFocused = true
             }
+        }
+        .onChange(of: initialXmpImport) { _, pending in
+            if let pending {
+                onConsumeInitialXmpImport?()
+                editing = false; renaming = nil; message = nil; nameFocused = false
+                xmpImportDraft = pending
+            }
+        }
+        .fileImporter(
+            isPresented: $choosingXmpPreset,
+            allowedContentTypes: [UTType(filenameExtension: "xmp") ?? .xml],
+            allowsMultipleSelection: false
+        ) { result in
+            choosingXmpPreset = false
+            handleXmpFileSelection(result)
         }
         .alert(L10n.text(confirmation?.title ?? "我的预设"), isPresented: Binding(
             get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }), presenting: confirmation) { pending in
@@ -87,6 +129,8 @@ struct IOSAdjustmentPresetView: View {
         Section {
             Button(L10n.text("保存当前调整为预设…")) { requestPhotoAction(.presetSave) }
                 .disabled(!model.hasImage || model.isBusy || libraryError != nil || !model.isLookAvailable(for: settings)).accessibilityIdentifier("preset.create")
+            Button(L10n.text("导入 XMP 预设…")) { choosingXmpPreset = true }
+                .disabled(libraryError != nil).accessibilityIdentifier("preset.importXmp")
         }
         if let libraryError {
             Section {
@@ -181,6 +225,33 @@ struct IOSAdjustmentPresetView: View {
         }
     }
     private func saved() { editing = false; renaming = nil; message = nil; nameFocused = false; reload() }
+    private func handleXmpFileSelection(_ result: Result<[URL], Error>) {
+        let url: URL
+        switch result {
+        case .success(let urls):
+            guard let picked = urls.first else { return }
+            url = picked
+        case .failure(let error):
+            if !(error is CancellationError) {
+                message = error.localizedDescription
+            }
+            return
+        }
+        do {
+            let inspection = try model.inspectXmpPreset(at: url)
+            if inspection.report.presetPayload != nil {
+                message = nil
+                xmpImportDraft = XmpPresetImportDraft(sourceURL: url, inspection: inspection)
+            } else if inspection.report.kind == .enhancedProfile {
+                message = L10n.text("此 XMP 文件为 Enhanced Profile（含 LUT 查找表），请通过「外观 → 导入外观」导入。")
+            } else {
+                message = XmpImportError.nothingMappable.localizedDescription
+            }
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
     private func reload() {
         do {
             presets = try model.presetStore.list()

@@ -44,7 +44,7 @@ static_assert(sizeof(RGB) == GlesPhotoPixelContract::kSsboPixelBytes);
 
 struct alignas(16) CurveUbo {
     uint32_t curveCounts[4]{};     // master, R, G, B
-    uint32_t curveFlags[4]{};      // applyToLuminosity, parametricActive, displayInput, 0
+    uint32_t curveFlags[4]{};      // applyToLuminosity, parametricActive, displayInput, sceneGamutCompress
     float parametricAmps[4]{};     // shadows, darks, lights, highlights
     float parametricSplits[4]{};   // splitShadow, splitMidtone, splitHighlight, 0
     float curveRanges[128][4]{};   // 0..31 master, 32..63 R, 64..95 G, 96..127 B
@@ -610,7 +610,8 @@ struct GlesPhotoRenderer::Impl {
             {
                 Binding binding(display, surface, context);
                 if (binding.bound) {
-                    sony2fuji_analog_trim_memory();
+                    // 只释放引擎里绑在本会话上下文上的对象；进程级 trim 会清掉其他会话的缓存。
+                    analogReleaseGpuDevice(RAWLAB_ANALOG_GPU_GLES, context);
                     glDeleteBuffers(7, buffers);
                     if (filterBuffers[0]) glDeleteBuffers(6, filterBuffers);
                     if (workBuffers[0]) glDeleteBuffers(10, workBuffers);
@@ -957,7 +958,7 @@ struct GlesPhotoRenderer::Impl {
         dispatchSpatial(sp, srcIdx, dstIdx, 5);
     }
     void runSharpenV2Resident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, float amount,
-                              const SharpenV2Options& opts) {
+                              const SharpenV2Options& opts, bool unbounded = false) {
         glUseProgram(spatialProgram);
         uploadField(nullptr);
         const size_t bytes = static_cast<size_t>(w) * h * sizeof(RGB);
@@ -970,7 +971,7 @@ struct GlesPhotoRenderer::Impl {
         sp.rowOffset = 0u; sp.rows = h;
         sp.srcRowOffset = 0u; sp.auxRowOffset = 0u;
         sp.bandDims[0] = h; sp.bandDims[1] = h;
-        fillSpatialSharpenV2Params(amount, opts, sp);
+        fillSpatialSharpenV2Params(amount, opts, sp, unbounded);
         fillSpatialGaussianWeights(radius, 9, sp);
         const uint32_t rMask = opts.masking > 0.0f
             ? static_cast<uint32_t>(std::clamp(static_cast<int>(std::ceil(3.0f * 0.5f * radius)), 1, 5))
@@ -1052,7 +1053,8 @@ struct GlesPhotoRenderer::Impl {
         LocalMaskGpuPackResult pack;
         if (!packLocalMasksGpuDescriptor(
                 params.localMasks, params.precomputedLocalMaskAnchors,
-                static_cast<int>(w), static_cast<int>(h), lmRoiRect, pack)) {
+                static_cast<int>(w), static_cast<int>(h), lmRoiRect, pack,
+                usesSceneGamutCompression(params.processingVersion))) {
             throw GpuCapabilityLimitError("Local masks descriptor packing failed for GLES");
         }
         const size_t totalPixels = static_cast<size_t>(w) * h;
@@ -1137,7 +1139,8 @@ struct GlesPhotoRenderer::Impl {
             curIdx = dstIdx;
         }
     }
-    void runDetailResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, uint32_t direction, float amount) {
+    void runDetailResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, uint32_t direction, float amount,
+                           bool unbounded = false) {
         ensureFilterProgram();
         allocate(dstIdx, static_cast<size_t>(w) * h * sizeof(RGB));
         FilterParams fp{};
@@ -1147,10 +1150,12 @@ struct GlesPhotoRenderer::Impl {
         fp.strength = direction == 0u ? std::clamp(amount, 0.f, 1.f) : std::clamp(amount, 0.f, 2.f);
         fp.sourceRow = 0u; fp.outputRow = 0u;
         fp.count = w * h;
+        fp.roiFullSize[2] = unbounded ? 1u : 0u;
         dispatchFilter(fp, buffers[srcIdx], 0u, buffers[dstIdx]);
     }
     void runPhotoEffectsResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h,
-                                 const PhotoEffectsOptions& settings, const SubRectMap& roiMap = {}) {
+                                 const PhotoEffectsOptions& settings, const SubRectMap& roiMap = {},
+                                 bool unbounded = false) {
         ensureFilterProgram();
         allocate(dstIdx, static_cast<size_t>(w) * h * sizeof(RGB));
         FilterParams fp{};
@@ -1167,13 +1172,14 @@ struct GlesPhotoRenderer::Impl {
             fp.roiFullSize[0] = static_cast<uint32_t>(roiMap.fullWidth);
             fp.roiFullSize[1] = static_cast<uint32_t>(roiMap.fullHeight);
         }
+        fp.roiFullSize[2] = unbounded ? 1u : 0u;
         fp.sourceRow = 0u; fp.outputRow = 0u;
         fp.count = w * h;
         dispatchFilter(fp, buffers[srcIdx], 0u, buffers[dstIdx]);
     }
     bool runFilmOpticsResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, const FilmOpticsOptions& options,
                                const FilmOpticsField* precomputedField = nullptr,
-                               const SubRectMap& roiMap = {}) {
+                               const SubRectMap& roiMap = {}, bool unbounded = false) {
         ensureFilterProgram();
         const bool usePrecomputed = precomputedField && !precomputedField->empty();
         const bool hasHal = options.halationAmount > 0.0f &&
@@ -1310,6 +1316,7 @@ struct GlesPhotoRenderer::Impl {
         comp.vignette[1] = hasHal ? 1.0f : 0.0f;
         comp.vignette[2] = hasBloom ? 1.0f : 0.0f;
         fillRoiNormalizedRect(roiMap, comp.roiRect);
+        comp.roiFullSize[2] = unbounded ? 1u : 0u;
         comp.sourceRow = 0u; comp.outputRow = 0u;
         comp.count = w * h;
         comp.stage = static_cast<uint32_t>(FilterStage::FilmOpticsComposite);
@@ -1998,7 +2005,7 @@ struct GlesPhotoRenderer::Impl {
             }
         }
     }
-    void runChromaDenoiseGpu(int srcIdx, int dstIdx, uint32_t w, uint32_t h, int mode) {
+    void runChromaDenoiseGpu(int srcIdx, int dstIdx, uint32_t w, uint32_t h, int mode, uint32_t targetGamut = 0u, bool allowUnbounded = false) {
         ensureChromaProgram();
         const size_t totalPx = static_cast<size_t>(w) * h;
         const size_t maxResBytes = std::min(kCacheBytes, blockLimit);
@@ -2027,6 +2034,7 @@ struct GlesPhotoRenderer::Impl {
 
         ChromaUbo ubo{};
         ubo.dims[0] = w; ubo.dims[1] = h; ubo.dims[2] = pCols; ubo.dims[3] = pRows;
+        ubo.extra[3] = (targetGamut & 0xFFu) | ((allowUnbounded || targetGamut != 0u) ? 0x100u : 0u);
         glUseProgram(chromaProgram);
         auto runChromaStage = [&](uint32_t stage, GLuint groups, GLuint b0, GLuint b1, GLuint b2, GLuint b3) {
             checkProcessingCancellation();
@@ -2156,7 +2164,8 @@ struct GlesPhotoRenderer::Impl {
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
         checkGL();
     }
-    void runOutputSharpenResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, OutputSharpening level) {
+    void runOutputSharpenResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, OutputSharpening level,
+                                  bool unbounded = false, uint32_t targetGamut = 0u) {
         ensureOutputPostProgram();
         float strength = 0.0f;
         switch (level) {
@@ -2169,8 +2178,9 @@ struct GlesPhotoRenderer::Impl {
         if (count > dispatchLimit) throw GpuCapabilityLimitError("Output sharpen dispatch exceeds device limit");
         allocate(dstIdx, count * sizeof(RGB));
         OutputPostUbo ubo{};
-        ubo.dims[0] = w; ubo.dims[1] = h; ubo.dims[2] = 3u; ubo.dims[3] = 0u;
+        ubo.dims[0] = w; ubo.dims[1] = h; ubo.dims[2] = 3u | ((targetGamut & 3u) << 28u); ubo.dims[3] = 0u;
         ubo.cfg[0] = strength;
+        ubo.cfg[1] = unbounded ? 1.0f : 0.0f;
         glUseProgram(outputPostProgram);
         glBindBuffer(GL_UNIFORM_BUFFER, outputPostUbo);
         glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(OutputPostUbo), &ubo);
@@ -2181,7 +2191,7 @@ struct GlesPhotoRenderer::Impl {
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
         checkGL();
     }
-    void runQuantizeTpdfToWork9(int srcIdx, uint32_t w, uint32_t h, uint32_t channels) {
+    void runQuantizeTpdfToWork9(int srcIdx, uint32_t w, uint32_t h, uint32_t channels, uint32_t targetGamut = 0u) {
         ensureOutputPostProgram();
         const size_t totalBytes = static_cast<size_t>(w) * h * channels;
         const size_t wordCount = (totalBytes + 3u) >> 2u;
@@ -2189,7 +2199,7 @@ struct GlesPhotoRenderer::Impl {
         const size_t allocBytes = wordCount * sizeof(uint32_t);
         allocateWork(9, allocBytes);
         OutputPostUbo ubo{};
-        ubo.dims[0] = w; ubo.dims[1] = h; ubo.dims[2] = channels; ubo.dims[3] = 1u;
+        ubo.dims[0] = w; ubo.dims[1] = h; ubo.dims[2] = channels | ((targetGamut & 3u) << 28u); ubo.dims[3] = 1u;
         glUseProgram(outputPostProgram);
         glBindBuffer(GL_UNIFORM_BUFFER, outputPostUbo);
         glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(OutputPostUbo), &ubo);
@@ -2200,8 +2210,9 @@ struct GlesPhotoRenderer::Impl {
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
         checkGL();
     }
-    void runQuantizeTpdfResident(int srcIdx, uint32_t w, uint32_t h, uint32_t channels, OwnedPixelBuffer& outBuffer) {
-        runQuantizeTpdfToWork9(srcIdx, w, h, channels);
+    void runQuantizeTpdfResident(int srcIdx, uint32_t w, uint32_t h, uint32_t channels, OwnedPixelBuffer& outBuffer,
+                                 uint32_t targetGamut = 0u) {
+        runQuantizeTpdfToWork9(srcIdx, w, h, channels, targetGamut);
         const size_t totalBytes = static_cast<size_t>(w) * h * channels;
         checkProcessingCancellation();
         ScopedSsboReadMap map(workBuffers[9], totalBytes);
@@ -2605,14 +2616,14 @@ struct GlesPhotoRenderer::Impl {
     }
 
     void spatialSharpenV2Bands(const ImageData& input, ImageData& output, float amount,
-                               const SharpenV2Options& opts) {
+                               const SharpenV2Options& opts, bool unbounded = false) {
         glUseProgram(spatialProgram);
         uploadField(nullptr);
         const uint32_t w = static_cast<uint32_t>(input.width);
         const uint32_t h = static_cast<uint32_t>(input.height);
         const float radius = std::clamp(opts.radius, 0.5f, 3.0f);
         SpatialGpuParams spSharp{};
-        fillSpatialSharpenV2Params(amount, opts, spSharp);
+        fillSpatialSharpenV2Params(amount, opts, spSharp, unbounded);
         fillSpatialGaussianWeights(radius, 9, spSharp);
         const uint32_t rMask = opts.masking > 0.0f
             ? static_cast<uint32_t>(std::clamp(static_cast<int>(std::ceil(3.0f * 0.5f * radius)), 1, 5))
@@ -3146,6 +3157,9 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
         const auto parametric = toneCurveParametricGpuParameters(params.parametricCurve);
         ubo.curveFlags[1] = parametric.active;
         ubo.curveFlags[2] = params.displayInput ? 1u : 0u;
+        const uint32_t targetGamut = static_cast<uint32_t>(targetGamutFromExportColorSpace(params.exportColorSpace));
+        ubo.curveFlags[3] = (usesSceneGamutCompression(params.processingVersion) ? 1u : 0u) |
+                            ((targetGamut & 3u) << 1u);
         std::memcpy(ubo.parametricAmps, parametric.amps, sizeof(parametric.amps));
         std::memcpy(ubo.parametricSplits, parametric.splits, sizeof(parametric.splits));
         glBindBuffer(GL_UNIFORM_BUFFER, context.curveUbo);
@@ -3249,6 +3263,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                     dehazeKey = fnvHashVal(dehazeKey, dcpPtr);
                     dehazeKey = fnvHashVal(dehazeKey, params.analog.diffusionEnabled);
                     dehazeKey = fnvHashVal(dehazeKey, params.analog.filmEnabled);
+                    dehazeKey = fnvHashVal(dehazeKey, targetGamut);
                     if (analogActive) {
                         dehazeKey = fnvHashVal(dehazeKey, params.exifFocal35mm);
                         for (unsigned char ch : params.analog.diffusionJson) dehazeKey = fnvHashVal(dehazeKey, ch);
@@ -3330,7 +3345,8 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                             resolvedPtr = &localResolved;
                         }
                         const auto packedSpot = packSpotHealGpuDescriptor(
-                            curW, curH, params.roiMap, params.spotHeal, *resolvedPtr, params.spotHealAuxPatches.get());
+                            curW, curH, params.roiMap, params.spotHeal, *resolvedPtr, params.spotHealAuxPatches.get(),
+                            usesSceneGamutCompression(params.processingVersion));
                         if (packedSpot.valid && !packedSpot.items.empty()) {
                             context.ensureSpotHealProgram();
                             const size_t descBytes = packedSpot.descWords.size() * sizeof(uint32_t);
@@ -3436,7 +3452,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                             context.copySsboToAnalogTexture(cur, linearTex.id, curW, curH);
                             checkProcessingCancellation();
                             const auto st = runAnalogDiffusionGles(
-                                linearTex.id, static_cast<int>(curW), static_cast<int>(curH), diagSrcW, diagSrcH,
+                                linearTex.id, static_cast<int>(curW), static_cast<int>(curH), diagSrcW, diagSrcH, params.roiMap,
                                 params.analog, params.exifFocal35mm, params.displayInput, analogPurpose);
                             if (!mapAnalogGpuError(st, "OpenGL ES RawLab Analog diffusion failed")) return false;
                             context.copyAnalogTextureToSsbo(linearTex.id, cur, curW, curH);
@@ -3461,11 +3477,17 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                                 ScopedGlTexture displayTex(context.createAnalogTexture(static_cast<int>(curW), static_cast<int>(curH)));
                                 checkProcessingCancellation();
                                 const auto st = runAnalogFilmGles(
-                                    linearTex.id, displayTex.id, static_cast<int>(curW), static_cast<int>(curH), diagSrcW, diagSrcH,
+                                    linearTex.id, displayTex.id, static_cast<int>(curW), static_cast<int>(curH), diagSrcW, diagSrcH, params.roiMap,
                                     params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
                                 if (!mapAnalogGpuError(st, "OpenGL ES RawLab Analog film emulation failed")) return false;
                                 dst = nextSlot();
                                 context.copyAnalogTextureToSsbo(displayTex.id, dst, curW, curH);
+                                cur = dst;
+                            }
+                            restorePhotoProgramState();
+                            if (targetGamut != 0u) {
+                                dst = nextSlot();
+                                context.runPhotoResident(cur, dst, curW, curH, curW, curH, 2, 6);
                                 cur = dst;
                             }
                             if (dehazeActive) applyDehazeResident();
@@ -3536,7 +3558,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                         if (params.analog.diffusionEnabled) {
                             checkProcessingCancellation();
                             const auto st = runAnalogDiffusionGles(
-                                linearTex.id, pw, ph, diagSrcW, diagSrcH,
+                                linearTex.id, pw, ph, diagSrcW, diagSrcH, params.roiMap,
                                 params.analog, params.exifFocal35mm, params.displayInput, analogPurpose);
                             if (!mapAnalogGpuError(st, "OpenGL ES RawLab Analog diffusion failed")) return false;
                             if (defringeActive || !params.analog.filmEnabled) {
@@ -3558,12 +3580,18 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                             ScopedGlTexture displayTex(context.createAnalogTexture(pw, ph));
                             checkProcessingCancellation();
                             const auto st = runAnalogFilmGles(
-                                linearTex.id, displayTex.id, pw, ph, diagSrcW, diagSrcH,
+                                linearTex.id, displayTex.id, pw, ph, diagSrcW, diagSrcH, params.roiMap,
                                 params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
                             if (!mapAnalogGpuError(st, "OpenGL ES RawLab Analog film emulation failed")) return false;
                             dst = nextSlot();
                             context.copyAnalogTextureToSsbo(displayTex.id, dst, upw, uph);
                             cur = dst;
+                            if (targetGamut != 0u) {
+                                restorePhotoProgramState();
+                                dst = nextSlot();
+                                context.runPhotoResident(cur, dst, upw, uph, upw, uph, 2, 6);
+                                cur = dst;
+                            }
                         } else {
                             linearTex.reset();
                             restorePhotoProgramState();
@@ -3654,7 +3682,9 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                 }
                 if (params.chromaDenoise != 0) {
                     const int dst = nextSlot();
-                    context.runChromaDenoiseGpu(cur, dst, curW, curH, params.chromaDenoise);
+                    const bool allowUnboundedChroma =
+                        usesSceneGamutCompression(params.processingVersion) || (targetGamut != 0u);
+                    context.runChromaDenoiseGpu(cur, dst, curW, curH, params.chromaDenoise, targetGamut, allowUnboundedChroma);
                     cur = dst;
                 }
                 bool usedFilterProgram = false;
@@ -3703,27 +3733,28 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                     context.runTextureResident(cur, dst, curW, curH, texSigma, params.atmosphere.texture);
                     cur = dst;
                 }
+                const bool unboundedTail = usesSceneGamutCompression(params.processingVersion);
                 if (params.filmOptics.active()) {
                     const int dst = nextSlot();
                     if (context.runFilmOpticsResident(cur, dst, curW, curH, params.filmOptics,
-                                                      params.precomputedFilmOptics.get(), params.roiMap)) {
+                                                      params.precomputedFilmOptics.get(), params.roiMap, unboundedTail)) {
                         cur = dst;
                         usedFilterProgram = true;
                     }
                 }
                 if (sharpenV2Active) {
                     const int dst = nextSlot();
-                    context.runSharpenV2Resident(cur, dst, curW, curH, params.sharpening, params.sharpenV2);
+                    context.runSharpenV2Resident(cur, dst, curW, curH, params.sharpening, params.sharpenV2, unboundedTail);
                     cur = dst;
                 } else if (params.sharpening > 0) {
                     const int dst = nextSlot();
-                    context.runDetailResident(cur, dst, curW, curH, 1u, params.sharpening);
+                    context.runDetailResident(cur, dst, curW, curH, 1u, params.sharpening, unboundedTail);
                     cur = dst;
                     usedFilterProgram = true;
                 }
                 if (params.effects.active()) {
                     const int dst = nextSlot();
-                    context.runPhotoEffectsResident(cur, dst, curW, curH, params.effects, params.roiMap);
+                    context.runPhotoEffectsResident(cur, dst, curW, curH, params.effects, params.roiMap, unboundedTail);
                     cur = dst;
                     usedFilterProgram = true;
                 }
@@ -3745,7 +3776,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                 }
                 if (doOutSharpen) {
                     const int dst = nextSlot();
-                    context.runOutputSharpenResident(cur, dst, width, height, params.outputSharpening);
+                    context.runOutputSharpenResident(cur, dst, width, height, params.outputSharpening, unboundedTail, targetGamut);
                     cur = dst;
                     outcome.appliedOutputSharpening = true;
                 } else if (params.applyOutputSharpeningOnGpu) {
@@ -3755,7 +3786,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                     context.writeSurfaceRgba8FromSsbo(cur, width, height, *params.gpuSurface, params.gpuStats);
                     outcome.wroteDirectBuffer = true;
                 } else if (doDirect) {
-                    context.runQuantizeTpdfResident(cur, width, height, directChannels, *params.directOutBuffer);
+                    context.runQuantizeTpdfResident(cur, width, height, directChannels, *params.directOutBuffer, targetGamut);
                     outcome.wroteDirectBuffer = true;
                 } else {
                     ImageData result(static_cast<int>(width), static_cast<int>(height));
@@ -3811,7 +3842,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                     if (params.analog.diffusionEnabled) {
                         checkProcessingCancellation();
                         const auto st = runAnalogDiffusionGles(
-                            linearTex.id, pw, ph, diagSrcW, diagSrcH,
+                            linearTex.id, pw, ph, diagSrcW, diagSrcH, params.roiMap,
                             params.analog, params.exifFocal35mm, params.displayInput, analogPurpose);
                         if (!mapAnalogGpuError(st, "OpenGL ES RawLab Analog diffusion failed")) return false;
                         if (defringeActive || !params.analog.filmEnabled) {
@@ -3833,11 +3864,17 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                         ScopedGlTexture displayTex(context.createAnalogTexture(pw, ph));
                         checkProcessingCancellation();
                         const auto st = runAnalogFilmGles(
-                            linearTex.id, displayTex.id, pw, ph, diagSrcW, diagSrcH,
+                            linearTex.id, displayTex.id, pw, ph, diagSrcW, diagSrcH, params.roiMap,
                             params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
                         if (!mapAnalogGpuError(st, "OpenGL ES RawLab Analog film emulation failed")) return false;
                         context.readAnalogTexture(displayTex.id, native);
                         displayTex.reset();
+                        if (targetGamut != 0u) {
+                            restorePhotoProgramState();
+                            ImageData converted(pw, ph);
+                            context.bands(native, pw, ph, 2, &converted, 6);
+                            native = std::move(converted);
+                        }
                     } else {
                         linearTex.reset();
                         restorePhotoProgramState();
@@ -3936,7 +3973,10 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                 }
                 if (params.chromaDenoise != 0) {
                     lastGpuFilterOutcome() = {};
-                    const auto chromaErr = applyChromaDenoiseWorking(native, params.chromaDenoise, nullptr, GpuMode::Force);
+                    const bool allowUnboundedChroma =
+                        usesSceneGamutCompression(params.processingVersion) || (targetGamut != 0u);
+                    const auto chromaErr = applyChromaDenoiseWorking(
+                        native, params.chromaDenoise, nullptr, GpuMode::Force, params.exportColorSpace, allowUnboundedChroma);
                     if (chromaErr != ErrorCode::Success) {
                         return failFilter("GLES chroma denoise failed", chromaErr);
                     }
@@ -3969,25 +4009,26 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                     context.spatialTextureBands(native, textured, texSigma, params.atmosphere.texture);
                     native = std::move(textured);
                 }
+                const bool unboundedTail = usesSceneGamutCompression(params.processingVersion);
                 if (params.filmOptics.active()) {
                     lastGpuFilterOutcome() = {};
-                    if (!gpuFilmOptics(native, params.filmOptics, params.precomputedFilmOptics.get(), params.roiMap)) {
+                    if (!gpuFilmOptics(native, params.filmOptics, params.precomputedFilmOptics.get(), params.roiMap, unboundedTail)) {
                         return failFilter("GLES film optics filter failed");
                     }
                 }
                 if (sharpenV2Active) {
                     ImageData sharpened(pw, ph);
-                    context.spatialSharpenV2Bands(native, sharpened, params.sharpening, params.sharpenV2);
+                    context.spatialSharpenV2Bands(native, sharpened, params.sharpening, params.sharpenV2, unboundedTail);
                     native = std::move(sharpened);
                 } else if (params.sharpening > 0) {
                     lastGpuFilterOutcome() = {};
-                    if (!gpuDetailFilter(native, 0.0f, params.sharpening)) {
+                    if (!gpuDetailFilter(native, 0.0f, params.sharpening, unboundedTail)) {
                         return failFilter("GLES detail filter failed");
                     }
                 }
                 if (params.effects.active()) {
                     lastGpuFilterOutcome() = {};
-                    if (!gpuPhotoEffects(native, params.effects, params.roiMap)) {
+                    if (!gpuPhotoEffects(native, params.effects, params.roiMap, unboundedTail)) {
                         return failFilter("GLES photo effects failed");
                     }
                 }
@@ -4005,7 +4046,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                 glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(dstBytes), native.pixels.data());
                 checkGL();
                 if (doOutSharpen) {
-                    context.runOutputSharpenResident(0, 2, width, height, params.outputSharpening);
+                    context.runOutputSharpenResident(0, 2, width, height, params.outputSharpening, unboundedTail, targetGamut);
                     cur = 2;
                     outcome.appliedOutputSharpening = true;
                 } else if (params.applyOutputSharpeningOnGpu) {
@@ -4015,7 +4056,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                     context.writeSurfaceRgba8FromSsbo(cur, width, height, *params.gpuSurface, params.gpuStats);
                     outcome.wroteDirectBuffer = true;
                 } else if (doDirect) {
-                    context.runQuantizeTpdfResident(cur, width, height, directChannels, *params.directOutBuffer);
+                    context.runQuantizeTpdfResident(cur, width, height, directChannels, *params.directOutBuffer, targetGamut);
                     outcome.wroteDirectBuffer = true;
                 } else {
                     context.readBuffer(cur, native.pixels.data(), dstBytes);

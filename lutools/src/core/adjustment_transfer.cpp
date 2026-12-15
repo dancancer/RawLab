@@ -574,10 +574,11 @@ nlohmann::json recipeToTransferPayload(const EditRecipe& recipe) {
             : Json(nullptr);
     }
     const int procVer = static_cast<int>(recipe.processingVersion);
-    // 传递载荷与四端客户端共用版本 1–3；v4 在客户端切换前明确拒绝，不能静默写成 v1。
-    if (procVer < 1 || procVer > 3) {
+    // 传递载荷收版本 1–4（客户端自 WP1c 起创建 v4）；更高版本明确拒绝，不能静默写成 v1。
+    // raw_detail 属于处理身份，不随载荷传递，目标保留自己的设置。
+    if (procVer < 1 || procVer > 4) {
         throw transfer::TransferError(transfer::TransferErrorReason::UnsupportedVersion,
-            "Transfer payloads support processing versions 1-3");
+            "Transfer payloads support processing versions 1-4");
     }
     Json payload = {
         {"payload_version", 1},
@@ -1392,8 +1393,8 @@ void TransferPayload::validate() const {
     if (!values.is_object() || (values.empty() && !localMasks.has_value() && !spotHeal.has_value())) {
         throw TransferError(TransferErrorReason::EmptyScope, "Transfer payload values cannot be empty");
     }
-    // 与客户端解析器一致只收 1–3；v4 随客户端切换再放开。
-    if (source.identifier.empty() || source.processingVersion < 1 || source.processingVersion > 3) {
+    // 与客户端解析器一致收 1–4。
+    if (source.identifier.empty() || source.processingVersion < 1 || source.processingVersion > 4) {
         throw TransferError(TransferErrorReason::InvalidPayload, "source");
     }
 

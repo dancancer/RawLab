@@ -31,6 +31,7 @@ struct RenderSchedulingTests {
         rfb1AtmosphereScaling()
         #if RAWLAB_NATIVE_RENDER_SCHEDULING
         rfb1AtmosphereNativeRoundTrip()
+        rawDetailNativeChannels()
         gpuSurfaceStatsAndF3ClippingParity()
         #endif
     }
@@ -270,6 +271,55 @@ struct RenderSchedulingTests {
               "RenderEngine renders baseline, interactive RFB1, and exact JSON paths")
         check(interactive == exact && interactive != baseline,
               "RFB1 interactive atmosphere render matches canonical JSON pixels and differs from neutral")
+    }
+
+    // 真实核心接受 Swift 编码的 raw_detail：v4 关闭的快照、关 → v3 / 关 → 开的补丁和会话 JSON；
+    // 反向对照证明核心确实在校验（v3 + 关闭被拒绝）。
+    private static func rawDetailNativeChannels() {
+        var session: OpaquePointer?
+        check(sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK && session != nil,
+              "sony2fuji_session_create succeeds for raw_detail channels")
+        defer { sony2fuji_session_destroy(session) }
+        func apply(_ frame: Data) -> sony2fuji_status {
+            frame.withUnsafeBytes { sony2fuji_apply_params_binary(session, $0.baseAddress, $0.count) }
+        }
+        func applyJSON(_ json: String) -> sony2fuji_status {
+            json.withCString { sony2fuji_apply_params_json(session, $0) }
+        }
+        var offSettings = Adjustments()
+        offSettings.rawDetail = false
+        var v3Settings = offSettings
+        v3Settings.processing = .v3
+        guard let off = try? RFB1Snapshot.sdr(offSettings), let on = try? RFB1Snapshot.sdr(Adjustments()),
+              let v3 = try? RFB1Snapshot.sdr(v3Settings) else {
+            fatalError("FAIL: RFB1Snapshot.sdr failed for raw_detail")
+        }
+        check(apply(RFB1ParamEncoder.encodeFullSnapshot(off)) == SONY2FUJI_STATUS_OK,
+              "core accepts a v4 RFB1 full snapshot with RawDetail off")
+        var stale = v3
+        stale.rawDetail = 0
+        check(apply(RFB1ParamEncoder.encodePatch(from: off, to: stale)!) != SONY2FUJI_STATUS_OK,
+              "negative control: a v4-off -> v3 patch without RawDetail = 1 is rejected by the core")
+        check(apply(RFB1ParamEncoder.encodePatch(from: off, to: v3)!) == SONY2FUJI_STATUS_OK,
+              "core accepts the Swift v4-off -> v3 patch (it carries RawDetail = 1)")
+        check(apply(RFB1ParamEncoder.encodePatch(from: v3, to: off)!) == SONY2FUJI_STATUS_OK,
+              "core accepts the v3 -> v4-off patch")
+        check(apply(RFB1ParamEncoder.encodePatch(from: off, to: on)!) == SONY2FUJI_STATUS_OK,
+              "core accepts the off -> on patch")
+        var onToV3 = Adjustments()
+        onToV3.processing = .v3
+        guard let onV3 = try? RFB1Snapshot.sdr(onToV3) else { fatalError("FAIL: v3 snapshot") }
+        check(apply(RFB1ParamEncoder.encodePatch(from: on, to: onV3)!) == SONY2FUJI_STATUS_OK,
+              "after off -> on the committed core state is on: a version-only patch to v3 is accepted")
+
+        guard let offJSON = try? offSettings.sdrSessionStateJSON(), let v3JSON = try? v3Settings.sdrSessionStateJSON() else {
+            fatalError("FAIL: session JSON encoding failed for raw_detail")
+        }
+        check(applyJSON(offJSON) == SONY2FUJI_STATUS_OK, "core accepts v4 session JSON with raw_detail off (schema 23)")
+        check(applyJSON(v3JSON) == SONY2FUJI_STATUS_OK, "core accepts v3 session JSON after leaving v4")
+        let forged = v3JSON.replacingOccurrences(of: #""schema_version":17"#, with: #""raw_detail":"off","schema_version":23"#)
+        check(forged != v3JSON && applyJSON(forged) != SONY2FUJI_STATUS_OK,
+              "negative control: session JSON with v3 and raw_detail off is rejected by the core")
     }
 
     private static func gpuSurfaceStatsAndF3ClippingParity() {

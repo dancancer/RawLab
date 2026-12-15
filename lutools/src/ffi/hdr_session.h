@@ -3,6 +3,7 @@
 #include "core/hdr_progress.h"
 #include "core/processing_cancellation.h"
 #include "sony2fuji/common.h"
+#include "sony2fuji/processing_version.h"
 #include "sony2fuji/gpu/lut_gpu.h"
 #include "sony2fuji/lens_correction.h"
 #include <memory>
@@ -31,10 +32,30 @@ private:
     std::shared_ptr<sony2fuji_session_slot> slot_;
 };
 
+// 非独占的只读会话快照（持槽位 shared_ptr，不争抢 slot->in_use 渲染锁），
+// 用于 60fps UI 裁切/旋转拖拽时的镜头投影查询。
+class SessionReadSnapshot {
+public:
+    SessionReadSnapshot() = default;
+    ~SessionReadSnapshot() = default;
+    SessionReadSnapshot(const SessionReadSnapshot&) = delete;
+    SessionReadSnapshot& operator=(const SessionReadSnapshot&) = delete;
+
+    static bool acquire(const sony2fuji_session* handle, SessionReadSnapshot& out);
+    sony2fuji_session* raw() const { return session_; }
+    const sony2fuji_session* constRaw() const { return session_; }
+    explicit operator bool() const { return session_ != nullptr; }
+
+private:
+    sony2fuji_session* session_ = nullptr;
+    std::shared_ptr<sony2fuji_session_slot> slot_;
+};
+
 // HDR 不继承旧会话的 RAW/外观状态；以下私有入口限定会话访问。
 bool hdrSessionForcesGPU(const SessionLease& session);
 sony2fuji::GpuMode hdrSessionGpuMode(const SessionLease& session);
 bool hdrSessionUsesLegacySonyCrop(const SessionLease& session);
+sony2fuji::ProcessingVersion hdrSessionProcessingVersion(const SessionLease& session);
 void hdrSessionDidRenderCPU(const SessionLease& session);
 void hdrSessionDidRenderBackend(const SessionLease& session, sony2fuji::RenderBackend backend);
 void hdrSessionDidDecodeRaw(const SessionLease& session);

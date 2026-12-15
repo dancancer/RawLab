@@ -427,6 +427,29 @@ final class MacAdjustmentTransferTests: XCTestCase {
         }
     }
 
+    // 处理身份（版本与 RAW 细节优化）不随复制粘贴改变：v4 + 关闭的来源贴到 v3 目标，目标仍是 v3、开启。
+    func testCopyFromV4DetailOffKeepsTargetProcessingIdentity() throws {
+        var source = Adjustments()
+        source.rawDetail = false
+        source.exposure = 0.4
+        let payload = try MacAdjustmentTransfer.capture(scope: .all, snapshot: state(source), context: raw)
+        XCTAssertEqual(payload.source.processingVersion, 4)
+        XCTAssertFalse(try String(decoding: JSONEncoder().encode(payload), as: UTF8.self).contains("raw_detail"))
+        var v3Target = Adjustments()
+        v3Target.processing = .v3
+        let pasted = try MacAdjustmentTransfer.prepare(payload: payload, target: state(v3Target), context: raw)
+        XCTAssertEqual(pasted.settings.processing, .v3)
+        XCTAssertTrue(pasted.settings.rawDetail)
+        XCTAssertEqual(pasted.settings.exposure, 0.4)
+
+        var v4OffTarget = Adjustments()
+        v4OffTarget.rawDetail = false
+        let fromV3 = try MacAdjustmentTransfer.capture(scope: .all, snapshot: state(v3Target), context: raw)
+        let kept = try MacAdjustmentTransfer.prepare(payload: fromV3, target: state(v4OffTarget), context: raw)
+        XCTAssertEqual(kept.settings.processing, .v4)
+        XCTAssertFalse(kept.settings.rawDetail, "the target keeps its own RAW detail choice")
+    }
+
     // Q3/Q4：本平台未建模的键收到非 0 值时忽略并提示；处理版本沿用目标，不拒绝粘贴。
     func testIgnoreNoticesAndVersion() throws {
         var notices = [AdjustmentTransferNotice]()
@@ -440,7 +463,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
         let result = try MacAdjustmentTransfer.prepare(payload: payload, target: state(target), context: context)
         XCTAssertTrue(
             result.settings.exposure == 0.33 && result.settings.rawNoiseReduction == 1 &&
-                result.settings.processing.version == 3,
+                result.settings.processing == .current,
             "Mac applies raw_level, ignores post_rgb and keeps the target processing version on mismatch"
         )
         XCTAssertEqual(
@@ -451,7 +474,7 @@ final class MacAdjustmentTransferTests: XCTestCase {
         var silentNotices = [AdjustmentTransferNotice]()
         var quiet = raw
         quiet.transferNotices = { silentNotices.append($0) }
-        let currentSource = AdjustmentTransferSource(identifier: "new-photo", isRaw: true, processingVersion: 3, recipe: nil)
+        let currentSource = AdjustmentTransferSource(identifier: "new-photo", isRaw: true, processingVersion: ProcessingIdentity.current.version, recipe: nil)
         let silent = try AdjustmentTransferPayload(source: currentSource, values: ["detail.denoise.post_rgb": .number(0)])
         _ = try MacAdjustmentTransfer.prepare(payload: silent, target: state(target), context: quiet)
         XCTAssertTrue(silentNotices.isEmpty, "Matching processing version and zero placeholders prompt nothing")
@@ -1103,6 +1126,8 @@ final class MacAdjustmentTransferTests: XCTestCase {
             let availableLooks = Set(targetSpec["available_looks"] as! [String])
 
             var initialSettings = kind == "sdr_raster" ? Adjustments().resolvedForRaster : Adjustments()
+            // 共享场景按 v3 目标编写（与 Windows/Android 默认一致）；新建编辑改为 v4 后在此固定目标版本。
+            initialSettings.processing = .v3
             if kind == "hdr" { initialSettings.hdr = HDRSettings() }
             if kind == "sdr_raw" {
                 initialSettings.resolveRawNoiseReductionSupport(supportsRawDenoise)

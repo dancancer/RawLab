@@ -26,6 +26,8 @@ internal sealed class EditorDocumentController : IDisposable
     private bool ready, syncing, interacting, foregroundBusy, closing, closeFinished, exactReady, renderFailed, autoExposing;
     private int? exportLongEdge;
     private OutputSharpening exportOutputSharpening = OutputSharpening.Off;
+    private TiffCompression exportTiffCompression = TiffCompression.Deflate;
+    private ExportColorSpace exportColorSpace = ExportColorSpace.Srgb;
     private string? lastExportedPath;
     private PhotoInfo? photoInfo;
     private PhotoInfoMode photoInfoMode;
@@ -95,6 +97,8 @@ internal sealed class EditorDocumentController : IDisposable
 
     internal int? ExportLongEdge { get => exportLongEdge; set => exportLongEdge = value; }
     internal OutputSharpening ExportOutputSharpening { get => exportOutputSharpening; set => exportOutputSharpening = value; }
+    internal TiffCompression ExportTiffCompression { get => exportTiffCompression; set => exportTiffCompression = value; }
+    internal ExportColorSpace ExportColorSpace { get => exportColorSpace; set => exportColorSpace = value; }
     internal string? LastExportedPath { get => lastExportedPath; set => lastExportedPath = value; }
     internal PhotoInfo? PhotoInfo { get => photoInfo; set => photoInfo = value; }
     internal PhotoInfoMode PhotoInfoMode { get => photoInfoMode; set => photoInfoMode = value; }

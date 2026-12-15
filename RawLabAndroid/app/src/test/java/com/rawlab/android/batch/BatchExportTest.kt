@@ -146,12 +146,16 @@ class BatchExportTest {
         assertEquals(0, ExportFormat.JPEG.nativeValue)
         assertEquals(1, ExportFormat.PNG.nativeValue)
         assertEquals(4, ExportFormat.DNG.nativeValue)
+        assertEquals(5, ExportFormat.TIFF.nativeValue)
         assertEquals(".jpg", ExportFormat.JPEG.suffix)
         assertEquals(".png", ExportFormat.PNG.suffix)
         assertEquals(".dng", ExportFormat.DNG.suffix)
+        assertEquals(".tif", ExportFormat.TIFF.suffix)
         assertFalse(ExportFormat.DNG.allowsGallery)
+        assertTrue(ExportFormat.TIFF.allowsGallery)
         assertEquals(ExportFormat.DNG, ExportFormat.fromNativeValue(4))
-        assertThrows(IllegalArgumentException::class.java) { ExportFormat.fromNativeValue(5) }
+        assertEquals(ExportFormat.TIFF, ExportFormat.fromNativeValue(5))
+        assertThrows(IllegalArgumentException::class.java) { ExportFormat.fromNativeValue(6) }
     }
 
     @Test fun dngJournalUsesExplicitFormatAndLegacyPngStillDecodes() {
@@ -670,6 +674,33 @@ class BatchExportTest {
             } finally {
                 ioExecutor.shutdownNow()
             }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun tiffAndWideGamutBatchJobSerializesNativeJsonAndJournalProperties() {
+        val root = Files.createTempDirectory("rawlab-tiff-batch").toFile()
+        try {
+            val source = BatchSourceSnapshot(PhotoIdentity("source"), File(root, "source.raw"), EditSettings())
+            val targets = listOf(BatchTarget(PhotoIdentity("target"), File(root, "target.raw"), "target.raw"))
+            val job = BatchJob(
+                source = source,
+                targets = targets,
+                outputFormat = ExportFormat.TIFF,
+                tiffCompression = com.rawlab.android.format.TiffCompression.LZW,
+                exportColorSpace = com.rawlab.android.format.ExportColorSpace.DISPLAY_P3,
+            )
+            assertEquals("target.tif", job.rows.single().outputName)
+            val nativeJson = org.json.JSONObject(job.toNativeJson())
+            assertEquals("tiff", nativeJson.getString("output_format"))
+            assertEquals("lzw", nativeJson.getString("tiff_compression"))
+            assertEquals("display_p3", nativeJson.getString("color_space"))
+
+            val journal = BatchJournal(root)
+            journal.save(job)
+            val reloaded = journal.load(job.id)!!
+            assertEquals(ExportFormat.TIFF, reloaded.outputFormat)
+            assertEquals(com.rawlab.android.format.TiffCompression.LZW, reloaded.tiffCompression)
+            assertEquals(com.rawlab.android.format.ExportColorSpace.DISPLAY_P3, reloaded.exportColorSpace)
         } finally { root.deleteRecursively() }
     }
 

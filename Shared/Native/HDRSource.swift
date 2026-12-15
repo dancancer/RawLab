@@ -50,6 +50,8 @@ struct HDRSourceInfo {
     let native: sony2fuji_hdr_source_info_v1
     var cameraStamp: CameraStamp? = nil
     var supportsBayerDevelopment = false
+    var supportsRawDetail = false
+    var supportsDualDemosaic = false
     var cameraProcessingVersion = SONY2FUJI_PROCESSING_BASIC_V3
     var isProRAW: Bool { native.container == UInt32(SONY2FUJI_HDR_CONTAINER_PRORAW) }
     var isDevelopedRAW: Bool { isCameraRAW || isProRAW }
@@ -128,6 +130,8 @@ struct HDRSourceInfo {
         if status == SONY2FUJI_STATUS_OK {
             return HDRSourceInfo(native: camera.base, cameraStamp: stamp,
                 supportsBayerDevelopment: camera.capabilities & UInt32(SONY2FUJI_HDR_CAMERA_SOURCE_BAYER) != 0,
+                supportsRawDetail: camera.capabilities & UInt32(SONY2FUJI_HDR_CAMERA_SOURCE_CAPTURE_SHARPENING) != 0,
+                supportsDualDemosaic: camera.capabilities & UInt32(SONY2FUJI_HDR_CAMERA_SOURCE_DUAL_DEMOSAIC) != 0,
                 cameraProcessingVersion: processing)
         }
         if status == SONY2FUJI_STATUS_UNSUPPORTED &&

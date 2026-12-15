@@ -3,8 +3,9 @@ option(SONY2FUJI_ENABLE_DIRECTML "Use DirectML for Windows DualDn networks" OFF)
 if(BUILD_TESTING OR SONY2FUJI_ENABLE_AI_DENOISE)
     add_library(rawlab_dualdn_core STATIC src/ai/dualdn_geometry.cpp src/ai/noise_profile.cpp src/ai/raw_noise_estimate.cpp
         src/ai/model_package.cpp src/ai/model_sha256.cpp src/ai/dualdn_bridge.cpp src/ai/dualdn_cache.cpp src/ai/scene_rgb_adapter.cpp
-        src/ai/directml_device_policy.cpp src/ai/ai_diagnostics.cpp)
+        src/ai/directml_device_policy.cpp src/ai/ai_diagnostics.cpp src/ai/ansel_math.cpp)
     target_include_directories(rawlab_dualdn_core PUBLIC src include PRIVATE third_party)
+    target_link_libraries(rawlab_dualdn_core PUBLIC rawlab_cpu_executor)
     if(WIN32)
         target_link_libraries(rawlab_dualdn_core PUBLIC bcrypt)
     endif()
@@ -93,6 +94,12 @@ if(BUILD_TESTING OR SONY2FUJI_ENABLE_AI_DENOISE)
             LABELS ai ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
         rawlab_add_test(
+            NAME ansel_runtime
+            SOURCES tests/ansel_runtime_tests.cpp
+            LIBRARIES rawlab_dualdn_core
+            LABELS ai ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+        rawlab_add_test(
             NAME dualdn_cache_memory
             SOURCES tests/dualdn_cache_memory_tests.cpp
             INCLUDES third_party
@@ -133,7 +140,7 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
     if(NOT RAWLAB_ORT_INCLUDE OR NOT RAWLAB_ORT_LIBRARY)
         message(FATAL_ERROR "Set ONNXRUNTIME_ROOT to the matching ONNX Runtime C/C++ distribution")
     endif()
-    add_library(rawlab_dualdn_runtime STATIC src/ai/onnx_graph.cpp src/ai/network_graph.cpp src/ai/directml_device.cpp src/ai/dualdn_runtime.cpp src/ai/ai_session.cpp)
+    add_library(rawlab_dualdn_runtime STATIC src/ai/onnx_graph.cpp src/ai/network_graph.cpp src/ai/directml_device.cpp src/ai/dualdn_runtime.cpp src/ai/ansel_runtime.cpp src/ai/ai_session.cpp)
     if(SONY2FUJI_ENABLE_DIRECTML)
         if(NOT WIN32 OR NOT EXISTS "${RAWLAB_ORT_INCLUDE}/dml_provider_factory.h")
             message(FATAL_ERROR "DirectML requires Windows and the matching ONNX Runtime DirectML package")

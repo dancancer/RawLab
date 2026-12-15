@@ -342,7 +342,8 @@ struct D3D11PhotoRenderer::Impl {
 
     ~Impl() {
         if (device) {
-            sony2fuji_analog_trim_memory();
+            // 只释放引擎里绑在本会话设备上的对象；进程级 trim 会清掉其他会话的缓存。
+            analogReleaseGpuDevice(RAWLAB_ANALOG_GPU_D3D11, device.Get());
         }
     }
 
@@ -770,13 +771,13 @@ struct D3D11PhotoRenderer::Impl {
         }
     }
     void spatialSharpenV2Bands(const ImageData& input, ImageData& output, float amount,
-                               const SharpenV2Options& opts) {
+                               const SharpenV2Options& opts, bool unbounded = false) {
         uploadSpField(nullptr);
         const uint32_t w = static_cast<uint32_t>(input.width);
         const uint32_t h = static_cast<uint32_t>(input.height);
         const float radius = std::clamp(opts.radius, 0.5f, 3.0f);
         SpatialGpuParams spSharp{};
-        fillSpatialSharpenV2Params(amount, opts, spSharp);
+        fillSpatialSharpenV2Params(amount, opts, spSharp, unbounded);
         fillSpatialGaussianWeights(radius, 9, spSharp);
         const uint32_t rMask = opts.masking > 0.0f
             ? static_cast<uint32_t>(std::clamp(static_cast<int>(std::ceil(3.0f * 0.5f * radius)), 1, 5))
@@ -934,7 +935,7 @@ struct D3D11PhotoRenderer::Impl {
         dispatchSpatial(sp, srcBuf, dstBuf, spAux1);
     }
     void runSharpenV2Resident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h,
-                              float amount, const SharpenV2Options& opts) {
+                              float amount, const SharpenV2Options& opts, bool unbounded = false) {
         uploadSpField(nullptr);
         const size_t count = static_cast<size_t>(w) * h;
         allocate(spAux1, count, true);
@@ -945,7 +946,7 @@ struct D3D11PhotoRenderer::Impl {
         sp.rowOffset = 0u; sp.rows = h;
         sp.srcRowOffset = 0u; sp.auxRowOffset = 0u;
         sp.bandDims[0] = h; sp.bandDims[1] = h;
-        fillSpatialSharpenV2Params(amount, opts, sp);
+        fillSpatialSharpenV2Params(amount, opts, sp, unbounded);
         fillSpatialGaussianWeights(radius, 9, sp);
         const uint32_t rMask = opts.masking > 0.0f
             ? static_cast<uint32_t>(std::clamp(static_cast<int>(std::ceil(3.0f * 0.5f * radius)), 1, 5))
@@ -1006,7 +1007,8 @@ struct D3D11PhotoRenderer::Impl {
         LocalMaskGpuPackResult pack;
         if (!packLocalMasksGpuDescriptor(
                 params.localMasks, params.precomputedLocalMaskAnchors,
-                static_cast<int>(w), static_cast<int>(h), lmRoiRect, pack)) {
+                static_cast<int>(w), static_cast<int>(h), lmRoiRect, pack,
+                usesSceneGamutCompression(params.processingVersion))) {
             throw GpuCapabilityLimitError("Local masks descriptor packing failed for Direct3D 11");
         }
         const size_t totalPixels = static_cast<size_t>(w) * h;
@@ -1110,7 +1112,8 @@ struct D3D11PhotoRenderer::Impl {
             curPtr = &dst;
         }
     }
-    void runDetailResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h, uint32_t direction, float amount) {
+    void runDetailResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h, uint32_t direction, float amount,
+                           bool unbounded = false) {
         allocate(dstBuf, static_cast<size_t>(w) * h, true);
         FilterParams fp{};
         fp.width = w; fp.height = h;
@@ -1119,10 +1122,12 @@ struct D3D11PhotoRenderer::Impl {
         fp.strength = direction == 0u ? std::clamp(amount, 0.f, 1.f) : std::clamp(amount, 0.f, 2.f);
         fp.sourceRow = 0u; fp.outputRow = 0u;
         fp.count = w * h;
+        fp.roiFullSize[2] = unbounded ? 1u : 0u;
         dispatchFilterRgb(fp, srcBuf, nullptr, dstBuf);
     }
     void runPhotoEffectsResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h,
-                                 const PhotoEffectsOptions& settings, const SubRectMap& roiMap = {}) {
+                                 const PhotoEffectsOptions& settings, const SubRectMap& roiMap = {},
+                                 bool unbounded = false) {
         allocate(dstBuf, static_cast<size_t>(w) * h, true);
         FilterParams fp{};
         fp.width = w; fp.height = h;
@@ -1138,6 +1143,7 @@ struct D3D11PhotoRenderer::Impl {
             fp.roiFullSize[0] = static_cast<uint32_t>(roiMap.fullWidth);
             fp.roiFullSize[1] = static_cast<uint32_t>(roiMap.fullHeight);
         }
+        fp.roiFullSize[2] = unbounded ? 1u : 0u;
         fp.sourceRow = 0u; fp.outputRow = 0u;
         fp.count = w * h;
         dispatchFilterRgb(fp, srcBuf, nullptr, dstBuf);
@@ -1145,7 +1151,7 @@ struct D3D11PhotoRenderer::Impl {
     bool runFilmOpticsResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h,
                                const FilmOpticsOptions& options,
                                const FilmOpticsField* precomputedField = nullptr,
-                               const SubRectMap& roiMap = {}) {
+                               const SubRectMap& roiMap = {}, bool unbounded = false) {
         const bool usePrecomputed = precomputedField && !precomputedField->empty();
         const bool hasHal = options.halationAmount > 0.0f &&
             (!usePrecomputed || (precomputedField->halWidth > 0 && precomputedField->halHeight > 0 &&
@@ -1270,6 +1276,7 @@ struct D3D11PhotoRenderer::Impl {
         comp.vignette[1] = hasHal ? 1.0f : 0.0f;
         comp.vignette[2] = hasBloom ? 1.0f : 0.0f;
         fillRoiNormalizedRect(roiMap, comp.roiRect);
+        comp.roiFullSize[2] = unbounded ? 1u : 0u;
         comp.sourceRow = 0u; comp.outputRow = 0u;
         comp.count = w * h;
         comp.stage = static_cast<uint32_t>(FilterStage::FilmOpticsComposite);
@@ -1608,7 +1615,8 @@ struct D3D11PhotoRenderer::Impl {
         context->CSSetUnorderedAccessViews(0, 6, emptyU, nullptr);
         checked(d3d11DeviceStatus(*device.Get()));
     }
-    void runChromaDenoiseGpu(Buffer& currentRgb, Buffer& scratchRgb, uint32_t cw, uint32_t ch, int mode) {
+    void runChromaDenoiseGpu(Buffer& currentRgb, Buffer& scratchRgb, uint32_t cw, uint32_t ch, int mode,
+                             uint32_t targetGamut = 0u, bool allowUnbounded = false) {
         ensureChromaShaders();
         const size_t pxCount = static_cast<size_t>(cw) * ch;
         const uint32_t pCols = std::min<uint32_t>(12u, std::max<uint32_t>(1u, cw / 64u));
@@ -1645,6 +1653,7 @@ struct D3D11PhotoRenderer::Impl {
         cp.width = cw; cp.height = ch; cp.coarse = 0u;
         cp.patchCols = pCols; cp.patchRows = pRows; cp.patchCount = pCount;
         cp.radius = 3u;
+        cp.pad0 = (targetGamut & 0xFFu) | ((allowUnbounded || targetGamut != 0u) ? 0x100u : 0u);
         fillChromaGaussianHalfWeights(0.7f, 3, cp.weights);
         const uint32_t total = static_cast<uint32_t>(pxCount);
 
@@ -1773,12 +1782,15 @@ struct D3D11PhotoRenderer::Impl {
         compileShaderEntry(outputSharpenShader, "RawLab output post shader", kD3DOutputPostShader, "outputSharpen3x3");
         compileShaderEntry(quantizeTpdfShader, "RawLab output post shader", kD3DOutputPostShader, "quantizeTpdfUint8");
     }
-    void runOutputSharpenResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h, float strength) {
+    void runOutputSharpenResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h, float strength,
+                                  bool unbounded = false, uint32_t targetGamut = 0u) {
         ensureOutputPostShaders();
         const uint32_t count = w * h;
         allocate(dstBuf, count, true);
         D3DOutputPostGpuParams op{};
         op.width = w; op.height = h; op.strength = strength; op.channels = 3u;
+        op.pad0 = unbounded ? 1u : 0u;
+        op.pad1 = targetGamut;
         context->CSSetShader(outputSharpenShader.Get(), nullptr, 0);
         auto cb = outputPostConstants.Get();
         context->CSSetConstantBuffers(0, 1, &cb);
@@ -1800,13 +1812,15 @@ struct D3D11PhotoRenderer::Impl {
         context->CSSetUnorderedAccessViews(0, 1, &emptyU, nullptr);
         checked(d3d11DeviceStatus(*device.Get()));
     }
-    void runQuantizeTpdfResident(Buffer& srcBuf, uint32_t w, uint32_t h, uint32_t channels, OwnedPixelBuffer& outBuf) {
+    void runQuantizeTpdfResident(Buffer& srcBuf, uint32_t w, uint32_t h, uint32_t channels, OwnedPixelBuffer& outBuf,
+                                 uint32_t targetGamut = 0u) {
         ensureOutputPostShaders();
         const size_t totalBytes = static_cast<size_t>(w) * h * channels;
         allocateRawBytes(uint8Out, totalBytes);
         const uint32_t totalWords = static_cast<uint32_t>((totalBytes + 3u) / 4u);
         D3DOutputPostGpuParams op{};
         op.width = w; op.height = h; op.channels = channels;
+        op.pad1 = targetGamut;
         context->CSSetShader(quantizeTpdfShader.Get(), nullptr, 0);
         auto cb = outputPostConstants.Get();
         context->CSSetConstantBuffers(0, 1, &cb);
@@ -2398,6 +2412,9 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
         const auto parametric = toneCurveParametricGpuParameters(params.parametricCurve);
         p.curveFlags[1] = parametric.active;
         p.curveFlags[2] = params.displayInput ? 1u : 0u;
+        const uint32_t targetGamut = static_cast<uint32_t>(targetGamutFromExportColorSpace(params.exportColorSpace));
+        p.curveFlags[3] = (usesSceneGamutCompression(params.processingVersion) ? 1u : 0u) |
+                          ((targetGamut & 3u) << 1u);
         std::memcpy(p.parametricAmps, parametric.amps, sizeof(parametric.amps));
         std::memcpy(p.parametricSplits, parametric.splits, sizeof(parametric.splits));
         p.control[1]=params.hsl.active();
@@ -2636,6 +2653,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 dehazeKey = fnvHashVal(dehazeKey, p.exposureStrength[3]);
                 dehazeKey = fnvHashVal(dehazeKey, params.analog.diffusionEnabled);
                 dehazeKey = fnvHashVal(dehazeKey, params.analog.filmEnabled);
+                dehazeKey = fnvHashVal(dehazeKey, targetGamut);
                 if (analogActive) {
                     dehazeKey = fnvHashVal(dehazeKey, params.exifFocal35mm);
                     for (unsigned char ch : params.analog.diffusionJson) dehazeKey = fnvHashVal(dehazeKey, ch);
@@ -2743,7 +2761,8 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                         resolvedPtr = &localResolved;
                     }
                     const auto packedSpot = packSpotHealGpuDescriptor(
-                        pw, ph, params.roiMap, params.spotHeal, *resolvedPtr, params.spotHealAuxPatches.get());
+                        pw, ph, params.roiMap, params.spotHeal, *resolvedPtr, params.spotHealAuxPatches.get(),
+                        usesSceneGamutCompression(params.processingVersion));
                     if (packedSpot.valid && !packedSpot.items.empty()) {
                         c.ensureSpotHealShader();
                         if (c.spotHealGpuKey != packedSpot.hash ||
@@ -2837,7 +2856,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                         const auto st = runAnalogDiffusionD3d11(
                             c.device.Get(), c.context.Get(),
                             cur->srv.Get(), cur->uav.Get(),
-                            static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH,
+                            static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH, params.roiMap,
                             params.analog, params.exifFocal35mm, params.displayInput, analogPurpose);
                         if (!mapAnalogGpuError(st, "Direct3D 11 RawLab Analog diffusion failed")) {
                             OutputDebugStringA(outcome.message.c_str());
@@ -2862,13 +2881,18 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                         const auto st = runAnalogFilmD3d11(
                             c.device.Get(), c.context.Get(),
                             cur->srv.Get(), filmDst.uav.Get(),
-                            static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH,
+                            static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH, params.roiMap,
                             params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
                         if (!mapAnalogGpuError(st, "Direct3D 11 RawLab Analog film emulation failed")) {
                             OutputDebugStringA(outcome.message.c_str());
                             return false;
                         }
                         cur = &filmDst;
+                        if (targetGamut != 0u) {
+                            Buffer& tgtDst = nextSlot();
+                            c.dispatch(*cur, tgtDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 6u);
+                            cur = &tgtDst;
+                        }
                         if (dehazeActive) {
                             applyDehazeResident();
                         }
@@ -2932,7 +2956,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                     const auto st = runAnalogDiffusionD3d11(
                         c.device.Get(), c.context.Get(),
                         cur->srv.Get(), cur->uav.Get(),
-                        static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH,
+                        static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH, params.roiMap,
                         params.analog, params.exifFocal35mm, params.displayInput, analogPurpose);
                     if (!mapAnalogGpuError(st, "Direct3D 11 RawLab Analog diffusion failed")) {
                         OutputDebugStringA(outcome.message.c_str());
@@ -2954,13 +2978,18 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                     const auto st = runAnalogFilmD3d11(
                         c.device.Get(), c.context.Get(),
                         cur->srv.Get(), filmDst.uav.Get(),
-                        static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH,
+                        static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH, params.roiMap,
                         params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
                     if (!mapAnalogGpuError(st, "Direct3D 11 RawLab Analog film emulation failed")) {
                         OutputDebugStringA(outcome.message.c_str());
                         return false;
                     }
                     cur = &filmDst;
+                    if (targetGamut != 0u) {
+                        Buffer& tgtDst = nextSlot();
+                        c.dispatch(*cur, tgtDst, p, stageMode, pw, ph, pw, ph, 0u, 0u, ph, 6u);
+                        cur = &tgtDst;
+                    }
                 } else {
                     Buffer& lookDst = nextSlot();
                     c.dispatch(*cur, lookDst, p, stageMode, pw, ph, pw, ph, 0u, 0u, ph, 2u);
@@ -3036,7 +3065,9 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
 
             if (params.chromaDenoise != 0) {
                 Buffer& scratch = nextSlot();
-                c.runChromaDenoiseGpu(*cur, scratch, pw, ph, params.chromaDenoise);
+                const bool allowUnboundedChroma =
+                    usesSceneGamutCompression(params.processingVersion) || (targetGamut != 0u);
+                c.runChromaDenoiseGpu(*cur, scratch, pw, ph, params.chromaDenoise, targetGamut, allowUnboundedChroma);
             }
             bool usedFilterShader = false;
             if (params.noiseReduction > 0) {
@@ -3138,27 +3169,28 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 c.runTextureResident(*cur, dst, pw, ph, texSigma, params.atmosphere.texture);
                 cur = &dst;
             }
+            const bool unboundedTail = usesSceneGamutCompression(params.processingVersion);
             if (params.filmOptics.active()) {
                 Buffer& dst = nextSlot();
                 if (c.runFilmOpticsResident(*cur, dst, pw, ph, params.filmOptics,
-                                            params.precomputedFilmOptics.get(), params.roiMap)) {
+                                            params.precomputedFilmOptics.get(), params.roiMap, unboundedTail)) {
                     cur = &dst;
                     usedFilterShader = true;
                 }
             }
             if (sharpenV2Active) {
                 Buffer& dst = nextSlot();
-                c.runSharpenV2Resident(*cur, dst, pw, ph, params.sharpening, params.sharpenV2);
+                c.runSharpenV2Resident(*cur, dst, pw, ph, params.sharpening, params.sharpenV2, unboundedTail);
                 cur = &dst;
             } else if (params.sharpening > 0) {
                 Buffer& dst = nextSlot();
-                c.runDetailResident(*cur, dst, pw, ph, 1u, params.sharpening);
+                c.runDetailResident(*cur, dst, pw, ph, 1u, params.sharpening, unboundedTail);
                 cur = &dst;
                 usedFilterShader = true;
             }
             if (params.effects.active()) {
                 Buffer& dst = nextSlot();
-                c.runPhotoEffectsResident(*cur, dst, pw, ph, params.effects, params.roiMap);
+                c.runPhotoEffectsResident(*cur, dst, pw, ph, params.effects, params.roiMap, unboundedTail);
                 cur = &dst;
                 usedFilterShader = true;
             }
@@ -3188,7 +3220,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 }
                 if (osStrength > 0.0f && width > 1u && height > 1u) {
                     Buffer& sDst = (cur != &c.processing[0]) ? c.processing[0] : c.processing[1];
-                    c.runOutputSharpenResident(*cur, sDst, width, height, osStrength);
+                    c.runOutputSharpenResident(*cur, sDst, width, height, osStrength, unboundedTail, targetGamut);
                     cur = &sDst;
                 }
                 outcome.appliedOutputSharpening = true;
@@ -3239,7 +3271,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 outcome.appliedOutputSharpening = params.applyOutputSharpeningOnGpu;
                 outcome.wroteDirectBuffer = true;
             } else if (params.directOutBuffer != nullptr) {
-                c.runQuantizeTpdfResident(*cur, width, height, directChannels, *params.directOutBuffer);
+                c.runQuantizeTpdfResident(*cur, width, height, directChannels, *params.directOutBuffer, targetGamut);
                 outcome.appliedGeometry = doGeom || params.applyGeometryOnGpu;
                 outcome.appliedOutputSharpening = params.applyOutputSharpeningOnGpu;
                 outcome.wroteDirectBuffer = true;
@@ -3324,7 +3356,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                         const auto st = runAnalogDiffusionD3d11(
                             c.device.Get(), c.context.Get(),
                             analogLinear.srv.Get(), analogLinear.uav.Get(),
-                            static_cast<int>(bpw), static_cast<int>(bph), diagSrcW, diagSrcH,
+                            static_cast<int>(bpw), static_cast<int>(bph), diagSrcW, diagSrcH, params.roiMap,
                             params.analog, params.exifFocal35mm, params.displayInput, analogPurpose);
                         if (!mapAnalogGpuError(st, "Direct3D 11 RawLab Analog diffusion failed")) {
                             OutputDebugStringA(outcome.message.c_str());
@@ -3352,7 +3384,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                         const auto st = runAnalogFilmD3d11(
                             c.device.Get(), c.context.Get(),
                             analogLinear.srv.Get(), analogDisplay.uav.Get(),
-                            static_cast<int>(bpw), static_cast<int>(bph), diagSrcW, diagSrcH,
+                            static_cast<int>(bpw), static_cast<int>(bph), diagSrcW, diagSrcH, params.roiMap,
                             params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
                         if (!mapAnalogGpuError(st, "Direct3D 11 RawLab Analog film emulation failed")) {
                             OutputDebugStringA(outcome.message.c_str());
@@ -3360,6 +3392,11 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                         }
                         c.read(analogDisplay, native);
                         analogDisplay = {};
+                        if (targetGamut != 0u) {
+                            ImageData tgtOut(static_cast<int>(bpw), static_cast<int>(bph));
+                            c.bands(native, bpw, bph, p, stageMode, tgtOut, 6u);
+                            native = std::move(tgtOut);
+                        }
                     } else {
                         analogLinear = {};
                         ImageData baseOut(static_cast<int>(bpw), static_cast<int>(bph));
@@ -3470,7 +3507,10 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
             };
             if (params.chromaDenoise != 0) {
                 lastGpuFilterOutcome() = {};
-                const auto chromaErr = applyChromaDenoiseWorking(native, params.chromaDenoise, nullptr, GpuMode::Force);
+                const bool allowUnboundedChroma =
+                    usesSceneGamutCompression(params.processingVersion) || (targetGamut != 0u);
+                const auto chromaErr = applyChromaDenoiseWorking(
+                    native, params.chromaDenoise, nullptr, GpuMode::Force, params.exportColorSpace, allowUnboundedChroma);
                 if (chromaErr != ErrorCode::Success) {
                     return failFilter("D3D11 chroma denoise failed", chromaErr);
                 }
@@ -3504,25 +3544,26 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 c.spatialTextureBands(native, textured, texSigma, params.atmosphere.texture);
                 native = std::move(textured);
             }
+            const bool unboundedTail = usesSceneGamutCompression(params.processingVersion);
             if (params.filmOptics.active()) {
                 lastGpuFilterOutcome() = {};
-                if (!gpuFilmOptics(native, params.filmOptics, params.precomputedFilmOptics.get(), params.roiMap)) {
+                if (!gpuFilmOptics(native, params.filmOptics, params.precomputedFilmOptics.get(), params.roiMap, unboundedTail)) {
                     return failFilter("D3D11 film optics filter failed");
                 }
             }
             if (sharpenV2Active) {
                 ImageData sharpened(static_cast<int>(bpw), static_cast<int>(bph));
-                c.spatialSharpenV2Bands(native, sharpened, params.sharpening, params.sharpenV2);
+                c.spatialSharpenV2Bands(native, sharpened, params.sharpening, params.sharpenV2, unboundedTail);
                 native = std::move(sharpened);
             } else if (params.sharpening > 0) {
                 lastGpuFilterOutcome() = {};
-                if (!gpuDetailFilter(native, 0.0f, params.sharpening)) {
+                if (!gpuDetailFilter(native, 0.0f, params.sharpening, unboundedTail)) {
                     return failFilter("D3D11 detail filter failed");
                 }
             }
             if (params.effects.active()) {
                 lastGpuFilterOutcome() = {};
-                if (!gpuPhotoEffects(native, params.effects, params.roiMap)) {
+                if (!gpuPhotoEffects(native, params.effects, params.roiMap, unboundedTail)) {
                     return failFilter("D3D11 photo effects failed");
                 }
             }

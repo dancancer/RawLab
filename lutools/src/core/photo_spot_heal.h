@@ -139,13 +139,14 @@ bool projectSpotHealPointSourceToOutput(
     SpotHealPoint& outOutputNorm
 );
 
-void applySpotHeal(ImageData& image, const SpotHealOptions& options);
+void applySpotHeal(ImageData& image, const SpotHealOptions& options, bool unbounded = false);
 void applySpotHeal(
     ImageData& image,
     const SpotHealOptions& options,
     const SubRectMap& roiMap,
     const std::vector<ResolvedSpotHealItem>* resolvedItems,
-    const SpotHealAuxPatchSet* auxPatches = nullptr
+    const SpotHealAuxPatchSet* auxPatches = nullptr,
+    bool unbounded = false
 );
 
 } // namespace sony2fuji

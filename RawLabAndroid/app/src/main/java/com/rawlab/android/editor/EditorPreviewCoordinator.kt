@@ -116,6 +116,7 @@ internal class EditorPreviewCoordinator(
                 preview = value.pair,
                 exact = !request.interactive,
                 lookDegraded = value.lookDegraded,
+                inputProfileMissing = value.inputProfileDegraded,
                 error = if (value.lookDegraded) strings.text(R.string.look_degraded_neutral_preview) else null,
             )
             val projected = refitted.project(current.edits)
@@ -179,6 +180,7 @@ internal class EditorPreviewCoordinator(
             preview = value.pair,
             exact = !request.interactive,
             lookDegraded = value.lookDegraded,
+            inputProfileMissing = value.inputProfileDegraded,
             error = if (value.lookDegraded) strings.text(R.string.look_degraded_neutral_preview) else null,
             saveState = if (request.restored && saved?.state == EditSaveState.SAVED) EditSaveState.RESTORED else saved?.state ?: mutable.value.saveState,
             saveError = if (saved == null) mutable.value.saveError else saved.formatMessage(strings),
@@ -187,7 +189,7 @@ internal class EditorPreviewCoordinator(
         session.actions.recordHslAcceptedPreview(request, settings, session.sourceRevision, session.currentRevision)
         session.actions.recordWbAcceptedPreview(request, settings, session.sourceRevision, session.currentRevision)
         session.emit(EditorSessionEvent.PreviewAccepted(request, settings, session.sourceRevision, session.currentRevision))
-        if (!request.interactive && !value.lookDegraded) scope.launch {
+        if (!request.interactive && !value.lookDegraded && !value.inputProfileDegraded) scope.launch {
             runCatching { previewCache.accept(request.photo, request.edits, value.pair.result) }
         }
         session.actions.includeIndependentRecipeLook(settings)
@@ -259,6 +261,7 @@ internal class EditorPreviewCoordinator(
         }
         session.actions.clearDurablePreview()
         if (edits != current.edits) session.incrementEditRevision()
+        if (edits.processing != current.edits.processing) session.actions.cancelMigration(true)
         if (!interactive && clearProcessingMigration) session.actions.scheduleResetClear(session.sourceRevision, edits)
         else session.actions.clearPendingResetMigration(null, null)
         val retainDegraded = !edits.isHDREditing && (targetLookUnavailable ||
@@ -309,7 +312,7 @@ internal class EditorPreviewCoordinator(
         val current = mutable.value
         val request = session.actions.acceptedHslPreviewRequest() ?: return
         val pair = current.preview ?: return
-        if (!current.exact || current.lookDegraded || current.draft != null || request.interactive || current.photo?.identity != request.photo.identity) return
+        if (!current.exact || current.lookDegraded || current.inputProfileMissing || current.draft != null || request.interactive || current.photo?.identity != request.photo.identity) return
         scope.launch { runCatching { previewCache.accept(request.photo, request.edits, pair.result) } }
     }
 

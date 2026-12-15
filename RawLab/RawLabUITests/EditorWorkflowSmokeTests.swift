@@ -149,4 +149,147 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         XCTAssertEqual(usage.value as? String, "1")
         importer.app.buttons["usage.done"].tap()
     }
+
+    func testProcessingVersionPickerAndRawDetailSheetSmoke() throws {
+        let (_, editor) = try launchWithSeededPhoto()
+        editor.openProcessingSettings()
+
+        let versionPicker = editor.app.descendants(matching: .any)["processing.version"].firstMatch
+        XCTAssertTrue(versionPicker.waitForExistence(timeout: 5), editor.app.debugDescription)
+        XCTAssertTrue(versionPicker.isEnabled, editor.app.debugDescription)
+
+        let detailSwitch = editor.app.switches["processing.rawDetail"].firstMatch
+        XCTAssertTrue(detailSwitch.waitForExistence(timeout: 5), editor.app.debugDescription)
+        XCTAssertTrue(detailSwitch.isEnabled, editor.app.debugDescription)
+        XCTAssertEqual(detailSwitch.value as? String, "1", editor.app.debugDescription)
+
+        let detailCaption = editor.app.staticTexts["processing.rawDetail.caption"].firstMatch
+        XCTAssertTrue(detailCaption.waitForExistence(timeout: 5), editor.app.debugDescription)
+
+        // Toggle RAW detail off
+        let innerSwitch = detailSwitch.switches.firstMatch
+        if innerSwitch.exists {
+            innerSwitch.tap()
+        } else {
+            detailSwitch.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        }
+        editor.waitForCondition(timeout: 5) { (detailSwitch.value as? String) == "0" }
+
+        // Switch processing version from v4+off to v3 -> toggle hides
+        versionPicker.tap()
+        let v3Option = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Processing v3", "处理 v3"])).firstMatch
+        XCTAssertTrue(v3Option.waitForExistence(timeout: 5), editor.app.debugDescription)
+        v3Option.tap()
+        editor.waitForCondition(timeout: 5) { !detailSwitch.exists }
+
+        // Switch back to v4 -> toggle reappears reset to on
+        versionPicker.tap()
+        let v4Option = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Processing v4", "处理 v4"])).firstMatch
+        XCTAssertTrue(v4Option.waitForExistence(timeout: 5), editor.app.debugDescription)
+        v4Option.tap()
+        XCTAssertTrue(detailSwitch.waitForExistence(timeout: 5), editor.app.debugDescription)
+        editor.waitForCondition(timeout: 5) { (detailSwitch.value as? String) == "1" }
+
+        editor.closeProcessingSettings()
+    }
+
+    func testCameraRawHDRProcessingVersionAndRawDetailSmoke() throws {
+        let (_, editor) = try launchWithSeededPhoto(language: "zh-Hans")
+        editor.openProcessingSettings()
+
+        let hdrSwitch = editor.app.switches["hdr.editMode"].firstMatch
+        XCTAssertTrue(hdrSwitch.waitForExistence(timeout: 8), editor.app.debugDescription)
+        if (hdrSwitch.value as? String) != "1" {
+            editor.waitForCondition(timeout: 15) { hdrSwitch.isEnabled }
+            let innerHDR = hdrSwitch.switches.firstMatch
+            if innerHDR.exists {
+                innerHDR.tap()
+            } else {
+                hdrSwitch.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+            }
+            editor.waitForCondition(timeout: 25) {
+                (hdrSwitch.value as? String) == "1" && (
+                    editor.app.switches.matching(NSPredicate(format: "label CONTAINS 'HDR 假色' OR label CONTAINS 'False Color'")).firstMatch.exists ||
+                    editor.app.buttons.matching(NSPredicate(format: "label CONTAINS 'HDR RAW'")).firstMatch.exists
+                )
+            }
+            // activateHDRMode opens the exposure draft tool directly; close sheet, cancel draft, then reopen sheet.
+            editor.closeProcessingSettings()
+            if editor.app.buttons["adjustment.value"].waitForExistence(timeout: 5) {
+                editor.cancelDraft()
+            }
+            XCTAssertTrue(editor.app.buttons["editor.group.hdrRendition"].waitForExistence(timeout: 10), editor.app.debugDescription)
+            editor.openProcessingSettings()
+        }
+
+        // Expand sheet to large detent so HDR 编辑, HDR RAW, 处理版本, and RAW 细节优化 are all visible together.
+        let grabber = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["表单控制柄", "Sheet grabber"])).firstMatch
+        if grabber.exists {
+            grabber.tap()
+        }
+        let versionPicker = editor.app.descendants(matching: .any)["processing.version"].firstMatch
+        let form = editor.app.collectionViews.firstMatch
+        for _ in 0..<4 {
+            if versionPicker.exists && versionPicker.isHittable { break }
+            if form.exists {
+                form.swipeUp()
+            } else {
+                editor.app.swipeUp()
+            }
+        }
+
+        XCTAssertTrue(versionPicker.waitForExistence(timeout: 8), editor.app.debugDescription)
+        XCTAssertTrue(versionPicker.isEnabled, editor.app.debugDescription)
+
+        let detailSwitch = editor.app.switches["processing.rawDetail"].firstMatch
+        if !detailSwitch.exists && form.exists { form.swipeUp() }
+        XCTAssertTrue(detailSwitch.waitForExistence(timeout: 8), editor.app.debugDescription)
+        XCTAssertTrue(detailSwitch.isEnabled, editor.app.debugDescription)
+        XCTAssertEqual(detailSwitch.value as? String, "1", editor.app.debugDescription)
+
+        let detailCaption = editor.app.staticTexts["processing.rawDetail.caption"].firstMatch
+        XCTAssertTrue(detailCaption.waitForExistence(timeout: 5), editor.app.debugDescription)
+
+        let shotOn = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shotOn.name = "ios-hdr-v4-raw-detail-on"
+        shotOn.lifetime = .keepAlways
+        add(shotOn)
+
+        // Toggle RAW detail off in Camera RAW HDR v4
+        let innerSwitch = detailSwitch.switches.firstMatch
+        if innerSwitch.exists {
+            innerSwitch.tap()
+        } else {
+            detailSwitch.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        }
+        editor.waitForCondition(timeout: 8) { (detailSwitch.value as? String) == "0" }
+
+        let shotOff = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shotOff.name = "ios-hdr-v4-raw-detail-off"
+        shotOff.lifetime = .keepAlways
+        add(shotOff)
+
+        // Switch processing version from v4+off to v3 -> toggle hides while picker stays visible
+        versionPicker.tap()
+        let v3Option = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Processing v3", "处理 v3"])).firstMatch
+        XCTAssertTrue(v3Option.waitForExistence(timeout: 5), editor.app.debugDescription)
+        v3Option.tap()
+        editor.waitForCondition(timeout: 8) { !detailSwitch.exists }
+        XCTAssertTrue(versionPicker.exists, editor.app.debugDescription)
+
+        let shotV3 = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shotV3.name = "ios-hdr-v3-no-raw-detail"
+        shotV3.lifetime = .keepAlways
+        add(shotV3)
+
+        // Switch back to v4 -> toggle reappears reset to on
+        versionPicker.tap()
+        let v4Option = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Processing v4", "处理 v4"])).firstMatch
+        XCTAssertTrue(v4Option.waitForExistence(timeout: 5), editor.app.debugDescription)
+        v4Option.tap()
+        XCTAssertTrue(detailSwitch.waitForExistence(timeout: 8), editor.app.debugDescription)
+        editor.waitForCondition(timeout: 8) { (detailSwitch.value as? String) == "1" }
+
+        editor.closeProcessingSettings()
+    }
 }

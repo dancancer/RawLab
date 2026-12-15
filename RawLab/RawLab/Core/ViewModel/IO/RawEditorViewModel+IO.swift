@@ -36,6 +36,7 @@ extension RawEditorViewModel {
         let lutApplied: Bool
         let orientation: CGImagePropertyOrientation?
         let rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?
+        let supportsRawDetail: Bool
         let lensInfo: LensInfo?
     }
 
@@ -48,12 +49,15 @@ extension RawEditorViewModel {
     }
 
     func buildRawPreviewBase(url: URL, geometry: GeometrySettings = GeometrySettings(),
-                             processing: ProcessingIdentity = .current, x3fMode: X3fMode = .normal,
+                             processing: ProcessingIdentity = .current, rawDetail: Bool = true, x3fMode: X3fMode = .normal,
+                             inputProfile: CameraInputProfileSettings? = nil,
                              lens: LensCorrectionSettings = LensCorrectionSettings(),
                              cancelled: () -> Bool = { false }) throws -> RawPreviewBase {
         var neutral = RawSettings.default
         neutral.processing = processing
+        neutral.rawDetail = rawDetail
         neutral.x3fMode = x3fMode
+        neutral.inputProfile = inputProfile
         neutral.geometry = geometry
         neutral.lensCorrection = lens
         let comparison = try processor.processRaw(
@@ -77,6 +81,7 @@ extension RawEditorViewModel {
             lutApplied: false,
             orientation: comparison.orientation,
             rawWhiteBalance: comparison.rawWhiteBalance,
+            supportsRawDetail: comparison.supportsRawDetail,
             lensInfo: comparison.lensInfo
         )
     }
@@ -130,6 +135,7 @@ extension RawEditorViewModel {
         onSettingsRestored: ((RawSettings) -> Void)? = nil
     ) -> UUID {
         cancelQueuedSettingsSave()
+        clearReferenceView(evictCache: true)
         adjustmentInteraction = nil
         adjustmentInteractionRejected = false
         statusMessage = nil
@@ -240,11 +246,13 @@ extension RawEditorViewModel {
                         if let hdr=restoredSettings.hdr,restoredSettings.isHDREditing {
                             let edited=try self.processor.processHDR(url:localURL,settings:hdr.previewSettings(),
                                 previewLongEdge:Int(self.previewMaxDimension), processing:restoredSettings.processing,
+                                rawDetail:restoredSettings.rawDetail,
                                 cancelled:{ cancellation.isCancelled })
                             if cancellation.isCancelled { throw CancellationError() }
                             let neutral = hdr.neutralGeometrySettings
                             let original=try self.processor.processHDR(url:localURL,settings:neutral,
                                 previewLongEdge:Int(self.previewMaxDimension), processing:restoredSettings.processing,
+                                rawDetail:restoredSettings.rawDetail,
                                 cancelled:{ cancellation.isCancelled })
                             if cancellation.isCancelled { throw CancellationError() }
                             let presentation=try HDRPresentation(edited), reference=try HDRPresentation(original)
@@ -261,7 +269,9 @@ extension RawEditorViewModel {
                                 self.previewImage=UIImage(cgImage:presentation.sdrImage); self.basePreviewImage=UIImage(cgImage:reference.sdrImage)
                                 self.histogram=nil; self.baseHistogram=nil
                                 self.basePreviewGeometry=hdr.geometry; self.basePreviewProcessing=restoredSettings.processing
-                                self.rawWhiteBalance=nil; self.lensInfo=nil
+                                self.rawWhiteBalance=nil
+                                self.rawSourceSupportsDetail = cameraHDR && (hdrInfo?.isCameraRAW == true && hdrInfo?.supportsRawDetail == true)
+                                self.lensInfo=nil
                                 self.nativeImageSize=CGSize(width:edited.outputNativeWidth,height:edited.outputNativeHeight)
                                 self.hasImage=true; self.isBusy=false; self.sourceRevision=UUID()
                                 self.statusMessage = hdr.missingResourceMessage
@@ -274,12 +284,14 @@ extension RawEditorViewModel {
                                 onSettingsRestored?(restoredSettings); self.importedPhotoRevision = UUID(); onImported?()
                             }
                         } else if sourceKind == .raw {
-                            let rawBase = try self.buildRawPreviewBase(url: localURL, geometry: restoredSettings.geometrySettings, processing: restoredSettings.processing, x3fMode: restoredSettings.x3fMode, lens: restoredSettings.lensSettings, cancelled: { cancellation.isCancelled })
+                            let rawBase = try self.buildRawPreviewBase(url: localURL, geometry: restoredSettings.geometrySettings, processing: restoredSettings.processing, rawDetail: restoredSettings.rawDetail, x3fMode: restoredSettings.x3fMode, inputProfile: restoredSettings.inputProfile, lens: restoredSettings.lensSettings, cancelled: { cancellation.isCancelled })
                             if cancellation.isCancelled { throw CancellationError() }
                             let lutURL = self.lutURL(for: restoredSettings)
                             var comparisonNeutral = RawSettings.default
                             comparisonNeutral.processing = restoredSettings.processing
+                            comparisonNeutral.rawDetail = restoredSettings.rawDetail
                             comparisonNeutral.x3fMode = restoredSettings.x3fMode
+                            comparisonNeutral.inputProfile = restoredSettings.inputProfile
                             comparisonNeutral.setGeometrySettings(restoredSettings.geometrySettings)
                             comparisonNeutral.lensCorrection = restoredSettings.lensCorrection
                             let previewResult: Sony2FujiProcessor.ProcessResult
@@ -288,7 +300,8 @@ extension RawEditorViewModel {
                                     buffer: rawBase.buffer,
                                     orientation: rawBase.orientation,
                                     rawWhiteBalance: rawBase.rawWhiteBalance,
-                                    lensInfo: rawBase.lensInfo
+                                    lensInfo: rawBase.lensInfo,
+                                    supportsRawDetail: rawBase.supportsRawDetail
                                 )
                             } else {
                                 previewResult = try self.processor.processRaw(
@@ -331,6 +344,7 @@ extension RawEditorViewModel {
                                 self.basePreviewGeometry = restoredSettings.geometrySettings
                                 self.basePreviewProcessing = restoredSettings.processing
                                 self.rawWhiteBalance = previewResult.rawWhiteBalance ?? rawBase.rawWhiteBalance
+                                self.rawSourceSupportsDetail = previewResult.supportsRawDetail
                                 self.lensInfo = previewResult.lensInfo
                                 self.previewImage = adjustedImage
                                 self.nativeImageSize = previewResult.buffer.nativeSize
@@ -400,6 +414,7 @@ extension RawEditorViewModel {
                                 self.basePreviewGeometry = restoredSettings.geometrySettings
                                 self.basePreviewProcessing = restoredSettings.processing
                                 self.rawWhiteBalance = nil
+                                self.rawSourceSupportsDetail = false
                                 self.lensInfo = adjustedBuffer.lensInfo
                                 self.previewImage = adjustedImage
                                 self.nativeImageSize = adjustedBuffer.nativeSize
@@ -462,6 +477,7 @@ extension RawEditorViewModel {
                         guard self.activeImportRevision == importRevision else { return }
                         self.invalidatePreviewRequests()
                         self.activeImportRevision = nil
+                        self.clearReferenceView(evictCache: true)
                         let canRecover = isUnusableRecord && importIdentity != nil && failedSource != nil && self.editPersistence != nil
                         let customMessage = canRecover
                             ? "\(error.localizedDescription)\n\n\(L10n.text("恢复当前照片的全部调整，不改写原始照片。"))"
@@ -520,6 +536,7 @@ extension RawEditorViewModel {
         activeImportCancellation?.cancel()
         activeImportCancellation = nil
         invalidatePreviewRequests()
+        clearReferenceView(evictCache: true)
         sourceRevision = importPreviousRevision ?? UUID()
         importPreviousRevision=nil
         isBusy = false

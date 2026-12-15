@@ -10,9 +10,11 @@ import com.rawlab.android.engine.NativeProcessingException
 import org.json.JSONArray
 import org.json.JSONObject
 import com.rawlab.android.engine.NativeProcessor
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.PhotoInputKind
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.i18n.AppStrings
 import com.rawlab.android.photo.BatchGlobalFailure
 import com.rawlab.android.settings.EditSettings
@@ -56,9 +58,15 @@ data class BatchFrozenSettings(
     val outputFormat: ExportFormat,
     val longEdge: Int? = null,
     val outputSharpening: OutputSharpening = OutputSharpening.OFF,
+    val tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+    val exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
 ) {
     val effectiveOutputSharpening: OutputSharpening
         get() = if (outputFormat == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
+    val effectiveTiffCompression: TiffCompression
+        get() = if (outputFormat == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
+    val effectiveExportColorSpace: ExportColorSpace
+        get() = if (outputFormat.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
     fun validate() {
         require(version == 1 && settingsVersion == 1 && ordinal >= 0 &&
             com.rawlab.android.format.ExportSize.isValid(longEdge)) { "Unsupported frozen batch item" }
@@ -95,7 +103,7 @@ data class BatchSourceSnapshot(
     /** Resolve camera-only state for a target without mutating the frozen source edit. */
     fun settingsFor(targetKind: PhotoInputKind): EditSettings {
         if (inputKind == PhotoInputKind.RAW && targetKind == PhotoInputKind.RASTER)
-            return settings.copy(lens = settings.lens.defringeOnly())
+            return settings.copy(lens = settings.lens.defringeOnly(), inputProfile = null)
         if (inputKind != PhotoInputKind.RASTER || targetKind != PhotoInputKind.RAW) return settings
         return settings.copy(
             exposureMode = EditSettings().exposureMode,
@@ -111,7 +119,7 @@ data class BatchSourceSnapshot(
         resolveX3fMode: (BatchTarget) -> X3fMode = BatchJob.x3fModeResolver(),
     ): EditSettings {
         val resolved = settingsFor(target.inputKind)
-        return if (target.isX3f) resolved.selectX3fMode(resolveX3fMode(target)) else resolved
+        return if (target.isX3f) resolved.selectX3fMode(resolveX3fMode(target)).copy(inputProfile = null) else resolved
     }
 }
 
@@ -152,9 +160,15 @@ data class BatchJob(
     val globalError: String? = null,
     val settingsMode: BatchSettingsMode = BatchSettingsMode.UNIFORM_FROZEN,
     val outputSharpening: OutputSharpening = OutputSharpening.OFF,
+    val tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+    val exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
 ) {
     val effectiveOutputSharpening: OutputSharpening
         get() = if (outputFormat == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
+    val effectiveTiffCompression: TiffCompression
+        get() = if (outputFormat == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
+    val effectiveExportColorSpace: ExportColorSpace
+        get() = if (outputFormat.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
 
     fun validate() {
         if (settingsMode == BatchSettingsMode.UNIFORM_FROZEN) {
@@ -166,7 +180,9 @@ data class BatchJob(
             val frozen = requireNotNull(row.target.frozen) { "Missing frozen batch item" }
             frozen.validate()
             require(frozen.ordinal == index && frozen.outputFormat == outputFormat &&
-                frozen.longEdge == outputLongEdge && frozen.effectiveOutputSharpening == effectiveOutputSharpening) {
+                frozen.longEdge == outputLongEdge && frozen.effectiveOutputSharpening == effectiveOutputSharpening &&
+                frozen.effectiveTiffCompression == effectiveTiffCompression &&
+                frozen.effectiveExportColorSpace == effectiveExportColorSpace) {
                 "Frozen batch order or output settings changed"
             }
         }
@@ -210,10 +226,17 @@ data class BatchJob(
                     .put("input_sha256", f.inputSHA256)
                     .put("output_format", when (f.outputFormat) {
                         ExportFormat.PNG -> "png"
+                        ExportFormat.TIFF -> "tiff"
                         ExportFormat.DNG -> "rendered_dng"
                         ExportFormat.JPEG, ExportFormat.HDR_JPEG -> "jpeg"
                     })
                     .put("output_sharpening", f.effectiveOutputSharpening.wireValue)
+                if (f.outputFormat == ExportFormat.TIFF || f.effectiveTiffCompression != TiffCompression.DEFLATE) {
+                    fObj.put("tiff_compression", f.effectiveTiffCompression.wireValue)
+                }
+                if (f.effectiveExportColorSpace != ExportColorSpace.SRGB) {
+                    fObj.put("color_space", f.effectiveExportColorSpace.wireValue)
+                }
                 f.lookFile?.let { fObj.put("look", it.path) }
                 f.lookSHA256?.let { fObj.put("look_sha256", it) }
                 f.longEdge?.let { fObj.put("long_edge", it) }
@@ -229,12 +252,19 @@ data class BatchJob(
             .put("source", srcObj)
             .put("output_format", when (outputFormat) {
                 ExportFormat.PNG -> "png"
+                ExportFormat.TIFF -> "tiff"
                 ExportFormat.DNG -> "rendered_dng"
                 ExportFormat.JPEG, ExportFormat.HDR_JPEG -> "jpeg"
             })
             .put("output_sharpening", effectiveOutputSharpening.wireValue)
             .put("ai_backend", 2)
             .put("rows", rowsArr)
+        if (outputFormat == ExportFormat.TIFF || effectiveTiffCompression != TiffCompression.DEFLATE) {
+            root.put("tiff_compression", effectiveTiffCompression.wireValue)
+        }
+        if (effectiveExportColorSpace != ExportColorSpace.SRGB) {
+            root.put("color_space", effectiveExportColorSpace.wireValue)
+        }
         outputLongEdge?.let { root.put("long_edge", it) }
         globalError?.let { root.put("global_error", it) }
         return root.toString()
@@ -266,6 +296,12 @@ data class BatchJob(
 
     fun outputSharpeningFor(target: BatchTarget): OutputSharpening = if (settingsMode == BatchSettingsMode.PER_TARGET_FROZEN)
         requireNotNull(target.frozen).effectiveOutputSharpening else effectiveOutputSharpening
+
+    fun tiffCompressionFor(target: BatchTarget): TiffCompression = if (settingsMode == BatchSettingsMode.PER_TARGET_FROZEN)
+        requireNotNull(target.frozen).effectiveTiffCompression else effectiveTiffCompression
+
+    fun exportColorSpaceFor(target: BatchTarget): ExportColorSpace = if (settingsMode == BatchSettingsMode.PER_TARGET_FROZEN)
+        requireNotNull(target.frozen).effectiveExportColorSpace else effectiveExportColorSpace
 
     companion object {
         fun x3fModeResolver(

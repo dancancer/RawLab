@@ -146,6 +146,54 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
                     "masterRecipeID": req.get("master_recipe_id"),
                 }))
 
+            if any(f in args for f in ("--snapshots-list", "--snapshots-create", "--snapshots-get", "--snapshots-rename", "--snapshots-delete")):
+                req = json.loads(pathlib.Path(args[args.index("--request") + 1]).read_text(encoding="utf-8"))
+                data_dir = pathlib.Path(req["data_dir"])
+                snap_db = data_dir / "Edits" / "fake_snapshots.json"
+                snap_db.parent.mkdir(parents=True, exist_ok=True)
+                rows = json.loads(snap_db.read_text(encoding="utf-8")) if snap_db.is_file() else []
+                if "--snapshots-create" in args:
+                    sid = req.get("snapshot_id") or f"00000000-0000-4000-8000-{len(rows) + 1:012d}"
+                    entry = {
+                        "snapshot_id": sid,
+                        "photo_key": req["photo_key"],
+                        "rendition": req["rendition"],
+                        "name": req["name"].strip(),
+                        "schema_version": req.get("schema_version", 23),
+                        "payload": req["payload"],
+                        "created_at": 1734110000000,
+                        "updated_at": 1734110000000,
+                    }
+                    rows.append(entry)
+                    snap_db.write_text(json.dumps(rows), encoding="utf-8")
+                    emit(envelope("snapshots_create", entry))
+                if "--snapshots-list" in args:
+                    rend = req.get("rendition", "")
+                    matched = [r for r in rows if r["photo_key"] == req["photo_key"] and (not rend or r["rendition"] == rend)]
+                    emit(envelope("snapshots_list", {
+                        "schema_version": 2,
+                        "photo_key": req["photo_key"],
+                        "rendition": rend if rend else None,
+                        "snapshots": matched,
+                        "quarantined": [],
+                    }))
+                if "--snapshots-get" in args:
+                    found = next((r for r in rows if r["snapshot_id"] == req["snapshot_id"]), None)
+                    emit(envelope("snapshots_get", {"found": found is not None, "snapshot": found}))
+                if "--snapshots-rename" in args:
+                    for r in rows:
+                        if r["snapshot_id"] == req["snapshot_id"]:
+                            r["name"] = req["name"].strip()
+                            r["updated_at"] += 1
+                            snap_db.write_text(json.dumps(rows), encoding="utf-8")
+                            emit(envelope("snapshots_rename", r))
+                    emit(envelope("snapshots_rename", error={"code": "invalid_argument", "message": "not found", "status": 1}), 1)
+                if "--snapshots-delete" in args:
+                    new_rows = [r for r in rows if r["snapshot_id"] != req["snapshot_id"]]
+                    deleted = len(new_rows) != len(rows)
+                    snap_db.write_text(json.dumps(new_rows), encoding="utf-8")
+                    emit(envelope("snapshots_delete", {"deleted": deleted, "snapshot_id": req["snapshot_id"]}))
+
             mode = "" if "--print-recipe" in args else os.environ.get("FAKE_MODE", "")
             if mode == "invalid_json":
                 print("bad json")
@@ -210,11 +258,11 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_capabilities_negotiate_hdr_recipe_versions(self):
         adapter = self.adapter(
-            FAKE_VERSIONS="1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22",
+            FAKE_VERSIONS="1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23",
             FAKE_COMMANDS="capabilities,validate_recipe,info,preview,export,analyze,print_transfer",
         )
         capabilities = await adapter.start()
-        expected = tuple(range(1, 23))
+        expected = tuple(range(1, 24))
         self.assertEqual(capabilities.recipe_versions, expected)
         self.assertEqual(capabilities.result["recipe_versions"], list(expected))
         self.assertEqual(capabilities.result["commands"], [
@@ -1365,6 +1413,18 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         diagnosed = await adapter.diagnose_image(recipe_path=str(v21_recipe))
         self.assertTrue(diagnosed.ok, diagnosed.error)
 
+    def test_save_preset_accepts_processing_version_4_and_refuses_5(self):
+        from pydantic import ValidationError
+
+        from rawlab_mcp.server import SavePresetArguments, SyncPhotoEditArguments
+
+        preset = SavePresetArguments(name="v4", values={"light.exposure": 0.2}, processing_version=4)
+        self.assertEqual(preset.processing_version, 4)
+        with self.assertRaises(ValidationError):
+            SavePresetArguments(name="v5", values={"light.exposure": 0.2}, processing_version=5)
+        self.assertIn("1..4", SavePresetArguments.model_json_schema()["properties"]["processing_version"]["description"])
+        self.assertIn("raw_detail", SyncPhotoEditArguments.model_json_schema()["properties"]["adjustments"]["description"])
+
     def test_mcp_schema_and_transfer_spec_expose_all_29_v014_fields(self):
         from rawlab_mcp import gui_sync
         from rawlab_mcp.server import (
@@ -1601,6 +1661,60 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 
             await adapter.close()
             self.assertIsNone(adapter._worker)
+
+    async def test_snapshot_adapter_gating_validation_and_roundtrip(self):
+        data_dir = self.root / "snap-appdata"
+        disabled = self.adapter(
+            FAKE_COMMANDS="capabilities,validate_recipe,info,preview,export,snapshots_list,snapshots_create,snapshots_get,snapshots_rename,snapshots_delete",
+        )
+        await disabled.start()
+        self.assertEqual((await disabled.list_edit_snapshots(photo_key=str(self.input_path))).error.code, "unsupported")
+        self.assertEqual((await disabled.create_edit_snapshot(
+            photo_key=str(self.input_path), rendition="sdr", name="S",
+            payload={"settings": {"settingsVersion": 2}},
+        )).error.code, "unsupported")
+        self.assertEqual((await disabled.get_edit_snapshot(snapshot_id="11111111-1111-4111-8111-111111111111")).error.code, "unsupported")
+        self.assertEqual((await disabled.rename_edit_snapshot(snapshot_id="11111111-1111-4111-8111-111111111111", name="R")).error.code, "unsupported")
+        self.assertEqual((await disabled.delete_edit_snapshot(snapshot_id="11111111-1111-4111-8111-111111111111")).error.code, "unsupported")
+
+        self.config = ServerConfig(
+            self.cli, (self.read_root,), (self.write_root,), 2.0,
+            enable_gui_sync=True, data_dir=data_dir,
+        )
+        enabled = self.adapter(
+            FAKE_COMMANDS="capabilities,validate_recipe,info,preview,export,snapshots_list,snapshots_create,snapshots_get,snapshots_rename,snapshots_delete",
+        )
+        await enabled.start()
+
+        # Read-root escape rejected before CLI
+        outside = self.root / "outside.arw"
+        esc = await enabled.list_edit_snapshots(photo_key=str(outside))
+        self.assertFalse(esc.ok)
+        self.assertEqual(esc.error.code, "invalid_argument")
+
+        # NaN payload rejected before CLI
+        nan_err = await enabled.create_edit_snapshot(
+            photo_key=str(self.input_path), rendition="sdr", name="NanTest",
+            payload={"settings": {"exposure": float("nan")}},
+        )
+        self.assertFalse(nan_err.ok)
+        self.assertEqual(nan_err.error.code, "invalid_argument")
+
+        created = await enabled.create_edit_snapshot(
+            photo_key=str(self.input_path), rendition="sdr", name="Adapter Snap",
+            payload={"filmID": "builtin:provia", "settings": {"settingsVersion": 2, "exposure": 0.25}},
+        )
+        self.assertTrue(created.ok, str(created.error))
+        sid = created.result["snapshot_id"]
+        listed = await enabled.list_edit_snapshots(photo_key=str(self.input_path), rendition="sdr")
+        self.assertTrue(listed.ok, str(listed.error))
+        self.assertEqual([s["snapshot_id"] for s in listed.result["snapshots"]], [sid])
+        got = await enabled.get_edit_snapshot(snapshot_id=sid)
+        self.assertTrue(got.ok and got.result["found"])
+        renamed = await enabled.rename_edit_snapshot(snapshot_id=sid, name="Renamed Snap")
+        self.assertTrue(renamed.ok and renamed.result["name"] == "Renamed Snap")
+        deleted = await enabled.delete_edit_snapshot(snapshot_id=sid)
+        self.assertTrue(deleted.ok and deleted.result["deleted"])
 
 
 if __name__ == "__main__":

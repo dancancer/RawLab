@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/icc_profiles.h"
+#include "core/tiff_encoder.h"
 #include "nlohmann/json.hpp"
 
 #include <cstddef>
@@ -17,7 +19,7 @@ using Json = nlohmann::json;
 inline constexpr uint32_t kRbj3Magic = 0x52424a33u; // "RBJ3"
 inline constexpr int kMaxJsonJobVersion = 3;
 inline constexpr int kMaxPropertiesJournalVersion = 4;
-inline constexpr int kCurrentProcessingVersion = 3;
+inline constexpr int kCurrentProcessingVersion = 4;
 
 enum class BatchJournalErrorKind {
     InvalidArgument,
@@ -51,6 +53,7 @@ enum class BatchOutputFormat {
     Jpeg = 0,
     Png = 1,
     RenderedDng = 2,
+    Tiff = 3,
 };
 
 enum class BatchOutputSharpening {
@@ -72,6 +75,8 @@ struct BatchFrozenSettings {
     BatchOutputFormat outputFormat = BatchOutputFormat::Jpeg;
     std::optional<int> longEdge;
     BatchOutputSharpening outputSharpening = BatchOutputSharpening::Off;
+    TiffCompression tiffCompression = TiffCompression::Deflate;
+    ExportColorSpace exportColorSpace = ExportColorSpace::sRGB;
 
     BatchOutputSharpening effectiveOutputSharpening() const noexcept {
         return outputFormat == BatchOutputFormat::RenderedDng
@@ -110,6 +115,8 @@ struct BatchJob {
     BatchOutputFormat outputFormat = BatchOutputFormat::Jpeg;
     std::optional<int> longEdge;
     BatchOutputSharpening outputSharpening = BatchOutputSharpening::Off;
+    TiffCompression tiffCompression = TiffCompression::Deflate;
+    ExportColorSpace exportColorSpace = ExportColorSpace::sRGB;
     int aiBackend = 2;
     std::string aiDeviceId;
     std::optional<std::string> globalError;

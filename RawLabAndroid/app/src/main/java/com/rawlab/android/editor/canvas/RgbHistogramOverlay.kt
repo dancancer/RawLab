@@ -33,12 +33,19 @@ import com.rawlab.android.engine.RgbHistogram
 @Composable
 internal fun RgbHistogramOverlay(histogram: RgbHistogram?, before: Boolean, visible: Boolean, modifier: Modifier = Modifier,
     showToggle: Boolean = true, expandedOverride: Boolean? = null, onExpandedChange: (Boolean) -> Unit = {},
-    luminanceCursor: Float? = null) {
+    luminanceCursor: Float? = null,
+    referenceHistogram: RgbHistogram? = null,
+    referenceActive: Boolean = false,
+    referenceLabel: String? = null,
+    activeLabel: String? = null,
+    referenceLuminanceCursor: Float? = null) {
     var savedExpanded by rememberSaveable { mutableStateOf(false) }
     val expanded = expandedOverride ?: savedExpanded
     fun change(value: Boolean) { if (expandedOverride == null) savedExpanded = value else onExpandedChange(value) }
     val title = stringResource(R.string.editor_rgb_histogram)
-    val source = stringResource(if (before) R.string.editor_compare_before else R.string.result)
+    val source = if (referenceActive && activeLabel != null) activeLabel
+    else stringResource(if (before) R.string.editor_compare_before else R.string.result)
+    val refTitle = referenceLabel ?: stringResource(R.string.reference_short)
     val unavailable = stringResource(R.string.editor_statistics_unavailable)
     val action = stringResource(if (expanded) R.string.editor_collapse_histogram else R.string.editor_expand_histogram)
     val close = stringResource(R.string.editor_collapse_histogram)
@@ -72,9 +79,31 @@ internal fun RgbHistogramOverlay(histogram: RgbHistogram?, before: Boolean, visi
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                         .padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(title, style = MaterialTheme.typography.titleMedium)
+                        if (referenceActive) {
+                            Text(
+                                refTitle,
+                                Modifier.testTag("rgb-histogram-reference-source"),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            if (referenceHistogram == null) {
+                                Text(
+                                    unavailable,
+                                    Modifier.testTag("rgb-histogram-reference-unavailable"),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            } else {
+                                RgbHistogramPlot(
+                                    referenceHistogram,
+                                    Modifier.fillMaxWidth().height(72.dp)
+                                        .testTag("rgb-histogram-reference-plot")
+                                        .semantics { contentDescription = "$title · $refTitle" },
+                                    luminanceCursor = referenceLuminanceCursor,
+                                )
+                            }
+                        }
                         Text(source, Modifier.testTag("rgb-histogram-source"), style = MaterialTheme.typography.labelMedium)
                         if (histogram == null) Text(unavailable, Modifier.testTag("rgb-histogram-unavailable"), style = MaterialTheme.typography.bodyMedium)
-                        else RgbHistogramPlot(histogram, Modifier.fillMaxWidth().height(80.dp).semantics {
+                        else RgbHistogramPlot(histogram, Modifier.fillMaxWidth().height(if (referenceActive) 72.dp else 80.dp).semantics {
                             contentDescription = "$title · $source"
                         }, luminanceCursor = luminanceCursor)
                     }

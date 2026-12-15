@@ -79,7 +79,7 @@ V3 photoEffects(V3 pixel, uint lx, uint ly) {
         float light = effectsLuminance(pixel);
         float weight = grainToneWeight(light, direction);
         float delta = noise * grain.y * .0012 * weight;
-        pixel = clamp(pixel + delta, 0.0, 1.0);
+        pixel = roiFullSize.z != 0u ? (pixel + delta) : clamp(pixel + delta, 0.0, 1.0);
     }
     return pixel;
 }
@@ -216,8 +216,9 @@ inline constexpr const char* kFilterShaderBodyPart2 = R"shader(    } else if (st
                 sum += row;
             }
             V3 blurred = sum / 9.0;
+            V3 sharpVal = pixel + strength * (pixel - blurred);
             pixel = direction == 0u ? pixel + (blurred - pixel) * (strength * .4) :
-                clamp(pixel + strength * (pixel - blurred), 0.0, 1.0);
+                (roiFullSize.z != 0u ? sharpVal : clamp(sharpVal, 0.0, 1.0));
         }
         writeA(i * 3u, pixel.x); writeA(i * 3u + 1u, pixel.y); writeA(i * 3u + 2u, pixel.z);
     } else if (stage == 13u) {
@@ -317,7 +318,7 @@ inline constexpr const char* kFilterShaderBodyPart2 = R"shader(    } else if (st
             float by = v * float(firmThreshold) - 0.5;
             bloomGlow = foFetchProxyB3(channels, direction, firmThreshold, bx, by);
         }
-        V3 blended = foApplyOpticsBlend(pixel, halGlow, bloomGlow, strength, epsilon, vignette.x);
+        V3 blended = foApplyOpticsBlend(pixel, halGlow, bloomGlow, strength, epsilon, vignette.x, roiFullSize.z != 0u);
         writeA(i * 3u, blended.x); writeA(i * 3u + 1u, blended.y); writeA(i * 3u + 2u, blended.z);
     }
 }

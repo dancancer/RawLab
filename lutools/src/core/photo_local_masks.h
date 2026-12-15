@@ -332,12 +332,13 @@ bool projectMaskPointSourceToOutput(
     MaskPoint& outOutputNorm
 );
 
-void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options);
+void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options, bool unbounded = false);
 void applyLocalMasks(
     ImageData& image,
     const LocalMaskStackOptions& options,
     const SubRectMap& roiMap,
-    const LocalMaskPreparedAnchors* precomputedAnchors
+    const LocalMaskPreparedAnchors* precomputedAnchors,
+    bool unbounded = false
 );
 
 // Evaluates uncropped stage-[5] scalar mask weights [0, 1] for view-only overlay preview.

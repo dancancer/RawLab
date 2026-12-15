@@ -1,11 +1,15 @@
 #include "core/analog_internal.h"
+#include "core/analog_loader.h"
 
+#include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 
-#if defined(RAWLAB_HAS_ANALOG_STATIC)
-extern "C" void rawlab_analog_static_init(void);
+#if defined(__ANDROID__)
+#include <android/log.h>
 #endif
 
 namespace {
@@ -13,8 +17,10 @@ namespace {
 struct AnalogRegistry {
     std::recursive_mutex mutex;
     bool registered = false;
-    bool staticInitResolved = false;
+    bool engineResolved = false;
     rawlab_analog_v1 provider{};
+    // 只属于加载来的引擎；外部注册的提供者没有对应的设置函数。
+    rawlab_analog_set_assets_dir_fn setAssetsDir = nullptr;
 };
 
 AnalogRegistry& registry() {
@@ -22,19 +28,42 @@ AnalogRegistry& registry() {
     return *instance;
 }
 
-void ensureStaticInitializedLocked(AnalogRegistry& r) {
-    if (r.staticInitResolved) return;
-    r.staticInitResolved = true;
-#if defined(RAWLAB_HAS_ANALOG_STATIC)
-    rawlab_analog_static_init();
+void logEngineLoadFailure(const std::string& reason) {
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_WARN, "RawLabAnalog", "RawLab Analog: %s", reason.c_str());
+#else
+    std::fprintf(stderr, "RawLab Analog: %s\n", reason.c_str());
 #endif
+}
+
+// 只解析一次，之后不再重试；先注册的提供者已把 engineResolved 置位，加载器不会覆盖它。
+void ensureEngineResolvedLocked(AnalogRegistry& r) {
+    if (r.engineResolved) return;
+    r.engineResolved = true;
+    const sony2fuji::AnalogEngineLoad load = sony2fuji::loadAnalogEngine();
+    if (load.loaded) {
+        r.provider = load.provider;
+        r.setAssetsDir = load.setAssetsDir;
+        r.registered = true;
+    } else if (!load.libraryMissing) {
+        logEngineLoadFailure(load.reason);
+    }
 }
 
 bool copyActiveProvider(rawlab_analog_v1& out) {
     auto& r = registry();
     std::lock_guard<std::recursive_mutex> lock(r.mutex);
-    ensureStaticInitializedLocked(r);
+    ensureEngineResolvedLocked(r);
     if (!r.registered) return false;
+    out = r.provider;
+    return true;
+}
+
+// 不触发引擎解析：引擎还没解析说明从未运行过，不会有绑在任何设备上的对象。
+bool copyResolvedProvider(rawlab_analog_v1& out) {
+    auto& r = registry();
+    std::lock_guard<std::recursive_mutex> lock(r.mutex);
+    if (!r.engineResolved || !r.registered) return false;
     out = r.provider;
     return true;
 }
@@ -63,31 +92,14 @@ char* duplicateProviderString(const rawlab_analog_v1& p, char* providerOwned) {
 } // namespace
 
 extern "C" int32_t sony2fuji_register_analog_extension(const rawlab_analog_v1* provider) {
-    if (!provider ||
-        provider->abi_version != RAWLAB_ANALOG_ABI_VERSION ||
-        provider->struct_size != sizeof(rawlab_analog_v1)) {
-        return RAWLAB_ANALOG_INVALID_ARGUMENT;
-    }
-    if ((provider->capabilities & RAWLAB_ANALOG_CAP_CPU) != 0u &&
-        (!provider->run_diffusion_cpu || !provider->run_film_cpu)) {
-        return RAWLAB_ANALOG_INVALID_ARGUMENT;
-    }
-    if ((provider->capabilities & RAWLAB_ANALOG_CAP_METAL) != 0u &&
-        (!provider->run_diffusion_metal || !provider->run_film_metal)) {
-        return RAWLAB_ANALOG_INVALID_ARGUMENT;
-    }
-    if ((provider->capabilities & RAWLAB_ANALOG_CAP_GLES) != 0u &&
-        (!provider->run_diffusion_gles || !provider->run_film_gles)) {
-        return RAWLAB_ANALOG_INVALID_ARGUMENT;
-    }
-    if ((provider->capabilities & RAWLAB_ANALOG_CAP_D3D11) != 0u &&
-        (!provider->run_diffusion_d3d11 || !provider->run_film_d3d11)) {
+    if (!provider || sony2fuji::validateAnalogProvider(*provider) != nullptr) {
         return RAWLAB_ANALOG_INVALID_ARGUMENT;
     }
     auto& r = registry();
     std::lock_guard<std::recursive_mutex> lock(r.mutex);
-    r.staticInitResolved = true;
+    r.engineResolved = true;
     r.provider = *provider;
+    r.setAssetsDir = nullptr;
     r.registered = true;
     return RAWLAB_ANALOG_OK;
 }
@@ -95,8 +107,9 @@ extern "C" int32_t sony2fuji_register_analog_extension(const rawlab_analog_v1* p
 extern "C" void sony2fuji_unregister_analog_extension(void) {
     auto& r = registry();
     std::lock_guard<std::recursive_mutex> lock(r.mutex);
-    r.staticInitResolved = true;
+    r.engineResolved = true;
     r.provider = {};
+    r.setAssetsDir = nullptr;
     r.registered = false;
 }
 
@@ -108,6 +121,20 @@ extern "C" int32_t sony2fuji_analog_available(uint32_t* out_capabilities) {
     }
     if (out_capabilities) *out_capabilities = p.capabilities;
     return 1;
+}
+
+extern "C" int32_t sony2fuji_analog_set_assets_dir(const char* dir) {
+    rawlab_analog_set_assets_dir_fn setAssetsDir = nullptr;
+    {
+        auto& r = registry();
+        std::lock_guard<std::recursive_mutex> lock(r.mutex);
+        ensureEngineResolvedLocked(r);
+        setAssetsDir = r.setAssetsDir;
+    }
+    if (!dir || !*dir) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    if (!setAssetsDir) return RAWLAB_ANALOG_UNAVAILABLE;
+    setAssetsDir(dir);
+    return RAWLAB_ANALOG_OK;
 }
 
 extern "C" int32_t sony2fuji_analog_copy_catalog_json(char** out_json) {
@@ -201,6 +228,34 @@ bool analogSupportsD3d11Gpu() noexcept {
     return (analogProviderCapabilities() & RAWLAB_ANALOG_CAP_D3D11) != 0u;
 }
 
+int analogRoiHaloPx(const AnalogOptions& options, int fullWidth, int fullHeight, float exifFocal35mm, uint32_t purpose) {
+    const bool diffusion = options.diffusionEnabled && !options.diffusionJson.empty();
+    const bool film = options.filmEnabled && !options.filmJson.empty();
+    if ((!diffusion && !film) || fullWidth <= 0 || fullHeight <= 0) return 0;
+    rawlab_analog_v1 p{};
+    if (!copyActiveProvider(p) || !p.query_roi_halo_px) return 0;
+
+    rawlab_analog_halo_query_v1 query{};
+    query.struct_size = sizeof(query);
+    query.purpose = purpose;
+    query.diffusion_json = diffusion ? options.diffusionJson.c_str() : nullptr;
+    query.film_json = film ? options.filmJson.c_str() : nullptr;
+    query.full_width = fullWidth;
+    query.full_height = fullHeight;
+    query.exif_focal_35mm = exifFocal35mm;
+
+    int32_t halo = 0;
+    if (p.query_roi_halo_px(p.context, &query, &halo) != RAWLAB_ANALOG_OK || halo <= 0) return 0;
+    return static_cast<int>(std::min<int32_t>(halo, std::max(fullWidth, fullHeight)));
+}
+
+void analogReleaseGpuDevice(uint32_t backend, void* device) {
+    if (!device) return;
+    rawlab_analog_v1 p{};
+    if (!copyResolvedProvider(p) || !p.release_gpu_device) return;
+    p.release_gpu_device(p.context, backend, device);
+}
+
 RenderStatus runAnalogDiffusionCpu(
     ImageData& image,
     const AnalogOptions& options,
@@ -225,11 +280,7 @@ RenderStatus runAnalogDiffusionCpu(
     view.height = image.height;
     view.full_width = fullWidth > 0 ? fullWidth : image.width;
     view.full_height = fullHeight > 0 ? fullHeight : image.height;
-    view.roi_x0 = roiMap.sourceX0;
-    view.roi_y0 = roiMap.sourceY0;
-    view.roi_span_x = roiMap.sourceSpanX;
-    view.roi_span_y = roiMap.sourceSpanY;
-    view.roi_active = roiMap.active() ? 1 : 0;
+    fillAnalogRoi(view, roiMap);
 
     rawlab_analog_diffusion_exec_v1 exec{};
     exec.struct_size = sizeof(exec);
@@ -267,11 +318,7 @@ RenderStatus runAnalogFilmCpu(
     inView.height = image.height;
     inView.full_width = fullWidth > 0 ? fullWidth : image.width;
     inView.full_height = fullHeight > 0 ? fullHeight : image.height;
-    inView.roi_x0 = roiMap.sourceX0;
-    inView.roi_y0 = roiMap.sourceY0;
-    inView.roi_span_x = roiMap.sourceSpanX;
-    inView.roi_span_y = roiMap.sourceSpanY;
-    inView.roi_active = roiMap.active() ? 1 : 0;
+    fillAnalogRoi(inView, roiMap);
 
     rawlab_analog_linear_view_v1 outView = inView;
     outView.rgb = &output.pixels[0].r;
@@ -299,6 +346,7 @@ RenderStatus runAnalogDiffusionMetal(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     float exifFocal35mm,
     bool displayInput,
@@ -321,6 +369,7 @@ RenderStatus runAnalogDiffusionMetal(
     view.height = height;
     view.full_width = fullWidth > 0 ? fullWidth : width;
     view.full_height = fullHeight > 0 ? fullHeight : height;
+    fillAnalogRoi(view, roiMap);
 
     rawlab_analog_diffusion_exec_v1 exec{};
     exec.struct_size = sizeof(exec);
@@ -341,6 +390,7 @@ RenderStatus runAnalogFilmMetal(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     bool displayInput,
     uint32_t purpose,
@@ -363,6 +413,7 @@ RenderStatus runAnalogFilmMetal(
     view.height = height;
     view.full_width = fullWidth > 0 ? fullWidth : width;
     view.full_height = fullHeight > 0 ? fullHeight : height;
+    fillAnalogRoi(view, roiMap);
 
     rawlab_analog_film_exec_v1 exec{};
     exec.struct_size = sizeof(exec);
@@ -381,6 +432,7 @@ RenderStatus runAnalogDiffusionGles(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     float exifFocal35mm,
     bool displayInput,
@@ -401,6 +453,7 @@ RenderStatus runAnalogDiffusionGles(
     view.height = height;
     view.full_width = fullWidth > 0 ? fullWidth : width;
     view.full_height = fullHeight > 0 ? fullHeight : height;
+    fillAnalogRoi(view, roiMap);
 
     rawlab_analog_diffusion_exec_v1 exec{};
     exec.struct_size = sizeof(exec);
@@ -419,6 +472,7 @@ RenderStatus runAnalogFilmGles(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     bool displayInput,
     uint32_t purpose,
@@ -439,6 +493,7 @@ RenderStatus runAnalogFilmGles(
     view.height = height;
     view.full_width = fullWidth > 0 ? fullWidth : width;
     view.full_height = fullHeight > 0 ? fullHeight : height;
+    fillAnalogRoi(view, roiMap);
 
     rawlab_analog_film_exec_v1 exec{};
     exec.struct_size = sizeof(exec);
@@ -460,6 +515,7 @@ RenderStatus runAnalogDiffusionD3d11(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     float exifFocal35mm,
     bool displayInput,
@@ -484,6 +540,7 @@ RenderStatus runAnalogDiffusionD3d11(
     view.height = height;
     view.full_width = fullWidth > 0 ? fullWidth : width;
     view.full_height = fullHeight > 0 ? fullHeight : height;
+    fillAnalogRoi(view, roiMap);
 
     rawlab_analog_diffusion_exec_v1 exec{};
     exec.struct_size = sizeof(exec);
@@ -504,6 +561,7 @@ RenderStatus runAnalogFilmD3d11(
     int height,
     int fullWidth,
     int fullHeight,
+    const SubRectMap& roiMap,
     const AnalogOptions& options,
     bool displayInput,
     uint32_t purpose,
@@ -528,6 +586,7 @@ RenderStatus runAnalogFilmD3d11(
     view.height = height;
     view.full_width = fullWidth > 0 ? fullWidth : width;
     view.full_height = fullHeight > 0 ? fullHeight : height;
+    fillAnalogRoi(view, roiMap);
 
     rawlab_analog_film_exec_v1 exec{};
     exec.struct_size = sizeof(exec);

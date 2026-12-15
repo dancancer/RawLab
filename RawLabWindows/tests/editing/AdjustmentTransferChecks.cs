@@ -187,9 +187,9 @@ internal static class AdjustmentTransferChecks
         var targetIdentity = new OriginalIdentity(kind == "sdr_raw" ? "scenario-target.arw" : "scenario-target.jpg", 1, 2, 3);
         var initialSettings = kind switch
         {
-            "sdr_raw" => new Adjustments(),
-            "sdr_raster" => new Adjustments { ExposureMode = 2 },
-            "hdr" => new Adjustments { HDR = new HDRSettings { Mode = HDRMode.Hdr } },
+            "sdr_raw" => new Adjustments { Processing = ProcessingIdentity.V3 },
+            "sdr_raster" => new Adjustments { ExposureMode = 2, Processing = ProcessingIdentity.V3 },
+            "hdr" => new Adjustments { Processing = ProcessingIdentity.V3, HDR = new HDRSettings { Mode = HDRMode.Hdr } },
             _ => throw new Exception($"Scenario {id}: unsupported target kind {kind}")
         };
         if (kind == "sdr_raw" && asShot is { } wb) initialSettings.ResolveWhiteBalance(wb);

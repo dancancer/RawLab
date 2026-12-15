@@ -482,4 +482,81 @@ public sealed class NativeCutoverTests
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    [Trait("Suite", "editing")]
+    public void NativeEditsDbWithOnlySnapshotsSurvivesUnmigratedEditsJsonReopen()
+    {
+        Assert.True(Native.IsNativeLibraryAvailable(), "Native sony2fuji.dll must be loaded in Native tests.");
+
+        var root = CreateTempDir("f15-snap-nonempty");
+        try
+        {
+            var editsDir = Path.Combine(root, "Edits");
+            Directory.CreateDirectory(editsDir);
+            var photo = Path.Combine(root, "snap.arw");
+            File.WriteAllBytes(photo, [1, 2, 3, 4]);
+
+            // 1. Initialize edits.db with zero edit_records and one snapshot (legacy_migrated="1", no edits.json yet).
+            string createdId;
+            Assert.Equal(0, Native.sony2fuji_store_open(root, Native.StorePlatformWindows, out var nativeStore));
+            try
+            {
+                var reqJson = JsonSerializer.Serialize(new
+                {
+                    photo_key = photo,
+                    rendition = "sdr",
+                    name = "Only Snapshot",
+                    schema_version = 23,
+                    payload = new
+                    {
+                        filmID = "builtin:provia",
+                        settings = new { settingsVersion = 2, exposure = 0.35 }
+                    }
+                });
+                Native.DcpBlob createBlob = default;
+                Assert.Equal(0, Native.sony2fuji_edits_snapshots_create(nativeStore, reqJson, ref createBlob));
+                var createdText = Native.ConsumeBlobUtf8(ref createBlob);
+                using var createdDoc = JsonDocument.Parse(createdText);
+                createdId = createdDoc.RootElement.GetProperty("snapshot_id").GetString()!;
+
+                Native.DcpBlob exportBlob = default;
+                Assert.Equal(0, Native.sony2fuji_edits_export_snapshot(nativeStore, ref exportBlob));
+                var exportText = Native.ConsumeBlobUtf8(ref exportBlob);
+                using var exportDoc = JsonDocument.Parse(exportText);
+                Assert.Equal(1L, exportDoc.RootElement.GetProperty("snapshot_count").GetInt64());
+                Assert.False(exportDoc.RootElement.GetProperty("records").EnumerateObject().MoveNext());
+            }
+            finally
+            {
+                Native.sony2fuji_store_close(nativeStore);
+            }
+
+            // 2. Place an unmigrated edits.json (without .migrated) so OpenNativeStoreWithRecovery checks IsNativeEditsDbEmpty.
+            File.WriteAllText(Path.Combine(editsDir, "edits.json"), """{"Version":1,"Records":{}}""");
+
+            // 3. Opening EditStore must preserve edits.db and its snapshot instead of wiping it as empty.
+            using var editStore = new EditStore(editsDir);
+            Assert.True(editStore.IsNativeSqliteBacked);
+
+            Assert.Equal(0, Native.sony2fuji_store_open(root, Native.StorePlatformWindows, out var verifyStore));
+            try
+            {
+                Native.DcpBlob getBlob = default;
+                Assert.Equal(0, Native.sony2fuji_edits_snapshots_get(verifyStore, createdId, out var found, ref getBlob));
+                var gotText = Native.ConsumeBlobUtf8(ref getBlob);
+                Assert.Equal(1, found);
+                using var gotDoc = JsonDocument.Parse(gotText);
+                Assert.Equal("Only Snapshot", gotDoc.RootElement.GetProperty("name").GetString());
+            }
+            finally
+            {
+                Native.sony2fuji_store_close(verifyStore);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
 }

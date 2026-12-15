@@ -240,6 +240,24 @@ struct Harness {
         return hdr
     }
 
+    static func parseInputProfile(_ raw: Any?) -> CameraInputProfileSettings? {
+        guard let obj = raw as? [String: Any],
+              let srcRaw = obj["source"] as? String,
+              let source = CameraInputProfileSource(rawValue: srcRaw) else {
+            return nil
+        }
+        return CameraInputProfileSettings(
+            source: source,
+            sha256: obj["sha256"] as? String,
+            dngProfileIndex: intVal(obj["dng_profile_index"]),
+            profileName: obj["profile_name"] as? String,
+            uniqueCameraModel: obj["unique_camera_model"] as? String,
+            hueSatMap: obj["hue_sat_map"] as? Bool ?? true,
+            lookTable: obj["look_table"] as? Bool ?? true,
+            toneCurve: obj["tone_curve"] as? Bool ?? false
+        )
+    }
+
     static func buildState(from record: [String: Any]) throws -> (state: MacPhotoEditState, isRaw: Bool, metadata: [String: Any]) {
         let photo = record["photo"] as? [String: Any] ?? [:]
         let isRaw = photo["is_raw"] as? Bool ?? true
@@ -253,7 +271,13 @@ struct Harness {
         var settings = Adjustments()
         if let procObj = metadata["processing"] as? [String: Any] {
             let ver = procObj["version"] as? Int ?? 3
-            settings.processing = ver == 1 ? .legacy : ver == 2 ? .c5 : .current
+            settings.processing = ver == 1 ? .legacy : ver == 2 ? .c5 : ver == 3 ? .v3 : .v4
+        }
+        if let rd = metadata["raw_detail"] as? Bool {
+            settings.rawDetail = rd
+        }
+        if let ip = parseInputProfile(metadata["input_profile"]) {
+            settings.inputProfile = ip
         }
         if let x3f = metadata["x3f_mode"] as? String {
             settings.x3fMode = x3f == "legacy" ? .legacy : .normal
@@ -572,6 +596,16 @@ struct Harness {
         }
         if let proc = metadata["processing"] as? [String: Any], let v = proc["version"] as? Int {
             verify(s.processing.version == v, "processing.version")
+        }
+        if let rd = metadata["raw_detail"] as? Bool {
+            verify(s.rawDetail == rd, "raw_detail(exp=\(rd),got=\(s.rawDetail))")
+        } else if (metadata["processing"] as? [String: Any])?["version"] as? Int == 4 {
+            verify(s.rawDetail == true, "raw_detail_default_true")
+        }
+        if let expectedIP = parseInputProfile(metadata["input_profile"]) {
+            verify(s.inputProfile == expectedIP, "input_profile(exp=\(expectedIP),got=\(String(describing: s.inputProfile)))")
+        } else {
+            verify(s.inputProfile == nil, "input_profile_default_nil(got=\(String(describing: s.inputProfile)))")
         }
         if let x3f = metadata["x3f_mode"] as? String {
             verify(s.x3fMode.rawValue == x3f, "x3fMode")

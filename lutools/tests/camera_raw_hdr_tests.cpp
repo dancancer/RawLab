@@ -124,6 +124,29 @@ void unavailableTemperatureWB(const std::string& fixture) {
     require(sony2fuji_hdr_decode_camera_raw_with_development(nullptr, path.c_str(), &options, &profiled.base,
         &calibrated.value, &diagnostic) == SONY2FUJI_STATUS_OK && calibrated.value.owner_token && calibrated.value.hdr.data,
         "A supplied D65 profile was blocked by the source's unavailable camera white balance");
+
+    // v4 + D65 camera profile runs capture sharpening using balancedToSrgb (raw_detail on != off),
+    // while v3 keeps Legacy AHD without sharpening.
+    auto fullOpts = init<sony2fuji_hdr_decode_options_v1>();
+    fullOpts.intent = SONY2FUJI_INTENT_FINAL;
+    auto decodeProfileJson = [&](int pv, const char* rawDetail) {
+        std::string json = "{\"camera_development\":{\"processing_version\":" + std::to_string(pv) +
+            ",\"camera_profile_path\":\"" + profilePath + "\",\"camera_profile_sha256\":\"" +
+            std::string(profileInfo.sha256) + "\"";
+        if (rawDetail) json += std::string(",\"raw_detail\":\"") + rawDetail + "\"";
+        json += "}}";
+        Pair p;
+        require(sony2fuji_hdr_decode_camera_raw_json(nullptr, path.c_str(), &fullOpts, json.c_str(),
+                    &p.value, &diagnostic) == SONY2FUJI_STATUS_OK,
+                "D65 camera profile HDR JSON decode failed");
+        const auto* bytes = static_cast<const uint8_t*>(p.value.hdr.data);
+        return std::vector<uint8_t>(bytes, bytes + p.value.hdr.size_bytes);
+    };
+    const auto v3Prof = decodeProfileJson(3, nullptr);
+    const auto v4ProfOn = decodeProfileJson(4, "on");
+    const auto v4ProfOff = decodeProfileJson(4, "off");
+    require(v4ProfOn != v4ProfOff, "HDR v4 with D65 camera profile must run capture sharpening when raw_detail=on");
+    require(v4ProfOff != v3Prof, "HDR v4 with D65 camera profile must run DualAAHDVNG");
 }
 
 void verifyHEIFRenditions(const sony2fuji_hdr_image_pair_v1& expected,
@@ -604,6 +627,23 @@ static void singleDemosaicHighlightRoiRegression() {
                 "localized highlight frame did not take ROI-scoped reference demosaic path");
         require(stats.roiPixels > 0 && stats.roiPixels < uint64_t(kWidth) * kHeight,
                 "localized highlight ROI demosaiced the full frame");
+
+        // Under HDR v4 + useAi, capture sharpening is skipped (rawDetail on == off bit-for-bit)
+        // and highlight-protection ROI succeeds cleanly.
+        {
+            sony2fuji::hdr::CameraRawDevelopmentSpec v4AiOn = aiSpec;
+            v4AiOn.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
+            v4AiOn.legacySonyCrop = false;
+            v4AiOn.rawDetail = true;
+            sony2fuji::hdr::CameraRawDevelopmentSpec v4AiOff = v4AiOn;
+            v4AiOff.rawDetail = false;
+            const auto outOn = sony2fuji::hdr::decodeCameraRaw(highlightPath.u8string().c_str(), v4AiOn);
+            const auto outOff = sony2fuji::hdr::decodeCameraRaw(highlightPath.u8string().c_str(), v4AiOff);
+            require(outOn.pixels.hdr.pixels.size() == outOff.pixels.hdr.pixels.size() &&
+                    std::memcmp(outOn.pixels.hdr.pixels.data(), outOff.pixels.hdr.pixels.data(),
+                                outOn.pixels.hdr.pixels.size() * sizeof(sony2fuji::RGB)) == 0,
+                    "HDR v4 with useAi must skip capture sharpening (rawDetail on == off)");
+        }
 
         std::vector<double> highlightDelta;
         size_t superWhiteChecked = 0, darkChanged = 0;

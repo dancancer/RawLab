@@ -38,7 +38,7 @@ int main(int argc, char** argv) {
         auto storeResult = [&] {
             const auto identity = package.digest + ":" + runtime;
             const auto digest = sha256Bytes(identity.data(), identity.size());
-            const auto raw = rawCacheKey(source.string(), digest, int(Backend::CoreML));
+            const auto raw = rawCacheKey(source.string(), digest, int(Backend::CoreML), false, package.isV2() ? "scene" : "");
             const float values[] = {.1f, .2f, .3f};
             DenoiseCache(argv[2]).store(sceneRGBCacheKey(raw, options), CacheKind::SceneRGB, 1, 1,
                 values, 3, {}, "test-gpu");
@@ -69,7 +69,7 @@ int main(int argc, char** argv) {
         const auto changedSource = fs::path(argv[2]) / "second.raw";
         { std::ofstream(changedSource) << "second source identity fixture"; }
         const auto identity = package.digest + ":" + runtime;
-        const auto raw = rawCacheKey(changedSource.string(), sha256Bytes(identity.data(), identity.size()), int(Backend::CoreML));
+        const auto raw = rawCacheKey(changedSource.string(), sha256Bytes(identity.data(), identity.size()), int(Backend::CoreML), false, package.isV2() ? "scene" : "");
         const float result[] = {.3f, .2f, .1f};
         DenoiseCache(argv[2]).store(sceneRGBCacheKey(raw, options), CacheKind::SceneRGB, 1, 1, result, 3, {}, "test-gpu");
         {

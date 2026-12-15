@@ -335,3 +335,95 @@ extern "C" sony2fuji_status sony2fuji_presets_retire(
         return SONY2FUJI_STATUS_OK;
     });
 }
+
+extern "C" sony2fuji_status sony2fuji_edits_snapshots_list(
+    sony2fuji_store* store,
+    const char* photo_key,
+    const char* rendition,
+    sony2fuji_blob* out_blob
+) {
+    if (out_blob) sony2fuji_release_blob(out_blob);
+    if (!store || !store->impl) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    if (!photo_key || !*photo_key || !out_blob) {
+        store->lastError = "Invalid argument to sony2fuji_edits_snapshots_list";
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    return runStoreOp(store, [&](EditStoreSqlite& impl) -> sony2fuji_status {
+        const std::string rendStr = rendition ? std::string(rendition) : std::string();
+        return assignBlob(impl.listEditSnapshotsJson(photo_key, rendStr), out_blob);
+    });
+}
+
+extern "C" sony2fuji_status sony2fuji_edits_snapshots_create(
+    sony2fuji_store* store,
+    const char* request_json,
+    sony2fuji_blob* out_blob
+) {
+    if (out_blob) sony2fuji_release_blob(out_blob);
+    if (!store || !store->impl) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    if (!request_json || !*request_json || !out_blob) {
+        store->lastError = "Invalid argument to sony2fuji_edits_snapshots_create";
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    return runStoreOp(store, [&](EditStoreSqlite& impl) -> sony2fuji_status {
+        return assignBlob(impl.createEditSnapshotJson(request_json), out_blob);
+    });
+}
+
+extern "C" sony2fuji_status sony2fuji_edits_snapshots_get(
+    sony2fuji_store* store,
+    const char* snapshot_id,
+    int32_t* out_found,
+    sony2fuji_blob* out_blob
+) {
+    if (out_found) *out_found = 0;
+    if (out_blob) sony2fuji_release_blob(out_blob);
+    if (!store || !store->impl) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    if (!snapshot_id || !*snapshot_id || !out_found || !out_blob) {
+        store->lastError = "Invalid argument to sony2fuji_edits_snapshots_get";
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    return runStoreOp(store, [&](EditStoreSqlite& impl) -> sony2fuji_status {
+        std::string snapshotJson;
+        if (!impl.getEditSnapshotJson(snapshot_id, snapshotJson)) {
+            *out_found = 0;
+            return SONY2FUJI_STATUS_OK;
+        }
+        *out_found = 1;
+        return assignBlob(snapshotJson, out_blob);
+    });
+}
+
+extern "C" sony2fuji_status sony2fuji_edits_snapshots_rename(
+    sony2fuji_store* store,
+    const char* snapshot_id,
+    const char* new_name,
+    sony2fuji_blob* out_blob
+) {
+    if (out_blob) sony2fuji_release_blob(out_blob);
+    if (!store || !store->impl) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    if (!snapshot_id || !*snapshot_id || !new_name || !out_blob) {
+        store->lastError = "Invalid argument to sony2fuji_edits_snapshots_rename";
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    return runStoreOp(store, [&](EditStoreSqlite& impl) -> sony2fuji_status {
+        return assignBlob(impl.renameEditSnapshotJson(snapshot_id, new_name), out_blob);
+    });
+}
+
+extern "C" sony2fuji_status sony2fuji_edits_snapshots_delete(
+    sony2fuji_store* store,
+    const char* snapshot_id,
+    int32_t* out_deleted
+) {
+    if (out_deleted) *out_deleted = 0;
+    if (!store || !store->impl) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    if (!snapshot_id || !*snapshot_id || !out_deleted) {
+        store->lastError = "Invalid argument to sony2fuji_edits_snapshots_delete";
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    return runStoreOp(store, [&](EditStoreSqlite& impl) -> sony2fuji_status {
+        *out_deleted = impl.deleteEditSnapshot(snapshot_id) ? 1 : 0;
+        return SONY2FUJI_STATUS_OK;
+    });
+}

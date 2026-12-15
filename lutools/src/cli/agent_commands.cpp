@@ -6,6 +6,7 @@
 #include "sony2fuji/worker_session.h"
 #include "nlohmann/json.hpp"
 #include <filesystem>
+#include <chrono>
 #include <charconv>
 #include <cmath>
 #include <cstring>
@@ -15,6 +16,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <vector>
 #include <algorithm>
 #include <cctype>
@@ -40,7 +42,12 @@ const char* statusCode(sony2fuji_status status) {
 }
 
 const char* formatName(sony2fuji_output_format format) {
-    return format == SONY2FUJI_OUTPUT_PNG ? "png" : format == SONY2FUJI_OUTPUT_DNG ? "dng" : "jpeg";
+    switch (format) {
+        case SONY2FUJI_OUTPUT_PNG: return "png";
+        case SONY2FUJI_OUTPUT_DNG: return "dng";
+        case SONY2FUJI_OUTPUT_TIFF: return "tiff";
+        default: return "jpeg";
+    }
 }
 
 Json envelope(const std::string& command, const Json& result, const Json& error = nullptr) {
@@ -51,6 +58,81 @@ Json envelope(const std::string& command, const Json& result, const Json& error 
 std::string machineJson(const Json& value) {
     // Invalid bytes in an argv/OS diagnostic still produce a valid JSON error.
     return value.dump(-1, ' ', false, Json::error_handler_t::replace);
+}
+
+bool parseStrictJsonObjectCli(const std::string& rawBytes, Json& outJson, std::string& outError) {
+    if (rawBytes.find('\0') != std::string::npos) {
+        outError = "Snapshot request must not contain NUL bytes";
+        return false;
+    }
+    struct StrictJsonSax final : public Json::json_sax_t {
+        struct Frame {
+            bool isObject = false;
+            std::unordered_set<std::string> keys;
+        };
+        std::vector<Frame> stack;
+        std::string errorMessage;
+
+        bool null() override { return true; }
+        bool boolean(bool) override { return true; }
+        bool number_integer(number_integer_t) override { return true; }
+        bool number_unsigned(number_unsigned_t) override { return true; }
+        bool number_float(number_float_t val, const string_t&) override {
+            if (!std::isfinite(val)) {
+                errorMessage = "Snapshot request contains non-finite numbers";
+                return false;
+            }
+            return true;
+        }
+        bool string(string_t&) override { return true; }
+        bool binary(binary_t&) override { return true; }
+        bool start_object(std::size_t) override {
+            stack.push_back(Frame{true, {}});
+            return true;
+        }
+        bool key(string_t& val) override {
+            if (stack.empty() || !stack.back().isObject) {
+                errorMessage = "Malformed JSON object key";
+                return false;
+            }
+            if (!stack.back().keys.insert(val).second) {
+                errorMessage = "Duplicate JSON keys are forbidden";
+                return false;
+            }
+            return true;
+        }
+        bool end_object() override {
+            if (!stack.empty()) stack.pop_back();
+            return true;
+        }
+        bool start_array(std::size_t) override {
+            stack.push_back(Frame{false, {}});
+            return true;
+        }
+        bool end_array() override {
+            if (!stack.empty()) stack.pop_back();
+            return true;
+        }
+        bool parse_error(std::size_t, const std::string&, const Json::exception& ex) override {
+            if (errorMessage.empty()) {
+                errorMessage = ex.what();
+            }
+            return false;
+        }
+    };
+
+    StrictJsonSax sax;
+    if (!Json::sax_parse(rawBytes, &sax)) {
+        outError = sax.errorMessage.empty() ? "Snapshot request must be valid JSON" : sax.errorMessage;
+        return false;
+    }
+    Json parsed = Json::parse(rawBytes, nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_object()) {
+        outError = "Snapshot request must be a JSON object";
+        return false;
+    }
+    outJson = std::move(parsed);
+    return true;
 }
 
 Json optionalFeatures() {
@@ -367,7 +449,12 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
     bool jsonOutput = false, capabilities = false, printRecipe = false, printTransfer = false;
     bool info = false, preview = false, analyze = false;
     bool savePreset = false, syncPhotoEdit = false;
+    bool snapshotsList = false, snapshotsCreate = false, snapshotsGet = false;
+    bool snapshotsRename = false, snapshotsDelete = false;
+    bool xmpOverwrite = false;
     std::string recipeFile, inputFile, infoFile, previewFile, lensDatabase, requestFile;
+    std::string importXmpFile, outputLookFile, xmpName, xmpDataDir;
+    std::string probeInputProfileFile, listDngProfilesFile;
     std::vector<std::string> rawSamples;
     uint32_t previewEdge = 1280;
     bool hasGpuOverride = false;
@@ -383,13 +470,47 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         analyze |= arg == "--analyze";
         savePreset |= arg == "--save-preset";
         syncPhotoEdit |= arg == "--sync-photo-edit";
+        snapshotsList |= arg == "--snapshots-list";
+        snapshotsCreate |= arg == "--snapshots-create";
+        snapshotsGet |= arg == "--snapshots-get";
+        snapshotsRename |= arg == "--snapshots-rename";
+        snapshotsDelete |= arg == "--snapshots-delete";
+        xmpOverwrite |= arg == "--overwrite";
+        if (arg == "--import-xmp" && importXmpFile.empty() && i + 1 < argc) importXmpFile = argv[++i];
+        if (arg == "--probe-input-profile" && probeInputProfileFile.empty() && i + 1 < argc) probeInputProfileFile = argv[++i];
+        if (arg == "--list-dng-profiles" && listDngProfilesFile.empty() && i + 1 < argc) listDngProfilesFile = argv[++i];
     }
+    const bool isImportXmp = !importXmpFile.empty() || [&]() {
+        for (int i = 1; i < argc; ++i) if (std::string_view(argv[i]) == "--import-xmp") return true;
+        return false;
+    }();
+    const bool isProbeInputProfile = !probeInputProfileFile.empty() || [&]() {
+        for (int i = 1; i < argc; ++i) if (std::string_view(argv[i]) == "--probe-input-profile") return true;
+        return false;
+    }();
+    const bool isListDngProfiles = !listDngProfilesFile.empty() || [&]() {
+        for (int i = 1; i < argc; ++i) if (std::string_view(argv[i]) == "--list-dng-profiles") return true;
+        return false;
+    }();
+    importXmpFile.clear();
+    probeInputProfileFile.clear();
+    listDngProfilesFile.clear();
+    const bool isSnapshotCommand =
+        snapshotsList || snapshotsCreate || snapshotsGet || snapshotsRename || snapshotsDelete;
     const std::string command = capabilities ? "capabilities"
+        : isImportXmp ? "import_xmp"
+        : isProbeInputProfile ? "probe_input_profile"
+        : isListDngProfiles ? "list_dng_profiles"
         : info ? "info"
         : printRecipe ? "validate_recipe"
         : printTransfer ? "print_transfer"
         : savePreset ? "save_preset"
         : syncPhotoEdit ? "sync_photo_edit"
+        : snapshotsList ? "snapshots_list"
+        : snapshotsCreate ? "snapshots_create"
+        : snapshotsGet ? "snapshots_get"
+        : snapshotsRename ? "snapshots_rename"
+        : snapshotsDelete ? "snapshots_delete"
         : preview ? "preview"
         : analyze ? "analyze"
         : "export";
@@ -397,7 +518,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         if (jsonOutput || capabilities || info)
             std::cout << machineJson(envelope(command, nullptr, {{"code", code}, {"message", message}, {"status", status}})) << '\n';
         else std::cerr << message << '\n';
-        if (savePreset || syncPhotoEdit) {
+        if (savePreset || syncPhotoEdit || isSnapshotCommand || isImportXmp) {
             if (status.is_number_integer()) {
                 const int codeVal = status.get<int>();
                 if (codeVal >= 1 && codeVal <= 9) return codeVal;
@@ -416,7 +537,9 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
     try {
         bool seenJson = false, seenCapabilities = false, seenPrint = false, seenPrintTransfer = false;
         bool seenAnalyze = false, seenEdge = false, seenSavePreset = false, seenSyncPhotoEdit = false;
-        bool seenGpu = false;
+        bool seenSnapshotsList = false, seenSnapshotsCreate = false, seenSnapshotsGet = false;
+        bool seenSnapshotsRename = false, seenSnapshotsDelete = false;
+        bool seenGpu = false, seenOverwrite = false;
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
             if (arg == "--json" && !seenJson) seenJson = true;
@@ -426,6 +549,24 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             else if (arg == "--analyze" && !seenAnalyze) seenAnalyze = true;
             else if (arg == "--save-preset" && !seenSavePreset) seenSavePreset = true;
             else if (arg == "--sync-photo-edit" && !seenSyncPhotoEdit) seenSyncPhotoEdit = true;
+            else if (arg == "--snapshots-list" && !seenSnapshotsList) seenSnapshotsList = true;
+            else if (arg == "--snapshots-create" && !seenSnapshotsCreate) seenSnapshotsCreate = true;
+            else if (arg == "--snapshots-get" && !seenSnapshotsGet) seenSnapshotsGet = true;
+            else if (arg == "--snapshots-rename" && !seenSnapshotsRename) seenSnapshotsRename = true;
+            else if (arg == "--snapshots-delete" && !seenSnapshotsDelete) seenSnapshotsDelete = true;
+            else if (arg == "--overwrite" && !seenOverwrite) seenOverwrite = true;
+            else if (arg == "--import-xmp" && importXmpFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                importXmpFile = argv[++i];
+            else if (arg == "--probe-input-profile" && probeInputProfileFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                probeInputProfileFile = argv[++i];
+            else if (arg == "--list-dng-profiles" && listDngProfilesFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                listDngProfilesFile = argv[++i];
+            else if (arg == "--output-look" && outputLookFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                outputLookFile = argv[++i];
+            else if (arg == "--name" && xmpName.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                xmpName = argv[++i];
+            else if (arg == "--data-dir" && xmpDataDir.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                xmpDataDir = argv[++i];
             else if (arg == "--request" && requestFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
                 requestFile = argv[++i];
             else if (arg == "--recipe" && recipeFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
@@ -461,7 +602,8 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         if (capabilities) {
             if (!recipeFile.empty() || !inputFile.empty() || printRecipe || printTransfer || info || preview ||
                 analyze || !rawSamples.empty() || seenEdge || !lensDatabase.empty() ||
-                savePreset || syncPhotoEdit || !requestFile.empty() || seenGpu)
+                savePreset || syncPhotoEdit || isSnapshotCommand || !requestFile.empty() || seenGpu ||
+                isImportXmp || !outputLookFile.empty() || !xmpName.empty() || !xmpDataDir.empty() || seenOverwrite)
                 return fail("invalid_argument", "Capabilities cannot be combined with another command");
 #if defined(SONY2FUJI_ENABLE_METAL)
             constexpr const char* kCompiledGpuBackend = "metal";
@@ -478,7 +620,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
 #endif
             Json inputs = {"raw"};
             Json raster = nullptr;
-            Json versions={1,2,3,4,5},formats={"jpeg","png","dng"},hdr=nullptr;
+            Json versions={1,2,3,4,5},formats={"jpeg","png","dng","tiff"},hdr=nullptr;
             if (hdrAvailable()) {
                 versions.push_back(6); formats.push_back("hdr_jpeg");
                 hdr={{"processing_version",1},{"recipe_min_version",6},{"probe",true},{"decode",true},
@@ -529,14 +671,26 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             versions.push_back(20);
             versions.push_back(21);
             versions.push_back(22);
+            versions.push_back(23);
+            versions.push_back(24);
+            versions.push_back(25);
             std::cout << machineJson(envelope(command, {{"recipe_versions", versions},
-                {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "save_preset", "sync_photo_edit"}},
+                {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles", "save_preset", "sync_photo_edit", "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete"}},
                 {"worker_protocol", 1},
                 {"input_types", inputs},
                 {"raster_input", raster},
                 {"hdr",hdr},
                 {"x3f", {{"normal_available", sony2fuji_x3f_available() != 0},
                     {"recipe_min_version",7},{"modes",{"legacy","normal-v1"}}}},
+                {"raw_detail", {{"recipe_min_version",23},{"processing_version",4},{"modes",{"on","off"}},
+                    {"default","on"}}},
+                {"tiff_export", {{"recipe_min_version",24},{"bits_per_component",16},
+                    {"compressions",{"deflate","lzw"}},
+                    {"color_spaces",{"srgb","display_p3","adobe_rgb","prophoto_rgb"}}}},
+                {"export_color_spaces", {"srgb","display_p3","adobe_rgb","prophoto_rgb"}},
+                {"camera_input_profile", {{"recipe_min_version",25},{"processing_version",4},
+                    {"sources",{"dcp_file","dng_embedded"}},
+                    {"options",{"hue_sat_map","look_table","tone_curve"}}}},
                 {"output_formats", formats}, {"exposure_modes", {"scene", "preview", "sensor"}},
                 {"geometry_operations", {"crop", "quarter_turns", "flip_horizontal", "flip_vertical", "straighten", "perspective"}},
                 {"edit_groups", {"exposure", "white_balance", "look", "geometry", "tone", "color", "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction", "local_masks", "spot_heal"}},
@@ -555,30 +709,388 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 {"atmosphere", {{"version",1},{"recipe_min_version",5},{"range",{-1,1}},
                     {"fields",{"effects.clarity","effects.dehaze"}},{"backend",kCompiledGpuBackend},
                     {"gpu_force",kCompiledGpuForce},{"preview","complete_source"}}},
+                {"xmp_import", {{"version",1},{"read_only",true},
+                    {"formats",{"enhanced_profile","parametric_preset"}},{"sidecar_writes",false}}},
                 {"optional_features", optionalFeatures()}})) << '\n';
             return 0;
         }
-        if (savePreset || syncPhotoEdit) {
-            if (savePreset && syncPhotoEdit)
-                return fail("invalid_argument", "--save-preset and --sync-photo-edit cannot be combined", 2);
+        if (isProbeInputProfile) {
+            if (probeInputProfileFile.empty()) {
+                return fail("invalid_argument", "--probe-input-profile requires a .dcp file path", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+            }
+            if (!recipeFile.empty() || printRecipe || printTransfer || info || preview || analyze ||
+                isListDngProfiles || isImportXmp || savePreset || syncPhotoEdit || isSnapshotCommand || !requestFile.empty()) {
+                return fail("invalid_argument", "--probe-input-profile cannot be combined with other commands", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+            }
+            sony2fuji_camera_input_profile_info profInfo{};
+            profInfo.version = SONY2FUJI_CAMERA_INPUT_PROFILE_INFO_VERSION;
+            profInfo.struct_size = sizeof(profInfo);
+            const sony2fuji_status st = sony2fuji_probe_camera_input_profile(
+                probeInputProfileFile.c_str(),
+                inputFile.empty() ? nullptr : inputFile.c_str(),
+                &profInfo);
+            if (st != SONY2FUJI_STATUS_OK) {
+                return fail(statusCode(st),
+                    "Camera input profile probe failed (error_code=" + std::to_string(profInfo.error_code) + ")",
+                    static_cast<int>(st));
+            }
+            Json result = {
+                {"dcp_path", probeInputProfileFile},
+                {"error_code", profInfo.error_code},
+                {"sha256", std::string(profInfo.sha256_hex)},
+                {"unique_camera_model", std::string(profInfo.unique_camera_model)},
+                {"profile_name", std::string(profInfo.profile_name)},
+                {"calibration_count", profInfo.calibration_count},
+                {"illuminant_1", profInfo.illuminant_1},
+                {"illuminant_2", profInfo.illuminant_2},
+                {"has_forward_matrix", (profInfo.flags & SONY2FUJI_INPUT_PROFILE_FLAG_FORWARD_MATRIX) != 0u},
+                {"has_hue_sat_map", (profInfo.flags & SONY2FUJI_INPUT_PROFILE_FLAG_HUE_SAT_MAP) != 0u},
+                {"has_look_table", (profInfo.flags & SONY2FUJI_INPUT_PROFILE_FLAG_LOOK_TABLE) != 0u},
+                {"has_tone_curve", (profInfo.flags & SONY2FUJI_INPUT_PROFILE_FLAG_TONE_CURVE) != 0u},
+                {"baseline_exposure_offset", profInfo.baseline_exposure_offset},
+                {"default_black_render", profInfo.default_black_render},
+            };
+            if (!inputFile.empty()) {
+                result["raw_path"] = inputFile;
+                result["matches_raw"] = profInfo.matches_raw != 0u;
+                result["raw_error_code"] = profInfo.raw_error_code;
+            }
+            std::cout << (jsonOutput ? machineJson(envelope(command, result)) + "\n" : result.dump(2) + "\n");
+            return 0;
+        }
+        if (isListDngProfiles) {
+            if (listDngProfilesFile.empty()) {
+                return fail("invalid_argument", "--list-dng-profiles requires a DNG file path", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+            }
+            if (!recipeFile.empty() || !inputFile.empty() || printRecipe || printTransfer || info || preview || analyze ||
+                isProbeInputProfile || isImportXmp || savePreset || syncPhotoEdit || isSnapshotCommand || !requestFile.empty()) {
+                return fail("invalid_argument", "--list-dng-profiles cannot be combined with other commands", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+            }
+            sony2fuji_blob blob{};
+            const sony2fuji_status st = sony2fuji_list_dng_embedded_profiles(listDngProfilesFile.c_str(), &blob);
+            if (st != SONY2FUJI_STATUS_OK) {
+                sony2fuji_release_blob(&blob);
+                return fail(statusCode(st), std::string(sony2fuji_status_message(st)), static_cast<int>(st));
+            }
+            const std::string textBlob = blob.data ? std::string(static_cast<const char*>(blob.data), blob.size_bytes) : "[]";
+            sony2fuji_release_blob(&blob);
+            Json result = {
+                {"dng_path", listDngProfilesFile},
+                {"profiles", Json::parse(textBlob)},
+            };
+            std::cout << (jsonOutput ? machineJson(envelope(command, result)) + "\n" : result.dump(2) + "\n");
+            return 0;
+        }
+        if (isImportXmp) {
+            if (importXmpFile.empty()) {
+                return fail("invalid_argument", "--import-xmp requires a file path", 2);
+            }
             if (!recipeFile.empty() || !inputFile.empty() || printRecipe || printTransfer || info || preview ||
-                analyze || !rawSamples.empty() || seenEdge || !lensDatabase.empty())
-                return fail("invalid_argument", "Store persistence commands cannot be combined with image commands", 2);
+                analyze || !rawSamples.empty() || seenEdge || !lensDatabase.empty() ||
+                syncPhotoEdit || isSnapshotCommand || !requestFile.empty() || seenGpu) {
+                return fail("invalid_argument", "--import-xmp cannot be combined with other commands", 2);
+            }
+            struct OwnedBlob {
+                sony2fuji_blob value{};
+                ~OwnedBlob() { sony2fuji_release_blob(&value); }
+                std::string str() const {
+                    return value.data ? std::string(static_cast<const char*>(value.data), value.size_bytes) : std::string();
+                }
+            };
+            auto parseErrorBlob = [](const OwnedBlob& errBlob, sony2fuji_status st) -> std::pair<std::string, std::string> {
+                const std::string canonicalCode = statusCode(st);
+                const std::string raw = errBlob.str();
+                if (!raw.empty()) {
+                    Json parsed = Json::parse(raw, nullptr, false);
+                    if (!parsed.is_discarded() && parsed.is_object()) {
+                        const std::string subCode = parsed.value("code", std::string{});
+                        const std::string msg = parsed.value("message", std::string(sony2fuji_status_message(st)));
+                        const std::string fullMsg = subCode.empty() ? msg : ("[" + subCode + "] " + msg);
+                        return {canonicalCode, fullMsg};
+                    }
+                }
+                return {canonicalCode, std::string(sony2fuji_status_message(st))};
+            };
+
+            sony2fuji_xmp_kind xmpKind = SONY2FUJI_XMP_KIND_UNKNOWN;
+            OwnedBlob jsonBlob, errBlob;
+            const sony2fuji_status inspectStatus = sony2fuji_xmp_inspect_file(
+                importXmpFile.c_str(), &xmpKind, &jsonBlob.value, &errBlob.value);
+            if (inspectStatus != SONY2FUJI_STATUS_OK) {
+                const auto [errCode, errMsg] = parseErrorBlob(errBlob, inspectStatus);
+                return fail(errCode, errMsg, static_cast<int>(inspectStatus));
+            }
+            Json report = Json::parse(jsonBlob.str());
+
+            if (!outputLookFile.empty()) {
+                if (xmpKind != SONY2FUJI_XMP_KIND_ENHANCED_PROFILE) {
+                    return fail(statusCode(SONY2FUJI_STATUS_UNSUPPORTED),
+                        "[not_enhanced_profile] --output-look requires an Enhanced Profile .xmp containing RGBTable or LookTable",
+                        SONY2FUJI_STATUS_UNSUPPORTED);
+                }
+                OwnedBlob cubeBlob, metaBlob, convErrBlob;
+                const sony2fuji_status convStatus = sony2fuji_xmp_convert_enhanced_profile_file(
+                    importXmpFile.c_str(), &cubeBlob.value, &metaBlob.value, &convErrBlob.value);
+                if (convStatus != SONY2FUJI_STATUS_OK) {
+                    const auto [errCode, errMsg] = parseErrorBlob(convErrBlob, convStatus);
+                    return fail(errCode, errMsg, static_cast<int>(convStatus));
+                }
+                const std::filesystem::path outPath = std::filesystem::u8path(outputLookFile);
+                std::error_code fsEc;
+                if (std::filesystem::is_symlink(outPath, fsEc)) {
+                    return fail("invalid_argument", "Output look path cannot be a symbolic link", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                }
+                const std::filesystem::path parent = outPath.parent_path();
+                if (!parent.empty()) {
+                    if (std::filesystem::is_symlink(parent, fsEc) || !std::filesystem::is_directory(parent, fsEc)) {
+                        return fail("output_io_error", "Output look parent directory does not exist or is invalid", SONY2FUJI_STATUS_OUTPUT_IO_ERROR);
+                    }
+                }
+                if (std::filesystem::exists(outPath, fsEc) && !xmpOverwrite) {
+                    return fail(statusCode(SONY2FUJI_STATUS_OUTPUT_IO_ERROR),
+                        "[already_exists] Output look file already exists (pass --overwrite to replace)",
+                        SONY2FUJI_STATUS_OUTPUT_IO_ERROR);
+                }
+                const std::string tmpName = outPath.filename().u8string() + ".tmp." +
+                    std::to_string(static_cast<unsigned long long>(
+                        std::chrono::steady_clock::now().time_since_epoch().count()));
+                const std::filesystem::path tmpPath = parent.empty()
+                    ? std::filesystem::u8path(tmpName)
+                    : (parent / std::filesystem::u8path(tmpName));
+                if (std::filesystem::is_symlink(tmpPath, fsEc)) {
+                    return fail("output_io_error", "Temporary output look path cannot be a symbolic link", SONY2FUJI_STATUS_OUTPUT_IO_ERROR);
+                }
+                {
+                    std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
+                    if (!out) {
+                        return fail("output_io_error", "Cannot open temporary output look file", SONY2FUJI_STATUS_OUTPUT_IO_ERROR);
+                    }
+                    const std::string cubeBytes = cubeBlob.str();
+                    out.write(cubeBytes.data(), static_cast<std::streamsize>(cubeBytes.size()));
+                    out.flush();
+                    if (!out) {
+                        out.close();
+                        std::filesystem::remove(tmpPath, fsEc);
+                        return fail("output_io_error", "Failed writing output look file", SONY2FUJI_STATUS_OUTPUT_IO_ERROR);
+                    }
+                }
+                std::filesystem::rename(tmpPath, outPath, fsEc);
+                if (fsEc) {
+                    std::filesystem::remove(tmpPath, fsEc);
+                    return fail("output_io_error", "Failed finalizing output look file", SONY2FUJI_STATUS_OUTPUT_IO_ERROR);
+                }
+                report["output_look_path"] = outputLookFile;
+            }
+
+            if (savePreset) {
+                if (!report.contains("preset_payload") || !report.at("preset_payload").is_object() ||
+                    !report.at("preset_payload").contains("values") ||
+                    report.at("preset_payload").at("values").empty()) {
+                    return fail(statusCode(SONY2FUJI_STATUS_INVALID_ARGUMENT),
+                        "[no_mappable_preset_values] XMP file contains no mappable parametric preset values",
+                        SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                }
+                std::string resolvedName = xmpName;
+                if (resolvedName.empty() && report.contains("profile_name") && report.at("profile_name").is_string()) {
+                    resolvedName = report.at("profile_name").get<std::string>();
+                }
+                if (resolvedName.empty()) {
+                    resolvedName = std::filesystem::u8path(importXmpFile).stem().u8string();
+                }
+                const Json& srcMeta = report.at("preset_payload").contains("source")
+                    ? report.at("preset_payload").at("source")
+                    : Json::object();
+                const bool payloadIsRaw = srcMeta.value("is_raw", false);
+                const int payloadProcVer = srcMeta.value("processing_version", 3);
+                Json presetReq = {
+                    {"name", resolvedName},
+                    {"values", report.at("preset_payload").at("values")},
+                    {"is_raw", payloadIsRaw},
+                    {"processing_version", payloadProcVer},
+                    {"overwrite", xmpOverwrite},
+                };
+                if (!xmpDataDir.empty()) {
+                    presetReq["data_dir"] = xmpDataDir;
+                }
+                const auto saveRes = gui_store::savePresetFromRequestJson(presetReq.dump());
+                if (!saveRes.ok) {
+                    return fail(saveRes.code, saveRes.message, static_cast<int>(saveRes.status));
+                }
+                report["saved_preset"] = Json::parse(saveRes.resultJson);
+            }
+
+            if (jsonOutput) {
+                std::cout << machineJson(envelope("import_xmp", report)) << '\n';
+            } else {
+                std::cout << "kind: " << report.value("kind", "unknown") << '\n';
+                if (report.contains("profile_name") && report.at("profile_name").is_string()) {
+                    std::cout << "name: " << report.at("profile_name").get<std::string>() << '\n';
+                }
+                if (report.contains("output_look_path") && report.at("output_look_path").is_string()) {
+                    std::cout << "output_look: " << report.at("output_look_path").get<std::string>() << '\n';
+                }
+            }
+            return 0;
+        }
+        if (savePreset || syncPhotoEdit || isSnapshotCommand) {
+            const int storeCmdCount = (savePreset ? 1 : 0) + (syncPhotoEdit ? 1 : 0) +
+                (snapshotsList ? 1 : 0) + (snapshotsCreate ? 1 : 0) + (snapshotsGet ? 1 : 0) +
+                (snapshotsRename ? 1 : 0) + (snapshotsDelete ? 1 : 0);
+            if (storeCmdCount > 1)
+                return fail("invalid_argument", "Store persistence commands cannot be combined with each other",
+                    isSnapshotCommand ? Json(SONY2FUJI_STATUS_INVALID_ARGUMENT) : Json(2));
+            if (!recipeFile.empty() || !inputFile.empty() || printRecipe || printTransfer || info || preview ||
+                analyze || !rawSamples.empty() || seenEdge || !lensDatabase.empty() || seenGpu)
+                return fail("invalid_argument", "Store persistence commands cannot be combined with image commands",
+                    isSnapshotCommand ? Json(SONY2FUJI_STATUS_INVALID_ARGUMENT) : Json(2));
             if (requestFile.empty())
-                return fail("invalid_argument", std::string(savePreset ? "--save-preset" : "--sync-photo-edit") + " requires --request <file>", 2);
+                return fail("invalid_argument", "--" + command + " requires --request <file>",
+                    isSnapshotCommand ? Json(SONY2FUJI_STATUS_INVALID_ARGUMENT) : Json(2));
             std::ifstream reqStream(std::filesystem::u8path(requestFile), std::ios::binary);
             if (!reqStream)
-                return fail("io_error", "Cannot read request file: " + requestFile, 3);
+                return fail("io_error", "Cannot read request file: " + requestFile, SONY2FUJI_STATUS_IO_ERROR);
             std::string requestJson((std::istreambuf_iterator<char>(reqStream)), std::istreambuf_iterator<char>());
             if (reqStream.bad())
-                return fail("io_error", "Failed reading request file: " + requestFile, 3);
-            const auto res = savePreset
-                ? gui_store::savePresetFromRequestJson(requestJson)
-                : gui_store::syncPhotoEditFromRequestJson(requestJson);
-            if (!res.ok) {
-                return fail(res.code, res.message, static_cast<int>(res.status));
+                return fail("io_error", "Failed reading request file: " + requestFile, SONY2FUJI_STATUS_IO_ERROR);
+
+            Json result;
+            if (savePreset || syncPhotoEdit) {
+                const auto res = savePreset
+                    ? gui_store::savePresetFromRequestJson(requestJson)
+                    : gui_store::syncPhotoEditFromRequestJson(requestJson);
+                if (!res.ok) {
+                    return fail(res.code, res.message, static_cast<int>(res.status));
+                }
+                result = Json::parse(res.resultJson);
+            } else {
+                Json req;
+                std::string parseError;
+                if (!parseStrictJsonObjectCli(requestJson, req, parseError)) {
+                    return fail("invalid_argument", parseError, SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                }
+                if (!req.contains("data_dir") || !req.at("data_dir").is_string() || req.at("data_dir").get<std::string>().empty()) {
+                    return fail("invalid_argument", "Snapshot request requires nonempty string 'data_dir'", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                }
+                const std::string dataDir = req.at("data_dir").get<std::string>();
+                sony2fuji_store_platform plat =
+#if defined(_WIN32)
+                    SONY2FUJI_STORE_PLATFORM_WINDOWS;
+#elif defined(__APPLE__)
+                    SONY2FUJI_STORE_PLATFORM_MACOS;
+#else
+                    SONY2FUJI_STORE_PLATFORM_CANONICAL;
+#endif
+                if (req.contains("platform") && !req.at("platform").is_null()) {
+                    if (!req.at("platform").is_string()) {
+                        return fail("invalid_argument", "Snapshot request 'platform' must be a string", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                    }
+                    const std::string pStr = req.at("platform").get<std::string>();
+                    if (pStr == "canonical") plat = SONY2FUJI_STORE_PLATFORM_CANONICAL;
+                    else if (pStr == "macos") plat = SONY2FUJI_STORE_PLATFORM_MACOS;
+                    else if (pStr == "ios") plat = SONY2FUJI_STORE_PLATFORM_IOS;
+                    else if (pStr == "windows") plat = SONY2FUJI_STORE_PLATFORM_WINDOWS;
+                    else if (pStr == "android") plat = SONY2FUJI_STORE_PLATFORM_ANDROID;
+                    else {
+                        return fail("invalid_argument", "Unsupported snapshot store platform: " + pStr, SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                    }
+                }
+
+                sony2fuji_store* rawStore = nullptr;
+                const sony2fuji_status openSt = sony2fuji_store_open(dataDir.c_str(), plat, &rawStore);
+                std::unique_ptr<sony2fuji_store, decltype(&sony2fuji_store_close)> storeGuard(rawStore, sony2fuji_store_close);
+                if (openSt != SONY2FUJI_STATUS_OK || !rawStore) {
+                    const char* errMsg = rawStore ? sony2fuji_store_last_error(rawStore) : nullptr;
+                    return fail(statusCode(openSt),
+                        (errMsg && *errMsg) ? std::string(errMsg) : std::string("Failed to open edit store"),
+                        openSt);
+                }
+
+                struct OwnedStoreBlob {
+                    sony2fuji_blob value{};
+                    ~OwnedStoreBlob() { sony2fuji_release_blob(&value); }
+                    std::string str() const {
+                        return value.data ? std::string(static_cast<const char*>(value.data), value.size_bytes) : std::string();
+                    }
+                } blob;
+
+                sony2fuji_status opSt = SONY2FUJI_STATUS_OK;
+                if (snapshotsList) {
+                    if (!req.contains("photo_key") || !req.at("photo_key").is_string() || req.at("photo_key").get<std::string>().empty()) {
+                        return fail("invalid_argument", "snapshots_list requires nonempty string 'photo_key'", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                    }
+                    const std::string photoKey = req.at("photo_key").get<std::string>();
+                    std::string rendition;
+                    if (req.contains("rendition") && !req.at("rendition").is_null()) {
+                        if (!req.at("rendition").is_string()) {
+                            return fail("invalid_argument", "snapshots_list 'rendition' must be a string", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                        }
+                        rendition = req.at("rendition").get<std::string>();
+                    }
+                    opSt = sony2fuji_edits_snapshots_list(rawStore, photoKey.c_str(), rendition.c_str(), &blob.value);
+                    if (opSt == SONY2FUJI_STATUS_OK) {
+                        result = Json::parse(blob.str());
+                    }
+                } else if (snapshotsCreate) {
+                    Json createReq = Json::object();
+                    for (const char* k : {"photo_key", "rendition", "name", "schema_version",
+                                          "payload", "payload_json", "snapshot_id",
+                                          "created_at", "created_at_ms", "updated_at", "updated_at_ms"}) {
+                        if (req.contains(k)) createReq[k] = req.at(k);
+                    }
+                    const std::string createReqStr = createReq.dump(-1, ' ', false, Json::error_handler_t::replace);
+                    opSt = sony2fuji_edits_snapshots_create(rawStore, createReqStr.c_str(), &blob.value);
+                    if (opSt == SONY2FUJI_STATUS_OK) {
+                        result = Json::parse(blob.str());
+                    }
+                } else if (snapshotsGet) {
+                    if (!req.contains("snapshot_id") || !req.at("snapshot_id").is_string() || req.at("snapshot_id").get<std::string>().empty()) {
+                        return fail("invalid_argument", "snapshots_get requires nonempty string 'snapshot_id'", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                    }
+                    const std::string sid = req.at("snapshot_id").get<std::string>();
+                    int32_t found = 0;
+                    opSt = sony2fuji_edits_snapshots_get(rawStore, sid.c_str(), &found, &blob.value);
+                    if (opSt == SONY2FUJI_STATUS_OK) {
+                        result = found
+                            ? Json{{"found", true}, {"snapshot", Json::parse(blob.str())}}
+                            : Json{{"found", false}, {"snapshot", nullptr}};
+                    }
+                } else if (snapshotsRename) {
+                    if (!req.contains("snapshot_id") || !req.at("snapshot_id").is_string() || req.at("snapshot_id").get<std::string>().empty()) {
+                        return fail("invalid_argument", "snapshots_rename requires nonempty string 'snapshot_id'", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                    }
+                    std::string newName;
+                    if (req.contains("name") && req.at("name").is_string()) {
+                        newName = req.at("name").get<std::string>();
+                    } else if (req.contains("new_name") && req.at("new_name").is_string()) {
+                        newName = req.at("new_name").get<std::string>();
+                    } else {
+                        return fail("invalid_argument", "snapshots_rename requires string 'name'", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                    }
+                    const std::string sid = req.at("snapshot_id").get<std::string>();
+                    opSt = sony2fuji_edits_snapshots_rename(rawStore, sid.c_str(), newName.c_str(), &blob.value);
+                    if (opSt == SONY2FUJI_STATUS_OK) {
+                        result = Json::parse(blob.str());
+                    }
+                } else if (snapshotsDelete) {
+                    if (!req.contains("snapshot_id") || !req.at("snapshot_id").is_string() || req.at("snapshot_id").get<std::string>().empty()) {
+                        return fail("invalid_argument", "snapshots_delete requires nonempty string 'snapshot_id'", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                    }
+                    const std::string sid = req.at("snapshot_id").get<std::string>();
+                    int32_t deleted = 0;
+                    opSt = sony2fuji_edits_snapshots_delete(rawStore, sid.c_str(), &deleted);
+                    if (opSt == SONY2FUJI_STATUS_OK) {
+                        result = Json{{"deleted", deleted != 0}, {"snapshot_id", sid}};
+                    }
+                }
+
+                if (opSt != SONY2FUJI_STATUS_OK) {
+                    const char* errMsg = sony2fuji_store_last_error(rawStore);
+                    return fail(statusCode(opSt),
+                        (errMsg && *errMsg) ? std::string(errMsg) : std::string(sony2fuji_status_message(opSt)),
+                        opSt);
+                }
             }
-            Json result = Json::parse(res.resultJson);
+
             if (jsonOutput) {
                 std::cout << machineJson(envelope(command, result)) << '\n';
             } else {
@@ -588,7 +1100,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             return 0;
         }
         if (!requestFile.empty())
-            return fail("invalid_argument", "--request requires --save-preset or --sync-photo-edit");
+            return fail("invalid_argument", "--request requires --save-preset, --sync-photo-edit, or a --snapshots-* command");
         if (info) {
             if (infoFile.empty() || !recipeFile.empty() || !inputFile.empty() || printRecipe || printTransfer ||
                 preview || analyze || !rawSamples.empty() || seenEdge || !lensDatabase.empty())
@@ -613,7 +1125,10 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                             {"rendered_size",nullptr},{"color_space","extended_linear_srgb"},{"bits_per_component",32},
                             {"hdr_protocol",hdr.protocol},{"content_headroom",hdr.content_headroom},
                             {"headroom_kind",hdr.headroom_kind},{"source_sha256",sha},
-                            {"camera",nullptr},{"lens",nullptr},{"capture",nullptr},{"as_shot_white_balance",nullptr}};
+                            {"camera",nullptr},{"lens",nullptr},{"capture",nullptr},{"as_shot_white_balance",nullptr},
+                            {"focus_point",{{"available",false},{"status","not_raw"},{"source","none"},{"focus_mode","unknown"},
+                                {"oriented_source_size",(hdr.width>0&&hdr.height>0)?Json{{"width",hdr.width},{"height",hdr.height}}:Json(nullptr)},
+                                {"point",nullptr},{"box",nullptr}}}};
                         std::cout<<machineJson(envelope(command,result))<<'\n'; return 0;
                     }
                     if (diagnostic.reason!=SONY2FUJI_HDR_REASON_NOT_HDR)
@@ -628,7 +1143,10 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                         {"identified_size", {{"width", image.width}, {"height", image.height}, {"orientation", 1}}},
                         {"rendered_size", nullptr}, {"color_space", "srgb"},
                         {"bits_per_component", image.pixel_format == SONY2FUJI_PIXEL_RGBA16 ? 16 : 8},
-                        {"camera", nullptr}, {"lens", nullptr}, {"capture", nullptr}, {"as_shot_white_balance", nullptr}};
+                        {"camera", nullptr}, {"lens", nullptr}, {"capture", nullptr}, {"as_shot_white_balance", nullptr},
+                        {"focus_point", {{"available", false}, {"status", "not_raw"}, {"source", "none"}, {"focus_mode", "unknown"},
+                            {"oriented_source_size", (image.width > 0 && image.height > 0) ? Json{{"width", image.width}, {"height", image.height}} : Json(nullptr)},
+                            {"point", nullptr}, {"box", nullptr}}}};
                     sony2fuji_release_buffer(&image);
                     std::cout << machineJson(envelope(command, result)) << '\n';
                     return 0;
@@ -692,7 +1210,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 return 0;
             }
             if (printTransfer) {
-                // 走客户端同一个 C ABI 入口，拒绝时的状态和原因（如 v4 的 unsupported_version）与之一致。
+                // 走客户端同一个 C ABI 入口，拒绝时的状态和原因（如 unsupported_version）与之一致。
                 sony2fuji_blob payload{}, failure{};
                 const auto status = sony2fuji_edit_recipe_to_transfer_payload_json(document.c_str(), &payload, &failure);
                 auto take = [](sony2fuji_blob& blob) {
@@ -720,6 +1238,9 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             resolve(recipe.outputPath);
             resolve(recipe.lookPath);
             if (recipe.hdr) resolve(recipe.hdr->cameraProfilePath);
+            if (recipe.inputProfile.source == EditInputProfileSource::DcpFile) {
+                resolve(recipe.inputProfile.path);
+            }
             if (recipe.schemaVersion == 7 && sony2fuji_is_normal_x3f(recipe.inputPath.c_str(), SONY2FUJI_X3F_NORMAL) == 0)
                 return fail("invalid_argument", "schema_version 7 requires an actual FOVb X3F source",
                     SONY2FUJI_STATUS_INVALID_ARGUMENT);
@@ -799,6 +1320,9 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 return fail("invalid_argument", "Output must not overwrite the look", SONY2FUJI_STATUS_INVALID_ARGUMENT);
             if (recipe.hdr && !recipe.hdr->cameraProfilePath.empty() && overwrites(std::filesystem::u8path(recipe.hdr->cameraProfilePath)))
                 return fail("invalid_argument", "Output must not overwrite the camera profile", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+            if (recipe.inputProfile.source == EditInputProfileSource::DcpFile && !recipe.inputProfile.path.empty() &&
+                overwrites(std::filesystem::u8path(recipe.inputProfile.path)))
+                return fail("invalid_argument", "Output must not overwrite the camera input profile", SONY2FUJI_STATUS_INVALID_ARGUMENT);
             if (!lensDatabase.empty() && overwrites(std::filesystem::u8path(lensDatabase)))
                 return fail("invalid_argument", "Output must not overwrite the lens database", SONY2FUJI_STATUS_INVALID_ARGUMENT);
         }

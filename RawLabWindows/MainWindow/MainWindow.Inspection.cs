@@ -14,15 +14,16 @@ public partial class MainWindow
     {
         bool PointAllowed(PhotoCanvas canvas, Point point) => new FrameworkElement[]
         {
-            NeutralLabel, FilmLabel, InfoOverlay, ExternalReloadBanner, HslTargetBanner, InspectionOverlayChip, InspectionHud
+            NeutralLabel, FilmLabel, InfoOverlay, ExternalReloadBanner, HslTargetBanner, InspectionOverlayChip, FocusPointUnavailableChip, InspectionHud
         }.All(element => !element.IsVisible || !new Rect(element.TranslatePoint(new Point(), canvas), element.RenderSize).Contains(point));
 
+        NeutralCanvas.IsNeutralOrReferencePane = true;
         ResultCanvas.InspectionAllowed = p => PointAllowed(ResultCanvas, p);
         NeutralCanvas.InspectionAllowed = p => PointAllowed(NeutralCanvas, p);
         ResultCanvas.InspectionHoverChanged += pt => UpdateInspectionHover(pt);
-        NeutralCanvas.InspectionHoverChanged += pt => UpdateInspectionHover(pt);
+        NeutralCanvas.InspectionHoverChanged += pt => UpdateReferenceInspectionHover(pt);
         ResultCanvas.InspectionPinRequested += pt => PinInspectionAnchor(pt.X, pt.Y);
-        NeutralCanvas.InspectionPinRequested += pt => PinInspectionAnchor(pt.X, pt.Y);
+        NeutralCanvas.InspectionPinRequested += pt => PinInspectionAnchorFromReference(pt.X, pt.Y);
         RefreshInspection();
     }
 
@@ -32,6 +33,18 @@ public partial class MainWindow
     private void UpdateInspectionHover(Point? normPoint)
     {
         if (canvasController.UpdateInspectionHover(normPoint))
+            RefreshInspectionReadoutAndCursor();
+    }
+
+    private void UpdateReferenceInspectionHover(Point? normPoint)
+    {
+        if (canvasController.UpdateReferenceInspectionHover(
+                normPoint,
+                previewController.ReferenceSource,
+                previewController.ReferenceSourceSize,
+                previewController.ReferenceGeometrySettings,
+                previewController.Result,
+                documentController.Settings))
             RefreshInspectionReadoutAndCursor();
     }
 
@@ -49,13 +62,51 @@ public partial class MainWindow
         }
     }
 
+    private void PinInspectionAnchorFromReference(double refOutX, double refOutY)
+    {
+        if (previewController.ReferenceSource is { Kind: ReferenceSourceKindType.Snapshot } &&
+            (previewController.ReferenceSourceSize ?? EffectiveInspectionSourceSize()) is { } refSize &&
+            previewController.ReferenceGeometrySettings is { } refGeom)
+        {
+            var src = GeometryCoordinateMapper.OutputNormToSourceNorm(refOutX, refOutY, refSize.Width, refSize.Height, refGeom);
+            if (src is not { } s) return;
+            if (canvasController.Inspection.PinAnchor(s.X, s.Y) != null)
+            {
+                canvasController.InspectionBodyCollapsed = false;
+                var hadReference = ReferenceCurrent;
+                RefreshInspection();
+                if (!hadReference) Schedule();
+            }
+            return;
+        }
+        PinInspectionAnchor(refOutX, refOutY);
+    }
+
     private (double X, double Y)? InspectionDisplayPoint(InspectionAnchor anchor) =>
         canvasController.InspectionDisplayPoint(anchor, previewController.Result, documentController.Settings);
+
+    private (double X, double Y)? InspectionReferenceDisplayPoint(InspectionAnchor anchor) =>
+        canvasController.InspectionReferenceDisplayPoint(
+            anchor,
+            previewController.ReferenceSource,
+            previewController.ReferenceSourceSize,
+            previewController.ReferenceGeometrySettings,
+            previewController.Result,
+            documentController.Settings);
 
     private InspectionColorSample? SampleInspectionLive(bool showingBefore) =>
         canvasController.SampleInspectionLive(
             showingBefore,
             ReferenceCurrent ? previewController.NeutralResult : null,
+            previewController.Result,
+            documentController.Settings);
+
+    private InspectionColorSample? SampleInspectionReferenceLive() =>
+        canvasController.SampleInspectionReferenceLive(
+            previewController.ReferenceSource,
+            previewController.ReferenceFrame,
+            previewController.ReferenceGeometrySettings,
+            previewController.ReferenceSourceSize,
             previewController.Result,
             documentController.Settings);
 
@@ -70,20 +121,73 @@ public partial class MainWindow
 
     private void RefreshInspectionReadoutAndCursor()
     {
-        var showingBefore = previewController.View.HoldingBefore && ReferenceCurrent;
+        var isReference = previewController.IsReferenceViewActive;
+        var showingBefore = !isReference && previewController.View.HoldingBefore && ReferenceCurrent;
         var live = SampleInspectionLive(showingBefore);
+        var liveRef = isReference ? SampleInspectionReferenceLive() : null;
+        var geometryEditing = canvasController.Transform.Active && canvasController.Transform.Tool == TransformTool.Geometry;
+        var showCrosshair = isReference && canvasController.Inspection.MonitorEnabled && !geometryEditing;
+        ResultCanvas.SetInspectionLivePoint(showCrosshair && canvasController.Inspection.LiveOutputPoint is { } actPt
+            ? new Point(actPt.X, actPt.Y)
+            : null);
+        NeutralCanvas.SetInspectionLivePoint(showCrosshair &&
+            canvasController.InspectionReferenceLiveOutputPoint(
+                previewController.ReferenceSource,
+                previewController.ReferenceSourceSize,
+                previewController.ReferenceGeometrySettings,
+                previewController.Result,
+                documentController.Settings) is { } refCrossPt
+            ? new Point(refCrossPt.X, refCrossPt.Y)
+            : null);
         Histogram.SetLuminanceCursor(live?.Luminance);
-        if (live is { } s)
+        ReferenceHistogram.SetLuminanceCursor(liveRef?.Luminance);
+
+        if (isReference)
         {
-            InspectionSwatch.Background = new SolidColorBrush(Color.FromRgb(s.R, s.G, s.B));
-            InspectionLiveRgb.Text = $"RGB {s.RgbText}";
-            InspectionLiveHsb.Text = $"HSB {s.HsbText}";
+            InspectionReferenceReadoutRow.Visibility = Visibility.Visible;
+            var refPrefix = Loc.Text("参考");
+            if (liveRef is { } rs)
+            {
+                InspectionReferenceSwatch.Background = new SolidColorBrush(Color.FromRgb(rs.R, rs.G, rs.B));
+                InspectionReferenceLiveRgb.Text = $"{refPrefix} RGB {rs.RgbText}";
+                InspectionReferenceLiveHsb.Text = $"HSB {rs.HsbText}";
+            }
+            else
+            {
+                InspectionReferenceSwatch.Background = Brushes.Transparent;
+                InspectionReferenceLiveRgb.Text = $"{refPrefix} RGB -- -- --";
+                InspectionReferenceLiveHsb.Text = "HSB --° --% --%";
+            }
+
+            var actPrefix = Loc.Text("当前");
+            if (live is { } s)
+            {
+                InspectionSwatch.Background = new SolidColorBrush(Color.FromRgb(s.R, s.G, s.B));
+                InspectionLiveRgb.Text = $"{actPrefix} RGB {s.RgbText}";
+                InspectionLiveHsb.Text = $"HSB {s.HsbText}";
+            }
+            else
+            {
+                InspectionSwatch.Background = Brushes.Transparent;
+                InspectionLiveRgb.Text = $"{actPrefix} RGB -- -- --";
+                InspectionLiveHsb.Text = "HSB --° --% --%";
+            }
         }
         else
         {
-            InspectionSwatch.Background = Brushes.Transparent;
-            InspectionLiveRgb.Text = "RGB -- -- --";
-            InspectionLiveHsb.Text = "HSB --° --% --%";
+            InspectionReferenceReadoutRow.Visibility = Visibility.Collapsed;
+            if (live is { } s)
+            {
+                InspectionSwatch.Background = new SolidColorBrush(Color.FromRgb(s.R, s.G, s.B));
+                InspectionLiveRgb.Text = $"RGB {s.RgbText}";
+                InspectionLiveHsb.Text = $"HSB {s.HsbText}";
+            }
+            else
+            {
+                InspectionSwatch.Background = Brushes.Transparent;
+                InspectionLiveRgb.Text = "RGB -- -- --";
+                InspectionLiveHsb.Text = "HSB --° --% --%";
+            }
         }
     }
 
@@ -102,20 +206,29 @@ public partial class MainWindow
         NeutralCanvas.InspectionOverlayActive = inspection.Overlay.IsActive() && hasResult && !geometryEditing;
 
         var markers = new List<(int Index, double X, double Y, bool Selected)>();
+        var refMarkers = new List<(int Index, double X, double Y, bool Selected)>();
+        var isReference = previewController.IsReferenceViewActive;
         for (var i = 0; i < inspection.Anchors.Count; i++)
         {
             var anchor = inspection.Anchors[i];
+            var selected = inspection.SelectedAnchorId == anchor.Id;
             if (InspectionDisplayPoint(anchor) is { } pt)
-                markers.Add((i + 1, pt.X, pt.Y, inspection.SelectedAnchorId == anchor.Id));
+                markers.Add((i + 1, pt.X, pt.Y, selected));
+            if (isReference && InspectionReferenceDisplayPoint(anchor) is { } rpt)
+                refMarkers.Add((i + 1, rpt.X, rpt.Y, selected));
         }
         ResultCanvas.SetInspectionMarkers(markers);
+        NeutralCanvas.SetInspectionMarkers(refMarkers);
 
         var overlay = inspection.Overlay;
         InspectionMonitorMenu.IsEnabled = hasResult && !geometryEditing;
+        InspectionFocusPointMenu.IsEnabled = hasResult && !geometryEditing;
         InspectionOverlayMenu.IsEnabled = hasResult && !geometryEditing;
         ToolbarInspectionMonitor.IsEnabled = hasResult && !geometryEditing;
         InspectionMonitorMenu.IsChecked = inspection.MonitorEnabled;
         ToolbarInspectionMonitor.IsChecked = inspection.MonitorEnabled;
+        InspectionFocusPointMenu.IsChecked = inspection.FocusPointOverlayEnabled;
+        ToolbarInspectionFocusPoint.IsChecked = inspection.FocusPointOverlayEnabled;
         ToolbarInspectionPin.IsChecked = inspection.PinModeEnabled;
         ToolbarInspectionPin.IsEnabled = hasResult && !geometryEditing && (inspection.CanPinMore || inspection.PinModeEnabled);
         ToolbarInspectionClear.IsEnabled = inspection.Anchors.Count > 0;
@@ -132,7 +245,7 @@ public partial class MainWindow
         InspectionGray50Button.IsEnabled = hasResult && !geometryEditing;
         InspectionOverlayButton.IsEnabled = hasResult && !geometryEditing;
         InspectionGray50Button.Tag = overlay == InspectionOverlayMode.NeutralGray50 ? "selected" : null;
-        InspectionOverlayButton.Tag = inspection.MonitorEnabled || inspection.PinModeEnabled || overlay.IsActive() ? "selected" : null;
+        InspectionOverlayButton.Tag = inspection.MonitorEnabled || inspection.PinModeEnabled || overlay.IsActive() || inspection.FocusPointOverlayEnabled ? "selected" : null;
 
         if (hasResult && !geometryEditing && overlay.IsActive())
         {
@@ -144,14 +257,50 @@ public partial class MainWindow
             InspectionOverlayChip.Visibility = Visibility.Collapsed;
         }
 
+        var hideFocusPointForPane = !hasResult || geometryEditing || overlay.IsActive() ||
+            previewController.View.HoldingBefore || ResultCanvas.ComparisonEnabled;
+        var focusProjection = hideFocusPointForPane
+            ? null
+            : canvasController.ActiveFocusPointProjection(
+                documentController.File,
+                documentController.OpenRevision,
+                previewController.Result,
+                documentController.Settings,
+                previewController.Engine);
+        ResultCanvas.SetFocusPointProjection(focusProjection);
+        NeutralCanvas.SetFocusPointProjection(null);
+
+        var unavailableStatus = !hasResult || geometryEditing || overlay.IsActive() || previewController.View.HoldingBefore
+            ? null
+            : canvasController.FocusPointUnavailableStatus(
+                documentController.File,
+                documentController.OpenRevision,
+                previewController.Result,
+                documentController.Settings,
+                previewController.Engine);
+        if (unavailableStatus is { } fpStatus)
+        {
+            FocusPointUnavailableLabel.Text = Loc.Text(fpStatus.UnavailableReasonKey() ?? "对焦点不可用");
+            FocusPointUnavailableChip.Margin = InspectionOverlayChip.Visibility == Visibility.Visible
+                ? new Thickness(0, 6, 0, 0)
+                : new Thickness(0);
+            FocusPointUnavailableChip.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            FocusPointUnavailableChip.Visibility = Visibility.Collapsed;
+            FocusPointUnavailableLabel.Text = "";
+        }
+
         InspectionAnchorsPanel.Children.Clear();
-        var reference = ReferenceCurrent ? previewController.NeutralResult : null;
+        var reference = isReference ? previewController.ReferenceFrame : (ReferenceCurrent ? previewController.NeutralResult : null);
         for (var i = 0; i < inspection.Anchors.Count; i++)
         {
             var anchor = inspection.Anchors[i];
             var isSelected = inspection.SelectedAnchorId == anchor.Id;
             var pt = InspectionDisplayPoint(anchor);
-            var before = pt is { } bp && reference?.Image is { } bi ? InspectionOverlayRenderer.SampleBitmap(bi, bp.X, bp.Y) : null;
+            var refPt = isReference ? InspectionReferenceDisplayPoint(anchor) : pt;
+            var before = refPt is { } bp && reference?.Image is { } bi ? InspectionOverlayRenderer.SampleBitmap(bi, bp.X, bp.Y) : null;
             var after = pt is { } ap && previewController.Result?.Image is { } ai ? InspectionOverlayRenderer.SampleBitmap(ai, ap.X, ap.Y) : null;
 
             var card = new Border
@@ -202,7 +351,7 @@ public partial class MainWindow
             };
             var beforeLine = new TextBlock
             {
-                Text = $"#{i + 1} {Loc.Text("调整前")} {beforeText}",
+                Text = isReference ? $"#{i + 1} {Loc.Text("参考")} {beforeText}" : $"#{i + 1} {Loc.Text("调整前")} {beforeText}",
                 TextTrimming = TextTrimming.CharacterEllipsis,
             };
             beforeLine.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
@@ -211,7 +360,7 @@ public partial class MainWindow
 
             var afterLine = new TextBlock
             {
-                Text = $"   {Loc.Text("调整后")} {afterText}",
+                Text = isReference ? $"   {Loc.Text("当前")} {afterText}" : $"   {Loc.Text("调整后")} {afterText}",
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Margin = new Thickness(0, 1, 0, 0),
             };
@@ -341,5 +490,31 @@ public partial class MainWindow
         if (canvasController.Transform.Active && canvasController.Transform.Tool == TransformTool.Geometry) return;
         canvasController.Inspection.SelectOverlay(InspectionOverlayMode.None);
         RefreshViewingFrames();
+    }
+
+    private void RequestFocusPointInspection()
+    {
+        canvasController.RequestFocusPointInspection(
+            documentController.File,
+            documentController.OpenRevision,
+            () => documentController.File,
+            () => documentController.OpenRevision,
+            () => documentController.Closing,
+            action => Dispatcher.BeginInvoke(action),
+            RefreshInspection);
+    }
+
+    private void InspectionFocusPointClicked(object sender, RoutedEventArgs e)
+    {
+        if (previewController.Result == null || (canvasController.Transform.Active && canvasController.Transform.Tool == TransformTool.Geometry))
+        {
+            RefreshInspection();
+            return;
+        }
+        var next = !canvasController.Inspection.FocusPointOverlayEnabled;
+        canvasController.Inspection.FocusPointOverlayEnabled = next;
+        if (next)
+            RequestFocusPointInspection();
+        RefreshInspection();
     }
 }

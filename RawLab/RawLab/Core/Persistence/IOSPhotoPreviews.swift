@@ -38,6 +38,7 @@ struct IOSPhotoPreviewPlan {
     }
 
     init(source: IOSPhotoPreviewSource, record: PhotoEditRecord, look: URL?,
+         inputProfileDirectory: URL = CameraInputProfileLibrary.directory,
          digestCache: FileDigestCache = .shared) throws {
         let isX3f = source.isX3f
         let repairedRecord = record.repairingLegacyNormalX3f(isX3f: isX3f).record
@@ -62,6 +63,11 @@ struct IOSPhotoPreviewPlan {
                 hdr: hdr,
                 profileURLProvider: { try HDRCameraProfileAssetStore.url(for: $0) }
             ))
+        } else if state.settings.processing.version == 4,
+                  let inputProfile = state.settings.inputProfile,
+                  inputProfile.source == .dcpFile,
+                  let profileURL = CameraInputProfileLibrary.resolveURLIfValid(for: inputProfile, in: inputProfileDirectory) {
+            specs.append(PhotoPreviewResourceSpec(url: profileURL))
         }
         let (requirements, encodedResources) = try PhotoPreviewPlan.evaluateResources(
             specs,
@@ -583,6 +589,7 @@ private actor IOSPhotoPreviewWorker {
                         if settings.isHDREditing {
                             let frame = try processor.processHDR(url: url, settings: settings.hdr!.previewSettings(),
                                 previewLongEdge: IOSPhotoPreviewPlan.edge, processing: settings.processing,
+                                rawDetail: settings.rawDetail,
                                 proRAWDecodeVersion: settings.proRAWDecodeVersion,
                                 cancelled: { Task.isCancelled })
                             return try UIImage(cgImage: HDRPresentation.makeSDRImage(frame))

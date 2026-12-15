@@ -12,6 +12,7 @@ public:
     using std::runtime_error::runtime_error;
 };
 enum class Phase { Loading = 1, Raw = 2, RGB = 3, Saving = 4 };
+enum class Mode : uint8_t { Fast = 0, Quality = 1 };
 using JobProgress = std::function<bool(Phase, size_t, size_t)>;
 
 struct PrepareReport {
@@ -37,6 +38,8 @@ public:
     bool enabled = false;
     std::string lastError, lastBackend;
     void configure(std::string modelDirectory, std::string cacheDirectory, Backend backend);
+    void setMode(Mode mode);
+    Mode mode() const noexcept { return mode_; }
     void setDevice(std::string deviceID);
     void beginOperation(const char* operation);
     const char* diagnosticsJSON() const;
@@ -67,6 +70,7 @@ private:
     AIDiagnostics diagnostics_;
     mutable std::string diagnosticsJSON_;
     Backend backend_ = Backend::Auto;
+    Mode mode_ = Mode::Fast;
     std::optional<ModelPackage> package_;
     PreparedDenoise loaded_;
     size_t trackedResidentBytes_ = 0;

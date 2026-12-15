@@ -171,12 +171,20 @@ internal sealed class CollectionExportDialog : Window
     internal Action<string>? freezeStage;
     private ExportFormat format=ExportFormat.Jpeg;
     private OutputSharpening outputSharpening=OutputSharpening.Off;
+    private TiffCompression tiffCompression=TiffCompression.Deflate;
+    private ExportColorSpace exportColorSpace=ExportColorSpace.Srgb;
     private readonly ComboBox formats=new(){MinWidth=150};
     private readonly ComboBox sharpening=new(){MinWidth=130};
+    private readonly ComboBox tiffCompressionBox=new(){MinWidth=140};
+    private readonly ComboBox colorSpaceBox=new(){MinWidth=170};
+    private readonly TextBlock tiffCompressionLabel=AdjustmentDialogLayout.Text(Loc.Text("TIFF 压缩"));
+    private readonly TextBlock colorSpaceLabel=AdjustmentDialogLayout.Text(Loc.Text("色彩空间"));
     private readonly TextBox edge=new(){MinWidth=100};
     private string? directory;
     internal ComboBox FormatsBox => formats;
     internal ComboBox SharpeningBox => sharpening;
+    internal ComboBox TiffCompressionBox => tiffCompressionBox;
+    internal ComboBox ColorSpaceBox => colorSpaceBox;
     internal TextBox EdgeBox => edge;
     internal string? DirectoryPath { get => directory; set => directory = value; }
     internal Task ConfirmAsync() => Confirm();
@@ -193,14 +201,30 @@ internal sealed class CollectionExportDialog : Window
             outputSharpening=format==ExportFormat.RenderedDng ? OutputSharpening.Off : (OutputSharpening)(sharpening.SelectedItem ?? OutputSharpening.Off);
             Invalidate();
         };
+        tiffCompressionBox.ItemsSource=Enum.GetValues<TiffCompression>();tiffCompressionBox.ItemTemplate=CreateEnumTitleTemplate();tiffCompressionBox.SelectedItem=tiffCompression;
+        tiffCompressionBox.SelectionChanged+=(_,_)=>{
+            tiffCompression=format.SupportsTiffCompression() ? (TiffCompression)(tiffCompressionBox.SelectedItem ?? TiffCompression.Deflate) : TiffCompression.Deflate;
+            Invalidate();
+        };
+        colorSpaceBox.ItemsSource=Enum.GetValues<ExportColorSpace>();colorSpaceBox.ItemTemplate=CreateEnumTitleTemplate();colorSpaceBox.SelectedItem=exportColorSpace;
+        colorSpaceBox.SelectionChanged+=(_,_)=>{
+            exportColorSpace=format.SupportsExportColorSpace() ? (ExportColorSpace)(colorSpaceBox.SelectedItem ?? ExportColorSpace.Srgb) : ExportColorSpace.Srgb;
+            Invalidate();
+        };
         formats.SelectionChanged+=(_,_)=>{
             format=(ExportFormat)formats.SelectedItem;
             if(format==ExportFormat.RenderedDng){outputSharpening=OutputSharpening.Off;sharpening.SelectedItem=OutputSharpening.Off;}
             sharpening.IsEnabled=format!=ExportFormat.RenderedDng;
+            if(!format.SupportsTiffCompression()){tiffCompression=TiffCompression.Deflate;tiffCompressionBox.SelectedItem=TiffCompression.Deflate;}
+            if(!format.SupportsExportColorSpace()){exportColorSpace=ExportColorSpace.Srgb;colorSpaceBox.SelectedItem=ExportColorSpace.Srgb;}
+            RefreshOutputOptionVisibility();
             Invalidate();
         };
         output.Children.Add(AdjustmentDialogLayout.Text(Loc.Text("输出锐化")));output.Children.Add(sharpening);
+        output.Children.Add(tiffCompressionLabel);output.Children.Add(tiffCompressionBox);
+        output.Children.Add(colorSpaceLabel);output.Children.Add(colorSpaceBox);
         output.Children.Add(AdjustmentDialogLayout.Text(Loc.Text("导出长边像素（留空为原尺寸）")));output.Children.Add(edge);
+        RefreshOutputOptionVisibility();
         edge.TextChanged+=(_,_)=>Invalidate();
         var destination=AdjustmentDialogLayout.Text(Loc.Text("请选择输出文件夹。"));header.Children.Add(destination);
         header.Children.Add(AdjustmentDialogLayout.Button("选择输出文件夹","collection.export-folder",()=>{
@@ -266,7 +290,7 @@ internal sealed class CollectionExportDialog : Window
             var longEdge=string.IsNullOrWhiteSpace(edge.Text) ? (int?)null : ExportSize.Parse(edge.Text) ?? throw new ArgumentException(Loc.Text("请输入 1 到 65535 之间的整数。"));
             checking=true;confirm.IsEnabled=configuration.IsEnabled=rows.IsEnabled=false;
             message.Text=Loc.Text("正在检查照片…");
-            var prepared=await editor.PrepareCollectionExportAsync(skipping,format,longEdge,directory ?? "",outputSharpening);
+            var prepared=await editor.PrepareCollectionExportAsync(skipping,format,longEdge,directory ?? "",outputSharpening,tiffCompression,exportColorSpace);
             if(closed || request!=generation)return;
             if(prepared==null){checking=false;Invalidate();return;}
             review=prepared;RefreshRows();
@@ -282,6 +306,15 @@ internal sealed class CollectionExportDialog : Window
         }catch(Exception error){if(!closed && request==generation){Invalidate();message.Text=AdjustmentTransferPresentation.Detail(error);}}
         finally{if(request==generation){checking=false;configuration.IsEnabled=rows.IsEnabled=true;confirm.IsEnabled=editor.Collection.SelectedPhotos.Any(photo=>!skipping.Contains(photo.ID));}}
     }
+    private void RefreshOutputOptionVisibility()
+    {
+        var showCompression = format.SupportsTiffCompression();
+        tiffCompressionLabel.Visibility = tiffCompressionBox.Visibility = showCompression ? Visibility.Visible : Visibility.Collapsed;
+        tiffCompressionBox.IsEnabled = showCompression;
+        var showColorSpace = format.SupportsExportColorSpace();
+        colorSpaceLabel.Visibility = colorSpaceBox.Visibility = showColorSpace ? Visibility.Visible : Visibility.Collapsed;
+        colorSpaceBox.IsEnabled = showColorSpace;
+    }
     private static DataTemplate CreateEnumTitleTemplate()
     {
         var factory = new FrameworkElementFactory(typeof(TextBlock));
@@ -295,6 +328,8 @@ internal sealed class CollectionExportDialog : Window
         {
             ExportFormat f => f.Title(),
             OutputSharpening s => s.Title(),
+            TiffCompression t => t.Title(),
+            ExportColorSpace c => c.Title(),
             _ => value?.ToString() ?? ""
         };
         public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => Binding.DoNothing;

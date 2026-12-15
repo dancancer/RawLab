@@ -522,7 +522,14 @@ public partial class MainWindow
     private void LensCategoryClicked(object sender, RoutedEventArgs e) => SelectTool(EditorAdjustmentTool.Lens);
     private void GeometryCategoryClicked(object sender, RoutedEventArgs e) { SelectTool(EditorAdjustmentTool.Geometry); if (inspectorController.ToolMode == EditorToolMode.Geometry) { GeometryEditor.ShowPerspective = false; RefreshControls(); } }
     private void PerspectiveCategoryClicked(object sender, RoutedEventArgs e) { SelectTool(EditorAdjustmentTool.Geometry); if (inspectorController.ToolMode == EditorToolMode.Geometry) { GeometryEditor.ShowPerspective = true; RefreshControls(); } }
-    private void ProcessingSettingsClicked(object sender, RoutedEventArgs e) => ProcessingPopup.IsOpen = !ProcessingPopup.IsOpen;
+    private void ProcessingSettingsClicked(object sender, RoutedEventArgs e)
+    {
+        ProcessingPopup.IsOpen = !ProcessingPopup.IsOpen;
+        if (ProcessingPopup.IsOpen)
+        {
+            RefreshCameraInputProfileCatalogAsync(force: false);
+        }
+    }
 
     private void InspectorLookClicked(object sender, RoutedEventArgs e)
     {
@@ -1152,6 +1159,22 @@ public partial class MainWindow
                 ExposureMode.SelectedIndex = settings.ExposureMode;
                 ProcessingVersion.SelectedIndex = settings.Processing.Version - 1;
                 ProcessingVersion.IsEnabled = file != null && !exporting && !canvasController.Transform.Active && inspectorController.PendingAllReset == null;
+                var isRawSource = file != null && PhotoInput.IsRaw(file);
+                var isX3fSource = PhotoInput.IsX3f(file);
+                var isCameraRawHDR = previewController.HdrSource is { IsCameraRaw: true, IsProRAW: false };
+                var sourceSupportsRawDetail = settings.IsHDREditing
+                    ? (previewController.HdrSource is { IsCameraRaw: true, IsProRAW: false, SupportsRawDetail: true })
+                    : (previewController.Result?.SupportsRawDetail ?? false);
+                ProcessingVersionPanel.Visibility = EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource, isX3fSource, settings, isCameraRawHDR)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+                var showRawDetail = EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource, isX3fSource, settings, sourceSupportsRawDetail, isCameraRawHDR);
+                var rawDetailLocked = exporting || canvasController.Transform.Active || inspectorController.PendingAllReset != null;
+                RawDetailPanel.Visibility = showRawDetail ? Visibility.Visible : Visibility.Collapsed;
+                RawDetailCheck.IsChecked = settings.RawDetail;
+                RawDetailCheck.IsEnabled = EditorAdjustmentRules.CanToggleRawDetail(isRawSource, isX3fSource, settings, rawDetailLocked, sourceSupportsRawDetail, isCameraRawHDR);
+                RawDetailCaption.Text = Loc.Text(settings.ActiveAIDenoise ? "AI 降噪开启时不生效。" : "恢复镜头和传感器损失的细节，让焦内更清晰。");
+                RefreshCameraInputProfileControls();
                 InspectorLookButton.IsEnabled = file != null && !exporting && inspectorController.PendingAllReset == null;
                 RefreshProcessingMigrationControls();
                 ExposureMode.IsEnabled = ResetAllButton.IsEnabled = file != null && !exporting;
@@ -1414,13 +1437,20 @@ public partial class MainWindow
         var exportReady = ShowsPhotoWorkspace && inspectorController.PendingAllReset == null && !AIBlocksOutput &&
             documentController.ExactReady && !schedulerBusy && !previewResize.IsEnabled && !exporting &&
             result != null && LookAvailable && !canvasController.Transform.Active;
+        var hdrEditing = documentController.Settings.IsHDREditing;
         ExportJpeg.IsEnabled = ExportSdrJpeg.IsEnabled = ExportPng.IsEnabled = ExportDng.IsEnabled = BatchExportMenu.IsEnabled = exportReady;
-        ExportHdrJpeg.IsEnabled = exportReady && documentController.Settings.IsHDREditing;
+        ExportTiff.IsEnabled = exportReady && !hdrEditing;
+        ExportTiff.Visibility = hdrEditing ? Visibility.Collapsed : Visibility.Visible;
+        ExportTiffCompressionMenu.IsEnabled = !hdrEditing;
+        ExportTiffCompressionMenu.Visibility = hdrEditing ? Visibility.Collapsed : Visibility.Visible;
+        ExportColorSpaceMenu.IsEnabled = !hdrEditing;
+        ExportColorSpaceMenu.Visibility = hdrEditing ? Visibility.Collapsed : Visibility.Visible;
+        ExportHdrJpeg.IsEnabled = exportReady && hdrEditing;
         ViewBatchMenu.IsEnabled = CurrentBatch != null;
         MenuViewBatch.IsEnabled = ViewBatchMenu.IsEnabled;
         AutoExposureButton.IsEnabled = MenuAutoExposure.IsEnabled = CanAutoExpose;
         MenuAsShot.IsEnabled = AsShotButton.IsEnabled;
-        ExportButton.IsEnabled = ExportJpeg.IsEnabled || ExportHdrJpeg.IsEnabled || ExportSdrJpeg.IsEnabled || ExportPng.IsEnabled || ExportDng.IsEnabled || ViewBatchMenu.IsEnabled;
+        ExportButton.IsEnabled = ExportJpeg.IsEnabled || ExportHdrJpeg.IsEnabled || ExportSdrJpeg.IsEnabled || ExportPng.IsEnabled || ExportTiff.IsEnabled || ExportDng.IsEnabled || ViewBatchMenu.IsEnabled;
         MenuExport.IsEnabled = ExportJpeg.IsEnabled;
         MenuBatch.IsEnabled = BatchExportMenu.IsEnabled;
         ApplyDraftButton.IsEnabled = CanApplyTransform;
@@ -1474,6 +1504,7 @@ public partial class MainWindow
         ToolTipService.SetShowOnDisabled(ExportHdrJpeg, true);
         ToolTipService.SetShowOnDisabled(ExportSdrJpeg, true);
         ToolTipService.SetShowOnDisabled(ExportPng, true);
+        ToolTipService.SetShowOnDisabled(ExportTiff, true);
         ToolTipService.SetShowOnDisabled(ExportDng, true);
     }
 

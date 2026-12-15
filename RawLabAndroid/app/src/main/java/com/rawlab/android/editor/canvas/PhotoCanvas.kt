@@ -19,6 +19,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import com.rawlab.android.editor.controls.HslTargetActions
 import com.rawlab.android.editor.controls.PointColorProbeActions
 import com.rawlab.android.editor.controls.WbProbeActions
+import com.rawlab.android.editor.ReferenceSource
+import com.rawlab.android.editor.ReferenceViewState
+import com.rawlab.android.editor.inspection.ReferenceInspectionTarget
+import com.rawlab.android.editor.inspection.resolveActiveOutputFromReference
+import com.rawlab.android.editor.inspection.resolveReferenceAnchorOutput
+import com.rawlab.android.editor.inspection.resolveReferenceLiveOutput
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -38,9 +44,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
@@ -59,6 +70,7 @@ import kotlin.math.max
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.rawlab.android.R
+import com.rawlab.android.editor.inspection.FocusPointProjection
 import com.rawlab.android.editor.inspection.InspectionBitmap
 import com.rawlab.android.editor.inspection.InspectionGeometryMapper
 import com.rawlab.android.editor.inspection.InspectionOverlayMode
@@ -183,16 +195,31 @@ internal fun PhotoCanvas(
     inspection: InspectionSessionState = InspectionSessionState(),
     onInspectionMove: (Float, Float) -> Unit = { _, _ -> },
     onInspectionAnchorSelect: (Long) -> Unit = {},
+    focusPointProjection: FocusPointProjection? = null,
     wbProbe: WbProbeActions? = null,
     pointColorProbe: PointColorProbeActions? = null,
     sharpenMaskBitmap: android.graphics.Bitmap? = null,
     maskCanvas: MaskCanvasState? = null,
+    referenceView: ReferenceViewState? = null,
+    onReferenceClose: () -> Unit = {},
 ) {
     val wipeDescription = stringResource(R.string.editor_compare_split)
     val fitDescription = stringResource(R.string.zoom_fit)
     val beforeLabel = stringResource(R.string.editor_compare_before)
     val afterLabel = stringResource(R.string.result)
+    val activeEditLabel = stringResource(R.string.active_edit_label)
     val falseColorLabel = stringResource(R.string.hdr_false_color)
+    val activeReference = referenceView?.takeIf { it.isActive }
+    val refFrame = activeReference?.frame
+    val referenceDisplayLabel: String = when (val src = activeReference?.source) {
+        is ReferenceSource.AlbumPhotoRef -> stringResource(R.string.reference_with_name, src.displayName)
+        is ReferenceSource.ExternalImageRef -> stringResource(R.string.reference_external_with_name, src.displayName)
+        is ReferenceSource.SavedSnapshotRef -> stringResource(R.string.snapshot_with_name, src.displayName)
+        null -> beforeLabel
+    }
+    val effectiveCompare = compare || activeReference != null
+    val leftPaneLabel = if (activeReference != null) referenceDisplayLabel else beforeLabel
+    val rightPaneLabel = if (activeReference != null) activeEditLabel else afterLabel
     val pureAction = stringResource(if (showOverlays) R.string.editor_preview_enter else R.string.editor_preview_exit)
     val holdAction = stringResource(if (holdingBefore) R.string.editor_compare_show_after else R.string.editor_compare_hold_before)
     val resetSplit = stringResource(R.string.editor_compare_reset_split)
@@ -219,7 +246,7 @@ internal fun PhotoCanvas(
         if (constraints.maxWidth == 0 || constraints.maxHeight == 0) return@BoxWithConstraints
         val canvasWidth = constraints.maxWidth.toFloat(); val canvasHeight = constraints.maxHeight.toFloat()
         val horizontal = constraints.maxWidth >= constraints.maxHeight
-        val sideBySide = compare && mode == ComparisonMode.SIDE_BY_SIDE
+        val sideBySide = effectiveCompare && mode == ComparisonMode.SIDE_BY_SIDE
         val gap = 1.dp
         val gapPx = with(androidx.compose.ui.platform.LocalDensity.current) { gap.roundToPx() }
         val nativeWidth = pair.nativeWidth.coerceAtLeast(1).toFloat()
@@ -244,7 +271,7 @@ internal fun PhotoCanvas(
         LaunchedEffect(previewEdge) { onPreviewSizeChange(previewEdge) }
         LaunchedEffect(detailRequest, pair.nativeWidth, pair.nativeHeight) { latestOnDetailRequest(detailRequest) }
         val percent = "${(projectedZoom.scale * 100).roundToInt()}%"
-        val before = holdingBefore && !compare && hslTarget == null && wbProbe == null && pointColorProbe == null
+        val before = holdingBefore && !effectiveCompare && hslTarget == null && wbProbe == null && pointColorProbe == null
         val resultOrigin = Offset(if (sideBySide && horizontal) primary.width + gapPx else 0f,
             if (sideBySide && !horizontal) primary.height + gapPx else 0f)
         val touchImage by rememberUpdatedState(pair.result)
@@ -253,13 +280,21 @@ internal fun PhotoCanvas(
             if (labelBounds.values.any { it.contains(point + canvasOrigin) }) null else {
                 val local = point-resultOrigin
                 hslTargetCoordinates(primary, state.view.project(primary), local.x, local.y,
-                    if (compare && mode == ComparisonMode.WIPE) state.split else null, targetDividerRadius)
+                    if (effectiveCompare && mode == ComparisonMode.WIPE) state.split else null, targetDividerRadius)
                     ?.let { Offset(it.first,it.second) }
             }
         }
         @Composable fun pane(modifier: Modifier, neutralOnly: Boolean = false, paneLabel: String? = null) {
             BoxWithConstraints(modifier.clipToBounds()) {
-                val area = PhotoViewport(nativeWidth, nativeHeight, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+                val isReferencePane = neutralOnly && activeReference != null
+                val refBmpWidth = refFrame?.bitmap?.width?.coerceAtLeast(1)?.toFloat() ?: nativeWidth
+                val refBmpHeight = refFrame?.bitmap?.height?.coerceAtLeast(1)?.toFloat() ?: nativeHeight
+                val area = PhotoViewport(
+                    if (isReferencePane) refBmpWidth else nativeWidth,
+                    if (isReferencePane) refBmpHeight else nativeHeight,
+                    constraints.maxWidth.toFloat(),
+                    constraints.maxHeight.toFloat(),
+                )
                 val zoom = state.view.project(area)
                 val fullImage = photoFullImageRect(area, zoom)
                 val image = photoImageRect(area, zoom)
@@ -267,29 +302,56 @@ internal fun PhotoCanvas(
                     scaleX = zoom.scale / area.fitScale; scaleY = zoom.scale / area.fitScale
                     translationX = zoom.x; translationY = zoom.y
                 }
-                val wipe = compare && mode == ComparisonMode.WIPE
+                val wipe = effectiveCompare && mode == ComparisonMode.WIPE
                 val overlayActive = inspection.overlay.isActive
                 val preferHwBuffer = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
                     androidx.compose.ui.platform.LocalView.current.isHardwareAccelerated &&
                     !overlayActive
                 val activeMaskBitmap = if (!neutralOnly && !before) sharpenMaskBitmap else null
-                val hdrBitmap = if (overlayActive || activeMaskBitmap != null) null else if (neutralOnly || before)
+                val hdrBitmap = if (isReferencePane || overlayActive || activeMaskBitmap != null) null else if (neutralOnly || before)
                     HDRBitmapAdapter.rememberBitmap(pair.hdr?.neutral, hdrParameters, hdrPreview.fp16Enabled, resetKey = hdrResetKey, preferHardwareBuffer = preferHwBuffer)
                 else hdrPreview.bitmap
-                val rawShownBitmap = hdrBitmap ?: if (neutralOnly || before) pair.neutral else pair.result
-                val shownBitmap = activeMaskBitmap ?: InspectionBitmap.rememberBitmap(rawShownBitmap, inspection.overlay)
-                val activeTiles = if (activeMaskBitmap != null) emptyList() else if (detailTiles.isNotEmpty() && pair.hdr == null) detailTiles else listOfNotNull(detail)
+                val rawShownBitmap = when {
+                    isReferencePane -> refFrame?.bitmap
+                    hdrBitmap != null -> hdrBitmap
+                    neutralOnly || before -> pair.neutral
+                    else -> pair.result
+                }
+                val shownBitmap = activeMaskBitmap ?: rawShownBitmap?.let { InspectionBitmap.rememberBitmap(it, inspection.overlay) }
+                val activeTiles = if (isReferencePane || activeMaskBitmap != null) emptyList()
+                else if (detailTiles.isNotEmpty() && pair.hdr == null) detailTiles else listOfNotNull(detail)
                 Box(Modifier.fillMaxSize()
-                    .pointerInput(state, area, compare, mode, viewingEnabled, hslTarget != null, wbProbe != null, pointColorProbe != null, maskCanvas != null, inspection.monitorEnabled) {
+                    .pointerInput(state, area, effectiveCompare, mode, viewingEnabled, hslTarget != null, wbProbe != null, pointColorProbe != null, maskCanvas != null, inspection.monitorEnabled) {
                         if (hslTarget == null && wbProbe == null && pointColorProbe == null && maskCanvas == null && !inspection.monitorEnabled) detectTapGestures(onDoubleTap = { hold(false); state.doubleTap(it, area) },
-                            onLongPress = { if (!compare && viewingEnabled) hold(true) },
+                            onLongPress = { if (!effectiveCompare && viewingEnabled) hold(true) },
                             onPress = { try { tryAwaitRelease() } finally { hold(false) } }, onTap = { if (viewingEnabled || !showOverlays) tap() })
                     }) {
-                    Image(shownBitmap.asImageBitmap(), null,
-                        transform.testTag(if (neutralOnly || before) "comparison-before" else "comparison-after").semantics {
-                            if (hdrParameters.falseColor && hdrBitmap != null) stateDescription = falseColorLabel
-                        }, contentScale = ContentScale.Fit)
-                    DetailOverlayTiles(activeTiles, useNeutral = neutralOnly || before, fullImage = fullImage, hdrParameters = hdrParameters, fp16Enabled = hdrPreview.fp16Enabled, overlayMode = inspection.overlay)
+                    if (isReferencePane && shownBitmap == null) {
+                        Box(Modifier.fillMaxSize().background(Color(0xff141414)), contentAlignment = Alignment.Center) {
+                            when {
+                                activeReference?.loading == true ->
+                                    CircularProgressIndicator(Modifier.testTag("reference-loading"))
+                                activeReference?.errorMessage != null ->
+                                    Text(
+                                        activeReference.errorMessage,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(16.dp).testTag("reference-error"),
+                                    )
+                            }
+                        }
+                    } else if (shownBitmap != null) {
+                        Image(shownBitmap.asImageBitmap(), null,
+                            transform.testTag(
+                                if (isReferencePane) "reference-preview-image"
+                                else if (neutralOnly || before) "comparison-before" else "comparison-after"
+                            ).semantics {
+                                if (!isReferencePane && hdrParameters.falseColor && hdrBitmap != null) stateDescription = falseColorLabel
+                            }, contentScale = ContentScale.Fit)
+                    }
+                    if (!isReferencePane) {
+                        DetailOverlayTiles(activeTiles, useNeutral = neutralOnly || before, fullImage = fullImage, hdrParameters = hdrParameters, fp16Enabled = hdrPreview.fp16Enabled, overlayMode = inspection.overlay)
+                    }
                     if (!neutralOnly && !before && maskCanvas != null) {
                         MaskSpotCanvasOverlay(maskCanvas, image, pair)
                     }
@@ -299,10 +361,42 @@ internal fun PhotoCanvas(
                             clipRect(image.left, image.top, x, image.bottom) { this@drawWithContent.drawContent() }
                             drawLine(Color.White, Offset(x, image.top), Offset(x, image.bottom), 1.dp.toPx())
                         }) {
-                            val neutralBase = if (overlayActive) null else HDRBitmapAdapter.rememberBitmap(pair.hdr?.neutral, hdrParameters, hdrPreview.fp16Enabled, resetKey = hdrResetKey, preferHardwareBuffer = preferHwBuffer)
-                            val neutralShown = InspectionBitmap.rememberBitmap(neutralBase ?: pair.neutral, inspection.overlay)
-                            Image(neutralShown.asImageBitmap(), null, transform, contentScale = ContentScale.Fit)
-                            DetailOverlayTiles(activeTiles, useNeutral = true, fullImage = fullImage, hdrParameters = hdrParameters, fp16Enabled = hdrPreview.fp16Enabled, overlayMode = inspection.overlay)
+                            if (activeReference != null) {
+                                if (refFrame != null) {
+                                    val refWipeBitmap = InspectionBitmap.rememberBitmap(refFrame.bitmap, inspection.overlay)
+                                    val refWipeArea = PhotoViewport(
+                                        refFrame.bitmap.width.coerceAtLeast(1).toFloat(),
+                                        refFrame.bitmap.height.coerceAtLeast(1).toFloat(),
+                                        area.width,
+                                        area.height,
+                                    )
+                                    val refWipeZoom = state.view.project(refWipeArea)
+                                    val refWipeTransform = Modifier.fillMaxSize().graphicsLayer {
+                                        scaleX = refWipeZoom.scale / refWipeArea.fitScale
+                                        scaleY = refWipeZoom.scale / refWipeArea.fitScale
+                                        translationX = refWipeZoom.x
+                                        translationY = refWipeZoom.y
+                                    }
+                                    Image(refWipeBitmap.asImageBitmap(), null, refWipeTransform.testTag("reference-preview-image"), contentScale = ContentScale.Fit)
+                                } else {
+                                    Box(Modifier.fillMaxSize().background(Color(0xff141414)), contentAlignment = Alignment.Center) {
+                                        when {
+                                            activeReference.loading -> CircularProgressIndicator(Modifier.testTag("reference-loading"))
+                                            activeReference.errorMessage != null -> Text(
+                                                activeReference.errorMessage,
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                modifier = Modifier.padding(16.dp).testTag("reference-error"),
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                val neutralBase = if (overlayActive) null else HDRBitmapAdapter.rememberBitmap(pair.hdr?.neutral, hdrParameters, hdrPreview.fp16Enabled, resetKey = hdrResetKey, preferHardwareBuffer = preferHwBuffer)
+                                val neutralShown = InspectionBitmap.rememberBitmap(neutralBase ?: pair.neutral, inspection.overlay)
+                                Image(neutralShown.asImageBitmap(), null, transform, contentScale = ContentScale.Fit)
+                                DetailOverlayTiles(activeTiles, useNeutral = true, fullImage = fullImage, hdrParameters = hdrParameters, fp16Enabled = hdrPreview.fp16Enabled, overlayMode = inspection.overlay)
+                            }
                         }
                         Box(Modifier.offset { IntOffset(image.left.roundToInt(), image.top.roundToInt()) }
                             .size(with(androidx.compose.ui.platform.LocalDensity.current) { image.width.toDp() }, with(androidx.compose.ui.platform.LocalDensity.current) { image.height.toDp() })
@@ -328,7 +422,7 @@ internal fun PhotoCanvas(
                     if (showOverlays && (paneLabel != null || wipe)) {
                         Box(Modifier.offset { IntOffset(image.left.roundToInt(), image.top.roundToInt()) }
                             .size(with(androidx.compose.ui.platform.LocalDensity.current) { image.width.toDp() }, with(androidx.compose.ui.platform.LocalDensity.current) { image.height.toDp() })) {
-                            val labels = if (paneLabel != null) listOf(paneLabel) else listOf(beforeLabel, afterLabel)
+                            val labels = if (paneLabel != null) listOf(paneLabel) else listOf(leftPaneLabel, rightPaneLabel)
                             val labelStyle = MaterialTheme.typography.labelSmall
                             val measurer = rememberTextMeasurer()
                             // 底部两角被撤销与对比操作条占用，标签贴画面顶部；短照片放不下两条完整文案时分居上下两行。
@@ -377,13 +471,43 @@ internal fun PhotoCanvas(
             }
         }) {
             // 手势接收层只包住照片，保证跨 pane 的两指仍在同一命中链；控件叠层保持优先。
+            val activeSrcSize = InspectionGeometryMapper.inferSourceSize(pair.nativeWidth, pair.nativeHeight, pair.renderedGeometry)
             val inspectionHit: (Offset) -> Offset? = { point ->
-                val local = point - resultOrigin
-                hslTargetCoordinates(primary, state.view.project(primary), local.x, local.y, null, 0f)
-                    ?.let { Offset(it.first.coerceIn(0f, 1f), it.second.coerceIn(0f, 1f)) }
+                val inLeftPane = sideBySide && activeReference != null && refFrame != null &&
+                    (if (horizontal) point.x < resultOrigin.x else point.y < resultOrigin.y)
+                if (inLeftPane && refFrame != null && activeReference != null) {
+                    val leftArea = PhotoViewport(
+                        refFrame.bitmap.width.coerceAtLeast(1).toFloat(),
+                        refFrame.bitmap.height.coerceAtLeast(1).toFloat(),
+                        primary.width,
+                        primary.height,
+                    )
+                    hslTargetCoordinates(leftArea, state.view.project(leftArea), point.x, point.y, null, 0f)
+                        ?.let { rawRef ->
+                            val refTarget = ReferenceInspectionTarget(
+                                bitmap = refFrame.bitmap,
+                                sourceWidth = refFrame.sourceWidth,
+                                sourceHeight = refFrame.sourceHeight,
+                                renderedGeometry = refFrame.renderedGeometry,
+                                isSnapshot = activeReference.isSnapshotReference,
+                            )
+                            resolveActiveOutputFromReference(
+                                refOutX = rawRef.first.coerceIn(0f, 1f),
+                                refOutY = rawRef.second.coerceIn(0f, 1f),
+                                activeSourceWidth = activeSrcSize.first,
+                                activeSourceHeight = activeSrcSize.second,
+                                activeGeometry = pair.renderedGeometry,
+                                reference = refTarget,
+                            )?.let { (ax, ay) -> Offset(ax, ay) }
+                        }
+                } else {
+                    val local = point - resultOrigin
+                    hslTargetCoordinates(primary, state.view.project(primary), local.x, local.y, null, 0f)
+                        ?.let { Offset(it.first.coerceIn(0f, 1f), it.second.coerceIn(0f, 1f)) }
+                }
             }
-            Box(Modifier.fillMaxSize().pointerInput(state, primary, compare, mode, horizontal, hslTarget != null, hslTarget?.state?.axis, hslTarget?.state?.curveMode, hslTarget?.state?.curveChannel, wbProbe != null, pointColorProbe != null, maskCanvas != null, inspection.monitorEnabled, pair.nativeWidth, pair.nativeHeight, pair.renderedGeometry) {
-                photoGestures(state, primary, compare && mode == ComparisonMode.WIPE, { hold(false) },
+            Box(Modifier.fillMaxSize().pointerInput(state, primary, effectiveCompare, mode, horizontal, hslTarget != null, hslTarget?.state?.axis, hslTarget?.state?.curveMode, hslTarget?.state?.curveChannel, wbProbe != null, pointColorProbe != null, maskCanvas != null, inspection.monitorEnabled, pair.nativeWidth, pair.nativeHeight, pair.renderedGeometry, refFrame?.bitmap?.width, refFrame?.bitmap?.height, refFrame?.sourceWidth, refFrame?.sourceHeight, refFrame?.renderedGeometry, activeReference?.isSnapshotReference) {
+                photoGestures(state, primary, effectiveCompare && mode == ComparisonMode.WIPE, { hold(false) },
                     target = { target }, wbProbe = { probe }, pointColorProbe = { pointProbe }, targetHit = targetHit, targetFocus = { focusRequester.requestFocus() },
                     targetPointer = { position, anchor ->
                         targetTouch = position
@@ -408,9 +532,9 @@ internal fun PhotoCanvas(
             }) {
             if (sideBySide) {
                 if (horizontal) Row(Modifier.fillMaxSize()) {
-                    pane(Modifier.weight(1f).fillMaxHeight(), true, beforeLabel); Spacer(Modifier.width(gap)); pane(Modifier.weight(1f).fillMaxHeight(), paneLabel = afterLabel)
+                    pane(Modifier.weight(1f).fillMaxHeight(), true, leftPaneLabel); Spacer(Modifier.width(gap)); pane(Modifier.weight(1f).fillMaxHeight(), paneLabel = rightPaneLabel)
                 } else Column(Modifier.fillMaxSize()) {
-                    pane(Modifier.weight(1f).fillMaxWidth(), true, beforeLabel); Spacer(Modifier.height(gap)); pane(Modifier.weight(1f).fillMaxWidth(), paneLabel = afterLabel)
+                    pane(Modifier.weight(1f).fillMaxWidth(), true, leftPaneLabel); Spacer(Modifier.height(gap)); pane(Modifier.weight(1f).fillMaxWidth(), paneLabel = rightPaneLabel)
                 }
             } else pane(Modifier.fillMaxSize())
             }
@@ -419,11 +543,11 @@ internal fun PhotoCanvas(
                     HDRMonitoring((if (before) hdr.neutral else hdr.result).statistics, hdrPreview.display,
                         hdrParameters.mode, hdrParameters.falseColor, hdrPreview.onModeChange, hdrPreview.onFalseColorChange,
                         Modifier.align(Alignment.TopEnd)
-                            .padding(top = if (compare) 64.dp else if (workspaceControls) 48.dp else 8.dp, end = 8.dp))
+                            .padding(top = if (effectiveCompare) 64.dp else if (workspaceControls) 48.dp else 8.dp, end = 8.dp))
                 }
                 if (hslTarget == null && wbProbe == null && pointColorProbe == null) {
                     BoxWithConstraints(Modifier.fillMaxSize().padding(top = if (workspaceControls) 48.dp else 0.dp)) {
-                        PhotoInfoOverlay(info, infoMode, onInfoClick, maxHeight, if (compare) 112.dp else 64.dp, !workspaceControls)
+                        PhotoInfoOverlay(info, infoMode, onInfoClick, maxHeight, if (effectiveCompare) 112.dp else 64.dp, !workspaceControls)
                     }
                 }
                 DisposableEffect(Unit) { onDispose { labelBounds.remove("bottom-overlay") } }
@@ -433,7 +557,7 @@ internal fun PhotoCanvas(
                         .coerceIn(0, (constraints.maxHeight - overlay.height).coerceAtLeast(0))
                     layout(overlay.width, overlay.height + inset) { overlay.placeRelative(0, 0) }
                 }.onGloballyPositioned { labelBounds["bottom-overlay"] = it.boundsInWindow() }) { bottomOverlay() }
-                if (compare) {
+                if (effectiveCompare) {
                     var menu by remember { mutableStateOf(false) }
                     // 贴右上角并带底色；直方图与 HDR 监看在对比时让到它下方（见各自的 top）。
                     Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)) {
@@ -444,7 +568,15 @@ internal fun PhotoCanvas(
                         DropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem(text = { Text(stringResource(R.string.editor_compare_side_by_side)) }, onClick = { menu = false; onModeChange(ComparisonMode.SIDE_BY_SIDE) })
                             DropdownMenuItem(text = { Text(stringResource(R.string.editor_compare_wipe)) }, onClick = { menu = false; onModeChange(ComparisonMode.WIPE) })
-                            DropdownMenuItem(text = { Text(stringResource(R.string.editor_compare_disable)) }, onClick = { menu = false; onCompareClose() })
+                            if (activeReference != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.reference_exit_view)) },
+                                    modifier = Modifier.testTag("comparison-exit-reference"),
+                                    onClick = { menu = false; onReferenceClose() },
+                                )
+                            } else {
+                                DropdownMenuItem(text = { Text(stringResource(R.string.editor_compare_disable)) }, onClick = { menu = false; onCompareClose() })
+                            }
                         }
                     }
                 }
@@ -498,8 +630,15 @@ internal fun PhotoCanvas(
                     val cy = inspection.liveOutputY ?: 0.5f
                     Canvas(Modifier.fillMaxSize().testTag("inspection-crosshair")) {
                         val pt = Offset(photoLeft + cx * photoWidth, photoTop + cy * photoHeight)
-                        drawCircle(Color.Black, 10.dp.toPx(), pt, style = Stroke(3.5.dp.toPx()))
-                        drawCircle(Color.Yellow, 10.dp.toPx(), pt, style = Stroke(1.8.dp.toPx()))
+                        drawProbeReticle(
+                            center = pt,
+                            outerRadiusPx = 6.5.dp.toPx(),
+                            tickInnerPx = 3.5.dp.toPx(),
+                            tickOuterPx = 11.dp.toPx(),
+                            centerDotPx = 1.1.dp.toPx(),
+                            haloWidthPx = 3.dp.toPx(),
+                            strokeWidthPx = 1.4.dp.toPx(),
+                        )
                     }
                     val finger = inspectionTouch
                     val anchor = inspectionAnchorPt
@@ -515,8 +654,15 @@ internal fun PhotoCanvas(
                             drawImage(loupeImg.asImageBitmap(), srcSize = IntSize(loupeImg.width, loupeImg.height),
                                 dstOffset = IntOffset((size.width / 2 - anchor.x * photoWidth * 3).roundToInt(), (size.height / 2 - anchor.y * photoHeight * 3).roundToInt()),
                                 dstSize = IntSize((photoWidth * 3).roundToInt().coerceAtLeast(1), (photoHeight * 3).roundToInt().coerceAtLeast(1)))
-                            drawCircle(Color.Black, 6.dp.toPx(), style = Stroke(4.dp.toPx()))
-                            drawCircle(Color.Yellow, 6.dp.toPx(), style = Stroke(2.dp.toPx()))
+                            drawProbeReticle(
+                                center = Offset(size.width / 2f, size.height / 2f),
+                                outerRadiusPx = 5.dp.toPx(),
+                                tickInnerPx = 2.8.dp.toPx(),
+                                tickOuterPx = 9.dp.toPx(),
+                                centerDotPx = 1.dp.toPx(),
+                                haloWidthPx = 2.8.dp.toPx(),
+                                strokeWidthPx = 1.3.dp.toPx(),
+                            )
                         }
                     }
                 }
@@ -549,6 +695,111 @@ internal fun PhotoCanvas(
                         }
                     }
                 }
+                if (sideBySide && activeReference != null && refFrame != null) {
+                    val refVp = PhotoViewport(
+                        refFrame.bitmap.width.coerceAtLeast(1).toFloat(),
+                        refFrame.bitmap.height.coerceAtLeast(1).toFloat(),
+                        primary.width,
+                        primary.height,
+                    )
+                    val refProjected = state.view.project(refVp)
+                    val refWidth = refVp.imageWidth * refProjected.scale
+                    val refHeight = refVp.imageHeight * refProjected.scale
+                    val refLeft = (refVp.width - refWidth) / 2f + refProjected.x
+                    val refTop = (refVp.height - refHeight) / 2f + refProjected.y
+                    val refTarget = ReferenceInspectionTarget(
+                        bitmap = refFrame.bitmap,
+                        sourceWidth = refFrame.sourceWidth,
+                        sourceHeight = refFrame.sourceHeight,
+                        renderedGeometry = refFrame.renderedGeometry,
+                        isSnapshot = activeReference.isSnapshotReference,
+                    )
+                    if (inspection.monitorEnabled) {
+                        val cx = inspection.liveOutputX ?: 0.5f
+                        val cy = inspection.liveOutputY ?: 0.5f
+                        val refLivePt = resolveReferenceLiveOutput(
+                            activeOutX = cx,
+                            activeOutY = cy,
+                            activeSourceWidth = srcSize.first,
+                            activeSourceHeight = srcSize.second,
+                            activeGeometry = pair.renderedGeometry,
+                            reference = refTarget,
+                        )
+                        if (refLivePt != null) {
+                            Canvas(Modifier.fillMaxSize().testTag("inspection-reference-crosshair")) {
+                                val pt = Offset(refLeft + refLivePt.first * refWidth, refTop + refLivePt.second * refHeight)
+                                drawProbeReticle(
+                                    center = pt,
+                                    outerRadiusPx = 6.5.dp.toPx(),
+                                    tickInnerPx = 3.5.dp.toPx(),
+                                    tickOuterPx = 11.dp.toPx(),
+                                    centerDotPx = 1.1.dp.toPx(),
+                                    haloWidthPx = 3.dp.toPx(),
+                                    strokeWidthPx = 1.4.dp.toPx(),
+                                )
+                            }
+                        }
+                    }
+                    inspection.anchors.forEachIndexed { idx, anchor ->
+                        val refOut = resolveReferenceAnchorOutput(
+                            anchor = anchor,
+                            activeSourceWidth = srcSize.first,
+                            activeSourceHeight = srcSize.second,
+                            activeGeometry = pair.renderedGeometry,
+                            reference = refTarget,
+                        )
+                        if (refOut != null) {
+                            val selected = inspection.selectedAnchorId == anchor.id
+                            val rpx = (refLeft + refOut.first * refWidth).roundToInt()
+                            val rpy = (refTop + refOut.second * refHeight).roundToInt()
+                            val pinRadiusPx = with(androidx.compose.ui.platform.LocalDensity.current) { 10.dp.roundToPx() }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .offset { IntOffset(rpx - pinRadiusPx, rpy - pinRadiusPx) }
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selected) Color.Yellow else Color.Black.copy(alpha = 0.78f), CircleShape)
+                                    .border(1.5.dp, if (selected) Color.Black else Color.White, CircleShape)
+                                    .clickable { onInspectionAnchorSelect(anchor.id) }
+                                    .testTag("inspection-reference-anchor-pin-${idx + 1}")
+                            ) {
+                                Text(
+                                    "${idx + 1}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) Color.Black else Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            val activeFocusProjection = focusPointProjection?.takeIf {
+                inspection.focusPointOverlayEnabled &&
+                    it.visible &&
+                    !before &&
+                    !(effectiveCompare && mode == ComparisonMode.WIPE) &&
+                    inspection.overlay != InspectionOverlayMode.NEUTRAL_GRAY_50
+            }
+            if (activeFocusProjection != null) {
+                val projected = state.view.project(primary)
+                val photoWidth = primary.imageWidth * projected.scale
+                val photoHeight = primary.imageHeight * projected.scale
+                val photoLeft = resultOrigin.x + (primary.width - photoWidth) / 2f + projected.x
+                val photoTop = resultOrigin.y + (primary.height - photoHeight) / 2f + projected.y
+                if (photoWidth > 0f && photoHeight > 0f) {
+                    Canvas(Modifier.fillMaxSize().testTag("inspection-focus-point-overlay")) {
+                        clipRect(photoLeft, photoTop, photoLeft + photoWidth, photoTop + photoHeight) {
+                            drawFocusPointReticle(
+                                projection = activeFocusProjection,
+                                photoLeft = photoLeft,
+                                photoTop = photoTop,
+                                photoWidth = photoWidth,
+                                photoHeight = photoHeight,
+                            )
+                        }
+                    }
+                }
             }
             val liveLumCursor: Float? = if (hslTarget == null && wbProbe == null && (inspection.monitorEnabled || inspection.selectedAnchorId != null)) {
                 val activeTilesForSample = if (detailTiles.isNotEmpty() && pair.hdr == null) detailTiles else emptyList()
@@ -575,10 +826,65 @@ internal fun PhotoCanvas(
                     )?.luminance?.toFloat()
                 }
             } else null
+            val refLumCursor: Float? = if (activeReference != null && refFrame != null && hslTarget == null && wbProbe == null && (inspection.monitorEnabled || inspection.selectedAnchorId != null)) {
+                val srcSize = InspectionGeometryMapper.inferSourceSize(pair.nativeWidth, pair.nativeHeight, pair.renderedGeometry)
+                val refTarget = ReferenceInspectionTarget(
+                    bitmap = refFrame.bitmap,
+                    sourceWidth = refFrame.sourceWidth,
+                    sourceHeight = refFrame.sourceHeight,
+                    renderedGeometry = refFrame.renderedGeometry,
+                    isSnapshot = activeReference.isSnapshotReference,
+                )
+                val refCursorPt: Pair<Float, Float>? = if (inspection.liveOutputX != null && inspection.liveOutputY != null) {
+                    resolveReferenceLiveOutput(
+                        activeOutX = inspection.liveOutputX,
+                        activeOutY = inspection.liveOutputY,
+                        activeSourceWidth = srcSize.first,
+                        activeSourceHeight = srcSize.second,
+                        activeGeometry = pair.renderedGeometry,
+                        reference = refTarget,
+                    )
+                } else if (inspection.selectedAnchorId != null) {
+                    val sel = inspection.anchors.firstOrNull { it.id == inspection.selectedAnchorId }
+                    sel?.let {
+                        resolveReferenceAnchorOutput(
+                            anchor = it,
+                            activeSourceWidth = srcSize.first,
+                            activeSourceHeight = srcSize.second,
+                            activeGeometry = pair.renderedGeometry,
+                            reference = refTarget,
+                        )
+                    }
+                } else if (inspection.monitorEnabled) {
+                    resolveReferenceLiveOutput(
+                        activeOutX = 0.5f,
+                        activeOutY = 0.5f,
+                        activeSourceWidth = srcSize.first,
+                        activeSourceHeight = srcSize.second,
+                        activeGeometry = pair.renderedGeometry,
+                        reference = refTarget,
+                    )
+                } else null
+                refCursorPt?.let { (rx, ry) ->
+                    InspectionBitmap.samplePreview(
+                        base = refFrame.bitmap,
+                        detailTiles = emptyList(),
+                        detailOverlay = null,
+                        useNeutral = false,
+                        normX = rx,
+                        normY = ry,
+                    )?.luminance?.toFloat()
+                }
+            } else null
             RgbHistogramOverlay(if (before) pair.neutralHistogram else pair.resultHistogram, before, showOverlays && hslTarget == null && wbProbe == null && pair.hdr == null,
-                Modifier.align(Alignment.TopEnd).padding(top = if (compare) 56.dp else if (workspaceControls) 48.dp else 8.dp, end = 8.dp),
+                Modifier.align(Alignment.TopEnd).padding(top = if (effectiveCompare) 56.dp else if (workspaceControls) 48.dp else 8.dp, end = 8.dp),
                 showToggle = !workspaceControls, expandedOverride = histogramExpanded, onExpandedChange = onHistogramExpandedChange,
-                luminanceCursor = liveLumCursor)
+                luminanceCursor = liveLumCursor,
+                referenceHistogram = refFrame?.histogram,
+                referenceActive = activeReference != null,
+                referenceLabel = if (activeReference != null) referenceDisplayLabel else null,
+                activeLabel = if (activeReference != null) activeEditLabel else null,
+                referenceLuminanceCursor = refLumCursor)
         }
     }
 }
@@ -639,6 +945,110 @@ private fun InfoLine(title: String, value: String?) {
         style = MaterialTheme.typography.labelSmall,
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+private fun DrawScope.drawProbeReticle(
+    center: Offset,
+    outerRadiusPx: Float,
+    tickInnerPx: Float,
+    tickOuterPx: Float,
+    centerDotPx: Float,
+    haloWidthPx: Float,
+    strokeWidthPx: Float,
+    strokeColor: Color = Color.Yellow,
+) {
+    val haloColor = Color.Black.copy(alpha = 0.85f)
+    val haloExtra = ((haloWidthPx - strokeWidthPx) * 0.5f).coerceAtLeast(0f)
+
+    drawCircle(haloColor, outerRadiusPx, center, style = Stroke(width = haloWidthPx))
+    drawLine(haloColor, Offset(center.x - tickOuterPx, center.y), Offset(center.x - tickInnerPx, center.y), strokeWidth = haloWidthPx, cap = StrokeCap.Round)
+    drawLine(haloColor, Offset(center.x + tickInnerPx, center.y), Offset(center.x + tickOuterPx, center.y), strokeWidth = haloWidthPx, cap = StrokeCap.Round)
+    drawLine(haloColor, Offset(center.x, center.y - tickOuterPx), Offset(center.x, center.y - tickInnerPx), strokeWidth = haloWidthPx, cap = StrokeCap.Round)
+    drawLine(haloColor, Offset(center.x, center.y + tickInnerPx), Offset(center.x, center.y + tickOuterPx), strokeWidth = haloWidthPx, cap = StrokeCap.Round)
+    drawCircle(haloColor, centerDotPx + haloExtra, center)
+
+    drawCircle(strokeColor, outerRadiusPx, center, style = Stroke(width = strokeWidthPx))
+    drawLine(strokeColor, Offset(center.x - tickOuterPx, center.y), Offset(center.x - tickInnerPx, center.y), strokeWidth = strokeWidthPx, cap = StrokeCap.Round)
+    drawLine(strokeColor, Offset(center.x + tickInnerPx, center.y), Offset(center.x + tickOuterPx, center.y), strokeWidth = strokeWidthPx, cap = StrokeCap.Round)
+    drawLine(strokeColor, Offset(center.x, center.y - tickOuterPx), Offset(center.x, center.y - tickInnerPx), strokeWidth = strokeWidthPx, cap = StrokeCap.Round)
+    drawLine(strokeColor, Offset(center.x, center.y + tickInnerPx), Offset(center.x, center.y + tickOuterPx), strokeWidth = strokeWidthPx, cap = StrokeCap.Round)
+    drawCircle(strokeColor, centerDotPx, center)
+}
+
+private fun buildCornerBracketsPath(
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    leg: Float,
+): Path = Path().apply {
+    // Top-left
+    moveTo(left, top + leg)
+    lineTo(left, top)
+    lineTo(left + leg, top)
+    // Top-right
+    moveTo(right - leg, top)
+    lineTo(right, top)
+    lineTo(right, top + leg)
+    // Bottom-right
+    moveTo(right, bottom - leg)
+    lineTo(right, bottom)
+    lineTo(right - leg, bottom)
+    // Bottom-left
+    moveTo(left + leg, bottom)
+    lineTo(left, bottom)
+    lineTo(left, bottom - leg)
+}
+
+private fun DrawScope.drawFocusPointReticle(
+    projection: FocusPointProjection,
+    photoLeft: Float,
+    photoTop: Float,
+    photoWidth: Float,
+    photoHeight: Float,
+) {
+    val cx = photoLeft + projection.normX.toFloat() * photoWidth
+    val cy = photoTop + projection.normY.toFloat() * photoHeight
+    if (!cx.isFinite() || !cy.isFinite()) return
+
+    val afColor = Color(0.24f, 0.92f, 0.45f)
+    val haloColor = Color.Black.copy(alpha = 0.72f)
+    val haloStroke = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val fgStroke = Stroke(width = 1.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+    if (projection.hasBox && projection.normWidth > 0.0 && projection.normHeight > 0.0) {
+        val w = maxOf(14.dp.toPx(), projection.normWidth.toFloat() * photoWidth)
+        val h = maxOf(14.dp.toPx(), projection.normHeight.toFloat() * photoHeight)
+        val left = cx - w * 0.5f
+        val top = cy - h * 0.5f
+        val corner = minOf(14.dp.toPx(), minOf(w, h) * 0.28f).coerceAtLeast(4.dp.toPx())
+
+        drawRect(haloColor, Offset(left, top), Size(w, h), style = Stroke(width = 2.5.dp.toPx()))
+        drawRect(afColor.copy(alpha = 0.65f), Offset(left, top), Size(w, h), style = Stroke(width = 1.dp.toPx()))
+
+        val brackets = buildCornerBracketsPath(left, top, left + w, top + h, corner)
+        val crossHalf = minOf(4.dp.toPx(), minOf(w, h) * 0.2f)
+        drawPath(brackets, haloColor, style = haloStroke)
+        drawLine(haloColor, Offset(cx - crossHalf, cy), Offset(cx + crossHalf, cy), strokeWidth = 3.5.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(haloColor, Offset(cx, cy - crossHalf), Offset(cx, cy + crossHalf), strokeWidth = 3.5.dp.toPx(), cap = StrokeCap.Round)
+
+        drawPath(brackets, afColor, style = fgStroke)
+        drawLine(afColor, Offset(cx - crossHalf, cy), Offset(cx + crossHalf, cy), strokeWidth = 1.75.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(afColor, Offset(cx, cy - crossHalf), Offset(cx, cy + crossHalf), strokeWidth = 1.75.dp.toPx(), cap = StrokeCap.Round)
+    } else {
+        val side = 22.dp.toPx()
+        val half = side * 0.5f
+        val brackets = buildCornerBracketsPath(cx - half, cy - half, cx + half, cy + half, 6.dp.toPx())
+        val crossHalf = 5.dp.toPx()
+        drawPath(brackets, haloColor, style = haloStroke)
+        drawLine(haloColor, Offset(cx - crossHalf, cy), Offset(cx + crossHalf, cy), strokeWidth = 3.5.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(haloColor, Offset(cx, cy - crossHalf), Offset(cx, cy + crossHalf), strokeWidth = 3.5.dp.toPx(), cap = StrokeCap.Round)
+
+        drawPath(brackets, afColor, style = fgStroke)
+        drawLine(afColor, Offset(cx - crossHalf, cy), Offset(cx + crossHalf, cy), strokeWidth = 1.75.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(afColor, Offset(cx, cy - crossHalf), Offset(cx, cy + crossHalf), strokeWidth = 1.75.dp.toPx(), cap = StrokeCap.Round)
+        drawCircle(afColor, 1.75.dp.toPx(), Offset(cx, cy))
+    }
 }
 
 private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, area: PhotoViewport, wipe: Boolean,

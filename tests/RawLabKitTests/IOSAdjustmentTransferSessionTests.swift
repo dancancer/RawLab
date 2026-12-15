@@ -457,7 +457,7 @@ final class IOSAdjustmentTransferSessionTests: XCTestCase {
         let store = try EditPersistence(directory: dir), session = IOSAdjustmentTransferSession(store: store)
         var old = RawSettings.default; old.processing = .c5; old.exposure = 0.75
         let original = PhotoEditState(settings: old, filmID: "legacy-look", updatedAt: Date(timeIntervalSince1970: 10))
-        var newer = old; newer.processing = .current
+        var newer = old; newer.processing = .v3
         let migrated = original.replacing(settings: newer, preservingFilmID: original.filmID)
         let quality = ProcessingMigrationQuality(rgbRMSE: 0.001, p99Error: 0.002, worstTileRMSE: 0.002,
                                                  detailRMSE: 0.001, evaluations: 20)
@@ -479,7 +479,7 @@ final class IOSAdjustmentTransferSessionTests: XCTestCase {
             "Ordinary session edit succeeds after migration"
         )
         XCTAssertEqual(try store.processingMigration(for: id)?.status, .migrated, "Ordinary session edit preserves migration receipt")
-        var neutral = RawSettings.default; neutral.processing = .current
+        var neutral = RawSettings.default; neutral.processing = .v3
         let resetOutcome = session.commitEdit(
             expected: try store.readState(for: id, isX3f: false),
             state: PhotoEditState(settings: neutral),

@@ -25,6 +25,24 @@
     <init>(int, java.lang.String);
     <fields>;
 }
+-keep class com.rawlab.android.engine.XmpNativeException {
+    <init>(int, java.lang.String, java.lang.String);
+    <fields>;
+}
+-keep class com.rawlab.android.engine.XmpNativeConversionResult {
+    <init>(byte[], java.lang.String);
+    <fields>;
+}
+-keep class com.rawlab.android.engine.NativeXmpBridge { *; }
+-keep class com.rawlab.android.engine.CameraInputProfileNativeException {
+    <init>(int, int, java.lang.String);
+    <fields>;
+}
+-keep class com.rawlab.android.engine.CameraInputProfileProbeNativeResult {
+    <init>(int, int, int, int, int, boolean, int, int, float, java.lang.String, java.lang.String, java.lang.String);
+    <fields>;
+}
+-keep class com.rawlab.android.engine.NativeCameraInputProfileBridge { *; }
 -keep class com.rawlab.android.camera.SonySessionNativeException {
     <init>(int, java.lang.String);
     <fields>;
@@ -53,7 +71,7 @@
     <init>(int);
 }
 -keep class com.rawlab.android.photo.HDRSourceInfo {
-    <init>(int, int, int, int, int, int, float, int, byte[], boolean, int);
+    <init>(int, int, int, int, int, int, float, int, byte[], boolean, boolean, int);
 }
 -keep class com.rawlab.android.engine.NativeRoiBounds {
     <init>(int, int, int, int, int, int);

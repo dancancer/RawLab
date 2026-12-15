@@ -79,6 +79,7 @@ internal static class AbiLayoutChecks
     private static readonly HashSet<string> UnboundAbiFunctions = new(StringComparer.Ordinal)
     {
         "sony2fuji_ai_hardware_available",
+        "sony2fuji_analog_set_assets_dir",
         "sony2fuji_compile_dcp",
         "sony2fuji_compile_hdr_camera_dcp",
         "sony2fuji_compute_histogram",
@@ -137,6 +138,7 @@ internal static class AbiLayoutChecks
         "sony2fuji_session_inspect_lens_v2",
         "sony2fuji_session_migrate_processing",
         "sony2fuji_session_prepare_ai",
+        // "sony2fuji_session_project_focus_point" bound in Native.cs
         // "sony2fuji_session_render_mask_overlay" bound in Native.cs
         "sony2fuji_session_render_rgba16",
         "sony2fuji_session_render_rgba16_with_options",
@@ -305,6 +307,17 @@ internal static class AbiLayoutChecks
         new("sony2fuji_intent", typeof(HDRIntent), "SONY2FUJI_INTENT_"),
         new("sony2fuji_gpu_surface_kind", typeof(Native.GpuSurfaceKind), "SONY2FUJI_GPU_SURFACE_"),
         new("sony2fuji_executor_stage_kind", typeof(Native.ExecutorStageKind), "SONY2FUJI_EXECUTOR_STAGE_"),
+        new("sony2fuji_raw_cfa_kind", typeof(Native.RawCfaKind), "SONY2FUJI_RAW_CFA_",
+            Renamed: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["SONY2FUJI_RAW_CFA_XTRANS"] = nameof(Native.RawCfaKind.XTrans),
+            }),
+        new("sony2fuji_tiff_compression", typeof(Native.TiffCompression), "SONY2FUJI_TIFF_COMPRESSION_"),
+        new("sony2fuji_xmp_kind", typeof(Native.XmpKind), "SONY2FUJI_XMP_KIND_"),
+        new("sony2fuji_focus_point_status", typeof(Native.FocusPointStatus), "SONY2FUJI_FOCUS_POINT_"),
+        new("sony2fuji_focus_point_source", typeof(Native.FocusPointSource), "SONY2FUJI_FOCUS_SOURCE_"),
+        new("sony2fuji_focus_mode_kind", typeof(Native.FocusModeKind), "SONY2FUJI_FOCUS_MODE_"),
+        new("sony2fuji_camera_input_profile_error", typeof(Native.CameraInputProfileError), "SONY2FUJI_INPUT_PROFILE_"),
     };
 
     private static readonly ConstantMirror[] ConstantMirrors =
@@ -331,6 +344,12 @@ internal static class AbiLayoutChecks
         Mirror("SONY2FUJI_OUTPUT_JPEG", ExportFormat.Jpeg.NativeValue()),
         Mirror("SONY2FUJI_OUTPUT_PNG", ExportFormat.Png.NativeValue()),
         Mirror("SONY2FUJI_OUTPUT_DNG", ExportFormat.RenderedDng.NativeValue()),
+        Mirror("SONY2FUJI_OUTPUT_TIFF", ExportFormat.Tiff.NativeValue()),
+        Mirror("SONY2FUJI_COLOR_SRGB", ExportColorSpace.Srgb.NativeColorSpace()),
+        Mirror("SONY2FUJI_COLOR_ADOBE_RGB", ExportColorSpace.AdobeRgb.NativeColorSpace()),
+        Mirror("SONY2FUJI_COLOR_DISPLAY_P3", ExportColorSpace.DisplayP3.NativeColorSpace()),
+        Mirror("SONY2FUJI_COLOR_PROPHOTO_RGB", ExportColorSpace.ProPhotoRgb.NativeColorSpace()),
+        Mirror("SONY2FUJI_LUT_APPROXIMATE_BASE", Native.LutColorApproximateBase),
     };
 
     private static readonly Dictionary<string, StructMapping> Mappings = new(StringComparer.Ordinal)
@@ -341,6 +360,26 @@ internal static class AbiLayoutChecks
             {
                 ["data"] = nameof(Native.DcpBlob.Data),
                 ["size_bytes"] = nameof(Native.DcpBlob.SizeBytes),
+            }),
+        ["sony2fuji_camera_input_profile_info"] = new(
+            typeof(Native.CameraInputProfileInfo),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.CameraInputProfileInfo.Version),
+                ["struct_size"] = nameof(Native.CameraInputProfileInfo.StructSize),
+                ["error_code"] = nameof(Native.CameraInputProfileInfo.ErrorCode),
+                ["calibration_count"] = nameof(Native.CameraInputProfileInfo.CalibrationCount),
+                ["illuminant_1"] = nameof(Native.CameraInputProfileInfo.Illuminant1),
+                ["illuminant_2"] = nameof(Native.CameraInputProfileInfo.Illuminant2),
+                ["flags"] = nameof(Native.CameraInputProfileInfo.Flags),
+                ["matches_raw"] = nameof(Native.CameraInputProfileInfo.MatchesRaw),
+                ["raw_error_code"] = nameof(Native.CameraInputProfileInfo.RawErrorCode),
+                ["default_black_render"] = nameof(Native.CameraInputProfileInfo.DefaultBlackRender),
+                ["baseline_exposure_offset"] = nameof(Native.CameraInputProfileInfo.BaselineExposureOffset),
+                ["sha256_hex"] = nameof(Native.CameraInputProfileInfo.Sha256Hex),
+                ["unique_camera_model"] = nameof(Native.CameraInputProfileInfo.UniqueCameraModel),
+                ["profile_name"] = nameof(Native.CameraInputProfileInfo.ProfileName),
+                ["reserved"] = nameof(Native.CameraInputProfileInfo.Reserved),
             }),
         ["sony2fuji_request"] = new(
             typeof(Native.Request),
@@ -408,6 +447,15 @@ internal static class AbiLayoutChecks
                 ["version"] = nameof(Native.GpuConfig.Version),
                 ["struct_size"] = nameof(Native.GpuConfig.StructSize),
                 ["mode"] = nameof(Native.GpuConfig.Mode),
+            }),
+        ["sony2fuji_raw_source_info_v1"] = new(
+            typeof(Native.RawSourceInfoV1),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.RawSourceInfoV1.Version),
+                ["struct_size"] = nameof(Native.RawSourceInfoV1.StructSize),
+                ["cfa_kind"] = nameof(Native.RawSourceInfoV1.CfaKind),
+                ["capabilities"] = nameof(Native.RawSourceInfoV1.Capabilities),
             }),
         ["sony2fuji_recipe_wb_request"] = new(
             typeof(Native.RecipeWbRequest),
@@ -937,6 +985,44 @@ internal static class AbiLayoutChecks
                 ["saturation_pct"] = nameof(Native.InspectionSample.SaturationPct),
                 ["brightness_pct"] = nameof(Native.InspectionSample.BrightnessPct),
                 ["luminance"] = nameof(Native.InspectionSample.Luminance),
+            }),
+        ["sony2fuji_focus_point_info"] = new(
+            typeof(Native.FocusPointInfo),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.FocusPointInfo.Version),
+                ["struct_size"] = nameof(Native.FocusPointInfo.StructSize),
+                ["available"] = nameof(Native.FocusPointInfo.Available),
+                ["status"] = nameof(Native.FocusPointInfo.Status),
+                ["source"] = nameof(Native.FocusPointInfo.Source),
+                ["focus_mode"] = nameof(Native.FocusPointInfo.FocusMode),
+                ["oriented_source_width"] = nameof(Native.FocusPointInfo.OrientedSourceWidth),
+                ["oriented_source_height"] = nameof(Native.FocusPointInfo.OrientedSourceHeight),
+                ["norm_x"] = nameof(Native.FocusPointInfo.NormX),
+                ["norm_y"] = nameof(Native.FocusPointInfo.NormY),
+                ["norm_width"] = nameof(Native.FocusPointInfo.NormWidth),
+                ["norm_height"] = nameof(Native.FocusPointInfo.NormHeight),
+                ["has_box"] = nameof(Native.FocusPointInfo.HasBox),
+                ["exif_orientation"] = nameof(Native.FocusPointInfo.ExifOrientation),
+                ["raw_flip"] = nameof(Native.FocusPointInfo.RawFlip),
+                ["reserved0"] = nameof(Native.FocusPointInfo.Reserved0),
+            }),
+        ["sony2fuji_focus_point_projection"] = new(
+            typeof(Native.FocusPointProjection),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.FocusPointProjection.Version),
+                ["struct_size"] = nameof(Native.FocusPointProjection.StructSize),
+                ["visible"] = nameof(Native.FocusPointProjection.Visible),
+                ["has_box"] = nameof(Native.FocusPointProjection.HasBox),
+                ["norm_x"] = nameof(Native.FocusPointProjection.NormX),
+                ["norm_y"] = nameof(Native.FocusPointProjection.NormY),
+                ["norm_width"] = nameof(Native.FocusPointProjection.NormWidth),
+                ["norm_height"] = nameof(Native.FocusPointProjection.NormHeight),
+                ["output_width"] = nameof(Native.FocusPointProjection.OutputWidth),
+                ["output_height"] = nameof(Native.FocusPointProjection.OutputHeight),
+                ["reserved0"] = nameof(Native.FocusPointProjection.Reserved0),
+                ["reserved1"] = nameof(Native.FocusPointProjection.Reserved1),
             }),
         ["sony2fuji_hdr_look_info_v1"] = new(
             typeof(Native.HDRLookInfo),

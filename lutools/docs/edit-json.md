@@ -351,7 +351,8 @@ groups, and requires one additional root object:
 The supported versions are `1` (released v0.8.2 RAW/SWT behavior), `2`
 (Bayer VNG and C5 EAW denoising), `3` (v2 RAW/denoise with
 basic controls v3 (`lutools/docs/basic-controls-v3.md` in git history `079a60a7b`)),
-and `4` (v3 with LibRaw AAHD for ordinary three-color Bayer; unreleased, and its
+and `4` (v3 with the noise-adaptive AAHD/VNG dual demosaic for ordinary three-color
+Bayer and capture sharpening; unreleased, and its
 pixels may change until clients switch to it, see
 [processing-version.md](processing-version.md)). All use quality `standard`.
 Unknown members, families, versions or quality values are rejected before
@@ -743,4 +744,79 @@ at defaults):
   nullable blob tags `Tag::LocalMasks` (`0x0A00`) and `Tag::SpotHeal` (`0x0A01`)
   with atomic rollback on malformed or out-of-range frames. No frozen
   `sony2fuji_session_set_*` setters are added.
+
+## v23: v4 RAW detail toggle (`raw_detail`)
+
+SDR [schema 23](edit-json-v23.schema.json) adds one optional recipe root field,
+`raw_detail: "on" | "off"`, for processing version 4 ("RAW detail", the
+front-end capture-sharpening stage defined in the
+[color contract](color-contract.md#capture-sharpening-processing-version-4)):
+
+- **Absent means on.** Version 4 recipes of every schema sharpen; only schema 23
+  can turn it off. The serializer writes the field only when it is `off` (and then
+  emits schema 23); otherwise it keeps the lowest compatible schema.
+- **Rejected** for processing versions 1–3, for `input.type: "raster"`, for any
+  value other than `"on"` / `"off"`, and by schemas before 23. Session JSON
+  (`sony2fuji_apply_params`) accepts the field under the same rules.
+- **Binary channel**: the SDR-only `RFB1` tag `RawDetail` (`0x000B`, `U32`, 0 = off,
+  1 = on) carries the same choice; full snapshots include it only when off, and a
+  state with detail off and a version other than 4 is rejected atomically.
+  For Camera RAW HDR session state, `camera_development.raw_detail` (`"on" | "off"`,
+  session-mode JSON only; absent means `"on"`; rejected unless `camera_development.processing_version == 4`)
+  and the HDR-only `RFB1` tag `HdrCamDevRawDetail` (`0x080F`, `U32`, 0 = off, 1 = on)
+  carry the per-photo choice under the same atomic validation and incremental-patch rules.
+  Incremental patches start from the committed state, so a patch without the tag
+  keeps the current value: turning detail back on needs `RawDetail = 1` (or `HdrCamDevRawDetail = 1`)
+  explicitly, and a patch that moves a version 4 state with detail off to version 3 without
+  also sending `RawDetail = 1` (or `HdrCamDevRawDetail = 1`) is rejected (the result would
+  be version 3 with detail off).
+- **ABI**: no `sony2fuji_session_set_*` setter is added. A read-only getter
+  `sony2fuji_session_get_raw_source_info` (`sony2fuji_raw_source_info_v1` +
+  `sony2fuji_raw_cfa_kind`) reports the last decoded RAW's CFA classification and source-level
+  capability flags (`SONY2FUJI_RAW_CAP_NOISE_REDUCTION`, `SONY2FUJI_RAW_CAP_CAPTURE_SHARPENING`,
+  `SONY2FUJI_RAW_CAP_DUAL_DEMOSAIC`) so clients hide the RAW detail toggle on inputs where
+  capture sharpening does not apply (ProRAW, LinearRaw DNG, Foveon/X3F, SuperCCD, 4-color,
+  float DNG, non-square pixels). The public C++ headers did change layout: `EditRecipe` gained
+  `rawDetail` and `RAWProcessOptions` gained `captureSharpening` (and `RAWProcessor`
+  gained `getCaptureSharpeningReport()` and `getCfaKind()` / `supportsCaptureSharpeningSource()`),
+  so consumers that compile against those C++ headers must rebuild with them.
+- CLI capabilities list recipe version 23 and a `raw_detail` entry
+  (`recipe_min_version` 23, `processing_version` 4, modes `on`/`off`, default `on`).
+- macOS, iOS, Android, and Windows clients create version 4 edits since WP1c and persist
+  the choice as `"rawDetail": false` (or `"RawDetail": false` on Windows) in the settings
+  record only when off (absent means on). A stored `false` with any other version, or without
+  a processing block, is read as on by both the clients and the edit store: the edit store
+  keeps the record usable, leaves its raw bytes untouched and drops the stale key from the
+  canonical state, so later writes do not carry it. A non-boolean `rawDetail`/`RawDetail`
+  makes the record unreadable. Edit records, transfer payloads, presets and batch journals
+  accept processing versions 1–4; transfer payloads and presets never carry `raw_detail`.
+  The GUI store (`sync_photo_edit`) accepts `processing_version` 1–4 and `raw_detail`
+  (`"on"` / `"off"`, null = on) for both macOS and Windows desktop records; moving a record
+  away from version 4 resets it to on, and upgrading a legacy non-v4 record carrying a stale
+  `rawDetail`/`RawDetail: false` without explicit `raw_detail` clears it to on. `save_preset`
+  accepts `processing_version` 1–4 on both macOS and Windows preset stores.
+
+## v25: Scene-Linear DCP Camera Input Profile (WP4)
+
+Schema v25 ([edit-json-v25.schema.json](edit-json-v25.schema.json)) adds optional `edits.input_profile` for processing version 4 SDR RAW recipes (see [camera-input-profile.md](camera-input-profile.md)):
+
+```json
+"input_profile": {
+  "source": "dcp_file",
+  "path": "profiles/camera.dcp",
+  "sha256": "<64-char lowercase hex>",
+  "profile_name": "Custom Standard",
+  "unique_camera_model": "Sony ILCE-7M2",
+  "hue_sat_map": true,
+  "look_table": true,
+  "tone_curve": false
+}
+```
+
+- `source: "dcp_file"` requires `path` and lowercase 64-hex `sha256` (forbids `dng_profile_index`).
+- `source: "dng_embedded"` requires integer `dng_profile_index >= 0` and accepts optional `sha256` (forbids `path`).
+- Absent or `null` means embedded LibRaw matrix; `serializeEditRecipe` omits `edits.input_profile` and downgrades to the lowest compatible schema version when inactive.
+- Rejected on `processing.version != 4`, `input.type == "raster"`, or `x3f_mode == "normal-v1"`.
+- `RFB1` TLV carries tags `0x000E..0x0014` (SDR-only). No new `sony2fuji_session_set_*` C ABI setters are added; read-only inspection is exposed via `sony2fuji_probe_camera_input_profile` and `sony2fuji_list_dng_embedded_profiles` (CLI: `--probe-input-profile`, `--list-dng-profiles`; MCP: `probe_camera_input_profile`, `list_dng_embedded_profiles`).
+
 

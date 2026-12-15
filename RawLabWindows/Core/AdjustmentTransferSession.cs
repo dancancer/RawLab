@@ -177,6 +177,58 @@ public sealed class AdjustmentTransferSession(EditStore store)
         }
         return results;
     }
+    public AdjustmentOutcome ApplySnapshotOperation(
+        PhotoEditState expected,
+        SavedEdit targetEdit,
+        string displayName,
+        bool preserveDormantHdr = true,
+        Func<bool>? isCurrent = null)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(targetEdit);
+        var key = expected.Identity.Path;
+        if (isCurrent?.Invoke() == false)
+            return new(key, AdjustmentStatus.Blocked, Error: Draft());
+        if (!expected.Identity.SameFile(targetEdit.Identity))
+            return new(key, AdjustmentStatus.Conflict, Error: new PhotoChangedException());
+        try
+        {
+            expected.Identity.RequireCurrent();
+            var before = knownRecords.TryGetValue(key, out var committed) && committed.Identity.SameFile(expected.Identity)
+                ? committed
+                : expected;
+            var effectiveTarget = targetEdit;
+            if (preserveDormantHdr &&
+                effectiveTarget.Settings.HDR?.Mode != HDRMode.Hdr &&
+                before.Edit?.Settings.HDR is { } dormantHdr)
+            {
+                effectiveTarget = effectiveTarget with
+                {
+                    Settings = effectiveTarget.Settings with { HDR = dormantHdr with { Mode = HDRMode.Sdr } }
+                };
+            }
+            if (SavedEdit.Same(before.Edit, effectiveTarget))
+            {
+                Remember(before);
+                return new(key, AdjustmentStatus.Unchanged, before);
+            }
+            var saved = store.SaveState(before.Identity, effectiveTarget, expectedCurrent: before);
+            var fields = effectiveTarget.Settings.HDR?.Mode == HDRMode.Hdr
+                ? AdjustmentFields.HDRTransferFields(effectiveTarget.Settings.HDR.CameraDevelopment != null)
+                : AdjustmentFields.All.ToHashSet();
+            var label = string.IsNullOrWhiteSpace(displayName) ? Path.GetFileName(key) : displayName;
+            Record(Guid.NewGuid(), AdjustmentHistoryAction.Preset, fields, label, before, saved);
+            return new(key, AdjustmentStatus.Applied, saved);
+        }
+        catch (Exception error) when (error is PhotoChangedException or AdjustmentOperationExpiredException)
+        {
+            return new(key, AdjustmentStatus.Conflict, Error: error);
+        }
+        catch (Exception error)
+        {
+            return new(key, AdjustmentStatus.Failed, Error: error);
+        }
+    }
     public AdjustmentOutcome CommitEdit(PhotoEditState before,SavedEdit edit,SavedEdit? defaultEdit=null,Func<bool>? isCurrent=null,
         bool clearMigrationReceipt=false)
     {

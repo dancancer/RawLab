@@ -138,17 +138,37 @@ final class BatchExportModel {
 
     func setFormat(_ format: BatchOutputFormat) {
         guard canChangeTargets else { return }
-        job.outputFormat = format
-        if format == .renderedDNG {
+        let resolved = (job.source.settings.isHDREditing && format == .tiff) ? .hdrJPEG : format
+        job.outputFormat = resolved
+        if resolved == .renderedDNG {
             job.outputSharpening = nil
+            job.exportColorSpace = nil
         }
-        job.targets = OutputNameAllocator.assignUniqueNames(job.targets, suffix: format.suffix)
+        if resolved != .tiff {
+            job.tiffCompression = nil
+        }
+        if !resolved.supportsExportColorSpace {
+            job.exportColorSpace = nil
+        }
+        job.targets = OutputNameAllocator.assignUniqueNames(job.targets, suffix: resolved.suffix)
         saveJournal()
     }
 
     func setOutputSharpening(_ level: OutputSharpening) {
         guard canChangeTargets, job.outputFormat != .renderedDNG else { return }
         job.outputSharpening = level == .off ? nil : level
+        saveJournal()
+    }
+
+    func setTiffCompression(_ compression: TiffCompression) {
+        guard canChangeTargets, job.outputFormat == .tiff else { return }
+        job.tiffCompression = compression == .deflate ? nil : compression
+        saveJournal()
+    }
+
+    func setExportColorSpace(_ colorSpace: ExportColorSpace) {
+        guard canChangeTargets, !job.source.settings.isHDREditing, job.outputFormat.supportsExportColorSpace else { return }
+        job.exportColorSpace = colorSpace == .sRGB ? nil : colorSpace
         saveJournal()
     }
 
@@ -249,7 +269,7 @@ final class BatchExportModel {
         defer { if !published { for url in owned { try? FileManager.default.removeItem(at:url) } } }
         for index in result.targets.indices {
             if isCancellationRequested { throw CancellationError() }
-            let prepared=try hdrPreparation.prepare(result.targets[index],ordinal:index,format:draft.outputFormat,longEdge:draft.longEdge,outputSharpening:draft.effectiveOutputSharpening)
+            let prepared=try hdrPreparation.prepare(result.targets[index],ordinal:index,format:draft.outputFormat,longEdge:draft.longEdge,outputSharpening:draft.effectiveOutputSharpening,tiffCompression:draft.effectiveTiffCompression,exportColorSpace:.sRGB)
             var frozen=prepared
             if let original=prepared.lookURL {
                 let folder=try BatchInputStore.directory(for:draft.id,root:journal.directory).deletingLastPathComponent()
@@ -279,6 +299,27 @@ final class BatchExportModel {
                 snapshot.source.lookURL.map({ FileManager.default.isReadableFile(atPath: $0.path) }) == true else {
             validationMessage = L10n.text("任务使用的外观文件不可用，请重新创建任务。")
             return false
+        }
+        if snapshot.settingsMode != .perTargetFrozen,
+           snapshot.source.settings.isHDREditing,
+           snapshot.outputFormat == .tiff {
+            validationMessage = L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。")
+            return false
+        }
+        if snapshot.settingsMode != .perTargetFrozen,
+           !snapshot.source.settings.isHDREditing,
+           snapshot.source.settings.processing.version == 4,
+           let inputProfile = snapshot.source.settings.inputProfile,
+           inputProfile.source == .dcpFile {
+            do {
+                _ = try CameraInputProfileLibrary.verifiedURL(for: inputProfile)
+            } catch CameraInputProfileLibrary.LookupError.hashMismatch {
+                validationMessage = L10n.text("相机输入配置文件内容已变更或校验失败，请重新导入。")
+                return false
+            } catch {
+                validationMessage = L10n.text("找不到已导入的相机输入配置文件，请重新导入。")
+                return false
+            }
         }
         isRunning = true; isStopping = false; validationMessage = nil
         cancellation.lock(); didCancel = false; cancellation.unlock()
@@ -326,10 +367,17 @@ final class BatchExportModel {
                     result = try BatchExportRunner.run(job: runSnapshot, journalStore: journalStore,
                         budget: budget,
                         render: { target, resolvedSettings in
+                            let itemFormat = target.frozen?.outputFormat ?? runSnapshot.outputFormat
+                            let itemSharpening = target.frozen?.effectiveOutputSharpening ?? runSnapshot.effectiveOutputSharpening
+                            let itemCompression = target.frozen?.effectiveTiffCompression ?? runSnapshot.effectiveTiffCompression
+                            let itemColorSpace: ExportColorSpace = (!resolvedSettings.isHDREditing && itemFormat.supportsExportColorSpace)
+                                ? (target.frozen?.effectiveExportColorSpace ?? runSnapshot.effectiveExportColorSpace) : .sRGB
                             return try self.renderDevelopPayload(target: target, settings: resolvedSettings,
                                                                  look: runSnapshot.look(for: target),
-                                                                 longEdge: runSnapshot.longEdge(for: target), format: runSnapshot.outputFormat,
-                                                                 outputSharpening: target.frozen?.effectiveOutputSharpening ?? runSnapshot.effectiveOutputSharpening)
+                                                                 longEdge: runSnapshot.longEdge(for: target), format: itemFormat,
+                                                                 outputSharpening: itemSharpening,
+                                                                 tiffCompression: itemCompression,
+                                                                 exportColorSpace: itemColorSpace)
                         },
                         write: { payload, name, target, checkpoint in
                             let data = try self.encodeRenderPayload(payload)
@@ -348,10 +396,17 @@ final class BatchExportModel {
                     result = try BatchExportRunner.run(job: runSnapshot, journalStore: journalStore,
                         budget: budget,
                         render: { target, resolvedSettings in
+                            let itemFormat = target.frozen?.outputFormat ?? runSnapshot.outputFormat
+                            let itemSharpening = target.frozen?.effectiveOutputSharpening ?? runSnapshot.effectiveOutputSharpening
+                            let itemCompression = target.frozen?.effectiveTiffCompression ?? runSnapshot.effectiveTiffCompression
+                            let itemColorSpace: ExportColorSpace = (!resolvedSettings.isHDREditing && itemFormat.supportsExportColorSpace)
+                                ? (target.frozen?.effectiveExportColorSpace ?? runSnapshot.effectiveExportColorSpace) : .sRGB
                             return try self.renderDevelopPayload(target: target, settings: resolvedSettings,
                                                                  look: runSnapshot.look(for: target),
-                                                                 longEdge: runSnapshot.longEdge(for: target), format: runSnapshot.outputFormat,
-                                                                 outputSharpening: target.frozen?.effectiveOutputSharpening ?? runSnapshot.effectiveOutputSharpening)
+                                                                 longEdge: runSnapshot.longEdge(for: target), format: itemFormat,
+                                                                 outputSharpening: itemSharpening,
+                                                                 tiffCompression: itemCompression,
+                                                                 exportColorSpace: itemColorSpace)
                         },
                         write: { payload, name, target, checkpoint in
                             let data = try self.encodeRenderPayload(payload)
@@ -522,7 +577,7 @@ final class BatchExportModel {
             let processor = Sony2FujiProcessor()
             if targetSettings.isHDREditing,let hdr=targetSettings.hdr {
                 let pair=try processor.processHDR(url:target.sourceURL,settings:hdr,previewLongEdge:1280,
-                    processing:targetSettings.processing,proRAWDecodeVersion:targetSettings.proRAWDecodeVersion)
+                    processing:targetSettings.processing,rawDetail:targetSettings.rawDetail,proRAWDecodeVersion:targetSettings.proRAWDecodeVersion)
                 let presentation=try HDRPresentation(pair)
                 return Preview(image:UIImage(cgImage:presentation.sdrImage),hdr:presentation)
             }

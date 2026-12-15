@@ -1,6 +1,9 @@
 #include "sony2fuji/raw_processor.h"
 #include "raw_processor_roi.h"
 #include "raw_demosaic_quality.h"
+#include "raw_processor_dual.h"
+#include "capture_sharpening.h"
+#include "dual_demosaic_weight.h"
 #include "raw_focal_length.h"
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/dcp_compiler.h"
@@ -78,7 +81,8 @@ constexpr unsigned kLegacySonyCrop = 1u << 31;
 
 bool validBayerDemosaic(BayerDemosaicMethod method) {
     return method == BayerDemosaicMethod::Legacy || method == BayerDemosaicMethod::VNG ||
-        method == BayerDemosaicMethod::DHT || method == BayerDemosaicMethod::AAHD;
+        method == BayerDemosaicMethod::DHT || method == BayerDemosaicMethod::AAHD ||
+        method == BayerDemosaicMethod::DualAAHDVNG;
 }
 
 ErrorCode decodeError(int ret) {
@@ -131,7 +135,10 @@ public:
         for (int y = 0; y < height_; ++y)
             std::copy_n(original_ + (size_t(y) + top_) * pitch_ + left_, width_, backup_.data() + size_t(y) * width_);
         for (int y = 0; y < height_; ++y) for (int x = 0; x < width_; ++x) {
-            const float black = source.black[source.pattern[(y % 2) * 2 + x % 2]];
+            const int ch = source.isXTrans()
+                ? int(source.xtransPattern[(y % 6) * 6 + (x % 6)])
+                : source.pattern[(y % 2) * 2 + (x % 2)];
+            const float black = source.black[ch];
             const float range = source.white - black;
             auto& pixel = original_[(size_t(y) + top_) * pitch_ + left_ + x];
             float value = std::clamp(replacement->normalizedMosaic[size_t(y) * width_ + x], 0.f, 1.f);
@@ -166,6 +173,265 @@ private:
     int left_ = 0, top_ = 0, width_ = 0, height_ = 0;
     std::vector<uint16_t> backup_;
 };
+
+thread_local detail::DualDemosaicTrace* tlsDualTrace = nullptr;
+
+// 一次 dcraw_process 的 v4 双去马赛克任务（RAWProcessor 填输入，插值回调填输出）。
+struct DualDemosaicRun {
+    // ROI 解码前的整幅参数预估：跑完 VNG、估计参数就返回，图像留着 VNG 结果（调用方丢弃）。
+    bool paramsOnly = false;
+    // params 已给定：同一照片、同一白平衡请求先前在整幅 VNG 结果上估计的参数。
+    bool haveParams = false;
+    // 解码覆盖整幅有效区域；只有整幅解码可以自己估计参数。
+    bool fullFrame = true;
+    dual_demosaic::NoiseParams params;
+    bool ran = false, estimated = false, blended = false;
+    dual_demosaic::BlendStats stats;
+};
+
+void copyPixels(uint16_t (*target)[4], const uint16_t (*source)[4], size_t pixels) {
+    CpuExecutor::parallelForRanges(pixels, size_t(1) << 18, [&](size_t first, size_t last) {
+        std::memcpy(target + first, source + first, (last - first) * sizeof(*source));
+    });
+}
+
+void swapPixels(uint16_t (*a)[4], uint16_t (*b)[4], size_t pixels) {
+    CpuExecutor::parallelForRanges(pixels, size_t(1) << 18, [&](size_t first, size_t last) {
+        uint16_t* left = a[0] + first * 4;
+        std::swap_ranges(left, left + (last - first) * 4, b[0] + first * 4);
+    });
+}
+
+// LibRaw 0.22 的 interpolate_bayer_cb 接管 dcraw_process 的 Bayer 插值；双去马赛克装在这里，不改 LibRaw 源码。
+// VNG、AAHD 仍是打过 RawLab 并行补丁的 LibRaw 实现；本类只负责保存插值前数据、跑两次插值、按权重混合。
+// 高光混合、色彩矩阵、镜头校正与捕获锐化都在之后对混合结果照常进行。
+class RawLabLibRaw final : public LibRaw {
+public:
+    // 只在这次 dcraw_process 期间装上；nullptr 恢复 LibRaw 自己的分派。
+    void setDualDemosaic(DualDemosaicRun* run) {
+        dual_ = run;
+        callbacks.interpolate_bayer_cb = run ? &RawLabLibRaw::interpolateBayer : nullptr;
+    }
+
+private:
+    static void interpolateBayer(void* context) {
+        auto* self = static_cast<RawLabLibRaw*>(static_cast<LibRaw*>(context));
+        // dcraw_process 只把 LibRaw 异常与 bad_alloc 当作可恢复的失败（释放图像并返回错误码），
+        // 其余异常在这里换成对应的 LibRaw 异常，取消后不会留下半混合的图像。
+        try {
+            self->dualInterpolate();
+        } catch (const ProcessingCancelled&) {
+            throw LIBRAW_EXCEPTION_CANCELLED_BY_CALLBACK;
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (const LibRaw_exceptions&) {
+            throw;
+        } catch (...) {
+            throw LIBRAW_EXCEPTION_DECODE_RAW;
+        }
+    }
+
+    void reportProgress(int step, int steps) {
+        if (callbacks.progress_cb &&
+            callbacks.progress_cb(callbacks.progresscb_data, LIBRAW_PROGRESS_INTERPOLATE, step, steps) != 0)
+            throw LIBRAW_EXCEPTION_CANCELLED_BY_CALLBACK;
+    }
+
+    void dualInterpolate() {
+        auto& run = *dual_;
+        const auto& idata = imgdata.idata;
+        // 与 dcraw_process 给 user_qual 12 的分派一致：多于三色或排列异常的 Bayer 在那里走 VNG，这里也一样。
+        int realColors = idata.colors, badBayer = 0;
+        for (int r = 0; r < 4; ++r)
+            for (int c = 0; c < 8; ++c) {
+                realColors = std::max(COLOR(r, c) + 1, realColors);
+                badBayer += FC(r, c) == FC(r + 1, c);
+                badBayer += FC(r, c) == FC(r, c + 1);
+            }
+        if (idata.colors > 3 || realColors > 3 || badBayer) {
+            vng_interpolate();
+            return;
+        }
+        run.ran = true;
+        const int width = imgdata.sizes.width, height = imgdata.sizes.height;
+        const size_t pixels = size_t(width) * size_t(height);
+        // 权重用的亮度与 process() 相同的单位：rgb_cam × 1/(65535·绿通道白平衡)。
+        dual_demosaic::CameraView view;
+        view.width = width;
+        view.height = height;
+        const float green = imgdata.color.pre_mul[1];
+        const bool validUnits = std::isfinite(green) && green > 0;
+        for (int d = 0; d < 3; ++d)
+            for (int c = 0; c < 3; ++c)
+                view.toRgb[d][c] = validUnits ? imgdata.color.rgb_cam[d][c] / (65535.f * green) : 0.f;
+        auto* trace = tlsDualTrace;
+        const auto phase = [&](detail::DualDemosaicTrace::Phase step) {
+            if (trace && trace->beforePhase) trace->beforePhase(step);
+        };
+        detail::DualDemosaicTrace::Decode record;
+        if (trace) {
+            const auto& crop = imgdata.params.cropbox;
+            const bool cropped = (~crop[2]) && (~crop[3]);
+            record.left = cropped ? int(crop[0]) : 0;
+            record.top = cropped ? int(crop[1]) : 0;
+            record.width = width;
+            record.height = height;
+            record.fullFrame = run.fullFrame;
+            record.paramsOnly = run.paramsOnly;
+        }
+        const auto estimate = [&]() {
+            run.params = validUnits ? dual_demosaic::estimateNoiseParams(view) : dual_demosaic::NoiseParams{};
+            run.estimated = true;
+        };
+
+        if (run.paramsOnly) {
+            phase(detail::DualDemosaicTrace::Phase::Vng);
+            vng_interpolate();
+            view.pixels = imgdata.image;
+            estimate();
+            if (trace) {
+                record.estimated = true;
+                record.params = run.params;
+                trace->decodes.push_back(std::move(record));
+            }
+            return;
+        }
+        // 额外内存：一份插值前图像（8 字节/像素），之后存 VNG 结果；混合只多用一个条带的浮点平面。
+        std::unique_ptr<uint16_t[][4]> other(new uint16_t[pixels][4]);
+        copyPixels(other.get(), imgdata.image, pixels);
+        phase(detail::DualDemosaicTrace::Phase::Vng);
+        vng_interpolate();
+        view.pixels = imgdata.image;
+        if (!run.haveParams) {
+            // ROI 窗口不能自己估计：整幅参数必须由调用方先求好（applyCameraAIHighlightProtectionROI 的预估）。
+            if (!run.fullFrame) throw LIBRAW_EXCEPTION_DECODE_RAW;
+            estimate();
+        }
+        swapPixels(imgdata.image, other.get(), pixels);
+        phase(detail::DualDemosaicTrace::Phase::Aahd);
+        aahd_interpolate();
+        view.pixels = other.get();
+        phase(detail::DualDemosaicTrace::Phase::Blend);
+        dual_demosaic::WeightRowSink sink;
+        if (trace && trace->keepPixels) {
+            record.weights.resize(pixels);
+            sink = [&](int y, const float* weights) {
+                std::copy(weights, weights + width, record.weights.begin() + ptrdiff_t(size_t(y) * size_t(width)));
+            };
+        }
+        dual_demosaic::blend(view, imgdata.image, run.params, dual_demosaic::kDefaultBandRows,
+            [this](int band, int bands) { reportProgress(band, bands); }, &run.stats, sink);
+        run.blended = true;
+        if (trace) {
+            record.estimated = run.estimated;
+            record.blended = true;
+            record.params = run.params;
+            if (trace->keepPixels) {
+                record.camera.resize(pixels * 3);
+                for (size_t i = 0; i < pixels; ++i)
+                    for (int c = 0; c < 3; ++c) record.camera[i * 3 + size_t(c)] = imgdata.image[i][c];
+            }
+            trace->decodes.push_back(std::move(record));
+        }
+    }
+
+    DualDemosaicRun* dual_ = nullptr;
+};
+
+class DualDemosaicScope {
+public:
+    DualDemosaicScope(RawLabLibRaw& raw, DualDemosaicRun* run) : raw_(raw) { raw_.setDualDemosaic(run); }
+    ~DualDemosaicScope() { raw_.setDualDemosaic(nullptr); }
+    DualDemosaicScope(const DualDemosaicScope&) = delete;
+    DualDemosaicScope& operator=(const DualDemosaicScope&) = delete;
+
+private:
+    RawLabLibRaw& raw_;
+};
+
+// 双去马赛克噪声参数的缓存键：同一照片里决定插值前数据的 dcraw 请求（白平衡方式、手动倍率、FBDD 档位）。
+struct DualNoiseKey {
+    int cameraWb = 0, autoWb = 0, fbdd = 0;
+    std::array<float, 4> userMul{};
+    bool operator==(const DualNoiseKey& other) const {
+        return cameraWb == other.cameraWb && autoWb == other.autoWb && fbdd == other.fbdd &&
+            std::memcmp(userMul.data(), other.userMul.data(), sizeof(userMul)) == 0;
+    }
+};
+
+// 捕获锐化的过曝保护按传感器真实饱和判定：rawdata 中未减黑电平、未乘白平衡的 CFA 样本
+// 达到 maximum − 0.5% ×（maximum − 该样本的黑电平）即视为饱和。maximum 是 LibRaw 映射到满幅的白电平
+// rawdata.color.maximum（adjust_maximum_thr = 0，不按数据下调）。CFA 只有这一个白电平：DNG 的 WhiteLevel 已并入
+// maximum，各通道的 dng_whitelevel 只用于 LinearRaw；linear_max 是“高光线性上限”（Sony 为 15360；Nikon 由 LibRaw
+// 按 maximum/1.07 估出），不是饱和点。0.5% 的余量覆盖饱和样本落在 maximum 之下的格式：索尼有损压缩 ARW 把
+// 饱和解成曲线码 16372（14 位、黑电平 512 时阈值约 16304）；饱和点比余量更低的机型不在此列（本地样本 Canon R7
+// ISO 100 红通道停在 16283），留给按文件检测饱和平台的后续工作。黑电平与 LibRaw 减黑时一致：black + cblack[颜色]
+// + cblack[6 + (row % cblack[4]) * cblack[5] + col % cblack[5]]（有图案时），颜色按 unpack 时的 CFA 排列
+// （rawdata.iparams；dcraw_process 之后 idata.filters 已被改写）。
+// 像素与原始样本按 raw2image 的映射对应：(row + top_margin, col + left_margin)。一个像素的 3×3 邻域内
+// 任一样本饱和就记为过曝：Bayer 与 X-Trans 的任意 3×3 窗口都包含三种颜色，去马赛克重建该像素至少用到这些样本；
+// 之后在锐化阶段再外扩 3 像素。亮但未饱和的颜色（LibRaw 高光混合门槛以上）照常锐化。
+class SensorSaturation {
+public:
+    explicit SensorSaturation(const libraw_data_t& data)
+        : color_(data.rawdata.color), cfa_(data.rawdata.iparams), white_(data.rawdata.color.maximum),
+          patternRows_(color_.cblack[4]), patternCols_(color_.cblack[5]) {
+        if (!patternRows_ || !patternCols_) patternRows_ = patternCols_ = 0;
+        if (uint64_t(patternRows_) * patternCols_ > LIBRAW_CBLACK_SIZE - 6) return;
+        int64_t minBlack = *std::min_element(color_.cblack, color_.cblack + 4);
+        if (patternRows_)
+            minBlack += *std::min_element(color_.cblack + 6, color_.cblack + 6 + patternRows_ * patternCols_);
+        minBlack += color_.black;
+        valid_ = white_ > 0 && (cfa_.filters > 1000 || cfa_.filters == 9);
+        // 黑电平最低时阈值最低：低于它的样本直接跳过。
+        lowest_ = (199 * white_ + minBlack + 199) / 200;
+    }
+    bool valid() const { return valid_; }
+    // sample ≥ maximum − (maximum − black) / 200，整数比较避免舍入。
+    bool operator()(uint16_t sample, int row, int col) const {
+        if (sample < lowest_) return false;
+        const int color = cfa_.filters == 9 ? cfa_.xtrans[row % 6][col % 6]
+                                            : int(cfa_.filters >> ((((row << 1) & 14) | (col & 1)) << 1) & 3);
+        int64_t black = int64_t(color_.black) + color_.cblack[color];
+        if (patternRows_) black += color_.cblack[6 + (row % patternRows_) * patternCols_ + col % patternCols_];
+        return 200 * int64_t(sample) + white_ - black >= 200 * white_;
+    }
+private:
+    const libraw_colordata_t& color_;
+    const libraw_iparams_t& cfa_;
+    int64_t white_;
+    unsigned patternRows_, patternCols_;
+    int64_t lowest_ = 0;
+    bool valid_ = false;
+};
+
+bool buildSensorClipMask(const libraw_data_t& data, int width, int height, CaptureClipMask& mask) {
+    const auto& sizes = data.sizes;
+    const uint16_t* raw = data.rawdata.raw_image;
+    const SensorSaturation saturated(data);
+    if (!raw || !saturated.valid() || width <= 0 || height <= 0 || sizes.raw_pitch % sizeof(uint16_t) ||
+        sizes.raw_pitch / sizeof(uint16_t) < sizes.raw_width ||
+        uint64_t(sizes.left_margin) + uint64_t(width) > sizes.raw_width ||
+        uint64_t(sizes.top_margin) + uint64_t(height) > sizes.raw_height)
+        return false;
+    const size_t pitch = sizes.raw_pitch / sizeof(uint16_t);
+    mask.reset(width, height);
+    auto* target = &mask;
+    CpuExecutor::parallelForRanges(size_t(height), 16, [&](size_t first, size_t last) {
+        for (size_t y = first; y < last; ++y) {
+            for (int dy = -1; dy <= 1; ++dy) {
+                const long row = long(y) + dy;
+                if (row < 0 || row >= height) continue;
+                const uint16_t* samples = raw + (size_t(row) + sizes.top_margin) * pitch + sizes.left_margin;
+                for (int x = 0; x < width; ++x) {
+                    if (!saturated(samples[x], int(row), x)) continue;
+                    for (int xx = std::max(0, x - 1); xx <= std::min(width - 1, x + 1); ++xx) target->set(xx, int(y));
+                }
+            }
+        }
+    });
+    return true;
+}
 
 LensMetadata lensMetadata(const LibRaw& processor, bool sdkStage3 = false) {
     const auto& data = processor.imgdata;
@@ -237,7 +503,7 @@ void configureLibRawConcurrency() {
 
 class RAWProcessor::Impl {
 public:
-    explicit Impl(bool legacySonyCrop) : rawProcessor_(std::make_unique<LibRaw>()) {
+    explicit Impl(bool legacySonyCrop) : rawProcessor_(std::make_unique<RawLabLibRaw>()) {
         configureLibRawConcurrency();
         if (legacySonyCrop) rawProcessor_->imgdata.rawparams.options |= kLegacySonyCrop;
     }
@@ -305,16 +571,31 @@ public:
         return ErrorCode::Success;
     }
 
-    bool supportsHDRCameraProfile(const HDRCameraProfile& profile) const {
-        if (!cameraHDRInspected_) return false;
-        const auto& data = rawProcessor_->imgdata;
+    struct ProfileCompatibilitySnapshot {
+        bool valid = false;
+        CameraInputProfileError sourceError = CameraInputProfileError::UnsupportedSource;
+        std::string canonicalModel;
+    };
+
+    static ProfileCompatibilitySnapshot buildProfileCompatibilitySnapshot(const libraw_data_t& data) {
+        ProfileCompatibilitySnapshot snap;
+        snap.valid = true;
+        if (data.idata.colors != 3 || data.idata.filters == 0 || data.idata.is_foveon) {
+            snap.sourceError = CameraInputProfileError::UnsupportedSource;
+            return snap;
+        }
         if (data.idata.dng_version) {
             // LibRaw exposes two individual calibrations. DNG 1.6 can carry a third.
-            if (data.idata.dng_version >= 0x01060000) return false;
+            if (data.idata.dng_version >= 0x01060000) {
+                snap.sourceError = CameraInputProfileError::DngVersionTooNew;
+                return snap;
+            }
             const auto& levels = data.color.dng_levels;
             // LibRaw copies these values from the IFD without its parsedfields bits.
-            if (!std::all_of(levels.analogbalance, levels.analogbalance + 3, [](float value) { return value == 1; }))
-                return false;
+            if (!std::all_of(levels.analogbalance, levels.analogbalance + 3, [](float value) { return value == 1; })) {
+                snap.sourceError = CameraInputProfileError::NonIdentityDngCalibration;
+                return snap;
+            }
             for (const auto& color : data.color.dng_color) {
                 bool empty = true, identity = true;
                 for (int row = 0; row < 3; ++row) for (int col = 0; col < 3; ++col) {
@@ -322,14 +603,59 @@ public:
                     empty &= coefficient == 0;
                     identity &= coefficient == (row == col ? 1 : 0);
                 }
-                if (!empty && !identity) return false;
+                if (!empty && !identity) {
+                    snap.sourceError = CameraInputProfileError::NonIdentityDngCalibration;
+                    return snap;
+                }
             }
         }
-        const std::string model = data.idata.dng_version ? data.color.UniqueCameraModel
+        snap.sourceError = CameraInputProfileError::None;
+        snap.canonicalModel = data.idata.dng_version ? data.color.UniqueCameraModel
             : std::string(data.idata.normalized_make) + ' ' + data.idata.normalized_model;
-        const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; };
-        return std::equal(model.begin(), model.end(), profile.cameraModel.begin(), profile.cameraModel.end(),
-                          [&](char a, char b) { return lower(a) == lower(b); });
+        return snap;
+    }
+
+    static bool checkCameraProfileCompatibility(
+        const ProfileCompatibilitySnapshot& snap,
+        std::string_view profileModel,
+        CameraInputProfileError& reason
+    ) {
+        if (!snap.valid) {
+            reason = CameraInputProfileError::UnsupportedSource;
+            return false;
+        }
+        if (snap.sourceError != CameraInputProfileError::None) {
+            reason = snap.sourceError;
+            return false;
+        }
+        if (!cameraProfileMatchesModel(snap.canonicalModel, profileModel)) {
+            reason = CameraInputProfileError::CameraModelMismatch;
+            return false;
+        }
+        reason = CameraInputProfileError::None;
+        return true;
+    }
+
+    bool supportsHDRCameraProfile(const HDRCameraProfile& profile) const {
+        if (!cameraHDRInspected_) return false;
+        CameraInputProfileError unused = CameraInputProfileError::None;
+        return checkCameraProfileCompatibility(profileSourceSnapshot_, profile.cameraModel, unused);
+    }
+
+    bool supportsCameraInputProfile(
+        const CameraInputProfile& profile,
+        CameraInputProfileError* reason
+    ) const {
+        CameraInputProfileError localReason = CameraInputProfileError::None;
+        if (!sourceReady_ || sdkStage3_ || profile.calibrations.empty()) {
+            localReason = CameraInputProfileError::UnsupportedSource;
+            if (reason) *reason = localReason;
+            return false;
+        }
+        const bool ok = checkCameraProfileCompatibility(
+            profileSourceSnapshot_, profile.uniqueCameraModel, localReason);
+        if (reason) *reason = localReason;
+        return ok;
     }
 
     ErrorCode unpackInspectedCameraHDR() {
@@ -348,6 +674,12 @@ public:
     ErrorCode process(const RAWProcessOptions& options, ImageData& output) {
         RawCancellationScope cancellationScope(*rawProcessor_);
         output = {};
+        lastCaptureSharpening_ = {};
+        lastCaptureSharpening_.requested = options.captureSharpening;
+        lastDualDemosaic_ = {};
+        lastDualDemosaic_.requested = options.bayerDemosaic == BayerDemosaicMethod::DualAAHDVNG;
+        lastInputProfile_ = {};
+        lastInputProfile_.requested = options.inputProfile != nullptr;
         if (filepath_.empty() || !sourceReady_) return ErrorCode::FileNotFound;
         if (options.rawNoiseReduction < 0 || options.rawNoiseReduction > 2 ||
             (options.rawNoiseReduction > 0 && !supportsNoiseReduction()))
@@ -361,9 +693,15 @@ public:
         const auto* cameraProfile = options.hdrCameraProfile;
         if (cameraProfile && (!options.outputLinear || !supportsHDRCameraProfile(*cameraProfile)))
             return ErrorCode::InvalidFormat;
+        const auto* inputProfile = options.inputProfile;
+        if (inputProfile) {
+            if (cameraProfile || options.processingVersion < 4 || !supportsCameraInputProfile(*inputProfile, nullptr))
+                return ErrorCode::InvalidFormat;
+        }
         displayReferred_ = false;
         lastError_.clear();
         const bool x3fSignature = options.x3fMode == X3fMode::Normal && hasX3fSignature(filepath_);
+        if (inputProfile && x3fSignature) return ErrorCode::InvalidFormat;
         if (options.x3fMode == X3fMode::Normal && !x3fSignature &&
             (rawProcessor_->imgdata.idata.is_foveon || hasX3fExtension(filepath_))) {
             lastError_ = "The X3F source does not contain a valid FOVb header";
@@ -387,20 +725,33 @@ public:
         const bool autoWB = options.useAutoWhiteBalance && !customWB;
         float multipliers[4];
         std::copy_n(options.customWhiteBalance, 4, multipliers);
-        if (options.useTemperatureWhiteBalance &&
-            (!whiteBalance_ || !whiteBalance_->multipliers(options.temperature, options.tint, multipliers,
-                cameraProfile ? &cameraProfile->xyzToCamera : nullptr)))
-            return ErrorCode::InvalidFormat;
+        if (options.useTemperatureWhiteBalance) {
+            if (inputProfile) {
+                if (!computeInputProfileWhiteBalance(*inputProfile, options.temperature, options.tint, multipliers))
+                    return ErrorCode::InvalidFormat;
+            } else if (!whiteBalance_ || !whiteBalance_->multipliers(options.temperature, options.tint, multipliers,
+                cameraProfile ? &cameraProfile->xyzToCamera : nullptr)) {
+                return ErrorCode::InvalidFormat;
+            }
+        }
         const auto* replacement = options.bayerOverride;
-        if (replacement && (!bayerMetadataReady_ || options.halfSize || options.rawNoiseReduction != 0 || autoWB ||
+        const bool overrideMetadataReady = bayerMetadataReady_ || cfaMetadataReady_;
+        const auto& overrideMetadata = bayerMetadataReady_ ? bayerMetadata_ : cfaMetadata_;
+        if (replacement && (!overrideMetadataReady || options.halfSize || options.rawNoiseReduction != 0 || autoWB ||
             !std::isfinite(replacement->blend) || replacement->blend < 0.0f || replacement->blend > 1.0f ||
-            replacement->width != bayerMetadata_.width || replacement->height != bayerMetadata_.height ||
-            replacement->normalizedMosaic.size() != size_t(bayerMetadata_.width) * bayerMetadata_.height ||
+            replacement->width != overrideMetadata.width || replacement->height != overrideMetadata.height ||
+            replacement->normalizedMosaic.size() != size_t(overrideMetadata.width) * overrideMetadata.height ||
             (!replacement->cameraCorrection.empty() && replacement->cameraCorrection.size() != replacement->normalizedMosaic.size()) ||
             !std::all_of(replacement->normalizedMosaic.begin(), replacement->normalizedMosaic.end(), [](float x) { return std::isfinite(x); }) ||
             !std::all_of(replacement->cameraCorrection.begin(), replacement->cameraCorrection.end(), [](const RGB& p) {
                 return std::isfinite(p.r) && std::isfinite(p.g) && std::isfinite(p.b);
             }))) return ErrorCode::InvalidFormat;
+
+        // 捕获锐化（v4）：有 AI Bayer 替换（任何强度，包括 0）时 AI 输出就是细节阶段，不锐化；半尺寸代理只在
+        // 白平衡拖动期间存在，松手后的整幅解码会锐化。LibRaw 只在没有 FBDD 降噪时真正走半尺寸，判定与之相同。
+        const bool effectiveHalfSize = options.halfSize && options.rawNoiseReduction == 0;
+        const bool sharpenSource = options.captureSharpening && !effectiveHalfSize && !replacement &&
+            detail::captureSharpeningSource(bayerSource_, xTransSource_, fujiRotate_);
 
         int width = 0, height = 0, channels = 0;
         float green = 0.0f;
@@ -413,6 +764,13 @@ public:
             LibRaw* raw;
             ~ImageGuard() { raw->free_image(); }
         } imageGuard{rawProcessor_.get()};
+        reportDualDemosaic();
+        // 非方形像素会在 LibRaw 末尾被拉伸，图像与原始样本不再一一对应，按范围外处理。
+        CaptureClipMask clipMask;
+        const bool sharpen = sharpenSource && channels == 3 &&
+            width == rawProcessor_->imgdata.sizes.iwidth && height == rawProcessor_->imgdata.sizes.iheight &&
+            buildSensorClipMask(rawProcessor_->imgdata, width, height, clipMask);
+        lastCaptureSharpening_.eligible = sharpen;
         auto& data = rawProcessor_->imgdata;
         const float scale = 1.0f / (65535.0f * green);
         lastDemosaicMatrixValid_ = (channels == 3);
@@ -432,12 +790,38 @@ public:
 
         float profileMatrix[3][4]{};
         const float (*cameraMatrix)[4] = data.color.rgb_cam;
+        std::optional<ResolvedInputTransform> resolvedInput;
         if (cameraProfile) {
             for (int row = 0; row < 3; ++row)
                 std::copy(cameraProfile->balancedToSrgb[row].begin(), cameraProfile->balancedToSrgb[row].end(), profileMatrix[row]);
             cameraMatrix = profileMatrix;
+        } else if (inputProfile) {
+            if (channels != 3 || !std::isfinite(data.color.pre_mul[0]) || !std::isfinite(data.color.pre_mul[2]) ||
+                data.color.pre_mul[0] <= 0.0f || data.color.pre_mul[2] <= 0.0f) {
+                return ErrorCode::InvalidFormat;
+            }
+            const std::array<double, 3> cameraNeutral{
+                static_cast<double>(green) / static_cast<double>(data.color.pre_mul[0]),
+                1.0,
+                static_cast<double>(green) / static_cast<double>(data.color.pre_mul[2])};
+            resolvedInput = resolveInputTransform(*inputProfile, cameraNeutral, options.inputProfileOptions);
+            if (!resolvedInput) return ErrorCode::InvalidFormat;
+            for (int row = 0; row < 3; ++row) {
+                for (int col = 0; col < 3; ++col) {
+                    profileMatrix[row][col] = static_cast<float>(resolvedInput->cameraBalancedToLinearSrgb[row * 3 + col]);
+                }
+            }
+            cameraMatrix = profileMatrix;
+            lastInputProfile_.applied = true;
+            lastInputProfile_.usedForwardMatrix = resolvedInput->usedForwardMatrix;
+            lastInputProfile_.appliedHueSatMap = !resolvedInput->hueSatMap.entries.empty();
+            lastInputProfile_.appliedLookTable = !resolvedInput->lookTable.entries.empty();
+            lastInputProfile_.appliedToneCurve = resolvedInput->applyToneCurve;
+            lastInputProfile_.resolvedTemperatureK = resolvedInput->temperatureK;
+            lastInputProfile_.weight1 = resolvedInput->weight1;
         }
-        snapshotLastAppliedColor(data, channels, green, cameraProfile != nullptr || replacement != nullptr);
+        snapshotLastAppliedColor(data, channels, green,
+            cameraProfile != nullptr || resolvedInput.has_value() || replacement != nullptr);
         LensCorrectionTransform correction(options.lensDatabase, lensMetadata(*rawProcessor_, sdkStage3_),
             options.lensCorrection, width, height, channels);
         lensReport_ = correction.report();
@@ -447,6 +831,21 @@ public:
         // User EV remains relative to a fixed per-file baseline, before the LUT.
         const float gain=std::exp2(baselineExposureEV_+options.exposure)*options.brightness;
         if (!std::isfinite(gain) || gain<=0) return ErrorCode::InvalidFormat;
+        // 曝光锚点已在未锐化的数据上测得，开关不影响预览曝光；锐化在镜头几何与矩阵采样之前、传感器坐标上进行。
+        if (sharpen) {
+            float cameraToRgb[3][4]{};
+            for (int dst = 0; dst < 3; ++dst)
+                for (int c = 0; c < 3; ++c) cameraToRgb[dst][c] = cameraMatrix[dst][c] * scale;
+            CaptureSharpeningStats stats;
+            const ErrorCode sharpened = applyCaptureSharpening(data.image, width, height, channels, cameraToRgb,
+                &clipMask, CaptureSharpeningParams{}, &stats);
+            if (sharpened != ErrorCode::Success) return sharpened;
+            lastCaptureSharpening_.applied = stats.applied;
+            lastCaptureSharpening_.noiseTiles = stats.noiseTiles;
+            lastCaptureSharpening_.clippedPixels = stats.clippedPixels;
+            lastCaptureSharpening_.meanMask = stats.meanMask;
+            clipMask = {};
+        }
 
         const int flip = data.sizes.flip;
         output.width = (flip & 4) ? height : width;
@@ -456,11 +855,14 @@ public:
             (options.outputAces ? ColorSpace::ACES2065_1 : ColorSpace::sRGB);
         const auto matrix = ColorConverter::getConversionMatrix(ColorSpace::sRGB, target);
         outputSpace_ = options.outputLinear ? target : ColorSpace::sRGB;
+        const bool useNonLinearInput = resolvedInput.has_value() && resolvedInput->hasNonLinearStages();
+        std::atomic<uint64_t> outOfProPhotoTotal{0};
         parallelRowRanges(output.height, output.width, [&](int firstRow, int lastRow) {
             std::vector<float> coordinates;
             if (correction.hasGeometry()) {
                 coordinates.resize(static_cast<size_t>(output.width)*6);
             }
+            uint64_t localOutOfProPhoto = 0;
             for (int y = firstRow; y < lastRow; ++y) {
                 if (correction.hasGeometry()) {
                     if (flip & 4) correction.map((flip & 1) ? width-1-y : y, 0, 1, height, coordinates.data());
@@ -472,8 +874,16 @@ public:
                     if (flip & 2) row=height-1-row;
                     if (flip & 1) col=width-1-col;
                     const int mappedIndex = (flip & 4) ? row : col;
-                    auto rgb=sampleProcessedRGB(data, width, height, channels, cameraMatrix, scale,
-                        correction, replacement, row, col, coordinates.empty() ? nullptr : coordinates.data()+mappedIndex*6);
+                    const float* coordPtr = coordinates.empty() ? nullptr : coordinates.data() + mappedIndex * 6;
+                    RGB rgb{};
+                    if (useNonLinearInput) {
+                        const RGB balancedCam = sampleBalancedCameraRGB(data, width, height, channels, scale,
+                            correction, replacement, row, col, coordPtr);
+                        rgb = resolvedInput->applyPixel(balancedCam, &localOutOfProPhoto);
+                    } else {
+                        rgb = sampleProcessedRGB(data, width, height, channels, cameraMatrix, scale,
+                            correction, replacement, row, col, coordPtr);
+                    }
                     rgb=RGB(rgb.r*gain,rgb.g*gain,rgb.b*gain);
                     RGB pixel = ColorConverter::applyMatrix(rgb,matrix);
                     if (!options.outputLinear) {
@@ -487,7 +897,11 @@ public:
                     output.at(x,y)=pixel;
                 }
             }
+            if (localOutOfProPhoto > 0) {
+                outOfProPhotoTotal.fetch_add(localOutOfProPhoto, std::memory_order_relaxed);
+            }
         });
+        lastInputProfile_.outOfProPhotoPixels = outOfProPhotoTotal.load(std::memory_order_relaxed);
         return ErrorCode::Success;
     }
 
@@ -525,10 +939,31 @@ public:
         } imageGuard{rawProcessor_.get()};
         const auto& data = rawProcessor_->imgdata;
         const float scale = 1.0f / (65535.0f * green);
+        float profileMatrix[3][4]{};
+        const float (*cameraMatrix)[4] = data.color.rgb_cam;
+        if (options.inputProfile) {
+            if (options.processingVersion < 4 || !supportsCameraInputProfile(*options.inputProfile, nullptr) ||
+                channels != 3 || !std::isfinite(data.color.pre_mul[0]) || !std::isfinite(data.color.pre_mul[2]) ||
+                data.color.pre_mul[0] <= 0.0f || data.color.pre_mul[2] <= 0.0f) {
+                return ErrorCode::InvalidFormat;
+            }
+            const std::array<double, 3> cameraNeutral{
+                static_cast<double>(green) / static_cast<double>(data.color.pre_mul[0]),
+                1.0,
+                static_cast<double>(green) / static_cast<double>(data.color.pre_mul[2])};
+            const auto resolved = resolveInputTransform(*options.inputProfile, cameraNeutral, options.inputProfileOptions);
+            if (!resolved) return ErrorCode::InvalidFormat;
+            for (int row = 0; row < 3; ++row) {
+                for (int col = 0; col < 3; ++col) {
+                    profileMatrix[row][col] = static_cast<float>(resolved->cameraBalancedToLinearSrgb[row * 3 + col]);
+                }
+            }
+            cameraMatrix = profileMatrix;
+        }
         LensCorrectionTransform correction(options.lensDatabase, lensMetadata(*rawProcessor_, sdkStage3_),
             options.lensCorrection, width, height, channels);
         float previewEV = 0.0f;
-        outBaselineEV = measureBaselineEV(width, height, channels, data.color.rgb_cam, scale,
+        outBaselineEV = measureBaselineEV(width, height, channels, cameraMatrix, scale,
             correction, nullptr, options, &previewEV);
         return ErrorCode::Success;
     }
@@ -563,6 +998,40 @@ public:
     bool getBayerMetadata(RAWBayerSource& output) const {
         output = sourceReady_ && bayerMetadataReady_ ? bayerMetadata_ : RAWBayerSource{};
         return sourceReady_ && bayerMetadataReady_;
+    }
+
+    ErrorCode readCfaSource(const RAWProcessOptions& options, RAWBayerSource& output) {
+        if (bayerMetadataReady_) return readBayerSource(options, output);
+        output = {};
+        if (!sourceReady_ || !cfaMetadataReady_ || options.useAutoWhiteBalance ||
+            !rawProcessor_->imgdata.rawdata.raw_image) return ErrorCode::InvalidFormat;
+        output = cfaMetadata_;
+        if (options.useTemperatureWhiteBalance) {
+            if (!whiteBalance_ || !whiteBalance_->multipliers(options.temperature, options.tint, output.whiteBalance.data())) {
+                output = {}; return ErrorCode::InvalidFormat;
+            }
+        } else if (options.useCustomWhiteBalance) {
+            std::copy_n(options.customWhiteBalance, 4, output.whiteBalance.begin());
+        } else if (!options.useCameraWhiteBalance) {
+            output.whiteBalance = cfaDaylightWB_;
+        }
+        if (output.whiteBalance[3] == 0) output.whiteBalance[3] = output.whiteBalance[1];
+        if (!std::all_of(output.whiteBalance.begin(), output.whiteBalance.end(), [](float x) { return std::isfinite(x) && x > 0; })) {
+            output = {}; return ErrorCode::InvalidFormat;
+        }
+        output.pixels.resize(size_t(output.width) * output.height);
+        const auto& data = rawProcessor_->imgdata;
+        const size_t pitch = data.sizes.raw_pitch / sizeof(uint16_t);
+        for (int y = 0; y < output.height; ++y)
+            std::copy_n(data.rawdata.raw_image + (size_t(y) + data.sizes.top_margin) * pitch + data.sizes.left_margin,
+                        output.width, output.pixels.data() + size_t(y) * output.width);
+        return ErrorCode::Success;
+    }
+
+    bool getCfaMetadata(RAWBayerSource& output) const {
+        if (sourceReady_ && bayerMetadataReady_) { output = bayerMetadata_; return true; }
+        output = sourceReady_ && cfaMetadataReady_ ? cfaMetadata_ : RAWBayerSource{};
+        return sourceReady_ && cfaMetadataReady_;
     }
 
     int getWidth() const {
@@ -631,9 +1100,20 @@ public:
     }
 
     bool supportsNoiseReduction() const { return sourceReady_ && bayerSource_; }
+    RawCfaKind getCfaKind() const { return sourceReady_ ? cfaKind_ : RawCfaKind::Unknown; }
+    bool supportsCaptureSharpeningSource() const { return sourceReady_ && supportsCaptureSharpeningSource_; }
+    bool supportsCameraHDRCaptureSharpening() const {
+        return cameraHDRInspected_ && !sdkStage3_ &&
+            detail::captureSharpeningSource(bayerSource_, xTransSource_, fujiRotate_) &&
+            rawProcessor_ && !rawProcessor_->is_floating_point();
+    }
+    bool supportsDualDemosaicSource() const { return sourceReady_ && supportsDualDemosaicSource_; }
     bool isDisplayReferred() const { return displayReferred_; }
     const std::string& getLastError() const { return lastError_; }
     LensCorrectionReport getLensCorrectionReport() const { return lensReport_; }
+    RAWCaptureSharpeningReport getCaptureSharpeningReport() const { return lastCaptureSharpening_; }
+    RAWDualDemosaicReport getDualDemosaicReport() const { return lastDualDemosaic_; }
+    RAWInputProfileReport getInputProfileReport() const { return lastInputProfile_; }
 
     bool getCameraColorMatrix(float matrix[3][3]) const {
         if (!cameraColorMatrixValid_) return false;
@@ -945,10 +1425,8 @@ public:
         outStats.ranReference = true;
         outStats.roiPixels = totalRoiPixels;
 
-        for (const auto& roi : pixelRois) {
-            if (admitBytes) {
-                admitBytes(uint64_t(roi.roiW) * uint64_t(roi.roiH) * 16);
-            }
+        // 一个窗口的 dcraw 参数；双去马赛克的整幅参数预估用同一组参数、整幅裁切框。
+        const auto configure = [&](const PixelROI& roi) -> ErrorCode {
             if (roi.fullFrame) {
                 params.cropbox[0] = 0;
                 params.cropbox[1] = 0;
@@ -992,15 +1470,59 @@ public:
             } else {
                 std::fill_n(params.user_mul, 4, 0.0f);
             }
-
+            return ErrorCode::Success;
+        };
+        const auto decode = [&](DualDemosaicRun* dualRun) -> ErrorCode {
+            DualDemosaicScope dualScope(*rawProcessor_, dualRun);
             const int processed = rawProcessor_->dcraw_process();
-            if (processed != LIBRAW_SUCCESS) {
-                invalidateState();
-                if (processed == LIBRAW_CANCELLED_BY_CALLBACK) throw ProcessingCancelled();
-                if (processed == LIBRAW_UNSUFFICIENT_MEMORY || processed == LIBRAW_MEMPOOL_OVERFLOW)
-                    return ErrorCode::OutOfMemory;
-                return ErrorCode::ProcessingError;
+            if (processed == LIBRAW_SUCCESS) return ErrorCode::Success;
+            invalidateState();
+            if (processed == LIBRAW_CANCELLED_BY_CALLBACK) throw ProcessingCancelled();
+            if (processed == LIBRAW_UNSUFFICIENT_MEMORY || processed == LIBRAW_MEMPOOL_OVERFLOW)
+                return ErrorCode::OutOfMemory;
+            return ErrorCode::ProcessingError;
+        };
+
+        // v4 双去马赛克的噪声参数属于整张照片：ROI 窗口复用整幅 VNG 结果上估计的参数，噪声参数与权重与整幅解码
+        // 逐位一致；AAHD 本身按窗口取通道极值限幅（third_party/libraw/README.md 的 Parallel AAHD），这部分沿用已有的
+        // 逐窗口行为。同一白平衡请求还没有参数时，先跑一次整幅 VNG（只估计参数，不跑 AAHD 与混合）。
+        // 目前只有这里（applyCameraAIHighlightProtectionROI）会对 v4 做 ROI 解码；相机 HDR 用版本 1 的去马赛克，走不到。
+        const bool dual = dualDemosaicApplies(options.bayerDemosaic);
+        const PixelROI fullRoi{0, 0, sensorW, sensorH, 0, 0, sensorW, sensorH, true};
+        DualNoiseKey dualKey;
+        DualDemosaicRun dualTemplate;
+        if (dual) {
+            const ErrorCode configured = configure(fullRoi);
+            if (configured != ErrorCode::Success) return configured;
+            dualKey = dualNoiseKey();
+            const bool needsWindowParams = std::any_of(pixelRois.begin(), pixelRois.end(),
+                [](const PixelROI& roi) { return !roi.fullFrame; });
+            if (!useCachedDualNoise(dualKey, dualTemplate) && needsWindowParams) {
+                if (admitBytes) admitBytes(fullPixels * 16);
+                DualDemosaicRun estimate;
+                estimate.paramsOnly = true;
+                const ErrorCode estimated = decode(&estimate);
+                if (estimated != ErrorCode::Success) return estimated;
+                rawProcessor_->free_image();
+                // LibRaw 的分派把这张照片交给 VNG（多于三色或排列异常）时没有参数可估：记成不可用（权重 1），
+                // 各窗口同样走 VNG，不当作错误。
+                rememberDualNoise(dualKey, estimate.estimated ? estimate.params : dual_demosaic::NoiseParams{});
+                useCachedDualNoise(dualKey, dualTemplate);
             }
+        }
+
+        for (const auto& roi : pixelRois) {
+            if (admitBytes) {
+                // 双去马赛克多存一份插值前图像（8 字节/像素）。
+                admitBytes(uint64_t(roi.roiW) * uint64_t(roi.roiH) * (dual ? 24 : 16));
+            }
+            const ErrorCode configured = configure(roi);
+            if (configured != ErrorCode::Success) return configured;
+            DualDemosaicRun dualRun = dualTemplate;
+            dualRun.fullFrame = roi.fullFrame;
+            const ErrorCode decoded = decode(dual ? &dualRun : nullptr);
+            if (decoded != ErrorCode::Success) return decoded;
+            if (dualRun.estimated) rememberDualNoise(dualKey, dualRun.params);
             const auto& data = rawProcessor_->imgdata;
             if (data.idata.colors != 3 || !data.image || !data.color.maximum ||
                 data.sizes.iwidth != roi.roiW || data.sizes.iheight != roi.roiH) {
@@ -1094,6 +1616,45 @@ private:
                         - matrix[0][1] * (matrix[1][0] * matrix[2][2] - matrix[1][2] * matrix[2][0])
                         + matrix[0][2] * (matrix[1][0] * matrix[2][1] - matrix[1][1] * matrix[2][0]);
         return std::isfinite(det) && std::abs(det) >= 1e-10f;
+    }
+
+    static RGB sampleBalancedCameraRGB(
+        const libraw_data_t& data,
+        int width,
+        int height,
+        int channels,
+        float scale,
+        const LensCorrectionTransform& correction,
+        const RAWBayerOverride* replacement,
+        int row,
+        int col,
+        const float* coordinates
+    ) {
+        const auto& raw = data.image[static_cast<size_t>(row) * width + col];
+        float camera[3] = {};
+        float lensGains[3] = {1, 1, 1};
+        if (correction.report().appliedVignetting) {
+            lensGains[0] = correction.gainAt(coordinates ? coordinates[0] : float(col), coordinates ? coordinates[1] : float(row));
+            lensGains[1] = correction.report().appliedTCA ? correction.gainAt(coordinates[2], coordinates[3]) : lensGains[0];
+            lensGains[2] = correction.report().appliedTCA ? correction.gainAt(coordinates[4], coordinates[5]) : lensGains[0];
+        }
+        const int count = std::min(channels, 3);
+        for (int c = 0; c < count; ++c) {
+            const float sample = coordinates ? sampleCameraChannel(&data.image[0][0], width, height, c,
+                coordinates[c * 2], coordinates[c * 2 + 1]) : static_cast<float>(raw[c]);
+            camera[c] = sample * lensGains[c] * scale;
+        }
+        const float bayerBlend = replacement ? std::clamp(replacement->blend, 0.0f, 1.0f) : 0.0f;
+        if (replacement && !replacement->cameraCorrection.empty() && bayerBlend > 0.0f) {
+            const auto& value = replacement->cameraCorrection[size_t(row) * width + col];
+            for (int c = 0; c < 3; ++c) {
+                float delta = coordinates ? sampleCameraCorrection(replacement->cameraCorrection, width, height, c,
+                    coordinates[c * 2], coordinates[c * 2 + 1]) : (c == 0 ? value.r : (c == 1 ? value.g : value.b));
+                if (bayerBlend < 1.0f) delta *= bayerBlend;
+                camera[c] += delta * lensGains[c];
+            }
+        }
+        return RGB(camera[0], camera[1], camera[2]);
     }
 
     static RGB sampleProcessedRGB(
@@ -1222,8 +1783,18 @@ private:
         params.gamm[0] = params.gamm[1] = 1;
         params.bright = 1;
         params.exp_correc = 0;
-        BayerOverrideScope overrideScope(*rawProcessor_, bayerMetadata_, replacement);
+        lastDualRun_ = {};
+        const bool dual = dualDemosaicApplies(options.bayerDemosaic);
+        // AI 替换的马赛克不是加载的原片，噪声参数只用于这一次解码，不进缓存。
+        const bool originalMosaic = !(replacement && std::clamp(replacement->blend, 0.0f, 1.0f) > 0.0f);
+        const DualNoiseKey dualKey = dualNoiseKey();
+        DualDemosaicRun dualRun;
+        if (dual && originalMosaic) useCachedDualNoise(dualKey, dualRun);
+        BayerOverrideScope overrideScope(*rawProcessor_, bayerMetadataReady_ ? bayerMetadata_ : cfaMetadata_, replacement);
+        DualDemosaicScope dualScope(*rawProcessor_, dual ? &dualRun : nullptr);
         const int processed = rawProcessor_->dcraw_process();
+        lastDualRun_ = dualRun;
+        if (processed == LIBRAW_SUCCESS && dualRun.estimated && originalMosaic) rememberDualNoise(dualKey, dualRun.params);
         if (processed != LIBRAW_SUCCESS) {
             // Fatal LibRaw processing errors may recycle unpacked data internally.
             // Require a fresh load rather than advertising a reusable source.
@@ -1271,6 +1842,58 @@ private:
         return ErrorCode::Success;
     }
 
+    // v4 普通三色 Bayer（非 SuperCCD）才接管插值；半尺寸解码 LibRaw 不插值，回调不会触发。
+    bool dualDemosaicApplies(BayerDemosaicMethod method) const {
+        return method == BayerDemosaicMethod::DualAAHDVNG &&
+            detail::libRawBayerQuality(bayerSource_, fujiRotate_, method) == 12;
+    }
+
+    DualNoiseKey dualNoiseKey() const {
+        const auto& params = rawProcessor_->imgdata.params;
+        DualNoiseKey key;
+        key.cameraWb = params.use_camera_wb;
+        key.autoWb = params.use_auto_wb;
+        key.fbdd = params.fbdd_noiserd;
+        std::copy_n(params.user_mul, 4, key.userMul.begin());
+        return key;
+    }
+
+    bool useCachedDualNoise(const DualNoiseKey& key, DualDemosaicRun& run) const {
+        for (const auto& entry : dualNoise_) {
+            if (!(entry.first == key)) continue;
+            run.params = entry.second;
+            run.haveParams = true;
+            return true;
+        }
+        return false;
+    }
+
+    // 色温拖动后每次松手都可能是新请求，只留最近 4 个。
+    void rememberDualNoise(const DualNoiseKey& key, const dual_demosaic::NoiseParams& params) {
+        dualNoise_.erase(std::remove_if(dualNoise_.begin(), dualNoise_.end(),
+            [&](const auto& entry) { return entry.first == key; }), dualNoise_.end());
+        dualNoise_.emplace_back(key, params);
+        if (dualNoise_.size() > 4) dualNoise_.erase(dualNoise_.begin());
+    }
+
+    void reportDualDemosaic() {
+        const auto& run = lastDualRun_;
+        auto& report = lastDualDemosaic_;
+        report.applied = run.blended;
+        if (!run.ran) return;
+        report.reusedNoise = run.haveParams;
+        report.noiseA = run.params.a;
+        report.noiseB = run.params.b;
+        report.kPixel = run.params.kPixel;
+        report.kWindow = run.params.kWindow;
+        report.flatTiles = run.params.flatTiles;
+        report.constantNoiseFallback = run.params.constantFallback;
+        const double pixels = double(run.stats.pixels);
+        report.meanWeight = run.stats.meanWeight;
+        report.aahdShare = pixels > 0 ? run.stats.aahdPixels / pixels : 0;
+        report.vngShare = pixels > 0 ? run.stats.vngPixels / pixels : 0;
+    }
+
     void snapshotLastAppliedColor(const libraw_data_t& data, int channels, float green, bool customOverride) {
         lastAppliedWbValid_ = false;
         cameraToSrgbValid_ = false;
@@ -1300,6 +1923,7 @@ private:
         filepath_.clear();
         sourceReady_ = false;
         sourceUnpacked_ = false;
+        profileSourceSnapshot_ = {};
         identificationCameraWB_ = false;
         identificationAutoWB_ = false;
         width_ = height_ = 0;
@@ -1318,6 +1942,14 @@ private:
         asShotWbValid_ = false;
         asShotWbMul_ = {1.0f, 1.0f, 1.0f};
         bayerSource_ = false;
+        xTransSource_ = false;
+        cfaKind_ = RawCfaKind::Unknown;
+        supportsCaptureSharpeningSource_ = false;
+        supportsDualDemosaicSource_ = false;
+        lastCaptureSharpening_ = {};
+        lastDualDemosaic_ = {};
+        lastDualRun_ = {};
+        dualNoise_.clear();
         previewExposureEV_ = 0;
         baselineExposureEV_ = 0;
         metadataExposureEV_ = 0;
@@ -1327,6 +1959,7 @@ private:
         lensReport_ = {};
         outputSpace_ = ColorSpace::sRGB;
         bayerMetadata_ = {}; bayerMetadataReady_ = false; bayerDaylightWB_ = {};
+        cfaMetadata_ = {}; cfaMetadataReady_ = false; cfaDaylightWB_ = {};
     }
 
     int openAndUnpack(bool cameraWB, bool autoWB, bool unpack = true) {
@@ -1335,6 +1968,7 @@ private:
         // file handle on camera/custom WB mode switches).
         rawProcessor_->recycle();
         sourceUnpacked_ = false;
+        dualNoise_.clear();
         // recycle 不清警告位，Stage3 状态只能属于当前输入。
         rawProcessor_->imgdata.process_warnings &= ~LIBRAW_WARN_DNG_STAGE3_APPLIED;
 #ifdef SONY2FUJI_ENABLE_DNGSDK
@@ -1384,7 +2018,9 @@ private:
 
     void snapshotCalibration() {
         const auto& data = rawProcessor_->imgdata;
+        profileSourceSnapshot_ = buildProfileCompatibilitySnapshot(data);
         bayerSource_ = data.idata.colors == 3 && data.idata.filters > 1000 && !data.idata.is_foveon;
+        xTransSource_ = data.idata.colors == 3 && data.idata.filters == 9 && !data.idata.is_foveon;
         width_ = data.sizes.width;
         height_ = data.sizes.height;
         // Save the oriented canvas while LibRaw still has the full-resolution source geometry.
@@ -1395,6 +2031,38 @@ private:
         const float dngExposure = data.color.dng_levels.baseline_exposure;
         metadataExposureEV_ = std::isfinite(dngExposure) && std::abs(dngExposure) <= 8 ? dngExposure : 0;
         fujiRotate_ = data.rawdata.ioparams.fuji_width != 0;
+        const bool isFoveon = data.idata.is_foveon != 0 || hasX3fSignature(filepath_);
+        if (isFoveon) {
+            cfaKind_ = RawCfaKind::Foveon;
+        } else if (fujiRotate_) {
+            cfaKind_ = RawCfaKind::SuperCcd;
+        } else if (data.idata.colors == 4) {
+            cfaKind_ = RawCfaKind::FourColor;
+        } else if (!sdkStage3_ && bayerSource_) {
+            cfaKind_ = RawCfaKind::Bayer;
+        } else if (!sdkStage3_ && xTransSource_) {
+            cfaKind_ = RawCfaKind::XTrans;
+        } else if (data.idata.colors == 3 && (data.idata.filters == 0 || sdkStage3_)) {
+            cfaKind_ = RawCfaKind::LinearRaw;
+        } else {
+            cfaKind_ = RawCfaKind::Other;
+        }
+        supportsDualDemosaicSource_ = !isFoveon && !sdkStage3_ &&
+            detail::libRawBayerQuality(bayerSource_, fujiRotate_, BayerDemosaicMethod::DualAAHDVNG) == 12;
+        const auto& sizes = data.sizes;
+        const bool nonSquarePixel = std::isfinite(sizes.pixel_aspect) &&
+            sizes.pixel_aspect > 0.0 && std::abs(sizes.pixel_aspect - 1.0) > 0.005;
+        const bool clipMaskPossible = sourceUnpacked_ &&
+            data.rawdata.raw_image != nullptr &&
+            SensorSaturation(data).valid() &&
+            sizes.width > 0 && sizes.height > 0 &&
+            sizes.raw_pitch % sizeof(uint16_t) == 0 &&
+            sizes.raw_pitch / sizeof(uint16_t) >= sizes.raw_width &&
+            uint64_t(sizes.left_margin) + uint64_t(sizes.width) <= sizes.raw_width &&
+            uint64_t(sizes.top_margin) + uint64_t(sizes.height) <= sizes.raw_height;
+        supportsCaptureSharpeningSource_ = !isFoveon && !sdkStage3_ &&
+            detail::captureSharpeningSource(bayerSource_, xTransSource_, fujiRotate_) &&
+            !nonSquarePixel && clipMaskPossible;
         whiteBalance_ = std::make_unique<CameraWhiteBalance>(data);
         cameraColorMatrixValid_ = data.idata.colors == 3;
         const float xyz[3][3] = {
@@ -1426,6 +2094,7 @@ private:
             asShotWbMul_ = {data.color.cam_mul[0] / g, 1.0f, data.color.cam_mul[2] / g};
         }
         snapshotBayerMetadata();
+        snapshotCfaMetadata();
     }
 
     void snapshotBayerMetadata() {
@@ -1466,6 +2135,58 @@ private:
         bayerMetadataReady_ = true;
     }
 
+    void snapshotCfaMetadata() {
+        cfaMetadataReady_ = false; cfaMetadata_ = {};
+        if (bayerMetadataReady_) {
+            cfaMetadata_ = bayerMetadata_;
+            cfaDaylightWB_ = bayerDaylightWB_;
+            cfaMetadataReady_ = true;
+            return;
+        }
+        const auto& data = rawProcessor_->imgdata;
+        if (!xTransSource_ || sdkStage3_ || fujiRotate_ || !data.rawdata.raw_image ||
+            !std::isfinite(data.sizes.pixel_aspect) || std::abs(data.sizes.pixel_aspect - 1) > .005 ||
+            width_ < 6 || height_ < 6 || uint64_t(width_) * height_ > 128000000 ||
+            data.sizes.raw_pitch % sizeof(uint16_t) || data.sizes.raw_pitch / sizeof(uint16_t) < data.sizes.raw_width ||
+            uint64_t(data.sizes.left_margin) + width_ > data.sizes.raw_width ||
+            uint64_t(data.sizes.top_margin) + height_ > data.sizes.raw_height) return;
+        double spatialBlack = 0;
+        if (data.color.cblack[4] || data.color.cblack[5]) {
+            const uint64_t count = uint64_t(data.color.cblack[4]) * data.color.cblack[5];
+            if (!count || count > 4096 || !std::all_of(data.color.cblack + 6, data.color.cblack + 6 + count,
+                    [&](unsigned value) { return value == data.color.cblack[6]; })) return;
+            spatialBlack = data.color.cblack[6];
+        }
+        auto& source = cfaMetadata_;
+        source.width = width_; source.height = height_; source.flip = data.sizes.flip;
+        source.cfaPeriod = 6;
+        source.white = data.color.maximum; source.iso = data.other.iso_speed; source.shutterSeconds = data.other.shutter;
+        source.cameraModel = data.idata.model; source.rawBits = data.color.raw_bps;
+        source.sonyRawType = data.makernotes.sony.SonyRawFileType;
+        std::array<int, 3> colorCounts{};
+        for (int r = 0; r < 6; ++r) for (int c = 0; c < 6; ++c) {
+            const int color = rawProcessor_->COLOR(r, c);
+            if (color < 0 || color > 2) return;
+            source.xtransPattern[r * 6 + c] = static_cast<uint8_t>(color);
+            ++colorCounts[color];
+        }
+        if (colorCounts[0] == 0 || colorCounts[1] == 0 || colorCounts[2] == 0) return;
+        for (int c = 0; c < 3; ++c) {
+            source.black[c] = float(double(data.color.black) + data.color.cblack[c] + spatialBlack);
+            if (!std::isfinite(source.black[c]) || source.black[c] < 0 || source.white <= source.black[c] || source.white > 65535) return;
+            source.whiteBalance[c] = data.color.cam_mul[0] == 0 ? data.color.pre_mul[c] : data.color.cam_mul[c];
+            cfaDaylightWB_[c] = data.color.pre_mul[c];
+        }
+        source.black[3] = source.black[1];
+        source.whiteBalance[3] = source.whiteBalance[1];
+        cfaDaylightWB_[3] = cfaDaylightWB_[1];
+        for (int row = 0; row < 3; ++row) for (int col = 0; col < 3; ++col) {
+            source.cameraCalibration[row][col] = data.color.cam_xyz[row][col];
+            source.cameraToSrgb[row][col] = data.color.rgb_cam[row][col];
+        }
+        cfaMetadataReady_ = true;
+    }
+
     ErrorCode ensureIdentificationMode(bool cameraWB, bool autoWB) {
         // LibRaw only alters identification state on use_camera_wb for 4-color CatchLight metadata;
         // retain WB-mode re-identification for 4-color and JPEG XL SDK paths, while 3-color RAWs
@@ -1493,7 +2214,7 @@ private:
     // LibRaw 的 SDK 图像释放依赖 host，host 必须比 LibRaw 活得更久。
     std::unique_ptr<dng_host> dngHost_;
 #endif
-    std::unique_ptr<LibRaw> rawProcessor_;
+    std::unique_ptr<RawLabLibRaw> rawProcessor_;
     std::unique_ptr<X3fProcessor> x3fProcessor_;
     PreviewExposureCache localPreviewCache_;
     bool displayReferred_ = false;
@@ -1517,6 +2238,17 @@ private:
     std::array<float, 3> asShotWbMul_{1.0f, 1.0f, 1.0f};
     bool asShotWbValid_ = false;
     bool bayerSource_ = false;
+    bool xTransSource_ = false;
+    RawCfaKind cfaKind_ = RawCfaKind::Unknown;
+    bool supportsCaptureSharpeningSource_ = false;
+    bool supportsDualDemosaicSource_ = false;
+    RAWCaptureSharpeningReport lastCaptureSharpening_;
+    RAWDualDemosaicReport lastDualDemosaic_;
+    RAWInputProfileReport lastInputProfile_;
+    ProfileCompatibilitySnapshot profileSourceSnapshot_;
+    DualDemosaicRun lastDualRun_;
+    // 每张照片的双去马赛克噪声参数，按 dcraw 请求区分；换照片或重新解包时清空。
+    std::vector<std::pair<DualNoiseKey, dual_demosaic::NoiseParams>> dualNoise_;
     bool sourceReady_ = false;
     bool cameraHDRInspected_ = false;
     bool sourceUnpacked_ = false;
@@ -1536,6 +2268,9 @@ private:
     RAWBayerSource bayerMetadata_;
     std::array<float, 4> bayerDaylightWB_{};
     bool bayerMetadataReady_ = false;
+    RAWBayerSource cfaMetadata_;
+    std::array<float, 4> cfaDaylightWB_{};
+    bool cfaMetadataReady_ = false;
 };
 
 // ============================================================================
@@ -1665,6 +2400,11 @@ bool RAWProcessor::supportsHDRCameraProfile(const HDRCameraProfile& profile) con
     return pImpl_->supportsHDRCameraProfile(profile);
 }
 
+bool RAWProcessor::supportsCameraInputProfile(const CameraInputProfile& profile,
+                                              CameraInputProfileError* reason) const {
+    return pImpl_->supportsCameraInputProfile(profile, reason);
+}
+
 ErrorCode RAWProcessor::unpackInspectedCameraHDR() {
     return pImpl_->unpackInspectedCameraHDR();
 }
@@ -1684,6 +2424,10 @@ ErrorCode RAWProcessor::readBayerSource(const RAWProcessOptions& options, RAWBay
     return pImpl_->readBayerSource(options, output);
 }
 bool RAWProcessor::getBayerMetadata(RAWBayerSource& output) const { return pImpl_->getBayerMetadata(output); }
+ErrorCode RAWProcessor::readCfaSource(const RAWProcessOptions& options, RAWBayerSource& output) {
+    return pImpl_->readCfaSource(options, output);
+}
+bool RAWProcessor::getCfaMetadata(RAWBayerSource& output) const { return pImpl_->getCfaMetadata(output); }
 
 int RAWProcessor::getWidth() const {
     return pImpl_->getWidth();
@@ -1726,6 +2470,20 @@ bool RAWProcessor::computeTemperatureWhiteBalanceMultipliers(float temperature, 
     return pImpl_->computeTemperatureWhiteBalanceMultipliers(temperature, tint, multipliers);
 }
 
+bool RAWProcessor::computeTemperatureWhiteBalanceMultipliers(float temperature, float tint, float multipliers[3],
+                                                             const CameraInputProfile* inputProfile) const {
+    if (!inputProfile) {
+        return computeTemperatureWhiteBalanceMultipliers(temperature, tint, multipliers);
+    }
+    if (!multipliers) return false;
+    float mul4[4]{};
+    if (!computeInputProfileWhiteBalance(*inputProfile, temperature, tint, mul4)) return false;
+    multipliers[0] = mul4[0];
+    multipliers[1] = mul4[1];
+    multipliers[2] = mul4[2];
+    return true;
+}
+
 bool RAWProcessor::getLastAppliedWhiteBalanceMultipliers(float multipliers[3]) const {
     return pImpl_->getLastAppliedWhiteBalanceMultipliers(multipliers);
 }
@@ -1738,6 +2496,22 @@ bool RAWProcessor::supportsNoiseReduction() const {
     return pImpl_->supportsNoiseReduction();
 }
 
+RawCfaKind RAWProcessor::getCfaKind() const {
+    return pImpl_->getCfaKind();
+}
+
+bool RAWProcessor::supportsCaptureSharpeningSource() const {
+    return pImpl_->supportsCaptureSharpeningSource();
+}
+
+bool RAWProcessor::supportsCameraHDRCaptureSharpening() const {
+    return pImpl_->supportsCameraHDRCaptureSharpening();
+}
+
+bool RAWProcessor::supportsDualDemosaicSource() const {
+    return pImpl_->supportsDualDemosaicSource();
+}
+
 ErrorCode RAWProcessor::readLensMetadata(const std::string& filepath, LensMetadata& metadata) {
     metadata = {};
     auto processor = std::make_unique<LibRaw>();
@@ -1748,6 +2522,9 @@ ErrorCode RAWProcessor::readLensMetadata(const std::string& filepath, LensMetada
 }
 
 LensCorrectionReport RAWProcessor::getLensCorrectionReport() const { return pImpl_->getLensCorrectionReport(); }
+RAWCaptureSharpeningReport RAWProcessor::getCaptureSharpeningReport() const { return pImpl_->getCaptureSharpeningReport(); }
+RAWDualDemosaicReport RAWProcessor::getDualDemosaicReport() const { return pImpl_->getDualDemosaicReport(); }
+RAWInputProfileReport RAWProcessor::getInputProfileReport() const { return pImpl_->getInputProfileReport(); }
 
 bool RAWProcessor::getCameraColorMatrix(float matrix[3][3]) const {
     return pImpl_->getCameraColorMatrix(matrix);
@@ -1799,11 +2576,20 @@ ErrorCode applyCameraAIHighlightProtectionROI(
 BayerHighlightProtectionStats lastCameraAIHighlightProtectionStats() {
     return tlsLastHighlightStats;
 }
+
+void setDualDemosaicTrace(DualDemosaicTrace* trace) {
+    tlsDualTrace = trace;
+}
 } // namespace detail
 
 // ============================================================================
 // ImageEncoder Implementation
 // ============================================================================
+
+} // namespace sony2fuji
+#include "core/icc_profiles.h"
+#include "core/tiff_encoder.h"
+namespace sony2fuji {
 
 uint8_t ImageEncoder::floatToUint8(float value) {
     value = std::max(0.0f, std::min(1.0f, value));
@@ -1821,13 +2607,41 @@ ErrorCode ImageEncoder::saveImage(
     OutputFormat format,
     int quality
 ) {
+    return saveImage(image, filepath, format, quality, ExportColorSpace::sRGB);
+}
+
+ErrorCode ImageEncoder::saveImage(
+    const ImageData& image,
+    const std::string& filepath,
+    OutputFormat format,
+    int quality,
+    ExportColorSpace colorSpace
+) {
     switch (format) {
         case OutputFormat::JPEG:
-            return saveJPEG(image, filepath, quality);
+            return saveJPEG(image, filepath, quality, colorSpace);
         case OutputFormat::PNG:
-            return savePNG(image, filepath);
+            return savePNG(image, filepath, nullptr, colorSpace);
         case OutputFormat::DNG:
+            if (colorSpace != ExportColorSpace::sRGB) return ErrorCode::Unsupported;
             return saveRenderedDNG(image, filepath);
+        case OutputFormat::TIFF: {
+            TiffWriteOptions tiffOpts;
+            tiffOpts.compression = TiffCompression::Deflate;
+            tiffOpts.colorSpace = colorSpace;
+            const TiffWriteStatus st = writeTiff16FromImageData(
+                std::filesystem::u8path(filepath), image, tiffOpts);
+            switch (st) {
+                case TiffWriteStatus::Ok: return ErrorCode::Success;
+                case TiffWriteStatus::Cancelled: throw ProcessingCancelled();
+                case TiffWriteStatus::InvalidArgument: return ErrorCode::InvalidFormat;
+                case TiffWriteStatus::Unsupported: return ErrorCode::Unsupported;
+                case TiffWriteStatus::OutOfMemory: return ErrorCode::OutOfMemory;
+                case TiffWriteStatus::PreCommitRejected:
+                case TiffWriteStatus::IoError:
+                default: return ErrorCode::IOError;
+            }
+        }
         default:
             return ErrorCode::InvalidFormat;
     }
@@ -1835,46 +2649,19 @@ ErrorCode ImageEncoder::saveImage(
 
 namespace {
 
-const std::vector<uint8_t>& srgbIccProfileBytes() {
-    static const std::vector<uint8_t> cached = []() -> std::vector<uint8_t> {
-#if defined(__APPLE__)
-        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        if (!space) return {};
-        CFDataRef data = CGColorSpaceCopyICCData(space);
-        CGColorSpaceRelease(space);
-        if (!data) return {};
-        const CFIndex len = CFDataGetLength(data);
-        const UInt8* ptr = CFDataGetBytePtr(data);
-        std::vector<uint8_t> bytes;
-        if (ptr && len > 0) {
-            bytes.assign(ptr, ptr + len);
-        }
-        CFRelease(data);
-        return bytes;
-#else
-        cmsHPROFILE profile = cmsCreate_sRGBProfile();
-        if (!profile) return {};
-        cmsUInt32Number size = 0;
-        std::vector<uint8_t> bytes;
-        if (cmsSaveProfileToMem(profile, nullptr, &size) && size > 0) {
-            bytes.resize(size);
-            if (!cmsSaveProfileToMem(profile, bytes.data(), &size)) {
-                bytes.clear();
-            }
-        }
-        cmsCloseProfile(profile);
-        // LittleCMS stamps Header.date (bytes 24..35) with time(NULL),
-        // making cross-process JPEG outputs non-deterministic across seconds.
-        if (bytes.size() >= 128 && std::memcmp(bytes.data() + 36, "acsp", 4) == 0) {
-            static constexpr uint8_t kFixedUtcDate[12] = {
-                0x07, 0xEA, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-            };
-            std::memcpy(bytes.data() + 24, kFixedUtcDate, sizeof(kFixedUtcDate));
-        }
-        return bytes;
-#endif
-    }();
-    return cached;
+const std::vector<uint8_t>& cachedIccProfileBytes(ExportColorSpace cs) {
+    static const std::vector<uint8_t> kSrgb = iccProfileBytes(ExportColorSpace::sRGB);
+    static const std::vector<uint8_t> kP3 = iccProfileBytes(ExportColorSpace::DisplayP3);
+    static const std::vector<uint8_t> kAdobe = iccProfileBytes(ExportColorSpace::AdobeRGB);
+    static const std::vector<uint8_t> kProPhoto = iccProfileBytes(ExportColorSpace::ProPhotoRGB);
+    switch (cs) {
+        case ExportColorSpace::DisplayP3: return kP3;
+        case ExportColorSpace::AdobeRGB: return kAdobe;
+        case ExportColorSpace::ProPhotoRGB: return kProPhoto;
+        case ExportColorSpace::sRGB:
+        default:
+            return kSrgb;
+    }
 }
 
 // libjpeg-turbo 扫描线编码器：写入 EncodedStagingFile 的暂存 FILE（stdio 目标管理器），
@@ -1898,8 +2685,8 @@ struct TurboJpegEncoder {
     }
 
     // 返回 false 表示 libjpeg 报错：按 outOfMemory 或 FILE 错误位分类。
-    bool encode(int width, int height, const uint8_t* data, int quality) {
-        const auto& icc = srgbIccProfileBytes();
+    bool encode(int width, int height, const uint8_t* data, int quality, ExportColorSpace colorSpace) {
+        const auto& icc = cachedIccProfileBytes(colorSpace);
         if (icc.empty()) return false;
         codec.err = jpeg_std_error(&manager);
         manager.error_exit = &TurboJpegEncoder::fail;
@@ -1944,6 +2731,18 @@ ErrorCode ImageEncoder::saveJPEG(
     const std::string& filepath,
     int quality
 ) {
+    return saveJPEG(image, filepath, quality, ExportColorSpace::sRGB);
+}
+
+ErrorCode ImageEncoder::saveJPEG(
+    const ImageData& image,
+    const std::string& filepath,
+    int quality,
+    ExportColorSpace colorSpace
+) {
+    if (!validExportColorSpace(colorSpace)) {
+        return ErrorCode::InvalidFormat;
+    }
     if (filepath.empty() || filepath.find('\0') != std::string::npos ||
         image.width <= 0 || image.height <= 0 ||
         image.width > 65500 || image.height > 65500 ||
@@ -2008,7 +2807,7 @@ ErrorCode ImageEncoder::saveJPEG(
         }
 
         TurboJpegEncoder encoder(stagingFile);
-        if (!encoder.encode(image.width, image.height, data.data(), quality)) {
+        if (!encoder.encode(image.width, image.height, data.data(), quality, colorSpace)) {
             std::cerr << "保存 JPEG 失败: " << filepath << std::endl;
             if (encoder.outOfMemory) return ErrorCode::OutOfMemory;
             return std::ferror(stagingFile) != 0 ? ErrorCode::IOError : ErrorCode::ProcessingError;
@@ -2037,6 +2836,18 @@ ErrorCode ImageEncoder::savePNG(
     const std::string& filepath,
     const PngMetadata* metadata
 ) {
+    return savePNG(image, filepath, metadata, ExportColorSpace::sRGB);
+}
+
+ErrorCode ImageEncoder::savePNG(
+    const ImageData& image,
+    const std::string& filepath,
+    const PngMetadata* metadata,
+    ExportColorSpace colorSpace
+) {
+    if (!validExportColorSpace(colorSpace)) {
+        return ErrorCode::InvalidFormat;
+    }
     if (filepath.empty() || filepath.find('\0') != std::string::npos ||
         image.width <= 0 || image.height <= 0 ||
         image.pixels.size() != static_cast<size_t>(image.width) * static_cast<size_t>(image.height)) {
@@ -2114,22 +2925,15 @@ ErrorCode ImageEncoder::savePNG(
             return mapSpngError(err);
         }
 
-        if (metadata && !metadata->iccProfile.empty()) {
-            spng_iccp iccp{};
-            const std::string& profileName =
-                metadata->iccProfileName.empty() ? std::string("ICC Profile") : metadata->iccProfileName;
-            const size_t nameLen = std::min<size_t>(profileName.size(), sizeof(iccp.profile_name) - 1);
-            std::memcpy(iccp.profile_name, profileName.data(), nameLen);
-            iccp.profile_name[nameLen] = '\0';
-            iccp.profile_len = metadata->iccProfile.size();
-            iccp.profile = reinterpret_cast<char*>(const_cast<uint8_t*>(metadata->iccProfile.data()));
-            if (int err = spng_set_iccp(ctx, &iccp); err != 0) {
-                return mapSpngError(err);
-            }
-        } else {
-            if (int err = spng_set_srgb(ctx, 0); err != 0) {
-                return mapSpngError(err);
-            }
+        std::vector<uint8_t> pngIccStorage;
+        const std::vector<uint8_t>* customIcc = (metadata && !metadata->iccProfile.empty())
+            ? &metadata->iccProfile
+            : nullptr;
+        const char* customProfileName = (metadata && !metadata->iccProfileName.empty())
+            ? metadata->iccProfileName.c_str()
+            : "ICC Profile";
+        if (!applyPngColorProfile(ctx, colorSpace, pngIccStorage, customIcc, customProfileName)) {
+            return ErrorCode::ProcessingError;
         }
 
         if (metadata && !metadata->exif.empty()) {

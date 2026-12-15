@@ -150,7 +150,7 @@ extension EditorModel {
         }
         let readerLease = aiModelAccessTracker.beginReader()
         let probeCameraRAW = self.probeCameraRAWSource
-        let needsCameraHDRProbe = !sourceIsHDR && !work.settings.isHDREditing && !work.source.raster &&
+        let needsCameraHDRProbe = !sourceIsHDR && !work.source.raster &&
             (probedCameraRAWCache?.source != work.source || probedCameraRAWCache?.processing != work.settings.processing.core)
         let invalidationEpoch = currentRenderInvalidationEpoch()
         queue.async { [weak self] in
@@ -179,6 +179,11 @@ extension EditorModel {
                 } else {
                     sourceReplaced = false
                 }
+                if sourceReplaced {
+                    DispatchQueue.main.async { [weak self] in
+                        self?.clearReferenceView(evictCache: true)
+                    }
+                }
                 let activeEngine = try self.ensureEngine(forceRecreate: sourceReplaced)
                 if work.settings.isHDREditing {
                     self.originalCache = nil
@@ -196,7 +201,9 @@ extension EditorModel {
                     preview.hdr = work.settings.hdr?.previewSettings()
                     let result=try activeEngine.render(work.file,settings:preview,lut:nil,edge:work.edge,
                         interactive:work.pass == .interactive)
-                    DispatchQueue.main.async { self.finish(request,neutral:neutral,result:result,failure:nil) }
+                    if needsCameraHDRProbe { cameraHDRGroup.wait() }
+                    let hdrProbe: HDRSourceInfo?? = needsCameraHDRProbe ? .some(probedCameraHDR.info) : nil
+                    DispatchQueue.main.async { self.finish(request,neutral:neutral,result:result,failure:nil,probedCameraHDR:hdrProbe) }
                     return
                 }
                 // nil edge requests the immutable baseline; Q8 caps its long edge (never enlarges).
@@ -326,6 +333,7 @@ extension EditorModel {
                 height: CGFloat(result.nativeHeight ?? result.pixelHeight)
             )
         }
+        rawSourceSupportsDetail = request.value.source.raster ? false : result.supportsRawDetail
         if !request.value.settings.isHDREditing {
             updatingMetadata = true
             settings.resolveWhiteBalance(result.asShotWhiteBalance)
@@ -358,6 +366,7 @@ extension EditorModel {
         switch completion {
         case .publishInteractive, .publishExact:
             if sameFile, request.value.source != file.map({ referenceSource($0) }) {
+                clearReferenceView(evictCache: true)
                 if scheduler.latest?.id == request.id {
                     previewOutdated = true; error = L10n.text("预览未更新")
                 }
@@ -427,6 +436,7 @@ extension EditorModel {
                     saveStatusKey = "此照片的 HDR 需 macOS 15 才能编辑，已按 SDR 打开。"
                     clearSaveStatusLater()
                 }
+                rawSourceSupportsDetail = request.value.source.raster ? false : result.supportsRawDetail
                 if !request.value.settings.isHDREditing {
                     updatingMetadata = true
                     settings.resolveWhiteBalance(result.asShotWhiteBalance)

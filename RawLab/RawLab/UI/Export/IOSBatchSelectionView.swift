@@ -278,6 +278,8 @@ private struct IOSCollectionExportView: View {
     @State private var format = BatchOutputFormat.jpeg
     @State private var longEdge: Int?
     @State private var outputSharpening = OutputSharpening.off
+    @State private var tiffCompression = TiffCompression.deflate
+    @State private var exportColorSpace = ExportColorSpace.sRGB
     @State private var sizeValid = true
     @State private var skipped = Set<String>()
     private var review: IOSCollectionExportReview? { model.collectionExportReview }
@@ -297,7 +299,7 @@ private struct IOSCollectionExportView: View {
                 Section {
                     Text(L10n.text("将按每张照片已保存的调整导出。跳过只影响本次导出。"))
                     Picker(L10n.text("格式"), selection: $format) {
-                        ForEach([BatchOutputFormat.jpeg, .png, .hdrJPEG, .renderedDNG], id: \.self) { Text($0.title).tag($0) }
+                        ForEach([BatchOutputFormat.jpeg, .png, .tiff, .hdrJPEG, .renderedDNG], id: \.self) { Text($0.title).tag($0) }
                         if HDRImage.heifExportAvailable {
                             Text(BatchOutputFormat.hdrHEIF.title).tag(BatchOutputFormat.hdrHEIF)
                         }
@@ -313,6 +315,18 @@ private struct IOSCollectionExportView: View {
                     }
                     .accessibilityIdentifier("collection.export.sharpening")
                     .disabled(format == .renderedDNG)
+                    if format == .tiff {
+                        HStack {
+                            Text(L10n.text("TIFF 压缩"))
+                            Spacer(minLength: 12)
+                            TiffCompressionPicker(compression: $tiffCompression)
+                                .accessibilityIdentifier("collection.export.tiffCompression")
+                        }
+                    }
+                    if format.supportsExportColorSpace {
+                        ExportColorSpacePicker(colorSpace: $exportColorSpace)
+                            .accessibilityIdentifier("collection.export.colorSpace")
+                    }
                 }
                 Section {
                     ForEach(collection.selection.targets(), id: \.self) { id in
@@ -343,6 +357,9 @@ private struct IOSCollectionExportView: View {
                 .onDisappear { model.cancelCollectionExportPreparation() }
                 .onChange(of: format) { _, _ in invalidate() }
                 .onChange(of: longEdge) { _, _ in invalidate() }
+                .onChange(of: outputSharpening) { _, _ in invalidate() }
+                .onChange(of: tiffCompression) { _, _ in invalidate() }
+                .onChange(of: exportColorSpace) { _, _ in invalidate() }
                 .onChange(of: skipped) { _, _ in invalidate() }
                 .onChange(of: collection.selection.selected) { _, _ in invalidate() }
                 .onChange(of: model.sourceRevision) { _, _ in invalidate() }
@@ -389,6 +406,8 @@ private struct IOSCollectionExportView: View {
         message = nil
         model.startCollectionExport(skipping: skipped, format: format, longEdge: longEdge,
                                     outputSharpening: format == .renderedDNG ? .off : outputSharpening,
+                                    tiffCompression: format == .tiff ? tiffCompression : .deflate,
+                                    exportColorSpace: format.supportsExportColorSpace ? exportColorSpace : .sRGB,
                                     completed: created)
     }
 }

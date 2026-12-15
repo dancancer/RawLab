@@ -33,11 +33,13 @@ public sealed record ProcessingIdentity(
 {
     public static readonly ProcessingIdentity Legacy = new("rawlab", 1, "standard");
     public static readonly ProcessingIdentity C5 = new("rawlab", 2, "standard");
-    public static readonly ProcessingIdentity Current = new("rawlab", 3, "standard");
+    public static readonly ProcessingIdentity V3 = new("rawlab", 3, "standard");
+    public static readonly ProcessingIdentity V4 = new("rawlab", 4, "standard");
+    public static readonly ProcessingIdentity Current = V4;
 
     public static ProcessingIdentity Require(ProcessingIdentity? value)
     {
-        if (value is not { Family: "rawlab", Version: 1 or 2 or 3, Quality: "standard" })
+        if (value is not { Family: "rawlab", Version: 1 or 2 or 3 or 4, Quality: "standard" })
             throw new InvalidDataException(Loc.Text("不支持此处理版本，原有记录未被覆盖。"));
         return value;
     }
@@ -61,6 +63,15 @@ public sealed record AdjustmentSnapshot(
     public const int CurrentSettingsVersion = 2;
     public int SettingsVersion { get; init; }
     public ProcessingIdentity Processing { get; init; } = ProcessingIdentity.Legacy;
+    private readonly bool? rawDetail;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? RawDetail { get => rawDetail; init => rawDetail = value == false ? false : null; }
+    [JsonIgnore]
+    internal bool EffectiveRawDetail => Processing.Version == 4 ? (RawDetail ?? true) : true;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CameraInputProfileSettings? InputProfile { get; init; }
+    [JsonIgnore]
+    internal CameraInputProfileSettings? EffectiveInputProfile => Processing.Version == 4 ? InputProfile : null;
     public X3fMode X3fMode { get; init; } = X3fMode.Legacy;
     public bool AIDenoiseEnabled { get; init; }
     private readonly double? aiDenoiseBlend;
@@ -68,6 +79,9 @@ public sealed record AdjustmentSnapshot(
     public double? AIDenoiseBlend { get => aiDenoiseBlend; init => aiDenoiseBlend = value == 100.0 ? null : value; }
     [JsonIgnore]
     public double AIDenoiseStrength => AIDenoiseBlend ?? 100.0;
+    private readonly string? aiDenoiseMode;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AIDenoiseMode { get => aiDenoiseMode; init => aiDenoiseMode = value == "fast" ? null : value; }
     [JsonPropertyName("hdrCameraAI")]
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool HDRCameraAIEnabled { get; init; }
@@ -111,7 +125,7 @@ public sealed record AdjustmentSnapshot(
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public int? ProRAWDecodeVersion { get; init; }
     public Adjustments Restore() => Adjustments.FromSnapshot(this);
-    public bool SameAs(AdjustmentSnapshot other) => SettingsVersion == other.SettingsVersion && Processing == other.Processing && X3fMode == other.X3fMode &&
+    public bool SameAs(AdjustmentSnapshot other) => SettingsVersion == other.SettingsVersion && Processing == other.Processing && EffectiveRawDetail == other.EffectiveRawDetail && EffectiveInputProfile == other.EffectiveInputProfile && X3fMode == other.X3fMode &&
         AIDenoiseEnabled == other.AIDenoiseEnabled && MasterRecipeID == other.MasterRecipeID && MasterRecipeSettingsVersion == other.MasterRecipeSettingsVersion && ExposureMode == other.ExposureMode && CameraWhiteBalance == other.CameraWhiteBalance &&
         AsShotTemperature == other.AsShotTemperature && AsShotTint == other.AsShotTint && Values.SequenceEqual(other.Values) &&
         (Denoise ?? new()) == (other.Denoise ?? new()) &&
@@ -131,7 +145,7 @@ public sealed record AdjustmentSnapshot(
         Equals(LocalMasks ?? new(), other.LocalMasks ?? new()) &&
         Equals(SpotHeal ?? new(), other.SpotHeal ?? new()) &&
         HDR == other.HDR && HDRCameraAIEnabled == other.HDRCameraAIEnabled && ProRAWDecodeVersion == other.ProRAWDecodeVersion &&
-        AIDenoiseStrength == other.AIDenoiseStrength;
+        AIDenoiseStrength == other.AIDenoiseStrength && AIDenoiseMode == other.AIDenoiseMode;
 
     private static bool JsonElementsEqual(JsonElement? left, JsonElement? right)
     {
@@ -287,6 +301,68 @@ public sealed class PhotoChangedException() : IOException("The original photo ch
 public sealed class AdjustmentOperationExpiredException() : InvalidOperationException("This adjustment operation is no longer current.");
 public sealed class AdjustmentHistoryOrderException() : InvalidOperationException("Undo or redo the photo's edits in history order.");
 public sealed class UnusableEditRecordException(string message, Exception? inner = null) : IOException(message, inner);
+
+public enum EditSnapshotRendition { Sdr, Hdr }
+
+public enum EditSnapshotFailure
+{
+    UnsupportedStore,
+    InvalidArgument,
+    DuplicateName,
+    NotFound,
+    Quarantined,
+    RenditionMismatch,
+    InvalidPayload,
+    IoError
+}
+
+public sealed class EditSnapshotException(EditSnapshotFailure reason, string message, Exception? inner = null)
+    : IOException(message, inner)
+{
+    public EditSnapshotFailure Reason { get; } = reason;
+}
+
+public sealed record EditSnapshotEntry(
+    string SnapshotId,
+    string PhotoKey,
+    EditSnapshotRendition Rendition,
+    string Name,
+    int SchemaVersion,
+    string PayloadJson,
+    long CreatedAtMs,
+    long UpdatedAtMs)
+{
+    public SavedEdit DecodeSavedEdit(OriginalIdentity identity)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        try
+        {
+            using var doc = JsonDocument.Parse(PayloadJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                throw new EditSnapshotException(EditSnapshotFailure.InvalidPayload, Loc.Text("快照数据无效。"));
+            var winRecord = EditStore.BuildWindowsSavedEditJsonFromNativeState(doc.RootElement, identity);
+            var parsed = EditStore.ParseSavedEdit(winRecord);
+            return parsed with { Identity = identity };
+        }
+        catch (EditSnapshotException) { throw; }
+        catch (Exception error)
+        {
+            throw new EditSnapshotException(EditSnapshotFailure.InvalidPayload, Loc.Text("快照数据无效。"), error);
+        }
+    }
+}
+
+public sealed record QuarantinedSnapshot(
+    string SnapshotId,
+    string PhotoKey,
+    string Rendition,
+    string Name,
+    string Reason,
+    string RawUnusableBlob);
+
+public sealed record EditSnapshotListResult(
+    IReadOnlyList<EditSnapshotEntry> Snapshots,
+    IReadOnlyList<QuarantinedSnapshot> Quarantined);
 
 public sealed class EditStore : IDisposable
 {
@@ -605,7 +681,8 @@ public sealed class EditStore : IDisposable
         var deletedEmpty = !root.TryGetProperty("deleted", out var d) || d.ValueKind != JsonValueKind.Array || d.GetArrayLength() == 0;
         var unusableEmpty = !root.TryGetProperty("unusable", out var u) || u.ValueKind != JsonValueKind.Object || !u.EnumerateObject().MoveNext();
         var migEmpty = !root.TryGetProperty("processing_migrations", out var m) || m.ValueKind != JsonValueKind.Object || !m.EnumerateObject().MoveNext();
-        return recordsEmpty && deletedEmpty && unusableEmpty && migEmpty;
+        var snapshotsEmpty = !root.TryGetProperty("snapshot_count", out var sc) || (sc.ValueKind == JsonValueKind.Number && sc.TryGetInt64(out var n) && n == 0);
+        return recordsEmpty && deletedEmpty && unusableEmpty && migEmpty && snapshotsEmpty;
     }
 
     private static void DeleteDbFilesIfPresent(string dbPath)
@@ -901,7 +978,7 @@ public sealed class EditStore : IDisposable
         OverflowException or
         NotSupportedException;
 
-    private static SavedEdit ParseSavedEdit(JsonElement element)
+    internal static SavedEdit ParseSavedEdit(JsonElement element)
     {
         try
         {
@@ -1100,6 +1177,18 @@ public sealed class EditStore : IDisposable
         return ParseSavedEdit(winRecord);
     }
 
+    internal static JsonElement BuildWindowsSavedEditJsonFromNativeState(JsonElement stateEl, OriginalIdentity identity)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        var wrapped = new Dictionary<string, object?>
+        {
+            ["identity"] = identity,
+            ["state"] = stateEl.Clone()
+        };
+        var row = JsonSerializer.SerializeToElement(wrapped);
+        return BuildWindowsSavedEditJsonFromNativeRow(row);
+    }
+
     private static JsonElement BuildWindowsSavedEditJsonFromNativeRow(JsonElement row)
     {
         var winId = new Dictionary<string, object?>();
@@ -1159,9 +1248,12 @@ public sealed class EditStore : IDisposable
                     else if (sEl.TryGetProperty("masterRecipeID", out var mr2)) winSettings["MasterRecipeID"] = mr2.Clone();
                     if (sEl.TryGetProperty("masterRecipeSettingsVersion", out var mrsv)) winSettings["MasterRecipeSettingsVersion"] = mrsv.Clone();
                     if (sEl.TryGetProperty("processing", out var pr)) winSettings["Processing"] = pr.Clone();
+                    if (sEl.TryGetProperty("rawDetail", out var rd)) winSettings["RawDetail"] = rd.Clone();
+                    if (sEl.TryGetProperty("inputProfile", out var ip) && ip.ValueKind == JsonValueKind.Object) winSettings["InputProfile"] = ip.Clone();
                     if (sEl.TryGetProperty("x3fMode", out var xm)) winSettings["X3fMode"] = xm.Clone();
                     if (sEl.TryGetProperty("aiDenoiseEnabled", out var ade)) winSettings["AIDenoiseEnabled"] = ade.Clone();
                     if (sEl.TryGetProperty("aiDenoiseBlend", out var adb)) winSettings["AIDenoiseBlend"] = adb.Clone();
+                    if (sEl.TryGetProperty("aiDenoiseMode", out var adm)) winSettings["AIDenoiseMode"] = adm.Clone();
                     if (sEl.TryGetProperty("hdrCameraAI", out var hca)) winSettings["hdrCameraAI"] = hca.Clone();
                     if (sEl.TryGetProperty("chromaNoiseReduction", out var cnr)) winSettings["DisplayChromaDenoise"] = cnr.Clone();
                     if (sEl.TryGetProperty("proRAWDecodeVersion", out var pdv)) winSettings["ProRAWDecodeVersion"] = pdv.Clone();
@@ -1684,5 +1776,282 @@ public sealed class EditStore : IDisposable
             if(changed.Count>0)WriteAndCacheRegistry(new Registry(1,records,updated.MigrationReceipts) { UnknownProperties = updated.UnknownProperties });
         }
         foreach(var state in changed)NotifyChanged(state);
+    }
+
+    public EditSnapshotListResult ListSnapshots(string photoPath, EditSnapshotRendition? rendition = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(photoPath);
+        if (nativeDataDir == null)
+            throw new EditSnapshotException(EditSnapshotFailure.UnsupportedStore, Loc.Text("当前存储不支持调色快照。"));
+
+        var renditionFilter = rendition switch
+        {
+            EditSnapshotRendition.Sdr => "sdr",
+            EditSnapshotRendition.Hdr => "hdr",
+            _ => ""
+        };
+
+        lock (nativeProcessGate!)
+        {
+            using var storeHandle = OpenNativeHandle();
+            var handle = storeHandle.DangerousGetHandle();
+            var hadBeforeSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var beforeSeq) == Native.StatusOk;
+
+            Native.DcpBlob blob = default;
+            var status = Native.sony2fuji_edits_snapshots_list(handle, photoPath, renditionFilter, ref blob);
+            var json = Native.ConsumeBlobUtf8(ref blob);
+            var nativeError = status != Native.StatusOk ? NativeStoreError(storeHandle, "Snapshot operation failed.") : null;
+
+            var hasAfterSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var afterSeq) == Native.StatusOk;
+            if ((hasAfterSeq && (!hadBeforeSeq || afterSeq != beforeSeq)))
+            {
+                InvalidateNativeCache();
+                BumpPathEpoch(canonicalPath);
+                UpdateWriteMarkersFromNative(storeHandle);
+            }
+
+            if (status != Native.StatusOk)
+                throw CreateSnapshotNativeException(status, nativeError);
+
+            return ParseSnapshotListJson(json);
+        }
+    }
+
+    public EditSnapshotEntry CreateSnapshot(
+        string photoPath,
+        EditSnapshotRendition rendition,
+        string name,
+        SavedEdit edit,
+        int schemaVersion = 23)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(photoPath);
+        ArgumentNullException.ThrowIfNull(edit);
+        if (nativeDataDir == null)
+            throw new EditSnapshotException(EditSnapshotFailure.UnsupportedStore, Loc.Text("当前存储不支持调色快照。"));
+
+        var trimmedName = name?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(trimmedName))
+            throw new EditSnapshotException(EditSnapshotFailure.InvalidArgument, Loc.Text("请输入快照名称。"));
+
+        _ = edit.Settings.Restore();
+        if (rendition == EditSnapshotRendition.Sdr && edit.Settings.HDR is { Mode: HDRMode.Hdr })
+            throw new EditSnapshotException(EditSnapshotFailure.RenditionMismatch, Loc.Text("快照与当前编辑模式（SDR/HDR）不匹配。"));
+        if (rendition == EditSnapshotRendition.Hdr && edit.Settings.HDR is not { Mode: HDRMode.Hdr })
+            throw new EditSnapshotException(EditSnapshotFailure.RenditionMismatch, Loc.Text("快照与当前编辑模式（SDR/HDR）不匹配。"));
+
+        var sanitizedEdit = rendition == EditSnapshotRendition.Sdr
+            ? edit with { Settings = edit.Settings with { HDR = null } }
+            : edit.Copy();
+
+        var requestJson = JsonSerializer.Serialize(new
+        {
+            photo_key = photoPath,
+            rendition = rendition == EditSnapshotRendition.Hdr ? "hdr" : "sdr",
+            name = trimmedName,
+            schema_version = schemaVersion,
+            payload = sanitizedEdit
+        });
+
+        lock (nativeProcessGate!)
+        {
+            using var storeHandle = OpenNativeHandle();
+            var handle = storeHandle.DangerousGetHandle();
+            var hadBeforeSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var beforeSeq) == Native.StatusOk;
+
+            Native.DcpBlob blob = default;
+            var status = Native.sony2fuji_edits_snapshots_create(handle, requestJson, ref blob);
+            var json = Native.ConsumeBlobUtf8(ref blob);
+            var nativeError = status != Native.StatusOk ? NativeStoreError(storeHandle, "Snapshot operation failed.") : null;
+
+            var hasAfterSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var afterSeq) == Native.StatusOk;
+            if (status == Native.StatusOk || (hasAfterSeq && (!hadBeforeSeq || afterSeq != beforeSeq)))
+            {
+                InvalidateNativeCache();
+                BumpPathEpoch(canonicalPath);
+                UpdateWriteMarkersFromNative(storeHandle);
+            }
+
+            if (status != Native.StatusOk)
+                throw CreateSnapshotNativeException(status, nativeError);
+
+            using var doc = JsonDocument.Parse(json);
+            return ParseSnapshotEntry(doc.RootElement);
+        }
+    }
+
+    public EditSnapshotEntry? GetSnapshot(string snapshotId)
+    {
+        if (string.IsNullOrWhiteSpace(snapshotId))
+            throw new EditSnapshotException(EditSnapshotFailure.InvalidArgument, Loc.Text("快照操作失败，请重试。"));
+        if (nativeDataDir == null)
+            throw new EditSnapshotException(EditSnapshotFailure.UnsupportedStore, Loc.Text("当前存储不支持调色快照。"));
+
+        lock (nativeProcessGate!)
+        {
+            using var storeHandle = OpenNativeHandle();
+            var handle = storeHandle.DangerousGetHandle();
+            var hadBeforeSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var beforeSeq) == Native.StatusOk;
+
+            Native.DcpBlob blob = default;
+            var status = Native.sony2fuji_edits_snapshots_get(handle, snapshotId, out var found, ref blob);
+            var json = Native.ConsumeBlobUtf8(ref blob);
+            var nativeError = status != Native.StatusOk ? NativeStoreError(storeHandle, "Snapshot operation failed.") : null;
+
+            var hasAfterSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var afterSeq) == Native.StatusOk;
+            if (hasAfterSeq && (!hadBeforeSeq || afterSeq != beforeSeq))
+            {
+                InvalidateNativeCache();
+                BumpPathEpoch(canonicalPath);
+                UpdateWriteMarkersFromNative(storeHandle);
+            }
+
+            if (status != Native.StatusOk)
+                throw CreateSnapshotNativeException(status, nativeError);
+
+            if (found == 0 || string.IsNullOrWhiteSpace(json))
+                return null;
+
+            using var doc = JsonDocument.Parse(json);
+            return ParseSnapshotEntry(doc.RootElement);
+        }
+    }
+
+    public EditSnapshotEntry RenameSnapshot(string snapshotId, string newName)
+    {
+        if (string.IsNullOrWhiteSpace(snapshotId))
+            throw new EditSnapshotException(EditSnapshotFailure.InvalidArgument, Loc.Text("快照操作失败，请重试。"));
+        if (nativeDataDir == null)
+            throw new EditSnapshotException(EditSnapshotFailure.UnsupportedStore, Loc.Text("当前存储不支持调色快照。"));
+
+        var trimmedName = newName?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(trimmedName))
+            throw new EditSnapshotException(EditSnapshotFailure.InvalidArgument, Loc.Text("请输入快照名称。"));
+
+        lock (nativeProcessGate!)
+        {
+            using var storeHandle = OpenNativeHandle();
+            var handle = storeHandle.DangerousGetHandle();
+            var hadBeforeSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var beforeSeq) == Native.StatusOk;
+
+            Native.DcpBlob blob = default;
+            var status = Native.sony2fuji_edits_snapshots_rename(handle, snapshotId, trimmedName, ref blob);
+            var json = Native.ConsumeBlobUtf8(ref blob);
+            var nativeError = status != Native.StatusOk ? NativeStoreError(storeHandle, "Snapshot operation failed.") : null;
+
+            var hasAfterSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var afterSeq) == Native.StatusOk;
+            if (status == Native.StatusOk || (hasAfterSeq && (!hadBeforeSeq || afterSeq != beforeSeq)))
+            {
+                InvalidateNativeCache();
+                BumpPathEpoch(canonicalPath);
+                UpdateWriteMarkersFromNative(storeHandle);
+            }
+
+            if (status != Native.StatusOk)
+                throw CreateSnapshotNativeException(status, nativeError);
+
+            using var doc = JsonDocument.Parse(json);
+            return ParseSnapshotEntry(doc.RootElement);
+        }
+    }
+
+    public bool DeleteSnapshot(string snapshotId)
+    {
+        if (string.IsNullOrWhiteSpace(snapshotId))
+            throw new EditSnapshotException(EditSnapshotFailure.InvalidArgument, Loc.Text("快照操作失败，请重试。"));
+        if (nativeDataDir == null)
+            throw new EditSnapshotException(EditSnapshotFailure.UnsupportedStore, Loc.Text("当前存储不支持调色快照。"));
+
+        lock (nativeProcessGate!)
+        {
+            using var storeHandle = OpenNativeHandle();
+            var handle = storeHandle.DangerousGetHandle();
+            var hadBeforeSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var beforeSeq) == Native.StatusOk;
+
+            var status = Native.sony2fuji_edits_snapshots_delete(handle, snapshotId, out var deleted);
+            var nativeError = status != Native.StatusOk ? NativeStoreError(storeHandle, "Snapshot operation failed.") : null;
+
+            var hasAfterSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var afterSeq) == Native.StatusOk;
+            if (deleted != 0 || (hasAfterSeq && (!hadBeforeSeq || afterSeq != beforeSeq)))
+            {
+                InvalidateNativeCache();
+                BumpPathEpoch(canonicalPath);
+                UpdateWriteMarkersFromNative(storeHandle);
+            }
+
+            if (status != Native.StatusOk)
+                throw CreateSnapshotNativeException(status, nativeError);
+
+            return deleted != 0;
+        }
+    }
+
+    private static EditSnapshotException CreateSnapshotNativeException(int status, string? nativeError)
+    {
+        var raw = string.IsNullOrWhiteSpace(nativeError) ? "Snapshot operation failed." : nativeError;
+        if (status == Native.StatusInvalidArgument)
+        {
+            if (raw.Contains("already exists", StringComparison.OrdinalIgnoreCase))
+                return new EditSnapshotException(EditSnapshotFailure.DuplicateName, Loc.Text("同名快照已存在，请使用其他名称。"));
+            if (raw.Contains("not found", StringComparison.OrdinalIgnoreCase))
+                return new EditSnapshotException(EditSnapshotFailure.NotFound, Loc.Text("未找到此快照，可能已被删除。"));
+            if (raw.Contains("name cannot be empty", StringComparison.OrdinalIgnoreCase) ||
+                raw.Contains("control characters", StringComparison.OrdinalIgnoreCase))
+                return new EditSnapshotException(EditSnapshotFailure.InvalidArgument, Loc.Text("请输入快照名称。"));
+            if (raw.Contains("rendition", StringComparison.OrdinalIgnoreCase) ||
+                raw.Contains("hdr", StringComparison.OrdinalIgnoreCase))
+                return new EditSnapshotException(EditSnapshotFailure.RenditionMismatch, Loc.Text("快照与当前编辑模式（SDR/HDR）不匹配。"));
+            return new EditSnapshotException(EditSnapshotFailure.InvalidArgument, Loc.Text("快照数据无效。"));
+        }
+        if (status == Native.StatusIoError)
+        {
+            if (raw.Contains("quarantined", StringComparison.OrdinalIgnoreCase) ||
+                raw.Contains("corrupt", StringComparison.OrdinalIgnoreCase))
+                return new EditSnapshotException(EditSnapshotFailure.Quarantined, Loc.Text("此快照已损坏并被隔离，无法应用。"));
+            return new EditSnapshotException(EditSnapshotFailure.IoError, Loc.Text("快照操作失败，请重试。"));
+        }
+        return new EditSnapshotException(EditSnapshotFailure.IoError, Loc.Text("快照操作失败，请重试。"));
+    }
+
+    private static EditSnapshotListResult ParseSnapshotListJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return new EditSnapshotListResult([], []);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        var snapshots = new List<EditSnapshotEntry>();
+        if (root.TryGetProperty("snapshots", out var snapsEl) && snapsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in snapsEl.EnumerateArray())
+                snapshots.Add(ParseSnapshotEntry(item));
+        }
+        var quarantined = new List<QuarantinedSnapshot>();
+        if (root.TryGetProperty("quarantined", out var qEl) && qEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in qEl.EnumerateArray())
+            {
+                quarantined.Add(new QuarantinedSnapshot(
+                    SnapshotId: item.TryGetProperty("snapshot_id", out var sid) && sid.ValueKind == JsonValueKind.String ? sid.GetString() ?? "" : "",
+                    PhotoKey: item.TryGetProperty("photo_key", out var pk) && pk.ValueKind == JsonValueKind.String ? pk.GetString() ?? "" : "",
+                    Rendition: item.TryGetProperty("rendition", out var rend) && rend.ValueKind == JsonValueKind.String ? rend.GetString() ?? "" : "",
+                    Name: item.TryGetProperty("name", out var nm) && nm.ValueKind == JsonValueKind.String ? nm.GetString() ?? "" : "",
+                    Reason: item.TryGetProperty("reason", out var rsn) && rsn.ValueKind == JsonValueKind.String ? rsn.GetString() ?? "" : "",
+                    RawUnusableBlob: item.TryGetProperty("raw_unusable_blob", out var blob) && blob.ValueKind == JsonValueKind.String ? blob.GetString() ?? "" : ""));
+            }
+        }
+        return new EditSnapshotListResult(snapshots, quarantined);
+    }
+
+    private static EditSnapshotEntry ParseSnapshotEntry(JsonElement item)
+    {
+        var snapshotId = item.GetProperty("snapshot_id").GetString() ?? "";
+        var photoKey = item.GetProperty("photo_key").GetString() ?? "";
+        var renditionRaw = item.GetProperty("rendition").GetString() ?? "sdr";
+        var rendition = renditionRaw == "hdr" ? EditSnapshotRendition.Hdr : EditSnapshotRendition.Sdr;
+        var name = item.GetProperty("name").GetString() ?? "";
+        var schemaVersion = item.GetProperty("schema_version").GetInt32();
+        var payloadJson = item.GetProperty("payload").GetRawText();
+        var createdAtMs = item.GetProperty("created_at").GetInt64();
+        var updatedAtMs = item.GetProperty("updated_at").GetInt64();
+        return new EditSnapshotEntry(snapshotId, photoKey, rendition, name, schemaVersion, payloadJson, createdAtMs, updatedAtMs);
     }
 }

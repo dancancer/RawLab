@@ -68,6 +68,7 @@ public sealed class EditWorkflowTests
             CameraRawHDRChecks.Run();
             ProRAWHDRChecks.Run(Check);
             AdjustmentSummaryChecks.Run();
+            SnapshotAndReferenceChecks.RunManaged();
             ForceGpuErrorMessageChecks();
         }
         finally
@@ -1100,8 +1101,8 @@ public sealed class EditWorkflowTests
 
     private static void ProcessingChecks()
     {
-        Check(Processing(new Adjustments())?["version"]?.GetValue<int>() == 3,
-            "New desktop edits explicitly persist processing v3");
+        Check(Processing(new Adjustments())?["version"]?.GetValue<int>() == 4,
+            "New desktop edits explicitly persist processing v4");
         var old = JsonSerializer.SerializeToNode(new Adjustments().Capture())!.AsObject();
         old.Remove("Processing");
         var restored = old.Deserialize<AdjustmentSnapshot>()!.Restore();
@@ -1125,7 +1126,7 @@ public sealed class EditWorkflowTests
             "Scoped full reset preserves legacy identity");
         Check(JsonSerializer.Deserialize<AdjustmentSnapshot>(JsonSerializer.Serialize(scopedReset.Candidate!.Settings))!.Restore().Processing == ProcessingIdentity.Legacy,
             "Scoped legacy reset survives serialization and restore");
-        foreach (var identity in new[] { ProcessingIdentity.Legacy, ProcessingIdentity.C5, ProcessingIdentity.Current })
+        foreach (var identity in new[] { ProcessingIdentity.Legacy, ProcessingIdentity.C5, ProcessingIdentity.V3, ProcessingIdentity.V4 })
         {
             var settings = new Adjustments { Processing = identity };
             settings.Set(Parameter.Exposure, .5);
@@ -1140,7 +1141,7 @@ public sealed class EditWorkflowTests
         foreach (var invalid in new[] {
             "null",
             """{"family":"other","version":1,"quality":"standard"}""",
-            """{"family":"rawlab","version":4,"quality":"standard"}""",
+            """{"family":"rawlab","version":5,"quality":"standard"}""",
             """{"family":"rawlab","version":0,"quality":"standard"}""",
             """{"family":"rawlab","version":true,"quality":"standard"}""",
             """{"family":"rawlab","version":1,"quality":"fast"}""",

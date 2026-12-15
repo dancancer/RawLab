@@ -155,7 +155,7 @@ public sealed class EditSaveQueueTests
 
             var legacySettings = new Adjustments { Processing = ProcessingIdentity.Legacy };
             var legacyEdit = new SavedEdit(idA, legacySettings.Capture(), null);
-            var migratedSettings = new Adjustments { Processing = ProcessingIdentity.Current };
+            var migratedSettings = new Adjustments { Processing = ProcessingIdentity.V3 };
             var migratedEdit = new SavedEdit(idA, migratedSettings.Capture(), null);
 
             using var firstWriteEntered = new ManualResetEventSlim(false);

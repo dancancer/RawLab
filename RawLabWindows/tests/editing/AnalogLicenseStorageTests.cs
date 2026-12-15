@@ -62,6 +62,16 @@ public sealed class AnalogLicenseStorageTests
         finally { Cleanup(path); }
     }
 
+    // 凭据库存不下授权码要单独说明原因，不能只把原因码甩给用户；其他原因码照旧附在通用提示后。
+    [Fact]
+    public void ActivationFailureExplainsCredentialStoreFailure()
+    {
+        Assert.Equal(Loc.Text("无法在本机安全保存授权码，请稍后重试。"),
+            AnalogLicenseDialog.ActivationFailureMessage("credential_store_unavailable"));
+        Assert.Equal(Loc.Format("授权验证失败：{0}", "expired"), AnalogLicenseDialog.ActivationFailureMessage("expired"));
+        Assert.Equal(Loc.Format("授权验证失败：{0}", "invalid_token"), AnalogLicenseDialog.ActivationFailureMessage(""));
+    }
+
     // 真实 DPAPI 在无交互登录会话（如 SSH 密钥登录）里可能不可用；无论可用与否，结果都必须是密文往返或干净失败。
     [Fact]
     public void RealDpapiEitherRoundTripsCiphertextOrFailsClosed()

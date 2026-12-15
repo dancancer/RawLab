@@ -3,6 +3,46 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.16.1]
+
+### Added
+
+- **v5 White-Box Parametric Master Recipes (`#814`)**: Upgraded all 14 built-in
+  master recipes to parametric `v5` definitions (`CameraCalibration`,
+  `SelectiveColor`, `FilmOptics`, and `Grain` alongside `ToneCurve`,
+  `ColorGrading`, `HSL`, `ToneControls`, and `Atmosphere`) with `0–200%`
+  strength scaling, lossless detachment and copy/paste transfer across all four
+  clients, CLI, and `rawlab_mcp`, while preserving legacy `v4` compatibility.
+- **Minimalist Master Recipe Icons & 192px Live Photo Previews (`#817`)**:
+  Redesigned static master recipe icons and added debounced `192px` live photo
+  previews across macOS, iOS, Android, and Windows with RAW cache reuse and
+  memory-pressure / photo-switch invalidation.
+- **Clean-Room Kodak Film LUTs (`#813`)**: Clean-room rewrote all 23 Kodak film
+  LUTs (`Shared/generate-cleanroom-kodak-luts.py`), removed 5 unconfirmed
+  camera LUTs (updating bundled SDR looks to 24), and updated LUT source docs.
+- **macOS & Core RAW Open Latency Improvements (`#825`)**: Published the edited
+  preview ahead of the neutral reference frame, retained RAW/GPU caches on
+  neutral reference renders (`SONY2FUJI_INTENT_PREVIEW`), deferred Lensfun DB
+  loading until lens correction is enabled, enabled lazy Metal shader
+  compilation, and added early `GpuSurface` size-mismatch bailout.
+- **Documentation & Quality Gates (`#811`, `#818`, `#820`)**: Added bilingual
+  `v0.16.0` user manuals and website deployment guide, RAW front-end quality
+  gate (`WP0`), and working color space ADR (`WP3`).
+
+### Fixed
+
+- **HSL Lightness Chroma Rolloff & Slider Visuals (`#812`)**: Smoothed HSL
+  lightness chroma rolloff across CPU/Metal/D3D11/GLES and removed yellow
+  slider track fill.
+- **Preview Exposure Anchor & Display-Scale WB Probe (`#816`, `#823`, `#819`)**:
+  Anchored preview exposure at the active FBDD level, scaled half-size RAW WB
+  probes against native dimensions, ordered 1px probe bounds, and sized client
+  WB probes from the displayed photo edge across all four platforms.
+
+Version `0.16.1`, build `31`. See the
+[release notes](docs/releases/v0.16/v0.16.1.md) for compatibility, known
+issues, and coverage.
+
 ## [0.16.0]
 
 ### Added

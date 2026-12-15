@@ -457,7 +457,7 @@ void readCommonEdits(const Json& edits, CanonicalEditState& parsed, bool allowV1
     if (edits.contains("denoise")) {
         const auto& denoise = edits.at("denoise");
         if (sessionMode)
-            fields(denoise, "edits.denoise", {"raw_level", "chroma_mode", "wavelet", "ai_denoise_blend"});
+            fields(denoise, "edits.denoise", {"raw_level", "chroma_mode", "wavelet", "ai_denoise_blend", "ai_denoise_mode"});
         else
             fields(denoise, "edits.denoise", {"raw_level", "chroma_mode", "wavelet"});
         if (denoise.contains("raw_level"))
@@ -475,6 +475,15 @@ void readCommonEdits(const Json& edits, CanonicalEditState& parsed, bool allowV1
         if (sessionMode && denoise.contains("ai_denoise_blend")) {
             parsed.aiDenoiseBlend = number(denoise, "ai_denoise_blend", 1.0f, 0.0, 1.0, "edits.denoise");
             parsed.hasAiDenoiseBlend = true;
+        }
+        if (sessionMode && denoise.contains("ai_denoise_mode")) {
+            const auto& v = denoise.at("ai_denoise_mode");
+            if (!v.is_string()) throw std::invalid_argument("edits.denoise.ai_denoise_mode must be a string");
+            const auto mode = v.get<std::string>();
+            if (mode == "fast") parsed.aiDenoiseMode = 0;
+            else if (mode == "quality") parsed.aiDenoiseMode = 1;
+            else throw std::invalid_argument("Unsupported edits.denoise.ai_denoise_mode");
+            parsed.hasAiDenoiseMode = true;
         }
     }
     if (edits.contains("lens_correction")) {
@@ -862,7 +871,7 @@ void readCameraDevelopment(const Json& camera, const std::string& path, bool ses
             "lens_flags", "lens_distortion", "lens_tca", "lens_vignetting", "lens_auto_crop",
             "lens_profile", "lens_profile_id",
             "camera_profile", "camera_profile_path", "camera_profile_sha256",
-            "use_ai", "processing_version"
+            "use_ai", "processing_version", "raw_detail"
         });
     } else {
         fields(camera, path, {
@@ -991,6 +1000,16 @@ void readCameraDevelopment(const Json& camera, const std::string& path, bool ses
             config.hasProcessingVersion = true;
             config.processingVersion = static_cast<ProcessingVersion>(
                 integer(camera.at("processing_version"), 1, 4, path + ".processing_version"));
+        }
+        if (camera.contains("raw_detail")) {
+            const auto detail = text(camera.at("raw_detail"), path + ".raw_detail");
+            if (detail != "on" && detail != "off") {
+                throw std::invalid_argument(path + ".raw_detail must be on or off");
+            }
+            if (!config.hasProcessingVersion || !usesCaptureSharpening(config.processingVersion)) {
+                throw std::invalid_argument(path + ".raw_detail requires processing_version 4");
+            }
+            config.rawDetail = (detail == "on");
         }
     }
 
@@ -1221,6 +1240,10 @@ CanonicalEditState parseHdrState(
             else if (size.contains("long_edge"))
                 throw std::invalid_argument("output.size.long_edge requires limit_long_edge mode");
         }
+        if (parsed.outputFormat == RenderOutputFormat::DNG &&
+            parsed.exportColorSpace != ExportColorSpace::sRGB) {
+            throw std::invalid_argument("output.color_space other than srgb is not supported for DNG output");
+        }
     }
 
     return parsed;
@@ -1233,7 +1256,9 @@ CanonicalEditState parseSdrState(
 ) {
     const bool sessionMode = options.mode == RecipeParseMode::SessionState;
     if (sessionMode) {
-        fields(root, "recipe", {"schema_version", "processing", "x3f_mode", "input", "edits", "output", "master_recipe", "ai_denoise_blend"});
+        fields(root, "recipe", {"schema_version", "processing", "x3f_mode", "raw_detail", "input", "edits", "output", "master_recipe", "ai_denoise_blend", "ai_denoise_mode"});
+    } else if (version >= 23) {
+        fields(root, "recipe", {"schema_version", "processing", "x3f_mode", "raw_detail", "input", "edits", "output"});
     } else if (version == 7 || version >= 17) {
         fields(root, "recipe", {"schema_version", "processing", "x3f_mode", "input", "edits", "output"});
     } else if (version >= 5) {
@@ -1286,6 +1311,15 @@ CanonicalEditState parseSdrState(
 
     if (!sessionMode && version == 7 && parsed.rasterInput)
         throw std::invalid_argument("schema_version 7 requires an X3F raw input");
+    if (root.contains("raw_detail")) {
+        // 只有 v4 RAW 有捕获锐化；缺省即开，v1–v3 与栅格输入写出这个字段说明调用方弄错了版本。
+        const auto detail = text(root.at("raw_detail"), "raw_detail");
+        if (detail != "on" && detail != "off") throw std::invalid_argument("raw_detail must be on or off");
+        if (!usesCaptureSharpening(parsed.processingVersion))
+            throw std::invalid_argument("raw_detail requires processing version 4");
+        if (parsed.rasterInput) throw std::invalid_argument("raw_detail requires a raw input");
+        parsed.rawDetail = detail == "on";
+    }
     if ((version >= 17 || sessionMode) && parsed.rasterInput && root.contains("x3f_mode"))
         throw std::invalid_argument("x3f_mode requires a raw input");
 
@@ -1297,13 +1331,15 @@ CanonicalEditState parseSdrState(
     const bool allowV14 = version >= 20 || sessionMode;
     const bool allowAnalog = version >= 21 || sessionMode;
     const bool allowV16 = version >= 22 || sessionMode;
+    const bool allowInputProfile = version >= 25 || sessionMode;
     if (!sessionMode || root.contains("edits")) {
         const auto& edits = required(root, "edits", "recipe");
         if (sessionMode) {
             fields(edits, "edits", {
                 "exposure", "white_balance", "look", "geometry", "tone", "color",
                 "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction",
-                "local_masks", "spot_heal", "ai_denoise_blend", "master_recipe", "optical_diffusion", "film_emulsion"
+                "local_masks", "spot_heal", "ai_denoise_blend", "ai_denoise_mode", "master_recipe",
+                "optical_diffusion", "film_emulsion", "input_profile"
             });
         } else if (version == 1) {
             fields(edits, "edits", {"exposure", "white_balance", "look"});
@@ -1311,6 +1347,8 @@ CanonicalEditState parseSdrState(
             fields(edits, "edits", {"exposure", "white_balance", "look", "geometry"});
         } else if (version == 4) {
             fields(edits, "edits", {"exposure", "white_balance", "look", "geometry", "tone", "detail", "hsl", "effects", "denoise", "lens_correction"});
+        } else if (version >= 25) {
+            fields(edits, "edits", {"exposure", "white_balance", "look", "geometry", "tone", "color", "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction", "local_masks", "spot_heal", "optical_diffusion", "film_emulsion", "input_profile"});
         } else if (version >= 22) {
             fields(edits, "edits", {"exposure", "white_balance", "look", "geometry", "tone", "color", "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction", "local_masks", "spot_heal", "optical_diffusion", "film_emulsion"});
         } else if (version == 21) {
@@ -1391,6 +1429,70 @@ CanonicalEditState parseSdrState(
 
         if (edits.contains("geometry")) {
             readGeometry(edits.at("geometry"), parsed, version != 2);
+        }
+        if (allowInputProfile && edits.contains("input_profile") && !edits.at("input_profile").is_null()) {
+            const auto& ip = edits.at("input_profile");
+            fields(ip, "edits.input_profile", {
+                "source", "path", "sha256", "profile_name", "unique_camera_model",
+                "dng_profile_index", "hue_sat_map", "look_table", "tone_curve"
+            });
+            const auto src = text(required(ip, "source", "edits.input_profile"), "edits.input_profile.source");
+            CanonicalInputProfile parsedIp{};
+            if (src == "dcp_file") {
+                parsedIp.source = CanonicalInputProfileSource::DcpFile;
+                parsedIp.path = text(required(ip, "path", "edits.input_profile"), "edits.input_profile.path");
+                parsedIp.sha256 = text(required(ip, "sha256", "edits.input_profile"), "edits.input_profile.sha256");
+                if (!isLowerHex64(parsedIp.sha256)) {
+                    throw std::invalid_argument("edits.input_profile.sha256 must be a lowercase SHA-256 digest");
+                }
+                if (ip.contains("dng_profile_index") && !ip.at("dng_profile_index").is_null()) {
+                    throw std::invalid_argument("edits.input_profile.dng_profile_index is only valid for dng_embedded");
+                }
+            } else if (src == "dng_embedded") {
+                parsedIp.source = CanonicalInputProfileSource::DngEmbedded;
+                if (ip.contains("path") && !ip.at("path").is_null()) {
+                    throw std::invalid_argument("edits.input_profile.path is only valid for dcp_file");
+                }
+                parsedIp.dngProfileIndex = integer(
+                    required(ip, "dng_profile_index", "edits.input_profile"),
+                    0, 1024, "edits.input_profile.dng_profile_index");
+                if (ip.contains("sha256") && !ip.at("sha256").is_null()) {
+                    parsedIp.sha256 = text(ip.at("sha256"), "edits.input_profile.sha256");
+                    if (!isLowerHex64(parsedIp.sha256)) {
+                        throw std::invalid_argument("edits.input_profile.sha256 must be a lowercase SHA-256 digest");
+                    }
+                }
+            } else {
+                throw std::invalid_argument("edits.input_profile.source must be dcp_file or dng_embedded");
+            }
+            if (ip.contains("profile_name") && !ip.at("profile_name").is_null()) {
+                parsedIp.profileName = optionalText(ip.at("profile_name"), "edits.input_profile.profile_name", sessionMode);
+            }
+            if (ip.contains("unique_camera_model") && !ip.at("unique_camera_model").is_null()) {
+                parsedIp.uniqueCameraModel = optionalText(ip.at("unique_camera_model"), "edits.input_profile.unique_camera_model", sessionMode);
+            }
+            if (ip.contains("hue_sat_map")) {
+                if (!ip.at("hue_sat_map").is_boolean()) throw std::invalid_argument("edits.input_profile.hue_sat_map must be a boolean");
+                parsedIp.hueSatMap = ip.at("hue_sat_map").get<bool>();
+            }
+            if (ip.contains("look_table")) {
+                if (!ip.at("look_table").is_boolean()) throw std::invalid_argument("edits.input_profile.look_table must be a boolean");
+                parsedIp.lookTable = ip.at("look_table").get<bool>();
+            }
+            if (ip.contains("tone_curve")) {
+                if (!ip.at("tone_curve").is_boolean()) throw std::invalid_argument("edits.input_profile.tone_curve must be a boolean");
+                parsedIp.toneCurve = ip.at("tone_curve").get<bool>();
+            }
+            if (parsed.processingVersion != ProcessingVersion::FrontEndV4) {
+                throw std::invalid_argument("edits.input_profile requires processing version 4");
+            }
+            if (parsed.rasterInput) {
+                throw std::invalid_argument("edits.input_profile requires a raw input");
+            }
+            if (parsed.x3fMode == X3fMode::Normal) {
+                throw std::invalid_argument("edits.input_profile is not supported with normal-v1 x3f_mode");
+            }
+            parsed.inputProfile = std::move(parsedIp);
         }
         if (allowAnalog && edits.contains("optical_diffusion")) {
             const auto& diff = edits.at("optical_diffusion");
@@ -1513,6 +1615,15 @@ CanonicalEditState parseSdrState(
             parsed.aiDenoiseBlend = number(edits, "ai_denoise_blend", 1.0f, 0.0, 1.0, "edits");
             parsed.hasAiDenoiseBlend = true;
         }
+        if (sessionMode && edits.contains("ai_denoise_mode")) {
+            const auto& v = edits.at("ai_denoise_mode");
+            if (!v.is_string()) throw std::invalid_argument("edits.ai_denoise_mode must be a string");
+            const auto mode = v.get<std::string>();
+            if (mode == "fast") parsed.aiDenoiseMode = 0;
+            else if (mode == "quality") parsed.aiDenoiseMode = 1;
+            else throw std::invalid_argument("Unsupported edits.ai_denoise_mode");
+            parsed.hasAiDenoiseMode = true;
+        }
         if (sessionMode && edits.contains("master_recipe")) {
             readMasterRecipeWb(edits.at("master_recipe"), "edits.master_recipe", parsed.masterRecipe);
         }
@@ -1524,6 +1635,18 @@ CanonicalEditState parseSdrState(
         }
         parsed.aiDenoiseBlend = number(root, "ai_denoise_blend", 1.0f, 0.0, 1.0, "recipe");
         parsed.hasAiDenoiseBlend = true;
+    }
+    if (sessionMode && root.contains("ai_denoise_mode")) {
+        if (parsed.hasAiDenoiseMode) {
+            throw std::invalid_argument("Cannot specify both edits.ai_denoise_mode and top-level ai_denoise_mode");
+        }
+        const auto& v = root.at("ai_denoise_mode");
+        if (!v.is_string()) throw std::invalid_argument("recipe.ai_denoise_mode must be a string");
+        const auto mode = v.get<std::string>();
+        if (mode == "fast") parsed.aiDenoiseMode = 0;
+        else if (mode == "quality") parsed.aiDenoiseMode = 1;
+        else throw std::invalid_argument("Unsupported recipe.ai_denoise_mode");
+        parsed.hasAiDenoiseMode = true;
     }
     if (sessionMode && root.contains("master_recipe")) {
         if (root.contains("edits") && root.at("edits").contains("master_recipe")) {
@@ -1541,7 +1664,10 @@ CanonicalEditState parseSdrState(
 
     if (!sessionMode || root.contains("output")) {
         const auto& output = required(root, "output", "recipe");
-        if (allowV12)
+        const bool allowV24Output = sessionMode || version >= 24;
+        if (allowV24Output)
+            fields(output, "output", {"path", "format", "jpeg_quality", "size", "output_sharpening", "tiff_compression", "color_space"});
+        else if (allowV12)
             fields(output, "output", {"path", "format", "jpeg_quality", "size", "output_sharpening"});
         else
             fields(output, "output", {"path", "format", "jpeg_quality", "size"});
@@ -1556,7 +1682,34 @@ CanonicalEditState parseSdrState(
             if (format == "jpeg") parsed.outputFormat = RenderOutputFormat::JPEG;
             else if (format == "png") parsed.outputFormat = RenderOutputFormat::PNG;
             else if (format == "dng") parsed.outputFormat = RenderOutputFormat::DNG;
-            else throw std::invalid_argument("output.format must be jpeg, png or dng");
+            else if (format == "tiff" || format == "tif") {
+                if (!allowV24Output) {
+                    throw std::invalid_argument("output.format tiff requires schema_version 24");
+                }
+                parsed.outputFormat = RenderOutputFormat::TIFF;
+            } else {
+                throw std::invalid_argument("output.format must be jpeg, png, dng or tiff");
+            }
+        }
+        if (output.contains("tiff_compression")) {
+            if (!allowV24Output) {
+                throw std::invalid_argument("output.tiff_compression requires schema_version 24");
+            }
+            const auto comp = text(output.at("tiff_compression"), "output.tiff_compression");
+            if (comp == "deflate" || comp == "zip") parsed.tiffCompression = TiffCompression::Deflate;
+            else if (comp == "lzw") parsed.tiffCompression = TiffCompression::Lzw;
+            else throw std::invalid_argument("output.tiff_compression must be deflate, zip or lzw");
+        }
+        if (output.contains("color_space")) {
+            if (!allowV24Output) {
+                throw std::invalid_argument("output.color_space requires schema_version 24");
+            }
+            const auto cs = text(output.at("color_space"), "output.color_space");
+            ExportColorSpace parsedCs = ExportColorSpace::sRGB;
+            if (!parseExportColorSpace(cs, parsedCs)) {
+                throw std::invalid_argument("output.color_space must be srgb, display_p3, adobe_rgb or prophoto_rgb");
+            }
+            parsed.exportColorSpace = parsedCs;
         }
         if (output.contains("jpeg_quality"))
             parsed.jpegQuality = integer(output.at("jpeg_quality"), 1, 100, "output.jpeg_quality");
@@ -1579,6 +1732,10 @@ CanonicalEditState parseSdrState(
                 throw std::invalid_argument("output.size.mode must be native or limit_long_edge");
             else if (size.contains("long_edge"))
                 throw std::invalid_argument("output.size.long_edge requires limit_long_edge mode");
+        }
+        if (parsed.outputFormat == RenderOutputFormat::DNG &&
+            parsed.exportColorSpace != ExportColorSpace::sRGB) {
+            throw std::invalid_argument("output.color_space other than srgb is not supported for DNG output");
         }
     }
 
@@ -1660,6 +1817,8 @@ RenderParams CanonicalSdrRecipe::toRenderParams() const {
     params.outputPath = outputPath;
     params.outputFormat = outputFormat;
     params.jpegQuality = jpegQuality;
+    params.tiffCompression = tiffCompression;
+    params.exportColorSpace = exportColorSpace;
     return params;
 }
 
@@ -1668,6 +1827,7 @@ CanonicalSdrRecipe CanonicalEditState::toCanonicalSdrRecipe() const {
     sdr.schemaVersion = schemaVersion;
     sdr.processingVersion = processingVersion;
     sdr.x3fMode = x3fMode;
+    sdr.rawDetail = rawDetail;
     sdr.inputPath = inputPath;
     sdr.rasterInput = rasterInput;
     sdr.outputPath = outputPath;
@@ -1712,14 +1872,19 @@ CanonicalSdrRecipe CanonicalEditState::toCanonicalSdrRecipe() const {
     sdr.defringe = defringe;
     sdr.hasAiDenoiseBlend = hasAiDenoiseBlend;
     sdr.aiDenoiseBlend = aiDenoiseBlend;
+    sdr.hasAiDenoiseMode = hasAiDenoiseMode;
+    sdr.aiDenoiseMode = aiDenoiseMode;
     sdr.masterRecipe = masterRecipe;
     sdr.outputFormat = outputFormat;
     sdr.jpegQuality = jpegQuality;
     sdr.outputLongEdge = outputLongEdge;
     sdr.outputSharpening = outputSharpening;
+    sdr.tiffCompression = tiffCompression;
+    sdr.exportColorSpace = exportColorSpace;
     sdr.geometry = geometry;
     sdr.localMasks = localMasks;
     sdr.spotHeal = spotHeal;
+    sdr.inputProfile = inputProfile;
     return sdr;
 }
 
@@ -1799,16 +1964,17 @@ HDRRenderOptions CanonicalEditState::toHdrRenderOptions(
 hdr::CameraRawDevelopmentSpec CanonicalEditState::toCameraRawDevSpec(
     bool preview,
     uint32_t longEdge,
-    bool defaultLegacySonyCrop
+    ProcessingVersion defaultProcessingVersion
 ) const {
     hdr::CameraRawDevelopmentSpec spec{};
     spec.preview = preview;
     spec.longEdge = longEdge;
     if (isHdr && hdr.hasCameraDevelopment) {
         const auto& dev = hdr.cameraDevelopment;
-        spec.legacySonyCrop = dev.hasProcessingVersion
-            ? sony2fuji::usesLegacySonyCrop(dev.processingVersion)
-            : defaultLegacySonyCrop;
+        const ProcessingVersion pv = dev.hasProcessingVersion ? dev.processingVersion : defaultProcessingVersion;
+        spec.processingVersion = pv;
+        spec.legacySonyCrop = sony2fuji::usesLegacySonyCrop(pv);
+        spec.rawDetail = dev.rawDetail;
         spec.hasDevelopment = true;
         spec.whiteBalance = static_cast<uint32_t>(dev.whiteBalance);
         spec.exposureReference = static_cast<uint32_t>(dev.exposureReference);
@@ -1829,9 +1995,13 @@ hdr::CameraRawDevelopmentSpec CanonicalEditState::toCameraRawDevSpec(
         spec.cameraProfileSha256 = spec.hasCameraProfile ? dev.cameraProfileSha256.c_str() : nullptr;
         spec.useAi = dev.useAi;
     } else if (!isHdr) {
+        spec.processingVersion = processingVersion;
         spec.legacySonyCrop = sony2fuji::usesLegacySonyCrop(processingVersion);
+        spec.rawDetail = rawDetail;
     } else {
-        spec.legacySonyCrop = defaultLegacySonyCrop;
+        spec.processingVersion = defaultProcessingVersion;
+        spec.legacySonyCrop = sony2fuji::usesLegacySonyCrop(defaultProcessingVersion);
+        spec.rawDetail = true;
     }
     return spec;
 }
@@ -1843,8 +2013,32 @@ bool CanonicalEditState::validateSdr(ValidatedSdrEditState& out) const {
     if (!validProcessingVersion(processingVersion)) {
         return false;
     }
+    if (!validTiffCompression(tiffCompression) ||
+        !validExportColorSpace(exportColorSpace)) {
+        return false;
+    }
     if (x3fMode != X3fMode::Legacy && x3fMode != X3fMode::Normal) {
         return false;
+    }
+    if (!rawDetail && (!usesCaptureSharpening(processingVersion) || rasterInput)) {
+        return false;
+    }
+    if (inputProfile.active()) {
+        if (processingVersion != ProcessingVersion::FrontEndV4 || rasterInput || x3fMode == X3fMode::Normal) {
+            return false;
+        }
+        if (inputProfile.source == CanonicalInputProfileSource::DcpFile) {
+            if (inputProfile.path.empty() || !isLowerHex64(inputProfile.sha256)) {
+                return false;
+            }
+        } else if (inputProfile.source == CanonicalInputProfileSource::DngEmbedded) {
+            if (!inputProfile.path.empty() || inputProfile.dngProfileIndex > 1024u ||
+                (!inputProfile.sha256.empty() && !isLowerHex64(inputProfile.sha256))) {
+                return false;
+            }
+        } else {
+            return false;
+        }
     }
     if (exposureMode < RawExposureMode::Scene || exposureMode > RawExposureMode::Sensor) {
         return false;
@@ -1859,6 +2053,7 @@ bool CanonicalEditState::validateSdr(ValidatedSdrEditState& out) const {
         !std::isfinite(sharpening) || sharpening < 0.0f || sharpening > 2.0f ||
         !std::isfinite(lookStrength) || lookStrength < 0.0f || lookStrength > 2.0f ||
         !std::isfinite(aiDenoiseBlend) || aiDenoiseBlend < 0.0f || aiDenoiseBlend > 1.0f ||
+        aiDenoiseMode > 1 ||
         !std::isfinite(masterRecipe.strength) || masterRecipe.strength < 0.0f || masterRecipe.strength > 2.0f ||
         !std::isfinite(masterRecipe.temperatureKelvin) || masterRecipe.temperatureKelvin < 2000.0f || masterRecipe.temperatureKelvin > 50000.0f ||
         !std::isfinite(masterRecipe.tint) || std::abs(masterRecipe.tint) > 150.0f ||
@@ -2032,6 +2227,9 @@ bool CanonicalEditState::validateHdr(std::string* error) const {
         if (dev.hasProcessingVersion && !validProcessingVersion(dev.processingVersion)) {
             return fail("Invalid HDR camera_development processing_version");
         }
+        if (!dev.rawDetail && (!dev.hasProcessingVersion || !usesCaptureSharpening(dev.processingVersion))) {
+            return fail("HDR camera_development raw_detail off requires processing_version 4");
+        }
     }
     try {
         (void)toHdrRenderOptions(HDRQuality::Final, outputLongEdge, /*loadLook=*/false);
@@ -2077,6 +2275,7 @@ bool parseCanonicalEditState(
             if (hdrVer != 0) {
                 isHdrFamily = true;
             } else if (version != 17 && version != 18 && version != 20 && version != 21 && version != 22 &&
+                       version != 23 && version != 24 && version != 25 &&
                        (version < 1 || version > 7)) {
                 throw std::invalid_argument("Unsupported schema_version: " + std::to_string(version));
             }

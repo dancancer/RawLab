@@ -54,6 +54,6 @@ void computeSharpenEdgeMask(
     std::vector<float>& outMask
 );
 
-void applySharpenV2(ImageData& image, float amount, const SharpenV2Options& options);
+void applySharpenV2(ImageData& image, float amount, const SharpenV2Options& options, bool unbounded = false);
 
 } // namespace sony2fuji

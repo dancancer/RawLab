@@ -40,12 +40,14 @@ import com.rawlab.android.editor.AdjustmentGroup
 import com.rawlab.android.editor.EditSaveState
 import com.rawlab.android.editor.EditorState
 import com.rawlab.android.editor.Operation
+import com.rawlab.android.editor.ReferenceViewState
 import com.rawlab.android.editor.canvas.MaskCanvasState
 import com.rawlab.android.editor.canvas.PhotoCanvas
 import com.rawlab.android.editor.canvas.PhotoCanvasState
 import com.rawlab.android.editor.canvas.photoViewMargin
 import com.rawlab.android.editor.canvas.rememberPhotoHDRPreview
 import com.rawlab.android.editor.geometry.GeometryCropCanvas
+import com.rawlab.android.editor.inspection.FocusPointProjection
 import com.rawlab.android.editor.inspection.InspectionSessionState
 import com.rawlab.android.photo.PhotoInfo
 import com.rawlab.android.settings.EditSettings
@@ -115,6 +117,7 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
     inspection: InspectionSessionState = InspectionSessionState(),
     onInspectionMove: (Float, Float) -> Unit = { _, _ -> },
     onInspectionAnchorSelect: (Long) -> Unit = {},
+    focusPointProjection: FocusPointProjection? = null,
     wbProbe: WbProbeActions? = null,
     pointColorProbe: PointColorProbeActions? = null,
     isAdjustingSlider: Boolean = false,
@@ -125,6 +128,8 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
     onUpdateWorkspaceDraft: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
     onPickMaskColorRange: (Float, Float) -> Unit = { _, _ -> },
     onSwitchToNeutralLook: () -> Unit = {},
+    referenceView: ReferenceViewState? = null,
+    onClearReferenceView: () -> Unit = {},
 ) {
     val controlsBaseInset = if (workspaceControls) maxOf(64.dp, bottomControlsInset) else 12.dp
     val comparisonInset = if (compare) with(LocalDensity.current) {
@@ -164,6 +169,7 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
                 inspection = if (state.draft?.group == AdjustmentGroup.GEOMETRY) InspectionSessionState() else inspection,
                 onInspectionMove = onInspectionMove,
                 onInspectionAnchorSelect = onInspectionAnchorSelect,
+                focusPointProjection = focusPointProjection.takeIf { state.draft?.group != AdjustmentGroup.GEOMETRY && inspection.focusPointOverlayEnabled },
                 onCanvasTap = { if (state.draft?.group != AdjustmentGroup.GEOMETRY) onCanvasTap() }, onHoldBefore = { onHoldBefore(it && state.draft?.group != AdjustmentGroup.GEOMETRY) },
                 onModeChange = onModeChange, onCompareClose = onCompareClose, viewingEnabled = state.draft?.group != AdjustmentGroup.GEOMETRY && state.controlsEnabled,
                 bottomOverlayInset = comparisonInset, bottomOverlay = {
@@ -175,6 +181,8 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
                     }
                 },
                 sharpenMaskBitmap = sharpenMaskOverlay.takeIf { state.draft?.group != AdjustmentGroup.GEOMETRY },
+                referenceView = referenceView.takeIf { state.draft?.group != AdjustmentGroup.GEOMETRY },
+                onReferenceClose = onClearReferenceView,
                 maskCanvas = state.draft?.takeIf {
                     !compare && !state.visibleEdits.isHDREditing &&
                         (it.group == AdjustmentGroup.LOCAL_MASKS || it.group == AdjustmentGroup.SPOT_HEAL)
@@ -194,7 +202,8 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
         }
         val previewStatus = stringResource(when {
             state.operation == Operation.IMPORT -> R.string.importing
-            state.operation == Operation.IMPORT_LOOK || state.lookImportPreparing || state.importingHDRCameraProfile ->
+            state.operation == Operation.IMPORT_LOOK || state.lookImportPreparing ||
+                state.importingHDRCameraProfile || state.importingInputProfile ->
                 R.string.look_importing
             state.operation == Operation.PREPARE_EXPORT || state.operation == Operation.EXPORT -> R.string.exporting
             state.matchingProcessing -> R.string.processing_migration_matching

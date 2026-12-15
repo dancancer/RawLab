@@ -128,6 +128,7 @@ struct AdjustmentHistoryModelTests {
         try recentLookHistory(directory: directory)
         try processingMigrationReset(directory: directory)
         try analogResetHostChecks(directory: directory)
+        try processingV4PickerAndRawDetailChecks(directory: directory)
         print("PASS: native adjustment history model (\(checks) assertions)")
     }
 
@@ -593,7 +594,7 @@ struct AdjustmentHistoryModelTests {
         var old = RawSettings.default; old.processing = .c5; old.exposure = 0.6; old.contrast = 1.15
         let original = PhotoEditState(settings: old, filmID: "legacy-film", updatedAt: Date(timeIntervalSince1970: 20))
         try store.save(identity, state: original)
-        var newer = old; newer.processing = .current
+        var newer = old; newer.processing = .v3
         let migrated = original.replacing(settings: newer, preservingFilmID: original.filmID)
         let quality = ProcessingMigrationQuality(rgbRMSE: 0.001, p99Error: 0.002, worstTileRMSE: 0.002,
                                                  detailRMSE: 0.001, evaluations: 20)
@@ -682,7 +683,7 @@ struct AdjustmentHistoryModelTests {
         try check(model.saveCurrentSettings(fullCandidate.settings) &&
                   model.processingMigrationReceipt == nil && model.processingMigrationStatus == nil &&
                   store.state(for: identity)?.settings == fullCandidate.settings &&
-                  fullCandidate.settings.processing == .current &&
+                  fullCandidate.settings.processing == .v3 &&
                   (try store.processingMigration(for: identity)) == nil,
                   "full reset persists neutral current record and clears processingMigrationReceipt in RawEditorViewModel memory and on disk")
         try check(try EditPersistence(directory: storeRoot).processingMigration(for: identity) == nil,
@@ -811,5 +812,168 @@ struct AdjustmentHistoryModelTests {
         let diagText = String(decoding: (try ErrorDiagnostics.app.reportData()) ?? Data(), as: UTF8.self)
         try check(diagText.contains("\"stage\" : \"quarantineStore\""),
                   "RawEditorViewModel records quarantineStore diagnostic in ErrorDiagnostics")
+    }
+
+    private static func processingV4PickerAndRawDetailChecks(directory: URL) throws {
+        // Part A: ViewModel + EditPersistence + AdjustmentHistory (always runs)
+        let store = try EditPersistence(directory: directory.appendingPathComponent("processing-v4-history"))
+        let model = RawEditorViewModel(editPersistence: store)
+        let dummyRaw = directory.appendingPathComponent("v4-picker-dummy.dng")
+        try Data([0x49, 0x49, 0x2A, 0x00]).write(to: dummyRaw)
+        let identity = PhotoIdentity(resourceIdentifier: "processing-v4-history-raw")
+        model.sourceFile = .externallyManaged(dummyRaw)
+        model.sourceIdentity = identity
+        model.sourceKind = .raw
+        model.sourceDisplayName = "v4-picker-dummy.dng"
+        model.hasImage = true
+        model.acceptImportedEditRecord(try store.readState(for: identity, isX3f: false), settings: .default)
+
+        var settings = RawSettings.default
+        try check(settings.processing == .v4 && settings.rawDetail,
+                  "never-edited RAW defaults to processing v4 with RAW detail on")
+
+        // Turn RAW detail off and commit
+        settings.rawDetail = false
+        model.queueSettingsSave(settings)
+        try check(model.saveCurrentSettings(settings) &&
+                  store.state(for: identity)?.settings.processing == .v4 &&
+                  store.state(for: identity)?.settings.rawDetail == false &&
+                  model.adjustmentSession?.transactions.count == 1,
+                  "turning RAW detail off saves v4+off and records a history transaction")
+
+        // Switch v4+off -> v3: didSet resets rawDetail to true in the same mutation
+        settings.processing = .v3
+        try check(settings.rawDetail, "switching from v4+off to v3 resets rawDetail to on in the same mutation")
+        model.queueSettingsSave(settings)
+        try check(model.saveCurrentSettings(settings) &&
+                  store.state(for: identity)?.settings.processing == .v3 &&
+                  store.state(for: identity)?.settings.rawDetail == true &&
+                  model.adjustmentSession?.transactions.count == 2,
+                  "switching to v3 saves v3+detail-on and records a second history transaction")
+
+        // Undo v4->v3 restores v4 with previous rawDetail == false (Review Focus 2)
+        let undoPicker = model.performAdjustmentHistory(undo: true)
+        try check(undoPicker.count == 1 && undoPicker[0].status == .applied &&
+                  model.adjustmentRestoredSettings?.processing == .v4 &&
+                  model.adjustmentRestoredSettings?.rawDetail == false &&
+                  store.state(for: identity)?.settings.processing == .v4 &&
+                  store.state(for: identity)?.settings.rawDetail == false,
+                  "undo after picker v4->v3 restores v4 with previous rawDetail off")
+
+        // Second undo restores default (v4 + detail on) and removes persisted record
+        let undoDetail = model.performAdjustmentHistory(undo: true)
+        try check(undoDetail.count == 1 && undoDetail[0].status == .applied &&
+                  model.adjustmentRestoredSettings?.processing == .v4 &&
+                  model.adjustmentRestoredSettings?.rawDetail == true &&
+                  store.state(for: identity) == nil,
+                  "second undo restores v4 with rawDetail on and removes record")
+
+        // Redo restores v4+off, then v3+on
+        let redoDetail = model.performAdjustmentHistory(undo: false)
+        try check(redoDetail.count == 1 && redoDetail[0].status == .applied &&
+                  model.adjustmentRestoredSettings?.processing == .v4 &&
+                  model.adjustmentRestoredSettings?.rawDetail == false,
+                  "first redo restores v4 with rawDetail off")
+        let redoPicker = model.performAdjustmentHistory(undo: false)
+        try check(redoPicker.count == 1 && redoPicker[0].status == .applied &&
+                  model.adjustmentRestoredSettings?.processing == .v3 &&
+                  model.adjustmentRestoredSettings?.rawDetail == true,
+                  "second redo restores v3 with rawDetail on")
+
+        // Saved v3 stays v3 when read back (Review Focus 4)
+        let savedV3 = try store.readState(for: identity, isX3f: false)
+        try check(savedV3.state?.settings.processing == .v3 && savedV3.state?.settings.rawDetail == true,
+                  "saved v3 photo stays v3 when read back")
+
+        // Part B: Real RAW render & export (runs when RAWLAB_TEST_RAW is provided)
+        if let rawPath = ProcessInfo.processInfo.environment["RAWLAB_TEST_RAW"], !rawPath.isEmpty {
+            let rawURL = URL(fileURLWithPath: rawPath)
+            let realStore = try EditPersistence(directory: directory.appendingPathComponent("processing-v4-real-raw"))
+            let realModel = RawEditorViewModel(editPersistence: realStore)
+            let realID = PhotoIdentity(resourceIdentifier: "v4-real-raw-\(UUID().uuidString)")
+
+            var openedSettings: RawSettings?
+            _ = realModel.importImage(from: .raw(rawURL), identity: realID, onSettingsRestored: { restored in
+                openedSettings = restored
+            })
+            let openDeadline = Date().addingTimeInterval(60)
+            while openedSettings == nil && Date() < openDeadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            guard let initial = openedSettings else {
+                throw NSError(domain: "timed out importing real RAW for v4 check", code: 1)
+            }
+            try check(initial.processing == .v4 && initial.rawDetail && !realModel.previewFailed,
+                      "never-edited real RAW opens as processing v4 with RAW detail on")
+            let initialKey = realModel.comparisonReferenceKey
+
+            // Turn RAW detail off, save, and render preview
+            var current = initial
+            current.rawDetail = false
+            realModel.queueSettingsSave(current)
+            try check(realModel.saveCurrentSettings(current), "real RAW v4+detail-off saves")
+            realModel.committedPreviewSettings = current
+            realModel.updatePreview(settings: current, includeHistogram: true, quality: .final)
+            let detailDeadline = Date().addingTimeInterval(60)
+            while (realModel.previewRendering || realModel.acceptedPreviewRequest?.settings != current) && Date() < detailDeadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            try check(!realModel.previewFailed &&
+                      realModel.acceptedPreviewRequest?.settings == current &&
+                      realModel.comparisonReferenceKey != initialKey &&
+                      realModel.comparisonReferenceKey?.rawDetail == false,
+                      "real RAW v4+detail-off renders preview and updates comparison reference key")
+
+            // Switch v4+off -> v3, save, render preview, and export JPEG (Review Focus 1)
+            current.processing = .v3
+            try check(current.rawDetail, "real RAW v4+off -> v3 resets rawDetail to on")
+            realModel.queueSettingsSave(current)
+            try check(realModel.saveCurrentSettings(current), "real RAW v3 saves")
+            realModel.committedPreviewSettings = current
+            realModel.updatePreview(settings: current, includeHistogram: true, quality: .final)
+            let v3Deadline = Date().addingTimeInterval(60)
+            while (realModel.previewRendering || realModel.acceptedPreviewRequest?.settings != current) && Date() < v3Deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            try check(!realModel.previewFailed && realModel.acceptedPreviewRequest?.settings == current,
+                      "next preview render after v4+off -> v3 succeeds")
+
+            let exportResult = try realModel.processor.processRaw(
+                url: rawURL,
+                settings: current,
+                previewLongEdge: nil,
+                lutURL: nil,
+                exportLongEdge: 512
+            )
+            let jpegData = try realModel.processor.makeJPEGData(
+                from: exportResult.buffer,
+                sourceURL: rawURL,
+                orientation: exportResult.orientation,
+                quality: 0.92,
+                sourceIsRaw: true
+            )
+            try check(!jpegData.isEmpty, "next JPEG export after v4+off -> v3 succeeds")
+
+            // Undo v4->v3 restores v4+off on real RAW (Review Focus 2)
+            let realUndo = realModel.performAdjustmentHistory(undo: true)
+            try check(realUndo.count == 1 && realUndo[0].status == .applied &&
+                      realModel.adjustmentRestoredSettings?.processing == .v4 &&
+                      realModel.adjustmentRestoredSettings?.rawDetail == false,
+                      "real RAW undo after picker v4->v3 restores v4 with rawDetail off")
+
+            // Redo back to v3, then reopen in a fresh ViewModel -> stays v3 (Review Focus 4)
+            _ = realModel.performAdjustmentHistory(undo: false)
+            let reopenedModel = RawEditorViewModel(editPersistence: realStore)
+            var reopenedSettings: RawSettings?
+            _ = reopenedModel.importImage(from: .raw(rawURL), identity: realID, onSettingsRestored: { restored in
+                reopenedSettings = restored
+            })
+            let reopenDeadline = Date().addingTimeInterval(60)
+            while reopenedSettings == nil && Date() < reopenDeadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            try check(reopenedSettings?.processing == .v3 && reopenedSettings?.rawDetail == true,
+                      "reopening a saved v3 real RAW stays v3")
+        }
     }
 }

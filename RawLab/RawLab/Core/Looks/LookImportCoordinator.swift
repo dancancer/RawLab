@@ -15,6 +15,7 @@ enum LookImportFailureReason: Error, Equatable {
     case missingLook
     case missingColor, missingReference, unsupportedColor, conflictingColor, compatibilityChanged
     case dcp(DCPCompilerError)
+    case xmp(XmpImportError)
     case system
 
     var localizedDescription: String {
@@ -36,6 +37,8 @@ enum LookImportFailureReason: Error, Equatable {
         case .compatibilityChanged: return LookLibraryError.compatibilityChanged.localizedDescription
         case .dcp(let error):
             return error.localizedDescription
+        case .xmp(let error):
+            return error.localizedDescription
         case .system:
             return L10n.text("无法读取外观文件。")
         }
@@ -50,6 +53,13 @@ struct LookImportFailure: Equatable {
 struct LookImportBatchResult: Equatable {
     let imported: [ManagedLook]
     let failures: [LookImportFailure]
+    let routedPresetDrafts: [XmpPresetImportDraft]
+
+    init(imported: [ManagedLook], failures: [LookImportFailure], routedPresetDrafts: [XmpPresetImportDraft] = []) {
+        self.imported = imported
+        self.failures = failures
+        self.routedPresetDrafts = routedPresetDrafts
+    }
 }
 
 enum LookImportDecision: Equatable {
@@ -73,6 +83,8 @@ final class LookImportCoordinator {
     typealias Delivery = (@escaping () -> Void) -> Void
     typealias CompatibilityPrompt = (URL, LUTCompatibility, @escaping (LUTCompatibility?) -> Void) -> Void
     typealias DCPOptionsPrompt = (URL, DCPCompilerError, @escaping (DCPImportOptions?) -> Void) -> Void
+    typealias XmpLookPrompt = (URL, XmpEnhancedProfileConversion, @escaping (Bool) -> Void) -> Void
+    typealias XmpParametricRoutePrompt = (URL, XmpInspectionResult, @escaping (Bool) -> Void) -> Void
 
     private enum DCPResolution {
         case cancelled
@@ -108,6 +120,8 @@ final class LookImportCoordinator {
 
     func importLooks(from sources: [URL], compatibilityPrompt: CompatibilityPrompt? = nil,
                      dcpOptionsPrompt: DCPOptionsPrompt? = nil,
+                     xmpLookPrompt: XmpLookPrompt? = nil,
+                     xmpParametricRoutePrompt: XmpParametricRoutePrompt? = nil,
                      completion: @escaping (LookImportBatchResult) -> Void) {
         queue.async {
             guard !sources.isEmpty else {
@@ -125,22 +139,88 @@ final class LookImportCoordinator {
 
             self.importNext(sources, index: 0, library: library, prompt: compatibilityPrompt,
                             dcpPrompt: dcpOptionsPrompt,
-                            imported: [], failures: [], completion: completion)
+                            xmpLookPrompt: xmpLookPrompt,
+                            xmpParametricRoutePrompt: xmpParametricRoutePrompt,
+                            imported: [], failures: [], routedPresetDrafts: [], completion: completion)
         }
     }
 
     private func importNext(_ sources: [URL], index: Int, library: LookLibrary, prompt: CompatibilityPrompt?,
                             dcpPrompt: DCPOptionsPrompt?,
+                            xmpLookPrompt: XmpLookPrompt?,
+                            xmpParametricRoutePrompt: XmpParametricRoutePrompt?,
                             imported: [ManagedLook], failures: [LookImportFailure],
+                            routedPresetDrafts: [XmpPresetImportDraft],
                             completion: @escaping (LookImportBatchResult) -> Void) {
         guard index < sources.count else {
-            deliver { completion(.init(imported: imported, failures: failures)) }; return
+            deliver { completion(.init(imported: imported, failures: failures, routedPresetDrafts: routedPresetDrafts)) }; return
         }
         let source = sources[index]
         let access = source.startAccessingSecurityScopedResource()
         var nextImported = imported
         var nextFailures = failures
+        let nextRoutedPresetDrafts = routedPresetDrafts
         do {
+            if source.pathExtension.lowercased() == "xmp" {
+                let backend = RawLabCoreBackends.xmpImport
+                let inspection = try (backend?.inspectFile(at: source) ?? XmpImportNative.inspect(fileAt: source))
+                switch inspection.report.kind {
+                case .enhancedProfile:
+                    let conversion = try (backend?.convertEnhancedProfileFile(at: source) ?? XmpImportNative.convertEnhancedProfile(fileAt: source))
+                    guard let xmpLookPrompt else {
+                        throw LookLibraryError.missingReference
+                    }
+                    deliver {
+                        xmpLookPrompt(source, conversion) { confirmed in
+                            self.queue.async {
+                                var resolved = imported
+                                var rejected = failures
+                                if confirmed {
+                                    do {
+                                        let record = try library.importEnhancedProfileXmp(from: source, conversion: conversion, confirmed: true)
+                                        resolved.append(.init(record: record, url: library.url(for: record)))
+                                    } catch {
+                                        rejected.append(.init(fileName: source.lastPathComponent, reason: Self.reason(for: error)))
+                                    }
+                                }
+                                if access { source.stopAccessingSecurityScopedResource() }
+                                self.importNext(sources, index: index + 1, library: library, prompt: prompt,
+                                                dcpPrompt: dcpPrompt, xmpLookPrompt: xmpLookPrompt,
+                                                xmpParametricRoutePrompt: xmpParametricRoutePrompt,
+                                                imported: resolved, failures: rejected,
+                                                routedPresetDrafts: nextRoutedPresetDrafts, completion: completion)
+                            }
+                        }
+                    }
+                    return
+                case .parametricPreset:
+                    guard inspection.report.presetPayload != nil else {
+                        throw XmpImportError.nothingMappable
+                    }
+                    guard let xmpParametricRoutePrompt else {
+                        throw XmpImportError.notEnhancedProfile
+                    }
+                    deliver {
+                        xmpParametricRoutePrompt(source, inspection) { routeToPresets in
+                            self.queue.async {
+                                var updatedRouted = routedPresetDrafts
+                                if routeToPresets {
+                                    updatedRouted.append(XmpPresetImportDraft(sourceURL: source, inspection: inspection))
+                                }
+                                if access { source.stopAccessingSecurityScopedResource() }
+                                self.importNext(sources, index: index + 1, library: library, prompt: prompt,
+                                                dcpPrompt: dcpPrompt, xmpLookPrompt: xmpLookPrompt,
+                                                xmpParametricRoutePrompt: xmpParametricRoutePrompt,
+                                                imported: imported, failures: failures,
+                                                routedPresetDrafts: updatedRouted, completion: completion)
+                            }
+                        }
+                    }
+                    return
+                case .unknown:
+                    throw XmpImportError.nothingMappable
+                }
+            }
             let record = try library.importLook(from: source)
             nextImported.append(.init(record: record, url: library.url(for: record)))
         } catch {
@@ -161,8 +241,10 @@ final class LookImportCoordinator {
                             }
                             if access { source.stopAccessingSecurityScopedResource() }
                             self.importNext(sources, index: index + 1, library: library, prompt: prompt,
-                                            dcpPrompt: dcpPrompt,
-                                            imported: resolved, failures: rejected, completion: completion)
+                                            dcpPrompt: dcpPrompt, xmpLookPrompt: xmpLookPrompt,
+                                            xmpParametricRoutePrompt: xmpParametricRoutePrompt,
+                                            imported: resolved, failures: rejected,
+                                            routedPresetDrafts: nextRoutedPresetDrafts, completion: completion)
                         }
                     }
                 }
@@ -183,8 +265,10 @@ final class LookImportCoordinator {
                     }
                     if access { source.stopAccessingSecurityScopedResource() }
                     self.importNext(sources, index: index + 1, library: library, prompt: prompt,
-                                    dcpPrompt: dcpPrompt,
-                                    imported: resolved, failures: rejected, completion: completion)
+                                    dcpPrompt: dcpPrompt, xmpLookPrompt: xmpLookPrompt,
+                                    xmpParametricRoutePrompt: xmpParametricRoutePrompt,
+                                    imported: resolved, failures: rejected,
+                                    routedPresetDrafts: nextRoutedPresetDrafts, completion: completion)
                 }
                 return
             }
@@ -192,8 +276,10 @@ final class LookImportCoordinator {
         }
         if access { source.stopAccessingSecurityScopedResource() }
         importNext(sources, index: index + 1, library: library, prompt: prompt,
-                   dcpPrompt: dcpPrompt,
-                   imported: nextImported, failures: nextFailures, completion: completion)
+                   dcpPrompt: dcpPrompt, xmpLookPrompt: xmpLookPrompt,
+                   xmpParametricRoutePrompt: xmpParametricRoutePrompt,
+                   imported: nextImported, failures: nextFailures,
+                   routedPresetDrafts: nextRoutedPresetDrafts, completion: completion)
     }
 
     private func resolveDCP(source: URL, library: LookLibrary, error: DCPCompilerError,
@@ -275,6 +361,7 @@ final class LookImportCoordinator {
 
     private static func reason(for error: Error) -> LookImportFailureReason {
         if let error = error as? DCPCompilerError { return .dcp(error) }
+        if let error = error as? XmpImportError { return .xmp(error) }
         switch error as? LookLibraryError {
         case .invalidLook: return .invalidLook
         case .unreadableSource: return .unreadableSource

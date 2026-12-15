@@ -60,7 +60,8 @@ func renderReference(_ engine: RenderEngine, input: URL, settings: Adjustments,
 
 
 func runRasterCase(_ context: RasterContext, fixture: RasterFixture,
-                           engine: RenderEngine, settings: Adjustments, lut: URL? = nil) throws -> URL {
+                           engine: RenderEngine, settings: Adjustments, lut: URL? = nil,
+                           expectedSchemaVersion: Int = 5) throws -> URL {
     let label = fixture.label
     let edge = 48
     let info = try invokeCLI(context.cli, arguments: ["--info", fixture.url.path, "--json"])
@@ -77,7 +78,8 @@ func runRasterCase(_ context: RasterContext, fixture: RasterFixture,
     let recipeURL = context.root.appendingPathComponent("\(label).json")
     let agentData = try engine.agentRecipe(fixture.url, settings: settings, lut: lut,
                                            output: guiOutput, exportLongEdge: edge)
-    let recipe = try inspectRasterRecipe(agentData, input: fixture.url, label: label)
+    let recipe = try inspectRasterRecipe(agentData, input: fixture.url, label: label,
+                                         expectedSchemaVersion: expectedSchemaVersion)
     try check(!FileManager.default.fileExists(atPath: guiOutput.path),
               "\(label): agent recipe Data API has no output side effect")
     try renderReference(engine, input: fixture.url, settings: settings, output: guiOutput, edge: edge, lut: lut)
@@ -226,6 +228,11 @@ func testNonHDRRasterPreviewDownsampling(in root: URL) throws {
     try check(cropped.nativeWidth == 1500 / 2 && cropped.nativeHeight == 2000,
               "non-HDR SDR proxy computes native crop bounds from original dimensions")
 
+    let thumbPreview = try engine.render(jpeg, settings: Adjustments(), lut: nil,
+                                         edge: MasterRecipePreviewPlan.thumbnailLongEdge)!
+    try check(thumbPreview.nativeWidth == 2000 && thumbPreview.nativeHeight == 1500,
+              "non-HDR SDR thumbnail preview preserves native dimensions")
+
     let final = try engine.render(jpeg, settings: Adjustments(), lut: nil, edge: nil)!
     try check(final.image.width == 2000 && final.image.height == 1500 && final.isFullResolution,
               "non-HDR FINAL rendering does not reuse SDR preview proxy")
@@ -283,7 +290,8 @@ struct RasterRenderTests {
         for strength in [0.0, 0.5, 1.0, 2.0] {
             master.strength = strength
             let fixture = RasterFixture(url: primary.url, label: "png-master-\(Int(strength * 100))", oriented: primary.oriented)
-            _ = try runRasterCase(context, fixture: fixture, engine: cpu, settings: master, lut: masterLUT)
+            _ = try runRasterCase(context, fixture: fixture, engine: cpu, settings: master, lut: masterLUT,
+                                  expectedSchemaVersion: 20)
         }
         if let primaryOutput = outputs[primary.label] {
             try expectProtectedAliases(context, input: primary.url, settings: settings, engine: cpu, label: primary.label)

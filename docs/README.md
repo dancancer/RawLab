@@ -2,7 +2,7 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-The current release is [v0.16.0, build 30](releases/v0.16/v0.16.0.md).
+The current release is [v0.16.1, build 31](releases/v0.16/v0.16.1.md).
 The [GitHub release record](https://github.com/dancancer/RawLab/releases) owns
 published packages, checksums and package provenance.
 
@@ -58,7 +58,7 @@ deliverables.
 
 | Release line | Notes and source instructions |
 | --- | --- |
-| 0.16 | [0.16.0](releases/v0.16/v0.16.0.md) |
+| 0.16 | [0.16.1](releases/v0.16/v0.16.1.md); [0.16.0](releases/v0.16/v0.16.0.md) |
 | 0.15 | [0.15.1](releases/v0.15/v0.15.1.md); [0.15.0](releases/v0.15/v0.15.0.md) |
 | 0.14 | [0.14.1](releases/v0.14/v0.14.1.md); [0.14.0](releases/v0.14/v0.14.0.md) |
 | 0.13 | [0.13.0](releases/v0.13/v0.13.0.md) |

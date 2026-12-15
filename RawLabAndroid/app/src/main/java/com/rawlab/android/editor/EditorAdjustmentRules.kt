@@ -89,6 +89,21 @@ object EditorAdjustmentRules {
     )
     fun isGroupVisible(group: EditorAdjustmentGroup, isHDREditing: Boolean): Boolean =
         group != EditorAdjustmentGroup.HDR_RENDITION || isHDREditing
+    fun showsProcessingVersionPicker(
+        input: PhotoInputKind,
+        isX3f: Boolean,
+        edits: EditSettings,
+        isCameraRawHDR: Boolean = false,
+    ): Boolean =
+        input == PhotoInputKind.RAW && !isX3f && (!edits.isHDREditing || isCameraRawHDR)
+    fun showsRawDetailToggle(
+        input: PhotoInputKind,
+        isX3f: Boolean,
+        edits: EditSettings,
+        sourceSupportsRawDetail: Boolean = true,
+        isCameraRawHDR: Boolean = false,
+    ): Boolean =
+        showsProcessingVersionPicker(input, isX3f, edits, isCameraRawHDR) && edits.processing.version == 4 && sourceSupportsRawDetail
     fun isGroupAvailable(group: EditorAdjustmentGroup, isHDREditing: Boolean): Boolean =
         !isHDREditing || tools(group).any(::supportsHDR)
     fun visibleGroups(isHDREditing: Boolean): List<EditorAdjustmentGroup> =
@@ -166,6 +181,7 @@ object EditorAdjustmentRules {
             customWb = false,
             temperature = if (!snapshot.customWb && snapshot.recipeID == null) snapshot.temperature else 6500f,
             tint = if (!snapshot.customWb || snapshot.recipeID != null) snapshot.tint else 0f,
+            inputProfile = null,
         )
         !snapshot.customWb -> snapshot.copy(temperature = 6500f,
             tint = if (snapshot.recipeID != null) snapshot.tint else 0f)
@@ -178,7 +194,12 @@ object EditorAdjustmentRules {
 
     private fun defaults(scope: EditorResetScope, snapshot: EditSettings, context: EditorResetContext): EditSettings {
         if (snapshot.isHDREditing) return snapshot.hdrDefaults()
-        val defaults = context.defaults.effectiveFor(context.input).copy(processing = snapshot.processing, x3fMode = snapshot.x3fMode)
+        val defaults = context.defaults.effectiveFor(context.input).copy(
+            processing = snapshot.processing,
+            rawDetail = snapshot.rawDetail,
+            inputProfile = if (context.input == PhotoInputKind.RASTER) null else snapshot.inputProfile,
+            x3fMode = snapshot.x3fMode,
+        )
         if (context.input == PhotoInputKind.RAW && includesWhiteBalance(scope) && context.asShot != null) {
             val source = if (scope == EditorResetScope.All) snapshot.copy(recipeID = null) else snapshot
             val wb = source.resetWhiteBalance(context.asShot.temperature, context.asShot.tint)
@@ -284,4 +305,28 @@ object EditorAdjustmentRules {
             before.filmOptics.bloomRadius != after.filmOptics.bloomRadius) add("bloom")
         if (before.effects.grainAmount != after.effects.grainAmount) add("grain")
     }
+
+    fun showsCameraInputProfileControls(
+        input: PhotoInputKind,
+        isX3f: Boolean,
+        edits: EditSettings,
+        sourceSupportsInputProfile: Boolean = true,
+    ): Boolean = input == PhotoInputKind.RAW &&
+        !isX3f &&
+        !edits.isHDREditing &&
+        edits.processing.version == 4 &&
+        sourceSupportsInputProfile
+
+    fun canEditCameraInputProfile(
+        input: PhotoInputKind,
+        isX3f: Boolean,
+        edits: EditSettings,
+        locked: Boolean,
+        sourceSupportsInputProfile: Boolean = true,
+    ): Boolean = showsCameraInputProfileControls(
+        input = input,
+        isX3f = isX3f,
+        edits = edits,
+        sourceSupportsInputProfile = sourceSupportsInputProfile,
+    ) && !locked
 }

@@ -5,6 +5,8 @@ import com.rawlab.android.ui.AppIcons
 import com.rawlab.android.editor.controls.HslTargetActions
 import com.rawlab.android.editor.controls.PointColorProbeActions
 import com.rawlab.android.editor.controls.WbProbeActions
+import com.rawlab.android.editor.inspection.FocusPointProjection
+import com.rawlab.android.editor.inspection.FocusPointStatus
 import com.rawlab.android.editor.inspection.InspectionGeometryMapper
 import com.rawlab.android.editor.inspection.InspectionOverlayMode
 import com.rawlab.android.editor.inspection.InspectionSessionState
@@ -13,6 +15,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -94,6 +97,14 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     onHDRCameraDevelopment: (HDRCameraDevelopmentSettings) -> Unit = {},
     onImportHDRCameraProfile: () -> Unit = {},
     onHDRCameraDraftChange: (HDRCameraDevelopmentSettings) -> Unit = {},
+    onRefreshCameraInputProfileOptions: () -> Unit = {},
+    onSelectEmbeddedMatrixInputProfile: () -> Unit = {},
+    onSelectDngEmbeddedInputProfile: (com.rawlab.android.engine.DngEmbeddedProfileEntry) -> Unit = {},
+    onSelectImportedCameraInputProfile: (com.rawlab.android.engine.StoredCameraInputProfileRecord) -> Unit = {},
+    onImportCameraInputProfile: () -> Unit = {},
+    onCameraInputProfileHueSatMapChange: (Boolean) -> Unit = {},
+    onCameraInputProfileLookTableChange: (Boolean) -> Unit = {},
+    onCameraInputProfileToneCurveChange: (Boolean) -> Unit = {},
     onSaveRetry: () -> Unit = {},
     onCancelAdjustment: () -> Unit = {},
     cameraOriginalsInspect: suspend () -> CameraOriginalsSummary? = { null },
@@ -155,6 +166,23 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     onPickMaskColorRange: (Float, Float) -> Unit = { _, _ -> },
     masterRecipePreviews: Map<String, android.graphics.Bitmap> = emptyMap(),
     onMasterRecipePickerVisibilityChange: (Boolean) -> Unit = {},
+    snapshotLibrary: SnapshotLibraryUiState = SnapshotLibraryUiState(),
+    onReloadSnapshots: () -> Unit = {},
+    onCreateSnapshot: (String) -> Unit = {},
+    onApplySnapshot: (com.rawlab.android.settings.EditSnapshot) -> Unit = {},
+    onRenameSnapshot: (com.rawlab.android.settings.EditSnapshot, String) -> Unit = { _, _ -> },
+    onDeleteSnapshot: (String) -> Unit = {},
+    onClearSnapshotNotices: () -> Unit = {},
+    referenceView: ReferenceViewState = ReferenceViewState(),
+    referenceAlbumCandidates: List<com.rawlab.android.photo.AlbumPhoto> = emptyList(),
+    onLoadReferenceAlbumCandidates: () -> Unit = {},
+    onSelectReferenceAlbumPhoto: (com.rawlab.android.photo.AlbumPhoto) -> Unit = {},
+    onOpenReferenceExternal: () -> Unit = {},
+    onSelectReferenceSavedSnapshot: (com.rawlab.android.settings.EditSnapshot) -> Unit = {},
+    onClearReferenceView: () -> Unit = {},
+    focusPointProjection: FocusPointProjection? = null,
+    focusPointUnavailableStatus: FocusPointStatus? = null,
+    onFocusPointOverlayEnabledChange: (Boolean) -> Unit = {},
     onSettings: () -> Unit = {},
 ) {
     var view by rememberSaveable(stateSaver = listSaver<PhotoViewOptions, Any>(save = {
@@ -168,7 +196,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     ) { mutableStateOf(InspectionSessionState()) }
     var overlaySubmenuOpen by remember { mutableStateOf(false) }
     var workspaceOverlaySubmenuOpen by remember { mutableStateOf(false) }
-    val compare = view.comparisonEnabled && state.draft?.group != AdjustmentGroup.GEOMETRY
+    val compare = (view.comparisonEnabled || referenceView.isActive) && state.draft?.group != AdjustmentGroup.GEOMETRY
     var zoomMenu by remember { mutableStateOf(false) }
     var resetMenu by remember { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(true) }
@@ -179,6 +207,11 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     var toolMenu by remember { mutableStateOf(false) }
     var workspaceCompareMenu by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var snapshotSheetOpen by rememberSaveable(state.photo?.identity) { mutableStateOf(false) }
+    var referenceSubmenuOpen by remember { mutableStateOf(false) }
+    var workspaceReferenceSubmenuOpen by remember { mutableStateOf(false) }
+    var referenceFolderPickerOpen by remember { mutableStateOf(false) }
+    var referenceSnapshotPickerOpen by remember { mutableStateOf(false) }
     var processingContext by remember { mutableStateOf(false) }
     var tool by rememberSaveable { mutableIntStateOf(0) }
     var channel by rememberSaveable { mutableIntStateOf(0) }
@@ -350,6 +383,100 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             onLicenseChanged = onAnalogLicenseChanged,
         )
     }
+    if (snapshotSheetOpen && state.photo != null) {
+        SnapshotSheet(
+            state = snapshotLibrary,
+            controlsEnabled = state.controlsEnabled && state.draft == null,
+            onDismiss = {
+                snapshotSheetOpen = false
+                onClearSnapshotNotices()
+            },
+            onCreateSnapshot = onCreateSnapshot,
+            onApplySnapshot = onApplySnapshot,
+            onCompareSnapshotInReference = onSelectReferenceSavedSnapshot,
+            onRenameSnapshot = onRenameSnapshot,
+            onDeleteSnapshot = onDeleteSnapshot,
+        )
+    }
+    if (referenceFolderPickerOpen) {
+        AlertDialog(
+            onDismissRequest = { referenceFolderPickerOpen = false },
+            title = { Text(stringResource(R.string.compare_folder_photo)) },
+            text = {
+                if (referenceAlbumCandidates.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.reference_no_other_folder_photos),
+                        modifier = Modifier.testTag("reference-folder-empty"),
+                    )
+                } else {
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        for (candidate in referenceAlbumCandidates) {
+                            OutlinedCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        referenceFolderPickerOpen = false
+                                        onSelectReferenceAlbumPhoto(candidate)
+                                    }
+                                    .testTag("reference-folder-item-${candidate.name}"),
+                            ) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(candidate.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(candidate.album, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { referenceFolderPickerOpen = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+    if (referenceSnapshotPickerOpen) {
+        AlertDialog(
+            onDismissRequest = { referenceSnapshotPickerOpen = false },
+            title = { Text(stringResource(R.string.compare_saved_snapshot)) },
+            text = {
+                if (snapshotLibrary.snapshots.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.snapshots_empty_hint),
+                        modifier = Modifier.testTag("reference-snapshot-empty"),
+                    )
+                } else {
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        for (snap in snapshotLibrary.snapshots) {
+                            OutlinedCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        referenceSnapshotPickerOpen = false
+                                        onSelectReferenceSavedSnapshot(snap)
+                                    }
+                                    .testTag("reference-snapshot-item-${snap.snapshotId}"),
+                            ) {
+                                Text(snap.name, Modifier.padding(12.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { referenceSnapshotPickerOpen = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
     preparedReset?.let { prepared ->
         EditorResetConfirmation(prepared, onDismiss = { preparedReset = null; finishAll() }) {
             preparedReset = null
@@ -450,6 +577,21 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             workspaceOverlaySubmenuOpen = false
             toolMenu = false
             menu = false
+            snapshotSheetOpen = false
+            referenceSubmenuOpen = false
+            workspaceReferenceSubmenuOpen = false
+            referenceFolderPickerOpen = false
+            referenceSnapshotPickerOpen = false
+        }
+    }
+    val liveOnFocusPointOverlayEnabledChange by rememberUpdatedState(onFocusPointOverlayEnabledChange)
+    LaunchedEffect(inspection.focusPointOverlayEnabled, sourceKey) {
+        liveOnFocusPointOverlayEnabledChange(inspection.focusPointOverlayEnabled)
+    }
+    val liveOnRefreshCameraInputProfileOptions by rememberUpdatedState(onRefreshCameraInputProfileOptions)
+    LaunchedEffect(processingContext, state.photo?.identity) {
+        if (processingContext && state.photo != null) {
+            liveOnRefreshCameraInputProfileOptions()
         }
     }
     LaunchedEffect(state.draft != null) {
@@ -555,6 +697,18 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                     }
                 }
             },
+            inputProfileProcessingContent = {
+                CameraInputProfileProcessingSection(
+                    state = state,
+                    onSelectEmbeddedMatrix = onSelectEmbeddedMatrixInputProfile,
+                    onSelectDngEmbedded = onSelectDngEmbeddedInputProfile,
+                    onSelectImported = onSelectImportedCameraInputProfile,
+                    onImportDcp = onImportCameraInputProfile,
+                    onHueSatMapChange = onCameraInputProfileHueSatMapChange,
+                    onLookTableChange = onCameraInputProfileLookTableChange,
+                    onToneCurveChange = onCameraInputProfileToneCurveChange,
+                )
+            },
             workspaceIsCurrent = { toolOpen && tool == dockTool && !pendingAll },
             onSharpenMaskPreviewChange = onSharpenMaskPreviewChange,
             onSharpenMaskSettingsChange = onSharpenMaskSettingsChange,
@@ -631,7 +785,12 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             ) {
                 Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     ToolIcon(AppIcons.Outlined.Compare, R.string.editor_compare_enable, state.draft?.group != AdjustmentGroup.GEOMETRY) {
-                        view = view.toggleComparison()
+                        if (referenceView.isActive) {
+                            onClearReferenceView()
+                            view = view.copy(comparisonEnabled = false, holdingBefore = false)
+                        } else {
+                            view = view.toggleComparison()
+                        }
                     }
                     if (toolOpen) Box(Modifier.testTag("workspace-more")) {
                         ToolIcon(AppIcons.Outlined.MoreHoriz, R.string.more) { toolMenu = true }
@@ -641,6 +800,14 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                                 onClick = { toolMenu = false; onCancelAdjustment(); onCamera() })
                             DropdownMenuItem(text = { Text(stringResource(R.string.preset_library)) },
                                 modifier = Modifier.testTag("workspace-presets"), onClick = { toolMenu = false; openQuickPresets() })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.edit_snapshots_title)) },
+                                modifier = Modifier.testTag("workspace-snapshots"),
+                                enabled = state.photo != null,
+                                onClick = { toolMenu = false; onReloadSnapshots(); snapshotSheetOpen = true })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.compare_and_reference_view)) },
+                                modifier = Modifier.testTag("workspace-reference"),
+                                enabled = state.photo != null && state.draft?.group != AdjustmentGroup.GEOMETRY,
+                                onClick = { toolMenu = false; workspaceReferenceSubmenuOpen = true })
                             val workspaceInfoLabel = stringResource(editorPhotoInfoModeLabelRes(view.infoMode))
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.editor_photo_info)) },
@@ -667,6 +834,16 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                                     val next = !inspection.monitorEnabled
                                     if (next) { hslTarget.enabled(false); wbProbe.enabled(false) }
                                     inspection = inspection.copy(monitorEnabled = next)
+                                    toolMenu = false
+                                })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.focus_point_toggle)) },
+                                modifier = Modifier.testTag("inspection-focus-point-toggle"),
+                                leadingIcon = { if (inspection.focusPointOverlayEnabled) Icon(Icons.Outlined.Check, null) },
+                                enabled = state.preview != null && state.draft?.group != AdjustmentGroup.GEOMETRY,
+                                onClick = {
+                                    val next = !inspection.focusPointOverlayEnabled
+                                    inspection = inspection.copy(focusPointOverlayEnabled = next)
+                                    onFocusPointOverlayEnabledChange(next)
                                     toolMenu = false
                                 })
                             DropdownMenuItem(text = { Text(stringResource(R.string.overlay_gray_50)) },
@@ -712,6 +889,34 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                             inspection = inspection.selectOverlay(mode)
                             workspaceOverlaySubmenuOpen = false
                         }
+                        ReferenceCompareDropdownMenu(
+                            expanded = workspaceReferenceSubmenuOpen,
+                            referenceActive = referenceView.isActive,
+                            onDismissRequest = { workspaceReferenceSubmenuOpen = false },
+                            onBeforeAfter = {
+                                workspaceReferenceSubmenuOpen = false
+                                onClearReferenceView()
+                                view = view.copy(comparisonEnabled = true, holdingBefore = false)
+                            },
+                            onFolderPhoto = {
+                                workspaceReferenceSubmenuOpen = false
+                                onLoadReferenceAlbumCandidates()
+                                referenceFolderPickerOpen = true
+                            },
+                            onExternalReference = {
+                                workspaceReferenceSubmenuOpen = false
+                                onOpenReferenceExternal()
+                            },
+                            onSavedSnapshot = {
+                                workspaceReferenceSubmenuOpen = false
+                                onReloadSnapshots()
+                                referenceSnapshotPickerOpen = true
+                            },
+                            onExitReference = {
+                                workspaceReferenceSubmenuOpen = false
+                                onClearReferenceView()
+                            },
+                        )
                     }
                 }
             }
@@ -771,6 +976,16 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                     DropdownMenuItem(text = { Text(stringResource(R.string.transfer_history)) }, enabled = state.controlsEnabled,
                         modifier = Modifier.testTag("adjustment-menu-history"), leadingIcon = { Icon(AppIcons.Outlined.History, null) },
                         onClick = { menu = false; leave(onAdjustmentHistory) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.edit_snapshots_title)) },
+                        enabled = state.photo != null,
+                        modifier = Modifier.testTag("snapshot-library-menu"),
+                        leadingIcon = { Icon(AppIcons.Outlined.Layers, null) },
+                        onClick = { menu = false; onReloadSnapshots(); snapshotSheetOpen = true })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.compare_and_reference_view)) },
+                        enabled = state.photo != null && state.draft?.group != AdjustmentGroup.GEOMETRY,
+                        modifier = Modifier.testTag("reference-view-menu"),
+                        leadingIcon = { Icon(AppIcons.Outlined.Compare, null) },
+                        onClick = { menu = false; referenceSubmenuOpen = true })
                     HorizontalDivider()
                     DropdownMenuItem(text = { Text(stringResource(R.string.photo_processing_settings)) },
                         enabled = state.photo != null, modifier = Modifier.testTag("processing-settings"),
@@ -801,6 +1016,16 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                             val next = !inspection.monitorEnabled
                             if (next) { hslTarget.enabled(false); wbProbe.enabled(false) }
                             inspection = inspection.copy(monitorEnabled = next)
+                            menu = false
+                        })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.focus_point_toggle)) },
+                        modifier = Modifier.testTag("inspection-focus-point-toggle"),
+                        leadingIcon = { if (inspection.focusPointOverlayEnabled) Icon(Icons.Outlined.Check, null) },
+                        enabled = state.preview != null && state.draft?.group != AdjustmentGroup.GEOMETRY,
+                        onClick = {
+                            val next = !inspection.focusPointOverlayEnabled
+                            inspection = inspection.copy(focusPointOverlayEnabled = next)
+                            onFocusPointOverlayEnabledChange(next)
                             menu = false
                         })
                     DropdownMenuItem(text = { Text(stringResource(R.string.overlay_gray_50)) },
@@ -842,6 +1067,34 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                     inspection = inspection.selectOverlay(mode)
                     overlaySubmenuOpen = false
                 }
+                ReferenceCompareDropdownMenu(
+                    expanded = referenceSubmenuOpen,
+                    referenceActive = referenceView.isActive,
+                    onDismissRequest = { referenceSubmenuOpen = false },
+                    onBeforeAfter = {
+                        referenceSubmenuOpen = false
+                        onClearReferenceView()
+                        view = view.copy(comparisonEnabled = true, holdingBefore = false)
+                    },
+                    onFolderPhoto = {
+                        referenceSubmenuOpen = false
+                        onLoadReferenceAlbumCandidates()
+                        referenceFolderPickerOpen = true
+                    },
+                    onExternalReference = {
+                        referenceSubmenuOpen = false
+                        onOpenReferenceExternal()
+                    },
+                    onSavedSnapshot = {
+                        referenceSubmenuOpen = false
+                        onReloadSnapshots()
+                        referenceSnapshotPickerOpen = true
+                    },
+                    onExitReference = {
+                        referenceSubmenuOpen = false
+                        onClearReferenceView()
+                    },
+                )
             }
         }, expandedHeight = 48.dp)
     }) { padding ->
@@ -908,6 +1161,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                                     inspection = inspection,
                                     onInspectionMove = { x, y -> inspection = inspection.copy(liveOutputX = x, liveOutputY = y) },
                                     onInspectionAnchorSelect = { id -> inspection = inspection.copy(selectedAnchorId = id) },
+                                    focusPointProjection = focusPointProjection,
                                     wbProbe = canvasWbProbe,
                                     pointColorProbe = canvasPointColorProbe,
                                     isAdjustingSlider = adjusting,
@@ -918,6 +1172,8 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                                     onUpdateWorkspaceDraft = onUpdateWorkspaceDraft,
                                     onPickMaskColorRange = onPickMaskColorRange,
                                     onSwitchToNeutralLook = { leave(onSwitchToNeutralLook) },
+                                    referenceView = referenceView,
+                                    onClearReferenceView = onClearReferenceView,
                                 )
                                 EditorCanvasBottomStack(
                                     visible = !view.purePreview,
@@ -935,6 +1191,8 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                                     onToggleGray50 = { inspection = inspection.toggleNeutralGray50() },
                                     onCloseMonitor = { inspection = inspection.copy(monitorEnabled = false) },
                                     onHeightChanged = { h -> if (bottomControlsHeightPx != h) bottomControlsHeightPx = h },
+                                    referenceView = referenceView,
+                                    focusPointUnavailableStatus = focusPointUnavailableStatus.takeIf { state.draft?.group != AdjustmentGroup.GEOMETRY },
                                     modifier = Modifier.align(Alignment.BottomCenter),
                                 ) {
                                     workspaceActions(Modifier)
@@ -962,6 +1220,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                             inspection = inspection,
                             onInspectionMove = { x, y -> inspection = inspection.copy(liveOutputX = x, liveOutputY = y) },
                             onInspectionAnchorSelect = { id -> inspection = inspection.copy(selectedAnchorId = id) },
+                            focusPointProjection = focusPointProjection,
                             wbProbe = canvasWbProbe,
                             pointColorProbe = canvasPointColorProbe,
                             isAdjustingSlider = adjusting,
@@ -972,6 +1231,8 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                             onUpdateWorkspaceDraft = onUpdateWorkspaceDraft,
                             onPickMaskColorRange = onPickMaskColorRange,
                             onSwitchToNeutralLook = { leave(onSwitchToNeutralLook) },
+                            referenceView = referenceView,
+                            onClearReferenceView = onClearReferenceView,
                         )
                         EditorCanvasBottomStack(
                             visible = !view.purePreview && state.photo != null,
@@ -989,6 +1250,8 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                             onToggleGray50 = { inspection = inspection.toggleNeutralGray50() },
                             onCloseMonitor = { inspection = inspection.copy(monitorEnabled = false) },
                             onHeightChanged = { h -> if (bottomControlsHeightPx != h) bottomControlsHeightPx = h },
+                            referenceView = referenceView,
+                            focusPointUnavailableStatus = focusPointUnavailableStatus.takeIf { state.draft?.group != AdjustmentGroup.GEOMETRY },
                             modifier = Modifier.align(Alignment.BottomCenter),
                         ) {
                             workspaceActions(Modifier)
@@ -1108,3 +1371,202 @@ internal fun editorPhotoInfoModeLabelRes(infoMode: Int): Int = when (infoMode) {
 
 private fun Modifier.hideForPurePreview(hidden: Boolean): Modifier = if (!hidden) this else
     this.clearAndSetSemantics { }.layout { _, _ -> layout(0, 0) { } }
+
+@Composable
+private fun ReferenceCompareDropdownMenu(
+    expanded: Boolean,
+    referenceActive: Boolean,
+    onDismissRequest: () -> Unit,
+    onBeforeAfter: () -> Unit,
+    onFolderPhoto: () -> Unit,
+    onExternalReference: () -> Unit,
+    onSavedSnapshot: () -> Unit,
+    onExitReference: () -> Unit,
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest) {
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.compare_before_and_after)) },
+            modifier = Modifier.testTag("reference-menu-before-after"),
+            onClick = onBeforeAfter,
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.compare_folder_photo)) },
+            modifier = Modifier.testTag("reference-menu-folder-photo"),
+            onClick = onFolderPhoto,
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.reference_open_external)) },
+            modifier = Modifier.testTag("reference-menu-external"),
+            onClick = onExternalReference,
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.compare_saved_snapshot)) },
+            modifier = Modifier.testTag("reference-menu-snapshot"),
+            onClick = onSavedSnapshot,
+        )
+        if (referenceActive) {
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.reference_exit_view)) },
+                modifier = Modifier.testTag("reference-menu-exit"),
+                onClick = onExitReference,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CameraInputProfileProcessingSection(
+    state: EditorState,
+    onSelectEmbeddedMatrix: () -> Unit,
+    onSelectDngEmbedded: (com.rawlab.android.engine.DngEmbeddedProfileEntry) -> Unit,
+    onSelectImported: (com.rawlab.android.engine.StoredCameraInputProfileRecord) -> Unit,
+    onImportDcp: () -> Unit,
+    onHueSatMapChange: (Boolean) -> Unit,
+    onLookTableChange: (Boolean) -> Unit,
+    onToneCurveChange: (Boolean) -> Unit,
+) {
+    val photo = state.photo ?: return
+    val edits = state.visibleEdits
+    if (!com.rawlab.android.editor.EditorAdjustmentRules.showsCameraInputProfileControls(
+            input = photo.inputKind,
+            isX3f = photo.isX3f,
+            edits = edits,
+        )
+    ) return
+    val controlsAllowed = state.controlsEnabled &&
+        state.draft == null &&
+        !state.matchingProcessing &&
+        !state.importingInputProfile &&
+        com.rawlab.android.editor.EditorAdjustmentRules.canEditCameraInputProfile(
+            input = photo.inputKind,
+            isX3f = photo.isX3f,
+            edits = edits,
+            locked = false,
+        )
+    val activeProfile = edits.inputProfile
+    val currentLabel = when (activeProfile?.source) {
+        null -> stringResource(R.string.camera_input_profile_embedded_matrix)
+        com.rawlab.android.settings.CameraInputProfileSource.DNG_EMBEDDED ->
+            stringResource(R.string.camera_input_profile_dng_embedded, activeProfile.displayName)
+        com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE ->
+            activeProfile.displayName
+    }
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Text(stringResource(R.string.camera_input_profile), style = MaterialTheme.typography.titleSmall)
+    Box(Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = { menuExpanded = true },
+            enabled = controlsAllowed,
+            modifier = Modifier.fillMaxWidth().testTag("processing.inputProfile.picker"),
+        ) {
+            Text(currentLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.camera_input_profile_embedded_matrix)) },
+                onClick = {
+                    menuExpanded = false
+                    onSelectEmbeddedMatrix()
+                },
+            )
+            state.dngEmbeddedProfiles.forEach { entry ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.camera_input_profile_dng_embedded, entry.displayName)) },
+                    onClick = {
+                        menuExpanded = false
+                        onSelectDngEmbedded(entry)
+                    },
+                )
+            }
+            if (state.importedInputProfiles.isNotEmpty()) {
+                HorizontalDivider()
+                state.importedInputProfiles.forEach { record ->
+                    DropdownMenuItem(
+                        text = { Text(record.displayName) },
+                        onClick = {
+                            menuExpanded = false
+                            onSelectImported(record)
+                        },
+                    )
+                }
+            }
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.camera_input_profile_import_dcp)) },
+                onClick = {
+                    menuExpanded = false
+                    onImportDcp()
+                },
+            )
+        }
+    }
+    if (state.inputProfileMissing && activeProfile?.source == com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE) {
+        Text(
+            text = stringResource(R.string.camera_input_profile_missing_fallback),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("processing.inputProfile.missing"),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(
+                onClick = onImportDcp,
+                enabled = controlsAllowed,
+                modifier = Modifier.testTag("processing.inputProfile.reimport"),
+            ) {
+                Text(stringResource(R.string.camera_input_profile_reimport_dcp))
+            }
+            TextButton(
+                onClick = onSelectEmbeddedMatrix,
+                enabled = controlsAllowed,
+                modifier = Modifier.testTag("processing.inputProfile.fallback"),
+            ) {
+                Text(stringResource(R.string.camera_input_profile_use_embedded_matrix))
+            }
+        }
+    }
+    if (activeProfile != null) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.camera_input_profile_hue_sat_map), Modifier.weight(1f))
+            Switch(
+                checked = activeProfile.hueSatMap,
+                onCheckedChange = onHueSatMapChange,
+                enabled = controlsAllowed,
+                modifier = Modifier.testTag("processing.inputProfile.hueSatMap"),
+            )
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.camera_input_profile_look_table), Modifier.weight(1f))
+            Switch(
+                checked = activeProfile.lookTable,
+                onCheckedChange = onLookTableChange,
+                enabled = controlsAllowed,
+                modifier = Modifier.testTag("processing.inputProfile.lookTable"),
+            )
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.camera_input_profile_tone_curve), Modifier.weight(1f))
+            Switch(
+                checked = activeProfile.toneCurve,
+                onCheckedChange = onToneCurveChange,
+                enabled = controlsAllowed,
+                modifier = Modifier.testTag("processing.inputProfile.toneCurve"),
+            )
+        }
+        Text(
+            text = stringResource(R.string.camera_input_profile_tone_curve_caption),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("processing.inputProfile.toneCurve.caption"),
+        )
+    }
+    state.inputProfileError?.let { errorText ->
+        Text(
+            text = errorText,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("processing.inputProfile.error"),
+        )
+    }
+}

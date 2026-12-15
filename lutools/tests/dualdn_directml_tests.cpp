@@ -28,8 +28,15 @@ int main(int argc, char** argv) {
         bool hardware = false;
         try { const auto device = findDirectMLAdapter(); hardware = true; std::cout << device.identity << '\n'; }
         catch (const std::runtime_error& error) { std::cout << "NO HARDWARE: " << error.what() << '\n'; }
-        for (const auto kind : {GraphKind::Raw, GraphKind::RGB, GraphKind::BlindRGB}) {
+        const std::vector<GraphKind> kinds = package.isV2()
+            ? std::vector<GraphKind>{GraphKind::AnselCoarseBayer, GraphKind::AnselCoarseXTrans, GraphKind::AnselFine, GraphKind::Raw, GraphKind::BlindRGB}
+            : std::vector<GraphKind>{GraphKind::Raw, GraphKind::RGB, GraphKind::BlindRGB};
+        for (const auto kind : kinds) {
             if (kind == GraphKind::BlindRGB && package.blindRGBPath.empty()) continue;
+            if (kind == GraphKind::Raw && package.paths[0].empty()) continue;
+            if (kind == GraphKind::AnselCoarseBayer && package.anselCoarseBayerPath.empty()) continue;
+            if (kind == GraphKind::AnselCoarseXTrans && package.anselCoarseXTransPath.empty()) continue;
+            if (kind == GraphKind::AnselFine && package.anselFinePath.empty()) continue;
             bool rejected = false;
             try {
                 NetworkGraph force(package, kind, Backend::DirectML);
@@ -78,8 +85,10 @@ int main(int argc, char** argv) {
             require(hardware || autoRejected, "Auto accepted missing GPU hardware");
 #endif
         }
-        NetworkGraph isp(package, GraphKind::ISP, Backend::DirectML);
-        require(isp.backend() == "CPU", "ISP left CPU");
+        if (!package.isV2()) {
+            NetworkGraph isp(package, GraphKind::ISP, Backend::DirectML);
+            require(isp.backend() == "CPU", "ISP left CPU");
+        }
         std::cout << (hardware ? "PASS hardware DirectML IoBinding ring-slot parity"
                                : "PASS DirectML unavailable/Force rejection; hardware inference NOT REACHED") << '\n';
         return 0;

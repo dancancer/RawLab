@@ -62,6 +62,8 @@ sony2fuji::ColorSpace toCoreColorSpace(sony2fuji_color_space space) noexcept {
         case SONY2FUJI_COLOR_SONY_NATIVE: return sony2fuji::ColorSpace::SonyNative;
         case SONY2FUJI_COLOR_ACESCG: return sony2fuji::ColorSpace::ACEScg;
         case SONY2FUJI_COLOR_ADOBE_RGB: return sony2fuji::ColorSpace::AdobeRGB;
+        case SONY2FUJI_COLOR_DISPLAY_P3: return sony2fuji::ColorSpace::DisplayP3;
+        case SONY2FUJI_COLOR_PROPHOTO_RGB: return sony2fuji::ColorSpace::ProPhotoRGB;
         default: return sony2fuji::ColorSpace::SonyNative;
     }
 }
@@ -282,6 +284,21 @@ SessionLease::~SessionLease() {
     }
 }
 
+bool SessionReadSnapshot::acquire(const sony2fuji_session* handle, SessionReadSnapshot& out) {
+    out.session_ = nullptr;
+    out.slot_.reset();
+    if (!handle) return false;
+    auto& registry = sessionRegistry();
+    std::lock_guard<std::mutex> lock(registry.mutex);
+    const auto it = registry.slots.find(reinterpret_cast<uintptr_t>(handle));
+    if (it == registry.slots.end()) return false;
+    const auto& slot = it->second;
+    if (!slot || !slot->alive || !slot->session) return false;
+    out.slot_ = slot;
+    out.session_ = slot->session.get();
+    return true;
+}
+
 bool hdrSessionForcesGPU(const SessionLease& session) {
     const auto* raw = session.constRaw();
     return raw && raw->pipeline.gpuMode() == sony2fuji::GpuMode::Force;
@@ -295,6 +312,11 @@ sony2fuji::GpuMode hdrSessionGpuMode(const SessionLease& session) {
 bool hdrSessionUsesLegacySonyCrop(const SessionLease& session) {
     const auto* raw = session.constRaw();
     return raw ? raw->pipeline.usesLegacySonyCrop() : true;
+}
+
+sony2fuji::ProcessingVersion hdrSessionProcessingVersion(const SessionLease& session) {
+    const auto* raw = session.constRaw();
+    return raw ? raw->pipeline.processingVersion() : sony2fuji::ProcessingVersion::Legacy;
 }
 
 void hdrSessionDidRenderCPU(const SessionLease& session) {
@@ -800,6 +822,28 @@ sony2fuji_status sony2fuji_session_get_effective_raw_white_balance(
     SessionLease lease;
     if (!SessionLease::acquire(handle, lease) || !temperature || !tint) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     return toFfiStatus(lease.constRaw()->pipeline.getEffectiveRawWhiteBalance(*temperature, *tint));
+}
+
+sony2fuji_status sony2fuji_session_get_raw_source_info(
+    const sony2fuji_session* handle,
+    sony2fuji_raw_source_info_v1* out_info
+) {
+    if (!out_info ||
+        out_info->version != SONY2FUJI_RAW_SOURCE_INFO_VERSION ||
+        out_info->struct_size != sizeof(*out_info)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    out_info->cfa_kind = SONY2FUJI_RAW_CFA_UNKNOWN;
+    out_info->capabilities = 0;
+    SessionLease lease;
+    if (!SessionLease::acquire(handle, lease)) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    sony2fuji::RawCfaKind cfaKind = sony2fuji::RawCfaKind::Unknown;
+    uint32_t capabilities = 0;
+    const auto status = lease.constRaw()->pipeline.getRawSourceInfo(cfaKind, capabilities);
+    if (status != sony2fuji::RenderStatus::Ok) return toFfiStatus(status);
+    out_info->cfa_kind = static_cast<sony2fuji_raw_cfa_kind>(cfaKind);
+    out_info->capabilities = capabilities;
+    return SONY2FUJI_STATUS_OK;
 }
 
 sony2fuji_status sony2fuji_session_resolve_recipe_wb(
@@ -1859,7 +1903,8 @@ sony2fuji_status sony2fuji_session_render_surface(
     if (!SessionLease::acquire(handle, lease) || !toCoreRenderExecutionOptions(options, execOpts)) {
         return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     }
-    if (execOpts.outputFormat == sony2fuji::RenderOutputFormat::DNG) {
+    if (execOpts.outputFormat == sony2fuji::RenderOutputFormat::DNG ||
+        execOpts.outputFormat == sony2fuji::RenderOutputFormat::TIFF) {
         return SONY2FUJI_STATUS_UNSUPPORTED;
     }
 

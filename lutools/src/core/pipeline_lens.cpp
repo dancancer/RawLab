@@ -11,14 +11,23 @@
 namespace sony2fuji {
 
 void Pipeline::ensureLensDatabase() {
+    bool needLoad = false;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        needLoad = !state_->lensDatabaseTried;
+    }
+    if (!needLoad) return;
+    auto loaded = LensCorrectionDatabase::load();
+    std::lock_guard<std::mutex> lock(stateMutex_);
     if (!state_->lensDatabaseTried) {
         state_->lensDatabaseTried = true;
-        state_->lensDatabase = LensCorrectionDatabase::load();
+        state_->lensDatabase = std::move(loaded);
     }
 }
 
 std::shared_ptr<const LensCorrectionDatabase> Pipeline::lensDatabaseShared() {
     ensureLensDatabase();
+    std::lock_guard<std::mutex> lock(stateMutex_);
     return state_->lensDatabase;
 }
 
@@ -27,10 +36,12 @@ RenderStatus Pipeline::setLensDatabase(const char* path) {
     try {
         auto database = LensCorrectionDatabase::load(path ? path : "");
         if (!database) return RenderStatus::IoError;
+        std::lock_guard<std::mutex> lock(stateMutex_);
         state_->lensDatabase = std::move(database);
         state_->lensDatabaseTried = true;
         ++state_->lensDatabaseRevision;
         rawCache_->rawKey.clear();
+        rawCache_->resetFocusLensCache();
         return RenderStatus::Ok;
     } catch (const std::bad_alloc&) {
         return RenderStatus::OutOfMemory;
@@ -53,6 +64,7 @@ RenderStatus Pipeline::setLensCorrection(
     try {
         std::string profile = profileId ? profileId : "";
         if (profile.size() >= maxProfileIdBytes) return RenderStatus::InvalidArgument;
+        std::lock_guard<std::mutex> lock(stateMutex_);
         state_->lensCorrection = {distortion, tca, autoCrop, std::move(profile), vignetting};
         return RenderStatus::Ok;
     } catch (const std::bad_alloc&) {
@@ -77,13 +89,25 @@ RenderStatus Pipeline::inspectLensFile(
     try {
         std::string fileKey;
         const bool hasKey = buildFileIdentityKey(inputPath, fileKey);
-        if (hasKey && rawCache_ && rawCache_->lensMetadataKey == fileKey) {
-            return inspectLensMetadata(rawCache_->cachedLensMetadata, report, outProfiles);
+        if (hasKey && rawCache_) {
+            bool hit = false;
+            LensMetadata cachedMeta{};
+            {
+                std::lock_guard<std::mutex> lock(stateMutex_);
+                if (rawCache_->lensMetadataKey == fileKey) {
+                    cachedMeta = rawCache_->cachedLensMetadata;
+                    hit = true;
+                }
+            }
+            if (hit) {
+                return inspectLensMetadata(cachedMeta, report, outProfiles);
+            }
         }
         LensMetadata metadata;
         const auto status = RAWProcessor::readLensMetadata(inputPath, metadata);
         if (status != ErrorCode::Success) return mapErrorCode(status);
         if (hasKey && rawCache_) {
+            std::lock_guard<std::mutex> lock(stateMutex_);
             rawCache_->lensMetadataKey = std::move(fileKey);
             rawCache_->cachedLensMetadata = metadata;
         }
@@ -104,18 +128,25 @@ RenderStatus Pipeline::inspectLensMetadata(
     if (outProfiles) outProfiles->clear();
     try {
         ensureLensDatabase();
+        std::shared_ptr<const LensCorrectionDatabase> db;
+        LensCorrectionOptions options;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex_);
+            db = state_->lensDatabase;
+            options = state_->lensCorrection;
+        }
         LensCorrectionReport inspected;
         inspected.metadata = metadata;
-        if (!state_->lensDatabase) {
-            inspected.state = state_->lensCorrection.active()
+        if (!db) {
+            inspected.state = options.active()
                 ? LensCorrectionState::NoDatabase
                 : LensCorrectionState::Off;
             report = std::move(inspected);
             return RenderStatus::Ok;
         }
-        report = state_->lensDatabase->inspect(metadata, state_->lensCorrection);
+        report = db->inspect(metadata, options);
         if (outProfiles) {
-            *outProfiles = state_->lensDatabase->profiles(metadata);
+            *outProfiles = db->profiles(metadata);
         }
         return RenderStatus::Ok;
     } catch (const std::bad_alloc&) {
@@ -126,15 +157,119 @@ RenderStatus Pipeline::inspectLensMetadata(
 }
 
 void Pipeline::clearDisplayLensMetadata() {
+    std::lock_guard<std::mutex> lock(stateMutex_);
     state_->hasDisplayLensMetadata = false;
     state_->displayLensMetadata = {};
     state_->displayLensOrientation = 1;
 }
 
 void Pipeline::setDisplayLensMetadata(LensMetadata metadata, int orientation) {
+    std::lock_guard<std::mutex> lock(stateMutex_);
     state_->displayLensMetadata = std::move(metadata);
     state_->displayLensOrientation = orientation;
     state_->hasDisplayLensMetadata = true;
+}
+
+std::shared_ptr<const LensCorrectionTransform> Pipeline::lensTransformForFocusPoint(
+    const char* inputPath,
+    uint32_t activeW,
+    uint32_t activeH
+) {
+    if (activeW < 2 || activeH < 2 || !LensCorrectionDatabase::available()) {
+        return nullptr;
+    }
+    try {
+        LensCorrectionOptions lensOpts;
+        std::string effectivePath;
+        std::shared_ptr<const LensCorrectionDatabase> db;
+        bool dbTried = false;
+        uint64_t dbRev = 0;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex_);
+            lensOpts = state_->lensCorrection;
+            if (!lensOpts.distortion) {
+                return nullptr;
+            }
+            if (inputPath != nullptr && inputPath[0] != '\0') {
+                effectivePath = inputPath;
+            } else if (state_->hasCommittedEditState && !state_->committedEditState.inputPath.empty()) {
+                effectivePath = state_->committedEditState.inputPath;
+            }
+            db = state_->lensDatabase;
+            dbTried = state_->lensDatabaseTried;
+            dbRev = state_->lensDatabaseRevision;
+        }
+
+        std::string fileKey;
+        bool hasKey = false;
+        if (!effectivePath.empty()) {
+            hasKey = buildFileIdentityKey(effectivePath.c_str(), fileKey);
+        }
+
+        bool haveMeta = false;
+        LensMetadata meta{};
+        if (rawCache_) {
+            std::lock_guard<std::mutex> lock(stateMutex_);
+            const std::string& lookupKey = hasKey ? fileKey : rawCache_->focusLensKeyFile;
+            if (!lookupKey.empty() &&
+                rawCache_->focusLensTransform &&
+                rawCache_->focusLensKeyFile == lookupKey &&
+                rawCache_->focusLensActiveW == activeW &&
+                rawCache_->focusLensActiveH == activeH &&
+                rawCache_->focusLensDbRevision == dbRev &&
+                rawCache_->focusLensOptions == lensOpts) {
+                return rawCache_->focusLensTransform;
+            }
+            if (hasKey && rawCache_->lensMetadataKey == fileKey) {
+                meta = rawCache_->cachedLensMetadata;
+                haveMeta = true;
+            } else if (!hasKey && effectivePath.empty() && !rawCache_->lensMetadataKey.empty()) {
+                fileKey = rawCache_->lensMetadataKey;
+                hasKey = true;
+                meta = rawCache_->cachedLensMetadata;
+                haveMeta = true;
+            }
+        }
+
+        if (!db && !dbTried) {
+            ensureLensDatabase();
+            std::lock_guard<std::mutex> lock(stateMutex_);
+            db = state_->lensDatabase;
+            dbRev = state_->lensDatabaseRevision;
+        }
+        if (!db) {
+            return nullptr;
+        }
+
+        if (!haveMeta) {
+            if (effectivePath.empty()) {
+                return nullptr;
+            }
+            if (RAWProcessor::readLensMetadata(effectivePath, meta) != ErrorCode::Success) {
+                return nullptr;
+            }
+        }
+
+        auto transform = std::make_shared<LensCorrectionTransform>(
+            db, meta, lensOpts, static_cast<int>(activeW), static_cast<int>(activeH), 3);
+
+        if (rawCache_ && hasKey) {
+            std::lock_guard<std::mutex> lock(stateMutex_);
+            rawCache_->lensMetadataKey = fileKey;
+            rawCache_->cachedLensMetadata = meta;
+            if (state_->lensDatabaseRevision == dbRev) {
+                rawCache_->focusLensKeyFile = std::move(fileKey);
+                rawCache_->focusLensActiveW = activeW;
+                rawCache_->focusLensActiveH = activeH;
+                rawCache_->focusLensDbRevision = dbRev;
+                rawCache_->focusLensOptions = std::move(lensOpts);
+                rawCache_->focusLensTransform = transform;
+            }
+        }
+        return transform;
+    } catch (...) {
+        return nullptr;
+    }
 }
 
 } // namespace sony2fuji

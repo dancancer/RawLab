@@ -80,6 +80,13 @@ struct MacPhotoPreviewPlan {
                 profileURLProvider: { try HDRCameraProfileAssetStore.url(for: $0) }
             ))
         }
+        if !state.settings.isHDREditing,
+           state.settings.processing.version == 4,
+           let inputProfile = state.settings.inputProfile,
+           inputProfile.source == .dcpFile,
+           let profileURL = CameraInputProfileLibrary.resolveURLIfValid(for: inputProfile) {
+            specs.append(PhotoPreviewResourceSpec(url: profileURL))
+        }
         if state.settings.activeAIDenoise {
             guard let model = aiModelDirectory else { throw CocoaError(.fileNoSuchFile) }
             specs.append(PhotoPreviewResourceSpec(url: model.appendingPathComponent("manifest.json")))
@@ -897,6 +904,11 @@ private struct MacAcceptedPhotoPreview {
                 if let asset = hdr.lookSettings.asset() { candidates.append(asset) }
                 if hdr.cameraDevelopmentSettings.cameraProfile != nil { candidates.append(HDRCameraProfileAssetStore.directory) }
             }
+        }
+        if let state = record.state, !state.settings.isHDREditing,
+           state.settings.processing.version == 4,
+           state.settings.inputProfile?.source == .dcpFile {
+            candidates.append(CameraInputProfileLibrary.directory)
         }
         var next = Set(candidates + candidates.map { $0.deletingLastPathComponent() } + [url.deletingLastPathComponent()])
         if resources.isEmpty, edited { next.formUnion(previous) }

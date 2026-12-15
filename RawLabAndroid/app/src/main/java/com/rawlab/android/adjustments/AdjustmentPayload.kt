@@ -100,7 +100,7 @@ data class AdjustmentPayload private constructor(
             valid(fields.none { it.isHDROnly }, "hdr context")
         }
         if (values.isEmpty() && localMasks == null && spotHeal == null) throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
-        valid(source.identifier.isNotEmpty() && source.processingVersion in 1..3, "source")
+        valid(source.identifier.isNotEmpty() && source.processingVersion in 1..4, "source")
         source.recipe?.let {
             valid(it.id.isNotEmpty() && it.strength.isFinite() && it.strength in 0.0..2.0 && it.settingsVersion in 2..5, "recipe")
             valid(this[AdjustmentField.STRENGTH]?.number?.let { strength -> strength == it.strength } != false, "recipe.strength")

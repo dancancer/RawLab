@@ -2,6 +2,7 @@
 
 #include "gpu/photo_color_grading_shader.h"
 #include "gpu/photo_color_science_shader.h"
+#include "gpu/photo_gamut_shader.h"
 #include "gpu/photo_local_masks_shader.h"
 #include "gpu/photo_log_shader.h"
 #include "gpu/photo_spatial_shader.h"
@@ -18,7 +19,8 @@ inline const std::string& photoCoreMetalShaderSource() {
 #include <metal_stdlib>
 using namespace metal;
 )metal") + toneControlsShader("float3") + colorGradingShader("float3") + toneCurveShader("float3") +
-        photoLogShader(ShaderDialect::Metal) + colorScienceShader(ShaderDialect::Metal) + R"metal(
+        photoLogShader(ShaderDialect::Metal) + colorScienceShader(ShaderDialect::Metal) +
+        photoGamutShader(ShaderDialect::Metal) + R"metal(
 struct Params {
     uint srcWidth;
     uint srcHeight;
@@ -75,6 +77,9 @@ struct Params {
     float roiOffsetY;
     float roiScaleX;
     float roiScaleY;
+    uint sceneGamutCompress;
+    uint targetGamut;
+    uint convertSrgbDisplayToTarget;
 };
 
 inline float customToneCurve(float x, constant Params& p) {
@@ -163,6 +168,63 @@ inline float neutralDisplay(float linear) {
     constexpr float gray = 0.1845f;
     float shoulder = (1.0f - gray) / gray * pow(gray / linear, 1.5f);
     return srgbGamma(1.0f / (1.0f + shoulder));
+}
+
+inline float3 neutralDisplay3(float3 v, bool compress) {
+    float3 c = compress ? gmCompressSceneSrgb(v) : v;
+    return float3(neutralDisplay(c.r), neutralDisplay(c.g), neutralDisplay(c.b));
+}
+
+inline float3 neutralDisplay3Gamut(float3 v, bool compress, uint targetGamut) {
+    float3 c = compress ? gmCompressSceneForGamut(v, targetGamut) : v;
+    return float3(neutralDisplay(c.r), neutralDisplay(c.g), neutralDisplay(c.b));
+}
+
+inline float msSrgbToLinearSigned(float c) {
+    float a = abs(c);
+    float lin = a <= 0.04045f ? a / 12.92f : pow((a + 0.055f) / 1.055f, 2.4f);
+    return c < 0.0f ? -lin : lin;
+}
+
+inline float msSrgbGammaSigned(float x) {
+    float a = abs(x);
+    float enc = a <= 0.0031308f ? a * 12.92f : (1.055f * pow(a, 1.0f / 2.4f) - 0.055f);
+    return x < 0.0f ? -enc : enc;
+}
+
+inline float3 msConvertDisplaySrgbToTarget(float3 displaySrgb, uint targetGamut) {
+    if (targetGamut == 0u) return displaySrgb;
+    float3 lin = float3(
+        msSrgbToLinearSigned(displaySrgb.r),
+        msSrgbToLinearSigned(displaySrgb.g),
+        msSrgbToLinearSigned(displaySrgb.b));
+    float3 tgt = gmPreEncodeForGamut(gmLinearSrgbToTarget(lin, targetGamut), targetGamut);
+    return float3(srgbGamma(tgt.r), srgbGamma(tgt.g), srgbGamma(tgt.b));
+}
+
+inline float msEncodeTargetTrc(float lin, uint targetGamut) {
+    if (!(lin > 0.0f)) return 0.0f;
+    float c = lin >= 1.0f ? 1.0f : lin;
+    if (targetGamut == 2u) {
+        return pow(c, 256.0f / 563.0f);
+    }
+    if (targetGamut == 3u) {
+        return c < (1.0f / 512.0f) ? (16.0f * c) : pow(c, 1.0f / 1.8f);
+    }
+    return c <= 0.0031308f ? (12.92f * c) : (1.055f * pow(c, 1.0f / 2.4f) - 0.055f);
+}
+
+inline float3 msSrgbWorkingToTargetTrc(float3 p, uint targetGamut) {
+    if (targetGamut == 0u) return p;
+    if (targetGamut == 1u) return clamp(p, 0.0f, 1.0f);
+    float3 lin = clamp(float3(
+        msSrgbToLinearSigned(p.x),
+        msSrgbToLinearSigned(p.y),
+        msSrgbToLinearSigned(p.z)), 0.0f, 1.0f);
+    return float3(
+        msEncodeTargetTrc(lin.x, targetGamut),
+        msEncodeTargetTrc(lin.y, targetGamut),
+        msEncodeTargetTrc(lin.z, targetGamut));
 }
 
 inline float3 readLUT(
@@ -331,24 +393,37 @@ kernel void baseAndLUT(
         return;
     }
     float3 value = float3(source[gid]);
+    bool sceneCompress = params.sceneGamutCompress != 0u;
+    uint tGamut = params.targetGamut;
+    float3 targetValue = gmLinearSrgbToTarget(value, tGamut);
     float3 base = params.displayInput != 0u
-        ? float3(srgbGamma(value.r), srgbGamma(value.g), srgbGamma(value.b))
-        : float3(neutralDisplay(value.r), neutralDisplay(value.g), neutralDisplay(value.b));
+        ? float3(srgbGamma(targetValue.r), srgbGamma(targetValue.g), srgbGamma(targetValue.b))
+        : neutralDisplay3Gamut(targetValue, sceneCompress, tGamut);
     if (params.useLut == 0u) {
         destination[gid] = packed_float3(base);
         return;
     }
     float3 filmInput = base;
-    if (params.inputIsSRGB == 0u) {
+    if (params.inputIsSRGB != 0u) {
+        if (tGamut != 0u) {
+            filmInput = params.displayInput != 0u
+                ? float3(srgbGamma(value.r), srgbGamma(value.g), srgbGamma(value.b))
+                : neutralDisplay3(value, sceneCompress);
+        }
+    } else {
         float3 gamut = lutMatrixRGB(value, params);
         filmInput = float3(encodePhotoLog(gamut.r, params.inputIsFLog != 0u),
             encodePhotoLog(gamut.g, params.inputIsFLog != 0u), encodePhotoLog(gamut.b, params.inputIsFLog != 0u));
     }
     float3 film = applyLUT(lut, filmInput, params);
     if (params.outputIsLog != 0u) {
-        film = float3(neutralDisplay(decodePhotoLog(film.r, params.outputIsFLog != 0u)),
-            neutralDisplay(decodePhotoLog(film.g, params.outputIsFLog != 0u)),
-            neutralDisplay(decodePhotoLog(film.b, params.outputIsFLog != 0u)));
+        float3 decodedFilm = float3(
+            decodePhotoLog(film.r, params.outputIsFLog != 0u),
+            decodePhotoLog(film.g, params.outputIsFLog != 0u),
+            decodePhotoLog(film.b, params.outputIsFLog != 0u));
+        film = neutralDisplay3Gamut(gmLinearSrgbToTarget(decodedFilm, tGamut), sceneCompress, tGamut);
+    } else if (tGamut != 0u) {
+        film = msConvertDisplaySrgbToTarget(film, tGamut);
     }
     destination[gid] = packed_float3(lerp3(base, film, params.lutStrength));
 }
@@ -422,6 +497,20 @@ inline float evalMasterTone(float x, constant Params& params) {
     return x;
 }
 
+kernel void convertDisplaySrgbToTargetKernel(
+    constant Params& params [[buffer(0)]],
+    device const packed_float3* source [[buffer(1)]],
+    device packed_float3* destination [[buffer(2)]],
+    uint gid [[thread_position_in_grid]]) {
+    uint count = params.srcWidth * params.srcHeight;
+    if (gid >= count) {
+        return;
+    }
+    float3 p = float3(source[gid]);
+    destination[gid] = packed_float3(
+        params.targetGamut != 0u ? msConvertDisplaySrgbToTarget(p, params.targetGamut) : p);
+}
+
 kernel void toneAdjustments(
     constant Params& params [[buffer(0)]],
     device const packed_float3* source [[buffer(1)]],
@@ -432,7 +521,9 @@ kernel void toneAdjustments(
     if (gid >= count) {
         return;
     }
-    float3 raw = csApplyBwMixer(float3(source[gid]), colorScience);
+    float3 inPix = float3(source[gid]);
+    float3 raw = csApplyBwMixer(inPix, colorScience);
+    float3 lumaC = gmTargetGamutLuma(params.targetGamut);
     float3 pixel = params.basicV3 != 0u
         ? tcBasicBlackWhiteV3(raw, params.blackPoint, params.whitePoint)
         : tcBlackWhite(raw, params.blackPoint, params.whitePoint);
@@ -454,7 +545,7 @@ kernel void toneAdjustments(
     if (masterActive) {
         if (params.curveApplyToLuminosity != 0u) {
             float3 pL = float3(tcSrgbToLinear(pixel.r), tcSrgbToLinear(pixel.g), tcSrgbToLinear(pixel.b));
-            float Y = tcLuminosityLinearY(pL);
+            float Y = tcLuminosityLinearYWithLuma(pL, lumaC.x, lumaC.z);
             float u = tcLinearToSrgb(max(0.0f, Y));
             float uPrime = evalMasterTone(u, params);
             float Y0 = tcSrgbToLinear(evalMasterTone(0.0f, params));
@@ -480,7 +571,7 @@ kernel void toneAdjustments(
         if (params.basicV3 == 0u) {
             pixel = (pixel - 0.5f) * contrast + 0.5f;
         }
-        float luminance = 0.2126f * pixel.r + 0.7152f * pixel.g + 0.0722f * pixel.b;
+        float luminance = dot(pixel, lumaC);
         pixel = float3(
             luminance + (pixel.r - luminance) * saturation,
             luminance + (pixel.g - luminance) * saturation,
@@ -529,7 +620,8 @@ kernel void sharpen(
     float strength = clamp(params.sharpening, 0.0f, 2.0f);
     float3 current = float3(source[gid]);
     float3 blurred = blur3x3(source, params.srcWidth, params.srcHeight, x, y);
-    current = clamp(current + strength * (current - blurred), 0.0f, 1.0f);
+    float3 sharpVal = current + strength * (current - blurred);
+    current = (params.sceneGamutCompress != 0u) ? sharpVal : clamp(sharpVal, 0.0f, 1.0f);
     destination[gid] = packed_float3(current);
 }
 
@@ -794,7 +886,10 @@ struct OutputPostParams {
     uint channels;
 };
 
-inline float outSharpenLuma(float3 p) {
+inline float outSharpenLuma(float3 p, uint targetGamut) {
+    if (targetGamut == 1u) return 0.2289746f * p.x + 0.6917385f * p.y + 0.0792869f * p.z;
+    if (targetGamut == 2u) return 0.2973610f * p.x + 0.6273550f * p.y + 0.0752840f * p.z;
+    if (targetGamut == 3u) return 0.2880402f * p.x + 0.7118741f * p.y + 0.0000857f * p.z;
     return 0.2126f * p.x + 0.7152f * p.y + 0.0722f * p.z;
 }
 
@@ -812,20 +907,21 @@ kernel void outputSharpen3x3(
         destination[gid] = packed_float3(cur);
         return;
     }
+    uint tGamut = (p.channels >> 28) & 0x3u;
     uint xm = x > 0u ? (x - 1u) : 0u;
     uint xp = (x + 1u < p.width) ? (x + 1u) : (p.width - 1u);
     uint ym = y > 0u ? (y - 1u) : 0u;
     uint yp = (y + 1u < p.height) ? (y + 1u) : (p.height - 1u);
 
-    float l00 = outSharpenLuma(float3(source[ym * p.width + xm]));
-    float l10 = outSharpenLuma(float3(source[ym * p.width + x]));
-    float l20 = outSharpenLuma(float3(source[ym * p.width + xp]));
-    float l01 = outSharpenLuma(float3(source[y * p.width + xm]));
-    float l11 = outSharpenLuma(cur);
-    float l21 = outSharpenLuma(float3(source[y * p.width + xp]));
-    float l02 = outSharpenLuma(float3(source[yp * p.width + xm]));
-    float l12 = outSharpenLuma(float3(source[yp * p.width + x]));
-    float l22 = outSharpenLuma(float3(source[yp * p.width + xp]));
+    float l00 = outSharpenLuma(float3(source[ym * p.width + xm]), tGamut);
+    float l10 = outSharpenLuma(float3(source[ym * p.width + x]), tGamut);
+    float l20 = outSharpenLuma(float3(source[ym * p.width + xp]), tGamut);
+    float l01 = outSharpenLuma(float3(source[y * p.width + xm]), tGamut);
+    float l11 = outSharpenLuma(cur, tGamut);
+    float l21 = outSharpenLuma(float3(source[y * p.width + xp]), tGamut);
+    float l02 = outSharpenLuma(float3(source[yp * p.width + xm]), tGamut);
+    float l12 = outSharpenLuma(float3(source[yp * p.width + x]), tGamut);
+    float l22 = outSharpenLuma(float3(source[yp * p.width + xp]), tGamut);
 
     float row0 = (l00 + 2.0f * l10 + l20) * 0.25f;
     float row1 = (l01 + 2.0f * l11 + l21) * 0.25f;
@@ -834,7 +930,8 @@ kernel void outputSharpen3x3(
     float detail = l11 - blurLuma;
     float weight = clamp((abs(detail) - 0.008f) / 0.032f, 0.0f, 1.0f);
     float delta = clamp(detail * weight * p.strength, -0.15f, 0.15f);
-    destination[gid] = packed_float3(clamp(cur + float3(delta), 0.0f, 1.0f));
+    float3 outRgb = cur + float3(delta);
+    destination[gid] = packed_float3((p.channels & 0x80000000u) != 0u ? outRgb : clamp(outRgb, 0.0f, 1.0f));
 }
 
 inline uchar quantizeTpdfChannel(float value, uint x, uint y) {
@@ -862,12 +959,14 @@ kernel void quantizeTpdfUint8(
     if (gid >= count) return;
     uint x = gid % p.width;
     uint y = gid / p.width;
-    float3 px = float3(source[gid]);
-    uint off = gid * p.channels;
+    uint chCount = p.channels & 0xFFu;
+    uint tGamut = (p.channels >> 28) & 0x3u;
+    float3 px = msSrgbWorkingToTargetTrc(float3(source[gid]), tGamut);
+    uint off = gid * chCount;
     destination[off] = quantizeTpdfChannel(px.x, x, y);
     destination[off + 1u] = quantizeTpdfChannel(px.y, x, y);
     destination[off + 2u] = quantizeTpdfChannel(px.z, x, y);
-    if (p.channels == 4u) {
+    if (chCount == 4u) {
         destination[off + 3u] = uchar(255);
     }
 }
@@ -879,7 +978,8 @@ kernel void quantizeTpdfTexture(
     uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= p.width || gid.y >= p.height) return;
     uint idx = gid.y * p.width + gid.x;
-    float3 px = float3(source[idx]);
+    uint tGamut = (p.channels >> 28) & 0x3u;
+    float3 px = msSrgbWorkingToTargetTrc(float3(source[idx]), tGamut);
     float r = float(quantizeTpdfChannel(px.x, gid.x, gid.y)) / 255.0f;
     float g = float(quantizeTpdfChannel(px.y, gid.x, gid.y)) / 255.0f;
     float b = float(quantizeTpdfChannel(px.z, gid.x, gid.y)) / 255.0f;
@@ -1457,6 +1557,8 @@ struct ChromaGpuParams {
     uint bufHeight;
     uint srcOffsetY;
     uint channels;
+    uint targetGamut;
+    uint allowUnbounded;
     float weights[25];
 };
 
@@ -1495,13 +1597,59 @@ inline int cdReflect100(int index, int length) {
 }
 
 inline float cdSrgbDecode(float c) {
-    float x = clamp(c, 0.0f, 1.0f);
-    return x <= 0.04045f ? x / 12.92f : pow((x + 0.055f) / 1.055f, 2.4f);
+    float a = abs(c);
+    float lin = a <= 0.04045f ? a / 12.92f : pow((a + 0.055f) / 1.055f, 2.4f);
+    return c < 0.0f ? -lin : lin;
 }
 
 inline float cdSrgbEncode(float x) {
-    float c = clamp(x, 0.0f, 1.0f);
-    return c <= 0.0031308f ? c * 12.92f : (1.055f * pow(c, 1.0f / 2.4f) - 0.055f);
+    float a = abs(x);
+    float enc = a <= 0.0031308f ? a * 12.92f : (1.055f * pow(a, 1.0f / 2.4f) - 0.055f);
+    return x < 0.0f ? -enc : enc;
+}
+
+inline float3 cdTargetToSrgbLin(float r, float g, float b, uint targetGamut) {
+    if (targetGamut == 1u) {
+        return float3(
+            1.224740028f * r - 0.224908710f * g + 0.000168768f * b,
+            -0.042057820f * r + 1.042100787f * g - 0.000043081f * b,
+            -0.019642184f * r - 0.078656398f * g + 1.098298669f * b);
+    }
+    if (targetGamut == 2u) {
+        return float3(
+            1.398283362f * r - 0.398283184f * g,
+            g,
+            -0.042938285f * g + 1.042938232f * b);
+    }
+    if (targetGamut == 3u) {
+        return float3(
+            2.034076452f * r - 0.727334321f * g - 0.306741774f * b,
+            -0.228813529f * r + 1.231730223f * g - 0.002916921f * b,
+            -0.008569776f * r - 0.153286621f * g + 1.161856651f * b);
+    }
+    return float3(r, g, b);
+}
+
+inline float3 cdSrgbLinToTarget(float r, float g, float b, uint targetGamut) {
+    if (targetGamut == 1u) {
+        return float3(
+            0.822594106f * r + 0.177525222f * g - 0.000119479f * b,
+            0.033199582f * r + 0.966767907f * g + 0.000032819f * b,
+            0.017089067f * r + 0.072411507f * g + 0.910499394f * b);
+    }
+    if (targetGamut == 2u) {
+        return float3(
+            0.715162575f * r + 0.284837186f * g,
+            g,
+            0.041170489f * g + 0.958829522f * b);
+    }
+    if (targetGamut == 3u) {
+        return float3(
+            0.529345930f * r + 0.330072820f * g + 0.140581265f * b,
+            0.098374397f * r + 0.873461008f * g + 0.028164698f * b,
+            0.016883194f * r + 0.117672488f * g + 0.865444303f * b);
+    }
+    return float3(r, g, b);
 }
 
 kernel void chromaRgbToLab(
@@ -1512,12 +1660,16 @@ kernel void chromaRgbToLab(
     uint count = c.width * c.height;
     if (gid >= count) return;
     float3 p = float3(rgb[gid]);
+    if (c.allowUnbounded == 0u && c.targetGamut == 0u) {
+        p = clamp(p, 0.0f, 1.0f);
+    }
     float r = cdSrgbDecode(p.x);
     float g = cdSrgbDecode(p.y);
     float b = cdSrgbDecode(p.z);
-    float X = (0.412453f * r + 0.357580f * g + 0.180423f * b) * (1.0f / 0.950456f);
-    float Y = (0.212671f * r + 0.715160f * g + 0.072169f * b);
-    float Z = (0.019334f * r + 0.119193f * g + 0.950227f * b) * (1.0f / 1.088754f);
+    float3 srgbLin = cdTargetToSrgbLin(r, g, b, c.targetGamut);
+    float X = (0.412453f * srgbLin.x + 0.357580f * srgbLin.y + 0.180423f * srgbLin.z) * (1.0f / 0.950456f);
+    float Y = (0.212671f * srgbLin.x + 0.715160f * srgbLin.y + 0.072169f * srgbLin.z);
+    float Z = (0.019334f * srgbLin.x + 0.119193f * srgbLin.y + 0.950227f * srgbLin.z) * (1.0f / 1.088754f);
     float fX = X > 0.008856f ? pow(X, 1.0f / 3.0f) : (7.787f * X + 16.0f / 116.0f);
     float fY = Y > 0.008856f ? pow(Y, 1.0f / 3.0f) : (7.787f * Y + 16.0f / 116.0f);
     float fZ = Z > 0.008856f ? pow(Z, 1.0f / 3.0f) : (7.787f * Z + 16.0f / 116.0f);
@@ -1556,10 +1708,14 @@ kernel void chromaLabToRgb(
     float z = fz <= fThresh ? ((fz - 16.0f / 116.0f) / 7.787f) : (fz * fz * fz);
     x *= 0.950456f;
     z *= 1.088754f;
-    float r = 3.240479f * x - 1.53715f * y - 0.498535f * z;
-    float g = -0.969256f * x + 1.875991f * y + 0.041556f * z;
-    float b = 0.055648f * x - 0.204043f * y + 1.057311f * z;
-    rgb[gid] = packed_float3(float3(cdSrgbEncode(r), cdSrgbEncode(g), cdSrgbEncode(b)));
+    float sr = 3.240479f * x - 1.53715f * y - 0.498535f * z;
+    float sg = -0.969256f * x + 1.875991f * y + 0.041556f * z;
+    float sb = 0.055648f * x - 0.204043f * y + 1.057311f * z;
+    float3 outTgt = cdSrgbLinToTarget(sr, sg, sb, c.targetGamut);
+    if (c.allowUnbounded == 0u && c.targetGamut == 0u) {
+        outTgt = clamp(outTgt, 0.0f, 1.0f);
+    }
+    rgb[gid] = packed_float3(float3(cdSrgbEncode(outTgt.x), cdSrgbEncode(outTgt.y), cdSrgbEncode(outTgt.z)));
 }
 
 inline void tgBitonicSort4096(threadgroup float* arr, uint count, uint tid, uint threads) {

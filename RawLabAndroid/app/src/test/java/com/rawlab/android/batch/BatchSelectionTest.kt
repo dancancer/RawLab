@@ -371,4 +371,127 @@ class BatchSelectionTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun tiffPreflightRejectsHdrPhotosAndFreezesSdrCompressionAndColorSpace() {
+        val root = Files.createTempDirectory("rawlab-selection-tiff").toFile()
+        try {
+            val batchDir = File(root, "batch").apply { mkdirs() }
+            val sdrFile = File(root, "sdr.dng").apply { writeBytes(ByteArray(32) { 1 }) }
+            val hdrFile = File(root, "hdr.dng").apply { writeBytes(ByteArray(32) { 2 }) }
+            val sdrPhoto = BatchTarget(PhotoIdentity("sdr"), sdrFile, "sdr.dng", inputKind = PhotoInputKind.RAW)
+            val hdrPhoto = BatchTarget(PhotoIdentity("hdr"), hdrFile, "hdr.dng", inputKind = PhotoInputKind.RAW, sourceIsHDR = true)
+            val store = EditStore(File(root, "edits"))
+            store.save(hdrPhoto.identity, EditSettings().withHDRMode(true, false, cameraRaw = true))
+
+            val exporter = BatchSelectionExport(
+                directory = batchDir,
+                readRecord = store::readState,
+                resolveLook = { null },
+            )
+            val mixedReview = exporter.prepare(
+                selection = BatchSelectionState().append(listOf(sdrPhoto, hdrPhoto)),
+                skipping = emptySet(),
+                format = ExportFormat.TIFF,
+                longEdge = 2048,
+                destination = null,
+                outputSharpening = OutputSharpening.OFF,
+                tiffCompression = com.rawlab.android.format.TiffCompression.LZW,
+                exportColorSpace = com.rawlab.android.format.ExportColorSpace.PROPHOTO_RGB,
+            ) {}
+            assertFalse(mixedReview.ready)
+            assertNull(mixedReview.rows[0].error)
+            assertEquals("16-bit TIFF export is not supported in HDR mode", mixedReview.rows[1].error)
+
+            val sdrSelection = BatchSelectionState().append(listOf(sdrPhoto))
+            val sdrReview = exporter.prepare(
+                selection = sdrSelection,
+                skipping = emptySet(),
+                format = ExportFormat.TIFF,
+                longEdge = 2048,
+                destination = null,
+                outputSharpening = OutputSharpening.OFF,
+                tiffCompression = com.rawlab.android.format.TiffCompression.LZW,
+                exportColorSpace = com.rawlab.android.format.ExportColorSpace.PROPHOTO_RGB,
+            ) {}
+            assertTrue(sdrReview.ready)
+            val job = exporter.freeze(sdrSelection, sdrReview) {}
+            val frozen = job.rows.single().target.frozen!!
+            assertEquals(ExportFormat.TIFF, frozen.outputFormat)
+            assertEquals(com.rawlab.android.format.TiffCompression.LZW, frozen.tiffCompression)
+            assertEquals(com.rawlab.android.format.ExportColorSpace.PROPHOTO_RGB, frozen.exportColorSpace)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun inputProfileValidationBlocksMissingOrTamperedDcpInPrepareAndFreezeToctou() {
+        val root = Files.createTempDirectory("batch-input-profile").toFile()
+        try {
+            val batchDir = File(root, "batch").apply { mkdirs() }
+            val profileDir = File(root, "CameraInputProfiles").apply { mkdirs() }
+            val source = File(root, "a.dng").apply { writeBytes(ByteArray(32) { 7 }) }
+            val target = BatchTarget(PhotoIdentity("a"), source, "a.dng", inputKind = PhotoInputKind.RAW)
+            val selection = BatchSelectionState().append(listOf(target))
+            val store = EditStore(File(root, "edits"))
+
+            val payload = "synthetic-dcp-bytes".toByteArray()
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(payload).joinToString("") { "%02x".format(it) }
+            val dcpFile = File(profileDir, "$digest.dcp")
+            val dcpProfile = CameraInputProfileSettings(
+                source = CameraInputProfileSource.DCP_FILE,
+                sha256 = digest,
+                profileName = "Batch DCP",
+            )
+            store.save(target.identity, EditSettings(processing = ProcessingIdentity.V4, inputProfile = dcpProfile))
+
+            val exporter = BatchSelectionExport(
+                directory = batchDir,
+                readRecord = store::readState,
+                resolveLook = { null },
+                validateInputProfile = { p ->
+                    if (p.source == CameraInputProfileSource.DCP_FILE) {
+                        com.rawlab.android.engine.CameraInputProfileStore.verifiedFile(p, profileDir)
+                    }
+                },
+            )
+
+            // Missing DCP blocks prepare
+            val missingReview = exporter.prepare(selection, emptySet(), ExportFormat.JPEG, 2048, null) {}
+            assertFalse("Missing DCP must block batch prepare", missingReview.ready)
+            assertNotNull(missingReview.rows.single().error)
+
+            // Valid DCP passes prepare
+            dcpFile.writeBytes(payload)
+            val validReview = exporter.prepare(selection, emptySet(), ExportFormat.JPEG, 2048, null) {}
+            assertTrue("Valid DCP must pass batch prepare", validReview.ready)
+
+            // Tampering between prepare and freeze fails TOCTOU check in freeze
+            dcpFile.appendBytes(byteArrayOf(1))
+            assertThrows(IllegalStateException::class.java) {
+                exporter.freeze(selection, validReview) {}
+            }
+
+            // DNG embedded profile does not require external file
+            val dngProfile = CameraInputProfileSettings(
+                source = CameraInputProfileSource.DNG_EMBEDDED,
+                dngProfileIndex = 0,
+            )
+            store.save(target.identity, EditSettings(processing = ProcessingIdentity.V4, inputProfile = dngProfile))
+            val dngReview = exporter.prepare(selection, emptySet(), ExportFormat.JPEG, 2048, null) {}
+            assertTrue("DNG embedded profile must pass batch prepare", dngReview.ready)
+
+            // BatchSourceSnapshot.settingsFor strips inputProfile on RASTER and X3F targets
+            val uniform = EditSettings(processing = ProcessingIdentity.V4, inputProfile = dcpProfile)
+            val snapshot = BatchSourceSnapshot(
+                identity = target.identity,
+                sourceFile = source,
+                settings = uniform,
+                inputKind = PhotoInputKind.RAW,
+            )
+            val rasterTarget = BatchTarget(PhotoIdentity("r"), File(root, "r.jpg"), "r.jpg", inputKind = PhotoInputKind.RASTER)
+            val x3fTarget = BatchTarget(PhotoIdentity("x"), File(root, "x.x3f"), "x.x3f", inputKind = PhotoInputKind.RAW)
+            assertEquals(dcpProfile, snapshot.settingsFor(target) { X3fMode.LEGACY }.inputProfile)
+            assertNull(snapshot.settingsFor(rasterTarget) { X3fMode.LEGACY }.inputProfile)
+            assertNull(snapshot.settingsFor(x3fTarget) { X3fMode.LEGACY }.inputProfile)
+        } finally { root.deleteRecursively() }
+    }
+
 }

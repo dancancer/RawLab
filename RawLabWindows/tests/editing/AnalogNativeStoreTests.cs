@@ -102,12 +102,45 @@ public sealed class AnalogNativeStoreTests
                 Assert.Null(settings?.OpticalDiffusion);
                 Assert.Null(settings?.FilmEmulsion);
             }
+        } finally { Directory.Delete(root, true); }
+    }
 
-            // 重置：再开启后按“默认设置”整体覆盖，同样不能复活。
-            store.Save(photo, new Adjustments().Capture() with { OpticalDiffusion = Diffusion, FilmEmulsion = Emulsion }, null);
-            store.Save(photo, new Adjustments().Capture(), null);
-            foreach (var name in new[] { "OpticalDiffusion", "FilmEmulsion", "opticalDiffusion", "filmEmulsion" })
-                Assert.DoesNotContain(name, NativeRow(root, identity.Path).ToJsonString());
+    // 重置：走界面“全部重置”的同一入口 EditorAdjustmentRules.PrepareReset(All)，再把候选记录存进原生库。
+    // 有 Analog 引擎时两块随其他调整一起清掉且不能复活；没有引擎时两块对用户不可见，重置必须原样保留。
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NativeStoreResetAllThroughPrepareResetFollowsAnalogAvailability(bool analogAvailable)
+    {
+        var (root, editsDir, photo, identity) = Setup();
+        try {
+            using (var store = new EditStore(editsDir)) {
+                Assert.True(store.IsNativeSqliteBacked);
+                var adjustments = new Adjustments();
+                adjustments.Set(Parameter.Exposure, 0.75);
+                store.Save(photo, adjustments.Capture() with { OpticalDiffusion = Diffusion, FilmEmulsion = Emulsion }, null);
+
+                var reset = EditorAdjustmentRules.PrepareReset(new(EditorResetKind.All), store.ReadState(photo).Edit!, analogAvailable);
+                Assert.Equal(EditorResetStatus.Ready, reset.Status);
+                store.Save(photo, reset.Candidate!.Settings, reset.Candidate.Look);
+            }
+
+            var row = NativeRow(root, identity.Path);
+            AssertNoAnalogInUnknownSlices(row);
+            using var reopened = new EditStore(editsDir);
+            var settings = reopened.ReadState(photo).Edit!.Settings;
+            Assert.Equal(0.0, settings.Restore()[Parameter.Exposure], 4);
+            if (analogAvailable) {
+                foreach (var name in new[] { "OpticalDiffusion", "FilmEmulsion", "opticalDiffusion", "filmEmulsion" })
+                    Assert.DoesNotContain(name, row.ToJsonString());
+                Assert.Null(settings.OpticalDiffusion);
+                Assert.Null(settings.FilmEmulsion);
+            } else {
+                Assert.Contains("opticalDiffusion", row.ToJsonString());
+                Assert.Contains("filmEmulsion", row.ToJsonString());
+                Assert.Equal(1.25, OpticalDiffusionSettings.FromJson(settings.OpticalDiffusion).Intensity);
+                Assert.Equal(0.8, FilmEmulsionSettings.FromJson(settings.FilmEmulsion).Strength);
+            }
         } finally { Directory.Delete(root, true); }
     }
 }

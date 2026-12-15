@@ -146,7 +146,9 @@ static sony2fuji_request finalRequest(bool allControls) {
     return request;
 }
 
-// v4 changes only the Bayer demosaic. Inputs without a Bayer mosaic must render exactly as v3
+// v4 changes the Bayer demosaic and adds scene-side gamut compression inside neutral display
+// (ADR-2026-12-11 D-2 #1), which is bit-identical to v3 outside the compression zone (r <= 0.90).
+// Non-Bayer inputs whose pixels lie outside the compression zone must render identically to v3
 // with every v3-only control and C5 active, on CPU and under GPU Auto; v2 differs, so a v4 that
 // fell back to the v1/v2 controls would show.
 static void nonBayerMatchesV3() {
@@ -155,7 +157,8 @@ static void nonBayerMatchesV3() {
     uint32_t state = 7;
     for (size_t i = 0; i < pixels.size(); ++i) {
         state = state * 1664525u + 1013904223u;
-        pixels[i] = uint8_t(((i / 3) % width) * 170 / (width - 1) + (state >> 24) % 60);
+        // Keep channels in [60, 229] (min/max >= 0.26 in sRGB, well outside v4's r > 0.90 compression zone).
+        pixels[i] = uint8_t(60 + ((i / 3) % width) * 110 / (width - 1) + (state >> 24) % 60);
     }
     auto buffer = finalRequest(true);
     buffer.input_type = SONY2FUJI_INPUT_BUFFER; buffer.input_pixels = pixels.data();
@@ -176,7 +179,7 @@ static void nonBayerMatchesV3() {
                       << v3.size() << '\n';
             require(v3Backend == v4Backend, "v3 and v4 take the same backend");
             require(controls > 0, "v3 controls change this input, so the v4 check is not vacuous");
-            require(changed == 0, "non-Bayer input renders v4 exactly as v3");
+            require(changed == 0, "in-gamut non-Bayer input outside v4 compression zone renders identically to v3");
         }
     }
 }
@@ -201,9 +204,99 @@ static void bayerUsesV4FrontEnd(const std::string& path) {
     }
 }
 
+static void rawSourceInfoChecks(const std::string& bayerPath) {
+    auto session = makeSession(false, false, SONY2FUJI_EXPOSURE_SENSOR, false);
+    sony2fuji_raw_source_info_v1 info{};
+    require(sony2fuji_session_get_raw_source_info(session.get(), nullptr) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "null raw_source_info rejected");
+    require(sony2fuji_session_get_raw_source_info(session.get(), &info) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "uninitialized version/struct_size rejected");
+    info.version = SONY2FUJI_RAW_SOURCE_INFO_VERSION;
+    info.struct_size = sizeof(info) - 4;
+    require(sony2fuji_session_get_raw_source_info(session.get(), &info) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "wrong struct_size rejected");
+    info.struct_size = sizeof(info);
+    require(sony2fuji_session_get_raw_source_info(session.get(), &info) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "query before first render returns INVALID_ARGUMENT");
+
+    // Bayer DNG: full-size v4, half-size preview, and raw_detail=off all report Bayer + all 3 capabilities.
+    require(sony2fuji_session_set_processing_version(session.get(), SONY2FUJI_PROCESSING_FRONTEND_V4) ==
+            SONY2FUJI_STATUS_OK, "set v4");
+    auto bayerReq = finalRequest(false);
+    bayerReq.input_type = SONY2FUJI_INPUT_RAW;
+    bayerReq.input_path = bayerPath.c_str();
+    (void)render(session.get(), bayerReq);
+    require(sony2fuji_session_get_raw_source_info(session.get(), &info) == SONY2FUJI_STATUS_OK,
+            "bayer raw_source_info ok");
+    const uint32_t allCaps = SONY2FUJI_RAW_CAP_NOISE_REDUCTION |
+                             SONY2FUJI_RAW_CAP_CAPTURE_SHARPENING |
+                             SONY2FUJI_RAW_CAP_DUAL_DEMOSAIC;
+    require(info.cfa_kind == SONY2FUJI_RAW_CFA_BAYER && info.capabilities == allCaps,
+            "bayer source reports BAYER and all 3 capabilities");
+
+    // Half-size interactive preview keeps source-level capture sharpening capability true.
+    auto interactiveSession = makeSession(true, false, SONY2FUJI_EXPOSURE_SENSOR, false);
+    require(sony2fuji_session_set_processing_version(interactiveSession.get(), SONY2FUJI_PROCESSING_FRONTEND_V4) ==
+            SONY2FUJI_STATUS_OK, "interactive set v4");
+    auto previewReq = bayerReq;
+    previewReq.intent = SONY2FUJI_INTENT_PREVIEW;
+    previewReq.size_mode = SONY2FUJI_SIZE_FIT_LONG_EDGE;
+    previewReq.preview_long_edge = 128;
+    (void)render(interactiveSession.get(), previewReq);
+    require(sony2fuji_session_get_raw_source_info(interactiveSession.get(), &info) == SONY2FUJI_STATUS_OK,
+            "interactive bayer raw_source_info ok");
+    require(info.cfa_kind == SONY2FUJI_RAW_CFA_BAYER &&
+            (info.capabilities & SONY2FUJI_RAW_CAP_CAPTURE_SHARPENING) != 0,
+            "half-size preview preserves source capture sharpening capability");
+
+    // Turning raw_detail off keeps source-level capture sharpening capability true.
+    const char* v4OffJson =
+        R"({"schema_version":23,"processing":{"family":"rawlab","version":4,"quality":"standard"},"raw_detail":"off"})";
+    require(sony2fuji_apply_params_json(session.get(), v4OffJson) == SONY2FUJI_STATUS_OK,
+            "apply v4 raw_detail=off");
+    (void)render(session.get(), bayerReq);
+    require(sony2fuji_session_get_raw_source_info(session.get(), &info) == SONY2FUJI_STATUS_OK,
+            "v4 raw_detail=off raw_source_info ok");
+    require(info.cfa_kind == SONY2FUJI_RAW_CFA_BAYER &&
+            (info.capabilities & SONY2FUJI_RAW_CAP_CAPTURE_SHARPENING) != 0,
+            "raw_detail=off preserves source capture sharpening capability");
+
+    // LinearRaw DNG: reports LINEAR_RAW and clears capture sharpening / dual demosaic / NR bits.
+    const std::string linearPath = std::string(TEST_FIXTURE_DIR) + "/linear-uncompressed.dng";
+    auto linearSession = makeSession(false, false, SONY2FUJI_EXPOSURE_SENSOR, false);
+    require(sony2fuji_session_set_processing_version(linearSession.get(), SONY2FUJI_PROCESSING_FRONTEND_V4) ==
+            SONY2FUJI_STATUS_OK, "linear set v4");
+    auto linearReq = finalRequest(false);
+    linearReq.input_type = SONY2FUJI_INPUT_RAW;
+    linearReq.input_path = linearPath.c_str();
+    (void)render(linearSession.get(), linearReq);
+    require(sony2fuji_session_get_raw_source_info(linearSession.get(), &info) == SONY2FUJI_STATUS_OK,
+            "linear raw_source_info ok");
+    require(info.cfa_kind == SONY2FUJI_RAW_CFA_LINEAR_RAW && info.capabilities == 0,
+            "LinearRaw DNG reports LINEAR_RAW with zero Bayer/sharpening capabilities");
+
+    // Raster input: returns UNSUPPORTED and zeroes cfa_kind & capabilities.
+    std::vector<uint8_t> pixels(16 * 16 * 3, 128);
+    auto rasterReq = finalRequest(false);
+    rasterReq.input_type = SONY2FUJI_INPUT_BUFFER;
+    rasterReq.input_pixels = pixels.data();
+    rasterReq.input_width = 16;
+    rasterReq.input_height = 16;
+    rasterReq.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
+    rasterReq.input_color_space = SONY2FUJI_COLOR_SRGB;
+    (void)render(session.get(), rasterReq);
+    info.cfa_kind = SONY2FUJI_RAW_CFA_BAYER;
+    info.capabilities = allCaps;
+    require(sony2fuji_session_get_raw_source_info(session.get(), &info) == SONY2FUJI_STATUS_UNSUPPORTED,
+            "raster render returns UNSUPPORTED for raw_source_info");
+    require(info.cfa_kind == SONY2FUJI_RAW_CFA_UNKNOWN && info.capabilities == 0,
+            "raster UNSUPPORTED zeroes cfa_kind and capabilities");
+}
+
 int main(int argc, char** argv) {
     try {
         const std::string path = argc > 1 ? argv[1] : std::string(TEST_FIXTURE_DIR) + "/bayer-demosaic.dng";
+        rawSourceInfoChecks(path);
         nonBayerMatchesV3();
         bayerUsesV4FrontEnd(path);
         // v4 shares the v3 controls, so every backend must take the same branches for both.

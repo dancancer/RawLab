@@ -1045,7 +1045,7 @@ void testCameraDevelopmentLensFlagsContract(const TempDir& dir) {
         {"lens_auto_crop", false}
     });
     require(state.hdr.cameraDevelopment.lensFlags() == SONY2FUJI_HDR_CAMERA_LENS_VIGNETTING &&
-            state.toCameraRawDevSpec(false, 0, true).lensFlags == SONY2FUJI_HDR_CAMERA_LENS_VIGNETTING,
+            state.toCameraRawDevSpec(false, 0, ProcessingVersion::Legacy).lensFlags == SONY2FUJI_HDR_CAMERA_LENS_VIGNETTING,
         "lens_vignetting=true, lens_auto_crop=false must map to SONY2FUJI_HDR_CAMERA_LENS_VIGNETTING (8)",
         __FILE__, __LINE__);
 
@@ -1195,8 +1195,8 @@ void testCameraDevelopmentLensFlagsContract(const TempDir& dir) {
         }}
     }).dump();
     require(parseCanonicalEditState(disabledLensWithProfileJson, state, err, {RecipeParseMode::SessionState, true}) &&
-            state.toCameraRawDevSpec(false, 0, true).lensFlags == 0u &&
-            state.toCameraRawDevSpec(false, 0, true).lensProfileId == nullptr,
+            state.toCameraRawDevSpec(false, 0, ProcessingVersion::Legacy).lensFlags == 0u &&
+            state.toCameraRawDevSpec(false, 0, ProcessingVersion::Legacy).lensProfileId == nullptr,
         "toCameraRawDevSpec must clear lensProfileId when lensFlags == 0",
         __FILE__, __LINE__);
     HdrPairGuard disabledLensPair;
@@ -1208,6 +1208,33 @@ void testCameraDevelopmentLensFlagsContract(const TempDir& dir) {
             std::memcmp(disabledLensPair.value.hdr.data, asShotLegacyPair.value.hdr.data, asShotLegacyPair.value.hdr.size_bytes) == 0,
         "decode_camera_raw_json with lens_profile_id and disabled lens toggles must match legacy zero-lens-flags decode",
         __FILE__, __LINE__);
+
+    // 6. HDR camera_development.raw_detail SessionState JSON contract (v4-only).
+    parseCamDev({{"processing_version", 4}, {"raw_detail", "off"}});
+    require(state.hdr.cameraDevelopment.hasProcessingVersion &&
+            state.hdr.cameraDevelopment.processingVersion == ProcessingVersion::FrontEndV4 &&
+            !state.hdr.cameraDevelopment.rawDetail &&
+            state.toCameraRawDevSpec(false, 0, ProcessingVersion::Legacy).processingVersion == ProcessingVersion::FrontEndV4 &&
+            !state.toCameraRawDevSpec(false, 0, ProcessingVersion::Legacy).rawDetail,
+        "camera_development processing_version=4 + raw_detail=off must propagate to CameraRawDevelopmentSpec",
+        __FILE__, __LINE__);
+    parseCamDev({{"processing_version", 4}, {"raw_detail", "on"}});
+    require(state.hdr.cameraDevelopment.rawDetail &&
+            state.toCameraRawDevSpec(false, 0, ProcessingVersion::Legacy).rawDetail,
+        "camera_development processing_version=4 + raw_detail=on must keep rawDetail=true",
+        __FILE__, __LINE__);
+    for (const Json& badCamDev : {
+             Json{{"raw_detail", "off"}},
+             Json{{"raw_detail", "on"}},
+             Json{{"processing_version", 3}, {"raw_detail", "off"}},
+             Json{{"processing_version", 3}, {"raw_detail", "on"}},
+             Json{{"processing_version", 4}, {"raw_detail", "maybe"}}
+         }) {
+        const std::string badDoc = Json({{"camera_development", badCamDev}}).dump();
+        require(!parseCanonicalEditState(badDoc, state, err, {RecipeParseMode::SessionState, true}),
+            ("invalid camera_development raw_detail must be rejected: " + badDoc).c_str(),
+            __FILE__, __LINE__);
+    }
 }
 
 void testFreeEndpointXSessionVersions() {
@@ -1241,6 +1268,53 @@ void testFreeEndpointXSessionVersions() {
         "HDR schema 16 must not carry processing 10", __FILE__, __LINE__);
 }
 
+void testAiDenoiseModeJsonRoundtripResetsToFast() {
+    using namespace sony2fuji;
+    Pipeline pipe;
+    require(pipe.aiDenoiseMode() == 0, "default Pipeline aiDenoiseMode must be 0 (fast)", __FILE__, __LINE__);
+    require(pipe.setAiDenoiseBlend(0.42f) == RenderStatus::Ok, "setAiDenoiseBlend failed", __FILE__, __LINE__);
+
+    const std::string qualityJson = Json({
+        {"schema_version", 22},
+        {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
+        {"edits", {{"denoise", {{"raw_level", 0}, {"chroma_mode", 0}, {"ai_denoise_mode", "quality"}}}}}
+    }).dump();
+    require(pipe.applyEditStateJson(qualityJson.c_str()) == RenderStatus::Ok,
+        "applyEditStateJson(quality) failed", __FILE__, __LINE__);
+    require(pipe.aiDenoiseMode() == 1,
+        "applyEditStateJson(quality) must set aiDenoiseMode to 1", __FILE__, __LINE__);
+
+    // Default fast mode omits "ai_denoise_mode" in CanonicalEditRecipe.swift / CanonicalEditRecipe.cs.
+    const std::string fastOmittedJson = Json({
+        {"schema_version", 22},
+        {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
+        {"edits", {{"denoise", {{"raw_level", 0}, {"chroma_mode", 0}}}}}
+    }).dump();
+    require(pipe.applyEditStateJson(fastOmittedJson.c_str()) == RenderStatus::Ok,
+        "applyEditStateJson(fast omitted) failed", __FILE__, __LINE__);
+    require(pipe.aiDenoiseMode() == 0,
+        "applyEditStateJson(fast omitted) must reset aiDenoiseMode from 1 back to 0", __FILE__, __LINE__);
+
+    // Direct applyEditState(..., preserveUnsetAiBlend=true) must also reset aiDenoiseMode unconditionally.
+    CanonicalEditState parsedQuality;
+    std::string err;
+    require(parseCanonicalEditState(qualityJson.c_str(), parsedQuality, err, {RecipeParseMode::SessionState, true}),
+        ("parseCanonicalEditState(quality) failed: " + err).c_str(), __FILE__, __LINE__);
+    require(pipe.applyEditState(parsedQuality, /*preserveUnsetAiBlend=*/true) == RenderStatus::Ok,
+        "applyEditState(quality, preserveUnsetAiBlend=true) failed", __FILE__, __LINE__);
+    require(pipe.aiDenoiseMode() == 1, "applyEditState(quality) must set aiDenoiseMode=1", __FILE__, __LINE__);
+
+    CanonicalEditState parsedFast;
+    require(parseCanonicalEditState(fastOmittedJson.c_str(), parsedFast, err, {RecipeParseMode::SessionState, true}),
+        ("parseCanonicalEditState(fast omitted) failed: " + err).c_str(), __FILE__, __LINE__);
+    require(!parsedFast.hasAiDenoiseMode && parsedFast.aiDenoiseMode == 0,
+        "omitted ai_denoise_mode must parse as hasAiDenoiseMode=false, aiDenoiseMode=0", __FILE__, __LINE__);
+    require(pipe.applyEditState(parsedFast, /*preserveUnsetAiBlend=*/true) == RenderStatus::Ok,
+        "applyEditState(fast omitted, preserveUnsetAiBlend=true) failed", __FILE__, __LINE__);
+    require(pipe.aiDenoiseMode() == 0,
+        "applyEditState(fast omitted, preserveUnsetAiBlend=true) must reset aiDenoiseMode to 0", __FILE__, __LINE__);
+}
+
 } // namespace
 
 TEST_MAIN(
@@ -1251,5 +1325,6 @@ TEST_MAIN(
     testHdrCanonicalEditStateParityAndCameraRaw(dir);
     testCameraDevelopmentLensFlagsContract(dir);
     testFreeEndpointXSessionVersions();
+    testAiDenoiseModeJsonRoundtripResetsToFast();
     std::cout << "canonical_edit_state_tests passed (" << ::rawlab::test::checkCount() << " checks)\n";
 )

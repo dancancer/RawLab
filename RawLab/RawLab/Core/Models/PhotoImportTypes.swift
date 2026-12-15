@@ -70,9 +70,9 @@ struct PhotoImportFile: Transferable {
     static var directory: URL { FileManager.default.temporaryDirectory.appendingPathComponent("RawLabImports", isDirectory: true) }
     // Files may advertise an arbitrary type for a renamed photo.
     static let photoPickerContentTypes: [UTType] = [.data]
-    static let supportedLookContentTypes: [UTType] = ["cube", "vlt", "rlook", "dcp"].compactMap {
-        UTType(filenameExtension: $0)
-    }
+    static let supportedLookContentTypes: [UTType] =
+        ["cube", "vlt", "rlook", "dcp"].compactMap { UTType(filenameExtension: $0) } +
+        [UTType(filenameExtension: "xmp") ?? .xml]
 
     static func fileURLs(from urls: [URL]) -> [URL] {
         var seen = Set<URL>()

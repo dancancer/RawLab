@@ -7,8 +7,10 @@
 
 #include "sony2fuji/sony2fuji.h"
 #include "core/parallel_pixels.h"
+#include "core/photo_gamut.h"
 #include "core/photo_pipeline_stages.h"
 #include "core/quantize_dither.h"
+#include "core/tiff_encoder.h"
 
 #include <algorithm>
 #include <atomic>
@@ -233,6 +235,35 @@ RenderStatus Pipeline::writeOutputFile(const RenderParams& params, const ImageDa
         return RenderStatus::InvalidArgument;
     }
 
+    if (params.outputFormat == RenderOutputFormat::TIFF) {
+        TiffWriteOptions tiffOpts;
+        tiffOpts.compression = params.tiffCompression;
+        tiffOpts.colorSpace = params.exportColorSpace;
+        if (!params.inputPath.empty()) {
+#ifdef _WIN32
+            tiffOpts.metadataSourcePath = std::filesystem::u8path(params.inputPath);
+#else
+            tiffOpts.metadataSourcePath = std::filesystem::path(params.inputPath);
+#endif
+        }
+#ifdef _WIN32
+        const std::filesystem::path outPath = std::filesystem::u8path(params.outputPath);
+#else
+        const std::filesystem::path outPath = std::filesystem::path(params.outputPath);
+#endif
+        const TiffWriteStatus st = writeTiff16FromImageData(outPath, image, tiffOpts);
+        switch (st) {
+            case TiffWriteStatus::Ok: return RenderStatus::Ok;
+            case TiffWriteStatus::Cancelled: return RenderStatus::Cancelled;
+            case TiffWriteStatus::OutOfMemory: return RenderStatus::OutOfMemory;
+            case TiffWriteStatus::Unsupported: return RenderStatus::Unsupported;
+            case TiffWriteStatus::InvalidArgument: return RenderStatus::InvalidArgument;
+            case TiffWriteStatus::PreCommitRejected:
+            case TiffWriteStatus::IoError:
+            default: return RenderStatus::IoError;
+        }
+    }
+
     OutputFormat format = OutputFormat::JPEG;
     if (params.outputFormat == RenderOutputFormat::PNG) {
         format = OutputFormat::PNG;
@@ -245,7 +276,7 @@ RenderStatus Pipeline::writeOutputFile(const RenderParams& params, const ImageDa
         quality = 95;
     }
 
-    ErrorCode result = ImageEncoder::saveImage(image, params.outputPath, format, quality);
+    ErrorCode result = ImageEncoder::saveImage(image, params.outputPath, format, quality, params.exportColorSpace);
     return mapErrorCode(result);
 }
 
@@ -335,7 +366,11 @@ RenderStatus Pipeline::finishOutput(
         return RenderStatus::Ok;
     }
     if (!gpuAppliedOutputSharpening && !gpuWroteDirectBuffer && params.outputFormat != RenderOutputFormat::DNG) {
-        applyOutputSharpening(image, params.outputSharpening);
+        applyOutputSharpening(image, params.outputSharpening,
+            usesSceneGamutCompression(params.processingVersion), params.exportColorSpace);
+    }
+    if (!gpuWroteDirectBuffer && params.outputFormat != RenderOutputFormat::DNG) {
+        applyTargetEncodeFromWorkingSrgb(image, params.exportColorSpace);
     }
     if (outImage) {
         *outImage = image;

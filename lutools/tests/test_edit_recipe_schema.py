@@ -1002,6 +1002,54 @@ class EditRecipeSchema(unittest.TestCase):
         bad["processing"]["version"] = 5
         self.reject(bad, "processing")
 
+    def test_v23_raw_detail_toggle(self):
+        doc = copy.deepcopy(self.base())
+        doc["schema_version"] = 23
+        doc["processing"] = {"family": "rawlab", "version": 4, "quality": "standard"}
+        doc["raw_detail"] = "off"
+        normalized = self.normalize(doc)
+        self.assertEqual(normalized["schema_version"], 23)
+        self.assertEqual(normalized["raw_detail"], "off")
+        self.assertEqual(self.normalize(normalized), normalized)
+        on = copy.deepcopy(doc)
+        on["raw_detail"] = "on"
+        normalized_on = self.normalize(on)
+        # 缺省即开：不写出字段，按最低兼容 schema 写出。
+        self.assertNotIn("raw_detail", normalized_on)
+        self.assertLessEqual(normalized_on["schema_version"], 18)
+        validator = None
+        if jsonschema is not None:
+            validator = jsonschema.Draft202012Validator(
+                json.loads((ROOT / "docs/edit-json-v23.schema.json").read_text(encoding="utf-8")))
+            validator.validate(doc)
+            validator.validate(normalized)
+            validator.validate(on)
+        for version in (1, 2, 3):
+            bad = copy.deepcopy(doc)
+            bad["processing"]["version"] = version
+            self.reject(bad, "raw_detail")
+            if validator is not None:
+                self.assertFalse(validator.is_valid(bad))
+        for value in ("auto", True, None, 0):
+            bad = copy.deepcopy(doc)
+            bad["raw_detail"] = value
+            self.reject(bad, "raw_detail")
+            if validator is not None:
+                self.assertFalse(validator.is_valid(bad))
+        raster = copy.deepcopy(doc)
+        raster["input"]["type"] = "raster"
+        raster["edits"]["exposure"]["mode"] = "sensor"
+        self.reject(raster, "raw_detail")
+        if validator is not None:
+            self.assertFalse(validator.is_valid(raster))
+        older = copy.deepcopy(doc)
+        older["schema_version"] = 22
+        self.reject(older, "raw_detail")
+        if jsonschema is not None:
+            v22 = jsonschema.Draft202012Validator(
+                json.loads((ROOT / "docs/edit-json-v22.schema.json").read_text(encoding="utf-8")))
+            self.assertFalse(v22.is_valid(older))
+
     def test_v22_local_masks_and_spot_heal_schema_and_downgrade(self):
         doc = copy.deepcopy(self.base())
         doc["schema_version"] = 22

@@ -8,6 +8,7 @@ extension Sony2FujiProcessor {
         case processFailed(String, status: sony2fuji_status? = nil)
         case nativeFailure(sony2fuji_status, String)
         case outputIO, bufferCopyFailed, rasterDecodeFailed, invalidExportSize
+        case unsupportedHDRTIFF
         case analogLicenseRequired
 
         var isAnalogLicenseRequired: Bool {
@@ -37,6 +38,7 @@ extension Sony2FujiProcessor {
             case .bufferCopyFailed: return L10n.text("Sony2Fuji output copy failed.")
             case .rasterDecodeFailed: return L10n.text("Raster decode failed.")
             case .invalidExportSize: return L10n.text("导出长边必须为 1-65535 像素。")
+            case .unsupportedHDRTIFF: return L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。")
             case .analogLicenseRequired:
                 return L10n.text("当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。")
             }
@@ -44,7 +46,7 @@ extension Sony2FujiProcessor {
     }
 
     func processingFailure(_ status: sony2fuji_status, input: URL? = nil, look: URL? = nil,
-                           output: URL? = nil, session: OpaquePointer? = nil,
+                           inputProfile: URL? = nil, output: URL? = nil, session: OpaquePointer? = nil,
                            unsupportedReason: sony2fuji_unsupported_reason? = nil) -> ProcessorError {
         if let session, let message = sony2fuji_session_x3f_error(session), message.pointee != 0 {
             return .processFailed(String(cString: message), status: status)
@@ -61,7 +63,7 @@ extension Sony2FujiProcessor {
             }
             return .nativeFailure(status, L10n.text("不支持此照片、外观或处理方式。请检查文件兼容性和处理设置。"))
         case SONY2FUJI_STATUS_INVALID_ARGUMENT:
-            if let output, [input, look].compactMap({ $0 }).contains(where: { aliases($0, output) }) {
+            if let output, [input, look, inputProfile].compactMap({ $0 }).contains(where: { aliases($0, output) }) {
                 return .nativeFailure(status, L10n.text("不能覆盖原始文件。"))
             }
             return .nativeFailure(status, L10n.text("参数或输出路径无效。"))
@@ -82,7 +84,7 @@ extension Sony2FujiProcessor {
         }
     }
 
-    private func aliases(_ source: URL, _ destination: URL) -> Bool {
+    func aliases(_ source: URL, _ destination: URL) -> Bool {
         if source.resolvingSymlinksInPath().standardizedFileURL == destination.resolvingSymlinksInPath().standardizedFileURL {
             return true
         }

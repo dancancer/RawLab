@@ -31,10 +31,21 @@ inline bool usesBasicV3Controls(ProcessingVersion version) {
     return version == ProcessingVersion::BasicV3 || version == ProcessingVersion::FrontEndV4;
 }
 
+// v4 的“RAW 细节优化”（捕获锐化）：配方根字段 raw_detail，缺省为开，只对 v4 有意义。
+inline bool usesCaptureSharpening(ProcessingVersion version) {
+    return version == ProcessingVersion::FrontEndV4;
+}
+
+// ADR-2026-12-11 D-2/D-5：v4 在中性显示变换内部启用场景端保色相软压缩。
+inline bool usesSceneGamutCompression(ProcessingVersion version) {
+    return version == ProcessingVersion::FrontEndV4;
+}
+
 // 只作用于普通三色 Bayer；非 Bayer 输入由 RAWProcessor 固定走 LibRaw 原路径。
+// v4 是 AAHD 与 VNG 按噪声逐像素混合（双去马赛克），不是单独的 AAHD。
 inline BayerDemosaicMethod bayerDemosaicFor(ProcessingVersion version) {
     if (version == ProcessingVersion::Legacy) return BayerDemosaicMethod::Legacy;
-    if (version == ProcessingVersion::FrontEndV4) return BayerDemosaicMethod::AAHD;
+    if (version == ProcessingVersion::FrontEndV4) return BayerDemosaicMethod::DualAAHDVNG;
     return BayerDemosaicMethod::VNG;
 }
 

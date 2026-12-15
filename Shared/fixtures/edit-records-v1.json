@@ -1349,6 +1349,150 @@
         "local.ai_denoise_strength": 100.0,
         "local.hdr_camera_ai_enabled": false
       }
+    },
+    {
+      "id": "sdr-raw-v4-default-detail",
+      "description": "WP1c: RAW photo at processing v4 with raw_detail omitted (defaults to enabled / on) across macOS, iOS, Android, and Windows.",
+      "photo": {
+        "name": "sample-raw-v4-detail-on.DNG",
+        "is_raw": true
+      },
+      "metadata": {
+        "film_id": "",
+        "master_recipe_id": null,
+        "master_recipe_settings_version": 3,
+        "processing": {
+          "family": "rawlab",
+          "version": 4,
+          "quality": "standard"
+        },
+        "x3f_mode": "normal-v1",
+        "pro_raw_decode_version": null,
+        "as_shot_wb": null,
+        "hdr_editing": false
+      },
+      "sdr_values": {
+        "light.exposure": 0.25,
+        "color.white_balance.mode": "camera"
+      },
+      "local_values": {
+        "local.ai_denoise_enabled": false,
+        "local.ai_denoise_strength": 100.0,
+        "local.hdr_camera_ai_enabled": false
+      }
+    },
+    {
+      "id": "sdr-raw-v4-detail-off",
+      "description": "WP1c: RAW photo at processing v4 with raw_detail explicitly disabled (off / false) persisted sparsely across macOS, iOS, Android, and Windows.",
+      "photo": {
+        "name": "sample-raw-v4-detail-off.DNG",
+        "is_raw": true
+      },
+      "metadata": {
+        "film_id": "",
+        "master_recipe_id": null,
+        "master_recipe_settings_version": 3,
+        "processing": {
+          "family": "rawlab",
+          "version": 4,
+          "quality": "standard"
+        },
+        "raw_detail": false,
+        "x3f_mode": "normal-v1",
+        "pro_raw_decode_version": null,
+        "as_shot_wb": null,
+        "hdr_editing": false
+      },
+      "sdr_values": {
+        "light.exposure": -0.35,
+        "color.white_balance.mode": "camera"
+      },
+      "local_values": {
+        "local.ai_denoise_enabled": false,
+        "local.ai_denoise_strength": 100.0,
+        "local.hdr_camera_ai_enabled": false
+      }
+    },
+    {
+      "id": "sdr-raw-v4-input-profile-dcp",
+      "description": "WP4: RAW photo at processing v4 with external DCP camera input profile (hue_sat_map=true, look_table=false, tone_curve=true) persisted across macOS, iOS, Android, and Windows.",
+      "photo": {
+        "name": "sample-raw-v4-input-dcp.ARW",
+        "is_raw": true
+      },
+      "metadata": {
+        "film_id": "",
+        "master_recipe_id": null,
+        "master_recipe_settings_version": 3,
+        "processing": {
+          "family": "rawlab",
+          "version": 4,
+          "quality": "standard"
+        },
+        "x3f_mode": "legacy",
+        "pro_raw_decode_version": null,
+        "as_shot_wb": null,
+        "hdr_editing": false,
+        "input_profile": {
+          "source": "dcp_file",
+          "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "profile_name": "Camera Neutral Custom",
+          "unique_camera_model": "Sony ILCE-7M4",
+          "hue_sat_map": true,
+          "look_table": false,
+          "tone_curve": true
+        }
+      },
+      "sdr_values": {
+        "light.exposure": 0.15,
+        "color.white_balance.mode": "camera"
+      },
+      "local_values": {
+        "local.ai_denoise_enabled": false,
+        "local.ai_denoise_strength": 100.0,
+        "local.hdr_camera_ai_enabled": false
+      }
+    },
+    {
+      "id": "sdr-raw-v4-input-profile-dng-embedded",
+      "description": "WP4: DNG photo at processing v4 with DNG-embedded camera input profile (dng_profile_index=1, hue_sat_map=false, look_table=true, tone_curve=false) persisted across macOS, iOS, Android, and Windows.",
+      "photo": {
+        "name": "sample-raw-v4-input-dng.DNG",
+        "is_raw": true
+      },
+      "metadata": {
+        "film_id": "",
+        "master_recipe_id": null,
+        "master_recipe_settings_version": 3,
+        "processing": {
+          "family": "rawlab",
+          "version": 4,
+          "quality": "standard"
+        },
+        "x3f_mode": "legacy",
+        "pro_raw_decode_version": null,
+        "as_shot_wb": null,
+        "hdr_editing": false,
+        "input_profile": {
+          "source": "dng_embedded",
+          "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+          "profile_name": "Adobe Standard",
+          "unique_camera_model": "Leica Q3",
+          "dng_profile_index": 1,
+          "hue_sat_map": false,
+          "look_table": true,
+          "tone_curve": false
+        }
+      },
+      "sdr_values": {
+        "light.exposure": -0.2,
+        "color.white_balance.mode": "camera"
+      },
+      "local_values": {
+        "local.ai_denoise_enabled": false,
+        "local.ai_denoise_strength": 100.0,
+        "local.hdr_camera_ai_enabled": false
+      }
     }
   ],
   "unknown_field_scenarios": [

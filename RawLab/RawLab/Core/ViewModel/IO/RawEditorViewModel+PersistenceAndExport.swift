@@ -189,8 +189,14 @@ extension RawEditorViewModel {
 
     func exportPhoto(settings: RawSettings, longEdge: Int?, format: BatchOutputFormat,
                      outputSharpening: OutputSharpening = .off,
+                     tiffCompression: TiffCompression = .deflate,
+                     exportColorSpace: ExportColorSpace = .sRGB,
                      completion: @escaping (Result<Data, Error>) -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
+        if settings.isHDREditing && format == .tiff {
+            completion(.failure(BatchExportError.target(L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。"))))
+            return
+        }
         guard let hdrFormat = format.hdrPhotoFormat else {
             completion(.failure(CocoaError(.fileWriteUnsupportedScheme)))
             return
@@ -224,6 +230,9 @@ extension RawEditorViewModel {
             completion(.failure(Sony2FujiProcessor.ProcessorError.invalidExportSize))
             return
         }
+        let effectiveCompression: TiffCompression = format == .tiff ? tiffCompression : .deflate
+        let effectiveColorSpace: ExportColorSpace = (!settings.isHDREditing && format.supportsExportColorSpace)
+            ? exportColorSpace : .sRGB
 
         isBusy = true
         clearDetailState(releaseRaster: true, keepRequest: true)
@@ -250,7 +259,7 @@ extension RawEditorViewModel {
                         let progressLock = NSLock()
                         try self.processor.exportHDR(url: sourceURL, settings: hdr, output: output, longEdge: longEdge,
                             outputSharpening: outputSharpening,
-                            processing: settings.processing, proRAWDecodeVersion: settings.proRAWDecodeVersion, format: hdrFormat,
+                            processing: settings.processing, rawDetail: settings.rawDetail, proRAWDecodeVersion: settings.proRAWDecodeVersion, format: hdrFormat,
                             progress: { [weak self] fraction in
                                 let clamped = min(1.0, max(0.0, fraction))
                                 let bucket = Int((clamped * 100.0).rounded())
@@ -267,7 +276,21 @@ extension RawEditorViewModel {
                             cancelled: { cancellation.isCancelled })
                         data=try Data(contentsOf:output)
                     } else if sourceKind == .raw {
-                        if format == .png {
+                        if format == .tiff {
+                            let output = FileManager.default.temporaryDirectory.appendingPathComponent("RawLab-\(UUID().uuidString).tif")
+                            defer { try? FileManager.default.removeItem(at: output) }
+                            try self.processor.exportTIFF(
+                                url: sourceURL,
+                                settings: settings,
+                                lutURL: lutURL,
+                                outputURL: output,
+                                exportLongEdge: longEdge,
+                                outputSharpening: outputSharpening,
+                                tiffCompression: effectiveCompression,
+                                exportColorSpace: effectiveColorSpace
+                            )
+                            data = try Data(contentsOf: output)
+                        } else if format == .png {
                             let output = FileManager.default.temporaryDirectory.appendingPathComponent("RawLab-\(UUID().uuidString).png")
                             defer { try? FileManager.default.removeItem(at: output) }
                             try self.processor.exportPNG(
@@ -276,7 +299,8 @@ extension RawEditorViewModel {
                                 lutURL: lutURL,
                                 outputURL: output,
                                 exportLongEdge: longEdge,
-                                outputSharpening: outputSharpening
+                                outputSharpening: outputSharpening,
+                                exportColorSpace: effectiveColorSpace
                             )
                             data = try Data(contentsOf: output)
                         } else {
@@ -286,14 +310,16 @@ extension RawEditorViewModel {
                                 previewLongEdge: nil,
                                 lutURL: lutURL,
                                 exportLongEdge: longEdge,
-                                outputSharpening: outputSharpening
+                                outputSharpening: outputSharpening,
+                                exportColorSpace: effectiveColorSpace
                             )
                             let output = try self.processor.makeJPEGData(
                                 from: result.buffer,
                                 sourceURL: sourceURL,
                                 orientation: result.orientation,
                                 quality: 0.92,
-                                sourceIsRaw: true
+                                sourceIsRaw: true,
+                                exportColorSpace: effectiveColorSpace
                             )
                             data = output
                         }
@@ -301,6 +327,22 @@ extension RawEditorViewModel {
                         guard source.hasBuffer else { throw EditorError.noImageLoaded }
                         data = try autoreleasepool {
                             let sourceBuffer = try source.fullBuffer ?? self.processor.loadRasterBuffer(url: sourceURL).buffer
+                            if format == .tiff {
+                                let output = FileManager.default.temporaryDirectory.appendingPathComponent("RawLab-\(UUID().uuidString).tif")
+                                defer { try? FileManager.default.removeItem(at: output) }
+                                try self.processor.exportTIFF(
+                                    buffer: sourceBuffer,
+                                    settings: settings,
+                                    lutURL: lutURL,
+                                    sourceURL: sourceURL,
+                                    outputURL: output,
+                                    exportLongEdge: longEdge,
+                                    outputSharpening: outputSharpening,
+                                    tiffCompression: effectiveCompression,
+                                    exportColorSpace: effectiveColorSpace
+                                )
+                                return try Data(contentsOf: output)
+                            }
                             if format == .png {
                                 let output = FileManager.default.temporaryDirectory.appendingPathComponent("RawLab-\(UUID().uuidString).png")
                                 defer { try? FileManager.default.removeItem(at: output) }
@@ -311,7 +353,8 @@ extension RawEditorViewModel {
                                     sourceURL: sourceURL,
                                     outputURL: output,
                                     exportLongEdge: longEdge,
-                                    outputSharpening: outputSharpening
+                                    outputSharpening: outputSharpening,
+                                    exportColorSpace: effectiveColorSpace
                                 )
                                 return try Data(contentsOf: output)
                             }
@@ -321,13 +364,15 @@ extension RawEditorViewModel {
                                 previewLongEdge: nil,
                                 lutURL: lutURL,
                                 exportLongEdge: longEdge,
-                                outputSharpening: outputSharpening
+                                outputSharpening: outputSharpening,
+                                exportColorSpace: effectiveColorSpace
                             )
                             return try self.processor.makeJPEGData(
                                 from: outputBuffer,
                                 sourceURL: sourceURL,
                                 orientation: source.orientation,
-                                quality: 0.92
+                                quality: 0.92,
+                                exportColorSpace: effectiveColorSpace
                             )
                         }
                     }
@@ -413,7 +458,7 @@ extension RawEditorViewModel {
                         var lastPercent = -1
                         let progressLock = NSLock()
                         try self.processor.exportHDRDNG(url: sourceURL, settings: hdr, output: outputURL, longEdge: longEdge,
-                            processing: settings.processing, proRAWDecodeVersion: settings.proRAWDecodeVersion,
+                            processing: settings.processing, rawDetail: settings.rawDetail, proRAWDecodeVersion: settings.proRAWDecodeVersion,
                             progress: { [weak self] fraction in
                                 let clamped = min(1.0, max(0.0, fraction))
                                 let bucket = Int((clamped * 100.0).rounded())

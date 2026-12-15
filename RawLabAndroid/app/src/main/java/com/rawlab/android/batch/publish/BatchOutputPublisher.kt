@@ -10,6 +10,8 @@ import com.rawlab.android.batch.asBatchOutputFailure
 import com.rawlab.android.engine.HDRProcessingException
 import com.rawlab.android.engine.NativeHDRImage
 import com.rawlab.android.engine.NativeProcessor
+import com.rawlab.android.format.ExportColorSpace
+import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.engine.NativeHDRBridge
 import com.rawlab.android.i18n.AppStrings
 import com.rawlab.android.photo.BatchGlobalFailure
@@ -56,7 +58,7 @@ internal class BatchOutputPublisher(
         val existing = decodeProcessor
         if (existing != null) return existing to decodeCancelGen
         val created = decodeProcessorFactory?.invoke()
-            ?: NativeProcessor(NativeProcessor.CPU, storage.lensDatabase())
+            ?: NativeProcessor(NativeProcessor.CPU, storage.lensDatabase(), storage.cameraInputProfileDirectory)
         created.setGpuMode(NativeProcessor.CPU)
         val gen = created.cancellationGeneration()
         decodeProcessor = created
@@ -88,6 +90,7 @@ internal class BatchOutputPublisher(
                 settings.processing.version,
             )
             if (settings.isHDREditing) {
+                require(format != ExportFormat.TIFF) { "16-bit TIFF export is not supported in HDR mode" }
                 requireNotNull(hdrInfo) { "HDR editing requires an HDR source" }
                 val edge = job.longEdgeFor(target) ?: 0
                 if (edge !in 0..65535) throw IOException("Invalid output size")
@@ -100,9 +103,11 @@ internal class BatchOutputPublisher(
                 ) {
                     decodedHdr = if (hdrInfo.isCameraRaw) {
                         val (decProc, decGen) = obtainDecodeProcessor()
+                        val rawDetail = if (!hdrInfo.isProRAW && hdrInfo.cameraProcessingVersion == 4) settings.rawDetail else true
                         decProc.decodeHDRCamera(
                             target.sourceFile, hdrInfo, 0, decGen,
                             requireNotNull(settings.hdr).cameraSettings, storage.hdrCameraProfileDirectory,
+                            rawDetail = rawDetail,
                         )
                     } else {
                         NativeHDRBridge.decode(target.sourceFile, hdrInfo, 0, 0L, -1L)
@@ -138,6 +143,7 @@ internal class BatchOutputPublisher(
         try {
             val hdrInfo = prepared.hdrInfo
             if (settings.isHDREditing) {
+                require(format != ExportFormat.TIFF) { "16-bit TIFF export is not supported in HDR mode" }
                 requireNotNull(hdrInfo) { "HDR editing requires an HDR source" }
                 val edge = job.longEdgeFor(target) ?: 0
                 if (edge !in 0..65535) throw IOException("Invalid output size")
@@ -153,8 +159,9 @@ internal class BatchOutputPublisher(
                         outputSharpening = outputSharpening)
                     return temporary
                 }
+                val rawDetail = if (hdrInfo.isCameraRaw && !hdrInfo.isProRAW && hdrInfo.cameraProcessingVersion == 4) settings.rawDetail else true
                 val source = prepared.hdrSource ?: if (hdrInfo.isCameraRaw) processor.decodeHDRCamera(target.sourceFile, hdrInfo, 0, generation,
-                    requireNotNull(settings.hdr).cameraSettings, storage.hdrCameraProfileDirectory)
+                    requireNotNull(settings.hdr).cameraSettings, storage.hdrCameraProfileDirectory, rawDetail = rawDetail)
                     else NativeHDRBridge.decode(target.sourceFile, hdrInfo, 0, processor.sessionHandle(), generation)
                 val rendered = try {
                     processor.setGpuMode(NativeProcessor.CPU)
@@ -173,8 +180,15 @@ internal class BatchOutputPublisher(
                 } finally { rendered.close() }
                 return temporary
             }
+            val tiffCompression = job.tiffCompressionFor(target)
+            val exportColorSpace = if (format.supportsExportColorSpace) {
+                job.exportColorSpaceFor(target)
+            } else {
+                ExportColorSpace.SRGB
+            }
             val backend = processor.export(target.sourceFile, job.lookFor(target), settings,
-                temporary, format, job.longEdgeFor(target), target.inputKind, cancellationGeneration, outputSharpening)
+                temporary, format, job.longEdgeFor(target), target.inputKind, cancellationGeneration,
+                outputSharpening, tiffCompression, exportColorSpace)
             android.util.Log.i("RawLabBatch", "job=${job.id} exportBackend=$backend")
             return temporary
         } catch (error: Throwable) {

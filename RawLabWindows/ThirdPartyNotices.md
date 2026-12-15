@@ -7,15 +7,22 @@
 - AI denoise runtime and external on-demand models: Windows release packages ship
   ONNX Runtime DirectML 1.23.0 (MIT) and DirectML 1.15.4 (Microsoft's package
   license), with their original notices under `Licenses/DualDn`, plus
-  `ai-model-catalog.json`. Release packages do not distribute the DualDn or
-  Restormer model weights; users trigger an explicit one-time in-app download
-  when they enable AI denoise. The externally downloaded model package contains
+  `ai-model-catalog.json`. Release packages do not distribute the AI denoise
+  model weights; users trigger an explicit one-time in-app download when they
+  enable AI denoise. The externally downloaded v2 model package contains Ansel
+  MSUNet (https://github.com/aurelienpierreeng/ansel, GPL-3.0), NAFNet
+  (https://github.com/megvii-research/NAFNet, MIT, Megvii Research 2022), and
   DualDn by OpenImagingLab (https://github.com/OpenImagingLab/DualDn, CC BY-NC
-  4.0, OpenImagingLab 2024) and Restormer real denoising
-  (https://github.com/swz30/Restormer, Academic Public License for noncommercial
-  use) together with their upstream license texts (`DualDn-LICENSE.txt`,
-  `Restormer-LICENSE.txt`) and model/checkpoint provenance. Non-release builds
-  that opt in to `-DualDnModel` bundle those models and place their notices under
+  4.0, OpenImagingLab 2024), together with their upstream license texts
+  (`Ansel-LICENSE.txt`, `NAFNet-LICENSE.txt`, `DualDn-LICENSE.txt`) and
+  model/checkpoint provenance (legacy v1 packages contain DualDn and Restormer
+  real denoising, https://github.com/swz30/Restormer, Academic Public License
+  for noncommercial use, with `Restormer-LICENSE.txt`). No upstream Ansel
+  C/Python source code is bundled or statically linked into RawLab; RawLab
+  implements its own clean-room tiled CFA pre/post-processing and runtime
+  execution, and only the externally downloaded Ansel MSUNet pretrained weights
+  carry Ansel's GPL-3.0 license. Non-release builds that
+  opt in to `-DualDnModel` bundle those models and place their notices under
   `Licenses/DualDn`; development builds without `-AIDenoise` or `-DualDnModel`
   omit the AI runtime as well.
 
@@ -86,7 +93,8 @@
   compiled into these modules (SoftFloat, MSCR chi table, opencv_contrib, guided filter)
   are in `Licenses/OpenCV/`.
 - libtiff 4.7.1: https://gitlab.com/libtiff/libtiff, libtiff license.
-  The static Windows build is used only by the rendered-DNG writer. The exact
+  The static Windows build supports rendered-DNG and 16-bit Deflate/LZW TIFF export
+  (with zlib and `tif_lzw` enabled). The exact
   source archive and SHA-256 are pinned in `lutools/cmake/tiff-dependencies.cmake`;
   its `LICENSE.md` is included in `Licenses/libtiff/`.
 - wavelib: https://github.com/rafat/wavelib/tree/7f61bf592f3c470b2a7d8199431fde821d7253ac, BSD 3-Clause.
@@ -140,9 +148,19 @@
   which grants no rights in the SDK itself. Only custom usage events are enabled;
   automatic crash, network and CEF collection are turned off. Offline packages built
   with `build.ps1 -NoRumSdk` omit the DLL.
+- RawLab Analog engine (closed-source official module, a separate dynamic library):
+  RawLab's own code may load and combine with it under
+  `Licenses/RawLab-Analog-Exception.txt` (RawLab Official Modules Linking Exception).
+  The exception covers only RawLab's original code and grants no rights in the
+  engine. Open-source builds contain no closed-source module.
 
 The shared DCP compiler uses JSON for Modern C++ (Niels Lohmann), under MIT.
 Its original notice is included as `Licenses/nlohmann-JSON-MIT.txt`.
+
+Adobe XMP read-only import statically compiles unmodified pugixml 1.15 (Arseny Kapoulkine), under MIT
+(https://github.com/zeux/pugixml/releases/download/v1.15/pugixml-1.15.tar.gz, SHA-256
+`655ade57fa703fb421c2eb9a0113b5064bddb145d415dd1f88c79353d90d511a`).
+Its original notice is included as `Licenses/pugixml-LICENSE.md`.
 
 No binaries are checked into source control. The build downloads version-pinned
 LibRaw, zlib, libtiff, DNG SDK/JPEG XL, OpenCV and wavelib source archives and verifies their hashes before compilation.

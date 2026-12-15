@@ -140,6 +140,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     processingContext: Boolean = false, onDismissProcessingContext: () -> Unit = {},
     onToolUnavailable: (String) -> Unit = {},
     hdrProcessingContent: @Composable () -> Unit = {},
+    inputProfileProcessingContent: @Composable () -> Unit = {},
     workspaceIsCurrent: () -> Boolean = { true },
     onSharpenMaskPreviewChange: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
     onSharpenMaskSettingsChange: (Float, Float) -> Unit = { _, _ -> },
@@ -652,6 +653,59 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                     }
                 }
                 hdrProcessingContent()
+                val inputKind = state.photo?.inputKind ?: PhotoInputKind.RAW
+                val isCameraRawHDR = state.photo?.let { it.isCameraRawHDR && it.hdrSource?.isProRAW != true } == true
+                val sourceSupportsRawDetail = if (edits.isHDREditing) {
+                    state.photo?.hdrSource?.let { it.isCameraRaw && !it.isProRAW && it.supportsRawDetail } == true
+                } else {
+                    state.preview?.supportsRawDetail ?: false
+                }
+                val controlsAllowed = state.controlsEnabled && state.draft == null && !state.matchingProcessing
+                if (EditorAdjustmentRules.showsProcessingVersionPicker(inputKind, x3fInput, edits, isCameraRawHDR)) {
+                    Text(stringResource(R.string.processing_version), style = MaterialTheme.typography.titleSmall)
+                    listOf(
+                        1 to R.string.processing_version_v1,
+                        2 to R.string.processing_version_v2,
+                        3 to R.string.processing_version_v3,
+                        4 to R.string.processing_version_v4,
+                    ).forEach { (version, labelRes) ->
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .testTag("processing.version.$version")
+                                .selectable(
+                                    selected = edits.processing.version == version,
+                                    enabled = controlsAllowed,
+                                    role = Role.RadioButton,
+                                    onClick = { onEdit(edits.selectProcessingVersion(version), false) },
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = edits.processing.version == version, onClick = null, enabled = controlsAllowed)
+                            Text(stringResource(labelRes), Modifier.padding(start = 8.dp))
+                        }
+                    }
+                }
+                if (EditorAdjustmentRules.showsRawDetailToggle(inputKind, x3fInput, edits, sourceSupportsRawDetail, isCameraRawHDR)) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(stringResource(R.string.raw_detail_optimization), Modifier.weight(1f))
+                        Switch(
+                            checked = edits.rawDetail,
+                            onCheckedChange = { onEdit(edits.copy(rawDetail = it), false) },
+                            enabled = controlsAllowed,
+                            modifier = Modifier.testTag("processing.rawDetail"),
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.raw_detail_optimization_description),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("processing.rawDetail.caption"),
+                    )
+                }
+                inputProfileProcessingContent()
                 if (x3fInput) {
                     val available = remember { NativeProcessor.nativeX3fAvailable() }
                     Text(stringResource(R.string.x3f_rendering), style = MaterialTheme.typography.titleSmall)

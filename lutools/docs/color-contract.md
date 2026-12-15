@@ -21,24 +21,29 @@ LibRaw performs black subtraction, active-area crop, white balance, demosaic and
 
 Processing version 1 preserves LibRaw's released default interpolation choice
 (AHD for ordinary three-color Bayer); versions 2 and 3 select VNG; version 4
-selects LibRaw's own AAHD (`user_qual = 12`). New C sessions and
+blends LibRaw's own AAHD (`user_qual = 12`) and VNG per pixel by the photo's
+noise (see [Dual Demosaic](#dual-demosaic-processing-version-4)). New C sessions and
 public `RAWProcessOptions` retain version-1 behavior. Mac, Windows, iOS and Android new edits
 explicitly select version 3, while records missing processing identity select
 version 1. The additive `sony2fuji_session_set_processing_version` selects the
 whole RAW/denoise/tone profile without changing request v2. Version 3 retains v2
 demosaic and C5 while changing the SDR basic controls. Version 4 is version 3
-with AAHD for ordinary three-color Bayer. It is unreleased: its highlight handling
+with the AAHD/VNG dual demosaic for ordinary three-color Bayer, front-end capture sharpening for
+Bayer and X-Trans (see [Capture Sharpening](#capture-sharpening-processing-version-4)), and
+perceptual scene-side gamut compression (`OkLCh_LMSReg`) inside the neutral display transform
+(ADR-2026-12-11). It is unreleased: its highlight handling
 changes before release, clients neither create nor migrate to it yet, and its
 pixels may change until the client switch, so it is not a compatibility baseline.
 C++ callers may also select
 `RAWProcessOptions::bayerDemosaic = BayerDemosaicMethod::DHT` as an explicit
-alternative; this is not an automatic fallback or an extra denoise stage.
+alternative, or `BayerDemosaicMethod::AAHD` for plain AAHD without the VNG blend;
+these are not automatic fallbacks or extra denoise stages.
 Desktop clients expose a processing-version choice, not a separate demosaic selector.
 Non-Bayer inputs, including X-Trans, four-color CFA, LinearRaw and Foveon, retain
-LibRaw's original path under every processing version, version 4 included. Fuji
-SuperCCD (`fuji_width`, a 45-degree sensor layout) is an exception for AAHD only:
-LibRaw's own default avoids the AHD family there and no SuperCCD sample validates
-it, so version 4 keeps VNG on those sensors, like version 3. The
+LibRaw's original interpolation under every processing version, version 4 included. Fuji
+SuperCCD (`fuji_width`, a 45-degree sensor layout) is an exception for AAHD and the
+dual demosaic: LibRaw's own default avoids the AHD family there and no SuperCCD sample
+validates it, so version 4 keeps VNG on those sensors, like version 3. The
 quality parameter is reset on every process call, including decoder
 reuse and white-balance reload. With FBDD off, interactive half-size processing
 still bypasses full demosaic; enabling FBDD still forces full-size processing.
@@ -47,6 +52,194 @@ can increase false color on fine patterns; it is not a universal quality claim.
 Ordinary edits and resets do not upgrade old records. The
 [processing-version compatibility contract](processing-version.md) defines the
 released baseline, strict rejection and explicit conversion semantics.
+
+### Dual Demosaic (processing version 4)
+
+On ordinary three-color Bayer (not SuperCCD), version 4 interpolates twice, with
+LibRaw's VNG and AAHD, and blends the two results per pixel in camera space:
+`out = VNG + w * (AAHD - VNG)`, rounded to 16 bits. AAHD chooses a horizontal or
+vertical direction per pixel; in flat high-ISO areas those choices leave worm-like,
+axis-aligned chroma texture that VNG does not show. Flat noisy areas therefore take
+VNG and texture and edges keep AAHD's detail. The weight `w` is prototype candidate
+C4 (chosen by eye on 2026-12-12) and is computed from the VNG result alone:
+- `Y` is the BT.709 luminance of the VNG result in the working units of this
+  section (rgb_cam x `1 / (65535 * post_scale_pre_mul[1])`), each sRGB channel
+  clamped at 0 first.
+- `varY(L) = a * max(L, 0) + b` is fitted on the VNG result with the shared
+  flat-tile noise model (the tile selection of C5 and capture sharpening).
+- `Ys = G1(Y)`; with central differences `gx`, `gy`:
+  `r = (gx^2 + gy^2) / (kPixel * varY(Ys))`, capped at 16; `M = G2(r)`;
+  `z = sqrt(M / kWindow)`; `w0 = smoothstep((z - 1.5) / 1.5)`;
+  `w = G1(w0)` clamped to [0, 1] (values within 1e-6 of 0 or 1 snap to the end;
+  the 16-bit result is the same). `G_sigma` is a Gaussian truncated at
+  `round(4 sigma)` with reflect-101 borders. `kPixel` and `kWindow` are the medians
+  of the uncapped `r` and of `M` over the fitted flat tiles, so `z` is about 1 in
+  flat noise. Capping before the window keeps the weight of a strong edge within
+  about 9 px (7–9 px measured for steps of 30x to 30000x the noise) whatever its
+  contrast, so lights do not get a ring of AAHD texture.
+- When the noise model is a constant fallback (fewer than eight flat tiles) or the
+  image has no full 64x64 tile, `w = 1` and the output is plain AAHD. This departs
+  from the prototype's declared fallback (calibrating on the quietest tenth of the
+  tiles), which treated texture itself as noise when no flat area exists: on the
+  quality gate it raised `fine_lines` demosaic error from 0.011 to 0.80 and the
+  zone plate from 0.037 to 0.24. No prototype photo used the fallback.
+
+Order: inside LibRaw's `dcraw_process`, at the Bayer interpolation step (after
+black subtraction, white balance, FBDD when enabled and `pre_interpolate`). A
+RawLab subclass of LibRaw installs LibRaw 0.22's `interpolate_bayer_cb` for version 4
+decodes only and calls the RawLab-patched parallel `vng_interpolate()` and
+`aahd_interpolate()`; LibRaw is not patched for this. It reproduces
+`dcraw_process`'s dispatch for `user_qual = 12` (more than three colors or a bad
+Bayer layout still go to VNG). `highlight=2` blending, the exposure anchor, the
+camera matrix, lens correction, capture sharpening, AI correction and all later
+stages run unchanged on the blended image. With an active AI Bayer replacement the
+blend runs on the replaced mosaic and measures that mosaic's noise.
+
+Consistency: the noise parameters `(a, b, kPixel, kWindow)` are fixed once per photo
+and dcraw request (white-balance mode, user multipliers, FBDD level) from the
+full-frame VNG result, cached on the `RAWProcessor` and dropped on load or
+re-unpack; AI replacement mosaics are not cached. Each weight depends on VNG
+luminance within 17 px, and the blend runs in 256-row bands with a 17-row halo.
+The highlight ROI reference path (LibRaw `cropbox` windows with a 32 px margin)
+reuses the photo's parameters; when none exist yet it first runs one whole-photo
+VNG pass to estimate them. The noise parameters and the weights are therefore
+bit-identical between full-frame decodes, ROI windows, band heights and worker
+counts. The AAHD component keeps AAHD's existing per-window behaviour: its clamp
+uses the channel minimum and maximum of the decoded window (see the Parallel AAHD
+section of `third_party/libraw/README.md`), so a cropbox window can differ from the
+full frame where that clamp binds; the dual demosaic adds no window dependence of
+its own. Today only `applyCameraAIHighlightProtectionROI` decodes version 4 in
+windows; camera HDR uses the version 1 demosaic and never reaches it. Capture sharpening keeps its own noise
+fit, measured on the blended image it sharpens (and on X-Trans, which has no blend).
+
+Cost and safety: one extra image copy (8 bytes per pixel) for the duration of the
+two interpolations plus four float planes of one band; the ROI and camera-HDR
+admissions count the copy. Cancellation is honoured during both interpolations and
+before each blend band; a cancelled decode releases the image, so no half-blended
+buffer survives. The stage is CPU-only in every GPU mode. Like capture sharpening it
+uses the shared noise model's pure C++ tile operations and needs no OpenCV, so it
+runs in builds without `SONY2FUJI_ENABLE_WAVELET_DENOISE` with the same pixels.
+
+Scope: X-Trans, four-color CFA, LinearRaw, Foveon, SuperCCD and the half-size proxy
+(which has no interpolation) keep their previous pixels; versions 1–3 are
+unchanged. The quality gate (`raw_frontend_quality`) bounds version 4's maze
+metric, the chroma axis anisotropy on flat ISO 6400 bands, at 1.10x version 3.
+Blending two demosaics by a local detail measure also appears elsewhere (for
+example RawTherapee's dual demosaic); this weight is RawLab's own noise-normalized
+design and uses no third-party code.
+
+### Capture Sharpening (processing version 4)
+
+See also [camera-input-profile.md](camera-input-profile.md) for processing version 4 scene-linear DCP camera input calibration (`edits.input_profile`, schema v25), which replaces the embedded `rgb_cam` matrix while remaining orthogonal to `.rlook` display looks.
+
+Processing version 4 adds a capture-sharpening stage to the RAW front end, shown
+to users as "RAW detail" (RAW 细节优化). It is on by default for version 4 and can
+be turned off per photo with the recipe root field `raw_detail: "off"` (schema 23;
+the RFB1 tag `0x000B` carries the same choice). An absent field means on. Versions
+1–3 reject the field and never sharpen, so their pixels are unchanged. It is a
+property of the decode, not a creative adjustment: the `edits.detail.sharpening`
+slider keeps its meaning and its default of 0, and output sharpening is separate.
+
+Order: after LibRaw's demosaic and `highlight=2` blending, and after the exposure
+anchor (scene baseline or embedded-preview match) has been measured, so the anchor
+does not depend on the toggle; before the camera matrix, lens geometry, TCA and
+vignetting sampling, any AI correction, user exposure, C5 and all later stages. It
+works in sensor orientation on LibRaw's 16-bit, white-balanced camera RGB.
+
+Method (clean-room implementation of Richardson, "Bayesian-Based Iterative Method
+of Image Restoration", JOSA 62:55–59, 1972, and Lucy, "An iterative technique for
+the rectification of observed distributions", AJ 79:745–754, 1974):
+- `Y` is the linear working-space luminance, the BT.709 row of (camera matrix x
+  output scale) applied to the camera channels.
+- Three Richardson–Lucy iterations with a Gaussian PSF of sigma 0.8 px:
+  `u <- u * G(Y / max(G(u), 1e-6))`, starting from `u = Y`.
+- A detail mask `smoothstep(2, 4, |grad(G1 * Y)| / (r0 * sigma_n(Y)))`, blurred
+  with a sigma 1 Gaussian. `r0` is the gradient operator's response to unit white
+  noise; `sigma_n(Y) = sqrt(aY * Y + bY)` comes from a luminance noise fit on the
+  same sparse flat 64x64 tiles C5 selects (shared `noise_model` rules). With fewer
+  than eight flat tiles the fit falls back to the constant variance of the quietest
+  tenth of the tiles; images without one full tile are left unchanged. The rules
+  are plain C++ in every build; the stage computes the tiles' sigma 3 Gaussian
+  (25 taps, mirrored border) and the periodic-pattern spectrum with its own C++
+  blur and radix-2 FFT, so version 4 does not depend on the optional
+  `SONY2FUJI_ENABLE_WAVELET_DENOISE` / OpenCV build. C5 keeps OpenCV's blur and
+  DFT for the same rules, so C5 output is unchanged.
+- The sharpened luminance is clamped to the 3x3 range of the input luminance
+  (no overshoot beyond local extremes), and every camera channel of the pixel is
+  scaled by `Y'/Y` (rounded and clamped to the 16-bit range). Chroma ratios
+  therefore do not change, except where `Y'/Y > 1` meets a channel that is already
+  at or near 65535 after white balance: that channel is clamped while the others
+  grow, so such near-clipped pixels can shift slightly in hue (most of them sit in
+  the clipped-highlight guard below).
+- Clipped highlights follow true sensor saturation. A pixel is marked when any
+  raw CFA sample in its 3x3 neighbourhood (`rawdata.raw_image` at
+  `(row + top_margin, col + left_margin)`, before black subtraction and white
+  balance) is at or above `maximum - 0.005 * (maximum - black)`, compared exactly
+  in integers. `maximum` is `rawdata.color.maximum`, the white level LibRaw scales
+  to full range (`adjust_maximum_thr = 0`, so it is not lowered from the data).
+  `black` is the level LibRaw subtracts from that sample: `rawdata.color.black +
+  cblack[c] + cblack[6 + (row % cblack[4]) * cblack[5] + col % cblack[5]]` (the
+  last term only when `cblack[4]` and `cblack[5]` are set), where `c` is the
+  sample's CFA color from the unpack-time layout `rawdata.iparams` (`filters`,
+  or `xtrans` for X-Trans; `dcraw_process` later rewrites `idata.filters`).
+  The 0.5% margin covers formats that store saturation just below `maximum`:
+  Sony lossy-compressed ARW decodes it to curve code 16372, and with black 512 the
+  14-bit threshold is about 16304. Any 3x3 window of a Bayer or X-Trans mosaic holds all
+  three colors, and demosaicing the pixel reads at least those samples. A CFA
+  file has this single white level: DNG `WhiteLevel` is already folded into it,
+  per-channel `dng_whitelevel` applies only to LinearRaw, and `linear_max` is a
+  highlight linearity limit (Sony 15360 below the 16383 white; Nikon derives it as
+  `maximum / 1.07`), not a saturation point. Marked pixels and every pixel within
+  3 px of them (`dx^2 + dy^2 <= 9`) are left bit-identical; the mask is feathered
+  with a sigma 1 Gaussian outside that ring. Bright colors that only exceed
+  LibRaw's highlight-blend threshold (any channel above `65535 * min(pre_mul)`,
+  for example a bright sky whose red or blue channel passes the green saturation
+  level) are sharpened. Known limit: a camera whose channel saturates further below
+  `maximum` than the margin is not marked there (local sample: Canon EOS R7 at
+  ISO 100, red at 16283, 0.63% below the 16383 white); a per-file plateau detector
+  is shared future work with highlight reconstruction. The 3x3 range clamp still
+  prevents overshoot at such edges.
+
+Scope: full-size decodes of ordinary three-color Bayer and X-Trans. The stage is
+skipped for the half-size interactive white-balance proxy (the exact decode after
+release is sharpened); "half size" means what LibRaw actually decodes, so a
+half-size request with FBDD noise reduction, which LibRaw decodes at full size, is
+sharpened. It is skipped whenever AI denoise is on, on either route (Bayer
+replacement or scene RGB) and at every strength including 0: the AI output is the
+detail stage, and the AI result caches are not keyed by `raw_detail`.
+`Pipeline::captureSharpeningActive()` (version 4, `raw_detail` on, AI off) is the
+single predicate for the decode options of AI preparation and of rendering and for
+the full-decode cache key, so switching `raw_detail` between preparation and
+rendering cannot pair an AI result with a differently sharpened decode; the AI
+scene-RGB input decode also clears the flag itself. With AI on at strength 0 the
+photo shows the unsharpened version 4 decode, not the `raw_detail` result; turning
+AI off restores capture sharpening. `RAWProcessor` applies the same rule to any
+`bayerOverride`, whatever its blend. Fixed D65 camera-HDR profiles (`hdrCameraProfile`)
+use their `balancedToSrgb` matrix for the capture-sharpening luminance calculation.
+The stage is skipped for Fuji SuperCCD, four-color CFA, LinearRaw, Foveon/X3F and
+non-square pixels.
+
+The stage is CPU-only in every GPU mode; Auto and Force are unaffected and Force
+does not reject it. It processes row bands of up to 256 rows (chosen so five float
+planes take about 40 MB) with `max(32, 2 * iterations * ceil(3 * sigma), 7)` halo
+rows on each side, 32 for the defaults and 240 at the parameter limits (sigma 4,
+10 iterations); band size and thread count do not change pixels. Working memory is
+five float planes of (band + 2 x halo) rows, `halo` rows of saved luminance, a
+dilation buffer of (band + 2 x halo + 2r) rows x (r + 1) bytes per pixel column
+when the photo has clipped pixels (r = 3), and the caller's 1-bit clip bitmap of
+the whole image; for a 61 MP frame that is about 42 + 1 + 9 + 7.5 MB, roughly
+60 MB. Cancellation is honoured until the first band is written; after that the
+stage completes and then reports the cancellation, so callers never see a
+half-sharpened image. The toggle is part of the full-decode RAW cache key but not
+of the preview-exposure anchor key, so both variants share one anchor estimate and
+C5 analyses separate automatically. The generated quality gate
+(`raw_frontend_quality`, front end `v4_detail`) locks these limits: MTF50 gain of
+at least 15% on the 0.5 px and 0.35 px slanted edges, overshoot and undershoot of
+at most 5%, and at most 10% more flat-area luma noise at ISO 6400; it also holds the
+current MTF50 gains and the noisy-edge overshoot within 3% of their recorded values
+as regressions. Measured on the current build: MTF50 gains of about 41% and 34%,
+overshoot of at most 0.02%, flat-area luma noise +0.6…+0.8%, and a noisy-edge
+overshoot of 7.6% (version 4 without the stage: 2.6%).
 
 Default 0 EV is a declared scene-development baseline: **+0.7 EV plus valid DNG BaselineExposure**. The +0.7 is a workflow starting point, inspired by darktable's scene defaults, NOT sensor calibration or a claim that every camera needs this exact offset. DNG metadata is applied once (DJI fixture: +0.35, total +1.05 EV; Sony without that tag: +0.7 EV). Missing/sentinel/non-finite/out-of-range metadata falls back to zero metadata offset. User +1 EV still doubles the linear input. The default never decodes or meters the embedded JPEG. We deliberately do not undo a photographer's EXIF ExposureBiasValue, and do not invent undocumented camera-specific dynamic-range compensation.
 
@@ -257,7 +450,9 @@ highlight handling and exposure anchoring. The correction is derived from the
 difference between inverse-Rec.709 model output and its official ISP skip image;
 it is zero in protected highlight regions and is applied only once, before the
 existing lens/orientation/display path. Negative and super-white linear values
-remain representable. AI bypasses FBDD, wavelet and display-chroma denoising;
+remain representable. DualDn's input adaptation (`scene_rgb_adapter.cpp`) retains the legacy
+neutral display curve and skips AI denoising on out-of-gamut pixels (ADR-2026-12-11 Appendix #31).
+AI bypasses FBDD, wavelet and display-chroma denoising;
 sharpening and later edits keep their existing order. Full protocol and cache
 identity rules are in [the DualDn contract](../../docs/architecture/dualdn-inline-denoise.md).
 
@@ -266,8 +461,8 @@ identity rules are in [the DualDn contract](../../docs/architecture/dualdn-inlin
 2. Run optional linear-sRGB wavelet denoising, then apply relative white balance and `2^exposure_ev * brightness` in linear sRGB. Custom RAW WB multipliers are applied once, during decode.
    Processing v3 then applies its local highlight/shadow gain in scene-linear RGB, before the neutral or film look. It preserves channel ratios and super-white headroom; v1/v2 keep their display-domain tone stage. This versioned SDR path does not replace the separate HDR renderer.
    Camera calibration runs between exposure/WB and this gain. For RAW and linear buffer inputs the gain's smoothed analysis field is measured from the pixels after the matrix and exposure/WB but before camera calibration, on every path: export with or without geometry or wavelet, previews, the 1:1 viewport ROI, CPU and Metal/GLES/D3D11. Calibration changes the pixels the gain multiplies, not where it falls. Display-referred buffers measure the field after calibration on every path (CPU and Metal/GLES/D3D11).
-3. Generate the neutral reference with a fixed log-logistic display curve, then sRGB encode. For positive x the linear display value is `1 / (1 + ((1-g)/g) * (g/x)^1.5)`, with `g=0.1845`; black is 0 and highlights approach 1 smoothly. This independently implemented mathematical subset follows the same curve family as darktable sigmoid, but does not reproduce its primaries adjustment, hue-preservation or full default pipeline.
-4. For a film CUBE: start from the un-tonemapped linear input, transform to its declared F-Gamut or F-Gamut C and encode F-Log, F-Log2 or F-Log2C, then interpolate the CUBE. Named display outputs bypass the neutral curve. Explicit Log outputs are decoded back to linear BT.709/sRGB, then rendered with the neutral display curve. A compiled DCP `.rlook` instead evaluates its preserved matrix/HSV/tone stages directly from common linear sRGB, without F-Log2, an RGB CUBE or an extra neutral curve. Log encoding itself never normalizes exposure, and there is no linear clamp at 1 before it.
+3. Generate the neutral reference with a fixed log-logistic display curve, then sRGB encode. For positive x the linear display value is `1 / (1 + ((1-g)/g) * (g/x)^1.5)`, with `g=0.1845`; black is 0 and highlights approach 1 smoothly. Processing versions 1–3 apply this scalar curve per channel (`<= 0 -> 0`). Processing version 4 first applies target-gamut-parameterized perceptual constant-hue scene gamut compression (`OkLCh_LMSReg`, `th=0.90, p=1.5, u_min=0.93, t0=0.05`, bit-identical outside `r <= 0.90` for `min(rgb) >= 0`, C¹ continuous at `r = th` and across `Y = 0`) before the per-channel sigmoid curve, across every neutral display call site (neutral reference, Log-to-neutral LUT output, native contract LUT `RawLabNeutral` input / scene-referred output, GPU transaction path, and DCP neutral base). This independently implemented mathematical subset follows the same curve family as darktable sigmoid, but does not reproduce its primaries adjustment or full default pipeline.
+4. For a film CUBE: start from the un-tonemapped, uncompressed scene-linear input, transform to its declared F-Gamut or F-Gamut C and encode F-Log, F-Log2 or F-Log2C (retaining contract domain clamps on F-Log encoding and CUBE coordinates, ADR-2026-12-11 Appendix #4–#5), then interpolate the CUBE. Named display outputs bypass the neutral curve (native contract LUT display-referred outputs retain their `[0, 1]` domain clamp, Appendix #10). Explicit Log outputs are decoded back to linear BT.709/sRGB, then rendered with the version-appropriate neutral display transform. A compiled DCP `.rlook` instead evaluates its preserved matrix/HSV/tone stages directly from uncompressed common linear sRGB (retaining DNG-SDK reference clamps on ProPhoto HSV/tone stages, Appendix #6–#8), without F-Log2, an RGB CUBE or an extra neutral curve, and maps its ProPhoto-to-sRGB output through `preEncodeGamutMap` (per-channel `[0, 1]` clip for sRGB, Appendix #9). Log encoding itself never normalizes exposure, and there is no linear clamp at 1 before it.
 5. Blend neutral and film outputs in the same display-encoded RGB convention. Strength 0 is continuous with the no-LUT rendering. Optional Dehaze precedes black/white endpoint controls and the tone/curve/contrast/saturation sequence. The curve slot selects either the unchanged legacy S scalar or the custom PCHIP curve (`lutools/docs/tone-curve-v1.md` in git history `079a60a7b`), with custom identity bypassing all arithmetic; optional vibrance follows it, then HSL, color grading, optional display-chroma and legacy detail denoising, Clarity, sharpening, vignette and grain, optional geometry, and final resizing. Each new zero control bypasses arithmetic and clamping exactly. Versioned formulas and quality admission are in tone controls v1 (`lutools/docs/tone-controls-v1.md` in git history `079a60a7b`) and atmosphere v1 (`lutools/docs/atmosphere-v1.md` in git history `079a60a7b`). Active Clarity/Dehaze uses CPU; FINAL/export and previews without viewport reduction use the complete source. Viewport PREVIEW+BUFFER may compute on a reduced source with the full-source analysis scale, as described below. GPU Auto falls back for the whole path and Force returns unsupported. CPU parallel execution preserves output bytes for the same input and preview policy at any thread count.
 
 Processing v3 substitutes the contrast, black/white, vibrance, Clarity and Dehaze
@@ -361,7 +556,15 @@ Tone and contrast may leave finite working RGB outside [0,1]. For those pixels,
 HSL applies only the change from its clamped neutral reconstruction and adds
 that change to the original RGB. Thus an arbitrarily small interpolated control
 does not suddenly clamp an otherwise untouched hue. CPU and all GPU backends
-preserve this out-of-range residual; SDR clipping still happens at output.
+preserve this out-of-range residual. Under `ProcessingVersion::FrontEndV4` (ADR-2026-12-11
+Appendix PR B), the same unbounded intermediate preservation extends across CPU, Metal,
+GLES, and D3D11 to Local Masks (`#2`, symmetric negative residual `nr = min(extS, 0)`),
+Spot Heal (`#3`, Heal mode unclamped), Point Color (`#18`, residual add-back), Selective
+Color (`#19`, deltas added to unclamped input), Legacy Sharpening (`#22`), Sharpen v2
+(`#23`), Film Optics composite (`#24`, sign-mirrored sRGB transfer while retaining
+non-negative proxy extraction and denominator guards), Grain (`#25`), and Output
+Sharpening (`#26`); `BasicV3` and earlier remain bit-identical. Final SDR output applies
+`preEncodeGamutMap` / quantize as the single `[0, 1]` sRGB clamp (ADR-2026-12-11 D-2 #2).
 RGB/HSL conversion follows the standard definition in
 [CSS Color](https://www.w3.org/TR/css-color-4/#hsl-to-rgb).
 
@@ -376,7 +579,9 @@ the current HSL result, so HSL changes do not reuse stale display pixels.
 CPU remains the reference. GPU tests compare every HSL axis/channel, mixed
 extremes, hue wrap, resized previews and final output within two RGB8 code values.
 The combined Metal native-DCP/HSL/effects float test allows 1e-4 for propagated
-DCP rounding, while the isolated HSL/effects stage stays within 5e-5. HSL does
+DCP rounding, while the isolated HSL/effects stage and isolated v4 scene gamut compression / pre-encode
+stages stay within 5e-5 across CPU, Metal, GLES, and D3D11 (full-pipeline thresholds remain unchanged,
+e.g. GLES BasicV3/FrontEndV4 3e-4). HSL does
 not alter exposure metering or camera white balance.
 
 ### Automatic Exposure
@@ -533,7 +738,9 @@ final/file requests never reuse viewport results.
 Active chroma or photo effects require the exact source-resolution path unless
 the caller explicitly opts into the viewport approximation below.
 
-Display-chroma denoising stays after tone/LUT and before sharpening. The GPU
+Display-chroma denoising stays after tone/LUT and before sharpening (off by default; as an explicit
+ADR-2026-12-11 D-4 Appendix #21 exception until `#782`, its sRGB <-> Lab boundary clamps `[0, 1]`
+when enabled). The GPU
 completes the source-resolution tone stage, then CPU performs the original
 OpenCV Lab conversion and sampled profile estimation. The GPU executes the
 three-channel-guide/two-channel-source guided filters with BORDER_REFLECT means;
@@ -744,7 +951,10 @@ Automatic import requires an embedded tone curve and explicit
 of up to 1 MiB when the embedded curve is missing. An explicit flag can omit
 `DefaultBlackRender=Auto`.
 Import never substitutes the donor profile for the target RAW calibration/WB,
-and it does not enable a new GPU backend or change rendering results.
+and it does not enable a new GPU backend or change rendering results. For
+scene-linear RAW input calibration with standalone `.dcp` or DNG embedded
+profiles (processing version 4, schema v25), see
+[camera-input-profile.md](camera-input-profile.md).
 
 Native DCP now runs on Metal, GLES, and D3D11 using the same immutable decoded
 stages and float32 arithmetic. CPU double evaluation remains the reference.
@@ -812,7 +1022,8 @@ above the native geometry size remain exact. The immutable RAW cache is sampled 
 copying the entire image. Wavelet cache keys include the viewport dimensions and
 quality mode; reduced results cannot serve exact requests. GPU Auto fallback
 preserves the reduced source, while Force still requires GPU success.
-C5 fits its noise model and low-noise strength guard from up to 12x12 native
+C5 fits its noise model and low-noise strength guard (the same flat-tile estimator
+the version 4 capture-sharpening stage uses) from up to 12x12 native
 64x64 patches of the immutable source, converting only those patches to linear sRGB. Resizing
 therefore cannot hide source noise from this guard. Band statistics and filtering
 still use flat patches and pixels from the reduced image; the eight-sample fit

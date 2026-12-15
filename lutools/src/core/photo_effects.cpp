@@ -121,8 +121,8 @@ struct GrainRowAxis {
 
 } // namespace
 
-PhotoEffectSampler::PhotoEffectSampler(const PhotoEffectsOptions& options, int width, int height)
-    : options_(options), centerX_(width * .5f), centerY_(height * .5f) {
+PhotoEffectSampler::PhotoEffectSampler(const PhotoEffectsOptions& options, int width, int height, bool unbounded)
+    : options_(options), centerX_(width * .5f), centerY_(height * .5f), unbounded_(unbounded) {
     const float circle = std::max(0.f, options.vignetteRoundness / 100);
     const float shortSide = float(std::min(width, height));
     axisX_ = (width * (1 - circle) + shortSide * circle) * .5f;
@@ -170,8 +170,12 @@ RGB PhotoEffectSampler::applySRGB(RGB pixel, int x, int y) const {
         const float luma = sdrLuminance(pixel);
         const float weight = grainToneWeight(luma, options_.grainToneCurve);
         const float delta = grainNoise(x, y) * options_.grainAmount * .0012f * weight;
-        pixel = {std::clamp(pixel.r + delta, 0.f, 1.f),
-            std::clamp(pixel.g + delta, 0.f, 1.f), std::clamp(pixel.b + delta, 0.f, 1.f)};
+        if (unbounded_) {
+            pixel = {pixel.r + delta, pixel.g + delta, pixel.b + delta};
+        } else {
+            pixel = {std::clamp(pixel.r + delta, 0.f, 1.f),
+                std::clamp(pixel.g + delta, 0.f, 1.f), std::clamp(pixel.b + delta, 0.f, 1.f)};
+        }
     }
     return pixel;
 }
@@ -257,9 +261,13 @@ void PhotoEffectSampler::applySRGBRow(RGB* row, int width, int y) const noexcept
             const float coarse = coarseAxis.sample(u * 0.47f + 17.3f);
             const float noise = (oneMinusRough * fine + rough_ * coarse) * grainNormalization_;
             const float delta = noise * grainAmount * 0.0012f * weight;
-            pixel = {std::clamp(pixel.r + delta, 0.f, 1.f),
-                     std::clamp(pixel.g + delta, 0.f, 1.f),
-                     std::clamp(pixel.b + delta, 0.f, 1.f)};
+            if (unbounded_) {
+                pixel = {pixel.r + delta, pixel.g + delta, pixel.b + delta};
+            } else {
+                pixel = {std::clamp(pixel.r + delta, 0.f, 1.f),
+                         std::clamp(pixel.g + delta, 0.f, 1.f),
+                         std::clamp(pixel.b + delta, 0.f, 1.f)};
+            }
         }
         row[x] = pixel;
     }
@@ -323,19 +331,23 @@ void PhotoEffectSampler::applySRGBRowROI(RGB* row, int width, int gy, const SubR
             const float coarse = coarseAxis.sample(u * 0.47f + 17.3f);
             const float noise = (oneMinusRough * fine + rough_ * coarse) * grainNormalization_;
             const float delta = noise * grainAmount * 0.0012f * weight;
-            pixel = {std::clamp(pixel.r + delta, 0.f, 1.f),
-                     std::clamp(pixel.g + delta, 0.f, 1.f),
-                     std::clamp(pixel.b + delta, 0.f, 1.f)};
+            if (unbounded_) {
+                pixel = {pixel.r + delta, pixel.g + delta, pixel.b + delta};
+            } else {
+                pixel = {std::clamp(pixel.r + delta, 0.f, 1.f),
+                         std::clamp(pixel.g + delta, 0.f, 1.f),
+                         std::clamp(pixel.b + delta, 0.f, 1.f)};
+            }
         }
         row[x] = pixel;
     }
 }
 
-void applyPhotoEffects(ImageData& image, const PhotoEffectsOptions& options) {
+void applyPhotoEffects(ImageData& image, const PhotoEffectsOptions& options, bool unbounded) {
     if (!options.active() || image.width <= 0 || image.height <= 0) return;
     const size_t count = static_cast<size_t>(image.width) * static_cast<size_t>(image.height);
     if (image.pixels.size() != count) return;
-    const PhotoEffectSampler sampler(options, image.width, image.height);
+    const PhotoEffectSampler sampler(options, image.width, image.height, unbounded);
     const int width = image.width;
     parallelRowRanges(image.height, width, [&](int firstRow, int lastRow) {
         for (int y = firstRow; y < lastRow; ++y) {
@@ -345,15 +357,15 @@ void applyPhotoEffects(ImageData& image, const PhotoEffectsOptions& options) {
     });
 }
 
-void applyPhotoEffectsROI(ImageData& image, const PhotoEffectsOptions& options, const SubRectMap& roiMap) {
+void applyPhotoEffectsROI(ImageData& image, const PhotoEffectsOptions& options, const SubRectMap& roiMap, bool unbounded) {
     if (!options.active() || image.width <= 0 || image.height <= 0) return;
     if (!roiMap.active()) {
-        applyPhotoEffects(image, options);
+        applyPhotoEffects(image, options, unbounded);
         return;
     }
     const size_t count = static_cast<size_t>(image.width) * static_cast<size_t>(image.height);
     if (image.pixels.size() != count) return;
-    const PhotoEffectSampler sampler(options, roiMap.fullWidth, roiMap.fullHeight);
+    const PhotoEffectSampler sampler(options, roiMap.fullWidth, roiMap.fullHeight, unbounded);
     const int width = image.width;
     const int height = image.height;
     parallelRowRanges(height, width, [&](int firstRow, int lastRow) {

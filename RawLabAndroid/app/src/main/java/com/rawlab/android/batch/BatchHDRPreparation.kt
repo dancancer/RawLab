@@ -3,9 +3,11 @@ package com.rawlab.android.batch
 import com.rawlab.android.adjustments.*
 import com.rawlab.android.batch.journal.BatchJournal
 import com.rawlab.android.engine.requireAsset
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.PhotoInputKind
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.photo.HDRSourceInfo
 import com.rawlab.android.settings.*
 import java.io.File
@@ -30,7 +32,9 @@ internal class BatchHDRPreparation(
     }
 
     private fun candidate(target: BatchTarget, ordinal: Int, format: ExportFormat, longEdge: Int?,
-        outputSharpening: OutputSharpening = OutputSharpening.OFF): Candidate {
+        outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB): Candidate {
         val hash=BatchFrozenSettings.checksum(target.sourceFile)
         val raw = target.inputKind == PhotoInputKind.RAW
         val info = probeSource(target.sourceFile, raw)
@@ -44,26 +48,33 @@ internal class BatchHDRPreparation(
         if (settings.isHDREditing) settings.hdr?.cameraSettings?.cameraProfile?.requireAsset(hdrCameraProfileDirectory)
         if(format==ExportFormat.HDR_JPEG && !settings.isHDREditing)
             throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE,"hdr.output")
+        if (format == ExportFormat.TIFF && settings.isHDREditing)
+            throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "hdr.output")
         val look=if(settings.isHDREditing) null else resolveLook(settings)
         if (settings.requiresLutFile && look == null)
             throw AdjustmentTransferException(AdjustmentFailure.MISSING_LOOK)
         val effectiveSharpening = if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
+        val effectiveCompression = if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
+        val effectiveColorSpace = if (!settings.isHDREditing && format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
         val frozen=BatchFrozenSettings(ordinal=ordinal,settings=settings,inputSHA256=hash,lookFile=look,
             lookSHA256=look?.let(BatchFrozenSettings::checksum),outputFormat=format,longEdge=longEdge,
-            outputSharpening=effectiveSharpening)
+            outputSharpening=effectiveSharpening, tiffCompression=effectiveCompression, exportColorSpace=effectiveColorSpace)
         frozen.validate();frozen.verifyFiles(target.sourceFile)
         return Candidate(frozen)
     }
 
     fun prepare(target: BatchTarget,ordinal: Int,format: ExportFormat,longEdge: Int?,
-        outputSharpening: OutputSharpening = OutputSharpening.OFF) =
-        candidate(target,ordinal,format,longEdge,outputSharpening).frozen
+        outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        tiffCompression: TiffCompression = TiffCompression.DEFLATE,
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB) =
+        candidate(target,ordinal,format,longEdge,outputSharpening,tiffCompression,exportColorSpace).frozen
 
     fun freeze(job: BatchJob,directory: File,cancelled: () -> Boolean): BatchJob {
         if(job.settingsMode!=BatchSettingsMode.UNIFORM_FROZEN || !job.source.settings.isHDREditing)return job
         val candidates=job.rows.mapIndexed { index,row ->
             if(cancelled())throw CancellationException()
-            candidate(row.target,index,job.outputFormat,job.outputLongEdge,job.effectiveOutputSharpening)
+            candidate(row.target,index,job.outputFormat,job.outputLongEdge,job.effectiveOutputSharpening,
+                job.effectiveTiffCompression,job.effectiveExportColorSpace)
         }
         fun validate() {
             candidates.forEachIndexed { index,value ->

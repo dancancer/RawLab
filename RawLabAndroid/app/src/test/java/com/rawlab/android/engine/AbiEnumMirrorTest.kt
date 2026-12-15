@@ -3,10 +3,14 @@ package com.rawlab.android.engine
 import com.rawlab.android.adjustments.resolveSharedFixture
 import com.rawlab.android.camera.SonyCameraNative
 import com.rawlab.android.camera.protocol.SonyTetherSession
+import com.rawlab.android.editor.inspection.FocusModeKind
+import com.rawlab.android.editor.inspection.FocusPointSource
+import com.rawlab.android.editor.inspection.FocusPointStatus
 import com.rawlab.android.editor.inspection.InspectionOverlayMode
 import com.rawlab.android.editor.render.SONY2FUJI_HDR_DISPLAY_FALSE_COLOR
 import com.rawlab.android.editor.render.SONY2FUJI_HDR_DISPLAY_SDR
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.looks.DcpFailureReason
 import com.rawlab.android.settings.HslTargetAvailability
 import com.rawlab.android.settings.ToneCurveMode
@@ -45,8 +49,12 @@ class AbiEnumMirrorTest {
         EnumMirror(
             "sony2fuji_output_format", "SONY2FUJI_OUTPUT_", members<ExportFormat> { it.nativeValue },
             clientOnly = setOf(ExportFormat.HDR_JPEG.name),
-            unmirrored = setOf("SONY2FUJI_OUTPUT_RGB8", "SONY2FUJI_OUTPUT_RGBA8"),
+            unmirrored = setOf(
+                "SONY2FUJI_OUTPUT_RGB8",
+                "SONY2FUJI_OUTPUT_RGBA8",
+            ),
         ),
+        EnumMirror("sony2fuji_tiff_compression", "SONY2FUJI_TIFF_COMPRESSION_", members<TiffCompression> { it.nativeValue }),
         // 以下客户端枚举按 ordinal 与核心取值互转。
         EnumMirror(
             "sony2fuji_wb_probe_availability", "SONY2FUJI_WB_PROBE_",
@@ -63,6 +71,22 @@ class AbiEnumMirrorTest {
         EnumMirror(
             "sony2fuji_sony_live_view_frame_kind", "SONY2FUJI_SONY_LIVE_FRAME_",
             members<SonyTetherSession.LiveViewFrameKind> { it.ordinal },
+        ),
+        EnumMirror(
+            "sony2fuji_focus_point_status", "SONY2FUJI_FOCUS_POINT_",
+            members<FocusPointStatus> { it.nativeValue },
+        ),
+        EnumMirror(
+            "sony2fuji_focus_point_source", "SONY2FUJI_FOCUS_SOURCE_",
+            members<FocusPointSource> { it.nativeValue },
+        ),
+        EnumMirror(
+            "sony2fuji_focus_mode_kind", "SONY2FUJI_FOCUS_MODE_",
+            members<FocusModeKind> { it.nativeValue },
+        ),
+        EnumMirror(
+            "sony2fuji_camera_input_profile_error", "SONY2FUJI_INPUT_PROFILE_",
+            members<CameraInputProfileErrorCode> { it.code },
         ),
     )
 

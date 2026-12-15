@@ -444,8 +444,10 @@ inline TiffTag perSample(uint16_t id, uint16_t value, int samplesPerPixel) {
 }
 
 // Little-endian TIFF, one IFD, one uncompressed strip; samples are interleaved.
+// overrides replace the default tag with the same id or are added (for example ActiveArea or a black-level pattern).
 inline void writeDng(const std::filesystem::path& path, int width, int height, int samplesPerPixel,
-                     uint16_t photometric, const std::vector<uint16_t>& samples) {
+                     uint16_t photometric, const std::vector<uint16_t>& samples,
+                     const std::vector<TiffTag>& overrides = {}) {
     if (width <= 0 || height <= 0 || samples.size() != size_t(width) * size_t(height) * size_t(samplesPerPixel))
         throw std::runtime_error("DNG sample count does not match its geometry: " + path.u8string());
     const std::string model = "RawLab synthetic quality";
@@ -488,6 +490,11 @@ inline void writeDng(const std::filesystem::path& path, int width, int height, i
     }
     tags.push_back(std::move(neutral));
     tags.push_back(shorts(50778, {21}));  // D65
+    for (const auto& tag : overrides) {
+        auto existing = std::find_if(tags.begin(), tags.end(), [&](const TiffTag& t) { return t.id == tag.id; });
+        if (existing != tags.end()) *existing = tag;
+        else tags.push_back(tag);
+    }
     std::sort(tags.begin(), tags.end(), [](const TiffTag& a, const TiffTag& b) { return a.id < b.id; });
 
     uint32_t cursor = uint32_t(8 + 2 + 12 * tags.size() + 4);
@@ -586,6 +593,40 @@ inline EttrPair ettrScene() {
             for (int c = 0; c < 3; ++c) pair.dim.balanced[i][c] = pair.bright.balanced[i][c] / 4;
         }
     return pair;
+}
+
+// Capture-sharpening edge (WP2): a 5-degree slanted edge from balanced 0.05 to 0.5, blurred by a Gaussian
+// optical PSF of std opticalSigma (pixels), 4x4 supersampled. The edge line passes through kEdgeCentre.
+inline constexpr double kEdgeAngleDeg = 5.0;
+inline constexpr std::array<double, 2> kEdgeCentre{192.3, 191.7};
+
+inline Scene slantedEdgeScene(const std::string& id, double opticalSigma) {
+    Scene scene = detail::blankScene(id, 384, 384);
+    const double angle = kEdgeAngleDeg * kPi / 180, nx = std::cos(angle), ny = -std::sin(angle);
+    for (int y = 0; y < scene.height; ++y)
+        for (int x = 0; x < scene.width; ++x) {
+            double v = 0;
+            for (int sy = 0; sy < 4; ++sy)
+                for (int sx = 0; sx < 4; ++sx) {
+                    const double d = (x + (sx + .5) / 4 - kEdgeCentre[0]) * nx + (y + (sy + .5) / 4 - kEdgeCentre[1]) * ny;
+                    v += .5 * std::erfc(-d / (opticalSigma * std::sqrt(2.0)));
+                }
+            v = .05 + .45 * v / 16;
+            scene.balanced[size_t(y) * size_t(scene.width) + size_t(x)] = {v, v, v};
+        }
+    detail::requireBelowBlend(scene);
+    return scene;
+}
+
+// Three neutral bands (balanced 0.05 / 0.18 / 0.5), 128 px wide, for flat-area noise checks.
+inline Scene flatBandsScene() {
+    Scene scene = detail::blankScene("flat_bands", 384, 384);
+    for (int y = 0; y < scene.height; ++y)
+        for (int x = 0; x < scene.width; ++x) {
+            const double v = x < 128 ? .05 : x < 256 ? .18 : .5;
+            scene.balanced[size_t(y) * size_t(scene.width) + size_t(x)] = {v, v, v};
+        }
+    return scene;
 }
 
 // Adds Poisson-Gaussian sensor noise (about 2% at raw 0.18, 0.4% read noise,

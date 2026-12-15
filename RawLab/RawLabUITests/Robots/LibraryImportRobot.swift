@@ -168,23 +168,35 @@ struct LibraryImportRobot {
         openFilesPickerFromEmptyOrMenu()
         let action = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "取消"])).firstMatch
         XCTAssertTrue(action.waitForExistence(timeout: 12), app.debugDescription)
-        let local = app.cells.matching(NSPredicate(
-            format: "identifier BEGINSWITH %@ AND (label CONTAINS[c] %@ OR label CONTAINS[c] %@)",
-            "DOC.sidebar.item.", "iPad", "iPhone"
-        )).firstMatch
-        if !local.waitForExistence(timeout: 5) {
-            let browse = app.buttons.matching(NSPredicate(format: "label IN %@", ["Browse", "浏览"])).firstMatch
-            if browse.exists && browse.isHittable { browse.tap() }
-        }
-        guard local.waitForExistence(timeout: 8) else {
-            cancelSystemPicker()
-            return false
-        }
-        local.tap()
         let downloads = app.cells.matching(NSPredicate(
             format: "identifier BEGINSWITH %@ OR label BEGINSWITH %@",
             "Downloads", "下载项"
         )).firstMatch
+        let local = app.cells.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND (label CONTAINS[c] %@ OR label CONTAINS[c] %@)",
+            "DOC.sidebar.item.", "iPad", "iPhone"
+        )).firstMatch
+        let location = app.buttons.matching(NSPredicate(
+            format: "label IN %@", ["On My iPad", "On My iPhone", "我的 iPad", "我的 iPhone"]
+        )).firstMatch
+        if !downloads.exists && !local.exists && !location.exists {
+            let browse = app.buttons.matching(NSPredicate(format: "label IN %@", ["Browse", "浏览"])).firstMatch
+            if browse.exists && browse.isHittable { browse.tap() }
+        }
+        let deadline = Date().addingTimeInterval(8)
+        while !downloads.exists && !local.exists && !location.exists && Date() < deadline {
+            usleep(100_000)
+        }
+        if !downloads.exists {
+            if local.exists {
+                local.tap()
+            } else if location.exists {
+                location.tap()
+            } else {
+                cancelSystemPicker()
+                return false
+            }
+        }
         guard downloads.waitForExistence(timeout: 8) else {
             cancelSystemPicker()
             return false

@@ -130,6 +130,7 @@ final class ViewportRenderEngine {
             basePreviewLens: vm.basePreviewLens,
             comparisonReferenceKey: vm.comparisonReferenceKey,
             rawWhiteBalance: vm.rawWhiteBalance,
+            rawSourceSupportsDetail: vm.rawSourceSupportsDetail,
             lensInfo: vm.lensInfo,
             sourceOrientation: vm.sourceOrientation
         )
@@ -469,7 +470,9 @@ final class ViewportRenderEngine {
         var neutral = RawSettings.default
         neutral.geometrySettings = referenceSettings.geometrySettings
         neutral.processing = referenceSettings.processing
+        neutral.rawDetail = referenceSettings.rawDetail
         neutral.x3fMode = referenceSettings.x3fMode
+        neutral.inputProfile = referenceSettings.inputProfile
         neutral.lensCorrection = referenceSettings.lensSettings
         return neutral
     }
@@ -1433,6 +1436,7 @@ final class ViewportRenderEngine {
                                     baseContentHeadroom: baseHeadroom
                                 ),
                                 processing: settings.processing,
+                                rawDetail: settings.rawDetail,
                                 proRAWDecodeVersion: settings.proRAWDecodeVersion,
                                 cancelled: cancelled
                             )
@@ -1460,6 +1464,7 @@ final class ViewportRenderEngine {
                                         baseContentHeadroom: refHeadroom
                                     ),
                                     processing: settings.processing,
+                                    rawDetail: settings.rawDetail,
                                     proRAWDecodeVersion: settings.proRAWDecodeVersion,
                                     cancelled: cancelled
                                 )

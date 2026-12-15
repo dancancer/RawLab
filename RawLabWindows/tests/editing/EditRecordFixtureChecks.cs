@@ -762,6 +762,28 @@ internal static class EditRecordFixtureChecks
         return hdr with { Geometry = geom };
     }
 
+    private static CameraInputProfileSettings? ParseInputProfile(JsonElement metadata)
+    {
+        if (!metadata.TryGetProperty("input_profile", out var obj) || obj.ValueKind != JsonValueKind.Object)
+            return null;
+        if (!obj.TryGetProperty("source", out var srcEl) || srcEl.ValueKind != JsonValueKind.String)
+            return null;
+        var source = srcEl.GetString() ?? "";
+        if (source != CameraInputProfileSources.DcpFile && source != CameraInputProfileSources.DngEmbedded)
+            return null;
+        return new CameraInputProfileSettings
+        {
+            Source = source,
+            Sha256 = obj.TryGetProperty("sha256", out var shaEl) && shaEl.ValueKind == JsonValueKind.String ? shaEl.GetString() : null,
+            DngProfileIndex = obj.TryGetProperty("dng_profile_index", out var idxEl) && idxEl.ValueKind == JsonValueKind.Number ? idxEl.GetInt32() : null,
+            ProfileName = obj.TryGetProperty("profile_name", out var nameEl) && nameEl.ValueKind == JsonValueKind.String ? nameEl.GetString() : null,
+            UniqueCameraModel = obj.TryGetProperty("unique_camera_model", out var modelEl) && modelEl.ValueKind == JsonValueKind.String ? modelEl.GetString() : null,
+            HueSatMap = !obj.TryGetProperty("hue_sat_map", out var hsmEl) || hsmEl.ValueKind != JsonValueKind.False,
+            LookTable = !obj.TryGetProperty("look_table", out var ltEl) || ltEl.ValueKind != JsonValueKind.False,
+            ToneCurve = obj.TryGetProperty("tone_curve", out var tcEl) && tcEl.ValueKind == JsonValueKind.True,
+        };
+    }
+
     private static ((AdjustmentSnapshot Settings, string? Look) Built, JsonElement Metadata) BuildSnapshot(JsonElement record)
     {
         var metadata = record.GetProperty("metadata");
@@ -777,7 +799,18 @@ internal static class EditRecordFixtureChecks
 
         var procVer = metadata.TryGetProperty("processing", out var procObj) && procObj.ValueKind == JsonValueKind.Object &&
                       procObj.TryGetProperty("version", out var procVerEl) ? procVerEl.GetInt32() : 1;
-        var processing = procVer == 1 ? ProcessingIdentity.Legacy : procVer == 2 ? ProcessingIdentity.C5 : ProcessingIdentity.Current;
+        var processing = procVer switch
+        {
+            1 => ProcessingIdentity.Legacy,
+            2 => ProcessingIdentity.C5,
+            3 => ProcessingIdentity.V3,
+            4 => ProcessingIdentity.V4,
+            _ => ProcessingIdentity.Current
+        };
+        bool? rawDetail = metadata.TryGetProperty("raw_detail", out var rdEl) &&
+            (rdEl.ValueKind == JsonValueKind.True || rdEl.ValueKind == JsonValueKind.False)
+            ? rdEl.GetBoolean() : null;
+        var inputProfile = ParseInputProfile(metadata);
         var x3fStr = metadata.TryGetProperty("x3f_mode", out var x3fEl) && x3fEl.ValueKind == JsonValueKind.String
             ? x3fEl.GetString() : "legacy";
         var x3fMode = x3fStr == "normal-v1" ? X3fMode.Normal : X3fMode.Legacy;
@@ -1016,6 +1049,8 @@ internal static class EditRecordFixtureChecks
         {
             SettingsVersion = AdjustmentSnapshot.CurrentSettingsVersion,
             Processing = processing,
+            RawDetail = rawDetail,
+            InputProfile = inputProfile,
             X3fMode = x3fMode,
             AIDenoiseEnabled = aiDenoise,
             AIDenoiseBlend = aiDenoiseBlend,
@@ -1135,6 +1170,29 @@ internal static class EditRecordFixtureChecks
             Expect(s.Processing.Family == proc.GetProperty("family").GetString(), "Processing.Family");
             Expect(s.Processing.Version == proc.GetProperty("version").GetInt32(), "Processing.Version");
             Expect(s.Processing.Quality == proc.GetProperty("quality").GetString(), "Processing.Quality");
+        }
+        if (metadata.TryGetProperty("raw_detail", out var rd) &&
+            (rd.ValueKind == JsonValueKind.True || rd.ValueKind == JsonValueKind.False))
+        {
+            var expRd = rd.GetBoolean();
+            Expect(s.EffectiveRawDetail == expRd, $"RawDetail(exp={expRd},got={s.EffectiveRawDetail})");
+        }
+        else if (metadata.TryGetProperty("processing", out var pv) && pv.ValueKind == JsonValueKind.Object &&
+                 pv.TryGetProperty("version", out var pvVer) && pvVer.GetInt32() == 4)
+        {
+            Expect(s.EffectiveRawDetail, "RawDetail default true on v4");
+        }
+        var expectedInputProfile = ParseInputProfile(metadata);
+        if (expectedInputProfile != null)
+        {
+            Expect(Equals(s.EffectiveInputProfile, expectedInputProfile),
+                $"EffectiveInputProfile(exp={expectedInputProfile},got={s.EffectiveInputProfile})");
+            Expect(Equals(s.InputProfile, expectedInputProfile),
+                $"InputProfile(exp={expectedInputProfile},got={s.InputProfile})");
+        }
+        else
+        {
+            Expect(s.EffectiveInputProfile == null, $"EffectiveInputProfile default null(got={s.EffectiveInputProfile})");
         }
         if (metadata.TryGetProperty("x3f_mode", out var x3f) && x3f.ValueKind == JsonValueKind.String)
             Expect((s.X3fMode == X3fMode.Legacy ? "legacy" : "normal-v1") == x3f.GetString(), "X3fMode");

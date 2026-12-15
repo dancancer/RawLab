@@ -23,6 +23,10 @@ if [ -n "$PYTHON_EXECUTABLE" ]; then
 fi
 test -n "$PYTHON_EXECUTABLE" || { echo "Python interpreter not found: ${PYTHON:-python3}" >&2; exit 2; }
 source "$ROOT/RawLabMac/release-config.sh"
+# 正式 Pro 构建把根公钥编进引擎；缺失时必须在任何依赖构建之前失败。
+if [ "${RAWLAB_RELEASE:-0}" = 1 ] && [ -n "${RAWLAB_ANALOG_DIR:-}" ] && [ -z "${RAWLAB_ANALOG_ROOT_PUBKEYS:-}" ]; then
+    echo "RAWLAB_ANALOG_ROOT_PUBKEYS is required for a Pro release build (root-a and root-b public keys)" >&2; exit 2
+fi
 BUILD="${RAWLAB_BUILD_DIR:-$ROOT/lutools/build-macos}"
 APP="${RAWLAB_APP_PATH:-$ROOT/build/RawLab Mac.app}"
 if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then
@@ -95,9 +99,13 @@ RAWLAB_ARCH="$ARCH" MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" PYTHON="$PYTHO
 pkg-config --exists "libraw_r >= $RAWLAB_LIBRAW_VERSION" 'rawlab-dng-sdk >= 1.7.1' 'opencv4 = 4.12.0' \
     'wavelib >= 1.0.0' 'lensfun >= 0.3.4' 'libtiff-4 >= 4.7.1'
 ANALOG_CMAKE_FLAGS=(-DRAWLAB_ANALOG_DIR="${RAWLAB_ANALOG_DIR:-}")
-ANALOG_LINK_FLAGS=()
+# Pro 构建每次都显式传正式/开发标志，不依赖 CMake 缓存里上次的值。
 if [ -n "${RAWLAB_ANALOG_DIR:-}" ]; then
-    ANALOG_LINK_FLAGS=("$BUILD/rawlab_analog/librawlab_analog.a")
+    if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then
+        ANALOG_CMAKE_FLAGS+=(-DRAWLAB_ANALOG_OFFICIAL_BUILD=ON "-DRAWLAB_ANALOG_ROOT_PUBKEYS=$RAWLAB_ANALOG_ROOT_PUBKEYS")
+    else
+        ANALOG_CMAKE_FLAGS+=(-DRAWLAB_ANALOG_OFFICIAL_BUILD=OFF -DRAWLAB_ANALOG_ROOT_PUBKEYS=)
+    fi
 fi
 cmake -S "$ROOT/lutools" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="$ARCH" -DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" -DSONY2FUJI_ENABLE_GPU=ON -DSONY2FUJI_ENABLE_CHROMA_DENOISE=ON -DSONY2FUJI_ENABLE_OPENMP=OFF -DSONY2FUJI_ENABLE_LENSFUN=ON -DSONY2FUJI_ENABLE_DNGSDK=ON -DBUILD_SHARED_LIB=OFF -DBUILD_TESTING=ON "-DPython3_EXECUTABLE=$PYTHON_EXECUTABLE" "${AI_CMAKE_FLAGS[@]}" "${ANALOG_CMAKE_FLAGS[@]}"
 cmake --build "$BUILD" -j "${JOBS:-$(sysctl -n hw.ncpu)}"
@@ -121,6 +129,7 @@ if [ "${#X3F_LINK_FLAGS[@]}" -gt 0 ]; then
 fi
 cp "$ROOT/LICENSE" "$APP/Contents/Resources/Licenses/RawLab-GPL-3.0.txt"
 cp "$ROOT/LICENSE-ALIYUN-RUM-EXCEPTION" "$APP/Contents/Resources/Licenses/RawLab-Aliyun-RUM-Exception.txt"
+cp "$ROOT/LICENSE-RAWLAB-ANALOG-EXCEPTION" "$APP/Contents/Resources/Licenses/RawLab-Analog-Exception.txt"
 cp "$ROOT/docs/reference/licensing.md" "$APP/Contents/Resources/Licenses/RawLab-Licensing.md"
 rm -rf "$APP/Contents/Resources/AI/DualDn" "$APP/Contents/Resources/Licenses/DualDn"
 if [ "${RAWLAB_DUALDN:-0}" = 1 ]; then
@@ -132,23 +141,43 @@ if [ "${RAWLAB_DUALDN:-0}" = 1 ]; then
         # 正式发布包只做构建期校验，不复制模型权重及模型许可文件；非发布构建按需随包复制供测试使用。
         if [ "${RAWLAB_RELEASE:-0}" != 1 ]; then
             mkdir -p "$APP/Contents/Resources/AI/DualDn"
-            for resource in manifest.json raw.onnx isp.onnx rgb.onnx DualDn-LICENSE.txt; do
-                cp "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
-            done
-            for resource in blind_rgb.onnx Restormer-LICENSE.txt; do
-                if [ -f "$RAWLAB_DUALDN_MODEL_DIR/$resource" ]; then
+            if grep -q '"rawlab-ai-denoise-v2"' "$RAWLAB_DUALDN_MODEL_DIR/manifest.json"; then
+                cp "$RAWLAB_DUALDN_MODEL_DIR/manifest.json" "$APP/Contents/Resources/AI/DualDn/"
+                for resource in Ansel-LICENSE.txt DualDn-LICENSE.txt NAFNet-LICENSE.txt; do
                     cp "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
+                    cp "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/Licenses/DualDn/"
+                done
+                for resource in ansel_coarse_bayer.onnx ansel_coarse_xtrans.onnx ansel_fine.onnx raw.onnx blind_rgb.onnx; do
+                    if [ -f "$RAWLAB_DUALDN_MODEL_DIR/$resource" ]; then
+                        cp "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
+                    fi
+                done
+                for resource in ansel_coarse_bayer.mlmodelc ansel_coarse_xtrans.mlmodelc ansel_fine.mlmodelc raw.mlmodelc blind_rgb.mlmodelc; do
+                    if [ -d "$RAWLAB_DUALDN_MODEL_DIR/$resource" ]; then
+                        cp -R "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
+                    fi
+                done
+                "$BUILD/dualdn_probe" --validate "$APP/Contents/Resources/AI/DualDn"
+                cp "$RAWLAB_DUALDN_MODEL_DIR/DualDn-LICENSE.txt" "$APP/Contents/Resources/Licenses/DualDn/LICENSE"
+            else
+                for resource in manifest.json raw.onnx isp.onnx rgb.onnx DualDn-LICENSE.txt; do
+                    cp "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
+                done
+                for resource in blind_rgb.onnx Restormer-LICENSE.txt; do
+                    if [ -f "$RAWLAB_DUALDN_MODEL_DIR/$resource" ]; then
+                        cp "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
+                    fi
+                done
+                for resource in raw.mlmodelc rgb.mlmodelc blind_rgb.mlmodelc; do
+                    if [ -d "$RAWLAB_DUALDN_MODEL_DIR/$resource" ]; then
+                        cp -R "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
+                    fi
+                done
+                "$BUILD/dualdn_probe" --validate "$APP/Contents/Resources/AI/DualDn"
+                cp "$RAWLAB_DUALDN_MODEL_DIR/DualDn-LICENSE.txt" "$APP/Contents/Resources/Licenses/DualDn/LICENSE"
+                if [ -f "$RAWLAB_DUALDN_MODEL_DIR/Restormer-LICENSE.txt" ]; then
+                    cp "$RAWLAB_DUALDN_MODEL_DIR/Restormer-LICENSE.txt" "$APP/Contents/Resources/Licenses/DualDn/"
                 fi
-            done
-            for resource in raw.mlmodelc rgb.mlmodelc blind_rgb.mlmodelc; do
-                if [ -d "$RAWLAB_DUALDN_MODEL_DIR/$resource" ]; then
-                    cp -R "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
-                fi
-            done
-            "$BUILD/dualdn_probe" --validate "$APP/Contents/Resources/AI/DualDn"
-            cp "$RAWLAB_DUALDN_MODEL_DIR/DualDn-LICENSE.txt" "$APP/Contents/Resources/Licenses/DualDn/LICENSE"
-            if [ -f "$RAWLAB_DUALDN_MODEL_DIR/Restormer-LICENSE.txt" ]; then
-                cp "$RAWLAB_DUALDN_MODEL_DIR/Restormer-LICENSE.txt" "$APP/Contents/Resources/Licenses/DualDn/"
             fi
         fi
     fi
@@ -175,6 +204,8 @@ cp "$CHROMA_PREFIX/share/licenses/rawlab-dng-sdk/"*.txt "$APP/Contents/Resources
 cp -R "$BUILD/licenses/libultrahdr" "$APP/Contents/Resources/Licenses/"
 cp -R "$BUILD/licenses/libjpeg-turbo" "$APP/Contents/Resources/Licenses/"
 cp -R "$BUILD/licenses/libspng" "$APP/Contents/Resources/Licenses/"
+mkdir -p "$APP/Contents/Resources/Licenses/pugixml"
+cp "$ROOT/lutools/third_party/pugixml/LICENSE.md" "$APP/Contents/Resources/Licenses/pugixml/LICENSE.md"
 SDK="$(rawlab_mac_sdk_path)"
 RAW_LIB="$(pkg-config --variable=libdir libraw_r)"
 SWIFTPM_FLAGS=(--package-path "$ROOT" --scratch-path "$BUILD/swiftpm" -c release --arch "$ARCH"
@@ -211,7 +242,7 @@ swiftc -O -whole-module-optimization -num-threads "${JOBS:-$(sysctl -n hw.ncpu)}
     -F "$(dirname "$SPARKLE_FRAMEWORK")" -framework Sparkle \
     -import-objc-header "$ROOT/lutools/include/sony2fuji/ffi/sony2fuji_hdr.h" \
     "${APP_SOURCES[@]}" "$ROOT"/Shared/*.swift "$ROOT"/Shared/Native/*.swift \
-    "$SWIFTPM_BIN/libRawLabNative.a" "$SWIFTPM_BIN/libRawLabInspectionNative.a" "$SWIFTPM_BIN/libRawLabNativeTypes.a" "$SWIFTPM_BIN/libRawLabKit.a" "$BUILD/libsony2fuji_core.a" "$BUILD/librawlab_cpu_executor.a" "$BUILD/highway/libhwy.a" ${ANALOG_LINK_FLAGS[@]+"${ANALOG_LINK_FLAGS[@]}"} ${AI_LINK_FLAGS[@]+"${AI_LINK_FLAGS[@]}"} ${X3F_LINK_FLAGS[@]+"${X3F_LINK_FLAGS[@]}"} \
+    "$SWIFTPM_BIN/libRawLabNative.a" "$SWIFTPM_BIN/libRawLabInspectionNative.a" "$SWIFTPM_BIN/libRawLabNativeTypes.a" "$SWIFTPM_BIN/libRawLabKit.a" "$BUILD/libsony2fuji_core.a" "$BUILD/librawlab_cpu_executor.a" "$BUILD/highway/libhwy.a" ${AI_LINK_FLAGS[@]+"${AI_LINK_FLAGS[@]}"} ${X3F_LINK_FLAGS[@]+"${X3F_LINK_FLAGS[@]}"} \
     "$BUILD/hdr-codec/lib/libuhdr.a" "$BUILD/raw-jpeg/install/lib/libjpeg.a" \
     $(pkg-config --libs libraw_r rawlab-dng-sdk opencv4 wavelib lensfun libtiff-4) -lc++ -lz -framework SwiftUI -framework AppKit -framework ImageIO -framework CoreImage -framework Metal -framework MetalKit \
     -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
@@ -288,6 +319,12 @@ done
 # Package dependencies from either Homebrew or the architecture-specific source build.
 # Refresh generated copies: existing files may belong to an older dependency build.
 rm -f "$APP/Contents/Frameworks/"*.dylib
+# Pro 引擎是独立动态库，主程序不链接它；必须在依赖扫描前放进包内。
+if [ -n "${RAWLAB_ANALOG_DIR:-}" ]; then
+    cp "$BUILD/rawlab_analog/librawlab_analog.dylib" "$APP/Contents/Frameworks/"
+    chmod u+w "$APP/Contents/Frameworks/librawlab_analog.dylib"
+    install_name_tool -id @rpath/librawlab_analog.dylib "$APP/Contents/Frameworks/librawlab_analog.dylib"
+fi
 embed_dependency() {
     local binary="$1"
     local dependency source name rpath
@@ -337,6 +374,10 @@ RAWLAB_RUM_EXPECTED="$([ -n "$RUM_LIB" ] && echo 1 || echo 0)" \
     RAWLAB_ARCH="$ARCH" \
     MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" bash "$ROOT/RawLabMac/tests/bundle.sh" "$APP"
 if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then
+    if [ -n "${RAWLAB_ANALOG_DIR:-}" ]; then
+        "$PYTHON_EXECUTABLE" "$ROOT/scripts/release/check_analog_engine.py" --expect official \
+            --roots "$RAWLAB_ANALOG_ROOT_PUBKEYS" "$APP/Contents/Frameworks/librawlab_analog.dylib"
+    fi
     # 正式发布包不得内置模型文件，且必须保留按需下载目录清单。
     if [ -e "$APP/Contents/Resources/AI/DualDn" ]; then
         echo "Release app must not contain bundled AI models: $APP/Contents/Resources/AI/DualDn" >&2; exit 2

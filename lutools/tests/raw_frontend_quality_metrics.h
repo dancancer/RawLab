@@ -316,4 +316,154 @@ inline NoiseScore noiseScore(const sony2fuji::ImageData& noisyDecode, const sony
             std::sqrt(blotchSum / (3.0 * n)) * 100};
 }
 
+struct EdgeScore {
+    double mtf50 = 0;          // cycles per pixel
+    double overshootPct = 0;   // of the step, bright side
+    double undershootPct = 0;  // of the step, dark side
+};
+
+// Slanted-edge sharpness on linear BT.709 luminance (the WP2 probe's wp2metrics.edge_metrics): edge-spread
+// function in 0.25 px bins within 16 px of the edge line (64 px margins), Hamming-windowed line-spread
+// function, DFT zero-padded to 4096 bins; MTF50 by linear interpolation.
+inline EdgeScore edgeScore(const sony2fuji::ImageData& image, double angleDeg, double cx, double cy) {
+    metrics_detail::requireUsable(image, "edge");
+    constexpr double pi = 3.14159265358979323846, step = .25;
+    constexpr int bins = 128;
+    const double angle = angleDeg * pi / 180, nx = std::cos(angle), ny = -std::sin(angle);
+    std::vector<double> sum(bins, 0), count(bins, 0);
+    for (int y = 65; y < image.height - 64; ++y)
+        for (int x = 65; x < image.width - 64; ++x) {
+            const double d = (x + .5 - cx) * nx + (y + .5 - cy) * ny;
+            if (std::abs(d) >= 16) continue;
+            const auto& p = image.pixels[size_t(y) * size_t(image.width) + size_t(x)];
+            const int bin = std::min(bins - 1, int(std::floor((d + 16) / step)));
+            sum[size_t(bin)] += kLumaWeights[0] * p.r + kLumaWeights[1] * p.g + kLumaWeights[2] * p.b;
+            count[size_t(bin)] += 1;
+        }
+    std::vector<double> esf(bins), centres(bins);
+    std::vector<int> filled;
+    for (int i = 0; i < bins; ++i) {
+        centres[size_t(i)] = -16 + step * (i + .5);
+        if (count[size_t(i)] > 0) {
+            esf[size_t(i)] = sum[size_t(i)] / count[size_t(i)];
+            filled.push_back(i);
+        }
+    }
+    if (filled.size() < 2) throw std::runtime_error("edge has no samples near the edge line");
+    for (int i = 0; i < bins; ++i) {
+        if (count[size_t(i)] > 0) continue;
+        const auto hi = std::lower_bound(filled.begin(), filled.end(), i);
+        if (hi == filled.begin()) esf[size_t(i)] = esf[size_t(*hi)];
+        else if (hi == filled.end()) esf[size_t(i)] = esf[size_t(filled.back())];
+        else {
+            const int a = *(hi - 1), b = *hi;
+            esf[size_t(i)] = esf[size_t(a)] + (esf[size_t(b)] - esf[size_t(a)]) * (i - a) / double(b - a);
+        }
+    }
+    double low = 0, high = 0, nLow = 0, nHigh = 0, peak = -1e300, trough = 1e300;
+    for (int i = 0; i < bins; ++i) {
+        const double c = centres[size_t(i)], v = esf[size_t(i)];
+        if (c > -12 && c < -6) { low += v; ++nLow; }
+        if (c > 6 && c < 12) { high += v; ++nHigh; }
+        if (c >= 0 && c <= 6) peak = std::max(peak, v);
+        if (c >= -6 && c <= 0) trough = std::min(trough, v);
+    }
+    low /= nLow;
+    high /= nHigh;
+    const double span = high - low;
+    if (!(span > 0)) throw std::runtime_error("edge has no contrast");
+    EdgeScore score;
+    score.overshootPct = (peak - high) / span * 100;
+    score.undershootPct = (low - trough) / span * 100;
+    std::vector<double> lsf(bins - 1);
+    for (int i = 0; i + 1 < bins; ++i)
+        lsf[size_t(i)] = (esf[size_t(i) + 1] - esf[size_t(i)]) * (.54 - .46 * std::cos(2 * pi * i / (bins - 2)));
+    auto mtf = [&](double frequency) {
+        double re = 0, im = 0;
+        for (size_t i = 0; i < lsf.size(); ++i) {
+            const double phase = -2 * pi * frequency * step * double(i);
+            re += lsf[i] * std::cos(phase);
+            im += lsf[i] * std::sin(phase);
+        }
+        return std::hypot(re, im);
+    };
+    const double dc = mtf(0), df = 1.0 / (4096 * step);
+    double previous = 1;
+    for (int k = 1; k * df <= 2; ++k) {
+        const double value = mtf(k * df) / dc;
+        if (value < .5) {
+            score.mtf50 = (k - 1) * df + (.5 - previous) * df / (value - previous);
+            return score;
+        }
+        previous = value;
+    }
+    throw std::runtime_error("edge MTF never falls below 0.5");
+}
+
+// Maze metric of the v4 dual-demosaic prototype (B2): axis anisotropy of the linear chroma residual on a
+// flat noisy patch. For c in {R-G, B-G}: r = c - G3(c); gx, gy central differences (reflect-101);
+// J = G1.5 of [gx^2, gx*gy, gy^2]; A_c = mean((Jxx - Jyy)^2) / mean(4 Jxy^2) over the patch interior
+// (8 px border); the result is (A_RG + A_BG) / 2. Isotropic noise gives about 0.6; AAHD's per-pixel
+// horizontal/vertical choice leaves axis-aligned chroma worms at about 3x VNG.
+inline double chromaAxisAnisotropy(const sony2fuji::ImageData& image, int x0, int y0, int width, int height) {
+    metrics_detail::requireUsable(image, "flat patch");
+    if (x0 < 0 || y0 < 0 || width <= 2 * kMetricBorder || height <= 2 * kMetricBorder || x0 + width > image.width ||
+        y0 + height > image.height)
+        throw std::runtime_error("flat patch outside the image");
+    double total = 0;
+    for (int channel : {0, 2}) {
+        metrics_detail::Plane c{width, height, std::vector<double>(size_t(width) * size_t(height))};
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x) {
+                const auto& p = image.pixels[size_t(y0 + y) * size_t(image.width) + size_t(x0 + x)];
+                c.values[size_t(y) * size_t(width) + size_t(x)] = double(channel == 0 ? p.r : p.b) - p.g;
+            }
+        const auto smooth = metrics_detail::gaussianBlur(c, 3.0);
+        for (size_t i = 0; i < c.values.size(); ++i) c.values[i] -= smooth.values[i];
+        metrics_detail::Plane xx{width, height, c.values}, yy = xx, xy = xx;
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x) {
+                const auto at = [&](int xi, int yi) {
+                    return c.values[size_t(metrics_detail::reflect101(yi, height)) * size_t(width) +
+                                    size_t(metrics_detail::reflect101(xi, width))];
+                };
+                const double gx = .5 * (at(x + 1, y) - at(x - 1, y)), gy = .5 * (at(x, y + 1) - at(x, y - 1));
+                const size_t i = size_t(y) * size_t(width) + size_t(x);
+                xx.values[i] = gx * gx;
+                yy.values[i] = gy * gy;
+                xy.values[i] = gx * gy;
+            }
+        const auto jxx = metrics_detail::gaussianBlur(xx, 1.5), jyy = metrics_detail::gaussianBlur(yy, 1.5),
+                   jxy = metrics_detail::gaussianBlur(xy, 1.5);
+        double diff = 0, cross = 0;
+        for (int y = kMetricBorder; y < height - kMetricBorder; ++y)
+            for (int x = kMetricBorder; x < width - kMetricBorder; ++x) {
+                const size_t i = size_t(y) * size_t(width) + size_t(x);
+                const double d = jxx.values[i] - jyy.values[i];
+                diff += d * d;
+                cross += 4 * jxy.values[i] * jxy.values[i];
+            }
+        if (!(cross > 0)) throw std::runtime_error("flat patch has no chroma noise");
+        total += diff / cross;
+    }
+    return total / 2;
+}
+
+// Standard deviation of linear BT.709 luminance in a rectangle.
+inline double lumaStd(const sony2fuji::ImageData& image, int x0, int y0, int width, int height) {
+    metrics_detail::requireUsable(image, "flat patch");
+    if (x0 < 0 || y0 < 0 || width < 2 || height < 2 || x0 + width > image.width || y0 + height > image.height)
+        throw std::runtime_error("flat patch outside the image");
+    double sum = 0, squares = 0;
+    for (int y = y0; y < y0 + height; ++y)
+        for (int x = x0; x < x0 + width; ++x) {
+            const auto& p = image.pixels[size_t(y) * size_t(image.width) + size_t(x)];
+            const double l = kLumaWeights[0] * p.r + kLumaWeights[1] * p.g + kLumaWeights[2] * p.b;
+            sum += l;
+            squares += l * l;
+        }
+    const double n = double(width) * height, mean = sum / n;
+    return std::sqrt(std::max(0.0, squares / n - mean * mean));
+}
+
 }  // namespace rawlab::quality

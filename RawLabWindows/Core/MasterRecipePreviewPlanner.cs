@@ -12,7 +12,9 @@ public sealed record MasterRecipePreviewKey(
     X3fMode X3fMode,
     double RawNoiseReduction,
     GeometrySettings Geometry,
-    LensSettings Lens);
+    LensSettings Lens,
+    bool RawDetail = true,
+    CameraInputProfileSettings? InputProfile = null);
 
 public static class MasterRecipePreviewPlanner
 {
@@ -32,15 +34,18 @@ public static class MasterRecipePreviewPlanner
             ? (settings.CameraWhiteBalance ? (double?)null : temperature)
             : (temperature != 6500.0 ? temperature : (double?)null);
 
+        var processing = ProcessingIdentity.Require(settings.Processing);
         return new MasterRecipePreviewKey(
             SourceId: sourceId,
             CustomTemperature: customTemperature,
             ExposureMode: isRaw ? settings.ExposureMode : 2,
-            Processing: ProcessingIdentity.Require(settings.Processing),
+            Processing: processing,
             X3fMode: isRaw ? settings.X3fMode : X3fMode.Legacy,
             RawNoiseReduction: 0.0,
             Geometry: settings.Geometry ?? new GeometrySettings(),
-            Lens: isRaw ? (settings.Lens ?? new LensSettings()) : new LensSettings());
+            Lens: isRaw ? (settings.Lens ?? new LensSettings()) : new LensSettings(),
+            RawDetail: isRaw && processing.Version == 4 ? (settings.RawDetail ?? true) : true,
+            InputProfile: isRaw && processing.Version == 4 ? settings.EffectiveInputProfile : null);
     }
 
     public static MasterRecipePreviewKey? MakeKey(string? sourceId, Adjustments settings, bool isRaw)
@@ -54,15 +59,18 @@ public static class MasterRecipePreviewPlanner
             ? (settings.CameraWhiteBalance ? (double?)null : temperature)
             : (temperature != 6500.0 ? temperature : (double?)null);
 
+        var processing = ProcessingIdentity.Require(settings.Processing);
         return new MasterRecipePreviewKey(
             SourceId: sourceId,
             CustomTemperature: customTemperature,
             ExposureMode: isRaw ? settings.ExposureMode : 2,
-            Processing: ProcessingIdentity.Require(settings.Processing),
+            Processing: processing,
             X3fMode: isRaw ? settings.X3fMode : X3fMode.Legacy,
             RawNoiseReduction: 0.0,
             Geometry: settings.Geometry,
-            Lens: isRaw ? settings.Lens : new LensSettings());
+            Lens: isRaw ? settings.Lens : new LensSettings(),
+            RawDetail: isRaw && processing.Version == 4 ? settings.RawDetail : true,
+            InputProfile: isRaw && processing.Version == 4 ? settings.InputProfile : null);
     }
 
     /// <summary>

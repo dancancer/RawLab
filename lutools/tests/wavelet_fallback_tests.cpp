@@ -18,9 +18,9 @@ bool gpuWaveletFilter(const float*, int, int, const WaveletFilterSettings&, floa
     return false;
 }
 bool gpuGuidedFilter(const float*, const float*, int, int, int, float, float*) { return false; }
-bool gpuPhotoEffects(ImageData&, const PhotoEffectsOptions&, const SubRectMap&) { return false; }
-bool gpuDetailFilter(ImageData&, float, float) { return false; }
-bool gpuFilmOptics(ImageData&, const FilmOpticsOptions&, const FilmOpticsField*, const SubRectMap&) { return false; }
+bool gpuPhotoEffects(ImageData&, const PhotoEffectsOptions&, const SubRectMap&, bool) { return false; }
+bool gpuDetailFilter(ImageData&, float, float, bool) { return false; }
+bool gpuFilmOptics(ImageData&, const FilmOpticsOptions&, const FilmOpticsField*, const SubRectMap&, bool) { return false; }
 bool eawGpuAvailable() { return false; }
 bool gpuEawAnalyze(const float*, int, int, const EawGpuModel&, const EawGpuPatch*, int,
                    const float[3], EawPatchSigmaFn, EawGpuAnalysis&) {

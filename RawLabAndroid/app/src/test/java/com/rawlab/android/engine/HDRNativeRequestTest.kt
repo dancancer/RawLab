@@ -139,7 +139,7 @@ class HDRNativeRequestTest {
         assertEquals(2, edits.getJSONObject("geometry").getInt("quarter_turns"))
     }
 
-    @Test fun cameraDevelopmentPreservesSourceProcessingVersionAcrossVersions1To3() {
+    @Test fun cameraDevelopmentPreservesSourceProcessingVersionAcrossVersions1To4AndRawDetail() {
         val camera = HDRCameraDevelopmentSettings(
             customWhiteBalance = true,
             temperature = 5600f,
@@ -149,21 +149,37 @@ class HDRNativeRequestTest {
             lensDistortion = true,
             lensProfile = "rf24",
         )
-        for (version in listOf(1, 2, 3)) {
+        for (version in listOf(1, 2, 3, 4)) {
             val standalone = JSONObject(camera.toCameraDevelopmentJson(processingVersion = version))
                 .getJSONObject("camera_development")
             assertEquals(version, standalone.getInt("processing_version"))
+            assertFalse(standalone.has("raw_detail"))
             assertEquals("temperature", standalone.getString("wb_mode"))
             assertEquals("sensor", standalone.getString("exposure_reference"))
             assertEquals("rf24", standalone.getString("lens_profile_id"))
+
+            val standaloneOff = JSONObject(camera.toCameraDevelopmentJson(processingVersion = version, rawDetail = false))
+                .getJSONObject("camera_development")
+            assertEquals(version, standaloneOff.getInt("processing_version"))
+            if (version == 4) {
+                assertEquals("off", standaloneOff.getString("raw_detail"))
+            } else {
+                assertFalse(standaloneOff.has("raw_detail"))
+            }
 
             val embedded = JSONObject(
                 HDRSettings().toHdrSessionStateJson(
                     camera = camera,
                     cameraProcessingVersion = version,
+                    cameraRawDetail = false,
                 ),
             ).getJSONObject("camera_development")
             assertEquals(version, embedded.getInt("processing_version"))
+            if (version == 4) {
+                assertEquals("off", embedded.getString("raw_detail"))
+            } else {
+                assertFalse(embedded.has("raw_detail"))
+            }
         }
     }
 }

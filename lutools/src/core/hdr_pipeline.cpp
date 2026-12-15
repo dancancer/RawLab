@@ -431,6 +431,8 @@ CameraRawProbeResult probeCameraRaw(const char* file, ProcessingVersion version)
     uint64_t sensorPixels = 0;
     cameraRawStatus(processor.inspectCameraHDR(file, result.width, result.height, sensorPixels));
     result.supportsNoiseReduction = processor.supportsNoiseReduction();
+    result.supportsCaptureSharpening = processor.supportsCameraHDRCaptureSharpening();
+    result.supportsDualDemosaic = processor.supportsDualDemosaicSource();
     return result;
 }
 
@@ -487,6 +489,9 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
     if (spec.useAi && raw.rawNoiseReduction != 0) {
         fail(kHdrReasonCameraAi, kHdrFieldCameraDevelopment, "FBDD and HDR AI cannot be combined");
     }
+    const bool v4FrontEnd = spec.processingVersion == ProcessingVersion::FrontEndV4;
+    raw.bayerDemosaic = v4FrontEnd ? BayerDemosaicMethod::DualAAHDVNG : BayerDemosaicMethod::Legacy;
+    raw.captureSharpening = v4FrontEnd && spec.rawDetail && !spec.useAi;
     raw.halfSize = useHalfSizePreview && raw.rawNoiseReduction == 0 && !spec.useAi;
 
     const auto filePath = std::filesystem::u8path(file);
@@ -513,7 +518,27 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
         // HDR AI holds the mosaic, sensor backup, and on-demand highlight-ROI reference.
         const uint64_t xTransSourceCopy = !raw.halfSize && !processor.supportsNoiseReduction()
             ? developedPixels * 8 : 0;
-        admitMemory(before.size + sensorPixels * 4 + developedPixels * (spec.useAi ? 30 : 24) + xTransSourceCopy);
+        // v4 双去马赛克在插值期间多存一份插值前图像（仅普通三色 Bayer 启用；X-Trans 走 xTransSourceCopy）。
+        const uint64_t dualDemosaicCopy = !raw.halfSize &&
+            raw.bayerDemosaic == BayerDemosaicMethod::DualAAHDVNG &&
+            processor.supportsDualDemosaicSource()
+            ? developedPixels * 8 : 0;
+        // v4 捕获锐化在去马赛克结束、释放双插值暂存之后，且在 output.pixels 分配之前运行；
+        // 按 capture_sharpening.cpp 的位图与条带缓冲区上限独立核算两阶段峰值。
+        uint64_t captureSharpeningBytes = 0;
+        if (raw.captureSharpening && !raw.halfSize && processor.supportsCameraHDRCaptureSharpening()) {
+            const uint64_t clipMaskBytes = ((uint64_t(width) + 7u) / 8u) * uint64_t(height);
+            constexpr uint64_t kCaptureHalo = 32u;
+            const int fitBand = int((40.0 * 1024.0 * 1024.0) / (20.0 * double(width))) - int(2u * kCaptureHalo);
+            const uint64_t bandRows = uint64_t(std::clamp(fitBand, 64, 256));
+            const uint64_t totalBandRows = std::min(uint64_t(height), bandRows + 2u * kCaptureHalo);
+            const uint64_t bandFloatPlanes = totalBandRows * uint64_t(width) * 20u + kCaptureHalo * uint64_t(width) * 4u;
+            const uint64_t dilatedGuardBytes = (totalBandRows + 6u) * uint64_t(width) * 4u;
+            captureSharpeningBytes = clipMaskBytes + bandFloatPlanes + dilatedGuardBytes;
+        }
+        const uint64_t demosaicPhasePeak = developedPixels * (spec.useAi ? 30 : 24) + xTransSourceCopy + dualDemosaicCopy;
+        const uint64_t sharpenPhasePeak = developedPixels * 12 + captureSharpeningBytes;
+        admitMemory(before.size + sensorPixels * 4 + std::max(demosaicPhasePeak, sharpenPhasePeak));
         cameraRawStatus(processor.unpackInspectedCameraHDR());
         if (raw.useTemperatureWhiteBalance && !profile) {
             float temperature = 0.0f;
@@ -712,7 +737,9 @@ RoiRenderOutput renderCameraRawROI(RoiSessionCache& cache, const char* file,
         entry.fileSize == stamp.size &&
         entry.modified == stamp.modified &&
         entry.hasDevelopment == devSpec.hasDevelopment &&
+        entry.processingVersion == devSpec.processingVersion &&
         entry.legacySonyCrop == devSpec.legacySonyCrop &&
+        entry.rawDetail == devSpec.rawDetail &&
         entry.whiteBalance == devSpec.whiteBalance &&
         entry.exposureReference == devSpec.exposureReference &&
         entry.temperature == devSpec.temperature &&
@@ -754,7 +781,9 @@ RoiRenderOutput renderCameraRawROI(RoiSessionCache& cache, const char* file,
         entry.fileSize = stamp.size;
         entry.modified = stamp.modified;
         entry.hasDevelopment = devSpec.hasDevelopment;
+        entry.processingVersion = devSpec.processingVersion;
         entry.legacySonyCrop = devSpec.legacySonyCrop;
+        entry.rawDetail = devSpec.rawDetail;
         entry.whiteBalance = devSpec.whiteBalance;
         entry.exposureReference = devSpec.exposureReference;
         entry.temperature = devSpec.temperature;

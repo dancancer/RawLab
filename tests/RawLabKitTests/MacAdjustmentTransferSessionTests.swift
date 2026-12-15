@@ -747,7 +747,7 @@ final class MacAdjustmentTransferSessionTests: XCTestCase {
         let initial = try store.readState(for: a)
         let quality = ProcessingMigrationQuality(rgbRMSE: 0.001, p99Error: 0.002, worstTileRMSE: 0.002, detailRMSE: 0.001, evaluations: 24)
         var migratedSettings = oldSettings
-        migratedSettings.processing = .current
+        migratedSettings.processing = .v3
         migratedSettings.highlights = 0.12
         let migrated = MacPhotoEditState(settings: migratedSettings, filmID: "saved-look")
         let accepted = try store.commitProcessingMigration(expected: initial, candidate: migrated, quality: quality)
@@ -764,7 +764,7 @@ final class MacAdjustmentTransferSessionTests: XCTestCase {
         )
 
         var neutralSettings = Adjustments()
-        neutralSettings.processing = .current
+        neutralSettings.processing = .v3
         let neutralCandidate = MacPhotoEditState(settings: neutralSettings, filmID: "")
         let resetOutcome = session.commitEdit(
             expected: try store.readState(for: a),
@@ -856,7 +856,7 @@ final class MacAdjustmentTransferSessionTests: XCTestCase {
         try store.save(brokenSub, state: state(0.1))
         let quality = ProcessingMigrationQuality(rgbRMSE: 0.001, p99Error: 0.002, worstTileRMSE: 0.002, detailRMSE: 0.001, evaluations: 24)
         var migrated = c5
-        migrated.processing = .current
+        migrated.processing = .v3
         _ = try store.commitProcessingMigration(
             expected: store.readState(for: healthyA),
             candidate: MacPhotoEditState(settings: migrated, filmID: "look-a"),

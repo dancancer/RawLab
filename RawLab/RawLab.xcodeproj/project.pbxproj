@@ -47,6 +47,11 @@
 		B84D06C6D98807B1702187D9 /* IOSAdjustmentTransferPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E7D6A79DDC0DBE91962D492 /* IOSAdjustmentTransferPresentation.swift */; };
 		EC14BD5D2B2BC66F70E833AC /* RawEditorViewModel+AdjustmentTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 224CEF0627771E199495F46F /* RawEditorViewModel+AdjustmentTransfer.swift */; };
 		D6F055FF2048FFEF4ED1FBFA /* RawEditorViewModel+AdjustmentHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DEF2D58795BEAC7AE14A5A5 /* RawEditorViewModel+AdjustmentHistory.swift */; };
+		C78300010000000000000001 /* RawEditorViewModel+Snapshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = C78300010000000000000011 /* RawEditorViewModel+Snapshots.swift */; };
+		C86000010000000000000001 /* RawEditorViewModel+InputProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = C86000010000000000000011 /* RawEditorViewModel+InputProfile.swift */; };
+		C86000020000000000000001 /* IOSCameraInputProfileControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = C86000020000000000000011 /* IOSCameraInputProfileControls.swift */; };
+		C78300010000000000000002 /* RawEditorViewModel+ReferenceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C78300010000000000000012 /* RawEditorViewModel+ReferenceView.swift */; };
+		C78300010000000000000003 /* IOSSnapshotSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C78300010000000000000013 /* IOSSnapshotSheet.swift */; };
 		AB2300000000000000000001 /* EditorResetTransaction.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB2300000000000000000002 /* EditorResetTransaction.swift */; };
 		AB2400000000000000000001 /* HDRResourceNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB2400000000000000000002 /* HDRResourceNotice.swift */; };
         A8D1A6000000000000000001 /* ErrorDiagnostics+iOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8D1A6000000000000000002; };
@@ -54,6 +59,8 @@
         D01800000000000000000001 /* ProcessorError.swift in Sources */ = {isa = PBXBuildFile; fileRef = D01800000000000000000011; };
         D12000000000000000000003 /* LUTCompatibilityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D12000000000000000000013; };
         D12000000000000000000004 /* LUTCompatibilityPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = D12000000000000000000014; };
+        A84500000000000000000001 /* IOSXmpLookImportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A84500000000000000000011 /* IOSXmpLookImportViews.swift */; };
+        A84500000000000000000002 /* IOSXmpPresetImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A84500000000000000000012 /* IOSXmpPresetImportView.swift */; };
         D12100000000000000000001 /* LookImportCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = D12100000000000000000011; };
 		D01200000000000000000201 /* catalog.json in Copy BundledLooks */ = {isa = PBXBuildFile; fileRef = D01200000000000000000101 /* catalog.json */; };
 		D01200000000000000000202 /* EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65.cube in Copy BundledLooks */ = {isa = PBXBuildFile; fileRef = D01200000000000000000102 /* EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65.cube */; };
@@ -265,12 +272,19 @@
         A02100000000000000000011 /* IOSAnalogDarkroomPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IOSAnalogDarkroomPanel.swift; path = "RawLab/UI/Panels/IOSAnalogDarkroomPanel.swift"; sourceTree = SOURCE_ROOT; };
 		D7CEB7450EE1B7A78EF0B590 /* IOSAdjustmentScopeEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSAdjustmentScopeEditor.swift"; path = "RawLab/UI/Editor/IOSAdjustmentScopeEditor.swift"; sourceTree = SOURCE_ROOT; };
 		8192A9B6A993925B76278A8E /* IOSAdjustmentPresetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSAdjustmentPresetView.swift"; path = "RawLab/UI/Editor/IOSAdjustmentPresetView.swift"; sourceTree = SOURCE_ROOT; };
+		A84500000000000000000011 /* IOSXmpLookImportViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSXmpLookImportViews.swift"; path = "RawLab/UI/Panels/IOSXmpLookImportViews.swift"; sourceTree = SOURCE_ROOT; };
+		A84500000000000000000012 /* IOSXmpPresetImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSXmpPresetImportView.swift"; path = "RawLab/UI/Editor/IOSXmpPresetImportView.swift"; sourceTree = SOURCE_ROOT; };
 		FFB7F58510C1A1C611BA4923 /* RawEditorViewModel+AdjustmentPresets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RawEditorViewModel+AdjustmentPresets.swift"; path = "RawLab/Core/ViewModel/RawEditorViewModel+AdjustmentPresets.swift"; sourceTree = SOURCE_ROOT; };
 		5A9CCDE92A83F42EA3761179 /* ContentView+AdjustmentTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ContentView+AdjustmentTransfer.swift"; path = "RawLab/UI/Editor/ContentView+AdjustmentTransfer.swift"; sourceTree = SOURCE_ROOT; };
 		4DCB040D1B1FA68911E790E9 /* IOSAdjustmentTransferView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSAdjustmentTransferView.swift"; path = "RawLab/UI/Editor/IOSAdjustmentTransferView.swift"; sourceTree = SOURCE_ROOT; };
 		1E7D6A79DDC0DBE91962D492 /* IOSAdjustmentTransferPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSAdjustmentTransferPresentation.swift"; path = "RawLab/UI/Editor/IOSAdjustmentTransferPresentation.swift"; sourceTree = SOURCE_ROOT; };
 		224CEF0627771E199495F46F /* RawEditorViewModel+AdjustmentTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RawEditorViewModel+AdjustmentTransfer.swift"; path = "RawLab/Core/ViewModel/RawEditorViewModel+AdjustmentTransfer.swift"; sourceTree = SOURCE_ROOT; };
 		3DEF2D58795BEAC7AE14A5A5 /* RawEditorViewModel+AdjustmentHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RawEditorViewModel+AdjustmentHistory.swift"; path = "RawLab/Core/ViewModel/RawEditorViewModel+AdjustmentHistory.swift"; sourceTree = SOURCE_ROOT; };
+		C78300010000000000000011 /* RawEditorViewModel+Snapshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RawEditorViewModel+Snapshots.swift"; path = "RawLab/Core/ViewModel/RawEditorViewModel+Snapshots.swift"; sourceTree = SOURCE_ROOT; };
+		C86000010000000000000011 /* RawEditorViewModel+InputProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RawEditorViewModel+InputProfile.swift"; path = "RawLab/Core/ViewModel/RawEditorViewModel+InputProfile.swift"; sourceTree = SOURCE_ROOT; };
+		C86000020000000000000011 /* IOSCameraInputProfileControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSCameraInputProfileControls.swift"; path = "RawLab/UI/Controls/IOSCameraInputProfileControls.swift"; sourceTree = SOURCE_ROOT; };
+		C78300010000000000000012 /* RawEditorViewModel+ReferenceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RawEditorViewModel+ReferenceView.swift"; path = "RawLab/Core/ViewModel/RawEditorViewModel+ReferenceView.swift"; sourceTree = SOURCE_ROOT; };
+		C78300010000000000000013 /* IOSSnapshotSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSSnapshotSheet.swift"; path = "RawLab/UI/Editor/IOSSnapshotSheet.swift"; sourceTree = SOURCE_ROOT; };
 		AB2300000000000000000002 /* EditorResetTransaction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorResetTransaction.swift; sourceTree = "<group>"; };
 		AB2400000000000000000002 /* HDRResourceNotice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HDRResourceNotice.swift; sourceTree = "<group>"; };
         A8D1A6000000000000000002 /* ErrorDiagnostics+iOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/Core/Persistence/ErrorDiagnostics+iOS.swift"; sourceTree = SOURCE_ROOT; };
@@ -806,6 +820,9 @@
 			children = (
 				224CEF0627771E199495F46F /* RawEditorViewModel+AdjustmentTransfer.swift */,
 				3DEF2D58795BEAC7AE14A5A5 /* RawEditorViewModel+AdjustmentHistory.swift */,
+				C78300010000000000000011 /* RawEditorViewModel+Snapshots.swift */,
+				C86000010000000000000011 /* RawEditorViewModel+InputProfile.swift */,
+				C78300010000000000000012 /* RawEditorViewModel+ReferenceView.swift */,
 				8CA9FA3A0CD1617F35B39A4E /* RawEditorViewModel+ProcessingMigration.swift */,
 				AB2300000000000000000002 /* EditorResetTransaction.swift */,
 				AB2400000000000000000002 /* HDRResourceNotice.swift */,
@@ -830,6 +847,8 @@
 				F40000020000000000000007 /* IOSSpotHealWorkspaceView.swift */,
 				D7CEB7450EE1B7A78EF0B590 /* IOSAdjustmentScopeEditor.swift */,
 				8192A9B6A993925B76278A8E /* IOSAdjustmentPresetView.swift */,
+				A84500000000000000000012 /* IOSXmpPresetImportView.swift */,
+				C78300010000000000000013 /* IOSSnapshotSheet.swift */,
 				FFB7F58510C1A1C611BA4923 /* RawEditorViewModel+AdjustmentPresets.swift */,
 				B718CF4786F3528D5CFB92E8 /* ContentView+RecentPhotos.swift */,
 				BC5C34A8A7921C28815B456C /* RecentPhotosView.swift */,
@@ -928,6 +947,7 @@
 				W34U00000000000000000016 /* BatchWorkflowSmokeTests.swift */,
 				W34U00000000000000000017 /* HdrAndX3fSmokeTests.swift */,
 				AB5989AB770A48B8B6F7B0B0 /* IOSLUTCompatibilityView.swift */,
+				A84500000000000000000011 /* IOSXmpLookImportViews.swift */,
 				82401F63082E43C6B11A2D97 /* IOSLUTLibrarySelection.swift */,
 				2F6D48C6086EC660301E288B,
 				0DAA7689F37A5648D3C8F238,
@@ -967,6 +987,7 @@
 				D00200000000000000000012,
 				AB1200000000000000000011,
 				D00300000000000000000012,
+				C86000020000000000000011 /* IOSCameraInputProfileControls.swift */,
 			);
 			name = Controls;
 			sourceTree = "<group>";
@@ -1387,6 +1408,11 @@
                 B020A0000000000000000001 /* IOSQuickPresetView.swift in Sources */,
 				EC14BD5D2B2BC66F70E833AC /* RawEditorViewModel+AdjustmentTransfer.swift in Sources */,
 				D6F055FF2048FFEF4ED1FBFA /* RawEditorViewModel+AdjustmentHistory.swift in Sources */,
+				C78300010000000000000001 /* RawEditorViewModel+Snapshots.swift in Sources */,
+				C86000010000000000000001 /* RawEditorViewModel+InputProfile.swift in Sources */,
+				C86000020000000000000001 /* IOSCameraInputProfileControls.swift in Sources */,
+				C78300010000000000000002 /* RawEditorViewModel+ReferenceView.swift in Sources */,
+				C78300010000000000000003 /* IOSSnapshotSheet.swift in Sources */,
 				9171D9624EE7BCB6F01BAA38 /* IOSAdjustmentScopeEditor.swift in Sources */,
 				909DE06A520C0C51F1C0B936 /* IOSAdjustmentPresetView.swift in Sources */,
 				14F0A7B0ADEC409D4F0A11F0 /* RawEditorViewModel+AdjustmentPresets.swift in Sources */,
@@ -1460,6 +1486,8 @@
 				474AC2ED2640F238B875DFBA,
 				025457773222452EB536902E /* IOSLUTLibrarySelection.swift in Sources */,
 				4E29D1D654E1483A83C94DE9 /* IOSLUTCompatibilityView.swift in Sources */,
+				A84500000000000000000001 /* IOSXmpLookImportViews.swift in Sources */,
+				A84500000000000000000002 /* IOSXmpPresetImportView.swift in Sources */,
 				54CCF4B9CD4492224FC36730,
 				0B1A0382CA7A4764A8AD3A12,
 				C012C0000000000000000001,
@@ -1533,7 +1561,7 @@
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
-				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
 				CLANG_CXX_LIBRARY = "libc++";
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
@@ -1650,7 +1678,7 @@
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
-				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
 				CLANG_CXX_LIBRARY = "libc++";
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;

@@ -32,6 +32,11 @@ bool isDngFileOutput(const RenderParams& params) {
            params.outputFormat == RenderOutputFormat::DNG;
 }
 
+bool isTiffFileOutput(const RenderParams& params) {
+    return params.outputTarget == RenderOutputTarget::File &&
+           params.outputFormat == RenderOutputFormat::TIFF;
+}
+
 bool exceedsOutputTargetCap(const RenderParams& params, uint32_t width, uint32_t height) {
     if (exceedsOutputPixelCap(width, height)) {
         return true;
@@ -42,6 +47,9 @@ bool exceedsOutputTargetCap(const RenderParams& params, uint32_t width, uint32_t
     // Rendered DNG uses a Classic TIFF container (<= 2^32 - 1 bytes) storing 16-bit 3-channel
     // strips, strip offset/byte-count tables, 64 KiB metadata reservation, and neutral XMP.
     if (isDngFileOutput(params) && exceedsRenderedDngCapacity(width, height)) {
+        return true;
+    }
+    if (isTiffFileOutput(params) && exceedsClassicTiffLimit(width, height)) {
         return true;
     }
     if (params.outputTarget == RenderOutputTarget::Buffer ||
@@ -209,14 +217,24 @@ RenderStatus validateRenderParams(const RenderParams& params, bool hasOutputBuff
 }
 
 RenderStatus validateRenderOutputFormat(const RenderParams& params) {
+    if (!validTiffCompression(params.tiffCompression) ||
+        !validExportColorSpace(params.exportColorSpace)) {
+        return RenderStatus::InvalidArgument;
+    }
     if (params.outputFormat == RenderOutputFormat::DNG &&
+        params.exportColorSpace != ExportColorSpace::sRGB) {
+        return RenderStatus::Unsupported;
+    }
+    if ((params.outputFormat == RenderOutputFormat::DNG ||
+         params.outputFormat == RenderOutputFormat::TIFF) &&
         params.intent != RenderIntent::Final) {
         return RenderStatus::Unsupported;
     }
     if (params.outputTarget == RenderOutputTarget::File) {
         if (params.outputFormat == RenderOutputFormat::JPEG ||
             params.outputFormat == RenderOutputFormat::PNG ||
-            params.outputFormat == RenderOutputFormat::DNG) {
+            params.outputFormat == RenderOutputFormat::DNG ||
+            params.outputFormat == RenderOutputFormat::TIFF) {
             return RenderStatus::Ok;
         }
         return RenderStatus::Unsupported;

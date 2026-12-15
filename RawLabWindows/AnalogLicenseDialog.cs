@@ -135,9 +135,15 @@ public sealed class AnalogLicenseDialog : Window
         }
         else
         {
-            ShowFeedback(Loc.Format("授权验证失败：{0}", string.IsNullOrWhiteSpace(status.Reason) ? "invalid_token" : status.Reason), isError: true);
+            ShowFeedback(ActivationFailureMessage(status.Reason), isError: true);
         }
     }
+
+    // 凭据库存不下授权码时单独说明原因；其他原因码照旧附在通用提示后。
+    internal static string ActivationFailureMessage(string? reason) =>
+        reason == AnalogBridge.CredentialStoreUnavailableReason
+            ? Loc.Text("无法在本机安全保存授权码，请稍后重试。")
+            : Loc.Format("授权验证失败：{0}", string.IsNullOrWhiteSpace(reason) ? "invalid_token" : reason);
 
     private void ClearClicked(object sender, RoutedEventArgs e)
     {

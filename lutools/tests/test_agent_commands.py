@@ -1,6 +1,7 @@
 """Agent CLI contract tests; all outputs live in a temporary directory."""
 import argparse
 import errno
+import hashlib
 import itertools
 import json
 import os
@@ -21,7 +22,9 @@ ERROR_CODES = {
 }
 COMMANDS = {
     "capabilities", "validate_recipe", "info", "preview", "export",
-    "analyze", "print_transfer", "save_preset", "sync_photo_edit",
+    "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
+    "save_preset", "sync_photo_edit",
+    "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
 }
 
 
@@ -119,13 +122,15 @@ class AgentCommands(unittest.TestCase):
         else:
             expected_gpu_backend, expected_gpu_force = "cpu", "unsupported"
         expected = {
-            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22],
+            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23, 24, 25],
             "commands": [
                 "capabilities", "validate_recipe", "info", "preview", "export",
-                "analyze", "print_transfer", "save_preset", "sync_photo_edit",
+                "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
+                "save_preset", "sync_photo_edit",
+                "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
             ],
             "input_types": (["raw", "raster"] if sys.platform in ("darwin", "win32") else ["raw"])+(["hdr_raster"] if hdr else [])+(["proraw"] if proraw else []),
-            "output_formats": ["jpeg", "png", "dng"]+(["hdr_jpeg"] if hdr else []),
+            "output_formats": ["jpeg", "png", "dng", "tiff"]+(["hdr_jpeg"] if hdr else []),
             "exposure_modes": ["scene", "preview", "sensor"],
             "geometry_operations": ["crop", "quarter_turns", "flip_horizontal", "flip_vertical", "straighten", "perspective"],
         }
@@ -159,6 +164,18 @@ class AgentCommands(unittest.TestCase):
                 self.assertIs(type(x3f["normal_available"]), bool)
                 self.assertEqual(x3f["recipe_min_version"], 7)
                 self.assertEqual(x3f["modes"], ["legacy", "normal-v1"])
+                self.assertEqual(result["result"]["raw_detail"], {
+                    "recipe_min_version": 23, "processing_version": 4, "modes": ["on", "off"], "default": "on"})
+                self.assertEqual(result["result"]["tiff_export"], {
+                    "recipe_min_version": 24, "bits_per_component": 16,
+                    "compressions": ["deflate", "lzw"],
+                    "color_spaces": ["srgb", "display_p3", "adobe_rgb", "prophoto_rgb"]})
+                self.assertEqual(result["result"]["export_color_spaces"],
+                                 ["srgb", "display_p3", "adobe_rgb", "prophoto_rgb"])
+                self.assertEqual(result["result"]["camera_input_profile"], {
+                    "recipe_min_version": 25, "processing_version": 4,
+                    "sources": ["dcp_file", "dng_embedded"],
+                    "options": ["hue_sat_map", "look_table", "tone_curve"]})
                 features = result["result"]["optional_features"]
                 self.assertEqual(result["result"]["tone_controls"], {
                     "version": 1, "recipe_min_version": 5, "range": [-1, 1],
@@ -384,26 +401,29 @@ class AgentCommands(unittest.TestCase):
                     saved = self.envelope(self.run_cli("--save-preset", "--request", request, "--json"), "save_preset")
                     self.assertEqual(saved["result"]["action"], "created")
 
-    def test_print_transfer_reports_unreleased_processing_version_like_the_c_abi(self):
-        # Transfers carry processing versions 1-3 until clients switch to v4. The C ABI answers
-        # v4 with SONY2FUJI_STATUS_UNSUPPORTED and reason unsupported_version; the CLI must too.
+    def test_print_transfer_carries_processing_version_4_and_refuses_5(self):
+        # Clients create processing v4 since WP1c, so transfers carry 1-4 through the same C ABI entry.
+        # A v5 recipe never reaches the transfer: the recipe itself is refused.
         self.document = {
-            "schema_version": 5,
+            "schema_version": 23,
             "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
             "input": {"path": "missing.ARW"},
             "edits": {"exposure": {"mode": "scene"}},
+            "raw_detail": "off",
             "output": {"path": "edited.jpg", "format": "jpeg"},
         }
         self.write_recipe()
-        refused = self.envelope(self.run_cli("--recipe", self.recipe, "--print-transfer", "--json"),
-                                "print_transfer", "unsupported")
-        self.assertEqual(refused["error"]["status"], 2)
-        self.assertTrue(refused["error"]["message"].startswith("unsupported_version: "), refused["error"]["message"])
-        self.document["processing"]["version"] = 3
-        self.write_recipe()
         transfer = self.envelope(self.run_cli("--recipe", self.recipe, "--print-transfer", "--json"),
                                  "print_transfer")["result"]
-        self.assertEqual(transfer["source"]["processing_version"], 3)
+        self.assertEqual(transfer["source"]["processing_version"], 4)
+        self.assertNotIn("raw_detail", json.dumps(transfer))
+        self.document["processing"]["version"] = 5
+        del self.document["raw_detail"]
+        self.document["schema_version"] = 5
+        self.write_recipe()
+        refused = self.envelope(self.run_cli("--recipe", self.recipe, "--print-transfer", "--json"),
+                                "print_transfer", "invalid_recipe")
+        self.assertIn("processing", refused["error"]["message"])
 
     def test_hdr_oversized_long_edge_is_an_argument_error(self):
         capabilities = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]
@@ -1199,6 +1219,445 @@ class AgentCommands(unittest.TestCase):
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
+
+    def test_snapshots_cli_roundtrip_and_error_mapping(self):
+        data_dir = self.root / "snapshots-data"
+        photo_key = str((self.root / "sample.ARW").resolve())
+
+        def run_snap(flag, payload, *, use_json=True, expect_error=None):
+            req_path = self.root / f"snap_{flag.lstrip('-')}_{id(payload)}.json"
+            req_path.write_text(json.dumps(payload), encoding="utf-8")
+            args = [flag, "--request", req_path]
+            if use_json:
+                args.append("--json")
+            proc = self.run_cli(*args)
+            if use_json:
+                cmd = flag.lstrip("-").replace("-", "_")
+                return self.envelope(proc, cmd, error=expect_error)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return json.loads(proc.stdout)
+
+        # 1. Create SDR snapshot (processing v4 + rawDetail=false + dormant hdr stripped) & HDR snapshot with same name
+        sdr_created = run_snap("--snapshots-create", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "photo_key": photo_key,
+            "rendition": "sdr",
+            "name": "  Warm Film\u00a0",
+            "schema_version": 23,
+            "payload": {
+                "filmID": "builtin:classic_chrome",
+                "masterRecipeID": None,
+                "settings": {
+                    "settingsVersion": 2,
+                    "processing": {"family": "rawlab", "quality": "standard", "version": 4},
+                    "rawDetail": False,
+                    "exposure": 0.45,
+                    "hdr": {"mode": "sdr", "exposure_ev": -0.5},
+                },
+            },
+        })["result"]
+        sdr_id = sdr_created["snapshot_id"]
+        self.assertEqual(sdr_created["name"], "Warm Film")
+        self.assertEqual(sdr_created["rendition"], "sdr")
+        self.assertEqual(sdr_created["payload"]["settings"]["processing"]["version"], 4)
+        self.assertFalse(sdr_created["payload"]["settings"]["rawDetail"])
+        self.assertNotIn("hdr", sdr_created["payload"]["settings"])
+        self.assertTrue((data_dir / "Edits" / "edits.db").is_file())
+        self.assertTrue((data_dir / "Edits" / ".edits.notify").is_file())
+
+        hdr_created = run_snap("--snapshots-create", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "photo_key": photo_key,
+            "rendition": "hdr",
+            "name": "Warm Film",
+            "schema_version": 23,
+            "payload": {
+                "filmID": "builtin:velvia",
+                "masterRecipeID": None,
+                "settings": {
+                    "settingsVersion": 2,
+                    "processing": {"family": "rawlab", "quality": "standard", "version": 4},
+                    "hdr": {"mode": "hdr", "hdr_processing_version": 10, "exposure_ev": 0.75},
+                },
+            },
+        })["result"]
+        hdr_id = hdr_created["snapshot_id"]
+        self.assertNotEqual(hdr_id, sdr_id)
+        self.assertEqual(hdr_created["rendition"], "hdr")
+
+        # Duplicate active name in same (photo_key, rendition) -> invalid_argument (status 1)
+        dup_err = run_snap("--snapshots-create", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "photo_key": photo_key,
+            "rendition": "sdr",
+            "name": "Warm Film",
+            "payload": {"settings": {"settingsVersion": 2, "exposure": 0.1}},
+        }, expect_error="invalid_argument")
+        self.assertEqual(dup_err["error"]["status"], 1)
+
+        # 2. List SDR, HDR, and all renditions
+        listed_sdr = run_snap("--snapshots-list", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "photo_key": photo_key,
+            "rendition": "sdr",
+        })["result"]
+        self.assertEqual(listed_sdr["rendition"], "sdr")
+        self.assertEqual([s["snapshot_id"] for s in listed_sdr["snapshots"]], [sdr_id])
+        self.assertEqual(listed_sdr["quarantined"], [])
+
+        listed_all = run_snap("--snapshots-list", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "photo_key": photo_key,
+            "rendition": "",
+        })["result"]
+        self.assertIsNone(listed_all["rendition"])
+        self.assertEqual({s["snapshot_id"] for s in listed_all["snapshots"]}, {sdr_id, hdr_id})
+
+        # 3. Get existing & missing UUID
+        got = run_snap("--snapshots-get", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "snapshot_id": sdr_id,
+        })["result"]
+        self.assertTrue(got["found"])
+        self.assertEqual(got["snapshot"]["snapshot_id"], sdr_id)
+
+        not_found = run_snap("--snapshots-get", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "snapshot_id": "00000000-0000-4000-8000-000000000099",
+        })["result"]
+        self.assertFalse(not_found["found"])
+        self.assertIsNone(not_found["snapshot"])
+
+        # 4. Rename SDR snapshot (direct output without --json also adheres to protocol_version=1)
+        renamed = run_snap("--snapshots-rename", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "snapshot_id": sdr_id,
+            "name": "Cool  Film",
+        }, use_json=False)
+        self.assertEqual(renamed["protocol_version"], 1)
+        self.assertEqual(renamed["name"], "Cool  Film")
+
+        # 5. Delete SDR snapshot & verify HDR untouched
+        deleted = run_snap("--snapshots-delete", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "snapshot_id": sdr_id,
+        })["result"]
+        self.assertTrue(deleted["deleted"])
+        self.assertEqual(deleted["snapshot_id"], sdr_id)
+
+        listed_hdr_after = run_snap("--snapshots-list", {
+            "data_dir": str(data_dir),
+            "platform": "macos",
+            "photo_key": photo_key,
+            "rendition": "hdr",
+        })["result"]
+        self.assertEqual([s["snapshot_id"] for s in listed_hdr_after["snapshots"]], [hdr_id])
+
+        # 6. CLI error handling: missing --request & missing file & combined store commands
+        bad_arg = self.run_cli("--snapshots-list", "--json")
+        self.assertEqual(bad_arg.returncode, 1)
+        self.envelope(bad_arg, "snapshots_list", "invalid_argument")
+
+        missing_req = self.run_cli("--snapshots-get", "--request", self.root / "missing-snap.json", "--json")
+        self.assertEqual(missing_req.returncode, 3)
+        self.envelope(missing_req, "snapshots_get", "io_error")
+
+        combo = self.run_cli("--snapshots-list", "--snapshots-get", "--json")
+        self.assertEqual(combo.returncode, 1)
+        self.envelope(combo, error="invalid_argument")
+
+        # 7. Strict JSON parser rejects duplicate keys at nested depth, NaN/Inf, and NUL bytes
+        for raw_bad in (
+            '{"data_dir":' + json.dumps(str(data_dir))
+            + ',"photo_key":' + json.dumps(photo_key)
+            + ',"rendition":"sdr","name":"DupKey","payload":{"settings":{"settingsVersion":2,"exposure":0.1,"exposure":0.2}}}',
+            '{"data_dir":' + json.dumps(str(data_dir))
+            + ',"photo_key":' + json.dumps(photo_key)
+            + ',"rendition":"sdr","name":"NanKey","payload":{"settings":{"settingsVersion":2,"exposure":NaN}}}',
+            '{"data_dir":' + json.dumps(str(data_dir))
+            + ',"photo_key":' + json.dumps(photo_key)
+            + ',"rendition":"sdr","name":"NulKey","payload":{"settings":{"settingsVersion":2}}}\x00',
+        ):
+            bad_req = self.root / f"bad_strict_{abs(hash(raw_bad))}.json"
+            bad_req.write_bytes(raw_bad.encode("utf-8"))
+            bad_proc = self.run_cli("--snapshots-create", "--request", bad_req, "--json")
+            self.assertEqual(bad_proc.returncode, 1)
+            bad_env = self.envelope(bad_proc, "snapshots_create", "invalid_argument")
+            self.assertEqual(bad_env["error"]["status"], 1)
+
+    def test_import_xmp_cli_inspect_save_preset_and_look_export(self):
+        with tempfile.TemporaryDirectory(prefix="rawlab-cli-xmp-") as tmpdir:
+            root = pathlib.Path(tmpdir).resolve()
+            xmp = root / "warm.xmp"
+            xmp.write_text(
+                '<x:xmpmeta xmlns:x="adobe:ns:meta/">\n'
+                ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
+                '  <rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"\n'
+                '    crs:PresetType="Normal" crs:ProcessVersion="15.4" crs:Name="CLI Warm"\n'
+                '    crs:Exposure2012="+0.5" crs:Highlights2012="-40" crs:WhiteBalance="As Shot"/>\n'
+                ' </rdf:RDF>\n'
+                '</x:xmpmeta>\n',
+                encoding="utf-8",
+            )
+            insp = self.envelope(self.run_cli("--import-xmp", xmp, "--json"), "import_xmp")["result"]
+            self.assertEqual(insp["kind"], "parametric_preset")
+            self.assertFalse(insp["sidecar_written"])
+            self.assertFalse(insp["preset_payload"]["source"]["is_raw"])
+            self.assertEqual(insp["preset_payload"]["source"]["processing_version"], 3)
+            self.assertAlmostEqual(insp["preset_payload"]["values"]["light.highlights"], 0.4, places=6)
+
+            data_dir = root / "appdata"
+            saved = self.envelope(
+                self.run_cli("--import-xmp", xmp, "--save-preset", "--data-dir", data_dir, "--name", "CLI Saved", "--json"),
+                "import_xmp",
+            )["result"]
+            self.assertEqual(saved["saved_preset"]["action"], "created")
+            self.assertEqual(saved["saved_preset"]["name"], "CLI Saved")
+            self.assertTrue((data_dir / "Presets" / "presets.json").is_file())
+
+            # Passing --output-look on a parametric-only XMP fails cleanly with canonical error code
+            bad_look = self.run_cli("--import-xmp", xmp, "--output-look", root / "out.cube", "--json")
+            self.assertNotEqual(bad_look.returncode, 0)
+            bad_look_env = self.envelope(bad_look, "import_xmp", "unsupported")
+            self.assertIn("[not_enhanced_profile]", bad_look_env["error"]["message"])
+            self.assertFalse((root / "out.cube").exists())
+
+            # Malformed XML fails with canonical "invalid_argument" envelope code (subcode in message)
+            malformed = root / "malformed.xmp"
+            malformed.write_text("<x:xmpmeta><broken", encoding="utf-8")
+            bad_xml = self.run_cli("--import-xmp", malformed, "--json")
+            self.assertNotEqual(bad_xml.returncode, 0)
+            bad_xml_env = self.envelope(bad_xml, "import_xmp", "invalid_argument")
+            self.assertIn("[unterminated_tag]", bad_xml_env["error"]["message"])
+
+    @staticmethod
+    def _read_tiff_compression(path):
+        data = path.read_bytes()
+        magic = data[:4]
+        endian = "<" if magic == b"II*\x00" else ">"
+        if magic not in (b"II*\x00", b"MM\x00*"):
+            raise AssertionError(f"Invalid TIFF header: {magic!r}")
+        (ifd_offset,) = struct.unpack(endian + "I", data[4:8])
+        (entry_count,) = struct.unpack(endian + "H", data[ifd_offset:ifd_offset + 2])
+        for idx in range(entry_count):
+            off = ifd_offset + 2 + idx * 12
+            tag, typ, count, val_raw = struct.unpack(endian + "HHI4s", data[off:off + 12])
+            if tag == 259:
+                return struct.unpack(endian + "H", val_raw[:2])[0]
+        raise AssertionError("TIFF Compression tag (259) missing from IFD0")
+
+    def test_v24_tiff_export_and_4a_admission(self):
+        fixture = pathlib.Path(__file__).parent / "fixtures/bayer-demosaic.dng"
+        with tempfile.TemporaryDirectory(prefix="rawlab-cli-tiff-") as tmp:
+            root = pathlib.Path(tmp)
+            for compression, alias, expected_tag in (("deflate", "tiff", 8), ("lzw", "tif", 5)):
+                out_path = root / f"out_{compression}.tif"
+                self.document = {
+                    "schema_version": 24,
+                    "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+                    "input": {"path": str(fixture), "type": "raw"},
+                    "edits": {"exposure": {"mode": "scene", "ev": 0.0}},
+                    "output": {
+                        "path": str(out_path),
+                        "format": alias,
+                        "tiff_compression": compression,
+                        "color_space": "srgb",
+                        "size": {"mode": "limit_long_edge", "long_edge": 16},
+                    },
+                }
+                self.write_recipe()
+                exported = self.envelope(self.run_cli("--recipe", self.recipe, "--json"), "export")["result"]
+                self.assertEqual(exported["format"], "tiff")
+                self.assertTrue(out_path.is_file())
+                self.assertEqual(self._read_tiff_compression(out_path), expected_tag)
+
+            # Classic CLI flags --format tiff/tif and --tiff-compression deflate/lzw + usage help.
+            help_res = self.run_cli("--help")
+            self.assertIn(help_res.returncode, (0, 1))
+            self.assertIn("--format", help_res.stdout)
+            self.assertIn("--tiff-compression", help_res.stdout)
+
+            cli_lzw = root / "cli_lzw.tif"
+            cli_res = self.run_cli(
+                fixture, "-o", cli_lzw, "--no-lut",
+                "--format", "tiff", "--tiff-compression", "lzw",
+            )
+            self.assertEqual(cli_res.returncode, 0, cli_res.stderr)
+            self.assertEqual(self._read_tiff_compression(cli_lzw), 5)
+
+            cli_def = root / "cli_deflate.tif"
+            cli_def_res = self.run_cli(
+                fixture, "-o", cli_def, "--no-lut",
+                "--format", "tif", "--tiff-compression", "deflate",
+            )
+            self.assertEqual(cli_def_res.returncode, 0, cli_def_res.stderr)
+            self.assertEqual(self._read_tiff_compression(cli_def), 8)
+
+            # 4B wide-gamut export: valid wide color_spaces validate and export; DNG + non-sRGB fails.
+            for wide_cs in ("display_p3", "adobe_rgb", "prophoto_rgb"):
+                self.document["output"]["format"] = "tiff"
+                self.document["output"]["color_space"] = wide_cs
+                wide_out = root / f"wide_{wide_cs}.tif"
+                self.document["output"]["path"] = str(wide_out)
+                self.write_recipe()
+                val = self.envelope(self.run_cli("--recipe", self.recipe, "--print-recipe", "--json"),
+                                    "validate_recipe")["result"]
+                self.assertEqual(val["output"]["color_space"], wide_cs)
+                exp = self.envelope(self.run_cli("--recipe", self.recipe, "--json"), "export")["result"]
+                self.assertEqual(exp["format"], "tiff")
+                self.assertTrue(wide_out.is_file())
+
+                cli_wide = root / f"cli_{wide_cs}.png"
+                cli_wres = self.run_cli(
+                    fixture, "-o", cli_wide, "--no-lut", "--color-space", wide_cs,
+                )
+                self.assertEqual(cli_wres.returncode, 0, cli_wres.stderr)
+                self.assertTrue(cli_wide.is_file())
+
+            self.document["output"]["format"] = "dng"
+            self.document["output"]["color_space"] = "display_p3"
+            self.document["output"]["path"] = str(root / "bad.dng")
+            self.write_recipe()
+            self.envelope(self.run_cli("--recipe", self.recipe, "--print-recipe", "--json"),
+                          "validate_recipe", "invalid_recipe")
+
+    @staticmethod
+    def _build_synthetic_dcp(camera_model: str, profile_name: str) -> bytes:
+        # Minimal valid little-endian DCP (magic 0x4352): UniqueCameraModel (50708),
+        # ColorMatrix1 (50721), CalibrationIlluminant1 (50778), ProfileName (50936).
+        cm1 = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        cm1_bytes = b"".join(struct.pack("<ii", int(round(v * 10000)), 10000) for v in cm1)
+        cam_bytes = camera_model.encode("utf-8") + b"\x00"
+        name_bytes = profile_name.encode("utf-8") + b"\x00"
+        entries = [
+            (50708, 2, len(cam_bytes), cam_bytes),      # UniqueCameraModel (ASCII)
+            (50721, 10, 9, cm1_bytes),                  # ColorMatrix1 (SRATIONAL x9)
+            (50778, 3, 1, struct.pack("<H", 21)),       # CalibrationIlluminant1 = D65 (SHORT)
+            (50936, 2, len(name_bytes), name_bytes),    # ProfileName (ASCII)
+        ]
+        entries.sort(key=lambda item: item[0])
+        header_size = 8
+        ifd_size = 2 + len(entries) * 12 + 4
+        data_offset = header_size + ifd_size
+        ifd = bytearray(struct.pack("<H", len(entries)))
+        extra = bytearray()
+        for tag, typ, count, raw in entries:
+            if len(raw) <= 4:
+                val = raw + b"\x00" * (4 - len(raw))
+                ifd.extend(struct.pack("<HHI", tag, typ, count) + val)
+            else:
+                ifd.extend(struct.pack("<HHII", tag, typ, count, data_offset + len(extra)))
+                extra.extend(raw)
+                if len(extra) % 2:
+                    extra.append(0)
+        ifd.extend(struct.pack("<I", 0))
+        return b"II" + struct.pack("<HI", 0x4352, header_size) + bytes(ifd) + bytes(extra)
+
+    def test_v25_camera_input_profile_commands_and_recipe(self):
+        fixture = pathlib.Path(__file__).resolve().parent / "fixtures" / "bayer-demosaic.dng"
+        self.assertTrue(fixture.is_file(), f"Missing Bayer DNG fixture: {fixture}")
+
+        # Discover exact UniqueCameraModel from --list-dng-profiles on the fixture.
+        listed = self.envelope(self.run_cli("--list-dng-profiles", fixture, "--json"), "list_dng_profiles")["result"]
+        self.assertIsInstance(listed["profiles"], list)
+        self.assertGreaterEqual(len(listed["profiles"]), 1)
+        unique_model = listed["profiles"][0]["unique_camera_model"] or "RawLab synthetic Bayer"
+
+        dcp_dir = self.root / "profiles"
+        dcp_dir.mkdir(parents=True, exist_ok=True)
+        dcp_good = dcp_dir / "good.dcp"
+        dcp_good_bytes = self._build_synthetic_dcp(unique_model, "CLI Test Profile")
+        dcp_good.write_bytes(dcp_good_bytes)
+        dcp_good_sha = hashlib.sha256(dcp_good_bytes).hexdigest()
+
+        dcp_other = dcp_dir / "other.dcp"
+        dcp_other.write_bytes(self._build_synthetic_dcp("Other Camera X", "Other Profile"))
+
+        dcp_bad = dcp_dir / "broken.dcp"
+        dcp_bad.write_bytes(b"not a valid dcp")
+
+        # 1. --probe-input-profile standalone + with matching/mismatched RAW + malformed DCP
+        probed = self.envelope(self.run_cli("--probe-input-profile", dcp_good, "--json"), "probe_input_profile")["result"]
+        self.assertEqual(probed["error_code"], 0)
+        self.assertEqual(probed["sha256"], dcp_good_sha)
+        self.assertEqual(probed["profile_name"], "CLI Test Profile")
+        self.assertEqual(probed["calibration_count"], 1)
+        self.assertEqual(probed["illuminant_1"], 21)
+
+        probed_match = self.envelope(
+            self.run_cli("--probe-input-profile", dcp_good, "--input", fixture, "--json"),
+            "probe_input_profile",
+        )["result"]
+        self.assertTrue(probed_match["matches_raw"])
+        self.assertEqual(probed_match["raw_error_code"], 0)
+
+        probed_mismatch = self.envelope(
+            self.run_cli("--probe-input-profile", dcp_other, "--input", fixture, "--json"),
+            "probe_input_profile",
+        )["result"]
+        self.assertFalse(probed_mismatch["matches_raw"])
+        self.assertNotEqual(probed_mismatch["raw_error_code"], 0)
+
+        self.envelope(self.run_cli("--probe-input-profile", dcp_bad, "--json"),
+                      "probe_input_profile", "unsupported")
+
+        # 2. --list-dng-profiles on DNG and non-DNG
+        listed = self.envelope(self.run_cli("--list-dng-profiles", fixture, "--json"), "list_dng_profiles")["result"]
+        self.assertIsInstance(listed["profiles"], list)
+        self.assertGreaterEqual(len(listed["profiles"]), 1)
+
+        non_dng = self.root / "not_a_dng.bin"
+        non_dng.write_bytes(b"plain bytes")
+        listed_non_dng = self.envelope(
+            self.run_cli("--list-dng-profiles", non_dng, "--json"), "list_dng_profiles"
+        )["result"]
+        self.assertEqual(listed_non_dng["profiles"], [])
+
+        # 3. Schema v25 recipe validation, relative .dcp path resolution during export, and overwrite protection
+        out_png = self.root / "v25_out.png"
+        self.document = {
+            "schema_version": 25,
+            "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+            "input": {"path": str(fixture), "type": "raw"},
+            "edits": {
+                "exposure": {"mode": "scene", "ev": 0.0},
+                "input_profile": {
+                    "source": "dcp_file",
+                    "path": "profiles/good.dcp",
+                    "sha256": dcp_good_sha,
+                    "profile_name": "CLI Test Profile",
+                    "hue_sat_map": True,
+                    "look_table": True,
+                    "tone_curve": False,
+                },
+            },
+            "output": {"path": str(out_png), "format": "png"},
+        }
+        self.write_recipe()
+        validated = self.envelope(
+            self.run_cli("--recipe", self.recipe, "--print-recipe", "--json"), "validate_recipe"
+        )["result"]
+        self.assertEqual(validated["schema_version"], 25)
+        self.assertEqual(validated["edits"]["input_profile"]["source"], "dcp_file")
+        self.assertEqual(validated["edits"]["input_profile"]["sha256"], dcp_good_sha)
+
+        exported = self.envelope(self.run_cli("--recipe", self.recipe, "--json"), "export")["result"]
+        self.assertEqual(exported["format"], "png")
+        self.assertTrue(out_png.is_file())
+
+        # Overwrite protection: output path cannot overwrite the referenced .dcp file
+        self.document["output"]["path"] = "profiles/good.dcp"
+        self.write_recipe()
+        self.envelope(self.run_cli("--recipe", self.recipe, "--json"), "export", "invalid_argument")
 
 
 if __name__ == "__main__":

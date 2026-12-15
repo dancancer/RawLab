@@ -1,4 +1,5 @@
 import RawLabKit
+import RawLabNativeTypes
 import Foundation
 import CoreImage
 import ImageIO
@@ -154,6 +155,50 @@ import ImageIO
             try cameraFinal.exportSDR(to: cameraSDR, format: SONY2FUJI_OUTPUT_JPEG)
             require((try? HDRSourceInfo.probe(cameraHDR)) != nil && (try? HDRSourceInfo.probe(cameraSDR)) == nil,
                     "camera RAW exports used the wrong JPEG rendition")
+
+            let cameraInfoV4 = try HDRSourceInfo.probeCameraRAW(camera, processing: SONY2FUJI_PROCESSING_FRONTEND_V4)!
+            require(cameraInfoV4.isCameraRAW && cameraInfoV4.supportsBayerDevelopment &&
+                    cameraInfoV4.supportsRawDetail && cameraInfoV4.supportsDualDemosaic &&
+                    cameraInfoV4.cameraProcessingVersion == SONY2FUJI_PROCESSING_FRONTEND_V4,
+                    "camera RAW v4 probe did not report v4 version and capture-sharpening/dual-demosaic capabilities")
+            let cameraV4On = try HDRImage.decode(camera, info: cameraInfoV4, intent: SONY2FUJI_INTENT_FINAL, rawDetail: true)
+            let cameraV4Off = try HDRImage.decode(camera, info: cameraInfoV4, intent: SONY2FUJI_INTENT_FINAL, rawDetail: false)
+            func maxAbsHDRDiff(_ lhs: HDRImage, _ rhs: HDRImage) -> Float {
+                lhs.withPair { a in
+                    rhs.withPair { b in
+                        let count = min(Int(a.pointee.hdr.size_bytes), Int(b.pointee.hdr.size_bytes)) / MemoryLayout<Float>.size
+                        let pa = a.pointee.hdr.data.assumingMemoryBound(to: Float.self)
+                        let pb = b.pointee.hdr.data.assumingMemoryBound(to: Float.self)
+                        var peak: Float = 0
+                        for i in 0..<count {
+                            let d = abs(pa[i] - pb[i])
+                            if d > peak { peak = d }
+                        }
+                        return peak
+                    }
+                }
+            }
+            require(maxAbsHDRDiff(cameraV4On, cameraV4Off) > 1e-4,
+                    "Camera RAW HDR v4 FINAL rawDetail=on must differ from rawDetail=off")
+            require(maxAbsHDRDiff(cameraV4On, cameraFinal) > 1e-4,
+                    "Camera RAW HDR v4 FINAL must differ from v3 FINAL")
+
+            // Real-core RFB1 wire verification for HDR camera_development v4+off and atomic v4+off -> v3 patch
+            let rfbChannel = RFB1SessionChannelState()
+            let camDev = HDRCameraDevelopmentSettings()
+            let snapV4Off = try RFB1Snapshot.hdr(HDRSettings(), inputType: "raw", camera: camDev,
+                                                 cameraProcessingVersion: 4, cameraRawDetail: false)
+            let snapV3 = try RFB1Snapshot.hdr(HDRSettings(), inputType: "raw", camera: camDev,
+                                              cameraProcessingVersion: 3, cameraRawDetail: false)
+            let stV4Off = rfbChannel.apply(snapV4Off) { ptr, count in
+                sony2fuji_apply_params_binary(session!, ptr, count)
+            }
+            require(stV4Off == SONY2FUJI_STATUS_OK, "real core rejected Swift HDR RFB1 v4+rawDetail=off snapshot")
+            let stV3Patch = rfbChannel.apply(snapV3) { ptr, count in
+                sony2fuji_apply_params_binary(session!, ptr, count)
+            }
+            require(stV3Patch == SONY2FUJI_STATUS_OK, "real core rejected Swift HDR RFB1 atomic v4+off -> v3 patch")
+            print("PASS Camera RAW HDR v4 probe, FINAL rawDetail diff, and real-core RFB1 v4+off -> v3 patch")
             cache.clear()
             do { try preview.exportJPEG(to:directory.appendingPathComponent("proxy.jpg")); fatalError("preview exported as FINAL") }
             catch let error as HDRNativeError { require(error.reason==UInt32(SONY2FUJI_HDR_REASON_PREVIEW_SOURCE),"wrong proxy diagnostic") }

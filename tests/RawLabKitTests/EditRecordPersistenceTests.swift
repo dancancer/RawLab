@@ -1043,6 +1043,42 @@ final class EditRecordPersistenceTests: XCTestCase {
                         "RAW .sensor state differs from default .preview")
     }
 
+    // 存储层广播的已编辑版本表要跟随 App 启动时写入的 Analog 开关：没有引擎时只含 Analog 的记录不算已编辑。
+    func testEditedRevisionBroadcastFollowsAnalogAvailability() throws {
+        let original = MacEditPersistence.analogAvailable
+        defer { MacEditPersistence.analogAvailable = original }
+        var settings = Adjustments()
+        var diffusion = OpticalDiffusionSettings(); diffusion.enabled = true; diffusion.intensity = 1.25
+        settings.opticalDiffusionSettings = diffusion
+        let analogOnly = MacPhotoEditState(settings: settings, filmID: "")
+
+        for available in [false, true] {
+            MacEditPersistence.analogAvailable = available
+            let dir = temporaryRoot.appendingPathComponent("analog-availability-\(available)", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let photo = try makeTempFile(named: "analog-only-\(available).ARW")
+            let path = try OriginalFileIdentity(photo).path
+            let store = try MacEditPersistence(directory: dir)
+
+            var broadcast: [String: String]?
+            let token = NotificationCenter.default.addObserver(
+                forName: MacEditPersistence.didChangeRecordsNotification, object: nil, queue: nil
+            ) { note in
+                guard note.userInfo?[MacEditPersistence.directoryPathUserInfoKey] as? String == store.canonicalDirectoryPath else { return }
+                broadcast = note.userInfo?[MacEditPersistence.editedRevisionsUserInfoKey] as? [String: String]
+            }
+            defer { NotificationCenter.default.removeObserver(token) }
+
+            try store.save(photo, state: analogOnly)
+            let revisions = try XCTUnwrap(broadcast, "save must broadcast the edited revisions (analogAvailable=\(available))")
+            if available {
+                XCTAssertNotNil(revisions[path], "Analog-only record counts as edited when the engine is registered")
+            } else {
+                XCTAssertNil(revisions[path], "Analog-only record must not count as edited without the engine")
+            }
+        }
+    }
+
     func testScanPathsReferencingFilmsReportsCorruptRecordsAndUnreadableRegistryWithoutDeletion() throws {
         let dir = temporaryRoot.appendingPathComponent("film-scan-diagnostics", isDirectory: true)
         let diagDir = temporaryRoot.appendingPathComponent("error-diag", isDirectory: true)

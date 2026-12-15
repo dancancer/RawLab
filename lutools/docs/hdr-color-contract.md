@@ -265,6 +265,31 @@ requesting custom temperature without a profile returns `CAMERA_DEVELOPMENT` on
 the camera-development field. A supplied D65 profile uses its own ColorMatrix
 without requiring the source camera's white-balance calibration to be valid.
 
+### Camera RAW processing version 4
+
+Camera RAW HDR development honours the RAW processing version (`1..4`):
+
+- Versions 1–3 keep LibRaw's default Bayer demosaic (`Legacy` AHD) and disable
+  capture sharpening, preserving byte-identical output for existing HDR edits.
+  Versions 1–2 retain the legacy Sony crop; versions 3–4 use the full active area.
+- Version 4 enables the same front-end improvements as SDR version 4 on full-size
+  decodes (`FINAL`, `renderCameraRawROI`, and full-size FBDD decodes): noise-blended
+  dual Bayer demosaic (`DualAAHDVNG`) for ordinary three-color Bayer sensors and
+  capture sharpening (`raw_detail`, on by default) for ordinary Bayer and X-Trans
+  sensors. Half-size `PREVIEW` decodes remain unsharpened half-size proxies to keep
+  interactive preview latency and memory bounded.
+- When HDR camera AI (`use_ai`) is active, capture sharpening is skipped (the AI
+  output is the detail stage), while `DualAAHDVNG` still applies to the AI Bayer
+  mosaic and highlight-protection ROI reference.
+- Fixed D65 camera profiles (`hdrCameraProfile`) participate in version 4 dual
+  demosaic and capture sharpening using the profile's `balancedToSrgb` matrix.
+- `sony2fuji_hdr_camera_source_info_v1.capabilities` reports additive source flags
+  at probe time without unpacking pixels: `SONY2FUJI_HDR_CAMERA_SOURCE_BAYER` (`1`),
+  `SONY2FUJI_HDR_CAMERA_SOURCE_CAPTURE_SHARPENING` (`2`), and
+  `SONY2FUJI_HDR_CAMERA_SOURCE_DUAL_DEMOSAIC` (`4`).
+- `processing_version` and `raw_detail` participate in `renderCameraRawROI`'s source
+  cache key so switching v3↔v4 or toggling `raw_detail` never hits a stale cache.
+
 ### Fixed D65 camera profiles
 
 `sony2fuji_hdr_camera_development_v2` adds a UTF-8 profile path and a

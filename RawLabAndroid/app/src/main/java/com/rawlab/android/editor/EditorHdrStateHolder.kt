@@ -154,7 +154,13 @@ internal class EditorHdrStateHolder(
             mutable.value = current.copy(error = strings.text(R.string.hdr_unsupported))
             return
         }
-        if (enabled && photo.isCameraRawHDR) preflightHDRCamera(photo, current, candidate) else session.actions.edit(candidate, false, false)
+        if (enabled && photo.isCameraRawHDR) {
+            session.actions.onHdrModeChanged()
+            preflightHDRCamera(photo, current, candidate)
+        } else {
+            session.actions.onHdrModeChanged()
+            session.actions.edit(candidate, false, false)
+        }
     }
 
     fun applyHDRCameraDevelopment(development: HDRCameraDevelopmentSettings) {

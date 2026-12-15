@@ -315,6 +315,11 @@ RenderStatus Pipeline::setAiDenoiseBlend(float strength) noexcept {
     return RenderStatus::Ok;
 }
 
+uint8_t Pipeline::aiDenoiseMode() const noexcept {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    return state_ ? state_->aiDenoiseMode : 0;
+}
+
 RenderStatus Pipeline::applyParams(const char* recipeJson) {
     if (!recipeJson || !*recipeJson) return RenderStatus::InvalidArgument;
     try {
@@ -339,6 +344,7 @@ RenderStatus Pipeline::applyParams(const CanonicalSdrRecipe& recipe) {
     state.schemaVersion = recipe.schemaVersion;
     state.processingVersion = recipe.processingVersion;
     state.x3fMode = recipe.x3fMode;
+    state.rawDetail = recipe.rawDetail;
     state.inputPath = recipe.inputPath;
     state.rasterInput = recipe.rasterInput;
     state.outputPath = recipe.outputPath;
@@ -383,19 +389,28 @@ RenderStatus Pipeline::applyParams(const CanonicalSdrRecipe& recipe) {
     state.defringe = recipe.defringe;
     state.hasAiDenoiseBlend = recipe.hasAiDenoiseBlend;
     state.aiDenoiseBlend = recipe.aiDenoiseBlend;
+    state.hasAiDenoiseMode = recipe.hasAiDenoiseMode;
+    state.aiDenoiseMode = recipe.aiDenoiseMode;
     state.masterRecipe = recipe.masterRecipe;
     state.outputFormat = recipe.outputFormat;
     state.jpegQuality = recipe.jpegQuality;
+    state.tiffCompression = recipe.tiffCompression;
+    state.exportColorSpace = recipe.exportColorSpace;
     state.outputLongEdge = recipe.outputLongEdge;
     state.outputSharpening = recipe.outputSharpening;
     state.geometry = recipe.geometry;
     state.localMasks = recipe.localMasks;
     state.spotHeal = recipe.spotHeal;
+    state.inputProfile = recipe.inputProfile;
     return applyEditState(state, /*preserveUnsetAiBlend=*/true);
 }
 
 RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool preserveUnsetAiBlend) {
     try {
+        if (!validTiffCompression(state.tiffCompression) ||
+            !validExportColorSpace(state.exportColorSpace)) {
+            return RenderStatus::InvalidArgument;
+        }
         ValidatedSdrEditState validated;
         if (!state.validateSdr(validated)) {
             return RenderStatus::InvalidArgument;
@@ -421,6 +436,8 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         }
         state_->processingVersion = state.processingVersion;
         state_->x3fMode = state.x3fMode;
+        state_->rawDetail = state.rawDetail;
+        state_->inputProfile = state.inputProfile;
         fieldCaches_->x3fError.clear();
         fieldCaches_->unsupportedReason = UnsupportedReason::None;
         fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;
@@ -451,7 +468,10 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         if (!preserveUnsetAiBlend || state.hasAiDenoiseBlend) {
             state_->aiDenoiseBlend = state.aiDenoiseBlend;
         }
+        state_->aiDenoiseMode = state.aiDenoiseMode;
         state_->outputSharpening = state.outputSharpening;
+        state_->tiffCompression = state.tiffCompression;
+        state_->exportColorSpace = state.exportColorSpace;
         if (state.rasterInput && state.whiteBalanceMode == RenderWhiteBalanceMode::Relative) {
             state_->rasterRelativeWbActive = true;
             state_->rasterRelativeTemp = state.temperatureKelvin;
@@ -469,6 +489,7 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         state_->committedEditState.geometry = validated.geometry;
         state_->committedEditState.wavelet = validated.wavelet;
         state_->committedEditState.aiDenoiseBlend = state_->aiDenoiseBlend;
+        state_->committedEditState.aiDenoiseMode = state_->aiDenoiseMode;
         if (state_->committedEditState.whiteBalanceMode == RenderWhiteBalanceMode::Camera) {
             state_->committedEditState.temperatureKelvin = 6500.0f;
             state_->committedEditState.tint = 0.0f;
@@ -575,6 +596,10 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
         }
 
         auto checkSdrSupport = [](const CanonicalEditState& s, ValidatedSdrEditState& validated, LensCorrectionOptions& lens) -> RenderStatus {
+            if (!validTiffCompression(s.tiffCompression) ||
+                !validExportColorSpace(s.exportColorSpace)) {
+                return RenderStatus::InvalidArgument;
+            }
             if (!s.validateSdr(validated)) {
                 return RenderStatus::InvalidArgument;
             }
@@ -624,6 +649,8 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
         }
         state_->processingVersion = candidate.processingVersion;
         state_->x3fMode = candidate.x3fMode;
+        state_->rawDetail = candidate.rawDetail;
+        state_->inputProfile = candidate.inputProfile;
         fieldCaches_->x3fError.clear();
         fieldCaches_->unsupportedReason = UnsupportedReason::None;
         fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;
@@ -652,7 +679,10 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
         state_->curveApplyToLuminosity = candidate.curveApplyToLuminosity;
         state_->parametricCurve = candidate.parametricCurve;
         state_->aiDenoiseBlend = candidate.aiDenoiseBlend;
+        state_->aiDenoiseMode = candidate.aiDenoiseMode;
         state_->outputSharpening = candidate.outputSharpening;
+        state_->tiffCompression = candidate.tiffCompression;
+        state_->exportColorSpace = candidate.exportColorSpace;
         if (candidate.rasterInput && candidate.whiteBalanceMode == RenderWhiteBalanceMode::Relative) {
             state_->rasterRelativeWbActive = true;
             state_->rasterRelativeTemp = candidate.temperatureKelvin;

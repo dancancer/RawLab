@@ -353,6 +353,21 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         }
     }
 
+    // 处理身份（版本与 RAW 细节优化）不随复制粘贴改变。
+    func testCopyFromV4DetailOffKeepsTargetProcessingIdentity() throws {
+        var source = RawSettings.default
+        source.rawDetail = false
+        source.exposure = 0.4
+        let payload = try IOSAdjustmentTransfer.capture(scope: .all, snapshot: state(source), context: raw)
+        XCTAssertEqual(payload.source.processingVersion, 4)
+        var v3Target = RawSettings.default
+        v3Target.processing = .v3
+        let pasted = try IOSAdjustmentTransfer.prepare(payload: payload, target: state(v3Target), context: raw)
+        XCTAssertEqual(pasted.settings.processing, .v3)
+        XCTAssertTrue(pasted.settings.rawDetail)
+        XCTAssertEqual(pasted.settings.exposure, 0.4)
+    }
+
     // Q3/Q4：iOS 不建模解马赛克前 FBDD，非 0 值忽略并提示；处理版本沿用目标，不拒绝粘贴。
     func testIgnoreNoticesAndVersion() throws {
         var notices = [AdjustmentTransferNotice]()
@@ -364,7 +379,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
             "light.exposure": .number(0.33), "detail.denoise.raw_level": .number(1), "detail.denoise.post_rgb": .number(0.5)])
         let result = try IOSAdjustmentTransfer.prepare(payload: payload, target: state(target), context: context)
         XCTAssertTrue(
-            result.settings.exposure == 0.33 && result.settings.processing.version == 3,
+            result.settings.exposure == 0.33 && result.settings.processing == .current,
             "iOS ignores raw_level and SDR post_rgb and keeps the target processing version on mismatch"
         )
         XCTAssertEqual(
@@ -375,7 +390,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         var silentNotices = [AdjustmentTransferNotice]()
         var quiet = raw
         quiet.transferNotices = { silentNotices.append($0) }
-        let current = AdjustmentTransferSource(identifier: "new", isRaw: true, processingVersion: 3, recipe: nil)
+        let current = AdjustmentTransferSource(identifier: "new", isRaw: true, processingVersion: ProcessingIdentity.current.version, recipe: nil)
         let silent = try AdjustmentTransferPayload(source: current, values: ["detail.denoise.raw_level": .number(0)])
         _ = try IOSAdjustmentTransfer.prepare(payload: silent, target: state(target), context: quiet)
         XCTAssertTrue(silentNotices.isEmpty, "Matching processing version and zero placeholders prompt nothing")
@@ -1003,6 +1018,8 @@ final class IOSAdjustmentTransferTests: XCTestCase {
             }
 
             var initialSettings = RawSettings.default
+            // 共享场景按 v3 目标编写（与 Windows/Android 默认一致）；新建编辑改为 v4 后在此固定目标版本。
+            initialSettings.processing = .v3
             if kind == "sdr_raster" { initialSettings.exposureMode = .sensor }
             if kind == "hdr" { initialSettings.hdr = HDRSettings() }
             let context = IOSAdjustmentTransferContext(

@@ -500,6 +500,16 @@
       ]
     },
     {
+      "name": "sony2fuji_raw_source_info_v1",
+      "size": 16,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "cfa_kind", "offset": 8, "size": 4},
+        {"name": "capabilities", "offset": 12, "size": 4}
+      ]
+    },
+    {
       "name": "sony2fuji_recipe_wb_request",
       "size": 48,
       "fields": [
@@ -920,6 +930,67 @@
         {"name": "highlights", "offset": 3096, "size": 4},
         {"name": "clipping_computed", "offset": 3100, "size": 4},
         {"name": "clipping_mask", "offset": 3104, "size": 32}
+      ]
+    },
+    {
+      "name": "sony2fuji_focus_point_info",
+      "size": 80,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "available", "offset": 8, "size": 4},
+        {"name": "status", "offset": 12, "size": 4},
+        {"name": "source", "offset": 16, "size": 4},
+        {"name": "focus_mode", "offset": 20, "size": 4},
+        {"name": "oriented_source_width", "offset": 24, "size": 4},
+        {"name": "oriented_source_height", "offset": 28, "size": 4},
+        {"name": "norm_x", "offset": 32, "size": 8},
+        {"name": "norm_y", "offset": 40, "size": 8},
+        {"name": "norm_width", "offset": 48, "size": 8},
+        {"name": "norm_height", "offset": 56, "size": 8},
+        {"name": "has_box", "offset": 64, "size": 4},
+        {"name": "exif_orientation", "offset": 68, "size": 4},
+        {"name": "raw_flip", "offset": 72, "size": 4},
+        {"name": "reserved0", "offset": 76, "size": 4}
+      ]
+    },
+    {
+      "name": "sony2fuji_focus_point_projection",
+      "size": 64,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "visible", "offset": 8, "size": 4},
+        {"name": "has_box", "offset": 12, "size": 4},
+        {"name": "norm_x", "offset": 16, "size": 8},
+        {"name": "norm_y", "offset": 24, "size": 8},
+        {"name": "norm_width", "offset": 32, "size": 8},
+        {"name": "norm_height", "offset": 40, "size": 8},
+        {"name": "output_width", "offset": 48, "size": 4},
+        {"name": "output_height", "offset": 52, "size": 4},
+        {"name": "reserved0", "offset": 56, "size": 4},
+        {"name": "reserved1", "offset": 60, "size": 4}
+      ]
+    },
+    {
+      "name": "sony2fuji_camera_input_profile_info",
+      "size": 632,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "error_code", "offset": 8, "size": 4},
+        {"name": "calibration_count", "offset": 12, "size": 4},
+        {"name": "illuminant_1", "offset": 16, "size": 4},
+        {"name": "illuminant_2", "offset": 20, "size": 4},
+        {"name": "flags", "offset": 24, "size": 4},
+        {"name": "matches_raw", "offset": 28, "size": 4},
+        {"name": "raw_error_code", "offset": 32, "size": 4},
+        {"name": "default_black_render", "offset": 36, "size": 4},
+        {"name": "baseline_exposure_offset", "offset": 40, "size": 8},
+        {"name": "sha256_hex", "offset": 48, "size": 65},
+        {"name": "unique_camera_model", "offset": 113, "size": 256},
+        {"name": "profile_name", "offset": 369, "size": 256},
+        {"name": "reserved", "offset": 625, "size": 7}
       ]
     },
     {
@@ -1778,6 +1849,12 @@
       "symbol": "sony2fuji_session_get_effective_raw_white_balance"
     },
     {
+      "name": "sony2fuji_session_get_raw_source_info",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_session*", "sony2fuji_raw_source_info_v1*"],
+      "symbol": "sony2fuji_session_get_raw_source_info"
+    },
+    {
       "name": "sony2fuji_session_resolve_recipe_wb",
       "return_type": "sony2fuji_status",
       "params": ["sony2fuji_session*", "const sony2fuji_recipe_wb_request*", "sony2fuji_recipe_wb_result*"],
@@ -2396,6 +2473,12 @@
       "symbol": "sony2fuji_analog_available"
     },
     {
+      "name": "sony2fuji_analog_set_assets_dir",
+      "return_type": "int32_t",
+      "params": ["const char*"],
+      "symbol": "sony2fuji_analog_set_assets_dir"
+    },
+    {
       "name": "sony2fuji_analog_copy_catalog_json",
       "return_type": "int32_t",
       "params": ["char**"],
@@ -2502,6 +2585,36 @@
       "return_type": "sony2fuji_status",
       "params": ["sony2fuji_store*", "const char*", "int32_t*", "sony2fuji_blob*"],
       "symbol": "sony2fuji_edits_get_migration"
+    },
+    {
+      "name": "sony2fuji_edits_snapshots_list",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edits_snapshots_list"
+    },
+    {
+      "name": "sony2fuji_edits_snapshots_create",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edits_snapshots_create"
+    },
+    {
+      "name": "sony2fuji_edits_snapshots_get",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "int32_t*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edits_snapshots_get"
+    },
+    {
+      "name": "sony2fuji_edits_snapshots_rename",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edits_snapshots_rename"
+    },
+    {
+      "name": "sony2fuji_edits_snapshots_delete",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "int32_t*"],
+      "symbol": "sony2fuji_edits_snapshots_delete"
     },
     {
       "name": "sony2fuji_presets_upsert",
@@ -2952,6 +3065,60 @@
       "return_type": "uint32_t",
       "params": ["uint32_t"],
       "symbol": "sony2fuji_executor_recommended_concurrency"
+    },
+    {
+      "name": "sony2fuji_inspect_raw_focus_point",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_focus_point_info*"],
+      "symbol": "sony2fuji_inspect_raw_focus_point"
+    },
+    {
+      "name": "sony2fuji_project_focus_point",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_focus_point_info*", "const sony2fuji_geometry_config*", "const sony2fuji_perspective_config*", "sony2fuji_focus_point_projection*"],
+      "symbol": "sony2fuji_project_focus_point"
+    },
+    {
+      "name": "sony2fuji_session_project_focus_point",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const char*", "const sony2fuji_focus_point_info*", "const sony2fuji_geometry_config*", "const sony2fuji_perspective_config*", "sony2fuji_focus_point_projection*"],
+      "symbol": "sony2fuji_session_project_focus_point"
+    },
+    {
+      "name": "sony2fuji_xmp_inspect_file",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_xmp_kind*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_xmp_inspect_file"
+    },
+    {
+      "name": "sony2fuji_xmp_inspect_bytes",
+      "return_type": "sony2fuji_status",
+      "params": ["const void*", "size_t", "const char*", "sony2fuji_xmp_kind*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_xmp_inspect_bytes"
+    },
+    {
+      "name": "sony2fuji_xmp_convert_enhanced_profile_file",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_xmp_convert_enhanced_profile_file"
+    },
+    {
+      "name": "sony2fuji_xmp_convert_enhanced_profile_bytes",
+      "return_type": "sony2fuji_status",
+      "params": ["const void*", "size_t", "const char*", "sony2fuji_blob*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_xmp_convert_enhanced_profile_bytes"
+    },
+    {
+      "name": "sony2fuji_probe_camera_input_profile",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "const char*", "sony2fuji_camera_input_profile_info*"],
+      "symbol": "sony2fuji_probe_camera_input_profile"
+    },
+    {
+      "name": "sony2fuji_list_dng_embedded_profiles",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_list_dng_embedded_profiles"
     },
     {
       "name": "sony2fuji_hdr_probe",
@@ -3459,7 +3626,16 @@
         {"name": "SONY2FUJI_OUTPUT_PNG", "value": 1},
         {"name": "SONY2FUJI_OUTPUT_RGB8", "value": 2},
         {"name": "SONY2FUJI_OUTPUT_RGBA8", "value": 3},
-        {"name": "SONY2FUJI_OUTPUT_DNG", "value": 4}
+        {"name": "SONY2FUJI_OUTPUT_DNG", "value": 4},
+        {"name": "SONY2FUJI_OUTPUT_TIFF", "value": 5}
+      ]
+    },
+    {
+      "enum": "sony2fuji_tiff_compression",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_TIFF_COMPRESSION_DEFLATE", "value": 0},
+        {"name": "SONY2FUJI_TIFF_COMPRESSION_LZW", "value": 1}
       ]
     },
     {
@@ -3508,7 +3684,9 @@
         {"name": "SONY2FUJI_COLOR_FGAMUT", "value": 1},
         {"name": "SONY2FUJI_COLOR_SONY_NATIVE", "value": 2},
         {"name": "SONY2FUJI_COLOR_ACESCG", "value": 3},
-        {"name": "SONY2FUJI_COLOR_ADOBE_RGB", "value": 4}
+        {"name": "SONY2FUJI_COLOR_ADOBE_RGB", "value": 4},
+        {"name": "SONY2FUJI_COLOR_DISPLAY_P3", "value": 5},
+        {"name": "SONY2FUJI_COLOR_PROPHOTO_RGB", "value": 6}
       ]
     },
     {
@@ -3647,6 +3825,20 @@
       ]
     },
     {
+      "enum": "sony2fuji_raw_cfa_kind",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_RAW_CFA_UNKNOWN", "value": 0},
+        {"name": "SONY2FUJI_RAW_CFA_BAYER", "value": 1},
+        {"name": "SONY2FUJI_RAW_CFA_XTRANS", "value": 2},
+        {"name": "SONY2FUJI_RAW_CFA_LINEAR_RAW", "value": 3},
+        {"name": "SONY2FUJI_RAW_CFA_FOVEON", "value": 4},
+        {"name": "SONY2FUJI_RAW_CFA_FOUR_COLOR", "value": 5},
+        {"name": "SONY2FUJI_RAW_CFA_SUPER_CCD", "value": 6},
+        {"name": "SONY2FUJI_RAW_CFA_OTHER", "value": 7}
+      ]
+    },
+    {
       "enum": "sony2fuji_wb_probe_availability",
       "size": 4,
       "values": [
@@ -3782,6 +3974,73 @@
         {"name": "SONY2FUJI_EXECUTOR_STAGE_DECODE", "value": 1},
         {"name": "SONY2FUJI_EXECUTOR_STAGE_DEVELOP", "value": 2},
         {"name": "SONY2FUJI_EXECUTOR_STAGE_ENCODE", "value": 3}
+      ]
+    },
+    {
+      "enum": "sony2fuji_focus_point_status",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_FOCUS_POINT_UNAVAILABLE", "value": 0},
+        {"name": "SONY2FUJI_FOCUS_POINT_AVAILABLE", "value": 1},
+        {"name": "SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS", "value": 2},
+        {"name": "SONY2FUJI_FOCUS_POINT_NO_AF_METADATA", "value": 3},
+        {"name": "SONY2FUJI_FOCUS_POINT_UNSUPPORTED_FORMAT", "value": 4},
+        {"name": "SONY2FUJI_FOCUS_POINT_OUTSIDE_CROP", "value": 5},
+        {"name": "SONY2FUJI_FOCUS_POINT_NOT_RAW", "value": 6}
+      ]
+    },
+    {
+      "enum": "sony2fuji_focus_point_source",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_FOCUS_SOURCE_NONE", "value": 0},
+        {"name": "SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION", "value": 1},
+        {"name": "SONY2FUJI_FOCUS_SOURCE_SONY_FLEXIBLE_SPOT", "value": 2},
+        {"name": "SONY2FUJI_FOCUS_SOURCE_CANON_AF_INFO", "value": 3},
+        {"name": "SONY2FUJI_FOCUS_SOURCE_NIKON_AF_INFO", "value": 4},
+        {"name": "SONY2FUJI_FOCUS_SOURCE_FUJI_FOCUS_PIXEL", "value": 5},
+        {"name": "SONY2FUJI_FOCUS_SOURCE_OLYMPUS_AF", "value": 6},
+        {"name": "SONY2FUJI_FOCUS_SOURCE_PENTAX_RICOH_AF", "value": 7},
+        {"name": "SONY2FUJI_FOCUS_SOURCE_PANASONIC_AF", "value": 8},
+        {"name": "SONY2FUJI_FOCUS_SOURCE_EXIF_SUBJECT_AREA", "value": 9}
+      ]
+    },
+    {
+      "enum": "sony2fuji_focus_mode_kind",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_FOCUS_MODE_UNKNOWN", "value": 0},
+        {"name": "SONY2FUJI_FOCUS_MODE_AUTO", "value": 1},
+        {"name": "SONY2FUJI_FOCUS_MODE_MANUAL", "value": 2}
+      ]
+    },
+    {
+      "enum": "sony2fuji_xmp_kind",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_XMP_KIND_UNKNOWN", "value": 0},
+        {"name": "SONY2FUJI_XMP_KIND_ENHANCED_PROFILE", "value": 1},
+        {"name": "SONY2FUJI_XMP_KIND_PARAMETRIC_PRESET", "value": 2}
+      ]
+    },
+    {
+      "enum": "sony2fuji_camera_input_profile_error",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_INPUT_PROFILE_OK", "value": 0},
+        {"name": "SONY2FUJI_INPUT_PROFILE_MALFORMED", "value": 1},
+        {"name": "SONY2FUJI_INPUT_PROFILE_TOO_LARGE", "value": 2},
+        {"name": "SONY2FUJI_INPUT_PROFILE_TRIPLE_ILLUMINANT", "value": 3},
+        {"name": "SONY2FUJI_INPUT_PROFILE_UNSUPPORTED_ILLUMINANT", "value": 4},
+        {"name": "SONY2FUJI_INPUT_PROFILE_INVALID_CALIBRATION", "value": 5},
+        {"name": "SONY2FUJI_INPUT_PROFILE_INVALID_TABLE", "value": 6},
+        {"name": "SONY2FUJI_INPUT_PROFILE_INVALID_TONE_CURVE", "value": 7},
+        {"name": "SONY2FUJI_INPUT_PROFILE_UNSUPPORTED_STAGES", "value": 8},
+        {"name": "SONY2FUJI_INPUT_PROFILE_CAMERA_MODEL_MISMATCH", "value": 9},
+        {"name": "SONY2FUJI_INPUT_PROFILE_UNSUPPORTED_SOURCE", "value": 10},
+        {"name": "SONY2FUJI_INPUT_PROFILE_UNSUPPORTED_PROCESSING_VERSION", "value": 11},
+        {"name": "SONY2FUJI_INPUT_PROFILE_NON_IDENTITY_DNG_CALIBRATION", "value": 12},
+        {"name": "SONY2FUJI_INPUT_PROFILE_DNG_VERSION_TOO_NEW", "value": 13}
       ]
     },
     {

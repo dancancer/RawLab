@@ -378,21 +378,22 @@ void testResolveRecipeWb(const TempDir& dir, const fs::path& dngPath) {
     auto session = createSession(SONY2FUJI_GPU_AUTO);
 
     // Invalid argument checks
+    const std::string dngPathStr = dngPath.string();
     sony2fuji_recipe_wb_result res{};
     auto badReq = makeRecipeWbRequest("");
     require(sony2fuji_session_resolve_recipe_wb(session.get(), &badReq, &res) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
             "empty path returns INVALID_ARGUMENT");
-    badReq = makeRecipeWbRequest(dngPath.string().c_str());
+    badReq = makeRecipeWbRequest(dngPathStr.c_str());
     badReq.version = 999;
     require(sony2fuji_session_resolve_recipe_wb(session.get(), &badReq, &res) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
             "bad version returns INVALID_ARGUMENT");
-    badReq = makeRecipeWbRequest(dngPath.string().c_str());
+    badReq = makeRecipeWbRequest(dngPathStr.c_str());
     badReq.tint = NAN;
     require(sony2fuji_session_resolve_recipe_wb(session.get(), &badReq, &res) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
             "NaN tint returns INVALID_ARGUMENT");
 
     // 1. Recipe inactive -> 0 decodes, preserves camera WB
-    auto req = makeRecipeWbRequest(dngPath.string().c_str());
+    auto req = makeRecipeWbRequest(dngPathStr.c_str());
     req.recipe_active = 0;
     req.tint = 25.0f;
     require(sony2fuji_session_resolve_recipe_wb(session.get(), &req, &res) == SONY2FUJI_STATUS_OK,

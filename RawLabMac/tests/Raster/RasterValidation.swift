@@ -117,12 +117,12 @@ func expectCLIFailure(_ cli: URL, recipe: URL, _ label: String) throws {
     try check(process.terminationStatus != 0, "\(label): CLI rejects the protected alias")
 }
 
-func inspectRasterRecipe(_ data: Data, input: URL, label: String) throws -> [String: Any] {
+func inspectRasterRecipe(_ data: Data, input: URL, label: String, expectedSchemaVersion: Int = 5) throws -> [String: Any] {
     guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
         throw fail("\(label): agent recipe is not an object")
     }
-    try check((root["schema_version"] as? NSNumber)?.intValue == 5,
-              "\(label): agent emits schema_version 5")
+    try check((root["schema_version"] as? NSNumber)?.intValue == expectedSchemaVersion,
+              "\(label): agent emits schema_version \(expectedSchemaVersion)")
     let processing = try dictionary(root["processing"], "processing")
     try check(processing["family"] as? String == "rawlab" && processing["quality"] as? String == "standard" &&
               (processing["version"] as? NSNumber)?.intValue == ProcessingIdentity.current.version, "\(label): raster also preserves processing identity")

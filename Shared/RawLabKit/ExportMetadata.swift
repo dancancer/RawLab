@@ -14,7 +14,8 @@ public enum ExportMetadata {
 
     public static func properties(from url: URL, width: Int, height: Int,
                                   orientation: CGImagePropertyOrientation,
-                                  fallbackSourceProperties: [CFString: Any]? = nil) throws -> [CFString: Any] {
+                                  fallbackSourceProperties: [CFString: Any]? = nil,
+                                  exportColorSpace: ExportColorSpace = .sRGB) throws -> [CFString: Any] {
         let source = CGImageSourceCreateWithURL(url as CFURL, nil)
         let sourceProperties = source.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
         guard let original = sourceProperties ?? fallbackSourceProperties else {
@@ -29,7 +30,7 @@ public enum ExportMetadata {
         }
         exif[kCGImagePropertyExifPixelXDimension] = width
         exif[kCGImagePropertyExifPixelYDimension] = height
-        exif[kCGImagePropertyExifColorSpace] = 1
+        exif[kCGImagePropertyExifColorSpace] = exportColorSpace.exifColorSpaceTag
 
         let sourceTIFF = original[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
         var tiff: [CFString: Any] = [:]
@@ -101,27 +102,33 @@ public enum ExportMetadata {
     }
 
     public static func jpegData(image: CGImage, sourceURL: URL, orientation: CGImagePropertyOrientation,
-                                quality: CGFloat, fallbackSourceProperties: [CFString: Any]? = nil) throws -> Data {
+                                quality: CGFloat, fallbackSourceProperties: [CFString: Any]? = nil,
+                                exportColorSpace: ExportColorSpace = .sRGB) throws -> Data {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else {
             throw Failure.invalidDestination
         }
         var values = try properties(from: sourceURL, width: image.width, height: image.height, orientation: orientation,
-                                    fallbackSourceProperties: fallbackSourceProperties)
+                                    fallbackSourceProperties: fallbackSourceProperties,
+                                    exportColorSpace: exportColorSpace)
         values[kCGImageDestinationLossyCompressionQuality] = quality
         CGImageDestinationAddImage(destination, image, values as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw Failure.cannotWriteMetadata }
         let encoded = data as Data
-        if image.colorSpace == nil || image.colorSpace?.name == CGColorSpace.sRGB {
+        if exportColorSpace == .sRGB, (image.colorSpace == nil || image.colorSpace?.name == CGColorSpace.sRGB) {
             return ensureSRGBICCProfile(encoded)
         }
         return encoded
     }
 
     public static func preserve(from original: URL, in rendered: URL,
-                                fallbackSourceProperties: [CFString: Any]? = nil) throws {
+                                fallbackSourceProperties: [CFString: Any]? = nil,
+                                exportColorSpace: ExportColorSpace = .sRGB) throws {
         guard original.resolvingSymlinksInPath() != rendered.resolvingSymlinksInPath() else {
             throw Failure.sameFile
+        }
+        if ExportFormat.forOutput(rendered) == .tiff {
+            return
         }
         guard let source = CGImageSourceCreateWithURL(rendered as CFURL, nil),
               let type = CGImageSourceGetType(source),
@@ -130,8 +137,12 @@ public enum ExportMetadata {
               let height = dimensions[kCGImagePropertyPixelHeight] as? Int else {
             throw Failure.invalidDestination
         }
+        if type as String == "public.tiff" {
+            return
+        }
         let values = try properties(from: original, width: width, height: height, orientation: .up,
-                                    fallbackSourceProperties: fallbackSourceProperties)
+                                    fallbackSourceProperties: fallbackSourceProperties,
+                                    exportColorSpace: exportColorSpace)
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, type, 1, nil) else {
             throw Failure.invalidDestination
@@ -142,7 +153,7 @@ public enum ExportMetadata {
             // 改为在 1×1 载体上让 ImageIO 编出标准 eXIf chunk（typed 有理数/数组/GPS 语义不变），
             // 重写 TIFF 载荷中的像素尺寸为真实输出后整块插到首个 IDAT 之前——IDAT 字节流原样保留，
             // 零解码、零重压缩（与 iOS #403「一次编码采信」同构）。
-            if let exifPayload = pngExifChunk(values: values, width: width, height: height) {
+            if let exifPayload = pngExifChunk(values: values, width: width, height: height, exportColorSpace: exportColorSpace) {
                 try splicePNGChunk(exifPayload, type: "eXIf", into: rendered)
                 pngExifSpliceCount += 1
                 return
@@ -180,7 +191,7 @@ public enum ExportMetadata {
             throw Failure.cannotWriteMetadata
         }
         var output = data as Data
-        if type as String == "public.jpeg" {
+        if type as String == "public.jpeg", exportColorSpace == .sRGB {
             let profileName = dimensions[kCGImagePropertyProfileName] as? String
             if profileName == nil || profileName == "sRGB IEC61966-2.1" {
                 output = ensureSRGBICCProfile(output)
@@ -196,9 +207,19 @@ public enum ExportMetadata {
     /// 在 1×1 载体上把拍摄参数编成 ImageIO 标准 eXIf chunk 数据（TIFF 块），并把其中的像素尺寸
     /// 改写为真实输出尺寸（ImageIO 会按载体 1×1 覆盖 ExifImageWidth/Height 与 TIFF ImageWidth/Length）。
     /// 载体拿不到 eXIf chunk 或 TIFF 载荷解析失败时返回 nil，触发整读重压缩回退。
-    private static func pngExifChunk(values: [CFString: Any], width: Int, height: Int) -> Data? {
-        guard let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB),
+    private static func pngExifChunk(values: [CFString: Any], width: Int, height: Int,
+                                     exportColorSpace: ExportColorSpace = .sRGB) -> Data? {
+        let spaceName: CFString = {
+            switch exportColorSpace {
+            case .sRGB: return CGColorSpace.sRGB
+            case .displayP3: return CGColorSpace.displayP3
+            case .adobeRGB: return CGColorSpace.adobeRGB1998
+            case .proPhotoRGB: return CGColorSpace.rommrgb
+            }
+        }()
+        guard let colorSpace = CGColorSpace(name: spaceName) ?? CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: colorSpace,
                                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)),
               let carrierImage = context.makeImage() else { return nil }
         let carrier = NSMutableData()

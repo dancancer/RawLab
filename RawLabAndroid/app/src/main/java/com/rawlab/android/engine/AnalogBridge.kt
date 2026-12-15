@@ -30,6 +30,8 @@ internal object NativeAnalogBridge {
 }
 
 object AnalogBridge {
+    /** 激活成功但系统凭据库存不下授权码时返回的原因码，界面据此单独提示。 */
+    const val CREDENTIAL_STORE_UNAVAILABLE = "credential_store_unavailable"
     private const val PREFS_NAME = "rawlab_analog_license"
     private const val PACK_STAMP_NAME = ".pack-stamp"
     private val ASSET_FILES = listOf("diffusion_catalog.roptics", "film_pack_v3.rfilm")
@@ -150,7 +152,7 @@ object AnalogBridge {
                 if (!persisted) {
                     try { NativeAnalogBridge.nativeClearLicense() } catch (_: UnsatisfiedLinkError) {}
                     mutableLicenseFlow.value = AnalogLicenseStatus.UNLICENSED
-                    return false to AnalogLicenseStatus.UNLICENSED.copy(reason = "credential_store_unavailable")
+                    return false to AnalogLicenseStatus.UNLICENSED.copy(reason = CREDENTIAL_STORE_UNAVAILABLE)
                 }
                 mutableLicenseFlow.value = status
                 return true to status

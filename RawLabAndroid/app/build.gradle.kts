@@ -64,6 +64,15 @@ val testHDRJPEG = providers.gradleProperty("rawlabTestHDRJPEG").orElse(providers
 val testHDRHEIC = providers.gradleProperty("rawlabTestHDRHEIC").orElse(providers.environmentVariable("RAWLAB_TEST_HDR_HEIC"))
 val testProRAW = providers.gradleProperty("rawlabTestProRAW").orElse(providers.environmentVariable("RAWLAB_TEST_PRORAW"))
 val rawlabAnalogDir = providers.gradleProperty("rawlabAnalogDir").orElse(providers.environmentVariable("RAWLAB_ANALOG_DIR"))
+val analogDirPath = rawlabAnalogDir.orNull?.trim().orEmpty()
+// 只有 true 才是正式构建：正式标志与根公钥编进引擎。缺公钥时在配置阶段就失败，不进入任何编译
+val rawlabAnalogOfficial = providers.gradleProperty("rawlabAnalogOfficial")
+    .orElse(providers.environmentVariable("RAWLAB_ANALOG_OFFICIAL_BUILD")).orNull?.trim() == "true"
+val rawlabAnalogRootPubkeys = providers.gradleProperty("rawlabAnalogRootPubkeys")
+    .orElse(providers.environmentVariable("RAWLAB_ANALOG_ROOT_PUBKEYS")).orNull?.trim().orEmpty()
+if (analogDirPath.isNotEmpty() && rawlabAnalogOfficial && rawlabAnalogRootPubkeys.isEmpty()) {
+    throw GradleException("rawlabAnalogRootPubkeys (or RAWLAB_ANALOG_ROOT_PUBKEYS) is required when rawlabAnalogOfficial=true")
+}
 val testAssets = layout.buildDirectory.dir("generated/rawlabTestAssets")
 val prepareTestAssets by tasks.registering(Sync::class) {
     into(testAssets)
@@ -130,6 +139,9 @@ val prepareAssets by tasks.registering(Sync::class) {
     from(repo.resolve("lutools/third_party/nlohmann/LICENSE.MIT")) {
         into("licenses"); rename { "nlohmann-JSON-MIT.txt" }
     }
+    from(repo.resolve("lutools/third_party/pugixml/LICENSE.md")) {
+        into("licenses"); rename { "pugixml-LICENSE.md" }
+    }
     from(repo.resolve("lutools/third_party/dng-sdk")) {
         into("licenses")
         include("*.txt")
@@ -154,13 +166,13 @@ val prepareAssets by tasks.registering(Sync::class) {
     from(hdrCodecSources.map { it[4].resolve("LICENSE") }) { into("licenses/lcms2") }
     from(repo.resolve("LICENSE")) { into("licenses"); rename { "RawLab-GPL-3.0.txt" } }
     from(repo.resolve("LICENSE-ALIYUN-RUM-EXCEPTION")) { into("licenses"); rename { "RawLab-Aliyun-RUM-Exception.txt" } }
+    from(repo.resolve("LICENSE-RAWLAB-ANALOG-EXCEPTION")) { into("licenses"); rename { "RawLab-Analog-Exception.txt" } }
     from(repo.resolve("docs/reference/licensing.md")) { into("licenses"); rename { "RawLab-Licensing.md" } }
     from(androidComponents.sdkComponents.ndkDirectory) {
         include("toolchains/llvm/prebuilt/*/sysroot/NOTICE")
         eachFile { path = "licenses/NDK-libcxx-NOTICE" }
         includeEmptyDirs = false
     }
-    val analogDirPath = rawlabAnalogDir.orNull?.trim().orEmpty()
     if (analogDirPath.isNotEmpty()) {
         val analogAssets = File(analogDirPath, "assets")
         if (!analogAssets.isDirectory) {
@@ -180,16 +192,23 @@ android {
         applicationId = "com.rawlab.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "0.16.0"
+        versionCode = 31
+        versionName = "0.16.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DANDROID_STL=c++_shared")
-                val analogDirPath = rawlabAnalogDir.orNull?.trim().orEmpty()
                 if (analogDirPath.isNotEmpty()) {
-                    arguments += "-DRAWLAB_ANALOG_DIR=${File(analogDirPath).absolutePath}"
+                    // 引擎以 librawlab_analog.so 随 APK 按 ABI 打包（AGP 收集 CMake 构建出的全部共享库），
+                    // 核心运行时从 nativeLibraryDir 加载；Pro 构建每次都显式传正式/开发标志。
+                    // AGP 会丢掉值为空的 -D 参数，开发构建实际只收到 OFFICIAL_BUILD=OFF；参数不同的配置各用
+                    // 一个 .cxx 目录，开发构建不会沿用正式构建缓存里的公钥
+                    arguments += listOf(
+                        "-DRAWLAB_ANALOG_DIR=${File(analogDirPath).absolutePath}",
+                        "-DRAWLAB_ANALOG_OFFICIAL_BUILD=${if (rawlabAnalogOfficial) "ON" else "OFF"}",
+                        "-DRAWLAB_ANALOG_ROOT_PUBKEYS=${if (rawlabAnalogOfficial) rawlabAnalogRootPubkeys else ""}",
+                    )
                 } else {
                     arguments += "-DRAWLAB_ANALOG_DIR="
                 }
@@ -245,11 +264,19 @@ val compileHostCameraJni by tasks.registering {
     val repoRoot = rootProject.projectDir.parentFile
     val sqlite3C = File(repoRoot, "lutools/third_party/sqlite3/sqlite3.c")
     val sqlite3Dir = File(repoRoot, "lutools/third_party/sqlite3")
+    val pugixmlCpp = File(repoRoot, "lutools/third_party/pugixml/pugixml.cpp")
+    val pugixmlDir = File(repoRoot, "lutools/third_party/pugixml")
     val thirdPartyDir = File(repoRoot, "lutools/third_party")
     val lutoolsCppSources = listOf(
         File(repoRoot, "lutools/src/platform/file_lock.cpp"),
         File(repoRoot, "lutools/src/core/atomic_output_transaction.cpp"),
+        File(repoRoot, "lutools/src/core/pinned_source_file.cpp"),
         File(repoRoot, "lutools/src/core/edit_store_sqlite.cpp"),
+        File(repoRoot, "lutools/src/core/camera_input_profile.cpp"),
+        File(repoRoot, "lutools/src/core/white_balance.cpp"),
+        File(repoRoot, "lutools/src/core/lut_compatibility.cpp"),
+        File(repoRoot, "lutools/src/core/lut_parser.cpp"),
+        File(repoRoot, "lutools/src/core/xmp_import.cpp"),
         File(repoRoot, "lutools/src/core/cpu_executor.cpp"),
         File(repoRoot, "lutools/src/core/color_converter.cpp"),
         File(repoRoot, "lutools/src/core/photo_color.cpp"),
@@ -277,26 +304,33 @@ val compileHostCameraJni by tasks.registering {
         File(repoRoot, "lutools/src/core/sony_ptpip_session.cpp"),
         File(repoRoot, "lutools/src/ffi/store_c.cpp"),
         File(repoRoot, "lutools/src/ffi/domain_c.cpp"),
+        File(repoRoot, "lutools/src/ffi/inspection_c.cpp"),
         File(repoRoot, "lutools/src/ffi/sony_ptpip_c.cpp"),
         File(repoRoot, "lutools/src/ffi/sony_ptpip_session_c.cpp"),
+        File(repoRoot, "lutools/src/ffi/xmp_c.cpp"),
+        File(repoRoot, "lutools/src/core/inspection_overlay.cpp"),
     )
     val hostShimCpp = rootProject.file("tests/host_jni/host_blob_shim.cpp")
     val jniHostSources = listOf(
         file("src/main/cpp/jni_camera_protocol.cpp"),
         file("src/main/cpp/jni_camera_focus.cpp"),
+        file("src/main/cpp/jni_inspection.cpp"),
         file("src/main/cpp/jni_store.cpp"),
         file("src/main/cpp/jni_domain.cpp"),
         file("src/main/cpp/jni_sony_session.cpp"),
+        file("src/main/cpp/jni_xmp.cpp"),
+        file("src/main/cpp/jni_input_profile.cpp"),
     )
     val jniHeaders = listOf(
         file("src/main/cpp/jni_camera_common.h"),
         file("src/main/cpp/jni_utf8_helper.h"),
         File(repoRoot, "lutools/include/sony2fuji/ffi/sony2fuji_c.h"),
+        rootProject.file("tests/host_jni/libraw/libraw_types.h"),
     )
     val includeDir = File(repoRoot, "lutools/include")
     val srcDir = File(repoRoot, "lutools/src")
 
-    inputs.files(sqlite3C, lutoolsCppSources, hostShimCpp, jniHostSources, jniHeaders)
+    inputs.files(sqlite3C, pugixmlCpp, lutoolsCppSources, hostShimCpp, jniHostSources, jniHeaders)
     inputs.property("osName", System.getProperty("os.name").orEmpty())
     inputs.property("osArch", System.getProperty("os.arch").orEmpty())
     outputs.file(hostCameraJniLib)
@@ -344,6 +378,7 @@ val compileHostCameraJni by tasks.registering {
         val outFile = hostCameraJniLib.get().asFile
         outFile.parentFile.mkdirs()
         val sqliteObj = File(outFile.parentFile, "sqlite3.o")
+        val pugixmlObj = File(outFile.parentFile, "pugixml.o")
 
         val archFlags = if (osInclude == "darwin") {
             when {
@@ -378,6 +413,25 @@ val compileHostCameraJni by tasks.registering {
             throw GradleException("compileHostCameraJni (sqlite3.c) failed:\n$cOut")
         }
 
+        val pugiCmd = mutableListOf(
+            compiler,
+            "-std=c++17",
+            "-O2",
+            "-fPIC",
+            "-w",
+        ) + archFlags + listOf(
+            "-I${pugixmlDir.absolutePath}",
+            "-c",
+            pugixmlCpp.absolutePath,
+            "-o",
+            pugixmlObj.absolutePath,
+        )
+        val pugiProc = ProcessBuilder(pugiCmd).redirectErrorStream(true).start()
+        val pugiOut = pugiProc.inputStream.bufferedReader().readText()
+        if (pugiProc.waitFor() != 0) {
+            throw GradleException("compileHostCameraJni (pugixml.cpp) failed:\n$pugiOut")
+        }
+
         val cmd = (listOf(
             compiler,
             "-std=c++17",
@@ -389,19 +443,23 @@ val compileHostCameraJni by tasks.registering {
         ) + archFlags + listOf(
             "-I${includeDir.absolutePath}",
             "-I${srcDir.absolutePath}",
+            "-I${file("src/main/cpp").absolutePath}",
+            "-I${rootProject.file("tests/host_jni").absolutePath}",
             "-I${sqlite3Dir.absolutePath}",
+            "-I${pugixmlDir.absolutePath}",
             "-I${thirdPartyDir.absolutePath}",
             "-I${File(jdkHome, "include").absolutePath}",
             "-I${File(jdkHome, "include/$osInclude").absolutePath}",
             sqliteObj.absolutePath,
+            pugixmlObj.absolutePath,
             hostShimCpp.absolutePath,
         )).toMutableList()
         cmd += lutoolsCppSources.map { it.absolutePath }
         cmd += jniHostSources.map { it.absolutePath }
         if (osInclude == "darwin") {
-            cmd += listOf("-framework", "CoreFoundation")
+            cmd += listOf("-framework", "CoreFoundation", "-lz")
         } else {
-            cmd += listOf("-lpthread", "-ldl", "-lm")
+            cmd += listOf("-lpthread", "-ldl", "-lm", "-lz")
         }
         cmd += listOf(
             "-o",

@@ -47,33 +47,43 @@ struct WorkspaceHistogram: View {
     var collapsible = true
     var clippingEnabled = true
     var luminanceCursor: Double? = nil
+    var sourceLabelOverride: String? = nil
+    var showClippingToggle = true
+    var compact = false
+    var accessibilityPrefix = "histogram"
     @Environment(\.locale) private var localizationLocale
-    private var source: String { L10n.text(before ? "调整前" : "调整后") }
+    private var source: String { sourceLabelOverride ?? L10n.text(before ? "调整前" : "调整后") }
     private var title: String { L10n.text(frame?.hdr == nil ? "RGB 直方图" : "HDR 亮度直方图") }
 
     var body: some View {
         let _ = localizationLocale
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 if collapsible {
                     Button { expanded.toggle() } label: {
-                        Label(title, systemImage: expanded ? "chevron.down" : "chevron.right")
+                        Label(compact ? source : title, systemImage: expanded ? "chevron.down" : "chevron.right")
                             .frame(minHeight: 24)
                     }.buttonStyle(.plain).font(.caption.weight(.semibold))
                         .help(L10n.text(expanded ? "收起直方图" : "展开直方图"))
-                        .accessibilityIdentifier("histogram.toggle")
+                        .accessibilityIdentifier("\(accessibilityPrefix).toggle")
                         .accessibilityValue(L10n.text(expanded ? "已展开" : "已收起"))
                 } else {
-                    Text(title).font(.caption.weight(.semibold))
+                    Text(compact ? source : title).font(.caption.weight(.semibold))
+                        .lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 4)
-                Text(source).font(.caption).foregroundStyle(.secondary)
-                    .accessibilityLabel(title + " · " + source).accessibilityIdentifier("histogram.source")
-                Toggle(isOn: $clipping) { Image(systemName: "exclamationmark.triangle") }
-                    .toggleStyle(.button).buttonStyle(.borderless).tint(.yellow)
-                    .help(L10n.text("显示输出高光与黑位裁切"))
-                    .accessibilityLabel(L10n.text("显示裁切提示"))
-                    .disabled(!clippingEnabled || frame == nil || frame?.hdr != nil || frame?.histogram.isEmpty != false)
+                if !compact {
+                    Text(source).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                        .accessibilityLabel(title + " · " + source).accessibilityIdentifier("\(accessibilityPrefix).source")
+                }
+                if showClippingToggle {
+                    Toggle(isOn: $clipping) { Image(systemName: "exclamationmark.triangle") }
+                        .toggleStyle(.button).buttonStyle(.borderless).tint(.yellow)
+                        .help(L10n.text("显示输出高光与黑位裁切"))
+                        .accessibilityLabel(L10n.text("显示裁切提示"))
+                        .disabled(!clippingEnabled || frame == nil || frame?.hdr != nil || frame?.histogram.isEmpty != false)
+                }
             }
             if expanded || !collapsible {
                 Group {
@@ -82,12 +92,12 @@ struct WorkspaceHistogram: View {
                     } else {
                         HistogramView(bins: frame?.histogram ?? [], luminanceCursor: luminanceCursor)
                     }
-                }.frame(height: 68)
+                }.frame(height: compact ? 54 : 68)
                     .background(.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 3))
-                    .accessibilityLabel(title + " · " + source).accessibilityIdentifier("histogram.plot")
+                    .accessibilityLabel(title + " · " + source).accessibilityIdentifier("\(accessibilityPrefix).plot")
                 statistics
             }
-        }.padding(.horizontal, 12).padding(.vertical, 5)
+        }.padding(.horizontal, compact ? 6 : 12).padding(.vertical, 5)
     }
 
     @ViewBuilder private var statistics: some View {
@@ -103,7 +113,7 @@ struct WorkspaceHistogram: View {
             }.font(.caption2).monospacedDigit().foregroundStyle(.secondary)
         } else {
             Text(L10n.text("统计不可用")).font(.caption2).foregroundStyle(.secondary)
-                .accessibilityIdentifier("histogram.unavailable")
+                .accessibilityIdentifier("\(accessibilityPrefix).unavailable")
         }
     }
 

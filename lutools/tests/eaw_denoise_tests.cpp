@@ -166,7 +166,8 @@ static void tiledChecks() {
             diagnostics.outcome==WaveletDenoiseOutcome::LowNoise && difference(clean,before)==0,"low noise exact bypass");
     for (float relative:{.019f,.02f,.025f,.03f,.035f,.04f,.05f}) {
         NoiseModel noiseModel{};
-        noiseModel.b=cv::Vec3f::all(std::pow(relative*.18f,2));
+        const float variance=std::pow(relative*.18f,2);
+        noiseModel.b={variance,variance,variance};
         require(std::abs(eaw::noiseScale(noiseModel)-std::clamp((relative-.02f)/.02f,0.f,1.f))<1e-6,
                 "low-noise strength ramp is continuous");
     }

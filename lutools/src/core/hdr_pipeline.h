@@ -43,13 +43,17 @@ struct CameraRawProbeResult {
     int width = 0;
     int height = 0;
     bool supportsNoiseReduction = false;
+    bool supportsCaptureSharpening = false;
+    bool supportsDualDemosaic = false;
 };
 
 struct CameraRawDevelopmentSpec {
     bool hasDevelopment = false;
     bool preview = false;
     uint32_t longEdge = 0;
+    ProcessingVersion processingVersion = ProcessingVersion::Legacy;
     bool legacySonyCrop = true;
+    bool rawDetail = true;
     uint32_t whiteBalance = 0;
     uint32_t exposureReference = 0;
     float temperature = 0.0f;
@@ -197,7 +201,9 @@ struct RoiCameraRawCacheEntry {
     uintmax_t fileSize = 0;
     std::filesystem::file_time_type modified{};
     bool hasDevelopment = false;
+    ProcessingVersion processingVersion = ProcessingVersion::Legacy;
     bool legacySonyCrop = true;
+    bool rawDetail = true;
     uint32_t whiteBalance = 0;
     uint32_t exposureReference = 0;
     float temperature = 0.0f;

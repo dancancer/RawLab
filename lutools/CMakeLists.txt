@@ -94,15 +94,20 @@ set(CORE_SOURCES
     src/core/lut_hwy.cpp
     src/core/dcp_look.cpp
     src/core/dcp_compiler.cpp
+    src/core/camera_input_profile.cpp
     src/core/color_converter.cpp
     src/core/photo_color_hwy.cpp
     src/core/raw_processor.cpp
+    src/core/raw_focus_point.cpp
     src/core/x3f_processor.cpp
     src/core/lens_correction.cpp
     src/core/display_lens_correction.cpp
     src/core/chroma_denoise.cpp
     src/core/noise_aware_sharpen.cpp
     src/core/wavelet_denoise.cpp
+    src/core/noise_model.cpp
+    src/core/capture_sharpening.cpp
+    src/core/dual_demosaic_weight.cpp
     src/core/eaw_hwy.cpp
     src/core/simd_hwy.cpp
     src/core/photo_effects.cpp
@@ -128,12 +133,16 @@ set(CORE_SOURCES
     src/core/photo_defringe.cpp
     src/core/photo_film_optics.cpp
     src/core/analog_registry.cpp
+    src/core/analog_loader.cpp
     src/core/photo_local_masks.cpp
     src/core/photo_spot_heal.cpp
     src/core/photo_tone_curve.cpp
     src/core/white_balance.cpp
     src/core/preview_exposure.cpp
     src/core/rendered_dng.cpp
+    src/core/icc_profiles.cpp
+    src/core/tiff_metadata.cpp
+    src/core/tiff_encoder.cpp
     src/core/pinned_source_file.cpp
     src/core/atomic_output_transaction.cpp
     src/core/render_params.cpp
@@ -165,6 +174,7 @@ set(CORE_SOURCES
     src/core/sony_ptpip.cpp
     src/core/sony_ptpip_session.cpp
     src/core/adjustment_transfer.cpp
+    src/core/xmp_import.cpp
     src/core/ai_model_package.cpp
     src/core/batch_journal.cpp
     src/core/diagnostics.cpp
@@ -177,10 +187,13 @@ set(CORE_SOURCES
     src/ffi/sony2fuji_lens_c.cpp
     src/ffi/sony2fuji_buffer_c.cpp
     src/ffi/inspection_c.cpp
+    src/ffi/raw_focus_point_c.cpp
     src/ffi/sony2fuji_hdr.cpp
     src/ffi/store_c.cpp
     src/ffi/dcp_compiler_c.cpp
+    src/ffi/camera_input_profile_c.cpp
     src/ffi/lut_compatibility_c.cpp
+    src/ffi/xmp_c.cpp
     src/gpu/lut_gpu.cpp
     src/gpu/image_stats.cpp
     src/gpu/denoise.cpp
@@ -242,6 +255,7 @@ if(SONY2FUJI_ENABLE_GPU)
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_local_masks_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_film_optics_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_color_science_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_gamut_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/dcp_look_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_denoise_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_eaw_shader.h"
@@ -278,7 +292,7 @@ add_library(sony2fuji_core_objects OBJECT ${CORE_SOURCES})
 set_target_properties(sony2fuji_core_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 set(SONY2FUJI_CORE_LINK_LIBRARIES
-    uhdr rawlab_jpeg rawlab_spng rawlab_sqlite3 rawlab_cpu_executor rawlab_hwy
+    uhdr rawlab_jpeg rawlab_spng rawlab_sqlite3 rawlab_pugixml rawlab_cpu_executor rawlab_hwy
     ${LIBRAW_LIBRARY}
     ${SONY2FUJI_TIFF_TARGET}
 )
@@ -341,8 +355,19 @@ if(RAWLAB_ANALOG_DIR)
     set(RAWLAB_LUTOOLS_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
     set(RAWLAB_LUTOOLS_THIRD_PARTY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
     add_subdirectory("${RAWLAB_ANALOG_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/rawlab_analog")
-    target_compile_definitions(sony2fuji_core_objects PRIVATE RAWLAB_HAS_ANALOG_STATIC=1)
-    list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES rawlab_analog)
+    # 只有 iOS 把引擎静态链接进核心（不能另外加载可执行代码）；其他平台由核心在运行时按文件加载，
+    # 核心不带任何引擎定义或链接项。
+    if(IOS)
+        target_compile_definitions(sony2fuji_core_objects PRIVATE RAWLAB_ANALOG_LINKED=1)
+        list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES rawlab_analog)
+    endif()
+endif()
+if(NOT WIN32)
+    list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES ${CMAKE_DL_LIBS})
+endif()
+if(ANDROID)
+    # 引擎加载失败的原因写进 logcat。
+    list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES log)
 endif()
 
 target_link_libraries(sony2fuji_core_objects PRIVATE ${SONY2FUJI_CORE_LINK_LIBRARIES})
@@ -753,7 +778,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         endif()
     endif()
     set(WAVELET_DIAGNOSTIC_TEST_SOURCES tests/wavelet_diagnostics_tests.cpp
-        src/core/wavelet_denoise.cpp src/core/color_converter.cpp)
+        src/core/wavelet_denoise.cpp src/core/noise_model.cpp src/core/color_converter.cpp)
     set(wavelet_diag_libs)
     if(SONY2FUJI_DENOISE_LIBRARIES)
         list(APPEND wavelet_diag_libs ${SONY2FUJI_DENOISE_LIBRARIES})
@@ -768,6 +793,29 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES ${wavelet_diag_libs}
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${wavelet_undef}
         LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    # 共享噪声模型与 v4 捕获锐化是纯 C++，不依赖可选的降噪构建（OpenCV 部分只在小波构建里另外测）。
+    rawlab_add_test(
+        NAME noise_model
+        SOURCES tests/noise_model_tests.cpp
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${RAWLAB_OPT_FLAG}
+        LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME capture_sharpening
+        SOURCES tests/capture_sharpening_tests.cpp
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${RAWLAB_OPT_FLAG}
+        LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME dual_demosaic
+        SOURCES tests/dual_demosaic_tests.cpp
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${RAWLAB_OPT_FLAG}
+        LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     if(SONY2FUJI_ENABLE_WAVELET_DENOISE)
         rawlab_add_test(
@@ -1107,6 +1155,15 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LABELS inspection ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
+        NAME raw_focus_point
+        SOURCES tests/raw_focus_point_tests.cpp
+        INCLUDES src third_party ${LIBRAW_INCLUDE_DIRS}
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        LIBRARIES sony2fuji_core Threads::Threads
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core raw ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
         NAME sony_ptpip
         SOURCES tests/sony_ptpip_tests.cpp
         LIBRARIES sony2fuji_core
@@ -1393,6 +1450,25 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core
         LABELS dcp core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    rawlab_add_test(
+        NAME camera_input_profile
+        SOURCES tests/camera_input_profile_tests.cpp
+        INCLUDES src
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        LIBRARIES sony2fuji_core ${LIBRAW_LIBRARY} ${DNGSDK_LIBRARY}
+        LABELS dcp raw core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    if(SONY2FUJI_ENABLE_DNGSDK)
+        target_compile_definitions(camera_input_profile_tests PRIVATE SONY2FUJI_ENABLE_DNGSDK)
+    endif()
+    rawlab_add_test(
+        NAME camera_input_profile_protocol
+        SOURCES tests/camera_input_profile_protocol_tests.cpp
+        INCLUDES src third_party
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        LIBRARIES sony2fuji_core
+        LABELS dcp raw core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
     if(SONY2FUJI_ENABLE_GPU AND APPLE)
         rawlab_add_test(
             NAME native_dcp_metal
@@ -1566,7 +1642,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             src/core/photo_calibration.cpp src/core/photo_point_color.cpp src/core/photo_selective_color.cpp
             src/core/photo_bw_mixer.cpp src/core/photo_sharpen_v2.cpp src/core/photo_defringe.cpp
             src/core/photo_film_optics.cpp src/core/photo_local_masks.cpp src/core/photo_spot_heal.cpp
-            src/core/photo_geometry.cpp src/core/analog_registry.cpp)
+            src/core/photo_geometry.cpp src/core/analog_registry.cpp src/core/analog_loader.cpp)
         rawlab_add_test(
             NAME gpu_gles_photo_pixel
             TARGET gles_photo_pixel_tests
@@ -2066,6 +2142,18 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             LIBRARIES sony2fuji_core
             LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
+        rawlab_add_test(
+            NAME wp3_gamut_compression
+            SOURCES tests/wp3_gamut_compression_tests.cpp
+            LIBRARIES sony2fuji_core
+            LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+        rawlab_add_test(
+            NAME wp3_appendix_clamps
+            SOURCES tests/wp3_appendix_clamps_tests.cpp
+            LIBRARIES sony2fuji_core
+            LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
         add_executable(processing_export_probe EXCLUDE_FROM_ALL tests/processing_export_probe.cpp)
         target_link_libraries(processing_export_probe sony2fuji_core)
         if(SONY2FUJI_ENABLE_GPU AND (APPLE OR WIN32))
@@ -2348,6 +2436,32 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LABELS core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
+        NAME icc_profiles
+        SOURCES tests/icc_profiles_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core rawlab_spng ${SONY2FUJI_TIFF_TARGET}
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME tiff_encoder
+        SOURCES tests/tiff_encoder_tests.cpp
+        DEFINES TEST_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples"
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core ${SONY2FUJI_TIFF_TARGET} ZLIB::ZLIB
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core recipe cli ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME wide_gamut_export
+        SOURCES tests/wide_gamut_export_tests.cpp
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core rawlab_jpeg rawlab_spng ${SONY2FUJI_TIFF_TARGET} ZLIB::ZLIB
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core recipe d6 ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
         NAME gui_store
         SOURCES tests/gui_store_tests.cpp
         INCLUDES src third_party
@@ -2378,6 +2492,62 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    # 引擎运行时加载：同一份假引擎源码按模式编成多个可加载模块，每个用例单独一个进程。
+    set(_analog_fake_targets)
+    foreach(_analog_fake_mode IN ITEMS ok bad_abi bad_size no_entry entry_error halo48 no_halo gpu_no_release)
+        string(TOUPPER "${_analog_fake_mode}" _analog_fake_define)
+        add_library(analog_fake_${_analog_fake_mode} MODULE tests/fixtures/analog_fake_provider.c)
+        target_include_directories(analog_fake_${_analog_fake_mode} PRIVATE include)
+        target_compile_definitions(analog_fake_${_analog_fake_mode} PRIVATE RAWLAB_FAKE_MODE_${_analog_fake_define}=1)
+        list(APPEND _analog_fake_targets analog_fake_${_analog_fake_mode})
+    endforeach()
+    rawlab_add_test(
+        NAME analog_loader
+        SOURCES tests/analog_loader_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        ARGS --case missing --module $<TARGET_FILE:analog_fake_ok>
+        LABELS core analog ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    add_dependencies(analog_loader_tests ${_analog_fake_targets})
+    foreach(_analog_loader_case IN ITEMS
+            "ok:ok" "bad-abi:bad_abi" "bad-size:bad_size" "no-entry:no_entry" "entry-error:entry_error"
+            "no-halo:no_halo" "gpu-no-release:gpu_no_release"
+            "concurrent:ok" "register-first:ok" "ignores-cwd:ok")
+        string(REPLACE ":" ";" _analog_loader_pair "${_analog_loader_case}")
+        list(GET _analog_loader_pair 0 _analog_loader_name)
+        list(GET _analog_loader_pair 1 _analog_loader_mode)
+        string(REPLACE "-" "_" _analog_loader_test "${_analog_loader_name}")
+        rawlab_add_test(
+            NAME analog_loader_${_analog_loader_test}
+            COMMAND analog_loader_tests --case ${_analog_loader_name}
+                --module $<TARGET_FILE:analog_fake_${_analog_loader_mode}>
+            LABELS core analog ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+    endforeach()
+    # 扩展接口的 ROI 预留边、视图 ROI 字段与按设备释放：各自单独一个进程，ROI 用例经加载器换上 HALO48 假引擎。
+    rawlab_add_test(
+        NAME analog_roi_halo
+        COMMAND analog_hook_tests --case roi-halo --module $<TARGET_FILE:analog_fake_halo48>
+        LABELS core analog ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    add_dependencies(analog_hook_tests analog_fake_halo48)
+    foreach(_analog_hook_case IN ITEMS fill-roi release-device)
+        string(REPLACE "-" "_" _analog_hook_test "${_analog_hook_case}")
+        rawlab_add_test(
+            NAME analog_${_analog_hook_test}
+            COMMAND analog_hook_tests --case ${_analog_hook_case}
+            LABELS core analog ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+    endforeach()
+    rawlab_add_test(
+        NAME raw_detail
+        SOURCES tests/raw_detail_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core recipe raw ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
         NAME binary_params_api
@@ -2473,6 +2643,15 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core ${LIBRAW_LIBRARY} ${DNGSDK_LIBRARY}
         LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/xmp_import_tests.cpp")
+        rawlab_add_test(
+            NAME xmp_import
+            SOURCES tests/xmp_import_tests.cpp
+            INCLUDES src
+            LIBRARIES sony2fuji_core
+            LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+    endif()
 endif()
 
 include(cmake/ai-denoise.cmake)
@@ -2500,6 +2679,7 @@ install(TARGETS sony2fuji_core
     ARCHIVE DESTINATION lib
 )
 install(FILES third_party/nlohmann/LICENSE.MIT DESTINATION share/licenses/sony2fuji)
+install(FILES third_party/pugixml/LICENSE.md DESTINATION share/licenses/sony2fuji RENAME pugixml-LICENSE.md)
 
 if(BUILD_SHARED_LIB)
     install(TARGETS sony2fuji

@@ -1,6 +1,7 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/processing_version.h"
 #include "sony2fuji/raw_processor.h"
+#include "ai/ansel_runtime.h"
 #include "ai/dualdn_cache.h"
 #include "ai/dualdn_runtime.h"
 #include "ai/model_package.h"
@@ -172,7 +173,8 @@ int main(int argc, char** argv) {
             // 走 legacy Sony crop，raw key 契约包含该维度；漏掉它会算出另一张照片的 key，
             // 渲染按契约拒绝越权缓存（AI_NOT_READY）而非消费 fixture。
             const auto rawKey = rawCacheKey(argv[1], identity, static_cast<int>(config.backend),
-                sony2fuji::usesLegacySonyCrop(sony2fuji::ProcessingVersion::Legacy));
+                sony2fuji::usesLegacySonyCrop(sony2fuji::ProcessingVersion::Legacy),
+                package.isV2() ? "scene" : "");
             DenoiseCache cache(argv[3]);
             const auto sceneKey = sceneRGBCacheKey(rawKey,options);
             std::vector<float> zero(source.pixels.size()*3,0);
@@ -257,6 +259,45 @@ int main(int argc, char** argv) {
                 RuntimeReport reportSingle, reportMulti;
                 sony2fuji::RAWBayerOverride rawSingle, rawMulti;
                 Tensor rgbSingle, rgbMulti;
+                if (package.isV2()) {
+                    sony2fuji::RAWBayerOverride anselSingle, anselMulti;
+                    {
+                        sony2fuji::CpuExecutor::ScopedMaxThreads limit(1);
+                        rawSingle = denoiseRaw(synth, package, noise, Backend::Auto, reportSingle);
+                        anselSingle = denoiseAnsel(synth, package, noise, Backend::Auto, reportSingle);
+                    }
+                    {
+                        sony2fuji::CpuExecutor::ScopedMaxThreads limit(4);
+                        rawMulti = denoiseRaw(synth, package, noise, Backend::Auto, reportMulti);
+                        anselMulti = denoiseAnsel(synth, package, noise, Backend::Auto, reportMulti);
+                    }
+                    require((reportMulti.backend.find("CoreML") != std::string::npos ||
+                             reportMulti.backend.find("DirectML") != std::string::npos) &&
+                            reportMulti.fallbackReason.empty(),
+                            "heterogeneous v2 GPU runtime fell back to CPU");
+                    require(rawSingle.normalizedMosaic.size() == rawMulti.normalizedMosaic.size() &&
+                            !rawMulti.normalizedMosaic.empty(), "denoiseRaw output size mismatch");
+                    double rawMax = 0.0, rawSum = 0.0;
+                    for (size_t i = 0; i < rawSingle.normalizedMosaic.size(); ++i) {
+                        const double d = std::abs(double(rawMulti.normalizedMosaic[i]) - rawSingle.normalizedMosaic[i]);
+                        rawMax = std::max(rawMax, d); rawSum += d;
+                    }
+                    require(rawMax <= 1e-4 && rawSum / rawSingle.normalizedMosaic.size() <= 1e-5,
+                            "heterogeneous v2 denoiseRaw parity exceeded threshold");
+                    require(anselSingle.normalizedMosaic.size() == anselMulti.normalizedMosaic.size() &&
+                            !anselMulti.normalizedMosaic.empty(), "denoiseAnsel output size mismatch");
+                    double anselMax = 0.0, anselSum = 0.0;
+                    for (size_t i = 0; i < anselSingle.normalizedMosaic.size(); ++i) {
+                        require(std::isfinite(anselMulti.normalizedMosaic[i]), "denoiseAnsel produced nonfinite value");
+                        const double d = std::abs(double(anselMulti.normalizedMosaic[i]) - anselSingle.normalizedMosaic[i]);
+                        anselMax = std::max(anselMax, d); anselSum += d;
+                    }
+                    require(anselMax <= 1e-4 && anselSum / anselSingle.normalizedMosaic.size() <= 1e-5,
+                            "heterogeneous denoiseAnsel parity exceeded threshold");
+                    std::cout << "heterogeneous v2 denoiseRaw max_abs=" << rawMax
+                              << " denoiseAnsel max_abs=" << anselMax
+                              << " backend=" << reportMulti.backend << '\n';
+                } else {
                 {
                     sony2fuji::CpuExecutor::ScopedMaxThreads limit(1);
                     rawSingle = denoiseRaw(synth, package, noise, Backend::Auto, reportSingle);
@@ -297,6 +338,7 @@ int main(int argc, char** argv) {
                 std::cout << "heterogeneous denoiseRaw max_abs=" << rawMax
                           << " denoiseRgb max_abs=" << rgbMax
                           << " backend=" << reportMulti.backend << '\n';
+                }
             }
             std::filesystem::remove_all(argv[3]);
 #endif

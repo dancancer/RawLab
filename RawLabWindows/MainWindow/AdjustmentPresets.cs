@@ -147,4 +147,16 @@ public partial class MainWindow
         CurrentTransferContext().SupportsHDRCameraDevelopment);
         editor.ShowDialog();
     }
+
+    internal void ShowXmpPresetImport(XmpPresetImportDraft draft)
+    {
+        if (documentController.Closing || documentController.Exporting) return;
+        var dialog = new XmpPresetImportDialog(
+            this,
+            draft,
+            inspectorController.PresetStore,
+            AdjustmentSummaryLookName);
+        if (dialog.ShowDialog() == true)
+            RefreshQuickPresets(true);
+    }
 }

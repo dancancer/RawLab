@@ -239,6 +239,14 @@ public final class InspectionSamplerCache: @unchecked Sendable {
         lock.unlock()
     }
 
+    public func evict(_ cgImage: CGImage) {
+        let key = ObjectIdentifier(cgImage)
+        lock.lock()
+        entries.removeValue(forKey: key)
+        lru.removeAll { $0 == key }
+        lock.unlock()
+    }
+
     public func sample(_ cgImage: CGImage, atNormalized point: CGPoint, radiusPixels: Int = 1) -> InspectionColorSample? {
         guard point.x.isFinite, point.y.isFinite,
               let buf = buffer(for: cgImage) else {

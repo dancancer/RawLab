@@ -113,8 +113,11 @@ struct PhotoParams {
     float roiOffsetY;
     float roiScaleX;
     float roiScaleY;
+    uint32_t sceneGamutCompress;
+    uint32_t targetGamut;
+    uint32_t convertSrgbDisplayToTarget;
 };
-static_assert(sizeof(PhotoParams) == 3564, "Photo Metal parameter layout");
+static_assert(sizeof(PhotoParams) == 3576, "Photo Metal parameter layout");
 static_assert(offsetof(PhotoParams, hslHue) == 192, "HSL Metal options offset");
 static_assert(offsetof(PhotoParams, colorGrading) == 316, "Grading Metal options offset");
 static_assert(offsetof(PhotoParams, customCurveCount) == 388, "Curve Metal options offset");
@@ -205,6 +208,8 @@ struct ChromaGpuParams {
     uint32_t bufHeight;
     uint32_t srcOffsetY;
     uint32_t channels;
+    uint32_t targetGamut;
+    uint32_t allowUnbounded;
     float weights[25];
 };
 
@@ -233,6 +238,7 @@ struct MetalContext {
     id<MTLComputePipelineState> matrixExposurePipeline = nil;
     id<MTLComputePipelineState> baseLutPipeline = nil;
     id<MTLComputePipelineState> baseDcpPipeline = nil;
+    id<MTLComputePipelineState> convertDisplayTargetPipeline = nil;
     id<MTLComputePipelineState> tonePipeline = nil;
     id<MTLComputePipelineState> noisePipeline = nil;
     id<MTLComputePipelineState> sharpenPipeline = nil;
@@ -393,6 +399,7 @@ MetalContext& metalContext() {
             context.resizePipeline = sony2fuji::makeMetalComputePipeline(context.device, coreLoaded, @"resizeBilinear");
             context.matrixExposurePipeline = sony2fuji::makeMetalComputePipeline(context.device, coreLoaded, @"matrixExposure");
             context.baseLutPipeline = sony2fuji::makeMetalComputePipeline(context.device, coreLoaded, @"baseAndLUT");
+            context.convertDisplayTargetPipeline = sony2fuji::makeMetalComputePipeline(context.device, coreLoaded, @"convertDisplaySrgbToTargetKernel");
             context.tonePipeline = sony2fuji::makeMetalComputePipeline(context.device, coreLoaded, @"toneAdjustments");
             context.noisePipeline = sony2fuji::makeMetalComputePipeline(context.device, coreLoaded, @"noiseReduction");
             context.sharpenPipeline = sony2fuji::makeMetalComputePipeline(context.device, coreLoaded, @"sharpen");
@@ -407,7 +414,7 @@ MetalContext& metalContext() {
             context.quantizeTpdfTexturePipeline = sony2fuji::makeMetalComputePipeline(context.device, coreLoaded, @"quantizeTpdfTexture");
             sony2fuji::commitMetalBinaryArchive(coreLoaded);
             context.ready = context.resizePipeline && context.matrixExposurePipeline &&
-                context.baseLutPipeline && context.tonePipeline && context.noisePipeline &&
+                context.baseLutPipeline && context.convertDisplayTargetPipeline && context.tonePipeline && context.noisePipeline &&
                 context.sharpenPipeline &&
                 context.geometryTransformPipeline && context.outputSharpen3x3Pipeline &&
                 context.quantizeTpdfUint8Pipeline && context.quantizeTpdfTexturePipeline &&
@@ -860,6 +867,9 @@ PhotoParams makeParams(
         params.colorGradingBalance = grading.balance;
     }
     params.displayInput = renderParams.displayInput ? 1u : 0u;
+    params.sceneGamutCompress = sony2fuji::usesSceneGamutCompression(renderParams.processingVersion) ? 1u : 0u;
+    params.targetGamut = static_cast<uint32_t>(sony2fuji::targetGamutFromExportColorSpace(renderParams.exportColorSpace));
+    params.convertSrgbDisplayToTarget = 0u;
     float roiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
     sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, roiRect);
     params.roiOffsetX = roiRect[0];
@@ -2167,7 +2177,8 @@ bool renderPhotoMetalImpl(
 
                 const auto packedSpot = sony2fuji::packSpotHealGpuDescriptor(
                     processingWidth, processingHeight, renderParams.roiMap, renderParams.spotHeal,
-                    *resolvedPtr, renderParams.spotHealAuxPatches.get());
+                    *resolvedPtr, renderParams.spotHealAuxPatches.get(),
+                    sony2fuji::usesSceneGamutCompression(renderParams.processingVersion));
                 if (packedSpot.valid && !packedSpot.items.empty()) {
                     const size_t descBytes = packedSpot.descWords.size() * sizeof(uint32_t);
                     id<MTLBuffer> descBuf = nil;
@@ -2300,7 +2311,7 @@ bool renderPhotoMetalImpl(
             if (!flushCommand(false)) return false;
             const auto st = sony2fuji::runAnalogDiffusionMetal(
                 (__bridge void*)context.device, (__bridge void*)context.queue, (__bridge void*)current,
-                static_cast<int>(processingWidth), static_cast<int>(processingHeight), diagSrcW, diagSrcH,
+                static_cast<int>(processingWidth), static_cast<int>(processingHeight), diagSrcW, diagSrcH, renderParams.roiMap,
                 renderParams.analog, renderParams.exifFocal35mm, renderParams.displayInput, analogPurpose);
             if (!mapAnalogGpuError(st, "Metal RawLab Analog diffusion failed")) return false;
             if (!ensureEncoder()) return false;
@@ -2326,7 +2337,8 @@ bool renderPhotoMetalImpl(
             sony2fuji::LocalMaskGpuPackResult lmPack;
             if (!sony2fuji::packLocalMasksGpuDescriptor(
                     renderParams.localMasks, renderParams.precomputedLocalMaskAnchors,
-                    static_cast<int>(processingWidth), static_cast<int>(processingHeight), lmRoiRect, lmPack)) {
+                    static_cast<int>(processingWidth), static_cast<int>(processingHeight), lmRoiRect, lmPack,
+                    sony2fuji::usesSceneGamutCompression(renderParams.processingVersion))) {
                 return failWith(sony2fuji::GpuFailureKind::Unsupported,
                     sony2fuji::GpuBackendFault::UnsupportedCapability,
                     "Local masks descriptor packing failed for Metal");
@@ -2499,11 +2511,18 @@ bool renderPhotoMetalImpl(
             const auto st = sony2fuji::runAnalogFilmMetal(
                 (__bridge void*)context.device, (__bridge void*)context.queue,
                 (__bridge void*)current, (__bridge void*)next,
-                static_cast<int>(processingWidth), static_cast<int>(processingHeight), diagSrcW, diagSrcH,
+                static_cast<int>(processingWidth), static_cast<int>(processingHeight), diagSrcW, diagSrcH, renderParams.roiMap,
                 renderParams.analog, renderParams.displayInput, analogPurpose, /*seed=*/0u);
             if (!mapAnalogGpuError(st, "Metal RawLab Analog film emulation failed")) return false;
             std::swap(current, next);
             if (!ensureEncoder()) return false;
+            if (workParams.targetGamut != 0u) {
+                if (!runPhotoStage(context.convertDisplayTargetPipeline, nil)) {
+                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to encode Metal display-to-target gamut conversion pass");
+                }
+            }
         } else {
             if (useDcp) *static_cast<uint32_t*>(invalid.contents) = 0;
             if (!runPhotoStage(useDcp ? context.baseDcpPipeline : context.baseLutPipeline,
@@ -2557,6 +2576,7 @@ bool renderPhotoMetalImpl(
             dehazeKey = fnvHashVal(dehazeKey, lutStrength);
             dehazeKey = fnvHashVal(dehazeKey, renderParams.analog.diffusionEnabled);
             dehazeKey = fnvHashVal(dehazeKey, renderParams.analog.filmEnabled);
+            dehazeKey = fnvHashVal(dehazeKey, workParams.targetGamut);
             if (analogActive) {
                 dehazeKey = fnvHashVal(dehazeKey, renderParams.exifFocal35mm);
                 for (unsigned char ch : renderParams.analog.diffusionJson) dehazeKey = fnvHashVal(dehazeKey, ch);
@@ -2821,6 +2841,9 @@ bool renderPhotoMetalImpl(
             cp.patchRows = pRows;
             cp.patchCount = pCount;
             cp.radius = 3u;
+            cp.targetGamut = workParams.targetGamut;
+            cp.allowUnbounded = (sony2fuji::usesSceneGamutCompression(renderParams.processingVersion) ||
+                workParams.targetGamut != 0u) ? 1u : 0u;
             fillChromaGaussianHalfWeights(0.7f, 3, cp.weights);
 
             const NSUInteger chromaPatchTg = sony2fuji::clampMetalPow2Threads(context.chromaEstimatePatchPipeline, 256u);
@@ -3173,6 +3196,9 @@ bool renderPhotoMetalImpl(
                     comp.height = processingHeight;
                     comp.rowOffset = 0u;
                     comp.rows = processingHeight;
+                    if (sony2fuji::usesSceneGamutCompression(renderParams.processingVersion)) {
+                        comp.passFlags |= 2u;
+                    }
                     sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, comp.roiRect);
                     if (!dispatchFilmOpticsKernel(activeEnc, context.filmOpticsCompositePipeline, comp,
                         current, 0, next, 0, preFilmOpticsGlow, 0, processingCount)) {
@@ -3275,6 +3301,7 @@ bool renderPhotoMetalImpl(
                 comp.halationAmountNorm = sony2fuji::filmOpticsAmountNorm(opt.halationAmount);
                 comp.halationHueNorm = sony2fuji::filmOpticsHueNorm(opt.halationHue);
                 comp.bloomAmountNorm = sony2fuji::filmOpticsAmountNorm(opt.bloomAmount);
+                comp.passFlags = sony2fuji::usesSceneGamutCompression(renderParams.processingVersion) ? 2u : 0u;
                 sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, comp.roiRect);
                 if (!dispatchFilmOpticsKernel(activeEnc, context.filmOpticsCompositePipeline, comp,
                     current, 0, next, 0, glowBuf, 0, processingCount)) {
@@ -3288,7 +3315,8 @@ bool renderPhotoMetalImpl(
 
         if (sharpenV2Active) {
             auto spSharp = makeBaseSp();
-            sony2fuji::fillSpatialSharpenV2Params(renderParams.sharpening, renderParams.sharpenV2, spSharp);
+            sony2fuji::fillSpatialSharpenV2Params(renderParams.sharpening, renderParams.sharpenV2, spSharp,
+                sony2fuji::usesSceneGamutCompression(renderParams.processingVersion));
             sony2fuji::fillSpatialGaussianWeights(sharpSigma, 9, spSharp);
             if (!dispatchSpatialKernel(activeEnc, context.sharpenPrepHPipeline, spSharp, current, aux1, current, dummyFieldBuffer) ||
                 !dispatchSpatialKernel(activeEnc, context.sharpenPrepVPipeline, spSharp, aux1, aux2, aux1, dummyFieldBuffer)) {
@@ -3330,8 +3358,13 @@ bool renderPhotoMetalImpl(
                 ? static_cast<uint32_t>(renderParams.roiMap.fullWidth) : 0u;
             const uint32_t effFullH = renderParams.roiMap.active()
                 ? static_cast<uint32_t>(renderParams.roiMap.fullHeight) : 0u;
+            auto fxOpts = renderParams.effects;
+            if (sony2fuji::usesSceneGamutCompression(renderParams.processingVersion)) {
+                fxOpts.grainFormatPreset = static_cast<sony2fuji::GrainFormatPreset>(
+                    static_cast<uint32_t>(fxOpts.grainFormatPreset) | 0x80000000u);
+            }
             const PhotoEffectsParams values{
-                processingWidth, processingHeight, renderParams.effects, 0u, processingHeight,
+                processingWidth, processingHeight, fxOpts, 0u, processingHeight,
                 effFullW, effFullH, effRoiRect[0], effRoiRect[1], effRoiRect[2], effRoiRect[3]
             };
             if (!dispatchEffectsKernel(activeEnc, context.effectsPipeline, values, current, next, processingCount)) {
@@ -3415,7 +3448,9 @@ bool renderPhotoMetalImpl(
                         sony2fuji::GpuBackendFault::DeviceError,
                         "Failed to allocate Metal output sharpening buffer");
                 }
-                const OutputPostGpuParams osp{targetWidth, targetHeight, osStrength, 3u};
+                const uint32_t tgBits = (workParams.targetGamut & 0x3u) << 28;
+                const uint32_t osFlags = 3u | (sony2fuji::usesSceneGamutCompression(renderParams.processingVersion) ? 0x80000000u : 0u) | tgBits;
+                const OutputPostGpuParams osp{targetWidth, targetHeight, osStrength, osFlags};
                 if (!dispatch1D(activeEnc, context.outputSharpen3x3Pipeline, osp, {finalBuf, sDst}, targetCount)) {
                     return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                         sony2fuji::GpuBackendFault::DeviceError,
@@ -3467,7 +3502,8 @@ bool renderPhotoMetalImpl(
                     sony2fuji::GpuBackendFault::DeviceError,
                     "Failed to allocate Metal GPU uint8 output buffer");
             }
-            const OutputPostGpuParams qp{targetWidth, targetHeight, 0.0f, directChannels};
+            const uint32_t tgBits = (workParams.targetGamut & 0x3u) << 28;
+            const OutputPostGpuParams qp{targetWidth, targetHeight, 0.0f, directChannels | tgBits};
             if (!dispatch1D(activeEnc, context.quantizeTpdfUint8Pipeline, qp, {finalBuf, u8Buf}, targetCount)) {
                 return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                     sony2fuji::GpuBackendFault::DeviceError,
@@ -3744,6 +3780,7 @@ bool renderPhotoMetalImpl(
         kStageMatrixBasic = 1u << 0,
         kStageDefringe = 1u << 8,
         kStageBaseLook = 1u << 9,
+        kStageConvertDisplayTarget = 1u << 10,
         kStagePreLook = kStageMatrixBasic | kStageDefringe | kStageBaseLook,
         kStageDehaze = 1u << 1,
         kStageTone = 1u << 2,
@@ -3984,6 +4021,13 @@ bool renderPhotoMetalImpl(
                             "Failed to encode Metal look pass");
                     }
                 }
+                if ((stages & kStageConvertDisplayTarget) && params.targetGamut != 0u) {
+                    if (!run(context.convertDisplayTargetPipeline, nil)) {
+                        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                            sony2fuji::GpuBackendFault::DeviceError,
+                            "Failed to encode Metal display-to-target gamut conversion pass");
+                    }
+                }
                 if ((stages & kStageDehaze) && dehazeActive) {
                     auto sp = dehazeParamsTemplate;
                     sp.width = workWidth;
@@ -4059,6 +4103,9 @@ bool renderPhotoMetalImpl(
                     comp.height = workHeight;
                     comp.rowOffset = work.first;
                     comp.rows = bandRows;
+                    if (sony2fuji::usesSceneGamutCompression(renderParams.processingVersion)) {
+                        comp.passFlags |= 2u;
+                    }
                     sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, comp.roiRect);
                     if (!dispatchFilmOpticsKernel(encoder, context.filmOpticsCompositePipeline, comp,
                         current, 0, next, 0, filmOpticsGlow, 0, size_t(workWidth) * bandRows)) {
@@ -4071,7 +4118,8 @@ bool renderPhotoMetalImpl(
                 if (stages & kStagePostOptics) {
                     if (sharpenV2Active) {
                         auto spSharp = makeBaseSp();
-                        sony2fuji::fillSpatialSharpenV2Params(renderParams.sharpening, renderParams.sharpenV2, spSharp);
+                        sony2fuji::fillSpatialSharpenV2Params(renderParams.sharpening, renderParams.sharpenV2, spSharp,
+                            sony2fuji::usesSceneGamutCompression(renderParams.processingVersion));
                         sony2fuji::fillSpatialGaussianWeights(sharpSigma, 9, spSharp);
                         if (!dispatchSpatialKernel(encoder, context.sharpenPrepHPipeline, spSharp,
                                                    current, aux1, current, dummyFieldBuffer) ||
@@ -4116,8 +4164,13 @@ bool renderPhotoMetalImpl(
                             ? static_cast<uint32_t>(renderParams.roiMap.fullWidth) : 0u;
                         const uint32_t effFullH = renderParams.roiMap.active()
                             ? static_cast<uint32_t>(renderParams.roiMap.fullHeight) : 0u;
+                        auto fxOpts = renderParams.effects;
+                        if (sony2fuji::usesSceneGamutCompression(renderParams.processingVersion)) {
+                            fxOpts.grainFormatPreset = static_cast<sony2fuji::GrainFormatPreset>(
+                                static_cast<uint32_t>(fxOpts.grainFormatPreset) | 0x80000000u);
+                        }
                         const PhotoEffectsParams values{
-                            workWidth, workHeight, renderParams.effects, work.first, bandRows,
+                            workWidth, workHeight, fxOpts, work.first, bandRows,
                             effFullW, effFullH, roiRect[0], roiRect[1], roiRect[2], roiRect[3]
                         };
                         if (!dispatchEffectsKernel(encoder, context.effectsPipeline, values,
@@ -4193,7 +4246,7 @@ bool renderPhotoMetalImpl(
                 if (renderParams.analog.diffusionEnabled) {
                     const auto st = sony2fuji::runAnalogDiffusionMetal(
                         (__bridge void*)context.device, (__bridge void*)context.queue, (__bridge void*)analogLinear,
-                        work.width, work.height, diagSrcW, diagSrcH,
+                        work.width, work.height, diagSrcW, diagSrcH, renderParams.roiMap,
                         renderParams.analog, renderParams.exifFocal35mm, renderParams.displayInput, analogPurpose);
                     if (!mapAnalogGpuError(st, "Metal RawLab Analog diffusion failed")) return false;
                     if (defringeActive || !renderParams.analog.filmEnabled) {
@@ -4216,11 +4269,15 @@ bool renderPhotoMetalImpl(
                     const auto st = sony2fuji::runAnalogFilmMetal(
                         (__bridge void*)context.device, (__bridge void*)context.queue,
                         (__bridge void*)analogLinear, (__bridge void*)analogDisplay,
-                        work.width, work.height, diagSrcW, diagSrcH,
+                        work.width, work.height, diagSrcW, diagSrcH, renderParams.roiMap,
                         renderParams.analog, renderParams.displayInput, analogPurpose, /*seed=*/0u);
                     if (!mapAnalogGpuError(st, "Metal RawLab Analog film emulation failed")) return false;
                     std::memcpy(work.pixels.data(), analogDisplay.contents, workBytes);
                     analogDisplay = nil;
+                    if (renderParams.exportColorSpace != sony2fuji::ExportColorSpace::sRGB) {
+                        if (!runBands(sony2fuji::GpuSourceSpan::fromImageData(work), work, false,
+                                kStageConvertDisplayTarget)) return false;
+                    }
                 } else {
                     analogLinear = nil;
                     if (!runBands(sony2fuji::GpuSourceSpan::fromImageData(work), work, false, kStageBaseLook)) return false;
@@ -4276,7 +4333,12 @@ bool renderPhotoMetalImpl(
         if (renderParams.chromaDenoise != 0) {
             // 全图噪声模型只估计一次，不能让分带改变颜色降噪的统计或边界。
             sony2fuji::lastGpuFilterOutcome() = {};
-            const auto chromaErr = sony2fuji::applyChromaDenoiseWorking(work, renderParams.chromaDenoise, nullptr, sony2fuji::GpuMode::Force);
+            const bool allowUnboundedChroma =
+                sony2fuji::usesSceneGamutCompression(renderParams.processingVersion) ||
+                renderParams.exportColorSpace != sony2fuji::ExportColorSpace::sRGB;
+            const auto chromaErr = sony2fuji::applyChromaDenoiseWorking(
+                work, renderParams.chromaDenoise, nullptr, sony2fuji::GpuMode::Force,
+                renderParams.exportColorSpace, allowUnboundedChroma);
             if (chromaErr != sony2fuji::ErrorCode::Success) {
                 const auto filterOutcome = sony2fuji::lastGpuFilterOutcome();
                 if (chromaErr == sony2fuji::ErrorCode::OutOfMemory || filterOutcome.failure == sony2fuji::GpuFailureKind::OutOfMemory) {

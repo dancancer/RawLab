@@ -66,6 +66,7 @@
               <RadioButton x:Name="HdrJpeg" Content="{DynamicResource 'HDR JPEG'}" GroupName="Format" Checked="FormatChanged" Margin="0,0,24,0" Foreground="{DynamicResource Foreground}"/>
               <RadioButton x:Name="SdrJpeg" Content="{DynamicResource '保存 SDR JPEG'}" GroupName="Format" Checked="FormatChanged" Margin="0,0,24,0" Foreground="{DynamicResource Foreground}"/>
               <RadioButton x:Name="Png" Content="{DynamicResource '16-bit PNG'}" GroupName="Format" Checked="FormatChanged" Margin="0,0,24,0" Foreground="{DynamicResource Foreground}"/>
+              <RadioButton x:Name="Tiff" Content="{DynamicResource '16-bit TIFF'}" GroupName="Format" Checked="FormatChanged" Margin="0,0,24,0" Foreground="{DynamicResource Foreground}"/>
               <RadioButton x:Name="Dng" Content="{DynamicResource 'DNG · 渲染型'}" AutomationProperties.Name="{DynamicResource 'DNG · 渲染型'}" GroupName="Format" Checked="FormatChanged" Foreground="{DynamicResource Foreground}"/>
             </WrapPanel>
             <StackPanel Margin="0,0,0,18">
@@ -83,6 +84,18 @@
               <TextBlock Text="{DynamicResource '输出锐化'}"/>
               <ComboBox x:Name="SharpeningSelection" Width="150" Margin="0,8,0,0" HorizontalAlignment="Left" SelectionChanged="SharpeningChanged" AutomationProperties.Name="{DynamicResource '输出锐化'}">
                 <ComboBoxItem Content="{DynamicResource '关'}" Tag="0"/><ComboBoxItem Content="{DynamicResource '低'}" Tag="1"/><ComboBoxItem Content="{DynamicResource '标准'}" Tag="2"/><ComboBoxItem Content="{DynamicResource '高'}" Tag="3"/>
+              </ComboBox>
+            </StackPanel>
+            <StackPanel x:Name="TiffCompressionPanel" Margin="0,0,0,18" Visibility="Collapsed">
+              <TextBlock Text="{DynamicResource 'TIFF 压缩'}"/>
+              <ComboBox x:Name="TiffCompressionSelection" Width="180" Margin="0,8,0,0" HorizontalAlignment="Left" SelectionChanged="TiffCompressionChanged" AutomationProperties.Name="{DynamicResource 'TIFF 压缩'}">
+                <ComboBoxItem Content="{DynamicResource '默认'}" ToolTip="{DynamicResource 'Deflate (ZIP)'}" Tag="0"/><ComboBoxItem Content="{DynamicResource '旧版'}" ToolTip="{DynamicResource 'LZW'}" Tag="1"/>
+              </ComboBox>
+            </StackPanel>
+            <StackPanel x:Name="ColorSpacePanel" Margin="0,0,0,18">
+              <TextBlock Text="{DynamicResource '色彩空间'}"/>
+              <ComboBox x:Name="ColorSpaceSelection" Width="180" Margin="0,8,0,0" HorizontalAlignment="Left" SelectionChanged="ColorSpaceChanged" AutomationProperties.Name="{DynamicResource '色彩空间'}">
+                <ComboBoxItem Content="{DynamicResource 'sRGB'}" Tag="0"/><ComboBoxItem Content="{DynamicResource 'Display P3'}" Tag="1"/><ComboBoxItem Content="{DynamicResource 'Adobe RGB (1998)'}" Tag="2"/><ComboBoxItem Content="{DynamicResource 'ProPhoto RGB'}" Tag="3"/>
               </ComboBox>
             </StackPanel>
             <DockPanel Margin="0,0,0,18">
