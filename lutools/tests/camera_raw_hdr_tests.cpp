@@ -129,9 +129,19 @@ void unavailableTemperatureWB(const std::string& fixture) {
     // while v3 keeps Legacy AHD without sharpening.
     auto fullOpts = init<sony2fuji_hdr_decode_options_v1>();
     fullOpts.intent = SONY2FUJI_INTENT_FINAL;
+    auto jsonEscape = [](const std::string& value) {
+        std::string escaped;
+        escaped.reserve(value.size() + 8);
+        for (char c : value) {
+            if (c == '\\' || c == '"') escaped.push_back('\\');
+            escaped.push_back(c);
+        }
+        return escaped;
+    };
+    require(jsonEscape("C:\\a\\\"b") == "C:\\\\a\\\\\\\"b", "jsonEscape handles Windows separators and quotes");
     auto decodeProfileJson = [&](int pv, const char* rawDetail) {
         std::string json = "{\"camera_development\":{\"processing_version\":" + std::to_string(pv) +
-            ",\"camera_profile_path\":\"" + profilePath + "\",\"camera_profile_sha256\":\"" +
+            ",\"camera_profile_path\":\"" + jsonEscape(profilePath) + "\",\"camera_profile_sha256\":\"" +
             std::string(profileInfo.sha256) + "\"";
         if (rawDetail) json += std::string(",\"raw_detail\":\"") + rawDetail + "\"";
         json += "}}";

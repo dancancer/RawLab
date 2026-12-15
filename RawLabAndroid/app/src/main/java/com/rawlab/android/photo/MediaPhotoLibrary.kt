@@ -212,6 +212,7 @@ internal interface AlbumMediaStore<U> {
     fun delete(handle: U): Int
 }
 
+@androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
 internal class ResolverAlbumMediaStore(
     private val resolver: android.content.ContentResolver,
 ) : AlbumMediaStore<Uri> {

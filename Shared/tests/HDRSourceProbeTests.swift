@@ -80,11 +80,14 @@ enum HDRSourceProbeTests {
         guard #available(macOS 15, iOS 18, *) else { print("SKIP: camera RAW probe needs macOS 15"); return }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("probe-\(UUID().uuidString).ARW")
         try Data("raw".utf8).write(to: file)
-        defer { try? FileManager.default.removeItem(at: file); cameraProbeRecorder = nil }
+        defer { try? FileManager.default.removeItem(at: file) }
         var seen: [sony2fuji_processing_version] = []
-        cameraProbeRecorder = { seen.append($0) }
-        let v4 = try HDRSourceInfo.probeCameraRAW(file, processing: SONY2FUJI_PROCESSING_FRONTEND_V4)
-        let v2 = try HDRSourceInfo.probeCameraRAW(file, processing: SONY2FUJI_PROCESSING_C5_V2)
+        let recorder: HDRSourceInfo.CameraNativeProbe = { _, processing, _, _ in
+            seen.append(processing)
+            return SONY2FUJI_STATUS_OK
+        }
+        let v4 = try HDRSourceInfo.probeCameraRAW(file, processing: SONY2FUJI_PROCESSING_FRONTEND_V4, nativeProbe: recorder)
+        let v2 = try HDRSourceInfo.probeCameraRAW(file, processing: SONY2FUJI_PROCESSING_C5_V2, nativeProbe: recorder)
         try require(seen == [SONY2FUJI_PROCESSING_FRONTEND_V4, SONY2FUJI_PROCESSING_C5_V2] &&
                     v4?.cameraProcessingVersion == SONY2FUJI_PROCESSING_FRONTEND_V4 &&
                     v2?.cameraProcessingVersion == SONY2FUJI_PROCESSING_C5_V2,

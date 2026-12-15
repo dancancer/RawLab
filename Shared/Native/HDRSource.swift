@@ -111,7 +111,11 @@ struct HDRSourceInfo {
         return try probeCameraRAW(url, processing: processing)
     }
 
-    static func probeCameraRAW(_ url: URL, processing: sony2fuji_processing_version = SONY2FUJI_PROCESSING_BASIC_V3) throws -> HDRSourceInfo? {
+    static func probeCameraRAW(
+        _ url: URL,
+        processing: sony2fuji_processing_version = SONY2FUJI_PROCESSING_BASIC_V3,
+        nativeProbe: CameraNativeProbe = sony2fuji_hdr_probe_camera_raw_with_processing
+    ) throws -> HDRSourceInfo? {
         guard #available(macOS 15, iOS 18, *) else { return nil }
         let stamp = try CameraStamp(url)
         var camera = sony2fuji_hdr_camera_source_info_v1()
@@ -123,7 +127,7 @@ struct HDRSourceInfo {
         let status = url.path.withCString { path in
             withUnsafeMutablePointer(to: &camera) { pointer in
                 pointer.withMemoryRebound(to: sony2fuji_hdr_source_info_v1.self, capacity: 1) {
-                    sony2fuji_hdr_probe_camera_raw_with_processing(path, processing, $0, &diagnostic)
+                    nativeProbe(path, processing, $0, &diagnostic)
                 }
             }
         }
@@ -142,6 +146,9 @@ struct HDRSourceInfo {
 
     typealias NativeProbe = (UnsafePointer<CChar>?, UnsafeMutablePointer<sony2fuji_hdr_source_info_v1>?,
                             UnsafeMutablePointer<sony2fuji_hdr_diagnostic_v1>?) -> sony2fuji_status
+    typealias CameraNativeProbe = (UnsafePointer<CChar>?, sony2fuji_processing_version,
+                                   UnsafeMutablePointer<sony2fuji_hdr_source_info_v1>?,
+                                   UnsafeMutablePointer<sony2fuji_hdr_diagnostic_v1>?) -> sony2fuji_status
     typealias Probe = (URL, () -> Void) throws -> HDRSourceInfo?
     static var systemSupportsHDR: Bool {
         if #available(macOS 15, iOS 18, *) { return true }

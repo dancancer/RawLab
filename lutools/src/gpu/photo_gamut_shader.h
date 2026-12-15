@@ -73,7 +73,7 @@ GM_FN float gmCubicChannelRoot(
 
     float disc = cB * cB - 3.0 * cA * cC;
     if (abs(cA) > 1e-12 && disc >= 0.0) {
-        float sq = sqrt(disc);
+        float sq = (disc > 0.0) ? sqrt(disc) : 0.0;
         float inv3A = 1.0 / (3.0 * cA);
         float sc1 = (-cB - sq) * inv3A;
         if (sc1 > 0.0 && sc1 < hi) {
@@ -185,7 +185,8 @@ GM_FN GM_V3 gmCompressSceneWithM1(
         ? Lreg
         : Lpos * (0.93 + 0.07 / (1.0 + (1.0 - uL) / 0.07));
 
-    float chroma = sqrt(aval * aval + bval * bval);
+    float chromaSq = aval * aval + bval * bval;
+    float chroma = (chromaSq > 0.0) ? sqrt(chromaSq) : 0.0;
     if (!(chroma > 1e-7 * max(Leff, 1e-12))) {
         if (mn >= 0.0) return col;
         GM_V3 grayRgb = gmOklabToTargetRgb(Leff, 0.0, 0.0, invR0, invR1, invR2);
@@ -199,10 +200,12 @@ GM_FN GM_V3 gmCompressSceneWithM1(
 
     if (mn >= 0.0 && ratio <= 0.90) return col;
 
-    float rEff = max(ratio, 0.90);
-    float uR = min((rEff - 0.90) / 0.10, 1e6);
-    float q = gmCbrtNonNeg(1.0 + uR * sqrt(uR));
-    float rNew = 0.90 + 0.10 * (uR / (q * q));
+    float rNew = 0.90;
+    if (ratio > 0.90) {
+        float uR = min((ratio - 0.90) / 0.10, 1e6);
+        float q = gmCbrtNonNeg(1.0 + uR * sqrt(uR));
+        rNew = 0.90 + 0.10 * (uR / (q * q));
+    }
     float cNew = rNew * Leff * sMax;
 
     GM_V3 mapped = gmOklabToTargetRgb(Leff, cNew * ca, cNew * cb, invR0, invR1, invR2);

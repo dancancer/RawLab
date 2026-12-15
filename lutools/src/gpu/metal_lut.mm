@@ -33,7 +33,8 @@ bool initContext(MetalContext& context) {
             return false;
         }
         NSString* source = [NSString stringWithUTF8String:sony2fuji::kMetalLutShaderSource];
-        auto loaded = sony2fuji::loadMetalLibraryForName(context.device, "lut", source, nil, nullptr);
+        MTLCompileOptions* opts = sony2fuji::createSafeMetalCompileOptions(true);
+        auto loaded = sony2fuji::loadMetalLibraryForName(context.device, "lut", source, opts, nullptr);
         if (!loaded.library) {
             return false;
         }
