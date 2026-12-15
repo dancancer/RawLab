@@ -46,7 +46,7 @@ def _spp_highlight_scalar(y_pre: float, amount: float, shoulder: dict) -> float:
 
 
 def build_highlight_shoulder_curve(amount: float, shoulder: dict, levels: int = 1025) -> dict:
-    if not (-0.500001 <= amount <= 1.300001):
+    if not (-2.000001 <= amount <= 2.800001):
         raise ValueError("Effective highlight amount is outside the calibrated Classic range")
     xs = [i / (levels - 1) for i in range(levels)]
     ys = []
