@@ -10,6 +10,9 @@
 #include "ai/ai_session.h"
 #include "ai/directml_device.h"
 #endif
+#if defined(SONY2FUJI_ENABLE_D3D11)
+#include "gpu/hdr_gpu.h"
+#endif
 
 #include <cstring>
 #include <filesystem>
@@ -224,6 +227,11 @@ RenderStatus Pipeline::prepareAi(const RenderParams& params, const AiProgressCal
         processingCancellation.check();
         if (state_ && state_->lensCorrection.active()) ensureLensDatabase();
         runtime_->ai->setMode(state_ && state_->aiDenoiseMode == 1 ? ai::Mode::Quality : ai::Mode::Fast);
+#if defined(SONY2FUJI_ENABLE_D3D11)
+        runtime_->releaseGpuSourceCaches();
+        runtime_->releaseGpuWorkspaces();
+        hdr::detail::d3d11HdrTrimMemory();
+#endif
         runtime_->ai->prepare(local.inputPath.c_str(), rawWhiteBalanceOptions(local),
             [&](ai::Phase phase, size_t done, size_t total) {
                 return !processingCancellation.cancelled() &&
@@ -333,6 +341,13 @@ void Pipeline::prepareHdrCameraAi(const char* path, uint64_t fileBytes, const Ai
         }
         if (!report(ai::Phase::Loading, 1, 1)) throw ProcessingCancelled();
         state.setMode(state_ && state_->aiDenoiseMode == 1 ? ai::Mode::Quality : ai::Mode::Fast);
+#if defined(SONY2FUJI_ENABLE_D3D11)
+        if (runtime_) {
+            runtime_->releaseGpuSourceCaches();
+            runtime_->releaseGpuWorkspaces();
+        }
+        hdr::detail::d3d11HdrTrimMemory();
+#endif
         state.prepareHDRBayer(path, identity, source, legacySonyCrop, report);
     });
 #else

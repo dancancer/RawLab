@@ -308,24 +308,58 @@ float3 evaluate(float3 inputColor, uint2 coord, uint2 coordSize) {
         colorGradingMix.x,colorGradingMix.y);
 }
 float3 readPixel(uint2 p) { return source[(p.y-band.x)*dimensions.x+p.x]; }
-float3 resize(uint2 xy) {
+float3 resizeLinear(uint2 xy) {
     float2 scale=float2(dimensions.z==1 ? 0 : float(dimensions.x-1)/float(dimensions.z-1),
         dimensions.w==1 ? 0 : float(dimensions.y-1)/float(dimensions.w-1));
     float2 p=min(xy*scale,float2(dimensions.xy-1));uint2 low=(uint2)floor(p),high=min(low+1,dimensions.xy-1);float2 t=p-low;
     float3 a=readPixel(low), b=readPixel(uint2(high.x,low.y)), c=readPixel(uint2(low.x,high.y)), d=readPixel(high);
-    // FINAL 对显示输出缩放；PREVIEW 先缩放线性输入，保持既有处理顺序。
-    if(control.x==4) { a=evaluate(a,low,dimensions.xy);b=evaluate(b,uint2(high.x,low.y),dimensions.xy);c=evaluate(c,uint2(low.x,high.y),dimensions.xy);d=evaluate(d,high,dimensions.xy); }
     return lerp(lerp(a,b,t.x),lerp(c,d,t.x),t.y);
 }
 [numthreads(16,16,1)]
 void main(uint3 id : SV_DispatchThreadID) {
     if(id.x>=dimensions.z || id.y>=band.z)return;
     uint2 xy=uint2(id.x,id.y+band.y);
-    float3 pixel;
-    if(control.x==0)pixel=evaluate(all(dimensions.xy==dimensions.zw) ? readPixel(xy) : resize(xy), xy, dimensions.zw);
-    else if(control.x==1)pixel=resize(xy);
-    else if(control.x==4)pixel=all(dimensions.xy==dimensions.zw) ? evaluate(readPixel(xy), xy, dimensions.xy) : resize(xy);
-    else {
+    float3 pixel=0;
+    if(control.x==0u || control.x==4u) {
+        // Keep a single static evaluate() call site under [loop] so FXC does not inline evaluate() 14x.
+        // FINAL (control.x==4) evaluates source taps before bilinear resize; PREVIEW (control.x==0) resizes linear input first.
+        bool resized=!all(dimensions.xy==dimensions.zw);
+        bool evalFour=(control.x==4u) && resized;
+        uint2 low=0, high=0;
+        float2 t=0;
+        if(evalFour) {
+            float2 scale=float2(dimensions.z==1 ? 0 : float(dimensions.x-1)/float(dimensions.z-1),
+                dimensions.w==1 ? 0 : float(dimensions.y-1)/float(dimensions.w-1));
+            float2 p=min(xy*scale,float2(dimensions.xy-1));
+            low=(uint2)floor(p);
+            high=min(low+1,dimensions.xy-1);
+            t=p-low;
+        }
+        uint tapCount=evalFour ? 4u : 1u;
+        float3 c0=0, c1=0, c2=0, c3=0;
+        [loop] for(uint tap=0u; tap<tapCount; ++tap) {
+            uint2 tapCoord=xy;
+            uint2 tapSize=dimensions.xy;
+            float3 tapColor=0;
+            if(evalFour) {
+                tapCoord=tap==0u ? low : (tap==1u ? uint2(high.x,low.y) : (tap==2u ? uint2(low.x,high.y) : high));
+                tapColor=readPixel(tapCoord);
+            } else if(control.x==0u) {
+                tapColor=resized ? resizeLinear(xy) : readPixel(xy);
+                tapSize=dimensions.zw;
+            } else {
+                tapColor=readPixel(xy);
+            }
+            float3 ev=evaluate(tapColor, tapCoord, tapSize);
+            if(tap==0u) c0=ev;
+            else if(tap==1u) c1=ev;
+            else if(tap==2u) c2=ev;
+            else c3=ev;
+        }
+        pixel=evalFour ? lerp(lerp(c0,c1,t.x),lerp(c2,c3,t.x),t.y) : c0;
+    } else if(control.x==1u) {
+        pixel=resizeLinear(xy);
+    } else {
         float3 sum=0; float weight=0;
         [unroll] for(int y=-1;y<=1;y++) [unroll] for(int x=-1;x<=1;x++) {
             uint2 p=(uint2)clamp(int2(xy)+int2(x,y),int2(0,0),int2(dimensions.xy)-1);

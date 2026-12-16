@@ -222,6 +222,8 @@ bool d3d11HdrMapDisplay(const RGB* packedHdr, const RGB* packedSdr, uint32_t wid
 bool d3d11HdrMapDisplaySurface(const RGB* packedHdr, const RGB* packedSdr, uint32_t width, uint32_t height,
     float displayHeadroom, float contentHeadroom, uint32_t flags,
     const sony2fuji::GpuSurfaceDesc& surface, DisplayResult& outResult, HdrGpuOutcome& outcome);
+void d3d11HdrTrimMemory() noexcept;
+uint64_t d3d11HdrBandedDispatchCount() noexcept;
 #endif
 
 #if defined(SONY2FUJI_ENABLE_GLES)

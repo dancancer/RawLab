@@ -403,6 +403,42 @@ void testOutputSharpeningAllVersionsParity() {
     }
 }
 
+#if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
+#include <cstdlib>
+struct ScopedEnvVar {
+    const char* name;
+    std::string previous;
+    bool hadPrevious = false;
+    ScopedEnvVar(const char* n, const char* value) : name(n) {
+        if (const char* cur = std::getenv(name)) {
+            hadPrevious = true;
+            previous = cur;
+        }
+        _putenv_s(name, value);
+    }
+    ~ScopedEnvVar() {
+        _putenv_s(name, hadPrevious ? previous.c_str() : "");
+    }
+};
+
+void testD3D11BandedParity() {
+    ScopedEnvVar forceBanded("SONY2FUJI_D3D11_HDR_BUDGET_BYTES", "8192");
+    const uint64_t before = sony2fuji::hdr::detail::d3d11HdrBandedDispatchCount();
+
+    testAllPipelineStagesParity();
+    testDisplayMappingAndAnalysisParity();
+    testModesMoveReuseAndFallback();
+    testOutputSharpeningAllVersionsParity();
+
+    const uint64_t after = sony2fuji::hdr::detail::d3d11HdrBandedDispatchCount();
+    require(after > before + 20u,
+        "Forced D3D11 HDR banded test did not exercise banded dispatches (" +
+        std::to_string(after - before) + " dispatches)");
+    std::cout << "PASS D3D11 HDR banded streaming parity (" << (after - before)
+              << " banded dispatches)" << std::endl;
+}
+#endif
+
 } // namespace
 
 int main() {
@@ -464,6 +500,11 @@ int main() {
         testDisplayMappingAndAnalysisParity();
         testModesMoveReuseAndFallback();
         testOutputSharpeningAllVersionsParity();
+#if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
+        if (activeHdrGpuBackend() == HdrGpuBackend::D3D11) {
+            testD3D11BandedParity();
+        }
+#endif
         std::cout << "PASS hdr_gpu" << std::endl;
         return 0;
     } catch (const std::exception& e) {

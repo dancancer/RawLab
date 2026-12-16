@@ -1,6 +1,9 @@
 #include "directml_device.h"
 #include "gpu/dxgi_adapter_policy.h"
+#include <algorithm>
+#include <cctype>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 #include <tuple>
 
@@ -32,5 +35,45 @@ DirectMLAdapter selectDirectMLAdapter(const std::vector<DirectMLAdapter>& adapte
 std::string directMLAdapterIdentity(const DirectMLAdapter& adapter) {
     return adapter.id + (adapter.id.rfind("hardware:",0) == 0 ? ":" + adapter.luid : "") + ":" + std::to_string(adapter.vendor) + ":" +
         std::to_string(adapter.device) + ":" + adapter.driverVersion;
+}
+
+bool isDirectMLOutOfMemoryMessage(const std::string& message) {
+    std::string lower;
+    lower.reserve(message.size());
+    for (unsigned char ch : message) lower.push_back(static_cast<char>(std::tolower(ch)));
+    static constexpr const char* kPatterns[] = {
+        "e_outofmemory",
+        "8007000e",
+        "dxgi_error_device_removed",
+        "dxgi_error_device_reset",
+        "887a0005",
+        "887a0007",
+        "out of memory",
+        "insufficient memory",
+        "not enough memory",
+        "memory resources are available"
+    };
+    for (const char* pat : kPatterns) {
+        if (lower.find(pat) != std::string::npos) return true;
+    }
+    return false;
+}
+
+std::string enrichDirectMLMemoryError(const std::string& baseMessage, bool suggestFastMode,
+                                      uint64_t budgetBytes, uint64_t usageBytes) {
+    if (!isDirectMLOutOfMemoryMessage(baseMessage)) return baseMessage;
+    std::ostringstream out;
+    out << baseMessage;
+    if (budgetBytes > 0u) {
+        const uint64_t budgetMB = budgetBytes / (1024ull * 1024ull);
+        const uint64_t usageMB = usageBytes / (1024ull * 1024ull);
+        const uint64_t availMB = budgetBytes > usageBytes ? (budgetBytes - usageBytes) / (1024ull * 1024ull) : 0ull;
+        out << " [GPU VRAM: " << usageMB << " MB used / " << budgetMB
+            << " MB budget, " << availMB << " MB available]";
+    }
+    if (suggestFastMode) {
+        out << " (Try switching AI Denoise mode from Quality to Fast to reduce GPU VRAM usage.)";
+    }
+    return out.str();
 }
 }

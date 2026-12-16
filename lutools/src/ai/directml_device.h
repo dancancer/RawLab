@@ -18,4 +18,7 @@ std::vector<DirectMLAdapter> enumerateDirectMLAdapters();
 DirectMLAdapter findDirectMLAdapter(const std::string& requestedID = {});
 std::string directMLRuntimeVersion(const DirectMLAdapter* adapter = nullptr);
 std::string directMLDevicesJSON();
+bool isDirectMLOutOfMemoryMessage(const std::string& message);
+std::string enrichDirectMLMemoryError(const std::string& baseMessage, bool suggestFastMode,
+                                      uint64_t budgetBytes, uint64_t usageBytes);
 }

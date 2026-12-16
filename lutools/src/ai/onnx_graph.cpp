@@ -10,7 +10,15 @@
 #include <mutex>
 #include <numeric>
 #include <stdexcept>
+#include <unordered_map>
 #ifdef SONY2FUJI_ENABLE_DIRECTML
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <d3d12.h>
+#include <dxgi1_6.h>
+#include <wrl/client.h>
 #include <dml_provider_factory.h>
 #endif
 
@@ -56,6 +64,105 @@ const char* graphName(GraphKind kind) {
     default: return "unknown";
     }
 }
+
+#ifdef SONY2FUJI_ENABLE_DIRECTML
+using Microsoft::WRL::ComPtr;
+
+bool parseAdapterLuid(const std::string& hexLuid, LUID& out) noexcept {
+    if (hexLuid.empty()) return false;
+    try {
+        const uint64_t packed = std::stoull(hexLuid, nullptr, 16);
+        out.LowPart = static_cast<DWORD>(packed & 0xffffffffull);
+        out.HighPart = static_cast<LONG>(static_cast<uint32_t>(packed >> 32));
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool queryAdapterVram(const std::string& hexLuid, uint64_t& budgetBytes, uint64_t& usageBytes) noexcept {
+    budgetBytes = 0;
+    usageBytes = 0;
+    LUID luid{};
+    if (!parseAdapterLuid(hexLuid, luid)) return false;
+    ComPtr<IDXGIFactory4> factory;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || !factory) return false;
+    ComPtr<IDXGIAdapter3> adapter3;
+    if (FAILED(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(&adapter3))) || !adapter3) return false;
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    if (FAILED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) return false;
+    budgetBytes = info.Budget;
+    usageBytes = info.CurrentUsage;
+    return true;
+}
+
+using DmlCreateDeviceFn = HRESULT(WINAPI*)(ID3D12Device*, DML_CREATE_DEVICE_FLAGS, REFIID, void**);
+
+DmlCreateDeviceFn resolveDmlCreateDevice() noexcept {
+    HMODULE mod = GetModuleHandleW(L"DirectML.dll");
+    if (!mod) {
+        wchar_t ortPath[32768]{};
+        const HMODULE ortMod = GetModuleHandleW(L"onnxruntime.dll");
+        if (ortMod && GetModuleFileNameW(ortMod, ortPath, 32768)) {
+            const auto dmlPath = std::filesystem::path(ortPath).parent_path() / L"DirectML.dll";
+            mod = LoadLibraryExW(dmlPath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        }
+    }
+    if (!mod) return nullptr;
+    return reinterpret_cast<DmlCreateDeviceFn>(GetProcAddress(mod, "DMLCreateDevice"));
+}
+
+struct SharedDmlRuntime {
+    std::string luidKey;
+    ComPtr<ID3D12Device> device;
+    ComPtr<ID3D12CommandQueue> queue;
+    ComPtr<IDMLDevice> dmlDevice;
+};
+
+std::shared_ptr<SharedDmlRuntime> acquireSharedDmlRuntime(const std::string& hexLuid) {
+    static std::mutex cacheMutex;
+    static std::unordered_map<std::string, std::weak_ptr<SharedDmlRuntime>> cache;
+
+    LUID luid{};
+    if (!parseAdapterLuid(hexLuid, luid)) return {};
+
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    auto it = cache.find(hexLuid);
+    if (it != cache.end()) {
+        if (auto existing = it->second.lock()) {
+            if (existing->device && SUCCEEDED(existing->device->GetDeviceRemovedReason())) {
+                return existing;
+            }
+        }
+        cache.erase(it);
+    }
+
+    auto createDml = resolveDmlCreateDevice();
+    if (!createDml) return {};
+
+    ComPtr<IDXGIFactory4> factory;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || !factory) return {};
+    ComPtr<IDXGIAdapter1> adapter;
+    if (FAILED(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(&adapter))) || !adapter) return {};
+
+    auto runtime = std::make_shared<SharedDmlRuntime>();
+    runtime->luidKey = hexLuid;
+    if (FAILED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&runtime->device))) || !runtime->device) {
+        return {};
+    }
+    D3D12_COMMAND_QUEUE_DESC qdesc{};
+    qdesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    qdesc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
+    if (FAILED(runtime->device->CreateCommandQueue(&qdesc, IID_PPV_ARGS(&runtime->queue))) || !runtime->queue) {
+        return {};
+    }
+    if (FAILED(createDml(runtime->device.Get(), DML_CREATE_DEVICE_FLAG_NONE, IID_PPV_ARGS(&runtime->dmlDevice))) || !runtime->dmlDevice) {
+        return {};
+    }
+    cache[hexLuid] = runtime;
+    return runtime;
+}
+#endif
 }
 
 GraphSignature graphSignature(GraphKind kind, int size) {
@@ -85,6 +192,11 @@ struct OnnxGraph::Impl {
         Ort::IoBinding ioBinding{nullptr};
     };
 
+    // Declared before session so Ort::Session releases its DML references before SharedDmlRuntime tears down.
+#ifdef SONY2FUJI_ENABLE_DIRECTML
+    std::shared_ptr<SharedDmlRuntime> dmlRuntime;
+    std::string adapterLuid;
+#endif
     Ort::Session session{nullptr};
     Ort::MemoryInfo cpuMemory{nullptr};
     std::vector<std::string> inputNames;
@@ -136,20 +248,42 @@ struct OnnxGraph::Impl {
                 }
                 if (diagnostics) diagnostics->device(adapter);
 #ifdef SONY2FUJI_ENABLE_DIRECTML
-                options.DisableMemPattern().SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
+                adapterLuid = adapter.luid;
+                uint64_t vramBudget = adapter.memoryBudget;
+                uint64_t vramUsage = adapter.memoryUsage;
+                queryAdapterVram(adapterLuid, vramBudget, vramUsage);
+                if (diagnostics && vramBudget > 0u) {
+                    diagnostics->field("vram_budget_bytes", vramBudget);
+                    diagnostics->field("vram_usage_bytes", vramUsage);
+                    diagnostics->field("vram_available_bytes", vramBudget > vramUsage ? (vramBudget - vramUsage) : 0ull);
+                }
+                options.DisableMemPattern().DisableCpuMemArena().SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
                 const OrtDmlApi* dml = nullptr;
                 Ort::ThrowOnError(Ort::GetApi().GetExecutionProviderApi("DML", ORT_API_VERSION, reinterpret_cast<const void**>(&dml)));
-                Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML(options, adapter.index));
+                dmlRuntime = acquireSharedDmlRuntime(adapterLuid);
+                if (dmlRuntime && dmlRuntime->dmlDevice && dmlRuntime->queue) {
+                    Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML1(
+                        options, dmlRuntime->dmlDevice.Get(), dmlRuntime->queue.Get()));
+                } else {
+                    Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML(options, adapter.index));
+                }
                 options.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
 #endif
             }
             session = Ort::Session(environment(), std::filesystem::u8path(path).c_str(), options);
         } catch (const Ort::Exception& error) {
-            const auto detail = nativeErrorText(error.what());
+            auto detail = nativeErrorText(error.what());
             if (diagnostics) diagnostics->field("ort_error_code",static_cast<uint64_t>(error.GetOrtErrorCode()));
             if (error.GetOrtErrorCode() == ORT_INVALID_PROTOBUF || error.GetOrtErrorCode() == ORT_INVALID_GRAPH ||
                 error.GetOrtErrorCode() == ORT_NO_SUCHFILE)
                 throw ModelContractError(std::string("Invalid AI graph: ") + detail);
+#ifdef SONY2FUJI_ENABLE_DIRECTML
+            if (requested == Backend::DirectML) {
+                uint64_t vramBudget = 0, vramUsage = 0;
+                queryAdapterVram(adapterLuid, vramBudget, vramUsage);
+                detail = enrichDirectMLMemoryError(detail, kind == GraphKind::Raw, vramBudget, vramUsage);
+            }
+#endif
             throw std::runtime_error(std::string("Cannot initialize ") + backend + " graph: " + detail);
         }
         if (session.GetInputCount() != inputNames.size() || session.GetOutputCount() != 1)
@@ -188,6 +322,10 @@ struct OnnxGraph::Impl {
         slot.outputTensor = Ort::Value::CreateTensor<float>(
             cpuMemory, slot.outputBuffer.data(), slot.outputBuffer.size(),
             outputShape.data(), outputShape.size());
+        for (size_t i = 0; i < inputNames.size(); ++i) {
+            slot.ioBinding.BindInput(inputNames[i].c_str(), slot.inputTensors[i]);
+        }
+        slot.ioBinding.BindOutput(outputName.c_str(), slot.outputTensor);
         slot.initialized = true;
         return slot;
     }
@@ -234,18 +372,20 @@ const float* OnnxGraph::runSlot(int slotIndex, const std::vector<const float*>& 
         impl_->diagnostics->field("stage","run"); impl_->diagnostics->field("graph_run",++impl_->runs);
     }
     try {
-        slot.ioBinding.ClearBoundInputs();
-        slot.ioBinding.ClearBoundOutputs();
-        for (size_t i = 0; i < impl_->inputNames.size(); ++i) {
-            slot.ioBinding.BindInput(impl_->inputNames[i].c_str(), slot.inputTensors[i]);
-        }
-        slot.ioBinding.BindOutput(impl_->outputName.c_str(), slot.outputTensor);
         slot.ioBinding.SynchronizeInputs();
         impl_->session.Run(Ort::RunOptions{nullptr}, slot.ioBinding);
         slot.ioBinding.SynchronizeOutputs();
     } catch (const Ort::Exception& error) {
         if (impl_->diagnostics) impl_->diagnostics->field("ort_error_code",static_cast<uint64_t>(error.GetOrtErrorCode()));
-        throw std::runtime_error(std::string("DualDn inference failed: ") + nativeErrorText(error.what()));
+        auto detail = nativeErrorText(error.what());
+#ifdef SONY2FUJI_ENABLE_DIRECTML
+        if (impl_->backend == "DirectML") {
+            uint64_t vramBudget = 0, vramUsage = 0;
+            queryAdapterVram(impl_->adapterLuid, vramBudget, vramUsage);
+            detail = enrichDirectMLMemoryError(detail, impl_->kind == GraphKind::Raw, vramBudget, vramUsage);
+        }
+#endif
+        throw std::runtime_error(std::string("DualDn inference failed: ") + detail);
     }
     if (!allFiniteFloats(slot.outputBuffer.data(), impl_->outputCount))
         throw ModelContractError("DualDn returned nonfinite pixels");
