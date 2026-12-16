@@ -377,17 +377,3 @@ data class AnalogCatalog(
         diffusion.firstOrNull { it.family == family && it.preset == preset }
     fun findStock(name: String): AnalogStockCatalogItem? = stocks.firstOrNull { it.name == name }
 }
-
-data class AnalogLicenseStatus(
-    val licensed: Boolean,
-    val edition: String,
-    val uid: String?,
-    val maxMajor: Int?,
-    val issuedAt: Long?,
-    val expiresAt: Long?,
-    val reason: String,
-) {
-    companion object {
-        val UNLICENSED = AnalogLicenseStatus(false, "free", null, null, null, null, "unlicensed")
-    }
-}

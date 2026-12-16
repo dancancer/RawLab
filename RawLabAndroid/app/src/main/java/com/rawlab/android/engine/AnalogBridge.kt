@@ -23,16 +23,10 @@ internal object NativeAnalogBridge {
     @JvmStatic external fun nativeCapabilities(): Int
     @JvmStatic external fun nativeSetAssetsDir(path: String)
     @JvmStatic external fun nativeCopyCatalogJson(): String?
-    @JvmStatic external fun nativeCopyLicenseStatusJson(): String?
-    @JvmStatic external fun nativeActivateLicense(token: String): String?
-    @JvmStatic external fun nativeClearLicense(): Boolean
     @JvmStatic external fun nativeTrimMemory()
 }
 
 object AnalogBridge {
-    /** 激活成功但系统凭据库存不下授权码时返回的原因码，界面据此单独提示。 */
-    const val CREDENTIAL_STORE_UNAVAILABLE = "credential_store_unavailable"
-    private const val PREFS_NAME = "rawlab_analog_license"
     private const val PACK_STAMP_NAME = ".pack-stamp"
     private val ASSET_FILES = listOf("diffusion_catalog.roptics", "film_pack_v3.rfilm")
 
@@ -49,17 +43,14 @@ object AnalogBridge {
     private val mutableCatalogFlow = MutableStateFlow<AnalogCatalog?>(null)
     val catalogFlow: StateFlow<AnalogCatalog?> = mutableCatalogFlow.asStateFlow()
 
-    private val mutableLicenseFlow = MutableStateFlow(AnalogLicenseStatus.UNLICENSED)
-    val licenseFlow: StateFlow<AnalogLicenseStatus> = mutableLicenseFlow.asStateFlow()
-
     fun initializeAsync(context: Context) {
         appContext = context.applicationContext
         startupExecutor.execute { ensureInitializedLocked() }
     }
 
     /**
-     * Waits for asynchronous asset extraction and persisted offline license restoration
-     * to finish before native rendering or export executes on a background worker thread.
+     * Waits for asynchronous asset extraction to finish before native rendering or export
+     * executes on a background worker thread.
      * Fast-paths to a single volatile read once initialization has completed.
      */
     fun awaitReady() {
@@ -88,12 +79,7 @@ object AnalogBridge {
             extractBundledAssets(ctx)?.let { dir ->
                 try { NativeAnalogBridge.nativeSetAssetsDir(dir.absolutePath) } catch (_: UnsatisfiedLinkError) {}
             }
-            val token = readPersistedToken(ctx)
-            if (!token.isNullOrBlank()) {
-                try { NativeAnalogBridge.nativeActivateLicense(token) } catch (_: UnsatisfiedLinkError) {}
-            }
             loadCatalogLocked()?.let { mutableCatalogFlow.value = it }
-            mutableLicenseFlow.value = queryLicenseStatusNative()
             initializedOnce = true
         }
     }
@@ -103,12 +89,6 @@ object AnalogBridge {
         val json = try { NativeAnalogBridge.nativeCopyCatalogJson() } catch (_: UnsatisfiedLinkError) { null }
             ?: return null
         parseCatalog(json)?.also { cachedCatalog = it }
-    }
-
-    private fun queryLicenseStatusNative(): AnalogLicenseStatus {
-        val json = try { NativeAnalogBridge.nativeCopyLicenseStatusJson() } catch (_: UnsatisfiedLinkError) { null }
-            ?: return AnalogLicenseStatus.UNLICENSED
-        return parseLicenseStatus(json)
     }
 
     fun isAvailable(): Boolean {
@@ -126,74 +106,9 @@ object AnalogBridge {
         return loadCatalogLocked()?.also { mutableCatalogFlow.value = it }
     }
 
-    fun licenseStatus(): AnalogLicenseStatus {
-        if (!isAvailable()) return AnalogLicenseStatus.UNLICENSED
-        ensureInitializedLocked()
-        synchronized(lock) {
-            return queryLicenseStatusNative().also { mutableLicenseFlow.value = it }
-        }
-    }
-
-    fun activateLicense(rawToken: String): Pair<Boolean, AnalogLicenseStatus> {
-        val token = rawToken.trim()
-        if (token.isEmpty()) {
-            return false to AnalogLicenseStatus.UNLICENSED.copy(reason = "empty_token")
-        }
-        if (!isAvailable()) {
-            return false to AnalogLicenseStatus.UNLICENSED.copy(reason = "unavailable")
-        }
-        ensureInitializedLocked()
-        synchronized(lock) {
-            val statusJson = try { NativeAnalogBridge.nativeActivateLicense(token) } catch (_: UnsatisfiedLinkError) { null }
-            val status = statusJson?.let(::parseLicenseStatus) ?: AnalogLicenseStatus.UNLICENSED.copy(reason = "invalid_token")
-            if (status.licensed) {
-                // 授权码不允许明文落盘：凭据库保存失败则撤销本次激活。
-                val persisted = appContext?.let { writePersistedToken(it, token) } == true
-                if (!persisted) {
-                    try { NativeAnalogBridge.nativeClearLicense() } catch (_: UnsatisfiedLinkError) {}
-                    mutableLicenseFlow.value = AnalogLicenseStatus.UNLICENSED
-                    return false to AnalogLicenseStatus.UNLICENSED.copy(reason = CREDENTIAL_STORE_UNAVAILABLE)
-                }
-                mutableLicenseFlow.value = status
-                return true to status
-            }
-            return false to status
-        }
-    }
-
-    fun clearLicense() {
-        ensureInitializedLocked()
-        synchronized(lock) {
-            appContext?.let(::clearPersistedToken)
-            if (isAvailable()) {
-                try { NativeAnalogBridge.nativeClearLicense() } catch (_: UnsatisfiedLinkError) {}
-            }
-            mutableLicenseFlow.value = AnalogLicenseStatus.UNLICENSED
-        }
-    }
-
     fun trimMemory() {
         if (!isAvailable()) return
         try { NativeAnalogBridge.nativeTrimMemory() } catch (_: UnsatisfiedLinkError) {}
-    }
-
-    fun requiresProLicenseForExport(
-        diffusion: OpticalDiffusionSettings,
-        film: FilmEmulsionSettings,
-        catalog: AnalogCatalog?,
-        status: AnalogLicenseStatus,
-    ): Boolean {
-        if (status.licensed) return false
-        if (diffusion.enabled) {
-            val item = catalog?.findDiffusion(diffusion.family, diffusion.preset)
-            if (item == null || !item.isFree) return true
-        }
-        if (film.enabled) {
-            if (film.usesProAdvanced) return true
-            val item = catalog?.findStock(film.stock)
-            if (item == null || !item.isFree) return true
-        }
-        return false
     }
 
     private fun assetUncompressedLength(context: Context, name: String): Long = try {
@@ -264,14 +179,6 @@ object AnalogBridge {
         }
     }
 
-    private fun tokenStore(context: Context) = AnalogTokenStore.forContext(context, PREFS_NAME)
-
-    private fun readPersistedToken(context: Context): String? = tokenStore(context).read()
-
-    private fun writePersistedToken(context: Context, token: String): Boolean = tokenStore(context).write(token)
-
-    private fun clearPersistedToken(context: Context) = tokenStore(context).clear()
-
     private fun parseCatalog(json: String): AnalogCatalog? = try {
         val root = JSONObject(json)
         val diffList = buildList {
@@ -321,20 +228,5 @@ object AnalogBridge {
         AnalogCatalog(diffList, stockList, prints, formats)
     } catch (_: Exception) {
         null
-    }
-
-    private fun parseLicenseStatus(json: String): AnalogLicenseStatus = try {
-        val o = JSONObject(json)
-        AnalogLicenseStatus(
-            licensed = o.optBoolean("licensed", false),
-            edition = o.optString("edition", "free"),
-            uid = if (o.has("uid") && !o.isNull("uid")) o.optString("uid") else null,
-            maxMajor = if (o.has("max_major") && !o.isNull("max_major")) o.optInt("max_major") else null,
-            issuedAt = if (o.has("issued_at") && !o.isNull("issued_at")) o.optLong("issued_at") else null,
-            expiresAt = if (o.has("expires_at") && !o.isNull("expires_at")) o.optLong("expires_at") else null,
-            reason = o.optString("reason", ""),
-        )
-    } catch (_: Exception) {
-        AnalogLicenseStatus.UNLICENSED
     }
 }

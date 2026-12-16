@@ -156,9 +156,6 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     sharpenMaskOverlay: android.graphics.Bitmap? = null,
     onSharpenMaskPreviewChange: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
     onSharpenMaskSettingsChange: (Float, Float) -> Unit = { _, _ -> },
-    onOpenAnalogLicenseDialog: () -> Unit = {},
-    onDismissAnalogLicenseDialog: () -> Unit = {},
-    onAnalogLicenseChanged: () -> Unit = {},
     localMaskOverlay: android.graphics.Bitmap? = null,
     maskColorEyedropperEnabled: Boolean = false,
     onToggleMaskColorEyedropper: (Boolean) -> Unit = {},
@@ -376,13 +373,6 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             }
         },
     )
-    if (state.showAnalogLicenseDialog && com.rawlab.android.engine.AnalogBridge.isAvailable()) {
-        com.rawlab.android.editor.panels.AnalogLicenseDialog(
-            licenseVersion = state.analogLicenseVersion,
-            onDismiss = onDismissAnalogLicenseDialog,
-            onLicenseChanged = onAnalogLicenseChanged,
-        )
-    }
     if (snapshotSheetOpen && state.photo != null) {
         SnapshotSheet(
             state = snapshotLibrary,
@@ -712,7 +702,6 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             workspaceIsCurrent = { toolOpen && tool == dockTool && !pendingAll },
             onSharpenMaskPreviewChange = onSharpenMaskPreviewChange,
             onSharpenMaskSettingsChange = onSharpenMaskSettingsChange,
-            onOpenAnalogLicenseDialog = onOpenAnalogLicenseDialog,
             onWorkspaceDraftUpdate = onUpdateWorkspaceDraft,
             maskColorEyedropperEnabled = maskColorEyedropperEnabled,
             onToggleMaskColorEyedropper = onToggleMaskColorEyedropper,

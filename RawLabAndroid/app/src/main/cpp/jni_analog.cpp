@@ -49,34 +49,6 @@ Java_com_rawlab_android_engine_NativeAnalogBridge_nativeCopyCatalogJson(JNIEnv* 
     return result;
 }
 
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_rawlab_android_engine_NativeAnalogBridge_nativeCopyLicenseStatusJson(JNIEnv* env, jclass) {
-    char* json = nullptr;
-    if (sony2fuji_analog_copy_license_status_json(&json) != RAWLAB_ANALOG_OK || !json) {
-        return nullptr;
-    }
-    jstring result = newUtf8String(env, json);
-    sony2fuji_analog_free_string(json);
-    return result;
-}
-
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_rawlab_android_engine_NativeAnalogBridge_nativeActivateLicense(JNIEnv* env, jclass, jstring jtoken) {
-    const std::string token = toStdString(env, jtoken);
-    if (token.empty()) return nullptr;
-    char* statusJson = nullptr;
-    (void)sony2fuji_analog_activate_license(token.c_str(), &statusJson);
-    if (!statusJson) return nullptr;
-    jstring result = newUtf8String(env, statusJson);
-    sony2fuji_analog_free_string(statusJson);
-    return result;
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_rawlab_android_engine_NativeAnalogBridge_nativeClearLicense(JNIEnv*, jclass) {
-    return sony2fuji_analog_clear_license() == RAWLAB_ANALOG_OK ? JNI_TRUE : JNI_FALSE;
-}
-
 extern "C" JNIEXPORT void JNICALL
 Java_com_rawlab_android_engine_NativeAnalogBridge_nativeTrimMemory(JNIEnv*, jclass) {
     sony2fuji_analog_trim_memory();

@@ -144,7 +144,6 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     workspaceIsCurrent: () -> Boolean = { true },
     onSharpenMaskPreviewChange: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
     onSharpenMaskSettingsChange: (Float, Float) -> Unit = { _, _ -> },
-    onOpenAnalogLicenseDialog: () -> Unit = {},
     onWorkspaceDraftUpdate: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
     maskColorEyedropperEnabled: Boolean = false,
     onToggleMaskColorEyedropper: (Boolean) -> Unit = {},
@@ -374,7 +373,6 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                         diffusionJson = edits.opticalDiffusionJson,
                         filmJson = edits.filmEmulsionJson,
                         exifFocal35mm = exifFocal,
-                        licenseVersion = state.analogLicenseVersion,
                         enabled = parameterEnabled,
                         onChange = { diffJson, filmJson, dragging ->
                             editParameter(
@@ -382,7 +380,6 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                                 dragging,
                             )
                         },
-                        onOpenLicenseDialog = onOpenAnalogLicenseDialog,
                     )
                 }
             }

@@ -78,34 +78,6 @@ class AnalogSettingsTest {
     }
 
     @Test
-    fun freemiumExportEntitlementDetectsFreeVsPro() {
-        val catalog = AnalogCatalog(
-            diffusion = listOf(
-                AnalogDiffusionCatalogItem("Black Pro-Mist", "Quarter", 3, "free"),
-                AnalogDiffusionCatalogItem("Glimmer Glass", "One", 3, "pro"),
-            ),
-            stocks = listOf(
-                AnalogStockCatalogItem("Portra 160", "kodak", "auto", false, false, 160.0, 1.0, "free"),
-                AnalogStockCatalogItem("500T", "kodak", "auto", false, false, 500.0, 1.2, "pro"),
-            ),
-            prints = listOf("vv83_v3_std"),
-            formats = listOf("35mm", "120"),
-        )
-        val freeDiff = OpticalDiffusionSettings(enabled = true, family = "Black Pro-Mist", preset = "Quarter")
-        val freeFilm = FilmEmulsionSettings(enabled = true, stock = "Portra 160")
-        assertFalse(AnalogBridge.requiresProLicenseForExport(freeDiff, freeFilm, catalog, AnalogLicenseStatus.UNLICENSED))
-
-        val proFilm = FilmEmulsionSettings(enabled = true, stock = "500T")
-        assertTrue(AnalogBridge.requiresProLicenseForExport(freeDiff, proFilm, catalog, AnalogLicenseStatus.UNLICENSED))
-
-        val proLabFilm = freeFilm.copy(lab = AnalogLabSettings(vibrance = 0.25))
-        assertTrue(AnalogBridge.requiresProLicenseForExport(freeDiff, proLabFilm, catalog, AnalogLicenseStatus.UNLICENSED))
-
-        val licensed = AnalogLicenseStatus(true, "pro", "dev", 2, 1000L, null, "ok")
-        assertFalse(AnalogBridge.requiresProLicenseForExport(freeDiff, proFilm, catalog, licensed))
-    }
-
-    @Test
     fun defaultStateToggleNormalizesToNullAndPreservesUnknownFields() {
         val diffEnabledJson = OpticalDiffusionSettings(enabled = true).toNormalizedJson(null)
         assertTrue(diffEnabledJson != null)
