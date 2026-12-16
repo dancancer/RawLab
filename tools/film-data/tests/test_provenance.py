@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import io
 import json
 import shutil
@@ -9,7 +10,8 @@ from unittest import mock
 
 from film_data import PROJECT_DIR
 from film_data.__main__ import main
-from film_data.provenance import check_project
+from film_data.provenance import check_project, forbidden_match
+from pdfgen import Chart, Curve, build_pdf
 
 DOC = {
     "id": "maker-x100-2024-01",
@@ -99,11 +101,28 @@ class ProvenanceTests(unittest.TestCase):
         self.assert_error("spectral_film_lut")
 
     def test_fispec_and_smpte_fail(self):
-        for title in ("fispec film profiles", "SMPTE ST 2065-2 ADX"):
+        for title in ("fispec film profiles", "SMPTE ST 2065-2 ADX", "st2065-3 ADX", "ST-2065 APD", "ADX per 2065-3", "SMPTE 2065 APD"):
             self.write_sources([DOC, dict(DOC, id="other-doc", title=title, used_for=["maker-film-x"])])
             self.write_data(material(curve(doc_id="other-doc")))
             errors = check_project(self.root)
             self.assertTrue(any("not allowed" in e for e in errors), (title, errors))
+
+    def test_other_smpte_standards_and_numbers_are_allowed(self):
+        for text in ("SMPTE RP 180 densitometry", "SMPTE ST 2084", "values 0.2065, -0.2065, 12065, 2065.5"):
+            self.assertIsNone(forbidden_match(text), text)
+        # SMPTE 和 2065 同时出现仍然拦下，但数据里的小数 0.2065 不算 2065
+        self.assertIsNotNone(forbidden_match("SMPTE ... [2065, 2066]"))
+        self.assertIsNone(forbidden_match("SMPTE RP 180; values 0.2065"))
+        self.write_sources([DOC, dict(DOC, id="other-doc", title="Densitometry per SMPTE RP 180", used_for=["maker-film-x"])])
+        self.assertEqual(check_project(self.root), [])
+
+    def test_only_material_files_in_data(self):
+        for name in ("notes.txt", "Maker_Film.json", ".DS_Store"):
+            (self.root / "data" / name).write_text("{}", encoding="utf-8")
+            self.assert_error(f"data/{name}: only <material_id>.json")
+            (self.root / "data" / name).unlink()
+        (self.root / "data" / "old").mkdir()
+        self.assert_error("data/old/: subdirectories")
 
     def test_upstream_named_inside_a_data_file_fails(self):
         data = material(curve())
@@ -206,6 +225,73 @@ class ProvenanceTests(unittest.TestCase):
         venv.mkdir(parents=True)
         (venv / "fixture.pdf").write_bytes(b"%PDF-1.4")
         self.assertEqual(check_project(self.root), [])
+
+
+class ReproduceTests(unittest.TestCase):
+    """check --reproduce digitizes the cached PDFs again and compares with data/ byte for byte."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self.tmp.name)
+        # 缓存放在项目目录外面，否则项目里会有 PDF 文件
+        self.root, self.cache = tmp / "project", tmp / "cache"
+        (self.root / "charts").mkdir(parents=True)
+        self.cache.mkdir()
+        chart = Chart(curves=[Curve(polyline=[(420.0, 1.0), (600.0, 2.0)])])
+        pdf = build_pdf([chart.content()])
+        self.pdf = self.cache / f"{DOC['id']}.pdf"
+        self.pdf.write_bytes(pdf)
+        doc = dict(DOC, sha256=hashlib.sha256(pdf).hexdigest(), bytes=len(pdf), used_for=["test-material"])
+        (self.root / "sources.json").write_text(json.dumps({"schema_version": 1, "documents": [doc]}), encoding="utf-8")
+        chart_file = {
+            "schema_version": 1,
+            "doc_id": DOC["id"],
+            "materials": {"test-material": {"manufacturer": "M", "product": "P", "type": "paper", "density_type": "Status A"}},
+            "charts": [chart.spec(labels=("a",))],
+        }
+        (self.root / "charts" / f"{DOC['id']}.json").write_text(json.dumps(chart_file), encoding="utf-8")
+        self.base = ["--sources", str(self.root / "sources.json"), "--charts", str(self.root / "charts"),
+                     "--data-dir", str(self.root / "data"), "--cache-dir", str(self.cache)]
+        with mock.patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(main(self.base + ["digitize", "--overlay-dir", str(tmp / "overlays")]), 0)
+        self.data_file = self.root / "data" / "test-material.json"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def check(self, *extra):
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out, mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            status = main(self.base + ["check", "--project", str(self.root), *extra])
+        return status, out.getvalue() + err.getvalue()
+
+    def test_unchanged_data_is_reproduced(self):
+        status, output = self.check("--reproduce")
+        self.assertEqual(status, 0, output)
+        self.assertIn("1 data files reproduced", output)
+
+    def test_edited_data_is_reported(self):
+        data = json.loads(self.data_file.read_text(encoding="utf-8"))
+        data["charts"][0]["curves"][0]["values"][10] += 0.001
+        from film_data.digitize import dump_json
+
+        self.data_file.write_text(dump_json(data) + "\n", encoding="utf-8")
+        self.assertEqual(self.check()[0], 0)
+        status, output = self.check("--reproduce")
+        self.assertEqual(status, 1)
+        self.assertIn("data/test-material.json differs from a fresh digitization", output)
+
+    def test_missing_pdf_names_the_document_and_fails(self):
+        self.pdf.unlink()
+        self.assertEqual(self.check()[0], 0)
+        status, output = self.check("--reproduce")
+        self.assertEqual(status, 1)
+        self.assertIn(f"{DOC['id']}: PDF is not in the cache", output)
+
+    def test_data_file_without_chart_definition_is_reported(self):
+        (self.root / "charts" / f"{DOC['id']}.json").unlink()
+        status, output = self.check("--reproduce")
+        self.assertEqual(status, 1)
+        self.assertIn("data/test-material.json is not produced by any chart definition", output)
 
 
 if __name__ == "__main__":

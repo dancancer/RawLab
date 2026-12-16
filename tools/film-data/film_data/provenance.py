@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import filecmp
 import json
+import re
+import tempfile
 from pathlib import Path
 
 from .calibrate import LABEL_MIN_MATCHED, axis_tolerance
 from .digitize import VALUE_DECIMALS, axis_quantity_errors, monotonic_check, monotonic_exception_errors
-from .registry import validate_registry
+from .registry import ID_PATTERN, validate_registry
 
 # 上游项目、fispec 与 SMPTE ST 2065 的数值不能作为出处；在来源清单和数据文件里出现都算违规
 FORBIDDEN_SOURCES = (
@@ -21,11 +24,14 @@ FORBIDDEN_SOURCES = (
     "agx-emulsion",
     "agx_emulsion",
     "fispec",
-    "smpte",
-    "st 2065",
-    "st2065",
-    "st-2065",
 )
+# 只拦 ST 2065（ACES 的 APD、ADX 等），SMPTE 的其他标准可以提到。
+# 数据文件里满是数值，"0.2065" 这类小数不能算成 2065，所以前面不能是数字或小数点
+ST_2065_PATTERNS = (
+    re.compile(r"\bst[\s_.-]*2065(?!\d)"),
+    re.compile(r"(?<![\d.])2065-\d"),
+)
+BARE_2065 = re.compile(r"(?<![\d.])2065(?![\d.]?\d)")
 ALLOWED_METHODS = ("pdf-vector",)
 SKIP_DIRS = {".venv", "__pycache__", ".git"}
 
@@ -35,6 +41,12 @@ def forbidden_match(text: str) -> str | None:
     for pattern in FORBIDDEN_SOURCES:
         if pattern in lowered:
             return pattern
+    for pattern in ST_2065_PATTERNS:
+        found = pattern.search(lowered)
+        if found:
+            return found.group(0)
+    if "smpte" in lowered and BARE_2065.search(lowered):
+        return "smpte ... 2065"
     return None
 
 
@@ -163,8 +175,67 @@ def check_project(project_dir: Path) -> list[str]:
         hit = forbidden_match(fields)
         if hit:
             errors.append(f"sources.json: {doc['id']} refers to '{hit}'; not allowed as a source")
-    for path in sorted((project_dir / "data").glob("*.json")):
-        errors += check_data_file(path, registry)
+    data_dir = project_dir / "data"
+    for path in sorted(data_dir.iterdir()) if data_dir.is_dir() else []:
+        # data/ 只放 digitize 生成的 <material_id>.json；别的文件不受出处检查，不能混进来
+        if path.is_dir():
+            errors.append(f"data/{path.name}/: subdirectories are not allowed in data/")
+        elif path.suffix != ".json" or not ID_PATTERN.match(path.stem):
+            errors.append(f"data/{path.name}: only <material_id>.json files are allowed in data/")
+        else:
+            errors += check_data_file(path, registry)
     for pdf in find_pdfs(project_dir):
         errors.append(f"{pdf.relative_to(project_dir)}: PDF files must not be committed; keep them in the local cache")
     return errors
+
+
+def reproduce_data(charts_dir: Path, data_dir: Path, cache_dir: Path, registry: dict[str, dict]) -> tuple[list[str], int]:
+    """Digitize every chart definition from the cached PDFs again and compare with data/ byte for byte.
+
+    A document missing from the cache is an error, not a silent skip. Material files that depend on a
+    document that could not be digitized are not compared. Returns the errors and the number of
+    files compared.
+    """
+    from .digitize import DigitizeError, digitize_document, load_chart_file, write_material_files
+    from .fetch import FetchError, cached_path, verify_cached
+
+    errors: list[str] = []
+    unchecked: set[str] = set()
+    with tempfile.TemporaryDirectory(prefix="film-data-reproduce-") as tmp:
+        fresh_dir = Path(tmp)
+        for chart_path in sorted(Path(charts_dir).glob("*.json")):
+            try:
+                chart_file = load_chart_file(chart_path, registry)
+            except (DigitizeError, ValueError) as exc:
+                errors.append(f"reproduce: {exc}")
+                continue
+            doc_id = chart_file["doc_id"]
+            materials = set(chart_file["materials"])
+            pdf = cached_path(doc_id, cache_dir)
+            if not pdf.is_file():
+                errors.append(f"reproduce: {doc_id}: PDF is not in the cache ({pdf}); run 'fetch {doc_id}' first")
+                unchecked |= materials
+                continue
+            try:
+                verify_cached(registry[doc_id], cache_dir)
+                results = digitize_document(chart_file, registry[doc_id], pdf)
+            except (DigitizeError, FetchError, ValueError) as exc:
+                errors.append(f"reproduce: {doc_id}: {exc}")
+                unchecked |= materials
+                continue
+            write_material_files(chart_file, results, fresh_dir)
+        fresh = {p.name for p in fresh_dir.glob("*.json")}
+        committed = {p.name for p in Path(data_dir).glob("*.json")}
+        compared = 0
+        for name in sorted(fresh | committed):
+            if Path(name).stem in unchecked:
+                continue
+            if name not in committed:
+                errors.append(f"reproduce: data/{name} is missing; run digitize")
+            elif name not in fresh:
+                errors.append(f"reproduce: data/{name} is not produced by any chart definition")
+            else:
+                compared += 1
+                if not filecmp.cmp(fresh_dir / name, Path(data_dir) / name, shallow=False):
+                    errors.append(f"reproduce: data/{name} differs from a fresh digitization of the cached PDFs")
+    return errors, compared

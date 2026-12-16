@@ -6,6 +6,7 @@
 
 - **只用源头数据。** `data/` 里的每个数值都由这里的工具从厂商手册 PDF 的矢量路径取出。
 - **上游数值只作核对。** spectral_film_lut、alcedo-film-lab、fotufilm、spektrafilm 的数值不进仓库；`crosscheck` 只在本机读取它们，报告写到 `.cache/tmp/`。
+- **来源检查拦下的名字：** 上述上游项目、fispec，以及 SMPTE ST 2065（`ST 2065`、`ST2065`、`ST-2065`、`2065-2` 这类写法，或者 `SMPTE` 和独立的 `2065` 同时出现）。SMPTE 的其他标准可以提到。
 - **手册 PDF 不进仓库。** `fetch` 按 SHA-256 下载到 `.cache/shared/film-data/pdfs/<doc_id>.pdf`，哈希或大小不符就报错退出。
 - **不平滑、不外推。** 结果只是在均匀网格上线性插值，网格不超出原曲线的范围。
 - 排除了哪些来源、为什么，见 [EXCLUDED.md](EXCLUDED.md)。
@@ -16,6 +17,7 @@
 
 ```bash
 uv run --project tools/film-data --frozen python -m film_data check       # 校验来源清单、图表定义和数据出处
+uv run --project tools/film-data --frozen python -m film_data check --reproduce   # 另外用缓存的手册重新数字化，和 data/ 逐字节比较
 uv run --project tools/film-data --frozen python -m film_data fetch       # 下载手册到本机缓存（可指定 doc_id）
 uv run --project tools/film-data --frozen python -m film_data digitize    # 数字化，写 data/ 和叠图
 uv run --project tools/film-data --frozen python -m film_data crosscheck \
@@ -24,6 +26,7 @@ uv run --project tools/film-data --frozen python -m unittest discover -s tools/f
 ```
 
 - 内网直连下载失败时，可以加 `https_proxy=http://127.0.0.1:7893` 重试。
+- `check --reproduce` 只在本机用：它需要 `.cache/shared/film-data/pdfs/` 里的手册（或 `--cache-dir` 指定的目录），CI 没有手册，不跑这个选项。缓存里缺哪份手册就报出哪份并以非零退出，不会悄悄跳过；改了工具或图表定义、提交 `data/` 之前都要跑一次。
 - `digitize` 的叠图写到 `.cache/tmp/film-data/overlays/<chart_id>.svg`：线是 PDF 原始路径，点是重采样后的数值按校准反算回页面的位置，刻度旁标着标注值和残差。每次重新数字化后要目视检查。
 - `crosscheck` 的报告写到 `.cache/tmp/film-data/crosscheck/`。
 
@@ -33,7 +36,7 @@ uv run --project tools/film-data --frozen python -m unittest discover -s tools/f
 | --- | --- |
 | `sources.json` | 来源清单，每份文档一条 |
 | `charts/<doc_id>.json` | 图表定义，手写 |
-| `data/<material_id>.json` | 数字化结果，由 `digitize` 生成，不要手改 |
+| `data/<material_id>.json` | 数字化结果，由 `digitize` 生成，不要手改；`data/` 里不能放别的文件或子目录 |
 | `film_data/` | 工具代码：`registry`、`fetch`、`pdfvec`、`calibrate`、`digitize`、`overlay`、`crosscheck`、`provenance` |
 | `tests/` | 单元测试；测试用的 PDF 在测试里现场生成，不依赖真实手册 |
 

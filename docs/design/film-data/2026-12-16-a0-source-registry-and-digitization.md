@@ -100,7 +100,9 @@ tools/film-data/
 - `data/` 里每条曲线的出处都能在 `sources.json` 里找到。
 - 上游项目、fispec、SMPTE ST 2065 不作为出处出现。
 - `secondary` 条目有批准记录。
-- `tools/film-data/` 下没有 PDF 文件。
+- `tools/film-data/` 下没有 PDF 文件；`data/` 里只有 `<material_id>.json`。
+
+这些检查只看文件本身。本机另有 `check --reproduce`：用缓存的手册重新数字化，和 `data/` 逐字节比较，缓存里缺手册就报错退出。CI 没有手册，不跑这一项。
 
 ## 7. 任务
 

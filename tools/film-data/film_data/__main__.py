@@ -30,10 +30,18 @@ def cmd_check(args) -> int:
         if chart_path.stem != data.get("doc_id"):
             errors.append(f"{chart_path.name}: file name must be <doc_id>.json")
     errors += check_project(args.project)
+    compared = None
+    if args.reproduce:
+        from .provenance import reproduce_data
+
+        reproduce_errors, compared = reproduce_data(args.charts, Path(args.project) / "data", args.cache_dir, registry)
+        errors += reproduce_errors
     for error in errors:
         print(f"error: {error}", file=sys.stderr)
     if not errors:
         print(f"ok: {len(registry)} documents, charts and data provenance valid")
+        if compared is not None:
+            print(f"ok: {compared} data files reproduced byte for byte from the cached PDFs")
     return 1 if errors else 0
 
 
@@ -109,6 +117,12 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("check", help="validate sources.json, chart definitions and data provenance")
     p.add_argument("--project", type=Path, default=PROJECT_DIR)
+    p.add_argument(
+        "--reproduce",
+        action="store_true",
+        help="also digitize every chart again from the PDF cache and compare with data/ byte for byte "
+        "(local only: needs the cached PDFs, fails if one is missing)",
+    )
     p.set_defaults(func=cmd_check)
 
     p = sub.add_parser("fetch", help="download registered documents into the cache, verified by SHA-256")
