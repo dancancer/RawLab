@@ -22,7 +22,7 @@
   <a href="https://raw-lab.io/zh/"><b>官网</b></a> ·
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>下载</b></a> ·
   <a href="guides/user-manual.zh-CN.md">用户操作手册</a> ·
-  <a href="releases/v0.17/v0.17.0.md">0.17.0 发布说明</a> ·
+  <a href="releases/v0.17/v0.17.1.md">0.17.1 发布说明</a> ·
   <a href="README.md">文档索引</a> ·
   <a href="../CHANGELOG.md">更新日志</a> ·
   <a href="../README.md">English</a>
@@ -49,7 +49,7 @@
 | 🎯 **RAW 对焦点只读叠加与 Adobe XMP 只读导入** | 基于 LibRaw `0.22.2` 解析主流品牌单点 / `AFInfo` / EXIF `SubjectArea`，经 `lutools` 几何投影对齐旋转裁切并诚实提示手动对焦不可用；引入 MIT `pugixml` v1.15 支持 `.xmp` 预设与 Enhanced Profile 单向导入（列明近似映射与跳过项、零 sidecar 回写）。 |
 | ⚡ **AI 降噪 v2 与经典 DP1S X3F 补齐** | 桌面硬件 GPU AI 降噪升级为双模式 `Fast`（Ansel）+ `Quality`（DualDn RAW + NAFNet），按需下载体积降至 Mac 约 `124 MB` / Windows 约 `249 MB`；修复半尺寸 X-Trans 并发不确定性，补齐 DP1S X3F 全范围高光支持与 Mac 一键旧版重试。 |
 
-SDR Edit JSON Schema 演进至 `25`（`v23` `raw_detail`、`v24` 广色域与 TIFF 导出、`v25` DCP 输入配置；未启用新字段时继续输出最低兼容版本），并由 SQLite 3.54.1 WAL 数据库（`edits.db` v2 / `presets.db`）持久化。官方 `0.17.0` 正式包为纯开源（OSS）构建。完整条目、兼容边界与已知限制请参阅 [v0.17.0 发布说明](releases/v0.17/v0.17.0.md)（前序版本见 [v0.16.1](releases/v0.16/v0.16.1.md) / [v0.16.0](releases/v0.16/v0.16.0.md)）。
+SDR Edit JSON Schema 演进至 `25`（`v23` `raw_detail`、`v24` 广色域与 TIFF 导出、`v25` DCP 输入配置；未启用新字段时继续输出最低兼容版本），并由 SQLite 3.54.1 WAL 数据库（`edits.db` v2 / `presets.db`）持久化。官方 `0.17.1` 正式包为纯开源（OSS）构建。完整条目、兼容边界与已知限制请参阅 [v0.17.1 发布说明](releases/v0.17/v0.17.1.md)（前序版本见 [v0.17.0](releases/v0.17/v0.17.0.md) / [v0.16.1](releases/v0.16/v0.16.1.md)）。
 
 ## 界面预览
 
@@ -207,7 +207,7 @@ bash lutools/build.sh ios
 
 ## 相关文档与架构资料
 
-- [用户操作手册（v0.16.0）](guides/user-manual.zh-CN.md)（[English](guides/user-manual.md)） · [架构基线（同步 `079a60a7b` / 0.15 切出基线）](architecture/baseline.md) · [总文档索引](README.md) · [v0.17.0 发布说明（构建 32）](releases/v0.17/v0.17.0.md) · [更新日志](../CHANGELOG.md)
+- [用户操作手册（v0.16.0）](guides/user-manual.zh-CN.md)（[English](guides/user-manual.md)） · [架构基线（同步 `079a60a7b` / 0.15 切出基线）](architecture/baseline.md) · [总文档索引](README.md) · [v0.17.1 发布说明（构建 33）](releases/v0.17/v0.17.1.md) · [更新日志](../CHANGELOG.md)
 - [RAW 格式支持清单](reference/raw-format-support.md) · [格式契约](reference/formats/) · [镜头校正](reference/platforms/lens-correction.md) · [LUT 来源审计](luts/README.md)
 - [产品路线图](architecture/roadmap.md)（0.15 之前历史路线图见 `079a60a7b`） · 活动架构评审 (`docs/architecture/architecture-and-performance-review-2026-10-18.md` in git history `079a60a7b`) · 跨相机路线图 (`docs/architecture/cross-camera-presets-roadmap.md` in git history `079a60a7b`)
 - 编辑迭代总需求 (`docs/design/editing-iteration/requirements.md` in git history `079a60a7b`)与技术方案 (`docs/design/editing-iteration/technical-design.md` in git history `079a60a7b`) · 四端设计资产 (`docs/design/README.md` in git history `079a60a7b`)

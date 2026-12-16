@@ -3,6 +3,35 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.17.1]
+
+### Fixed
+
+- **Windows D3D11 Photo Shader Cold-Compile Freeze**: Eliminated exponential
+  FXC (`D3DCompile`) inlining in `kD3DPhotoShader` (`photo_gamut_shader.h` and
+  `d3d11_photo_shader.h`) by consolidating `evaluate()` to a single `[loop]`
+  call site and guarding `gmCompressSceneForGamut()` / `gmOkSMax()` /
+  `gmCubicChannelRoot()` with HLSL `[loop]` while keeping Metal, GLES 3.1, and
+  CPU math bit-exact. Cuts cold `cs_5_0` `O3` compile time from `>600 s`
+  timeout to `<10 s` (`~140 KiB` DXBC) and adds DXBC-size (`<= 256 KiB`) and
+  compile-duration guards in `d3d11_shader_tests` plus `--gpu force` in
+  `scripts/release/smoke-windows-gpu.ps1`.
+- **Windows D3D11 HDR VRAM Spikes on High-Megapixel RAWs (100MP+)**: Added
+  VRAM-budgeted (`clamp(vram/16, 16 MiB, 1 GiB)`) `16 MiB` banded streaming
+  across all D3D11 HDR stages (`hdr_edit`, `hdr_geometry`, `hdr_resample_h/v`,
+  `hdr_detail`, `hdr_effects`, `hdr_output_sharpen`, `hdr_analyze_luminance`,
+  `hdr_map_display`), tightened resident buffer lifetimes, and added
+  inter-plane `Flush()` calls, cutting 102MP GFX100S HDR VRAM usage from
+  `4.6–7.0 GB` to `<250 MB` with full CPU parity verified by forced-banding
+  tests in `hdr_gpu_tests`.
+- **Windows DirectML AI Denoise 100MP VRAM Coordination**: Added D3D11 photo
+  and HDR GPU cache release plus `IDXGIDevice3::Trim()` prior to DirectML AI
+  denoise preparation, shared ref-counted D3D12/DirectML device and command
+  queue (`SessionOptionsAppendExecutionProvider_DML1`) across concurrent
+  sessions, persistent per-slot `Ort::IoBinding`, earlier packed-RAW host
+  buffer release, and live DXGI VRAM telemetry with actionable low-VRAM
+  diagnostics (advising `Fast` mode when `Quality` hits GPU memory limits).
+
 ## [0.17.0]
 
 ### Added

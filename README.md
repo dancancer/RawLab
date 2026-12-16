@@ -22,7 +22,7 @@
   <a href="https://raw-lab.io"><b>Website</b></a> ·
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>Download</b></a> ·
   <a href="docs/guides/user-manual.md">User Manual</a> ·
-  <a href="docs/releases/v0.17/v0.17.0.md">What's new in 0.17</a> ·
+  <a href="docs/releases/v0.17/v0.17.1.md">What's new in 0.17</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="docs/README.zh-CN.md">简体中文</a>
@@ -69,9 +69,9 @@
 SDR edit JSON schema advances to `25` (`v23` `raw_detail`, `v24` wide-gamut &
 TIFF export, `v25` DCP `input_profile`; default recipes continue emitting the
 lowest compatible schema), persisted in SQLite 3.54.1 WAL databases (`edits.db`
-schema `v2` / `presets.db`). Official `0.17.0` packages are open-source (OSS)
+schema `v2` / `presets.db`). Official `0.17.1` packages are open-source (OSS)
 builds. See the
-[0.17.0 release notes](docs/releases/v0.17/v0.17.0.md) (and [0.16.1](docs/releases/v0.16/v0.16.1.md) / [0.16.0](docs/releases/v0.16/v0.16.0.md)) for full details,
+[0.17.1 release notes](docs/releases/v0.17/v0.17.1.md) (and [0.17.0](docs/releases/v0.17/v0.17.0.md) / [0.16.1](docs/releases/v0.16/v0.16.1.md)) for full details,
 compatibility boundaries and known limits.
 
 ## Screenshots
@@ -281,7 +281,7 @@ Each client has its own prerequisites and options: [macOS](RawLabMac/README.md),
 - [User manual (v0.16.0)](docs/guides/user-manual.md) ([简体中文](docs/guides/user-manual.zh-CN.md))
 - [Documentation index](docs/README.md): guides, references and design documents
 - [Website maintenance & deployment guide](docs/process/website-release-guide.md)
-- [Release notes (v0.17.0)](docs/releases/v0.17/v0.17.0.md) and [changelog](CHANGELOG.md)
+- [Release notes (v0.17.1)](docs/releases/v0.17/v0.17.1.md) and [changelog](CHANGELOG.md)
 - [RAW format support](docs/reference/raw-format-support.md)
 - [Product roadmap (Chinese)](docs/architecture/roadmap.md) (historical pre-0.15 roadmap in git history `079a60a7b`)
 
