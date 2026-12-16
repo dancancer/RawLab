@@ -189,7 +189,9 @@ set(CORE_SOURCES
     src/core/ai_model_package.cpp
     src/core/batch_journal.cpp
     src/core/diagnostics.cpp
-    src/ffi/sony2fuji_c.cpp
+    src/ffi/session_registry.cpp
+    src/ffi/capabilities_ffi.cpp
+    src/ffi/session_render_ffi.cpp
     src/ffi/viewport_pyramid_c.cpp
     src/ffi/sony_ptpip_c.cpp
     src/ffi/sony_ptpip_session_c.cpp
