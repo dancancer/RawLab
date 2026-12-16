@@ -374,6 +374,22 @@ class TakeoverSessionArguments(TakeoverWindowArguments):
     session_id: str | None = Field(default=None, min_length=1, description="Optional takeover session ID")
 
 
+class DarkroomAssistArguments(TakeoverWindowArguments):
+    intent: str = Field(min_length=1, description="Natural-language #784 darkroom adjustment request")
+    session_id: str = Field(default="darkroom-assist-1", min_length=1, description="Session ID for single pre-session baseline snapshot")
+    provider: Literal["openai_compatible", "local_vlm", "anthropic", "gemini"] = Field(
+        default="local_vlm",
+        description="VLM backend provider (local_vlm uses localhost; cloud BYOK requires offline_only=false and upload_consent_granted=true)",
+    )
+    endpoint: str = Field(default="http://127.0.0.1:11434/v1/chat/completions", min_length=1, description="VLM HTTP endpoint URL")
+    model: str = Field(default="qwen2.5-vl:7b", min_length=1, description="VLM model name")
+    api_key: str | None = Field(default=None, description="Optional BYOK API key (never logged or returned)")
+    offline_only: bool = Field(default=True, description="Enforce zero outbound network calls (blocks cloud VLM endpoints)")
+    upload_consent_granted: bool = Field(default=False, description="Explicit first-upload consent flag for cloud VLM providers")
+    region_anchors: list[dict[str, Any]] | None = Field(default=None, max_length=4, description="Up to 4 normalized {x, y, label} region anchors")
+    confirm_large_jump: bool = Field(default=False, description="Explicit confirmation for |ΔEV| > 2.0 or |Δshadows| > 55.0")
+
+
 TAKEOVER_TOOL_SPECS = {
     "takeover_capabilities": (
         TakeoverCapabilitiesArguments,
@@ -409,6 +425,11 @@ TAKEOVER_TOOL_SPECS = {
         TakeoverSessionArguments,
         "takeover_stop",
         "Stop the active window takeover session and unlock desktop editing controls (requires --enable-takeover).",
+    ),
+    "darkroom_assist": (
+        DarkroomAssistArguments,
+        "darkroom_assist",
+        "Run #784 natural-language darkroom orchestrator over a live desktop takeover session with 4-fold guardrails and bounded auto-convergence (requires --enable-takeover).",
     ),
 }
 

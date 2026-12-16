@@ -826,6 +826,56 @@ class CliAdapter:
         except AdapterError as e:
             return failure(command, e)
 
+    async def darkroom_assist(
+        self,
+        *,
+        intent: str,
+        session_id: str = "darkroom-assist-1",
+        window_id: str | None = None,
+        provider: str = "local_vlm",
+        endpoint: str = "http://127.0.0.1:11434/v1/chat/completions",
+        model: str = "qwen2.5-vl:7b",
+        api_key: str | None = None,
+        offline_only: bool = True,
+        upload_consent_granted: bool = False,
+        region_anchors: list | None = None,
+        confirm_large_jump: bool = False,
+    ):
+        command = "darkroom_assist"
+        if not self.config.enable_takeover:
+            return failure(command, AdapterError("Darkroom assist requires --enable-takeover", "unsupported"))
+        from .darkroom_agent import DarkroomAgentOrchestrator, HttpVlmClient, VlmProviderConfig, redact_secrets
+
+        secrets = (api_key,) if api_key else ()
+        try:
+            vlm_cfg = VlmProviderConfig(
+                provider=provider,
+                endpoint=endpoint,
+                model=model,
+                api_key=api_key,
+                offline_only=offline_only,
+                upload_consent_granted=upload_consent_granted,
+                timeout_s=self.config.timeout,
+            )
+            vlm_client = HttpVlmClient(vlm_cfg)
+            ipc_backend = self._ipc_client(window_id=window_id)
+            orch = DarkroomAgentOrchestrator(
+                vlm_client=vlm_client,
+                backend=ipc_backend,
+                secrets_to_redact=secrets,
+            )
+            res = await orch.run_async(
+                intent=intent,
+                session_id=session_id,
+                region_anchors=region_anchors,
+                confirm_large_jump=confirm_large_jump,
+            )
+            if not res.ok:
+                return failure(command, AdapterError(res.error_message or "Darkroom assist failed", res.error_code or "processing_error"))
+            return Envelope(command, True, res.as_dict())
+        except AdapterError as e:
+            return failure(command, AdapterError(redact_secrets(str(e), secrets), e.code, e.status))
+
     async def list_edit_snapshots(self, *, photo_key, rendition="", platform=None):
         if not self.config.enable_gui_sync:
             return failure("snapshots_list", AdapterError("GUI sync tools require --enable-gui-sync", "unsupported"))
