@@ -6,7 +6,12 @@ rawlab_ios_host_init
 rawlab_ios_make_temp_dir OUT rawlab-ios-snapshot-reference
 
 for source in \
+    core/edit_store_android_props \
+    core/edit_store_sqlite_raii \
+    core/edit_store_legacy_canon \
+    core/edit_store_strict_json \
     core/edit_store_sqlite \
+    core/edit_store_gui_bridge \
     core/atomic_output_transaction \
     platform/file_lock \
     ffi/store_c \
@@ -63,6 +68,10 @@ rawlab_ios_host_swiftc "${RAWLABNATIVE_SWIFTC_FLAGS[@]}" \
     -module-cache-path "${RAWLAB_TRANSFER_MODULE_CACHE:-$OUT/module-cache}" \
     "$ROOT/Shared/RawLabNative/CoreEditStoreBackend.swift" \
     "$ROOT/RawLab/RawLab/UI/EditorState/EditorCoordinator.swift" \
+    "$ROOT/RawLab/RawLab/UI/EditorState/EditorCoordinator+Preview.swift" \
+    "$ROOT/RawLab/RawLab/UI/EditorState/EditorCoordinator+PresetsAndXMP.swift" \
+    "$ROOT/RawLab/RawLab/UI/EditorState/EditorCoordinator+DraftLifecycle.swift" \
+    "$ROOT/RawLab/RawLab/UI/EditorState/EditorCoordinator+LookLibrary.swift" \
     "$ROOT/RawLab/RawLab/UI/EditorState/EditorToolDraft.swift" \
     "$ROOT/RawLab/RawLab/Core/ViewModel/EditorResetTransaction.swift" \
     "$ROOT/RawLab/RawLab/Core/Models/PhotoImportTypes.swift" \

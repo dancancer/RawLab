@@ -143,22 +143,6 @@ final class EditorModel {
     }
 
     @Observable
-    final class ExportState {
-        var exporting = false
-        var batch: BatchExportModel?
-        var batchSelection = BatchSelectionSession<String>()
-        var batchSelectionPhotos: [String: MacCollectionPhoto] = [:]
-        var collectionExportPreparing = false
-        var collectionExportReview: MacCollectionExportReview?
-        var collectionExportError: String?
-        var collectionError: String?
-        var exportLongEdge: Int?
-        var exportOutputSharpening: OutputSharpening = .off
-        var exportTiffCompression: TiffCompression = .deflate
-        var exportColorSpace: ExportColorSpace = .sRGB
-    }
-
-    @Observable
     final class StatusState {
         var busy = false
         var autoExposing = false
@@ -206,37 +190,6 @@ final class EditorModel {
     @ObservationIgnored var referenceRenderGeneration = UUID()
     @ObservationIgnored var referenceEngine: RenderEngine?
     let referenceQueue = DispatchQueue(label: "rawlab.reference.render", qos: .userInitiated)
-    enum AIDenoiseState: Equatable {
-        case idle, running(Int, UInt64, UInt64), ready, cancelled, failed(String)
-        var isRunning: Bool { if case .running = self { return true }; return false }
-        var progressTitle: String {
-            guard case .running(let phase, _, _) = self else { return "" }
-            switch phase {
-            case 2: return L10n.text("正在处理 RAW 噪声")
-            case 3: return L10n.text("正在处理颜色噪声")
-            case 4: return L10n.text("正在保存 AI 结果")
-            default: return L10n.text("正在准备 AI 降噪")
-            }
-        }
-    }
-    struct AIWorkIdentity: Equatable {
-        let source: RawWhiteBalanceCacheKey
-        let isHDR: Bool
-        let processing: ProcessingIdentity
-        let x3fMode: X3fMode
-        let whiteBalance: [Float]
-        let lens: LensCorrectionSettings
-        let mode: AIDenoiseMode
-        init(_ file: URL, settings: Adjustments) throws {
-            source = try RawWhiteBalanceCacheKey(file)
-            isHDR = settings.isHDREditing
-            processing = settings.processing
-            x3fMode = settings.x3fMode
-            whiteBalance = settings.aiWhiteBalanceSignature
-            lens = settings.lensSettings
-            mode = settings.aiDenoiseMode
-        }
-    }
     enum ResetBlockedReason: Equatable {
         case sourceUnavailable
         case geometryDraftActive
@@ -368,32 +321,6 @@ final class EditorModel {
         }
         cancelInactiveCanvasProbes()
     }
-    var gpuModePreference: MacGPUModePreference {
-        settingsState.gpuModePreference
-    }
-    func setGPUModePreference(_ next: MacGPUModePreference, persist: Bool = true, defaults: UserDefaults = .standard) {
-        if persist {
-            defaults.set(next.rawValue, forKey: MacGPUModePreference.preferenceKey)
-        }
-        let current = settingsState.gpuModePreference
-        let currentCore = desiredEngineGPUMode
-        guard current != next || currentCore != next.coreMode else { return }
-        settingsState.gpuModePreference = next
-        setDesiredEngineGPUMode(next.coreMode)
-        batch?.setGPUMode(next.coreMode)
-        viewportTileEngine.setGPUMode(next.coreMode)
-        exactPreviewCache.useScope(nil)
-        clearDetailTiles(evictCache: true)
-        queue.async { [weak self] in
-            guard let self else { return }
-            self.originalCache = nil
-            self.geometryReferenceCache = nil
-            self.invalidateManagedEngine()
-        }
-        if file != nil {
-            schedule(forceExact: true)
-        }
-    }
     var resetConfirmation: PreparedReset? {
         get { documentState.resetConfirmation }
         set { documentState.resetConfirmation = newValue }
@@ -465,7 +392,7 @@ final class EditorModel {
         !settings.isHDREditing || sourceIsBayerHDR
     }
 
-    private var effectiveRawSourceSupportsDetail: Bool {
+    var effectiveRawSourceSupportsDetail: Bool {
         if settings.isHDREditing {
             return sourceIsBayerHDR && (rawHDRSource?.supportsRawDetail ?? (rawSourceSupportsDetail ?? false))
         }
@@ -490,197 +417,6 @@ final class EditorModel {
         // 与 X3F 显影一样整体提交，撤销历史与保存走同一条设置路径。
         var next = settings
         next.rawDetail = on
-        settings = next
-    }
-
-    var dngEmbeddedProfiles: [DngEmbeddedProfileEntry] {
-        get { documentState.dngEmbeddedProfiles }
-        set { documentState.dngEmbeddedProfiles = newValue }
-    }
-    var importedInputProfiles: [StoredCameraInputProfileRecord] {
-        get { documentState.importedInputProfiles }
-        set { documentState.importedInputProfiles = newValue }
-    }
-    var inputProfileError: String? {
-        get { documentState.inputProfileError }
-        set { documentState.inputProfileError = newValue }
-    }
-    var showsCameraInputProfileControls: Bool {
-        EditorAdjustmentRules.showsCameraInputProfileControls(
-            isRawSource: file != nil && !RenderEngine.isRasterInput(file),
-            isX3fSource: RenderEngine.isX3fInput(file),
-            settings: settings,
-            sourceSupportsInputProfile: effectiveRawSourceSupportsDetail
-        )
-    }
-    var canEditCameraInputProfile: Bool {
-        EditorAdjustmentRules.canEditCameraInputProfile(
-            isRawSource: file != nil && !RenderEngine.isRasterInput(file),
-            isX3fSource: RenderEngine.isX3fInput(file),
-            settings: settings,
-            locked: geometryDraft != nil || exporting || aiState.isRunning,
-            sourceSupportsInputProfile: effectiveRawSourceSupportsDetail
-        )
-    }
-    var inputProfileMissing: Bool {
-        documentState.inputProfileMissing
-    }
-
-    func refreshInputProfileStatus() {
-        guard !settings.isHDREditing, settings.processing == .v4,
-              let ip = settings.inputProfile, ip.source == .dcpFile else {
-            documentState.inputProfileMissing = false
-            return
-        }
-        let rev = sourceRevision
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let isMissing = CameraInputProfileLibrary.resolveURLIfValid(for: ip) == nil
-            DispatchQueue.main.async {
-                guard let self, self.sourceRevision == rev, self.settings.inputProfile == ip else { return }
-                self.documentState.inputProfileMissing = isMissing
-            }
-        }
-    }
-
-    func refreshInputProfileOptions(force: Bool = false) {
-        refreshInputProfileStatus()
-        guard let url = file, !RenderEngine.isRasterInput(url), !RenderEngine.isX3fInput(url) else {
-            dngEmbeddedProfiles = []
-            importedInputProfiles = []
-            documentState.inputProfileCatalogRevision = nil
-            return
-        }
-        let rev = sourceRevision
-        if !force, documentState.inputProfileCatalogRevision == rev { return }
-        documentState.inputProfileCatalogRevision = rev
-        let isDng = url.pathExtension.lowercased() == "dng"
-        let currentCamera = settings.inputProfile?.uniqueCameraModel
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let dngList: [DngEmbeddedProfileEntry] = isDng
-                ? ((try? CameraInputProfileBridge.listDngEmbeddedProfiles(dngURL: url)) ?? [])
-                : []
-            let cameraModel = dngList.first?.uniqueCameraModel.isEmpty == false
-                ? dngList.first?.uniqueCameraModel
-                : currentCamera
-            let imported = CameraInputProfileStore.listImportedProfiles(matchingCameraModel: cameraModel)
-            DispatchQueue.main.async {
-                guard let self, self.sourceRevision == rev else { return }
-                self.dngEmbeddedProfiles = dngList
-                self.importedInputProfiles = imported
-            }
-        }
-    }
-
-    func selectEmbeddedMatrixInputProfile() {
-        guard canEditCameraInputProfile else { return }
-        inputProfileError = nil
-        guard settings.inputProfile != nil else { return }
-        var next = settings
-        next.inputProfile = nil
-        settings = next
-        refreshInputProfileStatus()
-    }
-
-    func selectDngEmbeddedInputProfile(index: Int) {
-        guard canEditCameraInputProfile,
-              let entry = dngEmbeddedProfiles.first(where: { $0.dngProfileIndex == index }) else { return }
-        inputProfileError = nil
-        let existing = settings.inputProfile
-        var next = settings
-        next.inputProfile = CameraInputProfileSettings(
-            source: .dngEmbedded,
-            sha256: entry.sha256.isEmpty ? nil : entry.sha256,
-            dngProfileIndex: entry.dngProfileIndex,
-            profileName: entry.profileName.isEmpty ? nil : entry.profileName,
-            uniqueCameraModel: entry.uniqueCameraModel.isEmpty ? nil : entry.uniqueCameraModel,
-            hueSatMap: existing?.hueSatMap ?? true,
-            lookTable: existing?.lookTable ?? true,
-            toneCurve: existing?.toneCurve ?? false
-        )
-        settings = next
-        refreshInputProfileStatus()
-    }
-
-    func selectImportedInputProfile(_ record: StoredCameraInputProfileRecord) {
-        guard canEditCameraInputProfile, let file else { return }
-        inputProfileError = nil
-        let url = CameraInputProfileStore.assetURL(forSHA256: record.sha256)
-        do {
-            let info = try CameraInputProfileBridge.probe(dcpURL: url, rawURL: file)
-            guard info.matchesRaw else {
-                let code = info.rawErrorCode == .ok ? CameraInputProfileErrorCode.cameraModelMismatch : info.rawErrorCode
-                inputProfileError = CameraInputProfileStoreError.incompatible(code).localizedMessage
-                return
-            }
-            let existing = settings.inputProfile
-            var next = settings
-            next.inputProfile = CameraInputProfileSettings(
-                source: .dcpFile,
-                sha256: record.sha256,
-                dngProfileIndex: nil,
-                profileName: record.displayName,
-                uniqueCameraModel: record.uniqueCameraModel.isEmpty ? nil : record.uniqueCameraModel,
-                hueSatMap: existing?.hueSatMap ?? true,
-                lookTable: existing?.lookTable ?? true,
-                toneCurve: existing?.toneCurve ?? false
-            )
-            settings = next
-        } catch let error as CameraInputProfileStoreError {
-            inputProfileError = error.localizedMessage
-        } catch {
-            inputProfileError = CameraInputProfileStoreError.probeFailed(.malformed).localizedMessage
-        }
-    }
-
-    func importCameraInputProfilePanel() {
-        guard canEditCameraInputProfile, let file else { return }
-        let panel = NSOpenPanel()
-        panel.title = L10n.text("选择相机 DCP 配置文件")
-        if let dcpType = UTType(filenameExtension: "dcp", conformingTo: .data) {
-            panel.allowedContentTypes = [dcpType]
-        }
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let selectedURL = panel.url else { return }
-        importCameraInputProfile(from: selectedURL, for: file)
-    }
-
-    func importCameraInputProfile(from sourceURL: URL, for rawURL: URL) {
-        inputProfileError = nil
-        do {
-            let installed = try CameraInputProfileStore.install(from: sourceURL, matchingRawURL: rawURL)
-            var next = settings
-            next.inputProfile = installed.settings
-            settings = next
-            refreshInputProfileOptions(force: true)
-        } catch let error as CameraInputProfileStoreError {
-            inputProfileError = error.localizedMessage
-        } catch {
-            inputProfileError = CameraInputProfileStoreError.ioFailed.localizedMessage
-        }
-    }
-
-    func setInputProfileHueSatMap(_ on: Bool) {
-        guard canEditCameraInputProfile, var ip = settings.inputProfile, ip.hueSatMap != on else { return }
-        ip.hueSatMap = on
-        var next = settings
-        next.inputProfile = ip
-        settings = next
-    }
-
-    func setInputProfileLookTable(_ on: Bool) {
-        guard canEditCameraInputProfile, var ip = settings.inputProfile, ip.lookTable != on else { return }
-        ip.lookTable = on
-        var next = settings
-        next.inputProfile = ip
-        settings = next
-    }
-
-    func setInputProfileToneCurve(_ on: Bool) {
-        guard canEditCameraInputProfile, var ip = settings.inputProfile, ip.toneCurve != on else { return }
-        ip.toneCurve = on
-        var next = settings
-        next.inputProfile = ip
         settings = next
     }
     var canUseLensPanel: Bool {
@@ -1061,10 +797,6 @@ final class EditorModel {
         if quickPresetState.isPreparing { cancelQuickPreset() }
         if collectionExportPreparing { cancelCollectionExportPreparation() }
     } }
-    var exporting: Bool {
-        get { exportState.exporting }
-        set { exportState.exporting = newValue }
-    }
     var previewThumbnailAIRunning: Bool {
         get { statusStateSlice.previewThumbnailAIRunning }
         set { statusStateSlice.previewThumbnailAIRunning = newValue }
@@ -1104,30 +836,6 @@ final class EditorModel {
     )
     var prepareAIOperation: (URL, Adjustments, AIPreparation) throws -> Void = {
         try RenderEngine().prepareAI($0, settings: $1, progress: $2)
-    }
-    var aiModelDownloadVisible: Bool {
-        aiModelPackageState != .unavailable
-    }
-    var hasAIModel: Bool {
-        aiModelPackageState.isInstalled || RenderEngine.resolvedAIModelDirectory != nil
-    }
-    var aiControlsVisible: Bool {
-        if settings.isHDREditing {
-            return settings.hdrCameraAIEnabled || (RenderEngine.hdrCameraAIAvailable && (hasAIModel || aiModelDownloadVisible) &&
-                RenderEngine.isHDRCameraAICandidate(info: rawHDRSource, settings: settings))
-        }
-        return RenderEngine.aiAvailable || settings.aiDenoiseEnabled
-    }
-    var canStartAI: Bool {
-        if settings.isHDREditing {
-            return RenderEngine.hdrCameraAIAvailable && hasAIModel &&
-                RenderEngine.isHDRCameraAICandidate(info: rawHDRSource, settings: settings) &&
-                !exporting && geometryDraft == nil && !aiModelPackageState.isBusy
-        }
-        return file != nil && !RenderEngine.isRasterInput(file) && RenderEngine.aiAvailable &&
-            RenderEngine.aiHardwareAvailable &&
-            !(RenderEngine.isX3fInput(file) && settings.x3fMode == .normal) &&
-            hasAIModel && !exporting && geometryDraft == nil && !aiModelPackageState.isBusy
     }
     var unreadableLooks: [LookLibrary.UnreadableLook] {
         get { statusStateSlice.unreadableLooks }
@@ -1192,53 +900,9 @@ final class EditorModel {
         get { statusStateSlice.saveError }
         set { statusStateSlice.saveError = newValue }
     }
-    var batch: BatchExportModel? {
-        get { exportState.batch }
-        set { exportState.batch = newValue }
-    }
-    var batchSelection: BatchSelectionSession<String> {
-        get { exportState.batchSelection }
-        set { exportState.batchSelection = newValue }
-    }
-    var batchSelectionPhotos: [String: MacCollectionPhoto] {
-        get { exportState.batchSelectionPhotos }
-        set { exportState.batchSelectionPhotos = newValue }
-    }
-    var collectionExportPreparing: Bool {
-        get { exportState.collectionExportPreparing }
-        set { exportState.collectionExportPreparing = newValue }
-    }
-    var collectionExportReview: MacCollectionExportReview? {
-        get { exportState.collectionExportReview }
-        set { exportState.collectionExportReview = newValue }
-    }
-    var collectionExportError: String? {
-        get { exportState.collectionExportError }
-        set { exportState.collectionExportError = newValue }
-    }
     @ObservationIgnored var collectionExportGeneration = UUID()
     let collectionExportQueue = DispatchQueue(label: "rawlab.collection.prepare", qos: .userInitiated)
     @ObservationIgnored var prepareCollectionExportOperation: (MacCollectionExportPreparation) throws -> MacCollectionExportReview = { try $0.prepare() }
-    var collectionError: String? {
-        get { exportState.collectionError }
-        set { exportState.collectionError = newValue }
-    }
-    var exportLongEdge: Int? {
-        get { exportState.exportLongEdge }
-        set { exportState.exportLongEdge = newValue }
-    }
-    var exportOutputSharpening: OutputSharpening {
-        get { exportState.exportOutputSharpening }
-        set { exportState.exportOutputSharpening = newValue }
-    }
-    var exportTiffCompression: TiffCompression {
-        get { exportState.exportTiffCompression }
-        set { exportState.exportTiffCompression = newValue }
-    }
-    var exportColorSpace: ExportColorSpace {
-        get { exportState.exportColorSpace }
-        set { exportState.exportColorSpace = newValue }
-    }
     let queue = DispatchQueue(label: "rawlab.render", qos: .userInitiated)
     let debounceQueue = DispatchQueue(label: "rawlab.render.debounce", qos: .userInitiated)
     @ObservationIgnored var scheduler = RenderScheduler<RenderWork>()
@@ -1281,13 +945,13 @@ final class EditorModel {
         }
     }
     // 仅在渲染队列访问：记录由 EditorModel 自行创建的默认引擎，避免外部/测试注入的自定义配置引擎被静默替换。
-    @ObservationIgnored private var managedEngineID: ObjectIdentifier?
+    @ObservationIgnored var managedEngineID: ObjectIdentifier?
     @ObservationIgnored private let engineConfigLock = NSLock()
     @ObservationIgnored private var _desiredEngineGPUMode: sony2fuji_gpu_mode = MacGPUModePreference.current().coreMode
     var desiredEngineGPUMode: sony2fuji_gpu_mode {
         engineConfigLock.withLock { _desiredEngineGPUMode }
     }
-    private func setDesiredEngineGPUMode(_ mode: sony2fuji_gpu_mode) {
+    func setDesiredEngineGPUMode(_ mode: sony2fuji_gpu_mode) {
         engineConfigLock.withLock { _desiredEngineGPUMode = mode }
     }
     // 与请求调度器一样，仅主线程访问。
@@ -1375,12 +1039,11 @@ final class EditorModel {
     @ObservationIgnored var activeMaskBrushOtherPointsCount = 0
     @ObservationIgnored var activeSpotHealStrokeID: String?
     @ObservationIgnored var activeSpotHealStrokeRawPoints: [SpotHealPoint] = []
-    private let sharpenMaskQueue = DispatchQueue(label: "rawlab.sharpen-mask-preview", qos: .userInteractive)
-    @ObservationIgnored private var sharpenMaskRequestEpoch: UInt64 = 0
-    @ObservationIgnored private var cachedMaskSourceFrameID: ObjectIdentifier?
-    @ObservationIgnored private var cachedMaskSourceSize: (width: Int, height: Int) = (0, 0)
-    @ObservationIgnored private var cachedMaskSourceData: Data?
-    var sharpenMaskCacheBytes: Int { cachedMaskSourceData?.count ?? 0 }
+    let sharpenMaskQueue = DispatchQueue(label: "rawlab.sharpen-mask-preview", qos: .userInteractive)
+    @ObservationIgnored var sharpenMaskRequestEpoch: UInt64 = 0
+    @ObservationIgnored var cachedMaskSourceFrameID: ObjectIdentifier?
+    @ObservationIgnored var cachedMaskSourceSize: (width: Int, height: Int) = (0, 0)
+    @ObservationIgnored var cachedMaskSourceData: Data?
     @ObservationIgnored private var memoryPressureSource: DispatchSourceMemoryPressure?
     var adjustmentSheetInCollection: Bool {
         get { documentState.adjustmentSheetInCollection }
@@ -1581,414 +1244,5 @@ final class EditorModel {
         externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel()
         referenceRenderGeneration = UUID()
         viewportTileEngine.reset(forNewSource: true)
-    }
-}
-
-extension EditorModel {
-    var detailTiles: [PhotoDetailOverlay] {
-        get { canvasState.detailTiles }
-        set { canvasState.detailTiles = newValue }
-    }
-    var detailLoading: Bool {
-        get { canvasState.detailLoading }
-        set { canvasState.detailLoading = newValue }
-    }
-    var detailScale: CGFloat {
-        get { canvasState.detailScale }
-        set { canvasState.detailScale = newValue }
-    }
-    var detailTileCacheBytes: Int { viewportTileEngine.cachedBytes }
-    var detailTileCacheCount: Int { viewportTileEngine.cachedTileCount }
-
-    func reclaimPreviewCaches() {
-        clearOpeningPreview()
-        clearReferenceView(evictCache: true)
-        exactPreviewCache.useScope(nil)
-        completedEditPreview = nil
-        InspectionSamplerCache.shared.clear()
-        InspectionOverlayRenderer.shared.clear()
-        clearSharpenMaskPreviewCache()
-        AnalogBridge.trimMemory()
-        clearMaskOverlayCache()
-        clearMasterRecipePreviews()
-        clearDetailTiles(evictCache: true)
-        clearFocusPointCache()
-        queue.async { [weak self] in
-            if let self {
-                self.originalCache = nil
-                self.geometryReferenceCache = nil
-                self.engine?.releaseSurfaceCaches()
-                self.engine = nil
-                self.managedEngineID = nil
-            }
-            HDRSourceCache.shared.clear()
-        }
-    }
-
-    /// 仅在 `queue` 上调用：获取当前渲染引擎；由编辑器自行创建的默认引擎会在模型目录变化或原片同路径替换时重建，
-    /// 外部或测试显式注入的自定义配置引擎则保留原配置（同路径替换时仅重置其底层会话）。
-    func ensureEngine(forceRecreate: Bool = false) throws -> RenderEngine {
-        let desiredMode = desiredEngineGPUMode
-        if let existing = engine {
-            if managedEngineID != ObjectIdentifier(existing) {
-                if forceRecreate {
-                    try existing.recreateSession()
-                }
-                return existing
-            }
-            if !forceRecreate
-                && existing.currentAIModelDirectory == RenderEngine.resolvedAIModelDirectory
-                && existing.currentGPUMode == desiredMode {
-                return existing
-            }
-        }
-        let created = try RenderEngine(gpuMode: desiredMode)
-        engine = created
-        managedEngineID = ObjectIdentifier(created)
-        return created
-    }
-
-    static func directoryByteCount(at directory: URL) -> Int64 {
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
-        guard let enumerator = FileManager.default.enumerator(
-            at: directory,
-            includingPropertiesForKeys: Array(keys),
-            options: [.skipsHiddenFiles]
-        ) else {
-            return 0
-        }
-        var total: Int64 = 0
-        for case let fileURL as URL in enumerator {
-            guard let values = try? fileURL.resourceValues(forKeys: keys),
-                  values.isRegularFile == true else { continue }
-            total += Int64(values.fileSize ?? 0)
-        }
-        return total
-    }
-
-    nonisolated static func editedThumbnailCacheBytesOnDisk(at directory: URL) -> Int64 {
-        MacEditedPreviewCacheStore.sizeBytes(at: directory)
-    }
-
-    nonisolated static func purgeEditedThumbnailCacheDiskFiles(at directory: URL) {
-        MacEditedPreviewCacheStore.clearDiskCache(at: directory)
-    }
-
-    static func clearEditedThumbnailCacheFiles(at directory: URL) {
-        purgeEditedThumbnailCacheDiskFiles(at: directory)
-        PhotoThumbnails.shared.clearEditedThumbnails()
-        NotificationCenter.default.post(
-            name: didClearEditedThumbnailCacheNotification,
-            object: directory,
-            userInfo: [MacEditedPreviewCacheStore.didClearDiskAlreadyUserInfoKey: true]
-        )
-    }
-
-    static func clearEditedThumbnailCacheFilesAsync(at directory: URL) async {
-        await Task.detached(priority: .utility) {
-            purgeEditedThumbnailCacheDiskFiles(at: directory)
-        }.value
-        await MainActor.run {
-            PhotoThumbnails.shared.clearEditedThumbnails()
-            NotificationCenter.default.post(
-                name: didClearEditedThumbnailCacheNotification,
-                object: directory,
-                userInfo: [MacEditedPreviewCacheStore.didClearDiskAlreadyUserInfoKey: true]
-            )
-        }
-    }
-
-    func editedThumbnailCacheBytes() -> Int64 {
-        Self.editedThumbnailCacheBytesOnDisk(at: editedThumbnailCacheDirectory)
-    }
-
-    func clearEditedThumbnailCache() {
-        completedEditPreview = nil
-        Self.clearEditedThumbnailCacheFiles(at: editedThumbnailCacheDirectory)
-    }
-
-    func clearEditedThumbnailCacheAsync() async {
-        completedEditPreview = nil
-        await Self.clearEditedThumbnailCacheFilesAsync(at: editedThumbnailCacheDirectory)
-    }
-
-    func invalidateManagedEngine() {
-        if let existing = engine, managedEngineID == ObjectIdentifier(existing) {
-            engine = nil
-            managedEngineID = nil
-        }
-    }
-
-    func clearSharpenMaskPreviewCache() {
-        sharpenMaskRequestEpoch &+= 1
-        sharpenMaskPreviewActive = false
-        sharpenMaskOverlay = nil
-        cachedMaskSourceFrameID = nil
-        cachedMaskSourceSize = (0, 0)
-        cachedMaskSourceData = nil
-    }
-
-    func setSharpenMaskPreview(_ active: Bool) {
-        guard active != sharpenMaskPreviewActive else {
-            if active { refreshSharpenMaskPreviewIfNeeded() }
-            return
-        }
-        sharpenMaskPreviewActive = active
-        if active {
-            refreshSharpenMaskPreviewIfNeeded()
-        } else {
-            sharpenMaskRequestEpoch &+= 1
-            sharpenMaskOverlay = nil
-        }
-    }
-
-    func refreshSharpenMaskPreviewIfNeeded() {
-        guard sharpenMaskPreviewActive, let frame = result, !settings.isHDREditing, geometryDraft == nil else {
-            sharpenMaskOverlay = nil
-            return
-        }
-        let source = sourceRevision
-        let radius = settings.sharpenV2Settings.radius
-        let masking = settings.sharpenV2Settings.masking
-        let cgImage = frame.image
-        let frameID = ObjectIdentifier(cgImage)
-        sharpenMaskRequestEpoch &+= 1
-        let epoch = sharpenMaskRequestEpoch
-        let cached = (cachedMaskSourceFrameID == frameID) ? cachedMaskSourceData : nil
-        let cachedSize = cachedMaskSourceSize
-        sharpenMaskQueue.async { [weak self] in
-            let prepared: (width: Int, height: Int, data: Data)? = if let cached, cachedSize.width > 0, cachedSize.height > 0 {
-                (cachedSize.width, cachedSize.height, cached)
-            } else {
-                RenderEngine.extractRGBA8Preview(from: cgImage)
-            }
-            guard let prepared,
-                  let maskImage = RenderEngine.renderSharpenMaskPreview(fromRGBA8: prepared.data,
-                      width: prepared.width, height: prepared.height, radius: radius, masking: masking) else {
-                return
-            }
-            DispatchQueue.main.async {
-                guard let self, self.sourceRevision == source, self.sharpenMaskRequestEpoch == epoch,
-                      self.sharpenMaskPreviewActive else { return }
-                self.cachedMaskSourceFrameID = frameID
-                self.cachedMaskSourceSize = (prepared.width, prepared.height)
-                self.cachedMaskSourceData = prepared.data
-                self.sharpenMaskOverlay = maskImage
-            }
-        }
-    }
-}
-
-extension EditorModel {
-    func downloadAIModel() {
-        aiModelManager.startDownload()
-    }
-
-    func cancelAIModelDownload() {
-        aiModelManager.cancelDownload()
-    }
-
-    var canRemoveDownloadedAIModel: Bool {
-        _ = statusStateSlice.aiModelAccessRevision
-        return !aiState.isRunning
-            && !aiModelAccessTracker.hasActiveReaders
-            && !busy
-            && !exporting
-            && !importing
-            && !autoExposing
-            && !matchingProcessing
-            && !wbProbeSampling
-            && !maskRangeEyedropperSampling
-            && !hslTargetInteraction.isWaiting
-            && !curveTargetInteraction.isWaiting
-            && !collectionExportPreparing
-            && !previewThumbnailAIRunning
-            && batch?.running != true
-            && batch?.previewing != true
-            && batch?.validating != true
-    }
-
-    func removeDownloadedAIModel() {
-        guard canRemoveDownloadedAIModel else { return }
-        aiModelManager.removeDownloadedModel()
-    }
-
-    private static func installedAIModelDirectory(for state: AIModelPackageState) -> URL? {
-        if case .installed(let source, _, _) = state { return source.url }
-        return nil
-    }
-
-    private func handleAIModelAvailabilityChanged(installed: Bool) {
-        queue.async { [weak self] in
-            self?.invalidateManagedEngine()
-        }
-        // 通知缩略图协调器重刷可见瓦片，确保下载/替换/移除模型后侧栏与网格即时更新。
-        NotificationCenter.default.post(name: RenderEngine.aiModelAvailabilityDidChangeNotification, object: nil)
-        if installed {
-            if settings.activeAIDenoise && file != nil && (aiRequiresExplicitRetry || aiState != .ready) && !aiState.isRunning {
-                requestAIDenoise()
-            }
-            batch?.revalidateAfterAIModelInstall()
-        } else {
-            let hadActiveAI = settings.activeAIDenoise || aiManuallyRequested || aiState != .idle || aiIdentity != nil
-            resetAITask()
-            if hadActiveAI && settings.activeAIDenoise {
-                // 保留已保存的 AI 开关，但移除模型后失效旧的就绪状态与导出可用态，防止假就绪和重装后漏校验。
-                previewOutdated = true
-                invalidateScheduledRenders()
-                refreshBusy()
-            }
-        }
-    }
-
-    func handleAIFailure(_ failure: Error) {
-        guard settings.activeAIDenoise else { return }
-        if case RenderError.aiNotReady = failure {
-            aiResultUnavailable()
-        } else if case RenderError.aiFailed(let message) = failure {
-            DiagnosticCenter.recordBreadcrumb(level: .error, category: "ai", stage: "aiDenoiseFailed", message: message)
-            aiRequiresExplicitRetry = true
-            aiState = .failed(message)
-        } else { return }
-        previewOutdated = true
-        invalidateScheduledRenders()
-        refreshBusy()
-    }
-
-    func aiResultUnavailable() {
-        // 已发布结果被删掉或淘汰后需重新准备；失败/取消则等待用户明确重试。
-        if aiState == .ready { aiIdentity = nil; aiState = .idle }
-        synchronizeAI()
-    }
-
-    func resetAITask() {
-        aiGeneration = UUID()
-        aiDebounce?.cancel(); aiDebounce = nil
-        aiPreparation?.cancel(); aiPreparation = nil
-        aiIdentity = nil; aiManuallyRequested = false; aiState = .idle
-        aiRequiresExplicitRetry = false
-    }
-
-    func setAIEnabled(_ enabled: Bool) {
-        if enabled { requestAIDenoise() }
-        else {
-            let wasEnabled = settings.activeAIDenoise
-            resetAITask(); settings.activeAIDenoise = false
-            if !wasEnabled { schedule() }
-        }
-    }
-
-    func setAIDenoiseMode(_ mode: AIDenoiseMode) {
-        guard settings.aiDenoiseMode != mode else { return }
-        settings.aiDenoiseMode = mode
-        if settings.activeAIDenoise || aiManuallyRequested {
-            aiRequiresExplicitRetry = false
-            scheduler.invalidatePending()
-            previewOutdated = true
-            refreshBusy()
-            synchronizeAI(delay: 0)
-        }
-    }
-
-    func cancelAIDenoise() {
-        aiGeneration = UUID()
-        aiDebounce?.cancel(); aiDebounce = nil
-        aiPreparation?.cancel(); aiPreparation = nil
-        aiManuallyRequested = false; aiState = .cancelled
-        // 已保存的 AI 外观不静默关闭；取消重建后，导出继续报告结果未就绪。
-        resumeOrdinaryPreviewAfterAI()
-    }
-
-    private func resumeOrdinaryPreviewAfterAI() {
-        guard !settings.activeAIDenoise else { return }
-        // 首次准备尚未改变外观；重绘当前普通参数，同时保留失败或取消提示。
-        aiIdentity = nil
-        schedule()
-    }
-
-    func requestAIDenoise() {
-        aiManuallyRequested = !settings.activeAIDenoise
-        aiRequiresExplicitRetry = false
-        aiIdentity = nil
-        // 旧预览不能在重试或取消后覆盖新的 AI 状态。
-        invalidateScheduledRenders()
-        previewOutdated = true
-        refreshBusy()
-        synchronizeAI(delay: 0)
-    }
-
-    func synchronizeAI(delay: Double = 0.6) {
-        guard settings.activeAIDenoise || aiManuallyRequested else {
-            if aiIdentity != nil || aiPreparation != nil || aiDebounce != nil { resetAITask() }
-            return
-        }
-        guard !aiRequiresExplicitRetry, let file else { return }
-        if !settings.isHDREditing && RenderEngine.isX3fInput(file) && settings.x3fMode == .normal {
-            resetAITask()
-            aiState = .failed(L10n.text("此 X3F 显影模式不支持 AI 降噪。"))
-            return
-        }
-        do {
-            let snapshot = geometryPreviewSettings
-            let identity = try AIWorkIdentity(file, settings: snapshot)
-            guard identity != aiIdentity else { return }
-            aiGeneration = UUID()
-            aiDebounce?.cancel(); aiPreparation?.cancel(); aiPreparation = nil
-            aiIdentity = identity
-            aiState = .running(1, 0, 0)
-            let generation = aiGeneration, operation = prepareAIOperation
-            let progress = AIPreparation { [weak self] phase, done, total in
-                DispatchQueue.main.async {
-                    guard let self, self.aiGeneration == generation else { return }
-                    self.aiState = .running(phase, done, total)
-                }
-            }
-            aiPreparation = progress
-            let start = DispatchWorkItem { [weak self] in
-                guard let self, self.aiGeneration == generation else { return }
-                self.aiDebounce = nil
-                let readerLease = self.aiModelAccessTracker.beginReader()
-                Self.aiQueue.async { [weak self] in
-                    defer { readerLease.end() }
-                    let outcome = Result {
-                        guard !progress.isCancelled else { throw RenderError.aiCancelled }
-                        try operation(file, snapshot, progress)
-                    }
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.aiGeneration == generation else { return }
-                        self.aiPreparation = nil
-                        guard self.file == file,
-                              (try? AIWorkIdentity(file, settings: self.geometryPreviewSettings)) == identity else {
-                            self.aiManuallyRequested = false
-                            self.aiState = .failed(L10n.text("照片或白平衡已变化，请重新准备 AI 降噪。"))
-                            self.resumeOrdinaryPreviewAfterAI()
-                            return
-                        }
-                        self.aiManuallyRequested = false
-                        switch outcome {
-                        case .success:
-                            self.aiState = .ready
-                            if !self.settings.activeAIDenoise { self.settings.activeAIDenoise = true }
-                            self.schedule()
-                        case .failure(let failure):
-                            self.aiState = progress.isCancelled ? .cancelled : .failed(failure.localizedDescription)
-                            if !progress.isCancelled, case RenderError.aiFailed = failure {
-                                self.aiRequiresExplicitRetry = true
-                            }
-                            self.resumeOrdinaryPreviewAfterAI()
-                        }
-                    }
-                }
-            }
-            aiDebounce = start
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: start)
-        } catch {
-            aiGeneration = UUID()
-            aiDebounce?.cancel(); aiDebounce = nil
-            aiPreparation?.cancel(); aiPreparation = nil
-            aiManuallyRequested = false
-            aiState = .failed(error.localizedDescription)
-            resumeOrdinaryPreviewAfterAI()
-        }
     }
 }

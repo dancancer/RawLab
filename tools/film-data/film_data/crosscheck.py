@@ -19,20 +19,42 @@ import numpy as np
 # 提示阈值（计划第 5 节）：超过就要人工看
 DENSITY_THRESHOLD = 0.05
 LOG_SENSITIVITY_THRESHOLD = 0.1
-THRESHOLD = {"density": DENSITY_THRESHOLD, "spectral_density": DENSITY_THRESHOLD, "log_sensitivity": LOG_SENSITIVITY_THRESHOLD}
+RESPONSE_THRESHOLD = 5.0
+THRESHOLD = {
+    "density": DENSITY_THRESHOLD,
+    "spectral_density": DENSITY_THRESHOLD,
+    "log_sensitivity": LOG_SENSITIVITY_THRESHOLD,
+    "response": RESPONSE_THRESHOLD,
+}
 
 # 我们的材料 ID → 上游文件
 FILM_LAB_PROFILES = {
+    "kodak-portra-160": "profiles/kodak_portra_160.json",
     "kodak-portra-400": "profiles/kodak_portra_400.json",
+    "kodak-portra-800": "profiles/kodak_portra_800.json",
+    "kodak-gold-200": "profiles/kodak_gold_200.json",
+    "kodak-ektar-100": "profiles/kodak_ektar_100.json",
+    "kodak-ektachrome-e100": "profiles/kodak_ektachrome_e100.json",
+    "fujifilm-velvia-100": "profiles/fuji_velvia_100.json",
+    "fujifilm-provia-100f": "profiles/fuji_provia_100f.json",
+    "kodak-vision-premier-2393": "profiles/kodak_2393.json",
     "kodak-endura-premier": "profiles/kodak_endura_premier.json",
 }
 FILM_LAB_CHARTS = {
     "characteristic_curve": "characteristic",
     "spectral_sensitivity": "spectral_sensitivity",
     "spectral_dye_density": "spectral_dye_density",
+    "mtf": "modulation_transfer",
 }
 SFL_FILES = {
+    "kodak-portra-160": "src/spectral_film_lut/data/negative_film/kodak_portra_160.py",
     "kodak-portra-400": "src/spectral_film_lut/data/negative_film/kodak_portra_400.py",
+    "kodak-portra-800": "src/spectral_film_lut/data/negative_film/kodak_portra_800.py",
+    "kodak-gold-200": "src/spectral_film_lut/data/negative_film/kodak_gold_200.py",
+    "kodak-ektar-100": "src/spectral_film_lut/data/negative_film/kodak_ektar_100.py",
+    "kodak-tri-x-400": "src/spectral_film_lut/data/bw_negative_film/kodak_trix_400.py",
+    "fujifilm-provia-100f": "src/spectral_film_lut/data/reversal_film/fuji_provia_100f.py",
+    "kodak-vision-premier-2393": "src/spectral_film_lut/data/print_film/kodak_2393.py",
     "kodak-endura-premier": "src/spectral_film_lut/data/print_film/kodak_endura_premier.py",
 }
 # spectral_film_lut 的三通道列表按红、绿、蓝（青、品、黄）排列
@@ -96,7 +118,10 @@ def load_film_lab(clone: Path, material_id: str, revision: str = "unknown") -> U
     curves = {}
     for kind, key in FILM_LAB_CHARTS.items():
         for label, data in profile.get("charts", {}).get(key, {}).get("curves", {}).items():
-            curves[(kind, label)] = (np.asarray(data["x"], float), np.asarray(data["y"], float))
+            ys = np.asarray(data["y"], float)
+            if kind == "mtf" and ys.size and ys.max() <= 5.0:
+                ys = ys * 100.0
+            curves[(kind, label)] = (np.asarray(data["x"], float), ys)
     return Upstream("alcedo-film-lab", revision, f"{rel}: {profile.get('source_document', '?')}", curves)
 
 
@@ -127,8 +152,12 @@ def load_spectral_film_lut(clone: Path, material_id: str, revision: str = "unkno
     kw = _film_data_keywords(clone / rel)
     curves = {}
     for kind, (key, labels) in SFL_RGB.items():
-        for label, points in zip(labels, kw.get(key) or []):
-            curves[(kind, label)] = _xy(points)
+        entries = kw.get(key) or []
+        if kind == "spectral_sensitivity" and len(entries) == 1 and isinstance(entries[0], dict):
+            curves[(kind, "d_1_0_above_fog")] = _xy(entries[0])
+        else:
+            for label, points in zip(labels, entries):
+                curves[(kind, label)] = _xy(points)
     for label, key in SFL_SINGLE.items():
         if kw.get(key):
             curves[("spectral_dye_density", label)] = _xy(kw[key])
@@ -186,7 +215,18 @@ def run_crosscheck(data_dir: Path, film_lab: Path, sfl: Path, out_dir: Path) -> 
                 x = curve["x_start"] + curve["x_step"] * np.arange(len(curve["values"]))
                 y = np.asarray(curve["values"], float)
                 for up in sources:
+                    if up.name == "alcedo-film-lab" and chart["chart_id"].endswith(("-ei1600", "-ei3200")):
+                        unmatched.append({
+                            "material_id": mid,
+                            "chart_id": chart["chart_id"],
+                            "label": curve["label"],
+                            "upstream": up.name,
+                            "reason": "push-process characteristic curve; upstream profile records normal process only",
+                        })
+                        continue
                     key = (chart["kind"], curve["label"])
+                    if key == ("mtf", "visual") and key not in up.curves and ("mtf", "all_layers") in up.curves:
+                        key = ("mtf", "all_layers")
                     where = {"material_id": mid, "chart_id": chart["chart_id"], "label": curve["label"], "upstream": up.name}
                     # 没比上的曲线也要留记录，免得报告看起来比实际核对得多
                     if key not in up.curves:
@@ -230,7 +270,7 @@ def render_markdown(report: dict) -> str:
         "# 数字化结果与上游的核对（只作参考，不进仓库）",
         "",
         "差值 = 我们 − 上游，在两条曲线重叠的横轴区间、我们的网格点上比较；上游曲线按线性插值取值。",
-        f"提示阈值：密度 {DENSITY_THRESHOLD}，对数感光度 {LOG_SENSITIVITY_THRESHOLD}。",
+        f"提示阈值：密度 {DENSITY_THRESHOLD}，对数感光度 {LOG_SENSITIVITY_THRESHOLD}，MTF 响应 {RESPONSE_THRESHOLD}%。",
         "",
         "## 上游版本",
         "",

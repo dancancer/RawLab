@@ -35,6 +35,9 @@ LABEL_NEAR_FRACTION = 0.35
 # 至少两个观测的文字对上，轴的平移和缩放才都被印出的数字确认
 LABEL_MIN_MATCHED = 2
 NUMBER_RE = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)")
+PIECEWISE_AFFINE_CAP_FACTOR = 3.0
+SMALL_RECT_MIN_SIDE_PT = 20.0
+TICK_DEDUP_PT = 0.1
 
 
 class CalibrationError(RuntimeError):
@@ -54,7 +57,10 @@ def axis_tolerance(axis: str, quantity: str) -> float:
     return DEFAULT_TOLERANCE
 
 
-AXIS_KEYS = {"quantity", "unit", "scale", "range", "tick_step", "ticks", "label_check"}
+AXIS_KEYS = {
+    "quantity", "unit", "scale", "range", "tick_step", "ticks",
+    "label_check", "edge_ticks", "piecewise", "tick_side",
+}
 
 
 @dataclass
@@ -67,6 +73,11 @@ class AxisSpec:
     ticks: list[float] | None = None
     # 不为 None 时不核对刻度文字，值是原因（例如手册把文字转成了轮廓，没有文本层）
     label_check_off_reason: str | None = None
+    # 已知的出版物印刷错字（例如把 2.0 印成 20），只放行指定刻度与指定印字，其余刻度照常严格检查
+    label_check_ignore: list[dict] = field(default_factory=list)
+    edge_ticks: tuple[bool, bool] = (True, True)
+    piecewise: bool = False
+    tick_side: str = "both"  # "both", "lo", "hi"
 
     @classmethod
     def from_json(cls, data: dict) -> "AxisSpec":
@@ -83,20 +94,67 @@ class AxisSpec:
             raise ValueError("axis needs 'tick_step' or 'ticks'")
         if scale == "log" and ticks is None:
             raise ValueError("a log axis needs an explicit 'ticks' list")
+        edge_ticks_raw = data.get("edge_ticks", [True, True])
+        if not (
+            isinstance(edge_ticks_raw, (list, tuple))
+            and len(edge_ticks_raw) == 2
+            and all(isinstance(v, bool) for v in edge_ticks_raw)
+        ):
+            raise ValueError("edge_ticks must be a 2-element list of booleans [lo, hi]")
+        edge_ticks = (edge_ticks_raw[0], edge_ticks_raw[1])
+        piecewise = data.get("piecewise", False)
+        if not isinstance(piecewise, bool):
+            raise ValueError("piecewise must be a boolean")
+        tick_side = data.get("tick_side", "both")
+        if tick_side not in ("both", "lo", "hi"):
+            raise ValueError("tick_side must be 'both', 'lo', or 'hi'")
         off_reason = None
+        ignore_rules: list[dict] = []
         if "label_check" in data:
             check = data["label_check"]
-            ok = (
+            if (
                 isinstance(check, dict)
                 and set(check) == {"enabled", "reason"}
                 and check["enabled"] is False
                 and isinstance(check["reason"], str)
                 and check["reason"].strip()
-            )
-            if not ok:
-                raise ValueError('label_check can only turn the printed-label check off: {"enabled": false, "reason": "..."}')
-            off_reason = check["reason"].strip()
-        lo, hi = data["range"]
+            ):
+                off_reason = check["reason"].strip()
+            elif (
+                isinstance(check, dict)
+                and set(check) == {"ignore"}
+                and isinstance(check["ignore"], list)
+                and check["ignore"]
+            ):
+                for item in check["ignore"]:
+                    ok_item = (
+                        isinstance(item, dict)
+                        and set(item) == {"value", "printed", "reason"}
+                        and isinstance(item["value"], (int, float))
+                        and not isinstance(item["value"], bool)
+                        and isinstance(item["printed"], str)
+                        and item["printed"].strip()
+                        and isinstance(item["reason"], str)
+                        and item["reason"].strip()
+                    )
+                    if not ok_item:
+                        raise ValueError(
+                            'label_check.ignore entries need {"value": number, "printed": "...", "reason": "..."}'
+                        )
+                    ignore_rules.append(
+                        {"value": float(item["value"]), "printed": item["printed"].strip(), "reason": item["reason"].strip()}
+                    )
+            else:
+                raise ValueError(
+                    'label_check can only turn the printed-label check off: {"enabled": false, "reason": "..."} '
+                    'or ignore documented misprints: {"ignore": [{"value": ..., "printed": "...", "reason": "..."}]}'
+                )
+        if "range" in data:
+            lo, hi = data["range"]
+        elif edge_ticks == (False, False) and ticks is not None:
+            lo, hi = ticks[0], ticks[-1]
+        else:
+            raise ValueError("axis needs 'range' unless edge_ticks is [false, false] with explicit 'ticks'")
         return cls(
             quantity=data["quantity"],
             unit=data["unit"],
@@ -105,6 +163,10 @@ class AxisSpec:
             tick_step=None if step is None else float(step),
             ticks=None if ticks is None else [float(t) for t in ticks],
             label_check_off_reason=off_reason,
+            label_check_ignore=ignore_rules,
+            edge_ticks=edge_ticks,
+            piecewise=piecewise,
+            tick_side=tick_side,
         )
 
     def to_fit_space(self, value: float) -> float:
@@ -132,6 +194,9 @@ class AxisMap:
     scale: str
     # 刻度文字核对的结果：{"matched": n, "observations": m} 或 {"skipped": 原因}
     label_check: dict = field(default_factory=dict)
+    knots_pos: list[float] | None = None
+    knots_val: list[float] | None = None
+    affine_max_residual: float | None = None
 
     @property
     def max_residual(self) -> float:
@@ -139,10 +204,16 @@ class AxisMap:
 
     def to_value(self, pos: np.ndarray) -> np.ndarray:
         """PDF point → axis value in fit space."""
-        return self.slope * np.asarray(pos, dtype=float) + self.intercept
+        arr = np.asarray(pos, dtype=float)
+        if self.knots_pos is not None and self.knots_val is not None:
+            return np.interp(arr, self.knots_pos, self.knots_val)
+        return self.slope * arr + self.intercept
 
     def to_position(self, value: np.ndarray) -> np.ndarray:
-        return (np.asarray(value, dtype=float) - self.intercept) / self.slope
+        arr = np.asarray(value, dtype=float)
+        if self.knots_pos is not None and self.knots_val is not None:
+            return np.interp(arr, self.knots_val, self.knots_pos)
+        return (arr - self.intercept) / self.slope
 
 
 @dataclass
@@ -167,12 +238,16 @@ def straight_segments(paths: list[VectorPath]) -> list[tuple[float, float, float
     """Segments of stroked paths made only of axis-aligned lines (frames, ticks, grid lines).
 
     A curve path can contain a horizontal or vertical piece; it is skipped as a whole so that the
-    piece is never taken for a tick.
+    piece is never taken for a tick. Tiny closed rectangles (cover-up masks) are also ignored.
     """
     out = []
     for path in paths:
         if not path.stroke or not is_structural(path):
             continue
+        if len(path.segments) == 4:
+            bx0, by0, bx1, by1 = path.bbox()
+            if min(bx1 - bx0, by1 - by0) < SMALL_RECT_MIN_SIDE_PT:
+                continue
         for seg in path.segments:
             (x0, y0), (x1, y1) = seg.points
             out.append((float(x0), float(y0), float(x1), float(y1)))
@@ -220,20 +295,39 @@ def find_frame(segments, approx_frame, snap: float = FRAME_SNAP_PT) -> Frame:
     return frame
 
 
-def find_ticks(segments, frame: Frame) -> tuple[list[float], list[float]]:
+def _touches_side(ends: tuple[float, float], lo: float, hi: float, side: str) -> bool:
+    if side == "lo":
+        return any(abs(e - lo) < TOUCH_PT for e in ends)
+    if side == "hi":
+        return any(abs(e - hi) < TOUCH_PT for e in ends)
+    return any(abs(e - lo) < TOUCH_PT or abs(e - hi) < TOUCH_PT for e in ends)
+
+
+def _dedup_ticks(values: list[float], tol: float = TICK_DEDUP_PT) -> list[float]:
+    if not values:
+        return []
+    ordered = sorted(values)
+    clusters: list[list[float]] = [[ordered[0]]]
+    for v in ordered[1:]:
+        if v - clusters[-1][-1] <= tol:
+            clusters[-1].append(v)
+        else:
+            clusters.append([v])
+    return [round(float(np.median(c)), 4) for c in clusters]
+
+
+def find_ticks(segments, frame: Frame, x_side: str = "both", y_side: str = "both") -> tuple[list[float], list[float]]:
     """Tick marks and grid lines: segments perpendicular to an axis that touch a frame edge."""
     xs, ys = [], []
     for x0, y0, x1, y1 in segments:
         if abs(x0 - x1) < AXIS_ALIGNED_EPS and frame.x0 + TOUCH_PT < x0 < frame.x1 - TOUCH_PT:
-            ends = (y0, y1)
-            if any(abs(e - frame.y0) < TOUCH_PT or abs(e - frame.y1) < TOUCH_PT for e in ends):
+            if _touches_side((y0, y1), frame.y0, frame.y1, x_side):
                 xs.append(round((x0 + x1) / 2, 4))
         if abs(y0 - y1) < AXIS_ALIGNED_EPS and frame.y0 + TOUCH_PT < y0 < frame.y1 - TOUCH_PT:
-            ends = (x0, x1)
-            if any(abs(e - frame.x0) < TOUCH_PT or abs(e - frame.x1) < TOUCH_PT for e in ends):
+            if _touches_side((x0, x1), frame.x0, frame.x1, y_side):
                 ys.append(round((y0 + y1) / 2, 4))
-    # 同一位置画了两次（例如上下两边都有刻度）只算一个观测
-    return sorted(set(xs)), sorted(set(ys))
+    # 同一位置画了两次（可能差 0.001–0.05 pt）只算一个观测
+    return _dedup_ticks(xs), _dedup_ticks(ys)
 
 
 def fit_axis(axis: AxisSpec, edge_lo: float, edge_hi: float, tick_positions: list[float], name: str) -> AxisMap:
@@ -244,19 +338,63 @@ def fit_axis(axis: AxisSpec, edge_lo: float, edge_hi: float, tick_positions: lis
         raise CalibrationError(str(exc)) from exc
     if not tick_positions:
         raise CalibrationError(f"{name} axis: no tick marks or grid lines inside the frame")
-    lo_val, hi_val = axis.to_fit_space(axis.range[0]), axis.to_fit_space(axis.range[1])
     labels_available = axis.label_values()
-    # 先用坐标框两端粗略换算，再把每个刻度归到最近的标注值
-    rough_slope = (hi_val - lo_val) / (edge_hi - edge_lo)
-    positions = [edge_lo, edge_hi] + list(tick_positions)
-    labels = [lo_val, hi_val]
-    for pos in tick_positions:
-        rough = lo_val + (pos - edge_lo) * rough_slope
-        labels.append(float(labels_available[np.argmin(np.abs(labels_available - rough))]))
-    pos_arr = np.array(positions)
-    lab_arr = np.array(labels)
+    if axis.edge_ticks == (False, False):
+        if axis.ticks is None:
+            raise CalibrationError(f"{name} axis: edge_ticks=[false, false] requires explicit 'ticks'")
+        if len(tick_positions) != len(labels_available):
+            raise CalibrationError(
+                f"{name} axis: found {len(tick_positions)} interior ticks ({tick_positions}), "
+                f"expected {len(labels_available)} for {axis.ticks}"
+            )
+        positions = list(tick_positions)
+        labels = [float(v) for v in labels_available]
+    else:
+        lo_val, hi_val = axis.to_fit_space(axis.range[0]), axis.to_fit_space(axis.range[1])
+        # 先用坐标框两端粗略换算，再把每个刻度归到最近的标注值
+        rough_slope = (hi_val - lo_val) / (edge_hi - edge_lo)
+        positions = []
+        labels = []
+        if axis.edge_ticks[0]:
+            positions.append(edge_lo)
+            labels.append(lo_val)
+        if axis.edge_ticks[1]:
+            positions.append(edge_hi)
+            labels.append(hi_val)
+        for pos in tick_positions:
+            rough = lo_val + (pos - edge_lo) * rough_slope
+            positions.append(pos)
+            labels.append(float(labels_available[np.argmin(np.abs(labels_available - rough))]))
+    pos_arr = np.array(positions, dtype=float)
+    lab_arr = np.array(labels, dtype=float)
     slope, intercept = np.polyfit(pos_arr, lab_arr, 1)
     residuals = np.abs(slope * pos_arr + intercept - lab_arr)
+    max_affine = float(residuals.max())
+    if axis.piecewise:
+        cap = PIECEWISE_AFFINE_CAP_FACTOR * tolerance
+        if max_affine > cap:
+            worst = int(np.argmax(residuals))
+            raise CalibrationError(
+                f"{name} axis: piecewise grid deviates by {max_affine:.4f} at {positions[worst]:.3f} pt "
+                f"from linear fit (cap {cap:.4f})"
+            )
+        order = np.argsort(pos_arr)
+        k_pos = pos_arr[order]
+        k_val = lab_arr[order]
+        if np.any(np.diff(k_pos) <= 0) or np.any(np.diff(k_val) <= 0):
+            raise CalibrationError(f"{name} axis: piecewise tick positions and values must be strictly increasing")
+        return AxisMap(
+            slope=float(slope),
+            intercept=float(intercept),
+            positions=[float(p) for p in positions],
+            labels=[float(v) for v in labels],
+            residuals=[0.0 for _ in positions],
+            tolerance=tolerance,
+            scale=axis.scale,
+            knots_pos=[float(p) for p in k_pos],
+            knots_val=[float(v) for v in k_val],
+            affine_max_residual=max_affine,
+        )
     axis_map = AxisMap(
         slope=float(slope),
         intercept=float(intercept),
@@ -281,7 +419,32 @@ def parse_number(text: str) -> float | None:
     return float(cleaned) if NUMBER_RE.fullmatch(cleaned) else None
 
 
-def check_tick_labels(axis_map: AxisMap, axis: AxisSpec, frame: Frame, texts: list[TextToken], name: str) -> dict:
+def _has_overbar(token: TextToken, segments: list[tuple[float, float, float, float]] | None) -> bool:
+    """Detect Kodak's historical negative bar notation (e.g., 1̄.0 for -1.0) drawn as a vector stroke above the digit."""
+    if not segments:
+        return False
+    for x0, y0, x1, y1 in segments:
+        if abs(y0 - y1) > 0.2:
+            continue
+        length = abs(x1 - x0)
+        if not (1.5 <= length <= 10.0):
+            continue
+        if not (0.0 < y0 - token.y1 <= 4.0):
+            continue
+        lo_x, hi_x = min(x0, x1), max(x0, x1)
+        if hi_x >= token.x0 - 1.5 and lo_x <= token.x1 + 1.5:
+            return True
+    return False
+
+
+def check_tick_labels(
+    axis_map: AxisMap,
+    axis: AxisSpec,
+    frame: Frame,
+    texts: list[TextToken],
+    name: str,
+    segments: list[tuple[float, float, float, float]] | None = None,
+) -> dict:
     """Compare the numbers printed next to the ticks with the labels the fit assigned to them."""
     if axis.label_check_off_reason is not None:
         return {"skipped": axis.label_check_off_reason}
@@ -313,7 +476,15 @@ def check_tick_labels(axis_map: AxisMap, axis: AxisSpec, frame: Frame, texts: li
         if not near:
             continue
         _, token, printed = min(near, key=lambda item: item[0])
+        if printed > 0 and _has_overbar(token, segments):
+            printed = -printed
         expected = 10.0**label if axis_map.scale == "log" else label
+        ignored = any(
+            abs(expected - rule["value"]) <= 1e-6 * max(1.0, abs(expected)) and token.text.strip() == rule["printed"]
+            for rule in axis.label_check_ignore
+        )
+        if ignored:
+            continue
         if abs(printed - expected) > 1e-6 * max(1.0, abs(expected)):
             raise CalibrationError(
                 f"{name} axis: the observation at {pos:.3f} pt is printed as {token.text!r} on the page, "
@@ -340,9 +511,9 @@ def calibrate(
 ) -> Calibration:
     segments = straight_segments(paths)
     frame = find_frame(segments, approx_frame)
-    tick_xs, tick_ys = find_ticks(segments, frame)
+    tick_xs, tick_ys = find_ticks(segments, frame, x_side=x_axis.tick_side, y_side=y_axis.tick_side)
     x = fit_axis(x_axis, frame.x0, frame.x1, tick_xs, "x")
     y = fit_axis(y_axis, frame.y0, frame.y1, tick_ys, "y")
-    x.label_check = check_tick_labels(x, x_axis, frame, texts, "x")
-    y.label_check = check_tick_labels(y, y_axis, frame, texts, "y")
+    x.label_check = check_tick_labels(x, x_axis, frame, texts, "x", segments=segments)
+    y.label_check = check_tick_labels(y, y_axis, frame, texts, "y", segments=segments)
     return Calibration(frame=frame, x=x, y=y)

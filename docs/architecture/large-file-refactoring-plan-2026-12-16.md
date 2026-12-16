@@ -67,7 +67,7 @@
 
 ## P1：超大体量、内部边界现成
 
-- [ ] **SQLite 持久化总仓（全库自有最大单文件）** — [edit_store_sqlite.cpp](../../lutools/src/core/edit_store_sqlite.cpp)（**6,290 行**｜30d: 16 次｜6m: 16 次）
+- [x] **SQLite 持久化总仓（全库自有最大单文件）** — [edit_store_sqlite.cpp](../../lutools/src/core/edit_store_sqlite.cpp)（**6,290 行**｜30d: 16 次｜6m: 16 次）
   - **建议拆分**：文件内已有 6 个清晰段落注释，可直接平切为独立编译单元：
     1. `edit_store_android_props.cpp`（`L34-L424`，Base64URL & ISO-8859-1 Java `.properties`）
     2. `edit_store_sqlite_raii.h/.cpp`（`L425-L657`，`SqliteStmt` 与 SQLite 辅助）
@@ -76,13 +76,13 @@
     5. `edit_store_sqlite.cpp`（`L3529-L5809`，`EditStoreSqlite` 核心打开/损坏恢复/CRUD/快照）
     6. `edit_store_gui_bridge.cpp`（`L5810-L6290`，`gui_store` 桥接辅助）
   - **最小验证**：`ctest --test-dir lutools/build-macos --output-on-failure -R "edit_store|gui_store|canonical"`
-- [ ] **跨端 `edits.json` 编解码** — [gui_store.cpp](../../lutools/src/core/gui_store.cpp)（2,336 行｜30d: 23 次｜6m: 23 次）
+- [x] **跨端 `edits.json` 编解码** — [gui_store.cpp](../../lutools/src/core/gui_store.cpp)（2,336 行｜30d: 23 次｜6m: 23 次）
   - **建议拆分**：按已有三段注释拆分为共享输入校验（`L53-L1178`）、macOS Codec（`L1179-L1638`）、Windows Codec（`L1639-L2336`）。
   - **最小验证**：`ctest --test-dir lutools/build-macos --output-on-failure -R "gui_store|edit_store"` + `python3 -m pytest scripts/ci/test_edit_records.py`
-- [ ] **规范编辑配方与校验核心** — [edit_recipe_core.cpp](../../lutools/src/core/edit_recipe_core.cpp)（2,330 行｜30d: 25 次｜6m: 25 次）
+- [x] **规范编辑配方与校验核心** — [edit_recipe_json.cpp](../../lutools/src/core/edit_recipe_json.cpp) / [edit_recipe_params_convert.cpp](../../lutools/src/core/edit_recipe_params_convert.cpp) / [edit_recipe_validate.cpp](../../lutools/src/core/edit_recipe_validate.cpp)（原 `edit_recipe_core.cpp` 2,330 行｜30d: 25 次｜6m: 25 次）
   - **建议拆分**：拆出 JSON 解析/序列化、SDR/HDR `RenderParams` 转换、`validateSdr` / `validateHdr` 校验逻辑。
   - **最小验证**：`ctest --test-dir lutools/build-macos --output-on-failure -R "edit_recipe|canonical"` + `python3 -m pytest scripts/ci/test_adjustment_fields_spec.py`
-- [ ] **C FFI 入口（SDR & HDR）** — [sony2fuji_c.cpp](../../lutools/src/ffi/sony2fuji_c.cpp)（2,119 行｜30d: 28 次｜6m: 123 次）与 [sony2fuji_hdr.cpp](../../lutools/src/ffi/sony2fuji_hdr.cpp)（2,195 行｜30d: 19 次｜6m: 36 次）
+- [ ] **C FFI 入口（SDR & HDR）** — [session_registry.cpp](../../lutools/src/ffi/session_registry.cpp) / [capabilities_ffi.cpp](../../lutools/src/ffi/capabilities_ffi.cpp) / [session_render_ffi.cpp](../../lutools/src/ffi/session_render_ffi.cpp)（已拆，原 `sony2fuji_c.cpp` 2,119 行｜30d: 28 次｜6m: 123 次）与 [sony2fuji_hdr.cpp](../../lutools/src/ffi/sony2fuji_hdr.cpp)（2,195 行｜30d: 19 次｜6m: 36 次）
   - **建议拆分**：`sony2fuji_c.cpp` 拆出 `SessionRegistry`/租约锁、能力探测与元数据 FFI、会话渲染/参数 FFI；`sony2fuji_hdr.cpp` 拆出流式取消/解码与导出 FFI。**保持公开头文件 [sony2fuji_c.h](../../lutools/include/sony2fuji/ffi/sony2fuji_c.h) 导出签名与 ABI 不变**。
   - **最小验证**：`python3 -m pytest scripts/ci/test_abi_header_freeze.py scripts/ci/test_abi_layout.py` + `ctest --test-dir lutools/build-macos --output-on-failure`
 

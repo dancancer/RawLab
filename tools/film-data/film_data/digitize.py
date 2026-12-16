@@ -17,18 +17,19 @@ from .registry import ID_PATTERN
 
 CHART_KINDS = ("spectral_sensitivity", "characteristic_curve", "spectral_dye_density", "mtf", "granularity")
 MATERIAL_TYPES = ("color_negative", "color_reversal", "bw_negative", "print_film", "paper")
-# 只在这两种横轴上定义了重采样网格；其他图表（MTF、颗粒度）在 A0b 再定
-GRID_STEP = {"wavelength": 1.0, "log_exposure": 0.01}
-# 每种图表两根轴允许的物理量。容差由轴和物理量决定，名字不能随意写，否则换个名字就能放宽容差；
-# MTF、颗粒度还没有定义，在 A0b 补上
+# 横轴重采样网格步长：波长 1 nm，曝光量 0.01 log10 lux·s，空间频率 1 cycle/mm
+GRID_STEP = {"wavelength": 1.0, "log_exposure": 0.01, "spatial_frequency": 1.0}
+# 每种图表两根轴允许的物理量。容差由轴和物理量决定，名字不能随意写，否则换个名字就能放宽容差
 AXIS_QUANTITIES = {
     "spectral_sensitivity": {"x": ("wavelength",), "y": ("log_sensitivity",)},
     "characteristic_curve": {"x": ("log_exposure",), "y": ("density",)},
     "spectral_dye_density": {"x": ("wavelength",), "y": ("spectral_density",)},
+    "mtf": {"x": ("spatial_frequency",), "y": ("response",)},
 }
 ORDER_KEYS = ("mean_y", "max_y", "min_y", "x_at_max_y", "y_at_min_x", "min_x", "max_x")
 CURVE_FRAME_MARGIN_PT = 1.5
 CURVE_MIN_EXTENT = 0.05
+FRAGMENT_JOIN_PT = 0.15
 # 特性曲线允许的回落：画线本身的抖动，与坐标校准的容差同量级
 MONOTONIC_NOISE = 0.01
 # 图表定义里为某条曲线肩部真实回落开的口子，最多到这个值，并且必须写明原因
@@ -43,10 +44,11 @@ FILE_KEYS = {"schema_version", "doc_id", "materials", "charts", "notes"}
 MATERIAL_KEYS = {"manufacturer", "product", "type", "density_type", "notes"}
 CHART_KEYS = {
     "chart_id", "material_id", "page", "kind", "title", "approx_frame", "x", "y", "curves", "order_by",
-    "conditions", "notes",
+    "conditions", "notes", "split_subpaths", "stitch_fragments", "ignore_curves",
 }
 CURVE_KEYS = {"label", "printed_label", "match", "monotonic_exception", "notes"}
 MATCH_KEYS = {"stroke_color", "line_width", "dash"}
+IGNORE_KEYS = {"match", "x_range", "y_range", "reason"}
 ORDER_KEYS_ALLOWED = {"key", "descending", "reason"}
 
 
@@ -158,6 +160,30 @@ def validate_chart_file(data: dict, registry: dict[str, dict] | None = None) -> 
             errors += _unknown(f"{cid}: order_by", order, ORDER_KEYS_ALLOWED)
         if unmatched and not (isinstance(order, dict) and order.get("key") in ORDER_KEYS and order.get("reason")):
             errors.append(f"{cid}: curves without 'match' need order_by with key in {ORDER_KEYS} and a reason")
+        if "split_subpaths" in chart and not isinstance(chart["split_subpaths"], bool):
+            errors.append(f"{cid}: split_subpaths must be a boolean")
+        if "stitch_fragments" in chart and not isinstance(chart["stitch_fragments"], bool):
+            errors.append(f"{cid}: stitch_fragments must be a boolean")
+        if "ignore_curves" in chart:
+            ignores = chart["ignore_curves"]
+            if not isinstance(ignores, list) or not ignores:
+                errors.append(f"{cid}: ignore_curves must be a non-empty list")
+            else:
+                for idx, rule in enumerate(ignores):
+                    errors += _unknown(f"{cid}: ignore_curves[{idx}]", rule, IGNORE_KEYS)
+                    if not isinstance(rule, dict):
+                        continue
+                    if not isinstance(rule.get("reason"), str) or not rule["reason"].strip():
+                        errors.append(f"{cid}: ignore_curves[{idx}] needs a non-empty 'reason'")
+                    if not any(k in rule for k in ("match", "x_range", "y_range")):
+                        errors.append(f"{cid}: ignore_curves[{idx}] needs at least one of match, x_range, y_range")
+                    if "match" in rule:
+                        errors += [f"{cid}: ignore_curves[{idx}]: {e}" for e in match_errors(rule["match"])]
+                    for rk in ("x_range", "y_range"):
+                        if rk in rule:
+                            rv = rule[rk]
+                            if not (isinstance(rv, list) and len(rv) == 2 and all(_is_number(v) for v in rv) and rv[0] < rv[1]):
+                                errors.append(f"{cid}: ignore_curves[{idx}].{rk} must be [lo, hi] with lo < hi")
         if not isinstance(chart["conditions"], dict) or not chart["conditions"]:
             errors.append(f"{cid}: conditions must record the chart's test conditions")
         if "monotonic_exception" in chart:
@@ -172,21 +198,32 @@ def validate_chart_file(data: dict, registry: dict[str, dict] | None = None) -> 
 
 
 def monotonic_exception_errors(kind, exception) -> list[str]:
+    if kind != "characteristic_curve" or not isinstance(exception, dict):
+        return [
+            f"monotonic_exception needs a characteristic chart and max_drop in (0, {MONOTONIC_EXCEPTION_CAP}], "
+            f"x_from and/or x_to, and a reason"
+        ]
+    keys = set(exception)
+    valid_sets = (
+        {"max_drop", "x_from", "reason"},
+        {"max_drop", "x_to", "reason"},
+        {"max_drop", "x_from", "x_to", "reason"},
+    )
     ok = (
-        kind == "characteristic_curve"
-        and isinstance(exception, dict)
-        and set(exception) == {"max_drop", "x_from", "reason"}
-        and isinstance(exception["max_drop"], (int, float))
+        keys in valid_sets
+        and _is_number(exception["max_drop"])
         and 0 < exception["max_drop"] <= MONOTONIC_EXCEPTION_CAP
-        and isinstance(exception["x_from"], (int, float))
+        and ("x_from" not in exception or _is_number(exception["x_from"]))
+        and ("x_to" not in exception or _is_number(exception["x_to"]))
+        and not ("x_from" in exception and "x_to" in exception and exception["x_from"] > exception["x_to"])
         and isinstance(exception["reason"], str)
-        and exception["reason"].strip()
+        and bool(exception["reason"].strip())
     )
     if ok:
         return []
     return [
-        f"monotonic_exception needs a characteristic chart and exactly max_drop in (0, {MONOTONIC_EXCEPTION_CAP}], "
-        f"x_from and a reason"
+        f"monotonic_exception needs a characteristic chart and max_drop in (0, {MONOTONIC_EXCEPTION_CAP}], "
+        f"x_from and/or x_to (with x_from <= x_to), and a reason"
     ]
 
 
@@ -269,20 +306,167 @@ def dense_points(path: VectorPath, samples: int = BEZIER_SAMPLES) -> tuple[np.nd
     return np.concatenate(pieces), info
 
 
-def curve_candidates(paths: list[VectorPath], calib: Calibration) -> list[VectorPath]:
+def _reverse_subpath(sub: list[Segment]) -> list[Segment]:
+    return [Segment(seg.kind, seg.points[::-1].copy()) for seg in reversed(sub)]
+
+
+def _stitch_fragments(
+    paths: list[VectorPath],
+    start_order: int,
+    extra_short: list[VectorPath] | None = None,
+) -> list[VectorPath]:
+    """Chain contiguous stroked fragments that share style and meet at endpoints within FRAGMENT_JOIN_PT.
+
+    When ``extra_short`` is provided (short axis-aligned toe/shoulder segments inside the frame),
+    chains are seeded only from non-structural ``paths`` so isolated ticks or legend marks can never
+    promote themselves, while flat segments directly attached to a curve are absorbed.
+    """
+    groups: dict[tuple, list[tuple[VectorPath, bool]]] = {}
+    for p in paths:
+        key = (p.stroke_color, round(p.line_width, 3), p.dash)
+        groups.setdefault(key, []).append((p, True))
+    for p in extra_short or ():
+        key = (p.stroke_color, round(p.line_width, 3), p.dash)
+        if key in groups:
+            groups[key].append((p, False))
+    stitched: list[VectorPath] = []
+    next_order = start_order
+    for group in groups.values():
+        pieces: list[tuple[VectorPath, list[Segment], bool]] = []
+        for p, seedable in group:
+            for sub in p.subpaths:
+                if sub:
+                    pieces.append((p, sub, seedable))
+        used = [False] * len(pieces)
+        for i in range(len(pieces)):
+            if used[i] or not pieces[i][2]:
+                continue
+            used[i] = True
+            proto, first_sub, _ = pieces[i]
+            chain = list(first_sub)
+            changed = True
+            while changed:
+                changed = False
+                head = chain[0].points[0]
+                tail = chain[-1].points[-1]
+                for j in range(len(pieces)):
+                    if used[j]:
+                        continue
+                    sub = pieces[j][1]
+                    s_pt = sub[0].points[0]
+                    e_pt = sub[-1].points[-1]
+                    if np.hypot(*(s_pt - tail)) <= FRAGMENT_JOIN_PT:
+                        chain.extend(sub)
+                        used[j] = True
+                        changed = True
+                        break
+                    if np.hypot(*(e_pt - tail)) <= FRAGMENT_JOIN_PT:
+                        chain.extend(_reverse_subpath(sub))
+                        used[j] = True
+                        changed = True
+                        break
+                    if np.hypot(*(e_pt - head)) <= FRAGMENT_JOIN_PT:
+                        chain = list(sub) + chain
+                        used[j] = True
+                        changed = True
+                        break
+                    if np.hypot(*(s_pt - head)) <= FRAGMENT_JOIN_PT:
+                        chain = _reverse_subpath(sub) + chain
+                        used[j] = True
+                        changed = True
+                        break
+            stitched.append(
+                VectorPath(
+                    stroke=proto.stroke,
+                    fill=proto.fill,
+                    stroke_color=proto.stroke_color,
+                    fill_color=proto.fill_color,
+                    line_width=proto.line_width,
+                    dash=proto.dash,
+                    subpaths=[chain],
+                    order=next_order,
+                )
+            )
+            next_order += 1
+    return stitched
+
+
+def _matches_ignore(path: VectorPath, rule: dict, calib: Calibration) -> bool:
+    if "match" in rule and not _matches(path, rule["match"]):
+        return False
+    if "x_range" in rule or "y_range" in rule:
+        pts, _ = dense_points(path)
+        cx = calib.x.to_value(pts[:, 0])
+        cy = calib.y.to_value(pts[:, 1])
+        if calib.x.scale == "log":
+            cx = 10.0**cx
+        if calib.y.scale == "log":
+            cy = 10.0**cy
+        if "x_range" in rule:
+            lo, hi = rule["x_range"]
+            if float(cx.min()) < lo or float(cx.max()) > hi:
+                return False
+        if "y_range" in rule:
+            lo, hi = rule["y_range"]
+            if float(cy.min()) < lo or float(cy.max()) > hi:
+                return False
+    return True
+
+
+def curve_candidates(paths: list[VectorPath], calib: Calibration, chart: dict | None = None) -> list[VectorPath]:
     frame = calib.frame
     fw, fh = frame.x1 - frame.x0, frame.y1 - frame.y0
-    out = []
+    split_subpaths = bool(chart and chart.get("split_subpaths"))
+    stitch_fragments = bool(chart and chart.get("stitch_fragments"))
+    in_frame: list[VectorPath] = []
+    short_structural: list[VectorPath] = []
+    next_order = max((p.order for p in paths), default=0) + 1
     for path in paths:
-        if not path.stroke or is_structural(path):
+        if not path.stroke:
             continue
         bbox = path.bbox()
+        if is_structural(path):
+            if stitch_fragments and frame.contains_bbox(bbox, CURVE_FRAME_MARGIN_PT + 0.5):
+                if max(bbox[2] - bbox[0], bbox[3] - bbox[1]) <= 4.0:
+                    short_structural.append(path)
+            continue
         if not frame.contains_bbox(bbox, CURVE_FRAME_MARGIN_PT):
             continue
+        if split_subpaths and len(path.subpaths) > 1:
+            for sub in path.subpaths:
+                if not sub:
+                    continue
+                in_frame.append(
+                    VectorPath(
+                        stroke=path.stroke,
+                        fill=path.fill,
+                        stroke_color=path.stroke_color,
+                        fill_color=path.fill_color,
+                        line_width=path.line_width,
+                        dash=path.dash,
+                        subpaths=[sub],
+                        order=next_order,
+                    )
+                )
+                next_order += 1
+        else:
+            in_frame.append(path)
+    if stitch_fragments:
+        in_frame = _stitch_fragments(in_frame, next_order, short_structural)
+    out = []
+    for path in in_frame:
+        bbox = path.bbox()
         # 太小的路径是文字里的符号（如度数圈），不是曲线
         if max((bbox[2] - bbox[0]) / fw, (bbox[3] - bbox[1]) / fh) < CURVE_MIN_EXTENT:
             continue
         out.append(path)
+    if chart and chart.get("ignore_curves"):
+        cid = chart["chart_id"]
+        for idx, rule in enumerate(chart["ignore_curves"]):
+            matched_ids = {id(p) for p in out if _matches_ignore(p, rule, calib)}
+            if not matched_ids:
+                raise DigitizeError(f"{cid}: ignore_curves[{idx}] matched 0 paths")
+            out = [p for p in out if id(p) not in matched_ids]
     return out
 
 
@@ -400,44 +584,74 @@ def resample(x: np.ndarray, y: np.ndarray, step: float) -> tuple[float, np.ndarr
     return float(start_index * step), values, info
 
 
-def monotonic_check(values, x_start: float, step: float, exception: dict | None, allowance: float = 0.0) -> tuple[dict, list[str]]:
-    """A characteristic curve must not fall by more than the drawing noise.
+def monotonic_check(
+    values, x_start: float, step: float, exception: dict | None, allowance: float = 0.0, decreasing: bool = False
+) -> tuple[dict, list[str]]:
+    """A characteristic curve must not fall (or rise, for reversal film) by more than the drawing noise.
 
-    A curve's definition may allow a larger fall from ``x_from`` on (a real shoulder roll-off). The
-    exception covers only the fall after the curve's maximum: ``x_from`` must lie on the curve and
-    not before the maximum (less a small slack), and the part before ``x_from`` still has to meet
-    the noise limit. ``allowance`` absorbs the rounding of values read back from a data file.
+    A curve's definition may allow a larger deviation from ``x_from`` on (a real shoulder/toe
+    roll-off). The exception covers only the part after the curve's extremum: ``x_from`` must lie on
+    the curve and not before the extremum (less a small slack), and the part before ``x_from`` still
+    has to meet the noise limit. ``allowance`` absorbs the rounding of values read back from a data file.
     """
     values = np.asarray(values, dtype=float)
-    drop = np.maximum.accumulate(values) - values
+    drop = (values - np.minimum.accumulate(values)) if decreasing else (np.maximum.accumulate(values) - values)
     grid = x_start + step * np.arange(len(values))
     check = {"max_drop": float(drop.max())}
     if exception is None:
         if check["max_drop"] > MONOTONIC_NOISE + allowance:
-            return check, [f"characteristic curve falls by {check['max_drop']:.4f}"]
+            verb = "rises" if decreasing else "falls"
+            return check, [f"characteristic curve {verb} by {check['max_drop']:.4f}"]
         return check, []
     errors = []
-    x_from = exception["x_from"]
-    x_at_max = float(grid[int(np.argmax(values))])
-    check["x_at_max"] = x_at_max
-    if not grid[0] - 1e-9 <= x_from <= grid[-1] + 1e-9:
-        errors.append(f"x_from {x_from:g} is outside the curve ({grid[0]:g} to {grid[-1]:g})")
-    if x_from < x_at_max - MONOTONIC_EXCEPTION_X_SLACK - 1e-9:
-        errors.append(
-            f"x_from {x_from:g} is before the curve's maximum at {x_at_max:g} (slack {MONOTONIC_EXCEPTION_X_SLACK}); "
-            f"the exception only covers the fall after the maximum"
-        )
-    before = drop[grid < x_from - 1e-9]
-    check["max_drop_before_exception"] = float(before.max()) if len(before) else 0.0
-    if check["max_drop_before_exception"] > MONOTONIC_NOISE + allowance:
-        errors.append(f"characteristic curve falls by {check['max_drop_before_exception']:.4f} before x_from")
+    verb = "rises" if decreasing else "falls"
+    has_from = "x_from" in exception
+    has_to = "x_to" in exception
+    if has_from and not has_to:
+        x_from = exception["x_from"]
+        x_at_max = float(grid[int(np.argmin(values) if decreasing else np.argmax(values))])
+        check["x_at_max"] = x_at_max
+        if not grid[0] - 1e-9 <= x_from <= grid[-1] + 1e-9:
+            errors.append(f"x_from {x_from:g} is outside the curve ({grid[0]:g} to {grid[-1]:g})")
+        if x_from < x_at_max - MONOTONIC_EXCEPTION_X_SLACK - 1e-9:
+            errors.append(
+                f"x_from {x_from:g} is before the curve's maximum at {x_at_max:g} (slack {MONOTONIC_EXCEPTION_X_SLACK}); "
+                f"the exception only covers the fall after the maximum"
+            )
+        before = drop[grid < x_from - 1e-9]
+        check["max_drop_before_exception"] = float(before.max()) if len(before) else 0.0
+        if check["max_drop_before_exception"] > MONOTONIC_NOISE + allowance:
+            errors.append(f"characteristic curve {verb} by {check['max_drop_before_exception']:.4f} before x_from")
+    elif has_to and not has_from:
+        x_to = exception["x_to"]
+        x_at_min = float(grid[int(np.argmax(values) if decreasing else np.argmin(values))])
+        check["x_at_min"] = x_at_min
+        if not grid[0] - 1e-9 <= x_to <= grid[-1] + 1e-9:
+            errors.append(f"x_to {x_to:g} is outside the curve ({grid[0]:g} to {grid[-1]:g})")
+        after = drop[grid > x_to + 1e-9]
+        check["max_drop_after_exception"] = float(after.max()) if len(after) else 0.0
+        if check["max_drop_after_exception"] > MONOTONIC_NOISE + allowance:
+            errors.append(f"characteristic curve {verb} by {check['max_drop_after_exception']:.4f} after x_to")
+    else:
+        x_from = exception["x_from"]
+        x_to = exception["x_to"]
+        if not grid[0] - 1e-9 <= x_from <= grid[-1] + 1e-9:
+            errors.append(f"x_from {x_from:g} is outside the curve ({grid[0]:g} to {grid[-1]:g})")
+        if not grid[0] - 1e-9 <= x_to <= grid[-1] + 1e-9:
+            errors.append(f"x_to {x_to:g} is outside the curve ({grid[0]:g} to {grid[-1]:g})")
+        outside = drop[(grid < x_from - 1e-9) | (grid > x_to + 1e-9)]
+        check["max_drop_outside_exception"] = float(outside.max()) if len(outside) else 0.0
+        if check["max_drop_outside_exception"] > MONOTONIC_NOISE + allowance:
+            errors.append(f"characteristic curve {verb} by {check['max_drop_outside_exception']:.4f} outside [x_from, x_to]")
     if check["max_drop"] > exception["max_drop"] + allowance:
-        errors.append(f"characteristic curve falls by {check['max_drop']:.4f}, above the allowed {exception['max_drop']}")
+        errors.append(f"characteristic curve {verb} by {check['max_drop']:.4f}, above the allowed {exception['max_drop']}")
     return check, errors
 
 
-def check_monotonic(values: np.ndarray, x_start: float, step: float, exception: dict | None, name: str) -> dict:
-    check, errors = monotonic_check(values, x_start, step, exception)
+def check_monotonic(
+    values: np.ndarray, x_start: float, step: float, exception: dict | None, name: str, decreasing: bool = False
+) -> dict:
+    check, errors = monotonic_check(values, x_start, step, exception, decreasing=decreasing)
     if errors:
         raise DigitizeError(f"{name}: " + "; ".join(errors))
     return check
@@ -465,7 +679,7 @@ class ChartResult:
     other_paths: list[VectorPath] = field(default_factory=list)
 
 
-def digitize_chart(chart: dict, page: Page, doc_id: str) -> ChartResult:
+def digitize_chart(chart: dict, page: Page, doc_id: str, material_type: str = "") -> ChartResult:
     cid = chart["chart_id"]
     paths = page.paths
     quantity_errors = axis_quantity_errors(chart["kind"], chart["x"], chart["y"])
@@ -477,7 +691,7 @@ def digitize_chart(chart: dict, page: Page, doc_id: str) -> ChartResult:
         calib = calibrate(paths, chart["approx_frame"], x_axis, y_axis, page.texts)
     except RuntimeError as exc:
         raise DigitizeError(f"{cid}: {exc}") from exc
-    candidates = curve_candidates(paths, calib)
+    candidates = curve_candidates(paths, calib, chart)
     dense: dict[int, np.ndarray] = {}
     chart_points: dict[int, np.ndarray] = {}
     infos: dict[int, dict] = {}
@@ -495,9 +709,7 @@ def digitize_chart(chart: dict, page: Page, doc_id: str) -> ChartResult:
     for curve in chart["curves"]:
         path = assigned[curve["label"]]
         cx, cy = chart_points[path.order][:, 0], chart_points[path.order][:, 1]
-        if x_axis.scale == "log":
-            raise DigitizeError(f"{cid}: resampling on a log x axis is not defined")
-        # 竖直的一段和子路径之间的空隙都会被插值悄悄抹平，所以在拟合空间里先查
+        # 竖直的一段、子路径之间的空隙和水平回退都在校准空间（log10 或线性）里按轴容差检查
         jump, jump_x = equal_x_jump(cx, cy)
         if jump > calib.y.tolerance:
             raise DigitizeError(
@@ -510,17 +722,29 @@ def digitize_chart(chart: dict, page: Page, doc_id: str) -> ChartResult:
                 f"{cid}/{curve['label']}: gap of {gap_x:.4f} in x between subpaths, above the x tolerance "
                 f"{calib.x.tolerance}; interpolation would bridge it"
             )
+        backtrack_fit = float(np.max(np.maximum.accumulate(cx) - cx)) if len(cx) else 0.0
+        if backtrack_fit > calib.x.tolerance:
+            raise DigitizeError(f"{cid}/{curve['label']}: curve steps back by {backtrack_fit:.4f} in x")
+        if x_axis.scale == "log":
+            cx = 10.0**cx
         if y_axis.scale == "log":
             cy = 10.0**cy
         try:
             x_start, values, check = resample(cx, cy, step)
         except DigitizeError as exc:
             raise DigitizeError(f"{cid}/{curve['label']}: {exc}") from exc
-        # 回退超过横轴容差说明这条线不是 x 的函数，取点会出错
-        if check["backtrack_x"] > calib.x.tolerance:
-            raise DigitizeError(f"{cid}/{curve['label']}: curve steps back by {check['backtrack_x']:.4f} in x")
+        check["backtrack_x"] = backtrack_fit
         if chart["kind"] == "characteristic_curve":
-            check.update(check_monotonic(values, x_start, step, curve.get("monotonic_exception"), f"{cid}/{curve['label']}"))
+            check.update(
+                check_monotonic(
+                    values,
+                    x_start,
+                    step,
+                    curve.get("monotonic_exception"),
+                    f"{cid}/{curve['label']}",
+                    decreasing=(material_type == "color_reversal"),
+                )
+            )
         check.update(infos[path.order])
         check["max_jump_at_equal_x"] = jump
         check["max_subpath_gap_x"] = gap_x
@@ -631,7 +855,8 @@ def digitize_document(chart_file: dict, doc: dict, pdf_path: Path) -> list[Chart
     for chart in chart_file["charts"]:
         if chart["page"] not in pages:
             pages[chart["page"]] = read_page(pdf_path, chart["page"])
-        results.append(digitize_chart(chart, pages[chart["page"]], doc["id"]))
+        mat_type = chart_file.get("materials", {}).get(chart["material_id"], {}).get("type", "")
+        results.append(digitize_chart(chart, pages[chart["page"]], doc["id"], material_type=mat_type))
     return results
 
 

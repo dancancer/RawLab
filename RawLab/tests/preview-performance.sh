@@ -32,7 +32,13 @@ git -C "$ROOT" check-ignore -q "$OUT/" || {
 }
 PROCESSOR_ROOT="${RAWLAB_PROCESSOR_SOURCE_ROOT:-$ROOT/RawLab/RawLab/Core/RawProcessing}"
 PROCESSOR_ROOT="$(cd "$PROCESSOR_ROOT" && pwd)"
-PROCESSOR_SOURCES=("$PROCESSOR_ROOT/Sony2FujiProcessor.swift" "$PROCESSOR_ROOT/Errors/ProcessorError.swift" "$PROCESSOR_ROOT/Sony2FujiProcessor+Helpers.swift"
+PROCESSOR_SOURCES=("$PROCESSOR_ROOT/Sony2FujiProcessor.swift"
+                   "$PROCESSOR_ROOT/Sony2FujiProcessor+SessionPool.swift"
+                   "$PROCESSOR_ROOT/Sony2FujiProcessor+HDRExport.swift"
+                   "$PROCESSOR_ROOT/Sony2FujiProcessor+PreviewOutput.swift"
+                   "$PROCESSOR_ROOT/Sony2FujiProcessor+WBAndStats.swift"
+                   "$PROCESSOR_ROOT/Errors/ProcessorError.swift"
+                   "$PROCESSOR_ROOT/Sony2FujiProcessor+Helpers.swift"
                    "$PROCESSOR_ROOT/Sony2FujiProcessor+Lens.swift")
 DEFINES=()
 rawlab_ios_make_temp_dir TEMP rawlab-preview-performance

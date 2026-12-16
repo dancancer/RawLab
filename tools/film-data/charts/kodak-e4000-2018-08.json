@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "doc_id": "kodak-e4000-2018-08",
+  "materials": {
+    "kodak-ektachrome-e100": {
+      "manufacturer": "Kodak Alaris",
+      "product": "KODAK PROFESSIONAL EKTACHROME Film E100",
+      "type": "color_reversal",
+      "density_type": "Status A"
+    }
+  },
+  "charts": [
+    {
+      "chart_id": "kodak-e4000-2018-08-characteristic",
+      "material_id": "kodak-ektachrome-e100",
+      "page": 3,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves",
+      "approx_frame": [368.72, 249.03, 553.91, 433.4],
+      "x": {"quantity": "log_exposure", "unit": "log10 lux·s", "scale": "linear", "range": [-3.0, 1.0], "tick_step": 1.0},
+      "y": {"quantity": "density", "unit": "Status A density", "scale": "linear", "range": [0.0, 4.0], "tick_step": 1.0},
+      "curves": [
+        {"label": "blue", "printed_label": "B"},
+        {"label": "green", "printed_label": "G"},
+        {"label": "red", "printed_label": "R"}
+      ],
+      "order_by": {
+        "key": "mean_y",
+        "descending": true,
+        "reason": "Across most of the characteristic domain, the curves rank B > G > R in Status A density."
+      },
+      "conditions": {
+        "printed": "Exposure: Daylight  Process: E-6  Densitometry: Status A",
+        "exposure": "Daylight",
+        "process": "E-6",
+        "densitometry": "Status A"
+      }
+    },
+    {
+      "chart_id": "kodak-e4000-2018-08-mtf",
+      "material_id": "kodak-ektachrome-e100",
+      "page": 3,
+      "kind": "mtf",
+      "title": "Modulation Transfer Function",
+      "approx_frame": [357.64, 512.33, 560.09, 665.11],
+      "x": {
+        "quantity": "spatial_frequency",
+        "unit": "cycles/mm",
+        "scale": "log",
+        "range": [1.0, 600.0],
+        "ticks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400, 500, 600]
+      },
+      "y": {
+        "quantity": "response",
+        "unit": "%",
+        "scale": "log",
+        "range": [1.0, 200.0],
+        "ticks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200]
+      },
+      "curves": [
+        {"label": "blue", "printed_label": "B"},
+        {"label": "green", "printed_label": "G"},
+        {"label": "red", "printed_label": "R"}
+      ],
+      "order_by": {
+        "key": "min_y",
+        "descending": true,
+        "reason": "At the high-frequency end (labels B, G, R), the curves rank B > G > R."
+      },
+      "conditions": {
+        "printed": "Exposure: Daylight  Process: E-6",
+        "exposure": "Daylight",
+        "process": "E-6"
+      }
+    },
+    {
+      "chart_id": "kodak-e4000-2018-08-spectral-sensitivity",
+      "material_id": "kodak-ektachrome-e100",
+      "page": 4,
+      "kind": "spectral_sensitivity",
+      "title": "Spectral-Sensitivity Curves",
+      "approx_frame": [74.34, 533.5, 274.89, 685.03],
+      "x": {"quantity": "wavelength", "unit": "nm", "scale": "linear", "range": [250.0, 750.0], "tick_step": 50.0},
+      "y": {"quantity": "log_sensitivity", "unit": "log10 (cm²/erg)", "scale": "linear", "range": [-2.0, 2.0], "tick_step": 1.0},
+      "curves": [
+        {"label": "yellow_forming_layer", "printed_label": "Yellow-Forming Layer"},
+        {"label": "magenta_forming_layer", "printed_label": "Magenta-Forming Layer"},
+        {"label": "cyan_forming_layer", "printed_label": "Cyan-Forming Layer"}
+      ],
+      "order_by": {
+        "key": "x_at_max_y",
+        "descending": false,
+        "reason": "Yellow-, magenta- and cyan-forming layers peak in the blue, green and red in that order."
+      },
+      "conditions": {
+        "printed": "Exposure: Daylight  Effective Exposure: 1/50 Second  Process: E-6  Densitometry: Status A  Density: 1.0",
+        "exposure": "Daylight",
+        "effective_exposure": "1/50 Second",
+        "process": "E-6",
+        "densitometry": "Status A",
+        "criterion_density": "1.0"
+      }
+    },
+    {
+      "chart_id": "kodak-e4000-2018-08-spectral-dye-density",
+      "material_id": "kodak-ektachrome-e100",
+      "page": 4,
+      "kind": "spectral_dye_density",
+      "title": "Spectral-Dye-Density Curves",
+      "approx_frame": [70.64, 290.92, 271.1, 442.34],
+      "stitch_fragments": true,
+      "x": {"quantity": "wavelength", "unit": "nm", "scale": "linear", "range": [400.0, 700.0], "tick_step": 100.0},
+      "y": {"quantity": "spectral_density", "unit": "diffuse spectral density", "scale": "linear", "range": [0.0, 1.4], "tick_step": 0.2},
+      "curves": [
+        {"label": "yellow_dye", "printed_label": "Yellow"},
+        {"label": "magenta_dye", "printed_label": "Magenta"},
+        {"label": "midscale_neutral", "printed_label": "Normalized Dyes to form a visual neutral density of 1.0"},
+        {"label": "cyan_dye", "printed_label": "Cyan"}
+      ],
+      "order_by": {
+        "key": "x_at_max_y",
+        "descending": false,
+        "reason": "Peak wavelength orders the four curves as Yellow (~445 nm), Magenta (~542 nm), Visual Neutral (~559 nm), and Cyan (~660 nm)."
+      },
+      "conditions": {
+        "printed": "Normalized Dyes to form a visual neutral density of 1.0 for a viewing illuminant of 5000 K  Process: E-6",
+        "process": "E-6",
+        "viewing_illuminant": "5000 K"
+      }
+    }
+  ]
+}
