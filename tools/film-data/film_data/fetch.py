@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import os
 import urllib.request
 from pathlib import Path
@@ -62,11 +63,15 @@ def fetch_document(doc: dict, cache_dir: Path, opener: Callable | None = None) -
     digest = hashlib.sha256()
     size = 0
     try:
-        with opener(doc["url"]) as response, open(part, "wb") as out:
-            for block in iter(lambda: response.read(1 << 16), b""):
-                digest.update(block)
-                size += len(block)
-                out.write(block)
+        try:
+            with opener(doc["url"]) as response, open(part, "wb") as out:
+                for block in iter(lambda: response.read(1 << 16), b""):
+                    digest.update(block)
+                    size += len(block)
+                    out.write(block)
+        except http.client.HTTPException as exc:
+            # IncompleteRead 等协议错误不是 OSError，命令行接不住，会中断后面所有文档的下载
+            raise FetchError(f"{doc['id']}: download failed after {size} bytes: {exc!r}") from exc
         actual = digest.hexdigest()
         if actual != doc["sha256"]:
             raise FetchError(

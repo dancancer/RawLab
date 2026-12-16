@@ -1,4 +1,5 @@
 import hashlib
+import http.client
 import io
 import json
 import tempfile
@@ -44,6 +45,11 @@ def opener_for(payload):
     return opener
 
 
+class BrokenResponse(io.BytesIO):
+    def read(self, size=-1):
+        raise http.client.IncompleteRead(b"%PDF-1.4 partial", 100)
+
+
 class FetchTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -80,6 +86,28 @@ class FetchTests(unittest.TestCase):
             verify_cached(doc(), self.cache)
         fetch_document(doc(), self.cache, opener_for(PAYLOAD))
         self.assertEqual(verify_cached(doc(), self.cache).read_bytes(), PAYLOAD)
+
+    def test_protocol_error_is_a_fetch_error(self):
+        with self.assertRaisesRegex(FetchError, "download failed.*IncompleteRead"):
+            fetch_document(doc(), self.cache, lambda url: BrokenResponse())
+        self.assertEqual(list(self.cache.iterdir()), [])
+
+    def test_cli_continues_after_a_protocol_error(self):
+        other = b"%PDF-1.4 another document\n" * 20
+        docs = [doc(), doc(other, id="maker-y200-2024-01", url="https://example.com/y200.pdf")]
+        sources = Path(self.tmp.name) / "sources.json"
+        sources.write_text(json.dumps({"schema_version": 1, "documents": docs}), encoding="utf-8")
+
+        def opener(url):
+            return BrokenResponse() if url.endswith("x100.pdf") else io.BytesIO(other)
+
+        with mock.patch.object(fetch, "_urlopen", opener):
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as err, mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                status = main(["--sources", str(sources), "--cache-dir", str(self.cache), "fetch"])
+        self.assertEqual(status, 1)
+        self.assertIn("maker-x100-2024-01: download failed", err.getvalue())
+        self.assertIn("downloaded: maker-y200-2024-01", out.getvalue())
+        self.assertEqual(sorted(p.name for p in self.cache.iterdir()), ["maker-y200-2024-01.pdf"])
 
     def test_missing_cache_entry(self):
         with self.assertRaisesRegex(FetchError, "missing"):
