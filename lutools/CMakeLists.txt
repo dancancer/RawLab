@@ -148,7 +148,12 @@ set(CORE_SOURCES
     src/core/render_params.cpp
     src/core/edit_recipe_core.cpp
     src/core/params_binary_tlv.cpp
+    src/core/edit_store_android_props.cpp
+    src/core/edit_store_sqlite_raii.cpp
+    src/core/edit_store_legacy_canon.cpp
+    src/core/edit_store_strict_json.cpp
     src/core/edit_store_sqlite.cpp
+    src/core/edit_store_gui_bridge.cpp
     src/core/gui_store.cpp
     src/platform/file_lock.cpp
     src/core/image_header_probe.cpp
