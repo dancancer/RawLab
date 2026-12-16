@@ -340,6 +340,25 @@
         "ilford-multigrade-rc-deluxe"
       ],
       "note": "ilfordphoto.com 的 wp-content 目录没有被 Cloudflare 拦截，所以能直接从官网下载。Ilford 加拿大站提到还有一份 “241019” 的更新版，本次没找到下载地址。"
+    },
+    {
+      "id": "kodak-h1-2393t-1998-09",
+      "publisher": "Eastman Kodak Company",
+      "document_number": "H-1-2393t",
+      "title": "KODAK VISION Premier Color Print Film / 2393",
+      "revision": "September 1998",
+      "url": "https://125px.com/docs/motionpicture/kodak/lab/lab_h12393t.pdf",
+      "mirror": true,
+      "mirror_reason": "Kodak 已停产 2393，kodak.com 现行印片胶片页只列 2383，未找到官方地址；125px.com 存档",
+      "sha256": "4161603879617d1d1e91478a22368e18ccb9247dfe3d3ee10d5afda7a0a978a7",
+      "bytes": 103440,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库（本文件取自镜像，内容版权仍属厂商）。",
+      "used_for": [
+        "kodak-vision-premier-2393"
+      ],
+      "note": "页面是 792×792 的方形版式。用户 2026-12-16 同意按镜像使用。"
     }
   ]
 }
