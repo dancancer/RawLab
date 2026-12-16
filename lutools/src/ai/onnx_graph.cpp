@@ -81,8 +81,6 @@ bool parseAdapterLuid(const std::string& hexLuid, LUID& out) noexcept {
 }
 
 bool queryAdapterVram(const std::string& hexLuid, uint64_t& budgetBytes, uint64_t& usageBytes) noexcept {
-    budgetBytes = 0;
-    usageBytes = 0;
     LUID luid{};
     if (!parseAdapterLuid(hexLuid, luid)) return false;
     ComPtr<IDXGIFactory4> factory;
@@ -281,7 +279,8 @@ struct OnnxGraph::Impl {
             if (requested == Backend::DirectML) {
                 uint64_t vramBudget = 0, vramUsage = 0;
                 queryAdapterVram(adapterLuid, vramBudget, vramUsage);
-                detail = enrichDirectMLMemoryError(detail, kind == GraphKind::Raw, vramBudget, vramUsage);
+                detail = enrichDirectMLMemoryError(
+                    detail, kind == GraphKind::Raw || kind == GraphKind::RGB, vramBudget, vramUsage);
             }
 #endif
             throw std::runtime_error(std::string("Cannot initialize ") + backend + " graph: " + detail);
@@ -382,7 +381,8 @@ const float* OnnxGraph::runSlot(int slotIndex, const std::vector<const float*>& 
         if (impl_->backend == "DirectML") {
             uint64_t vramBudget = 0, vramUsage = 0;
             queryAdapterVram(impl_->adapterLuid, vramBudget, vramUsage);
-            detail = enrichDirectMLMemoryError(detail, impl_->kind == GraphKind::Raw, vramBudget, vramUsage);
+            detail = enrichDirectMLMemoryError(
+                detail, impl_->kind == GraphKind::Raw || impl_->kind == GraphKind::RGB, vramBudget, vramUsage);
         }
 #endif
         throw std::runtime_error(std::string("DualDn inference failed: ") + detail);

@@ -1326,6 +1326,8 @@ bool d3d11HdrRenderDetail(
         ctx.context->Flush();
         outcome = {true, true, HdrGpuBackend::D3D11, {}};
         return true;
+    } catch (const ProcessingCancelled&) {
+        throw;
     } catch (const D3D11Failure& f) {
         if (f.deviceLost()) {
             ctx.resetDeviceState();
@@ -1370,6 +1372,8 @@ bool d3d11HdrRenderOutputSharpening(
         ctx.context->Flush();
         outcome = {true, true, HdrGpuBackend::D3D11, {}};
         return true;
+    } catch (const ProcessingCancelled&) {
+        throw;
     } catch (const D3D11Failure& f) {
         if (f.deviceLost()) {
             ctx.resetDeviceState();
