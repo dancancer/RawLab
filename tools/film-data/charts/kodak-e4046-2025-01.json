@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "doc_id": "kodak-e4046-2025-01",
+  "materials": {
+    "kodak-ektar-100": {
+      "manufacturer": "Kodak Alaris",
+      "product": "KODAK PROFESSIONAL EKTAR 100 Film",
+      "type": "color_negative",
+      "density_type": "Status M"
+    }
+  },
+  "charts": [
+    {
+      "chart_id": "kodak-e4046-2025-01-characteristic",
+      "material_id": "kodak-ektar-100",
+      "page": 4,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves",
+      "approx_frame": [81.19, 499.59, 265.7, 684.08],
+      "x": {"quantity": "log_exposure", "unit": "log10 lux·s", "scale": "linear", "range": [-3.0, 2.0], "tick_step": 1.0},
+      "y": {"quantity": "density", "unit": "Status M density", "scale": "linear", "range": [0.0, 4.0], "tick_step": 1.0},
+      "curves": [
+        {"label": "blue", "printed_label": "B"},
+        {"label": "green", "printed_label": "G"},
+        {"label": "red", "printed_label": "R"}
+      ],
+      "order_by": {
+        "key": "mean_y",
+        "descending": true,
+        "reason": "The chart labels the curves B, G, R from top to bottom; the three curves do not cross."
+      },
+      "conditions": {
+        "printed": "Exposure: Daylight  Densitometry: Status M  Log H Ref: -1.11",
+        "exposure": "Daylight",
+        "densitometry": "Status M",
+        "log_h_ref": "-1.11"
+      }
+    },
+    {
+      "chart_id": "kodak-e4046-2025-01-spectral-sensitivity",
+      "material_id": "kodak-ektar-100",
+      "page": 4,
+      "kind": "spectral_sensitivity",
+      "title": "Spectral-Sensitivity Curves",
+      "approx_frame": [74.19, 283.96, 274.65, 435.44],
+      "x": {"quantity": "wavelength", "unit": "nm", "scale": "linear", "range": [250.0, 750.0], "tick_step": 50.0},
+      "y": {"quantity": "log_sensitivity", "unit": "log10 (cm²/erg)", "scale": "linear", "range": [0.0, 3.0], "tick_step": 1.0},
+      "curves": [
+        {"label": "yellow_forming_layer", "printed_label": "Yellow-Forming Layer"},
+        {"label": "magenta_forming_layer", "printed_label": "Magenta-Forming Layer"},
+        {"label": "cyan_forming_layer", "printed_label": "Cyan-Forming Layer"}
+      ],
+      "order_by": {
+        "key": "x_at_max_y",
+        "descending": false,
+        "reason": "Yellow-, magenta- and cyan-forming layers peak in the blue, green and red in that order."
+      },
+      "conditions": {
+        "printed": "Exposure: Daylight  Effective Exposure: 1/25 Second  Densitometry: Status M  Density: 0.2>D-min",
+        "exposure": "Daylight",
+        "effective_exposure": "1/25 Second",
+        "densitometry": "Status M",
+        "criterion_density": "0.2>D-min"
+      }
+    },
+    {
+      "chart_id": "kodak-e4046-2025-01-spectral-dye-density",
+      "material_id": "kodak-ektar-100",
+      "page": 4,
+      "kind": "spectral_dye_density",
+      "title": "Spectral-Dye-Density Curves",
+      "approx_frame": [357.45, 501.61, 541.78, 685.98],
+      "x": {"quantity": "wavelength", "unit": "nm", "scale": "linear", "range": [400.0, 700.0], "tick_step": 50.0},
+      "y": {"quantity": "spectral_density", "unit": "diffuse spectral density", "scale": "linear", "range": [0.0, 2.5], "tick_step": 0.5},
+      "curves": [
+        {"label": "midscale_neutral", "printed_label": "Midscale Neutral"},
+        {"label": "minimum_density", "printed_label": "Minimum Density"}
+      ],
+      "order_by": {
+        "key": "mean_y",
+        "descending": true,
+        "reason": "'Midscale Neutral' sits above 'Minimum Density' and the two curves do not cross."
+      },
+      "conditions": {
+        "printed": "Typical densities for a midscale neutral subject and D-min.",
+        "isolated_dye_curves": "not published in this document"
+      }
+    },
+    {
+      "chart_id": "kodak-e4046-2025-01-mtf",
+      "material_id": "kodak-ektar-100",
+      "page": 4,
+      "kind": "mtf",
+      "title": "Modulation Transfer Function",
+      "approx_frame": [347.58, 280.77, 550.07, 433.82],
+      "x": {
+        "quantity": "spatial_frequency",
+        "unit": "cycles/mm",
+        "scale": "log",
+        "range": [1.0, 600.0],
+        "ticks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400, 500, 600]
+      },
+      "y": {
+        "quantity": "response",
+        "unit": "%",
+        "scale": "log",
+        "range": [1.0, 200.0],
+        "ticks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200]
+      },
+      "curves": [
+        {"label": "blue", "printed_label": "B"},
+        {"label": "green", "printed_label": "G"},
+        {"label": "red", "printed_label": "R"}
+      ],
+      "order_by": {
+        "key": "min_y",
+        "descending": true,
+        "reason": "At the high-frequency end (labels B, G, R), the curves rank B > G > R."
+      },
+      "conditions": {
+        "printed": "Exposure: Daylight  Process: C-41",
+        "exposure": "Daylight",
+        "process": "C-41"
+      }
+    }
+  ]
+}

@@ -116,6 +116,48 @@ class CrosscheckTests(unittest.TestCase):
             self.assertIn("## 没有比上的曲线", markdown)
             self.assertIn("## 警告", markdown)
 
+    def test_mtf_fraction_scaled_to_percent_and_push_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "data"
+            data.mkdir()
+            mat = {
+                "schema_version": 1,
+                "material_id": "kodak-portra-800",
+                "charts": [
+                    {
+                        "chart_id": "kodak-e4040-2025-01-characteristic-ei1600",
+                        "kind": "characteristic_curve",
+                        "y": {"quantity": "density"},
+                        "curves": [{"label": "red", "x_start": -1.0, "x_step": 1.0, "values": [0.5, 1.5]}],
+                    },
+                    {
+                        "chart_id": "kodak-e4040-2025-01-mtf",
+                        "kind": "mtf",
+                        "y": {"quantity": "response"},
+                        "curves": [{"label": "red", "x_start": 1.0, "x_step": 1.0, "values": [100.0, 95.0, 90.0]}],
+                    },
+                ],
+            }
+            (data / "kodak-portra-800.json").write_text(json.dumps(mat), encoding="utf-8")
+            film_lab = root / "film-lab"
+            (film_lab / "profiles").mkdir(parents=True)
+            profile = {
+                "source_document": "E-4040",
+                "charts": {
+                    "characteristic": {"curves": {"red": {"x": [-1.0, 0.0], "y": [0.2, 1.0]}}},
+                    "modulation_transfer": {"curves": {"red": {"x": [1.0, 2.0, 3.0], "y": [1.0, 0.95, 0.90]}}},
+                },
+            }
+            (film_lab / "profiles" / "kodak_portra_800.json").write_text(json.dumps(profile), encoding="utf-8")
+            sfl = root / "sfl"
+            sfl.mkdir()
+            report = run_crosscheck(data, film_lab, sfl, root / "out")
+            self.assertEqual(len(report["rows"]), 1)
+            self.assertFalse(report["rows"][0]["flagged"])
+            self.assertLess(report["rows"][0]["max_abs_diff"], 1e-6)
+            self.assertTrue(any("push-process" in u["reason"] for u in report["unmatched"]))
+
 
 class RevisionTests(unittest.TestCase):
     def setUp(self):

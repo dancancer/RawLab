@@ -1,0 +1,199 @@
+{
+  "schema_version": 1,
+  "doc_id": "fujifilm-af3-202e",
+  "materials": {
+    "fujifilm-velvia-100": {
+      "manufacturer": "FUJIFILM",
+      "product": "FUJICHROME Velvia 100 Professional [RVP100]",
+      "type": "color_reversal",
+      "density_type": "Status A"
+    }
+  },
+  "charts": [
+    {
+      "chart_id": "fujifilm-af3-202e-characteristic",
+      "material_id": "fujifilm-velvia-100",
+      "page": 8,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves",
+      "approx_frame": [86.04, 446.51, 281.83, 619.78],
+      "x": {
+        "quantity": "log_exposure",
+        "unit": "log10 lux·s",
+        "scale": "linear",
+        "range": [-3.5, 1.0],
+        "tick_step": 0.5,
+        "piecewise": true,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-202E p8 chart axis numbers are embedded as vector glyph outlines with no text layer"
+        }
+      },
+      "y": {
+        "quantity": "density",
+        "unit": "Status A density",
+        "scale": "linear",
+        "range": [0.0, 4.0],
+        "tick_step": 0.5,
+        "piecewise": true,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-202E p8 chart axis numbers are embedded as vector glyph outlines with no text layer"
+        }
+      },
+      "curves": [
+        {"label": "red", "printed_label": "R", "match": {"dash": [[], 0.0]}},
+        {"label": "green", "printed_label": "G", "match": {"dash": [[8.999, 1.5, 2.5, 1.5], 0.0]}},
+        {"label": "blue", "printed_label": "B", "match": {"dash": [[3.0, 1.5], 0.0]}}
+      ],
+      "conditions": {
+        "printed": "Exposure: Daylight  Process: E-6/CR-56  Densitometry: Status A",
+        "exposure": "Daylight",
+        "process": "E-6/CR-56",
+        "densitometry": "Status A"
+      }
+    },
+    {
+      "chart_id": "fujifilm-af3-202e-spectral-sensitivity",
+      "material_id": "fujifilm-velvia-100",
+      "page": 8,
+      "kind": "spectral_sensitivity",
+      "title": "Spectral Sensitivity Curves",
+      "approx_frame": [335.48, 448.95, 533.82, 619.06],
+      "split_subpaths": true,
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [381.0, 718.0],
+        "ticks": [400.0, 500.0, 600.0, 700.0],
+        "edge_ticks": [false, false],
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-202E p8 chart axis numbers are embedded as vector glyph outlines with no text layer"
+        }
+      },
+      "y": {
+        "quantity": "log_sensitivity",
+        "unit": "log10 relative sensitivity",
+        "scale": "linear",
+        "range": [-1.42, 1.45],
+        "ticks": [-1.0, 0.0, 1.0],
+        "edge_ticks": [false, false],
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-202E p8 chart axis numbers are embedded as vector glyph outlines with no text layer"
+        }
+      },
+      "curves": [
+        {"label": "yellow_forming_layer", "printed_label": "Blue Sensitive Layer"},
+        {"label": "magenta_forming_layer", "printed_label": "Green Sensitive Layer"},
+        {"label": "cyan_forming_layer", "printed_label": "Red Sensitive Layer"}
+      ],
+      "order_by": {
+        "key": "x_at_max_y",
+        "descending": false,
+        "reason": "Blue-, green-, and red-sensitive layers peak at ~445 nm, ~550 nm, and ~640 nm in ascending wavelength order."
+      },
+      "conditions": {
+        "printed": "Process: E-6/CR-56  Densitometry: Status A  Density: 1.0 above D-min",
+        "process": "E-6/CR-56",
+        "densitometry": "Status A",
+        "criterion_density": "1.0 above D-min"
+      }
+    },
+    {
+      "chart_id": "fujifilm-af3-202e-mtf",
+      "material_id": "fujifilm-velvia-100",
+      "page": 8,
+      "kind": "mtf",
+      "title": "MTF Curve",
+      "approx_frame": [85.82, 198.78, 281.32, 346.15],
+      "x": {
+        "quantity": "spatial_frequency",
+        "unit": "cycles/mm",
+        "scale": "log",
+        "range": [1.0, 200.0],
+        "ticks": [1, 5, 10, 20, 50, 100, 200],
+        "piecewise": true,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-202E p8 chart axis numbers are embedded as vector glyph outlines with no text layer"
+        }
+      },
+      "y": {
+        "quantity": "response",
+        "unit": "%",
+        "scale": "log",
+        "range": [2.0, 150.0],
+        "ticks": [2, 3, 5, 7, 10, 20, 30, 50, 70, 100, 150],
+        "piecewise": true,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-202E p8 chart axis numbers are embedded as vector glyph outlines with no text layer"
+        }
+      },
+      "curves": [
+        {"label": "visual", "printed_label": "MTF Curve"}
+      ],
+      "order_by": {
+        "key": "mean_y",
+        "descending": true,
+        "reason": "Single MTF curve in this chart."
+      },
+      "conditions": {
+        "printed": "Exposure: Daylight  Process: E-6/CR-56",
+        "exposure": "Daylight",
+        "process": "E-6/CR-56"
+      }
+    },
+    {
+      "chart_id": "fujifilm-af3-202e-spectral-dye-density",
+      "material_id": "fujifilm-velvia-100",
+      "page": 8,
+      "kind": "spectral_dye_density",
+      "title": "Spectral Dye Density Curves",
+      "approx_frame": [333.23, 197.18, 534.38, 344.62],
+      "split_subpaths": true,
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [381.0, 718.0],
+        "ticks": [400.0, 500.0, 600.0, 700.0],
+        "edge_ticks": [false, false],
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-202E p8 chart axis numbers are embedded as vector glyph outlines with no text layer"
+        }
+      },
+      "y": {
+        "quantity": "spectral_density",
+        "unit": "Spectral Diffuse Density",
+        "scale": "linear",
+        "range": [0.0, 1.24],
+        "ticks": [0.0, 0.5, 1.0],
+        "edge_ticks": [true, false],
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-202E p8 chart axis numbers are embedded as vector glyph outlines with no text layer"
+        }
+      },
+      "curves": [
+        {"label": "yellow_dye", "printed_label": "Yellow"},
+        {"label": "magenta_dye", "printed_label": "Magenta"},
+        {"label": "cyan_dye", "printed_label": "Cyan"}
+      ],
+      "order_by": {
+        "key": "x_at_max_y",
+        "descending": false,
+        "reason": "Yellow (~445 nm), Magenta (~540 nm), and Cyan (~655 nm) dye peaks appear from left to right."
+      },
+      "conditions": {
+        "printed": "Exposure: Separated  Process: E-6/CR-56",
+        "exposure": "Separated",
+        "process": "E-6/CR-56"
+      }
+    }
+  ]
+}

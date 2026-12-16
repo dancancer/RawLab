@@ -93,7 +93,7 @@ def _tick_label_errors(check) -> list[str]:
     return errors
 
 
-def _monotonic_errors(kind: str, curve: dict) -> list[str]:
+def _monotonic_errors(kind: str, curve: dict, decreasing: bool = False) -> list[str]:
     """Re-check the shape rule on the stored values, including any exception's cap and reason."""
     exception = curve.get("monotonic_exception")
     if exception is not None:
@@ -104,7 +104,12 @@ def _monotonic_errors(kind: str, curve: dict) -> list[str]:
         return []
     try:
         _, errors = monotonic_check(
-            curve["values"], curve["x_start"], curve["x_step"], exception, allowance=10.0**-VALUE_DECIMALS
+            curve["values"],
+            curve["x_start"],
+            curve["x_step"],
+            exception,
+            allowance=10.0**-VALUE_DECIMALS,
+            decreasing=decreasing,
         )
     except (KeyError, TypeError, ValueError) as exc:
         return [f"cannot re-check the curve shape: {exc}"]
@@ -138,7 +143,10 @@ def check_data_file(path: Path, registry: dict[str, dict]) -> list[str]:
             errors.append(f"{name}: {cid}: monotonic_exception belongs on a curve, not on the chart")
         for curve in chart.get("curves", []):
             where = f"{name}: {cid}/{curve.get('label', '?')}"
-            errors += [f"{where}: {e}" for e in _monotonic_errors(chart["kind"], curve)]
+            errors += [
+                f"{where}: {e}"
+                for e in _monotonic_errors(chart["kind"], curve, decreasing=(data.get("type") == "color_reversal"))
+            ]
             prov = curve.get("provenance")
             if not isinstance(prov, dict):
                 errors.append(f"{where}: missing provenance")

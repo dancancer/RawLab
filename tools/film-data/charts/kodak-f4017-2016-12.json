@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "doc_id": "kodak-f4017-2016-12",
+  "materials": {
+    "kodak-tri-x-400": {
+      "manufacturer": "Kodak Alaris",
+      "product": "KODAK PROFESSIONAL TRI-X 400 Film (400TX)",
+      "type": "bw_negative",
+      "density_type": "Diffuse Visual"
+    }
+  },
+  "charts": [
+    {
+      "chart_id": "kodak-f4017-2016-12-mtf",
+      "material_id": "kodak-tri-x-400",
+      "page": 7,
+      "kind": "mtf",
+      "title": "Modulation-Transfer Curve (400TX)",
+      "approx_frame": [84.8, 558.22, 287.28, 711.03],
+      "x": {
+        "quantity": "spatial_frequency",
+        "unit": "cycles/mm",
+        "scale": "log",
+        "range": [1.0, 600.0],
+        "ticks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400, 500, 600],
+        "piecewise": true
+      },
+      "y": {
+        "quantity": "response",
+        "unit": "%",
+        "scale": "log",
+        "range": [1.0, 200.0],
+        "ticks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200],
+        "piecewise": true
+      },
+      "curves": [
+        {"label": "visual", "printed_label": "400TX"}
+      ],
+      "order_by": {
+        "key": "mean_y",
+        "descending": true,
+        "reason": "Single MTF curve in this chart."
+      },
+      "conditions": {
+        "printed": "Process: KODAK PROFESSIONAL Developer D-76, Large Tank  Densitometry: Diffuse Visual",
+        "process": "KODAK PROFESSIONAL Developer D-76, Large Tank",
+        "densitometry": "Diffuse Visual"
+      },
+      "notes": "Piecewise calibration handles legacy Illustrator grid jitter (~0.0126 max affine residual)."
+    },
+    {
+      "chart_id": "kodak-f4017-2016-12-spectral-sensitivity",
+      "material_id": "kodak-tri-x-400",
+      "page": 7,
+      "kind": "spectral_sensitivity",
+      "title": "Spectral-Sensitivity Curves (400TX)",
+      "approx_frame": [86.94, 349.03, 287.37, 500.33],
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [250.0, 750.0],
+        "ticks": [250, 300, 350, 400, 450, 500, 550, 600, 650, 700],
+        "edge_ticks": [true, false]
+      },
+      "y": {"quantity": "log_sensitivity", "unit": "log10 (cm²/erg)", "scale": "linear", "range": [0.0, 4.0], "tick_step": 1.0},
+      "curves": [
+        {
+          "label": "d_1_0_above_fog",
+          "printed_label": "D = 1.0 above Gross Fog",
+          "match": {"dash": [[], 0.0]}
+        },
+        {
+          "label": "d_0_3_above_fog",
+          "printed_label": "D = 0.3 above Gross Fog",
+          "match": {"dash": [[3.2375, 1.6188], 0.0]}
+        }
+      ],
+      "conditions": {
+        "printed": "Effective Exposure: 1.4 Seconds  Process: KODAK PROFESSIONAL D-76 Developer, 7 minutes, 20°C (68°F)",
+        "effective_exposure": "1.4 Seconds",
+        "process": "KODAK PROFESSIONAL D-76 Developer, 7 minutes, 20°C (68°F)"
+      }
+    },
+    {
+      "chart_id": "kodak-f4017-2016-12-characteristic-35mm-tmax",
+      "material_id": "kodak-tri-x-400",
+      "page": 7,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves (400TX 135, T-MAX Developer)",
+      "approx_frame": [366.42, 538.02, 550.85, 722.52],
+      "x": {"quantity": "log_exposure", "unit": "log10 lux·s", "scale": "linear", "range": [-4.0, 1.0], "tick_step": 1.0},
+      "y": {"quantity": "density", "unit": "Diffuse Visual Density", "scale": "linear", "range": [0.0, 4.0], "tick_step": 1.0},
+      "curves": [
+        {"label": "6_min", "printed_label": "6 min", "match": {"dash": [[], 0.0]}},
+        {"label": "7_min", "printed_label": "7 min", "match": {"dash": [[3.2394, 1.6197], 0.0]}},
+        {"label": "9_min", "printed_label": "9 min", "match": {"dash": [[6.4789, 3.2394], 0.0]}},
+        {"label": "11_min", "printed_label": "11 min", "match": {"dash": [[16.1972, 3.2394, 3.2394, 3.2394, 3.2394, 3.2394], 0.0]}}
+      ],
+      "conditions": {
+        "printed": "Size: 135  Exposure: Daylight, 1/100 sec  Process: KODAK PROFESSIONAL T-MAX Developer (1:4), Small Tank, 20°C (68°F), Agitation at 30-sec intervals",
+        "format": "135",
+        "developer": "T-MAX Developer (1:4)"
+      }
+    },
+    {
+      "chart_id": "kodak-f4017-2016-12-characteristic-120-tmax",
+      "material_id": "kodak-tri-x-400",
+      "page": 7,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves (400TX 120, T-MAX Developer)",
+      "approx_frame": [367.17, 273.76, 551.6, 458.26],
+      "x": {"quantity": "log_exposure", "unit": "log10 lux·s", "scale": "linear", "range": [-4.0, 1.0], "tick_step": 1.0},
+      "y": {"quantity": "density", "unit": "Diffuse Visual Density", "scale": "linear", "range": [0.0, 4.0], "tick_step": 1.0},
+      "curves": [
+        {"label": "6_min", "printed_label": "6 min", "match": {"dash": [[], 0.0]}},
+        {"label": "7_min", "printed_label": "7 min", "match": {"dash": [[3.2394, 1.6197], 0.0]}},
+        {"label": "9_min", "printed_label": "9 min", "match": {"dash": [[6.4789, 3.2394], 0.0]}},
+        {"label": "11_min", "printed_label": "11 min", "match": {"dash": [[16.1972, 3.2394, 3.2394, 3.2394, 3.2394, 3.2394], 0.0]}}
+      ],
+      "conditions": {
+        "printed": "Size: 120  Exposure: Daylight, 1/100 sec  Process: KODAK PROFESSIONAL T-MAX Developer (1:4), Small Tank, 20°C (68°F), Agitation at 30-sec intervals",
+        "format": "120",
+        "developer": "T-MAX Developer (1:4)"
+      }
+    },
+    {
+      "chart_id": "kodak-f4017-2016-12-characteristic-35mm-d76",
+      "material_id": "kodak-tri-x-400",
+      "page": 8,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves (400TX 135, D-76 Developer)",
+      "approx_frame": [81.4, 541.02, 265.84, 725.52],
+      "x": {"quantity": "log_exposure", "unit": "log10 lux·s", "scale": "linear", "range": [-4.0, 1.0], "tick_step": 1.0},
+      "y": {"quantity": "density", "unit": "Diffuse Visual Density", "scale": "linear", "range": [0.0, 4.0], "tick_step": 1.0},
+      "curves": [
+        {"label": "6_min", "printed_label": "6 min", "match": {"dash": [[], 0.0]}},
+        {"label": "8_min", "printed_label": "8 min", "match": {"dash": [[3.2394, 1.6197], 0.0]}},
+        {"label": "10_min", "printed_label": "10 min", "match": {"dash": [[6.4789, 3.2394], 0.0]}},
+        {"label": "12_min", "printed_label": "12 min", "match": {"dash": [[16.1972, 3.2394, 3.2394, 3.2394, 3.2394, 3.2394], 0.0]}}
+      ],
+      "conditions": {
+        "printed": "Size: 135  Exposure: Daylight, 1/100 sec  Process: KODAK PROFESSIONAL D-76 Developer, Small Tank, 20°C (68°F), Agitation at 30-sec intervals",
+        "format": "135",
+        "developer": "D-76"
+      }
+    },
+    {
+      "chart_id": "kodak-f4017-2016-12-characteristic-120-d76",
+      "material_id": "kodak-tri-x-400",
+      "page": 8,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves (400TX 120, D-76 Developer)",
+      "approx_frame": [81.4, 273.18, 265.84, 457.67],
+      "x": {"quantity": "log_exposure", "unit": "log10 lux·s", "scale": "linear", "range": [-4.0, 1.0], "tick_step": 1.0},
+      "y": {"quantity": "density", "unit": "Diffuse Visual Density", "scale": "linear", "range": [0.0, 4.0], "tick_step": 1.0},
+      "curves": [
+        {"label": "6_min", "printed_label": "6 min", "match": {"dash": [[], 0.0]}},
+        {"label": "8_min", "printed_label": "8 min", "match": {"dash": [[3.2394, 1.6197], 0.0]}},
+        {"label": "10_min", "printed_label": "10 min", "match": {"dash": [[6.4789, 3.2394], 0.0]}},
+        {"label": "12_min", "printed_label": "12 min", "match": {"dash": [[16.1972, 3.2394, 3.2394, 3.2394, 3.2394, 3.2394], 0.0]}}
+      ],
+      "conditions": {
+        "printed": "Size: 120  Exposure: Daylight, 1/100 sec  Process: KODAK PROFESSIONAL D-76 Developer, Small Tank, 20°C (68°F), Agitation at 30-sec intervals",
+        "format": "120",
+        "developer": "D-76"
+      }
+    }
+  ],
+  "notes": "Digitizes 400TX charts on pages 7-8; excludes Contrast Index and 320TXP charts per A0b scope."
+}
