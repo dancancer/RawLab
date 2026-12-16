@@ -47,7 +47,7 @@ def material(*curves, **changes):
         "schema_version": 1,
         "material_id": "maker-film-x",
         "inferred_rules": [],
-        "charts": [{"chart_id": "c1", "x": {"quantity": "wavelength"}, "y": {"quantity": "spectral_density"}, "curves": list(curves)}],
+        "charts": [{"chart_id": "c1", "kind": "spectral_dye_density", "x": {"quantity": "wavelength"}, "y": {"quantity": "spectral_density"}, "curves": list(curves)}],
     }
     data.update(changes)
     return data
@@ -138,6 +138,18 @@ class ProvenanceTests(unittest.TestCase):
         ):
             self.write_data(material(curve(tick_labels=bad)))
             self.assert_error("tick_labels")
+
+    def test_tolerance_cannot_be_widened_by_renaming_a_quantity(self):
+        data = material(curve(max_tick_residual={"x": 0.04, "y": 0.3}))
+        data["charts"][0]["y"]["quantity"] = "wavelength"
+        self.write_data(data)
+        self.assert_error("y quantity")
+        data["charts"][0]["y"]["quantity"] = "spectral_density"
+        self.write_data(data)
+        self.assert_error("tolerance")
+        data["charts"][0]["kind"] = "unknown"
+        self.write_data(data)
+        self.assert_error("no axis quantities")
 
     def test_material_must_be_listed_in_used_for(self):
         self.write_sources([dict(DOC, used_for=["another-film"])])

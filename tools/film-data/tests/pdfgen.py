@@ -152,6 +152,7 @@ class Chart:
     def spec(self, chart_id: str = "test-chart", labels=("a",), order_key: str = "mean_y", kind: str = "spectral_dye_density") -> dict:
         fx0, fy0, fx1, fy1 = self.frame
         x_quantity = "wavelength" if kind != "characteristic_curve" else "log_exposure"
+        y_quantity = {"characteristic_curve": "density", "spectral_sensitivity": "log_sensitivity"}.get(kind, "spectral_density")
         return {
             "chart_id": chart_id,
             "material_id": "test-material",
@@ -160,7 +161,7 @@ class Chart:
             "title": "Test chart",
             "approx_frame": [fx0 + 0.7, fy0 - 0.6, fx1 - 0.5, fy1 + 0.8],
             "x": {"quantity": x_quantity, "unit": "nm", "scale": "linear", "range": list(self.x_range), "tick_step": self.x_step},
-            "y": {"quantity": "density", "unit": "density", "scale": "linear", "range": list(self.y_range), "tick_step": self.y_step},
+            "y": {"quantity": y_quantity, "unit": "density", "scale": "linear", "range": list(self.y_range), "tick_step": self.y_step},
             "curves": [{"label": label} for label in labels],
             "order_by": {"key": order_key, "descending": True, "reason": "test"},
             "conditions": {"printed": "test"},

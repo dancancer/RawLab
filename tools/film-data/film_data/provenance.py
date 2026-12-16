@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .calibrate import DEFAULT_TOLERANCE, LABEL_MIN_MATCHED, WAVELENGTH_TOLERANCE
+from .calibrate import LABEL_MIN_MATCHED, axis_tolerance
+from .digitize import axis_quantity_errors
 from .registry import validate_registry
 
 # 上游项目、fispec 与 SMPTE ST 2065 的数值不能作为出处；在来源清单和数据文件里出现都算违规
@@ -54,10 +55,6 @@ def find_pdfs(project_dir: Path) -> list[Path]:
     return sorted(found)
 
 
-def _tolerance(quantity: str) -> float:
-    return WAVELENGTH_TOLERANCE if quantity == "wavelength" else DEFAULT_TOLERANCE
-
-
 def _tick_label_errors(check) -> list[str]:
     """Each axis either had its printed tick labels confirmed, or records why it was not checked."""
     if not isinstance(check, dict) or set(check) != {"x", "y"}:
@@ -101,8 +98,12 @@ def check_data_file(path: Path, registry: dict[str, dict]) -> list[str]:
         errors.append(f"{name}: inferred_rules must stay empty in A0")
     for chart in data.get("charts", []):
         cid = chart.get("chart_id", "?")
-        x_tol = _tolerance(chart.get("x", {}).get("quantity", ""))
-        y_tol = _tolerance(chart.get("y", {}).get("quantity", ""))
+        quantity_errors = axis_quantity_errors(chart.get("kind"), chart.get("x", {}), chart.get("y", {}))
+        if quantity_errors:
+            errors += [f"{name}: {cid}: {e}" for e in quantity_errors]
+            continue
+        x_tol = axis_tolerance("x", chart["x"]["quantity"])
+        y_tol = axis_tolerance("y", chart["y"]["quantity"])
         for curve in chart.get("curves", []):
             where = f"{name}: {cid}/{curve.get('label', '?')}"
             prov = curve.get("provenance")

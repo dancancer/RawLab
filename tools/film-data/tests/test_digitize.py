@@ -113,6 +113,13 @@ class DigitizeChartTests(unittest.TestCase):
         self.assertEqual(by_label["red_one"].path.stroke_color, (1.0, 0.0, 0.0))
         self.assertGreater(np.mean(by_label["red_one"].values), np.mean(by_label["blue_one"].values))
 
+    def test_y_axis_named_wavelength_is_rejected(self):
+        chart = two_curve_chart()
+        spec = chart.spec(labels=("high", "low"))
+        spec["y"]["quantity"] = "wavelength"
+        with self.assertRaisesRegex(DigitizeError, "y quantity"):
+            digitize_chart(spec, page_paths(chart), "doc-1")
+
     def test_curve_count_must_match(self):
         chart = two_curve_chart()
         with self.assertRaisesRegex(DigitizeError, "found 2 curve paths, expected 3"):
@@ -237,6 +244,20 @@ class ChartDefinitionTests(unittest.TestCase):
         data["charts"][0]["x"]["quantity"] = "log_exposure"
         data["charts"][0]["monotonic_exception"] = {"max_drop": 0.2, "x_from": 0, "reason": "too loose"}
         self.assertTrue(any("monotonic_exception" in e for e in validate_chart_file(data)))
+
+    def test_axis_quantities_are_fixed_per_chart_kind(self):
+        for kind, axis, quantity in (
+            ("spectral_dye_density", "y", "wavelength"),
+            ("spectral_dye_density", "y", "log_sensitivity"),
+            ("characteristic_curve", "x", "wavelength"),
+            ("mtf", "x", "spatial_frequency"),
+        ):
+            data = self.base()
+            chart = data["charts"][0]
+            chart["kind"] = kind
+            chart[axis]["quantity"] = quantity
+            errors = validate_chart_file(data)
+            self.assertTrue(any("quantit" in e for e in errors), (kind, axis, quantity, errors))
 
     def test_committed_chart_definitions_are_valid(self):
         registry = load_registry(SOURCES_FILE)

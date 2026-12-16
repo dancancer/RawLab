@@ -18,6 +18,13 @@ CHART_KINDS = ("spectral_sensitivity", "characteristic_curve", "spectral_dye_den
 MATERIAL_TYPES = ("color_negative", "color_reversal", "bw_negative", "print_film", "paper")
 # 只在这两种横轴上定义了重采样网格；其他图表（MTF、颗粒度）在 A0b 再定
 GRID_STEP = {"wavelength": 1.0, "log_exposure": 0.01}
+# 每种图表两根轴允许的物理量。容差由轴和物理量决定，名字不能随意写，否则换个名字就能放宽容差；
+# MTF、颗粒度还没有定义，在 A0b 补上
+AXIS_QUANTITIES = {
+    "spectral_sensitivity": {"x": ("wavelength",), "y": ("log_sensitivity",)},
+    "characteristic_curve": {"x": ("log_exposure",), "y": ("density",)},
+    "spectral_dye_density": {"x": ("wavelength",), "y": ("spectral_density",)},
+}
 ORDER_KEYS = ("mean_y", "max_y", "min_y", "x_at_max_y", "y_at_min_x", "min_x", "max_x")
 CURVE_FRAME_MARGIN_PT = 1.5
 CURVE_MIN_EXTENT = 0.05
@@ -81,8 +88,7 @@ def validate_chart_file(data: dict, registry: dict[str, dict] | None = None) -> 
                 AxisSpec.from_json(chart[axis]).label_values()
             except (KeyError, TypeError, ValueError) as exc:
                 errors.append(f"{cid}: axis {axis}: {exc}")
-        if chart["x"].get("quantity") not in GRID_STEP:
-            errors.append(f"{cid}: no resampling grid for x quantity {chart['x'].get('quantity')!r}")
+        errors += [f"{cid}: {e}" for e in axis_quantity_errors(chart["kind"], chart["x"], chart["y"])]
         labels = [c.get("label") for c in chart["curves"]]
         if not labels or len(set(labels)) != len(labels) or not all(isinstance(l, str) and l for l in labels):
             errors.append(f"{cid}: curves need unique labels")
@@ -107,6 +113,18 @@ def validate_chart_file(data: dict, registry: dict[str, dict] | None = None) -> 
                     f"{cid}: monotonic_exception needs a characteristic chart, max_drop in (0, "
                     f"{MONOTONIC_EXCEPTION_CAP}], x_from and a reason"
                 )
+    return errors
+
+
+def axis_quantity_errors(kind, x: dict, y: dict) -> list[str]:
+    allowed = AXIS_QUANTITIES.get(kind)
+    if allowed is None:
+        return [f"no axis quantities are defined for kind {kind!r} yet"]
+    errors = []
+    for name, axis in (("x", x), ("y", y)):
+        quantity = axis.get("quantity") if isinstance(axis, dict) else None
+        if quantity not in allowed[name]:
+            errors.append(f"{kind} chart: {name} quantity must be one of {allowed[name]}, not {quantity!r}")
     return errors
 
 
@@ -325,6 +343,9 @@ class ChartResult:
 def digitize_chart(chart: dict, page: Page, doc_id: str) -> ChartResult:
     cid = chart["chart_id"]
     paths = page.paths
+    quantity_errors = axis_quantity_errors(chart["kind"], chart["x"], chart["y"])
+    if quantity_errors:
+        raise DigitizeError(f"{cid}: " + "; ".join(quantity_errors))
     x_axis = AxisSpec.from_json(chart["x"])
     y_axis = AxisSpec.from_json(chart["y"])
     try:
@@ -358,7 +379,7 @@ def digitize_chart(chart: dict, page: Page, doc_id: str) -> ChartResult:
         except DigitizeError as exc:
             raise DigitizeError(f"{cid}/{curve['label']}: {exc}") from exc
         # 回退超过横轴容差说明这条线不是 x 的函数，取点会出错
-        if check["backtrack_x"] > x_axis.tolerance:
+        if check["backtrack_x"] > calib.x.tolerance:
             raise DigitizeError(f"{cid}/{curve['label']}: curve steps back by {check['backtrack_x']:.4f} in x")
         if chart["kind"] == "characteristic_curve":
             check.update(check_monotonic(values, x_start, step, chart.get("monotonic_exception"), f"{cid}/{curve['label']}"))

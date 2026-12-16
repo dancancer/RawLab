@@ -62,6 +62,7 @@ uv run --project tools/film-data --frozen python -m unittest discover -s tools/f
   - `chart_id`、`material_id`、`page`（从 1 开始）、`kind`、`title`；
   - `approx_frame`：坐标框的大致位置 `[x0, y0, x1, y1]`，PDF 点，原点在页面左下角，y 向上；工具在 3 点以内找到真正的边；
   - `x`、`y`：`quantity`、`unit`、`scale`（`linear` 或 `log`）、`range`（坐标框两端的标注值）、`tick_step`，或者给出全部刻度值 `ticks`（对数轴必须这样给）；
+    - `quantity` 按图表种类固定，因为容差由轴和物理量决定：光谱感光度 x `wavelength`、y `log_sensitivity`；特性曲线 x `log_exposure`、y `density`；染料密度 x `wavelength`、y `spectral_density`。波长只能在横轴；别的写法在图表定义和 `data/` 检查里都报错。MTF、颗粒度在 A0b 再定；
     - 手册没有文本层（文字转成了轮廓，例如 Kodak Gold 200 的 E-7022）时，可以在这根轴上写 `"label_check": {"enabled": false, "reason": "..."}` 关掉刻度文字核对，原因必填，会写进每条曲线的出处；不能用来打开或放宽别的检查；
   - `curves`：每条曲线一个 `label`；可以用 `match`（`stroke_color`、`line_width`、`dash`）按线型识别；
   - `order_by`：没有 `match` 的曲线按这个规则排序后依次对应 `curves`，键可以是 `mean_y`、`max_y`、`min_y`、`x_at_max_y`、`y_at_min_x`、`min_x`、`max_x`，必须写 `reason`；

@@ -62,6 +62,14 @@ class CalibrationTests(unittest.TestCase):
         with self.assertRaisesRegex(CalibrationError, "y axis"):
             run(Chart(y_shift={1: 1.0}))
 
+    def test_wavelength_on_the_y_axis_is_rejected(self):
+        # 挪 20 点约是 0.25 的密度；纵轴若借到波长的 0.5 容差，这个错位就会被放过
+        chart = Chart(y_shift={1: 20.0})
+        spec = chart.spec()
+        spec["y"]["quantity"] = "wavelength"
+        with self.assertRaisesRegex(CalibrationError, "only allowed on the x axis"):
+            run(chart, spec=spec)
+
     def test_neighbour_chart_on_the_same_baseline_is_ignored(self):
         neighbour = Chart(frame=(420.0, 399.4, 560.0, 600.0), x_range=(0.0, 1.0), x_step=0.5)
         calib = run(Chart(), neighbour)

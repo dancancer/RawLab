@@ -41,6 +41,19 @@ class CalibrationError(RuntimeError):
     pass
 
 
+def axis_tolerance(axis: str, quantity: str) -> float:
+    """The tolerance follows from the axis and its quantity only.
+
+    Wavelength gets the wide 0.5 nm tolerance, so it is allowed on the x axis only; otherwise
+    naming a y axis "wavelength" would loosen its tolerance a hundredfold.
+    """
+    if quantity == "wavelength":
+        if axis != "x":
+            raise ValueError(f"{axis} axis: quantity 'wavelength' is only allowed on the x axis")
+        return WAVELENGTH_TOLERANCE
+    return DEFAULT_TOLERANCE
+
+
 @dataclass
 class AxisSpec:
     quantity: str
@@ -86,10 +99,6 @@ class AxisSpec:
             ticks=None if ticks is None else [float(t) for t in ticks],
             label_check_off_reason=off_reason,
         )
-
-    @property
-    def tolerance(self) -> float:
-        return WAVELENGTH_TOLERANCE if self.quantity == "wavelength" else DEFAULT_TOLERANCE
 
     def to_fit_space(self, value: float) -> float:
         return math.log10(value) if self.scale == "log" else value
@@ -222,6 +231,10 @@ def find_ticks(segments, frame: Frame) -> tuple[list[float], list[float]]:
 
 def fit_axis(axis: AxisSpec, edge_lo: float, edge_hi: float, tick_positions: list[float], name: str) -> AxisMap:
     """Fit position → value from the frame edges and the ticks; check every residual."""
+    try:
+        tolerance = axis_tolerance(name, axis.quantity)
+    except ValueError as exc:
+        raise CalibrationError(str(exc)) from exc
     if not tick_positions:
         raise CalibrationError(f"{name} axis: no tick marks or grid lines inside the frame")
     lo_val, hi_val = axis.to_fit_space(axis.range[0]), axis.to_fit_space(axis.range[1])
@@ -243,14 +256,14 @@ def fit_axis(axis: AxisSpec, edge_lo: float, edge_hi: float, tick_positions: lis
         positions=[float(p) for p in positions],
         labels=[float(v) for v in labels],
         residuals=[float(r) for r in residuals],
-        tolerance=axis.tolerance,
+        tolerance=tolerance,
         scale=axis.scale,
     )
     worst = int(np.argmax(residuals))
-    if residuals[worst] > axis.tolerance:
+    if residuals[worst] > tolerance:
         raise CalibrationError(
             f"{name} axis: tick at {positions[worst]:.3f} pt maps {residuals[worst]:.4f} from its label "
-            f"{labels[worst]:g} (tolerance {axis.tolerance})"
+            f"{labels[worst]:g} (tolerance {tolerance})"
         )
     return axis_map
 
