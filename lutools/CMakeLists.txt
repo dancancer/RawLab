@@ -98,6 +98,7 @@ set(CORE_SOURCES
     src/core/color_converter.cpp
     src/core/photo_color_hwy.cpp
     src/core/raw_processor.cpp
+    src/core/image_encoder.cpp
     src/core/raw_focus_point.cpp
     src/core/x3f_processor.cpp
     src/core/lens_correction.cpp
