@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -336,7 +337,8 @@ class ChartDefinitionTests(unittest.TestCase):
             ("spectral_dye_density", "y", "wavelength"),
             ("spectral_dye_density", "y", "log_sensitivity"),
             ("characteristic_curve", "x", "wavelength"),
-            ("mtf", "x", "spatial_frequency"),
+            ("mtf", "y", "density"),
+            ("granularity", "x", "log_exposure"),
         ):
             data = self.base()
             chart = data["charts"][0]
@@ -395,6 +397,102 @@ class NonPdfDocumentTests(unittest.TestCase):
             doc = {"id": "cie-ds-x", "sha256": hashlib.sha256(csv.read_bytes()).hexdigest()}
             with self.assertRaisesRegex(DigitizeError, "not a PDF"):
                 digitize_document({"charts": []}, doc, csv)
+
+
+class AdvancedVectorFeaturesTests(unittest.TestCase):
+    def test_mtf_log_log_resamples_and_renders_overlay(self):
+        # Log-x 1..100, log-y 1..100 chart rendered manually in PDF points
+        x0, y0, x1, y1 = 100.0, 200.0, 300.0, 360.0
+        px = lambda v: x0 + (math.log10(v) / 2.0) * (x1 - x0)
+        py = lambda v: y0 + (math.log10(v) / 2.0) * (y1 - y0)
+        ticks_x = [1, 2, 5, 10, 20, 50, 100]
+        ticks_y = [1, 2, 5, 10, 20, 50, 100]
+        ops = [
+            f"0 0 0 RG 0.5 w {x0} {y0} {x1 - x0} {y1 - y0} re S",
+            *[f"{px(v):.3f} {y0} m {px(v):.3f} {y1} l S" for v in ticks_x[1:-1]],
+            *[f"{x0} {py(v):.3f} m {x1} {py(v):.3f} l S" for v in ticks_y[1:-1]],
+            *[f"BT /F1 8 Tf {px(v) - 3:.3f} {y0 - 10} Td ({v}) Tj ET" for v in ticks_x],
+            *[f"BT /F1 8 Tf {x0 - 16} {py(v) - 3:.3f} Td ({v}) Tj ET" for v in ticks_y],
+            f"0.2 0.2 0.8 RG 1.0 w {px(1):.3f} {py(100):.3f} m {px(10):.3f} {py(80):.3f} l {px(100):.3f} {py(20):.3f} l S",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "mtf.pdf"
+            pdf.write_bytes(build_pdf(["\n".join(ops)]))
+            page = read_page(pdf, 1)
+        spec = {
+            "chart_id": "mtf-test",
+            "material_id": "m",
+            "page": 1,
+            "kind": "mtf",
+            "title": "MTF",
+            "approx_frame": [x0, y0, x1, y1],
+            "x": {"quantity": "spatial_frequency", "unit": "cycles/mm", "scale": "log", "range": [1.0, 100.0], "ticks": ticks_x},
+            "y": {"quantity": "response", "unit": "%", "scale": "log", "range": [1.0, 100.0], "ticks": ticks_y},
+            "curves": [{"label": "visual"}],
+            "order_by": {"key": "mean_y", "descending": True, "reason": "single"},
+            "conditions": {"printed": "test"},
+        }
+        res = digitize_chart(spec, page, "doc-1")
+        self.assertEqual(res.curves[0].x_step, 1.0)
+        self.assertAlmostEqual(res.curves[0].values[0], 100.0, delta=0.5)
+        self.assertAlmostEqual(res.curves[0].values[-1], 20.0, delta=0.5)
+        svg = render_svg(res)
+        self.assertIn("<circle", svg)
+
+    def test_split_subpaths_stitch_fragments_and_ignore_curves(self):
+        # Single vector path containing two subpaths + a split fragment + secondary UV lobe
+        chart = Chart(x_range=(300.0, 700.0), x_step=100.0, y_range=(0.0, 3.0), y_step=1.0)
+        p400, p500, p600, p320, p360 = (
+            chart.pt(400, 0.5),
+            chart.pt(500, 2.0),
+            chart.pt(600, 2.5),
+            chart.pt(320, 0.1),
+            chart.pt(360, 0.4),
+        )
+        p500b = chart.pt(500, 0.2)
+        main_1 = f"{p400[0]:.2f} {p400[1]:.2f} m {p500[0]:.2f} {p500[1]:.2f} l"
+        main_2a = f"{p500b[0]:.2f} {p500b[1]:.2f} m {p600[0]:.2f} {p600[1]:.2f} l"
+        main_2b_flat = f"{p600[0]:.2f} {p600[1]:.2f} m {p600[0] + 2.0:.2f} {p600[1]:.2f} l"
+        lobe = f"{p320[0]:.2f} {p320[1]:.2f} m {p360[0]:.2f} {p360[1]:.2f} l"
+        ops = [
+            chart.content(),
+            f"0 0 0 RG 1.0 w {main_1} {main_2a} S",
+            f"0 0 0 RG 1.0 w {main_2b_flat} S",
+            f"0 0 0 RG 1.0 w {lobe} S",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "split.pdf"
+            pdf.write_bytes(build_pdf(["\n".join(ops)]))
+            page = read_page(pdf, 1)
+        spec = chart.spec(labels=("magenta_forming_layer", "cyan_forming_layer"), kind="spectral_sensitivity")
+        spec["split_subpaths"] = True
+        spec["stitch_fragments"] = True
+        spec["ignore_curves"] = [{"x_range": [310.0, 370.0], "y_range": [0.0, 0.5], "reason": "secondary UV lobe"}]
+        spec["order_by"] = {"key": "x_at_max_y", "descending": False, "reason": "peaks L to R"}
+        res = digitize_chart(spec, page, "doc-1")
+        self.assertEqual([c.label for c in res.curves], ["magenta_forming_layer", "cyan_forming_layer"])
+        self.assertGreater(res.curves[1].values[-1], 2.49)
+
+    def test_reversal_characteristic_decreases_and_supports_toe_and_window_exceptions(self):
+        rev_pts = [(-3.0, 3.0), (-2.0, 2.0), (-1.0, 0.5), (0.0, 0.2)]
+        chart = Chart(x_range=(-3.0, 1.0), x_step=1.0, y_range=(0.0, 3.5), y_step=0.5, curves=[Curve(polyline=rev_pts)])
+        spec = chart.spec(labels=("red",), kind="characteristic_curve")
+        res = digitize_chart(spec, page_paths(chart), "doc-1", material_type="color_reversal")
+        self.assertLess(res.curves[0].check["max_drop"], 0.01)
+
+        toe_dip = [(-3.0, 0.99), (-2.9, 0.96), (-2.0, 1.5), (0.0, 2.5)]
+        toe_chart = Chart(x_range=(-3.0, 1.0), x_step=1.0, y_range=(0.0, 3.0), y_step=1.0, curves=[Curve(polyline=toe_dip)])
+        toe_spec = toe_chart.spec(labels=("blue",), kind="characteristic_curve")
+        toe_spec["curves"][0]["monotonic_exception"] = {"max_drop": 0.035, "x_to": -2.5, "reason": "toe bow"}
+        res_toe = digitize_chart(toe_spec, page_paths(toe_chart), "doc-1", material_type="color_negative")
+        self.assertAlmostEqual(res_toe.curves[0].check["max_drop"], 0.03, places=3)
+
+        plateau = [(-3.0, 0.2), (-1.0, 2.0), (-0.8, 1.98), (-0.5, 2.02), (0.0, 2.0)]
+        p_chart = Chart(x_range=(-3.0, 1.0), x_step=1.0, y_range=(0.0, 3.0), y_step=1.0, curves=[Curve(polyline=plateau)])
+        p_spec = p_chart.spec(labels=("g",), kind="characteristic_curve")
+        p_spec["curves"][0]["monotonic_exception"] = {"max_drop": 0.025, "x_from": -1.0, "x_to": 0.0, "reason": "plateau"}
+        res_win = digitize_chart(p_spec, page_paths(p_chart), "doc-1")
+        self.assertAlmostEqual(res_win.curves[0].check["max_drop"], 0.02, places=3)
 
 
 if __name__ == "__main__":

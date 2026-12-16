@@ -88,6 +88,43 @@
         "printed": "Typical densities for a midscale neutral subject and D-min.",
         "isolated_dye_curves": "not published in this document"
       }
+    },
+    {
+      "chart_id": "kodak-e4050-2025-01-mtf",
+      "material_id": "kodak-portra-400",
+      "page": 4,
+      "kind": "mtf",
+      "title": "Modulation Transfer Function",
+      "approx_frame": [348.4, 280.8, 551.7, 446.6],
+      "x": {
+        "quantity": "spatial_frequency",
+        "unit": "cycles/mm",
+        "scale": "log",
+        "range": [1.0, 600.0],
+        "ticks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400, 500, 600]
+      },
+      "y": {
+        "quantity": "response",
+        "unit": "%",
+        "scale": "log",
+        "range": [1.0, 200.0],
+        "ticks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200]
+      },
+      "curves": [
+        {"label": "blue", "printed_label": "B"},
+        {"label": "green", "printed_label": "G"},
+        {"label": "red", "printed_label": "R"}
+      ],
+      "order_by": {
+        "key": "min_y",
+        "descending": true,
+        "reason": "At high spatial frequencies (around 100 cycles/mm) where labels B, G, R sit, the curves rank B > G > R without crossing at the right end."
+      },
+      "conditions": {
+        "printed": "Exposure: Daylight  Process: C-41",
+        "exposure": "Daylight",
+        "process": "C-41"
+      }
     }
   ]
 }

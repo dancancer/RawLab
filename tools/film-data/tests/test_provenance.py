@@ -187,6 +187,14 @@ class ProvenanceTests(unittest.TestCase):
         self.assertTrue(any("falls by 0.0200" in e for e in errors), errors)
         shoulder = {"max_drop": 0.025, "x_from": -0.98, "reason": "drawn shoulder"}
         self.assertEqual(self.characteristic([0.1, 0.3, 0.5, 0.48], shoulder), [])
+        # color_reversal must decrease monotonically
+        data = material(curve(max_tick_residual={"x": 0.001, "y": 0.001}))
+        data["type"] = "color_reversal"
+        chart = data["charts"][0]
+        chart.update(kind="characteristic_curve", x={"quantity": "log_exposure"}, y={"quantity": "density"})
+        chart["curves"][0].update(x_start=-1.0, x_step=0.01, values=[0.4, 0.3, 0.32, 0.1])
+        self.write_data(data)
+        self.assertTrue(any("rises by 0.0200" in e for e in check_project(self.root)))
 
     def test_exception_in_a_data_file_is_rechecked(self):
         falling = [0.1, 0.3, 0.5, 0.48]

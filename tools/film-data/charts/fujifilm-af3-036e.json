@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "doc_id": "fujifilm-af3-036e",
+  "materials": {
+    "fujifilm-provia-100f": {
+      "manufacturer": "FUJIFILM",
+      "product": "FUJICHROME Provia 100F Professional [RDPIII]",
+      "type": "color_reversal",
+      "density_type": "Status A"
+    }
+  },
+  "charts": [
+    {
+      "chart_id": "fujifilm-af3-036e-spectral-sensitivity",
+      "material_id": "fujifilm-provia-100f",
+      "page": 6,
+      "kind": "spectral_sensitivity",
+      "title": "Spectral Sensitivity Curves",
+      "approx_frame": [338.23, 445.08, 538.26, 622.05],
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [381.0, 718.0],
+        "ticks": [400.0, 500.0, 600.0, 700.0],
+        "edge_ticks": [false, false]
+      },
+      "y": {
+        "quantity": "log_sensitivity",
+        "unit": "log10 relative sensitivity",
+        "scale": "linear",
+        "range": [-1.45, 1.54],
+        "ticks": [-1.0, 0.0, 1.0],
+        "edge_ticks": [false, false],
+        "label_check": {
+          "ignore": [
+            {
+              "value": -1.0,
+              "printed": "–1.0",
+              "reason": "Fujifilm AF3-036E uses en-dash U+2013 in '–1.0'"
+            }
+          ]
+        }
+      },
+      "curves": [
+        {
+          "label": "yellow_forming_layer",
+          "printed_label": "Blue Sensitive Layer",
+          "match": {"stroke_color": [0.212, 0.243, 0.592]}
+        },
+        {
+          "label": "magenta_forming_layer",
+          "printed_label": "Green Sensitive Layer",
+          "match": {"stroke_color": [0.0, 0.663, 0.318]}
+        },
+        {
+          "label": "cyan_forming_layer",
+          "printed_label": "Red Sensitive Layer",
+          "match": {"stroke_color": [0.918, 0.196, 0.196]}
+        }
+      ],
+      "conditions": {
+        "printed": "Process: E-6/CR-56  Densitometry: Fuji FAD-30S (Status A)  Density: 1.0 above D-min",
+        "process": "E-6/CR-56",
+        "densitometry": "Fuji FAD-30S (Status A)",
+        "criterion_density": "1.0 above D-min"
+      }
+    }
+  ],
+  "notes": "Digitizes only the vector Spectral Sensitivity Curves on page 6; Characteristic Curves, MTF, and Spectral Dye Density Curves in AF3-036E are 1-bit CCITTFax bitmaps deferred to A0c."
+}

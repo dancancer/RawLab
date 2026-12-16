@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "doc_id": "kodak-h1-2393t-1998-09",
+  "materials": {
+    "kodak-vision-premier-2393": {
+      "manufacturer": "Kodak",
+      "product": "KODAK VISION Premier Color Print Film / 2393",
+      "type": "print_film",
+      "density_type": "Status A"
+    }
+  },
+  "charts": [
+    {
+      "chart_id": "kodak-h1-2393t-1998-09-mtf",
+      "material_id": "kodak-vision-premier-2393",
+      "page": 4,
+      "kind": "mtf",
+      "title": "Modulation-Transfer Curves",
+      "approx_frame": [440.59, 238.22, 642.89, 391.22],
+      "split_subpaths": true,
+      "x": {
+        "quantity": "spatial_frequency",
+        "unit": "cycles/mm",
+        "scale": "log",
+        "range": [1.0, 600.0],
+        "ticks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400, 500, 600],
+        "piecewise": true
+      },
+      "y": {
+        "quantity": "response",
+        "unit": "%",
+        "scale": "log",
+        "range": [1.0, 200.0],
+        "ticks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200],
+        "piecewise": true
+      },
+      "curves": [
+        {"label": "green", "printed_label": "G"},
+        {"label": "red", "printed_label": "R"},
+        {"label": "blue", "printed_label": "B"}
+      ],
+      "order_by": {
+        "key": "min_y",
+        "descending": true,
+        "reason": "The three subpaths rank G > R > B from top to bottom at high spatial frequencies, matching the printed labels G, R, B."
+      },
+      "conditions": {
+        "printed": "not stated on this chart (page 5 sensitometric curves state Process: ECP-2D)",
+        "process": "ECP-2D (per page 5)"
+      }
+    },
+    {
+      "chart_id": "kodak-h1-2393t-1998-09-characteristic",
+      "material_id": "kodak-vision-premier-2393",
+      "page": 5,
+      "kind": "characteristic_curve",
+      "title": "Sensitometric Curves",
+      "approx_frame": [185.59, 498.13, 369.9, 682.64],
+      "x": {"quantity": "log_exposure", "unit": "log10 lux·s", "scale": "linear", "range": [-1.0, 3.0], "tick_step": 1.0},
+      "y": {"quantity": "density", "unit": "Status A density", "scale": "linear", "range": [0.0, 6.0], "tick_step": 1.0},
+      "curves": [
+        {"label": "green", "printed_label": "G"},
+        {"label": "blue", "printed_label": "B"},
+        {"label": "red", "printed_label": "R"}
+      ],
+      "order_by": {
+        "key": "max_y",
+        "descending": true,
+        "reason": "Peak shoulder Status A densities rank G > B > R."
+      },
+      "conditions": {
+        "printed": "Exposure: 3200K Tungsten, 1/500 sec  Process: ECP-2D  Densitometry: Status A",
+        "exposure": "3200K Tungsten, 1/500 sec",
+        "process": "ECP-2D",
+        "densitometry": "Status A"
+      }
+    },
+    {
+      "chart_id": "kodak-h1-2393t-1998-09-spectral-sensitivity",
+      "material_id": "kodak-vision-premier-2393",
+      "page": 5,
+      "kind": "spectral_sensitivity",
+      "title": "Spectral Sensitivity Curves",
+      "approx_frame": [185.63, 218.18, 385.95, 369.65],
+      "split_subpaths": true,
+      "ignore_curves": [
+        {
+          "x_range": [340.0, 410.0],
+          "y_range": [-3.2, -0.4],
+          "reason": "Disconnected secondary UV tail separated from the main long-wavelength curve"
+        }
+      ],
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [250.0, 750.0],
+        "ticks": [250, 300, 350, 400, 450, 500, 550, 600, 650, 700],
+        "edge_ticks": [true, false]
+      },
+      "y": {"quantity": "log_sensitivity", "unit": "log10 (cm²/erg)", "scale": "linear", "range": [-3.0, 1.0], "tick_step": 1.0},
+      "curves": [
+        {"label": "yellow_forming_layer", "printed_label": "Yellow-Forming Layer"},
+        {"label": "magenta_forming_layer", "printed_label": "Magenta-Forming Layer"},
+        {"label": "cyan_forming_layer", "printed_label": "Cyan-Forming Layer"}
+      ],
+      "order_by": {
+        "key": "x_at_max_y",
+        "descending": false,
+        "reason": "Yellow-, magenta- and cyan-forming layers peak in the blue, green and red in ascending wavelength order."
+      },
+      "conditions": {
+        "printed": "Process: ECP-2D  Effective Exposure: 1/50 sec  Density: 1.0 above D-min  Densitometry: Status A",
+        "process": "ECP-2D",
+        "effective_exposure": "1/50 sec",
+        "criterion_density": "1.0 above D-min",
+        "densitometry": "Status A"
+      }
+    },
+    {
+      "chart_id": "kodak-h1-2393t-1998-09-spectral-dye-density",
+      "material_id": "kodak-vision-premier-2393",
+      "page": 5,
+      "kind": "spectral_dye_density",
+      "title": "Spectral Dye Density Curves",
+      "approx_frame": [452.75, 146.29, 636.9, 330.64],
+      "x": {"quantity": "wavelength", "unit": "nm", "scale": "linear", "range": [350.0, 750.0], "tick_step": 50.0},
+      "y": {"quantity": "spectral_density", "unit": "diffuse spectral density", "scale": "linear", "range": [0.0, 1.4], "tick_step": 0.2},
+      "curves": [
+        {"label": "midscale_neutral", "printed_label": "Visual Neutral Density 1.0"},
+        {"label": "yellow_dye", "printed_label": "Yellow"},
+        {"label": "magenta_dye", "printed_label": "Magenta"},
+        {"label": "cyan_dye", "printed_label": "Cyan"}
+      ],
+      "order_by": {
+        "key": "x_at_max_y",
+        "descending": false,
+        "reason": "Peak wavelength orders the four curves as Visual Neutral (~351 nm), Yellow (~446 nm), Magenta (~544 nm), and Cyan (~665 nm)."
+      },
+      "conditions": {
+        "printed": "Normalized Dyes to Form a Visual Neutral Density of 1.0 (Viewing Illuminant 5400 K)",
+        "viewing_illuminant": "5400 K"
+      }
+    }
+  ]
+}

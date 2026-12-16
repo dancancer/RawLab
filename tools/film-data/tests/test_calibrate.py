@@ -180,6 +180,77 @@ class CalibrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             AxisSpec.from_json({"quantity": "x", "unit": "u", "scale": "log", "range": [1, 10], "tick_step": 1})
 
+    def test_edge_ticks_false_uses_interior_ticks_only(self):
+        fx0, fy0, fx1, fy1 = 100.0, 400.0, 400.0, 600.0
+        px = lambda v: fx0 + (v - 380.0) / 340.0 * (fx1 - fx0)
+        py = lambda v: fy0 + (v / 2.5) * (fy1 - fy0)
+        ticks_x = [400.0, 500.0, 600.0, 700.0]
+        content = "\n".join([
+            f"0 0 0 RG 0.5 w {fx0} {fy0} {fx1 - fx0} {fy1 - fy0} re S",
+            *[f"{px(v):.3f} {fy0} m {px(v):.3f} {fy1} l S" for v in ticks_x],
+            *[f"{fx0} {py(v):.3f} m {fx1} {py(v):.3f} l S" for v in (0.5, 1.0, 1.5, 2.0)],
+            *[f"BT /F1 8 Tf {px(v) - text_width(str(int(v)), 8) / 2:.3f} {fy0 - 10} Td ({int(v)}) Tj ET" for v in ticks_x],
+            *[f"BT /F1 8 Tf {fx0 - 4 - text_width(f'{v:g}', 8):.3f} {py(v) - 3:.3f} Td ({v:g}) Tj ET"
+              for v in (0.0, 0.5, 1.0, 1.5, 2.0, 2.5)],
+        ])
+        spec = {
+            "approx_frame": [fx0, fy0, fx1, fy1],
+            "x": {"quantity": "wavelength", "unit": "nm", "scale": "linear", "range": [380.0, 720.0], "ticks": ticks_x, "edge_ticks": [False, False]},
+            "y": {"quantity": "spectral_density", "unit": "d", "scale": "linear", "range": [0.0, 2.5], "tick_step": 0.5},
+        }
+        page = page_of(extra=content)
+        cal = calibrate(page.paths, spec["approx_frame"], AxisSpec.from_json(spec["x"]), AxisSpec.from_json(spec["y"]), page.texts)
+        self.assertEqual(cal.x.labels, ticks_x)
+        self.assertLess(cal.x.max_residual, 0.05)
+
+    def test_piecewise_handles_minor_jitter_and_caps_gross_drift(self):
+        chart_ok = Chart(grid=True, x_shift={2: 0.8})
+        spec = chart_ok.spec()
+        spec["x"]["piecewise"] = True
+        page = page_of(chart_ok)
+        cal = calibrate(page.paths, spec["approx_frame"], AxisSpec.from_json(spec["x"]), AxisSpec.from_json(spec["y"]), page.texts)
+        self.assertIsNotNone(cal.x.knots_pos)
+        self.assertGreater(cal.x.affine_max_residual, 0.5)
+        page_bad = page_of(Chart(grid=True, x_shift={2: 6.0}))
+        with self.assertRaisesRegex(CalibrationError, "piecewise grid deviates"):
+            calibrate(page_bad.paths, spec["approx_frame"], AxisSpec.from_json(spec["x"]), AxisSpec.from_json(spec["y"]), page_bad.texts)
+
+    def test_tick_side_ignores_opposite_edge_and_overbar_marks_negative(self):
+        chart = Chart(x_range=(-2.0, 1.0), x_step=1.0)
+        fx0, fy0, fx1, fy1 = chart.frame
+        sx, _ = chart.pt(-0.5, 0.0)
+        ox, _ = chart.pt(-1.0, 0.0)
+        stray_hi = f"0 0 0 RG 0.5 w {sx:.3f} {fy1 - 4:.3f} m {sx:.3f} {fy1:.3f} l S"
+        overbar = f"0 0 0 RG 0.5 w {ox - 3:.3f} {fy0 - 2.0:.3f} m {ox + 3:.3f} {fy0 - 2.0:.3f} l S"
+        content = chart.content().replace("(-1) Tj", "(1) Tj") + "\n" + stray_hi + "\n" + overbar
+        spec = chart.spec()
+        spec["x"]["tick_side"] = "lo"
+        page = page_of(extra=content)
+        cal = calibrate(page.paths, spec["approx_frame"], AxisSpec.from_json(spec["x"]), AxisSpec.from_json(spec["y"]), page.texts)
+        self.assertEqual(cal.x.label_check["matched"], 4)
+
+    def test_label_check_ignore_allows_only_documented_misprint(self):
+        chart = Chart()
+        content = chart.content().replace("(500) Tj", "(5000) Tj")
+        spec = chart.spec()
+        spec["x"]["label_check"] = {"ignore": [{"value": 500, "printed": "5000", "reason": "misprint"}]}
+        page = page_of(extra=content)
+        cal = calibrate(page.paths, spec["approx_frame"], AxisSpec.from_json(spec["x"]), AxisSpec.from_json(spec["y"]), page.texts)
+        self.assertEqual(cal.x.label_check["matched"], 6)
+        spec["x"]["label_check"] = {"ignore": [{"value": 450, "printed": "5000", "reason": "wrong value"}]}
+        with self.assertRaisesRegex(CalibrationError, "printed as '5000'"):
+            calibrate(page.paths, spec["approx_frame"], AxisSpec.from_json(spec["x"]), AxisSpec.from_json(spec["y"]), page.texts)
+
+    def test_duplicate_ticks_within_subpoint_cluster_once(self):
+        chart = Chart(grid=True)
+        _, fy0, _, fy1 = chart.frame
+        px, _ = chart.pt(500.0, 0.0)
+        dup = f"0 0 0 RG 0.5 w {px + 0.002:.3f} {fy0:.3f} m {px + 0.002:.3f} {fy1:.3f} l S"
+        page = page_of(chart, extra=dup)
+        spec = chart.spec()
+        cal = calibrate(page.paths, spec["approx_frame"], AxisSpec.from_json(spec["x"]), AxisSpec.from_json(spec["y"]), page.texts)
+        self.assertEqual(len(cal.x.positions), 7)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "doc_id": "harman-mgfb-classic-2013-10",
+  "materials": {
+    "ilford-multigrade-fb-classic": {
+      "manufacturer": "HARMAN technology / ILFORD",
+      "product": "ILFORD MULTIGRADE FB CLASSIC Paper",
+      "type": "paper",
+      "density_type": "Visual Diffuse Reflection"
+    }
+  },
+  "charts": [
+    {
+      "chart_id": "harman-mgfb-classic-2013-10-spectral-sensitivity",
+      "material_id": "ilford-multigrade-fb-classic",
+      "page": 1,
+      "kind": "spectral_sensitivity",
+      "title": "Spectral Sensitivity",
+      "approx_frame": [332.88, 522.32, 524.1, 588.32],
+      "stitch_fragments": true,
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [300.0, 730.0],
+        "ticks": [300, 320, 340, 360, 380, 400, 420, 440, 460, 480, 500, 520, 540, 560, 580, 600, 620, 640, 660, 680, 700, 720],
+        "edge_ticks": [true, false],
+        "tick_side": "lo",
+        "label_check": {
+          "ignore": [
+            {"value": 360, "printed": "350", "reason": "Ilford MGFB Classic p1 shifts 50 nm labels ~2.2 pt right so '350' falls near the 360 nm grid tick"},
+            {"value": 460, "printed": "450", "reason": "Ilford MGFB Classic p1 shifts 50 nm labels ~2.2 pt right so '450' falls near the 460 nm grid tick"},
+            {"value": 560, "printed": "550", "reason": "Ilford MGFB Classic p1 shifts 50 nm labels ~2.2 pt right so '550' falls near the 560 nm grid tick"},
+            {"value": 660, "printed": "650", "reason": "Ilford MGFB Classic p1 shifts 50 nm labels ~2.2 pt right so '650' falls near the 660 nm grid tick"}
+          ]
+        }
+      },
+      "y": {
+        "quantity": "log_sensitivity",
+        "unit": "relative (uncalibrated wedge spectrogram, 4 grid intervals)",
+        "scale": "linear",
+        "range": [0.0, 1.0],
+        "tick_step": 0.25,
+        "label_check": {
+          "enabled": false,
+          "reason": "Ilford MGFB Classic p1 plots Relative Sensitivity with 4 grid intervals and no numeric labels"
+        }
+      },
+      "curves": [
+        {"label": "emulsion", "printed_label": "Spectral Sensitivity"}
+      ],
+      "order_by": {
+        "key": "mean_y",
+        "descending": true,
+        "reason": "Single spectral sensitivity curve in this chart."
+      },
+      "conditions": {
+        "printed": "Wedge spectrogram with Safelight Cut-off marked at 580 nm; y scale uncalibrated."
+      }
+    },
+    {
+      "chart_id": "harman-mgfb-classic-2013-10-characteristic-grades-00-3",
+      "material_id": "ilford-multigrade-fb-classic",
+      "page": 2,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves (Grades 00-3)",
+      "approx_frame": [345.66, 629.84, 526.68, 721.58],
+      "stitch_fragments": true,
+      "x": {"quantity": "log_exposure", "unit": "relative log exposure", "scale": "linear", "range": [0.0, 2.5], "tick_step": 0.5},
+      "y": {"quantity": "density", "unit": "Visual Diffuse Reflection Density", "scale": "linear", "range": [0.0, 2.5], "tick_step": 0.5, "tick_side": "lo"},
+      "curves": [
+        {"label": "grade_00", "printed_label": "00", "match": {"stroke_color": [0.0, 0.0, 0.502]}},
+        {
+          "label": "grade_0",
+          "printed_label": "0",
+          "match": {"stroke_color": [1.0, 0.0, 1.0]},
+          "monotonic_exception": {
+            "max_drop": 0.015,
+            "x_from": 2.00,
+            "x_to": 2.50,
+            "reason": "Ilford MGFB Classic p2 Grade 0 quantized vector shoulder plateau oscillates by 0.42 pt (0.0114 density) at log_exposure 2.05 and 2.48"
+          }
+        },
+        {"label": "grade_1", "printed_label": "1", "match": {"stroke_color": [0.0, 1.0, 0.0]}},
+        {"label": "grade_2", "printed_label": "2", "match": {"stroke_color": [0.0, 1.0, 1.0]}},
+        {"label": "grade_3", "printed_label": "3", "match": {"stroke_color": [1.0, 0.0, 0.0]}}
+      ],
+      "conditions": {
+        "printed": "ILFORD MULTIGRADE Filters  Paper: Glossy"
+      }
+    },
+    {
+      "chart_id": "harman-mgfb-classic-2013-10-characteristic-grades-4-5",
+      "material_id": "ilford-multigrade-fb-classic",
+      "page": 2,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves (Grades 4-5)",
+      "approx_frame": [345.54, 466.64, 526.62, 558.38],
+      "stitch_fragments": true,
+      "x": {"quantity": "log_exposure", "unit": "relative log exposure", "scale": "linear", "range": [0.0, 2.5], "tick_step": 0.5},
+      "y": {"quantity": "density", "unit": "Visual Diffuse Reflection Density", "scale": "linear", "range": [0.0, 2.5], "tick_step": 0.5, "tick_side": "lo"},
+      "curves": [
+        {
+          "label": "grade_4",
+          "printed_label": "4",
+          "match": {"stroke_color": [0.0, 0.0, 0.502]},
+          "monotonic_exception": {
+            "max_drop": 0.015,
+            "x_from": 2.40,
+            "reason": "Ilford MGFB Classic p2 Grade 4 quantized vector shoulder steps down by 0.42 pt (0.0114 density) at log_exposure ~ 2.48"
+          }
+        },
+        {
+          "label": "grade_5",
+          "printed_label": "5",
+          "match": {"stroke_color": [1.0, 0.3961, 0.0]},
+          "monotonic_exception": {
+            "max_drop": 0.015,
+            "x_from": 2.40,
+            "reason": "Ilford MGFB Classic p2 Grade 5 quantized vector shoulder steps down by 0.42 pt (0.0114 density) at log_exposure ~ 2.45"
+          }
+        }
+      ],
+      "conditions": {
+        "printed": "ILFORD MULTIGRADE Filters  Paper: Glossy"
+      }
+    }
+  ]
+}

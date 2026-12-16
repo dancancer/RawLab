@@ -87,6 +87,8 @@ def render_svg(result: ChartResult) -> str:
         parts.append(f'<path d="{_path_d(curve.path, tx, ty)}" stroke="{color}" stroke-width="{max(curve.path.line_width, 0.5) * SCALE:.2f}" stroke-opacity="0.35" fill="none"/>')
         parts.append(f'<path d="{_path_d(curve.path, tx, ty)}" stroke="{color}" stroke-width="0.8" fill="none"/>')
         xs = curve.x_start + curve.x_step * np.arange(len(curve.values))
+        if calib.x.scale == "log":
+            xs = np.log10(xs)
         vals = np.asarray(curve.values, dtype=float)
         if calib.y.scale == "log":
             vals = np.log10(vals)
