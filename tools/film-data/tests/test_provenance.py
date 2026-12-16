@@ -1,0 +1,151 @@
+import copy
+import io
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from film_data import PROJECT_DIR
+from film_data.__main__ import main
+from film_data.provenance import check_project
+
+DOC = {
+    "id": "maker-x100-2024-01",
+    "publisher": "Maker Inc.",
+    "document_number": "X-100",
+    "title": "Film X",
+    "revision": "1",
+    "url": "https://example.com/x100.pdf",
+    "mirror": False,
+    "sha256": "a" * 64,
+    "bytes": 10,
+    "retrieved": "2026-12-16",
+    "kind": "manufacturer-datasheet",
+    "license_note": "n",
+    "used_for": ["maker-film-x"],
+}
+
+
+def curve(doc_id="maker-x100-2024-01", **prov):
+    provenance = {
+        "doc_id": doc_id,
+        "page": 4,
+        "chart_id": "c1",
+        "max_tick_residual": {"x": 0.04, "y": 0.0004},
+        "method": "pdf-vector",
+        "tool_version": "0.1.0",
+    }
+    provenance.update(prov)
+    return {"label": "red", "x_start": 400.0, "x_step": 1.0, "values": [0.1, 0.2], "provenance": provenance}
+
+
+def material(*curves, **changes):
+    data = {
+        "schema_version": 1,
+        "material_id": "maker-film-x",
+        "inferred_rules": [],
+        "charts": [{"chart_id": "c1", "x": {"quantity": "wavelength"}, "y": {"quantity": "spectral_density"}, "curves": list(curves)}],
+    }
+    data.update(changes)
+    return data
+
+
+class ProvenanceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "data").mkdir()
+        self.write_sources([DOC])
+        self.write_data(material(curve()))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_sources(self, docs):
+        (self.root / "sources.json").write_text(json.dumps({"schema_version": 1, "documents": docs}), encoding="utf-8")
+
+    def write_data(self, data, name="maker-film-x.json"):
+        (self.root / "data" / name).write_text(json.dumps(data), encoding="utf-8")
+
+    def assert_error(self, fragment):
+        errors = check_project(self.root)
+        self.assertTrue(any(fragment in e for e in errors), errors)
+
+    def test_committed_project_passes(self):
+        self.assertEqual(check_project(PROJECT_DIR), [])
+        with mock.patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(main(["check"]), 0)
+
+    def test_clean_temp_project_passes(self):
+        self.assertEqual(check_project(self.root), [])
+
+    def test_upstream_project_as_source_fails(self):
+        # 即使把上游项目登记成已批准的二手来源，也不能作为出处
+        upstream = dict(
+            DOC,
+            id="spectral-film-lut-e6e94c4",
+            publisher="JanLohse",
+            title="spectral_film_lut data",
+            url="https://github.com/JanLohse/spectral_film_lut",
+            kind="secondary",
+            approved_by="someone",
+            approved_on="2026-12-16",
+        )
+        self.write_sources([DOC, upstream])
+        self.write_data(material(curve(doc_id="spectral-film-lut-e6e94c4")))
+        self.assert_error("spectral_film_lut")
+
+    def test_fispec_and_smpte_fail(self):
+        for title in ("fispec film profiles", "SMPTE ST 2065-2 ADX"):
+            self.write_sources([DOC, dict(DOC, id="other-doc", title=title, used_for=["maker-film-x"])])
+            self.write_data(material(curve(doc_id="other-doc")))
+            errors = check_project(self.root)
+            self.assertTrue(any("not allowed" in e for e in errors), (title, errors))
+
+    def test_upstream_named_inside_a_data_file_fails(self):
+        data = material(curve())
+        data["charts"][0]["note"] = "values copied from alcedo-film-lab"
+        self.write_data(data)
+        self.assert_error("alcedo-film-lab")
+
+    def test_unregistered_source_fails(self):
+        self.write_data(material(curve(doc_id="unknown-doc")))
+        self.assert_error("not in sources.json")
+
+    def test_secondary_without_approval_fails(self):
+        self.write_sources([dict(DOC, kind="secondary")])
+        self.assert_error("approved_by")
+
+    def test_other_methods_and_residuals_fail(self):
+        self.write_data(material(curve(method="hand-traced")))
+        self.assert_error("method")
+        self.write_data(material(curve(max_tick_residual={"x": 0.6, "y": 0.0})))
+        self.assert_error("tolerance")
+
+    def test_material_must_be_listed_in_used_for(self):
+        self.write_sources([dict(DOC, used_for=["another-film"])])
+        self.assert_error("used_for")
+
+    def test_inferred_rules_stay_empty(self):
+        self.write_data(material(curve(), inferred_rules=[{"from": "x"}]))
+        self.assert_error("inferred_rules")
+
+    def test_pdf_files_fail_by_name_or_content(self):
+        (self.root / "charts").mkdir()
+        (self.root / "charts" / "sheet.PDF").write_bytes(b"x")
+        self.assert_error("sheet.PDF")
+        (self.root / "charts" / "sheet.PDF").unlink()
+        (self.root / "charts" / "renamed.bin").write_bytes(b"%PDF-1.7 ...")
+        self.assert_error("renamed.bin")
+
+    def test_pdfs_inside_the_virtualenv_are_ignored(self):
+        venv = self.root / ".venv" / "lib"
+        venv.mkdir(parents=True)
+        (venv / "fixture.pdf").write_bytes(b"%PDF-1.4")
+        self.assertEqual(check_project(self.root), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
