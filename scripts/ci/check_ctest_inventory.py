@@ -67,6 +67,8 @@ SOURCE_TO_EXECUTABLE_STEM: dict[str, str] = {
 }
 
 APPLE_ONLY_TEST_SOURCES = {
+    "analog_engine_metal_parity_tests.mm",
+    "analog_engine_metal_roi_parity_tests.mm",
     "coreml_gpu_placement_tests.cpp",
     "display_image_decode_count_tests.cpp",
     "display_image_tests.cpp",
@@ -79,7 +81,11 @@ APPLE_ONLY_TEST_SOURCES = {
     "rendered_dng_imageio_tests.mm",
 }
 WINDOWS_ONLY_TEST_SOURCES = {
+    "analog_engine_d3d11_parity_tests.cpp",
     "d3d11_shader_tests.cpp",
+}
+ANDROID_DEVICE_ONLY_TEST_SOURCES = {
+    "analog_engine_gles_parity_tests.cpp",
 }
 PORTABLE_HDR_ONLY_TEST_SOURCES = {
     "hdr_portable_tests.cpp",
@@ -283,6 +289,8 @@ def validate_ctest_inventory(
             if platform == "macos" and fname in WINDOWS_ONLY_TEST_SOURCES:
                 continue
             if platform == "windows" and fname in APPLE_ONLY_TEST_SOURCES:
+                continue
+            if fname in ANDROID_DEVICE_ONLY_TEST_SOURCES:
                 continue
             if not portable_hdr_enabled and fname in PORTABLE_HDR_ONLY_TEST_SOURCES:
                 continue

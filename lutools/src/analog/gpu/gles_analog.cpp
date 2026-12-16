@@ -1,0 +1,991 @@
+#include "analog_engine.h"
+#include "export_gate.h"
+
+#if defined(__ANDROID__) && defined(RAWLAB_ANALOG_ENABLE_GLES)
+
+#include "gpu/gles_analog_shaders.h"
+
+#include <EGL/egl.h>
+#include <GLES3/gl31.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace rawlab::analog {
+namespace {
+
+inline float smoothstepHost(float e0, float e1, float x) noexcept {
+    const float t = std::clamp((x - e0) / std::max(e1 - e0, 1e-6f), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+struct GlTex2D {
+    GLuint id = 0;
+    int width = 0;
+    int height = 0;
+    bool owned = false;
+
+    GlTex2D() = default;
+    GlTex2D(GLuint texId, int w, int h, bool own) : id(texId), width(w), height(h), owned(own) {}
+    GlTex2D(const GlTex2D&) = delete;
+    GlTex2D& operator=(const GlTex2D&) = delete;
+    GlTex2D(GlTex2D&& o) noexcept : id(o.id), width(o.width), height(o.height), owned(o.owned) {
+        o.id = 0; o.width = 0; o.height = 0; o.owned = false;
+    }
+    GlTex2D& operator=(GlTex2D&& o) noexcept {
+        if (this != &o) {
+            reset();
+            id = o.id; width = o.width; height = o.height; owned = o.owned;
+            o.id = 0; o.width = 0; o.height = 0; o.owned = false;
+        }
+        return *this;
+    }
+    ~GlTex2D() { reset(); }
+    void reset() {
+        if (owned && id != 0u) glDeleteTextures(1, &id);
+        id = 0; width = 0; height = 0; owned = false;
+    }
+    explicit operator bool() const noexcept { return id != 0u; }
+};
+
+bool makeGlTex2DF16(int w, int h, GlTex2D& out, bool& outOfMemory) {
+    out.reset();
+    outOfMemory = false;
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    if (!tex) return false;
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA16F, w, h);
+    const GLenum err = glGetError();
+    glBindTexture(GL_TEXTURE_2D, 0);
+    if (err != GL_NO_ERROR) {
+        glDeleteTextures(1, &tex);
+        outOfMemory = (err == GL_OUT_OF_MEMORY);
+        return false;
+    }
+    out = GlTex2D(tex, w, h, true);
+    return true;
+}
+
+GLuint compileComputeProgram(const char* kernelBody) {
+    const std::string src = std::string(kGlesAnalogCommonPrefix) + kernelBody;
+    const char* ptr = src.c_str();
+    const GLuint sh = glCreateShader(GL_COMPUTE_SHADER);
+    if (!sh) return 0u;
+    glShaderSource(sh, 1, &ptr, nullptr);
+    glCompileShader(sh);
+    GLint ok = 0;
+    glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        glDeleteShader(sh);
+        return 0u;
+    }
+    const GLuint prog = glCreateProgram();
+    if (!prog) {
+        glDeleteShader(sh);
+        return 0u;
+    }
+    glAttachShader(prog, sh);
+    glLinkProgram(prog);
+    glDeleteShader(sh);
+    glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        glDeleteProgram(prog);
+        return 0u;
+    }
+    return prog;
+}
+
+struct GlesScopeUnbind {
+    ~GlesScopeUnbind() noexcept {
+        glBindImageTexture(0, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA16F);
+        glBindImageTexture(1, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA16F);
+        for (GLuint unit = 0; unit < 7u; ++unit) {
+            glActiveTexture(GL_TEXTURE0 + unit);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glBindTexture(GL_TEXTURE_3D, 0);
+        }
+        glActiveTexture(GL_TEXTURE0);
+        glUseProgram(0);
+    }
+};
+
+struct GlesUniformLocs {
+    GLint scatterU0 = -1, scatterF0 = -1;
+    GLint downsampleHDims = -1, downsampleHEdge = -1;
+    GLint downsampleVDims = -1, downsampleVEdge = -1;
+    GLint blurHDims = -1, blurHMirror = -1, blurHWeights = -1;
+    GLint blurVDims = -1, blurVMirror = -1, blurVWeights = -1;
+    GLint diffCompDims = -1, diffCompDirectW = -1;
+    GLint diffCompW[4] = {-1, -1, -1, -1};
+    GLint copy32FDims = -1;
+    GLint filmPrepU0 = -1, filmPrepF0 = -1;
+    GLint halCompDims = -1, halCompRedW = -1, halCompGreenW = -1;
+    GLint stockGrainU0 = -1, stockGrainU1 = -1;
+    GLint stockGrainF0 = -1, stockGrainF1 = -1, stockGrainF2 = -1, stockGrainF3 = -1;
+    GLint stockGrainF4 = -1, stockGrainF5 = -1;
+    GLint acutanceSubDims = -1;
+    GLint acutanceApplyDims = -1, acutanceApplyCfg = -1;
+    GLint filmFinishU0 = -1, filmFinishU1 = -1, filmFinishF0 = -1;
+};
+
+struct GlesContextResources {
+    bool pendingTrim = false;
+    GLint maxTexture2D = 0;
+    GlesUniformLocs locs{};
+    GLuint scatterProg = 0;
+    GLuint downsampleHProg = 0;
+    GLuint downsampleVProg = 0;
+    GLuint blurHProg = 0;
+    GLuint blurVProg = 0;
+    GLuint diffCompProg = 0;
+    GLuint copy32FProg = 0;
+    GLuint filmPrepProg = 0;
+    GLuint halCompProg = 0;
+    GLuint stockGrainProg = 0;
+    GLuint acutanceSubProg = 0;
+    GLuint acutanceApplyProg = 0;
+    GLuint filmFinishProg = 0;
+    GLuint dummyTex2D = 0;
+    GLuint dummyTex3D = 0;
+    std::unordered_map<const Lut3DData*, GLuint> lutCache;
+
+    void forgetHandles() noexcept {
+        lutCache.clear();
+        dummyTex2D = 0;
+        dummyTex3D = 0;
+        maxTexture2D = 0;
+        locs = {};
+        scatterProg = downsampleHProg = downsampleVProg = 0;
+        blurHProg = blurVProg = diffCompProg = copy32FProg = 0;
+        filmPrepProg = halCompProg = stockGrainProg = 0;
+        acutanceSubProg = acutanceApplyProg = filmFinishProg = 0;
+        pendingTrim = false;
+    }
+
+    void clearLutsOnCurrentContext() noexcept {
+        for (const auto& kv : lutCache) {
+            if (kv.second) glDeleteTextures(1, &kv.second);
+        }
+        lutCache.clear();
+    }
+
+    void destroyAllOnCurrentContext() noexcept {
+        clearLutsOnCurrentContext();
+        if (dummyTex2D) glDeleteTextures(1, &dummyTex2D);
+        if (dummyTex3D) glDeleteTextures(1, &dummyTex3D);
+        const GLuint progs[] = {
+            scatterProg, downsampleHProg, downsampleVProg, blurHProg, blurVProg, diffCompProg, copy32FProg,
+            filmPrepProg, halCompProg, stockGrainProg, acutanceSubProg, acutanceApplyProg, filmFinishProg
+        };
+        for (GLuint p : progs) {
+            if (p) glDeleteProgram(p);
+        }
+        forgetHandles();
+    }
+
+    bool compileAndInitOnCurrentContext() {
+        forgetHandles();
+        while (glGetError() != GL_NO_ERROR) {}
+        GLint queriedMaxTex = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &queriedMaxTex);
+        maxTexture2D = queriedMaxTex > 0 ? queriedMaxTex : 2048;
+
+        scatterProg = compileComputeProgram(kGlesKernelScatter);
+        downsampleHProg = compileComputeProgram(kGlesKernelDownsampleH);
+        downsampleVProg = compileComputeProgram(kGlesKernelDownsampleV);
+        blurHProg = compileComputeProgram(kGlesKernelBlurH);
+        blurVProg = compileComputeProgram(kGlesKernelBlurV);
+        diffCompProg = compileComputeProgram(kGlesKernelDiffComp);
+        copy32FProg = compileComputeProgram(kGlesKernelCopy32F);
+        filmPrepProg = compileComputeProgram(kGlesKernelFilmPrep);
+        halCompProg = compileComputeProgram(kGlesKernelHalationComp);
+        stockGrainProg = compileComputeProgram(kGlesKernelStockGrain);
+        acutanceSubProg = compileComputeProgram(kGlesKernelAcutanceSub);
+        acutanceApplyProg = compileComputeProgram(kGlesKernelAcutanceApply);
+        filmFinishProg = compileComputeProgram(kGlesKernelFilmFinish);
+
+        if (!scatterProg || !downsampleHProg || !downsampleVProg || !blurHProg || !blurVProg || !diffCompProg || !copy32FProg ||
+            !filmPrepProg || !halCompProg || !stockGrainProg || !acutanceSubProg || !acutanceApplyProg || !filmFinishProg) {
+            destroyAllOnCurrentContext();
+            return false;
+        }
+
+        locs.scatterU0 = glGetUniformLocation(scatterProg, "u0");
+        locs.scatterF0 = glGetUniformLocation(scatterProg, "f0");
+        locs.downsampleHDims = glGetUniformLocation(downsampleHProg, "dims");
+        locs.downsampleHEdge = glGetUniformLocation(downsampleHProg, "edgeMode");
+        locs.downsampleVDims = glGetUniformLocation(downsampleVProg, "dims");
+        locs.downsampleVEdge = glGetUniformLocation(downsampleVProg, "edgeMode");
+        locs.blurHDims = glGetUniformLocation(blurHProg, "dims");
+        locs.blurHMirror = glGetUniformLocation(blurHProg, "mirrorGain");
+        locs.blurHWeights = glGetUniformLocation(blurHProg, "weights[0]");
+        locs.blurVDims = glGetUniformLocation(blurVProg, "dims");
+        locs.blurVMirror = glGetUniformLocation(blurVProg, "mirrorGain");
+        locs.blurVWeights = glGetUniformLocation(blurVProg, "weights[0]");
+        locs.diffCompDims = glGetUniformLocation(diffCompProg, "dims");
+        locs.diffCompDirectW = glGetUniformLocation(diffCompProg, "directW");
+        locs.diffCompW[0] = glGetUniformLocation(diffCompProg, "w0");
+        locs.diffCompW[1] = glGetUniformLocation(diffCompProg, "w1");
+        locs.diffCompW[2] = glGetUniformLocation(diffCompProg, "w2");
+        locs.diffCompW[3] = glGetUniformLocation(diffCompProg, "w3");
+        locs.copy32FDims = glGetUniformLocation(copy32FProg, "dims");
+        locs.filmPrepU0 = glGetUniformLocation(filmPrepProg, "u0");
+        locs.filmPrepF0 = glGetUniformLocation(filmPrepProg, "f0");
+        locs.halCompDims = glGetUniformLocation(halCompProg, "dims");
+        locs.halCompRedW = glGetUniformLocation(halCompProg, "redW");
+        locs.halCompGreenW = glGetUniformLocation(halCompProg, "greenW");
+        locs.stockGrainU0 = glGetUniformLocation(stockGrainProg, "u0");
+        locs.stockGrainU1 = glGetUniformLocation(stockGrainProg, "u1");
+        locs.stockGrainF0 = glGetUniformLocation(stockGrainProg, "f0");
+        locs.stockGrainF1 = glGetUniformLocation(stockGrainProg, "f1");
+        locs.stockGrainF2 = glGetUniformLocation(stockGrainProg, "f2");
+        locs.stockGrainF3 = glGetUniformLocation(stockGrainProg, "f3");
+        locs.stockGrainF4 = glGetUniformLocation(stockGrainProg, "f4");
+        locs.stockGrainF5 = glGetUniformLocation(stockGrainProg, "f5");
+        locs.acutanceSubDims = glGetUniformLocation(acutanceSubProg, "dims");
+        locs.acutanceApplyDims = glGetUniformLocation(acutanceApplyProg, "dims");
+        locs.acutanceApplyCfg = glGetUniformLocation(acutanceApplyProg, "cfg");
+        locs.filmFinishU0 = glGetUniformLocation(filmFinishProg, "u0");
+        locs.filmFinishU1 = glGetUniformLocation(filmFinishProg, "u1");
+        locs.filmFinishF0 = glGetUniformLocation(filmFinishProg, "f0");
+
+        const uint16_t zeroHalf4[4] = {0, 0, 0, 0x3C00u};
+        glGenTextures(1, &dummyTex2D);
+        glBindTexture(GL_TEXTURE_2D, dummyTex2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA16F, 1, 1);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_HALF_FLOAT, zeroHalf4);
+        glBindTexture(GL_TEXTURE_2D, 0);
+
+        glGenTextures(1, &dummyTex3D);
+        glBindTexture(GL_TEXTURE_3D, dummyTex3D);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+        glTexStorage3D(GL_TEXTURE_3D, 1, GL_RGBA16F, 1, 1, 1);
+        glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, 0, 1, 1, 1, GL_RGBA, GL_HALF_FLOAT, zeroHalf4);
+        glBindTexture(GL_TEXTURE_3D, 0);
+
+        if (glGetError() != GL_NO_ERROR) {
+            destroyAllOnCurrentContext();
+            return false;
+        }
+        return true;
+    }
+
+    bool isAliveOnCurrentContext() const noexcept {
+        return filmFinishProg != 0u &&
+               glIsProgram(filmFinishProg) == GL_TRUE &&
+               glGetUniformLocation(filmFinishProg, "rec709Lut") >= 0;
+    }
+
+    GLuint getOrUploadLut3D(const Lut3DData* lut) {
+        if (!lut || lut->size <= 0) return dummyTex3D;
+        auto it = lutCache.find(lut);
+        if (it != lutCache.end()) return it->second;
+
+        const int n = lut->size;
+        const size_t voxCount = static_cast<size_t>(n) * n * n;
+        std::vector<uint16_t> rgba16(voxCount * 4u);
+        for (size_t i = 0; i < voxCount; ++i) {
+            rgba16[i * 4 + 0] = floatToHalf(lut->rgb[i * 3 + 0]);
+            rgba16[i * 4 + 1] = floatToHalf(lut->rgb[i * 3 + 1]);
+            rgba16[i * 4 + 2] = floatToHalf(lut->rgb[i * 3 + 2]);
+            rgba16[i * 4 + 3] = 0x3C00u;
+        }
+        GLuint tex = 0;
+        glGenTextures(1, &tex);
+        glBindTexture(GL_TEXTURE_3D, tex);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+        GLint prevUnpackAlignment = 4;
+        glGetIntegerv(GL_UNPACK_ALIGNMENT, &prevUnpackAlignment);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexStorage3D(GL_TEXTURE_3D, 1, GL_RGBA16F, n, n, n);
+        glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, 0, n, n, n, GL_RGBA, GL_HALF_FLOAT, rgba16.data());
+        glPixelStorei(GL_UNPACK_ALIGNMENT, prevUnpackAlignment);
+        const GLenum err = glGetError();
+        glBindTexture(GL_TEXTURE_3D, 0);
+        if (err != GL_NO_ERROR) {
+            glDeleteTextures(1, &tex);
+            return 0u;
+        }
+        lutCache[lut] = tex;
+        return tex;
+    }
+};
+
+struct GlesAnalogState {
+    std::mutex mutex;
+    std::unordered_map<EGLContext, GlesContextResources> contexts;
+
+    GlesContextResources* ensureReadyLocked(EGLContext curCtx) {
+        if (curCtx == EGL_NO_CONTEXT) return nullptr;
+        auto& res = contexts[curCtx];
+        if (res.isAliveOnCurrentContext()) {
+            if (res.pendingTrim) {
+                res.clearLutsOnCurrentContext();
+                res.pendingTrim = false;
+            }
+            return &res;
+        }
+        // New EGLContext or address reused after destruction: compile shaders for this context
+        // without invalidating other concurrently alive EGLContexts (e.g. preview vs batch worker).
+        if (!res.compileAndInitOnCurrentContext()) {
+            contexts.erase(curCtx);
+            return nullptr;
+        }
+        return &res;
+    }
+};
+
+GlesAnalogState& glesState() {
+    static auto* s = new GlesAnalogState();
+    return *s;
+}
+
+inline void dispatch2D(int w, int h) noexcept {
+    glDispatchCompute(static_cast<GLuint>((w + 15) / 16), static_cast<GLuint>((h + 15) / 16), 1u);
+    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+}
+
+inline void bindTex2D(GLuint unit, GLuint tex) noexcept {
+    glActiveTexture(GL_TEXTURE0 + unit);
+    glBindTexture(GL_TEXTURE_2D, tex);
+}
+
+inline void bindTex3D(GLuint unit, GLuint tex) noexcept {
+    glActiveTexture(GL_TEXTURE0 + unit);
+    glBindTexture(GL_TEXTURE_3D, tex);
+}
+
+bool buildDownsampleMips(
+    GlesContextResources& res,
+    GLuint baseTex,
+    int baseW,
+    int baseH,
+    int maxLevels,
+    EdgeMode edge,
+    std::vector<GlTex2D>& outMips,
+    bool& outOfMemory
+) {
+    outMips.clear();
+    outMips.emplace_back(baseTex, baseW, baseH, false);
+    for (int level = 1; level < maxLevels; ++level) {
+        const GlTex2D& prev = outMips.back();
+        const int sw = prev.width;
+        const int sh = prev.height;
+        if (sw <= 2 && sh <= 2) break;
+        const int dw = std::max(1, (sw + 1) / 2);
+        const int dh = std::max(1, (sh + 1) / 2);
+
+        GlTex2D tmp, dst;
+        if (!makeGlTex2DF16(dw, sh, tmp, outOfMemory) || !makeGlTex2DF16(dw, dh, dst, outOfMemory)) {
+            return false;
+        }
+
+        glUseProgram(res.downsampleHProg);
+        bindTex2D(0, prev.id);
+        glBindImageTexture(0, tmp.id, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+        glUniform4i(res.locs.downsampleHDims, sw, sh, dw, dh);
+        glUniform1ui(res.locs.downsampleHEdge, static_cast<GLuint>(edge));
+        dispatch2D(dw, sh);
+
+        glUseProgram(res.downsampleVProg);
+        bindTex2D(0, tmp.id);
+        glBindImageTexture(0, dst.id, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+        glUniform4i(res.locs.downsampleVDims, sw, sh, dw, dh);
+        glUniform1ui(res.locs.downsampleVEdge, static_cast<GLuint>(edge));
+        dispatch2D(dw, dh);
+
+        outMips.push_back(std::move(dst));
+    }
+    return true;
+}
+
+bool runSeparableBlur(
+    GlesContextResources& res,
+    const GlTex2D& srcTex,
+    float sigma,
+    EdgeMode edge,
+    GlTex2D& outTex,
+    bool& outOfMemory,
+    float edgeGain = 1.0f
+) {
+    outTex.reset();
+    if (sigma < 0.2f) {
+        outTex = GlTex2D(srcTex.id, srcTex.width, srcTex.height, false);
+        return true;
+    }
+    GlTex2D tmp;
+    if (!makeGlTex2DF16(srcTex.width, srcTex.height, tmp, outOfMemory) ||
+        !makeGlTex2DF16(srcTex.width, srcTex.height, outTex, outOfMemory)) {
+        return false;
+    }
+
+    const int rad = std::clamp(static_cast<int>(std::ceil(3.0f * sigma)), 1, 64);
+    const float mirrorGain = (edge == EdgeMode::Mirrored) ? std::max(0.0f, edgeGain) : 1.0f;
+    float weights[65]{};
+    const float inv2s2 = 0.5f / (sigma * sigma);
+    double sum = 1.0;
+    weights[0] = 1.0f;
+    for (int d = 1; d <= rad; ++d) {
+        const float k = std::exp(-static_cast<float>(d * d) * inv2s2);
+        weights[d] = k;
+        sum += 2.0 * k;
+    }
+    const float invSum = 1.0f / static_cast<float>(std::max(sum, 1e-8));
+    for (int d = 0; d <= rad; ++d) weights[d] *= invSum;
+
+    glUseProgram(res.blurHProg);
+    bindTex2D(0, srcTex.id);
+    glBindImageTexture(0, tmp.id, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+    glUniform4i(res.locs.blurHDims, srcTex.width, srcTex.height, rad, static_cast<GLint>(edge));
+    glUniform1f(res.locs.blurHMirror, mirrorGain);
+    glUniform1fv(res.locs.blurHWeights, rad + 1, weights);
+    dispatch2D(srcTex.width, srcTex.height);
+
+    glUseProgram(res.blurVProg);
+    bindTex2D(0, tmp.id);
+    glBindImageTexture(0, outTex.id, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+    glUniform4i(res.locs.blurVDims, srcTex.width, srcTex.height, rad, static_cast<GLint>(edge));
+    glUniform1f(res.locs.blurVMirror, mirrorGain);
+    glUniform1fv(res.locs.blurVWeights, rad + 1, weights);
+    dispatch2D(srcTex.width, srcTex.height);
+    return true;
+}
+
+} // namespace
+
+int32_t runDiffusionGlesImpl(
+    const rawlab_analog_gles_view_v1* view,
+    const rawlab_analog_diffusion_exec_v1* exec
+) {
+    if (!view || view->struct_size != sizeof(rawlab_analog_gles_view_v1) ||
+        view->linear_in_tex == 0u || view->width <= 0 || view->height <= 0 ||
+        !exec || exec->struct_size != sizeof(rawlab_analog_diffusion_exec_v1) || !exec->params_json) {
+        return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    }
+    const AssetStore* store = loadAssetStore();
+    if (!store) return RAWLAB_ANALOG_UNAVAILABLE;
+
+    ParsedDiffusionParams p{};
+    if (!parseDiffusionParams(*exec, p)) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    if (!p.enabled || p.intensity <= 1e-5f) return RAWLAB_ANALOG_OK;
+
+    const DiffusionRecord* rec = store->findDiffusion(p.family, p.preset);
+    if (!rec) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+
+    const int32_t gate = checkDiffusionExport(exec->purpose, *rec);
+    if (gate != RAWLAB_ANALOG_OK) return gate;
+
+    const EGLContext curCtx = eglGetCurrentContext();
+    auto& st = glesState();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    GlesContextResources* resPtr = st.ensureReadyLocked(curCtx);
+    if (!resPtr) return RAWLAB_ANALOG_UNAVAILABLE;
+    GlesContextResources& res = *resPtr;
+    while (glGetError() != GL_NO_ERROR) {}
+    if (view->width > res.maxTexture2D || view->height > res.maxTexture2D) {
+        return RAWLAB_ANALOG_UNAVAILABLE;
+    }
+    GlesScopeUnbind scopeUnbind;
+
+    const int w = view->width;
+    const int h = view->height;
+    // A viewport render scales the PSF from the full frame, not from the (padded) viewport.
+    const ViewFrame frame = viewFrame(*view);
+    const float sigmaFactor = diffusionSigmaFactor(std::max(frame.frameWidth, frame.frameHeight), p.focalMm);
+
+    struct ScalePlan {
+        int level = 0;
+        float effSigma = 0.0f;
+        std::array<float, 3> weight{};
+    };
+    std::vector<ScalePlan> plan;
+    std::array<float, 3> totalWeight{0.0f, 0.0f, 0.0f};
+    int maxLevelNeeded = 0;
+
+    std::vector<std::pair<int, int>> mipDims;
+    mipDims.emplace_back(w, h);
+    for (int lv = 1; lv < 7; ++lv) {
+        if (mipDims.back().first <= 2 && mipDims.back().second <= 2) break;
+        mipDims.emplace_back(std::max(1, (mipDims.back().first + 1) / 2),
+                             std::max(1, (mipDims.back().second + 1) / 2));
+    }
+
+    for (uint32_t k = 0; k < rec->scaleCount && k < 4u; ++k) {
+        const float sigmaPx = rec->sigma[k] * sigmaFactor;
+        const float wMax = std::max({rec->weight[k][0], rec->weight[k][1], rec->weight[k][2]});
+        if (sigmaPx <= 0.05f || wMax <= 1e-6f) continue;
+
+        int level = 0;
+        while (level + 1 < static_cast<int>(mipDims.size()) &&
+               (sigmaPx / static_cast<float>(1 << level)) > 4.0f) {
+            ++level;
+        }
+        const float mipScale = static_cast<float>(mipDims[level].first) / static_cast<float>(w);
+        const float levelSigma = sigmaPx * mipScale;
+        const float preVar = level > 0 ? (0.42f * static_cast<float>(level)) : 0.0f;
+        const float effSigma = std::sqrt(std::max(0.04f, levelSigma * levelSigma - preVar));
+
+        ScalePlan sp{};
+        sp.level = level;
+        sp.effSigma = effSigma;
+        for (int c = 0; c < 3; ++c) {
+            sp.weight[c] = rec->weight[k][c] * p.intensity;
+            totalWeight[c] += sp.weight[c];
+        }
+        maxLevelNeeded = std::max(maxLevelNeeded, level);
+        plan.push_back(sp);
+    }
+    if (plan.empty()) return RAWLAB_ANALOG_OK;
+
+    std::array<float, 3> normScale{1.0f, 1.0f, 1.0f};
+    for (int c = 0; c < 3; ++c) {
+        if (totalWeight[c] > 0.90f) {
+            normScale[c] = 0.90f / totalWeight[c];
+            totalWeight[c] = 0.90f;
+        }
+    }
+    for (auto& sp : plan) {
+        for (int c = 0; c < 3; ++c) sp.weight[c] *= normScale[c];
+    }
+
+    bool oom = false;
+    GlTex2D scatterBase;
+    if (!makeGlTex2DF16(w, h, scatterBase, oom)) {
+        return oom ? RAWLAB_ANALOG_OUT_OF_MEMORY : RAWLAB_ANALOG_PROCESSING_ERROR;
+    }
+
+    // Pass 1: highlight scatter source
+    glUseProgram(res.scatterProg);
+    bindTex2D(0, view->linear_in_tex);
+    glBindImageTexture(0, scatterBase.id, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+    glUniform4ui(res.locs.scatterU0,
+        static_cast<GLuint>(w), static_cast<GLuint>(h),
+        p.recoveryEnabled ? 1u : 0u,
+        static_cast<GLuint>(std::clamp(static_cast<int>(std::lround(p.recoveryRadius)), 2, 24)));
+    glUniform4f(res.locs.scatterF0,
+        std::clamp(p.recoverySaturation, 0.0f, 3.0f),
+        p.clipStart,
+        p.boostStops,
+        std::exp2(std::clamp(p.boostStops, 0.0f, 4.0f)));
+    dispatch2D(w, h);
+
+    // Pass 2: mip pyramid
+    std::vector<GlTex2D> mips;
+    if (!buildDownsampleMips(res, scatterBase.id, w, h, maxLevelNeeded + 1, p.edgeMode, mips, oom)) {
+        return oom ? RAWLAB_ANALOG_OUT_OF_MEMORY : RAWLAB_ANALOG_PROCESSING_ERROR;
+    }
+
+    // Pass 3: per-scale separable blur
+    std::array<GlTex2D, 4> scaleTex;
+    uint32_t sameSizeMask = 0u;
+    for (size_t k = 0; k < plan.size(); ++k) {
+        if (!runSeparableBlur(res, mips[static_cast<size_t>(plan[k].level)],
+                              plan[k].effSigma, p.edgeMode, scaleTex[k], oom, p.edgeGain)) {
+            return oom ? RAWLAB_ANALOG_OUT_OF_MEMORY : RAWLAB_ANALOG_PROCESSING_ERROR;
+        }
+        if (scaleTex[k].width == w && scaleTex[k].height == h) sameSizeMask |= (1u << k);
+    }
+
+    // Pass 4: energy-conserving composite (GLES 3.1 forbids read/write rgba32f image2D,
+    // so read directTex via sampler2D, write to a temporary rgba32f texture, then copy back).
+    GlTex2D compTmp;
+    {
+        GLuint id = 0;
+        glGenTextures(1, &id);
+        if (id == 0) {
+            oom = true;
+            return RAWLAB_ANALOG_OUT_OF_MEMORY;
+        }
+        glBindTexture(GL_TEXTURE_2D, id);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA32F, w, h);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        const GLenum err = glGetError();
+        if (err != GL_NO_ERROR) {
+            glDeleteTextures(1, &id);
+            if (err == GL_OUT_OF_MEMORY) oom = true;
+            return oom ? RAWLAB_ANALOG_OUT_OF_MEMORY : RAWLAB_ANALOG_PROCESSING_ERROR;
+        }
+        compTmp = GlTex2D(id, w, h, true);
+    }
+
+    glUseProgram(res.diffCompProg);
+    for (int k = 0; k < 4; ++k) {
+        bindTex2D(static_cast<GLuint>(k), scaleTex[k] ? scaleTex[k].id : res.dummyTex2D);
+    }
+    bindTex2D(4, view->linear_in_tex);
+    glBindImageTexture(0, compTmp.id, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
+    glUniform4ui(res.locs.diffCompDims,
+        static_cast<GLuint>(w), static_cast<GLuint>(h),
+        static_cast<GLuint>(plan.size()), sameSizeMask);
+    glUniform3f(res.locs.diffCompDirectW,
+        1.0f - totalWeight[0], 1.0f - totalWeight[1], 1.0f - totalWeight[2]);
+    for (int k = 0; k < 4; ++k) {
+        if (static_cast<size_t>(k) < plan.size()) {
+            glUniform3f(res.locs.diffCompW[k],
+                plan[k].weight[0], plan[k].weight[1], plan[k].weight[2]);
+        } else {
+            glUniform3f(res.locs.diffCompW[k], 0.0f, 0.0f, 0.0f);
+        }
+    }
+    dispatch2D(w, h);
+
+    // Copy composited linear RGB back into view->linear_in_tex
+    glUseProgram(res.copy32FProg);
+    bindTex2D(0, compTmp.id);
+    glBindImageTexture(0, view->linear_in_tex, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
+    glUniform2ui(res.locs.copy32FDims,
+        static_cast<GLuint>(w), static_cast<GLuint>(h));
+    dispatch2D(w, h);
+    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+    return (glGetError() == GL_NO_ERROR) ? RAWLAB_ANALOG_OK : RAWLAB_ANALOG_PROCESSING_ERROR;
+}
+
+int32_t runFilmGlesImpl(
+    const rawlab_analog_gles_view_v1* view,
+    const rawlab_analog_film_exec_v1* exec
+) {
+    if (!view || view->struct_size != sizeof(rawlab_analog_gles_view_v1) ||
+        view->linear_in_tex == 0u || view->output_tex == 0u ||
+        view->linear_in_tex == view->output_tex ||
+        view->width <= 0 || view->height <= 0 ||
+        !exec || exec->struct_size != sizeof(rawlab_analog_film_exec_v1) || !exec->params_json) {
+        return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    }
+    const AssetStore* store = loadAssetStore();
+    if (!store) return RAWLAB_ANALOG_UNAVAILABLE;
+
+    ParsedFilmParams p{};
+    if (!parseFilmParams(*exec, p)) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    if (!p.enabled) {
+        const EGLContext curCtx = eglGetCurrentContext();
+        auto& st = glesState();
+        std::lock_guard<std::mutex> lock(st.mutex);
+        GlesContextResources* resPtr = st.ensureReadyLocked(curCtx);
+        if (!resPtr) return RAWLAB_ANALOG_UNAVAILABLE;
+        GlesContextResources& res = *resPtr;
+        while (glGetError() != GL_NO_ERROR) {}
+        if (view->width > res.maxTexture2D || view->height > res.maxTexture2D) {
+            return RAWLAB_ANALOG_UNAVAILABLE;
+        }
+        GlesScopeUnbind scopeUnbind;
+        glUseProgram(res.filmFinishProg);
+        bindTex2D(0, view->linear_in_tex);
+        bindTex2D(1, res.dummyTex2D);
+        for (GLuint unit = 2; unit <= 6; ++unit) bindTex3D(unit, res.dummyTex3D);
+        glBindImageTexture(0, view->output_tex, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
+        glUniform4ui(res.locs.filmFinishU0, static_cast<GLuint>(view->width), static_cast<GLuint>(view->height), 0u, 0u);
+        glUniform4ui(res.locs.filmFinishU1, 0u, 0u, exec->is_display_input ? 1u : 0u, 0u);
+        glUniform4f(res.locs.filmFinishF0, 0.0f, 0.0f, 0.0f, 0.0f);
+        dispatch2D(view->width, view->height);
+        glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+        return (glGetError() == GL_NO_ERROR) ? RAWLAB_ANALOG_OK : RAWLAB_ANALOG_PROCESSING_ERROR;
+    }
+
+    const StockEntry* stock = store->findStock(p.stockName);
+    if (!stock || stock->lutIndex >= store->stockLuts.size()) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+
+    const int32_t gate = checkFilmExport(exec->purpose, *stock, p.usesProAdvanced());
+    if (gate != RAWLAB_ANALOG_OK) return gate;
+
+    const Lut3DData& stockLut = store->stockLuts[stock->lutIndex];
+    const Lut3DData* printLut = nullptr;
+    if (p.printName != "none") {
+        const std::string resolvedPrint = (p.printName == "auto" || p.printName.empty())
+            ? stock->defaultPrint : p.printName;
+        printLut = store->findPrint(resolvedPrint);
+        if (!printLut) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    }
+    const Lut3DData* vibLut = p.labVibrance != 0.0f ? store->findLab(p.labVibrance > 0.0f ? "vibrance" : "devibrance") : nullptr;
+    const Lut3DData* denLut = p.labDensity != 0.0f ? store->findLab(p.labDensity > 0.0f ? "density_add_V2" : "density_subtract") : nullptr;
+    const Lut3DData* sepLut = p.labSeparation != 0.0f ? store->findLab(p.labSeparation > 0.0f ? "separation_add" : "separation_subtract") : nullptr;
+
+    const EGLContext curCtx = eglGetCurrentContext();
+    auto& st = glesState();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    GlesContextResources* resPtr = st.ensureReadyLocked(curCtx);
+    if (!resPtr) return RAWLAB_ANALOG_UNAVAILABLE;
+    GlesContextResources& res = *resPtr;
+    while (glGetError() != GL_NO_ERROR) {}
+    if (view->width > res.maxTexture2D || view->height > res.maxTexture2D) {
+        return RAWLAB_ANALOG_UNAVAILABLE;
+    }
+    GlesScopeUnbind scopeUnbind;
+
+    const GLuint stockTex = res.getOrUploadLut3D(&stockLut);
+    const GLuint c2cTex = stock->useCctToCineon ? res.getOrUploadLut3D(&store->cctToCineon) : res.dummyTex3D;
+    const GLuint vibTex = vibLut ? res.getOrUploadLut3D(vibLut) : res.dummyTex3D;
+    const GLuint denTex = denLut ? res.getOrUploadLut3D(denLut) : res.dummyTex3D;
+    const GLuint sepTex = sepLut ? res.getOrUploadLut3D(sepLut) : res.dummyTex3D;
+    const GLuint printTex = printLut ? res.getOrUploadLut3D(printLut) : res.dummyTex3D;
+    const GLuint rec709Tex = printLut ? res.getOrUploadLut3D(&store->colorspaceRec709) : res.dummyTex3D;
+    if (!stockTex || !c2cTex || !vibTex || !denTex || !sepTex || !printTex || !rec709Tex) {
+        return RAWLAB_ANALOG_OUT_OF_MEMORY;
+    }
+
+    const int w = view->width;
+    const int h = view->height;
+    const int fullW = view->full_width > 0 ? view->full_width : w;
+    const int fullH = view->full_height > 0 ? view->full_height : h;
+    const float gateMm = gateShortEdgeMm(p.format);
+    const ViewFrame frame = viewFrame(*view);
+    const float renderShort = std::min(frame.frameWidth, frame.frameHeight);
+    const bool runHal = p.halEnabled && p.halAmount > 1e-4f;
+    const bool runGrain = p.grainEnabled && p.grainAmount > 1e-4f;
+    const bool runAcutance = p.acutanceEnabled && p.acutanceAmount > 1e-4f;
+
+    bool oom = false;
+    GlTex2D linTex, pierceTex, densityTex;
+    if (!makeGlTex2DF16(w, h, linTex, oom) || !makeGlTex2DF16(w, h, densityTex, oom)) {
+        return oom ? RAWLAB_ANALOG_OUT_OF_MEMORY : RAWLAB_ANALOG_PROCESSING_ERROR;
+    }
+    if (runHal) {
+        if (!makeGlTex2DF16(w, h, pierceTex, oom)) {
+            return oom ? RAWLAB_ANALOG_OUT_OF_MEMORY : RAWLAB_ANALOG_PROCESSING_ERROR;
+        }
+    } else {
+        pierceTex = GlTex2D(res.dummyTex2D, 1, 1, false);
+    }
+
+    // Pass 1: exposure prep + optional halation highlight pierce extraction
+    const float halThreshold = 0.18f * std::exp2(p.halThresholdEv);
+    glUseProgram(res.filmPrepProg);
+    bindTex2D(0, view->linear_in_tex);
+    glBindImageTexture(0, linTex.id, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+    glBindImageTexture(1, pierceTex.id, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+    glUniform4ui(res.locs.filmPrepU0,
+        static_cast<GLuint>(w), static_cast<GLuint>(h), runHal ? 1u : 0u, 0u);
+    glUniform4f(res.locs.filmPrepF0,
+        std::exp2(p.exposureEv), halThreshold, 0.5f * halThreshold, 0.0f);
+    dispatch2D(w, h);
+
+    // Pass 2: optional dual-layer halation
+    GlTex2D halOut;
+    GLuint postHalTexId = linTex.id;
+    if (runHal) {
+        std::vector<GlTex2D> mips;
+        if (!buildDownsampleMips(res, pierceTex.id, w, h, 7, EdgeMode::Repeated, mips, oom)) {
+            return oom ? RAWLAB_ANALOG_OUT_OF_MEMORY : RAWLAB_ANALOG_PROCESSING_ERROR;
+        }
+        const float resScale = halationResScale(renderShort, gateMm, p.halRadiusScale);
+
+        auto blurHalScale = [&](float sigmaPx, GlTex2D& dst) -> bool {
+            int level = 0;
+            while (level + 1 < static_cast<int>(mips.size()) &&
+                   (sigmaPx / static_cast<float>(1 << level)) > 4.0f) {
+                ++level;
+            }
+            const float mipScale = static_cast<float>(mips[static_cast<size_t>(level)].width) / static_cast<float>(w);
+            const float effSigma = std::max(0.4f, sigmaPx * mipScale);
+            return runSeparableBlur(res, mips[static_cast<size_t>(level)], effSigma, EdgeMode::Repeated, dst, oom);
+        };
+
+        std::array<GlTex2D, 3> redTex, greenTex;
+        for (int k = 0; k < 3; ++k) {
+            if (!blurHalScale(kHalationRedSigmas[k] * resScale, redTex[k]) ||
+                !blurHalScale(kHalationRedSigmas[k] * kHalationGreenSigmaMul * resScale, greenTex[k])) {
+                return oom ? RAWLAB_ANALOG_OUT_OF_MEMORY : RAWLAB_ANALOG_PROCESSING_ERROR;
+            }
+        }
+        if (!makeGlTex2DF16(w, h, halOut, oom)) {
+            return oom ? RAWLAB_ANALOG_OUT_OF_MEMORY : RAWLAB_ANALOG_PROCESSING_ERROR;
+        }
+        glUseProgram(res.halCompProg);
+        bindTex2D(0, linTex.id);
+        bindTex2D(1, redTex[0].id); bindTex2D(2, redTex[1].id); bindTex2D(3, redTex[2].id);
+        bindTex2D(4, greenTex[0].id); bindTex2D(5, greenTex[1].id); bindTex2D(6, greenTex[2].id);
+        glBindImageTexture(0, halOut.id, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+        glUniform2ui(res.locs.halCompDims, static_cast<GLuint>(w), static_cast<GLuint>(h));
+        glUniform4f(res.locs.halCompRedW,
+            kHalationRedWeights[0], kHalationRedWeights[1], kHalationRedWeights[2], p.halAmount);
+        glUniform4f(res.locs.halCompGreenW,
+            kHalationRedWeights[0] * p.halAmberRatio, kHalationRedWeights[1] * p.halAmberRatio,
+            kHalationRedWeights[2] * p.halAmberRatio, 0.0f);
+        dispatch2D(w, h);
+        postHalTexId = halOut.id;
+    }
+
+    // Pass 3: Stock 33^3 tetrahedral LUT + cct_to_cineon + 3-way coupled PCG3D grain
+    float f0[4]{std::exp2(stock->baseEv), 1.0f, 1.0f, 0.0f};
+    float f1[4]{0.0f, 0.0f, 0.0f, 0.0f};
+    float f2[4]{0.0f, 0.0f, 0.0f, 0.0f};
+    float f3[4]{1.0f, 1.0f, 1.0f, 0.0f};
+    // Full-frame grain coordinates (ViewFrame): u = (f4.x + (x + 0.5) * f4.y) / f4.z, v likewise from f5.
+    const float f4[4]{frame.originX, frame.stepX, frame.denomX, 0.0f};
+    const float f5[4]{frame.originY, frame.stepY, frame.denomY, 0.0f};
+    if (runGrain) {
+        const float effIso = p.grainIsoOverride > 0.0f ? p.grainIsoOverride : stock->nativeIso;
+        const float fullShort = static_cast<float>(std::min(fullW, fullH));
+        f0[1] = static_cast<float>(fullW) / std::max(1.0f, fullShort);
+        f0[2] = static_cast<float>(fullH) / std::max(1.0f, fullShort);
+        const float formatAmpScale = formatGrainAmpScale(gateMm);
+        // Neutral grain ISO/amplitude placeholders; TODO(A4): recalibrate from clean primary RMS/PGI data.
+        const float isoFreqScale = std::pow(400.0f / effIso, 0.25f);
+        const float isoAmpScale = std::pow(effIso / 400.0f, 0.25f);
+        f0[3] = (gateMm / 24.0f) * 1200.0f * isoFreqScale;
+
+        const float ratio = renderShort / std::max(1.0f, f0[3]);
+        f1[0] = smoothstepHost(0.22f, 0.90f, ratio);
+        f1[1] = smoothstepHost(0.10f, 0.45f, ratio);
+        f1[2] = (1.0f - f1[0]) * 0.28f;
+        constexpr float kRefDensityAmp = 0.01f;
+        f1[3] = kRefDensityAmp * p.grainAmount * stock->grainFactor * formatAmpScale * isoAmpScale;
+        f2[0] = std::clamp(
+            0.15f + 0.045f * std::log2(effIso * (1.0f / 100.0f)) + 0.04f * (formatAmpScale - 1.0f),
+            0.12f, 0.28f
+        );
+        f2[1] = stock->isMonochrome
+            ? 0.0f
+            : (p.grainChromaOverride >= 0.0f ? p.grainChromaOverride : (stock->isReversal ? 0.18f : 0.30f));
+        f2[2] = p.grainExposureCoupling;
+        f3[0] = stock->isMonochrome ? 1.0f : 1.00f;
+        f3[1] = stock->isMonochrome ? 1.0f : 0.96f;
+        f3[2] = stock->isMonochrome ? 1.0f : 1.08f;
+    }
+    glUseProgram(res.stockGrainProg);
+    bindTex2D(0, postHalTexId);
+    bindTex3D(1, stockTex);
+    bindTex3D(2, c2cTex);
+    glBindImageTexture(0, densityTex.id, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+    glUniform4ui(res.locs.stockGrainU0,
+        static_cast<GLuint>(w), static_cast<GLuint>(h),
+        stock->useCctToCineon ? 1u : 0u, runGrain ? 1u : 0u);
+    glUniform4ui(res.locs.stockGrainU1,
+        stock->isReversal ? 1u : 0u, stock->isMonochrome ? 1u : 0u,
+        p.grainSeed, p.grainSeed ^ 0x27D4EB2Du);
+    glUniform4fv(res.locs.stockGrainF0, 1, f0);
+    glUniform4fv(res.locs.stockGrainF1, 1, f1);
+    glUniform4fv(res.locs.stockGrainF2, 1, f2);
+    glUniform4fv(res.locs.stockGrainF3, 1, f3);
+    glUniform4fv(res.locs.stockGrainF4, 1, f4);
+    glUniform4fv(res.locs.stockGrainF5, 1, f5);
+    dispatch2D(w, h);
+
+    // Pass 4: optional chemical acutance in density domain
+    GlTex2D outDens;
+    GLuint finalDensityTexId = densityTex.id;
+    if (runAcutance) {
+        GlTex2D blurred, hiTex;
+        if (!runSeparableBlur(res, densityTex, std::max(0.4f, p.acutanceRadius), EdgeMode::Repeated, blurred, oom) ||
+            !makeGlTex2DF16(w, h, hiTex, oom) || !makeGlTex2DF16(w, h, outDens, oom)) {
+            return oom ? RAWLAB_ANALOG_OUT_OF_MEMORY : RAWLAB_ANALOG_PROCESSING_ERROR;
+        }
+        glUseProgram(res.acutanceSubProg);
+        bindTex2D(0, densityTex.id);
+        bindTex2D(1, blurred.id);
+        glBindImageTexture(0, hiTex.id, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+        glUniform2ui(res.locs.acutanceSubDims, static_cast<GLuint>(w), static_cast<GLuint>(h));
+        dispatch2D(w, h);
+
+        GlTex2D hiBlur(res.dummyTex2D, 1, 1, false);
+        if (p.acutanceRinging > 1e-4f) {
+            if (!runSeparableBlur(res, hiTex, std::max(0.8f, p.acutanceRadius * 2.0f), EdgeMode::Repeated, hiBlur, oom)) {
+                return oom ? RAWLAB_ANALOG_OUT_OF_MEMORY : RAWLAB_ANALOG_PROCESSING_ERROR;
+            }
+        }
+        glUseProgram(res.acutanceApplyProg);
+        bindTex2D(0, densityTex.id);
+        bindTex2D(1, hiTex.id);
+        bindTex2D(2, hiBlur.id);
+        glBindImageTexture(0, outDens.id, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+        glUniform2ui(res.locs.acutanceApplyDims, static_cast<GLuint>(w), static_cast<GLuint>(h));
+        glUniform2f(res.locs.acutanceApplyCfg, p.acutanceAmount, p.acutanceRinging);
+        dispatch2D(w, h);
+        finalDensityTexId = outDens.id;
+    }
+
+    // Pass 5: Lab + Print + Rec.709 + Neutral strength blend -> output_tex
+    glUseProgram(res.filmFinishProg);
+    bindTex2D(0, view->linear_in_tex);
+    bindTex2D(1, finalDensityTexId);
+    bindTex3D(2, vibTex);
+    bindTex3D(3, denTex);
+    bindTex3D(4, sepTex);
+    bindTex3D(5, printTex);
+    bindTex3D(6, rec709Tex);
+    glBindImageTexture(0, view->output_tex, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
+    glUniform4ui(res.locs.filmFinishU0,
+        static_cast<GLuint>(w), static_cast<GLuint>(h), vibLut ? 1u : 0u, denLut ? 1u : 0u);
+    glUniform4ui(res.locs.filmFinishU1,
+        sepLut ? 1u : 0u, printLut ? 1u : 0u, exec->is_display_input ? 1u : 0u, 0u);
+    glUniform4f(res.locs.filmFinishF0,
+        std::abs(p.labVibrance), std::abs(p.labDensity), std::abs(p.labSeparation), p.strength);
+    dispatch2D(w, h);
+    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+    return (glGetError() == GL_NO_ERROR) ? RAWLAB_ANALOG_OK : RAWLAB_ANALOG_PROCESSING_ERROR;
+}
+
+void trimGlesAnalogMemory() noexcept {
+    auto& st = glesState();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    const EGLContext curCtx = eglGetCurrentContext();
+    for (auto it = st.contexts.begin(); it != st.contexts.end(); ) {
+        if (curCtx != EGL_NO_CONTEXT && it->first == curCtx) {
+            if (it->second.isAliveOnCurrentContext()) {
+                it->second.clearLutsOnCurrentContext();
+                it->second.pendingTrim = false;
+                ++it;
+            } else {
+                it->second.forgetHandles();
+                it = st.contexts.erase(it);
+            }
+        } else {
+            it->second.pendingTrim = true;
+            ++it;
+        }
+    }
+}
+
+void releaseGlesAnalogContext(void* eglContext) noexcept {
+    const auto target = static_cast<EGLContext>(eglContext);
+    auto& st = glesState();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    auto it = st.contexts.find(target);
+    if (it == st.contexts.end()) return;
+    // The host releases with the context current, so its GL objects can be deleted here. Without that the context
+    // is about to be destroyed together with its objects, and only the handles are forgotten.
+    if (eglGetCurrentContext() == target && it->second.isAliveOnCurrentContext()) {
+        it->second.destroyAllOnCurrentContext();
+    } else {
+        it->second.forgetHandles();
+    }
+    st.contexts.erase(it);
+}
+
+bool glesAnalogHoldsContext(void* eglContext) noexcept {
+    auto& st = glesState();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    return st.contexts.find(static_cast<EGLContext>(eglContext)) != st.contexts.end();
+}
+
+} // namespace rawlab::analog
+
+#endif

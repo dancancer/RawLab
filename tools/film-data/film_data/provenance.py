@@ -186,6 +186,51 @@ def check_project(project_dir: Path) -> list[str]:
             errors += check_data_file(path, registry)
     for pdf in find_pdfs(project_dir):
         errors.append(f"{pdf.relative_to(project_dir)}: PDF files must not be committed; keep them in the local cache")
+    constants_path = project_dir / "engine_constants.json"
+    if constants_path.is_file():
+        errors += check_engine_constants(constants_path)
+    return errors
+
+
+def check_engine_constants(path: Path) -> list[str]:
+    errors: list[str] = []
+    text = path.read_text(encoding="utf-8")
+    hit = forbidden_match(text)
+    if hit:
+        errors.append(f"{path.name}: refers to forbidden source '{hit}'")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        return [f"{path.name}: invalid JSON ({exc})"]
+    if not isinstance(data, dict) or data.get("schema_version") != 1:
+        errors.append(f"{path.name}: schema_version must be 1")
+    entries = data.get("constants")
+    if not isinstance(entries, list) or not entries:
+        errors.append(f"{path.name}: constants must be a non-empty list")
+        return errors
+    seen_ids: set[str] = set()
+    for idx, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            errors.append(f"{path.name}: constants[{idx}] must be an object")
+            continue
+        cid = entry.get("id")
+        if not isinstance(cid, str) or not cid.strip():
+            errors.append(f"{path.name}: constants[{idx}] missing id")
+            continue
+        if cid in seen_ids:
+            errors.append(f"{path.name}: duplicate constant id {cid!r}")
+        seen_ids.add(cid)
+        for req in ("location", "classification", "provenance", "value"):
+            if req not in entry:
+                errors.append(f"{path.name}: {cid} missing field '{req}'")
+        cls = entry.get("classification")
+        if cls not in ("public-standard", "placeholder"):
+            errors.append(f"{path.name}: {cid} classification {cls!r} invalid")
+        prov = str(entry.get("provenance", ""))
+        if not prov.strip():
+            errors.append(f"{path.name}: {cid} provenance must be non-empty")
+        elif cls == "placeholder" and "TODO(A" not in prov:
+            errors.append(f"{path.name}: placeholder constant {cid} must include TODO(A...) recalibration tag")
     return errors
 
 

@@ -1,0 +1,668 @@
+#pragma once
+
+#include <string>
+
+namespace rawlab::analog {
+
+inline constexpr const char* kD3D11AnalogShaderCommon = R"HLSL(
+// ============================================================================
+// RawLab Analog Direct3D 11 HLSL Compute Shaders (cs_5_0)
+// Matches metal_analog_shaders.h and CPU reference math 1:1.
+// ============================================================================
+
+float analogSmoothstep(float e0, float e1, float x) {
+    float t = saturate((x - e0) / max(e1 - e0, 1e-6f));
+    return t * t * (3.0f - 2.0f * t);
+}
+
+float luma709(float3 c) {
+    return max(0.0f, 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b);
+}
+
+int wrapIndex(int idx, int limit, uint edgeMode, out float edgeScale) {
+    edgeScale = 1.0f;
+    if (idx >= 0 && idx < limit) return idx;
+    if (edgeMode == 2u) { // Vignette
+        edgeScale = 0.0f;
+        return clamp(idx, 0, limit - 1);
+    }
+    if (edgeMode == 1u) { // Repeated
+        return clamp(idx, 0, limit - 1);
+    }
+    // Mirrored
+    if (limit <= 1) return 0;
+    int period = 2 * (limit - 1);
+    int m = idx % period;
+    if (m < 0) m += period;
+    return m < limit ? m : (period - m);
+}
+
+float srgbEncode(float x) {
+    x = saturate(x);
+    return x <= 0.0031308f ? (12.92f * x) : (1.055f * pow(x, 1.0f / 2.4f) - 0.055f);
+}
+
+float rawlabNeutralDisplay(float x) {
+    if (x <= 0.0f) return 0.0f;
+    const float g = 0.1845f;
+    float lin = 1.0f / (1.0f + ((1.0f - g) / g) * pow(g / x, 1.5f));
+    return srgbEncode(lin);
+}
+
+float linearToAcescct(float x) {
+    x = max(0.0f, x);
+    if (x <= 0.0078125f) {
+        return 10.5402377416545f * x + 0.0729055341958355f;
+    }
+    return saturate((log2(x) + 9.72f) * (1.0f / 17.52f));
+}
+
+float3 linearSrgbToRec2020(float3 c) {
+    return float3(
+        max(0.0f, 0.6274039f * c.r + 0.3292830f * c.g + 0.0433131f * c.b),
+        max(0.0f, 0.0690973f * c.r + 0.9195404f * c.g + 0.0113623f * c.b),
+        max(0.0f, 0.0163914f * c.r + 0.0880133f * c.g + 0.8955953f * c.b)
+    );
+}
+
+float3 sampleLut3DTetrahedral(Texture3D<float4> lut, float3 rgb) {
+    uint uw = 0, uh = 0, ud = 0;
+    lut.GetDimensions(uw, uh, ud);
+    int n = int(uw);
+    float nm1 = float(n - 1);
+    float fr = saturate(rgb.r) * nm1;
+    float fg = saturate(rgb.g) * nm1;
+    float fb = saturate(rgb.b) * nm1;
+
+    int r0 = min(int(fr), n - 1);
+    int g0 = min(int(fg), n - 1);
+    int b0 = min(int(fb), n - 1);
+    int r1 = min(r0 + 1, n - 1);
+    int g1 = min(g0 + 1, n - 1);
+    int b1 = min(b0 + 1, n - 1);
+
+    float dr = fr - float(r0);
+    float dg = fg - float(g0);
+    float db = fb - float(b0);
+
+    float3 c000 = lut.Load(int4(r0, g0, b0, 0)).rgb;
+    float3 c111 = lut.Load(int4(r1, g1, b1, 0)).rgb;
+    float3 ca = float3(0.0f, 0.0f, 0.0f);
+    float3 cb = float3(0.0f, 0.0f, 0.0f);
+    float wa = 0.0f, wb = 0.0f, wc = 0.0f, wd = 0.0f;
+
+    if (dr >= dg) {
+        if (dg >= db) {
+            ca = lut.Load(int4(r1, g0, b0, 0)).rgb;
+            cb = lut.Load(int4(r1, g1, b0, 0)).rgb;
+            wa = 1.0f - dr; wb = dr - dg; wc = dg - db; wd = db;
+        } else if (dr >= db) {
+            ca = lut.Load(int4(r1, g0, b0, 0)).rgb;
+            cb = lut.Load(int4(r1, g0, b1, 0)).rgb;
+            wa = 1.0f - dr; wb = dr - db; wc = db - dg; wd = dg;
+        } else {
+            ca = lut.Load(int4(r0, g0, b1, 0)).rgb;
+            cb = lut.Load(int4(r1, g0, b1, 0)).rgb;
+            wa = 1.0f - db; wb = db - dr; wc = dr - dg; wd = dg;
+        }
+    } else {
+        if (db >= dg) {
+            ca = lut.Load(int4(r0, g0, b1, 0)).rgb;
+            cb = lut.Load(int4(r0, g1, b1, 0)).rgb;
+            wa = 1.0f - db; wb = db - dg; wc = dg - dr; wd = dr;
+        } else if (db >= dr) {
+            ca = lut.Load(int4(r0, g1, b0, 0)).rgb;
+            cb = lut.Load(int4(r0, g1, b1, 0)).rgb;
+            wa = 1.0f - dg; wb = dg - db; wc = db - dr; wd = dr;
+        } else {
+            ca = lut.Load(int4(r0, g1, b0, 0)).rgb;
+            cb = lut.Load(int4(r1, g1, b0, 0)).rgb;
+            wa = 1.0f - dg; wb = dg - dr; wc = dr - db; wd = db;
+        }
+    }
+    return c000 * wa + ca * wb + cb * wc + c111 * wd;
+}
+
+// ============================================================================
+// Pure-integer deterministic PCG3D dye-cloud grain (bit-exact with CPU/Metal)
+// ============================================================================
+uint3 pcg3d(uint3 v) {
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return v;
+}
+
+float3 hashDyeGaussian3(int ix, int iy, uint seed) {
+    const float kInv24 = 1.0f / 16777216.0f;
+    uint ux = asuint(ix);
+    uint uy = asuint(iy);
+    uint3 u0 = pcg3d(uint3(ux, uy, seed));
+    uint3 u1 = pcg3d(uint3(ux, uy, seed ^ 0x9E3779B9u));
+    uint3 u2 = pcg3d(uint3(ux, uy, seed ^ 0x85EBCA6Bu));
+    float3 fa = float3(u0 >> 8u) * kInv24;
+    float3 fb = float3(u1 >> 8u) * kInv24;
+    float3 fc = float3(u2 >> 8u) * kInv24;
+    return (fa + fb + fc - 1.5f) * 2.0f;
+}
+
+float3 sampleDyeOctave(float px, float py, uint seed) {
+    float fx = floor(px);
+    float fy = floor(py);
+    int ix = int(fx);
+    int iy = int(fy);
+    float tx = px - fx;
+    float ty = py - fy;
+    float ux = tx * tx * tx * (tx * (tx * 6.0f - 15.0f) + 10.0f);
+    float uy = ty * ty * ty * (ty * (ty * 6.0f - 15.0f) + 10.0f);
+
+    float3 n00 = hashDyeGaussian3(ix, iy, seed);
+    float3 n10 = hashDyeGaussian3(ix + 1, iy, seed);
+    float3 n01 = hashDyeGaussian3(ix, iy + 1, seed);
+    float3 n11 = hashDyeGaussian3(ix + 1, iy + 1, seed);
+
+    float3 x0 = lerp(n00, n10, ux);
+    float3 x1 = lerp(n01, n11, ux);
+    return lerp(x0, x1, uy) * 1.41421356f;
+}
+
+float exposureGrainGain(float ev, float density, bool isReversal, float exposureCoupling) {
+    float boundaryGuard = analogSmoothstep(0.005f, 0.06f, density) *
+                          (1.0f - analogSmoothstep(0.90f, 0.995f, density));
+    float zone = 1.0f;
+    if (!isReversal) {
+        float underT = analogSmoothstep(0.0f, 2.8f, -ev);
+        float blackT = analogSmoothstep(-6.0f, -3.6f, ev);
+        float overT  = analogSmoothstep(0.4f, 4.0f, ev);
+        float underBoost = 1.0f + 0.78f * underT;
+        float blackFloor = 0.18f + 0.82f * blackT;
+        float overDecay  = 1.0f - 0.84f * overT;
+        zone = underBoost * blackFloor * overDecay;
+    } else {
+        float underT = analogSmoothstep(0.0f, 2.0f, -ev);
+        float blackT = analogSmoothstep(-5.2f, -3.2f, ev);
+        float overT  = analogSmoothstep(0.2f, 2.8f, ev);
+        float underBoost = 1.0f + 0.12f * underT;
+        float blackFloor = 0.18f + 0.82f * blackT;
+        float overDecay  = 1.0f - 0.96f * overT;
+        zone = underBoost * blackFloor * overDecay;
+    }
+    float coupled = 1.0f + (zone - 1.0f) * exposureCoupling;
+    return max(0.0f, coupled) * boundaryGuard;
+}
+)HLSL";
+
+inline constexpr const char* kD3D11AnalogShaderDiffusion = R"HLSL(
+// ============================================================================
+// Diffusion Kernels
+// ============================================================================
+#ifdef KERNEL_SCATTER
+cbuffer ScatterCB : register(b0) {
+    uint4 u0; // width, height, recoveryEnabled, asuint(recoveryRing)
+    float4 f0; // recoverySat, clipStart, boostStops, boostGain
+};
+StructuredBuffer<float3> srcBuf : register(t0);
+RWTexture2D<float4> dstTex : register(u0);
+
+[numthreads(16, 16, 1)]
+void main(uint3 dtid : SV_DispatchThreadID) {
+    uint width = u0.x;
+    uint height = u0.y;
+    if (dtid.x >= width || dtid.y >= height) return;
+    uint idx = dtid.y * width + dtid.x;
+    float3 c = srcBuf[idx];
+    uint recoveryEnabled = u0.z;
+    int recoveryRing = int(u0.w);
+    float recoverySat = f0.x;
+    float clipStart = f0.y;
+    float boostStops = f0.z;
+    float boostGain = f0.w;
+
+    if (boostStops <= 1e-4f && recoveryEnabled == 0u) {
+        dstTex[dtid.xy] = float4(clamp(c, -65000.0f, 65000.0f), 1.0f);
+        return;
+    }
+    float3 rgb = max(c, 0.0f);
+    float peak = max(rgb.r, max(rgb.g, rgb.b));
+    if (peak > clipStart * 0.80f) {
+        float clipMask = analogSmoothstep(clipStart * 0.80f, clipStart, peak);
+        if (recoveryEnabled != 0u && clipMask > 1e-3f) {
+            static const int kDx[8] = {-1, 0, 1, -1, 1, -1, 0, 1};
+            static const int kDy[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
+            float3 csum = float3(0.0f, 0.0f, 0.0f);
+            float wsum = 0.0f;
+            int w = int(width);
+            int h = int(height);
+            [unroll]
+            for (int k = 0; k < 8; ++k) {
+                int sx = clamp(int(dtid.x) + kDx[k] * recoveryRing, 0, w - 1);
+                int sy = clamp(int(dtid.y) + kDy[k] * recoveryRing, 0, h - 1);
+                float3 n = max(srcBuf[uint(sy) * width + uint(sx)], 0.0f);
+                float np = max(n.r, max(n.g, n.b));
+                float unclipped = 1.0f - analogSmoothstep(clipStart * 0.70f, clipStart * 1.00f, np);
+                float nl = luma709(n);
+                if (unclipped > 1e-3f && nl > 1e-4f) {
+                    float wt = unclipped * nl;
+                    csum += (n / nl) * wt;
+                    wsum += wt;
+                }
+            }
+            if (wsum > 1e-4f) {
+                float l = luma709(rgb);
+                float3 rec = l * (1.0f + (csum / wsum - 1.0f) * recoverySat);
+                rgb = lerp(rgb, max(rec, 0.0f), clipMask);
+            }
+        }
+        if (boostStops > 1e-4f) {
+            float mult = 1.0f + (boostGain - 1.0f) * clipMask;
+            rgb = min(rgb * mult, 65000.0f);
+        }
+        c = rgb;
+    }
+    dstTex[dtid.xy] = float4(clamp(c, -65000.0f, 65000.0f), 1.0f);
+}
+#endif
+
+#ifdef KERNEL_DOWNSAMPLE_H
+cbuffer DownsampleCB : register(b0) {
+    int4 dims; // srcWidth, srcHeight, dstWidth, dstHeight
+    uint4 cfg; // edgeMode, 0, 0, 0
+};
+Texture2D<float4> srcTex : register(t0);
+RWTexture2D<float4> dstTex : register(u0);
+
+[numthreads(16, 16, 1)]
+void main(uint3 dtid : SV_DispatchThreadID) {
+    if (int(dtid.x) >= dims.z || int(dtid.y) >= dims.y) return;
+    static const float k5[5] = {1.0f / 16.0f, 4.0f / 16.0f, 6.0f / 16.0f, 4.0f / 16.0f, 1.0f / 16.0f};
+    int cx = int(dtid.x) * 2;
+    float3 sum = float3(0.0f, 0.0f, 0.0f);
+    [unroll]
+    for (int d = -2; d <= 2; ++d) {
+        float es = 1.0f;
+        int sx = wrapIndex(cx + d, dims.x, cfg.x, es);
+        sum += srcTex.Load(int3(sx, int(dtid.y), 0)).rgb * (k5[d + 2] * es);
+    }
+    dstTex[dtid.xy] = float4(sum, 1.0f);
+}
+#endif
+
+#ifdef KERNEL_DOWNSAMPLE_V
+cbuffer DownsampleCB : register(b0) {
+    int4 dims; // srcWidth, srcHeight, dstWidth, dstHeight
+    uint4 cfg; // edgeMode, 0, 0, 0
+};
+Texture2D<float4> srcTex : register(t0);
+RWTexture2D<float4> dstTex : register(u0);
+
+[numthreads(16, 16, 1)]
+void main(uint3 dtid : SV_DispatchThreadID) {
+    if (int(dtid.x) >= dims.z || int(dtid.y) >= dims.w) return;
+    static const float k5[5] = {1.0f / 16.0f, 4.0f / 16.0f, 6.0f / 16.0f, 4.0f / 16.0f, 1.0f / 16.0f};
+    int cy = int(dtid.y) * 2;
+    float3 sum = float3(0.0f, 0.0f, 0.0f);
+    [unroll]
+    for (int d = -2; d <= 2; ++d) {
+        float es = 1.0f;
+        int sy = wrapIndex(cy + d, dims.y, cfg.x, es);
+        sum += srcTex.Load(int3(int(dtid.x), sy, 0)).rgb * (k5[d + 2] * es);
+    }
+    dstTex[dtid.xy] = float4(sum, 1.0f);
+}
+#endif
+
+#if defined(KERNEL_BLUR_H) || defined(KERNEL_BLUR_V)
+cbuffer BlurCB : register(b0) {
+    int4 dims; // width, height, radius, edgeMode
+    float4 cfg; // mirrorGain, 0, 0, 0
+    float4 weights[17];
+};
+Texture2D<float4> srcTex : register(t0);
+RWTexture2D<float4> dstTex : register(u0);
+
+float readWeight(int idx) {
+    float4 v = weights[idx >> 2];
+    int lane = idx & 3;
+    return lane == 0 ? v.x : (lane == 1 ? v.y : (lane == 2 ? v.z : v.w));
+}
+
+[numthreads(16, 16, 1)]
+void main(uint3 dtid : SV_DispatchThreadID) {
+    if (int(dtid.x) >= dims.x || int(dtid.y) >= dims.y) return;
+    int radius = dims.z;
+    uint edgeMode = uint(dims.w);
+    float mirrorGain = cfg.x;
+    float3 sum = srcTex.Load(int3(int(dtid.x), int(dtid.y), 0)).rgb * readWeight(0);
+#ifdef KERNEL_BLUR_H
+    int x = int(dtid.x);
+    for (int d = 1; d <= radius; ++d) {
+        float w = readWeight(d);
+        int rx1 = x - d;
+        float es1 = 1.0f;
+        int sx1 = wrapIndex(rx1, dims.x, edgeMode, es1);
+        float m1 = (rx1 < 0 || rx1 >= dims.x) ? mirrorGain : 1.0f;
+        sum += srcTex.Load(int3(sx1, int(dtid.y), 0)).rgb * (w * es1 * m1);
+
+        int rx2 = x + d;
+        float es2 = 1.0f;
+        int sx2 = wrapIndex(rx2, dims.x, edgeMode, es2);
+        float m2 = (rx2 < 0 || rx2 >= dims.x) ? mirrorGain : 1.0f;
+        sum += srcTex.Load(int3(sx2, int(dtid.y), 0)).rgb * (w * es2 * m2);
+    }
+#else
+    int y = int(dtid.y);
+    for (int d = 1; d <= radius; ++d) {
+        float w = readWeight(d);
+        int ry1 = y - d;
+        float es1 = 1.0f;
+        int sy1 = wrapIndex(ry1, dims.y, edgeMode, es1);
+        float m1 = (ry1 < 0 || ry1 >= dims.y) ? mirrorGain : 1.0f;
+        sum += srcTex.Load(int3(int(dtid.x), sy1, 0)).rgb * (w * es1 * m1);
+
+        int ry2 = y + d;
+        float es2 = 1.0f;
+        int sy2 = wrapIndex(ry2, dims.y, edgeMode, es2);
+        float m2 = (ry2 < 0 || ry2 >= dims.y) ? mirrorGain : 1.0f;
+        sum += srcTex.Load(int3(int(dtid.x), sy2, 0)).rgb * (w * es2 * m2);
+    }
+#endif
+    dstTex[dtid.xy] = float4(sum, 1.0f);
+}
+#endif
+
+#ifdef KERNEL_DIFF_COMPOSITE
+cbuffer DiffCompCB : register(b0) {
+    uint4 dims; // width, height, scaleCount, sameSizeMask
+    float4 direct;
+    float4 w0;
+    float4 w1;
+    float4 w2;
+    float4 w3;
+};
+Texture2D<float4> sc0 : register(t0);
+Texture2D<float4> sc1 : register(t1);
+Texture2D<float4> sc2 : register(t2);
+Texture2D<float4> sc3 : register(t3);
+SamplerState linSamp : register(s0);
+RWStructuredBuffer<float3> linBuf : register(u0);
+
+[numthreads(16, 16, 1)]
+void main(uint3 dtid : SV_DispatchThreadID) {
+    if (dtid.x >= dims.x || dtid.y >= dims.y) return;
+    float2 uv = (float2(dtid.xy) + 0.5f) / float2(float(dims.x), float(dims.y));
+    float3 scatter = float3(0.0f, 0.0f, 0.0f);
+    if (dims.z > 0u) {
+        float3 s = ((dims.w & 1u) != 0u) ? sc0.Load(int3(dtid.xy, 0)).rgb : sc0.SampleLevel(linSamp, uv, 0.0f).rgb;
+        scatter += s * w0.rgb;
+    }
+    if (dims.z > 1u) {
+        float3 s = ((dims.w & 2u) != 0u) ? sc1.Load(int3(dtid.xy, 0)).rgb : sc1.SampleLevel(linSamp, uv, 0.0f).rgb;
+        scatter += s * w1.rgb;
+    }
+    if (dims.z > 2u) {
+        float3 s = ((dims.w & 4u) != 0u) ? sc2.Load(int3(dtid.xy, 0)).rgb : sc2.SampleLevel(linSamp, uv, 0.0f).rgb;
+        scatter += s * w2.rgb;
+    }
+    if (dims.z > 3u) {
+        float3 s = ((dims.w & 8u) != 0u) ? sc3.Load(int3(dtid.xy, 0)).rgb : sc3.SampleLevel(linSamp, uv, 0.0f).rgb;
+        scatter += s * w3.rgb;
+    }
+    uint idx = dtid.y * dims.x + dtid.x;
+    linBuf[idx] = linBuf[idx] * direct.rgb + scatter;
+}
+#endif
+)HLSL";
+
+inline constexpr const char* kD3D11AnalogShaderFilm = R"HLSL(
+// ============================================================================
+// Film Emulsion Kernels
+// ============================================================================
+#ifdef KERNEL_FILM_PREP
+cbuffer FilmPrepCB : register(b0) {
+    uint4 u0; // width, height, halEnabled, 0
+    float4 f0; // userExpScale, halThreshold, halKnee, 0
+};
+StructuredBuffer<float3> linIn : register(t0);
+RWTexture2D<float4> linTex : register(u0);
+RWTexture2D<float4> pierceTex : register(u1);
+
+[numthreads(16, 16, 1)]
+void main(uint3 dtid : SV_DispatchThreadID) {
+    if (dtid.x >= u0.x || dtid.y >= u0.y) return;
+    uint idx = dtid.y * u0.x + dtid.x;
+    float3 c = min(max(linIn[idx] * f0.x, 0.0f), 65000.0f);
+    linTex[dtid.xy] = float4(c, 1.0f);
+    if (u0.z != 0u) {
+        float lum = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+        float maxCh = max(c.r, max(c.g, c.b));
+        float sig = max(lum, maxCh * 0.72f);
+        float soft = clamp(sig - f0.y + f0.z, 0.0f, 2.0f * f0.z);
+        float ex = (soft * soft) / (4.0f * f0.z + 1e-5f) + max(0.0f, sig - f0.y - f0.z);
+        pierceTex[dtid.xy] = float4(ex, ex, ex, 1.0f);
+    }
+}
+#endif
+
+#ifdef KERNEL_HALATION_COMP
+cbuffer HalCompCB : register(b0) {
+    uint4 u0; // width, height, 0, 0
+    float4 redW; // wR0, wR1, wR2, amount
+    float4 greenW; // wG0, wG1, wG2, 0
+};
+Texture2D<float4> linInTex : register(t0);
+Texture2D<float4> r0 : register(t1);
+Texture2D<float4> r1 : register(t2);
+Texture2D<float4> r2 : register(t3);
+Texture2D<float4> g0 : register(t4);
+Texture2D<float4> g1 : register(t5);
+Texture2D<float4> g2 : register(t6);
+SamplerState linSamp : register(s0);
+RWTexture2D<float4> linOutTex : register(u0);
+
+[numthreads(16, 16, 1)]
+void main(uint3 dtid : SV_DispatchThreadID) {
+    if (dtid.x >= u0.x || dtid.y >= u0.y) return;
+    float2 uv = (float2(dtid.xy) + 0.5f) / float2(float(u0.x), float(u0.y));
+    float hR = r0.SampleLevel(linSamp, uv, 0.0f).r * redW.x +
+               r1.SampleLevel(linSamp, uv, 0.0f).r * redW.y +
+               r2.SampleLevel(linSamp, uv, 0.0f).r * redW.z;
+    float hG = g0.SampleLevel(linSamp, uv, 0.0f).r * greenW.x +
+               g1.SampleLevel(linSamp, uv, 0.0f).r * greenW.y +
+               g2.SampleLevel(linSamp, uv, 0.0f).r * greenW.z;
+    float3 c = max(linInTex.Load(int3(dtid.xy, 0)).rgb, 0.0f);
+    if (hR > 1e-6f || hG > 1e-6f) {
+        float amount = redW.w;
+        float mask = 1.0f / (1.0f + 0.55f * max(c.r, c.g));
+        c.r = min(c.r + amount * mask * hR, 65000.0f);
+        c.g = min(c.g + amount * mask * hG, 65000.0f);
+        c.b = min(c.b + amount * mask * (hG * 0.06f), 65000.0f);
+    }
+    linOutTex[dtid.xy] = float4(c, 1.0f);
+}
+#endif
+
+#ifdef KERNEL_STOCK_GRAIN
+cbuffer StockGrainCB : register(b0) {
+    uint4 u0; // width, height, useC2C, runGrain
+    uint4 u1; // isReversal, isMono, grainSeed, clumpSeed
+    float4 f0; // stockExpScale, normScaleX, normScaleY, grainsPerShort
+    float4 f1; // fineNyquist, clumpNyquist, subPixelClumpBoost, ampBase
+    float4 f2; // baseClump, baseChroma, exposureCoupling, 0
+    float4 f3; // chMulR, chMulG, chMulB, 0
+    float4 f4; // roiOriginX, roiStepX, roiDenomX, 0
+    float4 f5; // roiOriginY, roiStepY, roiDenomY, 0
+};
+Texture2D<float4> linTex : register(t0);
+Texture3D<float4> stockLut : register(t1);
+Texture3D<float4> cctToCineonLut : register(t2);
+RWTexture2D<float4> densityTex : register(u0);
+
+[numthreads(16, 16, 1)]
+void main(uint3 dtid : SV_DispatchThreadID) {
+    if (dtid.x >= u0.x || dtid.y >= u0.y) return;
+    float3 lin = max(linTex.Load(int3(dtid.xy, 0)).rgb, 0.0f);
+    float3 r2020 = linearSrgbToRec2020(lin) * f0.x;
+    float3 cct = float3(
+        linearToAcescct(r2020.r),
+        linearToAcescct(r2020.g),
+        linearToAcescct(r2020.b)
+    );
+    float3 d = sampleLut3DTetrahedral(stockLut, cct);
+    if (u0.z != 0u) {
+        d = sampleLut3DTetrahedral(cctToCineonLut, d);
+    }
+    if (u0.w != 0u) {
+        float luma = 0.2126f * lin.r + 0.7152f * lin.g + 0.0722f * lin.b;
+        float lumaEv = log2(max(luma, 1e-6f) * (1.0f / 0.18f));
+        float3 ev = 0.70f * lumaEv + 0.30f * float3(
+            log2(max(lin.r, 1e-6f) * (1.0f / 0.18f)),
+            log2(max(lin.g, 1e-6f) * (1.0f / 0.18f)),
+            log2(max(lin.b, 1e-6f) * (1.0f / 0.18f))
+        );
+        ev = clamp(ev, -7.0f, 5.0f);
+        float evLuma = 0.2126f * ev.r + 0.7152f * ev.g + 0.0722f * ev.b;
+
+        // Full-frame position, so a viewport render places the same grain as the whole frame.
+        float u = (f4.x + (float(dtid.x) + 0.5f) * f4.y) / f4.z;
+        float v = (f5.x + (float(dtid.y) + 0.5f) * f5.y) / f5.z;
+        float fx = u * f0.y * f0.w;
+        float fy = v * f0.z * f0.w;
+
+        float3 fine = sampleDyeOctave(fx, fy, u1.z);
+        float cx = (fx * 0.7986355f - fy * 0.6018150f) * (1.0f / 1.75f);
+        float cy = (fx * 0.6018150f + fy * 0.7986355f) * (1.0f / 1.75f);
+        float3 clump = sampleDyeOctave(cx, cy, u1.w);
+
+        bool isRev = (u1.x != 0u);
+        bool isMono = (u1.y != 0u);
+        float underShadowT = (!isRev) ? analogSmoothstep(0.5f, 3.0f, -evLuma) * f2.z : 0.0f;
+        float clumpW = clamp(f2.x + 0.12f * underShadowT, 0.10f, 0.42f);
+        float fineW = 1.0f - clumpW;
+        float localChroma = isMono ? 0.0f : min(1.0f, f2.y + 0.10f * underShadowT);
+
+        float cEff = (clumpW + f1.z) * f1.y;
+        float fEff = fineW * f1.x;
+        float3 t = fine * fEff + clump * cEff;
+        float sharedVal = 0.2126f * t.r + 0.7152f * t.g + 0.0722f * t.b;
+        float3 gr = (float3(sharedVal, sharedVal, sharedVal) + (t - sharedVal) * localChroma) * f3.rgb;
+
+        float gainR = exposureGrainGain(ev.r, d.r, isRev, f2.z);
+        float gainG = exposureGrainGain(ev.g, d.g, isRev, f2.z);
+        float gainB = exposureGrainGain(ev.b, d.b, isRev, f2.z);
+
+        d = saturate(d + gr * f1.w * float3(gainR, gainG, gainB));
+    }
+    densityTex[dtid.xy] = float4(d, 1.0f);
+}
+#endif
+
+#ifdef KERNEL_ACUTANCE_SUB
+cbuffer AcutanceCB : register(b0) {
+    uint4 u0; // width, height, 0, 0
+    float4 f0; // amount, ringing, 0, 0
+};
+Texture2D<float4> aTex : register(t0);
+Texture2D<float4> bTex : register(t1);
+RWTexture2D<float4> outTex : register(u0);
+
+[numthreads(16, 16, 1)]
+void main(uint3 dtid : SV_DispatchThreadID) {
+    if (dtid.x >= u0.x || dtid.y >= u0.y) return;
+    float3 hi = aTex.Load(int3(dtid.xy, 0)).rgb - bTex.Load(int3(dtid.xy, 0)).rgb;
+    outTex[dtid.xy] = float4(hi, 1.0f);
+}
+#endif
+
+#ifdef KERNEL_ACUTANCE_APPLY
+cbuffer AcutanceCB : register(b0) {
+    uint4 u0; // width, height, 0, 0
+    float4 f0; // amount, ringing, 0, 0
+};
+Texture2D<float4> baseTex : register(t0);
+Texture2D<float4> hiTex : register(t1);
+Texture2D<float4> hiBlurTex : register(t2);
+RWTexture2D<float4> outTex : register(u0);
+
+[numthreads(16, 16, 1)]
+void main(uint3 dtid : SV_DispatchThreadID) {
+    if (dtid.x >= u0.x || dtid.y >= u0.y) return;
+    float3 base = baseTex.Load(int3(dtid.xy, 0)).rgb;
+    float3 hi = hiTex.Load(int3(dtid.xy, 0)).rgb;
+    if (f0.y > 1e-4f) {
+        float3 hb = hiBlurTex.Load(int3(dtid.xy, 0)).rgb;
+        hi += f0.y * (hi - hb);
+    }
+    outTex[dtid.xy] = float4(saturate(base + hi * f0.x), 1.0f);
+}
+#endif
+
+#ifdef KERNEL_FILM_FINISH
+cbuffer FilmFinishCB : register(b0) {
+    uint4 u0; // width, height, hasVib, hasDen
+    uint4 u1; // hasSep, hasPrint, displayInput, 0
+    float4 f0; // absVib, absDen, absSep, strength
+};
+StructuredBuffer<float3> rawLinIn : register(t0);
+Texture2D<float4> densityTex : register(t1);
+Texture3D<float4> vibLut : register(t2);
+Texture3D<float4> denLut : register(t3);
+Texture3D<float4> sepLut : register(t4);
+Texture3D<float4> printLut : register(t5);
+Texture3D<float4> rec709Lut : register(t6);
+RWStructuredBuffer<float3> displayOut : register(u0);
+
+[numthreads(16, 16, 1)]
+void main(uint3 dtid : SV_DispatchThreadID) {
+    if (dtid.x >= u0.x || dtid.y >= u0.y) return;
+    uint idx = dtid.y * u0.x + dtid.x;
+    if (f0.w <= 1e-5f) {
+        float3 lr = rawLinIn[idx];
+        float3 neutral = (u1.z != 0u)
+            ? float3(srgbEncode(lr.r), srgbEncode(lr.g), srgbEncode(lr.b))
+            : float3(rawlabNeutralDisplay(lr.r), rawlabNeutralDisplay(lr.g), rawlabNeutralDisplay(lr.b));
+        displayOut[idx] = saturate(neutral);
+        return;
+    }
+    float3 c = densityTex.Load(int3(dtid.xy, 0)).rgb;
+    if (u0.z != 0u) c = lerp(c, sampleLut3DTetrahedral(vibLut, c), f0.x);
+    if (u0.w != 0u) c = lerp(c, sampleLut3DTetrahedral(denLut, c), f0.y);
+    if (u1.x != 0u) c = lerp(c, sampleLut3DTetrahedral(sepLut, c), f0.z);
+
+    float3 filmDisplay;
+    if (u1.y != 0u) {
+        float3 r2020Display = sampleLut3DTetrahedral(printLut, c);
+        filmDisplay = sampleLut3DTetrahedral(rec709Lut, r2020Display);
+    } else {
+        filmDisplay = float3(srgbEncode(c.r), srgbEncode(c.g), srgbEncode(c.b));
+    }
+
+    if (f0.w >= 0.9999f) {
+        displayOut[idx] = saturate(filmDisplay);
+    } else {
+        float3 lr = rawLinIn[idx];
+        float3 neutral = (u1.z != 0u)
+            ? float3(srgbEncode(lr.r), srgbEncode(lr.g), srgbEncode(lr.b))
+            : float3(rawlabNeutralDisplay(lr.r), rawlabNeutralDisplay(lr.g), rawlabNeutralDisplay(lr.b));
+        displayOut[idx] = saturate(lerp(neutral, filmDisplay, f0.w));
+    }
+}
+#endif
+)HLSL";
+
+inline std::string buildD3D11AnalogShaderSource() {
+    std::string s;
+    s.reserve(24576);
+    s += kD3D11AnalogShaderCommon;
+    s += '\n';
+    s += kD3D11AnalogShaderDiffusion;
+    s += '\n';
+    s += kD3D11AnalogShaderFilm;
+    return s;
+}
+
+} // namespace rawlab::analog
