@@ -477,6 +477,7 @@ extension EditorView {
                     focusPointProjection: isActiveResultPane ? model.activeFocusPointProjection() : nil,
                     onInspectionHover: { point in model.updateInspectionHover(point) },
                     onInspectionPin: { point in _ = model.pinInspectionAnchor(atOutputPoint: point) },
+                    onInspectionAnchorTap: { index, optionClick in model.handleInspectionAnchorCanvasTap(index: index, optionClick: optionClick) },
                     sharpenMaskOverlay: model.geometryDraft == nil ? model.sharpenMaskOverlay : nil,
                     detailTiles: model.geometryDraft == nil ? model.detailTiles : [],
                     onDetailRequest: model.geometryDraft == nil ? { model.updateDetailRequest($0) } : nil,

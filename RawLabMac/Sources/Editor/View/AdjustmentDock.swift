@@ -609,7 +609,7 @@ struct AdjustmentDock: View {
                 onEditingChanged: model.setInteracting, onCancelled: model.cancelAdjustmentInteraction,
                 activeChannel: $model.curveTargetChannel, targetEnabled: $model.curveTargetEnabled,
                 targetSample: model.curveTargetInteraction.selection, targetWaiting: model.curveTargetInteraction.isWaiting,
-                targetNotice: model.curveTargetNotice, onCancelTarget: model.cancelCurveTarget)
+                targetNotice: model.curveTargetNotice, scopeLoci: model.toneCurveScopeLoci, onCancelTarget: model.cancelCurveTarget)
         } else if tool == .colorGrading {
             let source = model.sourceRevision
             let hdr = model.settings.isHDREditing

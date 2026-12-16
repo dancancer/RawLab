@@ -45,6 +45,7 @@ struct EditorView: View {
     @State var infoMode = PhotoInfoMode.hidden
     @State var photoInformation: PhotoInformation?
     @State private var geometryViewState: GeometryViewState?
+    @State private var topInspectionContentHeight: CGFloat = 0
     @State private var queuedQuickPreset: (preset: AdjustmentPreset, source: UUID)?
     @State var hdrDisplay=HDRDisplayState()
     private struct GeometryViewState {
@@ -415,15 +416,50 @@ struct EditorView: View {
                     .accessibilityLabel(L10n.text("收起调整栏"))
             }.padding(.horizontal, 12).frame(minHeight: 34)
             Divider()
-            histogram
-            if model.geometryDraft == nil {
+            if model.scopesPanelExpanded && model.geometryDraft == nil {
+                GeometryReader { inspectorGeo in
+                    let ratio: CGFloat = model.hasActiveInteractiveCurveOrGrading ? 0.44 : 0.69
+                    let ceiling: CGFloat = model.hasActiveInteractiveCurveOrGrading ? 360 : 560
+                    let topCap = max(200, min(ceiling, inspectorGeo.size.height * ratio))
+                    let effectiveTopHeight = topInspectionContentHeight > 0 ? min(topCap, topInspectionContentHeight) : topCap
+                    VStack(spacing: 0) {
+                        ScrollView(.vertical, showsIndicators: true) {
+                            VStack(spacing: 0) {
+                                histogram
+                                Divider()
+                                WorkspaceScopesSection(model: model)
+                                Divider()
+                                MacInspectionHUD(model: model, showingBefore: viewing.holdingBefore, showingReference: isReferenceCompareActive)
+                            }
+                            .background(GeometryReader { contentGeo in
+                                Color.clear.preference(key: TopInspectionHeightPreferenceKey.self, value: contentGeo.size.height)
+                            })
+                        }
+                        .frame(height: effectiveTopHeight)
+                        .onPreferenceChange(TopInspectionHeightPreferenceKey.self) { measured in
+                            if abs(topInspectionContentHeight - measured) > 0.5 {
+                                topInspectionContentHeight = measured
+                            }
+                        }
+                        Divider()
+                        AdjustmentDock(model: model, resetVersion: resetVersion)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .disabled(model.exporting || model.importing)
+                    }
+                }
+            } else {
+                histogram
+                if model.geometryDraft == nil {
+                    Divider()
+                    WorkspaceScopesSection(model: model)
+                    Divider()
+                    MacInspectionHUD(model: model, showingBefore: viewing.holdingBefore, showingReference: isReferenceCompareActive)
+                }
                 Divider()
-                MacInspectionHUD(model: model, showingBefore: viewing.holdingBefore, showingReference: isReferenceCompareActive)
+                AdjustmentDock(model: model, resetVersion: resetVersion)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .disabled(model.exporting || model.importing)
             }
-            Divider()
-            AdjustmentDock(model: model, resetVersion: resetVersion)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .disabled(model.exporting || model.importing)
             if model.geometryDraft == nil {
                 Divider()
                 HStack(spacing: 8) {

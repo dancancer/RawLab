@@ -39,6 +39,7 @@ struct PhotoCanvas: View {
     var focusPointProjection: FocusPointProjection? = nil
     var onInspectionHover: ((CGPoint?) -> Void)? = nil
     var onInspectionPin: ((CGPoint) -> Void)? = nil
+    var onInspectionAnchorTap: ((Int, Bool) -> Void)? = nil
     var sharpenMaskOverlay: CGImage? = nil
     var detailTiles: [PhotoDetailOverlay] = []
     var onDetailRequest: ((PhotoDetailRequest?) -> Void)? = nil
@@ -338,7 +339,7 @@ struct PhotoCanvas: View {
                         ForEach(inspectionAnchors, id: \.index) { marker in
                             let x = sourceBounds.minX + marker.point.x * sourceBounds.width
                             let y = sourceBounds.minY + marker.point.y * sourceBounds.height
-                            ZStack {
+                            let badge = ZStack {
                                 Circle()
                                     .fill(marker.selected ? Color.yellow : Color.black.opacity(0.75))
                                     .frame(width: 20, height: 20)
@@ -349,9 +350,22 @@ struct PhotoCanvas: View {
                                     .font(.system(size: 10, weight: .bold))
                                     .foregroundStyle(marker.selected ? Color.black : Color.white)
                             }
-                            .position(x: x, y: y)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
+                            .contentShape(Circle())
+                            if let onInspectionAnchorTap {
+                                badge
+                                    .onTapGesture {
+                                        let optionHeld = NSEvent.modifierFlags.contains(.option)
+                                        onInspectionAnchorTap(marker.index, optionHeld)
+                                    }
+                                    .position(x: x, y: y)
+                                    .accessibilityLabel(L10n.format("颜色锚点 %d", marker.index))
+                                    .accessibilityIdentifier("canvas.anchor.\(marker.index)")
+                            } else {
+                                badge
+                                    .position(x: x, y: y)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                            }
                         }
                     }
                 }

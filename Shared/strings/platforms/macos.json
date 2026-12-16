@@ -491,6 +491,10 @@
       "formats": [],
       "source": "RAW 降噪"
     },
+    "RGB 分量": {
+      "formats": [],
+      "source": "RGB 分量"
+    },
     "RGB 直方图": {
       "formats": [],
       "source": "RGB 直方图"
@@ -626,6 +630,10 @@
       "formats": [],
       "source": "上移图层"
     },
+    "上移示波器卡片": {
+      "formats": [],
+      "source": "上移示波器卡片"
+    },
     "下次退出时安装": {
       "formats": [],
       "source": "下次退出时安装"
@@ -633,6 +641,10 @@
     "下移图层": {
       "formats": [],
       "source": "下移图层"
+    },
+    "下移示波器卡片": {
+      "formats": [],
+      "source": "下移示波器卡片"
     },
     "下载失败（HTTP %@），请稍后重试。": {
       "formats": [
@@ -707,6 +719,10 @@
     "不限": {
       "formats": [],
       "source": "不限"
+    },
+    "专业示波器": {
+      "formats": [],
+      "source": "专业示波器"
     },
     "中性": {
       "formats": [],
@@ -785,6 +801,10 @@
     "亮度下限": {
       "formats": [],
       "source": "亮度下限"
+    },
+    "亮度波形": {
+      "formats": [],
+      "source": "亮度波形"
     },
     "亮度范围": {
       "formats": [],
@@ -1270,6 +1290,10 @@
       "formats": [],
       "source": "几何编辑"
     },
+    "几何编辑期间暂不显示示波器": {
+      "formats": [],
+      "source": "几何编辑期间暂不显示示波器"
+    },
     "分割位置": {
       "formats": [],
       "source": "分割位置"
@@ -1289,6 +1313,10 @@
     "切换曲线模式": {
       "formats": [],
       "source": "切换曲线模式"
+    },
+    "切换示波器分析调整前或调整后画面": {
+      "formats": [],
+      "source": "切换示波器分析调整前或调整后画面"
     },
     "删除": {
       "formats": [],
@@ -2164,6 +2192,10 @@
       "formats": [],
       "source": "展开直方图"
     },
+    "展开示波器": {
+      "formats": [],
+      "source": "展开示波器"
+    },
     "展开精细调整": {
       "formats": [],
       "source": "展开精细调整"
@@ -2784,6 +2816,10 @@
       "formats": [],
       "source": "打开照片"
     },
+    "打开照片后显示示波器": {
+      "formats": [],
+      "source": "打开照片后显示示波器"
+    },
     "打开许可文件夹": {
       "formats": [],
       "source": "打开许可文件夹"
@@ -2974,6 +3010,10 @@
     "收起直方图": {
       "formats": [],
       "source": "收起直方图"
+    },
+    "收起示波器": {
+      "formats": [],
+      "source": "收起示波器"
     },
     "收起精细调整": {
       "formats": [],
@@ -3626,6 +3666,10 @@
     "更新设置已重建，请退出并重新打开应用": {
       "formats": [],
       "source": "更新设置已重建，请退出并重新打开应用"
+    },
+    "最多固定 4 个颜色锚点": {
+      "formats": [],
+      "source": "最多固定 4 个颜色锚点"
     },
     "最终导出：%@ 张": {
       "formats": [
@@ -4743,6 +4787,10 @@
       "formats": [],
       "source": "省略自动黑位"
     },
+    "矢量示波器": {
+      "formats": [],
+      "source": "矢量示波器"
+    },
     "确定": {
       "formats": [],
       "source": "确定"
@@ -4788,6 +4836,12 @@
     "移除外观…": {
       "formats": [],
       "source": "移除外观…"
+    },
+    "移除锚点 %d": {
+      "formats": [
+        "%d"
+      ],
+      "source": "移除锚点 {0}"
     },
     "稍后提醒": {
       "formats": [],
@@ -5887,6 +5941,10 @@
       "formats": [],
       "source": "酒井贵弘"
     },
+    "采样来源": {
+      "formats": [],
+      "source": "采样来源"
+    },
     "采样源": {
       "formats": [],
       "source": "采样源"
@@ -6361,6 +6419,12 @@
       "formats": [],
       "source": "颜色范围"
     },
+    "颜色锚点 %d": {
+      "formats": [
+        "%d"
+      ],
+      "source": "颜色锚点 {0}"
+    },
     "饱和度": {
       "formats": [],
       "source": "饱和度"
@@ -6637,6 +6701,14 @@
       "ja": "ISO {0}（手動）",
       "zh-Hans": "ISO {0}（手动）"
     },
+    "RGB 分量": {
+      "de": "RGB-Parade",
+      "en": "RGB Parade",
+      "es": "Desfile RGB",
+      "fr": "Parade RVB",
+      "ja": "RGB パレード",
+      "zh-Hans": "RGB 分量"
+    },
     "RGB 输出直方图": {
       "de": "RGB-Ausgabehistogramm",
       "en": "RGB output histogram",
@@ -6693,6 +6765,22 @@
       "ja": "{0}: {1}",
       "zh-Hans": "{0}：{1}"
     },
+    "上移示波器卡片": {
+      "de": "Scope nach oben",
+      "en": "Move Scope Up",
+      "es": "Subir scope",
+      "fr": "Monter le scope",
+      "ja": "スコープを上に移動",
+      "zh-Hans": "上移示波器卡片"
+    },
+    "下移示波器卡片": {
+      "de": "Scope nach unten",
+      "en": "Move Scope Down",
+      "es": "Bajar scope",
+      "fr": "Descendre le scope",
+      "ja": "スコープを下に移動",
+      "zh-Hans": "下移示波器卡片"
+    },
     "不支持此 X3F 显影模式。": {
       "de": "Dieser X3F-Entwicklungsmodus wird nicht unterstützt.",
       "en": "This X3F rendering mode is not supported.",
@@ -6709,6 +6797,14 @@
       "ja": "サポートされている RAW ファイルではありません",
       "zh-Hans": "不是支持的 RAW 文件"
     },
+    "专业示波器": {
+      "de": "Scopes",
+      "en": "Scopes",
+      "es": "Scopes",
+      "fr": "Scopes",
+      "ja": "スコープ",
+      "zh-Hans": "专业示波器"
+    },
     "交互预览… {0} × {1} · HDR": {
       "de": "Interaktive Vorschau… {0} × {1} · HDR",
       "en": "Interactive preview… {0} × {1} · HDR",
@@ -6724,6 +6820,14 @@
       "fr": "Aperçu interactif… {0} × {1} · sRGB",
       "ja": "インタラクティブプレビュー… {0} × {1} · sRGB",
       "zh-Hans": "交互预览… {0} × {1} · sRGB"
+    },
+    "亮度波形": {
+      "de": "Luma-Wellenform",
+      "en": "Luma Waveform",
+      "es": "Forma de onda Luma",
+      "fr": "Forme d'onde Luma",
+      "ja": "輝度波形",
+      "zh-Hans": "亮度波形"
     },
     "仅包含此目录中的 RAW，不包含子目录。": {
       "de": "Nur RAWs aus diesem Ordner, ohne Unterordner.",
@@ -6884,6 +6988,22 @@
       "fr": "Brouillon de géométrie et d’objectif",
       "ja": "ジオメトリとレンズの下書き",
       "zh-Hans": "几何与镜头草稿"
+    },
+    "几何编辑期间暂不显示示波器": {
+      "de": "Scopes sind während der Geometriebearbeitung nicht verfügbar",
+      "en": "Scopes are unavailable during geometry editing",
+      "es": "Los scopes no están disponibles durante la edición de geometría",
+      "fr": "Scopes indisponibles pendant la modification géométrique",
+      "ja": "ジオメトリ編集中はスコープを表示しません",
+      "zh-Hans": "几何编辑期间暂不显示示波器"
+    },
+    "切换示波器分析调整前或调整后画面": {
+      "de": "Scopes zwischen Vorher- und Nachher-Bild umschalten",
+      "en": "Switch scopes between Before and After image",
+      "es": "Cambiar los scopes entre la imagen Antes y Después",
+      "fr": "Basculer les scopes entre l'image Avant et Après",
+      "ja": "スコープの解析対象を補正前/補正後で切り替えます",
+      "zh-Hans": "切换示波器分析调整前或调整后画面"
     },
     "删除图层": {
       "de": "Ebene löschen",
@@ -7069,6 +7189,14 @@
       "ja": "未保存の調整があります",
       "zh-Hans": "尚有未保存的调整"
     },
+    "展开示波器": {
+      "de": "Scopes einblenden",
+      "en": "Show Scopes",
+      "es": "Mostrar scopes",
+      "fr": "Afficher les scopes",
+      "ja": "スコープを表示",
+      "zh-Hans": "展开示波器"
+    },
     "展开精细调整": {
       "de": "Feinabstimmung ausklappen",
       "en": "Show Fine Adjustments",
@@ -7253,6 +7381,14 @@
       "ja": "他のRAWを開く…",
       "zh-Hans": "打开其他 RAW…"
     },
+    "打开照片后显示示波器": {
+      "de": "Foto öffnen, um Scopes anzuzeigen",
+      "en": "Open a photo to view scopes",
+      "es": "Abre una foto para ver los scopes",
+      "fr": "Ouvrez une photo pour afficher les scopes",
+      "ja": "写真を開くとスコープが表示されます",
+      "zh-Hans": "打开照片后显示示波器"
+    },
     "批量编辑…": {
       "de": "Stapelbearbeitung…",
       "en": "Batch editing…",
@@ -7300,6 +7436,14 @@
       "fr": "Replier la branche",
       "ja": "分岐を折りたたむ",
       "zh-Hans": "收起分支"
+    },
+    "收起示波器": {
+      "de": "Scopes ausblenden",
+      "en": "Hide Scopes",
+      "es": "Ocultar scopes",
+      "fr": "Masquer les scopes",
+      "ja": "スコープを隠す",
+      "zh-Hans": "收起示波器"
     },
     "收起精细调整": {
       "de": "Feinabstimmung einklappen",
@@ -7500,6 +7644,14 @@
       "fr": "Changer d’objectif…",
       "ja": "レンズを変更…",
       "zh-Hans": "更换镜头…"
+    },
+    "最多固定 4 个颜色锚点": {
+      "de": "Bis zu 4 Farb-Anker fixieren",
+      "en": "Pin up to 4 color anchors",
+      "es": "Fija hasta 4 anclas de color",
+      "fr": "Épingler jusqu'à 4 points d'ancrage",
+      "ja": "カラーアンカーを最大 4 点固定できます",
+      "zh-Hans": "最多固定 4 个颜色锚点"
     },
     "最终导出：{0} 张": {
       "de": "Endgültiger Export · Fotos: {0}",
@@ -7877,6 +8029,22 @@
       "ja": "ネガ直出し（プリントなし）",
       "zh-Hans": "直出负片（无印片）"
     },
+    "矢量示波器": {
+      "de": "Vektorskop",
+      "en": "Vectorscope",
+      "es": "Vectorscopio",
+      "fr": "Vecteurscope",
+      "ja": "ベクトルスコープ",
+      "zh-Hans": "矢量示波器"
+    },
+    "移除锚点 {0}": {
+      "de": "Anker {0} entfernen",
+      "en": "Remove Anchor {0}",
+      "es": "Eliminar ancla {0}",
+      "fr": "Supprimer l'ancre {0}",
+      "ja": "アンカー {0} を削除",
+      "zh-Hans": "移除锚点 {0}"
+    },
     "笔画：{0} / {1}": {
       "de": "Pinselstriche: {0} / {1}",
       "en": "Strokes: {0} / {1}",
@@ -8157,6 +8325,14 @@
       "ja": "レンズの選択は下書きにのみ反映され、適用後に保存されます",
       "zh-Hans": "选择镜头只更新草稿，应用后保存"
     },
+    "采样来源": {
+      "de": "Scope-Quelle",
+      "en": "Scope Source",
+      "es": "Origen de scopes",
+      "fr": "Source des scopes",
+      "ja": "サンプリング元",
+      "zh-Hans": "采样来源"
+    },
     "采样源": {
       "de": "Quelle",
       "en": "Source",
@@ -8220,6 +8396,14 @@
       "fr": "La réduction du bruit est désactivée. Les réglages sont conservés.",
       "ja": "ノイズ低減はオフです。設定値は保持されます。",
       "zh-Hans": "降噪已停用，参数会保留。"
+    },
+    "颜色锚点 {0}": {
+      "de": "Farb-Anker {0}",
+      "en": "Color Anchor {0}",
+      "es": "Ancla de color {0}",
+      "fr": "Ancre couleur {0}",
+      "ja": "カラーアンカー {0}",
+      "zh-Hans": "颜色锚点 {0}"
     },
     "饱和度阈值": {
       "de": "Sättigungsschwellenwert",
