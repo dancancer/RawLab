@@ -11,6 +11,11 @@
   - 保留一个由宿主提供的"最高已解锁大版本"输入，默认全部解锁。
   - 干净资源到位前，四端的 Analog 面板保持隐藏。
   - 不做：新资源（A1、A5），以及导出门槛的宿主接线（P1）。
+- **已定（2026-12-16，用户批准）**：
+  - Q1 选方案 (b)：引擎编进核心库，不保留单独的动态库。
+  - 第 5.1、5.2 节的 CI 断言改动批准。
+  - Q7 按 1.11 处理：常数先清理，推不出的放中性占位；A5、A2 自行标定后，在本机和被替换的旧值比对一次，确认方向对。
+  - 其余问题按第 9 节的建议执行。
 
 ## 0. 结论摘要
 
@@ -207,6 +212,9 @@
   - 面板在 O1 期间是隐藏的，所以这些改动不会影响用户。
 - 搬进主仓的每个常数都在 `tools/film-data/` 的常数清单里记出处，和 A0 的来源清单用同一套检查。
 - 维护者合入前在本机对照一次，确认被替换的旧值一个都没有带进 `lutools/src/analog/`。
+- A5、A2 用自己的数据重新标定后，在本机把新值和被替换的旧值比对一次，只看方向和量级是否一致：
+  - 差得很远时，先查自己的标定，不拿旧值去拟合或修正新值。
+  - 比对结果只留在本机或私有仓库，不进公开仓库，也不写进测试。
 
 ## 2. 引擎落在哪里
 
@@ -474,7 +482,7 @@ A1、A5 的干净资源进来以后，"不得有 `AnalogAssets`"要改成"`Analo
 
 | 任务 | 内容 | 验收 | 验证命令 | 估时 |
 | --- | --- | --- | --- | --- |
-| **T0** | 用户批准第 5.1、5.2 节清单；用户确认第 9 节问题，尤其是 Q1、Q2、Q7 | 批准记录写进 Issue 或 PR 描述 | — | 0.5 天（等待） |
+| **T0** | 用户批准第 5.1、5.2 节清单；用户确认第 9 节问题，尤其是 Q1、Q2、Q7 | 批准记录写进 Issue 或 PR 描述 | — | 已完成（2026-12-16，见开头“已定”） |
 | **T1** 客户端去授权 | 1.3–1.6 节中四端的删改；中性文案；重新生成字符串；删 `scripts/ci/test_analog_token_storage.py`。这一步还不改 C ABI，三个授权函数暂时还在，只是没人调用。 | 四端都能编译；客户端代码中搜不到 `activateLicense`、`AnalogTokenStore`、`Keychain`、`DPAPI`、`Keystore` 授权用法；可用性测试通过 | `python3 -m pytest scripts/ci`；`python scripts/localization/generate.py --check`；`swift test --filter AnalogAvailabilityTests`；`swift test --filter AnalogSettingsTests`；`bash RawLabMac/build.sh`；`./gradlew -p RawLabAndroid :app:testDebugUnitTest :app:assembleDebug`；Windows：`python3 RawLabWindows/build-remote.py --verify` 或在本机运行 `RawLabWindows/build.ps1` 和托管测试 | 1.5 天 |
 | **T2** 去掉私仓注入 | 第 4 节全部；删 `scripts/release/check_analog_engine.py` 及测试；四端打包检查改成无条件 | 任何脚本都不再读取 `RAWLAB_ANALOG_DIR` 或根公钥；四端包里都没有 `AnalogAssets` 和引擎库 | `python3 -m pytest RawLabMac/tests/test_build_environment.py RawLabWindows/tests/remote_build_test.py scripts/release/tests`；`bash RawLabMac/build.sh`（会运行 `bundle.sh`）；`bash lutools/platform/ios/build-framework.sh`；`RawLabWindows/tests/BuildScriptChecks.ps1`；`bash RawLabAndroid/scripts/build-release.sh`（需要本机签名配置） | 1 天 |
 | **T3** C ABI v2 | 3.1、3.2 节的核心部分：删授权字段和函数，加 `query_ready`、`set_max_unlocked_major`，版本改为 2；注册表实现就绪语义；加载器去掉 `dlopen`；删加载器测试和假模块；`analog_hook_tests` 改造，新增"已注册但未就绪时按未启用渲染"的用例；重新生成 ABI 夹具；删 Windows 的 P/Invoke 和 Mac 的测试桩 | 不带引擎时核心测试全绿；夹具一致；`AbiLayoutChecks` 通过 | `bash lutools/test.sh`；`ctest --test-dir lutools/build-macos --output-on-failure -L analog`；`python3 -m pytest scripts/ci/test_abi_layout.py scripts/ci/test_abi_header_freeze.py`；Windows 托管测试 | 1 天 |
@@ -497,13 +505,13 @@ A1、A5 的干净资源进来以后，"不得有 `AnalogAssets`"要改成"`Analo
 
 | 编号 | 问题 | 建议 |
 | --- | --- | --- |
-| Q1 | 保留独立动态库（a），还是并入核心（b） | **(b)**，理由见 2.2 |
+| Q1 | 保留独立动态库（a），还是并入核心（b） | **已定 (b)**，理由见 2.2 |
 | Q2 | 导出门槛输入在 O1 做到哪一层 | 引擎内部函数加提供者表的可选回调（随 ABI v2 一起加）；对宿主公开的 `sony2fuji_analog_set_max_unlocked_major` 留到 P1，免得 O1 多出一个没人调用的公共函数 |
 | Q3 | `LICENSE_REQUIRED` 的标识符、核心文案 "RawLab Analog license required"，以及客户端的异常类名要不要改 | O1 保留所有数值和标识符；客户端提示改成中性文案，例如"当前配方暂时无法导出"；标识符改名留到 P1，和门槛语义一起定 |
 | Q4 | 条目标记徽标（`tierPill` 等）和目录 JSON 的 `tier`、`since_major` 字段 | O1 在四端删掉徽标（面板本来就隐藏，用户看不到变化）；目录字段保留，P1 再按宿主输入决定是否显示 |
 | Q5 | 链接例外正文 `LICENSE-RAWLAB-ANALOG-EXCEPTION:16-20` 里以 Analog 引擎举例 | O1 不改正文，只改描述性文档；正文修订和例外的后续审阅一起做 |
 | Q6 | 引擎着色器放在 `lutools/src/analog/gpu/`，不在现有 `/lutools/src/gpu/*shader*` 的 CODEOWNERS 范围内 | 在 `.github/CODEOWNERS` 加一行 `/lutools/src/analog/gpu/*shader*`，和核心着色器同等复核 |
-| Q7 | 引擎代码里的经验常数是不是自有的 | **已核实，不全是**：柔光半径换算、光晕半径和权重、边缘外推的来源和旧资源包相同，见 1.11。建议在 T4 按 1.11 清理：能推导的推导，推不出的先放中性占位，等 A5、A2 重新标定。颗粒的 ISO 幂律和片幅尺度也在清理范围内逐项核对。默认型号名 O1 不改，型号 ID 保持不变，商标改名在 A5 处理 |
+| Q7 | 引擎代码里的经验常数是不是自有的 | **已核实，不全是**：柔光半径换算、光晕半径和权重、边缘外推的来源和旧资源包相同，见 1.11。**已定**：T4 按 1.11 清理，能推导的推导，推不出的先放中性占位，等 A5、A2 重新标定；标定后在本机和旧值比对方向。颗粒的 ISO 幂律和片幅尺度也在清理范围内逐项核对。默认型号名 O1 不改，型号 ID 保持不变，商标改名在 A5 处理 |
 | Q8 | 测试资源是在运行时生成，还是提交小的二进制文件 | 运行时生成，仓库里不出现任何 `.rfilm`、`.roptics` |
 | Q9 | 旧资源的 SHA-256 黑名单要不要写进公开测试 | 要。哈希不泄露内容，能直接拦住误提交 |
 | Q10 | PR 拆分 | 3 个 PR，见第 8 节 |
