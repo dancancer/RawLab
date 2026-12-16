@@ -219,10 +219,6 @@
       "formats": [],
       "source": "Agent 配方不支持 AI 降噪，请先关闭 AI 降噪。"
     },
-    "Analog Pro 已激活": {
-      "formats": [],
-      "source": "Analog Pro 已激活"
-    },
     "C-41 彩色负片": {
       "formats": [],
       "source": "C-41 彩色负片"
@@ -479,14 +475,6 @@
       "formats": [],
       "source": "PNG · 16-bit…"
     },
-    "Pro 已激活": {
-      "formats": [],
-      "source": "Pro 已激活"
-    },
-    "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。": {
-      "formats": [],
-      "source": "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。"
-    },
     "ProPhoto RGB": {
       "formats": [],
       "source": "ProPhoto RGB"
@@ -516,10 +504,6 @@
         "%@"
       ],
       "source": "RawLab {0} 已发布"
-    },
-    "RawLab Analog 离线授权": {
-      "formats": [],
-      "source": "RawLab Analog 离线授权"
     },
     "RawLab 中性显影（近似）": {
       "formats": [],
@@ -1144,22 +1128,6 @@
       "formats": [],
       "source": "光线"
     },
-    "免费": {
-      "formats": [],
-      "source": "免费"
-    },
-    "免费体验版": {
-      "formats": [],
-      "source": "免费体验版"
-    },
-    "免费体验版 · 激活 Pro": {
-      "formats": [],
-      "source": "免费体验版 · 激活 Pro"
-    },
-    "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。": {
-      "formats": [],
-      "source": "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。"
-    },
     "全不选": {
       "formats": [],
       "source": "全不选"
@@ -1623,10 +1591,6 @@
         "%@"
       ],
       "source": "向左滚动{0}"
-    },
-    "含免费": {
-      "formats": [],
-      "source": "含免费"
     },
     "启用黑白": {
       "formats": [],
@@ -2416,10 +2380,6 @@
       "formats": [],
       "source": "已生成渲染型 DNG，未另存到所选位置。"
     },
-    "已移除授权，恢复为免费体验版。": {
-      "formats": [],
-      "source": "已移除授权，恢复为免费体验版。"
-    },
     "已编辑": {
       "formats": [],
       "source": "已编辑"
@@ -2643,10 +2603,6 @@
     "当前照片不支持相机输入配置（仅支持普通三色 RAW）。": {
       "formats": [],
       "source": "当前照片不支持相机输入配置（仅支持普通三色 RAW）。"
-    },
-    "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。": {
-      "formats": [],
-      "source": "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。"
     },
     "当前照片或调整记录无效，无法安全重置。": {
       "formats": [],
@@ -2918,30 +2874,6 @@
     "损坏的预设": {
       "formats": [],
       "source": "损坏的预设"
-    },
-    "授权码格式无效，应以 RLA1- 开头。": {
-      "formats": [],
-      "source": "授权码格式无效，应以 RLA1- 开头。"
-    },
-    "授权码签名校验失败，请检查是否完整复制。": {
-      "formats": [],
-      "source": "授权码签名校验失败，请检查是否完整复制。"
-    },
-    "授权码（RLA1-...）": {
-      "formats": [],
-      "source": "授权码（RLA1-...）"
-    },
-    "授权类型": {
-      "formats": [],
-      "source": "授权类型"
-    },
-    "授权编号": {
-      "formats": [],
-      "source": "授权编号"
-    },
-    "授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。": {
-      "formats": [],
-      "source": "授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。"
     },
     "排列顺序不代表准确度。未识别的颜色空间、范围和基础图像仍属于假设。": {
       "formats": [],
@@ -3300,10 +3232,6 @@
     "无法加载参考图像": {
       "formats": [],
       "source": "无法加载参考图像"
-    },
-    "无法在本机安全保存授权码，请稍后重试。": {
-      "formats": [],
-      "source": "无法在本机安全保存授权码，请稍后重试。"
     },
     "无法导出诊断包。": {
       "formats": [],
@@ -3704,10 +3632,6 @@
     "有多个匹配镜头，请手动选择": {
       "formats": [],
       "source": "有多个匹配镜头，请手动选择"
-    },
-    "有效期至": {
-      "formats": [],
-      "source": "有效期至"
     },
     "服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。": {
       "formats": [],
@@ -4215,14 +4139,6 @@
       "formats": [],
       "source": "此快照已损坏并被隔离，无法应用。"
     },
-    "此授权码不支持当前主版本。": {
-      "formats": [],
-      "source": "此授权码不支持当前主版本。"
-    },
-    "此授权码已过期。": {
-      "formats": [],
-      "source": "此授权码已过期。"
-    },
     "此操作只恢复%@组内的调整，其他分组保持不变。": {
       "formats": [
         "%@"
@@ -4328,10 +4244,6 @@
     "水平透视": {
       "formats": [],
       "source": "水平透视"
-    },
-    "永久离线授权": {
-      "formats": [],
-      "source": "永久离线授权"
     },
     "污点修复": {
       "formats": [],
@@ -4599,10 +4511,6 @@
       "formats": [],
       "source": "照片缺少有效焦距，未应用校正"
     },
-    "版本": {
-      "formats": [],
-      "source": "版本"
-    },
     "版本 %@": {
       "formats": [
         "%@"
@@ -4849,10 +4757,6 @@
       "formats": [],
       "source": "磁盘可用空间不足，请清理空间后重试。"
     },
-    "离线激活": {
-      "formats": [],
-      "source": "离线激活"
-    },
     "移除": {
       "formats": [],
       "source": "移除"
@@ -4872,10 +4776,6 @@
     "移除外观…": {
       "formats": [],
       "source": "移除外观…"
-    },
-    "移除当前授权": {
-      "formats": [],
-      "source": "移除当前授权"
     },
     "稍后提醒": {
       "formats": [],
@@ -5770,10 +5670,6 @@
       "formats": [],
       "source": "输入坐标"
     },
-    "输入离线授权码…": {
-      "formats": [],
-      "source": "输入离线授权码…"
-    },
     "输入范围": {
       "formats": [],
       "source": "输入范围"
@@ -6327,10 +6223,6 @@
       "formats": [],
       "source": "隐藏照片信息"
     },
-    "需要 RawLab Analog Pro 授权": {
-      "formats": [],
-      "source": "需要 RawLab Analog Pro 授权"
-    },
     "霓虹都市 · 冷青粉紫": {
       "formats": [],
       "source": "霓虹都市 · 冷青粉紫"
@@ -6729,14 +6621,6 @@
       "ja": "ISO {0}（手動）",
       "zh-Hans": "ISO {0}（手动）"
     },
-    "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。": {
-      "de": "Pro-Voreinstellungen bieten Echtzeit-Vollbildvorschau; für den Export ist eine RawLab Analog Pro-Lizenz erforderlich.",
-      "en": "Pro presets include real-time full-frame preview; exporting requires a RawLab Analog Pro license.",
-      "es": "Los ajustes Pro incluyen vista previa en tiempo real; exportar requiere una licencia de RawLab Analog Pro.",
-      "fr": "Les préréglages Pro offrent un aperçu plein cadre en temps réel ; l'exportation nécessite une licence RawLab Analog Pro.",
-      "ja": "Pro プリセットはリアルタイムのフルサイズプレビューに対応しています。書き出しには RawLab Analog Pro ライセンスが必要です。",
-      "zh-Hans": "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。"
-    },
     "RGB 输出直方图": {
       "de": "RGB-Ausgabehistogramm",
       "en": "RGB output histogram",
@@ -6744,14 +6628,6 @@
       "fr": "Histogramme de sortie RVB",
       "ja": "RGB出力ヒストグラム",
       "zh-Hans": "RGB 输出直方图"
-    },
-    "RawLab Analog 离线授权": {
-      "de": "RawLab Analog Offline-Lizenz",
-      "en": "RawLab Analog Offline License",
-      "es": "Licencia sin conexión de RawLab Analog",
-      "fr": "Licence hors ligne RawLab Analog",
-      "ja": "RawLab Analog オフラインライセンス",
-      "zh-Hans": "RawLab Analog 离线授权"
     },
     "{0} · 大师配方": {
       "de": "{0} · Master-Rezept",
@@ -6952,14 +6828,6 @@
       "fr": "Rayon de halation",
       "ja": "ハレーション拡散半径",
       "zh-Hans": "光晕扩散半径"
-    },
-    "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。": {
-      "de": "Die kostenlose Version umfasst unbegrenzten Export für Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 und Tri-X 400 sowie Live-Vorschau für alle übrigen 50 Diffusionsfilter und 18 Filme. Fügen Sie Ihren Offline-Ed25519-Lizenzschlüssel (RLA1-...) ein, um den vollständigen Export lokal freizuschalten.",
-      "en": "The free sampler includes unlimited export for Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160, and Tri-X 400, plus live preview for all 50 other diffusion filters and 18 film stocks. Paste your offline Ed25519 license key (RLA1-...) to unlock full export locally without internet access.",
-      "es": "La edición gratuita incluye exportación ilimitada para Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 y Tri-X 400, además de vista previa en vivo para los otros 50 filtros y 18 películas. Pega tu clave sin conexión Ed25519 (RLA1-...) para desbloquear la exportación completa localmente.",
-      "fr": "L'édition gratuite inclut l'exportation illimitée pour Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 et Tri-X 400, ainsi que l'aperçu en direct pour les 50 autres filtres et 18 pellicules. Collez votre clé hors ligne Ed25519 (RLA1-...) pour débloquer localement l'exportation complète.",
-      "ja": "無料体験版では Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160、Tri-X 400 を無制限に書き出しでき、その他50種のディフュージョンと18種のフィルムもリアルタイムプレビュー可能です。オフライン Ed25519 ライセンスキー（RLA1-...）を貼り付けると通信不要で全書き出しが解除されます。",
-      "zh-Hans": "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。"
     },
     "关于 RawLab…": {
       "de": "Über RawLab…",
@@ -7400,14 +7268,6 @@
       "fr": "Application des valeurs effectives, intensité de la recette comprise.",
       "ja": "レシピの強度を含む実効値で適用します。",
       "zh-Hans": "按实际生效值应用，已包含配方强度。"
-    },
-    "授权码（RLA1-...）": {
-      "de": "Lizenzschlüssel (RLA1-...)",
-      "en": "License Key (RLA1-...)",
-      "es": "Clave de licencia (RLA1-...)",
-      "fr": "Clé de licence (RLA1-...)",
-      "ja": "ライセンスキー（RLA1-...）",
-      "zh-Hans": "授权码（RLA1-...）"
     },
     "控制点：{0}": {
       "de": "Punkte: {0}",
@@ -7960,14 +7820,6 @@
       "fr": "La photo ou la balance des blancs a changé. Préparez à nouveau le débruitage IA.",
       "ja": "写真またはホワイトバランスが変更されました。AI ノイズ除去を再度準備してください。",
       "zh-Hans": "照片或白平衡已变化，请重新准备 AI 降噪。"
-    },
-    "版本": {
-      "de": "Version",
-      "en": "Edition",
-      "es": "Edición",
-      "fr": "Édition",
-      "ja": "エディション",
-      "zh-Hans": "版本"
     },
     "琥珀色比例": {
       "de": "Bernstein-Anteil",

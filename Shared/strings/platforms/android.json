@@ -294,12 +294,6 @@
       "source": "数量",
       "types": []
     },
-    "analog_activate_pro_cta": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "激活 Pro 授权…",
-      "types": []
-    },
     "analog_acutance_amount": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -369,7 +363,7 @@
     "analog_export_license_required": {
       "file": "editor_strings.xml",
       "formats": [],
-      "source": "当前光学暗房配方需要 RawLab Analog Pro 离线授权才能导出。",
+      "source": "当前配方暂时无法导出。",
       "types": []
     },
     "analog_film_advanced": {
@@ -520,12 +514,6 @@
       "source": "片基红橙光晕（Halation）",
       "types": []
     },
-    "analog_has_free": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "含免费",
-      "types": []
-    },
     "analog_highlight_boost": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -554,100 +542,6 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "印相鲜艳度 [Pro]",
-      "types": []
-    },
-    "analog_license_activate": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "离线激活",
-      "types": []
-    },
-    "analog_license_activated_ok": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "离线授权验证成功，已解锁全部 Analog Pro 配方导出。",
-      "types": []
-    },
-    "analog_license_active": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "Analog Pro 已激活",
-      "types": []
-    },
-    "analog_license_clear": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "移除授权",
-      "types": []
-    },
-    "analog_license_cleared_ok": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "已移除当前设备的 Analog Pro 离线授权。",
-      "types": []
-    },
-    "analog_license_credential_store_unavailable": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "无法在本机安全保存授权码，请稍后重试。",
-      "types": []
-    },
-    "analog_license_dialog_desc": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "所有 52 档物理柔光与 20 款胶片乳剂均支持完整交互预览，精选 2+2 免费配方可直接导出；激活离线 Pro 授权后解锁全部 52+20 配方与高阶暗房导出，全程本地 Ed25519 验签，无需联网。",
-      "types": []
-    },
-    "analog_license_dialog_title": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "RawLab Analog Pro 离线授权",
-      "types": []
-    },
-    "analog_license_empty_error": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "请先粘贴离线授权码（以 RLA1- 开头）。",
-      "types": []
-    },
-    "analog_license_failed": {
-      "file": "editor_strings.xml",
-      "formats": [
-        "%1$s"
-      ],
-      "source": "授权验证失败：{0}",
-      "types": [
-        "s"
-      ]
-    },
-    "analog_license_free_cta": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "免费体验版 · 激活 Pro",
-      "types": []
-    },
-    "analog_license_paste_label": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "粘贴离线授权码（RLA1-...）",
-      "types": []
-    },
-    "analog_license_status_active_detail": {
-      "file": "editor_strings.xml",
-      "formats": [
-        "%1$s",
-        "%2$s"
-      ],
-      "source": "授权用户：{0} · 覆盖主版本：{1}",
-      "types": [
-        "s",
-        "s"
-      ]
-    },
-    "analog_license_status_free_detail": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "当前仅免费 2+2 配方可导出，全部 52+20 配方可实时预览。",
       "types": []
     },
     "analog_manual_focal_toggle": {
@@ -680,12 +574,6 @@
       "source": "印片纸 / 扩印",
       "types": []
     },
-    "analog_pro_export_notice": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "当前包含 Pro 配方或高阶暗房参数：交互预览完整可用，导出需激活离线 Pro 授权。",
-      "types": []
-    },
     "analog_recovery_radius": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -714,12 +602,6 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "2. 胶片显影",
-      "types": []
-    },
-    "analog_tier_free": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "免费",
       "types": []
     },
     "app_name": {

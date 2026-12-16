@@ -44,7 +44,6 @@
 "Adobe 点颜色编码格式不兼容，已忽略。" = "Adobe Point Color encoding is not compatible and was skipped.";
 "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。" = "Adobe Camera Profile relies on proprietary rendering and is not mapped by RawLab.";
 "Agent 配方不支持 AI 降噪，请先关闭 AI 降噪。" = "Agent recipes do not support AI denoise. Turn off AI denoise first.";
-"Analog Pro 已激活" = "Analog Pro Active";
 "C-41 彩色负片" = "C-41 Color Negative";
 "DCP 使用三光源 HueSatMap，暂不支持转换。" = "The DCP uses a three-illuminant HueSatMap, which is not supported for conversion yet.";
 "DCP 包含暂不支持的空间增益、HDR 或 RGB 表处理，无法转换。" = "The DCP contains unsupported spatial gains, HDR, or RGB-table processing and cannot be converted.";
@@ -107,8 +106,6 @@
 "Mac 需要同架构、已签名并公证的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。" = "Mac requires a signed and notarized app for the same architecture. Windows requires an x64 per-user Setup installer. Migrate old ZIP installations from the official release page to a version that supports updates first.";
 "Mac 需要同架构、签名身份匹配的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。" = "Mac requires an app with the same architecture and matching signing identity. Windows requires an x64 per-user Setup installation. For an older ZIP version, first install an update-capable version from the official releases page.";
 "PNG · 16-bit…" = "PNG · 16-bit…";
-"Pro 已激活" = "Pro Active";
-"Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。" = "Pro presets include real-time full-frame preview; exporting requires a RawLab Analog Pro license.";
 "ProPhoto RGB" = "ProPhoto RGB";
 "RAW 照片" = "RAW Photo";
 "RAW 细节优化" = "RAW Detail Enhancement";
@@ -116,7 +113,6 @@
 "RGB 直方图" = "RGB Histogram";
 "RGB 输出直方图" = "RGB output histogram";
 "RawLab %@ 已发布" = "RawLab %@ released";
-"RawLab Analog 离线授权" = "RawLab Analog Offline License";
 "RawLab 中性显影（近似）" = "RawLab neutral rendering (approximate)";
 "RawLab 文件" = "RawLab Files";
 "RawLab 更新" = "RawLab Update";
@@ -268,10 +264,6 @@
 "光晕色相" = "Halation Hue";
 "光晕阈值" = "Halation Threshold";
 "光线" = "Light";
-"免费" = "Free";
-"免费体验版" = "Free Sampler";
-"免费体验版 · 激活 Pro" = "Free Sampler · Activate Pro";
-"免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。" = "The free sampler includes unlimited export for Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160, and Tri-X 400, plus live preview for all 50 other diffusion filters and 18 film stocks. Paste your offline Ed25519 license key (RLA1-...) to unlock full export locally without internet access.";
 "全不选" = "Select none";
 "全局" = "Global";
 "全选" = "Select all";
@@ -383,7 +375,6 @@
 "向右滚动%@" = "Scroll %@ to the right";
 "向左旋转 90°" = "Rotate left 90°";
 "向左滚动%@" = "Scroll %@ to the left";
-"含免费" = "Free Included";
 "启用黑白" = "Enable B&W";
 "吸管取样" = "Eyedropper Sample";
 "命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Named white balance presets cannot be converted directly to Kelvin/Tint and were skipped.";
@@ -569,7 +560,6 @@
 "已生成 %@ 个渲染型 DNG" = "Rendered DNG Files Created: %@";
 "已生成 %@ 个渲染型 DNG，未另存到所选位置" = "Rendered DNG Files Created: %@ (Not Saved to the Selected Location)";
 "已生成渲染型 DNG，未另存到所选位置。" = "Rendered DNG Created, but Not Saved to the Selected Location.";
-"已移除授权，恢复为免费体验版。" = "License removed. Reverted to Free Sampler.";
 "已编辑" = "Edited";
 "已编辑缩略图缓存" = "Edited Thumbnail Cache";
 "已自动升级，原设置已保留。" = "Updated automatically. Original settings are saved.";
@@ -622,7 +612,6 @@
 "当前照片" = "Current photo";
 "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。" = "Force GPU is unavailable for this photo, look, or processing mode. Switch to Auto to fall back.";
 "当前照片不支持相机输入配置（仅支持普通三色 RAW）。" = "Camera input profiles are not supported for this photo (standard 3-channel RAW only).";
-"当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。" = "This photo uses a RawLab Analog Pro preset or advanced darkroom controls. Live preview is unlocked; exporting requires activating an offline RawLab Analog Pro license.";
 "当前照片或调整记录无效，无法安全重置。" = "The current photo or edit record is invalid and cannot be reset safely.";
 "当前照片的设置尚不可用。" = "The settings for the current photo are not available yet.";
 "当前编辑" = "Current Edit";
@@ -688,12 +677,6 @@
 "损坏的外观" = "Damaged look";
 "损坏的快照" = "Damaged Snapshot";
 "损坏的预设" = "Damaged preset";
-"授权码格式无效，应以 RLA1- 开头。" = "Invalid license key format. Keys must start with RLA1-.";
-"授权码签名校验失败，请检查是否完整复制。" = "License signature verification failed. Please check that the full key was copied.";
-"授权码（RLA1-...）" = "License Key (RLA1-...)";
-"授权类型" = "License Tier";
-"授权编号" = "License ID";
-"授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。" = "License verified. All RawLab Analog Pro exports are now unlocked.";
 "排列顺序不代表准确度。未识别的颜色空间、范围和基础图像仍属于假设。" = "Order does not indicate accuracy. Unidentified color spaces, ranges, and base images remain hypotheses.";
 "控制点 %d" = "Point %d";
 "控制点：%d" = "Points: %d";
@@ -781,7 +764,6 @@
 "无法创建新的预设标识，请重试。" = "Could not create a new preset identifier. Try again.";
 "无法删除已下载的模型文件，请重试。" = "Could not remove the downloaded model files. Please retry.";
 "无法加载参考图像" = "Unable to Load Reference Image";
-"无法在本机安全保存授权码，请稍后重试。" = "Couldn't store the license code securely on this device. Try again later.";
 "无法导出诊断包。" = "Could not export the diagnostic package.";
 "无法恢复调整：%@" = "Unable to restore adjustments: %@";
 "无法显示处理结果" = "Unable to display processing results";
@@ -877,7 +859,6 @@
 "最近使用" = "Recent";
 "有可用更新" = "Update available";
 "有多个匹配镜头，请手动选择" = "Multiple Lens Matches; Choose Manually";
-"有效期至" = "Valid Until";
 "服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。" = "The model archive was not found on the server (HTTP 404). Try again later or update the app.";
 "未包含几何与镜头。" = "Geometry and lens are not included.";
 "未匹配镜头" = "No Lens Match";
@@ -1002,8 +983,6 @@
 "此外观无法读取，可能已损坏或来自不兼容版本。" = "This look cannot be read. It may be damaged or from an incompatible version.";
 "此安装暂不支持自动安装更新" = "This installation does not support automatic updates yet";
 "此快照已损坏并被隔离，无法应用。" = "This snapshot is damaged and isolated, so it cannot be applied.";
-"此授权码不支持当前主版本。" = "This license key does not cover the current major version.";
-"此授权码已过期。" = "This license key has expired.";
 "此操作只恢复%@组内的调整，其他分组保持不变。" = "Only adjustments in the %@ group will be reset. Other groups will stay unchanged.";
 "此操作已过期，请重新操作。" = "This operation is out of date. Start it again.";
 "此构建未安装 AI 降噪模型。" = "This build does not include the AI denoise model.";
@@ -1030,7 +1009,6 @@
 "水平半径" = "Radius X";
 "水平翻转" = "Flip horizontal";
 "水平透视" = "Horizontal perspective";
-"永久离线授权" = "Perpetual Offline License";
 "污点修复" = "Spot Heal";
 "污点列表" = "Spot List";
 "没有与此照片类型匹配的候选，请更换照片或检查高级设置。" = "No candidates match this photo type. Choose another photo or check Advanced settings.";
@@ -1096,7 +1074,6 @@
 "照片编辑保存失败，请先重试保存" = "Could not save photo edits; try saving again first";
 "照片编辑尚未保存" = "Photo edits have not been saved";
 "照片缺少有效焦距，未应用校正" = "No Valid Focal Length; Correction Not Applied";
-"版本" = "Edition";
 "版本 %@" = "Version %@";
 "物理柔光镜" = "Optical Diffusion";
 "物理联动颗粒（画幅 × ISO × 曝光）" = "Coupled Grain (Format × ISO × EV)";
@@ -1156,12 +1133,10 @@
 "确认并冻结任务" = "Confirm and freeze task";
 "磁盘可用空间不足，至少需要约 %@ MB。" = "Not enough free disk space. At least about %@ MB is required.";
 "磁盘可用空间不足，请清理空间后重试。" = "Not enough free disk space. Free up space and try again.";
-"离线激活" = "Activate Offline";
 "移除" = "Remove";
 "移除 %@" = "Remove %@";
 "移除“%@”？" = "Remove \"%@\"?";
 "移除外观…" = "Remove Look…";
-"移除当前授权" = "Remove License";
 "稍后提醒" = "Remind me later";
 "空气清透 · 少女淡蓝" = "Airy clarity · soft blue";
 "立即重启安装" = "Restart and install now";
@@ -1380,7 +1355,6 @@
 "载入照片后可用" = "Available after loading photos";
 "输入参考" = "Input reference";
 "输入坐标" = "Input";
-"输入离线授权码…" = "Enter Offline License Key…";
 "输入范围" = "Input range";
 "输入调整" = "Input adjustments";
 "输入颜色" = "Input color space";
@@ -1514,7 +1488,6 @@
 "隐私与更新" = "Privacy & Updates";
 "隐私与诊断" = "Privacy & Diagnostics";
 "隐藏照片信息" = "Hide Photo Information";
-"需要 RawLab Analog Pro 授权" = "RawLab Analog Pro License Required";
 "霓虹都市 · 冷青粉紫" = "Neon city · cool cyan and pink-purple";
 "青" = "Cyan";
 "青色" = "Cyans";

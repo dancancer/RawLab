@@ -25,7 +25,6 @@
 "Adobe RGB (1998)" = "Adobe RGB (1998)";
 "Adobe 点颜色编码格式不兼容，已忽略。" = "La codificación de Color de punto de Adobe no es compatible y se ha omitido.";
 "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。" = "El perfil de cámara de Adobe depende de un procesado propietario y RawLab no lo asigna.";
-"Analog Pro 已激活" = "Analog Pro activado";
 "C-41 彩色负片" = "Negativo color C-41";
 "DCP 使用三光源 HueSatMap，暂不支持转换。" = "El DCP utiliza un HueSatMap de tres iluminantes, que aún no se admite para la conversión.";
 "DCP 包含暂不支持的空间增益、HDR 或 RGB 表处理，无法转换。" = "El DCP contiene ganancias espaciales, procesamiento HDR o tablas RGB no compatibles y no se puede convertir.";
@@ -86,15 +85,12 @@
 "LUT 缺少颜色配置的参考依据，未导入。请提供来源和使用条件。" = "La configuración de color de la LUT no tiene una referencia y no se importó. Proporciona la fuente y las condiciones de uso.";
 "LUT 颜色说明无效或互相冲突，未导入。请核对来源。" = "Las especificaciones de color de la LUT son inválidas o contradictorias. No se importó. Comprueba la fuente.";
 "No image loaded." = "No hay ninguna imagen cargada.";
-"Pro 已激活" = "Pro activado";
-"Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。" = "Los ajustes Pro incluyen vista previa en tiempo real; exportar requiere una licencia sin conexión de RawLab Analog Pro.";
 "ProPhoto RGB" = "ProPhoto RGB";
 "RAW 照片" = "Foto RAW";
 "RAW 细节优化" = "Mejora de detalle RAW";
 "RAW 降噪" = "Reducción de ruido RAW";
 "RGB 直方图" = "Histograma RGB";
 "Raster decode failed." = "Error al decodificar la imagen rasterizada.";
-"RawLab Analog 授权" = "Licencia de RawLab Analog";
 "RawLab 中性显影（近似）" = "Revelado neutro de RawLab (aproximado)";
 "RawLab 内的相机原件" = "Originales de la cámara en RawLab";
 "RawLab 按相机实际提供的选项显示可调参数，不会替你更改驱动模式或保存目的地。" = "RawLab muestra los parámetros ajustables de la cámara; no cambia el modo de avance ni el destino de guardado.";
@@ -246,10 +242,6 @@
 "光晕色相" = "Tono de halación";
 "光晕阈值" = "Umbral de halación";
 "光线" = "Luz";
-"免费" = "Gratis";
-"免费体验版" = "Edición gratuita";
-"免费体验版 · 激活 Pro" = "Gratis · Activar Pro";
-"免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部预设均支持实时预览。粘贴您的离线授权码（RLA1-...）即可本地解锁全量导出。" = "La edición gratuita incluye exportación ilimitada para Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 y Tri-X 400, y vista previa en vivo para el resto. Pega tu clave sin conexión (RLA1-...) para desbloquear la exportación completa localmente.";
 "全局" = "Global";
 "全选" = "Seleccionar todo";
 "全部" = "Todo";
@@ -545,7 +537,6 @@
 "已生成 %@ 个渲染型 DNG，未另存到所选位置" = "Archivos DNG revelados creados: %@ (no se guardaron en la ubicación elegida)";
 "已生成渲染型 DNG，未另存到所选位置。" = "Se creó el DNG revelado, pero no se guardó en la ubicación elegida.";
 "已确认相机同时将原件保存到存储卡。" = "He confirmado que la cámara también guarda los originales en la tarjeta de memoria.";
-"已移除授权，恢复为免费体验版。" = "Licencia eliminada. Se restauró la edición gratuita.";
 "已编辑" = "Editada";
 "已编辑缩略图缓存" = "Caché de miniaturas editadas";
 "已自动升级，原设置已保留。" = "Actualizado automáticamente. Se conservan los ajustes originales.";
@@ -591,10 +582,8 @@
 "当前构建未配置使用统计，未采集或上报。" = "El análisis de uso no está configurado en esta versión; no se recopila ni se envía ningún dato.";
 "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。" = "GPU forzada no está disponible para esta foto, look o modo de procesamiento. Cambia a Auto para usar el respaldo.";
 "当前照片不支持相机输入配置（仅支持普通三色 RAW）。" = "Los perfiles de entrada de cámara no son compatibles con esta foto (solo RAW estándar de 3 canales).";
-"当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。" = "Esta foto usa un ajuste RawLab Analog Pro o controles avanzados. La vista previa en vivo está desbloqueada; exportar requiere activar una licencia sin conexión de RawLab Analog Pro.";
 "当前照片或调整记录无效，无法安全重置。" = "La foto actual o su registro de ajustes no son válidos y no se pueden restablecer de forma segura.";
 "当前照片的设置尚不可用。" = "La configuración de la foto actual aún no está disponible.";
-"当前状态" = "Estado actual";
 "当前状态下相机未接受对焦点设置。" = "La cámara no aceptó el punto de enfoque en su estado actual.";
 "当前画笔笔触已达上限。" = "Se alcanzó el máximo de trazos de pincel para esta máscara.";
 "当前相机开启了交互式访问验证（keyboard-interactive），iOS 暂不支持该验证方式。" = "Esta cámara requiere autenticación SSH interactiva (keyboard-interactive), que aún no es compatible con iOS.";
@@ -670,12 +659,6 @@
 "损坏的快照" = "Instantánea dañada";
 "损坏的预设" = "Preajuste dañado";
 "授权核对相册中的保存结果" = "Autorizar para verificar los resultados guardados en Fotos";
-"授权状态" = "Estado de licencia";
-"授权码格式无效，应以 RLA1- 开头。" = "Formato de clave no válido. Debe comenzar por RLA1-.";
-"授权码签名校验失败，请检查是否完整复制。" = "Error al verificar la firma de la licencia. Comprueba que copiaste la clave completa.";
-"授权类型" = "Tipo de licencia";
-"授权编号" = "ID de licencia";
-"授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。" = "Licencia verificada. Todas las exportaciones de RawLab Analog Pro están desbloqueadas.";
 "排列顺序不代表准确度。未识别的颜色空间、范围和基础图像仍属于假设。" = "El orden no indica precisión. Los espacios de color, rangos y bases de imagen no identificados siguen siendo hipótesis.";
 "控制点 %d" = "Punto %d";
 "插值方式" = "Interpolación";
@@ -753,7 +736,6 @@
 "无法加入最近打开：%@" = "No se pudo añadir a las fotos recientes: %@";
 "无法加载参考图像" = "No se pudo cargar la imagen de referencia";
 "无法取得 RAW 原片，请在系统设置中授权访问这张照片后重试。" = "No se puede obtener el RAW original. Autoriza el acceso a esta foto en Ajustes del sistema y vuelve a intentarlo.";
-"无法在本机安全保存授权码，请稍后重试。" = "No se pudo guardar la clave de licencia de forma segura en este dispositivo. Inténtalo de nuevo más tarde.";
 "无法导出诊断包。" = "No se pudo exportar el paquete de diagnóstico.";
 "无法导出错误日志。" = "No se pudo exportar el registro de errores.";
 "无法恢复编辑草稿，已保留已应用的调整。" = "No se pudo restaurar el borrador de edición; se conservaron los ajustes aplicados.";
@@ -845,7 +827,6 @@
 "最近打开" = "Abiertas recientemente";
 "最近照片" = "Fotos recientes";
 "有多个匹配镜头，请手动选择" = "Varias lentes coinciden; elige una manualmente";
-"有效期至" = "Válida hasta";
 "有文件超出相机导入上限，请调整起点或格式。" = "Algunos archivos superan el límite de importación. Cambia la fecha de inicio o el formato.";
 "有未提交调整。" = "Hay ajustes sin confirmar.";
 "未包含几何与镜头。" = "La geometría y el objetivo no están incluidos.";
@@ -953,8 +934,6 @@
 "此外观已不在外观库中。" = "Este look ya no está en la biblioteca de looks.";
 "此外观无法读取，可能已损坏或来自不兼容版本。" = "No se puede leer este look. Puede estar dañado o proceder de una versión incompatible.";
 "此快照已损坏并被隔离，无法应用。" = "Esta instantánea está dañada y aislada; no se puede aplicar.";
-"此授权码不支持当前主版本。" = "Esta clave no es compatible con la versión principal actual.";
-"此授权码已过期。" = "Esta clave de licencia ha caducado.";
 "此操作只恢复%@组内的调整，其他分组保持不变。" = "Solo se restablecerán los ajustes del grupo %@. Los demás grupos no cambiarán.";
 "此操作已过期，请重新操作。" = "Esta operación ha quedado desactualizada. Vuelve a iniciarla.";
 "此照片或构建尚不能使用 AI 降噪。" = "La reducción de ruido con IA no está disponible para esta foto o compilación.";
@@ -978,7 +957,6 @@
 "水平位置" = "Posición horizontal";
 "水平翻转" = "Voltear horizontalmente";
 "水平透视" = "Perspectiva horizontal";
-"永久离线授权" = "Licencia sin conexión perpetua";
 "污点修复" = "Corrección puntual";
 "污点修复数量已达上限。" = "Se alcanzó el número máximo de correcciones puntuales.";
 "没有与此照片类型匹配的候选，请更换照片或检查高级设置。" = "Ningún candidato coincide con este tipo de foto. Elige otra foto o revisa los ajustes avanzados.";
@@ -1117,12 +1095,10 @@
 "确认并冻结任务" = "Confirmar y fijar tarea";
 "确认清理已导出的相机原件？清理后这些原件无法在应用内打开，已导出的照片不受影响。" = "¿Limpiar los originales exportados de la cámara? Después, estos originales ya no podrán abrirse en la app; las fotos exportadas no se ven afectadas.";
 "离开前应用更改？" = "¿Aplicar cambios antes de salir?";
-"离线激活" = "Activar sin conexión";
 "移除" = "Quitar";
 "移除 %@" = "Eliminar %@";
 "移除“%@”？" = "¿Eliminar \"%@\"?";
 "移除外观…" = "Quitar look…";
-"移除当前授权" = "Eliminar licencia";
 "空气清透 · 少女淡蓝" = "Claridad aérea · azul suave";
 "童话油画 · 梦幻微光" = "Óleo de cuento de hadas · brillo de ensueño";
 "童话绘本油画感，深邃沉静暗部，暖金柔光包裹与漫反射微光" = "Óleo de cuento ilustrado, sombras profundas y serenas, luz dorada envolvente y brillo difuso";
@@ -1333,8 +1309,6 @@
 "输入 Wi-Fi 名称与密码" = "Introducir nombre y contraseña Wi-Fi";
 "输入参考" = "Referencia de entrada";
 "输入坐标" = "Entrada";
-"输入离线授权码" = "Introducir clave sin conexión";
-"输入离线授权码…" = "Introducir clave sin conexión…";
 "输入范围" = "Rango de entrada";
 "输入调整" = "Ajustes de entrada";
 "输入颜色" = "Espacio de color de entrada";
@@ -1470,7 +1444,6 @@
 "隐私设置" = "Configuración de privacidad";
 "隐藏密码" = "Ocultar contraseña";
 "隐藏照片信息" = "Ocultar información de la foto";
-"需要 RawLab Analog Pro 授权" = "Se requiere licencia de RawLab Analog Pro";
 "需要相机权限才能扫描相机二维码，请允许相机权限或在下方手动连接 Wi-Fi。" = "Se requiere permiso de cámara para escanear el código QR de la cámara. Permite el acceso a la cámara o conéctate al Wi-Fi manualmente abajo.";
 "霓虹都市 · 冷青粉紫" = "Ciudad de neón · cian frío y rosa púrpura";
 "青" = "Cian";
