@@ -3,16 +3,21 @@
 Every tick mark or grid line, and both frame edges, is an observation of a labeled axis value.
 A least-squares line maps PDF points to the axis value (log10 of it on a log axis). Each
 observation must map back within the tolerance of its label; otherwise the chart fails.
+
+The labels come from the chart definition, so the numbers printed next to the ticks are read from
+the page's text layer and must agree with them; a definition shifted by a whole tick step would
+otherwise calibrate cleanly.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 
 import numpy as np
 
-from .pdfvec import VectorPath
+from .pdfvec import TextToken, VectorPath
 
 # 容差写死在代码里，图表定义不能放宽
 WAVELENGTH_TOLERANCE = 0.5
@@ -21,6 +26,15 @@ AXIS_ALIGNED_EPS = 1e-3
 TOUCH_PT = 1.0
 FRAME_SNAP_PT = 3.0
 FRAME_EDGE_SPREAD_PT = 0.5
+# 刻度文字：x 轴的数字整个在框下方、y 轴的数字整个在框左侧，离框边不超过这个距离（点）
+LABEL_GAP_PT = 15.0
+LABEL_EDGE_PT = 1.0
+# 文字中心离观测位置不超过相邻观测最小间距的这个比例，才算这个刻度的标注；
+# 只标了隔一个刻度的图，没标的刻度离最近的文字一整个间距，不会被算上
+LABEL_NEAR_FRACTION = 0.35
+# 至少两个观测的文字对上，轴的平移和缩放才都被印出的数字确认
+LABEL_MIN_MATCHED = 2
+NUMBER_RE = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)")
 
 
 class CalibrationError(RuntimeError):
@@ -35,6 +49,8 @@ class AxisSpec:
     range: tuple[float, float]  # 坐标框两端（左、右或下、上）的标注值
     tick_step: float | None = None
     ticks: list[float] | None = None
+    # 不为 None 时不核对刻度文字，值是原因（例如手册把文字转成了轮廓，没有文本层）
+    label_check_off_reason: str | None = None
 
     @classmethod
     def from_json(cls, data: dict) -> "AxisSpec":
@@ -47,6 +63,19 @@ class AxisSpec:
             raise ValueError("axis needs 'tick_step' or 'ticks'")
         if scale == "log" and ticks is None:
             raise ValueError("a log axis needs an explicit 'ticks' list")
+        off_reason = None
+        if "label_check" in data:
+            check = data["label_check"]
+            ok = (
+                isinstance(check, dict)
+                and set(check) == {"enabled", "reason"}
+                and check["enabled"] is False
+                and isinstance(check["reason"], str)
+                and check["reason"].strip()
+            )
+            if not ok:
+                raise ValueError('label_check can only turn the printed-label check off: {"enabled": false, "reason": "..."}')
+            off_reason = check["reason"].strip()
         lo, hi = data["range"]
         return cls(
             quantity=data["quantity"],
@@ -55,6 +84,7 @@ class AxisSpec:
             range=(float(lo), float(hi)),
             tick_step=None if step is None else float(step),
             ticks=None if ticks is None else [float(t) for t in ticks],
+            label_check_off_reason=off_reason,
         )
 
     @property
@@ -84,6 +114,8 @@ class AxisMap:
     residuals: list[float]
     tolerance: float
     scale: str
+    # 刻度文字核对的结果：{"matched": n, "observations": m} 或 {"skipped": 原因}
+    label_check: dict = field(default_factory=dict)
 
     @property
     def max_residual(self) -> float:
@@ -223,6 +255,59 @@ def fit_axis(axis: AxisSpec, edge_lo: float, edge_hi: float, tick_positions: lis
     return axis_map
 
 
+def parse_number(text: str) -> float | None:
+    """A printed tick label as a number; the typographic minus and en dash count as minus."""
+    cleaned = text.strip().replace("\u2212", "-").replace("\u2013", "-")
+    return float(cleaned) if NUMBER_RE.fullmatch(cleaned) else None
+
+
+def check_tick_labels(axis_map: AxisMap, axis: AxisSpec, frame: Frame, texts: list[TextToken], name: str) -> dict:
+    """Compare the numbers printed next to the ticks with the labels the fit assigned to them."""
+    if axis.label_check_off_reason is not None:
+        return {"skipped": axis.label_check_off_reason}
+    if name == "x":
+        band = [
+            t
+            for t in texts
+            if frame.y0 - LABEL_GAP_PT <= t.y1 <= frame.y0 + LABEL_EDGE_PT and t.x1 > frame.x0 and t.x0 < frame.x1
+        ]
+
+        def center(t: TextToken) -> float:
+            return (t.x0 + t.x1) / 2
+
+    else:
+        band = [
+            t
+            for t in texts
+            if frame.x0 - LABEL_GAP_PT <= t.x1 <= frame.x0 + LABEL_EDGE_PT and t.y1 > frame.y0 and t.y0 < frame.y1
+        ]
+
+        def center(t: TextToken) -> float:
+            return (t.y0 + t.y1) / 2
+
+    numbers = [(t, value) for t in band if (value := parse_number(t.text)) is not None]
+    reach = LABEL_NEAR_FRACTION * float(np.min(np.diff(sorted(axis_map.positions))))
+    matched = 0
+    for pos, label in zip(axis_map.positions, axis_map.labels):
+        near = [(abs(center(t) - pos), t, value) for t, value in numbers if abs(center(t) - pos) <= reach]
+        if not near:
+            continue
+        _, token, printed = min(near, key=lambda item: item[0])
+        expected = 10.0**label if axis_map.scale == "log" else label
+        if abs(printed - expected) > 1e-6 * max(1.0, abs(expected)):
+            raise CalibrationError(
+                f"{name} axis: the observation at {pos:.3f} pt is printed as {token.text!r} on the page, "
+                f"but the chart definition gives it {expected:g}"
+            )
+        matched += 1
+    if matched < LABEL_MIN_MATCHED:
+        raise CalibrationError(
+            f"{name} axis: found printed labels for {matched} of {len(axis_map.positions)} ticks, need at least "
+            f"{LABEL_MIN_MATCHED}; if the page has no text layer, turn the check off with label_check and a reason"
+        )
+    return {"matched": matched, "observations": len(axis_map.positions)}
+
+
 @dataclass
 class Calibration:
     frame: Frame
@@ -230,12 +315,14 @@ class Calibration:
     y: AxisMap
 
 
-def calibrate(paths: list[VectorPath], approx_frame, x_axis: AxisSpec, y_axis: AxisSpec) -> Calibration:
+def calibrate(
+    paths: list[VectorPath], approx_frame, x_axis: AxisSpec, y_axis: AxisSpec, texts: list[TextToken]
+) -> Calibration:
     segments = straight_segments(paths)
     frame = find_frame(segments, approx_frame)
     tick_xs, tick_ys = find_ticks(segments, frame)
-    return Calibration(
-        frame=frame,
-        x=fit_axis(x_axis, frame.x0, frame.x1, tick_xs, "x"),
-        y=fit_axis(y_axis, frame.y0, frame.y1, tick_ys, "y"),
-    )
+    x = fit_axis(x_axis, frame.x0, frame.x1, tick_xs, "x")
+    y = fit_axis(y_axis, frame.y0, frame.y1, tick_ys, "y")
+    x.label_check = check_tick_labels(x, x_axis, frame, texts, "x")
+    y.label_check = check_tick_labels(y, y_axis, frame, texts, "y")
+    return Calibration(frame=frame, x=x, y=y)

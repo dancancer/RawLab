@@ -12,7 +12,8 @@ from pathlib import Path
 
 import numpy as np
 from pdfminer.casting import safe_float
-from pdfminer.pdfdevice import PDFDevice
+from pdfminer.converter import PDFPageAggregator
+from pdfminer.layout import LAParams, LTChar, LTTextLine
 from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
 from pdfminer.pdfpage import PDFPage
 from pdfminer.pdftypes import dict_value, list_value, resolve1
@@ -108,6 +109,23 @@ def _ctm_scale(ctm) -> float:
     return math.sqrt(abs(a * d - b * c))
 
 
+@dataclass
+class TextToken:
+    """A whitespace-separated piece of a text line, with the box of its glyphs in page points."""
+
+    text: str
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+
+@dataclass
+class Page:
+    paths: list[VectorPath]
+    texts: list[TextToken]
+
+
 class _Interpreter(PDFPageInterpreter):
     """pdfminer's interpreter with Form XObjects and graphics state handled as the PDF spec says.
 
@@ -159,9 +177,12 @@ class _Interpreter(PDFPageInterpreter):
                 self.graphicstate.dash = (dash[0], dash[1])
 
 
-class _PathRecorder(PDFDevice):
+class _PathRecorder(PDFPageAggregator):
+    """Records painted paths itself and leaves text to pdfminer's layout analysis."""
+
     def __init__(self, rsrcmgr: PDFResourceManager) -> None:
-        super().__init__(rsrcmgr)
+        # all_texts：Form XObject 里的文字也要组成文本行
+        super().__init__(rsrcmgr, laparams=LAParams(all_texts=True))
         self.paths: list[VectorPath] = []
 
     def paint_path(self, graphicstate, stroke, fill, evenodd, path) -> None:
@@ -223,8 +244,43 @@ class _PathRecorder(PDFDevice):
         )
 
 
-def read_page_paths(pdf_path: Path, page_number: int) -> list[VectorPath]:
-    """Return all painted paths of a page. ``page_number`` starts at 1."""
+def _text_tokens(layout) -> list[TextToken]:
+    """Split every text line at spaces; a token's box is the union of its glyph boxes."""
+    tokens: list[TextToken] = []
+
+    def flush(chars: list[LTChar]) -> None:
+        if chars:
+            tokens.append(
+                TextToken(
+                    "".join(c.get_text() for c in chars),
+                    min(c.x0 for c in chars),
+                    min(c.y0 for c in chars),
+                    max(c.x1 for c in chars),
+                    max(c.y1 for c in chars),
+                )
+            )
+
+    def walk(item) -> None:
+        if isinstance(item, LTTextLine):
+            chars: list[LTChar] = []
+            for child in item:
+                # 版面分析插入的空格（LTAnno）和真正的空格字符都算分隔
+                if isinstance(child, LTChar) and child.get_text().strip():
+                    chars.append(child)
+                else:
+                    flush(chars)
+                    chars = []
+            flush(chars)
+        elif hasattr(item, "__iter__"):
+            for child in item:
+                walk(child)
+
+    walk(layout)
+    return tokens
+
+
+def read_page(pdf_path: Path, page_number: int) -> Page:
+    """Return all painted paths and text tokens of a page. ``page_number`` starts at 1."""
     with open(pdf_path, "rb") as fh:
         for index, page in enumerate(PDFPage.get_pages(fh)):
             if index + 1 != page_number:
@@ -235,5 +291,10 @@ def read_page_paths(pdf_path: Path, page_number: int) -> list[VectorPath]:
             rsrcmgr = PDFResourceManager()
             device = _PathRecorder(rsrcmgr)
             _Interpreter(rsrcmgr, device).process_page(page)
-            return device.paths
+            return Page(paths=device.paths, texts=_text_tokens(device.get_result()))
     raise ValueError(f"{pdf_path}: page {page_number} not found")
+
+
+def read_page_paths(pdf_path: Path, page_number: int) -> list[VectorPath]:
+    """Return all painted paths of a page. ``page_number`` starts at 1."""
+    return read_page(pdf_path, page_number).paths

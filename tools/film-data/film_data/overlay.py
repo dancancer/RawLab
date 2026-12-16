@@ -23,6 +23,12 @@ def curve_color(label: str, index: int) -> str:
     return CURVE_COLORS[index % len(CURVE_COLORS)]
 
 
+def label_summary(check: dict) -> str:
+    if "skipped" in check:
+        return f"not checked ({check['skipped']})"
+    return f"{check['matched']} of {check['observations']} observations match"
+
+
 def _path_d(path: VectorPath, tx, ty) -> str:
     out = []
     for sub in path.subpaths:
@@ -42,13 +48,13 @@ def render_svg(result: ChartResult) -> str:
     frame = calib.frame
     left, bottom = frame.x0 - MARGIN_PT, frame.y0 - MARGIN_PT
     right, top = frame.x1 + MARGIN_PT, frame.y1 + MARGIN_PT
-    width, height = (right - left) * SCALE, (top - bottom) * SCALE + 40
+    width, height = (right - left) * SCALE, (top - bottom) * SCALE + 54
 
     def tx(x):
         return (x - left) * SCALE
 
     def ty(y):
-        return (top - y) * SCALE + 40
+        return (top - y) * SCALE + 54
 
     chart = result.chart
     parts = [
@@ -59,6 +65,8 @@ def render_svg(result: ChartResult) -> str:
         f"lines = PDF paths, dots = resampled points mapped back</text>",
         f'<text x="8" y="32" font-size="11">max tick residual x {calib.x.max_residual:.4g} '
         f"(tol {calib.x.tolerance}), y {calib.y.max_residual:.4g} (tol {calib.y.tolerance})</text>",
+        f'<text x="8" y="46" font-size="11">printed tick labels: x {escape(label_summary(calib.x.label_check))}, '
+        f"y {escape(label_summary(calib.y.label_check))}</text>",
     ]
     # 框内其他路径（网格、刻度、文字轮廓）画成浅灰，便于对照原图
     for path in result.other_paths:

@@ -19,7 +19,7 @@ from film_data.digitize import (
     write_material_files,
 )
 from film_data.overlay import render_svg
-from film_data.pdfvec import read_page_paths
+from film_data.pdfvec import read_page
 from film_data.registry import load_registry
 from pdfgen import Chart, Curve, bezier_y, build_pdf, even_quad
 
@@ -39,7 +39,7 @@ def page_paths(chart: Chart):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "t.pdf"
         path.write_bytes(build_pdf([chart.content()]))
-        return read_page_paths(path, 1)
+        return read_page(path, 1)
 
 
 def two_curve_chart(**kw) -> Chart:
@@ -188,6 +188,7 @@ class DocumentTests(unittest.TestCase):
             self.assertEqual(prov["page"], 1)
             self.assertEqual(prov["method"], "pdf-vector")
             self.assertLess(prov["max_tick_residual"]["x"], 0.5)
+            self.assertEqual(prov["tick_labels"], {"x": {"matched": 7, "observations": 7}, "y": {"matched": 6, "observations": 6}})
             self.assertEqual(curve["x_step"], 1.0)
 
     def test_other_documents_charts_are_kept(self):

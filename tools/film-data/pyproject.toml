@@ -1,6 +1,6 @@
 [project]
 name = "rawlab-film-data"
-version = "0.1.0"
+version = "0.2.0"
 description = "Source registry and vector digitization of manufacturer film and paper data sheets"
 requires-python = ">=3.11"
 dependencies = [

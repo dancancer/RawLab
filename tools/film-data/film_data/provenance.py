@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .calibrate import DEFAULT_TOLERANCE, WAVELENGTH_TOLERANCE
+from .calibrate import DEFAULT_TOLERANCE, LABEL_MIN_MATCHED, WAVELENGTH_TOLERANCE
 from .registry import validate_registry
 
 # 上游项目、fispec 与 SMPTE ST 2065 的数值不能作为出处；在来源清单和数据文件里出现都算违规
@@ -58,6 +58,32 @@ def _tolerance(quantity: str) -> float:
     return WAVELENGTH_TOLERANCE if quantity == "wavelength" else DEFAULT_TOLERANCE
 
 
+def _tick_label_errors(check) -> list[str]:
+    """Each axis either had its printed tick labels confirmed, or records why it was not checked."""
+    if not isinstance(check, dict) or set(check) != {"x", "y"}:
+        return ["tick_labels must have exactly the axes x and y"]
+    errors = []
+    for axis in ("x", "y"):
+        entry = check[axis]
+        if isinstance(entry, dict) and set(entry) == {"skipped"}:
+            if not (isinstance(entry["skipped"], str) and entry["skipped"].strip()):
+                errors.append(f"tick_labels.{axis}: a skipped check needs a reason")
+            continue
+        ok = (
+            isinstance(entry, dict)
+            and set(entry) == {"matched", "observations"}
+            and isinstance(entry["matched"], int)
+            and isinstance(entry["observations"], int)
+            and LABEL_MIN_MATCHED <= entry["matched"] <= entry["observations"]
+        )
+        if not ok:
+            errors.append(
+                f"tick_labels.{axis}: needs matched >= {LABEL_MIN_MATCHED} printed labels out of observations, "
+                f"or skipped with a reason"
+            )
+    return errors
+
+
 def check_data_file(path: Path, registry: dict[str, dict]) -> list[str]:
     name = path.name
     text = path.read_text(encoding="utf-8")
@@ -83,10 +109,11 @@ def check_data_file(path: Path, registry: dict[str, dict]) -> list[str]:
             if not isinstance(prov, dict):
                 errors.append(f"{where}: missing provenance")
                 continue
-            missing = [k for k in ("doc_id", "page", "chart_id", "max_tick_residual", "method", "tool_version") if k not in prov]
+            missing = [k for k in ("doc_id", "page", "chart_id", "max_tick_residual", "tick_labels", "method", "tool_version") if k not in prov]
             if missing:
                 errors.append(f"{where}: provenance lacks {', '.join(missing)}")
                 continue
+            errors += [f"{where}: {e}" for e in _tick_label_errors(prov["tick_labels"])]
             doc = registry.get(prov["doc_id"])
             if doc is None:
                 errors.append(f"{where}: source {prov['doc_id']!r} is not in sources.json")

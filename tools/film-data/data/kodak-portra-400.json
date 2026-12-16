@@ -84,8 +84,18 @@
               "x": 0.000433,
               "y": 0.000533
             },
+            "tick_labels": {
+              "x": {
+                "matched": 6,
+                "observations": 6
+              },
+              "y": {
+                "matched": 5,
+                "observations": 5
+              }
+            },
             "method": "pdf-vector",
-            "tool_version": "0.1.0"
+            "tool_version": "0.2.0"
           }
         },
         {
@@ -136,8 +146,18 @@
               "x": 0.000433,
               "y": 0.000533
             },
+            "tick_labels": {
+              "x": {
+                "matched": 6,
+                "observations": 6
+              },
+              "y": {
+                "matched": 5,
+                "observations": 5
+              }
+            },
             "method": "pdf-vector",
-            "tool_version": "0.1.0"
+            "tool_version": "0.2.0"
           }
         },
         {
@@ -188,8 +208,18 @@
               "x": 0.000433,
               "y": 0.000533
             },
+            "tick_labels": {
+              "x": {
+                "matched": 6,
+                "observations": 6
+              },
+              "y": {
+                "matched": 5,
+                "observations": 5
+              }
+            },
             "method": "pdf-vector",
-            "tool_version": "0.1.0"
+            "tool_version": "0.2.0"
           }
         }
       ]
@@ -249,8 +279,18 @@
               "x": 0.05006,
               "y": 0.000549
             },
+            "tick_labels": {
+              "x": {
+                "matched": 11,
+                "observations": 11
+              },
+              "y": {
+                "matched": 5,
+                "observations": 5
+              }
+            },
             "method": "pdf-vector",
-            "tool_version": "0.1.0"
+            "tool_version": "0.2.0"
           }
         },
         {
@@ -285,8 +325,18 @@
               "x": 0.05006,
               "y": 0.000549
             },
+            "tick_labels": {
+              "x": {
+                "matched": 11,
+                "observations": 11
+              },
+              "y": {
+                "matched": 5,
+                "observations": 5
+              }
+            },
             "method": "pdf-vector",
-            "tool_version": "0.1.0"
+            "tool_version": "0.2.0"
           }
         },
         {
@@ -319,8 +369,18 @@
               "x": 0.05006,
               "y": 0.000549
             },
+            "tick_labels": {
+              "x": {
+                "matched": 11,
+                "observations": 11
+              },
+              "y": {
+                "matched": 5,
+                "observations": 5
+              }
+            },
             "method": "pdf-vector",
-            "tool_version": "0.1.0"
+            "tool_version": "0.2.0"
           }
         }
       ]
@@ -390,8 +450,18 @@
               "x": 0.042014,
               "y": 0.000373
             },
+            "tick_labels": {
+              "x": {
+                "matched": 4,
+                "observations": 7
+              },
+              "y": {
+                "matched": 6,
+                "observations": 6
+              }
+            },
             "method": "pdf-vector",
-            "tool_version": "0.1.0"
+            "tool_version": "0.2.0"
           }
         },
         {
@@ -434,8 +504,18 @@
               "x": 0.042014,
               "y": 0.000373
             },
+            "tick_labels": {
+              "x": {
+                "matched": 4,
+                "observations": 7
+              },
+              "y": {
+                "matched": 6,
+                "observations": 6
+              }
+            },
             "method": "pdf-vector",
-            "tool_version": "0.1.0"
+            "tool_version": "0.2.0"
           }
         }
       ]

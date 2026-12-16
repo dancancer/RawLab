@@ -12,7 +12,7 @@ import numpy as np
 from . import __version__
 from .calibrate import AxisSpec, Calibration, calibrate, is_structural
 from .fetch import sha256_file
-from .pdfvec import BEZIER_SAMPLES, DigitizeError, Segment, VectorPath, read_page_paths
+from .pdfvec import BEZIER_SAMPLES, DigitizeError, Page, Segment, VectorPath, read_page
 
 CHART_KINDS = ("spectral_sensitivity", "characteristic_curve", "spectral_dye_density", "mtf", "granularity")
 MATERIAL_TYPES = ("color_negative", "color_reversal", "bw_negative", "print_film", "paper")
@@ -322,12 +322,13 @@ class ChartResult:
     other_paths: list[VectorPath] = field(default_factory=list)
 
 
-def digitize_chart(chart: dict, paths: list[VectorPath], doc_id: str) -> ChartResult:
+def digitize_chart(chart: dict, page: Page, doc_id: str) -> ChartResult:
     cid = chart["chart_id"]
+    paths = page.paths
     x_axis = AxisSpec.from_json(chart["x"])
     y_axis = AxisSpec.from_json(chart["y"])
     try:
-        calib = calibrate(paths, chart["approx_frame"], x_axis, y_axis)
+        calib = calibrate(paths, chart["approx_frame"], x_axis, y_axis, page.texts)
     except RuntimeError as exc:
         raise DigitizeError(f"{cid}: {exc}") from exc
     candidates = curve_candidates(paths, calib)
@@ -392,6 +393,7 @@ def chart_record(result: ChartResult) -> dict:
                     "page": chart["page"],
                     "chart_id": chart["chart_id"],
                     "max_tick_residual": residual,
+                    "tick_labels": {"x": calib.x.label_check, "y": calib.y.label_check},
                     "method": METHOD,
                     "tool_version": __version__,
                 },
@@ -459,11 +461,11 @@ def digitize_document(chart_file: dict, doc: dict, pdf_path: Path) -> list[Chart
     actual = sha256_file(pdf_path)
     if actual != doc["sha256"]:
         raise DigitizeError(f"{doc['id']}: {pdf_path} has sha256 {actual}, expected {doc['sha256']}")
-    pages: dict[int, list[VectorPath]] = {}
+    pages: dict[int, Page] = {}
     results = []
     for chart in chart_file["charts"]:
         if chart["page"] not in pages:
-            pages[chart["page"]] = read_page_paths(pdf_path, chart["page"])
+            pages[chart["page"]] = read_page(pdf_path, chart["page"])
         results.append(digitize_chart(chart, pages[chart["page"]], doc["id"]))
     return results
 

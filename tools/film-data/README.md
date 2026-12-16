@@ -62,6 +62,7 @@ uv run --project tools/film-data --frozen python -m unittest discover -s tools/f
   - `chart_id`、`material_id`、`page`（从 1 开始）、`kind`、`title`；
   - `approx_frame`：坐标框的大致位置 `[x0, y0, x1, y1]`，PDF 点，原点在页面左下角，y 向上；工具在 3 点以内找到真正的边；
   - `x`、`y`：`quantity`、`unit`、`scale`（`linear` 或 `log`）、`range`（坐标框两端的标注值）、`tick_step`，或者给出全部刻度值 `ticks`（对数轴必须这样给）；
+    - 手册没有文本层（文字转成了轮廓，例如 Kodak Gold 200 的 E-7022）时，可以在这根轴上写 `"label_check": {"enabled": false, "reason": "..."}` 关掉刻度文字核对，原因必填，会写进每条曲线的出处；不能用来打开或放宽别的检查；
   - `curves`：每条曲线一个 `label`；可以用 `match`（`stroke_color`、`line_width`、`dash`）按线型识别；
   - `order_by`：没有 `match` 的曲线按这个规则排序后依次对应 `curves`，键可以是 `mean_y`、`max_y`、`min_y`、`x_at_max_y`、`y_at_min_x`、`min_x`、`max_x`，必须写 `reason`；
   - `conditions`：手册原文的测试条件（冲洗、密度类型、曝光、光源等），`printed` 记录图上印的原句；
@@ -72,7 +73,7 @@ uv run --project tools/film-data --frozen python -m unittest discover -s tools/f
 
 - 材料信息：厂商、型号、类型、密度类型；`inferred_rules` 在 A0 保持为空。
 - 每张图记录测试条件和校准信息（坐标框、刻度个数、容差）。
-- 每条曲线存 `x_start`、`x_step`、`values`，以及出处 `provenance`：文档 ID、页码、图表 ID、校准最大残差、取点方式 `pdf-vector`、工具版本。
+- 每条曲线存 `x_start`、`x_step`、`values`，以及出处 `provenance`：文档 ID、页码、图表 ID、校准最大残差、刻度文字核对结果 `tick_labels`（每根轴 `{"matched": 对上的个数, "observations": 观测个数}`，或者 `{"skipped": 关掉的原因}`）、取点方式 `pdf-vector`、工具版本。
 
 ## 数字化方法
 
@@ -82,6 +83,7 @@ uv run --project tools/film-data --frozen python -m unittest discover -s tools/f
    - `m` 之前出现线段或贝塞尔段的路径直接报错。
 2. **找坐标框：** 只看全部由水平、竖直线段组成的路径；在 `approx_frame` 附近找覆盖框的大部分长度的边。同一条边画了几次取中位数，几次之间相差超过 0.5 点就报错。
 3. **校准：** 和某条框边相接的垂直短线（刻度）或贯穿的网格线，以及两条框边，都是坐标轴标注值的观测。先用两条框边粗略换算，把每个刻度归到最近的标注值，再对全部观测做最小二乘直线拟合（对数轴先取对数）。每个观测都要落在标注值的容差内：波长 0.5 nm，其他量 0.005。任何一个超限，这张图就报错。
+   - **刻度文字核对：** 标注值来自图表定义，整根轴写错一格时拟合照样通过，所以还要读页面文本层里印的数字：x 轴取整个在框下方 15 点以内、y 轴取整个在框左侧 15 点以内的数字，文字中心离观测不超过最小间距的 0.35 倍就算这个观测的标注。印出的数和标注值不同就报错；对上的观测少于 2 个也报错（只标了一部分刻度的图照常通过）。
 4. **取曲线：** 框内、不全是水平竖直线段、尺寸不小于框的 5% 的描边路径算曲线；数量必须和 `curves` 一致。贝塞尔段每段取 64 个点；重复画的段只保留一次；同一条曲线的几个子路径在横轴上不能重叠。
 5. **重采样：** 网格从曲线起点之后的第一个网格点开始，到终点之前的最后一个网格点结束，在其间线性插值。曲线沿横轴往回退超过横轴容差就报错。
 6. **自查：** 特性曲线的回落不得超过 0.01（`monotonic_exception` 只放宽 `x_from` 之后的部分）。

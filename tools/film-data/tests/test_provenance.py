@@ -34,6 +34,7 @@ def curve(doc_id="maker-x100-2024-01", **prov):
         "page": 4,
         "chart_id": "c1",
         "max_tick_residual": {"x": 0.04, "y": 0.0004},
+        "tick_labels": {"x": {"matched": 7, "observations": 7}, "y": {"skipped": "no text layer"}},
         "method": "pdf-vector",
         "tool_version": "0.1.0",
     }
@@ -123,6 +124,20 @@ class ProvenanceTests(unittest.TestCase):
         self.assert_error("method")
         self.write_data(material(curve(max_tick_residual={"x": 0.6, "y": 0.0})))
         self.assert_error("tolerance")
+
+    def test_tick_label_check_must_be_recorded(self):
+        data = material(curve())
+        del data["charts"][0]["curves"][0]["provenance"]["tick_labels"]
+        self.write_data(data)
+        self.assert_error("provenance lacks tick_labels")
+        for bad in (
+            {"x": {"skipped": ""}, "y": {"matched": 6, "observations": 6}},
+            {"x": {"matched": 1, "observations": 7}, "y": {"matched": 6, "observations": 6}},
+            {"x": {"matched": 8, "observations": 7}, "y": {"matched": 6, "observations": 6}},
+            {"x": {"matched": 7, "observations": 7}},
+        ):
+            self.write_data(material(curve(tick_labels=bad)))
+            self.assert_error("tick_labels")
 
     def test_material_must_be_listed_in_used_for(self):
         self.write_sources([dict(DOC, used_for=["another-film"])])

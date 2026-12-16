@@ -82,6 +82,8 @@ class Chart:
     x_shift: dict = field(default_factory=dict)  # 刻度序号 → 平移（点）
     y_shift: dict = field(default_factory=dict)
     curves: list[Curve] = field(default_factory=list)
+    labels: bool = True  # 在框边和每个刻度旁印出数值（Helvetica 文字）
+    label_offset: tuple[float, float] = (0.0, 0.0)  # 印出的 x、y 数值整体加上这个量，模拟标注错位
 
     def pt(self, x: float, y: float) -> tuple[float, float]:
         fx0, fy0, fx1, fy1 = self.frame
@@ -98,6 +100,21 @@ class Chart:
         n = int(round((y1 - y0) / self.y_step))
         return [y0 + i * self.y_step for i in range(1, n)]
 
+    def label_ops(self) -> list[str]:
+        """Tick labels as text: centered under the x ticks, right-aligned left of the y ticks."""
+        fx0, fy0, _, _ = self.frame
+        size = 7.0
+        ops = ["0 g"]
+        for value in [self.x_range[0], *self.x_ticks(), self.x_range[1]]:
+            text = f"{value + self.label_offset[0]:g}"
+            px = self.pt(value, self.y_range[0])[0] - text_width(text, size) / 2
+            ops.append(f"BT /F1 {size} Tf {px:.3f} {fy0 - 10:.3f} Td ({text}) Tj ET")
+        for value in [self.y_range[0], *self.y_ticks(), self.y_range[1]]:
+            text = f"{value + self.label_offset[1]:g}"
+            py = self.pt(self.x_range[0], value)[1]
+            ops.append(f"BT /F1 {size} Tf {fx0 - 4 - text_width(text, size):.3f} {py - 2.5:.3f} Td ({text}) Tj ET")
+        return ops
+
     def content(self) -> str:
         fx0, fy0, fx1, fy1 = self.frame
         ops = ["q", "0 0 0 RG 1 w [] 0 d", f"{fx0} {fy0} {fx1 - fx0} {fy1 - fy0} re S"]
@@ -109,6 +126,8 @@ class Chart:
             py = self.pt(self.x_range[0], value)[1] + self.y_shift.get(i, 0.0)
             right = fx1 if self.grid else fx0 + 5
             ops.append(f"0.5 w {fx0} {py:.4f} m {right} {py:.4f} l S")
+        if self.labels:
+            ops += self.label_ops()
         for curve in self.curves:
             ops.append(f"{curve.rgb[0]} {curve.rgb[1]} {curve.rgb[2]} RG {curve.width} w {curve.dash} d")
             if curve.beziers:
@@ -146,6 +165,12 @@ class Chart:
             "order_by": {"key": order_key, "descending": True, "reason": "test"},
             "conditions": {"printed": "test"},
         }
+
+
+def text_width(text: str, size: float) -> float:
+    # Helvetica 的字宽（千分之一字号）：数字 556，减号 333，小数点 278
+    widths = {"-": 333, ".": 278}
+    return sum(widths.get(ch, 556) for ch in text) * size / 1000
 
 
 def bezier_y(quad: list[tuple[float, float]], x: np.ndarray) -> np.ndarray:
