@@ -450,10 +450,10 @@ def bake_film_pack(
 
     # B&W Negative line (calibrated per-stock characteristic speed, contrast gamma, and latitude)
     bw_defs = [
-        ("Delta 400", delta_400, 400.0, 2.18, False),
-        ("Tri-X 400", trix_400, 400.0, 2.74, True),
-        ("HP5 400", hp5_400, 400.0, 2.66, False),
-        ("Acros 100II", acros_100ii, 100.0, 1.71, False),
+        ("Delta 400", delta_400, 400.0, 1.30, False),
+        ("Tri-X 400", trix_400, 400.0, 1.78, True),
+        ("HP5 400", hp5_400, 400.0, 1.72, False),
+        ("Acros 100II", acros_100ii, 100.0, 0.88, False),
     ]
     for sid, mat, iso, grain_f, is_free in bw_defs:
         cal = BW_CALIBRATION[sid]

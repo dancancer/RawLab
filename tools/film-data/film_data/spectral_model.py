@@ -941,23 +941,24 @@ def bake_bw_print_lut(
 
     d_paper_min = float(np.min(paper.char_y))
     d_paper_max = float(np.max(paper.char_y))
-    # Anchor c_gray = D_PRINT_MID / D_PRINT_SPAN (~0.479) to reflected mid-gray D ~ 0.75 (R ~ 0.178)
-    mid_d_paper = min(0.76, 0.5 * (d_paper_min + d_paper_max))
+    # Anchor c_gray = D_PRINT_MID / D_PRINT_SPAN (~0.479) to reflected mid-gray D ~ 0.68 with
+    # Grade 2.2 enlarger contrast span (~2.15 logH) balancing shadow, midtone, and highlight grain response.
+    mid_d_paper = min(0.68, 0.5 * (d_paper_min + d_paper_max))
     mid_log_h = float(np.interp(mid_d_paper, paper.char_y[:, 0], paper.char_x))
 
-    # Negative density difference -> paper log exposure (range ~ 1.48 logH preserving -4 EV shadow & +2 EV highlight latitude)
-    log_h_paper = mid_log_h - (c_gray - (D_PRINT_MID / D_PRINT_SPAN)) * 1.48
+    log_h_paper = mid_log_h - (c_gray - (D_PRINT_MID / D_PRINT_SPAN)) * 2.15
     d_out = eval_characteristic(paper, log_h_paper[:, None])[:, 0]
 
     r_raw = np.power(10.0, -d_out)
     r_white = 10.0 ** (-d_paper_min)
     r_black = 10.0 ** (-d_paper_max)
     r_norm = np.clip((r_raw - r_black) / max(r_white - r_black, 1e-6), 0.0, 1.0)
-    # Optical enlarger black-floor flare (~0.42% linear -> ~L* 5.5 at -4 EV) + smooth highlight shoulder
-    r_norm = 0.994 * r_norm + 0.0042
-    hi = r_norm > 0.85
+    r_norm = np.power(np.maximum(r_norm, 1e-6), 0.86)
+    # Optical enlarger black-floor flare (~0.45% linear) + smooth highlight shoulder
+    r_norm = 0.994 * r_norm + 0.0045
+    hi = r_norm > 0.82
     if np.any(hi):
-        r_norm = np.where(hi, 0.85 + 0.15 * np.tanh((r_norm - 0.85) / 0.16), r_norm)
+        r_norm = np.where(hi, 0.82 + 0.18 * np.tanh((r_norm - 0.82) / 0.20), r_norm)
     lin_achrom = np.repeat(r_norm[:, None], 3, axis=1)
     return lin_achrom.reshape(lut_size, lut_size, lut_size, 3), {
         "print_id": print_id,
