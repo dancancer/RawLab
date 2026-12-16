@@ -6701,14 +6701,6 @@
       "ja": "ISO {0}（手動）",
       "zh-Hans": "ISO {0}（手动）"
     },
-    "RGB 分量": {
-      "de": "RGB-Parade",
-      "en": "RGB Parade",
-      "es": "Desfile RGB",
-      "fr": "Parade RVB",
-      "ja": "RGB パレード",
-      "zh-Hans": "RGB 分量"
-    },
     "RGB 输出直方图": {
       "de": "RGB-Ausgabehistogramm",
       "en": "RGB output histogram",
@@ -6820,14 +6812,6 @@
       "fr": "Aperçu interactif… {0} × {1} · sRGB",
       "ja": "インタラクティブプレビュー… {0} × {1} · sRGB",
       "zh-Hans": "交互预览… {0} × {1} · sRGB"
-    },
-    "亮度波形": {
-      "de": "Luma-Wellenform",
-      "en": "Luma Waveform",
-      "es": "Forma de onda Luma",
-      "fr": "Forme d'onde Luma",
-      "ja": "輝度波形",
-      "zh-Hans": "亮度波形"
     },
     "仅包含此目录中的 RAW，不包含子目录。": {
       "de": "Nur RAWs aus diesem Ordner, ohne Unterordner.",
@@ -8028,14 +8012,6 @@
       "fr": "Négatif direct (sans tirage)",
       "ja": "ネガ直出し（プリントなし）",
       "zh-Hans": "直出负片（无印片）"
-    },
-    "矢量示波器": {
-      "de": "Vektorskop",
-      "en": "Vectorscope",
-      "es": "Vectorscopio",
-      "fr": "Vecteurscope",
-      "ja": "ベクトルスコープ",
-      "zh-Hans": "矢量示波器"
     },
     "移除锚点 {0}": {
       "de": "Anker {0} entfernen",
