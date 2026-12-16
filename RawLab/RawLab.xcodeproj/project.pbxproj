@@ -115,6 +115,10 @@
         D01100000000000000000002 /* Ektar Phuket artwork in Resources */ = {isa = PBXBuildFile; fileRef = D01100000000000000000012; };
         D00300000000000000000002 /* GeometryControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00300000000000000000012; };
 		D00200000000000000000001 /* Sony2FujiProcessor+Lens.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00200000000000000000011; };
+		D00200000000000000000021 /* Sony2FujiProcessor+SessionPool.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00200000000000000000031; };
+		D00200000000000000000022 /* Sony2FujiProcessor+HDRExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00200000000000000000032; };
+		D00200000000000000000023 /* Sony2FujiProcessor+PreviewOutput.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00200000000000000000033; };
+		D00200000000000000000024 /* Sony2FujiProcessor+WBAndStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00200000000000000000034; };
 		D00200000000000000000002 /* LensControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00200000000000000000012; };
         AB2000000000000000000001 /* master-recipes.json in Resources */ = {isa = PBXBuildFile; fileRef = AB2000000000000000000011; };
         AB2000000000000000000002 /* MasterRecipes in Resources */ = {isa = PBXBuildFile; fileRef = AB2000000000000000000012; };
@@ -181,6 +185,10 @@
 		6BD98E141C695971B42798C6 /* EditorDrafts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F40F7AA6DE556A4A238F267 /* EditorDrafts.swift */; };
 		E2C000010000000000000001 /* EditorCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2C000010000000000000011 /* EditorCoordinator.swift */; };
 		E2C000020000000000000001 /* EditorCoordinator+ViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2C000020000000000000011 /* EditorCoordinator+ViewModel.swift */; };
+		E2C000040000000000000001 /* EditorCoordinator+Preview.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2C000040000000000000011 /* EditorCoordinator+Preview.swift */; };
+		E2C000050000000000000001 /* EditorCoordinator+PresetsAndXMP.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2C000050000000000000011 /* EditorCoordinator+PresetsAndXMP.swift */; };
+		E2C000060000000000000001 /* EditorCoordinator+DraftLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2C000060000000000000011 /* EditorCoordinator+DraftLifecycle.swift */; };
+		E2C000070000000000000001 /* EditorCoordinator+LookLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2C000070000000000000011 /* EditorCoordinator+LookLibrary.swift */; };
 		E2C000030000000000000001 /* EditorTestHooks.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2C000030000000000000011 /* EditorTestHooks.swift */; };
 		C3A803626CF750D1B9AFFCDA /* EditorCropOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 442ED03D4FD75EBCA83B9DFE /* EditorCropOverlay.swift */; };
 		A7894D11E1234B7FBE0F0CC1 /* GeometryDraftCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7894D11E1234B7FBE0F0CC2 /* GeometryDraftCanvas.swift */; };
@@ -351,6 +359,10 @@
 			sourceTree = SOURCE_ROOT;
 		};
 		D00200000000000000000011 /* Sony2FujiProcessor+Lens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sony2FujiProcessor+Lens.swift"; sourceTree = "<group>"; };
+		D00200000000000000000031 /* Sony2FujiProcessor+SessionPool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sony2FujiProcessor+SessionPool.swift"; sourceTree = "<group>"; };
+		D00200000000000000000032 /* Sony2FujiProcessor+HDRExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sony2FujiProcessor+HDRExport.swift"; sourceTree = "<group>"; };
+		D00200000000000000000033 /* Sony2FujiProcessor+PreviewOutput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sony2FujiProcessor+PreviewOutput.swift"; sourceTree = "<group>"; };
+		D00200000000000000000034 /* Sony2FujiProcessor+WBAndStats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sony2FujiProcessor+WBAndStats.swift"; sourceTree = "<group>"; };
 		D00200000000000000000012 = {
 			path = "RawLab/UI/Controls/LensControls.swift";
 			isa = PBXFileReference;
@@ -505,6 +517,10 @@
 		2F40F7AA6DE556A4A238F267 /* EditorDrafts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/UI/EditorState/EditorDrafts.swift"; sourceTree = SOURCE_ROOT; };
 		E2C000010000000000000011 /* EditorCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/UI/EditorState/EditorCoordinator.swift"; sourceTree = SOURCE_ROOT; };
 		E2C000020000000000000011 /* EditorCoordinator+ViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/UI/EditorState/EditorCoordinator+ViewModel.swift"; sourceTree = SOURCE_ROOT; };
+		E2C000040000000000000011 /* EditorCoordinator+Preview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/UI/EditorState/EditorCoordinator+Preview.swift"; sourceTree = SOURCE_ROOT; };
+		E2C000050000000000000011 /* EditorCoordinator+PresetsAndXMP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/UI/EditorState/EditorCoordinator+PresetsAndXMP.swift"; sourceTree = SOURCE_ROOT; };
+		E2C000060000000000000011 /* EditorCoordinator+DraftLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/UI/EditorState/EditorCoordinator+DraftLifecycle.swift"; sourceTree = SOURCE_ROOT; };
+		E2C000070000000000000011 /* EditorCoordinator+LookLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/UI/EditorState/EditorCoordinator+LookLibrary.swift"; sourceTree = SOURCE_ROOT; };
 		E2C000030000000000000011 /* EditorTestHooks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/UI/EditorState/EditorTestHooks.swift"; sourceTree = SOURCE_ROOT; };
 		442ED03D4FD75EBCA83B9DFE /* EditorCropOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/UI/EditorState/EditorCropOverlay.swift"; sourceTree = SOURCE_ROOT; };
 		A7894D11E1234B7FBE0F0CC2 /* GeometryDraftCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/UI/EditorState/GeometryDraftCanvas.swift"; sourceTree = SOURCE_ROOT; };
@@ -765,6 +781,10 @@
 				8F3A1B2C3D4E5F6789012346,
 				8F3A1B2C3D4E5F6789012350,
 				D00200000000000000000011,
+				D00200000000000000000031,
+				D00200000000000000000032,
+				D00200000000000000000033,
+				D00200000000000000000034,
 			);
 			sourceTree = "<group>";
 		};
@@ -804,6 +824,10 @@
 				D71200000000000000000013 /* EditorToolDraft.swift */,
 				E2C000010000000000000011 /* EditorCoordinator.swift */,
 				E2C000020000000000000011 /* EditorCoordinator+ViewModel.swift */,
+				E2C000040000000000000011 /* EditorCoordinator+Preview.swift */,
+				E2C000050000000000000011 /* EditorCoordinator+PresetsAndXMP.swift */,
+				E2C000060000000000000011 /* EditorCoordinator+DraftLifecycle.swift */,
+				E2C000070000000000000011 /* EditorCoordinator+LookLibrary.swift */,
 				E2C000030000000000000011 /* EditorTestHooks.swift */,
 				442ED03D4FD75EBCA83B9DFE,
 				A7894D11E1234B7FBE0F0CC2,
@@ -1444,6 +1468,10 @@
 				6BD98E141C695971B42798C6,
 				E2C000010000000000000001 /* EditorCoordinator.swift in Sources */,
 				E2C000020000000000000001 /* EditorCoordinator+ViewModel.swift in Sources */,
+				E2C000040000000000000001 /* EditorCoordinator+Preview.swift in Sources */,
+				E2C000050000000000000001 /* EditorCoordinator+PresetsAndXMP.swift in Sources */,
+				E2C000060000000000000001 /* EditorCoordinator+DraftLifecycle.swift in Sources */,
+				E2C000070000000000000001 /* EditorCoordinator+LookLibrary.swift in Sources */,
 				E2C000030000000000000001 /* EditorTestHooks.swift in Sources */,
 				C3A803626CF750D1B9AFFCDA,
 				A7894D11E1234B7FBE0F0CC1,
@@ -1509,6 +1537,10 @@
 				D01800000000000000000001,
 				8F3A1B2C3D4E5F678901234F,
 				D00200000000000000000001,
+				D00200000000000000000021,
+				D00200000000000000000022,
+				D00200000000000000000023,
+				D00200000000000000000024,
 				D00200000000000000000002,
 				5D16F3E6AA9AE3153F10EA01,
 				22C5A9E739A2E127D0BA221C,
