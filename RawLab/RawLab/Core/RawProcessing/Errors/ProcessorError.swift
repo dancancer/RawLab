@@ -11,11 +11,6 @@ extension Sony2FujiProcessor {
         case unsupportedHDRTIFF
         case analogLicenseRequired
 
-        var isAnalogLicenseRequired: Bool {
-            if case .analogLicenseRequired = self { return true }
-            return false
-        }
-
         var diagnosticStatus: sony2fuji_status? {
             switch self {
             case .processFailed(_, let status): return status
@@ -40,7 +35,7 @@ extension Sony2FujiProcessor {
             case .invalidExportSize: return L10n.text("导出长边必须为 1-65535 像素。")
             case .unsupportedHDRTIFF: return L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。")
             case .analogLicenseRequired:
-                return L10n.text("当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。")
+                return L10n.text("当前配方暂时无法导出。")
             }
         }
     }

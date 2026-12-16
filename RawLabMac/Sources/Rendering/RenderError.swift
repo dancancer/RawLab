@@ -11,7 +11,6 @@ enum RenderError: LocalizedError, BatchRenderError {
 
     var isAICancelled: Bool { if case .aiCancelled = self { return true }; return false }
     var isOutputIO: Bool { if case .outputIO = self { return true }; return false }
-    var isAnalogLicenseRequired: Bool { if case .analogLicenseRequired = self { return true }; return false }
 
     var errorDescription: String? {
         switch self {
@@ -21,7 +20,7 @@ enum RenderError: LocalizedError, BatchRenderError {
         case .aiCancelled: return L10n.text("AI 降噪已取消。")
         case .outputIO: return L10n.text("无法写入成片，请检查输出位置和剩余空间。")
         case .analogLicenseRequired:
-            return L10n.text("当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。")
+            return L10n.text("当前配方暂时无法导出。")
         }
     }
 

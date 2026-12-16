@@ -18,19 +18,15 @@ public sealed class AnalogDarkroomPanel : UserControl
     private OpticalDiffusionSettings diffusion = OpticalDiffusionSettings.Default;
     private FilmEmulsionSettings film = FilmEmulsionSettings.Default;
     private double? exifFocal35mm;
-    private AnalogLicenseStatus cachedLicense = AnalogLicenseStatus.Unlicensed;
-    private bool licenseCached;
     private bool syncing;
     private bool publishing;
     private bool publishingDrag;
 
     private readonly TextBlock titleLabel = new() { FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button licenseBadgeButton = new() { Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(0, 4, 0, 0) };
     private readonly Button resetAllButton = new() { Padding = new Thickness(8, 2, 8, 2) };
 
     // Stage 1: Diffusion
     private readonly CheckBox diffEnabledCheck = new() { FontWeight = FontWeights.SemiBold };
-    private readonly TextBlock diffTierBadge = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
     private readonly StackPanel diffBody = new() { Margin = new Thickness(0, 6, 0, 0) };
     private readonly TextBlock diffFamilyLabel = new() { Margin = new Thickness(0, 2, 0, 2) };
     private readonly ComboBox diffFamilyBox = new() { MinHeight = 28 };
@@ -50,7 +46,6 @@ public sealed class AnalogDarkroomPanel : UserControl
 
     // Stage 2: Film Emulsion
     private readonly CheckBox filmEnabledCheck = new() { FontWeight = FontWeights.SemiBold };
-    private readonly TextBlock filmTierBadge = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
     private readonly StackPanel filmBody = new() { Margin = new Thickness(0, 6, 0, 0) };
     private readonly TextBlock filmStockLabel = new() { Margin = new Thickness(0, 2, 0, 2) };
     private readonly ComboBox filmStockBox = new() { MinHeight = 28 };
@@ -78,18 +73,11 @@ public sealed class AnalogDarkroomPanel : UserControl
     private readonly ParameterRow acutanceRadiusRow = new();
     private readonly ParameterRow acutanceRingingRow = new();
 
-    // Pro export hint banner
-    private readonly Border proBanner = new() { CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1), Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
-    private readonly TextBlock proBannerText = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly Button proBannerActivateBtn = new() { Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
-
     public event Action<string?, string?, bool>? Changed;
-    public event Action? LicenseDialogRequested;
 
     public AnalogDarkroomPanel()
     {
         AutomationProperties.SetAutomationId(this, "analog.darkroom.panel");
-        AutomationProperties.SetAutomationId(licenseBadgeButton, "analog.license.badge");
         AutomationProperties.SetAutomationId(resetAllButton, "analog.resetAll");
         AutomationProperties.SetAutomationId(diffEnabledCheck, "analog.diffusion.enabled");
         AutomationProperties.SetAutomationId(diffFamilyBox, "analog.diffusion.family");
@@ -127,20 +115,10 @@ public sealed class AnalogDarkroomPanel : UserControl
         headerRow.Children.Add(titleLabel);
         root.Children.Add(headerRow);
 
-        licenseBadgeButton.SetResourceReference(StyleProperty, "QuietButton");
-        licenseBadgeButton.HorizontalAlignment = HorizontalAlignment.Left;
-        licenseBadgeButton.Click += (_, _) => LicenseDialogRequested?.Invoke();
-        root.Children.Add(licenseBadgeButton);
-
         root.Children.Add(new Separator { Margin = new Thickness(0, 8, 0, 8) });
 
         // Stage 1: Diffusion
-        var diffHeader = new StackPanel { Orientation = Orientation.Horizontal };
-        diffTierBadge.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
-        diffTierBadge.SetResourceReference(ForegroundProperty, "Muted");
-        diffHeader.Children.Add(diffEnabledCheck);
-        diffHeader.Children.Add(diffTierBadge);
-        root.Children.Add(diffHeader);
+        root.Children.Add(diffEnabledCheck);
 
         diffFocalReadout.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
         diffFocalReadout.SetResourceReference(ForegroundProperty, "Muted");
@@ -174,12 +152,7 @@ public sealed class AnalogDarkroomPanel : UserControl
         root.Children.Add(new Separator { Margin = new Thickness(0, 10, 0, 8) });
 
         // Stage 2: Film Emulsion
-        var filmHeader = new StackPanel { Orientation = Orientation.Horizontal };
-        filmTierBadge.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
-        filmTierBadge.SetResourceReference(ForegroundProperty, "Muted");
-        filmHeader.Children.Add(filmEnabledCheck);
-        filmHeader.Children.Add(filmTierBadge);
-        root.Children.Add(filmHeader);
+        root.Children.Add(filmEnabledCheck);
 
         filmStockLabel.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
         filmStockLabel.SetResourceReference(ForegroundProperty, "Muted");
@@ -219,19 +192,6 @@ public sealed class AnalogDarkroomPanel : UserControl
         filmAdvancedExpander.Content = filmAdv;
         filmBody.Children.Add(filmAdvancedExpander);
         root.Children.Add(filmBody);
-
-        // Pro notice banner
-        proBanner.SetResourceReference(Border.BackgroundProperty, "Surface");
-        proBanner.SetResourceReference(Border.BorderBrushProperty, "Outline");
-        proBannerText.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
-        proBannerText.SetResourceReference(ForegroundProperty, "Muted");
-        proBannerActivateBtn.SetResourceReference(StyleProperty, "AccentButton");
-        proBannerActivateBtn.Click += (_, _) => LicenseDialogRequested?.Invoke();
-        var bannerStack = new StackPanel();
-        bannerStack.Children.Add(proBannerText);
-        bannerStack.Children.Add(proBannerActivateBtn);
-        proBanner.Child = bannerStack;
-        root.Children.Add(proBanner);
 
         container.Child = root;
         Content = container;
@@ -427,7 +387,7 @@ public sealed class AnalogDarkroomPanel : UserControl
         exifFocal35mm = focalLengthMm is > 0
             ? focalLengthMm.Value * (cropFactor is > 0.1 ? cropFactor.Value : 1.0)
             : null;
-        RefreshUi(refreshLicense: true, draggingOnly: false);
+        RefreshUi(draggingOnly: false);
     }
 
     private static JsonElement? ParseOptionalElement(string? raw)
@@ -444,13 +404,13 @@ public sealed class AnalogDarkroomPanel : UserControl
         }
     }
 
-    public void RefreshLanguage() => RefreshUi(refreshLicense: true, draggingOnly: false);
+    public void RefreshLanguage() => RefreshUi(draggingOnly: false);
 
     private void PublishDiffusion(OpticalDiffusionSettings next, bool dragging)
     {
         diffusion = next;
         rawDiffusion = next.ToNormalizedJsonElement(rawDiffusion);
-        RefreshUi(refreshLicense: false, draggingOnly: dragging);
+        RefreshUi(draggingOnly: dragging);
         publishing = true;
         publishingDrag = dragging;
         try
@@ -468,7 +428,7 @@ public sealed class AnalogDarkroomPanel : UserControl
     {
         film = next;
         rawFilm = next.ToNormalizedJsonElement(rawFilm);
-        RefreshUi(refreshLicense: false, draggingOnly: dragging);
+        RefreshUi(draggingOnly: dragging);
         publishing = true;
         publishingDrag = dragging;
         try
@@ -525,53 +485,34 @@ public sealed class AnalogDarkroomPanel : UserControl
         box.SelectedItem = null;
     }
 
-    private void RefreshUi(bool refreshLicense = true, bool draggingOnly = false)
+    private void RefreshUi(bool draggingOnly = false)
     {
         syncing = true;
         try
         {
             var catalog = AnalogBridge.Catalog();
-            if (refreshLicense || !licenseCached)
-            {
-                cachedLicense = AnalogBridge.LicenseStatus();
-                licenseCached = true;
-            }
-            var license = cachedLicense;
 
             if (!draggingOnly)
             {
                 titleLabel.Text = Loc.Text("光学暗房");
                 resetAllButton.Content = Loc.Text("重置光学暗房");
-                licenseBadgeButton.Content = license.Licensed
-                    ? Loc.Text("Analog Pro 已激活")
-                    : Loc.Text("免费体验版 · 激活 Pro");
             }
             resetAllButton.IsEnabled = rawDiffusion != null || rawFilm != null;
 
             // Stage 1: Diffusion
-            var activeDiff = catalog?.FindDiffusion(diffusion.Family, diffusion.Preset);
             if (!draggingOnly)
             {
                 diffEnabledCheck.Content = Loc.Text("1. 物理柔光镜");
                 diffEnabledCheck.IsChecked = diffusion.Enabled;
-                diffTierBadge.Text = diffusion.Enabled && activeDiff != null
-                    ? (activeDiff.IsFree ? Loc.Text("免费") : "Pro")
-                    : "";
                 diffBody.Visibility = diffusion.Enabled ? Visibility.Visible : Visibility.Collapsed;
 
                 diffFamilyLabel.Text = Loc.Text("滤镜系列");
                 var families = catalog?.DiffusionFamilies ?? ["Black Pro-Mist", "Glimmer Glass"];
-                PopulateCombo(diffFamilyBox, families.Select(fam =>
-                {
-                    var hasFree = catalog?.PresetsForFamily(fam).Any(p => p.IsFree) == true;
-                    return new TaggedItem(fam, hasFree ? $"{fam} · {Loc.Text("含免费")}" : fam);
-                }), diffusion.Family);
+                PopulateCombo(diffFamilyBox, families.Select(fam => new TaggedItem(fam, fam)), diffusion.Family);
 
                 diffPresetLabel.Text = Loc.Text("档位");
                 var presets = catalog?.PresetsForFamily(diffusion.Family) ?? [];
-                PopulateCombo(diffPresetBox, presets.Select(p =>
-                    new TaggedItem(p.Preset, p.IsFree ? $"{p.Preset} [{Loc.Text("免费")}]" : $"{p.Preset} [Pro]")),
-                    diffusion.Preset);
+                PopulateCombo(diffPresetBox, presets.Select(p => new TaggedItem(p.Preset, p.Preset)), diffusion.Preset);
 
                 diffAdvancedExpander.Header = Loc.Text("高级柔光参数");
                 diffManualFocalCheck.Content = Loc.Text("手动指定等效焦距");
@@ -615,16 +556,11 @@ public sealed class AnalogDarkroomPanel : UserControl
             {
                 filmEnabledCheck.Content = Loc.Text("2. 胶片显影");
                 filmEnabledCheck.IsChecked = film.Enabled;
-                filmTierBadge.Text = film.Enabled && activeStock != null
-                    ? (activeStock.IsFree ? Loc.Text("免费") : "Pro")
-                    : "";
                 filmBody.Visibility = film.Enabled ? Visibility.Visible : Visibility.Collapsed;
 
                 filmStockLabel.Text = Loc.Text("胶片乳剂");
                 var stocks = catalog?.Stocks ?? [];
-                PopulateCombo(filmStockBox, stocks.Select(s =>
-                    new TaggedItem(s.Name, s.IsFree ? $"{s.Name} [{Loc.Text("免费")}]" : $"{s.Name} [Pro]")),
-                    film.Stock);
+                PopulateCombo(filmStockBox, stocks.Select(s => new TaggedItem(s.Name, s.Name)), film.Stock);
 
                 filmFormatLabel.Text = Loc.Text("片幅");
                 var formats = (catalog?.Formats is { Count: > 0 } f ? f : FilmEmulsionSettings.StandardFormats);
@@ -679,14 +615,14 @@ public sealed class AnalogDarkroomPanel : UserControl
             grainExpCouplingRow.Refresh(Loc.Text("曝光联动强度"), new(0, 200), Math.Round(gr.ExposureCoupling * 100.0, 1), 100, "%", gr.Enabled);
 
             var lab = film.EffectiveLab;
-            labVibRow.Refresh(Loc.Text("印相鲜艳度 [Pro]"), new(-100, 100), Math.Round(lab.Vibrance * 100.0, 1), 0, "%", true);
-            labDenRow.Refresh(Loc.Text("印相密度 [Pro]"), new(-100, 100), Math.Round(lab.Density * 100.0, 1), 0, "%", true);
-            labSepRow.Refresh(Loc.Text("色彩分离 [Pro]"), new(-100, 100), Math.Round(lab.Separation * 100.0, 1), 0, "%", true);
+            labVibRow.Refresh(Loc.Text("印相鲜艳度"), new(-100, 100), Math.Round(lab.Vibrance * 100.0, 1), 0, "%", true);
+            labDenRow.Refresh(Loc.Text("印相密度"), new(-100, 100), Math.Round(lab.Density * 100.0, 1), 0, "%", true);
+            labSepRow.Refresh(Loc.Text("色彩分离"), new(-100, 100), Math.Round(lab.Separation * 100.0, 1), 0, "%", true);
 
             var ac = film.EffectiveAcutance;
             if (!draggingOnly)
             {
-                acutanceEnabledCheck.Content = Loc.Text("化学边缘锐度（Acutance）[Pro]");
+                acutanceEnabledCheck.Content = Loc.Text("化学边缘锐度 (Acutance)");
                 acutanceEnabledCheck.IsChecked = ac.Enabled;
                 acutanceAmountRow.Visibility = acutanceRadiusRow.Visibility = acutanceRingingRow.Visibility =
                     ac.Enabled ? Visibility.Visible : Visibility.Collapsed;
@@ -695,14 +631,6 @@ public sealed class AnalogDarkroomPanel : UserControl
             acutanceRadiusRow.Refresh(Loc.Text("邻近效应半径"), new(0.4, 6.0, Grid: 0.1, Wheel: 0.2, FineWheel: 0.1, FixedDecimals: 1),
                 Math.Round(ac.Radius, 1), 1.5, "px", ac.Enabled);
             acutanceRingingRow.Refresh(Loc.Text("边缘过冲"), new(0, 100), Math.Round(ac.Ringing * 100.0, 1), 25, "%", ac.Enabled);
-
-            var needsPro = AnalogBridge.RequiresProLicenseForExport(diffusion, film, catalog, license);
-            proBanner.Visibility = needsPro ? Visibility.Visible : Visibility.Collapsed;
-            if (!draggingOnly)
-            {
-                proBannerText.Text = Loc.Text("当前包含 Pro 配方或高阶暗房参数：交互预览完整可用，导出需激活离线 Pro 授权。");
-                proBannerActivateBtn.Content = Loc.Text("激活 Pro 授权…");
-            }
         }
         finally
         {

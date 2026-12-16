@@ -463,15 +463,3 @@ public sealed record AnalogCatalog(
     public AnalogStockCatalogItem? FindStock(string name) =>
         Stocks.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.Ordinal));
 }
-
-public sealed record AnalogLicenseStatus(
-    bool Licensed,
-    string Edition,
-    string? Uid,
-    int? MaxMajor,
-    long? IssuedAt,
-    long? ExpiresAt,
-    string Reason)
-{
-    public static readonly AnalogLicenseStatus Unlicensed = new(false, "free", null, null, null, null, "unlicensed");
-}

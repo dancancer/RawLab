@@ -44,7 +44,6 @@
 "Adobe 点颜色编码格式不兼容，已忽略。" = "L'encodage Adobe Point Color n'est pas compatible et a été ignoré.";
 "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。" = "Les profils d'appareil Adobe reposent sur un rendu propriétaire et ne sont pas mappés par RawLab.";
 "Agent 配方不支持 AI 降噪，请先关闭 AI 降噪。" = "Les recettes Agent ne prennent pas en charge la réduction du bruit par IA. Désactivez-la d’abord.";
-"Analog Pro 已激活" = "Analog Pro activé";
 "C-41 彩色负片" = "Négatif couleur C-41";
 "DCP 使用三光源 HueSatMap，暂不支持转换。" = "Le DCP utilise une HueSatMap à trois illuminants, qui n’est pas encore prise en charge pour la conversion.";
 "DCP 包含暂不支持的空间增益、HDR 或 RGB 表处理，无法转换。" = "Le DCP contient des gains spatiaux, un traitement HDR ou des tables RGB non pris en charge et ne peut pas être converti.";
@@ -107,8 +106,6 @@
 "Mac 需要同架构、已签名并公证的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。" = "Sur Mac, l’application doit être signée, notarisée et utiliser la même architecture. Sous Windows, un programme d’installation Setup x64 pour l’utilisateur actuel est requis. Migrez d’abord les anciennes installations ZIP depuis la page officielle des versions vers une version compatible avec les mises à jour.";
 "Mac 需要同架构、签名身份匹配的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。" = "Mac nécessite une app de même architecture avec une identité de signature correspondante. Windows nécessite une installation Setup x64 par utilisateur. Pour une ancienne version ZIP, installez d’abord une version compatible avec les mises à jour depuis la page officielle.";
 "PNG · 16-bit…" = "PNG · 16 bits…";
-"Pro 已激活" = "Pro activé";
-"Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。" = "Les préréglages Pro offrent un aperçu plein cadre en temps réel ; l'exportation nécessite une licence RawLab Analog Pro.";
 "ProPhoto RGB" = "ProPhoto RGB";
 "RAW 照片" = "Photo RAW";
 "RAW 细节优化" = "Optimisation des détails RAW";
@@ -116,7 +113,6 @@
 "RGB 直方图" = "Histogramme RVB";
 "RGB 输出直方图" = "Histogramme de sortie RVB";
 "RawLab %@ 已发布" = "RawLab %@ est disponible";
-"RawLab Analog 离线授权" = "Licence hors ligne RawLab Analog";
 "RawLab 中性显影（近似）" = "Développement neutre RawLab (approché)";
 "RawLab 文件" = "Fichiers RawLab";
 "RawLab 更新" = "Mise à jour de RawLab";
@@ -268,10 +264,6 @@
 "光晕色相" = "Teinte du halo";
 "光晕阈值" = "Seuil du halo";
 "光线" = "Lumière";
-"免费" = "Gratuit";
-"免费体验版" = "Édition gratuite";
-"免费体验版 · 激活 Pro" = "Gratuit · Activer Pro";
-"免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。" = "L'édition gratuite inclut l'exportation illimitée pour Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 et Tri-X 400, ainsi que l'aperçu en direct pour les 50 autres filtres et 18 pellicules. Collez votre clé hors ligne Ed25519 (RLA1-...) pour débloquer localement l'exportation complète.";
 "全不选" = "Tout désélectionner";
 "全局" = "Global";
 "全选" = "Tout sélectionner";
@@ -383,7 +375,6 @@
 "向右滚动%@" = "Faire défiler %@ vers la droite";
 "向左旋转 90°" = "Pivoter de 90° à gauche";
 "向左滚动%@" = "Faire défiler %@ vers la gauche";
-"含免费" = "Gratuit inclus";
 "启用黑白" = "Activer N&B";
 "吸管取样" = "Échantillon pipette";
 "命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Les préréglages de balance des blancs nommés ne peuvent pas être convertis directement en Kelvin/Teinte et ont été ignorés.";
@@ -569,7 +560,6 @@
 "已生成 %@ 个渲染型 DNG" = "Fichiers DNG développés créés : %@";
 "已生成 %@ 个渲染型 DNG，未另存到所选位置" = "Fichiers DNG développés créés : %@ (non enregistrés à l’emplacement choisi)";
 "已生成渲染型 DNG，未另存到所选位置。" = "DNG développé créé, mais non enregistré à l’emplacement choisi.";
-"已移除授权，恢复为免费体验版。" = "Licence supprimée. Retour à l'édition gratuite.";
 "已编辑" = "Modifiée";
 "已编辑缩略图缓存" = "Cache des vignettes modifiées";
 "已自动升级，原设置已保留。" = "Mise à jour automatique. Les réglages d’origine sont conservés.";
@@ -622,12 +612,12 @@
 "当前照片" = "Photo actuelle";
 "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。" = "Le mode GPU forcé n’est pas disponible pour cette photo, ce look ou ce mode de traitement. Passez en mode Auto pour revenir en repli.";
 "当前照片不支持相机输入配置（仅支持普通三色 RAW）。" = "Les profils d'entrée caméra ne sont pas pris en charge pour cette photo (RAW standard 3 canaux uniquement).";
-"当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。" = "Cette photo utilise un préréglage RawLab Analog Pro ou des réglages avancés. L'aperçu en direct est débloqué ; l'exportation nécessite l'activation d'une licence hors ligne RawLab Analog Pro.";
 "当前照片或调整记录无效，无法安全重置。" = "La photo actuelle ou ses réglages enregistrés sont invalides et ne peuvent pas être réinitialisés en toute sécurité.";
 "当前照片的设置尚不可用。" = "Les paramètres de la photo actuelle ne sont pas encore disponibles.";
 "当前编辑" = "Édition actuelle";
 "当前通道 %@，修改仅作用于该颜色。" = "Canal actuel : %@. Les modifications s’appliquent uniquement à cette couleur.";
 "当前配方不可用，无法安全重置外观。" = "La recette actuelle est indisponible ; son rendu ne peut donc pas être réinitialisé en toute sécurité.";
+"当前配方暂时无法导出。" = "La recette actuelle ne peut pas être exportée pour le moment.";
 "径向渐变" = "Dégradé radial";
 "待处理" = "À traiter";
 "待选择的镜头配置" = "Sélection du profil d’objectif requise";
@@ -687,12 +677,6 @@
 "损坏的外观" = "Look endommagé";
 "损坏的快照" = "Instantané endommagé";
 "损坏的预设" = "Préréglage endommagé";
-"授权码格式无效，应以 RLA1- 开头。" = "Format de clé invalide. Les clés doivent commencer par RLA1-.";
-"授权码签名校验失败，请检查是否完整复制。" = "Échec de vérification de signature. Vérifiez que la clé complète a été copiée.";
-"授权码（RLA1-...）" = "Clé de licence (RLA1-...)";
-"授权类型" = "Type de licence";
-"授权编号" = "ID de licence";
-"授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。" = "Licence vérifiée. Toutes les exportations RawLab Analog Pro sont débloquées.";
 "排列顺序不代表准确度。未识别的颜色空间、范围和基础图像仍属于假设。" = "L’ordre n’indique pas la précision. Les espaces colorimétriques, plages et images de base non identifiés restent des hypothèses.";
 "控制点 %d" = "Point %d";
 "控制点：%d" = "Points : %d";
@@ -780,7 +764,6 @@
 "无法创建新的预设标识，请重试。" = "Impossible de créer un nouvel identifiant de préréglage. Réessayez.";
 "无法删除已下载的模型文件，请重试。" = "Impossible de supprimer les fichiers de modèles téléchargés. Veuillez réessayer.";
 "无法加载参考图像" = "Impossible de charger l’image de référence";
-"无法在本机安全保存授权码，请稍后重试。" = "Impossible d’enregistrer la clé de licence de façon sécurisée sur cet appareil. Réessayez plus tard.";
 "无法导出诊断包。" = "Impossible d’exporter l’archive de diagnostic.";
 "无法恢复调整：%@" = "Impossible de restaurer les ajustements : %@";
 "无法显示处理结果" = "Impossible d'afficher les résultats du traitement";
@@ -876,7 +859,6 @@
 "最近使用" = "Récents";
 "有可用更新" = "Mise à jour disponible";
 "有多个匹配镜头，请手动选择" = "Plusieurs objectifs correspondent ; choisissez manuellement";
-"有效期至" = "Valide jusqu'au";
 "服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。" = "Le fichier du modèle est introuvable sur le serveur (HTTP 404). Réessayez plus tard ou mettez à jour l’app.";
 "未包含几何与镜头。" = "La géométrie et l’objectif ne sont pas inclus.";
 "未匹配镜头" = "Aucun objectif correspondant";
@@ -1001,8 +983,6 @@
 "此外观无法读取，可能已损坏或来自不兼容版本。" = "Ce look ne peut pas être lu. Il est peut-être endommagé ou provient d’une version incompatible.";
 "此安装暂不支持自动安装更新" = "Cette installation ne prend pas encore en charge les mises à jour automatiques";
 "此快照已损坏并被隔离，无法应用。" = "Cet instantané est endommagé et isolé ; il ne peut pas être appliqué.";
-"此授权码不支持当前主版本。" = "Cette clé ne couvre pas la version majeure actuelle.";
-"此授权码已过期。" = "Cette clé de licence a expiré.";
 "此操作只恢复%@组内的调整，其他分组保持不变。" = "Seuls les réglages du groupe %@ seront réinitialisés. Les autres groupes resteront inchangés.";
 "此操作已过期，请重新操作。" = "Cette opération n’est plus à jour. Relancez-la.";
 "此构建未安装 AI 降噪模型。" = "Cette version ne contient pas le modèle de débruitage IA.";
@@ -1029,7 +1009,6 @@
 "水平半径" = "Rayon X";
 "水平翻转" = "Retourner horizontalement";
 "水平透视" = "Perspective horizontale";
-"永久离线授权" = "Licence hors ligne perpétuelle";
 "污点修复" = "Correcteur localisé";
 "污点列表" = "Liste des zones";
 "没有与此照片类型匹配的候选，请更换照片或检查高级设置。" = "Aucun candidat ne correspond à ce type de photo. Choisissez une autre photo ou vérifiez les réglages avancés.";
@@ -1095,7 +1074,6 @@
 "照片编辑保存失败，请先重试保存" = "Impossible d’enregistrer les modifications de la photo ; réessayez d’abord";
 "照片编辑尚未保存" = "Les modifications de la photo ne sont pas encore enregistrées";
 "照片缺少有效焦距，未应用校正" = "Distance focale invalide ; correction non appliquée";
-"版本" = "Édition";
 "版本 %@" = "Version %@";
 "物理柔光镜" = "Diffusion optique";
 "物理联动颗粒（画幅 × ISO × 曝光）" = "Grain couplé (Format × ISO × EV)";
@@ -1155,12 +1133,10 @@
 "确认并冻结任务" = "Confirmer et figer la tâche";
 "磁盘可用空间不足，至少需要约 %@ MB。" = "Espace disque insuffisant. Environ %@ Mo minimum sont nécessaires.";
 "磁盘可用空间不足，请清理空间后重试。" = "Espace disque insuffisant. Libérez de l’espace et réessayez.";
-"离线激活" = "Activer hors ligne";
 "移除" = "Supprimer";
 "移除 %@" = "Supprimer %@";
 "移除“%@”？" = "Supprimer \"%@\" ?";
 "移除外观…" = "Supprimer le look…";
-"移除当前授权" = "Supprimer la licence";
 "稍后提醒" = "Me le rappeler plus tard";
 "空气清透 · 少女淡蓝" = "Transparence aérienne · bleu tendre";
 "立即重启安装" = "Redémarrer et installer maintenant";
@@ -1379,7 +1355,6 @@
 "载入照片后可用" = "Disponible après le chargement des photos";
 "输入参考" = "Référence en entrée";
 "输入坐标" = "Entrée";
-"输入离线授权码…" = "Saisir la clé hors ligne…";
 "输入范围" = "Plage en entrée";
 "输入调整" = "Réglages d’entrée";
 "输入颜色" = "Espace couleur en entrée";
@@ -1513,7 +1488,6 @@
 "隐私与更新" = "Confidentialité et mises à jour";
 "隐私与诊断" = "Confidentialité et diagnostics";
 "隐藏照片信息" = "Masquer les informations de la photo";
-"需要 RawLab Analog Pro 授权" = "Licence RawLab Analog Pro requise";
 "霓虹都市 · 冷青粉紫" = "Ville néon · cyan froid et rose-violet";
 "青" = "Cyan";
 "青色" = "Cyans";

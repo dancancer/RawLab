@@ -423,7 +423,7 @@ public struct FilmEmulsionSettings: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-// MARK: - Catalog & Offline License Status Models
+// MARK: - Catalog Models
 
 public enum AnalogTier: String, Codable, Equatable, Hashable, Sendable {
     case free
@@ -485,52 +485,6 @@ public struct AnalogCatalog: Codable, Equatable, Sendable {
 
     public func stockItem(named name: String) -> AnalogStockCatalogItem? {
         stocks.first { $0.name == name }
-    }
-}
-
-public struct AnalogLicenseStatus: Codable, Equatable, Sendable {
-    public let licensed: Bool
-    public let edition: String
-    public let uid: String
-    public let issuedAt: Int64
-    public let expiresAt: Int64?
-    public let maxMajor: Int
-    public let currentMajor: Int
-    public let reason: String
-
-    public static let unavailable = AnalogLicenseStatus(
-        licensed: false, edition: "free", uid: "", issuedAt: 0,
-        expiresAt: nil, maxMajor: 0, currentMajor: 1, reason: "unavailable"
-    )
-
-    public static let unlicensed = AnalogLicenseStatus(
-        licensed: false, edition: "free", uid: "", issuedAt: 0,
-        expiresAt: nil, maxMajor: 0, currentMajor: 1, reason: "unlicensed"
-    )
-
-    /// 激活后无法安全保存授权码时，把状态改成“未授权”并带上原因。
-    public func failed(reason: String) -> AnalogLicenseStatus {
-        AnalogLicenseStatus(licensed: false, edition: "free", uid: "", issuedAt: 0,
-                            expiresAt: nil, maxMajor: 0, currentMajor: currentMajor, reason: reason)
-    }
-
-    /// 激活失败时给用户看的提示原文（即文案键，界面再经 L10n 翻译）；Mac 与 iOS 共用这一映射。
-    public var activationFailureMessageKey: String {
-        switch reason {
-        case "expired": return "此授权码已过期。"
-        case "version_unsupported": return "此授权码不支持当前主版本。"
-        case "invalid_signature": return "授权码签名校验失败，请检查是否完整复制。"
-        case AnalogTokenStore.credentialStoreUnavailableReason: return "无法在本机安全保存授权码，请稍后重试。"
-        default: return "授权码格式无效，应以 RLA1- 开头。"
-        }
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case licensed, edition, uid, reason
-        case issuedAt = "issued_at"
-        case expiresAt = "expires_at"
-        case maxMajor = "max_major"
-        case currentMajor = "current_major"
     }
 }
 

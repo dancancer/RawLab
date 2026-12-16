@@ -162,43 +162,30 @@ class EditorDocumentSessionTest {
     }
 
     @Test
-    fun exportAnalogLicenseRequiredOpensLicenseDialogWithoutBeingOverwrittenByRenderFinished() {
+    fun exportStatusNineShowsPlainErrorWithoutBeingOverwrittenByRenderFinished() {
         EditorViewModelTestHarness().use { harness ->
-            val session = EditorDocumentSession(harness.createDependencies(), harness.scope).apply {
-                isAnalogAvailable = { true }
-            }
+            val session = EditorDocumentSession(harness.createDependencies(), harness.scope)
             val viewport = ViewportRenderEngine(session)
             val coordinator = EditorPreviewCoordinator(session, viewport)
             try {
                 session.mutable.value = session.mutable.value.copy(
                     operation = Operation.EXPORT,
                     rendering = true,
-                    showAnalogLicenseDialog = false,
                 )
-                val licenseError = NativeProcessingException(
+                val gateError = NativeProcessingException(
                     NativeProcessingException.LICENSE_REQUIRED,
-                    "Analog Pro license required",
+                    "export gate",
                 )
-                coordinator.accept(Result.failure(licenseError))
+                coordinator.accept(Result.failure(gateError))
 
                 val after = session.mutable.value
                 assertEquals(Operation.NONE, after.operation)
                 assertFalse(after.rendering)
-                assertNotNull(after.error)
-                assertTrue(
-                    "Export LICENSE_REQUIRED must set showAnalogLicenseDialog=true instead of being overwritten by renderFinished.copy(...)",
-                    after.showAnalogLicenseDialog,
+                assertEquals(
+                    "Export status 9 must surface as a plain error message instead of being overwritten by renderFinished.copy(...)",
+                    session.failure(gateError),
+                    after.error,
                 )
-
-                // Non-license failure or OSS build (analog unavailable) must not open the license dialog.
-                session.mutable.value = after.copy(showAnalogLicenseDialog = false, error = null)
-                coordinator.accept(Result.failure(NativeProcessingException(NativeProcessingException.IO_ERROR, "io error")))
-                assertFalse(session.mutable.value.showAnalogLicenseDialog)
-
-                session.isAnalogAvailable = { false }
-                session.mutable.value = session.mutable.value.copy(showAnalogLicenseDialog = false, error = null)
-                coordinator.accept(Result.failure(licenseError))
-                assertFalse(session.mutable.value.showAnalogLicenseDialog)
             } finally {
                 session.disposed = true
                 viewport.close()

@@ -1476,11 +1476,7 @@ extension EditorModel {
                         context: ["format": resolvedFormat.suffix]
                     )
                     self.exporting = false
-                    if let renderError = error as? RenderError, renderError.isAnalogLicenseRequired {
-                        self.analogLicensePromptMessage = renderError.localizedDescription
-                    } else {
-                        self.error = error.localizedDescription
-                    }
+                    self.error = error.localizedDescription
                     if self.file == file, self.settings == settings, self.aiGeneration == generation {
                         self.handleAIFailure(error)
                     }

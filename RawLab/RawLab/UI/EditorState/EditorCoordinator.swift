@@ -1016,9 +1016,6 @@ final class EditorCoordinator {
         set { exportState.showingAbout = newValue }
     }
     var showingAnalogDarkroomTab = false
-    var showingAnalogLicenseSheet = false
-    var analogLicensePromptMessage: String?
-    var analogLicenseVersion = 0
     var exportLongEdge: Int? {
         get { exportState.exportLongEdge }
         set { exportState.exportLongEdge = newValue }

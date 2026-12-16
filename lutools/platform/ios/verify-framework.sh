@@ -28,20 +28,10 @@ for slice in ios-arm64 ios-arm64_x86_64-simulator; do
     for symbol in session_set_x3f_mode session_x3f_error x3f_available analog_available; do
         nm -gU "$binary" | grep -F "_sony2fuji_$symbol" >/dev/null
     done
-    if [ -n "${RAWLAB_ANALOG_EXPECTED:-}" ]; then
-        if [ "$RAWLAB_ANALOG_EXPECTED" = 1 ]; then
-            for asset in diffusion_catalog.roptics film_pack_v3.rfilm; do
-                test -s "$(dirname "$binary")/AnalogAssets/$asset" || {
-                    echo "FAIL: $slice is missing or empty Analog asset: $asset" >&2
-                    exit 1
-                }
-            done
-        else
-            if [ -e "$(dirname "$binary")/AnalogAssets" ]; then
-                echo "FAIL: $slice OSS framework must not contain AnalogAssets" >&2
-                exit 1
-            fi
-        fi
+    # 干净的 Analog 资源到位前，框架里不得带 Analog 资源。
+    if [ -e "$(dirname "$binary")/AnalogAssets" ]; then
+        echo "FAIL: $slice framework must not contain AnalogAssets" >&2
+        exit 1
     fi
     dependencies="$(otool -L "$binary")"
     if printf '%s\n' "$dependencies" | sed -n '/^[[:space:]]/p' | grep -Ev '(@rpath/sony2fuji.framework/sony2fuji|/usr/lib/|/System/Library/)' | grep .; then

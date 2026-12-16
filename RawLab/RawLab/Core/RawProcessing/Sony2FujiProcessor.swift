@@ -72,7 +72,6 @@ struct Sony2FujiProcessor {
         self.gpuMode = gpuMode
         self.lensDatabaseURL = lensDatabaseURL
         self.inputProfileDirectory = inputProfileDirectory
-        AnalogBridge.restorePersistedLicenseIfNeeded()
     }
 
     func resolveInputProfile(

@@ -115,28 +115,11 @@ if [ -n "${RAWLAB_RUM_EXPECTED:-}" ]; then
     test "$linked" = "$RAWLAB_RUM_EXPECTED" || { echo "FAIL: RUM SDK link state $linked, expected $RAWLAB_RUM_EXPECTED"; exit 1; }
     test -f "$APP/Contents/Resources/Licenses/libcurl-COPYING.txt"
 fi
-# RawLab Analog Pro 资产包：Pro 构建必须含完整物理光学/胶片包，纯开源构建不得残留
-if [ -n "${RAWLAB_ANALOG_EXPECTED:-}" ]; then
-    if [ "$RAWLAB_ANALOG_EXPECTED" = 1 ]; then
-        for asset in diffusion_catalog.roptics film_pack_v3.rfilm; do
-            test -s "$APP/Contents/Resources/AnalogAssets/$asset" || {
-                echo "FAIL: missing or empty Analog asset $asset in $APP" >&2; exit 1
-            }
-        done
-        test -s "$APP/Contents/Frameworks/librawlab_analog.dylib" || {
-            echo "FAIL: missing Analog engine library" >&2; exit 1
-        }
-    else
-        if [ -e "$APP/Contents/Resources/AnalogAssets" ]; then
-            echo "FAIL: OSS bundle must not contain AnalogAssets: $APP/Contents/Resources/AnalogAssets" >&2; exit 1
-        fi
-        if [ -e "$APP/Contents/Frameworks/librawlab_analog.dylib" ]; then
-            echo "FAIL: OSS bundle must not contain the Analog engine library" >&2; exit 1
-        fi
-    fi
-    # 引擎闭源，主程序里不得带任何引擎符号（引擎只能经动态库加载）
-    if nm -gU "$APP/Contents/MacOS/RawLabMac" 2>/dev/null | grep -F '_rawlab_analog_' >/dev/null; then
-        echo "FAIL: main binary must not contain Analog engine symbols" >&2; exit 1
-    fi
+# 干净的 Analog 资源到位前，包里不得带 Analog 资源；引擎也不作为单独的动态库分发。
+if [ -e "$APP/Contents/Resources/AnalogAssets" ]; then
+    echo "FAIL: bundle must not contain AnalogAssets: $APP/Contents/Resources/AnalogAssets" >&2; exit 1
+fi
+if [ -e "$APP/Contents/Frameworks/librawlab_analog.dylib" ]; then
+    echo "FAIL: bundle must not contain a separate Analog engine library" >&2; exit 1
 fi
 echo 'PASS: all non-system dynamic dependencies are bundled and signed'
