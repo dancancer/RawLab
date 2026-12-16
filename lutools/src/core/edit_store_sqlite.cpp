@@ -17,6 +17,159 @@ namespace store {
 using platform::ScopedFileLock;
 using platform::StoreError;
 
+bool isValidEditSourceKind(const std::string& sourceKind) {
+    return sourceKind == "user" ||
+           sourceKind == "agent_mcp" ||
+           sourceKind == "agent_cli" ||
+           sourceKind == "agent_assistant";
+}
+
+size_t countUtf8Codepoints(const std::string& s) {
+    size_t count = 0;
+    for (unsigned char c : s) {
+        if ((c & 0xC0u) != 0x80u) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+EditProvenance parseAndValidateEditProvenance(
+    const Json& obj,
+    const EditProvenance& defaults) {
+    EditProvenance out = defaults;
+    if (!isValidEditSourceKind(out.sourceKind)) {
+        out.sourceKind = "user";
+    }
+    if (out.sourceTimestampMs < 0) {
+        out.sourceTimestampMs = 0;
+    }
+
+    const Json* nestedProv = nullptr;
+    if (obj.contains("provenance") && !obj.at("provenance").is_null()) {
+        if (!obj.at("provenance").is_object()) {
+            throw StoreError(2, "invalid_argument", "provenance must be a JSON object");
+        }
+        nestedProv = &obj.at("provenance");
+    }
+
+    auto readOptionalString = [&](const char* key, std::optional<std::string>& outVal) {
+        std::optional<std::string> topVal;
+        std::optional<std::string> subVal;
+        if (obj.contains(key) && !obj.at(key).is_null()) {
+            if (!obj.at(key).is_string()) {
+                throw StoreError(2, "invalid_argument", std::string(key) + " must be a string");
+            }
+            topVal = obj.at(key).get<std::string>();
+        }
+        if (nestedProv && nestedProv->contains(key) && !nestedProv->at(key).is_null()) {
+            if (!nestedProv->at(key).is_string()) {
+                throw StoreError(2, "invalid_argument", std::string("provenance.") + key + " must be a string");
+            }
+            subVal = nestedProv->at(key).get<std::string>();
+        }
+        if (topVal.has_value() && subVal.has_value() && *topVal != *subVal) {
+            throw StoreError(2, "invalid_argument", std::string("Conflicting top-level and provenance.") + key);
+        }
+        outVal = topVal.has_value() ? topVal : subVal;
+    };
+
+    std::optional<std::string> kindOpt;
+    readOptionalString("source_kind", kindOpt);
+    if (kindOpt.has_value()) {
+        if (!isValidEditSourceKind(*kindOpt)) {
+            throw StoreError(2, "invalid_argument",
+                "source_kind must be one of 'user', 'agent_mcp', 'agent_cli', 'agent_assistant'");
+        }
+        out.sourceKind = *kindOpt;
+    }
+
+    std::optional<std::string> noteOpt;
+    readOptionalString("source_note", noteOpt);
+    if (noteOpt.has_value()) {
+        if (noteOpt->find('\0') != std::string::npos || !isValidUtf8Strict(*noteOpt)) {
+            throw StoreError(2, "invalid_argument", "source_note must be valid UTF-8 without NUL bytes");
+        }
+        if (countUtf8Codepoints(*noteOpt) > 512) {
+            throw StoreError(2, "invalid_argument", "source_note must not exceed 512 Unicode characters");
+        }
+        out.sourceNote = *noteOpt;
+    }
+
+    std::optional<int64_t> topTs;
+    std::optional<int64_t> subTs;
+    if (obj.contains("source_timestamp_ms") && !obj.at("source_timestamp_ms").is_null()) {
+        int64_t v = 0;
+        if (!isStrictIntJson(obj.at("source_timestamp_ms"), v) || v < 0) {
+            throw StoreError(2, "invalid_argument", "source_timestamp_ms must be a non-negative integer");
+        }
+        topTs = v;
+    }
+    if (nestedProv && nestedProv->contains("source_timestamp_ms") && !nestedProv->at("source_timestamp_ms").is_null()) {
+        int64_t v = 0;
+        if (!isStrictIntJson(nestedProv->at("source_timestamp_ms"), v) || v < 0) {
+            throw StoreError(2, "invalid_argument", "provenance.source_timestamp_ms must be a non-negative integer");
+        }
+        subTs = v;
+    }
+    if (topTs.has_value() && subTs.has_value() && *topTs != *subTs) {
+        throw StoreError(2, "invalid_argument", "Conflicting top-level and provenance.source_timestamp_ms");
+    }
+    if (topTs.has_value()) {
+        out.sourceTimestampMs = *topTs;
+    } else if (subTs.has_value()) {
+        out.sourceTimestampMs = *subTs;
+    }
+
+    return out;
+}
+
+namespace {
+
+std::string inferRenditionFromRecordJson(const std::optional<std::string>& recordJson) {
+    if (!recordJson.has_value() || recordJson->empty()) {
+        return "sdr";
+    }
+    try {
+        const Json doc = Json::parse(*recordJson);
+        if (!doc.is_object()) {
+            return "sdr";
+        }
+        const Json* settingsPtr = nullptr;
+        if (doc.contains("Settings") && doc.at("Settings").is_object()) {
+            const Json& ws = doc.at("Settings");
+            if (ws.contains("Hdr") && ws.at("Hdr").is_object()) {
+                const Json& hdr = ws.at("Hdr");
+                if (hdr.contains("Mode") && hdr.at("Mode").is_string() && hdr.at("Mode").get<std::string>() == "hdr") {
+                    return "hdr";
+                }
+            }
+            if (ws.contains("hdr") && ws.at("hdr").is_object()) {
+                const Json& hdr = ws.at("hdr");
+                if (hdr.contains("mode") && hdr.at("mode").is_string() && hdr.at("mode").get<std::string>() == "hdr") {
+                    return "hdr";
+                }
+            }
+        }
+        if (doc.contains("state") && doc.at("state").is_object() &&
+            doc.at("state").contains("settings") && doc.at("state").at("settings").is_object()) {
+            settingsPtr = &doc.at("state").at("settings");
+        } else if (doc.contains("settings") && doc.at("settings").is_object()) {
+            settingsPtr = &doc.at("settings");
+        }
+        if (settingsPtr && settingsPtr->contains("hdr") && settingsPtr->at("hdr").is_object()) {
+            const Json& hdr = settingsPtr->at("hdr");
+            if (hdr.contains("mode") && hdr.at("mode").is_string() && hdr.at("mode").get<std::string>() == "hdr") {
+                return "hdr";
+            }
+        }
+    } catch (...) {
+    }
+    return "sdr";
+}
+
+} // namespace
+
 // ---------------------------------------------------------------------------
 // EditStoreSqlite Implementation
 // ---------------------------------------------------------------------------
@@ -223,7 +376,21 @@ void EditStoreSqlite::ensureEditsOpenLocked(bool allowMigrate) {
                     SqliteStmt stSnap(editsDb_,
                         "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='edit_snapshots';");
                     const bool hasSnapshotsTable = stSnap.stepRow(editsDb_) && stSnap.colInt(0) == 1;
-                    schemaReady = (schemaVer == "2") && hasSnapshotsTable;
+                    bool hasProvenanceCols = false;
+                    if (schemaVer == "2" && hasSnapshotsTable) {
+                        SqliteStmt stCols(editsDb_, "PRAGMA table_info(edit_records);");
+                        bool hasKind = false;
+                        bool hasNote = false;
+                        bool hasTs = false;
+                        while (stCols.stepRow(editsDb_)) {
+                            const std::string colName = stCols.colText(1);
+                            if (colName == "source_kind") hasKind = true;
+                            else if (colName == "source_note") hasNote = true;
+                            else if (colName == "source_timestamp_ms") hasTs = true;
+                        }
+                        hasProvenanceCols = hasKind && hasNote && hasTs;
+                    }
+                    schemaReady = (schemaVer == "2") && hasSnapshotsTable && hasProvenanceCols;
                 }
             }
             bool alreadyWal = false;
@@ -271,7 +438,10 @@ void EditStoreSqlite::ensureEditsOpenLocked(bool allowMigrate) {
         "  raw_unusable_blob TEXT,"
         "  is_unusable INTEGER NOT NULL DEFAULT 0,"
         "  deleted_tombstone INTEGER NOT NULL DEFAULT 0,"
-        "  updated_at_ms INTEGER NOT NULL DEFAULT 0"
+        "  updated_at_ms INTEGER NOT NULL DEFAULT 0,"
+        "  source_kind TEXT NOT NULL DEFAULT 'user',"
+        "  source_note TEXT NOT NULL DEFAULT '',"
+        "  source_timestamp_ms INTEGER NOT NULL DEFAULT 0"
         ");"
         "CREATE INDEX IF NOT EXISTS idx_edit_records_lookup ON edit_records(lookup_key);"
         "CREATE TABLE IF NOT EXISTS processing_migrations ("
@@ -301,6 +471,31 @@ void EditStoreSqlite::ensureEditsOpenLocked(bool allowMigrate) {
 
     const std::string prevSchemaVer = getMetaValue(editsDb_, "schema_version");
     const bool upgradedFromV1 = (prevSchemaVer == "1");
+    bool upgradedColumns = false;
+    {
+        SqliteStmt stCols(editsDb_, "PRAGMA table_info(edit_records);");
+        bool hasKind = false;
+        bool hasNote = false;
+        bool hasTs = false;
+        while (stCols.stepRow(editsDb_)) {
+            const std::string colName = stCols.colText(1);
+            if (colName == "source_kind") hasKind = true;
+            else if (colName == "source_note") hasNote = true;
+            else if (colName == "source_timestamp_ms") hasTs = true;
+        }
+        if (!hasKind) {
+            execSql(editsDb_, "ALTER TABLE edit_records ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'user';");
+            upgradedColumns = true;
+        }
+        if (!hasNote) {
+            execSql(editsDb_, "ALTER TABLE edit_records ADD COLUMN source_note TEXT NOT NULL DEFAULT '';");
+            upgradedColumns = true;
+        }
+        if (!hasTs) {
+            execSql(editsDb_, "ALTER TABLE edit_records ADD COLUMN source_timestamp_ms INTEGER NOT NULL DEFAULT 0;");
+            upgradedColumns = true;
+        }
+    }
     if (prevSchemaVer.empty() || prevSchemaVer == "1") {
         setMetaValue(editsDb_, "schema_version", "2");
     }
@@ -312,7 +507,7 @@ void EditStoreSqlite::ensureEditsOpenLocked(bool allowMigrate) {
     if (allowMigrate && getMetaValue(editsDb_, "legacy_migrated") != "1") {
         migrateLegacyEditsInTxLocked();
         migratedSeq = bumpNotifySeqInTxLocked(editsDb_);
-    } else if (upgradedFromV1) {
+    } else if (upgradedFromV1 || upgradedColumns) {
         migratedSeq = bumpNotifySeqInTxLocked(editsDb_);
     }
     tx.commit();
@@ -1131,8 +1326,22 @@ void EditStoreSqlite::upsertEdit(const std::string& photoKey, const std::string&
         updatedAtMs = input.at("updated_at_ms").get<int64_t>();
     }
 
+    auto stripEnvelopeKeysFromUnknownRecord = [](Json& unk) {
+        if (unk.contains("record") && unk.at("record").is_object()) {
+            Json& recUnk = unk.at("record");
+            for (const char* k : {"identity", "Identity", "unknown_slices", "updated_at_ms",
+                                  "source_kind", "source_note", "source_timestamp_ms", "provenance"}) {
+                recUnk.erase(k);
+            }
+            if (recUnk.empty()) {
+                unk.erase("record");
+            }
+        }
+    };
+
     if (input.contains("Settings") && input.at("Settings").is_object()) {
         auto [canon, unk] = canonicalizeWindowsRecord(input);
+        stripEnvelopeKeysFromUnknownRecord(unk);
         canonicalState = std::move(canon);
         stripKnownWave2UnknownSettings(unknownSlices, true);
         mergeUnknownSlices(unknownSlices, unk);
@@ -1141,7 +1350,10 @@ void EditStoreSqlite::upsertEdit(const std::string& photoKey, const std::string&
         auto [canon, unk] = canonicalizeAppleState(input.at("state"), platform_ == StorePlatform::IOS);
         canonicalState = std::move(canon);
         for (const auto& kv : input.items()) {
-            if (kv.key() != "identity" && kv.key() != "state" && kv.key() != "unknown_slices" && kv.key() != "updated_at_ms") {
+            if (kv.key() != "identity" && kv.key() != "state" &&
+                kv.key() != "unknown_slices" && kv.key() != "updated_at_ms" &&
+                kv.key() != "source_kind" && kv.key() != "source_note" &&
+                kv.key() != "source_timestamp_ms" && kv.key() != "provenance") {
                 unk["record_" + kv.key()] = kv.value();
             }
         }
@@ -1151,15 +1363,22 @@ void EditStoreSqlite::upsertEdit(const std::string& photoKey, const std::string&
         if (auto u = parseUpdatedAtMs(input.at("state")); u.has_value()) updatedAtMs = *u;
     } else if (input.contains("settings") && input.at("settings").is_object()) {
         auto [canon, unk] = canonicalizeAppleState(input, platform_ == StorePlatform::IOS);
+        stripEnvelopeKeysFromUnknownRecord(unk);
         canonicalState = std::move(canon);
         stripKnownWave2UnknownSettings(unknownSlices, false);
         mergeUnknownSlices(unknownSlices, unk);
         if (auto u = parseUpdatedAtMs(input); u.has_value()) updatedAtMs = *u;
     } else {
         canonicalState = input;
+        for (const char* k : {"identity", "Identity", "unknown_slices", "updated_at_ms",
+                              "source_kind", "source_note", "source_timestamp_ms", "provenance"}) {
+            canonicalState.erase(k);
+        }
         stripKnownWave2UnknownSettings(unknownSlices, platform_ == StorePlatform::Windows);
     }
 
+    const EditProvenance prov = parseAndValidateEditProvenance(
+        input, EditProvenance{"user", "", updatedAtMs});
     const std::string lookupKey = makeLookupKey(photoKey, platform_);
     const std::string idStr = dumpCompactJson(identityJson);
     const std::string stateStr = dumpCompactJson(canonicalState);
@@ -1181,13 +1400,15 @@ void EditStoreSqlite::upsertEdit(const std::string& photoKey, const std::string&
         SqliteStmt st(editsDb_,
             "INSERT INTO edit_records(photo_key, lookup_key, platform_kind, identity_json, "
             "canonical_state_json, unknown_slices_json, raw_unusable_blob, is_unusable, "
-            "deleted_tombstone, updated_at_ms) "
-            "VALUES(?1, ?2, ?3, ?4, ?5, ?6, NULL, 0, 0, ?7) "
+            "deleted_tombstone, updated_at_ms, source_kind, source_note, source_timestamp_ms) "
+            "VALUES(?1, ?2, ?3, ?4, ?5, ?6, NULL, 0, 0, ?7, ?8, ?9, ?10) "
             "ON CONFLICT(photo_key) DO UPDATE SET "
             "lookup_key=excluded.lookup_key, platform_kind=excluded.platform_kind, "
             "identity_json=excluded.identity_json, canonical_state_json=excluded.canonical_state_json, "
             "unknown_slices_json=excluded.unknown_slices_json, raw_unusable_blob=NULL, "
-            "is_unusable=0, deleted_tombstone=0, updated_at_ms=excluded.updated_at_ms;");
+            "is_unusable=0, deleted_tombstone=0, updated_at_ms=excluded.updated_at_ms, "
+            "source_kind=excluded.source_kind, source_note=excluded.source_note, "
+            "source_timestamp_ms=excluded.source_timestamp_ms;");
         st.bindText(1, effectiveKey);
         st.bindText(2, lookupKey);
         st.bindText(3, platKind);
@@ -1195,6 +1416,9 @@ void EditStoreSqlite::upsertEdit(const std::string& photoKey, const std::string&
         st.bindText(5, stateStr);
         st.bindText(6, unkStr);
         st.bindInt64(7, updatedAtMs);
+        st.bindText(8, prov.sourceKind);
+        st.bindText(9, prov.sourceNote);
+        st.bindInt64(10, prov.sourceTimestampMs);
         st.stepDone(editsDb_);
         seq = bumpNotifySeqInTxLocked(editsDb_);
         tx.commit();
@@ -1212,10 +1436,12 @@ bool EditStoreSqlite::getEdit(const std::string& photoKey, bool includeTombstone
         const bool winMode = (platform_ == StorePlatform::Windows);
         const char* sql = winMode
             ? "SELECT photo_key, platform_kind, identity_json, canonical_state_json, unknown_slices_json, "
-              "raw_unusable_blob, is_unusable, deleted_tombstone, updated_at_ms "
+              "raw_unusable_blob, is_unusable, deleted_tombstone, updated_at_ms, "
+              "source_kind, source_note, source_timestamp_ms "
               "FROM edit_records WHERE lookup_key = ?1 LIMIT 1;"
             : "SELECT photo_key, platform_kind, identity_json, canonical_state_json, unknown_slices_json, "
-              "raw_unusable_blob, is_unusable, deleted_tombstone, updated_at_ms "
+              "raw_unusable_blob, is_unusable, deleted_tombstone, updated_at_ms, "
+              "source_kind, source_note, source_timestamp_ms "
               "FROM edit_records WHERE photo_key = ?1 LIMIT 1;";
         SqliteStmt st(editsDb_, sql);
         st.bindText(1, winMode ? asciiLower(photoKey) : photoKey);
@@ -1237,6 +1463,9 @@ bool EditStoreSqlite::getEdit(const std::string& photoKey, bool includeTombstone
         outEntry.isUnusable = st.colInt(6) != 0;
         outEntry.deletedTombstone = tombstone;
         outEntry.updatedAtMs = st.colInt64(8);
+        outEntry.sourceKind = st.colIsNull(9) ? "user" : st.colText(9);
+        outEntry.sourceNote = st.colIsNull(10) ? "" : st.colText(10);
+        outEntry.sourceTimestampMs = st.colIsNull(11) ? 0 : st.colInt64(11);
         found = true;
     });
     return found;
@@ -1270,11 +1499,12 @@ bool EditStoreSqlite::deleteEdit(const std::string& photoKey, bool writeTombston
             SqliteStmt st(editsDb_,
                 "INSERT INTO edit_records(photo_key, lookup_key, platform_kind, identity_json, "
                 "canonical_state_json, unknown_slices_json, raw_unusable_blob, is_unusable, "
-                "deleted_tombstone, updated_at_ms) "
-                "VALUES(?1, ?2, ?3, '{}', '{}', '{}', NULL, 0, 1, ?4) "
+                "deleted_tombstone, updated_at_ms, source_kind, source_note, source_timestamp_ms) "
+                "VALUES(?1, ?2, ?3, '{}', '{}', '{}', NULL, 0, 1, ?4, 'user', '', 0) "
                 "ON CONFLICT(photo_key) DO UPDATE SET "
                 "lookup_key=excluded.lookup_key, deleted_tombstone=1, is_unusable=0, "
-                "raw_unusable_blob=NULL, updated_at_ms=excluded.updated_at_ms;");
+                "raw_unusable_blob=NULL, updated_at_ms=excluded.updated_at_ms, "
+                "source_kind='user', source_note='', source_timestamp_ms=0;");
             st.bindText(1, effectiveKey);
             st.bindText(2, lookupKey);
             st.bindText(3, platform_ == StorePlatform::IOS ? "ios" : (platform_ == StorePlatform::Windows ? "windows" : "canonical"));
@@ -1348,7 +1578,8 @@ std::string EditStoreSqlite::exportEditsSnapshotJson() {
         {
             SqliteStmt st(editsDb_,
                 "SELECT photo_key, platform_kind, identity_json, canonical_state_json, unknown_slices_json, "
-                "raw_unusable_blob, is_unusable, deleted_tombstone, updated_at_ms "
+                "raw_unusable_blob, is_unusable, deleted_tombstone, updated_at_ms, "
+                "source_kind, source_note, source_timestamp_ms "
                 "FROM edit_records ORDER BY photo_key ASC;");
             while (st.stepRow(editsDb_)) {
                 const std::string pk = st.colText(0);
@@ -1363,6 +1594,9 @@ std::string EditStoreSqlite::exportEditsSnapshotJson() {
                         {"state", Json::parse(st.colText(3))},
                         {"unknown_slices", Json::parse(st.colText(4))},
                         {"updated_at_ms", st.colInt64(8)},
+                        {"source_kind", st.colIsNull(9) ? "user" : st.colText(9)},
+                        {"source_note", st.colIsNull(10) ? "" : st.colText(10)},
+                        {"source_timestamp_ms", st.colIsNull(11) ? 0 : st.colInt64(11)},
                     };
                 }
             }
@@ -1509,13 +1743,13 @@ std::string EditStoreSqlite::createEditSnapshotJson(const std::string& requestJs
 
     int64_t schemaVersion = 0;
     if (req.contains("schema_version") && !req.at("schema_version").is_null()) {
-        if (!isStrictIntJson(req.at("schema_version"), schemaVersion) || schemaVersion < 1 || schemaVersion > 23) {
-            throw StoreError(2, "invalid_argument", "Snapshot schema_version must be an integer in 1..23");
+        if (!isStrictIntJson(req.at("schema_version"), schemaVersion) || schemaVersion < 1 || schemaVersion > 25) {
+            throw StoreError(2, "invalid_argument", "Snapshot schema_version must be an integer in 1..25");
         }
     } else if (canonicalPayload.at("settings").contains("schemaVersion")) {
         schemaVersion = canonicalPayload.at("settings").at("schemaVersion").get<int64_t>();
     } else {
-        schemaVersion = 23;
+        schemaVersion = 25;
     }
 
     std::optional<std::string> requestedId;
@@ -1626,6 +1860,217 @@ std::string EditStoreSqlite::createEditSnapshotJson(const std::string& requestJs
 
     writeNotifyFileLocked(editsNotifyPath_, seq);
     return outJson;
+}
+
+std::string EditStoreSqlite::ensureAutoSnapshotInTxLocked(
+    const std::string& photoKey,
+    const std::string& lookupKey,
+    const std::optional<std::string>& preEditRecordJson,
+    const AutoSnapshotOptions& options,
+    bool& outCreated,
+    const PresetCallbacks& callbacks) {
+    outCreated = false;
+    if (!options.enabled) {
+        return "";
+    }
+
+    std::string rendition = options.rendition.empty()
+        ? inferRenditionFromRecordJson(preEditRecordJson)
+        : options.rendition;
+    if (rendition != "sdr" && rendition != "hdr") {
+        throw StoreError(2, "invalid_argument", "Snapshot rendition must be 'sdr' or 'hdr'");
+    }
+
+    std::string sessionMetaKey;
+    if (!options.sessionId.empty()) {
+        if (options.sessionId.size() > 256 ||
+            options.sessionId.find('\0') != std::string::npos ||
+            !isValidUtf8Strict(options.sessionId) ||
+            hasControlChars(options.sessionId)) {
+            throw StoreError(2, "invalid_argument", "snapshot_session_id must be valid UTF-8 <= 256 bytes without control characters");
+        }
+        sessionMetaKey = "auto_snap_session:" + options.sessionId + ":" + rendition + ":" + lookupKey;
+        const std::string existingSid = getMetaValue(editsDb_, sessionMetaKey.c_str());
+        if (!existingSid.empty()) {
+            SqliteStmt chkSt(editsDb_,
+                "SELECT 1 FROM edit_snapshots "
+                "WHERE snapshot_id = ?1 AND lookup_key = ?2 AND rendition = ?3 AND is_unusable = 0 LIMIT 1;");
+            chkSt.bindText(1, existingSid);
+            chkSt.bindText(2, lookupKey);
+            chkSt.bindText(3, rendition);
+            if (chkSt.stepRow(editsDb_)) {
+                if (options.outSnapshotId) {
+                    *options.outSnapshotId = existingSid;
+                }
+                return existingSid;
+            }
+        }
+    }
+
+    Json rawPayload;
+    if (preEditRecordJson.has_value() && !preEditRecordJson->empty()) {
+        rawPayload = Json::parse(*preEditRecordJson);
+    } else if (rendition == "hdr") {
+        rawPayload = Json{{"settings", Json{{"schemaVersion", 25}, {"hdr", Json{{"mode", "hdr"}, {"hdr_processing_version", 1}}}}}};
+    } else {
+        rawPayload = Json{{"settings", Json{{"schemaVersion", 25}}}};
+    }
+
+    const Json canonicalPayload = canonicalizeAndValidateSnapshotPayload(
+        rawPayload, rendition, options.isIos || (platform_ == StorePlatform::IOS));
+
+    int64_t schemaVersion = 25;
+    if (canonicalPayload.at("settings").contains("schemaVersion")) {
+        schemaVersion = canonicalPayload.at("settings").at("schemaVersion").get<int64_t>();
+    }
+
+    auto nameExists = [&](const std::string& candName) -> bool {
+        SqliteStmt dupSt(editsDb_,
+            "SELECT 1 FROM edit_snapshots "
+            "WHERE lookup_key = ?1 AND rendition = ?2 AND name = ?3 AND is_unusable = 0 LIMIT 1;");
+        dupSt.bindText(1, lookupKey);
+        dupSt.bindText(2, rendition);
+        dupSt.bindText(3, candName);
+        return dupSt.stepRow(editsDb_);
+    };
+
+    std::string chosenName;
+    if (!options.snapshotName.empty()) {
+        chosenName = platform::normalizePresetNameUtf8(options.snapshotName);
+        if (chosenName.empty() || hasControlChars(chosenName)) {
+            throw StoreError(2, "invalid_argument", "Snapshot name cannot be empty or contain control characters");
+        }
+        if (nameExists(chosenName)) {
+            throw StoreError(2, "invalid_argument",
+                "Snapshot '" + chosenName + "' already exists for this photo and rendition");
+        }
+    } else {
+        const std::string baseName = "Before agent edit";
+        chosenName = baseName;
+        int suffix = 2;
+        while (nameExists(chosenName)) {
+            chosenName = baseName + " (" + std::to_string(suffix++) + ")";
+        }
+    }
+
+    auto idExists = [&](const std::string& cand) -> bool {
+        SqliteStmt idSt(editsDb_, "SELECT 1 FROM edit_snapshots WHERE snapshot_id = ?1 LIMIT 1;");
+        idSt.bindText(1, cand);
+        return idSt.stepRow(editsDb_);
+    };
+    std::string sid;
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        const std::string cand = callbacks.generateUuid ? callbacks.generateUuid() : platform::generateUuidV4Lowercase();
+        if (isCanonicalUuidLower(cand) && !idExists(cand)) {
+            sid = cand;
+            break;
+        }
+    }
+    if (sid.empty()) {
+        throw StoreError(6, "output_io_error", "Failed to allocate unique snapshot UUID");
+    }
+
+    const int64_t createdAt = (options.createdAtMs > 0)
+        ? options.createdAtMs
+        : (callbacks.clockMillis ? callbacks.clockMillis() : platform::currentUnixMillis());
+    const std::string payloadStr = dumpCompactJson(canonicalPayload);
+
+    SqliteStmt insSt(editsDb_,
+        "INSERT INTO edit_snapshots("
+        "  snapshot_id, photo_key, lookup_key, rendition, name, schema_version, "
+        "  payload_json, created_at, updated_at, is_unusable, raw_unusable_blob"
+        ") VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, NULL);");
+    insSt.bindText(1, sid);
+    insSt.bindText(2, photoKey);
+    insSt.bindText(3, lookupKey);
+    insSt.bindText(4, rendition);
+    insSt.bindText(5, chosenName);
+    insSt.bindInt64(6, schemaVersion);
+    insSt.bindText(7, payloadStr);
+    insSt.bindInt64(8, createdAt);
+    insSt.bindInt64(9, createdAt);
+    insSt.stepDone(editsDb_);
+
+    if (!sessionMetaKey.empty()) {
+        setMetaValue(editsDb_, sessionMetaKey.c_str(), sid);
+    }
+    outCreated = true;
+    if (options.outSnapshotId) {
+        *options.outSnapshotId = sid;
+    }
+    return sid;
+}
+
+std::string EditStoreSqlite::ensurePreAgentAutoSnapshot(
+    const std::string& photoKey,
+    const AutoSnapshotOptions& options,
+    const PresetCallbacks& callbacks) {
+    requireValidPhotoKey(photoKey);
+    if (!options.enabled) {
+        return "";
+    }
+
+    const std::string lookupKey = makeLookupKey(photoKey, platform_);
+    std::lock_guard<std::mutex> lk(editsMutex_);
+    ScopedFileLock fileLock(editsLockPath_);
+
+    std::string sid;
+    uint64_t seq = 0;
+    bool created = false;
+    executeWithEditsCorruptRecoveryLocked([&]() {
+        created = false;
+        seq = 0;
+        std::string effectivePhotoKey = photoKey;
+        std::optional<std::string> preEditRecordJson;
+        {
+            SqliteStmt rdSt(editsDb_,
+                platform_ == StorePlatform::Windows
+                    ? "SELECT photo_key, unknown_slices_json, canonical_state_json, identity_json, is_unusable, deleted_tombstone "
+                      "FROM edit_records WHERE lookup_key = ?1 LIMIT 1;"
+                    : "SELECT photo_key, unknown_slices_json, canonical_state_json, identity_json, is_unusable, deleted_tombstone "
+                      "FROM edit_records WHERE photo_key = ?1 LIMIT 1;");
+            rdSt.bindText(1, lookupKey);
+            if (rdSt.stepRow(editsDb_)) {
+                effectivePhotoKey = rdSt.colText(0);
+                const bool tombstone = rdSt.colInt(5) != 0;
+                if (!tombstone) {
+                    if (rdSt.colInt(4) != 0) {
+                        throw StoreError(6, "output_io_error", "Corrupt or unsupported record for " + photoKey + " in edits store");
+                    }
+                    std::string rawSlice;
+                    try {
+                        const Json unk = Json::parse(rdSt.colText(1));
+                        if (unk.is_object() && unk.contains("raw_bridge_slice") && unk.at("raw_bridge_slice").is_string()) {
+                            rawSlice = unk.at("raw_bridge_slice").get<std::string>();
+                        }
+                    } catch (...) {
+                    }
+                    if (!rawSlice.empty()) {
+                        preEditRecordJson = std::move(rawSlice);
+                    } else {
+                        const Json stJ = Json::parse(rdSt.colText(2));
+                        if (platform_ == StorePlatform::Windows) {
+                            const Json idJ = Json::parse(rdSt.colText(3));
+                            preEditRecordJson = dumpCompactJson(buildWindowsFallbackRecordFromCanonical(idJ, stJ));
+                        } else {
+                            preEditRecordJson = dumpCompactJson(Json{{"state", stJ}});
+                        }
+                    }
+                }
+            }
+        }
+
+        SqliteTx tx(editsDb_);
+        sid = ensureAutoSnapshotInTxLocked(effectivePhotoKey, lookupKey, preEditRecordJson, options, created, callbacks);
+        if (created) {
+            seq = bumpNotifySeqInTxLocked(editsDb_);
+        }
+        tx.commit();
+    });
+    if (created && seq > 0) {
+        writeNotifyFileLocked(editsNotifyPath_, seq);
+    }
+    return sid;
 }
 
 std::string EditStoreSqlite::listEditSnapshotsJson(const std::string& photoKey, const std::string& rendition) {

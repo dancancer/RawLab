@@ -83,6 +83,57 @@ public struct AdjustmentFieldDefinition: Equatable, Sendable {
     public let iosModel: AdjustmentFieldModelSpec
 }
 
+public struct AdjustmentFieldUISpec: Equatable, Sendable {
+    public let exposed: Bool
+    public let modes: [String]
+    public let unit: String?
+    public let min: Double?
+    public let max: Double?
+    public let defaultValue: AdjustmentModelDefault
+    public let step: Double?
+    public let subSteps: [String: Double]
+    public let secondaryInspectorStep: Double?
+    public let hdrMin: Double?
+    public let hdrMax: Double?
+
+    public var closedRange: ClosedRange<Double>? {
+        guard let min, let max else { return nil }
+        return min...max
+    }
+
+    public var hdrClosedRange: ClosedRange<Double>? {
+        guard let hdrMin, let hdrMax else { return nil }
+        return hdrMin...hdrMax
+    }
+}
+
+public struct AdjustmentParameterDescriptorV25: Equatable, Sendable {
+    public let id: String
+    public let group: String
+    public let readonly: Bool
+    public let transferable: Bool
+    public let protocolSpec: AdjustmentProtocolSpec
+    public let macosModel: AdjustmentFieldModelSpec
+    public let iosModel: AdjustmentFieldModelSpec
+    public let macosUI: AdjustmentFieldUISpec
+    public let iosUI: AdjustmentFieldUISpec
+}
+
+public struct AdjustmentAgentCapabilitiesV25: Equatable, Sendable {
+    public let recipeSchemaVersion: Int
+    public let ipcProtocolVersion: Int
+    public let totalParameters: Int
+    public let transferableParameters: Int
+    public let localOnlyParameters: Int
+    public let groups: [String]
+    public let supportedModes: [String]
+    public let provenanceSources: [String]
+    public let parameters: [AdjustmentParameterDescriptorV25]
+    public let byId: [String: AdjustmentParameterDescriptorV25]
+
+    public func descriptor(for id: String) -> AdjustmentParameterDescriptorV25? { byId[id] }
+}
+
 public enum AdjustmentFieldSpec {
     public enum SubFields {
         public enum LookReference {
@@ -1016,12 +1067,1352 @@ public enum AdjustmentFieldSpec {
         )
     }
 
+    public enum V25Parameters {
+        public static let looksReference = AdjustmentParameterDescriptorV25(
+            id: Fields.looksReference.id,
+            group: Fields.looksReference.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.looksReference.protocolSpec,
+            macosModel: Fields.looksReference.macosModel,
+            iosModel: Fields.looksReference.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .object, step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .object, step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let looksStrength = AdjustmentParameterDescriptorV25(
+            id: Fields.looksStrength.id,
+            group: Fields.looksStrength.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.looksStrength.protocolSpec,
+            macosModel: Fields.looksStrength.macosModel,
+            iosModel: Fields.looksStrength.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 200.0, defaultValue: .number(100.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 200.0, defaultValue: .number(100.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let looksOpticalDiffusion = AdjustmentParameterDescriptorV25(
+            id: Fields.looksOpticalDiffusion.id,
+            group: Fields.looksOpticalDiffusion.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.looksOpticalDiffusion.protocolSpec,
+            macosModel: Fields.looksOpticalDiffusion.macosModel,
+            iosModel: Fields.looksOpticalDiffusion.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .none, step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .none, step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let looksFilmEmulsion = AdjustmentParameterDescriptorV25(
+            id: Fields.looksFilmEmulsion.id,
+            group: Fields.looksFilmEmulsion.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.looksFilmEmulsion.protocolSpec,
+            macosModel: Fields.looksFilmEmulsion.macosModel,
+            iosModel: Fields.looksFilmEmulsion.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .none, step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .none, step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let lightExposure = AdjustmentParameterDescriptorV25(
+            id: Fields.lightExposure.id,
+            group: Fields.lightExposure.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.lightExposure.protocolSpec,
+            macosModel: Fields.lightExposure.macosModel,
+            iosModel: Fields.lightExposure.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "EV", min: -5.0, max: 5.0, defaultValue: .number(0.0), step: 0.01, subSteps: [:], secondaryInspectorStep: nil, hdrMin: -4.0, hdrMax: 4.0),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "EV", min: -5.0, max: 5.0, defaultValue: .number(0.0), step: 0.05, subSteps: [:], secondaryInspectorStep: nil, hdrMin: -4.0, hdrMax: 4.0)
+        )
+        public static let lightExposureMode = AdjustmentParameterDescriptorV25(
+            id: Fields.lightExposureMode.id,
+            group: Fields.lightExposureMode.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.lightExposureMode.protocolSpec,
+            macosModel: Fields.lightExposureMode.macosModel,
+            iosModel: Fields.lightExposureMode.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .string("preview"), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .string("preview"), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let lightContrast = AdjustmentParameterDescriptorV25(
+            id: Fields.lightContrast.id,
+            group: Fields.lightContrast.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.lightContrast.protocolSpec,
+            macosModel: Fields.lightContrast.macosModel,
+            iosModel: Fields.lightContrast.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let lightHighlights = AdjustmentParameterDescriptorV25(
+            id: Fields.lightHighlights.id,
+            group: Fields.lightHighlights.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.lightHighlights.protocolSpec,
+            macosModel: Fields.lightHighlights.macosModel,
+            iosModel: Fields.lightHighlights.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let lightShadows = AdjustmentParameterDescriptorV25(
+            id: Fields.lightShadows.id,
+            group: Fields.lightShadows.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.lightShadows.protocolSpec,
+            macosModel: Fields.lightShadows.macosModel,
+            iosModel: Fields.lightShadows.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let lightSCurve = AdjustmentParameterDescriptorV25(
+            id: Fields.lightSCurve.id,
+            group: Fields.lightSCurve.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.lightSCurve.protocolSpec,
+            macosModel: Fields.lightSCurve.macosModel,
+            iosModel: Fields.lightSCurve.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let lightCurve = AdjustmentParameterDescriptorV25(
+            id: Fields.lightCurve.id,
+            group: Fields.lightCurve.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.lightCurve.protocolSpec,
+            macosModel: Fields.lightCurve.macosModel,
+            iosModel: Fields.lightCurve.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: 0.0, max: 1.0, defaultValue: .object, step: nil, subSteps: ["coordinate": 0.001, "hdr_coordinate_ev": 0.01], secondaryInspectorStep: nil, hdrMin: -8.0, hdrMax: 8.0),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: 0.0, max: 1.0, defaultValue: .object, step: nil, subSteps: ["coordinate": 0.001, "hdr_coordinate_ev": 0.01], secondaryInspectorStep: nil, hdrMin: -8.0, hdrMax: 8.0)
+        )
+        public static let lightCurveApplyToLuminosity = AdjustmentParameterDescriptorV25(
+            id: Fields.lightCurveApplyToLuminosity.id,
+            group: Fields.lightCurveApplyToLuminosity.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.lightCurveApplyToLuminosity.protocolSpec,
+            macosModel: Fields.lightCurveApplyToLuminosity.macosModel,
+            iosModel: Fields.lightCurveApplyToLuminosity.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let lightCurveParametric = AdjustmentParameterDescriptorV25(
+            id: Fields.lightCurveParametric.id,
+            group: Fields.lightCurveParametric.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.lightCurveParametric.protocolSpec,
+            macosModel: Fields.lightCurveParametric.macosModel,
+            iosModel: Fields.lightCurveParametric.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .object, step: nil, subSteps: ["highlights": 0.1, "lights": 0.1, "darks": 0.1, "shadows": 0.1, "split_shadow": 0.01, "split_midtone": 0.01, "split_highlight": 0.01], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .object, step: nil, subSteps: ["highlights": 0.1, "lights": 0.1, "darks": 0.1, "shadows": 0.1, "split_shadow": 0.01, "split_midtone": 0.01, "split_highlight": 0.01], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let toneBlackPoint = AdjustmentParameterDescriptorV25(
+            id: Fields.toneBlackPoint.id,
+            group: Fields.toneBlackPoint.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.toneBlackPoint.protocolSpec,
+            macosModel: Fields.toneBlackPoint.macosModel,
+            iosModel: Fields.toneBlackPoint.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let toneWhitePoint = AdjustmentParameterDescriptorV25(
+            id: Fields.toneWhitePoint.id,
+            group: Fields.toneWhitePoint.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.toneWhitePoint.protocolSpec,
+            macosModel: Fields.toneWhitePoint.macosModel,
+            iosModel: Fields.toneWhitePoint.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorVibrance = AdjustmentParameterDescriptorV25(
+            id: Fields.colorVibrance.id,
+            group: Fields.colorVibrance.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorVibrance.protocolSpec,
+            macosModel: Fields.colorVibrance.macosModel,
+            iosModel: Fields.colorVibrance.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorGradingShadows = AdjustmentParameterDescriptorV25(
+            id: Fields.colorGradingShadows.id,
+            group: Fields.colorGradingShadows.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorGradingShadows.protocolSpec,
+            macosModel: Fields.colorGradingShadows.macosModel,
+            iosModel: Fields.colorGradingShadows.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .object, step: nil, subSteps: ["hue": 0.1, "saturation": 0.1, "luminance": 0.1], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .object, step: nil, subSteps: ["hue": 0.1, "saturation": 0.1, "luminance": 0.1], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorGradingMidtones = AdjustmentParameterDescriptorV25(
+            id: Fields.colorGradingMidtones.id,
+            group: Fields.colorGradingMidtones.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorGradingMidtones.protocolSpec,
+            macosModel: Fields.colorGradingMidtones.macosModel,
+            iosModel: Fields.colorGradingMidtones.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .object, step: nil, subSteps: ["hue": 0.1, "saturation": 0.1, "luminance": 0.1], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .object, step: nil, subSteps: ["hue": 0.1, "saturation": 0.1, "luminance": 0.1], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorGradingHighlights = AdjustmentParameterDescriptorV25(
+            id: Fields.colorGradingHighlights.id,
+            group: Fields.colorGradingHighlights.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorGradingHighlights.protocolSpec,
+            macosModel: Fields.colorGradingHighlights.macosModel,
+            iosModel: Fields.colorGradingHighlights.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .object, step: nil, subSteps: ["hue": 0.1, "saturation": 0.1, "luminance": 0.1], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .object, step: nil, subSteps: ["hue": 0.1, "saturation": 0.1, "luminance": 0.1], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorGradingGlobal = AdjustmentParameterDescriptorV25(
+            id: Fields.colorGradingGlobal.id,
+            group: Fields.colorGradingGlobal.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorGradingGlobal.protocolSpec,
+            macosModel: Fields.colorGradingGlobal.macosModel,
+            iosModel: Fields.colorGradingGlobal.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .object, step: nil, subSteps: ["hue": 0.1, "saturation": 0.1, "luminance": 0.1], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .object, step: nil, subSteps: ["hue": 0.1, "saturation": 0.1, "luminance": 0.1], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorGradingBlending = AdjustmentParameterDescriptorV25(
+            id: Fields.colorGradingBlending.id,
+            group: Fields.colorGradingBlending.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorGradingBlending.protocolSpec,
+            macosModel: Fields.colorGradingBlending.macosModel,
+            iosModel: Fields.colorGradingBlending.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(50.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(50.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorGradingBalance = AdjustmentParameterDescriptorV25(
+            id: Fields.colorGradingBalance.id,
+            group: Fields.colorGradingBalance.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorGradingBalance.protocolSpec,
+            macosModel: Fields.colorGradingBalance.macosModel,
+            iosModel: Fields.colorGradingBalance.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorWhiteBalanceMode = AdjustmentParameterDescriptorV25(
+            id: Fields.colorWhiteBalanceMode.id,
+            group: Fields.colorWhiteBalanceMode.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorWhiteBalanceMode.protocolSpec,
+            macosModel: Fields.colorWhiteBalanceMode.macosModel,
+            iosModel: Fields.colorWhiteBalanceMode.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .string("camera"), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .string("camera"), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorWhiteBalanceTemperatureKelvin = AdjustmentParameterDescriptorV25(
+            id: Fields.colorWhiteBalanceTemperatureKelvin.id,
+            group: Fields.colorWhiteBalanceTemperatureKelvin.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorWhiteBalanceTemperatureKelvin.protocolSpec,
+            macosModel: Fields.colorWhiteBalanceTemperatureKelvin.macosModel,
+            iosModel: Fields.colorWhiteBalanceTemperatureKelvin.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "K", min: 2000.0, max: 50000.0, defaultValue: .number(6500.0), step: 10.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "K", min: 2000.0, max: 50000.0, defaultValue: .number(6500.0), step: 10.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorWhiteBalanceTint = AdjustmentParameterDescriptorV25(
+            id: Fields.colorWhiteBalanceTint.id,
+            group: Fields.colorWhiteBalanceTint.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorWhiteBalanceTint.protocolSpec,
+            macosModel: Fields.colorWhiteBalanceTint.macosModel,
+            iosModel: Fields.colorWhiteBalanceTint.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "", min: -150.0, max: 150.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "", min: -150.0, max: 150.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorSaturation = AdjustmentParameterDescriptorV25(
+            id: Fields.colorSaturation.id,
+            group: Fields.colorSaturation.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorSaturation.protocolSpec,
+            macosModel: Fields.colorSaturation.macosModel,
+            iosModel: Fields.colorSaturation.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let hdrRelativeTemperature = AdjustmentParameterDescriptorV25(
+            id: Fields.hdrRelativeTemperature.id,
+            group: Fields.hdrRelativeTemperature.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.hdrRelativeTemperature.protocolSpec,
+            macosModel: Fields.hdrRelativeTemperature.macosModel,
+            iosModel: Fields.hdrRelativeTemperature.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: "K", min: 2000.0, max: 50000.0, defaultValue: .number(6500.0), step: 10.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: "K", min: 2000.0, max: 50000.0, defaultValue: .number(6500.0), step: 10.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let hdrRelativeTint = AdjustmentParameterDescriptorV25(
+            id: Fields.hdrRelativeTint.id,
+            group: Fields.hdrRelativeTint.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.hdrRelativeTint.protocolSpec,
+            macosModel: Fields.hdrRelativeTint.macosModel,
+            iosModel: Fields.hdrRelativeTint.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: "", min: -150.0, max: 150.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: "", min: -150.0, max: 150.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let hdrPeakLimitEv = AdjustmentParameterDescriptorV25(
+            id: Fields.hdrPeakLimitEv.id,
+            group: Fields.hdrPeakLimitEv.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.hdrPeakLimitEv.protocolSpec,
+            macosModel: Fields.hdrPeakLimitEv.macosModel,
+            iosModel: Fields.hdrPeakLimitEv.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: "EV", min: 0.0, max: 6.0, defaultValue: .number(0.0), step: 0.01, subSteps: [:], secondaryInspectorStep: 0.1, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: "EV", min: 0.0, max: 6.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let hdrSdrExposureEv = AdjustmentParameterDescriptorV25(
+            id: Fields.hdrSdrExposureEv.id,
+            group: Fields.hdrSdrExposureEv.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.hdrSdrExposureEv.protocolSpec,
+            macosModel: Fields.hdrSdrExposureEv.macosModel,
+            iosModel: Fields.hdrSdrExposureEv.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: "EV", min: -4.0, max: 4.0, defaultValue: .number(0.0), step: 0.01, subSteps: [:], secondaryInspectorStep: 0.1, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: "EV", min: -4.0, max: 4.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let hdrSdrContrast = AdjustmentParameterDescriptorV25(
+            id: Fields.hdrSdrContrast.id,
+            group: Fields.hdrSdrContrast.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.hdrSdrContrast.protocolSpec,
+            macosModel: Fields.hdrSdrContrast.macosModel,
+            iosModel: Fields.hdrSdrContrast.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: 1.0, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let hdrSdrSaturation = AdjustmentParameterDescriptorV25(
+            id: Fields.hdrSdrSaturation.id,
+            group: Fields.hdrSdrSaturation.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.hdrSdrSaturation.protocolSpec,
+            macosModel: Fields.hdrSdrSaturation.macosModel,
+            iosModel: Fields.hdrSdrSaturation.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: 1.0, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let hdrLook = AdjustmentParameterDescriptorV25(
+            id: Fields.hdrLook.id,
+            group: Fields.hdrLook.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.hdrLook.protocolSpec,
+            macosModel: Fields.hdrLook.macosModel,
+            iosModel: Fields.hdrLook.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: "%", min: 0.0, max: 200.0, defaultValue: .number(100.0), step: nil, subSteps: ["strength": 1.0], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: "%", min: 0.0, max: 200.0, defaultValue: .number(100.0), step: nil, subSteps: ["strength": 1.0], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let hdrCameraDevelopment = AdjustmentParameterDescriptorV25(
+            id: Fields.hdrCameraDevelopment.id,
+            group: Fields.hdrCameraDevelopment.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.hdrCameraDevelopment.protocolSpec,
+            macosModel: Fields.hdrCameraDevelopment.macosModel,
+            iosModel: Fields.hdrCameraDevelopment.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: nil, min: nil, max: nil, defaultValue: .object, step: nil, subSteps: ["temperature": 10.0, "tint": 1.0], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: nil, min: nil, max: nil, defaultValue: .object, step: nil, subSteps: ["temperature": 10.0, "tint": 1.0], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslHueRed = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslHueRed.id,
+            group: Fields.colorHslHueRed.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslHueRed.protocolSpec,
+            macosModel: Fields.colorHslHueRed.macosModel,
+            iosModel: Fields.colorHslHueRed.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslHueOrange = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslHueOrange.id,
+            group: Fields.colorHslHueOrange.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslHueOrange.protocolSpec,
+            macosModel: Fields.colorHslHueOrange.macosModel,
+            iosModel: Fields.colorHslHueOrange.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslHueYellow = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslHueYellow.id,
+            group: Fields.colorHslHueYellow.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslHueYellow.protocolSpec,
+            macosModel: Fields.colorHslHueYellow.macosModel,
+            iosModel: Fields.colorHslHueYellow.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslHueGreen = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslHueGreen.id,
+            group: Fields.colorHslHueGreen.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslHueGreen.protocolSpec,
+            macosModel: Fields.colorHslHueGreen.macosModel,
+            iosModel: Fields.colorHslHueGreen.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslHueAqua = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslHueAqua.id,
+            group: Fields.colorHslHueAqua.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslHueAqua.protocolSpec,
+            macosModel: Fields.colorHslHueAqua.macosModel,
+            iosModel: Fields.colorHslHueAqua.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslHueBlue = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslHueBlue.id,
+            group: Fields.colorHslHueBlue.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslHueBlue.protocolSpec,
+            macosModel: Fields.colorHslHueBlue.macosModel,
+            iosModel: Fields.colorHslHueBlue.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslHuePurple = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslHuePurple.id,
+            group: Fields.colorHslHuePurple.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslHuePurple.protocolSpec,
+            macosModel: Fields.colorHslHuePurple.macosModel,
+            iosModel: Fields.colorHslHuePurple.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslHueMagenta = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslHueMagenta.id,
+            group: Fields.colorHslHueMagenta.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslHueMagenta.protocolSpec,
+            macosModel: Fields.colorHslHueMagenta.macosModel,
+            iosModel: Fields.colorHslHueMagenta.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslSaturationRed = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslSaturationRed.id,
+            group: Fields.colorHslSaturationRed.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslSaturationRed.protocolSpec,
+            macosModel: Fields.colorHslSaturationRed.macosModel,
+            iosModel: Fields.colorHslSaturationRed.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslSaturationOrange = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslSaturationOrange.id,
+            group: Fields.colorHslSaturationOrange.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslSaturationOrange.protocolSpec,
+            macosModel: Fields.colorHslSaturationOrange.macosModel,
+            iosModel: Fields.colorHslSaturationOrange.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslSaturationYellow = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslSaturationYellow.id,
+            group: Fields.colorHslSaturationYellow.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslSaturationYellow.protocolSpec,
+            macosModel: Fields.colorHslSaturationYellow.macosModel,
+            iosModel: Fields.colorHslSaturationYellow.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslSaturationGreen = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslSaturationGreen.id,
+            group: Fields.colorHslSaturationGreen.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslSaturationGreen.protocolSpec,
+            macosModel: Fields.colorHslSaturationGreen.macosModel,
+            iosModel: Fields.colorHslSaturationGreen.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslSaturationAqua = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslSaturationAqua.id,
+            group: Fields.colorHslSaturationAqua.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslSaturationAqua.protocolSpec,
+            macosModel: Fields.colorHslSaturationAqua.macosModel,
+            iosModel: Fields.colorHslSaturationAqua.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslSaturationBlue = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslSaturationBlue.id,
+            group: Fields.colorHslSaturationBlue.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslSaturationBlue.protocolSpec,
+            macosModel: Fields.colorHslSaturationBlue.macosModel,
+            iosModel: Fields.colorHslSaturationBlue.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslSaturationPurple = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslSaturationPurple.id,
+            group: Fields.colorHslSaturationPurple.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslSaturationPurple.protocolSpec,
+            macosModel: Fields.colorHslSaturationPurple.macosModel,
+            iosModel: Fields.colorHslSaturationPurple.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslSaturationMagenta = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslSaturationMagenta.id,
+            group: Fields.colorHslSaturationMagenta.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslSaturationMagenta.protocolSpec,
+            macosModel: Fields.colorHslSaturationMagenta.macosModel,
+            iosModel: Fields.colorHslSaturationMagenta.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslLightnessRed = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslLightnessRed.id,
+            group: Fields.colorHslLightnessRed.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslLightnessRed.protocolSpec,
+            macosModel: Fields.colorHslLightnessRed.macosModel,
+            iosModel: Fields.colorHslLightnessRed.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslLightnessOrange = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslLightnessOrange.id,
+            group: Fields.colorHslLightnessOrange.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslLightnessOrange.protocolSpec,
+            macosModel: Fields.colorHslLightnessOrange.macosModel,
+            iosModel: Fields.colorHslLightnessOrange.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslLightnessYellow = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslLightnessYellow.id,
+            group: Fields.colorHslLightnessYellow.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslLightnessYellow.protocolSpec,
+            macosModel: Fields.colorHslLightnessYellow.macosModel,
+            iosModel: Fields.colorHslLightnessYellow.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslLightnessGreen = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslLightnessGreen.id,
+            group: Fields.colorHslLightnessGreen.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslLightnessGreen.protocolSpec,
+            macosModel: Fields.colorHslLightnessGreen.macosModel,
+            iosModel: Fields.colorHslLightnessGreen.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslLightnessAqua = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslLightnessAqua.id,
+            group: Fields.colorHslLightnessAqua.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslLightnessAqua.protocolSpec,
+            macosModel: Fields.colorHslLightnessAqua.macosModel,
+            iosModel: Fields.colorHslLightnessAqua.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslLightnessBlue = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslLightnessBlue.id,
+            group: Fields.colorHslLightnessBlue.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslLightnessBlue.protocolSpec,
+            macosModel: Fields.colorHslLightnessBlue.macosModel,
+            iosModel: Fields.colorHslLightnessBlue.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslLightnessPurple = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslLightnessPurple.id,
+            group: Fields.colorHslLightnessPurple.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslLightnessPurple.protocolSpec,
+            macosModel: Fields.colorHslLightnessPurple.macosModel,
+            iosModel: Fields.colorHslLightnessPurple.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorHslLightnessMagenta = AdjustmentParameterDescriptorV25(
+            id: Fields.colorHslLightnessMagenta.id,
+            group: Fields.colorHslLightnessMagenta.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorHslLightnessMagenta.protocolSpec,
+            macosModel: Fields.colorHslLightnessMagenta.macosModel,
+            iosModel: Fields.colorHslLightnessMagenta.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorCalibrationShadowTint = AdjustmentParameterDescriptorV25(
+            id: Fields.colorCalibrationShadowTint.id,
+            group: Fields.colorCalibrationShadowTint.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorCalibrationShadowTint.protocolSpec,
+            macosModel: Fields.colorCalibrationShadowTint.macosModel,
+            iosModel: Fields.colorCalibrationShadowTint.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorCalibrationRedHue = AdjustmentParameterDescriptorV25(
+            id: Fields.colorCalibrationRedHue.id,
+            group: Fields.colorCalibrationRedHue.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorCalibrationRedHue.protocolSpec,
+            macosModel: Fields.colorCalibrationRedHue.macosModel,
+            iosModel: Fields.colorCalibrationRedHue.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorCalibrationRedSaturation = AdjustmentParameterDescriptorV25(
+            id: Fields.colorCalibrationRedSaturation.id,
+            group: Fields.colorCalibrationRedSaturation.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorCalibrationRedSaturation.protocolSpec,
+            macosModel: Fields.colorCalibrationRedSaturation.macosModel,
+            iosModel: Fields.colorCalibrationRedSaturation.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorCalibrationGreenHue = AdjustmentParameterDescriptorV25(
+            id: Fields.colorCalibrationGreenHue.id,
+            group: Fields.colorCalibrationGreenHue.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorCalibrationGreenHue.protocolSpec,
+            macosModel: Fields.colorCalibrationGreenHue.macosModel,
+            iosModel: Fields.colorCalibrationGreenHue.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorCalibrationGreenSaturation = AdjustmentParameterDescriptorV25(
+            id: Fields.colorCalibrationGreenSaturation.id,
+            group: Fields.colorCalibrationGreenSaturation.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorCalibrationGreenSaturation.protocolSpec,
+            macosModel: Fields.colorCalibrationGreenSaturation.macosModel,
+            iosModel: Fields.colorCalibrationGreenSaturation.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorCalibrationBlueHue = AdjustmentParameterDescriptorV25(
+            id: Fields.colorCalibrationBlueHue.id,
+            group: Fields.colorCalibrationBlueHue.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorCalibrationBlueHue.protocolSpec,
+            macosModel: Fields.colorCalibrationBlueHue.macosModel,
+            iosModel: Fields.colorCalibrationBlueHue.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorCalibrationBlueSaturation = AdjustmentParameterDescriptorV25(
+            id: Fields.colorCalibrationBlueSaturation.id,
+            group: Fields.colorCalibrationBlueSaturation.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorCalibrationBlueSaturation.protocolSpec,
+            macosModel: Fields.colorCalibrationBlueSaturation.macosModel,
+            iosModel: Fields.colorCalibrationBlueSaturation.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorPointColor = AdjustmentParameterDescriptorV25(
+            id: Fields.colorPointColor.id,
+            group: Fields.colorPointColor.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorPointColor.protocolSpec,
+            macosModel: Fields.colorPointColor.macosModel,
+            iosModel: Fields.colorPointColor.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .object, step: nil, subSteps: ["src_hue": 0.1, "src_saturation": 0.01, "src_luminance": 0.01, "hue_shift": 1.0, "saturation_shift": 1.0, "luminance_shift": 1.0, "variance": 1.0, "range": 1.0, "hue_range": 1.0, "sat_range": 1.0, "lum_range": 1.0], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .object, step: nil, subSteps: ["src_hue": 0.1, "src_saturation": 0.01, "src_luminance": 0.01, "hue_shift": 1.0, "saturation_shift": 1.0, "luminance_shift": 1.0, "variance": 1.0, "range": 1.0, "hue_range": 1.0, "sat_range": 1.0, "lum_range": 1.0], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorSelectiveColor = AdjustmentParameterDescriptorV25(
+            id: Fields.colorSelectiveColor.id,
+            group: Fields.colorSelectiveColor.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorSelectiveColor.protocolSpec,
+            macosModel: Fields.colorSelectiveColor.macosModel,
+            iosModel: Fields.colorSelectiveColor.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .object, step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .object, step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorBwEnabled = AdjustmentParameterDescriptorV25(
+            id: Fields.colorBwEnabled.id,
+            group: Fields.colorBwEnabled.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorBwEnabled.protocolSpec,
+            macosModel: Fields.colorBwEnabled.macosModel,
+            iosModel: Fields.colorBwEnabled.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let colorBwMixer = AdjustmentParameterDescriptorV25(
+            id: Fields.colorBwMixer.id,
+            group: Fields.colorBwMixer.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.colorBwMixer.protocolSpec,
+            macosModel: Fields.colorBwMixer.macosModel,
+            iosModel: Fields.colorBwMixer.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .object, step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .object, step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsVignetteAmount = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsVignetteAmount.id,
+            group: Fields.effectsVignetteAmount.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsVignetteAmount.protocolSpec,
+            macosModel: Fields.effectsVignetteAmount.macosModel,
+            iosModel: Fields.effectsVignetteAmount.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsVignetteMidpoint = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsVignetteMidpoint.id,
+            group: Fields.effectsVignetteMidpoint.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsVignetteMidpoint.protocolSpec,
+            macosModel: Fields.effectsVignetteMidpoint.macosModel,
+            iosModel: Fields.effectsVignetteMidpoint.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: 0.0, max: 100.0, defaultValue: .number(50.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: 0.0, max: 100.0, defaultValue: .number(50.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsVignetteRoundness = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsVignetteRoundness.id,
+            group: Fields.effectsVignetteRoundness.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsVignetteRoundness.protocolSpec,
+            macosModel: Fields.effectsVignetteRoundness.macosModel,
+            iosModel: Fields.effectsVignetteRoundness.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsVignetteFeather = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsVignetteFeather.id,
+            group: Fields.effectsVignetteFeather.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsVignetteFeather.protocolSpec,
+            macosModel: Fields.effectsVignetteFeather.macosModel,
+            iosModel: Fields.effectsVignetteFeather.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: 0.0, max: 100.0, defaultValue: .number(50.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: 0.0, max: 100.0, defaultValue: .number(50.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsVignetteHighlights = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsVignetteHighlights.id,
+            group: Fields.effectsVignetteHighlights.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsVignetteHighlights.protocolSpec,
+            macosModel: Fields.effectsVignetteHighlights.macosModel,
+            iosModel: Fields.effectsVignetteHighlights.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: 0.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: 0.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsGrainAmount = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsGrainAmount.id,
+            group: Fields.effectsGrainAmount.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsGrainAmount.protocolSpec,
+            macosModel: Fields.effectsGrainAmount.macosModel,
+            iosModel: Fields.effectsGrainAmount.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: 0.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: 0.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsClarity = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsClarity.id,
+            group: Fields.effectsClarity.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsClarity.protocolSpec,
+            macosModel: Fields.effectsClarity.macosModel,
+            iosModel: Fields.effectsClarity.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsDehaze = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsDehaze.id,
+            group: Fields.effectsDehaze.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsDehaze.protocolSpec,
+            macosModel: Fields.effectsDehaze.macosModel,
+            iosModel: Fields.effectsDehaze.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsTexture = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsTexture.id,
+            group: Fields.effectsTexture.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsTexture.protocolSpec,
+            macosModel: Fields.effectsTexture.macosModel,
+            iosModel: Fields.effectsTexture.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsGrainSize = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsGrainSize.id,
+            group: Fields.effectsGrainSize.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsGrainSize.protocolSpec,
+            macosModel: Fields.effectsGrainSize.macosModel,
+            iosModel: Fields.effectsGrainSize.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: 0.0, max: 100.0, defaultValue: .number(25.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: 0.0, max: 100.0, defaultValue: .number(25.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsGrainRoughness = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsGrainRoughness.id,
+            group: Fields.effectsGrainRoughness.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsGrainRoughness.protocolSpec,
+            macosModel: Fields.effectsGrainRoughness.macosModel,
+            iosModel: Fields.effectsGrainRoughness.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: 0.0, max: 100.0, defaultValue: .number(50.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: 0.0, max: 100.0, defaultValue: .number(50.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsGrainToneCurve = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsGrainToneCurve.id,
+            group: Fields.effectsGrainToneCurve.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsGrainToneCurve.protocolSpec,
+            macosModel: Fields.effectsGrainToneCurve.macosModel,
+            iosModel: Fields.effectsGrainToneCurve.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .string("legacy"), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .string("legacy"), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsGrainFormatPreset = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsGrainFormatPreset.id,
+            group: Fields.effectsGrainFormatPreset.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsGrainFormatPreset.protocolSpec,
+            macosModel: Fields.effectsGrainFormatPreset.macosModel,
+            iosModel: Fields.effectsGrainFormatPreset.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .string("custom"), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .string("custom"), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsHalationAmount = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsHalationAmount.id,
+            group: Fields.effectsHalationAmount.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsHalationAmount.protocolSpec,
+            macosModel: Fields.effectsHalationAmount.macosModel,
+            iosModel: Fields.effectsHalationAmount.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsHalationThreshold = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsHalationThreshold.id,
+            group: Fields.effectsHalationThreshold.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsHalationThreshold.protocolSpec,
+            macosModel: Fields.effectsHalationThreshold.macosModel,
+            iosModel: Fields.effectsHalationThreshold.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(75.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(75.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsHalationRadius = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsHalationRadius.id,
+            group: Fields.effectsHalationRadius.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsHalationRadius.protocolSpec,
+            macosModel: Fields.effectsHalationRadius.macosModel,
+            iosModel: Fields.effectsHalationRadius.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(35.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(35.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsHalationHue = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsHalationHue.id,
+            group: Fields.effectsHalationHue.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsHalationHue.protocolSpec,
+            macosModel: Fields.effectsHalationHue.macosModel,
+            iosModel: Fields.effectsHalationHue.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsBloomAmount = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsBloomAmount.id,
+            group: Fields.effectsBloomAmount.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsBloomAmount.protocolSpec,
+            macosModel: Fields.effectsBloomAmount.macosModel,
+            iosModel: Fields.effectsBloomAmount.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsBloomThreshold = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsBloomThreshold.id,
+            group: Fields.effectsBloomThreshold.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsBloomThreshold.protocolSpec,
+            macosModel: Fields.effectsBloomThreshold.macosModel,
+            iosModel: Fields.effectsBloomThreshold.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(70.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(70.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let effectsBloomRadius = AdjustmentParameterDescriptorV25(
+            id: Fields.effectsBloomRadius.id,
+            group: Fields.effectsBloomRadius.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.effectsBloomRadius.protocolSpec,
+            macosModel: Fields.effectsBloomRadius.macosModel,
+            iosModel: Fields.effectsBloomRadius.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(40.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(40.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let detailSharpening = AdjustmentParameterDescriptorV25(
+            id: Fields.detailSharpening.id,
+            group: Fields.detailSharpening.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.detailSharpening.protocolSpec,
+            macosModel: Fields.detailSharpening.macosModel,
+            iosModel: Fields.detailSharpening.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: 0.0, max: 200.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: 0.0, max: 200.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let detailSharpeningLuminanceV2 = AdjustmentParameterDescriptorV25(
+            id: Fields.detailSharpeningLuminanceV2.id,
+            group: Fields.detailSharpeningLuminanceV2.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.detailSharpeningLuminanceV2.protocolSpec,
+            macosModel: Fields.detailSharpeningLuminanceV2.macosModel,
+            iosModel: Fields.detailSharpeningLuminanceV2.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let detailSharpeningRadius = AdjustmentParameterDescriptorV25(
+            id: Fields.detailSharpeningRadius.id,
+            group: Fields.detailSharpeningRadius.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.detailSharpeningRadius.protocolSpec,
+            macosModel: Fields.detailSharpeningRadius.macosModel,
+            iosModel: Fields.detailSharpeningRadius.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "px", min: 0.5, max: 3.0, defaultValue: .number(1.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "px", min: 0.5, max: 3.0, defaultValue: .number(1.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let detailSharpeningDetail = AdjustmentParameterDescriptorV25(
+            id: Fields.detailSharpeningDetail.id,
+            group: Fields.detailSharpeningDetail.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.detailSharpeningDetail.protocolSpec,
+            macosModel: Fields.detailSharpeningDetail.macosModel,
+            iosModel: Fields.detailSharpeningDetail.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(25.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(25.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let detailSharpeningMasking = AdjustmentParameterDescriptorV25(
+            id: Fields.detailSharpeningMasking.id,
+            group: Fields.detailSharpeningMasking.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.detailSharpeningMasking.protocolSpec,
+            macosModel: Fields.detailSharpeningMasking.macosModel,
+            iosModel: Fields.detailSharpeningMasking.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let detailDenoiseRawLevel = AdjustmentParameterDescriptorV25(
+            id: Fields.detailDenoiseRawLevel.id,
+            group: Fields.detailDenoiseRawLevel.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.detailDenoiseRawLevel.protocolSpec,
+            macosModel: Fields.detailDenoiseRawLevel.macosModel,
+            iosModel: Fields.detailDenoiseRawLevel.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "", min: 0.0, max: 2.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: false, modes: [], unit: nil, min: nil, max: nil, defaultValue: .none, step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let detailDenoisePostRgb = AdjustmentParameterDescriptorV25(
+            id: Fields.detailDenoisePostRgb.id,
+            group: Fields.detailDenoisePostRgb.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.detailDenoisePostRgb.protocolSpec,
+            macosModel: Fields.detailDenoisePostRgb.macosModel,
+            iosModel: Fields.detailDenoisePostRgb.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let detailDenoiseChromaMode = AdjustmentParameterDescriptorV25(
+            id: Fields.detailDenoiseChromaMode.id,
+            group: Fields.detailDenoiseChromaMode.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.detailDenoiseChromaMode.protocolSpec,
+            macosModel: Fields.detailDenoiseChromaMode.macosModel,
+            iosModel: Fields.detailDenoiseChromaMode.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: false, modes: [], unit: nil, min: nil, max: nil, defaultValue: .none, step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: false, modes: [], unit: nil, min: nil, max: nil, defaultValue: .none, step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let detailDenoiseWavelet = AdjustmentParameterDescriptorV25(
+            id: Fields.detailDenoiseWavelet.id,
+            group: Fields.detailDenoiseWavelet.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.detailDenoiseWavelet.protocolSpec,
+            macosModel: Fields.detailDenoiseWavelet.macosModel,
+            iosModel: Fields.detailDenoiseWavelet.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "", min: 0.0, max: 100.0, defaultValue: .object, step: nil, subSteps: ["luma": 0.1, "chroma": 0.1, "coarse": 0.1], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "", min: 0.0, max: 100.0, defaultValue: .object, step: nil, subSteps: ["luma": 1.0, "chroma": 1.0, "coarse": 1.0], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryCropX = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryCropX.id,
+            group: Fields.geometryCropX.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryCropX.protocolSpec,
+            macosModel: Fields.geometryCropX.macosModel,
+            iosModel: Fields.geometryCropX.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(0.0), step: 0.01, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(0.0), step: 0.01, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryCropY = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryCropY.id,
+            group: Fields.geometryCropY.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryCropY.protocolSpec,
+            macosModel: Fields.geometryCropY.macosModel,
+            iosModel: Fields.geometryCropY.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(0.0), step: 0.01, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(0.0), step: 0.01, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryCropWidth = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryCropWidth.id,
+            group: Fields.geometryCropWidth.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryCropWidth.protocolSpec,
+            macosModel: Fields.geometryCropWidth.macosModel,
+            iosModel: Fields.geometryCropWidth.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: 0.1, max: 100.0, defaultValue: .number(100.0), step: 0.01, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: 0.1, max: 100.0, defaultValue: .number(100.0), step: 0.01, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryCropHeight = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryCropHeight.id,
+            group: Fields.geometryCropHeight.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryCropHeight.protocolSpec,
+            macosModel: Fields.geometryCropHeight.macosModel,
+            iosModel: Fields.geometryCropHeight.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: 0.1, max: 100.0, defaultValue: .number(100.0), step: 0.01, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "%", min: 0.1, max: 100.0, defaultValue: .number(100.0), step: 0.01, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryQuarterTurns = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryQuarterTurns.id,
+            group: Fields.geometryQuarterTurns.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryQuarterTurns.protocolSpec,
+            macosModel: Fields.geometryQuarterTurns.macosModel,
+            iosModel: Fields.geometryQuarterTurns.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: 0.0, max: 3.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: 0.0, max: 3.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryFlipHorizontal = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryFlipHorizontal.id,
+            group: Fields.geometryFlipHorizontal.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryFlipHorizontal.protocolSpec,
+            macosModel: Fields.geometryFlipHorizontal.macosModel,
+            iosModel: Fields.geometryFlipHorizontal.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryFlipVertical = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryFlipVertical.id,
+            group: Fields.geometryFlipVertical.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryFlipVertical.protocolSpec,
+            macosModel: Fields.geometryFlipVertical.macosModel,
+            iosModel: Fields.geometryFlipVertical.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryStraightenDegrees = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryStraightenDegrees.id,
+            group: Fields.geometryStraightenDegrees.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryStraightenDegrees.protocolSpec,
+            macosModel: Fields.geometryStraightenDegrees.macosModel,
+            iosModel: Fields.geometryStraightenDegrees.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "°", min: -45.0, max: 45.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "°", min: -45.0, max: 45.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryPerspectiveHorizontal = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryPerspectiveHorizontal.id,
+            group: Fields.geometryPerspectiveHorizontal.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryPerspectiveHorizontal.protocolSpec,
+            macosModel: Fields.geometryPerspectiveHorizontal.macosModel,
+            iosModel: Fields.geometryPerspectiveHorizontal.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryPerspectiveVertical = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryPerspectiveVertical.id,
+            group: Fields.geometryPerspectiveVertical.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryPerspectiveVertical.protocolSpec,
+            macosModel: Fields.geometryPerspectiveVertical.macosModel,
+            iosModel: Fields.geometryPerspectiveVertical.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 0.1, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: "", min: -100.0, max: 100.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryLensDistortion = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryLensDistortion.id,
+            group: Fields.geometryLensDistortion.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryLensDistortion.protocolSpec,
+            macosModel: Fields.geometryLensDistortion.macosModel,
+            iosModel: Fields.geometryLensDistortion.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryLensTca = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryLensTca.id,
+            group: Fields.geometryLensTca.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryLensTca.protocolSpec,
+            macosModel: Fields.geometryLensTca.macosModel,
+            iosModel: Fields.geometryLensTca.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryLensVignetting = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryLensVignetting.id,
+            group: Fields.geometryLensVignetting.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryLensVignetting.protocolSpec,
+            macosModel: Fields.geometryLensVignetting.macosModel,
+            iosModel: Fields.geometryLensVignetting.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryLensAutoCrop = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryLensAutoCrop.id,
+            group: Fields.geometryLensAutoCrop.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryLensAutoCrop.protocolSpec,
+            macosModel: Fields.geometryLensAutoCrop.macosModel,
+            iosModel: Fields.geometryLensAutoCrop.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(true), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr", "hdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(true), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryLensProfileId = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryLensProfileId.id,
+            group: Fields.geometryLensProfileId.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryLensProfileId.protocolSpec,
+            macosModel: Fields.geometryLensProfileId.macosModel,
+            iosModel: Fields.geometryLensProfileId.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .none, step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .none, step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryLensDefringePurpleAmount = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryLensDefringePurpleAmount.id,
+            group: Fields.geometryLensDefringePurpleAmount.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryLensDefringePurpleAmount.protocolSpec,
+            macosModel: Fields.geometryLensDefringePurpleAmount.macosModel,
+            iosModel: Fields.geometryLensDefringePurpleAmount.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: 0.0, max: 20.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: 0.0, max: 20.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryLensDefringePurpleHue = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryLensDefringePurpleHue.id,
+            group: Fields.geometryLensDefringePurpleHue.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryLensDefringePurpleHue.protocolSpec,
+            macosModel: Fields.geometryLensDefringePurpleHue.macosModel,
+            iosModel: Fields.geometryLensDefringePurpleHue.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: 0.0, max: 100.0, defaultValue: .number(50.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: 0.0, max: 100.0, defaultValue: .number(50.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryLensDefringeGreenAmount = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryLensDefringeGreenAmount.id,
+            group: Fields.geometryLensDefringeGreenAmount.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryLensDefringeGreenAmount.protocolSpec,
+            macosModel: Fields.geometryLensDefringeGreenAmount.macosModel,
+            iosModel: Fields.geometryLensDefringeGreenAmount.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: 0.0, max: 20.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: 0.0, max: 20.0, defaultValue: .number(0.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let geometryLensDefringeGreenHue = AdjustmentParameterDescriptorV25(
+            id: Fields.geometryLensDefringeGreenHue.id,
+            group: Fields.geometryLensDefringeGreenHue.group,
+            readonly: false,
+            transferable: true,
+            protocolSpec: Fields.geometryLensDefringeGreenHue.protocolSpec,
+            macosModel: Fields.geometryLensDefringeGreenHue.macosModel,
+            iosModel: Fields.geometryLensDefringeGreenHue.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: 0.0, max: 100.0, defaultValue: .number(50.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: 0.0, max: 100.0, defaultValue: .number(50.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let localAiDenoiseEnabled = AdjustmentParameterDescriptorV25(
+            id: Fields.localAiDenoiseEnabled.id,
+            group: Fields.localAiDenoiseEnabled.group,
+            readonly: false,
+            transferable: false,
+            protocolSpec: Fields.localAiDenoiseEnabled.protocolSpec,
+            macosModel: Fields.localAiDenoiseEnabled.macosModel,
+            iosModel: Fields.localAiDenoiseEnabled.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: false, modes: [], unit: nil, min: nil, max: nil, defaultValue: .none, step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let localAiDenoiseStrength = AdjustmentParameterDescriptorV25(
+            id: Fields.localAiDenoiseStrength.id,
+            group: Fields.localAiDenoiseStrength.group,
+            readonly: false,
+            transferable: false,
+            protocolSpec: Fields.localAiDenoiseStrength.protocolSpec,
+            macosModel: Fields.localAiDenoiseStrength.macosModel,
+            iosModel: Fields.localAiDenoiseStrength.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: "%", min: 0.0, max: 100.0, defaultValue: .number(100.0), step: 1.0, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: false, modes: [], unit: nil, min: nil, max: nil, defaultValue: .none, step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+        public static let localHdrCameraAiEnabled = AdjustmentParameterDescriptorV25(
+            id: Fields.localHdrCameraAiEnabled.id,
+            group: Fields.localHdrCameraAiEnabled.group,
+            readonly: false,
+            transferable: false,
+            protocolSpec: Fields.localHdrCameraAiEnabled.protocolSpec,
+            macosModel: Fields.localHdrCameraAiEnabled.macosModel,
+            iosModel: Fields.localHdrCameraAiEnabled.iosModel,
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["hdr"], unit: nil, min: nil, max: nil, defaultValue: .boolean(false), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: false, modes: [], unit: nil, min: nil, max: nil, defaultValue: .none, step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+        )
+    }
+
     public static let allFields: [AdjustmentFieldDefinition] = [
         Fields.looksReference, Fields.looksStrength, Fields.looksOpticalDiffusion, Fields.looksFilmEmulsion, Fields.lightExposure, Fields.lightExposureMode, Fields.lightContrast, Fields.lightHighlights, Fields.lightShadows, Fields.lightSCurve, Fields.lightCurve, Fields.lightCurveApplyToLuminosity, Fields.lightCurveParametric, Fields.toneBlackPoint, Fields.toneWhitePoint, Fields.colorVibrance, Fields.colorGradingShadows, Fields.colorGradingMidtones, Fields.colorGradingHighlights, Fields.colorGradingGlobal, Fields.colorGradingBlending, Fields.colorGradingBalance, Fields.colorWhiteBalanceMode, Fields.colorWhiteBalanceTemperatureKelvin, Fields.colorWhiteBalanceTint, Fields.colorSaturation, Fields.hdrRelativeTemperature, Fields.hdrRelativeTint, Fields.hdrPeakLimitEv, Fields.hdrSdrExposureEv, Fields.hdrSdrContrast, Fields.hdrSdrSaturation, Fields.hdrLook, Fields.hdrCameraDevelopment, Fields.colorHslHueRed, Fields.colorHslHueOrange, Fields.colorHslHueYellow, Fields.colorHslHueGreen, Fields.colorHslHueAqua, Fields.colorHslHueBlue, Fields.colorHslHuePurple, Fields.colorHslHueMagenta, Fields.colorHslSaturationRed, Fields.colorHslSaturationOrange, Fields.colorHslSaturationYellow, Fields.colorHslSaturationGreen, Fields.colorHslSaturationAqua, Fields.colorHslSaturationBlue, Fields.colorHslSaturationPurple, Fields.colorHslSaturationMagenta, Fields.colorHslLightnessRed, Fields.colorHslLightnessOrange, Fields.colorHslLightnessYellow, Fields.colorHslLightnessGreen, Fields.colorHslLightnessAqua, Fields.colorHslLightnessBlue, Fields.colorHslLightnessPurple, Fields.colorHslLightnessMagenta, Fields.colorCalibrationShadowTint, Fields.colorCalibrationRedHue, Fields.colorCalibrationRedSaturation, Fields.colorCalibrationGreenHue, Fields.colorCalibrationGreenSaturation, Fields.colorCalibrationBlueHue, Fields.colorCalibrationBlueSaturation, Fields.colorPointColor, Fields.colorSelectiveColor, Fields.colorBwEnabled, Fields.colorBwMixer, Fields.effectsVignetteAmount, Fields.effectsVignetteMidpoint, Fields.effectsVignetteRoundness, Fields.effectsVignetteFeather, Fields.effectsVignetteHighlights, Fields.effectsGrainAmount, Fields.effectsClarity, Fields.effectsDehaze, Fields.effectsTexture, Fields.effectsGrainSize, Fields.effectsGrainRoughness, Fields.effectsGrainToneCurve, Fields.effectsGrainFormatPreset, Fields.effectsHalationAmount, Fields.effectsHalationThreshold, Fields.effectsHalationRadius, Fields.effectsHalationHue, Fields.effectsBloomAmount, Fields.effectsBloomThreshold, Fields.effectsBloomRadius, Fields.detailSharpening, Fields.detailSharpeningLuminanceV2, Fields.detailSharpeningRadius, Fields.detailSharpeningDetail, Fields.detailSharpeningMasking, Fields.detailDenoiseRawLevel, Fields.detailDenoisePostRgb, Fields.detailDenoiseChromaMode, Fields.detailDenoiseWavelet, Fields.geometryCropX, Fields.geometryCropY, Fields.geometryCropWidth, Fields.geometryCropHeight, Fields.geometryQuarterTurns, Fields.geometryFlipHorizontal, Fields.geometryFlipVertical, Fields.geometryStraightenDegrees, Fields.geometryPerspectiveHorizontal, Fields.geometryPerspectiveVertical, Fields.geometryLensDistortion, Fields.geometryLensTca, Fields.geometryLensVignetting, Fields.geometryLensAutoCrop, Fields.geometryLensProfileId, Fields.geometryLensDefringePurpleAmount, Fields.geometryLensDefringePurpleHue, Fields.geometryLensDefringeGreenAmount, Fields.geometryLensDefringeGreenHue, Fields.localAiDenoiseEnabled, Fields.localAiDenoiseStrength, Fields.localHdrCameraAiEnabled
     ]
+    public static let v25Parameters: [AdjustmentParameterDescriptorV25] = [
+        V25Parameters.looksReference, V25Parameters.looksStrength, V25Parameters.looksOpticalDiffusion, V25Parameters.looksFilmEmulsion, V25Parameters.lightExposure, V25Parameters.lightExposureMode, V25Parameters.lightContrast, V25Parameters.lightHighlights, V25Parameters.lightShadows, V25Parameters.lightSCurve, V25Parameters.lightCurve, V25Parameters.lightCurveApplyToLuminosity, V25Parameters.lightCurveParametric, V25Parameters.toneBlackPoint, V25Parameters.toneWhitePoint, V25Parameters.colorVibrance, V25Parameters.colorGradingShadows, V25Parameters.colorGradingMidtones, V25Parameters.colorGradingHighlights, V25Parameters.colorGradingGlobal, V25Parameters.colorGradingBlending, V25Parameters.colorGradingBalance, V25Parameters.colorWhiteBalanceMode, V25Parameters.colorWhiteBalanceTemperatureKelvin, V25Parameters.colorWhiteBalanceTint, V25Parameters.colorSaturation, V25Parameters.hdrRelativeTemperature, V25Parameters.hdrRelativeTint, V25Parameters.hdrPeakLimitEv, V25Parameters.hdrSdrExposureEv, V25Parameters.hdrSdrContrast, V25Parameters.hdrSdrSaturation, V25Parameters.hdrLook, V25Parameters.hdrCameraDevelopment, V25Parameters.colorHslHueRed, V25Parameters.colorHslHueOrange, V25Parameters.colorHslHueYellow, V25Parameters.colorHslHueGreen, V25Parameters.colorHslHueAqua, V25Parameters.colorHslHueBlue, V25Parameters.colorHslHuePurple, V25Parameters.colorHslHueMagenta, V25Parameters.colorHslSaturationRed, V25Parameters.colorHslSaturationOrange, V25Parameters.colorHslSaturationYellow, V25Parameters.colorHslSaturationGreen, V25Parameters.colorHslSaturationAqua, V25Parameters.colorHslSaturationBlue, V25Parameters.colorHslSaturationPurple, V25Parameters.colorHslSaturationMagenta, V25Parameters.colorHslLightnessRed, V25Parameters.colorHslLightnessOrange, V25Parameters.colorHslLightnessYellow, V25Parameters.colorHslLightnessGreen, V25Parameters.colorHslLightnessAqua, V25Parameters.colorHslLightnessBlue, V25Parameters.colorHslLightnessPurple, V25Parameters.colorHslLightnessMagenta, V25Parameters.colorCalibrationShadowTint, V25Parameters.colorCalibrationRedHue, V25Parameters.colorCalibrationRedSaturation, V25Parameters.colorCalibrationGreenHue, V25Parameters.colorCalibrationGreenSaturation, V25Parameters.colorCalibrationBlueHue, V25Parameters.colorCalibrationBlueSaturation, V25Parameters.colorPointColor, V25Parameters.colorSelectiveColor, V25Parameters.colorBwEnabled, V25Parameters.colorBwMixer, V25Parameters.effectsVignetteAmount, V25Parameters.effectsVignetteMidpoint, V25Parameters.effectsVignetteRoundness, V25Parameters.effectsVignetteFeather, V25Parameters.effectsVignetteHighlights, V25Parameters.effectsGrainAmount, V25Parameters.effectsClarity, V25Parameters.effectsDehaze, V25Parameters.effectsTexture, V25Parameters.effectsGrainSize, V25Parameters.effectsGrainRoughness, V25Parameters.effectsGrainToneCurve, V25Parameters.effectsGrainFormatPreset, V25Parameters.effectsHalationAmount, V25Parameters.effectsHalationThreshold, V25Parameters.effectsHalationRadius, V25Parameters.effectsHalationHue, V25Parameters.effectsBloomAmount, V25Parameters.effectsBloomThreshold, V25Parameters.effectsBloomRadius, V25Parameters.detailSharpening, V25Parameters.detailSharpeningLuminanceV2, V25Parameters.detailSharpeningRadius, V25Parameters.detailSharpeningDetail, V25Parameters.detailSharpeningMasking, V25Parameters.detailDenoiseRawLevel, V25Parameters.detailDenoisePostRgb, V25Parameters.detailDenoiseChromaMode, V25Parameters.detailDenoiseWavelet, V25Parameters.geometryCropX, V25Parameters.geometryCropY, V25Parameters.geometryCropWidth, V25Parameters.geometryCropHeight, V25Parameters.geometryQuarterTurns, V25Parameters.geometryFlipHorizontal, V25Parameters.geometryFlipVertical, V25Parameters.geometryStraightenDegrees, V25Parameters.geometryPerspectiveHorizontal, V25Parameters.geometryPerspectiveVertical, V25Parameters.geometryLensDistortion, V25Parameters.geometryLensTca, V25Parameters.geometryLensVignetting, V25Parameters.geometryLensAutoCrop, V25Parameters.geometryLensProfileId, V25Parameters.geometryLensDefringePurpleAmount, V25Parameters.geometryLensDefringePurpleHue, V25Parameters.geometryLensDefringeGreenAmount, V25Parameters.geometryLensDefringeGreenHue, V25Parameters.localAiDenoiseEnabled, V25Parameters.localAiDenoiseStrength, V25Parameters.localHdrCameraAiEnabled
+    ]
+    public static let v25ParametersById: [String: AdjustmentParameterDescriptorV25] = Dictionary(uniqueKeysWithValues: v25Parameters.map { ($0.id, $0) })
     public static let transferFieldIds: [String] = ["looks.reference", "looks.strength", "looks.optical_diffusion", "looks.film_emulsion", "light.exposure", "light.exposure_mode", "light.contrast", "light.highlights", "light.shadows", "light.s_curve", "light.curve", "light.curve.apply_to_luminosity", "light.curve.parametric", "tone.black_point", "tone.white_point", "color.vibrance", "color.grading.shadows", "color.grading.midtones", "color.grading.highlights", "color.grading.global", "color.grading.blending", "color.grading.balance", "color.white_balance.mode", "color.white_balance.temperature_kelvin", "color.white_balance.tint", "color.saturation", "hdr.relative_temperature", "hdr.relative_tint", "hdr.peak_limit_ev", "hdr.sdr_exposure_ev", "hdr.sdr_contrast", "hdr.sdr_saturation", "hdr.look", "hdr.camera_development", "color.hsl.hue.red", "color.hsl.hue.orange", "color.hsl.hue.yellow", "color.hsl.hue.green", "color.hsl.hue.aqua", "color.hsl.hue.blue", "color.hsl.hue.purple", "color.hsl.hue.magenta", "color.hsl.saturation.red", "color.hsl.saturation.orange", "color.hsl.saturation.yellow", "color.hsl.saturation.green", "color.hsl.saturation.aqua", "color.hsl.saturation.blue", "color.hsl.saturation.purple", "color.hsl.saturation.magenta", "color.hsl.lightness.red", "color.hsl.lightness.orange", "color.hsl.lightness.yellow", "color.hsl.lightness.green", "color.hsl.lightness.aqua", "color.hsl.lightness.blue", "color.hsl.lightness.purple", "color.hsl.lightness.magenta", "color.calibration.shadow_tint", "color.calibration.red_hue", "color.calibration.red_saturation", "color.calibration.green_hue", "color.calibration.green_saturation", "color.calibration.blue_hue", "color.calibration.blue_saturation", "color.point_color", "color.selective_color", "color.bw.enabled", "color.bw.mixer", "effects.vignette.amount", "effects.vignette.midpoint", "effects.vignette.roundness", "effects.vignette.feather", "effects.vignette.highlights", "effects.grain.amount", "effects.clarity", "effects.dehaze", "effects.texture", "effects.grain.size", "effects.grain.roughness", "effects.grain.tone_curve", "effects.grain.format_preset", "effects.halation.amount", "effects.halation.threshold", "effects.halation.radius", "effects.halation.hue", "effects.bloom.amount", "effects.bloom.threshold", "effects.bloom.radius", "detail.sharpening", "detail.sharpening.luminance_v2", "detail.sharpening.radius", "detail.sharpening.detail", "detail.sharpening.masking", "detail.denoise.raw_level", "detail.denoise.post_rgb", "detail.denoise.chroma_mode", "detail.denoise.wavelet", "geometry.crop.x", "geometry.crop.y", "geometry.crop.width", "geometry.crop.height", "geometry.quarter_turns", "geometry.flip_horizontal", "geometry.flip_vertical", "geometry.straighten_degrees", "geometry.perspective.horizontal", "geometry.perspective.vertical", "geometry.lens.distortion", "geometry.lens.tca", "geometry.lens.vignetting", "geometry.lens.auto_crop", "geometry.lens.profile_id", "geometry.lens.defringe_purple_amount", "geometry.lens.defringe_purple_hue", "geometry.lens.defringe_green_amount", "geometry.lens.defringe_green_hue"]
     public static let localOnlyFieldIds: [String] = ["local.ai_denoise_enabled", "local.ai_denoise_strength", "local.hdr_camera_ai_enabled"]
     public static let byId: [String: AdjustmentFieldDefinition] = Dictionary(uniqueKeysWithValues: allFields.map { ($0.id, $0) })
+
+    public static let v25Capabilities = AdjustmentAgentCapabilitiesV25(
+        recipeSchemaVersion: 25,
+        ipcProtocolVersion: 1,
+        totalParameters: 120,
+        transferableParameters: 117,
+        localOnlyParameters: 3,
+        groups: ["looks", "light", "color", "detail", "effects", "geometry"],
+        supportedModes: ["sdr", "hdr"],
+        provenanceSources: ["user", "agent_mcp", "agent_cli", "agent_assistant"],
+        parameters: v25Parameters,
+        byId: v25ParametersById
+    )
 
     public static func forId(_ id: String) -> AdjustmentFieldDefinition? { byId[id] }
 }

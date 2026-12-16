@@ -113,6 +113,28 @@ struct StoreMigrationSummary {
     int migratedRetiredPresetCount = 0;
 };
 
+struct EditProvenance {
+    std::string sourceKind = "user"; // "user" | "agent_mcp" | "agent_cli" | "agent_assistant"
+    std::string sourceNote;          // UTF-8 <= 512 codepoints, no NUL
+    int64_t sourceTimestampMs = 0;   // >= 0
+};
+
+struct AutoSnapshotOptions {
+    bool enabled = false;
+    std::string sessionId;      // nonempty -> 1 baseline snapshot per (sessionId, rendition, lookupKey)
+    std::string snapshotName;   // optional override; default "Before agent edit"
+    std::string rendition;      // optional "sdr"|"hdr"; empty -> infer from pre-edit state or "sdr"
+    bool isIos = false;
+    int64_t createdAtMs = 0;
+    std::string* outSnapshotId = nullptr;
+};
+
+bool isValidEditSourceKind(const std::string& sourceKind);
+size_t countUtf8Codepoints(const std::string& s);
+EditProvenance parseAndValidateEditProvenance(
+    const Json& obj,
+    const EditProvenance& defaults = {});
+
 struct EditRecordEntry {
     std::string photoKey;
     std::string platformKind;
@@ -123,6 +145,9 @@ struct EditRecordEntry {
     bool isUnusable = false;
     bool deletedTombstone = false;
     int64_t updatedAtMs = 0;
+    std::string sourceKind = "user";
+    std::string sourceNote;
+    int64_t sourceTimestampMs = 0;
 };
 
 struct PresetCallbacks {
@@ -178,6 +203,10 @@ public:
     bool getEditSnapshotJson(const std::string& snapshotId, std::string& outSnapshotJson);
     std::string renameEditSnapshotJson(const std::string& snapshotId, const std::string& newName, const PresetCallbacks& callbacks = {});
     bool deleteEditSnapshot(const std::string& snapshotId);
+    std::string ensurePreAgentAutoSnapshot(
+        const std::string& photoKey,
+        const AutoSnapshotOptions& options,
+        const PresetCallbacks& callbacks = {});
 
     // O(1) Presets API (direct SQLite WAL)
     std::string upsertPresetJson(const std::string& presetJson, const PresetCallbacks& callbacks = {});
@@ -211,6 +240,9 @@ public:
         std::optional<std::string> existingRecordJson;
         std::optional<std::string> existingMigrationJson;
         bool hasMigrationMap = false;
+        std::string existingSourceKind = "user";
+        std::string existingSourceNote;
+        int64_t existingSourceTimestampMs = 0;
     };
     struct EditSyncBridgeUpdate {
         std::string canonicalStateJson;
@@ -220,11 +252,13 @@ public:
         bool clearMigration = false;
         std::optional<std::string> updatedMigrationJson;
         int64_t updatedAtMs = 0;
+        std::optional<EditProvenance> provenance;
     };
     void syncEditWithJsonBridge(
         bool isWindows,
         const std::string& photoKey,
-        const std::function<EditSyncBridgeUpdate(const EditSyncBridgeContext&)>& mutator);
+        const std::function<EditSyncBridgeUpdate(const EditSyncBridgeContext&)>& mutator,
+        const AutoSnapshotOptions& autoSnapshot = {});
 
 private:
     EditStoreSqlite(std::filesystem::path dataDir, StorePlatform platform);
@@ -265,6 +299,14 @@ private:
     void reconcileExternalPresetsJsonLocked();
     uint64_t bumpNotifySeqInTxLocked(sqlite3* db);
     void writeNotifyFileLocked(const std::filesystem::path& notifyPath, uint64_t seq);
+
+    std::string ensureAutoSnapshotInTxLocked(
+        const std::string& photoKey,
+        const std::string& lookupKey,
+        const std::optional<std::string>& preEditRecordJson,
+        const AutoSnapshotOptions& options,
+        bool& outCreated,
+        const PresetCallbacks& callbacks = {});
 
     static std::string makeLookupKey(const std::string& photoKey, StorePlatform platform, bool forceIgnoreCase = false);
 };

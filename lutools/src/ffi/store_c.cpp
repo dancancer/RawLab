@@ -194,6 +194,9 @@ extern "C" sony2fuji_status sony2fuji_edits_get(
             {"is_unusable", entry.isUnusable},
             {"deleted_tombstone", entry.deletedTombstone},
             {"updated_at_ms", entry.updatedAtMs},
+            {"source_kind", entry.sourceKind},
+            {"source_note", entry.sourceNote},
+            {"source_timestamp_ms", entry.sourceTimestampMs},
         };
         return assignBlob(dumpCompactJson(j), out_blob);
     });

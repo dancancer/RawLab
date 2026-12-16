@@ -1,0 +1,129 @@
+# RawLab Local Agent IPC v1 & Natural-Language Darkroom (#784) Contract
+
+- Status: Locked (`v0.18.0` / Track A `W0-4`)
+- Machine fixtures:
+  - [`Shared/fixtures/agent-ipc-v1.json`](../../Shared/fixtures/agent-ipc-v1.json)
+  - [`Shared/fixtures/agent-darkroom-replay-v1.json`](../../Shared/fixtures/agent-darkroom-replay-v1.json)
+- Single-source parameter spec:
+  - [`Shared/specs/adjustment-fields-v1.json`](../../Shared/specs/adjustment-fields-v1.json)
+  - [`tools/mcp/src/rawlab_mcp/agent_spec_v25.json`](../../tools/mcp/src/rawlab_mcp/agent_spec_v25.json)
+
+## 1. Execution Modes
+
+| Mode | Path | UI Interaction | Provenance `source_kind` | Auto-Snapshot Policy |
+| :--- | :--- | :--- | :--- | :--- |
+| `batch` | CLI / `rawlab-mcp` direct SQLite WAL (`edits.db` + `.edits.notify`) | None (background; GUI hot-reloads via `.edits.notify` epoch fence) | `agent_mcp` \| `agent_cli` | 1 pre-apply snapshot before each mutating apply (`"Before agent edit"`) |
+| `window_takeover` | Live desktop window JSON-RPC 2.0 over UDS (macOS) / Named Pipe (Windows) | Explicit first-takeover confirmation sheet, then locked edit sliders + retained view/scope/stop controls | `agent_assistant` (or authenticated `agent_cli` / `agent_mcp` takeover) | Exactly 1 pre-session baseline snapshot on the first mutating `apply_edits` in the session (`snapshot_session_id`) |
+
+Manual desktop edits write `source_kind = "user"`, `source_note = ""`, and do not trigger agent auto-snapshots.
+
+## 2. Transport, Discovery & Liveness
+
+All local IPC traffic uses **newline-delimited UTF-8 JSON-RPC 2.0** messages (`max_frame_bytes = 16777216`, localhost-only IPC; no TCP socket is opened).
+
+### 2.1 Discovery Directory & Permissions
+
+- **macOS**:
+  - Default directory: `~/Library/Application Support/RawLab/Agent/` (overridable via `RAWLAB_AGENT_IPC_DIR` for isolated testing).
+  - Directory mode: `0700`.
+  - Socket path: `rawlab-agent-v1-<pid>-<window_id>.sock` (`0600`).
+  - Per-window discovery file: `window-<window_id>.json` (`0600`).
+  - Foreground window pointer: `active.json` (`0600`, atomic rename replace).
+- **Windows**:
+  - Named Pipe: `\\.\pipe\RawLab-Agent-v1-<pid>-<window_id>` created with `FILE_FLAG_FIRST_PIPE_INSTANCE` and an explicit current-user-only DACL.
+  - Discovery directory: `%LOCALAPPDATA%\RawLab\Agent\` (overridable via `RAWLAB_AGENT_IPC_DIR`), per-window discovery file `window-<window_id>.json` and `active.json` restricted to the current Windows user SID.
+
+### 2.2 Discovery Payload Schema (`version == 1`)
+
+```json
+{
+  "version": 1,
+  "pid": 48210,
+  "endpoint": "~/Library/Application Support/RawLab/Agent/rawlab-agent-v1-48210-main-1.sock",
+  "token": "base64url-256bit-ephemeral-secret",
+  "window_id": "win-1a2b3c4d",
+  "active_photo_path": "/Pictures/Import/DSC01042.ARW",
+  "started_at_ms": 1765800000000
+}
+```
+
+Required fields on every `window-<window_id>.json` and `active.json`:
+1. `pid` (positive integer OS process ID)
+2. `endpoint` (nonempty UDS filesystem path or Windows Named Pipe path)
+3. `token` (nonempty CSPRNG session token, `>= 32` characters, compared constant-time on every RPC call)
+4. `window_id` (nonempty stable window identifier)
+5. `active_photo_path` (`string | null`, canonical UTF-8 path of the currently open photo in that window)
+6. `started_at_ms` (non-negative Unix millisecond timestamp of discovery registration)
+
+### 2.3 Stale Cleanup & Multi-Window Disambiguation
+
+1. **PID Liveness Check**: Before connecting, a client verifies PID liveness (`kill(pid, 0)` on macOS; `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + exit code `STILL_ACTIVE` on Windows) and probes the endpoint (`connect()` / pipe connect). Dead or unreachable discovery files are treated as stale and unlinked cleanly.
+2. **Startup Sweeper**: On launch, RawLab Desktop sweeps stale `window-*.json`, orphan `.sock` files, and stale `active.json` entries whose PIDs are no longer live or whose `started_at_ms` predates process start.
+3. **Target Resolution**:
+   - If the client specifies `--window-id <id>` (or `window_id`), resolve `window-<id>.json` directly (error `-32004` `window_not_found` if absent/stale).
+   - If `window_id` is omitted, resolve `active.json` when present and matching a live window.
+   - If multiple live windows exist and `active.json` is absent or ambiguous, fail closed with `-32004` (`ambiguous_window`) returning candidate `{window_id, active_photo_path}` entries rather than guessing.
+
+## 3. Takeover Authorization, Revocation & UI Lock Contract
+
+### 3.1 First-Takeover Modal Confirmation
+
+Before any mutating `window_takeover` operation (or explicit takeover lock acquisition) executes on a window session, RawLab Desktop displays a modal confirmation prompt showing:
+- Client application / caller label and `source_kind` (`agent_assistant`, `agent_cli`, `agent_mcp`)
+- Target `active_photo_path` and summary of requested intent
+- Two actions: **Allow for Session** and **Deny** (auto-declines on 60s timeout)
+
+State transitions and error semantics:
+- **Allow** -> creates scoped `takeover_session_id`, enters `window_takeover` mode, shows persistent top takeover banner with **Stop Agent** control.
+- **Deny** / **Modal Timeout** / **User clicks Stop Agent during session** -> immediately revokes `takeover_session_id`, unlocks UI controls, and returns JSON-RPC error **`user_revoked` (`-32010`)**.
+  - `user_revoked` MUST NEVER be reported as `permission_denied` or `unsupported`.
+- Invalid/missing `token` or unauthorized workspace path -> **`permission_denied` (`-32011`)**.
+- Unsupported capability, rendition (`hdr` on SDR-only session), or unknown method/schema -> **`unsupported` (`-32012`)**.
+
+### 3.2 Control Locking Matrix During `window_takeover`
+
+- **Locked controls**:
+  - Adjustment inspector sliders, tone curves, color grading wheels, point/selective color, film emulsion / optical diffusion, local masks (`Mask Stack v1`), and crop/perspective mutations
+  - Preset apply / overwrite / delete and manual snapshot apply / restore / delete
+  - Photo export and switching/closing the active photo while an agent step is executing
+- **Retained responsive controls**:
+  - Viewport **Pan & Zoom**
+  - **Before / After (A/B)** preview comparison toggle
+  - **Scopes & Diagnostics** (`Histogram`, `RGB Parade`, `Vectorscope`, clipping indicators, `Skin Anchor`)
+  - **Stop / Revoke Agent** button (triggers `user_revoked` immediately and releases lock)
+
+## 4. JSON-RPC 2.0 Methods (`agent-ipc-v1`)
+
+Every request passes `params._auth = { "token": "<token>" }` (or top-level transport auth handshake) plus `window_id` when targeting a specific window.
+
+1. **`capabilities`**:
+   - Returns `{ protocol_version: 1, recipe_schema_version: 25, platform, window_id, active_photo_path, supported_modes, guardrails, total_parameters, transferable_parameters, local_only_parameters, provenance_sources, parameters }` sourced directly from `AdjustmentFieldSpec.v25Capabilities` / `agent_spec_v25.json`.
+   - Every parameter descriptor includes `field_id`, `group`, `readonly`, `transferable`, `value_type`, `wire_precision`, `nullable`, `hdr_only`, `protocol` ranges, `model` scaling, and `ui` (`exposed`, `modes`, `unit`, `min`, `max`, `default`, `step`, `sub_steps`).
+2. **`get_state`**:
+   - Returns `{ photo_path, is_raw, rendition, processing_version, schema_version, provenance, state_protocol, state_ui, active_session_id, baseline_snapshot_id }`.
+3. **`apply_edits`**:
+   - Params: `{ session_id?, target_photo_path?, mode: "diff" | "absolute", units: "ui" | "protocol", changes: { <field_id>: <value> }, mask_stack?: [...], confirm_large_jump?: bool, provenance: { source_kind, source_note, source_timestamp_ms? }, undo_group_label?: string }`.
+   - On first mutating call for `session_id`, atomically records **1** pre-session baseline snapshot (`"Before agent edit"`) BEFORE mutating `edit_records`, commits provenance (`source_kind`, `source_note <= 512 chars`, `source_timestamp_ms >= 0`), and pushes **1** atomic Undo transaction (including any `Mask Stack v1` mutations).
+   - Returns `{ applied: true, baseline_snapshot_id, undo_transaction_id, clamped_fields, state_protocol, state_ui, provenance }`.
+4. **`render_preview`**:
+   - Params: `{ target_photo_path?, max_edge_px?, format?: "png" | "jpeg", adjustments_override?: { units: "ui" | "protocol", changes: {...}, mask_stack?: [...] } }`.
+   - **Zero-write guarantee**: never modifies `edits.db`, `edits.json`, `.edits.notify`, or the Undo stack.
+   - Returns `{ preview_path | image_base64, width, height, color_space, rendition, zero_write: true }`.
+5. **`get_scopes`**:
+   - Params: `{ target_photo_path?, roi_normalized?: { x, y, w, h }, include_histogram?: bool, include_skin_anchor?: bool }`.
+   - Returns `{ highlight_clip_pct, shadow_clip_pct, oversat_pct, luma_mean, skin_anchor: { detected, hue_deg, saturation_pct, lightness_pct, in_target_window }, histogram }`.
+6. **`release`** / **`stop`**:
+   - Ends `window_takeover`, unlocks editing controls, preserves baseline snapshot + Undo history entries, and returns `{ released: true, session_id }`.
+
+## 5. `#784` Natural-Language Darkroom Protocol & Guardrails
+
+1. **UI-Unit Diff Payload (`mode: "diff"`, `units: "ui"`)**:
+   - Models express edits in the desktop inspector's UI units (`exposure` in `EV`, `contrast`/`highlights`/`shadows`/`saturation`/`vibrance` in `-100..+100`, WB temperature in `Kelvin`, etc.) rather than internal normalized storage multipliers.
+2. **4-Fold Guardrails**:
+   - **Finite & Schema Clamping**: `NaN` / `±Infinity` values are scrubbed/rejected before entering `lutools`; finite values outside `ui.min..ui.max` are clamped to spec bounds and reported in `clamped_fields`.
+   - **Large-Jump Confirmation**: `|Δexposure_ev| > 2.0` OR `|Δshadows| > 55.0` returns `-32013` (`jump_confirmation_required`) until the user explicitly confirms (`confirm_large_jump: true`).
+   - **Zero-Write Preview**: `render_preview` exploration passes `adjustments_override` without writing persistent state or history.
+   - **Single-Step Atomic Undo**: multi-slider + `Mask Stack v1` changes from one turn revert completely in a single `Cmd+Z` / `Ctrl+Z`, backed by the pre-session `"Before agent edit"` baseline snapshot.
+3. **Bounded Self-Inspection Auto-Convergence (`max_convergence_steps = 1`)**:
+   - Standard turn sequence: `Diagnose -> Plan -> Apply (UI-unit diff) -> Scope Check`.
+   - If and only if `get_scopes` reports `highlight_clip_pct > 1.5`, `oversat_pct > 2.0`, or `skin_anchor.detected && !skin_anchor.in_target_window`, the assistant may perform **at most 1** corrective adjustment step before yielding control back to the user.
