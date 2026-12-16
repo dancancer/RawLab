@@ -16,9 +16,6 @@ import SwiftUI
 @_cdecl("sony2fuji_point_color_preview_swatch") func stubPointColorPreviewSwatch(_: Float, _: Float, _: Float, _: Float, _: Float, _: Float, _: UnsafeMutablePointer<Float>?, _: UnsafeMutablePointer<Float>?) -> sony2fuji_status { SONY2FUJI_STATUS_INVALID_ARGUMENT }
 @_cdecl("sony2fuji_analog_available") func stubAnalogAvailable(_: UnsafeMutablePointer<UInt32>?) -> Int32 { 0 }
 @_cdecl("sony2fuji_analog_copy_catalog_json") func stubAnalogCopyCatalog(_: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?) -> Int32 { Int32(SONY2FUJI_STATUS_UNSUPPORTED.rawValue) }
-@_cdecl("sony2fuji_analog_copy_license_status_json") func stubAnalogCopyLicense(_: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?) -> Int32 { Int32(SONY2FUJI_STATUS_UNSUPPORTED.rawValue) }
-@_cdecl("sony2fuji_analog_activate_license") func stubAnalogActivate(_: UnsafePointer<CChar>?, _: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?) -> Int32 { Int32(SONY2FUJI_STATUS_UNSUPPORTED.rawValue) }
-@_cdecl("sony2fuji_analog_clear_license") func stubAnalogClear() -> Int32 { 0 }
 @_cdecl("sony2fuji_analog_trim_memory") func stubAnalogTrimMemory() {}
 @_cdecl("sony2fuji_analog_free_string") func stubAnalogFreeString(_: UnsafeMutablePointer<CChar>?) {}
 private let stubStatusMessageLiteral: StaticString = "stub"

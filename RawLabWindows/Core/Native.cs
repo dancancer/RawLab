@@ -898,18 +898,11 @@ internal static partial class Native
         ref PerspectiveConfig perspective,
         ref FocusPointProjection outProjection);
 
-    // RawLab Analog Extension C ABI (host discovery, catalog, offline licensing, GPU cache trim)
+    // RawLab Analog Extension C ABI (host discovery, catalog, GPU cache trim)
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_analog_available(out uint outCapabilities);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_analog_copy_catalog_json(out IntPtr outJson);
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int sony2fuji_analog_copy_license_status_json(out IntPtr outJson);
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int sony2fuji_analog_activate_license(
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string token, out IntPtr outStatusJson);
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int sony2fuji_analog_clear_license();
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void sony2fuji_analog_trim_memory();
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

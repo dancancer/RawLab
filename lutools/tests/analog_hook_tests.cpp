@@ -42,11 +42,12 @@ struct MockState {
     int32_t lastFilmFullH = 0;
     uint32_t lastDiffPurpose = 999u;
     uint32_t lastFilmPurpose = 999u;
-    bool requireLicenseOnExport = false;
-    bool licensed = false;
+    bool ready = true;
+    int32_t maxUnlockedMajor = 2147483647;
     int32_t forceMetalStatus = RAWLAB_ANALOG_OK;
     int metalCallCount = 0;
     int trimCount = 0;
+    int haloQueryCount = 0;
 };
 
 char* copyCStr(const std::string& s) {
@@ -62,22 +63,17 @@ int32_t mockCatalogJson(void*, char** outJson) {
     return RAWLAB_ANALOG_OK;
 }
 
-int32_t mockLicenseStatus(void* ctx, char** outJson) {
-    auto* st = static_cast<MockState*>(ctx);
-    *outJson = copyCStr(st->licensed ? R"({"licensed":true})" : R"({"licensed":false})");
-    return RAWLAB_ANALOG_OK;
+int32_t mockQueryReady(void* ctx) {
+    return static_cast<MockState*>(ctx)->ready ? 1 : 0;
 }
 
-int32_t mockActivateLicense(void* ctx, const char* token, char** outStatus) {
-    auto* st = static_cast<MockState*>(ctx);
-    if (std::string(token) != "VALID-TEST-TOKEN") return RAWLAB_ANALOG_INVALID_ARGUMENT;
-    st->licensed = true;
-    if (outStatus) *outStatus = copyCStr(R"({"licensed":true})");
-    return RAWLAB_ANALOG_OK;
+void mockSetMaxUnlockedMajor(void* ctx, int32_t major) {
+    static_cast<MockState*>(ctx)->maxUnlockedMajor = major;
 }
 
-int32_t mockClearLicense(void* ctx) {
-    static_cast<MockState*>(ctx)->licensed = false;
+int32_t mockQueryRoiHalo(void* ctx, const rawlab_analog_halo_query_v1*, int32_t* outHalo) {
+    ++static_cast<MockState*>(ctx)->haloQueryCount;
+    *outHalo = 0;
     return RAWLAB_ANALOG_OK;
 }
 
@@ -98,9 +94,6 @@ int32_t mockDiffusionCpu(void* ctx, const rawlab_analog_linear_view_v1* image,
     st->lastDiffFullW = image->full_width;
     st->lastDiffFullH = image->full_height;
     st->lastDiffPurpose = exec->purpose;
-    if (st->requireLicenseOnExport && !st->licensed && exec->purpose == RAWLAB_ANALOG_PURPOSE_EXPORT) {
-        return RAWLAB_ANALOG_LICENSE_REQUIRED;
-    }
     const size_t n = static_cast<size_t>(image->width) * static_cast<size_t>(image->height);
     for (size_t i = 0; i < n; ++i) {
         image->rgb[i * 3 + 0] += 0.05f;
@@ -121,9 +114,6 @@ int32_t mockFilmCpu(void* ctx, const rawlab_analog_linear_view_v1* inView,
     st->lastFilmFullW = inView->full_width;
     st->lastFilmFullH = inView->full_height;
     st->lastFilmPurpose = exec->purpose;
-    if (st->requireLicenseOnExport && !st->licensed && exec->purpose == RAWLAB_ANALOG_PURPOSE_EXPORT) {
-        return RAWLAB_ANALOG_LICENSE_REQUIRED;
-    }
     const size_t n = static_cast<size_t>(inView->width) * static_cast<size_t>(inView->height);
     for (size_t i = 0; i < n; ++i) {
         outView->rgb[i * 3 + 0] = std::min(1.0f, inView->rgb[i * 3 + 0] * 1.5f);
@@ -198,7 +188,7 @@ void testRecipeRoundTrip() {
     assert(roundTripped.analog.filmJson.find("Portra 160") != std::string::npos);
 }
 
-void testHooksOrderLicenseAndHostApi() {
+void testHooksOrderAndHostApi() {
     // Unregister BEFORE any sony2fuji_analog_available() call: engine loading must NOT overwrite it.
     sony2fuji_unregister_analog_extension();
 
@@ -206,8 +196,18 @@ void testHooksOrderLicenseAndHostApi() {
     assert(sony2fuji_analog_available(&caps) == 0);
     assert(caps == RAWLAB_ANALOG_CAP_NONE);
 
-    // Registration rejects missing GLES / D3D11 callbacks when those caps are declared.
+    // Registration rejects mismatched abi_version, mismatched struct_size, or missing callbacks.
     {
+        rawlab_analog_v1 badAbi{};
+        badAbi.abi_version = RAWLAB_ANALOG_ABI_VERSION + 1u;
+        badAbi.struct_size = sizeof(badAbi);
+        assert(sony2fuji_register_analog_extension(&badAbi) == RAWLAB_ANALOG_INVALID_ARGUMENT);
+
+        rawlab_analog_v1 badSize{};
+        badSize.abi_version = RAWLAB_ANALOG_ABI_VERSION;
+        badSize.struct_size = sizeof(badSize) - 8u;
+        assert(sony2fuji_register_analog_extension(&badSize) == RAWLAB_ANALOG_INVALID_ARGUMENT);
+
         rawlab_analog_v1 badGles{};
         badGles.abi_version = RAWLAB_ANALOG_ABI_VERSION;
         badGles.struct_size = sizeof(badGles);
@@ -280,7 +280,6 @@ void testHooksOrderLicenseAndHostApi() {
 
     // Register mock provider.
     MockState mock{};
-    mock.requireLicenseOnExport = true;
     rawlab_analog_v1 provider{};
     provider.abi_version = RAWLAB_ANALOG_ABI_VERSION;
     provider.struct_size = sizeof(rawlab_analog_v1);
@@ -289,9 +288,8 @@ void testHooksOrderLicenseAndHostApi() {
     provider.query_catalog_json = mockCatalogJson;
     provider.free_string = freeCStr;
     provider.trim_memory = mockTrimMemory;
-    provider.get_license_status_json = mockLicenseStatus;
-    provider.activate_license_token = mockActivateLicense;
-    provider.clear_license_token = mockClearLicense;
+    provider.query_ready = mockQueryReady;
+    provider.set_max_unlocked_major = mockSetMaxUnlockedMajor;
     provider.run_diffusion_cpu = mockDiffusionCpu;
     provider.run_film_cpu = mockFilmCpu;
     provider.query_roi_halo_px = zeroRoiHalo;
@@ -300,7 +298,18 @@ void testHooksOrderLicenseAndHostApi() {
     assert(sony2fuji_analog_available(&caps) == 1);
     assert(caps == RAWLAB_ANALOG_CAP_CPU);
 
-    // Host catalog / license / trim_memory C API round-trip.
+    provider.set_max_unlocked_major(provider.context, 2);
+    assert(mock.maxUnlockedMajor == 2);
+
+    mock.ready = false;
+    caps = 999u;
+    assert(sony2fuji_analog_available(&caps) == 0);
+    assert(caps == RAWLAB_ANALOG_CAP_NONE);
+    mock.ready = true;
+    assert(sony2fuji_analog_available(&caps) == 1);
+    assert(caps == RAWLAB_ANALOG_CAP_CPU);
+
+    // Host catalog / trim_memory C API round-trip.
     char* cat = nullptr;
     assert(sony2fuji_analog_copy_catalog_json(&cat) == RAWLAB_ANALOG_OK && cat != nullptr);
     assert(std::string(cat).find("Black Pro-Mist") != std::string::npos);
@@ -328,25 +337,6 @@ void testHooksOrderLicenseAndHostApi() {
     assert(std::abs(imgPrev.pixels[0].r - 0.375f) < 1e-5f);
     assert(std::abs(imgPrev.pixels[0].g - 0.264f) < 1e-5f);
     assert(std::abs(imgPrev.pixels[0].b - 0.180f) < 1e-5f);
-
-    // Final/Export intent returns LicenseRequired when unlicensed!
-    sony2fuji::RenderParams exportParams = params;
-    exportParams.intent = sony2fuji::RenderIntent::Final;
-    sony2fuji::ImageData imgExp = img;
-    assert(sony2fuji::runCpuStageChain(imgExp, exportParams, pass) == sony2fuji::RenderStatus::LicenseRequired);
-    assert(mock.lastDiffPurpose == RAWLAB_ANALOG_PURPOSE_EXPORT);
-
-    // Invalid token rejected; valid token activates and unblocks Export!
-    assert(sony2fuji_analog_activate_license("BAD-TOKEN", nullptr) == RAWLAB_ANALOG_INVALID_ARGUMENT);
-    char* licStatus = nullptr;
-    assert(sony2fuji_analog_activate_license("VALID-TEST-TOKEN", &licStatus) == RAWLAB_ANALOG_OK && licStatus != nullptr);
-    assert(std::string(licStatus).find("true") != std::string::npos);
-    sony2fuji_analog_free_string(licStatus);
-
-    imgExp = img;
-    assert(sony2fuji::runCpuStageChain(imgExp, exportParams, pass) == sony2fuji::RenderStatus::Ok);
-    assert(sony2fuji_analog_clear_license() == RAWLAB_ANALOG_OK);
-    assert(sony2fuji::runCpuStageChain(imgExp, exportParams, pass) == sony2fuji::RenderStatus::LicenseRequired);
 
     sony2fuji_unregister_analog_extension();
 }
@@ -995,6 +985,142 @@ void testOpenSourceBuildSkipsEnabledAnalog() {
     std::filesystem::remove(lookPath, ec);
 }
 
+// Revert-to-red readiness contract: a registered provider whose query_ready() returns 0 must
+// report unavailable and render enabled Analog stages identically to disabled (pixel-for-pixel,
+// without invoking callbacks or suppressing look), then execute once query_ready() returns 1.
+void testRegisteredNotReadyRendersAsDisabled() {
+    using namespace sony2fuji;
+    sony2fuji_unregister_analog_extension();
+
+    MockState mock{};
+    mock.ready = false;
+    rawlab_analog_v1 provider{};
+    provider.abi_version = RAWLAB_ANALOG_ABI_VERSION;
+    provider.struct_size = sizeof(provider);
+    provider.capabilities = RAWLAB_ANALOG_CAP_CPU;
+    provider.context = &mock;
+    provider.query_ready = mockQueryReady;
+    provider.run_diffusion_cpu = mockDiffusionCpu;
+    provider.run_film_cpu = mockFilmCpu;
+    provider.query_roi_halo_px = mockQueryRoiHalo;
+#if defined(SONY2FUJI_ENABLE_METAL)
+    provider.capabilities |= RAWLAB_ANALOG_CAP_METAL;
+    provider.run_diffusion_metal = mockDiffusionMetal;
+    provider.run_film_metal = mockFilmMetal;
+    provider.release_gpu_device = noopReleaseGpuDevice;
+#endif
+    require(sony2fuji_register_analog_extension(&provider) == RAWLAB_ANALOG_OK,
+        "register provider with query_ready() == 0");
+
+    uint32_t caps = 999u;
+    require(sony2fuji_analog_available(&caps) == 0 && caps == RAWLAB_ANALOG_CAP_NONE,
+        "registered provider with query_ready() == 0 reports unavailable");
+    require(analogProviderCapabilities() == RAWLAB_ANALOG_CAP_NONE &&
+            !analogSupportsMetalGpu() && !analogSupportsGlesGpu() && !analogSupportsD3d11Gpu(),
+        "registered provider with query_ready() == 0 reports no capabilities");
+
+    const int w = 24;
+    const int h = 16;
+    const auto rgb = makeRasterRgb(w, h);
+    const std::string lookPath = writeTempLookCube();
+    const std::string enabled = analogSessionState(true, true, lookPath);
+    const std::string disabled = analogSessionState(false, false, lookPath);
+
+    struct Case { const char* name; RenderIntent intent; bool roi; };
+    const Case cases[] = {
+        {"preview", RenderIntent::Preview, false},
+        {"export", RenderIntent::Final, false},
+        {"viewport ROI preview", RenderIntent::Preview, true},
+    };
+    for (const auto& c : cases) {
+        auto opts = rasterRenderOptions(rgb, w, h, c.intent);
+        if (c.roi) {
+            opts.viewportRoi.enabled = true;
+            opts.viewportRoi.normX0 = 0.25;
+            opts.viewportRoi.normY0 = 0.0;
+            opts.viewportRoi.normX1 = 0.75;
+            opts.viewportRoi.normY1 = 1.0;
+        }
+        Pipeline offPipe;
+        Pipeline onPipe;
+        offPipe.setGpuConfig(GpuMode::Off);
+        onPipe.setGpuConfig(GpuMode::Off);
+        OwnedPixelBuffer off;
+        OwnedPixelBuffer on;
+        require(offPipe.renderWithOptions(opts, disabled.c_str(), &off) == RenderStatus::Ok,
+            std::string(c.name) + ": disabled baseline renders");
+        require(onPipe.renderWithOptions(opts, enabled.c_str(), &on) == RenderStatus::Ok,
+            std::string(c.name) + ": registered but not-ready Analog renders");
+        require(sameBytes(off, on),
+            std::string(c.name) + ": registered but not-ready renders identically to disabled");
+    }
+
+    for (GpuMode mode : {GpuMode::Auto, GpuMode::Force}) {
+        const auto opts = rasterRenderOptions(rgb, w, h, RenderIntent::Preview);
+        Pipeline offPipe;
+        Pipeline onPipe;
+        offPipe.setGpuConfig(mode);
+        onPipe.setGpuConfig(mode);
+        OwnedPixelBuffer off;
+        OwnedPixelBuffer on;
+        const RenderStatus offStatus = offPipe.renderWithOptions(opts, disabled.c_str(), &off);
+        const RenderStatus onStatus = onPipe.renderWithOptions(opts, enabled.c_str(), &on);
+        require(onStatus == offStatus, "not-ready provider does not alter GPU render status");
+        require(onPipe.lastBackend() == offPipe.lastBackend() &&
+                onPipe.gpuFallbackReason() == offPipe.gpuFallbackReason() &&
+                onPipe.unsupportedReason() == offPipe.unsupportedReason(),
+            "not-ready provider does not alter GPU admission");
+        if (offStatus == RenderStatus::Ok) {
+            require(sameBytes(off, on), "not-ready provider matches disabled output on GPU path");
+        }
+    }
+
+    require(mock.callOrder.empty() && mock.metalCallCount == 0 && mock.haloQueryCount == 0,
+        "not-ready provider callbacks must not be invoked during render");
+
+    {
+        Pipeline queryPipe;
+        queryPipe.setGpuConfig(GpuMode::Auto);
+        Pipeline::FastFullResGpuQuery q{};
+        q.inputType = RenderInputType::Raw;
+        q.inputWidth = 640;
+        q.inputHeight = 480;
+        bool withAnalog = false;
+        bool withoutAnalog = true;
+        require(queryPipe.supportsFastFullResGpu(q, enabled.c_str(), withAnalog) == RenderStatus::Ok &&
+                queryPipe.supportsFastFullResGpu(q, disabled.c_str(), withoutAnalog) == RenderStatus::Ok,
+            "fast GPU query succeeds while not-ready");
+        require(withAnalog == withoutAnalog, "not-ready provider does not affect fast GPU query");
+    }
+
+    // Committed state while not ready starts executing once query_ready() becomes 1.
+    Pipeline committedPipe;
+    committedPipe.setGpuConfig(GpuMode::Off);
+    const auto prevOpts = rasterRenderOptions(rgb, w, h, RenderIntent::Preview);
+    OwnedPixelBuffer offBuf;
+    OwnedPixelBuffer committedBuf;
+    require(committedPipe.renderWithOptions(prevOpts, disabled.c_str(), &offBuf) == RenderStatus::Ok,
+        "render disabled baseline for ready transition");
+    require(committedPipe.renderWithOptions(prevOpts, enabled.c_str(), &committedBuf) == RenderStatus::Ok,
+        "commit enabled state while not ready");
+    require(sameBytes(offBuf, committedBuf), "not-ready committed render still matches disabled");
+    require(mock.callOrder.empty(), "still zero callbacks before ready");
+
+    mock.ready = true;
+    require(sony2fuji_analog_available(&caps) == 1 && (caps & RAWLAB_ANALOG_CAP_CPU) != 0u,
+        "provider reports available once query_ready() returns 1");
+    OwnedPixelBuffer readyBuf;
+    require(committedPipe.renderWithOptions(prevOpts, nullptr, &readyBuf) == RenderStatus::Ok,
+        "committed-state render after query_ready() flips to 1");
+    require(mock.callOrder.size() == 2u && mock.callOrder[0] == "diffusion" && mock.callOrder[1] == "film",
+        "enabled hooks execute once ready");
+    require(!sameBytes(offBuf, readyBuf), "ready render reflects Analog hooks");
+
+    sony2fuji_unregister_analog_extension();
+    std::error_code ec;
+    std::filesystem::remove(lookPath, ec);
+}
+
 struct HookProbe {
     int diffusionCalls = 0;
     int filmCalls = 0;
@@ -1277,13 +1403,87 @@ nlohmann::json copyCatalogJson() {
     return json;
 }
 
+struct Halo48State {
+    bool hasLastView = false;
+    rawlab_analog_linear_view_v1 lastView{};
+    bool hasLastQuery = false;
+    rawlab_analog_halo_query_v1 lastQuery{};
+};
+
+int32_t halo48DiffusionCpu(void* ctx, const rawlab_analog_linear_view_v1* image,
+                           const rawlab_analog_diffusion_exec_v1*) {
+    auto* st = static_cast<Halo48State*>(ctx);
+    if (image) {
+        st->lastView = *image;
+        st->lastView.rgb = nullptr;
+        st->hasLastView = true;
+    }
+    return RAWLAB_ANALOG_OK;
+}
+
+int32_t halo48FilmCpu(void*, const rawlab_analog_linear_view_v1*, const rawlab_analog_linear_view_v1*,
+                      const rawlab_analog_film_exec_v1*) {
+    return RAWLAB_ANALOG_OK;
+}
+
+int32_t halo48QueryRoiHaloPx(void* ctx, const rawlab_analog_halo_query_v1* query, int32_t* outHalo) {
+    if (!query || !outHalo) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    auto* st = static_cast<Halo48State*>(ctx);
+    st->lastQuery = *query;
+    st->hasLastQuery = true;
+    *outHalo = 48;
+    return RAWLAB_ANALOG_OK;
+}
+
+int32_t halo48CatalogJson(void* ctx, char** outJson) {
+    if (!outJson) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    const auto* st = static_cast<const Halo48State*>(ctx);
+    nlohmann::json root = {{"fake", true}};
+    if (st->hasLastView) {
+        root["last_view"] = {
+            {"width", st->lastView.width},
+            {"height", st->lastView.height},
+            {"full_width", st->lastView.full_width},
+            {"full_height", st->lastView.full_height},
+            {"roi_x0", st->lastView.roi_x0},
+            {"roi_y0", st->lastView.roi_y0},
+            {"roi_span_x", st->lastView.roi_span_x},
+            {"roi_span_y", st->lastView.roi_span_y},
+            {"roi_active", st->lastView.roi_active},
+        };
+    }
+    if (st->hasLastQuery) {
+        root["last_halo_query"] = {
+            {"struct_size", st->lastQuery.struct_size},
+            {"purpose", st->lastQuery.purpose},
+            {"has_diffusion", st->lastQuery.diffusion_json != nullptr ? 1 : 0},
+            {"has_film", st->lastQuery.film_json != nullptr ? 1 : 0},
+            {"full_width", st->lastQuery.full_width},
+            {"full_height", st->lastQuery.full_height},
+        };
+    }
+    *outJson = copyCStr(root.dump());
+    return *outJson ? RAWLAB_ANALOG_OK : RAWLAB_ANALOG_OUT_OF_MEMORY;
+}
+
 // 放大预览只渲染视口：只开 Hook 1、其余阶段全是默认值时，管线自身只留 2 像素预留边，
 // 所以 Hook 1 收到的视图应当正好是视口四周各外扩引擎报告的 48 像素（贴边处按画幅裁掉）。
-int runRoiHaloCase(const std::string& module) {
+int runRoiHaloCase() {
     using namespace sony2fuji;
-    require(!module.empty(), "roi-halo needs --module <HALO48 fake engine>");
-    setAnalogLibraryPathForTesting(module.c_str());
-    require(sony2fuji_analog_available(nullptr) == 1, "HALO48 fake engine loads");
+    Halo48State haloState{};
+    rawlab_analog_v1 provider{};
+    provider.abi_version = RAWLAB_ANALOG_ABI_VERSION;
+    provider.struct_size = sizeof(provider);
+    provider.capabilities = RAWLAB_ANALOG_CAP_CPU;
+    provider.context = &haloState;
+    provider.query_catalog_json = halo48CatalogJson;
+    provider.free_string = freeCStr;
+    provider.run_diffusion_cpu = halo48DiffusionCpu;
+    provider.run_film_cpu = halo48FilmCpu;
+    provider.query_roi_halo_px = halo48QueryRoiHaloPx;
+    require(sony2fuji_register_analog_extension(&provider) == RAWLAB_ANALOG_OK,
+            "HALO48 in-process fake provider registers");
+    require(sony2fuji_analog_available(nullptr) == 1, "HALO48 fake provider is available");
 
     constexpr int kHalo = 48;
     const int w = 400;
@@ -1408,6 +1608,7 @@ int runRoiHaloCase(const std::string& module) {
             label + ": halo query uses the full frame at the downsampled render scale (got " +
             std::to_string(query.value("full_width", 0)) + "x" + std::to_string(query.value("full_height", 0)) + ")");
     }
+    sony2fuji_unregister_analog_extension();
     return 0;
 }
 
@@ -1546,12 +1747,9 @@ void testRasterDisplayFocal35mm() {
 
 int main(int argc, char** argv) {
     std::string caseName;
-    std::string module;
     for (int i = 1; i + 1 < argc; i += 2) {
         if (std::strcmp(argv[i], "--case") == 0) {
             caseName = argv[i + 1];
-        } else if (std::strcmp(argv[i], "--module") == 0) {
-            module = argv[i + 1];
         } else {
             std::fprintf(stderr, "analog_hook_tests: unknown argument %s\n", argv[i]);
             return 2;
@@ -1560,7 +1758,7 @@ int main(int argc, char** argv) {
     if (!caseName.empty()) {
         int rc = 2;
         if (caseName == "roi-halo") {
-            rc = runRoiHaloCase(module);
+            rc = runRoiHaloCase();
         } else if (caseName == "fill-roi") {
             rc = runFillRoiCase();
         } else if (caseName == "release-device") {
@@ -1575,13 +1773,14 @@ int main(int argc, char** argv) {
 
     testRasterDisplayFocal35mm();
     testRawFocalLength35mmResolution();
-    testHooksOrderLicenseAndHostApi();
+    testHooksOrderAndHostApi();
     testRecipeRoundTrip();
     testRecipeValidationAndSerializationErrors();
     testGpuAdmissionWithAnalog();
     testPipelineCopyConfigSupportsFastGpuAndRasterFocal();
     testGlesAndD3d11AnalogRegistryWrappers();
     testOpenSourceBuildSkipsEnabledAnalog();
+    testRegisteredNotReadyRendersAsDisabled();
     testMaskOverlayRunsHook1BeforeStage4();
     testRoiMaskAnchorCacheTracksDiffusion();
     std::printf("analog_hook_tests: PASS\n");

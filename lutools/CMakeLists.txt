@@ -2493,47 +2493,8 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
-    # 引擎运行时加载：同一份假引擎源码按模式编成多个可加载模块，每个用例单独一个进程。
-    set(_analog_fake_targets)
-    foreach(_analog_fake_mode IN ITEMS ok bad_abi bad_size no_entry entry_error halo48 no_halo gpu_no_release)
-        string(TOUPPER "${_analog_fake_mode}" _analog_fake_define)
-        add_library(analog_fake_${_analog_fake_mode} MODULE tests/fixtures/analog_fake_provider.c)
-        target_include_directories(analog_fake_${_analog_fake_mode} PRIVATE include)
-        target_compile_definitions(analog_fake_${_analog_fake_mode} PRIVATE RAWLAB_FAKE_MODE_${_analog_fake_define}=1)
-        list(APPEND _analog_fake_targets analog_fake_${_analog_fake_mode})
-    endforeach()
-    rawlab_add_test(
-        NAME analog_loader
-        SOURCES tests/analog_loader_tests.cpp
-        INCLUDES src third_party
-        LIBRARIES sony2fuji_core
-        ARGS --case missing --module $<TARGET_FILE:analog_fake_ok>
-        LABELS core analog ci_macos_arm64 ci_macos_x86_64 ci_windows
-    )
-    add_dependencies(analog_loader_tests ${_analog_fake_targets})
-    foreach(_analog_loader_case IN ITEMS
-            "ok:ok" "bad-abi:bad_abi" "bad-size:bad_size" "no-entry:no_entry" "entry-error:entry_error"
-            "no-halo:no_halo" "gpu-no-release:gpu_no_release"
-            "concurrent:ok" "register-first:ok" "ignores-cwd:ok")
-        string(REPLACE ":" ";" _analog_loader_pair "${_analog_loader_case}")
-        list(GET _analog_loader_pair 0 _analog_loader_name)
-        list(GET _analog_loader_pair 1 _analog_loader_mode)
-        string(REPLACE "-" "_" _analog_loader_test "${_analog_loader_name}")
-        rawlab_add_test(
-            NAME analog_loader_${_analog_loader_test}
-            COMMAND analog_loader_tests --case ${_analog_loader_name}
-                --module $<TARGET_FILE:analog_fake_${_analog_loader_mode}>
-            LABELS core analog ci_macos_arm64 ci_macos_x86_64 ci_windows
-        )
-    endforeach()
-    # 扩展接口的 ROI 预留边、视图 ROI 字段与按设备释放：各自单独一个进程，ROI 用例经加载器换上 HALO48 假引擎。
-    rawlab_add_test(
-        NAME analog_roi_halo
-        COMMAND analog_hook_tests --case roi-halo --module $<TARGET_FILE:analog_fake_halo48>
-        LABELS core analog ci_macos_arm64 ci_macos_x86_64 ci_windows
-    )
-    add_dependencies(analog_hook_tests analog_fake_halo48)
-    foreach(_analog_hook_case IN ITEMS fill-roi release-device)
+    # 扩展接口的 ROI 预留边、视图 ROI 字段与按设备释放：各自单独一个进程。
+    foreach(_analog_hook_case IN ITEMS roi-halo fill-roi release-device)
         string(REPLACE "-" "_" _analog_hook_test "${_analog_hook_case}")
         rawlab_add_test(
             NAME analog_${_analog_hook_test}
