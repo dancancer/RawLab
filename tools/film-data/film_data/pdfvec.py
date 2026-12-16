@@ -6,16 +6,24 @@ lower-left corner), with the current transformation matrix already applied.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+from pdfminer.casting import safe_float
 from pdfminer.pdfdevice import PDFDevice
 from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
 from pdfminer.pdfpage import PDFPage
+from pdfminer.pdftypes import dict_value, list_value, resolve1
+from pdfminer.psparser import literal_name
 from pdfminer.utils import apply_matrix_pt
 
 BEZIER_SAMPLES = 64
+
+
+class DigitizeError(RuntimeError):
+    """数字化失败。定义在最底层的模块里，digitize 从这里导入，避免循环导入。"""
 
 
 @dataclass
@@ -82,14 +90,73 @@ def _color(value) -> tuple[float, ...] | None:
         return None
 
 
-def _dash(value) -> tuple[tuple[float, ...], float]:
+def _dash(value, scale: float) -> tuple[tuple[float, ...], float]:
+    """虚线数组和相位按用户空间记录，这里按描边时的 CTM 换算到页面空间。"""
     if not value:
         return (), 0.0
     array, phase = value
     try:
-        return tuple(round(float(v), 4) for v in (array or [])), round(float(phase or 0), 4)
+        array = [resolve1(v) for v in list_value(resolve1(array) or [])]
+        return tuple(round(float(v) * scale, 4) for v in array), round(float(resolve1(phase) or 0) * scale, 4)
     except (TypeError, ValueError):
         return (), 0.0
+
+
+def _ctm_scale(ctm) -> float:
+    # 线宽、虚线是用户空间长度；非等比缩放时没有唯一的页面线宽，取面积缩放的平方根
+    a, b, c, d = ctm[:4]
+    return math.sqrt(abs(a * d - b * c))
+
+
+class _Interpreter(PDFPageInterpreter):
+    """pdfminer's interpreter with Form XObjects and graphics state handled as the PDF spec says.
+
+    - A Form XObject inherits the graphics state at the ``Do`` (colors, line width, dash); pdfminer
+      starts the form from the default state.
+    - pdfminer lets the form's sub-interpreter change the device CTM and does not restore it, so
+      every path after ``Do`` would be drawn through the form's matrix.
+    - Line width and dash stay in user space until the path is stroked (pdfminer converts the width
+      with the CTM in force at ``w``), and ``gs`` applies ``LW`` and ``D``.
+    """
+
+    def __init__(self, rsrcmgr: PDFResourceManager, device) -> None:
+        super().__init__(rsrcmgr, device)
+        self._inherited = None
+
+    def subinterp(self) -> "_Interpreter":
+        interp = super().subinterp()
+        interp._inherited = (self.textstate.copy(), self.graphicstate.copy())
+        return interp
+
+    def init_state(self, ctm) -> None:
+        super().init_state(ctm)
+        if self._inherited is not None:
+            self.textstate, self.graphicstate = self._inherited[0].copy(), self._inherited[1].copy()
+
+    def do_Do(self, xobjid_arg) -> None:
+        try:
+            super().do_Do(xobjid_arg)
+        finally:
+            self.device.set_ctm(self.ctm)
+
+    def do_w(self, linewidth) -> None:
+        value = safe_float(linewidth)
+        if value is not None:
+            self.graphicstate.linewidth = value
+
+    def do_gs(self, name) -> None:
+        resources = dict_value(self.resources) if self.resources else {}
+        states = dict_value(resolve1(resources.get("ExtGState"))) if "ExtGState" in resources else {}
+        params = dict_value(resolve1(states.get(literal_name(name))))
+        # 只取会影响曲线识别（match 规则）的线宽和虚线；其余参数与取点无关
+        if "LW" in params:
+            value = safe_float(resolve1(params["LW"]))
+            if value is not None:
+                self.graphicstate.linewidth = value
+        if "D" in params:
+            dash = list_value(resolve1(params["D"]))
+            if len(dash) == 2:
+                self.graphicstate.dash = (dash[0], dash[1])
 
 
 class _PathRecorder(PDFDevice):
@@ -99,6 +166,7 @@ class _PathRecorder(PDFDevice):
 
     def paint_path(self, graphicstate, stroke, fill, evenodd, path) -> None:
         ctm = self.ctm
+        scale = _ctm_scale(ctm)
 
         def tr(x: float, y: float) -> np.ndarray:
             return np.array(apply_matrix_pt(ctm, (x, y)), dtype=float)
@@ -108,6 +176,8 @@ class _PathRecorder(PDFDevice):
         start = point = None
         for op in path:
             kind = op[0]
+            if kind in ("l", "c", "v", "y") and point is None:
+                raise DigitizeError(f"path segment '{kind}' before any 'm' (moveto); the content stream is malformed")
             if kind == "m":
                 if current:
                     subpaths.append(current)
@@ -145,8 +215,8 @@ class _PathRecorder(PDFDevice):
                 fill=bool(fill),
                 stroke_color=_color(graphicstate.scolor),
                 fill_color=_color(graphicstate.ncolor),
-                line_width=round(float(graphicstate.linewidth or 0.0), 4),
-                dash=_dash(graphicstate.dash),
+                line_width=round(float(graphicstate.linewidth or 0.0) * scale, 4),
+                dash=_dash(graphicstate.dash, scale),
                 subpaths=subpaths,
                 order=len(self.paths),
             )
@@ -164,6 +234,6 @@ def read_page_paths(pdf_path: Path, page_number: int) -> list[VectorPath]:
                 raise ValueError(f"{pdf_path}: page {page_number} is rotated by {rotate} degrees; not supported")
             rsrcmgr = PDFResourceManager()
             device = _PathRecorder(rsrcmgr)
-            PDFPageInterpreter(rsrcmgr, device).process_page(page)
+            _Interpreter(rsrcmgr, device).process_page(page)
             return device.paths
     raise ValueError(f"{pdf_path}: page {page_number} not found")

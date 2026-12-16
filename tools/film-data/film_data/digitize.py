@@ -12,7 +12,7 @@ import numpy as np
 from . import __version__
 from .calibrate import AxisSpec, Calibration, calibrate, is_structural
 from .fetch import sha256_file
-from .pdfvec import BEZIER_SAMPLES, Segment, VectorPath, read_page_paths
+from .pdfvec import BEZIER_SAMPLES, DigitizeError, Segment, VectorPath, read_page_paths
 
 CHART_KINDS = ("spectral_sensitivity", "characteristic_curve", "spectral_dye_density", "mtf", "granularity")
 MATERIAL_TYPES = ("color_negative", "color_reversal", "bw_negative", "print_film", "paper")
@@ -27,10 +27,6 @@ MONOTONIC_NOISE = 0.01
 MONOTONIC_EXCEPTION_CAP = 0.05
 VALUE_DECIMALS = 4
 METHOD = "pdf-vector"
-
-
-class DigitizeError(RuntimeError):
-    pass
 
 
 # ---------------------------------------------------------------- chart definitions

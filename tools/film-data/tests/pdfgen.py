@@ -8,22 +8,44 @@ from dataclasses import dataclass, field
 import numpy as np
 
 
-def build_pdf(pages: list[str], size: tuple[float, float] = (612, 792)) -> bytes:
-    """A minimal PDF with one content stream per page."""
+FONT = "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> >>"
+
+
+def build_pdf(
+    pages: list[str],
+    size: tuple[float, float] = (612, 792),
+    forms: dict[str, tuple[str, str]] | None = None,
+    extgstates: dict[str, str] | None = None,
+) -> bytes:
+    """A minimal PDF with one content stream per page.
+
+    ``forms`` maps a name to (content stream, /Matrix) of a Form XObject; ``extgstates`` maps a name
+    to an ExtGState dictionary. Both, and the Helvetica font /F1, are in every page's resources.
+    """
     objects: list[bytes] = []
-    kids = []
     n_pages = len(pages)
+    forms = forms or {}
     objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
     page_ids = [3 + 2 * i for i in range(n_pages)]
+    form_ids = {name: 3 + 2 * n_pages + i for i, name in enumerate(forms)}
     kids = " ".join(f"{pid} 0 R" for pid in page_ids)
     objects.append(f"<< /Type /Pages /Kids [{kids}] /Count {n_pages} >>".encode())
+    resources = [FONT]
+    if forms:
+        resources.append("/XObject << " + " ".join(f"/{n} {i} 0 R" for n, i in form_ids.items()) + " >>")
+    if extgstates:
+        resources.append("/ExtGState << " + " ".join(f"/{n} {d}" for n, d in extgstates.items()) + " >>")
     for i, content in enumerate(pages):
         stream = content.encode("latin-1")
         objects.append(
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {size[0]} {size[1]}] "
-            f"/Contents {page_ids[i] + 1} 0 R /Resources << >> >>".encode()
+            f"/Contents {page_ids[i] + 1} 0 R /Resources << {' '.join(resources)} >> >>".encode()
         )
         objects.append(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
+    for content, matrix in forms.values():
+        stream = content.encode("latin-1")
+        head = f"<< /Type /XObject /Subtype /Form /BBox [0 0 {size[0]} {size[1]}] /Matrix {matrix} /Resources << {FONT} >> /Length {len(stream)} >>"
+        objects.append(head.encode() + b"\nstream\n" + stream + b"\nendstream")
     out = bytearray(b"%PDF-1.4\n")
     offsets = []
     for number, body in enumerate(objects, start=1):
