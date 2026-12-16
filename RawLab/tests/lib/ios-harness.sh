@@ -221,7 +221,7 @@ rawlab_ios_compile_sony_ptpip() {
             return 2
             ;;
     esac
-    for source in core/sony_ptpip ffi/sony_ptpip_c core/sony_ptpip_session ffi/sony_ptpip_session_c core/edit_store_sqlite core/atomic_output_transaction platform/file_lock core/dcp_compiler ffi/dcp_compiler_c; do
+    for source in core/sony_ptpip ffi/sony_ptpip_c core/sony_ptpip_session ffi/sony_ptpip_session_c core/edit_store_android_props core/edit_store_sqlite_raii core/edit_store_legacy_canon core/edit_store_strict_json core/edit_store_sqlite core/edit_store_gui_bridge core/atomic_output_transaction platform/file_lock core/dcp_compiler ffi/dcp_compiler_c; do
         "${compiler_cmd[@]}" -std=c++17 -O2 \
             -isysroot "$sdk" -target "$target" \
             -I "$ROOT/lutools/include" -I "$ROOT/lutools/src" \

@@ -98,6 +98,7 @@ set(CORE_SOURCES
     src/core/color_converter.cpp
     src/core/photo_color_hwy.cpp
     src/core/raw_processor.cpp
+    src/core/image_encoder.cpp
     src/core/raw_focus_point.cpp
     src/core/x3f_processor.cpp
     src/core/lens_correction.cpp
@@ -146,10 +147,20 @@ set(CORE_SOURCES
     src/core/pinned_source_file.cpp
     src/core/atomic_output_transaction.cpp
     src/core/render_params.cpp
-    src/core/edit_recipe_core.cpp
+    src/core/edit_recipe_json.cpp
+    src/core/edit_recipe_params_convert.cpp
+    src/core/edit_recipe_validate.cpp
     src/core/params_binary_tlv.cpp
+    src/core/edit_store_android_props.cpp
+    src/core/edit_store_sqlite_raii.cpp
+    src/core/edit_store_legacy_canon.cpp
+    src/core/edit_store_strict_json.cpp
     src/core/edit_store_sqlite.cpp
+    src/core/edit_store_gui_bridge.cpp
     src/core/gui_store.cpp
+    src/core/gui_store_validation.cpp
+    src/core/gui_store_macos.cpp
+    src/core/gui_store_windows.cpp
     src/platform/file_lock.cpp
     src/core/image_header_probe.cpp
     src/core/photo_pipeline_stages.cpp
@@ -178,7 +189,9 @@ set(CORE_SOURCES
     src/core/ai_model_package.cpp
     src/core/batch_journal.cpp
     src/core/diagnostics.cpp
-    src/ffi/sony2fuji_c.cpp
+    src/ffi/session_registry.cpp
+    src/ffi/capabilities_ffi.cpp
+    src/ffi/session_render_ffi.cpp
     src/ffi/viewport_pyramid_c.cpp
     src/ffi/sony_ptpip_c.cpp
     src/ffi/sony_ptpip_session_c.cpp
