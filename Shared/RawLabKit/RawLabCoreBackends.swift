@@ -14,6 +14,72 @@ public struct CoreBackendError: Error, Sendable {
 
 // MARK: - F15 Store Backends
 
+public enum EditSourceKind: String, Codable, Equatable, Sendable, CaseIterable {
+    case user
+    case agentMCP = "agent_mcp"
+    case agentCLI = "agent_cli"
+    case agentAssistant = "agent_assistant"
+}
+
+public struct EditProvenance: Codable, Equatable, Sendable {
+    public static let maxSourceNoteScalarCount = 512
+
+    public let sourceKind: EditSourceKind
+    public let sourceNote: String
+    public let sourceTimestampMs: Int64
+
+    public init(
+        sourceKind: EditSourceKind = .user,
+        sourceNote: String = "",
+        sourceTimestampMs: Int64 = 0
+    ) {
+        self.sourceKind = sourceKind
+        self.sourceNote = Self.normalizedNote(sourceNote)
+        self.sourceTimestampMs = max(0, sourceTimestampMs)
+    }
+
+    public static func normalizedNote(_ raw: String) -> String {
+        let cleaned = raw.replacingOccurrences(of: "\0", with: "")
+        if cleaned.unicodeScalars.count <= maxSourceNoteScalarCount {
+            return cleaned
+        }
+        return String(String.UnicodeScalarView(cleaned.unicodeScalars.prefix(maxSourceNoteScalarCount)))
+    }
+
+    public static func validated(
+        sourceKind: EditSourceKind,
+        sourceNote: String,
+        sourceTimestampMs: Int64
+    ) throws -> EditProvenance {
+        guard !sourceNote.unicodeScalars.contains("\0") else {
+            throw CoreBackendError(status: 2, reason: "invalid_argument", message: "source_note must not contain NUL bytes")
+        }
+        guard sourceNote.unicodeScalars.count <= maxSourceNoteScalarCount else {
+            throw CoreBackendError(status: 2, reason: "invalid_argument", message: "source_note must not exceed 512 characters")
+        }
+        guard sourceTimestampMs >= 0 else {
+            throw CoreBackendError(status: 2, reason: "invalid_argument", message: "source_timestamp_ms must be non-negative")
+        }
+        return EditProvenance(sourceKind: sourceKind, sourceNote: sourceNote, sourceTimestampMs: sourceTimestampMs)
+    }
+}
+
+public struct PreAgentAutoSnapshotOptions: Equatable, Sendable {
+    public let sessionID: String?
+    public let snapshotName: String?
+    public let rendition: EditSnapshotRendition?
+
+    public init(
+        sessionID: String? = nil,
+        snapshotName: String? = nil,
+        rendition: EditSnapshotRendition? = nil
+    ) {
+        self.sessionID = sessionID
+        self.snapshotName = snapshotName
+        self.rendition = rendition
+    }
+}
+
 public struct CoreEditStoreEntry: Sendable {
     public let photoKey: String
     public let platformKind: String
@@ -24,6 +90,7 @@ public struct CoreEditStoreEntry: Sendable {
     public let isUnusable: Bool
     public let deletedTombstone: Bool
     public let updatedAtMs: Int64
+    public let provenance: EditProvenance
 
     public init(
         photoKey: String,
@@ -34,7 +101,8 @@ public struct CoreEditStoreEntry: Sendable {
         rawUnusableBlob: String,
         isUnusable: Bool,
         deletedTombstone: Bool,
-        updatedAtMs: Int64
+        updatedAtMs: Int64,
+        provenance: EditProvenance = EditProvenance()
     ) {
         self.photoKey = photoKey
         self.platformKind = platformKind
@@ -45,6 +113,7 @@ public struct CoreEditStoreEntry: Sendable {
         self.isUnusable = isUnusable
         self.deletedTombstone = deletedTombstone
         self.updatedAtMs = updatedAtMs
+        self.provenance = provenance
     }
 }
 

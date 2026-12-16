@@ -460,4 +460,30 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
         XCTAssertThrowsError(try AdjustmentTransferPayload(source: probeSource, values: ["looks.film_emulsion": .object(["enabled": .boolean(true), "format": .string("invalid")])]))
         XCTAssertThrowsError(try AdjustmentTransferPayload(source: probeSource, values: ["looks.film_emulsion": .object(["enabled": .boolean(true), "grain": .object(["seed": .number(-1)])])]))
     }
+
+    func testV25SelfDescribingCapabilitiesAndUIUnits() throws {
+        let caps = AdjustmentFieldSpec.v25Capabilities
+        XCTAssertEqual(caps.recipeSchemaVersion, 25)
+        XCTAssertEqual(caps.ipcProtocolVersion, 1)
+        XCTAssertEqual(caps.totalParameters, 120)
+        XCTAssertEqual(caps.transferableParameters, 117)
+        XCTAssertEqual(caps.localOnlyParameters, 3)
+        XCTAssertEqual(caps.provenanceSources, ["user", "agent_mcp", "agent_cli", "agent_assistant"])
+        XCTAssertEqual(caps.parameters.count, 120)
+
+        let exposure = try XCTUnwrap(caps.descriptor(for: "light.exposure"))
+        XCTAssertFalse(exposure.readonly)
+        XCTAssertTrue(exposure.transferable)
+        XCTAssertEqual(exposure.group, "light")
+        XCTAssertEqual(exposure.macosUI.unit, "EV")
+        XCTAssertEqual(exposure.macosUI.min, -5.0)
+        XCTAssertEqual(exposure.macosUI.max, 5.0)
+        XCTAssertEqual(exposure.macosUI.step, 0.01)
+
+        let curve = try XCTUnwrap(caps.descriptor(for: "light.curve"))
+        XCTAssertEqual(curve.macosUI.subSteps["coordinate"], 0.001)
+
+        let localAi = try XCTUnwrap(caps.descriptor(for: "local.ai_denoise_enabled"))
+        XCTAssertFalse(localAi.transferable)
+    }
 }

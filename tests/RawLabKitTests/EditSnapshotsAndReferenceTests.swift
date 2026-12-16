@@ -30,16 +30,25 @@ private final class MockSnapshotCoreEditStore: CoreEditStoreInstance {
         let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         let idData = try JSONSerialization.data(withJSONObject: obj["identity"] ?? [:], options: [])
         let stateData = try JSONSerialization.data(withJSONObject: obj["state"] ?? [:], options: [])
+        let unkData = try JSONSerialization.data(withJSONObject: obj["unknown_slices"] ?? [:], options: [])
+        let sourceKind = (obj["source_kind"] as? String).flatMap(EditSourceKind.init(rawValue:)) ?? .user
+        let sourceNote = obj["source_note"] as? String ?? ""
+        let sourceTimestampMs = (obj["source_timestamp_ms"] as? NSNumber)?.int64Value ?? 0
         records[photoKey] = CoreEditStoreEntry(
             photoKey: photoKey,
             platformKind: "macos",
             identityJSON: idData,
             stateJSON: stateData,
-            unknownSlicesJSON: Data("{}".utf8),
+            unknownSlicesJSON: unkData,
             rawUnusableBlob: "",
             isUnusable: false,
             deletedTombstone: false,
-            updatedAtMs: 1_734_110_000_000
+            updatedAtMs: 1_734_110_000_000,
+            provenance: EditProvenance(
+                sourceKind: sourceKind,
+                sourceNote: sourceNote,
+                sourceTimestampMs: sourceTimestampMs
+            )
         )
         notifySeq &+= 1
     }
@@ -553,5 +562,74 @@ final class EditSnapshotsAndReferenceTests: XCTestCase {
 
             baseState = targetState
         }
+    }
+
+    func testAgentProvenanceAndPreAgentSessionBaselineSnapshots() throws {
+        let mock = MockSnapshotCoreEditStore()
+        RawLabCoreBackends.editStore = MockCoreEditStoreFactory(instance: mock)
+        defer { RawLabCoreBackends.editStore = nil }
+
+        let dir = temporaryRoot.appendingPathComponent("mac-prov-snap", isDirectory: true)
+        let photoURL = temporaryRoot.appendingPathComponent("agent-sample.arw")
+        try Data("raw-photo-bytes".utf8).write(to: photoURL)
+        let identity = try OriginalFileIdentity(photoURL)
+        let persistence = try MacEditPersistence(directory: dir)
+
+        // 1. User seed edit
+        _ = try persistence.saveState(
+            identity: identity,
+            state: makePhotoState(exposure: 0.35),
+            provenance: EditProvenance(sourceKind: .user, sourceNote: "User start", sourceTimestampMs: 1_000)
+        )
+        XCTAssertEqual(try persistence.provenance(for: photoURL)?.sourceKind, .user)
+        XCTAssertEqual(try persistence.listSnapshots(for: identity.path, rendition: .sdr).snapshots.count, 0)
+
+        // 2. Window takeover session creates exactly 1 baseline snapshot across multiple saves
+        for step in 1...3 {
+            let note512 = String(repeating: "测", count: 512)
+            _ = try persistence.saveState(
+                identity: identity,
+                state: makePhotoState(exposure: 0.35 + Double(step) * 0.2),
+                provenance: EditProvenance(
+                    sourceKind: .agentAssistant,
+                    sourceNote: step == 1 ? note512 : "Refined step \(step)",
+                    sourceTimestampMs: Int64(2_000 + step)
+                ),
+                autoSnapshot: PreAgentAutoSnapshotOptions(sessionID: "takeover-swift-1")
+            )
+        }
+        let sessionSnaps = try persistence.listSnapshots(for: identity.path, rendition: .sdr).snapshots
+        XCTAssertEqual(sessionSnaps.count, 1)
+        XCTAssertEqual(sessionSnaps.first?.name, "Before agent edit")
+        XCTAssertEqual(try sessionSnaps.first?.decodeState().settings.exposure ?? -99, 0.35, accuracy: 1e-6)
+        XCTAssertEqual(try persistence.provenance(for: photoURL)?.sourceKind, .agentAssistant)
+        XCTAssertEqual(try persistence.provenance(for: photoURL)?.sourceNote, "Refined step 3")
+
+        // 3. Standalone apply without sessionID creates a 2nd pre-apply snapshot
+        _ = try persistence.saveState(
+            identity: identity,
+            state: makePhotoState(exposure: 1.25),
+            provenance: EditProvenance(sourceKind: .agentMCP, sourceNote: "Standalone MCP", sourceTimestampMs: 5_000),
+            autoSnapshot: PreAgentAutoSnapshotOptions()
+        )
+        let allSnaps = try persistence.listSnapshots(for: identity.path, rendition: .sdr).snapshots
+        XCTAssertEqual(allSnaps.count, 2)
+        XCTAssertEqual(allSnaps.last?.name, "Before agent edit (2)")
+        XCTAssertEqual(try allSnaps.last?.decodeState().settings.exposure ?? -99, 0.95, accuracy: 1e-6)
+
+        // 4. Reject oversized (>512 scalars), NUL byte, or negative timestamp
+        XCTAssertThrowsError(
+            try EditProvenance.validated(
+                sourceKind: .agentCLI,
+                sourceNote: String(repeating: "x", count: 513),
+                sourceTimestampMs: 10
+            )
+        )
+        XCTAssertThrowsError(
+            try EditProvenance.validated(sourceKind: .agentCLI, sourceNote: "bad\0note", sourceTimestampMs: 10)
+        )
+        XCTAssertThrowsError(
+            try EditProvenance.validated(sourceKind: .agentCLI, sourceNote: "ok", sourceTimestampMs: -1)
+        )
     }
 }

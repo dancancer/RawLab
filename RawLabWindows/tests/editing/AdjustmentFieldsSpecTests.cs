@@ -384,6 +384,29 @@ public sealed class AdjustmentFieldsSpecTests
         Assert.Equal(OptString(json, "hdr_scale_from_protocol"), actual.HdrScaleFromProtocol);
     }
 
+    [Fact]
+    public void V25SelfDescribingCapabilitiesAndDescriptorsMatchSingleSourceSpec()
+    {
+        var caps = AdjustmentFieldSpec.V25Capabilities;
+        Assert.Equal(25, caps.RecipeSchemaVersion);
+        Assert.Equal(1, caps.IpcProtocolVersion);
+        Assert.Equal(120, caps.TotalParameters);
+        Assert.Equal(117, caps.TransferableParameters);
+        Assert.Equal(3, caps.LocalOnlyParameters);
+        Assert.Equal(["user", "agent_mcp", "agent_cli", "agent_assistant"], caps.ProvenanceSources);
+
+        var exposure = Assert.IsType<AdjustmentParameterDescriptorV25>(caps.DescriptorForId("light.exposure"));
+        Assert.False(exposure.Readonly);
+        Assert.True(exposure.Transferable);
+        Assert.Equal("EV", exposure.WindowsUI.Unit);
+        Assert.Equal(-5.0, exposure.WindowsUI.Min);
+        Assert.Equal(5.0, exposure.WindowsUI.Max);
+        Assert.Equal(0.01, exposure.WindowsUI.Step);
+
+        var curve = Assert.IsType<AdjustmentParameterDescriptorV25>(caps.DescriptorForId("light.curve"));
+        Assert.Equal(0.001, curve.WindowsUI.SubSteps["coordinate"]);
+    }
+
     private static void AssertProtocolRuntimeAcceptance(AdjustmentField field, JsonElement proto)
     {
         var isHdr = proto.GetProperty("hdr_only").GetBoolean();

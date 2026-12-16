@@ -271,7 +271,8 @@ void EditStoreSqlite::reconcileExternalEditsJsonLocked(bool isWindows) {
 void EditStoreSqlite::syncEditWithJsonBridge(
     bool isWindows,
     const std::string& photoKey,
-    const std::function<EditSyncBridgeUpdate(const EditSyncBridgeContext&)>& mutator) {
+    const std::function<EditSyncBridgeUpdate(const EditSyncBridgeContext&)>& mutator,
+    const AutoSnapshotOptions& autoSnapshot) {
     requireValidPhotoKey(photoKey);
     std::lock_guard<std::mutex> lk(editsMutex_);
     ScopedFileLock fileLock(editsLockPath_);
@@ -301,9 +302,11 @@ void EditStoreSqlite::syncEditWithJsonBridge(
         {
             SqliteStmt st(editsDb_,
                 isWindows
-                    ? "SELECT photo_key, unknown_slices_json, canonical_state_json, identity_json, is_unusable, deleted_tombstone "
+                    ? "SELECT photo_key, unknown_slices_json, canonical_state_json, identity_json, is_unusable, deleted_tombstone, "
+                      "source_kind, source_note, source_timestamp_ms "
                       "FROM edit_records WHERE lookup_key = ?1 LIMIT 1;"
-                    : "SELECT photo_key, unknown_slices_json, canonical_state_json, identity_json, is_unusable, deleted_tombstone "
+                    : "SELECT photo_key, unknown_slices_json, canonical_state_json, identity_json, is_unusable, deleted_tombstone, "
+                      "source_kind, source_note, source_timestamp_ms "
                       "FROM edit_records WHERE photo_key = ?1 LIMIT 1;");
             st.bindText(1, lookupKey);
             if (st.stepRow(editsDb_)) {
@@ -313,6 +316,9 @@ void EditStoreSqlite::syncEditWithJsonBridge(
                     if (st.colInt(4) != 0) {
                         throw StoreError(6, "output_io_error", "Corrupt or unsupported record for " + photoKey + " in edits store");
                     }
+                    ctx.existingSourceKind = st.colIsNull(6) ? "user" : st.colText(6);
+                    ctx.existingSourceNote = st.colIsNull(7) ? "" : st.colText(7);
+                    ctx.existingSourceTimestampMs = st.colIsNull(8) ? 0 : st.colInt64(8);
                     const std::string unkStr = st.colText(1);
                     std::string rawSlice;
                     try {
@@ -358,6 +364,29 @@ void EditStoreSqlite::syncEditWithJsonBridge(
 
         const EditSyncBridgeUpdate update = mutator(ctx);
 
+        EditProvenance nextProv;
+        if (update.provenance.has_value()) {
+            nextProv = *update.provenance;
+            if (!isValidEditSourceKind(nextProv.sourceKind)) {
+                throw StoreError(2, "invalid_argument",
+                    "source_kind must be one of 'user', 'agent_mcp', 'agent_cli', 'agent_assistant'");
+            }
+            if (nextProv.sourceNote.find('\0') != std::string::npos || !isValidUtf8Strict(nextProv.sourceNote) ||
+                countUtf8Codepoints(nextProv.sourceNote) > 512) {
+                throw StoreError(2, "invalid_argument", "source_note must be valid UTF-8 <= 512 characters");
+            }
+            if (nextProv.sourceTimestampMs < 0) {
+                throw StoreError(2, "invalid_argument", "source_timestamp_ms must be non-negative");
+            }
+        } else if (ctx.existingRecordJson.has_value()) {
+            nextProv.sourceKind = isValidEditSourceKind(ctx.existingSourceKind) ? ctx.existingSourceKind : "user";
+            nextProv.sourceNote = ctx.existingSourceNote;
+            nextProv.sourceTimestampMs = ctx.existingSourceTimestampMs;
+        } else {
+            nextProv.sourceKind = "user";
+            nextProv.sourceTimestampMs = update.updatedAtMs;
+        }
+
         Json unkStored = Json::object();
         if (!update.unknownSlicesJson.empty()) {
             try { unkStored = Json::parse(update.unknownSlicesJson); } catch (...) {}
@@ -366,17 +395,28 @@ void EditStoreSqlite::syncEditWithJsonBridge(
 
         {
             SqliteTx tx(editsDb_);
+            if (autoSnapshot.enabled) {
+                bool snapCreated = false;
+                (void)ensureAutoSnapshotInTxLocked(
+                    effectivePhotoKey,
+                    lookupKey,
+                    ctx.existingRecordJson,
+                    autoSnapshot,
+                    snapCreated);
+            }
             {
                 SqliteStmt upSt(editsDb_,
                     "INSERT INTO edit_records(photo_key, lookup_key, platform_kind, identity_json, "
                     "canonical_state_json, unknown_slices_json, raw_unusable_blob, is_unusable, "
-                    "deleted_tombstone, updated_at_ms) "
-                    "VALUES(?1, ?2, ?3, ?4, ?5, ?6, NULL, 0, 0, ?7) "
+                    "deleted_tombstone, updated_at_ms, source_kind, source_note, source_timestamp_ms) "
+                    "VALUES(?1, ?2, ?3, ?4, ?5, ?6, NULL, 0, 0, ?7, ?8, ?9, ?10) "
                     "ON CONFLICT(photo_key) DO UPDATE SET "
                     "lookup_key=excluded.lookup_key, platform_kind=excluded.platform_kind, "
                     "identity_json=excluded.identity_json, canonical_state_json=excluded.canonical_state_json, "
                     "unknown_slices_json=excluded.unknown_slices_json, raw_unusable_blob=NULL, "
-                    "is_unusable=0, deleted_tombstone=0, updated_at_ms=excluded.updated_at_ms;");
+                    "is_unusable=0, deleted_tombstone=0, updated_at_ms=excluded.updated_at_ms, "
+                    "source_kind=excluded.source_kind, source_note=excluded.source_note, "
+                    "source_timestamp_ms=excluded.source_timestamp_ms;");
                 upSt.bindText(1, effectivePhotoKey);
                 upSt.bindText(2, lookupKey);
                 upSt.bindText(3, isWindows ? "windows" : "macos");
@@ -384,6 +424,9 @@ void EditStoreSqlite::syncEditWithJsonBridge(
                 upSt.bindText(5, update.canonicalStateJson.empty() ? "{}" : update.canonicalStateJson);
                 upSt.bindText(6, dumpCompactJson(unkStored));
                 upSt.bindInt64(7, update.updatedAtMs);
+                upSt.bindText(8, nextProv.sourceKind);
+                upSt.bindText(9, nextProv.sourceNote);
+                upSt.bindInt64(10, nextProv.sourceTimestampMs);
                 upSt.stepDone(editsDb_);
             }
             if (update.clearMigration) {

@@ -174,6 +174,8 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         const Json req = parseStrictJsonObject(requestJson, 2, "invalid_argument");
         static const std::unordered_set<std::string> kAllowedReq = {
             "data_dir", "photo_path", "adjustments", "is_raster", "film_id", "master_recipe_id",
+            "source_kind", "source_note", "source_timestamp_ms", "provenance",
+            "auto_snapshot", "snapshot_session_id", "snapshot_name",
         };
         for (const auto& kv : req.items()) {
             if (kAllowedReq.find(kv.key()) == kAllowedReq.end()) {
@@ -209,6 +211,34 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         }
 
         const bool isRaster = req.at("is_raster").get<bool>();
+        const int64_t nowMs = platform::currentUnixMillis();
+        const store::EditProvenance prov = store::parseAndValidateEditProvenance(
+            req, store::EditProvenance{"agent_mcp", "", nowMs});
+
+        store::AutoSnapshotOptions autoSnap;
+        autoSnap.enabled = (prov.sourceKind != "user");
+        if (req.contains("auto_snapshot") && !req.at("auto_snapshot").is_null()) {
+            if (!req.at("auto_snapshot").is_boolean()) {
+                throw StoreError(2, "invalid_argument", "auto_snapshot must be a boolean");
+            }
+            autoSnap.enabled = req.at("auto_snapshot").get<bool>();
+        }
+        if (req.contains("snapshot_session_id") && !req.at("snapshot_session_id").is_null()) {
+            if (!req.at("snapshot_session_id").is_string() || req.at("snapshot_session_id").get<std::string>().empty()) {
+                throw StoreError(2, "invalid_argument", "snapshot_session_id must be a nonempty string");
+            }
+            autoSnap.sessionId = req.at("snapshot_session_id").get<std::string>();
+        }
+        if (req.contains("snapshot_name") && !req.at("snapshot_name").is_null()) {
+            if (!req.at("snapshot_name").is_string() || req.at("snapshot_name").get<std::string>().empty()) {
+                throw StoreError(2, "invalid_argument", "snapshot_name must be a nonempty string");
+            }
+            autoSnap.snapshotName = req.at("snapshot_name").get<std::string>();
+        }
+        std::string autoSnapshotId;
+        autoSnap.outSnapshotId = &autoSnapshotId;
+        autoSnap.createdAtMs = prov.sourceTimestampMs > 0 ? prov.sourceTimestampMs : nowMs;
+
         const ParsedAdjustments parsedAdj = parseAndValidateAdjustments(
             req.at("adjustments"), isRaster, filmId, masterRecipeId);
 
@@ -244,6 +274,7 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
             if (!isWindows) {
                 Json finalState;
                 auto update = buildMacBridgeUpdate(ctx, identity, parsedAdj, isRaster, hadExisting, finalState);
+                update.provenance = prov;
                 std::string finalFilmId;
                 if (finalState.contains("filmID") && finalState.at("filmID").is_string()) {
                     finalFilmId = finalState.at("filmID").get<std::string>();
@@ -254,15 +285,21 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
                 };
                 return update;
             }
-            return buildWindowsBridgeUpdate(ctx, identity, parsedAdj, isRaster, hadExisting, resultMeta);
-        });
+            auto update = buildWindowsBridgeUpdate(ctx, identity, parsedAdj, isRaster, hadExisting, resultMeta);
+            update.provenance = prov;
+            return update;
+        }, autoSnap);
 
-        const Json result = {
+        Json result = {
             {"action", hadExisting ? "updated" : "created"},
             {"photo_path", identity.path},
             {"edits_file", platform::pathToUtf8(editsFile)},
             {"filmID", resultMeta.value("filmID", "")},
             {"masterRecipeID", resultMeta.value("masterRecipeID", Json(nullptr))},
+            {"source_kind", prov.sourceKind},
+            {"source_note", prov.sourceNote},
+            {"source_timestamp_ms", prov.sourceTimestampMs},
+            {"auto_snapshot_id", autoSnapshotId.empty() ? Json(nullptr) : Json(autoSnapshotId)},
         };
         return GuiStoreResult{true, GuiStoreStatus::Ok, "ok", "", dumpCompactJson(result)};
     } catch (const StoreError& err) {
