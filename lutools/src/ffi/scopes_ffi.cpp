@@ -1,0 +1,239 @@
+#include "sony2fuji/ffi/sony2fuji_c.h"
+
+#include "core/scopes.h"
+#include "ffi/sony2fuji_c_internal.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <new>
+
+namespace {
+
+static_assert(sizeof(sony2fuji_scope_probe_query_v1) == 16, "Scope probe query C ABI size");
+static_assert(sizeof(sony2fuji_scope_probe_result_v1) == 96, "Scope probe result C ABI size");
+static_assert(sizeof(sony2fuji_scope_waveform_col_stats_v1) == 24, "Scope waveform col stats C ABI size");
+static_assert(sizeof(sony2fuji_scope_vectorscope_target_v1) == 16, "Scope vectorscope target C ABI size");
+static_assert(sizeof(void*) != 8 || sizeof(sony2fuji_scopes_config_v1) == 136, "Scopes config C ABI size");
+static_assert(sizeof(void*) != 8 || sizeof(sony2fuji_scopes_result_v1) == 696, "Scopes result C ABI size");
+
+bool buildToneCurveSet(
+    const sony2fuji_tone_curve_set_v2_config* cfg,
+    sony2fuji::ScopeToneCurveSet& outSet
+) {
+    outSet = {};
+    if (!cfg) {
+        return true;
+    }
+    if (cfg->version != SONY2FUJI_TONE_CURVE_SET_V2_CONFIG_VERSION ||
+        cfg->struct_size != sizeof(*cfg) ||
+        (cfg->apply_to_luminosity != 0 && cfg->apply_to_luminosity != 1) ||
+        cfg->reserved != 0) {
+        return false;
+    }
+    std::array<sony2fuji::ToneCurveConfig, 4> coreCurves{};
+    for (size_t i = 0; i < 4; ++i) {
+        if (!sony2fuji::ffi_detail::toCoreToneCurveConfig(cfg->curves[i], coreCurves[i]) ||
+            !sony2fuji::validToneCurve(coreCurves[i], sony2fuji::ToneCurveEndpoints::Free)) {
+            return false;
+        }
+    }
+    sony2fuji::ToneCurveParametricConfig paramCfg;
+    if (!sony2fuji::ffi_detail::toCoreParametricCurveConfig(cfg->parametric, paramCfg)) {
+        return false;
+    }
+
+    outSet.applyToLuminosity = cfg->apply_to_luminosity != 0;
+    outSet.parametric = sony2fuji::ToneCurveParametric(paramCfg);
+    outSet.active = outSet.parametric.active();
+    for (size_t i = 0; i < 4; ++i) {
+        outSet.curves[i] = sony2fuji::ToneCurve(coreCurves[i], sony2fuji::ToneCurveEndpoints::Free);
+        outSet.active = outSet.active || outSet.curves[i].active();
+    }
+    return true;
+}
+
+bool validOutBufferNoOverlap(
+    const sony2fuji_buffer* image,
+    const sony2fuji_scopes_config_v1* config,
+    const sony2fuji_scopes_result_v1* out
+) noexcept {
+    using sony2fuji::ffi_detail::overlapsBytes;
+    if (overlapsBytes(image, sizeof(*image), out, sizeof(*out)) ||
+        overlapsBytes(config, sizeof(*config), out, sizeof(*out))) {
+        return false;
+    }
+
+    const struct {
+        const void* ptr;
+        uint64_t bytes;
+    } outRegions[] = {
+        {out->luma_waveform, static_cast<uint64_t>(out->luma_waveform_capacity) * sizeof(float)},
+        {out->parade_r, static_cast<uint64_t>(out->parade_capacity) * sizeof(float)},
+        {out->parade_g, static_cast<uint64_t>(out->parade_capacity) * sizeof(float)},
+        {out->parade_b, static_cast<uint64_t>(out->parade_capacity) * sizeof(float)},
+        {out->vectorscope, static_cast<uint64_t>(out->vectorscope_capacity) * sizeof(float)},
+        {out->waveform_col_stats,
+         static_cast<uint64_t>(out->waveform_col_stats_capacity) * sizeof(sony2fuji_scope_waveform_col_stats_v1)},
+    };
+
+    for (size_t i = 0; i < sizeof(outRegions) / sizeof(outRegions[0]); ++i) {
+        const auto& reg = outRegions[i];
+        if (!reg.ptr || reg.bytes == 0) continue;
+        if (overlapsBytes(reg.ptr, reg.bytes, image->data, image->size_bytes) ||
+            overlapsBytes(reg.ptr, reg.bytes, config, sizeof(*config)) ||
+            overlapsBytes(reg.ptr, reg.bytes, out, sizeof(*out))) {
+            return false;
+        }
+        for (size_t j = i + 1; j < sizeof(outRegions) / sizeof(outRegions[0]); ++j) {
+            if (outRegions[j].ptr && outRegions[j].bytes > 0 &&
+                overlapsBytes(reg.ptr, reg.bytes, outRegions[j].ptr, outRegions[j].bytes)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+extern "C" {
+
+sony2fuji_status sony2fuji_compute_scopes(
+    const sony2fuji_buffer* image,
+    const sony2fuji_scopes_config_v1* config,
+    sony2fuji_scopes_result_v1* out_result
+) {
+    if (!image || !config || !out_result ||
+        config->version != SONY2FUJI_SCOPES_CONFIG_VERSION ||
+        config->struct_size != sizeof(*config) ||
+        config->reserved0 != 0 ||
+        out_result->version != SONY2FUJI_SCOPES_RESULT_VERSION ||
+        out_result->struct_size != sizeof(*out_result) ||
+        out_result->reserved0 != 0 ||
+        out_result->reserved1 != 0 ||
+        out_result->reserved2 != 0) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+
+    if (!validOutBufferNoOverlap(image, config, out_result)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+
+    try {
+        sony2fuji::ScopeToneCurveSet toneCurveSet;
+        if (!buildToneCurveSet(config->tone_curve, toneCurveSet)) {
+            return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+        }
+
+        const sony2fuji::PixelBufferView view{
+            image->data,
+            image->size_bytes,
+            image->width,
+            image->height,
+            image->stride_bytes,
+            static_cast<sony2fuji::PixelBufferFormat>(image->pixel_format),
+        };
+
+        sony2fuji::ScopesRequest req;
+        req.flags = config->flags;
+        req.sampleStride = config->sample_stride;
+        req.waveformCols = config->waveform_cols;
+        req.waveformRows = config->waveform_rows;
+        req.paradeCols = config->parade_cols;
+        req.paradeRows = config->parade_rows;
+        req.vectorscopeSize = config->vectorscope_size;
+        req.toneCurveSampleMode = config->tone_curve_sample_mode;
+        req.toneCurve = config->tone_curve ? &toneCurveSet : nullptr;
+        req.anchorCount = config->anchor_count;
+        if (config->anchor_count > SONY2FUJI_SCOPES_MAX_PINNED_ANCHORS) {
+            return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+        }
+        for (uint32_t i = 0; i < SONY2FUJI_SCOPES_MAX_PINNED_ANCHORS; ++i) {
+            req.anchors[i] = config->anchors[i];
+        }
+        req.liveProbe = config->live_probe;
+
+        sony2fuji::ScopesOutputViews outViews;
+        outViews.lumaWaveform = out_result->luma_waveform;
+        outViews.lumaWaveformCapacity = out_result->luma_waveform_capacity;
+        outViews.paradeR = out_result->parade_r;
+        outViews.paradeG = out_result->parade_g;
+        outViews.paradeB = out_result->parade_b;
+        outViews.paradeCapacity = out_result->parade_capacity;
+        outViews.vectorscope = out_result->vectorscope;
+        outViews.vectorscopeCapacity = out_result->vectorscope_capacity;
+        outViews.waveformColStats = out_result->waveform_col_stats;
+        outViews.waveformColStatsCapacity = out_result->waveform_col_stats_capacity;
+
+        sony2fuji::ScopesMetadata meta;
+        const sony2fuji::RenderStatus status = sony2fuji::computeScopesBuffer(view, req, outViews, meta);
+        if (status != sony2fuji::RenderStatus::Ok) {
+            return toFfiStatus(status);
+        }
+
+        out_result->sampled_width = meta.sampledWidth;
+        out_result->sampled_height = meta.sampledHeight;
+        out_result->effective_stride = meta.effectiveStride;
+        out_result->sampled_pixels = meta.sampledPixels;
+        for (size_t i = 0; i < 6; ++i) {
+            out_result->vectorscope_targets[i] = meta.vectorscopeTargets[i];
+        }
+        out_result->skin_line_x0 = meta.skinLineX0;
+        out_result->skin_line_y0 = meta.skinLineY0;
+        out_result->skin_line_x1 = meta.skinLineX1;
+        out_result->skin_line_y1 = meta.skinLineY1;
+        for (size_t i = 0; i < SONY2FUJI_SCOPES_MAX_PINNED_ANCHORS; ++i) {
+            out_result->anchors[i] = meta.anchors[i];
+        }
+        out_result->live_probe = meta.liveProbe;
+        return SONY2FUJI_STATUS_OK;
+    } catch (const std::bad_alloc&) {
+        return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return SONY2FUJI_STATUS_PROCESSING_ERROR;
+    }
+}
+
+sony2fuji_status sony2fuji_scopes_project_rgb(
+    float r,
+    float g,
+    float b,
+    float norm_x,
+    const sony2fuji_tone_curve_set_v2_config* tone_curve,
+    sony2fuji_scope_tone_curve_sample_mode sample_mode,
+    sony2fuji_scope_probe_result_v1* out_probe
+) {
+    if (!out_probe ||
+        !std::isfinite(r) || !std::isfinite(g) || !std::isfinite(b) || !std::isfinite(norm_x) ||
+        norm_x < 0.0f || norm_x > 1.0f ||
+        (sample_mode != SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_IS_OUTPUT &&
+         sample_mode != SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_IS_INPUT)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    try {
+        sony2fuji::ScopeToneCurveSet toneCurveSet;
+        if (!buildToneCurveSet(tone_curve, toneCurveSet)) {
+            return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+        }
+        *out_probe = {};
+        sony2fuji::projectScopeRgb(
+            static_cast<double>(r),
+            static_cast<double>(g),
+            static_cast<double>(b),
+            static_cast<double>(norm_x),
+            1u,
+            tone_curve ? &toneCurveSet : nullptr,
+            sample_mode,
+            *out_probe);
+        return SONY2FUJI_STATUS_OK;
+    } catch (const std::bad_alloc&) {
+        return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return SONY2FUJI_STATUS_PROCESSING_ERROR;
+    }
+}
+
+} // extern "C"
