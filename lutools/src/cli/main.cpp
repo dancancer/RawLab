@@ -321,7 +321,7 @@ static int runMain(int argc, char* argv[]) {
             arg == "--snapshots-list" || arg == "--snapshots-create" ||
             arg == "--snapshots-get" || arg == "--snapshots-rename" ||
             arg == "--snapshots-delete" || arg == "--request" ||
-            arg == "--worker" ||
+            arg == "--takeover" || arg == "--worker" ||
             (i == 1 && (arg == "--recipe" || arg == "--lens-database" || arg == "--print-recipe" || arg == "--input")))
             return runAgentCommands(argc, argv);
         // Legacy option values may themselves be filenames such as "--json".

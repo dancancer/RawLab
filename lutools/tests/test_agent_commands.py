@@ -19,11 +19,14 @@ ERROR_CODES = {
     "invalid_argument", "invalid_recipe", "io_error", "processing_error",
     "unsupported", "out_of_memory", "output_io_error",
     "cancelled", "ai_not_ready", "license_required",
+    "user_revoked", "permission_denied", "window_not_found", "ambiguous_window",
+    "jump_confirmation_required", "user_declined_jump", "busy",
+    "invalid_params", "method_not_found",
 }
 COMMANDS = {
     "capabilities", "validate_recipe", "info", "preview", "export",
     "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
-    "save_preset", "sync_photo_edit",
+    "save_preset", "sync_photo_edit", "takeover",
     "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
 }
 
@@ -126,7 +129,7 @@ class AgentCommands(unittest.TestCase):
             "commands": [
                 "capabilities", "validate_recipe", "info", "preview", "export",
                 "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
-                "save_preset", "sync_photo_edit",
+                "save_preset", "sync_photo_edit", "takeover",
                 "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
             ],
             "input_types": (["raw", "raster"] if sys.platform in ("darwin", "win32") else ["raw"])+(["hdr_raster"] if hdr else [])+(["proraw"] if proraw else []),
@@ -176,6 +179,13 @@ class AgentCommands(unittest.TestCase):
                     "recipe_min_version": 25, "processing_version": 4,
                     "sources": ["dcp_file", "dng_embedded"],
                     "options": ["hue_sat_map", "look_table", "tone_curve"]})
+                v25_caps = result["result"]["v25_capabilities"]
+                self.assertEqual(v25_caps["recipe_schema_version"], 25)
+                self.assertEqual(v25_caps["ipc_protocol_version"], 1)
+                self.assertEqual(v25_caps["total_parameters"], 120)
+                self.assertEqual(v25_caps["transferable_parameters"], 117)
+                self.assertEqual(v25_caps["local_only_parameters"], 3)
+                self.assertTrue(v25_caps["takeover"]["supported"])
                 features = result["result"]["optional_features"]
                 self.assertEqual(result["result"]["tone_controls"], {
                     "version": 1, "recipe_min_version": 5, "range": [-1, 1],
@@ -1658,6 +1668,190 @@ class AgentCommands(unittest.TestCase):
         self.document["output"]["path"] = "profiles/good.dcp"
         self.write_recipe()
         self.envelope(self.run_cli("--recipe", self.recipe, "--json"), "export", "invalid_argument")
+
+    def test_sync_photo_edit_provenance_and_auto_snapshot_flags(self):
+        if sys.platform not in ("darwin", "win32"):
+            return
+        data_dir = self.root / "prov-data"
+        photo = self.root / "prov.dng"
+        photo.write_bytes(pathlib.Path(__file__).parent.joinpath("fixtures/linear-uncompressed.dng").read_bytes())
+
+        req = self.root / "prov_req.json"
+        req.write_text(json.dumps({
+            "data_dir": str(data_dir),
+            "photo_path": str(photo),
+            "is_raster": False,
+            "adjustments": {"exposure": 0.45},
+        }), encoding="utf-8")
+
+        res = self.envelope(
+            self.run_cli(
+                "--sync-photo-edit", "--request", req,
+                "--source-note", "CLI contrast lift",
+                "--source-timestamp-ms", "1765800001000",
+                "--snapshot-session-id", "cli-sess-1",
+                "--json",
+            ),
+            "sync_photo_edit",
+        )["result"]
+        self.assertEqual(res["source_kind"], "agent_cli")
+        self.assertEqual(res["source_note"], "CLI contrast lift")
+        self.assertEqual(res["source_timestamp_ms"], 1765800001000)
+        self.assertTrue(res["auto_snapshot_id"])
+
+        snaps = self.envelope(
+            self.run_cli(
+                "--snapshots-list", "--request",
+                self._write_temp_json("snap_list_prov.json", {
+                    "data_dir": str(data_dir),
+                    "photo_key": res["photo_path"],
+                }),
+                "--json",
+            ),
+            "snapshots_list",
+        )["result"]["snapshots"]
+        self.assertEqual(len(snaps), 1)
+        self.assertEqual(snaps[0]["snapshot_id"], res["auto_snapshot_id"])
+
+        # Conflict between CLI flag and request JSON must reject
+        req_conflict = self.root / "prov_conflict.json"
+        req_conflict.write_text(json.dumps({
+            "data_dir": str(data_dir),
+            "photo_path": str(photo),
+            "is_raster": False,
+            "source_kind": "agent_mcp",
+            "adjustments": {"exposure": 0.6},
+        }), encoding="utf-8")
+        self.envelope(
+            self.run_cli("--sync-photo-edit", "--request", req_conflict, "--source-kind", "agent_cli", "--json"),
+            "sync_photo_edit",
+            "invalid_argument",
+        )
+
+    def _write_temp_json(self, filename, obj):
+        p = self.root / filename
+        p.write_text(json.dumps(obj), encoding="utf-8")
+        return p
+
+    @unittest.skipUnless(os.name == "posix", "UDS takeover test runs on POSIX")
+    def test_takeover_uds_ipc_roundtrip_and_errors(self):
+        import socket
+        import threading
+
+        short_tmp = tempfile.TemporaryDirectory(prefix="rl-cli-", dir="/tmp")
+        self.addCleanup(short_tmp.cleanup)
+        ipc_dir = pathlib.Path(short_tmp.name) / "ipc"
+        ipc_dir.mkdir(mode=0o700)
+        os.chmod(ipc_dir, 0o700)
+
+        sock_path = ipc_dir / f"rawlab-agent-v1-{os.getpid()}-win-1.sock"
+        token = "a" * 40
+        received = []
+        mode = {"behavior": "ok"}
+
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(str(sock_path))
+        os.chmod(sock_path, 0o600)
+        srv.listen(8)
+        stop_evt = threading.Event()
+
+        def serve():
+            srv.settimeout(0.05)
+            while not stop_evt.is_set():
+                try:
+                    conn, _ = srv.accept()
+                except TimeoutError:
+                    continue
+                except OSError:
+                    break
+                with conn:
+                    raw = b""
+                    while not raw.endswith(b"\n"):
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            break
+                        raw += chunk
+                    if not raw:
+                        continue
+                    req = json.loads(raw.decode("utf-8"))
+                    received.append(req)
+                    auth = (req.get("params") or {}).get("_auth", {}).get("token")
+                    if auth != token:
+                        resp = {"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32011, "message": "Bad token", "data": {"reason": "permission_denied"}}}
+                    elif mode["behavior"] == "user_revoked":
+                        resp = {"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32010, "message": "User clicked Stop", "data": {"reason": "user_revoked"}}}
+                    elif mode["behavior"] == "unsupported":
+                        resp = {"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32012, "message": "HDR unsupported", "data": {"reason": "unsupported"}}}
+                    else:
+                        resp = {"jsonrpc": "2.0", "id": req["id"], "result": {"echo_method": req["method"], "window_id": "win-1", "applied": True}}
+                    conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
+
+        th = threading.Thread(target=serve, daemon=True)
+        th.start()
+        try:
+            disc_path = ipc_dir / "window-win-1.json"
+            disc_path.write_text(json.dumps({
+                "version": 1,
+                "pid": os.getpid(),
+                "endpoint": str(sock_path),
+                "token": token,
+                "window_id": "win-1",
+                "active_photo_path": "/tmp/a.ARW",
+                "started_at_ms": 1765800000000,
+            }), encoding="utf-8")
+            os.chmod(disc_path, 0o600)
+
+            # Stale discovery file should be cleaned up automatically
+            stale_path = ipc_dir / "window-stale.json"
+            stale_path.write_text(json.dumps({
+                "version": 1,
+                "pid": 99999999,
+                "endpoint": str(ipc_dir / "rawlab-agent-v1-99999999-stale.sock"),
+                "token": token,
+                "window_id": "stale",
+                "active_photo_path": None,
+                "started_at_ms": 1765800000000,
+            }), encoding="utf-8")
+            os.chmod(stale_path, 0o600)
+
+            apply_req = self._write_temp_json("takeover_apply.json", {
+                "mode": "diff",
+                "units": "ui",
+                "changes": {"light.exposure": 0.5},
+            })
+            ok_env = self.envelope(
+                self.run_cli(
+                    "--takeover", "--method", "apply_edits",
+                    "--ipc-dir", str(ipc_dir),
+                    "--request", str(apply_req),
+                    "--source-note", "CLI takeover test",
+                    "--json",
+                ),
+                "takeover",
+            )
+            self.assertEqual(ok_env["result"]["echo_method"], "apply_edits")
+            self.assertFalse(stale_path.exists(), "Stale discovery file must be unlinked")
+            self.assertEqual(received[-1]["params"]["provenance"]["source_kind"], "agent_cli")
+            self.assertEqual(received[-1]["params"]["provenance"]["source_note"], "CLI takeover test")
+
+            mode["behavior"] = "user_revoked"
+            rev_env = self.envelope(
+                self.run_cli("--takeover", "--method", "get_state", "--window-id", "win-1", "--ipc-dir", str(ipc_dir), "--json"),
+                "takeover",
+                "user_revoked",
+            )
+            self.assertIsNone(rev_env["error"]["status"])
+
+            mode["behavior"] = "unsupported"
+            self.envelope(
+                self.run_cli("--takeover", "--method", "get_state", "--window-id", "win-1", "--ipc-dir", str(ipc_dir), "--json"),
+                "takeover",
+                "unsupported",
+            )
+        finally:
+            stop_evt.set()
+            th.join(timeout=2)
+            srv.close()
 
 
 if __name__ == "__main__":

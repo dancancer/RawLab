@@ -1,5 +1,6 @@
 #include "agent_commands.h"
 #include "bsh_cli_report.h"
+#include "ipc_takeover_client.h"
 #include "raw_info.h"
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/gui_store.h"
@@ -448,13 +449,17 @@ private:
 int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
     bool jsonOutput = false, capabilities = false, printRecipe = false, printTransfer = false;
     bool info = false, preview = false, analyze = false;
-    bool savePreset = false, syncPhotoEdit = false;
+    bool savePreset = false, syncPhotoEdit = false, takeover = false;
     bool snapshotsList = false, snapshotsCreate = false, snapshotsGet = false;
     bool snapshotsRename = false, snapshotsDelete = false;
     bool xmpOverwrite = false;
     std::string recipeFile, inputFile, infoFile, previewFile, lensDatabase, requestFile;
     std::string importXmpFile, outputLookFile, xmpName, xmpDataDir;
     std::string probeInputProfileFile, listDngProfilesFile;
+    std::string takeoverWindowId, takeoverMethod, takeoverIpcDir;
+    std::string cliSourceKind, cliSourceNote, cliSnapshotSessionId, cliSnapshotName;
+    std::optional<int64_t> cliSourceTimestampMs;
+    std::optional<bool> cliAutoSnapshot;
     std::vector<std::string> rawSamples;
     uint32_t previewEdge = 1280;
     bool hasGpuOverride = false;
@@ -470,6 +475,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         analyze |= arg == "--analyze";
         savePreset |= arg == "--save-preset";
         syncPhotoEdit |= arg == "--sync-photo-edit";
+        takeover |= arg == "--takeover";
         snapshotsList |= arg == "--snapshots-list";
         snapshotsCreate |= arg == "--snapshots-create";
         snapshotsGet |= arg == "--snapshots-get";
@@ -501,6 +507,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         : isImportXmp ? "import_xmp"
         : isProbeInputProfile ? "probe_input_profile"
         : isListDngProfiles ? "list_dng_profiles"
+        : takeover ? "takeover"
         : info ? "info"
         : printRecipe ? "validate_recipe"
         : printTransfer ? "print_transfer"
@@ -537,9 +544,11 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
     try {
         bool seenJson = false, seenCapabilities = false, seenPrint = false, seenPrintTransfer = false;
         bool seenAnalyze = false, seenEdge = false, seenSavePreset = false, seenSyncPhotoEdit = false;
+        bool seenTakeover = false;
         bool seenSnapshotsList = false, seenSnapshotsCreate = false, seenSnapshotsGet = false;
         bool seenSnapshotsRename = false, seenSnapshotsDelete = false;
         bool seenGpu = false, seenOverwrite = false;
+        bool seenSourceNote = false, seenSourceTs = false, seenAutoSnap = false;
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
             if (arg == "--json" && !seenJson) seenJson = true;
@@ -549,12 +558,40 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             else if (arg == "--analyze" && !seenAnalyze) seenAnalyze = true;
             else if (arg == "--save-preset" && !seenSavePreset) seenSavePreset = true;
             else if (arg == "--sync-photo-edit" && !seenSyncPhotoEdit) seenSyncPhotoEdit = true;
+            else if (arg == "--takeover" && !seenTakeover) seenTakeover = true;
             else if (arg == "--snapshots-list" && !seenSnapshotsList) seenSnapshotsList = true;
             else if (arg == "--snapshots-create" && !seenSnapshotsCreate) seenSnapshotsCreate = true;
             else if (arg == "--snapshots-get" && !seenSnapshotsGet) seenSnapshotsGet = true;
             else if (arg == "--snapshots-rename" && !seenSnapshotsRename) seenSnapshotsRename = true;
             else if (arg == "--snapshots-delete" && !seenSnapshotsDelete) seenSnapshotsDelete = true;
             else if (arg == "--overwrite" && !seenOverwrite) seenOverwrite = true;
+            else if (arg == "--auto-snapshot" && !seenAutoSnap) { seenAutoSnap = true; cliAutoSnapshot = true; }
+            else if (arg == "--no-auto-snapshot" && !seenAutoSnap) { seenAutoSnap = true; cliAutoSnapshot = false; }
+            else if (arg == "--window-id" && takeoverWindowId.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                takeoverWindowId = argv[++i];
+            else if (arg == "--method" && takeoverMethod.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                takeoverMethod = argv[++i];
+            else if (arg == "--ipc-dir" && takeoverIpcDir.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                takeoverIpcDir = argv[++i];
+            else if (arg == "--source-kind" && cliSourceKind.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                cliSourceKind = argv[++i];
+            else if (arg == "--source-note" && !seenSourceNote && i + 1 < argc && argv[i + 1][0] != '-') {
+                seenSourceNote = true;
+                cliSourceNote = argv[++i];
+            }
+            else if (arg == "--source-timestamp-ms" && !seenSourceTs && i + 1 < argc) {
+                const std::string val = argv[++i];
+                int64_t parsedTs = 0;
+                const auto res = std::from_chars(val.data(), val.data() + val.size(), parsedTs);
+                if (res.ec != std::errc() || res.ptr != val.data() + val.size() || parsedTs < 0)
+                    return fail("invalid_argument", "--source-timestamp-ms must be a non-negative integer", 2);
+                seenSourceTs = true;
+                cliSourceTimestampMs = parsedTs;
+            }
+            else if (arg == "--snapshot-session-id" && cliSnapshotSessionId.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                cliSnapshotSessionId = argv[++i];
+            else if (arg == "--snapshot-name" && cliSnapshotName.empty() && i + 1 < argc && argv[i + 1][0] != '-')
+                cliSnapshotName = argv[++i];
             else if (arg == "--import-xmp" && importXmpFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
                 importXmpFile = argv[++i];
             else if (arg == "--probe-input-profile" && probeInputProfileFile.empty() && i + 1 < argc && argv[i + 1][0] != '-')
@@ -599,10 +636,18 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             }
             else return fail("invalid_argument", "Unexpected, duplicate or incomplete argument: " + arg, 2);
         }
+        if (!takeover && (!takeoverWindowId.empty() || !takeoverMethod.empty() || !takeoverIpcDir.empty())) {
+            return fail("invalid_argument", "--window-id, --method, and --ipc-dir require --takeover", 2);
+        }
+        if (!syncPhotoEdit && !takeover &&
+            (!cliSourceKind.empty() || seenSourceNote || seenSourceTs || seenAutoSnap ||
+             !cliSnapshotSessionId.empty() || !cliSnapshotName.empty())) {
+            return fail("invalid_argument", "Provenance and auto-snapshot flags require --sync-photo-edit or --takeover", 2);
+        }
         if (capabilities) {
             if (!recipeFile.empty() || !inputFile.empty() || printRecipe || printTransfer || info || preview ||
                 analyze || !rawSamples.empty() || seenEdge || !lensDatabase.empty() ||
-                savePreset || syncPhotoEdit || isSnapshotCommand || !requestFile.empty() || seenGpu ||
+                savePreset || syncPhotoEdit || takeover || isSnapshotCommand || !requestFile.empty() || seenGpu ||
                 isImportXmp || !outputLookFile.empty() || !xmpName.empty() || !xmpDataDir.empty() || seenOverwrite)
                 return fail("invalid_argument", "Capabilities cannot be combined with another command");
 #if defined(SONY2FUJI_ENABLE_METAL)
@@ -675,8 +720,34 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             versions.push_back(24);
             versions.push_back(25);
             std::cout << machineJson(envelope(command, {{"recipe_versions", versions},
-                {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles", "save_preset", "sync_photo_edit", "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete"}},
+                {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles", "save_preset", "sync_photo_edit", "takeover", "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete"}},
                 {"worker_protocol", 1},
+                {"v25_capabilities", {
+                    {"recipe_schema_version", 25},
+                    {"ipc_protocol_version", 1},
+                    {"total_parameters", 120},
+                    {"transferable_parameters", 117},
+                    {"local_only_parameters", 3},
+                    {"groups", {"looks", "light", "color", "detail", "effects", "geometry"}},
+                    {"supported_modes", {"sdr", "hdr"}},
+                    {"provenance_sources", {"user", "agent_mcp", "agent_cli", "agent_assistant"}},
+                    {"guardrails", {
+                        {"clamp_non_finite", true},
+                        {"jump_confirm_exposure_ev", 2.0},
+                        {"jump_confirm_shadows", 55.0}
+                    }},
+                    {"takeover", {
+                        {"supported", true},
+                        {"protocol", "jsonrpc-2.0"},
+                        {"ipc_protocol_version", 1},
+#if defined(_WIN32)
+                        {"transport", "named_pipe"},
+#else
+                        {"transport", "unix_domain_socket"},
+#endif
+                        {"modes", {"batch", "window_takeover"}}
+                    }}
+                }},
                 {"input_types", inputs},
                 {"raster_input", raster},
                 {"hdr",hdr},
@@ -932,6 +1003,77 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             }
             return 0;
         }
+        if (takeover) {
+            if (!recipeFile.empty() || !inputFile.empty() || printRecipe || printTransfer || info || preview ||
+                analyze || !rawSamples.empty() || seenEdge || !lensDatabase.empty() || seenGpu ||
+                isImportXmp || isProbeInputProfile || isListDngProfiles || savePreset || syncPhotoEdit || isSnapshotCommand) {
+                return fail("invalid_argument", "--takeover cannot be combined with other commands");
+            }
+            Json params = Json::object();
+            std::string method = takeoverMethod;
+            if (!requestFile.empty()) {
+                std::ifstream reqStream(std::filesystem::u8path(requestFile), std::ios::binary);
+                if (!reqStream) {
+                    return fail("io_error", "Cannot read request file: " + requestFile, SONY2FUJI_STATUS_IO_ERROR);
+                }
+                std::string rawReq((std::istreambuf_iterator<char>(reqStream)), std::istreambuf_iterator<char>());
+                Json parsedReq;
+                std::string parseErr;
+                if (!parseStrictJsonObjectCli(rawReq, parsedReq, parseErr)) {
+                    return fail("invalid_argument", parseErr);
+                }
+                if (parsedReq.contains("method") && parsedReq.at("method").is_string() && method.empty()) {
+                    method = parsedReq.at("method").get<std::string>();
+                    params = parsedReq.contains("params") && parsedReq.at("params").is_object()
+                        ? parsedReq.at("params")
+                        : Json::object();
+                } else {
+                    params = std::move(parsedReq);
+                }
+            }
+            if (method.empty()) {
+                return fail("invalid_argument", "--takeover requires --method <name> or 'method' in --request");
+            }
+            if (method == "apply_edits") {
+                Json prov = params.contains("provenance") && params.at("provenance").is_object()
+                    ? params.at("provenance")
+                    : Json::object();
+                if (!cliSourceKind.empty()) {
+                    if (prov.contains("source_kind") && prov.at("source_kind").is_string() &&
+                        prov.at("source_kind").get<std::string>() != cliSourceKind) {
+                        return fail("invalid_argument", "Conflicting --source-kind and provenance.source_kind");
+                    }
+                    prov["source_kind"] = cliSourceKind;
+                } else if (!prov.contains("source_kind")) {
+                    prov["source_kind"] = "agent_cli";
+                }
+                if (seenSourceNote) {
+                    if (prov.contains("source_note") && prov.at("source_note").is_string() &&
+                        prov.at("source_note").get<std::string>() != cliSourceNote) {
+                        return fail("invalid_argument", "Conflicting --source-note and provenance.source_note");
+                    }
+                    prov["source_note"] = cliSourceNote;
+                }
+                if (cliSourceTimestampMs.has_value()) {
+                    if (prov.contains("source_timestamp_ms") && prov.at("source_timestamp_ms").is_number_integer() &&
+                        prov.at("source_timestamp_ms").get<int64_t>() != *cliSourceTimestampMs) {
+                        return fail("invalid_argument", "Conflicting --source-timestamp-ms and provenance.source_timestamp_ms");
+                    }
+                    prov["source_timestamp_ms"] = *cliSourceTimestampMs;
+                }
+                params["provenance"] = std::move(prov);
+            }
+            const auto ipcRes = cli_ipc::callWindowTakeover(method, params, takeoverWindowId, takeoverIpcDir);
+            if (!ipcRes.ok) {
+                return fail(ipcRes.errorCode, ipcRes.errorMessage, nullptr);
+            }
+            if (jsonOutput) {
+                std::cout << machineJson(envelope("takeover", ipcRes.result)) << '\n';
+            } else {
+                std::cout << ipcRes.result.dump(2) << '\n';
+            }
+            return 0;
+        }
         if (savePreset || syncPhotoEdit || isSnapshotCommand) {
             const int storeCmdCount = (savePreset ? 1 : 0) + (syncPhotoEdit ? 1 : 0) +
                 (snapshotsList ? 1 : 0) + (snapshotsCreate ? 1 : 0) + (snapshotsGet ? 1 : 0) +
@@ -955,9 +1097,52 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
 
             Json result;
             if (savePreset || syncPhotoEdit) {
+                std::string effectiveRequestJson = requestJson;
+                if (syncPhotoEdit) {
+                    Json reqObj;
+                    std::string parseError;
+                    if (!parseStrictJsonObjectCli(requestJson, reqObj, parseError)) {
+                        return fail("invalid_argument", parseError, SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                    }
+                    const bool hasTopKind = reqObj.contains("source_kind") && !reqObj.at("source_kind").is_null();
+                    const bool hasNestedKind = reqObj.contains("provenance") && reqObj.at("provenance").is_object() &&
+                        reqObj.at("provenance").contains("source_kind") && !reqObj.at("provenance").at("source_kind").is_null();
+                    if (!cliSourceKind.empty()) {
+                        if (hasTopKind && reqObj.at("source_kind").is_string() && reqObj.at("source_kind").get<std::string>() != cliSourceKind) {
+                            return fail("invalid_argument", "Conflicting --source-kind and request source_kind", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                        }
+                        reqObj["source_kind"] = cliSourceKind;
+                    } else if (!hasTopKind && !hasNestedKind) {
+                        reqObj["source_kind"] = "agent_cli";
+                    }
+                    if (seenSourceNote) {
+                        if (reqObj.contains("source_note") && reqObj.at("source_note").is_string() &&
+                            reqObj.at("source_note").get<std::string>() != cliSourceNote) {
+                            return fail("invalid_argument", "Conflicting --source-note and request source_note", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                        }
+                        reqObj["source_note"] = cliSourceNote;
+                    }
+                    if (cliSourceTimestampMs.has_value()) {
+                        if (reqObj.contains("source_timestamp_ms") && reqObj.at("source_timestamp_ms").is_number_integer() &&
+                            reqObj.at("source_timestamp_ms").get<int64_t>() != *cliSourceTimestampMs) {
+                            return fail("invalid_argument", "Conflicting --source-timestamp-ms and request source_timestamp_ms", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                        }
+                        reqObj["source_timestamp_ms"] = *cliSourceTimestampMs;
+                    }
+                    if (cliAutoSnapshot.has_value()) {
+                        reqObj["auto_snapshot"] = *cliAutoSnapshot;
+                    }
+                    if (!cliSnapshotSessionId.empty()) {
+                        reqObj["snapshot_session_id"] = cliSnapshotSessionId;
+                    }
+                    if (!cliSnapshotName.empty()) {
+                        reqObj["snapshot_name"] = cliSnapshotName;
+                    }
+                    effectiveRequestJson = reqObj.dump(-1, ' ', false, Json::error_handler_t::replace);
+                }
                 const auto res = savePreset
-                    ? gui_store::savePresetFromRequestJson(requestJson)
-                    : gui_store::syncPhotoEditFromRequestJson(requestJson);
+                    ? gui_store::savePresetFromRequestJson(effectiveRequestJson)
+                    : gui_store::syncPhotoEditFromRequestJson(effectiveRequestJson);
                 if (!res.ok) {
                     return fail(res.code, res.message, static_cast<int>(res.status));
                 }
