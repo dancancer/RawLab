@@ -48,6 +48,8 @@ class ServerConfig:
     lens_database: Path | None = None
     enable_gui_sync: bool = False
     data_dir: Path | None = None
+    enable_takeover: bool = False
+    ipc_dir: Path | None = None
 
     def __post_init__(self):
         if not Path(self.cli).is_absolute() or any(
@@ -76,7 +78,11 @@ class ServerConfig:
             object.__setattr__(self, "lens_database", path)
         if type(self.enable_gui_sync) is not bool:
             raise ValueError("enable_gui_sync must be a boolean")
+        if type(self.enable_takeover) is not bool:
+            raise ValueError("enable_takeover must be a boolean")
         if self.data_dir is not None:
             object.__setattr__(self, "data_dir", _validate_data_dir(Path(self.data_dir)))
         elif self.enable_gui_sync:
             object.__setattr__(self, "data_dir", _validate_data_dir(default_data_dir()))
+        if self.ipc_dir is not None:
+            object.__setattr__(self, "ipc_dir", _validate_data_dir(Path(self.ipc_dir)))

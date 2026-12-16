@@ -121,7 +121,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     if command in (
                         "capabilities", "validate_recipe", "info", "preview", "export",
                         "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
-                        "save_preset", "sync_photo_edit",
+                        "save_preset", "sync_photo_edit", "takeover",
                         "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
                     )
                 ]
