@@ -27,6 +27,7 @@
    - 提供者表留一个可选的设置回调；对宿主公开的 C 函数留到 P1 再加。
 5. **测试资源在测试运行时生成**：一份合成的 `.roptics` 和 `.rfilm`，不提交二进制，也不含任何胶片数据。CPU/GPU 一致性、光晕、颗粒测试都改用它。
 6. **建议分 3 个 PR**，第 8 节详述。改动和删除 CI 断言要用户一次性批准第 5.1 节的清单。
+7. **引擎代码里有一部分标定常数的来源不能公开，不能原样搬**，见 1.11。T4 要先做常数来源清理。
 
 ## 1. 现状清单
 
@@ -176,7 +177,7 @@
 | 引擎源码 | `src/analog_provider.cpp`（524 行）、`src/analog_internal.h`（452）、`src/cpu/diffusion_cpu.cpp`（400）、`src/cpu/film_cpu.cpp`（548）、`src/gpu/metal_analog.mm`（983）、`src/gpu/metal_analog_shaders.h`（700）、`src/gpu/d3d11_analog.cpp`（996）、`src/gpu/d3d11_analog_shaders.h`（668）、`src/gpu/gles_analog.cpp`（989）、`src/gpu/gles_analog_shaders.h`（636）、`src/roi_halo.cpp`（117）、`src/platform/apple_bundle_assets.mm`（36）、`src/platform/windows_assets.cpp`（62） | **搬**，删掉授权部分后约 7,000 行 |
 | 门槛判断 | `src/license_ed25519.cpp:288-313`（`licensedMaxMajor`、`checkDiffusionEntitlement`、`checkFilmEntitlement`） | **只重写这几个函数的逻辑**，放进新文件 `export_gate.cpp`。不带过来任何验签代码。 |
 | 授权链 | `src/license_codec.cpp`、`src/license_ed25519.cpp`、`src/license_v2.cpp`、`third_party/monocypher/*`、`cmake/AnalogLicenseKeys.cmake`、`tools/analog_keys.py`、`tools/keygen_ed25519.py`、`tools/tests/test_analog_keys.py`、`tests/license_tests.cpp`、`tests/license_v2_tests.cpp`、`tests/license_official_tests.cpp`、`tests/cmake/test_root_key_guard.cmake`、`tests/fixtures/*`、`docs/key-ceremony.md`、`docs/license-format-v2.md` | **不搬** |
-| 资源与打包工具 | `assets/film_pack_v3.rfilm`、`assets/diffusion_catalog.roptics`、`assets/manifest.json`、`tools/pack_assets.py`、`tools/tests/test_pack_assets_flags.py` | **不搬**。`pack_assets.py` 里的 fispec 读取、型号名单和格式写入混在一起，没法干净拆开；A1、A5 各自重写打包器时，再移植 `encode_*_flags` 和它的测试。 |
+| 资源与打包工具 | `assets/film_pack_v3.rfilm`、`assets/diffusion_catalog.roptics`、`assets/manifest.json`、`tools/pack_assets.py`、`tools/tests/test_pack_assets_flags.py` | **不搬**。`pack_assets.py` 里的旧资源读取、型号名单和格式写入混在一起，没法干净拆开；A1、A5 各自重写打包器时，再移植 `encode_*_flags` 和它的测试。 |
 | 动态库专用 | `src/analog_export.h`、`src/analog_exports.map`、`tests/check_exports.py`、`tests/dynamic_load_tests.cpp`、`tests/test_provider_registration.h` | 按方案 b **不搬** |
 | 测试 | `tests/grain_sensitometry_tests.cpp`、`tests/roi_halo_tests.cpp`、`tests/metal_cpu_parity_tests.mm`、`tests/metal_roi_parity_tests.mm`、`tests/d3d11_cpu_parity_tests.cpp`、`tests/gles_cpu_parity_tests.cpp`、`tests/validate_shaders.py` | **搬**，改为使用合成资源，见第 6 节 |
 
@@ -193,6 +194,19 @@
 - 构建标记，约在 `:484-488`；
 - 提供者表中的授权字段，约在 `:515-517`；
 - 编译期默认资源目录 `RAWLAB_ANALOG_DEFAULT_ASSETS_DIR`，约在 `:452`。
+
+### 1.11 引擎常数的来源清理
+
+私仓引擎里，柔光半径换算、光晕的半径和权重、边缘外推这几处标定常数和公式，来源和旧资源包相同，不能随开源代码发布。逐项对照只记在维护者本机，不放进公开仓库，以免把这些数值本身公开出去。
+
+**处理：**
+- T4 搬入引擎前，先列出引擎和三端着色器里的全部常数和公式，逐项标出处：公开标准（例如 sRGB、Rec.709 的编码常数和亮度系数）、自有、来源不能公开。
+- 来源不能公开的，O1 里一律换掉：
+  - 能由公开物理关系或我们自己的数据推出的，就推导；
+  - 推不出的，先放中性占位值，并注明"待 A5（柔光）或 A2（光晕）重新标定"。
+  - 面板在 O1 期间是隐藏的，所以这些改动不会影响用户。
+- 搬进主仓的每个常数都在 `tools/film-data/` 的常数清单里记出处，和 A0 的来源清单用同一套检查。
+- 维护者合入前在本机对照一次，确认被替换的旧值一个都没有带进 `lutools/src/analog/`。
 
 ## 2. 引擎落在哪里
 
@@ -464,7 +478,7 @@ A1、A5 的干净资源进来以后，"不得有 `AnalogAssets`"要改成"`Analo
 | **T1** 客户端去授权 | 1.3–1.6 节中四端的删改；中性文案；重新生成字符串；删 `scripts/ci/test_analog_token_storage.py`。这一步还不改 C ABI，三个授权函数暂时还在，只是没人调用。 | 四端都能编译；客户端代码中搜不到 `activateLicense`、`AnalogTokenStore`、`Keychain`、`DPAPI`、`Keystore` 授权用法；可用性测试通过 | `python3 -m pytest scripts/ci`；`python scripts/localization/generate.py --check`；`swift test --filter AnalogAvailabilityTests`；`swift test --filter AnalogSettingsTests`；`bash RawLabMac/build.sh`；`./gradlew -p RawLabAndroid :app:testDebugUnitTest :app:assembleDebug`；Windows：`python3 RawLabWindows/build-remote.py --verify` 或在本机运行 `RawLabWindows/build.ps1` 和托管测试 | 1.5 天 |
 | **T2** 去掉私仓注入 | 第 4 节全部；删 `scripts/release/check_analog_engine.py` 及测试；四端打包检查改成无条件 | 任何脚本都不再读取 `RAWLAB_ANALOG_DIR` 或根公钥；四端包里都没有 `AnalogAssets` 和引擎库 | `python3 -m pytest RawLabMac/tests/test_build_environment.py RawLabWindows/tests/remote_build_test.py scripts/release/tests`；`bash RawLabMac/build.sh`（会运行 `bundle.sh`）；`bash lutools/platform/ios/build-framework.sh`；`RawLabWindows/tests/BuildScriptChecks.ps1`；`bash RawLabAndroid/scripts/build-release.sh`（需要本机签名配置） | 1 天 |
 | **T3** C ABI v2 | 3.1、3.2 节的核心部分：删授权字段和函数，加 `query_ready`、`set_max_unlocked_major`，版本改为 2；注册表实现就绪语义；加载器去掉 `dlopen`；删加载器测试和假模块；`analog_hook_tests` 改造，新增"已注册但未就绪时按未启用渲染"的用例；重新生成 ABI 夹具；删 Windows 的 P/Invoke 和 Mac 的测试桩 | 不带引擎时核心测试全绿；夹具一致；`AbiLayoutChecks` 通过 | `bash lutools/test.sh`；`ctest --test-dir lutools/build-macos --output-on-failure -L analog`；`python3 -m pytest scripts/ci/test_abi_layout.py scripts/ci/test_abi_header_freeze.py`；Windows 托管测试 | 1 天 |
-| **T4** 搬入引擎 | 按 1.10、2.1、2.3 节新提交引擎源码，提交说明写明来源 `1baa41c`；删授权部分；新建 `export_gate`；`query_ready` 带负缓存；去掉编译期默认资源目录；合成资源头文件；迁移测试（第 6 节）；Android 一致性测试接线 | 默认构建 `sony2fuji_analog_available` 返回 0，配方渲染逐像素不变；合成资源下 CPU 测试全绿；记录核心体积变化 | `bash lutools/test.sh`；`ctest --test-dir lutools/build-macos --output-on-failure -R analog_engine`；`bash RawLabMac/build.sh`；iOS `build-framework.sh`；Android `:app:assembleDebug`；Windows 构建。**实体 GPU**：`ctest --test-dir lutools/build-macos -L hw_gpu -R analog_engine`（本机 Mac）、Windows 实体 GPU 上跑 `analog_engine_d3d11_parity`、Android 实机推送 `rawlab_analog_gles_parity` | 2.5 天 |
+| **T4** 搬入引擎 | 先按 1.11 做常数来源清理并提交常数清单；再按 1.10、2.1、2.3 节新提交引擎源码，提交说明写明来源 `1baa41c`；删授权部分；新建 `export_gate`；`query_ready` 带负缓存；去掉编译期默认资源目录；合成资源头文件；迁移测试（第 6 节）；Android 一致性测试接线 | 默认构建 `sony2fuji_analog_available` 返回 0，配方渲染逐像素不变；合成资源下 CPU 测试全绿；记录核心体积变化 | `bash lutools/test.sh`；`ctest --test-dir lutools/build-macos --output-on-failure -R analog_engine`；`bash RawLabMac/build.sh`；iOS `build-framework.sh`；Android `:app:assembleDebug`；Windows 构建。**实体 GPU**：`ctest --test-dir lutools/build-macos -L hw_gpu -R analog_engine`（本机 Mac）、Windows 实体 GPU 上跑 `analog_engine_d3d11_parity`、Android 实机推送 `rawlab_analog_gles_parity` | 2.5 天 |
 | **T5** 新检查 | 5.3 节的 `test_analog_open_source.py`；`check_ctest_inventory.py` 加集合 | 对照验证：临时加回一处 `RAWLAB_ANALOG_DIR`、一个 `.rfilm` 文件，检查会变红，撤回后变绿 | `python3 -m pytest scripts/ci`；`python scripts/ci/check_ctest_inventory.py --build-dir lutools/build-macos --ci-label ci_macos_arm64 --platform macos` | 0.5 天 |
 | **T6** 文档 | 1.9 节；`analog_extension.h` 头注释；`edit-json.md` | `scripts/ci/test_doc_links.py` 通过；公开文档只写技术内容 | `python3 -m pytest scripts/ci/test_doc_links.py` | 0.5 天 |
 | **T7** 全量验证与 PR | 每端一次完整构建、本机启动冒烟（面板隐藏、带 Analog 字段的配方能打开和导出）；PR 描述里分开写本机检查、托管 CI、静态检查、待做的实机/GPU 验证 | 托管 CI 全绿；CODEOWNERS 路径有绑定 head/base SHA 的独立复核 | `python3 -m pytest`（等同于 CI 的 contracts 步骤） | 1–1.5 天 |
@@ -489,7 +503,7 @@ A1、A5 的干净资源进来以后，"不得有 `AnalogAssets`"要改成"`Analo
 | Q4 | 条目标记徽标（`tierPill` 等）和目录 JSON 的 `tier`、`since_major` 字段 | O1 在四端删掉徽标（面板本来就隐藏，用户看不到变化）；目录字段保留，P1 再按宿主输入决定是否显示 |
 | Q5 | 链接例外正文 `LICENSE-RAWLAB-ANALOG-EXCEPTION:16-20` 里以 Analog 引擎举例 | O1 不改正文，只改描述性文档；正文修订和例外的后续审阅一起做 |
 | Q6 | 引擎着色器放在 `lutools/src/analog/gpu/`，不在现有 `/lutools/src/gpu/*shader*` 的 CODEOWNERS 范围内 | 在 `.github/CODEOWNERS` 加一行 `/lutools/src/analog/gpu/*shader*`，和核心着色器同等复核 |
-| Q7 | 引擎代码里的经验常数是否都是自写的：光晕 sigma 和权重（私仓 `src/analog_internal.h:300-301`）、颗粒的 ISO 幂律、片幅尺度；默认型号名（`:143`、`:158`）是否保留 | 请用户确认常数为自有经验值，在 A0 来源清单里登记为"自有"；默认型号名 O1 不改，型号 ID 保持不变，商标改名在 A5 处理 |
+| Q7 | 引擎代码里的经验常数是不是自有的 | **已核实，不全是**：柔光半径换算、光晕半径和权重、边缘外推的来源和旧资源包相同，见 1.11。建议在 T4 按 1.11 清理：能推导的推导，推不出的先放中性占位，等 A5、A2 重新标定。颗粒的 ISO 幂律和片幅尺度也在清理范围内逐项核对。默认型号名 O1 不改，型号 ID 保持不变，商标改名在 A5 处理 |
 | Q8 | 测试资源是在运行时生成，还是提交小的二进制文件 | 运行时生成，仓库里不出现任何 `.rfilm`、`.roptics` |
 | Q9 | 旧资源的 SHA-256 黑名单要不要写进公开测试 | 要。哈希不泄露内容，能直接拦住误提交 |
 | Q10 | PR 拆分 | 3 个 PR，见第 8 节 |
