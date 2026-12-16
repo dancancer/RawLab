@@ -5,9 +5,9 @@
 <h1 align="center">RawLab</h1>
 
 <p align="center">
-  <strong>RAW development, color science, film optics, and wireless camera workflow — native on every screen.</strong><br>
-  Point Color, Camera Calibration, Selective Color, 8-channel B&amp;W, Halation &amp; Bloom, GPU spatial detail,<br>
-  tone curves, master recipes, and Sony Wi-Fi camera transfer — powered by one C++17 core across macOS, Windows, iPhone, iPad and Android.
+  <strong>Any camera. Any look. Anywhere.</strong><br>
+  An open-source, native darkroom for camera RAW, Sigma X3F &amp; HDR photos — with open-source film simulation &amp; optics, DCP profiles, local masks, Spot Heal, wide-gamut 16-bit export, AI denoise, Sony Wi-Fi tethering &amp; MCP.<br>
+  One shared C++17 GPU engine (Metal · Direct3D 11 · OpenGL ES 3.1) across macOS, Windows, iPhone, iPad &amp; Android.
 </p>
 
 <p align="center">
@@ -34,27 +34,53 @@
 
 ## Why RawLab
 
-- **Highlight-safe RAW & HDR development with full color science.** Develops RAW
-  files from Sony, Fujifilm, Canon, Nikon, Panasonic, Pentax, Sigma X3F and
-  other cameras supported by LibRaw, alongside phone gain-map HDR, Apple ProRAW
-  and ordinary JPEG, PNG, TIFF and HEIF images — non-destructively, with
-  local-illumination highlights/shadows, Tone Curve v2 (free endpoint X/Y,
-  Luminosity and 4-band parametric curves), Camera Calibration, Point Color,
-  Selective Color, Classic 8-channel B&W and GPU spatial detail.
-- **Film color & optical character without brand lock-in.** Built-in film looks
-  and 14 master recipes scale smoothly from 0–200% strength, paired with
-  Halation, Bloom and Negative Asymmetric Grain (`135` / `120` format presets).
-  Import your own CUBE or RLOOK LUTs and split-compare against the neutral
-  rendering at any time.
-- **Camera-to-editor workflow, one engine everywhere.** Connect wirelessly to
-  Sony cameras via QR-code Wi-Fi, SSH Access Auth, dual-slot or incremental
-  import and live-view tethering on Android (**preview** on iOS), inspect edits
-  with quantitative RGB/HSB sampling and non-destructive overlays, and render
-  identically across native SwiftUI/AppKit, Compose, WPF, CLI and MCP through
-  one shared C++17 core.
-- **Local, private and open source.** Licensed under `GPL-3.0-only` with no
-  account, no cloud upload and no subscription — every edit runs on your device,
-  with optional on-demand hardware-GPU AI denoise models on desktop.
+- **True native apps, one bit-consistent engine.** No Electron or web wrappers —
+  native SwiftUI/AppKit (macOS), WPF (Windows), SwiftUI (iPhone & iPad), and
+  Jetpack Compose (Android) clients all run one shared C++17 core with
+  **Metal**, **Direct3D 11**, and **OpenGL ES 3.1** acceleration plus automatic
+  CPU fallback, so every slider, curve, and recipe renders identically on every
+  screen.
+- **Darkroom-grade RAW v4, HDR & wide-gamut color science.** Develops RAW files
+  from Sony, Fujifilm, Canon, Nikon, Panasonic, Pentax, **Sigma Foveon X3F**,
+  Apple ProRAW, phone gain-map HDR, and 16-bit PNG/TIFF — powered by Processing
+  v4 (noise-adaptive dual AAHD + VNG Bayer demosaic, front-end capture
+  sharpening, `OkLCh_LMSReg` hue-preserving gamut compression), scene-linear
+  **DCP Camera Input Profiles**, full color tools (Tone Curve v2, Camera
+  Calibration, Point Color, Selective Color, Classic 8-channel B&W, Color
+  Grading v2), and real-ICC **`sRGB` / `Display P3` / `Adobe RGB (1998)` /
+  `ProPhoto RGB`** + **16-bit lossless TIFF/PNG/rendered DNG** export.
+- **Open-source film aesthetics — transparent today, spectral tomorrow.**
+  Ships today with **24 clean-room bundled film looks**, **14 v5 white-box
+  parametric master recipes** (fully editable sliders with smooth `0–200%`
+  strength scaling and zero black-box lock-in), and physical **Halation**,
+  **Bloom**, and **Negative Asymmetric Grain** (`135` / `120` presets), plus
+  custom `.cube` / `.rlook` LUT, `.dcp` profile, and read-only Adobe `.xmp`
+  preset/profile import. On top of that, **RawLab Analog** — our
+  GPU-accelerated physical film & optics engine — is actively merging into
+  `lutools` under `GPL-3.0-only`, backed by primary-source film & paper curves
+  digitized directly from manufacturer technical datasheets and evolving
+  toward a layer-by-layer spectral darkroom engine
+  ([roadmap](docs/architecture/roadmap.md) ·
+  [data survey](docs/architecture/film-simulation-data-survey-2026-12-16.md)).
+- **Non-destructive local retouching & hardware-GPU AI denoise.** Sculpt light
+  selectively with **Mask Stack v1** (up to `16` layers × `16` sub-components:
+  gradients, 120 fps edge-aware brush, luminance/color range, boolean ops, and
+  16 local operators) and remove blemishes with **Spot Heal / Clone v1** (up to
+  `128` items). Desktop adds dual-mode **AI Denoise v2** (`Fast` Ansel +
+  `Quality` DualDn RAW + NAFNet) running exclusively on Apple Silicon Core ML /
+  Windows DirectML, alongside linear-light wavelet NR across all platforms.
+- **Shoot-to-grade workflow & quantitative inspection.** Connect wirelessly to
+  Sony cameras via QR-code Wi-Fi, SSH Access Auth, dual-slot/resumable
+  incremental import, and live-view tap-to-focus tethering on Android
+  (**preview** on iOS). Compare confidently with **Named Edit Snapshots**,
+  Side-by-Side / Wipe **Reference Split View**, dual histograms, cross-image
+  `RGB + HSB` vector crosshair probes, 5 non-destructive inspection overlays, and
+  a view-only **RAW Focus Point** overlay.
+- **100% local, private, open source & automation-ready.** Licensed under
+  `GPL-3.0-only` with no account, no cloud upload, and no subscription — originals
+  stay untouched and edits live in local SQLite WAL databases. Power users and
+  AI agents get the `sony2fuji` CLI, versioned Edit JSON (up to schema `25`),
+  desktop hot-reload transfer, and the built-in `rawlab_mcp` MCP server.
 
 ## What's new in 0.17
 
@@ -76,9 +102,17 @@ compatibility boundaries and known limits.
 
 ## Screenshots
 
-### 0.14 Color Science, Film Optics & Spatial Detail
+### Local Retouching, Color Science & Film Optics
 
 <table>
+  <tr>
+    <td width="50%"><img src="docs/images/manual/mac-local-masks-en.jpg" alt="RawLab for Mac Local Masks: gradients, edge-aware brush and 16 local operators"></td>
+    <td width="50%"><img src="docs/images/manual/mac-spot-heal-en.jpg" alt="RawLab for Mac Spot Heal and Clone with Auto texture search"></td>
+  </tr>
+  <tr>
+    <td align="center">Local Masks: gradients, edge-aware brush &amp; 16 local operators</td>
+    <td align="center">Spot Heal &amp; Clone with Auto texture search</td>
+  </tr>
   <tr>
     <td width="50%"><img src="docs/images/readme/mac-point-color-en.jpg" alt="RawLab for Mac Point Color (3/8 swatches), Camera Calibration and Selective Color"></td>
     <td width="50%"><img src="docs/images/readme/mac-bw-mixer-en.jpg" alt="RawLab for Mac Classic B&W 8-Channel Mixer"></td>
@@ -140,6 +174,14 @@ compatibility boundaries and known limits.
 <details open>
 <summary><b>Develop</b></summary>
 
+- **RAW Processing v4 & DCP Input Calibration**: Processing v4
+  (`rawlab/4/standard`, default for new RAW edits) with striped parallel
+  AAHD + VNG noise-adaptive dual Bayer demosaic, front-end Richardson–Lucy
+  capture sharpening (`raw_detail`), scene-side `OkLCh_LMSReg` hue-preserving
+  gamut compression, and scene-linear
+  [DCP Camera Input Profiles](lutools/docs/camera-input-profile.md)
+  (dual-illuminant interpolation, DNG embedded profiles and SHA-256 profile
+  library).
 - Exposure (±5 EV SDR), camera-space white balance, on-canvas **WB Eyedropper**,
   **SDR raster relative WB**, local-illumination highlights/shadows, contrast,
   black/white points, vibrance, clarity and dehaze.
@@ -156,34 +198,58 @@ compatibility boundaries and known limits.
   USM v2** (radius, detail and edge masking), purple/green **Defringe** (RAW &
   raster), vignette, **Halation**, **Bloom**, and **Negative Asymmetric Grain**
   (`135` / `120` format presets + custom controls).
-- Linear-light wavelet noise reduction (luma, chroma, coarse-chroma) and
-  on-demand hardware-GPU **AI denoising** on Apple Silicon macOS (Core ML) and
-  Windows x64 (DirectML) with continuous 0–100% DualDn strength blending.
-  Models download explicitly in-app on first use, require a hardware GPU with
-  no CPU neural fallback (excluded on Intel macOS), and keep
+- **Local Retouching (SDR)**: **Mask Stack v1** (up to `16` layers × `16`
+  sub-components: linear/radial gradients, edge-aware brush with 120 fps GPU
+  previews, luminance/color range, low-saturation protect, boolean
+  `add`/`subtract`/`intersect`/`invert`, 16 local operators including
+  free-endpoint tone curve, and Metal / D3D11 / GLES 3.1 parity) and
+  **Spot Heal / Clone v1** (up to `128` circle/stroke items with Heal background
+  color transfer, Clone, deterministic Auto texture search, and manual anchor
+  dragging).
+- **Noise Reduction & AI Denoise v2**: Linear-light wavelet noise reduction
+  (luma, chroma, coarse-chroma) on all platforms, plus dual-mode hardware-GPU
+  **AI Denoise v2** (`Fast` Ansel + `Quality` DualDn RAW + NAFNet) on Apple
+  Silicon macOS (Core ML, `~124 MB` on-demand download) and Windows x64
+  (DirectML, `~249 MB` on-demand download). Models download explicitly in-app on
+  first use, require a hardware GPU with no CPU neural fallback (excluded on
+  Intel macOS), and keep
   [separate noncommercial licenses](docs/reference/licensing.md).
 - Lens correction (distortion, TCA, vignetting), crop, rotate, straighten, flip
   and perspective correction, plus normal X3F rendering for supported Sigma
-  DP1S, Merrill and Quattro files ([scope and limits](lutools/docs/x3f-rendering.md)).
+  DP1S (full SPP highlight range), Merrill and Quattro files
+  ([scope and limits](lutools/docs/x3f-rendering.md)).
 
 </details>
 
 <details>
 <summary><b>Looks and recipes</b></summary>
 
-- Built-in film looks and 14 master recipes with 0–200% strength.
-- CUBE/RLOOK import, look categories, search and a Recent list.
-- Presets, cross-client selective copy/paste and synchronization that show
-  which fields will change before they are applied.
+- **24 clean-room bundled film looks** (`GPL-3.0-only`) and **14 v5 white-box
+  parametric master recipes** with transparent sliders, smooth `0–200%` strength
+  scaling, lossless detachment, and `192px` live photo previews.
+- Custom `.cube` / `.rlook` LUT import, `.dcp` camera input profiles, one-way
+  read-only **Adobe `.xmp` preset & Enhanced Profile** import (transparent
+  approximate/skipped field summary, zero sidecar writeback), look categories,
+  search, and a Recent list.
+- Custom presets, cross-client selective copy/paste and synchronization with
+  field-level diff previews before changes are applied.
+- **Open-source RawLab Analog spectral track *(in progress)***: merging the
+  physical film & optics engine directly into `lutools` under `GPL-3.0-only`
+  with open, reproducible manufacturer-datasheet digitization for film &
+  photographic paper curves, evolving toward layer-by-layer spectral exposure,
+  light diffusion/halation, paper printing & ideal scanner output across CPU,
+  Metal, Direct3D 11 and OpenGL ES 3.1
+  ([roadmap](docs/architecture/roadmap.md)).
 
 </details>
 
 <details>
 <summary><b>HDR</b></summary>
 
-- Edit gain-map HDR JPEG/HEIF, camera RAW and Apple ProRAW in HDR on all four
-  clients, keeping separate HDR and SDR edits.
-- HDR looks, HDR peak limit and separate controls for the SDR base image.
+- Edit gain-map HDR JPEG/HEIF, **Camera RAW HDR v4**, and Apple ProRAW in HDR on
+  all four clients, keeping separate HDR and SDR edits.
+- HDR looks (`HDR Silver` / `HDR Silver Master`, HDR CUBE LUTs), HDR peak limit
+  and separate controls for the SDR base image.
 - Export gain-map HDR JPEG, explicit SDR results, or HDR HEIF on macOS/iOS when
   the system supports it. See the HDR scope (`docs/design/hdr-photos/camera-raw.md` in git history `079a60a7b`).
 
@@ -196,15 +262,24 @@ compatibility boundaries and known limits.
   import, incremental resume and JPEG resize) and live-view wireless tethering
   (tap-to-focus, focus area controls, α7C II & streamlined ZV-E10 workflow) on
   Android, with iOS in preview.
-- **Quantitative sampling & inspection suite**: live `RGB + HSB` probe,
-  histogram luminance cursor, up to 4 geometry-tracking pinned anchors, and 5
+- **Named Edit Snapshots & Reference Split View**: unlimited per-photo
+  SDR/HDR-independent named snapshots in SQLite WAL `edits.db` with single-step
+  Undo restore; Side-by-Side or Wipe comparison against a snapshot, folder
+  photo, or read-only external reference with dual histograms and cross-image
+  `RGB + HSB` vector crosshair probes.
+- **Quantitative inspection & RAW Focus Point overlay**: live `RGB + HSB` probe,
+  histogram luminance cursor, up to 4 geometry-tracking pinned anchors, 5
   non-destructive viewport overlays (Sketch Luminance, Warm/Cool B&W Contrast,
-  Oversaturation Thermal Map, Skin-Hue Zoom, and 50% Neutral Gray Rest Overlay).
-- Per-photo edit memory, collections, and resumable batch export with frozen
-  settings, cancellation and retry.
-- Pencil markers and thumbnails showing your adjustments, 1:1 viewport ROI
-  zoom, desktop Edit / Select / Preview workspaces, and opt-in redacted
-  diagnostic logging ([contract](docs/reference/diagnostic-logging.md)).
+  Oversaturation Thermal Map, Skin-Hue Zoom, and 50% Neutral Gray Rest Overlay),
+  and view-only LibRaw `0.22.2` AF point / `AFInfo` / `SubjectArea` overlay
+  aligned through geometry transforms.
+- Desktop Lightroom-style flow (single-click `Fit ↔ 100%` edge-clamped zoom,
+  `Spacebar` Hand pan, single-key shortcuts, 3 inspector expansion modes,
+  right-click menus, Windows bounded LRU thumbnail cache & fast SMB reads),
+  SQLite WAL per-photo edit memory, collections, resumable batch export with
+  frozen settings, edited pencil markers & thumbnails, 1:1 viewport ROI zoom,
+  Edit / Select / Preview workspaces, and opt-in redacted diagnostic logging
+  ([contract](docs/reference/diagnostic-logging.md)).
 - System Open With, file drop and photo sharing; multiple photos open as a
   collection.
 - Six interface languages: English, 简体中文, 日本語, Deutsch, Español and
@@ -215,11 +290,13 @@ compatibility boundaries and known limits.
 <details>
 <summary><b>Export</b></summary>
 
-- JPEG (with embedded `sRGB IEC61966-2.1` ICC profile and deterministic 8-bit
-  dithering), lossless **16-bit PNG**, and 16-bit rendered DNG with embedded
-  previews on all four clients.
+- **Wide-gamut SDR export** in **`sRGB`**, **`Display P3`**,
+  **`Adobe RGB (1998)`**, or **`ProPhoto RGB`** with real ICC profile embedding
+  across JPEG (with deterministic 8-bit dithering), lossless **16-bit PNG**, and
+  **16-bit lossless compressed TIFF** (`Default` Deflate/ZIP & `Legacy` LZW),
+  plus **16-bit rendered DNG** with embedded previews on all four clients.
 - Original size or long-edge sizing with post-resize **Output Sharpening**
-  (`Off / Low / Standard / High`) and preserved capture metadata.
+  (`Off / Low / Standard / High`) and preserved capture metadata (EXIF/XMP).
 - Exports write to a temporary file and replace the target only when complete,
   so a cancelled or failed export never damages an existing file.
 
@@ -228,16 +305,17 @@ compatibility boundaries and known limits.
 <details>
 <summary><b>For developers</b></summary>
 
-- A shared C++17 core with Metal, Direct3D 11 and OpenGL ES acceleration and
-  automatic CPU fallback.
+- A shared C++17 core with Metal, Direct3D 11 and OpenGL ES 3.1 acceleration,
+  automatic CPU fallback, frozen C ABI (`RFB1` TLV), and SQLite 3.54.1 WAL
+  storage (`edits.db` / `presets.db`).
 - A command-line tool (`sony2fuji` with `--analyze`, `--sample`,
-  `--print-transfer` and unified `gui_store` sync), schema `20` Edit JSON,
-  desktop hot-reload transfer (`rawlab-transfer-v1.json`) and the
-  [`rawlab_mcp`](tools/mcp/README.md) MCP server (read-only B→S→H diagnostics,
-  catalog look lookup and gated `--enable-gui-sync`). See
+  `--print-transfer` and unified `gui_store` sync), versioned Edit JSON up to
+  **schema `25`**, desktop hot-reload transfer (`rawlab-transfer-v1.json`) and
+  the [`rawlab_mcp`](tools/mcp/README.md) MCP server (read-only B→S→H
+  diagnostics, catalog look lookup and gated `--enable-gui-sync`). See
   [Edit JSON and Agent interface](lutools/docs/edit-json.md).
-- A [color and rendering contract](lutools/docs/color-contract.md) shared by
-  every client.
+- Shared [color and rendering contract](lutools/docs/color-contract.md) and
+  [DCP camera input calibration contract](lutools/docs/camera-input-profile.md).
 
 </details>
 
@@ -283,7 +361,7 @@ Each client has its own prerequisites and options: [macOS](RawLabMac/README.md),
 - [Website maintenance & deployment guide](docs/process/website-release-guide.md)
 - [Release notes (v0.17.0)](docs/releases/v0.17/v0.17.0.md) and [changelog](CHANGELOG.md)
 - [RAW format support](docs/reference/raw-format-support.md)
-- [Product roadmap (Chinese)](docs/architecture/roadmap.md) (historical pre-0.15 roadmap in git history `079a60a7b`)
+- [Product roadmap (Chinese)](docs/architecture/roadmap.md) (historical pre-0.15 roadmap in git history `079a60a7b`) and [film simulation data survey](docs/architecture/film-simulation-data-survey-2026-12-16.md)
 
 ## Contributing
 
@@ -310,13 +388,15 @@ Copyright (c) 2026 RawLab contributors. The project's original code is licensed
 under the [GNU General Public License v3.0 only](LICENSE) (`GPL-3.0-only`), with
 a narrow [Alibaba Cloud RUM SDK linking exception](LICENSE-ALIYUN-RUM-EXCEPTION)
 and the [RawLab Official Modules Linking Exception](LICENSE-RAWLAB-ANALOG-EXCEPTION),
-both under GPLv3 section 7. The second one covers official closed-source RawLab
-modules (currently the RawLab Analog engine) and the Google Play Billing
-Library; it covers only RawLab's original code, not third-party code. The engine
-is a separate dynamic library loaded at runtime; the core and its LGPL libraries
-are built entirely from open source, so users can replace an LGPL library and
-rebuild. Open-source builds contain no closed-source module. Third-party libraries, LUTs, AI models and other bundled
-assets keep their own licenses; see [licensing and attribution](docs/reference/licensing.md).
+both under GPLv3 section 7 (covering only RawLab's original code, not
+third-party code; the second exception continues to cover the Google Play
+Billing Library). The **RawLab Analog** film & optics engine is transitioning
+directly into `lutools` as `GPL-3.0-only` open-source code rather than shipping
+as a closed-source dynamic library; the core and its LGPL libraries are built
+entirely from open source, so users can replace an LGPL library and rebuild,
+and official `0.17.0` packages contain no closed-source module. Third-party
+libraries, LUTs, AI models and other bundled assets keep their own licenses;
+see [licensing and attribution](docs/reference/licensing.md).
 
 RawLab is an independent project. It is not affiliated with or endorsed by
 Fujifilm, Sony or any other camera maker, and its film looks do not promise an
