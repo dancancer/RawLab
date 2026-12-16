@@ -14,6 +14,7 @@ from film_data.digitize import (
     digitize_chart,
     digitize_document,
     load_chart_file,
+    equal_x_jump,
     resample,
     validate_chart_file,
     write_material_files,
@@ -63,6 +64,10 @@ class ResampleTests(unittest.TestCase):
         self.assertAlmostEqual(info["backtrack_x"], 0.01, places=9)
         self.assertEqual(start, 0.0)
         self.assertEqual(len(values), 31)
+
+    def test_equal_x_jump(self):
+        self.assertEqual(equal_x_jump(np.array([0.0, 10.0, 10.0, 20.0]), np.array([0.0, 0.0, 1.0, 1.0])), (1.0, 10.0))
+        self.assertEqual(equal_x_jump(np.array([0.0, 10.0, 20.0]), np.array([0.0, 0.5, 1.0])), (0.0, 0.0))
 
     def test_shorter_than_one_step_fails(self):
         with self.assertRaises(DigitizeError):
@@ -132,6 +137,26 @@ class DigitizeChartTests(unittest.TestCase):
         self.assertEqual(high.check["duplicate_segments_removed"], 1)
         xs = high.x_start + np.arange(len(high.values))
         np.testing.assert_allclose(high.values, curve_y(HIGH, xs), atol=1e-3)
+
+    def test_vertical_riser_fails(self):
+        # 竖直的一段：同一 x 上有两个 y；只留一个点会在 x=550 取到 1.4，而图上是 1.65
+        chart = Chart(curves=[Curve(polyline=[(420.0, 1.0), (500.0, 1.1), (500.0, 1.6), (600.0, 1.7)])])
+        with self.assertRaisesRegex(DigitizeError, "jumps by 0.5"):
+            digitize_chart(chart.spec(labels=("a",)), page_paths(chart), "doc-1")
+
+    def test_vertical_piece_within_the_y_tolerance_passes(self):
+        chart = Chart(curves=[Curve(polyline=[(420.0, 1.0), (500.0, 1.0), (500.0, 1.003), (600.0, 1.5)])])
+        result = digitize_chart(chart.spec(labels=("a",)), page_paths(chart), "doc-1")
+        self.assertAlmostEqual(result.curves[0].check["max_jump_at_equal_x"], 0.003, places=6)
+
+    def test_gap_between_subpaths_wider_than_the_x_tolerance_fails(self):
+        wide = Chart(curves=[Curve(pieces=[[(420.0, 1.0), (500.0, 1.2)], [(502.0, 1.3), (600.0, 1.5)]])])
+        with self.assertRaisesRegex(DigitizeError, "gap of 2.0000 in x"):
+            digitize_chart(wide.spec(labels=("a",)), page_paths(wide), "doc-1")
+        narrow = Chart(curves=[Curve(pieces=[[(420.0, 1.0), (500.0, 1.2)], [(500.2, 1.2), (600.0, 1.5)]])])
+        result = digitize_chart(narrow.spec(labels=("a",)), page_paths(narrow), "doc-1")
+        self.assertAlmostEqual(result.curves[0].check["max_subpath_gap_x"], 0.2, places=3)
+        self.assertEqual(result.curves[0].check["subpaths"], 2)
 
     def test_curve_that_turns_back_fails(self):
         loop = [[(420.0, 1.0), (520.0, 1.5), (380.0, 2.0), (480.0, 2.3)]]

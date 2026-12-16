@@ -150,7 +150,9 @@ def dense_points(path: VectorPath, samples: int = BEZIER_SAMPLES) -> tuple[np.nd
     """Sample a curve path into one dense polyline in PDF points.
 
     Segments drawn twice are kept once. Several subpaths are joined in order of x; they must not
-    overlap in x, because then the curve would not be a function of x.
+    overlap in x, because then the curve would not be a function of x. The widest x gap between
+    subpaths is recorded; resampling would bridge it with a straight line, so the caller rejects a
+    gap wider than the x tolerance.
     """
     seen: set = set()
     duplicates = 0
@@ -175,13 +177,16 @@ def dense_points(path: VectorPath, samples: int = BEZIER_SAMPLES) -> tuple[np.nd
     if not pieces:
         raise DigitizeError("curve path has no segments")
     pieces.sort(key=lambda p: p[:, 0].min())
+    gap = 0.0
     for a, b in zip(pieces, pieces[1:]):
         if b[:, 0].min() < a[:, 0].max() - 1e-6:
             raise DigitizeError("curve subpaths overlap in x")
+        gap = max(gap, float(b[:, 0].min() - a[:, 0].max()))
     info = {
         "line_segments": sum(1 for s in path.segments if s.kind == "l"),
         "bezier_segments": sum(1 for s in path.segments if s.kind == "c"),
         "subpaths": len(pieces),
+        "max_subpath_gap_pt": gap,
         "duplicate_segments_removed": duplicates,
         "stroke_color": list(path.stroke_color) if path.stroke_color else None,
         "line_width_pt": path.line_width,
@@ -264,6 +269,27 @@ def assign_curves(chart: dict, candidates: list[VectorPath], chart_points: dict[
 # ---------------------------------------------------------------- resampling
 
 
+def equal_x_jump(x: np.ndarray, y: np.ndarray) -> tuple[float, float]:
+    """Largest spread of y among points that share one x, and that x.
+
+    A vertical piece of the drawn line gives two y at one x. Resampling keeps one point per x, so a
+    jump there would silently take one side and interpolate across the other.
+    """
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    order = np.argsort(x, kind="stable")
+    xs, ys = x[order], y[order]
+    starts = np.concatenate([[True], np.diff(xs) > 1e-9])
+    group = np.cumsum(starts) - 1
+    high = np.full(group[-1] + 1, -np.inf)
+    low = np.full(group[-1] + 1, np.inf)
+    np.maximum.at(high, group, ys)
+    np.minimum.at(low, group, ys)
+    spread = high - low
+    worst = int(np.argmax(spread))
+    return float(spread[worst]), float(xs[starts][worst])
+
+
 def resample(x: np.ndarray, y: np.ndarray, step: float) -> tuple[float, np.ndarray, dict]:
     """Linear interpolation on a uniform grid that stays inside the curve's x span.
 
@@ -272,7 +298,8 @@ def resample(x: np.ndarray, y: np.ndarray, step: float) -> tuple[float, np.ndarr
     """
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
-    # 近乎竖直的地方画线会往回退一点；记录回退量，排序后对同一 x 只保留第一个点
+    # 近乎竖直的地方画线会往回退一点；记录回退量，排序后对同一 x 只保留第一个点。
+    # 同一 x 上的 y 差别超过纵轴容差时调用方已经报错（equal_x_jump），这里留下的只是同一个点
     backtrack = float(np.max(np.maximum.accumulate(x) - x)) if len(x) else 0.0
     order = np.argsort(x, kind="stable")
     xs, ys = x[order], y[order]
@@ -372,6 +399,19 @@ def digitize_chart(chart: dict, page: Page, doc_id: str) -> ChartResult:
         cx, cy = chart_points[path.order][:, 0], chart_points[path.order][:, 1]
         if x_axis.scale == "log":
             raise DigitizeError(f"{cid}: resampling on a log x axis is not defined")
+        # 竖直的一段和子路径之间的空隙都会被插值悄悄抹平，所以在拟合空间里先查
+        jump, jump_x = equal_x_jump(cx, cy)
+        if jump > calib.y.tolerance:
+            raise DigitizeError(
+                f"{cid}/{curve['label']}: the drawn curve jumps by {jump:.4f} at x = {jump_x:g} (a vertical "
+                f"piece), above the y tolerance {calib.y.tolerance}"
+            )
+        gap_x = abs(calib.x.slope) * infos[path.order]["max_subpath_gap_pt"]
+        if gap_x > calib.x.tolerance:
+            raise DigitizeError(
+                f"{cid}/{curve['label']}: gap of {gap_x:.4f} in x between subpaths, above the x tolerance "
+                f"{calib.x.tolerance}; interpolation would bridge it"
+            )
         if y_axis.scale == "log":
             cy = 10.0**cy
         try:
@@ -384,6 +424,8 @@ def digitize_chart(chart: dict, page: Page, doc_id: str) -> ChartResult:
         if chart["kind"] == "characteristic_curve":
             check.update(check_monotonic(values, x_start, step, chart.get("monotonic_exception"), f"{cid}/{curve['label']}"))
         check.update(infos[path.order])
+        check["max_jump_at_equal_x"] = jump
+        check["max_subpath_gap_x"] = gap_x
         check["dense_points"] = int(len(cx))
         result.curves.append(CurveResult(curve["label"], path, x_start, step, values, check))
     used = {id(c.path) for c in result.curves}

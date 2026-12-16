@@ -65,6 +65,7 @@ class Curve:
 
     beziers: list[list[tuple[float, float]]] = field(default_factory=list)
     polyline: list[tuple[float, float]] = field(default_factory=list)
+    pieces: list[list[tuple[float, float]]] = field(default_factory=list)  # 一条路径里的几个折线子路径
     rgb: tuple[float, float, float] = (0.0, 0.0, 0.0)
     width: float = 0.96
     dash: str = "[] 0"
@@ -143,8 +144,10 @@ class Chart:
                         parts.append(seg)
                 ops.append(" ".join(parts) + " S")
             else:
-                pts = [self.pt(*p) for p in curve.polyline]
-                parts = [f"{pts[0][0]:.4f} {pts[0][1]:.4f} m"] + [f"{a:.4f} {b:.4f} l" for a, b in pts[1:]]
+                parts = []
+                for piece in curve.pieces or [curve.polyline]:
+                    pts = [self.pt(*p) for p in piece]
+                    parts += [f"{pts[0][0]:.4f} {pts[0][1]:.4f} m"] + [f"{a:.4f} {b:.4f} l" for a, b in pts[1:]]
                 ops.append(" ".join(parts) + " S")
         ops.append("Q")
         return "\n".join(ops)
