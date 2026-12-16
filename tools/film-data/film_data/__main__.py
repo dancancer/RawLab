@@ -99,9 +99,16 @@ def cmd_digitize(args) -> int:
 
 
 def cmd_crosscheck(args) -> int:
-    from .crosscheck import run_crosscheck
+    from .crosscheck import check_out_dir, run_crosscheck
 
-    report = run_crosscheck(Path(args.data_dir), Path(args.film_lab), Path(args.spectral_film_lut), Path(args.out))
+    try:
+        out = check_out_dir(Path(args.out), TMP_DIR.parent)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    report = run_crosscheck(Path(args.data_dir), Path(args.film_lab), Path(args.spectral_film_lut), out)
+    for warning in report["warnings"]:
+        print(f"warning: {warning}", file=sys.stderr)
     print(report["summary_text"])
     print(f"report: {report['markdown_path']}")
     return 0
@@ -137,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("crosscheck", help="compare our data with local upstream clones (report only)")
     p.add_argument("--film-lab", required=True, help="local clone of alcedo-film-lab")
     p.add_argument("--spectral-film-lut", required=True, help="local clone of spectral_film_lut")
-    p.add_argument("--out", default=str(TMP_DIR / "crosscheck"))
+    p.add_argument("--out", default=str(TMP_DIR / "crosscheck"), help="report directory; must be under .cache/tmp/")
     p.set_defaults(func=cmd_crosscheck)
 
     args = parser.parse_args(argv)

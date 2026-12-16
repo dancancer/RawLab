@@ -1,12 +1,34 @@
 import hashlib
+import io
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
-from film_data.crosscheck import compare, run_crosscheck
+from film_data import crosscheck
+from film_data.__main__ import main
+from film_data.crosscheck import check_out_dir, clone_revision, compare, run_crosscheck
+
+
+def git(cwd: Path, *args: str) -> str:
+    command = ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", *args]
+    return subprocess.run(command, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def make_repo(path: Path, commits: int = 1) -> list[str]:
+    path.mkdir(parents=True, exist_ok=True)
+    git(path, "init", "-q")
+    shas = []
+    for i in range(commits):
+        (path / "f.txt").write_text(str(i), encoding="utf-8")
+        git(path, "add", "f.txt")
+        git(path, "commit", "-q", "-m", f"c{i}")
+        shas.append(git(path, "rev-parse", "HEAD"))
+    return shas
 
 
 def our_material():
@@ -83,6 +105,60 @@ class CrosscheckTests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["crosscheck.json", "crosscheck.md"])
             self.assertEqual(hashlib.sha256(data_file.read_bytes()).hexdigest(), before)
             self.assertEqual(sorted(p.name for p in data.iterdir()), ["kodak-endura-premier.json"])
+            # film-lab 只有青染料：黄染料没比上，要留记录
+            self.assertIn(
+                {"material_id": "kodak-endura-premier", "chart_id": "c1", "label": "yellow_dye",
+                 "upstream": "alcedo-film-lab", "reason": "no upstream curve with this chart kind and label"},
+                report["unmatched"],
+            )
+            self.assertEqual(len(report["warnings"]), 2)
+            markdown = (out / "crosscheck.md").read_text(encoding="utf-8")
+            self.assertIn("## 没有比上的曲线", markdown)
+            self.assertIn("## 警告", markdown)
+
+
+class RevisionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_plain_directory_inside_another_repository_is_not_a_clone(self):
+        make_repo(self.root / "outer")
+        inner = self.root / "outer" / "copy-of-upstream"
+        inner.mkdir()
+        revision, warnings = clone_revision(inner, "spectral_film_lut")
+        self.assertEqual(revision, "unknown")
+        self.assertIn("not the root of a git clone", warnings[0])
+
+    def test_pinned_revisions_are_checked(self):
+        first, second = make_repo(self.root / "clone", commits=2)
+        clone = self.root / "clone"
+        revision, warnings = clone_revision(clone, "spectral_film_lut")
+        self.assertEqual(revision, second[:7])
+        self.assertIn("the plan pins e6e94c4", warnings[0])
+        self.assertIn("not 12137cd or newer", clone_revision(clone, "alcedo-film-lab")[1][0])
+        with mock.patch.dict(crosscheck.PINNED, {"alcedo-film-lab": (first[:7], "or-newer"), "spectral_film_lut": (second[:7], "exact")}):
+            self.assertEqual(clone_revision(clone, "alcedo-film-lab"), (second[:7], []))
+            self.assertEqual(clone_revision(clone, "spectral_film_lut"), (second[:7], []))
+            git(clone, "checkout", "-q", first)
+            self.assertIn("the plan pins", clone_revision(clone, "spectral_film_lut")[1][0])
+
+    def test_report_directory_must_stay_under_cache_tmp(self):
+        allowed = self.root / "repo" / ".cache" / "tmp"
+        allowed.mkdir(parents=True)
+        self.assertEqual(check_out_dir(allowed / "crosscheck", allowed), (allowed / "crosscheck").resolve())
+        for out in (self.root / "repo" / "tools", allowed / ".." / "escape"):
+            with self.assertRaisesRegex(ValueError, "outside"):
+                check_out_dir(out, allowed)
+        outside = self.root / "report"
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            status = main(["crosscheck", "--film-lab", str(self.root), "--spectral-film-lut", str(self.root), "--out", str(outside)])
+        self.assertEqual(status, 1)
+        self.assertIn("outside", err.getvalue())
+        self.assertFalse(outside.exists())
 
 
 if __name__ == "__main__":

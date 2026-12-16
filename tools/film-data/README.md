@@ -28,7 +28,9 @@ uv run --project tools/film-data --frozen python -m unittest discover -s tools/f
 - 内网直连下载失败时，可以加 `https_proxy=http://127.0.0.1:7893` 重试。
 - `check --reproduce` 只在本机用：它需要 `.cache/shared/film-data/pdfs/` 里的手册（或 `--cache-dir` 指定的目录），CI 没有手册，不跑这个选项。缓存里缺哪份手册就报出哪份并以非零退出，不会悄悄跳过；改了工具或图表定义、提交 `data/` 之前都要跑一次。
 - `digitize` 的叠图写到 `.cache/tmp/film-data/overlays/<chart_id>.svg`：线是 PDF 原始路径，点是重采样后的数值按校准反算回页面的位置，刻度旁标着标注值和残差。每次重新数字化后要目视检查。
-- `crosscheck` 的报告写到 `.cache/tmp/film-data/crosscheck/`。
+- `crosscheck` 的报告写到 `.cache/tmp/film-data/crosscheck/`；`--out` 只能指向 `.cache/tmp/` 下面，因为报告里有上游的数值。
+  - 两个克隆都必须是各自 git 仓库的根目录（嵌在别的仓库里的普通目录会拿到外层仓库的版本）。film-lab 要求 `12137cd` 或更新，spectral_film_lut 要求正好是 `e6e94c4`（计划第 5 节）；不符合时照样出报告，但在报告和命令输出里警告。
+  - 上游没有对应曲线、或者横轴没有重叠的曲线，在报告的“没有比上的曲线”一节逐条列出。
 
 ## 文件
 
