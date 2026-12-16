@@ -7,5 +7,6 @@
 /Shared/fixtures/ @dancancer
 /Shared/version.json @dancancer
 /lutools/src/gpu/*shader* @dancancer
+/lutools/src/analog/gpu/*shader* @dancancer
 /lutools/docs/edit-json-*.schema.json @dancancer
 /scripts/ci/ @dancancer

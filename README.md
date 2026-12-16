@@ -390,13 +390,12 @@ a narrow [Alibaba Cloud RUM SDK linking exception](LICENSE-ALIYUN-RUM-EXCEPTION)
 and the [RawLab Official Modules Linking Exception](LICENSE-RAWLAB-ANALOG-EXCEPTION),
 both under GPLv3 section 7 (covering only RawLab's original code, not
 third-party code; the second exception continues to cover the Google Play
-Billing Library). The **RawLab Analog** film & optics engine is transitioning
-directly into `lutools` as `GPL-3.0-only` open-source code rather than shipping
-as a closed-source dynamic library; the core and its LGPL libraries are built
-entirely from open source, so users can replace an LGPL library and rebuild,
-and official `0.17.0` packages contain no closed-source module. Third-party
-libraries, LUTs, AI models and other bundled assets keep their own licenses;
-see [licensing and attribution](docs/reference/licensing.md).
+Billing Library). The **RawLab Analog** film & optics engine lives directly in
+`lutools` as `GPL-3.0-only` open-source code statically linked into the core;
+the core, the Analog engine, and its LGPL libraries are built entirely from
+open source, so users can replace an LGPL library and rebuild with no
+closed-source module. Third-party libraries, LUTs, AI models and other bundled
+assets keep their own licenses; see [licensing and attribution](docs/reference/licensing.md).
 
 RawLab is an independent project. It is not affiliated with or endorsed by
 Fujifilm, Sony or any other camera maker, and its film looks do not promise an

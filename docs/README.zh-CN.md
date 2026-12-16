@@ -237,6 +237,6 @@ bash lutools/build.sh ios
 
 ## 开源许可
 
-Copyright (c) 2026 RawLab contributors。本项目原创代码采用 [GNU General Public License v3.0 only](../LICENSE)（`GPL-3.0-only`），并依据 GPLv3 第 7 节提供范围明确的[阿里云 RUM SDK 链接例外](../LICENSE-ALIYUN-RUM-EXCEPTION)和 [RawLab 官方模块链接例外](../LICENSE-RAWLAB-ANALOG-EXCEPTION)（仅涉及 RawLab 自有原创代码，不涉及第三方代码；后者继续覆盖 Google Play Billing Library）。**RawLab Analog** 胶片与光学引擎正以 `GPL-3.0-only` 开源源码直接并入核心库 `lutools`，不再作为独立闭源动态库分发；核心与 LGPL 库全部由开源代码构建，用户可替换 LGPL 库后重新构建，官方 `0.17.0` 正式包不含任何闭源模块。第三方依赖库、胶片 LUT、AI 降噪模型与其他附带资源均保留其原有许可证与版权声明，详见[许可与归属说明](reference/licensing.md)。
+Copyright (c) 2026 RawLab contributors。本项目原创代码采用 [GNU General Public License v3.0 only](../LICENSE)（`GPL-3.0-only`），并依据 GPLv3 第 7 节提供范围明确的[阿里云 RUM SDK 链接例外](../LICENSE-ALIYUN-RUM-EXCEPTION)和 [RawLab 官方模块链接例外](../LICENSE-RAWLAB-ANALOG-EXCEPTION)（仅涉及 RawLab 自有原创代码，不涉及第三方代码；后者继续覆盖 Google Play Billing Library）。**RawLab Analog** 胶片与光学引擎已作为 `GPL-3.0-only` 开源源码直接并入核心库 `lutools` 并静态链接；核心、Analog 引擎与 LGPL 库全部由开源代码构建，用户可替换 LGPL 库后重新构建，正式包不含任何闭源模块。第三方依赖库、胶片 LUT、AI 降噪模型与其他附带资源均保留其原有许可证与版权声明，详见[许可与归属说明](reference/licensing.md)。
 
 RawLab 为独立开源项目，与富士（Fujifilm）、索尼（Sony）或其他任何相机厂商均无关联或授权关系，所提供的胶片外观不承诺与相机机身直出 JPEG 完全一致。

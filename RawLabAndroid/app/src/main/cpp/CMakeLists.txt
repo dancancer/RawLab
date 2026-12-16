@@ -68,3 +68,8 @@ target_include_directories(rawlab_dng_tests PRIVATE "${REPO}/lutools/include")
 target_compile_definitions(rawlab_dng_tests PRIVATE SONY2FUJI_ENABLE_DNGSDK SONY2FUJI_ENABLE_LENSFUN
     TEST_FIXTURE_DIR="${REPO}/lutools/tests/fixtures")
 target_link_libraries(rawlab_dng_tests PRIVATE sony2fuji_core)
+
+add_executable(rawlab_analog_gles_parity_tests EXCLUDE_FROM_ALL "${REPO}/lutools/tests/analog_engine_gles_parity_tests.cpp")
+target_include_directories(rawlab_analog_gles_parity_tests PRIVATE
+    "${REPO}/lutools/include" "${REPO}/lutools/src" "${REPO}/lutools/src/analog" "${REPO}/lutools/tests")
+target_link_libraries(rawlab_analog_gles_parity_tests PRIVATE sony2fuji_core EGL GLESv3)

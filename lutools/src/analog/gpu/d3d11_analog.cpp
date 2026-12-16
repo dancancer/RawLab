@@ -1,0 +1,998 @@
+#include "analog_engine.h"
+#include "export_gate.h"
+
+#if defined(_WIN32) && defined(RAWLAB_ANALOG_ENABLE_D3D11)
+
+#include "gpu/d3d11_analog_shaders.h"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <d3d11.h>
+#include <d3dcompiler.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdint>
+#include <cstring>
+#include <mutex>
+#include <unordered_map>
+#include <vector>
+
+namespace rawlab::analog {
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+inline float smoothstepHost(float e0, float e1, float x) noexcept {
+    const float t = std::clamp((x - e0) / std::max(e1 - e0, 1e-6f), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+struct alignas(16) ScatterCB {
+    uint32_t u0[4]{};
+    float f0[4]{};
+};
+static_assert(sizeof(ScatterCB) == 32);
+
+struct alignas(16) DownsampleCB {
+    int32_t dims[4]{};
+    uint32_t cfg[4]{};
+};
+static_assert(sizeof(DownsampleCB) == 32);
+
+struct alignas(16) BlurCB {
+    int32_t dims[4]{};
+    float cfg[4]{};
+    float weights[17][4]{};
+};
+static_assert(sizeof(BlurCB) == 304);
+
+struct alignas(16) DiffCompCB {
+    uint32_t dims[4]{};
+    float direct[4]{};
+    float w0[4]{};
+    float w1[4]{};
+    float w2[4]{};
+    float w3[4]{};
+};
+static_assert(sizeof(DiffCompCB) == 96);
+
+struct alignas(16) FilmPrepCB {
+    uint32_t u0[4]{};
+    float f0[4]{};
+};
+static_assert(sizeof(FilmPrepCB) == 32);
+
+struct alignas(16) HalCompCB {
+    uint32_t u0[4]{};
+    float redW[4]{};
+    float greenW[4]{};
+};
+static_assert(sizeof(HalCompCB) == 48);
+
+struct alignas(16) StockGrainCB {
+    uint32_t u0[4]{};
+    uint32_t u1[4]{};
+    float f0[4]{};
+    float f1[4]{};
+    float f2[4]{};
+    float f3[4]{};
+    float f4[4]{};  // roiOriginX, roiStepX, roiDenomX, 0 (ViewFrame)
+    float f5[4]{};  // roiOriginY, roiStepY, roiDenomY, 0
+};
+static_assert(sizeof(StockGrainCB) == 128);
+
+struct alignas(16) AcutanceCB {
+    uint32_t u0[4]{};
+    float f0[4]{};
+};
+static_assert(sizeof(AcutanceCB) == 32);
+
+struct alignas(16) FilmFinishCB {
+    uint32_t u0[4]{};
+    uint32_t u1[4]{};
+    float f0[4]{};
+};
+static_assert(sizeof(FilmFinishCB) == 48);
+
+struct Tex2D {
+    ComPtr<ID3D11Texture2D> tex;
+    ComPtr<ID3D11ShaderResourceView> srv;
+    ComPtr<ID3D11UnorderedAccessView> uav;
+    int width = 0;
+    int height = 0;
+    explicit operator bool() const noexcept { return tex && srv && uav; }
+};
+
+struct LutTex3D {
+    ComPtr<ID3D11Texture3D> tex;
+    ComPtr<ID3D11ShaderResourceView> srv;
+    explicit operator bool() const noexcept { return tex && srv; }
+};
+
+void unbindAll(ID3D11DeviceContext* ctx) noexcept {
+    ID3D11ShaderResourceView* emptySrvs[8]{};
+    ID3D11UnorderedAccessView* emptyUavs[2]{};
+    ID3D11Buffer* emptyCbs[1]{};
+    ID3D11SamplerState* emptySamplers[1]{};
+    ctx->CSSetShaderResources(0, 8, emptySrvs);
+    ctx->CSSetUnorderedAccessViews(0, 2, emptyUavs, nullptr);
+    ctx->CSSetConstantBuffers(0, 1, emptyCbs);
+    ctx->CSSetSamplers(0, 1, emptySamplers);
+    ctx->CSSetShader(nullptr, nullptr, 0);
+}
+
+constexpr int kMaxD3d11AnalogTexDim = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION; // 16384
+
+bool makeTex2D(ID3D11Device* dev, int w, int h, Tex2D& out) {
+    out = {};
+    if (!dev || w <= 0 || h <= 0 || w > kMaxD3d11AnalogTexDim || h > kMaxD3d11AnalogTexDim) return false;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = static_cast<UINT>(w);
+    desc.Height = static_cast<UINT>(h);
+    desc.MipLevels = 1;
+    desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+    if (FAILED(dev->CreateTexture2D(&desc, nullptr, &out.tex))) return false;
+    if (FAILED(dev->CreateShaderResourceView(out.tex.Get(), nullptr, &out.srv))) return false;
+    if (FAILED(dev->CreateUnorderedAccessView(out.tex.Get(), nullptr, &out.uav))) return false;
+    out.width = w;
+    out.height = h;
+    return true;
+}
+
+bool compileCS(ID3D11Device* dev, const std::string& hlslSource, const char* macroName, ComPtr<ID3D11ComputeShader>& outShader) {
+    const D3D_SHADER_MACRO macros[] = {{macroName, "1"}, {nullptr, nullptr}};
+    ComPtr<ID3DBlob> code;
+    ComPtr<ID3DBlob> errors;
+    const HRESULT hr = D3DCompile(
+        hlslSource.data(),
+        hlslSource.size(),
+        macroName,
+        macros,
+        nullptr,
+        "main",
+        "cs_5_0",
+        D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS,
+        0,
+        &code,
+        &errors);
+    if (FAILED(hr) || !code) {
+        if (errors && errors->GetBufferPointer() && errors->GetBufferSize() > 0) {
+            std::fwrite(errors->GetBufferPointer(), 1, errors->GetBufferSize(), stderr);
+            std::fputc('\n', stderr);
+        }
+        return false;
+    }
+    return SUCCEEDED(dev->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &outShader));
+}
+
+bool createConstBuffer(ID3D11Device* dev, UINT bytes, ComPtr<ID3D11Buffer>& outCb) {
+    D3D11_BUFFER_DESC desc{};
+    desc.ByteWidth = bytes;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    return SUCCEEDED(dev->CreateBuffer(&desc, nullptr, &outCb));
+}
+
+struct D3D11AnalogState {
+    std::mutex mutex;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11ComputeShader> scatterCs;
+    ComPtr<ID3D11ComputeShader> downsampleHCs;
+    ComPtr<ID3D11ComputeShader> downsampleVCs;
+    ComPtr<ID3D11ComputeShader> blurHCs;
+    ComPtr<ID3D11ComputeShader> blurVCs;
+    ComPtr<ID3D11ComputeShader> diffCompCs;
+    ComPtr<ID3D11ComputeShader> filmPrepCs;
+    ComPtr<ID3D11ComputeShader> halCompCs;
+    ComPtr<ID3D11ComputeShader> stockGrainCs;
+    ComPtr<ID3D11ComputeShader> acutanceSubCs;
+    ComPtr<ID3D11ComputeShader> acutanceApplyCs;
+    ComPtr<ID3D11ComputeShader> filmFinishCs;
+    ComPtr<ID3D11SamplerState> linearSampler;
+    ComPtr<ID3D11Buffer> cb32;
+    ComPtr<ID3D11Buffer> cb48;
+    ComPtr<ID3D11Buffer> cb96;
+    ComPtr<ID3D11Buffer> cb128;
+    ComPtr<ID3D11Buffer> cb304;
+    Tex2D dummyTex2D;
+    LutTex3D dummyTex3D;
+    std::unordered_map<const Lut3DData*, LutTex3D> lutCache;
+
+    void clearCachesLocked() {
+        lutCache.clear();
+    }
+
+    void resetAllLocked() {
+        lutCache.clear();
+        dummyTex3D = {};
+        dummyTex2D = {};
+        cb304.Reset();
+        cb128.Reset();
+        cb96.Reset();
+        cb48.Reset();
+        cb32.Reset();
+        linearSampler.Reset();
+        filmFinishCs.Reset();
+        acutanceApplyCs.Reset();
+        acutanceSubCs.Reset();
+        stockGrainCs.Reset();
+        halCompCs.Reset();
+        filmPrepCs.Reset();
+        diffCompCs.Reset();
+        blurVCs.Reset();
+        blurHCs.Reset();
+        downsampleVCs.Reset();
+        downsampleHCs.Reset();
+        scatterCs.Reset();
+        device.Reset();
+    }
+
+    bool ensureReadyLocked(ID3D11Device* dev) {
+        if (!dev) return false;
+        if (device.Get() == dev && filmFinishCs) {
+            if (SUCCEEDED(dev->GetDeviceRemovedReason())) return true;
+        }
+        resetAllLocked();
+
+        const std::string hlsl = buildD3D11AnalogShaderSource();
+        if (!compileCS(dev, hlsl, "KERNEL_SCATTER", scatterCs) ||
+            !compileCS(dev, hlsl, "KERNEL_DOWNSAMPLE_H", downsampleHCs) ||
+            !compileCS(dev, hlsl, "KERNEL_DOWNSAMPLE_V", downsampleVCs) ||
+            !compileCS(dev, hlsl, "KERNEL_BLUR_H", blurHCs) ||
+            !compileCS(dev, hlsl, "KERNEL_BLUR_V", blurVCs) ||
+            !compileCS(dev, hlsl, "KERNEL_DIFF_COMPOSITE", diffCompCs) ||
+            !compileCS(dev, hlsl, "KERNEL_FILM_PREP", filmPrepCs) ||
+            !compileCS(dev, hlsl, "KERNEL_HALATION_COMP", halCompCs) ||
+            !compileCS(dev, hlsl, "KERNEL_STOCK_GRAIN", stockGrainCs) ||
+            !compileCS(dev, hlsl, "KERNEL_ACUTANCE_SUB", acutanceSubCs) ||
+            !compileCS(dev, hlsl, "KERNEL_ACUTANCE_APPLY", acutanceApplyCs) ||
+            !compileCS(dev, hlsl, "KERNEL_FILM_FINISH", filmFinishCs)) {
+            resetAllLocked();
+            return false;
+        }
+
+        D3D11_SAMPLER_DESC sdesc{};
+        sdesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        sdesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sdesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sdesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sdesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        sdesc.MaxLOD = D3D11_FLOAT32_MAX;
+        if (FAILED(dev->CreateSamplerState(&sdesc, &linearSampler)) ||
+            !createConstBuffer(dev, 32, cb32) ||
+            !createConstBuffer(dev, 48, cb48) ||
+            !createConstBuffer(dev, 96, cb96) ||
+            !createConstBuffer(dev, 128, cb128) ||
+            !createConstBuffer(dev, 304, cb304) ||
+            !makeTex2D(dev, 1, 1, dummyTex2D)) {
+            resetAllLocked();
+            return false;
+        }
+
+        const uint16_t zeroHalf4[4] = {0, 0, 0, 0x3C00u};
+        D3D11_TEXTURE3D_DESC d3{};
+        d3.Width = 1;
+        d3.Height = 1;
+        d3.Depth = 1;
+        d3.MipLevels = 1;
+        d3.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        d3.Usage = D3D11_USAGE_IMMUTABLE;
+        d3.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA init3{};
+        init3.pSysMem = zeroHalf4;
+        init3.SysMemPitch = 8;
+        init3.SysMemSlicePitch = 8;
+        if (FAILED(dev->CreateTexture3D(&d3, &init3, &dummyTex3D.tex)) ||
+            FAILED(dev->CreateShaderResourceView(dummyTex3D.tex.Get(), nullptr, &dummyTex3D.srv))) {
+            resetAllLocked();
+            return false;
+        }
+
+        device = dev;
+        return true;
+    }
+
+    ID3D11ShaderResourceView* getOrUploadLut3DLocked(const Lut3DData* lut) {
+        if (!lut || lut->size <= 0) return dummyTex3D.srv.Get();
+        auto it = lutCache.find(lut);
+        if (it != lutCache.end()) return it->second.srv.Get();
+
+        const int n = lut->size;
+        const size_t voxCount = static_cast<size_t>(n) * n * n;
+        std::vector<uint16_t> rgba16(voxCount * 4u);
+        for (size_t i = 0; i < voxCount; ++i) {
+            rgba16[i * 4 + 0] = floatToHalf(lut->rgb[i * 3 + 0]);
+            rgba16[i * 4 + 1] = floatToHalf(lut->rgb[i * 3 + 1]);
+            rgba16[i * 4 + 2] = floatToHalf(lut->rgb[i * 3 + 2]);
+            rgba16[i * 4 + 3] = 0x3C00u;
+        }
+
+        D3D11_TEXTURE3D_DESC desc{};
+        desc.Width = static_cast<UINT>(n);
+        desc.Height = static_cast<UINT>(n);
+        desc.Depth = static_cast<UINT>(n);
+        desc.MipLevels = 1;
+        desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        desc.Usage = D3D11_USAGE_IMMUTABLE;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA init{};
+        init.pSysMem = rgba16.data();
+        init.SysMemPitch = static_cast<UINT>(n) * 4u * sizeof(uint16_t);
+        init.SysMemSlicePitch = init.SysMemPitch * static_cast<UINT>(n);
+
+        LutTex3D entry{};
+        if (FAILED(device->CreateTexture3D(&desc, &init, &entry.tex)) ||
+            FAILED(device->CreateShaderResourceView(entry.tex.Get(), nullptr, &entry.srv))) {
+            return nullptr;
+        }
+        ID3D11ShaderResourceView* srv = entry.srv.Get();
+        lutCache[lut] = std::move(entry);
+        return srv;
+    }
+};
+
+D3D11AnalogState& d3dState() {
+    static auto* s = new D3D11AnalogState();
+    return *s;
+}
+
+inline void dispatch2D(ID3D11DeviceContext* ctx, int w, int h) noexcept {
+    ctx->Dispatch(static_cast<UINT>((w + 15) / 16), static_cast<UINT>((h + 15) / 16), 1u);
+}
+
+BlurCB makeBlurCB(int w, int h, float sigma, EdgeMode edge, float edgeGain) {
+    BlurCB cb{};
+    cb.dims[0] = w;
+    cb.dims[1] = h;
+    cb.dims[3] = static_cast<int32_t>(edge);
+    cb.cfg[0] = (edge == EdgeMode::Mirrored) ? std::max(0.0f, edgeGain) : 1.0f;
+    auto setWeight = [&](int idx, float val) {
+        cb.weights[idx >> 2][idx & 3] = val;
+    };
+    if (sigma < 0.2f) {
+        cb.dims[2] = 0;
+        setWeight(0, 1.0f);
+        return cb;
+    }
+    const int rad = std::clamp(static_cast<int>(std::ceil(3.0f * sigma)), 1, 64);
+    cb.dims[2] = rad;
+    const float inv2s2 = 0.5f / (sigma * sigma);
+    double sum = 1.0;
+    float wArr[65]{};
+    wArr[0] = 1.0f;
+    for (int d = 1; d <= rad; ++d) {
+        const float k = std::exp(-static_cast<float>(d * d) * inv2s2);
+        wArr[d] = k;
+        sum += 2.0 * k;
+    }
+    const float invSum = 1.0f / static_cast<float>(std::max(sum, 1e-8));
+    for (int d = 0; d <= rad; ++d) setWeight(d, wArr[d] * invSum);
+    return cb;
+}
+
+bool buildDownsampleMips(
+    ID3D11Device* dev,
+    ID3D11DeviceContext* ctx,
+    D3D11AnalogState& st,
+    const Tex2D& baseTex,
+    int maxLevels,
+    EdgeMode edge,
+    std::vector<Tex2D>& outMips
+) {
+    outMips.clear();
+    outMips.push_back(baseTex);
+    for (int level = 1; level < maxLevels; ++level) {
+        const Tex2D& prev = outMips.back();
+        const int sw = prev.width;
+        const int sh = prev.height;
+        if (sw <= 2 && sh <= 2) break;
+        const int dw = std::max(1, (sw + 1) / 2);
+        const int dh = std::max(1, (sh + 1) / 2);
+
+        Tex2D tmp, dst;
+        if (!makeTex2D(dev, dw, sh, tmp) || !makeTex2D(dev, dw, dh, dst)) return false;
+
+        DownsampleCB dp{};
+        dp.dims[0] = sw; dp.dims[1] = sh; dp.dims[2] = dw; dp.dims[3] = dh;
+        dp.cfg[0] = static_cast<uint32_t>(edge);
+        ctx->UpdateSubresource(st.cb32.Get(), 0, nullptr, &dp, 0, 0);
+        ID3D11Buffer* cb = st.cb32.Get();
+
+        ctx->CSSetShader(st.downsampleHCs.Get(), nullptr, 0);
+        ctx->CSSetConstantBuffers(0, 1, &cb);
+        ID3D11ShaderResourceView* s0 = prev.srv.Get();
+        ID3D11UnorderedAccessView* u0 = tmp.uav.Get();
+        ctx->CSSetShaderResources(0, 1, &s0);
+        ctx->CSSetUnorderedAccessViews(0, 1, &u0, nullptr);
+        dispatch2D(ctx, dw, sh);
+        unbindAll(ctx);
+
+        ctx->CSSetShader(st.downsampleVCs.Get(), nullptr, 0);
+        ctx->CSSetConstantBuffers(0, 1, &cb);
+        ID3D11ShaderResourceView* s1 = tmp.srv.Get();
+        ID3D11UnorderedAccessView* u1 = dst.uav.Get();
+        ctx->CSSetShaderResources(0, 1, &s1);
+        ctx->CSSetUnorderedAccessViews(0, 1, &u1, nullptr);
+        dispatch2D(ctx, dw, dh);
+        unbindAll(ctx);
+
+        outMips.push_back(std::move(dst));
+    }
+    return true;
+}
+
+bool runSeparableBlur(
+    ID3D11Device* dev,
+    ID3D11DeviceContext* ctx,
+    D3D11AnalogState& st,
+    const Tex2D& srcTex,
+    float sigma,
+    EdgeMode edge,
+    Tex2D& outTex,
+    float edgeGain = 1.0f
+) {
+    if (sigma < 0.2f) {
+        outTex = srcTex;
+        return true;
+    }
+    Tex2D tmp;
+    if (!makeTex2D(dev, srcTex.width, srcTex.height, tmp) ||
+        !makeTex2D(dev, srcTex.width, srcTex.height, outTex)) {
+        return false;
+    }
+
+    const BlurCB bp = makeBlurCB(srcTex.width, srcTex.height, sigma, edge, edgeGain);
+    ctx->UpdateSubresource(st.cb304.Get(), 0, nullptr, &bp, 0, 0);
+    ID3D11Buffer* cb = st.cb304.Get();
+
+    ctx->CSSetShader(st.blurHCs.Get(), nullptr, 0);
+    ctx->CSSetConstantBuffers(0, 1, &cb);
+    ID3D11ShaderResourceView* s0 = srcTex.srv.Get();
+    ID3D11UnorderedAccessView* u0 = tmp.uav.Get();
+    ctx->CSSetShaderResources(0, 1, &s0);
+    ctx->CSSetUnorderedAccessViews(0, 1, &u0, nullptr);
+    dispatch2D(ctx, srcTex.width, srcTex.height);
+    unbindAll(ctx);
+
+    ctx->CSSetShader(st.blurVCs.Get(), nullptr, 0);
+    ctx->CSSetConstantBuffers(0, 1, &cb);
+    ID3D11ShaderResourceView* s1 = tmp.srv.Get();
+    ID3D11UnorderedAccessView* u1 = outTex.uav.Get();
+    ctx->CSSetShaderResources(0, 1, &s1);
+    ctx->CSSetUnorderedAccessViews(0, 1, &u1, nullptr);
+    dispatch2D(ctx, srcTex.width, srcTex.height);
+    unbindAll(ctx);
+    return true;
+}
+
+} // namespace
+
+int32_t runDiffusionD3d11Impl(
+    const rawlab_analog_d3d11_view_v1* view,
+    const rawlab_analog_diffusion_exec_v1* exec
+) {
+    if (!view || view->struct_size != sizeof(rawlab_analog_d3d11_view_v1) ||
+        !view->d3d_device || !view->d3d_context || !view->linear_in_srv || !view->linear_in_uav ||
+        view->width <= 0 || view->height <= 0 ||
+        !exec || exec->struct_size != sizeof(rawlab_analog_diffusion_exec_v1) || !exec->params_json) {
+        return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    }
+    if (view->width > kMaxD3d11AnalogTexDim || view->height > kMaxD3d11AnalogTexDim) {
+        return RAWLAB_ANALOG_UNAVAILABLE;
+    }
+    const AssetStore* store = loadAssetStore();
+    if (!store) return RAWLAB_ANALOG_UNAVAILABLE;
+
+    ParsedDiffusionParams p{};
+    if (!parseDiffusionParams(*exec, p)) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    if (!p.enabled || p.intensity <= 1e-5f) return RAWLAB_ANALOG_OK;
+
+    const DiffusionRecord* rec = store->findDiffusion(p.family, p.preset);
+    if (!rec) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+
+    const int32_t gate = checkDiffusionExport(exec->purpose, *rec);
+    if (gate != RAWLAB_ANALOG_OK) return gate;
+
+    auto* dev = static_cast<ID3D11Device*>(view->d3d_device);
+    auto* ctx = static_cast<ID3D11DeviceContext*>(view->d3d_context);
+    auto* linSrv = static_cast<ID3D11ShaderResourceView*>(view->linear_in_srv);
+    auto* linUav = static_cast<ID3D11UnorderedAccessView*>(view->linear_in_uav);
+
+    auto& st = d3dState();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    if (!st.ensureReadyLocked(dev)) return RAWLAB_ANALOG_UNAVAILABLE;
+
+    const int w = view->width;
+    const int h = view->height;
+    // A viewport render scales the PSF from the full frame, not from the (padded) viewport.
+    const ViewFrame frame = viewFrame(*view);
+    const float sigmaFactor = diffusionSigmaFactor(std::max(frame.frameWidth, frame.frameHeight), p.focalMm);
+
+    struct ScalePlan {
+        int level = 0;
+        float effSigma = 0.0f;
+        std::array<float, 3> weight{};
+    };
+    std::vector<ScalePlan> plan;
+    std::array<float, 3> totalWeight{0.0f, 0.0f, 0.0f};
+    int maxLevelNeeded = 0;
+
+    std::vector<std::pair<int, int>> mipDims;
+    mipDims.emplace_back(w, h);
+    for (int lv = 1; lv < 7; ++lv) {
+        if (mipDims.back().first <= 2 && mipDims.back().second <= 2) break;
+        mipDims.emplace_back(std::max(1, (mipDims.back().first + 1) / 2),
+                             std::max(1, (mipDims.back().second + 1) / 2));
+    }
+
+    for (uint32_t k = 0; k < rec->scaleCount && k < 4u; ++k) {
+        const float sigmaPx = rec->sigma[k] * sigmaFactor;
+        const float wMax = std::max({rec->weight[k][0], rec->weight[k][1], rec->weight[k][2]});
+        if (sigmaPx <= 0.05f || wMax <= 1e-6f) continue;
+
+        int level = 0;
+        while (level + 1 < static_cast<int>(mipDims.size()) &&
+               (sigmaPx / static_cast<float>(1 << level)) > 4.0f) {
+            ++level;
+        }
+        const float mipScale = static_cast<float>(mipDims[level].first) / static_cast<float>(w);
+        const float levelSigma = sigmaPx * mipScale;
+        const float preVar = level > 0 ? (0.42f * static_cast<float>(level)) : 0.0f;
+        const float effSigma = std::sqrt(std::max(0.04f, levelSigma * levelSigma - preVar));
+
+        ScalePlan sp{};
+        sp.level = level;
+        sp.effSigma = effSigma;
+        for (int c = 0; c < 3; ++c) {
+            sp.weight[c] = rec->weight[k][c] * p.intensity;
+            totalWeight[c] += sp.weight[c];
+        }
+        maxLevelNeeded = std::max(maxLevelNeeded, level);
+        plan.push_back(sp);
+    }
+    if (plan.empty()) return RAWLAB_ANALOG_OK;
+
+    std::array<float, 3> normScale{1.0f, 1.0f, 1.0f};
+    for (int c = 0; c < 3; ++c) {
+        if (totalWeight[c] > 0.90f) {
+            normScale[c] = 0.90f / totalWeight[c];
+            totalWeight[c] = 0.90f;
+        }
+    }
+    for (auto& sp : plan) {
+        for (int c = 0; c < 3; ++c) sp.weight[c] *= normScale[c];
+    }
+
+    Tex2D scatterBase;
+    if (!makeTex2D(dev, w, h, scatterBase)) return RAWLAB_ANALOG_OUT_OF_MEMORY;
+
+    // Pass 1: highlight scatter source
+    ScatterCB sc{};
+    sc.u0[0] = static_cast<uint32_t>(w);
+    sc.u0[1] = static_cast<uint32_t>(h);
+    sc.u0[2] = p.recoveryEnabled ? 1u : 0u;
+    sc.u0[3] = static_cast<uint32_t>(std::clamp(static_cast<int>(std::lround(p.recoveryRadius)), 2, 24));
+    sc.f0[0] = std::clamp(p.recoverySaturation, 0.0f, 3.0f);
+    sc.f0[1] = p.clipStart;
+    sc.f0[2] = p.boostStops;
+    sc.f0[3] = std::exp2(std::clamp(p.boostStops, 0.0f, 4.0f));
+    ctx->UpdateSubresource(st.cb32.Get(), 0, nullptr, &sc, 0, 0);
+    {
+        ID3D11Buffer* cb = st.cb32.Get();
+        ID3D11UnorderedAccessView* u0 = scatterBase.uav.Get();
+        ctx->CSSetShader(st.scatterCs.Get(), nullptr, 0);
+        ctx->CSSetConstantBuffers(0, 1, &cb);
+        ctx->CSSetShaderResources(0, 1, &linSrv);
+        ctx->CSSetUnorderedAccessViews(0, 1, &u0, nullptr);
+        dispatch2D(ctx, w, h);
+        unbindAll(ctx);
+    }
+
+    // Pass 2: mip pyramid
+    std::vector<Tex2D> mips;
+    if (!buildDownsampleMips(dev, ctx, st, scatterBase, maxLevelNeeded + 1, p.edgeMode, mips)) {
+        return RAWLAB_ANALOG_OUT_OF_MEMORY;
+    }
+
+    // Pass 3: per-scale separable Gaussian blur
+    std::array<Tex2D, 4> scaleTex{st.dummyTex2D, st.dummyTex2D, st.dummyTex2D, st.dummyTex2D};
+    uint32_t sameSizeMask = 0u;
+    for (size_t k = 0; k < plan.size(); ++k) {
+        Tex2D blurred;
+        if (!runSeparableBlur(dev, ctx, st, mips[static_cast<size_t>(plan[k].level)],
+                              plan[k].effSigma, p.edgeMode, blurred, p.edgeGain)) {
+            return RAWLAB_ANALOG_OUT_OF_MEMORY;
+        }
+        if (blurred.width == w && blurred.height == h) sameSizeMask |= (1u << k);
+        scaleTex[k] = std::move(blurred);
+    }
+
+    // Pass 4: energy-conserving composite in-place via linUav
+    DiffCompCB cp{};
+    cp.dims[0] = static_cast<uint32_t>(w);
+    cp.dims[1] = static_cast<uint32_t>(h);
+    cp.dims[2] = static_cast<uint32_t>(plan.size());
+    cp.dims[3] = sameSizeMask;
+    cp.direct[0] = 1.0f - totalWeight[0];
+    cp.direct[1] = 1.0f - totalWeight[1];
+    cp.direct[2] = 1.0f - totalWeight[2];
+    if (plan.size() > 0) { cp.w0[0] = plan[0].weight[0]; cp.w0[1] = plan[0].weight[1]; cp.w0[2] = plan[0].weight[2]; }
+    if (plan.size() > 1) { cp.w1[0] = plan[1].weight[0]; cp.w1[1] = plan[1].weight[1]; cp.w1[2] = plan[1].weight[2]; }
+    if (plan.size() > 2) { cp.w2[0] = plan[2].weight[0]; cp.w2[1] = plan[2].weight[1]; cp.w2[2] = plan[2].weight[2]; }
+    if (plan.size() > 3) { cp.w3[0] = plan[3].weight[0]; cp.w3[1] = plan[3].weight[1]; cp.w3[2] = plan[3].weight[2]; }
+    ctx->UpdateSubresource(st.cb96.Get(), 0, nullptr, &cp, 0, 0);
+    {
+        ID3D11Buffer* cb = st.cb96.Get();
+        ID3D11ShaderResourceView* srvs[4] = {
+            scaleTex[0].srv.Get(), scaleTex[1].srv.Get(), scaleTex[2].srv.Get(), scaleTex[3].srv.Get()
+        };
+        ID3D11SamplerState* samp = st.linearSampler.Get();
+        ctx->CSSetShader(st.diffCompCs.Get(), nullptr, 0);
+        ctx->CSSetConstantBuffers(0, 1, &cb);
+        ctx->CSSetShaderResources(0, 4, srvs);
+        ctx->CSSetSamplers(0, 1, &samp);
+        ctx->CSSetUnorderedAccessViews(0, 1, &linUav, nullptr);
+        dispatch2D(ctx, w, h);
+        unbindAll(ctx);
+    }
+
+    return SUCCEEDED(dev->GetDeviceRemovedReason()) ? RAWLAB_ANALOG_OK : RAWLAB_ANALOG_PROCESSING_ERROR;
+}
+
+int32_t runFilmD3d11Impl(
+    const rawlab_analog_d3d11_view_v1* view,
+    const rawlab_analog_film_exec_v1* exec
+) {
+    if (!view || view->struct_size != sizeof(rawlab_analog_d3d11_view_v1) ||
+        !view->d3d_device || !view->d3d_context || !view->linear_in_srv || !view->output_uav ||
+        view->width <= 0 || view->height <= 0 ||
+        !exec || exec->struct_size != sizeof(rawlab_analog_film_exec_v1) || !exec->params_json) {
+        return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    }
+    if (view->width > kMaxD3d11AnalogTexDim || view->height > kMaxD3d11AnalogTexDim) {
+        return RAWLAB_ANALOG_UNAVAILABLE;
+    }
+    const AssetStore* store = loadAssetStore();
+    if (!store) return RAWLAB_ANALOG_UNAVAILABLE;
+
+    ParsedFilmParams p{};
+    if (!parseFilmParams(*exec, p)) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    if (!p.enabled) {
+        auto* dev = static_cast<ID3D11Device*>(view->d3d_device);
+        auto* ctx = static_cast<ID3D11DeviceContext*>(view->d3d_context);
+        auto* linSrv = static_cast<ID3D11ShaderResourceView*>(view->linear_in_srv);
+        auto* outUav = static_cast<ID3D11UnorderedAccessView*>(view->output_uav);
+        auto& st = d3dState();
+        std::lock_guard<std::mutex> lock(st.mutex);
+        if (!st.ensureReadyLocked(dev)) return RAWLAB_ANALOG_UNAVAILABLE;
+
+        FilmFinishCB fin{};
+        fin.u0[0] = static_cast<uint32_t>(view->width);
+        fin.u0[1] = static_cast<uint32_t>(view->height);
+        fin.u1[2] = exec->is_display_input ? 1u : 0u;
+        fin.f0[3] = 0.0f;
+        ctx->UpdateSubresource(st.cb48.Get(), 0, nullptr, &fin, 0, 0);
+        ID3D11Buffer* cb = st.cb48.Get();
+        ID3D11ShaderResourceView* srvs[7] = {
+            linSrv, st.dummyTex2D.srv.Get(),
+            st.dummyTex3D.srv.Get(), st.dummyTex3D.srv.Get(), st.dummyTex3D.srv.Get(),
+            st.dummyTex3D.srv.Get(), st.dummyTex3D.srv.Get()
+        };
+        ctx->CSSetShader(st.filmFinishCs.Get(), nullptr, 0);
+        ctx->CSSetConstantBuffers(0, 1, &cb);
+        ctx->CSSetShaderResources(0, 7, srvs);
+        ctx->CSSetUnorderedAccessViews(0, 1, &outUav, nullptr);
+        dispatch2D(ctx, view->width, view->height);
+        unbindAll(ctx);
+        return SUCCEEDED(dev->GetDeviceRemovedReason()) ? RAWLAB_ANALOG_OK : RAWLAB_ANALOG_PROCESSING_ERROR;
+    }
+
+    const StockEntry* stock = store->findStock(p.stockName);
+    if (!stock || stock->lutIndex >= store->stockLuts.size()) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+
+    const int32_t gate = checkFilmExport(exec->purpose, *stock, p.usesProAdvanced());
+    if (gate != RAWLAB_ANALOG_OK) return gate;
+
+    const Lut3DData& stockLut = store->stockLuts[stock->lutIndex];
+    const Lut3DData* printLut = nullptr;
+    if (p.printName != "none") {
+        const std::string resolvedPrint = (p.printName == "auto" || p.printName.empty())
+            ? stock->defaultPrint : p.printName;
+        printLut = store->findPrint(resolvedPrint);
+        if (!printLut) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    }
+    const Lut3DData* vibLut = p.labVibrance != 0.0f ? store->findLab(p.labVibrance > 0.0f ? "vibrance" : "devibrance") : nullptr;
+    const Lut3DData* denLut = p.labDensity != 0.0f ? store->findLab(p.labDensity > 0.0f ? "density_add_V2" : "density_subtract") : nullptr;
+    const Lut3DData* sepLut = p.labSeparation != 0.0f ? store->findLab(p.labSeparation > 0.0f ? "separation_add" : "separation_subtract") : nullptr;
+
+    auto* dev = static_cast<ID3D11Device*>(view->d3d_device);
+    auto* ctx = static_cast<ID3D11DeviceContext*>(view->d3d_context);
+    auto* linSrv = static_cast<ID3D11ShaderResourceView*>(view->linear_in_srv);
+    auto* outUav = static_cast<ID3D11UnorderedAccessView*>(view->output_uav);
+
+    auto& st = d3dState();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    if (!st.ensureReadyLocked(dev)) return RAWLAB_ANALOG_UNAVAILABLE;
+
+    ID3D11ShaderResourceView* stockSrv = st.getOrUploadLut3DLocked(&stockLut);
+    ID3D11ShaderResourceView* c2cSrv = stock->useCctToCineon ? st.getOrUploadLut3DLocked(&store->cctToCineon) : st.dummyTex3D.srv.Get();
+    ID3D11ShaderResourceView* vibSrv = vibLut ? st.getOrUploadLut3DLocked(vibLut) : st.dummyTex3D.srv.Get();
+    ID3D11ShaderResourceView* denSrv = denLut ? st.getOrUploadLut3DLocked(denLut) : st.dummyTex3D.srv.Get();
+    ID3D11ShaderResourceView* sepSrv = sepLut ? st.getOrUploadLut3DLocked(sepLut) : st.dummyTex3D.srv.Get();
+    ID3D11ShaderResourceView* printSrv = printLut ? st.getOrUploadLut3DLocked(printLut) : st.dummyTex3D.srv.Get();
+    ID3D11ShaderResourceView* rec709Srv = printLut ? st.getOrUploadLut3DLocked(&store->colorspaceRec709) : st.dummyTex3D.srv.Get();
+    if (!stockSrv || !c2cSrv || !vibSrv || !denSrv || !sepSrv || !printSrv || !rec709Srv) {
+        return RAWLAB_ANALOG_OUT_OF_MEMORY;
+    }
+
+    const int w = view->width;
+    const int h = view->height;
+    const int fullW = view->full_width > 0 ? view->full_width : w;
+    const int fullH = view->full_height > 0 ? view->full_height : h;
+    const float gateMm = gateShortEdgeMm(p.format);
+    const ViewFrame frame = viewFrame(*view);
+    const float renderShort = std::min(frame.frameWidth, frame.frameHeight);
+    const bool runHal = p.halEnabled && p.halAmount > 1e-4f;
+    const bool runGrain = p.grainEnabled && p.grainAmount > 1e-4f;
+    const bool runAcutance = p.acutanceEnabled && p.acutanceAmount > 1e-4f;
+
+    Tex2D linTex, pierceTex, densityTex;
+    if (!makeTex2D(dev, w, h, linTex) || !makeTex2D(dev, w, h, densityTex)) return RAWLAB_ANALOG_OUT_OF_MEMORY;
+    if (runHal) {
+        if (!makeTex2D(dev, w, h, pierceTex)) return RAWLAB_ANALOG_OUT_OF_MEMORY;
+    } else {
+        pierceTex = st.dummyTex2D;
+    }
+
+    // Pass 1: exposure prep + optional halation highlight pierce extraction
+    FilmPrepCB fp{};
+    fp.u0[0] = static_cast<uint32_t>(w);
+    fp.u0[1] = static_cast<uint32_t>(h);
+    fp.u0[2] = runHal ? 1u : 0u;
+    fp.f0[0] = std::exp2(p.exposureEv);
+    fp.f0[1] = 0.18f * std::exp2(p.halThresholdEv);
+    fp.f0[2] = 0.5f * fp.f0[1];
+    ctx->UpdateSubresource(st.cb32.Get(), 0, nullptr, &fp, 0, 0);
+    {
+        ID3D11Buffer* cb = st.cb32.Get();
+        ID3D11UnorderedAccessView* uavs[2] = {linTex.uav.Get(), pierceTex.uav.Get()};
+        ctx->CSSetShader(st.filmPrepCs.Get(), nullptr, 0);
+        ctx->CSSetConstantBuffers(0, 1, &cb);
+        ctx->CSSetShaderResources(0, 1, &linSrv);
+        ctx->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+        dispatch2D(ctx, w, h);
+        unbindAll(ctx);
+    }
+
+    // Pass 2: optional dual-layer scene-linear halation
+    Tex2D postHalTex = linTex;
+    if (runHal) {
+        std::vector<Tex2D> mips;
+        if (!buildDownsampleMips(dev, ctx, st, pierceTex, 7, EdgeMode::Repeated, mips)) {
+            return RAWLAB_ANALOG_OUT_OF_MEMORY;
+        }
+        const float resScale = halationResScale(renderShort, gateMm, p.halRadiusScale);
+
+        auto blurHalScale = [&](float sigmaPx, Tex2D& dst) -> bool {
+            int level = 0;
+            while (level + 1 < static_cast<int>(mips.size()) &&
+                   (sigmaPx / static_cast<float>(1 << level)) > 4.0f) {
+                ++level;
+            }
+            const float mipScale = static_cast<float>(mips[static_cast<size_t>(level)].width) / static_cast<float>(w);
+            const float effSigma = std::max(0.4f, sigmaPx * mipScale);
+            return runSeparableBlur(dev, ctx, st, mips[static_cast<size_t>(level)], effSigma, EdgeMode::Repeated, dst);
+        };
+
+        std::array<Tex2D, 3> redTex{}, greenTex{};
+        for (int k = 0; k < 3; ++k) {
+            if (!blurHalScale(kHalationRedSigmas[k] * resScale, redTex[k]) ||
+                !blurHalScale(kHalationRedSigmas[k] * kHalationGreenSigmaMul * resScale, greenTex[k])) {
+                return RAWLAB_ANALOG_OUT_OF_MEMORY;
+            }
+        }
+
+        Tex2D halOut;
+        if (!makeTex2D(dev, w, h, halOut)) return RAWLAB_ANALOG_OUT_OF_MEMORY;
+
+        HalCompCB hc{};
+        hc.u0[0] = static_cast<uint32_t>(w);
+        hc.u0[1] = static_cast<uint32_t>(h);
+        hc.redW[0] = kHalationRedWeights[0];
+        hc.redW[1] = kHalationRedWeights[1];
+        hc.redW[2] = kHalationRedWeights[2];
+        hc.redW[3] = p.halAmount;
+        hc.greenW[0] = kHalationRedWeights[0] * p.halAmberRatio;
+        hc.greenW[1] = kHalationRedWeights[1] * p.halAmberRatio;
+        hc.greenW[2] = kHalationRedWeights[2] * p.halAmberRatio;
+        ctx->UpdateSubresource(st.cb48.Get(), 0, nullptr, &hc, 0, 0);
+        {
+            ID3D11Buffer* cb = st.cb48.Get();
+            ID3D11ShaderResourceView* srvs[7] = {
+                linTex.srv.Get(),
+                redTex[0].srv.Get(), redTex[1].srv.Get(), redTex[2].srv.Get(),
+                greenTex[0].srv.Get(), greenTex[1].srv.Get(), greenTex[2].srv.Get()
+            };
+            ID3D11SamplerState* samp = st.linearSampler.Get();
+            ID3D11UnorderedAccessView* u0 = halOut.uav.Get();
+            ctx->CSSetShader(st.halCompCs.Get(), nullptr, 0);
+            ctx->CSSetConstantBuffers(0, 1, &cb);
+            ctx->CSSetShaderResources(0, 7, srvs);
+            ctx->CSSetSamplers(0, 1, &samp);
+            ctx->CSSetUnorderedAccessViews(0, 1, &u0, nullptr);
+            dispatch2D(ctx, w, h);
+            unbindAll(ctx);
+        }
+        postHalTex = std::move(halOut);
+    }
+
+    // Pass 3: Stock 33^3 tetrahedral LUT + cct_to_cineon + 3-way coupled PCG3D grain
+    StockGrainCB sg{};
+    sg.u0[0] = static_cast<uint32_t>(w);
+    sg.u0[1] = static_cast<uint32_t>(h);
+    sg.u0[2] = stock->useCctToCineon ? 1u : 0u;
+    sg.u0[3] = runGrain ? 1u : 0u;
+    sg.u1[0] = stock->isReversal ? 1u : 0u;
+    sg.u1[1] = stock->isMonochrome ? 1u : 0u;
+    sg.u1[2] = p.grainSeed;
+    sg.u1[3] = p.grainSeed ^ 0x27D4EB2Du;
+    sg.f0[0] = std::exp2(stock->baseEv);
+    sg.f4[0] = frame.originX;
+    sg.f4[1] = frame.stepX;
+    sg.f4[2] = frame.denomX;
+    sg.f5[0] = frame.originY;
+    sg.f5[1] = frame.stepY;
+    sg.f5[2] = frame.denomY;
+    if (runGrain) {
+        const float effIso = p.grainIsoOverride > 0.0f ? p.grainIsoOverride : stock->nativeIso;
+        const float fullShort = static_cast<float>(std::min(fullW, fullH));
+        sg.f0[1] = static_cast<float>(fullW) / std::max(1.0f, fullShort);
+        sg.f0[2] = static_cast<float>(fullH) / std::max(1.0f, fullShort);
+        const float formatAmpScale = formatGrainAmpScale(gateMm);
+        // Neutral grain ISO/amplitude placeholders; TODO(A4): recalibrate from clean primary RMS/PGI data.
+        const float isoFreqScale = std::pow(400.0f / effIso, 0.25f);
+        const float isoAmpScale = std::pow(effIso / 400.0f, 0.25f);
+        sg.f0[3] = (gateMm / 24.0f) * 1200.0f * isoFreqScale;
+
+        const float ratio = renderShort / std::max(1.0f, sg.f0[3]);
+        sg.f1[0] = smoothstepHost(0.22f, 0.90f, ratio);
+        sg.f1[1] = smoothstepHost(0.10f, 0.45f, ratio);
+        sg.f1[2] = (1.0f - sg.f1[0]) * 0.28f;
+
+        constexpr float kRefDensityAmp = 0.01f;
+        sg.f1[3] = kRefDensityAmp * p.grainAmount * stock->grainFactor * formatAmpScale * isoAmpScale;
+        sg.f2[0] = std::clamp(
+            0.15f + 0.045f * std::log2(effIso * (1.0f / 100.0f)) + 0.04f * (formatAmpScale - 1.0f),
+            0.12f, 0.28f
+        );
+        sg.f2[1] = stock->isMonochrome
+            ? 0.0f
+            : (p.grainChromaOverride >= 0.0f ? p.grainChromaOverride : (stock->isReversal ? 0.18f : 0.30f));
+        sg.f2[2] = p.grainExposureCoupling;
+        sg.f3[0] = stock->isMonochrome ? 1.0f : 1.00f;
+        sg.f3[1] = stock->isMonochrome ? 1.0f : 0.96f;
+        sg.f3[2] = stock->isMonochrome ? 1.0f : 1.08f;
+    }
+    ctx->UpdateSubresource(st.cb128.Get(), 0, nullptr, &sg, 0, 0);
+    {
+        ID3D11Buffer* cb = st.cb128.Get();
+        ID3D11ShaderResourceView* srvs[3] = {postHalTex.srv.Get(), stockSrv, c2cSrv};
+        ID3D11UnorderedAccessView* u0 = densityTex.uav.Get();
+        ctx->CSSetShader(st.stockGrainCs.Get(), nullptr, 0);
+        ctx->CSSetConstantBuffers(0, 1, &cb);
+        ctx->CSSetShaderResources(0, 3, srvs);
+        ctx->CSSetUnorderedAccessViews(0, 1, &u0, nullptr);
+        dispatch2D(ctx, w, h);
+        unbindAll(ctx);
+    }
+
+    // Pass 4: optional chemical acutance in density domain
+    Tex2D finalDensityTex = densityTex;
+    if (runAcutance) {
+        Tex2D blurred, hiTex, outDens;
+        if (!runSeparableBlur(dev, ctx, st, densityTex, std::max(0.4f, p.acutanceRadius), EdgeMode::Repeated, blurred) ||
+            !makeTex2D(dev, w, h, hiTex) || !makeTex2D(dev, w, h, outDens)) {
+            return RAWLAB_ANALOG_OUT_OF_MEMORY;
+        }
+        AcutanceCB ap{};
+        ap.u0[0] = static_cast<uint32_t>(w);
+        ap.u0[1] = static_cast<uint32_t>(h);
+        ap.f0[0] = p.acutanceAmount;
+        ap.f0[1] = p.acutanceRinging;
+        ctx->UpdateSubresource(st.cb32.Get(), 0, nullptr, &ap, 0, 0);
+        {
+            ID3D11Buffer* cb = st.cb32.Get();
+            ID3D11ShaderResourceView* srvs[2] = {densityTex.srv.Get(), blurred.srv.Get()};
+            ID3D11UnorderedAccessView* u0 = hiTex.uav.Get();
+            ctx->CSSetShader(st.acutanceSubCs.Get(), nullptr, 0);
+            ctx->CSSetConstantBuffers(0, 1, &cb);
+            ctx->CSSetShaderResources(0, 2, srvs);
+            ctx->CSSetUnorderedAccessViews(0, 1, &u0, nullptr);
+            dispatch2D(ctx, w, h);
+            unbindAll(ctx);
+        }
+        Tex2D hiBlur = st.dummyTex2D;
+        if (p.acutanceRinging > 1e-4f) {
+            if (!runSeparableBlur(dev, ctx, st, hiTex, std::max(0.8f, p.acutanceRadius * 2.0f), EdgeMode::Repeated, hiBlur)) {
+                return RAWLAB_ANALOG_OUT_OF_MEMORY;
+            }
+        }
+        {
+            ID3D11Buffer* cb = st.cb32.Get();
+            ID3D11ShaderResourceView* srvs[3] = {densityTex.srv.Get(), hiTex.srv.Get(), hiBlur.srv.Get()};
+            ID3D11UnorderedAccessView* u0 = outDens.uav.Get();
+            ctx->CSSetShader(st.acutanceApplyCs.Get(), nullptr, 0);
+            ctx->CSSetConstantBuffers(0, 1, &cb);
+            ctx->CSSetShaderResources(0, 3, srvs);
+            ctx->CSSetUnorderedAccessViews(0, 1, &u0, nullptr);
+            dispatch2D(ctx, w, h);
+            unbindAll(ctx);
+        }
+        finalDensityTex = std::move(outDens);
+    }
+
+    // Pass 5: Lab + Print + Rec.709 + Neutral strength blend -> outUav
+    FilmFinishCB fin{};
+    fin.u0[0] = static_cast<uint32_t>(w);
+    fin.u0[1] = static_cast<uint32_t>(h);
+    fin.u0[2] = vibLut ? 1u : 0u;
+    fin.u0[3] = denLut ? 1u : 0u;
+    fin.u1[0] = sepLut ? 1u : 0u;
+    fin.u1[1] = printLut ? 1u : 0u;
+    fin.u1[2] = exec->is_display_input ? 1u : 0u;
+    fin.f0[0] = std::abs(p.labVibrance);
+    fin.f0[1] = std::abs(p.labDensity);
+    fin.f0[2] = std::abs(p.labSeparation);
+    fin.f0[3] = p.strength;
+    ctx->UpdateSubresource(st.cb48.Get(), 0, nullptr, &fin, 0, 0);
+    {
+        ID3D11Buffer* cb = st.cb48.Get();
+        ID3D11ShaderResourceView* srvs[7] = {
+            linSrv, finalDensityTex.srv.Get(), vibSrv, denSrv, sepSrv, printSrv, rec709Srv
+        };
+        ctx->CSSetShader(st.filmFinishCs.Get(), nullptr, 0);
+        ctx->CSSetConstantBuffers(0, 1, &cb);
+        ctx->CSSetShaderResources(0, 7, srvs);
+        ctx->CSSetUnorderedAccessViews(0, 1, &outUav, nullptr);
+        dispatch2D(ctx, w, h);
+        unbindAll(ctx);
+    }
+
+    return SUCCEEDED(dev->GetDeviceRemovedReason()) ? RAWLAB_ANALOG_OK : RAWLAB_ANALOG_PROCESSING_ERROR;
+}
+
+void trimD3d11AnalogMemory() noexcept {
+    auto& st = d3dState();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    st.clearCachesLocked();
+}
+
+void releaseD3d11AnalogDevice(void* d3dDevice) noexcept {
+    auto& st = d3dState();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    // Shaders, constant buffers, textures and LUTs all belong to the one cached device, and the cache holds a
+    // reference to it; drop them only when that is the device being released.
+    if (st.device && st.device.Get() == static_cast<ID3D11Device*>(d3dDevice)) st.resetAllLocked();
+}
+
+void* d3d11AnalogCachedDevice() noexcept {
+    auto& st = d3dState();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    return st.device.Get();
+}
+
+} // namespace rawlab::analog
+
+#endif
