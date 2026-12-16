@@ -34,7 +34,7 @@
     <string name="analog_acutance_amount">"Acutance"</string>
     <string name="analog_acutance_radius">"Rayon d’adjacence"</string>
     <string name="analog_acutance_ringing">"Dépassement de contour"</string>
-    <string name="analog_acutance_toggle">"Acutance chimique [Pro]"</string>
+    <string name="analog_acutance_toggle">"Acutance chimique"</string>
     <string name="analog_darkroom_title">"Chambre noire analogique"</string>
     <string name="analog_diffusion_advanced">"Diffusion avancée"</string>
     <string name="analog_diffusion_intensity">"Intensité de diffusion"</string>
@@ -67,9 +67,9 @@
     <string name="analog_halation_toggle">"Halation du support"</string>
     <string name="analog_highlight_boost">"Accentuation lueur hautes lumières"</string>
     <string name="analog_highlight_recovery">"Récupération de teinte (sources écrêtées)"</string>
-    <string name="analog_lab_density">"Densité de tirage [Pro]"</string>
-    <string name="analog_lab_separation">"Séparation des couleurs [Pro]"</string>
-    <string name="analog_lab_vibrance">"Vibrance de tirage [Pro]"</string>
+    <string name="analog_lab_density">"Densité de tirage"</string>
+    <string name="analog_lab_separation">"Séparation des couleurs"</string>
+    <string name="analog_lab_vibrance">"Vibrance de tirage"</string>
     <string name="analog_manual_focal_toggle">"Forcer la focale éq. 35 mm"</string>
     <string name="analog_optical_diffusion">"Diffusion optique"</string>
     <string name="analog_print_auto">"Correspondance automatique"</string>

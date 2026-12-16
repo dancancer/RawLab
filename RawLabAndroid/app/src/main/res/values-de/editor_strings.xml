@@ -34,7 +34,7 @@
     <string name="analog_acutance_amount">"Kantenschärfe"</string>
     <string name="analog_acutance_radius">"Nachbarschaftsradius"</string>
     <string name="analog_acutance_ringing">"Kantenüberschwinger"</string>
-    <string name="analog_acutance_toggle">"Chemische Kantenschärfe (Acutance) [Pro]"</string>
+    <string name="analog_acutance_toggle">"Chemische Kantenschärfe (Acutance)"</string>
     <string name="analog_darkroom_title">"Analoge Dunkelkammer"</string>
     <string name="analog_diffusion_advanced">"Erweiterte Diffusion"</string>
     <string name="analog_diffusion_intensity">"Diffusionsstärke"</string>
@@ -67,9 +67,9 @@
     <string name="analog_halation_toggle">"Filmträger-Halation"</string>
     <string name="analog_highlight_boost">"Spitzlicht-Glühverstärkung"</string>
     <string name="analog_highlight_recovery">"Spitzlicht-Farbwiederherstellung (Lichter)"</string>
-    <string name="analog_lab_density">"Print-Dichte [Pro]"</string>
-    <string name="analog_lab_separation">"Farbtrennung [Pro]"</string>
-    <string name="analog_lab_vibrance">"Print-Dynamik [Pro]"</string>
+    <string name="analog_lab_density">"Print-Dichte"</string>
+    <string name="analog_lab_separation">"Farbtrennung"</string>
+    <string name="analog_lab_vibrance">"Print-Dynamik"</string>
     <string name="analog_manual_focal_toggle">"35-mm-Brennweite überschreiben"</string>
     <string name="analog_optical_diffusion">"Optische Diffusion"</string>
     <string name="analog_print_auto">"Automatische Zuordnung"</string>

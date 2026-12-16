@@ -2447,14 +2447,6 @@
     "ja": "化学エッジ鮮鋭度 (Acutance)",
     "zh-Hans": "化学边缘锐度 (Acutance)"
   },
-  "化学边缘锐度（Acutance）[Pro]": {
-    "de": "Chemische Kantenschärfe (Acutance) [Pro]",
-    "en": "Chemical Acutance [Pro]",
-    "es": "Acutancia química [Pro]",
-    "fr": "Acutance chimique [Pro]",
-    "ja": "化学エッジ鋭度（アキュータンス）[Pro]",
-    "zh-Hans": "化学边缘锐度（Acutance）[Pro]"
-  },
   "化学锐度": {
     "de": "Kantenschärfe",
     "en": "Acutance",
@@ -2511,21 +2503,21 @@
     "ja": "印画紙 / プリント",
     "zh-Hans": "印片纸 / 扩印"
   },
-  "印相密度 [Pro]": {
-    "de": "Print-Dichte [Pro]",
-    "en": "Print Density [Pro]",
-    "es": "Densidad de copia [Pro]",
-    "fr": "Densité de tirage [Pro]",
-    "ja": "プリント濃度 [Pro]",
-    "zh-Hans": "印相密度 [Pro]"
+  "印相密度": {
+    "de": "Print-Dichte",
+    "en": "Print Density",
+    "es": "Densidad de copia",
+    "fr": "Densité de tirage",
+    "ja": "プリント濃度",
+    "zh-Hans": "印相密度"
   },
-  "印相鲜艳度 [Pro]": {
-    "de": "Print-Dynamik [Pro]",
-    "en": "Print Vibrance [Pro]",
-    "es": "Intensidad de copia [Pro]",
-    "fr": "Vibrance de tirage [Pro]",
-    "ja": "プリント鮮やかさ [Pro]",
-    "zh-Hans": "印相鲜艳度 [Pro]"
+  "印相鲜艳度": {
+    "de": "Print-Dynamik",
+    "en": "Print Vibrance",
+    "es": "Intensidad de copia",
+    "fr": "Vibrance de tirage",
+    "ja": "プリント鮮やかさ",
+    "zh-Hans": "印相鲜艳度"
   },
   "历史仅保留在本次会话；已保存的调整会在重新打开时恢复。": {
     "de": "Der Verlauf gilt für diese Sitzung. Gespeicherte Anpassungen werden beim erneuten Öffnen wiederhergestellt.",
@@ -10151,13 +10143,13 @@
     "ja": "色",
     "zh-Hans": "色彩"
   },
-  "色彩分离 [Pro]": {
-    "de": "Farbtrennung [Pro]",
-    "en": "Color Separation [Pro]",
-    "es": "Separación de color [Pro]",
-    "fr": "Séparation des couleurs [Pro]",
-    "ja": "色分離 [Pro]",
-    "zh-Hans": "色彩分离 [Pro]"
+  "色彩分离": {
+    "de": "Farbtrennung",
+    "en": "Color Separation",
+    "es": "Separación de color",
+    "fr": "Séparation des couleurs",
+    "ja": "色分離",
+    "zh-Hans": "色彩分离"
   },
   "色彩密度": {
     "de": "Farbdichte",

@@ -34,7 +34,7 @@
     <string name="analog_acutance_amount">"アキュータンス"</string>
     <string name="analog_acutance_radius">"隣接効果半径"</string>
     <string name="analog_acutance_ringing">"エッジオーバーシュート"</string>
-    <string name="analog_acutance_toggle">"化学エッジ鋭度（アキュータンス）[Pro]"</string>
+    <string name="analog_acutance_toggle">"化学エッジ鮮鋭度 (Acutance)"</string>
     <string name="analog_darkroom_title">"アナログ暗室"</string>
     <string name="analog_diffusion_advanced">"高度なディフュージョン"</string>
     <string name="analog_diffusion_intensity">"ディフュージョン強度"</string>
@@ -67,9 +67,9 @@
     <string name="analog_halation_toggle">"ベース赤橙ハレーション"</string>
     <string name="analog_highlight_boost">"ハイライトグロー強調"</string>
     <string name="analog_highlight_recovery">"ハイライト色相復元（クリップ光源着色）"</string>
-    <string name="analog_lab_density">"プリント濃度 [Pro]"</string>
-    <string name="analog_lab_separation">"色分離 [Pro]"</string>
-    <string name="analog_lab_vibrance">"プリント鮮やかさ [Pro]"</string>
+    <string name="analog_lab_density">"プリント濃度"</string>
+    <string name="analog_lab_separation">"色分離"</string>
+    <string name="analog_lab_vibrance">"プリント鮮やかさ"</string>
     <string name="analog_manual_focal_toggle">"35mm換算焦点距離を手動指定"</string>
     <string name="analog_optical_diffusion">"光学ディフュージョン"</string>
     <string name="analog_print_auto">"自動マッチング"</string>

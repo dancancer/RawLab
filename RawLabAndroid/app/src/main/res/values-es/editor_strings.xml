@@ -34,7 +34,7 @@
     <string name="analog_acutance_amount">"Acutancia"</string>
     <string name="analog_acutance_radius">"Radio de adyacencia"</string>
     <string name="analog_acutance_ringing">"Sobrepico de borde"</string>
-    <string name="analog_acutance_toggle">"Acutancia química [Pro]"</string>
+    <string name="analog_acutance_toggle">"Acutancia química"</string>
     <string name="analog_darkroom_title">"Cuarto oscuro analógico"</string>
     <string name="analog_diffusion_advanced">"Difusión avanzada"</string>
     <string name="analog_diffusion_intensity">"Intensidad de difusión"</string>
@@ -67,9 +67,9 @@
     <string name="analog_halation_toggle">"Halación de base fílmica"</string>
     <string name="analog_highlight_boost">"Refuerzo de brillo en altas luces"</string>
     <string name="analog_highlight_recovery">"Recuperación de tono en altas luces (focos)"</string>
-    <string name="analog_lab_density">"Densidad de copia [Pro]"</string>
-    <string name="analog_lab_separation">"Separación de color [Pro]"</string>
-    <string name="analog_lab_vibrance">"Intensidad de copia [Pro]"</string>
+    <string name="analog_lab_density">"Densidad de copia"</string>
+    <string name="analog_lab_separation">"Separación de color"</string>
+    <string name="analog_lab_vibrance">"Intensidad de copia"</string>
     <string name="analog_manual_focal_toggle">"Anular focal equivalente 35 mm"</string>
     <string name="analog_optical_diffusion">"Difusión óptica"</string>
     <string name="analog_print_auto">"Coincidencia automática"</string>

@@ -615,14 +615,14 @@ public sealed class AnalogDarkroomPanel : UserControl
             grainExpCouplingRow.Refresh(Loc.Text("曝光联动强度"), new(0, 200), Math.Round(gr.ExposureCoupling * 100.0, 1), 100, "%", gr.Enabled);
 
             var lab = film.EffectiveLab;
-            labVibRow.Refresh(Loc.Text("印相鲜艳度 [Pro]"), new(-100, 100), Math.Round(lab.Vibrance * 100.0, 1), 0, "%", true);
-            labDenRow.Refresh(Loc.Text("印相密度 [Pro]"), new(-100, 100), Math.Round(lab.Density * 100.0, 1), 0, "%", true);
-            labSepRow.Refresh(Loc.Text("色彩分离 [Pro]"), new(-100, 100), Math.Round(lab.Separation * 100.0, 1), 0, "%", true);
+            labVibRow.Refresh(Loc.Text("印相鲜艳度"), new(-100, 100), Math.Round(lab.Vibrance * 100.0, 1), 0, "%", true);
+            labDenRow.Refresh(Loc.Text("印相密度"), new(-100, 100), Math.Round(lab.Density * 100.0, 1), 0, "%", true);
+            labSepRow.Refresh(Loc.Text("色彩分离"), new(-100, 100), Math.Round(lab.Separation * 100.0, 1), 0, "%", true);
 
             var ac = film.EffectiveAcutance;
             if (!draggingOnly)
             {
-                acutanceEnabledCheck.Content = Loc.Text("化学边缘锐度（Acutance）[Pro]");
+                acutanceEnabledCheck.Content = Loc.Text("化学边缘锐度 (Acutance)");
                 acutanceEnabledCheck.IsChecked = ac.Enabled;
                 acutanceAmountRow.Visibility = acutanceRadiusRow.Visibility = acutanceRingingRow.Visibility =
                     ac.Enabled ? Visibility.Visible : Visibility.Collapsed;

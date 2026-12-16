@@ -1263,9 +1263,9 @@
       "formats": [],
       "source": "包含几何或镜头调整。"
     },
-    "化学边缘锐度（Acutance）[Pro]": {
+    "化学边缘锐度 (Acutance)": {
       "formats": [],
-      "source": "化学边缘锐度（Acutance）[Pro]"
+      "source": "化学边缘锐度 (Acutance)"
     },
     "化学锐度": {
       "formats": [],
@@ -1287,13 +1287,13 @@
       "formats": [],
       "source": "印片纸 / 扩印"
     },
-    "印相密度 [Pro]": {
+    "印相密度": {
       "formats": [],
-      "source": "印相密度 [Pro]"
+      "source": "印相密度"
     },
-    "印相鲜艳度 [Pro]": {
+    "印相鲜艳度": {
       "formats": [],
-      "source": "印相鲜艳度 [Pro]"
+      "source": "印相鲜艳度"
     },
     "历史仅保留在本次会话；已保存的调整会在重新打开时恢复。": {
       "formats": [],
@@ -4826,9 +4826,9 @@
       "formats": [],
       "source": "色彩"
     },
-    "色彩分离 [Pro]": {
+    "色彩分离": {
       "formats": [],
-      "source": "色彩分离 [Pro]"
+      "source": "色彩分离"
     },
     "色彩空间": {
       "formats": [],

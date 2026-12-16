@@ -34,7 +34,7 @@
     <string name="analog_acutance_amount">"Acutance"</string>
     <string name="analog_acutance_radius">"Adjacency Radius"</string>
     <string name="analog_acutance_ringing">"Edge Overshoot"</string>
-    <string name="analog_acutance_toggle">"Chemical Acutance [Pro]"</string>
+    <string name="analog_acutance_toggle">"Chemical Acutance"</string>
     <string name="analog_darkroom_title">"Analog Darkroom"</string>
     <string name="analog_diffusion_advanced">"Advanced Diffusion"</string>
     <string name="analog_diffusion_intensity">"Diffusion Intensity"</string>
@@ -67,9 +67,9 @@
     <string name="analog_halation_toggle">"Film Base Halation"</string>
     <string name="analog_highlight_boost">"Highlight Glow Boost"</string>
     <string name="analog_highlight_recovery">"Highlight Hue Recovery (Clipped Lights)"</string>
-    <string name="analog_lab_density">"Print Density [Pro]"</string>
-    <string name="analog_lab_separation">"Color Separation [Pro]"</string>
-    <string name="analog_lab_vibrance">"Print Vibrance [Pro]"</string>
+    <string name="analog_lab_density">"Print Density"</string>
+    <string name="analog_lab_separation">"Color Separation"</string>
+    <string name="analog_lab_vibrance">"Print Vibrance"</string>
     <string name="analog_manual_focal_toggle">"Override 35mm Focal Length"</string>
     <string name="analog_optical_diffusion">"Optical Diffusion"</string>
     <string name="analog_print_auto">"Automatic Matching"</string>
