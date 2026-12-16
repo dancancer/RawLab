@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "doc_id": "harman-hp5plus-2018-11",
+  "materials": {
+    "ilford-hp5-plus": {
+      "manufacturer": "HARMAN technology / ILFORD",
+      "product": "ILFORD HP5 PLUS Film",
+      "type": "bw_negative",
+      "density_type": "Diffuse Visual"
+    }
+  },
+  "charts": [
+    {
+      "chart_id": "harman-hp5plus-2018-11-spectral-sensitivity",
+      "material_id": "ilford-hp5-plus",
+      "page": 1,
+      "kind": "spectral_sensitivity",
+      "title": "Spectral Sensitivity",
+      "bitmap": {
+        "image": "Im3",
+        "approx_frame_px": [13, 11, 418, 186],
+        "grid_mode": "ticks_out"
+      },
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [349.0, 701.5],
+        "ticks": [400.0, 450.0, 500.0, 550.0, 600.0, 650.0],
+        "edge_ticks": [false, false],
+        "tick_side": "lo",
+        "label_check": {
+          "enabled": false,
+          "reason": "Ilford HP5 Plus p1 axis labels are rasterized inside JPEG image Im3"
+        }
+      },
+      "y": {
+        "quantity": "log_sensitivity",
+        "unit": "relative sensitivity",
+        "scale": "linear",
+        "range": [0.0, 1.53],
+        "ticks": [0.0, 0.5, 1.0],
+        "edge_ticks": [true, false],
+        "tick_side": "hi",
+        "label_check": {
+          "enabled": false,
+          "reason": "Ilford HP5 Plus p1 axis labels are rasterized inside JPEG image Im3"
+        }
+      },
+      "curves": [
+        {"label": "emulsion", "printed_label": "Spectral Sensitivity"}
+      ],
+      "conditions": {
+        "printed": "Wedge spectrogram sensitivity curve on page 1"
+      }
+    },
+    {
+      "chart_id": "harman-hp5plus-2018-11-characteristic",
+      "material_id": "ilford-hp5-plus",
+      "page": 5,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curve (ID-11 1+1)",
+      "bitmap": {
+        "image": "Im7",
+        "approx_frame_px": [8, 7, 414, 276],
+        "grid_mode": "full"
+      },
+      "x": {
+        "quantity": "log_exposure",
+        "unit": "relative log exposure",
+        "scale": "linear",
+        "range": [0.0, 4.5],
+        "tick_step": 0.5,
+        "label_check": {
+          "enabled": false,
+          "reason": "Ilford HP5 Plus p5 axis labels are rasterized inside JPEG image Im7"
+        }
+      },
+      "y": {
+        "quantity": "density",
+        "unit": "Diffuse Visual Density",
+        "scale": "linear",
+        "range": [0.0, 3.0],
+        "tick_step": 0.5,
+        "label_check": {
+          "enabled": false,
+          "reason": "Ilford HP5 Plus p5 axis labels are rasterized inside JPEG image Im7"
+        }
+      },
+      "curves": [
+        {"label": "id11_1_1_13min", "printed_label": "HP5 PLUS"}
+      ],
+      "conditions": {
+        "printed": "ILFORD HP5 PLUS film developed in ID-11 (1+1) for 13 minutes at 20°C/68°F with intermittent agitation",
+        "developer": "ID-11 (1+1)",
+        "time": "13 minutes",
+        "temperature": "20°C / 68°F"
+      }
+    }
+  ]
+}

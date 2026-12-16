@@ -65,7 +65,170 @@
         "densitometry": "Fuji FAD-30S (Status A)",
         "criterion_density": "1.0 above D-min"
       }
+    },
+    {
+      "chart_id": "fujifilm-af3-036e-characteristic",
+      "material_id": "fujifilm-provia-100f",
+      "page": 6,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves",
+      "bitmap": {
+        "layers": {
+          "frame": "Im58",
+          "curves": {"green": "Im59", "red": "Im60", "blue": "Im61"}
+        },
+        "approx_frame_px": [127, 37, 967, 782],
+        "grid_mode": "full",
+        "mask_boxes": [
+          {"box": [135, 595, 340, 710], "reason": "Red/Green/Blue legend sample lines inside bottom-left frame"}
+        ]
+      },
+      "x": {
+        "quantity": "log_exposure",
+        "unit": "log10 lux·s",
+        "scale": "linear",
+        "range": [-3.5, 1.0],
+        "tick_step": 0.5,
+        "piecewise": true,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-036E Characteristic Curves axis labels are rasterized inside 1-bit image Im58"
+        }
+      },
+      "y": {
+        "quantity": "density",
+        "unit": "Status A density",
+        "scale": "linear",
+        "range": [0.0, 4.0],
+        "tick_step": 0.5,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-036E Characteristic Curves axis labels are rasterized inside 1-bit image Im58"
+        }
+      },
+      "curves": [
+        {"label": "red", "printed_label": "Red"},
+        {
+          "label": "green",
+          "printed_label": "Green",
+          "coalesce_onto": {
+            "target": "red",
+            "reason": "AF3-036E Green dash-dot plate Im59 stops near log H = -1.48 where it merges tangentially onto the shared Red plate Im60"
+          }
+        },
+        {
+          "label": "blue",
+          "printed_label": "Blue",
+          "coalesce_onto": {
+            "target": "red",
+            "reason": "AF3-036E Blue dashed plate Im61 stops near log H = -2.18 where it merges tangentially onto the shared Red plate Im60"
+          }
+        }
+      ],
+      "conditions": {
+        "printed": "Exposure : Daylight, 1/50 sec  Process : E-6/CR-56  Densitometry : Fuji FAD-30S (Status A)",
+        "exposure": "Daylight, 1/50 sec",
+        "process": "E-6/CR-56",
+        "densitometry": "Fuji FAD-30S (Status A)"
+      }
+    },
+    {
+      "chart_id": "fujifilm-af3-036e-mtf",
+      "material_id": "fujifilm-provia-100f",
+      "page": 6,
+      "kind": "mtf",
+      "title": "MTF Curve",
+      "bitmap": {
+        "image": "Im62",
+        "approx_frame_px": [133, 28, 892, 644],
+        "grid_mode": "full",
+        "mask_boxes": [
+          {"box": [150, 535, 500, 625], "reason": "Exposure/Process annotation block inside bottom-left frame"}
+        ]
+      },
+      "x": {
+        "quantity": "spatial_frequency",
+        "unit": "cycles/mm",
+        "scale": "log",
+        "range": [1.0, 200.0],
+        "ticks": [1, 5, 10, 20, 50, 100, 200],
+        "piecewise": true,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-036E MTF axis labels are rasterized inside 1-bit image Im62"
+        }
+      },
+      "y": {
+        "quantity": "response",
+        "unit": "%",
+        "scale": "log",
+        "range": [2.0, 150.0],
+        "ticks": [2, 3, 5, 7, 10, 20, 30, 50, 70, 100, 150],
+        "piecewise": true,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-036E MTF axis labels are rasterized inside 1-bit image Im62"
+        }
+      },
+      "curves": [
+        {"label": "visual", "printed_label": "MTF Curve"}
+      ],
+      "conditions": {
+        "printed": "Exposure : Daylight  Process : E-6/CR-56",
+        "exposure": "Daylight",
+        "process": "E-6/CR-56"
+      }
+    },
+    {
+      "chart_id": "fujifilm-af3-036e-spectral-dye-density",
+      "material_id": "fujifilm-provia-100f",
+      "page": 6,
+      "kind": "spectral_dye_density",
+      "title": "Spectral Dye Density Curves",
+      "bitmap": {
+        "layers": {
+          "frame": "Im63",
+          "curves": {"yellow_dye": "Im64", "magenta_dye": "Im65", "cyan_dye": "Im66"}
+        },
+        "approx_frame_px": [112, 12, 952, 629],
+        "grid_mode": "full"
+      },
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [381.0, 718.0],
+        "ticks": [400.0, 500.0, 600.0, 700.0],
+        "edge_ticks": [false, false],
+        "piecewise": true,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-036E Spectral Dye Density axis labels are rasterized inside 1-bit image Im63"
+        }
+      },
+      "y": {
+        "quantity": "spectral_density",
+        "unit": "Spectral Diffuse Density",
+        "scale": "linear",
+        "range": [0.0, 1.24],
+        "ticks": [0.0, 0.5, 1.0],
+        "edge_ticks": [true, false],
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-036E Spectral Dye Density axis labels are rasterized inside 1-bit image Im63"
+        }
+      },
+      "curves": [
+        {"label": "yellow_dye", "printed_label": "Yellow"},
+        {"label": "magenta_dye", "printed_label": "Magenta"},
+        {"label": "cyan_dye", "printed_label": "Cyan"}
+      ],
+      "conditions": {
+        "printed": "Exposure : Separated Light  Process : E-6/CR-56",
+        "exposure": "Separated Light",
+        "process": "E-6/CR-56"
+      }
     }
   ],
-  "notes": "Digitizes only the vector Spectral Sensitivity Curves on page 6; Characteristic Curves, MTF, and Spectral Dye Density Curves in AF3-036E are 1-bit CCITTFax bitmaps deferred to A0c."
+  "notes": "Digitizes both the vector Spectral Sensitivity Curves and the three 1-bit CCITTFax bitmap charts (Characteristic, MTF, Spectral Dye Density) on page 6."
 }

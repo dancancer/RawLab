@@ -1,0 +1,249 @@
+{
+  "schema_version": 1,
+  "doc_id": "fujifilm-af3-0221e2",
+  "materials": {
+    "fujifilm-velvia-50": {
+      "manufacturer": "FUJIFILM Corporation",
+      "product": "FUJICHROME Velvia 50 Professional [RVP 50]",
+      "type": "color_reversal",
+      "density_type": "Status A"
+    }
+  },
+  "charts": [
+    {
+      "chart_id": "fujifilm-af3-0221e2-mtf",
+      "material_id": "fujifilm-velvia-50",
+      "page": 8,
+      "kind": "mtf",
+      "title": "MTF Curve",
+      "bitmap": {
+        "image": "Im13",
+        "approx_frame_px": [202, 48, 1739, 1283],
+        "grid_mode": "full",
+        "mask_boxes": [
+          {"box": [255, 1070, 910, 1265], "reason": "Exposure/Process annotation box bottom-left inside frame"}
+        ]
+      },
+      "x": {
+        "quantity": "spatial_frequency",
+        "unit": "cycles/mm",
+        "scale": "log",
+        "range": [1.0, 200.0],
+        "ticks": [1.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0],
+        "edge_ticks": [true, true],
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0221E2 p8 MTF axis labels are rasterized inside CCITT bitmap Im13"
+        }
+      },
+      "y": {
+        "quantity": "response",
+        "unit": "%",
+        "scale": "log",
+        "range": [2.0, 150.0],
+        "ticks": [2.0, 3.0, 5.0, 7.0, 10.0, 20.0, 30.0, 50.0, 70.0, 100.0, 150.0],
+        "edge_ticks": [true, true],
+        "piecewise": true,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0221E2 p8 MTF axis labels are rasterized inside CCITT bitmap Im13"
+        }
+      },
+      "curves": [
+        {"label": "mtf", "printed_label": "MTF Curve"}
+      ],
+      "conditions": {
+        "printed": "Exposure: Daylight / Process: E-6/CR-56"
+      }
+    },
+    {
+      "chart_id": "fujifilm-af3-0221e2-spectral-dye-density",
+      "material_id": "fujifilm-velvia-50",
+      "page": 8,
+      "kind": "spectral_dye_density",
+      "title": "Spectral Dye Density Curves",
+      "bitmap": {
+        "image": "Im14",
+        "approx_frame_px": [191, 18, 1821, 1219],
+        "grid_mode": "full",
+        "mask_boxes": [
+          {"box": [1005, 70, 1540, 212], "reason": "Exposure/Process header box top-right"},
+          {"box": [418, 558, 585, 608], "reason": "Inline 'Yellow' label"},
+          {"box": [868, 552, 1088, 610], "reason": "Inline 'Magenta' label"},
+          {"box": [1478, 544, 1604, 602], "reason": "Inline 'Cyan' label"}
+        ]
+      },
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [380.0, 720.0],
+        "ticks": [400.0, 500.0, 600.0, 700.0],
+        "edge_ticks": [false, false],
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0221E2 p8 dye density axis labels are rasterized inside CCITT bitmap Im14"
+        }
+      },
+      "y": {
+        "quantity": "spectral_density",
+        "unit": "Normalized Spectral Density (peak 1.0 neutral)",
+        "scale": "linear",
+        "range": [0.0, 1.25],
+        "ticks": [0.0, 0.5, 1.0],
+        "edge_ticks": [true, false],
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0221E2 p8 dye density axis labels are rasterized inside CCITT bitmap Im14"
+        }
+      },
+      "curves": [
+        {"label": "yellow_dye", "printed_label": "Yellow"},
+        {"label": "magenta_dye", "printed_label": "Magenta"},
+        {"label": "cyan_dye", "printed_label": "Cyan"}
+      ],
+      "order_by": {
+        "key": "x_at_max_y",
+        "descending": false,
+        "reason": "Dye absorption peaks progress in wavelength from blue/yellow (~450 nm) through green/magenta (~545 nm) to red/cyan (~660 nm)."
+      },
+      "conditions": {
+        "printed": "Exposure: Separated / Process: E-6/CR-56"
+      }
+    },
+    {
+      "chart_id": "fujifilm-af3-0221e2-characteristic",
+      "material_id": "fujifilm-velvia-50",
+      "page": 8,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves",
+      "bitmap": {
+        "image": "Im15",
+        "approx_frame_px": [226, 39, 1878, 1511],
+        "grid_mode": "full",
+        "trace_mode": "bundle",
+        "max_gap_px": 50,
+        "mask_boxes": [
+          {"box": [976, 66, 1754, 294], "reason": "Top header box Exposure/Process/Densitometry"},
+          {"box": [236, 1140, 534, 1344], "reason": "Bottom-left R/G/B line style legend"}
+        ]
+      },
+      "x": {
+        "quantity": "log_exposure",
+        "unit": "log H (lux-seconds)",
+        "scale": "linear",
+        "range": [-3.0, 1.5],
+        "tick_step": 0.5,
+        "piecewise": true,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0221E2 p8 characteristic axis labels are rasterized inside CCITT bitmap Im15"
+        }
+      },
+      "y": {
+        "quantity": "density",
+        "unit": "Status A Diffuse Density",
+        "scale": "linear",
+        "range": [0.0, 4.0],
+        "tick_step": 0.5,
+        "piecewise": true,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0221E2 p8 characteristic axis labels are rasterized inside CCITT bitmap Im15"
+        }
+      },
+      "curves": [
+        {
+          "label": "green",
+          "printed_label": "G",
+          "monotonic_exception": {
+            "max_drop": 0.040,
+            "x_from": 0.53,
+            "reason": "At extreme overexposure (log H 0.53..1.12) in the Fujifilm AF3-0221E2 raster toe, the printed G curve merges/ticks upward slightly by ~0.036 D across the +1.0 gridline."
+          }
+        },
+        {
+          "label": "blue",
+          "printed_label": "B",
+          "monotonic_exception": {
+            "max_drop": 0.040,
+            "x_from": 0.56,
+            "reason": "At extreme overexposure (log H 0.56..1.12) in the Fujifilm AF3-0221E2 raster toe, the printed B curve rises slightly by ~0.036 D across the +1.0 gridline."
+          }
+        },
+        {
+          "label": "red",
+          "printed_label": "R",
+          "monotonic_exception": {
+            "max_drop": 0.040,
+            "x_from": 0.53,
+            "reason": "At extreme overexposure (log H 0.53..1.12) in the Fujifilm AF3-0221E2 raster toe, the printed R curve merges/ticks upward slightly by ~0.036 D across the +1.0 gridline."
+          }
+        }
+      ],
+      "order_by": {
+        "key": "y_at_min_x",
+        "descending": true,
+        "reason": "At minimum exposure (log H ~ -2.85 Dmax shoulder), G sits highest (~3.80), B middle (~3.70), and R lowest (~3.33)."
+      },
+      "conditions": {
+        "printed": "Exposure: Daylight / Process: E-6/CR-56 / Densitometry: Status A"
+      }
+    },
+    {
+      "chart_id": "fujifilm-af3-0221e2-spectral-sensitivity",
+      "material_id": "fujifilm-velvia-50",
+      "page": 8,
+      "kind": "spectral_sensitivity",
+      "title": "Spectral Sensitivity Curves",
+      "bitmap": {
+        "image": "Im16",
+        "approx_frame_px": [192, 47, 1820, 1488],
+        "grid_mode": "full",
+        "mask_boxes": [
+          {"box": [978, 76, 1770, 268], "reason": "Top header box Process/Densitometry/Density"},
+          {"box": [346, 1052, 572, 1222], "reason": "Inline 'Blue Sensitive Layer' label"},
+          {"box": [885, 1048, 1110, 1218], "reason": "Inline 'Green Sensitive Layer' label"},
+          {"box": [1316, 1036, 1604, 1234], "reason": "Inline 'Red Sensitive Layer' label"}
+        ]
+      },
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [381.0, 718.0],
+        "ticks": [400.0, 500.0, 600.0, 700.0],
+        "edge_ticks": [false, false],
+        "piecewise": true,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0221E2 p8 spectral sensitivity axis labels are rasterized inside CCITT bitmap Im16"
+        }
+      },
+      "y": {
+        "quantity": "log_sensitivity",
+        "unit": "log10(1 / erg cm^-2) for D = 1.0 above D-min",
+        "scale": "linear",
+        "range": [-1.0, 2.0],
+        "tick_step": 1.0,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0221E2 p8 spectral sensitivity axis labels are rasterized inside CCITT bitmap Im16"
+        }
+      },
+      "curves": [
+        {"label": "yellow_forming_layer", "printed_label": "Blue Sensitive Layer"},
+        {"label": "magenta_forming_layer", "printed_label": "Green Sensitive Layer"},
+        {"label": "cyan_forming_layer", "printed_label": "Red Sensitive Layer"}
+      ],
+      "order_by": {
+        "key": "x_at_max_y",
+        "descending": false,
+        "reason": "Layer sensitivity peaks progress in wavelength: blue-sensitive (~455 nm), green-sensitive (~550 nm), red-sensitive (~655 nm)."
+      },
+      "conditions": {
+        "printed": "Process: E-6/CR-56 / Densitometry: Status A / Density: 1.0 above D-min"
+      }
+    }
+  ]
+}

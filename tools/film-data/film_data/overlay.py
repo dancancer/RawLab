@@ -43,7 +43,11 @@ def _path_d(path: VectorPath, tx, ty) -> str:
     return " ".join(out)
 
 
-def render_svg(result: ChartResult) -> str:
+def render_svg(result) -> str:
+    if hasattr(result, "source_image"):
+        from .bitmap import render_bitmap_svg
+
+        return render_bitmap_svg(result)
     calib = result.calibration
     frame = calib.frame
     left, bottom = frame.x0 - MARGIN_PT, frame.y0 - MARGIN_PT

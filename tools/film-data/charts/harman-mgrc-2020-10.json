@@ -1,0 +1,164 @@
+{
+  "schema_version": 1,
+  "doc_id": "harman-mgrc-2020-10",
+  "materials": {
+    "ilford-multigrade-rc-deluxe": {
+      "manufacturer": "HARMAN technology / ILFORD",
+      "product": "ILFORD MULTIGRADE RC DELUXE Paper",
+      "type": "paper",
+      "density_type": "Visual Diffuse Reflection"
+    }
+  },
+  "charts": [
+    {
+      "chart_id": "harman-mgrc-2020-10-spectral-sensitivity",
+      "material_id": "ilford-multigrade-rc-deluxe",
+      "page": 1,
+      "kind": "spectral_sensitivity",
+      "title": "Spectral Sensitivity",
+      "bitmap": {
+        "image": "Image25",
+        "approx_frame_px": [7, 5, 413, 179],
+        "grid_mode": {"x": "ticks_out", "y": "edges"}
+      },
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [350.0, 700.0],
+        "tick_step": 50.0,
+        "tick_side": "lo",
+        "label_check": {
+          "enabled": false,
+          "reason": "Ilford MG RC Deluxe p1 axis labels are rasterized inside JPEG image Image25"
+        }
+      },
+      "y": {
+        "quantity": "log_sensitivity",
+        "unit": "relative (uncalibrated wedge spectrogram)",
+        "scale": "linear",
+        "range": [0.0, 1.0],
+        "tick_step": 0.5,
+        "label_check": {
+          "enabled": false,
+          "reason": "Ilford MG RC Deluxe p1 spectral sensitivity y axis has no numeric ticks"
+        }
+      },
+      "curves": [
+        {"label": "emulsion", "printed_label": "Spectral Sensitivity"}
+      ],
+      "conditions": {
+        "printed": "Wedge spectrogram sensitivity curve on page 1"
+      }
+    },
+    {
+      "chart_id": "harman-mgrc-2020-10-characteristic-grades-00-3",
+      "material_id": "ilford-multigrade-rc-deluxe",
+      "page": 3,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves (NEW MULTIGRADE RC DELUXE, Grades 00-3)",
+      "bitmap": {
+        "image": "Image36",
+        "approx_frame_px": [3, 5, 584, 340],
+        "grid_mode": "full",
+        "trace_mode": "bundle",
+        "mask_boxes": [
+          {"box": [300, 82, 320, 105], "reason": "Grade '3' label inside top frame"},
+          {"box": [420, 85, 450, 108], "reason": "Grade '00' label inside top frame"}
+        ]
+      },
+      "x": {
+        "quantity": "log_exposure",
+        "unit": "relative log exposure",
+        "scale": "linear",
+        "range": [0.0, 4.5],
+        "tick_step": 0.5,
+        "label_check": {
+          "enabled": false,
+          "reason": "Ilford MG RC Deluxe p3 axis labels are rasterized inside bitmap image Image36"
+        }
+      },
+      "y": {
+        "quantity": "density",
+        "unit": "Visual Diffuse Reflection Density",
+        "scale": "linear",
+        "range": [0.0, 2.5],
+        "tick_step": 0.5,
+        "label_check": {
+          "enabled": false,
+          "reason": "Ilford MG RC Deluxe p3 axis labels are rasterized inside bitmap image Image36"
+        }
+      },
+      "curves": [
+        {"label": "grade_3", "printed_label": "3"},
+        {"label": "grade_2", "printed_label": "2"},
+        {"label": "grade_1", "printed_label": "1"},
+        {"label": "grade_0", "printed_label": "0"},
+        {"label": "grade_00", "printed_label": "00"}
+      ],
+      "order_by": {
+        "key": "mean_y",
+        "descending": true,
+        "reason": "Above the D~0.65 crossover pinch, steeper grades (3 -> 00) sit progressively leftward and carry higher mean density across 0..4.5."
+      },
+      "conditions": {
+        "printed": "NEW - MULTIGRADE RC DELUXE & PORTFOLIO  Filters 00-3  Development MULTIGRADE Dev @1+9, 1 minute at 20°C/68°F",
+        "emulsion": "NEW MULTIGRADE RC DELUXE",
+        "developer": "MULTIGRADE Dev 1+9, 1 min, 20°C/68°F"
+      }
+    },
+    {
+      "chart_id": "harman-mgrc-2020-10-characteristic-grades-4-5",
+      "material_id": "ilford-multigrade-rc-deluxe",
+      "page": 3,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves (NEW MULTIGRADE RC DELUXE, Grades 4-5)",
+      "bitmap": {
+        "image": "Image37",
+        "approx_frame_px": [2, 3, 403, 234],
+        "grid_mode": "full",
+        "trace_mode": "bundle",
+        "mask_boxes": [
+          {"box": [185, 194, 195, 211], "reason": "Grade '4' label left of toe"},
+          {"box": [209, 203, 221, 219], "reason": "Grade '5' label right of toe"}
+        ]
+      },
+      "x": {
+        "quantity": "log_exposure",
+        "unit": "relative log exposure",
+        "scale": "linear",
+        "range": [0.0, 4.5],
+        "tick_step": 0.5,
+        "label_check": {
+          "enabled": false,
+          "reason": "Ilford MG RC Deluxe p3 axis labels are rasterized inside bitmap image Image37"
+        }
+      },
+      "y": {
+        "quantity": "density",
+        "unit": "Visual Diffuse Reflection Density",
+        "scale": "linear",
+        "range": [0.0, 2.5],
+        "tick_step": 0.5,
+        "label_check": {
+          "enabled": false,
+          "reason": "Ilford MG RC Deluxe p3 axis labels are rasterized inside bitmap image Image37"
+        }
+      },
+      "curves": [
+        {"label": "grade_4", "printed_label": "4"},
+        {"label": "grade_5", "printed_label": "5"}
+      ],
+      "order_by": {
+        "key": "mean_y",
+        "descending": true,
+        "reason": "Grade 4 sits left of steeper Grade 5 across the shoulder and midtone region (higher mean density)."
+      },
+      "conditions": {
+        "printed": "NEW - MULTIGRADE RC DELUXE & PORTFOLIO  Filters 4-5  Development MULTIGRADE Dev @1+9, 1 minute at 20°C/68°F",
+        "emulsion": "NEW MULTIGRADE RC DELUXE",
+        "developer": "MULTIGRADE Dev 1+9, 1 min, 20°C/68°F"
+      }
+    }
+  ]
+}

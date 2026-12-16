@@ -202,17 +202,33 @@ class AxisMap:
     def max_residual(self) -> float:
         return float(max(self.residuals))
 
+    @staticmethod
+    def _interp_extrap(arr: np.ndarray, xp: np.ndarray, fp: np.ndarray) -> np.ndarray:
+        if len(xp) >= 2 and xp[0] > xp[-1]:
+            xp, fp = xp[::-1], fp[::-1]
+        out = np.interp(arr, xp, fp)
+        if len(xp) >= 2:
+            lo_mask = arr < xp[0]
+            if np.any(lo_mask):
+                s_lo = (fp[1] - fp[0]) / (xp[1] - xp[0])
+                out[lo_mask] = fp[0] + s_lo * (arr[lo_mask] - xp[0])
+            hi_mask = arr > xp[-1]
+            if np.any(hi_mask):
+                s_hi = (fp[-1] - fp[-2]) / (xp[-1] - xp[-2])
+                out[hi_mask] = fp[-1] + s_hi * (arr[hi_mask] - xp[-1])
+        return out
+
     def to_value(self, pos: np.ndarray) -> np.ndarray:
         """PDF point → axis value in fit space."""
         arr = np.asarray(pos, dtype=float)
         if self.knots_pos is not None and self.knots_val is not None:
-            return np.interp(arr, self.knots_pos, self.knots_val)
+            return self._interp_extrap(arr, np.asarray(self.knots_pos, dtype=float), np.asarray(self.knots_val, dtype=float))
         return self.slope * arr + self.intercept
 
     def to_position(self, value: np.ndarray) -> np.ndarray:
         arr = np.asarray(value, dtype=float)
         if self.knots_pos is not None and self.knots_val is not None:
-            return np.interp(arr, self.knots_val, self.knots_pos)
+            return self._interp_extrap(arr, np.asarray(self.knots_val, dtype=float), np.asarray(self.knots_pos, dtype=float))
         return (arr - self.intercept) / self.slope
 
 

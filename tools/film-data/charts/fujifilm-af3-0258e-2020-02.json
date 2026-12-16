@@ -1,0 +1,172 @@
+{
+  "schema_version": 1,
+  "doc_id": "fujifilm-af3-0258e-2020-02",
+  "materials": {
+    "fujifilm-acros-100-ii": {
+      "manufacturer": "FUJIFILM Corporation",
+      "product": "NEOPAN 100 ACROS II (135)",
+      "type": "bw_negative",
+      "density_type": "Diffuse"
+    }
+  },
+  "charts": [
+    {
+      "chart_id": "fujifilm-af3-0258e-2020-02-spectral-sensitivity",
+      "material_id": "fujifilm-acros-100-ii",
+      "page": 3,
+      "kind": "spectral_sensitivity",
+      "title": "Spectral Sensitivity Curve (Daylight 5400K)",
+      "bitmap": {
+        "image": "Im8",
+        "approx_frame_px": [90, 63, 806, 684],
+        "grid_mode": "full"
+      },
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [381.0, 720.0],
+        "ticks": [400.0, 500.0, 600.0, 700.0],
+        "edge_ticks": [false, false],
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0258E p3 spectral axis labels are rasterized inside bitmap Im8"
+        }
+      },
+      "y": {
+        "quantity": "log_sensitivity",
+        "unit": "relative log sensitivity (1.0 decade per grid division)",
+        "scale": "linear",
+        "range": [0.0, 3.0],
+        "tick_step": 1.0,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0258E p3 spectral y axis marks 1.0 decade division externally outside frame"
+        }
+      },
+      "curves": [
+        {"label": "emulsion", "printed_label": "Spectrogram to Daylight (5400K)"}
+      ],
+      "conditions": {
+        "printed": "Spectrogram to Daylight (5400K)"
+      }
+    },
+    {
+      "chart_id": "fujifilm-af3-0258e-2020-02-characteristic-d76",
+      "material_id": "fujifilm-acros-100-ii",
+      "page": 3,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves (D-76, 20C)",
+      "bitmap": {
+        "image": "Im9",
+        "approx_frame_px": [125, 101, 880, 555],
+        "grid_mode": "full",
+        "trace_mode": "bundle",
+        "mask_boxes": [
+          {"box": [734, 202, 758, 228], "reason": "Inline '10min.' left part"},
+          {"box": [758, 182, 778, 210], "reason": "Inline '10min.' right part"},
+          {"box": [734, 270, 754, 290], "reason": "Inline '7min.' left part"},
+          {"box": [754, 254, 786, 274], "reason": "Inline '7min.' right part"},
+          {"box": [742, 308, 796, 336], "reason": "Inline '4min.' label"}
+        ]
+      },
+      "x": {
+        "quantity": "log_exposure",
+        "unit": "log H (lux-seconds)",
+        "scale": "linear",
+        "range": [-4.0, 1.0],
+        "tick_step": 0.5,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0258E p3 characteristic axis labels are rasterized inside bitmap Im9"
+        }
+      },
+      "y": {
+        "quantity": "density",
+        "unit": "Diffuse Density",
+        "scale": "linear",
+        "range": [0.0, 3.0],
+        "tick_step": 0.5,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0258E p3 characteristic axis labels are rasterized inside bitmap Im9"
+        }
+      },
+      "curves": [
+        {"label": "10_min", "printed_label": "10min."},
+        {"label": "7_min", "printed_label": "7min."},
+        {"label": "4_min", "printed_label": "4min."}
+      ],
+      "order_by": {
+        "key": "mean_y",
+        "descending": true,
+        "reason": "Longer development times (10 -> 7 -> 4 min) produce strictly higher contrast and higher mean density."
+      },
+      "conditions": {
+        "printed": "Processing: D-76, 20C (68F) (Small tank development)",
+        "developer": "D-76",
+        "temperature": "20 C"
+      }
+    },
+    {
+      "chart_id": "fujifilm-af3-0258e-2020-02-characteristic-microfine",
+      "material_id": "fujifilm-acros-100-ii",
+      "page": 3,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves (Microfine, 20C)",
+      "bitmap": {
+        "image": "Im10",
+        "approx_frame_px": [108, 101, 864, 555],
+        "grid_mode": "full",
+        "trace_mode": "bundle",
+        "seed_col": 675,
+        "mask_boxes": [
+          {"box": [720, 174, 756, 200], "reason": "Inline '20min.' left part above 20min curve"},
+          {"box": [756, 174, 806, 202], "reason": "Inline '20min.' right part"},
+          {"box": [742, 232, 770, 256], "reason": "Inline '15min.' left part"},
+          {"box": [770, 232, 812, 258], "reason": "Inline '15min.' right part"},
+          {"box": [752, 278, 812, 304], "reason": "Inline '10min.' label"},
+          {"box": [746, 392, 810, 424], "reason": "Inline '5min.' label"}
+        ]
+      },
+      "x": {
+        "quantity": "log_exposure",
+        "unit": "log H (lux-seconds)",
+        "scale": "linear",
+        "range": [-4.0, 1.0],
+        "tick_step": 0.5,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0258E p3 characteristic axis labels are rasterized inside bitmap Im10"
+        }
+      },
+      "y": {
+        "quantity": "density",
+        "unit": "Diffuse Density",
+        "scale": "linear",
+        "range": [0.0, 3.0],
+        "tick_step": 0.5,
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0258E p3 characteristic axis labels are rasterized inside bitmap Im10"
+        }
+      },
+      "curves": [
+        {"label": "20_min", "printed_label": "20min."},
+        {"label": "15_min", "printed_label": "15min."},
+        {"label": "10_min", "printed_label": "10min."},
+        {"label": "5_min", "printed_label": "5min."}
+      ],
+      "order_by": {
+        "key": "max_y",
+        "descending": true,
+        "reason": "Longer development times (20 -> 15 -> 10 -> 5 min) reach higher maximum density."
+      },
+      "conditions": {
+        "printed": "Processing: Microfine, 20C (68F) (Small tank development)",
+        "developer": "Microfine",
+        "temperature": "20 C"
+      }
+    }
+  ]
+}
