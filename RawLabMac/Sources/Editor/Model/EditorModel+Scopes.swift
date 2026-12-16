@@ -127,7 +127,7 @@ extension EditorModel {
                 )
             )
         }
-        if let live = snapshot.liveProbe, live.valid {
+        if inspection.liveOutputPoint != nil, let live = snapshot.liveProbe, live.valid {
             loci.append(
                 ToneCurveScopeLocus(
                     id: "live",
@@ -165,6 +165,7 @@ extension EditorModel {
         let needCurveOnly = shouldComputeToneCurveLociOnly
         guard force || needFull || needCurveOnly else {
             scopesCoordinator.cancelAll(purgeCaches: false)
+            scopesSnapshot = nil
             return
         }
 

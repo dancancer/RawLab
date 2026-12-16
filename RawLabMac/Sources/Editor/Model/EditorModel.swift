@@ -252,7 +252,13 @@ final class EditorModel {
     }
     var collapsedExclusiveTool: EditorAdjustmentTool? {
         get { toolState.collapsedExclusiveTool }
-        set { toolState.collapsedExclusiveTool = newValue }
+        set {
+            let oldValue = toolState.collapsedExclusiveTool
+            toolState.collapsedExclusiveTool = newValue
+            if oldValue != newValue {
+                refreshScopesIfNeeded()
+            }
+        }
     }
     var localGroupExpanded: Bool {
         get { toolState.localGroupExpanded }
@@ -327,6 +333,7 @@ final class EditorModel {
             collapsedExclusiveTool = nil
         }
         cancelInactiveCanvasProbes()
+        refreshScopesIfNeeded()
     }
     var resetConfirmation: PreparedReset? {
         get { documentState.resetConfirmation }

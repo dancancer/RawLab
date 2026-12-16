@@ -326,8 +326,51 @@ struct MacScopesTests {
                   "reclaimPreviewCaches purges scopes snapshot and coordinator pixel buffers")
         }
 
+        // Collapsed-Scopes + Tone Curve hover & collapsedExclusiveTool regression
+        await MainActor.run {
+            model.setScopesPanelExpanded(false)
+            model.selectAdjustmentTool(.toneCurve)
+            model.updateInspectionHover(CGPoint(x: 0.5, y: 0.5))
+        }
+        _ = try await waitForScopes(model) { snap in
+            snap.liveProbe?.valid == true && snap.anchors.count == 4
+        }
+        let hoverWithAnchorsCount = await MainActor.run { model.toneCurveScopeLoci.count }
+        check(hoverWithAnchorsCount == 5, "Collapsed Scopes + Tone Curve retains 4 pinned anchors + 1 live probe")
+
+        await MainActor.run {
+            model.updateInspectionHover(nil)
+            let lociAfterExit = model.toneCurveScopeLoci
+            check(lociAfterExit.count == 4 && !lociAfterExit.contains(where: \.isLive),
+                  "updateInspectionHover(nil) drops live probe immediately while preserving pinned anchors")
+            model.collapsedExclusiveTool = .toneCurve
+            check(model.scopesSnapshot == nil && model.toneCurveScopeLoci.isEmpty,
+                  "Collapsing exclusive Tone Curve tool clears Tone Curve loci when Scopes is collapsed")
+            model.collapsedExclusiveTool = nil
+        }
+        _ = try await waitForScopes(model) { snap in
+            snap.anchors.count == 4
+        }
+        await MainActor.run {
+            check(model.toneCurveScopeLoci.count == 4,
+                  "Re-expanding exclusive Tone Curve tool restores pinned anchor loci")
+            model.inspection.clearAnchors()
+            model.updateInspectionHover(CGPoint(x: 0.5, y: 0.5))
+        }
+        _ = try await waitForScopes(model) { snap in
+            snap.liveProbe?.valid == true && snap.anchors.isEmpty
+        }
+        await MainActor.run {
+            check(model.toneCurveScopeLoci.count == 1 && model.toneCurveScopeLoci.first?.isLive == true,
+                  "Collapsed Scopes + Tone Curve computes live probe locus on hover")
+            model.updateInspectionHover(nil)
+            check(model.toneCurveScopeLoci.isEmpty && model.scopesSnapshot == nil,
+                  "updateInspectionHover(nil) clears live Tone Curve locus and snapshot when Scopes is collapsed")
+        }
+
         // Photo switch purge
         await MainActor.run {
+            model.setScopesPanelExpanded(true)
             model.setScopesComparisonSide(.after)
             model.open(photo2)
         }
