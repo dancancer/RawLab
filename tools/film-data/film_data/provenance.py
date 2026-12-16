@@ -211,7 +211,7 @@ def reproduce_data(charts_dir: Path, data_dir: Path, cache_dir: Path, registry: 
                 continue
             doc_id = chart_file["doc_id"]
             materials = set(chart_file["materials"])
-            pdf = cached_path(doc_id, cache_dir)
+            pdf = cached_path(registry[doc_id], cache_dir)
             if not pdf.is_file():
                 errors.append(f"reproduce: {doc_id}: PDF is not in the cache ({pdf}); run 'fetch {doc_id}' first")
                 unchecked |= materials

@@ -9,7 +9,7 @@ from unittest import mock
 
 from film_data import fetch
 from film_data.__main__ import main
-from film_data.fetch import FetchError, fetch_document, verify_cached
+from film_data.fetch import FetchError, cached_path, fetch_document, verify_cached
 
 PAYLOAD = b"%PDF-1.4 test payload\n" * 50
 
@@ -125,6 +125,32 @@ class FetchTests(unittest.TestCase):
             with mock.patch("sys.stdout", new_callable=io.StringIO):
                 status = main(["--sources", str(sources), "--cache-dir", str(self.cache), "fetch"])
         self.assertEqual(status, 0)
+
+
+
+class CacheNameTests(unittest.TestCase):
+    def test_cache_keeps_the_extension_of_the_address(self):
+        cache = Path("/cache")
+        self.assertEqual(cached_path(doc(url="https://example.com/x100.pdf"), cache).name, "maker-x100-2024-01.pdf")
+        self.assertEqual(cached_path(doc(url="https://example.com/D65.CSV"), cache).name, "maker-x100-2024-01.csv")
+        self.assertEqual(cached_path(doc(url="https://example.com/t.lucb?raw=1"), cache).name, "maker-x100-2024-01.lucb")
+
+    def test_address_without_extension_is_cached_as_pdf(self):
+        url = "https://example.com/amfile/file/download/file/1903/product/691/"
+        self.assertEqual(cached_path(doc(url=url), Path("/cache")).name, "maker-x100-2024-01.pdf")
+
+    def test_odd_extension_is_not_put_into_the_file_name(self):
+        url = "https://example.com/data.tar%20gz"
+        self.assertEqual(cached_path(doc(url=url), Path("/cache")).name, "maker-x100-2024-01.bin")
+
+    def test_csv_document_is_fetched_and_verified_under_its_extension(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            csv_doc = doc(url="https://example.com/data.csv")
+            path, downloaded = fetch_document(csv_doc, cache, lambda url: io.BytesIO(PAYLOAD))
+            self.assertTrue(downloaded)
+            self.assertEqual(path.name, "maker-x100-2024-01.csv")
+            self.assertEqual(verify_cached(csv_doc, cache), path)
 
 
 if __name__ == "__main__":

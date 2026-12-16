@@ -621,6 +621,8 @@ def dump_json(obj, indent: int = 0, wrap: int = 12) -> str:
 
 
 def digitize_document(chart_file: dict, doc: dict, pdf_path: Path) -> list[ChartResult]:
+    if Path(pdf_path).suffix.lower() != ".pdf":
+        raise DigitizeError(f"{doc['id']}: {Path(pdf_path).name} is not a PDF; only PDF documents can be digitized")
     actual = sha256_file(pdf_path)
     if actual != doc["sha256"]:
         raise DigitizeError(f"{doc['id']}: {pdf_path} has sha256 {actual}, expected {doc['sha256']}")

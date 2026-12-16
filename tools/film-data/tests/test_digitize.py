@@ -386,5 +386,16 @@ class ChartDefinitionTests(unittest.TestCase):
             self.assertEqual(path.stem, data["doc_id"])
 
 
+
+class NonPdfDocumentTests(unittest.TestCase):
+    def test_only_pdf_documents_can_be_digitized(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            csv = Path(tmp) / "cie-ds-x.csv"
+            csv.write_text("380,0.1\n", encoding="utf-8")
+            doc = {"id": "cie-ds-x", "sha256": hashlib.sha256(csv.read_bytes()).hexdigest()}
+            with self.assertRaisesRegex(DigitizeError, "not a PDF"):
+                digitize_document({"charts": []}, doc, csv)
+
+
 if __name__ == "__main__":
     unittest.main()
