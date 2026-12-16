@@ -81,8 +81,9 @@ class PythonTestDiscoveryContracts(unittest.TestCase):
                 f"Ignored test file {rel} is not wired in lutools/CMakeLists.txt or ci.yml",
             )
 
-        # Verify tools/mcp/tests is wired via uv in ci.yml.
+        # Verify the uv-project test suites are wired via uv in ci.yml.
         self.assertIn("uv run --project tools/mcp --frozen python -m unittest discover -s tools/mcp/tests", ci_text)
+        self.assertIn("uv run --project tools/film-data --frozen python -m unittest discover -s tools/film-data/tests", ci_text)
 
         # Check every non-experiments Python test file in the repository.
         all_tests = _tracked_python_tests()
@@ -91,7 +92,7 @@ class PythonTestDiscoveryContracts(unittest.TestCase):
             rel_path = Path(rel)
             if rel_path.parts[0] == "experiments":
                 continue
-            if rel_path.is_relative_to(Path("tools/mcp/tests")):
+            if rel_path.is_relative_to(Path("tools/mcp/tests")) or rel_path.is_relative_to(Path("tools/film-data/tests")):
                 continue
             in_testpaths = any(rel_path.is_relative_to(tp) for tp in testpath_dirs)
             if not in_testpaths:
@@ -109,6 +110,7 @@ class PythonTestDiscoveryContracts(unittest.TestCase):
             if _is_hyphenated_test_filename(Path(rel).name)
             and Path(rel).parts[0] != "experiments"
             and not Path(rel).is_relative_to(Path("tools/mcp/tests"))
+            and not Path(rel).is_relative_to(Path("tools/film-data/tests"))
         ]
         self.assertEqual(
             hyphenated,
