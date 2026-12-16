@@ -321,9 +321,10 @@ int32_t runFilmCpuImpl(
         if (!printLut) return RAWLAB_ANALOG_INVALID_ARGUMENT;
     }
 
-    const Lut3DData* vibLut = p.labVibrance != 0.0f ? store->findLab(p.labVibrance > 0.0f ? "vibrance" : "devibrance") : nullptr;
-    const Lut3DData* denLut = p.labDensity != 0.0f ? store->findLab(p.labDensity > 0.0f ? "density_add_V2" : "density_subtract") : nullptr;
-    const Lut3DData* sepLut = p.labSeparation != 0.0f ? store->findLab(p.labSeparation > 0.0f ? "separation_add" : "separation_subtract") : nullptr;
+    const bool isV4 = store->filmPackVersion >= 4u;
+    const Lut3DData* vibLut = (!isV4 && p.labVibrance != 0.0f) ? store->findLab(p.labVibrance > 0.0f ? "vibrance" : "devibrance") : nullptr;
+    const Lut3DData* denLut = (!isV4 && p.labDensity != 0.0f) ? store->findLab(p.labDensity > 0.0f ? "density_add_V2" : "density_subtract") : nullptr;
+    const Lut3DData* sepLut = (!isV4 && p.labSeparation != 0.0f) ? store->findLab(p.labSeparation > 0.0f ? "separation_add" : "separation_subtract") : nullptr;
 
     const int w = linearIn->width;
     const int h = linearIn->height;
@@ -383,7 +384,11 @@ int32_t runFilmCpuImpl(
                 const float cb = linearToAcescct(r2020.b * stockExpScale);
                 Vec3 d = sampleLut3DTetrahedral(stockLut, cr, cg, cb);
                 if (useC2C) {
-                    d = sampleLut3DTetrahedral(store->cctToCineon, d.r, d.g, d.b);
+                    if (isV4) {
+                        d = {acescctToCineonNormalized(d.r), acescctToCineonNormalized(d.g), acescctToCineonNormalized(d.b)};
+                    } else {
+                        d = sampleLut3DTetrahedral(store->cctToCineon, d.r, d.g, d.b);
+                    }
                 }
                 work[idx + 0] = d.r;
                 work[idx + 1] = d.g;
@@ -487,6 +492,7 @@ int32_t runFilmCpuImpl(
     }
 
     const bool displayInput = exec->is_display_input != 0;
+    const bool printIsLinearSrgb = isV4 && (store->filmPackFlags & 1u) != 0u;
     const float absVib = std::abs(p.labVibrance);
     const float absDen = std::abs(p.labDensity);
     const float absSep = std::abs(p.labSeparation);
@@ -497,30 +503,41 @@ int32_t runFilmCpuImpl(
                 const size_t idx = (static_cast<size_t>(y) * w + x) * 3u;
                 Vec3 c{work[idx + 0], work[idx + 1], work[idx + 2]};
 
-                if (vibLut) {
-                    const Vec3 v = sampleLut3DTetrahedral(*vibLut, c.r, c.g, c.b);
-                    c.r += (v.r - c.r) * absVib;
-                    c.g += (v.g - c.g) * absVib;
-                    c.b += (v.b - c.b) * absVib;
-                }
-                if (denLut) {
-                    const Vec3 v = sampleLut3DTetrahedral(*denLut, c.r, c.g, c.b);
-                    c.r += (v.r - c.r) * absDen;
-                    c.g += (v.g - c.g) * absDen;
-                    c.b += (v.b - c.b) * absDen;
-                }
-                if (sepLut) {
-                    const Vec3 v = sampleLut3DTetrahedral(*sepLut, c.r, c.g, c.b);
-                    c.r += (v.r - c.r) * absSep;
-                    c.g += (v.g - c.g) * absSep;
-                    c.b += (v.b - c.b) * absSep;
+                if (isV4) {
+                    c = applyParametricLab(c, p.labVibrance, p.labDensity, p.labSeparation);
+                } else {
+                    if (vibLut) {
+                        const Vec3 v = sampleLut3DTetrahedral(*vibLut, c.r, c.g, c.b);
+                        c.r += (v.r - c.r) * absVib;
+                        c.g += (v.g - c.g) * absVib;
+                        c.b += (v.b - c.b) * absVib;
+                    }
+                    if (denLut) {
+                        const Vec3 v = sampleLut3DTetrahedral(*denLut, c.r, c.g, c.b);
+                        c.r += (v.r - c.r) * absDen;
+                        c.g += (v.g - c.g) * absDen;
+                        c.b += (v.b - c.b) * absDen;
+                    }
+                    if (sepLut) {
+                        const Vec3 v = sampleLut3DTetrahedral(*sepLut, c.r, c.g, c.b);
+                        c.r += (v.r - c.r) * absSep;
+                        c.g += (v.g - c.g) * absSep;
+                        c.b += (v.b - c.b) * absSep;
+                    }
                 }
 
                 Vec3 filmDisplay{};
                 if (printLut) {
-                    const Vec3 r2020Display = sampleLut3DTetrahedral(*printLut, c.r, c.g, c.b);
-                    filmDisplay = sampleLut3DTetrahedral(store->colorspaceRec709,
-                                                         r2020Display.r, r2020Display.g, r2020Display.b);
+                    const Vec3 printOut = sampleLut3DTetrahedral(*printLut, c.r, c.g, c.b);
+                    if (isV4) {
+                        const Vec3 linSrgb = printIsLinearSrgb
+                            ? printOut
+                            : rec2020ToLinearSrgb(printOut.r, printOut.g, printOut.b);
+                        filmDisplay = {srgbEncode(linSrgb.r), srgbEncode(linSrgb.g), srgbEncode(linSrgb.b)};
+                    } else {
+                        filmDisplay = sampleLut3DTetrahedral(store->colorspaceRec709,
+                                                             printOut.r, printOut.g, printOut.b);
+                    }
                 } else {
                     filmDisplay = {srgbEncode(c.r), srgbEncode(c.g), srgbEncode(c.b)};
                 }

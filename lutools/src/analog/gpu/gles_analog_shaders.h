@@ -64,6 +64,43 @@ vec3 linearSrgbToRec2020(vec3 c) {
     );
 }
 
+vec3 rec2020ToLinearSrgb(vec3 c) {
+    return vec3(
+        max(0.0,  1.6604910 * c.r - 0.5876411 * c.g - 0.0728499 * c.b),
+        max(0.0, -0.1245505 * c.r + 1.1328999 * c.g - 0.0083494 * c.b),
+        max(0.0, -0.0181508 * c.r - 0.1005789 * c.g + 1.1187297 * c.b)
+    );
+}
+
+float acescctToCineonNormalized(float c) {
+    float lin = (c <= 0.155251141552511)
+        ? ((c - 0.0729055341958355) / 10.5402377416545)
+        : exp2(c * 17.52 - 9.72);
+    float logLin = log(max(lin, 1e-6)) * 0.4342944819032518;
+    return clamp((logLin + 2.5) * (1.0 / 4.0), 0.0, 1.0);
+}
+
+vec3 applyParametricLab(vec3 c, float labVib, float labDen, float labSep) {
+    if (abs(labVib) > 1e-4) {
+        float avg = (c.r + c.g + c.b) * (1.0 / 3.0);
+        float sat = clamp(max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)), 0.0, 1.0);
+        float gain = (labVib >= 0.0) ? (1.0 + labVib * (0.55 - 0.35 * sat)) : (1.0 + labVib * 0.65);
+        c = clamp(vec3(avg) + (c - vec3(avg)) * gain, vec3(0.0), vec3(1.0));
+    }
+    if (abs(labDen) > 1e-4) {
+        float gamma = exp2(0.35 * labDen);
+        c.r = c.r <= 1e-6 ? 0.0 : pow(clamp(c.r, 0.0, 1.0), gamma);
+        c.g = c.g <= 1e-6 ? 0.0 : pow(clamp(c.g, 0.0, 1.0), gamma);
+        c.b = c.b <= 1e-6 ? 0.0 : pow(clamp(c.b, 0.0, 1.0), gamma);
+    }
+    if (abs(labSep) > 1e-4) {
+        float avg = (c.r + c.g + c.b) * (1.0 / 3.0);
+        float gain = 1.0 + 0.35 * labSep;
+        c = clamp(vec3(avg) + (c - vec3(avg)) * gain, vec3(0.0), vec3(1.0));
+    }
+    return c;
+}
+
 vec3 sampleLut3DTetrahedral(sampler3D lut, vec3 rgb) {
     int n = textureSize(lut, 0).x;
     float nm1 = float(n - 1);
@@ -497,8 +534,12 @@ void main() {
         linearToAcescct(r2020.b)
     );
     vec3 d = sampleLut3DTetrahedral(stockLut, cct);
-    if (u0.z != 0u) {
-        d = sampleLut3DTetrahedral(cctToCineonLut, d);
+    if ((u0.z & 1u) != 0u) {
+        if ((u0.z & 2u) != 0u) {
+            d = vec3(acescctToCineonNormalized(d.r), acescctToCineonNormalized(d.g), acescctToCineonNormalized(d.b));
+        } else {
+            d = sampleLut3DTetrahedral(cctToCineonLut, d);
+        }
     }
     if (u0.w != 0u) {
         float luma = 0.2126 * lin.r + 0.7152 * lin.g + 0.0722 * lin.b;
@@ -599,23 +640,35 @@ void main() {
     uvec2 gid = gl_GlobalInvocationID.xy;
     if (gid.x >= u0.x || gid.y >= u0.y) return;
     ivec2 xy = ivec2(gid);
+    bool isDispIn = (u1.z & 1u) != 0u;
+    bool isV4 = (u1.z & 2u) != 0u;
+    bool printIsLinSrgb = (u1.z & 4u) != 0u;
     if (f0.w <= 1e-5) {
         vec3 lr = texelFetch(rawLinTex, xy, 0).rgb;
-        vec3 neutral = (u1.z != 0u)
+        vec3 neutral = isDispIn
             ? vec3(srgbEncode(lr.r), srgbEncode(lr.g), srgbEncode(lr.b))
             : vec3(rawlabNeutralDisplay(lr.r), rawlabNeutralDisplay(lr.g), rawlabNeutralDisplay(lr.b));
         imageStore(displayOutImg, xy, vec4(clamp(neutral, vec3(0.0), vec3(1.0)), 1.0));
         return;
     }
     vec3 c = texelFetch(densityTex, xy, 0).rgb;
-    if (u0.z != 0u) c = mix(c, sampleLut3DTetrahedral(vibLut, c), f0.x);
-    if (u0.w != 0u) c = mix(c, sampleLut3DTetrahedral(denLut, c), f0.y);
-    if (u1.x != 0u) c = mix(c, sampleLut3DTetrahedral(sepLut, c), f0.z);
+    if (isV4) {
+        c = applyParametricLab(c, f0.x, f0.y, f0.z);
+    } else {
+        if (u0.z != 0u) c = mix(c, sampleLut3DTetrahedral(vibLut, c), f0.x);
+        if (u0.w != 0u) c = mix(c, sampleLut3DTetrahedral(denLut, c), f0.y);
+        if (u1.x != 0u) c = mix(c, sampleLut3DTetrahedral(sepLut, c), f0.z);
+    }
 
     vec3 filmDisplay;
     if (u1.y != 0u) {
-        vec3 r2020Display = sampleLut3DTetrahedral(printLut, c);
-        filmDisplay = sampleLut3DTetrahedral(rec709Lut, r2020Display);
+        vec3 printOut = sampleLut3DTetrahedral(printLut, c);
+        if (isV4) {
+            vec3 linSrgb = printIsLinSrgb ? printOut : rec2020ToLinearSrgb(printOut);
+            filmDisplay = vec3(srgbEncode(linSrgb.r), srgbEncode(linSrgb.g), srgbEncode(linSrgb.b));
+        } else {
+            filmDisplay = sampleLut3DTetrahedral(rec709Lut, printOut);
+        }
     } else {
         filmDisplay = vec3(srgbEncode(c.r), srgbEncode(c.g), srgbEncode(c.b));
     }
@@ -624,7 +677,7 @@ void main() {
         imageStore(displayOutImg, xy, vec4(clamp(filmDisplay, vec3(0.0), vec3(1.0)), 1.0));
     } else {
         vec3 lr = texelFetch(rawLinTex, xy, 0).rgb;
-        vec3 neutral = (u1.z != 0u)
+        vec3 neutral = isDispIn
             ? vec3(srgbEncode(lr.r), srgbEncode(lr.g), srgbEncode(lr.b))
             : vec3(rawlabNeutralDisplay(lr.r), rawlabNeutralDisplay(lr.g), rawlabNeutralDisplay(lr.b));
         vec3 outRgb = clamp(mix(neutral, filmDisplay, f0.w), vec3(0.0), vec3(1.0));

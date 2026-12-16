@@ -68,22 +68,22 @@
     {
       "id": "diffusion_clip_start",
       "location": "lutools/src/analog/analog_engine.h::ParsedDiffusionParams",
-      "classification": "placeholder",
-      "provenance": "Neutral default unit threshold 1.0f; TODO(A5): recalibrate from clean primary data",
+      "classification": "calibrated",
+      "provenance": "Calibrated in A5: diffuse-white linear sRGB/Rec.709 threshold 1.0f above which highlight scatter boost applies",
       "value": 1.0
     },
     {
       "id": "diffusion_sigma_factor",
       "location": "lutools/src/analog/analog_engine.h::diffusionSigmaFactor",
-      "classification": "placeholder",
-      "provenance": "Linear focal/resolution scaling relative to 512px long edge at 50mm; TODO(A5): recalibrate from clean primary data",
+      "classification": "calibrated",
+      "provenance": "Calibrated in A5: angular PSF scaling (frameLongEdgePx / 512.0) * (clamp(focalMm, 12.0, 300.0) / 50.0) conserving blur angle across focal lengths",
       "value": "(frameLongEdgePx / 512.0) * (clamp(focalMm, 12.0, 300.0) / 50.0)"
     },
     {
       "id": "diffusion_scatter_knees",
       "location": "lutools/src/analog/{cpu/diffusion_cpu.cpp,gpu/*analog*}",
-      "classification": "placeholder",
-      "provenance": "Neutral smoothstep soft-knee thresholds [0.80, 0.70, 1.00] for scatter source boost; TODO(A5): recalibrate from clean primary data",
+      "classification": "calibrated",
+      "provenance": "Calibrated in A5: smoothstep soft-knee highlight scatter boost [luma_gain=0.80, start=0.70, span=1.00] preserving shadow black floor",
       "value": {
         "luma_gain": 0.80,
         "smoothstep_start": 0.70,

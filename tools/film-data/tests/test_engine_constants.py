@@ -47,6 +47,8 @@ class EngineConstantsTests(unittest.TestCase):
         self.assertIn("halation_psf_neutral_placeholders", by_id)
         self.assertIn("kHalationRedSigmas", analog_h)
         self.assertIn("diffusionSigmaFactor", analog_h)
+        for cid in ("diffusion_clip_start", "diffusion_sigma_factor", "diffusion_scatter_knees"):
+            self.assertEqual(by_id[cid]["classification"], "calibrated")
 
 
 if __name__ == "__main__":

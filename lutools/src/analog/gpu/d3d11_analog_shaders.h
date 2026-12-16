@@ -65,6 +65,43 @@ float3 linearSrgbToRec2020(float3 c) {
     );
 }
 
+float3 rec2020ToLinearSrgb(float3 c) {
+    return float3(
+        max(0.0f,  1.6604910f * c.r - 0.5876411f * c.g - 0.0728499f * c.b),
+        max(0.0f, -0.1245505f * c.r + 1.1328999f * c.g - 0.0083494f * c.b),
+        max(0.0f, -0.0181508f * c.r - 0.1005789f * c.g + 1.1187297f * c.b)
+    );
+}
+
+float acescctToCineonNormalized(float c) {
+    float lin = (c <= 0.155251141552511f)
+        ? ((c - 0.0729055341958355f) / 10.5402377416545f)
+        : exp2(c * 17.52f - 9.72f);
+    float logLin = log10(max(lin, 1e-6f));
+    return saturate((logLin + 2.5f) * (1.0f / 4.0f));
+}
+
+float3 applyParametricLab(float3 c, float labVib, float labDen, float labSep) {
+    if (abs(labVib) > 1e-4f) {
+        float avg = (c.r + c.g + c.b) * (1.0f / 3.0f);
+        float sat = saturate(max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)));
+        float gain = (labVib >= 0.0f) ? (1.0f + labVib * (0.55f - 0.35f * sat)) : (1.0f + labVib * 0.65f);
+        c = saturate(float3(avg, avg, avg) + (c - float3(avg, avg, avg)) * gain);
+    }
+    if (abs(labDen) > 1e-4f) {
+        float gamma = exp2(0.35f * labDen);
+        c.r = c.r <= 1e-6f ? 0.0f : pow(saturate(c.r), gamma);
+        c.g = c.g <= 1e-6f ? 0.0f : pow(saturate(c.g), gamma);
+        c.b = c.b <= 1e-6f ? 0.0f : pow(saturate(c.b), gamma);
+    }
+    if (abs(labSep) > 1e-4f) {
+        float avg = (c.r + c.g + c.b) * (1.0f / 3.0f);
+        float gain = 1.0f + 0.35f * labSep;
+        c = saturate(float3(avg, avg, avg) + (c - float3(avg, avg, avg)) * gain);
+    }
+    return c;
+}
+
 float3 sampleLut3DTetrahedral(Texture3D<float4> lut, float3 rgb) {
     uint uw = 0, uh = 0, ud = 0;
     lut.GetDimensions(uw, uh, ud);
@@ -513,8 +550,12 @@ void main(uint3 dtid : SV_DispatchThreadID) {
         linearToAcescct(r2020.b)
     );
     float3 d = sampleLut3DTetrahedral(stockLut, cct);
-    if (u0.z != 0u) {
-        d = sampleLut3DTetrahedral(cctToCineonLut, d);
+    if ((u0.z & 1u) != 0u) {
+        if ((u0.z & 2u) != 0u) {
+            d = float3(acescctToCineonNormalized(d.r), acescctToCineonNormalized(d.g), acescctToCineonNormalized(d.b));
+        } else {
+            d = sampleLut3DTetrahedral(cctToCineonLut, d);
+        }
     }
     if (u0.w != 0u) {
         float luma = 0.2126f * lin.r + 0.7152f * lin.g + 0.0722f * lin.b;
@@ -620,23 +661,35 @@ RWStructuredBuffer<float3> displayOut : register(u0);
 void main(uint3 dtid : SV_DispatchThreadID) {
     if (dtid.x >= u0.x || dtid.y >= u0.y) return;
     uint idx = dtid.y * u0.x + dtid.x;
+    bool isDispIn = (u1.z & 1u) != 0u;
+    bool isV4 = (u1.z & 2u) != 0u;
+    bool printIsLinSrgb = (u1.z & 4u) != 0u;
     if (f0.w <= 1e-5f) {
         float3 lr = rawLinIn[idx];
-        float3 neutral = (u1.z != 0u)
+        float3 neutral = isDispIn
             ? float3(srgbEncode(lr.r), srgbEncode(lr.g), srgbEncode(lr.b))
             : float3(rawlabNeutralDisplay(lr.r), rawlabNeutralDisplay(lr.g), rawlabNeutralDisplay(lr.b));
         displayOut[idx] = saturate(neutral);
         return;
     }
     float3 c = densityTex.Load(int3(dtid.xy, 0)).rgb;
-    if (u0.z != 0u) c = lerp(c, sampleLut3DTetrahedral(vibLut, c), f0.x);
-    if (u0.w != 0u) c = lerp(c, sampleLut3DTetrahedral(denLut, c), f0.y);
-    if (u1.x != 0u) c = lerp(c, sampleLut3DTetrahedral(sepLut, c), f0.z);
+    if (isV4) {
+        c = applyParametricLab(c, f0.x, f0.y, f0.z);
+    } else {
+        if (u0.z != 0u) c = lerp(c, sampleLut3DTetrahedral(vibLut, c), f0.x);
+        if (u0.w != 0u) c = lerp(c, sampleLut3DTetrahedral(denLut, c), f0.y);
+        if (u1.x != 0u) c = lerp(c, sampleLut3DTetrahedral(sepLut, c), f0.z);
+    }
 
     float3 filmDisplay;
     if (u1.y != 0u) {
-        float3 r2020Display = sampleLut3DTetrahedral(printLut, c);
-        filmDisplay = sampleLut3DTetrahedral(rec709Lut, r2020Display);
+        float3 printOut = sampleLut3DTetrahedral(printLut, c);
+        if (isV4) {
+            float3 linSrgb = printIsLinSrgb ? printOut : rec2020ToLinearSrgb(printOut);
+            filmDisplay = float3(srgbEncode(linSrgb.r), srgbEncode(linSrgb.g), srgbEncode(linSrgb.b));
+        } else {
+            filmDisplay = sampleLut3DTetrahedral(rec709Lut, printOut);
+        }
     } else {
         filmDisplay = float3(srgbEncode(c.r), srgbEncode(c.g), srgbEncode(c.b));
     }
@@ -645,7 +698,7 @@ void main(uint3 dtid : SV_DispatchThreadID) {
         displayOut[idx] = saturate(filmDisplay);
     } else {
         float3 lr = rawLinIn[idx];
-        float3 neutral = (u1.z != 0u)
+        float3 neutral = isDispIn
             ? float3(srgbEncode(lr.r), srgbEncode(lr.g), srgbEncode(lr.b))
             : float3(rawlabNeutralDisplay(lr.r), rawlabNeutralDisplay(lr.g), rawlabNeutralDisplay(lr.b));
         displayOut[idx] = saturate(lerp(neutral, filmDisplay, f0.w));

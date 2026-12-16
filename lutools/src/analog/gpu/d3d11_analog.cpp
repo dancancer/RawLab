@@ -713,9 +713,10 @@ int32_t runFilmD3d11Impl(
         printLut = store->findPrint(resolvedPrint);
         if (!printLut) return RAWLAB_ANALOG_INVALID_ARGUMENT;
     }
-    const Lut3DData* vibLut = p.labVibrance != 0.0f ? store->findLab(p.labVibrance > 0.0f ? "vibrance" : "devibrance") : nullptr;
-    const Lut3DData* denLut = p.labDensity != 0.0f ? store->findLab(p.labDensity > 0.0f ? "density_add_V2" : "density_subtract") : nullptr;
-    const Lut3DData* sepLut = p.labSeparation != 0.0f ? store->findLab(p.labSeparation > 0.0f ? "separation_add" : "separation_subtract") : nullptr;
+    const bool isV4 = store->filmPackVersion >= 4u;
+    const Lut3DData* vibLut = (!isV4 && p.labVibrance != 0.0f) ? store->findLab(p.labVibrance > 0.0f ? "vibrance" : "devibrance") : nullptr;
+    const Lut3DData* denLut = (!isV4 && p.labDensity != 0.0f) ? store->findLab(p.labDensity > 0.0f ? "density_add_V2" : "density_subtract") : nullptr;
+    const Lut3DData* sepLut = (!isV4 && p.labSeparation != 0.0f) ? store->findLab(p.labSeparation > 0.0f ? "separation_add" : "separation_subtract") : nullptr;
 
     auto* dev = static_cast<ID3D11Device*>(view->d3d_device);
     auto* ctx = static_cast<ID3D11DeviceContext*>(view->d3d_context);
@@ -727,12 +728,12 @@ int32_t runFilmD3d11Impl(
     if (!st.ensureReadyLocked(dev)) return RAWLAB_ANALOG_UNAVAILABLE;
 
     ID3D11ShaderResourceView* stockSrv = st.getOrUploadLut3DLocked(&stockLut);
-    ID3D11ShaderResourceView* c2cSrv = stock->useCctToCineon ? st.getOrUploadLut3DLocked(&store->cctToCineon) : st.dummyTex3D.srv.Get();
+    ID3D11ShaderResourceView* c2cSrv = (!isV4 && stock->useCctToCineon) ? st.getOrUploadLut3DLocked(&store->cctToCineon) : st.dummyTex3D.srv.Get();
     ID3D11ShaderResourceView* vibSrv = vibLut ? st.getOrUploadLut3DLocked(vibLut) : st.dummyTex3D.srv.Get();
     ID3D11ShaderResourceView* denSrv = denLut ? st.getOrUploadLut3DLocked(denLut) : st.dummyTex3D.srv.Get();
     ID3D11ShaderResourceView* sepSrv = sepLut ? st.getOrUploadLut3DLocked(sepLut) : st.dummyTex3D.srv.Get();
     ID3D11ShaderResourceView* printSrv = printLut ? st.getOrUploadLut3DLocked(printLut) : st.dummyTex3D.srv.Get();
-    ID3D11ShaderResourceView* rec709Srv = printLut ? st.getOrUploadLut3DLocked(&store->colorspaceRec709) : st.dummyTex3D.srv.Get();
+    ID3D11ShaderResourceView* rec709Srv = (!isV4 && printLut) ? st.getOrUploadLut3DLocked(&store->colorspaceRec709) : st.dummyTex3D.srv.Get();
     if (!stockSrv || !c2cSrv || !vibSrv || !denSrv || !sepSrv || !printSrv || !rec709Srv) {
         return RAWLAB_ANALOG_OUT_OF_MEMORY;
     }
@@ -842,7 +843,7 @@ int32_t runFilmD3d11Impl(
     StockGrainCB sg{};
     sg.u0[0] = static_cast<uint32_t>(w);
     sg.u0[1] = static_cast<uint32_t>(h);
-    sg.u0[2] = stock->useCctToCineon ? 1u : 0u;
+    sg.u0[2] = (stock->useCctToCineon ? 1u : 0u) | (isV4 ? 2u : 0u);
     sg.u0[3] = runGrain ? 1u : 0u;
     sg.u1[0] = stock->isReversal ? 1u : 0u;
     sg.u1[1] = stock->isMonochrome ? 1u : 0u;
@@ -951,10 +952,11 @@ int32_t runFilmD3d11Impl(
     fin.u0[3] = denLut ? 1u : 0u;
     fin.u1[0] = sepLut ? 1u : 0u;
     fin.u1[1] = printLut ? 1u : 0u;
-    fin.u1[2] = exec->is_display_input ? 1u : 0u;
-    fin.f0[0] = std::abs(p.labVibrance);
-    fin.f0[1] = std::abs(p.labDensity);
-    fin.f0[2] = std::abs(p.labSeparation);
+    fin.u1[2] = (exec->is_display_input ? 1u : 0u) | (isV4 ? 2u : 0u) |
+                ((isV4 && (store->filmPackFlags & 1u) != 0u) ? 4u : 0u);
+    fin.f0[0] = isV4 ? p.labVibrance : std::abs(p.labVibrance);
+    fin.f0[1] = isV4 ? p.labDensity : std::abs(p.labDensity);
+    fin.f0[2] = isV4 ? p.labSeparation : std::abs(p.labSeparation);
     fin.f0[3] = p.strength;
     ctx->UpdateSubresource(st.cb48.Get(), 0, nullptr, &fin, 0, 0);
     {

@@ -1,0 +1,385 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from film_data import DATA_DIR
+from film_data.diffusion_bake import (
+    ROPT_VERSION,
+    DiffusionPresetSpec,
+    assert_zero_trademarks,
+    bake_diffusion_catalog,
+    build_clean_diffusion_presets,
+    read_roptics,
+    write_roptics_v3,
+)
+from film_data.pack_v4 import (
+    PACK_FLAG_PRINT_LINEAR_SRGB,
+    RFLM_VERSION_V4,
+    BakedStockEntry,
+    read_film_pack_v4,
+    write_film_pack_v4,
+)
+from film_data.spectral_model import (
+    D_PRINT_MID,
+    D_PRINT_SPAN,
+    StockBakeConfig,
+    bake_bw_print_lut,
+    bake_bw_stock_lut,
+    bake_color_negative_stock_lut,
+    bake_color_print_lut,
+    bake_reversal_lightbox_lut,
+    bake_reversal_stock_lut,
+    load_bw_material,
+    load_color_material,
+)
+from film_data.spectral_prior import ReflectancePriorTable
+from film_data.standards import WL_GRID, StandardTables
+
+
+def make_synthetic_tables() -> StandardTables:
+    """Build deterministic in-memory CIE/Status standard tables for cache-free CI tests."""
+    wl = WL_GRID.copy()
+    # Smooth Gaussian approximation of CIE 1931 2-deg CMFs normalized to D65 Y=100
+    xbar = 1.05 * np.exp(-0.5 * ((wl - 595.0) / 38.0) ** 2) + 0.35 * np.exp(-0.5 * ((wl - 445.0) / 22.0) ** 2)
+    ybar = 1.00 * np.exp(-0.5 * ((wl - 555.0) / 42.0) ** 2)
+    zbar = 1.75 * np.exp(-0.5 * ((wl - 445.0) / 24.0) ** 2)
+    cmf = np.stack([xbar, ybar, zbar], axis=-1)
+
+    d65 = 100.0 + 18.0 * np.exp(-0.5 * ((wl - 460.0) / 70.0) ** 2)
+    d65 *= 100.0 / np.sum(d65 * ybar)
+    # Match CIE D65 chromaticity (0.3127, 0.3290) -> XYZ ratio [0.95045593, 1.0, 1.08905775]
+    xbar *= 0.95045593 * 100.0 / np.sum(d65 * xbar)
+    zbar *= 1.08905775 * 100.0 / np.sum(d65 * zbar)
+    cmf = np.stack([xbar, ybar, zbar], axis=-1)
+    illum_a = 40.0 * np.exp((wl - 380.0) / 260.0)
+    illum_a *= 100.0 / np.sum(illum_a * ybar)
+
+    s0 = d65 / np.mean(d65)
+    s1 = -0.35 * np.cos((wl - 380.0) / 400.0 * np.pi)
+    s2 = 0.12 * np.sin((wl - 380.0) / 400.0 * 2.0 * np.pi)
+    daylight_s = np.stack([s0, s1, s2], axis=-1)
+
+    sa_b = np.exp(-0.5 * ((wl - 445.0) / 14.0) ** 2)
+    sa_g = np.exp(-0.5 * ((wl - 540.0) / 14.0) ** 2)
+    sa_r = np.exp(-0.5 * ((wl - 650.0) / 14.0) ** 2)
+    status_a = np.stack([sa_b, sa_g, sa_r], axis=-1)
+    status_a /= np.sum(status_a, axis=0, keepdims=True)
+
+    sm_b = np.exp(-0.5 * ((wl - 435.0) / 14.0) ** 2)
+    sm_g = np.exp(-0.5 * ((wl - 545.0) / 14.0) ** 2)
+    sm_r = np.exp(-0.5 * ((wl - 645.0) / 14.0) ** 2)
+    status_m = np.stack([sm_b, sm_g, sm_r], axis=-1)
+    status_m /= np.sum(status_m, axis=0, keepdims=True)
+
+    rng = np.random.default_rng(12345)
+    spectra = []
+    for _ in range(80):
+        base = 0.25 + 0.35 * rng.random()
+        amp = 0.20 * rng.random()
+        center = 420.0 + 300.0 * rng.random()
+        width = 45.0 + 70.0 * rng.random()
+        spec = np.clip(base + amp * np.exp(-0.5 * ((wl - center) / width) ** 2), 0.02, 0.96)
+        spectra.append(spec)
+    return StandardTables(
+        wl=wl,
+        cmf_xyz=cmf,
+        illum_d65=d65,
+        illum_a=illum_a,
+        daylight_s=daylight_s,
+        status_a=status_a,
+        status_m=status_m,
+        training_spectra=np.asarray(spectra, dtype=np.float64),
+    )
+
+
+class BakeV4Tests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tables = make_synthetic_tables()
+        cls.prior = ReflectancePriorTable(cls.tables, grid_n=32)
+
+    def test_diffusion_bake_energy_conservation_and_zero_trademarks(self):
+        presets = build_clean_diffusion_presets()
+        self.assertEqual(len(presets), 22)
+        families = {p.family for p in presets}
+        self.assertEqual(
+            families,
+            {
+                "Shadow-Retaining Mist",
+                "Pure Veil Mist",
+                "Sparkle Highlight Veil",
+                "Classic Soft Focus",
+                "Warm Edge Soft",
+            },
+        )
+        free_presets = [(p.family, p.preset) for p in presets if p.is_free]
+        self.assertIn(("Shadow-Retaining Mist", "Light 1/4"), free_presets)
+
+        for p in presets:
+            for c in range(3):
+                scatter_sum = sum(p.weights[k][c] for k in range(4))
+                self.assertGreater(scatter_sum, 0.0)
+                self.assertLessEqual(scatter_sum, 0.88)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            ropt_path, summary = bake_diffusion_catalog(out_dir)
+            self.assertEqual(len(summary), 22)
+            ver, loaded = read_roptics(ropt_path)
+            self.assertEqual(ver, ROPT_VERSION)
+            self.assertEqual(len(loaded), 22)
+            self.assertEqual(loaded[1].family, presets[1].family)
+            self.assertEqual(loaded[1].preset, presets[1].preset)
+            self.assertEqual(loaded[1].is_free, presets[1].is_free)
+            for orig, back in zip(presets, loaded):
+                for s0, s1 in zip(orig.sigmas, back.sigmas):
+                    self.assertAlmostEqual(s0, s1, places=5)
+
+    def test_diffusion_trademark_guard_rejects_banned_names(self):
+        with self.assertRaises(ValueError):
+            assert_zero_trademarks(["Black Pro-Mist 1/4"])
+        with self.assertRaises(ValueError):
+            bad = DiffusionPresetSpec(
+                family="Glimmerglass",
+                preset="1/4",
+                sigmas=(1.0, 2.0, 4.0, 8.0),
+                weights=((0.02, 0.02, 0.02),) * 4,
+            )
+            with tempfile.TemporaryDirectory() as tmp:
+                write_roptics_v3(Path(tmp) / "bad.roptics", [bad])
+
+    def test_spectral_prior_neutral_gray_accuracy(self):
+        gray = np.array([[0.18, 0.18, 0.18]], dtype=np.float64)
+        spec = self.prior.reconstruct_rec2020(gray)[0]
+        self.assertTrue(np.all(spec >= 0.0))
+        self.assertAlmostEqual(float(np.mean(spec)), 0.18, delta=0.01)
+
+    def test_committed_materials_and_inferred_rules_round_trip(self):
+        v5207 = load_color_material("kodak-vision3-250d-5207", self.tables, data_dir=DATA_DIR)
+        v5219 = load_color_material("kodak-vision3-500t-5219", self.tables, data_dir=DATA_DIR)
+        gold = load_color_material(
+            "kodak-gold-200", self.tables, data_dir=DATA_DIR, template_dyes=v5207.dyes
+        )
+        endura = load_color_material("kodak-endura-premier", self.tables, data_dir=DATA_DIR)
+        ca = load_color_material(
+            "fujifilm-crystal-archive",
+            self.tables,
+            data_dir=DATA_DIR,
+            char_override_from="kodak-endura-premier",
+            extra_rules=("crystal_archive_characteristic_inferred_from_endura_premier",),
+        )
+        self.assertIn("crystal_archive_characteristic_inferred_from_endura_premier", ca.inferred_rules)
+
+        # D1 800T unbacked halation + D2 ColorPlus Option A softer contrast check
+        cfg_gold = StockBakeConfig(
+            stock_id="Gold 200",
+            display_name="Gold 200",
+            system="PhotoColor",
+            default_print="photocolor_std",
+            material_id=gold.material_id,
+            native_iso=200.0,
+            grain_factor=0.90,
+            gamma_scale=1.05,
+        )
+        cfg_cp = StockBakeConfig(
+            stock_id="ColorPlus 200",
+            display_name="ColorPlus 200",
+            system="PhotoColor",
+            default_print="photocolor_std",
+            material_id=gold.material_id,
+            native_iso=200.0,
+            grain_factor=1.02,
+            gamma_scale=0.92,
+            toe_lift=0.055,
+            extra_rules=("d2_option_a_derived_from_kodak_gold_200",),
+        )
+        cfg_800t = StockBakeConfig(
+            stock_id="CineStill 800T",
+            display_name="800T Halation-Free",
+            system="PhotoColor",
+            default_print="photocolor_std",
+            material_id=v5219.material_id,
+            native_iso=800.0,
+            grain_factor=1.15,
+            unbacked_halation=True,
+            hal_default_amount=1.35,
+            hal_default_amber=0.22,
+            illuminant_cct=3200.0,
+            extra_rules=("d1_derived_from_vision3_500t_5219_remjet_removed",),
+        )
+
+        lut_gold, meta_gold = bake_color_negative_stock_lut(
+            cfg_gold, gold, self.tables, self.prior, canonical_paper=endura, lut_size=9
+        )
+        lut_cp, meta_cp = bake_color_negative_stock_lut(
+            cfg_cp, gold, self.tables, self.prior, canonical_paper=endura, lut_size=9
+        )
+        lut_800t, meta_800t = bake_color_negative_stock_lut(
+            cfg_800t, v5219, self.tables, self.prior, canonical_paper=endura, lut_size=9
+        )
+        self.assertIn("d2_option_a_derived_from_kodak_gold_200", meta_cp["inferred_rules"])
+        self.assertIn("d1_derived_from_vision3_500t_5219_remjet_removed", meta_800t["inferred_rules"])
+        # Softer ColorPlus gamma compresses highlight-to-shadow slope relative to Gold 200
+        gold_span = float(np.mean(lut_gold[7, 7, 7] - lut_gold[1, 1, 1]))
+        cp_span = float(np.mean(lut_cp[7, 7, 7] - lut_cp[1, 1, 1]))
+        self.assertLess(cp_span, gold_span)
+
+        # Print LUT & B&W & Reversal synthetic round-trip
+        plut, _ = bake_color_print_lut("photocolor_std", endura, self.tables, v5207, lut_size=9)
+        self.assertEqual(plut.shape, (9, 9, 9, 3))
+
+        velvia = load_color_material("fujifilm-velvia-50", self.tables, data_dir=DATA_DIR)
+        cfg_rev = StockBakeConfig(
+            stock_id="Velvia 50",
+            display_name="Velvia 50",
+            system="PhotoReversal",
+            default_print="reversal_velvia50",
+            material_id=velvia.material_id,
+            native_iso=50.0,
+            grain_factor=0.55,
+        )
+        rev_lut, rev_meta = bake_reversal_stock_lut(cfg_rev, velvia, self.tables, self.prior, lut_size=9)
+        rev_print, _ = bake_reversal_lightbox_lut(
+            "reversal_velvia50", velvia, rev_meta["max_dyes_rgb"], self.tables, lut_size=9
+        )
+        self.assertEqual(rev_lut.shape, (9, 9, 9, 3))
+        self.assertEqual(rev_print.shape, (9, 9, 9, 3))
+
+        trix = load_bw_material(
+            "kodak-tri-x-400",
+            self.tables,
+            data_dir=DATA_DIR,
+            char_chart_substr="35mm-d76",
+            char_curve_label="8_min",
+            sens_curve_label="d_1_0_above_fog",
+        )
+        mg = load_bw_material(
+            "ilford-multigrade-fb-classic",
+            self.tables,
+            data_dir=DATA_DIR,
+            char_chart_substr="grades-00-3",
+            char_curve_label="grade_2",
+        )
+        cfg_bw = StockBakeConfig(
+            stock_id="Tri-X 400",
+            display_name="Tri-X 400",
+            system="PhotoBW",
+            default_print="photobw_std",
+            material_id=trix.material_id,
+            native_iso=400.0,
+            grain_factor=1.15,
+            is_free=True,
+        )
+        bw_lut, _ = bake_bw_stock_lut(cfg_bw, trix, self.tables, self.prior, lut_size=9)
+        bw_print, _ = bake_bw_print_lut("photobw_std", mg, lut_size=9)
+        # B&W LUTs must remain strictly achromatic
+        self.assertTrue(np.allclose(bw_lut[..., 0], bw_lut[..., 1]))
+        self.assertTrue(np.allclose(bw_lut[..., 1], bw_lut[..., 2]))
+        self.assertTrue(np.allclose(bw_print[..., 0], bw_print[..., 1]))
+        self.assertGreater(D_PRINT_MID / D_PRINT_SPAN, 0.3)
+
+        # Binary v4 pack round-trip
+        entries = [
+            BakedStockEntry(
+                stock_id="Portra 160",
+                display_name="Portra 160",
+                system="PhotoColor",
+                default_print="photocolor_std",
+                lut_index=0,
+                use_c2c=False,
+                is_bw=False,
+                is_reversal=False,
+                is_free=True,
+                unbacked_halation=False,
+                since_major=1,
+                base_ev=0.0,
+                native_iso=160.0,
+                grain_factor=0.70,
+                hal_default_amount=0.60,
+                hal_default_amber=0.26,
+            ),
+            BakedStockEntry(
+                stock_id="CineStill 800T",
+                display_name="800T Halation-Free",
+                system="PhotoColor",
+                default_print="photocolor_std",
+                lut_index=1,
+                use_c2c=False,
+                is_bw=False,
+                is_reversal=False,
+                is_free=False,
+                unbacked_halation=True,
+                since_major=1,
+                base_ev=0.0,
+                native_iso=800.0,
+                grain_factor=1.15,
+                hal_default_amount=1.35,
+                hal_default_amber=0.22,
+            ),
+            BakedStockEntry(
+                stock_id="Tri-X 400",
+                display_name="Tri-X 400",
+                system="PhotoBW",
+                default_print="photobw_std",
+                lut_index=2,
+                use_c2c=False,
+                is_bw=True,
+                is_reversal=False,
+                is_free=True,
+                unbacked_halation=False,
+                since_major=1,
+                base_ev=0.0,
+                native_iso=400.0,
+                grain_factor=1.15,
+                hal_default_amount=0.40,
+                hal_default_amber=0.18,
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            p = write_film_pack_v4(
+                Path(tmp) / "test.rfilm",
+                entries,
+                [lut_gold, lut_800t, bw_lut],
+                [("photocolor_std", plut), ("photobw_std", bw_print)],
+                lut_size=9,
+            )
+            loaded = read_film_pack_v4(p)
+            self.assertEqual(loaded["version"], RFLM_VERSION_V4)
+            self.assertEqual(loaded["pack_flags"], PACK_FLAG_PRINT_LINEAR_SRGB)
+            self.assertEqual(len(loaded["stocks"]), 3)
+            self.assertEqual(loaded["stocks"][1].stock_id, "CineStill 800T")
+            self.assertEqual(loaded["stocks"][1].display_name, "800T Halation-Free")
+            self.assertTrue(loaded["stocks"][1].unbacked_halation)
+            self.assertAlmostEqual(loaded["stocks"][1].hal_default_amount, 1.35, places=4)
+            self.assertTrue(loaded["stocks"][2].is_bw)
+            self.assertIn("photocolor_std", loaded["prints"])
+            self.assertIn("photobw_std", loaded["prints"])
+
+            with self.assertRaises(ValueError):
+                bad_entry = BakedStockEntry(
+                    stock_id="CineStill 800T",
+                    display_name="CineStill 800T",
+                    system="PhotoColor",
+                    default_print="photocolor_std",
+                    lut_index=0,
+                    use_c2c=False,
+                    is_bw=False,
+                    is_reversal=False,
+                    is_free=False,
+                    unbacked_halation=True,
+                    since_major=1,
+                    base_ev=0.0,
+                    native_iso=800.0,
+                    grain_factor=1.15,
+                    hal_default_amount=1.35,
+                    hal_default_amber=0.22,
+                )
+                write_film_pack_v4(
+                    Path(tmp) / "bad.rfilm", [bad_entry], [lut_gold], [("photocolor_std", plut)], lut_size=9
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

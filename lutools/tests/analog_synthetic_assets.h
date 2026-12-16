@@ -80,12 +80,13 @@ inline uint32_t packDiffusionFlags(bool isFree, uint32_t sinceMajor) noexcept {
     return (isFree ? 0x80000000u : 0u) | ((sinceMajor & 0x7Fu) << 24);
 }
 
-inline uint32_t packStockFlags(bool useC2C, bool isBw, bool isReversal, bool isFree, uint32_t sinceMajor) noexcept {
+inline uint32_t packStockFlags(bool useC2C, bool isBw, bool isReversal, bool isFree, bool unbackedHal, uint32_t sinceMajor) noexcept {
     uint32_t f = 0u;
     if (useC2C) f |= 1u;
     if (isBw) f |= 2u;
     if (isReversal) f |= 4u;
     if (isFree) f |= 8u;
+    if (unbackedHal) f |= 16u;
     f |= (sinceMajor & 0xFFu) << 8;
     return f;
 }
@@ -128,7 +129,7 @@ inline bool writeSyntheticDiffusionCatalog(const std::filesystem::path& path) {
 
     const char magic[4] = {'R', 'O', 'P', 'T'};
     writeBytes(out, magic, 4);
-    writePod<uint32_t>(out, 2u);
+    writePod<uint32_t>(out, 3u);
     writePod<uint32_t>(out, static_cast<uint32_t>(sizeof(presets) / sizeof(presets[0])));
     writePod<uint32_t>(out, 0u);
 
@@ -149,6 +150,7 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
 
     struct StockSpec {
         const char* name;
+        const char* displayName;
         const char* system;
         const char* defaultPrint;
         uint32_t lutIndex;
@@ -156,57 +158,50 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
         bool isBw;
         bool isReversal;
         bool isFree;
+        bool unbackedHal;
         uint32_t sinceMajor;
         float baseEv;
         float nativeIso;
         float grainFactor;
+        float halDefaultAmount;
+        float halDefaultAmber;
     };
     const StockSpec stocks[] = {
-        {"Synthetic Neg 160",   "C-41", "Synthetic Print", 0u, true,  false, false, true,  1u, 0.0f, 160.0f,  0.85f},
-        {"Synthetic Neg 400",   "C-41", "Synthetic Print", 0u, false, false, false, false, 1u, 0.0f, 400.0f,  1.00f},
-        {"Synthetic Neg 800",   "C-41", "Synthetic Print", 1u, false, false, false, false, 2u, 0.0f, 800.0f,  1.25f},
-        {"Synthetic BW 100",    "B&W",  "Synthetic Print", 2u, false, true,  false, true,  1u, 0.0f, 100.0f,  0.75f},
-        {"Synthetic BW 400",    "B&W",  "Synthetic Print", 2u, false, true,  false, true,  1u, 0.0f, 400.0f,  1.05f},
-        {"Synthetic BW 1600",   "B&W",  "Synthetic Print", 2u, false, true,  false, true,  1u, 0.0f, 1600.0f, 1.35f},
-        {"Synthetic Slide 100", "E-6",  "Synthetic Print", 3u, false, false, true,  true,  1u, 0.0f, 100.0f,  0.80f},
+        {"Synthetic Neg 160",   "Synthetic Neg 160",    "C-41", "Synthetic Print", 0u, true,  false, false, true,  false, 1u, 0.0f, 160.0f,  0.85f, 0.65f, 0.26f},
+        {"Synthetic Neg 400",   "Synthetic Neg 400",    "C-41", "Synthetic Print", 0u, false, false, false, false, false, 1u, 0.0f, 400.0f,  1.00f, 0.65f, 0.26f},
+        {"Synthetic Neg 800",   "800T Halation-Free",   "C-41", "Synthetic Print", 1u, false, false, false, false, true,  2u, 0.0f, 800.0f,  1.25f, 1.35f, 0.22f},
+        {"Synthetic BW 100",    "Synthetic BW 100",     "B&W",  "Synthetic Print", 2u, false, true,  false, true,  false, 1u, 0.0f, 100.0f,  0.75f, 0.50f, 0.00f},
+        {"Synthetic BW 400",    "Synthetic BW 400",     "B&W",  "Synthetic Print", 2u, false, true,  false, true,  false, 1u, 0.0f, 400.0f,  1.05f, 0.50f, 0.00f},
+        {"Synthetic BW 1600",   "Synthetic BW 1600",    "B&W",  "Synthetic Print", 2u, false, true,  false, true,  false, 1u, 0.0f, 1600.0f, 1.35f, 0.50f, 0.00f},
+        {"Synthetic Slide 100", "Synthetic Slide 100",  "E-6",  "Synthetic Print", 3u, false, false, true,  true,  false, 1u, 0.0f, 100.0f,  0.80f, 0.65f, 0.26f},
     };
 
     constexpr uint32_t kLutSize = 9u;
     constexpr uint32_t kUniqueStockLuts = 4u;
-    constexpr uint32_t kLabCount = 6u;
     constexpr uint32_t kPrintCount = 2u;
+    constexpr uint32_t kPackFlagsLinearSrgb = 1u;
 
     const char magic[4] = {'R', 'F', 'L', 'M'};
     writeBytes(out, magic, 4);
-    writePod<uint32_t>(out, 3u);
+    writePod<uint32_t>(out, 4u);
     writePod<uint32_t>(out, static_cast<uint32_t>(sizeof(stocks) / sizeof(stocks[0])));
     writePod<uint32_t>(out, kUniqueStockLuts);
-    writePod<uint32_t>(out, kLabCount);
     writePod<uint32_t>(out, kPrintCount);
     writePod<uint32_t>(out, kLutSize);
-
-    // cctToCineon: gentle analytic monotonic scaling
-    writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
-        orv = 0.08f + 0.84f * r;
-        ogv = 0.08f + 0.84f * g;
-        obv = 0.08f + 0.84f * b;
-    });
-    // colorspaceRec709: analytic sRGB gamma encoding
-    writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
-        orv = srgbEncode(r);
-        ogv = srgbEncode(g);
-        obv = srgbEncode(b);
-    });
+    writePod<uint32_t>(out, kPackFlagsLinearSrgb);
 
     for (const auto& s : stocks) {
         writeFixedString(out, s.name, 48);
+        writeFixedString(out, s.displayName, 48);
         writeFixedString(out, s.system, 32);
         writeFixedString(out, s.defaultPrint, 32);
         writePod<uint32_t>(out, s.lutIndex);
-        writePod<uint32_t>(out, packStockFlags(s.useC2C, s.isBw, s.isReversal, s.isFree, s.sinceMajor));
+        writePod<uint32_t>(out, packStockFlags(s.useC2C, s.isBw, s.isReversal, s.isFree, s.unbackedHal, s.sinceMajor));
         writePod<float>(out, s.baseEv);
         writePod<float>(out, s.nativeIso);
         writePod<float>(out, s.grainFactor);
+        writePod<float>(out, s.halDefaultAmount);
+        writePod<float>(out, s.halDefaultAmber);
     }
 
     // Stock LUT 0: analytic warm negative S-curve
@@ -240,52 +235,7 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
         obv = rc(b);
     });
 
-    // 6 Lab LUTs: vibrance, devibrance, density_add_V2, density_subtract, separation_add, separation_subtract
-    struct LabSpec {
-        const char* name;
-        int kind;
-    };
-    const LabSpec labs[] = {
-        {"vibrance", 0},
-        {"devibrance", 1},
-        {"density_add_V2", 2},
-        {"density_subtract", 3},
-        {"separation_add", 4},
-        {"separation_subtract", 5},
-    };
-    for (const auto& l : labs) {
-        writeFixedString(out, l.name, 32);
-        writeAnalyticLut3D(out, static_cast<int>(kLutSize), [kind = l.kind](float r, float g, float b, float& orv, float& ogv, float& obv) {
-            const float avg = (r + g + b) / 3.0f;
-            if (kind == 0) {
-                orv = avg + (r - avg) * 1.25f;
-                ogv = avg + (g - avg) * 1.25f;
-                obv = avg + (b - avg) * 1.25f;
-            } else if (kind == 1) {
-                orv = avg + (r - avg) * 0.75f;
-                ogv = avg + (g - avg) * 0.75f;
-                obv = avg + (b - avg) * 0.75f;
-            } else if (kind == 2) {
-                orv = std::pow(r, 1.15f);
-                ogv = std::pow(g, 1.15f);
-                obv = std::pow(b, 1.15f);
-            } else if (kind == 3) {
-                orv = std::pow(r, 0.85f);
-                ogv = std::pow(g, 0.85f);
-                obv = std::pow(b, 0.85f);
-            } else if (kind == 4) {
-                orv = r * 1.05f - g * 0.03f;
-                ogv = g * 1.05f - b * 0.03f;
-                obv = b * 1.05f - r * 0.03f;
-            } else {
-                orv = r * 0.94f + avg * 0.06f;
-                ogv = g * 0.94f + avg * 0.06f;
-                obv = b * 0.94f + avg * 0.06f;
-            }
-        });
-    }
-
-    // 2 Print LUTs (neutral per-channel monotonic curves so monochrome remains strictly achromatic)
+    // 2 Print LUTs (linear sRGB output; neutral per-channel monotonic curves so monochrome remains strictly achromatic)
     writeFixedString(out, "Synthetic Print", 32);
     writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
         auto pr = [](float x) { return std::clamp(0.02f + 0.96f * std::pow(x, 0.95f), 0.0f, 1.0f); };
@@ -316,7 +266,7 @@ public:
                ("rawlab-synth-analog-" + std::to_string(stamp) + "-" + std::to_string(id));
         std::filesystem::create_directories(dir_);
         const bool okDiff = detail::writeSyntheticDiffusionCatalog(dir_ / "diffusion_catalog.roptics");
-        const bool okFilm = detail::writeSyntheticFilmPack(dir_ / "film_pack_v3.rfilm");
+        const bool okFilm = detail::writeSyntheticFilmPack(dir_ / "film_pack_v4.rfilm");
         ready_ = okDiff && okFilm;
         if (ready_ && activateImmediately) {
             setDirStatus_ = sony2fuji_analog_set_assets_dir(dir_.string().c_str());

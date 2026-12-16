@@ -250,7 +250,7 @@ def check_engine_constants(path: Path) -> list[str]:
             if req not in entry:
                 errors.append(f"{path.name}: {cid} missing field '{req}'")
         cls = entry.get("classification")
-        if cls not in ("public-standard", "placeholder"):
+        if cls not in ("public-standard", "calibrated", "placeholder"):
             errors.append(f"{path.name}: {cid} classification {cls!r} invalid")
         prov = str(entry.get("provenance", ""))
         if not prov.strip():

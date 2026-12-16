@@ -699,9 +699,10 @@ int32_t runFilmMetalImpl(
         printLut = store->findPrint(resolvedPrint);
         if (!printLut) return RAWLAB_ANALOG_INVALID_ARGUMENT;
     }
-    const Lut3DData* vibLut = p.labVibrance != 0.0f ? store->findLab(p.labVibrance > 0.0f ? "vibrance" : "devibrance") : nullptr;
-    const Lut3DData* denLut = p.labDensity != 0.0f ? store->findLab(p.labDensity > 0.0f ? "density_add_V2" : "density_subtract") : nullptr;
-    const Lut3DData* sepLut = p.labSeparation != 0.0f ? store->findLab(p.labSeparation > 0.0f ? "separation_add" : "separation_subtract") : nullptr;
+    const bool isV4 = store->filmPackVersion >= 4u;
+    const Lut3DData* vibLut = (!isV4 && p.labVibrance != 0.0f) ? store->findLab(p.labVibrance > 0.0f ? "vibrance" : "devibrance") : nullptr;
+    const Lut3DData* denLut = (!isV4 && p.labDensity != 0.0f) ? store->findLab(p.labDensity > 0.0f ? "density_add_V2" : "density_subtract") : nullptr;
+    const Lut3DData* sepLut = (!isV4 && p.labSeparation != 0.0f) ? store->findLab(p.labSeparation > 0.0f ? "separation_add" : "separation_subtract") : nullptr;
 
     @autoreleasepool {
         id<MTLDevice> dev = (__bridge id<MTLDevice>)view->mtl_device;
@@ -714,12 +715,12 @@ int32_t runFilmMetalImpl(
         if (!st.ensureReadyLocked(dev)) return RAWLAB_ANALOG_UNAVAILABLE;
 
         id<MTLTexture> stockTex = st.getOrUploadLut3DLocked(&stockLut);
-        id<MTLTexture> c2cTex = stock->useCctToCineon ? st.getOrUploadLut3DLocked(&store->cctToCineon) : st.dummyTex3D;
+        id<MTLTexture> c2cTex = (!isV4 && stock->useCctToCineon) ? st.getOrUploadLut3DLocked(&store->cctToCineon) : st.dummyTex3D;
         id<MTLTexture> vibTex = vibLut ? st.getOrUploadLut3DLocked(vibLut) : st.dummyTex3D;
         id<MTLTexture> denTex = denLut ? st.getOrUploadLut3DLocked(denLut) : st.dummyTex3D;
         id<MTLTexture> sepTex = sepLut ? st.getOrUploadLut3DLocked(sepLut) : st.dummyTex3D;
         id<MTLTexture> printTex = printLut ? st.getOrUploadLut3DLocked(printLut) : st.dummyTex3D;
-        id<MTLTexture> rec709Tex = printLut ? st.getOrUploadLut3DLocked(&store->colorspaceRec709) : st.dummyTex3D;
+        id<MTLTexture> rec709Tex = (!isV4 && printLut) ? st.getOrUploadLut3DLocked(&store->colorspaceRec709) : st.dummyTex3D;
         if (!stockTex || !c2cTex || !vibTex || !denTex || !sepTex || !printTex || !rec709Tex) {
             return RAWLAB_ANALOG_OUT_OF_MEMORY;
         }
@@ -824,7 +825,7 @@ int32_t runFilmMetalImpl(
         FilmStockGrainParams sg{};
         sg.width = static_cast<uint32_t>(w);
         sg.height = static_cast<uint32_t>(h);
-        sg.useC2C = stock->useCctToCineon ? 1u : 0u;
+        sg.useC2C = (stock->useCctToCineon ? 1u : 0u) | (isV4 ? 2u : 0u);
         sg.runGrain = runGrain ? 1u : 0u;
         sg.isReversal = stock->isReversal ? 1u : 0u;
         sg.isMono = stock->isMonochrome ? 1u : 0u;
@@ -928,10 +929,11 @@ int32_t runFilmMetalImpl(
         fin.hasDen = denLut ? 1u : 0u;
         fin.hasSep = sepLut ? 1u : 0u;
         fin.hasPrint = printLut ? 1u : 0u;
-        fin.displayInput = exec->is_display_input ? 1u : 0u;
-        fin.absVib = std::abs(p.labVibrance);
-        fin.absDen = std::abs(p.labDensity);
-        fin.absSep = std::abs(p.labSeparation);
+        fin.displayInput = (exec->is_display_input ? 1u : 0u) | (isV4 ? 2u : 0u) |
+                           ((isV4 && (store->filmPackFlags & 1u) != 0u) ? 4u : 0u);
+        fin.absVib = isV4 ? p.labVibrance : std::abs(p.labVibrance);
+        fin.absDen = isV4 ? p.labDensity : std::abs(p.labDensity);
+        fin.absSep = isV4 ? p.labSeparation : std::abs(p.labSeparation);
         fin.strength = p.strength;
         {
             id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];

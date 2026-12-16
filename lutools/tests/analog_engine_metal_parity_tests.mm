@@ -154,6 +154,22 @@ int main() {
             static_cast<uint32_t>(scene.width), static_cast<uint32_t>(scene.height), outGpuAfterTrim);
         check(outcome2.succeeded(), "Metal render after trim_memory ok");
         check(computeMae(outGpu, outGpuAfterTrim) < 1e-5, "Metal output after trim_memory is deterministic");
+
+        // Negative Lab ops + useCctToCineon=true analytic parity check (Synthetic Neg 160).
+        sony2fuji::RenderParams negLabP{};
+        negLabP.intent = sony2fuji::RenderIntent::Preview;
+        negLabP.analog.filmPresent = true;
+        negLabP.analog.filmEnabled = true;
+        negLabP.analog.filmJson = R"({"enabled":true,"stock":"Synthetic Neg 160","print_profile":"auto","format":"120","strength":1.0,"exposure_ev":-0.25,"lab":{"vibrance":-0.45,"density":-0.35,"separation":0.45}})";
+        const auto negCpu = runCpu(scene, negLabP);
+        sony2fuji::ImageData negGpu;
+        const auto negOut = sony2fuji::renderPhotoMetalWithOutcome(
+            scene, sony2fuji::ColorSpace::sRGB, negLabP,
+            static_cast<uint32_t>(scene.width), static_cast<uint32_t>(scene.height), negGpu);
+        check(negOut.succeeded(), "Negative Lab + useCctToCineon Metal render succeeded");
+        const double negMae = computeMae(negCpu, negGpu);
+        std::cout << "Negative Lab + useCctToCineon CPU vs Metal MAE = " << negMae << "\n";
+        check(negMae < 0.004, "Negative Lab + useCctToCineon CPU vs Metal MAE < 0.004");
     }
 
     // 3. Export gate on Metal GPU must return GpuFailureKind::LicenseRequired (NO silent CPU fallback!).
