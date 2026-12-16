@@ -628,6 +628,7 @@
 "当前编辑" = "Current Edit";
 "当前通道 %@，修改仅作用于该颜色。" = "Current channel: %@. Changes apply only to this color.";
 "当前配方不可用，无法安全重置外观。" = "The current recipe is unavailable, so its look cannot be reset safely.";
+"当前配方暂时无法导出。" = "The current recipe can’t be exported right now.";
 "径向渐变" = "Radial Gradient";
 "待处理" = "Needs attention";
 "待选择的镜头配置" = "Lens profile selection required";

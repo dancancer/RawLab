@@ -591,6 +591,7 @@
     "当前编辑": "Edición actual",
     "当前通道 {0}，修改仅作用于该颜色。": "Canal actual: {0}. Los cambios solo se aplican a este color.",
     "当前配方不可用，无法安全重置外观。": "La receta actual no está disponible, por lo que su aspecto no se puede restablecer de forma segura.",
+    "当前配方暂时无法导出。": "La receta actual no se puede exportar por ahora.",
     "当前项完成后停止，已完成的输出会保留。": "Detener después de completar el elemento actual; se conservarán las salidas completadas.",
     "当前颜色": "Color actual",
     "当前：ISO {0}（原生）": "Actual: ISO {0} (Nativo)",

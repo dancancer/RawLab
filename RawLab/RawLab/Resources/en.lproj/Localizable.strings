@@ -604,6 +604,7 @@
 "当前编辑" = "Current Edit";
 "当前蒙版画笔点数已达上限。" = "Maximum brush points reached for this mask.";
 "当前配方不可用，无法安全重置外观。" = "The current recipe is unavailable, so its look cannot be reset safely.";
+"当前配方暂时无法导出。" = "The current recipe can’t be exported right now.";
 "径向渐变" = "Radial Gradient";
 "待处理" = "Needs attention";
 "待导入 %@ 个文件" = "%@ files to import";

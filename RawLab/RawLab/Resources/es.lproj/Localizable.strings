@@ -604,6 +604,7 @@
 "当前编辑" = "Edición actual";
 "当前蒙版画笔点数已达上限。" = "Se alcanzó el máximo de puntos de pincel para esta máscara.";
 "当前配方不可用，无法安全重置外观。" = "La receta actual no está disponible, por lo que su aspecto no se puede restablecer de forma segura.";
+"当前配方暂时无法导出。" = "La receta actual no se puede exportar por ahora.";
 "径向渐变" = "Degradado radial";
 "待处理" = "Requiere atención";
 "待导入 %@ 个文件" = "%@ archivos por importar";

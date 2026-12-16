@@ -591,6 +591,7 @@
     "当前编辑": "Current Edit",
     "当前通道 {0}，修改仅作用于该颜色。": "Current channel: {0}. Changes apply only to this color.",
     "当前配方不可用，无法安全重置外观。": "The current recipe is unavailable, so its look cannot be reset safely.",
+    "当前配方暂时无法导出。": "The current recipe can’t be exported right now.",
     "当前项完成后停止，已完成的输出会保留。": "Stop after the current item finishes; completed outputs will be kept.",
     "当前颜色": "Current color",
     "当前：ISO {0}（原生）": "Current: ISO {0} (Native)",

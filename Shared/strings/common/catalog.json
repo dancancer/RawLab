@@ -5095,6 +5095,14 @@
     "ja": "現在のレシピが利用できないため、ルックを安全にリセットできません。",
     "zh-Hans": "当前配方不可用，无法安全重置外观。"
   },
+  "当前配方暂时无法导出。": {
+    "de": "Das aktuelle Rezept kann derzeit nicht exportiert werden.",
+    "en": "The current recipe can’t be exported right now.",
+    "es": "La receta actual no se puede exportar por ahora.",
+    "fr": "La recette actuelle ne peut pas être exportée pour le moment.",
+    "ja": "現在のレシピは今のところ書き出せません。",
+    "zh-Hans": "当前配方暂时无法导出。"
+  },
   "当前：ISO {0}（原生）": {
     "de": "Aktuell: ISO {0} (Nativ)",
     "en": "Current: ISO {0} (Native)",

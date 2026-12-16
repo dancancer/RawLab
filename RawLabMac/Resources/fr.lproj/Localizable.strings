@@ -628,6 +628,7 @@
 "当前编辑" = "Édition actuelle";
 "当前通道 %@，修改仅作用于该颜色。" = "Canal actuel : %@. Les modifications s’appliquent uniquement à cette couleur.";
 "当前配方不可用，无法安全重置外观。" = "La recette actuelle est indisponible ; son rendu ne peut donc pas être réinitialisé en toute sécurité.";
+"当前配方暂时无法导出。" = "La recette actuelle ne peut pas être exportée pour le moment.";
 "径向渐变" = "Dégradé radial";
 "待处理" = "À traiter";
 "待选择的镜头配置" = "Sélection du profil d’objectif requise";
