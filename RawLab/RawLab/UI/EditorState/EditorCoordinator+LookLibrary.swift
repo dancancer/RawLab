@@ -1,0 +1,205 @@
+import Foundation
+import PhotosUI
+import RawLabKit
+import SwiftUI
+
+extension EditorCoordinator {
+    // MARK: - Collection / batch / export / recent / import modal navigation
+
+    func openBatchSelection() {
+        guard closeEditorDraftCleanly() else { return }
+        backend?.appendCurrentBatchSelectionPhoto()
+        showingBatchSelection = true
+    }
+
+    func requestCollectionNavigation(_ action: IOSCollectionNavigation, onEdit: ((String) -> Void)? = nil) {
+        guard !editorBusy else { return }
+        cancelSliderInteraction()
+        pendingCollectionNavigation = action
+        if isEditorDraftChanged {
+            draftExitPresented = true
+            return
+        }
+        if isEditorDraftActive || toolWorkspaceOpen { finishEditorTool() }
+        continueCollectionNavigation(onEdit: onEdit)
+    }
+
+    func continueCollectionNavigation(onEdit: ((String) -> Void)? = nil) {
+        guard let action = pendingCollectionNavigation,
+              backend?.saveCurrentSettings(settings) == true else { return }
+        pendingCollectionNavigation = nil
+        switch action {
+        case .returnToCollection:
+            backend?.returnBatchSelectionToCollection()
+            showingBatchSelection = true
+        case .edit(let id):
+            onEdit?(id)
+        }
+    }
+
+    func continueCollectionNavigationWithoutFetch() {
+        continueCollectionNavigation(onEdit: nil)
+    }
+
+    func resolveCollectionDraft(_ key: String, apply: Bool) -> Bool {
+        guard let backend, backend.sourceIdentity?.key == key, !editorBusy else { return false }
+        if apply {
+            if backend.hasActiveAdjustmentInteraction {
+                guard backend.endAdjustmentInteraction(settings: settings) else { return false }
+                isAdjustingSlider = false
+            }
+            if isEditorDraftChanged && !commitEditorDraft() { return false }
+            if isEditorDraftActive || toolWorkspaceOpen { finishEditorTool() }
+            backend.hasAdjustmentDraft = false
+            return backend.saveCurrentSettings(settings)
+        }
+        cancelSliderInteraction()
+        discardEditorDraft()
+        finishEditorTool()
+        do {
+            let restored = try backend.restoreCommittedSettings()
+            settings = restored
+            backend.updateCoordinatorPreview(settings: restored, includeHistogram: true, quality: .final)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    func showRecentPhotos() {
+        guard !editorBusy, !isEditorDraftActive, backend?.saveCurrentSettings(settings) == true else { return }
+        showingBefore = false
+        showingRecentPhotos = true
+    }
+
+    func finishRecentPhotos(onOpenRecent: (RecentPhoto) -> Void) {
+        if recentImportRequested {
+            recentImportRequested = false
+            requestEditorImport(file: false)
+        } else if let photo = recentPhotoToOpen {
+            recentPhotoToOpen = nil
+            onOpenRecent(photo)
+        }
+    }
+
+    func requestSingleExport(_ format: BatchOutputFormat) {
+        guard closeEditorDraftCleanly() else { return }
+        singleExportFormat = format
+        exportLongEdge = nil
+        exportOutputSharpening = .off
+        showingExportSize = true
+    }
+
+    func requestEditorImport(file: Bool, recent: RecentPhoto? = nil) {
+        guard !editorBusy else { return }
+        recentReselection = recent
+        photoViewing.endTemporaryViewing()
+        pendingFileImport = file
+        pendingPhotoImport = !file
+        if isEditorDraftChanged {
+            draftExitPresented = true
+            return
+        }
+        if isEditorDraftActive { activateEditorTool(.adjustment(.exposure)) }
+        continueEditorImport()
+    }
+
+    func continueEditorImport() {
+        guard pendingFileImport || pendingPhotoImport else { return }
+        guard backend?.saveCurrentSettings(settings) == true else { return }
+        if pendingFileImport { documentImportKind = .photo }
+        if pendingPhotoImport { photoPickerKind = .photo }
+        showingDocumentImporter = pendingFileImport
+        showingPhotoImporter = pendingPhotoImport
+        pendingFileImport = false
+        pendingPhotoImport = false
+    }
+
+    func requestLookImport() {
+        guard !editorBusy, !isEditorDraftActive || currentEditorTool == .film else { return }
+        documentImportKind = .looks
+        showingDocumentImporter = true
+    }
+
+    func loadPhotoSource(from item: PhotosPickerItem) async throws -> PhotoImportSource {
+        try await PhotoImportFile.loadSource { try await photoSourceLoader(item) }
+    }
+
+    func cancelPhotoImport() {
+        finishLegacyAssetEditDecision(nil)
+        recentReselection = nil
+        photoImportRequestID = nil
+        photoImportTask?.cancel()
+        photoImportTask = nil
+        selectedPhotoItem = nil
+        backend?.cancelActiveImageImport()
+        isImporting = false
+    }
+
+    func finishLegacyAssetEditDecision(_ restore: Bool?) {
+        let decision = legacyAssetEditDecision
+        legacyAssetEditDecision = nil
+        showingLegacyAssetEdit = false
+        decision?.resume(returning: restore)
+    }
+
+    func beginLookRename(id: String, name: String) {
+        renamingLook = EditorRenamingLook(id: id, name: name)
+        renamedLUTName = name
+        showingLookRename = true
+    }
+
+    func cancelLookRename() {
+        renamingLook = nil
+        showingLookRename = false
+    }
+
+    func completeLookRename() {
+        if let look = renamingLook {
+            backend?.renameLook(id: look.id, name: renamedLUTName)
+        }
+        renamingLook = nil
+        showingLookRename = false
+    }
+
+    func beginLookDeletion(id: String, name: String) {
+        deletingLook = EditorRenamingLook(id: id, name: name)
+    }
+
+    func cancelLookDeletion() {
+        deletingLook = nil
+    }
+
+    func completeLookDeletion() {
+        if let look = deletingLook {
+            backend?.removeLook(id: look.id)
+        }
+        deletingLook = nil
+    }
+
+    func presentCameraWorkspace() {
+        photoViewing.endTemporaryViewing()
+        preserveEditorDraft()
+        showingCameraWorkspace = true
+    }
+
+    func presentProcessingContext() {
+        showingProcessingContext = true
+    }
+
+    func dismissProcessingContext() {
+        showingProcessingContext = false
+    }
+
+    func presentPrivacy() {
+        showingPrivacy = true
+    }
+
+    func presentAbout() {
+        showingAbout = true
+    }
+
+    func presentUnreadableLooks() {
+        showingUnreadableLooks = true
+    }
+}

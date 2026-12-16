@@ -2485,24 +2485,6 @@
       "symbol": "sony2fuji_analog_copy_catalog_json"
     },
     {
-      "name": "sony2fuji_analog_copy_license_status_json",
-      "return_type": "int32_t",
-      "params": ["char**"],
-      "symbol": "sony2fuji_analog_copy_license_status_json"
-    },
-    {
-      "name": "sony2fuji_analog_activate_license",
-      "return_type": "int32_t",
-      "params": ["const char*", "char**"],
-      "symbol": "sony2fuji_analog_activate_license"
-    },
-    {
-      "name": "sony2fuji_analog_clear_license",
-      "return_type": "int32_t",
-      "params": [],
-      "symbol": "sony2fuji_analog_clear_license"
-    },
-    {
       "name": "sony2fuji_analog_trim_memory",
       "return_type": "void",
       "params": [],

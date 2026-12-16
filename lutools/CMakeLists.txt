@@ -8,7 +8,6 @@ option(BUILD_CLI "Build command line tool" ON)
 option(BUILD_SHARED_LIB "Build shared library for mobile integration" ON)
 option(BUILD_EXAMPLES "Build examples" OFF)
 option(SONY2FUJI_ENABLE_GPU "Enable GPU acceleration" ON)
-set(RAWLAB_ANALOG_DIR "" CACHE PATH "Optional private RawLab Analog engine directory")
 include(CTest)
 include(cmake/ThirdPartyDeps.cmake)
 include(cmake/rawlab_add_test.cmake)
@@ -98,6 +97,7 @@ set(CORE_SOURCES
     src/core/color_converter.cpp
     src/core/photo_color_hwy.cpp
     src/core/raw_processor.cpp
+    src/core/image_encoder.cpp
     src/core/raw_focus_point.cpp
     src/core/x3f_processor.cpp
     src/core/lens_correction.cpp
@@ -146,10 +146,20 @@ set(CORE_SOURCES
     src/core/pinned_source_file.cpp
     src/core/atomic_output_transaction.cpp
     src/core/render_params.cpp
-    src/core/edit_recipe_core.cpp
+    src/core/edit_recipe_json.cpp
+    src/core/edit_recipe_params_convert.cpp
+    src/core/edit_recipe_validate.cpp
     src/core/params_binary_tlv.cpp
+    src/core/edit_store_android_props.cpp
+    src/core/edit_store_sqlite_raii.cpp
+    src/core/edit_store_legacy_canon.cpp
+    src/core/edit_store_strict_json.cpp
     src/core/edit_store_sqlite.cpp
+    src/core/edit_store_gui_bridge.cpp
     src/core/gui_store.cpp
+    src/core/gui_store_validation.cpp
+    src/core/gui_store_macos.cpp
+    src/core/gui_store_windows.cpp
     src/platform/file_lock.cpp
     src/core/image_header_probe.cpp
     src/core/photo_pipeline_stages.cpp
@@ -178,7 +188,9 @@ set(CORE_SOURCES
     src/core/ai_model_package.cpp
     src/core/batch_journal.cpp
     src/core/diagnostics.cpp
-    src/ffi/sony2fuji_c.cpp
+    src/ffi/session_registry.cpp
+    src/ffi/capabilities_ffi.cpp
+    src/ffi/session_render_ffi.cpp
     src/ffi/viewport_pyramid_c.cpp
     src/ffi/sony_ptpip_c.cpp
     src/ffi/sony_ptpip_session_c.cpp
@@ -341,6 +353,9 @@ endif()
 if(TARGET ZLIB::ZLIB)
     list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES ZLIB::ZLIB)
 endif()
+if(APPLE)
+    list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES "-framework Foundation")
+endif()
 if(SONY2FUJI_ENABLE_GPU AND APPLE)
     list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES "-framework Metal" "-framework IOSurface")
 endif()
@@ -348,23 +363,10 @@ if(SONY2FUJI_ENABLE_GPU AND ANDROID)
     list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES EGL GLESv3 log)
 endif()
 
-if(RAWLAB_ANALOG_DIR)
-    if(NOT EXISTS "${RAWLAB_ANALOG_DIR}/CMakeLists.txt")
-        message(FATAL_ERROR "RAWLAB_ANALOG_DIR does not contain CMakeLists.txt: ${RAWLAB_ANALOG_DIR}")
-    endif()
-    set(RAWLAB_LUTOOLS_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
-    set(RAWLAB_LUTOOLS_THIRD_PARTY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
-    add_subdirectory("${RAWLAB_ANALOG_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/rawlab_analog")
-    # 只有 iOS 把引擎静态链接进核心（不能另外加载可执行代码）；其他平台由核心在运行时按文件加载，
-    # 核心不带任何引擎定义或链接项。
-    if(IOS)
-        target_compile_definitions(sony2fuji_core_objects PRIVATE RAWLAB_ANALOG_LINKED=1)
-        list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES rawlab_analog)
-    endif()
-endif()
-if(NOT WIN32)
-    list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES ${CMAKE_DL_LIBS})
-endif()
+find_package(Threads REQUIRED)
+add_subdirectory(src/analog)
+target_compile_definitions(sony2fuji_core_objects PRIVATE RAWLAB_ANALOG_LINKED=1)
+list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES Threads::Threads)
 if(ANDROID)
     # 引擎加载失败的原因写进 logcat。
     list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES log)
@@ -373,7 +375,7 @@ endif()
 target_link_libraries(sony2fuji_core_objects PRIVATE ${SONY2FUJI_CORE_LINK_LIBRARIES})
 
 # 静态核心库（供 CLI、macOS Swift、Android JNI 与测试链接）
-add_library(sony2fuji_core STATIC $<TARGET_OBJECTS:sony2fuji_core_objects>)
+add_library(sony2fuji_core STATIC $<TARGET_OBJECTS:sony2fuji_core_objects> $<TARGET_OBJECTS:rawlab_analog_objects>)
 if(CMAKE_GENERATOR STREQUAL "Xcode")
     # Xcode skips static archives that contain only TARGET_OBJECTS without a compiled source.
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/sony2fuji-core-anchor.cpp" "// Xcode archive anchor.\n")
@@ -383,7 +385,7 @@ target_link_libraries(sony2fuji_core ${SONY2FUJI_CORE_LINK_LIBRARIES})
 
 # 创建共享库 (用于移动端/桌面端集成)
 if(BUILD_SHARED_LIB)
-    add_library(sony2fuji SHARED $<TARGET_OBJECTS:sony2fuji_core_objects>)
+    add_library(sony2fuji SHARED $<TARGET_OBJECTS:sony2fuji_core_objects> $<TARGET_OBJECTS:rawlab_analog_objects>)
     if(CMAKE_GENERATOR STREQUAL "Xcode")
         # Xcode skips linking targets that contain only TARGET_OBJECTS without a compiled source.
         file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/sony2fuji-shared-anchor.cpp" "// Xcode framework anchor.\n")
@@ -2493,47 +2495,8 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
-    # 引擎运行时加载：同一份假引擎源码按模式编成多个可加载模块，每个用例单独一个进程。
-    set(_analog_fake_targets)
-    foreach(_analog_fake_mode IN ITEMS ok bad_abi bad_size no_entry entry_error halo48 no_halo gpu_no_release)
-        string(TOUPPER "${_analog_fake_mode}" _analog_fake_define)
-        add_library(analog_fake_${_analog_fake_mode} MODULE tests/fixtures/analog_fake_provider.c)
-        target_include_directories(analog_fake_${_analog_fake_mode} PRIVATE include)
-        target_compile_definitions(analog_fake_${_analog_fake_mode} PRIVATE RAWLAB_FAKE_MODE_${_analog_fake_define}=1)
-        list(APPEND _analog_fake_targets analog_fake_${_analog_fake_mode})
-    endforeach()
-    rawlab_add_test(
-        NAME analog_loader
-        SOURCES tests/analog_loader_tests.cpp
-        INCLUDES src third_party
-        LIBRARIES sony2fuji_core
-        ARGS --case missing --module $<TARGET_FILE:analog_fake_ok>
-        LABELS core analog ci_macos_arm64 ci_macos_x86_64 ci_windows
-    )
-    add_dependencies(analog_loader_tests ${_analog_fake_targets})
-    foreach(_analog_loader_case IN ITEMS
-            "ok:ok" "bad-abi:bad_abi" "bad-size:bad_size" "no-entry:no_entry" "entry-error:entry_error"
-            "no-halo:no_halo" "gpu-no-release:gpu_no_release"
-            "concurrent:ok" "register-first:ok" "ignores-cwd:ok")
-        string(REPLACE ":" ";" _analog_loader_pair "${_analog_loader_case}")
-        list(GET _analog_loader_pair 0 _analog_loader_name)
-        list(GET _analog_loader_pair 1 _analog_loader_mode)
-        string(REPLACE "-" "_" _analog_loader_test "${_analog_loader_name}")
-        rawlab_add_test(
-            NAME analog_loader_${_analog_loader_test}
-            COMMAND analog_loader_tests --case ${_analog_loader_name}
-                --module $<TARGET_FILE:analog_fake_${_analog_loader_mode}>
-            LABELS core analog ci_macos_arm64 ci_macos_x86_64 ci_windows
-        )
-    endforeach()
-    # 扩展接口的 ROI 预留边、视图 ROI 字段与按设备释放：各自单独一个进程，ROI 用例经加载器换上 HALO48 假引擎。
-    rawlab_add_test(
-        NAME analog_roi_halo
-        COMMAND analog_hook_tests --case roi-halo --module $<TARGET_FILE:analog_fake_halo48>
-        LABELS core analog ci_macos_arm64 ci_macos_x86_64 ci_windows
-    )
-    add_dependencies(analog_hook_tests analog_fake_halo48)
-    foreach(_analog_hook_case IN ITEMS fill-roi release-device)
+    # 扩展接口的 ROI 预留边、视图 ROI 字段与按设备释放：各自单独一个进程。
+    foreach(_analog_hook_case IN ITEMS roi-halo fill-roi release-device)
         string(REPLACE "-" "_" _analog_hook_test "${_analog_hook_case}")
         rawlab_add_test(
             NAME analog_${_analog_hook_test}
@@ -2660,8 +2623,84 @@ if(TARGET rawlab_dualdn_core)
     target_sources(rawlab_dualdn_core PRIVATE src/core/atomic_output_transaction.cpp)
 endif()
 
-if(BUILD_TESTING AND RAWLAB_ANALOG_DIR AND EXISTS "${RAWLAB_ANALOG_DIR}/tests/CMakeLists.txt")
-    include("${RAWLAB_ANALOG_DIR}/tests/CMakeLists.txt")
+if(BUILD_TESTING)
+    rawlab_add_test(
+        NAME analog_engine_builtin
+        SOURCES tests/analog_engine_builtin_tests.cpp
+        INCLUDES src src/analog tests third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core analog ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME analog_engine_export_gate
+        SOURCES tests/analog_engine_export_gate_tests.cpp
+        INCLUDES src src/analog tests third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core analog ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME analog_engine_grain
+        SOURCES tests/analog_engine_grain_tests.cpp
+        INCLUDES src tests
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core analog ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME analog_engine_halo
+        SOURCES tests/analog_engine_halo_tests.cpp
+        INCLUDES src src/analog tests
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core analog ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    if(RAWLAB_GLSLANG AND RAWLAB_SHADER_PYTHON)
+        rawlab_add_test(
+            NAME analog_engine_shader_syntax
+            COMMAND "${RAWLAB_SHADER_PYTHON}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/analog_engine_validate_shaders.py"
+                --lutools-root "${CMAKE_CURRENT_SOURCE_DIR}"
+                --glslang "${RAWLAB_GLSLANG}"
+            LABELS gpu gles_shader analog ci_macos_arm64 ci_macos_x86_64
+        )
+    elseif(RAWLAB_SHADER_PYTHON)
+        rawlab_add_test(
+            NAME analog_engine_shader_syntax
+            COMMAND "${RAWLAB_SHADER_PYTHON}" -c
+                "import sys; print('SKIP analog_engine_shader_syntax: glslangValidator unavailable'); sys.exit(77)"
+            SKIP_RETURN_CODE 77
+            LABELS gpu gles_shader analog ci_macos_arm64 ci_macos_x86_64
+        )
+    endif()
+    if(APPLE AND SONY2FUJI_ENABLE_GPU)
+        rawlab_add_test(
+            NAME analog_engine_metal_parity
+            SOURCES tests/analog_engine_metal_parity_tests.mm
+            INCLUDES src src/analog tests
+            LIBRARIES sony2fuji_core
+            COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+            LABELS gpu analog hw_gpu
+        )
+        rawlab_add_test(
+            NAME analog_engine_metal_roi_parity
+            SOURCES tests/analog_engine_metal_roi_parity_tests.mm
+            INCLUDES src src/analog tests
+            LIBRARIES sony2fuji_core
+            COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+            LABELS gpu analog hw_gpu
+        )
+    elseif(WIN32 AND SONY2FUJI_ENABLE_GPU)
+        rawlab_add_test(
+            NAME analog_engine_d3d11_parity
+            SOURCES tests/analog_engine_d3d11_parity_tests.cpp
+            INCLUDES src src/analog tests
+            LIBRARIES sony2fuji_core
+            COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+            LABELS gpu analog hw_gpu
+        )
+    endif()
 endif()
 
 if(BUILD_TESTING)

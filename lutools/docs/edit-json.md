@@ -692,13 +692,14 @@ object must declare `schema_version` `21` or later.
   requires `enabled`; the remaining parameters and their ranges are defined in
   the schema. An absent object, or `enabled: false`, leaves the stage off;
   recipes reject `null` for either field.
-- **Rendering needs the RawLab Analog extension.** The two stages run as
-  pipeline hooks supplied by an extension registered through
+- **Rendering uses the built-in RawLab Analog engine.** The two stages run as
+  pipeline hooks supplied by `lutools/src/analog` through
   `lutools/include/sony2fuji/ffi/analog_extension.h` (optical diffusion before
-  defringe, film emulsion in place of the base look). Open-source builds
-  register no extension: they skip enabled stages and render normally, while
-  sessions, stores and exported recipes keep both objects unchanged. With an
-  extension registered but not licensed, renders return
+  defringe, film emulsion in place of the base look). When no asset pack directory
+  has been loaded (`sony2fuji_analog_available()` returns `0`), enabled stages are
+  skipped and renders match disabled output pixel-for-pixel while sessions,
+  stores and exported recipes keep both objects unchanged. If a provider blocks an
+  export via `set_max_unlocked_major`, export renders return
   `SONY2FUJI_STATUS_LICENSE_REQUIRED` (`9`).
 - **Parameter channel**: the objects travel only through the JSON channel
   (`sony2fuji_apply_params`). The `RFB1` binary TLV range `0x0900–0x091F`

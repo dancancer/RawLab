@@ -123,6 +123,10 @@ rawlab_ios_processor_export_sources() {
         "$ROOT/Shared/Native/ProcessingMigrationNative.swift"
         "$ROOT/Shared/HSLTargetNative.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor.swift"
+        "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+SessionPool.swift"
+        "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+HDRExport.swift"
+        "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+PreviewOutput.swift"
+        "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+WBAndStats.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Errors/ProcessorError.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+Helpers.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+Lens.swift"
@@ -217,7 +221,7 @@ rawlab_ios_compile_sony_ptpip() {
             return 2
             ;;
     esac
-    for source in core/sony_ptpip ffi/sony_ptpip_c core/sony_ptpip_session ffi/sony_ptpip_session_c core/edit_store_sqlite core/atomic_output_transaction platform/file_lock core/dcp_compiler ffi/dcp_compiler_c; do
+    for source in core/sony_ptpip ffi/sony_ptpip_c core/sony_ptpip_session ffi/sony_ptpip_session_c core/edit_store_android_props core/edit_store_sqlite_raii core/edit_store_legacy_canon core/edit_store_strict_json core/edit_store_sqlite core/edit_store_gui_bridge core/atomic_output_transaction platform/file_lock core/dcp_compiler ffi/dcp_compiler_c; do
         "${compiler_cmd[@]}" -std=c++17 -O2 \
             -isysroot "$sdk" -target "$target" \
             -I "$ROOT/lutools/include" -I "$ROOT/lutools/src" \

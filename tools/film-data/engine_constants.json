@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "constants": [
+    {
+      "id": "acescct_log_transform",
+      "location": "lutools/src/analog/{cpu,gpu}/film_*",
+      "classification": "public-standard",
+      "provenance": "Academy S-2016-001 (ACEScct logarithmic working color space constants: break=0.0078125, slope=10.5402377416545, offset=0.0729055341958355, log2_bias=9.72, log2_scale=1/17.52)",
+      "value": {
+        "linear_break": 0.0078125,
+        "toe_slope": 10.5402377416545,
+        "toe_offset": 0.0729055341958355,
+        "log2_bias": 9.72,
+        "log2_span": 17.52
+      }
+    },
+    {
+      "id": "linear_srgb_to_rec2020",
+      "location": "lutools/src/analog/{cpu,gpu}/film_*",
+      "classification": "public-standard",
+      "provenance": "IEC 61966-2-1 (sRGB D65) to ITU-R BT.2020 (D65) derived 3x3 chromaticity matrix",
+      "value": [
+        [0.6274039, 0.3292830, 0.0433131],
+        [0.0690973, 0.9195404, 0.0113623],
+        [0.0163914, 0.0880133, 0.8955953]
+      ]
+    },
+    {
+      "id": "srgb_transfer_function",
+      "location": "lutools/src/analog/{cpu,gpu}/film_*",
+      "classification": "public-standard",
+      "provenance": "IEC 61966-2-1 sRGB OETF (linear threshold 0.0031308, slope 12.92, gamma 1/2.4, offset 0.055)",
+      "value": {
+        "threshold": 0.0031308,
+        "linear_slope": 12.92,
+        "gamma_reciprocal": 2.4,
+        "alpha_offset": 0.055
+      }
+    },
+    {
+      "id": "luma_weights_rec709",
+      "location": "lutools/src/analog/{analog_engine.h,cpu/*,gpu/*}",
+      "classification": "public-standard",
+      "provenance": "ITU-R BT.709-6 relative luminance coefficients for D65 sRGB/Rec.709 primaries",
+      "value": [0.2126, 0.7152, 0.0722]
+    },
+    {
+      "id": "film_gate_short_edge_mm",
+      "location": "lutools/src/analog/analog_engine.h::gateShortEdgeMm",
+      "classification": "public-standard",
+      "provenance": "Standard motion picture / still-camera aperture short-edge dimensions (35mm 24.0mm full-frame reference; SMPTE/ISO film gauges)",
+      "value": {
+        "8mm": 4.22,
+        "16mm": 7.41,
+        "35mm": 24.0,
+        "120": 41.5,
+        "65mm": 56.0,
+        "4x5": 95.0
+      }
+    },
+    {
+      "id": "format_grain_amp_scale",
+      "location": "lutools/src/analog/analog_engine.h::formatGrainAmpScale",
+      "classification": "placeholder",
+      "provenance": "Placeholder derived from inverse square-root aperture area ratio sqrt(24 / gateMm) clamped to [0.60, 1.85]; TODO(A4): recalibrate from clean primary RMS/PGI data",
+      "value": "clamp(sqrt(24.0 / max(gateMm, 3.0)), 0.60, 1.85)"
+    },
+    {
+      "id": "diffusion_clip_start",
+      "location": "lutools/src/analog/analog_engine.h::ParsedDiffusionParams",
+      "classification": "placeholder",
+      "provenance": "Neutral default unit threshold 1.0f; TODO(A5): recalibrate from clean primary data",
+      "value": 1.0
+    },
+    {
+      "id": "diffusion_sigma_factor",
+      "location": "lutools/src/analog/analog_engine.h::diffusionSigmaFactor",
+      "classification": "placeholder",
+      "provenance": "Linear focal/resolution scaling relative to 512px long edge at 50mm; TODO(A5): recalibrate from clean primary data",
+      "value": "(frameLongEdgePx / 512.0) * (clamp(focalMm, 12.0, 300.0) / 50.0)"
+    },
+    {
+      "id": "diffusion_scatter_knees",
+      "location": "lutools/src/analog/{cpu/diffusion_cpu.cpp,gpu/*analog*}",
+      "classification": "placeholder",
+      "provenance": "Neutral smoothstep soft-knee thresholds [0.80, 0.70, 1.00] for scatter source boost; TODO(A5): recalibrate from clean primary data",
+      "value": {
+        "luma_gain": 0.80,
+        "smoothstep_start": 0.70,
+        "smoothstep_span": 1.00
+      }
+    },
+    {
+      "id": "halation_psf_neutral_placeholders",
+      "location": "lutools/src/analog/analog_engine.h::{kHalationRedSigmas,kHalationRedWeights,kHalationGreenSigmaMul}",
+      "classification": "placeholder",
+      "provenance": "Neutral geometric multi-scale PSF weights/sigmas in 1080p 35mm reference pixels; TODO(A2): recalibrate from clean primary data",
+      "value": {
+        "red_sigmas_px": [2.0, 6.0, 16.0],
+        "red_weights": [0.50, 0.35, 0.15],
+        "green_sigma_mul": 1.5
+      }
+    },
+    {
+      "id": "grain_neutral_iso_ref",
+      "location": "lutools/src/analog/{cpu/film_cpu.cpp,gpu/*analog*}",
+      "classification": "placeholder",
+      "provenance": "Neutral fourth-root ISO scaling centered at ISO 400 (1200 grains/short-edge on 35mm, kRefDensityAmp=0.01); TODO(A4): recalibrate from clean primary RMS/PGI data",
+      "value": {
+        "ref_iso": 400.0,
+        "iso_exponent": 0.25,
+        "grains_per_35mm_short": 1200.0,
+        "ref_density_amp": 0.01
+      }
+    }
+  ]
+}

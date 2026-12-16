@@ -19,8 +19,8 @@ struct AnalogRegistry {
     bool registered = false;
     bool engineResolved = false;
     rawlab_analog_v1 provider{};
-    // 只属于加载来的引擎；外部注册的提供者没有对应的设置函数。
-    rawlab_analog_set_assets_dir_fn setAssetsDir = nullptr;
+    // 只属于内置静态链接引擎；外部注册的提供者没有对应的设置函数。
+    sony2fuji::AnalogSetAssetsDirFn setAssetsDir = nullptr;
 };
 
 AnalogRegistry& registry() {
@@ -45,7 +45,7 @@ void ensureEngineResolvedLocked(AnalogRegistry& r) {
         r.provider = load.provider;
         r.setAssetsDir = load.setAssetsDir;
         r.registered = true;
-    } else if (!load.libraryMissing) {
+    } else if (!load.engineMissing) {
         logEngineLoadFailure(load.reason);
     }
 }
@@ -115,7 +115,7 @@ extern "C" void sony2fuji_unregister_analog_extension(void) {
 
 extern "C" int32_t sony2fuji_analog_available(uint32_t* out_capabilities) {
     rawlab_analog_v1 p{};
-    if (!copyActiveProvider(p)) {
+    if (!copyActiveProvider(p) || (p.query_ready && p.query_ready(p.context) != 1)) {
         if (out_capabilities) *out_capabilities = RAWLAB_ANALOG_CAP_NONE;
         return 0;
     }
@@ -124,7 +124,7 @@ extern "C" int32_t sony2fuji_analog_available(uint32_t* out_capabilities) {
 }
 
 extern "C" int32_t sony2fuji_analog_set_assets_dir(const char* dir) {
-    rawlab_analog_set_assets_dir_fn setAssetsDir = nullptr;
+    sony2fuji::AnalogSetAssetsDirFn setAssetsDir = nullptr;
     {
         auto& r = registry();
         std::lock_guard<std::recursive_mutex> lock(r.mutex);
@@ -150,42 +150,6 @@ extern "C" int32_t sony2fuji_analog_copy_catalog_json(char** out_json) {
     }
     *out_json = duplicateProviderString(p, raw);
     return *out_json ? RAWLAB_ANALOG_OK : RAWLAB_ANALOG_OUT_OF_MEMORY;
-}
-
-extern "C" int32_t sony2fuji_analog_copy_license_status_json(char** out_json) {
-    if (!out_json) return RAWLAB_ANALOG_INVALID_ARGUMENT;
-    *out_json = nullptr;
-    rawlab_analog_v1 p{};
-    if (!copyActiveProvider(p) || !p.get_license_status_json) return RAWLAB_ANALOG_UNAVAILABLE;
-    char* raw = nullptr;
-    const int32_t rc = p.get_license_status_json(p.context, &raw);
-    if (rc != RAWLAB_ANALOG_OK) {
-        if (raw && p.free_string) p.free_string(raw);
-        return rc;
-    }
-    *out_json = duplicateProviderString(p, raw);
-    return *out_json ? RAWLAB_ANALOG_OK : RAWLAB_ANALOG_OUT_OF_MEMORY;
-}
-
-extern "C" int32_t sony2fuji_analog_activate_license(const char* token, char** out_status_json) {
-    if (out_status_json) *out_status_json = nullptr;
-    if (!token || !*token) return RAWLAB_ANALOG_INVALID_ARGUMENT;
-    rawlab_analog_v1 p{};
-    if (!copyActiveProvider(p) || !p.activate_license_token) return RAWLAB_ANALOG_UNAVAILABLE;
-    char* raw = nullptr;
-    const int32_t rc = p.activate_license_token(p.context, token, out_status_json ? &raw : nullptr);
-    if (out_status_json && raw) {
-        *out_status_json = duplicateProviderString(p, raw);
-    } else if (raw && p.free_string) {
-        p.free_string(raw);
-    }
-    return rc;
-}
-
-extern "C" int32_t sony2fuji_analog_clear_license(void) {
-    rawlab_analog_v1 p{};
-    if (!copyActiveProvider(p) || !p.clear_license_token) return RAWLAB_ANALOG_UNAVAILABLE;
-    return p.clear_license_token(p.context);
 }
 
 extern "C" void sony2fuji_analog_trim_memory(void) {

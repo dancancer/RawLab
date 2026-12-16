@@ -180,7 +180,7 @@ class NativeProcessor(
     }
 
     private fun awaitAnalogReadyIfNeeded() {
-        if (AnalogBridge.isAvailable()) AnalogBridge.awaitReady()
+        AnalogBridge.awaitReady()
     }
 
     private fun resolveInputProfile(

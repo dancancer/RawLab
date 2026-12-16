@@ -26,6 +26,47 @@ internal object NativeAnalogBridge {
     @JvmStatic external fun nativeTrimMemory()
 }
 
+internal interface AnalogNativeOps {
+    fun isLibraryLoaded(): Boolean
+    fun available(): Boolean
+    fun setAssetsDir(path: String)
+    fun copyCatalogJson(): String?
+    fun trimMemory()
+}
+
+private object DefaultAnalogNativeOps : AnalogNativeOps {
+    override fun isLibraryLoaded(): Boolean = NativeAnalogBridge.isLibraryLoaded()
+    override fun available(): Boolean = try {
+        NativeAnalogBridge.nativeAvailable()
+    } catch (_: UnsatisfiedLinkError) {
+        false
+    }
+
+    override fun setAssetsDir(path: String) {
+        try {
+            NativeAnalogBridge.nativeSetAssetsDir(path)
+        } catch (_: UnsatisfiedLinkError) {}
+    }
+
+    override fun copyCatalogJson(): String? = try {
+        NativeAnalogBridge.nativeCopyCatalogJson()
+    } catch (_: UnsatisfiedLinkError) {
+        null
+    }
+
+    override fun trimMemory() {
+        try {
+            NativeAnalogBridge.nativeTrimMemory()
+        } catch (_: UnsatisfiedLinkError) {}
+    }
+}
+
+internal sealed interface AnalogAssetExtractResult {
+    data class Ready(val dir: File) : AnalogAssetExtractResult
+    object Missing : AnalogAssetExtractResult
+    object Failed : AnalogAssetExtractResult
+}
+
 object AnalogBridge {
     private const val PACK_STAMP_NAME = ".pack-stamp"
     private val ASSET_FILES = listOf("diffusion_catalog.roptics", "film_pack_v3.rfilm")
@@ -36,6 +77,8 @@ object AnalogBridge {
         Thread(r, "rawlab-analog-init").apply { isDaemon = true }
     }
 
+    @Volatile internal var nativeOps: AnalogNativeOps = DefaultAnalogNativeOps
+    @Volatile internal var assetExtractor: (Context) -> AnalogAssetExtractResult = ::extractBundledAssets
     @Volatile private var appContext: Context? = null
     @Volatile private var initializedOnce = false
     private var cachedCatalog: AnalogCatalog? = null
@@ -44,7 +87,7 @@ object AnalogBridge {
     val catalogFlow: StateFlow<AnalogCatalog?> = mutableCatalogFlow.asStateFlow()
 
     fun initializeAsync(context: Context) {
-        appContext = context.applicationContext
+        appContext = context.applicationContext ?: context
         startupExecutor.execute { ensureInitializedLocked() }
     }
 
@@ -61,54 +104,71 @@ object AnalogBridge {
 
     internal fun isInitializedForTest(): Boolean = initializedOnce
 
+    internal fun resetForTest(
+        context: Context? = null,
+        ops: AnalogNativeOps = DefaultAnalogNativeOps,
+        extractor: (Context) -> AnalogAssetExtractResult = ::extractBundledAssets,
+    ) {
+        synchronized(lock) {
+            synchronized(catalogLock) {
+                cachedCatalog = null
+            }
+            mutableCatalogFlow.value = null
+            initializedOnce = false
+            appContext = context
+            nativeOps = ops
+            assetExtractor = extractor
+        }
+    }
+
     private fun ensureInitializedLocked() {
         if (initializedOnce) return
         synchronized(lock) {
             if (initializedOnce) return
             val ctx = appContext ?: return
-            if (!NativeAnalogBridge.isLibraryLoaded()) {
-                initializedOnce = true
-                return
-            }
-            val available = try { NativeAnalogBridge.nativeAvailable() } catch (_: UnsatisfiedLinkError) { false }
-            if (!available) {
+            if (!nativeOps.isLibraryLoaded()) {
                 initializedOnce = true
                 return
             }
 
-            extractBundledAssets(ctx)?.let { dir ->
-                try { NativeAnalogBridge.nativeSetAssetsDir(dir.absolutePath) } catch (_: UnsatisfiedLinkError) {}
+            when (val extracted = assetExtractor(ctx)) {
+                is AnalogAssetExtractResult.Failed -> return
+                is AnalogAssetExtractResult.Missing -> {
+                    initializedOnce = true
+                    return
+                }
+                is AnalogAssetExtractResult.Ready -> {
+                    nativeOps.setAssetsDir(extracted.dir.absolutePath)
+                }
             }
-            loadCatalogLocked()?.let { mutableCatalogFlow.value = it }
+
+            if (nativeOps.available()) {
+                loadCatalogLocked()?.let { mutableCatalogFlow.value = it }
+            }
             initializedOnce = true
         }
     }
 
     private fun loadCatalogLocked(): AnalogCatalog? = synchronized(catalogLock) {
         cachedCatalog?.let { return it }
-        val json = try { NativeAnalogBridge.nativeCopyCatalogJson() } catch (_: UnsatisfiedLinkError) { null }
-            ?: return null
+        val json = nativeOps.copyCatalogJson() ?: return null
         parseCatalog(json)?.also { cachedCatalog = it }
     }
 
     fun isAvailable(): Boolean {
-        if (!NativeAnalogBridge.isLibraryLoaded()) return false
-        return try {
-            NativeAnalogBridge.nativeAvailable()
-        } catch (_: UnsatisfiedLinkError) {
-            false
-        }
+        if (!nativeOps.isLibraryLoaded()) return false
+        return nativeOps.available()
     }
 
     fun catalog(): AnalogCatalog? {
-        if (!isAvailable()) return null
         ensureInitializedLocked()
+        if (!isAvailable()) return null
         return loadCatalogLocked()?.also { mutableCatalogFlow.value = it }
     }
 
     fun trimMemory() {
         if (!isAvailable()) return
-        try { NativeAnalogBridge.nativeTrimMemory() } catch (_: UnsatisfiedLinkError) {}
+        nativeOps.trimMemory()
     }
 
     private fun assetUncompressedLength(context: Context, name: String): Long = try {
@@ -135,10 +195,10 @@ object AnalogBridge {
         return "$pkgPart|$sizePart"
     }
 
-    private fun extractBundledAssets(context: Context): File? {
+    private fun extractBundledAssets(context: Context): AnalogAssetExtractResult {
         return try {
-            val bundled = context.assets.list("AnalogAssets")?.toSet() ?: return null
-            if (!ASSET_FILES.all { it in bundled }) return null
+            val bundled = context.assets.list("AnalogAssets")?.toSet() ?: return AnalogAssetExtractResult.Missing
+            if (!ASSET_FILES.all { it in bundled }) return AnalogAssetExtractResult.Missing
             val targetDir = File(context.filesDir, "AnalogAssets").apply { mkdirs() }
             val assetSizes = ASSET_FILES.associateWith { name -> assetUncompressedLength(context, name) }
             val expectedStamp = buildApkAssetStamp(context, assetSizes)
@@ -154,7 +214,7 @@ object AnalogBridge {
                 dst.isFile && dst.length() > 0L && (expectedSize <= 0L || dst.length() == expectedSize)
             }
             if (allFilesValid) {
-                return targetDir
+                return AnalogAssetExtractResult.Ready(targetDir)
             }
             for (name in ASSET_FILES) {
                 val dst = File(targetDir, name)
@@ -173,9 +233,9 @@ object AnalogBridge {
                 stampTmp.copyTo(stampFile, overwrite = true)
                 stampTmp.delete()
             }
-            targetDir
+            AnalogAssetExtractResult.Ready(targetDir)
         } catch (_: Exception) {
-            null
+            AnalogAssetExtractResult.Failed
         }
     }
 

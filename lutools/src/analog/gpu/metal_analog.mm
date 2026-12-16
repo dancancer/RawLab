@@ -1,0 +1,985 @@
+#include "analog_engine.h"
+#include "export_gate.h"
+
+#if defined(__APPLE__) && defined(RAWLAB_ANALOG_ENABLE_METAL)
+
+#include "gpu/metal_analog_shaders.h"
+
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <TargetConditionals.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <mutex>
+#include <unordered_map>
+#include <vector>
+
+namespace rawlab::analog {
+namespace {
+
+inline float smoothstepHost(float e0, float e1, float x) noexcept {
+    const float t = std::clamp((x - e0) / std::max(e1 - e0, 1e-6f), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+struct ScatterParams {
+    uint32_t width;
+    uint32_t height;
+    uint32_t recoveryEnabled;
+    int32_t recoveryRing;
+    float recoverySat;
+    float clipStart;
+    float boostStops;
+    float boostGain;
+};
+
+struct DownsampleParams {
+    int32_t srcWidth;
+    int32_t srcHeight;
+    int32_t dstWidth;
+    int32_t dstHeight;
+    uint32_t edgeMode;
+};
+
+struct BlurParams {
+    int32_t width;
+    int32_t height;
+    int32_t radius;
+    uint32_t edgeMode;
+    float mirrorGain;
+    float weights[65];
+};
+
+struct DiffCompositeParams {
+    uint32_t width;
+    uint32_t height;
+    uint32_t scaleCount;
+    uint32_t sameSizeMask;
+    float directR;
+    float directG;
+    float directB;
+    float w0R; float w0G; float w0B;
+    float w1R; float w1G; float w1B;
+    float w2R; float w2G; float w2B;
+    float w3R; float w3G; float w3B;
+};
+
+struct FilmPrepParams {
+    uint32_t width;
+    uint32_t height;
+    uint32_t halEnabled;
+    float userExpScale;
+    float halThreshold;
+    float halKnee;
+};
+
+struct HalationCompositeParams {
+    uint32_t width;
+    uint32_t height;
+    float amount;
+    float wR0; float wR1; float wR2;
+    float wG0; float wG1; float wG2;
+};
+
+struct FilmStockGrainParams {
+    uint32_t width;
+    uint32_t height;
+    uint32_t useC2C;
+    uint32_t runGrain;
+    uint32_t isReversal;
+    uint32_t isMono;
+    uint32_t grainSeed;
+    uint32_t clumpSeed;
+    float stockExpScale;
+    float normScaleX;
+    float normScaleY;
+    float grainsPerShort;
+    float fineNyquist;
+    float clumpNyquist;
+    float subPixelClumpBoost;
+    float ampBase;
+    float baseClump;
+    float baseChroma;
+    float exposureCoupling;
+    float chMulR;
+    float chMulG;
+    float chMulB;
+    // Full-frame grain coordinates (ViewFrame): u = (roiOriginX + (x + 0.5) * roiStepX) / roiDenomX, same for v.
+    float roiOriginX;
+    float roiStepX;
+    float roiDenomX;
+    float roiOriginY;
+    float roiStepY;
+    float roiDenomY;
+};
+
+struct AcutanceDiffParams {
+    uint32_t width;
+    uint32_t height;
+    float amount;
+    float ringing;
+};
+
+struct FilmFinishParams {
+    uint32_t width;
+    uint32_t height;
+    uint32_t hasVib;
+    uint32_t hasDen;
+    uint32_t hasSep;
+    uint32_t hasPrint;
+    uint32_t displayInput;
+    float absVib;
+    float absDen;
+    float absSep;
+    float strength;
+};
+
+struct MetalAnalogState {
+    std::mutex mutex;
+    uint64_t deviceRegistryId = 0;
+    id<MTLDevice> device = nil;
+    id<MTLComputePipelineState> scatterPipe = nil;
+    id<MTLComputePipelineState> downsampleHPipe = nil;
+    id<MTLComputePipelineState> downsampleVPipe = nil;
+    id<MTLComputePipelineState> blurHPipe = nil;
+    id<MTLComputePipelineState> blurVPipe = nil;
+    id<MTLComputePipelineState> diffCompPipe = nil;
+    id<MTLComputePipelineState> filmPrepPipe = nil;
+    id<MTLComputePipelineState> halCompPipe = nil;
+    id<MTLComputePipelineState> stockGrainPipe = nil;
+    id<MTLComputePipelineState> acutanceSubPipe = nil;
+    id<MTLComputePipelineState> acutanceApplyPipe = nil;
+    id<MTLComputePipelineState> filmFinishPipe = nil;
+    id<MTLTexture> dummyTex2D = nil;
+    id<MTLTexture> dummyTex3D = nil;
+    std::unordered_map<const Lut3DData*, id<MTLTexture>> lutCache;
+
+    void clearCachesLocked() {
+        lutCache.clear();
+    }
+
+    void resetAllLocked() {
+        clearCachesLocked();
+        device = nil;
+        deviceRegistryId = 0;
+        scatterPipe = nil;
+        downsampleHPipe = nil;
+        downsampleVPipe = nil;
+        blurHPipe = nil;
+        blurVPipe = nil;
+        diffCompPipe = nil;
+        filmPrepPipe = nil;
+        halCompPipe = nil;
+        stockGrainPipe = nil;
+        acutanceSubPipe = nil;
+        acutanceApplyPipe = nil;
+        filmFinishPipe = nil;
+        dummyTex2D = nil;
+        dummyTex3D = nil;
+    }
+
+    bool ensureReadyLocked(id<MTLDevice> dev) {
+        if (!dev) return false;
+        const uint64_t regId = dev.registryID;
+        if (device == dev && deviceRegistryId == regId && filmFinishPipe != nil) {
+            return true;
+        }
+        resetAllLocked();
+
+        NSError* error = nil;
+        NSString* src = [NSString stringWithUTF8String:kMetalAnalogShaderSource];
+        MTLCompileOptions* opts = [[MTLCompileOptions alloc] init];
+        id<MTLLibrary> lib = [dev newLibraryWithSource:src options:opts error:&error];
+        if (!lib) {
+            return false;
+        }
+        auto makePipe = [&](NSString* name) -> id<MTLComputePipelineState> {
+            id<MTLFunction> fn = [lib newFunctionWithName:name];
+            if (!fn) return nil;
+            NSError* pipeErr = nil;
+            return [dev newComputePipelineStateWithFunction:fn error:&pipeErr];
+        };
+
+        scatterPipe = makePipe(@"analogDiffusionScatterSource");
+        downsampleHPipe = makePipe(@"analogDownsampleH");
+        downsampleVPipe = makePipe(@"analogDownsampleV");
+        blurHPipe = makePipe(@"analogBlurH");
+        blurVPipe = makePipe(@"analogBlurV");
+        diffCompPipe = makePipe(@"analogDiffusionComposite");
+        filmPrepPipe = makePipe(@"analogFilmPrepLinear");
+        halCompPipe = makePipe(@"analogFilmHalationComposite");
+        stockGrainPipe = makePipe(@"analogFilmStockAndGrain");
+        acutanceSubPipe = makePipe(@"analogAcutanceSubtract");
+        acutanceApplyPipe = makePipe(@"analogAcutanceApply");
+        filmFinishPipe = makePipe(@"analogFilmLabPrintFinish");
+
+        if (!scatterPipe || !downsampleHPipe || !downsampleVPipe || !blurHPipe || !blurVPipe ||
+            !diffCompPipe || !filmPrepPipe || !halCompPipe || !stockGrainPipe ||
+            !acutanceSubPipe || !acutanceApplyPipe || !filmFinishPipe) {
+            resetAllLocked();
+            return false;
+        }
+
+        MTLTextureDescriptor* d2 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                                                                      width:1 height:1 mipmapped:NO];
+        d2.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        d2.storageMode = MTLStorageModePrivate;
+        dummyTex2D = [dev newTextureWithDescriptor:d2];
+
+        MTLTextureDescriptor* d3 = [[MTLTextureDescriptor alloc] init];
+        d3.textureType = MTLTextureType3D;
+        d3.pixelFormat = MTLPixelFormatRGBA16Float;
+        d3.width = 1;
+        d3.height = 1;
+        d3.depth = 1;
+        d3.usage = MTLTextureUsageShaderRead;
+        d3.storageMode = MTLStorageModeShared;
+        dummyTex3D = [dev newTextureWithDescriptor:d3];
+        if (!dummyTex2D || !dummyTex3D) {
+            resetAllLocked();
+            return false;
+        }
+        const uint16_t zeroHalf4[4] = {0, 0, 0, 0x3C00};
+        [dummyTex3D replaceRegion:MTLRegionMake3D(0, 0, 0, 1, 1, 1)
+                      mipmapLevel:0 slice:0 withBytes:zeroHalf4 bytesPerRow:8 bytesPerImage:8];
+
+        device = dev;
+        deviceRegistryId = regId;
+        return true;
+    }
+
+    id<MTLTexture> getOrUploadLut3DLocked(const Lut3DData* lut) {
+        if (!lut || lut->size <= 0) return dummyTex3D;
+        auto it = lutCache.find(lut);
+        if (it != lutCache.end()) return it->second;
+
+        const int n = lut->size;
+        MTLTextureDescriptor* desc = [[MTLTextureDescriptor alloc] init];
+        desc.textureType = MTLTextureType3D;
+        desc.pixelFormat = MTLPixelFormatRGBA16Float;
+        desc.width = static_cast<NSUInteger>(n);
+        desc.height = static_cast<NSUInteger>(n);
+        desc.depth = static_cast<NSUInteger>(n);
+        desc.usage = MTLTextureUsageShaderRead;
+        desc.storageMode = MTLStorageModeShared;
+        id<MTLTexture> tex = [device newTextureWithDescriptor:desc];
+        if (!tex) return nil;
+
+        const size_t voxCount = static_cast<size_t>(n) * n * n;
+        std::vector<uint16_t> rgba16(voxCount * 4u);
+        for (size_t i = 0; i < voxCount; ++i) {
+            rgba16[i * 4 + 0] = floatToHalf(lut->rgb[i * 3 + 0]);
+            rgba16[i * 4 + 1] = floatToHalf(lut->rgb[i * 3 + 1]);
+            rgba16[i * 4 + 2] = floatToHalf(lut->rgb[i * 3 + 2]);
+            rgba16[i * 4 + 3] = 0x3C00u; // 1.0 in fp16
+        }
+        const NSUInteger bytesPerRow = static_cast<NSUInteger>(n) * 4u * sizeof(uint16_t);
+        const NSUInteger bytesPerImage = bytesPerRow * static_cast<NSUInteger>(n);
+        [tex replaceRegion:MTLRegionMake3D(0, 0, 0, n, n, n)
+               mipmapLevel:0 slice:0 withBytes:rgba16.data()
+               bytesPerRow:bytesPerRow bytesPerImage:bytesPerImage];
+        lutCache[lut] = tex;
+        return tex;
+    }
+};
+
+MetalAnalogState& metalState() {
+    static auto* s = new MetalAnalogState();
+    return *s;
+}
+
+int maxMetalTex2DDim(id<MTLDevice> dev) noexcept {
+#if TARGET_OS_OSX
+    (void)dev;
+    return 16384;
+#else
+    if (!dev) return 16384;
+    if (@available(iOS 13.0, *)) {
+        return [dev supportsFamily:MTLGPUFamilyApple3] ? 16384 : 8192;
+    }
+    return 16384;
+#endif
+}
+
+id<MTLTexture> makePrivateTex2D(id<MTLDevice> dev, int w, int h) {
+    const int maxDim = maxMetalTex2DDim(dev);
+    if (!dev || w <= 0 || h <= 0 || w > maxDim || h > maxDim) return nil;
+    MTLTextureDescriptor* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                                                                    width:static_cast<NSUInteger>(w)
+                                                                                   height:static_cast<NSUInteger>(h)
+                                                                                mipmapped:NO];
+    desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    desc.storageMode = MTLStorageModePrivate;
+    return [dev newTextureWithDescriptor:desc];
+}
+
+void dispatch2D(id<MTLComputeCommandEncoder> enc, id<MTLComputePipelineState> pipe, int w, int h) {
+    const NSUInteger tw = std::min<NSUInteger>(16u, pipe.threadExecutionWidth);
+    const NSUInteger th = std::max<NSUInteger>(1u, std::min<NSUInteger>(16u, pipe.maxTotalThreadsPerThreadgroup / tw));
+    const MTLSize tg = MTLSizeMake(tw, th, 1);
+    const MTLSize grid = MTLSizeMake((static_cast<NSUInteger>(w) + tw - 1u) / tw,
+                                     (static_cast<NSUInteger>(h) + th - 1u) / th, 1);
+    [enc dispatchThreadgroups:grid threadsPerThreadgroup:tg];
+}
+
+BlurParams makeBlurParams(int w, int h, float sigma, EdgeMode edge, float edgeGain) {
+    BlurParams bp{};
+    bp.width = w;
+    bp.height = h;
+    bp.edgeMode = static_cast<uint32_t>(edge);
+    bp.mirrorGain = (edge == EdgeMode::Mirrored) ? std::max(0.0f, edgeGain) : 1.0f;
+    if (sigma < 0.2f) {
+        bp.radius = 0;
+        bp.weights[0] = 1.0f;
+        return bp;
+    }
+    const int rad = std::clamp(static_cast<int>(std::ceil(3.0f * sigma)), 1, 64);
+    bp.radius = rad;
+    const float inv2s2 = 0.5f / (sigma * sigma);
+    double sum = 1.0;
+    bp.weights[0] = 1.0f;
+    for (int d = 1; d <= rad; ++d) {
+        const float k = std::exp(-static_cast<float>(d * d) * inv2s2);
+        bp.weights[d] = k;
+        sum += 2.0 * k;
+    }
+    const float invSum = 1.0f / static_cast<float>(std::max(sum, 1e-8));
+    for (int d = 0; d <= rad; ++d) bp.weights[d] *= invSum;
+    return bp;
+}
+
+bool encodeDownsampleMipChain(
+    id<MTLCommandBuffer> cmd,
+    id<MTLDevice> dev,
+    MetalAnalogState& st,
+    id<MTLTexture> baseTex,
+    int maxLevels,
+    EdgeMode edge,
+    std::vector<id<MTLTexture>>& outMips
+) {
+    outMips.clear();
+    outMips.push_back(baseTex);
+    for (int level = 1; level < maxLevels; ++level) {
+        id<MTLTexture> prev = outMips.back();
+        const int sw = static_cast<int>(prev.width);
+        const int sh = static_cast<int>(prev.height);
+        if (sw <= 2 && sh <= 2) break;
+        const int dw = std::max(1, (sw + 1) / 2);
+        const int dh = std::max(1, (sh + 1) / 2);
+
+        id<MTLTexture> tmp = makePrivateTex2D(dev, dw, sh);
+        id<MTLTexture> dst = makePrivateTex2D(dev, dw, dh);
+        if (!tmp || !dst) return false;
+
+        DownsampleParams dp{sw, sh, dw, dh, static_cast<uint32_t>(edge)};
+        id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+        if (!enc) return false;
+        [enc setComputePipelineState:st.downsampleHPipe];
+        [enc setBytes:&dp length:sizeof(dp) atIndex:0];
+        [enc setTexture:prev atIndex:0];
+        [enc setTexture:tmp atIndex:1];
+        dispatch2D(enc, st.downsampleHPipe, dw, sh);
+
+        [enc setComputePipelineState:st.downsampleVPipe];
+        [enc setBytes:&dp length:sizeof(dp) atIndex:0];
+        [enc setTexture:tmp atIndex:0];
+        [enc setTexture:dst atIndex:1];
+        dispatch2D(enc, st.downsampleVPipe, dw, dh);
+        [enc endEncoding];
+
+        outMips.push_back(dst);
+    }
+    return true;
+}
+
+id<MTLTexture> encodeSeparableBlur(
+    id<MTLCommandBuffer> cmd,
+    id<MTLDevice> dev,
+    MetalAnalogState& st,
+    id<MTLTexture> srcTex,
+    float sigma,
+    EdgeMode edge,
+    float edgeGain = 1.0f
+) {
+    const int w = static_cast<int>(srcTex.width);
+    const int h = static_cast<int>(srcTex.height);
+    if (sigma < 0.2f) return srcTex;
+    id<MTLTexture> tmp = makePrivateTex2D(dev, w, h);
+    id<MTLTexture> dst = makePrivateTex2D(dev, w, h);
+    if (!tmp || !dst) return nil;
+
+    BlurParams bp = makeBlurParams(w, h, sigma, edge, edgeGain);
+    id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+    if (!enc) return nil;
+    [enc setComputePipelineState:st.blurHPipe];
+    [enc setBytes:&bp length:sizeof(bp) atIndex:0];
+    [enc setTexture:srcTex atIndex:0];
+    [enc setTexture:tmp atIndex:1];
+    dispatch2D(enc, st.blurHPipe, w, h);
+
+    [enc setComputePipelineState:st.blurVPipe];
+    [enc setBytes:&bp length:sizeof(bp) atIndex:0];
+    [enc setTexture:tmp atIndex:0];
+    [enc setTexture:dst atIndex:1];
+    dispatch2D(enc, st.blurVPipe, w, h);
+    [enc endEncoding];
+    return dst;
+}
+
+} // namespace
+
+int32_t runDiffusionMetalImpl(
+    const rawlab_analog_metal_view_v1* view,
+    const rawlab_analog_diffusion_exec_v1* exec
+) {
+    if (!view || view->struct_size != sizeof(rawlab_analog_metal_view_v1) ||
+        !view->mtl_device || !view->mtl_command_queue || !view->linear_in_buffer ||
+        view->width <= 0 || view->height <= 0 ||
+        !exec || exec->struct_size != sizeof(rawlab_analog_diffusion_exec_v1) || !exec->params_json) {
+        return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    }
+    {
+        id<MTLDevice> devCheck = (__bridge id<MTLDevice>)view->mtl_device;
+        id<MTLBuffer> linCheck = (__bridge id<MTLBuffer>)view->linear_in_buffer;
+        const int maxDim = maxMetalTex2DDim(devCheck);
+        if (view->width > maxDim || view->height > maxDim) {
+            return RAWLAB_ANALOG_UNAVAILABLE;
+        }
+        const uint64_t requiredBytes =
+            static_cast<uint64_t>(view->width) * static_cast<uint64_t>(view->height) * 3ull * sizeof(float);
+        if (static_cast<uint64_t>(linCheck.length) < requiredBytes) {
+            return RAWLAB_ANALOG_INVALID_ARGUMENT;
+        }
+    }
+    const AssetStore* store = loadAssetStore();
+    if (!store) return RAWLAB_ANALOG_UNAVAILABLE;
+
+    ParsedDiffusionParams p{};
+    if (!parseDiffusionParams(*exec, p)) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    if (!p.enabled || p.intensity <= 1e-5f) return RAWLAB_ANALOG_OK;
+
+    const DiffusionRecord* rec = store->findDiffusion(p.family, p.preset);
+    if (!rec) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+
+    const int32_t gate = checkDiffusionExport(exec->purpose, *rec);
+    if (gate != RAWLAB_ANALOG_OK) return gate;
+
+    @autoreleasepool {
+        id<MTLDevice> dev = (__bridge id<MTLDevice>)view->mtl_device;
+        id<MTLCommandQueue> queue = (__bridge id<MTLCommandQueue>)view->mtl_command_queue;
+        id<MTLBuffer> linBuf = (__bridge id<MTLBuffer>)view->linear_in_buffer;
+
+        auto& st = metalState();
+        std::lock_guard<std::mutex> lock(st.mutex);
+        if (!st.ensureReadyLocked(dev)) return RAWLAB_ANALOG_UNAVAILABLE;
+
+        const int w = view->width;
+        const int h = view->height;
+        // A viewport render scales the PSF from the full frame, not from the (padded) viewport.
+        const ViewFrame frame = viewFrame(*view);
+        const float sigmaFactor = diffusionSigmaFactor(std::max(frame.frameWidth, frame.frameHeight), p.focalMm);
+
+        struct ScalePlan {
+            int level = 0;
+            float effSigma = 0.0f;
+            std::array<float, 3> weight{};
+        };
+        std::vector<ScalePlan> plan;
+        std::array<float, 3> totalWeight{0.0f, 0.0f, 0.0f};
+        int maxLevelNeeded = 0;
+
+        // Compute mip chain sizes ahead of time so we only build up to maxLevelNeeded.
+        std::vector<std::pair<int, int>> mipDims;
+        mipDims.emplace_back(w, h);
+        for (int lv = 1; lv < 7; ++lv) {
+            if (mipDims.back().first <= 2 && mipDims.back().second <= 2) break;
+            mipDims.emplace_back(std::max(1, (mipDims.back().first + 1) / 2),
+                                 std::max(1, (mipDims.back().second + 1) / 2));
+        }
+
+        for (uint32_t k = 0; k < rec->scaleCount && k < 4u; ++k) {
+            const float sigmaPx = rec->sigma[k] * sigmaFactor;
+            const float wMax = std::max({rec->weight[k][0], rec->weight[k][1], rec->weight[k][2]});
+            if (sigmaPx <= 0.05f || wMax <= 1e-6f) continue;
+
+            int level = 0;
+            while (level + 1 < static_cast<int>(mipDims.size()) &&
+                   (sigmaPx / static_cast<float>(1 << level)) > 4.0f) {
+                ++level;
+            }
+            const float mipScale = static_cast<float>(mipDims[level].first) / static_cast<float>(w);
+            const float levelSigma = sigmaPx * mipScale;
+            const float preVar = level > 0 ? (0.42f * static_cast<float>(level)) : 0.0f;
+            const float effSigma = std::sqrt(std::max(0.04f, levelSigma * levelSigma - preVar));
+
+            ScalePlan sp{};
+            sp.level = level;
+            sp.effSigma = effSigma;
+            for (int c = 0; c < 3; ++c) {
+                sp.weight[c] = rec->weight[k][c] * p.intensity;
+                totalWeight[c] += sp.weight[c];
+            }
+            maxLevelNeeded = std::max(maxLevelNeeded, level);
+            plan.push_back(sp);
+        }
+        if (plan.empty()) return RAWLAB_ANALOG_OK;
+
+        std::array<float, 3> normScale{1.0f, 1.0f, 1.0f};
+        for (int c = 0; c < 3; ++c) {
+            if (totalWeight[c] > 0.90f) {
+                normScale[c] = 0.90f / totalWeight[c];
+                totalWeight[c] = 0.90f;
+            }
+        }
+        for (auto& sp : plan) {
+            for (int c = 0; c < 3; ++c) sp.weight[c] *= normScale[c];
+        }
+
+        id<MTLTexture> scatterBase = makePrivateTex2D(dev, w, h);
+        if (!scatterBase) return RAWLAB_ANALOG_OUT_OF_MEMORY;
+
+        id<MTLCommandBuffer> cmd = [queue commandBuffer];
+        if (!cmd) return RAWLAB_ANALOG_PROCESSING_ERROR;
+
+        // Pass 1: build highlight scatter source
+        ScatterParams sc{};
+        sc.width = static_cast<uint32_t>(w);
+        sc.height = static_cast<uint32_t>(h);
+        sc.recoveryEnabled = p.recoveryEnabled ? 1u : 0u;
+        sc.recoveryRing = std::clamp(static_cast<int>(std::lround(p.recoveryRadius)), 2, 24);
+        sc.recoverySat = std::clamp(p.recoverySaturation, 0.0f, 3.0f);
+        sc.clipStart = p.clipStart;
+        sc.boostStops = p.boostStops;
+        sc.boostGain = std::exp2(std::clamp(p.boostStops, 0.0f, 4.0f));
+        {
+            id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+            if (!enc) return RAWLAB_ANALOG_PROCESSING_ERROR;
+            [enc setComputePipelineState:st.scatterPipe];
+            [enc setBytes:&sc length:sizeof(sc) atIndex:0];
+            [enc setBuffer:linBuf offset:0 atIndex:1];
+            [enc setTexture:scatterBase atIndex:0];
+            dispatch2D(enc, st.scatterPipe, w, h);
+            [enc endEncoding];
+        }
+
+        // Pass 2: mip pyramid
+        std::vector<id<MTLTexture>> mips;
+        if (!encodeDownsampleMipChain(cmd, dev, st, scatterBase, maxLevelNeeded + 1, p.edgeMode, mips)) {
+            return RAWLAB_ANALOG_OUT_OF_MEMORY;
+        }
+
+        // Pass 3: per-scale separable Gaussian blur
+        std::array<id<MTLTexture>, 4> scaleTex{st.dummyTex2D, st.dummyTex2D, st.dummyTex2D, st.dummyTex2D};
+        uint32_t sameSizeMask = 0u;
+        for (size_t k = 0; k < plan.size(); ++k) {
+            id<MTLTexture> srcMip = mips[static_cast<size_t>(plan[k].level)];
+            id<MTLTexture> blurred = encodeSeparableBlur(cmd, dev, st, srcMip, plan[k].effSigma, p.edgeMode, p.edgeGain);
+            if (!blurred) return RAWLAB_ANALOG_OUT_OF_MEMORY;
+            scaleTex[k] = blurred;
+            if (static_cast<int>(blurred.width) == w && static_cast<int>(blurred.height) == h) {
+                sameSizeMask |= (1u << k);
+            }
+        }
+
+        // Pass 4: energy-conserving composite into linBuf
+        DiffCompositeParams cp{};
+        cp.width = static_cast<uint32_t>(w);
+        cp.height = static_cast<uint32_t>(h);
+        cp.scaleCount = static_cast<uint32_t>(plan.size());
+        cp.sameSizeMask = sameSizeMask;
+        cp.directR = 1.0f - totalWeight[0];
+        cp.directG = 1.0f - totalWeight[1];
+        cp.directB = 1.0f - totalWeight[2];
+        if (plan.size() > 0) { cp.w0R = plan[0].weight[0]; cp.w0G = plan[0].weight[1]; cp.w0B = plan[0].weight[2]; }
+        if (plan.size() > 1) { cp.w1R = plan[1].weight[0]; cp.w1G = plan[1].weight[1]; cp.w1B = plan[1].weight[2]; }
+        if (plan.size() > 2) { cp.w2R = plan[2].weight[0]; cp.w2G = plan[2].weight[1]; cp.w2B = plan[2].weight[2]; }
+        if (plan.size() > 3) { cp.w3R = plan[3].weight[0]; cp.w3G = plan[3].weight[1]; cp.w3B = plan[3].weight[2]; }
+        {
+            id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+            if (!enc) return RAWLAB_ANALOG_PROCESSING_ERROR;
+            [enc setComputePipelineState:st.diffCompPipe];
+            [enc setBytes:&cp length:sizeof(cp) atIndex:0];
+            [enc setBuffer:linBuf offset:0 atIndex:1];
+            [enc setTexture:scaleTex[0] atIndex:0];
+            [enc setTexture:scaleTex[1] atIndex:1];
+            [enc setTexture:scaleTex[2] atIndex:2];
+            [enc setTexture:scaleTex[3] atIndex:3];
+            dispatch2D(enc, st.diffCompPipe, w, h);
+            [enc endEncoding];
+        }
+
+        [cmd commit];
+        [cmd waitUntilCompleted];
+        return (cmd.status == MTLCommandBufferStatusCompleted) ? RAWLAB_ANALOG_OK : RAWLAB_ANALOG_PROCESSING_ERROR;
+    }
+}
+
+int32_t runFilmMetalImpl(
+    const rawlab_analog_metal_view_v1* view,
+    const rawlab_analog_film_exec_v1* exec
+) {
+    if (!view || view->struct_size != sizeof(rawlab_analog_metal_view_v1) ||
+        !view->mtl_device || !view->mtl_command_queue ||
+        !view->linear_in_buffer || !view->output_buffer ||
+        view->width <= 0 || view->height <= 0 ||
+        !exec || exec->struct_size != sizeof(rawlab_analog_film_exec_v1) || !exec->params_json) {
+        return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    }
+    {
+        id<MTLDevice> devCheck = (__bridge id<MTLDevice>)view->mtl_device;
+        id<MTLBuffer> linCheck = (__bridge id<MTLBuffer>)view->linear_in_buffer;
+        id<MTLBuffer> outCheck = (__bridge id<MTLBuffer>)view->output_buffer;
+        const int maxDim = maxMetalTex2DDim(devCheck);
+        if (view->width > maxDim || view->height > maxDim) {
+            return RAWLAB_ANALOG_UNAVAILABLE;
+        }
+        const uint64_t requiredBytes =
+            static_cast<uint64_t>(view->width) * static_cast<uint64_t>(view->height) * 3ull * sizeof(float);
+        if (static_cast<uint64_t>(linCheck.length) < requiredBytes ||
+            static_cast<uint64_t>(outCheck.length) < requiredBytes) {
+            return RAWLAB_ANALOG_INVALID_ARGUMENT;
+        }
+    }
+    const AssetStore* store = loadAssetStore();
+    if (!store) return RAWLAB_ANALOG_UNAVAILABLE;
+
+    ParsedFilmParams p{};
+    if (!parseFilmParams(*exec, p)) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    if (!p.enabled) {
+        @autoreleasepool {
+            id<MTLDevice> dev = (__bridge id<MTLDevice>)view->mtl_device;
+            id<MTLCommandQueue> queue = (__bridge id<MTLCommandQueue>)view->mtl_command_queue;
+            id<MTLBuffer> linInBuf = (__bridge id<MTLBuffer>)view->linear_in_buffer;
+            id<MTLBuffer> outBuf = (__bridge id<MTLBuffer>)view->output_buffer;
+            auto& st = metalState();
+            std::lock_guard<std::mutex> lock(st.mutex);
+            if (!st.ensureReadyLocked(dev)) return RAWLAB_ANALOG_UNAVAILABLE;
+            id<MTLCommandBuffer> cmd = [queue commandBuffer];
+            if (!cmd) return RAWLAB_ANALOG_PROCESSING_ERROR;
+            FilmFinishParams fin{};
+            fin.width = static_cast<uint32_t>(view->width);
+            fin.height = static_cast<uint32_t>(view->height);
+            fin.displayInput = exec->is_display_input ? 1u : 0u;
+            fin.strength = 0.0f;
+            id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+            if (!enc) return RAWLAB_ANALOG_PROCESSING_ERROR;
+            [enc setComputePipelineState:st.filmFinishPipe];
+            [enc setBytes:&fin length:sizeof(fin) atIndex:0];
+            [enc setBuffer:linInBuf offset:0 atIndex:1];
+            [enc setBuffer:outBuf offset:0 atIndex:2];
+            [enc setTexture:st.dummyTex2D atIndex:0];
+            [enc setTexture:st.dummyTex3D atIndex:1];
+            [enc setTexture:st.dummyTex3D atIndex:2];
+            [enc setTexture:st.dummyTex3D atIndex:3];
+            [enc setTexture:st.dummyTex3D atIndex:4];
+            [enc setTexture:st.dummyTex3D atIndex:5];
+            dispatch2D(enc, st.filmFinishPipe, view->width, view->height);
+            [enc endEncoding];
+            [cmd commit];
+            [cmd waitUntilCompleted];
+            return (cmd.status == MTLCommandBufferStatusCompleted) ? RAWLAB_ANALOG_OK : RAWLAB_ANALOG_PROCESSING_ERROR;
+        }
+    }
+
+    const StockEntry* stock = store->findStock(p.stockName);
+    if (!stock || stock->lutIndex >= store->stockLuts.size()) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+
+    const int32_t gate = checkFilmExport(exec->purpose, *stock, p.usesProAdvanced());
+    if (gate != RAWLAB_ANALOG_OK) return gate;
+
+    const Lut3DData& stockLut = store->stockLuts[stock->lutIndex];
+    const Lut3DData* printLut = nullptr;
+    if (p.printName != "none") {
+        const std::string resolvedPrint = (p.printName == "auto" || p.printName.empty())
+            ? stock->defaultPrint : p.printName;
+        printLut = store->findPrint(resolvedPrint);
+        if (!printLut) return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    }
+    const Lut3DData* vibLut = p.labVibrance != 0.0f ? store->findLab(p.labVibrance > 0.0f ? "vibrance" : "devibrance") : nullptr;
+    const Lut3DData* denLut = p.labDensity != 0.0f ? store->findLab(p.labDensity > 0.0f ? "density_add_V2" : "density_subtract") : nullptr;
+    const Lut3DData* sepLut = p.labSeparation != 0.0f ? store->findLab(p.labSeparation > 0.0f ? "separation_add" : "separation_subtract") : nullptr;
+
+    @autoreleasepool {
+        id<MTLDevice> dev = (__bridge id<MTLDevice>)view->mtl_device;
+        id<MTLCommandQueue> queue = (__bridge id<MTLCommandQueue>)view->mtl_command_queue;
+        id<MTLBuffer> linInBuf = (__bridge id<MTLBuffer>)view->linear_in_buffer;
+        id<MTLBuffer> outBuf = (__bridge id<MTLBuffer>)view->output_buffer;
+
+        auto& st = metalState();
+        std::lock_guard<std::mutex> lock(st.mutex);
+        if (!st.ensureReadyLocked(dev)) return RAWLAB_ANALOG_UNAVAILABLE;
+
+        id<MTLTexture> stockTex = st.getOrUploadLut3DLocked(&stockLut);
+        id<MTLTexture> c2cTex = stock->useCctToCineon ? st.getOrUploadLut3DLocked(&store->cctToCineon) : st.dummyTex3D;
+        id<MTLTexture> vibTex = vibLut ? st.getOrUploadLut3DLocked(vibLut) : st.dummyTex3D;
+        id<MTLTexture> denTex = denLut ? st.getOrUploadLut3DLocked(denLut) : st.dummyTex3D;
+        id<MTLTexture> sepTex = sepLut ? st.getOrUploadLut3DLocked(sepLut) : st.dummyTex3D;
+        id<MTLTexture> printTex = printLut ? st.getOrUploadLut3DLocked(printLut) : st.dummyTex3D;
+        id<MTLTexture> rec709Tex = printLut ? st.getOrUploadLut3DLocked(&store->colorspaceRec709) : st.dummyTex3D;
+        if (!stockTex || !c2cTex || !vibTex || !denTex || !sepTex || !printTex || !rec709Tex) {
+            return RAWLAB_ANALOG_OUT_OF_MEMORY;
+        }
+
+        const int w = view->width;
+        const int h = view->height;
+        const int fullW = view->full_width > 0 ? view->full_width : w;
+        const int fullH = view->full_height > 0 ? view->full_height : h;
+        const float gateMm = gateShortEdgeMm(p.format);
+        const ViewFrame frame = viewFrame(*view);
+        const float renderShort = std::min(frame.frameWidth, frame.frameHeight);
+        const bool runHal = p.halEnabled && p.halAmount > 1e-4f;
+        const bool runGrain = p.grainEnabled && p.grainAmount > 1e-4f;
+        const bool runAcutance = p.acutanceEnabled && p.acutanceAmount > 1e-4f;
+
+        id<MTLTexture> linTex = makePrivateTex2D(dev, w, h);
+        id<MTLTexture> pierceTex = runHal ? makePrivateTex2D(dev, w, h) : st.dummyTex2D;
+        id<MTLTexture> densityTex = makePrivateTex2D(dev, w, h);
+        if (!linTex || !pierceTex || !densityTex) return RAWLAB_ANALOG_OUT_OF_MEMORY;
+
+        id<MTLCommandBuffer> cmd = [queue commandBuffer];
+        if (!cmd) return RAWLAB_ANALOG_PROCESSING_ERROR;
+
+        // Pass 1: exposure prep + optional halation highlight pierce extraction
+        FilmPrepParams fp{};
+        fp.width = static_cast<uint32_t>(w);
+        fp.height = static_cast<uint32_t>(h);
+        fp.halEnabled = runHal ? 1u : 0u;
+        fp.userExpScale = std::exp2(p.exposureEv);
+        fp.halThreshold = 0.18f * std::exp2(p.halThresholdEv);
+        fp.halKnee = 0.5f * fp.halThreshold;
+        {
+            id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+            if (!enc) return RAWLAB_ANALOG_PROCESSING_ERROR;
+            [enc setComputePipelineState:st.filmPrepPipe];
+            [enc setBytes:&fp length:sizeof(fp) atIndex:0];
+            [enc setBuffer:linInBuf offset:0 atIndex:1];
+            [enc setTexture:linTex atIndex:0];
+            [enc setTexture:pierceTex atIndex:1];
+            dispatch2D(enc, st.filmPrepPipe, w, h);
+            [enc endEncoding];
+        }
+
+        // Pass 2: optional scene-linear dual-layer halation
+        id<MTLTexture> postHalTex = linTex;
+        if (runHal) {
+            std::vector<id<MTLTexture>> mips;
+            if (!encodeDownsampleMipChain(cmd, dev, st, pierceTex, 7, EdgeMode::Repeated, mips)) {
+                return RAWLAB_ANALOG_OUT_OF_MEMORY;
+            }
+            const float resScale = halationResScale(renderShort, gateMm, p.halRadiusScale);
+
+            auto blurHalScale = [&](float sigmaPx) -> id<MTLTexture> {
+                int level = 0;
+                while (level + 1 < static_cast<int>(mips.size()) &&
+                       (sigmaPx / static_cast<float>(1 << level)) > 4.0f) {
+                    ++level;
+                }
+                const float mipScale = static_cast<float>(mips[static_cast<size_t>(level)].width) / static_cast<float>(w);
+                const float effSigma = std::max(0.4f, sigmaPx * mipScale);
+                return encodeSeparableBlur(cmd, dev, st, mips[static_cast<size_t>(level)], effSigma, EdgeMode::Repeated);
+            };
+
+            std::array<id<MTLTexture>, 3> redTex{}, greenTex{};
+            for (int k = 0; k < 3; ++k) {
+                redTex[k] = blurHalScale(kHalationRedSigmas[k] * resScale);
+                greenTex[k] = blurHalScale(kHalationRedSigmas[k] * kHalationGreenSigmaMul * resScale);
+                if (!redTex[k] || !greenTex[k]) return RAWLAB_ANALOG_OUT_OF_MEMORY;
+            }
+
+            id<MTLTexture> halOut = makePrivateTex2D(dev, w, h);
+            if (!halOut) return RAWLAB_ANALOG_OUT_OF_MEMORY;
+
+            HalationCompositeParams hc{};
+            hc.width = static_cast<uint32_t>(w);
+            hc.height = static_cast<uint32_t>(h);
+            hc.amount = p.halAmount;
+            hc.wR0 = kHalationRedWeights[0]; hc.wR1 = kHalationRedWeights[1]; hc.wR2 = kHalationRedWeights[2];
+            hc.wG0 = kHalationRedWeights[0] * p.halAmberRatio;
+            hc.wG1 = kHalationRedWeights[1] * p.halAmberRatio;
+            hc.wG2 = kHalationRedWeights[2] * p.halAmberRatio;
+            {
+                id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+                if (!enc) return RAWLAB_ANALOG_PROCESSING_ERROR;
+                [enc setComputePipelineState:st.halCompPipe];
+                [enc setBytes:&hc length:sizeof(hc) atIndex:0];
+                [enc setTexture:linTex atIndex:0];
+                [enc setTexture:redTex[0] atIndex:1];
+                [enc setTexture:redTex[1] atIndex:2];
+                [enc setTexture:redTex[2] atIndex:3];
+                [enc setTexture:greenTex[0] atIndex:4];
+                [enc setTexture:greenTex[1] atIndex:5];
+                [enc setTexture:greenTex[2] atIndex:6];
+                [enc setTexture:halOut atIndex:7];
+                dispatch2D(enc, st.halCompPipe, w, h);
+                [enc endEncoding];
+            }
+            postHalTex = halOut;
+        }
+
+        // Pass 3: Stock 33^3 tetrahedral LUT + cct_to_cineon + 3-way coupled PCG3D grain
+        FilmStockGrainParams sg{};
+        sg.width = static_cast<uint32_t>(w);
+        sg.height = static_cast<uint32_t>(h);
+        sg.useC2C = stock->useCctToCineon ? 1u : 0u;
+        sg.runGrain = runGrain ? 1u : 0u;
+        sg.isReversal = stock->isReversal ? 1u : 0u;
+        sg.isMono = stock->isMonochrome ? 1u : 0u;
+        sg.grainSeed = p.grainSeed;
+        sg.clumpSeed = p.grainSeed ^ 0x27D4EB2Du;
+        sg.stockExpScale = std::exp2(stock->baseEv);
+        sg.roiOriginX = frame.originX;
+        sg.roiStepX = frame.stepX;
+        sg.roiDenomX = frame.denomX;
+        sg.roiOriginY = frame.originY;
+        sg.roiStepY = frame.stepY;
+        sg.roiDenomY = frame.denomY;
+        if (runGrain) {
+            const float effIso = p.grainIsoOverride > 0.0f ? p.grainIsoOverride : stock->nativeIso;
+            const float fullShort = static_cast<float>(std::min(fullW, fullH));
+            sg.normScaleX = static_cast<float>(fullW) / std::max(1.0f, fullShort);
+            sg.normScaleY = static_cast<float>(fullH) / std::max(1.0f, fullShort);
+            const float formatAmpScale = formatGrainAmpScale(gateMm);
+            // Neutral grain ISO/amplitude placeholders; TODO(A4): recalibrate from clean primary RMS/PGI data.
+            const float isoFreqScale = std::pow(400.0f / effIso, 0.25f);
+            const float isoAmpScale = std::pow(effIso / 400.0f, 0.25f);
+            sg.grainsPerShort = (gateMm / 24.0f) * 1200.0f * isoFreqScale;
+
+            const float ratio = renderShort / std::max(1.0f, sg.grainsPerShort);
+            sg.fineNyquist = smoothstepHost(0.22f, 0.90f, ratio);
+            sg.clumpNyquist = smoothstepHost(0.10f, 0.45f, ratio);
+            sg.subPixelClumpBoost = (1.0f - sg.fineNyquist) * 0.28f;
+
+            constexpr float kRefDensityAmp = 0.01f;
+            sg.ampBase = kRefDensityAmp * p.grainAmount * stock->grainFactor * formatAmpScale * isoAmpScale;
+            sg.baseClump = std::clamp(
+                0.15f + 0.045f * std::log2(effIso * (1.0f / 100.0f)) + 0.04f * (formatAmpScale - 1.0f),
+                0.12f, 0.28f
+            );
+            sg.baseChroma = stock->isMonochrome
+                ? 0.0f
+                : (p.grainChromaOverride >= 0.0f ? p.grainChromaOverride : (stock->isReversal ? 0.18f : 0.30f));
+            sg.exposureCoupling = p.grainExposureCoupling;
+            sg.chMulR = stock->isMonochrome ? 1.0f : 1.00f;
+            sg.chMulG = stock->isMonochrome ? 1.0f : 0.96f;
+            sg.chMulB = stock->isMonochrome ? 1.0f : 1.08f;
+        }
+        {
+            id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+            if (!enc) return RAWLAB_ANALOG_PROCESSING_ERROR;
+            [enc setComputePipelineState:st.stockGrainPipe];
+            [enc setBytes:&sg length:sizeof(sg) atIndex:0];
+            [enc setTexture:postHalTex atIndex:0];
+            [enc setTexture:stockTex atIndex:1];
+            [enc setTexture:c2cTex atIndex:2];
+            [enc setTexture:densityTex atIndex:3];
+            dispatch2D(enc, st.stockGrainPipe, w, h);
+            [enc endEncoding];
+        }
+
+        // Pass 4: optional chemical acutance in density domain
+        id<MTLTexture> finalDensityTex = densityTex;
+        if (runAcutance) {
+            id<MTLTexture> blurred = encodeSeparableBlur(cmd, dev, st, densityTex, std::max(0.4f, p.acutanceRadius), EdgeMode::Repeated);
+            id<MTLTexture> hiTex = makePrivateTex2D(dev, w, h);
+            id<MTLTexture> outDens = makePrivateTex2D(dev, w, h);
+            if (!blurred || !hiTex || !outDens) return RAWLAB_ANALOG_OUT_OF_MEMORY;
+
+            AcutanceDiffParams ap{static_cast<uint32_t>(w), static_cast<uint32_t>(h), p.acutanceAmount, p.acutanceRinging};
+            {
+                id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+                if (!enc) return RAWLAB_ANALOG_PROCESSING_ERROR;
+                [enc setComputePipelineState:st.acutanceSubPipe];
+                [enc setBytes:&ap length:sizeof(ap) atIndex:0];
+                [enc setTexture:densityTex atIndex:0];
+                [enc setTexture:blurred atIndex:1];
+                [enc setTexture:hiTex atIndex:2];
+                dispatch2D(enc, st.acutanceSubPipe, w, h);
+                [enc endEncoding];
+            }
+            id<MTLTexture> hiBlur = st.dummyTex2D;
+            if (p.acutanceRinging > 1e-4f) {
+                hiBlur = encodeSeparableBlur(cmd, dev, st, hiTex, std::max(0.8f, p.acutanceRadius * 2.0f), EdgeMode::Repeated);
+                if (!hiBlur) return RAWLAB_ANALOG_OUT_OF_MEMORY;
+            }
+            {
+                id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+                if (!enc) return RAWLAB_ANALOG_PROCESSING_ERROR;
+                [enc setComputePipelineState:st.acutanceApplyPipe];
+                [enc setBytes:&ap length:sizeof(ap) atIndex:0];
+                [enc setTexture:densityTex atIndex:0];
+                [enc setTexture:hiTex atIndex:1];
+                [enc setTexture:hiBlur atIndex:2];
+                [enc setTexture:outDens atIndex:3];
+                dispatch2D(enc, st.acutanceApplyPipe, w, h);
+                [enc endEncoding];
+            }
+            finalDensityTex = outDens;
+        }
+
+        // Pass 5: Lab + Print + Rec.709 + Neutral strength blend -> outBuf
+        FilmFinishParams fin{};
+        fin.width = static_cast<uint32_t>(w);
+        fin.height = static_cast<uint32_t>(h);
+        fin.hasVib = vibLut ? 1u : 0u;
+        fin.hasDen = denLut ? 1u : 0u;
+        fin.hasSep = sepLut ? 1u : 0u;
+        fin.hasPrint = printLut ? 1u : 0u;
+        fin.displayInput = exec->is_display_input ? 1u : 0u;
+        fin.absVib = std::abs(p.labVibrance);
+        fin.absDen = std::abs(p.labDensity);
+        fin.absSep = std::abs(p.labSeparation);
+        fin.strength = p.strength;
+        {
+            id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+            if (!enc) return RAWLAB_ANALOG_PROCESSING_ERROR;
+            [enc setComputePipelineState:st.filmFinishPipe];
+            [enc setBytes:&fin length:sizeof(fin) atIndex:0];
+            [enc setBuffer:linInBuf offset:0 atIndex:1];
+            [enc setBuffer:outBuf offset:0 atIndex:2];
+            [enc setTexture:finalDensityTex atIndex:0];
+            [enc setTexture:vibTex atIndex:1];
+            [enc setTexture:denTex atIndex:2];
+            [enc setTexture:sepTex atIndex:3];
+            [enc setTexture:printTex atIndex:4];
+            [enc setTexture:rec709Tex atIndex:5];
+            dispatch2D(enc, st.filmFinishPipe, w, h);
+            [enc endEncoding];
+        }
+
+        [cmd commit];
+        [cmd waitUntilCompleted];
+        return (cmd.status == MTLCommandBufferStatusCompleted) ? RAWLAB_ANALOG_OK : RAWLAB_ANALOG_PROCESSING_ERROR;
+    }
+}
+
+void trimMetalAnalogMemory() noexcept {
+    @autoreleasepool {
+        auto& st = metalState();
+        std::lock_guard<std::mutex> lock(st.mutex);
+        st.clearCachesLocked();
+    }
+}
+
+void releaseMetalAnalogDevice(void* mtlDevice) noexcept {
+    @autoreleasepool {
+        auto& st = metalState();
+        std::lock_guard<std::mutex> lock(st.mutex);
+        // Pipelines, dummy textures and LUTs all belong to the one cached device; drop them (and the device
+        // reference) only when that is the device being released.
+        if (st.device != nil && (__bridge void*)st.device == mtlDevice) st.resetAllLocked();
+    }
+}
+
+void* metalAnalogCachedDevice() noexcept {
+    auto& st = metalState();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    return (__bridge void*)st.device;
+}
+
+} // namespace rawlab::analog
+
+#endif
