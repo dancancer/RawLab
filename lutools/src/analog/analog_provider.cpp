@@ -462,9 +462,83 @@ bool parseFilmParams(const rawlab_analog_film_exec_v1& exec, ParsedFilmParams& o
     }
 }
 
+namespace {
+
+inline uint64_t fnv1aLower64(const std::string& s) noexcept {
+    uint64_t h = 0xcbf29ce484222325ULL;
+    for (unsigned char ch : s) {
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<unsigned char>(ch + ('a' - 'A'));
+        h ^= static_cast<uint64_t>(ch);
+        h *= 0x100000001b3ULL;
+    }
+    return h;
+}
+
+inline const char* resolveLegacyDiffusionFamily(uint64_t h) noexcept {
+    switch (h) {
+        case 0x638eb29d888b6847ULL:
+        case 0x9c2c00de0f1317cfULL:
+        case 0x16ed1101829be176ULL:
+        case 0x2199fe43745e7adeULL:
+            return "Shadow-Retaining Mist";
+        case 0xc075340dac02a05aULL:
+        case 0xdcb26d18fed9c7dfULL:
+            return "Pure Veil Mist";
+        case 0x2a455e56f1db9db0ULL:
+        case 0x4366cf74aaf1a5a8ULL:
+            return "Sparkle Highlight Veil";
+        case 0xd157af691539f029ULL:
+        case 0x32bd8713d7c3f18cULL:
+            return "Classic Soft Focus";
+        case 0xfd6fc463ad825975ULL:
+        case 0x7335f80d656b28fcULL:
+            return "Warm Edge Soft";
+        default:
+            return nullptr;
+    }
+}
+
+inline const char* resolveLegacyDiffusionPreset(uint64_t h) noexcept {
+    switch (h) {
+        case 0xf26bba9be1a65948ULL:
+        case 0x4580b918183128c3ULL:
+            return "Subtle 1/8";
+        case 0xffbe2660a81c5667ULL:
+        case 0x4580c51818313d27ULL:
+            return "Light 1/4";
+        case 0x2e33a6cc74123124ULL:
+        case 0x4580c318183139c1ULL:
+            return "Medium 1/2";
+        case 0x1a08aa1921ca5cafULL:
+        case 0x865b7478db00e67cULL:
+        case 0xaf63ac4c86019afcULL:
+            return "Strong 1";
+        case 0x5714d319447c9709ULL:
+        case 0xaf63af4c8601a015ULL:
+        case 0x5a73f1720ca645a3ULL:
+            return "Heavy 2";
+        default:
+            return nullptr;
+    }
+}
+
+} // namespace
+
 const DiffusionRecord* AssetStore::findDiffusion(const std::string& family, const std::string& preset) const noexcept {
     for (const auto& r : diffusionPresets) {
         if (r.family == family && r.preset == preset) return &r;
+    }
+    const char* mappedFam = resolveLegacyDiffusionFamily(fnv1aLower64(family));
+    if (!mappedFam) return nullptr;
+    const char* mappedPre = resolveLegacyDiffusionPreset(fnv1aLower64(preset));
+    const std::string targetPre = mappedPre ? std::string(mappedPre) : preset;
+    for (const auto& r : diffusionPresets) {
+        if (r.family == mappedFam && r.preset == targetPre) return &r;
+    }
+    if (targetPre == "Heavy 2") {
+        for (const auto& r : diffusionPresets) {
+            if (r.family == mappedFam && r.preset == "Strong 1") return &r;
+        }
     }
     return nullptr;
 }

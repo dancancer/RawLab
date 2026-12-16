@@ -70,30 +70,48 @@ class ReflectancePriorTable:
             d2[i, i + 2] = 1.0
         smooth_q = d2.T @ d2
 
-        # Quadratic objective: 0.5 * r^T H r - b^T r
-        # Target Y=0.12 inside [0, 1] so even deep saturated blues stay well below the MacAdam ceiling
-        # before normalizing to Y_D65 = 1.0.
+        # Quadratic objective: 0.5 * r^T H r - b^T r + 0.5 * sum(alpha_n * (r * w_tail)^2)
+        # Weight rawtoaces-training-spectra covariance strongly so natural pigments follow measured
+        # curves, while suppressing unphysical blind-spot excesses in near-UV (380-440nm) and far-red (640-780nm).
+        mu_y = float(self.A[1, :] @ mu)
+        mu_scaled = mu * (0.12 / max(mu_y, 1e-6))
         flat_mean = 0.12 * np.ones(k)
-        prior_q = 0.002 * cov_inv + 0.35 * smooth_q + 0.005 * np.eye(k)
-        prior_target = 0.002 * (cov_inv @ (mu * 0.25)) + 0.005 * flat_mean
+        prior_q = 0.02 * cov_inv + 0.15 * smooth_q + 0.002 * np.eye(k)
+        prior_target = 0.02 * (cov_inv @ mu_scaled) + 0.002 * flat_mean
+
+        wl = self.tables.wl
+        red_mask = np.clip((wl - 640.0) / 35.0, 0.0, 1.0) ** 1.5
+        violet_mask = np.clip((440.0 - wl) / 35.0, 0.0, 1.0) ** 1.5
 
         w_xyz = 80000.0
         H = w_xyz * (self.A.T @ self.A) + prior_q
-        L_lip = float(np.linalg.eigvalsh(H)[-1])
+        max_tail_pen = 6.0
+        L_lip = float(np.linalg.eigvalsh(H)[-1]) + max_tail_pen
         inv_L = 1.0 / L_lip
 
         # Build target XYZ for every (u', v') node at Y=0.12
         coords = np.linspace(UV_MIN, UV_MAX, n, dtype=np.float64)
         uu, vv = np.meshgrid(coords, coords, indexing="xy")  # (n, n): axis 0 is v, axis 1 is u
-        targets = uv_to_xyz(uu.ravel(), vv.ravel(), y_val=0.12)  # (n*n, 3)
+        u_flat = uu.ravel()
+        v_flat = vv.ravel()
+        targets = uv_to_xyz(u_flat, v_flat, y_val=0.12)  # (n*n, 3)
+
+        cool = np.clip((self.d65_u - u_flat) / 0.045, 0.0, 1.0)
+        is_g = np.clip((v_flat - 0.46) / 0.055, 0.0, 1.0)
+        is_b = np.clip((0.46 - v_flat) / 0.08, 0.0, 1.0)
+        red_pen = (cool * (1.2 * is_g + 0.9 * is_b))[:, None] * red_mask[None, :]
+
+        warm_uv = np.clip((v_flat - 0.45) / 0.06, 0.0, 1.0)
+        violet_pen = (4.0 * warm_uv)[:, None] * violet_mask[None, :]
+        tail_pen = red_pen + violet_pen
 
         # Vectorized FISTA on all n*n nodes simultaneously
         B_rhs = w_xyz * (targets @ self.A) + prior_target[None, :]  # (N, 81)
         r = np.full((n * n, k), 0.12, dtype=np.float64)
         z = r.copy()
         t_fista = 1.0
-        for _ in range(500):
-            grad = z @ H - B_rhs
+        for _ in range(550):
+            grad = z @ H - B_rhs + tail_pen * z
             r_next = np.clip(z - inv_L * grad, 0.0, 1.0)
             t_next = 0.5 * (1.0 + np.sqrt(1.0 + 4.0 * t_fista * t_fista))
             z = r_next + ((t_fista - 1.0) / t_next) * (r_next - r)

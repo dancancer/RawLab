@@ -59,11 +59,11 @@ def soft_gamut_compress_srgb(rgb: np.ndarray) -> np.ndarray:
     scale = np.ones_like(lum)
     scale[need] = lum[need] / np.maximum(lum[need] - min_c[need], 1e-7)
     out = lum[..., None] + (rgb - lum[..., None]) * scale[..., None]
-    # Gentle highlight shoulder compression above 0.88 toward 1.0 to avoid hard channel clipping
-    hi = out > 0.88
+    # Gentle highlight shoulder compression above 0.90 toward 1.0 to avoid hard channel clipping
+    hi = out > 0.90
     if np.any(hi):
-        excess = np.maximum(out - 0.88, 0.0)
-        out = np.where(hi, 0.88 + 0.12 * np.tanh(excess / 0.18), out)
+        excess = np.maximum(out - 0.90, 0.0)
+        out = np.where(hi, 0.90 + 0.10 * np.tanh(excess / 0.22), out)
     return np.clip(out, 0.0, 1.0)
 
 
@@ -440,6 +440,12 @@ class StockBakeConfig:
     hal_default_amber: float = 0.26
     char_chart_substr: str | None = None
     char_curve_label: str | None = None
+    log_h_matrix: tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]] | None = None
+    exposure_matrix: tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]] | None = None
+    channel_gamma: tuple[float, float, float] = (1.0, 1.0, 1.0)
+    channel_offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    print_balance_rgb: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    target_gray_y: float = 0.155
     extra_rules: tuple[str, ...] = ()
 
 
@@ -475,8 +481,13 @@ def bake_color_negative_stock_lut(
     )
 
     # Calibrate per-layer camera exposure gain on 18% flat neutral gray under illuminant
+    sens_eff = mat.sens
+    if cfg.exposure_matrix is not None:
+        m_exp = np.asarray(cfg.exposure_matrix, dtype=np.float64)
+        m_exp = m_exp / np.maximum(np.sum(m_exp, axis=1, keepdims=True), 1e-9)
+        sens_eff = mat.sens @ m_exp.T
     gray_spec = 0.18 * illum
-    q_gray = gray_spec @ mat.sens  # (3,) [B, G, R]
+    q_gray = gray_spec @ sens_eff  # (3,) [B, G, R]
     sp = speed_point_log_h(mat, above_dmin=0.20)
     target_mid_log_h = sp + cfg.midgray_above_speed + cfg.exposure_offset_ev * np.log10(2.0)
     layer_gain = np.power(10.0, target_mid_log_h) / np.maximum(q_gray, 1e-12)
@@ -484,12 +495,19 @@ def bake_color_negative_stock_lut(
     # Evaluate scene spectra -> layer exposures
     refl = prior.reconstruct_rec2020(rgb2020)  # (N, 81)
     radiance = refl * illum[None, :]
-    q_raw = np.maximum(radiance @ mat.sens, 1e-12) * layer_gain[None, :]
+    q_raw = np.maximum(radiance @ sens_eff, 1e-12) * layer_gain[None, :]
     log_h_raw = np.log10(q_raw)
 
-    # Optional parametric gamma/contrast shaping (used for D2 ColorPlus 200)
-    if abs(cfg.gamma_scale - 1.0) > 1e-4:
-        log_h_raw = target_mid_log_h[None, :] + (log_h_raw - target_mid_log_h[None, :]) * cfg.gamma_scale
+    # Calibrated spectral interlayer / dye-crosstalk matrix around 18% neutral gray
+    # plus per-channel exposure/gamma shaping in [B, G, R] film-layer coordinates.
+    if abs(cfg.gamma_scale - 1.0) > 1e-4 or any(abs(g - 1.0) > 1e-4 for g in cfg.channel_gamma):
+        cg = np.asarray(cfg.channel_gamma, dtype=np.float64)[None, :]
+        log_h_raw = target_mid_log_h[None, :] + (log_h_raw - target_mid_log_h[None, :]) * (cfg.gamma_scale * cg)
+    if cfg.log_h_matrix is not None:
+        m_lh = np.asarray(cfg.log_h_matrix, dtype=np.float64)
+        log_h_raw = target_mid_log_h[None, :] + ((log_h_raw - target_mid_log_h[None, :]) @ m_lh.T)
+    if any(abs(o) > 1e-5 for o in cfg.channel_offset):
+        log_h_raw = log_h_raw + np.asarray(cfg.channel_offset, dtype=np.float64)[None, :]
 
     # Point-wise DIR coupler inhibition
     s = cfg.dir_strength
@@ -538,6 +556,8 @@ def bake_color_negative_stock_lut(
     # Map printer-balanced net printing density into [0, 1] ordered [R=cyan, G=magenta, B=yellow]
     # Note: print_d is [B, G, R], so reverse to [R, G, B]
     net_pd_rgb = (print_d[:, [2, 1, 0]] - gray_print_d[[2, 1, 0]][None, :]) + D_PRINT_MID
+    if any(abs(b) > 1e-5 for b in cfg.print_balance_rgb):
+        net_pd_rgb = net_pd_rgb + np.asarray(cfg.print_balance_rgb, dtype=np.float64)[None, :]
     if any(abs(b) > 1e-5 for b in cfg.warm_highlight_bias):
         # Subtle highlight warmth/coolness balance bias (e.g. D2 ColorPlus warm highlights)
         hi_t = np.clip((net_pd_rgb - D_PRINT_MID) / 1.0, 0.0, 1.0)
@@ -575,10 +595,9 @@ def bake_reversal_stock_lut(
     xyz_clear = view_mat @ np.power(10.0, -mat.d_min)
     white_adapt = d65_xyz / np.maximum(xyz_clear, 1e-6)
 
-    # Solve dye amounts producing true D65-neutral 18% gray under D50 lightbox viewing,
-    # anchored around 0.155 * D65 (~0.455 sRGB after lightbox surround gain) for rich slide contrast.
+    # Solve dye amounts producing true D65-neutral 18% gray under D50 lightbox viewing.
     a_mid = np.array([0.75, 0.75, 0.75], dtype=np.float64)
-    target_gray_xyz = 0.155 * d65_xyz
+    target_gray_xyz = cfg.target_gray_y * d65_xyz
     for _ in range(16):
         spec_d = mat.d_min + a_mid @ mat.dyes.T
         trans = np.power(10.0, -spec_d)
@@ -598,15 +617,27 @@ def bake_reversal_stock_lut(
         mid_log_h[ch] = float(np.interp(target_mid_d[ch], y_desc[::-1], mat.char_x[::-1]))
     mid_log_h += cfg.exposure_offset_ev * np.log10(2.0)
 
-    q_gray = (0.18 * illum) @ mat.sens
+    sens_eff = mat.sens
+    if cfg.exposure_matrix is not None:
+        m_exp = np.asarray(cfg.exposure_matrix, dtype=np.float64)
+        m_exp = m_exp / np.maximum(np.sum(m_exp, axis=1, keepdims=True), 1e-9)
+        sens_eff = mat.sens @ m_exp.T
+
+    q_gray = (0.18 * illum) @ sens_eff
     layer_gain = np.power(10.0, mid_log_h) / np.maximum(q_gray, 1e-12)
 
     refl = prior.reconstruct_rec2020(rgb2020)
-    q_raw = np.maximum((refl * illum[None, :]) @ mat.sens, 1e-12) * layer_gain[None, :]
+    q_raw = np.maximum((refl * illum[None, :]) @ sens_eff, 1e-12) * layer_gain[None, :]
     log_h_raw = np.log10(q_raw)
-    if abs(cfg.gamma_scale - 1.0) > 1e-4:
-        log_h_raw = mid_log_h[None, :] + (log_h_raw - mid_log_h[None, :]) * cfg.gamma_scale
-    if cfg.stock_id == "Velvia 100":
+    if abs(cfg.gamma_scale - 1.0) > 1e-4 or any(abs(g - 1.0) > 1e-4 for g in cfg.channel_gamma):
+        cg = np.asarray(cfg.channel_gamma, dtype=np.float64)[None, :]
+        log_h_raw = mid_log_h[None, :] + (log_h_raw - mid_log_h[None, :]) * (cfg.gamma_scale * cg)
+    if cfg.log_h_matrix is not None:
+        m_lh = np.asarray(cfg.log_h_matrix, dtype=np.float64)
+        log_h_raw = mid_log_h[None, :] + ((log_h_raw - mid_log_h[None, :]) @ m_lh.T)
+    if any(abs(o) > 1e-5 for o in cfg.channel_offset):
+        log_h_raw = log_h_raw + np.asarray(cfg.channel_offset, dtype=np.float64)[None, :]
+    if cfg.stock_id == "Velvia 100" and cfg.log_h_matrix is None:
         # Temper Velvia 100's steeper blue-layer slope (-2.32 vs -2.05 R) and nudge green-channel density balance
         # to eliminate the olive-yellow skin cast while preserving jewel-like Velvia landscape saturation.
         log_h_raw[:, 0] = mid_log_h[0] + (log_h_raw[:, 0] - mid_log_h[0]) * 0.88
@@ -679,9 +710,12 @@ def bake_bw_stock_lut(
     if cfg.toe_lift > 0.0:
         toe_w = np.exp(-np.maximum(d_silver - d_min_s, 0.0) / 0.35)
         rel = rel + cfg.toe_lift * toe_w * 0.55
-    # Soften extreme highlight slope above +0.42 rel so high-output ortho-red stocks like Acros 100 II
-    # retain smooth highlight graduation around bright streetlamps without clipping blobs.
-    rel = np.where(rel > 0.36, 0.36 + 0.24 * np.tanh((rel - 0.36) / 0.28), rel)
+    # Soften extreme highlight slope above shoulder knee so high-output stocks like Acros 100 II
+    # retain smooth highlight graduation while preserving authentic density rise.
+    if cfg.gamma_scale <= 1.25:
+        rel = np.where(rel > 0.36, 0.36 + 0.24 * np.tanh((rel - 0.36) / 0.28), rel)
+    else:
+        rel = np.where(rel > 0.48, 0.48 + 0.16 * np.tanh((rel - 0.48) / 0.22), rel)
     norm_d = np.clip(rel + (D_PRINT_MID / D_PRINT_SPAN), 0.0, 1.0)
     rgb_achrom = np.repeat(norm_d[:, None], 3, axis=1)
     lut = rgb_achrom.reshape(lut_size, lut_size, lut_size, 3)
@@ -704,6 +738,9 @@ def bake_color_print_lut(
     contrast_scale: float = 1.0,
     flare: float = 0.006,
     target_gray_status_a: float = 0.80,
+    crosstalk_blend: float = 0.0,
+    highlight_shoulder: float = 0.0,
+    gray_balance_log_h: tuple[float, float, float] = (0.0, 0.0, 0.0),
     lut_size: int = 33,
 ) -> tuple[np.ndarray, dict]:
     """Bake 33^3 normalized negative printing density -> linear Rec.709/sRGB [0, 1]^3."""
@@ -713,6 +750,14 @@ def bake_color_print_lut(
 
     # Map normalized c_rgb -> net density [B, G, R] relative to D_PRINT_MID
     net_bgr = (c_rgb[:, [2, 1, 0]] - (D_PRINT_MID / D_PRINT_SPAN)) * D_PRINT_SPAN * contrast_scale
+    if highlight_shoulder > 1e-4:
+        # Smoothly compress upper negative density above +0.20 so +2..+6 EV retains continuous headroom
+        # instead of slamming into paper D_min plateau at c=0.70.
+        hi_knee = 0.16
+        hi = net_bgr > hi_knee
+        if np.any(hi):
+            span = max(0.35 / max(highlight_shoulder, 0.05), 0.35)
+            net_bgr = np.where(hi, hi_knee + span * np.tanh((net_bgr - hi_knee) / span), net_bgr)
     # Transmittance modulation through canonical negative dyes around mid-gray
     lamp = planckian_illuminant(tables, 3200.0)
     trans_eff = np.power(10.0, -np.clip(net_bgr, -1.6, 1.8))
@@ -725,30 +770,27 @@ def bake_color_print_lut(
     for ch in range(3):
         mid_log_h[ch] = float(np.interp(target_gray_status_a, paper.char_y[:, ch], paper.char_x))
 
-    # Spectral print exposure using paper's own spectral sensitivity & canonical negative dye crosstalk
-    # Build canonical dye matrix mapping [B, G, R] printing density -> paper layer log-exposure
-    # (captures paper red/green/blue spectral cross-sensitivity!)
-    canon_w = lamp[:, None] * paper.sens
-    canon_w /= np.sum(canon_w, axis=0, keepdims=True)
-    # Evaluate paper spectral sensitivity response to canonical film Y/M/C dyes
-    dye_bgr = canon_neg.dyes  # (81, 3) [Y, M, C]
-    m_cross = np.zeros((3, 3), dtype=np.float64)
-    for j in range(3):
-        t_j = np.power(10.0, -dye_bgr[:, j])
-        resp = -np.log10(np.maximum(t_j @ canon_w, 1e-12))
-        m_cross[:, j] = resp
-    # Normalize columns so diagonal = 1 (pure printer balance cancels neutral mask)
-    for j in range(3):
-        if m_cross[j, j] > 1e-6:
-            m_cross[:, j] /= m_cross[j, j]
-    # Soften crosstalk slightly for clean neutral calibration
-    m_blend = 0.65 * np.eye(3) + 0.35 * m_cross
-    row_sums = np.sum(m_blend, axis=1, keepdims=True)
-    m_blend /= np.maximum(row_sums, 1e-6)
+    if crosstalk_blend > 1e-5:
+        canon_w = lamp[:, None] * paper.sens
+        canon_w /= np.sum(canon_w, axis=0, keepdims=True)
+        dye_bgr = canon_neg.dyes
+        m_cross = np.zeros((3, 3), dtype=np.float64)
+        for j in range(3):
+            t_j = np.power(10.0, -dye_bgr[:, j])
+            m_cross[:, j] = -np.log10(np.maximum(t_j @ canon_w, 1e-12))
+        for j in range(3):
+            if m_cross[j, j] > 1e-6:
+                m_cross[:, j] /= m_cross[j, j]
+        m_blend = (1.0 - crosstalk_blend) * np.eye(3) + crosstalk_blend * m_cross
+        m_blend /= np.maximum(np.sum(m_blend, axis=1, keepdims=True), 1e-6)
+    else:
+        # Negative stock bake already integrated film transmittance against paper spectral sensitivities;
+        # avoid double-applying film-to-paper crosstalk here.
+        m_blend = np.eye(3, dtype=np.float64)
 
-    # Effective log exposure on paper layers [B, G, R]
+    # Effective log exposure on paper layers [B, G, R] (including optional printer filter pack trim)
     log_trans = np.log10(np.maximum(trans_eff, 1e-6))
-    log_h_paper = mid_log_h[None, :] + (log_trans @ m_blend.T)
+    log_h_paper = mid_log_h[None, :] + np.asarray(gray_balance_log_h, dtype=np.float64)[None, :] + (log_trans @ m_blend.T)
 
     target_status_a = eval_characteristic(paper, log_h_paper)
     paper_dyes = solve_dye_amounts_vectorized(target_status_a, paper.d_min, paper.dyes, tables.status_a)
@@ -760,30 +802,18 @@ def bake_color_print_lut(
     xyz = refl_print @ view_mat.T
 
     # Paper / projection white point calibration:
-    # For print film (2383/2393 at D65 projection), fully calibrate white point & mid-gray to neutral D65
-    # so horizontal dye-curve offsets and yellow base never bleed into highlights or doors.
     refl_white = np.power(10.0, -paper.d_min)
     xyz_white = view_mat @ refl_white
     d65_xyz = np.array([0.95045593, 1.00000000, 1.08905775], dtype=np.float64)
     adapt = d65_xyz / np.maximum(xyz_white, 1e-6)
     mid_idx = (lut_size // 2) * lut_size * lut_size + (lut_size // 2) * lut_size + (lut_size // 2)
-    if neutral_balance or paper.material_type == "print_film":
+    if neutral_balance:
         xyz = xyz * adapt[None, :]
-        # Calibrate both 18% mid-gray AND projection screen highlight (~90% gray) to neutral D65
         xyz_mid_adapted = xyz[mid_idx]
         mid_fix = (xyz_mid_adapted[1] * d65_xyz) / np.maximum(xyz_mid_adapted, 1e-6)
-        w_fix = 1.0 if neutral_balance else 0.85
-        xyz = xyz * ((1.0 - w_fix) * np.ones(3) + w_fix * mid_fix)[None, :]
-        if paper.material_type == "print_film":
-            hi_i = max((lut_size // 2) + 1, lut_size - 3)
-            hi_idx = hi_i * lut_size * lut_size + hi_i * lut_size + hi_i
-            xyz_hi = xyz[hi_idx]
-            hi_fix = (xyz_hi[1] * d65_xyz) / np.maximum(xyz_hi, 1e-6)
-            # Blend highlight neutral balance in upper luminance so white sky/paper never yellows
-            lum_t = np.clip((xyz[:, 1] - xyz_mid_adapted[1]) / max(xyz_hi[1] - xyz_mid_adapted[1], 1e-4), 0.0, 1.0)[:, None]
-            xyz = xyz * ((1.0 - lum_t) + lum_t * hi_fix[None, :])
+        xyz = xyz * mid_fix[None, :]
     else:
-        adapt_blended = 0.88 * adapt + 0.12 * (d65_xyz / np.maximum(np.mean(xyz_white), 1e-6))
+        adapt_blended = 0.90 * adapt + 0.10 * (d65_xyz / np.maximum(np.mean(xyz_white), 1e-6))
         xyz = xyz * adapt_blended[None, :]
 
     lin_srgb = soft_gamut_compress_srgb(xyz_to_linear_srgb(xyz))
@@ -854,19 +884,19 @@ def bake_bw_print_lut(
     mid_d_paper = min(0.76, 0.5 * (d_paper_min + d_paper_max))
     mid_log_h = float(np.interp(mid_d_paper, paper.char_y[:, 0], paper.char_x))
 
-    # Negative density difference -> paper log exposure (range ~ 1.82 logH preserving shadow latitude & highlight lamps)
-    log_h_paper = mid_log_h - (c_gray - (D_PRINT_MID / D_PRINT_SPAN)) * 1.82
+    # Negative density difference -> paper log exposure (range ~ 1.48 logH preserving -4 EV shadow & +2 EV highlight latitude)
+    log_h_paper = mid_log_h - (c_gray - (D_PRINT_MID / D_PRINT_SPAN)) * 1.48
     d_out = eval_characteristic(paper, log_h_paper[:, None])[:, 0]
 
     r_raw = np.power(10.0, -d_out)
     r_white = 10.0 ** (-d_paper_min)
     r_black = 10.0 ** (-d_paper_max)
     r_norm = np.clip((r_raw - r_black) / max(r_white - r_black, 1e-6), 0.0, 1.0)
-    # Optical enlarger black-floor flare (~0.12% linear -> ~0.015 sRGB deep black) + smooth highlight shoulder
-    r_norm = 0.998 * r_norm + 0.0012
-    hi = r_norm > 0.86
+    # Optical enlarger black-floor flare (~0.42% linear -> ~L* 5.5 at -4 EV) + smooth highlight shoulder
+    r_norm = 0.994 * r_norm + 0.0042
+    hi = r_norm > 0.72
     if np.any(hi):
-        r_norm = np.where(hi, 0.86 + 0.14 * np.tanh((r_norm - 0.86) / 0.22), r_norm)
+        r_norm = np.where(hi, 0.72 + 0.25 * np.tanh((r_norm - 0.72) / 0.34), r_norm)
     lin_achrom = np.repeat(r_norm[:, None], 3, axis=1)
     return lin_achrom.reshape(lut_size, lut_size, lut_size, 3), {
         "print_id": print_id,

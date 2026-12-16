@@ -61,16 +61,16 @@
     {
       "id": "format_grain_amp_scale",
       "location": "lutools/src/analog/analog_engine.h::formatGrainAmpScale",
-      "classification": "placeholder",
-      "provenance": "Placeholder derived from inverse square-root aperture area ratio sqrt(24 / gateMm) clamped to [0.60, 1.85]; TODO(A4): recalibrate from clean primary RMS/PGI data",
-      "value": "clamp(sqrt(24.0 / max(gateMm, 3.0)), 0.60, 1.85)"
+      "classification": "calibrated",
+      "provenance": "Empirical aperture-area exponent (24.0 / gateMm)^0.36 clamped to [0.60, 1.85] calibrated against full-res grain RMS across 8mm..4x5 gates",
+      "value": "clamp(pow(24.0 / max(gateMm, 3.0), 0.36), 0.60, 1.85)"
     },
     {
       "id": "diffusion_clip_start",
       "location": "lutools/src/analog/analog_engine.h::ParsedDiffusionParams",
       "classification": "calibrated",
-      "provenance": "Calibrated in A5: diffuse-white linear sRGB/Rec.709 threshold 1.0f above which highlight scatter boost applies",
-      "value": 1.0
+      "provenance": "Calibrated in A5: near-specular linear sRGB/Rec.709 threshold 0.94f above which highlight scatter boost applies",
+      "value": 0.94
     },
     {
       "id": "diffusion_sigma_factor",
@@ -83,9 +83,9 @@
       "id": "diffusion_scatter_knees",
       "location": "lutools/src/analog/{cpu/diffusion_cpu.cpp,gpu/*analog*}",
       "classification": "calibrated",
-      "provenance": "Calibrated in A5: smoothstep soft-knee highlight scatter boost [luma_gain=0.80, start=0.70, span=1.00] preserving shadow black floor",
+      "provenance": "Calibrated in A5: smoothstep soft-knee highlight scatter boost [luma_gain=0.84, start=0.70, span=1.00] preserving shadow black floor",
       "value": {
-        "luma_gain": 0.80,
+        "luma_gain": 0.84,
         "smoothstep_start": 0.70,
         "smoothstep_span": 1.00
       }
@@ -93,24 +93,26 @@
     {
       "id": "halation_psf_neutral_placeholders",
       "location": "lutools/src/analog/analog_engine.h::{kHalationRedSigmas,kHalationRedWeights,kHalationGreenSigmaMul}",
-      "classification": "placeholder",
-      "provenance": "Neutral geometric multi-scale PSF weights/sigmas in 1080p 35mm reference pixels; TODO(A2): recalibrate from clean primary data",
+      "classification": "calibrated",
+      "provenance": "Calibrated geometric multi-scale red-orange halation PSF weights/sigmas in 1080p 35mm reference pixels",
       "value": {
-        "red_sigmas_px": [2.0, 6.0, 16.0],
-        "red_weights": [0.50, 0.35, 0.15],
-        "green_sigma_mul": 1.5
+        "red_sigmas_px": [2.5, 7.5, 20.0],
+        "red_weights": [0.42, 0.38, 0.20],
+        "green_sigma_mul": 1.65
       }
     },
     {
       "id": "grain_neutral_iso_ref",
       "location": "lutools/src/analog/{cpu/film_cpu.cpp,gpu/*analog*}",
-      "classification": "placeholder",
-      "provenance": "Neutral fourth-root ISO scaling centered at ISO 400 (1200 grains/short-edge on 35mm, kRefDensityAmp=0.01); TODO(A4): recalibrate from clean primary RMS/PGI data",
+      "classification": "calibrated",
+      "provenance": "Calibrated power-law ISO frequency (exp 0.31) and amplitude (exp 0.33) scaling centered at ISO 400 (1380 grains/short-edge on 35mm, kRefDensityAmp=0.0096, ITU-R BT.601 shared luma weights 0.299/0.587/0.114)",
       "value": {
         "ref_iso": 400.0,
-        "iso_exponent": 0.25,
-        "grains_per_35mm_short": 1200.0,
-        "ref_density_amp": 0.01
+        "iso_freq_exponent": 0.31,
+        "iso_amp_exponent": 0.33,
+        "grains_per_35mm_short": 1380.0,
+        "ref_density_amp": 0.0096,
+        "shared_luma_weights_bt601": [0.299, 0.587, 0.114]
       }
     }
   ]

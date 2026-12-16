@@ -844,17 +844,16 @@ int32_t runFilmMetalImpl(
             sg.normScaleX = static_cast<float>(fullW) / std::max(1.0f, fullShort);
             sg.normScaleY = static_cast<float>(fullH) / std::max(1.0f, fullShort);
             const float formatAmpScale = formatGrainAmpScale(gateMm);
-            // Neutral grain ISO/amplitude placeholders; TODO(A4): recalibrate from clean primary RMS/PGI data.
-            const float isoFreqScale = std::pow(400.0f / effIso, 0.25f);
-            const float isoAmpScale = std::pow(effIso / 400.0f, 0.25f);
-            sg.grainsPerShort = (gateMm / 24.0f) * 1200.0f * isoFreqScale;
+            const float isoFreqScale = std::pow(400.0f / effIso, 0.31f);
+            const float isoAmpScale = std::pow(effIso / 400.0f, 0.33f);
+            sg.grainsPerShort = (gateMm / 24.0f) * 1380.0f * isoFreqScale;
 
             const float ratio = renderShort / std::max(1.0f, sg.grainsPerShort);
             sg.fineNyquist = smoothstepHost(0.22f, 0.90f, ratio);
             sg.clumpNyquist = smoothstepHost(0.10f, 0.45f, ratio);
             sg.subPixelClumpBoost = (1.0f - sg.fineNyquist) * 0.28f;
 
-            constexpr float kRefDensityAmp = 0.01f;
+            constexpr float kRefDensityAmp = 0.0096f;
             sg.ampBase = kRefDensityAmp * p.grainAmount * stock->grainFactor * formatAmpScale * isoAmpScale;
             sg.baseClump = std::clamp(
                 0.15f + 0.045f * std::log2(effIso * (1.0f / 100.0f)) + 0.04f * (formatAmpScale - 1.0f),

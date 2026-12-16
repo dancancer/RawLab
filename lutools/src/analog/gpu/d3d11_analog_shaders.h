@@ -266,8 +266,8 @@ void main(uint3 dtid : SV_DispatchThreadID) {
     }
     float3 rgb = max(c, 0.0f);
     float peak = max(rgb.r, max(rgb.g, rgb.b));
-    if (peak > clipStart * 0.80f) {
-        float clipMask = analogSmoothstep(clipStart * 0.80f, clipStart, peak);
+    if (peak > clipStart * 0.84f) {
+        float clipMask = analogSmoothstep(clipStart * 0.84f, clipStart, peak);
         if (recoveryEnabled != 0u && clipMask > 1e-3f) {
             static const int kDx[8] = {-1, 0, 1, -1, 1, -1, 0, 1};
             static const int kDy[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
@@ -475,9 +475,9 @@ void main(uint3 dtid : SV_DispatchThreadID) {
     float3 c = min(max(linIn[idx] * f0.x, 0.0f), 65000.0f);
     linTex[dtid.xy] = float4(c, 1.0f);
     if (u0.z != 0u) {
-        float lum = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+        float lum = 0.35f * c.r + 0.50f * c.g + 0.15f * c.b;
         float maxCh = max(c.r, max(c.g, c.b));
-        float sig = max(lum, maxCh * 0.72f);
+        float sig = max(lum, maxCh * 0.80f);
         float soft = clamp(sig - f0.y + f0.z, 0.0f, 2.0f * f0.z);
         float ex = (soft * soft) / (4.0f * f0.z + 1e-5f) + max(0.0f, sig - f0.y - f0.z);
         pierceTex[dtid.xy] = float4(ex, ex, ex, 1.0f);
@@ -589,7 +589,7 @@ void main(uint3 dtid : SV_DispatchThreadID) {
         float cEff = (clumpW + f1.z) * f1.y;
         float fEff = fineW * f1.x;
         float3 t = fine * fEff + clump * cEff;
-        float sharedVal = 0.2126f * t.r + 0.7152f * t.g + 0.0722f * t.b;
+        float sharedVal = 0.299f * t.r + 0.587f * t.g + 0.114f * t.b;
         float3 gr = (float3(sharedVal, sharedVal, sharedVal) + (t - sharedVal) * localChroma) * f3.rgb;
 
         float gainR = exposureGrainGain(ev.r, d.r, isRev, f2.z);

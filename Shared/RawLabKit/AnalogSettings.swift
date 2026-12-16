@@ -57,8 +57,8 @@ public struct OpticalDiffusionSettings: Codable, Equatable, Hashable, Sendable {
     public static let highlightBoostRange: ClosedRange<Double> = 0.0...4.0
 
     public var enabled: Bool = false
-    public var family: String = "Black Pro-Mist"
-    public var preset: String = "Quarter"
+    public var family: String = "Shadow-Retaining Mist"
+    public var preset: String = "Light 1/4"
     public var intensity: Double = 1.0
     public var focalMm: Double? = nil
     public var edgeMode: OpticalDiffusionEdgeMode = .mirrored
@@ -68,8 +68,8 @@ public struct OpticalDiffusionSettings: Codable, Equatable, Hashable, Sendable {
 
     public init(
         enabled: Bool = false,
-        family: String = "Black Pro-Mist",
-        preset: String = "Quarter",
+        family: String = "Shadow-Retaining Mist",
+        preset: String = "Light 1/4",
         intensity: Double = 1.0,
         focalMm: Double? = nil,
         edgeMode: OpticalDiffusionEdgeMode = .mirrored,
@@ -112,8 +112,8 @@ public struct OpticalDiffusionSettings: Codable, Equatable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let candidate = Self(
             enabled: try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false,
-            family: try c.decodeIfPresent(String.self, forKey: .family) ?? "Black Pro-Mist",
-            preset: try c.decodeIfPresent(String.self, forKey: .preset) ?? "Quarter",
+            family: try c.decodeIfPresent(String.self, forKey: .family) ?? "Shadow-Retaining Mist",
+            preset: try c.decodeIfPresent(String.self, forKey: .preset) ?? "Light 1/4",
             intensity: try c.decodeIfPresent(Double.self, forKey: .intensity) ?? 1.0,
             focalMm: try c.decodeIfPresent(Double.self, forKey: .focalMm),
             edgeMode: try c.decodeIfPresent(OpticalDiffusionEdgeMode.self, forKey: .edgeMode) ?? .mirrored,

@@ -109,8 +109,8 @@ struct ParsedDiffusionParams {
     bool recoveryEnabled = false;
     float recoveryRadius = 8.0f;
     float recoverySaturation = 2.0f;
-    // Calibrated in A5: unit diffuse-white threshold (1.0 in linear sRGB/Rec.709).
-    float clipStart = 1.0f;
+    // Calibrated in A5: highlight recovery/boost start threshold in linear sRGB/Rec.709.
+    float clipStart = 0.94f;
 };
 
 struct ParsedFilmParams {
@@ -246,10 +246,9 @@ inline float gateShortEdgeMm(const std::string& format) noexcept {
     return 24.0f;
 }
 
-// Physical 1/sqrt(area) aperture grain scaling relative to 35mm (24mm short edge).
-// TODO(A4): recalibrate from clean primary RMS/PGI data.
+// Physical aperture grain amplitude scaling calibrated relative to 35mm (24mm short edge).
 inline float formatGrainAmpScale(float gateMm) noexcept {
-    return std::clamp(std::sqrt(24.0f / std::max(gateMm, 3.0f)), 0.60f, 1.85f);
+    return std::clamp(std::pow(24.0f / std::max(gateMm, 3.0f), 0.36f), 0.60f, 1.85f);
 }
 
 // Calibrated in A5: angular PSF scale relative to 512 px long edge at 50 mm (35 mm equivalent).
@@ -306,11 +305,10 @@ inline Vec3 applyParametricLab(Vec3 c, float labVibrance, float labDensity, floa
     return c;
 }
 
-// Neutral halation PSF placeholders in pixels of a 1080 px short edge on 35 mm.
-// TODO(A2): recalibrate from clean primary data.
-inline constexpr float kHalationRedSigmas[3] = {2.0f, 6.0f, 16.0f};
-inline constexpr float kHalationRedWeights[3] = {0.50f, 0.35f, 0.15f};
-inline constexpr float kHalationGreenSigmaMul = 1.5f;
+// Calibrated halation multi-scale PSF weights/sigmas in 1080p 35mm reference pixels.
+inline constexpr float kHalationRedSigmas[3] = {2.5f, 7.5f, 20.0f};
+inline constexpr float kHalationRedWeights[3] = {0.42f, 0.38f, 0.20f};
+inline constexpr float kHalationGreenSigmaMul = 1.65f;
 
 inline float halationResScale(float frameShortEdgePx, float gateMm, float radiusScale) noexcept {
     const float gateScale = std::clamp((24.0f / gateMm) * radiusScale, 0.25f, 4.0f);

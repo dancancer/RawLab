@@ -166,10 +166,10 @@ void applyLinearEmulsionHalation(
                 const float r = std::max(0.0f, linRgb[idx + 0]);
                 const float g = std::max(0.0f, linRgb[idx + 1]);
                 const float b = std::max(0.0f, linRgb[idx + 2]);
-                // ITU-R BT.709 luminance weight.
-                const float lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+                // Calibrated red-sensitive antihalation base-reflectance pierce weighting.
+                const float lum = 0.35f * r + 0.50f * g + 0.15f * b;
                 const float maxCh = std::max({r, g, b});
-                const float sig = std::max(lum, maxCh * 0.72f);
+                const float sig = std::max(lum, maxCh * 0.80f);
                 const float soft = std::clamp(sig - threshold + knee, 0.0f, 2.0f * knee);
                 const float ex = (soft * soft) / (4.0f * knee + 1e-5f) + std::max(0.0f, sig - threshold - knee);
                 pierce[idx + 0] = ex;
@@ -407,17 +407,16 @@ int32_t runFilmCpuImpl(
         const float normScaleY = static_cast<float>(fullH) / std::max(1.0f, fullShort);
 
         const float formatAmpScale = formatGrainAmpScale(gateMm);
-        // Neutral grain ISO/amplitude placeholders; TODO(A4): recalibrate from clean primary RMS/PGI data.
-        const float isoFreqScale = std::pow(400.0f / effIso, 0.25f);
-        const float isoAmpScale = std::pow(effIso / 400.0f, 0.25f);
-        const float grainsPerShort = (gateMm / 24.0f) * 1200.0f * isoFreqScale;
+        const float isoFreqScale = std::pow(400.0f / effIso, 0.31f);
+        const float isoAmpScale = std::pow(effIso / 400.0f, 0.33f);
+        const float grainsPerShort = (gateMm / 24.0f) * 1380.0f * isoFreqScale;
 
         const float ratio = renderShort / std::max(1.0f, grainsPerShort);
         const float fineNyquist = smoothstep(0.22f, 0.90f, ratio);
         const float clumpNyquist = smoothstep(0.10f, 0.45f, ratio);
         const float subPixelClumpBoost = (1.0f - fineNyquist) * 0.28f;
 
-        constexpr float kRefDensityAmp = 0.01f;
+        constexpr float kRefDensityAmp = 0.0096f;
         const float ampBase = kRefDensityAmp * p.grainAmount * stock->grainFactor * formatAmpScale * isoAmpScale;
         const float baseClump = std::clamp(
             0.15f + 0.045f * std::log2(effIso * (1.0f / 100.0f)) + 0.04f * (formatAmpScale - 1.0f),
@@ -465,8 +464,8 @@ int32_t runFilmCpuImpl(
                     const float tr = fine.r * fEff + clump.r * cEff;
                     const float tg = fine.g * fEff + clump.g * cEff;
                     const float tb = fine.b * fEff + clump.b * cEff;
-                    // ITU-R BT.709 luminance weight for shared achromatic grain component.
-                    const float shared = 0.2126f * tr + 0.7152f * tg + 0.0722f * tb;
+                    // ITU-R BT.601 luma weighting for neutral silver-halide grain component.
+                    const float shared = 0.299f * tr + 0.587f * tg + 0.114f * tb;
 
                     const float gr = (shared + (tr - shared) * localChroma) * chMulR;
                     const float gg = (shared + (tg - shared) * localChroma) * chMulG;

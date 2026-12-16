@@ -95,66 +95,68 @@ def build_clean_diffusion_presets() -> list[DiffusionPresetSpec]:
     """Construct 22 physically parameterized optical diffusion presets across 5 families."""
     presets: list[DiffusionPresetSpec] = []
 
-    # 1. Shadow-Retaining Mist: wide optical bloom around highlights while keeping blacks deep.
-    sr_sigmas = (2.20, 8.50, 30.00, 105.00)
-    sr_shape = (0.14, 0.24, 0.34, 0.28)
-    sr_tint = (1.04, 1.00, 0.94)
+    # 1. Shadow-Retaining Mist: concentrates ~62% scatter energy in tight/mid specular halo skirts
+    # (3.4, 10.5 px @ 512px ref -> ~17-55px glow on 24MP) so point lights form a vivid glowing halo
+    # while deep shadows stay crisp and avoid hazy veiling.
+    sr_sigmas = (3.40, 10.50, 28.00, 85.00)
+    sr_shape = (0.22, 0.40, 0.26, 0.12)
+    sr_tint = (1.02, 1.00, 0.96)
     for label, eta, free in (
-        ("Subtle 1/8", 0.065, False),
-        ("Light 1/4", 0.135, True),
-        ("Medium 1/2", 0.245, False),
-        ("Strong 1", 0.390, False),
-        ("Heavy 2", 0.550, False),
+        ("Subtle 1/8", 0.036, False),
+        ("Light 1/4", 0.072, True),
+        ("Medium 1/2", 0.140, False),
+        ("Strong 1", 0.255, False),
+        ("Heavy 2", 0.410, False),
     ):
         presets.append(
             _build_preset("Shadow-Retaining Mist", label, sr_sigmas, sr_shape, eta, sr_tint, is_free=free)
         )
 
-    # 2. Pure Veil Mist: broad atmospheric haze lifting midtones and shadows evenly.
-    pv_sigmas = (3.50, 14.00, 48.00, 155.00)
-    pv_shape = (0.12, 0.22, 0.34, 0.32)
+    # 2. Pure Veil Mist: optical mist with wider mid-to-outer skirt lifting shadows gently.
+    pv_sigmas = (3.60, 12.00, 34.00, 110.00)
+    pv_shape = (0.20, 0.36, 0.28, 0.16)
     pv_tint = (1.01, 1.00, 0.99)
     for label, eta in (
-        ("Subtle 1/8", 0.085),
-        ("Light 1/4", 0.175),
-        ("Medium 1/2", 0.305),
-        ("Strong 1", 0.465),
-        ("Heavy 2", 0.625),
+        ("Subtle 1/8", 0.090),
+        ("Light 1/4", 0.185),
+        ("Medium 1/2", 0.320),
+        ("Strong 1", 0.480),
+        ("Heavy 2", 0.640),
     ):
         presets.append(_build_preset("Pure Veil Mist", label, pv_sigmas, pv_shape, eta, pv_tint))
 
-    # 3. Sparkle Highlight Veil: crisp crystalline specular glint with minimal veil on skin/shadows.
-    sp_sigmas = (0.85, 3.00, 12.00, 48.00)
-    sp_shape = (0.34, 0.34, 0.20, 0.12)
-    sp_tint = (0.94, 1.00, 1.12)
+    # 3. Sparkle Highlight Veil: crisp specular shimmer with compact outer skirt.
+    sp_sigmas = (1.40, 4.80, 14.50, 46.00)
+    sp_shape = (0.38, 0.36, 0.18, 0.08)
+    sp_tint = (0.96, 1.00, 1.08)
     for label, eta in (
-        ("Subtle 1/8", 0.100),
-        ("Light 1/4", 0.200),
-        ("Medium 1/2", 0.340),
-        ("Strong 1", 0.480),
+        ("Subtle 1/8", 0.110),
+        ("Light 1/4", 0.215),
+        ("Medium 1/2", 0.355),
+        ("Strong 1", 0.500),
     ):
         presets.append(_build_preset("Sparkle Highlight Veil", label, sp_sigmas, sp_shape, eta, sp_tint))
 
-    # 4. Classic Soft Focus: optical lenslet / spherical-aberration micro-bloom smoothing skin texture.
-    sf_sigmas = (1.80, 5.20, 15.00, 45.00)
-    sf_shape = (0.42, 0.32, 0.18, 0.08)
-    sf_tint = (1.06, 1.00, 0.92)
+    # 4. Classic Soft Focus: optical lenslet micro-bloom smoothing portrait skin & highlights.
+    sf_sigmas = (2.00, 5.80, 16.00, 44.00)
+    sf_shape = (0.44, 0.32, 0.16, 0.08)
+    sf_tint = (1.05, 1.00, 0.93)
     for label, eta in (
-        ("Subtle 1/8", 0.120),
-        ("Light 1/4", 0.240),
-        ("Medium 1/2", 0.400),
-        ("Strong 1", 0.580),
+        ("Subtle 1/8", 0.130),
+        ("Light 1/4", 0.250),
+        ("Medium 1/2", 0.410),
+        ("Strong 1", 0.590),
     ):
         presets.append(_build_preset("Classic Soft Focus", label, sf_sigmas, sf_shape, eta, sf_tint))
 
-    # 5. Warm Edge Soft: unmistakable golden-amber atmospheric glow around highlights & silhouettes.
-    we_sigmas = (2.50, 10.00, 36.00, 125.00)
-    we_shape = (0.16, 0.26, 0.32, 0.26)
-    we_tint = (1.42, 1.02, 0.42)
+    # 5. Warm Edge Soft: amber-biased specular glow with concentrated inner/mid halo skirt.
+    we_sigmas = (2.80, 9.20, 26.00, 82.00)
+    we_shape = (0.24, 0.40, 0.24, 0.12)
+    we_tint = (1.36, 1.02, 0.48)
     for label, eta in (
-        ("Subtle 1/8", 0.110),
-        ("Light 1/4", 0.220),
-        ("Medium 1/2", 0.360),
+        ("Subtle 1/8", 0.115),
+        ("Light 1/4", 0.230),
+        ("Medium 1/2", 0.370),
         ("Strong 1", 0.520),
     ):
         presets.append(_build_preset("Warm Edge Soft", label, we_sigmas, we_shape, eta, we_tint))

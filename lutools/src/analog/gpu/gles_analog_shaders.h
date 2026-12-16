@@ -252,8 +252,8 @@ void main() {
     }
     vec3 rgb = max(c, vec3(0.0));
     float peak = max(rgb.r, max(rgb.g, rgb.b));
-    if (peak > clipStart * 0.80) {
-        float clipMask = analogSmoothstep(clipStart * 0.80, clipStart, peak);
+    if (peak > clipStart * 0.84) {
+        float clipMask = analogSmoothstep(clipStart * 0.84, clipStart, peak);
         if (recoveryEnabled != 0u && clipMask > 1e-3) {
             const int kDx[8] = int[8](-1, 0, 1, -1, 1, -1, 0, 1);
             const int kDy[8] = int[8](-1, -1, -1, 0, 0, 1, 1, 1);
@@ -462,9 +462,9 @@ void main() {
     vec3 c = min(max(texelFetch(linInTex, xy, 0).rgb * f0.x, vec3(0.0)), vec3(65000.0));
     imageStore(linTex, xy, vec4(c, 1.0));
     if (u0.z != 0u) {
-        float lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+        float lum = 0.35 * c.r + 0.50 * c.g + 0.15 * c.b;
         float maxCh = max(c.r, max(c.g, c.b));
-        float sig = max(lum, maxCh * 0.72);
+        float sig = max(lum, maxCh * 0.80);
         float soft = clamp(sig - f0.y + f0.z, 0.0, 2.0 * f0.z);
         float ex = (soft * soft) / (4.0 * f0.z + 1e-5) + max(0.0, sig - f0.y - f0.z);
         imageStore(pierceTex, xy, vec4(ex, ex, ex, 1.0));
@@ -573,7 +573,7 @@ void main() {
         float cEff = (clumpW + f1.z) * f1.y;
         float fEff = fineW * f1.x;
         vec3 t = fine * fEff + clump * cEff;
-        float sharedVal = 0.2126 * t.r + 0.7152 * t.g + 0.0722 * t.b;
+        float sharedVal = 0.299 * t.r + 0.587 * t.g + 0.114 * t.b;
         vec3 gr = (vec3(sharedVal) + (t - vec3(sharedVal)) * localChroma) * f3.rgb;
 
         float gainR = exposureGrainGain(ev.r, d.r, isRev, f2.z);

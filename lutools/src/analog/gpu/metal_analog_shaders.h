@@ -359,8 +359,8 @@ kernel void analogDiffusionScatterSource(
     }
     float3 rgb = max(c, float3(0.0f));
     float peak = max(rgb.r, max(rgb.g, rgb.b));
-    if (peak > p.clipStart * 0.80f) {
-        float clipMask = analogSmoothstep(p.clipStart * 0.80f, p.clipStart, peak);
+    if (peak > p.clipStart * 0.84f) {
+        float clipMask = analogSmoothstep(p.clipStart * 0.84f, p.clipStart, peak);
         if (p.recoveryEnabled != 0u && clipMask > 1e-3f) {
             const int kDx[8] = {-1, 0, 1, -1, 1, -1, 0, 1};
             const int kDy[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
@@ -538,9 +538,9 @@ kernel void analogFilmPrepLinear(
     linTex.write(float4(c, 1.0f), gid);
 
     if (p.halEnabled != 0u) {
-        float lum = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+        float lum = 0.35f * c.r + 0.50f * c.g + 0.15f * c.b;
         float maxCh = max(c.r, max(c.g, c.b));
-        float sig = max(lum, maxCh * 0.72f);
+        float sig = max(lum, maxCh * 0.80f);
         float soft = clamp(sig - p.halThreshold + p.halKnee, 0.0f, 2.0f * p.halKnee);
         float ex = (soft * soft) / (4.0f * p.halKnee + 1e-5f) + max(0.0f, sig - p.halThreshold - p.halKnee);
         pierceTex.write(float4(ex, ex, ex, 1.0f), gid);
@@ -639,7 +639,7 @@ kernel void analogFilmStockAndGrain(
         float cEff = (clumpW + p.subPixelClumpBoost) * p.clumpNyquist;
         float fEff = fineW * p.fineNyquist;
         float3 t = fine * fEff + clump * cEff;
-        float shared = 0.2126f * t.r + 0.7152f * t.g + 0.0722f * t.b;
+        float shared = 0.299f * t.r + 0.587f * t.g + 0.114f * t.b;
         float3 gr = (float3(shared) + (t - float3(shared)) * localChroma) * float3(p.chMulR, p.chMulG, p.chMulB);
 
         float gainR = exposureGrainGain(ev.r, d.r, isRev, p.exposureCoupling);

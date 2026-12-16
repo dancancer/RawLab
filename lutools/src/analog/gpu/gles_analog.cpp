@@ -848,16 +848,15 @@ int32_t runFilmGlesImpl(
         f0[1] = static_cast<float>(fullW) / std::max(1.0f, fullShort);
         f0[2] = static_cast<float>(fullH) / std::max(1.0f, fullShort);
         const float formatAmpScale = formatGrainAmpScale(gateMm);
-        // Neutral grain ISO/amplitude placeholders; TODO(A4): recalibrate from clean primary RMS/PGI data.
-        const float isoFreqScale = std::pow(400.0f / effIso, 0.25f);
-        const float isoAmpScale = std::pow(effIso / 400.0f, 0.25f);
-        f0[3] = (gateMm / 24.0f) * 1200.0f * isoFreqScale;
+        const float isoFreqScale = std::pow(400.0f / effIso, 0.31f);
+        const float isoAmpScale = std::pow(effIso / 400.0f, 0.33f);
+        f0[3] = (gateMm / 24.0f) * 1380.0f * isoFreqScale;
 
         const float ratio = renderShort / std::max(1.0f, f0[3]);
         f1[0] = smoothstepHost(0.22f, 0.90f, ratio);
         f1[1] = smoothstepHost(0.10f, 0.45f, ratio);
         f1[2] = (1.0f - f1[0]) * 0.28f;
-        constexpr float kRefDensityAmp = 0.01f;
+        constexpr float kRefDensityAmp = 0.0096f;
         f1[3] = kRefDensityAmp * p.grainAmount * stock->grainFactor * formatAmpScale * isoAmpScale;
         f2[0] = std::clamp(
             0.15f + 0.045f * std::log2(effIso * (1.0f / 100.0f)) + 0.04f * (formatAmpScale - 1.0f),

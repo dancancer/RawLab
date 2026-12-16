@@ -125,6 +125,11 @@ inline bool writeSyntheticDiffusionCatalog(const std::filesystem::path& path) {
             {3.0f, 10.0f, 0.0f, 0.0f},
             {{0.22f, 0.22f, 0.22f}, {0.16f, 0.16f, 0.16f}, {0, 0, 0}, {0, 0, 0}}
         },
+        {
+            "Shadow-Retaining Mist", "Light 1/4", 2u, true, 1u,
+            {3.4f, 10.5f, 0.0f, 0.0f},
+            {{0.045f, 0.044f, 0.042f}, {0.065f, 0.064f, 0.061f}, {0, 0, 0}, {0, 0, 0}}
+        },
     };
 
     const char magic[4] = {'R', 'O', 'P', 'T'};

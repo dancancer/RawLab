@@ -380,6 +380,56 @@ class BakeV4Tests(unittest.TestCase):
                     Path(tmp) / "bad.rfilm", [bad_entry], [lut_gold], [("photocolor_std", plut)], lut_size=9
                 )
 
+    def test_calibrated_spectral_matrices_and_highlight_shoulder(self) -> None:
+        endura = load_color_material("kodak-endura-premier", self.tables, data_dir=DATA_DIR)
+        v5207 = load_color_material("kodak-vision3-250d-5207", self.tables, data_dir=DATA_DIR)
+        prior = ReflectancePriorTable(self.tables)
+        cfg_plain = StockBakeConfig(
+            stock_id="TestNeg",
+            display_name="TestNeg",
+            system="PhotoColor",
+            default_print="photocolor_std",
+            material_id=v5207.material_id,
+            native_iso=250.0,
+            grain_factor=0.85,
+        )
+        cfg_mat = StockBakeConfig(
+            stock_id="TestNegMat",
+            display_name="TestNegMat",
+            system="PhotoColor",
+            default_print="photocolor_std",
+            material_id=v5207.material_id,
+            native_iso=250.0,
+            grain_factor=0.85,
+            exposure_matrix=((1.0, 0.12, 0.08), (0.0, 1.0, 0.0), (0.10, 0.18, 1.0)),
+            log_h_matrix=((1.25, -0.15, -0.10), (-0.08, 1.30, -0.05), (-0.12, -0.18, 1.32)),
+        )
+        lut_plain, _ = bake_color_negative_stock_lut(cfg_plain, v5207, self.tables, prior, endura, lut_size=9)
+        lut_mat, _ = bake_color_negative_stock_lut(cfg_mat, v5207, self.tables, prior, endura, lut_size=9)
+        self.assertGreater(float(np.max(np.abs(lut_mat - lut_plain))), 0.01)
+
+        plut_flat, _ = bake_color_print_lut(
+            "p_flat", endura, self.tables, v5207,
+            contrast_scale=0.68, flare=0.018, highlight_shoulder=0.0, crosstalk_blend=0.22, lut_size=9,
+        )
+        plut_sh, _ = bake_color_print_lut(
+            "p_sh", endura, self.tables, v5207,
+            contrast_scale=0.68, flare=0.018, highlight_shoulder=1.0, crosstalk_blend=0.22, lut_size=9,
+        )
+        # Highlight shoulder retains continuous gradation between grid nodes 6 and 8 (upper highlight density)
+        hi_diff = float(np.mean(plut_sh[8, 8, 8] - plut_sh[6, 6, 6]))
+        self.assertGreater(hi_diff, 0.02)
+
+    def test_shadow_retaining_mist_inner_halo_weight(self) -> None:
+        presets = build_clean_diffusion_presets()
+        srm = [p for p in presets if p.family == "Shadow-Retaining Mist" and p.preset == "Light 1/4"]
+        self.assertEqual(len(srm), 1)
+        spec = srm[0]
+        total_r = sum(w[0] for w in spec.weights)
+        inner_mid_r = spec.weights[0][0] + spec.weights[1][0]
+        self.assertGreater(inner_mid_r / max(total_r, 1e-6), 0.58)
+        self.assertLess(spec.sigmas[1], 12.0)
+
 
 if __name__ == "__main__":
     unittest.main()

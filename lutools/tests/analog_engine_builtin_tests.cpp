@@ -243,6 +243,34 @@ int main() {
         check(maxDiff <= 1, "B&W monochrome stock stays achromatic under nonzero Lab ops");
     }
 
+    // 8. Legacy diffusion family/preset strings alias cleanly to current descriptive presets.
+    {
+        auto renderDiff = [&](const std::string& fam, const std::string& pre) {
+            sony2fuji::Pipeline p;
+            sony2fuji::Pipeline::RenderExecutionOptions opts{};
+            opts.inputType = sony2fuji::RenderInputType::DisplayBuffer;
+            opts.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+            opts.inputPixels = inputRgb.data();
+            opts.inputWidth = static_cast<uint32_t>(w);
+            opts.inputHeight = static_cast<uint32_t>(h);
+            opts.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+            opts.intent = sony2fuji::RenderIntent::Preview;
+            opts.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+            opts.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
+            opts.sizeMode = sony2fuji::RenderSizeMode::Native;
+            std::ostringstream st;
+            st << R"json({"schema_version":22,"processing":{"family":"rawlab","version":3,"quality":"standard"},"edits":{"optical_diffusion":{"enabled":true,"family":")json"
+               << fam << R"json(","preset":")json" << pre << R"json(","intensity":1.0}}})json";
+            sony2fuji::OwnedPixelBuffer out{};
+            check(p.renderWithOptions(opts, st.str().c_str(), &out) == sony2fuji::RenderStatus::Ok,
+                  "Diffusion render ok for " + fam + "/" + pre);
+            return out;
+        };
+        const auto curOut = renderDiff("Shadow-Retaining Mist", "Light 1/4");
+        const auto legOut = renderDiff("Black Pro-Mist", "Quarter");
+        check(sameBuffer(curOut, legOut), "Legacy BPM Quarter aliases byte-identically to Shadow-Retaining Mist Light 1/4");
+    }
+
     sony2fuji_analog_trim_memory();
 
     if (gFailures == 0) {

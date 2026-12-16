@@ -421,11 +421,11 @@ public extension AdjustmentTransferValue {
         let family: String
         if let v = object["family"] {
             guard let s = v.string, !s.isEmpty else { return nil }; family = s
-        } else { family = "Black Pro-Mist" }
+        } else { family = "Shadow-Retaining Mist" }
         let preset: String
         if let v = object["preset"] {
             guard let s = v.string, !s.isEmpty else { return nil }; preset = s
-        } else { preset = "Quarter" }
+        } else { preset = "Light 1/4" }
         let intensity: Double
         if let v = object["intensity"] {
             guard let n = v.number, n.isFinite, OpticalDiffusionSettings.intensityRange.contains(n) else { return nil }; intensity = n
