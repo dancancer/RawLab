@@ -2993,6 +2993,39 @@ void testProvenanceAdditiveMigrationValidationAndCApiRoundTrip() {
     assert(!got.at("unknown_slices").contains("record_source_note"));
     assert(!got.at("unknown_slices").contains("record_source_timestamp_ms"));
 
+    // Windows PascalCase Settings via C ABI must also extract provenance without leaking into unknown_slices
+    sony2fuji_store* winCStore = nullptr;
+    const auto winDataDir = guard.dir / "win-data";
+    assert(sony2fuji_store_open(pathToUtf8(winDataDir).c_str(), SONY2FUJI_STORE_PLATFORM_WINDOWS, &winCStore) == SONY2FUJI_STATUS_OK);
+    const Json winRecWithProv = {
+        {"Identity", {{"Path", "C:\\Photos\\WinProv.ARW"}, {"Length", 4096}}},
+        {"Look", "builtin:provia"},
+        {"Settings", {
+            {"SettingsVersion", 2},
+            {"Values", Json::array({1.0, 0.25, 6500.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0})},
+            {"ExposureMode", 1},
+            {"CameraWhiteBalance", true},
+        }},
+        {"source_kind", "agent_cli"},
+        {"source_note", "Windows direct C ABI upsert"},
+        {"source_timestamp_ms", 1734200009999LL},
+        {"FutureWinRecordField", "keep_win"},
+    };
+    assert(sony2fuji_edits_upsert(winCStore, "C:\\Photos\\WinProv.ARW", winRecWithProv.dump().c_str()) == SONY2FUJI_STATUS_OK);
+    int32_t winFound = 0;
+    sony2fuji_blob winBlob{};
+    assert(sony2fuji_edits_get(winCStore, "c:\\photos\\winprov.arw", 0, &winFound, &winBlob) == SONY2FUJI_STATUS_OK && winFound == 1);
+    const Json winGot = Json::parse(std::string(static_cast<const char*>(winBlob.data), winBlob.size_bytes));
+    sony2fuji_release_blob(&winBlob);
+    assert(winGot.at("source_kind") == "agent_cli");
+    assert(winGot.at("source_note") == "Windows direct C ABI upsert");
+    assert(winGot.at("source_timestamp_ms") == 1734200009999LL);
+    assert(winGot.at("unknown_slices").at("record").at("FutureWinRecordField") == "keep_win");
+    assert(!winGot.at("unknown_slices").at("record").contains("source_kind"));
+    assert(!winGot.at("unknown_slices").at("record").contains("source_note"));
+    assert(!winGot.at("unknown_slices").at("record").contains("source_timestamp_ms"));
+    sony2fuji_store_close(winCStore);
+
     // Invalid source_kind, >512 codepoint note, and negative timestamp must fail cleanly
     Json badKind = validRec;
     badKind["source_kind"] = "unknown_actor";

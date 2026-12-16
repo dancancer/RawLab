@@ -1326,8 +1326,22 @@ void EditStoreSqlite::upsertEdit(const std::string& photoKey, const std::string&
         updatedAtMs = input.at("updated_at_ms").get<int64_t>();
     }
 
+    auto stripEnvelopeKeysFromUnknownRecord = [](Json& unk) {
+        if (unk.contains("record") && unk.at("record").is_object()) {
+            Json& recUnk = unk.at("record");
+            for (const char* k : {"identity", "Identity", "unknown_slices", "updated_at_ms",
+                                  "source_kind", "source_note", "source_timestamp_ms", "provenance"}) {
+                recUnk.erase(k);
+            }
+            if (recUnk.empty()) {
+                unk.erase("record");
+            }
+        }
+    };
+
     if (input.contains("Settings") && input.at("Settings").is_object()) {
         auto [canon, unk] = canonicalizeWindowsRecord(input);
+        stripEnvelopeKeysFromUnknownRecord(unk);
         canonicalState = std::move(canon);
         stripKnownWave2UnknownSettings(unknownSlices, true);
         mergeUnknownSlices(unknownSlices, unk);
@@ -1349,12 +1363,17 @@ void EditStoreSqlite::upsertEdit(const std::string& photoKey, const std::string&
         if (auto u = parseUpdatedAtMs(input.at("state")); u.has_value()) updatedAtMs = *u;
     } else if (input.contains("settings") && input.at("settings").is_object()) {
         auto [canon, unk] = canonicalizeAppleState(input, platform_ == StorePlatform::IOS);
+        stripEnvelopeKeysFromUnknownRecord(unk);
         canonicalState = std::move(canon);
         stripKnownWave2UnknownSettings(unknownSlices, false);
         mergeUnknownSlices(unknownSlices, unk);
         if (auto u = parseUpdatedAtMs(input); u.has_value()) updatedAtMs = *u;
     } else {
         canonicalState = input;
+        for (const char* k : {"identity", "Identity", "unknown_slices", "updated_at_ms",
+                              "source_kind", "source_note", "source_timestamp_ms", "provenance"}) {
+            canonicalState.erase(k);
+        }
         stripKnownWave2UnknownSettings(unknownSlices, platform_ == StorePlatform::Windows);
     }
 

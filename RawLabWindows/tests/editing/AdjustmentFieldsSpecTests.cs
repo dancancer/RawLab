@@ -385,6 +385,7 @@ public sealed class AdjustmentFieldsSpecTests
     }
 
     [Fact]
+    [Trait("Category", "Model")]
     public void V25SelfDescribingCapabilitiesAndDescriptorsMatchSingleSourceSpec()
     {
         var caps = AdjustmentFieldSpec.V25Capabilities;
