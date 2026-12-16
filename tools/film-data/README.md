@@ -1,0 +1,115 @@
+# film-data：胶片与相纸数据的来源清单和自行数字化
+
+这个目录把 Analog 用到的胶片、相纸曲线从厂商数据手册里自行数字化，并记录每个数值的出处。详细计划见 [A0 来源登记与自行数字化](../../docs/design/film-data/2026-12-16-a0-source-registry-and-digitization.md)。
+
+## 规则
+
+- **只用源头数据。** `data/` 里的每个数值都由这里的工具从厂商手册 PDF 的矢量路径取出。
+- **上游数值只作核对。** spectral_film_lut、alcedo-film-lab、fotufilm、spektrafilm 的数值不进仓库；`crosscheck` 只在本机读取它们，报告写到 `.cache/tmp/`。
+- **手册 PDF 不进仓库。** `fetch` 按 SHA-256 下载到 `.cache/shared/film-data/pdfs/<doc_id>.pdf`，哈希或大小不符就报错退出。
+- **不平滑、不外推。** 结果只是在均匀网格上线性插值，网格不超出原曲线的范围。
+- 排除了哪些来源、为什么，见 [EXCLUDED.md](EXCLUDED.md)。
+
+## 运行
+
+在仓库根目录：
+
+```bash
+uv run --project tools/film-data --frozen python -m film_data check       # 校验来源清单、图表定义和数据出处
+uv run --project tools/film-data --frozen python -m film_data fetch       # 下载手册到本机缓存（可指定 doc_id）
+uv run --project tools/film-data --frozen python -m film_data digitize    # 数字化，写 data/ 和叠图
+uv run --project tools/film-data --frozen python -m film_data crosscheck \
+  --film-lab <alcedo-film-lab 克隆> --spectral-film-lut <spectral_film_lut 克隆>
+uv run --project tools/film-data --frozen python -m unittest discover -s tools/film-data/tests -v
+```
+
+- 内网直连下载失败时，可以加 `https_proxy=http://127.0.0.1:7893` 重试。
+- `digitize` 的叠图写到 `.cache/tmp/film-data/overlays/<chart_id>.svg`：线是 PDF 原始路径，点是重采样后的数值按校准反算回页面的位置，刻度旁标着标注值和残差。每次重新数字化后要目视检查。
+- `crosscheck` 的报告写到 `.cache/tmp/film-data/crosscheck/`。
+
+## 文件
+
+| 路径 | 内容 |
+| --- | --- |
+| `sources.json` | 来源清单，每份文档一条 |
+| `charts/<doc_id>.json` | 图表定义，手写 |
+| `data/<material_id>.json` | 数字化结果，由 `digitize` 生成，不要手改 |
+| `film_data/` | 工具代码：`registry`、`fetch`、`pdfvec`、`calibrate`、`digitize`、`overlay`、`crosscheck`、`provenance` |
+| `tests/` | 单元测试；测试用的 PDF 在测试里现场生成，不依赖真实手册 |
+
+### 来源清单 `sources.json`
+
+`{"schema_version": 1, "documents": [...]}`，每条的字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `id` | 小写、用 `-` 连接，例如 `kodak-e4050-2025-01`（厂商、文档号、修订年月） |
+| `publisher`、`document_number`、`title`、`revision` | 发布者、文档编号、标题、修订版 |
+| `url` | 下载地址，必须是 https |
+| `mirror` | 是否为存档镜像；为真时必须填 `mirror_reason` |
+| `sha256`、`bytes`、`retrieved` | 哈希、大小、取用日期（`YYYY-MM-DD`） |
+| `kind` | `manufacturer-datasheet`、`standard-dataset` 或 `secondary` |
+| `license_note` | 许可说明 |
+| `used_for` | 用到它的材料 ID |
+
+- `kind` 为 `secondary`（二手数据）的条目必须带 `approved_by` 和 `approved_on`，记录谁批准了使用。
+- 可以另加说明字段（例如 `note`），校验不会拒绝。
+
+### 图表定义 `charts/<doc_id>.json`
+
+- 顶层：`schema_version`、`doc_id`、`materials`（材料 ID → 厂商、型号、类型、密度类型）、`charts`。
+- 每张图：
+  - `chart_id`、`material_id`、`page`（从 1 开始）、`kind`、`title`；
+  - `approx_frame`：坐标框的大致位置 `[x0, y0, x1, y1]`，PDF 点，原点在页面左下角，y 向上；工具在 3 点以内找到真正的边；
+  - `x`、`y`：`quantity`、`unit`、`scale`（`linear` 或 `log`）、`range`（坐标框两端的标注值）、`tick_step`，或者给出全部刻度值 `ticks`（对数轴必须这样给）；
+  - `curves`：每条曲线一个 `label`；可以用 `match`（`stroke_color`、`line_width`、`dash`）按线型识别；
+  - `order_by`：没有 `match` 的曲线按这个规则排序后依次对应 `curves`，键可以是 `mean_y`、`max_y`、`min_y`、`x_at_max_y`、`y_at_min_x`、`min_x`、`max_x`，必须写 `reason`；
+  - `conditions`：手册原文的测试条件（冲洗、密度类型、曝光、光源等），`printed` 记录图上印的原句；
+  - `monotonic_exception`（可选，只用于特性曲线）：曲线肩部确实画成回落时，允许从 `x_from` 起最多回落 `max_drop`（上限 0.05），必须写 `reason`。
+- 重采样网格只为两种横轴定义：波长 1 nm，曝光量 0.01 log10 lux·s。MTF、颗粒度等图表留到 A0b。
+
+### 数字化结果 `data/<material_id>.json`
+
+- 材料信息：厂商、型号、类型、密度类型；`inferred_rules` 在 A0 保持为空。
+- 每张图记录测试条件和校准信息（坐标框、刻度个数、容差）。
+- 每条曲线存 `x_start`、`x_step`、`values`，以及出处 `provenance`：文档 ID、页码、图表 ID、校准最大残差、取点方式 `pdf-vector`、工具版本。
+
+## 数字化方法
+
+1. **读路径：** pdfminer.six 解释页面内容流，记录每条描边或填充路径的线段、三次贝塞尔段（含 `v`、`y` 两种简写）、变换矩阵、线色、线宽和虚线样式。不用 PyMuPDF（AGPL）。
+2. **找坐标框：** 只看全部由水平、竖直线段组成的路径；在 `approx_frame` 附近找覆盖框的大部分长度的边。同一条边画了几次取中位数，几次之间相差超过 0.5 点就报错。
+3. **校准：** 和某条框边相接的垂直短线（刻度）或贯穿的网格线，以及两条框边，都是坐标轴标注值的观测。先用两条框边粗略换算，把每个刻度归到最近的标注值，再对全部观测做最小二乘直线拟合（对数轴先取对数）。每个观测都要落在标注值的容差内：波长 0.5 nm，其他量 0.005。任何一个超限，这张图就报错。
+4. **取曲线：** 框内、不全是水平竖直线段、尺寸不小于框的 5% 的描边路径算曲线；数量必须和 `curves` 一致。贝塞尔段每段取 64 个点；重复画的段只保留一次；同一条曲线的几个子路径在横轴上不能重叠。
+5. **重采样：** 网格从曲线起点之后的第一个网格点开始，到终点之前的最后一个网格点结束，在其间线性插值。曲线沿横轴往回退超过横轴容差就报错。
+6. **自查：** 特性曲线的回落不得超过 0.01（`monotonic_exception` 只放宽 `x_from` 之后的部分）。
+7. **叠图：** SVG，见上文。
+
+## 第三方声明
+
+取点方法参照了 [alcedo-film-lab](https://github.com/zidage/alcedo-film-lab) 的 `scripts/poc/p0_data_and_reference/digitize_kodak_charts.py`（提交 `12137cd`）：从 PDF 矢量路径取点，用框边和刻度校准坐标轴并检查残差，贝塞尔段每段取 64 个点，排序去重后在均匀网格上线性插值。这里的代码是重新编写的，PDF 解析换成了 pdfminer.six，校准改为对全部刻度做最小二乘拟合。其中找框边、找刻度和重采样几步与原脚本做法相近，按 MIT 许可附上原声明：
+
+```text
+MIT License
+
+Copyright (c) 2026 Yurun Zi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+`data/` 里没有任何来自 alcedo-film-lab 的数值。

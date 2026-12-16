@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "documents": [
+    {
+      "id": "kodak-e4050-2025-01",
+      "publisher": "Kodak Alaris Inc.",
+      "document_number": "E-4050",
+      "title": "KODAK PROFESSIONAL PORTRA 400 Film",
+      "revision": "Revised 1-25 (January 2025)",
+      "url": "https://www.kodakprofessional.com/sites/default/files/2025-07/e4050.pdf",
+      "mirror": false,
+      "sha256": "70b15171673c5d01505f58ace448995ad72acbe5e401d1966563a61ac0712838",
+      "bytes": 359671,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": ["kodak-portra-400"]
+    },
+    {
+      "id": "kodak-e4070-2017-12",
+      "publisher": "Kodak Alaris Inc.",
+      "document_number": "E-4070",
+      "title": "KODAK PROFESSIONAL ENDURA Premier Paper",
+      "revision": "Revised 12-17 (December 2017)",
+      "url": "https://business.kodakmoments.com/sites/default/files/files/products/e4070.pdf",
+      "mirror": false,
+      "sha256": "94ead00f26a4bbf8ce1a991ff73add049514e38f32d6e88aa7a8a1e3e2d7982e",
+      "bytes": 299452,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": ["kodak-endura-premier"],
+      "note": "Kodak Alaris 自己的 business.kodakmoments.com 站点。2026-12-16 查过 kodakprofessional.com，没有收录 E-4070（2025-07 目录下的 e4070.pdf 返回 404）；这是能找到的最新修订版。"
+    }
+  ]
+}

@@ -1,0 +1,103 @@
+import hashlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from film_data import fetch
+from film_data.__main__ import main
+from film_data.fetch import FetchError, fetch_document, verify_cached
+
+PAYLOAD = b"%PDF-1.4 test payload\n" * 50
+
+
+def doc(payload=PAYLOAD, **changes):
+    out = {
+        "id": "maker-x100-2024-01",
+        "publisher": "Maker Inc.",
+        "document_number": "X-100",
+        "title": "Film X",
+        "revision": "1",
+        "url": "https://example.com/x100.pdf",
+        "mirror": False,
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "bytes": len(payload),
+        "retrieved": "2026-12-16",
+        "kind": "manufacturer-datasheet",
+        "license_note": "n",
+        "used_for": ["maker-film-x"],
+    }
+    out.update(changes)
+    return out
+
+
+def opener_for(payload):
+    calls = []
+
+    def opener(url):
+        calls.append(url)
+        return io.BytesIO(payload)
+
+    opener.calls = calls
+    return opener
+
+
+class FetchTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cache = Path(self.tmp.name) / "cache"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_download_then_cached(self):
+        opener = opener_for(PAYLOAD)
+        path, downloaded = fetch_document(doc(), self.cache, opener)
+        self.assertTrue(downloaded)
+        self.assertEqual(path.read_bytes(), PAYLOAD)
+        self.assertEqual(path.name, "maker-x100-2024-01.pdf")
+        path, downloaded = fetch_document(doc(), self.cache, opener)
+        self.assertFalse(downloaded)
+        self.assertEqual(len(opener.calls), 1)
+        self.assertEqual(verify_cached(doc(), self.cache), path)
+
+    def test_hash_mismatch_stops_and_leaves_nothing(self):
+        with self.assertRaisesRegex(FetchError, "differs from the registered"):
+            fetch_document(doc(), self.cache, opener_for(PAYLOAD + b"changed"))
+        self.assertEqual(list(self.cache.iterdir()), [])
+
+    def test_size_mismatch_stops(self):
+        with self.assertRaisesRegex(FetchError, "bytes"):
+            fetch_document(doc(bytes=len(PAYLOAD) + 1), self.cache, opener_for(PAYLOAD))
+        self.assertEqual(list(self.cache.iterdir()), [])
+
+    def test_corrupt_cache_is_replaced_only_by_a_verified_download(self):
+        self.cache.mkdir()
+        (self.cache / "maker-x100-2024-01.pdf").write_bytes(b"corrupt")
+        with self.assertRaises(FetchError):
+            verify_cached(doc(), self.cache)
+        fetch_document(doc(), self.cache, opener_for(PAYLOAD))
+        self.assertEqual(verify_cached(doc(), self.cache).read_bytes(), PAYLOAD)
+
+    def test_missing_cache_entry(self):
+        with self.assertRaisesRegex(FetchError, "missing"):
+            verify_cached(doc(), self.cache)
+
+    def test_cli_exits_non_zero_on_mismatch(self):
+        sources = Path(self.tmp.name) / "sources.json"
+        sources.write_text(json.dumps({"schema_version": 1, "documents": [doc()]}), encoding="utf-8")
+        with mock.patch.object(fetch, "_urlopen", opener_for(b"something else")):
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                status = main(["--sources", str(sources), "--cache-dir", str(self.cache), "fetch"])
+        self.assertEqual(status, 1)
+        self.assertIn("differs from the registered", err.getvalue())
+        with mock.patch.object(fetch, "_urlopen", opener_for(PAYLOAD)):
+            with mock.patch("sys.stdout", new_callable=io.StringIO):
+                status = main(["--sources", str(sources), "--cache-dir", str(self.cache), "fetch"])
+        self.assertEqual(status, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
