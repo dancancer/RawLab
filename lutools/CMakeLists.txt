@@ -113,6 +113,7 @@ set(CORE_SOURCES
     src/core/photo_effects.cpp
     src/core/photo_geometry.cpp
     src/core/inspection_overlay.cpp
+    src/core/scopes.cpp
     src/core/hdr_rendering.cpp
     src/core/hdr_hwy.cpp
     src/core/hdr_pipeline.cpp
@@ -201,6 +202,7 @@ set(CORE_SOURCES
     src/ffi/sony2fuji_lens_c.cpp
     src/ffi/sony2fuji_buffer_c.cpp
     src/ffi/inspection_c.cpp
+    src/ffi/scopes_ffi.cpp
     src/ffi/raw_focus_point_c.cpp
     src/ffi/sony2fuji_hdr.cpp
     src/ffi/store_c.cpp
@@ -589,6 +591,12 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         NAME bsh_diagnostics
         SOURCES tests/bsh_diagnostics_tests.cpp
         LIBRARIES sony2fuji_core
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME scopes
+        SOURCES tests/scopes_tests.cpp
+        LIBRARIES sony2fuji_core Threads::Threads
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(

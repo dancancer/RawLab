@@ -1482,4 +1482,176 @@ internal static partial class Native
         float contentHeadroom,
         uint flags,
         ref GpuSurfaceDesc targetSurface);
+
+    // ── Scopes Engine (Luma Waveform, RGB Parade, Vectorscope, Probe Locus) ──
+
+    internal const uint ScopesConfigVersion = 1u;
+    internal const uint ScopesResultVersion = 1u;
+    internal const uint ScopesMaxPinnedAnchors = 4u;
+
+    [Flags]
+    internal enum ScopesFlag : uint
+    {
+        LumaWaveform = 1u << 0,
+        RgbParade = 1u << 1,
+        Vectorscope = 1u << 2,
+        WaveformStats = 1u << 3,
+    }
+
+    internal enum ScopeToneCurveSampleMode : uint
+    {
+        IsOutput = 0,
+        IsInput = 1,
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ScopeProbeQueryV1
+    {
+        public float NormX;
+        public float NormY;
+        public uint RadiusPx;
+        public uint Active;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ScopeProbeResultV1
+    {
+        public int Valid;
+        public uint SampleCount;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)] public float[] Rgb;
+        public float Luma;
+        public float Cb;
+        public float Cr;
+        public float WaveformX;
+        public float WaveformY;
+        public float ParadeX;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)] public float[] ParadeY;
+        public float VectorscopeX;
+        public float VectorscopeY;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 4)] public float[] ToneCurveX;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 4)] public float[] ToneCurveY;
+
+        internal static ScopeProbeResultV1 Create() => new()
+        {
+            Rgb = new float[3],
+            ParadeY = new float[3],
+            ToneCurveX = new float[4],
+            ToneCurveY = new float[4],
+        };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ScopeWaveformColStatsV1
+    {
+        public float MinLuma;
+        public float P10Luma;
+        public float P50Luma;
+        public float P90Luma;
+        public float MaxLuma;
+        public float MeanLuma;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ScopeVectorscopeTargetV1
+    {
+        public float X75;
+        public float Y75;
+        public float X100;
+        public float Y100;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ScopesConfigV1
+    {
+        public uint Version;
+        public uint StructSize;
+        public uint Flags;
+        public uint SampleStride;
+        public uint WaveformCols;
+        public uint WaveformRows;
+        public uint ParadeCols;
+        public uint ParadeRows;
+        public uint VectorscopeSize;
+        public ScopeToneCurveSampleMode ToneCurveSampleMode;
+        public IntPtr ToneCurve;
+        public uint AnchorCount;
+        public uint Reserved0;
+        public ScopeProbeQueryV1 Anchor0;
+        public ScopeProbeQueryV1 Anchor1;
+        public ScopeProbeQueryV1 Anchor2;
+        public ScopeProbeQueryV1 Anchor3;
+        public ScopeProbeQueryV1 LiveProbe;
+
+        internal static ScopesConfigV1 Create() => new()
+        {
+            Version = ScopesConfigVersion,
+            StructSize = (uint)Marshal.SizeOf<ScopesConfigV1>(),
+        };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ScopesResultV1
+    {
+        public uint Version;
+        public uint StructSize;
+        public IntPtr LumaWaveform;
+        public uint LumaWaveformCapacity;
+        public uint Reserved0;
+        public IntPtr ParadeR;
+        public IntPtr ParadeG;
+        public IntPtr ParadeB;
+        public uint ParadeCapacity;
+        public uint Reserved1;
+        public IntPtr Vectorscope;
+        public uint VectorscopeCapacity;
+        public uint Reserved2;
+        public IntPtr WaveformColStats;
+        public uint WaveformColStatsCapacity;
+        public uint SampledWidth;
+        public uint SampledHeight;
+        public uint EffectiveStride;
+        public ulong SampledPixels;
+        public ScopeVectorscopeTargetV1 VectorscopeTarget0;
+        public ScopeVectorscopeTargetV1 VectorscopeTarget1;
+        public ScopeVectorscopeTargetV1 VectorscopeTarget2;
+        public ScopeVectorscopeTargetV1 VectorscopeTarget3;
+        public ScopeVectorscopeTargetV1 VectorscopeTarget4;
+        public ScopeVectorscopeTargetV1 VectorscopeTarget5;
+        public float SkinLineX0;
+        public float SkinLineY0;
+        public float SkinLineX1;
+        public float SkinLineY1;
+        public ScopeProbeResultV1 Anchor0;
+        public ScopeProbeResultV1 Anchor1;
+        public ScopeProbeResultV1 Anchor2;
+        public ScopeProbeResultV1 Anchor3;
+        public ScopeProbeResultV1 LiveProbe;
+
+        internal static ScopesResultV1 Create() => new()
+        {
+            Version = ScopesResultVersion,
+            StructSize = (uint)Marshal.SizeOf<ScopesResultV1>(),
+            Anchor0 = ScopeProbeResultV1.Create(),
+            Anchor1 = ScopeProbeResultV1.Create(),
+            Anchor2 = ScopeProbeResultV1.Create(),
+            Anchor3 = ScopeProbeResultV1.Create(),
+            LiveProbe = ScopeProbeResultV1.Create(),
+        };
+    }
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_compute_scopes(
+        ref Buffer image,
+        ref ScopesConfigV1 config,
+        ref ScopesResultV1 outResult);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_scopes_project_rgb(
+        float r,
+        float g,
+        float b,
+        float normX,
+        IntPtr toneCurve,
+        ScopeToneCurveSampleMode sampleMode,
+        ref ScopeProbeResultV1 outProbe);
 }
