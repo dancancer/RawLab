@@ -215,6 +215,8 @@ struct RenderParams {
     uint32_t jpegQuality = 95;
     TiffCompression tiffCompression = TiffCompression::Deflate;
     ExportColorSpace exportColorSpace = ExportColorSpace::sRGB;
+    bool includeLocation = false;
+    bool includeSerialNumbers = false;
 
     RenderSizeMode sizeMode = RenderSizeMode::Native;
     uint32_t targetWidth = 0;

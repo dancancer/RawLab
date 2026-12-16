@@ -410,6 +410,28 @@ BatchFrozenSettings BatchFrozenSettings::fromJson(const Json& j) {
             break;
         }
     }
+    for (const char* locKey : {"include_location", "includeLocation", "IncludeLocation"}) {
+        if (j.contains(locKey)) {
+            if (!j.at(locKey).is_boolean()) {
+                throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "include_location must be boolean");
+            }
+            f.includeLocation = j.at(locKey).get<bool>();
+            break;
+        }
+    }
+    for (const char* serKey : {"include_serial_numbers", "includeSerialNumbers", "IncludeSerialNumbers"}) {
+        if (j.contains(serKey)) {
+            if (!j.at(serKey).is_boolean()) {
+                throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "include_serial_numbers must be boolean");
+            }
+            f.includeSerialNumbers = j.at(serKey).get<bool>();
+            break;
+        }
+    }
+    if (f.outputFormat == BatchOutputFormat::RenderedDng) {
+        f.includeLocation = false;
+        f.includeSerialNumbers = false;
+    }
     f.validate();
     return f;
 }
@@ -430,6 +452,8 @@ Json BatchFrozenSettings::toJson() const {
     if (exportColorSpace != ExportColorSpace::sRGB) {
         out["color_space"] = exportColorSpaceName(exportColorSpace);
     }
+    if (outputFormat != BatchOutputFormat::RenderedDng && includeLocation) out["include_location"] = true;
+    if (outputFormat != BatchOutputFormat::RenderedDng && includeSerialNumbers) out["include_serial_numbers"] = true;
     if (inputSha256.has_value()) out["input_sha256"] = *inputSha256;
     if (lookPath.has_value()) out["look"] = *lookPath;
     if (lookSha256.has_value()) out["look_sha256"] = *lookSha256;
@@ -544,6 +568,8 @@ void BatchJob::validate() const {
             r.frozen->longEdge != longEdge ||
             r.frozen->tiffCompression != tiffCompression ||
             r.frozen->exportColorSpace != exportColorSpace ||
+            r.frozen->includeLocation != includeLocation ||
+            r.frozen->includeSerialNumbers != includeSerialNumbers ||
             r.frozen->effectiveOutputSharpening() != effectiveOutputSharpening()) {
             throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Frozen row mismatch against job settings");
         }
@@ -601,10 +627,32 @@ BatchJob BatchJob::fromJson(const Json& j) {
             break;
         }
     }
+    for (const char* locKey : {"include_location", "includeLocation", "IncludeLocation"}) {
+        if (j.contains(locKey)) {
+            if (!j.at(locKey).is_boolean()) {
+                throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "include_location must be boolean");
+            }
+            job.includeLocation = j.at(locKey).get<bool>();
+            break;
+        }
+    }
+    for (const char* serKey : {"include_serial_numbers", "includeSerialNumbers", "IncludeSerialNumbers"}) {
+        if (j.contains(serKey)) {
+            if (!j.at(serKey).is_boolean()) {
+                throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "include_serial_numbers must be boolean");
+            }
+            job.includeSerialNumbers = j.at(serKey).get<bool>();
+            break;
+        }
+    }
     job.aiBackend = j.value("ai_backend", j.value("AIBackend", 2));
     job.aiDeviceId = j.value("ai_device_id", j.value("AIDeviceID", std::string("")));
     if (j.contains("global_error") && j.at("global_error").is_string()) {
         job.globalError = j.at("global_error").get<std::string>();
+    }
+    if (job.outputFormat == BatchOutputFormat::RenderedDng) {
+        job.includeLocation = false;
+        job.includeSerialNumbers = false;
     }
     const char* rowsKey = j.contains("rows") ? "rows" : (j.contains("targets") ? "targets" : (j.contains("Items") ? "Items" : "items"));
     if (j.contains(rowsKey)) {
@@ -639,6 +687,8 @@ Json BatchJob::toJson() const {
     if (exportColorSpace != ExportColorSpace::sRGB) {
         out["color_space"] = exportColorSpaceName(exportColorSpace);
     }
+    if (outputFormat != BatchOutputFormat::RenderedDng && includeLocation) out["include_location"] = true;
+    if (outputFormat != BatchOutputFormat::RenderedDng && includeSerialNumbers) out["include_serial_numbers"] = true;
     if (longEdge.has_value()) out["long_edge"] = *longEdge;
     if (globalError.has_value()) out["global_error"] = *globalError;
     return out;

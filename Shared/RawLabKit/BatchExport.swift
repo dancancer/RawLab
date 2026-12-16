@@ -179,29 +179,37 @@ public struct BatchFrozenSettings: Codable, Equatable {
     public var lookURL: URL?; public let lookSHA256: String?, lookName: String?
     public let outputFormat: ExportFormat; public let longEdge: Int?; public let outputSharpening: OutputSharpening?
     public let tiffCompression: TiffCompression?; public let exportColorSpace: ExportColorSpace?
+    public let includeLocation: Bool?; public let includeSerialNumbers: Bool?
     public var look: URL? { get { lookURL } set { lookURL = newValue } }
     public var effectiveOutputSharpening: OutputSharpening { outputFormat == .renderedDNG ? .off : (outputSharpening ?? .off) }
     public var effectiveTiffCompression: TiffCompression { outputFormat == .tiff ? (tiffCompression ?? .deflate) : .deflate }
     public var effectiveExportColorSpace: ExportColorSpace { outputFormat.supportsExportColorSpace ? (exportColorSpace ?? .sRGB) : .sRGB }
+    public var effectiveIncludeLocation: Bool { outputFormat != .renderedDNG && (includeLocation ?? false) }
+    public var effectiveIncludeSerialNumbers: Bool { outputFormat != .renderedDNG && (includeSerialNumbers ?? false) }
 
     public init(version: Int = 1, settingsVersion: Int = 1, ordinal: Int, settings: Adjustments, inputSHA256: String? = nil,
                 lookURL: URL? = nil, lookSHA256: String? = nil, lookName: String? = nil, outputFormat: ExportFormat, longEdge: Int? = nil, outputSharpening: OutputSharpening? = nil,
-                tiffCompression: TiffCompression? = nil, exportColorSpace: ExportColorSpace? = nil) {
+                tiffCompression: TiffCompression? = nil, exportColorSpace: ExportColorSpace? = nil,
+                includeLocation: Bool? = nil, includeSerialNumbers: Bool? = nil) {
         self.version = version; self.settingsVersion = settingsVersion; self.ordinal = ordinal; self.settings = settings
         self.inputSHA256 = inputSHA256; self.lookURL = lookURL; self.lookSHA256 = lookSHA256; self.lookName = lookName
         self.outputFormat = outputFormat; self.longEdge = longEdge; self.outputSharpening = outputSharpening
         self.tiffCompression = tiffCompression; self.exportColorSpace = exportColorSpace
+        self.includeLocation = includeLocation; self.includeSerialNumbers = includeSerialNumbers
     }
     public init(version: Int = 1, settingsVersion: Int = 1, ordinal: Int, settings: Adjustments, look: URL?,
                 lookSHA256: String?, lookName: String?, outputFormat: ExportFormat, longEdge: Int?, outputSharpening: OutputSharpening? = nil,
-                tiffCompression: TiffCompression? = nil, exportColorSpace: ExportColorSpace? = nil) {
+                tiffCompression: TiffCompression? = nil, exportColorSpace: ExportColorSpace? = nil,
+                includeLocation: Bool? = nil, includeSerialNumbers: Bool? = nil) {
         self.init(version: version, settingsVersion: settingsVersion, ordinal: ordinal, settings: settings, inputSHA256: nil,
                   lookURL: look, lookSHA256: lookSHA256, lookName: lookName, outputFormat: outputFormat, longEdge: longEdge, outputSharpening: outputSharpening,
-                  tiffCompression: tiffCompression, exportColorSpace: exportColorSpace)
+                  tiffCompression: tiffCompression, exportColorSpace: exportColorSpace,
+                  includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
     }
     public enum CodingKeys: String, CodingKey {
         case version, settingsVersion, ordinal, settings, inputSHA256, lookURL, look, lookSHA256, lookName, outputFormat, longEdge, outputSharpening
         case tiffCompression = "tiff_compression", exportColorSpace = "color_space"
+        case includeLocation = "include_location", includeSerialNumbers = "include_serial_numbers"
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -214,6 +222,8 @@ public struct BatchFrozenSettings: Codable, Equatable {
         outputSharpening = try c.decodeIfPresent(OutputSharpening.self, forKey: .outputSharpening)
         tiffCompression = try c.decodeIfPresent(TiffCompression.self, forKey: .tiffCompression)
         exportColorSpace = try c.decodeIfPresent(ExportColorSpace.self, forKey: .exportColorSpace)
+        includeLocation = try c.decodeIfPresent(Bool.self, forKey: .includeLocation)
+        includeSerialNumbers = try c.decodeIfPresent(Bool.self, forKey: .includeSerialNumbers)
     }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -229,6 +239,12 @@ public struct BatchFrozenSettings: Codable, Equatable {
         }
         if effectiveExportColorSpace != .sRGB {
             try c.encode(effectiveExportColorSpace, forKey: .exportColorSpace)
+        }
+        if effectiveIncludeLocation {
+            try c.encode(true, forKey: .includeLocation)
+        }
+        if effectiveIncludeSerialNumbers {
+            try c.encode(true, forKey: .includeSerialNumbers)
         }
     }
     public static func checksum(_ url: URL) throws -> String {
@@ -321,23 +337,29 @@ public struct BatchExportJob: Codable, Equatable, Identifiable {
     public var version = 1; public var settingsMode: BatchSettingsMode = .uniformFrozen; public let id: UUID
     public var source: BatchSourceSnapshot; public var targets: [BatchTarget]; public var status: BatchJobStatus; public var outputFormat: ExportFormat
     public var longEdge: Int?, outputSharpening: OutputSharpening?, tiffCompression: TiffCompression?, exportColorSpace: ExportColorSpace?
+    public var includeLocation: Bool?, includeSerialNumbers: Bool?
     public var createdAt: Date, updatedAt: Date, globalError: String?
     public var effectiveOutputSharpening: OutputSharpening { outputFormat == .renderedDNG ? .off : (outputSharpening ?? .off) }
     public var effectiveTiffCompression: TiffCompression { outputFormat == .tiff ? (tiffCompression ?? .deflate) : .deflate }
     public var effectiveExportColorSpace: ExportColorSpace { outputFormat.supportsExportColorSpace ? (exportColorSpace ?? .sRGB) : .sRGB }
+    public var effectiveIncludeLocation: Bool { outputFormat != .renderedDNG && (includeLocation ?? false) }
+    public var effectiveIncludeSerialNumbers: Bool { outputFormat != .renderedDNG && (includeSerialNumbers ?? false) }
 
     public init(id: UUID = UUID(), source: BatchSourceSnapshot, targets: [BatchTarget], outputFormat: ExportFormat = .jpeg,
                 longEdge: Int? = nil, outputSharpening: OutputSharpening? = nil, tiffCompression: TiffCompression? = nil,
-                exportColorSpace: ExportColorSpace? = nil, status: BatchJobStatus = .draft, createdAt: Date = Date()) {
+                exportColorSpace: ExportColorSpace? = nil, includeLocation: Bool? = nil, includeSerialNumbers: Bool? = nil,
+                status: BatchJobStatus = .draft, createdAt: Date = Date()) {
         self.id = id; self.source = source; self.targets = OutputNameAllocator.assignUniqueNames(targets, suffix: outputFormat.suffix)
         self.status = status; self.outputFormat = outputFormat; self.longEdge = ExportSize.normalized(longEdge)
         self.outputSharpening = outputSharpening; self.tiffCompression = tiffCompression; self.exportColorSpace = exportColorSpace
+        self.includeLocation = includeLocation; self.includeSerialNumbers = includeSerialNumbers
         self.createdAt = createdAt; self.updatedAt = createdAt; self.globalError = nil
     }
     enum CodingKeys: String, CodingKey {
         case version, id, source, targets, status, outputFormat, longEdge, createdAt, updatedAt, globalError
         case outputSharpening = "output_sharpening", settingsMode = "settings_mode"
         case tiffCompression = "tiff_compression", exportColorSpace = "color_space"
+        case includeLocation = "include_location", includeSerialNumbers = "include_serial_numbers"
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -348,6 +370,8 @@ public struct BatchExportJob: Codable, Equatable, Identifiable {
         outputSharpening = try c.decodeIfPresent(OutputSharpening.self, forKey: .outputSharpening)
         tiffCompression = try c.decodeIfPresent(TiffCompression.self, forKey: .tiffCompression)
         exportColorSpace = try c.decodeIfPresent(ExportColorSpace.self, forKey: .exportColorSpace)
+        includeLocation = try c.decodeIfPresent(Bool.self, forKey: .includeLocation)
+        includeSerialNumbers = try c.decodeIfPresent(Bool.self, forKey: .includeSerialNumbers)
         createdAt = try c.decode(Date.self, forKey: .createdAt); updatedAt = try c.decode(Date.self, forKey: .updatedAt)
         globalError = try c.decodeIfPresent(String.self, forKey: .globalError); try validate()
     }
@@ -359,7 +383,9 @@ public struct BatchExportJob: Codable, Equatable, Identifiable {
             guard let frozen = target.frozen, frozen.ordinal == index, frozen.outputFormat == outputFormat,
                   frozen.longEdge == longEdge, frozen.effectiveOutputSharpening == effectiveOutputSharpening,
                   frozen.effectiveTiffCompression == effectiveTiffCompression,
-                  frozen.effectiveExportColorSpace == effectiveExportColorSpace else { throw CocoaError(.fileReadCorruptFile) }
+                  frozen.effectiveExportColorSpace == effectiveExportColorSpace,
+                  frozen.effectiveIncludeLocation == effectiveIncludeLocation,
+                  frozen.effectiveIncludeSerialNumbers == effectiveIncludeSerialNumbers else { throw CocoaError(.fileReadCorruptFile) }
             try frozen.validate()
         }
     }
@@ -976,14 +1002,18 @@ public struct MacBatchExportJob: Codable {
     public let id: UUID, source: URL, settings: Adjustments, lookName: String
     public var look: URL?, items: [MacBatchExportItem] = [], outputDirectory: URL?, png = false, outputFormat: ExportFormat?, longEdge: Int?, outputSharpening: OutputSharpening?
     public var tiffCompression: TiffCompression?, exportColorSpace: ExportColorSpace?
+    public var includeLocation: Bool?, includeSerialNumbers: Bool?
     public var started = false, interrupted = false, cancelled = false, failure: String?, settingsMode: BatchSettingsMode?
     public var effectiveOutputSharpening: OutputSharpening { format == .renderedDNG ? .off : (outputSharpening ?? .off) }
     public var effectiveTiffCompression: TiffCompression { format == .tiff ? (tiffCompression ?? .deflate) : .deflate }
     public var effectiveExportColorSpace: ExportColorSpace { format.supportsExportColorSpace ? (exportColorSpace ?? .sRGB) : .sRGB }
+    public var effectiveIncludeLocation: Bool { format != .renderedDNG && (includeLocation ?? false) }
+    public var effectiveIncludeSerialNumbers: Bool { format != .renderedDNG && (includeSerialNumbers ?? false) }
     public enum CodingKeys: String, CodingKey {
         case version, id, source, settings, look, lookName, items, outputDirectory, png, outputFormat, longEdge, started, interrupted, cancelled, failure
         case outputSharpening = "output_sharpening", settingsMode = "settings_mode"
         case tiffCompression = "tiff_compression", exportColorSpace = "color_space"
+        case includeLocation = "include_location", includeSerialNumbers = "include_serial_numbers"
     }
     public var mode: BatchSettingsMode { settingsMode ?? .uniformFrozen }
     public var selectedCount: Int { items.filter(\.selected).count }
@@ -1009,7 +1039,9 @@ public struct MacBatchExportJob: Codable {
         for (index, item) in items.enumerated() {
             guard let frozen = item.frozen, frozen.ordinal == index,
                   frozen.effectiveTiffCompression == effectiveTiffCompression,
-                  frozen.effectiveExportColorSpace == effectiveExportColorSpace else { throw CocoaError(.fileReadCorruptFile) }
+                  frozen.effectiveExportColorSpace == effectiveExportColorSpace,
+                  frozen.effectiveIncludeLocation == effectiveIncludeLocation,
+                  frozen.effectiveIncludeSerialNumbers == effectiveIncludeSerialNumbers else { throw CocoaError(.fileReadCorruptFile) }
             try frozen.validate()
         }
     }
@@ -1023,7 +1055,9 @@ public struct MacBatchExportJob: Codable {
         if mode == .perTargetFrozen { guard let frozen = item.frozen else { throw CocoaError(.fileReadCorruptFile) }; try frozen.validate(); return frozen }
         return MacBatchFrozenSettings(ordinal: 0, settings: try settings(for: item.input, resolveX3fMode: resolveX3fMode),
                                       look: look, lookSHA256: nil, lookName: lookName, outputFormat: format, longEdge: longEdge, outputSharpening: effectiveOutputSharpening,
-                                      tiffCompression: effectiveTiffCompression, exportColorSpace: effectiveExportColorSpace)
+                                      tiffCompression: effectiveTiffCompression, exportColorSpace: effectiveExportColorSpace,
+                                      includeLocation: effectiveIncludeLocation ? true : nil,
+                                      includeSerialNumbers: effectiveIncludeSerialNumbers ? true : nil)
     }
     public func settings(for input: URL, resolveX3fMode: X3fModeResolver = Self.resolveX3fMode(for:)) throws -> Adjustments {
         if MacBatchExportEnvironment.isRasterInput(input) { return settings.resolvedForRaster }

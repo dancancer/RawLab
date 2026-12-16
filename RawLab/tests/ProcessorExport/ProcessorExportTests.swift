@@ -191,7 +191,10 @@ struct ProcessorExportTests {
             kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Fixture Camera"],
             kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2021:03:04 05:06:07",
                 kCGImagePropertyExifExposureTime: 0.008, kCGImagePropertyExifFNumber: 2.8,
-                kCGImagePropertyExifISOSpeedRatings: [400], kCGImagePropertyExifLensModel: "Fixture 50mm"],
+                kCGImagePropertyExifISOSpeedRatings: [400], kCGImagePropertyExifLensModel: "Fixture 50mm",
+                kCGImagePropertyExifBodySerialNumber: "IOS-BODY-SN",
+                kCGImagePropertyExifLensSerialNumber: "IOS-LENS-SN",
+                kCGImagePropertyExifCameraOwnerName: "IOS-OWNER"],
             kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 12.3, kCGImagePropertyGPSLatitudeRef: "N",
                 kCGImagePropertyGPSLongitude: 45.6, kCGImagePropertyGPSLongitudeRef: "E"]
         ]
@@ -271,12 +274,26 @@ struct ProcessorExportTests {
         let jpeg = try processor.makeJPEGData(from: doubled, sourceURL: original, orientation: .right, quality: 0.92)
         let fields = properties(jpeg)
         let exif = fields[kCGImagePropertyExifDictionary] as! [CFString: Any]
-        let gps = fields[kCGImagePropertyGPSDictionary] as! [CFString: Any]
         check(exif[kCGImagePropertyExifDateTimeOriginal] as? String == "2021:03:04 05:06:07" &&
               abs((exif[kCGImagePropertyExifExposureTime] as! Double) - 0.008) < 1e-8 &&
               exif[kCGImagePropertyExifISOSpeedRatings] as? [Int] == [400], "iOS JPEG retains date, shutter and ISO")
         check(exif[kCGImagePropertyExifLensModel] as? String == "Fixture 50mm" &&
-              abs((gps[kCGImagePropertyGPSLatitude] as! Double) - 12.3) < 1e-6, "iOS JPEG retains lens and GPS")
+              fields[kCGImagePropertyGPSDictionary] == nil &&
+              exif[kCGImagePropertyExifBodySerialNumber] == nil &&
+              exif[kCGImagePropertyExifLensSerialNumber] == nil &&
+              exif[kCGImagePropertyExifCameraOwnerName] == nil,
+              "iOS JPEG retains lens and strips GPS + serial/owner by default")
+        let jpegOptIn = try processor.makeJPEGData(
+            from: doubled, sourceURL: original, orientation: .right, quality: 0.92,
+            includeLocation: true, includeSerialNumbers: true)
+        let optInFields = properties(jpegOptIn)
+        let optInExif = optInFields[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        let optInGPS = optInFields[kCGImagePropertyGPSDictionary] as? [CFString: Any]
+        check(abs((optInGPS?[kCGImagePropertyGPSLatitude] as? Double ?? 0) - 12.3) < 1e-6 &&
+              optInExif?[kCGImagePropertyExifBodySerialNumber] as? String == "IOS-BODY-SN" &&
+              optInExif?[kCGImagePropertyExifLensSerialNumber] as? String == "IOS-LENS-SN" &&
+              optInExif?[kCGImagePropertyExifCameraOwnerName] as? String == "IOS-OWNER",
+              "iOS JPEG retains GPS and serial/owner when explicitly opted in")
         check(fields[kCGImagePropertyOrientation] as? Int == 6 &&
               exif[kCGImagePropertyExifPixelXDimension] as? Int == 3 &&
               exif[kCGImagePropertyExifPixelYDimension] as? Int == 2,
@@ -564,7 +581,7 @@ struct ProcessorExportTests {
             }
         }
 
-        // Raster 16-bit TIFF export must pass sourceURL.path so lutools embeds raster capture EXIF/GPS.
+        // Raster 16-bit TIFF export must pass sourceURL.path and honor privacy toggles via lutools.
         let rasterTifURL = output.appendingPathComponent("ios-raster-lzw-p3.tif")
         try processor.exportTIFF(
             buffer: rasterBuffer, settings: .default, lutURL: nil,
@@ -576,12 +593,24 @@ struct ProcessorExportTests {
         let rasterImg = CGImageSourceCreateImageAtIndex(rasterSrc, 0, nil)!
         let rasterProps = (CGImageSourceCopyPropertiesAtIndex(rasterSrc, 0, nil) as? [CFString: Any]) ?? [:]
         let rasterExif = rasterProps[kCGImagePropertyExifDictionary] as? [CFString: Any]
-        let rasterGPS = rasterProps[kCGImagePropertyGPSDictionary] as? [CFString: Any]
         check(rasterImg.bitsPerComponent == 16 &&
               rasterExif?[kCGImagePropertyExifDateTimeOriginal] as? String == "2021:03:04 05:06:07" &&
               rasterExif?[kCGImagePropertyExifColorSpace] as? Int == 65535 &&
-              rasterGPS?[kCGImagePropertyGPSLatitudeRef] as? String == "N",
-              "iOS raster 16-bit TIFF preserves capture EXIF/GPS and wide-gamut ColorSpace via lutools")
+              rasterProps[kCGImagePropertyGPSDictionary] == nil,
+              "iOS raster 16-bit TIFF preserves capture EXIF and wide-gamut ColorSpace while stripping GPS by default")
+        let rasterTifOptInURL = output.appendingPathComponent("ios-raster-lzw-p3-gps.tif")
+        try processor.exportTIFF(
+            buffer: rasterBuffer, settings: .default, lutURL: nil,
+            sourceURL: rasterSource, outputURL: rasterTifOptInURL,
+            exportLongEdge: nil, outputSharpening: .off,
+            tiffCompression: .lzw, exportColorSpace: .displayP3,
+            includeLocation: true, includeSerialNumbers: true
+        )
+        let rasterOptInSrc = CGImageSourceCreateWithURL(rasterTifOptInURL as CFURL, nil)!
+        let rasterOptInProps = (CGImageSourceCopyPropertiesAtIndex(rasterOptInSrc, 0, nil) as? [CFString: Any]) ?? [:]
+        let rasterOptInGPS = rasterOptInProps[kCGImagePropertyGPSDictionary] as? [CFString: Any]
+        check(rasterOptInGPS?[kCGImagePropertyGPSLatitudeRef] as? String == "N",
+              "iOS raster 16-bit TIFF retains GPS when includeLocation=true")
         check(ExportMetadata.pngExifSpliceCount == splicesBefore &&
               ExportMetadata.pngPixelReencodeCount == reencodesBefore,
               "16-bit TIFF export does not touch Swift ExportMetadata PNG/JPEG pathways")

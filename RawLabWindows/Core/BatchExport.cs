@@ -27,6 +27,8 @@ public sealed record BatchFrozenSettings
     [JsonPropertyName("color_space")] public ExportColorSpace ExportColorSpace { get; init; } = ExportColorSpace.Srgb;
     public int? LongEdge { get; init; }
     public OutputSharpening OutputSharpening { get; init; } = OutputSharpening.Off;
+    [JsonPropertyName("include_location")] public bool IncludeLocation { get; init; }
+    [JsonPropertyName("include_serial_numbers")] public bool IncludeSerialNumbers { get; init; }
     [JsonIgnore] public OutputSharpening EffectiveOutputSharpening =>
         OutputFormat == ExportFormat.RenderedDng ? OutputSharpening.Off : OutputSharpening;
     [JsonIgnore] public TiffCompression EffectiveTiffCompression =>
@@ -35,6 +37,10 @@ public sealed record BatchFrozenSettings
         OutputFormat.SupportsExportColorSpace() && Settings.HDR is not { Mode: HDRMode.Hdr }
             ? ExportColorSpace
             : ExportColorSpace.Srgb;
+    [JsonIgnore] public bool EffectiveIncludeLocation =>
+        OutputFormat != ExportFormat.RenderedDng && IncludeLocation;
+    [JsonIgnore] public bool EffectiveIncludeSerialNumbers =>
+        OutputFormat != ExportFormat.RenderedDng && IncludeSerialNumbers;
 
     public BatchFrozenSettings Copy() => this with { Settings = Settings.Copy() };
     public static string Checksum(string path) =>
@@ -111,6 +117,8 @@ public sealed class BatchJob
     public OutputSharpening OutputSharpening { get; set; } = OutputSharpening.Off;
     [JsonPropertyName("tiff_compression")] public TiffCompression TiffCompression { get; set; } = TiffCompression.Deflate;
     [JsonPropertyName("color_space")] public ExportColorSpace ExportColorSpace { get; set; } = ExportColorSpace.Srgb;
+    [JsonPropertyName("include_location")] public bool IncludeLocation { get; set; }
+    [JsonPropertyName("include_serial_numbers")] public bool IncludeSerialNumbers { get; set; }
     [JsonIgnore] public OutputSharpening EffectiveOutputSharpening =>
         Format == ExportFormat.RenderedDng ? OutputSharpening.Off : OutputSharpening;
     [JsonIgnore] public TiffCompression EffectiveTiffCompression =>
@@ -119,6 +127,10 @@ public sealed class BatchJob
         Format.SupportsExportColorSpace() && Settings.HDR is not { Mode: HDRMode.Hdr }
             ? ExportColorSpace
             : ExportColorSpace.Srgb;
+    [JsonIgnore] public bool EffectiveIncludeLocation =>
+        Format != ExportFormat.RenderedDng && IncludeLocation;
+    [JsonIgnore] public bool EffectiveIncludeSerialNumbers =>
+        Format != ExportFormat.RenderedDng && IncludeSerialNumbers;
     public bool Started { get; set; }
     public bool Interrupted { get; set; }
     public bool Cancelled { get; set; }
@@ -137,14 +149,16 @@ public sealed class BatchJob
         Version=Version, SettingsMode=SettingsMode, Id=Id, Source=Source, SourceIsProRAW=SourceIsProRAW,
         SourceSupportsCameraHDR=SourceSupportsCameraHDR, Settings=Settings.Copy(), AIBackend=AIBackend, AIDeviceID=AIDeviceID, Look=Look, LookName=LookName,
         OutputDirectory=OutputDirectory, Png=Png, OutputFormat=OutputFormat, LongEdge=LongEdge, OutputSharpening=OutputSharpening,
-        TiffCompression=TiffCompression, ExportColorSpace=ExportColorSpace, Started=Started, Interrupted=Interrupted, Cancelled=Cancelled,
+        TiffCompression=TiffCompression, ExportColorSpace=ExportColorSpace, IncludeLocation=IncludeLocation,
+        IncludeSerialNumbers=IncludeSerialNumbers, Started=Started, Interrupted=Interrupted, Cancelled=Cancelled,
         Error=Error, Items=Items.Select(x => x with { Frozen = x.Frozen?.Copy() }).ToList()
     };
     public BatchFrozenSettings SnapshotFor(BatchItem item, Func<string, X3fMode>? resolveX3fMode = null) => Mode == PerTargetFrozen
         ? item.Frozen ?? throw new InvalidDataException("Missing frozen batch item.")
         : new() { Ordinal = 0, Settings = PhotoInput.PrepareBatchSettings(Source, item.Input, Settings.Restore(), resolveX3fMode).Capture(),
             Look = Look, LookName = LookName, OutputFormat = Format, TiffCompression = EffectiveTiffCompression,
-            ExportColorSpace = EffectiveExportColorSpace, LongEdge = LongEdge, OutputSharpening = EffectiveOutputSharpening };
+            ExportColorSpace = EffectiveExportColorSpace, LongEdge = LongEdge, OutputSharpening = EffectiveOutputSharpening,
+            IncludeLocation = EffectiveIncludeLocation, IncludeSerialNumbers = EffectiveIncludeSerialNumbers };
     public string TemporaryPath(BatchItem item) => Path.Combine(OutputDirectory!, $".rawlab-{Id}-{item.Id}.{(item.Frozen?.OutputFormat ?? Format).Suffix()}");
 
     public void Validate()
@@ -408,6 +422,8 @@ public sealed class BatchJournal
                 ? job.EffectiveTiffCompression.WireValue() : null,
             ["color_space"] = job.EffectiveExportColorSpace != ExportColorSpace.Srgb
                 ? job.EffectiveExportColorSpace.WireValue() : null,
+            ["include_location"] = job.EffectiveIncludeLocation,
+            ["include_serial_numbers"] = job.EffectiveIncludeSerialNumbers,
             ["ai_backend"] = job.AIBackend,
             ["ai_device_id"] = job.AIDeviceID,
             ["global_error"] = job.Error,
@@ -445,6 +461,10 @@ public sealed class BatchJournal
                         frozenDict["tiff_compression"] = f.EffectiveTiffCompression.WireValue();
                     if (f.EffectiveExportColorSpace != ExportColorSpace.Srgb)
                         frozenDict["color_space"] = f.EffectiveExportColorSpace.WireValue();
+                    if (f.EffectiveIncludeLocation)
+                        frozenDict["include_location"] = true;
+                    if (f.EffectiveIncludeSerialNumbers)
+                        frozenDict["include_serial_numbers"] = true;
                     row["frozen"] = frozenDict;
                 }
                 return row;
@@ -906,6 +926,8 @@ public sealed class BatchJournal
             ExportColorSpace = root.TryGetProperty("color_space", out var cs) && cs.ValueKind == JsonValueKind.String
                 ? ExportColorSpaceExtensions.FromWireValue(cs.GetString())
                 : ExportColorSpace.Srgb,
+            IncludeLocation = root.TryGetProperty("include_location", out var il) && il.ValueKind == JsonValueKind.True,
+            IncludeSerialNumbers = root.TryGetProperty("include_serial_numbers", out var isn) && isn.ValueKind == JsonValueKind.True,
             Started = sourceEl.TryGetProperty("started", out var st2) && st2.ValueKind == JsonValueKind.True,
             Interrupted = sourceEl.TryGetProperty("interrupted", out var ir) && ir.ValueKind == JsonValueKind.True,
             Cancelled = sourceEl.TryGetProperty("cancelled", out var cn) && cn.ValueKind == JsonValueKind.True,
@@ -956,7 +978,9 @@ public sealed class BatchJournal
                             : TiffCompression.Deflate,
                         ExportColorSpace = fEl.TryGetProperty("color_space", out var fcs) && fcs.ValueKind == JsonValueKind.String
                             ? ExportColorSpaceExtensions.FromWireValue(fcs.GetString())
-                            : ExportColorSpace.Srgb
+                            : ExportColorSpace.Srgb,
+                        IncludeLocation = fEl.TryGetProperty("include_location", out var fil) && fil.ValueKind == JsonValueKind.True,
+                        IncludeSerialNumbers = fEl.TryGetProperty("include_serial_numbers", out var fisn) && fisn.ValueKind == JsonValueKind.True
                     };
                 }
                 job.Items.Add(new BatchItem(Guid.Parse(idStr), input, identity)
@@ -1047,6 +1071,7 @@ public static class BatchRunner
     public delegate void SizedRender(string input, Adjustments settings, string? look, string destination, int? longEdge);
     public delegate void SharpenedRender(string input, Adjustments settings, string? look, string destination, int? longEdge, OutputSharpening outputSharpening);
     public delegate void ExportOptionsRender(string input, Adjustments settings, string? look, string destination, int? longEdge, OutputSharpening outputSharpening, ExportFormat format, TiffCompression tiffCompression, ExportColorSpace exportColorSpace);
+    public delegate void ExportPrivacyOptionsRender(string input, Adjustments settings, string? look, string destination, int? longEdge, OutputSharpening outputSharpening, ExportFormat format, TiffCompression tiffCompression, ExportColorSpace exportColorSpace, bool includeLocation, bool includeSerialNumbers);
     internal delegate void Stage1Prepare(string input, BatchFrozenSettings snapshot, CancellationToken cancellation);
 
     private const int PipelineChannelCapacity = 2;
@@ -1081,12 +1106,22 @@ public static class BatchRunner
                            Func<string, X3fMode>? resolveX3fMode = null)
     {
         RunCore(job, journal, failuresOnly, cancellation, changed,
-            (input, settings, look, destination, longEdge, sharpening, _, _, _) => render(input, settings, look, destination, longEdge, sharpening),
+            (input, settings, look, destination, longEdge, sharpening, _, _, _, _, _) => render(input, settings, look, destination, longEdge, sharpening),
             resolveX3fMode, prepareStage1: null);
     }
 
     public static void Run(BatchJob job, BatchJournal journal, bool failuresOnly, CancellationToken cancellation,
                            Action<BatchJob, string?> changed, ExportOptionsRender render,
+                           Func<string, X3fMode>? resolveX3fMode = null)
+    {
+        RunCore(job, journal, failuresOnly, cancellation, changed,
+            (input, settings, look, destination, longEdge, sharpening, format, tiffCompression, exportColorSpace, _, _) =>
+                render(input, settings, look, destination, longEdge, sharpening, format, tiffCompression, exportColorSpace),
+            resolveX3fMode, prepareStage1: null);
+    }
+
+    public static void Run(BatchJob job, BatchJournal journal, bool failuresOnly, CancellationToken cancellation,
+                           Action<BatchJob, string?> changed, ExportPrivacyOptionsRender render,
                            Func<string, X3fMode>? resolveX3fMode = null)
     {
         RunCore(job, journal, failuresOnly, cancellation, changed, render, resolveX3fMode, prepareStage1: null);
@@ -1099,12 +1134,24 @@ public static class BatchRunner
     {
         RunCore(
             job, journal, failuresOnly, cancellation, changed,
-            (input, settings, look, destination, longEdge, sharpening, _, _, _) => render(input, settings, look, destination, longEdge, sharpening),
+            (input, settings, look, destination, longEdge, sharpening, _, _, _, _, _) => render(input, settings, look, destination, longEdge, sharpening),
             resolveX3fMode, prepareStage1, decodeConcurrencyOverride, encodeConcurrencyOverride);
     }
 
     internal static void Run(BatchJob job, BatchJournal journal, bool failuresOnly, CancellationToken cancellation,
                              Action<BatchJob, string?> changed, ExportOptionsRender render,
+                             Func<string, X3fMode>? resolveX3fMode, Stage1Prepare? prepareStage1,
+                             int? decodeConcurrencyOverride = null, int? encodeConcurrencyOverride = null)
+    {
+        RunCore(
+            job, journal, failuresOnly, cancellation, changed,
+            (input, settings, look, destination, longEdge, sharpening, format, tiffCompression, exportColorSpace, _, _) =>
+                render(input, settings, look, destination, longEdge, sharpening, format, tiffCompression, exportColorSpace),
+            resolveX3fMode, prepareStage1, decodeConcurrencyOverride, encodeConcurrencyOverride);
+    }
+
+    internal static void Run(BatchJob job, BatchJournal journal, bool failuresOnly, CancellationToken cancellation,
+                             Action<BatchJob, string?> changed, ExportPrivacyOptionsRender render,
                              Func<string, X3fMode>? resolveX3fMode, Stage1Prepare? prepareStage1,
                              int? decodeConcurrencyOverride = null, int? encodeConcurrencyOverride = null)
     {
@@ -1130,7 +1177,7 @@ public static class BatchRunner
     }
 
     private static void RunCore(BatchJob job, BatchJournal journal, bool failuresOnly, CancellationToken cancellation,
-                                Action<BatchJob, string?> changed, ExportOptionsRender render,
+                                Action<BatchJob, string?> changed, ExportPrivacyOptionsRender render,
                                 Func<string, X3fMode>? resolveX3fMode, Stage1Prepare? prepareStage1,
                                 int? decodeConcurrencyOverride = null, int? encodeConcurrencyOverride = null)
     {
@@ -1381,7 +1428,8 @@ public static class BatchRunner
                             if (decoded.Error != null) ExceptionDispatchInfo.Capture(decoded.Error).Throw();
                             var snapshot = decoded.Snapshot!;
                             render(item.Input, snapshot.Settings.Restore(), snapshot.Look, temporary, snapshot.LongEdge,
-                                snapshot.EffectiveOutputSharpening, snapshot.OutputFormat, snapshot.EffectiveTiffCompression, snapshot.EffectiveExportColorSpace);
+                                snapshot.EffectiveOutputSharpening, snapshot.OutputFormat, snapshot.EffectiveTiffCompression, snapshot.EffectiveExportColorSpace,
+                                snapshot.EffectiveIncludeLocation, snapshot.EffectiveIncludeSerialNumbers);
                             await stage2ToStage3.Writer.WriteAsync(
                                 new RenderedItemWork(decoded.Index, item, snapshot, temporary)).ConfigureAwait(false);
                         }

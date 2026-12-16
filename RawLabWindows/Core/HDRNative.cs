@@ -47,6 +47,8 @@ internal static class HDRNative
     internal const uint OutputPng = 1;
     internal const uint OutputDng = 4;
     internal const uint MetadataIsoXmp = 1;
+    internal const uint MetadataIncludeLocation = 4;
+    internal const uint MetadataIncludeSerialNumbers = 8;
     internal const int ProRAWDecodeVersion = 2;
 
     internal static string TemporaryRoot => AppPaths.Default.HdrCacheDirectory;
@@ -366,11 +368,17 @@ internal static class HDRNative
         return probe;
     }
 
-    internal static void ExportHDR(HDRPairOwner source, string? metadataSourcePath, string destination, byte[] sha256, uint quality = 95)
+    private static uint PrivacyMetadataPolicy(bool includeLocation, bool includeSerialNumbers) =>
+        (includeLocation ? MetadataIncludeLocation : 0u) |
+        (includeSerialNumbers ? MetadataIncludeSerialNumbers : 0u);
+
+    internal static void ExportHDR(HDRPairOwner source, string? metadataSourcePath, string destination, byte[] sha256, uint quality = 95,
+        bool includeLocation = false, bool includeSerialNumbers = false)
     {
         var config = new Native.HDRExportConfig {
             Version = 1, StructSize = (uint)Marshal.SizeOf<Native.HDRExportConfig>(), JpegQuality = quality,
-            BaseColor = 1, MetadataPolicy = 1, MetadataSourcePath = metadataSourcePath, SourceSha256 = sha256.ToArray()
+            BaseColor = 1, MetadataPolicy = MetadataIsoXmp | PrivacyMetadataPolicy(includeLocation, includeSerialNumbers),
+            MetadataSourcePath = metadataSourcePath, SourceSha256 = sha256.ToArray()
         };
         var diagnostic = Diagnostic();
         var status = Native.sony2fuji_hdr_export_jpeg(ref source.Pair, ref config, destination, ref diagnostic);
@@ -379,7 +387,7 @@ internal static class HDRNative
     }
 
     internal static void ExportSDR(HDRPairOwner source, ExportFormat format, string? metadataSourcePath, string destination,
-        byte[] sha256, uint quality = 95)
+        byte[] sha256, uint quality = 95, bool includeLocation = false, bool includeSerialNumbers = false)
     {
         var output = format switch {
             ExportFormat.Jpeg or ExportFormat.SdrJpeg => OutputJpeg,
@@ -388,12 +396,15 @@ internal static class HDRNative
             ExportFormat.Tiff => throw new InvalidOperationException(Loc.Text("HDR 模式暂不支持 16-bit TIFF 导出。")),
             _ => throw new ArgumentOutOfRangeException(nameof(format))
         };
-        var config = new Native.HDRSdrExportConfig {
-            Version = 1, StructSize = (uint)Marshal.SizeOf<Native.HDRSdrExportConfig>(), OutputFormat = output,
-            Quality = quality, MetadataSourcePath = metadataSourcePath, SourceSha256 = sha256.ToArray()
+        var config = new Native.HDRSdrExportConfigV2 {
+            Base = new Native.HDRSdrExportConfig {
+                Version = 1, StructSize = (uint)Marshal.SizeOf<Native.HDRSdrExportConfigV2>(), OutputFormat = output,
+                Quality = quality, MetadataSourcePath = metadataSourcePath, SourceSha256 = sha256.ToArray()
+            },
+            MetadataPolicy = PrivacyMetadataPolicy(includeLocation, includeSerialNumbers)
         };
         var diagnostic = Diagnostic();
-        var status = Native.sony2fuji_hdr_export_sdr(ref source.Pair, ref config, destination, ref diagnostic);
+        var status = Native.sony2fuji_hdr_export_sdr_v2(ref source.Pair, ref config, destination, ref diagnostic);
         if (status == StatusCancelled) throw new OperationCanceledException();
         if (status != StatusOk) throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
     }
@@ -401,7 +412,8 @@ internal static class HDRNative
     internal static Native.HDRStreamResult ExportProRAW(Native.Session session, string sourcePath, HDRSettings settings,
         string destination, byte[] sha256, bool keepHdr, uint longEdge = 0, uint quality = 95, string? temporaryRoot = null,
         OutputSharpening outputSharpening = OutputSharpening.Off,
-        ParamsBinaryTlv.SessionCommitTracker? commitTracker = null)
+        ParamsBinaryTlv.SessionCommitTracker? commitTracker = null,
+        bool includeLocation = false, bool includeSerialNumbers = false)
     {
         if (longEdge > 65535) throw new ArgumentOutOfRangeException(nameof(longEdge));
         if (sha256.Length != 32) throw new ArgumentException("A frozen SHA-256 digest is required.", nameof(sha256));
@@ -409,8 +421,8 @@ internal static class HDRNative
         var editStateJson = settings.ToCanonicalEditStateJson(outputSharpening: outputSharpening);
         var config = new Native.HDRExportConfig {
             Version = 1, StructSize = (uint)Marshal.SizeOf<Native.HDRExportConfig>(), JpegQuality = quality,
-            BaseColor = ColorSrgb, MetadataPolicy = MetadataIsoXmp, MetadataSourcePath = sourcePath,
-            SourceSha256 = sha256.ToArray()
+            BaseColor = ColorSrgb, MetadataPolicy = MetadataIsoXmp | PrivacyMetadataPolicy(includeLocation, includeSerialNumbers),
+            MetadataSourcePath = sourcePath, SourceSha256 = sha256.ToArray()
         };
         var result = new Native.HDRStreamResult {
             Version = 1, StructSize = (uint)Marshal.SizeOf<Native.HDRStreamResult>()

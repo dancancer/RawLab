@@ -66,6 +66,8 @@ import com.rawlab.android.editor.ui.QuickPresetContent
 import com.rawlab.android.presets.AdjustmentPreset
 import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.ExportPrivacyPreferenceStore
+import com.rawlab.android.format.ExportPrivacyPreferences
 import com.rawlab.android.format.ExportSize
 import com.rawlab.android.format.ExportSizeChoice
 import com.rawlab.android.format.OutputSharpening
@@ -73,6 +75,7 @@ import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.i18n.AppStrings
 import com.rawlab.android.ui.EditorSheetSystemBars
 import com.rawlab.android.ui.ExportColorSpaceControls
+import com.rawlab.android.ui.ExportPrivacyControls
 import com.rawlab.android.ui.ExportFormatControls
 import com.rawlab.android.ui.ExportSizeControls
 import com.rawlab.android.ui.OutputSharpeningControls
@@ -229,6 +232,14 @@ private fun RawLabApp(
     var outputSharpening by rememberSaveable { mutableStateOf(OutputSharpening.OFF) }
     var tiffCompression by rememberSaveable { mutableStateOf(TiffCompression.DEFLATE) }
     var exportColorSpace by rememberSaveable { mutableStateOf(ExportColorSpace.SRGB) }
+    val exportPrivacyStore = remember(context) {
+        ExportPrivacyPreferenceStore(
+            context.getSharedPreferences(ExportPrivacyPreferenceStore.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        )
+    }
+    val initialPrivacy = remember(exportPrivacyStore) { exportPrivacyStore.read() }
+    var exportIncludeLocation by rememberSaveable { mutableStateOf(initialPrivacy.includeLocation) }
+    var exportIncludeSerialNumbers by rememberSaveable { mutableStateOf(initialPrivacy.includeSerialNumbers) }
     var licenses by rememberSaveable { mutableStateOf(false) }
     val screenState = rememberSaveableStateHolder()
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -252,21 +263,28 @@ private fun RawLabApp(
     val saveJpeg = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")) {
         if (it == null) model.returnToExportOptions()
         else model.export(it, format, pendingExportLongEdgeText.toIntOrNull(), outputSharpening,
-            exportColorSpace = if (!state.edits.isHDREditing && format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB)
+            exportColorSpace = if (!state.edits.isHDREditing && format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB,
+            includeLocation = exportIncludeLocation,
+            includeSerialNumbers = exportIncludeSerialNumbers)
     }
     val savePng = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) {
         if (it == null) model.returnToExportOptions()
         else model.export(it, ExportFormat.PNG, pendingExportLongEdgeText.toIntOrNull(), outputSharpening,
-            exportColorSpace = if (!state.edits.isHDREditing) exportColorSpace else ExportColorSpace.SRGB)
+            exportColorSpace = if (!state.edits.isHDREditing) exportColorSpace else ExportColorSpace.SRGB,
+            includeLocation = exportIncludeLocation,
+            includeSerialNumbers = exportIncludeSerialNumbers)
     }
     val saveTiff = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/tiff")) {
         if (it == null) model.returnToExportOptions()
         else model.export(it, ExportFormat.TIFF, pendingExportLongEdgeText.toIntOrNull(), outputSharpening,
-            tiffCompression, exportColorSpace)
+            tiffCompression, exportColorSpace,
+            includeLocation = exportIncludeLocation,
+            includeSerialNumbers = exportIncludeSerialNumbers)
     }
     val saveDng = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/x-adobe-dng")) {
         if (it == null) model.returnToExportOptions()
-        else model.export(it, ExportFormat.DNG, pendingExportLongEdgeText.toIntOrNull(), OutputSharpening.OFF)
+        else model.export(it, ExportFormat.DNG, pendingExportLongEdgeText.toIntOrNull(), OutputSharpening.OFF,
+            includeLocation = false, includeSerialNumbers = false)
     }
     if (cameraOpen) {
         com.rawlab.android.camera.CameraScreen(camera, model.storage, onBack = { cameraOpen = false; albumFromCamera = false },
@@ -508,6 +526,20 @@ private fun RawLabApp(
                         format = format,
                     )
                 }
+                if (format != ExportFormat.DNG) {
+                    ExportPrivacyControls(
+                        includeLocation = exportIncludeLocation,
+                        includeSerialNumbers = exportIncludeSerialNumbers,
+                        onIncludeLocationChange = { next ->
+                            exportIncludeLocation = next
+                            exportPrivacyStore.write(ExportPrivacyPreferences(next, exportIncludeSerialNumbers))
+                        },
+                        onIncludeSerialNumbersChange = { next ->
+                            exportIncludeSerialNumbers = next
+                            exportPrivacyStore.write(ExportPrivacyPreferences(exportIncludeLocation, next))
+                        },
+                    )
+                }
                 Text(stringResource(R.string.output_destination), style = MaterialTheme.typography.titleSmall)
                 if (Build.VERSION.SDK_INT >= 29 && format.allowsGallery) {
                     OutlinedButton(onClick = { exportToAlbum = true }, modifier = Modifier.fillMaxWidth()) {
@@ -523,7 +555,9 @@ private fun RawLabApp(
                     if (exportToAlbum && format.allowsGallery && Build.VERSION.SDK_INT >= 29) {
                         val effectiveCompression = if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
                         val effectiveColorSpace = if (!state.edits.isHDREditing && format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
-                        model.export(null, format, longEdge, outputSharpening, effectiveCompression, effectiveColorSpace)
+                        model.export(null, format, longEdge, outputSharpening, effectiveCompression, effectiveColorSpace,
+                            includeLocation = format != ExportFormat.DNG && exportIncludeLocation,
+                            includeSerialNumbers = format != ExportFormat.DNG && exportIncludeSerialNumbers)
                         return@Button
                     }
                     pendingExportLongEdgeText = longEdge?.toString().orEmpty()

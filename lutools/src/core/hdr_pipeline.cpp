@@ -923,7 +923,9 @@ void prepareHEIFExport(const HDRExportConfig& config,
         fail(kHdrReasonUnsupportedProtocol, kHdrFieldExport,
              "HDR HEIF encoding is unavailable", RenderStatus::Unsupported);
     }
-    if (config.metadataPolicy != kHdrMetadataIso || config.jpegQuality > 100 ||
+    if ((config.metadataPolicy & kHdrMetadataPolicyMask) != kHdrMetadataIso ||
+        (config.metadataPolicy & ~(kHdrMetadataPolicyMask | kHdrMetadataPrivacyMask)) != 0 ||
+        config.jpegQuality > 100 ||
         (config.baseColor != kHdrColorSrgb && config.baseColor != kHdrColorDisplayP3)) {
         fail(kHdrReasonInvalidArgument, kHdrFieldExport, "Invalid HDR HEIF export configuration");
     }
@@ -999,7 +1001,9 @@ void exportImagePairSDR(const HDRImagePair& pixels, const ExportSourceMetadata& 
 ProRAWStreamExportResult exportProRAWStream(const char* sourceFile, const HDRRenderOptions& options,
                                             const std::string& lookPath, const HDRExportConfig& config,
                                             bool keepHDR, const char* temporaryRoot, const char* targetFile) {
-    if (options.intent != HDRQuality::Final || config.metadataPolicy != kHdrMetadataIsoXmp) {
+    if (options.intent != HDRQuality::Final ||
+        (config.metadataPolicy & kHdrMetadataPolicyMask) != kHdrMetadataIsoXmp ||
+        (config.metadataPolicy & ~(kHdrMetadataPolicyMask | kHdrMetadataPrivacyMask)) != 0) {
         fail(kHdrReasonInvalidArgument, kHdrFieldExport, "Invalid ProRAW export configuration");
     }
     if (std::filesystem::weakly_canonical(std::filesystem::u8path(sourceFile)) !=
@@ -1051,7 +1055,9 @@ HDRStreamResult exportRowStream(const StreamSourceSpec& source, const HDRRenderO
     if (!source.nativeWidth || !source.nativeHeight ||
         uint64_t(source.nativeWidth) * source.nativeHeight > 128000000 ||
         !source.decodeRevision || !source.decoderIdentifier || !*source.decoderIdentifier ||
-        !source.rows.read || !source.rows.finish || config.metadataPolicy != kHdrMetadataIsoXmp) {
+        !source.rows.read || !source.rows.finish ||
+        (config.metadataPolicy & kHdrMetadataPolicyMask) != kHdrMetadataIsoXmp ||
+        (config.metadataPolicy & ~(kHdrMetadataPolicyMask | kHdrMetadataPrivacyMask)) != 0) {
         fail(kHdrReasonInvalidArgument, kHdrFieldSource, "Incomplete stream source or export configuration");
     }
     if (std::memcmp(source.sourceSha256.data(), config.sourceSha256, 32) != 0 ||
@@ -1083,7 +1089,9 @@ HDRStreamResult exportRowStream(const StreamSourceSpec& source, const HDRRenderO
 ProRAWStreamExportResult exportAppleProRAWStream(const char* sourceFile, const HDRRenderOptions& options,
                                                  const std::string& lookPath, const HDRExportConfig& config,
                                                  bool keepHDR, const char* temporaryRoot, const char* targetFile) {
-    if (options.intent != HDRQuality::Final || config.metadataPolicy != kHdrMetadataIsoXmp) {
+    if (options.intent != HDRQuality::Final ||
+        (config.metadataPolicy & kHdrMetadataPolicyMask) != kHdrMetadataIsoXmp ||
+        (config.metadataPolicy & ~(kHdrMetadataPolicyMask | kHdrMetadataPrivacyMask)) != 0) {
         fail(kHdrReasonInvalidArgument, kHdrFieldExport, "Invalid ProRAW export configuration");
     }
     if (!config.metadataSourcePath || !*config.metadataSourcePath ||
@@ -1122,7 +1130,9 @@ TiledExportOutput exportTiledStream(const TiledSourceInput& input, const char* s
     if (options.intent != HDRQuality::Final) {
         fail(kHdrReasonPreviewSource, kHdrFieldRequest, "Tiled export requires FINAL processing");
     }
-    if (config.metadataPolicy != kHdrMetadataIso || config.jpegQuality > 100 ||
+    if ((config.metadataPolicy & kHdrMetadataPolicyMask) != kHdrMetadataIso ||
+        (config.metadataPolicy & ~(kHdrMetadataPolicyMask | kHdrMetadataPrivacyMask)) != 0 ||
+        config.jpegQuality > 100 ||
         (config.baseColor != kHdrColorSrgb && config.baseColor != kHdrColorDisplayP3)) {
         fail(kHdrReasonInvalidArgument, kHdrFieldExport, "Invalid tiled export configuration");
     }

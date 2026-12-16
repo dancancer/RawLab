@@ -293,6 +293,10 @@
     <string name="editor_zoom_display">"Zoom und Anzeige"</string>
     <string name="empty_hint">"RAW aus einem Album auswählen oder aus Systemdateien importieren."</string>
     <string name="export_color_space">"Farbraum"</string>
+    <string name="export_include_location">"Standortdaten (GPS) einschließen"</string>
+    <string name="export_include_serial_numbers">"Kamera- &amp; Objektiv-Seriennummern einschließen"</string>
+    <string name="export_metadata_privacy">"Metadaten-Datenschutz"</string>
+    <string name="export_privacy_hint">"Standortdaten (GPS) sowie Kamera-/Objektiv-Seriennummern und Besitzerdaten werden standardmäßig zum Schutz der Privatsphäre entfernt."</string>
     <string name="fine_adjustments">"Feinabstimmung"</string>
     <string name="focus_point_label">"Fokuspunkt"</string>
     <string name="focus_point_not_raw">"Fokuspunkt-Anzeige wird nur für RAW-Fotos unterstützt"</string>

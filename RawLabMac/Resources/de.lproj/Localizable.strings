@@ -253,6 +253,7 @@
 "像素" = "Pixel";
 "允许使用统计" = "Nutzungsanalyse erlauben";
 "元数据匹配" = "Metadatenübereinstimmung";
+"元数据隐私" = "Metadaten-Datenschutz";
 "先处理每张照片的未保存调整，再检查最终设置。跳过只影响本次导出。" = "Klären Sie die ungespeicherten Anpassungen jedes Fotos und prüfen Sie dann die endgültigen Einstellungen. Überspringen gilt nur für diesen Export.";
 "先开启畸变、横向色差或暗角校正" = "Zuerst Verzeichnung, laterale chromatische Aberration oder Vignettierung aktivieren";
 "先比较候选效果，再选择导入。候选包含推测，不能证明已还原作者效果。" = "Vergleichen Sie die Kandidatenergebnisse vor dem Import. Sie enthalten Annahmen und belegen nicht, dass der Look des Autors reproduziert wurde.";
@@ -313,7 +314,9 @@
 "加入选片集合" = "Zur Auswahl hinzufügen";
 "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感" = "Kalifornisches Sonnenlicht mit japanischem Filmlook, diffuses urbanes Gold und klarer warmer Schimmer";
 "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。" = "Enthält einen nur für RAW verfügbaren Weißabgleich (Temperatur/Farbton), der nicht auf Rasterfotos wie JPEG, PNG oder TIFF angewendet werden kann.";
+"包含位置信息 (GPS)" = "Standortdaten (GPS) einschließen";
 "包含几何或镜头调整。" = "Geometrie- oder Objektivanpassungen sind enthalten.";
+"包含相机与镜头序列号" = "Kamera- & Objektiv-Seriennummern einschließen";
 "化学边缘锐度 (Acutance)" = "Chemische Kantenschärfe (Acutance)";
 "匹配内嵌预览" = "An eingebettete Vorschau anpassen";
 "匹配照片" = "Passt zum Foto";
@@ -1555,4 +1558,5 @@
 "默认值：%@；范围：%@ 至 %@；步进：%@。" = "Standard: %@; Bereich: %@ bis %@; Schrittweite: %@.";
 "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。" = "Standardmäßig deaktiviert. Aktivieren Sie diese Option zur Fehlerreproduktion und speichern Sie das Diagnosepaket anschließend auf dem Gerät oder laden Sie es hoch.";
 "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。" = "Standardmäßig vollständig offline. Künftige Vorschläge in natürlicher Sprache und eigene API-Schlüssel werden hier konfiguriert, ohne Originalfotos hochzuladen.";
+"默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。" = "Standortdaten (GPS) sowie Kamera-/Objektiv-Seriennummern und Besitzerdaten werden standardmäßig zum Schutz der Privatsphäre entfernt.";
 "默认降噪设置" = "Standard-Rauschreduzierung";

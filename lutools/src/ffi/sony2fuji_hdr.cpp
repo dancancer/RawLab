@@ -67,6 +67,12 @@ sony2fuji_hdr_source_info_v1 toFfiSourceInfo(const HDRSourceInfo& i, uint32_t st
     return r;
 }
 HDRExportConfig toCoreExportConfig(const sony2fuji_hdr_export_config_v1& c) {
+    constexpr uint32_t kAllowedPolicy =
+        SONY2FUJI_HDR_METADATA_ISO_XMP | SONY2FUJI_HDR_METADATA_ISO |
+        SONY2FUJI_HDR_METADATA_INCLUDE_LOCATION | SONY2FUJI_HDR_METADATA_INCLUDE_SERIAL_NUMBERS;
+    if ((c.metadata_policy & ~kAllowedPolicy) != 0) {
+        fail(SONY2FUJI_HDR_REASON_INVALID_ARGUMENT, SONY2FUJI_HDR_FIELD_EXPORT, "Unsupported HDR metadata policy");
+    }
     HDRExportConfig r{c.jpeg_quality, c.base_color, c.metadata_policy, c.metadata_source_path, {}};
     std::copy_n(c.source_sha256, 32, r.sourceSha256);
     return r;
@@ -1177,14 +1183,29 @@ sony2fuji_status sony2fuji_hdr_export_sdr_with_session(sony2fuji_session* sessio
     const sony2fuji_hdr_image_pair_v1* image, const sony2fuji_hdr_sdr_export_config_v1* config,
     const char* file, sony2fuji_hdr_diagnostic_v1* diagnostic) {
     return boundary(diagnostic, [&] {
-        header(config, SONY2FUJI_HDR_FIELD_EXPORT); requirePath(file);
+        if (!config) {
+            fail(SONY2FUJI_HDR_REASON_INVALID_ARGUMENT, SONY2FUJI_HDR_FIELD_EXPORT, "Missing HDR structure");
+        }
+        uint32_t metadataPolicy = 0;
+        header(config, SONY2FUJI_HDR_FIELD_EXPORT);
+        if (config->struct_size >= sizeof(sony2fuji_hdr_sdr_export_config_v2)) {
+            sony2fuji_hdr_sdr_export_config_v2 v2{};
+            std::memcpy(&v2, config, sizeof(v2));
+            constexpr uint32_t kPrivacyMask =
+                SONY2FUJI_HDR_METADATA_INCLUDE_LOCATION | SONY2FUJI_HDR_METADATA_INCLUDE_SERIAL_NUMBERS;
+            if ((v2.metadata_policy & ~kPrivacyMask) != 0) {
+                fail(SONY2FUJI_HDR_REASON_INVALID_ARGUMENT, SONY2FUJI_HDR_FIELD_EXPORT, "Unsupported SDR metadata policy");
+            }
+            metadataPolicy = v2.metadata_policy;
+        }
+        requirePath(file);
         SessionLease session; requireSession(sessionHandle, session, true);
         const ProcessingCancellationScope cancellation(hdrSessionCancellation(session));
         const HdrProgressScope progress(hdrSessionProgress(session));
         checkProcessingCancellation();
         reportHdrProgress(0, 1000);
         auto owned = readPair(image);
-        HDRSdrExportConfig coreCfg{config->output_format, config->quality, config->metadata_source_path, {}};
+        HDRSdrExportConfig coreCfg{config->output_format, config->quality, config->metadata_source_path, {}, metadataPolicy};
         std::copy_n(config->source_sha256, 32, coreCfg.sourceSha256);
         hdr::exportImagePairSDR(owned->pixels, owned->meta, coreCfg, file);
         reportHdrProgress(1000, 1000);

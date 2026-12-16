@@ -326,7 +326,7 @@ jobject sampleHslProbeResult(JNIEnv* env, const sony2fuji_hsl_probe* probe,
 sony2fuji_render_options_v1 makeRenderOptions(const char* inputPath, const BitmapPixels& pixels,
     jint width, jint height, jint pixelFormat, const char* outputPath, jint format, jint edge,
     jint longEdge, bool interactive, bool viewportPreview, const sony2fuji_viewport_roi* roi,
-    bool allowZeroPreviewEdge) {
+    bool allowZeroPreviewEdge, uint32_t metadataPrivacyFlags) {
     if (!inputPath || !*inputPath) throw std::invalid_argument("Missing input path");
     if (outputPath && format != SONY2FUJI_OUTPUT_JPEG && format != SONY2FUJI_OUTPUT_PNG &&
         format != SONY2FUJI_OUTPUT_DNG && format != SONY2FUJI_OUTPUT_TIFF) {
@@ -359,6 +359,9 @@ sony2fuji_render_options_v1 makeRenderOptions(const char* inputPath, const Bitma
     opts.output_format = isExport ? static_cast<sony2fuji_output_format>(format) : SONY2FUJI_OUTPUT_RGBA8;
     opts.output_path = outputPath;
     opts.jpeg_quality = 95u;
+    constexpr uint32_t kPrivacyMask =
+        SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION | SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS;
+    opts.metadata_privacy_flags = isExport ? (metadataPrivacyFlags & kPrivacyMask) : 0u;
     return opts;
 }
 

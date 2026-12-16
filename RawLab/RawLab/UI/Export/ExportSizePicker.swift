@@ -6,6 +6,7 @@ struct ExportSizePicker: View {
     @Environment(\.locale) private var localizationLocale
     @Binding var longEdge: Int?
     var title: String? = nil
+    var showsLabel: Bool = false
     var onValidityChanged: (Bool) -> Void = { _ in }
     @State private var customText = ""
     @State private var choice = 0
@@ -18,7 +19,7 @@ struct ExportSizePicker: View {
     var body: some View {
         let _ = localizationLocale
         VStack(alignment: .leading, spacing: 8) {
-            Picker(title ?? L10n.text("导出尺寸"), selection: $choice) {
+            let picker = Picker(title ?? L10n.text("导出尺寸"), selection: $choice) {
                 Text(L10n.text("原始尺寸")).tag(0)
                 ForEach(ExportSize.presets, id: \.self) { edge in
                     Text(L10n.format("长边 %@ px", String(describing: edge))).tag(edge)
@@ -27,6 +28,16 @@ struct ExportSizePicker: View {
             }
             .pickerStyle(.menu)
             .id(localizationLocale.identifier)
+
+            if showsLabel {
+                HStack {
+                    Text(title ?? L10n.text("导出尺寸"))
+                    Spacer(minLength: 12)
+                    picker.labelsHidden()
+                }
+            } else {
+                picker
+            }
 
             if customSelected {
                 // 占位文字在填入数字后就不显示了，读屏名称要单独给
@@ -115,9 +126,12 @@ struct ExportSizeSheet: View {
     @Binding var outputSharpening: OutputSharpening
     @Binding var tiffCompression: TiffCompression
     @Binding var exportColorSpace: ExportColorSpace
+    @Binding var includeLocation: Bool
+    @Binding var includeSerialNumbers: Bool
     var showOutputSharpening: Bool
     var showTiffCompression: Bool
     var showColorSpace: Bool
+    var showPrivacyOptions: Bool
     var availableColorSpaces: [ExportColorSpace]
     var title = "保存当前照片"
     let onExport: () -> Void
@@ -129,9 +143,12 @@ struct ExportSizeSheet: View {
         outputSharpening: Binding<OutputSharpening> = .constant(.off),
         tiffCompression: Binding<TiffCompression> = .constant(.deflate),
         exportColorSpace: Binding<ExportColorSpace> = .constant(.sRGB),
+        includeLocation: Binding<Bool> = .constant(false),
+        includeSerialNumbers: Binding<Bool> = .constant(false),
         showOutputSharpening: Bool = false,
         showTiffCompression: Bool = false,
         showColorSpace: Bool = false,
+        showPrivacyOptions: Bool = false,
         availableColorSpaces: [ExportColorSpace] = ExportColorSpace.allCases,
         title: String = "保存当前照片",
         onExport: @escaping () -> Void
@@ -140,9 +157,12 @@ struct ExportSizeSheet: View {
         _outputSharpening = outputSharpening
         _tiffCompression = tiffCompression
         _exportColorSpace = exportColorSpace
+        _includeLocation = includeLocation
+        _includeSerialNumbers = includeSerialNumbers
         self.showOutputSharpening = showOutputSharpening
         self.showTiffCompression = showTiffCompression
         self.showColorSpace = showColorSpace
+        self.showPrivacyOptions = showPrivacyOptions
         self.availableColorSpaces = availableColorSpaces
         self.title = title
         self.onExport = onExport
@@ -157,6 +177,7 @@ struct ExportSizeSheet: View {
             + (showOutputSharpening ? 70 : 0)
             + (showTiffCompression ? 70 : 0)
             + (showColorSpace ? 70 : 0)
+            + (showPrivacyOptions ? 140 : 0)
     }
 
     var body: some View {
@@ -191,6 +212,18 @@ struct ExportSizeSheet: View {
                             ExportColorSpacePicker(colorSpace: $exportColorSpace,
                                                    availableColorSpaces: availableColorSpaces)
                         }
+                    }
+                }
+                if showPrivacyOptions {
+                    Section {
+                        Toggle(L10n.text("包含位置信息 (GPS)"), isOn: $includeLocation)
+                            .accessibilityIdentifier("export.includeLocation")
+                        Toggle(L10n.text("包含相机与镜头序列号"), isOn: $includeSerialNumbers)
+                            .accessibilityIdentifier("export.includeSerialNumbers")
+                    } header: {
+                        Text(L10n.text("元数据隐私"))
+                    } footer: {
+                        Text(L10n.text("默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。"))
                     }
                 }
             }

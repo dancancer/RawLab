@@ -48,6 +48,8 @@ void printUsage(const char* programName) {
     std::cout << "  --raw-exposure <mode>  曝光基准: scene (默认), preview, sensor\n";
     std::cout << "  --gpu <mode>           GPU 模式: auto (默认), off, force\n";
     std::cout << "  --brightness <value>   亮度调整 (默认: 1.0)\n";
+    std::cout << "  --include-location     导出保留 GPS 位置元数据 (默认关闭)\n";
+    std::cout << "  --include-serial-numbers 导出保留机身/镜头序列号与所有者元数据 (默认关闭)\n";
     std::cout << "  -h, --help             显示此帮助信息\n";
     std::cout << "  -v, --version          显示版本信息\n\n";
     std::cout << "示例:\n";
@@ -82,6 +84,8 @@ struct Options {
     bool hasTiffCompression = false;
     sony2fuji_tiff_compression tiffCompression = SONY2FUJI_TIFF_COMPRESSION_DEFLATE;
     std::string colorSpace = "srgb";
+    bool includeLocation = false;
+    bool includeSerialNumbers = false;
 };
 
 inline bool isSupportedCliColorSpace(const std::string& cs) {
@@ -214,6 +218,10 @@ bool parseArguments(int argc, char* argv[], Options& options) {
             options.colorSpace = cs;
         } else if (arg == "--no-lut") {
             options.noLut = true;
+        } else if (arg == "--include-location") {
+            options.includeLocation = true;
+        } else if (arg == "--include-serial-numbers") {
+            options.includeSerialNumbers = true;
         } else if (arg[0] != '-') {
             if (options.inputFile.empty()) {
                 options.inputFile = arg;
@@ -267,7 +275,9 @@ int processRequest(
     bool hasGpuMode,
     sony2fuji_gpu_mode gpuMode,
     sony2fuji_tiff_compression tiffCompression,
-    const std::string& colorSpace
+    const std::string& colorSpace,
+    bool includeLocation,
+    bool includeSerialNumbers
 ) {
     sony2fuji_session* session = nullptr;
     auto status = sony2fuji_session_create(&session);
@@ -275,23 +285,42 @@ int processRequest(
         sony2fuji_gpu_config gpuConfig{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(gpuConfig), gpuMode};
         status = sony2fuji_session_set_gpu_config(session, &gpuConfig);
     }
+    const bool hasPrivacyOptIn = includeLocation || includeSerialNumbers;
+    auto escapeJson = [](const char* raw) {
+        std::string out;
+        if (!raw) return out;
+        for (const char* p = raw; *p; ++p) {
+            if (*p == '\\' || *p == '"') out.push_back('\\');
+            out.push_back(*p);
+        }
+        return out;
+    };
     if (status == SONY2FUJI_STATUS_OK) {
         const char* mode = exposureMode == SONY2FUJI_EXPOSURE_PREVIEW ? "preview"
             : exposureMode == SONY2FUJI_EXPOSURE_SENSOR ? "sensor" : "scene";
         std::string recipeJson;
-        if (request.output_format == SONY2FUJI_OUTPUT_TIFF || colorSpace != "srgb") {
+        if (request.output_format == SONY2FUJI_OUTPUT_TIFF || colorSpace != "srgb" || hasPrivacyOptIn) {
             const char* fmtStr = request.output_format == SONY2FUJI_OUTPUT_TIFF ? "tiff"
                 : request.output_format == SONY2FUJI_OUTPUT_PNG ? "png"
                 : request.output_format == SONY2FUJI_OUTPUT_DNG ? "dng" : "jpeg";
             const char* csStr = colorSpace.c_str();
+            const char* wbStr = request.wb_mode == SONY2FUJI_WB_AUTO ? "auto" : "camera";
             std::string compField;
             if (request.output_format == SONY2FUJI_OUTPUT_TIFF) {
                 const char* compStr = tiffCompression == SONY2FUJI_TIFF_COMPRESSION_LZW ? "lzw" : "deflate";
                 compField = std::string(R"(,"tiff_compression":")") + compStr + "\"";
             }
+            std::string lookField = request.lut_path
+                ? (std::string(R"(,"look":{"path":")") + escapeJson(request.lut_path) + R"(","strength":1.0})")
+                : "";
             recipeJson = std::string(
-                R"({"schema_version":24,"processing":{"family":"rawlab","version":4,"quality":"standard"},"input":{"path":"cli.arw","type":"raw"},"edits":{"exposure":{"mode":")") +
-                mode + R"("}},"output":{"path":"cli.out","format":")" + fmtStr + "\"" + compField +
+                R"({"schema_version":24,"processing":{"family":"rawlab","version":4,"quality":"standard"},"input":{"path":")") +
+                escapeJson(request.input_path) + R"(","type":"raw"},"edits":{"exposure":{"mode":")" +
+                mode + R"(","ev":)" + std::to_string(request.exposure_ev) +
+                R"(,"brightness":)" + std::to_string(request.brightness) +
+                R"(},"white_balance":{"mode":")" + wbStr + "\"}" + lookField +
+                R"(},"output":{"path":")" + escapeJson(request.output_path) +
+                R"(","format":")" + fmtStr + "\"" + compField +
                 R"(,"color_space":")" + csStr + R"("}})";
         } else {
             recipeJson = std::string(
@@ -300,7 +329,27 @@ int processRequest(
         }
         status = sony2fuji_apply_params(session, recipeJson.c_str());
     }
-    if (status == SONY2FUJI_STATUS_OK) status = sony2fuji_process(session, &request, nullptr);
+    if (status == SONY2FUJI_STATUS_OK) {
+        if (hasPrivacyOptIn) {
+            sony2fuji_render_options_v1 renderOpts{};
+            renderOpts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+            renderOpts.struct_size = sizeof(renderOpts);
+            renderOpts.input_type = request.input_type;
+            renderOpts.input_path = request.input_path;
+            renderOpts.intent = request.intent;
+            renderOpts.size_mode = request.size_mode;
+            renderOpts.output_target = request.output_target;
+            renderOpts.output_format = request.output_format;
+            renderOpts.output_path = request.output_path;
+            renderOpts.jpeg_quality = request.jpeg_quality;
+            renderOpts.metadata_privacy_flags =
+                (includeLocation ? SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION : 0u) |
+                (includeSerialNumbers ? SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS : 0u);
+            status = sony2fuji_session_render(session, &renderOpts, nullptr, nullptr, nullptr);
+        } else {
+            status = sony2fuji_process(session, &request, nullptr);
+        }
+    }
     sony2fuji_session_destroy(session);
     if (status != SONY2FUJI_STATUS_OK) {
         std::cerr << "Processing failed: " << sony2fuji_status_message(status) << '\n';
@@ -371,7 +420,15 @@ static int runMain(int argc, char* argv[]) {
         case OutputFormat::TIFF: request.output_format = SONY2FUJI_OUTPUT_TIFF; break;
     }
     request.jpeg_quality = options.quality;
-    return processRequest(request, options.rawExposure, options.hasGpuMode, options.gpuMode, options.tiffCompression, options.colorSpace);
+    return processRequest(
+        request,
+        options.rawExposure,
+        options.hasGpuMode,
+        options.gpuMode,
+        options.tiffCompression,
+        options.colorSpace,
+        options.includeLocation,
+        options.includeSerialNumbers);
 }
 
 #if defined(_WIN32)

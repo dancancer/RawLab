@@ -22,7 +22,7 @@ public partial class BatchExportWindow : Window
     private readonly BatchHDRPreparation? hdrPreparation;
     private readonly ObservableCollection<BatchRow> rows = [];
     private CancellationTokenSource cancellation = new();
-    private bool ready, refreshingSize, refreshingSharpening, refreshingTiffCompression, refreshingColorSpace, editingCustomSize, preflighting, closed, lastReportedBusy;
+    private bool ready, refreshingSize, refreshingSharpening, refreshingTiffCompression, refreshingColorSpace, refreshingPrivacy, editingCustomSize, preflighting, closed, lastReportedBusy;
     private int activeInspections;
     private volatile bool closeRequested;
     private Task? thumbnailLoading;
@@ -142,6 +142,10 @@ public partial class BatchExportWindow : Window
         ColorSpacePanel.Visibility = !isHdr && job.Format.SupportsExportColorSpace() ? Visibility.Visible : Visibility.Collapsed;
         ColorSpaceSelection.IsEnabled = !Frozen && !job.Started && !Running && !preflighting && !isHdr && job.Format.SupportsExportColorSpace();
         RefreshColorSpaceControls();
+        var showPrivacy = job.Format != ExportFormat.RenderedDng;
+        PrivacyPanel.Visibility = showPrivacy ? Visibility.Visible : Visibility.Collapsed;
+        IncludeLocationCheck.IsEnabled = IncludeSerialNumbersCheck.IsEnabled = !Frozen && !job.Started && !Running && !preflighting && showPrivacy;
+        RefreshPrivacyControls();
         Destination.Text = job.OutputDirectory == null ? Loc.Text("未选择") : Path.GetFileName(job.OutputDirectory.TrimEnd(Path.DirectorySeparatorChar));
         Destination.ToolTip = job.OutputDirectory;
         EmptyState.Visibility = job.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -414,6 +418,27 @@ public partial class BatchExportWindow : Window
         job.ExportColorSpace = selected;
         SaveDraft();
     }
+    private void RefreshPrivacyControls()
+    {
+        refreshingPrivacy = true;
+        try
+        {
+            IncludeLocationCheck.IsChecked = job.EffectiveIncludeLocation;
+            IncludeSerialNumbersCheck.IsChecked = job.EffectiveIncludeSerialNumbers;
+        }
+        finally { refreshingPrivacy = false; }
+    }
+    private void PrivacyChanged(object sender, RoutedEventArgs e)
+    {
+        if (Frozen || !ready || refreshingPrivacy || job.Started || Running || preflighting || closed) return;
+        if (job.Format == ExportFormat.RenderedDng) return;
+        var nextLocation = IncludeLocationCheck.IsChecked == true;
+        var nextSerials = IncludeSerialNumbersCheck.IsChecked == true;
+        if (job.IncludeLocation == nextLocation && job.IncludeSerialNumbers == nextSerials) return;
+        job.IncludeLocation = nextLocation;
+        job.IncludeSerialNumbers = nextSerials;
+        SaveDraft();
+    }
     private void ExportSizeChanged(object sender, SelectionChangedEventArgs e)
     {
         if (Frozen || !ready || refreshingSize || job.Started || Running || SizeSelection.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
@@ -503,7 +528,7 @@ public partial class BatchExportWindow : Window
                         }
                         Dispatcher.BeginInvoke(new Action(() => SetRunJob(updated)));
                     },
-                    (input, settings, look, destination, longEdge, outputSharpening, format, tiffCompression, exportColorSpace) => {
+                    (input, settings, look, destination, longEdge, outputSharpening, format, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers) => {
                         if(settings.ActiveAIDenoise) {
                             using var progress=new AIPreparation((phase,done,total)=>
                                 Dispatcher.BeginInvoke(new Action(()=>{aiProgress=new(AIDenoiseStatus.Running,phase,done,total);Refresh();})));
@@ -516,7 +541,7 @@ public partial class BatchExportWindow : Window
                                 Dispatcher.BeginInvoke(new Action(()=>{aiProgress=null;Refresh();}));
                             }
                         }
-                        engine.Render(input, settings, look, 0, output: destination, longEdge: longEdge, formatOverride: format, outputSharpening: outputSharpening, tiffCompression: tiffCompression, exportColorSpace: exportColorSpace);
+                        engine.Render(input, settings, look, 0, output: destination, longEdge: longEdge, formatOverride: format, outputSharpening: outputSharpening, tiffCompression: tiffCompression, exportColorSpace: exportColorSpace, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers);
                     },
                     resolveX3fMode: null,
                     prepareStage1: static (input, _, token) => PrefetchInputFile(input, token));

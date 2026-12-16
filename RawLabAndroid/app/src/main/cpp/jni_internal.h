@@ -259,7 +259,8 @@ sony2fuji_render_options_v1 makeRenderOptions(
     bool interactive,
     bool viewportPreview,
     const sony2fuji_viewport_roi* roi,
-    bool allowZeroPreviewEdge = false);
+    bool allowZeroPreviewEdge = false,
+    uint32_t metadataPrivacyFlags = 0u);
 jobject buildNativeFrame(
     JNIEnv* env,
     sony2fuji_session* session,

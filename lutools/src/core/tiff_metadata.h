@@ -88,6 +88,7 @@ struct TiffCaptureMetadata {
     bool hasExposureMode = false;
     uint16_t whiteBalance = 0;
     bool hasWhiteBalance = false;
+    std::string cameraOwnerName;
     std::string bodySerialNumber;
     std::string lensMake;
     std::string lensModel;
@@ -108,7 +109,7 @@ struct TiffCaptureMetadata {
                hasExposureBiasValue || hasMaxApertureValue || hasMeteringMode ||
                hasLightSource || hasFlash || hasFocalLength || hasFocalLengthIn35mm ||
                !subSecTimeOriginal.empty() || !subSecTimeDigitized.empty() ||
-               hasExposureMode || hasWhiteBalance || !bodySerialNumber.empty() ||
+               hasExposureMode || hasWhiteBalance || !cameraOwnerName.empty() || !bodySerialNumber.empty() ||
                !lensMake.empty() || !lensModel.empty() || !lensSerialNumber.empty() ||
                hasLensSpecification;
     }
@@ -121,7 +122,12 @@ TiffCaptureMetadata extractTiffCaptureMetadata(const std::filesystem::path& sour
 // Parses a TIFF EXIF block (beginning with II*\0 or MM\0*) into TiffCaptureMetadata.
 void parseTiffExifBlock(const uint8_t* data, size_t size, TiffCaptureMetadata& out);
 
-// Sanitizes raw XMP XML bytes (rejects oversized/NUL payloads, rewrites tiff:Orientation to 1).
-std::vector<uint8_t> sanitizeXmpPacket(const uint8_t* data, size_t size);
+// Sanitizes raw XMP XML bytes (rejects oversized/NUL payloads, rewrites tiff:Orientation to 1,
+// and strips GPS/serial/owner tags unless explicitly enabled).
+std::vector<uint8_t> sanitizeXmpPacket(
+    const uint8_t* data,
+    size_t size,
+    bool includeLocation = false,
+    bool includeSerialNumbers = false);
 
 } // namespace sony2fuji

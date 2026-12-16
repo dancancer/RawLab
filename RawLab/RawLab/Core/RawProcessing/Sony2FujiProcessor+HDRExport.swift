@@ -12,6 +12,8 @@ extension Sony2FujiProcessor {
                    processing: ProcessingIdentity = .current,
                    rawDetail: Bool = true,
                    proRAWDecodeVersion: Int? = nil, format: HDRPhotoFormat,
+                   includeLocation: Bool = false,
+                   includeSerialNumbers: Bool = false,
                    progress: ((Double) -> Void)? = nil,
                    cancelled: () -> Bool = { false }) throws {
         if format == .sdrTIFF {
@@ -26,6 +28,7 @@ extension Sony2FujiProcessor {
             try exportTiledHDR(url: url, settings: settings, output: output, longEdge: longEdge,
                 outputSharpening: outputSharpening, processing: processing, rawDetail: rawDetail,
                 proRAWDecodeVersion: proRAWDecodeVersion, format: UInt32(SONY2FUJI_HDR_TILED_HEIF),
+                includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
                 progress: progress, cancelled: cancelled)
             return
         }
@@ -36,7 +39,9 @@ extension Sony2FujiProcessor {
             try withRawSession(reuse: false, inputType: SONY2FUJI_INPUT_DISPLAY_BUFFER) { session in
                 _ = try HDRImage.exportProRAWStream(url: url, info: info, settings: settings, output: output,
                     longEdge: longEdge, outputSharpening: outputSharpening,
-                    keepHDR: format == .hdrJPEG, session: session,
+                    keepHDR: format == .hdrJPEG,
+                    includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                    session: session,
                     cancelled: cancelled, progress: progress)
             }
             return
@@ -54,16 +59,22 @@ extension Sony2FujiProcessor {
                 switch format {
                 case .sdrJPEG:
                     try pair.exportSDR(to: output, format: SONY2FUJI_OUTPUT_JPEG,
+                                       includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
                                        session: session, cancelled: cancelled, progress: encodeProgress)
                 case .sdrPNG:
                     try pair.exportSDR(to: output, format: SONY2FUJI_OUTPUT_PNG,
+                                       includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
                                        session: session, cancelled: cancelled, progress: encodeProgress)
                 case .sdrTIFF:
                     throw ProcessorError.unsupportedHDRTIFF
                 case .hdrJPEG:
-                    try pair.exportJPEG(to: output, session: session, cancelled: cancelled, progress: encodeProgress)
+                    try pair.exportJPEG(to: output,
+                                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                                        session: session, cancelled: cancelled, progress: encodeProgress)
                 case .hdrHEIF:
-                    try pair.exportHEIF(to: output, session: session, cancelled: cancelled, progress: encodeProgress)
+                    try pair.exportHEIF(to: output,
+                                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                                        session: session, cancelled: cancelled, progress: encodeProgress)
                 }
             }
         }
@@ -86,6 +97,7 @@ extension Sony2FujiProcessor {
     private func exportTiledHDR(url: URL, settings: HDRSettings, output: URL, longEdge: Int?,
                                 outputSharpening: OutputSharpening = .off,
                                 processing: ProcessingIdentity, rawDetail: Bool = true, proRAWDecodeVersion: Int?, format: UInt32,
+                                includeLocation: Bool = false, includeSerialNumbers: Bool = false,
                                 progress: ((Double) -> Void)? = nil,
                                 cancelled: () -> Bool) throws {
         guard let info = try HDRSourceInfo.probe(url) ?? HDRSourceInfo.probeRAW(url, processing: processing.core) else {
@@ -100,6 +112,7 @@ extension Sony2FujiProcessor {
             }
             _ = try HDRImage.exportTiled(url, info: info, settings: settings, output: output,
                 longEdge: longEdge, outputSharpening: effectiveSharpening, format: format,
+                includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
                 session: session, rawDetail: rawDetail, cancelled: cancelled, progress: progress)
         }
     }
@@ -344,7 +357,9 @@ extension Sony2FujiProcessor {
         outputURL: URL,
         exportLongEdge: Int? = nil,
         outputSharpening: OutputSharpening = .off,
-        exportColorSpace: ExportColorSpace = .sRGB
+        exportColorSpace: ExportColorSpace = .sRGB,
+        includeLocation: Bool = false,
+        includeSerialNumbers: Bool = false
     ) throws {
         guard ExportSize.isValid(exportLongEdge) else {
             throw ProcessorError.invalidExportSize
@@ -386,7 +401,14 @@ extension Sony2FujiProcessor {
                                         output: outputURL, session: session)
             }
         }
-        try ExportMetadata.preserve(from: url, in: outputURL, fallbackSourceProperties: [:], exportColorSpace: exportColorSpace)
+        try ExportMetadata.preserve(
+            from: url,
+            in: outputURL,
+            fallbackSourceProperties: [:],
+            exportColorSpace: exportColorSpace,
+            includeLocation: includeLocation,
+            includeSerialNumbers: includeSerialNumbers
+        )
     }
 
     func exportPNG(
@@ -397,7 +419,9 @@ extension Sony2FujiProcessor {
         outputURL: URL,
         exportLongEdge: Int? = nil,
         outputSharpening: OutputSharpening = .off,
-        exportColorSpace: ExportColorSpace = .sRGB
+        exportColorSpace: ExportColorSpace = .sRGB,
+        includeLocation: Bool = false,
+        includeSerialNumbers: Bool = false
     ) throws {
         guard !buffer.isProxy else {
             throw HDRNativeError(status: SONY2FUJI_STATUS_INVALID_ARGUMENT,
@@ -437,7 +461,14 @@ extension Sony2FujiProcessor {
                 throw processingFailure(status, look: lutURL, output: outputURL, session: session)
             }
         }
-        try ExportMetadata.preserve(from: sourceURL, in: outputURL, fallbackSourceProperties: nil, exportColorSpace: exportColorSpace)
+        try ExportMetadata.preserve(
+            from: sourceURL,
+            in: outputURL,
+            fallbackSourceProperties: nil,
+            exportColorSpace: exportColorSpace,
+            includeLocation: includeLocation,
+            includeSerialNumbers: includeSerialNumbers
+        )
     }
 
     func exportTIFF(
@@ -448,7 +479,9 @@ extension Sony2FujiProcessor {
         exportLongEdge: Int? = nil,
         outputSharpening: OutputSharpening = .off,
         tiffCompression: TiffCompression = .deflate,
-        exportColorSpace: ExportColorSpace = .sRGB
+        exportColorSpace: ExportColorSpace = .sRGB,
+        includeLocation: Bool = false,
+        includeSerialNumbers: Bool = false
     ) throws {
         guard ExportSize.isValid(exportLongEdge) else {
             throw ProcessorError.invalidExportSize
@@ -473,7 +506,9 @@ extension Sony2FujiProcessor {
                 exportLongEdge: exportLongEdge,
                 interactive: false,
                 outputTarget: SONY2FUJI_TARGET_FILE,
-                outputFormat: SONY2FUJI_OUTPUT_TIFF
+                outputFormat: SONY2FUJI_OUTPUT_TIFF,
+                includeLocation: includeLocation,
+                includeSerialNumbers: includeSerialNumbers
             )
             let status = renderSessionRaw(
                 session: session,
@@ -502,7 +537,9 @@ extension Sony2FujiProcessor {
         exportLongEdge: Int? = nil,
         outputSharpening: OutputSharpening = .off,
         tiffCompression: TiffCompression = .deflate,
-        exportColorSpace: ExportColorSpace = .sRGB
+        exportColorSpace: ExportColorSpace = .sRGB,
+        includeLocation: Bool = false,
+        includeSerialNumbers: Bool = false
     ) throws {
         guard !buffer.isProxy else {
             throw HDRNativeError(status: SONY2FUJI_STATUS_INVALID_ARGUMENT,
@@ -531,7 +568,9 @@ extension Sony2FujiProcessor {
                 exportLongEdge: exportLongEdge,
                 interactive: false,
                 outputTarget: SONY2FUJI_TARGET_FILE,
-                outputFormat: SONY2FUJI_OUTPUT_TIFF
+                outputFormat: SONY2FUJI_OUTPUT_TIFF,
+                includeLocation: includeLocation,
+                includeSerialNumbers: includeSerialNumbers
             )
             let status = renderSessionBuffer(
                 session: session,

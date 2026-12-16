@@ -7,6 +7,7 @@ struct ExportSizeAccessory: View {
     var showOutputSharpening = true
     var showTiffCompression = false
     var showColorSpace = false
+    var showPrivacyOptions = false
     var body: some View {
         let _ = localizationLocale
         VStack(alignment: .leading, spacing: 10) {
@@ -23,6 +24,34 @@ struct ExportSizeAccessory: View {
                     availableColorSpaces: ExportColorSpace.available(isHDR: model.settings.isHDREditing)
                 )
             }
+            if showPrivacyOptions {
+                MetadataPrivacyPicker(
+                    includeLocation: $model.exportIncludeLocation,
+                    includeSerialNumbers: $model.exportIncludeSerialNumbers
+                )
+            }
+        }
+    }
+}
+
+struct MetadataPrivacyPicker: View {
+    @Environment(\.locale) private var localizationLocale
+    @Binding var includeLocation: Bool
+    @Binding var includeSerialNumbers: Bool
+    var body: some View {
+        let _ = localizationLocale
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L10n.text("元数据隐私")).font(.subheadline)
+            Toggle(L10n.text("包含位置信息 (GPS)"), isOn: $includeLocation)
+                .toggleStyle(.checkbox)
+                .accessibilityIdentifier("export.includeLocation")
+            Toggle(L10n.text("包含相机与镜头序列号"), isOn: $includeSerialNumbers)
+                .toggleStyle(.checkbox)
+                .accessibilityIdentifier("export.includeSerialNumbers")
+            Text(L10n.text("默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

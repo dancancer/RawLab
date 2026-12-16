@@ -1423,13 +1423,15 @@ extension EditorModel {
         let showSharpening = format != .renderedDNG
         let showTiffCompression = format == .tiff
         let showColorSpace = !settings.isHDREditing && format.supportsExportColorSpace
-        let accessoryHeight = 110 + (showSharpening ? 58 : 0) + (showTiffCompression ? 58 : 0) + (showColorSpace ? 54 : 0)
+        let showPrivacyOptions = format != .renderedDNG
+        let accessoryHeight = 110 + (showSharpening ? 58 : 0) + (showTiffCompression ? 58 : 0) + (showColorSpace ? 54 : 0) + (showPrivacyOptions ? 102 : 0)
         let sizePicker = NSHostingView(
             rootView: ExportSizeAccessory(
                 model: self,
                 showOutputSharpening: showSharpening,
                 showTiffCompression: showTiffCompression,
-                showColorSpace: showColorSpace
+                showColorSpace: showColorSpace,
+                showPrivacyOptions: showPrivacyOptions
             ).padding(12).frame(width: 360)
         )
         sizePicker.frame = NSRect(x: 0, y: 0, width: 360, height: accessoryHeight)
@@ -1446,6 +1448,8 @@ extension EditorModel {
         let sharpening: OutputSharpening = resolvedFormat == .renderedDNG ? .off : exportOutputSharpening
         let compression: TiffCompression = resolvedFormat == .tiff ? exportTiffCompression : .deflate
         let colorSpace: ExportColorSpace = (!settings.isHDREditing && resolvedFormat.supportsExportColorSpace) ? exportColorSpace : .sRGB
+        let includeLocation = resolvedFormat != .renderedDNG && exportIncludeLocation
+        let includeSerialNumbers = resolvedFormat != .renderedDNG && exportIncludeSerialNumbers
         let generation = aiGeneration
         let readerLease = aiModelAccessTracker.beginReader()
         queue.async { [weak self] in
@@ -1456,7 +1460,9 @@ extension EditorModel {
                 _ = try activeEngine.render(file, settings: settings, lut: lut, edge: nil, output: output,
                                             interactive: false, exportLongEdge: longEdge, exportFormat: format,
                                             outputSharpening: sharpening, tiffCompression: compression,
-                                            exportColorSpace: colorSpace)
+                                            exportColorSpace: colorSpace,
+                                            includeLocation: includeLocation,
+                                            includeSerialNumbers: includeSerialNumbers)
                 DispatchQueue.main.async {
                     DiagnosticCenter.recordBreadcrumb(
                         category: "export",

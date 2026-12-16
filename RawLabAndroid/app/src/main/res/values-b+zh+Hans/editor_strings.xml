@@ -293,6 +293,10 @@
     <string name="editor_zoom_display">"缩放与显示"</string>
     <string name="empty_hint">"选择相册中的 RAW，或从系统文件中导入。"</string>
     <string name="export_color_space">"色彩空间"</string>
+    <string name="export_include_location">"包含位置信息 (GPS)"</string>
+    <string name="export_include_serial_numbers">"包含相机与镜头序列号"</string>
+    <string name="export_metadata_privacy">"元数据隐私"</string>
+    <string name="export_privacy_hint">"默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。"</string>
     <string name="fine_adjustments">"精细调整"</string>
     <string name="focus_point_label">"对焦点"</string>
     <string name="focus_point_not_raw">"仅 RAW 照片支持对焦点显示"</string>

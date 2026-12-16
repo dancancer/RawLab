@@ -140,10 +140,12 @@ final class RenderEngine {
     /// （`preview_long_edge = 0`、`interactive_preview = 0`、`viewport_preview = 0`）加
     /// 「只降不放大」的 `SIZE_LIMIT_LONG_EDGE` 长边封顶（Q8），在 >10.67 MP 原片上保留核内 RAW 缓存；
     /// `edge != nil` 的按需预览不受影响。
-    func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, output: URL? = nil, stageOutput: Bool = true, interactive: Bool = false, exportLongEdge: Int? = nil, viewportPreview: Bool = false, referenceLongEdge: Int? = nil, exportFormat: ExportFormat? = nil, outputSharpening: OutputSharpening = .off, tiffCompression: TiffCompression = .deflate, exportColorSpace: ExportColorSpace = .sRGB, includeStatistics: Bool = true, includeClipping: Bool = true) throws -> RenderedImage? {
+    func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, output: URL? = nil, stageOutput: Bool = true, interactive: Bool = false, exportLongEdge: Int? = nil, viewportPreview: Bool = false, referenceLongEdge: Int? = nil, exportFormat: ExportFormat? = nil, outputSharpening: OutputSharpening = .off, tiffCompression: TiffCompression = .deflate, exportColorSpace: ExportColorSpace = .sRGB, includeLocation: Bool = false, includeSerialNumbers: Bool = false, includeStatistics: Bool = true, includeClipping: Bool = true) throws -> RenderedImage? {
         if settings.isHDREditing {
             return try renderHDR(url, settings: settings, edge: edge, output: output, longEdge: exportLongEdge,
-                                 format: exportFormat, outputSharpening: outputSharpening, interactive: interactive)
+                                 format: exportFormat, outputSharpening: outputSharpening,
+                                 includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                                 interactive: interactive)
         }
         if let exportFormat, exportFormat.requiresHDR {
             throw RenderError.failed(exportFormat.hdrRequiredMessage)
@@ -153,7 +155,8 @@ final class RenderEngine {
         let plan = try photoRenderPlan(url, settings: settings, lut: lut, edge: edge, output: output,
             interactive: interactive, exportLongEdge: exportLongEdge, viewportPreview: viewportPreview,
             referenceLongEdge: referenceLongEdge, exportFormat: resolvedFormat, outputSharpening: effectiveSharpening,
-            tiffCompression: tiffCompression, exportColorSpace: exportColorSpace)
+            tiffCompression: tiffCompression, exportColorSpace: exportColorSpace,
+            includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
         var options = plan.options
         var buffer = sony2fuji_buffer()
         defer { sony2fuji_release_buffer(&buffer) }
@@ -331,7 +334,14 @@ final class RenderEngine {
                 if usesCustomMetadataPreserver {
                     try metadataPreserver(url, targetURL, fallback)
                 } else {
-                    try ExportMetadata.preserve(from: url, in: targetURL, fallbackSourceProperties: fallback, exportColorSpace: colorSpace)
+                    try ExportMetadata.preserve(
+                        from: url,
+                        in: targetURL,
+                        fallbackSourceProperties: fallback,
+                        exportColorSpace: colorSpace,
+                        includeLocation: includeLocation,
+                        includeSerialNumbers: includeSerialNumbers
+                    )
                 }
             }
             if let stagingURL {
@@ -444,7 +454,7 @@ final class RenderEngine {
         return (image, actualNorm, CGSize(width: fullW, height: fullH))
     }
 
-    private func renderHDR(_ url: URL,settings: Adjustments,edge: Int?,output: URL?,longEdge: Int?,format: ExportFormat?,outputSharpening: OutputSharpening = .off, interactive: Bool = false) throws -> RenderedImage? {
+    private func renderHDR(_ url: URL,settings: Adjustments,edge: Int?,output: URL?,longEdge: Int?,format: ExportFormat?,outputSharpening: OutputSharpening = .off, includeLocation: Bool = false, includeSerialNumbers: Bool = false, interactive: Bool = false) throws -> RenderedImage? {
         guard gpuMode != SONY2FUJI_GPU_FORCE else {
             throw HDRNativeError(status:SONY2FUJI_STATUS_UNSUPPORTED,reason:UInt32(SONY2FUJI_HDR_REASON_UNSUPPORTED_GPU),field:UInt32(SONY2FUJI_HDR_FIELD_SESSION))
         }
@@ -470,7 +480,9 @@ final class RenderEngine {
             if selected == .hdrJPEG || selected == .jpeg {
                 try HDRImage.exportProRAWStream(url: url, info: info, settings: record, output: output,
                     longEdge: longEdge, outputSharpening: effectiveSharpening,
-                    keepHDR: selected == .hdrJPEG, session: session)
+                    keepHDR: selected == .hdrJPEG,
+                    includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                    session: session)
                 return nil
             }
         }
@@ -497,11 +509,13 @@ final class RenderEngine {
         }
         if let output, let selected {
             switch selected {
-            case .hdrJPEG: try rendered.exportJPEG(to:output)
-            case .hdrHEIF: try rendered.exportHEIF(to:output)
+            case .hdrJPEG:
+                try rendered.exportJPEG(to: output, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
+            case .hdrHEIF:
+                try rendered.exportHEIF(to: output, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
             default:
                 guard let native = selected.nativeFormat else { throw RenderError.failed(selected.hdrRequiredMessage) }
-                try rendered.exportSDR(to:output,format:native)
+                try rendered.exportSDR(to: output, format: native, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
             }
             return nil
         }

@@ -77,6 +77,8 @@ struct BatchFrozenSettings {
     BatchOutputSharpening outputSharpening = BatchOutputSharpening::Off;
     TiffCompression tiffCompression = TiffCompression::Deflate;
     ExportColorSpace exportColorSpace = ExportColorSpace::sRGB;
+    bool includeLocation = false;
+    bool includeSerialNumbers = false;
 
     BatchOutputSharpening effectiveOutputSharpening() const noexcept {
         return outputFormat == BatchOutputFormat::RenderedDng
@@ -117,6 +119,8 @@ struct BatchJob {
     BatchOutputSharpening outputSharpening = BatchOutputSharpening::Off;
     TiffCompression tiffCompression = TiffCompression::Deflate;
     ExportColorSpace exportColorSpace = ExportColorSpace::sRGB;
+    bool includeLocation = false;
+    bool includeSerialNumbers = false;
     int aiBackend = 2;
     std::string aiDeviceId;
     std::optional<std::string> globalError;

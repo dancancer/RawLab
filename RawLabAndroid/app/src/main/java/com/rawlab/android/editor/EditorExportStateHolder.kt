@@ -107,6 +107,8 @@ internal class EditorExportStateHolder(
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
         tiffCompression: TiffCompression = TiffCompression.DEFLATE,
         exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false,
     ) {
         when (val submission = prepareExportSubmission(
             mutable.value,
@@ -119,6 +121,8 @@ internal class EditorExportStateHolder(
             outputSharpening,
             tiffCompression,
             exportColorSpace,
+            includeLocation,
+            includeSerialNumbers,
         )) {
             is ExportSubmission.Rejected -> {
                 val next = if (submission.errorKey != null) {

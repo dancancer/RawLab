@@ -293,6 +293,10 @@
     <string name="editor_zoom_display">"ズームと表示"</string>
     <string name="empty_hint">"アルバムの RAW を選択するか、システムファイルから読み込みます。"</string>
     <string name="export_color_space">"色空間"</string>
+    <string name="export_include_location">"位置情報（GPS）を含める"</string>
+    <string name="export_include_serial_numbers">"カメラ・レンズのシリアル番号を含める"</string>
+    <string name="export_metadata_privacy">"メタデータのプライバシー"</string>
+    <string name="export_privacy_hint">"プライバシー保護のため、GPS 位置情報、カメラ・レンズのシリアル番号、所有者情報は既定で削除されます。"</string>
     <string name="fine_adjustments">"微調整"</string>
     <string name="focus_point_label">"フォーカスポイント"</string>
     <string name="focus_point_not_raw">"フォーカスポイント表示は RAW 写真のみ対応しています"</string>

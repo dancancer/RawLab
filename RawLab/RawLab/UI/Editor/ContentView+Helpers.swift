@@ -179,13 +179,16 @@ extension ContentView {
     }
 
     func exportPhoto(longEdge: Int?, format: BatchOutputFormat, outputSharpening: OutputSharpening = .off,
-                     tiffCompression: TiffCompression = .deflate, exportColorSpace: ExportColorSpace = .sRGB) {
+                     tiffCompression: TiffCompression = .deflate, exportColorSpace: ExportColorSpace = .sRGB,
+                     includeLocation: Bool = false, includeSerialNumbers: Bool = false) {
         guard !isEditorDraftActive else { return }
         isSaving = true
         viewModel.exportPhoto(settings: settings, longEdge: longEdge, format: format,
                               outputSharpening: outputSharpening,
                               tiffCompression: tiffCompression,
-                              exportColorSpace: exportColorSpace) { result in
+                              exportColorSpace: exportColorSpace,
+                              includeLocation: includeLocation,
+                              includeSerialNumbers: includeSerialNumbers) { result in
             switch result {
             case .success(let data):
                 saveToPhotoLibrary(data, format: format)

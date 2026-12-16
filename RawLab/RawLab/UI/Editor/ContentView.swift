@@ -600,9 +600,12 @@ struct ContentView: View {
                             outputSharpening: $coordinator.exportOutputSharpening,
                             tiffCompression: $coordinator.exportTiffCompression,
                             exportColorSpace: $coordinator.exportColorSpace,
+                            includeLocation: $coordinator.exportIncludeLocation,
+                            includeSerialNumbers: $coordinator.exportIncludeSerialNumbers,
                             showOutputSharpening: format != .renderedDNG,
                             showTiffCompression: format == .tiff,
                             showColorSpace: showColorSpace,
+                            showPrivacyOptions: format != .renderedDNG,
                             availableColorSpaces: ExportColorSpace.available(isHDR: settings.isHDREditing, format: format),
                             title: format == .renderedDNG ? "导出渲染型 DNG" :
                                 format == .hdrHEIF ? format.title :
@@ -616,7 +619,9 @@ struct ContentView: View {
                                 format: format,
                                 outputSharpening: coordinator.exportOutputSharpening,
                                 tiffCompression: format == .tiff ? coordinator.exportTiffCompression : .deflate,
-                                exportColorSpace: showColorSpace ? coordinator.exportColorSpace : .sRGB)
+                                exportColorSpace: showColorSpace ? coordinator.exportColorSpace : .sRGB,
+                                includeLocation: coordinator.exportIncludeLocation,
+                                includeSerialNumbers: coordinator.exportIncludeSerialNumbers)
                 }
             }
         }

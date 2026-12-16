@@ -431,7 +431,7 @@ class NativeProcessor(
         val resolvedFrame = frame ?: checkNotNull(nativeProcessCommitted(
             handle, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
             pixels?.pixelFormat ?: 0, null, ExportFormat.JPEG.nativeValue, edge, 0,
-            interactive, edge > 0, reusableBitmap, cancellationGeneration, null,
+            interactive, edge > 0, reusableBitmap, cancellationGeneration, null, 0,
         )).also { produced ->
             if (sizeKey != null && produced.width > 0 && produced.height > 0) {
                 surfaceSizeCache[sizeKey] = produced.width to produced.height
@@ -697,7 +697,9 @@ class NativeProcessor(
         cancellationGeneration: Long = -1L,
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
         tiffCompression: TiffCompression = TiffCompression.DEFLATE,
-        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB): Int {
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false): Int {
         check(handle != 0L) { "Processor is closed" }
         awaitAnalogReadyIfNeeded()
         require(format != ExportFormat.HDR_JPEG) { "HDR JPEG requires HDR editing" }
@@ -707,6 +709,9 @@ class NativeProcessor(
         val effectiveSharpening = if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
         val effectiveCompression = if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
         val effectiveColorSpace = if (format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
+        val effectiveIncludeLocation = format != ExportFormat.DNG && includeLocation
+        val effectiveIncludeSerialNumbers = format != ExportFormat.DNG && includeSerialNumbers
+        val privacyFlags = (if (effectiveIncludeLocation) 1 else 0) or (if (effectiveIncludeSerialNumbers) 2 else 0)
         val generation = if (cancellationGeneration >= 0L) cancellationGeneration else -1L
         val cancelled = { generation >= 0L && cancellationGeneration() != generation }
         return executeExport(
@@ -742,7 +747,7 @@ class NativeProcessor(
                 nativeProcessCommitted(
                     handle, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
                     pixels?.pixelFormat ?: 0, staging.path, format.nativeValue, 0, longEdge ?: 0,
-                    false, false, null, generation, backend,
+                    false, false, null, generation, backend, privacyFlags,
                 )
                 check(backend[0] >= 0) { "Native export did not report a backend" }
                 backend[0]
@@ -754,6 +759,8 @@ class NativeProcessor(
                         staging,
                         allowUnreadableSource = PhotoFiles.isX3f(input),
                         exportColorSpace = effectiveColorSpace,
+                        includeLocation = effectiveIncludeLocation,
+                        includeSerialNumbers = effectiveIncludeSerialNumbers,
                     )
                 }
             },
@@ -879,11 +886,14 @@ class NativeProcessor(
     internal fun exportProRAW(file: File, info: com.rawlab.android.photo.HDRSourceInfo,
         edits: EditSettings, output: File, keepHDR: Boolean, edge: Int, cancellationGeneration: Long = -1L,
         lookDirectory: File? = null, progress: HDRProgressListener? = null,
-        outputSharpening: OutputSharpening = OutputSharpening.OFF) {
+        outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false) {
         check(handle != 0L) { "Processor is closed" }
         edits.requireProRAWDecoder()
         NativeHDRBridge.exportProRAW(handle, file, info, requireNotNull(edits.hdr).copy(geometry = edits.geometry),
-            output, keepHDR, edge, cancellationGeneration, lookDirectory, progress, outputSharpening)
+            output, keepHDR, edge, cancellationGeneration, lookDirectory, progress, outputSharpening,
+            includeLocation, includeSerialNumbers)
     }
 
     internal fun sessionHandle(): Long = handle
@@ -1038,7 +1048,8 @@ class NativeProcessor(
     private external fun nativeProcessCommitted(handle: Long, inputPath: String?,
         pixels: Any?, width: Int, height: Int, pixelFormat: Int, outputPath: String?, format: Int,
         edge: Int, longEdge: Int, interactive: Boolean, viewportPreview: Boolean,
-        reusableBitmap: Bitmap?, cancellationGeneration: Long, backendOut: IntArray?): NativeFrame?
+        reusableBitmap: Bitmap?, cancellationGeneration: Long, backendOut: IntArray?,
+        metadataPrivacyFlags: Int): NativeFrame?
     private external fun nativeProcessRoi(handle: Long, editStateJson: String, inputPath: String,
         pixels: Any?, width: Int, height: Int, pixelFormat: Int, x0: Float, y0: Float, x1: Float, y1: Float,
         maxOutputLongEdge: Int, cancellationGeneration: Long): NativeRoiFrame?

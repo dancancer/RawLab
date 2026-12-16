@@ -525,23 +525,36 @@ final class HDRImage {
         sony2fuji_hdr_clear_session_cache(session)
     }
 
+    private static func privacyPolicyFlags(includeLocation: Bool, includeSerialNumbers: Bool) -> UInt32 {
+        (includeLocation ? UInt32(SONY2FUJI_HDR_METADATA_INCLUDE_LOCATION) : 0) |
+        (includeSerialNumbers ? UInt32(SONY2FUJI_HDR_METADATA_INCLUDE_SERIAL_NUMBERS) : 0)
+    }
+
     func exportJPEG(to output: URL, baseColor: HDRRecipe.BaseColor = .displayP3,
+                    includeLocation: Bool = false, includeSerialNumbers: Bool = false,
                     session: OpaquePointer? = nil, cancelled: (() -> Bool)? = nil,
                     progress: ((Double) -> Void)? = nil) throws {
-        try exportGainMap(to: output, baseColor: baseColor, heif: false, session: session, cancelled: cancelled, progress: progress)
+        try exportGainMap(to: output, baseColor: baseColor, heif: false,
+                          includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                          session: session, cancelled: cancelled, progress: progress)
     }
 
     static var heifExportAvailable: Bool { sony2fuji_hdr_heif_export_available() != 0 }
 
     func exportHEIF(to output: URL, baseColor: HDRRecipe.BaseColor = .displayP3,
+                    includeLocation: Bool = false, includeSerialNumbers: Bool = false,
                     session: OpaquePointer? = nil, cancelled: (() -> Bool)? = nil,
                     progress: ((Double) -> Void)? = nil) throws {
-        try exportGainMap(to: output, baseColor: baseColor, heif: true, session: session, cancelled: cancelled, progress: progress)
+        try exportGainMap(to: output, baseColor: baseColor, heif: true,
+                          includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                          session: session, cancelled: cancelled, progress: progress)
     }
 
     @discardableResult
     static func exportTiled(_ url: URL, info: HDRSourceInfo, settings: HDRSettings, output: URL,
-                           longEdge: Int?, outputSharpening: OutputSharpening = .off, format: UInt32, session: OpaquePointer,
+                           longEdge: Int?, outputSharpening: OutputSharpening = .off, format: UInt32,
+                           includeLocation: Bool = false, includeSerialNumbers: Bool = false,
+                           session: OpaquePointer,
                            rawDetail: Bool = true,
                            cancelled: () -> Bool = { false },
                            progress: ((Double) -> Void)? = nil) throws -> sony2fuji_hdr_stream_result_v1 {
@@ -564,7 +577,8 @@ final class HDRImage {
             var config = sony2fuji_hdr_export_config_v1()
             config.version = 1; config.struct_size = UInt32(MemoryLayout.size(ofValue: config))
             config.jpeg_quality = 95; config.base_color = UInt32(SONY2FUJI_HDR_COLOR_DISPLAY_P3)
-            config.metadata_policy = UInt32(SONY2FUJI_HDR_METADATA_ISO)
+            config.metadata_policy = UInt32(SONY2FUJI_HDR_METADATA_ISO) |
+                Self.privacyPolicyFlags(includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
             config.source_sha256 = info.native.source_sha256
             var result = sony2fuji_hdr_stream_result_v1()
             result.version = 1; result.struct_size = UInt32(MemoryLayout.size(ofValue: result))
@@ -601,6 +615,8 @@ final class HDRImage {
         longEdge: Int? = nil,
         outputSharpening: OutputSharpening = .off,
         keepHDR: Bool,
+        includeLocation: Bool = false,
+        includeSerialNumbers: Bool = false,
         session: OpaquePointer,
         temporaryRoot: URL = FileManager.default.temporaryDirectory,
         cancelled: () -> Bool = { false },
@@ -616,7 +632,8 @@ final class HDRImage {
         config.struct_size = UInt32(MemoryLayout.size(ofValue: config))
         config.jpeg_quality = 95
         config.base_color = UInt32(SONY2FUJI_HDR_COLOR_DISPLAY_P3)
-        config.metadata_policy = UInt32(SONY2FUJI_HDR_METADATA_ISO_XMP)
+        config.metadata_policy = UInt32(SONY2FUJI_HDR_METADATA_ISO_XMP) |
+            Self.privacyPolicyFlags(includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
         config.source_sha256 = info.native.source_sha256
         var result = sony2fuji_hdr_stream_result_v1()
         result.version = 1
@@ -646,12 +663,14 @@ final class HDRImage {
     }
 
     private func exportGainMap(to output: URL, baseColor: HDRRecipe.BaseColor, heif: Bool,
+                               includeLocation: Bool = false, includeSerialNumbers: Bool = false,
                                session: OpaquePointer? = nil, cancelled: (() -> Bool)? = nil,
                                progress: ((Double) -> Void)? = nil) throws {
         var config=sony2fuji_hdr_export_config_v1()
         config.version=1; config.struct_size=UInt32(MemoryLayout.size(ofValue:config))
         config.jpeg_quality=95; config.base_color=UInt32(baseColor == .displayP3 ? SONY2FUJI_HDR_COLOR_DISPLAY_P3 : SONY2FUJI_HDR_COLOR_SRGB)
-        config.metadata_policy=UInt32(heif ? SONY2FUJI_HDR_METADATA_ISO : SONY2FUJI_HDR_METADATA_ISO_XMP)
+        config.metadata_policy=UInt32(heif ? SONY2FUJI_HDR_METADATA_ISO : SONY2FUJI_HDR_METADATA_ISO_XMP) |
+            Self.privacyPolicyFlags(includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
         config.source_sha256=storage.source_sha256
         var diagnostic=Self.emptyDiagnostic()
         let status = try Self.withSessionCallbacks(session, cancelled: cancelled, progress: progress) {
@@ -668,16 +687,22 @@ final class HDRImage {
     }
 
     func exportSDR(to output: URL, format: sony2fuji_output_format,
+                   includeLocation: Bool = false, includeSerialNumbers: Bool = false,
                    session: OpaquePointer? = nil, cancelled: (() -> Bool)? = nil,
                    progress: ((Double) -> Void)? = nil) throws {
-        var config=sony2fuji_hdr_sdr_export_config_v1()
-        config.version=1; config.struct_size=UInt32(MemoryLayout.size(ofValue:config))
-        config.output_format=UInt32(format.rawValue); config.quality=95; config.source_sha256=storage.source_sha256
+        var config=sony2fuji_hdr_sdr_export_config_v2()
+        config.base.version=UInt32(SONY2FUJI_HDR_VERSION); config.base.struct_size=UInt32(MemoryLayout.size(ofValue:config))
+        config.base.output_format=UInt32(format.rawValue); config.base.quality=95; config.base.source_sha256=storage.source_sha256
+        config.metadata_policy=Self.privacyPolicyFlags(includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
         var diagnostic=Self.emptyDiagnostic()
         let status = try Self.withSessionCallbacks(session, cancelled: cancelled, progress: progress) {
             sourceURL.path.withCString { source in output.path.withCString { destination in
-                config.metadata_source_path = sourceInfo.isCameraRAW || format == SONY2FUJI_OUTPUT_DNG && sourceInfo.isProRAW ? nil : source
-                return withPair { sony2fuji_hdr_export_sdr_with_session(session, $0, &config, destination, &diagnostic) }
+                config.base.metadata_source_path = sourceInfo.isCameraRAW || format == SONY2FUJI_OUTPUT_DNG && sourceInfo.isProRAW ? nil : source
+                return withUnsafePointer(to: config) { ptr in
+                    ptr.withMemoryRebound(to: sony2fuji_hdr_sdr_export_config_v1.self, capacity: 1) { basePtr in
+                        withPair { sony2fuji_hdr_export_sdr_with_session(session, $0, basePtr, destination, &diagnostic) }
+                    }
+                }
             } }
         }
         if status == SONY2FUJI_STATUS_CANCELLED { throw CancellationError() }

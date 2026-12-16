@@ -157,7 +157,9 @@ internal class EditorCollections(private val storage: PhotoStorage, parentScope:
         completed: (CollectionExportReview?) -> Unit,
         outputSharpening: com.rawlab.android.format.OutputSharpening = com.rawlab.android.format.OutputSharpening.OFF,
         tiffCompression: TiffCompression = TiffCompression.DEFLATE,
-        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB) {
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false) {
         if (mutable.value.busy) { completed(null); return }
         val selection = mutable.value
         mutable.update { it.copy(busy = true, error = null) }
@@ -166,7 +168,8 @@ internal class EditorCollections(private val storage: PhotoStorage, parentScope:
                 prepareCollectionReview(awaitPendingEdits, captureActiveValidation) { validateActive ->
                     withContext(Dispatchers.IO) { synchronized(storage) {
                         exporter.prepare(selection, skipping, format, longEdge, destination?.toString(),
-                            outputSharpening, tiffCompression, exportColorSpace, validateActive)
+                            outputSharpening, tiffCompression, exportColorSpace,
+                            includeLocation, includeSerialNumbers, validateActive)
                     } }
                 }
             } catch (error: Exception) { failure(error.message); null }

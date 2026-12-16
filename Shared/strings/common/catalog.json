@@ -1983,6 +1983,14 @@
     "ja": "メタデータ一致",
     "zh-Hans": "元数据匹配"
   },
+  "元数据隐私": {
+    "de": "Metadaten-Datenschutz",
+    "en": "Metadata Privacy",
+    "es": "Privacidad de metadatos",
+    "fr": "Confidentialité des métadonnées",
+    "ja": "メタデータのプライバシー",
+    "zh-Hans": "元数据隐私"
+  },
   "先比较候选效果，再选择导入。候选包含推测，不能证明已还原作者效果。": {
     "de": "Vergleichen Sie die Kandidatenergebnisse vor dem Import. Sie enthalten Annahmen und belegen nicht, dass der Look des Autors reproduziert wurde.",
     "en": "Compare candidate results before importing. Candidates include assumptions and do not prove that the author's look has been reproduced.",
@@ -2423,6 +2431,14 @@
     "ja": "RAW 専用ホワイトバランス（色温度／色かぶり補正）を含むため、JPEG・PNG・TIFF などのラスター写真には適用できません。",
     "zh-Hans": "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。"
   },
+  "包含位置信息 (GPS)": {
+    "de": "Standortdaten (GPS) einschließen",
+    "en": "Include Location (GPS)",
+    "es": "Incluir ubicación (GPS)",
+    "fr": "Inclure la localisation (GPS)",
+    "ja": "位置情報（GPS）を含める",
+    "zh-Hans": "包含位置信息 (GPS)"
+  },
   "包含几何或镜头调整。": {
     "de": "Geometrie- oder Objektivanpassungen sind enthalten.",
     "en": "Geometry or lens adjustments are included.",
@@ -2430,6 +2446,14 @@
     "fr": "Les réglages de géométrie ou d’objectif sont inclus.",
     "ja": "ジオメトリまたはレンズの調整が含まれます。",
     "zh-Hans": "包含几何或镜头调整。"
+  },
+  "包含相机与镜头序列号": {
+    "de": "Kamera- & Objektiv-Seriennummern einschließen",
+    "en": "Include Camera & Lens Serial Numbers",
+    "es": "Incluir números de serie (cámara y objetivo)",
+    "fr": "Inclure les numéros de série (boîtier et objectif)",
+    "ja": "カメラ・レンズのシリアル番号を含める",
+    "zh-Hans": "包含相机与镜头序列号"
   },
   "包含筛选范围外的已选照片": {
     "de": "Enthält ausgewählte Fotos außerhalb des Filters",
@@ -12862,6 +12886,14 @@
     "fr": "Entièrement hors ligne par défaut. Les futures suggestions en langage naturel et clés API personnalisées seront configurées ici sans téléverser les photos originales.",
     "ja": "デフォルトで完全オフライン動作です。将来の自然言語レタッチ提案や独自 API キーはここで設定され、元画像がアップロードされることはありません。",
     "zh-Hans": "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。"
+  },
+  "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。": {
+    "de": "Standortdaten (GPS) sowie Kamera-/Objektiv-Seriennummern und Besitzerdaten werden standardmäßig zum Schutz der Privatsphäre entfernt.",
+    "en": "Location (GPS) and body/lens serial numbers & owner info are stripped by default for privacy.",
+    "es": "La ubicación (GPS), los números de serie de cámara/objetivo y el propietario se eliminan por defecto por privacidad.",
+    "fr": "La localisation (GPS), les numéros de série du boîtier/de l’objectif et le nom du propriétaire sont supprimés par défaut.",
+    "ja": "プライバシー保護のため、GPS 位置情報、カメラ・レンズのシリアル番号、所有者情報は既定で削除されます。",
+    "zh-Hans": "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。"
   },
   "默认降噪设置": {
     "de": "Standard-Rauschreduzierung",

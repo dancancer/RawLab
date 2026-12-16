@@ -186,6 +186,8 @@ struct BatchCollectionExportView: View {
     @State private var outputSharpening: OutputSharpening = .off
     @State private var tiffCompression: TiffCompression = .deflate
     @State private var exportColorSpace: ExportColorSpace = .sRGB
+    @State private var includeLocation = false
+    @State private var includeSerialNumbers = false
     @State private var directory: URL?
     @State private var skipped = Set<String>()
     @State private var message: String?
@@ -223,13 +225,20 @@ struct BatchCollectionExportView: View {
                     .disabled(!adaptiveJPEG && format == .renderedDNG)
                     if !adaptiveJPEG && format == .tiff {
                         TiffCompressionPicker(compression: $tiffCompression)
-                            .frame(width: 180, alignment: .leading)
+                            .frame(width: 160, alignment: .leading)
                     }
                     if !adaptiveJPEG && format.supportsExportColorSpace {
                         ExportColorSpacePicker(colorSpace: $exportColorSpace)
-                            .frame(width: 160, alignment: .leading)
+                            .frame(width: 150, alignment: .leading)
                     }
                     Spacer(minLength: 0)
+                }
+                if adaptiveJPEG || format != .renderedDNG {
+                    MetadataPrivacyPicker(
+                        includeLocation: $includeLocation,
+                        includeSerialNumbers: $includeSerialNumbers
+                    )
+                    .padding(.top, 2)
                 }
             }
             if model.collectionExportBlockedByTask {
@@ -274,6 +283,8 @@ struct BatchCollectionExportView: View {
         .onChange(of: outputSharpening) { _, _ in invalidate() }
         .onChange(of: tiffCompression) { _, _ in invalidate() }
         .onChange(of: exportColorSpace) { _, _ in invalidate() }
+        .onChange(of: includeLocation) { _, _ in invalidate() }
+        .onChange(of: includeSerialNumbers) { _, _ in invalidate() }
         .onChange(of: model.batchSelection.selected) { _, _ in invalidate() }
         .onChange(of: model.sourceRevision) { _, _ in invalidate() }
         .onChange(of: model.adjustmentHistoryRevision) { _, _ in model.cancelCollectionExportPreparation() }
@@ -332,6 +343,8 @@ struct BatchCollectionExportView: View {
                                     outputSharpening: (!adaptiveJPEG && format == .renderedDNG) ? .off : outputSharpening,
                                     tiffCompression: (!adaptiveJPEG && format == .tiff) ? tiffCompression : .deflate,
                                     exportColorSpace: (!adaptiveJPEG && format.supportsExportColorSpace) ? exportColorSpace : .sRGB,
+                                    includeLocation: (adaptiveJPEG || format != .renderedDNG) && includeLocation,
+                                    includeSerialNumbers: (adaptiveJPEG || format != .renderedDNG) && includeSerialNumbers,
                                     completed: { _ in
             dismiss(); openWindow(id: "batch-export")
         })
