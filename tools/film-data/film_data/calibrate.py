@@ -54,6 +54,9 @@ def axis_tolerance(axis: str, quantity: str) -> float:
     return DEFAULT_TOLERANCE
 
 
+AXIS_KEYS = {"quantity", "unit", "scale", "range", "tick_step", "ticks", "label_check"}
+
+
 @dataclass
 class AxisSpec:
     quantity: str
@@ -67,6 +70,10 @@ class AxisSpec:
 
     @classmethod
     def from_json(cls, data: dict) -> "AxisSpec":
+        # 未知键一律拒绝：写了 "tolerance" 之类以为能生效的键，其实会被悄悄忽略
+        unknown = set(data) - AXIS_KEYS
+        if unknown:
+            raise ValueError(f"unknown keys {sorted(unknown)}; allowed: {sorted(AXIS_KEYS)}")
         scale = data.get("scale", "linear")
         if scale not in ("linear", "log"):
             raise ValueError(f"axis scale must be linear or log, not {scale!r}")

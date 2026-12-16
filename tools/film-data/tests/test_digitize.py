@@ -125,6 +125,16 @@ class DigitizeChartTests(unittest.TestCase):
         with self.assertRaisesRegex(DigitizeError, "y quantity"):
             digitize_chart(spec, page_paths(chart), "doc-1")
 
+    def test_misspelled_match_rule_does_not_match_every_curve(self):
+        chart = two_curve_chart()
+        spec = chart.spec(labels=("red_one", "blue_one"))
+        spec["curves"] = [{"label": "red_one", "match": {"stroke_colour": [1, 0, 0]}}, {"label": "blue_one"}]
+        with self.assertRaisesRegex(DigitizeError, "unknown keys"):
+            digitize_chart(spec, page_paths(chart), "doc-1")
+        spec["x"]["tolerance"] = 5.0
+        with self.assertRaisesRegex(ValueError, "unknown keys"):
+            digitize_chart(spec, page_paths(chart), "doc-1")
+
     def test_curve_count_must_match(self):
         chart = two_curve_chart()
         with self.assertRaisesRegex(DigitizeError, "found 2 curve paths, expected 3"):
@@ -334,6 +344,38 @@ class ChartDefinitionTests(unittest.TestCase):
             chart[axis]["quantity"] = quantity
             errors = validate_chart_file(data)
             self.assertTrue(any("quantit" in e for e in errors), (kind, axis, quantity, errors))
+
+    def test_unknown_keys_are_rejected(self):
+        def edit(where, key, value):
+            data = self.base()
+            chart = data["charts"][0]
+            target = {"file": data, "material": data["materials"]["m"], "chart": chart, "x": chart["x"],
+                      "curve": chart["curves"][0], "order_by": chart["order_by"]}[where]
+            target[key] = value
+            return validate_chart_file(data)
+
+        for where, key in (("file", "version"), ("material", "iso"), ("chart", "monotonic_exceptoin"),
+                           ("x", "tolerance"), ("curve", "colour"), ("order_by", "descnding")):
+            errors = edit(where, key, 5)
+            self.assertTrue(any("unknown keys" in e and key in e for e in errors), (where, key, errors))
+
+    def test_match_rules_must_be_well_formed(self):
+        for match, fragment in (
+            ({"stroke_colour": [1, 0, 0]}, "stroke_colour"),
+            ({}, "non-empty"),
+            ({"stroke_color": "red"}, "list of numbers"),
+            ({"dash": [3, 1]}, "dash"),
+        ):
+            data = self.base()
+            data["charts"][0]["curves"][0]["match"] = match
+            errors = validate_chart_file(data)
+            self.assertTrue(any(fragment in e for e in errors), (match, errors))
+
+    def test_chart_id_is_safe_for_file_names(self):
+        for cid in ("../escape", "Test_Chart", "a--b", "", 7):
+            data = self.base()
+            data["charts"][0]["chart_id"] = cid
+            self.assertTrue(any("chart_id must be" in e for e in validate_chart_file(data)), cid)
 
     def test_committed_chart_definitions_are_valid(self):
         registry = load_registry(SOURCES_FILE)

@@ -13,6 +13,7 @@ from . import __version__
 from .calibrate import AxisSpec, Calibration, calibrate, is_structural
 from .fetch import sha256_file
 from .pdfvec import BEZIER_SAMPLES, DigitizeError, Page, Segment, VectorPath, read_page
+from .registry import ID_PATTERN
 
 CHART_KINDS = ("spectral_sensitivity", "characteristic_curve", "spectral_dye_density", "mtf", "granularity")
 MATERIAL_TYPES = ("color_negative", "color_reversal", "bw_negative", "print_film", "paper")
@@ -36,13 +37,53 @@ MONOTONIC_EXCEPTION_CAP = 0.05
 MONOTONIC_EXCEPTION_X_SLACK = 0.02
 VALUE_DECIMALS = 4
 METHOD = "pdf-vector"
+# 图表定义各层允许的键；写错的键会被悄悄忽略（例如 match 里拼错就匹配所有曲线），所以一律拒绝。
+# conditions 照抄手册原文，键不固定
+FILE_KEYS = {"schema_version", "doc_id", "materials", "charts", "notes"}
+MATERIAL_KEYS = {"manufacturer", "product", "type", "density_type", "notes"}
+CHART_KEYS = {
+    "chart_id", "material_id", "page", "kind", "title", "approx_frame", "x", "y", "curves", "order_by",
+    "conditions", "notes",
+}
+CURVE_KEYS = {"label", "printed_label", "match", "monotonic_exception", "notes"}
+MATCH_KEYS = {"stroke_color", "line_width", "dash"}
+ORDER_KEYS_ALLOWED = {"key", "descending", "reason"}
+
+
+def _unknown(where: str, data, allowed: set[str]) -> list[str]:
+    if not isinstance(data, dict):
+        return [f"{where} must be an object"]
+    unknown = set(data) - allowed
+    return [f"{where}: unknown keys {sorted(unknown)}; allowed: {sorted(allowed)}"] if unknown else []
+
+
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def match_errors(match) -> list[str]:
+    """A match rule must name at least one known property with a value of the right shape."""
+    if not isinstance(match, dict) or not match:
+        return ["match must be a non-empty object"]
+    errors = _unknown("match", match, MATCH_KEYS)
+    if "stroke_color" in match and not (
+        isinstance(match["stroke_color"], list) and match["stroke_color"] and all(_is_number(v) for v in match["stroke_color"])
+    ):
+        errors.append("match.stroke_color must be a list of numbers")
+    if "line_width" in match and not _is_number(match["line_width"]):
+        errors.append("match.line_width must be a number")
+    if "dash" in match:
+        dash = match["dash"]
+        if not (isinstance(dash, list) and len(dash) == 2 and isinstance(dash[0], list) and all(_is_number(v) for v in dash[0]) and _is_number(dash[1])):
+            errors.append("match.dash must be [[dash lengths], phase]")
+    return errors
 
 
 # ---------------------------------------------------------------- chart definitions
 
 
 def validate_chart_file(data: dict, registry: dict[str, dict] | None = None) -> list[str]:
-    errors: list[str] = []
+    errors: list[str] = _unknown("chart file", data, FILE_KEYS)
     if data.get("schema_version") != 1:
         errors.append("schema_version must be 1")
     doc_id = data.get("doc_id")
@@ -55,6 +96,9 @@ def validate_chart_file(data: dict, registry: dict[str, dict] | None = None) -> 
         errors.append("materials must be a non-empty object")
         materials = {}
     for mid, info in materials.items():
+        errors += _unknown(f"material {mid}", info, MATERIAL_KEYS)
+        if not isinstance(info, dict):
+            continue
         for key in ("manufacturer", "product", "type", "density_type"):
             if not isinstance(info.get(key), str) or not info.get(key):
                 errors.append(f"material {mid}: missing '{key}'")
@@ -67,14 +111,21 @@ def validate_chart_file(data: dict, registry: dict[str, dict] | None = None) -> 
         return errors + ["charts must be a non-empty list"]
     seen = set()
     for chart in charts:
+        if not isinstance(chart, dict):
+            errors.append("every chart must be an object")
+            continue
         cid = chart.get("chart_id", "<missing chart_id>")
+        # chart_id 会拼进叠图的文件名，只允许小写字母、数字和连字符
+        if not (isinstance(cid, str) and ID_PATTERN.match(cid)):
+            errors.append(f"{cid!r}: chart_id must be lowercase letters, digits and single hyphens")
+            continue
         if cid in seen:
             errors.append(f"{cid}: duplicate chart_id")
         seen.add(cid)
-        for key in ("chart_id", "material_id", "page", "kind", "title", "approx_frame", "x", "y", "curves", "conditions"):
-            if key not in chart:
-                errors.append(f"{cid}: missing '{key}'")
-        if errors:
+        errors += _unknown(cid, chart, CHART_KEYS)
+        missing = [k for k in ("material_id", "page", "kind", "title", "approx_frame", "x", "y", "curves", "conditions") if k not in chart]
+        if missing:
+            errors += [f"{cid}: missing '{k}'" for k in missing]
             continue
         if chart["material_id"] not in materials:
             errors.append(f"{cid}: material_id {chart['material_id']!r} is not under materials")
@@ -91,11 +142,20 @@ def validate_chart_file(data: dict, registry: dict[str, dict] | None = None) -> 
             except (KeyError, TypeError, ValueError) as exc:
                 errors.append(f"{cid}: axis {axis}: {exc}")
         errors += [f"{cid}: {e}" for e in axis_quantity_errors(chart["kind"], chart["x"], chart["y"])]
+        if not isinstance(chart["curves"], list) or not all(isinstance(c, dict) for c in chart["curves"]):
+            errors.append(f"{cid}: curves must be a list of objects")
+            continue
         labels = [c.get("label") for c in chart["curves"]]
         if not labels or len(set(labels)) != len(labels) or not all(isinstance(l, str) and l for l in labels):
             errors.append(f"{cid}: curves need unique labels")
+        for curve in chart["curves"]:
+            errors += _unknown(f"{cid}/{curve.get('label')}", curve, CURVE_KEYS)
+            if "match" in curve:
+                errors += [f"{cid}/{curve.get('label')}: {e}" for e in match_errors(curve["match"])]
         unmatched = [c for c in chart["curves"] if "match" not in c]
         order = chart.get("order_by")
+        if order is not None:
+            errors += _unknown(f"{cid}: order_by", order, ORDER_KEYS_ALLOWED)
         if unmatched and not (isinstance(order, dict) and order.get("key") in ORDER_KEYS and order.get("reason")):
             errors.append(f"{cid}: curves without 'match' need order_by with key in {ORDER_KEYS} and a reason")
         if not isinstance(chart["conditions"], dict) or not chart["conditions"]:
@@ -266,6 +326,9 @@ def assign_curves(chart: dict, candidates: list[VectorPath], chart_points: dict[
     for curve in curves:
         if "match" not in curve:
             continue
+        bad = match_errors(curve["match"])
+        if bad:
+            raise DigitizeError(f"{chart['chart_id']}: curve {curve['label']!r}: " + "; ".join(bad))
         hits = [p for p in free if _matches(p, curve["match"])]
         if len(hits) != 1:
             raise DigitizeError(f"{chart['chart_id']}: curve {curve['label']!r} matches {len(hits)} paths, expected 1")

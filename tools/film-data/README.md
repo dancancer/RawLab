@@ -72,6 +72,7 @@ uv run --project tools/film-data --frozen python -m unittest discover -s tools/f
   - `order_by`：没有 `match` 的曲线按这个规则排序后依次对应 `curves`，键可以是 `mean_y`、`max_y`、`min_y`、`x_at_max_y`、`y_at_min_x`、`min_x`、`max_x`，必须写 `reason`；
   - `conditions`：手册原文的测试条件（冲洗、密度类型、曝光、光源等），`printed` 记录图上印的原句；
 - 重采样网格只为两种横轴定义：波长 1 nm，曝光量 0.01 log10 lux·s。MTF、颗粒度等图表留到 A0b。
+- 上面没列的键一律报错（例如轴上写 `tolerance`、`match` 里拼错键名），免得以为生效其实被忽略；`conditions` 照抄手册原文，键不限；顶层、材料、图表、曲线都可以另加 `notes`。`chart_id` 会拼进叠图文件名，只能用小写字母、数字和单个连字符。
 
 ### 数字化结果 `data/<material_id>.json`
 
