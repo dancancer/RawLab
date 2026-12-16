@@ -100,8 +100,8 @@
             </StackPanel>
             <StackPanel x:Name="PrivacyPanel" Margin="0,0,0,18">
               <TextBlock Text="{DynamicResource '元数据隐私'}"/>
-              <CheckBox x:Name="IncludeLocationCheck" Content="{DynamicResource '包含位置信息 (GPS)'}" Margin="0,8,0,0" Checked="PrivacyChanged" Unchecked="PrivacyChanged" AutomationProperties.AutomationId="batch.include-location"/>
-              <CheckBox x:Name="IncludeSerialNumbersCheck" Content="{DynamicResource '包含相机与镜头序列号'}" Margin="0,6,0,0" Checked="PrivacyChanged" Unchecked="PrivacyChanged" AutomationProperties.AutomationId="batch.include-serial-numbers"/>
+              <CheckBox x:Name="IncludeLocationCheck" Content="{DynamicResource '包含位置信息 (GPS)'}" Padding="6,0,0,0" Margin="0,8,0,0" Checked="PrivacyChanged" Unchecked="PrivacyChanged" AutomationProperties.AutomationId="batch.include-location"/>
+              <CheckBox x:Name="IncludeSerialNumbersCheck" Content="{DynamicResource '包含相机与镜头序列号'}" Padding="6,0,0,0" Margin="0,6,0,0" Checked="PrivacyChanged" Unchecked="PrivacyChanged" AutomationProperties.AutomationId="batch.include-serial-numbers"/>
               <TextBlock Text="{DynamicResource '默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。'}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"/>
             </StackPanel>
             <DockPanel Margin="0,0,0,18">

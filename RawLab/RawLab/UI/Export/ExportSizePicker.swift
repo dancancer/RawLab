@@ -6,6 +6,7 @@ struct ExportSizePicker: View {
     @Environment(\.locale) private var localizationLocale
     @Binding var longEdge: Int?
     var title: String? = nil
+    var showsLabel: Bool = false
     var onValidityChanged: (Bool) -> Void = { _ in }
     @State private var customText = ""
     @State private var choice = 0
@@ -18,7 +19,7 @@ struct ExportSizePicker: View {
     var body: some View {
         let _ = localizationLocale
         VStack(alignment: .leading, spacing: 8) {
-            Picker(title ?? L10n.text("导出尺寸"), selection: $choice) {
+            let picker = Picker(title ?? L10n.text("导出尺寸"), selection: $choice) {
                 Text(L10n.text("原始尺寸")).tag(0)
                 ForEach(ExportSize.presets, id: \.self) { edge in
                     Text(L10n.format("长边 %@ px", String(describing: edge))).tag(edge)
@@ -27,6 +28,16 @@ struct ExportSizePicker: View {
             }
             .pickerStyle(.menu)
             .id(localizationLocale.identifier)
+
+            if showsLabel {
+                HStack {
+                    Text(title ?? L10n.text("导出尺寸"))
+                    Spacer(minLength: 12)
+                    picker.labelsHidden()
+                }
+            } else {
+                picker
+            }
 
             if customSelected {
                 // 占位文字在填入数字后就不显示了，读屏名称要单独给

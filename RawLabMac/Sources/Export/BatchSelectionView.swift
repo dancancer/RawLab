@@ -225,20 +225,20 @@ struct BatchCollectionExportView: View {
                     .disabled(!adaptiveJPEG && format == .renderedDNG)
                     if !adaptiveJPEG && format == .tiff {
                         TiffCompressionPicker(compression: $tiffCompression)
-                            .frame(width: 180, alignment: .leading)
+                            .frame(width: 160, alignment: .leading)
                     }
                     if !adaptiveJPEG && format.supportsExportColorSpace {
                         ExportColorSpacePicker(colorSpace: $exportColorSpace)
-                            .frame(width: 160, alignment: .leading)
-                    }
-                    if adaptiveJPEG || format != .renderedDNG {
-                        MetadataPrivacyPicker(
-                            includeLocation: $includeLocation,
-                            includeSerialNumbers: $includeSerialNumbers
-                        )
-                        .frame(width: 260, alignment: .leading)
+                            .frame(width: 150, alignment: .leading)
                     }
                     Spacer(minLength: 0)
+                }
+                if adaptiveJPEG || format != .renderedDNG {
+                    MetadataPrivacyPicker(
+                        includeLocation: $includeLocation,
+                        includeSerialNumbers: $includeSerialNumbers
+                    )
+                    .padding(.top, 2)
                 }
             }
             if model.collectionExportBlockedByTask {

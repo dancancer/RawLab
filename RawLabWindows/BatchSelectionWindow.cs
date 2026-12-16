@@ -181,10 +181,12 @@ internal sealed class CollectionExportDialog : Window
     private readonly TextBlock tiffCompressionLabel=AdjustmentDialogLayout.Text(Loc.Text("TIFF 压缩"));
     private readonly TextBlock colorSpaceLabel=AdjustmentDialogLayout.Text(Loc.Text("色彩空间"));
     private readonly TextBox edge=new(){MinWidth=100};
-    private readonly CheckBox includeLocationCheck=new(){Content=Loc.Text("包含位置信息 (GPS)"),IsChecked=false,Margin=new Thickness(0,6,14,0)};
-    private readonly CheckBox includeSerialNumbersCheck=new(){Content=Loc.Text("包含相机与镜头序列号"),IsChecked=false,Margin=new Thickness(0,6,0,0)};
+    private readonly CheckBox includeLocationCheck=new(){Content=Loc.Text("包含位置信息 (GPS)"),IsChecked=false,Padding=new Thickness(6,0,0,0),Margin=new Thickness(0,6,18,0)};
+    private readonly CheckBox includeSerialNumbersCheck=new(){Content=Loc.Text("包含相机与镜头序列号"),IsChecked=false,Padding=new Thickness(6,0,0,0),Margin=new Thickness(0,6,0,0)};
     private readonly TextBlock privacyHint=AdjustmentDialogLayout.Text(Loc.Text("默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。"));
-    private readonly StackPanel privacyPanel=new(){Margin=new Thickness(0,6,0,0)};
+    private readonly StackPanel privacyPanel=new(){Margin=new Thickness(0,8,0,6)};
+    private StackPanel? tiffCompressionGroup;
+    private StackPanel? colorSpaceGroup;
     private string? directory;
     internal ComboBox FormatsBox => formats;
     internal ComboBox SharpeningBox => sharpening;
@@ -201,7 +203,7 @@ internal sealed class CollectionExportDialog : Window
         var header=configuration;root.Children.Add(header);
         header.Children.Add(AdjustmentDialogLayout.Text(Loc.Text("将按每张照片已保存的调整导出。跳过只影响本次导出。")));
         var output=new WrapPanel();header.Children.Add(output);
-        formats.ItemsSource=Enum.GetValues<ExportFormat>();formats.ItemTemplate=CreateEnumTitleTemplate();formats.SelectedItem=format;output.Children.Add(formats);
+        formats.ItemsSource=Enum.GetValues<ExportFormat>();formats.ItemTemplate=CreateEnumTitleTemplate();formats.SelectedItem=format;
         sharpening.ItemsSource=Enum.GetValues<OutputSharpening>();sharpening.ItemTemplate=CreateEnumTitleTemplate();sharpening.SelectedItem=outputSharpening;
         sharpening.IsEnabled=format!=ExportFormat.RenderedDng;
         sharpening.SelectionChanged+=(_,_)=>{
@@ -227,10 +229,27 @@ internal sealed class CollectionExportDialog : Window
             RefreshOutputOptionVisibility();
             Invalidate();
         };
-        output.Children.Add(AdjustmentDialogLayout.Text(Loc.Text("输出锐化")));output.Children.Add(sharpening);
-        output.Children.Add(tiffCompressionLabel);output.Children.Add(tiffCompressionBox);
-        output.Children.Add(colorSpaceLabel);output.Children.Add(colorSpaceBox);
-        output.Children.Add(AdjustmentDialogLayout.Text(Loc.Text("导出长边像素（留空为原尺寸）")));output.Children.Add(edge);
+        StackPanel OptionGroup(TextBlock? label, FrameworkElement control)
+        {
+            var group = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 8) };
+            if (label != null)
+            {
+                label.Margin = new Thickness(0, 0, 8, 0);
+                label.VerticalAlignment = VerticalAlignment.Center;
+                label.TextWrapping = TextWrapping.NoWrap;
+                group.Children.Add(label);
+            }
+            control.VerticalAlignment = VerticalAlignment.Center;
+            group.Children.Add(control);
+            return group;
+        }
+        tiffCompressionGroup = OptionGroup(tiffCompressionLabel, tiffCompressionBox);
+        colorSpaceGroup = OptionGroup(colorSpaceLabel, colorSpaceBox);
+        output.Children.Add(OptionGroup(null, formats));
+        output.Children.Add(OptionGroup(new TextBlock { Text = Loc.Text("输出锐化") }, sharpening));
+        output.Children.Add(tiffCompressionGroup);
+        output.Children.Add(colorSpaceGroup);
+        output.Children.Add(OptionGroup(new TextBlock { Text = Loc.Text("导出长边像素（留空为原尺寸）") }, edge));
         var privacyChecks=new WrapPanel();
         AutomationProperties.SetAutomationId(includeLocationCheck,"collection.include-location");
         AutomationProperties.SetAutomationId(includeSerialNumbersCheck,"collection.include-serial-numbers");
@@ -241,8 +260,11 @@ internal sealed class CollectionExportDialog : Window
         privacyChecks.Children.Add(includeLocationCheck);
         privacyChecks.Children.Add(includeSerialNumbersCheck);
         privacyHint.FontSize=11;
+        privacyHint.Margin=new Thickness(0,6,0,0);
         privacyHint.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
-        privacyPanel.Children.Add(AdjustmentDialogLayout.Text(Loc.Text("元数据隐私")));
+        var privacyTitle=AdjustmentDialogLayout.Text(Loc.Text("元数据隐私"));
+        privacyTitle.Margin=new Thickness(0,0,0,2);
+        privacyPanel.Children.Add(privacyTitle);
         privacyPanel.Children.Add(privacyChecks);
         privacyPanel.Children.Add(privacyHint);
         header.Children.Add(privacyPanel);
@@ -332,9 +354,11 @@ internal sealed class CollectionExportDialog : Window
     {
         var showCompression = format.SupportsTiffCompression();
         tiffCompressionLabel.Visibility = tiffCompressionBox.Visibility = showCompression ? Visibility.Visible : Visibility.Collapsed;
+        if (tiffCompressionGroup != null) tiffCompressionGroup.Visibility = showCompression ? Visibility.Visible : Visibility.Collapsed;
         tiffCompressionBox.IsEnabled = showCompression;
         var showColorSpace = format.SupportsExportColorSpace();
         colorSpaceLabel.Visibility = colorSpaceBox.Visibility = showColorSpace ? Visibility.Visible : Visibility.Collapsed;
+        if (colorSpaceGroup != null) colorSpaceGroup.Visibility = showColorSpace ? Visibility.Visible : Visibility.Collapsed;
         colorSpaceBox.IsEnabled = showColorSpace;
         var showPrivacy = format != ExportFormat.RenderedDng;
         privacyPanel.Visibility = showPrivacy ? Visibility.Visible : Visibility.Collapsed;

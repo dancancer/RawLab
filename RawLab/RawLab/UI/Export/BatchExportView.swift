@@ -157,7 +157,7 @@ struct BatchExportView: View {
                                     BatchPhotoThumbnail(sourceFile: .externallyManaged(target.sourceURL)).frame(width: 88, height: 88)
                                 }.buttonStyle(.plain).disabled(model.isPreparing)
                                     .accessibilityLabel(L10n.format("检查 %@ 的效果", String(describing: target.displayName)))
-                                Text(target.displayName).font(.caption).lineLimit(2).frame(width: 88, height: 34)
+                                Text(target.displayName).font(.caption).lineLimit(1).truncationMode(.middle).frame(width: 92, height: 22)
                                 Button { model.removeTarget(id: target.id) } label: {
                                     Image(systemName: "minus.circle").frame(width: 44, height: 44)
                                 }.accessibilityLabel(L10n.format("移除 %@", String(describing: target.displayName))).disabled(!model.canChangeTargets)
@@ -223,17 +223,25 @@ struct BatchExportView: View {
             .accessibilityIdentifier("batch.format")
             .disabled(!model.canChangeTargets)
             ExportSizePicker(longEdge: Binding(get: { model.job.longEdge }, set: model.setLongEdge),
+                             showsLabel: true,
                              onValidityChanged: { exportSizeValid = $0 })
+                .padding(.vertical, 6)
                 .disabled(!model.canChangeTargets)
-            Picker(L10n.text("输出锐化"), selection: Binding(
-                get: { model.job.outputFormat == .renderedDNG ? .off : model.job.effectiveOutputSharpening },
-                set: model.setOutputSharpening
-            )) {
-                ForEach(OutputSharpening.allCases, id: \.self) { level in
-                    Text(level.title).tag(level)
+            HStack {
+                Text(L10n.text("输出锐化"))
+                Spacer(minLength: 12)
+                Picker(L10n.text("输出锐化"), selection: Binding(
+                    get: { model.job.outputFormat == .renderedDNG ? .off : model.job.effectiveOutputSharpening },
+                    set: model.setOutputSharpening
+                )) {
+                    ForEach(OutputSharpening.allCases, id: \.self) { level in
+                        Text(level.title).tag(level)
+                    }
                 }
+                .labelsHidden()
+                .accessibilityIdentifier("batch.sharpening")
             }
-            .accessibilityIdentifier("batch.sharpening")
+            .padding(.vertical, 6)
             .disabled(!model.canChangeTargets || model.job.outputFormat == .renderedDNG)
             if model.job.outputFormat == .tiff {
                 HStack {

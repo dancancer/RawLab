@@ -139,6 +139,9 @@ import ImageIO
                 }
             } }
             try result.exportJPEG(to:directory.appendingPathComponent("hdr.jpg"))
+            try result.exportSDR(to:directory.appendingPathComponent("sdr.jpg"),format:SONY2FUJI_OUTPUT_JPEG)
+            try result.exportSDR(to:directory.appendingPathComponent("sdr-optin.jpg"),format:SONY2FUJI_OUTPUT_JPEG,includeLocation:true,includeSerialNumbers:true)
+            try result.exportSDR(to:directory.appendingPathComponent("sdr.png"),format:SONY2FUJI_OUTPUT_PNG,includeLocation:true,includeSerialNumbers:true)
             try result.exportSDR(to:directory.appendingPathComponent("sdr.dng"),format:SONY2FUJI_OUTPUT_DNG)
             let camera = directory.appendingPathComponent("camera.dng")
             try FileManager.default.copyItem(at: URL(fileURLWithPath: CommandLine.arguments[2]), to: camera)

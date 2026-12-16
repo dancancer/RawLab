@@ -691,7 +691,7 @@ final class HDRImage {
                    session: OpaquePointer? = nil, cancelled: (() -> Bool)? = nil,
                    progress: ((Double) -> Void)? = nil) throws {
         var config=sony2fuji_hdr_sdr_export_config_v2()
-        config.base.version=2; config.base.struct_size=UInt32(MemoryLayout.size(ofValue:config))
+        config.base.version=UInt32(SONY2FUJI_HDR_VERSION); config.base.struct_size=UInt32(MemoryLayout.size(ofValue:config))
         config.base.output_format=UInt32(format.rawValue); config.base.quality=95; config.base.source_sha256=storage.source_sha256
         config.metadata_policy=Self.privacyPolicyFlags(includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
         var diagnostic=Self.emptyDiagnostic()

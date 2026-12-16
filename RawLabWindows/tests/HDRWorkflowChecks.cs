@@ -605,6 +605,12 @@ internal static class HDRWorkflowChecks
             Export(ExportFormat.HdrJpeg, hdr);
             Ready(window);
             Export(ExportFormat.SdrJpeg, sdr);
+            var sdrOptIn = Path.Combine(root, "sdr-optin.jpg");
+            window.ExportIncludeLocation = true;
+            window.ExportIncludeSerialNumbers = true;
+            Export(ExportFormat.SdrJpeg, sdrOptIn);
+            window.ExportIncludeLocation = false;
+            window.ExportIncludeSerialNumbers = false;
             check(HDRNative.Probe(hdr, out var info) == HDRProbeState.Supported &&
                 info!.Width == frame.NativeWidth && info.Height == frame.NativeHeight,
                 "HDR JPEG contains a gain map and retains full rendered dimensions");

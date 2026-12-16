@@ -398,7 +398,7 @@ internal static class HDRNative
         };
         var config = new Native.HDRSdrExportConfigV2 {
             Base = new Native.HDRSdrExportConfig {
-                Version = 2, StructSize = (uint)Marshal.SizeOf<Native.HDRSdrExportConfigV2>(), OutputFormat = output,
+                Version = 1, StructSize = (uint)Marshal.SizeOf<Native.HDRSdrExportConfigV2>(), OutputFormat = output,
                 Quality = quality, MetadataSourcePath = metadataSourcePath, SourceSha256 = sha256.ToArray()
             },
             MetadataPolicy = PrivacyMetadataPolicy(includeLocation, includeSerialNumbers)
