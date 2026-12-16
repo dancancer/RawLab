@@ -155,6 +155,9 @@ set(CORE_SOURCES
     src/core/edit_store_sqlite.cpp
     src/core/edit_store_gui_bridge.cpp
     src/core/gui_store.cpp
+    src/core/gui_store_validation.cpp
+    src/core/gui_store_macos.cpp
+    src/core/gui_store_windows.cpp
     src/platform/file_lock.cpp
     src/core/image_header_probe.cpp
     src/core/photo_pipeline_stages.cpp
