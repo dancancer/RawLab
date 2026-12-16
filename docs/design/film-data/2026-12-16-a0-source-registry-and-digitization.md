@@ -33,7 +33,8 @@ tools/film-data/
 
 - **运行：** `uv run --project tools/film-data --frozen python -m film_data <子命令>`
 - **手册缓存：** `.cache/shared/film-data/pdfs/<doc_id>.pdf`，不进仓库。
-- **CI：** 在 `ci.yml` 的 contracts 步骤加一行，运行 `tools/film-data/tests`，写法和现有的 `tools/mcp` 那一行相同。`tools/film-data/` 不在 `scripts/ci/affected_platforms.py` 的任何平台前缀下，默认只跑 contracts，不需要改 `scripts/ci`。
+- **CI：** 在 `ci.yml` 的 contracts 步骤加一行，运行 `tools/film-data/tests`，写法和现有的 `tools/mcp` 那一行相同。`tools/film-data/` 不在 `scripts/ci/affected_platforms.py` 的任何平台前缀下，默认只跑 contracts。
+  - `scripts/ci/test_python_discovery.py` 原先会把这套测试当成没人运行的孤立测试，并拒绝带连字符的目录名，所以改了它（`1adcdaee8`，维护者 2026-12-16 批准）：像 `tools/mcp/tests` 一样跳过这两项检查，并新增一条断言，要求 `ci.yml` 里有运行这套测试的那一行。`scripts/ci` 的其他文件没有改。
 
 ## 3. 数据格式
 
