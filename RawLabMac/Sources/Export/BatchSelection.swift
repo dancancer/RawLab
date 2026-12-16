@@ -53,6 +53,8 @@ struct MacCollectionExportReview {
     var outputSharpening: OutputSharpening = .off
     var tiffCompression: TiffCompression = .deflate
     var exportColorSpace: ExportColorSpace = .sRGB
+    var includeLocation = false
+    var includeSerialNumbers = false
     let directory: URL
     var adaptiveJPEG = false
     var snapshots: [Snapshot] { rows.compactMap(\.snapshot) }
@@ -76,6 +78,8 @@ struct MacCollectionExportPreparation {
     var outputSharpening: OutputSharpening = .off
     var tiffCompression: TiffCompression = .deflate
     var exportColorSpace: ExportColorSpace = .sRGB
+    var includeLocation = false
+    var includeSerialNumbers = false
     let directory: URL
     var adaptiveJPEG = false
     var probeHDRSource: HDRSourceInfo.Probe = { try HDRSourceInfo.probe($0, onSDRFallback: $1) }
@@ -107,6 +111,8 @@ struct MacCollectionExportPreparation {
             outputSharpening: (!adaptiveJPEG && format == .renderedDNG) ? .off : outputSharpening,
             tiffCompression: (!adaptiveJPEG && format == .tiff) ? tiffCompression : .deflate,
             exportColorSpace: (!adaptiveJPEG && format.supportsExportColorSpace) ? exportColorSpace : .sRGB,
+            includeLocation: (adaptiveJPEG || format != .renderedDNG) && includeLocation,
+            includeSerialNumbers: (adaptiveJPEG || format != .renderedDNG) && includeSerialNumbers,
             directory: directory, adaptiveJPEG: adaptiveJPEG)
     }
 
@@ -211,11 +217,15 @@ struct MacCollectionExportFreeze {
             ? (review.tiffCompression == .deflate ? nil : review.tiffCompression) : nil
         let effectiveColorSpace: ExportColorSpace? = (!review.adaptiveJPEG && effectiveFormat.supportsExportColorSpace && review.exportColorSpace != .sRGB)
             ? review.exportColorSpace : nil
+        let effectiveIncludeLocation = (review.adaptiveJPEG || effectiveFormat != .renderedDNG) && review.includeLocation
+        let effectiveIncludeSerials = (review.adaptiveJPEG || effectiveFormat != .renderedDNG) && review.includeSerialNumbers
         job.format = effectiveFormat
         job.longEdge = review.longEdge
         job.outputSharpening = effectiveSharpening
         job.tiffCompression = effectiveCompression
         job.exportColorSpace = effectiveColorSpace
+        job.includeLocation = effectiveIncludeLocation ? true : nil
+        job.includeSerialNumbers = effectiveIncludeSerials ? true : nil
         job.outputDirectory = review.directory
         var ownedLooks = [URL]()
         do {
@@ -236,7 +246,9 @@ struct MacCollectionExportFreeze {
                     longEdge: review.longEdge,
                     outputSharpening: itemFormat == .renderedDNG ? nil : effectiveSharpening,
                     tiffCompression: itemFormat == .tiff ? effectiveCompression : nil,
-                    exportColorSpace: itemFormat.supportsExportColorSpace ? effectiveColorSpace : nil)
+                    exportColorSpace: itemFormat.supportsExportColorSpace ? effectiveColorSpace : nil,
+                    includeLocation: (itemFormat != .renderedDNG && effectiveIncludeLocation) ? true : nil,
+                    includeSerialNumbers: (itemFormat != .renderedDNG && effectiveIncludeSerials) ? true : nil)
                 try item.frozen!.verifyLook(); job.items.append(item)
             }
             try validate()

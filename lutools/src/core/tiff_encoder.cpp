@@ -171,6 +171,11 @@ bool populateExifSubIfd(
     if (meta.hasFocalLengthIn35mm) {
         ok = ok && TIFFSetField(tif, EXIFTAG_FOCALLENGTHIN35MMFILM, meta.focalLengthIn35mm) == 1;
     }
+#ifdef EXIFTAG_CAMERAOWNERNAME
+    if (!meta.cameraOwnerName.empty()) {
+        ok = ok && TIFFSetField(tif, EXIFTAG_CAMERAOWNERNAME, meta.cameraOwnerName.c_str()) == 1;
+    }
+#endif
     if (!meta.bodySerialNumber.empty()) {
         ok = ok && TIFFSetField(tif, EXIFTAG_BODYSERIALNUMBER, meta.bodySerialNumber.c_str()) == 1;
     }
@@ -267,11 +272,23 @@ TiffWriteStatus writeTiff16Impl(
     TiffCaptureMetadata meta;
     if (options.metadata.has_value()) {
         meta = *options.metadata;
-        if (!meta.xmpPacket.empty()) {
-            meta.xmpPacket = sanitizeXmpPacket(meta.xmpPacket.data(), meta.xmpPacket.size());
-        }
     } else if (!options.metadataSourcePath.empty()) {
         meta = extractTiffCaptureMetadata(options.metadataSourcePath);
+    }
+    if (!options.includeLocation) {
+        meta.gps = {};
+    }
+    if (!options.includeSerialNumbers) {
+        meta.cameraOwnerName.clear();
+        meta.bodySerialNumber.clear();
+        meta.lensSerialNumber.clear();
+    }
+    if (!meta.xmpPacket.empty()) {
+        meta.xmpPacket = sanitizeXmpPacket(
+            meta.xmpPacket.data(),
+            meta.xmpPacket.size(),
+            options.includeLocation,
+            options.includeSerialNumbers);
     }
 
     const uint64_t limitBytes = options.classicTiffLimitBytesOverride != 0

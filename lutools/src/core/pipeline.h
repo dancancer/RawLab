@@ -361,6 +361,8 @@ public:
         RenderOutputFormat outputFormat = RenderOutputFormat::PNG;
         std::string outputPath;
         uint32_t jpegQuality = 95;
+        bool includeLocation = false;
+        bool includeSerialNumbers = false;
         const GpuSurfaceDesc* gpuSurface = nullptr;
         GpuRenderStatsRequest* gpuStats = nullptr;
     };

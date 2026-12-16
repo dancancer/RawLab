@@ -209,7 +209,9 @@ extension Sony2FujiProcessor {
         interactive: Bool = false,
         viewportPreview: Bool = false,
         outputTarget: sony2fuji_output_target = SONY2FUJI_TARGET_BUFFER,
-        outputFormat: sony2fuji_output_format = SONY2FUJI_OUTPUT_RGBA8
+        outputFormat: sony2fuji_output_format = SONY2FUJI_OUTPUT_RGBA8,
+        includeLocation: Bool = false,
+        includeSerialNumbers: Bool = false
     ) -> sony2fuji_render_options_v1 {
         var options = sony2fuji_render_options_v1()
         options.version = UInt32(SONY2FUJI_RENDER_OPTIONS_V1_VERSION)
@@ -220,6 +222,16 @@ extension Sony2FujiProcessor {
         options.output_target = outputTarget
         options.output_format = outputFormat
         options.jpeg_quality = 95
+        if outputTarget == SONY2FUJI_TARGET_FILE {
+            var privacyFlags: UInt32 = UInt32(SONY2FUJI_METADATA_PRIVACY_NONE.rawValue)
+            if includeLocation {
+                privacyFlags |= UInt32(SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION.rawValue)
+            }
+            if includeSerialNumbers {
+                privacyFlags |= UInt32(SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS.rawValue)
+            }
+            options.metadata_privacy_flags = privacyFlags
+        }
         if let edge = exportLongEdge {
             options.intent = SONY2FUJI_INTENT_FINAL
             options.size_mode = SONY2FUJI_SIZE_LIMIT_LONG_EDGE

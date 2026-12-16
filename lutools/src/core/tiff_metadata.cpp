@@ -232,6 +232,9 @@ void parseExifDirectory(const tiff::Reader& reader, const tiff::Directory& dir, 
                     out.hasFocalLengthIn35mm = true;
                 }
                 break;
+            case 0xA430:
+                assignIfEmpty(out.cameraOwnerName, decodeAsciiTag(entry.type, bytes));
+                break;
             case 0xA431:
                 assignIfEmpty(out.bodySerialNumber, decodeAsciiTag(entry.type, bytes));
                 break;
@@ -357,7 +360,7 @@ void parseTiffContainer(tiff::Reader& reader, TiffCaptureMetadata& out, bool all
         if (entry.tag == 0x02BC) {
             std::vector<uint8_t> bytes;
             if (out.xmpPacket.empty() && readEntryBytes(reader, entry, kMaxXmpBytes, bytes)) {
-                out.xmpPacket = sanitizeXmpPacket(bytes.data(), bytes.size());
+                out.xmpPacket = sanitizeXmpPacket(bytes.data(), bytes.size(), true, true);
             }
             return true;
         }
@@ -425,7 +428,7 @@ void parseJpegMetadata(std::ifstream& in, uint64_t fileSize, TiffCaptureMetadata
                        std::memcmp(payload, kXmpPrefix, sizeof(kXmpPrefix) - 1u) == 0) {
                 const size_t xmpOff = sizeof(kXmpPrefix) - 1u;
                 if (out.xmpPacket.empty() && payloadLen - xmpOff <= kMaxXmpBytes) {
-                    out.xmpPacket = sanitizeXmpPacket(payload + xmpOff, payloadLen - xmpOff);
+                    out.xmpPacket = sanitizeXmpPacket(payload + xmpOff, payloadLen - xmpOff, true, true);
                 }
             }
         }
@@ -493,11 +496,11 @@ void parsePngMetadata(std::ifstream& in, uint64_t fileSize, TiffCaptureMetadata&
                         if (nul3) {
                             cur = static_cast<size_t>(nul3 - data) + 1u;
                             if (compFlag == 0) {
-                                out.xmpPacket = sanitizeXmpPacket(data + cur, chunkLen - cur);
+                                out.xmpPacket = sanitizeXmpPacket(data + cur, chunkLen - cur, true, true);
                             } else if (compFlag == 1 && compMethod == 0) {
                                 std::vector<uint8_t> inflated;
                                 if (inflateBounded(data + cur, chunkLen - cur, inflated)) {
-                                    out.xmpPacket = sanitizeXmpPacket(inflated.data(), inflated.size());
+                                    out.xmpPacket = sanitizeXmpPacket(inflated.data(), inflated.size(), true, true);
                                 }
                             }
                         }
@@ -697,7 +700,7 @@ void parseIsoBmffMetadata(std::ifstream& in, uint64_t fileSize, TiffCaptureMetad
                            out.xmpPacket.empty()) {
                     const auto payload = readExtents(locIt->second, kMaxXmpBytes);
                     if (!payload.empty()) {
-                        out.xmpPacket = sanitizeXmpPacket(payload.data(), payload.size());
+                        out.xmpPacket = sanitizeXmpPacket(payload.data(), payload.size(), true, true);
                     }
                 }
             }
@@ -830,7 +833,7 @@ void augmentWithLibRaw(const std::filesystem::path& sourcePath, TiffCaptureMetad
     }
 
     if (out.xmpPacket.empty() && idata.xmpdata != nullptr && idata.xmplen > 0 && idata.xmplen <= kMaxXmpBytes) {
-        out.xmpPacket = sanitizeXmpPacket(reinterpret_cast<const uint8_t*>(idata.xmpdata), idata.xmplen);
+        out.xmpPacket = sanitizeXmpPacket(reinterpret_cast<const uint8_t*>(idata.xmpdata), idata.xmplen, true, true);
     }
 
     raw->recycle();
@@ -844,7 +847,89 @@ void parseTiffExifBlock(const uint8_t* data, size_t size, TiffCaptureMetadata& o
     parseTiffContainer(reader, out, false);
 }
 
-std::vector<uint8_t> sanitizeXmpPacket(const uint8_t* data, size_t size) {
+void stripXmpElementsByPrefixOrExact(std::string& xml, const std::string& tagOrPrefix, bool prefixMatch) {
+    const std::string needle = "<" + tagOrPrefix;
+    size_t pos = 0;
+    while ((pos = xml.find(needle, pos)) != std::string::npos) {
+        size_t nameEnd = pos + 1 + tagOrPrefix.size();
+        if (prefixMatch) {
+            while (nameEnd < xml.size() &&
+                   (std::isalnum(static_cast<unsigned char>(xml[nameEnd])) || xml[nameEnd] == '_' || xml[nameEnd] == '-')) {
+                ++nameEnd;
+            }
+        }
+        if (nameEnd >= xml.size()) break;
+        const char next = xml[nameEnd];
+        if (next != '>' && next != '/' && next != ' ' && next != '\t' && next != '\r' && next != '\n') {
+            pos = nameEnd;
+            continue;
+        }
+        const std::string fullTag = xml.substr(pos + 1, nameEnd - (pos + 1));
+        const size_t openGt = xml.find('>', nameEnd);
+        if (openGt == std::string::npos) break;
+        if (openGt > pos && xml[openGt - 1] == '/') {
+            xml.erase(pos, openGt + 1 - pos);
+            continue;
+        }
+        const std::string closeTag = "</" + fullTag + ">";
+        const size_t closePos = xml.find(closeTag, openGt + 1);
+        if (closePos == std::string::npos) {
+            pos = openGt + 1;
+            continue;
+        }
+        xml.erase(pos, closePos + closeTag.size() - pos);
+    }
+}
+
+void stripXmpAttributesByPrefixOrExact(std::string& xml, const std::string& attrOrPrefix, bool prefixMatch) {
+    size_t pos = 0;
+    while ((pos = xml.find(attrOrPrefix, pos)) != std::string::npos) {
+        if (pos == 0 || (xml[pos - 1] != ' ' && xml[pos - 1] != '\t' && xml[pos - 1] != '\r' && xml[pos - 1] != '\n')) {
+            pos += attrOrPrefix.size();
+            continue;
+        }
+        size_t nameEnd = pos + attrOrPrefix.size();
+        if (prefixMatch) {
+            while (nameEnd < xml.size() &&
+                   (std::isalnum(static_cast<unsigned char>(xml[nameEnd])) || xml[nameEnd] == '_' || xml[nameEnd] == '-')) {
+                ++nameEnd;
+            }
+        }
+        if (nameEnd >= xml.size() || xml[nameEnd] != '=') {
+            pos = nameEnd;
+            continue;
+        }
+        const size_t qStart = nameEnd + 1;
+        if (qStart >= xml.size()) break;
+        const char quote = xml[qStart];
+        if (quote != '"' && quote != '\'') {
+            pos = qStart;
+            continue;
+        }
+        const size_t qEnd = xml.find(quote, qStart + 1);
+        if (qEnd == std::string::npos) break;
+        size_t eraseStart = pos;
+        while (eraseStart > 0 &&
+               (xml[eraseStart - 1] == ' ' || xml[eraseStart - 1] == '\t' ||
+                xml[eraseStart - 1] == '\r' || xml[eraseStart - 1] == '\n')) {
+            --eraseStart;
+        }
+        if (eraseStart == 0 || xml[eraseStart - 1] == '<') {
+            xml.erase(pos, qEnd + 1 - pos);
+            pos = eraseStart;
+        } else {
+            xml.erase(eraseStart, qEnd + 1 - eraseStart);
+            pos = eraseStart;
+        }
+    }
+}
+
+std::vector<uint8_t> sanitizeXmpPacket(
+    const uint8_t* data,
+    size_t size,
+    bool includeLocation,
+    bool includeSerialNumbers
+) {
     if (!data || size == 0 || size > kMaxXmpBytes) return {};
     if (std::memchr(data, '\0', size) != nullptr) return {};
     std::string xml(reinterpret_cast<const char*>(data), size);
@@ -877,6 +962,24 @@ std::vector<uint8_t> sanitizeXmpPacket(const uint8_t* data, size_t size) {
         if (qEnd == std::string::npos) break;
         xml.replace(qStart + 1, qEnd - (qStart + 1), "1");
         searchPos = qStart + 3;
+    }
+
+    if (!includeLocation) {
+        stripXmpElementsByPrefixOrExact(xml, "exif:GPS", true);
+        stripXmpAttributesByPrefixOrExact(xml, "exif:GPS", true);
+    }
+    if (!includeSerialNumbers) {
+        for (const char* tag : {
+                 "aux:SerialNumber",
+                 "aux:LensSerialNumber",
+                 "aux:OwnerName",
+                 "exifEX:BodySerialNumber",
+                 "exifEX:LensSerialNumber",
+                 "exifEX:CameraOwnerName",
+             }) {
+            stripXmpElementsByPrefixOrExact(xml, tag, false);
+            stripXmpAttributesByPrefixOrExact(xml, tag, false);
+        }
     }
 
     return std::vector<uint8_t>(xml.begin(), xml.end());

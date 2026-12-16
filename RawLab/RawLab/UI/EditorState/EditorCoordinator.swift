@@ -357,6 +357,10 @@ final class EditorCoordinator {
 
     @Observable
     final class ExportState {
+        static let includeLocationPreferenceKey = "rawlab.export.includeLocation"
+        static let includeSerialNumbersPreferenceKey = "rawlab.export.includeSerialNumbers"
+
+        private let defaults: UserDefaults
         var showingBatchSelection = false
         var queuedCollectionEdit: String?
         var queuedCollectionExistingBatch = false
@@ -370,8 +374,20 @@ final class EditorCoordinator {
         var exportOutputSharpening: OutputSharpening = .off
         var exportTiffCompression: TiffCompression = .deflate
         var exportColorSpace: ExportColorSpace = .sRGB
+        var exportIncludeLocation: Bool {
+            didSet { defaults.set(exportIncludeLocation, forKey: Self.includeLocationPreferenceKey) }
+        }
+        var exportIncludeSerialNumbers: Bool {
+            didSet { defaults.set(exportIncludeSerialNumbers, forKey: Self.includeSerialNumbersPreferenceKey) }
+        }
         var singleExportFormat: BatchOutputFormat = .jpeg
         var fileExportRequest: FileExportRequest?
+
+        init(defaults: UserDefaults = .standard) {
+            self.defaults = defaults
+            self.exportIncludeLocation = defaults.bool(forKey: Self.includeLocationPreferenceKey)
+            self.exportIncludeSerialNumbers = defaults.bool(forKey: Self.includeSerialNumbersPreferenceKey)
+        }
     }
 
     @Observable
@@ -1024,6 +1040,14 @@ final class EditorCoordinator {
     var exportColorSpace: ExportColorSpace {
         get { exportState.exportColorSpace }
         set { exportState.exportColorSpace = newValue }
+    }
+    var exportIncludeLocation: Bool {
+        get { exportState.exportIncludeLocation }
+        set { exportState.exportIncludeLocation = newValue }
+    }
+    var exportIncludeSerialNumbers: Bool {
+        get { exportState.exportIncludeSerialNumbers }
+        set { exportState.exportIncludeSerialNumbers = newValue }
     }
     var singleExportFormat: BatchOutputFormat {
         get { exportState.singleExportFormat }

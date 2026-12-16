@@ -622,7 +622,9 @@ extension Sony2FujiProcessor {
         orientation: CGImagePropertyOrientation?,
         quality: CGFloat,
         sourceIsRaw: Bool = false,
-        exportColorSpace: ExportColorSpace = .sRGB
+        exportColorSpace: ExportColorSpace = .sRGB,
+        includeLocation: Bool = false,
+        includeSerialNumbers: Bool = false
     ) throws -> Data {
         guard let cgImage = makeCGImage(from: buffer, colorSpace: exportColorSpace) else {
             throw ProcessorError.rasterDecodeFailed
@@ -631,6 +633,8 @@ extension Sony2FujiProcessor {
         return try ExportMetadata.jpegData(image: cgImage, sourceURL: sourceURL,
                                           orientation: orientation ?? .up, quality: quality,
                                           fallbackSourceProperties: sourceIsRaw || sourceURL.pathExtension.lowercased() == "x3f" ? [:] : nil,
-                                          exportColorSpace: exportColorSpace)
+                                          exportColorSpace: exportColorSpace,
+                                          includeLocation: includeLocation,
+                                          includeSerialNumbers: includeSerialNumbers)
     }
 }

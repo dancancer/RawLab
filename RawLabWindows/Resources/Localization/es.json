@@ -240,6 +240,7 @@
     "停用": "Desactivado",
     "允许使用统计": "Permitir análisis de uso",
     "元数据匹配": "Coincidencia de metadatos",
+    "元数据隐私": "Privacidad de metadatos",
     "先比较候选效果，再选择导入。候选包含推测，不能证明已还原作者效果。": "Compara los resultados candidatos antes de importarlos. Incluyen hipótesis y no demuestran que se haya reproducido el aspecto del autor.",
     "先进入一张照片，将它作为同步来源。": "Abre una foto para usarla como origen de sincronización.",
     "光圈": "Apertura",
@@ -293,7 +294,9 @@
     "加入选片集合": "Añadir a la selección",
     "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感": "Luz solar de California fusionada con película japonesa, dorado urbano difuso y brillo cálido transparente",
     "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。": "Contiene un balance de blancos exclusivo para RAW (Temperatura/Matiz) que no puede aplicarse a fotos raster como JPEG, PNG o TIFF.",
+    "包含位置信息 (GPS)": "Incluir ubicación (GPS)",
     "包含几何或镜头调整。": "Se incluyen ajustes de geometría u objetivo.",
+    "包含相机与镜头序列号": "Incluir números de serie (cámara y objetivo)",
     "化学边缘锐度 (Acutance)": "Acutancia química",
     "化学锐度": "Acutancia",
     "匹配内嵌预览": "Coincidir con la vista previa incrustada",
@@ -1474,6 +1477,7 @@
     "默认值：{0}；范围：{1} 至 {2}；步进：{3}。": "Valor predeterminado: {0}; rango: de {1} a {2}; incremento: {3}.",
     "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。": "Desactivado por defecto. Actívalo para reproducir un problema y luego guarda el paquete en tu dispositivo o súbelo.",
     "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。": "Totalmente sin conexión de forma predeterminada. Las futuras sugerencias en lenguaje natural y claves API propias se configurarán aquí sin subir las fotos originales.",
+    "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。": "La ubicación (GPS), los números de serie de cámara/objetivo y el propietario se eliminan por defecto por privacidad.",
     "默认范围": "Rango predeterminado",
     "默认降噪设置": "Ajustes de reducción de ruido predeterminados"
 }

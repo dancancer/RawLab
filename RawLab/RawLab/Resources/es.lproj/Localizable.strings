@@ -232,6 +232,7 @@
 "停用" = "Desactivado";
 "允许使用统计" = "Permitir análisis de uso";
 "元数据匹配" = "Coincidencia de metadatos";
+"元数据隐私" = "Privacidad de metadatos";
 "先检查每张照片的草稿和已保存调整，再确认冻结任务。" = "Revisa el borrador y los ajustes guardados de cada foto, y confirma para fijar la tarea.";
 "先比较候选效果，再选择导入。候选包含推测，不能证明已还原作者效果。" = "Compara los resultados candidatos antes de importarlos. Incluyen hipótesis y no demuestran que se haya reproducido el aspecto del autor.";
 "光圈" = "Apertura";
@@ -286,7 +287,9 @@
 "删除预设？" = "¿Eliminar el ajuste?";
 "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感" = "Luz solar de California fusionada con película japonesa, dorado urbano difuso y brillo cálido transparente";
 "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。" = "Contiene un balance de blancos exclusivo para RAW (Temperatura/Matiz) que no puede aplicarse a fotos raster como JPEG, PNG o TIFF.";
+"包含位置信息 (GPS)" = "Incluir ubicación (GPS)";
 "包含几何或镜头调整。" = "Se incluyen ajustes de geometría u objetivo.";
+"包含相机与镜头序列号" = "Incluir números de serie (cámara y objetivo)";
 "包含筛选范围外的已选照片" = "Incluye fotos seleccionadas fuera del filtro";
 "化学边缘锐度 (Acutance)" = "Acutancia química";
 "匹配内嵌预览" = "Coincidir con la vista previa incrustada";
@@ -1512,4 +1515,5 @@
 "默认值：%@；范围：%@ 至 %@；步进：%@。" = "Valor predeterminado: %@; rango: de %@ a %@; incremento: %@.";
 "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。" = "Desactivado por defecto. Actívalo para reproducir un problema y luego guarda el paquete en tu dispositivo o súbelo.";
 "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。" = "Totalmente sin conexión de forma predeterminada. Las futuras sugerencias en lenguaje natural y claves API propias se configurarán aquí sin subir las fotos originales.";
+"默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。" = "La ubicación (GPS), los números de serie de cámara/objetivo y el propietario se eliminan por defecto por privacidad.";
 "默认降噪设置" = "Ajustes de reducción de ruido predeterminados";

@@ -103,6 +103,7 @@ public partial class MainWindow
         RefreshExportSharpeningMenu();
         RefreshExportTiffCompressionMenu();
         RefreshExportColorSpaceMenu();
+        RefreshExportPrivacyMenu();
         RefreshStateToolTips();
     }
 
@@ -559,6 +560,25 @@ public partial class MainWindow
         ExportColorSpaceProPhotoRgb.IsChecked = colorSpace == ExportColorSpace.ProPhotoRgb;
     }
 
+    private void ExportIncludeLocationClicked(object sender, RoutedEventArgs e)
+    {
+        documentController.ExportIncludeLocation = !documentController.ExportIncludeLocation;
+        RefreshExportPrivacyMenu();
+    }
+
+    private void ExportIncludeSerialNumbersClicked(object sender, RoutedEventArgs e)
+    {
+        documentController.ExportIncludeSerialNumbers = !documentController.ExportIncludeSerialNumbers;
+        RefreshExportPrivacyMenu();
+    }
+
+    private void RefreshExportPrivacyMenu()
+    {
+        if (ExportIncludeLocationItem == null || ExportIncludeSerialNumbersItem == null) return;
+        ExportIncludeLocationItem.IsChecked = documentController.ExportIncludeLocation;
+        ExportIncludeSerialNumbersItem.IsChecked = documentController.ExportIncludeSerialNumbers;
+    }
+
     private async void Export(ExportFormat format)
     {
         if (AIBlocksOutput || !documentController.ExactReady || previewController.Scheduler.Busy ||
@@ -623,6 +643,8 @@ public partial class MainWindow
         var colorSpace = !documentController.Settings.IsHDREditing && format.SupportsExportColorSpace()
             ? documentController.ExportColorSpace
             : ExportColorSpace.Srgb;
+        var includeLocation = format != ExportFormat.RenderedDng && documentController.ExportIncludeLocation;
+        var includeSerialNumbers = format != ExportFormat.RenderedDng && documentController.ExportIncludeSerialNumbers;
         documentController.ForegroundBusy = true;
         RefreshControls();
         SetStatus(() => Loc.Text("正在导出…"));
@@ -640,7 +662,7 @@ public partial class MainWindow
                 TempCleanup.SweepExpiredExportStagingInDirectory(Path.GetDirectoryName(temp)!, DateTime.UtcNow, TempCleanup.DefaultRetention, stagingDirectory);
                 staging = TempCleanup.BeginExportStaging(temp, stagingDirectory);
                 var activeEngine = EnsureRenderEngine(gpuMode, aiDevice);
-                activeEngine.Render(input, adjustment, film, 0, false, temp, longEdge: size, formatOverride: format, outputSharpening: sharpening, tiffCompression: tiffCompression, exportColorSpace: colorSpace);
+                activeEngine.Render(input, adjustment, film, 0, false, temp, longEdge: size, formatOverride: format, outputSharpening: sharpening, tiffCompression: tiffCompression, exportColorSpace: colorSpace, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers);
                 lastBackend = activeEngine.LastBackend;
             });
             if (WindowsFileIdentity.IsSameFile(sourceLock, destination))

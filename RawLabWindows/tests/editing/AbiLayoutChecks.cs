@@ -959,7 +959,7 @@ internal static class AbiLayoutChecks
                 ["output_format"] = nameof(Native.RenderOptions.OutputFormat),
                 ["output_path"] = nameof(Native.RenderOptions.OutputPath),
                 ["jpeg_quality"] = nameof(Native.RenderOptions.JpegQuality),
-                ["reserved2"] = nameof(Native.RenderOptions.Reserved2),
+                ["metadata_privacy_flags"] = nameof(Native.RenderOptions.MetadataPrivacyFlags),
             }),
         ["sony2fuji_hdr_render_options_v1"] = new(
             typeof(Native.HDRRenderOptions),
@@ -1058,6 +1058,13 @@ internal static class AbiLayoutChecks
                 ["quality"] = nameof(Native.HDRSdrExportConfig.Quality),
                 ["metadata_source_path"] = nameof(Native.HDRSdrExportConfig.MetadataSourcePath),
                 ["source_sha256"] = nameof(Native.HDRSdrExportConfig.SourceSha256),
+            }),
+        ["sony2fuji_hdr_sdr_export_config_v2"] = new(
+            typeof(Native.HDRSdrExportConfigV2),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["base"] = nameof(Native.HDRSdrExportConfigV2.Base),
+                ["metadata_policy"] = nameof(Native.HDRSdrExportConfigV2.MetadataPolicy),
             }),
         ["sony2fuji_hdr_stream_source_v1"] = new(
             typeof(Native.HDRStreamSource),

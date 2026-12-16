@@ -280,6 +280,8 @@ private struct IOSCollectionExportView: View {
     @State private var outputSharpening = OutputSharpening.off
     @State private var tiffCompression = TiffCompression.deflate
     @State private var exportColorSpace = ExportColorSpace.sRGB
+    @State private var includeLocation = false
+    @State private var includeSerialNumbers = false
     @State private var sizeValid = true
     @State private var skipped = Set<String>()
     private var review: IOSCollectionExportReview? { model.collectionExportReview }
@@ -328,6 +330,18 @@ private struct IOSCollectionExportView: View {
                             .accessibilityIdentifier("collection.export.colorSpace")
                     }
                 }
+                if format != .renderedDNG {
+                    Section {
+                        Toggle(L10n.text("包含位置信息 (GPS)"), isOn: $includeLocation)
+                            .accessibilityIdentifier("collection.export.includeLocation")
+                        Toggle(L10n.text("包含相机与镜头序列号"), isOn: $includeSerialNumbers)
+                            .accessibilityIdentifier("collection.export.includeSerialNumbers")
+                    } header: {
+                        Text(L10n.text("元数据隐私"))
+                    } footer: {
+                        Text(L10n.text("默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。"))
+                    }
+                }
                 Section {
                     ForEach(collection.selection.targets(), id: \.self) { id in
                         if let photo = collection.photos[id] { target(photo) }
@@ -360,6 +374,8 @@ private struct IOSCollectionExportView: View {
                 .onChange(of: outputSharpening) { _, _ in invalidate() }
                 .onChange(of: tiffCompression) { _, _ in invalidate() }
                 .onChange(of: exportColorSpace) { _, _ in invalidate() }
+                .onChange(of: includeLocation) { _, _ in invalidate() }
+                .onChange(of: includeSerialNumbers) { _, _ in invalidate() }
                 .onChange(of: skipped) { _, _ in invalidate() }
                 .onChange(of: collection.selection.selected) { _, _ in invalidate() }
                 .onChange(of: model.sourceRevision) { _, _ in invalidate() }
@@ -408,6 +424,8 @@ private struct IOSCollectionExportView: View {
                                     outputSharpening: format == .renderedDNG ? .off : outputSharpening,
                                     tiffCompression: format == .tiff ? tiffCompression : .deflate,
                                     exportColorSpace: format.supportsExportColorSpace ? exportColorSpace : .sRGB,
+                                    includeLocation: format != .renderedDNG && includeLocation,
+                                    includeSerialNumbers: format != .renderedDNG && includeSerialNumbers,
                                     completed: created)
     }
 }

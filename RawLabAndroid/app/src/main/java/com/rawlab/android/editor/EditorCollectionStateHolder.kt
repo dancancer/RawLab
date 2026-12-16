@@ -231,8 +231,10 @@ internal class EditorCollectionStateHolder(
         outputSharpening: com.rawlab.android.format.OutputSharpening = com.rawlab.android.format.OutputSharpening.OFF,
         tiffCompression: TiffCompression = TiffCompression.DEFLATE,
         exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false,
     ) = collections.prepare(skipping, format, longEdge, destination, completed,
-        outputSharpening, tiffCompression, exportColorSpace)
+        outputSharpening, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers)
 
     fun freezeExport(review: CollectionExportReview, completed: (Boolean) -> Unit) {
         freezeAndAttachExport(review, false, { true }) { _, attached -> completed(attached) }
@@ -251,6 +253,8 @@ internal class EditorCollectionStateHolder(
         outputSharpening: com.rawlab.android.format.OutputSharpening = com.rawlab.android.format.OutputSharpening.OFF,
         tiffCompression: TiffCompression = TiffCompression.DEFLATE,
         exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false,
         completed: (Boolean) -> Unit = {},
     ) {
         if (mutableExport.value.preparing || mutableExport.value.freezing || state.value.busy) return
@@ -283,7 +287,7 @@ internal class EditorCollectionStateHolder(
                     if (job != null) completed(true)
                 }
             }
-        }, outputSharpening, tiffCompression, exportColorSpace)
+        }, outputSharpening, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers)
     }
 
     private fun freezeAndAttachExport(

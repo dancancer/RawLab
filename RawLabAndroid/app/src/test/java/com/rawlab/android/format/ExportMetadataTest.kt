@@ -1,10 +1,73 @@
 package com.rawlab.android.format
 
+import androidx.exifinterface.media.ExifInterface
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.Locale
 
 class ExportMetadataTest {
+    private class InMemorySharedPreferences : android.content.SharedPreferences {
+        private val data = linkedMapOf<String, Any?>()
+        override fun getAll(): MutableMap<String, *> = data.toMutableMap()
+        override fun getString(key: String?, defValue: String?): String? = data[key] as? String ?: defValue
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+        override fun getInt(key: String?, defValue: Int): Int = data[key] as? Int ?: defValue
+        override fun getLong(key: String?, defValue: Long): Long = data[key] as? Long ?: defValue
+        override fun getFloat(key: String?, defValue: Float): Float = data[key] as? Float ?: defValue
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean = data[key] as? Boolean ?: defValue
+        override fun contains(key: String?): Boolean = data.containsKey(key)
+        override fun edit(): android.content.SharedPreferences.Editor = object : android.content.SharedPreferences.Editor {
+            private val pending = linkedMapOf<String, Any?>()
+            private var cleared = false
+            override fun putString(key: String?, value: String?) = apply { if (key != null) pending[key] = value }
+            override fun putStringSet(key: String?, values: MutableSet<String>?) = apply { if (key != null) pending[key] = values }
+            override fun putInt(key: String?, value: Int) = apply { if (key != null) pending[key] = value }
+            override fun putLong(key: String?, value: Long) = apply { if (key != null) pending[key] = value }
+            override fun putFloat(key: String?, value: Float) = apply { if (key != null) pending[key] = value }
+            override fun putBoolean(key: String?, value: Boolean) = apply { if (key != null) pending[key] = value }
+            override fun remove(key: String?) = apply { if (key != null) pending[key] = null }
+            override fun clear() = apply { cleared = true }
+            override fun commit(): Boolean { apply(); return true }
+            override fun apply() {
+                if (cleared) data.clear()
+                for ((k, v) in pending) {
+                    if (v == null) data.remove(k) else data[k] = v
+                }
+            }
+        }
+        override fun registerOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+        override fun unregisterOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+    }
+
+    @Test fun exportPrivacyDefaultsOffAndPreferenceStorePersists() {
+        val defaultTags = ExportMetadata.tagsForExport()
+        assertTrue(ExifInterface.TAG_MAKE in defaultTags)
+        assertTrue(ExifInterface.TAG_LENS_MODEL in defaultTags)
+        assertFalse(ExifInterface.TAG_GPS_LATITUDE in defaultTags)
+        assertFalse(ExifInterface.TAG_GPS_LONGITUDE in defaultTags)
+        assertFalse(ExifInterface.TAG_BODY_SERIAL_NUMBER in defaultTags)
+        assertFalse(ExifInterface.TAG_LENS_SERIAL_NUMBER in defaultTags)
+        assertFalse(ExifInterface.TAG_CAMERA_OWNER_NAME in defaultTags)
+
+        val gpsOnly = ExportMetadata.tagsForExport(includeLocation = true, includeSerialNumbers = false)
+        assertTrue(ExifInterface.TAG_GPS_LATITUDE in gpsOnly)
+        assertFalse(ExifInterface.TAG_BODY_SERIAL_NUMBER in gpsOnly)
+        assertFalse(ExifInterface.TAG_CAMERA_OWNER_NAME in gpsOnly)
+
+        val serialsOnly = ExportMetadata.tagsForExport(includeLocation = false, includeSerialNumbers = true)
+        assertFalse(ExifInterface.TAG_GPS_LATITUDE in serialsOnly)
+        assertTrue(ExifInterface.TAG_BODY_SERIAL_NUMBER in serialsOnly)
+        assertTrue(ExifInterface.TAG_LENS_SERIAL_NUMBER in serialsOnly)
+        assertTrue(ExifInterface.TAG_CAMERA_OWNER_NAME in serialsOnly)
+
+        val prefs = InMemorySharedPreferences()
+        val store = ExportPrivacyPreferenceStore(prefs)
+        assertEquals(ExportPrivacyPreferences(includeLocation = false, includeSerialNumbers = false), store.read())
+        store.write(ExportPrivacyPreferences(includeLocation = true, includeSerialNumbers = false))
+        assertEquals(ExportPrivacyPreferences(includeLocation = true, includeSerialNumbers = false), store.read())
+        store.write(ExportPrivacyPreferences(includeLocation = false, includeSerialNumbers = true))
+        assertEquals(ExportPrivacyPreferences(includeLocation = false, includeSerialNumbers = true), store.read())
+    }
     @Test fun apertureUsesOneDecimalRegardlessOfLocale() {
         val previous = Locale.getDefault()
         try {

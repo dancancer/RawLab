@@ -57,6 +57,7 @@ import com.rawlab.android.settings.Film
 import com.rawlab.android.settings.canonicalZero
 import com.rawlab.android.ui.ExportColorSpaceControls
 import com.rawlab.android.ui.ExportFormatControls
+import com.rawlab.android.ui.ExportPrivacyControls
 import com.rawlab.android.ui.ExportSizeControls
 import com.rawlab.android.ui.OutputSharpeningControls
 import com.rawlab.android.ui.TiffCompressionControls
@@ -84,6 +85,8 @@ fun BatchExportScreen(
     var outputSharpening by rememberSaveable(state.job.id) { mutableStateOf(state.job.effectiveOutputSharpening) }
     var tiffCompression by rememberSaveable(state.job.id) { mutableStateOf(state.job.effectiveTiffCompression) }
     var exportColorSpace by rememberSaveable(state.job.id) { mutableStateOf(state.job.effectiveExportColorSpace) }
+    var includeLocation by rememberSaveable(state.job.id) { mutableStateOf(state.job.effectiveIncludeLocation) }
+    var includeSerialNumbers by rememberSaveable(state.job.id) { mutableStateOf(state.job.effectiveIncludeSerialNumbers) }
     var destination by rememberSaveable(state.job.id) { mutableStateOf<Uri?>(state.job.destination?.let(Uri::parse)) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { model.addUris(it) }
     val directory = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -120,7 +123,7 @@ fun BatchExportScreen(
                     FrozenBatchContent(state, { effectTarget = it }, model::continueUnfinished, { discard = true })
                 else BatchConfirmContent(state, storage, format, destination,
                     ExportSizeChoice.fromKey(exportSizeKey), exportCustomSize, outputSharpening,
-                    tiffCompression, exportColorSpace,
+                    tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers,
                     onAlbum = { album = true }, onFiles = { files.launch(arrayOf("*/*")) },
                     onDirectory = { directory.launch(null) }, onAlbumOutput = { destination = null; model.setDestination(null) },
                     onFormat = { next ->
@@ -131,6 +134,8 @@ fun BatchExportScreen(
                     onOutputSharpening = { outputSharpening = it },
                     onTiffCompression = { tiffCompression = it },
                     onExportColorSpace = { exportColorSpace = it },
+                    onIncludeLocation = { includeLocation = it },
+                    onIncludeSerialNumbers = { includeSerialNumbers = it },
                     onRemove = model::remove, onInspect = { effectTarget = it },
                     onStart = {
                         model.start(
@@ -144,6 +149,8 @@ fun BatchExportScreen(
                             } else {
                                 ExportColorSpace.SRGB
                             },
+                            format != ExportFormat.DNG && includeLocation,
+                            format != ExportFormat.DNG && includeSerialNumbers,
                         )
                     })
                 BatchPhase.PREPARING, BatchPhase.RUNNING -> BatchProgressContent(state, model::cancel)
@@ -188,6 +195,8 @@ private fun BatchConfirmContent(
     outputSharpening: OutputSharpening,
     tiffCompression: TiffCompression,
     exportColorSpace: ExportColorSpace,
+    includeLocation: Boolean,
+    includeSerialNumbers: Boolean,
     onAlbum: () -> Unit,
     onFiles: () -> Unit,
     onDirectory: () -> Unit,
@@ -198,6 +207,8 @@ private fun BatchConfirmContent(
     onOutputSharpening: (OutputSharpening) -> Unit,
     onTiffCompression: (TiffCompression) -> Unit,
     onExportColorSpace: (ExportColorSpace) -> Unit,
+    onIncludeLocation: (Boolean) -> Unit,
+    onIncludeSerialNumbers: (Boolean) -> Unit,
     onRemove: (String) -> Unit,
     onInspect: (BatchRow) -> Unit,
     onStart: () -> Unit,
@@ -293,6 +304,15 @@ private fun BatchConfirmContent(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     hdrEditing = state.job.source.settings.isHDREditing,
                     format = format,
+                )
+            }
+            if (format != ExportFormat.DNG) {
+                ExportPrivacyControls(
+                    includeLocation = includeLocation,
+                    includeSerialNumbers = includeSerialNumbers,
+                    onIncludeLocationChange = onIncludeLocation,
+                    onIncludeSerialNumbersChange = onIncludeSerialNumbers,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 )
             }
             Text(destination?.lastPathSegment ?: if (format.allowsGallery) AppStrings.text(R.string.message_photo_gallery)

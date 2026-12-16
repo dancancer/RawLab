@@ -134,6 +134,59 @@ internal fun ExportColorSpaceControls(
 }
 
 @Composable
+internal fun ExportPrivacyControls(
+    includeLocation: Boolean,
+    includeSerialNumbers: Boolean,
+    onIncludeLocationChange: (Boolean) -> Unit,
+    onIncludeSerialNumbersChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.export_metadata_privacy), style = MaterialTheme.typography.titleSmall)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                stringResource(R.string.export_include_location),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
+            )
+            Switch(
+                checked = includeLocation,
+                onCheckedChange = onIncludeLocationChange,
+                enabled = enabled,
+                modifier = Modifier.testTag("export-include-location"),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                stringResource(R.string.export_include_serial_numbers),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
+            )
+            Switch(
+                checked = includeSerialNumbers,
+                onCheckedChange = onIncludeSerialNumbersChange,
+                enabled = enabled,
+                modifier = Modifier.testTag("export-include-serial-numbers"),
+            )
+        }
+        Text(
+            stringResource(R.string.export_privacy_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
 internal fun tiffCompressionLabel(compression: TiffCompression): String = when (compression) {
     TiffCompression.DEFLATE -> stringResource(R.string.tiff_compression_deflate)
     TiffCompression.LZW -> stringResource(R.string.tiff_compression_lzw)

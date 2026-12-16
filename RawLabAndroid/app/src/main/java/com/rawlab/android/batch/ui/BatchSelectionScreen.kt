@@ -34,6 +34,7 @@ import com.rawlab.android.editor.ui.AdjustmentTransferSheet
 import com.rawlab.android.format.*
 import com.rawlab.android.ui.ExportColorSpaceControls
 import com.rawlab.android.ui.ExportFormatControls
+import com.rawlab.android.ui.ExportPrivacyControls
 import com.rawlab.android.ui.ExportSizeControls
 import com.rawlab.android.ui.OutputSharpeningControls
 import com.rawlab.android.ui.TiffCompressionControls
@@ -173,6 +174,8 @@ private fun CollectionExportSheet(model: EditorViewModel, onClose: () -> Unit) {
     var outputSharpening by rememberSaveable { mutableStateOf(OutputSharpening.OFF) }
     var tiffCompression by rememberSaveable { mutableStateOf(TiffCompression.DEFLATE) }
     var exportColorSpace by rememberSaveable { mutableStateOf(ExportColorSpace.SRGB) }
+    var includeLocation by rememberSaveable { mutableStateOf(false) }
+    var includeSerialNumbers by rememberSaveable { mutableStateOf(false) }
     // 目录选择时已取得持久授权，进程重建后仍可写入，故与其他导出选项一起恢复。
     var destination by rememberSaveable { mutableStateOf<Uri?>(null) }
     val review = flow.review
@@ -193,7 +196,7 @@ private fun CollectionExportSheet(model: EditorViewModel, onClose: () -> Unit) {
             destination = uri
         }
     }
-    LaunchedEffect(collection.selected, editor.adjustmentRevision, editor.photo?.identity, format, size, custom, outputSharpening, tiffCompression, exportColorSpace, destination, skipped) {
+    LaunchedEffect(collection.selected, editor.adjustmentRevision, editor.photo?.identity, format, size, custom, outputSharpening, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers, destination, skipped) {
         model.cancelCollectionExport()
     }
     DisposableEffect(model) { onDispose { model.cancelCollectionExport() } }
@@ -222,6 +225,14 @@ private fun CollectionExportSheet(model: EditorViewModel, onClose: () -> Unit) {
                             { exportColorSpace = it },
                             hdrEditing = supportsHDR,
                             format = format,
+                        )
+                    }
+                    if (format != ExportFormat.DNG) {
+                        ExportPrivacyControls(
+                            includeLocation = includeLocation,
+                            includeSerialNumbers = includeSerialNumbers,
+                            onIncludeLocationChange = { includeLocation = it },
+                            onIncludeSerialNumbersChange = { includeSerialNumbers = it },
                         )
                     }
                     TextButton(onClick = { directory.launch(destination) }) { Text(destination?.toString() ?: stringResource(R.string.collection_output_directory)) }
@@ -271,6 +282,8 @@ private fun CollectionExportSheet(model: EditorViewModel, onClose: () -> Unit) {
                     if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening,
                     if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE,
                     if (!supportsHDR && format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB,
+                    format != ExportFormat.DNG && includeLocation,
+                    format != ExportFormat.DNG && includeSerialNumbers,
                 ) { if (it) onClose() }
             },
                 enabled = !busy && valid && count > 0, modifier = Modifier.fillMaxWidth().testTag("collection-export-start")) {

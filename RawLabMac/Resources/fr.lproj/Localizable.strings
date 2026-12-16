@@ -253,6 +253,7 @@
 "像素" = "Pixels";
 "允许使用统计" = "Autoriser l’analyse d’utilisation";
 "元数据匹配" = "Correspondance des métadonnées";
+"元数据隐私" = "Confidentialité des métadonnées";
 "先处理每张照片的未保存调整，再检查最终设置。跳过只影响本次导出。" = "Traitez les réglages non enregistrés de chaque photo, puis vérifiez les réglages finaux. Ignorer ne concerne que cet export.";
 "先开启畸变、横向色差或暗角校正" = "Activez d’abord la distorsion, l’aberration chromatique latérale ou le vignettage";
 "先比较候选效果，再选择导入。候选包含推测，不能证明已还原作者效果。" = "Comparez les résultats proposés avant l’importation. Ils reposent sur des hypothèses et ne prouvent pas que le rendu de l’auteur a été reproduit.";
@@ -313,7 +314,9 @@
 "加入选片集合" = "Ajouter à la sélection";
 "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感" = "Soleil californien mêlé à un film japonais, or urbain diffus et lueur chaude transparente";
 "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。" = "Contient une balance des blancs réservée aux fichiers RAW (Température/Teinte), inapplicable aux images matricielles telles que JPEG, PNG ou TIFF.";
+"包含位置信息 (GPS)" = "Inclure la localisation (GPS)";
 "包含几何或镜头调整。" = "Les réglages de géométrie ou d’objectif sont inclus.";
+"包含相机与镜头序列号" = "Inclure les numéros de série (boîtier et objectif)";
 "化学边缘锐度 (Acutance)" = "Acutance chimique";
 "匹配内嵌预览" = "Adapter à l'aperçu intégré";
 "匹配照片" = "Correspond à la photo";
@@ -1555,4 +1558,5 @@
 "默认值：%@；范围：%@ 至 %@；步进：%@。" = "Valeur par défaut : %@ ; plage : de %@ à %@ ; pas : %@.";
 "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。" = "Désactivé par défaut. Activez cette option pour reproduire un problème, puis enregistrez l’archive sur l’appareil ou envoyez-la.";
 "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。" = "Entièrement hors ligne par défaut. Les futures suggestions en langage naturel et clés API personnalisées seront configurées ici sans téléverser les photos originales.";
+"默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。" = "La localisation (GPS), les numéros de série du boîtier/de l’objectif et le nom du propriétaire sont supprimés par défaut.";
 "默认降噪设置" = "Réglages de réduction du bruit par défaut";

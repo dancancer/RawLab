@@ -289,26 +289,33 @@ internal object NativeHDRBridge {
 
     fun sdrBitmap(pair: NativeHDRImage, bitmap: Bitmap) = nativeSdrBitmap(pair.handle, bitmap)
     fun release(pair: Long) = nativeRelease(pair)
+    private fun privacyFlags(includeLocation: Boolean, includeSerialNumbers: Boolean): Int =
+        (if (includeLocation) 1 else 0) or (if (includeSerialNumbers) 2 else 0)
+
     fun exportJpeg(pair: NativeHDRImage, source: File?, output: File, baseColor: Int = 2,
-        session: Long = 0L, cancellationGeneration: Long = -1L, progress: HDRProgressListener? = null) =
+        session: Long = 0L, cancellationGeneration: Long = -1L, progress: HDRProgressListener? = null,
+        includeLocation: Boolean = false, includeSerialNumbers: Boolean = false) =
         nativeExportJpeg(pair.handle, session, source?.absolutePath, output.absolutePath, baseColor,
-            cancellationGeneration, progress)
+            cancellationGeneration, progress, privacyFlags(includeLocation, includeSerialNumbers))
 
     fun exportSdr(pair: NativeHDRImage, source: File?, output: File, format: Int,
-        session: Long = 0L, cancellationGeneration: Long = -1L, progress: HDRProgressListener? = null) =
+        session: Long = 0L, cancellationGeneration: Long = -1L, progress: HDRProgressListener? = null,
+        includeLocation: Boolean = false, includeSerialNumbers: Boolean = false) =
         nativeExportSdr(pair.handle, session, source?.absolutePath, output.absolutePath, format,
-            cancellationGeneration, progress)
+            cancellationGeneration, progress, privacyFlags(includeLocation, includeSerialNumbers))
 
     fun exportProRAW(processor: Long, file: File, info: HDRSourceInfo, settings: HDRSettings,
         output: File, keepHDR: Boolean, edge: Int, cancellationGeneration: Long, lookDirectory: File?,
-        progress: HDRProgressListener? = null, outputSharpening: OutputSharpening = OutputSharpening.OFF) {
+        progress: HDRProgressListener? = null, outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        includeLocation: Boolean = false, includeSerialNumbers: Boolean = false) {
         require(info.isProRAW && edge in 0..65535 && settings.cameraSettings.isDefault)
         info.cameraStamp?.let { require(it == HDRSourceInfo.CameraStamp(file.length(), file.lastModified())) { "HDR source changed" } }
         HDRSourceCache.clear()
         val json = settings.toHdrSessionStateJson(lookDirectory = lookDirectory, outputSharpening = outputSharpening)
         // 全零 source_sha256：导出内部在 validateStreamSource 单次读取时自采冻结摘要，避免前置全盘扫读。
         nativeExportProRAW(processor, file.absolutePath, json, edge, keepHDR, ByteArray(32),
-            requireNotNull(output.parentFile).absolutePath, output.absolutePath, cancellationGeneration, progress)
+            requireNotNull(output.parentFile).absolutePath, output.absolutePath, cancellationGeneration, progress,
+            privacyFlags(includeLocation, includeSerialNumbers))
     }
 
     @JvmStatic
@@ -330,7 +337,7 @@ internal object NativeHDRBridge {
     @JvmStatic
     private external fun nativeExportProRAW(session: Long, path: String, editStateJson: String, edge: Int,
         keepHDR: Boolean, fingerprint: ByteArray, temporaryRoot: String, output: String,
-        cancellationGeneration: Long, progress: HDRProgressListener?)
+        cancellationGeneration: Long, progress: HDRProgressListener?, metadataPrivacyFlags: Int)
     @JvmStatic
     private external fun nativeRender(session: Long, source: Long, editStateJson: String, edge: Int,
         cancellationGeneration: Long, progress: HDRProgressListener?): Long
@@ -413,10 +420,10 @@ internal object NativeHDRBridge {
     private external fun nativeRelease(pair: Long)
     @JvmStatic
     private external fun nativeExportJpeg(pair: Long, session: Long, source: String?, output: String, baseColor: Int,
-        cancellationGeneration: Long, progress: HDRProgressListener?)
+        cancellationGeneration: Long, progress: HDRProgressListener?, metadataPrivacyFlags: Int)
     @JvmStatic
     private external fun nativeExportSdr(pair: Long, session: Long, source: String?, output: String, format: Int,
-        cancellationGeneration: Long, progress: HDRProgressListener?)
+        cancellationGeneration: Long, progress: HDRProgressListener?, metadataPrivacyFlags: Int)
 }
 
 internal class NativeHDRImage internal constructor(

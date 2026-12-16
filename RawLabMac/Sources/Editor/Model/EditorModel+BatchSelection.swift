@@ -142,7 +142,9 @@ extension EditorModel {
                                              directory: URL, adaptiveJPEG: Bool = false,
                                              outputSharpening: OutputSharpening = .off,
                                              tiffCompression: TiffCompression = .deflate,
-                                             exportColorSpace: ExportColorSpace = .sRGB) throws -> MacCollectionExportPreparation {
+                                             exportColorSpace: ExportColorSpace = .sRGB,
+                                             includeLocation: Bool = false,
+                                             includeSerialNumbers: Bool = false) throws -> MacCollectionExportPreparation {
         _ = editStore?.flushPendingCommits()
         let session = try requireAdjustmentSession()
         let selection = batchSelection.targets()
@@ -151,6 +153,7 @@ extension EditorModel {
             activeRevision: editRevision, activeAIBusy: aiState.isRunning, store: editStore!, films: films,
             skipped: skipping, format: format, longEdge: longEdge, outputSharpening: outputSharpening,
             tiffCompression: tiffCompression, exportColorSpace: exportColorSpace,
+            includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
             directory: directory, adaptiveJPEG: adaptiveJPEG,
             probeHDRSource: probeHDRSource, editGeneration: session.editGeneration(for:))
     }
@@ -159,10 +162,13 @@ extension EditorModel {
                                  directory: URL, adaptiveJPEG: Bool = false,
                                  outputSharpening: OutputSharpening = .off,
                                  tiffCompression: TiffCompression = .deflate,
-                                 exportColorSpace: ExportColorSpace = .sRGB) throws -> MacCollectionExportReview {
+                                 exportColorSpace: ExportColorSpace = .sRGB,
+                                 includeLocation: Bool = false,
+                                 includeSerialNumbers: Bool = false) throws -> MacCollectionExportReview {
         try collectionExportPreparation(skipping: skipping, format: format, longEdge: longEdge, directory: directory,
                                         adaptiveJPEG: adaptiveJPEG, outputSharpening: outputSharpening,
-                                        tiffCompression: tiffCompression, exportColorSpace: exportColorSpace).prepare()
+                                        tiffCompression: tiffCompression, exportColorSpace: exportColorSpace,
+                                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers).prepare()
     }
 
     func cancelCollectionExportPreparation() {
@@ -174,6 +180,8 @@ extension EditorModel {
                                outputSharpening: OutputSharpening = .off,
                                tiffCompression: TiffCompression = .deflate,
                                exportColorSpace: ExportColorSpace = .sRGB,
+                               includeLocation: Bool = false,
+                               includeSerialNumbers: Bool = false,
                                observeFreezeStage: ((String, Bool) -> Void)? = nil,
                                completed: @escaping (UUID) -> Void = { _ in }) {
         guard !collectionExportPreparing, !exporting else { return }
@@ -182,7 +190,8 @@ extension EditorModel {
             _ = editStore?.flushPendingCommits()
             let input = try collectionExportPreparation(skipping: skipping, format: format, longEdge: longEdge, directory: directory,
                                                        adaptiveJPEG: adaptiveJPEG, outputSharpening: outputSharpening,
-                                                       tiffCompression: tiffCompression, exportColorSpace: exportColorSpace)
+                                                       tiffCompression: tiffCompression, exportColorSpace: exportColorSpace,
+                                                       includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
             let generation = collectionExportGeneration, source = sourceRevision, revision = editRevision
             let prepare = prepareCollectionExportOperation
             let session = try requireAdjustmentSession(), journal = batchJournal

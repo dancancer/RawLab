@@ -835,6 +835,129 @@ int main(int argc, const char* argv[]) {
                     info=init<sony2fuji_hdr_source_info_v1>();
                     require(sony2fuji_hdr_probe(damaged.fileSystemRepresentation,&info,&d)!=SONY2FUJI_STATUS_OK &&
                         d.reason!=SONY2FUJI_HDR_REASON_NOT_HDR,"damaged HDR was classified as ordinary SDR");
+                    // Privacy checks via Apple HDRImage export: default strips GPS + serial/owner, opt-in retains them.
+                    {
+                        NSURL* privSrc=[directory URLByAppendingPathComponent:@"apple-priv-src.jpg"];
+                        std::vector<uint8_t> privTiff(280, 0);
+                        privTiff[0] = privTiff[1] = 'M';
+                        auto pBE16 = [&](size_t at, uint16_t v) { privTiff[at] = uint8_t(v >> 8); privTiff[at + 1] = uint8_t(v); };
+                        auto pBE32 = [&](size_t at, uint32_t v) {
+                            privTiff[at] = uint8_t(v >> 24); privTiff[at + 1] = uint8_t(v >> 16);
+                            privTiff[at + 2] = uint8_t(v >> 8); privTiff[at + 3] = uint8_t(v);
+                        };
+                        pBE16(2, 42); pBE32(4, 8);
+                        pBE16(8, 3);
+                        pBE16(10, 0x010f); pBE16(12, 2); pBE32(14, 5); pBE32(18, 190);
+                        pBE16(22, 0x8769); pBE16(24, 4); pBE32(26, 1); pBE32(30, 60);
+                        pBE16(34, 0x8825); pBE16(36, 4); pBE32(38, 1); pBE32(42, 130);
+                        pBE32(46, 0);
+                        pBE16(60, 3);
+                        pBE16(62, 0xa430); pBE16(64, 2); pBE32(66, 12); pBE32(70, 196);
+                        pBE16(74, 0xa431); pBE16(76, 2); pBE32(78, 14); pBE32(82, 208);
+                        pBE16(86, 0xa435); pBE16(88, 2); pBE32(90, 14); pBE32(94, 224);
+                        pBE32(98, 0);
+                        pBE16(130, 2);
+                        pBE16(132, 0x0001); pBE16(134, 2); pBE32(136, 2); privTiff[140] = 'N'; privTiff[141] = 0;
+                        pBE16(144, 0x0002); pBE16(146, 5); pBE32(148, 3); pBE32(152, 240);
+                        pBE32(156, 0);
+                        std::memcpy(privTiff.data() + 190, "Sony", 5);
+                        std::memcpy(privTiff.data() + 196, "APPLE-OWNER", 12);
+                        std::memcpy(privTiff.data() + 208, "APPLE-BODY-SN", 14);
+                        std::memcpy(privTiff.data() + 224, "APPLE-LENS-SN", 14);
+                        pBE32(240, 31); pBE32(244, 1);
+                        pBE32(248, 0);  pBE32(252, 1);
+                        pBE32(256, 0);  pBE32(260, 1);
+                        sony2fuji::HDRImagePair privCpp;
+                        privCpp.hdr = sony2fuji::ImageData(64, 32);
+                        privCpp.sdr = sony2fuji::ImageData(64, 32);
+                        privCpp.nativeWidth = 64;
+                        privCpp.nativeHeight = 32;
+                        privCpp.sourceHeadroom = 4.0f;
+                        for (int y = 0; y < 32; ++y) {
+                            for (int x = 0; x < 64; ++x) {
+                                privCpp.sdr.at(x, y) = {0.18f, 0.5f, 0.8f};
+                                privCpp.hdr.at(x, y) = {0.72f, 2.0f, 3.2f};
+                            }
+                        }
+                        const auto fullWithExif = sony2fuji::hdr::encodeJPEG(
+                            privCpp, 95, SONY2FUJI_HDR_COLOR_SRGB,
+                            [&](const std::vector<uint8_t>& baseNoExif) {
+                                require(baseNoExif.size() > 2 && baseNoExif[0] == 0xFF && baseNoExif[1] == 0xD8,
+                                    "unexpected JPEG base header");
+                                std::vector<uint8_t> baseWithExif;
+                                const size_t app1Len = privTiff.size() + 8;
+                                baseWithExif.reserve(baseNoExif.size() + 4 + app1Len);
+                                baseWithExif.push_back(0xFF); baseWithExif.push_back(0xD8);
+                                baseWithExif.push_back(0xFF); baseWithExif.push_back(0xE1);
+                                baseWithExif.push_back(uint8_t(app1Len >> 8)); baseWithExif.push_back(uint8_t(app1Len & 0xFF));
+                                baseWithExif.insert(baseWithExif.end(), {'E', 'x', 'i', 'f', 0, 0});
+                                baseWithExif.insert(baseWithExif.end(), privTiff.begin(), privTiff.end());
+                                baseWithExif.insert(baseWithExif.end(), baseNoExif.begin() + 2, baseNoExif.end());
+                                return baseWithExif;
+                            });
+                        NSData* privData = [NSData dataWithBytes:fullWithExif.data() length:fullWithExif.size()];
+                        require([privData writeToURL:privSrc atomically:YES], "cannot author Apple JPEG privacy fixture");
+
+                        auto privInfo=init<sony2fuji_hdr_source_info_v1>();
+                        require(sony2fuji_hdr_probe(privSrc.fileSystemRepresentation,&privInfo,&d)==SONY2FUJI_STATUS_OK,
+                            "Apple privacy fixture probe failed");
+                        auto privPair=init<sony2fuji_hdr_image_pair_v1>();
+                        options.intent=SONY2FUJI_INTENT_FINAL; options.long_edge=0;
+                        require(sony2fuji_hdr_decode(privSrc.fileSystemRepresentation,&options,&privPair,&d)==SONY2FUJI_STATUS_OK,
+                            "Apple privacy fixture decode failed");
+                        for (bool incLoc : {false, true}) {
+                            for (bool incSer : {false, true}) {
+                                uint32_t pol = SONY2FUJI_HDR_METADATA_ISO_XMP;
+                                if (incLoc) pol |= SONY2FUJI_HDR_METADATA_INCLUDE_LOCATION;
+                                if (incSer) pol |= SONY2FUJI_HDR_METADATA_INCLUDE_SERIAL_NUMBERS;
+                                auto privCfg=init<sony2fuji_hdr_export_config_v1>();
+                                privCfg.jpeg_quality=95; privCfg.base_color=SONY2FUJI_HDR_COLOR_SRGB;
+                                privCfg.metadata_policy=pol;
+                                privCfg.metadata_source_path=privSrc.fileSystemRepresentation;
+                                std::copy_n(privInfo.source_sha256,32,privCfg.source_sha256);
+                                NSURL* hdrOut=[directory URLByAppendingPathComponent:
+                                    [NSString stringWithFormat:@"apple-priv-hdr-%d-%d.jpg", int(incLoc), int(incSer)]];
+                                require(sony2fuji_hdr_export_jpeg(&privPair,&privCfg,hdrOut.fileSystemRepresentation,&d)==SONY2FUJI_STATUS_OK,
+                                    "Apple HDR JPEG privacy export failed");
+                                CGImageSourceRef outSrc = CGImageSourceCreateWithURL((__bridge CFURLRef)hdrOut, nil);
+                                NSDictionary* outProps = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(outSrc, 0, nil));
+                                CFRelease(outSrc);
+                                NSDictionary* outGps = outProps[(__bridge NSString*)kCGImagePropertyGPSDictionary];
+                                NSDictionary* outExif = outProps[(__bridge NSString*)kCGImagePropertyExifDictionary];
+                                require((outGps != nil) == incLoc, "Apple HDR JPEG GPS privacy mismatch");
+                                bool hasSer = [outExif[(__bridge NSString*)kCGImagePropertyExifBodySerialNumber] isEqual:@"APPLE-BODY-SN"] &&
+                                              [outExif[(__bridge NSString*)kCGImagePropertyExifLensSerialNumber] isEqual:@"APPLE-LENS-SN"] &&
+                                              [outExif[(__bridge NSString*)kCGImagePropertyExifCameraOwnerName] isEqual:@"APPLE-OWNER"];
+                                require(hasSer == incSer, "Apple HDR JPEG serial/owner privacy mismatch");
+
+                                sony2fuji_hdr_sdr_export_config_v2 sdrV2{};
+                                sdrV2.base.version = SONY2FUJI_HDR_VERSION;
+                                sdrV2.base.struct_size = sizeof(sdrV2);
+                                sdrV2.base.output_format = SONY2FUJI_OUTPUT_JPEG;
+                                sdrV2.base.quality = 95;
+                                sdrV2.base.metadata_source_path = privSrc.fileSystemRepresentation;
+                                std::copy_n(privInfo.source_sha256, 32, sdrV2.base.source_sha256);
+                                sdrV2.metadata_policy =
+                                    (incLoc ? SONY2FUJI_HDR_METADATA_INCLUDE_LOCATION : 0u) |
+                                    (incSer ? SONY2FUJI_HDR_METADATA_INCLUDE_SERIAL_NUMBERS : 0u);
+                                NSURL* sdrOut=[directory URLByAppendingPathComponent:
+                                    [NSString stringWithFormat:@"apple-priv-sdr-%d-%d.jpg", int(incLoc), int(incSer)]];
+                                require(sony2fuji_hdr_export_sdr(&privPair,&sdrV2.base,sdrOut.fileSystemRepresentation,&d)==SONY2FUJI_STATUS_OK,
+                                    "Apple HDR SDR v2 privacy export failed");
+                                CGImageSourceRef sdrSrc = CGImageSourceCreateWithURL((__bridge CFURLRef)sdrOut, nil);
+                                NSDictionary* sdrProps = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(sdrSrc, 0, nil));
+                                CFRelease(sdrSrc);
+                                NSDictionary* sdrGps = sdrProps[(__bridge NSString*)kCGImagePropertyGPSDictionary];
+                                NSDictionary* sdrExif = sdrProps[(__bridge NSString*)kCGImagePropertyExifDictionary];
+                                require((sdrGps != nil) == incLoc, "Apple HDR SDR v2 GPS privacy mismatch");
+                                bool hasSdrSer = [sdrExif[(__bridge NSString*)kCGImagePropertyExifBodySerialNumber] isEqual:@"APPLE-BODY-SN"] &&
+                                                 [sdrExif[(__bridge NSString*)kCGImagePropertyExifLensSerialNumber] isEqual:@"APPLE-LENS-SN"] &&
+                                                 [sdrExif[(__bridge NSString*)kCGImagePropertyExifCameraOwnerName] isEqual:@"APPLE-OWNER"];
+                                require(hasSdrSer == incSer, "Apple HDR SDR v2 serial/owner privacy mismatch");
+                            }
+                        }
+                        sony2fuji_hdr_release_pair(&privPair);
+                    }
                     sony2fuji_hdr_release_pair(&pair);
                 }
                 [NSFileManager.defaultManager removeItemAtURL:directory error:nil];

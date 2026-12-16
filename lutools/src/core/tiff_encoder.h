@@ -47,6 +47,8 @@ struct TiffWriteOptions {
     ExportColorSpace colorSpace = ExportColorSpace::sRGB;
     std::filesystem::path metadataSourcePath;
     std::optional<TiffCaptureMetadata> metadata;
+    bool includeLocation = false;
+    bool includeSerialNumbers = false;
     AtomicOutputOptions atomicOptions{};
     std::function<bool()> cancelRequested;
     std::optional<uint64_t> androidAvailableMemoryBytesOverride;

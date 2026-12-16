@@ -15,7 +15,9 @@ public enum ExportMetadata {
     public static func properties(from url: URL, width: Int, height: Int,
                                   orientation: CGImagePropertyOrientation,
                                   fallbackSourceProperties: [CFString: Any]? = nil,
-                                  exportColorSpace: ExportColorSpace = .sRGB) throws -> [CFString: Any] {
+                                  exportColorSpace: ExportColorSpace = .sRGB,
+                                  includeLocation: Bool = false,
+                                  includeSerialNumbers: Bool = false) throws -> [CFString: Any] {
         let source = CGImageSourceCreateWithURL(url as CFURL, nil)
         let sourceProperties = source.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
         guard let original = sourceProperties ?? fallbackSourceProperties else {
@@ -27,6 +29,13 @@ public enum ExportMetadata {
                     kCGImagePropertyExifComponentsConfiguration, kCGImagePropertyExifCompressedBitsPerPixel,
                     kCGImagePropertyExifSubjectArea, kCGImagePropertyExifSubjectLocation] {
             exif.removeValue(forKey: key)
+        }
+        if !includeSerialNumbers {
+            for key in [kCGImagePropertyExifBodySerialNumber,
+                        kCGImagePropertyExifLensSerialNumber,
+                        kCGImagePropertyExifCameraOwnerName] {
+                exif.removeValue(forKey: key)
+            }
         }
         exif[kCGImagePropertyExifPixelXDimension] = width
         exif[kCGImagePropertyExifPixelYDimension] = height
@@ -50,8 +59,19 @@ public enum ExportMetadata {
             kCGImagePropertyTIFFDictionary: tiff,
             kCGImagePropertyOrientation: orientation.rawValue
         ]
-        result[kCGImagePropertyGPSDictionary] = original[kCGImagePropertyGPSDictionary]
-        result[kCGImagePropertyExifAuxDictionary] = original[kCGImagePropertyExifAuxDictionary]
+        if includeLocation {
+            result[kCGImagePropertyGPSDictionary] = original[kCGImagePropertyGPSDictionary]
+        }
+        if var filteredAux = original[kCGImagePropertyExifAuxDictionary] as? [CFString: Any] {
+            if !includeSerialNumbers {
+                filteredAux.removeValue(forKey: kCGImagePropertyExifAuxSerialNumber)
+                filteredAux.removeValue(forKey: kCGImagePropertyExifAuxOwnerName)
+                filteredAux.removeValue(forKey: "LensSerialNumber" as CFString)
+            }
+            if !filteredAux.isEmpty {
+                result[kCGImagePropertyExifAuxDictionary] = filteredAux
+            }
+        }
         return result
     }
 
@@ -103,14 +123,18 @@ public enum ExportMetadata {
 
     public static func jpegData(image: CGImage, sourceURL: URL, orientation: CGImagePropertyOrientation,
                                 quality: CGFloat, fallbackSourceProperties: [CFString: Any]? = nil,
-                                exportColorSpace: ExportColorSpace = .sRGB) throws -> Data {
+                                exportColorSpace: ExportColorSpace = .sRGB,
+                                includeLocation: Bool = false,
+                                includeSerialNumbers: Bool = false) throws -> Data {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else {
             throw Failure.invalidDestination
         }
         var values = try properties(from: sourceURL, width: image.width, height: image.height, orientation: orientation,
                                     fallbackSourceProperties: fallbackSourceProperties,
-                                    exportColorSpace: exportColorSpace)
+                                    exportColorSpace: exportColorSpace,
+                                    includeLocation: includeLocation,
+                                    includeSerialNumbers: includeSerialNumbers)
         values[kCGImageDestinationLossyCompressionQuality] = quality
         CGImageDestinationAddImage(destination, image, values as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw Failure.cannotWriteMetadata }
@@ -123,7 +147,9 @@ public enum ExportMetadata {
 
     public static func preserve(from original: URL, in rendered: URL,
                                 fallbackSourceProperties: [CFString: Any]? = nil,
-                                exportColorSpace: ExportColorSpace = .sRGB) throws {
+                                exportColorSpace: ExportColorSpace = .sRGB,
+                                includeLocation: Bool = false,
+                                includeSerialNumbers: Bool = false) throws {
         guard original.resolvingSymlinksInPath() != rendered.resolvingSymlinksInPath() else {
             throw Failure.sameFile
         }
@@ -142,7 +168,9 @@ public enum ExportMetadata {
         }
         let values = try properties(from: original, width: width, height: height, orientation: .up,
                                     fallbackSourceProperties: fallbackSourceProperties,
-                                    exportColorSpace: exportColorSpace)
+                                    exportColorSpace: exportColorSpace,
+                                    includeLocation: includeLocation,
+                                    includeSerialNumbers: includeSerialNumbers)
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, type, 1, nil) else {
             throw Failure.invalidDestination

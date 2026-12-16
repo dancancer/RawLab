@@ -1309,6 +1309,12 @@ sony2fuji_status sony2fuji_session_migrate_processing(
 );
 
 #define SONY2FUJI_RENDER_OPTIONS_V1_VERSION 1u
+typedef enum sony2fuji_metadata_privacy_flags {
+    SONY2FUJI_METADATA_PRIVACY_NONE = 0,
+    SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION = 1u << 0,
+    SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS = 1u << 1
+} sony2fuji_metadata_privacy_flags;
+
 typedef struct sony2fuji_render_options_v1 {
     uint32_t version;
     uint32_t struct_size;
@@ -1335,7 +1341,7 @@ typedef struct sony2fuji_render_options_v1 {
     sony2fuji_output_format output_format;
     const char* output_path;
     uint32_t jpeg_quality;
-    uint32_t reserved2;
+    uint32_t metadata_privacy_flags;
 } sony2fuji_render_options_v1;
 
 // Stateless SDR execution entries with optional atomic CanonicalEditState JSON.

@@ -143,6 +143,8 @@ final class BatchExportModel {
         if resolved == .renderedDNG {
             job.outputSharpening = nil
             job.exportColorSpace = nil
+            job.includeLocation = nil
+            job.includeSerialNumbers = nil
         }
         if resolved != .tiff {
             job.tiffCompression = nil
@@ -169,6 +171,18 @@ final class BatchExportModel {
     func setExportColorSpace(_ colorSpace: ExportColorSpace) {
         guard canChangeTargets, !job.source.settings.isHDREditing, job.outputFormat.supportsExportColorSpace else { return }
         job.exportColorSpace = colorSpace == .sRGB ? nil : colorSpace
+        saveJournal()
+    }
+
+    func setIncludeLocation(_ value: Bool) {
+        guard canChangeTargets, job.outputFormat != .renderedDNG else { return }
+        job.includeLocation = value ? true : nil
+        saveJournal()
+    }
+
+    func setIncludeSerialNumbers(_ value: Bool) {
+        guard canChangeTargets, job.outputFormat != .renderedDNG else { return }
+        job.includeSerialNumbers = value ? true : nil
         saveJournal()
     }
 
@@ -269,7 +283,7 @@ final class BatchExportModel {
         defer { if !published { for url in owned { try? FileManager.default.removeItem(at:url) } } }
         for index in result.targets.indices {
             if isCancellationRequested { throw CancellationError() }
-            let prepared=try hdrPreparation.prepare(result.targets[index],ordinal:index,format:draft.outputFormat,longEdge:draft.longEdge,outputSharpening:draft.effectiveOutputSharpening,tiffCompression:draft.effectiveTiffCompression,exportColorSpace:.sRGB)
+            let prepared=try hdrPreparation.prepare(result.targets[index],ordinal:index,format:draft.outputFormat,longEdge:draft.longEdge,outputSharpening:draft.effectiveOutputSharpening,tiffCompression:draft.effectiveTiffCompression,exportColorSpace:.sRGB,includeLocation:draft.effectiveIncludeLocation,includeSerialNumbers:draft.effectiveIncludeSerialNumbers)
             var frozen=prepared
             if let original=prepared.lookURL {
                 let folder=try BatchInputStore.directory(for:draft.id,root:journal.directory).deletingLastPathComponent()
@@ -372,12 +386,16 @@ final class BatchExportModel {
                             let itemCompression = target.frozen?.effectiveTiffCompression ?? runSnapshot.effectiveTiffCompression
                             let itemColorSpace: ExportColorSpace = (!resolvedSettings.isHDREditing && itemFormat.supportsExportColorSpace)
                                 ? (target.frozen?.effectiveExportColorSpace ?? runSnapshot.effectiveExportColorSpace) : .sRGB
+                            let itemIncludeLocation = itemFormat != .renderedDNG && (target.frozen?.effectiveIncludeLocation ?? runSnapshot.effectiveIncludeLocation)
+                            let itemIncludeSerials = itemFormat != .renderedDNG && (target.frozen?.effectiveIncludeSerialNumbers ?? runSnapshot.effectiveIncludeSerialNumbers)
                             return try self.renderDevelopPayload(target: target, settings: resolvedSettings,
                                                                  look: runSnapshot.look(for: target),
                                                                  longEdge: runSnapshot.longEdge(for: target), format: itemFormat,
                                                                  outputSharpening: itemSharpening,
                                                                  tiffCompression: itemCompression,
-                                                                 exportColorSpace: itemColorSpace)
+                                                                 exportColorSpace: itemColorSpace,
+                                                                 includeLocation: itemIncludeLocation,
+                                                                 includeSerialNumbers: itemIncludeSerials)
                         },
                         write: { payload, name, target, checkpoint in
                             let data = try self.encodeRenderPayload(payload)
@@ -401,12 +419,16 @@ final class BatchExportModel {
                             let itemCompression = target.frozen?.effectiveTiffCompression ?? runSnapshot.effectiveTiffCompression
                             let itemColorSpace: ExportColorSpace = (!resolvedSettings.isHDREditing && itemFormat.supportsExportColorSpace)
                                 ? (target.frozen?.effectiveExportColorSpace ?? runSnapshot.effectiveExportColorSpace) : .sRGB
+                            let itemIncludeLocation = itemFormat != .renderedDNG && (target.frozen?.effectiveIncludeLocation ?? runSnapshot.effectiveIncludeLocation)
+                            let itemIncludeSerials = itemFormat != .renderedDNG && (target.frozen?.effectiveIncludeSerialNumbers ?? runSnapshot.effectiveIncludeSerialNumbers)
                             return try self.renderDevelopPayload(target: target, settings: resolvedSettings,
                                                                  look: runSnapshot.look(for: target),
                                                                  longEdge: runSnapshot.longEdge(for: target), format: itemFormat,
                                                                  outputSharpening: itemSharpening,
                                                                  tiffCompression: itemCompression,
-                                                                 exportColorSpace: itemColorSpace)
+                                                                 exportColorSpace: itemColorSpace,
+                                                                 includeLocation: itemIncludeLocation,
+                                                                 includeSerialNumbers: itemIncludeSerials)
                         },
                         write: { payload, name, target, checkpoint in
                             let data = try self.encodeRenderPayload(payload)

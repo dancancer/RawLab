@@ -200,6 +200,19 @@ struct BatchExportView: View {
                 )
                 .disabled(model.job.started || model.job.mode == .perTargetFrozen)
             }
+            if model.job.format != .renderedDNG {
+                MetadataPrivacyPicker(
+                    includeLocation: Binding(
+                        get: { model.job.effectiveIncludeLocation },
+                        set: model.setIncludeLocation
+                    ),
+                    includeSerialNumbers: Binding(
+                        get: { model.job.effectiveIncludeSerialNumbers },
+                        set: model.setIncludeSerialNumbers
+                    )
+                )
+                .disabled(model.job.started || model.job.mode == .perTargetFrozen)
+            }
             HStack {
                 Text(L10n.text("保存到"))
                 Spacer(minLength: 10)

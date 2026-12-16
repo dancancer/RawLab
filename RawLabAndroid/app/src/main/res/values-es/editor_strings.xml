@@ -293,6 +293,10 @@
     <string name="editor_zoom_display">"Zoom y visualización"</string>
     <string name="empty_hint">"Elige un RAW de un álbum o impórtalo desde los archivos del sistema."</string>
     <string name="export_color_space">"Espacio de color"</string>
+    <string name="export_include_location">"Incluir ubicación (GPS)"</string>
+    <string name="export_include_serial_numbers">"Incluir números de serie (cámara y objetivo)"</string>
+    <string name="export_metadata_privacy">"Privacidad de metadatos"</string>
+    <string name="export_privacy_hint">"La ubicación (GPS), los números de serie de cámara/objetivo y el propietario se eliminan por defecto por privacidad."</string>
     <string name="fine_adjustments">"Ajustes finos"</string>
     <string name="focus_point_label">"Punto de enfoque"</string>
     <string name="focus_point_not_raw">"La visualización del punto de enfoque solo es compatible con fotos RAW"</string>

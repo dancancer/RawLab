@@ -681,7 +681,7 @@ int main() {
                 ABI_FIELD(sony2fuji_render_options_v1, output_format),
                 ABI_FIELD(sony2fuji_render_options_v1, output_path),
                 ABI_FIELD(sony2fuji_render_options_v1, jpeg_quality),
-                ABI_FIELD(sony2fuji_render_options_v1, reserved2),
+                ABI_FIELD(sony2fuji_render_options_v1, metadata_privacy_flags),
             },
         },
         {
@@ -1319,6 +1319,14 @@ int main() {
                 ABI_FIELD(sony2fuji_hdr_sdr_export_config_v1, quality),
                 ABI_FIELD(sony2fuji_hdr_sdr_export_config_v1, metadata_source_path),
                 ABI_FIELD(sony2fuji_hdr_sdr_export_config_v1, source_sha256),
+            },
+        },
+        {
+            "sony2fuji_hdr_sdr_export_config_v2",
+            sizeof(sony2fuji_hdr_sdr_export_config_v2),
+            {
+                ABI_FIELD(sony2fuji_hdr_sdr_export_config_v2, base),
+                ABI_FIELD(sony2fuji_hdr_sdr_export_config_v2, metadata_policy),
             },
         },
         {

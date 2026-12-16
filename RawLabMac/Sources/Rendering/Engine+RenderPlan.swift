@@ -584,7 +584,9 @@ extension RenderEngine {
                          exportFormat: ExportFormat? = nil,
                          outputSharpening: OutputSharpening = .off,
                          tiffCompression: TiffCompression = .deflate,
-                         exportColorSpace: ExportColorSpace = .sRGB) throws -> (settings: Adjustments, options: sony2fuji_render_options_v1, editStateJSON: String) {
+                         exportColorSpace: ExportColorSpace = .sRGB,
+                         includeLocation: Bool = false,
+                         includeSerialNumbers: Bool = false) throws -> (settings: Adjustments, options: sony2fuji_render_options_v1, editStateJSON: String) {
         if let exportLongEdge, !(1...65535).contains(exportLongEdge) {
             throw RenderError.failed(L10n.text("导出长边必须为 1-65535 像素。"))
         }
@@ -652,6 +654,16 @@ extension RenderEngine {
             options.output_format = SONY2FUJI_OUTPUT_RGBA8
         }
         options.jpeg_quality = 95
+        if output != nil {
+            var privacyFlags: UInt32 = UInt32(SONY2FUJI_METADATA_PRIVACY_NONE.rawValue)
+            if includeLocation {
+                privacyFlags |= UInt32(SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION.rawValue)
+            }
+            if includeSerialNumbers {
+                privacyFlags |= UInt32(SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS.rawValue)
+            }
+            options.metadata_privacy_flags = privacyFlags
+        }
         return (activeSettings, options, editStateJSON)
     }
 

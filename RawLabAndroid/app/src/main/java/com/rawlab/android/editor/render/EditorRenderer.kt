@@ -166,6 +166,22 @@ internal class EditorRenderer(
             tiffCompression: TiffCompression,
             exportColorSpace: ExportColorSpace,
         ): Int = export(input, lut, settings, output, format, longEdge, inputKind, cancellationGeneration, outputSharpening)
+        fun export(
+            input: File,
+            lut: File?,
+            settings: EditSettings,
+            output: File,
+            format: ExportFormat,
+            longEdge: Int?,
+            inputKind: PhotoInputKind,
+            cancellationGeneration: Long,
+            outputSharpening: OutputSharpening,
+            tiffCompression: TiffCompression,
+            exportColorSpace: ExportColorSpace,
+            includeLocation: Boolean,
+            includeSerialNumbers: Boolean,
+        ): Int = export(input, lut, settings, output, format, longEdge, inputKind, cancellationGeneration,
+            outputSharpening, tiffCompression, exportColorSpace)
         fun autoExposure(input: File, settings: EditSettings, inputKind: PhotoInputKind): Float
         fun decodeHDRCamera(
             file: File,
@@ -313,6 +329,20 @@ internal class EditorRenderer(
             progress: HDRProgressListener?,
             outputSharpening: OutputSharpening,
         ) = exportProRAW(file, info, edits, output, keepHDR, edge, cancellationGeneration, lookDirectory, progress)
+        fun exportProRAW(
+            file: File,
+            info: HDRSourceInfo,
+            edits: EditSettings,
+            output: File,
+            keepHDR: Boolean,
+            edge: Int,
+            cancellationGeneration: Long,
+            lookDirectory: File?,
+            progress: HDRProgressListener?,
+            outputSharpening: OutputSharpening,
+            includeLocation: Boolean,
+            includeSerialNumbers: Boolean,
+        ) = exportProRAW(file, info, edits, output, keepHDR, edge, cancellationGeneration, lookDirectory, progress, outputSharpening)
         fun sessionHandle(): Long = 0L
     }
 
@@ -359,6 +389,16 @@ internal class EditorRenderer(
             cancellationGeneration: Long,
             progress: HDRProgressListener?,
         ) = exportJpeg(rendered, metadataSource, output)
+        fun exportJpeg(
+            rendered: HdrImageHandle,
+            metadataSource: File?,
+            output: File,
+            sessionHandle: Long,
+            cancellationGeneration: Long,
+            progress: HDRProgressListener?,
+            includeLocation: Boolean,
+            includeSerialNumbers: Boolean,
+        ) = exportJpeg(rendered, metadataSource, output, sessionHandle, cancellationGeneration, progress)
         fun exportSdr(rendered: HdrImageHandle, metadataSource: File?, output: File, format: Int)
         fun exportSdr(
             rendered: HdrImageHandle,
@@ -369,6 +409,17 @@ internal class EditorRenderer(
             cancellationGeneration: Long,
             progress: HDRProgressListener?,
         ) = exportSdr(rendered, metadataSource, output, format)
+        fun exportSdr(
+            rendered: HdrImageHandle,
+            metadataSource: File?,
+            output: File,
+            format: Int,
+            sessionHandle: Long,
+            cancellationGeneration: Long,
+            progress: HDRProgressListener?,
+            includeLocation: Boolean,
+            includeSerialNumbers: Boolean,
+        ) = exportSdr(rendered, metadataSource, output, format, sessionHandle, cancellationGeneration, progress)
         fun clearCache()
     }
 
@@ -479,9 +530,26 @@ internal class EditorRenderer(
             outputSharpening: OutputSharpening,
             tiffCompression: TiffCompression,
             exportColorSpace: ExportColorSpace,
+        ): Int = export(input, lut, settings, output, format, longEdge, inputKind, cancellationGeneration,
+            outputSharpening, tiffCompression, exportColorSpace, includeLocation = false, includeSerialNumbers = false)
+        override fun export(
+            input: File,
+            lut: File?,
+            settings: EditSettings,
+            output: File,
+            format: ExportFormat,
+            longEdge: Int?,
+            inputKind: PhotoInputKind,
+            cancellationGeneration: Long,
+            outputSharpening: OutputSharpening,
+            tiffCompression: TiffCompression,
+            exportColorSpace: ExportColorSpace,
+            includeLocation: Boolean,
+            includeSerialNumbers: Boolean,
         ): Int {
             return native.export(input, lut, settings, output, format, longEdge, inputKind,
-                cancellationGeneration, outputSharpening, tiffCompression, exportColorSpace)
+                cancellationGeneration, outputSharpening, tiffCompression, exportColorSpace,
+                includeLocation, includeSerialNumbers)
         }
         override fun autoExposure(input: File, settings: EditSettings, inputKind: PhotoInputKind): Float =
             native.autoExposure(input, settings, inputKind)
@@ -646,7 +714,23 @@ internal class EditorRenderer(
             lookDirectory: File?,
             progress: HDRProgressListener?,
             outputSharpening: OutputSharpening,
-        ) = native.exportProRAW(file, info, edits, output, keepHDR, edge, cancellationGeneration, lookDirectory, progress, outputSharpening)
+        ) = exportProRAW(file, info, edits, output, keepHDR, edge, cancellationGeneration, lookDirectory,
+            progress, outputSharpening, includeLocation = false, includeSerialNumbers = false)
+        override fun exportProRAW(
+            file: File,
+            info: HDRSourceInfo,
+            edits: EditSettings,
+            output: File,
+            keepHDR: Boolean,
+            edge: Int,
+            cancellationGeneration: Long,
+            lookDirectory: File?,
+            progress: HDRProgressListener?,
+            outputSharpening: OutputSharpening,
+            includeLocation: Boolean,
+            includeSerialNumbers: Boolean,
+        ) = native.exportProRAW(file, info, edits, output, keepHDR, edge, cancellationGeneration, lookDirectory,
+            progress, outputSharpening, includeLocation, includeSerialNumbers)
         override fun sessionHandle(): Long = native.sessionHandle()
         override fun close() = native.close()
     }
@@ -709,6 +793,17 @@ internal class EditorRenderer(
             sessionHandle: Long,
             cancellationGeneration: Long,
             progress: HDRProgressListener?,
+        ) = exportJpeg(rendered, metadataSource, output, sessionHandle, cancellationGeneration, progress,
+            includeLocation = false, includeSerialNumbers = false)
+        override fun exportJpeg(
+            rendered: HdrImageHandle,
+            metadataSource: File?,
+            output: File,
+            sessionHandle: Long,
+            cancellationGeneration: Long,
+            progress: HDRProgressListener?,
+            includeLocation: Boolean,
+            includeSerialNumbers: Boolean,
         ) = NativeHDRBridge.exportJpeg(
             (rendered as NativeHdrImageHandle).underlying,
             metadataSource,
@@ -716,6 +811,8 @@ internal class EditorRenderer(
             session = sessionHandle,
             cancellationGeneration = cancellationGeneration,
             progress = progress,
+            includeLocation = includeLocation,
+            includeSerialNumbers = includeSerialNumbers,
         )
         override fun exportSdr(rendered: HdrImageHandle, metadataSource: File?, output: File, format: Int) =
             exportSdr(rendered, metadataSource, output, format, 0L, -1L, null)
@@ -727,6 +824,18 @@ internal class EditorRenderer(
             sessionHandle: Long,
             cancellationGeneration: Long,
             progress: HDRProgressListener?,
+        ) = exportSdr(rendered, metadataSource, output, format, sessionHandle, cancellationGeneration, progress,
+            includeLocation = false, includeSerialNumbers = false)
+        override fun exportSdr(
+            rendered: HdrImageHandle,
+            metadataSource: File?,
+            output: File,
+            format: Int,
+            sessionHandle: Long,
+            cancellationGeneration: Long,
+            progress: HDRProgressListener?,
+            includeLocation: Boolean,
+            includeSerialNumbers: Boolean,
         ) = NativeHDRBridge.exportSdr(
             (rendered as NativeHdrImageHandle).underlying,
             metadataSource,
@@ -735,6 +844,8 @@ internal class EditorRenderer(
             session = sessionHandle,
             cancellationGeneration = cancellationGeneration,
             progress = progress,
+            includeLocation = includeLocation,
+            includeSerialNumbers = includeSerialNumbers,
         )
         override fun clearCache() = com.rawlab.android.engine.HDRSourceCache.clear()
     }
@@ -954,7 +1065,7 @@ internal class EditorRenderer(
                 native.setGpuMode(work.gpuMode)
                 native.export(work.photo.file, storage.lookPath(work.edits), work.edits, output,
                     work.format, work.longEdge, work.photo.inputKind, generation, work.outputSharpening,
-                    work.tiffCompression, work.exportColorSpace)
+                    work.tiffCompression, work.exportColorSpace, work.includeLocation, work.includeSerialNumbers)
                 // Q12: native.export 正常返回即已过提交点（提交点前的取消在 export 内抛 CANCELLED）。
                 // 提交点之后迟到的取消不删已渲染文件，继续入库/写文档并按「已完成」收尾。
                 if (work.destination == null) storage.saveAlbum(output, work.format)
@@ -1239,6 +1350,8 @@ internal class EditorRenderer(
                     storage.hdrLookDirectory,
                     hdrProgressAdapter(work, 0f, 0.96f),
                     work.outputSharpening,
+                    work.includeLocation,
+                    work.includeSerialNumbers,
                 )
                 onExportProgress(work, 0.96f)
                 // Q12: exportProRAW 返回 ⇒ 输出文件已过提交点；迟到的取消不删文件，按「已完成」收尾。
@@ -1266,8 +1379,11 @@ internal class EditorRenderer(
             val metadataSource = work.photo.hdrSource?.takeUnless { it.isCameraRaw && !it.isProRAW }?.let { work.photo.file }
             val encodeProgress = hdrProgressAdapter(work, 0.72f, 0.96f)
             if (work.format == ExportFormat.HDR_JPEG)
-                hdrBridge.exportJpeg(rendered, metadataSource, output, sessionHandle, generation, encodeProgress)
-            else hdrBridge.exportSdr(rendered, metadataSource, output, work.format.nativeValue, sessionHandle, generation, encodeProgress)
+                hdrBridge.exportJpeg(rendered, metadataSource, output, sessionHandle, generation, encodeProgress,
+                    work.includeLocation, work.includeSerialNumbers)
+            else hdrBridge.exportSdr(rendered, metadataSource, output, work.format.nativeValue, sessionHandle, generation, encodeProgress,
+                work.format != ExportFormat.DNG && work.includeLocation,
+                work.format != ExportFormat.DNG && work.includeSerialNumbers)
             onExportProgress(work, 0.96f)
             // Q12: 输出文件写盘即已过提交点；迟到的取消不删文件，按「已完成」收尾。
             if (work.destination == null) storage.saveAlbum(output, work.format)

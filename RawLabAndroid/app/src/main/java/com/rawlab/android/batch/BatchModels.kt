@@ -60,6 +60,8 @@ data class BatchFrozenSettings(
     val outputSharpening: OutputSharpening = OutputSharpening.OFF,
     val tiffCompression: TiffCompression = TiffCompression.DEFLATE,
     val exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+    val includeLocation: Boolean = false,
+    val includeSerialNumbers: Boolean = false,
 ) {
     val effectiveOutputSharpening: OutputSharpening
         get() = if (outputFormat == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
@@ -67,6 +69,10 @@ data class BatchFrozenSettings(
         get() = if (outputFormat == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
     val effectiveExportColorSpace: ExportColorSpace
         get() = if (outputFormat.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
+    val effectiveIncludeLocation: Boolean
+        get() = outputFormat != ExportFormat.DNG && includeLocation
+    val effectiveIncludeSerialNumbers: Boolean
+        get() = outputFormat != ExportFormat.DNG && includeSerialNumbers
     fun validate() {
         require(version == 1 && settingsVersion == 1 && ordinal >= 0 &&
             com.rawlab.android.format.ExportSize.isValid(longEdge)) { "Unsupported frozen batch item" }
@@ -162,6 +168,8 @@ data class BatchJob(
     val outputSharpening: OutputSharpening = OutputSharpening.OFF,
     val tiffCompression: TiffCompression = TiffCompression.DEFLATE,
     val exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+    val includeLocation: Boolean = false,
+    val includeSerialNumbers: Boolean = false,
 ) {
     val effectiveOutputSharpening: OutputSharpening
         get() = if (outputFormat == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
@@ -169,6 +177,10 @@ data class BatchJob(
         get() = if (outputFormat == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
     val effectiveExportColorSpace: ExportColorSpace
         get() = if (outputFormat.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
+    val effectiveIncludeLocation: Boolean
+        get() = outputFormat != ExportFormat.DNG && includeLocation
+    val effectiveIncludeSerialNumbers: Boolean
+        get() = outputFormat != ExportFormat.DNG && includeSerialNumbers
 
     fun validate() {
         if (settingsMode == BatchSettingsMode.UNIFORM_FROZEN) {
@@ -182,7 +194,9 @@ data class BatchJob(
             require(frozen.ordinal == index && frozen.outputFormat == outputFormat &&
                 frozen.longEdge == outputLongEdge && frozen.effectiveOutputSharpening == effectiveOutputSharpening &&
                 frozen.effectiveTiffCompression == effectiveTiffCompression &&
-                frozen.effectiveExportColorSpace == effectiveExportColorSpace) {
+                frozen.effectiveExportColorSpace == effectiveExportColorSpace &&
+                frozen.effectiveIncludeLocation == effectiveIncludeLocation &&
+                frozen.effectiveIncludeSerialNumbers == effectiveIncludeSerialNumbers) {
                 "Frozen batch order or output settings changed"
             }
         }
@@ -237,6 +251,12 @@ data class BatchJob(
                 if (f.effectiveExportColorSpace != ExportColorSpace.SRGB) {
                     fObj.put("color_space", f.effectiveExportColorSpace.wireValue)
                 }
+                if (f.effectiveIncludeLocation) {
+                    fObj.put("include_location", true)
+                }
+                if (f.effectiveIncludeSerialNumbers) {
+                    fObj.put("include_serial_numbers", true)
+                }
                 f.lookFile?.let { fObj.put("look", it.path) }
                 f.lookSHA256?.let { fObj.put("look_sha256", it) }
                 f.longEdge?.let { fObj.put("long_edge", it) }
@@ -264,6 +284,12 @@ data class BatchJob(
         }
         if (effectiveExportColorSpace != ExportColorSpace.SRGB) {
             root.put("color_space", effectiveExportColorSpace.wireValue)
+        }
+        if (effectiveIncludeLocation) {
+            root.put("include_location", true)
+        }
+        if (effectiveIncludeSerialNumbers) {
+            root.put("include_serial_numbers", true)
         }
         outputLongEdge?.let { root.put("long_edge", it) }
         globalError?.let { root.put("global_error", it) }
@@ -302,6 +328,12 @@ data class BatchJob(
 
     fun exportColorSpaceFor(target: BatchTarget): ExportColorSpace = if (settingsMode == BatchSettingsMode.PER_TARGET_FROZEN)
         requireNotNull(target.frozen).effectiveExportColorSpace else effectiveExportColorSpace
+
+    fun includeLocationFor(target: BatchTarget): Boolean = if (settingsMode == BatchSettingsMode.PER_TARGET_FROZEN)
+        requireNotNull(target.frozen).effectiveIncludeLocation else effectiveIncludeLocation
+
+    fun includeSerialNumbersFor(target: BatchTarget): Boolean = if (settingsMode == BatchSettingsMode.PER_TARGET_FROZEN)
+        requireNotNull(target.frozen).effectiveIncludeSerialNumbers else effectiveIncludeSerialNumbers
 
     companion object {
         fun x3fModeResolver(

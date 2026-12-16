@@ -623,7 +623,7 @@
         {"name": "output_format", "offset": 100, "size": 4},
         {"name": "output_path", "offset": 104, "size": 8},
         {"name": "jpeg_quality", "offset": 112, "size": 4},
-        {"name": "reserved2", "offset": 116, "size": 4}
+        {"name": "metadata_privacy_flags", "offset": 116, "size": 4}
       ]
     },
     {
@@ -1259,6 +1259,14 @@
         {"name": "quality", "offset": 12, "size": 4},
         {"name": "metadata_source_path", "offset": 16, "size": 8},
         {"name": "source_sha256", "offset": 24, "size": 32}
+      ]
+    },
+    {
+      "name": "sony2fuji_hdr_sdr_export_config_v2",
+      "size": 64,
+      "fields": [
+        {"name": "base", "offset": 0, "size": 56},
+        {"name": "metadata_policy", "offset": 56, "size": 4}
       ]
     },
     {
@@ -3837,6 +3845,15 @@
         {"name": "SONY2FUJI_MIGRATION_UNCHANGED", "value": 0},
         {"name": "SONY2FUJI_MIGRATION_ACCEPTED", "value": 1},
         {"name": "SONY2FUJI_MIGRATION_REJECTED", "value": 2}
+      ]
+    },
+    {
+      "enum": "sony2fuji_metadata_privacy_flags",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_METADATA_PRIVACY_NONE", "value": 0},
+        {"name": "SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION", "value": 1},
+        {"name": "SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS", "value": 2}
       ]
     },
     {

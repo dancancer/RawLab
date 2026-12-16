@@ -173,6 +173,7 @@ internal sealed class CollectionExportDialog : Window
     private OutputSharpening outputSharpening=OutputSharpening.Off;
     private TiffCompression tiffCompression=TiffCompression.Deflate;
     private ExportColorSpace exportColorSpace=ExportColorSpace.Srgb;
+    private bool includeLocation,includeSerialNumbers;
     private readonly ComboBox formats=new(){MinWidth=150};
     private readonly ComboBox sharpening=new(){MinWidth=130};
     private readonly ComboBox tiffCompressionBox=new(){MinWidth=140};
@@ -180,12 +181,18 @@ internal sealed class CollectionExportDialog : Window
     private readonly TextBlock tiffCompressionLabel=AdjustmentDialogLayout.Text(Loc.Text("TIFF 压缩"));
     private readonly TextBlock colorSpaceLabel=AdjustmentDialogLayout.Text(Loc.Text("色彩空间"));
     private readonly TextBox edge=new(){MinWidth=100};
+    private readonly CheckBox includeLocationCheck=new(){Content=Loc.Text("包含位置信息 (GPS)"),IsChecked=false,Margin=new Thickness(0,6,14,0)};
+    private readonly CheckBox includeSerialNumbersCheck=new(){Content=Loc.Text("包含相机与镜头序列号"),IsChecked=false,Margin=new Thickness(0,6,0,0)};
+    private readonly TextBlock privacyHint=AdjustmentDialogLayout.Text(Loc.Text("默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。"));
+    private readonly StackPanel privacyPanel=new(){Margin=new Thickness(0,6,0,0)};
     private string? directory;
     internal ComboBox FormatsBox => formats;
     internal ComboBox SharpeningBox => sharpening;
     internal ComboBox TiffCompressionBox => tiffCompressionBox;
     internal ComboBox ColorSpaceBox => colorSpaceBox;
     internal TextBox EdgeBox => edge;
+    internal CheckBox IncludeLocationCheckBox => includeLocationCheck;
+    internal CheckBox IncludeSerialNumbersCheckBox => includeSerialNumbersCheck;
     internal string? DirectoryPath { get => directory; set => directory = value; }
     internal Task ConfirmAsync() => Confirm();
     internal CollectionExportDialog(Window owner,MainWindow editor)
@@ -224,6 +231,21 @@ internal sealed class CollectionExportDialog : Window
         output.Children.Add(tiffCompressionLabel);output.Children.Add(tiffCompressionBox);
         output.Children.Add(colorSpaceLabel);output.Children.Add(colorSpaceBox);
         output.Children.Add(AdjustmentDialogLayout.Text(Loc.Text("导出长边像素（留空为原尺寸）")));output.Children.Add(edge);
+        var privacyChecks=new WrapPanel();
+        AutomationProperties.SetAutomationId(includeLocationCheck,"collection.include-location");
+        AutomationProperties.SetAutomationId(includeSerialNumbersCheck,"collection.include-serial-numbers");
+        includeLocationCheck.Checked+=(_,_)=>{includeLocation=true;Invalidate();};
+        includeLocationCheck.Unchecked+=(_,_)=>{includeLocation=false;Invalidate();};
+        includeSerialNumbersCheck.Checked+=(_,_)=>{includeSerialNumbers=true;Invalidate();};
+        includeSerialNumbersCheck.Unchecked+=(_,_)=>{includeSerialNumbers=false;Invalidate();};
+        privacyChecks.Children.Add(includeLocationCheck);
+        privacyChecks.Children.Add(includeSerialNumbersCheck);
+        privacyHint.FontSize=11;
+        privacyHint.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+        privacyPanel.Children.Add(AdjustmentDialogLayout.Text(Loc.Text("元数据隐私")));
+        privacyPanel.Children.Add(privacyChecks);
+        privacyPanel.Children.Add(privacyHint);
+        header.Children.Add(privacyPanel);
         RefreshOutputOptionVisibility();
         edge.TextChanged+=(_,_)=>Invalidate();
         var destination=AdjustmentDialogLayout.Text(Loc.Text("请选择输出文件夹。"));header.Children.Add(destination);
@@ -290,7 +312,7 @@ internal sealed class CollectionExportDialog : Window
             var longEdge=string.IsNullOrWhiteSpace(edge.Text) ? (int?)null : ExportSize.Parse(edge.Text) ?? throw new ArgumentException(Loc.Text("请输入 1 到 65535 之间的整数。"));
             checking=true;confirm.IsEnabled=configuration.IsEnabled=rows.IsEnabled=false;
             message.Text=Loc.Text("正在检查照片…");
-            var prepared=await editor.PrepareCollectionExportAsync(skipping,format,longEdge,directory ?? "",outputSharpening,tiffCompression,exportColorSpace);
+            var prepared=await editor.PrepareCollectionExportAsync(skipping,format,longEdge,directory ?? "",outputSharpening,tiffCompression,exportColorSpace,format!=ExportFormat.RenderedDng && includeLocation,format!=ExportFormat.RenderedDng && includeSerialNumbers);
             if(closed || request!=generation)return;
             if(prepared==null){checking=false;Invalidate();return;}
             review=prepared;RefreshRows();
@@ -314,6 +336,9 @@ internal sealed class CollectionExportDialog : Window
         var showColorSpace = format.SupportsExportColorSpace();
         colorSpaceLabel.Visibility = colorSpaceBox.Visibility = showColorSpace ? Visibility.Visible : Visibility.Collapsed;
         colorSpaceBox.IsEnabled = showColorSpace;
+        var showPrivacy = format != ExportFormat.RenderedDng;
+        privacyPanel.Visibility = showPrivacy ? Visibility.Visible : Visibility.Collapsed;
+        includeLocationCheck.IsEnabled = includeSerialNumbersCheck.IsEnabled = showPrivacy;
     }
     private static DataTemplate CreateEnumTitleTemplate()
     {

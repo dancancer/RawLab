@@ -3652,10 +3652,34 @@
       "source": "照片已保存",
       "types": []
     },
+    "export_include_location": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "包含位置信息 (GPS)",
+      "types": []
+    },
+    "export_include_serial_numbers": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "包含相机与镜头序列号",
+      "types": []
+    },
+    "export_metadata_privacy": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "元数据隐私",
+      "types": []
+    },
     "export_output_sharpening": {
       "file": "strings.xml",
       "formats": [],
       "source": "输出锐化",
+      "types": []
+    },
+    "export_privacy_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。",
       "types": []
     },
     "exporting": {

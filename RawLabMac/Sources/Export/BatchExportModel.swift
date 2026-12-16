@@ -486,6 +486,8 @@ final class BatchExportModel {
         if value == .renderedDNG {
             job.outputSharpening = nil
             job.exportColorSpace = nil
+            job.includeLocation = nil
+            job.includeSerialNumbers = nil
         }
         if value != .tiff {
             job.tiffCompression = nil
@@ -512,6 +514,18 @@ final class BatchExportModel {
     func setExportColorSpace(_ value: ExportColorSpace) {
         guard job.mode == .uniformFrozen, !running, !job.started else { return }
         job.exportColorSpace = value == .sRGB ? nil : value
+        saveDraft()
+    }
+
+    func setIncludeLocation(_ value: Bool) {
+        guard job.mode == .uniformFrozen, !running, !job.started else { return }
+        job.includeLocation = (job.format != .renderedDNG && value) ? true : nil
+        saveDraft()
+    }
+
+    func setIncludeSerialNumbers(_ value: Bool) {
+        guard job.mode == .uniformFrozen, !running, !job.started else { return }
+        job.includeSerialNumbers = (job.format != .renderedDNG && value) ? true : nil
         saveDraft()
     }
 
@@ -674,7 +688,9 @@ final class BatchExportModel {
                         exportLongEdge:frozen.longEdge,exportFormat:frozen.outputFormat,
                         outputSharpening: frozen.outputFormat == .renderedDNG ? .off : frozen.effectiveOutputSharpening,
                         tiffCompression: frozen.effectiveTiffCompression,
-                        exportColorSpace: (!settings.isHDREditing && frozen.outputFormat.supportsExportColorSpace) ? frozen.effectiveExportColorSpace : .sRGB)
+                        exportColorSpace: (!settings.isHDREditing && frozen.outputFormat.supportsExportColorSpace) ? frozen.effectiveExportColorSpace : .sRGB,
+                        includeLocation: frozen.outputFormat != .renderedDNG && frozen.effectiveIncludeLocation,
+                        includeSerialNumbers: frozen.outputFormat != .renderedDNG && frozen.effectiveIncludeSerialNumbers)
                 }
             } catch {
                 failure = error.localizedDescription

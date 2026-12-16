@@ -264,6 +264,26 @@ struct BatchExportView: View {
                 .padding(.vertical, 6)
                 .disabled(!model.canChangeTargets)
             }
+            if model.job.outputFormat != .renderedDNG {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L10n.text("元数据隐私")).font(.subheadline).foregroundStyle(.secondary)
+                    Toggle(L10n.text("包含位置信息 (GPS)"), isOn: Binding(
+                        get: { model.job.effectiveIncludeLocation },
+                        set: model.setIncludeLocation
+                    ))
+                    .accessibilityIdentifier("batch.includeLocation")
+                    Toggle(L10n.text("包含相机与镜头序列号"), isOn: Binding(
+                        get: { model.job.effectiveIncludeSerialNumbers },
+                        set: model.setIncludeSerialNumbers
+                    ))
+                    .accessibilityIdentifier("batch.includeSerialNumbers")
+                    Text(L10n.text("默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 6)
+                .disabled(!model.canChangeTargets)
+            }
             settingRow(L10n.text("保存到"), value: model.job.outputFormat.publishesToPhotos ? L10n.text("照片图库") : L10n.text("RawLab 文件"))
         }.padding(.horizontal, 20).padding(.bottom, 16)
     }

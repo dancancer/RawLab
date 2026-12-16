@@ -616,4 +616,36 @@ class BatchJournalTest {
         assertEquals(ExportFormat.DNG, dngDecoded.outputFormat)
         assertEquals(com.rawlab.android.format.ExportColorSpace.SRGB, dngDecoded.exportColorSpace)
     }
+
+    @Test
+    fun privacyOptionsDefaultOffRoundTripAndStripOnDng() {
+        val base = BatchJob(
+            source = BatchSourceSnapshot(PhotoIdentity("src"), File(root, "src.arw"), EditSettings()),
+            targets = listOf(BatchTarget(PhotoIdentity("tgt"), File(root, "tgt.arw"), "tgt.arw")),
+            outputFormat = ExportFormat.JPEG,
+        )
+        assertFalse(base.includeLocation)
+        assertFalse(base.includeSerialNumbers)
+        val baseProps = JournalCodec.snapshot(base, "gen-p0")
+        assertNull(baseProps.getProperty("output.includeLocation"))
+        assertNull(baseProps.getProperty("output.includeSerialNumbers"))
+        val decodedBase = JournalCodec.readSnapshot(base.id, baseProps)
+        assertFalse(decodedBase.includeLocation)
+        assertFalse(decodedBase.includeSerialNumbers)
+
+        val optedIn = base.copy(includeLocation = true, includeSerialNumbers = true)
+        val optProps = JournalCodec.snapshot(optedIn, "gen-p1")
+        assertEquals("true", optProps.getProperty("output.includeLocation"))
+        assertEquals("true", optProps.getProperty("output.includeSerialNumbers"))
+        val decodedOpt = JournalCodec.readSnapshot(optedIn.id, optProps)
+        assertTrue(decodedOpt.includeLocation)
+        assertTrue(decodedOpt.includeSerialNumbers)
+
+        val dngJob = optedIn.copy(outputFormat = ExportFormat.DNG)
+        assertFalse(dngJob.effectiveIncludeLocation)
+        assertFalse(dngJob.effectiveIncludeSerialNumbers)
+        val dngDecoded = JournalCodec.readSnapshot(dngJob.id, JournalCodec.snapshot(dngJob, "gen-p2"))
+        assertFalse(dngDecoded.includeLocation)
+        assertFalse(dngDecoded.includeSerialNumbers)
+    }
 }

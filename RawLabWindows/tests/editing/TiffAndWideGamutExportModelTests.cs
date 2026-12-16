@@ -245,6 +245,59 @@ public sealed class TiffAndWideGamutExportModelTests
                 ExportColorSpace.Srgb);
             Assert.False(blockedReview.Ready);
             Assert.Equal(Loc.Text("HDR 模式暂不支持 16-bit TIFF 导出。"), blockedReview.Rows[0].Error);
+
+            var prefStore = new ExportPreferenceStore(Path.Combine(root, "prefs", "export-preferences.json"));
+            var initialPrefs = prefStore.Read();
+            Assert.False(initialPrefs.IncludeLocation);
+            Assert.False(initialPrefs.IncludeSerialNumbers);
+            prefStore.Write(new ExportPrivacyPreferences(IncludeLocation: true, IncludeSerialNumbers: false));
+            var savedPrefs = prefStore.Read();
+            Assert.True(savedPrefs.IncludeLocation);
+            Assert.False(savedPrefs.IncludeSerialNumbers);
+
+            var defaultPreserveArgs = ExportMetadata.BuildPreserveArguments("in.arw", "out.jpg", 100, 80);
+            Assert.DoesNotContain("-GPS:all", defaultPreserveArgs);
+            Assert.DoesNotContain("-EXIF:SerialNumber", defaultPreserveArgs);
+            Assert.DoesNotContain("-EXIF:BodySerialNumber", defaultPreserveArgs);
+            Assert.DoesNotContain("-EXIF:OwnerName", defaultPreserveArgs);
+            var optInPreserveArgs = ExportMetadata.BuildPreserveArguments("in.arw", "out.jpg", 100, 80, includeLocation: true, includeSerialNumbers: true);
+            Assert.Contains("-GPS:all", optInPreserveArgs);
+            Assert.Contains("-EXIF:SerialNumber", optInPreserveArgs);
+            Assert.Contains("-EXIF:BodySerialNumber", optInPreserveArgs);
+            Assert.Contains("-EXIF:LensSerialNumber", optInPreserveArgs);
+            Assert.Contains("-EXIF:OwnerName", optInPreserveArgs);
+            Assert.Contains("-EXIF:CameraOwnerName", optInPreserveArgs);
+            Assert.Contains("-XMP-exifEX:BodySerialNumber", optInPreserveArgs);
+
+            var privacyJob = BatchJob.Create(sdrInput, sdrSettings.Capture(), null, "Neutral");
+            Assert.False(privacyJob.IncludeLocation);
+            Assert.False(privacyJob.IncludeSerialNumbers);
+            privacyJob.OutputDirectory = output;
+            privacyJob.Format = ExportFormat.Jpeg;
+            privacyJob.IncludeLocation = true;
+            privacyJob.IncludeSerialNumbers = true;
+            privacyJob.Items.Add(BatchItem.Create(sdrInput) with { Selected = true });
+            var privacySnap = privacyJob.SnapshotFor(privacyJob.Items[0]);
+            Assert.True(privacySnap.EffectiveIncludeLocation);
+            Assert.True(privacySnap.EffectiveIncludeSerialNumbers);
+
+            var privacyJournal = new BatchJournal(Path.Combine(root, "privacy-batch"));
+            privacyJournal.Save(privacyJob);
+            var reloadedPrivacyJob = privacyJournal.Load()!;
+            Assert.True(reloadedPrivacyJob.IncludeLocation);
+            Assert.True(reloadedPrivacyJob.IncludeSerialNumbers);
+
+            var dngReview = exporter.Prepare(
+                selection,
+                [],
+                ExportFormat.RenderedDng,
+                null,
+                output,
+                _ => null,
+                includeLocation: true,
+                includeSerialNumbers: true);
+            Assert.False(dngReview.IncludeLocation);
+            Assert.False(dngReview.IncludeSerialNumbers);
         }
         finally
         {

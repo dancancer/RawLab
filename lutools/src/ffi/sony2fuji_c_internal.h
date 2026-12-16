@@ -128,9 +128,13 @@ inline bool toCoreRenderExecutionOptions(
     const sony2fuji_render_options_v1* options,
     sony2fuji::Pipeline::RenderExecutionOptions& out
 ) {
+    constexpr uint32_t kPrivacyMask =
+        SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION |
+        SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS;
     if (!options || options->version != SONY2FUJI_RENDER_OPTIONS_V1_VERSION ||
         options->struct_size < sizeof(*options) ||
-        options->reserved != 0 || options->reserved2 != 0 ||
+        options->reserved != 0 ||
+        (options->metadata_privacy_flags & ~kPrivacyMask) != 0 ||
         (options->interactive_preview != 0 && options->interactive_preview != 1) ||
         (options->viewport_preview != 0 && options->viewport_preview != 1)) {
         return false;
@@ -171,6 +175,8 @@ inline bool toCoreRenderExecutionOptions(
     out.outputFormat = static_cast<sony2fuji::RenderOutputFormat>(options->output_format);
     out.outputPath = options->output_path ? options->output_path : "";
     out.jpegQuality = options->jpeg_quality;
+    out.includeLocation = (options->metadata_privacy_flags & SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION) != 0;
+    out.includeSerialNumbers = (options->metadata_privacy_flags & SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS) != 0;
     return true;
 }
 

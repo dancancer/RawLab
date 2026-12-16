@@ -49,6 +49,8 @@ public partial class MainWindow
     internal OutputSharpening ExportOutputSharpening { get => documentController.ExportOutputSharpening; set { documentController.ExportOutputSharpening = value; RefreshExportSharpeningMenu(); } }
     internal TiffCompression ExportTiffCompression { get => documentController.ExportTiffCompression; set { documentController.ExportTiffCompression = value; RefreshExportTiffCompressionMenu(); } }
     internal ExportColorSpace ExportColorSpace { get => documentController.ExportColorSpace; set { documentController.ExportColorSpace = value; RefreshExportColorSpaceMenu(); } }
+    internal bool ExportIncludeLocation { get => documentController.ExportIncludeLocation; set { documentController.ExportIncludeLocation = value; RefreshExportPrivacyMenu(); } }
+    internal bool ExportIncludeSerialNumbers { get => documentController.ExportIncludeSerialNumbers; set { documentController.ExportIncludeSerialNumbers = value; RefreshExportPrivacyMenu(); } }
     internal string? LastExportedPath => documentController.LastExportedPath;
     internal int PreviewLongEdge { get => previewController.PreviewLongEdge; set => previewController.PreviewLongEdge = value; }
     internal int RequestedPreviewLongEdge { get => previewController.RequestedPreviewLongEdge; set => previewController.RequestedPreviewLongEdge = value; }
@@ -198,6 +200,7 @@ public partial class MainWindow
     internal void IsolateForTests(AppPaths isolatedPaths, UsageAnalytics isolatedAnalytics, string? editDirectory = null)
     {
         documentController.IsolatePaths(isolatedPaths, isolatedAnalytics, editDirectory);
+        RefreshExportPrivacyMenu();
         workspaceController.DesktopUpdates.IsolateForTests(
             new UpdateStore(isolatedPaths.UpdatesDirectory),
             new UpdateDataBackup(isolatedPaths.Root, isolatedPaths.UpdatesDirectory),
