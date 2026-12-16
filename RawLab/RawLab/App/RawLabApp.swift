@@ -45,7 +45,6 @@ struct RawLabApp: App {
             ContentView().environment(\.locale, Locale(identifier: AppLanguage.resolve(
                 preference: languagePreference, preferredLanguages: Locale.preferredLanguages).rawValue))
                 .task {
-                    AnalogBridge.restorePersistedLicenseIfNeeded()
                     DiagnosticCenter.shared.beginSession()
 #if RAWLAB_RUM
                     if RawLabRUM.start() { return }

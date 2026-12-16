@@ -40,9 +40,7 @@ extension ContentView {
                     ),
                     hasLegacyLook: workingSettings.lutID != nil,
                     exifFocal35mm: workingSettings.lensCorrection?.focalLength.map { $0 * (workingSettings.lensCorrection?.cropFactor ?? 1.0) },
-                    licenseVersion: coordinator.analogLicenseVersion,
                     onEditingChanged: setSliderEditing,
-                    onOpenLicense: { coordinator.showingAnalogLicenseSheet = true },
                     onReset: {
                         var next = workingSettings
                         next.resetAnalog()

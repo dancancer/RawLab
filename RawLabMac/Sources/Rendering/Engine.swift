@@ -626,7 +626,6 @@ final class RenderEngine {
     }
 
     private func resetSession() throws {
-        AnalogBridge.restorePersistedLicenseIfNeeded()
         paramChannel.invalidate()
         let oldSession = sessionHandleLock.withLock { () -> OpaquePointer? in
             let old = session

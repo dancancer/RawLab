@@ -10,10 +10,6 @@ struct MacAnalogDarkroomControls: View {
     @State private var showFilmAdvanced = false
 
     private var catalog: AnalogCatalog? { AnalogBridge.catalog() }
-    private var licenseStatus: AnalogLicenseStatus {
-        let _ = model.analogLicenseVersion
-        return AnalogBridge.licenseStatus()
-    }
 
     private var diffusion: OpticalDiffusionSettings { model.settings.opticalDiffusionSettings }
     private var film: FilmEmulsionSettings { model.settings.filmEmulsionSettings }
@@ -22,18 +18,8 @@ struct MacAnalogDarkroomControls: View {
         catalog?.stockItem(named: film.stock)
     }
 
-    private var requiresProForExport: Bool {
-        AnalogBridge.requiresProLicenseForExport(
-            diffusion: diffusion,
-            film: film,
-            catalog: catalog,
-            status: licenseStatus
-        )
-    }
-
     var body: some View {
         let _ = localizationLocale
-        let _ = model.analogLicenseVersion
         VStack(alignment: .leading, spacing: 10) {
             headerBar
             diffusionCard
@@ -45,30 +31,10 @@ struct MacAnalogDarkroomControls: View {
         .accessibilityIdentifier("analog.darkroom.panel")
     }
 
-    // MARK: - Header & License Badge
+    // MARK: - Header
 
     private var headerBar: some View {
         HStack(spacing: 6) {
-            Button {
-                model.showingAnalogLicenseSheet = true
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: licenseStatus.licensed ? "checkmark.seal.fill" : "sparkles")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text(licenseStatus.licensed ? L10n.text("Analog Pro 已激活") : L10n.text("免费体验版 · 激活 Pro"))
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(
-                    licenseStatus.licensed ? Color.green.opacity(0.18) : Color.yellow.opacity(0.16),
-                    in: Capsule()
-                )
-                .foregroundStyle(licenseStatus.licensed ? Color.green : Color.yellow)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("analog.license.badge")
-
             Spacer(minLength: 4)
 
             Button {
@@ -91,7 +57,6 @@ struct MacAnalogDarkroomControls: View {
     private var diffusionCard: some View {
         let families = catalog?.diffusionFamilies ?? ["Black Pro-Mist", "Glimmer Glass"]
         let presets = catalog?.presets(forFamily: diffusion.family) ?? []
-        let activeItem = catalog?.diffusionItem(family: diffusion.family, preset: diffusion.preset)
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -119,10 +84,6 @@ struct MacAnalogDarkroomControls: View {
                 .accessibilityIdentifier("analog.diffusion.enabled")
 
                 Spacer(minLength: 4)
-
-                if diffusion.enabled, let item = activeItem {
-                    tierPill(item.tier)
-                }
             }
 
             if diffusion.enabled {
@@ -144,8 +105,7 @@ struct MacAnalogDarkroomControls: View {
                         }
                     )) {
                         ForEach(families, id: \.self) { fam in
-                            let hasFree = catalog?.presets(forFamily: fam).contains(where: { $0.tier == .free }) == true
-                            Text(hasFree ? "\(fam) · \(L10n.text("含免费"))" : fam).tag(fam)
+                            Text(fam).tag(fam)
                         }
                         if !families.contains(diffusion.family) {
                             Text(diffusion.family).tag(diffusion.family)
@@ -172,8 +132,7 @@ struct MacAnalogDarkroomControls: View {
                             }
                         )) {
                             ForEach(presets) { item in
-                                Text(item.tier == .free ? "\(item.preset) [\(L10n.text("免费"))]" : "\(item.preset) [Pro]")
-                                    .tag(item.preset)
+                                Text(item.preset).tag(item.preset)
                             }
                             if !presets.contains(where: { $0.preset == diffusion.preset }) {
                                 Text(diffusion.preset).tag(diffusion.preset)
@@ -380,10 +339,6 @@ struct MacAnalogDarkroomControls: View {
                 .accessibilityIdentifier("analog.film.enabled")
 
                 Spacer(minLength: 4)
-
-                if film.enabled, let item = selectedStockItem {
-                    tierPill(item.tier)
-                }
             }
 
             if film.enabled {
@@ -413,8 +368,7 @@ struct MacAnalogDarkroomControls: View {
                             if !groupStocks.isEmpty {
                                 Section(grp.title) {
                                     ForEach(groupStocks) { st in
-                                        let badge = st.tier == .free ? L10n.text("免费") : "Pro"
-                                        Text("\(st.name) (ISO \(Int(st.nativeIso))) [\(badge)]").tag(st.name)
+                                        Text("\(st.name) (ISO \(Int(st.nativeIso)))").tag(st.name)
                                     }
                                 }
                             }
@@ -423,8 +377,7 @@ struct MacAnalogDarkroomControls: View {
                         let extraStocks = stocks.filter { !knownSystems.contains($0.system) }
                         if !extraStocks.isEmpty {
                             ForEach(extraStocks) { st in
-                                let badge = st.tier == .free ? L10n.text("免费") : "Pro"
-                                Text("\(st.name) (ISO \(Int(st.nativeIso))) [\(badge)]").tag(st.name)
+                                Text("\(st.name) (ISO \(Int(st.nativeIso)))").tag(st.name)
                             }
                         }
                         if !stocks.contains(where: { $0.name == film.stock }) {
@@ -714,11 +667,8 @@ struct MacAnalogDarkroomControls: View {
 
                         Divider()
 
-                        HStack(spacing: 4) {
-                            Text(L10n.text("冲印暗房调色 (Lab)"))
-                                .font(.system(size: 11, weight: .semibold))
-                            tierPill(.pro)
-                        }
+                        Text(L10n.text("冲印暗房调色 (Lab)"))
+                            .font(.system(size: 11, weight: .semibold))
                         ParameterRow(
                             title: L10n.text("染料鲜艳度"),
                             value: Binding(
@@ -773,18 +723,15 @@ struct MacAnalogDarkroomControls: View {
 
                         Divider()
 
-                        HStack(spacing: 4) {
-                            Toggle(L10n.text("化学边缘锐度 (Acutance)"), isOn: Binding(
-                                get: { film.acutance.enabled },
-                                set: { on in
-                                    var next = film
-                                    next.acutance.enabled = on
-                                    model.settings.filmEmulsionSettings = next
-                                }
-                            ))
-                            .controlSize(.mini)
-                            tierPill(.pro)
-                        }
+                        Toggle(L10n.text("化学边缘锐度 (Acutance)"), isOn: Binding(
+                            get: { film.acutance.enabled },
+                            set: { on in
+                                var next = film
+                                next.acutance.enabled = on
+                                model.settings.filmEmulsionSettings = next
+                            }
+                        ))
+                        .controlSize(.mini)
                         if film.acutance.enabled {
                             ParameterRow(
                                 title: L10n.text("锐度强度"),
@@ -811,40 +758,7 @@ struct MacAnalogDarkroomControls: View {
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("analog.film.advanced")
             }
-
-            if requiresProForExport {
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: "info.circle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.yellow)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text("Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。"))
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button(L10n.text("输入离线授权码…")) {
-                            model.showingAnalogLicenseSheet = true
-                        }
-                        .buttonStyle(.link)
-                        .font(.system(size: 10, weight: .medium))
-                    }
-                }
-                .padding(7)
-                .background(Color.yellow.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-            }
         }
-    }
-
-    private func tierPill(_ tier: AnalogTier) -> some View {
-        Text(tier == .free ? L10n.text("免费") : "Pro")
-            .font(.system(size: 9, weight: .semibold))
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1.5)
-            .background(
-                tier == .free ? Color.green.opacity(0.16) : Color.yellow.opacity(0.18),
-                in: Capsule()
-            )
-            .foregroundStyle(tier == .free ? Color.green : Color.yellow)
     }
 
     private func printDisplayName(_ key: String) -> String {
