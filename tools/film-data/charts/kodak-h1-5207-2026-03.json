@@ -1,0 +1,244 @@
+{
+  "schema_version": 1,
+  "doc_id": "kodak-h1-5207-2026-03",
+  "materials": {
+    "kodak-vision3-250d-5207": {
+      "manufacturer": "Eastman Kodak Company",
+      "product": "KODAK VISION3 250D Color Negative Film 5207 / 7207",
+      "type": "color_negative",
+      "density_type": "Status M"
+    }
+  },
+  "charts": [
+    {
+      "chart_id": "kodak-h1-5207-2026-03-characteristic",
+      "material_id": "kodak-vision3-250d-5207",
+      "page": 3,
+      "kind": "characteristic_curve",
+      "title": "Sensitometric Curves",
+      "bitmap": {
+        "image": "Im1",
+        "approx_frame_px": [90, 99, 631, 640],
+        "grid_mode": "ticks",
+        "trace_mode": "bundle",
+        "mask_boxes": [
+          {"box": [111, 127, 497, 201], "reason": "Top-left Exposure/Process/Densitometry box"},
+          {"box": [605, 130, 621, 149], "reason": "Inline 'B' curve label"},
+          {"box": [602, 195, 620, 210], "reason": "Inline 'G' curve label below G curve"},
+          {"box": [602, 318, 619, 335], "reason": "Inline 'R' curve label below R curve"}
+        ]
+      },
+      "x": {
+        "quantity": "log_exposure",
+        "unit": "log H (lux-seconds)",
+        "scale": "linear",
+        "range": [-3.7, 1.1],
+        "tick_step": 0.3,
+        "tick_side": "lo",
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak H-1-5207 p3 sensitometric axis labels are rasterized inside bitmap Im1"
+        }
+      },
+      "y": {
+        "quantity": "density",
+        "unit": "Status M Density",
+        "scale": "linear",
+        "range": [0.0, 3.0],
+        "tick_step": 1.0,
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak H-1-5207 p3 sensitometric axis labels are rasterized inside bitmap Im1"
+        }
+      },
+      "curves": [
+        {"label": "blue", "printed_label": "B"},
+        {"label": "green", "printed_label": "G"},
+        {"label": "red", "printed_label": "R"}
+      ],
+      "order_by": {
+        "key": "mean_y",
+        "descending": true,
+        "reason": "Color negative curves never cross: B (top), G (middle), R (bottom)."
+      },
+      "conditions": {
+        "printed": "Exposure: 5500K Daylight, 1/50 sec / Process: ECN-2 / Densitometry: Status M",
+        "densitometry": "Status M",
+        "process": "ECN-2"
+      }
+    },
+    {
+      "chart_id": "kodak-h1-5207-2026-03-mtf",
+      "material_id": "kodak-vision3-250d-5207",
+      "page": 3,
+      "kind": "mtf",
+      "title": "Modulation-Transfer Function Curves",
+      "bitmap": {
+        "image": "Im2",
+        "approx_frame_px": [94, 72, 687, 521],
+        "grid_mode": "full",
+        "trace_mode": "bundle",
+        "mask_boxes": [
+          {"box": [105, 430, 367, 503], "reason": "Bottom-left Exposure/Process/Densitometry box"},
+          {"box": [503, 190, 519, 214], "reason": "Inline 'B' curve label"},
+          {"box": [503, 212, 519, 234], "reason": "Inline 'G' curve label"},
+          {"box": [503, 280, 518, 304], "reason": "Inline 'R' curve label"}
+        ]
+      },
+      "x": {
+        "quantity": "spatial_frequency",
+        "unit": "cycles/mm",
+        "scale": "log",
+        "range": [1.0, 600.0],
+        "ticks": [1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 600.0],
+        "edge_ticks": [true, true],
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak H-1-5207 p3 MTF axis labels are rasterized inside bitmap Im2"
+        }
+      },
+      "y": {
+        "quantity": "response",
+        "unit": "%",
+        "scale": "log",
+        "range": [1.0, 200.0],
+        "ticks": [1.0, 2.0, 3.0, 5.0, 7.0, 10.0, 20.0, 30.0, 50.0, 70.0, 100.0, 200.0],
+        "edge_ticks": [true, true],
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak H-1-5207 p3 MTF axis labels are rasterized inside bitmap Im2"
+        }
+      },
+      "curves": [
+        {"label": "blue", "printed_label": "B"},
+        {"label": "green", "printed_label": "G"},
+        {"label": "red", "printed_label": "R"}
+      ],
+      "order_by": {
+        "key": "min_y",
+        "descending": true,
+        "reason": "At ~80 c/mm high frequency, B sits highest (~38%), G middle (~36%), and R lowest (~17%)."
+      },
+      "conditions": {
+        "printed": "Exposure: 5500K Daylight / Process: ECN-2 / Densitometry: Status M",
+        "process": "ECN-2"
+      }
+    },
+    {
+      "chart_id": "kodak-h1-5207-2026-03-spectral-dye-density",
+      "material_id": "kodak-vision3-250d-5207",
+      "page": 4,
+      "kind": "spectral_dye_density",
+      "title": "Spectral Dye Density Curves",
+      "bitmap": {
+        "image": "Im1",
+        "approx_frame_px": [105, 130, 645, 670],
+        "grid_mode": "ticks",
+        "mask_boxes": [
+          {"box": [119, 622, 446, 650], "reason": "Bottom-left header Process: ECN-2; D-mins subtracted"},
+          {"box": [137, 168, 285, 182], "reason": "Inline 'Midscale Neutral' label"},
+          {"box": [136, 317, 195, 344], "reason": "Inline 'Yellow' label"},
+          {"box": [239, 318, 326, 344], "reason": "Inline 'Magenta' label"},
+          {"box": [463, 318, 508, 336], "reason": "Inline 'Cyan' label"},
+          {"box": [410, 532, 568, 559], "reason": "Inline 'Minimum Density' label"}
+        ]
+      },
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [400.0, 800.0],
+        "tick_step": 100.0,
+        "tick_side": "lo",
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak H-1-5207 p4 dye density axis labels are rasterized inside bitmap Im1"
+        }
+      },
+      "y": {
+        "quantity": "spectral_density",
+        "unit": "Diffuse Spectral Density",
+        "scale": "linear",
+        "range": [-0.2, 1.8],
+        "tick_step": 0.2,
+        "tick_side": "lo",
+        "piecewise": true,
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak H-1-5207 p4 dye density axis labels are rasterized inside bitmap Im1"
+        }
+      },
+      "curves": [
+        {"label": "minimum_density", "printed_label": "Minimum Density", "match": {"style": "dashed"}},
+        {"label": "midscale_neutral", "printed_label": "Midscale Neutral", "match": {"y_range": [0.05, 1.8]}},
+        {"label": "yellow_dye", "printed_label": "Yellow"},
+        {"label": "magenta_dye", "printed_label": "Magenta"},
+        {"label": "cyan_dye", "printed_label": "Cyan"}
+      ],
+      "order_by": {
+        "key": "x_at_max_y",
+        "descending": false,
+        "reason": "After matching dashed Minimum Density and high Midscale Neutral, Yellow/Magenta/Cyan peak left-to-right."
+      },
+      "conditions": {
+        "printed": "Process: ECN-2; D-mins subtracted",
+        "process": "ECN-2"
+      }
+    },
+    {
+      "chart_id": "kodak-h1-5207-2026-03-spectral-sensitivity",
+      "material_id": "kodak-vision3-250d-5207",
+      "page": 4,
+      "kind": "spectral_sensitivity",
+      "title": "Spectral Sensitivity Curves",
+      "bitmap": {
+        "image": "Im2",
+        "approx_frame_px": [105, 158, 693, 603],
+        "grid_mode": "full",
+        "mask_boxes": [
+          {"box": [112, 170, 404, 274], "reason": "Top-left Effective Exposure/Process/Densitometry box"},
+          {"box": [282, 355, 360, 442], "reason": "Inline 'Yellow-Forming Layer' label"},
+          {"box": [416, 398, 491, 466], "reason": "Inline 'Magenta-Forming Layer' label"},
+          {"box": [530, 396, 606, 446], "reason": "Inline 'Cyan-Forming Layer' lower lines"},
+          {"box": [534, 372, 598, 396], "reason": "Inline 'Cyan-Forming Layer' top line"}
+        ]
+      },
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [250.0, 750.0],
+        "tick_step": 50.0,
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak H-1-5207 p4 spectral sensitivity axis labels are rasterized inside bitmap Im2"
+        }
+      },
+      "y": {
+        "quantity": "log_sensitivity",
+        "unit": "log10(1 / erg cm^-2) for D = 0.2 > D-min",
+        "scale": "linear",
+        "range": [0.0, 4.0],
+        "tick_step": 1.0,
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak H-1-5207 p4 spectral sensitivity axis labels are rasterized inside bitmap Im2"
+        }
+      },
+      "curves": [
+        {"label": "yellow_forming_layer", "printed_label": "Yellow-Forming Layer"},
+        {"label": "magenta_forming_layer", "printed_label": "Magenta-Forming Layer"},
+        {"label": "cyan_forming_layer", "printed_label": "Cyan-Forming Layer"}
+      ],
+      "order_by": {
+        "key": "x_at_max_y",
+        "descending": false,
+        "reason": "Layer peaks progress left-to-right (~468, ~548, ~653 nm)."
+      },
+      "conditions": {
+        "printed": "Effective Exposure: 0.02 sec / Process: ECN-2 / Densitometry: Status M / Density: 0.2 > D-min",
+        "process": "ECN-2"
+      }
+    }
+  ]
+}

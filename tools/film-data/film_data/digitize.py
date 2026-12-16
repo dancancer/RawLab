@@ -44,10 +44,11 @@ FILE_KEYS = {"schema_version", "doc_id", "materials", "charts", "notes"}
 MATERIAL_KEYS = {"manufacturer", "product", "type", "density_type", "notes"}
 CHART_KEYS = {
     "chart_id", "material_id", "page", "kind", "title", "approx_frame", "x", "y", "curves", "order_by",
-    "conditions", "notes", "split_subpaths", "stitch_fragments", "ignore_curves",
+    "conditions", "notes", "split_subpaths", "stitch_fragments", "ignore_curves", "bitmap",
 }
-CURVE_KEYS = {"label", "printed_label", "match", "monotonic_exception", "notes"}
+CURVE_KEYS = {"label", "printed_label", "match", "monotonic_exception", "coalesce_onto", "notes"}
 MATCH_KEYS = {"stroke_color", "line_width", "dash"}
+BITMAP_MATCH_KEYS = {"rgb", "color_tol", "style", "x_range", "y_range", "layer"}
 IGNORE_KEYS = {"match", "x_range", "y_range", "reason"}
 ORDER_KEYS_ALLOWED = {"key", "descending", "reason"}
 
@@ -63,11 +64,27 @@ def _is_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def match_errors(match) -> list[str]:
+def match_errors(match, is_bitmap: bool = False) -> list[str]:
     """A match rule must name at least one known property with a value of the right shape."""
     if not isinstance(match, dict) or not match:
         return ["match must be a non-empty object"]
-    errors = _unknown("match", match, MATCH_KEYS)
+    allowed = BITMAP_MATCH_KEYS if is_bitmap else MATCH_KEYS
+    errors = _unknown("match", match, allowed)
+    if is_bitmap:
+        if "rgb" in match and not (
+            isinstance(match["rgb"], list) and len(match["rgb"]) == 3 and all(_is_number(v) for v in match["rgb"])
+        ):
+            errors.append("match.rgb must be [r, g, b]")
+        if "style" in match and match["style"] not in ("solid", "dashed"):
+            errors.append("match.style must be 'solid' or 'dashed'")
+        if "color_tol" in match and not _is_number(match["color_tol"]):
+            errors.append("match.color_tol must be a number")
+        for rk in ("x_range", "y_range"):
+            if rk in match and not (
+                isinstance(match[rk], list) and len(match[rk]) == 2 and all(_is_number(v) for v in match[rk])
+            ):
+                errors.append(f"match.{rk} must be [lo, hi]")
+        return errors
     if "stroke_color" in match and not (
         isinstance(match["stroke_color"], list) and match["stroke_color"] and all(_is_number(v) for v in match["stroke_color"])
     ):
@@ -125,7 +142,11 @@ def validate_chart_file(data: dict, registry: dict[str, dict] | None = None) -> 
             errors.append(f"{cid}: duplicate chart_id")
         seen.add(cid)
         errors += _unknown(cid, chart, CHART_KEYS)
-        missing = [k for k in ("material_id", "page", "kind", "title", "approx_frame", "x", "y", "curves", "conditions") if k not in chart]
+        is_bitmap = "bitmap" in chart
+        req = ["material_id", "page", "kind", "title", "x", "y", "curves", "conditions"]
+        if not is_bitmap:
+            req.append("approx_frame")
+        missing = [k for k in req if k not in chart]
         if missing:
             errors += [f"{cid}: missing '{k}'" for k in missing]
             continue
@@ -135,9 +156,14 @@ def validate_chart_file(data: dict, registry: dict[str, dict] | None = None) -> 
             errors.append(f"{cid}: kind must be one of {', '.join(CHART_KINDS)}")
         if not isinstance(chart["page"], int) or chart["page"] < 1:
             errors.append(f"{cid}: page must be an integer from 1")
-        frame = chart["approx_frame"]
-        if not (isinstance(frame, list) and len(frame) == 4 and frame[0] < frame[2] and frame[1] < frame[3]):
-            errors.append(f"{cid}: approx_frame must be [x0, y0, x1, y1] with x0 < x1 and y0 < y1")
+        if is_bitmap:
+            from .bitmap import validate_bitmap_spec
+
+            errors += validate_bitmap_spec(chart)
+        else:
+            frame = chart["approx_frame"]
+            if not (isinstance(frame, list) and len(frame) == 4 and frame[0] < frame[2] and frame[1] < frame[3]):
+                errors.append(f"{cid}: approx_frame must be [x0, y0, x1, y1] with x0 < x1 and y0 < y1")
         for axis in ("x", "y"):
             try:
                 AxisSpec.from_json(chart[axis]).label_values()
@@ -153,12 +179,19 @@ def validate_chart_file(data: dict, registry: dict[str, dict] | None = None) -> 
         for curve in chart["curves"]:
             errors += _unknown(f"{cid}/{curve.get('label')}", curve, CURVE_KEYS)
             if "match" in curve:
-                errors += [f"{cid}/{curve.get('label')}: {e}" for e in match_errors(curve["match"])]
-        unmatched = [c for c in chart["curves"] if "match" not in c]
+                errors += [f"{cid}/{curve.get('label')}: {e}" for e in match_errors(curve["match"], is_bitmap=is_bitmap)]
+            if "coalesce_onto" in curve:
+                co = curve["coalesce_onto"]
+                if not (isinstance(co, dict) and set(co) == {"target", "reason"} and co["target"] in labels and isinstance(co["reason"], str) and co["reason"].strip()):
+                    errors.append(f"{cid}/{curve.get('label')}: coalesce_onto needs target curve label and reason")
+        layer_map = (chart.get("bitmap") or {}).get("layers", {}).get("curves", {}) if is_bitmap and isinstance(chart.get("bitmap"), dict) else {}
+        unmatched = [c for c in chart["curves"] if "match" not in c and c.get("label") not in layer_map]
         order = chart.get("order_by")
         if order is not None:
             errors += _unknown(f"{cid}: order_by", order, ORDER_KEYS_ALLOWED)
-        if unmatched and not (isinstance(order, dict) and order.get("key") in ORDER_KEYS and order.get("reason")):
+        if unmatched and len(chart["curves"]) > 1 and not (isinstance(order, dict) and order.get("key") in ORDER_KEYS and order.get("reason")):
+            errors.append(f"{cid}: curves without 'match' need order_by with key in {ORDER_KEYS} and a reason")
+        elif unmatched and not is_bitmap and not (isinstance(order, dict) and order.get("key") in ORDER_KEYS and order.get("reason")):
             errors.append(f"{cid}: curves without 'match' need order_by with key in {ORDER_KEYS} and a reason")
         if "split_subpaths" in chart and not isinstance(chart["split_subpaths"], bool):
             errors.append(f"{cid}: split_subpaths must be a boolean")
@@ -585,7 +618,13 @@ def resample(x: np.ndarray, y: np.ndarray, step: float) -> tuple[float, np.ndarr
 
 
 def monotonic_check(
-    values, x_start: float, step: float, exception: dict | None, allowance: float = 0.0, decreasing: bool = False
+    values,
+    x_start: float,
+    step: float,
+    exception: dict | None,
+    allowance: float = 0.0,
+    decreasing: bool = False,
+    noise_floor: float | None = None,
 ) -> tuple[dict, list[str]]:
     """A characteristic curve must not fall (or rise, for reversal film) by more than the drawing noise.
 
@@ -594,12 +633,13 @@ def monotonic_check(
     the curve and not before the extremum (less a small slack), and the part before ``x_from`` still
     has to meet the noise limit. ``allowance`` absorbs the rounding of values read back from a data file.
     """
+    noise = MONOTONIC_NOISE if noise_floor is None else noise_floor
     values = np.asarray(values, dtype=float)
     drop = (values - np.minimum.accumulate(values)) if decreasing else (np.maximum.accumulate(values) - values)
     grid = x_start + step * np.arange(len(values))
     check = {"max_drop": float(drop.max())}
     if exception is None:
-        if check["max_drop"] > MONOTONIC_NOISE + allowance:
+        if check["max_drop"] > noise + allowance:
             verb = "rises" if decreasing else "falls"
             return check, [f"characteristic curve {verb} by {check['max_drop']:.4f}"]
         return check, []
@@ -620,7 +660,7 @@ def monotonic_check(
             )
         before = drop[grid < x_from - 1e-9]
         check["max_drop_before_exception"] = float(before.max()) if len(before) else 0.0
-        if check["max_drop_before_exception"] > MONOTONIC_NOISE + allowance:
+        if check["max_drop_before_exception"] > noise + allowance:
             errors.append(f"characteristic curve {verb} by {check['max_drop_before_exception']:.4f} before x_from")
     elif has_to and not has_from:
         x_to = exception["x_to"]
@@ -630,7 +670,7 @@ def monotonic_check(
             errors.append(f"x_to {x_to:g} is outside the curve ({grid[0]:g} to {grid[-1]:g})")
         after = drop[grid > x_to + 1e-9]
         check["max_drop_after_exception"] = float(after.max()) if len(after) else 0.0
-        if check["max_drop_after_exception"] > MONOTONIC_NOISE + allowance:
+        if check["max_drop_after_exception"] > noise + allowance:
             errors.append(f"characteristic curve {verb} by {check['max_drop_after_exception']:.4f} after x_to")
     else:
         x_from = exception["x_from"]
@@ -641,7 +681,7 @@ def monotonic_check(
             errors.append(f"x_to {x_to:g} is outside the curve ({grid[0]:g} to {grid[-1]:g})")
         outside = drop[(grid < x_from - 1e-9) | (grid > x_to + 1e-9)]
         check["max_drop_outside_exception"] = float(outside.max()) if len(outside) else 0.0
-        if check["max_drop_outside_exception"] > MONOTONIC_NOISE + allowance:
+        if check["max_drop_outside_exception"] > noise + allowance:
             errors.append(f"characteristic curve {verb} by {check['max_drop_outside_exception']:.4f} outside [x_from, x_to]")
     if check["max_drop"] > exception["max_drop"] + allowance:
         errors.append(f"characteristic curve {verb} by {check['max_drop']:.4f}, above the allowed {exception['max_drop']}")
@@ -649,9 +689,17 @@ def monotonic_check(
 
 
 def check_monotonic(
-    values: np.ndarray, x_start: float, step: float, exception: dict | None, name: str, decreasing: bool = False
+    values: np.ndarray,
+    x_start: float,
+    step: float,
+    exception: dict | None,
+    name: str,
+    decreasing: bool = False,
+    noise_floor: float | None = None,
 ) -> dict:
-    check, errors = monotonic_check(values, x_start, step, exception, decreasing=decreasing)
+    check, errors = monotonic_check(
+        values, x_start, step, exception, decreasing=decreasing, noise_floor=noise_floor
+    )
     if errors:
         raise DigitizeError(f"{name}: " + "; ".join(errors))
     return check
@@ -762,32 +810,48 @@ def _round(value: float, decimals: int = 6) -> float:
     return float(round(value, decimals)) + 0.0
 
 
-def chart_record(result: ChartResult) -> dict:
+def chart_record(result) -> dict:
+    from .bitmap import BitmapChartResult
+
     chart, calib = result.chart, result.calibration
     residual = {"x": _round(calib.x.max_residual, 6), "y": _round(calib.y.max_residual, 6)}
     curves = []
     definitions = {c["label"]: c for c in chart["curves"]}
+    is_bitmap = isinstance(result, BitmapChartResult)
     for curve in result.curves:
         exception = definitions[curve.label].get("monotonic_exception")
+        prov = {
+            "doc_id": result.doc_id,
+            "page": chart["page"],
+            "chart_id": chart["chart_id"],
+            "max_tick_residual": residual,
+            "tick_labels": {"x": calib.x.label_check, "y": calib.y.label_check},
+            "method": "pdf-bitmap" if is_bitmap else METHOD,
+            "tool_version": __version__,
+        }
+        if is_bitmap:
+            prov["source_image"] = result.source_image.metadata()
         curves.append(
             {
                 "label": curve.label,
                 **({"monotonic_exception": exception} if exception is not None else {}),
+                **({"coalesce_onto": definitions[curve.label]["coalesce_onto"]} if "coalesce_onto" in definitions[curve.label] else {}),
                 "x_start": _round(curve.x_start),
                 "x_step": curve.x_step,
                 "values": [_round(v, VALUE_DECIMALS) for v in curve.values],
-                "provenance": {
-                    "doc_id": result.doc_id,
-                    "page": chart["page"],
-                    "chart_id": chart["chart_id"],
-                    "max_tick_residual": residual,
-                    "tick_labels": {"x": calib.x.label_check, "y": calib.y.label_check},
-                    "method": METHOD,
-                    "tool_version": __version__,
-                },
+                "provenance": prov,
             }
         )
     frame = calib.frame
+    cal_info = {
+        "frame_px" if is_bitmap else "frame_pt": [_round(v, 3) for v in (frame.x0, frame.y0, frame.x1, frame.y1)],
+        "x_observations": len(calib.x.positions),
+        "y_observations": len(calib.y.positions),
+        "x_tolerance": _round(calib.x.tolerance, 6),
+        "y_tolerance": _round(calib.y.tolerance, 6),
+    }
+    if not is_bitmap:
+        cal_info["bezier_samples_per_segment"] = BEZIER_SAMPLES
     return {
         "chart_id": chart["chart_id"],
         "kind": chart["kind"],
@@ -795,14 +859,7 @@ def chart_record(result: ChartResult) -> dict:
         "x": {"quantity": chart["x"]["quantity"], "unit": chart["x"]["unit"]},
         "y": {"quantity": chart["y"]["quantity"], "unit": chart["y"]["unit"]},
         "conditions": chart["conditions"],
-        "calibration": {
-            "frame_pt": [_round(v, 3) for v in (frame.x0, frame.y0, frame.x1, frame.y1)],
-            "x_observations": len(calib.x.positions),
-            "y_observations": len(calib.y.positions),
-            "x_tolerance": calib.x.tolerance,
-            "y_tolerance": calib.y.tolerance,
-            "bezier_samples_per_segment": BEZIER_SAMPLES,
-        },
+        "calibration": cal_info,
         "curves": curves,
     }
 
@@ -844,7 +901,7 @@ def dump_json(obj, indent: int = 0, wrap: int = 12) -> str:
     return json.dumps(obj, ensure_ascii=False)
 
 
-def digitize_document(chart_file: dict, doc: dict, pdf_path: Path) -> list[ChartResult]:
+def digitize_document(chart_file: dict, doc: dict, pdf_path: Path) -> list:
     if Path(pdf_path).suffix.lower() != ".pdf":
         raise DigitizeError(f"{doc['id']}: {Path(pdf_path).name} is not a PDF; only PDF documents can be digitized")
     actual = sha256_file(pdf_path)
@@ -853,9 +910,14 @@ def digitize_document(chart_file: dict, doc: dict, pdf_path: Path) -> list[Chart
     pages: dict[int, Page] = {}
     results = []
     for chart in chart_file["charts"]:
+        mat_type = chart_file.get("materials", {}).get(chart["material_id"], {}).get("type", "")
+        if "bitmap" in chart:
+            from .bitmap import digitize_bitmap_chart
+
+            results.append(digitize_bitmap_chart(chart, pdf_path, doc["id"], material_type=mat_type))
+            continue
         if chart["page"] not in pages:
             pages[chart["page"]] = read_page(pdf_path, chart["page"])
-        mat_type = chart_file.get("materials", {}).get(chart["material_id"], {}).get("type", "")
         results.append(digitize_chart(chart, pages[chart["page"]], doc["id"], material_type=mat_type))
     return results
 

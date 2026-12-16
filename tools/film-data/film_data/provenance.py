@@ -8,8 +8,9 @@ import re
 import tempfile
 from pathlib import Path
 
+from .bitmap import BITMAP_MAX_TOL, BITMAP_MONOTONIC_CAP
 from .calibrate import LABEL_MIN_MATCHED, axis_tolerance
-from .digitize import VALUE_DECIMALS, axis_quantity_errors, monotonic_check, monotonic_exception_errors
+from .digitize import MONOTONIC_NOISE, VALUE_DECIMALS, axis_quantity_errors, monotonic_check, monotonic_exception_errors
 from .registry import ID_PATTERN, validate_registry
 
 # 上游项目、fispec 与 SMPTE ST 2065 的数值不能作为出处；在来源清单和数据文件里出现都算违规
@@ -32,7 +33,7 @@ ST_2065_PATTERNS = (
     re.compile(r"(?<![\d.])2065-\d"),
 )
 BARE_2065 = re.compile(r"(?<![\d.])2065(?![\d.]?\d)")
-ALLOWED_METHODS = ("pdf-vector",)
+ALLOWED_METHODS = ("pdf-vector", "pdf-bitmap")
 SKIP_DIRS = {".venv", "__pycache__", ".git"}
 
 
@@ -93,7 +94,7 @@ def _tick_label_errors(check) -> list[str]:
     return errors
 
 
-def _monotonic_errors(kind: str, curve: dict, decreasing: bool = False) -> list[str]:
+def _monotonic_errors(kind: str, curve: dict, decreasing: bool = False, noise_floor: float | None = None) -> list[str]:
     """Re-check the shape rule on the stored values, including any exception's cap and reason."""
     exception = curve.get("monotonic_exception")
     if exception is not None:
@@ -110,6 +111,7 @@ def _monotonic_errors(kind: str, curve: dict, decreasing: bool = False) -> list[
             exception,
             allowance=10.0**-VALUE_DECIMALS,
             decreasing=decreasing,
+            noise_floor=noise_floor,
         )
     except (KeyError, TypeError, ValueError) as exc:
         return [f"cannot re-check the curve shape: {exc}"]
@@ -143,11 +145,17 @@ def check_data_file(path: Path, registry: dict[str, dict]) -> list[str]:
             errors.append(f"{name}: {cid}: monotonic_exception belongs on a curve, not on the chart")
         for curve in chart.get("curves", []):
             where = f"{name}: {cid}/{curve.get('label', '?')}"
+            prov = curve.get("provenance")
+            is_bitmap = isinstance(prov, dict) and prov.get("method") == "pdf-bitmap"
             errors += [
                 f"{where}: {e}"
-                for e in _monotonic_errors(chart["kind"], curve, decreasing=(data.get("type") == "color_reversal"))
+                for e in _monotonic_errors(
+                    chart["kind"],
+                    curve,
+                    decreasing=(data.get("type") == "color_reversal"),
+                    noise_floor=(BITMAP_MONOTONIC_CAP if is_bitmap else MONOTONIC_NOISE),
+                )
             ]
-            prov = curve.get("provenance")
             if not isinstance(prov, dict):
                 errors.append(f"{where}: missing provenance")
                 continue
@@ -167,7 +175,17 @@ def check_data_file(path: Path, registry: dict[str, dict]) -> list[str]:
             if prov["chart_id"] != cid:
                 errors.append(f"{where}: provenance chart_id {prov['chart_id']!r} differs from the chart")
             residual = prov["max_tick_residual"]
-            if not (residual.get("x", 1e9) <= x_tol and residual.get("y", 1e9) <= y_tol):
+            if is_bitmap:
+                simg = prov.get("source_image")
+                req_img = ("page", "image_name", "width_px", "height_px", "dpi", "filter")
+                if not isinstance(simg, dict) or any(k not in simg for k in req_img):
+                    errors.append(f"{where}: pdf-bitmap provenance requires source_image with {req_img}")
+                cal = chart.get("calibration") or {}
+                bx_tol = min(BITMAP_MAX_TOL[chart["x"]["quantity"]], float(cal.get("x_tolerance", x_tol)))
+                by_tol = min(BITMAP_MAX_TOL[chart["y"]["quantity"]], float(cal.get("y_tolerance", y_tol)))
+                if not (residual.get("x", 1e9) <= bx_tol and residual.get("y", 1e9) <= by_tol):
+                    errors.append(f"{where}: bitmap tick residual {residual} is above tolerance ({bx_tol}, {by_tol})")
+            elif not (residual.get("x", 1e9) <= x_tol and residual.get("y", 1e9) <= y_tol):
                 errors.append(f"{where}: tick residual {residual} is above the tolerance")
     return errors
 
