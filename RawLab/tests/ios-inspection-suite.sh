@@ -15,6 +15,10 @@ rawlab_ios_host_swiftc "${RAWLABNATIVE_SWIFTC_FLAGS[@]}" \
     -DRAWLAB_INSPECTION_NATIVE_ONLY \
     -module-cache-path "${RAWLAB_TRANSFER_MODULE_CACHE:-$OUT/module-cache}" \
     "$ROOT/RawLab/RawLab/UI/EditorState/EditorCoordinator.swift" \
+    "$ROOT/RawLab/RawLab/UI/EditorState/EditorCoordinator+Preview.swift" \
+    "$ROOT/RawLab/RawLab/UI/EditorState/EditorCoordinator+PresetsAndXMP.swift" \
+    "$ROOT/RawLab/RawLab/UI/EditorState/EditorCoordinator+DraftLifecycle.swift" \
+    "$ROOT/RawLab/RawLab/UI/EditorState/EditorCoordinator+LookLibrary.swift" \
     "$ROOT/RawLab/RawLab/UI/EditorState/EditorToolDraft.swift" \
     "$ROOT/RawLab/RawLab/Core/ViewModel/EditorResetTransaction.swift" \
     "$ROOT/RawLab/RawLab/Core/Models/PhotoImportTypes.swift" \

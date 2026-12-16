@@ -143,22 +143,6 @@ final class EditorModel {
     }
 
     @Observable
-    final class ExportState {
-        var exporting = false
-        var batch: BatchExportModel?
-        var batchSelection = BatchSelectionSession<String>()
-        var batchSelectionPhotos: [String: MacCollectionPhoto] = [:]
-        var collectionExportPreparing = false
-        var collectionExportReview: MacCollectionExportReview?
-        var collectionExportError: String?
-        var collectionError: String?
-        var exportLongEdge: Int?
-        var exportOutputSharpening: OutputSharpening = .off
-        var exportTiffCompression: TiffCompression = .deflate
-        var exportColorSpace: ExportColorSpace = .sRGB
-    }
-
-    @Observable
     final class StatusState {
         var busy = false
         var autoExposing = false
@@ -1061,10 +1045,6 @@ final class EditorModel {
         if quickPresetState.isPreparing { cancelQuickPreset() }
         if collectionExportPreparing { cancelCollectionExportPreparation() }
     } }
-    var exporting: Bool {
-        get { exportState.exporting }
-        set { exportState.exporting = newValue }
-    }
     var previewThumbnailAIRunning: Bool {
         get { statusStateSlice.previewThumbnailAIRunning }
         set { statusStateSlice.previewThumbnailAIRunning = newValue }
@@ -1192,53 +1172,9 @@ final class EditorModel {
         get { statusStateSlice.saveError }
         set { statusStateSlice.saveError = newValue }
     }
-    var batch: BatchExportModel? {
-        get { exportState.batch }
-        set { exportState.batch = newValue }
-    }
-    var batchSelection: BatchSelectionSession<String> {
-        get { exportState.batchSelection }
-        set { exportState.batchSelection = newValue }
-    }
-    var batchSelectionPhotos: [String: MacCollectionPhoto] {
-        get { exportState.batchSelectionPhotos }
-        set { exportState.batchSelectionPhotos = newValue }
-    }
-    var collectionExportPreparing: Bool {
-        get { exportState.collectionExportPreparing }
-        set { exportState.collectionExportPreparing = newValue }
-    }
-    var collectionExportReview: MacCollectionExportReview? {
-        get { exportState.collectionExportReview }
-        set { exportState.collectionExportReview = newValue }
-    }
-    var collectionExportError: String? {
-        get { exportState.collectionExportError }
-        set { exportState.collectionExportError = newValue }
-    }
     @ObservationIgnored var collectionExportGeneration = UUID()
     let collectionExportQueue = DispatchQueue(label: "rawlab.collection.prepare", qos: .userInitiated)
     @ObservationIgnored var prepareCollectionExportOperation: (MacCollectionExportPreparation) throws -> MacCollectionExportReview = { try $0.prepare() }
-    var collectionError: String? {
-        get { exportState.collectionError }
-        set { exportState.collectionError = newValue }
-    }
-    var exportLongEdge: Int? {
-        get { exportState.exportLongEdge }
-        set { exportState.exportLongEdge = newValue }
-    }
-    var exportOutputSharpening: OutputSharpening {
-        get { exportState.exportOutputSharpening }
-        set { exportState.exportOutputSharpening = newValue }
-    }
-    var exportTiffCompression: TiffCompression {
-        get { exportState.exportTiffCompression }
-        set { exportState.exportTiffCompression = newValue }
-    }
-    var exportColorSpace: ExportColorSpace {
-        get { exportState.exportColorSpace }
-        set { exportState.exportColorSpace = newValue }
-    }
     let queue = DispatchQueue(label: "rawlab.render", qos: .userInitiated)
     let debounceQueue = DispatchQueue(label: "rawlab.render.debounce", qos: .userInitiated)
     @ObservationIgnored var scheduler = RenderScheduler<RenderWork>()
