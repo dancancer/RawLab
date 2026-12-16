@@ -39,7 +39,7 @@
     - 优先将末尾完全独立的 `ImageEncoder`（`L2585-L2996`）拆为 `image_encoder.cpp`；
     - 再将 `RAWProcessor::Impl`（`L500-L2275`）按 WB/EXIF/头尺寸探测、预览曝光估算、LibRaw 解包与锐化/去马赛克拆为子翻译单元。
   - **最小验证**：`ctest --test-dir lutools/build-macos --output-on-failure -R "raw|x3f|demosaic"`
-- [ ] **渲染阶段执行器** — [photo_pipeline_stages.cpp](../../lutools/src/core/photo_pipeline_stages.cpp)（2,134 行｜30d: 30 次｜6m: 30 次）
+- [x] **渲染阶段执行器** — [photo_pipeline_stages.cpp](../../lutools/src/core/photo_pipeline_stages.cpp) / [photo_pipeline_look.cpp](../../lutools/src/core/photo_pipeline_look.cpp) / [photo_pipeline_post_look.cpp](../../lutools/src/core/photo_pipeline_post_look.cpp)（原 `photo_pipeline_stages.cpp` 2,134 行｜30d: 30 次｜6m: 30 次）
   - **建议拆分**：拆出 `PreparedPhotoLook`（LUT/DCP/色域与显示编码）、`PreparedPostLook`（后处理/胶片光学/颗粒）与主分块执行调度。
   - **最小验证**：`ctest --test-dir lutools/build-macos --output-on-failure -R "photo|color|pipeline"`
 
