@@ -120,6 +120,7 @@ jobs:
           python scripts/catalog/generate.py --check
           python -m pip install uv==0.9.5
           uv run --project tools/mcp --frozen python -m unittest discover -s tools/mcp/tests -v
+          uv run --project tools/film-data --frozen python -m unittest discover -s tools/film-data/tests -v
           git diff --check
       - name: Check C ABI layout fixture freshness
         shell: bash

@@ -10,8 +10,8 @@
 1. **能直接用的胶片数据主要有两份，都是 MIT 许可证。**
    - spectral_film_lut 约有 68 款材料：30 款彩色负片、20 款印片与相纸、9 款反转片、5 款反转印片、2 款黑白负片和 2 款黑白相纸。
    - alcedo-film-lab 有 53 款。其中 9 款是它从 Kodak、富士数据手册的 PDF 矢量路径重新数字化的，其余取自 spectral_film_lut。
-   - 两份数据都可以随 RawLab 公开分发，附上 MIT 许可声明即可。
-2. **相纸和印片胶片的光谱数据，fotufilm 有一份 Apache-2.0 版本**，也是它从数据手册自行数字化的。它覆盖 Endura Premier、Crystal Archive、Vision 2383 和 2393、EXR 5386、Eterna-CP、Agfa CP30，可以用来交叉核对，也可以直接使用（需附 NOTICE）。
+   - 按许可证，两份数据都可以随 RawLab 公开分发，附上 MIT 许可声明即可。但 RawLab 定为自己数字化，这两份只用来核对，见第 7 点。
+2. **相纸和印片胶片的光谱数据，fotufilm 有一份 Apache-2.0 版本**，也是它从数据手册自行数字化的。它覆盖 Endura Premier、Crystal Archive、Vision 2383 和 2393、EXR 5386、Eterna-CP、Agfa CP30。按许可证可以直接使用（需附 NOTICE），RawLab 只用它来核对。
 3. **CC BY-SA 4.0 的胶片配置可以用，但有额外义务，默认只作对照。**
    - 涉及的是 spektrafilm 的 28 份配置和它的 LUT，以及 fotufilm 的 47 份胶片配置。fotufilm 的配置正好覆盖了 MIT 数据缺的几款：Ilford HP5 Plus、富士 Acros、CineStill。
    - CC BY-SA 4.0 可以单向并入 GPLv3，但改编后的数据要按同一许可证公开、署名，也不许对数据加技术限制。
@@ -27,6 +27,11 @@
    - 源文档按哈希校验下载，不放进仓库。
    - 每次复用都在代码和声明文件里标明。
    - RawLab 重新生成 Analog 资源时，应照这个做法建立来源清单。
+7. **RawLab 的取用原则（2026-12-16 定）：用源头数据，自己数字化。**
+   - 胶片和相纸的曲线（感光度、特性曲线、染料光谱、颗粒度、MTF）一律由 RawLab 从厂商数据手册自行数字化。手册优先取厂商官网的版本，厂商已不再提供时才用存档镜像，并在来源清单里标明是镜像。
+   - 上游项目里从手册数字化出来的数值，许可证再宽松也不直接引用，只用来核对 RawLab 自己的数字化结果。
+   - 上游的数字化方法可以借鉴，例如 film-lab 从 PDF 矢量路径取点、用刻度线校准坐标轴的做法。
+   - 标准数据取自发布机构，例如 CIE 配色函数和照明体用 CIE 官网的数据表。源头需要付费或已经找不到时，才考虑二手转录，并在来源清单里标为二手。
 
 ## 2. 调研对象
 
@@ -44,13 +49,13 @@
 
 | 来源 | 许可证 | 覆盖范围 | RawLab 怎么用 |
 | --- | --- | --- | --- |
-| spectral_film_lut 的数据文件 | MIT | Kodak Portra 160/400/800、Ektar 100、Gold 200、Ultramax 400；Vision3 50D/200T/250D/500T 等电影负片；富士 Pro、Superia、C200、Eterna；Velvia 50、Provia 100F；Tri-X 400、5222 等 | 可用，附 MIT 声明 |
-| film-lab 自行数字化的数据 | MIT（数值部分；文档本身的权利仍归厂商） | Portra 160/400/800、Ektar 100、Gold 200、E100、Velvia 100、Astia 100F | 可用，附 MIT 声明 |
+| spectral_film_lut 的数据文件 | MIT | Kodak Portra 160/400/800、Ektar 100、Gold 200、Ultramax 400；Vision3 50D/200T/250D/500T 等电影负片；富士 Pro、Superia、C200、Eterna；Velvia 50、Provia 100F；Tri-X 400、5222 等 | 只作核对（第 1 节第 7 点） |
+| film-lab 自行数字化的数据 | MIT（数值部分；文档本身的权利仍归厂商） | Portra 160/400/800、Ektar 100、Gold 200、E100、Velvia 100、Astia 100F | 只作核对；它的数字化方法可以借鉴 |
 | spektrafilm 的配置 | CC BY-SA 4.0，另附作者请求 | 28 份，含推片版本 | 不用（尊重作者请求） |
 | fotufilm 的胶片配置 | CC BY-SA 4.0 | 47 份，含 Ilford 黑白、CineStill、Lomography、Instax | 默认只作对照；确有缺口时可用，改编数据按 CC BY-SA 4.0 公开并署名 |
-| 厂商数据手册 PDF | 未授权再分发 | 自行数字化时的原始来源 | 只发数字化后的数值 |
+| 厂商数据手册 PDF | 未授权再分发 | 自行数字化时的原始来源 | RawLab 的唯一数据来源；只发自己数字化后的数值 |
 
-**黑白：** 有 MIT 数据的只有 Kodak 的 Tri-X 400 和 5222 两款负片；Ilford 的 HP5 Plus、Delta、FP4 和富士 Acros II 要自己数字化。
+**黑白：** 有 MIT 数据的只有 Kodak 的 Tri-X 400 和 5222 两款负片；Ilford 的 HP5 Plus、Delta、FP4 和富士 Acros II 上游都没有。按第 1 节第 7 点，RawLab 所有型号都自己数字化，这一差别只影响能不能找到核对对象。
 
 **CineStill：** 没有官方光谱数据手册。它是去掉防光晕层的 Vision3 电影负片，只能按"电影负片，去掉防光晕层后光晕更强"来推断。
 
@@ -69,7 +74,7 @@
 | --- | --- | --- |
 | APD 光谱响应（SMPTE ST 2065-2:2020）和 ADX 编码（ST 2065-3） | SMPTE 版权，保留全部权利 | 不随包分发。film-lab 也只在运行时下载、不放进仓库，并注明"需要法律审查" |
 | ADX10 转 ACES 的常数和步骤（aces-dev v1.3.1） | A.M.P.A.S. 许可证（宽松，含免责和"不得用于背书"条款） | 可用，附声明 |
-| Status A、Status M 密度响应表（python-colormath） | BSD-3-Clause | 可用，附声明；原始定义见 ISO 5-3 |
+| Status A、Status M 密度响应表（python-colormath） | BSD-3-Clause | 这是 ISO 5-3 的二手转录；ISO 5-3 是付费标准。按第 1 节第 7 点，用哪一份待定 |
 | 负片扫描的理想扫描仪光带（film-lab P14） | 自定义参数，没有第三方数据 | 做法可以直接照搬 |
 | Frontier 扫描表（NegPy） | GPL-3.0 | film-lab 已弃用，不用 |
 | 自动反相方法（NexFilm） | GPL-3.0-only | 只参考步骤思路，不读代码 |
@@ -79,7 +84,7 @@
 
 | 数据 | 许可证 | 说明 |
 | --- | --- | --- |
-| CIE 1931 配色函数、CIE 标准照明体 | film-lab 记为 CC BY-SA 4.0（CIE 官网的数据表） | 这些是标准里的事实数值，风险低。随包分发时要登记来源，或改用 BSD-3 许可的 colour-science 转录版，在 A0 步定下 |
+| CIE 1931 配色函数、CIE 标准照明体 | film-lab 记为 CC BY-SA 4.0（CIE 官网的数据表） | 用 CIE 官网的数据表（源头数据）。烘焙时按 SHA-256 下载，不放进仓库，应用里只带计算结果；来源清单里登记 CIE 的署名和许可证 |
 | rawtoaces-data 的训练光谱和相机灵敏度 | Apache-2.0 | 可用 |
 | USGS 光谱库 v7、NIST 人体皮肤反射率 | 美国公有领域 / CC0 | 可用 |
 | ISSA 皮肤光谱、南美南锥自然物反射率、巴拿马 BCI 植物高光谱 | CC BY 4.0 | 可用，需署名（CC BY 不要求同许可证共享） |

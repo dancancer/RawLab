@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "doc_id": "kodak-e4070-2017-12",
+  "materials": {
+    "kodak-endura-premier": {
+      "manufacturer": "Kodak Alaris",
+      "product": "KODAK PROFESSIONAL ENDURA Premier Paper",
+      "type": "paper",
+      "density_type": "Status A"
+    }
+  },
+  "charts": [
+    {
+      "chart_id": "kodak-e4070-2017-12-characteristic",
+      "material_id": "kodak-endura-premier",
+      "page": 4,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves",
+      "approx_frame": [364.7, 534.8, 549.2, 719.4],
+      "x": {"quantity": "log_exposure", "unit": "log10 lux·s", "scale": "linear", "range": [-3.0, 0.0], "tick_step": 1.0},
+      "y": {"quantity": "density", "unit": "Status A density", "scale": "linear", "range": [0.0, 3.0], "tick_step": 1.0},
+      "curves": [
+        {
+          "label": "red",
+          "printed_label": "R",
+          "monotonic_exception": {
+            "max_drop": 0.025,
+            "x_from": -0.38,
+            "reason": "After its maximum at log H -0.38 the drawn red curve falls slowly to the right frame edge, by 0.020 density over 23 grid points. The fall is smooth, so it is the drawn shoulder, not drawing noise. Green and blue fall by less than the 0.01 noise limit after their maxima and need no exception."
+          }
+        },
+        {"label": "green", "printed_label": "G"},
+        {"label": "blue", "printed_label": "B"}
+      ],
+      "order_by": {
+        "key": "max_y",
+        "descending": true,
+        "reason": "The chart prints R, then G and B below it, at the shoulder; in the toe the red and green curves lie on top of each other, so the order uses the maximum density."
+      },
+      "conditions": {
+        "printed": "Exposure: 0.5 second  Process: RA-4 95 °F (35 °C), 45 sec  Densitometry: Status A",
+        "exposure": "0.5 second",
+        "process": "RA-4 95 °F (35 °C), 45 sec",
+        "densitometry": "Status A",
+        "exposure_light": "not stated"
+      },
+      "notes": "The degree signs of the process temperature are drawn as small vector circles, not text."
+    },
+    {
+      "chart_id": "kodak-e4070-2017-12-spectral-sensitivity",
+      "material_id": "kodak-endura-premier",
+      "page": 4,
+      "kind": "spectral_sensitivity",
+      "title": "Spectral-Sensitivity Curves",
+      "approx_frame": [350.6, 324.7, 551.1, 476.3],
+      "x": {"quantity": "wavelength", "unit": "nm", "scale": "linear", "range": [250.0, 750.0], "tick_step": 50.0},
+      "y": {"quantity": "log_sensitivity", "unit": "log10 (cm²/erg)", "scale": "linear", "range": [-2.0, 2.0], "tick_step": 1.0},
+      "curves": [
+        {"label": "yellow_forming_layer", "printed_label": "Yellow-Forming Layer"},
+        {"label": "magenta_forming_layer", "printed_label": "Magenta-Forming Layer"},
+        {"label": "cyan_forming_layer", "printed_label": "Cyan-Forming Layer"}
+      ],
+      "order_by": {
+        "key": "x_at_max_y",
+        "descending": false,
+        "reason": "Yellow-, magenta- and cyan-forming layers peak in the blue, green and red in that order; each printed label sits next to its curve."
+      },
+      "conditions": {
+        "printed": "Effective Exposure: 0.5 sec  Process: RA-4",
+        "effective_exposure": "0.5 sec",
+        "process": "RA-4",
+        "criterion_density": "not stated",
+        "sensitivity_definition": "*Sensitivity = reciprocal of exposure (erg/cm2) required to produce specified density"
+      }
+    },
+    {
+      "chart_id": "kodak-e4070-2017-12-spectral-dye-density",
+      "material_id": "kodak-endura-premier",
+      "page": 5,
+      "kind": "spectral_dye_density",
+      "title": "Spectral-Dye-Density Curves",
+      "approx_frame": [88.8, 557.1, 273.3, 741.4],
+      "x": {"quantity": "wavelength", "unit": "nm", "scale": "linear", "range": [400.0, 700.0], "tick_step": 50.0},
+      "y": {"quantity": "spectral_density", "unit": "diffuse spectral density", "scale": "linear", "range": [0.0, 2.5], "tick_step": 0.5},
+      "curves": [
+        {"label": "yellow_dye", "printed_label": "Yellow"},
+        {"label": "magenta_dye", "printed_label": "Magenta"},
+        {"label": "cyan_dye", "printed_label": "Cyan"}
+      ],
+      "order_by": {
+        "key": "x_at_max_y",
+        "descending": false,
+        "reason": "Yellow, magenta and cyan dyes absorb blue, green and red in that order; the printed labels sit over the peaks."
+      },
+      "conditions": {
+        "printed": "Process: RA-4",
+        "process": "RA-4"
+      },
+      "notes": "Each dye curve peaks at about density 1.0 on the chart; the chart does not state how the dyes were normalized."
+    }
+  ]
+}
