@@ -162,6 +162,8 @@ set(CORE_SOURCES
     src/core/gui_store_windows.cpp
     src/platform/file_lock.cpp
     src/core/image_header_probe.cpp
+    src/core/photo_pipeline_look.cpp
+    src/core/photo_pipeline_post_look.cpp
     src/core/photo_pipeline_stages.cpp
     src/core/hsl_probe.cpp
     src/core/bsh_diagnostics.cpp
