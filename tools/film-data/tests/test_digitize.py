@@ -1,0 +1,250 @@
+import hashlib
+import json
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import numpy as np
+
+from film_data import CHARTS_DIR, SOURCES_FILE
+from film_data.digitize import (
+    DigitizeError,
+    chart_record,
+    digitize_chart,
+    digitize_document,
+    load_chart_file,
+    resample,
+    validate_chart_file,
+    write_material_files,
+)
+from film_data.overlay import render_svg
+from film_data.pdfvec import read_page_paths
+from film_data.registry import load_registry
+from pdfgen import Chart, Curve, bezier_y, build_pdf, even_quad
+
+HIGH = [even_quad(400.3, 550.0, (1.0, 2.2, 0.4, 1.5)), even_quad(550.0, 699.6, (1.5, 2.6, 1.9, 2.0))]
+LOW = [even_quad(400.3, 699.6, (0.2, 0.9, 0.1, 0.5))]
+
+
+def curve_y(quads, x):
+    out = np.empty_like(x)
+    for quad in quads:
+        sel = (x >= quad[0][0] - 1e-9) & (x <= quad[-1][0] + 1e-9)
+        out[sel] = bezier_y(quad, x[sel])
+    return out
+
+
+def page_paths(chart: Chart):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "t.pdf"
+        path.write_bytes(build_pdf([chart.content()]))
+        return read_page_paths(path, 1)
+
+
+def two_curve_chart(**kw) -> Chart:
+    return Chart(curves=[Curve(beziers=LOW, rgb=(0, 0, 1)), Curve(beziers=HIGH, rgb=(1, 0, 0), **kw)])
+
+
+class ResampleTests(unittest.TestCase):
+    def test_grid_stays_inside_the_curve(self):
+        x = np.array([400.3, 500.0, 699.6])
+        y = np.array([1.0, 2.0, 0.0])
+        start, values, info = resample(x, y, 1.0)
+        self.assertEqual(start, 401.0)
+        self.assertEqual(len(values), 699 - 401 + 1)
+        self.assertAlmostEqual(values[0], 1.0 + 0.7 / 99.7, places=9)
+        self.assertAlmostEqual(values[99], 2.0, places=9)
+        self.assertEqual(info["backtrack_x"], 0.0)
+
+    def test_reversed_input_and_backtrack_are_recorded(self):
+        x = np.array([0.0, 0.10, 0.09, 0.30])
+        start, values, info = resample(x, np.array([0.0, 1.0, 1.0, 3.0]), 0.01)
+        self.assertAlmostEqual(info["backtrack_x"], 0.01, places=9)
+        self.assertEqual(start, 0.0)
+        self.assertEqual(len(values), 31)
+
+    def test_shorter_than_one_step_fails(self):
+        with self.assertRaises(DigitizeError):
+            resample(np.array([400.2, 400.8]), np.array([1.0, 1.0]), 1.0)
+
+
+class DigitizeChartTests(unittest.TestCase):
+    def test_bezier_curves_are_recovered(self):
+        chart = two_curve_chart()
+        spec = chart.spec(labels=("high", "low"))
+        result = digitize_chart(spec, page_paths(chart), "doc-1")
+        by_label = {c.label: c for c in result.curves}
+        for label, quads in (("high", HIGH), ("low", LOW)):
+            curve = by_label[label]
+            self.assertEqual(curve.x_start, 401.0)
+            xs = curve.x_start + np.arange(len(curve.values))
+            self.assertEqual(xs[-1], 699.0)
+            # 64 段折线逼近三次曲线的误差远小于 0.001
+            np.testing.assert_allclose(curve.values, curve_y(quads, xs), atol=1e-3)
+        self.assertEqual(by_label["high"].check["bezier_segments"], 2)
+
+    def test_polyline_curve(self):
+        pts = [(-3.0, 0.2), (-2.0, 0.3), (-1.0, 1.2), (0.0, 2.1), (0.5, 2.3)]
+        chart = Chart(x_range=(-4.0, 1.0), x_step=1.0, y_range=(0.0, 3.0), y_step=1.0, curves=[Curve(polyline=pts)])
+        spec = chart.spec(labels=("red",), kind="characteristic_curve")
+        result = digitize_chart(spec, page_paths(chart), "doc-1")
+        curve = result.curves[0]
+        self.assertAlmostEqual(curve.x_start, -3.0)
+        self.assertAlmostEqual(curve.x_step, 0.01)
+        xs = curve.x_start + 0.01 * np.arange(len(curve.values))
+        np.testing.assert_allclose(curve.values, np.interp(xs, *zip(*pts)), atol=1e-6)
+
+    def test_order_rule_assigns_labels(self):
+        chart = two_curve_chart()
+        result = digitize_chart(chart.spec(labels=("high", "low")), page_paths(chart), "doc-1")
+        means = {c.label: float(np.mean(c.values)) for c in result.curves}
+        self.assertGreater(means["high"], means["low"])
+
+    def test_match_rule_assigns_by_stroke_color(self):
+        chart = two_curve_chart()
+        spec = chart.spec(labels=("red_one", "blue_one"))
+        spec["curves"] = [
+            {"label": "blue_one", "match": {"stroke_color": [0, 0, 1]}},
+            {"label": "red_one", "match": {"stroke_color": [1, 0, 0]}},
+        ]
+        result = digitize_chart(spec, page_paths(chart), "doc-1")
+        by_label = {c.label: c for c in result.curves}
+        self.assertEqual(by_label["red_one"].path.stroke_color, (1.0, 0.0, 0.0))
+        self.assertGreater(np.mean(by_label["red_one"].values), np.mean(by_label["blue_one"].values))
+
+    def test_curve_count_must_match(self):
+        chart = two_curve_chart()
+        with self.assertRaisesRegex(DigitizeError, "found 2 curve paths, expected 3"):
+            digitize_chart(chart.spec(labels=("a", "b", "c")), page_paths(chart), "doc-1")
+
+    def test_duplicate_segment_is_dropped(self):
+        chart = two_curve_chart(repeat_first_segment=True)
+        result = digitize_chart(chart.spec(labels=("high", "low")), page_paths(chart), "doc-1")
+        high = next(c for c in result.curves if c.label == "high")
+        self.assertEqual(high.check["duplicate_segments_removed"], 1)
+        xs = high.x_start + np.arange(len(high.values))
+        np.testing.assert_allclose(high.values, curve_y(HIGH, xs), atol=1e-3)
+
+    def test_curve_that_turns_back_fails(self):
+        loop = [[(420.0, 1.0), (520.0, 1.5), (380.0, 2.0), (480.0, 2.3)]]
+        chart = Chart(curves=[Curve(beziers=loop)])
+        with self.assertRaisesRegex(DigitizeError, "steps back"):
+            digitize_chart(chart.spec(labels=("a",)), page_paths(chart), "doc-1")
+
+    def falling_chart(self):
+        pts = [(-3.0, 0.2), (-1.0, 2.0), (-0.5, 2.5), (0.0, 2.48)]
+        return Chart(x_range=(-4.0, 1.0), x_step=1.0, y_range=(0.0, 3.0), y_step=1.0, curves=[Curve(polyline=pts)])
+
+    def test_falling_characteristic_curve_fails(self):
+        chart = self.falling_chart()
+        with self.assertRaisesRegex(DigitizeError, "falls by 0.02"):
+            digitize_chart(chart.spec(labels=("red",), kind="characteristic_curve"), page_paths(chart), "doc-1")
+
+    def test_shoulder_exception_applies_only_after_x_from(self):
+        chart = self.falling_chart()
+        spec = chart.spec(labels=("red",), kind="characteristic_curve")
+        spec["monotonic_exception"] = {"max_drop": 0.025, "x_from": -0.6, "reason": "drawn shoulder"}
+        result = digitize_chart(spec, page_paths(chart), "doc-1")
+        self.assertAlmostEqual(result.curves[0].check["max_drop"], 0.02, places=4)
+        spec["monotonic_exception"]["x_from"] = 0.5
+        with self.assertRaisesRegex(DigitizeError, "before x_from"):
+            digitize_chart(spec, page_paths(chart), "doc-1")
+
+
+class DocumentTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        chart = two_curve_chart()
+        self.pdf = self.dir / "doc.pdf"
+        self.pdf.write_bytes(build_pdf([chart.content()]))
+        self.doc = {"id": "doc-1", "sha256": hashlib.sha256(self.pdf.read_bytes()).hexdigest(), "used_for": ["test-material"]}
+        self.chart_file = {
+            "schema_version": 1,
+            "doc_id": "doc-1",
+            "materials": {"test-material": {"manufacturer": "M", "product": "P", "type": "paper", "density_type": "Status A"}},
+            "charts": [chart.spec(labels=("high", "low"))],
+        }
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_hash_mismatch_stops(self):
+        doc = dict(self.doc, sha256="0" * 64)
+        with self.assertRaisesRegex(DigitizeError, "expected"):
+            digitize_document(self.chart_file, doc, self.pdf)
+
+    def test_material_file_has_provenance_per_curve(self):
+        results = digitize_document(self.chart_file, self.doc, self.pdf)
+        (path,) = write_material_files(self.chart_file, results, self.dir / "data")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(data["material_id"], "test-material")
+        self.assertEqual(data["inferred_rules"], [])
+        (chart,) = data["charts"]
+        for curve in chart["curves"]:
+            prov = curve["provenance"]
+            self.assertEqual(prov["doc_id"], "doc-1")
+            self.assertEqual(prov["page"], 1)
+            self.assertEqual(prov["method"], "pdf-vector")
+            self.assertLess(prov["max_tick_residual"]["x"], 0.5)
+            self.assertEqual(curve["x_step"], 1.0)
+
+    def test_other_documents_charts_are_kept(self):
+        results = digitize_document(self.chart_file, self.doc, self.pdf)
+        other = chart_record(results[0])
+        other["chart_id"] = "from-other-doc"
+        for curve in other["curves"]:
+            curve["provenance"]["doc_id"] = "doc-2"
+        target = self.dir / "data" / "test-material.json"
+        target.parent.mkdir()
+        target.write_text(json.dumps({"charts": [other]}), encoding="utf-8")
+        write_material_files(self.chart_file, results, self.dir / "data")
+        ids = [c["chart_id"] for c in json.loads(target.read_text(encoding="utf-8"))["charts"]]
+        self.assertEqual(ids, ["from-other-doc", "test-chart"])
+
+    def test_overlay_draws_every_resampled_point(self):
+        (result,) = digitize_document(self.chart_file, self.doc, self.pdf)
+        root = ET.fromstring(render_svg(result))
+        circles = root.findall(".//{http://www.w3.org/2000/svg}circle")
+        self.assertEqual(len(circles), sum(len(c.values) for c in result.curves))
+
+
+class ChartDefinitionTests(unittest.TestCase):
+    def base(self):
+        return {
+            "schema_version": 1,
+            "doc_id": "doc-1",
+            "materials": {"m": {"manufacturer": "M", "product": "P", "type": "paper", "density_type": "Status A"}},
+            "charts": [dict(Chart().spec(labels=("a",)), material_id="m")],
+        }
+
+    def test_valid_definition(self):
+        self.assertEqual(validate_chart_file(self.base()), [])
+
+    def test_missing_conditions_and_reason(self):
+        data = self.base()
+        del data["charts"][0]["conditions"]
+        self.assertTrue(any("conditions" in e for e in validate_chart_file(data)))
+        data = self.base()
+        del data["charts"][0]["order_by"]["reason"]
+        self.assertTrue(any("order_by" in e for e in validate_chart_file(data)))
+
+    def test_shoulder_exception_is_capped(self):
+        data = self.base()
+        data["charts"][0]["kind"] = "characteristic_curve"
+        data["charts"][0]["x"]["quantity"] = "log_exposure"
+        data["charts"][0]["monotonic_exception"] = {"max_drop": 0.2, "x_from": 0, "reason": "too loose"}
+        self.assertTrue(any("monotonic_exception" in e for e in validate_chart_file(data)))
+
+    def test_committed_chart_definitions_are_valid(self):
+        registry = load_registry(SOURCES_FILE)
+        files = sorted(CHARTS_DIR.glob("*.json"))
+        self.assertTrue(files)
+        for path in files:
+            data = load_chart_file(path, registry)
+            self.assertEqual(path.stem, data["doc_id"])
+
+
+if __name__ == "__main__":
+    unittest.main()
