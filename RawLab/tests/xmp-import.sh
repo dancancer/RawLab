@@ -26,7 +26,12 @@ for source in \
     core/lut_preview_comparison \
     core/dcp_compiler \
     core/dcp_look \
+    core/edit_store_android_props \
+    core/edit_store_sqlite_raii \
+    core/edit_store_legacy_canon \
+    core/edit_store_strict_json \
     core/edit_store_sqlite \
+    core/edit_store_gui_bridge \
     core/atomic_output_transaction \
     platform/file_lock \
     ffi/xmp_c \
