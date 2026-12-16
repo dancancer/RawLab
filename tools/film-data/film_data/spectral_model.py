@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Sequence
 
 import numpy as np
+from scipy.interpolate import PchipInterpolator
 from scipy.optimize import nnls
 
 from . import DATA_DIR
@@ -446,7 +447,42 @@ class StockBakeConfig:
     channel_offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
     print_balance_rgb: tuple[float, float, float] = (0.0, 0.0, 0.0)
     target_gray_y: float = 0.155
+    tone_knots_lh: tuple[float, ...] | None = None
+    chroma_interlayer: tuple[tuple[float, ...], ...] | None = None
+    bw_rgb_mix: tuple[float, tuple[float, float, float]] | None = None
     extra_rules: tuple[str, ...] = ()
+
+
+TONE_LOG_H_KNOTS = np.array([-1.5, -1.0, -0.5, -0.25, 0.0, 0.25, 0.5, 1.0, 1.5], dtype=np.float64)
+
+
+def _apply_tone_and_chroma_shaping(
+    log_h_raw: np.ndarray,
+    mid_log_h: np.ndarray,
+    cfg: StockBakeConfig,
+) -> np.ndarray:
+    """Apply smooth neutral tone-spline shaping and neutral-invariant chromatic interlayer correction."""
+    out = log_h_raw
+    if cfg.tone_knots_lh is not None:
+        knots = np.asarray(cfg.tone_knots_lh, dtype=np.float64)
+        pchip = PchipInterpolator(TONE_LOG_H_KNOTS, knots, extrapolate=True)
+        dx = out - mid_log_h[None, :]
+        m_lum = np.clip(np.mean(dx, axis=-1, keepdims=True), -2.2, 2.2)
+        out = out + pchip(m_lum)
+    if cfg.chroma_interlayer is not None:
+        w = np.asarray(cfg.chroma_interlayer, dtype=np.float64)  # (3, 12)
+        dx = out - mid_log_h[None, :]
+        m_lum = np.clip(np.mean(dx, axis=-1, keepdims=True), -1.5, 1.5)
+        c = np.clip(dx - m_lum, -2.0, 2.0)  # strictly 0 on all neutral grays
+        feats = np.column_stack([
+            c[:, 0], c[:, 1], c[:, 2],
+            m_lum[:, 0] * c[:, 0], m_lum[:, 0] * c[:, 1], m_lum[:, 0] * c[:, 2],
+            c[:, 0] ** 2, c[:, 1] ** 2, c[:, 2] ** 2,
+            c[:, 0] * c[:, 1], c[:, 1] * c[:, 2], c[:, 2] * c[:, 0],
+        ])
+        delta = feats @ w.T
+        out = out + 0.42 * np.tanh(delta / 0.42)
+    return out
 
 
 # Canonical negative dye/print bridge scale (net printing density range [0, D_PRINT_SPAN])
@@ -508,6 +544,7 @@ def bake_color_negative_stock_lut(
         log_h_raw = target_mid_log_h[None, :] + ((log_h_raw - target_mid_log_h[None, :]) @ m_lh.T)
     if any(abs(o) > 1e-5 for o in cfg.channel_offset):
         log_h_raw = log_h_raw + np.asarray(cfg.channel_offset, dtype=np.float64)[None, :]
+    log_h_raw = _apply_tone_and_chroma_shaping(log_h_raw, target_mid_log_h, cfg)
 
     # Point-wise DIR coupler inhibition
     s = cfg.dir_strength
@@ -637,6 +674,7 @@ def bake_reversal_stock_lut(
         log_h_raw = mid_log_h[None, :] + ((log_h_raw - mid_log_h[None, :]) @ m_lh.T)
     if any(abs(o) > 1e-5 for o in cfg.channel_offset):
         log_h_raw = log_h_raw + np.asarray(cfg.channel_offset, dtype=np.float64)[None, :]
+    log_h_raw = _apply_tone_and_chroma_shaping(log_h_raw, mid_log_h, cfg)
     if cfg.stock_id == "Velvia 100" and cfg.log_h_matrix is None:
         # Temper Velvia 100's steeper blue-layer slope (-2.32 vs -2.05 R) and nudge green-channel density balance
         # to eliminate the olive-yellow skin cast while preserving jewel-like Velvia landscape saturation.
@@ -698,7 +736,18 @@ def bake_bw_stock_lut(
 
     refl = prior.reconstruct_rec2020(rgb2020)
     q_raw = np.maximum((refl * illum[None, :]) @ mat.sens, 1e-12) * gain  # (N, 1)
+    if cfg.bw_rgb_mix is not None:
+        alpha, wrgb = cfg.bw_rgb_mix
+        w_arr = np.asarray(wrgb, dtype=np.float64)
+        w_arr = w_arr / max(float(np.sum(w_arr)), 1e-9)
+        gray_scale = (10.0**target_mid_log_h) / 0.18
+        q_panchrom = np.maximum(rgb2020 @ w_arr[:, None], 1e-12) * gray_scale
+        q_raw = (1.0 - float(alpha)) * q_raw + float(alpha) * q_panchrom
     log_h = np.log10(q_raw)
+    if cfg.tone_knots_lh is not None:
+        pchip = PchipInterpolator(TONE_LOG_H_KNOTS, np.asarray(cfg.tone_knots_lh, dtype=np.float64), extrapolate=True)
+        m_lum = np.clip(log_h - target_mid_log_h, -2.2, 2.2)
+        log_h = log_h + pchip(m_lum)
     d_silver = eval_characteristic(mat, log_h)[:, 0]  # (N,)
 
     # Evaluate relative to mid-gray log exposure preserving authentic film gamma & latitude
@@ -715,7 +764,7 @@ def bake_bw_stock_lut(
     if cfg.gamma_scale <= 1.25:
         rel = np.where(rel > 0.36, 0.36 + 0.24 * np.tanh((rel - 0.36) / 0.28), rel)
     else:
-        rel = np.where(rel > 0.48, 0.48 + 0.16 * np.tanh((rel - 0.48) / 0.22), rel)
+        rel = np.where(rel > 0.50, 0.50 + 0.28 * np.tanh((rel - 0.50) / 0.28), rel)
     norm_d = np.clip(rel + (D_PRINT_MID / D_PRINT_SPAN), 0.0, 1.0)
     rgb_achrom = np.repeat(norm_d[:, None], 3, axis=1)
     lut = rgb_achrom.reshape(lut_size, lut_size, lut_size, 3)
@@ -741,6 +790,8 @@ def bake_color_print_lut(
     crosstalk_blend: float = 0.0,
     highlight_shoulder: float = 0.0,
     gray_balance_log_h: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    shadow_knee: float = 0.0,
+    shadow_span: float = 0.0,
     lut_size: int = 33,
 ) -> tuple[np.ndarray, dict]:
     """Bake 33^3 normalized negative printing density -> linear Rec.709/sRGB [0, 1]^3."""
@@ -750,6 +801,14 @@ def bake_color_print_lut(
 
     # Map normalized c_rgb -> net density [B, G, R] relative to D_PRINT_MID
     net_bgr = (c_rgb[:, [2, 1, 0]] - (D_PRINT_MID / D_PRINT_SPAN)) * D_PRINT_SPAN * contrast_scale
+    if shadow_span > 1e-4:
+        lo = net_bgr < -shadow_knee
+        if np.any(lo):
+            net_bgr = np.where(
+                lo,
+                -shadow_knee - shadow_span * np.tanh((-net_bgr - shadow_knee) / shadow_span),
+                net_bgr,
+            )
     if highlight_shoulder > 1e-4:
         # Smoothly compress upper negative density above +0.20 so +2..+6 EV retains continuous headroom
         # instead of slamming into paper D_min plateau at c=0.70.
@@ -829,6 +888,8 @@ def bake_reversal_lightbox_lut(
     mat: FilmMaterialData,
     max_dyes_rgb: Sequence[float],
     tables: StandardTables,
+    black_floor_flare: float = 0.0005,
+    surround_power: float = (0.525 / 0.59) - 1.0,
     lut_size: int = 33,
 ) -> tuple[np.ndarray, dict]:
     """Bake 33^3 reversal film dye record -> linear Rec.709/sRGB lightbox view."""
@@ -854,9 +915,9 @@ def bake_reversal_lightbox_lut(
     # Dark-surround lightbox viewing adaptation with low optical flare (~0.05% linear)
     # keeping slide blacks crisp (~0.015 sRGB) without crushing dark reds.
     y_lum = np.maximum(xyz[:, 1], 1e-7)
-    surround_gain = np.power(y_lum, (0.525 / 0.59) - 1.0)
-    xyz = xyz * np.clip(surround_gain, 0.55, 1.45)[:, None]
-    xyz = 0.999 * xyz + 0.0005 * d65_xyz[None, :]
+    surround_gain = np.power(y_lum, surround_power)
+    xyz = xyz * np.clip(surround_gain, 0.45, 1.55)[:, None]
+    xyz = (1.0 - black_floor_flare) * xyz + black_floor_flare * d65_xyz[None, :]
 
     lin_srgb = soft_gamut_compress_srgb(xyz_to_linear_srgb(xyz))
     return lin_srgb.reshape(lut_size, lut_size, lut_size, 3), {
@@ -894,9 +955,9 @@ def bake_bw_print_lut(
     r_norm = np.clip((r_raw - r_black) / max(r_white - r_black, 1e-6), 0.0, 1.0)
     # Optical enlarger black-floor flare (~0.42% linear -> ~L* 5.5 at -4 EV) + smooth highlight shoulder
     r_norm = 0.994 * r_norm + 0.0042
-    hi = r_norm > 0.72
+    hi = r_norm > 0.85
     if np.any(hi):
-        r_norm = np.where(hi, 0.72 + 0.25 * np.tanh((r_norm - 0.72) / 0.34), r_norm)
+        r_norm = np.where(hi, 0.85 + 0.15 * np.tanh((r_norm - 0.85) / 0.16), r_norm)
     lin_achrom = np.repeat(r_norm[:, None], 3, axis=1)
     return lin_achrom.reshape(lut_size, lut_size, lut_size, 3), {
         "print_id": print_id,

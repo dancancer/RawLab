@@ -464,7 +464,7 @@ void main() {
     if (u0.z != 0u) {
         float lum = 0.35 * c.r + 0.50 * c.g + 0.15 * c.b;
         float maxCh = max(c.r, max(c.g, c.b));
-        float sig = max(lum, maxCh * 0.80);
+        float sig = max(lum, maxCh * 0.78);
         float soft = clamp(sig - f0.y + f0.z, 0.0, 2.0 * f0.z);
         float ex = (soft * soft) / (4.0 * f0.z + 1e-5) + max(0.0, sig - f0.y - f0.z);
         imageStore(pierceTex, xy, vec4(ex, ex, ex, 1.0));
@@ -499,7 +499,7 @@ void main() {
     vec3 c = max(texelFetch(linInTex, xy, 0).rgb, vec3(0.0));
     if (hR > 1e-6 || hG > 1e-6) {
         float amount = redW.w;
-        float mask = 1.0 / (1.0 + 0.55 * max(c.r, c.g));
+        float mask = 1.0 / (1.0 + 0.60 * max(c.r, c.g));
         c.r = min(c.r + amount * mask * hR, 65000.0);
         c.g = min(c.g + amount * mask * hG, 65000.0);
         c.b = min(c.b + amount * mask * (hG * 0.06), 65000.0);

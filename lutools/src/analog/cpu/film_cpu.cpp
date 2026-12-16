@@ -169,7 +169,7 @@ void applyLinearEmulsionHalation(
                 // Calibrated red-sensitive antihalation base-reflectance pierce weighting.
                 const float lum = 0.35f * r + 0.50f * g + 0.15f * b;
                 const float maxCh = std::max({r, g, b});
-                const float sig = std::max(lum, maxCh * 0.80f);
+                const float sig = std::max(lum, maxCh * 0.78f);
                 const float soft = std::clamp(sig - threshold + knee, 0.0f, 2.0f * knee);
                 const float ex = (soft * soft) / (4.0f * knee + 1e-5f) + std::max(0.0f, sig - threshold - knee);
                 pierce[idx + 0] = ex;
@@ -232,7 +232,7 @@ void applyLinearEmulsionHalation(
                 const size_t idx = (static_cast<size_t>(y) * w + x) * 3u;
                 const float r = std::max(0.0f, linRgb[idx + 0]);
                 const float g = std::max(0.0f, linRgb[idx + 1]);
-                const float mask = 1.0f / (1.0f + 0.55f * std::max(r, g));
+                const float mask = 1.0f / (1.0f + 0.60f * std::max(r, g));
                 linRgb[idx + 0] += amount * mask * hR;
                 linRgb[idx + 1] += amount * mask * hG;
                 linRgb[idx + 2] += amount * mask * (hG * 0.06f);

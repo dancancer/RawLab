@@ -540,7 +540,7 @@ kernel void analogFilmPrepLinear(
     if (p.halEnabled != 0u) {
         float lum = 0.35f * c.r + 0.50f * c.g + 0.15f * c.b;
         float maxCh = max(c.r, max(c.g, c.b));
-        float sig = max(lum, maxCh * 0.80f);
+        float sig = max(lum, maxCh * 0.78f);
         float soft = clamp(sig - p.halThreshold + p.halKnee, 0.0f, 2.0f * p.halKnee);
         float ex = (soft * soft) / (4.0f * p.halKnee + 1e-5f) + max(0.0f, sig - p.halThreshold - p.halKnee);
         pierceTex.write(float4(ex, ex, ex, 1.0f), gid);
@@ -572,7 +572,7 @@ kernel void analogFilmHalationComposite(
 
     float3 c = max(linInTex.read(gid).rgb, float3(0.0f));
     if (hR > 1e-6f || hG > 1e-6f) {
-        float mask = 1.0f / (1.0f + 0.55f * max(c.r, c.g));
+        float mask = 1.0f / (1.0f + 0.60f * max(c.r, c.g));
         c.r = min(c.r + p.amount * mask * hR, 65000.0f);
         c.g = min(c.g + p.amount * mask * hG, 65000.0f);
         c.b = min(c.b + p.amount * mask * (hG * 0.06f), 65000.0f);

@@ -477,7 +477,7 @@ void main(uint3 dtid : SV_DispatchThreadID) {
     if (u0.z != 0u) {
         float lum = 0.35f * c.r + 0.50f * c.g + 0.15f * c.b;
         float maxCh = max(c.r, max(c.g, c.b));
-        float sig = max(lum, maxCh * 0.80f);
+        float sig = max(lum, maxCh * 0.78f);
         float soft = clamp(sig - f0.y + f0.z, 0.0f, 2.0f * f0.z);
         float ex = (soft * soft) / (4.0f * f0.z + 1e-5f) + max(0.0f, sig - f0.y - f0.z);
         pierceTex[dtid.xy] = float4(ex, ex, ex, 1.0f);
@@ -514,7 +514,7 @@ void main(uint3 dtid : SV_DispatchThreadID) {
     float3 c = max(linInTex.Load(int3(dtid.xy, 0)).rgb, 0.0f);
     if (hR > 1e-6f || hG > 1e-6f) {
         float amount = redW.w;
-        float mask = 1.0f / (1.0f + 0.55f * max(c.r, c.g));
+        float mask = 1.0f / (1.0f + 0.60f * max(c.r, c.g));
         c.r = min(c.r + amount * mask * hR, 65000.0f);
         c.g = min(c.g + amount * mask * hG, 65000.0f);
         c.b = min(c.b + amount * mask * (hG * 0.06f), 65000.0f);

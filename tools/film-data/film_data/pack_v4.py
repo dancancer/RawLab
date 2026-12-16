@@ -16,6 +16,12 @@ from typing import Any
 import numpy as np
 
 from . import DATA_DIR
+from .calibration_tables import (
+    BW_CALIBRATION,
+    CNEG_CALIBRATION,
+    PRINT_CALIBRATION,
+    REVERSAL_CALIBRATION,
+)
 from .diffusion_bake import assert_zero_trademarks
 from .spectral_model import (
     StockBakeConfig,
@@ -301,383 +307,56 @@ def bake_film_pack(
     reversal_meta: dict[str, dict[str, Any]] = {}
 
     # All 20 v21 stock IDs organized cleanly across PhotoColor, Vision3, PhotoReversal, PhotoBW
-    color_neg_specs: list[tuple[StockBakeConfig, Any, Any]] = [
-        (
-            StockBakeConfig(
-                stock_id="Portra 160",
-                display_name="Portra 160",
-                system="PhotoColor",
-                default_print="photocolor_std",
-                material_id=portra_160.material_id,
-                native_iso=160.0,
-                grain_factor=0.94,
-                is_free=True,
-                hal_default_amount=0.60,
-                dir_strength=0.015,
-                gamma_scale=1.0,
-                illuminant_cct=5500.0,
-                exposure_offset_ev=-0.50,
-                exposure_matrix=(
-                    (1.0, 0.3451, 0.1137),
-                    (0.0, 1.0, 0.0),
-                    (0.031, 0.0208, 1.0),
-                ),
-                log_h_matrix=(
-                    (1.7566, -0.4712, -0.2476),
-                    (-0.1232, 1.5252, -0.1887),
-                    (0.1635, -0.2129, 1.1470),
-                ),
-                print_balance_rgb=(-0.0346, -0.0475, -0.0186),
-            ),
-            portra_160,
-            endura,
-        ),
-        (
-            StockBakeConfig(
-                stock_id="Portra 400",
-                display_name="Portra 400",
-                system="PhotoColor",
-                default_print="photocolor_std",
-                material_id=portra_400.material_id,
-                native_iso=400.0,
-                grain_factor=1.10,
-                hal_default_amount=0.65,
-                dir_strength=0.002,
-                gamma_scale=1.0,
-                illuminant_cct=5500.0,
-                exposure_offset_ev=-0.358,
-                exposure_matrix=(
-                    (1.0, 0.1816, 0.0874),
-                    (0.0, 1.0, 0.0),
-                    (0.1510, 0.1633, 1.0),
-                ),
-                log_h_matrix=(
-                    (1.3256, -0.2392, -0.1999),
-                    (-0.0890, 1.3816, -0.1525),
-                    (-0.2297, -0.1423, 1.4539),
-                ),
-                print_balance_rgb=(-0.0428, -0.0531, -0.0197),
-            ),
-            portra_400,
-            endura,
-        ),
-        (
-            StockBakeConfig(
-                stock_id="Portra 800",
-                display_name="Portra 800",
-                system="PhotoColor",
-                default_print="photocolor_std",
-                material_id=portra_800.material_id,
-                native_iso=800.0,
-                grain_factor=1.29,
-                hal_default_amount=0.68,
-                dir_strength=0.036,
-                gamma_scale=1.0,
-                illuminant_cct=5500.0,
-                exposure_offset_ev=-0.261,
-                exposure_matrix=(
-                    (1.0, 0.0483, 0.0526),
-                    (0.0, 1.0, 0.0),
-                    (0.1733, 0.3020, 1.0),
-                ),
-                log_h_matrix=(
-                    (1.2659, -0.1550, -0.1986),
-                    (-0.0692, 1.3636, -0.1173),
-                    (-0.1325, -0.3435, 1.5867),
-                ),
-                print_balance_rgb=(-0.0303, -0.0438, -0.0159),
-            ),
-            portra_800,
-            endura,
-        ),
-        (
-            StockBakeConfig(
-                stock_id="Gold 200",
-                display_name="Gold 200",
-                system="PhotoColor",
-                default_print="photocolor_std",
-                material_id=gold_200.material_id,
-                native_iso=200.0,
-                grain_factor=1.27,
-                hal_default_amount=0.65,
-                dir_strength=0.448,
-                gamma_scale=1.0,
-                illuminant_cct=5500.0,
-                exposure_offset_ev=0.187,
-                exposure_matrix=(
-                    (1.0, 0.1101, 0.0994),
-                    (0.0, 1.0, 0.0),
-                    (0.0830, 0.2187, 1.0),
-                ),
-                log_h_matrix=(
-                    (1.4213, -0.3126, -0.1849),
-                    (-0.2301, 1.3468, 0.0239),
-                    (-0.1462, -0.3337, 1.4919),
-                ),
-                print_balance_rgb=(-0.0269, -0.0489, -0.0119),
-            ),
-            gold_200,
-            endura,
-        ),
-        (
-            StockBakeConfig(
-                stock_id="Ektar 100",
-                display_name="Ektar 100",
-                system="PhotoColor",
-                default_print="photocolor_std",
-                material_id=ektar_100.material_id,
-                native_iso=100.0,
-                grain_factor=0.82,
-                hal_default_amount=0.62,
-                dir_strength=0.048,
-                gamma_scale=1.0,
-                illuminant_cct=5500.0,
-                exposure_offset_ev=-0.464,
-                exposure_matrix=(
-                    (1.0, 0.1159, 0.2018),
-                    (0.0, 1.0, 0.0),
-                    (0.0982, 0.0002, 1.0),
-                ),
-                log_h_matrix=(
-                    (1.5984, -0.0251, -0.4353),
-                    (-0.1123, 1.6359, -0.0983),
-                    (-0.0991, -0.1064, 1.4601),
-                ),
-                print_balance_rgb=(-0.0287, -0.0415, -0.0234),
-            ),
-            ektar_100,
-            endura,
-        ),
+    cneg_defs = [
+        ("Portra 160", "Portra 160", "PhotoColor", "photocolor_std", portra_160, endura, 160.0, 0.87, True, False, 0.60, 0.26, ()),
+        ("Portra 400", "Portra 400", "PhotoColor", "photocolor_std", portra_400, endura, 400.0, 0.90, False, False, 0.65, 0.26, ()),
+        ("Portra 800", "Portra 800", "PhotoColor", "photocolor_std", portra_800, endura, 800.0, 1.03, False, False, 0.68, 0.26, ()),
+        ("Gold 200", "Gold 200", "PhotoColor", "photocolor_std", gold_200, endura, 200.0, 1.04, False, False, 0.65, 0.26, ()),
+        ("Ektar 100", "Ektar 100", "PhotoColor", "photocolor_std", ektar_100, endura, 100.0, 0.76, False, False, 0.62, 0.26, ()),
         # D2 Option A: ColorPlus 200 derived from digitized Gold 200 (E-7022) with independent
-        # parametric tone/color calibration (softer shadow toe, gentler contrast, warmer highlight print balance).
-        (
-            StockBakeConfig(
-                stock_id="ColorPlus 200",
-                display_name="ColorPlus 200",
-                system="PhotoColor",
-                default_print="photocolor_std",
-                material_id=gold_200.material_id,
-                native_iso=200.0,
-                grain_factor=1.29,
-                hal_default_amount=0.65,
-                dir_strength=0.448,
-                gamma_scale=1.0,
-                illuminant_cct=5500.0,
-                exposure_offset_ev=0.230,
-                exposure_matrix=(
-                    (1.0, 0.1263, 0.1182),
-                    (0.0, 1.0, 0.0),
-                    (0.0748, 0.1875, 1.0),
-                ),
-                log_h_matrix=(
-                    (1.5331, -0.3124, -0.2670),
-                    (-0.2425, 1.4168, 0.0005),
-                    (-0.1352, -0.3053, 1.5136),
-                ),
-                print_balance_rgb=(-0.0210, -0.0368, 0.0028),
-                extra_rules=(
-                    "d2_option_a_derived_from_kodak_gold_200",
-                    "colorplus_calibrated_interlayer_and_warm_highlight_print_balance",
-                ),
-            ),
-            gold_200,
-            endura,
-        ),
+        # parametric tone/color calibration.
+        ("ColorPlus 200", "ColorPlus 200", "PhotoColor", "photocolor_std", gold_200, endura, 200.0, 1.11, False, False, 0.65, 0.26,
+         ("d2_option_a_derived_from_kodak_gold_200", "colorplus_calibrated_interlayer_and_warm_highlight_print_balance")),
         # D1: Halation-free stocks derived from Vision3 500T / 250D with enhanced unbacked halation defaults
-        (
-            StockBakeConfig(
-                stock_id="CineStill 800T",
-                display_name="800T Halation-Free",
-                system="PhotoColor",
-                default_print="photocolor_std",
-                material_id=v5219.material_id,
-                native_iso=800.0,
-                grain_factor=1.31,
-                unbacked_halation=True,
-                hal_default_amount=1.35,
-                hal_default_amber=0.22,
-                dir_strength=0.054,
-                gamma_scale=1.0,
-                illuminant_cct=3200.0,
-                exposure_offset_ev=0.0,
-                exposure_matrix=(
-                    (1.0, 0.0360, 0.0960),
-                    (0.0, 1.0, 0.0),
-                    (0.0440, 0.1880, 1.0),
-                ),
-                log_h_matrix=(
-                    (1.4376, 0.1378, -0.4177),
-                    (0.0306, 1.4365, -0.0916),
-                    (-0.0395, -0.2568, 1.5769),
-                ),
-                print_balance_rgb=(-0.0331, -0.0423, -0.0105),
-                extra_rules=(
-                    "d1_derived_from_vision3_500t_5219_remjet_removed",
-                    "d5_preserve_v21_stock_id_descriptive_display_name",
-                    "unbacked_emulsion_enhanced_halation_default_1_35",
-                ),
-            ),
-            v5219,
-            endura,
-        ),
-        (
-            StockBakeConfig(
-                stock_id="CineStill 400D",
-                display_name="400D Halation-Free",
-                system="PhotoColor",
-                default_print="photocolor_std",
-                material_id=v5207.material_id,
-                native_iso=400.0,
-                grain_factor=1.14,
-                unbacked_halation=True,
-                hal_default_amount=1.30,
-                hal_default_amber=0.24,
-                dir_strength=0.094,
-                gamma_scale=1.0,
-                illuminant_cct=5500.0,
-                exposure_offset_ev=0.383,
-                exposure_matrix=(
-                    (1.0, 0.1327, 0.0997),
-                    (0.0, 1.0, 0.0),
-                    (0.0735, 0.2132, 1.0),
-                ),
-                log_h_matrix=(
-                    (1.5401, -0.0725, -0.2750),
-                    (-0.0195, 1.4464, -0.0005),
-                    (-0.1228, -0.1586, 1.6008),
-                ),
-                print_balance_rgb=(-0.0327, -0.0473, -0.0064),
-                extra_rules=(
-                    "d1_derived_from_vision3_250d_5207_remjet_removed",
-                    "d5_preserve_v21_stock_id_descriptive_display_name",
-                    "unbacked_emulsion_enhanced_halation_default_1_30",
-                ),
-            ),
-            v5207,
-            endura,
-        ),
-        # Vision3 Cinema line (printed on Vision 2383 by default; tungsten 3200K for T-stocks, daylight 5500K for D-stocks)
-        (
-            StockBakeConfig(
-                stock_id="50D",
-                display_name="50D",
-                system="Vision3",
-                default_print="vv83_v3_std",
-                material_id=v5203.material_id,
-                native_iso=50.0,
-                grain_factor=0.72,
-                hal_default_amount=0.60,
-                dir_strength=0.145,
-                gamma_scale=1.0,
-                toe_lift=0.141,
-                illuminant_cct=5500.0,
-                exposure_offset_ev=-0.030,
-                exposure_matrix=(
-                    (1.0, 0.0, 0.0010),
-                    (0.0291, 1.0, 0.0),
-                    (0.0012, 0.0065, 1.0),
-                ),
-                log_h_matrix=(
-                    (1.1096, -0.0488, 0.1273),
-                    (-0.0908, 1.2998, -0.0287),
-                    (-0.0671, -0.0290, 1.2541),
-                ),
-                print_balance_rgb=(-0.0341, -0.0591, -0.0597),
-            ),
-            v5203,
-            print_2383,
-        ),
-        (
-            StockBakeConfig(
-                stock_id="200T",
-                display_name="200T",
-                system="Vision3",
-                default_print="vv83_v3_std",
-                material_id=v5213.material_id,
-                native_iso=200.0,
-                grain_factor=0.94,
-                hal_default_amount=0.62,
-                dir_strength=0.013,
-                gamma_scale=1.0,
-                toe_lift=0.150,
-                illuminant_cct=3200.0,
-                exposure_offset_ev=-0.500,
-                exposure_matrix=(
-                    (1.0, 0.0, 0.0702),
-                    (0.0235, 1.0, 0.0),
-                    (0.0, 0.0, 1.0),
-                ),
-                log_h_matrix=(
-                    (1.2733, -0.0552, -0.0105),
-                    (-0.1044, 1.3805, -0.0598),
-                    (-0.0163, -0.0947, 1.1462),
-                ),
-                print_balance_rgb=(-0.0122, -0.0581, -0.0614),
-            ),
-            v5213,
-            print_2383,
-        ),
-        (
-            StockBakeConfig(
-                stock_id="250D",
-                display_name="250D",
-                system="Vision3",
-                default_print="vv83_v3_std",
-                material_id=v5207.material_id,
-                native_iso=250.0,
-                grain_factor=0.96,
-                hal_default_amount=0.64,
-                dir_strength=0.009,
-                gamma_scale=1.0,
-                toe_lift=0.149,
-                illuminant_cct=5500.0,
-                exposure_offset_ev=0.189,
-                exposure_matrix=(
-                    (1.0, 0.0, 0.0422),
-                    (0.0004, 1.0, 0.0),
-                    (0.0, 0.0, 1.0),
-                ),
-                log_h_matrix=(
-                    (1.1379, -0.0366, 0.0551),
-                    (-0.0323, 1.2394, -0.0115),
-                    (-0.1091, 0.0417, 1.1526),
-                ),
-                print_balance_rgb=(-0.0193, -0.0615, -0.0545),
-            ),
-            v5207,
-            print_2383,
-        ),
-        (
-            StockBakeConfig(
-                stock_id="500T",
-                display_name="500T",
-                system="Vision3",
-                default_print="vv83_v3_std",
-                material_id=v5219.material_id,
-                native_iso=500.0,
-                grain_factor=1.14,
-                hal_default_amount=0.68,
-                dir_strength=0.0,
-                gamma_scale=1.0,
-                toe_lift=0.150,
-                illuminant_cct=3200.0,
-                exposure_offset_ev=-0.500,
-                exposure_matrix=(
-                    (1.0, 0.0, 0.1374),
-                    (0.0029, 1.0, 0.0),
-                    (0.0018, 0.0, 1.0),
-                ),
-                log_h_matrix=(
-                    (1.4478, -0.1356, -0.0514),
-                    (-0.0508, 1.4402, -0.1049),
-                    (-0.0227, -0.0414, 1.1581),
-                ),
-                print_balance_rgb=(-0.0172, -0.0687, -0.0735),
-            ),
-            v5219,
-            print_2383,
-        ),
+        ("CineStill 800T", "800T Halation-Free", "PhotoColor", "photocolor_std", v5219, endura, 800.0, 1.06, False, True, 1.35, 0.22,
+         ("d1_derived_from_vision3_500t_5219_remjet_removed", "d5_preserve_v21_stock_id_descriptive_display_name", "unbacked_emulsion_enhanced_halation_default_1_35")),
+        ("CineStill 400D", "400D Halation-Free", "PhotoColor", "photocolor_std", v5207, endura, 400.0, 0.97, False, True, 1.30, 0.24,
+         ("d1_derived_from_vision3_250d_5207_remjet_removed", "d5_preserve_v21_stock_id_descriptive_display_name", "unbacked_emulsion_enhanced_halation_default_1_30")),
+        ("50D", "50D", "Vision3", "vv83_v3_std", v5203, print_2383, 50.0, 0.71, False, False, 0.60, 0.26, ()),
+        ("200T", "200T", "Vision3", "vv83_v3_std", v5213, print_2383, 200.0, 0.73, False, False, 0.62, 0.26, ()),
+        ("250D", "250D", "Vision3", "vv83_v3_std", v5207, print_2383, 250.0, 0.77, False, False, 0.64, 0.26, ()),
+        ("500T", "500T", "Vision3", "vv83_v3_std", v5219, print_2383, 500.0, 0.82, False, False, 0.68, 0.26, ()),
     ]
+    color_neg_specs: list[tuple[StockBakeConfig, Any, Any]] = []
+    for sid, dname, sys_name, def_prn, mat, def_paper, iso, grain_f, is_free, unbacked, hal_amt, hal_amb, xrules in cneg_defs:
+        cal = CNEG_CALIBRATION[sid]
+        color_neg_specs.append((
+            StockBakeConfig(
+                stock_id=sid,
+                display_name=dname,
+                system=sys_name,
+                default_print=def_prn,
+                material_id=mat.material_id,
+                native_iso=iso,
+                grain_factor=grain_f,
+                is_free=is_free,
+                unbacked_halation=unbacked,
+                hal_default_amount=hal_amt,
+                hal_default_amber=hal_amb,
+                dir_strength=float(cal["dir_strength"]),
+                gamma_scale=1.0,
+                illuminant_cct=float(cal["cct"]),
+                exposure_offset_ev=float(cal["exposure_offset_ev"]),
+                exposure_matrix=tuple(tuple(float(v) for v in r) for r in cal["exposure_matrix"]),
+                log_h_matrix=tuple(tuple(float(v) for v in r) for r in cal["log_h_matrix"]),
+                print_balance_rgb=tuple(float(v) for v in cal["print_balance_rgb"]),
+                tone_knots_lh=tuple(float(v) for v in cal["tone_knots_lh"]),
+                chroma_interlayer=tuple(tuple(float(v) for v in r) for r in cal["chroma_interlayer"]),
+                extra_rules=xrules,
+            ),
+            mat,
+            def_paper,
+        ))
 
     for cfg, mat, def_paper in color_neg_specs:
         lut, meta = bake_color_negative_stock_lut(
@@ -708,33 +387,14 @@ def bake_film_pack(
         )
 
     # Reversal Slide line (calibrated spectral overlap, interlayer matrices, and D50 lightbox gray point)
-    reversal_specs = [
-        (
-            "Velvia 50", velvia_50, "reversal_velvia50", 0.002, 1.0, 50.0, 0.61, 0.1365, -0.1379,
-            ((1.0, 0.0089, 0.0494), (0.0, 1.0, 0.0), (0.1592, 0.3183, 1.0)),
-            ((0.8499, 0.2949, -0.2041), (0.0275, 1.1989, -0.2758), (-0.1252, -0.1580, 1.2199)),
-            (0.0224, -0.0127, -0.0169),
-        ),
-        (
-            "Velvia 100", velvia_100, "reversal_velvia100", 0.0, 1.0, 100.0, 0.69, 0.1402, -0.1462,
-            ((1.0, 0.0, 0.0), (0.0071, 1.0, 0.0), (0.0109, 0.4023, 1.0)),
-            ((0.5751, 0.1439, -0.0233), (-0.0469, 1.0944, -0.2203), (-0.0371, -0.2573, 1.0232)),
-            (-0.0048, 0.0035, -0.0133),
-        ),
-        (
-            "Provia 100F", provia_100f, "reversal_provia100f", 0.001, 1.0, 100.0, 0.66, 0.1497, -0.1654,
-            ((1.0, 0.0300, 0.0530), (0.0, 1.0, 0.0), (0.0553, 0.4800, 1.0)),
-            ((0.6341, 0.2158, -0.0826), (-0.0460, 1.0006, -0.1721), (-0.0556, -0.3524, 1.2268)),
-            (-0.0045, -0.0085, -0.0088),
-        ),
-        (
-            "Ektachrome 100", ektachrome_e100, "reversal_ektachrome", 0.0, 1.0, 100.0, 0.71, 0.1410, -0.0983,
-            ((1.0, 0.0012, 0.0), (0.0, 1.0, 0.0), (0.0871, 0.4541, 1.0)),
-            ((0.7385, 0.3243, -0.1161), (0.0102, 1.1433, -0.1892), (-0.0253, -0.1739, 1.1440)),
-            (0.0171, -0.0138, -0.0149),
-        ),
+    reversal_defs = [
+        ("Velvia 50", velvia_50, "reversal_velvia50", 50.0, 1.16),
+        ("Velvia 100", velvia_100, "reversal_velvia100", 100.0, 1.01),
+        ("Provia 100F", provia_100f, "reversal_provia100f", 100.0, 1.11),
+        ("Ektachrome 100", ektachrome_e100, "reversal_ektachrome", 100.0, 1.12),
     ]
-    for sid, mat, def_print, dir_s, gamma, iso, grain_f, tgy, ev_off, m_exp, m_lh, ch_off in reversal_specs:
+    for sid, mat, def_print, iso, grain_f in reversal_defs:
+        cal = REVERSAL_CALIBRATION[sid]
         cfg = StockBakeConfig(
             stock_id=sid,
             display_name=sid,
@@ -745,20 +405,28 @@ def bake_film_pack(
             grain_factor=grain_f,
             hal_default_amount=0.45,
             hal_default_amber=0.22,
-            dir_strength=dir_s,
-            gamma_scale=gamma,
+            dir_strength=float(cal["dir_strength"]),
+            gamma_scale=1.0,
             illuminant_cct=5500.0,
-            exposure_offset_ev=ev_off,
-            target_gray_y=tgy,
-            exposure_matrix=m_exp,
-            log_h_matrix=m_lh,
-            channel_offset=ch_off,
+            exposure_offset_ev=float(cal["exposure_offset_ev"]),
+            target_gray_y=float(cal["target_gray_y"]),
+            exposure_matrix=tuple(tuple(float(v) for v in r) for r in cal["exposure_matrix"]),
+            log_h_matrix=tuple(tuple(float(v) for v in r) for r in cal["log_h_matrix"]),
+            channel_offset=tuple(float(v) for v in cal["channel_offset"]),
+            tone_knots_lh=tuple(float(v) for v in cal["tone_knots_lh"]),
+            chroma_interlayer=tuple(tuple(float(v) for v in r) for r in cal["chroma_interlayer"]),
         )
         lut, meta = bake_reversal_stock_lut(cfg, mat, tables, prior, lut_size=lut_size)
         lut_idx = len(stock_luts)
         stock_luts.append(lut)
         stock_meta.append(meta)
-        reversal_meta[def_print] = {"mat": mat, "max_dyes_rgb": meta["max_dyes_rgb"]}
+        reversal_meta[def_print] = {
+            "stock_id": sid,
+            "mat": mat,
+            "max_dyes_rgb": meta["max_dyes_rgb"],
+            "black_floor_flare": float(cal["black_floor_flare"]),
+            "surround_power": float(cal["surround_power"]),
+        }
         stocks.append(
             BakedStockEntry(
                 stock_id=sid,
@@ -781,13 +449,15 @@ def bake_film_pack(
         )
 
     # B&W Negative line (calibrated per-stock characteristic speed, contrast gamma, and latitude)
-    bw_specs = [
-        ("Delta 400", delta_400, 400.0, 1.35, False, 0.502, 1.093, 0.001),
-        ("Tri-X 400", trix_400, 400.0, 1.76, True, 0.800, 1.094, 0.0),
-        ("HP5 400", hp5_400, 400.0, 1.65, False, 0.130, 1.204, 0.0),
-        ("Acros 100II", acros_100ii, 100.0, 0.84, False, -0.598, 1.849, 0.076),
+    bw_defs = [
+        ("Delta 400", delta_400, 400.0, 2.18, False),
+        ("Tri-X 400", trix_400, 400.0, 2.74, True),
+        ("HP5 400", hp5_400, 400.0, 2.66, False),
+        ("Acros 100II", acros_100ii, 100.0, 1.71, False),
     ]
-    for sid, mat, iso, grain_f, is_free, ev_off, bw_gamma, bw_toe in bw_specs:
+    for sid, mat, iso, grain_f, is_free in bw_defs:
+        cal = BW_CALIBRATION[sid]
+        bw_mix = cal.get("bw_rgb_mix")
         cfg = StockBakeConfig(
             stock_id=sid,
             display_name=sid,
@@ -800,9 +470,15 @@ def bake_film_pack(
             hal_default_amount=0.40,
             hal_default_amber=0.18,
             illuminant_cct=5500.0,
-            exposure_offset_ev=ev_off,
-            gamma_scale=bw_gamma,
-            toe_lift=bw_toe,
+            exposure_offset_ev=float(cal["exposure_offset_ev"]),
+            gamma_scale=float(cal["gamma_scale"]),
+            toe_lift=float(cal["toe_lift"]),
+            tone_knots_lh=tuple(float(v) for v in cal["tone_knots_lh"]),
+            bw_rgb_mix=(
+                (float(bw_mix[0]), (float(bw_mix[1][0]), float(bw_mix[1][1]), float(bw_mix[1][2])))
+                if bw_mix is not None
+                else None
+            ),
         )
         lut, meta = bake_bw_stock_lut(cfg, mat, tables, prior, lut_size=lut_size)
         lut_idx = len(stock_luts)
@@ -833,27 +509,30 @@ def bake_film_pack(
     prints_list: list[tuple[str, np.ndarray]] = []
     print_meta: list[dict[str, Any]] = []
 
-    color_print_specs = [
-        ("photocolor_std", endura, v5207, 5000.0, False, 0.6381, 0.0200, 0.8454, 0.550, 1.0965, (0.0091, -0.0098, -0.0008)),
-        ("photocolor_ext", crystal_archive, v5207, 5000.0, False, 0.5047, 0.0200, 0.8594, 0.550, 1.1771, (0.0102, -0.0066, -0.0052)),
-        ("vv83_v3_std", print_2383, v5207, 6500.0, False, 0.8232, 0.0005, 0.8962, 0.500, 0.0500, (0.0281, 0.0010, 0.0033)),
-        ("vv83_v3_ext", print_2393, v5207, 6500.0, False, 0.7405, 0.0005, 0.9385, 0.500, 0.0500, (0.0134, -0.0063, -0.0045)),
-        ("vv83_v3_neutral", print_2383, v5207, 6500.0, True, 0.8354, 0.0005, 0.8885, 0.454, 0.4018, (0.0389, 0.0054, 0.0211)),
+    color_print_papers = [
+        ("photocolor_std", endura, v5207),
+        ("photocolor_ext", crystal_archive, v5207),
+        ("vv83_v3_std", print_2383, v5207),
+        ("vv83_v3_ext", print_2393, v5207),
+        ("vv83_v3_neutral", print_2383, v5207),
     ]
-    for pid, paper, canon_neg, vcct, neut, cscale, flare, tg_sa, cb, sh, gb in color_print_specs:
+    for pid, paper, canon_neg in color_print_papers:
+        pc = PRINT_CALIBRATION[pid]
         plut, pmeta = bake_color_print_lut(
             pid,
             paper,
             tables,
             canon_neg,
-            view_cct=vcct,
-            neutral_balance=neut,
-            contrast_scale=cscale,
-            flare=flare,
-            target_gray_status_a=tg_sa,
-            crosstalk_blend=cb,
-            highlight_shoulder=sh,
-            gray_balance_log_h=gb,
+            view_cct=float(pc["view_cct"]),
+            neutral_balance=bool(pc["neutral_balance"]),
+            contrast_scale=float(pc["contrast_scale"]),
+            flare=float(pc["flare"]),
+            target_gray_status_a=float(pc["target_gray_status_a"]),
+            crosstalk_blend=float(pc["crosstalk_blend"]),
+            highlight_shoulder=float(pc["highlight_shoulder"]),
+            gray_balance_log_h=tuple(float(v) for v in pc["gray_balance_log_h"]),
+            shadow_knee=float(pc["shadow_knee"]),
+            shadow_span=float(pc["shadow_span"]),
             lut_size=lut_size,
         )
         prints_list.append((pid, plut))
@@ -862,7 +541,13 @@ def bake_film_pack(
     for pid in ("reversal_velvia50", "reversal_velvia100", "reversal_provia100f", "reversal_ektachrome"):
         rm = reversal_meta[pid]
         plut, pmeta = bake_reversal_lightbox_lut(
-            pid, rm["mat"], rm["max_dyes_rgb"], tables, lut_size=lut_size
+            pid,
+            rm["mat"],
+            rm["max_dyes_rgb"],
+            tables,
+            black_floor_flare=rm["black_floor_flare"],
+            surround_power=rm["surround_power"],
+            lut_size=lut_size,
         )
         prints_list.append((pid, plut))
         print_meta.append(pmeta)

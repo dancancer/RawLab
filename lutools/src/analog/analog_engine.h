@@ -306,9 +306,9 @@ inline Vec3 applyParametricLab(Vec3 c, float labVibrance, float labDensity, floa
 }
 
 // Calibrated halation multi-scale PSF weights/sigmas in 1080p 35mm reference pixels.
-inline constexpr float kHalationRedSigmas[3] = {2.5f, 7.5f, 20.0f};
-inline constexpr float kHalationRedWeights[3] = {0.42f, 0.38f, 0.20f};
-inline constexpr float kHalationGreenSigmaMul = 1.65f;
+inline constexpr float kHalationRedSigmas[3] = {2.4f, 6.6f, 16.5f};
+inline constexpr float kHalationRedWeights[3] = {0.49f, 0.35f, 0.16f};
+inline constexpr float kHalationGreenSigmaMul = 1.55f;
 
 inline float halationResScale(float frameShortEdgePx, float gateMm, float radiusScale) noexcept {
     const float gateScale = std::clamp((24.0f / gateMm) * radiusScale, 0.25f, 4.0f);
