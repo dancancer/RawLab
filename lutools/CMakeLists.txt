@@ -146,7 +146,9 @@ set(CORE_SOURCES
     src/core/pinned_source_file.cpp
     src/core/atomic_output_transaction.cpp
     src/core/render_params.cpp
-    src/core/edit_recipe_core.cpp
+    src/core/edit_recipe_json.cpp
+    src/core/edit_recipe_params_convert.cpp
+    src/core/edit_recipe_validate.cpp
     src/core/params_binary_tlv.cpp
     src/core/edit_store_android_props.cpp
     src/core/edit_store_sqlite_raii.cpp
