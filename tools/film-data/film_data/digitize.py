@@ -30,8 +30,10 @@ CURVE_FRAME_MARGIN_PT = 1.5
 CURVE_MIN_EXTENT = 0.05
 # 特性曲线允许的回落：画线本身的抖动，与坐标校准的容差同量级
 MONOTONIC_NOISE = 0.01
-# 图表定义里为肩部真实回落开的口子，最多到这个值，并且必须写明原因
+# 图表定义里为某条曲线肩部真实回落开的口子，最多到这个值，并且必须写明原因
 MONOTONIC_EXCEPTION_CAP = 0.05
+# 例外只管曲线最大值之后的回落：x_from 不能早于最大值所在位置超过这个余量（两个 0.01 的网格步长）
+MONOTONIC_EXCEPTION_X_SLACK = 0.02
 VALUE_DECIMALS = 4
 METHOD = "pdf-vector"
 
@@ -98,22 +100,34 @@ def validate_chart_file(data: dict, registry: dict[str, dict] | None = None) -> 
             errors.append(f"{cid}: curves without 'match' need order_by with key in {ORDER_KEYS} and a reason")
         if not isinstance(chart["conditions"], dict) or not chart["conditions"]:
             errors.append(f"{cid}: conditions must record the chart's test conditions")
-        exception = chart.get("monotonic_exception")
-        if exception is not None:
-            ok = (
-                chart["kind"] == "characteristic_curve"
-                and isinstance(exception.get("max_drop"), (int, float))
-                and 0 < exception["max_drop"] <= MONOTONIC_EXCEPTION_CAP
-                and isinstance(exception.get("x_from"), (int, float))
-                and isinstance(exception.get("reason"), str)
-                and exception["reason"].strip()
-            )
-            if not ok:
-                errors.append(
-                    f"{cid}: monotonic_exception needs a characteristic chart, max_drop in (0, "
-                    f"{MONOTONIC_EXCEPTION_CAP}], x_from and a reason"
-                )
+        if "monotonic_exception" in chart:
+            errors.append(f"{cid}: monotonic_exception belongs on the curve that needs it, not on the chart")
+        for curve in chart["curves"]:
+            if "monotonic_exception" in curve:
+                errors += [
+                    f"{cid}/{curve.get('label')}: {e}"
+                    for e in monotonic_exception_errors(chart["kind"], curve["monotonic_exception"])
+                ]
     return errors
+
+
+def monotonic_exception_errors(kind, exception) -> list[str]:
+    ok = (
+        kind == "characteristic_curve"
+        and isinstance(exception, dict)
+        and set(exception) == {"max_drop", "x_from", "reason"}
+        and isinstance(exception["max_drop"], (int, float))
+        and 0 < exception["max_drop"] <= MONOTONIC_EXCEPTION_CAP
+        and isinstance(exception["x_from"], (int, float))
+        and isinstance(exception["reason"], str)
+        and exception["reason"].strip()
+    )
+    if ok:
+        return []
+    return [
+        f"monotonic_exception needs a characteristic chart and exactly max_drop in (0, {MONOTONIC_EXCEPTION_CAP}], "
+        f"x_from and a reason"
+    ]
 
 
 def axis_quantity_errors(kind, x: dict, y: dict) -> list[str]:
@@ -323,25 +337,46 @@ def resample(x: np.ndarray, y: np.ndarray, step: float) -> tuple[float, np.ndarr
     return float(start_index * step), values, info
 
 
-def check_monotonic(values: np.ndarray, x_start: float, step: float, exception: dict | None, name: str) -> dict:
+def monotonic_check(values, x_start: float, step: float, exception: dict | None, allowance: float = 0.0) -> tuple[dict, list[str]]:
     """A characteristic curve must not fall by more than the drawing noise.
 
-    A chart definition may allow a larger fall from ``x_from`` on (a real shoulder roll-off); the
-    part of the curve before ``x_from`` still has to meet the noise limit.
+    A curve's definition may allow a larger fall from ``x_from`` on (a real shoulder roll-off). The
+    exception covers only the fall after the curve's maximum: ``x_from`` must lie on the curve and
+    not before the maximum (less a small slack), and the part before ``x_from`` still has to meet
+    the noise limit. ``allowance`` absorbs the rounding of values read back from a data file.
     """
+    values = np.asarray(values, dtype=float)
     drop = np.maximum.accumulate(values) - values
     grid = x_start + step * np.arange(len(values))
     check = {"max_drop": float(drop.max())}
     if exception is None:
-        if check["max_drop"] > MONOTONIC_NOISE:
-            raise DigitizeError(f"{name}: characteristic curve falls by {check['max_drop']:.4f}")
-        return check
-    before = drop[grid < exception["x_from"] - 1e-9]
+        if check["max_drop"] > MONOTONIC_NOISE + allowance:
+            return check, [f"characteristic curve falls by {check['max_drop']:.4f}"]
+        return check, []
+    errors = []
+    x_from = exception["x_from"]
+    x_at_max = float(grid[int(np.argmax(values))])
+    check["x_at_max"] = x_at_max
+    if not grid[0] - 1e-9 <= x_from <= grid[-1] + 1e-9:
+        errors.append(f"x_from {x_from:g} is outside the curve ({grid[0]:g} to {grid[-1]:g})")
+    if x_from < x_at_max - MONOTONIC_EXCEPTION_X_SLACK - 1e-9:
+        errors.append(
+            f"x_from {x_from:g} is before the curve's maximum at {x_at_max:g} (slack {MONOTONIC_EXCEPTION_X_SLACK}); "
+            f"the exception only covers the fall after the maximum"
+        )
+    before = drop[grid < x_from - 1e-9]
     check["max_drop_before_exception"] = float(before.max()) if len(before) else 0.0
-    if check["max_drop_before_exception"] > MONOTONIC_NOISE:
-        raise DigitizeError(f"{name}: characteristic curve falls by {check['max_drop_before_exception']:.4f} before x_from")
-    if check["max_drop"] > exception["max_drop"]:
-        raise DigitizeError(f"{name}: characteristic curve falls by {check['max_drop']:.4f}, above the allowed {exception['max_drop']}")
+    if check["max_drop_before_exception"] > MONOTONIC_NOISE + allowance:
+        errors.append(f"characteristic curve falls by {check['max_drop_before_exception']:.4f} before x_from")
+    if check["max_drop"] > exception["max_drop"] + allowance:
+        errors.append(f"characteristic curve falls by {check['max_drop']:.4f}, above the allowed {exception['max_drop']}")
+    return check, errors
+
+
+def check_monotonic(values: np.ndarray, x_start: float, step: float, exception: dict | None, name: str) -> dict:
+    check, errors = monotonic_check(values, x_start, step, exception)
+    if errors:
+        raise DigitizeError(f"{name}: " + "; ".join(errors))
     return check
 
 
@@ -422,7 +457,7 @@ def digitize_chart(chart: dict, page: Page, doc_id: str) -> ChartResult:
         if check["backtrack_x"] > calib.x.tolerance:
             raise DigitizeError(f"{cid}/{curve['label']}: curve steps back by {check['backtrack_x']:.4f} in x")
         if chart["kind"] == "characteristic_curve":
-            check.update(check_monotonic(values, x_start, step, chart.get("monotonic_exception"), f"{cid}/{curve['label']}"))
+            check.update(check_monotonic(values, x_start, step, curve.get("monotonic_exception"), f"{cid}/{curve['label']}"))
         check.update(infos[path.order])
         check["max_jump_at_equal_x"] = jump
         check["max_subpath_gap_x"] = gap_x
@@ -444,10 +479,13 @@ def chart_record(result: ChartResult) -> dict:
     chart, calib = result.chart, result.calibration
     residual = {"x": _round(calib.x.max_residual, 6), "y": _round(calib.y.max_residual, 6)}
     curves = []
+    definitions = {c["label"]: c for c in chart["curves"]}
     for curve in result.curves:
+        exception = definitions[curve.label].get("monotonic_exception")
         curves.append(
             {
                 "label": curve.label,
+                **({"monotonic_exception": exception} if exception is not None else {}),
                 "x_start": _round(curve.x_start),
                 "x_step": curve.x_step,
                 "values": [_round(v, VALUE_DECIMALS) for v in curve.values],
@@ -470,7 +508,6 @@ def chart_record(result: ChartResult) -> dict:
         "x": {"quantity": chart["x"]["quantity"], "unit": chart["x"]["unit"]},
         "y": {"quantity": chart["y"]["quantity"], "unit": chart["y"]["unit"]},
         "conditions": chart["conditions"],
-        **({"monotonic_exception": chart["monotonic_exception"]} if "monotonic_exception" in chart else {}),
         "calibration": {
             "frame_pt": [_round(v, 3) for v in (frame.x0, frame.y0, frame.x1, frame.y1)],
             "x_observations": len(calib.x.positions),

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from .calibrate import LABEL_MIN_MATCHED, axis_tolerance
-from .digitize import axis_quantity_errors
+from .digitize import VALUE_DECIMALS, axis_quantity_errors, monotonic_check, monotonic_exception_errors
 from .registry import validate_registry
 
 # 上游项目、fispec 与 SMPTE ST 2065 的数值不能作为出处；在来源清单和数据文件里出现都算违规
@@ -81,6 +81,24 @@ def _tick_label_errors(check) -> list[str]:
     return errors
 
 
+def _monotonic_errors(kind: str, curve: dict) -> list[str]:
+    """Re-check the shape rule on the stored values, including any exception's cap and reason."""
+    exception = curve.get("monotonic_exception")
+    if exception is not None:
+        errors = monotonic_exception_errors(kind, exception)
+        if errors:
+            return errors
+    if kind != "characteristic_curve":
+        return []
+    try:
+        _, errors = monotonic_check(
+            curve["values"], curve["x_start"], curve["x_step"], exception, allowance=10.0**-VALUE_DECIMALS
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        return [f"cannot re-check the curve shape: {exc}"]
+    return errors
+
+
 def check_data_file(path: Path, registry: dict[str, dict]) -> list[str]:
     name = path.name
     text = path.read_text(encoding="utf-8")
@@ -104,8 +122,11 @@ def check_data_file(path: Path, registry: dict[str, dict]) -> list[str]:
             continue
         x_tol = axis_tolerance("x", chart["x"]["quantity"])
         y_tol = axis_tolerance("y", chart["y"]["quantity"])
+        if "monotonic_exception" in chart:
+            errors.append(f"{name}: {cid}: monotonic_exception belongs on a curve, not on the chart")
         for curve in chart.get("curves", []):
             where = f"{name}: {cid}/{curve.get('label', '?')}"
+            errors += [f"{where}: {e}" for e in _monotonic_errors(chart["kind"], curve)]
             prov = curve.get("provenance")
             if not isinstance(prov, dict):
                 errors.append(f"{where}: missing provenance")

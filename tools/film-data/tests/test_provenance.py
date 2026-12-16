@@ -151,6 +151,40 @@ class ProvenanceTests(unittest.TestCase):
         self.write_data(data)
         self.assert_error("no axis quantities")
 
+    def characteristic(self, values, exception=None, on_chart=False):
+        data = material(curve(max_tick_residual={"x": 0.001, "y": 0.001}))
+        chart = data["charts"][0]
+        chart.update(kind="characteristic_curve", x={"quantity": "log_exposure"}, y={"quantity": "density"})
+        target = chart if on_chart else chart["curves"][0]
+        chart["curves"][0].update(x_start=-1.0, x_step=0.01, values=values)
+        if exception is not None:
+            target["monotonic_exception"] = exception
+        self.write_data(data)
+        return check_project(self.root)
+
+    def test_curve_shape_is_rechecked_from_the_values(self):
+        self.assertEqual(self.characteristic([0.1, 0.2, 0.3, 0.4]), [])
+        errors = self.characteristic([0.1, 0.3, 0.5, 0.48])
+        self.assertTrue(any("falls by 0.0200" in e for e in errors), errors)
+        shoulder = {"max_drop": 0.025, "x_from": -0.98, "reason": "drawn shoulder"}
+        self.assertEqual(self.characteristic([0.1, 0.3, 0.5, 0.48], shoulder), [])
+
+    def test_exception_in_a_data_file_is_rechecked(self):
+        falling = [0.1, 0.3, 0.5, 0.48]
+        for exception, fragment in (
+            ({"max_drop": 0.2, "x_from": -0.98, "reason": "too loose"}, "monotonic_exception needs"),
+            ({"max_drop": 0.025, "x_from": -0.98, "reason": ""}, "monotonic_exception needs"),
+            ({"max_drop": 0.015, "x_from": -0.98, "reason": "r"}, "above the allowed"),
+        ):
+            errors = self.characteristic(falling, exception)
+            self.assertTrue(any(fragment in e for e in errors), (exception, errors))
+        # 趾部下凹 0.03，例外从最大值之前开始
+        dip = [0.1, 0.3, 0.27, 0.5, 0.6, 0.7, 0.68]
+        errors = self.characteristic(dip, {"max_drop": 0.05, "x_from": -1.0, "reason": "r"})
+        self.assertTrue(any("before the curve's maximum" in e for e in errors), errors)
+        errors = self.characteristic(falling, {"max_drop": 0.025, "x_from": -0.98, "reason": "r"}, on_chart=True)
+        self.assertTrue(any("belongs on a curve" in e for e in errors), errors)
+
     def test_material_must_be_listed_in_used_for(self):
         self.write_sources([dict(DOC, used_for=["another-film"])])
         self.assert_error("used_for")

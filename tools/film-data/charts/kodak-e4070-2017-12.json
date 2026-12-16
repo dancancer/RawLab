@@ -20,7 +20,15 @@
       "x": {"quantity": "log_exposure", "unit": "log10 lux·s", "scale": "linear", "range": [-3.0, 0.0], "tick_step": 1.0},
       "y": {"quantity": "density", "unit": "Status A density", "scale": "linear", "range": [0.0, 3.0], "tick_step": 1.0},
       "curves": [
-        {"label": "red", "printed_label": "R"},
+        {
+          "label": "red",
+          "printed_label": "R",
+          "monotonic_exception": {
+            "max_drop": 0.025,
+            "x_from": -0.38,
+            "reason": "After its maximum at log H -0.38 the drawn red curve falls slowly to the right frame edge, by 0.020 density over 23 grid points. The fall is smooth, so it is the drawn shoulder, not drawing noise. Green and blue fall by less than the 0.01 noise limit after their maxima and need no exception."
+          }
+        },
         {"label": "green", "printed_label": "G"},
         {"label": "blue", "printed_label": "B"}
       ],
@@ -28,11 +36,6 @@
         "key": "max_y",
         "descending": true,
         "reason": "The chart prints R, then G and B below it, at the shoulder; in the toe the red and green curves lie on top of each other, so the order uses the maximum density."
-      },
-      "monotonic_exception": {
-        "max_drop": 0.025,
-        "x_from": -0.5,
-        "reason": "After their maximum near log H -0.38 (red) and -0.32 (green) the drawn curves fall slowly to the right frame edge, red by 0.020 density over about 23 grid points. The fall is smooth, so it is the drawn shoulder, not drawing noise."
       },
       "conditions": {
         "printed": "Exposure: 0.5 second  Process: RA-4 95 °F (35 °C), 45 sec  Densitometry: Status A",

@@ -176,12 +176,44 @@ class DigitizeChartTests(unittest.TestCase):
     def test_shoulder_exception_applies_only_after_x_from(self):
         chart = self.falling_chart()
         spec = chart.spec(labels=("red",), kind="characteristic_curve")
-        spec["monotonic_exception"] = {"max_drop": 0.025, "x_from": -0.6, "reason": "drawn shoulder"}
+        exception = {"max_drop": 0.025, "x_from": -0.5, "reason": "drawn shoulder"}
+        spec["curves"][0]["monotonic_exception"] = exception
         result = digitize_chart(spec, page_paths(chart), "doc-1")
         self.assertAlmostEqual(result.curves[0].check["max_drop"], 0.02, places=4)
-        spec["monotonic_exception"]["x_from"] = 0.5
+        self.assertAlmostEqual(result.curves[0].check["x_at_max"], -0.5)
+        exception["x_from"] = -0.2
         with self.assertRaisesRegex(DigitizeError, "before x_from"):
             digitize_chart(spec, page_paths(chart), "doc-1")
+        exception["x_from"] = 0.5
+        with self.assertRaisesRegex(DigitizeError, "outside the curve"):
+            digitize_chart(spec, page_paths(chart), "doc-1")
+
+    def test_exception_cannot_cover_a_dip_before_the_maximum(self):
+        # 趾部下凹 0.04：x_from 写在曲线之前或最大值之前都不能放行
+        pts = [(-3.0, 0.2), (-2.5, 1.0), (-2.0, 0.96), (-1.0, 2.0), (0.0, 2.5)]
+        chart = Chart(x_range=(-4.0, 1.0), x_step=1.0, y_range=(0.0, 3.0), y_step=1.0, curves=[Curve(polyline=pts)])
+        spec = chart.spec(labels=("red",), kind="characteristic_curve")
+        for x_from, message in ((-100, "outside the curve"), (-2.5, "before the curve's maximum")):
+            spec["curves"][0]["monotonic_exception"] = {"max_drop": 0.05, "x_from": x_from, "reason": "x"}
+            with self.assertRaisesRegex(DigitizeError, message):
+                digitize_chart(spec, page_paths(chart), "doc-1")
+
+    def test_exception_covers_only_its_own_curve(self):
+        high = [(-3.0, 0.2), (-1.0, 2.0), (-0.5, 2.5), (0.0, 2.48)]
+        low = [(-3.0, 0.1), (-1.0, 1.0), (-0.5, 1.5), (0.0, 1.48)]
+        chart = Chart(
+            x_range=(-4.0, 1.0), x_step=1.0, y_range=(0.0, 3.0), y_step=1.0,
+            curves=[Curve(polyline=high, rgb=(1, 0, 0)), Curve(polyline=low, rgb=(0, 0, 1))],
+        )
+        spec = chart.spec(labels=("red", "blue"), kind="characteristic_curve")
+        spec["curves"][0]["monotonic_exception"] = {"max_drop": 0.025, "x_from": -0.5, "reason": "drawn shoulder"}
+        with self.assertRaisesRegex(DigitizeError, "/blue: characteristic curve falls by 0.02"):
+            digitize_chart(spec, page_paths(chart), "doc-1")
+        spec["curves"][1]["monotonic_exception"] = {"max_drop": 0.025, "x_from": -0.5, "reason": "drawn shoulder"}
+        result = digitize_chart(spec, page_paths(chart), "doc-1")
+        record = chart_record(result)
+        self.assertNotIn("monotonic_exception", record)
+        self.assertEqual([c["monotonic_exception"]["x_from"] for c in record["curves"]], [-0.5, -0.5])
 
 
 class DocumentTests(unittest.TestCase):
@@ -263,11 +295,30 @@ class ChartDefinitionTests(unittest.TestCase):
         del data["charts"][0]["order_by"]["reason"]
         self.assertTrue(any("order_by" in e for e in validate_chart_file(data)))
 
-    def test_shoulder_exception_is_capped(self):
+    def characteristic(self, exception, on_chart=False):
         data = self.base()
-        data["charts"][0]["kind"] = "characteristic_curve"
-        data["charts"][0]["x"]["quantity"] = "log_exposure"
-        data["charts"][0]["monotonic_exception"] = {"max_drop": 0.2, "x_from": 0, "reason": "too loose"}
+        chart = data["charts"][0]
+        chart["kind"] = "characteristic_curve"
+        chart["x"]["quantity"] = "log_exposure"
+        chart["y"]["quantity"] = "density"
+        (chart if on_chart else chart["curves"][0])["monotonic_exception"] = exception
+        return validate_chart_file(data)
+
+    def test_shoulder_exception_rules(self):
+        self.assertEqual(self.characteristic({"max_drop": 0.025, "x_from": 0, "reason": "drawn shoulder"}), [])
+        for bad in (
+            {"max_drop": 0.2, "x_from": 0, "reason": "too loose"},
+            {"max_drop": 0.02, "x_from": 0, "reason": " "},
+            {"max_drop": 0.02, "reason": "no x_from"},
+            {"max_drop": 0.02, "x_from": 0, "reason": "r", "curves": "all"},
+        ):
+            self.assertTrue(any("monotonic_exception" in e for e in self.characteristic(bad)), bad)
+        on_chart = self.characteristic({"max_drop": 0.02, "x_from": 0, "reason": "r"}, on_chart=True)
+        self.assertTrue(any("belongs on the curve" in e for e in on_chart), on_chart)
+
+    def test_shoulder_exception_only_on_characteristic_curves(self):
+        data = self.base()
+        data["charts"][0]["curves"][0]["monotonic_exception"] = {"max_drop": 0.02, "x_from": 500, "reason": "r"}
         self.assertTrue(any("monotonic_exception" in e for e in validate_chart_file(data)))
 
     def test_axis_quantities_are_fixed_per_chart_kind(self):

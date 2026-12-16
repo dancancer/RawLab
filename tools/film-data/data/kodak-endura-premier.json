@@ -27,11 +27,6 @@
         "densitometry": "Status A",
         "exposure_light": "not stated"
       },
-      "monotonic_exception": {
-        "max_drop": 0.025,
-        "x_from": -0.5,
-        "reason": "After their maximum near log H -0.38 (red) and -0.32 (green) the drawn curves fall slowly to the right frame edge, red by 0.020 density over about 23 grid points. The fall is smooth, so it is the drawn shoulder, not drawing noise."
-      },
       "calibration": {
         "frame_pt": [364.679, 534.843, 549.198, 719.407],
         "x_observations": 4,
@@ -43,6 +38,11 @@
       "curves": [
         {
           "label": "red",
+          "monotonic_exception": {
+            "max_drop": 0.025,
+            "x_from": -0.38,
+            "reason": "After its maximum at log H -0.38 the drawn red curve falls slowly to the right frame edge, by 0.020 density over 23 grid points. The fall is smooth, so it is the drawn shoulder, not drawing noise. Green and blue fall by less than the 0.01 noise limit after their maxima and need no exception."
+          },
           "x_start": -2.99,
           "x_step": 0.01,
           "values": [

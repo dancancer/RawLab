@@ -65,9 +65,9 @@ uv run --project tools/film-data --frozen python -m unittest discover -s tools/f
     - `quantity` 按图表种类固定，因为容差由轴和物理量决定：光谱感光度 x `wavelength`、y `log_sensitivity`；特性曲线 x `log_exposure`、y `density`；染料密度 x `wavelength`、y `spectral_density`。波长只能在横轴；别的写法在图表定义和 `data/` 检查里都报错。MTF、颗粒度在 A0b 再定；
     - 手册没有文本层（文字转成了轮廓，例如 Kodak Gold 200 的 E-7022）时，可以在这根轴上写 `"label_check": {"enabled": false, "reason": "..."}` 关掉刻度文字核对，原因必填，会写进每条曲线的出处；不能用来打开或放宽别的检查；
   - `curves`：每条曲线一个 `label`；可以用 `match`（`stroke_color`、`line_width`、`dash`）按线型识别；
+    - `monotonic_exception`（可选，只用于特性曲线，写在需要它的那条曲线上）：肩部确实画成回落时，允许从 `x_from` 起最多回落 `max_drop`（上限 0.05），必须写 `reason`。`x_from` 必须落在这条曲线的范围内，且不早于曲线最大值所在位置（余量 0.02），所以只能放行最大值之后的回落；
   - `order_by`：没有 `match` 的曲线按这个规则排序后依次对应 `curves`，键可以是 `mean_y`、`max_y`、`min_y`、`x_at_max_y`、`y_at_min_x`、`min_x`、`max_x`，必须写 `reason`；
   - `conditions`：手册原文的测试条件（冲洗、密度类型、曝光、光源等），`printed` 记录图上印的原句；
-  - `monotonic_exception`（可选，只用于特性曲线）：曲线肩部确实画成回落时，允许从 `x_from` 起最多回落 `max_drop`（上限 0.05），必须写 `reason`。
 - 重采样网格只为两种横轴定义：波长 1 nm，曝光量 0.01 log10 lux·s。MTF、颗粒度等图表留到 A0b。
 
 ### 数字化结果 `data/<material_id>.json`
@@ -87,7 +87,7 @@ uv run --project tools/film-data --frozen python -m unittest discover -s tools/f
    - **刻度文字核对：** 标注值来自图表定义，整根轴写错一格时拟合照样通过，所以还要读页面文本层里印的数字：x 轴取整个在框下方 15 点以内、y 轴取整个在框左侧 15 点以内的数字，文字中心离观测不超过最小间距的 0.35 倍就算这个观测的标注。印出的数和标注值不同就报错；对上的观测少于 2 个也报错（只标了一部分刻度的图照常通过）。
 4. **取曲线：** 框内、不全是水平竖直线段、尺寸不小于框的 5% 的描边路径算曲线；数量必须和 `curves` 一致。贝塞尔段每段取 64 个点；重复画的段只保留一次；同一条曲线的几个子路径在横轴上不能重叠，之间的空隙超过横轴容差也报错（插值会把空隙悄悄连上）。
 5. **重采样：** 网格从曲线起点之后的第一个网格点开始，到终点之前的最后一个网格点结束，在其间线性插值。曲线沿横轴往回退超过横轴容差就报错。同一 x 上有两个 y（画成竖直的一段）、差别超过纵轴容差也报错，因为重采样对同一 x 只能留一个点。
-6. **自查：** 特性曲线的回落不得超过 0.01（`monotonic_exception` 只放宽 `x_from` 之后的部分）。
+6. **自查：** 特性曲线的回落不得超过 0.01（`monotonic_exception` 只放宽它所在曲线 `x_from` 之后的部分）。`check` 会按 `data/` 里存的数值重新核对一遍，包括例外的上限、原因和 `x_from` 的位置。
 7. **叠图：** SVG，见上文。
 
 ## 第三方声明
