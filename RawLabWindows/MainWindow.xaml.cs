@@ -68,7 +68,6 @@ public partial class MainWindow : Window
             LastExportedPath = null
         };
         documentController.Persistence.DeferredExternalCheckReady += FlushDeferredExternalEditsCheckIfNeeded;
-        AnalogBridge.RestorePersistedLicenseIfNeeded(appPaths.AnalogLicensePath);
 
         previewController = new PreviewRenderCoordinator
         {
@@ -282,7 +281,6 @@ public partial class MainWindow : Window
             MarkEdited();
             Schedule();
         };
-        AnalogDarkroomEditor.LicenseDialogRequested += ShowAnalogLicenseDialog;
         PhotoEffectsEditor.Changed += (value, dragging) =>
             ApplyPhotoEffectsEdit(
                 value,

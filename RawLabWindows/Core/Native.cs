@@ -659,7 +659,7 @@ internal static partial class Native
                 ? Loc.Format("照片处理失败：{0}", gpuError)
                 : Loc.Text("照片处理失败。"),
             5 => Loc.Text("内存不足，请关闭其他大型应用或使用适合窗口预览。"),
-            9 => Loc.Text("当前光学暗房配方需要 RawLab Analog Pro 离线授权才能导出。"),
+            9 => Loc.Text("当前配方暂时无法导出。"),
             _ => Loc.Text("照片处理失败。")
         };
     }
