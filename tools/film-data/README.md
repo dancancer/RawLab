@@ -5,9 +5,9 @@
 ## 规则
 
 - **只用源头数据。** `data/` 里的每个数值都由这里的工具从厂商手册 PDF 的矢量路径取出。
-- **上游数值只作核对。** spectral_film_lut、alcedo-film-lab、fotufilm、spektrafilm 的数值不进仓库；`crosscheck` 只在本机读取它们，报告写到 `.cache/tmp/`。
+- **上游数值只作核对。** spectral_film_lut、alcedo-film-lab、fotufilm 的数值不进仓库；`crosscheck` 只在本机读取核对对象，报告写到 `.cache/tmp/`。spektrafilm（原名 agx-emulsion）不读、不用，也不作核对对象（见 [EXCLUDED.md](EXCLUDED.md)）。
 - **来源检查拦下的名字：** 上述上游项目、fispec，以及 SMPTE ST 2065（`ST 2065`、`ST2065`、`ST-2065`、`2065-2` 这类写法，或者 `SMPTE` 和独立的 `2065` 同时出现）。SMPTE 的其他标准可以提到。
-- **手册 PDF 不进仓库。** `fetch` 按 SHA-256 下载到 `.cache/shared/film-data/pdfs/<doc_id>.pdf`，哈希或大小不符就报错退出。
+- **源文档不进仓库。** `fetch` 按 SHA-256 下载到 `.cache/shared/film-data/pdfs/<doc_id>.<扩展名>`（下载地址无扩展名时按 `.pdf` 保存），哈希或大小不符就报错退出。
 - **不平滑、不外推。** 结果只是在均匀网格上线性插值，网格不超出原曲线的范围。
 - 排除了哪些来源、为什么，见 [EXCLUDED.md](EXCLUDED.md)。
 

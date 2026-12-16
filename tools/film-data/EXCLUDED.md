@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | spectral_film_lut、alcedo-film-lab、fotufilm-engine 里从手册数字化的数值 | 只在 `crosscheck` 里于本机读取比对，报告留在 `.cache/tmp/` | 取用原则是用源头数据、自己数字化；上游数值许可证再宽松也不直接引用 |
 | spektrafilm（原名 agx-emulsion）的代码、配置和 LUT | 不读、不用，也不作核对对象 | 尊重作者的额外请求；RawLab 做新工作不以它的代码为参考 |
-| fispec | 不作出处，不读入 `data/` 或任何烘焙流程；A5、A2 自行标定后，只在本机和它比对方向，比对结果不进仓库（见 [O1 计划](../../docs/design/film-data/2026-12-16-o1-engine-merge.md) 1.11 节） | 资源不能随包分发 |
+| fispec | 不作出处，原始资源不随仓库发布；在本机可作为 A5、A2 等环节标定与验算的依据和参考，比对与参考记录不进公开仓库（见 [O1 计划](../../docs/design/film-data/2026-12-16-o1-engine-merge.md) 1.11 节） | 资源不能随包分发 |
 | SMPTE ST 2065-2 的 APD 光谱响应、ST 2065-3 的 ADX 编码 | 不用 | SMPTE 保留全部权利，不能随包分发 |
 | PyMuPDF | 不用，PDF 解析用 pdfminer.six | AGPL 许可证 |
 | python-colormath 的 Status A、Status M 表 | 不用；采用 luce-develop 的转录（`sources.json` 里登记为 `secondary`，带批准记录） | 和 IT2.18-1996 扫描件核对时发现一处抄错（Status A 蓝 480 nm），而且只保留两位小数 |
