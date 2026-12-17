@@ -2,6 +2,7 @@
 import contextlib
 import hashlib
 import importlib.util
+import inspect
 import io
 import json
 from pathlib import Path
@@ -27,6 +28,8 @@ class Manifest(unittest.TestCase):
         self.assertEqual(len(files), len(set(files)))
         for sample in manifest["samples"]:
             self.assertRegex(sample["sha256"], r"^[0-9a-f]{64}$")
+            # file 会原样进入设备端 shell（am instrument -e、rm -f），只允许不需要转义的字符。
+            self.assertIsNotNone(re.fullmatch(r"[A-Za-z0-9._-]+", sample["file"]), sample["file"])
             self.assertTrue(sample["url"].startswith(f"https://raw.pixls.us/getfile.php/{sample['id']}/"), sample)
             self.assertGreater(sample["bytes"], 0)
             self.assertGreater(sample["megapixels"], 0)
@@ -96,32 +99,91 @@ class Reporting(unittest.TestCase):
         self.assertEqual("PASS", gate.enforce_force_gpu(row, "force")["result"])
 
     def test_android_refuses_non_isolated_apks_before_touching_the_device(self):
-        class FakeDevice:
-            calls = []
-            def run(self, *args, **kwargs): self.calls.append(args); return ""
-            def shell(self, *args, **kwargs): self.calls.append(args); return ""
         with tempfile.TemporaryDirectory() as directory:
-            fake = Path(directory) / "apkanalyzer"
-            fake.write_text("#!/bin/sh\necho com.rawlab.android\n")
-            fake.chmod(0o755)
-            device = FakeDevice()
-            device.apkanalyzer = fake
+            device = FakeDevice(fake_apkanalyzer(Path(directory), "echo com.rawlab.android"))
             with self.assertRaises(SystemExit) as refused:
                 gate.run_android(device, Path("app.apk"), Path("test.apk"), [], {}, ["auto"], Path(directory))
         self.assertIn("raw-gate.gradle", str(refused.exception))
         self.assertEqual([], device.calls)
 
     def test_every_adb_call_names_the_device(self):
-        device = gate.Device("HA1ZKK0Q")
-        self.assertEqual(["-s", "HA1ZKK0Q"], device.adb[1:])
+        device = gate.Device("SERIAL-PLACEHOLDER")
+        self.assertEqual(["-s", "SERIAL-PLACEHOLDER"], device.adb[1:])
         source = (ROOT / "scripts/release/raw_gate.py").read_text(encoding="utf-8")
-        self.assertNotRegex(source, re.compile(r"\buninstall\b|pm clear"))
+        self.assertNotIn("pm clear", source)
+        self.assertEqual(1, len(re.findall(r'"uninstall"', source)), "uninstall only through uninstall_isolated")
+        self.assertIn('"uninstall"', inspect.getsource(gate.uninstall_isolated))
+
+
+def fake_apkanalyzer(directory: Path, body: str) -> Path:
+    fake = directory / "apkanalyzer"
+    fake.write_text(f"#!/bin/sh\n{body}\n")
+    fake.chmod(0o755)
+    return fake
+
+
+class FakeDevice(gate.Device):
+    """Records adb calls; raises `error` on the first call whose arguments contain `fail_on`."""
+
+    def __init__(self, apkanalyzer: Path, fail_on: str | None = None, error: BaseException | None = None):
+        self.apkanalyzer, self.fail_on, self.error, self.calls = apkanalyzer, fail_on, error, []
+
+    def run(self, *args: str, timeout: int = 600, check: bool = True) -> str:
+        self.calls.append(args)
+        if self.fail_on in args:
+            raise self.error
+        if "instrument" in args:
+            return ("INSTRUMENTATION_STATUS: stream=RAW_GATE id=1 preview_backend=gles export_backend=gles "
+                    "result=PASS\nOK (1 test)\n")
+        return "Success\n" if args[0] == "uninstall" else ""
+
+
+class IsolatedPackages(unittest.TestCase):
+    ISOLATED_IDS = 'case "$3" in *test*) echo com.rawlab.android.rawgate.test;; *) echo com.rawlab.android.rawgate;; esac'
+    UNINSTALLS = [("uninstall", "com.rawlab.android.rawgate.test"), ("uninstall", "com.rawlab.android.rawgate")]
+
+    def test_uninstall_refuses_anything_but_the_isolated_packages(self):
+        device = FakeDevice(Path("unused"))
+        for package in ("com.rawlab.android", "com.rawlab.android.test", "com.other.rawgate",
+                        "com.rawlab.android.rawgatex", "com.rawlab.android.rawgate.test.extra"):
+            with self.subTest(package=package), self.assertRaises(SystemExit):
+                gate.uninstall_isolated(device, package)
+        self.assertEqual([], device.calls)
+        for package in ("com.rawlab.android.rawgate", "com.rawlab.android.rawgate.test"):
+            gate.uninstall_isolated(device, package)
+        self.assertEqual(self.UNINSTALLS[::-1], device.calls)
+
+    def run_android(self, device_args: tuple = ()) -> FakeDevice:
+        """Run the Android gate on a fake device; returns it even when run_android raises."""
+        sample = {"id": 1, "file": "good.raw", "bytes": 3, "sha256": "0" * 64, "megapixels": 1.0}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            device = FakeDevice(fake_apkanalyzer(root, self.ISOLATED_IDS), *device_args)
+            try:
+                gate.run_android(device, root / "app.apk", root / "test.apk", [sample], {1: root / "good.raw"},
+                                 ["auto", "force"], root)
+            except BaseException as error:  # noqa: BLE001 - the caller asserts which error escaped
+                device.escaped = error
+        return device
+
+    def test_isolated_packages_are_removed_after_every_run(self):
+        cases = ((None, None),
+                 ("install", subprocess.CalledProcessError(1, "adb install")),
+                 ("push", RuntimeError("push failed")),
+                 ("instrument", subprocess.TimeoutExpired("adb shell am instrument", 3600)))
+        for fail_on, error in cases:
+            with self.subTest(fail_on=fail_on):
+                device = self.run_android((fail_on, error))
+                self.assertIs(error, getattr(device, "escaped", None), "the original error must not be masked")
+                self.assertEqual(self.UNINSTALLS, device.calls[-2:])
+                touched = {arg for call in device.calls for arg in call}
+                self.assertFalse(touched & set(gate.USER_PACKAGES), "the user's RawLab must never be touched")
 
 
 class Verdict(unittest.TestCase):
-    """main() end to end with cmake/ctest faked, so only the script's own verdict is under test."""
+    """main() end to end with cmake/ctest and the device faked, so only the script's own verdict is under test."""
 
-    def run_gate(self, manifest: dict, present: dict[str, bytes]) -> tuple[int, str]:
+    def run_gate(self, manifest: dict, present: dict[str, bytes], android_modes: str | None = None) -> tuple[int, str]:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             samples, build = root / "samples", root / "build"
@@ -140,30 +202,64 @@ class Verdict(unittest.TestCase):
                         for n, s in enumerate(manifest["samples"], 1))
                 return subprocess.CompletedProcess(cmd, 0, stdout, "")
 
+            def fake_android(device, app, test, samples_, paths, modes, out):
+                row = {"result": "PASS", "preview_backend": "gles", "export_backend": "gles"}
+                return {(s["id"], m): dict(row) for s in samples_ for m in modes}
+
+            argv = ["--desktop-build", str(build), "--samples", str(samples), "--out", str(root / "out")]
+            if android_modes is not None:
+                argv += ["--android", "SERIAL-PLACEHOLDER", "--app-apk", "a.apk", "--test-apk", "t.apk",
+                         "--modes", android_modes]
             output = io.StringIO()
             with mock.patch.object(gate, "load_manifest", return_value=manifest), \
-                    mock.patch.object(gate.subprocess, "run", fake_run), contextlib.redirect_stdout(output):
-                code = gate.main(["--desktop-build", str(build), "--samples", str(samples),
-                                  "--out", str(root / "out")])
+                    mock.patch.object(gate.subprocess, "run", fake_run), \
+                    mock.patch.object(gate, "Device", lambda serial: FakeDevice(Path("unused"))), \
+                    mock.patch.object(gate, "run_android", fake_android), contextlib.redirect_stdout(output):
+                code = gate.main(argv)
         return code, output.getvalue()
 
-    def test_not_covered_bodies_alone_do_not_fail_the_gate(self):
+    def one_good_sample(self) -> dict:
         manifest = write_manifest(Path("."), b"raw")
         manifest["samples"] = manifest["samples"][:1]
-        code, text = self.run_gate(manifest, {"good.raw": b"raw"})
-        self.assertEqual(0, code, text)
+        return manifest
+
+    def test_not_covered_bodies_alone_do_not_fail_the_gate(self):
+        code, text = self.run_gate(self.one_good_sample(), {"good.raw": b"raw"}, "auto,force")
+        self.assertEqual(gate.EXIT_PASS, code, text)
         self.assertIn("Not covered (no public sample; not part of the verdict): Leica M11 - not published", text)
-        self.assertIn("raw gate: PASS", text)
+        self.assertTrue(text.rstrip().endswith("raw gate: PASS"), text)
+
+    def test_partial_runs_never_report_pass(self):
+        for modes, scope in ((None, "desktop only"), ("auto", "android modes: auto")):
+            with self.subTest(modes=modes):
+                code, text = self.run_gate(self.one_good_sample(), {"good.raw": b"raw"}, modes)
+                self.assertEqual(gate.EXIT_PARTIAL, code, text)
+                self.assertNotEqual(0, code)
+                self.assertTrue(text.rstrip().endswith(f"raw gate: PARTIAL ({scope})"), text)
+        self.assertEqual(("raw gate: PARTIAL (android only; android modes: auto,cpu)", gate.EXIT_PARTIAL),
+                         gate.verdict(True, False, True, ["auto", "cpu"]))
+        self.assertEqual(("raw gate: FAIL (desktop only)", gate.EXIT_FAIL), gate.verdict(False, True, False, []))
 
     def test_manifest_sample_missing_or_mismatched_locally_still_fails(self):
         for extra, files, reason in ((3, {}, "sample missing"), (2, {"bad.raw": b"raw"}, "SHA-256")):
             with self.subTest(sample=extra):
                 manifest = write_manifest(Path("."), b"raw")
                 manifest["samples"] = [s for s in manifest["samples"] if s["id"] in (1, extra)]
-                code, text = self.run_gate(manifest, {"good.raw": b"raw", **files})
-                self.assertEqual(1, code, text)
+                code, text = self.run_gate(manifest, {"good.raw": b"raw", **files}, "auto,force")
+                self.assertEqual(gate.EXIT_FAIL, code, text)
                 self.assertIn(reason, text)
-                self.assertIn("raw gate: FAIL", text)
+                self.assertTrue(text.rstrip().endswith("raw gate: FAIL"), text)
+
+    def test_staging_links_are_removed_even_when_a_run_raises(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(gate, "load_manifest", return_value=self.one_good_sample()), \
+                mock.patch.object(gate, "run_desktop", side_effect=RuntimeError("ctest crashed")):
+            root = Path(directory)
+            (root / "good.raw").write_bytes(b"raw")
+            with self.assertRaises(RuntimeError):
+                gate.main(["--desktop-build", str(root), "--samples", str(root), "--out", str(root / "out")])
+            self.assertTrue((root / "out").is_dir())
+            self.assertFalse((root / "out/samples").exists(), "staging symlinks must not outlive a failed run")
 
 
 if __name__ == "__main__":

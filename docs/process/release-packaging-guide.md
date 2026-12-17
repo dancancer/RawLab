@@ -159,15 +159,15 @@
    ```bash
    ./gradlew -I tests/raw-gate.gradle -Pandroid.injected.build.abi=arm64-v8a :app:assembleDebug :app:assembleDebugAndroidTest
    ```
-   APK 位于 `app/build/intermediates/apk/debug/app-debug.apk` 与 `app/build/intermediates/apk/androidTest/debug/app-debug-androidTest.apk`。脚本拒绝其他包名的 APK；只用 `adb -s <serial>`，只做 `install -r -t`，从不卸载或清数据；样片逐个推到 `/data/local/tmp/rawlab-raw-gate/`，测完即删。每个样片按 GPU 模式 Auto 与 Force 各起一次独立的插桩进程（`RawGateInstrumentedTest`），经应用的 `NativeProcessor` 取缩略图、渲染 1280 预览、原尺寸导出 JPEG（含元数据写回），并记录实际后端、耗时和进程 RSS 峰值。
+   APK 位于 `app/build/intermediates/apk/debug/app-debug.apk` 与 `app/build/intermediates/apk/androidTest/debug/app-debug-androidTest.apk`。脚本拒绝其他包名的 APK；只用 `adb -s <serial>`，只做 `install -r -t`，从不清数据；运行结束时（包括失败和超时）只卸载 `com.rawlab.android.rawgate` 与 `com.rawlab.android.rawgate.test` 两个隔离包，用户安装的 `com.rawlab.android` 与 `com.rawlab.android.test` 绝不卸载、清数据或覆盖安装；样片逐个推到 `/data/local/tmp/rawlab-raw-gate/`，测完即删。每个样片按 GPU 模式 Auto 与 Force 各起一次独立的插桩进程（`RawGateInstrumentedTest`），经应用的 `NativeProcessor` 取缩略图、渲染 1280 预览、原尺寸导出 JPEG（含元数据写回），并记录实际后端、耗时和进程 RSS 峰值。
 4. **一条命令跑完两端**（先确认平板上没有其他任务在跑）：
    ```bash
    python3 scripts/release/raw_gate.py --desktop-build "$RAWLAB_BUILD_DIR" \
      --android <serial> --app-apk <app-debug.apk> --test-apk <app-debug-androidTest.apk>
    ```
-   2026-12 实测整套约 9 分钟（桌面约 1 分钟，平板约 7.5 分钟）。只跑一端时去掉另一端的参数。脚本输出逐样片的 Markdown 表格并以退出码表示结果；桌面日志在构建目录的 `raw-gate-ctest.log`，Android 每次运行的日志在 `--out`（默认 `.cache/tmp/raw-gate/`）。
-5. **通过标准**：表格每个单元格都是 `PASS`，退出码为 `0`；表格下方的 `Not covered` 行只作记录，不影响结论，但要随表格一起写进发布记录；Force 列的预览与导出后端必须都是 `gles`（Force 报告 CPU 视为伪造 GPU 结果，判失败）；Auto 列如实记录后端。`known issues` 列只是指向已登记的问题，不改变判定。出现 `FAIL` 时先修复；若用户明确批准带着已知问题发布，须在 `BUILD-PROVENANCE.json` 与发布说明中写明失败行、失败阶段和 issue 编号。
-6. 把表格与运行环境（设备型号、Android 版本、GLES 渲染器、APK 的提交 SHA）写进 `BUILD-PROVENANCE.json`；平板上留下的 `com.rawlab.android.rawgate` 隔离包不含用户数据，可留作下次复用。
+   2026-12 实测整套约 9 分钟（桌面约 1 分钟，平板约 7.5 分钟）。脚本输出逐样片的 Markdown 表格，最后一行是结论，退出码：`0` 通过（`raw gate: PASS`），`1` 有检查失败（`raw gate: FAIL`），`3` 部分运行（`raw gate: PARTIAL (<实际覆盖范围>)`，例如只跑了桌面，或 Android 模式不含 `force`），`2` 参数错误。部分运行只能用于排查，不算门禁通过；桌面日志在构建目录的 `raw-gate-ctest.log`，Android 每次运行的日志在 `--out`（默认 `.cache/tmp/raw-gate/`）。
+5. **通过标准**：桌面与 Android 两端都跑、Android 模式含 `force`，表格每个单元格都是 `PASS`，结论行为 `raw gate: PASS`、退出码为 `0`；表格下方的 `Not covered` 行只作记录，不影响结论，但要随表格一起写进发布记录；Force 列的预览与导出后端必须都是 `gles`（Force 报告 CPU 视为伪造 GPU 结果，判失败）；Auto 列如实记录后端。`known issues` 列只是指向已登记的问题，不改变判定。出现 `FAIL` 时先修复；若用户明确批准带着已知问题发布，须在 `BUILD-PROVENANCE.json` 与发布说明中写明失败行、失败阶段和 issue 编号。
+6. 把表格与运行环境（设备型号、Android 版本、GLES 渲染器、APK 的提交 SHA）写进 `BUILD-PROVENANCE.json`；隔离包已由脚本卸载：留在平板上会多出一个 RawLab 图标和图片打开入口，可能让用户“总是用 RawLab 打开”的默认选择失效。脚本若被强行终止（如 `kill -9`）来不及卸载，手动执行 `adb -s <serial> uninstall com.rawlab.android.rawgate.test` 与 `adb -s <serial> uninstall com.rawlab.android.rawgate`。
 
 ### 4.4 iOS（未签名 `.ipa`）
 1. 导出 `DEVELOPER_DIR` 指向完整 Xcode（`iOS 27.1+ SDK`），运行 `bash scripts/ci/check-ios-sdk.sh` 与 `bash scripts/rum/prepare-ios.sh`。

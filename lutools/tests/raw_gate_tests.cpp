@@ -14,6 +14,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <system_error>
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_JPEG
 #include "stb_image.h"
@@ -77,6 +78,14 @@ struct Session {
     }
 };
 
+struct RemoveOnExit {
+    fs::path path;
+    ~RemoveOnExit() {
+        std::error_code ignored;
+        if (!path.empty()) fs::remove(path, ignored);
+    }
+};
+
 // 抽样检查画面不是常数（全黑、全白或未写入）。
 int sampledRange(const unsigned char* pixels, size_t pixelCount, int channels) {
     int lo = 255, hi = 0;
@@ -124,11 +133,13 @@ void runSample(const nlohmann::json& sample, const fs::path& raw, sony2fuji_gpu_
     line << " preview=" << preview.width << 'x' << preview.height << " preview_backend=" << previewBackend
               << " preview_ms=" << previewMs;
 
-    const fs::path outputDir = std::getenv("RAWLAB_RAW_GATE_OUTPUT") ? fs::u8path(std::getenv("RAWLAB_RAW_GATE_OUTPUT"))
-                                                                     : fs::temp_directory_path();
+    const char* keepDirectory = std::getenv("RAWLAB_RAW_GATE_OUTPUT");
+    const fs::path outputDir = keepDirectory ? fs::u8path(keepDirectory) : fs::temp_directory_path();
     const auto output = outputDir / ("raw-gate-" + sample["id"].dump() + ".jpg");
     const auto outputPath = output.u8string();
     fs::remove(output);
+    // 导出失败或后续核对抛出时也要删掉临时 JPEG（超大样片单张可达数十 MB）；指定了输出目录则保留供排查。
+    const RemoveOnExit cleanup{keepDirectory ? fs::path() : output};
     request = baseRequest(rawPath);
     request.intent = SONY2FUJI_INTENT_FINAL;
     request.output_target = SONY2FUJI_TARGET_FILE; request.output_format = SONY2FUJI_OUTPUT_JPEG;
@@ -140,7 +151,6 @@ void runSample(const nlohmann::json& sample, const fs::path& raw, sony2fuji_gpu_
     int width = 0, height = 0, channels = 0;
     std::unique_ptr<unsigned char, void (*)(void*)> pixels(
         stbi_load(outputPath.c_str(), &width, &height, &channels, 3), stbi_image_free);
-    if (!std::getenv("RAWLAB_RAW_GATE_OUTPUT")) fs::remove(output);
     if (!pixels) throw GateFailure("export", "JPEG does not decode");
     // 原尺寸导出须与预览同宽高比，且像素数接近 raw.pixls.us 登记的百万像素（防止误走半尺寸解码）。
     const double aspect = double(width) / height, previewAspect = double(preview.width) / preview.height;

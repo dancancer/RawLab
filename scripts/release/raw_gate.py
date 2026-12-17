@@ -13,11 +13,16 @@ the reason and are left out of the verdict, so the gate is not permanently red o
 Desktop: builds raw_gate_tests in the given lutools build (BUILD_TESTING=ON) and runs `ctest -L raw_gate` with
 RAWLAB_TEST_RAW_GATE_DIRECTORY (one test per sample, GPU Auto). Android: the APKs must be built with
 `-I RawLabAndroid/tests/raw-gate.gradle` (isolated package com.rawlab.android.rawgate, so the user's install and
-data are never touched); the script only uses `adb -s <serial>`, installs with `install -r -t`, never uninstalls or
-clears data, pushes one sample at a time to /data/local/tmp/rawlab-raw-gate (readable by the debuggable app; the
-app's external files directory is not readable for files written by adb) and deletes it afterwards. Each sample
-runs once per GPU mode (default auto,force) in its own instrumentation process.
-Exit status is 0 only when every manifest sample passes every requested check.
+data are never touched); the script only uses `adb -s <serial>`, installs with `install -r -t`, never clears data,
+pushes one sample at a time to /data/local/tmp/rawlab-raw-gate (readable by the debuggable app; the app's external
+files directory is not readable for files written by adb) and deletes it afterwards. Each sample runs once per GPU
+mode (default auto,force) in its own instrumentation process. When the run ends, also on failure or timeout, it
+uninstalls the isolated app and test packages again (and only those), so the tablet is not left with a second
+RawLab launcher icon and image viewer that could reset the user's default "open with" choice.
+
+Exit status: 0 = PASS (desktop and Android both ran, Android modes include force, every manifest sample passed);
+1 = FAIL (some requested check failed); 3 = PARTIAL (every requested check passed but the run did not cover both
+ends or skipped force, so it does not count as a release gate pass); 2 = usage error.
 """
 from __future__ import annotations
 
@@ -35,6 +40,9 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "lutools/tests/fixtures/raw-gate-samples.json"
 GATE_PACKAGE = "com.rawlab.android.rawgate"
+ISOLATED_PACKAGES = (GATE_PACKAGE, GATE_PACKAGE + ".test")
+USER_PACKAGES = ("com.rawlab.android", "com.rawlab.android.test")
+EXIT_PASS, EXIT_FAIL, EXIT_PARTIAL = 0, 1, 3
 TEST_CLASS = "com.rawlab.android.engine.RawGateInstrumentedTest"
 LINE = re.compile(r"RAW_GATE (id=\d+.*)$")
 
@@ -138,19 +146,32 @@ class Device:
         return self.run("shell", command, **kwargs)
 
 
+def uninstall_isolated(device: Device, package: str) -> None:
+    """Remove one of the gate's own packages; anything else, above all the user's RawLab, is refused."""
+    if package in USER_PACKAGES or package not in ISOLATED_PACKAGES or \
+            not package.endswith((".rawgate", ".rawgate.test")):
+        raise SystemExit(f"Refusing to uninstall {package}: only {', '.join(ISOLATED_PACKAGES)} may be removed")
+    try:
+        output = device.run("uninstall", package, timeout=300, check=False)
+    except subprocess.SubprocessError as error:  # 在 finally 里调用：不能掩盖原始异常，也不能跳过下一个包
+        output = str(error)
+    if "Success" not in output:
+        print(f"[raw-gate] uninstall {package}: {output.strip() or 'no output'}", file=sys.stderr)
+
+
 def run_android(device: Device, app_apk: Path, test_apk: Path, samples: list[dict], paths: dict,
                 modes: list[str], log_dir: Path) -> dict[tuple[int, str], dict[str, str]]:
-    for apk, expected in ((app_apk, GATE_PACKAGE), (test_apk, GATE_PACKAGE + ".test")):
+    for apk, expected in zip((app_apk, test_apk), ISOLATED_PACKAGES):
         actual = subprocess.check_output([str(device.apkanalyzer), "manifest", "application-id", str(apk)],
                                          text=True).strip()
         if actual != expected:
             raise SystemExit(f"Refusing {apk}: application id {actual}, expected {expected}. "
                              "Build with -I RawLabAndroid/tests/raw-gate.gradle so the user's install is untouched.")
-    device.run("install", "-r", "-t", str(app_apk), timeout=900)
-    device.run("install", "-r", "-t", str(test_apk), timeout=900)
     remote = "/data/local/tmp/rawlab-raw-gate"
     results: dict[tuple[int, str], dict[str, str]] = {}
     try:
+        device.run("install", "-r", "-t", str(app_apk), timeout=900)
+        device.run("install", "-r", "-t", str(test_apk), timeout=900)
         device.shell(f"mkdir -p {remote}")
         for sample in samples:
             path = paths[sample["id"]]
@@ -183,6 +204,10 @@ def run_android(device: Device, app_apk: Path, test_apk: Path, samples: list[dic
     finally:
         device.shell(f"am force-stop {GATE_PACKAGE}", check=False)
         device.shell(f"rm -rf {remote}", check=False)
+        # 隔离包会多出一个 RawLab 图标和 image/* 打开入口，可能让用户“总是用 RawLab 打开”的默认选择失效，
+        # 所以无论成败、超时都卸掉；测试包依赖应用包，先卸测试包。
+        for package in reversed(ISOLATED_PACKAGES):
+            uninstall_isolated(device, package)
     return results
 
 
@@ -227,6 +252,17 @@ def table(manifest: dict, desktop: dict | None, android: dict | None, modes: lis
     return "\n".join(lines), ok
 
 
+def verdict(ok: bool, desktop_ran: bool, android_ran: bool, modes: list[str]) -> tuple[str, int]:
+    """Only a run that covered both ends with Force counts as the release gate; a narrower run says what it covered."""
+    gaps = [] if desktop_ran and android_ran else ["desktop only" if desktop_ran else "android only"]
+    if android_ran and "force" not in modes:
+        gaps.append("android modes: " + ",".join(modes))
+    scope = f" ({'; '.join(gaps)})" if gaps else ""
+    if not ok:
+        return f"raw gate: FAIL{scope}", EXIT_FAIL
+    return (f"raw gate: PARTIAL{scope}", EXIT_PARTIAL) if gaps else ("raw gate: PASS", EXIT_PASS)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--samples", type=Path, action="append", help="sample directory (repeatable)")
@@ -253,24 +289,27 @@ def main(argv: list[str] | None = None) -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     staging = args.out / "samples"
     shutil.rmtree(staging, ignore_errors=True)
-    staging.mkdir()
-    for sample in manifest["samples"]:
-        if isinstance(paths[sample["id"]], Path):
-            (staging / sample["file"]).symlink_to(paths[sample["id"]])
     desktop = android = None
-    if args.desktop_build:
-        desktop = run_desktop(args.desktop_build.resolve(), staging.resolve(), manifest["samples"], paths)
-    if args.android:
-        device = Device(args.android)
-        print("[raw-gate] device:", device.shell("getprop ro.product.model").strip(),
-              "Android", device.shell("getprop ro.build.version.release").strip(),
-              device.shell("dumpsys SurfaceFlinger | grep -m1 GLES:", check=False).strip(), file=sys.stderr)
-        android = run_android(device, args.app_apk, args.test_apk, manifest["samples"], paths, modes, args.out)
+    try:
+        staging.mkdir()
+        for sample in manifest["samples"]:
+            if isinstance(paths[sample["id"]], Path):
+                (staging / sample["file"]).symlink_to(paths[sample["id"]])
+        if args.desktop_build:
+            desktop = run_desktop(args.desktop_build.resolve(), staging.resolve(), manifest["samples"], paths)
+        if args.android:
+            device = Device(args.android)
+            print("[raw-gate] device:", device.shell("getprop ro.product.model").strip(),
+                  "Android", device.shell("getprop ro.build.version.release").strip(),
+                  device.shell("dumpsys SurfaceFlinger | grep -m1 GLES:", check=False).strip(), file=sys.stderr)
+            android = run_android(device, args.app_apk, args.test_apk, manifest["samples"], paths, modes, args.out)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     text, ok = table(manifest, desktop, android, modes)
     print(text)
-    print(f"\nraw gate: {'PASS' if ok else 'FAIL'}")
-    shutil.rmtree(staging, ignore_errors=True)
-    return 0 if ok else 1
+    line, code = verdict(ok, desktop is not None, android is not None, modes)
+    print("\n" + line)
+    return code
 
 
 if __name__ == "__main__":
