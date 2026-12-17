@@ -1175,6 +1175,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         rawlab_add_test(
             NAME display_image
             SOURCES tests/display_image_tests.cpp
+            INCLUDES src
             LIBRARIES sony2fuji_core
             LABELS core hdr ci_macos_arm64 ci_macos_x86_64
         )

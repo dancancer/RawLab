@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "platform/display_image.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 
@@ -1095,6 +1096,12 @@ void runAppleTests() {
 } // namespace
 
 int main() {
+    // #933：iOS 显示图解码前没有内存准入，暂时保持移动端 128 MP；Mac 跟随 200 MP 源图上限。
+    // 两个分支都在这里核对，Mac 构建也能发现 iOS 分支被改掉。
+    checkPass(sony2fuji::displayImagePixelLimit(true) == 128'000'000ull,
+              "iOS display decode keeps the 128 MP mobile raster cap");
+    checkPass(sony2fuji::displayImagePixelLimit(false) == 200'000'000ull,
+              "Mac display decode follows the 200 MP source cap");
 #if defined(__APPLE__)
     runAppleTests();
 #else
