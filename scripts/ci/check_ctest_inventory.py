@@ -29,9 +29,12 @@ FORBIDDEN_ON_CI: dict[str, set[str]] = {
 
 # Shader-compile CTests must carry a TIMEOUT no longer than this (seconds). Under ctest's 1500 s
 # default, 0.17.0's photo shader passed d3d11_shader after a 1339 s cold FXC compile on hosted
-# windows-2022 (#900).
+# windows-2022 (#900). The glslang checks get lutools' RAWLAB_SHADER_COMPILE_TEST_TIMEOUT default;
+# their skip placeholders (see is_skip_placeholder) compile nothing and are exempt.
 TIMEOUT_CEILINGS: dict[str, float] = {
     "d3d11_shader": 120.0,
+    "gles_shader": 300.0,
+    "analog_engine_shader_syntax": 300.0,
 }
 
 MACOS_COREML_HW_AI_TESTS: tuple[str, ...] = (
@@ -197,6 +200,17 @@ def test_timeout(entry: dict) -> float | None:
     return None
 
 
+def is_skip_placeholder(entry: dict) -> bool:
+    """Whether a CTest is an inline `<python> -c ...` stub that only reports SKIP_RETURN_CODE.
+
+    lutools registers such a stub under the real test's name when a tool the check needs (here
+    glslangValidator) is missing. A real check always runs a script or executable, never `-c`.
+    """
+    command = entry.get("command") or []
+    has_skip_code = any(prop.get("name") == "SKIP_RETURN_CODE" for prop in entry.get("properties", []))
+    return has_skip_code and len(command) >= 2 and command[1] == "-c"
+
+
 def test_executable_stem(entry: dict) -> str | None:
     cmd = entry.get("command") or []
     if not cmd:
@@ -241,7 +255,7 @@ def validate_ctest_inventory(
                     "pass each KEY=VALUE as a separate argument"
                 )
         timeout_ceiling = TIMEOUT_CEILINGS.get(name)
-        if timeout_ceiling is not None:
+        if timeout_ceiling is not None and not is_skip_placeholder(entry):
             timeout = test_timeout(entry)
             if timeout is None or not 0 < timeout <= timeout_ceiling:
                 errors.append(

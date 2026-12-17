@@ -12,6 +12,7 @@
 #include <wrl/client.h>
 #include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <iostream>
 #include <map>
 #include <string>
@@ -72,12 +73,37 @@ bool compileCold(const ShaderCeiling& shader, CompiledShader& out) {
     return true;
 }
 
+std::string hresultText(HRESULT status) {
+    char text[16];
+    std::snprintf(text, sizeof(text), "0x%08lX", static_cast<unsigned long>(status));
+    return text;
+}
+
+// 反射失败要说明是哪一步：D3DReflect 本身失败，还是着色器里找不到这个 cbuffer
+// （GetConstantBufferByName 找不到时返回占位对象，要到 GetDesc 才报错）。
+ID3D11ShaderReflectionConstantBuffer* reflectCbuffer(ID3DBlob* code, const std::string& label, const char* cbName,
+                                                     ComPtr<ID3D11ShaderReflection>& reflection,
+                                                     D3D11_SHADER_BUFFER_DESC& desc) {
+    const HRESULT reflected = D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection));
+    if (FAILED(reflected)) {
+        std::cerr << "FAIL: " << label << " D3DReflect failed (" << hresultText(reflected) << ")\n";
+        return nullptr;
+    }
+    auto* buffer = reflection->GetConstantBufferByName(cbName);
+    const HRESULT described = buffer->GetDesc(&desc);
+    if (FAILED(described)) {
+        std::cerr << "FAIL: " << label << " cbuffer " << cbName << " is not in the reflection (GetDesc "
+                  << hresultText(described) << ")\n";
+        return nullptr;
+    }
+    return buffer;
+}
+
 bool cbufferMatches(ID3DBlob* code, const std::string& label, const char* cbName, size_t hostBytes) {
     ComPtr<ID3D11ShaderReflection> reflection;
-    if (FAILED(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection)))) return false;
-    auto* buffer = reflection->GetConstantBufferByName(cbName);
     D3D11_SHADER_BUFFER_DESC desc{};
-    if (FAILED(buffer->GetDesc(&desc)) || desc.Size != hostBytes) {
+    if (!reflectCbuffer(code, label, cbName, reflection, desc)) return false;
+    if (desc.Size != hostBytes) {
         std::cerr << "FAIL: " << label << " cbuffer " << cbName << " is " << desc.Size
                   << " B, host struct is " << hostBytes << " B\n";
         return false;
@@ -87,16 +113,29 @@ bool cbufferMatches(ID3DBlob* code, const std::string& label, const char* cbName
 
 bool variableAt(ID3D11ShaderReflectionConstantBuffer* buffer, const char* name, UINT offset, UINT size) {
     D3D11_SHADER_VARIABLE_DESC variable{};
-    return SUCCEEDED(buffer->GetVariableByName(name)->GetDesc(&variable)) &&
-        variable.StartOffset == offset && variable.Size == size;
+    const HRESULT described = buffer->GetVariableByName(name)->GetDesc(&variable);
+    if (FAILED(described)) {
+        std::cerr << "FAIL: Params." << name << " is not in the reflection (GetDesc " << hresultText(described) << ")\n";
+        return false;
+    }
+    if (variable.StartOffset != offset || variable.Size != size) {
+        std::cerr << "FAIL: Params." << name << " is at offset " << variable.StartOffset << " (" << variable.Size
+                  << " B), host struct expects " << offset << " (" << size << " B)\n";
+        return false;
+    }
+    return true;
 }
 
 bool photoParamsLayoutMatches(ID3DBlob* code) {
     ComPtr<ID3D11ShaderReflection> reflection;
-    if (FAILED(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection)))) return false;
-    auto* buffer = reflection->GetConstantBufferByName("Params");
     D3D11_SHADER_BUFFER_DESC description{};
-    if (FAILED(buffer->GetDesc(&description)) || description.Size != 4624) return false;
+    auto* buffer = reflectCbuffer(code, "RawLab photo shader:main", "Params", reflection, description);
+    if (!buffer) return false;
+    if (description.Size != 4624) {
+        std::cerr << "FAIL: RawLab photo shader:main cbuffer Params is " << description.Size
+                  << " B, host struct is 4624 B\n";
+        return false;
+    }
     const char* hsl[] = {"hslHue", "hslSaturation", "hslLightness"};
     for (UINT index = 0; index < 3; ++index) {
         if (!variableAt(buffer, hsl[index], 224 + index * 32, 32)) return false;
@@ -123,9 +162,11 @@ int main() {
     const std::string& hdrSurface = hdr::d3d11HdrDisplaySurfaceShaderSource();
     const std::string analog = rawlab::analog::buildD3D11AnalogShaderSource();
 
-    // 上限表：生产代码运行时编译的全部入口（d3d11_photo.cpp、d3d11_denoise.cpp、d3d11_hdr.cpp、
-    // d3d11_analog.cpp），新增入口必须在这里加一行。按最慢的托管 windows-2022 校准，
-    // 实测数据见引入本表的提交说明：
+    // 上限表：lutools 生产代码运行时编译的全部入口（目前 86 个，来自 d3d11_photo.cpp、d3d11_denoise.cpp、
+    // d3d11_hdr.cpp、d3d11_analog.cpp）。新增入口必须在这里加一行，scripts/ci/test_d3d11_shader_ceilings.py
+    // 会逐项比对两边的（源名, 入口）集合。RawLabWindows/Rendering/HDR/Native.cpp 运行时另编译 2 个小入口
+    // （HDR 呈现的 vs/ps），不收录：收录会让 lutools 的测试依赖 RawLabWindows 的源码，
+    // 而它们已由 hdr_display_shader_warp 覆盖。按最慢的托管 windows-2022 校准，实测数据见引入本表的提交说明：
     // - DXBC 尺寸只取决于编译器版本，不随机器抖动：取当前尺寸的 2 倍并向上取整到 4 KiB，最低 8 KiB。
     //   FXC 内联失控会让尺寸成倍膨胀；照片着色器沿用 0.17.1 的 256 KiB（当前 136.5 KiB）。
     // - 冷编译耗时会受 ctest 并行干扰：不低于托管估计值（RTX 4090 PC 实测 × 2.2）的 3 倍，最低 10 s；
