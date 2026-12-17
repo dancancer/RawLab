@@ -761,7 +761,6 @@ class NativeProcessor(
                     ExportMetadata.preserve(
                         input,
                         staging,
-                        allowUnreadableSource = PhotoFiles.isX3f(input),
                         exportColorSpace = effectiveColorSpace,
                         includeLocation = effectiveIncludeLocation,
                         includeSerialNumbers = effectiveIncludeSerialNumbers,

@@ -7,10 +7,14 @@ import androidx.exifinterface.media.ExifInterface
 import androidx.exifinterface.media.ExifInterface.*
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportMetadata
 
@@ -108,6 +112,30 @@ class ExportMetadataInstrumentedTest {
             assertNull(result.getAttribute(TAG_EXPOSURE_TIME))
             assertNull(result.latLong)
             assertThrows(IllegalArgumentException::class.java) { ExportMetadata.preserve(input, input) }
+        } finally { input.delete(); output.delete() }
+    }
+
+    @Test fun sourceWhoseMetadataLiesBeyondTheJavaHeapStillExports() {
+        // #923：像 IQ4 IIQ 那样第一个 IFD 在文件末尾。旧实现让 ExifInterface 把 IFD 之前的整个文件缓存进
+        // Java 堆而 OutOfMemoryError，渲染好的导出随之失败。稀疏文件把 IFD 放到堆上限之外，不占真实磁盘空间。
+        val directory = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val input = File(directory, "metadata-tail-ifd.iiq")
+        val output = File(directory, "metadata-tail-ifd.jpg")
+        val ifdOffset = Runtime.getRuntime().maxMemory() + (16L shl 20)
+        assumeTrue("heap too large for a 32-bit TIFF offset", ifdOffset < Int.MAX_VALUE)
+        try {
+            RandomAccessFile(input, "rw").use { file ->
+                file.setLength(ifdOffset + 64)
+                file.write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                    .put(0x49).put(0x49).putShort(42).putInt(ifdOffset.toInt()).array())
+            }
+            writeImage(output, Bitmap.CompressFormat.JPEG, 32, 24)
+            ExportMetadata.preserve(input, output)
+            val result = ExifInterface(output)
+            assertEquals("RawLab", result.getAttribute(TAG_SOFTWARE))
+            assertEquals(32, result.getAttributeInt(TAG_PIXEL_X_DIMENSION, 0))
+            assertEquals(24, result.getAttributeInt(TAG_PIXEL_Y_DIMENSION, 0))
+            assertNull(result.getAttribute(TAG_MAKE))
         } finally { input.delete(); output.delete() }
     }
 
