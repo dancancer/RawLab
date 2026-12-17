@@ -1,4 +1,5 @@
 #include "core/proraw_source.h"
+#include "sony2fuji/pixel_limits.h"
 #include "core/hdr_progress.h"
 #include "core/hdr_storage.h"
 #include "core/processing_cancellation.h"
@@ -195,7 +196,7 @@ public:
           tilesX_((physicalWidth_ + kTileEdge - 1) / kTileEdge),
           tilesY_((physicalHeight_ + kTileEdge - 1) / kTileEdge),
           tileWritten_(size_t(tilesX_) * tilesY_, 0) {
-        if (!planes || planes > 4 || !pixelBytes_ || uint64_t(bounds.W()) * bounds.H() > 128000000)
+        if (!planes || planes > 4 || !pixelBytes_ || uint64_t(bounds.W()) * bounds.H() > kMaxSourcePixels)
             unsupported();
         file_.resize(uint64_t(bounds.W()) * bounds.H() * pixelBytes_);
     }
@@ -325,7 +326,7 @@ struct Source {
         if (!negative->GetProfileByID(dng_camera_profile_id("Apple Embedded Color Profile"), embedded)) unsupported();
         width = negative->DefaultFinalWidth(); height = negative->DefaultFinalHeight();
         if (negative->BaseOrientation().FlipD()) std::swap(width, height);
-        if (width < 2 || height < 2 || width > 65535 || height > 65535 || uint64_t(width) * height > 128000000) unsupported();
+        if (width < 2 || height < 2 || width > kMaxTiffSide || height > kMaxTiffSide || uint64_t(width) * height > kMaxSourcePixels) unsupported();
     }
     HDRSourceInfo description() const {
         HDRSourceInfo result{};

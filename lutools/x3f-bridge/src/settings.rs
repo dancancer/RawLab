@@ -46,7 +46,7 @@ fn parse_settings(data: &[u8], skip_unknown: bool) -> Result<SavedSettings, Stri
         rotation: word(36),
         ..Default::default()
     };
-    if s.width == 0 || s.height == 0 || u64::from(s.width) * u64::from(s.height) > 128_000_000 {
+    if s.width == 0 || s.height == 0 || u64::from(s.width) * u64::from(s.height) > crate::MAX_SOURCE_PIXELS {
         return Err("Invalid X3F image dimensions".into());
     }
     if !matches!(s.rotation, 0 | 90 | 180 | 270) {

@@ -1,4 +1,5 @@
 #include "platform/hdr_image.h"
+#include "sony2fuji/pixel_limits.h"
 #include "core/atomic_output_transaction.h"
 #include "core/hdr_jpeg.h"
 #include "core/hdr_progress.h"
@@ -231,7 +232,7 @@ void validateMap(NSDictionary* map) {
     const uint64_t width = [description[(__bridge NSString*)kCGImagePropertyWidth] unsignedLongLongValue];
     const uint64_t height = [description[(__bridge NSString*)kCGImagePropertyHeight] unsignedLongLongValue];
     const uint64_t stride = [description[(__bridge NSString*)kCGImagePropertyBytesPerRow] unsignedLongLongValue];
-    require(width && height && width <= 128000000 / height && stride >= width &&
+    require(width && height && width <= kMaxSourcePixels / height && stride >= width &&
         stride <= SIZE_MAX / height && (!data || stride * height <= data.length),
         kHdrReasonMalformedAux, "Invalid auxiliary dimensions or storage");
 }
@@ -321,7 +322,7 @@ void describe(File& file) {
     file.properties=properties;
     const uint64_t width = [properties[(__bridge NSString*)kCGImagePropertyPixelWidth] unsignedLongLongValue];
     const uint64_t height = [properties[(__bridge NSString*)kCGImagePropertyPixelHeight] unsignedLongLongValue];
-    require(width && height && width <= 128000000 / height, kHdrReasonInvalidBuffer, "HDR source pixel budget exceeded");
+    require(width && height && width <= kMaxSourcePixels / height, kHdrReasonInvalidBuffer, "HDR source pixel budget exceeded");
     if ([properties[(__bridge NSString*)kCGImagePropertyHasAlpha] boolValue])
         error(RenderStatus::Unsupported, kHdrReasonUnsupportedColor, "HDR input must be opaque");
     file.info.width = uint32_t(width); file.info.height = uint32_t(height);
@@ -913,7 +914,7 @@ AppleProRAWProbeDetails probeAppleProRAWDetails(const char* path) HDR_AVAILABLE 
     const CGSize canvas = raw.nativeSize;
     if (!std::isfinite(canvas.width) || !std::isfinite(canvas.height) ||
         canvas.width < 2.0 || canvas.height < 2.0 ||
-        canvas.width * canvas.height > 128000000.0) {
+        canvas.width * canvas.height > double(kMaxSourcePixels)) {
         error(RenderStatus::Unsupported, kHdrReasonUnsupportedRaw, "Unsupported ProRAW source");
     }
     if (!details.pinned.verifyUnchanged()) {
@@ -998,7 +999,7 @@ DecodedImage decodeAppleProRAWRegion(const char* path, const HDRDecodeOptions* o
     if (!hdrImage) error(RenderStatus::Unsupported, kHdrReasonUnsupportedRaw, "Unsupported ProRAW source");
     const CGRect bounds = CGRectIntegral(hdrImage.extent);
     if (bounds.size.width < 1.0 || bounds.size.height < 1.0 ||
-        bounds.size.width * bounds.size.height > 128000000.0 ||
+        bounds.size.width * bounds.size.height > double(kMaxSourcePixels) ||
         (!effectiveEdge ? (bounds.size.width != double(details.width) || bounds.size.height != double(details.height))
                         : std::max(bounds.size.width, bounds.size.height) > double(*effectiveEdge))) {
         error(RenderStatus::Unsupported, kHdrReasonUnsupportedRaw, "Unsupported ProRAW source");

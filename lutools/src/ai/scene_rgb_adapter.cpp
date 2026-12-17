@@ -1,4 +1,5 @@
 #include "scene_rgb_adapter.h"
+#include "sony2fuji/pixel_limits.h"
 #include "core/parallel_pixels.h"
 #include "core/photo_rendering.h"
 #include <algorithm>
@@ -17,7 +18,7 @@ float smooth(float value) {
     return t*t*(3-2*t);
 }
 void validateImage(const ImageData& image, float gain) {
-    if (image.width <= 0 || image.height <= 0 || uint64_t(image.width)*image.height > 128000000 ||
+    if (image.width <= 0 || image.height <= 0 || uint64_t(image.width)*image.height > kMaxSourcePixels ||
         image.pixels.size() != size_t(image.width)*image.height || !std::isfinite(gain) || gain <= 0)
         throw std::invalid_argument("invalid scene RGB canvas or exposure");
     for (const auto& p : image.pixels)

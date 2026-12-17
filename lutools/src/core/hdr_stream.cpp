@@ -1,4 +1,5 @@
 #include "core/hdr_stream.h"
+#include "sony2fuji/pixel_limits.h"
 #include "core/hdr_detail.h"
 #include "core/hdr_hwy.h"
 #include "core/hdr_progress.h"
@@ -457,8 +458,8 @@ public:
 
 HDRStreamResult streamShape(const HDRRowSource& source, const HDRRenderOptions& options) {
     validateHDRRenderOptions(options);
-    if (!source.width || !source.height || source.width > 65535 || source.height > 65535 ||
-        uint64_t(source.width) * source.height > 128000000 || !source.read || !source.finish ||
+    if (!source.width || !source.height || source.width > kMaxTiffSide || source.height > kMaxTiffSide ||
+        uint64_t(source.width) * source.height > kMaxSourcePixels || !source.read || !source.finish ||
         options.intent != HDRQuality::Final)
         throw std::invalid_argument("Invalid complete HDR stream source or output settings");
     checkProcessingCancellation();
@@ -615,11 +616,11 @@ HDRStreamFiles renderStreamFiles(const HDRRowSource& source, const HDRRenderOpti
 
 uint64_t streamScratchBytes(uint32_t width, uint32_t height, const HDRRenderOptions& options, bool hdr) {
     validateHDRRenderOptions(options);
-    if (!width || !height || width > 65535 || height > 65535 || uint64_t(width) * height > 128000000)
+    if (!width || !height || width > kMaxTiffSide || height > kMaxTiffSide || uint64_t(width) * height > kMaxSourcePixels)
         throw std::invalid_argument("Invalid complete HDR stream dimensions");
     const auto native = geometryOutputSize(width, height, options.geometry);
     const auto output = hdrResizeSize(native.first, native.second, options.longEdge);
-    if (output.first > 65500 || output.second > 65500) throw std::invalid_argument("Stream output exceeds JPEG limits");
+    if (output.first > kMaxJpegSide || output.second > kMaxJpegSide) throw std::invalid_argument("Stream output exceeds JPEG limits");
     return uint64_t(width) * height * 24 + uint64_t(output.first) * output.second * (hdr ? 20 : 4) + (64ull << 20);
 }
 
@@ -630,7 +631,7 @@ HDRStreamResult encodeStream(const HDRRowSource& source, const HDRRenderOptions&
         (baseColor != kHdrColorSrgb && baseColor != kHdrColorDisplayP3))
         throw std::invalid_argument("Invalid complete HDR stream source or output settings");
     HDRStreamResult result = streamShape(source, options);
-    if (result.width > 65500 || result.height > 65500) throw std::invalid_argument("Stream output exceeds JPEG limits");
+    if (result.width > kMaxJpegSide || result.height > kMaxJpegSide) throw std::invalid_argument("Stream output exceeds JPEG limits");
     const uint64_t outputPixels = uint64_t(result.width) * result.height;
     const JPEGTransformBase transformBase = (highDynamicRange && makeTransformBase)
         ? makeTransformBase(result.width, result.height)

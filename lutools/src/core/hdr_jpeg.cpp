@@ -1,4 +1,5 @@
 #include "core/hdr_jpeg.h"
+#include "sony2fuji/pixel_limits.h"
 #include "core/hdr_half.h"
 #include "core/hdr_hwy.h"
 #include "core/hdr_progress.h"
@@ -268,7 +269,7 @@ ScaledJPEG scaledJPEG(const void* bytes,size_t size,uint32_t longEdge,bool rawYU
     if (setjmp(state->error.jump)) throw std::runtime_error("Cannot decode scaled JPEG planes");
     jpeg_create_decompress(&c); jpeg_mem_src(&c,static_cast<const unsigned char*>(bytes),size);
     jpeg_read_header(&c,TRUE);
-    if (!c.image_width || !c.image_height || uint64_t(c.image_width)*c.image_height>128000000)
+    if (!c.image_width || !c.image_height || uint64_t(c.image_width)*c.image_height>kMaxSourcePixels)
         throw std::invalid_argument("JPEG dimensions exceed source budget");
     if (longEdge && std::max(c.image_width,c.image_height)>longEdge) {
         c.scale_num=std::min(8u,std::max(1u,uint32_t(std::ceil(double(longEdge)*8/std::max(c.image_width,c.image_height)))));
@@ -365,8 +366,8 @@ JPEGInfo probeJPEG(const void* data,size_t size) {
     const int width=uhdr_dec_get_image_width(dec.get()),height=uhdr_dec_get_image_height(dec.get());
     const int mapWidth=uhdr_dec_get_gainmap_width(dec.get()),mapHeight=uhdr_dec_get_gainmap_height(dec.get());
     auto* metadata=uhdr_dec_get_gainmap_metadata(dec.get());
-    if (width<=0 || height<=0 || uint64_t(width)*height>128000000 ||
-        mapWidth<=0 || mapHeight<=0 || uint64_t(mapWidth)*mapHeight>128000000 || !metadata ||
+    if (width<=0 || height<=0 || uint64_t(width)*height>kMaxSourcePixels ||
+        mapWidth<=0 || mapHeight<=0 || uint64_t(mapWidth)*mapHeight>kMaxSourcePixels || !metadata ||
         !std::isfinite(metadata->hdr_capacity_max) || metadata->hdr_capacity_max<1)
         throw Error(RenderStatus::ProcessingError, kHdrReasonMalformedAux, kHdrFieldSource,
             "Invalid Ultra HDR dimensions or headroom");
@@ -382,7 +383,7 @@ JPEGInfo probeAppleJPEG(const void* data,size_t size) {
     checked(base.parseImage(parts.base.data(),parts.base.size()));checked(map.parseImage(parts.gain.data(),parts.gain.size()));
     const auto width=base.getDecompressedImageWidth(),height=base.getDecompressedImageHeight();
     const auto mapWidth=map.getDecompressedImageWidth(),mapHeight=map.getDecompressedImageHeight();
-    if (!width || !height || uint64_t(width)*height>128000000 || !mapWidth || !mapHeight || uint64_t(mapWidth)*mapHeight>128000000)
+    if (!width || !height || uint64_t(width)*height>kMaxSourcePixels || !mapWidth || !mapHeight || uint64_t(mapWidth)*mapHeight>kMaxSourcePixels)
         throw std::invalid_argument("Apple JPEG dimensions exceed source budget");
     return {width,height,0,0};
 }
@@ -437,9 +438,9 @@ ImageData decodeAppleJPEG(const void* data,size_t size,float headroom,uint32_t l
 ImageData decodeJPEG(const void* data,size_t size,uint32_t longEdge) {
     auto dec=decoder(data,size,true);
     const int w=uhdr_dec_get_image_width(dec.get()),h=uhdr_dec_get_image_height(dec.get());
-    if (w<=0 || h<=0 || uint64_t(w)*h>128000000) throw std::invalid_argument("Ultra HDR dimensions exceed source budget");
+    if (w<=0 || h<=0 || uint64_t(w)*h>kMaxSourcePixels) throw std::invalid_argument("Ultra HDR dimensions exceed source budget");
     const int gainWidth=uhdr_dec_get_gainmap_width(dec.get()),gainHeight=uhdr_dec_get_gainmap_height(dec.get());
-    if (gainWidth<=0 || gainHeight<=0 || uint64_t(gainWidth)*gainHeight>128000000)
+    if (gainWidth<=0 || gainHeight<=0 || uint64_t(gainWidth)*gainHeight>kMaxSourcePixels)
         throw std::invalid_argument("Ultra HDR gain map exceeds source budget");
     // 上游 FINAL 路径完整解码底图与 gain map；辅助图可以大于底图。
     admitMemory(uint64_t(w)*h*48+uint64_t(gainWidth)*gainHeight*24);
@@ -467,7 +468,7 @@ ImageData decodeSDRJPEG(const void* data,size_t size,uint32_t longEdge,uint32_t 
     const auto parts=jpegParts(data,size);
     ultrahdr::JpegDecoderHelper parser;checked(parser.parseImage(parts.base.data(),parts.base.size()));
     const auto w=parser.getDecompressedImageWidth(),h=parser.getDecompressedImageHeight();
-    if (!w || !h || uint64_t(w)*h>128000000) throw std::invalid_argument("Ultra HDR dimensions exceed source budget");
+    if (!w || !h || uint64_t(w)*h>kMaxSourcePixels) throw std::invalid_argument("Ultra HDR dimensions exceed source budget");
     if (!parser.getICCSize() && declaredColor!=kHdrColorSrgb) throw std::runtime_error("Missing HDR JPEG RGB profile");
     auto scaled=scaledJPEG(parts.base.data(),parts.base.size(),longEdge,false);const auto* image=&scaled.image;
     const auto gamut=parser.getICCSize() ? ultrahdr::IccHelper::readIccColorGamut(parser.getICCPtr(),parser.getICCSize()) : UHDR_CG_BT_709;
@@ -503,7 +504,7 @@ std::vector<uint8_t> encodeSDRJPEG(const ImageData& image,uint32_t quality) {
 }
 
 std::vector<uint8_t> encodeSDRJPEGRows(uint32_t width, uint32_t height, uint32_t quality, const JPEGRowReader& read) {
-    if (!width || !height || width>65500 || height>65500 || quality<1 || quality>100 || !read)
+    if (!width || !height || width>kMaxJpegSide || height>kMaxJpegSide || quality<1 || quality>100 || !read)
         throw std::invalid_argument("Invalid SDR JPEG dimensions or quality");
     // Keep the current buffer owned by C++ even if encoding exits before jpeg_finish_compress.
     struct Destination : jpeg_destination_mgr {
@@ -593,7 +594,7 @@ std::vector<uint8_t> encodeJPEG(const HDRImagePair& image,uint32_t quality,uint3
     if (quality<1 || quality>100 || (baseColor!=kHdrColorSrgb && baseColor!=kHdrColorDisplayP3))
         throw std::invalid_argument("Invalid HDR JPEG quality or gamut");
     const unsigned width=image.hdr.width,height=image.hdr.height;
-    if (width>65500 || height>65500) throw std::invalid_argument("HDR JPEG exceeds codec dimension ceiling");
+    if (width>kMaxJpegSide || height>kMaxJpegSide) throw std::invalid_argument("HDR JPEG exceeds codec dimension ceiling");
     std::vector<uint16_t> hdr(size_t(width)*height*4);
     std::vector<uint8_t> sdr(hdr.size());
     std::vector<float> rowHeadrooms(height, 1.0f);
@@ -658,7 +659,7 @@ float packJPEGInput(const RGB* pixels, size_t count, bool hdr, uint32_t baseColo
 std::vector<uint8_t> encodeJPEGInputs(uint32_t width, uint32_t height, uint32_t quality,
     uint32_t baseColor, float headroom, const JPEGInputBorrower& borrow,
     const JPEGTransformBase& transformBase) {
-    if (!width || !height || width > 65500 || height > 65500 || uint64_t(width) * height > 128000000 ||
+    if (!width || !height || width > kMaxJpegSide || height > kMaxJpegSide || uint64_t(width) * height > kMaxSourcePixels ||
         quality < 1 || quality > 100 || !borrow || !std::isfinite(headroom) || headroom < 1 ||
         (baseColor != kHdrColorSrgb && baseColor != kHdrColorDisplayP3))
         throw std::invalid_argument("Invalid compact HDR JPEG input");

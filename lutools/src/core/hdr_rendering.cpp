@@ -1,4 +1,5 @@
 #include "core/hdr_rendering.h"
+#include "sony2fuji/pixel_limits.h"
 #include "core/hdr_detail.h"
 #include "core/hdr_hwy.h"
 #include "core/hdr_look.h"
@@ -20,8 +21,6 @@
 namespace sony2fuji {
 namespace {
 
-constexpr uint64_t pixelLimit = 128000000;
-
 float luminance(const RGB& p) { return .2126f * p.r + .7152f * p.g + .0722f * p.b; }
 bool finite(const RGB& p) { return std::isfinite(p.r) && std::isfinite(p.g) && std::isfinite(p.b); }
 bool inRange(float value, float low, float high) {
@@ -35,7 +34,7 @@ inline void atomicMaxFloat(std::atomic<float>& target, float value) noexcept {
 
 void validateImage(const ImageData& image) {
     if (image.width <= 0 || image.height <= 0 ||
-        uint64_t(image.width) * uint64_t(image.height) > pixelLimit ||
+        uint64_t(image.width) * uint64_t(image.height) > kMaxSourcePixels ||
         uint64_t(image.width) * uint64_t(image.height) != image.pixels.size())
         throw std::invalid_argument("HDR image dimensions or pixel storage are invalid");
     if (image.pixels.size() >= 65536) {
@@ -728,7 +727,7 @@ HDRRoiSourceBounds computeHDRRoiSourceBounds(uint32_t fullSourceWidth, uint32_t 
     const HDRRenderOptions& options, const HDRRoiSpec& roi) {
     validateHDRRenderOptions(options);
     if (!fullSourceWidth || !fullSourceHeight ||
-        uint64_t(fullSourceWidth) * fullSourceHeight > pixelLimit) {
+        uint64_t(fullSourceWidth) * fullSourceHeight > kMaxSourcePixels) {
         throw std::invalid_argument("Invalid HDR ROI source dimensions");
     }
     const auto nativeSize = geometryOutputSize(int(fullSourceWidth), int(fullSourceHeight), options.geometry);

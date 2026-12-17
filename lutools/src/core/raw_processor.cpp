@@ -1,4 +1,5 @@
 #include "sony2fuji/raw_processor.h"
+#include "sony2fuji/pixel_limits.h"
 #include "raw_processor_roi.h"
 #include "raw_demosaic_quality.h"
 #include "raw_processor_dual.h"
@@ -554,7 +555,7 @@ public:
         if ((!bayerSource_ && !xTrans) || !decoder ||
             std::strcmp(decoder, "jxl_dng_load_raw_placeholder()") == 0 ||
             fujiRotate_ || !std::isfinite(data.sizes.pixel_aspect) || std::abs(data.sizes.pixel_aspect - 1) > .005 ||
-            cropped.width < 2 || cropped.height < 2 || !sensorPixels || sensorPixels > 128000000 ||
+            cropped.width < 2 || cropped.height < 2 || !sensorPixels || sensorPixels > kMaxSourcePixels ||
             uint64_t(cropped.width) * cropped.height > sensorPixels)
             return ErrorCode::InvalidFormat;
         const bool transpose = (data.sizes.flip & 4) != 0;
@@ -2146,7 +2147,7 @@ private:
         const auto& data = rawProcessor_->imgdata;
         if (!bayerSource_ || sdkStage3_ || fujiRotate_ || !data.rawdata.raw_image ||
             !std::isfinite(data.sizes.pixel_aspect) || std::abs(data.sizes.pixel_aspect - 1) > .005 ||
-            width_ < 2 || height_ < 2 || uint64_t(width_) * height_ > 128000000 ||
+            width_ < 2 || height_ < 2 || uint64_t(width_) * height_ > kMaxSourcePixels ||
             data.sizes.raw_pitch % sizeof(uint16_t) || data.sizes.raw_pitch / sizeof(uint16_t) < data.sizes.raw_width ||
             uint64_t(data.sizes.left_margin) + width_ > data.sizes.raw_width ||
             uint64_t(data.sizes.top_margin) + height_ > data.sizes.raw_height) return;
@@ -2190,7 +2191,7 @@ private:
         const auto& data = rawProcessor_->imgdata;
         if (!xTransSource_ || sdkStage3_ || fujiRotate_ || !data.rawdata.raw_image ||
             !std::isfinite(data.sizes.pixel_aspect) || std::abs(data.sizes.pixel_aspect - 1) > .005 ||
-            width_ < 6 || height_ < 6 || uint64_t(width_) * height_ > 128000000 ||
+            width_ < 6 || height_ < 6 || uint64_t(width_) * height_ > kMaxSourcePixels ||
             data.sizes.raw_pitch % sizeof(uint16_t) || data.sizes.raw_pitch / sizeof(uint16_t) < data.sizes.raw_width ||
             uint64_t(data.sizes.left_margin) + width_ > data.sizes.raw_width ||
             uint64_t(data.sizes.top_margin) + height_ > data.sizes.raw_height) return;

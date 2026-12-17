@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "../../include/sony2fuji/pixel_limits.h"
+
 #define HDR_AVAILABLE API_AVAILABLE(macos(15.0), ios(18.0))
 
 #if RAWLAB_HDR_ULTRAHDR
@@ -217,7 +219,7 @@ void inspectExternal(const char* path) HDR_AVAILABLE {
     require(iso || legacy, "external image has no supported auxiliary gain map");
     const uint64_t width = [properties[(__bridge NSString*)kCGImagePropertyPixelWidth] unsignedLongLongValue];
     const uint64_t height = [properties[(__bridge NSString*)kCGImagePropertyPixelHeight] unsignedLongLongValue];
-    require(width > 0 && height > 0 && width <= 128000000 / height, "external image exceeds source pixel budget");
+    require(width > 0 && height > 0 && width <= sony2fuji::kMaxSourcePixels / height, "external image exceeds source pixel budget");
     CIImage* hdr = decodeHDR(data);
     CIImage* sdr = [CIImage imageWithData:data options:@{kCIImageApplyOrientationProperty: @YES}];
     require(hdr && sdr && CGRectEqualToRect(hdr.extent, sdr.extent), "external HDR/SDR canvases differ");

@@ -1,4 +1,5 @@
 #include "platform/display_image.h"
+#include "sony2fuji/pixel_limits.h"
 #include "core/jpeg_mpf.h"
 
 #include <algorithm>
@@ -28,7 +29,7 @@
 
 namespace {
 
-constexpr uint64_t kMaxDisplayPixels = 128000000ull;
+constexpr uint64_t kMaxDisplayPixels = sony2fuji::kMaxSourcePixels;
 
 std::string lowerExtension(const char* path) {
     if (!path) return {};

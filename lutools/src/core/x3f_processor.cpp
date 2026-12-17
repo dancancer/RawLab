@@ -1,4 +1,5 @@
 #include "x3f_processor.h"
+#include "sony2fuji/pixel_limits.h"
 #include "sony2fuji/color_converter.h"
 #include "cpu_executor.h"
 #include "processing_cancellation.h"
@@ -126,7 +127,7 @@ ErrorCode X3fProcessor::process(const std::string& path, const std::string& mode
         checkProcessingCancellation();
         if (result != 0) { error_ = rawlab_x3f_error(handle); return ErrorCode::ProcessingError; }
         if (!decoded.pixels || decoded.encoding != 1 || decoded.width == 0 || decoded.height == 0 ||
-            uint64_t(decoded.width) * decoded.height > 128000000 ||
+            uint64_t(decoded.width) * decoded.height > kMaxSourcePixels ||
             decoded.sample_count != uint64_t(decoded.width) * decoded.height * 3 ||
             decoded.orientation < 1 || decoded.orientation > 8) {
             error_ = "Invalid native X3F pixel contract";

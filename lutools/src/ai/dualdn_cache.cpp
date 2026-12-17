@@ -1,4 +1,5 @@
 #include "dualdn_cache.h"
+#include "sony2fuji/pixel_limits.h"
 #include "cache_reader.h"
 #include "model_package.h"
 #include "noise_profile.h"
@@ -37,7 +38,7 @@ const char* suffix(CacheKind kind) {
 }
 size_t countFor(CacheKind kind, int width, int height) {
     suffix(kind);
-    if (width <= 0 || height <= 0 || uint64_t(width) * height > 128000000)
+    if (width <= 0 || height <= 0 || uint64_t(width) * height > kMaxSourcePixels)
         throw std::invalid_argument("invalid AI cache dimensions");
     return size_t(width) * height * (kind == CacheKind::Raw ? 1 : 3);
 }

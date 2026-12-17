@@ -114,7 +114,7 @@ pub fn render(
         || image.columns == 0
         || image.rows == 0
         || image.data.is_null()
-        || u64::from(image.columns) * u64::from(image.rows) > 128_000_000
+        || u64::from(image.columns) * u64::from(image.rows) > crate::MAX_SOURCE_PIXELS
         || u64::from(image.row_stride) < u64::from(image.columns) * 3
     {
         return Err(sys::Error::InvalidData("invalid native X3F dimensions"));

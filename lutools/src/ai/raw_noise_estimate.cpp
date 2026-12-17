@@ -1,4 +1,5 @@
 #include "noise_profile.h"
+#include "sony2fuji/pixel_limits.h"
 #include "sony2fuji/raw_processor.h"
 #include <algorithm>
 #include <array>
@@ -164,7 +165,7 @@ std::pair<double, double> fit(const std::vector<Sample>& samples) {
 
 NoiseParameters estimateRawNoise(const RAWBayerSource& source) {
     if (source.isXTrans()) {
-        if (source.width < 6 || source.height < 6 || uint64_t(source.width) * source.height > 128000000 ||
+        if (source.width < 6 || source.height < 6 || uint64_t(source.width) * source.height > kMaxSourcePixels ||
             source.pixels.size() != size_t(source.width) * source.height ||
             !std::isfinite(source.white) || source.white > 65535 ||
             !std::all_of(source.black.begin(), source.black.begin() + 3, [&](float black) {
@@ -213,7 +214,7 @@ NoiseParameters estimateRawNoise(const RAWBayerSource& source) {
         return result;
     }
     auto pattern = source.pattern; std::sort(pattern.begin(), pattern.end());
-    if (source.width < 2 || source.height < 2 || uint64_t(source.width) * source.height > 128000000 ||
+    if (source.width < 2 || source.height < 2 || uint64_t(source.width) * source.height > kMaxSourcePixels ||
         source.pixels.size() != size_t(source.width) * source.height || pattern != std::array<int,4>{0,1,2,3} ||
         !std::isfinite(source.white) || source.white > 65535 ||
         !std::all_of(source.black.begin(), source.black.end(), [&](float black) {
