@@ -3,6 +3,7 @@
 #include "core/processing_cancellation.h"
 #if defined(SONY2FUJI_ENABLE_METAL)
 #include "metal_denoise.h"
+#include "metal_sharpen.h"
 #endif
 #include <atomic>
 #include <mutex>
@@ -322,6 +323,7 @@ bool gpuFilmOptics(ImageData& image, const FilmOpticsOptions& options,
 void releaseIdleStandaloneFilterBuffers() noexcept {
 #if defined(SONY2FUJI_ENABLE_METAL)
     metalReleaseIdleStandaloneBuffers();
+    metalReleaseIdleSharpenBuffers();
 #elif defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
     if (computeContextUsed.load(std::memory_order_acquire)) {
         try {

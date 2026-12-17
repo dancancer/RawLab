@@ -45,8 +45,8 @@ bool gpuFilmOptics(ImageData& image, const FilmOpticsOptions& options,
                    const FilmOpticsField* precomputedField = nullptr,
                    const SubRectMap& roiMap = {}, bool unbounded = false);
 
-// 渲染结束时调用：工作线程使用的进程级滤波设备在锁内把空闲缓冲收回固定上限；
-// 还没创建的设备不会因此被创建。C5 小波的进程级设备见 releaseIdleStandaloneEawBuffers。
+// 渲染结束时调用：工作线程使用的进程级滤波设备（Metal 另含锐化缓冲池）在锁内把空闲缓冲
+// 收回固定上限；还没创建的设备不会因此被创建。C5 小波的进程级设备见 releaseIdleStandaloneEawBuffers。
 void releaseIdleStandaloneFilterBuffers() noexcept;
 
 } // namespace sony2fuji
