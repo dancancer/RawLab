@@ -1,6 +1,7 @@
 #pragma once
 #include "gpu/photo_gpu.h"
 #include "gpu/device_retry.h"
+#include "core/gpu_execution_plan.h"
 #include <string>
 
 namespace sony2fuji {
@@ -104,6 +105,14 @@ public:
     size_t workspaceBytes() const noexcept;
     // Full-frame resident limit sized from the adapter at first render; 0 before a device exists.
     size_t residentBudgetBytes() const noexcept;
+    // 设备建好后的显存预算（DXGI 额度，已套用模拟开关）；之前为默认预算。
+    GpuMemoryBudget memoryBudget() const noexcept;
+    // 最近一次渲染的执行计划（按 memoryBudget() 计算）。
+    GpuExecutionPlan lastExecutionPlan() const noexcept;
+    // 设备账本：经 d3d11_allocator 创建、尚未释放的本地显存字节，以及自 resetDeviceMemoryPeak() 起的峰值。
+    uint64_t deviceMemoryLiveBytes() const noexcept;
+    uint64_t deviceMemoryPeakBytes() const noexcept;
+    void resetDeviceMemoryPeak() noexcept;
     void* d3d11DeviceHandle() const noexcept;
     void* d3d11ContextHandle() const noexcept;
     bool adapterLuid(uint32_t& outLow, int32_t& outHigh) const noexcept;

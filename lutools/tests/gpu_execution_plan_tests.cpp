@@ -1,0 +1,396 @@
+#include "test_harness.h"
+#include "core/gpu_admission.h"
+#include "core/gpu_execution_plan.h"
+#include "gpu/gpu_memory_budget.h"
+#include "gpu/stage_footprint.h"
+
+#include <algorithm>
+#include <cstring>
+#include <iostream>
+#include <string>
+
+#if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
+#include "core/render_params.h"
+#include "gpu/d3d11_photo.h"
+#include "gpu/simulated_vram.h"
+#endif
+
+using namespace sony2fuji;
+
+namespace {
+
+constexpr uint64_t kMiB = uint64_t(1) << 20;
+constexpr uint64_t kGiB = uint64_t(1) << 30;
+
+// 门禁样张的整幅尺寸（scripts/release/gate-windows-vram.ps1）。
+constexpr GpuPlanSize kA7RM5 = GpuPlanSize::uniform(9504, 6336);    // 60.2 MP
+constexpr GpuPlanSize kG9M2 = GpuPlanSize::uniform(11552, 8672);    // 100.2 MP
+constexpr GpuPlanSize kK1 = GpuPlanSize::uniform(7392, 4950);       // 36.6 MP
+constexpr GpuPlanSize kIQ4 = GpuPlanSize::uniform(14204, 10652);    // 151.3 MP
+
+D3D11AdapterMemory adapter(uint64_t dedicated, uint64_t shared, uint64_t localBudget) {
+    D3D11AdapterMemory a;
+    a.dedicatedVideoMemory = dedicated;
+    a.sharedSystemMemory = shared;
+    a.hasVideoMemoryInfo = localBudget > 0;
+    a.localBudget = localBudget;
+    a.localCurrentUsage = 300 * kMiB;
+    return a;
+}
+
+// 125 的 48 GB 卡：DXGI 本地段额度按 46 GiB 计。
+const D3D11AdapterMemory k48G = adapter(48 * kGiB, 64 * kGiB, 46 * kGiB);
+const GpuMemoryBudget kSim8 = d3d11MemoryBudget(k48G, 8 * kGiB, 16 * kMiB);
+const GpuMemoryBudget kReal48 = d3d11MemoryBudget(k48G, 0, 16 * kMiB);
+const GpuMemoryBudget kCard4 = d3d11MemoryBudget(adapter(4 * kGiB, 16 * kGiB, 3584 * kMiB), 0, 16 * kMiB);
+const GpuMemoryBudget kIgpu = d3d11MemoryBudget(adapter(128 * kMiB, 16 * kGiB, 8 * kGiB), 0, 16 * kMiB);
+const GpuMemoryBudget kDefault = defaultD3D11MemoryBudget(16 * kMiB);
+
+using S = GpuStage;
+const GpuStageSet kPhoto = GpuStageSet::core();
+// 门禁 photo 重配方：色度降噪模式 1、去雾/清晰度、纹理、暗角/颗粒、经典锐化。
+const GpuStageSet kHeavy = kPhoto.with(S::ChromaDenoise).with(S::Atmosphere).with(S::Texture)
+    .with(S::Effects).with(S::Detail);
+// 门禁 mask 配方：线性渐变 + 局部去雾（空间操作）。
+const GpuStageSet kMask = kPhoto.with(S::LocalMasks).with(S::LocalMaskSpatial);
+const GpuStageSet kHeal = kPhoto.with(S::SpotHeal);
+
+std::string gib(uint64_t bytes) {
+    return std::to_string(double(bytes) / double(kGiB)).substr(0, 5) + " GiB";
+}
+
+void budgetAdapter() {
+    RAWLAB_CHECK(kSim8.deviceBudgetBytes == 8 * kGiB && kSim8.source == GpuBudgetSource::DxgiBudget,
+        "the 8 GiB switch caps the DXGI budget");
+    RAWLAB_CHECK(kSim8.residentBudgetBytes == 8 * kGiB * 80 / 100, "resident budget is 80% of the capped DXGI budget");
+    RAWLAB_CHECK(kSim8.maxBufferBytes == 2048 * kMiB, "8 GiB: single resource limit is 2 GiB (VRAM/4 capped)");
+    RAWLAB_CHECK(kReal48.deviceBudgetBytes == 46 * kGiB && kReal48.residentBudgetBytes == 46 * kGiB * 80 / 100,
+        "no switch: the real DXGI budget is used");
+    RAWLAB_CHECK(kCard4.maxBufferBytes == 1024 * kMiB, "4 GB card: single resource limit is VRAM/4");
+    RAWLAB_CHECK(kIgpu.maxBufferBytes == 128 * kMiB && kIgpu.residentBudgetBytes == 8 * kGiB * 80 / 100,
+        "iGPU: 128 MiB resource floor, total from the shared-segment budget");
+    RAWLAB_CHECK(d3d11MaxResourceBytes(0) == 128 * kMiB, "unknown adapter keeps the 128 MiB floor");
+
+    const auto noInfo = d3d11MemoryBudget(adapter(6 * kGiB, 0, 0), 0, 16 * kMiB);
+    RAWLAB_CHECK(noInfo.source == GpuBudgetSource::AdapterMemory && noInfo.deviceBudgetBytes == 6 * kGiB,
+        "without QueryVideoMemoryInfo the adapter size is the budget");
+    const auto noInfoSim = d3d11MemoryBudget(adapter(48 * kGiB, 0, 0), 8 * kGiB, 16 * kMiB);
+    RAWLAB_CHECK(noInfoSim.deviceBudgetBytes == 8 * kGiB && noInfoSim.maxBufferBytes == 2048 * kMiB,
+        "the switch also caps the adapter fallback");
+    const auto smallCard = d3d11MemoryBudget(adapter(2 * kGiB, 0, 1800 * kMiB), 8 * kGiB, 16 * kMiB);
+    RAWLAB_CHECK(smallCard.deviceBudgetBytes == 1800 * kMiB, "the switch never raises a smaller real budget");
+
+    RAWLAB_CHECK(kDefault.residentBudgetBytes == 1 * kGiB && kDefault.maxBufferBytes == 16 * kMiB &&
+        kDefault.source == GpuBudgetSource::Fixed, "default budget keeps the 16 MiB per-buffer rule");
+}
+
+struct Row {
+    const char* name;
+    GpuStageSet stages;
+    GpuPlanSize size;
+    const GpuMemoryBudget* budget;
+    GpuExecutionTier tier;
+    GpuPlanLimit limit;
+};
+
+void tierTable() {
+    const Row rows[] = {
+        // 模拟 8 GiB：G2 的目标——A7RM5 的蒙版和污点修复改为整幅常驻。
+        {"A7RM5 mask, 8 GiB", kMask, kA7RM5, &kSim8, GpuExecutionTier::Resident, GpuPlanLimit::None},
+        {"A7RM5 heal, 8 GiB", kHeal, kA7RM5, &kSim8, GpuExecutionTier::Resident, GpuPlanLimit::None},
+        {"A7RM5 heavy photo, 8 GiB", kHeavy, kA7RM5, &kSim8, GpuExecutionTier::Resident, GpuPlanLimit::None},
+        // G9M2 的蒙版 72 B/px x 100 MP = 6.7 GiB，超过 6.4 GiB，又不能分带：等 G3/G4。
+        {"G9M2 mask, 8 GiB", kMask, kG9M2, &kSim8, GpuExecutionTier::Unsupported, GpuPlanLimit::ResidentTotal},
+        // G9M2 的污点修复只要 36 B/px = 3.4 GiB，按总量判断放得下。
+        {"G9M2 heal, 8 GiB", kHeal, kG9M2, &kSim8, GpuExecutionTier::Resident, GpuPlanLimit::None},
+        {"G9M2 heavy photo, 8 GiB", kHeavy, kG9M2, &kSim8, GpuExecutionTier::Banded, GpuPlanLimit::ResidentTotal},
+        {"K-1 heavy photo, 8 GiB", kHeavy, kK1, &kSim8, GpuExecutionTier::Resident, GpuPlanLimit::None},
+        {"K-1 mask, 8 GiB", kMask, kK1, &kSim8, GpuExecutionTier::Resident, GpuPlanLimit::None},
+        // 48 GB 卡不设开关：151 MP 的单个 RGB 缓冲 1.8 GB，仍在 2 GiB 资源上限内。
+        {"IQ4 heavy photo, 48 GB", kHeavy, kIQ4, &kReal48, GpuExecutionTier::Resident, GpuPlanLimit::None},
+        {"G9M2 mask, 48 GB", kMask, kG9M2, &kReal48, GpuExecutionTier::Resident, GpuPlanLimit::None},
+        // 4 GB 卡：A7RM5 蒙版 4.0 GiB 超过 2.8 GiB。
+        {"A7RM5 mask, 4 GB", kMask, kA7RM5, &kCard4, GpuExecutionTier::Unsupported, GpuPlanLimit::ResidentTotal},
+        {"A7RM5 photo, 4 GB", kPhoto, kA7RM5, &kCard4, GpuExecutionTier::Resident, GpuPlanLimit::None},
+        // 核显：单资源 128 MiB，12 MP 的 RGB 缓冲 144 MB 放不下。
+        {"12 MP photo, iGPU", kPhoto, GpuPlanSize::uniform(4000, 3000), &kIgpu, GpuExecutionTier::Banded,
+            GpuPlanLimit::BufferSize},
+        {"12 MP heal, iGPU", kHeal, GpuPlanSize::uniform(4000, 3000), &kIgpu, GpuExecutionTier::Unsupported,
+            GpuPlanLimit::BufferSize},
+        {"6 MP heal, iGPU", kHeal, GpuPlanSize::uniform(3000, 2000), &kIgpu, GpuExecutionTier::Resident,
+            GpuPlanLimit::None},
+        // 默认预算（设备未建 / WARP 测试构建）保持“单缓冲超过 16 MiB 就分带”。
+        {"1024x768 heal, default", kHeal, GpuPlanSize::uniform(1024, 768), &kDefault, GpuExecutionTier::Resident,
+            GpuPlanLimit::None},
+        {"16384^2 heal, default", kHeal, GpuPlanSize::uniform(16384, 16384), &kDefault,
+            GpuExecutionTier::Unsupported, GpuPlanLimit::ResidentTotal},
+        {"1024x1367 photo, default", kPhoto, GpuPlanSize::uniform(1024, 1367), &kDefault, GpuExecutionTier::Banded,
+            GpuPlanLimit::BufferSize},
+        {"96x64 heavy, default", kHeavy, GpuPlanSize::uniform(96, 64), &kDefault, GpuExecutionTier::Resident,
+            GpuPlanLimit::None},
+        {"8000x6000 surface, 8 GiB", kPhoto.with(S::SurfaceOutput), GpuPlanSize::uniform(8000, 6000), &kSim8,
+            GpuExecutionTier::Resident, GpuPlanLimit::None},
+        {"8000x6000 surface, default", kPhoto.with(S::SurfaceOutput), GpuPlanSize::uniform(8000, 6000), &kDefault,
+            GpuExecutionTier::Unsupported, GpuPlanLimit::ResidentTotal},
+        {"2000x1500 surface, default", kPhoto.with(S::SurfaceOutput), GpuPlanSize::uniform(2000, 1500), &kDefault,
+            GpuExecutionTier::Unsupported, GpuPlanLimit::BufferSize},
+    };
+    for (const auto& row : rows) {
+        const auto plan = planGpuExecution(row.stages, row.size, *row.budget);
+        RAWLAB_CHECK(plan.tier == row.tier && plan.limit == row.limit,
+            std::string(row.name) + ": got " + gpuExecutionTierName(plan.tier) + " limit " +
+            std::to_string(int(plan.limit)) + ", resident " + gib(plan.residentDeviceBytes) + " of " +
+            gib(row.budget->residentBudgetBytes));
+    }
+
+    // 记账核对用的数值：门禁在 125 上测得 A7RM5 蒙版 4.05 GiB、污点修复 2.03 GiB、重配方 5.96 GiB（不设开关）。
+    const auto mask = planGpuExecution(kMask, kA7RM5, kSim8);
+    const auto heal = planGpuExecution(kHeal, kA7RM5, kSim8);
+    const auto heavy = planGpuExecution(kHeavy, kA7RM5, kSim8);
+    RAWLAB_CHECK(mask.residentDeviceBytes > 4 * kGiB && mask.residentDeviceBytes < 4200 * kMiB,
+        "A7RM5 mask plans 72 B/px + tables: " + gib(mask.residentDeviceBytes));
+    RAWLAB_CHECK(heal.residentDeviceBytes > 2 * kGiB && heal.residentDeviceBytes < 2100 * kMiB,
+        "A7RM5 heal plans 36 B/px + tables: " + gib(heal.residentDeviceBytes));
+    RAWLAB_CHECK(heavy.residentDeviceBytes > 5900 * kMiB && heavy.residentDeviceBytes < 6200 * kMiB,
+        "A7RM5 heavy plans 104 B/px + fixed: " + gib(heavy.residentDeviceBytes));
+    RAWLAB_CHECK(heavy.hostStagingBytes == uint64_t(9504) * 6336 * 12, "readback staging is host memory");
+    RAWLAB_CHECK(heavy.plannedPeakBytes == heavy.residentDeviceBytes, "T0 peak is the resident total");
+
+    const auto banded = planGpuExecution(kHeavy, kG9M2, kSim8);
+    RAWLAB_CHECK(banded.plannedPeakBytes == banded.bandedDeviceBytes && banded.bandedDeviceBytes < 1 * kGiB,
+        "banded plan peak is the band working set plus fixed fields");
+    RAWLAB_CHECK(banded.haloRows == 32 && banded.globalPrecompute, "halo and global precompute follow the stages");
+
+    const GpuMemoryBudget unchecked{};
+    RAWLAB_CHECK(planGpuExecution(kMask, kIQ4, unchecked).tier == GpuExecutionTier::Resident,
+        "zero budget fields are not checked");
+    RAWLAB_CHECK(planGpuExecution(GpuStageSet{}, kK1, kSim8).residentDeviceBytes ==
+        planGpuExecution(kPhoto, kK1, kSim8).residentDeviceBytes, "the core stage is always planned");
+}
+
+void groupBytes() {
+    const auto chroma = gpuBufferGroupBytes(GpuBufferGroup::ChromaWork, GpuPlanSize::uniform(1000, 1000));
+    RAWLAB_CHECK(chroma.totalBytes == 56u * 1000000u && chroma.largestBytes == 12u * 1000000u,
+        "chroma work is 56 B/px with 12 B/px buffers");
+    const auto guided = gpuBufferGroupBytes(GpuBufferGroup::ChromaGuided, kA7RM5);
+    RAWLAB_CHECK(guided.largestBytes <= 16 * kMiB && guided.totalBytes == 2 * guided.largestBytes,
+        "guided strips are capped at 16 MiB each");
+    const auto patches = gpuBufferGroupBytes(GpuBufferGroup::ChromaPatches, kA7RM5);
+    RAWLAB_CHECK(patches.largestBytes == 144u * 4096u * 9u * 4u, "large images use the 12 x 12 patch grid");
+    const auto smallPatches = gpuBufferGroupBytes(GpuBufferGroup::ChromaPatches, GpuPlanSize::uniform(96, 64));
+    RAWLAB_CHECK(smallPatches.largestBytes == 4096u * 9u * 4u, "small images use one patch");
+    const auto analysis = gpuBufferGroupBytes(GpuBufferGroup::AtmosphereFields, kA7RM5);
+    RAWLAB_CHECK(analysis.totalBytes == uint64_t(1024) * 683 * 88 + 64 * 1024,
+        "atmosphere analysis is scaled to a 1024 long side: " + std::to_string(analysis.totalBytes));
+    GpuPlanSize preview = GpuPlanSize::uniform(1600, 1067);
+    preview.analysisWidth = 9504;
+    preview.analysisHeight = 6336;
+    RAWLAB_CHECK(gpuBufferGroupBytes(GpuBufferGroup::AtmosphereFields, preview).totalBytes == analysis.totalBytes,
+        "preview analysis follows the full source size");
+    const auto staging = gpuBufferFootprint(GpuBufferGroup::ReadbackStaging);
+    RAWLAB_CHECK(!staging.deviceLocal, "readback staging is not counted as dedicated memory");
+}
+
+void registryComplete() {
+    // 每个 ActiveFeatures 标志都登记了占用阶段，且映射表里的成员指针各不相同、覆盖全部字段。
+    const ActiveFeatureStage* map = activeFeatureStages();
+    bool covered[kActiveFeatureCount] = {};
+    for (size_t i = 0; i < kActiveFeatureCount; ++i) {
+        const auto& entry = map[i];
+        RAWLAB_CHECK(entry.name != nullptr && entry.flag != nullptr, "entry " + std::to_string(i) + " is filled");
+        ActiveFeatures only;
+        only.*(entry.flag) = true;
+        bool raw[kActiveFeatureCount];
+        static_assert(sizeof(raw) == sizeof(ActiveFeatures), "ActiveFeatures is a plain bool array");
+        std::memcpy(raw, &only, sizeof(raw));
+        size_t set = 0, index = 0;
+        for (size_t k = 0; k < kActiveFeatureCount; ++k) {
+            if (raw[k]) { ++set; index = k; }
+        }
+        RAWLAB_CHECK(set == 1, std::string(entry.name) + " sets exactly one field");
+        RAWLAB_CHECK(!covered[index], std::string(entry.name) + " is mapped once");
+        covered[index] = true;
+        const auto stages = gpuStagesFor(only);
+        RAWLAB_CHECK((stages.bits & ~GpuStageSet::core().bits) != 0, std::string(entry.name) + " has a stage");
+        RAWLAB_CHECK((entry.stages.bits >> kGpuStageCount) == 0, std::string(entry.name) + " uses known stages");
+    }
+    for (size_t k = 0; k < kActiveFeatureCount; ++k) {
+        RAWLAB_CHECK(covered[k], "ActiveFeatures field #" + std::to_string(k) + " has a footprint");
+    }
+
+    // 每个阶段的组都在登记表里，每个组都有尺度和名字；能放进 64 位掩码。
+    for (size_t i = 0; i < kGpuStageCount; ++i) {
+        const auto& stage = kGpuStageFootprints[i];
+        RAWLAB_CHECK(stage.name != nullptr, "stage " + std::to_string(i) + " has a name");
+        RAWLAB_CHECK(((stage.residentGroups | stage.bandedGroups) >> kGpuBufferGroupCount) == 0,
+            std::string(stage.name) + " references registered groups only");
+    }
+    for (size_t i = 0; i < kGpuBufferGroupCount; ++i) {
+        const auto& group = kGpuBufferFootprints[i];
+        RAWLAB_CHECK(group.name != nullptr, "group " + std::to_string(i) + " has a name");
+        RAWLAB_CHECK(group.largestBytesPerPixel <= group.bytesPerPixel || group.bytesPerPixel == 0,
+            std::string(group.name) + ": largest buffer is part of the group");
+    }
+
+    // 不能分带的阶段与 D3D11 原有的拒绝条件一致。
+    RAWLAB_CHECK(!gpuStageFootprint(S::SpotHeal).bandable && !gpuStageFootprint(S::LocalMasks).bandable &&
+        !gpuStageFootprint(S::SurfaceOutput).bandable, "pre-look stages and GPU surfaces need T0");
+    ActiveFeatures masks;
+    masks.localMasks = true;
+    RAWLAB_CHECK(gpuStagesFor(masks).has(S::LocalMaskSpatial), "the conservative map assumes spatial mask ops");
+}
+
+void ledger() {
+    GpuMemoryLedger book;
+    book.allocated(100, true);
+    book.allocated(50, false);
+    book.allocated(30, true);
+    book.released(100, true);
+    RAWLAB_CHECK(book.liveDeviceBytes() == 30 && book.peakDeviceBytes() == 130, "device peak survives release");
+    RAWLAB_CHECK(book.liveHostVisibleBytes() == 50 && book.peakHostVisibleBytes() == 50, "host is tracked apart");
+    book.resetPeak();
+    RAWLAB_CHECK(book.peakDeviceBytes() == 30, "resetPeak restarts from the live bytes");
+    book.released(1000, true);
+    RAWLAB_CHECK(book.liveDeviceBytes() == 0 && book.allocationCount() == 3, "release never underflows");
+}
+
+#if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
+// ---- 硬件记账（125）：实际分配峰值不超过计划 x 1.1，且账本确实看到了整幅缓冲。 ----
+
+ImageData syntheticInput(int w, int h) {
+    ImageData img(w, h);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const float u = (x + 0.5f) / float(w);
+            const float v = (y + 0.5f) / float(h);
+            const float checker = (((x / 3) + (y / 3)) & 1) ? 0.04f : -0.04f;
+            img.at(x, y) = RGB(std::clamp(0.12f + 0.45f * u + checker, 0.01f, 0.9f),
+                std::clamp(0.14f + 0.35f * v - checker, 0.01f, 0.9f),
+                std::clamp(0.10f + 0.40f * (1.0f - u), 0.01f, 0.9f));
+        }
+    }
+    return img;
+}
+
+RenderParams baseParams() {
+    RenderParams params;
+    params.inputType = RenderInputType::DisplayBuffer;
+    params.outputTarget = RenderOutputTarget::Buffer;
+    params.outputFormat = RenderOutputFormat::RGB8;
+    params.sizeMode = RenderSizeMode::Native;
+    params.intent = RenderIntent::Preview;
+    params.displayInput = true;
+    params.processingVersion = ProcessingVersion::C5V2;
+    return params;
+}
+
+// 与 scripts/release/gate-windows-vram.ps1 的配方对应。
+void applyHeavy(RenderParams& p) {
+    p.chromaDenoise = 1;
+    p.atmosphere.clarity = 0.3f;
+    p.atmosphere.dehaze = 0.2f;
+    p.atmosphere.texture = 0.2f;
+    p.effects.vignetteAmount = -0.3f;
+    p.effects.grainAmount = 20.0f;
+    p.sharpening = 0.6f;
+}
+
+void applyMask(RenderParams& p) {
+    LocalMaskLayer layer;
+    layer.id = "gate-mask";
+    MaskComponent linear;
+    linear.id = "lin";
+    linear.kind = MaskComponentKind::LinearGradient;
+    linear.linear = {{0.1f, 0.1f}, {0.9f, 0.9f}, 80.0f};
+    layer.components = {linear};
+    layer.adjustments.exposureEv = -0.4f;
+    layer.adjustments.dehaze = 0.2f;
+    p.localMasks.layers = {layer};
+}
+
+void applyHeal(RenderParams& p) {
+    SpotHealItem item;
+    item.id = "gate-heal";
+    item.mode = SpotHealMode::Heal;
+    item.shape = SpotHealShape::Circle;
+    item.sourceMode = SpotHealSourceMode::Manual;
+    item.radius = 0.03f;
+    item.feather = 45.0f;
+    item.opacity = 100.0f;
+    item.target = {0.50f, 0.50f};
+    item.source = {0.20f, 0.30f};
+    p.spotHeal.items = {item};
+}
+
+struct HwRecipe {
+    const char* name;
+    void (*apply)(RenderParams&);
+};
+
+// 返回 77 表示没有硬件适配器。
+int renderAndAccount(const HwRecipe& recipe, int w, int h, bool expectResident) {
+    D3D11PhotoRenderer renderer;
+    RenderParams params = baseParams();
+    if (recipe.apply) recipe.apply(params);
+    const ImageData input = syntheticInput(w, h);
+    ImageData out;
+    const auto outcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, params, uint32_t(w), uint32_t(h), 1, out);
+    if (!renderer.isHardwareAdapter()) {
+        std::cout << "SKIP no hardware D3D11 adapter: " << outcome.message << std::endl;
+        return 77;
+    }
+    const auto plan = renderer.lastExecutionPlan();
+    const auto budget = renderer.memoryBudget();
+    const uint64_t peak = renderer.deviceMemoryPeakBytes();
+    std::cout << recipe.name << " " << w << "x" << h << ": ok=" << outcome.succeeded()
+              << " resident=" << renderer.lastRenderResident() << " plan=" << gpuExecutionTierName(plan.tier)
+              << " planned=" << (plan.residentDeviceBytes >> 20) << " MiB ledgerPeak=" << (peak >> 20)
+              << " MiB residentBudget=" << (budget.residentBudgetBytes >> 20) << " MiB maxBuffer="
+              << (budget.maxBufferBytes >> 20) << " MiB message=" << outcome.message << std::endl;
+    if (!expectResident) return 0;
+    RAWLAB_REQUIRE(outcome.succeeded(), std::string(recipe.name) + " renders on Direct3D 11: " + outcome.message);
+    RAWLAB_REQUIRE(renderer.lastRenderResident() && plan.tier == GpuExecutionTier::Resident,
+        std::string(recipe.name) + " runs fully resident");
+    RAWLAB_REQUIRE(peak * 10u <= plan.residentDeviceBytes * 11u,
+        std::string(recipe.name) + ": ledger peak exceeds the plan by more than 10%");
+    RAWLAB_REQUIRE(peak * 2u >= plan.residentDeviceBytes,
+        std::string(recipe.name) + ": ledger saw less than half of the planned buffers (allocation bypassed it?)");
+    return 0;
+}
+
+int testD3d11(uint64_t cap) {
+    RAWLAB_REQUIRE(parseSimulatedVramBytes(std::getenv(kSimulatedVramEnv)) == cap,
+        "ctest must set the switch to the value passed on the command line");
+    const HwRecipe recipes[] = {
+        {"photo", nullptr}, {"heavy", applyHeavy}, {"mask", applyMask}, {"heal", applyHeal}};
+    for (const auto& recipe : recipes) {
+        if (renderAndAccount(recipe, 6000, 4000, true) == 77) return 77;
+    }
+    std::cout << "PASS ledger peak within 1.1x of the T0 plan at 6000x4000" << std::endl;
+    return 0;
+}
+#endif
+
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        if (argc >= 2 && std::string(argv[1]) == "--d3d11") {
+#if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
+            return testD3d11(argc >= 3 ? std::stoull(argv[2]) : 0u);
+#else
+            std::cout << "SKIP --d3d11 needs a Windows D3D11 build" << std::endl;
+            return 77;
+#endif
+        }
+        budgetAdapter();
+        tierTable();
+        groupBytes();
+        registryComplete();
+        ledger();
+        return rawlab::test::exitCode();
+    } catch (const std::exception& error) {
+        std::cerr << "FAIL: " << error.what() << '\n';
+        return 1;
+    }
+}

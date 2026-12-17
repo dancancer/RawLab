@@ -5,6 +5,7 @@
 #include "eaw_gpu.h"
 #include "photo_film_optics_shader.h"
 #include "filter_buffer_pool.h"
+#include "gpu/d3d11_allocator.h"
 #include "d3d11_recovery.h"
 #include "d3d11_shader_cache.h"
 #include <d3d11.h>
@@ -53,7 +54,7 @@ class Device final : public FilterDevice {
         desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
         desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED; desc.StructureByteStride = sizeof(float);
         D3D11_SUBRESOURCE_DATA data{}; data.pSysMem = input;
-        checked(device->CreateBuffer(&desc, input ? &data : nullptr, &buffer->data));
+        checked(d3d11CreateBuffer(device.Get(), &desc, input ? &data : nullptr, &buffer->data));
 #if defined(RAWLAB_D3D11_TESTING)
         ++d3d11_test::filterAllocations;
 #endif
@@ -110,7 +111,7 @@ public:
             D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, checked);
         checked(device->CreateComputeShader(bytecode.data(), bytecode.size(), nullptr, &shader));
         D3D11_BUFFER_DESC desc{}; desc.ByteWidth = sizeof(FilterParams); desc.Usage = D3D11_USAGE_DEFAULT;
-        desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER; checked(device->CreateBuffer(&desc, nullptr, &constants));
+        desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER; checked(d3d11CreateBuffer(device.Get(), &desc, nullptr, &constants));
         dummy = createBuffer(1, nullptr);
     }
     std::unique_ptr<FilterContext> activate() override { return std::make_unique<TrimContext>(&pool); }
@@ -168,7 +169,7 @@ public:
             stagingBytes = 0;
             D3D11_BUFFER_DESC desc{}; desc.ByteWidth = static_cast<UINT>(bytes);
             desc.Usage = D3D11_USAGE_STAGING; desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-            checked(device->CreateBuffer(&desc, nullptr, &staging));
+            checked(d3d11CreateBuffer(device.Get(), &desc, nullptr, &staging));
             stagingBytes = bytes;
         }
         D3D11_BOX box{}; box.right = static_cast<UINT>(bytes); box.bottom = box.back = 1;
@@ -214,7 +215,7 @@ class D3D11EawDevice final : public EawDevice {
         desc.StructureByteStride = sizeof(float);
         D3D11_SUBRESOURCE_DATA data{};
         data.pSysMem = input;
-        checked(device->CreateBuffer(&desc, input ? &data : nullptr, &buffer->data));
+        checked(d3d11CreateBuffer(device.Get(), &desc, input ? &data : nullptr, &buffer->data));
         checked(device->CreateShaderResourceView(buffer->data.Get(), nullptr, &buffer->srv));
         checked(device->CreateUnorderedAccessView(buffer->data.Get(), nullptr, &buffer->uav));
         return buffer;
@@ -345,7 +346,7 @@ public:
         desc.ByteWidth = sizeof(EawShaderParams);
         desc.Usage = D3D11_USAGE_DEFAULT;
         desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-        checked(device->CreateBuffer(&desc, nullptr, &constants));
+        checked(d3d11CreateBuffer(device.Get(), &desc, nullptr, &constants));
         dummy = createEawBuffer(1, nullptr);
     }
 
@@ -390,7 +391,7 @@ public:
             desc.ByteWidth = static_cast<UINT>(bytes);
             desc.Usage = D3D11_USAGE_STAGING;
             desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-            checked(device->CreateBuffer(&desc, nullptr, &staging));
+            checked(d3d11CreateBuffer(device.Get(), &desc, nullptr, &staging));
             stagingBytes = bytes;
         }
         D3D11_BOX box{};

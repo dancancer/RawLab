@@ -171,6 +171,8 @@ set(CORE_SOURCES
     src/core/agent_scopes.cpp
     src/core/bsh_diagnostics.cpp
     src/core/gpu_admission.cpp
+    src/core/gpu_execution_plan.cpp
+    src/gpu/gpu_memory_budget.cpp
     src/core/pipeline.cpp
     src/core/pipeline_helpers.cpp
     src/core/pipeline_state.cpp
@@ -244,7 +246,8 @@ list(APPEND CORE_SOURCES src/core/jpeg_mpf.cpp src/core/hdr_jpeg.cpp
 
 if(SONY2FUJI_ENABLE_GPU)
     if(WIN32)
-        list(APPEND CORE_SOURCES src/gpu/d3d11_photo.cpp src/gpu/d3d11_denoise.cpp src/gpu/d3d11_hdr.cpp)
+        list(APPEND CORE_SOURCES src/gpu/d3d11_photo.cpp src/gpu/d3d11_denoise.cpp src/gpu/d3d11_hdr.cpp
+            src/gpu/d3d11_allocator.cpp)
         add_compile_definitions(SONY2FUJI_ENABLE_D3D11)
     endif()
     if(APPLE)
@@ -490,6 +493,13 @@ if(BUILD_TESTING AND NOT IOS)
         LABELS core gpu ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
+        NAME gpu_execution_plan
+        SOURCES tests/gpu_execution_plan_tests.cpp
+        INCLUDES src
+        LIBRARIES sony2fuji_core
+        LABELS core gpu ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
         NAME simulated_vram
         SOURCES tests/simulated_vram_tests.cpp
         INCLUDES src third_party
@@ -509,6 +519,21 @@ if(BUILD_TESTING AND NOT IOS)
         rawlab_add_test(
             NAME simulated_vram_d3d11_8g
             COMMAND simulated_vram_tests --d3d11 8589934592
+            ENVIRONMENT "SONY2FUJI_SIMULATED_VRAM_BYTES=8589934592"
+            SKIP_RETURN_CODE 77
+            LABELS gpu d3d11 hw_gpu
+        )
+        # 计划器记账：设备账本的实际峰值不超过整幅常驻计划的 1.1 倍（#933）。
+        rawlab_add_test(
+            NAME gpu_execution_plan_d3d11_real
+            COMMAND gpu_execution_plan_tests --d3d11 0
+            ENVIRONMENT "SONY2FUJI_SIMULATED_VRAM_BYTES="
+            SKIP_RETURN_CODE 77
+            LABELS gpu d3d11 hw_gpu
+        )
+        rawlab_add_test(
+            NAME gpu_execution_plan_d3d11_8g
+            COMMAND gpu_execution_plan_tests --d3d11 8589934592
             ENVIRONMENT "SONY2FUJI_SIMULATED_VRAM_BYTES=8589934592"
             SKIP_RETURN_CODE 77
             LABELS gpu d3d11 hw_gpu

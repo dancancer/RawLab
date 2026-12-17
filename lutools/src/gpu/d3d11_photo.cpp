@@ -16,6 +16,7 @@
 #include "gpu/compute_denoise.h"
 #include "gpu/compute_denoise_shader.h"
 #include "gpu/denoise.h"
+#include "gpu/d3d11_allocator.h"
 #include "gpu/d3d11_recovery.h"
 #include "gpu/d3d11_shader_cache.h"
 #include "gpu/photo_bands.h"
@@ -62,6 +63,33 @@ bool checkedPixelCount(uint32_t w, uint32_t h, size_t* outCount) noexcept {
     if (p > uint64_t(std::numeric_limits<uint32_t>::max())) return false;
     if (outCount) *outCount = static_cast<size_t>(p);
     return true;
+}
+// 本次渲染实际会走的阶段（比 ActiveFeatures 细：区分纹理、蒙版空间操作、色度模式 2、输出方式）。
+GpuStageSet d3d11PhotoStages(const RenderParams& params, bool analogActive, bool doGeom, bool resize) noexcept {
+    GpuStageSet stages = GpuStageSet::core();
+    auto addIf = [&stages](bool on, GpuStage stage) { if (on) stages.add(stage); };
+    const bool sharpenV2 = params.sharpening > 0.0f && params.sharpenV2.luminanceV2;
+    addIf(resize, GpuStage::Resize);
+    addIf(params.directOutBuffer != nullptr, GpuStage::DirectUint8Output);
+    addIf(params.gpuSurface != nullptr, GpuStage::SurfaceOutput);
+    addIf(params.noiseReduction > 0 || (params.sharpening > 0.0f && !sharpenV2), GpuStage::Detail);
+    addIf(params.chromaDenoise != 0, GpuStage::ChromaDenoise);
+    addIf(params.chromaDenoise == 2, GpuStage::ChromaCandidate);
+    addIf(params.effects.active(), GpuStage::Effects);
+    addIf(params.filmOptics.active(), GpuStage::FilmOptics);
+    addIf(params.atmosphere.dehaze != 0.0f || params.atmosphere.clarity != 0.0f, GpuStage::Atmosphere);
+    addIf(params.atmosphere.texture != 0.0f, GpuStage::Texture);
+    addIf(params.basicV3 && params.basicTone.active(), GpuStage::BasicTone);
+    addIf(doGeom, GpuStage::Geometry);
+    addIf(params.defringe.active(), GpuStage::Defringe);
+    addIf(sharpenV2, GpuStage::SharpenV2Luminance);
+    addIf(analogActive, GpuStage::Analog);
+    addIf(params.spotHeal.active(), GpuStage::SpotHeal);
+    addIf(params.localMasks.active(), GpuStage::LocalMasks);
+    addIf(std::any_of(params.localMasks.layers.begin(), params.localMasks.layers.end(),
+              [](const LocalMaskLayer& layer) { return layer.active() && layer.adjustments.hasSpatialOps(); }),
+        GpuStage::LocalMaskSpatial);
+    return stages;
 }
 inline uint64_t fnvHashAppend(uint64_t h, const void* data, size_t bytes) noexcept {
     const auto* p = static_cast<const uint8_t*>(data);
@@ -242,6 +270,10 @@ struct D3D11PhotoRenderer::Impl {
     int sourceWidth = 0, sourceHeight = 0;
     size_t stagingBytes = 0;
     size_t residentBudget = kPhotoTileBytes;
+    // #933 计划器用的预算与账本。G1 只记录计划，常驻与否仍按上面的 residentBudget 判断。
+    GpuMemoryBudget budget = defaultD3D11MemoryBudget(kPhotoTileBytes);
+    GpuExecutionPlan lastPlan{};
+    GpuMemoryLedger* ledger = nullptr;
     uint64_t sourceUploads = 0, readbacks = 0;
     bool lastResident = false;
     std::shared_ptr<LUT3D> cachedLut;
@@ -291,11 +323,13 @@ struct D3D11PhotoRenderer::Impl {
                     residentBudget = d3d11ResidentBudget(chosenDesc.DedicatedVideoMemory,
                         chosenDesc.SharedSystemMemory, kPhotoTileBytes);
                 }
+                budget = d3d11MemoryBudget(queryD3D11AdapterMemory(adapter.Get()), kPhotoTileBytes);
                 break;
             }
         }
         if (!device) throw GpuUnavailableError("No Direct3D 11 hardware adapter");
 #endif
+        ledger = d3d11DeviceLedger(device.Get());
         adapterLuid = {};
         hasAdapterLuid = false;
         isSoftwareAdapter = false;
@@ -325,7 +359,7 @@ struct D3D11PhotoRenderer::Impl {
         auto createCb = [&](UINT size, ComPtr<ID3D11Buffer>& outCb) {
             D3D11_BUFFER_DESC desc{};
             desc.ByteWidth = size; desc.Usage = D3D11_USAGE_DEFAULT; desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-            checked(device->CreateBuffer(&desc, nullptr, &outCb));
+            checked(d3d11CreateBuffer(device.Get(), &desc, nullptr, &outCb));
         };
         createCb(sizeof(Parameters), constants);
         createCb(sizeof(DcpGpuUniforms), dcpConstants);
@@ -336,7 +370,7 @@ struct D3D11PhotoRenderer::Impl {
         if (outCb) return;
         D3D11_BUFFER_DESC desc{};
         desc.ByteWidth = size; desc.Usage = D3D11_USAGE_DEFAULT; desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-        checked(device->CreateBuffer(&desc, nullptr, &outCb));
+        checked(d3d11CreateBuffer(device.Get(), &desc, nullptr, &outCb));
     }
     void compileShaderEntry(ComPtr<ID3D11ComputeShader>& outShader, const char* name,
                             const std::string& src, const char* entry) {
@@ -357,7 +391,7 @@ struct D3D11PhotoRenderer::Impl {
         desc.Usage = D3D11_USAGE_DEFAULT;
         desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
         desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
-        checked(device->CreateBuffer(&desc, nullptr, &buffer.data));
+        checked(d3d11CreateBuffer(device.Get(), &desc, nullptr, &buffer.data));
 #if defined(RAWLAB_D3D11_TESTING)
         d3d11_test::largestPhotoBuffer = std::max(d3d11_test::largestPhotoBuffer, bytes);
 #endif
@@ -380,7 +414,7 @@ struct D3D11PhotoRenderer::Impl {
         desc.ByteWidth = static_cast<UINT>(bytes); desc.Usage = D3D11_USAGE_DEFAULT;
         desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | (writable ? D3D11_BIND_UNORDERED_ACCESS : 0);
         desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED; desc.StructureByteStride = static_cast<UINT>(stride);
-        checked(device->CreateBuffer(&desc, nullptr, &buffer.data));
+        checked(d3d11CreateBuffer(device.Get(), &desc, nullptr, &buffer.data));
 #if defined(RAWLAB_D3D11_TESTING)
         d3d11_test::largestPhotoBuffer = std::max(d3d11_test::largestPhotoBuffer, bytes);
 #endif
@@ -480,7 +514,7 @@ struct D3D11PhotoRenderer::Impl {
             desc.ByteWidth = static_cast<UINT>(bytes);
             desc.Usage = D3D11_USAGE_STAGING;
             desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-            checked(device->CreateBuffer(&desc, nullptr, &staging));
+            checked(d3d11CreateBuffer(device.Get(), &desc, nullptr, &staging));
             stagingBytes = bytes;
         }
         D3D11_BOX box{}; box.right = static_cast<UINT>(bytes); box.bottom = box.back = 1;
@@ -531,7 +565,7 @@ struct D3D11PhotoRenderer::Impl {
             staging.Reset(); stagingBytes = 0;
             D3D11_BUFFER_DESC desc{}; desc.ByteWidth = static_cast<UINT>(bytes);
             desc.Usage = D3D11_USAGE_STAGING; desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-            checked(device->CreateBuffer(&desc, nullptr, &staging)); stagingBytes = bytes;
+            checked(d3d11CreateBuffer(device.Get(), &desc, nullptr, &staging)); stagingBytes = bytes;
         }
         D3D11_BOX box{}; box.right = static_cast<UINT>(bytes); box.bottom = box.back = 1;
         context->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, buffer.data.Get(), 0, &box);
@@ -760,7 +794,7 @@ struct D3D11PhotoRenderer::Impl {
             desc.ByteWidth = sizeof(FilterParams);
             desc.Usage = D3D11_USAGE_DEFAULT;
             desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-            checked(device->CreateBuffer(&desc, nullptr, &filterConstants));
+            checked(d3d11CreateBuffer(device.Get(), &desc, nullptr, &filterConstants));
         }
         if (filterDummy.bytes == 0) {
             const float dummy = 0.0f;
@@ -1829,7 +1863,7 @@ struct D3D11PhotoRenderer::Impl {
             rtDesc.SampleDesc.Count = 1u;
             rtDesc.Usage = D3D11_USAGE_DEFAULT;
             rtDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
-            checked(device->CreateTexture2D(&rtDesc, nullptr, &drawTex));
+            checked(d3d11CreateTexture2D(device.Get(), &rtDesc, nullptr, &drawTex));
             needCopyToShared = true;
         }
 
@@ -2096,6 +2130,26 @@ uint64_t D3D11PhotoRenderer::readbackCount() const noexcept {
 
 size_t D3D11PhotoRenderer::residentBudgetBytes() const noexcept {
     return impl_ ? impl_->residentBudget : 0u;
+}
+
+GpuMemoryBudget D3D11PhotoRenderer::memoryBudget() const noexcept {
+    return impl_ ? impl_->budget : defaultD3D11MemoryBudget(kPhotoTileBytes);
+}
+
+GpuExecutionPlan D3D11PhotoRenderer::lastExecutionPlan() const noexcept {
+    return impl_ ? impl_->lastPlan : GpuExecutionPlan{};
+}
+
+uint64_t D3D11PhotoRenderer::deviceMemoryLiveBytes() const noexcept {
+    return impl_ && impl_->ledger ? impl_->ledger->liveDeviceBytes() : 0u;
+}
+
+uint64_t D3D11PhotoRenderer::deviceMemoryPeakBytes() const noexcept {
+    return impl_ && impl_->ledger ? impl_->ledger->peakDeviceBytes() : 0u;
+}
+
+void D3D11PhotoRenderer::resetDeviceMemoryPeak() noexcept {
+    if (impl_ && impl_->ledger) impl_->ledger->resetPeak();
 }
 
 bool D3D11PhotoRenderer::lastRenderResident() const noexcept {
@@ -2445,6 +2499,24 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
             outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
                 "Geometry output dimensions exceed Direct3D 11 limits"};
             return false;
+        }
+        {
+            GpuPlanSize planSize;
+            planSize.sourceWidth = inputW;
+            planSize.sourceHeight = inputH;
+            planSize.workWidth = pw;
+            planSize.workHeight = ph;
+            planSize.geometryWidth = geomW;
+            planSize.geometryHeight = geomH;
+            planSize.outputWidth = width;
+            planSize.outputHeight = height;
+            planSize.analysisWidth = params.atmosphereSourceWidth > 0
+                ? static_cast<uint32_t>(params.atmosphereSourceWidth) : inputW;
+            planSize.analysisHeight = params.atmosphereSourceHeight > 0
+                ? static_cast<uint32_t>(params.atmosphereSourceHeight) : inputH;
+            c.lastPlan = planGpuExecution(
+                d3d11PhotoStages(params, analogActive, doGeom, geomW != width || geomH != height), planSize,
+                c.budget);
         }
         const size_t srcBytes = inputCount * sizeof(RGB);
         const size_t workBytes = processingCount * sizeof(RGB);
