@@ -2,6 +2,7 @@
 #include "core/render_params.h"
 #include "eaw_gpu.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -10,6 +11,8 @@
 namespace sony2fuji {
 namespace {
 thread_local FilterExecutionContext* gCurrentFilterContext = nullptr;
+std::atomic<int> gActiveFilterRenders{0};
+thread_local int gThreadFilterRenders = 0;
 bool finiteOutput(FilterDevice& device, FilterBuffer& buffer, size_t count, float* output,
                   std::vector<float>& scratch) {
     scratch.resize(count);
@@ -414,6 +417,21 @@ void releaseIdleFilterBuffers(FilterExecutionContext& context) noexcept {
         }
     } catch (...) {
     }
+}
+
+void beginFilterRender() noexcept {
+    gActiveFilterRenders.fetch_add(1, std::memory_order_acq_rel);
+    ++gThreadFilterRenders;
+}
+
+bool endFilterRender() noexcept {
+    --gThreadFilterRenders;
+    // 两个渲染同时结束时，只有让计数清零的那个负责收回进程级设备。
+    return gActiveFilterRenders.fetch_sub(1, std::memory_order_acq_rel) == 1;
+}
+
+bool otherFilterRendersActive() noexcept {
+    return gActiveFilterRenders.load(std::memory_order_acquire) > gThreadFilterRenders;
 }
 
 } // namespace sony2fuji

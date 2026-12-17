@@ -8,7 +8,7 @@
 #include "core/pipeline_viewport_cache.h"
 #include "gpu/compute_denoise.h"
 #include "gpu/denoise.h"
-#include "gpu/eaw_gpu.h"
+#include "gpu/filter_render_scope.h"
 #include "gpu/photo_gpu.h"
 #include "sony2fuji/sony2fuji.h"
 
@@ -146,16 +146,7 @@ RenderStatus PipelineRenderEngine::run() {
     }
 #endif
     ScopedFilterContext filterScope(runtime ? runtime->filterContext.get() : nullptr);
-    // 缓冲池在一次渲染内为分块滤波保留最近调用的工作集；渲染结束（含各条提前返回）时，
-    // 本渲染的设备和工作线程用的进程级设备都把空闲量收回固定上限。
-    struct IdleFilterRelease {
-        FilterExecutionContext* context;
-        ~IdleFilterRelease() {
-            if (context) releaseIdleFilterBuffers(*context);
-            releaseIdleStandaloneFilterBuffers();
-            releaseIdleStandaloneEawBuffers();
-        }
-    } idleFilterRelease{runtime ? runtime->filterContext.get() : nullptr};
+    const FilterRenderScope filterRender(runtime ? runtime->filterContext.get() : nullptr);
 
     RenderStatus status = preflightAndResolveSource();
     if (status != RenderStatus::Ok) return status;

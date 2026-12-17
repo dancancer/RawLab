@@ -12,11 +12,13 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <memory>
 #include <new>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -695,6 +697,32 @@ void testFilterBufferPoolRetentionDecays() {
               std::to_string(sony2fuji::FilterBufferPool::kRecentCalls) + " small calls");
 }
 
+void testFilterRenderRegistryAcrossThreads() {
+    // 阶段结束只在没有别的渲染进行时收回进程级设备：本线程自己的渲染不算别的，
+    // 另一个线程上的渲染算；两个渲染里只有最后结束的那个让登记清零。
+    sony2fuji::beginFilterRender();
+    const bool ownOnly = !sony2fuji::otherFilterRendersActive();
+    std::promise<bool> otherSawMain;
+    std::promise<void> otherStarted, mainChecked;
+    std::promise<bool> otherEndedLast;
+    std::thread other([&] {
+        otherSawMain.set_value(sony2fuji::otherFilterRendersActive());
+        sony2fuji::beginFilterRender();
+        otherStarted.set_value();
+        mainChecked.get_future().wait();
+        otherEndedLast.set_value(sony2fuji::endFilterRender());
+    });
+    otherStarted.get_future().wait();
+    const bool mainSawOther = sony2fuji::otherFilterRendersActive();
+    mainChecked.set_value();
+    const bool otherLast = otherEndedLast.get_future().get();
+    other.join();
+    const bool aloneAgain = !sony2fuji::otherFilterRendersActive();
+    const bool mainLast = sony2fuji::endFilterRender();
+    checkPass(ownOnly && otherSawMain.get_future().get() && mainSawOther && !otherLast && aloneAgain && mainLast,
+              "Filter render registry: own render is not 'other', a concurrent render is, and only the last end clears it");
+}
+
 } // namespace
 
 int main() {
@@ -721,6 +749,7 @@ int main() {
     testLegacyWaveletComputeSequenceReusesPooledBuffers();
     testLegacyWaveletMetalSequenceReusesPooledBuffers();
     testFilterBufferPoolRetentionDecays();
+    testFilterRenderRegistryAcrossThreads();
     if (rawlab::test::failureCount() != 0) {
         std::cerr << rawlab::test::failureCount() << " checkPass(s) failed\n";
         return 1;
