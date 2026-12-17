@@ -545,21 +545,27 @@ private fun SettingLine(title: String, value: String) {
 internal fun BatchThumbnail(storage: PhotoStorage, uri: String?, file: java.io.File) {
     val thumbnail by produceState<android.graphics.Bitmap?>(null, uri) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            uri?.let { storage.thumbnail(Uri.parse(it)) } ?: runCatching {
-                val exif = androidx.exifinterface.media.ExifInterface(file)
-                val original = exif.thumbnailBitmap ?: return@runCatching null
-                val matrix = android.graphics.Matrix().apply {
-                    if (exif.isFlipped) postScale(-1f, 1f)
-                    postRotate(exif.rotationDegrees.toFloat())
-                }
-                android.graphics.Bitmap.createBitmap(original, 0, 0, original.width, original.height, matrix, true)
-            }.getOrNull()
+            uri?.let { storage.thumbnail(Uri.parse(it)) } ?: readSourceThumbnail(file, ::orientedExifThumbnail)
         }
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         thumbnail?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
             ?: Icon(AppIcons.Outlined.PhotoLibrary, null)
     }
+}
+
+// 没有相册 URI 时从源文件的 EXIF 取内嵌缩略图。源文件可能是很大的 RAW，经有上限的入口读取；
+// 缩略图字节要在文件仍打开时取，所以转换放在 SourceExif.read 的回调里。读不出来就显示占位图标。
+internal fun <T> readSourceThumbnail(file: java.io.File, convert: (androidx.exifinterface.media.ExifInterface) -> T?): T? =
+    runCatching { com.rawlab.android.format.SourceExif.read(file, "batchThumbnail") { convert(it) } }.getOrNull()
+
+private fun orientedExifThumbnail(exif: androidx.exifinterface.media.ExifInterface): android.graphics.Bitmap? {
+    val original = exif.thumbnailBitmap ?: return null
+    val matrix = android.graphics.Matrix().apply {
+        if (exif.isFlipped) postScale(-1f, 1f)
+        postRotate(exif.rotationDegrees.toFloat())
+    }
+    return android.graphics.Bitmap.createBitmap(original, 0, 0, original.width, original.height, matrix, true)
 }
 
 @Composable

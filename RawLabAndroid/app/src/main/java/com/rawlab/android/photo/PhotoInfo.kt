@@ -8,6 +8,7 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import com.rawlab.android.R
 import com.rawlab.android.format.ExportMetadata
+import com.rawlab.android.format.SourceExif
 import com.rawlab.android.i18n.AppStrings
 
 /** Metadata shown by the editor without decoding the RAW image. */
@@ -26,8 +27,9 @@ internal data class PhotoInfo(
 )
 
 internal object PhotoInfoReader {
+    // 编辑器打开的 RAW 可能有一两百 MB，经有上限的入口读取；读不出来时照片信息只显示文件名，其余字段显示为缺失。
     fun read(file: File, fileName: String = file.name): PhotoInfo {
-        val exif = ExifInterface(file)
+        val exif = SourceExif.openOrNull(file, "photoInfo") ?: return PhotoInfo(fileName = fileName.ifBlank { file.name })
         val capture = first(exif, TAG_DATETIME_ORIGINAL, TAG_DATETIME, TAG_DATETIME_DIGITIZED)
         val offset = first(exif, TAG_OFFSET_TIME_ORIGINAL, TAG_OFFSET_TIME, TAG_OFFSET_TIME_DIGITIZED)
         val captureTime = capture?.let { value ->
