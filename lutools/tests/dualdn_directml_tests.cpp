@@ -89,6 +89,20 @@ int main(int argc, char** argv) {
             NetworkGraph isp(package, GraphKind::ISP, Backend::DirectML);
             require(isp.backend() == "CPU", "ISP left CPU");
         }
+        if (hardware && package.isV2() && !package.anselCoarseBayerPath.empty() && !package.anselFinePath.empty()) {
+            NetworkGraph coarse(package, GraphKind::AnselCoarseBayer, Backend::DirectML);
+            NetworkGraph fine(package, GraphKind::AnselFine, Backend::DirectML);
+            require(coarse.backend() == "DirectML" && fine.backend() == "DirectML",
+                    "Concurrent v2 DirectML sessions did not both bind to DirectML");
+            const int coarseSize = package.anselTileSize / package.anselBayerBin;
+            std::vector<float> coarseIn(size_t(6) * coarseSize * coarseSize, 0.25f);
+            std::vector<float> fineIn(size_t(8) * package.anselTileSize * package.anselTileSize, 0.25f);
+            const auto cOut = coarse.run({coarseIn});
+            const auto fOut = fine.run({fineIn});
+            require(!cOut.empty() && !fOut.empty(), "Concurrent DirectML sessions returned empty output");
+            for (float v : cOut) require(std::isfinite(v), "Concurrent DirectML coarse output nonfinite");
+            for (float v : fOut) require(std::isfinite(v), "Concurrent DirectML fine output nonfinite");
+        }
         std::cout << (hardware ? "PASS hardware DirectML IoBinding ring-slot parity"
                                : "PASS DirectML unavailable/Force rejection; hardware inference NOT REACHED") << '\n';
         return 0;

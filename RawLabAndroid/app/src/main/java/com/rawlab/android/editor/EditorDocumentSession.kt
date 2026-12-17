@@ -228,10 +228,28 @@ internal class EditorDocumentSession(
     )
 
     fun failure(error: Throwable): String {
+        val snapshot = mutable.value
+        val ext = snapshot.photo?.name
+            ?.substringAfterLast('.', "")
+            ?.lowercase()
+            ?.takeIf { it.isNotEmpty() && it.length <= 12 && it.all(Char::isLetterOrDigit) }
+            ?: "none"
+        val context = buildMap {
+            put("gpuMode", if (snapshot.gpuEnabled) "auto" else "cpu")
+            put("hdrEnabled", snapshot.edits.isHDREditing.toString())
+            put("operation", snapshot.operation.name)
+            put("inputKind", snapshot.photo?.inputKind?.name ?: "none")
+            put("extension", ext)
+            if (error is com.rawlab.android.engine.NativeProcessingException) {
+                put("nativeStatus", error.status.toString())
+                put("unsupportedReason", error.unsupportedReason.toString())
+            }
+        }
         com.rawlab.android.diagnostics.DiagnosticRegistry.peek()?.recordError(
             operation = "editor",
             stage = "renderOrExportFailure",
             error = error,
+            context = context,
         )
         return when {
             error is OutOfMemoryError -> strings.text(R.string.memory_error)

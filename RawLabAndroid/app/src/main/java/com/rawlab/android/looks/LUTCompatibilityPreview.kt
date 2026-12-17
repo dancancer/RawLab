@@ -104,8 +104,16 @@ internal class LUTCompatibilityPreview(private val context: Context, private val
     }
     fun loadPhoto(uri: Uri) = loadSource {
         val name = name(uri)
-        val kind = requireNotNull(PhotoFiles.kind(name, context.contentResolver.getType(uri)))
-        Triple(copyURI(uri, name, 1024L * 1024 * 1024), name, kind)
+        val mime = context.contentResolver.getType(uri)
+        val copied = copyURI(uri, name, 1024L * 1024 * 1024)
+        val kind = try {
+            val prefix = copied.inputStream().use { PhotoFiles.readPrefix(it, PhotoFiles.SNIFF_TIFF_DNG_MAX_BYTES) }
+            requireNotNull(PhotoFiles.sniffContentKind(prefix, name, mime) ?: PhotoFiles.kind(name, mime))
+        } catch (error: Throwable) {
+            copied.delete()
+            throw error
+        }
+        Triple(copied, name, kind)
     }
     private fun loadSource(load: () -> Triple<File, String, PhotoInputKind>) {
         if (closed) return

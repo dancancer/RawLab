@@ -103,8 +103,8 @@ struct MetalHdrDisplayParams {
 #define HDR_LUT_SAMPLE(idx) float3(lutBuf[idx])
 #define HDR_LUT_CTX_DECL , device const packed_float3* lutBuf, uint lutSize
 #define HDR_LUT_CTX_ARG , lutBuf, lutSize
-#define HDR_SPATIAL_CTX_DECL , device const packed_float3* spatialSrc, device const float* stopsBuf
-#define HDR_SPATIAL_CTX_ARG , spatialSrc, stopsBuf
+#define HDR_SPATIAL_CTX_DECL , device const packed_float3* spatialSrc, device const float* stopsBuf, uint srcPixelOffset
+#define HDR_SPATIAL_CTX_ARG , spatialSrc, stopsBuf, srcPixelOffset
 )metal" + hdrCommonMathShaderBody() + R"metal(
 
 inline float3 metalLoadRgb(device const packed_float3* buf, uint idx) {
@@ -114,8 +114,8 @@ inline float metalLoadF1(device const float* buf, uint idx) {
     return buf[idx];
 }
 
-#define HDR_LOAD_RGB(idx) metalLoadRgb(spatialSrc, (idx))
-#define HDR_LOAD_F1(idx) metalLoadF1(stopsBuf, (idx))
+#define HDR_LOAD_RGB(idx) metalLoadRgb(spatialSrc, (idx) - srcPixelOffset)
+#define HDR_LOAD_F1(idx) metalLoadF1(stopsBuf, (idx) - srcPixelOffset)
 )metal" + hdrCommonSpatialShaderBody() + R"metal(
 
 kernel void hdr_edit_kernel(
@@ -126,6 +126,7 @@ kernel void hdr_edit_kernel(
     constant MetalHdrCurveParams& curveBuf [[buffer(4)]],
     device atomic_uint* errFlags [[buffer(5)]],
     device float* groupPeaks [[buffer(6)]],
+    constant uint4& band [[buffer(7)]],
     uint gid [[thread_position_in_grid]],
     uint tid [[thread_position_in_threadgroup]],
     uint tpg [[threads_per_threadgroup]],
@@ -134,7 +135,7 @@ kernel void hdr_edit_kernel(
     localMax[tid] = 0.0f;
 
     uint dstW = editParams.dims.z;
-    uint dstH = editParams.dims.w;
+    uint dstH = (band.z != 0u) ? band.z : editParams.dims.w;
     uint total = dstW * dstH;
     if (gid < total) {
         uint dx = gid % dstW;
@@ -235,12 +236,13 @@ kernel void hdr_geometry_kernel(
     device packed_float3* dst [[buffer(1)]],
     constant MetalHdrGeomParams& gp [[buffer(2)]],
     device const float* stopsBuf [[buffer(3)]],
+    constant uint4& band [[buffer(4)]],
     uint gid [[thread_position_in_grid]]) {
     uint dstW = gp.dims.z;
-    uint dstH = gp.dims.w;
-    if (gid >= dstW * dstH) return;
+    uint bandH = (band.z != 0u) ? band.z : gp.dims.w;
+    if (gid >= dstW * bandH) return;
     uint dx = gid % dstW;
-    uint dy = gid / dstW;
+    uint dy = gid / dstW + band.x;
     float3 px = hdrApplyGeometryAt(
         dx, dy,
         gp.dims.x, gp.dims.y,
@@ -248,7 +250,7 @@ kernel void hdr_geometry_kernel(
         gp.crop.x, gp.crop.y, gp.crop.z, gp.crop.w,
         gp.coeffs.x, gp.coeffs.y, gp.coeffs.z, gp.coeffs.w,
         gp.canvas.y, gp.canvas.z,
-        spatialSrc, stopsBuf);
+        spatialSrc, stopsBuf, band.y);
     dst[gid] = packed_float3(px);
 }
 
@@ -257,13 +259,14 @@ kernel void hdr_resample_h_kernel(
     device packed_float3* dst [[buffer(1)]],
     constant MetalHdrResampleParams& rp [[buffer(2)]],
     device const float* stopsBuf [[buffer(3)]],
+    constant uint4& band [[buffer(4)]],
     uint gid [[thread_position_in_grid]]) {
     uint dstW = rp.dims.z;
-    uint srcH = rp.dims.y;
-    if (gid >= dstW * srcH) return;
+    uint bandH = (band.z != 0u) ? band.z : rp.dims.y;
+    if (gid >= dstW * bandH) return;
     uint dx = gid % dstW;
     uint dy = gid / dstW;
-    dst[gid] = packed_float3(hdrResampleHorizontalAt(dx, dy, rp.dims.x, dstW, spatialSrc, stopsBuf));
+    dst[gid] = packed_float3(hdrResampleHorizontalAt(dx, dy, rp.dims.x, dstW, spatialSrc, stopsBuf, band.y));
 }
 
 kernel void hdr_resample_v_kernel(
@@ -271,21 +274,25 @@ kernel void hdr_resample_v_kernel(
     device packed_float3* dst [[buffer(1)]],
     constant MetalHdrResampleParams& rp [[buffer(2)]],
     device const float* stopsBuf [[buffer(3)]],
+    constant uint4& band [[buffer(4)]],
     uint gid [[thread_position_in_grid]]) {
     uint dstW = rp.dims.z;
     uint dstH = rp.dims.w;
-    if (gid >= dstW * dstH) return;
+    uint bandH = (band.z != 0u) ? band.z : dstH;
+    if (gid >= dstW * bandH) return;
     uint dx = gid % dstW;
-    uint dy = gid / dstW;
-    dst[gid] = packed_float3(hdrResampleVerticalAt(dx, dy, dstW, rp.dims.y, dstH, spatialSrc, stopsBuf));
+    uint dy = gid / dstW + band.x;
+    dst[gid] = packed_float3(hdrResampleVerticalAt(dx, dy, dstW, rp.dims.y, dstH, spatialSrc, stopsBuf, band.y));
 }
 
 kernel void hdr_detail_stops_kernel(
     device const packed_float3* src [[buffer(0)]],
     device float* stopsDst [[buffer(1)]],
     constant MetalHdrDetailParams& dp [[buffer(2)]],
+    constant uint4& band [[buffer(3)]],
     uint gid [[thread_position_in_grid]]) {
-    uint total = dp.dims.x * dp.dims.y;
+    uint bandH = (band.z != 0u) ? band.z : dp.dims.y;
+    uint total = dp.dims.x * bandH;
     if (gid >= total) return;
     stopsDst[gid] = hdrDetailLogLuminance(float3(src[gid]));
 }
@@ -313,29 +320,33 @@ kernel void hdr_detail_apply_kernel(
     device packed_float3* dst [[buffer(1)]],
     device const float* stopsBuf [[buffer(2)]],
     constant MetalHdrDetailParams& dp [[buffer(3)]],
+    constant uint4& band [[buffer(4)]],
     uint gid [[thread_position_in_grid]]) {
     uint w = dp.dims.x;
     uint h = dp.dims.y;
-    if (gid >= w * h) return;
+    uint bandH = (band.z != 0u) ? band.z : h;
+    if (gid >= w * bandH) return;
     int x = int(gid % w);
-    int y = int(gid / w);
+    int y = int(gid / w + band.x);
     dst[gid] = packed_float3(hdrApplyDetailPixel(
         x, y, w, h, int(dp.dims.z),
         dp.scalars.x, dp.scalars.y, dp.scalars.z, dp.scalars.w,
         dp.extra.x, dp.extra.y,
-        spatialSrc, stopsBuf));
+        spatialSrc, stopsBuf, band.y));
 }
 
 kernel void hdr_effects_kernel(
     device const packed_float3* src [[buffer(0)]],
     device packed_float3* dst [[buffer(1)]],
     constant MetalHdrEffectsParams& fx [[buffer(2)]],
+    constant uint4& band [[buffer(3)]],
     uint gid [[thread_position_in_grid]]) {
     uint w = fx.dims.x;
     uint h = fx.dims.y;
-    if (gid >= w * h) return;
+    uint bandH = (band.z != 0u) ? band.z : h;
+    if (gid >= w * bandH) return;
     uint x = gid % w;
-    uint y = gid / w;
+    uint y = gid / w + band.x;
     dst[gid] = packed_float3(hdrApplyExtendedEffects(
         float3(src[gid]),
         x, y, w, h,
@@ -351,13 +362,15 @@ kernel void hdr_output_sharpen_kernel(
     device packed_float3* dst [[buffer(1)]],
     constant MetalHdrDetailParams& dp [[buffer(2)]],
     device const float* stopsBuf [[buffer(3)]],
+    constant uint4& band [[buffer(4)]],
     uint gid [[thread_position_in_grid]]) {
     uint w = dp.dims.x;
     uint h = dp.dims.y;
-    if (gid >= w * h) return;
+    uint bandH = (band.z != 0u) ? band.z : h;
+    if (gid >= w * bandH) return;
     int x = int(gid % w);
-    int y = int(gid / w);
-    dst[gid] = packed_float3(hdrApplyOutputSharpenPixel(x, y, w, h, dp.extra.z, dp.extra.y, spatialSrc, stopsBuf));
+    int y = int(gid / w + band.x);
+    dst[gid] = packed_float3(hdrApplyOutputSharpenPixel(x, y, w, h, dp.extra.z, dp.extra.y, spatialSrc, stopsBuf, band.y));
 }
 
 kernel void hdr_analyze_luminance_kernel(
@@ -365,6 +378,7 @@ kernel void hdr_analyze_luminance_kernel(
     device atomic_uint* bins [[buffer(1)]],
     device float* groupPeaks [[buffer(2)]],
     constant MetalHdrDisplayParams& dp [[buffer(3)]],
+    constant uint4& band [[buffer(4)]],
     uint gid [[thread_position_in_grid]],
     uint tid [[thread_position_in_threadgroup]],
     uint tpg [[threads_per_threadgroup]],
@@ -377,7 +391,8 @@ kernel void hdr_analyze_luminance_kernel(
     localMax[tid] = 1.0f;
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    if (gid < dp.dims.z) {
+    uint total = (band.z != 0u) ? (dp.dims.x * band.z) : dp.dims.z;
+    if (gid < total) {
         float3 px = float3(src[gid]);
         if (!hdrIsFinite3(px)) {
             atomic_store_explicit(&localBins[257], 1u, memory_order_relaxed);
@@ -420,16 +435,18 @@ kernel void hdr_map_display_kernel(
     device uchar* outBytes [[buffer(2)]],
     device atomic_uint* errFlags [[buffer(3)]],
     constant MetalHdrDisplayParams& dp [[buffer(4)]],
+    constant uint4& band [[buffer(5)]],
     uint gid [[thread_position_in_grid]]) {
     uint w = dp.dims.x;
-    uint h = dp.dims.y;
-    if (gid >= w * h) return;
+    uint bandH = (band.z != 0u) ? band.z : dp.dims.y;
+    if (gid >= w * bandH) return;
     uint x = gid % w;
     uint y = gid / w;
+    uint globalIdx = (y + band.x) * w + x;
     float3 hdrPx = float3(hdrBuf[gid]);
     float3 sdrPx = float3(sdrBuf[gid]);
     if (!hdrIsFinite3(hdrPx) || !hdrIsFinite3(sdrPx)) {
-        atomic_fetch_min_explicit(&errFlags[0], gid, memory_order_relaxed);
+        atomic_fetch_min_explicit(&errFlags[0], globalIdx, memory_order_relaxed);
         return;
     }
     float3 c = hdrMapDisplayColor(
@@ -443,7 +460,7 @@ kernel void hdr_map_display_kernel(
         outBytes[off + 3u] = uchar(255);
     } else {
         if (abs(c.x) > 65504.0f || abs(c.y) > 65504.0f || abs(c.z) > 65504.0f) {
-            atomic_fetch_min_explicit(&errFlags[1], gid, memory_order_relaxed);
+            atomic_fetch_min_explicit(&errFlags[1], globalIdx, memory_order_relaxed);
             return;
         }
         uint r16 = hdrFloatToHalf(c.x);
@@ -464,15 +481,18 @@ kernel void hdr_map_display_texture_kernel(
     texture2d<float, access::write> outTex [[texture(0)]],
     device atomic_uint* errFlags [[buffer(2)]],
     constant MetalHdrDisplayParams& dp [[buffer(3)]],
+    constant uint4& band [[buffer(4)]],
     uint2 gid [[thread_position_in_grid]]) {
     uint w = dp.dims.x;
-    uint h = dp.dims.y;
-    if (gid.x >= w || gid.y >= h) return;
-    uint idx = gid.y * w + gid.x;
-    float3 hdrPx = float3(hdrBuf[idx]);
-    float3 sdrPx = float3(sdrBuf[idx]);
+    uint bandH = (band.z != 0u) ? band.z : dp.dims.y;
+    if (gid.x >= w || gid.y >= bandH) return;
+    uint localIdx = gid.y * w + gid.x;
+    uint globalY = gid.y + band.x;
+    uint globalIdx = globalY * w + gid.x;
+    float3 hdrPx = float3(hdrBuf[localIdx]);
+    float3 sdrPx = float3(sdrBuf[localIdx]);
     if (!hdrIsFinite3(hdrPx) || !hdrIsFinite3(sdrPx)) {
-        atomic_fetch_min_explicit(&errFlags[0], idx, memory_order_relaxed);
+        atomic_fetch_min_explicit(&errFlags[0], globalIdx, memory_order_relaxed);
         return;
     }
     float3 c = hdrMapDisplayColor(
@@ -481,13 +501,13 @@ kernel void hdr_map_display_texture_kernel(
         float r = float(hdrLinearToSrgbUint8(c.x)) / 255.0f;
         float g = float(hdrLinearToSrgbUint8(c.y)) / 255.0f;
         float b = float(hdrLinearToSrgbUint8(c.z)) / 255.0f;
-        outTex.write(float4(r, g, b, 1.0f), gid);
+        outTex.write(float4(r, g, b, 1.0f), uint2(gid.x, globalY));
     } else {
         if (abs(c.x) > 65504.0f || abs(c.y) > 65504.0f || abs(c.z) > 65504.0f) {
-            atomic_fetch_min_explicit(&errFlags[1], idx, memory_order_relaxed);
+            atomic_fetch_min_explicit(&errFlags[1], globalIdx, memory_order_relaxed);
             return;
         }
-        outTex.write(float4(c.x, c.y, c.z, 1.0f), gid);
+        outTex.write(float4(c.x, c.y, c.z, 1.0f), uint2(gid.x, globalY));
     }
 }
 )metal";

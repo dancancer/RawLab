@@ -424,25 +424,55 @@ class BatchExportModel(
     private fun copyTarget(uri: Uri, obtainProcessor: () -> NativeProcessor): BatchTarget {
         val identity = PhotoIdentity(uri.toString())
         val name = displayName(uri)
-        val inputKind = PhotoFiles.kind(name, resolver.getType(uri))
-            ?: throw IOException(AppStrings.text(R.string.message_not_a_supported_raw_file))
+        val mime = resolver.getType(uri)
         val snapshot = mutable.value.job
         val destination = inputFile(snapshot.id, identity, name)
-        val candidate = BatchTarget(identity, destination, name, uri.toString(), inputKind)
+        val inputKind: PhotoInputKind
         if (!destination.exists()) {
             val expectedBytes = WorkingCopy.declaredBytes(resolver, uri)
-            val input = resolver.openInputStream(uri) ?: throw IOException(AppStrings.text(R.string.message_unable_to_read_file))
+            val rawInput = resolver.openInputStream(uri) ?: throw IOException(AppStrings.text(R.string.message_unable_to_read_file))
+            val buffered = java.io.BufferedInputStream(rawInput, PhotoFiles.SNIFF_FAST_BYTES)
+            var prefix: ByteArray
+            val resolvedKind: PhotoInputKind?
+            try {
+                prefix = PhotoFiles.readPrefix(buffered, PhotoFiles.SNIFF_FAST_BYTES)
+                if (PhotoFiles.isTiffHeader(prefix) && !com.rawlab.android.format.RawFiles.hasExtension(name) &&
+                    !com.rawlab.android.format.RawFiles.hasMime(mime) && !PhotoFiles.isTiffOutput(name, mime)
+                ) {
+                    val extra = PhotoFiles.readPrefix(buffered, PhotoFiles.SNIFF_TIFF_DNG_MAX_BYTES - prefix.size)
+                    if (extra.isNotEmpty()) prefix += extra
+                }
+                resolvedKind = PhotoFiles.sniffContentKind(prefix, name, mime)
+                    ?: PhotoFiles.kind(name, mime)
+            } catch (error: Throwable) {
+                buffered.close()
+                throw error
+            }
+            if (resolvedKind == null) {
+                buffered.close()
+                throw IOException(AppStrings.text(R.string.message_not_a_supported_raw_file))
+            }
+            inputKind = resolvedKind
+            val candidate = BatchTarget(identity, destination, name, uri.toString(), inputKind)
+            val replay = java.io.SequenceInputStream(java.io.ByteArrayInputStream(prefix), buffered)
             try {
                 WorkingCopy.copyTo(
                     destination = destination,
-                    input = input,
+                    input = replay,
                     expectedBytes = expectedBytes,
                     spaceDirectory = destination.parentFile ?: File("."),
                 )
                 val x3fMode = if (candidate.isX3f) x3fModeResolver()(candidate) else snapshot.source.settings.x3fMode
                 obtainProcessor().preview(destination, null, EditSettings(processing = snapshot.source.settings.processing, rawDetail = snapshot.source.settings.rawDetail, x3fMode = x3fMode), 256, false, inputKind)
             } catch (error: Exception) { destination.delete(); throw error }
+        } else {
+            val resolvedKind = PhotoFiles.kind(name, mime) ?: destination.inputStream().use { existing ->
+                val prefix = PhotoFiles.readPrefix(existing, PhotoFiles.SNIFF_TIFF_DNG_MAX_BYTES)
+                PhotoFiles.sniffContentKind(prefix, name, mime)
+            }
+            inputKind = resolvedKind ?: throw IOException(AppStrings.text(R.string.message_not_a_supported_raw_file))
         }
+        val candidate = BatchTarget(identity, destination, name, uri.toString(), inputKind)
         val hdrInfo = com.rawlab.android.engine.NativeHDRBridge.probeSource(destination, inputKind == PhotoInputKind.RAW)
         return candidate.copy(sourceIsHDR = hdrInfo != null)
     }

@@ -12,13 +12,17 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Size
+import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
+import java.io.SequenceInputStream
 import java.util.UUID
 import com.rawlab.android.R
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.PhotoFiles
 import com.rawlab.android.format.PhotoInputKind
+import com.rawlab.android.format.RawFiles
 import com.rawlab.android.i18n.AppStrings
 import com.rawlab.android.looks.BundledLooks
 import com.rawlab.android.looks.DcpCompiler
@@ -145,7 +149,7 @@ class PhotoStorage(
         resolver.query(collection, projection.toTypedArray(), selection, arguments, "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { cursor ->
             while (cursor.moveToNext()) {
                 val name = cursor.getString(1) ?: "RAW"
-                if (PhotoFiles.accepts(name, cursor.getString(2))) {
+                if (PhotoFiles.acceptsForAlbum(name, cursor.getString(2))) {
                     val path = if (Build.VERSION.SDK_INT >= 29) cursor.getString(8) else null
                     val volume = if (Build.VERSION.SDK_INT >= 29) cursor.getString(9) else null
                     val uri = mediaLibrary.canonicalIfKnown(volume, cursor.getLong(0))
@@ -301,17 +305,29 @@ class PhotoStorage(
         val name = retained?.let(SystemPhotoStore::originalName) ?: runCatching { resolver.query(source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null) }.getOrNull()?.use {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: source.lastPathSegment?.substringAfterLast('/') ?: "RAW"
-        val inputKind = PhotoFiles.kind(retained?.name ?: name, resolver.getType(source))
-            ?: throw IOException("Selected item is not a supported photo")
+        val candidateName = retained?.name ?: name
+        val mime = resolver.getType(source)
         val original = OriginalPhotoSource.snapshot(resolver, source)
         val validate = original.validate
         val expectedBytes = WorkingCopy.declaredBytes(resolver, source)
         val stream = resolver.openInputStream(source) ?: throw IOException("Cannot open input")
-        return stream.use { input ->
-            WorkingCopy.importAndPrepare(directory, input, retained?.name ?: name, expectedBytes = expectedBytes) { file ->
+        return stream.use { rawInput ->
+            val buffered = BufferedInputStream(rawInput, PhotoFiles.SNIFF_FAST_BYTES)
+            var prefix = PhotoFiles.readPrefix(buffered, PhotoFiles.SNIFF_FAST_BYTES)
+            if (PhotoFiles.isTiffHeader(prefix) && !RawFiles.hasExtension(candidateName) &&
+                !RawFiles.hasMime(mime) && !PhotoFiles.isTiffOutput(candidateName, mime)
+            ) {
+                val extra = PhotoFiles.readPrefix(buffered, PhotoFiles.SNIFF_TIFF_DNG_MAX_BYTES - prefix.size)
+                if (extra.isNotEmpty()) prefix += extra
+            }
+            val inputKind = PhotoFiles.sniffContentKind(prefix, candidateName, mime)
+                ?: PhotoFiles.kind(candidateName, mime)
+                ?: throw IOException("Selected item is not a supported photo")
+            val replay = SequenceInputStream(ByteArrayInputStream(prefix), buffered)
+            WorkingCopy.importAndPrepare(directory, replay, candidateName, expectedBytes = expectedBytes) { file ->
                 validate()
                 val hdrSource = when (inputKind) {
-                    PhotoInputKind.RASTER -> if (HDRSourceInfo.mayContainGainMap(name, resolver.getType(source)))
+                    PhotoInputKind.RASTER -> if (HDRSourceInfo.mayContainGainMap(name, mime))
                         NativeHDRBridge.probe(file) else null
                     PhotoInputKind.RAW -> NativeHDRBridge.probeCameraRaw(file)
                 }

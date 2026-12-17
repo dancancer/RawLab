@@ -92,7 +92,7 @@ cbuffer DisplayParamsCb : register(b6) {
 };
 
 cbuffer DispatchParamsCb : register(b7) {
-    uint4 dispatchGrid; // x = numGroupsX, y = 0, z = 0, w = 0
+    uint4 dispatchGrid; // x = numGroupsX, y = dstRowOffset, z = srcPixelOffset, w = bandRows (0 = full height)
 };
 
 StructuredBuffer<float3> srcRgb : register(t0);
@@ -116,8 +116,8 @@ RWByteAddressBuffer outBytes : register(u3);
 #define HDR_SPATIAL_CTX_DECL
 #define HDR_SPATIAL_CTX_ARG
 )hlsl") + hdrCommonMathShaderBody() + R"hlsl(
-#define HDR_LOAD_RGB(idx) srcRgb[(idx)]
-#define HDR_LOAD_F1(idx) srcF1[(idx)]
+#define HDR_LOAD_RGB(idx) srcRgb[(idx) - dispatchGrid.z]
+#define HDR_LOAD_F1(idx) srcF1[(idx) - dispatchGrid.z]
 )hlsl" + hdrCommonSpatialShaderBody() + R"hlsl(
 
 groupshared float gsLocalMax[256];
@@ -132,7 +132,8 @@ void hdr_edit_main(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThreadID) {
 
     uint dstW = editDims.z;
     uint dstH = editDims.w;
-    if (gid < dstW * dstH) {
+    uint bandH = dispatchGrid.w != 0u ? dispatchGrid.w : dstH;
+    if (gid < dstW * bandH) {
         uint dx = gid % dstW;
         uint dy = gid / dstW;
         uint sx = dx;
@@ -228,9 +229,11 @@ void hdr_geometry_main(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThreadID
     uint gid = (groupId.y * dispatchGrid.x + groupId.x) * 256u + gtId.x;
     uint dstW = geomDims.z;
     uint dstH = geomDims.w;
-    if (gid >= dstW * dstH) return;
+    uint bandH = dispatchGrid.w != 0u ? dispatchGrid.w : dstH;
+    if (gid >= dstW * bandH) return;
+    uint dy = dispatchGrid.y + (gid / dstW);
     dstRgb[gid] = hdrApplyGeometryAt(
-        gid % dstW, gid / dstW,
+        gid % dstW, dy,
         geomDims.x, geomDims.y,
         geomXform.x, geomXform.y, geomXform.z,
         geomCrop.x, geomCrop.y, geomCrop.z, geomCrop.w,
@@ -243,7 +246,8 @@ void hdr_resample_h_main(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThread
     uint gid = (groupId.y * dispatchGrid.x + groupId.x) * 256u + gtId.x;
     uint dstW = resampleDims.z;
     uint srcH = resampleDims.y;
-    if (gid >= dstW * srcH) return;
+    uint bandH = dispatchGrid.w != 0u ? dispatchGrid.w : srcH;
+    if (gid >= dstW * bandH) return;
     dstRgb[gid] = hdrResampleHorizontalAt(gid % dstW, gid / dstW, resampleDims.x, dstW);
 }
 
@@ -252,14 +256,17 @@ void hdr_resample_v_main(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThread
     uint gid = (groupId.y * dispatchGrid.x + groupId.x) * 256u + gtId.x;
     uint dstW = resampleDims.z;
     uint dstH = resampleDims.w;
-    if (gid >= dstW * dstH) return;
-    dstRgb[gid] = hdrResampleVerticalAt(gid % dstW, gid / dstW, dstW, resampleDims.y, dstH);
+    uint bandH = dispatchGrid.w != 0u ? dispatchGrid.w : dstH;
+    if (gid >= dstW * bandH) return;
+    uint dy = dispatchGrid.y + (gid / dstW);
+    dstRgb[gid] = hdrResampleVerticalAt(gid % dstW, dy, dstW, resampleDims.y, dstH);
 }
 
 [numthreads(256, 1, 1)]
 void hdr_detail_stops_main(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThreadID) {
     uint gid = (groupId.y * dispatchGrid.x + groupId.x) * 256u + gtId.x;
-    if (gid >= detailDims.x * detailDims.y) return;
+    uint bandH = dispatchGrid.w != 0u ? dispatchGrid.w : detailDims.y;
+    if (gid >= detailDims.x * bandH) return;
     dstF1[gid] = hdrDetailLogLuminance(srcRgb[gid]);
 }
 
@@ -282,9 +289,11 @@ void hdr_detail_apply_main(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThre
     uint gid = (groupId.y * dispatchGrid.x + groupId.x) * 256u + gtId.x;
     uint w = detailDims.x;
     uint h = detailDims.y;
-    if (gid >= w * h) return;
+    uint bandH = dispatchGrid.w != 0u ? dispatchGrid.w : h;
+    if (gid >= w * bandH) return;
+    uint gy = dispatchGrid.y + (gid / w);
     dstRgb[gid] = hdrApplyDetailPixel(
-        int(gid % w), int(gid / w), w, h, int(detailDims.z),
+        int(gid % w), int(gy), w, h, int(detailDims.z),
         detailScalars.x, detailScalars.y, detailScalars.z, detailScalars.w,
         detailExtra.x, detailExtra.y);
 }
@@ -294,10 +303,12 @@ void hdr_effects_main(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThreadID)
     uint gid = (groupId.y * dispatchGrid.x + groupId.x) * 256u + gtId.x;
     uint w = fxDims.x;
     uint h = fxDims.y;
-    if (gid >= w * h) return;
+    uint bandH = dispatchGrid.w != 0u ? dispatchGrid.w : h;
+    if (gid >= w * bandH) return;
+    uint gy = dispatchGrid.y + (gid / w);
     dstRgb[gid] = hdrApplyExtendedEffects(
         srcRgb[gid],
-        gid % w, gid / w, w, h,
+        gid % w, gy, w, h,
         fxDims.z, fxDims.w,
         fxVignetteEx.y, fxVignetteEx.z, fxVignetteEx.w, fxGrainEx.w,
         fxVignette, fxVignetteEx.x,
@@ -310,9 +321,11 @@ void hdr_output_sharpen_main(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupTh
     uint gid = (groupId.y * dispatchGrid.x + groupId.x) * 256u + gtId.x;
     uint w = detailDims.x;
     uint h = detailDims.y;
-    if (gid >= w * h) return;
+    uint bandH = dispatchGrid.w != 0u ? dispatchGrid.w : h;
+    if (gid >= w * bandH) return;
+    uint gy = dispatchGrid.y + (gid / w);
     dstRgb[gid] = hdrApplyOutputSharpenPixel(
-        int(gid % w), int(gid / w), w, h, detailExtra.z, detailExtra.y);
+        int(gid % w), int(gy), w, h, detailExtra.z, detailExtra.y);
 }
 
 [numthreads(256, 1, 1)]

@@ -25,6 +25,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <dxgi.h>
+#include <dxgi1_3.h>
 #include "gpu/dxgi_adapter_policy.h"
 #include <wrl/client.h>
 #ifdef RGB
@@ -2033,7 +2034,19 @@ struct D3D11PhotoRenderer::Impl {
             surfaceStatsTotals.bytes + surfaceStatsClipDummy.bytes + surfaceStatsClipOut.bytes;
     }
 
+    void trimDxgi() noexcept {
+        if (context) {
+            context->Flush();
+        }
+        if (!device) return;
+        ComPtr<IDXGIDevice3> dxgi3;
+        if (SUCCEEDED(device.As(&dxgi3)) && dxgi3) {
+            dxgi3->Trim();
+        }
+    }
+
     void releaseSourceCache() noexcept {
+        const bool hadSource = source.data != nullptr;
         revision = 0;
         sourceWidth = 0;
         sourceHeight = 0;
@@ -2041,6 +2054,9 @@ struct D3D11PhotoRenderer::Impl {
         basicFieldGpuKey = 0;
         dehazeGpuKey = 0;
         clarityGpuKey = 0;
+        if (hadSource) {
+            trimDxgi();
+        }
     }
     void releaseWorkspace() noexcept {
         tileSource = {};
@@ -2109,6 +2125,7 @@ struct D3D11PhotoRenderer::Impl {
         localMaskDescNeedsSample = false;
         staging.Reset();
         stagingBytes = 0;
+        trimDxgi();
     }
 };
 D3D11PhotoRenderer::D3D11PhotoRenderer() = default;

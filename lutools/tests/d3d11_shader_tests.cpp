@@ -6,6 +6,7 @@
 #include <d3dcompiler.h>
 #include <d3d11shader.h>
 #include <wrl/client.h>
+#include <chrono>
 #include <cstring>
 #include <iostream>
 #include <string>
@@ -15,11 +16,28 @@
 int main() {
     using Microsoft::WRL::ComPtr;
     ComPtr<ID3DBlob> code, errors;
+    const auto compileStart = std::chrono::steady_clock::now();
     const auto status = D3DCompile(sony2fuji::kD3DPhotoShader.data(), sony2fuji::kD3DPhotoShader.size(),
         "RawLab photo shader", nullptr, nullptr, "main", "cs_5_0",
         D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, 0, &code, &errors);
+    const auto compileMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - compileStart).count();
     if (FAILED(status)) {
         if (errors) std::cerr << static_cast<const char*>(errors->GetBufferPointer());
+        return 1;
+    }
+    const size_t photoDxbcBytes = code->GetBufferSize();
+    std::cout << "kD3DPhotoShader DXBC = " << photoDxbcBytes << " bytes in " << compileMs << " ms\n";
+    constexpr size_t kMaxPhotoDxbcBytes = 256u * 1024u;
+    constexpr long long kMaxPhotoCompileMs = 60000;
+    if (photoDxbcBytes > kMaxPhotoDxbcBytes) {
+        std::cerr << "FAIL: kD3DPhotoShader DXBC size " << photoDxbcBytes
+                  << " bytes exceeds " << kMaxPhotoDxbcBytes << " byte ceiling (FXC inlining regression)\n";
+        return 1;
+    }
+    if (compileMs > kMaxPhotoCompileMs) {
+        std::cerr << "FAIL: kD3DPhotoShader D3DCompile took " << compileMs
+                  << " ms (exceeds " << kMaxPhotoCompileMs << " ms ceiling)\n";
         return 1;
     }
     ComPtr<ID3D11ShaderReflection> reflection;

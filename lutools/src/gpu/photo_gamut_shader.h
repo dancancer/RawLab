@@ -13,6 +13,7 @@ inline std::string photoGamutShader(ShaderDialect dialect) {
     if (dialect == ShaderDialect::Glsl) {
         prefix = R"glsl(
 #define GM_FN
+#define GM_LOOP
 #define GM_V3 vec3
 #define GM_V3C(a, b, c) vec3((a), (b), (c))
 #define GM_ISFINITE3(v) (abs((v).x) <= 3.4e38 && abs((v).y) <= 3.4e38 && abs((v).z) <= 3.4e38)
@@ -20,6 +21,7 @@ inline std::string photoGamutShader(ShaderDialect dialect) {
     } else if (dialect == ShaderDialect::Metal) {
         prefix = R"metal(
 #define GM_FN inline
+#define GM_LOOP
 #define GM_V3 float3
 #define GM_V3C(a, b, c) float3((a), (b), (c))
 #define GM_ISFINITE3(v) all(isfinite(v))
@@ -27,6 +29,7 @@ inline std::string photoGamutShader(ShaderDialect dialect) {
     } else {
         prefix = R"hlsl(
 #define GM_FN
+#define GM_LOOP [loop]
 #define GM_V3 float3
 #define GM_V3C(a, b, c) float3((a), (b), (c))
 #define GM_ISFINITE3(v) all(isfinite(v))
@@ -98,6 +101,7 @@ GM_FN float gmCubicChannelRoot(
     float sCur = (cC < -1e-6) ? (-1.0 / cC) : (0.5 * hi);
     sCur = clamp(sCur, 1e-5, 0.95 * hi);
 
+    GM_LOOP
     for (int iter = 0; iter < 7; ++iter) {
         float al = 1.0 + sCur * kl;
         float am = 1.0 + sCur * km;
@@ -132,10 +136,13 @@ GM_FN float gmOkSMax(
     if (km < -1e-6) sLms = min(sLms, -1.0 / km);
     if (ks < -1e-6) sLms = min(sLms, -1.0 / ks);
 
-    float s0 = gmCubicChannelRoot(invR0, kl, km, ks, sLms);
-    float s1 = gmCubicChannelRoot(invR1, kl, km, ks, sLms);
-    float s2 = gmCubicChannelRoot(invR2, kl, km, ks, sLms);
-    return min(s0, min(s1, s2));
+    float sMin = sLms;
+    GM_LOOP
+    for (int ch = 0; ch < 3; ++ch) {
+        GM_V3 rowW = (ch == 0) ? invR0 : ((ch == 1) ? invR1 : invR2);
+        sMin = min(sMin, gmCubicChannelRoot(rowW, kl, km, ks, sLms));
+    }
+    return sMin;
 }
 
 GM_FN GM_V3 gmCompressSceneWithM1(
@@ -225,40 +232,35 @@ GM_FN GM_V3 gmCompressSceneSrgb(GM_V3 col) {
 }
 
 GM_FN GM_V3 gmCompressSceneForGamut(GM_V3 col, uint targetGamut) {
+    GM_V3 m1R0 = GM_V3C(0.4122214708,  0.5363325363,  0.0514459929);
+    GM_V3 m1R1 = GM_V3C(0.2119034982,  0.6806995451,  0.1073969566);
+    GM_V3 m1R2 = GM_V3C(0.0883024619,  0.2817188376,  0.6299787005);
+    GM_V3 invR0 = GM_V3C( 4.0767416613, -3.3077115904,  0.2309699287);
+    GM_V3 invR1 = GM_V3C(-1.2684380041,  2.6097574007, -0.3413193963);
+    GM_V3 invR2 = GM_V3C(-0.0041960865, -0.7034186145,  1.7076147009);
     if (targetGamut == 1u) {
-        return gmCompressSceneWithM1(
-            col,
-            GM_V3C(0.4813798544, 0.4621183697, 0.0565017758),
-            GM_V3C(0.2288319449, 0.6532168128, 0.1179512422),
-            GM_V3C(0.0839457557, 0.2241652689, 0.6918889754),
-            GM_V3C( 3.1277689867, -2.2571357955,  0.1293668086),
-            GM_V3C(-1.0910090474,  2.4133317583, -0.3223227107),
-            GM_V3C(-0.0260108132, -0.5080413257,  1.5340521389)
-        );
+        m1R0 = GM_V3C(0.4813798544, 0.4621183697, 0.0565017758);
+        m1R1 = GM_V3C(0.2288319449, 0.6532168128, 0.1179512422);
+        m1R2 = GM_V3C(0.0839457557, 0.2241652689, 0.6918889754);
+        invR0 = GM_V3C( 3.1277689867, -2.2571357955,  0.1293668086);
+        invR1 = GM_V3C(-1.0910090474,  2.4133317583, -0.3223227107);
+        invR2 = GM_V3C(-0.0260108132, -0.5080413257,  1.5340521389);
+    } else if (targetGamut == 2u) {
+        m1R0 = GM_V3C(0.5764322615, 0.3699132211, 0.0536545174);
+        m1R1 = GM_V3C(0.2963164739, 0.5916761266, 0.1120073994);
+        m1R2 = GM_V3C(0.1234782548, 0.2194986958, 0.6570230494);
+        invR0 = GM_V3C( 2.5540368479, -1.6219762026,  0.0679393546);
+        invR1 = GM_V3C(-1.2684380041,  2.6097574007, -0.3413193963);
+        invR2 = GM_V3C(-0.0562347472, -0.5670418341,  1.6232765812);
+    } else if (targetGamut == 3u) {
+        m1R0 = GM_V3C(0.7154424272, 0.3527978350, -0.0682402623);
+        m1R1 = GM_V3C(0.2744081529, 0.6678051474,  0.0577866996);
+        m1R2 = GM_V3C(0.1097832179, 0.1862005159,  0.7040162663);
+        invR0 = GM_V3C( 1.7383710577, -0.9879649045,  0.2495938467);
+        invR1 = GM_V3C(-0.7070394029,  1.9343467487, -0.2273073456);
+        invR2 = GM_V3C(-0.0840788343, -0.3575405970,  1.4416194312);
     }
-    if (targetGamut == 2u) {
-        return gmCompressSceneWithM1(
-            col,
-            GM_V3C(0.5764322615, 0.3699132211, 0.0536545174),
-            GM_V3C(0.2963164739, 0.5916761266, 0.1120073994),
-            GM_V3C(0.1234782548, 0.2194986958, 0.6570230494),
-            GM_V3C( 2.5540368479, -1.6219762026,  0.0679393546),
-            GM_V3C(-1.2684380041,  2.6097574007, -0.3413193963),
-            GM_V3C(-0.0562347472, -0.5670418341,  1.6232765812)
-        );
-    }
-    if (targetGamut == 3u) {
-        return gmCompressSceneWithM1(
-            col,
-            GM_V3C(0.7154424272, 0.3527978350, -0.0682402623),
-            GM_V3C(0.2744081529, 0.6678051474,  0.0577866996),
-            GM_V3C(0.1097832179, 0.1862005159,  0.7040162663),
-            GM_V3C( 1.7383710577, -0.9879649045,  0.2495938467),
-            GM_V3C(-0.7070394029,  1.9343467487, -0.2273073456),
-            GM_V3C(-0.0840788343, -0.3575405970,  1.4416194312)
-        );
-    }
-    return gmCompressSceneSrgb(col);
+    return gmCompressSceneWithM1(col, m1R0, m1R1, m1R2, invR0, invR1, invR2);
 }
 
 GM_FN GM_V3 gmLinearSrgbToTarget(GM_V3 col, uint targetGamut) {
@@ -302,6 +304,7 @@ GM_FN GM_V3 gmPreEncodeForGamut(GM_V3 col, uint targetGamut) {
 }
 )shader" + R"undef(
 #undef GM_FN
+#undef GM_LOOP
 #undef GM_V3
 #undef GM_V3C
 #undef GM_ISFINITE3

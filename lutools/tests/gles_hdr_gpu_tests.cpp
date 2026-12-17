@@ -341,25 +341,92 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
             "GLES display preserves earlier NonFinite over later Unrepresentable");
     }
 
-    // SSBO size limit check
+    // Banded streaming under tight SSBO limit (12288 B < 48384 B full plane) + single-row overflow rejection (512 B < 864 B)
     {
-        rawlabtest::glesVmConfig().maxSsboBytes = 4096;
+        rawlabtest::glesVmConfig().maxSsboBytes = 12288;
+        const uint64_t beforeBands = detail::glesHdrBandedDispatchCount();
+
         HDRRenderOptions o;
-        o.processingVersion = kHdrProcessingVersion;
+        o.processingVersion = kHdrProcessingEffectsVersion;
         o.exposureEV = 0.2f;
+        o.geometry.straighten_degrees = 4.5f;
+        o.longEdge = 48u;
+        o.detail.sharpening = 25.0f;
+        o.detail.clarity = 15.0f;
+        o.detail.dehaze = 10.0f;
+        o.effects.vignetteAmount = -20.0f;
+        o.effects.grainAmount = 15.0f;
+        o.outputSharpening = OutputSharpening::Standard;
+        const HDRImagePair cpuPair = renderHDRPair(src, o, GpuMode::Off);
         const HdrGpuRenderPlan hdrPlan = buildHdrGpuRenderPlan(src.hdr.width, src.hdr.height, o, true);
         const HdrGpuRenderPlan sdrPlan = buildHdrGpuRenderPlan(src.sdr.width, src.sdr.height, o, false);
-        HDRImagePair rejected;
-        HdrGpuOutcome out;
-        const bool ok = detail::glesHdrRenderPair(src, nullptr, o, hdrPlan, sdrPlan, rejected, out);
-        require(!ok && !out.supported, "SSBO limit exceeded marks unsupported cleanly");
+        HDRImagePair bandedPair;
+        HdrGpuOutcome pairOut;
+        const bool pairOk = detail::glesHdrRenderPair(src, nullptr, o, hdrPlan, sdrPlan, bandedPair, pairOut);
+        require(pairOk && pairOut.executed, "Tight SSBO limit succeeds via GLES HDR banded streaming");
+        const float pairErr = maxRelDiff(bandedPair.hdr, cpuPair.hdr);
+        require(pairErr <= 2e-4f, "GLES banded pair parity error=" + std::to_string(pairErr));
 
-        std::vector<uint8_t> dispBuf(static_cast<size_t>(w) * h * 8u);
+        ImageData bandedDetail(wInt, hInt);
+        HdrGpuOutcome detOut;
+        require(detail::glesHdrRenderDetail(plan, src.hdr.pixels.data(), bandedDetail.pixels.data(), detOut) && detOut.executed,
+            "GLES banded detail succeeds");
+        const float bandedDetailErr = maxRelDiff(bandedDetail, cpuDetail);
+        require(bandedDetailErr <= 2e-4f, "GLES banded detail parity mismatch err=" + std::to_string(bandedDetailErr));
+
+        ImageData bandedSharp(wInt, hInt);
+        HdrGpuOutcome shOut;
+        require(detail::glesHdrRenderOutputSharpening(OutputSharpening::High, wInt, hInt, 4.0,
+            src.hdr.pixels.data(), bandedSharp.pixels.data(), shOut) && shOut.executed, "GLES banded output sharpen succeeds");
+        const float bandedSharpErr = maxRelDiff(bandedSharp, cpuOutSharp);
+        require(bandedSharpErr <= 2e-4f, "GLES banded output sharpen parity mismatch err=" + std::to_string(bandedSharpErr));
+
+        LuminanceStatistics bandedStats;
+        HdrGpuOutcome anOut;
+        require(detail::glesHdrAnalyzeLuminance(reinterpret_cast<const float*>(src.hdr.pixels.data()),
+            static_cast<uint32_t>(w), static_cast<uint32_t>(h), bandedStats, anOut) && anOut.executed,
+            "GLES banded analyze succeeds");
+        for (size_t i = 0; i < kLuminanceBins; ++i) {
+            require(bandedStats.bins[i] == cpuStats.bins[i], "GLES banded analyze bin mismatch");
+        }
+        require(bandedStats.aboveWhite == cpuStats.aboveWhite &&
+            std::abs(bandedStats.peak - cpuStats.peak) <= 1e-5f, "GLES banded analyze parity");
+
+        std::vector<uint8_t> cpuF16(static_cast<size_t>(w) * h * 8u, 0u);
+        DisplayPlanes cpF16{
+            reinterpret_cast<const float*>(src.hdr.pixels.data()), size_t(w) * 3u,
+            reinterpret_cast<const float*>(src.sdr.pixels.data()), size_t(w) * 3u,
+            cpuF16.data(), static_cast<size_t>(w) * 8u, w, h
+        };
+        require(mapDisplay(cpF16, 4.0f, 4.0f, 0u, GpuMode::Off) == DisplayResult::Ok, "CPU F16 display map ok");
+
+        std::vector<uint8_t> dispBuf(static_cast<size_t>(w) * h * 8u, 0u);
         DisplayResult dRes = DisplayResult::Ok;
         HdrGpuOutcome dOut;
-        const bool dispOk = detail::glesHdrMapDisplay(src.hdr.pixels.data(), src.sdr.pixels.data(), w, h,
-            dispBuf.data(), w * 8u, 4.0f, 4.0f, 0u, dRes, dOut);
-        require(!dispOk && !dOut.supported, "Display SSBO limit exceeded marks unsupported cleanly");
+        require(detail::glesHdrMapDisplay(src.hdr.pixels.data(), src.sdr.pixels.data(), w, h,
+            dispBuf.data(), w * 8u, 4.0f, 4.0f, 0u, dRes, dOut) && dOut.executed && dRes == DisplayResult::Ok,
+            "GLES banded mapDisplay succeeds");
+        const auto* cr = reinterpret_cast<const uint16_t*>(cpuF16.data());
+        const auto* gr = reinterpret_cast<const uint16_t*>(dispBuf.data());
+        for (size_t i = 0; i < static_cast<size_t>(w) * h * 4u; ++i) {
+            require(std::abs(int(gr[i]) - int(cr[i])) <= 2, "GLES banded mapDisplay RGBA16F ULP parity <= 2");
+        }
+
+        const uint64_t afterBands = detail::glesHdrBandedDispatchCount();
+        require(afterBands > beforeBands + 10u, "GLES banded path exercised multiple dispatches");
+
+        // Single-row overflow (< 864 B row) must still cleanly reject as unsupported
+        rawlabtest::glesVmConfig().maxSsboBytes = 512;
+        HDRImagePair rejected;
+        HdrGpuOutcome rejOut;
+        const bool rejOk = detail::glesHdrRenderPair(src, nullptr, o, hdrPlan, sdrPlan, rejected, rejOut);
+        require(!rejOk && !rejOut.supported, "Single-row SSBO overflow marks pair unsupported cleanly");
+
+        DisplayResult rejRes = DisplayResult::Ok;
+        HdrGpuOutcome rejDispOut;
+        const bool rejDispOk = detail::glesHdrMapDisplay(src.hdr.pixels.data(), src.sdr.pixels.data(), w, h,
+            dispBuf.data(), w * 8u, 4.0f, 4.0f, 0u, rejRes, rejDispOut);
+        require(!rejDispOk && !rejDispOut.supported, "Single-row SSBO overflow marks display unsupported cleanly");
         rawlabtest::glesVmConfig().maxSsboBytes = 0;
     }
 

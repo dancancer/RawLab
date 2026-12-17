@@ -729,6 +729,8 @@ public:
             if (inputProfile) {
                 if (!computeInputProfileWhiteBalance(*inputProfile, options.temperature, options.tint, multipliers))
                     return ErrorCode::InvalidFormat;
+            } else if (rawProcessor_->imgdata.idata.colors == 1) {
+                multipliers[0] = multipliers[1] = multipliers[2] = multipliers[3] = 1.0f;
             } else if (!whiteBalance_ || !whiteBalance_->multipliers(options.temperature, options.tint, multipliers,
                 cameraProfile ? &cameraProfile->xyzToCamera : nullptr)) {
                 return ErrorCode::InvalidFormat;
@@ -1679,6 +1681,13 @@ private:
             lensGains[1] = correction.report().appliedTCA ? correction.gainAt(coordinates[2], coordinates[3]) : lensGains[0];
             lensGains[2] = correction.report().appliedTCA ? correction.gainAt(coordinates[4], coordinates[5]) : lensGains[0];
         }
+        if (channels == 1) {
+            const float sample = coordinates
+                ? sampleCameraChannel(&data.image[0][0], width, height, 0, coordinates[0], coordinates[1])
+                : static_cast<float>(raw[0]);
+            const float mono = sample * lensGains[0] * scale;
+            return RGB(mono, mono, mono);
+        }
         for (int c = 0; c < channels; ++c) {
             const int mapped = c == 3 ? 1 : c;
             camera[c] = coordinates ? sampleCameraChannel(&data.image[0][0], width, height, c,
@@ -1765,13 +1774,19 @@ private:
         // 非 Bayer 必须重置，避免复用处理器时把 X-Trans 误送入 VNG。
         params.user_qual = detail::libRawBayerQuality(bayerSource_, fujiRotate_, options.bayerDemosaic);
         params.use_camera_matrix = 3;
-        params.use_camera_wb = cameraWB ? 1 : 0;
-        params.use_auto_wb = autoWB ? 1 : 0;
-        for (int c = 0; c < 4; ++c) {
-            const float value = c == 3 && multipliers[c] == 0 ? multipliers[1] : multipliers[c];
-            if (customWB && (!std::isfinite(value) || value <= 0))
-                return ErrorCode::InvalidFormat;
-            params.user_mul[c] = customWB ? value : 0;
+        if (rawProcessor_->imgdata.idata.colors == 1) {
+            params.use_camera_wb = 0;
+            params.use_auto_wb = 0;
+            params.user_mul[0] = params.user_mul[1] = params.user_mul[2] = params.user_mul[3] = 1.0f;
+        } else {
+            params.use_camera_wb = cameraWB ? 1 : 0;
+            params.use_auto_wb = autoWB ? 1 : 0;
+            for (int c = 0; c < 4; ++c) {
+                const float value = c == 3 && multipliers[c] == 0 ? multipliers[1] : multipliers[c];
+                if (customWB && (!std::isfinite(value) || value <= 0))
+                    return ErrorCode::InvalidFormat;
+                params.user_mul[c] = customWB ? value : 0;
+            }
         }
         params.output_color = 0;
         params.output_bps = 16;
@@ -1806,7 +1821,7 @@ private:
         }
         auto& data = rawProcessor_->imgdata;
         const int channels = data.idata.colors;
-        if (channels != 3 && (channels != 4 || cameraProfile)) {
+        if ((channels != 1 && channels != 3 && channels != 4) || (cameraProfile && channels != 3)) {
             rawProcessor_->free_image();
             return ErrorCode::InvalidFormat;
         }
@@ -1830,7 +1845,9 @@ private:
             rawProcessor_->free_image();
             return ErrorCode::ProcessingError;
         }
-        const float green = data.color.pre_mul[1];
+        const float green = channels == 1
+            ? ((std::isfinite(data.color.pre_mul[0]) && data.color.pre_mul[0] > 0.0f) ? data.color.pre_mul[0] : 1.0f)
+            : data.color.pre_mul[1];
         if (!std::isfinite(green) || green <= 0) {
             rawProcessor_->free_image();
             return ErrorCode::ProcessingError;
@@ -1955,7 +1972,7 @@ private:
         metadataExposureEV_ = 0;
         fujiRotate_ = false;
         sdkStage3_ = false;
-        jxlDng_ = false;
+        usedDngSdk_ = false;
         lensReport_ = {};
         outputSpace_ = ColorSpace::sRGB;
         bayerMetadata_ = {}; bayerMetadataReady_ = false; bayerDaylightWB_ = {};
@@ -1974,8 +1991,9 @@ private:
 #ifdef SONY2FUJI_ENABLE_DNGSDK
         constexpr unsigned dngOptions = LIBRAW_RAWOPTIONS_DNG_STAGE2 |
             LIBRAW_RAWOPTIONS_DNG_STAGE23_IFPRESENT_JPGJXL | LIBRAW_RAWOPTIONS_DNG_ALLOWSIZECHANGE;
-        // recycle 不清 rawparams；普通 DNG 的识别不能继承上一张 JXL 的标志。
+        // recycle 不清 rawparams；普通 DNG 的识别不能继承上一张 SDK/JXL 的标志。
         rawProcessor_->imgdata.rawparams.options &= ~dngOptions;
+        rawProcessor_->imgdata.rawparams.use_dngsdk = LIBRAW_DNG_DEFAULT;
         rawProcessor_->set_dng_host(nullptr);
 #endif
         auto& params = rawProcessor_->imgdata.params;
@@ -1984,15 +2002,36 @@ private:
         params.use_camera_wb = cameraWB ? 1 : 0;
         params.use_auto_wb = autoWB ? 1 : 0;
         const int openResult = openRawFile(*rawProcessor_, filepath_);
-        if (openResult != LIBRAW_SUCCESS) return openResult;
         sdkStage3_ = false;
-        jxlDng_ = false;
+        usedDngSdk_ = false;
+#ifdef SONY2FUJI_ENABLE_DNGSDK
+        auto retryWithDngSdk = [&]() -> int {
+            rawProcessor_->recycle();
+            rawProcessor_->imgdata.process_warnings &= ~LIBRAW_WARN_DNG_STAGE3_APPLIED;
+            rawProcessor_->imgdata.rawparams.use_dngsdk = LIBRAW_DNG_ALL;
+            rawProcessor_->imgdata.rawparams.options |= dngOptions;
+            auto& retryParams = rawProcessor_->imgdata.params;
+            retryParams.use_camera_matrix = 3;
+            retryParams.use_camera_wb = cameraWB ? 1 : 0;
+            retryParams.use_auto_wb = autoWB ? 1 : 0;
+            if (!dngHost_) dngHost_ = std::make_unique<BoundedDngHost>();
+            rawProcessor_->set_dng_host(dngHost_.get());
+            usedDngSdk_ = true;
+            const int sdkOpenResult = openRawFile(*rawProcessor_, filepath_);
+            if (sdkOpenResult != LIBRAW_SUCCESS) return sdkOpenResult;
+            return unpack ? unpackPixels() : LIBRAW_SUCCESS;
+        };
+        if (openResult == LIBRAW_FILE_UNSUPPORTED && rawProcessor_->imgdata.idata.dng_version != 0) {
+            return retryWithDngSdk();
+        }
+#endif
+        if (openResult != LIBRAW_SUCCESS) return openResult;
         if (!unpack) return LIBRAW_SUCCESS;
 #ifdef SONY2FUJI_ENABLE_DNGSDK
-        // 仅 JPEG XL 使用 SDK，其他 RAW 保留现有解码和白平衡路径。
+        // JPEG XL 预先切到 SDK，其他 DNG 优先走 LibRaw 原生解包并在失败时自动回退到 Adobe DNG SDK。
         const char* decoder = rawProcessor_->unpack_function_name();
         if (decoder && std::strcmp(decoder, "jxl_dng_load_raw_placeholder()") == 0) {
-            jxlDng_ = true;
+            usedDngSdk_ = true;
             // LibRaw 在 open_file 内根据 Stage2 决定 WB 校正，必须带正确标志重新识别。
             rawProcessor_->recycle();
             rawProcessor_->imgdata.rawparams.options |= dngOptions;
@@ -2002,7 +2041,19 @@ private:
             rawProcessor_->set_dng_host(dngHost_.get());
         }
 #endif
-        return unpackPixels();
+        int ret = unpackPixels();
+#ifdef SONY2FUJI_ENABLE_DNGSDK
+        if (ret != LIBRAW_SUCCESS &&
+            rawProcessor_->imgdata.idata.dng_version != 0 &&
+            !usedDngSdk_ &&
+            ret != LIBRAW_CANCELLED_BY_CALLBACK &&
+            ret != LIBRAW_IO_ERROR &&
+            ret != LIBRAW_UNSUFFICIENT_MEMORY &&
+            ret != LIBRAW_MEMPOOL_OVERFLOW) {
+            ret = retryWithDngSdk();
+        }
+#endif
+        return ret;
     }
 
     int unpackPixels() {
@@ -2192,7 +2243,7 @@ private:
         // retain WB-mode re-identification for 4-color and JPEG XL SDK paths, while 3-color RAWs
         // reuse their unpacked mosaic directly across Camera/Auto/Custom/Temperature WB switches.
         const bool needsWbReidentify = (rawProcessor_->imgdata.idata.colors == 4 && cameraWB != identificationCameraWB_) ||
-            (jxlDng_ && (cameraWB != identificationCameraWB_ || autoWB != identificationAutoWB_));
+            (usedDngSdk_ && (cameraWB != identificationCameraWB_ || autoWB != identificationAutoWB_));
         if (sourceUnpacked_ && !needsWbReidentify)
             return ErrorCode::Success;
         const bool needsCalibration = !sourceUnpacked_;
@@ -2256,7 +2307,7 @@ private:
     bool identificationAutoWB_ = false;
     bool fujiRotate_ = false;
     bool sdkStage3_ = false;
-    bool jxlDng_ = false;
+    bool usedDngSdk_ = false;
     LensCorrectionReport lensReport_;
     int width_ = 0;
     int height_ = 0;

@@ -3,6 +3,66 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.17.1]
+
+### Fixed
+
+- **Windows D3D11 Photo Shader Cold-Compile Freeze**: Eliminated exponential
+  FXC (`D3DCompile`) inlining in `kD3DPhotoShader` (`photo_gamut_shader.h` and
+  `d3d11_photo_shader.h`) by consolidating `evaluate()` to a single `[loop]`
+  call site and guarding `gmCompressSceneForGamut()` / `gmOkSMax()` /
+  `gmCubicChannelRoot()` with HLSL `[loop]` while keeping Metal, GLES 3.1, and
+  CPU math bit-exact. Cuts cold `cs_5_0` `O3` compile time from `>600 s`
+  timeout to `<10 s` (`~140 KiB` DXBC) and adds DXBC-size (`<= 256 KiB`) and
+  compile-duration guards in `d3d11_shader_tests` plus `--gpu force` in
+  `scripts/release/smoke-windows-gpu.ps1`.
+- **Windows D3D11 HDR VRAM Spikes on High-Megapixel RAWs (100MP+)**: Added
+  VRAM-budgeted (`clamp(vram/16, 16 MiB, 1 GiB)`) `16 MiB` banded streaming
+  across all D3D11 HDR stages (`hdr_edit`, `hdr_geometry`, `hdr_resample_h/v`,
+  `hdr_detail`, `hdr_effects`, `hdr_output_sharpen`, `hdr_analyze_luminance`,
+  `hdr_map_display`), tightened resident buffer lifetimes, and added
+  inter-plane `Flush()` calls, cutting 102MP GFX100S HDR VRAM usage from
+  `4.6–7.0 GB` to `<250 MB` with full CPU parity verified by forced-banding
+  tests in `hdr_gpu_tests`.
+- **Windows DirectML AI Denoise 100MP VRAM Coordination**: Added D3D11 photo
+  and HDR GPU cache release plus `IDXGIDevice3::Trim()` prior to DirectML AI
+  denoise preparation, shared ref-counted D3D12/DirectML device and command
+  queue (`SessionOptionsAppendExecutionProvider_DML1`) across concurrent
+  sessions, persistent per-slot `Ort::IoBinding`, earlier packed-RAW host
+  buffer release, and live DXGI VRAM telemetry with actionable low-VRAM
+  diagnostics (advising `Fast` mode when `Quality` hits GPU memory limits).
+- **Cross-Platform Metal & GLES HDR Banded Streaming & AI GPU Cache Release**:
+  Extracted shared HDR band geometry helpers (`hdr_gpu_bands.h`), extended
+  `16 MiB` banded streaming to Metal (`metal_hdr.mm`) and OpenGL ES 3.1
+  (`gles_hdr.cpp`) across all HDR compute stages, and enabled pre-AI GPU
+  source/workspace cache release across all platforms (`pipeline_ai.cpp`).
+- **Core RAW/DNG Compatibility (Non-JXL Adobe DNG SDK Fallback & Monochrome RAW)**:
+  Added automatic Adobe DNG SDK (`LIBRAW_DNG_ALL`) fallback in
+  `raw_processor.cpp` when LibRaw's native DNG unpacker fails on non-JXL DNG
+  variants, and opened monochrome RAW (`channels == 1`) support across
+  `raw_processor.cpp` and `lens_correction.cpp`.
+- **Android GLES Photo Shader Inlining Reduction**: Consolidated
+  `kPhotoComputeShader` (`gles_photo_shader.h` and `dcp_look_shader.h`) from 6
+  to 1 static `evaluate()` call site in `main()`, unified `evaluate()`'s 4
+  `gmCompressSceneForGamut`/`gmCompressSceneSrgb` paths (and shared DCP
+  `baseDisplay`) down to a single static `neutral3Gamut()` and `lookup()` call
+  site, reducing `spirv-opt -O` shader size by ~7.0× (`1,087,916 B` →
+  `154,732 B`, `~151 KiB`) so mobile ARM Mali/Immortalis and Qualcomm Adreno GLES drivers
+  do not hit shader-compiler OOM, hangs, or crashes when opening RAWs with GPU
+  acceleration enabled. Added static call-site and SPIR-V size (`<= 256 KiB`)
+  regression guards in `check_gles_shader.py` and resized wide-gamut LUT/DCP
+  parity tests in `gles_photo_pixel_tests.cpp`.
+- **Android RAW Import, OEM MIME & Header-Sniffing Compatibility**:
+  Expanded `RawFiles.mimes` with Android/OEM RAW MIME types (`image/dng`,
+  `image/x-panasonic-raw`, `image/x-pentax-raw`, `image/x-dcraw`, etc.), kept
+  OEM-mislabeled RAW rows (e.g. `.DNG`/`.PEF`/`.RW2` stamped `image/jpeg`)
+  visible in `PhotoStorage.album()`, added content-aware header sniffing
+  (including bounded TIFF IFD0 `DNGVersion` `0xC612` inspection and transcoded
+  JPEG preview fallback) in `PhotoStorage.import()`, `SystemPhotoStore`,
+  `BatchExportModel`, and `LUTCompatibilityPreview`, and attached non-PII
+  diagnostic context (`gpuMode`, `hdrEnabled`, `inputKind`, `extension`,
+  `nativeStatus`, `unsupportedReason`) to Android `renderOrExportFailure` logs.
+
 ## [0.17.0]
 
 ### Added
