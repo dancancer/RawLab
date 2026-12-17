@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 import yaml
@@ -1167,6 +1168,62 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertEqual(len(model_steps), 1)
                 self.assertEqual(model_steps[0].get("env", {}).get("RAWLAB_CI_SWIFTPM_CACHE"), ".cache/ci/swiftpm")
                 self.assertLess(steps.index(restore), steps.index(model_steps[0]))
+
+    def test_ios_look_import_reuses_the_swiftpm_directory_the_models_step_prebuilt(self):
+        steps = self.workflow["jobs"]["ios"]["steps"]
+        models = next(s for s in steps if "apple-models.sh" in s.get("run", ""))
+        build = next(s for s in steps if "build-framework.sh" in s.get("run", ""))
+        self.assertLess(steps.index(models), steps.index(build))
+        self.assertEqual(build["env"]["RAWLAB_CI_SWIFTPM_CACHE"], models["env"]["RAWLAB_CI_SWIFTPM_CACHE"])
+        # apple-models.sh 把 RAWLAB_SWIFTPM_CACHE 设为 <RAWLAB_CI_SWIFTPM_CACHE>/deps 后预热模拟器的 SwiftPM 构建。
+        self.assertIn('export RAWLAB_SWIFTPM_CACHE="$_ci_swiftpm_cache/deps"', APPLE_MODELS.read_text(encoding="utf-8"))
+        look_import = [line.strip() for line in build["run"].splitlines() if "look-import.sh" in line]
+        self.assertEqual(look_import,
+                         ['env RAWLAB_SWIFTPM_CACHE="$PWD/$RAWLAB_CI_SWIFTPM_CACHE/deps" bash RawLab/tests/look-import.sh'])
+        self.assertIn('rawlabnative_flags link "$OUT/swiftpm" iphonesimulator 0 all',
+                      (ROOT / "RawLab/tests/look-import.sh").read_text(encoding="utf-8"))
+        # 实际执行：models 预热（rawlabkit_flags）与 look-import（rawlabnative_flags，按工作流这一行的环境）
+        # 必须落到同一个 SwiftPM 构建目录，增量构建才能复用。
+        # swift 由 `env -u SDKROOT swift ...` 调用，必须是 PATH 上的可执行桩，不能用 shell 函数。
+        swift_stub = textwrap.dedent("""\
+            #!/bin/bash
+            previous="" scratch=""
+            for arg in "$@"; do
+                if [ "$previous" = --scratch-path ]; then scratch="$arg"; fi
+                previous="$arg"
+            done
+            if [ "${@: -1}" = --show-bin-path ]; then
+                mkdir -p "$scratch/bin"
+                for t in RawLabKit RawLabNativeTypes RawLabNative; do
+                    touch "$scratch/bin/$t.swiftmodule" "$scratch/bin/lib$t.a"
+                done
+                echo "$scratch/bin"
+            else
+                echo "$scratch" >> "$CALLS"
+            fi
+            """)
+        script = textwrap.dedent("""\
+            source "$ROOT/scripts/ci/swiftpm-rawlabkit.sh"
+            (
+                export RAWLAB_SWIFTPM_CACHE="$PWD/$RAWLAB_CI_SWIFTPM_CACHE/deps"
+                rawlabkit_flags link "$RAWLAB_SWIFTPM_CACHE" iphonesimulator 0
+            )
+            OUT="$PWD/look-import-tmp"
+            look_import() { rawlabnative_flags link "$OUT/swiftpm" iphonesimulator 0 all; }
+            """) + look_import[0].replace("env ", "export ", 1).replace(" bash RawLab/tests/look-import.sh", "; look_import") + "\n"
+        with tempfile.TemporaryDirectory() as directory:
+            calls, stubs = Path(directory, "calls"), Path(directory, "stubs")
+            stubs.mkdir()
+            Path(stubs, "swift").write_text(swift_stub, encoding="utf-8")
+            Path(stubs, "swift").chmod(0o755)
+            subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script], cwd=directory,
+                           check=True, capture_output=True, text=True,
+                           env={**os.environ, "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+                                "ROOT": str(ROOT), "CALLS": str(calls), "SIM_SDK": "/sdk/iPhoneSimulator.sdk",
+                                "RAWLAB_ARCH": "arm64", "RAWLAB_CI_SWIFTPM_CACHE": build["env"]["RAWLAB_CI_SWIFTPM_CACHE"]})
+            scratches = set(calls.read_text().split())
+            self.assertEqual(len(scratches), 1, scratches)
+            self.assertTrue(os.path.realpath(scratches.pop()).startswith(os.path.realpath(Path(directory, ".cache/ci/swiftpm/deps"))))
 
     def test_apple_swiftpm_cache_is_never_saved_when_unpopulated(self):
         base_github = {
