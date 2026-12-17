@@ -210,6 +210,7 @@ extension Sony2FujiProcessor {
         viewportPreview: Bool = false,
         outputTarget: sony2fuji_output_target = SONY2FUJI_TARGET_BUFFER,
         outputFormat: sony2fuji_output_format = SONY2FUJI_OUTPUT_RGBA8,
+        jpegQuality: Int = ExportJPEGQuality.defaultQuality,
         includeLocation: Bool = false,
         includeSerialNumbers: Bool = false
     ) -> sony2fuji_render_options_v1 {
@@ -221,7 +222,7 @@ extension Sony2FujiProcessor {
         options.viewport_preview = viewportPreview ? 1 : 0
         options.output_target = outputTarget
         options.output_format = outputFormat
-        options.jpeg_quality = 95
+        options.jpeg_quality = UInt32(ExportJPEGQuality.clamped(jpegQuality))
         if outputTarget == SONY2FUJI_TARGET_FILE {
             var privacyFlags: UInt32 = UInt32(SONY2FUJI_METADATA_PRIVACY_NONE.rawValue)
             if includeLocation {
@@ -488,7 +489,7 @@ extension Sony2FujiProcessor {
         request.struct_size = UInt32(MemoryLayout<sony2fuji_request>.size)
         request.output_target = SONY2FUJI_TARGET_BUFFER
         request.output_format = SONY2FUJI_OUTPUT_RGBA8
-        request.jpeg_quality = 95
+        request.jpeg_quality = UInt32(ExportJPEGQuality.defaultQuality)
         let displayInput = inputType == SONY2FUJI_INPUT_DISPLAY_BUFFER
         request.wb_mode = inputType == SONY2FUJI_INPUT_RAW && settings.whiteBalanceMode == .custom
             ? SONY2FUJI_WB_TEMPERATURE

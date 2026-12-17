@@ -137,7 +137,7 @@ extension RenderEngine {
         options.size_mode = SONY2FUJI_SIZE_NATIVE
         options.output_target = SONY2FUJI_TARGET_BUFFER
         options.output_format = SONY2FUJI_OUTPUT_RGBA8
-        options.jpeg_quality = 95
+        options.jpeg_quality = UInt32(ExportJPEGQuality.defaultQuality)
         let context = Unmanaged.passUnretained(progress).toOpaque()
         let status = url.path.withCString { path in
             options.input_path = path

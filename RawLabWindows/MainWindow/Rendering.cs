@@ -139,6 +139,7 @@ public partial class MainWindow
             if (!ResolveTransformDraft() || !SaveEdits()) return;
             ClearTransferNoticesOnSourceChange();
             ClearExternalReloadOnSourceChange();
+            ClearSingleExportSizeEstimateCache();
             ResetAITask();
             CancelProcessingMigration();
             CancelCanvasProbeInputs();

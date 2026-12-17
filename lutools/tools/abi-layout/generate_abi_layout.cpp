@@ -1156,6 +1156,36 @@ int main() {
                 ABI_FIELD(sony2fuji_scopes_result_v1, live_probe),
             },
         },
+        {
+            "sony2fuji_jpeg_size_estimate_config_v1",
+            sizeof(sony2fuji_jpeg_size_estimate_config_v1),
+            {
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, version),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, struct_size),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, native_width),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, native_height),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, long_edge),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, jpeg_quality),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, color_space),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, codec),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, reserved),
+            },
+        },
+        {
+            "sony2fuji_jpeg_size_estimate_result_v1",
+            sizeof(sony2fuji_jpeg_size_estimate_result_v1),
+            {
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, version),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, struct_size),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, output_width),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, output_height),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, used_image_sample),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, reserved),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, estimated_bytes),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, min_bytes),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, max_bytes),
+            },
+        },
 
         // lutools/include/sony2fuji/ffi/sony2fuji_hdr.h
         {

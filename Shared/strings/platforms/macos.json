@@ -439,6 +439,10 @@
       ],
       "source": "ISO {0}（手动）"
     },
+    "JPEG 质量": {
+      "formats": [],
+      "source": "JPEG 质量"
+    },
     "Kodak": {
       "formats": [],
       "source": "Kodak"
@@ -943,6 +947,14 @@
     "伪红外（旧版）": {
       "formats": [],
       "source": "伪红外（旧版）"
+    },
+    "估算中…": {
+      "formats": [],
+      "source": "估算中…"
+    },
+    "估算文件大小": {
+      "formats": [],
+      "source": "估算文件大小"
     },
     "位置与尺寸": {
       "formats": [],
@@ -4968,6 +4980,12 @@
       "formats": [],
       "source": "红色"
     },
+    "约 ~%@": {
+      "formats": [
+        "%@"
+      ],
+      "source": "约 ~{0}"
+    },
     "纯预览": {
       "formats": [],
       "source": "纯预览"
@@ -6316,6 +6334,12 @@
     "项目与作者": {
       "formats": [],
       "source": "项目与作者"
+    },
+    "预估总计 ~%@": {
+      "formats": [
+        "%@"
+      ],
+      "source": "预估总计 ~{0}"
     },
     "预览": {
       "formats": [],

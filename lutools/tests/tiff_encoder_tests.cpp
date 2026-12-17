@@ -952,6 +952,60 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
         fs.exportColorSpace = wideCs;
         fs.validate();
     }
+
+    // 7. BatchJournal jpeg_quality persistence, legacy default (95), and effectiveJpegQuality normalization.
+    {
+        batch::BatchJob jpegJob;
+        jpegJob.version = 3;
+        jpegJob.settingsMode = batch::BatchSettingsMode::PerTargetFrozen;
+        jpegJob.id = "0123456789abcdef0123456789abcdef";
+        jpegJob.outputFormat = batch::BatchOutputFormat::Jpeg;
+        jpegJob.jpegQuality = 82;
+        batch::BatchFrozenSettings rowFs;
+        rowFs.ordinal = 0;
+        rowFs.inputSha256 = std::string(64, 'a');
+        rowFs.outputFormat = batch::BatchOutputFormat::Jpeg;
+        rowFs.jpegQuality = 82;
+        batch::BatchRow row;
+        row.id = "row-0";
+        row.inputPath = "/photos/a.arw";
+        row.displayName = "a.arw";
+        row.frozen = rowFs;
+        jpegJob.rows.push_back(row);
+        jpegJob.validate();
+        const Json jqJson = jpegJob.toJson();
+        require(jqJson.at("jpeg_quality") == 82 &&
+                jqJson.at("rows")[0].at("frozen").at("jpeg_quality") == 82,
+                "BatchJob::toJson jpeg_quality mismatch", __FILE__, __LINE__);
+        const auto rtJpeg = batch::BatchJob::fromJson(jqJson);
+        require(rtJpeg.jpegQuality == 82 && rtJpeg.rows[0].frozen->jpegQuality == 82,
+                "BatchJob::fromJson jpeg_quality roundtrip mismatch", __FILE__, __LINE__);
+
+        // Legacy journal without jpeg_quality defaults to 95.
+        require(tifAliasJob.jpegQuality == 95 && tifAliasJob.effectiveJpegQuality() == 95,
+                "Legacy batch journal without jpeg_quality must default to 95", __FILE__, __LINE__);
+
+        // Non-JPEG format normalizes effectiveJpegQuality to 95 so per_target_frozen mismatch never fails.
+        batch::BatchJob pngJob = jpegJob;
+        pngJob.outputFormat = batch::BatchOutputFormat::Png;
+        pngJob.jpegQuality = 80;
+        pngJob.rows[0].frozen->outputFormat = batch::BatchOutputFormat::Png;
+        pngJob.rows[0].frozen->jpegQuality = 95;
+        pngJob.validate();
+        require(pngJob.effectiveJpegQuality() == 95,
+                "PNG effectiveJpegQuality must normalize to 95", __FILE__, __LINE__);
+
+        // Out-of-bounds jpeg_quality must fail validation.
+        bool threwBadQ = false;
+        try {
+            auto badQ = jpegJob;
+            badQ.jpegQuality = 101;
+            badQ.validate();
+        } catch (const batch::BatchJournalError&) {
+            threwBadQ = true;
+        }
+        require(threwBadQ, "Out-of-bounds jpeg_quality must throw BatchJournalError", __FILE__, __LINE__);
+    }
 }
 
 void testExportPrivacyAllFormatsAndToggles(const TempDir& dir) {

@@ -140,10 +140,11 @@ final class RenderEngine {
     /// （`preview_long_edge = 0`、`interactive_preview = 0`、`viewport_preview = 0`）加
     /// 「只降不放大」的 `SIZE_LIMIT_LONG_EDGE` 长边封顶（Q8），在 >10.67 MP 原片上保留核内 RAW 缓存；
     /// `edge != nil` 的按需预览不受影响。
-    func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, output: URL? = nil, stageOutput: Bool = true, interactive: Bool = false, exportLongEdge: Int? = nil, viewportPreview: Bool = false, referenceLongEdge: Int? = nil, exportFormat: ExportFormat? = nil, outputSharpening: OutputSharpening = .off, tiffCompression: TiffCompression = .deflate, exportColorSpace: ExportColorSpace = .sRGB, includeLocation: Bool = false, includeSerialNumbers: Bool = false, includeStatistics: Bool = true, includeClipping: Bool = true) throws -> RenderedImage? {
+    func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, output: URL? = nil, stageOutput: Bool = true, interactive: Bool = false, exportLongEdge: Int? = nil, viewportPreview: Bool = false, referenceLongEdge: Int? = nil, exportFormat: ExportFormat? = nil, outputSharpening: OutputSharpening = .off, tiffCompression: TiffCompression = .deflate, exportColorSpace: ExportColorSpace = .sRGB, jpegQuality: Int = ExportJPEGQuality.defaultQuality, includeLocation: Bool = false, includeSerialNumbers: Bool = false, includeStatistics: Bool = true, includeClipping: Bool = true) throws -> RenderedImage? {
         if settings.isHDREditing {
             return try renderHDR(url, settings: settings, edge: edge, output: output, longEdge: exportLongEdge,
                                  format: exportFormat, outputSharpening: outputSharpening,
+                                 jpegQuality: jpegQuality,
                                  includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
                                  interactive: interactive)
         }
@@ -156,6 +157,7 @@ final class RenderEngine {
             interactive: interactive, exportLongEdge: exportLongEdge, viewportPreview: viewportPreview,
             referenceLongEdge: referenceLongEdge, exportFormat: resolvedFormat, outputSharpening: effectiveSharpening,
             tiffCompression: tiffCompression, exportColorSpace: exportColorSpace,
+            jpegQuality: jpegQuality,
             includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
         var options = plan.options
         var buffer = sony2fuji_buffer()
@@ -452,78 +454,5 @@ final class RenderEngine {
             height: CGFloat(outRoi.native_y1 - outRoi.native_y0) / fullH
         )
         return (image, actualNorm, CGSize(width: fullW, height: fullH))
-    }
-
-    private func renderHDR(_ url: URL,settings: Adjustments,edge: Int?,output: URL?,longEdge: Int?,format: ExportFormat?,outputSharpening: OutputSharpening = .off, includeLocation: Bool = false, includeSerialNumbers: Bool = false, interactive: Bool = false) throws -> RenderedImage? {
-        guard gpuMode != SONY2FUJI_GPU_FORCE else {
-            throw HDRNativeError(status:SONY2FUJI_STATUS_UNSUPPORTED,reason:UInt32(SONY2FUJI_HDR_REASON_UNSUPPORTED_GPU),field:UInt32(SONY2FUJI_HDR_FIELD_SESSION))
-        }
-        guard let session,let record=settings.hdr,record.isValid,
-              let info=try HDRSourceInfo.probe(url) ?? HDRSourceInfo.probeRAW(url, processing: settings.processing.core) else {
-            throw RenderError.failed(L10n.text("此照片没有可编辑的 HDR 增益图。"))
-        }
-        if info.isProRAW { try HDRSourceInfo.validatedProRAWDecodeVersion(settings.proRAWDecodeVersion) }
-        displayCache=nil
-        thumbnailDisplayCache=nil
-        let previewEdge = edge ?? (info.isDevelopedRAW && output == nil ? 2000 : nil)
-        let final = previewEdge == nil
-        if final && info.isDevelopedRAW { hdrSources.clear() }
-        let selected = output.map { format ?? (ExportFormat.forOutput($0) == .jpeg ? .hdrJPEG : ExportFormat.forOutput($0)) }
-        let effectiveSharpening: OutputSharpening = (output != nil && selected != .renderedDNG) ? outputSharpening : .off
-        if selected == .tiff {
-            throw RenderError.failed(L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。"))
-        }
-        if selected == .hdrHEIF && !HDRImage.heifExportAvailable {
-            throw RenderError.failed(L10n.text("不支持此 HDR 格式或颜色描述。"))
-        }
-        if info.isProRAW, !settings.hdrCameraAIEnabled, let output, let selected {
-            if selected == .hdrJPEG || selected == .jpeg {
-                try HDRImage.exportProRAWStream(url: url, info: info, settings: record, output: output,
-                    longEdge: longEdge, outputSharpening: effectiveSharpening,
-                    keepHDR: selected == .hdrJPEG,
-                    includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
-                    session: session)
-                return nil
-            }
-        }
-        let source = try withHDRCameraAI(url, settings: settings, info: info) { key in
-            if final {
-                return try HDRImage.decode(url, info: info, intent: SONY2FUJI_INTENT_FINAL, session: session,
-                    camera: record.cameraDevelopmentSettings, cameraAIKey: key, rawDetail: settings.rawDetail)
-            }
-            return try hdrSources.preview(url, info: info, longEdge: previewEdge!, session: session,
-                camera: record.cameraDevelopmentSettings, lensDatabase: lensDatabaseURL, cameraAIKey: key,
-                rawDetail: settings.rawDetail)
-        }
-        let rendered: HDRImage
-        if record==HDRSettings() && longEdge==nil && effectiveSharpening == .off {
-            rendered=source
-        } else {
-            let hdrChannel = (interactive && output == nil) ? paramChannel : nil
-            if hdrChannel == nil { paramChannel.invalidate() }
-            rendered=try source.rendered(session:session,settings:record,
-                intent:final ? SONY2FUJI_INTENT_FINAL : SONY2FUJI_INTENT_PREVIEW,
-                longEdge:final ? longEdge : previewEdge,
-                outputSharpening: effectiveSharpening,
-                paramChannel: hdrChannel)
-        }
-        if let output, let selected {
-            switch selected {
-            case .hdrJPEG:
-                try rendered.exportJPEG(to: output, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
-            case .hdrHEIF:
-                try rendered.exportHEIF(to: output, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
-            default:
-                guard let native = selected.nativeFormat else { throw RenderError.failed(selected.hdrRequiredMessage) }
-                try rendered.exportSDR(to: output, format: native, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
-            }
-            return nil
-        }
-        let presentation=try HDRPresentation(rendered)
-        return RenderedImage(image:presentation.sdrImage,isFullResolution:final,clipping:nil,histogram:[],
-            shadows:nil,highlights:Double(presentation.statistics.aboveWhite)/Double(presentation.statistics.pixels),
-            baselineEV:0,metadataEV:0,asShotWhiteBalance:nil,supportsRawNoiseReduction:false,
-            supportsRawDetail:info.isCameraRAW && info.supportsRawDetail,
-            nativeWidth:rendered.outputNativeWidth,nativeHeight:rendered.outputNativeHeight,hdr:presentation)
     }
 }

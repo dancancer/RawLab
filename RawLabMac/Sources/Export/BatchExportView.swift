@@ -178,6 +178,17 @@ struct BatchExportView: View {
             }
             ExportSizePicker(longEdge: Binding(get: { model.job.longEdge }, set: model.setLongEdge))
                 .disabled(model.job.started || model.job.mode == .perTargetFrozen)
+            if model.job.format.supportsJpegQuality {
+                JpegQualityPicker(
+                    quality: Binding(
+                        get: { model.job.effectiveJpegQuality },
+                        set: model.setJpegQuality
+                    ),
+                    estimateState: model.job.format.supportsJpegSizeEstimation ? model.batchSizeEstimateState : nil,
+                    isBatch: true
+                )
+                .disabled(model.job.started || model.job.mode == .perTargetFrozen)
+            }
             OutputSharpeningPicker(outputSharpening: Binding(
                 get: { model.job.format == .renderedDNG ? .off : model.job.effectiveOutputSharpening },
                 set: model.setOutputSharpening

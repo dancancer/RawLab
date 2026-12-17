@@ -110,10 +110,55 @@ public static class ExportFormatExtensions
     public static bool SupportsExportColorSpace(this ExportFormat format) =>
         format is ExportFormat.Jpeg or ExportFormat.Png or ExportFormat.Tiff or ExportFormat.SdrJpeg;
 
+    public static bool SupportsJpegQuality(this ExportFormat format) =>
+        format is ExportFormat.Jpeg or ExportFormat.HdrJpeg or ExportFormat.SdrJpeg;
+
+    public static bool SupportsJpegSizeEstimation(this ExportFormat format) =>
+        format is ExportFormat.Jpeg or ExportFormat.HdrJpeg or ExportFormat.SdrJpeg;
+
+    public static bool UsesHdrJpegSizeEstimation(this ExportFormat format) => format == ExportFormat.HdrJpeg;
+
+    public static (bool IsHdr, ExportColorSpace ColorSpace) ResolveJpegSizeEstimateInput(
+        this ExportFormat format,
+        bool isHdrEditing,
+        ExportColorSpace selectedColorSpace) => (
+            IsHdr: format.UsesHdrJpegSizeEstimation(),
+            ColorSpace: !isHdrEditing && format.SupportsExportColorSpace() ? selectedColorSpace : ExportColorSpace.Srgb);
+
     public static IReadOnlyList<ExportFormat> Available(bool isHdr) => isHdr
         ? [ExportFormat.HdrJpeg, ExportFormat.SdrJpeg, ExportFormat.RenderedDng]
         : [ExportFormat.Jpeg, ExportFormat.Png, ExportFormat.Tiff, ExportFormat.RenderedDng];
 }
+
+public static class ExportJpegQuality
+{
+    public const int Default = 95;
+    public const int Min = 1;
+    public const int Max = 100;
+    public static readonly int[] Presets = [80, 90, 95, 100];
+
+    public static int Clamp(int value) => Math.Clamp(value, Min, Max);
+    public static bool IsValid(int value) => value is >= Min and <= Max;
+
+    public static string FormatByteCount(ulong bytes)
+    {
+        if (bytes >= 1024UL * 1024UL)
+            return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.0} MB", bytes / (1024.0 * 1024.0));
+        var kb = Math.Max(1, (int)Math.Round(bytes / 1024.0, MidpointRounding.AwayFromZero));
+        return $"{kb} KB";
+    }
+
+    public static string FormatApproximateBytes(ulong bytes) => Loc.Format("约 ~{0}", FormatByteCount(bytes));
+    public static string FormatApproximateBatchBytes(ulong bytes) => Loc.Format("预估总计 ~{0}", FormatByteCount(bytes));
+}
+
+public sealed record JpegSizeEstimate(
+    int OutputWidth,
+    int OutputHeight,
+    ulong EstimatedBytes,
+    ulong MinBytes,
+    ulong MaxBytes,
+    bool UsedImageSample);
 
 public static class TiffCompressionExtensions
 {

@@ -359,6 +359,7 @@ final class EditorCoordinator {
     final class ExportState {
         static let includeLocationPreferenceKey = "rawlab.export.includeLocation"
         static let includeSerialNumbersPreferenceKey = "rawlab.export.includeSerialNumbers"
+        static let jpegQualityPreferenceKey = "rawlab.export.jpegQuality"
 
         private let defaults: UserDefaults
         var showingBatchSelection = false
@@ -374,6 +375,20 @@ final class EditorCoordinator {
         var exportOutputSharpening: OutputSharpening = .off
         var exportTiffCompression: TiffCompression = .deflate
         var exportColorSpace: ExportColorSpace = .sRGB
+        var exportJpegQuality: Int {
+            didSet {
+                let clamped = ExportJPEGQuality.clamped(exportJpegQuality)
+                if clamped != exportJpegQuality {
+                    exportJpegQuality = clamped
+                    return
+                }
+                defaults.set(clamped, forKey: Self.jpegQualityPreferenceKey)
+            }
+        }
+        var exportSizeEstimateState: JpegSizeEstimateState = .idle
+        @ObservationIgnored var exportSizeEstimateGeneration = UUID()
+        @ObservationIgnored var exportSizeEstimateTask: DispatchWorkItem?
+        @ObservationIgnored var exportSizeEstimateCache: [String: JpegSizeEstimate] = [:]
         var exportIncludeLocation: Bool {
             didSet { defaults.set(exportIncludeLocation, forKey: Self.includeLocationPreferenceKey) }
         }
@@ -385,6 +400,8 @@ final class EditorCoordinator {
 
         init(defaults: UserDefaults = .standard) {
             self.defaults = defaults
+            let storedQuality = defaults.object(forKey: Self.jpegQualityPreferenceKey) as? Int
+            self.exportJpegQuality = ExportJPEGQuality.normalized(storedQuality)
             self.exportIncludeLocation = defaults.bool(forKey: Self.includeLocationPreferenceKey)
             self.exportIncludeSerialNumbers = defaults.bool(forKey: Self.includeSerialNumbersPreferenceKey)
         }
@@ -506,13 +523,6 @@ final class EditorCoordinator {
     var focusPointGeneration: UInt64 {
         get { toolState.focusPointGeneration }
         set { toolState.focusPointGeneration = newValue }
-    }
-
-    func clearFocusPointCache() {
-        focusPointGeneration &+= 1
-        focusPointInfo = nil
-        focusPointSourceRevision = nil
-        focusPointLoading = false
     }
     var selectedGroup: EditorAdjustmentGroup {
         get { toolState.selectedGroup }
@@ -1025,34 +1035,6 @@ final class EditorCoordinator {
         set { exportState.showingAbout = newValue }
     }
     var showingAnalogDarkroomTab = false
-    var exportLongEdge: Int? {
-        get { exportState.exportLongEdge }
-        set { exportState.exportLongEdge = newValue }
-    }
-    var exportOutputSharpening: OutputSharpening {
-        get { exportState.exportOutputSharpening }
-        set { exportState.exportOutputSharpening = newValue }
-    }
-    var exportTiffCompression: TiffCompression {
-        get { exportState.exportTiffCompression }
-        set { exportState.exportTiffCompression = newValue }
-    }
-    var exportColorSpace: ExportColorSpace {
-        get { exportState.exportColorSpace }
-        set { exportState.exportColorSpace = newValue }
-    }
-    var exportIncludeLocation: Bool {
-        get { exportState.exportIncludeLocation }
-        set { exportState.exportIncludeLocation = newValue }
-    }
-    var exportIncludeSerialNumbers: Bool {
-        get { exportState.exportIncludeSerialNumbers }
-        set { exportState.exportIncludeSerialNumbers = newValue }
-    }
-    var singleExportFormat: BatchOutputFormat {
-        get { exportState.singleExportFormat }
-        set { exportState.singleExportFormat = newValue }
-    }
     var fileExportRequest: FileExportRequest? {
         get { exportState.fileExportRequest }
         set { exportState.fileExportRequest = newValue }
@@ -1076,6 +1058,7 @@ final class EditorCoordinator {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.clearFocusPointCache()
+                self?.clearExportSizeEstimate()
             }
         }
 #endif

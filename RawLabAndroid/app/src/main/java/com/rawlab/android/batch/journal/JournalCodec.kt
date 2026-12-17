@@ -9,6 +9,7 @@ import com.rawlab.android.batch.BatchSettingsMode
 import com.rawlab.android.batch.BatchFrozenSettings
 import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.ExportJpegQuality
 import com.rawlab.android.format.ExportSize
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.PhotoInputKind
@@ -48,6 +49,9 @@ internal object JournalCodec {
         if (job.effectiveExportColorSpace != ExportColorSpace.SRGB) {
             setProperty("output.colorSpace", job.effectiveExportColorSpace.wireValue)
         }
+        if (job.outputFormat.supportsJpegQuality || job.effectiveJpegQuality != ExportJpegQuality.DEFAULT) {
+            setProperty("output.jpegQuality", job.effectiveJpegQuality.toString())
+        }
         if (job.effectiveIncludeLocation) {
             setProperty("output.includeLocation", "true")
         }
@@ -80,6 +84,9 @@ internal object JournalCodec {
                 }
                 if (frozen.effectiveExportColorSpace != ExportColorSpace.SRGB) {
                     setProperty(prefix + "frozen.colorSpace", frozen.effectiveExportColorSpace.wireValue)
+                }
+                if (frozen.outputFormat.supportsJpegQuality || frozen.effectiveJpegQuality != ExportJpegQuality.DEFAULT) {
+                    setProperty(prefix + "frozen.jpegQuality", frozen.effectiveJpegQuality.toString())
                 }
                 if (frozen.effectiveIncludeLocation) {
                     setProperty(prefix + "frozen.includeLocation", "true")
@@ -135,6 +142,7 @@ internal object JournalCodec {
             outputSharpening = OutputSharpening.fromWireValue(properties.getProperty("output.sharpening")),
             tiffCompression = TiffCompression.fromWireValue(properties.getProperty("output.tiffCompression")),
             exportColorSpace = ExportColorSpace.fromWireValue(properties.getProperty("output.colorSpace")),
+            jpegQuality = decodeJpegQuality(properties.getProperty("output.jpegQuality"), "output.jpegQuality"),
             includeLocation = properties.getProperty("output.includeLocation", "false").toBoolean(),
             includeSerialNumbers = properties.getProperty("output.includeSerialNumbers", "false").toBoolean())
         if (mode == BatchSettingsMode.PER_TARGET_FROZEN && base.rows.size != count) throw IOException("Duplicate frozen target")
@@ -152,8 +160,16 @@ internal object JournalCodec {
             outputSharpening = OutputSharpening.fromWireValue(properties.getProperty(prefix + "outputSharpening")),
             tiffCompression = TiffCompression.fromWireValue(properties.getProperty(prefix + "tiffCompression")),
             exportColorSpace = ExportColorSpace.fromWireValue(properties.getProperty(prefix + "colorSpace")),
+            jpegQuality = decodeJpegQuality(properties.getProperty(prefix + "jpegQuality"), prefix + "jpegQuality"),
             includeLocation = properties.getProperty(prefix + "includeLocation", "false").toBoolean(),
             includeSerialNumbers = properties.getProperty(prefix + "includeSerialNumbers", "false").toBoolean()).also { it.validate() }
+    }
+
+    private fun decodeJpegQuality(raw: String?, fieldName: String): Int {
+        if (raw.isNullOrBlank()) return ExportJpegQuality.DEFAULT
+        val parsed = raw.toIntOrNull() ?: throw IOException("Invalid $fieldName: $raw")
+        if (parsed !in ExportJpegQuality.RANGE) throw IOException("Invalid $fieldName: $raw")
+        return parsed
     }
 
     private fun String?.toInputKind(): PhotoInputKind = runCatching {

@@ -5,6 +5,7 @@ import com.rawlab.android.adjustments.AdjustmentFailure
 import com.rawlab.android.adjustments.AdjustmentTransferException
 import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.ExportJpegQuality
 import com.rawlab.android.format.ExportSize
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.TiffCompression
@@ -64,6 +65,7 @@ data class CollectionExportReview(val selectionIDs: List<String>, val rows: List
     val outputSharpening: OutputSharpening = OutputSharpening.OFF,
     val tiffCompression: TiffCompression = TiffCompression.DEFLATE,
     val exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+    val jpegQuality: Int = ExportJpegQuality.DEFAULT,
     val includeLocation: Boolean = false,
     val includeSerialNumbers: Boolean = false) {
     data class Row(val target: BatchTarget, val record: PhotoEditState? = null,
@@ -103,11 +105,21 @@ class BatchSelectionExport(private val directory: File,
         destination: String?, outputSharpening: OutputSharpening,
         tiffCompression: TiffCompression, exportColorSpace: ExportColorSpace,
         includeLocation: Boolean, includeSerialNumbers: Boolean,
+        validateActive: (String) -> Unit): CollectionExportReview =
+        prepare(selection, skipping, format, longEdge, destination, outputSharpening,
+            tiffCompression, exportColorSpace, ExportJpegQuality.DEFAULT, includeLocation, includeSerialNumbers, validateActive)
+
+    fun prepare(selection: BatchSelectionState, skipping: Set<String>, format: ExportFormat, longEdge: Int?,
+        destination: String?, outputSharpening: OutputSharpening,
+        tiffCompression: TiffCompression, exportColorSpace: ExportColorSpace,
+        jpegQuality: Int,
+        includeLocation: Boolean, includeSerialNumbers: Boolean,
         validateActive: (String) -> Unit): CollectionExportReview {
         require(ExportSize.isValid(longEdge)) { "Invalid output size" }
         val effectiveSharpening = if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
         val effectiveCompression = if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
         val effectiveColorSpace = if (format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
+        val effectiveJpegQuality = if (format.supportsJpegQuality) ExportJpegQuality.clamped(jpegQuality) else ExportJpegQuality.DEFAULT
         val effectiveIncludeLocation = format != ExportFormat.DNG && includeLocation
         val effectiveIncludeSerialNumbers = format != ExportFormat.DNG && includeSerialNumbers
         val rows = selection.selectedPhotos.filterNot { it.id in skipping }.map { photo ->
@@ -136,7 +148,7 @@ class BatchSelectionExport(private val directory: File,
         }
         return CollectionExportReview(selection.selectedPhotos.map { it.id }, rows, format, longEdge, destination,
             effectiveSharpening, effectiveCompression, effectiveColorSpace,
-            effectiveIncludeLocation, effectiveIncludeSerialNumbers)
+            effectiveJpegQuality, effectiveIncludeLocation, effectiveIncludeSerialNumbers)
     }
 
     fun freeze(selection: BatchSelectionState, review: CollectionExportReview, validateActive: (String) -> Unit): BatchJob {
@@ -192,6 +204,7 @@ class BatchSelectionExport(private val directory: File,
                 val effectiveSharpening = if (review.format == ExportFormat.DNG) OutputSharpening.OFF else review.outputSharpening
                 val effectiveCompression = if (review.format == ExportFormat.TIFF) review.tiffCompression else TiffCompression.DEFLATE
                 val effectiveColorSpace = if (review.format.supportsExportColorSpace) review.exportColorSpace else ExportColorSpace.SRGB
+                val effectiveJpegQuality = if (review.format.supportsJpegQuality) ExportJpegQuality.clamped(review.jpegQuality) else ExportJpegQuality.DEFAULT
                 val effectiveIncludeLocation = review.format != ExportFormat.DNG && review.includeLocation
                 val effectiveIncludeSerialNumbers = review.format != ExportFormat.DNG && review.includeSerialNumbers
                 val frozen = BatchFrozenSettings(ordinal = index, settings = row.settings!!,
@@ -200,6 +213,7 @@ class BatchSelectionExport(private val directory: File,
                     outputSharpening = effectiveSharpening,
                     tiffCompression = effectiveCompression,
                     exportColorSpace = effectiveColorSpace,
+                    jpegQuality = effectiveJpegQuality,
                     includeLocation = effectiveIncludeLocation,
                     includeSerialNumbers = effectiveIncludeSerialNumbers)
                 row.target.copy(sourceFile = input, frozen = frozen)
@@ -211,6 +225,7 @@ class BatchSelectionExport(private val directory: File,
             val effectiveSharpening = if (review.format == ExportFormat.DNG) OutputSharpening.OFF else review.outputSharpening
             val effectiveCompression = if (review.format == ExportFormat.TIFF) review.tiffCompression else TiffCompression.DEFLATE
             val effectiveColorSpace = if (review.format.supportsExportColorSpace) review.exportColorSpace else ExportColorSpace.SRGB
+            val effectiveJpegQuality = if (review.format.supportsJpegQuality) ExportJpegQuality.clamped(review.jpegQuality) else ExportJpegQuality.DEFAULT
             val effectiveIncludeLocation = review.format != ExportFormat.DNG && review.includeLocation
             val effectiveIncludeSerialNumbers = review.format != ExportFormat.DNG && review.includeSerialNumbers
             val job = BatchJob(source, targets, id = id, outputFormat = review.format, outputLongEdge = review.longEdge,
@@ -218,6 +233,7 @@ class BatchSelectionExport(private val directory: File,
                 outputSharpening = effectiveSharpening,
                 tiffCompression = effectiveCompression,
                 exportColorSpace = effectiveColorSpace,
+                jpegQuality = effectiveJpegQuality,
                 includeLocation = effectiveIncludeLocation,
                 includeSerialNumbers = effectiveIncludeSerialNumbers)
             job.validate(); journal.save(job)

@@ -1099,6 +1099,36 @@
       ]
     },
     {
+      "name": "sony2fuji_jpeg_size_estimate_config_v1",
+      "size": 36,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "native_width", "offset": 8, "size": 4},
+        {"name": "native_height", "offset": 12, "size": 4},
+        {"name": "long_edge", "offset": 16, "size": 4},
+        {"name": "jpeg_quality", "offset": 20, "size": 4},
+        {"name": "color_space", "offset": 24, "size": 4},
+        {"name": "codec", "offset": 28, "size": 4},
+        {"name": "reserved", "offset": 32, "size": 4}
+      ]
+    },
+    {
+      "name": "sony2fuji_jpeg_size_estimate_result_v1",
+      "size": 48,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "output_width", "offset": 8, "size": 4},
+        {"name": "output_height", "offset": 12, "size": 4},
+        {"name": "used_image_sample", "offset": 16, "size": 4},
+        {"name": "reserved", "offset": 20, "size": 4},
+        {"name": "estimated_bytes", "offset": 24, "size": 8},
+        {"name": "min_bytes", "offset": 32, "size": 8},
+        {"name": "max_bytes", "offset": 40, "size": 8}
+      ]
+    },
+    {
       "name": "sony2fuji_hdr_diagnostic_v1",
       "size": 16,
       "fields": [
@@ -3228,6 +3258,12 @@
       "symbol": "sony2fuji_scopes_project_rgb"
     },
     {
+      "name": "sony2fuji_estimate_jpeg_file_size",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_buffer*", "const sony2fuji_jpeg_size_estimate_config_v1*", "sony2fuji_jpeg_size_estimate_result_v1*"],
+      "symbol": "sony2fuji_estimate_jpeg_file_size"
+    },
+    {
       "name": "sony2fuji_hdr_probe",
       "return_type": "sony2fuji_status",
       "params": ["const char*", "sony2fuji_hdr_source_info_v1*", "sony2fuji_hdr_diagnostic_v1*"],
@@ -4175,6 +4211,24 @@
       "values": [
         {"name": "SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_IS_OUTPUT", "value": 0},
         {"name": "SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_IS_INPUT", "value": 1}
+      ]
+    },
+    {
+      "enum": "sony2fuji_export_color_space",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_EXPORT_COLOR_SRGB", "value": 0},
+        {"name": "SONY2FUJI_EXPORT_COLOR_DISPLAY_P3", "value": 1},
+        {"name": "SONY2FUJI_EXPORT_COLOR_ADOBE_RGB", "value": 2},
+        {"name": "SONY2FUJI_EXPORT_COLOR_PROPHOTO_RGB", "value": 3}
+      ]
+    },
+    {
+      "enum": "sony2fuji_jpeg_estimate_codec",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_ESTIMATE_SDR_JPEG", "value": 0},
+        {"name": "SONY2FUJI_ESTIMATE_HDR_JPEG", "value": 1}
       ]
     },
     {

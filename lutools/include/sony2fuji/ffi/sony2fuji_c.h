@@ -3202,6 +3202,53 @@ sony2fuji_status sony2fuji_scopes_project_rgb(
     sony2fuji_scope_probe_result_v1* out_probe
 );
 
+/* ── Export JPEG File-Size Estimation (Read-Only) ───────────────────────── */
+
+typedef enum sony2fuji_export_color_space {
+    SONY2FUJI_EXPORT_COLOR_SRGB = 0,
+    SONY2FUJI_EXPORT_COLOR_DISPLAY_P3 = 1,
+    SONY2FUJI_EXPORT_COLOR_ADOBE_RGB = 2,
+    SONY2FUJI_EXPORT_COLOR_PROPHOTO_RGB = 3
+} sony2fuji_export_color_space;
+
+typedef enum sony2fuji_jpeg_estimate_codec {
+    SONY2FUJI_ESTIMATE_SDR_JPEG = 0,
+    SONY2FUJI_ESTIMATE_HDR_JPEG = 1
+} sony2fuji_jpeg_estimate_codec;
+
+#define SONY2FUJI_JPEG_SIZE_ESTIMATE_CONFIG_V1_VERSION 1u
+#define SONY2FUJI_JPEG_SIZE_ESTIMATE_RESULT_V1_VERSION 1u
+
+typedef struct sony2fuji_jpeg_size_estimate_config_v1 {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t native_width;   // post-orientation, post-geometry width (> 0)
+    uint32_t native_height;  // post-orientation, post-geometry height (> 0)
+    uint32_t long_edge;      // 0 = native size; 1..65500 = LimitLongEdge (no upscale)
+    uint32_t jpeg_quality;   // 1..100 (0 or >100 -> INVALID_ARGUMENT)
+    uint32_t color_space;    // sony2fuji_export_color_space (0..3)
+    uint32_t codec;          // sony2fuji_jpeg_estimate_codec (0..1)
+    uint32_t reserved;
+} sony2fuji_jpeg_size_estimate_config_v1;
+
+typedef struct sony2fuji_jpeg_size_estimate_result_v1 {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t output_width;
+    uint32_t output_height;
+    uint32_t used_image_sample; // 1 if calibrated from preview_buffer, 0 if dimension/quality fallback
+    uint32_t reserved;
+    uint64_t estimated_bytes;
+    uint64_t min_bytes;
+    uint64_t max_bytes;
+} sony2fuji_jpeg_size_estimate_result_v1;
+
+sony2fuji_status sony2fuji_estimate_jpeg_file_size(
+    const sony2fuji_buffer* preview_buffer, // optional (NULL allowed; supports RGB8/RGBA8/BGRA8)
+    const sony2fuji_jpeg_size_estimate_config_v1* config,
+    sony2fuji_jpeg_size_estimate_result_v1* out_result
+);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

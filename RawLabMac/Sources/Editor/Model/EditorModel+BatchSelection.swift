@@ -138,11 +138,25 @@ extension EditorModel {
         pendingAdjustmentHistory = nil; adjustmentSheetInCollection = true; adjustmentSheet = .synchronize
     }
 
+    func collectionEstimateInputs(skipping: Set<String>) -> [(url: URL, settings: Adjustments?)] {
+        batchSelection.targets().compactMap { id -> (url: URL, settings: Adjustments?)? in
+            guard !skipping.contains(id), let photo = batchSelectionPhotos[id] else { return nil }
+            let resolvedSettings: Adjustments?
+            if file == photo.url {
+                resolvedSettings = settings
+            } else {
+                resolvedSettings = try? editStore?.readState(for: photo.url).state?.settings
+            }
+            return (url: photo.url, settings: resolvedSettings)
+        }
+    }
+
     private func collectionExportPreparation(skipping: Set<String>, format: ExportFormat, longEdge: Int?,
                                              directory: URL, adaptiveJPEG: Bool = false,
                                              outputSharpening: OutputSharpening = .off,
                                              tiffCompression: TiffCompression = .deflate,
                                              exportColorSpace: ExportColorSpace = .sRGB,
+                                             jpegQuality: Int = ExportJPEGQuality.defaultQuality,
                                              includeLocation: Bool = false,
                                              includeSerialNumbers: Bool = false) throws -> MacCollectionExportPreparation {
         _ = editStore?.flushPendingCommits()
@@ -153,6 +167,7 @@ extension EditorModel {
             activeRevision: editRevision, activeAIBusy: aiState.isRunning, store: editStore!, films: films,
             skipped: skipping, format: format, longEdge: longEdge, outputSharpening: outputSharpening,
             tiffCompression: tiffCompression, exportColorSpace: exportColorSpace,
+            jpegQuality: jpegQuality,
             includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
             directory: directory, adaptiveJPEG: adaptiveJPEG,
             probeHDRSource: probeHDRSource, editGeneration: session.editGeneration(for:))
@@ -163,11 +178,13 @@ extension EditorModel {
                                  outputSharpening: OutputSharpening = .off,
                                  tiffCompression: TiffCompression = .deflate,
                                  exportColorSpace: ExportColorSpace = .sRGB,
+                                 jpegQuality: Int = ExportJPEGQuality.defaultQuality,
                                  includeLocation: Bool = false,
                                  includeSerialNumbers: Bool = false) throws -> MacCollectionExportReview {
         try collectionExportPreparation(skipping: skipping, format: format, longEdge: longEdge, directory: directory,
                                         adaptiveJPEG: adaptiveJPEG, outputSharpening: outputSharpening,
                                         tiffCompression: tiffCompression, exportColorSpace: exportColorSpace,
+                                        jpegQuality: jpegQuality,
                                         includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers).prepare()
     }
 
@@ -180,6 +197,7 @@ extension EditorModel {
                                outputSharpening: OutputSharpening = .off,
                                tiffCompression: TiffCompression = .deflate,
                                exportColorSpace: ExportColorSpace = .sRGB,
+                               jpegQuality: Int = ExportJPEGQuality.defaultQuality,
                                includeLocation: Bool = false,
                                includeSerialNumbers: Bool = false,
                                observeFreezeStage: ((String, Bool) -> Void)? = nil,
@@ -191,6 +209,7 @@ extension EditorModel {
             let input = try collectionExportPreparation(skipping: skipping, format: format, longEdge: longEdge, directory: directory,
                                                        adaptiveJPEG: adaptiveJPEG, outputSharpening: outputSharpening,
                                                        tiffCompression: tiffCompression, exportColorSpace: exportColorSpace,
+                                                       jpegQuality: jpegQuality,
                                                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
             let generation = collectionExportGeneration, source = sourceRevision, revision = editRevision
             let prepare = prepareCollectionExportOperation

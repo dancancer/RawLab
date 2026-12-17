@@ -157,6 +157,7 @@ internal class BatchOutputPublisher(
                     processor.exportProRAW(target.sourceFile, hdrInfo, settings, temporary,
                         format == com.rawlab.android.format.ExportFormat.HDR_JPEG, edge, generation, storage.hdrLookDirectory,
                         outputSharpening = outputSharpening,
+                        jpegQuality = job.jpegQualityFor(target),
                         includeLocation = job.includeLocationFor(target),
                         includeSerialNumbers = job.includeSerialNumbersFor(target))
                     return temporary
@@ -176,13 +177,16 @@ internal class BatchOutputPublisher(
                     val metadata = target.sourceFile.takeUnless { hdrInfo.isCameraRaw && !hdrInfo.isProRAW }
                     val includeLocation = job.includeLocationFor(target)
                     val includeSerialNumbers = job.includeSerialNumbersFor(target)
+                    val jpegQuality = job.jpegQualityFor(target)
                     if (format == com.rawlab.android.format.ExportFormat.HDR_JPEG)
                         NativeHDRBridge.exportJpeg(rendered, metadata, temporary,
                             session = processor.sessionHandle(), cancellationGeneration = generation,
-                            includeLocation = includeLocation, includeSerialNumbers = includeSerialNumbers)
+                            includeLocation = includeLocation, includeSerialNumbers = includeSerialNumbers,
+                            jpegQuality = jpegQuality)
                     else NativeHDRBridge.exportSdr(rendered, metadata, temporary, format.nativeValue,
                         session = processor.sessionHandle(), cancellationGeneration = generation,
-                        includeLocation = includeLocation, includeSerialNumbers = includeSerialNumbers)
+                        includeLocation = includeLocation, includeSerialNumbers = includeSerialNumbers,
+                        jpegQuality = jpegQuality)
                 } finally { rendered.close() }
                 return temporary
             }
@@ -195,6 +199,7 @@ internal class BatchOutputPublisher(
             val backend = processor.export(target.sourceFile, job.lookFor(target), settings,
                 temporary, format, job.longEdgeFor(target), target.inputKind, cancellationGeneration,
                 outputSharpening, tiffCompression, exportColorSpace,
+                job.jpegQualityFor(target),
                 job.includeLocationFor(target), job.includeSerialNumbersFor(target))
             android.util.Log.i("RawLabBatch", "job=${job.id} exportBackend=$backend")
             return temporary

@@ -372,11 +372,12 @@ internal static class HDRNative
         (includeLocation ? MetadataIncludeLocation : 0u) |
         (includeSerialNumbers ? MetadataIncludeSerialNumbers : 0u);
 
-    internal static void ExportHDR(HDRPairOwner source, string? metadataSourcePath, string destination, byte[] sha256, uint quality = 95,
+    internal static void ExportHDR(HDRPairOwner source, string? metadataSourcePath, string destination, byte[] sha256, uint quality = ExportJpegQuality.Default,
         bool includeLocation = false, bool includeSerialNumbers = false)
     {
+        var clampedQuality = (uint)ExportJpegQuality.Clamp(checked((int)Math.Clamp(quality, 1u, 100u)));
         var config = new Native.HDRExportConfig {
-            Version = 1, StructSize = (uint)Marshal.SizeOf<Native.HDRExportConfig>(), JpegQuality = quality,
+            Version = 1, StructSize = (uint)Marshal.SizeOf<Native.HDRExportConfig>(), JpegQuality = clampedQuality,
             BaseColor = 1, MetadataPolicy = MetadataIsoXmp | PrivacyMetadataPolicy(includeLocation, includeSerialNumbers),
             MetadataSourcePath = metadataSourcePath, SourceSha256 = sha256.ToArray()
         };
@@ -387,8 +388,9 @@ internal static class HDRNative
     }
 
     internal static void ExportSDR(HDRPairOwner source, ExportFormat format, string? metadataSourcePath, string destination,
-        byte[] sha256, uint quality = 95, bool includeLocation = false, bool includeSerialNumbers = false)
+        byte[] sha256, uint quality = ExportJpegQuality.Default, bool includeLocation = false, bool includeSerialNumbers = false)
     {
+        var clampedQuality = (uint)ExportJpegQuality.Clamp(checked((int)Math.Clamp(quality, 1u, 100u)));
         var output = format switch {
             ExportFormat.Jpeg or ExportFormat.SdrJpeg => OutputJpeg,
             ExportFormat.Png => OutputPng,
@@ -399,7 +401,7 @@ internal static class HDRNative
         var config = new Native.HDRSdrExportConfigV2 {
             Base = new Native.HDRSdrExportConfig {
                 Version = 1, StructSize = (uint)Marshal.SizeOf<Native.HDRSdrExportConfigV2>(), OutputFormat = output,
-                Quality = quality, MetadataSourcePath = metadataSourcePath, SourceSha256 = sha256.ToArray()
+                Quality = clampedQuality, MetadataSourcePath = metadataSourcePath, SourceSha256 = sha256.ToArray()
             },
             MetadataPolicy = PrivacyMetadataPolicy(includeLocation, includeSerialNumbers)
         };
@@ -410,17 +412,18 @@ internal static class HDRNative
     }
 
     internal static Native.HDRStreamResult ExportProRAW(Native.Session session, string sourcePath, HDRSettings settings,
-        string destination, byte[] sha256, bool keepHdr, uint longEdge = 0, uint quality = 95, string? temporaryRoot = null,
+        string destination, byte[] sha256, bool keepHdr, uint longEdge = 0, uint quality = ExportJpegQuality.Default, string? temporaryRoot = null,
         OutputSharpening outputSharpening = OutputSharpening.Off,
         ParamsBinaryTlv.SessionCommitTracker? commitTracker = null,
         bool includeLocation = false, bool includeSerialNumbers = false)
     {
         if (longEdge > 65535) throw new ArgumentOutOfRangeException(nameof(longEdge));
         if (sha256.Length != 32) throw new ArgumentException("A frozen SHA-256 digest is required.", nameof(sha256));
+        var clampedQuality = (uint)ExportJpegQuality.Clamp(checked((int)Math.Clamp(quality, 1u, 100u)));
         var execOptions = RenderOptions(HDRIntent.Final, longEdge);
         var editStateJson = settings.ToCanonicalEditStateJson(outputSharpening: outputSharpening);
         var config = new Native.HDRExportConfig {
-            Version = 1, StructSize = (uint)Marshal.SizeOf<Native.HDRExportConfig>(), JpegQuality = quality,
+            Version = 1, StructSize = (uint)Marshal.SizeOf<Native.HDRExportConfig>(), JpegQuality = clampedQuality,
             BaseColor = ColorSrgb, MetadataPolicy = MetadataIsoXmp | PrivacyMetadataPolicy(includeLocation, includeSerialNumbers),
             MetadataSourcePath = sourcePath, SourceSha256 = sha256.ToArray()
         };

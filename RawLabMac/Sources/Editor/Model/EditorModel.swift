@@ -744,6 +744,7 @@ final class EditorModel {
             clearReferenceView(evictCache: true)
             clearFocusPointCache()
             clearScopesCache()
+            clearExportSizeEstimate()
             documentState.dngEmbeddedProfiles = []
             documentState.importedInputProfiles = []
             documentState.inputProfileError = nil
@@ -760,6 +761,7 @@ final class EditorModel {
                 clearReferenceView(evictCache: true)
                 clearFocusPointCache()
                 clearScopesCache()
+                clearExportSizeEstimate()
                 documentState.editSnapshots = []
                 documentState.quarantinedEditSnapshots = []
                 documentState.snapshotLoadError = nil

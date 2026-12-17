@@ -18,6 +18,6 @@ class ExportRobot(private val compose: ComposeTestRule) {
 
     fun openExportSheet(exportLabel: String) {
         compose.onNodeWithContentDescription(exportLabel).assertIsEnabled().performClick()
-        compose.onNodeWithTag("export-format-JPEG").assertIsDisplayed()
+        compose.onNodeWithTag("export-format").assertIsDisplayed()
     }
 }

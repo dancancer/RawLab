@@ -840,7 +840,7 @@ public sealed class Adjustments
             SizeMode=limitedFinal ? 4 : 3,LongEdge=limitedFinal ? (uint)longEdge!.Value : 0,
             OutputTarget=output == null ? 1 : 0,OutputPath=output,
             OutputFormat=output == null ? 3 : ExportFormatExtensions.FromPath(output).NativeValue(),
-            JpegQuality=95, Intent=output != null || edge == 0 ? 1 : 0, PreviewLongEdge=(uint)edge
+            JpegQuality=(uint)ExportJpegQuality.Default, Intent=output != null || edge == 0 ? 1 : 0, PreviewLongEdge=(uint)edge
         };
     }
 }

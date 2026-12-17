@@ -173,6 +173,7 @@ internal sealed class CollectionExportDialog : Window
     private OutputSharpening outputSharpening=OutputSharpening.Off;
     private TiffCompression tiffCompression=TiffCompression.Deflate;
     private ExportColorSpace exportColorSpace=ExportColorSpace.Srgb;
+    private int jpegQuality = ExportJpegQuality.Default;
     private bool includeLocation,includeSerialNumbers;
     private readonly ComboBox formats=new(){MinWidth=150};
     private readonly ComboBox sharpening=new(){MinWidth=130};
@@ -180,6 +181,14 @@ internal sealed class CollectionExportDialog : Window
     private readonly ComboBox colorSpaceBox=new(){MinWidth=170};
     private readonly TextBlock tiffCompressionLabel=AdjustmentDialogLayout.Text(Loc.Text("TIFF 压缩"));
     private readonly TextBlock colorSpaceLabel=AdjustmentDialogLayout.Text(Loc.Text("色彩空间"));
+    private readonly Slider jpegQualitySlider = new() { Minimum = ExportJpegQuality.Min, Maximum = ExportJpegQuality.Max, Value = ExportJpegQuality.Default, Width = 140, TickFrequency = 1, IsSnapToTickEnabled = true, IsMoveToPointEnabled = true };
+    private readonly TextBlock jpegQualityLabel = AdjustmentDialogLayout.Text(Loc.Text("JPEG 质量"));
+    private readonly TextBlock jpegQualityValueText = AdjustmentDialogLayout.Text(ExportJpegQuality.Default.ToString());
+    private readonly List<(int Quality, Button Button)> jpegPresetButtons = [];
+    private readonly StackPanel jpegQualityPanel = new() { Margin = new Thickness(0, 0, 0, 8) };
+    private readonly DockPanel jpegSizeEstimateRow = new() { Margin = new Thickness(0, 4, 0, 0) };
+    private readonly TextBlock jpegSizeEstimateValue = AdjustmentDialogLayout.Text("—");
+    private CancellationTokenSource? estimateCts;
     private readonly TextBox edge=new(){MinWidth=100};
     private readonly CheckBox includeLocationCheck=new(){Content=Loc.Text("包含位置信息 (GPS)"),IsChecked=false,Padding=new Thickness(6,0,0,0),Margin=new Thickness(0,6,18,0)};
     private readonly CheckBox includeSerialNumbersCheck=new(){Content=Loc.Text("包含相机与镜头序列号"),IsChecked=false,Padding=new Thickness(6,0,0,0),Margin=new Thickness(0,6,0,0)};
@@ -250,6 +259,38 @@ internal sealed class CollectionExportDialog : Window
         output.Children.Add(tiffCompressionGroup);
         output.Children.Add(colorSpaceGroup);
         output.Children.Add(OptionGroup(new TextBlock { Text = Loc.Text("导出长边像素（留空为原尺寸）") }, edge));
+        var jpegHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        System.Windows.Documents.Typography.SetNumeralAlignment(jpegQualityValueText, FontNumeralAlignment.Tabular);
+        jpegQualityValueText.FontWeight = FontWeights.SemiBold;
+        DockPanel.SetDock(jpegQualityValueText, Dock.Right);
+        jpegHeader.Children.Add(jpegQualityValueText);
+        jpegHeader.Children.Add(jpegQualityLabel);
+        jpegQualityPanel.Children.Add(jpegHeader);
+        var jpegControls = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetAutomationId(jpegQualitySlider, "collection.jpeg-quality.slider");
+        jpegQualitySlider.VerticalAlignment = VerticalAlignment.Center;
+        jpegQualitySlider.Margin = new Thickness(0, 0, 10, 0);
+        jpegQualitySlider.ValueChanged += (_, args) => SetCollectionJpegQuality((int)Math.Round(args.NewValue));
+        jpegControls.Children.Add(jpegQualitySlider);
+        foreach (var preset in ExportJpegQuality.Presets)
+        {
+            var btn = new Button { Content = preset.ToString(), MinWidth = 42, Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 0, 6, 0) };
+            System.Windows.Documents.Typography.SetNumeralAlignment(btn, FontNumeralAlignment.Tabular);
+            btn.Click += (_, _) => SetCollectionJpegQuality(preset);
+            jpegPresetButtons.Add((preset, btn));
+            jpegControls.Children.Add(btn);
+        }
+        jpegQualityPanel.Children.Add(jpegControls);
+        System.Windows.Documents.Typography.SetNumeralAlignment(jpegSizeEstimateValue, FontNumeralAlignment.Tabular);
+        jpegSizeEstimateValue.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        AutomationProperties.SetAutomationId(jpegSizeEstimateValue, "collection.jpeg-size-estimate");
+        DockPanel.SetDock(jpegSizeEstimateValue, Dock.Right);
+        jpegSizeEstimateRow.Children.Add(jpegSizeEstimateValue);
+        var estLabel = AdjustmentDialogLayout.Text(Loc.Text("估算文件大小"));
+        estLabel.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        jpegSizeEstimateRow.Children.Add(estLabel);
+        jpegQualityPanel.Children.Add(jpegSizeEstimateRow);
+        header.Children.Add(jpegQualityPanel);
         var privacyChecks=new WrapPanel();
         AutomationProperties.SetAutomationId(includeLocationCheck,"collection.include-location");
         AutomationProperties.SetAutomationId(includeSerialNumbersCheck,"collection.include-serial-numbers");
@@ -280,9 +321,105 @@ internal sealed class CollectionExportDialog : Window
         var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};footer.Children.Add(actions);
         actions.Children.Add(AdjustmentDialogLayout.Button("取消","collection.export-cancel",Close));
         confirm=AdjustmentDialogLayout.Button("开始导出 {0} 张","collection.export-confirm",async()=>await Confirm());confirm.SetResourceReference(StyleProperty,"AccentButton");actions.Children.Add(confirm);
-        Closed+=(_,_)=>{closed=true;CancelCheck();};
-        Deactivated+=(_,_)=>CancelCheck();
+        Closed+=(_,_)=>{closed=true;CancelEstimate();CancelCheck();};
+        Deactivated+=(_,_)=>{CancelEstimate();CancelCheck();};
+        UpdateCollectionJpegQualityVisuals();
         RefreshRows();Invalidate();
+    }
+    private void SetCollectionJpegQuality(int next)
+    {
+        var clamped = ExportJpegQuality.Clamp(next);
+        if (jpegQuality == clamped && (int)Math.Round(jpegQualitySlider.Value) == clamped)
+        {
+            UpdateCollectionJpegQualityVisuals();
+            return;
+        }
+        jpegQuality = clamped;
+        if ((int)Math.Round(jpegQualitySlider.Value) != clamped)
+            jpegQualitySlider.Value = clamped;
+        UpdateCollectionJpegQualityVisuals();
+        Invalidate();
+    }
+    private void UpdateCollectionJpegQualityVisuals()
+    {
+        jpegQualityValueText.Text = jpegQuality.ToString();
+        var accent = (SolidColorBrush)new BrushConverter().ConvertFromString("#F2CE48")!;
+        var accentFill = new SolidColorBrush(Color.FromArgb(36, 242, 206, 72));
+        foreach (var (preset, btn) in jpegPresetButtons)
+        {
+            if (preset == jpegQuality)
+            {
+                btn.BorderBrush = accent;
+                btn.Background = accentFill;
+                btn.Foreground = accent;
+            }
+            else
+            {
+                btn.ClearValue(Control.BorderBrushProperty);
+                btn.ClearValue(Control.BackgroundProperty);
+                btn.ClearValue(Control.ForegroundProperty);
+            }
+        }
+    }
+    private void CancelEstimate()
+    {
+        estimateCts?.Cancel();
+        estimateCts?.Dispose();
+        estimateCts = null;
+    }
+    private void ScheduleEstimate()
+    {
+        CancelEstimate();
+        if (closed || !format.SupportsJpegSizeEstimation())
+        {
+            jpegSizeEstimateValue.Text = "—";
+            return;
+        }
+        var count = editor.Collection.SelectedPhotos.Count(photo => !skipping.Contains(photo.ID));
+        if (count == 0)
+        {
+            jpegSizeEstimateValue.Text = "—";
+            return;
+        }
+        int? longEdge = null;
+        if (!string.IsNullOrWhiteSpace(edge.Text))
+        {
+            longEdge = ExportSize.Parse(edge.Text);
+            if (longEdge == null)
+            {
+                jpegSizeEstimateValue.Text = "—";
+                return;
+            }
+        }
+        var cts = new CancellationTokenSource();
+        estimateCts = cts;
+        var reqSkipping = skipping.ToArray();
+        var reqFormat = format;
+        var reqQuality = jpegQuality;
+        var reqSpace = exportColorSpace;
+        jpegSizeEstimateValue.Text = Loc.Text("估算中…");
+        _ = RunCollectionEstimateAsync(reqSkipping, reqFormat, longEdge, reqQuality, reqSpace, cts.Token);
+    }
+    private async Task RunCollectionEstimateAsync(
+        string[] reqSkipping, ExportFormat reqFormat, int? longEdge, int reqQuality, ExportColorSpace reqSpace, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(80, token);
+            var est = await Task.Run(() => editor.EstimateCollectionJpegSize(reqSkipping, reqFormat, longEdge, reqQuality, reqSpace, token), token);
+            if (token.IsCancellationRequested || closed) return;
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (token.IsCancellationRequested || closed) return;
+                jpegSizeEstimateValue.Text = est != null ? ExportJpegQuality.FormatApproximateBatchBytes(est.EstimatedBytes) : "—";
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch
+        {
+            if (!token.IsCancellationRequested && !closed)
+                await Dispatcher.InvokeAsync(() => { if (!closed) jpegSizeEstimateValue.Text = "—"; });
+        }
     }
     private void Invalidate()
     {
@@ -291,6 +428,7 @@ internal sealed class CollectionExportDialog : Window
         var count=editor.Collection.SelectedPhotos.Count(photo=>!skipping.Contains(photo.ID));
         confirm.Content=Loc.Format("开始导出 {0} 张",count);confirm.IsEnabled=count>0 && !checking;
         message.Text=count==0 ? Loc.Text("没有可导出的照片，请取消跳过或重新选择。") : "";
+        ScheduleEstimate();
     }
     private void RefreshRows()
     {
@@ -334,7 +472,7 @@ internal sealed class CollectionExportDialog : Window
             var longEdge=string.IsNullOrWhiteSpace(edge.Text) ? (int?)null : ExportSize.Parse(edge.Text) ?? throw new ArgumentException(Loc.Text("请输入 1 到 65535 之间的整数。"));
             checking=true;confirm.IsEnabled=configuration.IsEnabled=rows.IsEnabled=false;
             message.Text=Loc.Text("正在检查照片…");
-            var prepared=await editor.PrepareCollectionExportAsync(skipping,format,longEdge,directory ?? "",outputSharpening,tiffCompression,exportColorSpace,format!=ExportFormat.RenderedDng && includeLocation,format!=ExportFormat.RenderedDng && includeSerialNumbers);
+            var prepared=await editor.PrepareCollectionExportAsync(skipping,format,longEdge,directory ?? "",outputSharpening,tiffCompression,exportColorSpace,format!=ExportFormat.RenderedDng && includeLocation,format!=ExportFormat.RenderedDng && includeSerialNumbers,format.SupportsJpegQuality() ? jpegQuality : ExportJpegQuality.Default);
             if(closed || request!=generation)return;
             if(prepared==null){checking=false;Invalidate();return;}
             review=prepared;RefreshRows();
@@ -360,6 +498,11 @@ internal sealed class CollectionExportDialog : Window
         colorSpaceLabel.Visibility = colorSpaceBox.Visibility = showColorSpace ? Visibility.Visible : Visibility.Collapsed;
         if (colorSpaceGroup != null) colorSpaceGroup.Visibility = showColorSpace ? Visibility.Visible : Visibility.Collapsed;
         colorSpaceBox.IsEnabled = showColorSpace;
+        var showJpegQuality = format.SupportsJpegQuality();
+        jpegQualityPanel.Visibility = showJpegQuality ? Visibility.Visible : Visibility.Collapsed;
+        jpegQualitySlider.IsEnabled = showJpegQuality;
+        foreach (var (_, btn) in jpegPresetButtons) btn.IsEnabled = showJpegQuality;
+        jpegSizeEstimateRow.Visibility = format.SupportsJpegSizeEstimation() ? Visibility.Visible : Visibility.Collapsed;
         var showPrivacy = format != ExportFormat.RenderedDng;
         privacyPanel.Visibility = showPrivacy ? Visibility.Visible : Visibility.Collapsed;
         includeLocationCheck.IsEnabled = includeSerialNumbersCheck.IsEnabled = showPrivacy;

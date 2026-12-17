@@ -36,6 +36,7 @@ import com.rawlab.android.ui.ExportColorSpaceControls
 import com.rawlab.android.ui.ExportFormatControls
 import com.rawlab.android.ui.ExportPrivacyControls
 import com.rawlab.android.ui.ExportSizeControls
+import com.rawlab.android.ui.JpegQualityControls
 import com.rawlab.android.ui.OutputSharpeningControls
 import com.rawlab.android.ui.TiffCompressionControls
 import kotlinx.coroutines.Dispatchers
@@ -174,6 +175,7 @@ private fun CollectionExportSheet(model: EditorViewModel, onClose: () -> Unit) {
     var outputSharpening by rememberSaveable { mutableStateOf(OutputSharpening.OFF) }
     var tiffCompression by rememberSaveable { mutableStateOf(TiffCompression.DEFLATE) }
     var exportColorSpace by rememberSaveable { mutableStateOf(ExportColorSpace.SRGB) }
+    var jpegQuality by rememberSaveable { mutableStateOf(ExportJpegQuality.DEFAULT) }
     var includeLocation by rememberSaveable { mutableStateOf(false) }
     var includeSerialNumbers by rememberSaveable { mutableStateOf(false) }
     // 目录选择时已取得持久授权，进程重建后仍可写入，故与其他导出选项一起恢复。
@@ -196,8 +198,27 @@ private fun CollectionExportSheet(model: EditorViewModel, onClose: () -> Unit) {
             destination = uri
         }
     }
-    LaunchedEffect(collection.selected, editor.adjustmentRevision, editor.photo?.identity, format, size, custom, outputSharpening, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers, destination, skipped) {
+    LaunchedEffect(collection.selected, editor.adjustmentRevision, editor.photo?.identity, format, size, custom, outputSharpening, tiffCompression, exportColorSpace, jpegQuality, includeLocation, includeSerialNumbers, destination, skipped) {
         model.cancelCollectionExport()
+    }
+    val parsedEdge = ExportSize.parse(size, custom)
+    val parsedEdgeValid = size != ExportSizeChoice.CUSTOM || parsedEdge != null
+    var sizeEstimateState by remember { mutableStateOf<JpegSizeEstimateState>(JpegSizeEstimateState.Idle) }
+    LaunchedEffect(collection.selectedPhotos, collection.lastSynchronization, editor.adjustmentRevision, skipped, format, parsedEdge, parsedEdgeValid, jpegQuality, exportColorSpace, supportsHDR) {
+        if (!format.supportsJpegSizeEstimation || !parsedEdgeValid || collection.selectedPhotos.none { it.id !in skipped }) {
+            sizeEstimateState = JpegSizeEstimateState.Idle
+            return@LaunchedEffect
+        }
+        sizeEstimateState = JpegSizeEstimateState.Estimating
+        kotlinx.coroutines.delay(80)
+        val est = model.estimateCollectionJpegSize(
+            skipping = skipped,
+            format = format,
+            longEdge = parsedEdge,
+            jpegQuality = jpegQuality,
+            colorSpace = if (!supportsHDR && format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB,
+        )
+        sizeEstimateState = if (est != null) JpegSizeEstimateState.Ready(est) else JpegSizeEstimateState.Unavailable
     }
     DisposableEffect(model) { onDispose { model.cancelCollectionExport() } }
     ModalBottomSheet(onDismissRequest = { model.cancelCollectionExport(); onClose() },
@@ -214,6 +235,14 @@ private fun CollectionExportSheet(model: EditorViewModel, onClose: () -> Unit) {
                         },
                         hdrEditing = supportsHDR,
                     )
+                    if (format.supportsJpegQuality) {
+                        JpegQualityControls(
+                            quality = jpegQuality,
+                            onQualityChange = { jpegQuality = ExportJpegQuality.clamped(it) },
+                            estimateState = if (format.supportsJpegSizeEstimation) sizeEstimateState else null,
+                            isBatch = true,
+                        )
+                    }
                     ExportSizeControls(size, custom, { size = it }, { custom = it })
                     OutputSharpeningControls(outputSharpening, { outputSharpening = it }, enabled = format != ExportFormat.DNG)
                     if (format == ExportFormat.TIFF) {
@@ -284,6 +313,7 @@ private fun CollectionExportSheet(model: EditorViewModel, onClose: () -> Unit) {
                     if (!supportsHDR && format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB,
                     format != ExportFormat.DNG && includeLocation,
                     format != ExportFormat.DNG && includeSerialNumbers,
+                    if (format.supportsJpegQuality) jpegQuality else ExportJpegQuality.DEFAULT,
                 ) { if (it) onClose() }
             },
                 enabled = !busy && valid && count > 0, modifier = Modifier.fillMaxWidth().testTag("collection-export-start")) {

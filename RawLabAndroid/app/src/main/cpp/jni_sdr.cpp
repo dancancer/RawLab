@@ -326,7 +326,7 @@ jobject sampleHslProbeResult(JNIEnv* env, const sony2fuji_hsl_probe* probe,
 sony2fuji_render_options_v1 makeRenderOptions(const char* inputPath, const BitmapPixels& pixels,
     jint width, jint height, jint pixelFormat, const char* outputPath, jint format, jint edge,
     jint longEdge, bool interactive, bool viewportPreview, const sony2fuji_viewport_roi* roi,
-    bool allowZeroPreviewEdge, uint32_t metadataPrivacyFlags) {
+    bool allowZeroPreviewEdge, uint32_t metadataPrivacyFlags, jint jpegQuality) {
     if (!inputPath || !*inputPath) throw std::invalid_argument("Missing input path");
     if (outputPath && format != SONY2FUJI_OUTPUT_JPEG && format != SONY2FUJI_OUTPUT_PNG &&
         format != SONY2FUJI_OUTPUT_DNG && format != SONY2FUJI_OUTPUT_TIFF) {
@@ -336,6 +336,7 @@ sony2fuji_render_options_v1 makeRenderOptions(const char* inputPath, const Bitma
         throw std::invalid_argument("Invalid preview edge");
     }
     if (outputPath && (longEdge < 0 || longEdge > 65535)) throw std::invalid_argument("Invalid export long edge");
+    if (jpegQuality < 1 || jpegQuality > 100) throw std::invalid_argument("Invalid JPEG quality");
     const bool displayInput = pixels.bytes != nullptr;
     const bool isExport = outputPath != nullptr;
     sony2fuji_render_options_v1 opts{};
@@ -358,7 +359,7 @@ sony2fuji_render_options_v1 makeRenderOptions(const char* inputPath, const Bitma
     opts.output_target = isExport ? SONY2FUJI_TARGET_FILE : SONY2FUJI_TARGET_BUFFER;
     opts.output_format = isExport ? static_cast<sony2fuji_output_format>(format) : SONY2FUJI_OUTPUT_RGBA8;
     opts.output_path = outputPath;
-    opts.jpeg_quality = 95u;
+    opts.jpeg_quality = static_cast<uint32_t>(jpegQuality);
     constexpr uint32_t kPrivacyMask =
         SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION | SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS;
     opts.metadata_privacy_flags = isExport ? (metadataPrivacyFlags & kPrivacyMask) : 0u;

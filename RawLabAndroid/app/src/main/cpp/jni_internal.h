@@ -139,6 +139,7 @@ struct LocalRef {
     jstring asString() const { return static_cast<jstring>(ref); }
     jfloatArray asFloatArray() const { return static_cast<jfloatArray>(ref); }
     jintArray asIntArray() const { return static_cast<jintArray>(ref); }
+    jlongArray asLongArray() const { return static_cast<jlongArray>(ref); }
     jdoubleArray asDoubleArray() const { return static_cast<jdoubleArray>(ref); }
     jbyteArray asByteArray() const { return static_cast<jbyteArray>(ref); }
     explicit operator bool() const { return ref != nullptr; }
@@ -260,7 +261,8 @@ sony2fuji_render_options_v1 makeRenderOptions(
     bool viewportPreview,
     const sony2fuji_viewport_roi* roi,
     bool allowZeroPreviewEdge = false,
-    uint32_t metadataPrivacyFlags = 0u);
+    uint32_t metadataPrivacyFlags = 0u,
+    jint jpegQuality = 95);
 jobject buildNativeFrame(
     JNIEnv* env,
     sony2fuji_session* session,
