@@ -20,12 +20,22 @@
     ai-fast, ai-quality : DirectML AI denoise preparation in the app's fast (Ansel, the default) or
             quality (DualDn RAW) mode on the external -ModelDir, then the full-resolution SDR export
             under GPU Force.
-  A flow passes when it succeeds, the GPU really executed it (D3D11 backend with no fallback; for
-  ai-* also a DirectML-only producer), the switch line was logged, at least one sample saw the
-  process on the GPU, and the peak dedicated usage is at most -CeilingBytes.
+    mask, heal : full-resolution SDR JPEG export under GPU Force of the edit state RawLab for
+            Windows commits for an export with one linear-gradient local mask, or one auto-source
+            heal spot (the JSON below is CanonicalEditRecipe.EncodeState output, passed through
+            sony2fuji_apply_params_json exactly as the app's non-interactive CommitSdr does).
+    mask-auto, heal-auto : the same exports under GPU Auto, never gated. Each runs with the switch
+            and once more without it (reference); the gate records the backend that really ran and
+            compares the two JPEGs (mean absolute difference, share of pixels off by more than 4).
+  A gated flow passes when it succeeds, the GPU really executed it (D3D11 backend with no fallback;
+  for ai-* also a DirectML-only producer), the switch line was logged, at least one sample saw the
+  process on the GPU, and the peak dedicated usage is at most -CeilingBytes. A failure that matches
+  a known issue (mask/heal falling off D3D11 when the frame does not fit the resident budget, #928)
+  is labelled as such in the output and results.json; the label never changes the verdict.
   Default ceiling 7.0 GiB: an 8 GB card leaves the desktop compositor, display surfaces and other
   applications about 1 GiB (see docs/process/release-packaging-guide.md for the measured basis).
-  -BaselineRaw runs each flow once more without the switch, reported for reference, not gated.
+  -BaselineRaw runs each non-auto flow once more without the switch, reported for reference, not
+  gated.
   Results go to -OutDir: results.json, one samples CSV and one stderr log per run. The work
   directory is removed in finally; RAWLAB_APPDATA_ROOT is isolated inside it and
   %LOCALAPPDATA%\RawLab is fingerprinted before and after. The GUI is never launched.
@@ -45,7 +55,7 @@ param(
     [Parameter(Mandatory)][string[]]$Raw,
     [Parameter(Mandatory)][string]$OutDir,
     [string]$ModelDir = '',
-    [string[]]$Flows = @('photo', 'hdr', 'ai-fast', 'ai-quality'),
+    [string[]]$Flows = @('photo', 'hdr', 'ai-fast', 'ai-quality'),  # also: mask, heal, mask-auto, heal-auto
     [uint64]$SimulatedVramBytes = 8589934592,
     [uint64]$CeilingBytes = 7516192768,
     [string]$BaselineRaw = '',
@@ -174,9 +184,62 @@ public static class RawLabGpuMemory {
 }
 '@
 
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+public static class RawLabImageCompare {
+    // {meanAbsDiff (0-255), fractionOfPixelsOffByMoreThan4, widthA, heightA, widthB, heightB};
+    // the first two are -1 when the sizes differ.
+    public static double[] Compare(string pathA, string pathB) {
+        using (Bitmap a = new Bitmap(pathA))
+        using (Bitmap b = new Bitmap(pathB)) {
+            if (a.Width != b.Width || a.Height != b.Height)
+                return new double[] { -1, -1, a.Width, a.Height, b.Width, b.Height };
+            Rectangle rect = new Rectangle(0, 0, a.Width, a.Height);
+            BitmapData da = a.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+            BitmapData db = b.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+            try {
+                int rowBytes = a.Width * 3;
+                byte[] ra = new byte[rowBytes], rb = new byte[rowBytes];
+                long sum = 0, over = 0;
+                for (int y = 0; y < a.Height; y++) {
+                    Marshal.Copy(new IntPtr(da.Scan0.ToInt64() + (long)y * da.Stride), ra, 0, rowBytes);
+                    Marshal.Copy(new IntPtr(db.Scan0.ToInt64() + (long)y * db.Stride), rb, 0, rowBytes);
+                    for (int x = 0; x < rowBytes; x += 3) {
+                        int d0 = Math.Abs(ra[x] - rb[x]), d1 = Math.Abs(ra[x + 1] - rb[x + 1]), d2 = Math.Abs(ra[x + 2] - rb[x + 2]);
+                        sum += d0 + d1 + d2;
+                        if (d0 > 4 || d1 > 4 || d2 > 4) over++;
+                    }
+                }
+                double pixels = (double)a.Width * a.Height;
+                return new double[] { sum / (3 * pixels), over / pixels, a.Width, a.Height, b.Width, b.Height };
+            } finally { a.UnlockBits(da); b.UnlockBits(db); }
+        }
+    }
+}
+'@
+
 function ConvertTo-JsonPath([string]$path) { return $path.Replace('\', '/') }
 
+# Edit states exactly as RawLab for Windows commits them for an export (CanonicalEditRecipe.EncodeState,
+# RawLabWindows/Core/CanonicalEditRecipe.cs) of a RAW with one edit: a linear-gradient local mask
+# (top 60 %, -0.4 EV, dehaze 0.2) or one auto-source heal spot. Regenerate them from the app encoder
+# when the edit-state schema changes.
+$script:editStates = @{
+    mask = '{"schema_version":22,"x3f_mode":"normal-v1","processing":{"family":"rawlab","version":4,"quality":"standard"},"input":{"type":"raw"},"edits":{"exposure":{"mode":"preview","ev":0,"brightness":1},"white_balance":{"mode":"camera"},"look":{"path":null,"strength":1},"geometry":{"crop":{"x":0,"y":0,"width":1,"height":1},"quarter_turns":0,"flip_horizontal":false,"flip_vertical":false,"straighten_degrees":0,"perspective":{"horizontal":0,"vertical":0}},"tone":{"contrast":1,"saturation":1,"highlights":0,"shadows":0,"s_curve":0,"black_point":0,"white_point":0,"curve":{"mode":"legacy","points":[]}},"color":{"vibrance":0},"color_grading":{"shadows":{"hue":0,"saturation":0},"midtones":{"hue":0,"saturation":0},"highlights":{"hue":0,"saturation":0}},"detail":{"sharpening":0},"hsl":{"hue":[0,0,0,0,0,0,0,0],"saturation":[0,0,0,0,0,0,0,0],"lightness":[0,0,0,0,0,0,0,0]},"effects":{"vignette_amount":0,"vignette_midpoint":50,"vignette_roundness":0,"vignette_feather":50,"vignette_highlights":0,"grain_amount":0,"grain_size":25,"grain_roughness":50,"clarity":0,"dehaze":0},"denoise":{"raw_level":0,"chroma_mode":0,"wavelet":{"enabled":false,"luma":0,"chroma":46,"coarse":50}},"lens_correction":{"distortion":false,"tca":false,"vignetting":false,"auto_crop":true},"ai_denoise_blend":1,"local_masks":{"layers":[{"id":"gate-sky","name":"Sky","enabled":true,"inverted":false,"amount":100,"components":[{"id":"gate-linear","kind":"linear_gradient","op":"add","enabled":true,"inverted":false,"opacity":100,"linear":{"start":{"x":0.5,"y":0},"end":{"x":0.5,"y":0.6},"feather":80}}],"adjustments":{"exposure_ev":-0.4,"contrast":0,"highlights":0,"shadows":0,"black_point":0,"white_point":0,"temperature":0,"tint":0,"saturation":0,"hue_shift":0,"texture":0,"clarity":0,"dehaze":0.2,"sharpening":0,"denoise":0,"tone_curve":{"mode":"legacy","points":[]}}}]}}}'
+    heal = '{"schema_version":22,"x3f_mode":"normal-v1","processing":{"family":"rawlab","version":4,"quality":"standard"},"input":{"type":"raw"},"edits":{"exposure":{"mode":"preview","ev":0,"brightness":1},"white_balance":{"mode":"camera"},"look":{"path":null,"strength":1},"geometry":{"crop":{"x":0,"y":0,"width":1,"height":1},"quarter_turns":0,"flip_horizontal":false,"flip_vertical":false,"straighten_degrees":0,"perspective":{"horizontal":0,"vertical":0}},"tone":{"contrast":1,"saturation":1,"highlights":0,"shadows":0,"s_curve":0,"black_point":0,"white_point":0,"curve":{"mode":"legacy","points":[]}},"color":{"vibrance":0},"color_grading":{"shadows":{"hue":0,"saturation":0},"midtones":{"hue":0,"saturation":0},"highlights":{"hue":0,"saturation":0}},"detail":{"sharpening":0},"hsl":{"hue":[0,0,0,0,0,0,0,0],"saturation":[0,0,0,0,0,0,0,0],"lightness":[0,0,0,0,0,0,0,0]},"effects":{"vignette_amount":0,"vignette_midpoint":50,"vignette_roundness":0,"vignette_feather":50,"vignette_highlights":0,"grain_amount":0,"grain_size":25,"grain_roughness":50,"clarity":0,"dehaze":0},"denoise":{"raw_level":0,"chroma_mode":0,"wavelet":{"enabled":false,"luma":0,"chroma":46,"coarse":50}},"lens_correction":{"distortion":false,"tca":false,"vignetting":false,"auto_crop":true},"ai_denoise_blend":1,"spot_heal":{"items":[{"id":"gate-spot","mode":"heal","shape":"circle","source_mode":"auto","enabled":true,"radius":0.03,"feather":50,"opacity":100,"target":{"x":0.7,"y":0.5}}]}}}'
+}
+# Display-only labels for failures that match an open issue; they never change a verdict.
+$script:knownIssues = @(
+    @{ flows = @('mask', 'heal'); issue = '#928'
+       pattern = 'Pre-look linear stages require full Direct3D 11 resident buffers|Local masks workspace exceeds Direct3D 11 resident budget' }
+)
+
 function New-Recipe([string]$flow, [string]$rawPath, [string]$output) {
+    $edit = $flow -replace '-auto$', ''
+    if ($script:editStates.ContainsKey($edit)) { return $script:editStates[$edit] }
     $source = [ordered]@{ path = (ConvertTo-JsonPath $rawPath); type = 'raw' }
     $out = [ordered]@{ path = (ConvertTo-JsonPath $output); format = 'jpeg'; jpeg_quality = 90; size = [ordered]@{ mode = 'native' } }
     if ($flow -eq 'hdr') {
@@ -225,7 +288,8 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
     $output = Join-Path $runDir 'out.jpg'
     $recipePath = Join-Path $runDir 'recipe.json'
     [IO.File]::WriteAllText($recipePath, (New-Recipe $flow $rawPath $output), (New-Object Text.UTF8Encoding $false))
-    $hostFlow = if ($flow -like 'ai-*') { 'ai' } else { $flow }
+    $hostFlow = if ($flow -like 'ai-*') { 'ai' } elseif ($flow -like '*-auto') { 'photo-auto' }
+        elseif ($script:editStates.ContainsKey($flow)) { 'photo' } else { $flow }
     $arguments = '{0} "{1}" "{2}" "{3}"' -f $hostFlow, $recipePath, $rawPath, $output
     if ($hostFlow -eq 'ai') { $arguments += (' "{0}" "{1}"' -f $script:model, (Join-Path $runDir 'ai-cache')) }
     $name = '{0}-{1}-{2}' -f $flow, [IO.Path]::GetFileNameWithoutExtension($rawPath), $label
@@ -266,10 +330,18 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
     if ($simulated -gt 0 -and [uint64]$watch[0] -gt $CeilingBytes) {
         $problems += ('peak dedicated {0:N2} GiB above ceiling {1:N2} GiB' -f ($watch[0] / 1GB), ($CeilingBytes / 1GB))
     }
-    $gated = $simulated -gt 0
+    $gated = $simulated -gt 0 -and $hostFlow -ne 'photo-auto'
+    $knownIssue = ''
+    if ($gated -and $problems.Count -gt 0 -and $result) {
+        $text = '{0} {1}' -f $result.error, $result.gpu_error
+        foreach ($known in $script:knownIssues) {
+            if ($known.flows -contains $flow -and $text -match $known.pattern) { $knownIssue = $known.issue }
+        }
+    }
     return [ordered]@{
         name = $name; flow = $flow; raw = [IO.Path]::GetFileName($rawPath); simulated_vram_bytes = $simulated
-        gated = $gated; pass = ($problems.Count -eq 0); problems = $problems; exit_code = $exitCode
+        gated = $gated; pass = ($problems.Count -eq 0); problems = $problems; known_issue = $knownIssue; exit_code = $exitCode
+        label = $label; output_path = $(if ($result -and $result.ok) { $output } else { '' }); compare = $null
         gpu_executed = [bool]($result -and $result.gpu_executed); backend = $(if ($result) { $result.backend } else { '' })
         ai_backend = $(if ($result) { $result.ai_backend } else { '' }); switch_logged = [bool]$switchLogged
         wall_seconds = [math]::Round($wall, 1); host = $result
@@ -290,7 +362,8 @@ try {
     if (-not [Environment]::Is64BitProcess) { throw 'Run the gate from 64-bit PowerShell.' }
     $Raw = Split-List $Raw
     $Flows = Split-List $Flows
-    foreach ($flow in $Flows) { if ($flow -notin @('photo', 'hdr', 'ai-fast', 'ai-quality')) { throw "Unknown flow: $flow" } }
+    $known = @('photo', 'hdr', 'ai-fast', 'ai-quality', 'mask', 'heal', 'mask-auto', 'heal-auto')
+    foreach ($flow in $Flows) { if ($flow -notin $known) { throw "Unknown flow: $flow" } }
     foreach ($required in @($GateHost) + $Raw + @($BaselineRaw | Where-Object { $_ })) {
         if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Input not found: $required" }
     }
@@ -328,15 +401,45 @@ try {
         $env:COMPUTERNAME, $gpu, ($desktop[0] / 1GB), ($SimulatedVramBytes / 1GB), ($CeilingBytes / 1GB))
 
     $plan = @()
-    foreach ($rawPath in $Raw) { foreach ($flow in $Flows) { $plan += ,@($flow, $rawPath, $SimulatedVramBytes, 'sim') } }
-    if ($BaselineRaw) { foreach ($flow in $Flows) { $plan += ,@($flow, $BaselineRaw, [uint64]0, 'baseline') } }
+    foreach ($rawPath in $Raw) {
+        foreach ($flow in $Flows) {
+            $plan += ,@($flow, $rawPath, $SimulatedVramBytes, 'sim')
+            # Auto flows also run without the switch, as the reference the 8 GB output is compared to.
+            if ($flow -like '*-auto') { $plan += ,@($flow, $rawPath, [uint64]0, 'ref') }
+        }
+    }
+    if ($BaselineRaw) {
+        foreach ($flow in @($Flows | Where-Object { $_ -notlike '*-auto' })) { $plan += ,@($flow, $BaselineRaw, [uint64]0, 'baseline') }
+    }
     foreach ($entry in $plan) {
         $row = Invoke-GateRun $entry[0] $entry[1] $entry[2] $entry[3]
         $results += $row
         $verdict = if (-not $row.gated) { 'INFO' } elseif ($row.pass) { 'PASS' } else { 'FAIL' }
-        Write-Output ('{0}: {1,-10} {2,-60} {3,6:N1}MP gpu={4} {5,7:N1}s dedicated={6:N2}GiB shared={7:N2}GiB samples={8} {9}' -f
-            $verdict, $row.flow, $row.raw, $row.output_megapixels, $row.gpu_executed, $row.wall_seconds,
-            ($row.peak_dedicated_bytes / 1GB), ($row.peak_shared_bytes / 1GB), $row.samples, ($row.problems -join '; '))
+        $note = ($row.problems -join '; ')
+        if ($row.known_issue) { $note = "[known issue $($row.known_issue)] $note" }
+        Write-Output ('{0}: {1,-10} {2,-60} {3,-8} {4,6:N1}MP gpu={5} backend={6} {7,7:N1}s dedicated={8:N2}GiB shared={9:N2}GiB samples={10} {11}' -f
+            $verdict, $row.flow, $row.raw, $row.label, $row.output_megapixels, $row.gpu_executed, $row.backend, $row.wall_seconds,
+            ($row.peak_dedicated_bytes / 1GB), ($row.peak_shared_bytes / 1GB), $row.samples, $note)
+    }
+    # The 8 GB Auto export must match what a large card produces; only the backend and the time may differ.
+    foreach ($row in @($results | Where-Object { $_.label -eq 'sim' -and $_.flow -like '*-auto' })) {
+        $reference = $results | Where-Object { $_.label -eq 'ref' -and $_.flow -eq $row.flow -and $_.raw -eq $row.raw } | Select-Object -First 1
+        $row.compare = [ordered]@{ reference_backend = $(if ($reference) { $reference.backend } else { '' }) }
+        if (-not $row.output_path -or -not $reference -or -not $reference.output_path) {
+            $row.compare.error = 'an export is missing'
+        } else {
+            try {
+                $diff = [RawLabImageCompare]::Compare($row.output_path, $reference.output_path)
+                $row.compare.mean_abs_diff = [math]::Round($diff[0], 3)
+                $row.compare.pixels_over_4_fraction = [math]::Round($diff[1], 5)
+                $row.compare.size = '{0}x{1} vs {2}x{3}' -f $diff[2], $diff[3], $diff[4], $diff[5]
+            } catch { $row.compare.error = $_.Exception.Message }
+        }
+        Write-Output ('COMPARE: {0,-10} {1,-60} 8GB {2} {3:N1}s vs reference {4} {5:N1}s: {6}' -f $row.flow, $row.raw, $row.backend,
+            $row.wall_seconds, $row.compare.reference_backend, $(if ($reference) { $reference.wall_seconds } else { 0 }),
+            $(if ($row.compare.Contains('error')) { $row.compare.error } else {
+                'mean |diff| {0}/255, {1:P2} of pixels off by more than 4, {2}' -f $row.compare.mean_abs_diff,
+                $row.compare.pixels_over_4_fraction, $row.compare.size }))
     }
     $summary = [ordered]@{
         computer = $env:COMPUTERNAME; gpu = $gpu; desktop_dedicated_bytes = $desktop[0]
@@ -345,7 +448,11 @@ try {
     }
     [IO.File]::WriteAllText((Join-Path $OutDir 'results.json'), ($summary | ConvertTo-Json -Depth 12), (New-Object Text.UTF8Encoding $false))
     $failed = @($results | Where-Object { $_.gated -and -not $_.pass })
-    if ($failed.Count -gt 0) { $failure = "$($failed.Count) gated run(s) failed: " + (($failed | ForEach-Object { $_.name }) -join ', ') }
+    if ($failed.Count -gt 0) {
+        $knownCount = @($failed | Where-Object { $_.known_issue }).Count
+        $failure = "$($failed.Count) gated run(s) failed ($knownCount labelled with a known issue): " +
+            (($failed | ForEach-Object { if ($_.known_issue) { "$($_.name) [$($_.known_issue)]" } else { $_.name } }) -join ', ')
+    }
 } catch {
     $failure = $_
 } finally {

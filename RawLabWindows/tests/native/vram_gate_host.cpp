@@ -4,6 +4,7 @@
 // samples this process's GPU memory counters; one flow per process keeps the samples attributable.
 //
 //   vram_gate_host photo RECIPE INPUT OUTPUT
+//   vram_gate_host photo-auto RECIPE INPUT OUTPUT   (GPU Auto: reports the backend that really ran)
 //   vram_gate_host hdr   RECIPE INPUT OUTPUT
 //   vram_gate_host ai    RECIPE INPUT OUTPUT MODEL_DIR CACHE_DIR
 #include "sony2fuji/ffi/sony2fuji_c.h"
@@ -236,8 +237,9 @@ int main(int argc, char** argv) {
     Report report;
     const std::string flow = argc > 1 ? argv[1] : "";
     const bool ai = flow == "ai";
-    if (!((flow == "photo" || flow == "hdr") && argc == 5) && !(ai && argc == 7)) {
-        std::cerr << "usage: vram_gate_host photo|hdr RECIPE INPUT OUTPUT | ai RECIPE INPUT OUTPUT MODEL_DIR CACHE_DIR\n";
+    const bool autoMode = flow == "photo-auto";
+    if (!((flow == "photo" || autoMode || flow == "hdr") && argc == 5) && !(ai && argc == 7)) {
+        std::cerr << "usage: vram_gate_host photo|photo-auto|hdr RECIPE INPUT OUTPUT | ai RECIPE INPUT OUTPUT MODEL_DIR CACHE_DIR\n";
         return 2;
     }
     report.flow = flow;
@@ -246,10 +248,11 @@ int main(int argc, char** argv) {
     sony2fuji_session* session = nullptr;
     report.stage = "session";
     report.status = sony2fuji_session_create(&session);
-    if (report.status == SONY2FUJI_STATUS_OK) report.status = setGpuMode(session, SONY2FUJI_GPU_FORCE);
+    if (report.status == SONY2FUJI_STATUS_OK)
+        report.status = setGpuMode(session, autoMode ? SONY2FUJI_GPU_AUTO : SONY2FUJI_GPU_FORCE);
     if (report.status != SONY2FUJI_STATUS_OK) report.error = text(sony2fuji_status_message(report.status));
     else if (recipe.empty()) report.error = "empty recipe";
-    else if (flow == "photo") renderSdr(session, recipe, input, output, report);
+    else if (flow == "photo" || autoMode) renderSdr(session, recipe, input, output, report);
     else if (flow == "hdr") runHdr(session, recipe, input, output, report);
     else runAi(session, recipe, input, output, argv[5], argv[6], report);
     if (session) sony2fuji_session_destroy(session);
