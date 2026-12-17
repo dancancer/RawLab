@@ -49,7 +49,7 @@ DualDn 保留原有 RAW/RGB 两级缓存，WB 变化复用 RAW；RGB 修正使�
 payload，不与 Bayer override 混用。准备结果选择确定路线；读取完整缓存确定实际路线。
 不完整输出不得发布，失败的 DualDn 推理不得被 RGB 结果掩盖。
 
-共享缓存和输入预算统一为 128,000,000 像素，不承诺所有设备都能处理该上限。
+共享缓存和输入上限统一为 200,000,000 像素（`lutools/include/sony2fuji/pixel_limits.h`），不承诺所有设备都能处理该上限。
 
 ## 通用 RGB 模型
 

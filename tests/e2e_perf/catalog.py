@@ -284,7 +284,7 @@ TIER2_CASES: tuple[TestCaseSpec, ...] = (
     _t2("T2-F09-01", "F09", "Concurrent cancellation on 1 of 4 running sessions under global pool cancels only target session", ("CABI",), PARITY_ALWAYS, "4-thread concurrent sessions"),
     _t2("T2-F09-02", "F09", "Constrained thread budget (RAWLAB_MAX_THREADS=1) vs default yields identical pixels (max_diff == 0)", ("CABI",), POST_OPT_STRICT, "DSC06251.ARW"),
     _t2("T2-F09-03", "F09", "Concurrent X3F + JXL-DNG + HEIF export from read-only shared source keeps source SHA-256 unchanged", ("CABI",), PARITY_ALWAYS, "linear-jxl.dng + .X3F"),
-    _t2("T2-F09-04", "F09", "Huge long_edge=65535 on 128MP ceiling cleanly returns INVALID_ARGUMENT / OUT_OF_MEMORY without abort", ("CLI",), PARITY_ALWAYS, "linear-uncompressed.dng"),
+    _t2("T2-F09-04", "F09", "Huge long_edge=65535 on 200MP ceiling cleanly returns INVALID_ARGUMENT / OUT_OF_MEMORY without abort", ("CLI",), PARITY_ALWAYS, "linear-uncompressed.dng"),
     _t2("T2-F09-05", "F09", "Rapid create/cancel/destroy storm (50 cycles across 4 threads) completes with zero deadlock/hang", ("CABI",), PARITY_ALWAYS, "bayer-demosaic.dng"),
 
     # F10

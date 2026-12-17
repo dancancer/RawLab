@@ -23,7 +23,7 @@ use x3f_core::{DenoiseBackend, SceneLinearOptions};
 
 // X3F 声明尺寸和解码结果的像素数健全性上限。必须与 lutools/include/sony2fuji/pixel_limits.h
 // 的 kMaxSourcePixels 相同：x3f_processor.cpp 会对经 C ABI 返回的像素再查一次。
-pub(crate) const MAX_SOURCE_PIXELS: u64 = 128_000_000;
+pub(crate) const MAX_SOURCE_PIXELS: u64 = 200_000_000;
 
 static X3F_MAX_THREADS: AtomicUsize = AtomicUsize::new(0);
 

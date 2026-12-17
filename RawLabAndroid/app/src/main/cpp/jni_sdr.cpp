@@ -201,6 +201,7 @@ BitmapPixels::BitmapPixels(JNIEnv* e, jobject bitmap, jint width, jint height, j
         return;
     }
     if (format == SONY2FUJI_PIXEL_RGBA16) {
+        // Android 显示缓冲区暂时保持 128 MP（#933），不跟随 lutools 的 200 MP。
         if (width <= 0 || height <= 0 || uint64_t(width) * height > 128000000) {
             throw std::invalid_argument("Invalid display buffer dimensions");
         }

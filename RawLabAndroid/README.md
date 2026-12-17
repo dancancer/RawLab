@@ -309,7 +309,7 @@ LD_LIBRARY_PATH=. ./rawlab_large_image_tests photo.RAF velvia.cube 100000000 exp
 ```
 
 真实 RAW 的末个数字是要求的最小输出像素数，需按相机的有效裁切尺寸填写；合成输入使用
-明确宽高。JPEG/PNG 文件导入上限为 1.28 亿像素，覆盖富士/哈苏一亿像素机型的实际尺寸。
+明确宽高。JPEG/PNG 文件导入上限为 1.28 亿像素，覆盖富士/哈苏一亿像素机型的实际尺寸；lutools 与桌面端已放宽到 2 亿像素，Android 的位图导入暂时保持 1.28 亿（#933）。
 默认保留 HSL 和 2 色阶的编码前 CPU/GPU 门禁；`RAWLAB_TEST_NO_HSL=1` 仅用于定位数值差异，
 其结果不能替代默认配置的验收。
 

@@ -444,7 +444,8 @@ void pixelRows(CIContext* context, CIImage* input, int width, int height, int fi
                     RGB* dstRow = output + size_t(top + y - first) * width;
                     for (int x = 0; x < width; ++x) {
                         float rgba[4];
-                        std::memcpy(rgba, srcRow + x * 16, 16);
+                        // 宽图在 2 亿像素上限下 x*16 可超过 INT32_MAX，偏移按 size_t 计算。
+                        std::memcpy(rgba, srcRow + size_t(x) * 16, 16);
                         if (!std::isfinite(rgba[0]) || !std::isfinite(rgba[1]) ||
                             !std::isfinite(rgba[2]) || !std::isfinite(rgba[3])) {
                             finite.store(false, std::memory_order_relaxed);

@@ -100,7 +100,7 @@ RGB 分支沿用原始 noisy RAW 的噪声图，`b` 不能换成标准差。
 ## 通用 RGB 模型
 
 X-Trans、线性/Stage3 DNG 以及不满足 DualDn 条件的 RAW 使用 Restormer real-sRGB v1.0。
-输入必须已被原生解码成全尺寸有限线性 RGB；128 MP 为安全预算，不是所有设备的容量保证。
+输入必须已被原生解码成全尺寸有限线性 RGB；200 MP 为像素上限，不是所有设备的容量保证。
 下面的导出器给现有 DualDn 包增加可选 `blind_rgb` 资源。缺少该资源时对应照片会报告
 模型未安装，旧包仍可处理满足 DualDn 条件的 Bayer。
 

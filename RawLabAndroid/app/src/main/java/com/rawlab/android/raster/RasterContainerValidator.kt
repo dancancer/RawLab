@@ -25,6 +25,8 @@ internal data class RasterValidation(val info: RasterContainerInfo?, val error: 
 
 /** Container checks happen before BitmapFactory is allowed to normalize the source. */
 internal object RasterContainerValidator {
+    // lutools 与桌面端已放宽到 2 亿像素（#933）；Android 的 Bitmap 栅格导入按维护者决定暂时保持 1.28 亿，
+    // 200 MP 的 ARGB 位图约 800 MB，平板原生预算只有约 2.7 GiB。
     const val MAX_PIXELS = 128_000_000L
     const val MAX_PNG16_PIXELS = 32_000_000L
     const val PNG16_TOO_LARGE = "16-bit PNG exceeds the 32 MP decode limit"
