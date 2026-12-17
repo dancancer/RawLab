@@ -117,7 +117,7 @@ internal fun AnalogDarkroomControls(
             }
 
             if (diffusion.enabled) {
-                val families = catalog?.diffusionFamilies ?: listOf("Black Pro-Mist", "Glimmer Glass")
+                val families = catalog?.diffusionFamilies ?: listOf("Shadow-Retaining Mist", "Sparkle Highlight Veil")
                 AnalogDropdownRow(
                     label = stringResource(R.string.analog_filter_family),
                     selectedValue = diffusion.family,

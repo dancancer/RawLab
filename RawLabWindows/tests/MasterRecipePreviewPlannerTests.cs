@@ -211,7 +211,7 @@ public sealed class MasterRecipePreviewPlannerTests
             Calibration = new CameraCalibrationSettings(ShadowTint: -10, GreenHue: 15),
             BwMixer = new BwMixerSettings(true, new BwMixerWeights(Orange: 25)),
             FilmOptics = new FilmOpticsSettings(HalationAmount: 50, BloomAmount: 35),
-            OpticalDiffusionJson = """{"enabled":true,"family":"Black Pro-Mist","preset":"Quarter","intensity":0.85}""",
+            OpticalDiffusionJson = """{"enabled":true,"family":"Shadow-Retaining Mist","preset":"Light 1/4","intensity":0.85}""",
             FilmEmulsionJson = """{"enabled":true,"stock":"Portra 160","format":"120","strength":0.9}""",
             Effects = new PhotoEffectsSettings(VignetteAmount: -30, GrainAmount: 25),
             Geometry = new GeometrySettings(CropX: 0.1, CropY: 0.1, CropWidth: 0.8, CropHeight: 0.8, QuarterTurns: 1),

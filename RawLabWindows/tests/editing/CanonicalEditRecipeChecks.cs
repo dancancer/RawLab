@@ -320,24 +320,34 @@ internal static class CanonicalEditRecipeChecks
 
         var analogSettings = new Adjustments
         {
-            OpticalDiffusionJson = """{"enabled":true,"family":"Black Pro-Mist","preset":"Quarter","intensity":0.85}""",
+            OpticalDiffusionJson = """{"enabled":true,"family":"Shadow-Retaining Mist","preset":"Light 1/4","intensity":0.85}""",
             FilmEmulsionJson = """{"enabled":true,"stock":"Portra 160","format":"120","strength":0.9}"""
         };
         var analogSnapshot = analogSettings.Capture();
         var analogRestored = Adjustments.FromSnapshot(analogSnapshot);
         var v21Json = JsonNode.Parse(CanonicalEditRecipe.Encode(analogRestored, isRaster: false))!.AsObject();
         Check(v21Json["schema_version"]!.GetValue<int>() == 21 &&
-              v21Json["edits"]!["optical_diffusion"]!["family"]!.GetValue<string>() == "Black Pro-Mist" &&
+              v21Json["edits"]!["optical_diffusion"]!["family"]!.GetValue<string>() == "Shadow-Retaining Mist" &&
+              v21Json["edits"]!["optical_diffusion"]!["preset"]!.GetValue<string>() == "Light 1/4" &&
               v21Json["edits"]!["film_emulsion"]!["stock"]!.GetValue<string>() == "Portra 160" &&
               v21Json["edits"]!["film_emulsion"]!["format"]!.GetValue<string>() == "120",
             "RawLab Analog lossless pass-through preserves optical_diffusion & film_emulsion and emits schema_version 21");
+
+        // Legacy trademarked diffusion alias must also round-trip losslessly for saved edits.
+        var legacyAnalogSnapshot = new Adjustments
+        {
+            OpticalDiffusionJson = """{"enabled":true,"family":"Black Pro-Mist","preset":"Quarter","intensity":0.85}"""
+        }.Capture();
+        var legacyV21Json = JsonNode.Parse(CanonicalEditRecipe.Encode(Adjustments.FromSnapshot(legacyAnalogSnapshot), isRaster: false))!.AsObject();
+        Check(legacyV21Json["edits"]!["optical_diffusion"]!["family"]!.GetValue<string>() == "Black Pro-Mist",
+            "RawLab Analog lossless pass-through preserves legacy optical_diffusion family aliases");
 
         // Semantic JSON equality: indented / reordered JSON must compare equal in AdjustmentSnapshot.SameAs.
         using var prettyDoc = System.Text.Json.JsonDocument.Parse("""
         {
           "intensity": 0.85,
-          "preset": "Quarter",
-          "family": "Black Pro-Mist",
+          "preset": "Light 1/4",
+          "family": "Shadow-Retaining Mist",
           "enabled": true
         }
         """);

@@ -112,8 +112,8 @@ internal sealed class AdjustmentSummary
         if (Null(value) || value.ValueKind != JsonValueKind.Object ||
             !value.TryGetProperty("enabled", out var en) || Boolean(en) != true)
             return text("停用");
-        var family = value.TryGetProperty("family", out var f) ? (Text(f) ?? "Black Pro-Mist") : "Black Pro-Mist";
-        var preset = value.TryGetProperty("preset", out var p) ? (Text(p) ?? "Quarter") : "Quarter";
+        var family = value.TryGetProperty("family", out var f) ? (Text(f) ?? "Shadow-Retaining Mist") : "Shadow-Retaining Mist";
+        var preset = value.TryGetProperty("preset", out var p) ? (Text(p) ?? "Light 1/4") : "Light 1/4";
         var intensity = value.TryGetProperty("intensity", out var i) ? (Number(i) ?? 1.0) : 1.0;
         return family + " · " + preset + " · " + Percent(intensity, false);
     }
