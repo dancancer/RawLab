@@ -247,6 +247,7 @@ public partial class MainWindow
     internal bool CanRemoveDownloadedAIModelForTests => CanRemoveDownloadedAIModel;
     internal ScopesPreferenceStore ScopesPreferenceStoreInstance { get => workspaceController.ScopesPreferenceStore; set => workspaceController.ScopesPreferenceStore = value; }
     internal ScopesPanel ScopesPanelForTests => ScopesPanelHost;
+    internal ScrollViewer DiagnosticsScrollerForTests => DiagnosticsScroller;
     internal ScopeCardPreferences ScopesPreferencesForTests => scopesPreferences;
     internal ScopesSnapshot? ScopesSnapshotForTests => scopesSnapshot;
     internal IReadOnlyList<ToneCurveScopeLocus> ToneCurveScopeLociForTests => toneCurveScopeLoci;

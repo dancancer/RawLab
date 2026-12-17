@@ -191,15 +191,18 @@ internal sealed class LumaWaveformScopePlot : ScopePlotBase
             var y = plotRect.Top + t * plotRect.Height;
             dc.DrawLine(i is 0 or 4 ? GridPen : DashedGridPen, new Point(plotRect.Left, y), new Point(plotRect.Right, y));
 
-            var text = new FormattedText(
-                IreLabels[i],
-                CultureInfo.InvariantCulture,
-                FlowDirection.LeftToRight,
-                LabelTypeface,
-                9.0,
-                AxisLabelBrush,
-                dpiScale);
-            dc.DrawText(text, new Point(gutterLeft - 4 - text.Width, Math.Clamp(y - text.Height / 2.0, 1, height - text.Height - 1)));
+            if (i is 0 or 2 or 4)
+            {
+                var text = new FormattedText(
+                    IreLabels[i],
+                    CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight,
+                    LabelTypeface,
+                    8.5,
+                    AxisLabelBrush,
+                    dpiScale);
+                dc.DrawText(text, new Point(gutterLeft - 4 - text.Width, Math.Clamp(y - text.Height / 2.0, 1, height - text.Height - 1)));
+            }
         }
 
         if (traceBitmap != null)
@@ -264,9 +267,9 @@ internal sealed class RGBParadeScopePlot : ScopePlotBase
             return;
         }
 
-        const double padX = 5;
-        const double padTop = 16;
-        const double padBottom = 6;
+        const double padX = 4;
+        const double padTop = 13;
+        const double padBottom = 4;
         var plotRect = new Rect(padX, padTop, Math.Max(12, width - padX * 2), Math.Max(12, height - padTop - padBottom));
         var thirdWidth = plotRect.Width / 3.0;
         var dpiScale = VisualTreeHelper.GetDpi(this).PixelsPerDip;
@@ -291,10 +294,10 @@ internal sealed class RGBParadeScopePlot : ScopePlotBase
                 CultureInfo.InvariantCulture,
                 FlowDirection.LeftToRight,
                 LabelTypeface,
-                9.5,
+                8.5,
                 Channels[ch].Color,
                 dpiScale);
-            dc.DrawText(label, new Point(xLeft + (thirdWidth - label.Width) / 2.0, 2));
+            dc.DrawText(label, new Point(xLeft + (thirdWidth - label.Width) / 2.0, 1));
         }
 
         if (traceBitmap != null)
@@ -377,7 +380,7 @@ internal sealed class VectorscopeScopePlot : ScopePlotBase
 
         dc.DrawRoundedRectangle(PlotBackground, FramePen, new Rect(0, 0, width, height), 4, 4);
 
-        var side = Math.Max(24.0, Math.Min(width - 36.0, height - 28.0));
+        var side = Math.Max(24.0, Math.Min(width - 36.0, height - 22.0));
         var scopeRect = new Rect((width - side) / 2.0, (height - side) / 2.0, side, side);
         var center = new Point(scopeRect.Left + side / 2.0, scopeRect.Top + side / 2.0);
         var dpiScale = VisualTreeHelper.GetDpi(this).PixelsPerDip;
@@ -417,13 +420,13 @@ internal sealed class VectorscopeScopePlot : ScopePlotBase
             var dx = p75.X - center.X;
             var dy = p75.Y - center.Y;
             var len = Math.Max(1.0, Math.Sqrt(dx * dx + dy * dy));
-            var labelPos = new Point(p100.X + (dx / len) * 9.0, p100.Y + (dy / len) * 9.0);
+            var labelPos = new Point(p100.X + (dx / len) * 8.5, p100.Y + (dy / len) * 8.5);
             var label = new FormattedText(
                 target.Label,
                 CultureInfo.InvariantCulture,
                 FlowDirection.LeftToRight,
                 LabelTypeface,
-                8.5,
+                8.0,
                 new SolidColorBrush(Color.FromArgb(205, color.R, color.G, color.B)),
                 dpiScale);
             dc.DrawText(label, new Point(

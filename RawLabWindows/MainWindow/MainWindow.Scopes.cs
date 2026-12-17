@@ -60,10 +60,17 @@ public partial class MainWindow
             return;
         }
         var height = AdjustmentPanel.ActualHeight;
-        if (height > 0)
+        if (height <= 0)
         {
-            var ratio = scopesPreferences.IsPanelExpanded ? 0.44 : 0.48;
-            DiagnosticsScroller.MaxHeight = Math.Clamp(height * ratio, 180, 440);
+            height = ActualHeight > 96 ? ActualHeight - 96 : 824;
+        }
+        if (scopesPreferences.IsPanelExpanded)
+        {
+            DiagnosticsScroller.MaxHeight = Math.Clamp(height - 215, 320, 620);
+        }
+        else
+        {
+            DiagnosticsScroller.MaxHeight = Math.Clamp(height * 0.45, 180, 400);
         }
     }
 
@@ -441,6 +448,7 @@ public partial class MainWindow
         }
 
         var liveProbe = inspection.LiveOutputPoint != null ? scopesSnapshot?.LiveProbe : null;
+        UpdateScopesMaxBodyHeight();
         ScopesPanelHost.SetState(
             scopesPreferences,
             hasPhoto,

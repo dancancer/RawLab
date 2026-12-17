@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -417,8 +418,7 @@ public sealed class ScopesTests
 
                 window.UpdateLayout();
                 PumpFor(TimeSpan.FromMilliseconds(80));
-                SaveScreenshot(window, "scopes-after-anchors-tonecurve.png", output);
-                SaveElementScreenshot(window.AdjustmentPanel, "inspector-after.png", output);
+                SaveScreenshot(window, "scopes-after-anchors-tonecurve.png", output, alsoSaveInspector: "inspector-after.png");
                 window.ScopesPanelForTests.Measure(new Size(320, 900));
                 window.ScopesPanelForTests.Arrange(new Rect(0, 0, 320, window.ScopesPanelForTests.DesiredSize.Height));
                 window.ScopesPanelForTests.UpdateLayout();
@@ -559,7 +559,7 @@ public sealed class ScopesTests
         return path;
     }
 
-    private static void SaveScreenshot(MainWindow window, string fileName, string fallbackDir)
+    private static void SaveScreenshot(MainWindow window, string fileName, string fallbackDir, string? alsoSaveInspector = null)
     {
         if (window.Content is not FrameworkElement content) return;
         var resultsRoot = Environment.GetEnvironmentVariable("RAWLAB_TEST_RESULTS");
@@ -569,16 +569,56 @@ public sealed class ScopesTests
         const int h = 920;
         var prevW = content.Width;
         var prevH = content.Height;
+        Grid? host = null;
         try
         {
             content.ClearValue(FrameworkElement.WidthProperty);
             content.ClearValue(FrameworkElement.HeightProperty);
             content.Width = w;
             content.Height = h;
-            WpfTestHost.CaptureLayout(window, content, Path.Combine(dir, fileName));
+            host = new Grid { Width = w, Height = h, Background = window.Background };
+            window.Content = null;
+            window.UpdateLayout();
+            host.Children.Add(content);
+            TextElement.SetFontSize(content, window.FontSize);
+            TextElement.SetFontFamily(content, window.FontFamily);
+            host.Measure(new Size(w, h));
+            host.Arrange(new Rect(0, 0, w, h));
+            host.UpdateLayout();
+            window.UpdateLayout();
+            host.UpdateLayout();
+
+            // Verify all 3 scope plots are completely unclipped and visible in DiagnosticsScroller when expanded.
+            if (window.ScopesPreferencesForTests.IsPanelExpanded && window.ScopesPreferencesForTests.CollapsedCards.Count == 0)
+            {
+                var scroller = window.DiagnosticsScrollerForTests;
+                foreach (FrameworkElement plot in new FrameworkElement[]
+                         {
+                             window.ScopesPanelForTests.WaveformPlotForTests,
+                             window.ScopesPanelForTests.ParadePlotForTests,
+                             window.ScopesPanelForTests.VectorscopePlotForTests,
+                         })
+                {
+                    Assert.Equal(Visibility.Visible, plot.Visibility);
+                    Assert.True(plot.ActualHeight >= 60, $"Plot height too small: {plot.ActualHeight}");
+                    var bounds = plot.TransformToAncestor(scroller).TransformBounds(new Rect(0, 0, plot.ActualWidth, plot.ActualHeight));
+                    Assert.True(bounds.Top >= -0.5, $"Scope plot {plot.Name} clipped at top: {bounds.Top}");
+                    Assert.True(bounds.Bottom <= scroller.ViewportHeight + 1.0,
+                        $"Scope plot clipped at bottom: bottom={bounds.Bottom:F1}, viewport={scroller.ViewportHeight:F1}");
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(alsoSaveInspector))
+            {
+                SaveElementScreenshot(window.AdjustmentPanel, alsoSaveInspector, fallbackDir);
+            }
+            var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+            rtb.Render(host);
+            WritePng(rtb, Path.Combine(dir, fileName));
         }
         finally
         {
+            host?.Children.Remove(content);
             content.Width = prevW;
             content.Height = prevH;
             if (!ReferenceEquals(window.Content, content))

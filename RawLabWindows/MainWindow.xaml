@@ -414,7 +414,7 @@
                 <Button x:Name="ResetAllButton" Click="ResetMenuClicked" DockPanel.Dock="Right" Padding="6,3" Style="{StaticResource ToolButton}" ToolTip="{DynamicResource '重置调整'}" AutomationProperties.Name="{DynamicResource '重置调整'}"><local:EditorIcon Kind="Reset" Width="18" Height="18"/></Button>
                 <TextBlock Text="{DynamicResource '调整栏'}" FontWeight="SemiBold" VerticalAlignment="Center"/>
               </DockPanel>
-              <ScrollViewer x:Name="DiagnosticsScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="380">
+              <ScrollViewer x:Name="DiagnosticsScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="560">
                 <StackPanel>
               <Border x:Name="HistogramSurface" BorderBrush="{DynamicResource Outline}" BorderThickness="0,1,0,1" Padding="0,3" Visibility="Collapsed">
                 <DockPanel>

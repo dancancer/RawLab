@@ -21,30 +21,30 @@ public sealed class ScopesPanel : StackPanel
     private readonly TextBlock headerTitle = new() { FontWeight = FontWeights.SemiBold, Margin = new Thickness(6, 0, 0, 0) };
     private readonly TextBlock collapsedAnchorBadge = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
 
-    private readonly StackPanel bodyHost = new() { Margin = new Thickness(2, 4, 2, 4) };
-    private readonly Border placeholderCard = new() { CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1), Padding = new Thickness(10, 10, 10, 10), Margin = new Thickness(0, 2, 0, 0) };
+    private readonly StackPanel bodyHost = new() { Margin = new Thickness(2, 3, 2, 2) };
+    private readonly Border placeholderCard = new() { CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1), Padding = new Thickness(8, 8, 8, 8), Margin = new Thickness(0, 2, 0, 0) };
     private readonly TextBlock placeholderText = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Center };
 
     private readonly StackPanel activeContent = new();
-    private readonly Border sidePickerContainer = new() { CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1), Padding = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Left };
-    private readonly Button beforeSideButton = new() { MinHeight = 24, Padding = new Thickness(9, 2, 9, 2), Margin = new Thickness(0) };
-    private readonly Button afterSideButton = new() { MinHeight = 24, Padding = new Thickness(9, 2, 9, 2), Margin = new Thickness(0) };
-    private readonly ToggleButton pinModeButton = new() { Width = 28, Height = 26, MinHeight = 26, Padding = new Thickness(4), Margin = new Thickness(0) };
-    private readonly EditorIcon pinModeIcon = new() { Kind = "Inspection", Width = 14, Height = 14 };
+    private readonly Border sidePickerContainer = new() { CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Padding = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button beforeSideButton = new() { MinHeight = 20, Padding = new Thickness(7, 1, 7, 1), Margin = new Thickness(0) };
+    private readonly Button afterSideButton = new() { MinHeight = 20, Padding = new Thickness(7, 1, 7, 1), Margin = new Thickness(0) };
+    private readonly ToggleButton pinModeButton = new() { Width = 22, Height = 20, MinHeight = 20, Padding = new Thickness(3), Margin = new Thickness(0, 0, 5, 0) };
+    private readonly EditorIcon pinModeIcon = new() { Kind = "Inspection", Width = 12, Height = 12 };
 
-    private readonly Border anchorStrip = new() { CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1), Padding = new Thickness(7, 5, 7, 5), Margin = new Thickness(0, 5, 0, 0) };
-    private readonly Border liveSwatch = new() { Width = 10, Height = 10, CornerRadius = new CornerRadius(2), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock liveReadout = new() { FontSize = 11, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button clearAnchorsButton = new() { Width = 22, Height = 22, MinHeight = 22, Padding = new Thickness(3), Margin = new Thickness(4, 0, 0, 0) };
-    private readonly WrapPanel anchorChipsHost = new() { Margin = new Thickness(0, 4, 0, 0) };
-    private readonly TextBlock anchorEmptyHint = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap };
+    private readonly Border anchorStrip = new() { CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Padding = new Thickness(5, 3, 5, 3), Margin = new Thickness(0, 1, 0, 0) };
+    private readonly Border liveSwatch = new() { Width = 8, Height = 8, CornerRadius = new CornerRadius(2), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock liveReadout = new() { FontSize = 10.5, Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button clearAnchorsButton = new() { Width = 18, Height = 18, MinHeight = 18, Padding = new Thickness(2), Margin = new Thickness(4, 0, 0, 0) };
+    private readonly WrapPanel anchorChipsHost = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock anchorEmptyHint = new() { FontSize = 10.5, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
 
     private readonly StackPanel cardsHost = new();
     private readonly Dictionary<ScopeCardKind, CardView> cardViews = new();
 
-    private readonly LumaWaveformScopePlot waveformPlot = new() { Height = 118 };
-    private readonly RGBParadeScopePlot paradePlot = new() { Height = 112 };
-    private readonly VectorscopeScopePlot vectorscopePlot = new() { Height = 152 };
+    private readonly LumaWaveformScopePlot waveformPlot = new() { Height = 66 };
+    private readonly RGBParadeScopePlot paradePlot = new() { Height = 66 };
+    private readonly VectorscopeScopePlot vectorscopePlot = new() { Height = 104 };
 
     private ScopeCardPreferences preferences = new();
     private IReadOnlyList<ScopeAnchorDisplayInfo> anchors = [];
@@ -146,6 +146,8 @@ public sealed class ScopesPanel : StackPanel
     private void BuildVisualTree()
     {
         toggleButton.SetResourceReference(StyleProperty, "ToolButton");
+        toggleButton.MinHeight = 24;
+        toggleButton.Padding = new Thickness(6, 2, 6, 2);
         AutomationProperties.SetAutomationId(toggleButton, "scopes.toggle");
         toggleButton.Click += (_, _) => ToggleExpandedRequested?.Invoke();
 
@@ -161,21 +163,9 @@ public sealed class ScopesPanel : StackPanel
         titleStack.Children.Add(headerTitle);
         headerDock.Children.Add(titleStack);
         toggleButton.Content = headerDock;
-        Children.Add(toggleButton);
 
-        placeholderCard.SetResourceReference(Border.BackgroundProperty, "InputSurface");
-        placeholderCard.SetResourceReference(Border.BorderBrushProperty, "Outline");
-        placeholderText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        placeholderCard.Child = placeholderText;
-
-        // Top controls bar: A/B segmented toggle + pin toggle
-        var controlsDock = new DockPanel();
-        DockPanel.SetDock(pinModeButton, Dock.Right);
-        AutomationProperties.SetAutomationId(pinModeButton, "scopes.pinMode");
-        pinModeButton.Content = pinModeIcon;
-        pinModeButton.Click += (_, _) => PinModeToggled?.Invoke();
-        controlsDock.Children.Add(pinModeButton);
-
+        // Top bar: collapsible header on left, A/B segmented toggle on right when expanded
+        var topRowDock = new DockPanel();
         sidePickerContainer.SetResourceReference(Border.BackgroundProperty, "InputSurface");
         sidePickerContainer.SetResourceReference(Border.BorderBrushProperty, "Outline");
         AutomationProperties.SetAutomationId(sidePickerContainer, "scopes.sidePicker");
@@ -183,8 +173,8 @@ public sealed class ScopesPanel : StackPanel
 
         beforeSideButton.SetResourceReference(StyleProperty, "QuietButton");
         afterSideButton.SetResourceReference(StyleProperty, "QuietButton");
-        beforeSideButton.FontSize = 11.5;
-        afterSideButton.FontSize = 11.5;
+        beforeSideButton.FontSize = 11.0;
+        afterSideButton.FontSize = 11.0;
         AutomationProperties.SetAutomationId(beforeSideButton, "scopes.side.before");
         AutomationProperties.SetAutomationId(afterSideButton, "scopes.side.after");
         beforeSideButton.Click += (_, _) => ComparisonSideChanged?.Invoke(ScopeComparisonSide.Before);
@@ -192,33 +182,50 @@ public sealed class ScopesPanel : StackPanel
         sideRow.Children.Add(beforeSideButton);
         sideRow.Children.Add(afterSideButton);
         sidePickerContainer.Child = sideRow;
-        controlsDock.Children.Add(sidePickerContainer);
-        activeContent.Children.Add(controlsDock);
+        DockPanel.SetDock(sidePickerContainer, Dock.Right);
+        topRowDock.Children.Add(sidePickerContainer);
+        topRowDock.Children.Add(toggleButton);
+        Children.Add(topRowDock);
 
-        // Live readout + 1..4 pinned anchors strip
+        placeholderCard.SetResourceReference(Border.BackgroundProperty, "InputSurface");
+        placeholderCard.SetResourceReference(Border.BorderBrushProperty, "Outline");
+        placeholderText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        placeholderCard.Child = placeholderText;
+
+        // Single compact row: pin button + live readout + 1..4 anchor chips + clear button
         anchorStrip.SetResourceReference(Border.BackgroundProperty, "InputSurface");
         anchorStrip.SetResourceReference(Border.BorderBrushProperty, "Outline");
-        var stripStack = new StackPanel();
-        var liveRow = new DockPanel();
+        var stripDock = new DockPanel { LastChildFill = true };
+
         clearAnchorsButton.SetResourceReference(StyleProperty, "QuietButton");
-        clearAnchorsButton.Content = new EditorIcon { Kind = "Dismiss", Width = 10, Height = 10 };
+        clearAnchorsButton.Content = new EditorIcon { Kind = "Dismiss", Width = 9, Height = 9 };
         AutomationProperties.SetAutomationId(clearAnchorsButton, "scopes.clearAnchors");
         clearAnchorsButton.Click += (_, _) => ClearAnchorsRequested?.Invoke();
         DockPanel.SetDock(clearAnchorsButton, Dock.Right);
-        liveRow.Children.Add(clearAnchorsButton);
+        stripDock.Children.Add(clearAnchorsButton);
 
-        var liveLeft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var liveLeft = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+        };
+        AutomationProperties.SetAutomationId(pinModeButton, "scopes.pinMode");
+        pinModeButton.Content = pinModeIcon;
+        pinModeButton.Click += (_, _) => PinModeToggled?.Invoke();
+        liveLeft.Children.Add(pinModeButton);
+
         liveSwatch.BorderBrush = new SolidColorBrush(Color.FromArgb(95, 255, 255, 255));
         Typography.SetNumeralAlignment(liveReadout, FontNumeralAlignment.Tabular);
         AutomationProperties.SetAutomationId(liveReadout, "scopes.liveReadout");
         liveLeft.Children.Add(liveSwatch);
         liveLeft.Children.Add(liveReadout);
-        liveRow.Children.Add(liveLeft);
-        stripStack.Children.Add(liveRow);
+        DockPanel.SetDock(liveLeft, Dock.Left);
+        stripDock.Children.Add(liveLeft);
 
         anchorEmptyHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        stripStack.Children.Add(anchorChipsHost);
-        anchorStrip.Child = stripStack;
+        stripDock.Children.Add(anchorChipsHost);
+        anchorStrip.Child = stripDock;
         activeContent.Children.Add(anchorStrip);
 
         // Prebuild all 3 scope cards cleanly
@@ -241,7 +248,7 @@ public sealed class ScopesPanel : StackPanel
         {
             CornerRadius = new CornerRadius(5),
             BorderThickness = new Thickness(1),
-            Margin = new Thickness(0, 5, 0, 0),
+            Margin = new Thickness(0, 4, 0, 0),
             Tag = kind,
             AllowDrop = true,
         };
@@ -272,17 +279,17 @@ public sealed class ScopesPanel : StackPanel
         };
 
         var root = new StackPanel();
-        var headerDock = new DockPanel { Margin = new Thickness(4, 3, 4, 3) };
+        var headerDock = new DockPanel { Margin = new Thickness(4, 2, 4, 1) };
 
-        var moveUp = new Button { Width = 22, Height = 22, MinHeight = 22, Padding = new Thickness(3), Margin = new Thickness(0, 0, 2, 0) };
+        var moveUp = new Button { Width = 20, Height = 20, MinHeight = 20, Padding = new Thickness(3), Margin = new Thickness(0, 0, 2, 0) };
         moveUp.SetResourceReference(StyleProperty, "QuietButton");
-        moveUp.Content = new EditorIcon { Kind = "ArrowUp", Width = 11, Height = 11 };
+        moveUp.Content = new EditorIcon { Kind = "ArrowUp", Width = 10, Height = 10 };
         AutomationProperties.SetAutomationId(moveUp, automationId + ".up");
         moveUp.Click += (_, _) => CardMoveRequested?.Invoke(kind, -1);
 
-        var moveDown = new Button { Width = 22, Height = 22, MinHeight = 22, Padding = new Thickness(3), Margin = new Thickness(0) };
+        var moveDown = new Button { Width = 20, Height = 20, MinHeight = 20, Padding = new Thickness(3), Margin = new Thickness(0) };
         moveDown.SetResourceReference(StyleProperty, "QuietButton");
-        moveDown.Content = new EditorIcon { Kind = "ArrowDown", Width = 11, Height = 11 };
+        moveDown.Content = new EditorIcon { Kind = "ArrowDown", Width = 10, Height = 10 };
         AutomationProperties.SetAutomationId(moveDown, automationId + ".down");
         moveDown.Click += (_, _) => CardMoveRequested?.Invoke(kind, 1);
 
@@ -292,8 +299,8 @@ public sealed class ScopesPanel : StackPanel
         DockPanel.SetDock(moveStack, Dock.Right);
         headerDock.Children.Add(moveStack);
 
-        var cardChevron = new EditorIcon { Kind = "ChevronDown", Width = 12, Height = 12, RenderTransformOrigin = new Point(0.5, 0.5) };
-        var cardTitle = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var cardChevron = new EditorIcon { Kind = "ChevronDown", Width = 11, Height = 11, RenderTransformOrigin = new Point(0.5, 0.5) };
+        var cardTitle = new TextBlock { FontSize = 11.0, FontWeight = FontWeights.SemiBold, Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         var collapseRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         collapseRow.Children.Add(cardChevron);
         collapseRow.Children.Add(cardTitle);
@@ -301,8 +308,8 @@ public sealed class ScopesPanel : StackPanel
         var collapseButton = new Button
         {
             HorizontalContentAlignment = HorizontalAlignment.Left,
-            MinHeight = 24,
-            Padding = new Thickness(3, 1, 6, 1),
+            MinHeight = 20,
+            Padding = new Thickness(2, 1, 6, 1),
             Margin = new Thickness(0),
             Content = collapseRow,
         };
@@ -335,7 +342,7 @@ public sealed class ScopesPanel : StackPanel
         headerDock.Children.Add(collapseButton);
         root.Children.Add(headerDock);
 
-        var plotContainer = new Border { Padding = new Thickness(5, 1, 5, 5), Child = plot };
+        var plotContainer = new Border { Padding = new Thickness(4, 0, 4, 4), Child = plot };
         root.Children.Add(plotContainer);
         cardBorder.Child = root;
 
@@ -353,6 +360,9 @@ public sealed class ScopesPanel : StackPanel
             : Visibility.Visible;
 
         bodyHost.Visibility = preferences.IsPanelExpanded ? Visibility.Visible : Visibility.Collapsed;
+        sidePickerContainer.Visibility = preferences.IsPanelExpanded && hasPhoto && !isTransformEditing
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         UpdateDynamicAccessibilityAndPlaceholders();
 
         if (!preferences.IsPanelExpanded)
@@ -436,13 +446,15 @@ public sealed class ScopesPanel : StackPanel
 
         foreach (var anchor in anchors)
         {
+            var lumaPct = Math.Clamp((int)Math.Round(anchor.Luma * 100.0), 0, 100);
             var chipBorder = new Border
             {
                 CornerRadius = new CornerRadius(4),
                 BorderThickness = new Thickness(1),
-                Margin = new Thickness(0, 2, 3, 2),
+                Margin = new Thickness(0, 1, 3, 1),
                 Padding = new Thickness(4, 1, 2, 1),
                 Cursor = Cursors.Hand,
+                ToolTip = $"#{anchor.Number} · Y' {lumaPct}%",
             };
             chipBorder.SetResourceReference(Border.BackgroundProperty, anchor.IsSelected ? "SelectedSurface" : "RaisedSurface");
             chipBorder.SetResourceReference(Border.BorderBrushProperty, anchor.IsSelected ? "Accent" : "Outline");
@@ -451,21 +463,20 @@ public sealed class ScopesPanel : StackPanel
             var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             var swatch = new Border
             {
-                Width = 9,
-                Height = 9,
+                Width = 8,
+                Height = 8,
                 CornerRadius = new CornerRadius(2),
                 BorderThickness = new Thickness(1),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(110, 255, 255, 255)),
                 Background = new SolidColorBrush(Color.FromRgb(ToByte(anchor.R), ToByte(anchor.G), ToByte(anchor.B))),
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            var lumaPct = Math.Clamp((int)Math.Round(anchor.Luma * 100.0), 0, 100);
             var label = new TextBlock
             {
-                Text = string.Create(CultureInfo.InvariantCulture, $"{anchor.Number}  {lumaPct}%"),
+                Text = anchor.Number.ToString(CultureInfo.InvariantCulture),
                 FontSize = 10.5,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(4, 0, 2, 0),
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(3, 0, 1, 0),
                 VerticalAlignment = VerticalAlignment.Center,
             };
             label.SetResourceReference(TextBlock.ForegroundProperty, anchor.IsSelected ? "SelectedForeground" : "Foreground");
@@ -473,12 +484,12 @@ public sealed class ScopesPanel : StackPanel
 
             var removeBtn = new Button
             {
-                Width = 16,
-                Height = 16,
-                MinHeight = 16,
+                Width = 14,
+                Height = 14,
+                MinHeight = 14,
                 Padding = new Thickness(2),
-                Margin = new Thickness(2, 0, 0, 0),
-                Content = new EditorIcon { Kind = "Dismiss", Width = 8, Height = 8 },
+                Margin = new Thickness(1, 0, 0, 0),
+                Content = new EditorIcon { Kind = "Dismiss", Width = 7, Height = 7 },
                 ToolTip = Loc.Format("移除锚点 {0}", anchor.Number),
             };
             removeBtn.SetResourceReference(StyleProperty, "QuietButton");
