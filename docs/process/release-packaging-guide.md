@@ -153,7 +153,7 @@
 
 托管 CI 没有 GPU，macOS 托管机也不跑 `external_raw` 标签的真实 RAW 测试；0.17.0 的 Android 驱动问题与 DNG、单色 RAW 问题都落在这块盲区。每个候选版本都要在本机桌面和实体 Android 平板上各跑一次本门禁，缺真机不能免除。
 
-1. **样片来源**：清单固定在 `lutools/tests/fixtures/raw-gate-samples.json`，全部来自 raw.pixls.us，逐个核对过站点标注的 CC0 许可与 SHA-256（核对方法写在清单的 `license_evidence`）。样片不入库：脚本默认在主工作区 `.cache/shared/raw-gate-2026-12/` 与 `.cache/shared/raw-reference/raw-pixls-large-20261022/` 查找，新机器加 `--fetch <目录>` 从 raw.pixls.us 下载并校验。样片缺失或校验不符直接判失败，不会跳过。清单的 `missing` 列出尚无 CC0 样片、因此未覆盖的机型（目前是 Leica M11）。
+1. **样片来源**：清单固定在 `lutools/tests/fixtures/raw-gate-samples.json`，全部来自 raw.pixls.us，逐个核对过站点标注的 CC0 许可与 SHA-256（核对方法写在清单的 `license_evidence`）。样片不入库：脚本默认在主工作区 `.cache/shared/raw-gate-2026-12/` 与 `.cache/shared/raw-reference/raw-pixls-large-20261022/` 查找，新机器加 `--fetch <目录>` 从 raw.pixls.us 下载并校验。清单 `samples` 里的样片在本机缺失或校验不符直接判失败，不会跳过。清单的 `not_covered` 列出公开渠道还没有 CC0 样片的机型（目前是 Leica M11）：表格下方逐条写出机型和原因，但不计入判定和退出码，避免门禁因为拿不到的样片而常红；有了公开样片后把它移进 `samples`。
 2. **桌面**：用任一 `BUILD_TESTING=ON` 的 lutools 构建目录（例如 4.1 中 arm64 的 `RAWLAB_BUILD_DIR`），脚本构建 `raw_gate_tests`，通过环境变量 `RAWLAB_TEST_RAW_GATE_DIRECTORY` 传入样片目录并执行 `ctest -L raw_gate`（`external_raw` 的子集，每个样片一个测试、各自进程）：GPU 选 Auto，渲染 1280 预览后原尺寸导出 JPEG，并核对宽高比、像素数（不低于 raw.pixls.us 登记值的 80%）和画面非纯色。
 3. **Android 实体设备**：平板 Lenovo TB320FC（Adreno 730，Android 15，序列号见 `release-hosts.md`）。在 `RawLabAndroid/` 下构建独立包名 `com.rawlab.android.rawgate` 的调试包，不覆盖用户安装与数据：
    ```bash
@@ -166,7 +166,7 @@
      --android <serial> --app-apk <app-debug.apk> --test-apk <app-debug-androidTest.apk>
    ```
    2026-12 实测整套约 9 分钟（桌面约 1 分钟，平板约 7.5 分钟）。只跑一端时去掉另一端的参数。脚本输出逐样片的 Markdown 表格并以退出码表示结果；桌面日志在构建目录的 `raw-gate-ctest.log`，Android 每次运行的日志在 `--out`（默认 `.cache/tmp/raw-gate/`）。
-5. **通过标准**：表格每个单元格都是 `PASS`，退出码为 `0`；Force 列的预览与导出后端必须都是 `gles`（Force 报告 CPU 视为伪造 GPU 结果，判失败）；Auto 列如实记录后端。`known issues` 列只是指向已登记的问题，不改变判定。出现 `FAIL` 时先修复；若用户明确批准带着已知问题发布，须在 `BUILD-PROVENANCE.json` 与发布说明中写明失败行、失败阶段和 issue 编号。
+5. **通过标准**：表格每个单元格都是 `PASS`，退出码为 `0`；表格下方的 `Not covered` 行只作记录，不影响结论，但要随表格一起写进发布记录；Force 列的预览与导出后端必须都是 `gles`（Force 报告 CPU 视为伪造 GPU 结果，判失败）；Auto 列如实记录后端。`known issues` 列只是指向已登记的问题，不改变判定。出现 `FAIL` 时先修复；若用户明确批准带着已知问题发布，须在 `BUILD-PROVENANCE.json` 与发布说明中写明失败行、失败阶段和 issue 编号。
 6. 把表格与运行环境（设备型号、Android 版本、GLES 渲染器、APK 的提交 SHA）写进 `BUILD-PROVENANCE.json`；平板上留下的 `com.rawlab.android.rawgate` 隔离包不含用户数据，可留作下次复用。
 
 ### 4.4 iOS（未签名 `.ipa`）

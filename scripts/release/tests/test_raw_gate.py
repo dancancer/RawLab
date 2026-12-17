@@ -1,12 +1,15 @@
 """Release RAW gate: the sample manifest, CTest registration and pass/fail reporting never hide a sample."""
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 SPEC = importlib.util.spec_from_file_location("raw_gate", ROOT / "scripts/release/raw_gate.py")
@@ -28,6 +31,8 @@ class Manifest(unittest.TestCase):
             self.assertGreater(sample["bytes"], 0)
             self.assertGreater(sample["megapixels"], 0)
             self.assertTrue(all(isinstance(n, int) for n in sample.get("known_issues", [])))
+        for gap in manifest["not_covered"]:
+            self.assertEqual({"camera", "reason"}, set(gap), "not_covered lists bodies without any public sample")
 
     def test_sample_files_are_never_committed(self):
         tracked = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
@@ -50,7 +55,7 @@ def write_manifest(directory: Path, payload: bytes) -> dict:
         {"id": 2, "file": "bad.raw", "bytes": len(payload), "sha256": "0" * 64, "camera": "Bad", "megapixels": 1.0},
         {"id": 3, "file": "absent.raw", "bytes": 1, "sha256": "0" * 64, "camera": "Absent", "megapixels": 1.0,
          "known_issues": [906]},
-    ], "missing": [{"camera": "Leica M11", "reason": "not published"}]}
+    ], "not_covered": [{"camera": "Leica M11", "reason": "not published"}]}
 
 
 class Reporting(unittest.TestCase):
@@ -77,7 +82,7 @@ class Reporting(unittest.TestCase):
         text, ok = gate.table(manifest, {1: passed, 2: {"result": "FAIL", "reason": "SHA-256"}}, None, ["auto"])
         self.assertFalse(ok)
         self.assertIn("| 3 | Absent | 1.0 | - | #906 |", text)
-        self.assertIn("Not covered: Leica M11", text)
+        self.assertIn("Leica M11 - not published", text)
         _, ok = gate.table({"samples": manifest["samples"][:1]}, {1: passed}, None, ["auto"])
         self.assertTrue(ok)
         _, ok = gate.table({"samples": manifest["samples"][:1]}, {1: passed}, {}, ["auto"])
@@ -111,6 +116,54 @@ class Reporting(unittest.TestCase):
         self.assertEqual(["-s", "HA1ZKK0Q"], device.adb[1:])
         source = (ROOT / "scripts/release/raw_gate.py").read_text(encoding="utf-8")
         self.assertNotRegex(source, re.compile(r"\buninstall\b|pm clear"))
+
+
+class Verdict(unittest.TestCase):
+    """main() end to end with cmake/ctest faked, so only the script's own verdict is under test."""
+
+    def run_gate(self, manifest: dict, present: dict[str, bytes]) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            samples, build = root / "samples", root / "build"
+            samples.mkdir()
+            build.mkdir()
+            for name, payload in present.items():
+                (samples / name).write_bytes(payload)
+
+            def fake_run(cmd, **kwargs):
+                stdout = ""
+                if cmd[0] == "ctest":
+                    # ctest 一律报通过：缺样片或校验不符的失败只能来自脚本自己的核对。
+                    stdout = "\n".join(
+                        f"RAW_GATE id={s['id']} preview_backend=metal export_backend=metal preview_ms=1 export_ms=2 "
+                        f"result=PASS\n{n}/9 Test #{n}: raw_gate_{s['id']} ......   Passed    0.10 sec"
+                        for n, s in enumerate(manifest["samples"], 1))
+                return subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+            output = io.StringIO()
+            with mock.patch.object(gate, "load_manifest", return_value=manifest), \
+                    mock.patch.object(gate.subprocess, "run", fake_run), contextlib.redirect_stdout(output):
+                code = gate.main(["--desktop-build", str(build), "--samples", str(samples),
+                                  "--out", str(root / "out")])
+        return code, output.getvalue()
+
+    def test_not_covered_bodies_alone_do_not_fail_the_gate(self):
+        manifest = write_manifest(Path("."), b"raw")
+        manifest["samples"] = manifest["samples"][:1]
+        code, text = self.run_gate(manifest, {"good.raw": b"raw"})
+        self.assertEqual(0, code, text)
+        self.assertIn("Not covered (no public sample; not part of the verdict): Leica M11 - not published", text)
+        self.assertIn("raw gate: PASS", text)
+
+    def test_manifest_sample_missing_or_mismatched_locally_still_fails(self):
+        for extra, files, reason in ((3, {}, "sample missing"), (2, {"bad.raw": b"raw"}, "SHA-256")):
+            with self.subTest(sample=extra):
+                manifest = write_manifest(Path("."), b"raw")
+                manifest["samples"] = [s for s in manifest["samples"] if s["id"] in (1, extra)]
+                code, text = self.run_gate(manifest, {"good.raw": b"raw", **files})
+                self.assertEqual(1, code, text)
+                self.assertIn(reason, text)
+                self.assertIn("raw gate: FAIL", text)
 
 
 if __name__ == "__main__":

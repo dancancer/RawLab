@@ -5,10 +5,10 @@
   "license": "CC0-1.0",
   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
   "license_evidence": "Checked 2026-12-17 against https://raw.pixls.us/json/getrepository.php?set=all (the data behind the site's repository table): the per-file License column of every id below reads 'Creative Commons 0 - Public Domain' and links to the CC0 1.0 dedication, and the site's SHA-256 for each id equals the sha256 below.",
-  "missing": [
+  "not_covered": [
     {
       "camera": "Leica M11",
-      "reason": "Not on raw.pixls.us as of 2026-12-17 (newest Leica M body listed: M10-R). Add it here once a CC0 sample exists."
+      "reason": "Not on raw.pixls.us as of 2026-12-17 (newest Leica M body listed: M10-R). Move it into samples once a CC0 sample exists."
     }
   ],
   "samples": [

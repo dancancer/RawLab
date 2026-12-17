@@ -3,7 +3,9 @@
 
 Samples come from lutools/tests/fixtures/raw-gate-samples.json (raw.pixls.us, CC0). They are never committed;
 the gate finds them in --samples directories (default: the shared caches), checks size and SHA-256, and with
---fetch downloads missing ones from raw.pixls.us. A missing or mismatched sample is a FAIL row, never a skip.
+--fetch downloads missing ones from raw.pixls.us. A manifest sample that is missing or mismatched locally is a FAIL
+row, never a skip. Bodies with no public CC0 sample at all (manifest `not_covered`) are printed as "Not covered" with
+the reason and are left out of the verdict, so the gate is not permanently red over files nobody can obtain.
 
   python3 scripts/release/raw_gate.py --desktop-build <lutools build dir>
   python3 scripts/release/raw_gate.py --android <serial> --app-apk <app.apk> --test-apk <test.apk>
@@ -15,7 +17,7 @@ data are never touched); the script only uses `adb -s <serial>`, installs with `
 clears data, pushes one sample at a time to /data/local/tmp/rawlab-raw-gate (readable by the debuggable app; the
 app's external files directory is not readable for files written by adb) and deletes it afterwards. Each sample
 runs once per GPU mode (default auto,force) in its own instrumentation process.
-Exit status is 0 only when every sample passes every requested check.
+Exit status is 0 only when every manifest sample passes every requested check.
 """
 from __future__ import annotations
 
@@ -219,8 +221,9 @@ def table(manifest: dict, desktop: dict | None, android: dict | None, modes: lis
         rows.append(row)
     lines = ["| " + " | ".join(r) + " |" for r in rows]
     lines.insert(1, "|" + "---|" * len(header))
-    for missing in manifest.get("missing", []):
-        lines.append(f"\nNot covered: {missing['camera']} - {missing['reason']}")
+    # 没有公开样片的机型无法补齐，计入判定只会让门禁常红而被忽视；照实列出，不影响 ok。
+    for gap in manifest.get("not_covered", []):
+        lines.append(f"\nNot covered (no public sample; not part of the verdict): {gap['camera']} - {gap['reason']}")
     return "\n".join(lines), ok
 
 
