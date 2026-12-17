@@ -4,6 +4,7 @@
 #include "gpu/hdr_gpu_bands.h"
 #include "gpu/metal_hdr_shader.h"
 #include "gpu/metal_library_loader.h"
+#include "gpu/metal_texture_limits.h"
 #include "gpu/device_retry.h"
 #include "core/hdr_look.h"
 #include "core/photo_geometry.h"
@@ -1545,6 +1546,11 @@ bool metalHdrMapDisplaySurface(
         if (surfW < width || surfH < height || surfBpe != expectedBpe ||
             surfRow < static_cast<size_t>(width) * expectedBpe) {
             outcome = {false, false, HdrGpuBackend::Metal, "IOSurface layout does not match HDR display format"};
+            return false;
+        }
+        // 超限描述符会让 Metal 断言终止进程；报告不支持后调用方显示 SDR。
+        if (!sony2fuji::gpu::metalTex2DFits(ctx.device, width, height)) {
+            outcome = {false, false, HdrGpuBackend::Metal, "HDR display surface exceeds the Metal 2D texture size limit"};
             return false;
         }
         MTLTextureDescriptor* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:mtlFormat

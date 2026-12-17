@@ -455,6 +455,18 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         try check(waitUntil { !state.displayFailed && !mtk.isHidden && mtk.drawCallCount >= 1 },
                   "Replacing failed presentation clears isHidden and resumes rendering")
 
+        // 超过 Metal 纹理上限（16384）时 Metal 会断言终止进程；画布要在建纹理前失败并回到 SDR 提示。
+        let oversized = try TestLinearHDRImage(width: 17280, height: 8)
+        host.rootView = HDRCanvas(presentation: oversized, state: state)
+        host.layoutSubtreeIfNeeded()
+        try check(waitUntil { state.displayFailed && mtk.isHidden },
+                  "A 17280-wide presentation reports HDR display failure instead of terminating in Metal")
+        mtk.resetDrawCallCount()
+        host.rootView = HDRCanvas(presentation: linear, state: state)
+        host.layoutSubtreeIfNeeded()
+        try check(waitUntil { !state.displayFailed && !mtk.isHidden && mtk.drawCallCount >= 1 },
+                  "A normal presentation recovers after an over-limit one")
+
         // 4. Metal compute shader vs shared-core golden pixel parity. Pixels and goldens come from
         // Shared/fixtures/hdr-display-goldens-v1.json, which the core test checks bit-exact.
         let device = MTLCreateSystemDefaultDevice()!
@@ -501,6 +513,21 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
             threwOverflow = true
         }
         try check(threwOverflow, "Metal compute rejects FP16 overflow values with HDRDisplayFailure.unrepresentable")
+
+        // 计算分支直接调用：恰好等于纹理上限可以建纹理，多一个像素就在建纹理前报错。
+        let atLimit = try TestLinearHDRImage(width: 16384, height: 1)
+        let atLimitData = try HDRCanvasRenderer.metalRGBA16F(
+            linear: atLimit, parameters: HDRDisplayParameters(headroom: 2), device: device)
+        try check(atLimitData.count == 16384 * 8, "Metal compute accepts a 16384-wide texture")
+        var threwOverLimit = false
+        do {
+            _ = try HDRCanvasRenderer.metalRGBA16F(
+                linear: try TestLinearHDRImage(width: 16385, height: 1),
+                parameters: HDRDisplayParameters(headroom: 2), device: device)
+        } catch HDRDisplayFailure.invalidBuffer {
+            threwOverLimit = true
+        }
+        try check(threwOverLimit, "Metal compute rejects a 16385-wide texture before Metal asserts")
 
         // 5. #506 Stale-generation concurrency race (.automatic -> .sdr [blocked] -> .automatic)
         simulatedHeadroom = 2.0

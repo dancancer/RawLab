@@ -597,6 +597,8 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
         prepareQueue.async { [weak self, weak view, device, queue, computePipeline] in
             guard let self else { return }
             do {
+                // 三条分支都按原尺寸建纹理，超限时直接失败，界面提示"HDR 显示不可用，当前显示 SDR。"
+                try Self.requireTextureFits(width: targetPresentation.width, height: targetPresentation.height, device: device)
                 let preparedTexture: MTLTexture
                 let sourceForCache: LinearSourceBuffers?
                 let surfaceForCache: IOSurfaceRef?
@@ -771,6 +773,14 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
         DispatchQueue.main.async { [weak state] in state?.update(headroom: headroom, failed: failed) }
     }
 
+    /// 超限纹理描述符会让 Metal 断言终止进程，建纹理前先检查。
+    static func requireTextureFits(width: Int, height: Int, device: MTLDevice) throws {
+        let maxSide = MetalTextureLimits.maxTexture2DSide(device: device)
+        guard MetalTextureLimits.fits(width: width, height: height, maxSide: maxSide) else {
+            throw HDRDisplayFailure.invalidBuffer
+        }
+    }
+
     private static func makeHDRIOSurface(width: Int, height: Int) -> IOSurfaceRef? {
         guard width > 0, height > 0 else { return nil }
         let rawRow = width * 8
@@ -835,6 +845,7 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
         queue: MTLCommandQueue,
         pipeline: MTLComputePipelineState
     ) throws -> MTLTexture {
+        try requireTextureFits(width: source.width, height: source.height, device: device)
         let desc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .rgba16Float,
             width: source.width,
@@ -894,6 +905,7 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
         guard width > 0, height > 0, data.count >= width * height * 8 else {
             throw HDRDisplayFailure.invalidBuffer
         }
+        try requireTextureFits(width: width, height: height, device: device)
         let desc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .rgba16Float,
             width: width,

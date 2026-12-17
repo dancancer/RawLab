@@ -4,6 +4,7 @@
 #if defined(__APPLE__) && defined(RAWLAB_ANALOG_ENABLE_METAL)
 
 #include "gpu/metal_analog_shaders.h"
+#include "../../gpu/metal_texture_limits.h"
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -20,6 +21,8 @@
 
 namespace rawlab::analog {
 namespace {
+
+using sony2fuji::gpu::maxMetalTex2DDim;
 
 inline float smoothstepHost(float e0, float e1, float x) noexcept {
     const float t = std::clamp((x - e0) / std::max(e1 - e0, 1e-6f), 0.0f, 1.0f);
@@ -424,19 +427,6 @@ struct MetalAnalogState {
 MetalAnalogState& metalState() {
     static auto* s = new MetalAnalogState();
     return *s;
-}
-
-int maxMetalTex2DDim(id<MTLDevice> dev) noexcept {
-#if TARGET_OS_OSX
-    (void)dev;
-    return 16384;
-#else
-    if (!dev) return 16384;
-    if (@available(iOS 13.0, *)) {
-        return [dev supportsFamily:MTLGPUFamilyApple3] ? 16384 : 8192;
-    }
-    return 16384;
-#endif
 }
 
 id<MTLTexture> makePrivateTex2D(id<MTLDevice> dev, int w, int h) {

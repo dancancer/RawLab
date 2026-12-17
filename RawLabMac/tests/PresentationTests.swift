@@ -138,6 +138,17 @@ struct PresentationTests {
         viewport.fit()
         check(viewport.previewLongEdge(canvas: canvas, displayScale: 20, source: source) == 6000,
               "Preview never requests more than the source resolution")
+        // 整幅预览要整张放进一个 Metal 纹理（Mac 上限 16384），超过时 Metal 会断言终止进程。
+        var deepZoom = PhotoViewport()
+        deepZoom.zoom(by: 16)
+        check(deepZoom.previewLongEdge(canvas: canvas, displayScale: 2, source: CGSize(width: 16384, height: 10923)) == 16384,
+              "A source exactly at the texture limit keeps its full-resolution preview")
+        check(deepZoom.previewLongEdge(canvas: canvas, displayScale: 2, source: CGSize(width: 16385, height: 10923)) == 16384,
+              "A source one pixel over the texture limit gets a preview at the limit")
+        check(deepZoom.previewLongEdge(canvas: canvas, displayScale: 2, source: CGSize(width: 17280, height: 11520)) == 16384,
+              "Zooming a Sony pixel-shift image keeps the whole-image preview within the texture limit")
+        check(deepZoom.displayedLongEdge(canvas: canvas, displayScale: 2, source: CGSize(width: 17280, height: 11520)) == 17280,
+              "The WB probe edge still follows the enlarged photo past the texture limit")
         check(viewport.factor(fit: 0.2, displayScale: 2) == 0.2, "Initial canvas fits the image")
         viewport.zoom(by: 1.25)
         check(abs(viewport.factor(fit: 0.2, displayScale: 2) - 0.25) < 0.00001,
