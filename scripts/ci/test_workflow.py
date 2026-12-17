@@ -21,6 +21,7 @@ from affected_platforms import EDIT_JOB, PLATFORMS, SELECT_JOB, macos_matrix, wi
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
 CLEANUP = ROOT / ".github/workflows/pr-cache-cleanup.yml"
+RETRY = ROOT / ".github/workflows/ci-retry.yml"
 ACTIONLINT = ROOT / ".github/actionlint.yaml"
 APPLE_MODELS = ROOT / "scripts/ci/apple-models.sh"
 WINDOWS_MODELS = ROOT / "scripts/ci/windows-models.ps1"
@@ -406,6 +407,37 @@ class WorkflowContractTests(unittest.TestCase):
                     # Only cache restore steps may soft-fail and fall back to source download.
                     self.assertTrue(step.get("uses", "").startswith("actions/cache/restore@"))
 
+    def test_jobs_not_acquired_by_a_runner_are_reported_and_retried_without_changing_the_verdict(self):
+        steps = self.workflow["jobs"]["result"]["steps"]
+        verify = next(i for i, step in enumerate(steps) if "affected_platforms.py verify" in step.get("run", ""))
+        summary = [i for i, step in enumerate(steps) if "runner_acquisition.py" in step.get("run", "")]
+        self.assertEqual(summary, [verify + 1], "the summary explains verify's verdict, so it runs right after it")
+        self.assertNotIn("if", steps[verify], "verify must always decide the result job's conclusion")
+        self.assertEqual(_strip_expr(steps[verify + 1]["if"]), "!cancelled()", "explain failed runs too")
+        self.assertEqual(steps[verify + 1]["run"].strip(), "python3 scripts/ci/runner_acquisition.py summary")
+        self.assertEqual(steps[verify + 1]["env"], {"GITHUB_TOKEN": "${{ github.token }}"})
+        for step in steps:
+            self.assertNotIn("continue-on-error", step)
+
+        retry = yaml.load(RETRY.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        self.assertEqual(retry["on"], {"workflow_run": {"workflows": [self.workflow["name"]], "types": ["completed"]}})
+        self.assertEqual(retry["permissions"], {"contents": "read", "actions": "write", "checks": "read"})
+        self.assertEqual(set(retry["jobs"]), {"retry"})
+        job = retry["jobs"]["retry"]
+        self.assertEqual(_norm(job["if"]),
+                         "github.event.workflow_run.conclusion == 'failure' && "
+                         "github.event.workflow_run.head_repository.full_name == github.repository")
+        self.assertNotIn("permissions", job)
+        self.assertNotIn("self-hosted", str(job["runs-on"]))
+        self.assertLessEqual(int(job["timeout-minutes"]), 10)
+        checkout, run = job["steps"]
+        self.assertRegex(checkout["uses"], r"^actions/checkout@[0-9a-f]{40}$")
+        # No ref: workflow_run checks out the default branch, never the code of the run it judges.
+        self.assertEqual(checkout["with"], {"persist-credentials": "false", "sparse-checkout": "scripts/ci"})
+        self.assertEqual(run["run"].strip(), "python3 scripts/ci/runner_acquisition.py retry")
+        self.assertEqual(run["env"], {"GITHUB_TOKEN": "${{ github.token }}"})
+        self.assertNotIn("if", run)
+
     def test_pr_cache_cleanup_only_deletes_its_own_merge_ref(self):
         cleanup = yaml.load(CLEANUP.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
         self.assertEqual(cleanup["on"], {"pull_request": {"types": ["closed"]}})
@@ -430,6 +462,9 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertLessEqual(timeout, 180)
                 if name == "changes":
                     self.assertEqual(job["permissions"], {"contents": "read", "actions": "read"})
+                elif name == "result":
+                    # Read-only: the runner-acquisition summary lists this attempt's jobs and annotations.
+                    self.assertEqual(job["permissions"], {"contents": "read", "actions": "read", "checks": "read"})
                 else:
                     self.assertNotIn("permissions", job)
                 self.assertNotIn("self-hosted", str(job["runs-on"]))
