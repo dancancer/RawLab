@@ -1,4 +1,5 @@
 #include "chroma_denoise.h"
+#include "core/denoise_tiling.h"
 #include "core/photo_gamut.h"
 #include "gpu/denoise.h"
 
@@ -241,7 +242,7 @@ NoiseProfile estimate(const cv::Mat& lab, bool rgbInput = false,
 cv::Mat guided(const cv::Mat& lab, const cv::Mat& source, int radius, double epsilon,
                sony2fuji::GpuMode gpuMode, bool& gpuUsed) {
     cv::Mat result(source.size(),source.type());
-    constexpr int tile = 768, halo = 32;
+    constexpr int tile = sony2fuji::denoise_tiling::kChromaGuidedTile, halo = sony2fuji::denoise_tiling::kChromaGuidedHalo;
     for (int y = 0; y < source.rows; y += tile) for (int x = 0; x < source.cols; x += tile) {
         // tile 之间互不相交（各写各的 result 矩形）且循环在调用线程上，tile 顶就是安全边界；
         // 公开入口在 filter 完整结束后才把 Lab 转回 RGB，取消中途图像保持原像素。
@@ -482,7 +483,8 @@ ErrorCode applyChromaDenoiseWorking(ImageData& image, int mode, ChromaDenoiseDia
         }
         // guided 的两次半径 8 滤波、sigma .7 预平滑及 sigma 6 高通总支持小于 64。
         // 先保存原 halo，再写回中心；后续分带永远不读取已降噪的邻域。
-        constexpr int rowsPerBand = 128, halo = 64;
+        constexpr int rowsPerBand = sony2fuji::denoise_tiling::kChromaRowsPerBand;
+        constexpr int halo = sony2fuji::denoise_tiling::kChromaBandHalo;
         cv::Mat previous;
         int previousFirst = 0, previousEnd = 0;
         bool gpuUsed = false;

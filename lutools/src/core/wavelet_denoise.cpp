@@ -13,6 +13,7 @@
 
 #if defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)
 #include "wavelet_tile.h"
+#include "denoise_tiling.h"
 #include "noise_model.h"
 #include "processing_cancellation.h"
 #include "core/parallel_pixels.h"
@@ -32,8 +33,10 @@ struct WaveletGpuFailure {
     sony2fuji::GpuBackendFault fault = sony2fuji::GpuBackendFault::FilterError;
     std::string message;
 };
-constexpr int levels = 4, halo = 96, tileSize = 512;
-constexpr int coarseLevels = 6, coarseHalo = 256;
+namespace tiling = sony2fuji::denoise_tiling;
+constexpr int levels = tiling::kSwtLevels, halo = tiling::kSwtHalo, tileSize = tiling::kSwtTile;
+constexpr int coarseLevels = tiling::kSwtCoarseLevels, coarseHalo = tiling::kSwtCoarseHalo;
+constexpr int coarseTileSize = tiling::kSwtCoarseTile;
 using Bands = std::array<std::array<float,3>,levels>;
 using Sample = sony2fuji::noise_model::FlatSample;
 struct NoiseModel : sony2fuji::noise_model::ChannelNoiseFit {
@@ -394,7 +397,7 @@ cv::Mat filter(const cv::Mat& transformed,const NoiseModel& model,const sony2fuj
     const bool coarseChroma=options.chroma>0 && options.coarse>0;
     const bool coarseLuma=options.processingVersion!=sony2fuji::ProcessingVersion::Legacy && options.luma>0;
     const bool coarse=coarseLuma || coarseChroma;
-    const int centerSize=coarse ? 1024 : tileSize;
+    const int centerSize=coarse ? coarseTileSize : tileSize;
     cv::Mat output(transformed.size(),CV_32FC3);
     const int columns=(width+centerSize-1)/centerSize, rows=(height+centerSize-1)/centerSize;
     int stripes=coarse ? 4 : 8;
@@ -423,7 +426,7 @@ void filterWorking(cv::Mat& transformed,const sony2fuji::ImageData& source,sony2
     const bool coarseChroma=options.chroma>0 && options.coarse>0;
     const bool coarseLuma=options.processingVersion!=sony2fuji::ProcessingVersion::Legacy && options.luma>0;
     const bool coarse=coarseLuma || coarseChroma;
-    const int centerSize=coarse ? 1024 : tileSize;
+    const int centerSize=coarse ? coarseTileSize : tileSize;
     const int margin=coarse ? coarseHalo : halo,alignment=1<<(coarse ? coarseLevels : levels);
     const int columns=(transformed.cols+centerSize-1)/centerSize;
     const int rows=(transformed.rows+centerSize-1)/centerSize;
