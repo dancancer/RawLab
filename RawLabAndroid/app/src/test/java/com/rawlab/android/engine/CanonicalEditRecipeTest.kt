@@ -284,7 +284,7 @@ class CanonicalEditRecipeTest {
 
     @Test
     fun analogLosslessPassThroughRoundTripsAndEmitsV21() {
-        val diffJson = """{"enabled":true,"family":"Black Pro-Mist","preset":"Quarter","intensity":0.85}"""
+        val diffJson = """{"enabled":true,"family":"Shadow-Retaining Mist","preset":"Light 1/4","intensity":0.85}"""
         val filmJson = """{"enabled":true,"stock":"Portra 160","format":"120","strength":0.9}"""
         val withAnalog = EditSettings(
             opticalDiffusionJson = diffJson,
@@ -298,8 +298,18 @@ class CanonicalEditRecipeTest {
         val recipeRoot = JSONObject(decoded.toCanonicalRecipeJson(isRaster = false))
         assertEquals(21, recipeRoot.getInt("schema_version"))
         val edits = recipeRoot.getJSONObject("edits")
-        assertEquals("Black Pro-Mist", edits.getJSONObject("optical_diffusion").getString("family"))
+        assertEquals("Shadow-Retaining Mist", edits.getJSONObject("optical_diffusion").getString("family"))
+        assertEquals("Light 1/4", edits.getJSONObject("optical_diffusion").getString("preset"))
         assertEquals("Portra 160", edits.getJSONObject("film_emulsion").getString("stock"))
+
+        // Legacy trademarked diffusion alias must also round-trip losslessly for saved edits.
+        val legacyDiffJson = """{"enabled":true,"family":"Black Pro-Mist","preset":"Quarter","intensity":0.85}"""
+        val legacyDecoded = com.rawlab.android.settings.StructuredSettingsCodec.decode(
+            com.rawlab.android.settings.StructuredSettingsCodec.encode(EditSettings(opticalDiffusionJson = legacyDiffJson), "photo_edit"),
+            "photo_edit",
+        )
+        val legacyRecipe = JSONObject(legacyDecoded.toCanonicalRecipeJson(isRaster = false))
+        assertEquals("Black Pro-Mist", legacyRecipe.getJSONObject("edits").getJSONObject("optical_diffusion").getString("family"))
 
         // Explicit JSON null for opticalDiffusion / filmEmulsion must decode cleanly to null without throwing.
         val basePayload = JSONObject(com.rawlab.android.settings.StructuredSettingsCodec.encode(EditSettings(), "photo_edit").removePrefix("v3:"))

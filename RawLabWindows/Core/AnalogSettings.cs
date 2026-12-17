@@ -11,8 +11,8 @@ public sealed record AnalogHighlightRecoverySettings(
 
 public sealed record OpticalDiffusionSettings(
     bool Enabled = false,
-    string Family = "Black Pro-Mist",
-    string Preset = "Quarter",
+    string Family = "Shadow-Retaining Mist",
+    string Preset = "Light 1/4",
     double Intensity = 1.0,
     double? FocalMm = null,
     string EdgeMode = "mirrored",
@@ -108,8 +108,8 @@ public sealed record OpticalDiffusionSettings(
 
         return new OpticalDiffusionSettings(
             Enabled: GetBool(obj, "enabled", false),
-            Family: GetStr(obj, "family", "Black Pro-Mist"),
-            Preset: GetStr(obj, "preset", "Quarter"),
+            Family: GetStr(obj, "family", "Shadow-Retaining Mist"),
+            Preset: GetStr(obj, "preset", "Light 1/4"),
             Intensity: GetNum(obj, "intensity", 1.0, 0.0, 3.0),
             FocalMm: focal,
             EdgeMode: edge,

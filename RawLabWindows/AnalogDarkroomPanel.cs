@@ -507,7 +507,7 @@ public sealed class AnalogDarkroomPanel : UserControl
                 diffBody.Visibility = diffusion.Enabled ? Visibility.Visible : Visibility.Collapsed;
 
                 diffFamilyLabel.Text = Loc.Text("滤镜系列");
-                var families = catalog?.DiffusionFamilies ?? ["Black Pro-Mist", "Glimmer Glass"];
+                var families = catalog?.DiffusionFamilies ?? ["Shadow-Retaining Mist", "Sparkle Highlight Veil"];
                 PopulateCombo(diffFamilyBox, families.Select(fam => new TaggedItem(fam, fam)), diffusion.Family);
 
                 diffPresetLabel.Text = Loc.Text("档位");

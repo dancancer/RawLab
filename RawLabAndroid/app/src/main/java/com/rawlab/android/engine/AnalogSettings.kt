@@ -12,8 +12,8 @@ data class AnalogHighlightRecoverySettings(
 
 data class OpticalDiffusionSettings(
     val enabled: Boolean = false,
-    val family: String = "Black Pro-Mist",
-    val preset: String = "Quarter",
+    val family: String = "Shadow-Retaining Mist",
+    val preset: String = "Light 1/4",
     val intensity: Double = 1.0,
     val focalMm: Double? = null,
     val edgeMode: String = "mirrored",
@@ -87,8 +87,8 @@ data class OpticalDiffusionSettings(
 
             return OpticalDiffusionSettings(
                 enabled = obj.optBoolean("enabled", false),
-                family = obj.optString("family", "Black Pro-Mist").ifEmpty { "Black Pro-Mist" },
-                preset = obj.optString("preset", "Quarter").ifEmpty { "Quarter" },
+                family = obj.optString("family", "Shadow-Retaining Mist").ifEmpty { "Shadow-Retaining Mist" },
+                preset = obj.optString("preset", "Light 1/4").ifEmpty { "Light 1/4" },
                 intensity = obj.optDouble("intensity", 1.0).let { if (it.isFinite()) it.coerceIn(0.0, 3.0) else 1.0 },
                 focalMm = focal,
                 edgeMode = edge,

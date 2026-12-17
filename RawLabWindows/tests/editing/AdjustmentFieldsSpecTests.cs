@@ -272,8 +272,11 @@ public sealed class AdjustmentFieldsSpecTests
     [Trait("Category", "Model")]
     public void AnalogCopyPastePresetRoundTripSummaryAndValidation()
     {
+        Assert.Equal("Shadow-Retaining Mist", OpticalDiffusionSettings.Default.Family);
+        Assert.Equal("Light 1/4", OpticalDiffusionSettings.Default.Preset);
+
         var diff = new OpticalDiffusionSettings(
-            Enabled: true, Family: "Black Pro-Mist", Preset: "Quarter", Intensity: 1.25,
+            Enabled: true, Family: "Shadow-Retaining Mist", Preset: "Light 1/4", Intensity: 1.25,
             FocalMm: 50.0, EdgeMode: "repeated", EdgeGain: 1.15, HighlightBoostEv: 0.5,
             HighlightRecovery: new AnalogHighlightRecoverySettings(Enabled: true, Radius: 10.0, Saturation: 1.75, ClipStart: 1.0));
         var film = new FilmEmulsionSettings(
@@ -300,8 +303,16 @@ public sealed class AdjustmentFieldsSpecTests
         Assert.Equal(film, FilmEmulsionSettings.FromJson(applied.Settings.FilmEmulsion));
 
         var summary = new AdjustmentSummary(decoded, System.Globalization.CultureInfo.GetCultureInfo("zh-Hans"), key => key, analogAvailable: true);
-        Assert.Equal("Black Pro-Mist · Quarter · 125%", summary.ValueText(AdjustmentField.OpticalDiffusion));
+        Assert.Equal("Shadow-Retaining Mist · Light 1/4 · 125%", summary.ValueText(AdjustmentField.OpticalDiffusion));
         Assert.Equal("Portra 400 · 35mm · 85%", summary.ValueText(AdjustmentField.FilmEmulsion));
+
+        var omittedDiffPayload = new AdjustmentPayload(
+            new AdjustmentSource("omitted.ARW", IsRaw: true, ProcessingVersion: 3),
+            new Dictionary<AdjustmentField, JsonElement> {
+                [AdjustmentField.OpticalDiffusion] = AdjustmentPayload.Value(new { enabled = true })
+            });
+        var omittedSummary = new AdjustmentSummary(omittedDiffPayload, System.Globalization.CultureInfo.GetCultureInfo("zh-Hans"), key => key, analogAvailable: true);
+        Assert.Equal("Shadow-Retaining Mist · Light 1/4 · 100%", omittedSummary.ValueText(AdjustmentField.OpticalDiffusion));
 
         var clearPayload = new AdjustmentPayload(
             new AdjustmentSource("clear.ARW", IsRaw: true, ProcessingVersion: 3),

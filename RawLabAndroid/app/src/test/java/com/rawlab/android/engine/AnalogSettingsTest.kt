@@ -47,7 +47,7 @@ class AnalogSettingsTest {
     @Test
     fun lookDraftProjectsOpticalDiffusionAndFilmEmulsion() {
         val original = EditSettings()
-        val diffJson = OpticalDiffusionSettings(enabled = true, family = "Black Pro-Mist", preset = "Quarter").toJson()
+        val diffJson = OpticalDiffusionSettings(enabled = true, family = "Shadow-Retaining Mist", preset = "Light 1/4").toJson()
         val filmJson = FilmEmulsionSettings(enabled = true, stock = "Portra 160", format = "120").toJson()
         val draftValue = original.copy(opticalDiffusionJson = diffJson, filmEmulsionJson = filmJson)
         val projected = AdjustmentGroup.LOOK.project(draftValue, original, original)
@@ -121,8 +121,8 @@ class AnalogSettingsTest {
     fun analogCopyPastePresetRoundTripSummaryAndValidation() {
         val diff = OpticalDiffusionSettings(
             enabled = true,
-            family = "Black Pro-Mist",
-            preset = "Quarter",
+            family = "Shadow-Retaining Mist",
+            preset = "Light 1/4",
             intensity = 1.25,
             focalMm = 50.0,
             edgeMode = "repeated",
@@ -156,7 +156,7 @@ class AnalogSettingsTest {
         assertEquals(film, FilmEmulsionSettings.fromJson(applied.filmEmulsionJson))
 
         val summary = AdjustmentSummary(decoded, java.util.Locale.SIMPLIFIED_CHINESE)
-        assertEquals("Black Pro-Mist · Quarter · 125%", summary.valueText(AdjustmentField.OPTICAL_DIFFUSION))
+        assertEquals("Shadow-Retaining Mist · Light 1/4 · 125%", summary.valueText(AdjustmentField.OPTICAL_DIFFUSION))
         assertEquals("Portra 400 · 35mm · 85%", summary.valueText(AdjustmentField.FILM_EMULSION))
 
         val clearPayload = AdjustmentPayload(
@@ -272,7 +272,7 @@ class AnalogSettingsTest {
         val payload = AdjustmentTransfer.capture(AdjustmentScope.Custom(setOf(AdjustmentField.EXPOSURE) + AdjustmentField.ANALOG),
             analogEdits.copy(exposure = 0.5f), withEngine)
         val target = EditSettings(
-            opticalDiffusionJson = OpticalDiffusionSettings(enabled = true, family = "Black Pro-Mist", preset = "Half").toJson(),
+            opticalDiffusionJson = OpticalDiffusionSettings(enabled = true, family = "Shadow-Retaining Mist", preset = "Medium 1/2").toJson(),
             filmEmulsionJson = null,
         )
         val result = AdjustmentTransfer.prepare(payload, target, AdjustmentTransferContext("dst.ARW", true, analogAvailable = false))
@@ -332,5 +332,27 @@ class AnalogSettingsTest {
             AdjustmentTransfer.prepare(onlyAnalog, EditSettings(), AdjustmentTransferContext("dst.ARW", isRaw = true, analogAvailable = false))
         }.exceptionOrNull() as? AdjustmentTransferException
         assertEquals(AdjustmentFailure.EMPTY_SCOPE, error?.reason)
+    }
+
+    @Test
+    fun legacyDiffusionAliasesLoadAndOmittedFieldsUseDescriptiveDefaults() {
+        val defaults = OpticalDiffusionSettings()
+        assertEquals("Shadow-Retaining Mist", defaults.family)
+        assertEquals("Light 1/4", defaults.preset)
+
+        val omittedPayload = AdjustmentPayload(
+            AdjustmentSource("omitted.ARW", isRaw = true, processingVersion = 3),
+            mapOf(AdjustmentField.OPTICAL_DIFFUSION to AdjustmentValue.Object(mapOf("enabled" to AdjustmentValue.Boolean(true)))),
+        )
+        assertEquals(
+            "Shadow-Retaining Mist · Light 1/4 · 100%",
+            AdjustmentSummary(omittedPayload, java.util.Locale.SIMPLIFIED_CHINESE).valueText(AdjustmentField.OPTICAL_DIFFUSION),
+        )
+
+        val legacyRaw = """{"enabled":true,"family":"Black Pro-Mist","preset":"Quarter","intensity":0.85}"""
+        val legacy = OpticalDiffusionSettings.fromJson(legacyRaw)
+        assertEquals("Black Pro-Mist", legacy.family)
+        assertEquals("Quarter", legacy.preset)
+        assertFalse(legacy.isDefault(legacyRaw))
     }
 }

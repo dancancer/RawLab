@@ -63,8 +63,8 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
                 val obj = value.objectValue
                 if (obj == null || obj["enabled"]?.boolean != true) text("停用")
                 else {
-                    val family = obj["family"]?.text ?: "Black Pro-Mist"
-                    val preset = obj["preset"]?.text ?: "Quarter"
+                    val family = obj["family"]?.text ?: "Shadow-Retaining Mist"
+                    val preset = obj["preset"]?.text ?: "Light 1/4"
                     val intensity = obj["intensity"]?.number ?: 1.0
                     "$family · $preset · ${percent(intensity, false)}"
                 }
