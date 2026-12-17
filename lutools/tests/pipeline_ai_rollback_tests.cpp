@@ -44,6 +44,9 @@ Pipeline::Pipeline()
 
 Pipeline::~Pipeline() = default;
 
+void PipelineRuntimeState::releaseGpuSourceCaches() noexcept {}
+void PipelineRuntimeState::releaseGpuWorkspaces() noexcept {}
+
 void Pipeline::ensureLensDatabase() {}
 
 RAWProcessOptions Pipeline::rawWhiteBalanceOptions(const RenderParams&) const {
