@@ -109,20 +109,10 @@ extension EditorModel: AgentWindowRpcHandler {
         guard let image = inspectionAfterImage else {
             throw AgentRpcError(code: .invalidParams, message: "No active rendered photo available")
         }
-        let anchorSamples = collectAgentRegionAnchors().map { a in
-            let sample = InspectionColorSample(
-                r: a.r,
-                g: a.g,
-                b: a.b,
-                hueDeg: a.hueDeg,
-                saturationPct: a.satPct,
-                brightnessPct: a.luma * 100.0,
-                luminance: a.luma
-            )
-            return (id: a.id, point: CGPoint(x: a.x, y: a.y), sample: Optional(sample))
-        }
-        let histogram = Self.flattenHistogramBins(result?.histogram)
-        guard let metrics = AgentBshAnalyzer.analyze(cgImage: image, histogram: histogram, anchors: anchorSamples) else {
+        // 与零写入预览同样在被分析的图像上重新取样，探针要带真实的 HSB 亮度给核心判定。
+        let anchorSamples = Self.agentScopeAnchorSamples(collectAgentRegionAnchors(), in: image)
+        let rgbBins = Self.channelHistogramBins(result?.histogram)
+        guard let metrics = AgentBshAnalyzer.analyze(cgImage: image, rgbBins: rgbBins, anchors: anchorSamples) else {
             throw AgentRpcError(code: .internalError, message: "Failed to analyze image scopes via native core")
         }
         return metrics
@@ -177,18 +167,10 @@ extension EditorModel: AgentWindowRpcHandler {
                         throw AgentRpcError(code: .internalError, message: "Zero-write preview render returned empty image")
                     }
                     let cgImage = rendered.hdr?.sdrImage ?? rendered.image
-                    let anchorSamples: [(id: String, point: CGPoint, sample: InspectionColorSample?)] = anchors.map { a in
-                        let sample = InspectionSamplerCache.shared.sample(
-                            cgImage,
-                            atNormalized: CGPoint(x: a.x, y: a.y),
-                            radiusPixels: 1
-                        )
-                        return (id: a.id, point: CGPoint(x: a.x, y: a.y), sample: sample)
-                    }
                     guard let scopes = AgentBshAnalyzer.analyze(
                         cgImage: cgImage,
-                        histogram: Self.flattenHistogramBins(rendered.histogram),
-                        anchors: anchorSamples
+                        rgbBins: Self.channelHistogramBins(rendered.histogram),
+                        anchors: Self.agentScopeAnchorSamples(anchors, in: cgImage)
                     ) else {
                         throw AgentRpcError(code: .internalError, message: "Native BSH analysis failed on preview")
                     }
@@ -230,16 +212,18 @@ extension EditorModel: AgentWindowRpcHandler {
         return data as Data
     }
 
-    private static func flattenHistogramBins(_ channels: [[Double]]?) -> [Int] {
-        guard let channels, !channels.isEmpty else { return [] }
-        // Use luma-weighted or green/first channel bins scaled to integer counts for compact telemetry
-        if channels.count >= 3 {
-            let count = min(channels[0].count, channels[1].count, channels[2].count)
-            return (0..<count).map { i in
-                Int(((0.2126 * channels[0][i] + 0.7152 * channels[1][i] + 0.0722 * channels[2][i]) * 1000.0).rounded())
-            }
+    /// 把渲染统计里的 3×256 通道计数还原成核心 768 项布局；亮度合成交给核心。
+    private static func channelHistogramBins(_ channels: [[Double]]?) -> [UInt32]? {
+        guard let channels, channels.count == 3, channels.allSatisfy({ $0.count == 256 }) else { return nil }
+        return channels.flatMap { $0.map { UInt32(clamping: Int($0)) } }
+    }
+
+    /// 探针在被分析的同一张图上取样；macOS 探针没有 kind，全部按普通探针交给核心。
+    private static func agentScopeAnchorSamples(_ anchors: [AgentRegionAnchor], in image: CGImage) -> [AgentScopeAnchorSample] {
+        anchors.compactMap { a in
+            InspectionSamplerCache.shared.sample(image, atNormalized: CGPoint(x: a.x, y: a.y), radiusPixels: 1)
+                .map { AgentScopeAnchorSample($0) }
         }
-        return channels[0].map { Int(($0 * 1000.0).rounded()) }
     }
 
     private static func encodeJPEG(cgImage: CGImage, quality: CGFloat) throws -> Data {

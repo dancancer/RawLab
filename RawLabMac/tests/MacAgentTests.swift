@@ -141,6 +141,7 @@ struct MacAgentTests {
     static func runAllTests() async throws {
         testV25MapperAndGuardrails()
         testKeychainRedactionAndVlmPreconditions()
+        try testSharedScopeMetricsFixture()
         try await testOfflineDarkroomReplayFixture()
         try await testEditorModelAgentTakeoverUndoBaselineAndIpc()
         print("ALL MAC AGENT TESTS PASSED")
@@ -266,6 +267,89 @@ struct MacAgentTests {
             hitConsentError = true
         } catch {}
         check(hitConsentError, "cloud upload requires explicit user consent")
+    }
+
+    /// 与 lutools / Windows 消费同一份 Shared/fixtures/agent-scope-metrics-v1.json，逐字段比对 get_scopes 输出。
+    static func testSharedScopeMetricsFixture() throws {
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let data = try Data(contentsOf: cwd.appendingPathComponent("Shared/fixtures/agent-scope-metrics-v1.json"))
+        let root = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        let cases = root["cases"] as! [[String: Any]]
+        check(cases.count >= 8, "Loaded shared agent scope metric cases")
+
+        func number(_ value: Any?) -> Double { (value as? NSNumber)?.doubleValue ?? 0 }
+        func wire(_ value: Any?) -> JSONValue {
+            switch value {
+            case let n as NSNumber where CFGetTypeID(n) == CFBooleanGetTypeID(): return .bool(n.boolValue)
+            case let n as NSNumber: return .number(n.doubleValue)
+            case let str as String: return .string(str)
+            default: return .null
+            }
+        }
+
+        for item in cases {
+            let id = item["id"] as! String
+            let d = item["diagnosis"] as! [String: Any]
+            var diag = sony2fuji_bsh_diagnosis()
+            diag.version = SONY2FUJI_BSH_DIAGNOSIS_VERSION
+            diag.struct_size = UInt32(MemoryLayout<sony2fuji_bsh_diagnosis>.size)
+            diag.white_blowout_pct = Float(number(d["white_blowout_pct"]))
+            diag.channel_clip_high_any_pct = Float(number(d["channel_clip_high_any_pct"]))
+            diag.shadow_crush_pct = Float(number(d["shadow_crush_pct"]))
+            diag.melting_saturation_pct = Float(number(d["melting_saturation_pct"]))
+            diag.mean_luma_0_1 = Float(number(d["mean_luma_0_1"]))
+            let o = d["hsl_orange"] as! [String: Any]
+            diag.hsl_channels.1 = sony2fuji_bsh_hsl_channel_stats(
+                coverage_pct: Float(number(o["coverage_pct"])),
+                mean_hue_deg: Float(number(o["mean_hue_deg"])),
+                mean_sat_pct: Float(number(o["mean_sat_pct"])),
+                mean_brightness_pct: Float(number(o["mean_brightness_pct"])),
+                active: Int32(number(o["active"]))
+            )
+            let anchors = (item["anchors"] as! [[String: Any]]).map { a in
+                AgentScopeAnchorSample(
+                    hueDeg: number(a["hue_deg"]),
+                    saturationPct: number(a["saturation_pct"]),
+                    brightnessPct: number(a["brightness_pct"]),
+                    luma: number(a["luma"]),
+                    isSkin: (a["kind"] as? String) == "skin"
+                )
+            }
+            var rgbBins: [UInt32]?
+            if let sparse = item["rgb_bins"] as? [String: Any] {
+                var bins = [UInt32](repeating: 0, count: 768)
+                for (channel, key) in ["r", "g", "b"].enumerated() {
+                    for (bin, count) in (sparse[key] as? [String: Any]) ?? [:] {
+                        bins[channel * 256 + Int(bin)!] = UInt32(number(count))
+                    }
+                }
+                rgbBins = bins
+            }
+
+            guard let metrics = AgentBshAnalyzer.deriveMetrics(diagnosis: diag, anchors: anchors, rgbBins: rgbBins) else {
+                check(false, "\(id): core derivation succeeded")
+                return
+            }
+            let out = metrics.toJSONObject()
+            let expected = item["expected"] as! [String: Any]
+            for key in ["highlight_clip_pct", "shadow_clip_pct", "oversat_pct", "luma_mean", "channel_clip_high_any_pct"] {
+                check(out[key] == wire(expected[key]), "\(id): \(key) == \(expected[key]!) (got \(String(describing: out[key])))")
+            }
+            guard case .object(let skin)? = out["skin_anchor"] else {
+                check(false, "\(id): skin_anchor object present")
+                return
+            }
+            let expectedSkin = expected["skin_anchor"] as! [String: Any]
+            for (key, value) in expectedSkin {
+                check(skin[key] == wire(value), "\(id): skin_anchor.\(key) == \(value) (got \(String(describing: skin[key])))")
+            }
+            let hist = expected["histogram"] as! [String: Any]
+            var expectedBins = [JSONValue](repeating: .number(0), count: Int(number(hist["bin_count"])))
+            for (bin, count) in (hist["nonzero"] as? [String: Any]) ?? [:] {
+                expectedBins[Int(bin)!] = .number(number(count))
+            }
+            check(out["histogram"] == .array(expectedBins), "\(id): histogram matches shared fixture")
+        }
     }
 
     static func testOfflineDarkroomReplayFixture() async throws {

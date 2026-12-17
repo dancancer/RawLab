@@ -1903,4 +1903,66 @@ internal static partial class Native
         ref Buffer image,
         ref BshSampleQuery query,
         ref BshSampleResult outResult);
+
+    internal const uint AgentScopesVersion = 1u;
+    internal const int AgentHistogramBins = 256;
+
+    internal enum AgentSkinSource
+    {
+        None = 0,
+        ExplicitAnchor = 1,
+        ProbeSample = 2,
+        OrangeHsl = 3
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AgentAnchorSample
+    {
+        public double HueDeg;
+        public double SaturationPct;
+        public double BrightnessPct;
+        public double Luma;
+        public int IsSkin;
+        public uint Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AgentScopes
+    {
+        public uint Version;
+        public uint StructSize;
+        public double HighlightClipPct;
+        public double ShadowClipPct;
+        public double OversatPct;
+        public double LumaMean;
+        public double ChannelClipHighAnyPct;
+        public AgentSkinSource SkinSource;
+        public int SkinAnchorIndex;
+        public int SkinDetected;
+        public int SkinInTargetWindow;
+        public double SkinHueDeg;
+        public double SkinSaturationPct;
+        public double SkinLightnessPct;
+        public double SkinLuma;
+        public uint HistogramBinCount;
+        public uint Reserved;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = AgentHistogramBins)]
+        public uint[] Histogram;
+
+        internal static AgentScopes Create() => new()
+        {
+            Version = AgentScopesVersion,
+            StructSize = (uint)Marshal.SizeOf<AgentScopes>(),
+            Histogram = new uint[AgentHistogramBins]
+        };
+    }
+
+    // 暗房助手指标只由核心推导；anchors 与 rgbBins 都可为 null。
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_derive_agent_scopes(
+        ref BshDiagnosis diagnosis,
+        [In] AgentAnchorSample[]? anchors,
+        uint anchorCount,
+        [In] uint[]? rgbBins,
+        ref AgentScopes outScopes);
 }

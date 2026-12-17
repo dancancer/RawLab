@@ -151,19 +151,6 @@ public sealed record AgentJumpCheckResult(
     double ExposureDeltaEv,
     double ShadowsDeltaUi);
 
-public sealed record AgentSkinTargetWindow(
-    double SatMin = 18.0,
-    double SatMax = 48.0,
-    double LightMin = 42.0,
-    double LightMax = 78.0)
-{
-    public static readonly AgentSkinTargetWindow Default = new();
-
-    public bool Contains(double satPct, double lightPct) =>
-        satPct >= SatMin && satPct <= SatMax &&
-        lightPct >= LightMin && lightPct <= LightMax;
-}
-
 public sealed record AgentSkinAnchorMetrics(
     bool Detected,
     double SaturationPct,
@@ -171,11 +158,15 @@ public sealed record AgentSkinAnchorMetrics(
     bool InTargetWindow,
     string Label = "skin",
     double? HueDeg = null,
-    double Luma = 0)
+    double Luma = 0,
+    string Source = "none",
+    int AnchorIndex = -1)
 {
     public Dictionary<string, object?> ToDictionary() => new()
     {
         ["detected"] = Detected,
+        ["source"] = Source,
+        ["anchor_index"] = AnchorIndex,
         ["luma"] = Math.Round(Luma, 3),
         ["hue_deg"] = Detected && HueDeg is { } h ? Math.Round(h, 1) : null,
         ["saturation_pct"] = Detected ? Math.Round(SaturationPct, 2) : null,
@@ -311,11 +302,10 @@ public static class AgentBshAnalyzer
         int height,
         int strideBytes,
         uint[]? histogram = null,
-        IReadOnlyList<AgentRegionAnchor>? anchors = null,
-        AgentSkinTargetWindow? skinWindow = null)
+        IReadOnlyList<AgentRegionAnchor>? anchors = null)
     {
         var rgba8 = Bgra8ToRgba8(bgra8, width, height, strideBytes);
-        return DiagnoseRgba8(rgba8, width, height, width * 4, histogram, anchors, skinWindow);
+        return DiagnoseRgba8(rgba8, width, height, width * 4, histogram, anchors);
     }
 
     public static AgentScopesMetrics DiagnoseRgba8(
@@ -324,8 +314,7 @@ public static class AgentBshAnalyzer
         int height,
         int strideBytes,
         uint[]? histogram = null,
-        IReadOnlyList<AgentRegionAnchor>? anchors = null,
-        AgentSkinTargetWindow? skinWindow = null)
+        IReadOnlyList<AgentRegionAnchor>? anchors = null)
     {
         ArgumentNullException.ThrowIfNull(rgba8);
         if (width <= 0 || height <= 0 || strideBytes < width * 4)
@@ -349,10 +338,7 @@ public static class AgentBshAnalyzer
             if (st != Native.StatusOk)
                 throw new InvalidOperationException($"sony2fuji_diagnose_image failed with status {st}.");
 
-            var effectiveWindow = skinWindow ?? AgentSkinTargetWindow.Default;
-            var sampledAnchors = new List<AgentAnchorSampleMetrics>();
-            AgentSkinAnchorMetrics? explicitSkin = null;
-
+            var sampledAnchors = new List<(AgentAnchorSampleMetrics Sample, bool IsSkin)>();
             if (anchors is { Count: > 0 })
             {
                 foreach (var anchor in anchors)
@@ -375,71 +361,12 @@ public static class AgentBshAnalyzer
                             sample.Hsb[2],
                             [(int)sample.Rgb8Bit[0], (int)sample.Rgb8Bit[1], (int)sample.Rgb8Bit[2]],
                             FormatHslChannel(sample.NearestHslChannel));
-                        sampledAnchors.Add(item);
-                        if (string.Equals(anchor.Kind, "skin", StringComparison.OrdinalIgnoreCase) && explicitSkin == null)
-                        {
-                            explicitSkin = new AgentSkinAnchorMetrics(
-                                Detected: true,
-                                SaturationPct: sample.Hsb[1],
-                                LightnessPct: sample.Hsb[2],
-                                InTargetWindow: effectiveWindow.Contains(sample.Hsb[1], sample.Hsb[2]),
-                                Label: anchor.Id,
-                                HueDeg: sample.Hsb[0],
-                                Luma: luma);
-                        }
+                        sampledAnchors.Add((item, string.Equals(anchor.Kind, "skin", StringComparison.OrdinalIgnoreCase)));
                     }
                 }
             }
 
-            if (explicitSkin == null)
-            {
-                var orange = diag.GetHslChannel((int)Native.BshHslChannel.Orange);
-                if (orange.Active != 0)
-                {
-                    explicitSkin = new AgentSkinAnchorMetrics(
-                        Detected: true,
-                        SaturationPct: orange.MeanSatPct,
-                        LightnessPct: orange.MeanBrightnessPct,
-                        InTargetWindow: effectiveWindow.Contains(orange.MeanSatPct, orange.MeanBrightnessPct),
-                        Label: "orange_hsl",
-                        HueDeg: orange.MeanHueDeg,
-                        Luma: orange.MeanBrightnessPct / 100.0);
-                }
-                else
-                {
-                    explicitSkin = new AgentSkinAnchorMetrics(false, 0, 0, true, "none", null, 0);
-                }
-            }
-
-            var histInts = histogram != null && histogram.Length > 0
-                ? histogram.Select(v => (int)Math.Min(int.MaxValue, v)).ToList()
-                : BuildSyntheticTonalBins(diag);
-
-            return new AgentScopesMetrics(
-                Width: width,
-                Height: height,
-                MeanLuma01: diag.MeanLuma01,
-                LumaP05: diag.LumaP05,
-                LumaP50: diag.LumaP50,
-                LumaP95: diag.LumaP95,
-                DynamicSpread: diag.DynamicSpreadP95MinusP05,
-                ShadowCrushPct: diag.ShadowCrushPct,
-                HighlightClipPct: diag.WhiteBlowoutPct,
-                ChannelClipHighAnyPct: diag.ChannelClipHighAnyPct,
-                OversatPct: diag.MeltingSaturationPct,
-                MeanSatPct: diag.MeanSPct,
-                P95SatPct: diag.P95SPct,
-                ROverG: diag.ROverG,
-                BOverG: diag.BOverG,
-                CastHint: FormatCastHint(diag.CastHint),
-                Histogram: histInts,
-                SkinAnchor: explicitSkin,
-                Anchors: sampledAnchors,
-                BlacksPct: diag.Blacks0_10Pct,
-                ShadowsPct: diag.Shadows10_35Pct,
-                MidtonesPct: diag.Midtones35_65Pct,
-                LightsPct: diag.Lights65_90Pct,
-                HighlightsPct: diag.Highlights90_100Pct);
+            return DeriveMetrics(diag, width, height, sampledAnchors, histogram);
         }
         finally
         {
@@ -447,14 +374,83 @@ public static class AgentBshAnalyzer
         }
     }
 
-    private static List<int> BuildSyntheticTonalBins(Native.BshDiagnosis diag) =>
-    [
-        (int)Math.Round(diag.Blacks0_10Pct * 10),
-        (int)Math.Round(diag.Shadows10_35Pct * 10),
-        (int)Math.Round(diag.Midtones35_65Pct * 10),
-        (int)Math.Round(diag.Lights65_90Pct * 10),
-        (int)Math.Round(diag.Highlights90_100Pct * 10)
-    ];
+    // 高光裁切、肤色锚点与窗口、亮度直方图都由核心 sony2fuji_derive_agent_scopes 推导，这里只搬运字段。
+    // histogram 只在是核心 768 项通道直方图时传入；否则输出空直方图，不再自行合成。
+    internal static AgentScopesMetrics DeriveMetrics(
+        Native.BshDiagnosis diag,
+        int width,
+        int height,
+        IReadOnlyList<(AgentAnchorSampleMetrics Sample, bool IsSkin)> anchors,
+        uint[]? histogram)
+    {
+        var nativeAnchors = anchors.Select(a => new Native.AgentAnchorSample
+        {
+            HueDeg = a.Sample.HueDeg,
+            SaturationPct = a.Sample.SaturationPct,
+            BrightnessPct = a.Sample.LightnessPct,
+            Luma = a.Sample.Luma,
+            IsSkin = a.IsSkin ? 1 : 0,
+            Reserved = 0
+        }).ToArray();
+        var rgbBins = histogram is { Length: Native.AgentHistogramBins * 3 } ? histogram : null;
+        var scopes = Native.AgentScopes.Create();
+        var st = Native.sony2fuji_derive_agent_scopes(
+            ref diag, nativeAnchors.Length > 0 ? nativeAnchors : null, (uint)nativeAnchors.Length, rgbBins, ref scopes);
+        if (st != Native.StatusOk)
+            throw new InvalidOperationException($"sony2fuji_derive_agent_scopes failed with status {st}.");
+
+        var detected = scopes.SkinDetected != 0;
+        var index = scopes.SkinAnchorIndex;
+        var label = index >= 0 && index < anchors.Count
+            ? anchors[index].Sample.Id
+            : detected ? "orange_hsl" : "none";
+        var skin = new AgentSkinAnchorMetrics(
+            Detected: detected,
+            SaturationPct: scopes.SkinSaturationPct,
+            LightnessPct: scopes.SkinLightnessPct,
+            InTargetWindow: scopes.SkinInTargetWindow != 0,
+            Label: label,
+            HueDeg: detected ? scopes.SkinHueDeg : null,
+            Luma: scopes.SkinLuma,
+            Source: FormatSkinSource(scopes.SkinSource),
+            AnchorIndex: index);
+        var binCount = (int)Math.Min(scopes.HistogramBinCount, (uint)Native.AgentHistogramBins);
+        var histInts = scopes.Histogram.Take(binCount).Select(v => (int)Math.Min(int.MaxValue, v)).ToList();
+
+        return new AgentScopesMetrics(
+            Width: width,
+            Height: height,
+            MeanLuma01: scopes.LumaMean,
+            LumaP05: diag.LumaP05,
+            LumaP50: diag.LumaP50,
+            LumaP95: diag.LumaP95,
+            DynamicSpread: diag.DynamicSpreadP95MinusP05,
+            ShadowCrushPct: scopes.ShadowClipPct,
+            HighlightClipPct: scopes.HighlightClipPct,
+            ChannelClipHighAnyPct: scopes.ChannelClipHighAnyPct,
+            OversatPct: scopes.OversatPct,
+            MeanSatPct: diag.MeanSPct,
+            P95SatPct: diag.P95SPct,
+            ROverG: diag.ROverG,
+            BOverG: diag.BOverG,
+            CastHint: FormatCastHint(diag.CastHint),
+            Histogram: histInts,
+            SkinAnchor: skin,
+            Anchors: anchors.Select(a => a.Sample).ToList(),
+            BlacksPct: diag.Blacks0_10Pct,
+            ShadowsPct: diag.Shadows10_35Pct,
+            MidtonesPct: diag.Midtones35_65Pct,
+            LightsPct: diag.Lights65_90Pct,
+            HighlightsPct: diag.Highlights90_100Pct);
+    }
+
+    private static string FormatSkinSource(Native.AgentSkinSource source) => source switch
+    {
+        Native.AgentSkinSource.ExplicitAnchor => "explicit_anchor",
+        Native.AgentSkinSource.ProbeSample => "probe_sample",
+        Native.AgentSkinSource.OrangeHsl => "orange_hsl",
+        _ => "none"
+    };
 
     private static string FormatCastHint(Native.BshCastHint hint) => hint switch
     {

@@ -881,6 +881,59 @@ sony2fuji_status sony2fuji_sample_region_bsh(
     sony2fuji_bsh_sample_result* out_result
 );
 
+// 暗房助手（#784）get_scopes 指标。推导规则与阈值只在核心维护，客户端原样透传；
+// 定义见 docs/design/agent-ipc-v1.md 的 get_scopes 一节。
+#define SONY2FUJI_AGENT_SCOPES_VERSION 1u
+#define SONY2FUJI_AGENT_HISTOGRAM_BINS 256u
+
+typedef enum sony2fuji_agent_skin_source {
+    SONY2FUJI_AGENT_SKIN_NONE = 0,
+    SONY2FUJI_AGENT_SKIN_EXPLICIT_ANCHOR = 1, // 调用方标为 kind == "skin" 的探针
+    SONY2FUJI_AGENT_SKIN_PROBE_SAMPLE = 2,    // 落在肤色门限内的第一个普通探针
+    SONY2FUJI_AGENT_SKIN_ORANGE_HSL = 3       // 橙色 HSL 通道统计兜底
+} sony2fuji_agent_skin_source;
+
+// 一个画布探针的颜色样本，取自 sony2fuji_sample_region_bsh 或 sony2fuji_inspection_sample_patch。
+typedef struct sony2fuji_agent_anchor_sample {
+    double hue_deg;        // HSB 色相 [0, 360)
+    double saturation_pct; // HSB 饱和度 [0, 100]
+    double brightness_pct; // HSB 亮度 [0, 100]
+    double luma;           // 编码后 sRGB 的 Rec.709 亮度 [0, 1]
+    int32_t is_skin;       // 1 = 显式肤色探针，0 = 普通探针
+    uint32_t reserved;     // 必须为 0
+} sony2fuji_agent_anchor_sample;
+
+typedef struct sony2fuji_agent_scopes {
+    uint32_t version;     // SONY2FUJI_AGENT_SCOPES_VERSION
+    uint32_t struct_size; // >= sizeof(sony2fuji_agent_scopes)
+    double highlight_clip_pct;        // = white_blowout_pct，三通道都 >= 254/255 的像素占比
+    double shadow_clip_pct;           // = shadow_crush_pct，三通道都 <= 1/255 的像素占比
+    double oversat_pct;               // = melting_saturation_pct
+    double luma_mean;                 // = mean_luma_0_1
+    double channel_clip_high_any_pct; // 任一通道触顶占比，仅作参考，不参与自动收敛
+    sony2fuji_agent_skin_source skin_source;
+    int32_t skin_anchor_index;        // 肤色来自探针时为其下标，否则 -1
+    int32_t skin_detected;
+    int32_t skin_in_target_window;    // 未检出时为 1
+    double skin_hue_deg;              // 以下四项未检出时为 0
+    double skin_saturation_pct;
+    double skin_lightness_pct;        // HSB 亮度百分比
+    double skin_luma;
+    uint32_t histogram_bin_count;     // 未提供 rgb_bins 时为 0，否则为 SONY2FUJI_AGENT_HISTOGRAM_BINS
+    uint32_t reserved;
+    uint32_t histogram[SONY2FUJI_AGENT_HISTOGRAM_BINS]; // Rec.709 系数合成的亮度直方图计数
+} sony2fuji_agent_scopes;
+
+// 由 BSH 诊断结果和可选探针样本推导暗房助手指标。anchors 在 anchor_count 为 0 时可为 NULL；
+// rgb_bins 可为 NULL，非空时为 sony2fuji_analyze_image 输出的 768 项通道直方图（按通道排列）。
+sony2fuji_status sony2fuji_derive_agent_scopes(
+    const sony2fuji_bsh_diagnosis* diagnosis,
+    const sony2fuji_agent_anchor_sample* anchors,
+    uint32_t anchor_count,
+    const uint32_t* rgb_bins,
+    sony2fuji_agent_scopes* out_scopes
+);
+
 // Does not change request v2 layout. The mode participates in the RAW cache key.
 sony2fuji_status sony2fuji_session_set_raw_exposure_mode(
     sony2fuji_session* session, sony2fuji_raw_exposure_mode mode

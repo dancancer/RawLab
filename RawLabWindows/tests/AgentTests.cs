@@ -379,6 +379,108 @@ public sealed class AgentTests
         }
     }
 
+    // 与 lutools / Mac 消费同一份 Shared/fixtures/agent-scope-metrics-v1.json，逐字段比对 get_scopes 输出。
+    [Fact]
+    [Trait("Category", "Native")]
+    [Trait("Suite", "default")]
+    public void SharedScopeMetricsFixture_CoreDerivationMatchesEveryWireField()
+    {
+        Assert.True(Native.IsNativeLibraryAvailable(), "Native sony2fuji.dll must be loadable for the shared scope fixture.");
+        var fixturePath = Path.Combine(FindRepoRoot(), "Shared", "fixtures", "agent-scope-metrics-v1.json");
+        using var doc = JsonDocument.Parse(File.ReadAllText(fixturePath));
+        var cases = doc.RootElement.GetProperty("cases").EnumerateArray().ToList();
+        Assert.True(cases.Count >= 8, "shared scope fixture lost cases");
+
+        static float F(JsonElement obj, string key) =>
+            obj.TryGetProperty(key, out var v) ? (float)v.GetDouble() : 0f;
+
+        foreach (var testCase in cases)
+        {
+            var id = testCase.GetProperty("id").GetString()!;
+            var d = testCase.GetProperty("diagnosis");
+            var diag = Native.BshDiagnosis.Create();
+            diag.WhiteBlowoutPct = F(d, "white_blowout_pct");
+            diag.ChannelClipHighAnyPct = F(d, "channel_clip_high_any_pct");
+            diag.ShadowCrushPct = F(d, "shadow_crush_pct");
+            diag.MeltingSaturationPct = F(d, "melting_saturation_pct");
+            diag.MeanLuma01 = F(d, "mean_luma_0_1");
+            var o = d.GetProperty("hsl_orange");
+            diag.HslChannel1 = new Native.BshHslChannelStats
+            {
+                CoveragePct = F(o, "coverage_pct"),
+                MeanHueDeg = F(o, "mean_hue_deg"),
+                MeanSatPct = F(o, "mean_sat_pct"),
+                MeanBrightnessPct = F(o, "mean_brightness_pct"),
+                Active = o.GetProperty("active").GetInt32()
+            };
+
+            var anchors = new List<(AgentAnchorSampleMetrics Sample, bool IsSkin)>();
+            foreach (var a in testCase.GetProperty("anchors").EnumerateArray())
+            {
+                anchors.Add((new AgentAnchorSampleMetrics(
+                    $"anchor_{anchors.Count + 1}", 0.5, 0.5,
+                    a.GetProperty("luma").GetDouble(),
+                    a.GetProperty("hue_deg").GetDouble(),
+                    a.GetProperty("saturation_pct").GetDouble(),
+                    a.GetProperty("brightness_pct").GetDouble(),
+                    [0, 0, 0], "orange"),
+                    a.GetProperty("kind").GetString() == "skin"));
+            }
+
+            uint[]? rgbBins = null;
+            if (testCase.GetProperty("rgb_bins").ValueKind == JsonValueKind.Object)
+            {
+                rgbBins = new uint[768];
+                var channels = new[] { "r", "g", "b" };
+                for (var ch = 0; ch < 3; ch++)
+                {
+                    foreach (var bin in testCase.GetProperty("rgb_bins").GetProperty(channels[ch]).EnumerateObject())
+                        rgbBins[ch * 256 + int.Parse(bin.Name)] = bin.Value.GetUInt32();
+                }
+            }
+
+            var wire = AgentBshAnalyzer.DeriveMetrics(diag, 1, 1, anchors, rgbBins).ToDictionary();
+            var expected = testCase.GetProperty("expected");
+            foreach (var key in new[] { "highlight_clip_pct", "shadow_clip_pct", "oversat_pct", "luma_mean", "channel_clip_high_any_pct" })
+            {
+                var want = expected.GetProperty(key).GetDouble();
+                var got = Convert.ToDouble(wire[key]);
+                Assert.True(want == got, $"{id}: {key} expected {want}, got {got}");
+            }
+
+            var skin = Assert.IsType<Dictionary<string, object?>>(wire["skin_anchor"]);
+            foreach (var prop in expected.GetProperty("skin_anchor").EnumerateObject())
+            {
+                Assert.True(skin.ContainsKey(prop.Name), $"{id}: skin_anchor.{prop.Name} missing");
+                var got = skin[prop.Name];
+                switch (prop.Value.ValueKind)
+                {
+                    case JsonValueKind.Null:
+                        Assert.True(got is null, $"{id}: skin_anchor.{prop.Name} expected null, got {got}");
+                        break;
+                    case JsonValueKind.True:
+                    case JsonValueKind.False:
+                        Assert.True(got is bool b && b == prop.Value.GetBoolean(), $"{id}: skin_anchor.{prop.Name} expected {prop.Value}, got {got}");
+                        break;
+                    case JsonValueKind.String:
+                        Assert.True(got is string str && str == prop.Value.GetString(), $"{id}: skin_anchor.{prop.Name} expected {prop.Value}, got {got}");
+                        break;
+                    default:
+                        Assert.True(got is not null && Convert.ToDouble(got) == prop.Value.GetDouble(),
+                            $"{id}: skin_anchor.{prop.Name} expected {prop.Value}, got {got}");
+                        break;
+                }
+            }
+
+            var hist = expected.GetProperty("histogram");
+            var expectedBins = new int[hist.GetProperty("bin_count").GetInt32()];
+            foreach (var bin in hist.GetProperty("nonzero").EnumerateObject())
+                expectedBins[int.Parse(bin.Name)] = bin.Value.GetInt32();
+            var gotBins = Assert.IsAssignableFrom<IEnumerable<int>>(wire["histogram"]).ToArray();
+            Assert.True(expectedBins.SequenceEqual(gotBins), $"{id}: histogram differs (got {gotBins.Length} bins)");
+        }
+    }
+
     [Fact]
     [Trait("Category", "Model")]
     public async Task DarkroomReplayFixture_AllFiveCasesMatchContractAndGuardrails()

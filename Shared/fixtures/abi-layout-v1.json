@@ -500,6 +500,42 @@
       ]
     },
     {
+      "name": "sony2fuji_agent_anchor_sample",
+      "size": 40,
+      "fields": [
+        {"name": "hue_deg", "offset": 0, "size": 8},
+        {"name": "saturation_pct", "offset": 8, "size": 8},
+        {"name": "brightness_pct", "offset": 16, "size": 8},
+        {"name": "luma", "offset": 24, "size": 8},
+        {"name": "is_skin", "offset": 32, "size": 4},
+        {"name": "reserved", "offset": 36, "size": 4}
+      ]
+    },
+    {
+      "name": "sony2fuji_agent_scopes",
+      "size": 1128,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "highlight_clip_pct", "offset": 8, "size": 8},
+        {"name": "shadow_clip_pct", "offset": 16, "size": 8},
+        {"name": "oversat_pct", "offset": 24, "size": 8},
+        {"name": "luma_mean", "offset": 32, "size": 8},
+        {"name": "channel_clip_high_any_pct", "offset": 40, "size": 8},
+        {"name": "skin_source", "offset": 48, "size": 4},
+        {"name": "skin_anchor_index", "offset": 52, "size": 4},
+        {"name": "skin_detected", "offset": 56, "size": 4},
+        {"name": "skin_in_target_window", "offset": 60, "size": 4},
+        {"name": "skin_hue_deg", "offset": 64, "size": 8},
+        {"name": "skin_saturation_pct", "offset": 72, "size": 8},
+        {"name": "skin_lightness_pct", "offset": 80, "size": 8},
+        {"name": "skin_luma", "offset": 88, "size": 8},
+        {"name": "histogram_bin_count", "offset": 96, "size": 4},
+        {"name": "reserved", "offset": 100, "size": 4},
+        {"name": "histogram", "offset": 104, "size": 1024}
+      ]
+    },
+    {
       "name": "sony2fuji_raw_source_info_v1",
       "size": 16,
       "fields": [
@@ -1774,6 +1810,12 @@
       "return_type": "sony2fuji_status",
       "params": ["const sony2fuji_buffer*", "const sony2fuji_bsh_sample_query*", "sony2fuji_bsh_sample_result*"],
       "symbol": "sony2fuji_sample_region_bsh"
+    },
+    {
+      "name": "sony2fuji_derive_agent_scopes",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_bsh_diagnosis*", "const sony2fuji_agent_anchor_sample*", "uint32_t", "const uint32_t*", "sony2fuji_agent_scopes*"],
+      "symbol": "sony2fuji_derive_agent_scopes"
     },
     {
       "name": "sony2fuji_session_set_raw_exposure_mode",
@@ -3965,6 +4007,16 @@
         {"name": "SONY2FUJI_HSL_CHANNEL_BLUE", "value": 5},
         {"name": "SONY2FUJI_HSL_CHANNEL_PURPLE", "value": 6},
         {"name": "SONY2FUJI_HSL_CHANNEL_MAGENTA", "value": 7}
+      ]
+    },
+    {
+      "enum": "sony2fuji_agent_skin_source",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_AGENT_SKIN_NONE", "value": 0},
+        {"name": "SONY2FUJI_AGENT_SKIN_EXPLICIT_ANCHOR", "value": 1},
+        {"name": "SONY2FUJI_AGENT_SKIN_PROBE_SAMPLE", "value": 2},
+        {"name": "SONY2FUJI_AGENT_SKIN_ORANGE_HSL", "value": 3}
       ]
     },
     {

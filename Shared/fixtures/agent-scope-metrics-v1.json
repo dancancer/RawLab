@@ -1,0 +1,205 @@
+{
+  "schema_version": 1,
+  "feature_id": 784,
+  "description": "BSH diagnosis values + optional probe samples + optional 768-bin channel histogram -> get_scopes metrics. Derived only by lutools sony2fuji_derive_agent_scopes; lutools, Mac and Windows tests consume these cases and compare every expected field.",
+  "input_notes": {
+    "diagnosis": "Subset of sony2fuji_bsh_diagnosis; omitted fields are 0. hsl_orange is hsl_channels[SONY2FUJI_HSL_CHANNEL_ORANGE].",
+    "anchors": "Probe samples in caller order. kind 'skin' marks an explicit skin probe; any other kind is a plain probe. brightness_pct is HSB brightness.",
+    "rgb_bins": "Sparse channel-major counts keyed by bin index (0..255); null means no channel histogram was supplied."
+  },
+  "expected_notes": {
+    "skin_anchor": "Wire shape of get_scopes.skin_anchor. hue_deg, saturation_pct and lightness_pct are null when detected is false; lightness_pct is HSB brightness.",
+    "histogram": "bin_count is 0 when rgb_bins is null (wire histogram is []), else 256; nonzero lists every nonzero bin, all others are 0."
+  },
+  "cases": [
+    {
+      "id": "highlight_clip_uses_white_blowout_not_any_channel",
+      "description": "One channel clipping (3.1%) is reported separately; highlight_clip_pct follows the three-channel white blowout (0.4%), mirroring shadow_clip_pct.",
+      "diagnosis": {
+        "white_blowout_pct": 0.4,
+        "channel_clip_high_any_pct": 3.1,
+        "shadow_crush_pct": 0.6,
+        "melting_saturation_pct": 0.9,
+        "mean_luma_0_1": 0.4912,
+        "hsl_orange": {"active": 0, "coverage_pct": 0.1, "mean_hue_deg": 30.0, "mean_sat_pct": 20.0, "mean_brightness_pct": 50.0}
+      },
+      "anchors": [],
+      "rgb_bins": null,
+      "expected": {
+        "highlight_clip_pct": 0.4,
+        "shadow_clip_pct": 0.6,
+        "oversat_pct": 0.9,
+        "luma_mean": 0.4912,
+        "channel_clip_high_any_pct": 3.1,
+        "skin_anchor": {"detected": false, "source": "none", "anchor_index": -1, "hue_deg": null, "saturation_pct": null, "lightness_pct": null, "luma": 0.0, "in_target_window": true},
+        "histogram": {"bin_count": 0, "nonzero": {}}
+      }
+    },
+    {
+      "id": "plain_probe_in_skin_gate_dark_is_out_of_window",
+      "description": "A plain probe inside the skin gate is used as the skin anchor; HSB brightness 38% is below the 42% window floor even though its luma is 0.36.",
+      "diagnosis": {
+        "white_blowout_pct": 0.0,
+        "shadow_crush_pct": 8.4,
+        "melting_saturation_pct": 0.2,
+        "mean_luma_0_1": 0.21,
+        "hsl_orange": {"active": 0, "coverage_pct": 0.0, "mean_hue_deg": 0.0, "mean_sat_pct": 0.0, "mean_brightness_pct": 0.0}
+      },
+      "anchors": [
+        {"kind": "sample", "hue_deg": 24.0, "saturation_pct": 29.0, "brightness_pct": 38.0, "luma": 0.36}
+      ],
+      "rgb_bins": null,
+      "expected": {
+        "highlight_clip_pct": 0.0,
+        "shadow_clip_pct": 8.4,
+        "oversat_pct": 0.2,
+        "luma_mean": 0.21,
+        "channel_clip_high_any_pct": 0.0,
+        "skin_anchor": {"detected": true, "source": "probe_sample", "anchor_index": 0, "hue_deg": 24.0, "saturation_pct": 29.0, "lightness_pct": 38.0, "luma": 0.36, "in_target_window": false},
+        "histogram": {"bin_count": 0, "nonzero": {}}
+      }
+    },
+    {
+      "id": "explicit_skin_probe_wins_over_gated_plain_probe",
+      "description": "An explicit kind=skin probe is used even when it is outside the skin gate and listed after a plain probe that is inside the gate; hue 52 deg is outside the window.",
+      "diagnosis": {
+        "white_blowout_pct": 0.3,
+        "shadow_crush_pct": 0.5,
+        "melting_saturation_pct": 0.4,
+        "mean_luma_0_1": 0.52,
+        "hsl_orange": {"active": 1, "coverage_pct": 9.0, "mean_hue_deg": 25.0, "mean_sat_pct": 30.0, "mean_brightness_pct": 60.0}
+      },
+      "anchors": [
+        {"kind": "sample", "hue_deg": 22.0, "saturation_pct": 33.0, "brightness_pct": 58.0, "luma": 0.5},
+        {"kind": "skin", "hue_deg": 52.04, "saturation_pct": 40.26, "brightness_pct": 60.0, "luma": 0.5512}
+      ],
+      "rgb_bins": null,
+      "expected": {
+        "highlight_clip_pct": 0.3,
+        "shadow_clip_pct": 0.5,
+        "oversat_pct": 0.4,
+        "luma_mean": 0.52,
+        "channel_clip_high_any_pct": 0.0,
+        "skin_anchor": {"detected": true, "source": "explicit_anchor", "anchor_index": 1, "hue_deg": 52.0, "saturation_pct": 40.3, "lightness_pct": 60.0, "luma": 0.551, "in_target_window": false},
+        "histogram": {"bin_count": 0, "nonzero": {}}
+      }
+    },
+    {
+      "id": "orange_channel_below_coverage_floor_is_not_skin",
+      "description": "An active orange HSL channel with 1.2% coverage is below the 2% floor, so no skin anchor is reported.",
+      "diagnosis": {
+        "white_blowout_pct": 1.2,
+        "shadow_crush_pct": 4.9,
+        "melting_saturation_pct": 0.7,
+        "mean_luma_0_1": 0.44,
+        "hsl_orange": {"active": 1, "coverage_pct": 1.2, "mean_hue_deg": 28.0, "mean_sat_pct": 30.0, "mean_brightness_pct": 60.0}
+      },
+      "anchors": [],
+      "rgb_bins": null,
+      "expected": {
+        "highlight_clip_pct": 1.2,
+        "shadow_clip_pct": 4.9,
+        "oversat_pct": 0.7,
+        "luma_mean": 0.44,
+        "channel_clip_high_any_pct": 0.0,
+        "skin_anchor": {"detected": false, "source": "none", "anchor_index": -1, "hue_deg": null, "saturation_pct": null, "lightness_pct": null, "luma": 0.0, "in_target_window": true},
+        "histogram": {"bin_count": 0, "nonzero": {}}
+      }
+    },
+    {
+      "id": "orange_channel_fallback_in_window",
+      "description": "Without probes, a covered orange channel inside hue 12..45 is the skin anchor; hue, saturation and HSB brightness are all inside the window.",
+      "diagnosis": {
+        "white_blowout_pct": 0.4,
+        "shadow_crush_pct": 0.4,
+        "melting_saturation_pct": 1.1,
+        "mean_luma_0_1": 0.53,
+        "hsl_orange": {"active": 1, "coverage_pct": 8.5, "mean_hue_deg": 27.34, "mean_sat_pct": 31.18, "mean_brightness_pct": 63.42}
+      },
+      "anchors": [],
+      "rgb_bins": null,
+      "expected": {
+        "highlight_clip_pct": 0.4,
+        "shadow_clip_pct": 0.4,
+        "oversat_pct": 1.1,
+        "luma_mean": 0.53,
+        "channel_clip_high_any_pct": 0.0,
+        "skin_anchor": {"detected": true, "source": "orange_hsl", "anchor_index": -1, "hue_deg": 27.3, "saturation_pct": 31.2, "lightness_pct": 63.4, "luma": 0.634, "in_target_window": true},
+        "histogram": {"bin_count": 0, "nonzero": {}}
+      }
+    },
+    {
+      "id": "orange_channel_oversaturated_out_of_window",
+      "description": "Orange channel hue and brightness are in range but 55% saturation exceeds the 48% window ceiling.",
+      "diagnosis": {
+        "white_blowout_pct": 0.4,
+        "shadow_crush_pct": 0.4,
+        "melting_saturation_pct": 2.6,
+        "mean_luma_0_1": 0.54,
+        "hsl_orange": {"active": 1, "coverage_pct": 6.0, "mean_hue_deg": 21.0, "mean_sat_pct": 55.0, "mean_brightness_pct": 60.0}
+      },
+      "anchors": [],
+      "rgb_bins": null,
+      "expected": {
+        "highlight_clip_pct": 0.4,
+        "shadow_clip_pct": 0.4,
+        "oversat_pct": 2.6,
+        "luma_mean": 0.54,
+        "channel_clip_high_any_pct": 0.0,
+        "skin_anchor": {"detected": true, "source": "orange_hsl", "anchor_index": -1, "hue_deg": 21.0, "saturation_pct": 55.0, "lightness_pct": 60.0, "luma": 0.6, "in_target_window": false},
+        "histogram": {"bin_count": 0, "nonzero": {}}
+      }
+    },
+    {
+      "id": "plain_probes_outside_gate_fall_back_to_orange",
+      "description": "A blue-sky probe and a too-dark warm probe (brightness 24.9 < 25) are rejected by the gate, so the orange channel supplies the anchor; window bounds are inclusive.",
+      "diagnosis": {
+        "white_blowout_pct": 0.2,
+        "shadow_crush_pct": 0.3,
+        "melting_saturation_pct": 0.5,
+        "mean_luma_0_1": 0.47,
+        "hsl_orange": {"active": 1, "coverage_pct": 2.0, "mean_hue_deg": 38.0, "mean_sat_pct": 18.0, "mean_brightness_pct": 78.0}
+      },
+      "anchors": [
+        {"kind": "sample", "hue_deg": 205.0, "saturation_pct": 40.0, "brightness_pct": 70.0, "luma": 0.62},
+        {"kind": "sample", "hue_deg": 25.0, "saturation_pct": 35.0, "brightness_pct": 24.9, "luma": 0.2}
+      ],
+      "rgb_bins": null,
+      "expected": {
+        "highlight_clip_pct": 0.2,
+        "shadow_clip_pct": 0.3,
+        "oversat_pct": 0.5,
+        "luma_mean": 0.47,
+        "channel_clip_high_any_pct": 0.0,
+        "skin_anchor": {"detected": true, "source": "orange_hsl", "anchor_index": -1, "hue_deg": 38.0, "saturation_pct": 18.0, "lightness_pct": 78.0, "luma": 0.78, "in_target_window": true},
+        "histogram": {"bin_count": 0, "nonzero": {}}
+      }
+    },
+    {
+      "id": "luma_histogram_from_channel_bins",
+      "description": "The 256-bin histogram is the Rec.709-weighted sum of the R, G and B channel counts, rounded half up per bin.",
+      "diagnosis": {
+        "white_blowout_pct": 0.0,
+        "shadow_crush_pct": 0.0,
+        "melting_saturation_pct": 0.0,
+        "mean_luma_0_1": 0.5,
+        "hsl_orange": {"active": 0, "coverage_pct": 0.0, "mean_hue_deg": 0.0, "mean_sat_pct": 0.0, "mean_brightness_pct": 0.0}
+      },
+      "anchors": [],
+      "rgb_bins": {
+        "r": {"0": 10, "128": 40, "255": 50},
+        "g": {"0": 20, "128": 60, "255": 20},
+        "b": {"0": 70, "255": 30}
+      },
+      "expected": {
+        "highlight_clip_pct": 0.0,
+        "shadow_clip_pct": 0.0,
+        "oversat_pct": 0.0,
+        "luma_mean": 0.5,
+        "channel_clip_high_any_pct": 0.0,
+        "skin_anchor": {"detected": false, "source": "none", "anchor_index": -1, "hue_deg": null, "saturation_pct": null, "lightness_pct": null, "luma": 0.0, "in_target_window": true},
+        "histogram": {"bin_count": 256, "nonzero": {"0": 21, "128": 51, "255": 27}}
+      }
+    }
+  ]
+}

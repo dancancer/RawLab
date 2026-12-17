@@ -1,5 +1,6 @@
 #include "ffi/session_internal.h"
 
+#include "core/agent_scopes.h"
 #include "core/bsh_diagnostics.h"
 #include "gpu/image_stats.h"
 #include "platform/display_image.h"
@@ -297,6 +298,23 @@ sony2fuji_status sony2fuji_sample_region_bsh(
     } catch (...) {
         return SONY2FUJI_STATUS_PROCESSING_ERROR;
     }
+}
+
+sony2fuji_status sony2fuji_derive_agent_scopes(
+    const sony2fuji_bsh_diagnosis* diagnosis,
+    const sony2fuji_agent_anchor_sample* anchors,
+    uint32_t anchor_count,
+    const uint32_t* rgb_bins,
+    sony2fuji_agent_scopes* out_scopes
+) {
+    if (!diagnosis || !out_scopes ||
+        diagnosis->version != SONY2FUJI_BSH_DIAGNOSIS_VERSION ||
+        diagnosis->struct_size < sizeof(*diagnosis) ||
+        out_scopes->version != SONY2FUJI_AGENT_SCOPES_VERSION ||
+        out_scopes->struct_size < sizeof(*out_scopes)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    return toFfiStatus(sony2fuji::deriveAgentScopes(*diagnosis, anchors, anchor_count, rgb_bins, *out_scopes));
 }
 
 void sony2fuji_release_buffer(sony2fuji_buffer* buffer) {

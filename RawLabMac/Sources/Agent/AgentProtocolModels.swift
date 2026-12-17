@@ -971,6 +971,8 @@ public struct AgentSkinAnchorTelemetry: Equatable, Codable, Sendable {
     public var saturationPct: Double?
     public var lightnessPct: Double?
     public var inTargetWindow: Bool
+    public var source: String
+    public var anchorIndex: Int
 
     enum CodingKeys: String, CodingKey {
         case detected
@@ -979,6 +981,8 @@ public struct AgentSkinAnchorTelemetry: Equatable, Codable, Sendable {
         case saturationPct = "saturation_pct"
         case lightnessPct = "lightness_pct"
         case inTargetWindow = "in_target_window"
+        case source
+        case anchorIndex = "anchor_index"
     }
 
     public init(
@@ -987,7 +991,9 @@ public struct AgentSkinAnchorTelemetry: Equatable, Codable, Sendable {
         hueDeg: Double? = nil,
         saturationPct: Double? = nil,
         lightnessPct: Double? = nil,
-        inTargetWindow: Bool = true
+        inTargetWindow: Bool = true,
+        source: String = "none",
+        anchorIndex: Int = -1
     ) {
         self.detected = detected
         self.luma = luma
@@ -995,6 +1001,8 @@ public struct AgentSkinAnchorTelemetry: Equatable, Codable, Sendable {
         self.saturationPct = detected ? saturationPct : nil
         self.lightnessPct = detected ? lightnessPct : nil
         self.inTargetWindow = inTargetWindow
+        self.source = source
+        self.anchorIndex = anchorIndex
     }
 }
 
@@ -1009,6 +1017,7 @@ public struct AgentScopesMetrics: Equatable, Codable, Sendable {
     public var castHint: String
     public var skinAnchor: AgentSkinAnchorTelemetry
     public var histogramBins: [Int]
+    public var channelClipHighAnyPct: Double = 0
 
     enum CodingKeys: String, CodingKey {
         case highlightClipPct = "highlight_clip_pct"
@@ -1021,6 +1030,7 @@ public struct AgentScopesMetrics: Equatable, Codable, Sendable {
         case castHint = "cast_hint"
         case skinAnchor = "skin_anchor"
         case histogramBins = "histogram_bins"
+        case channelClipHighAnyPct = "channel_clip_high_any_pct"
     }
 
     public func toJSONObject() -> [String: JSONValue] {
@@ -1029,12 +1039,15 @@ public struct AgentScopesMetrics: Equatable, Codable, Sendable {
             "shadow_clip_pct": .number(shadowClipPct),
             "oversat_pct": .number(oversatPct),
             "luma_mean": .number(lumaMean),
+            "channel_clip_high_any_pct": .number(channelClipHighAnyPct),
             "dynamic_spread": .number(dynamicSpread),
             "mean_sat_pct": .number(meanSatPct),
             "p95_sat_pct": .number(p95SatPct),
             "cast_hint": .string(castHint),
             "skin_anchor": .object([
                 "detected": .bool(skinAnchor.detected),
+                "source": .string(skinAnchor.source),
+                "anchor_index": .number(Double(skinAnchor.anchorIndex)),
                 "luma": .number(skinAnchor.luma),
                 "hue_deg": skinAnchor.hueDeg.map(JSONValue.number) ?? .null,
                 "saturation_pct": skinAnchor.saturationPct.map(JSONValue.number) ?? .null,
@@ -1046,11 +1059,39 @@ public struct AgentScopesMetrics: Equatable, Codable, Sendable {
     }
 }
 
+/// 传给核心推导的探针样本；颜色值来自核心采样函数，isSkin 对应 IPC 里的 kind == "skin"。
+public struct AgentScopeAnchorSample: Equatable, Sendable {
+    public var hueDeg: Double
+    public var saturationPct: Double
+    public var brightnessPct: Double
+    public var luma: Double
+    public var isSkin: Bool
+
+    public init(hueDeg: Double, saturationPct: Double, brightnessPct: Double, luma: Double, isSkin: Bool = false) {
+        self.hueDeg = hueDeg
+        self.saturationPct = saturationPct
+        self.brightnessPct = brightnessPct
+        self.luma = luma
+        self.isSkin = isSkin
+    }
+
+    public init(_ sample: InspectionColorSample, isSkin: Bool = false) {
+        self.init(
+            hueDeg: sample.hueDeg,
+            saturationPct: sample.saturationPct,
+            brightnessPct: sample.brightnessPct,
+            luma: sample.luminance,
+            isSkin: isSkin
+        )
+    }
+}
+
 public enum AgentBshAnalyzer {
+    /// rgbBins 为核心 sony2fuji_analyze_image 的 768 项通道直方图；为空时不输出直方图。
     public static func analyze(
         cgImage: CGImage,
-        histogram: [Int] = [],
-        anchors: [(id: String, point: CGPoint, sample: InspectionColorSample?)] = []
+        rgbBins: [UInt32]? = nil,
+        anchors: [AgentScopeAnchorSample] = []
     ) -> AgentScopesMetrics? {
         guard let buffer = ScopesPixelBuffer(cgImage: cgImage) else { return nil }
         var opts = sony2fuji_bsh_diagnose_options()
@@ -1076,6 +1117,40 @@ public enum AgentBshAnalyzer {
             return sony2fuji_diagnose_image(&s2fBuf, &opts, &diag)
         }
         guard status == SONY2FUJI_STATUS_OK else { return nil }
+        return deriveMetrics(diagnosis: diag, anchors: anchors, rgbBins: rgbBins)
+    }
+
+    /// 指标推导（高光裁切、肤色锚点与窗口、亮度直方图）全部由核心
+    /// sony2fuji_derive_agent_scopes 完成，这里只做字段搬运。
+    public static func deriveMetrics(
+        diagnosis: sony2fuji_bsh_diagnosis,
+        anchors: [AgentScopeAnchorSample],
+        rgbBins: [UInt32]?
+    ) -> AgentScopesMetrics? {
+        var diag = diagnosis
+        let nativeAnchors = anchors.map { a in
+            sony2fuji_agent_anchor_sample(
+                hue_deg: a.hueDeg,
+                saturation_pct: a.saturationPct,
+                brightness_pct: a.brightnessPct,
+                luma: a.luma,
+                is_skin: a.isSkin ? 1 : 0,
+                reserved: 0
+            )
+        }
+        let bins = rgbBins.flatMap { $0.count == 768 ? $0 : nil }
+        var out = sony2fuji_agent_scopes()
+        out.version = SONY2FUJI_AGENT_SCOPES_VERSION
+        out.struct_size = UInt32(MemoryLayout<sony2fuji_agent_scopes>.size)
+        let status: sony2fuji_status = nativeAnchors.withUnsafeBufferPointer { anchorPtr in
+            if let bins {
+                return bins.withUnsafeBufferPointer { binPtr in
+                    sony2fuji_derive_agent_scopes(&diag, anchorPtr.baseAddress, UInt32(anchorPtr.count), binPtr.baseAddress, &out)
+                }
+            }
+            return sony2fuji_derive_agent_scopes(&diag, anchorPtr.baseAddress, UInt32(anchorPtr.count), nil, &out)
+        }
+        guard status == SONY2FUJI_STATUS_OK else { return nil }
 
         let castHint: String
         switch diag.cast_hint {
@@ -1087,49 +1162,43 @@ public enum AgentBshAnalyzer {
         default: castHint = "insufficient_neutrals"
         }
 
-        // Skin anchor check: prefer explicit user probe falling in skin-tone hue range [10, 48] deg,
-        // else derive from C B-S-H orange HSL channel statistics.
-        var skinAnchor = AgentSkinAnchorTelemetry(detected: false, luma: 0, hueDeg: nil, saturationPct: nil, lightnessPct: nil, inTargetWindow: true)
-        if let skinSample = anchors.compactMap(\.sample).first(where: {
-            (10.0...48.0).contains($0.hueDeg) && (12.0...68.0).contains($0.saturationPct) && $0.brightnessPct >= 25.0
-        }) {
-            let inWindow = (0.35...0.78).contains(skinSample.luminance) && (16.0...38.0).contains(skinSample.hueDeg)
-            skinAnchor = AgentSkinAnchorTelemetry(
-                detected: true,
-                luma: (skinSample.luminance * 1000).rounded() / 1000,
-                hueDeg: (skinSample.hueDeg * 10).rounded() / 10,
-                saturationPct: (skinSample.saturationPct * 10).rounded() / 10,
-                lightnessPct: (skinSample.brightnessPct * 10).rounded() / 10,
-                inTargetWindow: inWindow
-            )
-        } else {
-            let orange = diag.hsl_channels.1
-            if orange.active != 0 && orange.coverage_pct >= 2.0 && (12.0...45.0).contains(Double(orange.mean_hue_deg)) {
-                let luma = Double(orange.mean_brightness_pct) / 100.0
-                let hue = Double(orange.mean_hue_deg)
-                let inWindow = (0.35...0.78).contains(luma) && (16.0...38.0).contains(hue)
-                skinAnchor = AgentSkinAnchorTelemetry(
-                    detected: true,
-                    luma: (luma * 1000).rounded() / 1000,
-                    hueDeg: (hue * 10).rounded() / 10,
-                    saturationPct: (Double(orange.mean_sat_pct) * 10).rounded() / 10,
-                    lightnessPct: (Double(orange.mean_brightness_pct) * 10).rounded() / 10,
-                    inTargetWindow: inWindow
-                )
-            }
+        let detected = out.skin_detected != 0
+        let skinAnchor = AgentSkinAnchorTelemetry(
+            detected: detected,
+            luma: out.skin_luma,
+            hueDeg: out.skin_hue_deg,
+            saturationPct: out.skin_saturation_pct,
+            lightnessPct: out.skin_lightness_pct,
+            inTargetWindow: out.skin_in_target_window != 0,
+            source: skinSourceName(out.skin_source),
+            anchorIndex: Int(out.skin_anchor_index)
+        )
+        let binCount = Int(min(out.histogram_bin_count, SONY2FUJI_AGENT_HISTOGRAM_BINS))
+        let histogram: [Int] = withUnsafeBytes(of: &out.histogram) { raw in
+            Array(raw.bindMemory(to: UInt32.self).prefix(binCount)).map { Int($0) }
         }
 
         return AgentScopesMetrics(
-            highlightClipPct: Double(diag.channel_clip_high_any_pct),
-            shadowClipPct: Double(diag.shadow_crush_pct),
-            oversatPct: Double(diag.melting_saturation_pct),
-            lumaMean: Double(diag.mean_luma_0_1),
+            highlightClipPct: out.highlight_clip_pct,
+            shadowClipPct: out.shadow_clip_pct,
+            oversatPct: out.oversat_pct,
+            lumaMean: out.luma_mean,
             dynamicSpread: Double(diag.dynamic_spread_p95_minus_p05),
             meanSatPct: Double(diag.mean_s_pct),
             p95SatPct: Double(diag.p95_s_pct),
             castHint: castHint,
             skinAnchor: skinAnchor,
-            histogramBins: histogram
+            histogramBins: histogram,
+            channelClipHighAnyPct: out.channel_clip_high_any_pct
         )
+    }
+
+    private static func skinSourceName(_ source: sony2fuji_agent_skin_source) -> String {
+        switch source {
+        case SONY2FUJI_AGENT_SKIN_EXPLICIT_ANCHOR: return "explicit_anchor"
+        case SONY2FUJI_AGENT_SKIN_PROBE_SAMPLE: return "probe_sample"
+        case SONY2FUJI_AGENT_SKIN_ORANGE_HSL: return "orange_hsl"
+        default: return "none"
+        }
     }
 }
