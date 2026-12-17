@@ -324,24 +324,87 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
         obv = pr(b);
     });
 
-    // EXT1 v1 trailer (A4 grain curves & 48um anchor; A2/A3 slots cleanly neutral/zero-defaulted)
+    // EXT1 v1 trailer (A2 u'v' tables + spatial MTF/Halation/DIR/RAW WB, A3 negative scan, A4 grain curves)
     const char extMagic[4] = {'E', 'X', 'T', '1'};
-    constexpr float kUvScaleMax = 16.0f;
+    constexpr uint32_t kUvGridN = 16u;
+    constexpr uint32_t kUvTableCount = 2u; // 0 = color emulsion, 1 = panchromatic B&W
+    constexpr float kUvScaleMax = 32.0f;
     constexpr float kGrainAnchor = 0.00705f;
     writeBytes(out, extMagic, 4);
     writePod<uint32_t>(out, 1u); // ext_ver
-    writePod<uint32_t>(out, 0u); // uv_grid_n (0 in A4)
-    writePod<uint32_t>(out, 0u); // uv_table_count (0 in A4)
+    writePod<uint32_t>(out, kUvGridN);
+    writePod<uint32_t>(out, kUvTableCount);
     writePod<float>(out, kUvScaleMax);
     writePod<float>(out, kGrainAnchor);
 
+    {
+        // Table 0: smooth XYZ->Rec.2020 chromaticity table with subtle emulsion tilt away from D65 (float16)
+        std::vector<uint16_t> uvColor(static_cast<size_t>(kUvGridN) * kUvGridN * 3u, 0u);
+        std::vector<uint16_t> uvMono(static_cast<size_t>(kUvGridN) * kUvGridN * 3u, 0u);
+        for (uint32_t iy = 0; iy < kUvGridN; ++iy) {
+            const float v = 0.65f * static_cast<float>(iy) / static_cast<float>(kUvGridN - 1u);
+            const float vSafe = std::max(v, 0.05f);
+            for (uint32_t ix = 0; ix < kUvGridN; ++ix) {
+                const float u = 0.65f * static_cast<float>(ix) / static_cast<float>(kUvGridN - 1u);
+                const float X = (9.0f * u) / (4.0f * vSafe);
+                const float Y = 1.0f;
+                const float Z = std::max(0.0f, (12.0f - 3.0f * u - 20.0f * vSafe) / (4.0f * vSafe));
+                float r = std::max(0.0f,  1.7166512f * X - 0.3556708f * Y - 0.2533663f * Z);
+                float g = std::max(0.0f, -0.6666844f * X + 1.6164812f * Y + 0.0157685f * Z);
+                float b = std::max(0.0f,  0.0176399f * X - 0.0427706f * Y + 0.9421031f * Z);
+                const float du = u - 0.19783001f;
+                r = std::clamp(r * std::clamp(1.0f + 0.12f * du, 0.85f, 1.15f), 0.0f, kUvScaleMax);
+                g = std::clamp(g, 0.0f, kUvScaleMax);
+                b = std::clamp(b * std::clamp(1.0f - 0.10f * du, 0.85f, 1.15f), 0.0f, kUvScaleMax);
+                const size_t idx = (static_cast<size_t>(iy) * kUvGridN + ix) * 3u;
+                uvColor[idx + 0] = floatToHalf(r);
+                uvColor[idx + 1] = floatToHalf(g);
+                uvColor[idx + 2] = floatToHalf(b);
+                const uint16_t monoOne = floatToHalf(1.0f);
+                uvMono[idx + 0] = monoOne;
+                uvMono[idx + 1] = monoOne;
+                uvMono[idx + 2] = monoOne;
+            }
+        }
+        writeBytes(out, uvColor.data(), uvColor.size() * sizeof(uint16_t));
+        writeBytes(out, uvMono.data(), uvMono.size() * sizeof(uint16_t));
+    }
+
     for (const auto& s : stocks) {
-        writePod<uint32_t>(out, 0u);
+        const bool isFallbackStock = (std::string(s.name) == "Synthetic Neg 160");
+        const uint32_t uvIdx = isFallbackStock ? 0xFFFFFFFFu : (s.isBw ? 1u : 0u);
+        writePod<uint32_t>(out, uvIdx);
         std::array<float, 256> f{};
-        // A2 slots cleanly neutral-defaulted
-        f[7] = 1.0f;  // hal_weights_r[0]
-        f[10] = 1.0f; // hal_sigma_g_mul
-        f[17] = 1.0f; // dir_interlayer[0]
+        if (isFallbackStock) {
+            // Deliberately keep Synthetic Neg 160 as an A4-only fallback stock (!hasUvTable, !mtf, !hasExtHal, !dir, !hasExtScan)
+            f[7] = 1.0f;  // hal_weights_r[0]
+            f[10] = 1.0f; // hal_sigma_g_mul
+            f[17] = 1.0f; // dir_interlayer[0]
+        } else {
+            // A2 optical MTF (mm), emulsion halation (mm), DIR inhibition, and RAW shooting WB mired slope
+            if (s.isBw) {
+                f[0] = 0.0038f; f[1] = 0.0038f; f[2] = 0.0038f;
+            } else {
+                f[0] = 0.0056f; f[1] = 0.0042f; f[2] = 0.0028f;
+            }
+            f[3] = 0.36f; // mtf_strength
+            if (s.unbackedHal) {
+                f[4] = 0.080f; f[5] = 0.240f; f[6] = 0.620f;
+            } else {
+                f[4] = 0.055f; f[5] = 0.165f; f[6] = 0.420f;
+            }
+            f[7] = 0.50f; f[8] = 0.34f; f[9] = 0.16f;
+            f[10] = 1.58f;
+            const float gRatio = s.isBw ? 0.0f : s.halDefaultAmber;
+            f[11] = gRatio; f[12] = gRatio; f[13] = gRatio;
+            f[14] = s.isBw ? 0.0f : 0.06f;
+            f[15] = (s.isBw || s.isReversal) ? 0.0f : 0.16f;
+            f[16] = 0.055f;
+            f[17] = 0.76f; f[18] = 0.16f; f[19] = 0.08f;
+            if (!s.isBw) {
+                f[74] = 0.22f; f[75] = 0.0f; f[76] = 0.03f;
+            }
+        }
         // A4 grain metadata & 16-knot RGB density curves
         f[20] = 9.0f * s.grainFactor;
         f[21] = s.isBw ? 1.0f : 0.92f;

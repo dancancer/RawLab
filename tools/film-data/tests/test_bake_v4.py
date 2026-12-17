@@ -15,10 +15,14 @@ from film_data.diffusion_bake import (
     write_roptics_v3,
 )
 from film_data.pack_v4 import (
+    HAL_SIGMA_MM_35MM,
     PACK_FLAG_EXT_SPATIAL_GRAIN,
     PACK_FLAG_PRINT_LINEAR_SRGB,
+    PACK_FLAG_PRINT_LUT_65,
+    PRINT_LUT_SIZE,
     RFLM_VERSION_V4,
     BakedStockEntry,
+    compute_layer_h_halation_ext,
     read_film_pack_v4,
     write_film_pack_v4,
 )
@@ -26,6 +30,7 @@ from film_data.spectral_model import (
     D_PRINT_MID,
     D_PRINT_SPAN,
     GRAIN_PHYSICAL_ANCHOR_48UM,
+    UV_TABLE_SCALE_MAX,
     StockBakeConfig,
     bake_bw_print_lut,
     bake_bw_stock_lut,
@@ -33,7 +38,9 @@ from film_data.spectral_model import (
     bake_color_print_lut,
     bake_reversal_lightbox_lut,
     bake_reversal_stock_lut,
+    bake_uv_exposure_table,
     compute_grain_ext_from_material,
+    compute_mtf_and_dir_from_material,
     compute_scan_ext_from_material,
     load_bw_material,
     load_color_material,
@@ -626,6 +633,174 @@ class BakeV4Tests(unittest.TestCase):
                 self.assertAlmostEqual(ec["scan_gamma_rgb"][k], s_250d["scan_gamma_rgb"][k], places=5)
             self.assertAlmostEqual(ebw["scan_gray_norm_d"][0], ebw["scan_gray_norm_d"][2], places=6)
             self.assertEqual(ec["dye_c_41"][0], s_250d["dye_c_41"][0])
+
+    def test_ext1_a2_uv_table_mired_slope_bw_mtf_and_print65_round_trip(self) -> None:
+        endura = load_color_material("kodak-endura-premier", self.tables, data_dir=DATA_DIR)
+        v5207 = load_color_material("kodak-vision3-250d-5207", self.tables, data_dir=DATA_DIR)
+        portra400 = load_color_material("kodak-portra-400", self.tables, data_dir=DATA_DIR, template_dyes=v5207.dyes)
+        trix = load_bw_material(
+            "kodak-tri-x-400",
+            self.tables,
+            data_dir=DATA_DIR,
+            char_chart_substr="35mm-d76",
+            char_curve_label="8_min",
+            sens_curve_label="d_1_0_above_fog",
+        )
+        cfg_p400 = StockBakeConfig(
+            stock_id="Portra 400",
+            display_name="Portra 400",
+            system="PhotoColor",
+            default_print="photocolor_std",
+            material_id=portra400.material_id,
+            native_iso=400.0,
+            grain_factor=0.90,
+        )
+        cfg_bw = StockBakeConfig(
+            stock_id="Tri-X 400",
+            display_name="Tri-X 400",
+            system="PhotoBW",
+            default_print="photobw_std",
+            material_id=trix.material_id,
+            native_iso=400.0,
+            grain_factor=1.78,
+            is_free=True,
+        )
+        uv_p400, slope_p400 = bake_uv_exposure_table(cfg_p400, portra400, self.tables, self.prior)
+        uv_bw, slope_bw = bake_uv_exposure_table(cfg_bw, trix, self.tables, self.prior)
+
+        self.assertEqual(uv_p400.shape, (self.prior.grid_n, self.prior.grid_n, 3))
+        self.assertEqual(uv_p400.dtype, np.float16)
+        self.assertTrue(np.all(np.isfinite(uv_p400)))
+        self.assertGreaterEqual(float(np.min(uv_p400)), 0.0)
+        self.assertLessEqual(float(np.max(uv_p400)), UV_TABLE_SCALE_MAX)
+        # Physical film-vs-camera metamerism slope: G anchored at 0, tungsten warms R relative to B (no magenta cast)
+        self.assertAlmostEqual(float(slope_p400[1]), 0.0, places=6)
+        self.assertGreater(float(slope_p400[0]), 0.05)
+        self.assertGreater(float(slope_p400[0]), float(slope_p400[2]) + 0.05)
+        # B&W slope strictly zero and table strictly achromatic
+        self.assertEqual(slope_bw.tolist(), [0.0, 0.0, 0.0])
+        self.assertTrue(np.allclose(uv_bw[..., 0], uv_bw[..., 1]))
+        self.assertTrue(np.allclose(uv_bw[..., 1], uv_bw[..., 2]))
+
+        mtf_p400 = compute_mtf_and_dir_from_material(cfg_p400, portra400)
+        mtf_bw = compute_mtf_and_dir_from_material(cfg_bw, trix)
+        # Color bottom-to-top scatter ordering R >= G >= B
+        self.assertGreaterEqual(mtf_p400["mtf_sigma_mm"][0], mtf_p400["mtf_sigma_mm"][1])
+        self.assertGreaterEqual(mtf_p400["mtf_sigma_mm"][1], mtf_p400["mtf_sigma_mm"][2])
+        # B&W MTF must be strictly symmetric across RGB (no asymmetric clamp distortion)
+        self.assertEqual(mtf_bw["mtf_sigma_mm"][0], mtf_bw["mtf_sigma_mm"][1])
+        self.assertEqual(mtf_bw["mtf_sigma_mm"][1], mtf_bw["mtf_sigma_mm"][2])
+        self.assertEqual(mtf_bw["dir_interlayer"], [1.0, 0.0, 0.0])
+
+        # Verify A2 external u'v' LUT + A3 scan sync + 65^3 print LUT round-trip
+        lut_p400, meta_p400 = bake_color_negative_stock_lut(
+            cfg_p400, portra400, self.tables, self.prior, endura, lut_size=9, use_external_uv_exposure=True
+        )
+        # Regression: dark ACEScct toe nodes (0..2) with non-diagonal log_h_matrix must NEVER explode into bright speckles
+        cfg_shadow_guard = StockBakeConfig(
+            stock_id="ShadowGuard200T",
+            display_name="ShadowGuard200T",
+            system="Vision3",
+            default_print="vv83_v3_std",
+            material_id=portra400.material_id,
+            native_iso=200.0,
+            grain_factor=0.75,
+            log_h_matrix=((1.45, -0.30, -0.15), (-0.15, 1.35, -0.20), (-0.20, -0.25, 1.45)),
+        )
+        lut_sg, _ = bake_color_negative_stock_lut(
+            cfg_shadow_guard, portra400, self.tables, self.prior, endura, lut_size=17, use_external_uv_exposure=True
+        )
+        self.assertLess(
+            float(lut_sg[:2, :2, :2].max()),
+            0.45,
+            "ACEScct dark-toe corner nodes must stay dark without negative-matrix explosion",
+        )
+        self.assertAlmostEqual(mtf_p400["mtf_strength"], 0.32, places=4)
+        lut_bw, meta_bw = bake_bw_stock_lut(
+            cfg_bw, trix, self.tables, self.prior, lut_size=9, use_external_uv_exposure=True
+        )
+        plut65, _ = bake_color_print_lut("photocolor_std", endura, self.tables, v5207, lut_size=PRINT_LUT_SIZE)
+        self.assertEqual(plut65.shape, (PRINT_LUT_SIZE, PRINT_LUT_SIZE, PRINT_LUT_SIZE, 3))
+
+        hal_p400 = compute_layer_h_halation_ext(cfg_p400, False, uv_p400)
+        hal_bw = compute_layer_h_halation_ext(cfg_bw, True, uv_bw)
+        self.assertEqual(hal_p400["hal_sigma_mm"], list(HAL_SIGMA_MM_35MM))
+        # W1-3 linear-sRGB -> Rec.2020 red halation energy (~0.71 for amb=0.26)
+        self.assertAlmostEqual(sum(hal_p400["hal_weights_r"]), 0.6274039 + 0.3292830 * 0.26 + 0.0433131 * (0.26 * 0.06), places=4)
+        self.assertGreaterEqual(sum(hal_p400["hal_weights_g"]) / sum(hal_p400["hal_weights_r"]), 0.12)
+        self.assertLessEqual(sum(hal_p400["hal_weights_g"]) / sum(hal_p400["hal_weights_r"]), 0.72)
+        self.assertGreaterEqual(hal_p400["hal_blue_leak"], 0.06)
+        # Broadband R->G emulsion coupling must strictly raise baked layer-H halation green weights
+        cfg_p400_broad = StockBakeConfig(
+            stock_id="Portra 400 Broad",
+            display_name="Portra 400 Broad",
+            system="PhotoColor",
+            default_print="photocolor_std",
+            material_id=portra400.material_id,
+            native_iso=400.0,
+            grain_factor=0.90,
+            exposure_matrix=((1.0, 0.05, 0.02), (0.05, 1.0, 0.25), (0.0, 0.05, 1.0)),
+        )
+        uv_broad, _ = bake_uv_exposure_table(cfg_p400_broad, portra400, self.tables, self.prior)
+        hal_broad = compute_layer_h_halation_ext(cfg_p400_broad, False, uv_broad)
+        self.assertGreater(sum(hal_broad["hal_weights_g"]), sum(hal_p400["hal_weights_g"]) + 0.03)
+        self.assertEqual(hal_bw["hal_sigma_g_mul"], 1.0)
+        self.assertAlmostEqual(sum(hal_bw["hal_weights_r"]), 1.0, places=6)
+        self.assertEqual(hal_bw["hal_weights_g"], hal_bw["hal_weights_r"])
+        self.assertEqual(hal_bw["hal_blue_leak"], 1.0)
+
+        ext_p400 = {
+            "uv_table_index": 0,
+            **mtf_p400,
+            **hal_p400,
+            **compute_grain_ext_from_material(cfg_p400, portra400),
+            "cct_mired_slope": slope_p400.tolist(),
+            **compute_scan_ext_from_material(portra400, meta_p400, baked_lut=lut_p400, base_ev=0.0),
+        }
+        ext_bw = {
+            "uv_table_index": 1,
+            **mtf_bw,
+            **hal_bw,
+            **compute_grain_ext_from_material(cfg_bw, trix),
+            "cct_mired_slope": slope_bw.tolist(),
+            **compute_scan_ext_from_material(trix, meta_bw, baked_lut=lut_bw, base_ev=0.0),
+        }
+        entries = [
+            BakedStockEntry(
+                stock_id="Portra 400", display_name="Portra 400", system="PhotoColor", default_print="photocolor_std",
+                lut_index=0, use_c2c=False, is_bw=False, is_reversal=False, is_free=True, unbacked_halation=False,
+                since_major=1, base_ev=0.0, native_iso=400.0, grain_factor=0.90, hal_default_amount=0.65, hal_default_amber=0.26,
+            ),
+            BakedStockEntry(
+                stock_id="Tri-X 400", display_name="Tri-X 400", system="PhotoBW", default_print="photocolor_std",
+                lut_index=1, use_c2c=False, is_bw=True, is_reversal=False, is_free=True, unbacked_halation=False,
+                since_major=1, base_ev=0.0, native_iso=400.0, grain_factor=1.78, hal_default_amount=0.40, hal_default_amber=0.18,
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            p = write_film_pack_v4(
+                Path(tmp) / "ext1_a2.rfilm",
+                entries,
+                [lut_p400, lut_bw],
+                [("photocolor_std", plut65)],
+                lut_size=9,
+                pack_flags=PACK_FLAG_PRINT_LINEAR_SRGB | PACK_FLAG_EXT_SPATIAL_GRAIN | PACK_FLAG_PRINT_LUT_65,
+                uv_tables=[uv_p400, uv_bw],
+                stock_exts=[ext_p400, ext_bw],
+            )
+            loaded = read_film_pack_v4(p)
+            self.assertEqual(loaded["print_lut_size"], PRINT_LUT_SIZE)
+            self.assertEqual(loaded["prints"]["photocolor_std"].shape, (PRINT_LUT_SIZE, PRINT_LUT_SIZE, PRINT_LUT_SIZE, 3))
+            self.assertAlmostEqual(loaded["uv_scale_max"], UV_TABLE_SCALE_MAX, places=5)
+            self.assertEqual(len(loaded["uv_tables"]), 2)
+            self.assertEqual(loaded["stock_exts"][0]["uv_table_index"], 0)
+            self.assertEqual(loaded["stock_exts"][1]["uv_table_index"], 1)
+            self.assertAlmostEqual(loaded["stock_exts"][0]["hal_sigma_mm"][0], HAL_SIGMA_MM_35MM[0], places=5)
+            self.assertAlmostEqual(loaded["stock_exts"][0]["cct_mired_slope"][1], 0.0, places=6)
+            self.assertEqual(loaded["stock_exts"][1]["cct_mired_slope"], [0.0, 0.0, 0.0])
+            self.assertEqual(loaded["stock_exts"][1]["hal_blue_leak"], 1.0)
+            self.assertAlmostEqual(loaded["stock_exts"][0]["grain_rms_48um"], ext_p400["grain_rms_48um"], places=4)
+            self.assertAlmostEqual(loaded["stock_exts"][0]["scan_gamma_sh_rgb"][1], ext_p400["scan_gamma_sh_rgb"][1], places=5)
 
 
 if __name__ == "__main__":

@@ -326,6 +326,88 @@ int main() {
         checkStages(provider, dev, queue, scene, "diffusion (vignette) + film (grain, halation)",
                     Stages{kDiffusionJson, kFilmJson});
         checkStages(provider, dev, queue, scene, "film (grain, halation)", Stages{nullptr, kFilmJson});
+        const char* a2FilmJson =
+            R"({"enabled":true,"stock":"Synthetic Neg 400","print_profile":"auto","format":"35mm","strength":1.0,)"
+            R"("halation":{"enabled":true,"amount":0.7,"threshold_ev":1.2,"radius_scale":1.0},)"
+            R"("grain":{"enabled":true,"amount":1.2,"exposure_coupling":1.0,"seed":4242},)"
+            R"("acutance":{"enabled":true,"amount":0.3,"radius":1.2,"ringing":0.25}})";
+        checkStages(provider, dev, queue, scene, "A2 spatial film (MTF, halation, grain, DIR, acutance)",
+                    Stages{nullptr, a2FilmJson});
+
+        // A2 unaligned-origin ROI parity on virtual 24MP (6000x4000, div=4) where roi_x0=1003, roi_y0=507
+        {
+            const int roiW = 320, roiH = 240;
+            std::vector<float> patch(static_cast<size_t>(roiW) * roiH * 3u);
+            for (int y = 0; y < roiH; ++y) {
+                for (int x = 0; x < roiW; ++x) {
+                    const size_t idx = (static_cast<size_t>(y) * roiW + x) * 3u;
+                    float r = 0.06f + 0.45f * static_cast<float>(x) / static_cast<float>(roiW - 1);
+                    float g = 0.08f + 0.35f * static_cast<float>(y) / static_cast<float>(roiH - 1);
+                    float b = 0.05f + 0.25f * static_cast<float>((x + y) % 64) / 63.0f;
+                    const int dx = x - roiW / 2;
+                    const int dy = y - roiH / 2;
+                    if (dx * dx + dy * dy < 144) {
+                        r = 14.0f; g = 9.0f; b = 4.0f;
+                    }
+                    patch[idx + 0] = r; patch[idx + 1] = g; patch[idx + 2] = b;
+                }
+            }
+            std::vector<float> cpuOut(patch.size(), 0.0f);
+            rawlab_analog_linear_view_v1 cIn{};
+            cIn.struct_size = sizeof(cIn);
+            cIn.rgb = patch.data();
+            cIn.width = roiW;
+            cIn.height = roiH;
+            cIn.full_width = 6000;
+            cIn.full_height = 4000;
+            cIn.roi_x0 = 1003;
+            cIn.roi_y0 = 507;
+            cIn.roi_span_x = roiW;
+            cIn.roi_span_y = roiH;
+            cIn.roi_active = 1;
+            rawlab_analog_linear_view_v1 cOut = cIn;
+            cOut.rgb = cpuOut.data();
+
+            rawlab_analog_film_exec_v1 fx{};
+            fx.struct_size = sizeof(fx);
+            fx.purpose = RAWLAB_ANALOG_PURPOSE_PREVIEW;
+            fx.params_json = a2FilmJson;
+            fx.strength_override = -1.0f;
+            check(provider.run_film_cpu(provider.context, &cIn, &cOut, &fx) == RAWLAB_ANALOG_OK,
+                  "A2 24MP unaligned ROI CPU render ok");
+
+            const NSUInteger bytes = static_cast<NSUInteger>(patch.size() * sizeof(float));
+            id<MTLBuffer> linBuf = [dev newBufferWithBytes:patch.data() length:bytes options:MTLResourceStorageModeShared];
+            id<MTLBuffer> outBuf = [dev newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+            rawlab_analog_metal_view_v1 mv{};
+            mv.struct_size = sizeof(mv);
+            mv.mtl_device = (__bridge void*)dev;
+            mv.mtl_command_queue = (__bridge void*)queue;
+            mv.linear_in_buffer = (__bridge void*)linBuf;
+            mv.output_buffer = (__bridge void*)outBuf;
+            mv.width = roiW;
+            mv.height = roiH;
+            mv.full_width = 6000;
+            mv.full_height = 4000;
+            mv.roi_x0 = 1003;
+            mv.roi_y0 = 507;
+            mv.roi_span_x = roiW;
+            mv.roi_span_y = roiH;
+            mv.roi_active = 1;
+            check(provider.run_film_metal(provider.context, &mv, &fx) == RAWLAB_ANALOG_OK,
+                  "A2 24MP unaligned ROI Metal render ok");
+            const auto* mPtr = static_cast<const float*>(outBuf.contents);
+            const Diff d = compare(cpuOut, std::vector<float>(mPtr, mPtr + patch.size()));
+            const int canvasMax = rawlab::analog::lastHalationCanvasMaxDimStorage().load(std::memory_order_relaxed);
+            const int fullTex = rawlab::analog::lastFilmFullResTexCountStorage().load(std::memory_order_relaxed);
+            std::cout << "A2 24MP unaligned ROI (1003,507 div=4) CPU vs Metal " << d
+                      << " (canvasMax=" << canvasMax << ", fullTex=" << fullTex << ")\n";
+            check(d.mae < kMetalParityTolerance, "A2 24MP unaligned ROI CPU vs Metal MAE < 0.004");
+            check(canvasMax == 80 && canvasMax <= rawlab::analog::kUnifiedSpatialCanvasPx,
+                  "A2 24MP unaligned ROI uses div=4 canvas (320/4=80)");
+            check(fullTex <= 3, "A2 24MP unaligned ROI Metal full-res RGBA32F pool <= 3");
+        }
+
         checkRelease(provider, dev, queue, scene, Stages{kDiffusionJson, kFilmJson});
     }
 

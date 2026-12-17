@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -20,11 +21,55 @@ constexpr int32_t kCurrentAnalogMajorVersion = 1;
 
 inline constexpr uint32_t kFilmPackFlagPrintLinearSrgb = 1u << 0;
 inline constexpr uint32_t kFilmPackFlagExtSpatialGrain = 1u << 1;
+inline constexpr uint32_t kFilmPackFlagPrintLut65 = 1u << 2;
 
 inline constexpr float kGrainPhysicalAnchor48um = 0.00705f;
 inline constexpr float kScanGridMinNm = 380.0f;
 inline constexpr float kScanGridStepNm = 10.0f;
 inline constexpr int kScanGridCount = 41;
+inline constexpr int kUnifiedSpatialCanvasPx = 2048;
+
+inline int halationCanvasDivisor(float frameMaxPx, int bufW, int bufH) noexcept {
+    int div = (frameMaxPx >= 128.0f) ? 2 : 1;
+    float dim = frameMaxPx / static_cast<float>(div);
+    while (dim > static_cast<float>(kUnifiedSpatialCanvasPx) && div < 16) {
+        dim *= 0.5f;
+        div *= 2;
+    }
+    while (div > 1 && std::max(bufW, bufH) / div < 16) {
+        div /= 2;
+    }
+    return div;
+}
+
+// Exact normalized texture UV scale+bias mapping full-resolution pixel (x + 0.5, y + 0.5)
+// into mip level `level` (size mipW x mipH) of a canvas downsampled by `canvasDiv`.
+inline void halationMipUvTransform(
+    int canvasDiv,
+    int level,
+    int mipW,
+    int mipH,
+    float outScaleBias[4]
+) noexcept {
+    const float s = static_cast<float>(1 << level);
+    const float totalDiv = static_cast<float>(std::max(1, canvasDiv) << level);
+    const float invMw = 1.0f / static_cast<float>(std::max(1, mipW));
+    const float invMh = 1.0f / static_cast<float>(std::max(1, mipH));
+    outScaleBias[0] = invMw / totalDiv;
+    outScaleBias[1] = invMh / totalDiv;
+    outScaleBias[2] = (0.5f - 0.5f / s) * invMw;
+    outScaleBias[3] = (0.5f - 0.5f / s) * invMh;
+}
+
+inline std::atomic<int>& lastFilmFullResTexCountStorage() noexcept {
+    static std::atomic<int> count{0};
+    return count;
+}
+
+inline std::atomic<int>& lastHalationCanvasMaxDimStorage() noexcept {
+    static std::atomic<int> maxDim{0};
+    return maxDim;
+}
 
 struct Vec3 {
     float r = 0.0f;
@@ -52,6 +97,12 @@ struct DiffusionRecord {
 struct Lut3DData {
     int size = 0;
     std::vector<float> rgb; // [b][g][r][3] float32
+};
+
+struct UvExposureTable {
+    int gridN = 0;
+    float scaleMax = 32.0f;
+    std::vector<float> rgb; // [v][u][3] float32 per-unit-Y layer exposure [H_R, H_G, H_B]
 };
 
 struct StockEntry {
@@ -114,6 +165,7 @@ struct AssetStore {
     std::vector<Lut3DData> stockLuts;
     std::vector<std::pair<std::string, Lut3DData>> labs;
     std::vector<std::pair<std::string, Lut3DData>> prints;
+    std::vector<UvExposureTable> uvTables;
     std::vector<StockExtData> stockExts;
 
     const DiffusionRecord* findDiffusion(const std::string& family, const std::string& preset) const noexcept;
@@ -209,6 +261,12 @@ struct ParsedFilmParams {
 
     FilmOutputMode outputMode = FilmOutputMode::Print;
     ParsedNegativeScanParams negativeScan{};
+
+    // Read-only RAW shooting WB passed at runtime from host RAW cache (never serialized into edits).
+    bool hasRawShootingWb = false;
+    bool useAsShotSceneIlluminant = false;
+    float rawShootingTemp = 5500.0f;
+    float rawShootingTint = 0.0f;
 
     bool usesProAdvanced() const noexcept {
         return std::abs(labVibrance) > 1e-4f || std::abs(labDensity) > 1e-4f ||
@@ -499,79 +557,6 @@ inline Vec3 solveSmallerCastAutoWbFromSamples(
     return best;
 }
 
-struct FilmGrainParams {
-    bool runGrain = false;
-    float ampBase = 0.0f;
-    float grainsPerShort = 1380.0f;
-    float baseClump = 0.20f;
-    float baseChroma = 0.30f;
-    float fineNyquist = 1.0f;
-    float clumpNyquist = 1.0f;
-    float subPixelClumpBoost = 0.0f;
-    float chMul[3]{1.0f, 0.96f, 1.08f};
-    bool hasExtGrainCurves = false;
-    float grainCurvesRgb[3][16]{};
-};
-
-inline FilmGrainParams buildFilmGrainParams(
-    const AssetStore& store,
-    const StockEntry& stock,
-    const StockExtData* ext,
-    const ParsedFilmParams& p,
-    float renderShort
-) noexcept {
-    FilmGrainParams gp{};
-    if (!p.grainEnabled || p.grainAmount <= 1e-4f) return gp;
-
-    gp.runGrain = true;
-    const float gateMm = gateShortEdgeMm(p.format);
-    const float effIso = p.grainIsoOverride > 0.0f ? p.grainIsoOverride : stock.nativeIso;
-    const float formatAmpScale = formatGrainAmpScale(gateMm);
-    const float formatFreqScale = formatGrainFreqScale(gateMm);
-    const float isoFreqScale = std::clamp(std::pow(400.0f / effIso, 0.31f), 0.55f, 1.55f);
-    gp.grainsPerShort = formatFreqScale * 1380.0f * isoFreqScale;
-
-    const float ratio = std::max(1.0f, renderShort) / std::max(1.0f, gp.grainsPerShort);
-    gp.fineNyquist = smoothstep01(0.22f, 0.90f, ratio);
-    gp.clumpNyquist = smoothstep01(0.10f, 0.45f, ratio);
-    gp.subPixelClumpBoost = (1.0f - gp.fineNyquist) * 0.28f;
-
-    const bool extOk = (ext != nullptr && ext->valid);
-    if (extOk) {
-        const float isoOverrideAmp = (p.grainIsoOverride > 0.0f)
-            ? std::pow(p.grainIsoOverride / std::max(stock.nativeIso, 25.0f), 0.33f)
-            : 1.0f;
-        gp.ampBase = store.grainScaleBase * (ext->grainRms48um * (1.0f / 7.2f)) *
-                     p.grainAmount * formatAmpScale * isoOverrideAmp;
-        gp.baseClump = std::clamp(ext->grainClump + 0.03f * (formatAmpScale - 1.0f), 0.12f, 0.32f);
-        gp.baseChroma = stock.isMonochrome
-            ? 0.0f
-            : (p.grainChromaOverride >= 0.0f ? p.grainChromaOverride : ext->grainChroma);
-        for (int c = 0; c < 3; ++c) {
-            gp.chMul[c] = stock.isMonochrome ? 1.0f : ext->grainChMul[c];
-            for (int k = 0; k < 16; ++k) {
-                gp.grainCurvesRgb[c][k] = ext->grainCurvesRgb[c][k];
-            }
-        }
-        gp.hasExtGrainCurves = true;
-    } else {
-        const float isoAmpScale = std::pow(effIso / 400.0f, 0.33f);
-        gp.ampBase = store.grainScaleBase * 1.36f * p.grainAmount * stock.grainFactor *
-                     formatAmpScale * isoAmpScale;
-        gp.baseClump = std::clamp(
-            0.15f + 0.045f * std::log2(effIso * (1.0f / 100.0f)) + 0.04f * (formatAmpScale - 1.0f),
-            0.12f, 0.28f);
-        gp.baseChroma = stock.isMonochrome
-            ? 0.0f
-            : (p.grainChromaOverride >= 0.0f ? p.grainChromaOverride : (stock.isReversal ? 0.18f : 0.30f));
-        gp.chMul[0] = stock.isMonochrome ? 1.0f : 1.00f;
-        gp.chMul[1] = stock.isMonochrome ? 1.0f : 0.96f;
-        gp.chMul[2] = stock.isMonochrome ? 1.0f : 1.08f;
-        gp.hasExtGrainCurves = false;
-    }
-    return gp;
-}
-
 // Calibrated in A5: angular PSF scale relative to 512 px long edge at 50 mm (35 mm equivalent).
 inline float diffusionSigmaFactor(float frameLongEdgePx, float focalMm) noexcept {
     const float clampedFocal = std::clamp(focalMm, 12.0f, 300.0f);
@@ -634,6 +619,197 @@ inline constexpr float kHalationGreenSigmaMul = 1.58f;
 inline float halationResScale(float frameShortEdgePx, float gateMm, float radiusScale) noexcept {
     const float gateScale = std::clamp((24.0f / gateMm) * radiusScale, 0.25f, 4.0f);
     return (frameShortEdgePx / 1080.0f) * gateScale;
+}
+
+inline void computeRawShootingWbGain(
+    bool hasRawWb,
+    bool isMonochrome,
+    float tempK,
+    float tint,
+    const float miredSlope[3],
+    float outGain[3]
+) noexcept {
+    outGain[0] = 1.0f;
+    outGain[1] = 1.0f;
+    outGain[2] = 1.0f;
+    (void)tint;
+    if (!hasRawWb || isMonochrome || !(tempK > 0.0f) || !std::isfinite(tempK)) return;
+    const float miredRef = 1000000.0f / 5500.0f;
+    const float miredShot = 1000000.0f / std::clamp(tempK, 2000.0f, 15000.0f);
+    const float deltaMired100 = std::clamp((miredShot - miredRef) * 0.01f, -2.5f, 2.5f);
+    const float sh0 = deltaMired100 * (miredSlope[0] * 0.22f);
+    const float sh1 = deltaMired100 * (miredSlope[1] * 0.22f);
+    const float sh2 = deltaMired100 * (miredSlope[2] * 0.22f);
+    outGain[0] = std::exp2(std::clamp(sh0 - sh1, -0.45f, 0.45f));
+    outGain[1] = 1.0f;
+    outGain[2] = std::exp2(std::clamp(sh2 - sh1, -0.45f, 0.45f));
+}
+
+struct FilmSpatialGrainParams {
+    float renderShort = 1080.0f;
+    float expScale = 1.0f;
+    float stockExpScale = 1.0f;
+    float uvScaleMax = 32.0f;
+    float rawWbGain[3]{1.0f, 1.0f, 1.0f};
+    bool hasUvTable = false;
+    uint32_t uvTableIndex = 0u;
+
+    bool mtfActive = false;
+    float mtfSigmaPx[3]{0.0f, 0.0f, 0.0f};
+    float mtfStrength = 0.0f;
+
+    bool halActive = false;
+    float halAmount = 0.0f;
+    float halSigmaPx[3]{2.4f, 6.8f, 17.5f};
+    float halWeightsR[3]{0.50f, 0.34f, 0.16f};
+    float halSigmaGMul = 1.58f;
+    float halWeightsG[3]{0.13f, 0.0884f, 0.0416f};
+    float halBlueLeak = 0.06f;
+
+    bool dirActive = false;
+    float dirStrength = 0.0f;
+    float dirHalfSigmaPx = 1.0f;
+    float dirInterlayer[3]{0.76f, 0.16f, 0.08f};
+
+    bool runGrain = false;
+    float ampBase = 0.0f;
+    float grainsPerShort = 1380.0f;
+    float baseClump = 0.20f;
+    float baseChroma = 0.30f;
+    float fineNyquist = 1.0f;
+    float clumpNyquist = 1.0f;
+    float subPixelClumpBoost = 0.0f;
+    float chMul[3]{1.0f, 0.96f, 1.08f};
+    bool hasExtGrainCurves = false;
+    float grainCurvesRgb[3][16]{};
+};
+
+inline FilmSpatialGrainParams buildFilmSpatialGrainParams(
+    const AssetStore& store,
+    const StockEntry& stock,
+    const StockExtData* ext,
+    const ParsedFilmParams& p,
+    float renderShort
+) noexcept {
+    FilmSpatialGrainParams sp{};
+    sp.renderShort = std::max(1.0f, renderShort);
+    sp.expScale = std::exp2(p.exposureEv);
+    sp.stockExpScale = std::exp2(stock.baseEv);
+    const float gateMm = gateShortEdgeMm(p.format);
+    const float pxPerMm = sp.renderShort / std::max(gateMm, 3.0f);
+
+    const bool extOk = (ext != nullptr && ext->valid);
+    if (extOk && ext->uvTableIndex < store.uvTables.size() &&
+        store.uvTables[ext->uvTableIndex].gridN >= 8) {
+        sp.hasUvTable = true;
+        sp.uvTableIndex = ext->uvTableIndex;
+        sp.uvScaleMax = store.uvTables[ext->uvTableIndex].scaleMax;
+    }
+    const float defaultSlope[3]{0.0f, 0.0f, 0.0f};
+    computeRawShootingWbGain(
+        p.hasRawShootingWb && p.useAsShotSceneIlluminant, stock.isMonochrome, p.rawShootingTemp, p.rawShootingTint,
+        extOk ? ext->cctMiredSlope.data() : defaultSlope, sp.rawWbGain);
+
+    if (extOk && ext->mtfStrength > 1e-4f) {
+        sp.mtfStrength = ext->mtfStrength;
+        float maxSig = 0.0f;
+        for (int c = 0; c < 3; ++c) {
+            sp.mtfSigmaPx[c] = std::clamp(ext->mtfSigmaMm[c] * pxPerMm, 0.0f, 6.0f);
+            maxSig = std::max(maxSig, sp.mtfSigmaPx[c]);
+        }
+        sp.mtfActive = (maxSig > 0.15f);
+    }
+
+    if (p.halEnabled && p.halAmount > 1e-4f) {
+        sp.halActive = true;
+        const bool hasExtHal = extOk &&
+            std::max({ext->halSigmaMm[0], ext->halSigmaMm[1], ext->halSigmaMm[2]}) > 1e-4f;
+        if (hasExtHal) {
+            sp.halAmount = p.halAmount;
+            const float radScale = std::clamp(p.halRadiusScale, 0.25f, 4.0f);
+            const float amberGain = p.halAmberRatio / std::max(stock.halDefaultAmber, 0.05f);
+            sp.halSigmaGMul = ext->halSigmaGMul;
+            sp.halBlueLeak = ext->halBlueLeak;
+            for (int k = 0; k < 3; ++k) {
+                sp.halSigmaPx[k] = ext->halSigmaMm[k] * pxPerMm * radScale;
+                sp.halWeightsR[k] = ext->halWeightsR[k];
+                sp.halWeightsG[k] = ext->halWeightsG[k] * amberGain;
+            }
+        } else {
+            sp.halAmount = p.halAmount;
+            const float resScale = halationResScale(sp.renderShort, gateMm, p.halRadiusScale);
+            sp.halSigmaGMul = kHalationGreenSigmaMul;
+            sp.halBlueLeak = 0.06f;
+            for (int k = 0; k < 3; ++k) {
+                sp.halSigmaPx[k] = kHalationRedSigmas[k] * resScale;
+                sp.halWeightsR[k] = kHalationRedWeights[k];
+                sp.halWeightsG[k] = kHalationRedWeights[k] * p.halAmberRatio;
+            }
+        }
+        if (stock.isMonochrome) {
+            // Single panchromatic silver-halide emulsion: halation exposes R=G=B identically.
+            sp.halSigmaGMul = 1.0f;
+            sp.halBlueLeak = 1.0f;
+            for (int k = 0; k < 3; ++k) {
+                sp.halWeightsG[k] = sp.halWeightsR[k];
+            }
+        }
+    }
+
+    if (extOk && ext->dirStrength > 1e-4f) {
+        sp.dirActive = true;
+        sp.dirStrength = ext->dirStrength;
+        sp.dirHalfSigmaPx = std::clamp(ext->dirRadiusMm * pxPerMm * 0.5f, 0.5f, 10.0f);
+        for (int k = 0; k < 3; ++k) sp.dirInterlayer[k] = ext->dirInterlayer[k];
+    }
+
+    if (p.grainEnabled && p.grainAmount > 1e-4f) {
+        sp.runGrain = true;
+        const float effIso = p.grainIsoOverride > 0.0f ? p.grainIsoOverride : stock.nativeIso;
+        const float formatAmpScale = formatGrainAmpScale(gateMm);
+        const float formatFreqScale = formatGrainFreqScale(gateMm);
+        const float isoFreqScale = std::clamp(std::pow(400.0f / effIso, 0.31f), 0.55f, 1.55f);
+        sp.grainsPerShort = formatFreqScale * 1380.0f * isoFreqScale;
+
+        const float ratio = sp.renderShort / std::max(1.0f, sp.grainsPerShort);
+        sp.fineNyquist = smoothstep01(0.22f, 0.90f, ratio);
+        sp.clumpNyquist = smoothstep01(0.10f, 0.45f, ratio);
+        sp.subPixelClumpBoost = (1.0f - sp.fineNyquist) * 0.28f;
+
+        if (extOk) {
+            const float isoOverrideAmp = (p.grainIsoOverride > 0.0f)
+                ? std::pow(p.grainIsoOverride / std::max(stock.nativeIso, 25.0f), 0.33f)
+                : 1.0f;
+            sp.ampBase = store.grainScaleBase * (ext->grainRms48um * (1.0f / 7.2f)) *
+                         p.grainAmount * formatAmpScale * isoOverrideAmp;
+            sp.baseClump = std::clamp(ext->grainClump + 0.03f * (formatAmpScale - 1.0f), 0.12f, 0.32f);
+            sp.baseChroma = stock.isMonochrome
+                ? 0.0f
+                : (p.grainChromaOverride >= 0.0f ? p.grainChromaOverride : ext->grainChroma);
+            for (int c = 0; c < 3; ++c) {
+                sp.chMul[c] = stock.isMonochrome ? 1.0f : ext->grainChMul[c];
+                for (int k = 0; k < 16; ++k) {
+                    sp.grainCurvesRgb[c][k] = ext->grainCurvesRgb[c][k];
+                }
+            }
+            sp.hasExtGrainCurves = true;
+        } else {
+            const float isoAmpScale = std::pow(effIso / 400.0f, 0.33f);
+            sp.ampBase = store.grainScaleBase * 1.36f * p.grainAmount * stock.grainFactor *
+                         formatAmpScale * isoAmpScale;
+            sp.baseClump = std::clamp(
+                0.15f + 0.045f * std::log2(effIso * (1.0f / 100.0f)) + 0.04f * (formatAmpScale - 1.0f),
+                0.12f, 0.28f);
+            sp.baseChroma = stock.isMonochrome
+                ? 0.0f
+                : (p.grainChromaOverride >= 0.0f ? p.grainChromaOverride : (stock.isReversal ? 0.18f : 0.30f));
+            sp.chMul[0] = stock.isMonochrome ? 1.0f : 1.00f;
+            sp.chMul[1] = stock.isMonochrome ? 1.0f : 0.96f;
+            sp.chMul[2] = stock.isMonochrome ? 1.0f : 1.08f;
+            sp.hasExtGrainCurves = false;
+        }
+    }
+    return sp;
 }
 
 struct ViewFrame {

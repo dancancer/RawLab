@@ -697,6 +697,188 @@ int main() {
         }
     }
 
+    // 6. A2 Layer-by-Layer Spatial Effects + <=3 Full-Res Texture Pool + <=2048px Unified Spatial Canvas
+    //    + Odd-Dimension Parity + RAW Shooting WB Pass-Through + Legacy BASE_SIZE ABI Gating.
+    {
+        // 6A. Full A2 spatial stack (u'v' + MTF + Halation + Grain + DIR + Half-res Acutance Ringing)
+        //     on odd dimensions 257x193 + fullResTexCount <= 3 verification.
+        {
+            const auto oddScene = makeHighDrScene(257, 193);
+            sony2fuji::RenderParams p{};
+            p.intent = sony2fuji::RenderIntent::Preview;
+            p.analog.filmPresent = true;
+            p.analog.filmEnabled = true;
+            p.analog.filmJson = R"({"enabled":true,"stock":"Synthetic Neg 400","print_profile":"auto","format":"35mm","strength":1.0,"halation":{"enabled":true,"amount":0.8,"threshold_ev":1.0,"radius_scale":1.0},"grain":{"enabled":true,"amount":1.0,"exposure_coupling":1.0,"seed":1337},"acutance":{"enabled":true,"amount":0.4,"radius":1.5,"ringing":0.35}})";
+            const auto oddCpu = runCpu(oddScene, p);
+            sony2fuji::ImageData oddGpu;
+            const auto out = sony2fuji::renderPhotoMetalWithOutcome(
+                oddScene, sony2fuji::ColorSpace::sRGB, p, 257, 193, oddGpu);
+            check(out.succeeded(), "A2 odd-dim 257x193 Metal render succeeded: " + out.message);
+            const double oddMae = computeMae(oddCpu, oddGpu);
+            const int fullResTex = rawlab::analog::lastFilmFullResTexCountStorage().load(std::memory_order_relaxed);
+            std::cout << "A2 Odd-Dim 257x193 CPU vs Metal MAE = " << oddMae << " (fullResTex=" << fullResTex << ")\n";
+            check(oddMae < 0.004, "A2 Odd-Dim 257x193 CPU vs Metal MAE < 0.004");
+            check(fullResTex >= 2 && fullResTex <= 3, "A2 Metal full-res RGBA32F pool strictly <= 3 (got " + std::to_string(fullResTex) + ")");
+        }
+
+        // 6B. Real <=2048px unified spatial canvas (div > 1) on wide 2100x128 parity + 2560x1700 Metal canvas check.
+        {
+            const auto wideStrip = makeHighDrScene(2100, 128);
+            sony2fuji::RenderParams p{};
+            p.intent = sony2fuji::RenderIntent::Preview;
+            p.analog.filmPresent = true;
+            p.analog.filmEnabled = true;
+            p.analog.filmJson = R"({"enabled":true,"stock":"Synthetic Neg 800","print_profile":"auto","format":"35mm","strength":1.0,"halation":{"enabled":true,"amount":1.0,"threshold_ev":0.8,"radius_scale":1.0}})";
+            const auto wideCpu = runCpu(wideStrip, p);
+            const int cpuCanvasMax = rawlab::analog::lastHalationCanvasMaxDimStorage().load(std::memory_order_relaxed);
+            sony2fuji::ImageData wideGpu;
+            const auto out = sony2fuji::renderPhotoMetalWithOutcome(
+                wideStrip, sony2fuji::ColorSpace::sRGB, p, 2100, 128, wideGpu);
+            check(out.succeeded(), "A2 2100x128 unified canvas Metal render succeeded: " + out.message);
+            const int gpuCanvasMax = rawlab::analog::lastHalationCanvasMaxDimStorage().load(std::memory_order_relaxed);
+            const int fullResTex = rawlab::analog::lastFilmFullResTexCountStorage().load(std::memory_order_relaxed);
+            const double wideMae = computeMae(wideCpu, wideGpu);
+            std::cout << "A2 Unified Canvas 2100x128 CPU vs Metal MAE = " << wideMae
+                      << " (cpuCanvasMax=" << cpuCanvasMax << ", gpuCanvasMax=" << gpuCanvasMax << ", fullResTex=" << fullResTex << ")\n";
+            check(wideMae < 0.004, "A2 Unified Canvas 2100x128 CPU vs Metal MAE < 0.004");
+            check(cpuCanvasMax > 0 && cpuCanvasMax <= rawlab::analog::kUnifiedSpatialCanvasPx,
+                  "A2 CPU halation canvas max dim <= 2048");
+            check(gpuCanvasMax == cpuCanvasMax && gpuCanvasMax == 1050,
+                  "A2 Metal halation canvas max dim == 1050 (div=2 on 2100px)");
+            check(fullResTex <= 3, "A2 Metal full-res RGBA32F pool <= 3 on 2100x128");
+
+            // Also verify 2560x1700 on Metal GPU directly (div=2 -> maxDim=1280 <= 2048, fullResTex <= 3)
+            const auto hiRes = makeHighDrScene(2560, 1700);
+            sony2fuji::ImageData hiOut;
+            const auto hiResStatus = sony2fuji::renderPhotoMetalWithOutcome(
+                hiRes, sony2fuji::ColorSpace::sRGB, p, 2560, 1700, hiOut);
+            check(hiResStatus.succeeded(), "A2 2560x1700 Metal render succeeded");
+            const int hiCanvasMax = rawlab::analog::lastHalationCanvasMaxDimStorage().load(std::memory_order_relaxed);
+            const int hiFullTex = rawlab::analog::lastFilmFullResTexCountStorage().load(std::memory_order_relaxed);
+            std::cout << "A2 2560x1700 Metal halationCanvasMaxDim=" << hiCanvasMax << " fullResTex=" << hiFullTex << "\n";
+            check(hiCanvasMax == 1280 && hiCanvasMax <= rawlab::analog::kUnifiedSpatialCanvasPx,
+                  "A2 2560x1700 Metal halation canvas downscales to 1280 <= 2048");
+            check(hiFullTex <= 3, "A2 2560x1700 Metal full-res RGBA32F pool <= 3");
+        }
+
+        // 6C. RAW Shooting WB pass-through: default white_balanced zero-shift, opt-in as_shot miredSlope parity
+        //     with zero synthetic tint shift, B&W invariance, and legacy BASE_SIZE ABI gating.
+        {
+            sony2fuji::ImageData midPatch(64, 64);
+            for (auto& px : midPatch.pixels) px = {0.22f, 0.22f, 0.22f};
+
+            auto runWithWb = [&](const char* stockName, const char* illumJsonField, bool hasWb, float tempK, float tint,
+                                 sony2fuji::ImageData& outCpu, sony2fuji::ImageData& outGpu) {
+                sony2fuji::RenderParams p{};
+                p.intent = sony2fuji::RenderIntent::Preview;
+                p.analog.filmPresent = true;
+                p.analog.filmEnabled = true;
+                p.analog.filmJson = std::string(R"({"enabled":true,"stock":")") + stockName +
+                    R"(","print_profile":"auto","format":"35mm","strength":1.0)" + illumJsonField + "}";
+                p.analog.hasRawShootingWb = hasWb;
+                p.analog.rawShootingTemp = tempK;
+                p.analog.rawShootingTint = tint;
+                outCpu = runCpu(midPatch, p);
+                const auto st = sony2fuji::renderPhotoMetalWithOutcome(
+                    midPatch, sony2fuji::ColorSpace::sRGB, p, 64, 64, outGpu);
+                check(st.succeeded(), std::string("RAW WB Metal render ok for ") + stockName);
+                check(computeMae(outCpu, outGpu) < 0.004, std::string("RAW WB CPU vs Metal MAE < 0.004 for ") + stockName);
+            };
+
+            // (a) Default white_balanced mode: has_raw_shooting_wb=1 at 2850K tint=+25 produces EXACT zero shift vs has_raw_shooting_wb=0
+            sony2fuji::ImageData defNoWbC, defNoWbG, defWithWbC, defWithWbG, expWbC, expWbG;
+            runWithWb("Synthetic Neg 400", "", false, 5500.0f, 0.0f, defNoWbC, defNoWbG);
+            runWithWb("Synthetic Neg 400", "", true, 2850.0f, 25.0f, defWithWbC, defWithWbG);
+            runWithWb("Synthetic Neg 400", R"(,"scene_illuminant":"white_balanced")", true, 2850.0f, 25.0f, expWbC, expWbG);
+            check(computeMae(defNoWbC, defWithWbC) < 1e-6, "A2 default camera-WB CPU produces exact zero shift at 2850K/+25 tint");
+            check(computeMae(defNoWbG, defWithWbG) < 1e-6, "A2 default camera-WB Metal produces exact zero shift at 2850K/+25 tint");
+            check(computeMae(defNoWbG, expWbG) < 1e-6, "A2 explicit white_balanced Metal produces exact zero shift at 2850K/+25 tint");
+
+            // (b) Explicit scene_illuminant="as_shot" exercises physical miredSlope identically across CPU & Metal with zero tint shift
+            sony2fuji::ImageData cDayC, cDayG, cTungC, cTungG, cTungTintC, cTungTintG, cCoolC, cCoolG;
+            runWithWb("Synthetic Neg 400", R"(,"scene_illuminant":"as_shot")", true, 5500.0f, 0.0f, cDayC, cDayG);
+            runWithWb("Synthetic Neg 400", R"(,"scene_illuminant":"as_shot")", true, 2800.0f, 0.0f, cTungC, cTungG);
+            runWithWb("Synthetic Neg 400", R"(,"scene_illuminant":"as_shot")", true, 2800.0f, 25.0f, cTungTintC, cTungTintG);
+            runWithWb("Synthetic Neg 400", R"(,"scene_illuminant":"as_shot")", true, 9000.0f, 0.0f, cCoolC, cCoolG);
+            const auto& dPx = cDayG.at(32, 32);
+            const auto& tPx = cTungG.at(32, 32);
+            const auto& kPx = cCoolG.at(32, 32);
+            const float rgDay = dPx.r / std::max(dPx.g, 1e-4f);
+            const float rgTung = tPx.r / std::max(tPx.g, 1e-4f);
+            const float rgCool = kPx.r / std::max(kPx.g, 1e-4f);
+            std::cout << "A2 RAW WB (as_shot) R/G ratio: 2800K=" << rgTung << " 5500K=" << rgDay << " 9000K=" << rgCool << "\n";
+            check(rgTung > rgDay + 0.004f, "A2 as_shot 2800K tungsten shifts color film warmer than 5500K");
+            check(rgCool < rgDay - 0.0015f, "A2 as_shot 9000K shade shifts color film cooler than 5500K");
+            check(computeMae(cTungC, cTungTintC) < 1e-6, "A2 as_shot CPU tint=+25 introduces zero synthetic magenta shift");
+            check(computeMae(cTungG, cTungTintG) < 1e-6, "A2 as_shot Metal tint=+25 introduces zero synthetic magenta shift");
+
+            sony2fuji::ImageData bwDayC, bwDayG, bwTungC, bwTungG;
+            runWithWb("Synthetic BW 400", R"(,"scene_illuminant":"as_shot")", true, 5500.0f, 0.0f, bwDayC, bwDayG);
+            runWithWb("Synthetic BW 400", R"(,"scene_illuminant":"as_shot")", true, 2800.0f, 25.0f, bwTungC, bwTungG);
+            check(computeMae(bwDayG, bwTungG) < 1e-5, "A2 as_shot RAW WB produces strictly zero shift on B&W stocks");
+            const auto& bwPx = bwTungG.at(32, 32);
+            check(std::max({std::abs(bwPx.r - bwPx.g), std::abs(bwPx.g - bwPx.b)}) < 1e-4f,
+                  "A2 B&W with RAW WB stays strictly achromatic");
+
+            // Legacy ABI struct_size == RAWLAB_ANALOG_FILM_EXEC_V1_BASE_SIZE must succeed and ignore RAW WB tail even with as_shot
+            @autoreleasepool {
+                id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+                id<MTLCommandQueue> queue = [dev newCommandQueue];
+                if (dev && queue) {
+                    const int w = 16, h = 16;
+                    const size_t n = static_cast<size_t>(w * h);
+                    std::vector<float> lin(n * 3u, 0.22f);
+                    std::vector<float> cpuBase(n * 3u, 0.0f), cpuNoWb(n * 3u, 0.0f);
+                    rawlab_analog_linear_view_v1 cvIn{}, cvOut1{}, cvOut2{};
+                    cvIn.struct_size = sizeof(cvIn); cvIn.rgb = lin.data(); cvIn.width = w; cvIn.height = h;
+                    cvOut1 = cvIn; cvOut1.rgb = cpuBase.data();
+                    cvOut2 = cvIn; cvOut2.rgb = cpuNoWb.data();
+
+                    rawlab_analog_film_exec_v1 exLegacy{};
+                    exLegacy.struct_size = RAWLAB_ANALOG_FILM_EXEC_V1_BASE_SIZE;
+                    exLegacy.purpose = RAWLAB_ANALOG_PURPOSE_PREVIEW;
+                    exLegacy.params_json = R"({"enabled":true,"stock":"Synthetic Neg 400","print_profile":"auto","strength":1.0,"scene_illuminant":"as_shot"})";
+                    exLegacy.strength_override = -1.0f;
+                    exLegacy.has_raw_shooting_wb = 1u;
+                    exLegacy.raw_shooting_temp = 2800.0f;
+
+                    rawlab_analog_film_exec_v1 exNoWb = exLegacy;
+                    exNoWb.struct_size = sizeof(exNoWb);
+                    exNoWb.has_raw_shooting_wb = 0u;
+
+                    check(rawlab::analog::runFilmCpuImpl(&cvIn, &cvOut1, &exLegacy) == RAWLAB_ANALOG_OK,
+                          "CPU accepts legacy RAWLAB_ANALOG_FILM_EXEC_V1_BASE_SIZE");
+                    check(rawlab::analog::runFilmCpuImpl(&cvIn, &cvOut2, &exNoWb) == RAWLAB_ANALOG_OK,
+                          "CPU accepts full struct_size with has_raw_shooting_wb=0");
+                    double maxAbiDiff = 0.0;
+                    for (size_t i = 0; i < n * 3u; ++i) {
+                        maxAbiDiff = std::max(maxAbiDiff, std::abs(static_cast<double>(cpuBase[i] - cpuNoWb[i])));
+                    }
+                    check(maxAbiDiff < 1e-5, "CPU ignores RAW WB tail when struct_size == BASE_SIZE");
+
+                    id<MTLBuffer> linBuf = [dev newBufferWithBytes:lin.data() length:n * 3u * sizeof(float) options:MTLResourceStorageModeShared];
+                    id<MTLBuffer> outBuf = [dev newBufferWithLength:n * 3u * sizeof(float) options:MTLResourceStorageModeShared];
+                    rawlab_analog_metal_view_v1 mv{};
+                    mv.struct_size = sizeof(mv);
+                    mv.mtl_device = (__bridge void*)dev;
+                    mv.mtl_command_queue = (__bridge void*)queue;
+                    mv.linear_in_buffer = (__bridge void*)linBuf;
+                    mv.output_buffer = (__bridge void*)outBuf;
+                    mv.width = w;
+                    mv.height = h;
+                    check(rawlab::analog::runFilmMetalImpl(&mv, &exLegacy) == RAWLAB_ANALOG_OK,
+                          "Metal accepts legacy RAWLAB_ANALOG_FILM_EXEC_V1_BASE_SIZE");
+                    const auto* mPtr = static_cast<const float*>(outBuf.contents);
+                    double maxMtlAbiDiff = 0.0;
+                    for (size_t i = 0; i < n * 3u; ++i) {
+                        maxMtlAbiDiff = std::max(maxMtlAbiDiff, std::abs(static_cast<double>(mPtr[i] - cpuNoWb[i])));
+                    }
+                    check(maxMtlAbiDiff < 0.004, "Metal ignores RAW WB tail when struct_size == BASE_SIZE");
+                }
+            }
+        }
+    }
+
     if (gFailures == 0) {
         std::cout << "analog_engine_metal_parity_tests: ALL PASSED\n";
     }

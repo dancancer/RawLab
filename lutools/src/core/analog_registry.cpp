@@ -89,6 +89,25 @@ char* duplicateProviderString(const rawlab_analog_v1& p, char* providerOwned) {
     return copy;
 }
 
+rawlab_analog_film_exec_v1 makeFilmExec(
+    const sony2fuji::AnalogOptions& options,
+    bool displayInput,
+    uint32_t purpose,
+    uint32_t seed
+) noexcept {
+    rawlab_analog_film_exec_v1 exec{};
+    exec.struct_size = sizeof(exec);
+    exec.purpose = purpose;
+    exec.params_json = options.filmJson.c_str();
+    exec.strength_override = -1.0f;
+    exec.is_display_input = displayInput ? 1 : 0;
+    exec.seed = seed;
+    exec.has_raw_shooting_wb = (!displayInput && options.hasRawShootingWb) ? 1 : 0;
+    exec.raw_shooting_temp = options.rawShootingTemp;
+    exec.raw_shooting_tint = options.rawShootingTint;
+    return exec;
+}
+
 } // namespace
 
 extern "C" int32_t sony2fuji_register_analog_extension(const rawlab_analog_v1* provider) {
@@ -287,13 +306,7 @@ RenderStatus runAnalogFilmCpu(
     rawlab_analog_linear_view_v1 outView = inView;
     outView.rgb = &output.pixels[0].r;
 
-    rawlab_analog_film_exec_v1 exec{};
-    exec.struct_size = sizeof(exec);
-    exec.purpose = purpose;
-    exec.params_json = options.filmJson.c_str();
-    exec.strength_override = -1.0f;
-    exec.is_display_input = displayInput ? 1 : 0;
-    exec.seed = seed;
+    const rawlab_analog_film_exec_v1 exec = makeFilmExec(options, displayInput, purpose, seed);
 
     const RenderStatus st = mapAnalogStatus(p.run_film_cpu(p.context, &inView, &outView, &exec));
     if (st == RenderStatus::Ok) {
@@ -379,13 +392,7 @@ RenderStatus runAnalogFilmMetal(
     view.full_height = fullHeight > 0 ? fullHeight : height;
     fillAnalogRoi(view, roiMap);
 
-    rawlab_analog_film_exec_v1 exec{};
-    exec.struct_size = sizeof(exec);
-    exec.purpose = purpose;
-    exec.params_json = options.filmJson.c_str();
-    exec.strength_override = -1.0f;
-    exec.is_display_input = displayInput ? 1 : 0;
-    exec.seed = seed;
+    const rawlab_analog_film_exec_v1 exec = makeFilmExec(options, displayInput, purpose, seed);
 
     return mapAnalogStatus(p.run_film_metal(p.context, &view, &exec));
 }
@@ -459,13 +466,7 @@ RenderStatus runAnalogFilmGles(
     view.full_height = fullHeight > 0 ? fullHeight : height;
     fillAnalogRoi(view, roiMap);
 
-    rawlab_analog_film_exec_v1 exec{};
-    exec.struct_size = sizeof(exec);
-    exec.purpose = purpose;
-    exec.params_json = options.filmJson.c_str();
-    exec.strength_override = -1.0f;
-    exec.is_display_input = displayInput ? 1 : 0;
-    exec.seed = seed;
+    const rawlab_analog_film_exec_v1 exec = makeFilmExec(options, displayInput, purpose, seed);
 
     return mapAnalogStatus(p.run_film_gles(p.context, &view, &exec));
 }
@@ -552,13 +553,7 @@ RenderStatus runAnalogFilmD3d11(
     view.full_height = fullHeight > 0 ? fullHeight : height;
     fillAnalogRoi(view, roiMap);
 
-    rawlab_analog_film_exec_v1 exec{};
-    exec.struct_size = sizeof(exec);
-    exec.purpose = purpose;
-    exec.params_json = options.filmJson.c_str();
-    exec.strength_override = -1.0f;
-    exec.is_display_input = displayInput ? 1 : 0;
-    exec.seed = seed;
+    const rawlab_analog_film_exec_v1 exec = makeFilmExec(options, displayInput, purpose, seed);
 
     return mapAnalogStatus(p.run_film_d3d11(p.context, &view, &exec));
 }

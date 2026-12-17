@@ -72,6 +72,14 @@ vec3 rec2020ToLinearSrgb(vec3 c) {
     );
 }
 
+vec3 linearSrgbToXyz(vec3 c) {
+    return vec3(
+        0.4124564 * c.r + 0.3575761 * c.g + 0.1804375 * c.b,
+        0.2126729 * c.r + 0.7151522 * c.g + 0.0721750 * c.b,
+        0.0193339 * c.r + 0.1191920 * c.g + 0.9503041 * c.b
+    );
+}
+
 float acescctToCineonNormalized(float c) {
     float lin = (c <= 0.155251141552511)
         ? ((c - 0.0729055341958355) / 10.5402377416545)
@@ -429,6 +437,68 @@ void main() {
 }
 )GLSL";
 
+inline constexpr const char* kGlesKernelBlur32FH = R"GLSL(
+layout(binding = 0) uniform sampler2D srcTex;
+layout(rgba32f, binding = 0) writeonly uniform highp image2D dstImg;
+uniform ivec4 dims; // width, height, radius, edgeMode
+uniform float mirrorGain;
+uniform float weights[65];
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= dims.x || gid.y >= dims.y) return;
+    int radius = dims.z;
+    uint edgeMode = uint(dims.w);
+    vec3 sum = texelFetch(srcTex, gid, 0).rgb * weights[0];
+    for (int d = 1; d <= radius; ++d) {
+        float w = weights[d];
+        int rx1 = gid.x - d;
+        float es1 = 1.0;
+        int sx1 = wrapIndex(rx1, dims.x, edgeMode, es1);
+        float m1 = (rx1 < 0 || rx1 >= dims.x) ? mirrorGain : 1.0;
+        sum += texelFetch(srcTex, ivec2(sx1, gid.y), 0).rgb * (w * es1 * m1);
+
+        int rx2 = gid.x + d;
+        float es2 = 1.0;
+        int sx2 = wrapIndex(rx2, dims.x, edgeMode, es2);
+        float m2 = (rx2 < 0 || rx2 >= dims.x) ? mirrorGain : 1.0;
+        sum += texelFetch(srcTex, ivec2(sx2, gid.y), 0).rgb * (w * es2 * m2);
+    }
+    imageStore(dstImg, gid, vec4(sum, 1.0));
+}
+)GLSL";
+
+inline constexpr const char* kGlesKernelBlur32FV = R"GLSL(
+layout(binding = 0) uniform sampler2D srcTex;
+layout(rgba32f, binding = 0) writeonly uniform highp image2D dstImg;
+uniform ivec4 dims; // width, height, radius, edgeMode
+uniform float mirrorGain;
+uniform float weights[65];
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= dims.x || gid.y >= dims.y) return;
+    int radius = dims.z;
+    uint edgeMode = uint(dims.w);
+    vec3 sum = texelFetch(srcTex, gid, 0).rgb * weights[0];
+    for (int d = 1; d <= radius; ++d) {
+        float w = weights[d];
+        int ry1 = gid.y - d;
+        float es1 = 1.0;
+        int sy1 = wrapIndex(ry1, dims.y, edgeMode, es1);
+        float m1 = (ry1 < 0 || ry1 >= dims.y) ? mirrorGain : 1.0;
+        sum += texelFetch(srcTex, ivec2(gid.x, sy1), 0).rgb * (w * es1 * m1);
+
+        int ry2 = gid.y + d;
+        float es2 = 1.0;
+        int sy2 = wrapIndex(ry2, dims.y, edgeMode, es2);
+        float m2 = (ry2 < 0 || ry2 >= dims.y) ? mirrorGain : 1.0;
+        sum += texelFetch(srcTex, ivec2(gid.x, sy2), 0).rgb * (w * es2 * m2);
+    }
+    imageStore(dstImg, gid, vec4(sum, 1.0));
+}
+)GLSL";
+
 inline constexpr const char* kGlesKernelDiffComp = R"GLSL(
 layout(binding = 0) uniform sampler2D sc0;
 layout(binding = 1) uniform sampler2D sc1;
@@ -485,25 +555,132 @@ void main() {
 
 inline constexpr const char* kGlesKernelFilmPrep = R"GLSL(
 layout(binding = 0) uniform sampler2D linInTex;
-layout(rgba16f, binding = 0) writeonly uniform highp image2D linTex;
-layout(rgba16f, binding = 1) writeonly uniform highp image2D pierceTex;
-uniform uvec4 u0; // width, height, halEnabled, 0
-uniform vec4 f0;  // userExpScale, halThreshold, halKnee, 0
+layout(binding = 1) uniform sampler2D uvTableTex;
+layout(rgba32f, binding = 0) writeonly uniform highp image2D outExposure;
+uniform uvec4 u0; // width, height, hasUvTable, uvGridN
+uniform vec4 f0;  // userExpScale, rawWbGainR, rawWbGainG, rawWbGainB
 
 void main() {
     uvec2 gid = gl_GlobalInvocationID.xy;
     if (gid.x >= u0.x || gid.y >= u0.y) return;
     ivec2 xy = ivec2(gid);
-    vec3 c = min(max(texelFetch(linInTex, xy, 0).rgb * f0.x, vec3(0.0)), vec3(65000.0));
-    imageStore(linTex, xy, vec4(c, 1.0));
-    if (u0.z != 0u) {
-        float lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-        float maxCh = max(c.r, max(c.g, c.b));
-        float sig = max(lum, maxCh * 0.64);
-        float soft = clamp(sig - f0.y + f0.z, 0.0, 2.0 * f0.z);
-        float ex = (soft * soft) / (4.0 * f0.z + 1e-5) + max(0.0, sig - f0.y - f0.z);
-        imageStore(pierceTex, xy, vec4(ex, ex, ex, 1.0));
+    vec3 lin = max(texelFetch(linInTex, xy, 0).rgb * f0.x, vec3(0.0));
+    vec3 H;
+    if (u0.z != 0u && u0.w >= 8u) {
+        vec3 xyz = linearSrgbToXyz(lin);
+        float y = max(0.0, xyz.y);
+        float denom = xyz.x + 15.0 * xyz.y + 3.0 * xyz.z;
+        float u = (denom > 1e-8) ? (4.0 * xyz.x / denom) : 0.19783001;
+        float v = (denom > 1e-8) ? (9.0 * xyz.y / denom) : 0.46831999;
+        int n = int(u0.w);
+        float scale = float(n - 1) / 0.65;
+        float fx = clamp(u * scale, 0.0, float(n - 1));
+        float fy = clamp(v * scale, 0.0, float(n - 1));
+        int x0 = min(int(fx), n - 1);
+        int y0 = min(int(fy), n - 1);
+        int x1 = min(x0 + 1, n - 1);
+        int y1 = min(y0 + 1, n - 1);
+        float tx = fx - float(x0);
+        float ty = fy - float(y0);
+        vec3 c00 = texelFetch(uvTableTex, ivec2(x0, y0), 0).rgb;
+        vec3 c10 = texelFetch(uvTableTex, ivec2(x1, y0), 0).rgb;
+        vec3 c01 = texelFetch(uvTableTex, ivec2(x0, y1), 0).rgb;
+        vec3 c11 = texelFetch(uvTableTex, ivec2(x1, y1), 0).rgb;
+        vec3 uvSample = mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);
+        float du = u - 0.19783001;
+        float dv = v - 0.46831999;
+        float neutralBlend = exp(-(du * du + dv * dv) * (1.0 / (0.0025 * 0.0025)));
+        uvSample = mix(uvSample, vec3(1.0), neutralBlend);
+        H = max(y * uvSample * f0.yzw, vec3(0.0));
+    } else {
+        H = linearSrgbToRec2020(lin);
     }
+    imageStore(outExposure, xy, vec4(H, 1.0));
+}
+)GLSL";
+
+inline constexpr const char* kGlesKernelMtfBlurH = R"GLSL(
+layout(binding = 0) uniform sampler2D srcTex;
+layout(rgba32f, binding = 0) writeonly uniform highp image2D dstImg;
+uniform uvec4 u0; // width, height, radius, 0
+uniform vec4 weights[17];
+
+void main() {
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    if (gid.x >= u0.x || gid.y >= u0.y) return;
+    int w = int(u0.x);
+    int rad = int(u0.z);
+    int x = int(gid.x);
+    int y = int(gid.y);
+    vec3 sum = texelFetch(srcTex, ivec2(x, y), 0).rgb * weights[0].rgb;
+    for (int d = 1; d <= rad; ++d) {
+        vec3 wk = weights[d].rgb;
+        int sx1 = clamp(x - d, 0, w - 1);
+        int sx2 = clamp(x + d, 0, w - 1);
+        sum += (texelFetch(srcTex, ivec2(sx1, y), 0).rgb + texelFetch(srcTex, ivec2(sx2, y), 0).rgb) * wk;
+    }
+    imageStore(dstImg, ivec2(x, y), vec4(sum, 1.0));
+}
+)GLSL";
+
+inline constexpr const char* kGlesKernelMtfBlurV = R"GLSL(
+layout(binding = 0) uniform sampler2D srcBlurH;
+layout(binding = 1) uniform sampler2D origTex;
+layout(rgba32f, binding = 0) writeonly uniform highp image2D dstImg;
+uniform uvec4 u0; // width, height, radius, 0
+uniform float mtfStrength;
+uniform vec4 weights[17];
+
+void main() {
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    if (gid.x >= u0.x || gid.y >= u0.y) return;
+    int h = int(u0.y);
+    int rad = int(u0.z);
+    int x = int(gid.x);
+    int y = int(gid.y);
+    vec3 sum = texelFetch(srcBlurH, ivec2(x, y), 0).rgb * weights[0].rgb;
+    for (int d = 1; d <= rad; ++d) {
+        vec3 wk = weights[d].rgb;
+        int sy1 = clamp(y - d, 0, h - 1);
+        int sy2 = clamp(y + d, 0, h - 1);
+        sum += (texelFetch(srcBlurH, ivec2(x, sy1), 0).rgb + texelFetch(srcBlurH, ivec2(x, sy2), 0).rgb) * wk;
+    }
+    vec3 orig = texelFetch(origTex, ivec2(x, y), 0).rgb;
+    vec3 outRgb = max(orig + (sum - orig) * mtfStrength, vec3(0.0));
+    imageStore(dstImg, ivec2(x, y), vec4(outRgb, 1.0));
+}
+)GLSL";
+
+inline constexpr const char* kGlesKernelFilmPierceCanvas = R"GLSL(
+layout(binding = 0) uniform sampler2D expTex;
+layout(rgba16f, binding = 0) writeonly uniform highp image2D canvasImg;
+uniform uvec4 u0; // srcWidth, srcHeight, dstWidth, dstHeight
+uniform uint canvasDiv;
+uniform vec4 f0;  // halThreshold, halKnee, 0, 0
+
+void main() {
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    if (gid.x >= u0.z || gid.y >= u0.w) return;
+    uint x0 = gid.x * canvasDiv;
+    uint y0 = gid.y * canvasDiv;
+    uint x1 = min(u0.x, x0 + canvasDiv);
+    uint y1 = min(u0.y, y0 + canvasDiv);
+    float sum = 0.0;
+    float cnt = 0.0;
+    for (uint y = y0; y < y1; ++y) {
+        for (uint x = x0; x < x1; ++x) {
+            vec3 c = max(texelFetch(expTex, ivec2(int(x), int(y)), 0).rgb, vec3(0.0));
+            float lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+            float maxCh = max(c.r, max(c.g, c.b));
+            float sig = max(lum, maxCh * 0.64);
+            float soft = clamp(sig - f0.x + f0.y, 0.0, 2.0 * f0.y);
+            float ex = min(65000.0, (soft * soft) / (4.0 * f0.y + 1e-5) + max(0.0, sig - f0.x - f0.y));
+            sum += ex;
+            cnt += 1.0;
+        }
+    }
+    float avg = sum / max(cnt, 1.0);
+    imageStore(canvasImg, ivec2(gid), vec4(avg, avg, avg, 1.0));
 }
 )GLSL";
 
@@ -515,29 +692,31 @@ layout(binding = 3) uniform sampler2D r2;
 layout(binding = 4) uniform sampler2D g0;
 layout(binding = 5) uniform sampler2D g1;
 layout(binding = 6) uniform sampler2D g2;
-layout(rgba16f, binding = 0) writeonly uniform highp image2D linOutImg;
+layout(rgba32f, binding = 0) writeonly uniform highp image2D linOutImg;
 uniform uvec2 dims;
 uniform vec4 redW;   // wR0, wR1, wR2, amount
-uniform vec4 greenW; // wG0, wG1, wG2, 0
+uniform vec4 greenW; // wG0, wG1, wG2, blueLeak
+uniform vec4 uvR[3];
+uniform vec4 uvG[3];
 
 void main() {
     uvec2 gid = gl_GlobalInvocationID.xy;
     if (gid.x >= dims.x || gid.y >= dims.y) return;
     ivec2 xy = ivec2(gid);
-    vec2 uv = (vec2(gid) + 0.5) / vec2(float(dims.x), float(dims.y));
-    float hR = textureLod(r0, uv, 0.0).r * redW.x +
-               textureLod(r1, uv, 0.0).r * redW.y +
-               textureLod(r2, uv, 0.0).r * redW.z;
-    float hG = textureLod(g0, uv, 0.0).r * greenW.x +
-               textureLod(g1, uv, 0.0).r * greenW.y +
-               textureLod(g2, uv, 0.0).r * greenW.z;
+    vec2 fxy = vec2(gid) + 0.5;
+    float hR = textureLod(r0, fxy * uvR[0].xy + uvR[0].zw, 0.0).r * redW.x +
+               textureLod(r1, fxy * uvR[1].xy + uvR[1].zw, 0.0).r * redW.y +
+               textureLod(r2, fxy * uvR[2].xy + uvR[2].zw, 0.0).r * redW.z;
+    float hG = textureLod(g0, fxy * uvG[0].xy + uvG[0].zw, 0.0).r * greenW.x +
+               textureLod(g1, fxy * uvG[1].xy + uvG[1].zw, 0.0).r * greenW.y +
+               textureLod(g2, fxy * uvG[2].xy + uvG[2].zw, 0.0).r * greenW.z;
     vec3 c = max(texelFetch(linInTex, xy, 0).rgb, vec3(0.0));
     if (hR > 1e-6 || hG > 1e-6) {
         float amount = redW.w;
         float mask = 1.0 / (1.0 + 0.88 * max(c.r, c.g));
-        c.r = min(c.r + amount * mask * hR, 65000.0);
-        c.g = min(c.g + amount * mask * hG, 65000.0);
-        c.b = min(c.b + amount * mask * (hG * 0.06), 65000.0);
+        c.r += amount * mask * hR;
+        c.g += amount * mask * hG;
+        c.b += amount * mask * (hG * greenW.w);
     }
     imageStore(linOutImg, xy, vec4(c, 1.0));
 }
@@ -547,7 +726,7 @@ inline constexpr const char* kGlesKernelStockGrain = R"GLSL(
 layout(binding = 0) uniform sampler2D linTex;
 layout(binding = 1) uniform sampler3D stockLut;
 layout(binding = 2) uniform sampler3D cctToCineonLut;
-layout(rgba16f, binding = 0) writeonly uniform highp image2D densityImg;
+layout(rgba32f, binding = 0) writeonly uniform highp image2D densityImg;
 uniform uvec4 u0; // width, height, useC2C, runGrain
 uniform uvec4 u1; // isReversal, isMono, grainSeed, clumpSeed
 uniform uint hasExtGrainCurves;
@@ -573,7 +752,7 @@ void main() {
     if (gid.x >= u0.x || gid.y >= u0.y) return;
     ivec2 xy = ivec2(gid);
     vec3 lin = max(texelFetch(linTex, xy, 0).rgb, vec3(0.0));
-    vec3 r2020 = linearSrgbToRec2020(lin) * f0.x;
+    vec3 r2020 = lin * f0.x;
     vec3 cct = vec3(
         linearToAcescct(r2020.r),
         linearToAcescct(r2020.g),
@@ -648,10 +827,36 @@ void main() {
 }
 )GLSL";
 
+inline constexpr const char* kGlesKernelDirStep = R"GLSL(
+layout(binding = 0) uniform sampler2D origTex;
+layout(binding = 1) uniform sampler2D curTex;
+layout(binding = 2) uniform sampler2D blurHalfTex;
+layout(rgba32f, binding = 0) writeonly uniform highp image2D outImg;
+uniform uvec2 dims;
+uniform vec4 f0; // dirStrength, w0, wCross, blendOrig
+
+void main() {
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    if (gid.x >= dims.x || gid.y >= dims.y) return;
+    ivec2 xy = ivec2(gid);
+    float hw = float((dims.x + 1u) / 2u);
+    float hh = float((dims.y + 1u) / 2u);
+    vec2 uv = vec2((float(gid.x) * 0.5 + 0.5) / hw, (float(gid.y) * 0.5 + 0.5) / hh);
+    vec3 b = textureLod(blurHalfTex, uv, 0.0).rgb;
+    vec3 cur = texelFetch(curTex, xy, 0).rgb;
+    vec3 orig = texelFetch(origTex, xy, 0).rgb;
+    vec3 diff = cur - b;
+    vec3 delta = f0.y * diff - f0.z * 0.5 * vec3(diff.g + diff.b, diff.r + diff.b, diff.r + diff.g);
+    vec3 base = mix(cur, orig, f0.w);
+    vec3 res = clamp(base + f0.x * (1.0 - f0.w) * delta, vec3(0.0), vec3(1.0));
+    imageStore(outImg, xy, vec4(res, 1.0));
+}
+)GLSL";
+
 inline constexpr const char* kGlesKernelAcutanceSub = R"GLSL(
 layout(binding = 0) uniform sampler2D aTex;
 layout(binding = 1) uniform sampler2D bTex;
-layout(rgba16f, binding = 0) writeonly uniform highp image2D outImg;
+layout(rgba32f, binding = 0) writeonly uniform highp image2D outImg;
 uniform uvec2 dims;
 
 void main() {
@@ -667,7 +872,7 @@ inline constexpr const char* kGlesKernelAcutanceApply = R"GLSL(
 layout(binding = 0) uniform sampler2D baseTex;
 layout(binding = 1) uniform sampler2D hiTex;
 layout(binding = 2) uniform sampler2D hiBlurTex;
-layout(rgba16f, binding = 0) writeonly uniform highp image2D outImg;
+layout(rgba32f, binding = 0) writeonly uniform highp image2D outImg;
 uniform uvec2 dims;
 uniform vec2 cfg; // amount, ringing
 
@@ -678,7 +883,10 @@ void main() {
     vec3 base = texelFetch(baseTex, xy, 0).rgb;
     vec3 hi = texelFetch(hiTex, xy, 0).rgb;
     if (cfg.y > 1e-4) {
-        vec3 hb = texelFetch(hiBlurTex, xy, 0).rgb;
+        float hw = float((dims.x + 1u) / 2u);
+        float hh = float((dims.y + 1u) / 2u);
+        vec2 uv = vec2((float(gid.x) * 0.5 + 0.5) / hw, (float(gid.y) * 0.5 + 0.5) / hh);
+        vec3 hb = textureLod(hiBlurTex, uv, 0.0).rgb;
         hi += cfg.y * (hi - hb);
     }
     imageStore(outImg, xy, vec4(clamp(base + hi * cfg.x, vec3(0.0), vec3(1.0)), 1.0));
@@ -872,6 +1080,9 @@ void main() {
         }
     } else {
         filmDisplay = vec3(srgbEncode(c.r), srgbEncode(c.g), srgbEncode(c.b));
+    }
+    if (u2.y != 0u) {
+        filmDisplay = vec3(filmDisplay.g);
     }
 
     if (f0.w >= 0.9999) {

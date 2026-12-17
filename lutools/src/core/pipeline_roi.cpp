@@ -290,6 +290,15 @@ RenderStatus Pipeline::processPreviewRoi(
     local.effects = state_->photoEffects;
     local.filmOptics = state_->filmOptics;
     local.analog = roiAnalog;
+    if (local.inputType == RenderInputType::Raw && !displayInput &&
+        rawCache_->calibratedWb && std::isfinite(rawCache_->asShotTemperature) &&
+        rawCache_->asShotTemperature > 0.0f && std::isfinite(rawCache_->asShotTint)) {
+        local.analog.hasRawShootingWb = true;
+        local.analog.rawShootingTemp = rawCache_->asShotTemperature;
+        local.analog.rawShootingTint = rawCache_->asShotTint;
+    } else {
+        local.analog.hasRawShootingWb = false;
+    }
     local.exifFocal35mm = roiFocal35mm;
     local.atmosphere = state_->atmosphere;
     local.dehazeCache = &fieldCaches_->dehazeAnalysis;

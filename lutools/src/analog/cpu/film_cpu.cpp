@@ -30,6 +30,270 @@ inline float linearToAcescct(float x) noexcept {
     return std::clamp((std::log2(x) + 9.72f) * (1.0f / 17.52f), 0.0f, 1.0f);
 }
 
+inline Vec3 linearSrgbToXyz(float r, float g, float b) noexcept {
+    return {
+        0.4124564f * r + 0.3575761f * g + 0.1804375f * b,
+        0.2126729f * r + 0.7151522f * g + 0.0721750f * b,
+        0.0193339f * r + 0.1191920f * g + 0.9503041f * b
+    };
+}
+
+inline Vec3 sampleUvExposureTable(
+    const UvExposureTable& table,
+    float r,
+    float g,
+    float b
+) noexcept {
+    const Vec3 xyz = linearSrgbToXyz(r, g, b);
+    const float y = std::max(0.0f, xyz.g);
+    const float denom = xyz.r + 15.0f * xyz.g + 3.0f * xyz.b;
+    const float u = (denom > 1e-8f) ? (4.0f * xyz.r / denom) : 0.19783001f;
+    const float v = (denom > 1e-8f) ? (9.0f * xyz.g / denom) : 0.46831999f;
+
+    const int n = table.gridN;
+    const float scale = static_cast<float>(n - 1) / 0.65f;
+    const float fx = std::clamp(u * scale, 0.0f, static_cast<float>(n - 1));
+    const float fy = std::clamp(v * scale, 0.0f, static_cast<float>(n - 1));
+    const int x0 = std::min(static_cast<int>(fx), n - 1);
+    const int y0 = std::min(static_cast<int>(fy), n - 1);
+    const int x1 = std::min(x0 + 1, n - 1);
+    const int y1 = std::min(y0 + 1, n - 1);
+    const float tx = fx - static_cast<float>(x0);
+    const float ty = fy - static_cast<float>(y0);
+
+    auto at = [&](int py, int px) noexcept -> Vec3 {
+        const size_t idx = (static_cast<size_t>(py) * n + static_cast<size_t>(px)) * 3u;
+        return {table.rgb[idx + 0], table.rgb[idx + 1], table.rgb[idx + 2]};
+    };
+    const Vec3 c00 = at(y0, x0), c10 = at(y0, x1), c01 = at(y1, x0), c11 = at(y1, x1);
+    auto bilerp = [&](float v00, float v10, float v01, float v11) noexcept {
+        const float a = v00 + (v10 - v00) * tx;
+        const float bVal = v01 + (v11 - v01) * tx;
+        return a + (bVal - a) * ty;
+    };
+    const float qr = bilerp(c00.r, c10.r, c01.r, c11.r);
+    const float qg = bilerp(c00.g, c10.g, c01.g, c11.g);
+    const float qb = bilerp(c00.b, c10.b, c01.b, c11.b);
+    // Exact runtime D65 smooth neutral anchor (sigma = 0.0025) prevents 192x192 bilinear drift on neutral grays.
+    const float du = u - 0.19783001f;
+    const float dv = v - 0.46831999f;
+    const float neutralBlend = std::exp(-(du * du + dv * dv) * (1.0f / (0.0025f * 0.0025f)));
+    return {
+        y * (qr + (1.0f - qr) * neutralBlend),
+        y * (qg + (1.0f - qg) * neutralBlend),
+        y * (qb + (1.0f - qb) * neutralBlend)
+    };
+}
+
+void downsampleHalfRepeated(
+    const std::vector<float>& fullSrc,
+    int w,
+    int h,
+    std::vector<float>& halfTmp,
+    std::vector<float>& halfDst
+) {
+    const int hw = std::max(1, (w + 1) / 2);
+    const int hh = std::max(1, (h + 1) / 2);
+    constexpr float k5[5] = {1.0f / 16.0f, 4.0f / 16.0f, 6.0f / 16.0f, 4.0f / 16.0f, 1.0f / 16.0f};
+    parallelRows(h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            const size_t srcRow = static_cast<size_t>(y) * w * 3u;
+            const size_t dstRow = static_cast<size_t>(y) * hw * 3u;
+            for (int hx = 0; hx < hw; ++hx) {
+                const int cx = hx * 2;
+                float sr = 0.0f, sg = 0.0f, sb = 0.0f;
+                for (int d = -2; d <= 2; ++d) {
+                    const int sx = std::clamp(cx + d, 0, w - 1);
+                    const float wt = k5[d + 2];
+                    const size_t s = srcRow + static_cast<size_t>(sx) * 3u;
+                    sr += fullSrc[s + 0] * wt;
+                    sg += fullSrc[s + 1] * wt;
+                    sb += fullSrc[s + 2] * wt;
+                }
+                const size_t o = dstRow + static_cast<size_t>(hx) * 3u;
+                halfTmp[o + 0] = sr;
+                halfTmp[o + 1] = sg;
+                halfTmp[o + 2] = sb;
+            }
+        }
+    });
+    parallelRows(hh, [&](int hy0, int hy1) {
+        for (int hy = hy0; hy < hy1; ++hy) {
+            const int cy = hy * 2;
+            const size_t dstRow = static_cast<size_t>(hy) * hw * 3u;
+            for (int hx = 0; hx < hw; ++hx) {
+                float sr = 0.0f, sg = 0.0f, sb = 0.0f;
+                for (int d = -2; d <= 2; ++d) {
+                    const int sy = std::clamp(cy + d, 0, h - 1);
+                    const float wt = k5[d + 2];
+                    const size_t s = (static_cast<size_t>(sy) * hw + hx) * 3u;
+                    sr += halfTmp[s + 0] * wt;
+                    sg += halfTmp[s + 1] * wt;
+                    sb += halfTmp[s + 2] * wt;
+                }
+                const size_t o = dstRow + static_cast<size_t>(hx) * 3u;
+                halfDst[o + 0] = sr;
+                halfDst[o + 1] = sg;
+                halfDst[o + 2] = sb;
+            }
+        }
+    });
+}
+
+inline Vec3 sampleHalfBilinear(
+    const std::vector<float>& halfBuf,
+    int hw,
+    int hh,
+    int /*fullW*/,
+    int /*fullH*/,
+    int x,
+    int y
+) noexcept {
+    const float hx = std::clamp(static_cast<float>(x) * 0.5f, 0.0f, static_cast<float>(hw - 1));
+    const float hy = std::clamp(static_cast<float>(y) * 0.5f, 0.0f, static_cast<float>(hh - 1));
+    const int x0 = std::min(static_cast<int>(hx), hw - 1);
+    const int y0 = std::min(static_cast<int>(hy), hh - 1);
+    const int x1 = std::min(x0 + 1, hw - 1);
+    const int y1 = std::min(y0 + 1, hh - 1);
+    const float tx = hx - static_cast<float>(x0);
+    const float ty = hy - static_cast<float>(y0);
+    const size_t i00 = (static_cast<size_t>(y0) * hw + x0) * 3u;
+    const size_t i10 = (static_cast<size_t>(y0) * hw + x1) * 3u;
+    const size_t i01 = (static_cast<size_t>(y1) * hw + x0) * 3u;
+    const size_t i11 = (static_cast<size_t>(y1) * hw + x1) * 3u;
+    auto b = [&](size_t o) noexcept {
+        const float a = halfBuf[i00 + o] + (halfBuf[i10 + o] - halfBuf[i00 + o]) * tx;
+        const float bb = halfBuf[i01 + o] + (halfBuf[i11 + o] - halfBuf[i01 + o]) * tx;
+        return a + (bb - a) * ty;
+    };
+    return {b(0), b(1), b(2)};
+}
+
+void applyExponentialMtf(
+    std::vector<float>& buf,
+    int w,
+    int h,
+    const float sigmaPx[3],
+    float strength
+) {
+    if (strength <= 1e-4f) return;
+    const float maxSig = std::max({sigmaPx[0], sigmaPx[1], sigmaPx[2]});
+    if (maxSig <= 0.15f) return;
+    const int rad = std::clamp(static_cast<int>(std::ceil(3.5f * maxSig)), 1, 16);
+    float weights[3][33]{};
+    for (int c = 0; c < 3; ++c) {
+        const float sig = std::max(0.05f, sigmaPx[c]);
+        float wSum = 0.0f;
+        for (int k = -rad; k <= rad; ++k) {
+            const float wk = (sigmaPx[c] <= 0.05f) ? (k == 0 ? 1.0f : 0.0f)
+                : std::exp(-static_cast<float>(std::abs(k)) / sig);
+            weights[c][k + rad] = wk;
+            wSum += wk;
+        }
+        const float inv = 1.0f / std::max(wSum, 1e-8f);
+        for (int k = -rad; k <= rad; ++k) weights[c][k + rad] *= inv;
+    }
+
+    std::vector<float> tmp(buf.size());
+    parallelRows(h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            const size_t rowBase = static_cast<size_t>(y) * w * 3u;
+            for (int x = 0; x < w; ++x) {
+                float acc[3]{0.0f, 0.0f, 0.0f};
+                for (int k = -rad; k <= rad; ++k) {
+                    const int sx = std::clamp(x + k, 0, w - 1);
+                    const size_t sIdx = rowBase + static_cast<size_t>(sx) * 3u;
+                    const int wi = k + rad;
+                    acc[0] += buf[sIdx + 0] * weights[0][wi];
+                    acc[1] += buf[sIdx + 1] * weights[1][wi];
+                    acc[2] += buf[sIdx + 2] * weights[2][wi];
+                }
+                const size_t dIdx = rowBase + static_cast<size_t>(x) * 3u;
+                tmp[dIdx + 0] = acc[0];
+                tmp[dIdx + 1] = acc[1];
+                tmp[dIdx + 2] = acc[2];
+            }
+        }
+    });
+    parallelRows(h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            const size_t rowBase = static_cast<size_t>(y) * w * 3u;
+            for (int x = 0; x < w; ++x) {
+                float acc[3]{0.0f, 0.0f, 0.0f};
+                for (int k = -rad; k <= rad; ++k) {
+                    const int sy = std::clamp(y + k, 0, h - 1);
+                    const size_t sIdx = (static_cast<size_t>(sy) * w + x) * 3u;
+                    const int wi = k + rad;
+                    acc[0] += tmp[sIdx + 0] * weights[0][wi];
+                    acc[1] += tmp[sIdx + 1] * weights[1][wi];
+                    acc[2] += tmp[sIdx + 2] * weights[2][wi];
+                }
+                const size_t dIdx = rowBase + static_cast<size_t>(x) * 3u;
+                buf[dIdx + 0] = std::max(0.0f, buf[dIdx + 0] + (acc[0] - buf[dIdx + 0]) * strength);
+                buf[dIdx + 1] = std::max(0.0f, buf[dIdx + 1] + (acc[1] - buf[dIdx + 1]) * strength);
+                buf[dIdx + 2] = std::max(0.0f, buf[dIdx + 2] + (acc[2] - buf[dIdx + 2]) * strength);
+            }
+        }
+    });
+}
+
+void applyHalfResDirInhibition(
+    std::vector<float>& densRgb,
+    int w,
+    int h,
+    float dirStrength,
+    float halfSigmaPx,
+    const float interlayer[3]
+) {
+    if (dirStrength <= 1e-4f || w <= 1 || h <= 1) return;
+    const int hw = std::max(1, (w + 1) / 2);
+    const int hh = std::max(1, (h + 1) / 2);
+    std::vector<float> halfTmp(static_cast<size_t>(hw) * h * 3u);
+    std::vector<float> halfSrc(static_cast<size_t>(hw) * hh * 3u);
+    std::vector<float> halfBlur(static_cast<size_t>(hw) * hh * 3u);
+    std::vector<float> d1(densRgb);
+
+    const float w0 = interlayer[0];
+    const float wCross = 0.35f * (interlayer[1] + interlayer[2]);
+
+    // Pass 1: Jacobi step on half-res blurred local inhibitor
+    downsampleHalfRepeated(densRgb, w, h, halfTmp, halfSrc);
+    blurSeparableRgb(halfSrc.data(), halfBlur.data(), hw, hh, halfSigmaPx, EdgeMode::Repeated);
+    parallelRows(h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const Vec3 b = sampleHalfBilinear(halfBlur, hw, hh, w, h, x, y);
+                const size_t idx = (static_cast<size_t>(y) * w + x) * 3u;
+                const float dr = densRgb[idx + 0] - b.r;
+                const float dg = densRgb[idx + 1] - b.g;
+                const float db = densRgb[idx + 2] - b.b;
+                d1[idx + 0] = std::clamp(densRgb[idx + 0] + dirStrength * (w0 * dr - wCross * 0.5f * (dg + db)), 0.0f, 1.0f);
+                d1[idx + 1] = std::clamp(densRgb[idx + 1] + dirStrength * (w0 * dg - wCross * 0.5f * (dr + db)), 0.0f, 1.0f);
+                d1[idx + 2] = std::clamp(densRgb[idx + 2] + dirStrength * (w0 * db - wCross * 0.5f * (dr + dg)), 0.0f, 1.0f);
+            }
+        }
+    });
+
+    // Pass 2: Second-order refinement from D1
+    downsampleHalfRepeated(d1, w, h, halfTmp, halfSrc);
+    blurSeparableRgb(halfSrc.data(), halfBlur.data(), hw, hh, std::max(0.5f, halfSigmaPx * 0.7f), EdgeMode::Repeated);
+    parallelRows(h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const Vec3 b = sampleHalfBilinear(halfBlur, hw, hh, w, h, x, y);
+                const size_t idx = (static_cast<size_t>(y) * w + x) * 3u;
+                const float dr = d1[idx + 0] - b.r;
+                const float dg = d1[idx + 1] - b.g;
+                const float db = d1[idx + 2] - b.b;
+                const float d0r = densRgb[idx + 0], d0g = densRgb[idx + 1], d0b = densRgb[idx + 2];
+                densRgb[idx + 0] = std::clamp(0.5f * (d1[idx + 0] + d0r + dirStrength * (w0 * dr - wCross * 0.5f * (dg + db))), 0.0f, 1.0f);
+                densRgb[idx + 1] = std::clamp(0.5f * (d1[idx + 1] + d0g + dirStrength * (w0 * dg - wCross * 0.5f * (dr + db))), 0.0f, 1.0f);
+                densRgb[idx + 2] = std::clamp(0.5f * (d1[idx + 2] + d0b + dirStrength * (w0 * db - wCross * 0.5f * (dr + dg))), 0.0f, 1.0f);
+            }
+        }
+    });
+}
+
 inline Vec3 linearSrgbToRec2020(float r, float g, float b) noexcept {
     return {
         std::max(0.0f, 0.6274039f * r + 0.3292830f * g + 0.0433131f * b),
@@ -145,97 +409,122 @@ void applyLinearEmulsionHalation(
     std::vector<float>& linRgb,
     int w,
     int h,
-    float effShortPx,
-    float amount,
-    float thresholdEv,
-    float radiusScale,
-    float amberRatio,
-    float gateMm
+    float frameMaxPx,
+    const FilmSpatialGrainParams& sp,
+    float thresholdEv
 ) {
-    if (amount <= 1e-4f) return;
+    if (!sp.halActive || sp.halAmount <= 1e-4f) return;
 
     const float threshold = 0.18f * std::exp2(thresholdEv);
     const float knee = 0.5f * threshold;
-    const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
-    std::vector<float> pierce(n * 3u, 0.0f);
+    const int div = halationCanvasDivisor(frameMaxPx, w, h);
+    const int cw = (w + div - 1) / div;
+    const int ch = (h + div - 1) / div;
+    lastHalationCanvasMaxDimStorage().store(std::max(cw, ch), std::memory_order_relaxed);
 
-    parallelRows(h, [&](int y0, int y1) {
-        for (int y = y0; y < y1; ++y) {
-            for (int x = 0; x < w; ++x) {
-                const size_t idx = (static_cast<size_t>(y) * w + x) * 3u;
-                const float r = std::max(0.0f, linRgb[idx + 0]);
-                const float g = std::max(0.0f, linRgb[idx + 1]);
-                const float b = std::max(0.0f, linRgb[idx + 2]);
-                // Rec.709 luminance + subdued peak pierce to limit warm highlight edge bleed.
-                const float lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-                const float maxCh = std::max({r, g, b});
-                const float sig = std::max(lum, maxCh * 0.64f);
-                const float soft = std::clamp(sig - threshold + knee, 0.0f, 2.0f * knee);
-                const float ex = (soft * soft) / (4.0f * knee + 1e-5f) + std::max(0.0f, sig - threshold - knee);
-                pierce[idx + 0] = ex;
-                pierce[idx + 1] = ex;
-                pierce[idx + 2] = ex;
+    // Direct full-res pierce reduction into <=2048px unified spatial canvas (matching GPU PierceToCanvas).
+    std::vector<float> canvas(static_cast<size_t>(cw) * static_cast<size_t>(ch) * 3u, 0.0f);
+    parallelRows(ch, [&](int cy0, int cy1) {
+        for (int cy = cy0; cy < cy1; ++cy) {
+            const int yStart = cy * div;
+            const int yEnd = std::min(h, yStart + div);
+            for (int cx = 0; cx < cw; ++cx) {
+                const int xStart = cx * div;
+                const int xEnd = std::min(w, xStart + div);
+                float sum = 0.0f;
+                float cnt = 0.0f;
+                for (int y = yStart; y < yEnd; ++y) {
+                    const size_t rowBase = static_cast<size_t>(y) * w * 3u;
+                    for (int x = xStart; x < xEnd; ++x) {
+                        const size_t idx = rowBase + static_cast<size_t>(x) * 3u;
+                        const float r = std::max(0.0f, linRgb[idx + 0]);
+                        const float g = std::max(0.0f, linRgb[idx + 1]);
+                        const float b = std::max(0.0f, linRgb[idx + 2]);
+                        const float lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+                        const float maxCh = std::max({r, g, b});
+                        const float sig = std::max(lum, maxCh * 0.64f);
+                        const float soft = std::clamp(sig - threshold + knee, 0.0f, 2.0f * knee);
+                        const float ex = std::min(
+                            65000.0f, (soft * soft) / (4.0f * knee + 1e-5f) + std::max(0.0f, sig - threshold - knee));
+                        sum += ex;
+                        cnt += 1.0f;
+                    }
+                }
+                const float avg = sum / std::max(cnt, 1.0f);
+                const size_t oIdx = (static_cast<size_t>(cy) * cw + cx) * 3u;
+                canvas[oIdx + 0] = avg;
+                canvas[oIdx + 1] = avg;
+                canvas[oIdx + 2] = avg;
             }
         }
     });
 
-    const auto mips = buildMipPyramid(pierce.data(), w, h, 7, EdgeMode::Repeated);
-    const float resScale = halationResScale(effShortPx, gateMm, radiusScale);
+    const auto mips = buildMipPyramid(canvas.data(), cw, ch, 6, EdgeMode::Repeated);
+    const float boxVarFull = (div > 1) ? static_cast<float>(div * div - 1) / 12.0f : 0.0f;
 
     struct HalScale {
         MipLevel mip;
+        float uvSB[4]{};
         float wR = 0.0f;
         float wG = 0.0f;
     };
     std::vector<HalScale> redLayers, greenLayers;
 
-    auto blurScale = [&](float sigmaPx) -> MipLevel {
+    auto blurScale = [&](float sigmaPx, float outUvSB[4]) -> MipLevel {
         int level = 0;
-        while (level + 1 < static_cast<int>(mips.size()) && (sigmaPx / static_cast<float>(1 << level)) > 4.0f) {
+        while (level + 1 < static_cast<int>(mips.size()) &&
+               (sigmaPx / static_cast<float>(div << level)) > 4.0f) {
             ++level;
         }
-        const float mipScale = static_cast<float>(mips[level].width) / static_cast<float>(w);
-        const float effSigma = std::max(0.4f, sigmaPx * mipScale);
+        const float mipScale = 1.0f / static_cast<float>(div << level);
+        const float scaledSigma = sigmaPx * mipScale;
+        const float effSigma = std::sqrt(std::max(0.16f, scaledSigma * scaledSigma - boxVarFull * mipScale * mipScale));
         MipLevel out{};
         out.width = mips[level].width;
         out.height = mips[level].height;
         out.rgb.resize(mips[level].rgb.size());
         blurSeparableRgb(mips[level].rgb.data(), out.rgb.data(), out.width, out.height, effSigma, EdgeMode::Repeated);
+        halationMipUvTransform(div, level, out.width, out.height, outUvSB);
         return out;
     };
 
     for (int k = 0; k < 3; ++k) {
         HalScale hr{};
-        hr.mip = blurScale(kHalationRedSigmas[k] * resScale);
-        hr.wR = kHalationRedWeights[k];
+        hr.mip = blurScale(sp.halSigmaPx[k], hr.uvSB);
+        hr.wR = sp.halWeightsR[k];
         redLayers.push_back(std::move(hr));
 
         HalScale hg{};
-        hg.mip = blurScale(kHalationRedSigmas[k] * kHalationGreenSigmaMul * resScale);
-        hg.wG = kHalationRedWeights[k] * amberRatio;
+        hg.mip = blurScale(sp.halSigmaPx[k] * sp.halSigmaGMul, hg.uvSB);
+        hg.wG = sp.halWeightsG[k];
         greenLayers.push_back(std::move(hg));
     }
 
-    const float invW = 1.0f / static_cast<float>(w);
-    const float invH = 1.0f / static_cast<float>(h);
-
     parallelRows(h, [&](int y0, int y1) {
         for (int y = y0; y < y1; ++y) {
-            const float v = (static_cast<float>(y) + 0.5f) * invH;
+            const float fy = static_cast<float>(y) + 0.5f;
             for (int x = 0; x < w; ++x) {
-                const float u = (static_cast<float>(x) + 0.5f) * invW;
+                const float fx = static_cast<float>(x) + 0.5f;
                 float hR = 0.0f, hG = 0.0f;
-                for (const auto& l : redLayers) hR += sampleMipBilinear(l.mip, u, v).r * l.wR;
-                for (const auto& l : greenLayers) hG += sampleMipBilinear(l.mip, u, v).r * l.wG;
+                for (const auto& l : redLayers) {
+                    const float u = fx * l.uvSB[0] + l.uvSB[2];
+                    const float v = fy * l.uvSB[1] + l.uvSB[3];
+                    hR += sampleMipBilinear(l.mip, u, v).r * l.wR;
+                }
+                for (const auto& l : greenLayers) {
+                    const float u = fx * l.uvSB[0] + l.uvSB[2];
+                    const float v = fy * l.uvSB[1] + l.uvSB[3];
+                    hG += sampleMipBilinear(l.mip, u, v).r * l.wG;
+                }
                 if (hR <= 1e-6f && hG <= 1e-6f) continue;
 
                 const size_t idx = (static_cast<size_t>(y) * w + x) * 3u;
                 const float r = std::max(0.0f, linRgb[idx + 0]);
                 const float g = std::max(0.0f, linRgb[idx + 1]);
                 const float mask = 1.0f / (1.0f + 0.88f * std::max(r, g));
-                linRgb[idx + 0] += amount * mask * hR;
-                linRgb[idx + 1] += amount * mask * hG;
-                linRgb[idx + 2] += amount * mask * (hG * 0.06f);
+                linRgb[idx + 0] += sp.halAmount * mask * hR;
+                linRgb[idx + 1] += sp.halAmount * mask * hG;
+                linRgb[idx + 2] += sp.halAmount * mask * (hG * sp.halBlueLeak);
             }
         }
     });
@@ -249,9 +538,29 @@ void applyChemicalAcutance(std::vector<float>& densRgb, int w, int h, float amou
     std::vector<float> hi(densRgb.size());
     for (size_t i = 0; i < densRgb.size(); ++i) hi[i] = densRgb[i] - blurred[i];
 
-    if (ringing > 1e-4f) {
+    if (ringing > 1e-4f && w > 1 && h > 1) {
+        // Half-resolution ringing blur matching Metal/D3D11/GLES 1:1.
+        const int hw = std::max(1, (w + 1) / 2);
+        const int hh = std::max(1, (h + 1) / 2);
+        std::vector<float> halfTmp(static_cast<size_t>(hw) * h * 3u);
+        std::vector<float> halfSrc(static_cast<size_t>(hw) * hh * 3u);
+        std::vector<float> halfBlur(static_cast<size_t>(hw) * hh * 3u);
+        downsampleHalfRepeated(hi, w, h, halfTmp, halfSrc);
+        blurSeparableRgb(halfSrc.data(), halfBlur.data(), hw, hh, std::max(0.4f, radius), EdgeMode::Repeated);
+        parallelRows(h, [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y) {
+                for (int x = 0; x < w; ++x) {
+                    const Vec3 hb = sampleHalfBilinear(halfBlur, hw, hh, w, h, x, y);
+                    const size_t idx = (static_cast<size_t>(y) * w + x) * 3u;
+                    hi[idx + 0] += ringing * (hi[idx + 0] - hb.r);
+                    hi[idx + 1] += ringing * (hi[idx + 1] - hb.g);
+                    hi[idx + 2] += ringing * (hi[idx + 2] - hb.b);
+                }
+            }
+        });
+    } else if (ringing > 1e-4f) {
         std::vector<float> hiBlur(densRgb.size());
-        blurSeparableRgb(hi.data(), hiBlur.data(), w, h, std::max(0.8f, radius * 2.0f), EdgeMode::Repeated);
+        blurSeparableRgb(hi.data(), hiBlur.data(), w, h, std::max(0.4f, radius), EdgeMode::Repeated);
         for (size_t i = 0; i < hi.size(); ++i) hi[i] += ringing * (hi[i] - hiBlur[i]);
     }
     for (size_t i = 0; i < densRgb.size(); ++i) {
@@ -270,7 +579,7 @@ int32_t runFilmCpuImpl(
         !displayOut || displayOut->struct_size != sizeof(rawlab_analog_linear_view_v1) || !displayOut->rgb ||
         linearIn->width <= 0 || linearIn->height <= 0 ||
         linearIn->width != displayOut->width || linearIn->height != displayOut->height ||
-        !exec || exec->struct_size != sizeof(rawlab_analog_film_exec_v1) || !exec->params_json) {
+        !exec || exec->struct_size < RAWLAB_ANALOG_FILM_EXEC_V1_BASE_SIZE || !exec->params_json) {
         return RAWLAB_ANALOG_INVALID_ARGUMENT;
     }
 
@@ -333,31 +642,45 @@ int32_t runFilmCpuImpl(
     const int fullW = linearIn->full_width > 0 ? linearIn->full_width : w;
     const int fullH = linearIn->full_height > 0 ? linearIn->full_height : h;
     const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
-    const float gateMm = gateShortEdgeMm(p.format);
-    const float userExpScale = std::exp2(p.exposureEv);
-    const float stockExpScale = std::exp2(stock->baseEv);
-    const float renderShort = linearIn->roi_active
-        ? static_cast<float>(std::min(w * static_cast<double>(fullW) / std::max(1.0, linearIn->roi_span_x),
-                                      h * static_cast<double>(fullH) / std::max(1.0, linearIn->roi_span_y)))
-        : static_cast<float>(std::min(w, h));
+    const ViewFrame frame = viewFrame(*linearIn);
+    const float renderShort = std::min(frame.frameWidth, frame.frameHeight);
+    const float frameMaxPx = std::max(frame.frameWidth, frame.frameHeight);
+    const FilmSpatialGrainParams sp = buildFilmSpatialGrainParams(*store, *stock, stockExt, p, renderShort);
+    const UvExposureTable* uvTable = sp.hasUvTable ? &store->uvTables[sp.uvTableIndex] : nullptr;
 
     std::vector<float> work(n * 3u);
     parallelRows(h, [&](int y0, int y1) {
         for (int y = y0; y < y1; ++y) {
             const size_t rowStart = static_cast<size_t>(y) * w * 3u;
-            for (size_t i = 0; i < static_cast<size_t>(w) * 3u; ++i) {
-                work[rowStart + i] = std::max(0.0f, linearIn->rgb[rowStart + i] * userExpScale);
+            for (int x = 0; x < w; ++x) {
+                const size_t idx = rowStart + static_cast<size_t>(x) * 3u;
+                const float r = std::max(0.0f, linearIn->rgb[idx + 0] * sp.expScale);
+                const float g = std::max(0.0f, linearIn->rgb[idx + 1] * sp.expScale);
+                const float b = std::max(0.0f, linearIn->rgb[idx + 2] * sp.expScale);
+                if (uvTable) {
+                    const Vec3 hUV = sampleUvExposureTable(*uvTable, r, g, b);
+                    work[idx + 0] = std::max(0.0f, hUV.r * sp.rawWbGain[0]);
+                    work[idx + 1] = std::max(0.0f, hUV.g * sp.rawWbGain[1]);
+                    work[idx + 2] = std::max(0.0f, hUV.b * sp.rawWbGain[2]);
+                } else {
+                    const Vec3 r2020 = linearSrgbToRec2020(r, g, b);
+                    work[idx + 0] = r2020.r;
+                    work[idx + 1] = r2020.g;
+                    work[idx + 2] = r2020.b;
+                }
             }
         }
     });
 
-    if (p.halEnabled && p.halAmount > 1e-4f) {
-        applyLinearEmulsionHalation(work, w, h, renderShort,
-                                    p.halAmount, p.halThresholdEv, p.halRadiusScale, p.halAmberRatio, gateMm);
+    if (sp.mtfActive) {
+        applyExponentialMtf(work, w, h, sp.mtfSigmaPx, sp.mtfStrength);
     }
 
-    const FilmGrainParams gp = buildFilmGrainParams(*store, *stock, stockExt, p, renderShort);
-    const bool runGrain = gp.runGrain;
+    if (sp.halActive) {
+        applyLinearEmulsionHalation(work, w, h, frameMaxPx, sp, p.halThresholdEv);
+    }
+
+    const bool runGrain = sp.runGrain;
     std::vector<uint8_t> sceneEvQ;
     if (runGrain) {
         sceneEvQ.resize(n * 3u);
@@ -381,10 +704,9 @@ int32_t runFilmCpuImpl(
                     sceneEvQ[idx + 1] = encodeSceneEvU8(evG);
                     sceneEvQ[idx + 2] = encodeSceneEvU8(evB);
                 }
-                const Vec3 r2020 = linearSrgbToRec2020(lr, lg, lb);
-                const float cr = linearToAcescct(r2020.r * stockExpScale);
-                const float cg = linearToAcescct(r2020.g * stockExpScale);
-                const float cb = linearToAcescct(r2020.b * stockExpScale);
+                const float cr = linearToAcescct(lr * sp.stockExpScale);
+                const float cg = linearToAcescct(lg * sp.stockExpScale);
+                const float cb = linearToAcescct(lb * sp.stockExpScale);
                 Vec3 d = sampleLut3DTetrahedral(stockLut, cr, cg, cb);
                 if (useC2C) {
                     if (isV4) {
@@ -413,12 +735,12 @@ int32_t runFilmCpuImpl(
                 const float v = linearIn->roi_active
                     ? static_cast<float>((linearIn->roi_y0 + (static_cast<double>(y) + 0.5) * linearIn->roi_span_y / h) / fullH)
                     : (static_cast<float>(y) + 0.5f) / static_cast<float>(h);
-                const float fy = v * normScaleY * gp.grainsPerShort;
+                const float fy = v * normScaleY * sp.grainsPerShort;
                 for (int x = 0; x < w; ++x) {
                     const float u = linearIn->roi_active
                         ? static_cast<float>((linearIn->roi_x0 + (static_cast<double>(x) + 0.5) * linearIn->roi_span_x / w) / fullW)
                         : (static_cast<float>(x) + 0.5f) / static_cast<float>(w);
-                    const float fx = u * normScaleX * gp.grainsPerShort;
+                    const float fx = u * normScaleX * sp.grainsPerShort;
 
                     const Vec3 fine = sampleDyeOctave(fx, fy, p.grainSeed);
                     const float cx = (fx * 0.7986355f - fy * 0.6018150f) * (1.0f / 1.75f);
@@ -434,21 +756,21 @@ int32_t runFilmCpuImpl(
                     const float underShadowT = (!isReversal)
                         ? smoothstep(0.5f, 3.0f, -evLuma) * p.grainExposureCoupling
                         : 0.0f;
-                    const float clumpW = std::clamp(gp.baseClump + 0.12f * underShadowT, 0.10f, 0.42f);
+                    const float clumpW = std::clamp(sp.baseClump + 0.12f * underShadowT, 0.10f, 0.42f);
                     const float fineW = 1.0f - clumpW;
-                    const float localChroma = isMono ? 0.0f : std::min(1.0f, gp.baseChroma + 0.10f * underShadowT);
+                    const float localChroma = isMono ? 0.0f : std::min(1.0f, sp.baseChroma + 0.10f * underShadowT);
 
-                    const float cEff = (clumpW + gp.subPixelClumpBoost) * gp.clumpNyquist;
-                    const float fEff = fineW * gp.fineNyquist;
+                    const float cEff = (clumpW + sp.subPixelClumpBoost) * sp.clumpNyquist;
+                    const float fEff = fineW * sp.fineNyquist;
                     const float tr = fine.r * fEff + clump.r * cEff;
                     const float tg = fine.g * fEff + clump.g * cEff;
                     const float tb = fine.b * fEff + clump.b * cEff;
                     // ITU-R BT.601 luma weighting for neutral silver-halide grain component.
                     const float shared = 0.299f * tr + 0.587f * tg + 0.114f * tb;
 
-                    const float gr = isMono ? shared : (shared + (tr - shared) * localChroma) * gp.chMul[0];
-                    const float gg = isMono ? shared : (shared + (tg - shared) * localChroma) * gp.chMul[1];
-                    const float gb = isMono ? shared : (shared + (tb - shared) * localChroma) * gp.chMul[2];
+                    const float gr = isMono ? shared : (shared + (tr - shared) * localChroma) * sp.chMul[0];
+                    const float gg = isMono ? shared : (shared + (tg - shared) * localChroma) * sp.chMul[1];
+                    const float gb = isMono ? shared : (shared + (tb - shared) * localChroma) * sp.chMul[2];
 
                     const float dr = work[idx + 0];
                     const float dg = work[idx + 1];
@@ -456,8 +778,8 @@ int32_t runFilmCpuImpl(
                     float gainR = 0.0f, gainG = 0.0f, gainB = 0.0f;
                     if (isMono) {
                         float gMono = exposureGrainGain(evLuma, dg, isReversal, p.grainExposureCoupling);
-                        if (gp.hasExtGrainCurves) {
-                            const float cG = sampleGrainCurve16(gp.grainCurvesRgb[1], dg);
+                        if (sp.hasExtGrainCurves) {
+                            const float cG = sampleGrainCurve16(sp.grainCurvesRgb[1], dg);
                             gMono *= (1.0f + (cG - 1.0f) * 0.65f);
                         }
                         gainR = gainG = gainB = gMono;
@@ -465,22 +787,26 @@ int32_t runFilmCpuImpl(
                         gainR = exposureGrainGain(evR, dr, isReversal, p.grainExposureCoupling);
                         gainG = exposureGrainGain(evG, dg, isReversal, p.grainExposureCoupling);
                         gainB = exposureGrainGain(evB, db, isReversal, p.grainExposureCoupling);
-                        if (gp.hasExtGrainCurves) {
-                            const float cR = sampleGrainCurve16(gp.grainCurvesRgb[0], dr);
-                            const float cG = sampleGrainCurve16(gp.grainCurvesRgb[1], dg);
-                            const float cB = sampleGrainCurve16(gp.grainCurvesRgb[2], db);
+                        if (sp.hasExtGrainCurves) {
+                            const float cR = sampleGrainCurve16(sp.grainCurvesRgb[0], dr);
+                            const float cG = sampleGrainCurve16(sp.grainCurvesRgb[1], dg);
+                            const float cB = sampleGrainCurve16(sp.grainCurvesRgb[2], db);
                             gainR *= (1.0f + (cR - 1.0f) * 0.65f);
                             gainG *= (1.0f + (cG - 1.0f) * 0.65f);
                             gainB *= (1.0f + (cB - 1.0f) * 0.65f);
                         }
                     }
 
-                    work[idx + 0] = std::clamp(dr + gr * gp.ampBase * gainR, 0.0f, 1.0f);
-                    work[idx + 1] = std::clamp(dg + gg * gp.ampBase * gainG, 0.0f, 1.0f);
-                    work[idx + 2] = std::clamp(db + gb * gp.ampBase * gainB, 0.0f, 1.0f);
+                    work[idx + 0] = std::clamp(dr + gr * sp.ampBase * gainR, 0.0f, 1.0f);
+                    work[idx + 1] = std::clamp(dg + gg * sp.ampBase * gainG, 0.0f, 1.0f);
+                    work[idx + 2] = std::clamp(db + gb * sp.ampBase * gainB, 0.0f, 1.0f);
                 }
             }
         });
+    }
+
+    if (sp.dirActive) {
+        applyHalfResDirInhibition(work, w, h, sp.dirStrength, sp.dirHalfSigmaPx, sp.dirInterlayer);
     }
 
     if (p.acutanceEnabled && p.acutanceAmount > 1e-4f) {
@@ -560,6 +886,10 @@ int32_t runFilmCpuImpl(
                     }
                 } else {
                     filmDisplay = {srgbEncode(c.r), srgbEncode(c.g), srgbEncode(c.b)};
+                }
+                if (stock->isMonochrome) {
+                    filmDisplay.r = filmDisplay.g;
+                    filmDisplay.b = filmDisplay.g;
                 }
 
                 if (p.strength >= 0.9999f) {
