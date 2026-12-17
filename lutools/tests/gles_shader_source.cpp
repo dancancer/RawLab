@@ -80,6 +80,7 @@ std::vector<Program> programs() {
     out.push_back(GLES_ANALOG_PROGRAM("analog_stock_grain", kGlesKernelStockGrain));
     out.push_back(GLES_ANALOG_PROGRAM("analog_acutance_sub", kGlesKernelAcutanceSub));
     out.push_back(GLES_ANALOG_PROGRAM("analog_acutance_apply", kGlesKernelAcutanceApply));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_scan_auto_wb", kGlesKernelScanAutoWb));
     out.push_back(GLES_ANALOG_PROGRAM("analog_film_finish", kGlesKernelFilmFinish));
     return out;
 }
