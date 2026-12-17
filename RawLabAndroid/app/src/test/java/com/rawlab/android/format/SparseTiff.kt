@@ -57,6 +57,46 @@ internal object SparseTiff {
     }
 
     /**
+     * DNG 式布局：IFD0 是 256×171、方向 6 的小预览图（带 Make、Model），SubIFD 指针指向 6000×4000 的主图。
+     * ExifInterface 整读后按尺寸把主图换到前面；读到上限就停时跳过这一步，尺寸和方向就成了预览图的。
+     */
+    fun writeDngLayout(file: File, length: Long, mainImageIfdOffset: Long) {
+        val block = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
+        val make = "TestMake\u0000".toByteArray(Charsets.US_ASCII)
+        val model = "Test Model\u0000".toByteArray(Charsets.US_ASCII)
+        val entries = 7
+        val makeAt = 8 + 2 + entries * 12 + 4
+        val modelAt = makeAt + make.size
+        fun entry(target: ByteBuffer, tag: Int, type: Int, count: Int, value: Int) {
+            target.putShort(tag.toShort()).putShort(type.toShort()).putInt(count).putInt(value)
+        }
+        block.putShort(entries.toShort())
+        entry(block, 0x00FE, 4, 1, 1)
+        entry(block, 0x0100, 3, 1, 256)
+        entry(block, 0x0101, 3, 1, 171)
+        entry(block, 0x010F, 2, make.size, makeAt)
+        entry(block, 0x0110, 2, model.size, modelAt)
+        entry(block, 0x0112, 3, 1, 6)
+        entry(block, 0x014A, 4, 1, mainImageIfdOffset.toInt())
+        block.putInt(0)
+        block.put(make).put(model)
+        val main = ByteBuffer.allocate(2 + 3 * 12 + 4).order(ByteOrder.LITTLE_ENDIAN)
+        main.putShort(3)
+        entry(main, 0x00FE, 4, 1, 0)
+        entry(main, 0x0100, 4, 1, 6000)
+        entry(main, 0x0101, 4, 1, 4000)
+        main.putInt(0)
+        RandomAccessFile(file, "rw").use { out ->
+            out.setLength(length)
+            out.write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                .put('I'.code.toByte()).put('I'.code.toByte()).putShort(42).putInt(8).array())
+            out.write(block.array(), 0, block.position())
+            out.seek(mainImageIfdOffset)
+            out.write(main.array())
+        }
+    }
+
+    /**
      * 拍摄标签都在开头，下一个 IFD 却在“当前 Java 堆上限 + 16 MiB”处，像 #923 的大 RAW 一样：直接用
      * ExifInterface(file) 读会把到那里为止的字节全缓存进堆而 OutOfMemoryError，经有上限的入口读则只丢掉
      * 那个 IFD。ExifInterface 按有符号 32 位读下一个 IFD 的偏移，测试 JVM 的堆必须小于 2 GiB（Gradle 默认 512 MiB）。

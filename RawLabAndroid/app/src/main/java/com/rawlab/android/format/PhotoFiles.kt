@@ -12,11 +12,6 @@ internal object PhotoFiles {
     const val SNIFF_FAST_BYTES = 64
     const val SNIFF_TIFF_DNG_MAX_BYTES = 64 * 1024
 
-    fun isX3f(file: java.io.File): Boolean = file.inputStream().use {
-        val signature = ByteArray(4)
-        it.read(signature) == 4 && signature.contentEquals(byteArrayOf(70, 79, 86, 98))
-    }
-
     fun kind(name: String, mime: String?): PhotoInputKind? {
         val raw = RawFiles.accepts(name, mime)
         val raster = RasterFiles.accepts(name, mime)

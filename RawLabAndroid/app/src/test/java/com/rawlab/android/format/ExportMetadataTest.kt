@@ -147,12 +147,12 @@ class ExportMetadataTest {
     @Test fun oversizedSourceKeepsCaptureTagsThatPrecedeTheReadLimit() {
         val dir = java.nio.file.Files.createTempDirectory("rawlab-bounded-meta").toFile()
         try {
-            // 堆上限按 64 MiB 算，读取上限是 16 MiB。下一个 IFD（预览图链）在 64 MiB 处，
+            // 读取上限是 16 MiB。下一个 IFD（预览图链）在 64 MiB 处，
             // ExifInterface 读完所有标签后才跳过去，拍摄标签都在文件开头。
             val small = java.io.File(dir, "small.tif").also { SparseTiff.write(it, length = 4096, ifd0Offset = 8, nextIfdOffset = 0) }
             val large = java.io.File(dir, "large.tif").also { SparseTiff.write(it, length = 80L shl 20, ifd0Offset = 8, nextIfdOffset = 64L shl 20) }
             val expected = ExifInterface(small)
-            val bounded = checkNotNull(ExportMetadata.readSource(large) { SourceExif.open(it, "export", 64L shl 20) })
+            val bounded = checkNotNull(ExportMetadata.readSource(large))
             assertEquals("TestMake", bounded.getAttribute(ExifInterface.TAG_MAKE))
             for (tag in ExportMetadata.tagsForExport(includeLocation = true, includeSerialNumbers = true)) {
                 assertEquals(tag, expected.getAttribute(tag), bounded.getAttribute(tag))
@@ -174,7 +174,7 @@ class ExportMetadataTest {
             val file = java.io.File(dir, "subifd.tif").also {
                 SparseTiff.write(it, length = 80L shl 20, ifd0Offset = 8, nextIfdOffset = 0, subIfdOffset = 64L shl 20)
             }
-            val bounded = checkNotNull(ExportMetadata.readSource(file) { SourceExif.open(it, "export", 64L shl 20) })
+            val bounded = checkNotNull(ExportMetadata.readSource(file))
             assertEquals("TestMake", bounded.getAttribute(ExifInterface.TAG_MAKE))
             assertEquals("Test Model", bounded.getAttribute(ExifInterface.TAG_MODEL))
             assertNull(bounded.getAttribute(ExifInterface.TAG_F_NUMBER))
@@ -192,7 +192,7 @@ class ExportMetadataTest {
             val file = java.io.File(dir, "tail.tif").also {
                 SparseTiff.write(it, length = 80L shl 20, ifd0Offset = 64L shl 20, nextIfdOffset = 0)
             }
-            val bounded = checkNotNull(ExportMetadata.readSource(file) { SourceExif.open(it, "export", 64L shl 20) })
+            val bounded = checkNotNull(ExportMetadata.readSource(file))
             assertNull(bounded.getAttribute(ExifInterface.TAG_MAKE))
             assertNull(bounded.getAttribute(ExifInterface.TAG_F_NUMBER))
         } finally {
