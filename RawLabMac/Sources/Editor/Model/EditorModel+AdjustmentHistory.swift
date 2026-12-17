@@ -16,11 +16,11 @@ extension EditorModel {
 
     var canUndoAdjustment: Bool {
         _ = adjustmentHistoryRevision
-        return file.map { adjustmentSession?.canUndoPhoto($0) == true } == true && !exporting && !scheduler.interacting && !aiState.isRunning && geometryDraft == nil && adjustmentSheet == nil
+        return file.map { adjustmentSession?.canUndoPhoto($0) == true } == true && !exporting && !scheduler.interacting && !aiState.isRunning && !isAgentTakeoverLocked && geometryDraft == nil && adjustmentSheet == nil
     }
     var canRedoAdjustment: Bool {
         _ = adjustmentHistoryRevision
-        return file.map { adjustmentSession?.canRedoPhoto($0) == true } == true && !exporting && !scheduler.interacting && !aiState.isRunning && geometryDraft == nil && adjustmentSheet == nil
+        return file.map { adjustmentSession?.canRedoPhoto($0) == true } == true && !exporting && !scheduler.interacting && !aiState.isRunning && !isAgentTakeoverLocked && geometryDraft == nil && adjustmentSheet == nil
     }
 
     // 一个正式提交入口；失败保留当前 UI / 草稿，成功回执成为下一次保存的前态。
@@ -192,7 +192,7 @@ extension EditorModel {
     func redoAdjustment() { changeAdjustmentHistory(undo: false) }
 
     private func changeAdjustmentHistory(undo: Bool) {
-        guard geometryDraft == nil, !exporting, !scheduler.interacting, !aiState.isRunning, adjustmentSheet == nil, let file,
+        guard geometryDraft == nil, !exporting, !scheduler.interacting, !aiState.isRunning, !isAgentTakeoverLocked, adjustmentSheet == nil, let file,
               ParameterValueField.resolvePendingInputs() else { return }
         guard saveEdits(), let session = adjustmentSession else { return }
         guard let id = session.photoHistoryID(file, undo: undo) else { return }

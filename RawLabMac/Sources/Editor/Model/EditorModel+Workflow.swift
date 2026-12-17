@@ -496,13 +496,14 @@ extension EditorModel {
 
     var canResetAllAdjustments: Bool {
         file != nil && !busy && !exporting && !lookLibraryBusy && !geometryDraftDeparturePending &&
+            !isAgentTakeoverLocked &&
             resetConfirmation == nil && resetReturnTool == nil && adjustmentSheet == nil &&
             (isAdjustmentModified(.all) || geometryDraftHasChanges)
     }
 
     var canAutoExposure: Bool {
         file != nil && result != nil && !importing && !autoExposing && !exporting &&
-            !aiState.isRunning && geometryDraft == nil && adjustmentSheet == nil
+            !aiState.isRunning && !isAgentTakeoverLocked && geometryDraft == nil && adjustmentSheet == nil
     }
 
     func requestAdjustmentReset(_ scope: EditorResetScope) {
@@ -795,6 +796,7 @@ extension EditorModel {
     }
 
     func openPanel() {
+        guard !exporting, !isAgentTakeoverLocked else { return }
         ParameterValueField.cancelPendingInputs()
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
@@ -804,7 +806,7 @@ extension EditorModel {
     }
     func open(_ url: URL) {
         let url = (try? MacBatchExportItem.resourceKey(url)).flatMap { batchSelectionPhotos[$0]?.url } ?? url
-        guard !exporting else { return }
+        guard !exporting, !isAgentTakeoverLocked else { return }
         cancelQuickPreset()
         pendingOpenID=UUID(); importing=false
         cancelHSLTarget()

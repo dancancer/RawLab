@@ -7,13 +7,15 @@ struct EditorView: View {
     @Environment(\.locale) private var localizationLocale
     @Bindable var model: EditorModel
     private let viewCommands: MacViewCommandState?
+    let seededAssistantProposal: DarkroomAssistantProposal?
     @Environment(\.openWindow) var openWindow
     @StateObject var library = PhotoLibrary()
     @StateObject private var photoPreviews: MacEditedPhotoPreviews
 
-    init(model: EditorModel, viewCommands: MacViewCommandState? = nil) {
+    init(model: EditorModel, viewCommands: MacViewCommandState? = nil, seededAssistantProposal: DarkroomAssistantProposal? = nil) {
         self.model = model
         self.viewCommands = viewCommands
+        self.seededAssistantProposal = seededAssistantProposal
         _photoPreviews = StateObject(wrappedValue: MacEditedPhotoPreviews(
             editDirectory: model.editDirectory,
             cacheDirectory: model.editedThumbnailCacheDirectory,
@@ -88,6 +90,7 @@ struct EditorView: View {
                             .clipped().opacity(showInspector ? 1 : 0)
                             .allowsHitTesting(showInspector).accessibilityHidden(!showInspector)
                     }
+                    agentAssistantSidebarPane
                 }
                 .overlay(alignment: .leading) {
                     if filePane == .drawer {
@@ -132,7 +135,7 @@ struct EditorView: View {
             canCopySettings: canCopy, copySettings: { model.requestAdjustmentSheet(.copy) },
             canPasteSettings: canPaste, pasteSettings: { model.requestPasteAdjustments(to: $0) },
             canAddToCollection: canAdd, addToCollection: addToCollection)
-            .disabled(model.exporting)
+            .disabled(model.exporting || model.isAgentTakeoverLocked)
     }
 
     @ViewBuilder private var centerPane: some View {
@@ -146,7 +149,7 @@ struct EditorView: View {
                 applySettingsToTargets: { model.confirmApplySettings(to: $0) },
                 canCopySettings: canCopy, copySettings: { model.requestAdjustmentSheet(.copy) },
                 canPasteSettings: canPaste, pasteSettings: { model.requestPasteAdjustments(to: $0) })
-                .disabled(model.exporting)
+                .disabled(model.exporting || model.isAgentTakeoverLocked)
         } else {
             photoPane
         }
@@ -162,7 +165,11 @@ struct EditorView: View {
         }
         .onChange(of: model.busy || model.importing || model.exporting || model.aiState.isRunning, initial: true) { _, busy in photoPreviews.isEditorBusy = busy }
         .onChange(of: photoPreviews.isRunningAIThumbnail || photoPreviews.aiPreparationProgress != nil, initial: true) { _, active in model.previewThumbnailAIRunning = active }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in photoPreviews.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            photoPreviews.refresh()
+            model.markAgentWindowActive()
+        }
+        .modifier(AgentModalsViewModifier(controller: model.agentController))
         .onChange(of: model.completedEditPreview.map { ObjectIdentifier($0.image) }) { _, _ in
             guard let preview = model.completedEditPreview else { return }
             photoPreviews.accept(record: preview.record, image: preview.image)
@@ -404,13 +411,25 @@ struct EditorView: View {
                 .help(L10n.text("调色快照"))
                 .accessibilityLabel(L10n.text("调色快照"))
                 .accessibilityIdentifier("snapshots.open")
-                .disabled(model.file == nil || model.exporting || model.importing)
+                .disabled(model.file == nil || model.exporting || model.importing || model.isAgentTakeoverLocked)
                 .popover(isPresented: $showsSnapshots) {
                     SnapshotLibraryPopover(model: model) { snapshot in
                         compareSnapshotInReferenceView(snapshot)
                     }
                 }
+                Button {
+                    model.agentController.assistantSidebarOpen.toggle()
+                } label: {
+                    Image(systemName: "sparkles")
+                        .activeTint(model.agentController.assistantSidebarOpen)
+                }
+                .buttonStyle(.borderless)
+                .help(L10n.text("暗房助手"))
+                .accessibilityLabel(L10n.text("暗房助手"))
+                .accessibilityIdentifier("agent.assistant.toggle")
+                .disabled(model.file == nil || model.geometryDraft != nil || model.isExternalTakeoverActive)
                 resetMenu
+                    .disabled(model.isAgentTakeoverLocked)
                 Button(action: toggleInspector) { Image(systemName: "sidebar.right") }
                     .buttonStyle(.borderless).help(L10n.text("收起调整栏"))
                     .accessibilityLabel(L10n.text("收起调整栏"))
@@ -444,7 +463,7 @@ struct EditorView: View {
                         Divider()
                         AdjustmentDock(model: model, resetVersion: resetVersion)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .disabled(model.exporting || model.importing)
+                            .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
                     }
                 }
             } else {
@@ -458,7 +477,7 @@ struct EditorView: View {
                 Divider()
                 AdjustmentDock(model: model, resetVersion: resetVersion)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .disabled(model.exporting || model.importing)
+                    .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
             }
             if model.geometryDraft == nil {
                 Divider()
@@ -470,7 +489,7 @@ struct EditorView: View {
                         }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain)
-                        .disabled(model.exporting || model.importing)
+                        .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
                         .help(activeLookName)
                         .accessibilityIdentifier("inspector.activeLook")
                     Button { showsProcessingSettings.toggle() } label: {
@@ -478,6 +497,7 @@ struct EditorView: View {
                             .labelStyle(.iconOnly)
                     }.help(L10n.text("照片处理设置")).accessibilityLabel(L10n.text("照片处理设置"))
                         .accessibilityIdentifier("processing.settings")
+                        .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
                         .popover(isPresented: $showsProcessingSettings) { processingSettings }
                 }.controlSize(.small).padding(.horizontal, 12).padding(.vertical, 7)
             }

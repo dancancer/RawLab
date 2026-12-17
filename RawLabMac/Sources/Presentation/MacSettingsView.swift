@@ -19,6 +19,7 @@ struct MacSettingsView: View {
     @Binding var selectedTab: MacSettingsTab
     var openSoftwareUpdateWindow: () -> Void = {}
     var checkForUpdates: () -> Void = {}
+    var initialModelForPreview: EditorModel? = nil
 
     @AppStorage(L10n.preferenceKey) private var languagePreference = AppLanguage.system.rawValue
     @AppStorage(InspectorExpansionMode.preferenceKey) private var inspectorExpansionModeRaw = InspectorExpansionMode.exclusive.rawValue
@@ -31,6 +32,13 @@ struct MacSettingsView: View {
     @State private var editedThumbnailCacheBytes: Int64 = 0
     @State private var clearingCache = false
     @State private var cacheClearedFeedbackVisible = false
+    @State private var fallbackAgentSettings = DarkroomAgentSettingsStore()
+    @State private var apiKeyInput = ""
+    @State private var apiKeyStatusText: String? = nil
+
+    private var agentSettings: DarkroomAgentSettingsStore {
+        (runtime.model ?? initialModelForPreview)?.agentController.settingsStore ?? fallbackAgentSettings
+    }
 
     var body: some View {
         let _ = localizationLocale
@@ -535,21 +543,150 @@ struct MacSettingsView: View {
     // MARK: - Tab 5: Smart Assistant
 
     private var smartAssistantTab: some View {
-        ScrollView {
+        @Bindable var settings = agentSettings
+        return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 settingsCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label(L10n.text("智能修图助手（v0.18 预留）"), systemImage: "sparkles")
-                            .font(.headline)
-                        Text(L10n.text("默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。"))
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Label(L10n.text("外部 Agent 接管（本地 IPC）"), systemImage: "bolt.shield")
+                                .font(.headline)
+                            Spacer()
+                            Toggle("", isOn: $settings.ipcTakeoverEnabled)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .accessibilityIdentifier("settings.agent.ipcTakeoverToggle")
+                        }
+                        Text(L10n.text("默认开启，仅监听本机 0600 权限 Unix 域套接字（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。"))
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+
+                settingsCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label(L10n.text("暗房助手模型配置"), systemImage: "sparkles")
+                            .font(.headline)
+
+                        Picker(L10n.text("推理后端"), selection: Binding(
+                            get: { settings.providerKind },
+                            set: { next in
+                                settings.switchProvider(next)
+                                apiKeyInput = ""
+                                apiKeyStatusText = nil
+                            }
+                        )) {
+                            Text(L10n.text("本地离线 VLM（Ollama / LM Studio）")).tag(AgentVlmProviderKind.localVLM)
+                            Text("OpenAI Compatible (BYOK)").tag(AgentVlmProviderKind.openAICompatible)
+                            Text("Anthropic Claude (BYOK)").tag(AgentVlmProviderKind.anthropic)
+                            Text("Google Gemini (BYOK)").tag(AgentVlmProviderKind.gemini)
+                        }
+                        .accessibilityIdentifier("settings.agent.providerPicker")
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(L10n.text("接口地址"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            TextField("http://127.0.0.1:11434/v1", text: $settings.endpointURL)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced))
+                                .accessibilityIdentifier("settings.agent.endpointField")
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(L10n.text("模型名称"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            TextField("qwen2.5vl:7b", text: $settings.model)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced))
+                                .accessibilityIdentifier("settings.agent.modelField")
+                        }
+
+                        Toggle(isOn: $settings.offlineOnly) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L10n.text("仅允许本地离线回环地址"))
+                                    .font(.callout)
+                                Text(L10n.text("启用后将拦截一切非 127.0.0.1 / localhost / ::1 的外网请求。"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .toggleStyle(.switch)
+                        .accessibilityIdentifier("settings.agent.offlineOnlyToggle")
+
+                        if settings.providerKind.isCloud {
+                            Divider()
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text(L10n.text("API Key（仅保存在 macOS 钥匙串）"))
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text(settings.hasAPIKey() ? L10n.text("已保存至钥匙串") : L10n.text("未配置"))
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(settings.hasAPIKey() ? .green : .secondary)
+                                }
+
+                                HStack(spacing: 8) {
+                                    SecureField(L10n.text("输入 API Key（不会写入明文配置或日志）"), text: $apiKeyInput)
+                                        .textFieldStyle(.roundedBorder)
+                                        .accessibilityIdentifier("settings.agent.apiKeyField")
+
+                                    Button(L10n.text("存入钥匙串")) {
+                                        do {
+                                            try settings.saveAPIKey(apiKeyInput)
+                                            apiKeyInput = ""
+                                            apiKeyStatusText = L10n.text("已安全存入 macOS 钥匙串")
+                                        } catch {
+                                            apiKeyStatusText = error.localizedDescription
+                                        }
+                                    }
+                                    .disabled(apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                    .accessibilityIdentifier("settings.agent.saveKeyButton")
+
+                                    if settings.hasAPIKey() {
+                                        Button(L10n.text("清除"), role: .destructive) {
+                                            do {
+                                                try settings.deleteAPIKey()
+                                                apiKeyInput = ""
+                                                apiKeyStatusText = L10n.text("已从钥匙串删除")
+                                            } catch {
+                                                apiKeyStatusText = error.localizedDescription
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if let apiKeyStatusText {
+                                    Text(apiKeyStatusText)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+
+                                HStack {
+                                    Text(settings.cloudUploadConsentGranted
+                                         ? L10n.text("云端预览上传已授权（仅传缩放 JPEG，绝不传原图）")
+                                         : L10n.text("首次向云端模型发送预览前将弹窗请求明确授权"))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    if settings.cloudUploadConsentGranted {
+                                        Button(L10n.text("撤销上传授权")) {
+                                            settings.cloudUploadConsentGranted = false
+                                        }
+                                        .controlSize(.small)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             .padding(20)
         }
+        .accessibilityIdentifier("settings.smartAssistantTab")
     }
 
     private func settingsCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
