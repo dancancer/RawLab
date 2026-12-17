@@ -34,6 +34,7 @@ BITMAP_MAX_TOL = {
     "spectral_density": 0.04,
     "spatial_frequency": 2.5,
     "response": 2.5,
+    "rms_granularity": 0.02,
 }
 BITMAP_MONOTONIC_CAP = 0.035
 BITMAP_KEYS = {
@@ -49,6 +50,11 @@ BITMAP_KEYS = {
     "seed_col",
     "cluster_thresh",
     "max_gap_px",
+    "min_cluster_width",
+    "min_cluster_mass",
+    "strip_solid_seed",
+    "strip_solid_max_y",
+    "strip_solid_min_slope",
 }
 BITMAP_MATCH_KEYS = {"rgb", "color_tol", "style", "x_range", "y_range", "layer"}
 
@@ -182,13 +188,14 @@ def _grid_profile(
     h, w = neutral_dark.shape
     if axis_name == "x":
         band = neutral_dark[fy0 + 2 : fy1 - 1, :]
-        if mode in ("ticks", "ticks_out"):
+        if mode in ("ticks", "ticks_out", "ticks_out_short"):
             strips = []
-            if mode == "ticks_out":
+            if mode in ("ticks_out", "ticks_out_short"):
+                reach = 6 if mode == "ticks_out_short" else 10
                 if side in ("both", "lo") and fy1 + 2 < h:
-                    strips.append(neutral_dark[fy1 + 2 : min(h, fy1 + 10), :])
+                    strips.append(neutral_dark[fy1 + 2 : min(h, fy1 + reach), :])
                 if side in ("both", "hi") and fy0 - 2 > 0:
-                    strips.append(neutral_dark[max(0, fy0 - 10) : fy0 - 1, :])
+                    strips.append(neutral_dark[max(0, fy0 - reach) : fy0 - 1, :])
             else:
                 if side in ("both", "lo"):
                     strips.append(neutral_dark[max(0, fy1 - 14) : max(1, fy1 - 2), :])
@@ -199,13 +206,14 @@ def _grid_profile(
             raw = band.mean(axis=0)
     else:
         band = neutral_dark[:, fx0 + 2 : fx1 - 1]
-        if mode in ("ticks", "ticks_out"):
+        if mode in ("ticks", "ticks_out", "ticks_out_short"):
             strips = []
-            if mode == "ticks_out":
+            if mode in ("ticks_out", "ticks_out_short"):
+                reach = 6 if mode == "ticks_out_short" else 10
                 if side in ("both", "lo") and fx0 - 2 > 0:
-                    strips.append(neutral_dark[:, max(0, fx0 - 10) : fx0 - 1])
+                    strips.append(neutral_dark[:, max(0, fx0 - reach) : fx0 - 1])
                 if side in ("both", "hi") and fx1 + 2 < w:
-                    strips.append(neutral_dark[:, fx1 + 2 : min(w, fx1 + 10)])
+                    strips.append(neutral_dark[:, fx1 + 2 : min(w, fx1 + reach)])
             else:
                 if side in ("both", "lo"):
                     strips.append(neutral_dark[:, fx0 + 2 : min(w, fx0 + 14)])
@@ -293,7 +301,7 @@ def fit_bitmap_axis(
                 continue
             best_rel = int(np.argmax(prof[s_lo:s_hi]))
             peak_val = float(prof[s_lo + best_rel])
-            min_peak = 0.03 if mode in ("ticks", "ticks_out") else 0.05
+            min_peak = 0.03 if mode in ("ticks", "ticks_out", "ticks_out_short") else 0.05
             if peak_val >= min_peak:
                 idx = s_lo + best_rel
                 if all(abs(idx - prev) >= 3 for prev in seen_idx):
@@ -1073,7 +1081,9 @@ def digitize_bitmap_chart(chart: dict, pdf_path: Path, doc_id: str, material_typ
     boxes_mask = np.ones((h, w), dtype=float)
     mask_boxes = bm.get("mask_boxes", [])
     ignore_boxes = bm.get("ignore_boxes", [])
-    _apply_boxes(boxes_mask, mask_boxes + ignore_boxes, frame)
+    _apply_boxes(boxes_mask, mask_boxes, frame)
+    if "strip_solid_seed" not in bm:
+        _apply_boxes(boxes_mask, ignore_boxes, frame)
 
     # 提取曲线原始像素点
     curve_specs = chart["curves"]
@@ -1123,6 +1133,61 @@ def digitize_bitmap_chart(chart: dict, pdf_path: Path, doc_id: str, material_typ
             gy_mode=gy_mode,
         )
         thresh = float(bm.get("cluster_thresh", 0.22))
+        if "strip_solid_seed" in bm:
+            seed_hd = int(bm["strip_solid_seed"])
+            max_hd_y = float(bm.get("strip_solid_max_y", frame.y0 + (frame.y1 - frame.y0) * 0.55))
+            min_hd_slp = float(bm.get("strip_solid_min_slope", 0.22))
+            fx0_i = int(math.ceil(frame.x0 + 1.5))
+            fx1_i = int(math.floor(frame.x1 - 1.5))
+            fy0_i = int(math.ceil(frame.y0 + 3.0))
+            fy1_i = int(math.floor(frame.y1 - 1.5))
+            hd_seeds = [
+                c for c in _col_clusters(ink[fy0_i : fy1_i + 1, seed_hd], thresh=thresh)
+                if (c[0] + fy0_i) < max_hd_y and c[1] >= 1.5
+            ]
+            stripped = ink.copy()
+            for cy0, _m0, _r0, _r1 in hd_seeds:
+                for step_dir in (-1, 1):
+                    cur_y = cy0 + fy0_i
+                    slope = 0.0
+                    pts = [(seed_hd, cur_y, slope)]
+                    col_rng = range(seed_hd - 1, fx0_i - 1, -1) if step_dir < 0 else range(seed_hd + 1, fx1_i + 1)
+                    for cc in col_rng:
+                        pred = cur_y + step_dir * slope
+                        cands = _col_clusters(ink[fy0_i : fy1_i + 1, cc], thresh=thresh)
+                        near = [cl for cl in cands if abs((cl[0] + fy0_i) - pred) <= 4.5]
+                        if near:
+                            best = min(near, key=lambda cl: abs((cl[0] + fy0_i) - pred))
+                            cur_y = best[0] + fy0_i
+                        else:
+                            cur_y = pred
+                        if len(pts) >= 3:
+                            tail = pts[-min(8, len(pts)) :]
+                            xs_w = np.array([p[0] for p in tail])
+                            ys_w = np.array([p[1] for p in tail])
+                            if abs(xs_w[-1] - xs_w[0]) >= 2.0:
+                                slope = float(np.polyfit(xs_w, ys_w, 1)[0])
+                        pts.append((cc, cur_y, slope))
+                    for cc, yy, slp in pts:
+                        if abs(slp) >= min_hd_slp:
+                            rr = int(round(yy))
+                            stripped[max(0, rr - 2) : rr + 3, cc] = 0.0
+            ignore_mask = np.ones((h, w), dtype=float)
+            _apply_boxes(ignore_mask, ignore_boxes, frame)
+            ink = stripped * ignore_mask
+        min_cw = int(bm.get("min_cluster_width", 0))
+        min_cm = float(bm.get("min_cluster_mass", 0.0))
+        if min_cw > 1 or min_cm > 0.0:
+            filtered = np.zeros_like(ink)
+            fx0_i = int(math.ceil(frame.x0 + 1.5))
+            fx1_i = int(math.floor(frame.x1 - 1.5))
+            fy0_i = int(math.ceil(frame.y0 + 0.8))
+            fy1_i = int(math.floor(frame.y1 - 0.8))
+            for col in range(fx0_i, fx1_i + 1):
+                for _yc, mass, rmin, rmax in _col_clusters(ink[fy0_i : fy1_i + 1, col], thresh=thresh):
+                    if (rmax - rmin + 1) >= min_cw and mass >= min_cm:
+                        filtered[fy0_i + rmin : fy0_i + rmax + 1, col] = ink[fy0_i + rmin : fy0_i + rmax + 1, col]
+            ink = filtered
         if len(curve_specs) == 1:
             raw_by_label[curve_specs[0]["label"]] = _extract_single_curve(ink, frame, thresh=thresh)
         else:

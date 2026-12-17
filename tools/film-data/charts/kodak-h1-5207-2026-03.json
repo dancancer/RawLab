@@ -239,6 +239,76 @@
         "printed": "Effective Exposure: 0.02 sec / Process: ECN-2 / Densitometry: Status M / Density: 0.2 > D-min",
         "process": "ECN-2"
       }
+    },
+    {
+      "chart_id": "kodak-h1-5207-2026-03-granularity",
+      "material_id": "kodak-vision3-250d-5207",
+      "page": 3,
+      "kind": "granularity",
+      "title": "Diffuse rms Granularity Curves",
+      "bitmap": {
+        "image": "Im0",
+        "approx_frame_px": [62, 61, 506, 505],
+        "grid_mode": {"x": "ticks", "y": "ticks_out_short"},
+        "trace_mode": "bundle",
+        "seed_col": 471,
+        "max_gap_px": 34,
+        "strip_solid_seed": 471,
+        "strip_solid_max_y": 265,
+        "strip_solid_min_slope": 0.22,
+        "mask_boxes": [
+          {"box": [72, 68, 215, 92], "reason": "Top-left Process: ECN-2 annotation"},
+          {"box": [375, 332, 395, 356], "reason": "Inline 'B' granularity label"},
+          {"box": [375, 365, 395, 388], "reason": "Inline 'G' granularity label"},
+          {"box": [375, 412, 396, 434], "reason": "Inline 'R' granularity label"},
+          {"box": [395, 95, 415, 115], "reason": "Inline 'B' density label"},
+          {"box": [405, 128, 425, 150], "reason": "Inline 'G' density label"},
+          {"box": [405, 215, 425, 240], "reason": "Inline 'R' density label"}
+        ],
+        "ignore_boxes": [
+          {"box": [62, 61, 506, 275], "reason": "Upper H&D sensitometric curves region above all RMS granularity curves (sigma D <= 0.035)"},
+          {"box": [62, 438, 506, 505], "reason": "Lower R H&D flat toe region below all RMS granularity curves"}
+        ]
+      },
+      "x": {
+        "quantity": "log_exposure",
+        "unit": "log relative exposure",
+        "scale": "linear",
+        "range": [0.0, 5.0],
+        "tick_step": 1.0,
+        "tick_side": "lo",
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak H-1-5207 p3 RMS granularity axis labels are rasterized inside bitmap Im0"
+        }
+      },
+      "y": {
+        "quantity": "rms_granularity",
+        "unit": "Granularity sigma D (48 um aperture)",
+        "scale": "log",
+        "range": [0.001, 1.5082],
+        "ticks": [0.001, 0.002, 0.003, 0.004, 0.005, 0.02, 0.03, 0.04, 0.05, 0.1],
+        "edge_ticks": [true, false],
+        "tick_side": "hi",
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak H-1-5207 p3 RMS granularity axis labels are rasterized inside bitmap Im0"
+        }
+      },
+      "curves": [
+        {"label": "blue", "printed_label": "B"},
+        {"label": "green", "printed_label": "G"},
+        {"label": "red", "printed_label": "R"}
+      ],
+      "order_by": {
+        "key": "mean_y",
+        "descending": true,
+        "reason": "Dashed RMS granularity curves order B (top) > G (middle) >= R (bottom)."
+      },
+      "conditions": {
+        "printed": "Process: ECN-2 / Microdensitometer 48 um aperture",
+        "process": "ECN-2"
+      }
     }
   ]
 }

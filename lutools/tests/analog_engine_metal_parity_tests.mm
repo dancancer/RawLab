@@ -170,6 +170,47 @@ int main() {
         const double negMae = computeMae(negCpu, negGpu);
         std::cout << "Negative Lab + useCctToCineon CPU vs Metal MAE = " << negMae << "\n";
         check(negMae < 0.004, "Negative Lab + useCctToCineon CPU vs Metal MAE < 0.004");
+
+        // 2B. A4 EXT1 Grain Curve Parity (Color Neg 35mm/120/4x5 + B&W Achromatic isMono + Reversal)
+        for (const char* grainJson : {
+            R"({"enabled":true,"stock":"Synthetic Neg 400","format":"35mm","strength":1.0,"grain":{"enabled":true,"amount":1.0,"exposure_coupling":1.0,"seed":2026}})",
+            R"({"enabled":true,"stock":"Synthetic Neg 400","format":"120","strength":1.0,"grain":{"enabled":true,"amount":1.0,"exposure_coupling":1.0,"seed":2026}})",
+            R"({"enabled":true,"stock":"Synthetic Neg 400","format":"4x5","strength":1.0,"grain":{"enabled":true,"amount":1.0,"exposure_coupling":1.0,"seed":2026}})",
+            R"({"enabled":true,"stock":"Synthetic Slide 100","format":"35mm","strength":1.0,"grain":{"enabled":true,"amount":1.0,"exposure_coupling":1.0,"seed":2026}})",
+        }) {
+            sony2fuji::RenderParams gp{};
+            gp.intent = sony2fuji::RenderIntent::Preview;
+            gp.analog.filmPresent = true;
+            gp.analog.filmEnabled = true;
+            gp.analog.filmJson = grainJson;
+            const auto gCpu = runCpu(scene, gp);
+            sony2fuji::ImageData gGpu;
+            check(sony2fuji::renderPhotoMetalWithOutcome(scene, sony2fuji::ColorSpace::sRGB, gp, 256, 192, gGpu).succeeded(),
+                  "A4 grain Metal render ok");
+            const double gMae = computeMae(gCpu, gGpu);
+            std::cout << "A4 Grain CPU vs Metal MAE = " << gMae << "\n";
+            check(gMae < 0.004, "A4 Grain CPU vs Metal MAE < 0.004");
+        }
+
+        // B&W isMono achromatic grain proof on Metal & CPU (R == G == B)
+        {
+            sony2fuji::RenderParams bwP{};
+            bwP.intent = sony2fuji::RenderIntent::Preview;
+            bwP.analog.filmPresent = true;
+            bwP.analog.filmEnabled = true;
+            bwP.analog.filmJson = R"({"enabled":true,"stock":"Synthetic BW 400","format":"35mm","strength":1.0,"grain":{"enabled":true,"amount":1.2,"exposure_coupling":1.0,"seed":2026}})";
+            const auto bwCpu = runCpu(scene, bwP);
+            sony2fuji::ImageData bwGpu;
+            check(sony2fuji::renderPhotoMetalWithOutcome(scene, sony2fuji::ColorSpace::sRGB, bwP, 256, 192, bwGpu).succeeded(),
+                  "A4 BW grain Metal render ok");
+            check(computeMae(bwCpu, bwGpu) < 0.004, "A4 BW Grain CPU vs Metal MAE < 0.004");
+            double maxChDiff = 0.0;
+            for (const auto& px : bwGpu.pixels) {
+                maxChDiff = std::max(maxChDiff, static_cast<double>(std::max({std::abs(px.r - px.g), std::abs(px.g - px.b), std::abs(px.r - px.b)})));
+            }
+            std::cout << "A4 BW Metal max |R-G|/|G-B| = " << maxChDiff << "\n";
+            check(maxChDiff < 1e-4, "A4 BW Metal grain remains strictly achromatic (R == G == B)");
+        }
     }
 
     // 3. Export gate on Metal GPU must return GpuFailureKind::LicenseRequired (NO silent CPU fallback!).

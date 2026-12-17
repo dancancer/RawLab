@@ -133,9 +133,9 @@ struct GlesUniformLocs {
     GLint copy32FDims = -1;
     GLint filmPrepU0 = -1, filmPrepF0 = -1;
     GLint halCompDims = -1, halCompRedW = -1, halCompGreenW = -1;
-    GLint stockGrainU0 = -1, stockGrainU1 = -1;
+    GLint stockGrainU0 = -1, stockGrainU1 = -1, stockGrainHasCurves = -1;
     GLint stockGrainF0 = -1, stockGrainF1 = -1, stockGrainF2 = -1, stockGrainF3 = -1;
-    GLint stockGrainF4 = -1, stockGrainF5 = -1;
+    GLint stockGrainF4 = -1, stockGrainF5 = -1, stockGrainCurves = -1;
     GLint acutanceSubDims = -1;
     GLint acutanceApplyDims = -1, acutanceApplyCfg = -1;
     GLint filmFinishU0 = -1, filmFinishU1 = -1, filmFinishF0 = -1;
@@ -249,12 +249,14 @@ struct GlesContextResources {
         locs.halCompGreenW = glGetUniformLocation(halCompProg, "greenW");
         locs.stockGrainU0 = glGetUniformLocation(stockGrainProg, "u0");
         locs.stockGrainU1 = glGetUniformLocation(stockGrainProg, "u1");
+        locs.stockGrainHasCurves = glGetUniformLocation(stockGrainProg, "hasExtGrainCurves");
         locs.stockGrainF0 = glGetUniformLocation(stockGrainProg, "f0");
         locs.stockGrainF1 = glGetUniformLocation(stockGrainProg, "f1");
         locs.stockGrainF2 = glGetUniformLocation(stockGrainProg, "f2");
         locs.stockGrainF3 = glGetUniformLocation(stockGrainProg, "f3");
         locs.stockGrainF4 = glGetUniformLocation(stockGrainProg, "f4");
         locs.stockGrainF5 = glGetUniformLocation(stockGrainProg, "f5");
+        locs.stockGrainCurves = glGetUniformLocation(stockGrainProg, "grainCurves[0]");
         locs.acutanceSubDims = glGetUniformLocation(acutanceSubProg, "dims");
         locs.acutanceApplyDims = glGetUniformLocation(acutanceApplyProg, "dims");
         locs.acutanceApplyCfg = glGetUniformLocation(acutanceApplyProg, "cfg");
@@ -760,7 +762,6 @@ int32_t runFilmGlesImpl(
     const ViewFrame frame = viewFrame(*view);
     const float renderShort = std::min(frame.frameWidth, frame.frameHeight);
     const bool runHal = p.halEnabled && p.halAmount > 1e-4f;
-    const bool runGrain = p.grainEnabled && p.grainAmount > 1e-4f;
     const bool runAcutance = p.acutanceEnabled && p.acutanceAmount > 1e-4f;
 
     bool oom = false;
@@ -835,6 +836,8 @@ int32_t runFilmGlesImpl(
     }
 
     // Pass 3: Stock 33^3 tetrahedral LUT + cct_to_cineon + 3-way coupled PCG3D grain
+    const StockExtData* stockExt = store->findStockExt(*stock);
+    const FilmGrainParams gp = buildFilmGrainParams(*store, *stock, stockExt, p, renderShort);
     float f0[4]{std::exp2(stock->baseEv), 1.0f, 1.0f, 0.0f};
     float f1[4]{0.0f, 0.0f, 0.0f, 0.0f};
     float f2[4]{0.0f, 0.0f, 0.0f, 0.0f};
@@ -842,33 +845,29 @@ int32_t runFilmGlesImpl(
     // Full-frame grain coordinates (ViewFrame): u = (f4.x + (x + 0.5) * f4.y) / f4.z, v likewise from f5.
     const float f4[4]{frame.originX, frame.stepX, frame.denomX, 0.0f};
     const float f5[4]{frame.originY, frame.stepY, frame.denomY, 0.0f};
-    if (runGrain) {
-        const float effIso = p.grainIsoOverride > 0.0f ? p.grainIsoOverride : stock->nativeIso;
+    float flatCurves[48]{};
+    if (gp.runGrain) {
         const float fullShort = static_cast<float>(std::min(fullW, fullH));
         f0[1] = static_cast<float>(fullW) / std::max(1.0f, fullShort);
         f0[2] = static_cast<float>(fullH) / std::max(1.0f, fullShort);
-        const float formatAmpScale = formatGrainAmpScale(gateMm);
-        const float isoFreqScale = std::pow(400.0f / effIso, 0.31f);
-        const float isoAmpScale = std::pow(effIso / 400.0f, 0.33f);
-        f0[3] = (gateMm / 24.0f) * 1380.0f * isoFreqScale;
-
-        const float ratio = renderShort / std::max(1.0f, f0[3]);
-        f1[0] = smoothstepHost(0.22f, 0.90f, ratio);
-        f1[1] = smoothstepHost(0.10f, 0.45f, ratio);
-        f1[2] = (1.0f - f1[0]) * 0.28f;
-        constexpr float kRefDensityAmp = 0.0096f;
-        f1[3] = kRefDensityAmp * p.grainAmount * stock->grainFactor * formatAmpScale * isoAmpScale;
-        f2[0] = std::clamp(
-            0.15f + 0.045f * std::log2(effIso * (1.0f / 100.0f)) + 0.04f * (formatAmpScale - 1.0f),
-            0.12f, 0.28f
-        );
-        f2[1] = stock->isMonochrome
-            ? 0.0f
-            : (p.grainChromaOverride >= 0.0f ? p.grainChromaOverride : (stock->isReversal ? 0.18f : 0.30f));
+        f0[3] = gp.grainsPerShort;
+        f1[0] = gp.fineNyquist;
+        f1[1] = gp.clumpNyquist;
+        f1[2] = gp.subPixelClumpBoost;
+        f1[3] = gp.ampBase;
+        f2[0] = gp.baseClump;
+        f2[1] = gp.baseChroma;
         f2[2] = p.grainExposureCoupling;
-        f3[0] = stock->isMonochrome ? 1.0f : 1.00f;
-        f3[1] = stock->isMonochrome ? 1.0f : 0.96f;
-        f3[2] = stock->isMonochrome ? 1.0f : 1.08f;
+        f3[0] = gp.chMul[0];
+        f3[1] = gp.chMul[1];
+        f3[2] = gp.chMul[2];
+        if (gp.hasExtGrainCurves) {
+            for (int c = 0; c < 3; ++c) {
+                for (int k = 0; k < 16; ++k) {
+                    flatCurves[c * 16 + k] = gp.grainCurvesRgb[c][k];
+                }
+            }
+        }
     }
     glUseProgram(res.stockGrainProg);
     bindTex2D(0, postHalTexId);
@@ -877,16 +876,20 @@ int32_t runFilmGlesImpl(
     glBindImageTexture(0, densityTex.id, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
     glUniform4ui(res.locs.stockGrainU0,
         static_cast<GLuint>(w), static_cast<GLuint>(h),
-        (stock->useCctToCineon ? 1u : 0u) | (isV4 ? 2u : 0u), runGrain ? 1u : 0u);
+        (stock->useCctToCineon ? 1u : 0u) | (isV4 ? 2u : 0u), gp.runGrain ? 1u : 0u);
     glUniform4ui(res.locs.stockGrainU1,
         stock->isReversal ? 1u : 0u, stock->isMonochrome ? 1u : 0u,
         p.grainSeed, p.grainSeed ^ 0x27D4EB2Du);
+    glUniform1ui(res.locs.stockGrainHasCurves, gp.hasExtGrainCurves ? 1u : 0u);
     glUniform4fv(res.locs.stockGrainF0, 1, f0);
     glUniform4fv(res.locs.stockGrainF1, 1, f1);
     glUniform4fv(res.locs.stockGrainF2, 1, f2);
     glUniform4fv(res.locs.stockGrainF3, 1, f3);
     glUniform4fv(res.locs.stockGrainF4, 1, f4);
     glUniform4fv(res.locs.stockGrainF5, 1, f5);
+    if (res.locs.stockGrainCurves >= 0) {
+        glUniform1fv(res.locs.stockGrainCurves, 48, flatCurves);
+    }
     dispatch2D(w, h);
 
     // Pass 4: optional chemical acutance in density domain

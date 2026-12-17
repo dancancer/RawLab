@@ -94,6 +94,10 @@ struct FilmStockGrainParams {
     uint32_t isMono;
     uint32_t grainSeed;
     uint32_t clumpSeed;
+    uint32_t hasExtGrainCurves;
+    uint32_t pad0;
+    uint32_t pad1;
+    uint32_t pad2;
     float stockExpScale;
     float normScaleX;
     float normScaleY;
@@ -115,6 +119,7 @@ struct FilmStockGrainParams {
     float roiOriginY;
     float roiStepY;
     float roiDenomY;
+    float grainCurves[48];
 };
 
 struct AcutanceDiffParams {
@@ -733,7 +738,6 @@ int32_t runFilmMetalImpl(
         const ViewFrame frame = viewFrame(*view);
         const float renderShort = std::min(frame.frameWidth, frame.frameHeight);
         const bool runHal = p.halEnabled && p.halAmount > 1e-4f;
-        const bool runGrain = p.grainEnabled && p.grainAmount > 1e-4f;
         const bool runAcutance = p.acutanceEnabled && p.acutanceAmount > 1e-4f;
 
         id<MTLTexture> linTex = makePrivateTex2D(dev, w, h);
@@ -822,15 +826,18 @@ int32_t runFilmMetalImpl(
         }
 
         // Pass 3: Stock 33^3 tetrahedral LUT + cct_to_cineon + 3-way coupled PCG3D grain
+        const StockExtData* stockExt = store->findStockExt(*stock);
+        const FilmGrainParams gp = buildFilmGrainParams(*store, *stock, stockExt, p, renderShort);
         FilmStockGrainParams sg{};
         sg.width = static_cast<uint32_t>(w);
         sg.height = static_cast<uint32_t>(h);
         sg.useC2C = (stock->useCctToCineon ? 1u : 0u) | (isV4 ? 2u : 0u);
-        sg.runGrain = runGrain ? 1u : 0u;
+        sg.runGrain = gp.runGrain ? 1u : 0u;
         sg.isReversal = stock->isReversal ? 1u : 0u;
         sg.isMono = stock->isMonochrome ? 1u : 0u;
         sg.grainSeed = p.grainSeed;
         sg.clumpSeed = p.grainSeed ^ 0x27D4EB2Du;
+        sg.hasExtGrainCurves = gp.hasExtGrainCurves ? 1u : 0u;
         sg.stockExpScale = std::exp2(stock->baseEv);
         sg.roiOriginX = frame.originX;
         sg.roiStepX = frame.stepX;
@@ -838,34 +845,28 @@ int32_t runFilmMetalImpl(
         sg.roiOriginY = frame.originY;
         sg.roiStepY = frame.stepY;
         sg.roiDenomY = frame.denomY;
-        if (runGrain) {
-            const float effIso = p.grainIsoOverride > 0.0f ? p.grainIsoOverride : stock->nativeIso;
+        if (gp.runGrain) {
             const float fullShort = static_cast<float>(std::min(fullW, fullH));
             sg.normScaleX = static_cast<float>(fullW) / std::max(1.0f, fullShort);
             sg.normScaleY = static_cast<float>(fullH) / std::max(1.0f, fullShort);
-            const float formatAmpScale = formatGrainAmpScale(gateMm);
-            const float isoFreqScale = std::pow(400.0f / effIso, 0.31f);
-            const float isoAmpScale = std::pow(effIso / 400.0f, 0.33f);
-            sg.grainsPerShort = (gateMm / 24.0f) * 1380.0f * isoFreqScale;
-
-            const float ratio = renderShort / std::max(1.0f, sg.grainsPerShort);
-            sg.fineNyquist = smoothstepHost(0.22f, 0.90f, ratio);
-            sg.clumpNyquist = smoothstepHost(0.10f, 0.45f, ratio);
-            sg.subPixelClumpBoost = (1.0f - sg.fineNyquist) * 0.28f;
-
-            constexpr float kRefDensityAmp = 0.0096f;
-            sg.ampBase = kRefDensityAmp * p.grainAmount * stock->grainFactor * formatAmpScale * isoAmpScale;
-            sg.baseClump = std::clamp(
-                0.15f + 0.045f * std::log2(effIso * (1.0f / 100.0f)) + 0.04f * (formatAmpScale - 1.0f),
-                0.12f, 0.28f
-            );
-            sg.baseChroma = stock->isMonochrome
-                ? 0.0f
-                : (p.grainChromaOverride >= 0.0f ? p.grainChromaOverride : (stock->isReversal ? 0.18f : 0.30f));
+            sg.grainsPerShort = gp.grainsPerShort;
+            sg.fineNyquist = gp.fineNyquist;
+            sg.clumpNyquist = gp.clumpNyquist;
+            sg.subPixelClumpBoost = gp.subPixelClumpBoost;
+            sg.ampBase = gp.ampBase;
+            sg.baseClump = gp.baseClump;
+            sg.baseChroma = gp.baseChroma;
             sg.exposureCoupling = p.grainExposureCoupling;
-            sg.chMulR = stock->isMonochrome ? 1.0f : 1.00f;
-            sg.chMulG = stock->isMonochrome ? 1.0f : 0.96f;
-            sg.chMulB = stock->isMonochrome ? 1.0f : 1.08f;
+            sg.chMulR = gp.chMul[0];
+            sg.chMulG = gp.chMul[1];
+            sg.chMulB = gp.chMul[2];
+            if (gp.hasExtGrainCurves) {
+                for (int c = 0; c < 3; ++c) {
+                    for (int k = 0; k < 16; ++k) {
+                        sg.grainCurves[c * 16 + k] = gp.grainCurvesRgb[c][k];
+                    }
+                }
+            }
         }
         {
             id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];

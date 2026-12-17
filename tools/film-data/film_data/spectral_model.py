@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 import numpy as np
 from scipy.interpolate import PchipInterpolator
@@ -136,6 +136,18 @@ class FilmMaterialData:
     is_reversal: bool = False
     is_bw: bool = False
     inferred_rules: list[str] = field(default_factory=list)
+    granularity_curves: dict[str, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)
+
+
+def _load_optional_chart_curves(doc: dict, kind: str) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    for c in doc.get("charts", []):
+        if c.get("kind") == kind:
+            out: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+            for cv in c.get("curves", []):
+                x, y = _curve_xy(cv)
+                out[cv["label"]] = (x, y)
+            return out
+    return {}
 
 
 def _find_chart(doc: dict, kind: str, chart_id_substr: str | None = None) -> dict:
@@ -276,6 +288,7 @@ def load_color_material(
         is_reversal=is_rev,
         is_bw=False,
         inferred_rules=rules,
+        granularity_curves=_load_optional_chart_curves(doc, "granularity"),
     )
 
 
@@ -313,6 +326,7 @@ def load_bw_material(
         is_reversal=False,
         is_bw=True,
         inferred_rules=list(extra_rules) + ["gaussian_tail_extrapolation", "bw_achromatic_silver_density"],
+        granularity_curves=_load_optional_chart_curves(doc, "granularity"),
     )
 
 
@@ -985,4 +999,108 @@ def bake_bw_print_lut(
         "print_id": print_id,
         "source_material": paper.material_id,
         "inferred_rules": list(paper.inferred_rules) + ["bw_grade2_achromatic_print"],
+    }
+
+
+GRAIN_PHYSICAL_ANCHOR_48UM = 0.00705
+
+DATASHEET_SCALAR_RMS_48UM: dict[str, float] = {
+    "Portra 160": 7.2,
+    "Portra 400": 9.6,
+    "Portra 800": 13.5,
+    "Gold 200": 11.0,
+    "Ektar 100": 5.2,
+    "ColorPlus 200": 11.6,
+    "CineStill 800T": 11.5,
+    "CineStill 400D": 8.8,
+    "50D": 4.9,
+    "200T": 7.0,
+    "250D": 6.8,
+    "500T": 9.2,
+    "Velvia 50": 9.0,
+    "Velvia 100": 8.0,
+    "Provia 100F": 8.0,
+    "Ektachrome 100": 8.0,
+    "Delta 400": 10.8,
+    "Tri-X 400": 17.0,
+    "HP5 400": 15.5,
+    "Acros 100II": 7.0,
+}
+
+
+def compute_grain_ext_from_material(cfg: StockBakeConfig, mat: FilmMaterialData) -> dict[str, Any]:
+    """Compute digitized 16-knot RGB RMS density curves & independent 48um scale anchor."""
+    knots = np.linspace(0.0, 1.0, 16, dtype=np.float64)
+    rms_scalar = float(DATASHEET_SCALAR_RMS_48UM.get(cfg.stock_id, 9.0))
+
+    if mat.granularity_curves:
+        sp = float(np.mean(speed_point_log_h(mat, above_dmin=0.20)))
+        curve_mat = np.empty((3, 16), dtype=np.float64)
+        ch_names = ("red", "green", "blue")
+        # Map normalized density d in [0, 1] -> logH via char_y -> Im0 log relative exposure
+        for ci, cname in enumerate(ch_names):
+            cy_col = mat.char_y[:, 2 - ci]  # mat.char_y is [B, G, R]
+            d_lo, d_hi = float(cy_col[0]), float(cy_col[-1])
+            d_targets = d_lo + knots * max(d_hi - d_lo, 0.5)
+            lh_targets = np.interp(d_targets, cy_col, mat.char_x)
+            # Align Im1 speed_point to Im0 log_rel_H ~ 1.15
+            log_rel = (lh_targets - sp) + 1.15
+            if cname in mat.granularity_curves:
+                gx, gy = mat.granularity_curves[cname]
+            elif "green" in mat.granularity_curves:
+                gx, gy = mat.granularity_curves["green"]
+                if cname == "blue":
+                    gy = gy * 1.38  # Vision3 blue layer factor when blue omitted from 2026 plot
+            else:
+                gx = np.array([0.0, 5.0])
+                gy = np.array([rms_scalar * 0.001, rms_scalar * 0.001])
+            vals = np.interp(log_rel, gx, gy, left=gy[0], right=gy[-1]) * 1000.0
+            curve_mat[ci] = vals
+
+        # Mid-density green/luma RMS sets the overall stock RMS if not overridden (e.g. CineStill push)
+        mid_g = float(np.mean(curve_mat[1, 4:10]))
+        if cfg.stock_id in ("50D", "200T", "250D", "500T"):
+            rms_scalar = mid_g
+        mean_r = float(np.mean(curve_mat[0, 4:10]))
+        mean_g = float(np.mean(curve_mat[1, 4:10]))
+        mean_b = float(np.mean(curve_mat[2, 4:10]))
+        ref_mid = max(0.299 * mean_r + 0.587 * mean_g + 0.114 * mean_b, 1e-4)
+        ch_mul = [
+            float(np.clip(mean_r / ref_mid, 0.65, 1.55)),
+            float(np.clip(mean_g / ref_mid, 0.65, 1.55)),
+            float(np.clip(mean_b / ref_mid, 0.65, 1.85)),
+        ]
+        curves_norm = [
+            np.clip(curve_mat[0] / max(mean_r, 1e-4), 0.35, 1.85).astype(np.float32).tolist(),
+            np.clip(curve_mat[1] / max(mean_g, 1e-4), 0.35, 1.85).astype(np.float32).tolist(),
+            np.clip(curve_mat[2] / max(mean_b, 1e-4), 0.35, 1.85).astype(np.float32).tolist(),
+        ]
+    elif mat.is_reversal:
+        # E-6 reversal: grain peaks at mid-dark silver/dye density (d ~ 0.30..0.55) and drops sharply in clear highlights (d -> 1.0)
+        env = 0.75 + 0.45 * np.exp(-((knots - 0.38) / 0.28) ** 2) - 0.62 * np.clip((knots - 0.58) / 0.42, 0.0, 1.0) ** 1.3
+        env = np.clip(env, 0.08, 1.45)
+        env /= max(float(np.mean(env[4:10])), 1e-4)
+        ch_mul = [0.95, 0.90, 1.25]
+        curves_norm = [env.astype(np.float32).tolist()] * 3
+    elif mat.is_bw:
+        # B&W silver negative: finer in shadows below fog, peaking around Zone III..VI (d ~ 0.30..0.60), gentle shoulder roll-off
+        env = 0.78 + 0.38 * np.exp(-((knots - 0.42) / 0.32) ** 2) - 0.24 * np.clip((knots - 0.65) / 0.35, 0.0, 1.0)
+        env = np.clip(env, 0.50, 1.35)
+        env /= max(float(np.mean(env[4:10])), 1e-4)
+        ch_mul = [1.0, 1.0, 1.0]
+        curves_norm = [env.astype(np.float32).tolist()] * 3
+    else:
+        # Color negative (Portra / Ektar / Gold / ColorPlus): shadow/toe peak -> midtone plateau -> dense highlight decay
+        env = 0.92 + 0.36 * np.exp(-((knots - 0.28) / 0.24) ** 2) - 0.34 * np.clip((knots - 0.52) / 0.48, 0.0, 1.0) ** 1.15
+        env = np.clip(env, 0.45, 1.50)
+        env /= max(float(np.mean(env[4:10])), 1e-4)
+        ch_mul = [0.92, 0.94, 1.28]
+        curves_norm = [env.astype(np.float32).tolist()] * 3
+
+    return {
+        "grain_rms_48um": float(rms_scalar),
+        "grain_ch_mul": ch_mul,
+        "grain_clump": 0.24 if not mat.is_bw else 0.28,
+        "grain_chroma": 0.0 if mat.is_bw else (0.34 if mat.is_reversal else 0.38),
+        "grain_curves_rgb": curves_norm,
     }

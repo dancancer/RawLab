@@ -80,14 +80,16 @@ static_assert(sizeof(HalCompCB) == 48);
 struct alignas(16) StockGrainCB {
     uint32_t u0[4]{};
     uint32_t u1[4]{};
+    uint32_t u2[4]{};
     float f0[4]{};
     float f1[4]{};
     float f2[4]{};
     float f3[4]{};
     float f4[4]{};  // roiOriginX, roiStepX, roiDenomX, 0 (ViewFrame)
     float f5[4]{};  // roiOriginY, roiStepY, roiDenomY, 0
+    float grainCurves[48]{};
 };
-static_assert(sizeof(StockGrainCB) == 128);
+static_assert(sizeof(StockGrainCB) == 336);
 
 struct alignas(16) AcutanceCB {
     uint32_t u0[4]{};
@@ -206,6 +208,7 @@ struct D3D11AnalogState {
     ComPtr<ID3D11Buffer> cb96;
     ComPtr<ID3D11Buffer> cb128;
     ComPtr<ID3D11Buffer> cb304;
+    ComPtr<ID3D11Buffer> cb336;
     Tex2D dummyTex2D;
     LutTex3D dummyTex3D;
     std::unordered_map<const Lut3DData*, LutTex3D> lutCache;
@@ -218,6 +221,7 @@ struct D3D11AnalogState {
         lutCache.clear();
         dummyTex3D = {};
         dummyTex2D = {};
+        cb336.Reset();
         cb304.Reset();
         cb128.Reset();
         cb96.Reset();
@@ -276,6 +280,7 @@ struct D3D11AnalogState {
             !createConstBuffer(dev, 96, cb96) ||
             !createConstBuffer(dev, 128, cb128) ||
             !createConstBuffer(dev, 304, cb304) ||
+            !createConstBuffer(dev, 336, cb336) ||
             !makeTex2D(dev, 1, 1, dummyTex2D)) {
             resetAllLocked();
             return false;
@@ -746,7 +751,6 @@ int32_t runFilmD3d11Impl(
     const ViewFrame frame = viewFrame(*view);
     const float renderShort = std::min(frame.frameWidth, frame.frameHeight);
     const bool runHal = p.halEnabled && p.halAmount > 1e-4f;
-    const bool runGrain = p.grainEnabled && p.grainAmount > 1e-4f;
     const bool runAcutance = p.acutanceEnabled && p.acutanceAmount > 1e-4f;
 
     Tex2D linTex, pierceTex, densityTex;
@@ -840,15 +844,18 @@ int32_t runFilmD3d11Impl(
     }
 
     // Pass 3: Stock 33^3 tetrahedral LUT + cct_to_cineon + 3-way coupled PCG3D grain
+    const StockExtData* stockExt = store->findStockExt(*stock);
+    const FilmGrainParams gp = buildFilmGrainParams(*store, *stock, stockExt, p, renderShort);
     StockGrainCB sg{};
     sg.u0[0] = static_cast<uint32_t>(w);
     sg.u0[1] = static_cast<uint32_t>(h);
     sg.u0[2] = (stock->useCctToCineon ? 1u : 0u) | (isV4 ? 2u : 0u);
-    sg.u0[3] = runGrain ? 1u : 0u;
+    sg.u0[3] = gp.runGrain ? 1u : 0u;
     sg.u1[0] = stock->isReversal ? 1u : 0u;
     sg.u1[1] = stock->isMonochrome ? 1u : 0u;
     sg.u1[2] = p.grainSeed;
     sg.u1[3] = p.grainSeed ^ 0x27D4EB2Du;
+    sg.u2[0] = gp.hasExtGrainCurves ? 1u : 0u;
     sg.f0[0] = std::exp2(stock->baseEv);
     sg.f4[0] = frame.originX;
     sg.f4[1] = frame.stepX;
@@ -856,38 +863,32 @@ int32_t runFilmD3d11Impl(
     sg.f5[0] = frame.originY;
     sg.f5[1] = frame.stepY;
     sg.f5[2] = frame.denomY;
-    if (runGrain) {
-        const float effIso = p.grainIsoOverride > 0.0f ? p.grainIsoOverride : stock->nativeIso;
+    if (gp.runGrain) {
         const float fullShort = static_cast<float>(std::min(fullW, fullH));
         sg.f0[1] = static_cast<float>(fullW) / std::max(1.0f, fullShort);
         sg.f0[2] = static_cast<float>(fullH) / std::max(1.0f, fullShort);
-        const float formatAmpScale = formatGrainAmpScale(gateMm);
-        const float isoFreqScale = std::pow(400.0f / effIso, 0.31f);
-        const float isoAmpScale = std::pow(effIso / 400.0f, 0.33f);
-        sg.f0[3] = (gateMm / 24.0f) * 1380.0f * isoFreqScale;
-
-        const float ratio = renderShort / std::max(1.0f, sg.f0[3]);
-        sg.f1[0] = smoothstepHost(0.22f, 0.90f, ratio);
-        sg.f1[1] = smoothstepHost(0.10f, 0.45f, ratio);
-        sg.f1[2] = (1.0f - sg.f1[0]) * 0.28f;
-
-        constexpr float kRefDensityAmp = 0.0096f;
-        sg.f1[3] = kRefDensityAmp * p.grainAmount * stock->grainFactor * formatAmpScale * isoAmpScale;
-        sg.f2[0] = std::clamp(
-            0.15f + 0.045f * std::log2(effIso * (1.0f / 100.0f)) + 0.04f * (formatAmpScale - 1.0f),
-            0.12f, 0.28f
-        );
-        sg.f2[1] = stock->isMonochrome
-            ? 0.0f
-            : (p.grainChromaOverride >= 0.0f ? p.grainChromaOverride : (stock->isReversal ? 0.18f : 0.30f));
+        sg.f0[3] = gp.grainsPerShort;
+        sg.f1[0] = gp.fineNyquist;
+        sg.f1[1] = gp.clumpNyquist;
+        sg.f1[2] = gp.subPixelClumpBoost;
+        sg.f1[3] = gp.ampBase;
+        sg.f2[0] = gp.baseClump;
+        sg.f2[1] = gp.baseChroma;
         sg.f2[2] = p.grainExposureCoupling;
-        sg.f3[0] = stock->isMonochrome ? 1.0f : 1.00f;
-        sg.f3[1] = stock->isMonochrome ? 1.0f : 0.96f;
-        sg.f3[2] = stock->isMonochrome ? 1.0f : 1.08f;
+        sg.f3[0] = gp.chMul[0];
+        sg.f3[1] = gp.chMul[1];
+        sg.f3[2] = gp.chMul[2];
+        if (gp.hasExtGrainCurves) {
+            for (int c = 0; c < 3; ++c) {
+                for (int k = 0; k < 16; ++k) {
+                    sg.grainCurves[c * 16 + k] = gp.grainCurvesRgb[c][k];
+                }
+            }
+        }
     }
-    ctx->UpdateSubresource(st.cb128.Get(), 0, nullptr, &sg, 0, 0);
+    ctx->UpdateSubresource(st.cb336.Get(), 0, nullptr, &sg, 0, 0);
     {
-        ID3D11Buffer* cb = st.cb128.Get();
+        ID3D11Buffer* cb = st.cb336.Get();
         ID3D11ShaderResourceView* srvs[3] = {postHalTex.srv.Get(), stockSrv, c2cSrv};
         ID3D11UnorderedAccessView* u0 = densityTex.uav.Get();
         ctx->CSSetShader(st.stockGrainCs.Get(), nullptr, 0);

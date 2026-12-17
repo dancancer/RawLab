@@ -94,7 +94,19 @@ int main() {
 
     sony2fuji::D3D11PhotoRenderer renderer;
     const auto scene = makeHighDrScene(256, 192);
+    bool hasHardwareD3d11 = false;
+    {
+        sony2fuji::ImageData tiny(16, 16);
+        for (auto& px : tiny.pixels) px = {0.18f, 0.18f, 0.18f};
+        sony2fuji::RenderParams probeP{};
+        probeP.intent = sony2fuji::RenderIntent::Preview;
+        sony2fuji::ImageData probeOut;
+        const auto probeOutcome = renderer.renderWithOutcome(
+            tiny, sony2fuji::ColorSpace::sRGB, probeP, 16, 16, 0, probeOut);
+        hasHardwareD3d11 = probeOutcome.succeeded();
+    }
 
+    if (hasHardwareD3d11) {
     // 1. Diffusion-only CPU vs D3D11 parity + flat-gray energy conservation.
     {
         sony2fuji::RenderParams params{};
@@ -184,17 +196,25 @@ int main() {
             provider.set_max_unlocked_major(provider.context, rawlab::analog::kAllMajorsUnlocked);
         }
     }
+    } else {
+        std::cout << "INFO: No hardware D3D11 GPU adapter; verifying HLSL cs_5_0 compute parity via D3D_DRIVER_TYPE_WARP\n";
+    }
 
-    // 4. Direct D3D11 guards: >16384 dimension returns UNAVAILABLE (not OOM) & enabled=false writes neutral display.
+    // 4. Direct D3D11 guards & compute parity (Hardware if present, else D3D_DRIVER_TYPE_WARP).
     {
         using Microsoft::WRL::ComPtr;
         ComPtr<ID3D11Device> dev;
         ComPtr<ID3D11DeviceContext> ctx;
         const D3D_FEATURE_LEVEL flReq = D3D_FEATURE_LEVEL_11_0;
-        const HRESULT hr = D3D11CreateDevice(
+        HRESULT hr = D3D11CreateDevice(
             nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, &flReq, 1,
             D3D11_SDK_VERSION, &dev, nullptr, &ctx);
-        check(SUCCEEDED(hr) && dev && ctx, "direct D3D11 hardware device created");
+        if (FAILED(hr) || !dev || !ctx) {
+            hr = D3D11CreateDevice(
+                nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &flReq, 1,
+                D3D11_SDK_VERSION, &dev, nullptr, &ctx);
+        }
+        check(SUCCEEDED(hr) && dev && ctx, "direct D3D11 device created (Hardware or WARP)");
         if (SUCCEEDED(hr) && dev && ctx) {
             const int w = 16, h = 16;
             const size_t n = static_cast<size_t>(w * h);
@@ -315,6 +335,116 @@ int main() {
             check(rawlab::analog::runFilmD3d11Impl(&view, &filmEx) == RAWLAB_ANALOG_OK,
                   "D3D11 film succeeds after release_gpu_device");
             check(rawlab::analog::d3d11AnalogCachedDevice() == dev.Get(), "D3D11 cache is rebuilt after release");
+
+            // A4 Full Analog + Grain Curve Parity (Color Neg 35mm/4x5 + B&W isMono + Reversal) via direct D3D11 compute
+            auto runDirectParity = [&](const char* label, const char* filmJson, bool verifyAchromatic) {
+                const int pw = scene.width, ph = scene.height;
+                const size_t pn = static_cast<size_t>(pw * ph);
+                std::vector<float> pIn(pn * 3u);
+                for (size_t i = 0; i < pn; ++i) {
+                    pIn[i * 3 + 0] = scene.pixels[i].r;
+                    pIn[i * 3 + 1] = scene.pixels[i].g;
+                    pIn[i * 3 + 2] = scene.pixels[i].b;
+                }
+                ComPtr<ID3D11Buffer> pInBuf, pOutBuf, pStageBuf;
+                ComPtr<ID3D11ShaderResourceView> pInSrv, pOutSrv;
+                ComPtr<ID3D11UnorderedAccessView> pInUav, pOutUav;
+                auto makeSB = [&](const float* data, ComPtr<ID3D11Buffer>& buf,
+                                  ComPtr<ID3D11ShaderResourceView>& srv, ComPtr<ID3D11UnorderedAccessView>& uav) {
+                    D3D11_BUFFER_DESC bd{};
+                    bd.ByteWidth = static_cast<UINT>(pn * 3u * sizeof(float));
+                    bd.Usage = D3D11_USAGE_DEFAULT;
+                    bd.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+                    bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+                    bd.StructureByteStride = 12;
+                    D3D11_SUBRESOURCE_DATA sd{data, 0, 0};
+                    check(SUCCEEDED(dev->CreateBuffer(&bd, data ? &sd : nullptr, &buf)), "create parity SB");
+                    D3D11_SHADER_RESOURCE_VIEW_DESC srvd{};
+                    srvd.Format = DXGI_FORMAT_UNKNOWN;
+                    srvd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+                    srvd.Buffer.NumElements = static_cast<UINT>(pn);
+                    check(SUCCEEDED(dev->CreateShaderResourceView(buf.Get(), &srvd, &srv)), "create parity SRV");
+                    D3D11_UNORDERED_ACCESS_VIEW_DESC uavd{};
+                    uavd.Format = DXGI_FORMAT_UNKNOWN;
+                    uavd.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+                    uavd.Buffer.NumElements = static_cast<UINT>(pn);
+                    check(SUCCEEDED(dev->CreateUnorderedAccessView(buf.Get(), &uavd, &uav)), "create parity UAV");
+                };
+                makeSB(pIn.data(), pInBuf, pInSrv, pInUav);
+                makeSB(nullptr, pOutBuf, pOutSrv, pOutUav);
+                D3D11_BUFFER_DESC sdDesc{};
+                sdDesc.ByteWidth = static_cast<UINT>(pn * 3u * sizeof(float));
+                sdDesc.Usage = D3D11_USAGE_STAGING;
+                sdDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                check(SUCCEEDED(dev->CreateBuffer(&sdDesc, nullptr, &pStageBuf)), "create parity staging");
+
+                rawlab_analog_d3d11_view_v1 pv{};
+                pv.struct_size = sizeof(pv);
+                pv.d3d_device = dev.Get();
+                pv.d3d_context = ctx.Get();
+                pv.linear_in_srv = pInSrv.Get();
+                pv.linear_in_uav = pInUav.Get();
+                pv.output_uav = pOutUav.Get();
+                pv.width = pw;
+                pv.height = ph;
+
+                rawlab_analog_film_exec_v1 fx{};
+                fx.struct_size = sizeof(fx);
+                fx.purpose = RAWLAB_ANALOG_PURPOSE_PREVIEW;
+                fx.params_json = filmJson;
+                fx.strength_override = -1.0f;
+                check(rawlab::analog::runFilmD3d11Impl(&pv, &fx) == RAWLAB_ANALOG_OK, std::string(label) + " D3D11 ok");
+
+                ctx->CopyResource(pStageBuf.Get(), pOutBuf.Get());
+                D3D11_MAPPED_SUBRESOURCE pm{};
+                check(SUCCEEDED(ctx->Map(pStageBuf.Get(), 0, D3D11_MAP_READ, 0, &pm)), "direct parity map");
+                std::vector<float> pGpu(pn * 3u);
+                if (pm.pData) {
+                    std::memcpy(pGpu.data(), pm.pData, pn * 3u * sizeof(float));
+                    ctx->Unmap(pStageBuf.Get(), 0);
+                }
+
+                std::vector<float> pCpu(pn * 3u);
+                rawlab_analog_linear_view_v1 cvIn{};
+                cvIn.struct_size = sizeof(cvIn);
+                cvIn.rgb = pIn.data();
+                cvIn.width = pw;
+                cvIn.height = ph;
+                rawlab_analog_linear_view_v1 cvOut = cvIn;
+                cvOut.rgb = pCpu.data();
+                check(rawlab::analog::runFilmCpuImpl(&cvIn, &cvOut, &fx) == RAWLAB_ANALOG_OK, std::string(label) + " CPU ok");
+
+                double sum = 0.0;
+                double maxChDiff = 0.0;
+                for (size_t i = 0; i < pn; ++i) {
+                    const float r = pGpu[i * 3 + 0], g = pGpu[i * 3 + 1], b = pGpu[i * 3 + 2];
+                    sum += std::abs(static_cast<double>(r - pCpu[i * 3 + 0]));
+                    sum += std::abs(static_cast<double>(g - pCpu[i * 3 + 1]));
+                    sum += std::abs(static_cast<double>(b - pCpu[i * 3 + 2]));
+                    maxChDiff = std::max(maxChDiff, static_cast<double>(std::max({std::abs(r - g), std::abs(g - b), std::abs(r - b)})));
+                }
+                const double pMae = sum / static_cast<double>(pn * 3u);
+                std::cout << label << " CPU vs D3D11 MAE = " << pMae << "\n";
+                check(pMae < 0.004, std::string(label) + " CPU vs D3D11 MAE < 0.004");
+                if (verifyAchromatic) {
+                    check(maxChDiff < 1e-4, std::string(label) + " D3D11 B&W remains strictly achromatic");
+                }
+            };
+
+            runDirectParity("Direct D3D11 A4 Color Neg 35mm",
+                R"({"enabled":true,"stock":"Synthetic Neg 400","format":"35mm","strength":1.0,"grain":{"enabled":true,"amount":1.0,"exposure_coupling":1.0,"seed":2026}})",
+                false);
+            runDirectParity("Direct D3D11 A4 Color Neg 4x5",
+                R"({"enabled":true,"stock":"Synthetic Neg 400","format":"4x5","strength":1.0,"grain":{"enabled":true,"amount":1.0,"exposure_coupling":1.0,"seed":2026}})",
+                false);
+            runDirectParity("Direct D3D11 A4 B&W Achromatic",
+                R"({"enabled":true,"stock":"Synthetic BW 400","format":"35mm","strength":1.0,"grain":{"enabled":true,"amount":1.2,"exposure_coupling":1.0,"seed":2026}})",
+                true);
+            runDirectParity("Direct D3D11 A4 Reversal",
+                R"({"enabled":true,"stock":"Synthetic Slide 100","format":"35mm","strength":1.0,"grain":{"enabled":true,"amount":1.0,"exposure_coupling":1.0,"seed":2026}})",
+                false);
+
+            provider.release_gpu_device(provider.context, RAWLAB_ANALOG_GPU_D3D11, dev.Get());
         }
     }
 

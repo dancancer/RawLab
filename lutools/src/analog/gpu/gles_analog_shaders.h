@@ -515,12 +515,23 @@ layout(binding = 2) uniform sampler3D cctToCineonLut;
 layout(rgba16f, binding = 0) writeonly uniform highp image2D densityImg;
 uniform uvec4 u0; // width, height, useC2C, runGrain
 uniform uvec4 u1; // isReversal, isMono, grainSeed, clumpSeed
+uniform uint hasExtGrainCurves;
 uniform vec4 f0;  // stockExpScale, normScaleX, normScaleY, grainsPerShort
 uniform vec4 f1;  // fineNyquist, clumpNyquist, subPixelClumpBoost, ampBase
 uniform vec4 f2;  // baseClump, baseChroma, exposureCoupling, 0
 uniform vec4 f3;  // chMulR, chMulG, chMulB, 0
 uniform vec4 f4;  // roiOriginX, roiStepX, roiDenomX, 0
 uniform vec4 f5;  // roiOriginY, roiStepY, roiDenomY, 0
+uniform float grainCurves[48];
+
+float sampleGrainCurve16(int baseIdx, float d) {
+    float k = clamp(d, 0.0, 1.0) * 15.0;
+    int k0 = min(int(k), 14);
+    float t = k - float(k0);
+    float v0 = grainCurves[baseIdx + k0];
+    float v1 = grainCurves[baseIdx + k0 + 1];
+    return v0 + (v1 - v0) * t;
+}
 
 void main() {
     uvec2 gid = gl_GlobalInvocationID.xy;
@@ -574,11 +585,27 @@ void main() {
         float fEff = fineW * f1.x;
         vec3 t = fine * fEff + clump * cEff;
         float sharedVal = 0.299 * t.r + 0.587 * t.g + 0.114 * t.b;
-        vec3 gr = (vec3(sharedVal) + (t - vec3(sharedVal)) * localChroma) * f3.rgb;
+        vec3 gr = isMono
+            ? vec3(sharedVal)
+            : (vec3(sharedVal) + (t - vec3(sharedVal)) * localChroma) * f3.rgb;
 
-        float gainR = exposureGrainGain(ev.r, d.r, isRev, f2.z);
-        float gainG = exposureGrainGain(ev.g, d.g, isRev, f2.z);
-        float gainB = exposureGrainGain(ev.b, d.b, isRev, f2.z);
+        float gainR = 0.0, gainG = 0.0, gainB = 0.0;
+        if (isMono) {
+            float gMono = exposureGrainGain(evLuma, d.g, isRev, f2.z);
+            if (hasExtGrainCurves != 0u) {
+                gMono *= (1.0 + (sampleGrainCurve16(16, d.g) - 1.0) * 0.65);
+            }
+            gainR = gainG = gainB = gMono;
+        } else {
+            gainR = exposureGrainGain(ev.r, d.r, isRev, f2.z);
+            gainG = exposureGrainGain(ev.g, d.g, isRev, f2.z);
+            gainB = exposureGrainGain(ev.b, d.b, isRev, f2.z);
+            if (hasExtGrainCurves != 0u) {
+                gainR *= (1.0 + (sampleGrainCurve16(0, d.r) - 1.0) * 0.65);
+                gainG *= (1.0 + (sampleGrainCurve16(16, d.g) - 1.0) * 0.65);
+                gainB *= (1.0 + (sampleGrainCurve16(32, d.b) - 1.0) * 0.65);
+            }
+        }
 
         d = clamp(d + gr * f1.w * vec3(gainR, gainG, gainB), vec3(0.0), vec3(1.0));
     }
