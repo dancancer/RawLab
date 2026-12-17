@@ -87,9 +87,9 @@ public sealed class AgentSessionController
     {
         if (!SettingsStore.IpcTakeoverEnabled)
         {
-            throw new AgentRpcException(AgentIpcErrorCode.TakeoverRequired,
+            throw new AgentRpcException(AgentIpcErrorCode.PermissionDenied,
                 "External Agent takeover is disabled in RawLab Settings.",
-                new Dictionary<string, object?> { ["window_id"] = WindowId });
+                new Dictionary<string, object?> { ["reason"] = "permission_denied", ["window_id"] = WindowId });
         }
     }
 

@@ -525,6 +525,13 @@ public sealed class DarkroomAssistantPanel : Border
         null => "null",
         double d => d.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture),
         float f => f.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture),
+        System.Text.Json.JsonElement je when je.ValueKind == System.Text.Json.JsonValueKind.Null => "null",
+        System.Text.Json.JsonElement je when je.ValueKind == System.Text.Json.JsonValueKind.Number && je.TryGetDouble(out var jd) =>
+            jd.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture),
+        System.Text.Json.JsonElement je when je.ValueKind == System.Text.Json.JsonValueKind.Array => $"[{je.GetArrayLength()}]",
+        System.Text.Json.JsonElement je when je.ValueKind == System.Text.Json.JsonValueKind.Object &&
+            je.TryGetProperty("layers", out var layers) && layers.ValueKind == System.Text.Json.JsonValueKind.Array =>
+            $"[{layers.GetArrayLength()}]",
         System.Collections.ICollection col => $"[{col.Count}]",
         _ => value.ToString() ?? ""
     };

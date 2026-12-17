@@ -1186,7 +1186,7 @@ public partial class MainWindow
                 X3fRendering.IsEnabled = file != null && !exporting && !canvasController.Transform.Active;
                 X3fNormalOption.IsEnabled = RenderEngine.X3fAvailable;
                 X3fDescription.Text = Loc.Text(settings.X3fMode == X3fMode.Normal ? "以文件保存的显影为基准，白平衡作相对调整。" : "保留旧版的特殊色彩。");
-                AsShotButton.IsEnabled = file != null && !exporting && settings.AsShot != null && !canvasController.Transform.Active;
+                AsShotButton.IsEnabled = file != null && !exporting && settings.AsShot != null && !canvasController.Transform.Active && !IsAgentTakeoverLocked;
                 DraftActions.Visibility = canvasController.Transform.Active ? Visibility.Visible : Visibility.Collapsed;
             }
 
@@ -1484,7 +1484,8 @@ public partial class MainWindow
         CanvasErrorBanner.Visibility = showStaleBanner ? Visibility.Visible : Visibility.Collapsed;
         var isLookDegraded = file != null && !documentController.Settings.IsHDREditing && (!LookAvailable || previewController.LookDegraded);
         LookDegradedBanner.Visibility = isLookDegraded && !exporting && ShowsPhotoWorkspace ? Visibility.Visible : Visibility.Collapsed;
-        SwitchToNeutralLookButton.IsEnabled = !exporting && inspectorController.PendingAllReset == null;
+        SwitchToNeutralLookButton.IsEnabled = !exporting && inspectorController.PendingAllReset == null && !IsAgentTakeoverLocked;
+        if (QuickPresetSurface != null) QuickPresetSurface.IsEnabled = !exporting && !IsAgentTakeoverLocked;
         var showEmptyStatus = file != null && result == null && previewController.OpeningPreview == null && ShowsPhotoWorkspace;
         CanvasEmptyStatus.Visibility = showEmptyStatus ? Visibility.Visible : Visibility.Collapsed;
         if (showEmptyStatus)

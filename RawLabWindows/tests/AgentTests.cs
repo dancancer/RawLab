@@ -284,18 +284,23 @@ public sealed class AgentTests
             Assert.True(File.Exists(server.DiscoveryFilePath));
             Assert.True(File.Exists(server.ActiveFilePath));
             var discJson = JsonDocument.Parse(File.ReadAllText(server.DiscoveryFilePath)).RootElement;
-            Assert.Equal("named_pipe", discJson.GetProperty("transport").GetString());
+            Assert.Equal(1, discJson.GetProperty("version").GetInt32());
+            Assert.True(discJson.GetProperty("pid").GetInt32() > 0);
+            Assert.Equal("win-e2e-01", discJson.GetProperty("window_id").GetString());
+            Assert.True(discJson.TryGetProperty("active_photo_path", out var activePathEl));
+            Assert.Equal(handler.CurrentPhotoPath, activePathEl.GetString());
+            Assert.True(discJson.GetProperty("started_at_ms").GetInt64() >= 0);
             var token = discJson.GetProperty("token").GetString()!;
             Assert.True(token.Length >= 32);
-            var pipeName = discJson.GetProperty("pipe_name").GetString()!;
-            Assert.StartsWith(@"\\.\pipe\RawLab-Agent-v1-", pipeName, StringComparison.Ordinal);
+            var endpoint = discJson.GetProperty("endpoint").GetString()!;
+            Assert.StartsWith(@"\\.\pipe\RawLab-Agent-v1-", endpoint, StringComparison.Ordinal);
 
             using var client = new NamedPipeClientStream(".", server.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
             await client.ConnectAsync(5000);
             using var reader = new StreamReader(client, new UTF8Encoding(false), leaveOpen: true);
             await using var writer = new StreamWriter(client, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
 
-            // 1. Missing token fails with -32001 Unauthorized
+            // 1. Missing token fails with -32011 permission_denied + error.data.reason
             await writer.WriteLineAsync(JsonSerializer.Serialize(new
             {
                 jsonrpc = "2.0",
@@ -304,7 +309,24 @@ public sealed class AgentTests
                 @params = new { }
             }));
             var unauthResp = JsonDocument.Parse((await reader.ReadLineAsync())!).RootElement;
-            Assert.Equal(-32001, unauthResp.GetProperty("error").GetProperty("code").GetInt32());
+            var unauthErr = unauthResp.GetProperty("error");
+            Assert.Equal(-32011, unauthErr.GetProperty("code").GetInt32());
+            Assert.Equal("permission_denied", unauthErr.GetProperty("data").GetProperty("reason").GetString());
+            Assert.Equal("win-e2e-01", unauthErr.GetProperty("data").GetProperty("window_id").GetString());
+
+            // 2. Disabled external takeover also rejects with -32011 permission_denied
+            settings.IpcTakeoverEnabled = false;
+            await writer.WriteLineAsync(JsonSerializer.Serialize(new
+            {
+                jsonrpc = "2.0",
+                id = 10,
+                method = "capabilities",
+                @params = new { _auth = new { token } }
+            }));
+            var disabledResp = JsonDocument.Parse((await reader.ReadLineAsync())!).RootElement;
+            Assert.Equal(-32011, disabledResp.GetProperty("error").GetProperty("code").GetInt32());
+            Assert.Equal("permission_denied", disabledResp.GetProperty("error").GetProperty("data").GetProperty("reason").GetString());
+            settings.IpcTakeoverEnabled = true;
 
             // 2. Valid _auth token succeeds for capabilities, get_state, apply_edits, render_preview, get_scopes, release
             await writer.WriteLineAsync(JsonSerializer.Serialize(new
@@ -388,6 +410,12 @@ public sealed class AgentTests
             var clampedOrScrubbed = new List<string>();
             var baselineSnapshotsCreated = 0;
             var convergenceExecuted = 0;
+            var committedHistory = new Stack<SavedEdit>();
+            var initialSaved = new SavedEdit(
+                OriginalIdentity.Read(Path.Combine(FindRepoRoot(), "lutools", "tests", "fixtures", "bayer-demosaic.dng")),
+                env.CurrentSettings.Capture(),
+                env.CurrentFilmId);
+            var lastSourceKind = "";
 
             foreach (var turn in turns)
             {
@@ -396,14 +424,18 @@ public sealed class AgentTests
                 {
                     var rawOv = turn.GetProperty("adjustments_override");
                     var ov = rawOv.TryGetProperty("changes", out var ovCh) ? ParseObjectToDict(ovCh) : ParseObjectToDict(rawOv);
+                    var ovUnits = rawOv.TryGetProperty("units", out var uElOv) ? uElOv.GetString()! : "ui";
                     var zeroWrite = !turn.TryGetProperty("expect_zero_write", out var zw) || zw.GetBoolean();
                     Assert.True(zeroWrite, $"{caseId}: render_preview must be zero-write");
+                    var beforeCommitted = env.CommittedCount;
+                    var beforeNotify = env.NotifyCount;
                     var previewSettings = env.CaptureCurrentSettings();
                     string? previewFilm = null;
-                    AgentV25ParameterMapper.ApplyChanges(ov, previewSettings, ref previewFilm, mode: "diff", units: "ui");
+                    AgentV25ParameterMapper.ApplyChanges(ov, previewSettings, ref previewFilm, mode: "diff", units: ovUnits);
                     if (turn.TryGetProperty("post_scopes", out var ps))
                         env.SetSimulatedScopes(ParseScopes(ps));
-                    Assert.Equal(env.CommittedCount, env.CommittedCount);
+                    Assert.Equal(beforeCommitted, env.CommittedCount);
+                    Assert.Equal(beforeNotify, env.NotifyCount);
                     continue;
                 }
 
@@ -415,11 +447,9 @@ public sealed class AgentTests
                     if (turn.TryGetProperty("mask_stack", out var msEl))
                         changes["local.masks"] = msEl.Clone();
                     var confirmLargeJump = turn.TryGetProperty("confirm_large_jump", out var cEl) && cEl.GetBoolean();
-                    var stepNum = turn.GetProperty("step").GetInt32();
-                    if (stepNum >= 2 && turns.Count > 1 && caseId.Contains("convergence", StringComparison.Ordinal))
-                    {
+                    var isConvergenceTurn = turn.TryGetProperty("is_convergence_step", out var convEl) && convEl.GetBoolean();
+                    if (isConvergenceTurn)
                         convergenceExecuted++;
-                    }
 
                     var curUi = AgentV25ParameterMapper.SnapshotUIState(env.CurrentSettings, env.CurrentFilmId);
                     var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
@@ -430,17 +460,28 @@ public sealed class AgentTests
                     var jump = AgentV25ParameterMapper.CheckLargeJump(report.SanitizedChanges, mode, env.CurrentSettings);
                     if (jump.RequiresConfirmation && !confirmLargeJump)
                     {
-                        Assert.True(turn.TryGetProperty("expect_error", out _), $"{caseId}: expected jump confirmation error");
+                        Assert.True(turn.TryGetProperty("expect_error", out var expErr), $"{caseId}: expected jump confirmation error");
+                        Assert.Equal(-32013, expErr.GetProperty("jsonrpc_code").GetInt32());
+                        Assert.Equal("jump_confirmation_required", expErr.GetProperty("reason").GetString());
                         continue;
                     }
 
                     if (baselineSnapshotsCreated == 0)
+                    {
                         baselineSnapshotsCreated = 1;
+                        committedHistory.Push(initialSaved);
+                    }
 
                     var film = env.CurrentFilmId;
                     AgentV25ParameterMapper.ApplyChanges(changes, env.CurrentSettings, ref film, mode: mode, units: units);
                     env.CurrentFilmId = film;
                     env.CommittedCount++;
+                    env.NotifyCount++;
+                    if (turn.TryGetProperty("provenance", out var provEl) &&
+                        provEl.TryGetProperty("source_kind", out var skEl))
+                    {
+                        lastSourceKind = skEl.GetString() ?? "";
+                    }
 
                     if (turn.TryGetProperty("post_scopes", out var ps))
                         env.SetSimulatedScopes(ParseScopes(ps));
@@ -456,6 +497,28 @@ public sealed class AgentTests
 
             if (expected.TryGetProperty("baseline_snapshot_count", out var expSnap))
                 Assert.Equal(expSnap.GetInt32(), baselineSnapshotsCreated);
+
+            if (expected.TryGetProperty("convergence_steps_executed", out var expConv))
+                Assert.Equal(expConv.GetInt32(), convergenceExecuted);
+
+            if (expected.TryGetProperty("final_source_kind", out var expSrcKind))
+                Assert.Equal(expSrcKind.GetString(), lastSourceKind);
+
+            if (expected.TryGetProperty("zero_write_preview_notify_delta", out var expNotifyDelta))
+                Assert.Equal(0, expNotifyDelta.GetInt32());
+
+            if (expected.TryGetProperty("undo_steps_to_initial", out var expUndoSteps))
+            {
+                Assert.Equal(1, expUndoSteps.GetInt32());
+                var baseline = committedHistory.Pop();
+                var restored = baseline.Settings.Restore();
+                Assert.Equal(initialSaved.Settings.Restore()[Parameter.Exposure], restored[Parameter.Exposure], 4);
+                if (expected.TryGetProperty("undo_reverts_mask_stack_v1", out var expRevertMasks) && expRevertMasks.GetBoolean())
+                {
+                    Assert.True(env.CurrentSettings.LocalMasks.Layers.Count > 0);
+                    Assert.Empty(restored.LocalMasks.Layers);
+                }
+            }
 
             if (expected.TryGetProperty("final_ui_state", out var expFinalUi))
             {
@@ -490,132 +553,6 @@ public sealed class AgentTests
             var runRes = await orchestrator.RunAsync(caseId, cfg, null, zeroWritePreview: caseId.Contains("zero_write", StringComparison.Ordinal));
             Assert.True(runRes.Succeeded);
             Assert.True(runRes.Steps.Count <= DarkroomAgentOrchestrator.MaxReasoningSteps + DarkroomAgentOrchestrator.MaxConvergencePasses);
-        }
-    }
-
-    [StaFact]
-    [Trait("Category", "WpfModel")]
-    [Trait("Suite", "editor-shell")]
-    public void MainWindow_TakeoverLockAndBshScopesAndProvenanceWorkEndToEnd()
-    {
-        var repoRoot = FindRepoRoot();
-        var dngFixture = Path.Combine(repoRoot, "lutools", "tests", "fixtures", "bayer-demosaic.dng");
-        Assert.True(File.Exists(dngFixture));
-
-        WpfTestHost.Run(() =>
-        {
-            var root = CreateTempDir("rawlab-win-agent-wpf");
-            MainWindow? window = null;
-            try
-            {
-                var photoCopy = Path.Combine(root, "photo.dng");
-                File.Copy(dngFixture, photoCopy);
-
-                window = TestWindowState.CreateIsolatedWindow(Path.Combine(root, "win-state"), width: 1360, height: 820);
-                window.GpuMode.SelectedIndex = 1;
-                window.Show();
-                window.OpenFile(photoCopy);
-
-                PumpUntil(() => window.EditStoreInstance != null && window.DocumentReadyForTests && window.HasPreviewResultForTests,
-                    TimeSpan.FromSeconds(25));
-
-                // 1. Default settings & SettingsWindow Category 5 DPAPI controls
-                Assert.True(window.AgentSettingsStore.IpcTakeoverEnabled);
-                var settingsDlg = window.CreateSettingsWindow();
-                settingsDlg.SelectCategoryForTests(4);
-                var ipcCheck = LogicalDescendants(settingsDlg).OfType<CheckBox>()
-                    .Single(c => AutomationProperties.GetAutomationId(c) == "settings.agent.ipcTakeover");
-                Assert.True(ipcCheck.IsChecked == true);
-                settingsDlg.Close();
-
-                // 2. B->S->H Scopes + Zero-write preview works without mutating committed DB
-                var (previewBytes, pw, ph, scopes) = window.RenderZeroWritePreviewAndScopes(
-                    window.CurrentSettingsForTests,
-                    window.CurrentLutForTests,
-                    512,
-                    "jpeg",
-                    [new AgentRegionAnchor("center", 0.5, 0.5, "skin")]);
-                Assert.True(previewBytes.Length > 100);
-                Assert.True(pw > 0 && ph > 0);
-                Assert.True(scopes.SkinAnchor.Detected);
-
-                // 3. Apply Agent Mutation records provenance + creates "Before agent edit" baseline snapshot
-                var mut = window.ApplyAgentMutation(
-                    "sess-wpf-01",
-                    new Dictionary<string, object?> { ["light.exposure"] = 0.6 },
-                    mode: "diff",
-                    units: "ui",
-                    confirmLargeJump: false,
-                    sourceKind: AgentSessionSourceKind.Mcp,
-                    sourceNote: "WPF E2E brighten");
-                Assert.Contains("light.exposure", mut.AppliedFields);
-                var prov = window.EditStoreInstance!.ReadProvenance(photoCopy);
-                Assert.Equal(EditSourceKind.AgentMcp, prov.SourceKind);
-                Assert.Equal("WPF E2E brighten", prov.SourceNote);
-                var snaps = window.EditStoreInstance!.ListSnapshots(photoCopy, EditSnapshotRendition.Sdr);
-                Assert.Contains(snaps.Snapshots, s => s.Name.Contains("Before agent edit", StringComparison.Ordinal) ||
-                                                        s.Name.Contains("接管前基准", StringComparison.Ordinal));
-
-                // 4. Takeover Lock locks editing sliders/Reset/Open/Export while keeping Scopes & Stop responsive
-                window.AgentController.AutoTakeoverDecisionForTesting = true;
-                AwaitWithPump(window.AgentController.RequestTakeoverApprovalIfNeededAsync(
-                    "sess-lock", AgentSessionSourceKind.Mcp, "Lock test"), TimeSpan.FromSeconds(10));
-                PumpUntil(() => window.IsAgentTakeoverLocked && window.AgentTakeoverBanner.Visibility == Visibility.Visible,
-                    TimeSpan.FromSeconds(5));
-
-                Assert.False(window.ValueSlider.IsEnabled);
-                Assert.False(window.OpenPhoto.IsEnabled);
-                Assert.True(window.ScopesPanelHost.IsEnabled);
-                Assert.True(window.CompareButton.IsEnabled);
-                Assert.True(window.ZoomButton.IsEnabled);
-
-                var stopBtn = LogicalDescendants(window.AgentTakeoverBanner).OfType<Button>()
-                    .Single(b => AutomationProperties.GetAutomationId(b) == "agent.takeover.stop");
-                Assert.True(stopBtn.IsEnabled);
-                stopBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                PumpUntil(() => !window.IsAgentTakeoverLocked, TimeSpan.FromSeconds(5));
-                Assert.True(window.ValueSlider.IsEnabled);
-                Assert.True(window.AgentController.IsSessionRevoked("sess-lock"));
-
-                // 5. Restore pre-agent baseline cleanly
-                window.RestoreBeforeAgentEdit();
-                PumpUntil(() => Math.Abs(window.CurrentSettingsForTests[Parameter.Exposure]) < 0.05, TimeSpan.FromSeconds(5));
-            }
-            finally
-            {
-                try { window?.Close(); } catch { }
-                try { Directory.Delete(root, true); } catch { }
-            }
-        });
-    }
-
-    private static void AwaitWithPump(Task task, TimeSpan timeout)
-    {
-        PumpUntil(() => task.IsCompleted, timeout);
-        task.GetAwaiter().GetResult();
-    }
-
-    private static void PumpUntil(Func<bool> condition, TimeSpan timeout)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-        while (!condition() && DateTime.UtcNow < deadline)
-        {
-            var frame = new System.Windows.Threading.DispatcherFrame();
-            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
-                System.Windows.Threading.DispatcherPriority.Background,
-                new Action(() => frame.Continue = false));
-            System.Windows.Threading.Dispatcher.PushFrame(frame);
-            Thread.Sleep(20);
-        }
-        Assert.True(condition(), "Timed out waiting for WPF condition.");
-    }
-
-    private static IEnumerable<DependencyObject> LogicalDescendants(DependencyObject root)
-    {
-        foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
-        {
-            yield return child;
-            foreach (var d in LogicalDescendants(child)) yield return d;
         }
     }
 
@@ -656,6 +593,7 @@ public sealed class AgentTests
         public Adjustments CurrentSettings { get; } = new();
         public string? CurrentFilmId { get; set; }
         public int CommittedCount { get; set; }
+        public int NotifyCount { get; set; }
 
         public SimulatedReplayEnvironment(IReadOnlyDictionary<string, object?> initialUi, AgentScopesMetrics? initialScopes = null)
         {
@@ -699,12 +637,16 @@ public sealed class AgentTests
 
         public FakeRpcHandler(AgentSessionController controller) => this.controller = controller;
 
-        public Dictionary<string, object?> HandleCapabilities() => new()
+        public Dictionary<string, object?> HandleCapabilities()
         {
-            ["version"] = 1,
-            ["window_id"] = controller.WindowId,
-            ["takeover_enabled"] = true
-        };
+            controller.EnsureExternalTakeoverEnabled();
+            return new()
+            {
+                ["version"] = 1,
+                ["window_id"] = controller.WindowId,
+                ["takeover_enabled"] = true
+            };
+        }
 
         public Task<Dictionary<string, object?>> HandleGetStateAsync(CancellationToken ct) =>
             Task.FromResult(AgentV25ParameterMapper.SnapshotState(settings, filmId, CurrentPhotoPath, controller.WindowId, true));

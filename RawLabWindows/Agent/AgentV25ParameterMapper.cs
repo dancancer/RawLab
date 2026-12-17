@@ -13,6 +13,9 @@ public sealed record AgentClampSanitizeReport(
 
 public static partial class AgentV25ParameterMapper
 {
+    public const double MaxLargeJumpExposureEv = 2.0;
+    public const double MaxLargeJumpShadowsUi = 55.0;
+
     private static readonly Dictionary<string, string> FriendlyAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["exposure"] = "light.exposure",
@@ -63,17 +66,41 @@ public static partial class AgentV25ParameterMapper
         string? filmId,
         string? activePhotoPath,
         string windowId,
-        bool isRaw)
+        bool isRaw,
+        int processingVersion = 3,
+        EditProvenance? provenance = null,
+        string? activeSessionId = null,
+        string? baselineSnapshotId = null,
+        bool takeoverLocked = false)
     {
         var uiState = SnapshotUIState(settings, filmId, isRaw);
         var modelState = SnapshotModelParameters(settings, filmId);
+        var rendition = settings.IsHDREditing ? "hdr" : "sdr";
+        Dictionary<string, object?>? provObj = provenance == null
+            ? null
+            : new Dictionary<string, object?>
+            {
+                ["source_kind"] = provenance.SourceKind.ToProtocolString(),
+                ["source_note"] = provenance.SourceNote,
+                ["source_timestamp_ms"] = provenance.SourceTimestampMs
+            };
         return new Dictionary<string, object?>
         {
             ["version"] = 1,
+            ["ipc_protocol_version"] = 1,
+            ["schema_version"] = 25,
+            ["processing_version"] = processingVersion,
+            ["state_protocol"] = "v25",
+            ["units"] = "ui",
             ["window_id"] = windowId,
             ["photo_path"] = activePhotoPath,
-            ["rendition"] = settings.IsHDREditing ? "hdr" : "sdr",
+            ["rendition"] = rendition,
+            ["mode"] = rendition,
             ["is_raw"] = isRaw,
+            ["takeover_locked"] = takeoverLocked,
+            ["active_session_id"] = activeSessionId,
+            ["baseline_snapshot_id"] = baselineSnapshotId,
+            ["provenance"] = provObj,
             ["state_ui"] = uiState,
             ["parameters"] = modelState
         };
@@ -506,8 +533,11 @@ public static partial class AgentV25ParameterMapper
                         adjEl.TryGetProperty(k, out var elVal) && elVal.TryGetDouble(out var dv) && double.IsFinite(dv)
                             ? Math.Clamp(dv, min, max)
                             : 0.0;
+                    var expAdj = ReadAdj("exposure_ev", -4, 4);
+                    if (expAdj == 0) expAdj = ReadAdj("exposure", -4, 4);
+                    if (expAdj == 0) expAdj = ReadAdj("light.exposure", -4, 4);
                     var adjs = new LocalMaskAdjustments(
-                        ExposureEv: ReadAdj("exposure_ev", -4, 4) != 0 ? ReadAdj("exposure_ev", -4, 4) : ReadAdj("exposure", -4, 4),
+                        ExposureEv: expAdj,
                         Contrast: ReadAdj("contrast", -100, 100) / 100.0,
                         Highlights: -ReadAdj("highlights", -100, 100) / 100.0,
                         Shadows: ReadAdj("shadows", -100, 100) / 100.0,
@@ -534,33 +564,10 @@ public static partial class AgentV25ParameterMapper
         return false;
     }
 
-    private static List<Dictionary<string, object?>> SerializeLocalMasksForState(LocalMaskStackSettings stack)
+    private static object? SerializeLocalMasksForState(LocalMaskStackSettings stack)
     {
-        var result = new List<Dictionary<string, object?>>(stack.Layers.Count);
-        foreach (var layer in stack.Layers)
-        {
-            result.Add(new Dictionary<string, object?>
-            {
-                ["id"] = layer.Id,
-                ["name"] = layer.Name,
-                ["enabled"] = layer.Enabled,
-                ["inverted"] = layer.Inverted,
-                ["amount"] = layer.Amount,
-                ["components"] = layer.Components.Select(c => new Dictionary<string, object?>
-                {
-                    ["kind"] = LocalMaskValidation.WireKind(c.Kind),
-                    ["op"] = LocalMaskValidation.WireOp(c.Op)
-                }).ToList(),
-                ["adjustments"] = new Dictionary<string, object?>
-                {
-                    ["exposure_ev"] = layer.Adjustments.ExposureEv,
-                    ["contrast"] = layer.Adjustments.Contrast * 100.0,
-                    ["highlights"] = -layer.Adjustments.Highlights * 100.0,
-                    ["shadows"] = layer.Adjustments.Shadows * 100.0,
-                    ["saturation"] = layer.Adjustments.Saturation * 100.0
-                }
-            });
-        }
-        return result;
+        if (stack.Layers.Count == 0)
+            return null;
+        return JsonSerializer.SerializeToElement(stack);
     }
 }

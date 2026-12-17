@@ -10,14 +10,33 @@ public enum AgentIpcErrorCode
     MethodNotFound = -32601,
     InvalidParams = -32602,
     InternalError = -32603,
-    Unauthorized = -32001,
+    WindowNotFound = -32004,
     PhotoNotOpen = -32004,
     UserRevoked = -32010,
-    UnsupportedField = -32011,
-    ValueOutOfRange = -32012,
-    TakeoverRequired = -32013,
-    JumpConfirmationRequired = -32014,
+    PermissionDenied = -32011,
+    Unsupported = -32012,
+    JumpConfirmationRequired = -32013,
+    UserDeclinedJump = -32014,
     Busy = -32015
+}
+
+public static class AgentIpcErrorCodeExtensions
+{
+    public static string ToReason(this AgentIpcErrorCode code) => code switch
+    {
+        AgentIpcErrorCode.InvalidRequest => "invalid_request",
+        AgentIpcErrorCode.MethodNotFound => "method_not_found",
+        AgentIpcErrorCode.InvalidParams => "invalid_params",
+        AgentIpcErrorCode.InternalError => "internal_error",
+        AgentIpcErrorCode.WindowNotFound => "window_not_found",
+        AgentIpcErrorCode.UserRevoked => "user_revoked",
+        AgentIpcErrorCode.PermissionDenied => "permission_denied",
+        AgentIpcErrorCode.Unsupported => "unsupported",
+        AgentIpcErrorCode.JumpConfirmationRequired => "jump_confirmation_required",
+        AgentIpcErrorCode.UserDeclinedJump => "user_declined_jump",
+        AgentIpcErrorCode.Busy => "busy",
+        _ => "internal_error"
+    };
 }
 
 public sealed class AgentRpcException : Exception
@@ -81,27 +100,26 @@ public sealed record AgentDiscoveryRecord
     [JsonPropertyName("pid")]
     public int Pid { get; init; }
 
-    [JsonPropertyName("process_start_ms")]
-    public long ProcessStartMs { get; init; }
-
-    [JsonPropertyName("window_id")]
-    public string WindowId { get; init; } = "";
-
-    [JsonPropertyName("photo_path")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? PhotoPath { get; init; }
-
-    [JsonPropertyName("transport")]
-    public string Transport { get; init; } = "named_pipe";
-
-    [JsonPropertyName("pipe_name")]
-    public string PipeName { get; init; } = "";
+    [JsonPropertyName("endpoint")]
+    public string Endpoint { get; init; } = "";
 
     [JsonPropertyName("token")]
     public string Token { get; init; } = "";
 
-    [JsonPropertyName("updated_at_ms")]
-    public long UpdatedAtMs { get; init; }
+    [JsonPropertyName("window_id")]
+    public string WindowId { get; init; } = "";
+
+    [JsonPropertyName("active_photo_path")]
+    public string? ActivePhotoPath { get; init; }
+
+    [JsonPropertyName("started_at_ms")]
+    public long StartedAtMs { get; init; }
+
+    [JsonPropertyName("process_start_ms")]
+    public long ProcessStartMs { get; init; }
+
+    [JsonPropertyName("transport")]
+    public string Transport { get; init; } = "named_pipe";
 
     [JsonPropertyName("capabilities")]
     public IReadOnlyList<string> Capabilities { get; init; } =
@@ -151,13 +169,17 @@ public sealed record AgentSkinAnchorMetrics(
     double SaturationPct,
     double LightnessPct,
     bool InTargetWindow,
-    string Label = "skin")
+    string Label = "skin",
+    double? HueDeg = null,
+    double Luma = 0)
 {
     public Dictionary<string, object?> ToDictionary() => new()
     {
         ["detected"] = Detected,
-        ["saturation_pct"] = Math.Round(SaturationPct, 2),
-        ["lightness_pct"] = Math.Round(LightnessPct, 2),
+        ["luma"] = Math.Round(Luma, 3),
+        ["hue_deg"] = Detected && HueDeg is { } h ? Math.Round(h, 1) : null,
+        ["saturation_pct"] = Detected ? Math.Round(SaturationPct, 2) : null,
+        ["lightness_pct"] = Detected ? Math.Round(LightnessPct, 2) : null,
         ["in_target_window"] = InTargetWindow,
         ["label"] = Label
     };
@@ -218,17 +240,17 @@ public sealed record AgentScopesMetrics(
     {
         ["width"] = Width,
         ["height"] = Height,
-        ["mean_luma_0_1"] = Math.Round(MeanLuma01, 4),
+        ["luma_mean"] = Math.Round(MeanLuma01, 4),
         ["luma_p05"] = Math.Round(LumaP05, 4),
         ["luma_p50"] = Math.Round(LumaP50, 4),
         ["luma_p95"] = Math.Round(LumaP95, 4),
-        ["dynamic_spread_p95_minus_p05"] = Math.Round(DynamicSpread, 4),
-        ["shadow_crush_pct"] = Math.Round(ShadowCrushPct, 3),
+        ["dynamic_spread"] = Math.Round(DynamicSpread, 4),
+        ["shadow_clip_pct"] = Math.Round(ShadowCrushPct, 3),
         ["highlight_clip_pct"] = Math.Round(HighlightClipPct, 3),
         ["channel_clip_high_any_pct"] = Math.Round(ChannelClipHighAnyPct, 3),
         ["oversat_pct"] = Math.Round(OversatPct, 3),
-        ["mean_s_pct"] = Math.Round(MeanSatPct, 2),
-        ["p95_s_pct"] = Math.Round(P95SatPct, 2),
+        ["mean_sat_pct"] = Math.Round(MeanSatPct, 2),
+        ["p95_sat_pct"] = Math.Round(P95SatPct, 2),
         ["r_over_g"] = Math.Round(ROverG, 4),
         ["b_over_g"] = Math.Round(BOverG, 4),
         ["cast_hint"] = CastHint,
@@ -361,7 +383,9 @@ public static class AgentBshAnalyzer
                                 SaturationPct: sample.Hsb[1],
                                 LightnessPct: sample.Hsb[2],
                                 InTargetWindow: effectiveWindow.Contains(sample.Hsb[1], sample.Hsb[2]),
-                                Label: anchor.Id);
+                                Label: anchor.Id,
+                                HueDeg: sample.Hsb[0],
+                                Luma: luma);
                         }
                     }
                 }
@@ -377,11 +401,13 @@ public static class AgentBshAnalyzer
                         SaturationPct: orange.MeanSatPct,
                         LightnessPct: orange.MeanBrightnessPct,
                         InTargetWindow: effectiveWindow.Contains(orange.MeanSatPct, orange.MeanBrightnessPct),
-                        Label: "orange_hsl");
+                        Label: "orange_hsl",
+                        HueDeg: orange.MeanHueDeg,
+                        Luma: orange.MeanBrightnessPct / 100.0);
                 }
                 else
                 {
-                    explicitSkin = new AgentSkinAnchorMetrics(false, 0, 0, true, "none");
+                    explicitSkin = new AgentSkinAnchorMetrics(false, 0, 0, true, "none", null, 0);
                 }
             }
 

@@ -171,8 +171,8 @@ internal static class AboutChecks
     private static void CheckSettings(SettingsWindow settings, string language, Action<bool, string> check)
     {
         check(settings.Title == Loc.Text("设置") &&
-              Math.Abs(settings.Width - 680) < 0.5 &&
-              Math.Abs(settings.Height - 520) < 0.5,
+              Math.Abs(settings.Width - 720) < 0.5 &&
+              Math.Abs(settings.Height - 640) < 0.5,
             $"SettingsWindow title and categorized size follow the {language} catalog");
 
         var languageBox = Descendants(settings).OfType<ComboBox>()

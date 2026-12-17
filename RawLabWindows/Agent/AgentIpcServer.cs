@@ -208,7 +208,7 @@ public sealed class AgentIpcServer : IDisposable
             doc = JsonDocument.Parse(line);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
-                return SerializeError(null, (int)AgentIpcErrorCode.InvalidRequest, "JSON-RPC request must be an object.");
+                return SerializeError(null, AgentIpcErrorCode.InvalidRequest, "JSON-RPC request must be an object.");
 
             if (root.TryGetProperty("id", out var idEl))
                 requestId = ExtractJsonId(idEl);
@@ -216,7 +216,7 @@ public sealed class AgentIpcServer : IDisposable
             if (!root.TryGetProperty("jsonrpc", out var vEl) || vEl.GetString() != "2.0" ||
                 !root.TryGetProperty("method", out var mEl) || mEl.ValueKind != JsonValueKind.String)
             {
-                return SerializeError(requestId, (int)AgentIpcErrorCode.InvalidRequest, "Invalid JSON-RPC 2.0 envelope.");
+                return SerializeError(requestId, AgentIpcErrorCode.InvalidRequest, "Invalid JSON-RPC 2.0 envelope.");
             }
 
             var method = mEl.GetString()!;
@@ -229,7 +229,7 @@ public sealed class AgentIpcServer : IDisposable
                     : null;
                 if (!ConstantTimeVerifyToken(tokenStr))
                 {
-                    return SerializeError(requestId, (int)AgentIpcErrorCode.Unauthorized, "Invalid authentication token.");
+                    return SerializeError(requestId, AgentIpcErrorCode.PermissionDenied, "Invalid authentication token.");
                 }
                 setAuthenticated(true);
                 return SerializeResult(requestId, new { authenticated = true, window_id = windowId });
@@ -238,11 +238,11 @@ public sealed class AgentIpcServer : IDisposable
             var perCallToken = ExtractPerCallToken(hasParams ? rawParams : default, hasParams);
             if (!authenticatedForConnection && !ConstantTimeVerifyToken(perCallToken))
             {
-                return SerializeError(requestId, (int)AgentIpcErrorCode.Unauthorized, "Missing or invalid authentication token.");
+                return SerializeError(requestId, AgentIpcErrorCode.PermissionDenied, "Missing or invalid authentication token.");
             }
             if (perCallToken != null && !ConstantTimeVerifyToken(perCallToken))
             {
-                return SerializeError(requestId, (int)AgentIpcErrorCode.Unauthorized, "Invalid authentication token.");
+                return SerializeError(requestId, AgentIpcErrorCode.PermissionDenied, "Invalid authentication token.");
             }
 
             var effectiveParams = StripAuthFromParams(hasParams ? rawParams : default, hasParams);
@@ -265,19 +265,19 @@ public sealed class AgentIpcServer : IDisposable
         }
         catch (AgentRpcException rpcError)
         {
-            return SerializeError(requestId, rpcError.RpcCode, rpcError.Message, rpcError.ErrorData);
+            return SerializeError(requestId, rpcError.Code, rpcError.Message, rpcError.ErrorData);
         }
         catch (JsonException jsonError)
         {
-            return SerializeError(requestId, (int)AgentIpcErrorCode.InvalidRequest, $"Invalid JSON payload: {jsonError.Message}");
+            return SerializeError(requestId, AgentIpcErrorCode.InvalidRequest, $"Invalid JSON payload: {jsonError.Message}");
         }
         catch (OperationCanceledException)
         {
-            return SerializeError(requestId, (int)AgentIpcErrorCode.UserRevoked, "Operation cancelled or stopped by user.");
+            return SerializeError(requestId, AgentIpcErrorCode.UserRevoked, "Operation cancelled or stopped by user.");
         }
         catch (Exception error)
         {
-            return SerializeError(requestId, (int)AgentIpcErrorCode.InternalError, AgentSecretRedactor.Redact(error.Message));
+            return SerializeError(requestId, AgentIpcErrorCode.InternalError, AgentSecretRedactor.Redact(error.Message));
         }
         finally
         {
@@ -398,13 +398,13 @@ public sealed class AgentIpcServer : IDisposable
         {
             Version = 1,
             Pid = pid,
-            ProcessStartMs = processStartMs,
-            WindowId = windowId,
-            PhotoPath = photoPath,
-            Transport = "named_pipe",
-            PipeName = fullPipePath,
+            Endpoint = fullPipePath,
             Token = authToken,
-            UpdatedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+            WindowId = windowId,
+            ActivePhotoPath = photoPath,
+            StartedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            ProcessStartMs = processStartMs,
+            Transport = "named_pipe"
         };
         WriteSecureJsonFile(discoveryFilePath, record);
         if (claimActiveWindowFile)
@@ -520,14 +520,25 @@ public sealed class AgentIpcServer : IDisposable
             ["result"] = result
         });
 
-    private static string SerializeError(object? id, int code, string message, IReadOnlyDictionary<string, object?>? data = null)
+    private string SerializeError(object? id, AgentIpcErrorCode code, string message, IReadOnlyDictionary<string, object?>? data = null)
     {
+        var mergedData = new Dictionary<string, object?>(StringComparer.Ordinal);
+        if (data != null)
+        {
+            foreach (var (k, v) in data)
+                mergedData[k] = v;
+        }
+        if (!mergedData.ContainsKey("reason"))
+            mergedData["reason"] = code.ToReason();
+        if (!mergedData.ContainsKey("window_id"))
+            mergedData["window_id"] = windowId;
+
         var err = new Dictionary<string, object?>
         {
-            ["code"] = code,
-            ["message"] = message
+            ["code"] = (int)code,
+            ["message"] = message,
+            ["data"] = mergedData
         };
-        if (data != null && data.Count > 0) err["data"] = data;
         return JsonSerializer.Serialize(new Dictionary<string, object?>
         {
             ["jsonrpc"] = "2.0",
