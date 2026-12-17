@@ -2,8 +2,10 @@ package com.rawlab.android.format
 
 import android.content.SharedPreferences
 import android.graphics.BitmapFactory
+import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import androidx.exifinterface.media.ExifInterface.*
+import com.rawlab.android.diagnostics.DiagnosticRegistry
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
@@ -86,7 +88,6 @@ internal object ExportMetadata {
     fun preserve(
         input: File,
         output: File,
-        allowUnreadableSource: Boolean = false,
         exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
         includeLocation: Boolean = false,
         includeSerialNumbers: Boolean = false,
@@ -95,10 +96,7 @@ internal object ExportMetadata {
         if (PhotoFiles.isTiffOutput(output.name)) {
             return
         }
-        val source = try { ExifInterface(input) } catch (error: java.io.IOException) {
-            if (!allowUnreadableSource) throw error
-            null
-        }
+        val source = readSource(input)
         val destination = ExifInterface(output)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(output.path, bounds)
@@ -127,6 +125,23 @@ internal object ExportMetadata {
         destination.setAttribute(TAG_SOFTWARE, "RawLab")
         destination.saveAttributes()
     }
+
+    // 调用时像素已经渲染完成，源文件的拍摄信息只是附加内容：读取失败（包括 OutOfMemoryError）
+    // 一律按“没有源元数据”导出，并记进诊断日志，不能让已经成功的导出失败（#923）。
+    internal fun readSource(input: File, read: (File) -> SourceTags = { SourceExif.readTags(it, "export") }): SourceTags? =
+        try {
+            read(input)
+        } catch (error: Throwable) {
+            Log.w(TAG, "Exporting without source capture metadata: ${error.javaClass.simpleName}")
+            DiagnosticRegistry.peek()?.recordError(
+                operation = "export",
+                stage = "sourceMetadataUnavailable",
+                error = error,
+            )
+            null
+        }
+
+    private const val TAG = "ExportMetadata"
 
     internal fun aperture(value: Double): String? =
         if (value.isFinite() && value > 0) String.format(Locale.ROOT, "%.1f", value) else null

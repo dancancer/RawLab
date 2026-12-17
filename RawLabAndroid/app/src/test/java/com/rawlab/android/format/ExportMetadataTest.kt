@@ -124,6 +124,82 @@ class ExportMetadataTest {
         assertEquals("image/tiff", PhotoFiles.mimeTypeForExtension("tiff"))
     }
 
+    @Test fun failingToReadSourceMetadataIncludingOutOfMemoryMeansNoSourceMetadata() {
+        val file = java.io.File.createTempFile("rawlab-source", ".pef")
+        try {
+            for (failure in listOf(OutOfMemoryError("injected"), StackOverflowError(),
+                    java.io.IOException("injected"), IllegalArgumentException("injected"))) {
+                assertNull(failure.toString(), ExportMetadata.readSource(file) { throw failure })
+            }
+        } finally { file.delete() }
+    }
+
+    @Test fun defaultSourceReadKeepsTagsOfAFileWhoseNextIfdLiesBeyondTheHeap() {
+        val file = java.io.File.createTempFile("rawlab-source", ".pef")
+        try {
+            SparseTiff.writeWithNextIfdBeyondHeap(file)
+            val source = checkNotNull(ExportMetadata.readSource(file))
+            assertEquals("TestMake", source.getAttribute(ExifInterface.TAG_MAKE))
+            assertEquals(SparseTiff.CAPTURE_TIME, source.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))
+        } finally { file.delete() }
+    }
+
+    @Test fun oversizedSourceKeepsCaptureTagsThatPrecedeTheReadLimit() {
+        val dir = java.nio.file.Files.createTempDirectory("rawlab-bounded-meta").toFile()
+        try {
+            // 读取上限是 16 MiB。下一个 IFD（预览图链）在 64 MiB 处，
+            // ExifInterface 读完所有标签后才跳过去，拍摄标签都在文件开头。
+            val small = java.io.File(dir, "small.tif").also { SparseTiff.write(it, length = 4096, ifd0Offset = 8, nextIfdOffset = 0) }
+            val large = java.io.File(dir, "large.tif").also { SparseTiff.write(it, length = 80L shl 20, ifd0Offset = 8, nextIfdOffset = 64L shl 20) }
+            val expected = ExifInterface(small)
+            val bounded = checkNotNull(ExportMetadata.readSource(large))
+            assertEquals("TestMake", bounded.getAttribute(ExifInterface.TAG_MAKE))
+            for (tag in ExportMetadata.tagsForExport(includeLocation = true, includeSerialNumbers = true)) {
+                assertEquals(tag, expected.getAttribute(tag), bounded.getAttribute(tag))
+            }
+            assertEquals(5.6, bounded.getAttributeDouble(ExifInterface.TAG_F_NUMBER, 0.0), 1e-9)
+            assertEquals(1.0 / 250, bounded.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, 0.0), 1e-9)
+            BoundedFileInputStream(large, 16L shl 20).use { ExifInterface(it); assertTrue(it.reachedLimit) }
+            BoundedFileInputStream(small, 16L shl 20).use { ExifInterface(it); assertFalse(it.reachedLimit) }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun pointerBeyondTheLimitBeforeTheExifIfdKeepsOnlyEarlierTags() {
+        val dir = java.nio.file.Files.createTempDirectory("rawlab-bounded-meta").toFile()
+        try {
+            // K-1 像素位移 PEF 的布局：IFD0 里 SubIFD 指针（第二帧，远在上限之后）排在 Exif IFD 指针前面。
+            // 截断读取在 SubIFD 处中止，Exif 段的标签拿不到，只剩之前的 IFD0 标签；导出照常进行（#923 已知限制）。
+            val file = java.io.File(dir, "subifd.tif").also {
+                SparseTiff.write(it, length = 80L shl 20, ifd0Offset = 8, nextIfdOffset = 0, subIfdOffset = 64L shl 20)
+            }
+            val bounded = checkNotNull(ExportMetadata.readSource(file))
+            assertEquals("TestMake", bounded.getAttribute(ExifInterface.TAG_MAKE))
+            assertEquals("Test Model", bounded.getAttribute(ExifInterface.TAG_MODEL))
+            assertNull(bounded.getAttribute(ExifInterface.TAG_F_NUMBER))
+            assertNull(bounded.getAttribute(ExifInterface.TAG_EXPOSURE_TIME))
+            BoundedFileInputStream(file, 16L shl 20).use { ExifInterface(it); assertTrue(it.reachedLimit) }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun sourceWhoseMetadataLiesBeyondTheReadLimitHasNoCaptureTagsButStillReads() {
+        val dir = java.nio.file.Files.createTempDirectory("rawlab-bounded-meta").toFile()
+        try {
+            // 像 IIQ 那样第一个 IFD 在文件末尾：超出读取上限，读不到标签，但也不报错、不整文件缓存。
+            val file = java.io.File(dir, "tail.tif").also {
+                SparseTiff.write(it, length = 80L shl 20, ifd0Offset = 64L shl 20, nextIfdOffset = 0)
+            }
+            val bounded = checkNotNull(ExportMetadata.readSource(file))
+            assertNull(bounded.getAttribute(ExifInterface.TAG_MAKE))
+            assertNull(bounded.getAttribute(ExifInterface.TAG_F_NUMBER))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun preserveSkipsTiffFilesWithoutRewritingBytes() {
         val dir = java.nio.file.Files.createTempDirectory("rawlab-tiff-meta").toFile()
         try {
