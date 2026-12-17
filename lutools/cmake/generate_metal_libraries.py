@@ -179,9 +179,18 @@ def compile_libraries(
     return compiled_blobs, problems
 
 
-def write_stub_cpp(output_cpp: Path, reason: str) -> None:
+def write_generated(output_cpp: Path, text: str) -> None:
+    # 核心对象库和几个 Metal 测试目标都把这份文件列为源文件，Makefile 下会并发生成；
+    # 先写临时文件再原子替换，其他目标不会读到写了一半的源文件。
     output_cpp.parent.mkdir(parents=True, exist_ok=True)
-    output_cpp.write_text(
+    temporary = output_cpp.with_name(f"{output_cpp.name}.{os.getpid()}.tmp")
+    temporary.write_text(text)
+    os.replace(temporary, output_cpp)
+
+
+def write_stub_cpp(output_cpp: Path, reason: str) -> None:
+    write_generated(
+        output_cpp,
         f"// Auto-generated Metal embedded library stub ({reason})\n"
         '#include "gpu/metal_embedded_libraries.h"\n\n'
         "namespace sony2fuji {\n"
@@ -225,8 +234,7 @@ def write_library_cpp(output_cpp: Path, sdk: str, compiled_blobs: dict[str, byte
         "} // namespace sony2fuji",
         "",
     ])
-    output_cpp.parent.mkdir(parents=True, exist_ok=True)
-    output_cpp.write_text("\n".join(lines))
+    write_generated(output_cpp, "\n".join(lines))
 
 
 def report_required_failure(output_cpp: Path | None, reason: str, details: list[str]) -> int:
