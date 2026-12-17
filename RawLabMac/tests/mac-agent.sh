@@ -60,28 +60,58 @@ assert caps["supports_local_masks"] is True, caps
 state = client.get_state()
 assert state["window_id"] == "win-01", state
 assert state["photo_path"] == photo_path, state
+assert state["rendition"] in ("sdr", "hdr"), state
+assert isinstance(state["state_ui"], dict), state
 
-preview = client.render_preview(adjustments_override={"units": "ui", "changes": {"light.exposure": 0.45}})
+preview = client.render_preview(
+    max_edge_px=256,
+    adjustments_override={
+        "units": "ui",
+        "changes": {"light.exposure": 0.45},
+        "mask_stack": [{
+            "id": "py-ov-m1", "name": "Py Override Mask", "kind": "radial", "enabled": True,
+            "adjustments": {"light.exposure": 0.15},
+        }],
+    },
+)
 assert preview["zero_write"] is True, preview
-assert preview["width"] > 0 and preview["height"] > 0 and len(preview["image_base64"]) > 64
+assert 0 < preview["width"] <= 256 and 0 < preview["height"] <= 256 and len(preview["image_base64"]) > 64
 
 scopes = client.get_scopes()
 assert "highlight_clip_pct" in scopes and "luma_mean" in scopes, scopes
+assert "skin_anchor" in scopes and "saturation_pct" in scopes["skin_anchor"] and "lightness_pct" in scopes["skin_anchor"], scopes
 
+# Apply edits with omitted session_id (diff mode + top-level mask_stack)
+applied_no_sid = client.apply_edits(
+    mode="diff",
+    changes={"light.exposure": 0.4, "light.shadows": 10.0},
+    mask_stack=[{
+        "id": "py-m1", "name": "Py Mask", "kind": "radial", "enabled": True,
+        "adjustments": {"light.exposure": 0.2},
+    }],
+    provenance={"source_kind": "agent_mcp", "source_note": "Python E2E check without session_id"},
+)
+assert applied_no_sid["applied"] is True and applied_no_sid.get("session_id"), applied_no_sid
+auto_sid = applied_no_sid["session_id"]
+assert abs(applied_no_sid["state"]["state_ui"]["light.exposure"] - 0.4) < 1e-4, applied_no_sid
+
+# Second diff turn adds on top of 0.4 -> 0.65
 applied = client.apply_edits(
-    session_id="py-e2e-sess-1",
-    changes={"light.exposure": 0.65, "light.shadows": 18.0},
+    session_id=auto_sid,
+    mode="diff",
+    changes={"light.exposure": 0.25, "light.shadows": 8.0},
     provenance={"source_kind": "agent_mcp", "source_note": "Python E2E check"},
 )
 assert applied["applied"] is True, applied
-assert applied["state"]["parameters"]["light.exposure"] == 0.65
+assert abs(applied["state"]["parameters"]["light.exposure"] - 0.65) < 1e-4, applied
+assert abs(applied["state"]["state_ui"]["light.exposure"] - 0.65) < 1e-4, applied
 
-stopped = client.stop(session_id="py-e2e-sess-1")
+stopped = client.stop(session_id=auto_sid)
 assert stopped["released"] is True and stopped["revoked"] is True
 
 try:
     client.apply_edits(
-        session_id="py-e2e-sess-1",
+        session_id=auto_sid,
         changes={"light.exposure": 0.2},
         provenance={"source_kind": "agent_mcp", "source_note": "After stop"},
     )

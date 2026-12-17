@@ -18,7 +18,7 @@ extension EditorView {
                 .accessibilityValue(showFiles ? L10n.text("已展开") : L10n.text("已收起"))
                 .accessibilityIdentifier("workspace.library.toggle").disabled(workspaceLayout.mode == .preview)
             Button(action: model.openPanel) { Image(systemName: "folder") }
-                .help(L10n.text("打开照片")).accessibilityLabel(L10n.text("打开照片")).disabled(model.exporting)
+                .help(L10n.text("打开照片")).accessibilityLabel(L10n.text("打开照片")).disabled(model.exporting || model.isAgentTakeoverLocked)
         }
         ToolbarItem(placement: .principal) {
             HStack(spacing: 2) {
@@ -29,17 +29,18 @@ extension EditorView {
         ToolbarItemGroup {
             Menu {
                 Button(L10n.text("复制调整…")) { model.requestAdjustmentSheet(.copy) }
-                    .disabled(model.file == nil || model.missingFilm || model.missingMasterRecipe)
-                Button(L10n.text("粘贴调整…")) { model.requestAdjustmentSheet(.paste) }.disabled(model.adjustmentClipboard == nil)
+                    .disabled(model.file == nil || model.missingFilm || model.missingMasterRecipe || model.isAgentTakeoverLocked)
+                Button(L10n.text("粘贴调整…")) { model.requestAdjustmentSheet(.paste) }.disabled(model.adjustmentClipboard == nil || model.isAgentTakeoverLocked)
                 Divider()
                 Button(L10n.text("导入调整参数 JSON…")) { model.importAdjustmentTransferPanel() }
-                    .disabled(!model.canImportAdjustmentTransfer)
+                    .disabled(!model.canImportAdjustmentTransfer || model.isAgentTakeoverLocked)
                 Button(L10n.text("导出调整参数 JSON…")) { model.exportAdjustmentTransferPanel() }
                     .disabled(!model.canExportAdjustmentTransfer || model.missingFilm || model.missingMasterRecipe)
                 Divider()
                 Button(L10n.text("撤销"), action: model.undoAdjustment).disabled(!model.canUndoAdjustment)
                 Button(L10n.text("重做"), action: model.redoAdjustment).disabled(!model.canRedoAdjustment)
                 Button(L10n.text("本次会话历史…")) { model.requestAdjustmentSheet(.history) }
+                    .disabled(model.isAgentTakeoverLocked)
                 Divider()
                 Button(L10n.text("直方图")) { openHistogram() }
                     .disabled(model.result == nil || !showsPhotoWorkspace)
@@ -47,6 +48,7 @@ extension EditorView {
                     .disabled(model.result == nil || model.geometryDraft != nil || !showsPhotoWorkspace)
                 Button(L10n.text(model.batchSelection.current == nil ? "批量编辑…" : "返回选片集合"), action: openCollection)
                     .accessibilityIdentifier("collection.open")
+                    .disabled(model.isAgentTakeoverLocked)
             } label: { Image(systemName: "ellipsis.circle") }
                 .help(L10n.text("更多编辑操作")).accessibilityLabel(L10n.text("更多编辑操作"))
                 .accessibilityIdentifier("adjustment.more").disabled(model.exporting)
@@ -236,7 +238,7 @@ extension EditorView {
             }
                 .help(L10n.text("暗房助手")).accessibilityLabel(L10n.text("暗房助手"))
                 .accessibilityIdentifier("toolbar.agent.assistant")
-                .disabled(model.file == nil || model.geometryDraft != nil || !showsPhotoWorkspace)
+                .disabled(model.file == nil || model.geometryDraft != nil || !showsPhotoWorkspace || model.isExternalTakeoverActive)
             Menu {
                 // 与批量导出的格式选择同名：JPEG、16 位 PNG、DNG · 渲染型
                 ForEach(ExportFormat.available(isHDR:model.settings.isHDREditing)) { format in

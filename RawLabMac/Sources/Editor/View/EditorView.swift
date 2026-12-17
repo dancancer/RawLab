@@ -427,7 +427,7 @@ struct EditorView: View {
                 .help(L10n.text("暗房助手"))
                 .accessibilityLabel(L10n.text("暗房助手"))
                 .accessibilityIdentifier("agent.assistant.toggle")
-                .disabled(model.file == nil || model.geometryDraft != nil)
+                .disabled(model.file == nil || model.geometryDraft != nil || model.isExternalTakeoverActive)
                 resetMenu
                     .disabled(model.isAgentTakeoverLocked)
                 Button(action: toggleInspector) { Image(systemName: "sidebar.right") }
@@ -489,7 +489,7 @@ struct EditorView: View {
                         }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain)
-                        .disabled(model.exporting || model.importing)
+                        .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
                         .help(activeLookName)
                         .accessibilityIdentifier("inspector.activeLook")
                     Button { showsProcessingSettings.toggle() } label: {
@@ -497,6 +497,7 @@ struct EditorView: View {
                             .labelStyle(.iconOnly)
                     }.help(L10n.text("照片处理设置")).accessibilityLabel(L10n.text("照片处理设置"))
                         .accessibilityIdentifier("processing.settings")
+                        .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
                         .popover(isPresented: $showsProcessingSettings) { processingSettings }
                 }.controlSize(.small).padding(.horizontal, 12).padding(.vertical, 7)
             }

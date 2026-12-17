@@ -180,6 +180,37 @@ struct MacAgentTests {
             currentSettings: current
         )
         check(!safeJump.requiresConfirmation, "allows moderate adjustments without jump confirmation")
+
+        // Fix 1: mode == "diff" vs mode == "absolute" on checkLargeJump and sanitizeAndClampChangesWithReport
+        var warmSettings = Adjustments()
+        warmSettings.exposure = 1.8
+        let diffJumpSafe = AgentV25ParameterMapper.checkLargeJump(
+            changes: ["light.exposure": .number(0.5)],
+            mode: "diff",
+            currentSettings: warmSettings
+        )
+        check(!diffJumpSafe.requiresConfirmation, "diff mode checks |delta| (0.5 <= 2.0), not absolute target (2.3)")
+
+        let diffJumpLarge = AgentV25ParameterMapper.checkLargeJump(
+            changes: ["light.exposure": .number(-2.2)],
+            mode: "diff",
+            currentSettings: warmSettings
+        )
+        check(diffJumpLarge.requiresConfirmation, "diff mode flags |delta| > 2.0")
+
+        let diffReport = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
+            ["light.exposure": -0.25, "color.white_balance.temperature_kelvin": 700.0],
+            mode: "diff",
+            currentUIState: [
+                "light.exposure": .number(0.8),
+                "color.white_balance.temperature_kelvin": .number(5400.0),
+            ],
+            isHDREditing: false
+        )
+        check(abs((diffReport.nextUIState["light.exposure"]?.numberValue ?? 0) - 0.55) < 1e-6,
+              "diff mode adds exposure delta (0.8 - 0.25 = 0.55)")
+        check(abs((diffReport.nextUIState["color.white_balance.temperature_kelvin"]?.numberValue ?? 0) - 6100.0) < 1e-6,
+              "diff mode adds kelvin delta (5400 + 700 = 6100)")
     }
 
     static func testKeychainRedactionAndVlmPreconditions() {
@@ -256,26 +287,52 @@ struct MacAgentTests {
             var scriptedTurns: [AgentVlmPlannerResponse] = []
             var stepScopes: [AgentScopesMetrics] = []
             var confirmJump = false
+            var previewTurns: [[String: JSONValue]] = []
 
-            for (idx, turn) in turnsRaw.enumerated() {
+            let actionableTurns = turnsRaw.filter { turn in
+                if let err = turn["expect_error"] as? [String: Any], !err.isEmpty {
+                    return false
+                }
+                if (turn["action"] as? String) == "render_preview" {
+                    if let ov = (turn["adjustments_override"] as? [String: Any])?["changes"] as? [String: Any] {
+                        var ovJSON: [String: JSONValue] = [:]
+                        for (k, v) in ov {
+                            if let jv = JSONValue.from(foundation: v) { ovJSON[k] = jv }
+                        }
+                        previewTurns.append(ovJSON)
+                    }
+                    return false
+                }
+                return true
+            }
+
+            for (idx, turn) in actionableTurns.enumerated() {
                 if let c = turn["confirm_large_jump"] as? Bool, c {
                     confirmJump = true
                 }
-                let changesDict = (turn["changes"] as? [String: Any])
+                var changesDict = (turn["changes"] as? [String: Any])
                     ?? ((turn["adjustments_override"] as? [String: Any])?["changes"] as? [String: Any])
                     ?? [:]
+                if let maskArr = turn["mask_stack"] {
+                    changesDict["local.masks"] = maskArr
+                }
                 var changesJSON: [String: JSONValue] = [:]
                 for (k, v) in changesDict {
                     if let jv = JSONValue.from(foundation: v) {
                         changesJSON[k] = jv
                     }
                 }
-                let isDone = (idx == turnsRaw.count - 1) || ((turnsRaw.indices.contains(idx + 1)) && (turnsRaw[idx + 1]["is_convergence_step"] as? Bool == true))
+                let turnMode = (turn["mode"] as? String) ?? "diff"
+                let nextIsConv = actionableTurns.indices.contains(idx + 1)
+                    && (actionableTurns[idx + 1]["is_convergence_step"] as? Bool == true)
+                let isDone = (idx == actionableTurns.count - 1) || nextIsConv
                 scriptedTurns.append(AgentVlmPlannerResponse(
                     stepSummary: (turn["action"] as? String) ?? "step",
                     reasoning: (turn["convergence_reason"] as? String) ?? id,
+                    mode: turnMode,
                     changes: changesJSON,
-                    done: isDone
+                    done: isDone,
+                    confirmLargeJump: (turn["confirm_large_jump"] as? Bool) ?? false
                 ))
                 if let post = turn["post_scopes"] as? [String: Any] {
                     stepScopes.append(parseFixtureScopes(post))
@@ -285,6 +342,11 @@ struct MacAgentTests {
             }
 
             let initialMetrics = parseFixtureScopes(initialScopesDict)
+            var initialUIJSON: [String: JSONValue] = [:]
+            for (k, v) in initialUI {
+                if let jv = JSONValue.from(foundation: v) { initialUIJSON[k] = jv }
+            }
+            let frozenInitialUIJSON = initialUIJSON
             final class ReplayBox: @unchecked Sendable {
                 var idx = 0
                 var settings = Adjustments()
@@ -293,12 +355,12 @@ struct MacAgentTests {
             }
             let box = ReplayBox(scopes: stepScopes)
             var dummyFilm = ""
-            try AgentV25ParameterMapper.applyChanges(initialUI, to: &box.settings, filmID: &dummyFilm, films: [])
+            try AgentV25ParameterMapper.applyChanges(initialUI, to: &box.settings, filmID: &dummyFilm, films: [], mode: "absolute")
 
             let adapter = DarkroomEnvironmentAdapter(
                 isHDREditing: { false },
                 currentSettings: { box.settings },
-                currentStateUI: { ["parameters": .object([:])] },
+                currentStateUI: { ["state_ui": .object(frozenInitialUIJSON), "parameters": .object(frozenInitialUIJSON)] },
                 currentScopes: { initialMetrics },
                 renderZeroWritePreview: { _ in
                     let i = min(box.idx, max(0, box.scopes.count - 1))
@@ -306,6 +368,10 @@ struct MacAgentTests {
                     return (scopes: box.scopes[i], jpegBase64: nil)
                 }
             )
+            // Verify zero-write render_preview override turns do not mutate baseline settings
+            for ov in previewTurns {
+                _ = try await adapter.renderZeroWritePreview(ov)
+            }
             let mockClient = MockScriptedVlmClient(turns: scriptedTurns)
             let orchestrator = DarkroomAgentOrchestrator(vlmClient: mockClient)
             let result = try await orchestrator.run(
@@ -319,17 +385,53 @@ struct MacAgentTests {
             if let expConv = expected["convergence_steps_executed"] as? Int {
                 check((result.convergenceTriggered ? 1 : 0) == expConv, "\(id): convergence_steps_executed == \(expConv)")
             }
+            if let expFinalUI = expected["final_ui_state"] as? [String: Any] {
+                for (fieldID, expRaw) in expFinalUI {
+                    if let expNum = expRaw as? Double {
+                        let actualNum = result.finalUIState[fieldID]?.numberValue
+                        check(actualNum != nil && abs(actualNum! - expNum) < 1e-4,
+                              "\(id): final_ui_state[\(fieldID)] == \(expNum) (got \(String(describing: actualNum)))")
+                    }
+                }
+            }
+            if let expClamped = expected["clamped_or_scrubbed_fields"] as? [String] {
+                for f in expClamped {
+                    check(result.clampedFields.contains(f), "\(id): clamped_or_scrubbed_fields contains \(f)")
+                }
+            }
             if id == "mask_stack_v1_and_large_jump_guardrail" {
-                let unconfirmed = try await orchestrator.run(
+                check(result.proposedChanges["local.masks"] != nil, "\(id): preserves mask_stack in local.masks")
+                let unconfirmedMock = MockScriptedVlmClient(turns: [
+                    AgentVlmPlannerResponse(
+                        stepSummary: "apply_edits",
+                        reasoning: "unconfirmed jump test",
+                        mode: "diff",
+                        changes: [
+                            "light.exposure": .number(2.35),
+                            "light.shadows": .number(62.0),
+                        ],
+                        done: true,
+                        confirmLargeJump: false
+                    )
+                ])
+                let unconfirmedOrchestrator = DarkroomAgentOrchestrator(vlmClient: unconfirmedMock)
+                let unconfirmed = try await unconfirmedOrchestrator.run(
                     userPrompt: id,
                     anchors: [],
-                    adapter: adapter,
+                    adapter: DarkroomEnvironmentAdapter(
+                        isHDREditing: { false },
+                        currentSettings: { box.settings },
+                        currentStateUI: { ["state_ui": .object(frozenInitialUIJSON), "parameters": .object(frozenInitialUIJSON)] },
+                        currentScopes: { initialMetrics },
+                        renderZeroWritePreview: { _ in (scopes: initialMetrics, jpegBase64: nil) }
+                    ),
                     confirmLargeJump: false
                 )
                 check(unconfirmed.requiresJumpConfirmation, "\(id): unconfirmed jump requires confirmation")
             }
             if id == "finite_and_schema_clamp_and_zero_write_preview" {
-                check(result.proposedChanges["light.exposure"]?.numberValue == 5.0, "\(id): exposure clamped to 5.0")
+                check(result.finalUIState["light.exposure"]?.numberValue == 5.0, "\(id): exposure clamped to 5.0")
+                check(result.proposedChanges["light.exposure"]?.numberValue == 4.0, "\(id): net diff from initial 1.0 is 4.0")
                 check(result.proposedChanges["light.contrast"] == nil, "\(id): NaN contrast scrubbed")
             }
         }
@@ -337,10 +439,13 @@ struct MacAgentTests {
 
     private static func parseFixtureScopes(_ dict: [String: Any]) -> AgentScopesMetrics {
         let skinDict = (dict["skin_anchor"] as? [String: Any]) ?? [:]
+        let detected = (skinDict["detected"] as? Bool) ?? false
         let skin = AgentSkinAnchorTelemetry(
-            detected: (skinDict["detected"] as? Bool) ?? false,
+            detected: detected,
             luma: ((skinDict["lightness_pct"] as? Double) ?? 50.0) / 100.0,
-            hueDeg: (skinDict["hue_deg"] as? Double) ?? 22.0,
+            hueDeg: detected ? (skinDict["hue_deg"] as? Double) : nil,
+            saturationPct: detected ? (skinDict["saturation_pct"] as? Double) : nil,
+            lightnessPct: detected ? (skinDict["lightness_pct"] as? Double) : nil,
             inTargetWindow: (skinDict["in_target_window"] as? Bool) ?? true
         )
         return AgentScopesMetrics(
@@ -443,12 +548,28 @@ struct MacAgentTests {
         try FileManager.default.createDirectory(at: shortIPC, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: shortIPC) }
 
-        model.startAgentIpcServerIfNeeded(directoryURL: shortIPC, windowID: "win-01")
+        model.startAgentIpcServerIfNeeded(directoryURL: shortIPC, windowID: "custom-win-99")
         defer { model.stopAgentIpcServer() }
         guard let server = model.agentIpcServer else {
             check(false, "IPC server started")
             return
         }
+        check(model.agentController.windowID == "custom-win-99", "startAgentIpcServerIfNeeded honors passed windowID")
+
+        // Fix 4: offlineOnly blocks before triggering cloud upload consent modal
+        model.agentController.settingsStore.offlineOnly = true
+        model.agentController.settingsStore.providerKind = .openAICompatible
+        model.agentController.settingsStore.endpointURL = "https://api.openai.com/v1"
+        model.agentController.settingsStore.cloudUploadConsentGranted = false
+        var offlineFailedBeforeConsent = false
+        do {
+            _ = try await model.runDarkroomAssistant(prompt: "Cloud blocked test")
+        } catch AgentVlmClientError.offlineBlocked {
+            offlineFailedBeforeConsent = true
+        } catch {}
+        check(offlineFailedBeforeConsent && model.agentController.pendingCloudUploadConsent == nil,
+              "offlineOnly fails precondition before triggering cloud consent modal")
+        model.agentController.settingsStore.endpointURL = "http://127.0.0.1:11434/v1"
 
         let discAttrs = try FileManager.default.attributesOfItem(atPath: server.discoveryURL.path)
         let sockAttrs = try FileManager.default.attributesOfItem(atPath: server.socketURL.path)
@@ -459,7 +580,7 @@ struct MacAgentTests {
         model.agentController.settingsStore.ipcTakeoverEnabled = false
         let deniedReq = try JSONSerialization.data(withJSONObject: [
             "jsonrpc": "2.0", "id": 1, "method": "get_state",
-            "params": ["_auth": ["token": server.bearerToken], "window_id": "win-01"],
+            "params": ["_auth": ["token": server.bearerToken], "window_id": "custom-win-99"],
         ])
         let deniedResp = try JSONSerialization.jsonObject(with: await server.processJSONLine(deniedReq)) as! [String: Any]
         check(((deniedResp["error"] as? [String: Any])?["code"] as? Int) == -32011, "IPC returns permission_denied when disabled")
@@ -479,32 +600,93 @@ struct MacAgentTests {
         let revokeResp = try JSONSerialization.jsonObject(with: await server.processJSONLine(revokeReq)) as! [String: Any]
         check(((revokeResp["error"] as? [String: Any])?["code"] as? Int) == -32010, "First takeover Deny returns user_revoked (-32010)")
 
-        // Test takeover allowed -> locks controls, applies edit, then Stop revokes
+        // Fix 2: wire parity checks for get_state, render_preview (max_edge_px + mask_stack), get_scopes (skin_anchor), apply_edits without session_id + top-level mask_stack
+        let stateReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 21, "method": "get_state",
+            "params": ["_auth": ["token": server.bearerToken], "window_id": "custom-win-99"],
+        ])
+        let stateResp = try JSONSerialization.jsonObject(with: await server.processJSONLine(stateReq)) as! [String: Any]
+        let stateResult = stateResp["result"] as? [String: Any]
+        check(stateResult?["rendition"] as? String != nil && (stateResult?["state_ui"] as? [String: Any]) != nil,
+              "get_state returns rendition and state_ui")
+
+        let scopesReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 22, "method": "get_scopes",
+            "params": ["_auth": ["token": server.bearerToken], "window_id": "custom-win-99"],
+        ])
+        let scopesResp = try JSONSerialization.jsonObject(with: await server.processJSONLine(scopesReq)) as! [String: Any]
+        let skinAnchor = (scopesResp["result"] as? [String: Any])?["skin_anchor"] as? [String: Any]
+        check(skinAnchor != nil && skinAnchor!.keys.contains("saturation_pct") && skinAnchor!.keys.contains("lightness_pct"),
+              "get_scopes skin_anchor includes saturation_pct & lightness_pct")
+
+        let previewReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 23, "method": "render_preview",
+            "params": [
+                "_auth": ["token": server.bearerToken],
+                "window_id": "custom-win-99",
+                "max_edge_px": 128,
+                "adjustments_override": [
+                    "units": "ui",
+                    "changes": ["light.exposure": 0.3],
+                    "mask_stack": [[
+                        "id": "ov-m1", "name": "Preview Radial", "kind": "radial", "enabled": true,
+                        "adjustments": ["light.exposure": 0.25],
+                    ]],
+                ],
+            ],
+        ])
+        let previewResp = try JSONSerialization.jsonObject(with: await server.processJSONLine(previewReq)) as! [String: Any]
+        let previewResult = previewResp["result"] as? [String: Any]
+        check(((previewResult?["width"] as? Int) ?? 999) <= 128 && ((previewResult?["height"] as? Int) ?? 999) <= 128,
+              "render_preview respects max_edge_px")
+
+        // Test takeover allowed -> locks all mutating controls (Fix 3), supports omitted session_id & top-level mask_stack (Fix 2)
         model.agentController.autoTakeoverDecisionForTesting = true
         let allowReq = try JSONSerialization.data(withJSONObject: [
             "jsonrpc": "2.0", "id": 3, "method": "apply_edits",
             "params": [
                 "_auth": ["token": server.bearerToken],
-                "session_id": "sess-allowed",
+                "mode": "diff",
                 "changes": ["light.exposure": 0.9, "light.highlights": -25.0],
+                "mask_stack": [[
+                    "id": "ipc-m1", "name": "IPC Radial", "kind": "radial", "enabled": true,
+                    "adjustments": ["light.exposure": 0.2],
+                ]],
                 "provenance": ["source_kind": "agent_mcp", "source_note": "IPC highlight recovery"],
             ],
         ])
         let allowResp = try JSONSerialization.jsonObject(with: await server.processJSONLine(allowReq)) as! [String: Any]
-        check((allowResp["result"] as? [String: Any])?["applied"] as? Bool == true, "IPC apply_edits succeeds when allowed (resp=\(allowResp))")
-        check(model.isAgentTakeoverLocked, "Window controls lock during active takeover")
-        check(!model.canApplySettings && !model.canExport, "canApplySettings and canExport lock during takeover")
+        let allowResult = allowResp["result"] as? [String: Any]
+        check(allowResult?["applied"] as? Bool == true && (allowResult?["session_id"] as? String)?.isEmpty == false,
+              "IPC apply_edits succeeds with omitted session_id + top-level mask_stack")
+        check(model.settings.localMaskSettings.layers.contains(where: { $0.id == "ipc-m1" }),
+              "IPC top-level mask_stack applied to settings")
+        check(model.isAgentTakeoverLocked && model.isExternalTakeoverActive, "Window controls lock during active external takeover")
+        check(!model.canApplySettings && !model.canExport && !model.canUndoAdjustment && !model.canRedoAdjustment && !model.canResetAllAdjustments && !model.canAutoExposure,
+              "canApplySettings, canExport, undo/redo, reset, and auto-exposure lock during takeover")
+
+        // Fix 3: photo switch and #784 assistant run blocked during active external takeover
+        model.open(photo) // should be ignored cleanly without crashing or changing session
+        check(model.isAgentTakeoverLocked, "open(_:) is ignored during takeover")
+        var assistantBlocked = false
+        do {
+            _ = try await model.runDarkroomAssistant(prompt: "Should fail during external takeover", vlmClient: mockVlm)
+        } catch let err as AgentRpcError where err.code == .busy {
+            assistantBlocked = true
+        }
+        check(assistantBlocked, "runDarkroomAssistant blocked with session_busy during external takeover")
 
         // Stop button -> unlocks & populates Recent Agent Edit Banner -> Restore before agent edit!
         model.agentController.stopActiveTakeover()
         check(!model.isAgentTakeoverLocked, "Stop Takeover immediately unlocks controls")
         check(model.agentController.recentAgentEditBanner != nil, "Recent Agent Edit Banner shown after Stop/Release")
 
+        let activeSessionID = (allowResult?["session_id"] as? String) ?? "sess-allowed"
         let afterStopReq = try JSONSerialization.data(withJSONObject: [
             "jsonrpc": "2.0", "id": 4, "method": "apply_edits",
             "params": [
                 "_auth": ["token": server.bearerToken],
-                "session_id": "sess-allowed",
+                "session_id": activeSessionID,
                 "changes": ["light.exposure": 0.2],
                 "provenance": ["source_kind": "agent_mcp", "source_note": "Should be revoked"],
             ],

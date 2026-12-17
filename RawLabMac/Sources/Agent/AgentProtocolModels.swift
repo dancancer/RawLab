@@ -270,14 +270,41 @@ public enum AgentV25ParameterMapper {
         isHDREditing: Bool,
         allowLocalMasks: Bool = true
     ) -> [String: JSONValue] {
-        var cleaned: [String: JSONValue] = [:]
-        let mode = isHDREditing ? "hdr" : "sdr"
+        sanitizeAndClampChangesWithReport(
+            rawChanges,
+            mode: "absolute",
+            currentUIState: [:],
+            isHDREditing: isHDREditing,
+            allowLocalMasks: allowLocalMasks
+        ).sanitizedChanges
+    }
+
+    public struct ClampReport: Equatable, Sendable {
+        public let sanitizedChanges: [String: JSONValue]
+        public let nextUIState: [String: JSONValue]
+        public let clampedOrScrubbedFields: [String]
+    }
+
+    public static func sanitizeAndClampChangesWithReport(
+        _ rawChanges: [String: Any],
+        mode: String = "diff",
+        currentUIState: [String: JSONValue],
+        isHDREditing: Bool,
+        allowLocalMasks: Bool = true
+    ) -> ClampReport {
+        var sanitized: [String: JSONValue] = [:]
+        var nextState = currentUIState
+        var clampedFields: [String] = []
+        let activeMode = isHDREditing ? "hdr" : "sdr"
 
         for (fieldID, rawVal) in rawChanges {
             if fieldID == "local.masks" {
                 guard allowLocalMasks, !isHDREditing else { continue }
                 if let clampedMask = sanitizeLocalMasksJSON(rawVal) {
-                    cleaned[fieldID] = clampedMask
+                    sanitized[fieldID] = clampedMask
+                    nextState[fieldID] = clampedMask
+                } else {
+                    clampedFields.append(fieldID)
                 }
                 continue
             }
@@ -288,13 +315,19 @@ public enum AgentV25ParameterMapper {
             guard !desc.readonly else {
                 continue
             }
-            if !desc.macosUI.modes.isEmpty && !desc.macosUI.modes.contains(mode) {
+            if !desc.macosUI.modes.isEmpty && !desc.macosUI.modes.contains(activeMode) {
+                continue
+            }
+
+            if isNonFiniteInput(rawVal) {
+                clampedFields.append(fieldID)
                 continue
             }
 
             switch desc.protocolSpec.valueType {
             case .number:
                 guard let num = numericValue(rawVal), num.isFinite else {
+                    clampedFields.append(fieldID)
                     continue
                 }
                 let range: ClosedRange<Double>?
@@ -303,34 +336,65 @@ public enum AgentV25ParameterMapper {
                 } else {
                     range = desc.macosUI.closedRange ?? desc.macosModel.closedRange ?? desc.protocolSpec.closedRange
                 }
-                var clamped = num
+                let cur = nextState[fieldID]?.numberValue ?? desc.macosUI.defaultValue.numberValue ?? 0.0
+                var target = (mode == "diff") ? (cur + num) : num
+                var wasClamped = false
                 if let range {
-                    clamped = min(range.upperBound, max(range.lowerBound, clamped))
+                    if target < range.lowerBound {
+                        target = range.lowerBound
+                        wasClamped = true
+                    } else if target > range.upperBound {
+                        target = range.upperBound
+                        wasClamped = true
+                    }
                 }
-                cleaned[fieldID] = .number(clamped)
+                target = (target * 1_000_000).rounded() / 1_000_000
+                if wasClamped {
+                    clampedFields.append(fieldID)
+                }
+                nextState[fieldID] = .number(target)
+                if mode == "diff" {
+                    let appliedDelta = ((target - cur) * 1_000_000).rounded() / 1_000_000
+                    sanitized[fieldID] = .number(appliedDelta)
+                } else {
+                    sanitized[fieldID] = .number(target)
+                }
 
             case .integer:
                 guard let num = numericValue(rawVal), num.isFinite else {
+                    clampedFields.append(fieldID)
                     continue
                 }
-                var intVal = Int(num.rounded())
+                let cur = nextState[fieldID]?.numberValue ?? desc.macosUI.defaultValue.numberValue ?? 0.0
+                let rawTarget = (mode == "diff") ? (cur + num) : num
+                var intVal = Int(rawTarget.rounded())
                 if !desc.protocolSpec.allowedIntValues.isEmpty && !desc.protocolSpec.allowedIntValues.contains(intVal) {
                     continue
                 }
                 if let range = desc.macosUI.closedRange ?? desc.macosModel.closedRange ?? desc.protocolSpec.closedRange {
-                    intVal = min(Int(range.upperBound), max(Int(range.lowerBound), intVal))
+                    let lo = Int(range.lowerBound)
+                    let hi = Int(range.upperBound)
+                    if intVal < lo { intVal = lo; clampedFields.append(fieldID) }
+                    else if intVal > hi { intVal = hi; clampedFields.append(fieldID) }
                 }
-                cleaned[fieldID] = .number(Double(intVal))
+                nextState[fieldID] = .number(Double(intVal))
+                if mode == "diff" {
+                    sanitized[fieldID] = .number(Double(intVal) - cur)
+                } else {
+                    sanitized[fieldID] = .number(Double(intVal))
+                }
 
             case .boolean:
                 if let boolVal = boolValue(rawVal) {
-                    cleaned[fieldID] = .bool(boolVal)
+                    sanitized[fieldID] = .bool(boolVal)
+                    nextState[fieldID] = .bool(boolVal)
                 }
 
             case .string:
                 if rawVal is NSNull {
                     if desc.protocolSpec.nullable {
-                        cleaned[fieldID] = .null
+                        sanitized[fieldID] = .null
+                        nextState[fieldID] = .null
                     }
                     continue
                 }
@@ -341,46 +405,75 @@ public enum AgentV25ParameterMapper {
                 if desc.protocolSpec.nonEmpty && str.isEmpty {
                     continue
                 }
-                cleaned[fieldID] = .string(str)
+                sanitized[fieldID] = .string(str)
+                nextState[fieldID] = .string(str)
 
             case .object:
                 if rawVal is NSNull {
                     if desc.protocolSpec.nullable {
-                        cleaned[fieldID] = .null
+                        sanitized[fieldID] = .null
+                        nextState[fieldID] = .null
                     }
                     continue
                 }
                 if let jsonVal = JSONValue.from(foundation: rawVal), case .object = jsonVal {
-                    cleaned[fieldID] = jsonVal
+                    sanitized[fieldID] = jsonVal
+                    nextState[fieldID] = jsonVal
                 }
             }
         }
-        return cleaned
+        return ClampReport(
+            sanitizedChanges: sanitized,
+            nextUIState: nextState,
+            clampedOrScrubbedFields: clampedFields.sorted()
+        )
+    }
+
+    private static func isNonFiniteInput(_ value: Any) -> Bool {
+        if let str = value as? String {
+            let low = str.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return ["nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"].contains(low)
+        }
+        if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+            return !number.doubleValue.isFinite
+        }
+        if let d = value as? Double { return !d.isFinite }
+        if let f = value as? Float { return !f.isFinite }
+        return false
     }
 
     public static func checkLargeJump(
         changes: [String: JSONValue],
+        mode: String = "diff",
         currentSettings: Adjustments
     ) -> AgentJumpCheckResult {
         var reasons: [String] = []
         var exposureDelta = 0.0
         var shadowsDelta = 0.0
 
-        if let nextExposure = changes["light.exposure"]?.numberValue, nextExposure.isFinite {
-            let currentExposure = currentSettings.isHDREditing
-                ? (currentSettings.hdr?.exposure ?? 0.0)
-                : currentSettings.exposure
-            exposureDelta = nextExposure - currentExposure
+        if let valExposure = changes["light.exposure"]?.numberValue, valExposure.isFinite {
+            if mode == "diff" {
+                exposureDelta = valExposure
+            } else {
+                let currentExposure = currentSettings.isHDREditing
+                    ? (currentSettings.hdr?.exposure ?? 0.0)
+                    : currentSettings.exposure
+                exposureDelta = valExposure - currentExposure
+            }
             if abs(exposureDelta) > maxLargeJumpExposureEV {
                 reasons.append(String(format: "light.exposure Δ=%.2f EV (> %.1f EV)", exposureDelta, maxLargeJumpExposureEV))
             }
         }
 
-        if let nextShadows = changes["light.shadows"]?.numberValue, nextShadows.isFinite {
-            let currentShadowsUI = currentSettings.isHDREditing
-                ? (currentSettings.hdr?.shadows ?? 0.0)
-                : (currentSettings.shadows * 100.0)
-            shadowsDelta = nextShadows - currentShadowsUI
+        if let valShadows = changes["light.shadows"]?.numberValue, valShadows.isFinite {
+            if mode == "diff" {
+                shadowsDelta = valShadows
+            } else {
+                let currentShadowsUI = currentSettings.isHDREditing
+                    ? (currentSettings.hdr?.shadows ?? 0.0)
+                    : (currentSettings.shadows * 100.0)
+                shadowsDelta = valShadows - currentShadowsUI
+            }
             if abs(shadowsDelta) > maxLargeJumpShadowsUI {
                 reasons.append(String(format: "light.shadows Δ=%.1f (> %.1f)", shadowsDelta, maxLargeJumpShadowsUI))
             }
@@ -477,17 +570,24 @@ public enum AgentV25ParameterMapper {
             params["hdr.peak_limit_ev"] = .number(hdr.renditionSettings.peakLimitEV)
         }
 
+        let renditionStr = settings.isHDREditing ? "hdr" : "sdr"
         return [
             "window_id": .string(windowID),
             "photo_path": activePhotoPath.map(JSONValue.string) ?? .null,
-            "mode": .string(settings.isHDREditing ? "hdr" : "sdr"),
+            "rendition": .string(renditionStr),
+            "mode": .string(renditionStr),
+            "processing_version": .number(Double(settings.processing.version)),
+            "schema_version": .number(25),
             "is_raw": .bool(isRaw),
             "units": .string("ui"),
+            "state_ui": .object(params),
             "parameters": .object(params),
         ]
     }
 
     /// Applies UI-scaled or protocol-scaled changes to `Adjustments` & `filmID`.
+    /// Returns clamped or scrubbed field IDs.
+    @discardableResult
     public static func applyChanges(
         _ rawChanges: [String: Any],
         to settings: inout Adjustments,
@@ -496,21 +596,9 @@ public enum AgentV25ParameterMapper {
         mode: String = "diff",
         units: String = "ui",
         asShotWB: WhiteBalance? = nil
-    ) throws {
+    ) throws -> [String] {
         if mode != "diff" && mode != "replace" && mode != "absolute" {
             throw AgentRpcError(code: .invalidParams, message: "Unsupported edit mode: \(mode)")
-        }
-
-        let isUI = (units != "protocol")
-        let normalizedChanges: [String: Any]
-        if isUI {
-            normalizedChanges = sanitizeAndClampChanges(
-                rawChanges,
-                isHDREditing: settings.isHDREditing,
-                allowLocalMasks: true
-            ).mapValues(\.foundationObject)
-        } else {
-            normalizedChanges = convertProtocolToUI(rawChanges)
         }
 
         if mode == "replace" {
@@ -529,6 +617,37 @@ public enum AgentV25ParameterMapper {
             reset.resolveRawNoiseReductionSupport(preservedRawNR)
             settings = reset
             filmID = ""
+        }
+
+        let isUI = (units != "protocol")
+        let uiDeltaOrValueChanges: [String: Any]
+        if isUI {
+            uiDeltaOrValueChanges = rawChanges
+        } else {
+            uiDeltaOrValueChanges = convertProtocolToUI(rawChanges, isDelta: mode == "diff")
+        }
+
+        let currentUI = snapshotUIState(
+            from: settings,
+            filmID: filmID,
+            activePhotoPath: nil,
+            windowID: "",
+            isRaw: true
+        )["state_ui"]?.objectValue ?? [:]
+
+        let clampReport = sanitizeAndClampChangesWithReport(
+            uiDeltaOrValueChanges,
+            mode: mode,
+            currentUIState: currentUI,
+            isHDREditing: settings.isHDREditing,
+            allowLocalMasks: true
+        )
+
+        var normalizedChanges: [String: Any] = [:]
+        for fieldID in clampReport.sanitizedChanges.keys {
+            if let resolved = clampReport.nextUIState[fieldID] {
+                normalizedChanges[fieldID] = resolved.foundationObject
+            }
         }
 
         let hslChannels = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"]
@@ -737,9 +856,10 @@ public enum AgentV25ParameterMapper {
                 }
             }
         }
+        return clampReport.clampedOrScrubbedFields
     }
 
-    private static func convertProtocolToUI(_ raw: [String: Any]) -> [String: Any] {
+    private static func convertProtocolToUI(_ raw: [String: Any], isDelta: Bool = false) -> [String: Any] {
         var out: [String: Any] = [:]
         for (k, v) in raw {
             guard let num = numericValue(v) else {
@@ -752,7 +872,7 @@ public enum AgentV25ParameterMapper {
                  "geometry.crop.height", "geometry.perspective.horizontal", "geometry.perspective.vertical":
                 out[k] = num * 100.0
             case "light.contrast", "color.saturation":
-                out[k] = (num - 1.0) * 100.0
+                out[k] = isDelta ? (num * 100.0) : ((num - 1.0) * 100.0)
             default:
                 out[k] = num
             }
@@ -776,13 +896,49 @@ public enum AgentV25ParameterMapper {
         } else {
             obj = rawVal
         }
-        guard JSONSerialization.isValidJSONObject(obj),
-              let data = try? JSONSerialization.data(withJSONObject: obj),
-              let decoded = try? JSONDecoder().decode(LocalMaskStackSettings.self, from: data) else {
-            return nil
+        if JSONSerialization.isValidJSONObject(obj),
+           let data = try? JSONSerialization.data(withJSONObject: obj),
+           let decoded = try? JSONDecoder().decode(LocalMaskStackSettings.self, from: data) {
+            let clamped = decoded.canonicalClamped()
+            return clamped.isValid ? clamped : nil
         }
-        let clamped = decoded.canonicalClamped()
-        return clamped.isValid ? clamped : nil
+        // Fallback: support simplified mask_stack layer descriptors used by Darkroom #784 fixtures
+        if let dict = obj as? [String: Any], let rawLayers = dict["layers"] as? [[String: Any]] {
+            var layers: [LocalMaskLayer] = []
+            for (idx, layerDict) in rawLayers.prefix(LocalMaskLimits.maxLayers).enumerated() {
+                let id = (layerDict["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "mask-\(idx + 1)"
+                let name = (layerDict["name"] as? String) ?? "Mask \(idx + 1)"
+                let enabled = (layerDict["enabled"] as? Bool) ?? true
+                let inverted = (layerDict["inverted"] as? Bool) ?? false
+                let kind = (layerDict["kind"] as? String) ?? "radial"
+                let compPayload: LocalMaskComponentPayload
+                switch kind {
+                case "linear", "linear_gradient":
+                    compPayload = .linear(.init())
+                default:
+                    compPayload = .radial(.init())
+                }
+                var maskAdj = LocalMaskAdjustments()
+                if let adjDict = layerDict["adjustments"] as? [String: Any] {
+                    if let ev = numericValue(adjDict["light.exposure"] ?? adjDict["exposure_ev"] as Any) { maskAdj.exposureEv = min(max(ev, -4.0), 4.0) }
+                    if let sh = numericValue(adjDict["light.shadows"] ?? adjDict["shadows"] as Any) { maskAdj.shadows = min(max(sh / 100.0, -1.0), 1.0) }
+                    if let hl = numericValue(adjDict["light.highlights"] ?? adjDict["highlights"] as Any) { maskAdj.highlights = min(max(hl / 100.0, -1.0), 1.0) }
+                    if let ct = numericValue(adjDict["light.contrast"] ?? adjDict["contrast"] as Any) { maskAdj.contrast = min(max(ct / 100.0, -1.0), 1.0) }
+                    if let sat = numericValue(adjDict["color.saturation"] ?? adjDict["saturation"] as Any) { maskAdj.saturation = min(max(sat / 100.0, -1.0), 1.0) }
+                }
+                layers.append(LocalMaskLayer(
+                    id: id,
+                    name: name,
+                    enabled: enabled,
+                    inverted: inverted,
+                    components: [LocalMaskComponent(id: "\(id)-c1", op: .add, payload: compPayload)],
+                    adjustments: maskAdj
+                ))
+            }
+            let stack = LocalMaskStackSettings(layers: layers).canonicalClamped()
+            return stack.isValid ? stack : nil
+        }
+        return nil
     }
 
     public static func numericValue(_ value: Any) -> Double? {
@@ -811,20 +967,33 @@ public enum AgentV25ParameterMapper {
 public struct AgentSkinAnchorTelemetry: Equatable, Codable, Sendable {
     public var detected: Bool
     public var luma: Double
-    public var hueDeg: Double
+    public var hueDeg: Double?
+    public var saturationPct: Double?
+    public var lightnessPct: Double?
     public var inTargetWindow: Bool
 
     enum CodingKeys: String, CodingKey {
         case detected
         case luma
         case hueDeg = "hue_deg"
+        case saturationPct = "saturation_pct"
+        case lightnessPct = "lightness_pct"
         case inTargetWindow = "in_target_window"
     }
 
-    public init(detected: Bool, luma: Double = 0, hueDeg: Double = 0, inTargetWindow: Bool = true) {
+    public init(
+        detected: Bool,
+        luma: Double = 0,
+        hueDeg: Double? = nil,
+        saturationPct: Double? = nil,
+        lightnessPct: Double? = nil,
+        inTargetWindow: Bool = true
+    ) {
         self.detected = detected
         self.luma = luma
-        self.hueDeg = hueDeg
+        self.hueDeg = detected ? hueDeg : nil
+        self.saturationPct = detected ? saturationPct : nil
+        self.lightnessPct = detected ? lightnessPct : nil
         self.inTargetWindow = inTargetWindow
     }
 }
@@ -867,7 +1036,9 @@ public struct AgentScopesMetrics: Equatable, Codable, Sendable {
             "skin_anchor": .object([
                 "detected": .bool(skinAnchor.detected),
                 "luma": .number(skinAnchor.luma),
-                "hue_deg": .number(skinAnchor.hueDeg),
+                "hue_deg": skinAnchor.hueDeg.map(JSONValue.number) ?? .null,
+                "saturation_pct": skinAnchor.saturationPct.map(JSONValue.number) ?? .null,
+                "lightness_pct": skinAnchor.lightnessPct.map(JSONValue.number) ?? .null,
                 "in_target_window": .bool(skinAnchor.inTargetWindow),
             ]),
             "histogram": .array(histogramBins.map { .number(Double($0)) }),
@@ -918,7 +1089,7 @@ public enum AgentBshAnalyzer {
 
         // Skin anchor check: prefer explicit user probe falling in skin-tone hue range [10, 48] deg,
         // else derive from C B-S-H orange HSL channel statistics.
-        var skinAnchor = AgentSkinAnchorTelemetry(detected: false, luma: 0, hueDeg: 0, inTargetWindow: true)
+        var skinAnchor = AgentSkinAnchorTelemetry(detected: false, luma: 0, hueDeg: nil, saturationPct: nil, lightnessPct: nil, inTargetWindow: true)
         if let skinSample = anchors.compactMap(\.sample).first(where: {
             (10.0...48.0).contains($0.hueDeg) && (12.0...68.0).contains($0.saturationPct) && $0.brightnessPct >= 25.0
         }) {
@@ -927,6 +1098,8 @@ public enum AgentBshAnalyzer {
                 detected: true,
                 luma: (skinSample.luminance * 1000).rounded() / 1000,
                 hueDeg: (skinSample.hueDeg * 10).rounded() / 10,
+                saturationPct: (skinSample.saturationPct * 10).rounded() / 10,
+                lightnessPct: (skinSample.brightnessPct * 10).rounded() / 10,
                 inTargetWindow: inWindow
             )
         } else {
@@ -939,6 +1112,8 @@ public enum AgentBshAnalyzer {
                     detected: true,
                     luma: (luma * 1000).rounded() / 1000,
                     hueDeg: (hue * 10).rounded() / 10,
+                    saturationPct: (Double(orange.mean_sat_pct) * 10).rounded() / 10,
+                    lightnessPct: (Double(orange.mean_brightness_pct) * 10).rounded() / 10,
                     inTargetWindow: inWindow
                 )
             }

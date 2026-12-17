@@ -110,10 +110,10 @@ extension EditorView {
         if !shift && (event.keyCode == 123 || event.keyCode == 124) {
             guard !MacViewingKeyboard.isInteractiveControlResponder(event.window?.firstResponder ?? NSApp?.keyWindow?.firstResponder),
                   showsPhotoWorkspace, model.geometryDraft == nil, !anyTargetActive,
-                  !model.exporting, !model.importing else { return false }
+                  !model.exporting, !model.importing, !model.isAgentTakeoverLocked else { return false }
             return stepAdjacentPhoto(delta: event.keyCode == 123 ? -1 : 1)
         }
-        if showsPhotoWorkspace && model.handleLocalEditKeyDown(
+        if showsPhotoWorkspace && !model.isAgentTakeoverLocked && model.handleLocalEditKeyDown(
             charactersIgnoringModifiers: event.charactersIgnoringModifiers,
             modifiers: event.modifierFlags
         ) {
@@ -156,14 +156,19 @@ extension EditorView {
             }
             return true
         case "r" where !shift:
+            guard !model.isAgentTakeoverLocked else { return false }
             return toggleCropShortcut()
         case "w" where !shift:
+            guard !model.isAgentTakeoverLocked else { return false }
             return toggleWBProbeShortcut()
         case "q" where !shift:
+            guard !model.isAgentTakeoverLocked else { return false }
             return toggleSpotHealShortcut()
         case "k" where !shift:
+            guard !model.isAgentTakeoverLocked else { return false }
             return activateLocalMaskShortcut(kind: .brush)
         case "m":
+            guard !model.isAgentTakeoverLocked else { return false }
             return activateLocalMaskShortcut(kind: shift ? .radialGradient : .linearGradient)
         default:
             return false

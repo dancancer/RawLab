@@ -27,6 +27,10 @@ extension EditorModel: AgentWindowRpcHandler {
         agentController.isTakeoverLocked
     }
 
+    public var isExternalTakeoverActive: Bool {
+        agentController.isTakeoverActive && agentController.activeSourceKind != .agentAssistant
+    }
+
     public var activeAgentPreviewSettings: Adjustments? {
         guard geometryDraft == nil, agentController.isAssistantPreviewActive else { return nil }
         return agentController.assistantPreviewSettings
@@ -42,11 +46,18 @@ extension EditorModel: AgentWindowRpcHandler {
         return Film.independentRecipe(id) ?? films.first { $0.id == id }
     }
 
-    public func startAgentIpcServerIfNeeded(directoryURL: URL = AgentIpcServer.defaultDirectoryURL(), windowID: String = "win-01") {
-        if agentIpcServer != nil { return }
+    public func startAgentIpcServerIfNeeded(directoryURL: URL = AgentIpcServer.defaultDirectoryURL(), windowID: String? = nil) {
+        let targetWindowID = (windowID?.isEmpty == false) ? windowID! : agentController.windowID
+        if let existing = agentIpcServer {
+            if existing.windowID == targetWindowID && existing.directoryURL.standardizedFileURL == directoryURL.standardizedFileURL {
+                return
+            }
+            existing.stop()
+            agentIpcServer = nil
+        }
+        agentController.setWindowID(targetWindowID)
         do {
-            let controller = agentController
-            let server = try AgentIpcServer(windowID: controller.windowID, directoryURL: directoryURL, handler: self)
+            let server = try AgentIpcServer(windowID: targetWindowID, directoryURL: directoryURL, handler: self)
             try server.start(activePhotoPath: file?.path, markAsActiveWindow: true)
             agentIpcServer = server
         } catch {
@@ -122,8 +133,9 @@ extension EditorModel: AgentWindowRpcHandler {
         changes: [String: Any],
         mode: String = "diff",
         units: String = "ui",
-        maxEdge: Int = 1024
-    ) async throws -> (settings: Adjustments, filmID: String, scopes: AgentScopesMetrics, width: Int, height: Int, jpegBase64: String) {
+        maxEdge: Int = 1024,
+        format: String = "jpeg"
+    ) async throws -> (settings: Adjustments, filmID: String, scopes: AgentScopesMetrics, width: Int, height: Int, mimeType: String, format: String, encodedBase64: String) {
         guard let file else {
             throw AgentRpcError(code: .invalidParams, message: "No photo is currently open")
         }
@@ -147,6 +159,7 @@ extension EditorModel: AgentWindowRpcHandler {
         let anchors = collectAgentRegionAnchors()
         let clampedEdge = max(128, min(2048, maxEdge))
         let gpuMode = desiredEngineGPUMode
+        let normalizedFormat = (format.lowercased() == "png") ? "png" : "jpeg"
 
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -179,20 +192,42 @@ extension EditorModel: AgentWindowRpcHandler {
                     ) else {
                         throw AgentRpcError(code: .internalError, message: "Native BSH analysis failed on preview")
                     }
-                    let jpegData = try Self.encodeJPEG(cgImage: cgImage, quality: 0.85)
+                    let encodedData: Data
+                    let mime: String
+                    if normalizedFormat == "png" {
+                        encodedData = try Self.encodePNG(cgImage: cgImage)
+                        mime = "image/png"
+                    } else {
+                        encodedData = try Self.encodeJPEG(cgImage: cgImage, quality: 0.85)
+                        mime = "image/jpeg"
+                    }
                     continuation.resume(returning: (
                         settings: candidateSettings,
                         filmID: candidateFilmID,
                         scopes: scopes,
                         width: cgImage.width,
                         height: cgImage.height,
-                        jpegBase64: jpegData.base64EncodedString()
+                        mimeType: mime,
+                        format: normalizedFormat,
+                        encodedBase64: encodedData.base64EncodedString()
                     ))
                 } catch {
                     continuation.resume(throwing: error)
                 }
             }
         }
+    }
+
+    private static func encodePNG(cgImage: CGImage) throws -> Data {
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data as CFMutableData, UTType.png.identifier as CFString, 1, nil) else {
+            throw AgentRpcError(code: .internalError, message: "Failed to initialize PNG encoder")
+        }
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        guard CGImageDestinationFinalize(dest) else {
+            throw AgentRpcError(code: .internalError, message: "Failed to finalize preview PNG")
+        }
+        return data as Data
     }
 
     private static func flattenHistogramBins(_ channels: [[Double]]?) -> [Int] {
@@ -234,7 +269,7 @@ extension EditorModel: AgentWindowRpcHandler {
         sourceNote: String,
         sourceTimestampMs: Int64? = nil,
         undoGroupLabel: String? = nil
-    ) throws -> (baselineSnapshot: EditSnapshotEntry, appliedFields: [String]) {
+    ) throws -> (baselineSnapshot: EditSnapshotEntry, appliedFields: [String], clampedFields: [String]) {
         guard let file else {
             throw AgentRpcError(code: .invalidParams, message: "No photo is currently open")
         }
@@ -249,14 +284,28 @@ extension EditorModel: AgentWindowRpcHandler {
             throw AgentRpcError(code: .invalidParams, message: "Invalid provenance source_note")
         }
 
-        let sanitized = AgentV25ParameterMapper.sanitizeAndClampChanges(
+        let currentUI = AgentV25ParameterMapper.snapshotUIState(
+            from: settings,
+            filmID: selectedFilmID,
+            activePhotoPath: file.path,
+            windowID: agentController.windowID,
+            isRaw: !RenderEngine.isRasterInput(file)
+        )["state_ui"]?.objectValue ?? [:]
+
+        let clampReport = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
             changes,
+            mode: mode,
+            currentUIState: currentUI,
             isHDREditing: settings.isHDREditing,
             allowLocalMasks: true
         )
 
         if units != "protocol" {
-            let jump = AgentV25ParameterMapper.checkLargeJump(changes: sanitized, currentSettings: settings)
+            let jump = AgentV25ParameterMapper.checkLargeJump(
+                changes: clampReport.sanitizedChanges,
+                mode: mode,
+                currentSettings: settings
+            )
             if jump.requiresConfirmation && !confirmLargeJump {
                 throw AgentRpcError(
                     code: .jumpConfirmationRequired,
@@ -287,7 +336,7 @@ extension EditorModel: AgentWindowRpcHandler {
 
         var nextSettings = settings
         var nextFilmID = selectedFilmID
-        try AgentV25ParameterMapper.applyChanges(
+        let appliedClamped = try AgentV25ParameterMapper.applyChanges(
             changes,
             to: &nextSettings,
             filmID: &nextFilmID,
@@ -368,7 +417,7 @@ extension EditorModel: AgentWindowRpcHandler {
         invalidateEditedThumbnail(for: file)
         schedule(forceExact: true)
 
-        return (baselineSnapshot, Array(sanitized.keys).sorted())
+        return (baselineSnapshot, Array(clampReport.sanitizedChanges.keys).sorted(), appliedClamped)
     }
 
     @MainActor
@@ -398,19 +447,28 @@ extension EditorModel: AgentWindowRpcHandler {
             throw AgentRpcError(code: .invalidParams, message: "Open a photo before running Darkroom Assistant")
         }
         let sessionID = "assistant-\(UUID().uuidString.lowercased())"
+        try agentController.ensureSessionNotBusyForExternal(sessionID)
         let flag = agentController.cancellationFlag(for: sessionID)
 
         let resolvedClient: AgentVlmClientProtocol
         if let vlmClient {
             resolvedClient = vlmClient
         } else {
-            let consentOK = await agentController.requestCloudUploadConsentIfNeeded()
-            if !consentOK {
-                throw AgentRpcError(code: .userRevoked, message: "Cloud VLM upload consent declined")
-            }
             let config = agentController.settingsStore.vlmConfig
             let key = try? agentController.settingsStore.loadAPIKey(for: config.providerKind)
-            resolvedClient = HttpAgentVlmClient(config: config, apiKey: key)
+            let preflightClient = HttpAgentVlmClient(config: config, apiKey: key)
+            // Validate offlineOnly / loopback / API key BEFORE prompting for cloud upload consent!
+            try preflightClient.validatePreconditions(willUploadImage: false)
+            if config.providerKind.isCloud && !config.cloudUploadConsentGranted {
+                let consentOK = await agentController.requestCloudUploadConsentIfNeeded()
+                if !consentOK {
+                    throw AgentRpcError(code: .userRevoked, message: "Cloud VLM upload consent declined")
+                }
+            }
+            let updatedConfig = agentController.settingsStore.vlmConfig
+            let finalClient = HttpAgentVlmClient(config: updatedConfig, apiKey: key)
+            try finalClient.validatePreconditions(willUploadImage: true)
+            resolvedClient = finalClient
         }
 
         agentController.beginOrContinueTakeover(
@@ -460,7 +518,7 @@ extension EditorModel: AgentWindowRpcHandler {
                     units: "ui",
                     maxEdge: 768
                 )
-                return (scopes: preview.scopes, jpegBase64: preview.jpegBase64)
+                return (scopes: preview.scopes, jpegBase64: preview.encodedBase64)
             },
             onStepProgress: { step in
                 Task { @MainActor in
@@ -477,7 +535,7 @@ extension EditorModel: AgentWindowRpcHandler {
             userPrompt: prompt,
             anchors: anchors,
             adapter: adapter,
-            initialPreviewJPEGBase64: initialPreview.jpegBase64,
+            initialPreviewJPEGBase64: initialPreview.encodedBase64,
             confirmLargeJump: confirmLargeJump
         )
 
@@ -616,11 +674,21 @@ extension EditorModel: AgentWindowRpcHandler {
             }
 
         case "apply_edits":
-            guard let sessionID = params["session_id"] as? String, !sessionID.isEmpty else {
-                throw AgentRpcError(code: .invalidParams, message: "apply_edits requires non-empty session_id")
-            }
-            guard let changes = params["changes"] as? [String: Any] else {
+            guard var changes = params["changes"] as? [String: Any] else {
                 throw AgentRpcError(code: .invalidParams, message: "apply_edits requires changes object")
+            }
+            if let topLevelMaskStack = params["mask_stack"] {
+                changes["local.masks"] = topLevelMaskStack
+            }
+            let explicitSessionID = (params["session_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sessionID: String = await MainActor.run {
+                if let explicitSessionID, !explicitSessionID.isEmpty {
+                    return explicitSessionID
+                }
+                if agentController.isTakeoverActive, let active = agentController.activeSessionID {
+                    return active
+                }
+                return "ipc-\(UUID().uuidString.lowercased())"
             }
             guard let provDict = params["provenance"] as? [String: Any],
                   let sourceKindRaw = provDict["source_kind"] as? String,
@@ -654,27 +722,48 @@ extension EditorModel: AgentWindowRpcHandler {
                 try agentController.ensureExternalTakeoverEnabled()
             }
             let overrideObj = params["adjustments_override"] as? [String: Any]
-            let rawChanges: [String: Any]
+            var rawChanges: [String: Any]
             let units: String
             if let nested = overrideObj?["changes"] as? [String: Any] {
                 rawChanges = nested
                 units = (overrideObj?["units"] as? String) ?? "ui"
+                if let maskStack = overrideObj?["mask_stack"] {
+                    rawChanges["local.masks"] = maskStack
+                }
             } else if let overrideObj {
                 rawChanges = overrideObj
                 units = (params["units"] as? String) ?? "ui"
+                if let maskStack = overrideObj["mask_stack"] {
+                    rawChanges["local.masks"] = maskStack
+                }
             } else {
                 rawChanges = [:]
                 units = "ui"
             }
-            let maxEdge = (params["max_edge"] as? NSNumber)?.intValue ?? 1024
-            let preview = try await renderZeroWriteAgentPreview(changes: rawChanges, mode: "diff", units: units, maxEdge: maxEdge)
+            let maxEdge = (params["max_edge_px"] as? NSNumber)?.intValue
+                ?? (params["max_edge"] as? NSNumber)?.intValue
+                ?? 1024
+            let format = (params["format"] as? String) ?? "jpeg"
+            let preview = try await renderZeroWriteAgentPreview(
+                changes: rawChanges,
+                mode: "diff",
+                units: units,
+                maxEdge: maxEdge,
+                format: format
+            )
+            let (winID, renditionStr) = await MainActor.run {
+                (agentController.windowID, settings.isHDREditing ? "hdr" : "sdr")
+            }
             return [
                 "zero_write": true,
-                "window_id": await MainActor.run { agentController.windowID },
+                "window_id": winID,
+                "rendition": renditionStr,
+                "color_space": "sRGB",
+                "format": preview.format,
                 "width": preview.width,
                 "height": preview.height,
-                "mime_type": "image/jpeg",
-                "image_base64": preview.jpegBase64,
+                "mime_type": preview.mimeType,
+                "image_base64": preview.encodedBase64,
                 "scopes": preview.scopes.toJSONObject().mapValues(\.foundationObject),
             ]
 
@@ -768,6 +857,13 @@ extension EditorModel: AgentWindowRpcHandler {
                 "session_id": sessionID,
                 "baseline_snapshot_id": applied.baselineSnapshot.snapshotID,
                 "applied_fields": applied.appliedFields,
+                "clamped_fields": applied.clampedFields,
+                "state_ui": (state["state_ui"] as? [String: Any]) ?? [:],
+                "provenance": [
+                    "source_kind": sourceKind.rawValue,
+                    "source_note": sourceNote,
+                    "source_timestamp_ms": sourceTimestampMs ?? Int64(Date().timeIntervalSince1970 * 1000),
+                ],
                 "state": state,
             ]
         } catch {

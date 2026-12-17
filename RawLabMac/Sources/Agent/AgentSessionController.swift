@@ -68,7 +68,7 @@ public struct RecentAgentEditBannerState: Identifiable, Equatable, Sendable {
 @Observable
 public final class AgentSessionController {
     public let settingsStore: DarkroomAgentSettingsStore
-    public let windowID: String
+    public private(set) var windowID: String
 
     public var assistantSidebarOpen: Bool = false
     public var isTakeoverActive: Bool = false
@@ -110,6 +110,12 @@ public final class AgentSessionController {
     ) {
         self.settingsStore = settingsStore
         self.windowID = windowID
+    }
+
+    public func setWindowID(_ newID: String) {
+        if !newID.isEmpty {
+            windowID = newID
+        }
     }
 
     public func isSessionRevoked(_ sessionID: String) -> Bool {

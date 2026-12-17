@@ -3,19 +3,25 @@ import Foundation
 public struct AgentVlmPlannerResponse: Equatable, Sendable {
     public var stepSummary: String
     public var reasoning: String
+    public var mode: String
     public var changes: [String: JSONValue]
     public var done: Bool
+    public var confirmLargeJump: Bool
 
     public init(
         stepSummary: String = "",
         reasoning: String = "",
+        mode: String = "diff",
         changes: [String: JSONValue] = [:],
-        done: Bool = true
+        done: Bool = true,
+        confirmLargeJump: Bool = false
     ) {
         self.stepSummary = stepSummary
         self.reasoning = reasoning
+        self.mode = mode
         self.changes = changes
         self.done = done
+        self.confirmLargeJump = confirmLargeJump
     }
 
     public static func parse(fromContent text: String) throws -> AgentVlmPlannerResponse {
@@ -30,7 +36,9 @@ public struct AgentVlmPlannerResponse: Equatable, Sendable {
     public static func fromDictionary(_ raw: [String: Any]) -> AgentVlmPlannerResponse {
         let stepSummary = (raw["step_summary"] as? String) ?? (raw["rationale"] as? String) ?? ""
         let reasoning = (raw["reasoning"] as? String) ?? ""
+        let mode = (raw["mode"] as? String) ?? "diff"
         let done = (raw["done"] as? Bool) ?? true
+        let confirmLargeJump = (raw["confirm_large_jump"] as? Bool) ?? false
         let rawChanges = (raw["changes"] as? [String: Any]) ?? [:]
         var typedChanges: [String: JSONValue] = [:]
         for (k, v) in rawChanges {
@@ -41,8 +49,10 @@ public struct AgentVlmPlannerResponse: Equatable, Sendable {
         return AgentVlmPlannerResponse(
             stepSummary: stepSummary,
             reasoning: reasoning,
+            mode: mode,
             changes: typedChanges,
-            done: done
+            done: done,
+            confirmLargeJump: confirmLargeJump
         )
     }
 
@@ -356,7 +366,7 @@ public final class MockScriptedVlmClient: AgentVlmClientProtocol, @unchecked Sen
         lock.lock()
         defer { lock.unlock() }
         receivedInputs.append(input)
-        let idx = min(cursor, max(0, turns.count - 1))
+        let idx = cursor
         cursor += 1
         guard idx < turns.count else {
             return AgentVlmPlannerResponse(stepSummary: "Done", changes: [:], done: true)

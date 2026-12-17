@@ -58,6 +58,8 @@ public struct DarkroomStepTrace: Equatable, Sendable {
 
 public struct DarkroomAgentRunResult: Equatable, Sendable {
     public var proposedChanges: [String: JSONValue]
+    public var finalUIState: [String: JSONValue]
+    public var clampedFields: [String]
     public var finalScopes: AgentScopesMetrics
     public var steps: [DarkroomStepTrace]
     public var convergenceTriggered: Bool
@@ -68,6 +70,8 @@ public struct DarkroomAgentRunResult: Equatable, Sendable {
 
     public init(
         proposedChanges: [String: JSONValue],
+        finalUIState: [String: JSONValue] = [:],
+        clampedFields: [String] = [],
         finalScopes: AgentScopesMetrics,
         steps: [DarkroomStepTrace],
         convergenceTriggered: Bool,
@@ -77,6 +81,8 @@ public struct DarkroomAgentRunResult: Equatable, Sendable {
         previewJPEGBase64: String? = nil
     ) {
         self.proposedChanges = proposedChanges
+        self.finalUIState = finalUIState
+        self.clampedFields = clampedFields
         self.finalScopes = finalScopes
         self.steps = steps
         self.convergenceTriggered = convergenceTriggered
@@ -146,7 +152,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             issues.append(String(format: "oversat_pct=%.2f%% > %.1f%%", scopes.oversatPct, oversatThresholdPct))
         }
         if scopes.skinAnchor.detected && !scopes.skinAnchor.inTargetWindow {
-            issues.append(String(format: "skin_anchor out of target window (luma=%.2f, hue=%.1f°)", scopes.skinAnchor.luma, scopes.skinAnchor.hueDeg))
+            issues.append(String(format: "skin_anchor out of target window (luma=%.2f, hue=%.1f°)", scopes.skinAnchor.luma, scopes.skinAnchor.hueDeg ?? 0))
         }
         return issues
     }
@@ -202,13 +208,30 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
         let isHDR = await adapter.isHDREditing()
         let baseSettings = await adapter.currentSettings()
         let currentState = await adapter.currentStateUI()
-        var currentParams = (currentState["parameters"]?.objectValue) ?? [:]
+        let initialParams = (currentState["state_ui"]?.objectValue) ?? (currentState["parameters"]?.objectValue) ?? [:]
+        var currentParams = initialParams
 
         var scopes = try await adapter.currentScopes()
         var previewB64 = initialPreviewJPEGBase64
-        var accumulated: [String: JSONValue] = [:]
+        var touchedKeys = Set<String>()
+        var allClampedFields = Set<String>()
+        var effectiveConfirmJump = confirmLargeJump
         var traces: [DarkroomStepTrace] = []
         var stepNumber = 0
+
+        func computeNetDiff() -> [String: JSONValue] {
+            var diff: [String: JSONValue] = [:]
+            for k in touchedKeys {
+                guard let nextVal = currentParams[k] else { continue }
+                if let nextNum = nextVal.numberValue {
+                    let baseNum = initialParams[k]?.numberValue ?? AdjustmentFieldSpec.v25ParametersById[k]?.macosUI.defaultValue.numberValue ?? 0.0
+                    diff[k] = .number(((nextNum - baseNum) * 1_000_000).rounded() / 1_000_000)
+                } else {
+                    diff[k] = nextVal
+                }
+            }
+            return diff
+        }
 
         for idx in 1...maxReasoningSteps {
             try checkCancellation(adapter)
@@ -236,18 +259,23 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
                 )
             )
             try checkCancellation(adapter)
+            if response.confirmLargeJump {
+                effectiveConfirmJump = true
+            }
 
-            let clamped = AgentV25ParameterMapper.sanitizeAndClampChanges(
+            let report = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
                 response.changes.mapValues(\.foundationObject),
+                mode: response.mode,
+                currentUIState: currentParams,
                 isHDREditing: isHDR,
                 allowLocalMasks: true
             )
-            for (k, v) in clamped {
-                accumulated[k] = v
-                currentParams[k] = v
-            }
+            allClampedFields.formUnion(report.clampedOrScrubbedFields)
+            currentParams = report.nextUIState
+            touchedKeys.formUnion(report.sanitizedChanges.keys)
 
-            let previewResult = try await adapter.renderZeroWritePreview(accumulated)
+            let netDiff = computeNetDiff()
+            let previewResult = try await adapter.renderZeroWritePreview(netDiff)
             scopes = previewResult.scopes
             if let nextB64 = previewResult.jpegBase64 {
                 previewB64 = nextB64
@@ -258,7 +286,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
                 phase: "reasoning",
                 summary: response.stepSummary,
                 reasoning: response.reasoning,
-                proposedChanges: clamped,
+                proposedChanges: report.sanitizedChanges,
                 scopesAfter: scopes
             ))
             adapter.onStepProgress(AgentStepRecord(
@@ -304,18 +332,23 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
                 )
             )
             try checkCancellation(adapter)
+            if response.confirmLargeJump {
+                effectiveConfirmJump = true
+            }
 
-            let clamped = AgentV25ParameterMapper.sanitizeAndClampChanges(
+            let report = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
                 response.changes.mapValues(\.foundationObject),
+                mode: response.mode,
+                currentUIState: currentParams,
                 isHDREditing: isHDR,
                 allowLocalMasks: true
             )
-            for (k, v) in clamped {
-                accumulated[k] = v
-                currentParams[k] = v
-            }
+            allClampedFields.formUnion(report.clampedOrScrubbedFields)
+            currentParams = report.nextUIState
+            touchedKeys.formUnion(report.sanitizedChanges.keys)
 
-            let previewResult = try await adapter.renderZeroWritePreview(accumulated)
+            let netDiff = computeNetDiff()
+            let previewResult = try await adapter.renderZeroWritePreview(netDiff)
             scopes = previewResult.scopes
             if let nextB64 = previewResult.jpegBase64 {
                 previewB64 = nextB64
@@ -326,7 +359,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
                 phase: "convergence",
                 summary: response.stepSummary,
                 reasoning: response.reasoning,
-                proposedChanges: clamped,
+                proposedChanges: report.sanitizedChanges,
                 scopesAfter: scopes
             ))
             adapter.onStepProgress(AgentStepRecord(
@@ -337,17 +370,21 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             ))
         }
 
+        let finalDiff = computeNetDiff()
         let jumpCheck = AgentV25ParameterMapper.checkLargeJump(
-            changes: accumulated,
+            changes: finalDiff,
+            mode: "diff",
             currentSettings: baseSettings
         )
         return DarkroomAgentRunResult(
-            proposedChanges: accumulated,
+            proposedChanges: finalDiff,
+            finalUIState: currentParams,
+            clampedFields: allClampedFields.sorted(),
             finalScopes: scopes,
             steps: traces,
             convergenceTriggered: convergenceTriggered,
             jumpCheck: jumpCheck,
-            requiresJumpConfirmation: jumpCheck.requiresConfirmation && !confirmLargeJump,
+            requiresJumpConfirmation: jumpCheck.requiresConfirmation && !effectiveConfirmJump,
             zeroWrite: true,
             previewJPEGBase64: previewB64
         )
