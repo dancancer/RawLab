@@ -48,7 +48,8 @@ class CTestInventoryTests(unittest.TestCase):
         gles_shader_real["command"] = ["/usr/bin/python3", "/repo/lutools/tests/check_gles_shader.py"]
         gles_shader_real["properties"].append({"name": "TIMEOUT", "value": 300.0})
         gles_shader_placeholder = _make_entry("gles_shader", ["gpu", "gles_shader", "ci_macos_arm64", "ci_macos_x86_64"])
-        gles_shader_placeholder["command"] = ["python.exe", "-c", "import sys; sys.exit(77)"]
+        gles_shader_placeholder["command"] = [
+            "python.exe", "-c", "import sys; print('SKIP gles_shader: glslangValidator unavailable'); sys.exit(77)"]
         gles_shader_placeholder["properties"].append({"name": "SKIP_RETURN_CODE", "value": 77})
         mac_data = {
             "tests": [
@@ -325,10 +326,11 @@ class CTestInventoryTests(unittest.TestCase):
             return cci.validate_ctest_inventory({"tests": [entry]}, ci_label="ci_macos_arm64")
 
         python = "/usr/bin/python3"
-        stub = [python, "-c", "import sys; print('SKIP: glslangValidator unavailable'); sys.exit(77)"]
         for name, script in (("gles_shader", "check_gles_shader.py"),
                              ("analog_engine_shader_syntax", "analog_engine_validate_shaders.py")):
             real = [python, f"/repo/lutools/tests/{script}"]
+            # lutools/CMakeLists.txt 里占位版本的原样写法。
+            stub = [python, "-c", f"import sys; print('SKIP {name}: glslangValidator unavailable'); sys.exit(77)"]
             with self.subTest(name=name):
                 self.assertEqual(check(name, real, 300.0), [])
                 for timeout in (None, 0.0, 1500.0):
@@ -340,6 +342,15 @@ class CTestInventoryTests(unittest.TestCase):
                 # 豁免只认「-c 内联 + SKIP_RETURN_CODE」：真实脚本带 SKIP_RETURN_CODE、或内联命令不带它，都不豁免。
                 self.assertEqual(len(check(name, real, skip_code=True)), 1)
                 self.assertEqual(len(check(name, stub)), 1)
+                # -c 后面的代码只能打印一行 SKIP 再以 SKIP_RETURN_CODE 退出；借 -c 跑真实检查、退出码对不上、
+                # 多带参数都不算占位版本。
+                for command in (
+                    [python, "-c", f"import runpy; runpy.run_path('/repo/lutools/tests/{script}')"],
+                    [python, "-c", f"import sys; print('SKIP {name}: x'); import runpy; runpy.run_path('{script}')"],
+                    [python, "-c", f"import sys; print('SKIP {name}: glslangValidator unavailable'); sys.exit(0)"],
+                    stub + ["--validator", "glslangValidator"],
+                ):
+                    self.assertEqual(len(check(name, command, skip_code=True)), 1, command)
 
     def test_standalone_d3d11_shader_layout_carries_the_d3d11_shader_timeout(self) -> None:
         # 独立 WARP 工程把 d3d11_shader_tests.cpp 注册为 d3d11_shader_layout，清单检查不读这个工程的

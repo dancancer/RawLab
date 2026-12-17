@@ -201,14 +201,23 @@ def test_timeout(entry: dict) -> float | None:
 
 
 def is_skip_placeholder(entry: dict) -> bool:
-    """Whether a CTest is an inline `<python> -c ...` stub that only reports SKIP_RETURN_CODE.
+    """Whether a CTest is lutools' inline placeholder for a check whose tool is missing.
 
-    lutools registers such a stub under the real test's name when a tool the check needs (here
-    glslangValidator) is missing. A real check always runs a script or executable, never `-c`.
+    When glslangValidator is missing, lutools/CMakeLists.txt registers under the real test's name exactly
+    `<python> -c "import sys; print('SKIP <name>: <reason>'); sys.exit(<code>)"` with SKIP_RETURN_CODE
+    <code>. It prints one line and exits. Anything else, such as running a script through runpy or exiting
+    with another code, is not a placeholder and needs a TIMEOUT.
     """
     command = entry.get("command") or []
-    has_skip_code = any(prop.get("name") == "SKIP_RETURN_CODE" for prop in entry.get("properties", []))
-    return has_skip_code and len(command) >= 2 and command[1] == "-c"
+    skip_code = next(
+        (prop.get("value") for prop in entry.get("properties", []) if prop.get("name") == "SKIP_RETURN_CODE"),
+        None,
+    )
+    if skip_code is None or len(command) != 3 or command[1] != "-c":
+        return False
+    name = re.escape(entry.get("name", ""))
+    code = re.fullmatch(rf"import sys; print\('SKIP {name}: [^'\\\n]*'\); sys\.exit\((\d+)\)", command[2])
+    return bool(code) and int(code.group(1)) == int(skip_code)
 
 
 def test_executable_stem(entry: dict) -> str | None:
