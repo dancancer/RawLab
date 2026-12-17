@@ -28,10 +28,12 @@ constexpr double kSkinWindowSatMax = 48.0;
 constexpr double kSkinWindowBrightnessMin = 42.0;
 constexpr double kSkinWindowBrightnessMax = 78.0;
 
-// Rec.709 亮度系数，与 diagnosePixelBuffer 的逐像素亮度一致。
-constexpr double kLumaR = 0.2126;
-constexpr double kLumaG = 0.7152;
-constexpr double kLumaB = 0.0722;
+// Rec.709 亮度系数（0.2126/0.7152/0.0722）放大一万倍的整数形式。直方图用整数运算，
+// 浮点下 x.5 常被算成 x.4999…，且 arm64 可能收缩成 FMA 而 x64 不会，两端会差 1。
+constexpr uint64_t kLumaR1e4 = 2126;
+constexpr uint64_t kLumaG1e4 = 7152;
+constexpr uint64_t kLumaB1e4 = 722;
+constexpr uint64_t kLumaScale = 10000;
 
 // 与 bsh_diagnostics.cpp 的 roundN 相同：先放大再按 IEEE 默认的银行家舍入取整。
 // 诊断结构里是 float，统一舍入后两端输出的十进制值完全一致。
@@ -169,14 +171,15 @@ RenderStatus deriveAgentScopes(
     }
 
     if (rgbBins != nullptr) {
-        // 用核心通道直方图按 Rec.709 系数合成一条亮度直方图，逐项四舍五入为整数计数。
+        // 用核心通道直方图按 Rec.709 系数合成一条亮度直方图，逐项 0.5 进位为整数计数。
+        // 三项各不超过 7152 × UINT32_MAX，和远小于 uint64 上限，不会溢出。
         out.histogram_bin_count = SONY2FUJI_AGENT_HISTOGRAM_BINS;
-        constexpr double kMax = static_cast<double>(std::numeric_limits<uint32_t>::max());
+        constexpr uint64_t kMax = std::numeric_limits<uint32_t>::max();
         for (uint32_t i = 0; i < SONY2FUJI_AGENT_HISTOGRAM_BINS; ++i) {
-            const double v = kLumaR * rgbBins[i] +
-                kLumaG * rgbBins[SONY2FUJI_AGENT_HISTOGRAM_BINS + i] +
-                kLumaB * rgbBins[2u * SONY2FUJI_AGENT_HISTOGRAM_BINS + i];
-            out.histogram[i] = static_cast<uint32_t>(std::min(kMax, std::floor(v + 0.5)));
+            const uint64_t weighted = kLumaR1e4 * rgbBins[i] +
+                kLumaG1e4 * rgbBins[SONY2FUJI_AGENT_HISTOGRAM_BINS + i] +
+                kLumaB1e4 * rgbBins[2u * SONY2FUJI_AGENT_HISTOGRAM_BINS + i];
+            out.histogram[i] = static_cast<uint32_t>(std::min(kMax, (weighted + kLumaScale / 2) / kLumaScale));
         }
     }
     return RenderStatus::Ok;

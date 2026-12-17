@@ -142,6 +142,7 @@ struct MacAgentTests {
         testV25MapperAndGuardrails()
         testKeychainRedactionAndVlmPreconditions()
         try testSharedScopeMetricsFixture()
+        try testScopeAnchorIndexSurvivesFailedProbe()
         try await testOfflineDarkroomReplayFixture()
         try await testEditorModelAgentTakeoverUndoBaselineAndIpc()
         print("ALL MAC AGENT TESTS PASSED")
@@ -275,7 +276,7 @@ struct MacAgentTests {
         let data = try Data(contentsOf: cwd.appendingPathComponent("Shared/fixtures/agent-scope-metrics-v1.json"))
         let root = try JSONSerialization.jsonObject(with: data) as! [String: Any]
         let cases = root["cases"] as! [[String: Any]]
-        check(cases.count >= 8, "Loaded shared agent scope metric cases")
+        check(cases.count >= 9, "Loaded shared agent scope metric cases")
 
         func number(_ value: Any?) -> Double { (value as? NSNumber)?.doubleValue ?? 0 }
         func wire(_ value: Any?) -> JSONValue {
@@ -350,6 +351,50 @@ struct MacAgentTests {
             }
             check(out["histogram"] == .array(expectedBins), "\(id): histogram matches shared fixture")
         }
+    }
+
+    /// 前一个探针取样失败（坐标非有限）被跳过后，线上 anchor_index 仍是调用方的原始下标，而不是核心看到的压缩下标。
+    static func testScopeAnchorIndexSurvivesFailedProbe() throws {
+        let width = 16
+        let height = 16
+        var pixels = [UInt8](repeating: 255, count: width * height * 4)
+        for off in stride(from: 0, to: pixels.count, by: 4) {
+            // HSB 约 25°/35%/65%：在肤色门限内
+            pixels[off] = 166
+            pixels[off + 1] = 132
+            pixels[off + 2] = 108
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let image = CGImage(
+                  width: width,
+                  height: height,
+                  bitsPerComponent: 8,
+                  bitsPerPixel: 32,
+                  bytesPerRow: width * 4,
+                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                  bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue),
+                  provider: provider,
+                  decode: nil,
+                  shouldInterpolate: false,
+                  intent: .defaultIntent
+              ) else {
+            throw RenderError.failed("skin probe image creation failed")
+        }
+        // 初始化会把坐标夹到 0..1，这里在初始化后写入 NaN，模拟取样失败的探针。
+        var failed = AgentRegionAnchor(id: "anchor_1", x: 0.5, y: 0.5, r: 0, g: 0, b: 0, luma: 0, hueDeg: 0, satPct: 0)
+        failed.x = .nan
+        let skin = AgentRegionAnchor(id: "anchor_2", x: 0.5, y: 0.5, r: 0, g: 0, b: 0, luma: 0, hueDeg: 0, satPct: 0)
+        let samples = EditorModel.agentScopeAnchorSamples([failed, skin], in: image)
+        check(samples.count == 1 && samples.first?.probeIndex == 1, "failed probe is skipped and the surviving probe keeps caller index 1")
+
+        var diag = sony2fuji_bsh_diagnosis()
+        diag.version = SONY2FUJI_BSH_DIAGNOSIS_VERSION
+        diag.struct_size = UInt32(MemoryLayout<sony2fuji_bsh_diagnosis>.size)
+        guard let metrics = AgentBshAnalyzer.deriveMetrics(diagnosis: diag, anchors: samples, rgbBins: nil) else {
+            throw RenderError.failed("sony2fuji_derive_agent_scopes rejected the probe sample")
+        }
+        check(metrics.skinAnchor.source == "probe_sample" && metrics.skinAnchor.anchorIndex == 1,
+              "skin anchor_index is the caller's probe index after a failed probe (got \(metrics.skinAnchor.source) \(metrics.skinAnchor.anchorIndex))")
     }
 
     static func testOfflineDarkroomReplayFixture() async throws {

@@ -200,6 +200,32 @@
         "skin_anchor": {"detected": false, "source": "none", "anchor_index": -1, "hue_deg": null, "saturation_pct": null, "lightness_pct": null, "luma": 0.0, "in_target_window": true},
         "histogram": {"bin_count": 256, "nonzero": {"0": 21, "128": 51, "255": 27}}
       }
+    },
+    {
+      "id": "luma_histogram_exact_half_rounds_up",
+      "description": "Weighted sums that are exactly x.5 round up on every platform: bin 0 (G 14, B 76) is 15.5 -> 16 and bin 1 (G 41, B 44) is 32.5 -> 33. Double math yields 15.4999... for bin 0, and FMA contraction can move bin 1.",
+      "diagnosis": {
+        "white_blowout_pct": 0.0,
+        "shadow_crush_pct": 0.0,
+        "melting_saturation_pct": 0.0,
+        "mean_luma_0_1": 0.5,
+        "hsl_orange": {"active": 0, "coverage_pct": 0.0, "mean_hue_deg": 0.0, "mean_sat_pct": 0.0, "mean_brightness_pct": 0.0}
+      },
+      "anchors": [],
+      "rgb_bins": {
+        "r": {},
+        "g": {"0": 14, "1": 41},
+        "b": {"0": 76, "1": 44}
+      },
+      "expected": {
+        "highlight_clip_pct": 0.0,
+        "shadow_clip_pct": 0.0,
+        "oversat_pct": 0.0,
+        "luma_mean": 0.5,
+        "channel_clip_high_any_pct": 0.0,
+        "skin_anchor": {"detected": false, "source": "none", "anchor_index": -1, "hue_deg": null, "saturation_pct": null, "lightness_pct": null, "luma": 0.0, "in_target_window": true},
+        "histogram": {"bin_count": 256, "nonzero": {"0": 16, "1": 33}}
+      }
     }
   ]
 }

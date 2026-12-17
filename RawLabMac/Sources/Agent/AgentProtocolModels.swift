@@ -1060,28 +1060,40 @@ public struct AgentScopesMetrics: Equatable, Codable, Sendable {
 }
 
 /// 传给核心推导的探针样本；颜色值来自核心采样函数，isSkin 对应 IPC 里的 kind == "skin"。
+/// probeIndex 是该探针在调用方探针列表里的原始下标：取样失败的探针不会传给核心，
+/// 核心返回的下标要经它换回原始下标，后面的探针才不会错位。为 nil 时按数组下标处理。
 public struct AgentScopeAnchorSample: Equatable, Sendable {
     public var hueDeg: Double
     public var saturationPct: Double
     public var brightnessPct: Double
     public var luma: Double
     public var isSkin: Bool
+    public var probeIndex: Int?
 
-    public init(hueDeg: Double, saturationPct: Double, brightnessPct: Double, luma: Double, isSkin: Bool = false) {
+    public init(
+        hueDeg: Double,
+        saturationPct: Double,
+        brightnessPct: Double,
+        luma: Double,
+        isSkin: Bool = false,
+        probeIndex: Int? = nil
+    ) {
         self.hueDeg = hueDeg
         self.saturationPct = saturationPct
         self.brightnessPct = brightnessPct
         self.luma = luma
         self.isSkin = isSkin
+        self.probeIndex = probeIndex
     }
 
-    public init(_ sample: InspectionColorSample, isSkin: Bool = false) {
+    public init(_ sample: InspectionColorSample, isSkin: Bool = false, probeIndex: Int? = nil) {
         self.init(
             hueDeg: sample.hueDeg,
             saturationPct: sample.saturationPct,
             brightnessPct: sample.brightnessPct,
             luma: sample.luminance,
-            isSkin: isSkin
+            isSkin: isSkin,
+            probeIndex: probeIndex
         )
     }
 }
@@ -1163,6 +1175,8 @@ public enum AgentBshAnalyzer {
         }
 
         let detected = out.skin_detected != 0
+        let coreIndex = Int(out.skin_anchor_index)
+        let anchorIndex = anchors.indices.contains(coreIndex) ? (anchors[coreIndex].probeIndex ?? coreIndex) : coreIndex
         let skinAnchor = AgentSkinAnchorTelemetry(
             detected: detected,
             luma: out.skin_luma,
@@ -1171,7 +1185,7 @@ public enum AgentBshAnalyzer {
             lightnessPct: out.skin_lightness_pct,
             inTargetWindow: out.skin_in_target_window != 0,
             source: skinSourceName(out.skin_source),
-            anchorIndex: Int(out.skin_anchor_index)
+            anchorIndex: anchorIndex
         )
         let binCount = Int(min(out.histogram_bin_count, SONY2FUJI_AGENT_HISTOGRAM_BINS))
         let histogram: [Int] = withUnsafeBytes(of: &out.histogram) { raw in

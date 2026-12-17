@@ -389,7 +389,7 @@ public sealed class AgentTests
         var fixturePath = Path.Combine(FindRepoRoot(), "Shared", "fixtures", "agent-scope-metrics-v1.json");
         using var doc = JsonDocument.Parse(File.ReadAllText(fixturePath));
         var cases = doc.RootElement.GetProperty("cases").EnumerateArray().ToList();
-        Assert.True(cases.Count >= 8, "shared scope fixture lost cases");
+        Assert.True(cases.Count >= 9, "shared scope fixture lost cases");
 
         static float F(JsonElement obj, string key) =>
             obj.TryGetProperty(key, out var v) ? (float)v.GetDouble() : 0f;
@@ -414,7 +414,7 @@ public sealed class AgentTests
                 Active = o.GetProperty("active").GetInt32()
             };
 
-            var anchors = new List<(AgentAnchorSampleMetrics Sample, bool IsSkin)>();
+            var anchors = new List<(AgentAnchorSampleMetrics Sample, bool IsSkin, int ProbeIndex)>();
             foreach (var a in testCase.GetProperty("anchors").EnumerateArray())
             {
                 anchors.Add((new AgentAnchorSampleMetrics(
@@ -424,7 +424,8 @@ public sealed class AgentTests
                     a.GetProperty("saturation_pct").GetDouble(),
                     a.GetProperty("brightness_pct").GetDouble(),
                     [0, 0, 0], "orange"),
-                    a.GetProperty("kind").GetString() == "skin"));
+                    a.GetProperty("kind").GetString() == "skin",
+                    anchors.Count));
             }
 
             uint[]? rgbBins = null;
@@ -479,6 +480,37 @@ public sealed class AgentTests
             var gotBins = Assert.IsAssignableFrom<IEnumerable<int>>(wire["histogram"]).ToArray();
             Assert.True(expectedBins.SequenceEqual(gotBins), $"{id}: histogram differs (got {gotBins.Length} bins)");
         }
+    }
+
+    // 前一个探针取样失败（坐标非有限）被跳过后，线上 anchor_index 仍是调用方的原始下标，而不是核心看到的压缩下标。
+    [Fact]
+    [Trait("Category", "Native")]
+    [Trait("Suite", "default")]
+    public void ScopeAnchorIndex_KeepsCallerProbeIndexAfterFailedProbe()
+    {
+        Assert.True(Native.IsNativeLibraryAvailable(), "Native sony2fuji.dll must be loadable for probe sampling.");
+        const int size = 16;
+        var rgba = new byte[size * size * 4];
+        for (var i = 0; i < rgba.Length; i += 4)
+        {
+            // HSB 约 25°/35%/65%：在肤色门限内
+            rgba[i] = 166;
+            rgba[i + 1] = 132;
+            rgba[i + 2] = 108;
+            rgba[i + 3] = 255;
+        }
+        var anchors = new[]
+        {
+            new AgentRegionAnchor("probe_failed", double.NaN, 0.5),
+            new AgentRegionAnchor("probe_skin", 0.5, 0.5)
+        };
+
+        var metrics = AgentBshAnalyzer.DiagnoseRgba8(rgba, size, size, size * 4, null, anchors);
+
+        Assert.Single(metrics.Anchors);
+        Assert.Equal("probe_sample", metrics.SkinAnchor.Source);
+        Assert.Equal(1, metrics.SkinAnchor.AnchorIndex);
+        Assert.Equal("probe_skin", metrics.SkinAnchor.Label);
     }
 
     [Fact]

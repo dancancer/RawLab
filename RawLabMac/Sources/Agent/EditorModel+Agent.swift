@@ -219,10 +219,11 @@ extension EditorModel: AgentWindowRpcHandler {
     }
 
     /// 探针在被分析的同一张图上取样；macOS 探针没有 kind，全部按普通探针交给核心。
-    private static func agentScopeAnchorSamples(_ anchors: [AgentRegionAnchor], in image: CGImage) -> [AgentScopeAnchorSample] {
-        anchors.compactMap { a in
+    /// 取样失败的探针被跳过，probeIndex 记下原始下标，线上的 anchor_index 不会因此错位。
+    static func agentScopeAnchorSamples(_ anchors: [AgentRegionAnchor], in image: CGImage) -> [AgentScopeAnchorSample] {
+        anchors.enumerated().compactMap { index, a in
             InspectionSamplerCache.shared.sample(image, atNormalized: CGPoint(x: a.x, y: a.y), radiusPixels: 1)
-                .map { AgentScopeAnchorSample($0) }
+                .map { AgentScopeAnchorSample($0, probeIndex: index) }
         }
     }
 

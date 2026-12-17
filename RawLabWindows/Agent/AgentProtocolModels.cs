@@ -338,11 +338,13 @@ public static class AgentBshAnalyzer
             if (st != Native.StatusOk)
                 throw new InvalidOperationException($"sony2fuji_diagnose_image failed with status {st}.");
 
-            var sampledAnchors = new List<(AgentAnchorSampleMetrics Sample, bool IsSkin)>();
+            // 取样失败的探针不传给核心；ProbeIndex 记下调用方的原始下标，线上 anchor_index 不会因此错位。
+            var sampledAnchors = new List<(AgentAnchorSampleMetrics Sample, bool IsSkin, int ProbeIndex)>();
             if (anchors is { Count: > 0 })
             {
-                foreach (var anchor in anchors)
+                for (var probeIndex = 0; probeIndex < anchors.Count; probeIndex++)
                 {
+                    var anchor = anchors[probeIndex];
                     var nx = (float)Math.Clamp(anchor.NormX, 0.0, 1.0);
                     var ny = (float)Math.Clamp(anchor.NormY, 0.0, 1.0);
                     var query = Native.BshSampleQuery.Create(nx, ny, (float)Math.Clamp(anchor.RadiusNorm, 0.0, 0.25));
@@ -361,7 +363,7 @@ public static class AgentBshAnalyzer
                             sample.Hsb[2],
                             [(int)sample.Rgb8Bit[0], (int)sample.Rgb8Bit[1], (int)sample.Rgb8Bit[2]],
                             FormatHslChannel(sample.NearestHslChannel));
-                        sampledAnchors.Add((item, string.Equals(anchor.Kind, "skin", StringComparison.OrdinalIgnoreCase)));
+                        sampledAnchors.Add((item, string.Equals(anchor.Kind, "skin", StringComparison.OrdinalIgnoreCase), probeIndex));
                     }
                 }
             }
@@ -376,11 +378,12 @@ public static class AgentBshAnalyzer
 
     // 高光裁切、肤色锚点与窗口、亮度直方图都由核心 sony2fuji_derive_agent_scopes 推导，这里只搬运字段。
     // histogram 只在是核心 768 项通道直方图时传入；否则输出空直方图，不再自行合成。
+    // 核心返回的是 anchors 里的下标，输出前换回 ProbeIndex（调用方探针列表里的原始下标）。
     internal static AgentScopesMetrics DeriveMetrics(
         Native.BshDiagnosis diag,
         int width,
         int height,
-        IReadOnlyList<(AgentAnchorSampleMetrics Sample, bool IsSkin)> anchors,
+        IReadOnlyList<(AgentAnchorSampleMetrics Sample, bool IsSkin, int ProbeIndex)> anchors,
         uint[]? histogram)
     {
         var nativeAnchors = anchors.Select(a => new Native.AgentAnchorSample
@@ -400,9 +403,11 @@ public static class AgentBshAnalyzer
             throw new InvalidOperationException($"sony2fuji_derive_agent_scopes failed with status {st}.");
 
         var detected = scopes.SkinDetected != 0;
-        var index = scopes.SkinAnchorIndex;
-        var label = index >= 0 && index < anchors.Count
-            ? anchors[index].Sample.Id
+        var coreIndex = scopes.SkinAnchorIndex;
+        var fromProbe = coreIndex >= 0 && coreIndex < anchors.Count;
+        var index = fromProbe ? anchors[coreIndex].ProbeIndex : coreIndex;
+        var label = fromProbe
+            ? anchors[coreIndex].Sample.Id
             : detected ? "orange_hsl" : "none";
         var skin = new AgentSkinAnchorMetrics(
             Detected: detected,

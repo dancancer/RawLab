@@ -105,7 +105,7 @@ int runAgentScopesFixture() {
     const auto fixture = nlohmann::json::parse(stream);
     REQUIRE(fixture.at("schema_version").get<int>() == 1);
     const auto& cases = fixture.at("cases");
-    REQUIRE(cases.is_array() && cases.size() >= 8);
+    REQUIRE(cases.is_array() && cases.size() >= 9);
     for (const auto& c : cases) {
         const std::string id = c.at("id").get<std::string>();
         std::cerr << "agent scopes case: " << id << "\n";
@@ -226,7 +226,7 @@ int runAgentScopesGuards() {
     std::vector<uint32_t> bins(768, std::numeric_limits<uint32_t>::max());
     REQUIRE(sony2fuji_derive_agent_scopes(&diag, &anchor, 1, bins.data(), &out) == SONY2FUJI_STATUS_OK);
     REQUIRE(out.histogram_bin_count == SONY2FUJI_AGENT_HISTOGRAM_BINS);
-    REQUIRE(out.histogram[0] >= std::numeric_limits<uint32_t>::max() - 1u);
+    REQUIRE(out.histogram[0] == std::numeric_limits<uint32_t>::max());
     REQUIRE(out.skin_source == SONY2FUJI_AGENT_SKIN_PROBE_SAMPLE && out.skin_anchor_index == 0);
     return 0;
 }
