@@ -134,13 +134,16 @@ int testHardware(uint64_t cap) {
     require(adapterMemory(low, high, dedicated, shared), "renderer adapter is enumerable");
     const uint64_t sizedFrom = capVramBytes(dedicated > 0 ? dedicated : shared, cap);
     const size_t expectedHdr = std::clamp<size_t>(size_t(sizedFrom / 16u), hdr::detail::kHdrBandBytes, size_t(kGiB));
-    // 照片渲染器（#933 G2）：常驻总量为 DXGI 额度（套用开关后）的 80%，单资源上限按显存 / 4。
+    // 照片渲染器（#933 G2）：常驻总量为 DXGI 额度（套用开关后）的 80%，单资源上限按显存 / 4；
+    // 能分带的配方沿用旧规则，单缓冲上限与 HDR 同为 clamp(显存 / 16, 一个分带, 1 GiB)。
+    const size_t expectedLegacy = std::clamp<size_t>(size_t(sizedFrom / 16u), kPhotoTileBytes, size_t(kGiB));
     const GpuMemoryBudget photoBudget = renderer.memoryBudget();
     const size_t photo = renderer.residentBudgetBytes();
     const size_t hdrBudget = hdr::detail::d3d11HdrResidentBudget();
     std::cout << "adapter dedicated=" << (dedicated >> 20) << " MiB, cap=" << (cap >> 20) << " MiB, photo device budget="
               << (photoBudget.deviceBudgetBytes >> 20) << " MiB (source " << int(photoBudget.source)
               << "), photo resident=" << (photo >> 20) << " MiB, max buffer=" << (photoBudget.maxBufferBytes >> 20)
+              << " MiB, legacy per-buffer=" << (photoBudget.legacyResidentBufferBytes >> 20)
               << " MiB, HDR budget=" << (hdrBudget >> 20) << " MiB" << std::endl;
     // Every call site is checked before failing, so one red run names each one that ignores the switch.
     std::string failures;
@@ -155,6 +158,9 @@ int testHardware(uint64_t cap) {
         "photo renderer resident budget is not 80% of the device budget: " + std::to_string(photo));
     check(photoBudget.maxBufferBytes == d3d11MaxResourceBytes(sizedFrom),
         "photo renderer single-buffer limit ignores the switch: " + std::to_string(photoBudget.maxBufferBytes));
+    check(photoBudget.legacyResidentBufferBytes == expectedLegacy,
+        "photo renderer legacy per-buffer rule ignores the switch: " +
+            std::to_string(photoBudget.legacyResidentBufferBytes) + " != " + std::to_string(expectedLegacy));
     check(hdrBudget == expectedHdr, "HDR context resident budget ignores the switch: " + std::to_string(hdrBudget) +
         " != " + std::to_string(expectedHdr));
 

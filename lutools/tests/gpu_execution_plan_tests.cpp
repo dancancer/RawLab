@@ -44,6 +44,8 @@ const GpuMemoryBudget kSim8 = d3d11MemoryBudget(k48G, 8 * kGiB, 16 * kMiB);
 const GpuMemoryBudget kReal48 = d3d11MemoryBudget(k48G, 0, 16 * kMiB);
 const GpuMemoryBudget kCard4 = d3d11MemoryBudget(adapter(4 * kGiB, 16 * kGiB, 3584 * kMiB), 0, 16 * kMiB);
 const GpuMemoryBudget kIgpu = d3d11MemoryBudget(adapter(128 * kMiB, 16 * kGiB, 8 * kGiB), 0, 16 * kMiB);
+// 8 GB 卡但被其他程序占去大半：DXGI 只给 2 GiB。
+const GpuMemoryBudget kBusy8 = d3d11MemoryBudget(adapter(8 * kGiB, 16 * kGiB, 2 * kGiB), 0, 16 * kMiB);
 const GpuMemoryBudget kDefault = defaultD3D11MemoryBudget(16 * kMiB);
 
 using S = GpuStage;
@@ -81,7 +83,13 @@ void budgetAdapter() {
     RAWLAB_CHECK(smallCard.deviceBudgetBytes == 1800 * kMiB, "the switch never raises a smaller real budget");
 
     RAWLAB_CHECK(kDefault.residentBudgetBytes == 1 * kGiB && kDefault.maxBufferBytes == 16 * kMiB &&
-        kDefault.source == GpuBudgetSource::Fixed, "default budget keeps the 16 MiB per-buffer rule");
+        kDefault.legacyResidentBufferBytes == 16 * kMiB && kDefault.source == GpuBudgetSource::Fixed,
+        "default budget keeps the 16 MiB per-buffer rule");
+    // 旧常驻规则 clamp(显存 / 16, 16 MiB, 1 GiB)，模拟开关同样生效。
+    RAWLAB_CHECK(kSim8.legacyResidentBufferBytes == 512 * kMiB, "8 GiB switch: legacy per-buffer rule is 512 MiB");
+    RAWLAB_CHECK(kReal48.legacyResidentBufferBytes == 1 * kGiB, "48 GB: legacy per-buffer rule is capped at 1 GiB");
+    RAWLAB_CHECK(kCard4.legacyResidentBufferBytes == 256 * kMiB, "4 GB card: legacy per-buffer rule is 256 MiB");
+    RAWLAB_CHECK(kIgpu.legacyResidentBufferBytes == 16 * kMiB, "iGPU: legacy per-buffer rule keeps the 16 MiB floor");
 }
 
 struct Row {
@@ -95,26 +103,35 @@ struct Row {
 
 void tierTable() {
     const Row rows[] = {
-        // 模拟 8 GiB：G2 的目标——A7RM5 的蒙版和污点修复改为整幅常驻。
+        // 模拟 8 GiB：G2 的目标——A7RM5 的蒙版和污点修复（不能分带）按总量放得下，改为整幅常驻。
         {"A7RM5 mask, 8 GiB", kMask, kA7RM5, &kSim8, GpuExecutionTier::Resident, GpuPlanLimit::None},
         {"A7RM5 heal, 8 GiB", kHeal, kA7RM5, &kSim8, GpuExecutionTier::Resident, GpuPlanLimit::None},
-        {"A7RM5 heavy photo, 8 GiB", kHeavy, kA7RM5, &kSim8, GpuExecutionTier::Resident, GpuPlanLimit::None},
+        // 能分带的配方保持改动前的选择：单个 RGB 缓冲 722 MB > 512 MiB，仍走分带（总量虽然放得下）。
+        {"A7RM5 heavy photo, 8 GiB", kHeavy, kA7RM5, &kSim8, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
+        {"A7RM5 photo, 8 GiB", kPhoto, kA7RM5, &kSim8, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
         // G9M2 的蒙版 72 B/px x 100 MP = 6.7 GiB，超过 6.4 GiB，又不能分带：等 G3/G4。
         {"G9M2 mask, 8 GiB", kMask, kG9M2, &kSim8, GpuExecutionTier::Unsupported, GpuPlanLimit::ResidentTotal},
         // G9M2 的污点修复只要 36 B/px = 3.4 GiB，按总量判断放得下。
         {"G9M2 heal, 8 GiB", kHeal, kG9M2, &kSim8, GpuExecutionTier::Resident, GpuPlanLimit::None},
-        {"G9M2 heavy photo, 8 GiB", kHeavy, kG9M2, &kSim8, GpuExecutionTier::Banded, GpuPlanLimit::ResidentTotal},
+        {"G9M2 heavy photo, 8 GiB", kHeavy, kG9M2, &kSim8, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
         {"K-1 heavy photo, 8 GiB", kHeavy, kK1, &kSim8, GpuExecutionTier::Resident, GpuPlanLimit::None},
         {"K-1 mask, 8 GiB", kMask, kK1, &kSim8, GpuExecutionTier::Resident, GpuPlanLimit::None},
-        // 48 GB 卡不设开关：151 MP 的单个 RGB 缓冲 1.8 GB，仍在 2 GiB 资源上限内。
-        {"IQ4 heavy photo, 48 GB", kHeavy, kIQ4, &kReal48, GpuExecutionTier::Resident, GpuPlanLimit::None},
+        // 48 GB 卡不设开关：能分带的大图仍按旧规则（单缓冲 <= 1 GiB），100 MP 以上照旧分带。
+        {"A7RM5 heavy photo, 48 GB", kHeavy, kA7RM5, &kReal48, GpuExecutionTier::Resident, GpuPlanLimit::None},
+        {"G9M2 heavy photo, 48 GB", kHeavy, kG9M2, &kReal48, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
+        {"IQ4 heavy photo, 48 GB", kHeavy, kIQ4, &kReal48, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
+        // 不能分带的蒙版按总量判断：6.7 GiB 在 37 GiB 内，单个 RGB 缓冲 1.2 GB 在 2 GiB 资源上限内。
         {"G9M2 mask, 48 GB", kMask, kG9M2, &kReal48, GpuExecutionTier::Resident, GpuPlanLimit::None},
+        // 旧规则下本来就常驻的仍常驻（不比改动前更严）：DXGI 只给 2 GiB 时 K-1 蒙版总量 2.5 GiB 超出，
+        // 但每个缓冲 416 MiB <= 512 MiB。
+        {"K-1 mask, 8 GB card with 2 GiB DXGI budget", kMask, kK1, &kBusy8, GpuExecutionTier::Resident,
+            GpuPlanLimit::None},
         // 4 GB 卡：A7RM5 蒙版 4.0 GiB 超过 2.8 GiB。
         {"A7RM5 mask, 4 GB", kMask, kA7RM5, &kCard4, GpuExecutionTier::Unsupported, GpuPlanLimit::ResidentTotal},
-        {"A7RM5 photo, 4 GB", kPhoto, kA7RM5, &kCard4, GpuExecutionTier::Resident, GpuPlanLimit::None},
-        // 核显：单资源 128 MiB，12 MP 的 RGB 缓冲 144 MB 放不下。
+        {"A7RM5 photo, 4 GB", kPhoto, kA7RM5, &kCard4, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
+        // 核显：单资源 128 MiB，12 MP 的 RGB 缓冲 144 MB 放不下；能分带的照片按旧规则（16 MiB）分带。
         {"12 MP photo, iGPU", kPhoto, GpuPlanSize::uniform(4000, 3000), &kIgpu, GpuExecutionTier::Banded,
-            GpuPlanLimit::BufferSize},
+            GpuPlanLimit::LegacyBuffer},
         {"12 MP heal, iGPU", kHeal, GpuPlanSize::uniform(4000, 3000), &kIgpu, GpuExecutionTier::Unsupported,
             GpuPlanLimit::BufferSize},
         {"6 MP heal, iGPU", kHeal, GpuPlanSize::uniform(3000, 2000), &kIgpu, GpuExecutionTier::Resident,
@@ -125,7 +142,7 @@ void tierTable() {
         {"16384^2 heal, default", kHeal, GpuPlanSize::uniform(16384, 16384), &kDefault,
             GpuExecutionTier::Unsupported, GpuPlanLimit::ResidentTotal},
         {"1024x1367 photo, default", kPhoto, GpuPlanSize::uniform(1024, 1367), &kDefault, GpuExecutionTier::Banded,
-            GpuPlanLimit::BufferSize},
+            GpuPlanLimit::LegacyBuffer},
         {"96x64 heavy, default", kHeavy, GpuPlanSize::uniform(96, 64), &kDefault, GpuExecutionTier::Resident,
             GpuPlanLimit::None},
         {"8000x6000 surface, 8 GiB", kPhoto.with(S::SurfaceOutput), GpuPlanSize::uniform(8000, 6000), &kSim8,
@@ -146,7 +163,7 @@ void tierTable() {
     // 记账核对用的数值：门禁在 125 上测得 A7RM5 蒙版 4.05 GiB、污点修复 2.03 GiB、重配方 5.96 GiB（不设开关）。
     const auto mask = planGpuExecution(kMask, kA7RM5, kSim8);
     const auto heal = planGpuExecution(kHeal, kA7RM5, kSim8);
-    const auto heavy = planGpuExecution(kHeavy, kA7RM5, kSim8);
+    const auto heavy = planGpuExecution(kHeavy, kA7RM5, kReal48);
     RAWLAB_CHECK(mask.residentDeviceBytes > 4 * kGiB && mask.residentDeviceBytes < 4200 * kMiB,
         "A7RM5 mask plans 72 B/px + tables: " + gib(mask.residentDeviceBytes));
     RAWLAB_CHECK(heal.residentDeviceBytes > 2 * kGiB && heal.residentDeviceBytes < 2100 * kMiB,
@@ -154,7 +171,8 @@ void tierTable() {
     RAWLAB_CHECK(heavy.residentDeviceBytes > 5900 * kMiB && heavy.residentDeviceBytes < 6200 * kMiB,
         "A7RM5 heavy plans 104 B/px + fixed: " + gib(heavy.residentDeviceBytes));
     RAWLAB_CHECK(heavy.hostStagingBytes == uint64_t(9504) * 6336 * 12, "readback staging is host memory");
-    RAWLAB_CHECK(heavy.plannedPeakBytes == heavy.residentDeviceBytes, "T0 peak is the resident total");
+    RAWLAB_CHECK(heavy.tier == GpuExecutionTier::Resident && heavy.plannedPeakBytes == heavy.residentDeviceBytes,
+        "T0 peak is the resident total");
 
     const auto banded = planGpuExecution(kHeavy, kG9M2, kSim8);
     RAWLAB_CHECK(banded.plannedPeakBytes == banded.bandedDeviceBytes && banded.bandedDeviceBytes < 1 * kGiB,
@@ -328,7 +346,7 @@ struct HwRecipe {
 };
 
 // 返回 77 表示没有硬件适配器。
-int renderAndAccount(const HwRecipe& recipe, int w, int h, bool expectResident) {
+int renderAndAccount(const HwRecipe& recipe, int w, int h, GpuExecutionTier expected) {
     D3D11PhotoRenderer renderer;
     RenderParams params = baseParams();
     if (recipe.apply) recipe.apply(params);
@@ -347,8 +365,13 @@ int renderAndAccount(const HwRecipe& recipe, int w, int h, bool expectResident) 
               << " planned=" << (plan.residentDeviceBytes >> 20) << " MiB ledgerPeak=" << (peak >> 20)
               << " MiB residentBudget=" << (budget.residentBudgetBytes >> 20) << " MiB maxBuffer="
               << (budget.maxBufferBytes >> 20) << " MiB message=" << outcome.message << std::endl;
-    if (!expectResident) return 0;
     RAWLAB_REQUIRE(outcome.succeeded(), std::string(recipe.name) + " renders on Direct3D 11: " + outcome.message);
+    if (expected == GpuExecutionTier::Banded) {
+        // 分带峰值未经核对（G4），这里只确认走的是分带。
+        RAWLAB_REQUIRE(!renderer.lastRenderResident() && plan.tier == GpuExecutionTier::Banded,
+            std::string(recipe.name) + " keeps the banded path");
+        return 0;
+    }
     RAWLAB_REQUIRE(renderer.lastRenderResident() && plan.tier == GpuExecutionTier::Resident,
         std::string(recipe.name) + " runs fully resident");
     RAWLAB_REQUIRE(peak * 10u <= plan.residentDeviceBytes * 11u,
@@ -365,16 +388,19 @@ int testD3d11(uint64_t cap) {
     const HwRecipe recipes[] = {
         {"photo", nullptr}, {"heavy", applyHeavy}, {"mask", applyMask}, {"heal", applyHeal}};
     for (const auto& recipe : recipes) {
-        if (renderAndAccount(recipe, 6000, 4000, true) == 77) return 77;
+        if (renderAndAccount(recipe, 6000, 4000, GpuExecutionTier::Resident) == 77) return 77;
     }
     std::cout << "PASS ledger peak within 1.1x of the T0 plan at 6000x4000" << std::endl;
     if (cap == 8 * kGiB) {
         // G2：模拟 8 GiB 下 A7RM5 尺寸（60 MP）的蒙版（含空间操作）和污点修复按总量放得下，改为整幅常驻；
         // 旧的“每个缓冲 <= 显存 / 16 = 512 MiB”规则会以回退原因 14 拒绝。
         for (const auto& recipe : {HwRecipe{"mask", applyMask}, HwRecipe{"heal", applyHeal}}) {
-            if (renderAndAccount(recipe, 9504, 6336, true) == 77) return 77;
+            if (renderAndAccount(recipe, 9504, 6336, GpuExecutionTier::Resident) == 77) return 77;
         }
         std::cout << "PASS 60 MP mask and heal stay resident under the 8 GiB switch" << std::endl;
+        // 能分带的重配方保持改动前的分带选择。
+        if (renderAndAccount(HwRecipe{"heavy", applyHeavy}, 9504, 6336, GpuExecutionTier::Banded) == 77) return 77;
+        std::cout << "PASS 60 MP heavy photo keeps the banded path under the 8 GiB switch" << std::endl;
     }
     return 0;
 }

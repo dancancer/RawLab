@@ -54,8 +54,9 @@ inline uint64_t effectiveVramBudget(uint64_t realBudgetBytes) noexcept {
 
 // D3D11 HDR keeps a frame resident when it fits in 1/16 of adapter memory, clamped to
 // [floor, 1 GiB]; adapters without dedicated memory size from shared system memory.
-// The D3D11 photo renderer no longer uses this: it plans its total footprint against
-// gpu_memory_budget.h (#933 G2).
+// The D3D11 photo renderer applies the same per-buffer rule to bandable recipes through
+// GpuMemoryBudget::legacyResidentBufferBytes, and plans the total footprint only for recipes
+// that cannot be banded (local masks, spot heal; #933 G2).
 inline size_t d3d11ResidentBudget(uint64_t dedicatedBytes, uint64_t sharedSystemBytes, size_t floorBytes) noexcept {
     const uint64_t vram = effectiveDedicatedVram(dedicatedBytes > 0 ? dedicatedBytes : sharedSystemBytes);
     return std::clamp<size_t>(static_cast<size_t>(vram) / 16u, floorBytes, size_t(1024) * 1024 * 1024);

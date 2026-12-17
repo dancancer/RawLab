@@ -48,6 +48,8 @@ GpuMemoryBudget d3d11MemoryBudget(const D3D11AdapterMemory& adapter, uint64_t si
         budget.deviceBudgetBytes % 100u * kResidentBudgetPercent / 100u;
     budget.bandBudgetBytes = bandBytes;
     budget.maxBufferBytes = d3d11MaxResourceBytes(adapterBytes);
+    // 与 simulated_vram.h 的 d3d11ResidentBudget 同一公式（那边在函数内读环境变量，这里显式传入模拟值）。
+    budget.legacyResidentBufferBytes = std::min(std::max(adapterBytes / 16u, bandBytes), 1024u * kMiB);
     return budget;
 }
 
@@ -60,6 +62,7 @@ GpuMemoryBudget defaultD3D11MemoryBudget(uint64_t bandBytes) noexcept {
     budget.residentBudgetBytes = 1024u * kMiB;
     budget.bandBudgetBytes = bandBytes;
     budget.maxBufferBytes = bandBytes;
+    budget.legacyResidentBufferBytes = bandBytes;
     budget.source = GpuBudgetSource::Fixed;
     return budget;
 }

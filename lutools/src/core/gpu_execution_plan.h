@@ -20,6 +20,7 @@ enum class GpuPlanLimit : uint8_t {
     None = 0,
     ResidentTotal = 1,    // 整幅常驻总量超过常驻预算
     BufferSize = 2,       // 某个缓冲超过单资源上限
+    LegacyBuffer = 3,     // 能分带的配方：某个缓冲超过旧常驻规则的单缓冲上限，按改动前的选择走分带
 };
 
 // 各尺度的像素尺寸；0 表示与源图相同（Analysis 为 0 时按源图）。
@@ -56,7 +57,12 @@ struct GpuGroupBytes {
 };
 GpuGroupBytes gpuBufferGroupBytes(GpuBufferGroup group, const GpuPlanSize& size) noexcept;
 
-// 纯函数：只看阶段、尺寸和预算。预算字段为 0 表示该项不检查。
+// 纯函数：只看阶段、尺寸和预算。预算字段为 0 表示该项不检查。选择规则（#933 G2）：
+// - 旧规则下本来就常驻（每个缓冲 <= legacyResidentBufferBytes）：T0；
+// - 否则含不能分带的阶段（局部蒙版、污点修复、共享纹理输出），且总量 <= 常驻预算、
+//   每个缓冲 <= 单资源上限：T0；
+// - 否则能分带走现有分带，不能分带为不支持（Auto 退 CPU，Force 失败）。
+// 能分带的配方不按总量改为常驻：125 实测 60 MP 重配方常驻并不比分带快，却多占约 6 GiB 显存。
 GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
     const GpuMemoryBudget& budget) noexcept;
 

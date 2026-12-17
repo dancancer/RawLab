@@ -1558,7 +1558,7 @@ struct D3D11PhotoRenderer::Impl {
         const uint32_t pRows = std::min<uint32_t>(12u, std::max<uint32_t>(1u, ch / 64u));
         const uint32_t pCount = pCols * pRows;
         const size_t guidedBufBytes = chroma_gpu::guidedScratchBytes(cw, ch, mode == 2,
-            static_cast<size_t>(budget.residentBudgetBytes));
+            static_cast<size_t>(budget.legacyResidentBufferBytes));
         const size_t guidedBufFloats = guidedBufBytes / sizeof(float);
 
         allocateTyped(chromaLab, pxCount, sizeof(RGB), true);
@@ -2533,8 +2533,9 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
         }
         const size_t srcBytes = inputCount * sizeof(RGB);
         const uint32_t directChannels = (params.outputFormat == RenderOutputFormat::RGBA8) ? 4u : 3u;
-        // #933 G2：整幅常驻按全部缓冲之和（<= DXGI 额度的 80%）和 D3D11 单资源上限判断，
-        // 不再要求每个缓冲 <= 显存 / 16。放不下时下面两条拒绝保持原文，Auto 退 CPU、Force 失败。
+        // #933 G2：能分带的配方仍按旧规则（每个缓冲 <= 显存 / 16）选择常驻或分带；含局部蒙版、污点修复
+        // 或共享纹理输出这类不能分带的配方，旧规则放不下时再按全部缓冲之和（<= DXGI 额度的 80%）
+        // 和 D3D11 单资源上限判断。仍放不下时下面两条拒绝保持原文，Auto 退 CPU、Force 失败。
         const bool fullResident = c.lastPlan.tier == GpuExecutionTier::Resident;
 
         if (!fullResident && params.hasPreLookLinearStages()) {

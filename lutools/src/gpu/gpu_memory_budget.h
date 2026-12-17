@@ -25,6 +25,9 @@ struct GpuMemoryBudget {
     uint64_t residentBudgetBytes = 0;    // 整幅常驻时全部显存缓冲之和的上限
     uint64_t bandBudgetBytes = 0;        // 分带路径单带缓冲上限
     uint64_t maxBufferBytes = 0;         // 单个资源的硬上限
+    // #933 之前的常驻规则：每个缓冲都不超过此值就整幅常驻。D3D11 为 clamp(显存 / 16, 一个分带, 1 GiB)。
+    // 能分带的配方只按这条选择，像素和显存占用与改动前一致（见 planGpuExecution）。
+    uint64_t legacyResidentBufferBytes = 0;
     uint64_t hostStagingBudgetBytes = 0; // 主机中转预算：主机内存那边（H 系列）接入前为 0，不检查
     GpuBudgetSource source = GpuBudgetSource::Unknown;
 };
@@ -59,7 +62,7 @@ D3D11AdapterMemory queryD3D11AdapterMemory(IDXGIAdapter* adapter) noexcept;
 #endif
 
 // 设备建好之前（查询接口没有渲染器时）和 WARP 测试构建用的保守默认值：单个缓冲不超过一个分带
-// （与原 fitsDefaultResidentBudget 相同），总量按原常驻上限 1 GiB。
+// （与原 fitsDefaultResidentBudget 及原 WARP 构建的常驻上限相同），总量按原常驻上限 1 GiB。
 GpuMemoryBudget defaultD3D11MemoryBudget(uint64_t bandBytes) noexcept;
 
 // 每个设备一本账：后端经统一分配入口申请的每个资源都记在这里，资源销毁时扣回。
