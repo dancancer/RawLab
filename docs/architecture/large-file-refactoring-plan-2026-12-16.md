@@ -92,7 +92,7 @@
 
 - [ ] **C++ 调色参数迁移引擎** — [adjustment_transfer.cpp](../../lutools/src/core/adjustment_transfer.cpp)（2,866 行｜30d: 13 次）
   - **建议拆分**：按已有段落拆为 SDR 解析、Refinement（`L1470`）、HDR Transfer（`L1755`）、Prepare & Capture（`L1970`）与 Summary（`L2650`）。
-- [ ] **Shared Swift 调色迁移** — [AdjustmentTransfer.swift](../../Shared/RawLabKit/AdjustmentTransfer.swift)（1,840 行｜30d: 30 次）
+- [x] **Shared Swift 调色迁移** — [AdjustmentTransferModels.swift](../../Shared/RawLabKit/AdjustmentTransferModels.swift) / [AdjustmentTransferValue.swift](../../Shared/RawLabKit/AdjustmentTransferValue.swift) / [AdjustmentTransferPayload.swift](../../Shared/RawLabKit/AdjustmentTransferPayload.swift) / [AdjustmentTransfer.swift](../../Shared/RawLabKit/AdjustmentTransfer.swift) / [AdjustmentTransferPlatform.swift](../../Shared/RawLabKit/AdjustmentTransferPlatform.swift)（原 `AdjustmentTransfer.swift` 1,840 行｜30d: 30 次）
   - **建议拆分**：按错误与字段模型、JSON 编解码、平台能力适配、`IOSAdjustmentTransfer` 入口拆分。
   - **最小验证**：`swift test --filter AdjustmentTransfer`
 - [ ] **Windows 持久化层** — [EditPersistence.cs](../../RawLabWindows/Core/EditPersistence.cs)（2,057 行｜30d: 26 次）
