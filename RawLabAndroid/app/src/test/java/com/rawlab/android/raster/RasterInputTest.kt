@@ -54,6 +54,58 @@ class RasterInputTest {
     }
 
     @Test
+    fun photoFilesAcceptsOemRawMimesAlbumConflictsAndHeaderSniffing() {
+        // Expanded OEM/Android RAW MIME types
+        assertEquals(PhotoInputKind.RAW, PhotoFiles.kind("photo.bin", "image/dng"))
+        assertEquals(PhotoInputKind.RAW, PhotoFiles.kind("photo.bin", "image/x-panasonic-raw"))
+        assertEquals(PhotoInputKind.RAW, PhotoFiles.kind("photo.bin", "image/x-pentax-raw"))
+        assertEquals(PhotoInputKind.RAW, PhotoFiles.kind("photo.bin", "image/x-dcraw"))
+
+        // Album keeps OEM-mislabeled RAW rows visible
+        assertTrue(PhotoFiles.acceptsForAlbum("IMGP0236.DNG", "image/jpeg"))
+        assertTrue(PhotoFiles.acceptsForAlbum("IMGP8550.PEF", "image/jpeg"))
+        assertTrue(PhotoFiles.acceptsForAlbum("P1000951.RW2", "image/jpeg"))
+
+        // Content-aware sniffing resolves MIME-vs-extension conflicts, RW2 magic, DNGVersion tag, and transcoded JPEG
+        val tiffLe = byteArrayOf(73, 73, 42, 0, 8, 0, 0, 0, 0, 0)
+        assertEquals(PhotoInputKind.RAW, PhotoFiles.sniffContentKind(tiffLe, "IMGP0236.DNG", "image/jpeg"))
+        assertEquals(PhotoInputKind.RAW, PhotoFiles.sniffContentKind(tiffLe, "IMGP8550.PEF", "image/jpeg"))
+
+        val rw2Magic = byteArrayOf(73, 73, 85, 0, 1, 2, 3, 4)
+        assertEquals(PhotoInputKind.RAW, PhotoFiles.sniffContentKind(rw2Magic, "P1000951.RW2", "image/jpeg"))
+        assertEquals(PhotoInputKind.RAW, PhotoFiles.sniffContentKind(rw2Magic, "10001234", "application/octet-stream"))
+
+        // Classic little-endian TIFF with IFD0 containing DNGVersion (0xC612)
+        val dngHeader = byteArrayOf(
+            73, 73, 42, 0, 8, 0, 0, 0,       // II* + IFD0 offset 8
+            1, 0,                             // 1 IFD entry
+            0x12, 0xC6.toByte(), 1, 0,        // tag 0xC612 (DNGVersion), type BYTE
+            4, 0, 0, 0,                       // count 4
+            1, 4, 0, 0,                       // value 1.4.0.0
+            0, 0, 0, 0,                       // next IFD
+        )
+        assertTrue(PhotoFiles.hasDngVersionTag(dngHeader))
+        assertEquals(PhotoInputKind.RAW, PhotoFiles.sniffContentKind(dngHeader, "10001234", "application/octet-stream"))
+        assertEquals(null, PhotoFiles.sniffContentKind(tiffLe, "scan.tiff", "image/tiff"))
+        assertEquals(null, PhotoFiles.sniffContentKind(dngHeader, "scan.tiff", "image/tiff"))
+        assertEquals(null, PhotoFiles.sniffContentKind(tiffLe, "10001234", "application/octet-stream"))
+
+        // Malformed BigTIFF with near-Long.MAX_VALUE IFD offset must return false without overflow
+        val overflowBigTiff = byteArrayOf(
+            73, 73, 43, 0,                    // II+ (BigTIFF)
+            8, 0, 0, 0,                       // offsetSize = 8
+            0xFB.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(),
+            0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x7F.toByte(), // Long.MAX_VALUE - 4
+        )
+        assertFalse(PhotoFiles.hasDngVersionTag(overflowBigTiff))
+
+        // Transcoded JPEG carrying a .DNG filename resolves as RASTER instead of failing in LibRaw
+        val jpegMagic = byteArrayOf(-1, -40, -1, -32, 0, 16)
+        assertEquals(PhotoInputKind.RASTER, PhotoFiles.sniffContentKind(jpegMagic, "IMGP0236.DNG", "application/octet-stream"))
+        assertEquals(PhotoInputKind.RASTER, PhotoFiles.sniffContentKind(jpegMagic, "IMGP0236.DNG", "image/jpeg"))
+    }
+
+    @Test
     fun rasterSettingsDropCameraOnlyStateWithoutChangingStoredEdits() {
         val stored = EditSettings(customWb = true, temperature = 4200f, tint = 18f,
             exposureMode = 0, lens = LensSettings(distortion = true, tca = true),

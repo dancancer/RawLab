@@ -83,7 +83,9 @@ layout(std140, binding = 2) uniform PassParamsUbo {
     vec4 f4;
 };
 
-uniform uint dispatchGridX;
+layout(std140, binding = 3) uniform DispatchParamsUbo {
+    uvec4 dispatchInfo; // x = gridX, y = dstRowOffset, z = srcPixelOffset, w = bandRows
+};
 
 vec3 glesReadRgb(uint idx) {
     uint base = idx * 3u;
@@ -111,8 +113,8 @@ void glesWriteRgb(uint idx, vec3 v) {
 #define HDR_SPATIAL_CTX_DECL
 #define HDR_SPATIAL_CTX_ARG
 )glsl") + hdrCommonMathShaderBody() + R"glsl(
-#define HDR_LOAD_RGB(idx) glesReadRgb((idx))
-#define HDR_LOAD_F1(idx) srcF1[(idx)]
+#define HDR_LOAD_RGB(idx) glesReadRgb((idx) - dispatchInfo.z)
+#define HDR_LOAD_F1(idx) srcF1[(idx) - dispatchInfo.z]
 )glsl" + hdrCommonSpatialShaderBody();
 }
 
@@ -123,12 +125,12 @@ inline const std::string& glesHdrEditShaderSource() {
 shared float gsLocalMax[128];
 void main() {
     uint tid = gl_LocalInvocationID.x;
-    uint wgid = gl_WorkGroupID.y * dispatchGridX + gl_WorkGroupID.x;
+    uint wgid = gl_WorkGroupID.y * dispatchInfo.x + gl_WorkGroupID.x;
     uint gid = wgid * 128u + tid;
     gsLocalMax[tid] = 0.0;
 
     uint dstW = editDims.z;
-    uint dstH = editDims.w;
+    uint dstH = (dispatchInfo.w != 0u) ? dispatchInfo.w : editDims.w;
     if (gid < dstW * dstH) {
         uint dx = gid % dstW;
         uint dy = gid / dstW;
@@ -226,12 +228,12 @@ void main() {
 inline const std::string& glesHdrGeometryShaderSource() {
     static const std::string s = detail::glesHdrPreamble() + R"glsl(
 void main() {
-    uint gid = (gl_WorkGroupID.y * dispatchGridX + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
+    uint gid = (gl_WorkGroupID.y * dispatchInfo.x + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
     uint dstW = p0.z;
-    uint dstH = p0.w;
-    if (gid >= dstW * dstH) return;
+    uint bandH = (dispatchInfo.w != 0u) ? dispatchInfo.w : p0.w;
+    if (gid >= dstW * bandH) return;
     glesWriteRgb(gid, hdrApplyGeometryAt(
-        gid % dstW, gid / dstW,
+        gid % dstW, gid / dstW + dispatchInfo.y,
         p0.x, p0.y,
         p1.x, p1.y, p1.z,
         f0.x, f0.y, f0.z, f0.w,
@@ -245,10 +247,10 @@ void main() {
 inline const std::string& glesHdrResampleHShaderSource() {
     static const std::string s = detail::glesHdrPreamble() + R"glsl(
 void main() {
-    uint gid = (gl_WorkGroupID.y * dispatchGridX + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
+    uint gid = (gl_WorkGroupID.y * dispatchInfo.x + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
     uint dstW = p0.z;
-    uint srcH = p0.y;
-    if (gid >= dstW * srcH) return;
+    uint bandH = (dispatchInfo.w != 0u) ? dispatchInfo.w : p0.y;
+    if (gid >= dstW * bandH) return;
     glesWriteRgb(gid, hdrResampleHorizontalAt(gid % dstW, gid / dstW, p0.x, dstW));
 }
 )glsl";
@@ -258,11 +260,12 @@ void main() {
 inline const std::string& glesHdrResampleVShaderSource() {
     static const std::string s = detail::glesHdrPreamble() + R"glsl(
 void main() {
-    uint gid = (gl_WorkGroupID.y * dispatchGridX + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
+    uint gid = (gl_WorkGroupID.y * dispatchInfo.x + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
     uint dstW = p0.z;
     uint dstH = p0.w;
-    if (gid >= dstW * dstH) return;
-    glesWriteRgb(gid, hdrResampleVerticalAt(gid % dstW, gid / dstW, dstW, p0.y, dstH));
+    uint bandH = (dispatchInfo.w != 0u) ? dispatchInfo.w : dstH;
+    if (gid >= dstW * bandH) return;
+    glesWriteRgb(gid, hdrResampleVerticalAt(gid % dstW, gid / dstW + dispatchInfo.y, dstW, p0.y, dstH));
 }
 )glsl";
     return s;
@@ -271,8 +274,9 @@ void main() {
 inline const std::string& glesHdrDetailStopsShaderSource() {
     static const std::string s = detail::glesHdrPreamble() + R"glsl(
 void main() {
-    uint gid = (gl_WorkGroupID.y * dispatchGridX + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
-    if (gid >= p0.x * p0.y) return;
+    uint gid = (gl_WorkGroupID.y * dispatchInfo.x + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
+    uint bandH = (dispatchInfo.w != 0u) ? dispatchInfo.w : p0.y;
+    if (gid >= p0.x * bandH) return;
     dstF1[gid] = hdrDetailLogLuminance(glesReadRgb(gid));
 }
 )glsl";
@@ -282,7 +286,7 @@ void main() {
 inline const std::string& glesHdrDetailBlurHShaderSource() {
     static const std::string s = detail::glesHdrPreamble() + R"glsl(
 void main() {
-    uint gid = (gl_WorkGroupID.y * dispatchGridX + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
+    uint gid = (gl_WorkGroupID.y * dispatchInfo.x + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
     uint w = p0.x;
     uint h = p0.y;
     if (gid >= w * h) return;
@@ -309,7 +313,7 @@ void main() {
 inline const std::string& glesHdrDetailBlurVShaderSource() {
     static const std::string s = detail::glesHdrPreamble() + R"glsl(
 void main() {
-    uint gid = (gl_WorkGroupID.y * dispatchGridX + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
+    uint gid = (gl_WorkGroupID.y * dispatchInfo.x + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
     uint w = p0.x;
     uint h = p0.y;
     if (gid >= w * h) return;
@@ -335,7 +339,7 @@ void main() {
 inline const std::string& glesHdrDetailVeilShaderSource() {
     static const std::string s = detail::glesHdrPreamble() + R"glsl(
 void main() {
-    uint gid = (gl_WorkGroupID.y * dispatchGridX + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
+    uint gid = (gl_WorkGroupID.y * dispatchInfo.x + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
     uint w = p0.x;
     uint h = p0.y;
     uint step = max(1u, (max(w, h) + 127u) / 128u);
@@ -353,12 +357,13 @@ void main() {
 inline const std::string& glesHdrDetailApplyShaderSource() {
     static const std::string s = detail::glesHdrPreamble() + R"glsl(
 void main() {
-    uint gid = (gl_WorkGroupID.y * dispatchGridX + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
+    uint gid = (gl_WorkGroupID.y * dispatchInfo.x + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
     uint w = p0.x;
     uint h = p0.y;
-    if (gid >= w * h) return;
+    uint bandH = (dispatchInfo.w != 0u) ? dispatchInfo.w : h;
+    if (gid >= w * bandH) return;
     glesWriteRgb(gid, hdrApplyDetailPixel(
-        int(gid % w), int(gid / w), w, h, int(p0.z),
+        int(gid % w), int(gid / w + dispatchInfo.y), w, h, int(p0.z),
         f0.x, f0.y, f0.z, f0.w,
         f1.x, f1.y));
 }
@@ -369,13 +374,14 @@ void main() {
 inline const std::string& glesHdrEffectsShaderSource() {
     static const std::string s = detail::glesHdrPreamble() + R"glsl(
 void main() {
-    uint gid = (gl_WorkGroupID.y * dispatchGridX + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
+    uint gid = (gl_WorkGroupID.y * dispatchInfo.x + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
     uint w = p0.x;
     uint h = p0.y;
-    if (gid >= w * h) return;
+    uint bandH = (dispatchInfo.w != 0u) ? dispatchInfo.w : h;
+    if (gid >= w * bandH) return;
     glesWriteRgb(gid, hdrApplyExtendedEffects(
         glesReadRgb(gid),
-        gid % w, gid / w, w, h,
+        gid % w, gid / w + dispatchInfo.y, w, h,
         p0.z, p0.w,
         f1.y, f1.z, f1.w, f3.w,
         f0, f1.x,
@@ -389,12 +395,13 @@ void main() {
 inline const std::string& glesHdrOutputSharpenShaderSource() {
     static const std::string s = detail::glesHdrPreamble() + R"glsl(
 void main() {
-    uint gid = (gl_WorkGroupID.y * dispatchGridX + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
+    uint gid = (gl_WorkGroupID.y * dispatchInfo.x + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
     uint w = p0.x;
     uint h = p0.y;
-    if (gid >= w * h) return;
+    uint bandH = (dispatchInfo.w != 0u) ? dispatchInfo.w : h;
+    if (gid >= w * bandH) return;
     glesWriteRgb(gid, hdrApplyOutputSharpenPixel(
-        int(gid % w), int(gid / w), w, h, f1.z, f1.y));
+        int(gid % w), int(gid / w + dispatchInfo.y), w, h, f1.z, f1.y));
 }
 )glsl";
     return s;
@@ -406,7 +413,7 @@ shared uint gsLocalBins[258];
 shared float gsLocalMax[128];
 void main() {
     uint tid = gl_LocalInvocationID.x;
-    uint wgid = gl_WorkGroupID.y * dispatchGridX + gl_WorkGroupID.x;
+    uint wgid = gl_WorkGroupID.y * dispatchInfo.x + gl_WorkGroupID.x;
     uint gid = wgid * 128u + tid;
     gsLocalBins[tid] = 0u;
     gsLocalBins[tid + 128u] = 0u;
@@ -416,7 +423,8 @@ void main() {
     gsLocalMax[tid] = 1.0;
     barrier();
 
-    if (gid < p0.z) {
+    uint total = (dispatchInfo.w != 0u) ? (p0.x * dispatchInfo.w) : p0.z;
+    if (gid < total) {
         vec3 px = glesReadRgb(gid);
         if (!hdrIsFinite3(px)) {
             atomicAdd(gsLocalBins[257], 1u);
@@ -460,10 +468,10 @@ void main() {
 inline const std::string& glesHdrMapDisplayShaderSource() {
     static const std::string s = detail::glesHdrPreamble() + R"glsl(
 void main() {
-    uint gid = (gl_WorkGroupID.y * dispatchGridX + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
+    uint gid = (gl_WorkGroupID.y * dispatchInfo.x + gl_WorkGroupID.x) * 128u + gl_LocalInvocationID.x;
     uint w = p0.x;
-    uint h = p0.y;
-    if (gid >= w * h) return;
+    uint bandH = (dispatchInfo.w != 0u) ? dispatchInfo.w : p0.y;
+    if (gid >= w * bandH) return;
     uint x = gid % w;
     uint y = gid / w;
     vec3 hdrPx = glesReadRgb(gid);

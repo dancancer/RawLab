@@ -389,7 +389,7 @@ LensCorrectionTransform::LensCorrectionTransform(std::shared_ptr<const LensCorre
     if (!std::isfinite(metadata.focalLength) || metadata.focalLength <= 0) {
         report.state = LensCorrectionState::MissingFocalLength; return;
     }
-    if (width < 2 || height < 2 || (channels != 3 && channels != 4)) {
+    if (width < 2 || height < 2 || (channels != 1 && channels != 3 && channels != 4)) {
         report.state = LensCorrectionState::UnsupportedInput; return;
     }
 #ifdef SONY2FUJI_ENABLE_LENSFUN

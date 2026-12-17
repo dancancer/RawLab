@@ -87,6 +87,22 @@ int main() {
         try { selectDirectMLAdapter({nvidia, nvidia}, nvidia.id); }
         catch (const std::runtime_error&) { ambiguous = true; }
         require(ambiguous, "Ambiguous hardware identity silently selected one device");
+        require(isDirectMLOutOfMemoryMessage("HRESULT 0x8007000E E_OUTOFMEMORY"), "OOM HRESULT not detected");
+        require(isDirectMLOutOfMemoryMessage("DXGI_ERROR_DEVICE_REMOVED (0x887A0005)"), "Device removed not detected");
+        require(isDirectMLOutOfMemoryMessage("DirectML failed: out of memory"), "OOM text not detected");
+        require(!isDirectMLOutOfMemoryMessage("Invalid protobuf graph"), "Non-OOM error misclassified as OOM");
+        const auto enrichedQuality = enrichDirectMLMemoryError(
+            "DirectML error 0x8007000E", true, 8192ull * 1024 * 1024, 6144ull * 1024 * 1024);
+        require(enrichedQuality.find("6144 MB used / 8192 MB budget, 2048 MB available") != std::string::npos,
+                "Enriched OOM error missing VRAM stats");
+        require(enrichedQuality.find("Fast") != std::string::npos,
+                "Quality OOM error missing Fast-mode suggestion");
+        const auto enrichedFast = enrichDirectMLMemoryError(
+            "DirectML error 0x8007000E", false, 8192ull * 1024 * 1024, 6144ull * 1024 * 1024);
+        require(enrichedFast.find("Fast") == std::string::npos,
+                "Non-Quality OOM error should not suggest switching from Quality to Fast");
+        require(enrichDirectMLMemoryError("Invalid protobuf", true, 8192ull * 1024 * 1024, 0) == "Invalid protobuf",
+                "Non-OOM error was altered by enrichDirectMLMemoryError");
         std::cout << "PASS AI GPU auto/manual selection and stable device identity\n";
         return 0;
     } catch (const std::exception& error) {
