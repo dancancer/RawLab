@@ -5,10 +5,12 @@
 #  步骤（任一步失败立即停止，并在 stderr 打印失败步骤名与退出码）：
 #    1. version   ：四端版本号与 Shared/version.json 一致（generate.py --check），并跑构建号单调/血统门禁
 #    2. docs      ：入库 Markdown 相对链接可解析（test_doc_links）
-#    3. mac-compile：RawLabMac 主工程全量 Swift 类型检查。模型测试只编译部分源文件，SwiftUI 视图里的
+#    3. metal-toolchain：用 lutools/cmake/generate_metal_libraries.py --probe（与发布构建同一套 xcrun 命令）
+#                   为 macosx 与 iphoneos 各编译链接一个最小着色器；Metal Toolchain 缺失时发布构建会失败（#903）
+#    4. mac-compile：RawLabMac 主工程全量 Swift 类型检查。模型测试只编译部分源文件，SwiftUI 视图里的
 #                   编译错误只有完整应用编译才会暴露；这里用持久 SwiftPM 缓存增量构建依赖模块，再对
 #                   与 RawLabMac/build.sh 相同的源文件集合做 swiftc -typecheck，不编译原生核心、不链接。
-#    4. models    ：scripts/ci/apple-models.sh（默认 macos 与 ios）
+#    5. models    ：scripts/ci/apple-models.sh（默认 macos 与 ios）
 #  缓存：SwiftPM 产物放在 RAWLAB_PREFLIGHT_CACHE（默认 <worktree>/.cache/tmp/release-preflight），
 #        与本工作区源码绑定，不跨 worktree 共享；不再需要时可整目录删除。
 # ============================================================================
@@ -23,7 +25,7 @@ while [ "$#" -gt 0 ]; do
         --models) models="${2:?--models needs macos,ios|macos|ios|none}"; shift 2 ;;
         --models=*) models="${1#--models=}"; shift ;;
         --skip-mac-compile) mac_compile=0; shift ;;
-        -h|--help) sed -n 2,15p "$0"; exit 0 ;;
+        -h|--help) sed -n 2,16p "$0"; exit 0 ;;
         *) echo "Unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -76,6 +78,14 @@ check_docs() {
     "$PYTHON" -m unittest scripts.ci.test_doc_links
 }
 
+# 发布包必须内嵌预编译 Metal 库；工具链缺失时提示安装命令 xcodebuild -downloadComponent MetalToolchain。
+check_metal_toolchain() {
+    local sdk
+    for sdk in macosx iphoneos; do
+        "$PYTHON" lutools/cmake/generate_metal_libraries.py --probe --sdk "$sdk"
+    done
+}
+
 # 与 RawLabMac/build.sh 的应用 swiftc 调用保持同一组源文件、桥接头、框架与编译条件；
 # scripts/release/tests/test_preflight.py 会核对两边的源文件集合不漂移。
 mac_typecheck() {
@@ -110,6 +120,7 @@ mac_typecheck() {
 
 run_step "version" check_version
 run_step "docs" check_docs
+run_step "metal-toolchain" check_metal_toolchain
 if [ "$mac_compile" = 1 ]; then
     run_step "mac-compile" mac_typecheck
 fi

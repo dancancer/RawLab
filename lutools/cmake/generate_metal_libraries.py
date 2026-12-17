@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Compile embedded `.metallib` binaries when `xcrun -sdk <sdk> metal` is available,
-or emit a clean fallback stub (`embeddedMetalLibraryData` -> nullptr) when absent."""
+or emit a clean fallback stub (`embeddedMetalLibraryData` -> nullptr) when absent.
+
+`--require` (release builds) turns every fallback into a build failure; `--probe` only checks
+that the Metal Toolchain can compile for the SDK (used by scripts/release/preflight.sh)."""
 
 from __future__ import annotations
 
@@ -26,31 +29,154 @@ LIBRARY_NAMES = [
     "hdr_pipeline",
 ]
 
+INSTALL_HINT = (
+    "install the Metal Toolchain with `xcodebuild -downloadComponent MetalToolchain` "
+    "(it needs a full Xcode; CommandLineTools has no metal compiler)"
+)
 
-def probe_metal_toolchain(sdk: str, deployment_target: str | None) -> bool:
+
+class MetalUnavailable(Exception):
+    """Precompiled libraries cannot be produced; `reason` is recorded in the stub header."""
+
+    def __init__(self, reason: str, detail: str = "") -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.detail = detail.strip()
+
+
+def xcrun_finds_metal(env: dict[str, str]) -> bool:
+    try:
+        return subprocess.run(
+            ["xcrun", "-f", "metal"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        ).returncode == 0
+    except OSError:
+        return False
+
+
+def metal_environment() -> dict[str, str]:
+    """Environment for `xcrun metal` / `xcrun metallib`.
+
+    RawLabMac/build.sh points DEVELOPER_DIR at CommandLineTools for the C++/Swift build, but
+    CommandLineTools ships no metal compiler; the Metal step then uses the Xcode selected by
+    xcode-select, which is where the Metal Toolchain component is installed.
+    """
+    env = dict(os.environ)
+    if "DEVELOPER_DIR" in env and not xcrun_finds_metal(env):
+        selected = {key: value for key, value in env.items() if key != "DEVELOPER_DIR"}
+        if xcrun_finds_metal(selected):
+            return selected
+    return env
+
+
+def host_tool_environment() -> dict[str, str]:
+    # Xcode 生成器的脚本阶段导出 IPHONEOS_DEPLOYMENT_TARGET 和 iOS 的 SDKROOT，clang 会据此把
+    # 要在本机运行的 dump_metal_shaders 编成 iOS 程序，执行即失败；iOS 框架因此一直只能写桩。
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if not key.endswith("_DEPLOYMENT_TARGET") and key != "SDKROOT"
+    }
+
+
+def metal_compile_command(
+    sdk: str, deployment_target: str | None, source: Path, output: Path, strict_math: bool = False
+) -> list[str]:
+    cmd = ["xcrun", "--sdk", sdk, "metal", "-c", str(source), "-o", str(output)]
+    if strict_math:
+        cmd.append("-fno-fast-math")
+    if deployment_target:
+        flag = "-mmacosx-version-min=" if sdk == "macosx" else "-mios-version-min="
+        if "simulator" in sdk:
+            flag = "-mios-simulator-version-min="
+        cmd.append(flag + deployment_target)
+    return cmd
+
+
+def last_line(text: str) -> str:
+    lines = [line for line in text.strip().splitlines() if line.strip()]
+    return lines[-1] if lines else "no diagnostic output"
+
+
+def probe_metal_toolchain(sdk: str, deployment_target: str | None, env: dict[str, str]) -> None:
+    """Raise MetalUnavailable unless a minimal kernel compiles and links for `sdk`."""
+    reason = f"MetalToolchain unavailable for sdk={sdk}"
     try:
         with tempfile.TemporaryDirectory() as tmp:
             probe_metal = Path(tmp) / "probe.metal"
             probe_air = Path(tmp) / "probe.air"
             probe_lib = Path(tmp) / "probe.metallib"
             probe_metal.write_text("#include <metal_stdlib>\nkernel void probe_noop() {}\n")
-            cmd_metal = ["xcrun", "--sdk", sdk, "metal", "-c", str(probe_metal), "-o", str(probe_air)]
-            if deployment_target:
-                flag = "-mmacosx-version-min=" if sdk == "macosx" else "-mios-version-min="
-                if "simulator" in sdk:
-                    flag = "-mios-simulator-version-min="
-                cmd_metal.append(flag + deployment_target)
-            res = subprocess.run(cmd_metal, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            if res.returncode != 0:
-                return False
-            res2 = subprocess.run(
+            for cmd in (
+                metal_compile_command(sdk, deployment_target, probe_metal, probe_air),
                 ["xcrun", "--sdk", sdk, "metallib", str(probe_air), "-o", str(probe_lib)],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-            return res2.returncode == 0 and probe_lib.is_file() and probe_lib.stat().st_size > 0
-    except OSError:
-        return False
+            ):
+                res = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                if res.returncode != 0:
+                    raise MetalUnavailable(reason, f"`{' '.join(cmd[:4])}` failed: {last_line(res.stderr)}")
+            if not probe_lib.is_file() or probe_lib.stat().st_size == 0:
+                raise MetalUnavailable(reason, "xcrun metallib produced no library")
+    except OSError as error:
+        raise MetalUnavailable(reason, f"xcrun could not run: {error}") from error
+
+
+def compile_libraries(
+    source_dir: Path, sdk: str, deployment_target: str | None, tmp_path: Path
+) -> tuple[dict[str, bytes], list[str]]:
+    """Return the compiled metallib blobs and the reasons any library was left out."""
+    env = metal_environment()
+    probe_metal_toolchain(sdk, deployment_target, env)
+    host_env = host_tool_environment()
+
+    dumper_bin = tmp_path / "dump_metal_shaders"
+    dumper_src = source_dir / "tools" / "dump_metal_shaders.cpp"
+    cxx_cmd = [
+        "xcrun",
+        "--sdk",
+        "macosx",
+        "clang++",
+        "-std=c++17",
+        "-O2",
+        f"-I{source_dir / 'src'}",
+        f"-I{source_dir / 'include'}",
+        str(dumper_src),
+        "-o",
+        str(dumper_bin),
+    ]
+    res = subprocess.run(cxx_cmd, env=host_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if res.returncode != 0:
+        raise MetalUnavailable("dump_metal_shaders compile failed", res.stderr)
+
+    shader_dir = tmp_path / "shaders"
+    res = subprocess.run(
+        [str(dumper_bin), str(shader_dir)], env=host_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+    if res.returncode != 0:
+        raise MetalUnavailable("dump_metal_shaders exec failed", f"exit {res.returncode}: {res.stderr}")
+
+    compiled_blobs: dict[str, bytes] = {}
+    problems: list[str] = []
+    for name in LIBRARY_NAMES:
+        metal_file = shader_dir / f"{name}.metal"
+        air_file = tmp_path / f"{name}.air"
+        lib_file = tmp_path / f"{name}.metallib"
+        strict_math = name in ("photo_core", "photo_spatial", "photo_effects", "photo_dcp", "photo_film_optics", "denoise", "eaw_denoise", "sharpen", "lut", "hdr_pipeline")
+        cmd_metal = metal_compile_command(sdk, deployment_target, metal_file, air_file, strict_math)
+        c1 =subprocess.run(cmd_metal, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if c1.returncode != 0:
+            problems.append(f"xcrun metal failed for {name}: {c1.stderr}")
+            continue
+        c2 = subprocess.run(
+            ["xcrun", "--sdk", sdk, "metallib", str(air_file), "-o", str(lib_file)],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if c2.returncode == 0 and lib_file.is_file():
+            compiled_blobs[name] = lib_file.read_bytes()
+        else:
+            problems.append(f"xcrun metallib failed for {name}: {c2.stderr}")
+    return compiled_blobs, problems
 
 
 def write_stub_cpp(output_cpp: Path, reason: str) -> None:
@@ -68,125 +194,130 @@ def write_stub_cpp(output_cpp: Path, reason: str) -> None:
     )
 
 
+def write_library_cpp(output_cpp: Path, sdk: str, compiled_blobs: dict[str, bytes]) -> None:
+    lines = [
+        f"// Auto-generated precompiled Metal libraries for sdk={sdk}",
+        '#include "gpu/metal_embedded_libraries.h"',
+        "#include <cstring>",
+        "",
+        "namespace {",
+    ]
+    for name, data in compiled_blobs.items():
+        lines.append(f"const uint8_t kLib_{name}[{len(data)}] = {{")
+        for off in range(0, len(data), 16):
+            chunk = ", ".join(f"0x{b:02x}" for b in data[off : off + 16])
+            lines.append(f"    {chunk},")
+        lines.append("};")
+    lines.extend([
+        "} // namespace",
+        "",
+        "namespace sony2fuji {",
+        "const uint8_t* embeddedMetalLibraryData(const char* name, size_t& outSize) noexcept {",
+        "    outSize = 0;",
+        "    if (!name) return nullptr;",
+    ])
+    for name, data in compiled_blobs.items():
+        lines.append(f'    if (std::strcmp(name, "{name}") == 0) {{ outSize = {len(data)}; return kLib_{name}; }}')
+    lines.extend([
+        "    return nullptr;",
+        "}",
+        "bool hasEmbeddedMetalLibraries() noexcept { return true; }",
+        "} // namespace sony2fuji",
+        "",
+    ])
+    output_cpp.parent.mkdir(parents=True, exist_ok=True)
+    output_cpp.write_text("\n".join(lines))
+
+
+def report_required_failure(output_cpp: Path | None, reason: str, details: list[str]) -> int:
+    # 删除旧的生成结果：否则下一次增量构建会把之前开发构建留下的桩当成最新产物直接链接进发布包。
+    if output_cpp is not None:
+        output_cpp.unlink(missing_ok=True)
+    sys.stderr.write(
+        "error: release builds require embedded Metal libraries "
+        f"(SONY2FUJI_REQUIRE_EMBEDDED_METAL=ON), but {reason}.\n"
+    )
+    for detail in details:
+        if detail.strip():
+            sys.stderr.write(f"error: {detail.strip()}\n")
+    sys.stderr.write(f"error: {INSTALL_HINT}, then rebuild.\n")
+    return 1
+
+
+def warn_fallback(reason: str, details: list[str]) -> None:
+    sys.stderr.write(
+        f"warning: embedded Metal libraries were NOT generated ({reason}); RawLab will compile every "
+        "Metal library from source at first launch and after each OS update.\n"
+    )
+    for detail in details:
+        if detail.strip():
+            sys.stderr.write(f"warning: {detail.strip()}\n")
+    sys.stderr.write(
+        f"warning: {INSTALL_HINT}; release builds (SONY2FUJI_REQUIRE_EMBEDDED_METAL=ON) fail here instead.\n"
+    )
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        sys.stderr.write(f"::warning title=Embedded Metal libraries missing::{reason}\n")
+
+
 def build_embedded_cpp(
     source_dir: Path,
     output_cpp: Path,
     sdk: str,
     deployment_target: str | None,
+    require: bool = False,
 ) -> int:
-    if not probe_metal_toolchain(sdk, deployment_target):
-        write_stub_cpp(output_cpp, f"MetalToolchain unavailable for sdk={sdk}")
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            compiled_blobs, problems = compile_libraries(source_dir, sdk, deployment_target, Path(tmp))
+    except MetalUnavailable as unavailable:
+        if require:
+            return report_required_failure(output_cpp, unavailable.reason, [unavailable.detail])
+        warn_fallback(unavailable.reason, [unavailable.detail])
+        write_stub_cpp(output_cpp, unavailable.reason)
         return 0
 
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_path = Path(tmp)
-        dumper_bin = tmp_path / "dump_metal_shaders"
-        dumper_src = source_dir / "tools" / "dump_metal_shaders.cpp"
-        cxx_cmd = [
-            "xcrun",
-            "--sdk",
-            "macosx",
-            "clang++",
-            "-std=c++17",
-            "-O2",
-            f"-I{source_dir / 'src'}",
-            f"-I{source_dir / 'include'}",
-            str(dumper_src),
-            "-o",
-            str(dumper_bin),
-        ]
-        res = subprocess.run(cxx_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if res.returncode != 0:
-            sys.stderr.write(f"warning: failed to build shader dumper, falling back to runtime source compile:\n{res.stderr}\n")
-            write_stub_cpp(output_cpp, "dump_metal_shaders compile failed")
-            return 0
-
-        shader_dir = tmp_path / "shaders"
-        res = subprocess.run([str(dumper_bin), str(shader_dir)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if res.returncode != 0:
-            sys.stderr.write(f"warning: shader dumper failed:\n{res.stderr}\n")
-            write_stub_cpp(output_cpp, "dump_metal_shaders exec failed")
-            return 0
-
-        compiled_blobs: dict[str, bytes] = {}
-        for name in LIBRARY_NAMES:
-            metal_file = shader_dir / f"{name}.metal"
-            air_file = tmp_path / f"{name}.air"
-            lib_file = tmp_path / f"{name}.metallib"
-            cmd_metal = ["xcrun", "--sdk", sdk, "metal", "-c", str(metal_file), "-o", str(air_file)]
-            if name in ("photo_core", "photo_spatial", "photo_effects", "photo_dcp", "photo_film_optics", "denoise", "eaw_denoise", "sharpen", "lut", "hdr_pipeline"):
-                cmd_metal.append("-fno-fast-math")
-            if deployment_target:
-                flag = "-mmacosx-version-min=" if sdk == "macosx" else "-mios-version-min="
-                if "simulator" in sdk:
-                    flag = "-mios-simulator-version-min="
-                cmd_metal.append(flag + deployment_target)
-            c1 = subprocess.run(cmd_metal, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            if c1.returncode != 0:
-                sys.stderr.write(f"warning: xcrun metal failed for {name}: {c1.stderr}\n")
-                continue
-            c2 = subprocess.run(
-                ["xcrun", "--sdk", sdk, "metallib", str(air_file), "-o", str(lib_file)],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
-            if c2.returncode == 0 and lib_file.is_file():
-                compiled_blobs[name] = lib_file.read_bytes()
-            else:
-                sys.stderr.write(f"warning: xcrun metallib failed for {name}: {c2.stderr}\n")
-
-        if not compiled_blobs:
-            write_stub_cpp(output_cpp, "no metallib compiled")
-            return 0
-
-        lines = [
-            f"// Auto-generated precompiled Metal libraries for sdk={sdk}",
-            '#include "gpu/metal_embedded_libraries.h"',
-            "#include <cstring>",
-            "",
-            "namespace {",
-        ]
-        for name, data in compiled_blobs.items():
-            lines.append(f"const uint8_t kLib_{name}[{len(data)}] = {{")
-            for off in range(0, len(data), 16):
-                chunk = ", ".join(f"0x{b:02x}" for b in data[off : off + 16])
-                lines.append(f"    {chunk},")
-            lines.append("};")
-        lines.extend([
-            "} // namespace",
-            "",
-            "namespace sony2fuji {",
-            "const uint8_t* embeddedMetalLibraryData(const char* name, size_t& outSize) noexcept {",
-            "    outSize = 0;",
-            "    if (!name) return nullptr;",
-        ])
-        for name, data in compiled_blobs.items():
-            lines.append(f'    if (std::strcmp(name, "{name}") == 0) {{ outSize = {len(data)}; return kLib_{name}; }}')
-        lines.extend([
-            "    return nullptr;",
-            "}",
-            "bool hasEmbeddedMetalLibraries() noexcept { return true; }",
-            "} // namespace sony2fuji",
-            "",
-        ])
-        output_cpp.parent.mkdir(parents=True, exist_ok=True)
-        output_cpp.write_text("\n".join(lines))
+    if require and problems:
+        missing = [name for name in LIBRARY_NAMES if name not in compiled_blobs]
+        return report_required_failure(output_cpp, f"{len(missing)} Metal libraries failed to compile ({', '.join(missing)})", problems)
+    if not compiled_blobs:
+        warn_fallback("no metallib compiled", problems)
+        write_stub_cpp(output_cpp, "no metallib compiled")
         return 0
+    for problem in problems:
+        sys.stderr.write(f"warning: {problem.strip()}\n")
+    write_library_cpp(output_cpp, sdk, compiled_blobs)
+    print(f"Embedded {len(compiled_blobs)}/{len(LIBRARY_NAMES)} precompiled Metal libraries for sdk={sdk}")
+    return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--source-dir", required=True)
-    parser.add_argument("--output-cpp", required=True)
+    parser.add_argument("--source-dir")
+    parser.add_argument("--output-cpp")
     parser.add_argument("--sdk", default="macosx")
     parser.add_argument("--deployment-target", default="")
+    parser.add_argument("--require", action="store_true",
+                        help="fail instead of writing the runtime-compile stub (release builds)")
+    parser.add_argument("--probe", action="store_true",
+                        help="only check that the Metal Toolchain compiles for --sdk")
     args = parser.parse_args()
+    deployment_target = args.deployment_target or None
+    if args.probe:
+        try:
+            probe_metal_toolchain(args.sdk, deployment_target, metal_environment())
+        except MetalUnavailable as unavailable:
+            sys.stderr.write(f"error: {unavailable.reason}: {unavailable.detail}\nerror: {INSTALL_HINT}.\n")
+            return 1
+        print(f"PASS: Metal Toolchain compiles and links a kernel for sdk={args.sdk}")
+        return 0
+    if not args.source_dir or not args.output_cpp:
+        parser.error("--source-dir and --output-cpp are required unless --probe is given")
     return build_embedded_cpp(
         Path(args.source_dir),
         Path(args.output_cpp),
         args.sdk,
-        args.deployment_target or None,
+        deployment_target,
+        args.require,
     )
 
 

@@ -868,6 +868,30 @@ class BuildEnvironmentTests(unittest.TestCase):
             self.assertIn(f"--validate {app_bundled / 'Contents/Resources/AI/DualDn'}", probe_calls)
 
     @unittest.skipUnless(Path("/usr/libexec/PlistBuddy").exists(), "macOS plist tooling is required")
+    def test_only_release_builds_require_embedded_metal_libraries(self):
+        """#903：RAWLAB_RELEASE=1 时 CMake 在缺少预编译 Metal 库时让构建失败，开发构建只警告。"""
+        for release, expected in ((False, "OFF"), (True, "ON")):
+            with self.subTest(release=release), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                scripts, ort_root, _model, cmake_log, _probe, env = self._prepare_fake_mac_build_workspace(root)
+                # 只检查配置参数：第一次 cmake --build 就停下，不走后面的应用打包。
+                (root / "tools/cmake").write_text(
+                    f'#!/bin/bash\nprintf "%s\\n" "$*" >> "{cmake_log}"\n[ "$1" != --build ] || exit 42\n')
+                env = {**env, "RAWLAB_APP_PATH": str(root / "out/RawLab Mac.app")}
+                if release:
+                    env.update({
+                        "RAWLAB_RELEASE": "1",
+                        "RAWLAB_CODESIGN_IDENTITY": "fake-release-cert",
+                        "RAWLAB_SPARKLE_PUBLIC_KEY": base64.b64encode(bytes(32)).decode(),
+                        "RAWLAB_UPDATE_CERTIFICATE_SHA256": "a" * 64,
+                        "RAWLAB_ONNXRUNTIME_ROOT": str(ort_root),
+                    })
+                res = subprocess.run(["bash", str(scripts / "build.sh")], cwd=root, env=env,
+                                     capture_output=True, text=True)
+                self.assertEqual(res.returncode, 42, res.stdout + res.stderr)
+                configure = cmake_log.read_text().splitlines()[0].split()
+                self.assertIn(f"-DSONY2FUJI_REQUIRE_EMBEDDED_METAL={expected}", configure)
+
     def test_release_arm64_omits_models_and_rejects_bundled_model_artifact(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
