@@ -41,6 +41,17 @@ release notes include assets, installation requirements and validation limits.
   `raw_processor.cpp` when LibRaw's native DNG unpacker fails on non-JXL DNG
   variants, and opened monochrome RAW (`channels == 1`) support across
   `raw_processor.cpp` and `lens_correction.cpp`.
+- **Android GLES Photo Shader Inlining Reduction**: Consolidated
+  `kPhotoComputeShader` (`gles_photo_shader.h` and `dcp_look_shader.h`) from 6
+  to 1 static `evaluate()` call site in `main()`, unified `evaluate()`'s 4
+  `gmCompressSceneForGamut`/`gmCompressSceneSrgb` paths (and shared DCP
+  `baseDisplay`) down to a single static `neutral3Gamut()` and `lookup()` call
+  site, reducing `spirv-opt -O` shader size by ~7.0× (`1,087,916 B` →
+  `154,732 B`, `~151 KiB`) so mobile ARM Mali/Immortalis and Qualcomm Adreno GLES drivers
+  do not hit shader-compiler OOM, hangs, or crashes when opening RAWs with GPU
+  acceleration enabled. Added static call-site and SPIR-V size (`<= 256 KiB`)
+  regression guards in `check_gles_shader.py` and resized wide-gamut LUT/DCP
+  parity tests in `gles_photo_pixel_tests.cpp`.
 - **Android RAW Import, OEM MIME & Header-Sniffing Compatibility**:
   Expanded `RawFiles.mimes` with Android/OEM RAW MIME types (`image/dng`,
   `image/x-panasonic-raw`, `image/x-pentax-raw`, `image/x-dcraw`, etc.), kept
