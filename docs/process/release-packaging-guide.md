@@ -113,12 +113,18 @@
 3. 校验 `out\publish\RawLab.exe` 的 `FileVersion` / `ProductVersion` 与 `Shared/version.json` 一致，并确认 `out\publish\AI\DualDn` 不存在且 `out\publish\ai-model-catalog.json` 存在（`build.ps1` 在调用 `vpk.exe` 前也会硬性校验）。
 4. 在 Windows 上签名并校验 `windows-stable.json`（因 `UpdatePackageVerifier` 需读取 PE `FileVersionInfo`，必须在 Windows 主机执行）：
    - 仅在签名命令的 `try { ... } finally { Remove-Item ... -Force }` 内临时传入 `$WINDOWS_PRIVATE_PEM`，有效期设 `365` 天、`MinimumVersion` 按兼容基线设置（当前 `0.9.0`）；完成后核实 `Test-Path` 为 `False`，再运行 `update-manifest verify`。
-5. 仅将 `Setup.exe`、`*-full.nupkg`、`RawLab-Windows-$VERSION-x64.zip` 与 `windows-stable.json` 传回本机 `$DIST/`，同时取回构建树的 `dualdn_probe.exe` 供下一步使用（不放进 `$DIST/`）。
+5. 仅将 `Setup.exe`、`*-full.nupkg`、`RawLab-Windows-$VERSION-x64.zip` 与 `windows-stable.json` 传回本机 `$DIST/`，同时取回构建树的 `dualdn_probe.exe` 与 `bin\Release\windows_vram_gate_host.exe` 供第 6、7 步使用（不放进 `$DIST/`）。
 6. **物理独显冒烟（`DESKTOP-216`）**：用 `scripts/release/smoke-windows-gpu.ps1` 对正式 ZIP 做无损冒烟，脚本头部注释给出完整的上传与调用命令：
    - 必须经原生 Windows OpenSSH 端口 `2222` 连接（`ssh -p 2222` / `scp -P 2222`）；端口 `22` 进入 WSL2，进程带 `PreferSystem32Images` 限制会加载 `System32\onnxruntime.dll`，脚本检测到即拒绝运行；
    - 需通过 `-ModelDir` 从包外传入已校验的模型目录；脚本依次核对：正式 ZIP 内**不含** `AI\DualDn` 且包含 `ai-model-catalog.json` 与 DirectML 运行库、用包内运行库对外部 `-ModelDir` 执行 `dualdn_probe --validate` 与强制 DirectML 的 `pipeline` 探针（`producer` 须含 DirectML 且无回退）、`sony2fuji.exe` CLI 出图、ExifTool 版本、子进程加载 `sony2fuji.dll` 的 `sony2fuji_ai_available=1` 与 `sony2fuji_ai_hardware_available=1`（且运行库来自安装包目录）；
    - 调用时加 `-NonInteractive`，漏传参数直接报错而不是在 ssh 会话里等待输入；前置守卫失败同样会清理；工作目录与 `-StagingDir` 在 `finally` 中删除并核实 `Test-Path` 为 `False`；`%LOCALAPPDATA%\RawLab` 前后指纹不一致即判失败；不启动 GUI。输出的 `SUMMARY:` 行可直接写入 `BUILD-PROVENANCE.json`。
-7. **Windows 真实启动与按需下载冒烟**：在带硬件 DirectML 独显的 Windows 主机上启动正式包，确认初始无内置模型，手动触发一次应用内模型下载，随后在硬件 GPU 上完成一次 AI 降噪。
+7. **8 GB 显存门禁（`DESKTOP-216`，必做）**：用 `scripts/release/gate-windows-vram.ps1` 让正式包按 8 GB 显卡的尺寸运行最重的全分辨率流程，并记录进程显存峰值。脚本头部注释给出完整调用命令：
+   - 原理：测试机是 48 GB 的 RTX 4090 D，占位进程无法把它"变小"（WDDM 会把闲置分配换到内存）。脚本给每个流程设置测试专用环境变量 `SONY2FUJI_SIMULATED_VRAM_BYTES=8589934592`，原生核心据此把所有按显存定尺寸的决定（D3D11 照片/HDR 常驻预算、DirectML 预算）当成 8 GB 卡来算，生效时在 stderr 打印一行，脚本以此确认开关生效；显卡选择不受影响。该变量不是用户设置，正式运行时不设置它。
+   - 流程：每个样张依次跑 `photo`（GPU 强制模式全分辨率 SDR JPEG 导出）、`hdr`（全分辨率 HDR 解码、GPU 强制模式 HDR 渲染、HDR JPEG 导出）、`ai-fast` 与 `ai-quality`（应用默认的快速模式与质量模式 DirectML AI 降噪准备 + 全分辨率导出，模型同第 6 步经 `-ModelDir` 从包外传入）；驱动程序是同一构建树的 `windows_vram_gate_host.exe`，复制到包内 DLL 旁，只调用正式包 `sony2fuji.dll` 的 C 接口（与应用导出走同一条原生调用链）。脚本每 250 ms 采样 `\GPU Process Memory(pid_<pid>_*)\Dedicated Usage` 与 `Shared Usage`。
+   - 样张：raw.pixls.us 的 CC0 大尺寸样张，至少覆盖 Panasonic DC-S1RM2（177 MP，id 7724）、Phase One IQ4 150MP（id 3900）、Panasonic DC-G9M2（100 MP，id 7000）、Fujifilm GFX100S（id 4495）、Hasselblad X2D 100C（id 6565）；本机缓存在 `.cache/shared/raw-gate-2026-12/` 与 `.cache/shared/raw-reference/raw-pixls-large-20261022/`（`manifest.json` 含下载地址与 SHA-256）。另用 `-BaselineRaw` 对其中一张不设开关再跑一遍，作为参考行，不参与判定。
+   - 通过标准：每个样张 × 流程都成功、确实在 GPU 上执行（D3D11 后端且无回退；`ai-*` 另要求 DirectML 且无 CPU）、stderr 有开关生效行、至少一次采样看到进程在 GPU 上、进程专用显存峰值不超过 `-CeilingBytes`（默认 7.0 GiB）。7.0 GiB 的依据：2026-12-17 在 `DESKTOP-216` 实测，系统只把专用显存的约 98%（48628 MiB 中的 47860 MiB）作为 DXGI 预算交给程序，空闲桌面（两个桌面合成进程）已占用 0.86 GiB 专用显存；8 GB 卡按同样比例约有 7.87 GiB 预算，再扣掉桌面占用约剩 7.0 GiB；超出预算后 WDDM 会开始把分配换出到共享内存。因此单进程峰值以 7.0 GiB 为上限。任何一行失败都阻断发布；输出目录中的 `results.json`、每次运行的采样 CSV 与 stderr 日志一并存档，输出的 `GATE:` 与 `PASS:` 行写入 `BUILD-PROVENANCE.json`。
+   - 与第 6 步相同：经端口 `2222` 连接、加 `-NonInteractive`、隔离 `RAWLAB_APPDATA_ROOT`、`%LOCALAPPDATA%\RawLab` 前后指纹一致、工作目录在 `finally` 中删除、不启动 GUI。
+8. **Windows 真实启动与按需下载冒烟**：在带硬件 DirectML 独显的 Windows 主机上启动正式包，确认初始无内置模型，手动触发一次应用内模型下载，随后在硬件 GPU 上完成一次 AI 降噪。
 
 ### 4.3 Android（`.apk`）
 1. 在打包 worktree 执行 `bash RawLabAndroid/scripts/fetch-rum-sdk.sh` 拉取并校验 RUM AAR。
