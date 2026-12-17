@@ -1,9 +1,10 @@
 [CmdletBinding()]
-param([string]$BuildScript, [string]$RumTargets, [string]$SmokeScript)
+param([string]$BuildScript, [string]$RumTargets, [string]$SmokeScript, [string]$GateScript)
 $ErrorActionPreference='Stop'
 if(!$BuildScript){$BuildScript=Join-Path (Split-Path $PSScriptRoot -Parent) 'build.ps1'}
 if(!$RumTargets){$RumTargets=Join-Path (Split-Path $PSScriptRoot -Parent) 'RumSdk.targets'}
 if(!$SmokeScript){$SmokeScript=Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'scripts/release/smoke-windows-gpu.ps1'}
+if(!$GateScript){$GateScript=Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'scripts/release/gate-windows-vram.ps1'}
 $tokens=$null
 $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($BuildScript,[ref]$tokens,[ref]$errors)
@@ -18,6 +19,12 @@ $buildCommands=@($ast.FindAll({param($node)
 if($buildCommands.Count -ne 1){throw "Expected one executable managed-test build command; parsed $($buildCommands.Count) with code page $([Text.Encoding]::Default.CodePage)."}
 if(@([IO.File]::ReadAllBytes($BuildScript) | Where-Object {$_ -gt 127}).Count -gt 0){throw 'Keep build.ps1 ASCII-safe for Windows PowerShell 5.1 ANSI decoding.'}
 Write-Output 'PASS Windows PowerShell parses the managed-test build before output discovery.'
+# The 8 GB GPU memory gate (#909) runs under Windows PowerShell 5.1 on the release test host, like the smoke script.
+$gateTokens=$null; $gateErrors=$null
+[void][Management.Automation.Language.Parser]::ParseFile($GateScript,[ref]$gateTokens,[ref]$gateErrors)
+if($gateErrors.Count -gt 0){throw "gate-windows-vram.ps1 parsing failed: $gateErrors"}
+if(@([IO.File]::ReadAllBytes($GateScript) | Where-Object {$_ -gt 127}).Count -gt 0){throw 'Keep gate-windows-vram.ps1 ASCII-safe for Windows PowerShell 5.1.'}
+Write-Output 'PASS gate-windows-vram.ps1 parses and stays ASCII-safe.'
 # The release package carries the pinned RUM SDK: build.ps1 and the project must pin the same archive.
 $pins=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$rumSdkSha256'},$true))
 $projectPin=([xml](Get-Content -LiteralPath $RumTargets -Raw)).Project.PropertyGroup.RawLabRumSdkZipSha256 | Where-Object { $_ } | Select-Object -First 1

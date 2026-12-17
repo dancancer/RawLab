@@ -53,7 +53,9 @@ void testParsing() {
     require(parseSimulatedVramBytes("-1") == 0, "negative values are rejected");
     require(parseSimulatedVramBytes(" 1") == 0, "whitespace is rejected");
     require(parseSimulatedVramBytes("18446744073709551615") == UINT64_MAX, "largest value parses");
-    require(parseSimulatedVramBytes("18446744073709551616") == 0, "overflow is rejected");
+    // Without the overflow guard these wrap to 1 and 7766279631452241919, never to 0.
+    require(parseSimulatedVramBytes("18446744073709551617") == 0, "overflow by one is rejected");
+    require(parseSimulatedVramBytes("99999999999999999999") == 0, "a long overflow is rejected");
     require(capVramBytes(48 * kGiB, 0) == 48 * kGiB, "off keeps the real value");
     require(capVramBytes(48 * kGiB, 8 * kGiB) == 8 * kGiB, "a larger card is capped");
     require(capVramBytes(6 * kGiB, 8 * kGiB) == 6 * kGiB, "a smaller card is not raised");

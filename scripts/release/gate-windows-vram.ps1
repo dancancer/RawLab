@@ -7,12 +7,20 @@
 .DESCRIPTION
   A ballast process cannot shrink a large card: WDDM pages idle allocations to system memory and
   every process keeps seeing nearly the whole DXGI budget. The gate therefore has two parts:
-    1. SONY2FUJI_SIMULATED_VRAM_BYTES (default 8 GiB) makes the native core size every VRAM-dependent
-       decision (D3D11 photo/HDR resident budgets, DirectML budget) as if the card had that much;
-       the core logs one stderr line when the switch is active, and the gate requires it.
+    1. SONY2FUJI_SIMULATED_VRAM_BYTES (default 8 GiB) makes the native core size the D3D11 photo and
+       HDR resident budgets as if the card had that much; the core logs one stderr line when the
+       switch is active, and the gate requires it. The DirectML budget it also caps is only reported
+       (device list, diagnostics, out-of-memory messages): no AI allocation depends on it, so ai-*
+       peaks are the AI flows' real allocations on any card.
     2. While each flow runs, the gate samples this host's
        \GPU Process Memory(pid_<pid>_*)\Dedicated Usage and \Shared Usage counters (PDH, English
-       names, every -SampleMilliseconds) and records the peaks.
+       names, every -SampleMilliseconds) and records the peaks. A fresh query per sample picks up
+       the instances that appear once the process creates a device; a sample costs about 4 ms and
+       the loop subtracts it. The default is 50 ms because resident 36 MP renders hold their peak
+       for well under 250 ms: at 250 ms the same K-1 heal read 0.83 or 1.23 GiB and Auto runs read
+       0.01 GiB, at 50 ms every repeat read the same peak (DESKTOP-216, 2026-12-18; the 15.6 ms
+       timer tick makes the real interval median 63 ms, max 85 ms). A peak shorter than one
+       interval can still be missed.
   Flows (one process each, windows_vram_gate_host.exe from the same build tree as the package,
   copied beside the packaged DLLs so it binds the packaged sony2fuji.dll and AI runtime):
     photo : full-resolution SDR JPEG export, GPU Force (D3D11 photo pipeline);
@@ -32,8 +40,9 @@
   process on the GPU, and the peak dedicated usage is at most -CeilingBytes. A failure that matches
   a known issue (mask/heal falling off D3D11 when the frame does not fit the resident budget, #928)
   is labelled as such in the output and results.json; the label never changes the verdict.
-  Default ceiling 7.0 GiB: an 8 GB card leaves the desktop compositor, display surfaces and other
-  applications about 1 GiB (see docs/process/release-packaging-guide.md for the measured basis).
+  Default ceiling: the simulated size times the DXGI budget share measured on DESKTOP-216
+  (47860 / 48628 MiB), minus the idle desktop's 0.86 GiB, rounded down to 0.25 GiB; 7.0 GiB at 8 GiB
+  (see docs/process/release-packaging-guide.md). An explicit -CeilingBytes wins.
   -BaselineRaw runs each non-auto flow once more without the switch, reported for reference, not
   gated.
   Results go to -OutDir: results.json, one samples CSV and one stderr log per run. The work
@@ -57,9 +66,9 @@ param(
     [string]$ModelDir = '',
     [string[]]$Flows = @('photo', 'hdr', 'ai-fast', 'ai-quality'),  # also: mask, heal, mask-auto, heal-auto
     [uint64]$SimulatedVramBytes = 8589934592,
-    [uint64]$CeilingBytes = 7516192768,
+    [uint64]$CeilingBytes = 0,
     [string]$BaselineRaw = '',
-    [int]$SampleMilliseconds = 250,
+    [int]$SampleMilliseconds = 50,
     [int]$TimeoutMinutes = 30,
     [string]$WorkRoot = ''
 )
@@ -102,6 +111,7 @@ public static class RawLabGpuMemory {
     [DllImport("pdh.dll")]
     static extern uint PdhCloseQuery(IntPtr query);
     const uint PDH_FMT_LARGE = 0x400, PDH_FMT_NOSCALE = 0x1000, PDH_MORE_DATA = 0x800007D2;
+    const uint PDH_CSTATUS_VALID_DATA = 0, PDH_CSTATUS_NEW_DATA = 1;
     [StructLayout(LayoutKind.Sequential)]
     struct Value { public uint Status; public long Large; }
     [StructLayout(LayoutKind.Sequential)]
@@ -119,7 +129,8 @@ public static class RawLabGpuMemory {
             int size = Marshal.SizeOf(typeof(Item));
             for (int i = 0; i < count; i++) {
                 Item item = (Item)Marshal.PtrToStructure(new IntPtr(buffer.ToInt64() + (long)i * size), typeof(Item));
-                if (item.Value.Status == 0) total += item.Value.Large;
+                if (item.Value.Status == PDH_CSTATUS_VALID_DATA || item.Value.Status == PDH_CSTATUS_NEW_DATA)
+                    total += item.Value.Large;
             }
             return new long[] { total, count };
         } finally { Marshal.FreeHGlobal(buffer); }
@@ -154,6 +165,7 @@ public static class RawLabGpuMemory {
     }
 
     // {peakDedicated, peakShared, samples, samplesOnGpu, timedOut, peakAtMs}; one CSV line per sample.
+    // samplesOnGpu counts samples with a valid, non-zero dedicated reading.
     public static long[] Watch(Process process, int intervalMs, int timeoutMs, string csvPath) {
         long peakDedicated = 0, peakShared = 0, samples = 0, onGpu = 0, peakAt = 0, timedOut = 0;
         string instance = "pid_" + process.Id + "_*";
@@ -165,7 +177,7 @@ public static class RawLabGpuMemory {
                 long[] value = Sample(instance);
                 if (process.HasExited) break;
                 samples++;
-                if (value[2] > 0) onGpu++;
+                if (value[0] > 0) onGpu++;
                 if (value[0] > peakDedicated) { peakDedicated = value[0]; peakAt = started; }
                 if (value[1] > peakShared) peakShared = value[1];
                 csv.WriteLine(started + "," + value[0] + "," + value[1] + "," + value[2]);
@@ -282,7 +294,8 @@ function New-Recipe([string]$flow, [string]$rawPath, [string]$output) {
 }
 
 function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [string]$label) {
-    $runDir = Join-Path $WorkRoot ("run-" + $script:runIndex)
+    $index = $script:runIndex
+    $runDir = Join-Path $WorkRoot ("run-" + $index)
     $script:runIndex++
     New-Item -ItemType Directory -Force $runDir | Out-Null
     $output = Join-Path $runDir 'out.jpg'
@@ -292,7 +305,8 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
         elseif ($script:editStates.ContainsKey($flow)) { 'photo' } else { $flow }
     $arguments = '{0} "{1}" "{2}" "{3}"' -f $hostFlow, $recipePath, $rawPath, $output
     if ($hostFlow -eq 'ai') { $arguments += (' "{0}" "{1}"' -f $script:model, (Join-Path $runDir 'ai-cache')) }
-    $name = '{0}-{1}-{2}' -f $flow, [IO.Path]::GetFileNameWithoutExtension($rawPath), $label
+    # The run index keeps CSV and log names apart when two inputs share a file name.
+    $name = '{0:D2}-{1}-{2}-{3}' -f $index, $flow, [IO.Path]::GetFileNameWithoutExtension($rawPath), $label
     $psi = New-Object Diagnostics.ProcessStartInfo
     $psi.FileName = $script:hostExe
     $psi.Arguments = $arguments
@@ -313,7 +327,11 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
         $stdout = $stdoutTask.Result
         $stderr = $stderrTask.Result
         $exitCode = $process.ExitCode
-    } finally { $process.Dispose() }
+    } finally {
+        # If sampling throws, do not leave the host running on the GPU.
+        if (-not $process.HasExited) { try { $process.Kill(); $process.WaitForExit() } catch { } }
+        $process.Dispose()
+    }
     $wall = ((Get-Date) - $started).TotalSeconds
     [IO.File]::WriteAllText((Join-Path $OutDir "$name.stderr.log"), $stderr, (New-Object Text.UTF8Encoding $false))
     $hostLine = @($stdout -split "`r?`n" | Where-Object { $_.StartsWith('{') }) | Select-Object -Last 1
@@ -325,6 +343,9 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
     if (-not $result) { $problems += "no result line (exit $exitCode)" }
     elseif (-not $result.ok) { $problems += "failed at $($result.stage): $($result.error) $($result.gpu_error)".Trim() }
     elseif (-not $result.gpu_executed) { $problems += "GPU did not execute (backend=$($result.backend), fallback=$($result.gpu_fallback_reason), ai=$($result.ai_backend))" }
+    elseif ([uint64]$watch[0] -eq 0) { $problems += 'the GPU executed but no valid dedicated-memory sample was read' }
+    # A crash while releasing resources after the result line still fails the run.
+    if ($result -and $result.ok -and $exitCode -ne 0) { $problems += "host exited with $exitCode after reporting success" }
     if ($simulated -gt 0 -and -not $switchLogged) { $problems += 'switch line missing from stderr' }
     if ($watch[3] -eq 0) { $problems += 'no GPU memory sample saw the process' }
     if ($simulated -gt 0 -and [uint64]$watch[0] -gt $CeilingBytes) {
@@ -373,7 +394,14 @@ try {
         }
         $script:model = (Resolve-Path -LiteralPath $ModelDir).Path.TrimEnd('\', '/')
     }
-    if ($CeilingBytes -eq 0 -or $SimulatedVramBytes -eq 0) { throw 'The gate needs a simulated size and a ceiling.' }
+    if ($SimulatedVramBytes -eq 0) { throw 'The gate needs a simulated size.' }
+    if ($CeilingBytes -eq 0) {
+        # DXGI budget share and idle desktop usage measured on DESKTOP-216 (2026-12-17).
+        $quarter = [uint64]256MB
+        $derived = [double]$SimulatedVramBytes * 47860 / 48628 - 0.86 * 1GB
+        if ($derived -lt $quarter) { throw "-SimulatedVramBytes $SimulatedVramBytes leaves no room for a ceiling; pass -CeilingBytes." }
+        $CeilingBytes = [uint64]([math]::Floor($derived / $quarter)) * $quarter
+    }
     New-Item -ItemType Directory -Force $OutDir | Out-Null
     $OutDir = (Resolve-Path -LiteralPath $OutDir).Path
     $package = Join-Path $WorkRoot 'pkg'
@@ -430,7 +458,8 @@ try {
         } else {
             try {
                 $diff = [RawLabImageCompare]::Compare($row.output_path, $reference.output_path)
-                $row.compare.mean_abs_diff = [math]::Round($diff[0], 3)
+                # Four places keep a CPU-vs-D3D11 difference (about 0.0003) from printing as 0.
+                $row.compare.mean_abs_diff = [math]::Round($diff[0], 4)
                 $row.compare.pixels_over_4_fraction = [math]::Round($diff[1], 5)
                 $row.compare.size = '{0}x{1} vs {2}x{3}' -f $diff[2], $diff[3], $diff[4], $diff[5]
             } catch { $row.compare.error = $_.Exception.Message }
