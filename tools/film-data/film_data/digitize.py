@@ -25,6 +25,7 @@ AXIS_QUANTITIES = {
     "characteristic_curve": {"x": ("log_exposure",), "y": ("density",)},
     "spectral_dye_density": {"x": ("wavelength",), "y": ("spectral_density",)},
     "mtf": {"x": ("spatial_frequency",), "y": ("response",)},
+    "granularity": {"x": ("log_exposure", "density"), "y": ("rms_granularity",)},
 }
 ORDER_KEYS = ("mean_y", "max_y", "min_y", "x_at_max_y", "y_at_min_x", "min_x", "max_x")
 CURVE_FRAME_MARGIN_PT = 1.5

@@ -220,6 +220,70 @@ bool loadFilmPackV4(const std::filesystem::path& path, AssetStore& store) {
         if (!readExact(in, name, 32) || !loadF16Lut3D(in, n, lut)) return false;
         store.prints.emplace_back(readFixedString(name, 32), std::move(lut));
     }
+
+    if ((packFlags & kFilmPackFlagExtSpatialGrain) != 0u) {
+        char extMagic[4]{};
+        uint32_t extVer = 0, uvGridN = 0, uvTableCount = 0;
+        float uvScaleMax = 16.0f, grainScaleBase = kGrainPhysicalAnchor48um;
+        if (!readExact(in, extMagic, 4) || std::memcmp(extMagic, "EXT1", 4) != 0) return false;
+        if (!readExact(in, &extVer, 4) || !readExact(in, &uvGridN, 4) ||
+            !readExact(in, &uvTableCount, 4) || !readExact(in, &uvScaleMax, 4) ||
+            !readExact(in, &grainScaleBase, 4)) {
+            return false;
+        }
+        if (extVer != 1u || uvTableCount > 512u ||
+            (uvTableCount > 0u && (uvGridN < 8u || uvGridN > 512u))) {
+            return false;
+        }
+        store.grainScaleBase = std::clamp(grainScaleBase, 0.001f, 0.05f);
+        if (uvTableCount > 0u) {
+            const size_t tableBytes = static_cast<size_t>(uvGridN) * static_cast<size_t>(uvGridN) * 3u * sizeof(uint16_t);
+            std::vector<char> skipBuf(tableBytes);
+            for (uint32_t t = 0; t < uvTableCount; ++t) {
+                if (!readExact(in, skipBuf.data(), tableBytes)) return false;
+            }
+        }
+        store.stockExts.resize(stockCount);
+        for (uint32_t i = 0; i < stockCount; ++i) {
+            uint32_t uvIdx = 0;
+            std::array<float, 256> f{};
+            if (!readExact(in, &uvIdx, 4) || !readExact(in, f.data(), f.size() * sizeof(float))) return false;
+            if (uvTableCount > 0u && uvIdx >= uvTableCount) return false;
+            StockExtData ext{};
+            ext.valid = true;
+            ext.uvTableIndex = uvIdx;
+            ext.mtfSigmaMm = {f[0], f[1], f[2]};
+            ext.mtfStrength = f[3];
+            ext.halSigmaMm = {f[4], f[5], f[6]};
+            ext.halWeightsR = {f[7], f[8], f[9]};
+            ext.halSigmaGMul = f[10];
+            ext.halWeightsG = {f[11], f[12], f[13]};
+            ext.halBlueLeak = f[14];
+            ext.dirStrength = f[15];
+            ext.dirRadiusMm = f[16];
+            ext.dirInterlayer = {f[17], f[18], f[19]};
+            ext.grainRms48um = f[20];
+            ext.grainChMul = {f[21], f[22], f[23]};
+            ext.grainClump = f[24];
+            ext.grainChroma = f[25];
+            for (int c = 0; c < 3; ++c) {
+                for (int k = 0; k < 16; ++k) {
+                    ext.grainCurvesRgb[c][k] = f[26 + c * 16 + k];
+                }
+            }
+            ext.cctMiredSlope = {f[74], f[75], f[76]};
+            for (int k = 0; k < 41; ++k) ext.dMin41[k] = f[77 + k];
+            for (int k = 0; k < 41; ++k) ext.dyeY41[k] = f[118 + k];
+            for (int k = 0; k < 41; ++k) ext.dyeM41[k] = f[159 + k];
+            for (int k = 0; k < 41; ++k) ext.dyeC41[k] = f[200 + k];
+            ext.scanGrayDyesRgb = {f[241], f[242], f[243]};
+            ext.scanDyeSlopeRgb = {f[244], f[245], f[246]};
+            ext.scanGammaRgb = {f[247], f[248], f[249]};
+            ext.scanGrayNormD = {f[250], f[251], f[252]};
+            ext.scanBlackNormD = {f[253], f[254], f[255]};
+            store.stockExts[i] = std::move(ext);
+        }
+    }
     return true;
 }
 
@@ -546,6 +610,15 @@ const DiffusionRecord* AssetStore::findDiffusion(const std::string& family, cons
 const StockEntry* AssetStore::findStock(const std::string& name) const noexcept {
     for (const auto& s : stocks) {
         if (s.name == name) return &s;
+    }
+    return nullptr;
+}
+
+const StockExtData* AssetStore::findStockExt(const StockEntry& stock) const noexcept {
+    if (stocks.empty() || stockExts.size() != stocks.size()) return nullptr;
+    const auto idx = static_cast<size_t>(&stock - stocks.data());
+    if (idx < stockExts.size() && stockExts[idx].valid) {
+        return &stockExts[idx];
     }
     return nullptr;
 }

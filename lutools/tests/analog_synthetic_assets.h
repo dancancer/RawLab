@@ -3,6 +3,7 @@
 #include "sony2fuji/ffi/analog_extension.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -184,7 +185,7 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
     constexpr uint32_t kLutSize = 9u;
     constexpr uint32_t kUniqueStockLuts = 4u;
     constexpr uint32_t kPrintCount = 2u;
-    constexpr uint32_t kPackFlagsLinearSrgb = 1u;
+    constexpr uint32_t kPackFlagsLinearSrgb = 1u | 2u; // PrintLinearSrgb | ExtSpatialGrain
 
     const char magic[4] = {'R', 'F', 'L', 'M'};
     writeBytes(out, magic, 4);
@@ -255,6 +256,52 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
         ogv = pr(g);
         obv = pr(b);
     });
+
+    // EXT1 v1 trailer (A4 grain curves & 48um anchor; A2/A3 slots cleanly neutral/zero-defaulted)
+    const char extMagic[4] = {'E', 'X', 'T', '1'};
+    constexpr float kUvScaleMax = 16.0f;
+    constexpr float kGrainAnchor = 0.00705f;
+    writeBytes(out, extMagic, 4);
+    writePod<uint32_t>(out, 1u); // ext_ver
+    writePod<uint32_t>(out, 0u); // uv_grid_n (0 in A4)
+    writePod<uint32_t>(out, 0u); // uv_table_count (0 in A4)
+    writePod<float>(out, kUvScaleMax);
+    writePod<float>(out, kGrainAnchor);
+
+    for (const auto& s : stocks) {
+        writePod<uint32_t>(out, 0u);
+        std::array<float, 256> f{};
+        // A2 slots cleanly neutral-defaulted
+        f[7] = 1.0f;  // hal_weights_r[0]
+        f[10] = 1.0f; // hal_sigma_g_mul
+        f[17] = 1.0f; // dir_interlayer[0]
+        // A4 grain metadata & 16-knot RGB density curves
+        f[20] = 9.0f * s.grainFactor;
+        f[21] = s.isBw ? 1.0f : 0.92f;
+        f[22] = s.isBw ? 1.0f : 0.94f;
+        f[23] = s.isBw ? 1.0f : 1.28f;
+        f[24] = s.isBw ? 0.28f : 0.24f;
+        f[25] = s.isBw ? 0.0f : (s.isReversal ? 0.34f : 0.38f);
+        for (int c = 0; c < 3; ++c) {
+            for (int k = 0; k < 16; ++k) {
+                const float d = static_cast<float>(k) / 15.0f;
+                if (s.isReversal) {
+                    const float e = 0.75f + 0.45f * std::exp(-std::pow((d - 0.38f) / 0.28f, 2.0f)) -
+                                    0.62f * std::pow(std::clamp((d - 0.58f) / 0.42f, 0.0f, 1.0f), 1.3f);
+                    f[26 + c * 16 + k] = std::clamp(e, 0.08f, 1.45f);
+                } else if (s.isBw) {
+                    const float e = 0.78f + 0.38f * std::exp(-std::pow((d - 0.42f) / 0.32f, 2.0f)) -
+                                    0.24f * std::clamp((d - 0.65f) / 0.35f, 0.0f, 1.0f);
+                    f[26 + c * 16 + k] = std::clamp(e, 0.50f, 1.35f);
+                } else {
+                    const float e = 0.92f + 0.36f * std::exp(-std::pow((d - 0.28f) / 0.24f, 2.0f)) -
+                                    0.34f * std::pow(std::clamp((d - 0.52f) / 0.48f, 0.0f, 1.0f), 1.15f);
+                    f[26 + c * 16 + k] = std::clamp(e, 0.45f, 1.50f);
+                }
+            }
+        }
+        writeBytes(out, f.data(), f.size() * sizeof(float));
+    }
 
     return static_cast<bool>(out);
 }

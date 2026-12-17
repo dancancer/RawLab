@@ -15,6 +15,7 @@ from film_data.diffusion_bake import (
     write_roptics_v3,
 )
 from film_data.pack_v4 import (
+    PACK_FLAG_EXT_SPATIAL_GRAIN,
     PACK_FLAG_PRINT_LINEAR_SRGB,
     RFLM_VERSION_V4,
     BakedStockEntry,
@@ -24,6 +25,7 @@ from film_data.pack_v4 import (
 from film_data.spectral_model import (
     D_PRINT_MID,
     D_PRINT_SPAN,
+    GRAIN_PHYSICAL_ANCHOR_48UM,
     StockBakeConfig,
     bake_bw_print_lut,
     bake_bw_stock_lut,
@@ -31,6 +33,7 @@ from film_data.spectral_model import (
     bake_color_print_lut,
     bake_reversal_lightbox_lut,
     bake_reversal_stock_lut,
+    compute_grain_ext_from_material,
     load_bw_material,
     load_color_material,
 )
@@ -429,6 +432,109 @@ class BakeV4Tests(unittest.TestCase):
         inner_mid_r = spec.weights[0][0] + spec.weights[1][0]
         self.assertGreater(inner_mid_r / max(total_r, 1e-6), 0.58)
         self.assertLess(spec.sigmas[1], 12.0)
+
+    def test_ext1_a4_grain_curves_and_anchor_round_trip(self) -> None:
+        endura = load_color_material("kodak-endura-premier", self.tables, data_dir=DATA_DIR)
+        v5207 = load_color_material("kodak-vision3-250d-5207", self.tables, data_dir=DATA_DIR)
+        trix = load_bw_material(
+            "kodak-tri-x-400",
+            self.tables,
+            data_dir=DATA_DIR,
+            char_chart_substr="35mm-d76",
+            char_curve_label="8_min",
+            sens_curve_label="d_1_0_above_fog",
+        )
+        cfg_250d = StockBakeConfig(
+            stock_id="250D",
+            display_name="250D",
+            system="Vision3",
+            default_print="photocolor_std",
+            material_id=v5207.material_id,
+            native_iso=250.0,
+            grain_factor=0.77,
+        )
+        cfg_bw = StockBakeConfig(
+            stock_id="Tri-X 400",
+            display_name="Tri-X 400",
+            system="PhotoBW",
+            default_print="photobw_std",
+            material_id=trix.material_id,
+            native_iso=400.0,
+            grain_factor=1.78,
+            is_free=True,
+        )
+        lut_250d, _ = bake_color_negative_stock_lut(cfg_250d, v5207, self.tables, self.prior, endura, lut_size=9)
+        lut_bw, _ = bake_bw_stock_lut(cfg_bw, trix, self.tables, self.prior, lut_size=9)
+        plut, _ = bake_color_print_lut("photocolor_std", endura, self.tables, v5207, lut_size=9)
+
+        g_250d = compute_grain_ext_from_material(cfg_250d, v5207)
+        g_bw = compute_grain_ext_from_material(cfg_bw, trix)
+        self.assertGreater(g_250d["grain_rms_48um"], 4.0)
+        self.assertGreater(g_250d["grain_chroma"], 0.1)
+        self.assertEqual(g_bw["grain_chroma"], 0.0)
+        self.assertEqual(g_bw["grain_ch_mul"], [1.0, 1.0, 1.0])
+        self.assertEqual(len(g_250d["grain_curves_rgb"]), 3)
+        self.assertEqual(len(g_250d["grain_curves_rgb"][0]), 16)
+
+        entries = [
+            BakedStockEntry(
+                stock_id="250D",
+                display_name="250D",
+                system="Vision3",
+                default_print="photocolor_std",
+                lut_index=0,
+                use_c2c=False,
+                is_bw=False,
+                is_reversal=False,
+                is_free=True,
+                unbacked_halation=False,
+                since_major=1,
+                base_ev=0.0,
+                native_iso=250.0,
+                grain_factor=0.77,
+                hal_default_amount=0.64,
+                hal_default_amber=0.26,
+            ),
+            BakedStockEntry(
+                stock_id="Tri-X 400",
+                display_name="Tri-X 400",
+                system="PhotoBW",
+                default_print="photocolor_std",
+                lut_index=1,
+                use_c2c=False,
+                is_bw=True,
+                is_reversal=False,
+                is_free=True,
+                unbacked_halation=False,
+                since_major=1,
+                base_ev=0.0,
+                native_iso=400.0,
+                grain_factor=1.78,
+                hal_default_amount=0.40,
+                hal_default_amber=0.18,
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            p = write_film_pack_v4(
+                Path(tmp) / "ext1_a4.rfilm",
+                entries,
+                [lut_250d, lut_bw],
+                [("photocolor_std", plut)],
+                lut_size=9,
+                pack_flags=PACK_FLAG_PRINT_LINEAR_SRGB | PACK_FLAG_EXT_SPATIAL_GRAIN,
+                uv_tables=[],
+                stock_exts=[{"uv_table_index": 0, **g_250d}, {"uv_table_index": 0, **g_bw}],
+            )
+            loaded = read_film_pack_v4(p)
+            self.assertEqual(loaded["pack_flags"], PACK_FLAG_PRINT_LINEAR_SRGB | PACK_FLAG_EXT_SPATIAL_GRAIN)
+            self.assertAlmostEqual(loaded["grain_scale_base"], GRAIN_PHYSICAL_ANCHOR_48UM, places=6)
+            self.assertEqual(loaded["uv_tables"], [])
+            self.assertEqual(len(loaded["stock_exts"]), 2)
+            ext_c, ext_bw = loaded["stock_exts"]
+            self.assertAlmostEqual(ext_c["grain_rms_48um"], g_250d["grain_rms_48um"], places=4)
+            self.assertGreater(ext_c["grain_curves_rgb"][1][-1], 0.1)
+            self.assertEqual(ext_bw["grain_chroma"], 0.0)
+            self.assertEqual(ext_bw["hal_weights_r"], [1.0, 0.0, 0.0])
 
 
 if __name__ == "__main__":

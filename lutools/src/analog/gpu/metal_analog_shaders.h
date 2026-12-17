@@ -298,6 +298,10 @@ struct FilmStockGrainParams {
     uint isMono;
     uint grainSeed;
     uint clumpSeed;
+    uint hasExtGrainCurves;
+    uint pad0;
+    uint pad1;
+    uint pad2;
     float stockExpScale;
     float normScaleX;
     float normScaleY;
@@ -318,6 +322,7 @@ struct FilmStockGrainParams {
     float roiOriginY;
     float roiStepY;
     float roiDenomY;
+    float grainCurves[48];
 };
 
 struct AcutanceDiffParams {
@@ -580,6 +585,15 @@ kernel void analogFilmHalationComposite(
     linOutTex.write(float4(c, 1.0f), gid);
 }
 
+inline float sampleGrainCurve16(constant float* curve, int baseIdx, float d) {
+    float k = clamp(d, 0.0f, 1.0f) * 15.0f;
+    int k0 = min(int(k), 14);
+    float t = k - float(k0);
+    float v0 = curve[baseIdx + k0];
+    float v1 = curve[baseIdx + k0 + 1];
+    return v0 + (v1 - v0) * t;
+}
+
 kernel void analogFilmStockAndGrain(
     constant FilmStockGrainParams& p [[buffer(0)]],
     texture2d<float, access::read> linTex [[texture(0)]],
@@ -640,11 +654,27 @@ kernel void analogFilmStockAndGrain(
         float fEff = fineW * p.fineNyquist;
         float3 t = fine * fEff + clump * cEff;
         float shared = 0.299f * t.r + 0.587f * t.g + 0.114f * t.b;
-        float3 gr = (float3(shared) + (t - float3(shared)) * localChroma) * float3(p.chMulR, p.chMulG, p.chMulB);
+        float3 gr = isMono
+            ? float3(shared)
+            : (float3(shared) + (t - float3(shared)) * localChroma) * float3(p.chMulR, p.chMulG, p.chMulB);
 
-        float gainR = exposureGrainGain(ev.r, d.r, isRev, p.exposureCoupling);
-        float gainG = exposureGrainGain(ev.g, d.g, isRev, p.exposureCoupling);
-        float gainB = exposureGrainGain(ev.b, d.b, isRev, p.exposureCoupling);
+        float gainR = 0.0f, gainG = 0.0f, gainB = 0.0f;
+        if (isMono) {
+            float gMono = exposureGrainGain(evLuma, d.g, isRev, p.exposureCoupling);
+            if (p.hasExtGrainCurves != 0u) {
+                gMono *= (1.0f + (sampleGrainCurve16(p.grainCurves, 16, d.g) - 1.0f) * 0.65f);
+            }
+            gainR = gainG = gainB = gMono;
+        } else {
+            gainR = exposureGrainGain(ev.r, d.r, isRev, p.exposureCoupling);
+            gainG = exposureGrainGain(ev.g, d.g, isRev, p.exposureCoupling);
+            gainB = exposureGrainGain(ev.b, d.b, isRev, p.exposureCoupling);
+            if (p.hasExtGrainCurves != 0u) {
+                gainR *= (1.0f + (sampleGrainCurve16(p.grainCurves, 0, d.r) - 1.0f) * 0.65f);
+                gainG *= (1.0f + (sampleGrainCurve16(p.grainCurves, 16, d.g) - 1.0f) * 0.65f);
+                gainB *= (1.0f + (sampleGrainCurve16(p.grainCurves, 32, d.b) - 1.0f) * 0.65f);
+            }
+        }
 
         d = clamp(d + gr * p.ampBase * float3(gainR, gainG, gainB), float3(0.0f), float3(1.0f));
     }

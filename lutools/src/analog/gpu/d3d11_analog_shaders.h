@@ -527,17 +527,34 @@ void main(uint3 dtid : SV_DispatchThreadID) {
 cbuffer StockGrainCB : register(b0) {
     uint4 u0; // width, height, useC2C, runGrain
     uint4 u1; // isReversal, isMono, grainSeed, clumpSeed
+    uint4 u2; // hasExtGrainCurves, 0, 0, 0
     float4 f0; // stockExpScale, normScaleX, normScaleY, grainsPerShort
     float4 f1; // fineNyquist, clumpNyquist, subPixelClumpBoost, ampBase
     float4 f2; // baseClump, baseChroma, exposureCoupling, 0
     float4 f3; // chMulR, chMulG, chMulB, 0
     float4 f4; // roiOriginX, roiStepX, roiDenomX, 0
     float4 f5; // roiOriginY, roiStepY, roiDenomY, 0
+    float4 grainCurves[12];
 };
 Texture2D<float4> linTex : register(t0);
 Texture3D<float4> stockLut : register(t1);
 Texture3D<float4> cctToCineonLut : register(t2);
 RWTexture2D<float4> densityTex : register(u0);
+
+float sampleGrainCurve16(int baseIdx, float d) {
+    float k = saturate(d) * 15.0f;
+    int k0 = min(int(k), 14);
+    float t = k - float(k0);
+    int i0 = baseIdx + k0;
+    int i1 = i0 + 1;
+    float4 v0 = grainCurves[i0 >> 2];
+    float4 v1 = grainCurves[i1 >> 2];
+    int l0 = i0 & 3;
+    int l1 = i1 & 3;
+    float a = (l0 == 0) ? v0.x : ((l0 == 1) ? v0.y : ((l0 == 2) ? v0.z : v0.w));
+    float b = (l1 == 0) ? v1.x : ((l1 == 1) ? v1.y : ((l1 == 2) ? v1.z : v1.w));
+    return a + (b - a) * t;
+}
 
 [numthreads(16, 16, 1)]
 void main(uint3 dtid : SV_DispatchThreadID) {
@@ -590,11 +607,27 @@ void main(uint3 dtid : SV_DispatchThreadID) {
         float fEff = fineW * f1.x;
         float3 t = fine * fEff + clump * cEff;
         float sharedVal = 0.299f * t.r + 0.587f * t.g + 0.114f * t.b;
-        float3 gr = (float3(sharedVal, sharedVal, sharedVal) + (t - sharedVal) * localChroma) * f3.rgb;
+        float3 gr = isMono
+            ? float3(sharedVal, sharedVal, sharedVal)
+            : (float3(sharedVal, sharedVal, sharedVal) + (t - sharedVal) * localChroma) * f3.rgb;
 
-        float gainR = exposureGrainGain(ev.r, d.r, isRev, f2.z);
-        float gainG = exposureGrainGain(ev.g, d.g, isRev, f2.z);
-        float gainB = exposureGrainGain(ev.b, d.b, isRev, f2.z);
+        float gainR = 0.0f, gainG = 0.0f, gainB = 0.0f;
+        if (isMono) {
+            float gMono = exposureGrainGain(evLuma, d.g, isRev, f2.z);
+            if (u2.x != 0u) {
+                gMono *= (1.0f + (sampleGrainCurve16(16, d.g) - 1.0f) * 0.65f);
+            }
+            gainR = gainG = gainB = gMono;
+        } else {
+            gainR = exposureGrainGain(ev.r, d.r, isRev, f2.z);
+            gainG = exposureGrainGain(ev.g, d.g, isRev, f2.z);
+            gainB = exposureGrainGain(ev.b, d.b, isRev, f2.z);
+            if (u2.x != 0u) {
+                gainR *= (1.0f + (sampleGrainCurve16(0, d.r) - 1.0f) * 0.65f);
+                gainG *= (1.0f + (sampleGrainCurve16(16, d.g) - 1.0f) * 0.65f);
+                gainB *= (1.0f + (sampleGrainCurve16(32, d.b) - 1.0f) * 0.65f);
+            }
+        }
 
         d = saturate(d + gr * f1.w * float3(gainR, gainG, gainB));
     }

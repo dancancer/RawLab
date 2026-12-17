@@ -78,12 +78,23 @@ int main() {
     const auto g35  = measureGrain("Synthetic Neg 400", "35mm", 0.18f);
     const auto g120 = measureGrain("Synthetic Neg 400", "120", 0.18f);
     const auto g65  = measureGrain("Synthetic Neg 400", "65mm", 0.18f);
+    const auto g4x5 = measureGrain("Synthetic Neg 400", "4x5", 0.18f);
     std::cout << "Format RMS (Synthetic Neg 400 @ 0EV): 8mm=" << g8.lumaRms
               << " 16mm=" << g16.lumaRms << " 35mm=" << g35.lumaRms
-              << " 120=" << g120.lumaRms << " 65mm=" << g65.lumaRms << "\n";
+              << " 120=" << g120.lumaRms << " 65mm=" << g65.lumaRms
+              << " 4x5=" << g4x5.lumaRms << "\n";
     check(g8.lumaRms > g16.lumaRms && g16.lumaRms > g35.lumaRms &&
-          g35.lumaRms > g120.lumaRms && g120.lumaRms > g65.lumaRms,
-          "format RMS must strictly decrease from 8mm -> 16mm -> 35mm -> 120 -> 65mm");
+          g35.lumaRms > g120.lumaRms && g120.lumaRms > g65.lumaRms &&
+          g120.lumaRms > g4x5.lumaRms,
+          "format RMS must strictly decrease across 8mm -> 16mm -> 35mm -> 120 -> 4x5");
+
+    const auto bw35  = measureGrain("Synthetic BW 400", "35mm", 0.18f);
+    const auto bw120 = measureGrain("Synthetic BW 400", "120", 0.18f);
+    const auto bw4x5 = measureGrain("Synthetic BW 400", "4x5", 0.18f);
+    check(bw35.lumaRms > bw120.lumaRms && bw120.lumaRms > bw4x5.lumaRms,
+          "B&W format RMS decreases 35mm -> 120 -> 4x5");
+    check(bw35.chromaRms < 1e-5 && bw120.chromaRms < 1e-5 && bw4x5.chromaRms < 1e-5,
+          "B&W grain across formats remains strictly achromatic");
 
     const auto n160 = measureGrain("Synthetic Neg 160", "35mm", 0.18f);
     const auto n400 = measureGrain("Synthetic Neg 400", "35mm", 0.18f);

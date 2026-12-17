@@ -24,6 +24,7 @@ from .calibration_tables import (
 )
 from .diffusion_bake import assert_zero_trademarks
 from .spectral_model import (
+    GRAIN_PHYSICAL_ANCHOR_48UM,
     StockBakeConfig,
     bake_bw_print_lut,
     bake_bw_stock_lut,
@@ -31,6 +32,7 @@ from .spectral_model import (
     bake_color_print_lut,
     bake_reversal_lightbox_lut,
     bake_reversal_stock_lut,
+    compute_grain_ext_from_material,
     load_bw_material,
     load_color_material,
 )
@@ -40,6 +42,9 @@ from .standards import load_standard_tables
 RFLM_MAGIC = b"RFLM"
 RFLM_VERSION_V4 = 4
 PACK_FLAG_PRINT_LINEAR_SRGB = 1
+PACK_FLAG_EXT_SPATIAL_GRAIN = 2
+EXT1_MAGIC = b"EXT1"
+EXT1_VERSION = 1
 LUT_SIZE = 33
 
 # Baseline previous v3 pack size (bytes); v4 pack must stay <= 2x this size.
@@ -90,12 +95,17 @@ def write_film_pack_v4(
     prints: list[tuple[str, np.ndarray]],
     lut_size: int = LUT_SIZE,
     pack_flags: int = PACK_FLAG_PRINT_LINEAR_SRGB,
+    uv_tables: list[np.ndarray] | None = None,
+    stock_exts: list[dict[str, Any]] | None = None,
 ) -> Path:
     assert_zero_trademarks([s.display_name for s in stocks])
     # Display names must also never expose raw trademarked cine-still names.
     for s in stocks:
         if "cinestill" in s.display_name.lower():
             raise ValueError(f"Stock display_name must not expose trademark: {s.display_name!r}")
+
+    if stock_exts is not None:
+        pack_flags |= PACK_FLAG_EXT_SPATIAL_GRAIN
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     buf = bytearray()
@@ -145,6 +155,57 @@ def write_film_pack_v4(
             raise ValueError(f"Unexpected print LUT shape {plut.shape} for {pid!r}")
         buf += struct.pack("<32s", pid_b)
         buf += np.asarray(plut, dtype=np.float16).tobytes(order="C")
+
+    if (pack_flags & PACK_FLAG_EXT_SPATIAL_GRAIN) != 0:
+        if stock_exts is None or len(stock_exts) != len(stocks):
+            raise ValueError("EXT1 requires one stock_ext per stock")
+        uv_list = uv_tables or []
+        uv_n = int(uv_list[0].shape[0]) if uv_list else 0
+        buf += struct.pack(
+            "<4s3I2f",
+            EXT1_MAGIC,
+            EXT1_VERSION,
+            uv_n,
+            len(uv_list),
+            16.0,
+            float(GRAIN_PHYSICAL_ANCHOR_48UM),
+        )
+        for uvt in uv_list:
+            if uvt.shape != (uv_n, uv_n, 3):
+                raise ValueError(f"Unexpected u'v' table shape {uvt.shape}, expected ({uv_n}, {uv_n}, 3)")
+            buf += np.asarray(uvt, dtype=np.float16).tobytes(order="C")
+        for ext in stock_exts:
+            buf += struct.pack("<I", int(ext.get("uv_table_index", 0)))
+            floats: list[float] = []
+            floats.extend(float(v) for v in ext.get("mtf_sigma_mm", [0.0, 0.0, 0.0])[:3])
+            floats.append(float(ext.get("mtf_strength", 0.0)))
+            floats.extend(float(v) for v in ext.get("hal_sigma_mm", [0.0, 0.0, 0.0])[:3])
+            floats.extend(float(v) for v in ext.get("hal_weights_r", [1.0, 0.0, 0.0])[:3])
+            floats.append(float(ext.get("hal_sigma_g_mul", 1.0)))
+            floats.extend(float(v) for v in ext.get("hal_weights_g", [0.0, 0.0, 0.0])[:3])
+            floats.append(float(ext.get("hal_blue_leak", 0.0)))
+            floats.append(float(ext.get("dir_strength", 0.0)))
+            floats.append(float(ext.get("dir_radius_mm", 0.0)))
+            floats.extend(float(v) for v in ext.get("dir_interlayer", [1.0, 0.0, 0.0])[:3])
+            floats.append(float(ext["grain_rms_48um"]))
+            floats.extend(float(v) for v in ext["grain_ch_mul"][:3])
+            floats.append(float(ext["grain_clump"]))
+            floats.append(float(ext["grain_chroma"]))
+            for c_idx in range(3):
+                floats.extend(float(v) for v in ext["grain_curves_rgb"][c_idx][:16])
+            floats.extend(float(v) for v in ext.get("cct_mired_slope", [0.0, 0.0, 0.0])[:3])
+            floats.extend(float(v) for v in ext.get("d_min_41", [0.0] * 41)[:41])
+            floats.extend(float(v) for v in ext.get("dye_y_41", [0.0] * 41)[:41])
+            floats.extend(float(v) for v in ext.get("dye_m_41", [0.0] * 41)[:41])
+            floats.extend(float(v) for v in ext.get("dye_c_41", [0.0] * 41)[:41])
+            floats.extend(float(v) for v in ext.get("scan_gray_dyes_rgb", [0.0, 0.0, 0.0])[:3])
+            floats.extend(float(v) for v in ext.get("scan_dye_slope_rgb", [0.0, 0.0, 0.0])[:3])
+            floats.extend(float(v) for v in ext.get("scan_gamma_rgb", [0.0, 0.0, 0.0])[:3])
+            floats.extend(float(v) for v in ext.get("scan_gray_norm_d", [0.0, 0.0, 0.0])[:3])
+            floats.extend(float(v) for v in ext.get("scan_black_norm_d", [0.0, 0.0, 0.0])[:3])
+            if len(floats) != 256:
+                raise AssertionError(f"Expected 256 floats in StockExtV1, got {len(floats)}")
+            buf += struct.pack("<256f", *floats)
 
     out_path.write_bytes(buf)
     size_bytes = out_path.stat().st_size
@@ -215,13 +276,64 @@ def read_film_pack_v4(path: Path) -> dict[str, Any]:
         arr = np.frombuffer(data, dtype=np.float16, count=count, offset=offset).astype(np.float32)
         prints[pid] = arr.reshape(lut_size, lut_size, lut_size, 3)
         offset += lut_bytes
+    uv_tables: list[np.ndarray] = []
+    stock_exts: list[dict[str, Any]] = []
+    grain_scale_base = float(GRAIN_PHYSICAL_ANCHOR_48UM)
+    if (pack_flags & PACK_FLAG_EXT_SPATIAL_GRAIN) != 0 and offset + 24 <= len(data):
+        emagic, ever, uv_n, uv_cnt, _uv_max, grain_scale_base = struct.unpack_from("<4s3I2f", data, offset)
+        if emagic != EXT1_MAGIC or ever != EXT1_VERSION:
+            raise ValueError(f"Invalid EXT1 header in {path}: {emagic!r} v{ever}")
+        offset += 24
+        if uv_cnt > 0:
+            uv_elems = uv_n * uv_n * 3
+            uv_bytes = uv_elems * 2
+            for _ in range(uv_cnt):
+                uvarr = np.frombuffer(data, dtype=np.float16, count=uv_elems, offset=offset).astype(np.float32)
+                uv_tables.append(uvarr.reshape(uv_n, uv_n, 3))
+                offset += uv_bytes
+        for _ in range(n_stocks):
+            uv_idx = struct.unpack_from("<I", data, offset)[0]
+            offset += 4
+            vals = struct.unpack_from("<256f", data, offset)
+            offset += 1024
+            stock_exts.append({
+                "uv_table_index": uv_idx,
+                "mtf_sigma_mm": list(vals[0:3]),
+                "mtf_strength": vals[3],
+                "hal_sigma_mm": list(vals[4:7]),
+                "hal_weights_r": list(vals[7:10]),
+                "hal_sigma_g_mul": vals[10],
+                "hal_weights_g": list(vals[11:14]),
+                "hal_blue_leak": vals[14],
+                "dir_strength": vals[15],
+                "dir_radius_mm": vals[16],
+                "dir_interlayer": list(vals[17:20]),
+                "grain_rms_48um": vals[20],
+                "grain_ch_mul": list(vals[21:24]),
+                "grain_clump": vals[24],
+                "grain_chroma": vals[25],
+                "grain_curves_rgb": [list(vals[26:42]), list(vals[42:58]), list(vals[58:74])],
+                "cct_mired_slope": list(vals[74:77]),
+                "d_min_41": list(vals[77:118]),
+                "dye_y_41": list(vals[118:159]),
+                "dye_m_41": list(vals[159:200]),
+                "dye_c_41": list(vals[200:241]),
+                "scan_gray_dyes_rgb": list(vals[241:244]),
+                "scan_dye_slope_rgb": list(vals[244:247]),
+                "scan_gamma_rgb": list(vals[247:250]),
+                "scan_gray_norm_d": list(vals[250:253]),
+                "scan_black_norm_d": list(vals[253:256]),
+            })
     return {
         "version": version,
         "pack_flags": pack_flags,
         "lut_size": lut_size,
+        "grain_scale_base": grain_scale_base,
         "stocks": stocks,
         "stock_luts": stock_luts,
         "prints": prints,
+        "uv_tables": uv_tables,
+        "stock_exts": stock_exts,
     }
 
 
@@ -312,7 +424,16 @@ def bake_film_pack(
     stocks: list[BakedStockEntry] = []
     stock_luts: list[np.ndarray] = []
     stock_meta: list[dict[str, Any]] = []
+    stock_exts: list[dict[str, Any]] = []
     reversal_meta: dict[str, dict[str, Any]] = {}
+
+    def _register_grain_ext(cfg: StockBakeConfig, mat: Any, meta: dict[str, Any]) -> None:
+        grain = compute_grain_ext_from_material(cfg, mat)
+        stock_exts.append({
+            "uv_table_index": 0,
+            **grain,
+        })
+        meta["grain_rms_48um"] = grain["grain_rms_48um"]
 
     # All 20 v21 stock IDs organized cleanly across PhotoColor, Vision3, PhotoReversal, PhotoBW
     cneg_defs = [
@@ -370,6 +491,7 @@ def bake_film_pack(
         lut, meta = bake_color_negative_stock_lut(
             cfg, mat, tables, prior, canonical_paper=def_paper, lut_size=lut_size
         )
+        _register_grain_ext(cfg, mat, meta)
         lut_idx = len(stock_luts)
         stock_luts.append(lut)
         stock_meta.append(meta)
@@ -425,6 +547,7 @@ def bake_film_pack(
             chroma_interlayer=tuple(tuple(float(v) for v in r) for r in cal["chroma_interlayer"]),
         )
         lut, meta = bake_reversal_stock_lut(cfg, mat, tables, prior, lut_size=lut_size)
+        _register_grain_ext(cfg, mat, meta)
         lut_idx = len(stock_luts)
         stock_luts.append(lut)
         stock_meta.append(meta)
@@ -489,6 +612,7 @@ def bake_film_pack(
             ),
         )
         lut, meta = bake_bw_stock_lut(cfg, mat, tables, prior, lut_size=lut_size)
+        _register_grain_ext(cfg, mat, meta)
         lut_idx = len(stock_luts)
         stock_luts.append(lut)
         stock_meta.append(meta)
@@ -564,12 +688,23 @@ def bake_film_pack(
     prints_list.append(("photobw_std", bw_plut))
     print_meta.append(bw_pmeta)
 
-    out_path = write_film_pack_v4(out_dir / "film_pack_v4.rfilm", stocks, stock_luts, prints_list, lut_size=lut_size)
+    pack_flags = PACK_FLAG_PRINT_LINEAR_SRGB | PACK_FLAG_EXT_SPATIAL_GRAIN
+    out_path = write_film_pack_v4(
+        out_dir / "film_pack_v4.rfilm",
+        stocks,
+        stock_luts,
+        prints_list,
+        lut_size=lut_size,
+        pack_flags=pack_flags,
+        uv_tables=[],
+        stock_exts=stock_exts,
+    )
     manifest = {
         "format": "RFLM",
         "version": RFLM_VERSION_V4,
-        "pack_flags": PACK_FLAG_PRINT_LINEAR_SRGB,
+        "pack_flags": pack_flags,
         "lut_size": lut_size,
+        "grain_physical_anchor_48um": GRAIN_PHYSICAL_ANCHOR_48UM,
         "bytes": out_path.stat().st_size,
         "previous_v3_bytes": PREVIOUS_V3_PACK_BYTES,
         "size_ratio_vs_v3": round(out_path.stat().st_size / PREVIOUS_V3_PACK_BYTES, 4),

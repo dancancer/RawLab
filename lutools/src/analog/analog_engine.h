@@ -18,6 +18,11 @@ namespace rawlab::analog {
 
 constexpr int32_t kCurrentAnalogMajorVersion = 1;
 
+inline constexpr uint32_t kFilmPackFlagPrintLinearSrgb = 1u << 0;
+inline constexpr uint32_t kFilmPackFlagExtSpatialGrain = 1u << 1;
+
+inline constexpr float kGrainPhysicalAnchor48um = 0.00705f;
+
 struct Vec3 {
     float r = 0.0f;
     float g = 0.0f;
@@ -65,9 +70,40 @@ struct StockEntry {
     float halDefaultAmber = 0.26f;
 };
 
+struct StockExtData {
+    bool valid = false;
+    uint32_t uvTableIndex = 0;
+    std::array<float, 3> mtfSigmaMm{0.0f, 0.0f, 0.0f};
+    float mtfStrength = 0.0f;
+    std::array<float, 3> halSigmaMm{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> halWeightsR{1.0f, 0.0f, 0.0f};
+    float halSigmaGMul = 1.0f;
+    std::array<float, 3> halWeightsG{0.0f, 0.0f, 0.0f};
+    float halBlueLeak = 0.0f;
+    float dirStrength = 0.0f;
+    float dirRadiusMm = 0.0f;
+    std::array<float, 3> dirInterlayer{1.0f, 0.0f, 0.0f};
+    float grainRms48um = 9.0f;
+    std::array<float, 3> grainChMul{1.0f, 1.0f, 1.0f};
+    float grainClump = 0.24f;
+    float grainChroma = 0.34f;
+    std::array<std::array<float, 16>, 3> grainCurvesRgb{};
+    std::array<float, 3> cctMiredSlope{0.0f, 0.0f, 0.0f};
+    std::array<float, 41> dMin41{};
+    std::array<float, 41> dyeY41{};
+    std::array<float, 41> dyeM41{};
+    std::array<float, 41> dyeC41{};
+    std::array<float, 3> scanGrayDyesRgb{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> scanDyeSlopeRgb{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> scanGammaRgb{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> scanGrayNormD{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> scanBlackNormD{0.0f, 0.0f, 0.0f};
+};
+
 struct AssetStore {
     uint32_t filmPackVersion = 3u;
     uint32_t filmPackFlags = 0u;
+    float grainScaleBase = kGrainPhysicalAnchor48um;
     std::vector<DiffusionRecord> diffusionPresets;
     Lut3DData cctToCineon;
     Lut3DData colorspaceRec709;
@@ -75,9 +111,11 @@ struct AssetStore {
     std::vector<Lut3DData> stockLuts;
     std::vector<std::pair<std::string, Lut3DData>> labs;
     std::vector<std::pair<std::string, Lut3DData>> prints;
+    std::vector<StockExtData> stockExts;
 
     const DiffusionRecord* findDiffusion(const std::string& family, const std::string& preset) const noexcept;
     const StockEntry* findStock(const std::string& name) const noexcept;
+    const StockExtData* findStockExt(const StockEntry& stock) const noexcept;
     const Lut3DData* findLab(const std::string& name) const noexcept;
     const Lut3DData* findPrint(const std::string& name) const noexcept;
 };
@@ -249,6 +287,96 @@ inline float gateShortEdgeMm(const std::string& format) noexcept {
 // Physical aperture grain amplitude scaling calibrated relative to 35mm (24mm short edge).
 inline float formatGrainAmpScale(float gateMm) noexcept {
     return std::clamp(std::pow(24.0f / std::max(gateMm, 3.0f), 0.36f), 0.60f, 1.85f);
+}
+
+// Physical aperture grain spatial frequency scaling relative to 35mm (24mm short edge).
+inline float formatGrainFreqScale(float gateMm) noexcept {
+    return std::clamp(std::pow(std::max(gateMm, 3.0f) / 24.0f, 0.25f), 0.62f, 1.50f);
+}
+
+inline float sampleGrainCurve16(const float curve[16], float d) noexcept {
+    const float k = std::clamp(d, 0.0f, 1.0f) * 15.0f;
+    const int k0 = std::min(static_cast<int>(k), 14);
+    const float t = k - static_cast<float>(k0);
+    return curve[k0] + (curve[k0 + 1] - curve[k0]) * t;
+}
+
+inline float smoothstep01(float e0, float e1, float x) noexcept {
+    const float t = std::clamp((x - e0) / std::max(e1 - e0, 1e-6f), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+struct FilmGrainParams {
+    bool runGrain = false;
+    float ampBase = 0.0f;
+    float grainsPerShort = 1380.0f;
+    float baseClump = 0.20f;
+    float baseChroma = 0.30f;
+    float fineNyquist = 1.0f;
+    float clumpNyquist = 1.0f;
+    float subPixelClumpBoost = 0.0f;
+    float chMul[3]{1.0f, 0.96f, 1.08f};
+    bool hasExtGrainCurves = false;
+    float grainCurvesRgb[3][16]{};
+};
+
+inline FilmGrainParams buildFilmGrainParams(
+    const AssetStore& store,
+    const StockEntry& stock,
+    const StockExtData* ext,
+    const ParsedFilmParams& p,
+    float renderShort
+) noexcept {
+    FilmGrainParams gp{};
+    if (!p.grainEnabled || p.grainAmount <= 1e-4f) return gp;
+
+    gp.runGrain = true;
+    const float gateMm = gateShortEdgeMm(p.format);
+    const float effIso = p.grainIsoOverride > 0.0f ? p.grainIsoOverride : stock.nativeIso;
+    const float formatAmpScale = formatGrainAmpScale(gateMm);
+    const float formatFreqScale = formatGrainFreqScale(gateMm);
+    const float isoFreqScale = std::clamp(std::pow(400.0f / effIso, 0.31f), 0.55f, 1.55f);
+    gp.grainsPerShort = formatFreqScale * 1380.0f * isoFreqScale;
+
+    const float ratio = std::max(1.0f, renderShort) / std::max(1.0f, gp.grainsPerShort);
+    gp.fineNyquist = smoothstep01(0.22f, 0.90f, ratio);
+    gp.clumpNyquist = smoothstep01(0.10f, 0.45f, ratio);
+    gp.subPixelClumpBoost = (1.0f - gp.fineNyquist) * 0.28f;
+
+    const bool extOk = (ext != nullptr && ext->valid);
+    if (extOk) {
+        const float isoOverrideAmp = (p.grainIsoOverride > 0.0f)
+            ? std::pow(p.grainIsoOverride / std::max(stock.nativeIso, 25.0f), 0.33f)
+            : 1.0f;
+        gp.ampBase = store.grainScaleBase * (ext->grainRms48um * (1.0f / 7.2f)) *
+                     p.grainAmount * formatAmpScale * isoOverrideAmp;
+        gp.baseClump = std::clamp(ext->grainClump + 0.03f * (formatAmpScale - 1.0f), 0.12f, 0.32f);
+        gp.baseChroma = stock.isMonochrome
+            ? 0.0f
+            : (p.grainChromaOverride >= 0.0f ? p.grainChromaOverride : ext->grainChroma);
+        for (int c = 0; c < 3; ++c) {
+            gp.chMul[c] = stock.isMonochrome ? 1.0f : ext->grainChMul[c];
+            for (int k = 0; k < 16; ++k) {
+                gp.grainCurvesRgb[c][k] = ext->grainCurvesRgb[c][k];
+            }
+        }
+        gp.hasExtGrainCurves = true;
+    } else {
+        const float isoAmpScale = std::pow(effIso / 400.0f, 0.33f);
+        gp.ampBase = store.grainScaleBase * 1.36f * p.grainAmount * stock.grainFactor *
+                     formatAmpScale * isoAmpScale;
+        gp.baseClump = std::clamp(
+            0.15f + 0.045f * std::log2(effIso * (1.0f / 100.0f)) + 0.04f * (formatAmpScale - 1.0f),
+            0.12f, 0.28f);
+        gp.baseChroma = stock.isMonochrome
+            ? 0.0f
+            : (p.grainChromaOverride >= 0.0f ? p.grainChromaOverride : (stock.isReversal ? 0.18f : 0.30f));
+        gp.chMul[0] = stock.isMonochrome ? 1.0f : 1.00f;
+        gp.chMul[1] = stock.isMonochrome ? 1.0f : 0.96f;
+        gp.chMul[2] = stock.isMonochrome ? 1.0f : 1.08f;
+        gp.hasExtGrainCurves = false;
+    }
+    return gp;
 }
 
 // Calibrated in A5: angular PSF scale relative to 512 px long edge at 50 mm (35 mm equivalent).

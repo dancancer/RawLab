@@ -107,13 +107,15 @@
       "id": "grain_neutral_iso_ref",
       "location": "lutools/src/analog/{cpu/film_cpu.cpp,gpu/*analog*}",
       "classification": "calibrated",
-      "provenance": "Calibrated power-law ISO frequency (exp 0.31) and amplitude (exp 0.33) scaling centered at ISO 400 (1380 grains/short-edge on 35mm, kRefDensityAmp=0.0096, ITU-R BT.601 shared luma weights 0.299/0.587/0.114)",
+      "provenance": "Independent 48um diffuse microdensitometry physical anchor (ref_density_amp=0.00705 at RMS 10.0 across 2.75 optical density span and 17.4um dye-cloud pitch), paired with digitized RMS/PGI curves, 1380 grains/short-edge on 35mm, and ITU-R BT.601 shared luma weights 0.299/0.587/0.114",
       "value": {
         "ref_iso": 400.0,
         "iso_freq_exponent": 0.31,
         "iso_amp_exponent": 0.33,
         "grains_per_35mm_short": 1380.0,
-        "ref_density_amp": 0.0096,
+        "ref_density_amp": 0.00705,
+        "microdensitometer_aperture_um": 48.0,
+        "normalized_density_span": 2.75,
         "shared_luma_weights_bt601": [0.299, 0.587, 0.114]
       }
     }

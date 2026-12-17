@@ -237,6 +237,68 @@
         "printed": "Effective Exposure: 1/25 sec / Process: ECN-2 / Densitometry: Status M / Density: 0.2 > D-min",
         "process": "ECN-2"
       }
+    },
+    {
+      "chart_id": "kodak-h1-5213-2026-03-granularity",
+      "material_id": "kodak-vision3-200t-5213",
+      "page": 3,
+      "kind": "granularity",
+      "title": "Diffuse rms Granularity Curves",
+      "bitmap": {
+        "image": "Im0",
+        "approx_frame_px": [70, 40, 505, 476],
+        "grid_mode": {"x": "ticks", "y": "ticks_out_short"},
+        "trace_mode": "bundle",
+        "seed_col": 440,
+        "max_gap_px": 20,
+        "min_cluster_width": 4,
+        "min_cluster_mass": 3.2,
+        "mask_boxes": [
+          {"box": [85, 45, 225, 80], "reason": "Top-left Process: ECN-2 annotation"},
+          {"box": [455, 305, 495, 335], "reason": "Orphan 'B' legend marker where Kodak 2026-03 PDF omitted the blue granularity curve"}
+        ],
+        "ignore_boxes": [
+          {"box": [70, 40, 505, 270], "reason": "Upper H&D sensitometric curves region above RMS granularity curves"}
+        ]
+      },
+      "x": {
+        "quantity": "log_exposure",
+        "unit": "log relative exposure",
+        "scale": "linear",
+        "range": [0.0, 5.0],
+        "tick_step": 1.0,
+        "tick_side": "lo",
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak H-1-5213 p3 RMS granularity axis labels are rasterized inside bitmap Im0"
+        }
+      },
+      "y": {
+        "quantity": "rms_granularity",
+        "unit": "Granularity sigma D (48 um aperture)",
+        "scale": "log",
+        "range": [0.001, 1.5109],
+        "ticks": [0.001, 0.002, 0.003, 0.004, 0.005, 0.02, 0.03, 0.04, 0.05, 0.1],
+        "edge_ticks": [true, false],
+        "tick_side": "hi",
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak H-1-5213 p3 RMS granularity axis labels are rasterized inside bitmap Im0"
+        }
+      },
+      "curves": [
+        {"label": "green", "printed_label": "G"},
+        {"label": "red", "printed_label": "R"}
+      ],
+      "order_by": {
+        "key": "mean_y",
+        "descending": true,
+        "reason": "Thick RMS granularity curves order G >= R."
+      },
+      "conditions": {
+        "printed": "Process: ECN-2 / Microdensitometer 48 um aperture",
+        "process": "ECN-2"
+      }
     }
   ]
 }

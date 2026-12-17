@@ -313,6 +313,7 @@ int32_t runFilmCpuImpl(
     if (gate != RAWLAB_ANALOG_OK) return gate;
 
     const Lut3DData& stockLut = store->stockLuts[stock->lutIndex];
+    const StockExtData* stockExt = store->findStockExt(*stock);
     const Lut3DData* printLut = nullptr;
     if (p.printName != "none") {
         const std::string resolvedPrint = (p.printName == "auto" || p.printName.empty())
@@ -354,7 +355,8 @@ int32_t runFilmCpuImpl(
                                     p.halAmount, p.halThresholdEv, p.halRadiusScale, p.halAmberRatio, gateMm);
     }
 
-    const bool runGrain = p.grainEnabled && p.grainAmount > 1e-4f;
+    const FilmGrainParams gp = buildFilmGrainParams(*store, *stock, stockExt, p, renderShort);
+    const bool runGrain = gp.runGrain;
     std::vector<uint8_t> sceneEvQ;
     if (runGrain) {
         sceneEvQ.resize(n * 3u);
@@ -398,35 +400,11 @@ int32_t runFilmCpuImpl(
     });
 
     if (runGrain) {
-        const float effIso = p.grainIsoOverride > 0.0f ? p.grainIsoOverride : stock->nativeIso;
-        const float baseChroma = stock->isMonochrome
-            ? 0.0f
-            : (p.grainChromaOverride >= 0.0f ? p.grainChromaOverride : (stock->isReversal ? 0.18f : 0.30f));
         const float fullShort = static_cast<float>(std::min(fullW, fullH));
         const float normScaleX = static_cast<float>(fullW) / std::max(1.0f, fullShort);
         const float normScaleY = static_cast<float>(fullH) / std::max(1.0f, fullShort);
-
-        const float formatAmpScale = formatGrainAmpScale(gateMm);
-        const float isoFreqScale = std::pow(400.0f / effIso, 0.31f);
-        const float isoAmpScale = std::pow(effIso / 400.0f, 0.33f);
-        const float grainsPerShort = (gateMm / 24.0f) * 1380.0f * isoFreqScale;
-
-        const float ratio = renderShort / std::max(1.0f, grainsPerShort);
-        const float fineNyquist = smoothstep(0.22f, 0.90f, ratio);
-        const float clumpNyquist = smoothstep(0.10f, 0.45f, ratio);
-        const float subPixelClumpBoost = (1.0f - fineNyquist) * 0.28f;
-
-        constexpr float kRefDensityAmp = 0.0096f;
-        const float ampBase = kRefDensityAmp * p.grainAmount * stock->grainFactor * formatAmpScale * isoAmpScale;
-        const float baseClump = std::clamp(
-            0.15f + 0.045f * std::log2(effIso * (1.0f / 100.0f)) + 0.04f * (formatAmpScale - 1.0f),
-            0.12f, 0.28f
-        );
         const bool isReversal = stock->isReversal;
         const bool isMono = stock->isMonochrome;
-        const float chMulR = isMono ? 1.0f : 1.00f;
-        const float chMulG = isMono ? 1.0f : 0.96f;
-        const float chMulB = isMono ? 1.0f : 1.08f;
         const uint32_t clumpSeed = p.grainSeed ^ 0x27D4EB2Du;
 
         parallelRows(h, [&](int y0, int y1) {
@@ -434,12 +412,12 @@ int32_t runFilmCpuImpl(
                 const float v = linearIn->roi_active
                     ? static_cast<float>((linearIn->roi_y0 + (static_cast<double>(y) + 0.5) * linearIn->roi_span_y / h) / fullH)
                     : (static_cast<float>(y) + 0.5f) / static_cast<float>(h);
-                const float fy = v * normScaleY * grainsPerShort;
+                const float fy = v * normScaleY * gp.grainsPerShort;
                 for (int x = 0; x < w; ++x) {
                     const float u = linearIn->roi_active
                         ? static_cast<float>((linearIn->roi_x0 + (static_cast<double>(x) + 0.5) * linearIn->roi_span_x / w) / fullW)
                         : (static_cast<float>(x) + 0.5f) / static_cast<float>(w);
-                    const float fx = u * normScaleX * grainsPerShort;
+                    const float fx = u * normScaleX * gp.grainsPerShort;
 
                     const Vec3 fine = sampleDyeOctave(fx, fy, p.grainSeed);
                     const float cx = (fx * 0.7986355f - fy * 0.6018150f) * (1.0f / 1.75f);
@@ -455,32 +433,50 @@ int32_t runFilmCpuImpl(
                     const float underShadowT = (!isReversal)
                         ? smoothstep(0.5f, 3.0f, -evLuma) * p.grainExposureCoupling
                         : 0.0f;
-                    const float clumpW = std::clamp(baseClump + 0.12f * underShadowT, 0.10f, 0.42f);
+                    const float clumpW = std::clamp(gp.baseClump + 0.12f * underShadowT, 0.10f, 0.42f);
                     const float fineW = 1.0f - clumpW;
-                    const float localChroma = isMono ? 0.0f : std::min(1.0f, baseChroma + 0.10f * underShadowT);
+                    const float localChroma = isMono ? 0.0f : std::min(1.0f, gp.baseChroma + 0.10f * underShadowT);
 
-                    const float cEff = (clumpW + subPixelClumpBoost) * clumpNyquist;
-                    const float fEff = fineW * fineNyquist;
+                    const float cEff = (clumpW + gp.subPixelClumpBoost) * gp.clumpNyquist;
+                    const float fEff = fineW * gp.fineNyquist;
                     const float tr = fine.r * fEff + clump.r * cEff;
                     const float tg = fine.g * fEff + clump.g * cEff;
                     const float tb = fine.b * fEff + clump.b * cEff;
                     // ITU-R BT.601 luma weighting for neutral silver-halide grain component.
                     const float shared = 0.299f * tr + 0.587f * tg + 0.114f * tb;
 
-                    const float gr = (shared + (tr - shared) * localChroma) * chMulR;
-                    const float gg = (shared + (tg - shared) * localChroma) * chMulG;
-                    const float gb = (shared + (tb - shared) * localChroma) * chMulB;
+                    const float gr = isMono ? shared : (shared + (tr - shared) * localChroma) * gp.chMul[0];
+                    const float gg = isMono ? shared : (shared + (tg - shared) * localChroma) * gp.chMul[1];
+                    const float gb = isMono ? shared : (shared + (tb - shared) * localChroma) * gp.chMul[2];
 
                     const float dr = work[idx + 0];
                     const float dg = work[idx + 1];
                     const float db = work[idx + 2];
-                    const float gainR = exposureGrainGain(evR, dr, isReversal, p.grainExposureCoupling);
-                    const float gainG = exposureGrainGain(evG, dg, isReversal, p.grainExposureCoupling);
-                    const float gainB = exposureGrainGain(evB, db, isReversal, p.grainExposureCoupling);
+                    float gainR = 0.0f, gainG = 0.0f, gainB = 0.0f;
+                    if (isMono) {
+                        float gMono = exposureGrainGain(evLuma, dg, isReversal, p.grainExposureCoupling);
+                        if (gp.hasExtGrainCurves) {
+                            const float cG = sampleGrainCurve16(gp.grainCurvesRgb[1], dg);
+                            gMono *= (1.0f + (cG - 1.0f) * 0.65f);
+                        }
+                        gainR = gainG = gainB = gMono;
+                    } else {
+                        gainR = exposureGrainGain(evR, dr, isReversal, p.grainExposureCoupling);
+                        gainG = exposureGrainGain(evG, dg, isReversal, p.grainExposureCoupling);
+                        gainB = exposureGrainGain(evB, db, isReversal, p.grainExposureCoupling);
+                        if (gp.hasExtGrainCurves) {
+                            const float cR = sampleGrainCurve16(gp.grainCurvesRgb[0], dr);
+                            const float cG = sampleGrainCurve16(gp.grainCurvesRgb[1], dg);
+                            const float cB = sampleGrainCurve16(gp.grainCurvesRgb[2], db);
+                            gainR *= (1.0f + (cR - 1.0f) * 0.65f);
+                            gainG *= (1.0f + (cG - 1.0f) * 0.65f);
+                            gainB *= (1.0f + (cB - 1.0f) * 0.65f);
+                        }
+                    }
 
-                    work[idx + 0] = std::clamp(dr + gr * ampBase * gainR, 0.0f, 1.0f);
-                    work[idx + 1] = std::clamp(dg + gg * ampBase * gainG, 0.0f, 1.0f);
-                    work[idx + 2] = std::clamp(db + gb * ampBase * gainB, 0.0f, 1.0f);
+                    work[idx + 0] = std::clamp(dr + gr * gp.ampBase * gainR, 0.0f, 1.0f);
+                    work[idx + 1] = std::clamp(dg + gg * gp.ampBase * gainG, 0.0f, 1.0f);
+                    work[idx + 2] = std::clamp(db + gb * gp.ampBase * gainB, 0.0f, 1.0f);
                 }
             }
         });
