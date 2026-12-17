@@ -1,7 +1,10 @@
 """Choose the platform checks a CI event runs, then require every chosen check to pass."""
 import argparse
+import functools
 import json
 import os
+from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -81,7 +84,12 @@ D3D11_BUILD_INPUT_FILES = {"lutools/tests/d3d11_shader_tests.cpp"}
 # Shader sources whose D3D11 compile time and size the `d3d11_shader` CTest guards (#900). The
 # directories mirror the `*shader*` CODEOWNERS globs: direct children whose name contains "shader".
 D3D11_SHADER_DIRECTORIES = ("lutools/src/gpu", "lutools/src/analog/gpu")
-D3D11_SHADER_FILES = {"lutools/tests/d3d11_shader_tests.cpp"}
+D3D11_SHADER_TEST = "lutools/tests/d3d11_shader_tests.cpp"
+D3D11_SHADER_FILES = {D3D11_SHADER_TEST}
+# Where the d3d11_shader target finds a quoted include after the including file's own directory
+# (lutools/CMakeLists.txt: the directory's include_directories and the target's INCLUDES src).
+D3D11_SHADER_INCLUDE_DIRS = ("lutools/include", "lutools/src")
+ROOT = Path(__file__).resolve().parents[2]
 # Job names in ci.yml. A description-edit run names its selection job EDIT_JOB, so a later
 # edit run can tell automatic runs (which select checks) from earlier edit runs.
 SELECT_JOB = "Select affected platforms"
@@ -158,10 +166,44 @@ def wants_d3d11_build(config, platforms, draft, paths):
     return paths is None or any(is_d3d11_build_input(path) for path in paths)
 
 
+@functools.lru_cache(maxsize=None)
+def d3d11_shader_test_headers():
+    """Every lutools header the `d3d11_shader` test compiles, following quoted includes transitively.
+
+    Non-shader headers such as gpu/d3d11_photo.h (HLSL prefixes) and gpu/compute_denoise.h
+    (FilterParams, checked against cbuffer reflection) decide the result as much as the shader
+    headers, and the set follows the test's own includes instead of a list that can go stale.
+    Angle-bracket includes are system/SDK headers, and quoted names that resolve under
+    lutools/third_party or outside lutools (nlohmann, LibRaw) are pinned third-party code: neither
+    is lutools source a pull request edits, so neither is followed. A missing test yields no headers.
+    """
+    root = ROOT.resolve()
+    lutools = root / "lutools"
+    search = [root / directory for directory in D3D11_SHADER_INCLUDE_DIRS]
+    pending, found = [root / D3D11_SHADER_TEST], set()
+    while pending:
+        source = pending.pop()
+        try:
+            text = source.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for name in re.findall(r'(?m)^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', text):
+            header = next((base / name for base in (source.parent, *search) if (base / name).is_file()), None)
+            header = header.resolve() if header else None
+            if header is None or lutools not in header.parents or lutools / "third_party" in header.parents:
+                continue
+            relative = header.relative_to(root).as_posix()
+            if relative not in found:
+                found.add(relative)
+                pending.append(header)
+    return frozenset(found)
+
+
 def is_d3d11_shader_input(path):
-    """Whether a changed path is a shader source (or the test itself) that `d3d11_shader` compiles."""
+    """Whether a changed path is a shader source, the test itself, or a lutools header the test compiles."""
     directory, _, name = path.rpartition("/")
-    return path in D3D11_SHADER_FILES or (directory in D3D11_SHADER_DIRECTORIES and "shader" in name)
+    return (path in D3D11_SHADER_FILES or (directory in D3D11_SHADER_DIRECTORIES and "shader" in name)
+            or path in d3d11_shader_test_headers())
 
 
 def wants_d3d11_shader(config, platforms, draft, paths):
