@@ -15,6 +15,12 @@ permissions:
   # Reads the annotations that say a job was not acquired by a runner.
   checks: read
 
+# One decision at a time, so two runs finishing together cannot each start a macOS full job.
+# GitHub keeps one pending run per group and cancels an older pending one; that run stays red.
+concurrency:
+  group: ci-retry
+  cancel-in-progress: false
+
 jobs:
   retry:
     name: Re-run jobs not acquired by a runner

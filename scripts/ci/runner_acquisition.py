@@ -14,7 +14,6 @@ import json
 import os
 import re
 import sys
-import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -73,15 +72,21 @@ def classify_jobs(jobs, annotations_of):
     return groups
 
 
-def retry_note(event, triggering_actor, attempt):
+def retry_note(groups, event, triggering_actor, attempt, fork):
+    """Say whether CI retry may re-run this attempt; what it cannot know yet stays conditional."""
+    by_hand = "re-run the failed jobs by hand once hosted runners are available."
     if event not in AUTOMATIC_EVENTS:
-        return f"{event} runs are not re-run automatically."
+        return f"{event} runs are not re-run automatically; {by_hand}"
+    if fork:
+        return f"Pull requests from forks are not re-run automatically; {by_hand}"
     if triggering_actor == BOT:
-        return "This attempt already is the automatic re-run; re-run it by hand once hosted runners are available."
+        return f"This attempt already is the automatic re-run; {by_hand}"
     if int(attempt) > MAX_RETRIED_ATTEMPT:
-        return f"Attempts after {MAX_RETRIED_ATTEMPT} are not re-run automatically."
-    return ("The CI retry workflow re-runs these jobs once when they are the only jobs that did not pass "
-            "and no newer run supersedes this one.")
+        return f"Attempts after {MAX_RETRIED_ATTEMPT} are not re-run automatically; {by_hand}"
+    if any(names for category, names in groups.items() if category != "not_acquired"):
+        return f"Other jobs did not pass either, so nothing is re-run automatically; {by_hand}"
+    return ("The CI retry workflow may re-run these jobs once. It does not when a newer run supersedes this one "
+            "or another run's macOS/iOS full job holds the hosted Apple runners; its run summary records the decision.")
 
 
 def summary_text(groups, note):
@@ -177,20 +182,32 @@ def write_summary(text):
             stream.write(text + "\n")
 
 
-def run_summary(env, get):
-    """Report why jobs of this attempt did not pass; never fails, the verdict stays with verify."""
-    try:
-        jobs = attempt_jobs(env["GITHUB_RUN_ID"], env.get("GITHUB_RUN_ATTEMPT", "1"), get)
-        groups = classify_jobs(jobs, lambda job: annotations(job, get))
-    except (OSError, urllib.error.URLError, ValueError, KeyError, TypeError) as error:
-        print(f"::warning::Could not classify the jobs that did not pass: {error}")
-        return 0
+def is_fork_pull_request(env):
+    if env.get("GITHUB_EVENT_NAME") != "pull_request" or not env.get("GITHUB_EVENT_PATH"):
+        return False
+    with open(env["GITHUB_EVENT_PATH"], encoding="utf-8") as stream:
+        head = json.load(stream)["pull_request"]["head"]
+    return (head.get("repo") or {}).get("full_name") != env.get("GITHUB_REPOSITORY")
+
+
+def summarize(env, get):
+    jobs = attempt_jobs(env["GITHUB_RUN_ID"], env.get("GITHUB_RUN_ATTEMPT", "1"), get)
+    groups = classify_jobs(jobs, lambda job: annotations(job, get))
     for name in groups["not_acquired"]:
         print(f"::error title={NOT_ACQUIRED_TITLE}::{name} never got a hosted runner, so it ran no checks")
-    note = retry_note(env.get("GITHUB_EVENT_NAME"), env.get("GITHUB_TRIGGERING_ACTOR"), env.get("GITHUB_RUN_ATTEMPT", "1"))
+    note = retry_note(groups, env.get("GITHUB_EVENT_NAME"), env.get("GITHUB_TRIGGERING_ACTOR"),
+                      env.get("GITHUB_RUN_ATTEMPT", "1"), is_fork_pull_request(env))
     text = summary_text(groups, note)
     print(text or "Every finished job passed or was skipped.")
     write_summary(text)
+
+
+def run_summary(env, get):
+    """Report why jobs of this attempt did not pass; always exits 0, the verdict stays with verify."""
+    try:
+        summarize(env, get)
+    except Exception as error:  # noqa: BLE001 - an explanation must never turn a passing CI result red
+        print(f"::warning::Could not classify the jobs that did not pass: {error!r}")
     return 0
 
 
@@ -198,9 +215,12 @@ def run_retry(event, get, post):
     run = event["workflow_run"]
     attempt = run.get("run_attempt", 1)
     groups = classify_jobs(attempt_jobs(run["id"], attempt, get), lambda job: annotations(job, get))
-    newer = newer_runs(run, get) if groups["not_acquired"] else []
-    busy = busy_heavy_apple_runs(run, get) if groups["not_acquired"] and not newer else []
-    retry, reason = retry_decision(run, groups, newer, busy)
+    busy = busy_heavy_apple_runs(run, get) if groups["not_acquired"] else []
+    retry, reason = retry_decision(run, groups, [], busy)
+    if retry:
+        # Look for newer runs last, right before the request: the re-run joins this run's concurrency
+        # group, so it would cancel a push that arrived while the scans above were running.
+        retry, reason = retry_decision(run, groups, newer_runs(run, get), busy)
     print(("Re-run requested: " if retry else "Not re-run: ") + reason)
     write_summary(f"### Hosted CI run {run['id']} attempt {attempt}\n\n"
                   + ("Re-run requested: " if retry else "Not re-run: ") + reason)
