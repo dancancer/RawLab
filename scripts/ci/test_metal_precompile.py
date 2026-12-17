@@ -74,6 +74,10 @@ class MetalGeneratorTests(unittest.TestCase):
         xcrun = tools / "xcrun"
         xcrun.write_text(f"#!{sys.executable}\n{FAKE_XCRUN}")
         xcrun.chmod(0o755)
+        # xcode-select -p 的替身：默认选中完整 Xcode，FAKE_XCODE_SELECT 可改成 CommandLineTools。
+        xcode_select = tools / "xcode-select"
+        xcode_select.write_text('#!/bin/sh\necho "${FAKE_XCODE_SELECT:-/fake/Xcode.app/Contents/Developer}"\n')
+        xcode_select.chmod(0o755)
         self.output = self.root / "generated/metal_embedded_libraries.cpp"
         self.env = {key: value for key, value in os.environ.items()
                     if not key.endswith("_DEPLOYMENT_TARGET") and key not in ("DEVELOPER_DIR", "SDKROOT")}
@@ -141,6 +145,26 @@ class MetalGeneratorTests(unittest.TestCase):
         result = self.generate("--require", DEVELOPER_DIR=clt, FAKE_CLT_DIR=clt)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assert_embeds(generator.LIBRARY_NAMES)
+
+    def test_fallback_logs_the_developer_dir_it_uses(self):
+        # 正式构建日志里要能查到 Metal 实际用的是哪个 Xcode；不回退时不打印。
+        clt = "/fake/CommandLineTools"
+        fallback = self.generate("--require", DEVELOPER_DIR=clt, FAKE_CLT_DIR=clt)
+        self.assertIn(f"note: DEVELOPER_DIR={clt} has no metal compiler; compiling Metal with the "
+                      "xcode-select developer dir /fake/Xcode.app/Contents/Developer", fallback.stderr)
+        direct = self.generate("--require")
+        self.assertEqual(direct.returncode, 0, direct.stdout + direct.stderr)
+        self.assertNotIn("has no metal compiler", direct.stderr)
+
+    def test_commandlinetools_selection_adds_the_xcode_select_hint(self):
+        clt = "/Library/Developer/CommandLineTools"
+        stuck = self.generate("--require", DEVELOPER_DIR=clt, FAKE_METAL_MISSING="1", FAKE_XCODE_SELECT=clt)
+        self.assertNotEqual(stuck.returncode, 0, stuck.stdout + stuck.stderr)
+        self.assertIn("sudo xcode-select -s /Applications/Xcode.app", stuck.stderr)
+        self.assertIn(INSTALL_COMMAND, stuck.stderr)
+        # 选中的是完整 Xcode 时只缺工具链组件，不提 xcode-select。
+        missing = self.generate("--require", FAKE_METAL_MISSING="1")
+        self.assertNotIn("sudo xcode-select", missing.stderr)
 
     def test_probe_reports_install_command(self):
         probe = [sys.executable, str(GENERATOR), "--probe", "--sdk", "iphoneos"]

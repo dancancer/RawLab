@@ -41,6 +41,10 @@ INSTALL_HINT = (
     "install the Metal Toolchain with `xcodebuild -downloadComponent MetalToolchain` "
     "(it needs a full Xcode; CommandLineTools has no metal compiler)"
 )
+SELECT_XCODE_HINT = (
+    "xcode-select points at CommandLineTools; select a full Xcode with "
+    "`sudo xcode-select -s /Applications/Xcode.app` or set DEVELOPER_DIR to its Contents/Developer"
+)
 
 
 class MetalUnavailable(Exception):
@@ -72,8 +76,33 @@ def metal_environment() -> dict[str, str]:
     if "DEVELOPER_DIR" in env and not xcrun_finds_metal(env):
         selected = {key: value for key, value in env.items() if key != "DEVELOPER_DIR"}
         if xcrun_finds_metal(selected):
+            # 只在回退时打印一行，正式构建日志里能查到 Metal 实际用的是哪个 Xcode。
+            sys.stderr.write(
+                f"note: DEVELOPER_DIR={env['DEVELOPER_DIR']} has no metal compiler; compiling Metal with the "
+                f"xcode-select developer dir {selected_developer_dir() or '(xcode-select default)'}\n"
+            )
             return selected
     return env
+
+
+def selected_developer_dir() -> str | None:
+    """`xcode-select -p` ignoring DEVELOPER_DIR, or None when it cannot be queried."""
+    env = {key: value for key, value in os.environ.items() if key != "DEVELOPER_DIR"}
+    try:
+        res = subprocess.run(["xcode-select", "-p"], env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True)
+    except OSError:
+        return None
+    path = res.stdout.strip()
+    return path if res.returncode == 0 and path else None
+
+
+def install_hint() -> str:
+    # xcode-select 也指向 CommandLineTools 时，回退也找不到 metal；光装工具链不够，还得选中完整 Xcode。
+    selected = selected_developer_dir()
+    if selected and "CommandLineTools" in selected and not xcrun_finds_metal(dict(os.environ)):
+        return f"{INSTALL_HINT}; {SELECT_XCODE_HINT}"
+    return INSTALL_HINT
 
 
 def host_tool_environment() -> dict[str, str]:
@@ -169,7 +198,7 @@ def compile_libraries(
         lib_file = tmp_path / f"{name}.metallib"
         strict_math = name in ("photo_core", "photo_spatial", "photo_effects", "photo_dcp", "photo_film_optics", "denoise", "eaw_denoise", "sharpen", "lut", "hdr_pipeline")
         cmd_metal = metal_compile_command(sdk, deployment_target, metal_file, air_file, strict_math)
-        c1 =subprocess.run(cmd_metal, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        c1 = subprocess.run(cmd_metal, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         if c1.returncode != 0:
             problems.append(f"xcrun metal failed for {name}: {c1.stderr}")
             continue
@@ -259,7 +288,7 @@ def report_required_failure(
     for detail in details:
         if detail.strip():
             sys.stderr.write(f"error: {detail.strip()}\n")
-    sys.stderr.write(f"error: {INSTALL_HINT}, then rebuild.\n")
+    sys.stderr.write(f"error: {install_hint()}, then rebuild.\n")
     return 1
 
 
@@ -278,7 +307,7 @@ def warn_fallback(
         if detail.strip():
             sys.stderr.write(f"warning: {detail.strip()}\n")
     sys.stderr.write(
-        f"warning: {INSTALL_HINT}; release builds ({switch}) fail here instead.\n"
+        f"warning: {install_hint()}; release builds ({switch}) fail here instead.\n"
     )
     if os.environ.get("GITHUB_ACTIONS") == "true":
         sys.stderr.write(f"::warning title=Precompiled Metal library missing::{subject} NOT generated ({reason})\n")
@@ -382,7 +411,7 @@ def main() -> int:
         try:
             probe_metal_toolchain(args.sdk, deployment_target, metal_environment())
         except MetalUnavailable as unavailable:
-            sys.stderr.write(f"error: {unavailable.reason}: {unavailable.detail}\nerror: {INSTALL_HINT}.\n")
+            sys.stderr.write(f"error: {unavailable.reason}: {unavailable.detail}\nerror: {install_hint()}.\n")
             return 1
         print(f"PASS: Metal Toolchain compiles and links a kernel for sdk={args.sdk}")
         return 0
