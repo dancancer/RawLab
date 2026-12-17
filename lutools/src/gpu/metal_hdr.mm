@@ -232,9 +232,14 @@ bool runMetalDetailBanded(
 
     for (uint32_t y0 = 0u; y0 < h; ) {
         checkProcessingCancellation();
-        const uint32_t rows = std::min(maxBandRows, h - y0);
-        const uint32_t srcFirst = y0 > halo ? (y0 - halo) : 0u;
-        const uint32_t srcLast = std::min(h - 1u, y0 + rows - 1u + halo);
+        uint32_t rows = std::min(maxBandRows, h - y0);
+        uint32_t srcFirst = y0 > halo ? (y0 - halo) : 0u;
+        uint32_t srcLast = std::min(h - 1u, y0 + rows - 1u + halo);
+        while (rows > 1u && static_cast<size_t>(srcLast - srcFirst + 1u) * w * sizeof(RGB) > bandBytes) {
+            rows = std::max<uint32_t>(1u, rows / 2u);
+            srcFirst = y0 > halo ? (y0 - halo) : 0u;
+            srcLast = std::min(h - 1u, y0 + rows - 1u + halo);
+        }
         const uint32_t srcRows = srcLast - srcFirst + 1u;
         const size_t srcPixels = static_cast<size_t>(srcRows) * w;
         const size_t dstPixels = static_cast<size_t>(rows) * w;
@@ -304,9 +309,14 @@ bool runMetalOutputSharpenBanded(
     }
     for (uint32_t y0 = 0u; y0 < h; ) {
         checkProcessingCancellation();
-        const uint32_t rows = std::min(maxBandRows, h - y0);
-        const uint32_t srcFirst = y0 > 0u ? (y0 - 1u) : 0u;
-        const uint32_t srcLast = std::min(h - 1u, y0 + rows);
+        uint32_t rows = std::min(maxBandRows, h - y0);
+        uint32_t srcFirst = y0 > 0u ? (y0 - 1u) : 0u;
+        uint32_t srcLast = std::min(h - 1u, y0 + rows);
+        while (rows > 1u && static_cast<size_t>(srcLast - srcFirst + 1u) * w * sizeof(RGB) > bandBytes) {
+            rows = std::max<uint32_t>(1u, rows / 2u);
+            srcFirst = y0 > 0u ? (y0 - 1u) : 0u;
+            srcLast = std::min(h - 1u, y0 + rows);
+        }
         const uint32_t srcRows = srcLast - srcFirst + 1u;
         const size_t srcPixels = static_cast<size_t>(srcRows) * w;
         const size_t dstPixels = static_cast<size_t>(rows) * w;

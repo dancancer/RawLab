@@ -1406,6 +1406,8 @@ bool glesHdrRenderDetail(
         }
         outcome = {true, true, HdrGpuBackend::Gles, {}};
         return true;
+    } catch (const ProcessingCancelled&) {
+        throw;
     } catch (const GpuCapabilityLimitError& e) {
         outcome = {false, false, HdrGpuBackend::Gles, e.what()};
         return false;
@@ -1451,6 +1453,8 @@ bool glesHdrRenderOutputSharpening(
         }
         outcome = {true, true, HdrGpuBackend::Gles, {}};
         return true;
+    } catch (const ProcessingCancelled&) {
+        throw;
     } catch (const GpuCapabilityLimitError& e) {
         outcome = {false, false, HdrGpuBackend::Gles, e.what()};
         return false;
@@ -1533,6 +1537,8 @@ bool glesHdrAnalyzeLuminance(
         outStats = result;
         outcome = {true, true, HdrGpuBackend::Gles, {}};
         return true;
+    } catch (const ProcessingCancelled&) {
+        throw;
     } catch (const GpuCapabilityLimitError& e) {
         outcome = {false, false, HdrGpuBackend::Gles, e.what()};
         return false;
@@ -1662,6 +1668,8 @@ bool glesHdrMapDisplay(
         }
         outcome = {true, true, HdrGpuBackend::Gles, {}};
         return true;
+    } catch (const ProcessingCancelled&) {
+        throw;
     } catch (const GpuCapabilityLimitError& e) {
         outcome = {false, false, HdrGpuBackend::Gles, e.what()};
         return false;
@@ -1913,6 +1921,8 @@ bool glesHdrMapDisplaySurface(
         checkGL();
         outcome = {true, true, HdrGpuBackend::Gles, {}};
         return true;
+    } catch (const ProcessingCancelled&) {
+        throw;
     } catch (const GpuCapabilityLimitError& e) {
         outcome = {false, false, HdrGpuBackend::Gles, e.what()};
         return false;

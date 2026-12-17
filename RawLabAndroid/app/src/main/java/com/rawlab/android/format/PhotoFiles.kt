@@ -107,7 +107,7 @@ internal object PhotoFiles {
             val offsetSize = u16(4)
             if (offsetSize != 8) return false
             val ifdOff = u64(8)
-            if (ifdOff < 16L || ifdOff + 8L > prefix.size.toLong()) return false
+            if (ifdOff < 16L || ifdOff > (prefix.size - 8).toLong()) return false
             val base = ifdOff.toInt()
             val countLong = u64(base)
             if (countLong < 0L || countLong > 4096L) return false

@@ -90,6 +90,15 @@ class RasterInputTest {
         assertEquals(null, PhotoFiles.sniffContentKind(dngHeader, "scan.tiff", "image/tiff"))
         assertEquals(null, PhotoFiles.sniffContentKind(tiffLe, "10001234", "application/octet-stream"))
 
+        // Malformed BigTIFF with near-Long.MAX_VALUE IFD offset must return false without overflow
+        val overflowBigTiff = byteArrayOf(
+            73, 73, 43, 0,                    // II+ (BigTIFF)
+            8, 0, 0, 0,                       // offsetSize = 8
+            0xFB.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(),
+            0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x7F.toByte(), // Long.MAX_VALUE - 4
+        )
+        assertFalse(PhotoFiles.hasDngVersionTag(overflowBigTiff))
+
         // Transcoded JPEG carrying a .DNG filename resolves as RASTER instead of failing in LibRaw
         val jpegMagic = byteArrayOf(-1, -40, -1, -32, 0, 16)
         assertEquals(PhotoInputKind.RASTER, PhotoFiles.sniffContentKind(jpegMagic, "IMGP0236.DNG", "application/octet-stream"))
