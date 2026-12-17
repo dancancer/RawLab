@@ -235,4 +235,58 @@ final class TiffAndColorSpaceTests: XCTestCase {
         XCTAssertEqual(dngJob.effectiveExportColorSpace, .sRGB)
         XCTAssertEqual(dngJob.effectiveTiffCompression, .deflate)
     }
+
+    func testJpegQualityNormalizationValidationAndEstimateFormatting() throws {
+        XCTAssertEqual(ExportJPEGQuality.defaultQuality, 95)
+        XCTAssertEqual(ExportJPEGQuality.presets, [80, 90, 95, 100])
+        XCTAssertEqual(ExportJPEGQuality.clamped(0), 1)
+        XCTAssertEqual(ExportJPEGQuality.clamped(140), 100)
+        XCTAssertTrue(ExportJPEGQuality.isValid(nil))
+        XCTAssertTrue(ExportJPEGQuality.isValid(80))
+        XCTAssertFalse(ExportJPEGQuality.isValid(0))
+        XCTAssertFalse(ExportJPEGQuality.isValid(101))
+
+        XCTAssertTrue(ExportFormat.jpeg.supportsJpegQuality)
+        XCTAssertTrue(ExportFormat.hdrJPEG.supportsJpegQuality)
+        XCTAssertTrue(ExportFormat.hdrHEIF.supportsJpegQuality)
+        XCTAssertFalse(ExportFormat.png.supportsJpegQuality)
+        XCTAssertFalse(ExportFormat.tiff.supportsJpegQuality)
+        XCTAssertFalse(ExportFormat.renderedDNG.supportsJpegQuality)
+
+        XCTAssertTrue(ExportFormat.jpeg.supportsJpegSizeEstimation)
+        XCTAssertTrue(ExportFormat.hdrJPEG.supportsJpegSizeEstimation)
+        XCTAssertFalse(ExportFormat.hdrHEIF.supportsJpegSizeEstimation)
+        XCTAssertFalse(ExportFormat.png.supportsJpegSizeEstimation)
+        XCTAssertFalse(ExportFormat.tiff.supportsJpegSizeEstimation)
+        XCTAssertFalse(ExportFormat.renderedDNG.supportsJpegSizeEstimation)
+
+        XCTAssertEqual(JpegSizeEstimateState.formatApproximateBytes(512_000), "约 ~500 KB")
+        XCTAssertEqual(JpegSizeEstimateState.formatApproximateBatchBytes(50_960_794), "预估总计 ~48.6 MB")
+        XCTAssertEqual(JpegSizeEstimateState.estimating.displayText, "估算中…")
+        XCTAssertEqual(JpegSizeEstimateState.unavailable.displayText, "—")
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-batch-jq-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let src = dir.appendingPathComponent("sample.jpg")
+        try Data("sample".utf8).write(to: src)
+
+        var macJob = MacBatchExportJob(source: src, settings: Adjustments(), look: nil, lookName: "Neutral")
+        macJob.outputFormat = .jpeg
+        macJob.jpegQuality = 88
+        macJob.items = [try MacBatchExportItem(url: src)]
+        let encoded = try JSONEncoder().encode(macJob)
+        let decoded = try JSONDecoder().decode(MacBatchExportJob.self, from: encoded)
+        XCTAssertEqual(decoded.effectiveJpegQuality, 88)
+        let snap = try decoded.snapshot(for: decoded.items[0])
+        XCTAssertEqual(snap.effectiveJpegQuality, 88)
+
+        var pngJob = macJob
+        pngJob.outputFormat = .png
+        XCTAssertEqual(pngJob.effectiveJpegQuality, 95)
+
+        var invalidJob = macJob
+        invalidJob.jpegQuality = 101
+        XCTAssertThrowsError(try invalidJob.validate())
+    }
 }

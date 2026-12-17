@@ -51,6 +51,7 @@ public partial class MainWindow
     internal ExportColorSpace ExportColorSpace { get => documentController.ExportColorSpace; set { documentController.ExportColorSpace = value; RefreshExportColorSpaceMenu(); } }
     internal bool ExportIncludeLocation { get => documentController.ExportIncludeLocation; set { documentController.ExportIncludeLocation = value; RefreshExportPrivacyMenu(); } }
     internal bool ExportIncludeSerialNumbers { get => documentController.ExportIncludeSerialNumbers; set { documentController.ExportIncludeSerialNumbers = value; RefreshExportPrivacyMenu(); } }
+    internal int ExportJpegQualityValue { get => documentController.ExportJpegQualityValue; set { documentController.ExportJpegQualityValue = value; RefreshExportJpegQualityMenu(); } }
     internal string? LastExportedPath => documentController.LastExportedPath;
     internal int PreviewLongEdge { get => previewController.PreviewLongEdge; set => previewController.PreviewLongEdge = value; }
     internal int RequestedPreviewLongEdge { get => previewController.RequestedPreviewLongEdge; set => previewController.RequestedPreviewLongEdge = value; }

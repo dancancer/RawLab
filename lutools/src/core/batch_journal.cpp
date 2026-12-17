@@ -328,6 +328,9 @@ void BatchFrozenSettings::validate() const {
     if (longEdge.has_value() && (*longEdge < 1 || *longEdge > 65535)) {
         throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Invalid frozen longEdge bounds (must be 1..65535)");
     }
+    if (jpegQuality < 1 || jpegQuality > 100) {
+        throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Invalid frozen jpeg_quality bounds (must be 1..100)");
+    }
     if (!validTiffCompression(tiffCompression) || !validExportColorSpace(exportColorSpace)) {
         throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Invalid frozen TIFF compression or color space");
     }
@@ -392,6 +395,16 @@ BatchFrozenSettings BatchFrozenSettings::fromJson(const Json& j) {
             break;
         }
     }
+    for (const char* jqKey : {"jpeg_quality", "jpegQuality", "JpegQuality"}) {
+        if (j.contains(jqKey) && !j.at(jqKey).is_null()) {
+            int64_t jq = 0;
+            if (!store::isStrictIntJson(j.at(jqKey), jq)) {
+                throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "jpeg_quality must be integer");
+            }
+            f.jpegQuality = static_cast<int>(jq);
+            break;
+        }
+    }
     for (const char* shKey : {"output_sharpening", "outputSharpening", "OutputSharpening"}) {
         if (j.contains(shKey) && j.at(shKey).is_string()) {
             f.outputSharpening = parseOutputSharpening(j.at(shKey).get<std::string>());
@@ -448,6 +461,9 @@ Json BatchFrozenSettings::toJson() const {
     if (outputFormat == BatchOutputFormat::Tiff ||
         tiffCompression != TiffCompression::Deflate) {
         out["tiff_compression"] = tiffCompressionName(tiffCompression);
+    }
+    if (outputFormat == BatchOutputFormat::Jpeg || effectiveJpegQuality() != 95) {
+        out["jpeg_quality"] = effectiveJpegQuality();
     }
     if (exportColorSpace != ExportColorSpace::sRGB) {
         out["color_space"] = exportColorSpaceName(exportColorSpace);
@@ -522,6 +538,9 @@ void BatchJob::validate() const {
     if (longEdge.has_value() && (*longEdge < 1 || *longEdge > 65535)) {
         throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Invalid job longEdge bounds (1..65535)");
     }
+    if (jpegQuality < 1 || jpegQuality > 100) {
+        throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Invalid job jpeg_quality bounds (1..100)");
+    }
     if (!validTiffCompression(tiffCompression) || !validExportColorSpace(exportColorSpace)) {
         throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Invalid job TIFF compression or color space");
     }
@@ -570,6 +589,7 @@ void BatchJob::validate() const {
             r.frozen->exportColorSpace != exportColorSpace ||
             r.frozen->includeLocation != includeLocation ||
             r.frozen->includeSerialNumbers != includeSerialNumbers ||
+            r.frozen->effectiveJpegQuality() != effectiveJpegQuality() ||
             r.frozen->effectiveOutputSharpening() != effectiveOutputSharpening()) {
             throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "Frozen row mismatch against job settings");
         }
@@ -606,6 +626,16 @@ BatchJob BatchJob::fromJson(const Json& j) {
                 throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "long_edge must be integer");
             }
             job.longEdge = static_cast<int>(le);
+            break;
+        }
+    }
+    for (const char* jqKey : {"jpeg_quality", "jpegQuality", "JpegQuality"}) {
+        if (j.contains(jqKey) && !j.at(jqKey).is_null()) {
+            int64_t jq = 0;
+            if (!store::isStrictIntJson(j.at(jqKey), jq)) {
+                throw BatchJournalError(BatchJournalErrorKind::CorruptEntry, "jpeg_quality must be integer");
+            }
+            job.jpegQuality = static_cast<int>(jq);
             break;
         }
     }
@@ -683,6 +713,9 @@ Json BatchJob::toJson() const {
     if (outputFormat == BatchOutputFormat::Tiff ||
         tiffCompression != TiffCompression::Deflate) {
         out["tiff_compression"] = tiffCompressionName(tiffCompression);
+    }
+    if (outputFormat == BatchOutputFormat::Jpeg || effectiveJpegQuality() != 95) {
+        out["jpeg_quality"] = effectiveJpegQuality();
     }
     if (exportColorSpace != ExportColorSpace::sRGB) {
         out["color_space"] = exportColorSpaceName(exportColorSpace);

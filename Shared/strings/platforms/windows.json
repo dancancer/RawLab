@@ -373,13 +373,32 @@
       "formats": [],
       "source": "HSL"
     },
+    "JPEG 质量": {
+      "formats": [],
+      "source": "JPEG 质量"
+    },
+    "JPEG 质量 ({0})…": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "JPEG 质量 ({0})…"
+    },
     "JPEG…": {
       "formats": [],
       "source": "JPEG…"
     },
-    "JPEG：质量 95，保留可读取拍摄信息。": {
-      "formats": [],
-      "source": "JPEG：质量 95，保留可读取拍摄信息。"
+    "JPEG：质量 {0}（{1}），保留可读取拍摄信息。": {
+      "formats": [
+        "{0}",
+        "{1}"
+      ],
+      "source": "JPEG：质量 {0}（{1}），保留可读取拍摄信息。"
+    },
+    "JPEG：质量 {0}，保留可读取拍摄信息。": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "JPEG：质量 {0}，保留可读取拍摄信息。"
     },
     "Kodak": {
       "formats": [],
@@ -909,6 +928,14 @@
     "伪红外（旧版）": {
       "formats": [],
       "source": "伪红外（旧版）"
+    },
+    "估算中…": {
+      "formats": [],
+      "source": "估算中…"
+    },
+    "估算文件大小": {
+      "formats": [],
+      "source": "估算文件大小"
     },
     "位置与尺寸": {
       "formats": [],
@@ -4578,6 +4605,12 @@
       "formats": [],
       "source": "红色"
     },
+    "约 ~{0}": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "约 ~{0}"
+    },
     "纯预览": {
       "formats": [],
       "source": "纯预览"
@@ -5914,6 +5947,12 @@
       "formats": [],
       "source": "项目与作者"
     },
+    "预估总计 ~{0}": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "预估总计 ~{0}"
+    },
     "预览": {
       "formats": [],
       "source": "预览"
@@ -6421,6 +6460,14 @@
       "ja": "HDR 調整記録が無効です。元のファイルは保持されています。",
       "zh-Hans": "HDR 调整记录无效，原有文件未被覆盖。"
     },
+    "JPEG 质量 ({0})…": {
+      "de": "JPEG-Qualität ({0})…",
+      "en": "JPEG quality ({0})…",
+      "es": "Calidad JPEG ({0})…",
+      "fr": "Qualité JPEG ({0})…",
+      "ja": "JPEG 画質 ({0})…",
+      "zh-Hans": "JPEG 质量 ({0})…"
+    },
     "JPEG…": {
       "de": "JPEG…",
       "en": "JPEG…",
@@ -6429,13 +6476,21 @@
       "ja": "JPEG…",
       "zh-Hans": "JPEG…"
     },
-    "JPEG：质量 95，保留可读取拍摄信息。": {
-      "de": "JPEG: Qualität 95; lesbare Aufnahmedaten bleiben erhalten.",
-      "en": "JPEG: quality 95; preserves readable capture metadata.",
-      "es": "JPEG: calidad 95; conserva los datos de captura legibles.",
-      "fr": "JPEG : qualité 95 ; les informations de prise de vue lisibles sont conservées.",
-      "ja": "JPEG：品質 95、読み取り可能な撮影情報を保持。",
-      "zh-Hans": "JPEG：质量 95，保留可读取拍摄信息。"
+    "JPEG：质量 {0}（{1}），保留可读取拍摄信息。": {
+      "de": "JPEG: Qualität {0} ({1}); lesbare Aufnahmedaten bleiben erhalten.",
+      "en": "JPEG: quality {0} ({1}); preserves readable capture metadata.",
+      "es": "JPEG: calidad {0} ({1}); conserva los datos de captura legibles.",
+      "fr": "JPEG : qualité {0} ({1}) ; les informations de prise de vue lisibles sont conservées.",
+      "ja": "JPEG：品質 {0}（{1}）、読み取り可能な撮影情報を保持。",
+      "zh-Hans": "JPEG：质量 {0}（{1}），保留可读取拍摄信息。"
+    },
+    "JPEG：质量 {0}，保留可读取拍摄信息。": {
+      "de": "JPEG: Qualität {0}; lesbare Aufnahmedaten bleiben erhalten.",
+      "en": "JPEG: quality {0}; preserves readable capture metadata.",
+      "es": "JPEG: calidad {0}; conserva los datos de captura legibles.",
+      "fr": "JPEG : qualité {0} ; les informations de prise de vue lisibles sont conservées.",
+      "ja": "JPEG：品質 {0}、読み取り可能な撮影情報を保持。",
+      "zh-Hans": "JPEG：质量 {0}，保留可读取拍摄信息。"
     },
     "LZW": {
       "de": "LZW",

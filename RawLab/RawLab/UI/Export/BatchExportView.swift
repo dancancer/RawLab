@@ -97,7 +97,10 @@ struct BatchExportView: View {
         }
         .preferredColorScheme(.dark).tint(.yellow)
         .interactiveDismissDisabled(model.isRunning || model.isPreparing)
-        .onDisappear { if model.isRunning { model.cancel() } }
+        .onDisappear {
+            model.cancelBatchSizeEstimate(clearSizeCache: true)
+            if model.isRunning { model.cancel() }
+        }
     }
 
     private var sourceSection: some View {
@@ -227,6 +230,19 @@ struct BatchExportView: View {
                              onValidityChanged: { exportSizeValid = $0 })
                 .padding(.vertical, 6)
                 .disabled(!model.canChangeTargets)
+            if model.job.outputFormat.supportsJpegQuality {
+                JpegQualityPicker(
+                    quality: Binding(
+                        get: { model.job.effectiveJpegQuality },
+                        set: model.setJpegQuality
+                    ),
+                    estimateState: model.job.outputFormat.supportsJpegSizeEstimation ? model.batchSizeEstimateState : nil,
+                    isBatch: true,
+                    embedded: true
+                )
+                .padding(.vertical, 6)
+                .disabled(!model.canChangeTargets)
+            }
             HStack {
                 Text(L10n.text("输出锐化"))
                 Spacer(minLength: 12)

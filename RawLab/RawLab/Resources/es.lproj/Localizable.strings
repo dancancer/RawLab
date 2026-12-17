@@ -194,6 +194,8 @@
 "传统曲线" = "Curva clásica";
 "传输格式" = "Formato de transferencia";
 "伪红外（旧版）" = "Falso infrarrojo (anterior)";
+"估算中…" = "Calculando…";
+"估算文件大小" = "Tamaño estimado del archivo";
 "位置与尺寸" = "Posición y tamaño";
 "低" = "Bajo";
 "低饱和保护" = "Protección baja sat.";
@@ -1132,6 +1134,7 @@
 "红原色色相" = "Tono primario rojo";
 "红原色饱和度" = "Saturación primaria roja";
 "红色" = "Rojos";
+"约 ~%@" = "Aprox. ~%@";
 "纯预览" = "Vista previa";
 "纹理" = "Textura";
 "纽约电影 · 戏剧光影" = "Cine neoyorquino · luz dramática";
@@ -1455,6 +1458,7 @@
 "青" = "Cian";
 "青色" = "Cianes";
 "青色 (C)" = "Cian (C)";
+"预估总计 ~%@" = "Total estimado ~%@";
 "预览" = "Vista previa";
 "预览不可用" = "Vista previa no disponible";
 "预览不能用于导出，请从原始照片重新生成。" = "Una vista previa no se puede exportar. Genera otra vez desde la foto original.";

@@ -250,10 +250,19 @@ public sealed class TiffAndWideGamutExportModelTests
             var initialPrefs = prefStore.Read();
             Assert.False(initialPrefs.IncludeLocation);
             Assert.False(initialPrefs.IncludeSerialNumbers);
-            prefStore.Write(new ExportPrivacyPreferences(IncludeLocation: true, IncludeSerialNumbers: false));
+            Assert.Equal(95, initialPrefs.JpegQuality);
+            prefStore.Write(new ExportPrivacyPreferences(IncludeLocation: true, IncludeSerialNumbers: false, JpegQuality: 84));
             var savedPrefs = prefStore.Read();
             Assert.True(savedPrefs.IncludeLocation);
             Assert.False(savedPrefs.IncludeSerialNumbers);
+            Assert.Equal(84, savedPrefs.JpegQuality);
+
+            var legacyPrefsPath = Path.Combine(root, "prefs", "legacy-export-preferences.json");
+            File.WriteAllText(legacyPrefsPath, """{"includeLocation":true,"includeSerialNumbers":true}""");
+            var legacyPrefs = new ExportPreferenceStore(legacyPrefsPath).Read();
+            Assert.True(legacyPrefs.IncludeLocation);
+            Assert.True(legacyPrefs.IncludeSerialNumbers);
+            Assert.Equal(95, legacyPrefs.JpegQuality);
 
             var defaultPreserveArgs = ExportMetadata.BuildPreserveArguments("in.arw", "out.jpg", 100, 80);
             Assert.DoesNotContain("-GPS:all", defaultPreserveArgs);
@@ -272,20 +281,30 @@ public sealed class TiffAndWideGamutExportModelTests
             var privacyJob = BatchJob.Create(sdrInput, sdrSettings.Capture(), null, "Neutral");
             Assert.False(privacyJob.IncludeLocation);
             Assert.False(privacyJob.IncludeSerialNumbers);
+            Assert.Equal(95, privacyJob.JpegQuality);
             privacyJob.OutputDirectory = output;
             privacyJob.Format = ExportFormat.Jpeg;
+            privacyJob.JpegQuality = 88;
             privacyJob.IncludeLocation = true;
             privacyJob.IncludeSerialNumbers = true;
             privacyJob.Items.Add(BatchItem.Create(sdrInput) with { Selected = true });
             var privacySnap = privacyJob.SnapshotFor(privacyJob.Items[0]);
             Assert.True(privacySnap.EffectiveIncludeLocation);
             Assert.True(privacySnap.EffectiveIncludeSerialNumbers);
+            Assert.Equal(88, privacySnap.EffectiveJpegQuality);
 
             var privacyJournal = new BatchJournal(Path.Combine(root, "privacy-batch"));
             privacyJournal.Save(privacyJob);
             var reloadedPrivacyJob = privacyJournal.Load()!;
             Assert.True(reloadedPrivacyJob.IncludeLocation);
             Assert.True(reloadedPrivacyJob.IncludeSerialNumbers);
+            Assert.Equal(88, reloadedPrivacyJob.JpegQuality);
+
+            var badQualityJob = BatchJob.Create(sdrInput, sdrSettings.Capture(), null, "Neutral");
+            badQualityJob.JpegQuality = 0;
+            Assert.Throws<InvalidDataException>(() => badQualityJob.Validate());
+            badQualityJob.JpegQuality = 101;
+            Assert.Throws<InvalidDataException>(() => badQualityJob.Validate());
 
             var dngReview = exporter.Prepare(
                 selection,

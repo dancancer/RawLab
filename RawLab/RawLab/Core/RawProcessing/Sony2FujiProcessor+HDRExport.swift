@@ -12,6 +12,7 @@ extension Sony2FujiProcessor {
                    processing: ProcessingIdentity = .current,
                    rawDetail: Bool = true,
                    proRAWDecodeVersion: Int? = nil, format: HDRPhotoFormat,
+                   jpegQuality: Int = ExportJPEGQuality.defaultQuality,
                    includeLocation: Bool = false,
                    includeSerialNumbers: Bool = false,
                    progress: ((Double) -> Void)? = nil,
@@ -24,10 +25,12 @@ extension Sony2FujiProcessor {
             throw HDRNativeError(status: SONY2FUJI_STATUS_UNSUPPORTED,
                 reason: UInt32(SONY2FUJI_HDR_REASON_UNSUPPORTED_GPU), field: UInt32(SONY2FUJI_HDR_FIELD_SESSION))
         }
+        let quality = ExportJPEGQuality.clamped(jpegQuality)
         if format == .hdrHEIF {
             try exportTiledHDR(url: url, settings: settings, output: output, longEdge: longEdge,
                 outputSharpening: outputSharpening, processing: processing, rawDetail: rawDetail,
                 proRAWDecodeVersion: proRAWDecodeVersion, format: UInt32(SONY2FUJI_HDR_TILED_HEIF),
+                jpegQuality: quality,
                 includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
                 progress: progress, cancelled: cancelled)
             return
@@ -40,6 +43,7 @@ extension Sony2FujiProcessor {
                 _ = try HDRImage.exportProRAWStream(url: url, info: info, settings: settings, output: output,
                     longEdge: longEdge, outputSharpening: outputSharpening,
                     keepHDR: format == .hdrJPEG,
+                    jpegQuality: quality,
                     includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
                     session: session,
                     cancelled: cancelled, progress: progress)
@@ -59,6 +63,7 @@ extension Sony2FujiProcessor {
                 switch format {
                 case .sdrJPEG:
                     try pair.exportSDR(to: output, format: SONY2FUJI_OUTPUT_JPEG,
+                                       jpegQuality: quality,
                                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
                                        session: session, cancelled: cancelled, progress: encodeProgress)
                 case .sdrPNG:
@@ -69,10 +74,12 @@ extension Sony2FujiProcessor {
                     throw ProcessorError.unsupportedHDRTIFF
                 case .hdrJPEG:
                     try pair.exportJPEG(to: output,
+                                        jpegQuality: quality,
                                         includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
                                         session: session, cancelled: cancelled, progress: encodeProgress)
                 case .hdrHEIF:
                     try pair.exportHEIF(to: output,
+                                        jpegQuality: quality,
                                         includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
                                         session: session, cancelled: cancelled, progress: encodeProgress)
                 }
@@ -97,6 +104,7 @@ extension Sony2FujiProcessor {
     private func exportTiledHDR(url: URL, settings: HDRSettings, output: URL, longEdge: Int?,
                                 outputSharpening: OutputSharpening = .off,
                                 processing: ProcessingIdentity, rawDetail: Bool = true, proRAWDecodeVersion: Int?, format: UInt32,
+                                jpegQuality: Int = ExportJPEGQuality.defaultQuality,
                                 includeLocation: Bool = false, includeSerialNumbers: Bool = false,
                                 progress: ((Double) -> Void)? = nil,
                                 cancelled: () -> Bool) throws {
@@ -112,6 +120,7 @@ extension Sony2FujiProcessor {
             }
             _ = try HDRImage.exportTiled(url, info: info, settings: settings, output: output,
                 longEdge: longEdge, outputSharpening: effectiveSharpening, format: format,
+                jpegQuality: jpegQuality,
                 includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
                 session: session, rawDetail: rawDetail, cancelled: cancelled, progress: progress)
         }

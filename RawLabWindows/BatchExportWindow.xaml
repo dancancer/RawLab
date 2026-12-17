@@ -98,6 +98,23 @@
                 <ComboBoxItem Content="{DynamicResource 'sRGB'}" Tag="0"/><ComboBoxItem Content="{DynamicResource 'Display P3'}" Tag="1"/><ComboBoxItem Content="{DynamicResource 'Adobe RGB (1998)'}" Tag="2"/><ComboBoxItem Content="{DynamicResource 'ProPhoto RGB'}" Tag="3"/>
               </ComboBox>
             </StackPanel>
+            <StackPanel x:Name="JpegQualityPanel" Margin="0,0,0,18">
+              <DockPanel Margin="0,0,0,6">
+                <TextBlock x:Name="JpegQualityValueText" Text="95" FontWeight="SemiBold" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                <TextBlock Text="{DynamicResource 'JPEG 质量'}" VerticalAlignment="Center"/>
+              </DockPanel>
+              <Slider x:Name="JpegQualitySlider" Minimum="1" Maximum="100" Value="95" TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" ValueChanged="JpegQualitySliderChanged" AutomationProperties.AutomationId="batch.jpeg-quality.slider"/>
+              <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <Button x:Name="JpegPreset80" Content="80" Tag="80" Click="JpegQualityPresetClicked" MinWidth="46" Margin="0,0,6,0" Padding="8,3"/>
+                <Button x:Name="JpegPreset90" Content="90" Tag="90" Click="JpegQualityPresetClicked" MinWidth="46" Margin="0,0,6,0" Padding="8,3"/>
+                <Button x:Name="JpegPreset95" Content="95" Tag="95" Click="JpegQualityPresetClicked" MinWidth="46" Margin="0,0,6,0" Padding="8,3"/>
+                <Button x:Name="JpegPreset100" Content="100" Tag="100" Click="JpegQualityPresetClicked" MinWidth="46" Padding="8,3"/>
+              </StackPanel>
+              <DockPanel x:Name="JpegSizeEstimateRow" Margin="0,8,0,0">
+                <TextBlock x:Name="JpegSizeEstimateValue" Text="—" Foreground="{DynamicResource Muted}" DockPanel.Dock="Right" VerticalAlignment="Center" AutomationProperties.AutomationId="batch.jpeg-size-estimate"/>
+                <TextBlock Text="{DynamicResource '估算文件大小'}" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+              </DockPanel>
+            </StackPanel>
             <StackPanel x:Name="PrivacyPanel" Margin="0,0,0,18">
               <TextBlock Text="{DynamicResource '元数据隐私'}"/>
               <CheckBox x:Name="IncludeLocationCheck" Content="{DynamicResource '包含位置信息 (GPS)'}" Padding="6,0,0,0" Margin="0,8,0,0" Checked="PrivacyChanged" Unchecked="PrivacyChanged" AutomationProperties.AutomationId="batch.include-location"/>

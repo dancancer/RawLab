@@ -318,9 +318,10 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportProRAW(JNIEnv* env, jclass, jlong sessionId,
     jstring path, jstring editStateJson, jint edge, jboolean keepHDR, jbyteArray fingerprint,
     jstring temporaryRoot, jstring outputPath, jlong cancellationGeneration, jobject progressListener,
-    jint metadataPrivacyFlags) {
+    jint metadataPrivacyFlags, jint jpegQuality) {
     try {
         if (!fingerprint || env->GetArrayLength(fingerprint) != 32) throw std::invalid_argument("Invalid ProRAW export fingerprint");
+        if (jpegQuality < 1 || jpegQuality > 100) throw std::invalid_argument("Invalid JPEG quality");
         UtfChars source(env, path), json(env, editStateJson), temporary(env, temporaryRoot), output(env, outputPath);
         if (!source.chars || !*source.chars || !json.chars || !*json.chars) throw std::invalid_argument("Invalid ProRAW export request");
         const auto execOptions = makeHdrRenderOptions(SONY2FUJI_INTENT_FINAL, edge);
@@ -328,7 +329,7 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportProRAW(JNIEnv* env, j
         CancellationScope cancellation(guard.session(), cancellationGeneration);
         ProgressScope progress(guard.get(), env, progressListener);
         if (cancellation.isCancelled()) throw NativeStatusError(SONY2FUJI_STATUS_CANCELLED);
-        sony2fuji_hdr_export_config_v1 config{SONY2FUJI_HDR_VERSION, sizeof(config), 95u,
+        sony2fuji_hdr_export_config_v1 config{SONY2FUJI_HDR_VERSION, sizeof(config), static_cast<uint32_t>(jpegQuality),
             SONY2FUJI_HDR_COLOR_DISPLAY_P3,
             SONY2FUJI_HDR_METADATA_ISO_XMP | hdrPrivacyPolicy(metadataPrivacyFlags),
             source.chars, {}};
@@ -594,16 +595,17 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(JNIEnv*, jclass, jl
 extern "C" JNIEXPORT void JNICALL
 Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportJpeg(JNIEnv* env, jclass, jlong pairId, jlong sessionId,
     jstring sourcePath, jstring outputPath, jint baseColor, jlong cancellationGeneration, jobject progressListener,
-    jint metadataPrivacyFlags) {
+    jint metadataPrivacyFlags, jint jpegQuality) {
     try {
         UtfChars source(env, sourcePath), output(env, outputPath);
-        if (!output.chars || !*output.chars || baseColor < SONY2FUJI_HDR_COLOR_SRGB || baseColor > SONY2FUJI_HDR_COLOR_BT2020) {
+        if (!output.chars || !*output.chars || baseColor < SONY2FUJI_HDR_COLOR_SRGB || baseColor > SONY2FUJI_HDR_COLOR_BT2020 ||
+            jpegQuality < 1 || jpegQuality > 100) {
             throw std::invalid_argument("Invalid HDR JPEG export request");
         }
         OptionalHdrSessionScopes scopes(sessionId, cancellationGeneration, env, progressListener);
         const auto pairOwner = acquireHdrPair(pairId);
         const auto& pair = pairOwner->value;
-        sony2fuji_hdr_export_config_v1 config{SONY2FUJI_HDR_VERSION, sizeof(config), 95u,
+        sony2fuji_hdr_export_config_v1 config{SONY2FUJI_HDR_VERSION, sizeof(config), static_cast<uint32_t>(jpegQuality),
             static_cast<uint32_t>(baseColor),
             SONY2FUJI_HDR_METADATA_ISO_XMP | hdrPrivacyPolicy(metadataPrivacyFlags),
             source.chars, {}};
@@ -618,18 +620,19 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportJpeg(JNIEnv* env, jcl
 extern "C" JNIEXPORT void JNICALL
 Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportSdr(JNIEnv* env, jclass, jlong pairId, jlong sessionId,
     jstring sourcePath, jstring outputPath, jint format, jlong cancellationGeneration, jobject progressListener,
-    jint metadataPrivacyFlags) {
+    jint metadataPrivacyFlags, jint jpegQuality) {
     try {
         UtfChars source(env, sourcePath), output(env, outputPath);
         if (!output.chars || !*output.chars ||
-            (format != SONY2FUJI_OUTPUT_JPEG && format != SONY2FUJI_OUTPUT_PNG && format != SONY2FUJI_OUTPUT_DNG)) {
+            (format != SONY2FUJI_OUTPUT_JPEG && format != SONY2FUJI_OUTPUT_PNG && format != SONY2FUJI_OUTPUT_DNG) ||
+            jpegQuality < 1 || jpegQuality > 100) {
             throw std::invalid_argument("Invalid SDR export request");
         }
         OptionalHdrSessionScopes scopes(sessionId, cancellationGeneration, env, progressListener);
         const auto pairOwner = acquireHdrPair(pairId);
         const auto& pair = pairOwner->value;
         sony2fuji_hdr_sdr_export_config_v2 config{
-            {SONY2FUJI_HDR_VERSION, sizeof(config), static_cast<uint32_t>(format), 95u, source.chars, {}},
+            {SONY2FUJI_HDR_VERSION, sizeof(config), static_cast<uint32_t>(format), static_cast<uint32_t>(jpegQuality), source.chars, {}},
             hdrPrivacyPolicy(metadataPrivacyFlags),
         };
         if (source.chars) std::memcpy(config.base.source_sha256, pair.source_sha256, 32);

@@ -216,7 +216,7 @@ public partial class MainWindow
         dialog.ShowDialog();
     }
 
-    internal CollectionExportReview PrepareCollectionExport(IReadOnlyCollection<string> skipping, ExportFormat format, int? longEdge, string directory, OutputSharpening outputSharpening = OutputSharpening.Off, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb, bool includeLocation = false, bool includeSerialNumbers = false)
+    internal CollectionExportReview PrepareCollectionExport(IReadOnlyCollection<string> skipping, ExportFormat format, int? longEdge, string directory, OutputSharpening outputSharpening = OutputSharpening.Off, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb, bool includeLocation = false, bool includeSerialNumbers = false, int jpegQuality = ExportJpegQuality.Default)
     {
         var activeEditStore = documentController.Persistence.EnsureStore();
         return new BatchSelectionExport(
@@ -225,10 +225,10 @@ public partial class MainWindow
             ResolveLook,
             path => RenderEngine.ValidateAIInput(path, workspaceController.AiPreference.DeviceID, appPaths: documentController.Paths, modelStore: workspaceController.AiModelManager?.Store),
             TransferSession.EditGeneration,
-            documentController.Paths.CameraInputProfilesDirectory).Prepare(Collection, skipping, format, longEdge, directory, CollectionDraftFailure, outputSharpening, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers);
+            documentController.Paths.CameraInputProfilesDirectory).Prepare(Collection, skipping, format, longEdge, directory, CollectionDraftFailure, outputSharpening, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers, jpegQuality);
     }
 
-    internal async Task<CollectionExportReview?> PrepareCollectionExportAsync(IReadOnlyCollection<string> skipping, ExportFormat format, int? longEdge, string directory, OutputSharpening outputSharpening = OutputSharpening.Off, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb, bool includeLocation = false, bool includeSerialNumbers = false)
+    internal async Task<CollectionExportReview?> PrepareCollectionExportAsync(IReadOnlyCollection<string> skipping, ExportFormat format, int? longEdge, string directory, OutputSharpening outputSharpening = OutputSharpening.Off, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb, bool includeLocation = false, bool includeSerialNumbers = false, int jpegQuality = ExportJpegQuality.Default)
     {
         if (CollectionBusy) return null;
         var activeEditStore = documentController.Persistence.EnsureStore();
@@ -250,7 +250,7 @@ public partial class MainWindow
         inspectorController.TransferPreparing = true;
         try
         {
-            var result = await Task.Run(() => exporter.Prepare(photos, skipped, format, longEdge, directory, id => failures.GetValueOrDefault(id), outputSharpening, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers));
+            var result = await Task.Run(() => exporter.Prepare(photos, skipped, format, longEdge, directory, id => failures.GetValueOrDefault(id), outputSharpening, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers, jpegQuality));
             return !documentController.Closing && generation == inspectorController.TransferGeneration &&
                 opened == documentController.OpenRevision && revision == documentController.EditRevision &&
                 documentController.File == current &&
@@ -262,6 +262,44 @@ public partial class MainWindow
         {
             if (generation == inspectorController.TransferGeneration) inspectorController.TransferPreparing = false;
         }
+    }
+
+    internal JpegSizeEstimate? EstimateCollectionJpegSize(
+        IReadOnlyCollection<string> skipping,
+        ExportFormat format,
+        int? longEdge,
+        int jpegQuality,
+        ExportColorSpace colorSpace,
+        CancellationToken cancellationToken)
+    {
+        if (!format.SupportsJpegSizeEstimation()) return null;
+        var activeEditStore = documentController.Persistence.EnsureStore();
+        var skipped = skipping.ToHashSet(StringComparer.Ordinal);
+        var targets = Collection.SelectedPhotos.Where(photo => !skipped.Contains(photo.ID)).ToArray();
+        if (targets.Length == 0) return null;
+
+        ulong totalEstimated = 0, totalMin = 0, totalMax = 0;
+        int lastW = 0, lastH = 0;
+        bool anySample = false;
+        foreach (var photo in targets)
+        {
+            if (cancellationToken.IsCancellationRequested) return null;
+            var record = X3fModeReset.RepairLegacyNormalX3f(activeEditStore.ReadState(photo.Path)).State;
+            var settings = (record.Edit?.Settings ?? PhotoInput.PrepareDefaultSettings(photo.Path).Capture()).Restore();
+            var dims = RenderEngine.ProbeNativeDimensions(photo.Path, settings);
+            if (dims is not { } d) return null;
+            var isHdr = settings.IsHDREditing || format == ExportFormat.HdrJpeg;
+            var effectiveSpace = settings.IsHDREditing ? ExportColorSpace.Srgb : colorSpace;
+            var est = RenderEngine.EstimateJpegFileSize(null, d.Width, d.Height, longEdge, jpegQuality, effectiveSpace, isHdr);
+            if (est == null) return null;
+            totalEstimated += est.EstimatedBytes;
+            totalMin += est.MinBytes;
+            totalMax += est.MaxBytes;
+            lastW = est.OutputWidth;
+            lastH = est.OutputHeight;
+            anySample = anySample || est.UsedImageSample;
+        }
+        return new JpegSizeEstimate(lastW, lastH, totalEstimated, totalMin, totalMax, anySample);
     }
 
     internal async Task<BatchJob> FreezeCollectionExportAsync(CollectionExportReview review, bool autoStart = false, Action? beforeShowBatch = null, Action<string>? observeStage = null)

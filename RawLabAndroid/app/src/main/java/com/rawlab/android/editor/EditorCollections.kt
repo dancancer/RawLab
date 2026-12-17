@@ -6,6 +6,7 @@ import android.net.Uri
 import com.rawlab.android.batch.*
 import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.ExportJpegQuality
 import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.photo.PhotoStorage
@@ -159,7 +160,8 @@ internal class EditorCollections(private val storage: PhotoStorage, parentScope:
         tiffCompression: TiffCompression = TiffCompression.DEFLATE,
         exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
         includeLocation: Boolean = false,
-        includeSerialNumbers: Boolean = false) {
+        includeSerialNumbers: Boolean = false,
+        jpegQuality: Int = ExportJpegQuality.DEFAULT) {
         if (mutable.value.busy) { completed(null); return }
         val selection = mutable.value
         mutable.update { it.copy(busy = true, error = null) }
@@ -168,7 +170,7 @@ internal class EditorCollections(private val storage: PhotoStorage, parentScope:
                 prepareCollectionReview(awaitPendingEdits, captureActiveValidation) { validateActive ->
                     withContext(Dispatchers.IO) { synchronized(storage) {
                         exporter.prepare(selection, skipping, format, longEdge, destination?.toString(),
-                            outputSharpening, tiffCompression, exportColorSpace,
+                            outputSharpening, tiffCompression, exportColorSpace, jpegQuality,
                             includeLocation, includeSerialNumbers, validateActive)
                     } }
                 }

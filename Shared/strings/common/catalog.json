@@ -1671,6 +1671,22 @@
     "ja": "擬似赤外線（従来）",
     "zh-Hans": "伪红外（旧版）"
   },
+  "估算中…": {
+    "de": "Wird geschätzt…",
+    "en": "Estimating…",
+    "es": "Calculando…",
+    "fr": "Estimation…",
+    "ja": "計算中…",
+    "zh-Hans": "估算中…"
+  },
+  "估算文件大小": {
+    "de": "Geschätzte Dateigröße",
+    "en": "Estimated file size",
+    "es": "Tamaño estimado del archivo",
+    "fr": "Taille estimée du fichier",
+    "ja": "推定ファイルサイズ",
+    "zh-Hans": "估算文件大小"
+  },
   "位置与尺寸": {
     "de": "Position und Größe",
     "en": "Position and size",
@@ -9671,6 +9687,14 @@
     "ja": "レッド系",
     "zh-Hans": "红色"
   },
+  "约 ~{0}": {
+    "de": "Ca. ~{0}",
+    "en": "Approx. ~{0}",
+    "es": "Aprox. ~{0}",
+    "fr": "Env. ~{0}",
+    "ja": "約 ~{0}",
+    "zh-Hans": "约 ~{0}"
+  },
   "纯预览": {
     "de": "Vorschau",
     "en": "Preview",
@@ -12390,6 +12414,14 @@
     "fr": "Projet et auteur",
     "ja": "プロジェクトと作者",
     "zh-Hans": "项目与作者"
+  },
+  "预估总计 ~{0}": {
+    "de": "Geschätzt gesamt ~{0}",
+    "en": "Estimated total ~{0}",
+    "es": "Total estimado ~{0}",
+    "fr": "Total estimé ~{0}",
+    "ja": "推定合計 ~{0}",
+    "zh-Hans": "预估总计 ~{0}"
   },
   "预览": {
     "de": "Vorschau",

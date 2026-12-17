@@ -292,7 +292,12 @@
     <string name="editor_statistics_unavailable">"Statistiques indisponibles"</string>
     <string name="editor_zoom_display">"Zoom et affichage"</string>
     <string name="empty_hint">"Choisissez un RAW dans un album ou importez-le depuis les fichiers système."</string>
+    <string name="export_approx_batch_size">"Total estimé ~%1$s"</string>
+    <string name="export_approx_size">"Env. ~%1$s"</string>
     <string name="export_color_space">"Espace colorimétrique"</string>
+    <string name="export_estimated_file_size">"Taille estimée du fichier"</string>
+    <string name="export_estimating_size">"Estimation…"</string>
+    <string name="export_format">"Format d’exportation"</string>
     <string name="export_include_location">"Inclure la localisation (GPS)"</string>
     <string name="export_include_serial_numbers">"Inclure les numéros de série (boîtier et objectif)"</string>
     <string name="export_metadata_privacy">"Confidentialité des métadonnées"</string>
@@ -386,7 +391,7 @@
     <string name="invalid_color_grading">"Valeurs d’étalonnage des couleurs non valides"</string>
     <string name="invalid_tone_controls">"Valeurs de point noir, de point blanc ou de vibrance non valides"</string>
     <string name="invalid_tone_curve">"Valeurs de courbe non valides"</string>
-    <string name="jpeg_description">"sRGB · qualité 95 · métadonnées de prise de vue"</string>
+    <string name="jpeg_description">"sRGB · qualité JPEG réglable · métadonnées de prise de vue"</string>
     <string name="lens_crop_input">"Facteur de recadrage du boîtier"</string>
     <string name="lens_defringe">"Suppression des franges"</string>
     <string name="lens_defringe_green">"Franges vertes"</string>

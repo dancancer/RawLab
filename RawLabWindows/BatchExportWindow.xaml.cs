@@ -22,7 +22,10 @@ public partial class BatchExportWindow : Window
     private readonly BatchHDRPreparation? hdrPreparation;
     private readonly ObservableCollection<BatchRow> rows = [];
     private CancellationTokenSource cancellation = new();
-    private bool ready, refreshingSize, refreshingSharpening, refreshingTiffCompression, refreshingColorSpace, refreshingPrivacy, editingCustomSize, preflighting, closed, lastReportedBusy;
+    private CancellationTokenSource? sizeEstimateCts;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (int Width, int Height)> targetDimensionsCache = new(StringComparer.Ordinal);
+    private string? lastEstimateKey;
+    private bool ready, refreshingSize, refreshingSharpening, refreshingTiffCompression, refreshingColorSpace, refreshingJpegQuality, refreshingPrivacy, editingCustomSize, preflighting, closed, lastReportedBusy;
     private int activeInspections;
     private volatile bool closeRequested;
     private Task? thumbnailLoading;
@@ -57,7 +60,7 @@ public partial class BatchExportWindow : Window
         this.hdrPreparation=hdrPreparation;
         InitializeComponent(); Targets.ItemsSource = rows;
         Loc.Changed += RefreshLanguage;
-        Closed += (_, _) => {closed=true;Loc.Changed -= RefreshLanguage;};
+        Closed += (_, _) => {closed=true;CancelBatchSizeEstimate();targetDimensionsCache.Clear();Loc.Changed -= RefreshLanguage;};
         Jpeg.IsChecked = job.Format == ExportFormat.Jpeg;
         HdrJpeg.IsChecked = job.Format == ExportFormat.HdrJpeg;
         SdrJpeg.IsChecked = job.Format == ExportFormat.SdrJpeg;
@@ -142,6 +145,14 @@ public partial class BatchExportWindow : Window
         ColorSpacePanel.Visibility = !isHdr && job.Format.SupportsExportColorSpace() ? Visibility.Visible : Visibility.Collapsed;
         ColorSpaceSelection.IsEnabled = !Frozen && !job.Started && !Running && !preflighting && !isHdr && job.Format.SupportsExportColorSpace();
         RefreshColorSpaceControls();
+        var showJpegQuality = job.Format.SupportsJpegQuality();
+        JpegQualityPanel.Visibility = showJpegQuality ? Visibility.Visible : Visibility.Collapsed;
+        JpegQualitySlider.IsEnabled = !Frozen && !job.Started && !Running && !preflighting && showJpegQuality;
+        foreach (var btn in new[] { JpegPreset80, JpegPreset90, JpegPreset95, JpegPreset100 })
+            btn.IsEnabled = JpegQualitySlider.IsEnabled;
+        JpegSizeEstimateRow.Visibility = job.Format.SupportsJpegSizeEstimation() ? Visibility.Visible : Visibility.Collapsed;
+        RefreshJpegQualityControls();
+        ScheduleBatchSizeEstimate();
         var showPrivacy = job.Format != ExportFormat.RenderedDng;
         PrivacyPanel.Visibility = showPrivacy ? Visibility.Visible : Visibility.Collapsed;
         IncludeLocationCheck.IsEnabled = IncludeSerialNumbersCheck.IsEnabled = !Frozen && !job.Started && !Running && !preflighting && showPrivacy;
@@ -418,6 +429,153 @@ public partial class BatchExportWindow : Window
         job.ExportColorSpace = selected;
         SaveDraft();
     }
+    private void RefreshJpegQualityControls()
+    {
+        refreshingJpegQuality = true;
+        try
+        {
+            var effective = job.EffectiveJpegQuality;
+            JpegQualityValueText.Text = effective.ToString();
+            System.Windows.Documents.Typography.SetNumeralAlignment(JpegQualityValueText, FontNumeralAlignment.Tabular);
+            System.Windows.Documents.Typography.SetNumeralAlignment(JpegSizeEstimateValue, FontNumeralAlignment.Tabular);
+            if ((int)Math.Round(JpegQualitySlider.Value) != effective)
+                JpegQualitySlider.Value = effective;
+            var accent = (SolidColorBrush)new BrushConverter().ConvertFromString("#F2CE48")!;
+            var accentFill = new SolidColorBrush(Color.FromArgb(36, 242, 206, 72));
+            foreach (var (preset, btn) in new[] { (80, JpegPreset80), (90, JpegPreset90), (95, JpegPreset95), (100, JpegPreset100) })
+            {
+                if (preset == effective)
+                {
+                    btn.BorderBrush = accent;
+                    btn.Background = accentFill;
+                    btn.Foreground = accent;
+                }
+                else
+                {
+                    btn.ClearValue(Control.BorderBrushProperty);
+                    btn.ClearValue(Control.BackgroundProperty);
+                    btn.ClearValue(Control.ForegroundProperty);
+                }
+            }
+        }
+        finally { refreshingJpegQuality = false; }
+    }
+    private void JpegQualitySliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (Frozen || !ready || refreshingJpegQuality || job.Started || Running || preflighting || closed) return;
+        if (!job.Format.SupportsJpegQuality()) return;
+        var next = ExportJpegQuality.Clamp((int)Math.Round(e.NewValue));
+        if (job.JpegQuality == next) return;
+        job.JpegQuality = next;
+        SaveDraft();
+    }
+    private void JpegQualityPresetClicked(object sender, RoutedEventArgs e)
+    {
+        if (Frozen || !ready || job.Started || Running || preflighting || closed) return;
+        if (!job.Format.SupportsJpegQuality()) return;
+        if (sender is not Button { Tag: string tag } || !int.TryParse(tag, out var parsed)) return;
+        var next = ExportJpegQuality.Clamp(parsed);
+        if (job.JpegQuality == next) return;
+        job.JpegQuality = next;
+        SaveDraft();
+    }
+    private void CancelBatchSizeEstimate()
+    {
+        sizeEstimateCts?.Cancel();
+        sizeEstimateCts?.Dispose();
+        sizeEstimateCts = null;
+    }
+    private void ScheduleBatchSizeEstimate()
+    {
+        if (closed || !job.Format.SupportsJpegSizeEstimation())
+        {
+            CancelBatchSizeEstimate();
+            lastEstimateKey = null;
+            JpegSizeEstimateValue.Text = "—";
+            return;
+        }
+        var selectedItems = job.Items.Where(item => item.Selected && item.CanSelect).ToArray();
+        if (selectedItems.Length == 0)
+        {
+            CancelBatchSizeEstimate();
+            lastEstimateKey = null;
+            JpegSizeEstimateValue.Text = "—";
+            return;
+        }
+        int? activeLongEdge = editingCustomSize ? ExportSize.Parse(CustomLongEdge.Text) : job.LongEdge;
+        if (editingCustomSize && activeLongEdge == null)
+        {
+            CancelBatchSizeEstimate();
+            lastEstimateKey = null;
+            JpegSizeEstimateValue.Text = "—";
+            return;
+        }
+        var key = $"{job.Format}|{activeLongEdge ?? 0}|{job.EffectiveJpegQuality}|{job.EffectiveExportColorSpace}|{string.Join(",", selectedItems.Select(x => $"{x.Id}:{x.Identity.Length}:{x.Identity.Modified}"))}";
+        if (string.Equals(key, lastEstimateKey, StringComparison.Ordinal)) return;
+        lastEstimateKey = key;
+        CancelBatchSizeEstimate();
+        var cts = new CancellationTokenSource();
+        sizeEstimateCts = cts;
+        var snapshot = job.Copy();
+        JpegSizeEstimateValue.Text = Loc.Text("估算中…");
+        _ = RunBatchSizeEstimateAsync(snapshot, selectedItems, activeLongEdge, cts.Token);
+    }
+    private async Task RunBatchSizeEstimateAsync(BatchJob snapshot, BatchItem[] selectedItems, int? longEdge, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(80, token);
+            var est = await Task.Run(() =>
+            {
+                ulong totalEst = 0, totalMin = 0, totalMax = 0;
+                int lastW = 0, lastH = 0;
+                bool anySample = false;
+                foreach (var item in selectedItems)
+                {
+                    if (token.IsCancellationRequested) return null;
+                    var itemSnap = snapshot.SnapshotFor(item);
+                    var settings = itemSnap.Settings.Restore();
+                    var dimKey = $"{item.Input}|{item.Identity.Length}|{item.Identity.Modified}|{settings.Geometry}|{settings.X3fMode}|{settings.Processing.Version}";
+                    if (!targetDimensionsCache.TryGetValue(dimKey, out var dims))
+                    {
+                        var probed = RenderEngine.ProbeNativeDimensions(item.Input, settings);
+                        if (probed is not { } p) return null;
+                        dims = p;
+                        targetDimensionsCache[dimKey] = dims;
+                    }
+                    var isHdr = settings.IsHDREditing || itemSnap.OutputFormat == ExportFormat.HdrJpeg;
+                    var single = RenderEngine.EstimateJpegFileSize(
+                        null,
+                        dims.Width,
+                        dims.Height,
+                        longEdge,
+                        snapshot.EffectiveJpegQuality,
+                        settings.IsHDREditing ? ExportColorSpace.Srgb : snapshot.EffectiveExportColorSpace,
+                        isHdr);
+                    if (single == null) return null;
+                    totalEst += single.EstimatedBytes;
+                    totalMin += single.MinBytes;
+                    totalMax += single.MaxBytes;
+                    lastW = single.OutputWidth;
+                    lastH = single.OutputHeight;
+                    anySample = anySample || single.UsedImageSample;
+                }
+                return new JpegSizeEstimate(lastW, lastH, totalEst, totalMin, totalMax, anySample);
+            }, token);
+            if (token.IsCancellationRequested || closed) return;
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (token.IsCancellationRequested || closed) return;
+                JpegSizeEstimateValue.Text = est != null ? ExportJpegQuality.FormatApproximateBatchBytes(est.EstimatedBytes) : "—";
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch
+        {
+            if (!token.IsCancellationRequested && !closed)
+                await Dispatcher.InvokeAsync(() => { if (!closed) JpegSizeEstimateValue.Text = "—"; });
+        }
+    }
     private void RefreshPrivacyControls()
     {
         refreshingPrivacy = true;
@@ -528,7 +686,7 @@ public partial class BatchExportWindow : Window
                         }
                         Dispatcher.BeginInvoke(new Action(() => SetRunJob(updated)));
                     },
-                    (input, settings, look, destination, longEdge, outputSharpening, format, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers) => {
+                    (input, settings, look, destination, longEdge, outputSharpening, format, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers, jpegQuality) => {
                         if(settings.ActiveAIDenoise) {
                             using var progress=new AIPreparation((phase,done,total)=>
                                 Dispatcher.BeginInvoke(new Action(()=>{aiProgress=new(AIDenoiseStatus.Running,phase,done,total);Refresh();})));
@@ -541,7 +699,7 @@ public partial class BatchExportWindow : Window
                                 Dispatcher.BeginInvoke(new Action(()=>{aiProgress=null;Refresh();}));
                             }
                         }
-                        engine.Render(input, settings, look, 0, output: destination, longEdge: longEdge, formatOverride: format, outputSharpening: outputSharpening, tiffCompression: tiffCompression, exportColorSpace: exportColorSpace, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers);
+                        engine.Render(input, settings, look, 0, output: destination, longEdge: longEdge, formatOverride: format, outputSharpening: outputSharpening, tiffCompression: tiffCompression, exportColorSpace: exportColorSpace, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers, jpegQuality: jpegQuality);
                     },
                     resolveX3fMode: null,
                     prepareStage1: static (input, _, token) => PrefetchInputFile(input, token));

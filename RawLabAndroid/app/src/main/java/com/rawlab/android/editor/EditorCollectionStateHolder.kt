@@ -6,8 +6,11 @@ import com.rawlab.android.adjustments.AdjustmentTransfer
 import com.rawlab.android.batch.BatchJob
 import com.rawlab.android.batch.CollectionExportReview
 import com.rawlab.android.editor.storage.EditSaveResult
+import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.ExportJpegQuality
+import com.rawlab.android.format.JpegSizeEstimate
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.settings.AdjustmentNotReadyException
@@ -64,6 +67,63 @@ internal class EditorCollectionStateHolder(
     fun refresh() = collections.refresh()
     fun supportsHDRExport(skipping: Set<String> = emptySet()) =
         state.value.supportsHDRExport(editStore::readState, skipping)
+
+    private val collectionDimensionsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Int>>()
+
+    suspend fun estimateJpegSize(
+        skipping: Set<String>,
+        format: ExportFormat,
+        longEdge: Int?,
+        jpegQuality: Int,
+        colorSpace: ExportColorSpace,
+    ): JpegSizeEstimate? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        if (!format.supportsJpegSizeEstimation) return@withContext null
+        val targets = state.value.selectedPhotos.filterNot { it.id in skipping }
+        if (targets.isEmpty()) return@withContext null
+        var totalEstimated = 0L
+        var totalMin = 0L
+        var totalMax = 0L
+        var lastWidth = 0
+        var lastHeight = 0
+        var anySample = false
+        for (target in targets) {
+            val record = editStore.readState(target.identity, target.isX3f)
+            val settings = target.frozen?.settings ?: record.settings ?: com.rawlab.android.photo.defaultEditSettingsFor(
+                target.sourceFile,
+                target.inputKind,
+                target.sourceIsHDR,
+                cameraRaw = target.inputKind == PhotoInputKind.RAW,
+            )
+            val dimKey = "${target.id}|${target.sourceFile.length()}|${target.sourceFile.lastModified()}|${settings.geometry}|${settings.x3fMode}|${settings.processing.version}"
+            val dims = collectionDimensionsCache[dimKey]
+                ?: NativeProcessor.probeNativeDimensions(target.sourceFile, target.inputKind, settings)?.also {
+                    collectionDimensionsCache[dimKey] = it
+                } ?: return@withContext null
+            val est = NativeProcessor.estimateJpegFileSize(
+                previewBitmap = null,
+                nativeWidth = dims.first,
+                nativeHeight = dims.second,
+                longEdge = longEdge,
+                jpegQuality = jpegQuality,
+                colorSpace = if (settings.isHDREditing) ExportColorSpace.SRGB else colorSpace,
+                isHdr = format == ExportFormat.HDR_JPEG || settings.isHDREditing,
+            ) ?: return@withContext null
+            totalEstimated += est.estimatedBytes
+            totalMin += est.minBytes
+            totalMax += est.maxBytes
+            lastWidth = est.outputWidth
+            lastHeight = est.outputHeight
+            anySample = anySample || est.usedImageSample
+        }
+        JpegSizeEstimate(
+            outputWidth = lastWidth,
+            outputHeight = lastHeight,
+            estimatedBytes = totalEstimated,
+            minBytes = totalMin,
+            maxBytes = totalMax,
+            usedImageSample = anySample,
+        )
+    }
 
     fun draftFailure(id: String): String? {
         val current = mutable.value
@@ -233,8 +293,9 @@ internal class EditorCollectionStateHolder(
         exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
         includeLocation: Boolean = false,
         includeSerialNumbers: Boolean = false,
+        jpegQuality: Int = ExportJpegQuality.DEFAULT,
     ) = collections.prepare(skipping, format, longEdge, destination, completed,
-        outputSharpening, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers)
+        outputSharpening, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers, jpegQuality)
 
     fun freezeExport(review: CollectionExportReview, completed: (Boolean) -> Unit) {
         freezeAndAttachExport(review, false, { true }) { _, attached -> completed(attached) }
@@ -255,6 +316,7 @@ internal class EditorCollectionStateHolder(
         exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
         includeLocation: Boolean = false,
         includeSerialNumbers: Boolean = false,
+        jpegQuality: Int = ExportJpegQuality.DEFAULT,
         completed: (Boolean) -> Unit = {},
     ) {
         if (mutableExport.value.preparing || mutableExport.value.freezing || state.value.busy) return
@@ -287,7 +349,7 @@ internal class EditorCollectionStateHolder(
                     if (job != null) completed(true)
                 }
             }
-        }, outputSharpening, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers)
+        }, outputSharpening, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers, jpegQuality)
     }
 
     private fun freezeAndAttachExport(

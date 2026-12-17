@@ -13,6 +13,7 @@ class RawLabApplication : Application() {
         super.onTrimMemory(level)
         if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             com.rawlab.android.engine.HDRSourceCache.clearAsync()
+            com.rawlab.android.engine.NativeProcessor.clearJpegSizeEstimateCache()
             com.rawlab.android.engine.AnalogBridge.trimMemory()
             com.rawlab.android.editor.inspection.InspectionBitmap.clearOverlayCache()
             com.rawlab.android.editor.ReferenceCacheRegistry.trimMemory()

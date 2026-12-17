@@ -41,6 +41,7 @@ extension RawEditorViewModel {
                                   outputSharpening: OutputSharpening = .off,
                                   tiffCompression: TiffCompression = .deflate,
                                   exportColorSpace: ExportColorSpace = .sRGB,
+                                  jpegQuality: Int = ExportJPEGQuality.defaultQuality,
                                   includeLocation: Bool = false,
                                   includeSerialNumbers: Bool = false,
                                   completion: @escaping (Result<IOSCollectionExportReview, Error>) -> Void) {
@@ -54,6 +55,7 @@ extension RawEditorViewModel {
                 outputSharpening: outputSharpening,
                 tiffCompression: tiffCompression,
                 exportColorSpace: exportColorSpace,
+                jpegQuality: jpegQuality,
                 includeLocation: includeLocation,
                 includeSerialNumbers: includeSerialNumbers,
                 x3fDefaultMode: { try Sony2FujiProcessor().x3fDefaultMode(for: $0) },
@@ -92,6 +94,7 @@ extension RawEditorViewModel {
                                outputSharpening: OutputSharpening = .off,
                                tiffCompression: TiffCompression = .deflate,
                                exportColorSpace: ExportColorSpace = .sRGB,
+                               jpegQuality: Int = ExportJPEGQuality.defaultQuality,
                                includeLocation: Bool = false,
                                includeSerialNumbers: Bool = false,
                                completed: @escaping (BatchExportJob, BatchJournalStore, Bool) -> Void) {
@@ -107,6 +110,7 @@ extension RawEditorViewModel {
         collectionExportPreparing = true
         prepareCollectionExport(skipping: skipping, format: format, longEdge: longEdge, outputSharpening: outputSharpening,
                                 tiffCompression: tiffCompression, exportColorSpace: exportColorSpace,
+                                jpegQuality: jpegQuality,
                                 includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers) { [weak self] result in
             guard let self, self.collectionExportGeneration == generation else { return }
             guard isCurrent() else {

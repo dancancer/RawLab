@@ -194,6 +194,8 @@
 "传统曲线" = "Legacy Curve";
 "传输格式" = "Transfer format";
 "伪红外（旧版）" = "False infrared (legacy)";
+"估算中…" = "Estimating…";
+"估算文件大小" = "Estimated file size";
 "位置与尺寸" = "Position and size";
 "低" = "Low";
 "低饱和保护" = "Low-Sat Protect";
@@ -1132,6 +1134,7 @@
 "红原色色相" = "Red Primary Hue";
 "红原色饱和度" = "Red Primary Saturation";
 "红色" = "Reds";
+"约 ~%@" = "Approx. ~%@";
 "纯预览" = "Preview";
 "纹理" = "Texture";
 "纽约电影 · 戏剧光影" = "New York cinema · dramatic light";
@@ -1455,6 +1458,7 @@
 "青" = "Cyan";
 "青色" = "Cyans";
 "青色 (C)" = "Cyan (C)";
+"预估总计 ~%@" = "Estimated total ~%@";
 "预览" = "Preview";
 "预览不可用" = "Preview unavailable";
 "预览不能用于导出，请从原始照片重新生成。" = "A preview cannot be exported. Render again from the original photo.";

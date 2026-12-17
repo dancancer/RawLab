@@ -97,6 +97,7 @@
 "HSL" = "HSL";
 "ISO %d（原生）" = "ISO %d (Natif)";
 "ISO %d（手动）" = "ISO %d (Manuel)";
+"JPEG 质量" = "Qualité JPEG";
 "Kodak" = "Kodak";
 "LUT 文件已变化或兼容配置无效，请重新导入并确认。" = "La LUT a changé ou ses réglages de compatibilité sont invalides. Réimportez-la et confirmez les réglages.";
 "LUT 的颜色空间或基础风格暂不支持，未导入。不会自动替换为中性显影。" = "L’espace colorimétrique ou le style de base de la LUT n’est pas pris en charge. Elle n’a pas été importée. Aucun rendu neutre ne sera substitué.";
@@ -218,6 +219,8 @@
 "传感器基准" = "Référence du capteur";
 "传统曲线" = "Courbe classique";
 "伪红外（旧版）" = "Faux infrarouge (ancien)";
+"估算中…" = "Estimation…";
+"估算文件大小" = "Taille estimée du fichier";
 "位置与尺寸" = "Position et dimensions";
 "低" = "Faible";
 "低饱和度保护" = "Protection faible saturation";
@@ -1182,6 +1185,7 @@
 "红原色色相" = "Teinte primaire rouge";
 "红原色饱和度" = "Saturation primaire rouge";
 "红色" = "Rouges";
+"约 ~%@" = "Env. ~%@";
 "纯预览" = "Aperçu";
 "纹理" = "Texture";
 "纽约电影 · 戏剧光影" = "Cinéma new-yorkais · lumière dramatique";
@@ -1511,6 +1515,7 @@
 "青色 (C)" = "Cyan (C)";
 "面板展开模式" = "Mode de déploiement des panneaux";
 "项目与作者" = "Projet et auteur";
+"预估总计 ~%@" = "Total estimé ~%@";
 "预览" = "Aperçu";
 "预览不能用于导出，请从原始照片重新生成。" = "Un aperçu ne peut pas être exporté. Effectuez un nouveau rendu depuis l’original.";
 "预览尚未就绪，请稍后重试。" = "L’aperçu n’est pas encore prêt. Réessayez dans un instant.";

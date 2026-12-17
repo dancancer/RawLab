@@ -1654,4 +1654,61 @@ internal static partial class Native
         IntPtr toneCurve,
         ScopeToneCurveSampleMode sampleMode,
         ref ScopeProbeResultV1 outProbe);
+
+    // ── Export JPEG File-Size Estimation (Read-Only) ─────────────────────────
+
+    internal const uint JpegSizeEstimateConfigVersion = 1u;
+    internal const uint JpegSizeEstimateResultVersion = 1u;
+
+    internal enum JpegEstimateCodec : uint
+    {
+        SdrJpeg = 0u,
+        HdrJpeg = 1u,
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct JpegSizeEstimateConfigV1
+    {
+        public uint Version;
+        public uint StructSize;
+        public uint NativeWidth;
+        public uint NativeHeight;
+        public uint LongEdge;
+        public uint JpegQuality;
+        public uint ColorSpace;
+        public uint Codec;
+        public uint Reserved;
+
+        internal static JpegSizeEstimateConfigV1 Create() => new()
+        {
+            Version = JpegSizeEstimateConfigVersion,
+            StructSize = (uint)Marshal.SizeOf<JpegSizeEstimateConfigV1>(),
+        };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct JpegSizeEstimateResultV1
+    {
+        public uint Version;
+        public uint StructSize;
+        public uint OutputWidth;
+        public uint OutputHeight;
+        public uint UsedImageSample;
+        public uint Reserved;
+        public ulong EstimatedBytes;
+        public ulong MinBytes;
+        public ulong MaxBytes;
+
+        internal static JpegSizeEstimateResultV1 Create() => new()
+        {
+            Version = JpegSizeEstimateResultVersion,
+            StructSize = (uint)Marshal.SizeOf<JpegSizeEstimateResultV1>(),
+        };
+    }
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_estimate_jpeg_file_size(
+        IntPtr previewBuffer,
+        ref JpegSizeEstimateConfigV1 config,
+        ref JpegSizeEstimateResultV1 outResult);
 }

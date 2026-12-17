@@ -471,4 +471,32 @@ extension RenderEngine {
         }
         return native
     }
+
+    static func probeExportNativeSize(for url: URL, settings: Adjustments) -> (width: Int, height: Int)? {
+        if !settings.lensSettings.isEnabled, !isX3fInput(url),
+           let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let rawW = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+           let rawH = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+           rawW > 0, rawH > 0 {
+            let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+            let oriented = (5...8).contains(orientation)
+                ? CGSize(width: rawH, height: rawW)
+                : CGSize(width: rawW, height: rawH)
+            if let native = try? hdrNativeGeometrySize(oriented, geometry: settings.geometrySettings),
+               native.width > 0, native.height > 0 {
+                return (Int(native.width), Int(native.height))
+            }
+        }
+        if let info = try? HDRSourceInfo.probe(url) ?? HDRSourceInfo.probeRAW(url, processing: settings.processing.core),
+           info.native.width > 0, info.native.height > 0 {
+            let oriented = CGSize(width: Int(info.native.width), height: Int(info.native.height))
+            if let native = try? hdrNativeGeometrySize(oriented, geometry: settings.geometrySettings),
+               native.width > 0, native.height > 0 {
+                return (Int(native.width), Int(native.height))
+            }
+            return (Int(info.native.width), Int(info.native.height))
+        }
+        return nil
+    }
 }

@@ -12,6 +12,7 @@ import kotlin.math.round
 internal data class ExportPrivacyPreferences(
     val includeLocation: Boolean = false,
     val includeSerialNumbers: Boolean = false,
+    val jpegQuality: Int = ExportJpegQuality.DEFAULT,
 )
 
 internal class ExportPrivacyPreferenceStore(
@@ -20,12 +21,14 @@ internal class ExportPrivacyPreferenceStore(
     fun read(): ExportPrivacyPreferences = ExportPrivacyPreferences(
         includeLocation = preferences.getBoolean(KEY_INCLUDE_LOCATION, false),
         includeSerialNumbers = preferences.getBoolean(KEY_INCLUDE_SERIAL_NUMBERS, false),
+        jpegQuality = ExportJpegQuality.clamped(preferences.getInt(KEY_JPEG_QUALITY, ExportJpegQuality.DEFAULT)),
     )
 
     fun write(value: ExportPrivacyPreferences) {
         preferences.edit()
             .putBoolean(KEY_INCLUDE_LOCATION, value.includeLocation)
             .putBoolean(KEY_INCLUDE_SERIAL_NUMBERS, value.includeSerialNumbers)
+            .putInt(KEY_JPEG_QUALITY, ExportJpegQuality.clamped(value.jpegQuality))
             .apply()
     }
 
@@ -33,6 +36,7 @@ internal class ExportPrivacyPreferenceStore(
         const val PREFS_NAME = "export_preferences"
         const val KEY_INCLUDE_LOCATION = "include_location"
         const val KEY_INCLUDE_SERIAL_NUMBERS = "include_serial_numbers"
+        const val KEY_JPEG_QUALITY = "export_jpeg_quality"
     }
 }
 

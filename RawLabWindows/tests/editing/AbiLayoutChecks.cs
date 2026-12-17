@@ -320,6 +320,12 @@ internal static class AbiLayoutChecks
         new("sony2fuji_camera_input_profile_error", typeof(Native.CameraInputProfileError), "SONY2FUJI_INPUT_PROFILE_"),
         new("sony2fuji_scopes_flag", typeof(Native.ScopesFlag), "SONY2FUJI_SCOPES_"),
         new("sony2fuji_scope_tone_curve_sample_mode", typeof(Native.ScopeToneCurveSampleMode), "SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_"),
+        new("sony2fuji_export_color_space", typeof(ExportColorSpace), "SONY2FUJI_EXPORT_COLOR_",
+            Renamed: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["SONY2FUJI_EXPORT_COLOR_PROPHOTO_RGB"] = nameof(ExportColorSpace.ProPhotoRgb),
+            }),
+        new("sony2fuji_jpeg_estimate_codec", typeof(Native.JpegEstimateCodec), "SONY2FUJI_ESTIMATE_"),
     };
 
     private static readonly ConstantMirror[] ConstantMirrors =
@@ -1297,6 +1303,34 @@ internal static class AbiLayoutChecks
                         nameof(Native.ScopesResultV1.Anchor3),
                     },
                     ElementCStruct: "sony2fuji_scope_probe_result_v1"),
+            }),
+        ["sony2fuji_jpeg_size_estimate_config_v1"] = new(
+            typeof(Native.JpegSizeEstimateConfigV1),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.JpegSizeEstimateConfigV1.Version),
+                ["struct_size"] = nameof(Native.JpegSizeEstimateConfigV1.StructSize),
+                ["native_width"] = nameof(Native.JpegSizeEstimateConfigV1.NativeWidth),
+                ["native_height"] = nameof(Native.JpegSizeEstimateConfigV1.NativeHeight),
+                ["long_edge"] = nameof(Native.JpegSizeEstimateConfigV1.LongEdge),
+                ["jpeg_quality"] = nameof(Native.JpegSizeEstimateConfigV1.JpegQuality),
+                ["color_space"] = nameof(Native.JpegSizeEstimateConfigV1.ColorSpace),
+                ["codec"] = nameof(Native.JpegSizeEstimateConfigV1.Codec),
+                ["reserved"] = nameof(Native.JpegSizeEstimateConfigV1.Reserved),
+            }),
+        ["sony2fuji_jpeg_size_estimate_result_v1"] = new(
+            typeof(Native.JpegSizeEstimateResultV1),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.JpegSizeEstimateResultV1.Version),
+                ["struct_size"] = nameof(Native.JpegSizeEstimateResultV1.StructSize),
+                ["output_width"] = nameof(Native.JpegSizeEstimateResultV1.OutputWidth),
+                ["output_height"] = nameof(Native.JpegSizeEstimateResultV1.OutputHeight),
+                ["used_image_sample"] = nameof(Native.JpegSizeEstimateResultV1.UsedImageSample),
+                ["reserved"] = nameof(Native.JpegSizeEstimateResultV1.Reserved),
+                ["estimated_bytes"] = nameof(Native.JpegSizeEstimateResultV1.EstimatedBytes),
+                ["min_bytes"] = nameof(Native.JpegSizeEstimateResultV1.MinBytes),
+                ["max_bytes"] = nameof(Native.JpegSizeEstimateResultV1.MaxBytes),
             }),
     };
 

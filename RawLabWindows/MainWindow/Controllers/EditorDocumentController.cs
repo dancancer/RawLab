@@ -30,6 +30,7 @@ internal sealed class EditorDocumentController : IDisposable
     private ExportColorSpace exportColorSpace = ExportColorSpace.Srgb;
     private ExportPreferenceStore exportPreferenceStore;
     private bool exportIncludeLocation, exportIncludeSerialNumbers;
+    private int exportJpegQuality = ExportJpegQuality.Default;
     private string? lastExportedPath;
     private PhotoInfo? photoInfo;
     private PhotoInfoMode photoInfoMode;
@@ -70,6 +71,7 @@ internal sealed class EditorDocumentController : IDisposable
         var privacyPreferences = this.exportPreferenceStore.Read();
         this.exportIncludeLocation = privacyPreferences.IncludeLocation;
         this.exportIncludeSerialNumbers = privacyPreferences.IncludeSerialNumbers;
+        this.exportJpegQuality = ExportJpegQuality.Clamp(privacyPreferences.JpegQuality);
     }
 
     internal AppPaths Paths { get => appPaths; set => appPaths = value; }
@@ -112,7 +114,7 @@ internal sealed class EditorDocumentController : IDisposable
         {
             if (exportIncludeLocation == value) return;
             exportIncludeLocation = value;
-            exportPreferenceStore.Write(new ExportPrivacyPreferences(exportIncludeLocation, exportIncludeSerialNumbers));
+            exportPreferenceStore.Write(new ExportPrivacyPreferences(exportIncludeLocation, exportIncludeSerialNumbers, exportJpegQuality));
         }
     }
     internal bool ExportIncludeSerialNumbers
@@ -122,7 +124,18 @@ internal sealed class EditorDocumentController : IDisposable
         {
             if (exportIncludeSerialNumbers == value) return;
             exportIncludeSerialNumbers = value;
-            exportPreferenceStore.Write(new ExportPrivacyPreferences(exportIncludeLocation, exportIncludeSerialNumbers));
+            exportPreferenceStore.Write(new ExportPrivacyPreferences(exportIncludeLocation, exportIncludeSerialNumbers, exportJpegQuality));
+        }
+    }
+    internal int ExportJpegQualityValue
+    {
+        get => exportJpegQuality;
+        set
+        {
+            var clamped = ExportJpegQuality.Clamp(value);
+            if (exportJpegQuality == clamped) return;
+            exportJpegQuality = clamped;
+            exportPreferenceStore.Write(new ExportPrivacyPreferences(exportIncludeLocation, exportIncludeSerialNumbers, exportJpegQuality));
         }
     }
     internal string? LastExportedPath { get => lastExportedPath; set => lastExportedPath = value; }

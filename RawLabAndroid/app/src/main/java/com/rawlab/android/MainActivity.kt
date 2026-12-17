@@ -64,12 +64,15 @@ import com.rawlab.android.editor.ui.AdjustmentPresetSheet
 import com.rawlab.android.editor.ui.AdjustmentPresetAction
 import com.rawlab.android.editor.ui.QuickPresetContent
 import com.rawlab.android.presets.AdjustmentPreset
+import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.ExportJpegQuality
 import com.rawlab.android.format.ExportPrivacyPreferenceStore
 import com.rawlab.android.format.ExportPrivacyPreferences
 import com.rawlab.android.format.ExportSize
 import com.rawlab.android.format.ExportSizeChoice
+import com.rawlab.android.format.JpegSizeEstimateState
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.i18n.AppStrings
@@ -78,6 +81,7 @@ import com.rawlab.android.ui.ExportColorSpaceControls
 import com.rawlab.android.ui.ExportPrivacyControls
 import com.rawlab.android.ui.ExportFormatControls
 import com.rawlab.android.ui.ExportSizeControls
+import com.rawlab.android.ui.JpegQualityControls
 import com.rawlab.android.ui.OutputSharpeningControls
 import com.rawlab.android.ui.TiffCompressionControls
 
@@ -238,6 +242,7 @@ private fun RawLabApp(
         )
     }
     val initialPrivacy = remember(exportPrivacyStore) { exportPrivacyStore.read() }
+    var exportJpegQuality by rememberSaveable { mutableStateOf(initialPrivacy.jpegQuality) }
     var exportIncludeLocation by rememberSaveable { mutableStateOf(initialPrivacy.includeLocation) }
     var exportIncludeSerialNumbers by rememberSaveable { mutableStateOf(initialPrivacy.includeSerialNumbers) }
     var licenses by rememberSaveable { mutableStateOf(false) }
@@ -264,6 +269,7 @@ private fun RawLabApp(
         if (it == null) model.returnToExportOptions()
         else model.export(it, format, pendingExportLongEdgeText.toIntOrNull(), outputSharpening,
             exportColorSpace = if (!state.edits.isHDREditing && format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB,
+            jpegQuality = exportJpegQuality,
             includeLocation = exportIncludeLocation,
             includeSerialNumbers = exportIncludeSerialNumbers)
     }
@@ -481,6 +487,12 @@ private fun RawLabApp(
     if (presetLibrary) AdjustmentPresetSheet(model, savingPreset,
         onClose = { presetLibrary = false; savingPreset = false; presetLibraryRevision++ },
         onRequest = { action -> presetLibrary = false; savingPreset = false; presetLibraryRevision++; presetAction = action })
+    LaunchedEffect(state.photo?.identity) {
+        NativeProcessor.clearJpegSizeEstimateCache()
+    }
+    LaunchedEffect(state.exportOptionsVisible) {
+        if (!state.exportOptionsVisible) NativeProcessor.clearJpegSizeEstimateCache()
+    }
     if (state.exportOptionsVisible) ModalBottomSheet(
         onDismissRequest = { model.cancelExport() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -491,6 +503,52 @@ private fun RawLabApp(
             val selectedSize = ExportSizeChoice.fromKey(exportSizeKey)
             val longEdge = ExportSize.parse(selectedSize, exportCustomSize)
             val sizeValid = selectedSize != ExportSizeChoice.CUSTOM || longEdge != null
+            val effectiveColorSpace = if (!state.edits.isHDREditing && format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
+            val previewBitmap = state.preview?.result
+            val nativeWidth = state.preview?.nativeWidth ?: 0
+            val nativeHeight = state.preview?.nativeHeight ?: 0
+            var sizeEstimateState by remember { mutableStateOf<JpegSizeEstimateState>(JpegSizeEstimateState.Idle) }
+            LaunchedEffect(
+                state.photo?.identity,
+                format,
+                longEdge,
+                sizeValid,
+                exportJpegQuality,
+                effectiveColorSpace,
+                nativeWidth,
+                nativeHeight,
+                state.edits.isHDREditing,
+                state.edits.geometry,
+            ) {
+                if (!format.supportsJpegSizeEstimation || !sizeValid || nativeWidth <= 0 || nativeHeight <= 0) {
+                    sizeEstimateState = JpegSizeEstimateState.Idle
+                    return@LaunchedEffect
+                }
+                val cacheKey = "${state.photo?.identity?.value}|${format.name}|${nativeWidth}x${nativeHeight}|${longEdge ?: 0}|$exportJpegQuality|${effectiveColorSpace.wireValue}|${state.edits.isHDREditing}|${state.edits.geometry.hashCode()}"
+                NativeProcessor.cachedJpegSizeEstimate(cacheKey)?.let { cached ->
+                    sizeEstimateState = JpegSizeEstimateState.Ready(cached)
+                    return@LaunchedEffect
+                }
+                sizeEstimateState = JpegSizeEstimateState.Estimating
+                kotlinx.coroutines.delay(80)
+                val estimate = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    NativeProcessor.estimateJpegFileSize(
+                        previewBitmap = previewBitmap,
+                        nativeWidth = nativeWidth,
+                        nativeHeight = nativeHeight,
+                        longEdge = longEdge,
+                        jpegQuality = exportJpegQuality,
+                        colorSpace = effectiveColorSpace,
+                        isHdr = state.edits.isHDREditing || format == ExportFormat.HDR_JPEG,
+                    )
+                }
+                if (estimate != null) {
+                    NativeProcessor.cacheJpegSizeEstimate(cacheKey, estimate)
+                    sizeEstimateState = JpegSizeEstimateState.Ready(estimate)
+                } else {
+                    sizeEstimateState = JpegSizeEstimateState.Unavailable
+                }
+            }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 ExportFormatControls(
                     format,
@@ -500,6 +558,19 @@ private fun RawLabApp(
                     },
                     hdrEditing = state.edits.isHDREditing,
                 )
+                if (format.supportsJpegQuality) {
+                    JpegQualityControls(
+                        quality = exportJpegQuality,
+                        onQualityChange = { next ->
+                            val clamped = ExportJpegQuality.clamped(next)
+                            exportJpegQuality = clamped
+                            exportPrivacyStore.write(
+                                ExportPrivacyPreferences(exportIncludeLocation, exportIncludeSerialNumbers, clamped)
+                            )
+                        },
+                        estimateState = if (format.supportsJpegSizeEstimation) sizeEstimateState else null,
+                    )
+                }
                 ExportSizeControls(
                     selected = selectedSize,
                     customText = exportCustomSize,
@@ -532,11 +603,11 @@ private fun RawLabApp(
                         includeSerialNumbers = exportIncludeSerialNumbers,
                         onIncludeLocationChange = { next ->
                             exportIncludeLocation = next
-                            exportPrivacyStore.write(ExportPrivacyPreferences(next, exportIncludeSerialNumbers))
+                            exportPrivacyStore.write(ExportPrivacyPreferences(next, exportIncludeSerialNumbers, exportJpegQuality))
                         },
                         onIncludeSerialNumbersChange = { next ->
                             exportIncludeSerialNumbers = next
-                            exportPrivacyStore.write(ExportPrivacyPreferences(exportIncludeLocation, next))
+                            exportPrivacyStore.write(ExportPrivacyPreferences(exportIncludeLocation, next, exportJpegQuality))
                         },
                     )
                 }
@@ -556,6 +627,7 @@ private fun RawLabApp(
                         val effectiveCompression = if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
                         val effectiveColorSpace = if (!state.edits.isHDREditing && format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
                         model.export(null, format, longEdge, outputSharpening, effectiveCompression, effectiveColorSpace,
+                            jpegQuality = if (format.supportsJpegQuality) exportJpegQuality else ExportJpegQuality.DEFAULT,
                             includeLocation = format != ExportFormat.DNG && exportIncludeLocation,
                             includeSerialNumbers = format != ExportFormat.DNG && exportIncludeSerialNumbers)
                         return@Button

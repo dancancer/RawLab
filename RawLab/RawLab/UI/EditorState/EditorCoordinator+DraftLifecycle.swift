@@ -411,6 +411,7 @@ extension EditorCoordinator {
     }
 
     func resetForNewSource() {
+        clearExportSizeEstimate()
         workspaceDraft = nil
         toolWorkspaceOpen = false
         workspaceDraftID = UUID()

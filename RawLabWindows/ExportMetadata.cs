@@ -7,7 +7,8 @@ namespace RawLab.Windows;
 
 internal sealed record ExportPrivacyPreferences(
     [property: JsonPropertyName("includeLocation")] bool IncludeLocation = false,
-    [property: JsonPropertyName("includeSerialNumbers")] bool IncludeSerialNumbers = false);
+    [property: JsonPropertyName("includeSerialNumbers")] bool IncludeSerialNumbers = false,
+    [property: JsonPropertyName("jpegQuality")] int JpegQuality = ExportJpegQuality.Default);
 
 internal sealed class ExportPreferenceStore
 {
@@ -22,7 +23,9 @@ internal sealed class ExportPreferenceStore
         {
             if (!File.Exists(path)) return new ExportPrivacyPreferences();
             var parsed = JsonSerializer.Deserialize<ExportPrivacyPreferences>(File.ReadAllText(path));
-            return parsed ?? new ExportPrivacyPreferences();
+            if (parsed == null) return new ExportPrivacyPreferences();
+            var quality = parsed.JpegQuality <= 0 ? ExportJpegQuality.Default : ExportJpegQuality.Clamp(parsed.JpegQuality);
+            return parsed with { JpegQuality = quality };
         }
         catch (IOException) { return new ExportPrivacyPreferences(); }
         catch (UnauthorizedAccessException) { return new ExportPrivacyPreferences(); }
@@ -31,13 +34,14 @@ internal sealed class ExportPreferenceStore
 
     internal void Write(ExportPrivacyPreferences preferences)
     {
+        var normalized = preferences with { JpegQuality = ExportJpegQuality.Clamp(preferences.JpegQuality) };
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory))
             Directory.CreateDirectory(directory);
         var tmp = path + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
         try
         {
-            File.WriteAllText(tmp, JsonSerializer.Serialize(preferences, JsonOptions) + Environment.NewLine);
+            File.WriteAllText(tmp, JsonSerializer.Serialize(normalized, JsonOptions) + Environment.NewLine);
             File.Move(tmp, path, overwrite: true);
         }
         finally

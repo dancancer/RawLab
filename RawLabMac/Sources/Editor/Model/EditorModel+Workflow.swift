@@ -1420,14 +1420,22 @@ extension EditorModel {
         let lookName = settings.masterRecipe?.title ?? selectedFilm?.name ?? "neutral"
         panel.nameFieldStringValue = file.deletingPathExtension().lastPathComponent + "-" +
             lookName + "." + format.suffix
+        let showJpegQuality = format.supportsJpegQuality
+        let showSizeEstimate = format.supportsJpegSizeEstimation
         let showSharpening = format != .renderedDNG
         let showTiffCompression = format == .tiff
         let showColorSpace = !settings.isHDREditing && format.supportsExportColorSpace
         let showPrivacyOptions = format != .renderedDNG
-        let accessoryHeight = 110 + (showSharpening ? 58 : 0) + (showTiffCompression ? 58 : 0) + (showColorSpace ? 54 : 0) + (showPrivacyOptions ? 102 : 0)
+        let accessoryHeight = 110
+            + (showJpegQuality ? (showSizeEstimate ? 104 : 84) : 0)
+            + (showSharpening ? 58 : 0)
+            + (showTiffCompression ? 58 : 0)
+            + (showColorSpace ? 54 : 0)
+            + (showPrivacyOptions ? 102 : 0)
         let sizePicker = NSHostingView(
             rootView: ExportSizeAccessory(
                 model: self,
+                format: format,
                 showOutputSharpening: showSharpening,
                 showTiffCompression: showTiffCompression,
                 showColorSpace: showColorSpace,
@@ -1436,6 +1444,7 @@ extension EditorModel {
         )
         sizePicker.frame = NSRect(x: 0, y: 0, width: 360, height: accessoryHeight)
         panel.accessoryView = sizePicker
+        defer { clearExportSizeEstimate() }
         guard panel.runModal() == .OK, let output = panel.url else { return }
         export(to: output,format:format)
     }
@@ -1448,6 +1457,7 @@ extension EditorModel {
         let sharpening: OutputSharpening = resolvedFormat == .renderedDNG ? .off : exportOutputSharpening
         let compression: TiffCompression = resolvedFormat == .tiff ? exportTiffCompression : .deflate
         let colorSpace: ExportColorSpace = (!settings.isHDREditing && resolvedFormat.supportsExportColorSpace) ? exportColorSpace : .sRGB
+        let jpegQuality = resolvedFormat.supportsJpegQuality ? ExportJPEGQuality.clamped(exportJpegQuality) : ExportJPEGQuality.defaultQuality
         let includeLocation = resolvedFormat != .renderedDNG && exportIncludeLocation
         let includeSerialNumbers = resolvedFormat != .renderedDNG && exportIncludeSerialNumbers
         let generation = aiGeneration
@@ -1461,6 +1471,7 @@ extension EditorModel {
                                             interactive: false, exportLongEdge: longEdge, exportFormat: format,
                                             outputSharpening: sharpening, tiffCompression: compression,
                                             exportColorSpace: colorSpace,
+                                            jpegQuality: jpegQuality,
                                             includeLocation: includeLocation,
                                             includeSerialNumbers: includeSerialNumbers)
                 DispatchQueue.main.async {

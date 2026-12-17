@@ -292,7 +292,12 @@
     <string name="editor_statistics_unavailable">"統計を利用できません"</string>
     <string name="editor_zoom_display">"ズームと表示"</string>
     <string name="empty_hint">"アルバムの RAW を選択するか、システムファイルから読み込みます。"</string>
+    <string name="export_approx_batch_size">"推定合計 ~%1$s"</string>
+    <string name="export_approx_size">"約 ~%1$s"</string>
     <string name="export_color_space">"色空間"</string>
+    <string name="export_estimated_file_size">"推定ファイルサイズ"</string>
+    <string name="export_estimating_size">"計算中…"</string>
+    <string name="export_format">"書き出し形式"</string>
     <string name="export_include_location">"位置情報（GPS）を含める"</string>
     <string name="export_include_serial_numbers">"カメラ・レンズのシリアル番号を含める"</string>
     <string name="export_metadata_privacy">"メタデータのプライバシー"</string>
@@ -386,7 +391,7 @@
     <string name="invalid_color_grading">"カラーグレーディングの値が無効です"</string>
     <string name="invalid_tone_controls">"黒レベル、白レベル、自然な彩度の値が無効です"</string>
     <string name="invalid_tone_curve">"カーブの値が無効です"</string>
-    <string name="jpeg_description">"sRGB · 品質 95 · 撮影メタデータ"</string>
+    <string name="jpeg_description">"sRGB · JPEG 画質調整可 · 撮影メタデータ"</string>
     <string name="lens_crop_input">"カメラのクロップ係数"</string>
     <string name="lens_defringe">"フリンジ軽減"</string>
     <string name="lens_defringe_green">"グリーンフリンジ"</string>
