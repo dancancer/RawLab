@@ -73,11 +73,9 @@ class ReflectancePriorTable:
         # Quadratic objective: 0.5 * r^T H r - b^T r + 0.5 * sum(alpha_n * (r * w_tail)^2)
         # Weight rawtoaces-training-spectra covariance strongly so natural pigments follow measured
         # curves, while suppressing unphysical blind-spot excesses in near-UV (380-440nm) and far-red (640-780nm).
-        mu_y = float(self.A[1, :] @ mu)
-        mu_scaled = mu * (0.12 / max(mu_y, 1e-6))
         flat_mean = 0.12 * np.ones(k)
         prior_q = 0.02 * cov_inv + 0.15 * smooth_q + 0.002 * np.eye(k)
-        prior_target = 0.02 * (cov_inv @ mu_scaled) + 0.002 * flat_mean
+        prior_target = (0.02 * cov_inv + 0.002 * np.eye(k)) @ flat_mean
 
         wl = self.tables.wl
         red_mask = np.clip((wl - 640.0) / 35.0, 0.0, 1.0) ** 1.5
@@ -101,7 +99,7 @@ class ReflectancePriorTable:
         is_b = np.clip((0.46 - v_flat) / 0.08, 0.0, 1.0)
         red_pen = (cool * (1.2 * is_g + 0.9 * is_b))[:, None] * red_mask[None, :]
 
-        warm_uv = np.clip((v_flat - 0.45) / 0.06, 0.0, 1.0)
+        warm_uv = np.clip((v_flat - (self.d65_v + 0.018)) / 0.06, 0.0, 1.0)
         violet_pen = (4.0 * warm_uv)[:, None] * violet_mask[None, :]
         tail_pen = red_pen + violet_pen
 
