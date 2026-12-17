@@ -460,5 +460,6 @@ public partial class MainWindow
             toneCurveScopeLoci,
             scopesSnapshot,
             scopesImages);
+        RefreshAssistantPanel();
     }
 }

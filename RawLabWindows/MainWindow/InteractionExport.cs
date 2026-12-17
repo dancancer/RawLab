@@ -258,15 +258,18 @@ public partial class MainWindow
             if (previewController.Compare) { SetComparisonMode(false, false); e.Handled = true; return; }
         }
         var mods = CurrentKeyboardModifiers;
-        if (e.Key == Key.Z && mods == ModifierKeys.Control) { RunPhotoHistory(true); e.Handled = true; return; }
-        if ((e.Key == Key.Y && mods == ModifierKeys.Control) ||
-            (e.Key == Key.Z && mods == (ModifierKeys.Control | ModifierKeys.Shift)))
-        { RunPhotoHistory(false); e.Handled = true; return; }
-        if (e.Key == Key.C && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { CopyAdjustmentsClicked(sender, e); e.Handled = true; return; }
-        if (e.Key == Key.V && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { PasteAdjustmentsClicked(sender, e); e.Handled = true; return; }
-        if (e.Key == Key.R && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { RequestReset(new(EditorResetKind.All)); e.Handled = true; return; }
-        if (e.Key == Key.U && mods == ModifierKeys.Control) { if (CanAutoExpose) AutoExposureClicked(sender, e); e.Handled = true; return; }
-        if (e.Key == Key.O && mods == ModifierKeys.Control) { OpenClicked(sender, e); e.Handled = true; return; }
+        if (!IsAgentTakeoverLocked)
+        {
+            if (e.Key == Key.Z && mods == ModifierKeys.Control) { RunPhotoHistory(true); e.Handled = true; return; }
+            if ((e.Key == Key.Y && mods == ModifierKeys.Control) ||
+                (e.Key == Key.Z && mods == (ModifierKeys.Control | ModifierKeys.Shift)))
+            { RunPhotoHistory(false); e.Handled = true; return; }
+            if (e.Key == Key.C && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { CopyAdjustmentsClicked(sender, e); e.Handled = true; return; }
+            if (e.Key == Key.V && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { PasteAdjustmentsClicked(sender, e); e.Handled = true; return; }
+            if (e.Key == Key.R && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { RequestReset(new(EditorResetKind.All)); e.Handled = true; return; }
+            if (e.Key == Key.U && mods == ModifierKeys.Control) { if (CanAutoExpose) AutoExposureClicked(sender, e); e.Handled = true; return; }
+            if (e.Key == Key.O && mods == ModifierKeys.Control) { OpenClicked(sender, e); e.Handled = true; return; }
+        }
         if (ShowsPhotoWorkspace && !ViewInputBlocked)
         {
             if ((e.Key is Key.D0 or Key.NumPad0) && mods == ModifierKeys.Control) { FitClicked(sender, e); e.Handled = true; return; }
@@ -328,7 +331,7 @@ public partial class MainWindow
             }
             return;
         }
-        if (!shift && (viewingKey is Key.Left or Key.Right) &&
+        if (!shift && !IsAgentTakeoverLocked && (viewingKey is Key.Left or Key.Right) &&
             !canvasController.Transform.Active && !ResultCanvas.ComparisonEnabled &&
             !ResultCanvas.HslTargetEnabled && !ResultCanvas.WbProbeEnabled &&
             !ResultCanvas.PointColorProbeEnabled && !ResultCanvas.MaskRangeEyedropperEnabled &&
@@ -339,11 +342,14 @@ public partial class MainWindow
             return;
         }
         if (viewingKey == Key.Oem5 && !shift) { if (startsBeforeKey) BeginHoldingBefore(); e.Handled = true; return; }
-        if (viewingKey == Key.O && !shift) { ToggleMaskOverlayShortcut(); e.Handled = true; return; }
-        if (viewingKey == Key.OemOpenBrackets && !shift) { StepLocalRadiusShortcut(false); e.Handled = true; return; }
-        if (viewingKey == Key.OemCloseBrackets && !shift) { StepLocalRadiusShortcut(true); e.Handled = true; return; }
-        if (viewingKey == Key.OemOpenBrackets && shift) { StepLocalFeatherShortcut(false); e.Handled = true; return; }
-        if (viewingKey == Key.OemCloseBrackets && shift) { StepLocalFeatherShortcut(true); e.Handled = true; return; }
+        if (!IsAgentTakeoverLocked)
+        {
+            if (viewingKey == Key.O && !shift) { ToggleMaskOverlayShortcut(); e.Handled = true; return; }
+            if (viewingKey == Key.OemOpenBrackets && !shift) { StepLocalRadiusShortcut(false); e.Handled = true; return; }
+            if (viewingKey == Key.OemCloseBrackets && !shift) { StepLocalRadiusShortcut(true); e.Handled = true; return; }
+            if (viewingKey == Key.OemOpenBrackets && shift) { StepLocalFeatherShortcut(false); e.Handled = true; return; }
+            if (viewingKey == Key.OemCloseBrackets && shift) { StepLocalFeatherShortcut(true); e.Handled = true; return; }
+        }
 
         if (e.IsRepeat) return;
 
@@ -371,17 +377,20 @@ public partial class MainWindow
             }
             e.Handled = true;
         }
-        else if (viewingKey == Key.R && !shift) { ToggleCropShortcut(); e.Handled = true; }
-        else if (viewingKey == Key.W && !shift) { ToggleWbProbeShortcut(); e.Handled = true; }
-        else if (viewingKey == Key.Q && !shift) { ToggleSpotHealShortcut(); e.Handled = true; }
-        else if (viewingKey == Key.K && !shift) { ActivateLocalMaskShortcut(LocalMaskComponentKind.Brush); e.Handled = true; }
-        else if (viewingKey == Key.M) { ActivateLocalMaskShortcut(shift ? LocalMaskComponentKind.RadialGradient : LocalMaskComponentKind.LinearGradient); e.Handled = true; }
+        else if (!IsAgentTakeoverLocked)
+        {
+            if (viewingKey == Key.R && !shift) { ToggleCropShortcut(); e.Handled = true; }
+            else if (viewingKey == Key.W && !shift) { ToggleWbProbeShortcut(); e.Handled = true; }
+            else if (viewingKey == Key.Q && !shift) { ToggleSpotHealShortcut(); e.Handled = true; }
+            else if (viewingKey == Key.K && !shift) { ActivateLocalMaskShortcut(LocalMaskComponentKind.Brush); e.Handled = true; }
+            else if (viewingKey == Key.M) { ActivateLocalMaskShortcut(shift ? LocalMaskComponentKind.RadialGradient : LocalMaskComponentKind.LinearGradient); e.Handled = true; }
+        }
     }
 
     internal bool StepAdjacentPhoto(int delta)
     {
         if (documentController.File is not { } current || documentController.Exporting ||
-            documentController.Closing || UpdateInstallationActive || canvasController.Transform.Active)
+            documentController.Closing || UpdateInstallationActive || canvasController.Transform.Active || IsAgentTakeoverLocked)
             return false;
         IReadOnlyList<string> ordered = workspaceController.FolderPhotoOrder;
         var index = -1;

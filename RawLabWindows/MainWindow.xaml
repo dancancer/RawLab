@@ -1,4 +1,4 @@
-<Window x:Class="RawLab.Windows.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:RawLab.Windows"
+<Window x:Class="RawLab.Windows.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:RawLab.Windows" xmlns:agent="clr-namespace:RawLab.Windows.Agent"
     Title="RawLab · Windows" Style="{StaticResource {x:Type Window}}" Width="1440" Height="920" MinWidth="1000" MinHeight="680" Icon="AppIcon.png" AllowDrop="True" Drop="FilesDropped" PreviewKeyDown="KeyPressed">
 
   <Window.Resources>
@@ -140,7 +140,7 @@
         <Separator/><MenuItem Header="{DynamicResource '对比方式'}"><MenuItem x:Name="MenuCompareOff" Header="{DynamicResource '关闭对比'}" IsCheckable="True" Click="CompareOffClicked"/><MenuItem x:Name="MenuCompareSide" Header="{DynamicResource '并排'}" IsCheckable="True" InputGestureText="Y" Click="CompareSideClicked"/><MenuItem x:Name="MenuCompareSwipe" Header="{DynamicResource '分割线'}" IsCheckable="True" InputGestureText="Shift+Y" Click="CompareSwipeClicked"/><Separator/><MenuItem x:Name="MenuCompareBeforeAfter" Header="{DynamicResource '对比调整前与调整后'}" IsCheckable="True" Click="CompareBeforeAfterClicked"/><MenuItem x:Name="MenuCompareFolderPhoto" Header="{DynamicResource '对比当前文件夹照片'}" SubmenuOpened="CompareFolderPhotoSubmenuOpened"/><MenuItem x:Name="MenuCompareExternal" Header="{DynamicResource '打开外部参考图…'}" Click="OpenExternalReferenceClicked"/><MenuItem x:Name="MenuCompareSnapshot" Header="{DynamicResource '对比已保存快照'}" Click="ShowSnapshotsClicked"/><MenuItem x:Name="MenuExitReference" Header="{DynamicResource '退出参考视图'}" Click="ExitReferenceViewClicked" Visibility="Collapsed"/></MenuItem>
         <MenuItem Header="{DynamicResource '缩放'}"><MenuItem Header="{DynamicResource '适合窗口'}" InputGestureText="Ctrl+0" Click="FitClicked"/><MenuItem Header="{DynamicResource '实际像素 · 100%'}" InputGestureText="Z" Click="ActualClicked"/><MenuItem Header="{DynamicResource '放大'}" InputGestureText="Ctrl++" Click="ZoomInClicked"/><MenuItem Header="{DynamicResource '缩小'}" InputGestureText="Ctrl+-" Click="ZoomOutClicked"/></MenuItem>
       </MenuItem>
-      <MenuItem x:Name="ToolsMenu" Header="{DynamicResource '工具(_T)'}"><MenuItem x:Name="MenuAutoExposure" Header="{DynamicResource '自动调整曝光'}" InputGestureText="Ctrl+U" Click="AutoExposureClicked" IsEnabled="False"/><MenuItem x:Name="MenuAsShot" Header="{DynamicResource '拍摄时白平衡'}" Click="AsShotClicked" IsEnabled="False"/><Separator/><MenuItem Header="{DynamicResource '设置'}" InputGestureText="Ctrl+," Click="SettingsClicked"/></MenuItem>
+      <MenuItem x:Name="ToolsMenu" Header="{DynamicResource '工具(_T)'}"><MenuItem x:Name="MenuAutoExposure" Header="{DynamicResource '自动调整曝光'}" InputGestureText="Ctrl+U" Click="AutoExposureClicked" IsEnabled="False"/><MenuItem x:Name="MenuAsShot" Header="{DynamicResource '拍摄时白平衡'}" Click="AsShotClicked" IsEnabled="False"/><Separator/><MenuItem x:Name="MenuAssistant" Header="{DynamicResource '暗房助手'}" IsCheckable="True" Click="AssistantToggleClicked" AutomationProperties.AutomationId="assistant.menu"/><MenuItem x:Name="MenuStopAgentTakeover" Header="{DynamicResource '停止接管'}" Click="StopAgentTakeoverClicked" Visibility="Collapsed" AutomationProperties.AutomationId="agent.menu.stop"/><Separator/><MenuItem Header="{DynamicResource '设置'}" InputGestureText="Ctrl+," Click="SettingsClicked"/></MenuItem>
       <MenuItem Header="{DynamicResource '帮助(_H)'}"><MenuItem Header="{DynamicResource '关于 RawLab'}" Click="AboutClicked"/></MenuItem>
     </Menu>
     <Border Grid.Row="1" MinHeight="48" Background="{DynamicResource RaisedSurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="0,0,0,1">
@@ -206,6 +206,7 @@
               </ContextMenu>
             </Button.ContextMenu>
           </Button>
+          <Button x:Name="AssistantToggleButton" Click="AssistantToggleClicked" Style="{StaticResource ToolbarButton}" ToolTip="{DynamicResource '暗房助手'}" AutomationProperties.Name="{DynamicResource '暗房助手'}" AutomationProperties.AutomationId="assistant.toolbar.toggle"><local:EditorIcon Kind="Assistant" Width="22" Height="22"/></Button>
           <Button x:Name="AdjustToggleButton" Click="DockToggle" Style="{StaticResource ToolbarButton}" ToolTip="{DynamicResource '展开调整栏'}" AutomationProperties.Name="{DynamicResource '调整栏'}" AutomationProperties.AutomationId="workspace.inspector.toggle"><local:EditorIcon Kind="Inspector" Width="22" Height="22"/></Button>
           <Button x:Name="ExportButton" Click="ExportMenuClicked" Style="{StaticResource ToolbarButton}" IsEnabled="False" ToolTip="{DynamicResource '导出'}" AutomationProperties.Name="{DynamicResource '导出'}">
             <local:EditorIcon Kind="Export" Width="22" Height="22"/>
@@ -230,6 +231,8 @@
         <ColumnDefinition Width="*"/>
         <ColumnDefinition x:Name="InspectorSplitterColumn" Width="0"/>
         <ColumnDefinition x:Name="InspectorColumn" Width="0" MaxWidth="360"/>
+        <ColumnDefinition x:Name="AssistantSplitterColumn" Width="0"/>
+        <ColumnDefinition x:Name="AssistantColumn" Width="0" MaxWidth="380"/>
       </Grid.ColumnDefinitions>
       <Border x:Name="LibraryDock">
         <Border x:Name="LibraryPanel" Background="{DynamicResource TreeSurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="0,0,1,0"
@@ -293,6 +296,10 @@
           <local:PhotoCanvas x:Name="ResultCanvas" Grid.Row="1" Grid.Column="1"/>
           <local:HDRSurface x:Name="NeutralHDRSurface" Grid.Row="1" Visibility="Hidden"/>
           <local:HDRSurface x:Name="ResultHDRSurface" Grid.Row="1" Grid.Column="1" Visibility="Hidden"/>
+          <StackPanel Grid.RowSpan="2" Grid.ColumnSpan="2" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="12" Panel.ZIndex="20">
+            <agent:AgentTakeoverStatusBar x:Name="AgentTakeoverBanner"/>
+            <agent:RecentAgentEditBannerView x:Name="RecentAgentEditBanner" Margin="0,6,0,0"/>
+          </StackPanel>
           <StackPanel Grid.RowSpan="2" Grid.ColumnSpan="2" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12">
             <Border x:Name="HslTargetBanner" Visibility="Collapsed" MaxWidth="560" Padding="10" Background="{DynamicResource OverlaySurface}" CornerRadius="8" AutomationProperties.AutomationId="hsl.target.canvas">
               <StackPanel>
@@ -678,6 +685,8 @@
             </DockPanel>
           </Grid>
         </Border>
+      <GridSplitter x:Name="AssistantSplitter" Grid.Column="5" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="{DynamicResource Outline}" Cursor="SizeWE" KeyboardIncrement="8" AutomationProperties.Name="{DynamicResource '暗房助手'}" AutomationProperties.AutomationId="assistant.splitter"/>
+      <agent:DarkroomAssistantPanel x:Name="DarkroomAssistantHost" Grid.Column="6" Visibility="Collapsed"/>
     </Grid>
     <Border Grid.Row="3" MinHeight="40" Background="{DynamicResource RaisedSurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="0,1,0,0">
       <DockPanel Margin="14,0">

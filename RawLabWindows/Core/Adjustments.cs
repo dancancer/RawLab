@@ -322,6 +322,11 @@ public sealed class Adjustments
             };
         }
     }
+    internal void ClearMasterRecipeReferenceOnly()
+    {
+        MasterRecipeID = null;
+        MasterRecipeSettingsVersion = 3;
+    }
     public void ClearMasterRecipe(bool isRaw = true)
     {
         if (MasterRecipeID == null) return;

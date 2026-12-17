@@ -182,10 +182,21 @@ public sealed class AdjustmentTransferSession(EditStore store)
         SavedEdit targetEdit,
         string displayName,
         bool preserveDormantHdr = true,
-        Func<bool>? isCurrent = null)
+        Func<bool>? isCurrent = null) =>
+        ApplySnapshotOperation(expected, targetEdit, displayName, preserveDormantHdr, isCurrent, provenance: null, autoSnapshot: null);
+
+    public AdjustmentOutcome ApplySnapshotOperation(
+        PhotoEditState expected,
+        SavedEdit targetEdit,
+        string displayName,
+        bool preserveDormantHdr,
+        Func<bool>? isCurrent,
+        EditProvenance? provenance,
+        PreAgentAutoSnapshotOptions? autoSnapshot = null)
     {
         ArgumentNullException.ThrowIfNull(expected);
         ArgumentNullException.ThrowIfNull(targetEdit);
+        provenance?.Validate();
         var key = expected.Identity.Path;
         if (isCurrent?.Invoke() == false)
             return new(key, AdjustmentStatus.Blocked, Error: Draft());
@@ -207,12 +218,18 @@ public sealed class AdjustmentTransferSession(EditStore store)
                     Settings = effectiveTarget.Settings with { HDR = dormantHdr with { Mode = HDRMode.Sdr } }
                 };
             }
-            if (SavedEdit.Same(before.Edit, effectiveTarget))
+            if (SavedEdit.Same(before.Edit, effectiveTarget) && provenance == null)
             {
                 Remember(before);
                 return new(key, AdjustmentStatus.Unchanged, before);
             }
-            var saved = store.SaveState(before.Identity, effectiveTarget, expectedCurrent: before);
+            var saved = store.SaveState(
+                before.Identity,
+                effectiveTarget,
+                clearMigrationReceipt: false,
+                expectedCurrent: before,
+                provenance: provenance,
+                autoSnapshot: autoSnapshot);
             var fields = effectiveTarget.Settings.HDR?.Mode == HDRMode.Hdr
                 ? AdjustmentFields.HDRTransferFields(effectiveTarget.Settings.HDR.CameraDevelopment != null)
                 : AdjustmentFields.All.ToHashSet();

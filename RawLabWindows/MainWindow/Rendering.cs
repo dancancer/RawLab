@@ -11,8 +11,8 @@ public partial class MainWindow
     private PreviewRenderCoordinator.Host? previewHost;
     private PreviewRenderCoordinator.Host PreviewHost => previewHost ??= new(
         GetFile: () => documentController.File,
-        GetLut: () => documentController.Lut,
-        GetSettings: () => documentController.Settings,
+        GetLut: () => agentController is { IsAssistantPreviewActive: true } ? agentController.AssistantPreviewLut : documentController.Lut,
+        GetSettings: () => agentController is { IsAssistantPreviewActive: true, AssistantPreviewSettings: { } ps } ? ps : documentController.Settings,
         GetOpenRevision: () => documentController.OpenRevision,
         GetEditRevision: () => documentController.EditRevision,
         IsReady: () => documentController.Ready,
@@ -124,7 +124,7 @@ public partial class MainWindow
 
     internal void OpenFile(string path, BitmapSource? placeholder = null)
     {
-        if (documentController.Exporting || documentController.Closing) return;
+        if (documentController.Exporting || documentController.Closing || IsAgentTakeoverLocked) return;
         CloseQuickPresets();
         CancelParameterInputs();
         var sourceChanged = false;
@@ -155,6 +155,8 @@ public partial class MainWindow
             ResetCameraInputProfileUiState();
             previewResize.Stop();
             documentController.File = path;
+            agentController?.ClearAssistantZeroWritePreview();
+            agentIpcServer?.UpdatePhotoPath(path);
             ReloadEditSnapshots();
             sourceChanged = true;
             documentController.RenderFailed = false;
@@ -358,6 +360,7 @@ public partial class MainWindow
     private bool CanAutoExpose =>
         !documentController.Closing && documentController.File != null && previewController.Result != null &&
         !AIBlocksOutput && !documentController.AutoExposing && !documentController.Exporting &&
+        !IsAgentTakeoverLocked &&
         !previewController.Scheduler.Busy && !canvasController.Transform.Active &&
         (!documentController.Settings.IsHDREditing || RequestedGpuMode != 2);
 

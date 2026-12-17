@@ -443,12 +443,17 @@ public sealed partial class EditStore : IDisposable
         registry.Records.TryGetValue(identity.Path,out var raw) && ParseSavedEdit(raw) is var edit && edit.Identity.SameFile(identity) ? edit.Copy() : null);
 
     public PhotoEditState SaveState(OriginalIdentity identity,SavedEdit? edit,bool clearMigrationReceipt = false,
-        PhotoEditState? expectedCurrent = null)
+        PhotoEditState? expectedCurrent = null) =>
+        SaveState(identity, edit, clearMigrationReceipt, expectedCurrent, provenance: null, autoSnapshot: null);
+
+    public PhotoEditState SaveState(OriginalIdentity identity, SavedEdit? edit, bool clearMigrationReceipt,
+        PhotoEditState? expectedCurrent, EditProvenance? provenance, PreAgentAutoSnapshotOptions? autoSnapshot = null)
     {
+        provenance?.Validate();
         if(edit!=null) {_=edit.Settings.Restore();if(!edit.Identity.SameFile(identity))throw new PhotoChangedException();}
         if(expectedCurrent!=null && !expectedCurrent.Identity.SameFile(identity))throw new PhotoChangedException();
         if (nativeDataDir != null)
-            return SaveStateNative(identity, edit, clearMigrationReceipt, expectedCurrent);
+            return SaveStateNative(identity, edit, clearMigrationReceipt, expectedCurrent, provenance, autoSnapshot);
         PhotoEditState saved;
         using (AcquireLock()) {
             var registry=ReadRegistry(forceDisk:true, holdingLock:true);identity.RequireCurrent();
@@ -460,8 +465,8 @@ public sealed partial class EditStore : IDisposable
                 ? null : new Dictionary<string,JsonElement>(registry.MigrationReceipts,StringComparer.OrdinalIgnoreCase);
             var receiptRemoved=(clearMigrationReceipt || edit==null) && receipts?.Remove(identity.Path)==true;
             if(receipts is {Count:0})receipts=null;
-            if(recordUnchanged && !receiptRemoved)return current;
-            if(!recordUnchanged)
+            if(recordUnchanged && !receiptRemoved && provenance == null)return current;
+            if(!recordUnchanged || provenance != null)
             {
                 if(edit==null)records.Remove(identity.Path);
                 else
@@ -469,6 +474,8 @@ public sealed partial class EditStore : IDisposable
                     var serialized = JsonSerializer.SerializeToElement(edit.Copy());
                     if (records.TryGetValue(identity.Path, out var previousRaw))
                         serialized = MergePreservedUnknownProperties(serialized, previousRaw);
+                    if (provenance != null)
+                        serialized = AttachProvenanceJson(serialized, provenance.Normalized());
                     records[identity.Path] = serialized;
                 }
             }
@@ -477,6 +484,44 @@ public sealed partial class EditStore : IDisposable
         }
         NotifyChanged(saved);
         return saved;
+    }
+
+    public EditProvenance ReadProvenance(string photoPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(photoPath);
+        if (nativeDataDir != null)
+            return ReadNativeProvenance(photoPath);
+        var registry = ReadRegistry();
+        if (!registry.Records.TryGetValue(photoPath, out var raw) || raw.ValueKind != JsonValueKind.Object)
+            return EditProvenance.Default;
+        return ParseProvenanceFromJsonElement(raw);
+    }
+
+    private static JsonElement AttachProvenanceJson(JsonElement serialized, EditProvenance provenance)
+    {
+        if (System.Text.Json.Nodes.JsonNode.Parse(serialized.GetRawText()) is not System.Text.Json.Nodes.JsonObject node)
+            return serialized;
+        node["source_kind"] = provenance.SourceKind.ToProtocolString();
+        node["source_note"] = provenance.SourceNote;
+        node["source_timestamp_ms"] = provenance.SourceTimestampMs;
+        return JsonSerializer.SerializeToElement(node);
+    }
+
+    private static EditProvenance ParseProvenanceFromJsonElement(JsonElement root)
+    {
+        var kind = EditSourceKind.User;
+        if (root.TryGetProperty("source_kind", out var sk) && sk.ValueKind == JsonValueKind.String &&
+            EditSourceKindExtensions.TryParse(sk.GetString()) is { } parsedKind)
+        {
+            kind = parsedKind;
+        }
+        var note = root.TryGetProperty("source_note", out var sn) && sn.ValueKind == JsonValueKind.String
+            ? sn.GetString() ?? ""
+            : "";
+        var ts = root.TryGetProperty("source_timestamp_ms", out var st) && st.TryGetInt64(out var tsVal) && tsVal >= 0
+            ? tsVal
+            : 0L;
+        return new EditProvenance(kind, note, ts);
     }
 
     public PhotoEditState ResetToUnmodified(string input)

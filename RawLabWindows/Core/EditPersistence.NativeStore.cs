@@ -639,7 +639,13 @@ public sealed partial class EditStore
         return JsonSerializer.SerializeToElement(new { Identity = winId, Settings = winSettings, Look = look });
     }
 
-    private PhotoEditState SaveStateNative(OriginalIdentity identity, SavedEdit? edit, bool clearMigrationReceipt, PhotoEditState? expectedCurrent)
+    private PhotoEditState SaveStateNative(
+        OriginalIdentity identity,
+        SavedEdit? edit,
+        bool clearMigrationReceipt,
+        PhotoEditState? expectedCurrent,
+        EditProvenance? provenance = null,
+        PreAgentAutoSnapshotOptions? autoSnapshot = null)
     {
         PhotoEditState saved;
         lock (nativeProcessGate!)
@@ -652,8 +658,13 @@ public sealed partial class EditStore
             var recordUnchanged = SavedEdit.Same(current.Edit, edit);
             var hasReceipt = ReadProcessingMigrationNative(storeHandle, identity.Path) != null;
             var shouldClearReceipt = (clearMigrationReceipt || edit == null) && hasReceipt;
-            if (recordUnchanged && !shouldClearReceipt)
+            if (recordUnchanged && !shouldClearReceipt && provenance == null)
                 return current;
+
+            if (edit != null && autoSnapshot != null && provenance is { SourceKind: var sk } && sk.IsAgent())
+            {
+                EnsurePreAgentBaselineSnapshotLocked(storeHandle, identity, current.Edit, edit, autoSnapshot);
+            }
 
             InvokeCustomWriteHook(identity.Path, edit);
             var handle = storeHandle.DangerousGetHandle();
@@ -669,7 +680,7 @@ public sealed partial class EditStore
                     var delSt = Native.sony2fuji_edits_delete(handle, identity.Path, 0, 1);
                     if (delSt != 0) throw new IOException(NativeStoreError(storeHandle));
                 }
-                var recordJson = JsonSerializer.Serialize(edit.Copy());
+                var recordJson = SerializeNativeUpsertPayload(edit.Copy(), provenance);
                 var st = Native.sony2fuji_edits_upsert(handle, identity.Path, recordJson);
                 if (st != 0) throw new IOException(NativeStoreError(storeHandle));
             }
@@ -680,6 +691,34 @@ public sealed partial class EditStore
         }
         NotifyChanged(saved);
         return saved;
+    }
+
+    private EditProvenance ReadNativeProvenance(string photoPath)
+    {
+        lock (nativeProcessGate!)
+        {
+            using var storeHandle = OpenNativeHandle();
+            var json = ReadNativeEntryJson(storeHandle, photoPath);
+            if (string.IsNullOrWhiteSpace(json))
+                return EditProvenance.Default;
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                ? ParseProvenanceFromJsonElement(doc.RootElement)
+                : EditProvenance.Default;
+        }
+    }
+
+    private static string SerializeNativeUpsertPayload(SavedEdit edit, EditProvenance? provenance)
+    {
+        if (provenance == null)
+            return JsonSerializer.Serialize(edit);
+        var normalized = provenance.Normalized();
+        var rootNode = JsonSerializer.SerializeToNode(edit) as System.Text.Json.Nodes.JsonObject
+            ?? throw new InvalidOperationException("Failed to serialize edit payload.");
+        rootNode["source_kind"] = normalized.SourceKind.ToProtocolString();
+        rootNode["source_note"] = normalized.SourceNote;
+        rootNode["source_timestamp_ms"] = normalized.SourceTimestampMs;
+        return rootNode.ToJsonString();
     }
 
     private ProcessingMigrationReceipt? ReadProcessingMigrationNative(SafeStoreHandle storeHandle, string inputPath) =>

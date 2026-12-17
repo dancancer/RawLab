@@ -13,14 +13,14 @@ public partial class MainWindow
 {
     private void OpenClicked(object sender, RoutedEventArgs e)
     {
-        if (documentController.Exporting) return;
+        if (documentController.Exporting || IsAgentTakeoverLocked) return;
         var dialog = new OpenFileDialog { Title = Loc.Text("打开照片"), Filter = Loc.Text("照片|") + LibraryEntry.ImageFilter + Loc.Text("|所有文件|*.*") };
         if (dialog.ShowDialog(this) == true) OpenFile(dialog.FileName);
     }
 
     private async void ImportClicked(object sender, RoutedEventArgs e)
     {
-        if (documentController.Exporting || !ResolveTransformDraft()) return;
+        if (documentController.Exporting || IsAgentTakeoverLocked || !ResolveTransformDraft()) return;
         var baseFilter = Loc.Text("胶片外观|*.cube;*.vlt;*.rlook;*.dcp|CUBE / VLT LUT|*.cube;*.vlt|RawLab RLOOK 外观|*.rlook|DCP 外观|*.dcp");
         var dialog = new OpenFileDialog
         {

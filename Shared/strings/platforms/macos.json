@@ -6939,14 +6939,6 @@
       "ja": "API キー（macOS キーチェーンのみ）",
       "zh-Hans": "API Key（仅保存在 macOS 钥匙串）"
     },
-    "Agent 接管中": {
-      "de": "Agent aktiv",
-      "en": "Agent Active",
-      "es": "Agente activo",
-      "fr": "Agent actif",
-      "ja": "エージェント実行中",
-      "zh-Hans": "Agent 接管中"
-    },
     "Agent 正在调整当前照片": {
       "de": "Der Agent passt das aktuelle Foto an",
       "en": "Agent is adjusting the current photo",
@@ -7107,22 +7099,6 @@
       "ja": "サポートされている RAW ファイルではありません",
       "zh-Hans": "不是支持的 RAW 文件"
     },
-    "云端": {
-      "de": "Cloud",
-      "en": "Cloud",
-      "es": "Nube",
-      "fr": "Cloud",
-      "ja": "クラウド",
-      "zh-Hans": "云端"
-    },
-    "云端预览上传已授权（仅传缩放 JPEG，绝不传原图）": {
-      "de": "Cloud-Vorschau-Upload autorisiert (nur skaliertes JPEG, nie RAW)",
-      "en": "Cloud preview upload authorized (downscaled JPEG only, never RAW)",
-      "es": "Subida de vista previa a la nube autorizada (solo JPEG reducido, nunca RAW)",
-      "fr": "Envoi d'aperçu cloud autorisé (JPEG réduit uniquement, jamais RAW)",
-      "ja": "クラウドプレビュー送信を許可済み（縮小 JPEG のみ、RAW は非送信）",
-      "zh-Hans": "云端预览上传已授权（仅传缩放 JPEG，绝不传原图）"
-    },
     "交互预览… {0} × {1} · HDR": {
       "de": "Interaktive Vorschau… {0} × {1} · HDR",
       "en": "Interactive preview… {0} × {1} · HDR",
@@ -7138,14 +7114,6 @@
       "fr": "Aperçu interactif… {0} × {1} · sRGB",
       "ja": "インタラクティブプレビュー… {0} × {1} · sRGB",
       "zh-Hans": "交互预览… {0} × {1} · sRGB"
-    },
-    "仅允许本地离线回环地址": {
-      "de": "Nur lokaler Offline-Loopback",
-      "en": "Offline Loopback Only",
-      "es": "Solo bucle local sin conexión",
-      "fr": "Boucle locale hors ligne uniquement",
-      "ja": "ローカルオフラインループバックのみ許可",
-      "zh-Hans": "仅允许本地离线回环地址"
     },
     "仅包含此目录中的 RAW，不包含子目录。": {
       "de": "Nur RAWs aus diesem Ordner, ohne Unterordner.",
@@ -7259,22 +7227,6 @@
       "ja": "直線の歪みを補正",
       "zh-Hans": "修正直线弯曲"
     },
-    "停止": {
-      "de": "Stoppen",
-      "en": "Stop",
-      "es": "Detener",
-      "fr": "Arrêter",
-      "ja": "停止",
-      "zh-Hans": "停止"
-    },
-    "停止接管": {
-      "de": "Übernahme stoppen",
-      "en": "Stop Takeover",
-      "es": "Detener control",
-      "fr": "Arrêter le contrôle",
-      "ja": "引き継ぎを停止",
-      "zh-Hans": "停止接管"
-    },
     "像素": {
       "de": "Pixel",
       "en": "Pixels",
@@ -7282,30 +7234,6 @@
       "fr": "Pixels",
       "ja": "ピクセル",
       "zh-Hans": "像素"
-    },
-    "允许云端预览": {
-      "de": "Cloud-Vorschau erlauben",
-      "en": "Allow Cloud Preview",
-      "es": "Permitir vista previa en la nube",
-      "fr": "Autoriser l'aperçu cloud",
-      "ja": "クラウドプレビューを許可",
-      "zh-Hans": "允许云端预览"
-    },
-    "允许外部 Agent 接管当前窗口？": {
-      "de": "Darf ein externer Agent dieses Fenster steuern?",
-      "en": "Allow External Agent to Control This Window?",
-      "es": "¿Permitir que un agente externo controle esta ventana?",
-      "fr": "Autoriser un agent externe à contrôler cette fenêtre ?",
-      "ja": "外部エージェントによるウィンドウ操作を許可しますか？",
-      "zh-Hans": "允许外部 Agent 接管当前窗口？"
-    },
-    "允许接管": {
-      "de": "Erlauben",
-      "en": "Allow",
-      "es": "Permitir",
-      "fr": "Autoriser",
-      "ja": "許可",
-      "zh-Hans": "允许接管"
     },
     "先处理每张照片的未保存调整，再检查最终设置。跳过只影响本次导出。": {
       "de": "Klären Sie die ungespeicherten Anpassungen jedes Fotos und prüfen Sie dann die endgültigen Einstellungen. Überspringen gilt nur für diesen Export.",
@@ -7338,22 +7266,6 @@
       "fr": "À propos de RawLab…",
       "ja": "RawLab について…",
       "zh-Hans": "关于 RawLab…"
-    },
-    "关闭提示": {
-      "de": "Hinweis schließen",
-      "en": "Dismiss",
-      "es": "Cerrar mensaje",
-      "fr": "Fermer l’alerte",
-      "ja": "通知を閉じる",
-      "zh-Hans": "关闭提示"
-    },
-    "关闭暗房助手": {
-      "de": "Dunkelkammer-Assistent schließen",
-      "en": "Close Darkroom Assistant",
-      "es": "Cerrar asistente de cuarto oscuro",
-      "fr": "Fermer l'assistant de chambre noire",
-      "ja": "暗室アシスタントを閉じる",
-      "zh-Hans": "关闭暗房助手"
     },
     "关闭镜头选择": {
       "de": "Objektivauswahl schließen",
@@ -7394,14 +7306,6 @@
       "fr": "Supprimer le calque",
       "ja": "レイヤーを削除",
       "zh-Hans": "删除图层"
-    },
-    "单步撤销调整": {
-      "de": "Agent-Bearbeitung rückgängig",
-      "en": "Undo Agent Edit",
-      "es": "Deshacer ajuste del agente",
-      "fr": "Annuler la retouche de l'agent",
-      "ja": "エージェント調整を取り消す",
-      "zh-Hans": "单步撤销调整"
     },
     "单色银盐": {
       "de": "Monochrom-Silber",
@@ -7563,14 +7467,6 @@
       "ja": "処理結果は空です",
       "zh-Hans": "处理结果为空"
     },
-    "外部 Agent 接管（本地 IPC）": {
-      "de": "Externe Agent-Übernahme (Lokaler IPC)",
-      "en": "External Agent Takeover (Local IPC)",
-      "es": "Control por agente externo (IPC local)",
-      "fr": "Prise de contrôle par agent externe (IPC local)",
-      "ja": "外部エージェント引き継ぎ（ローカル IPC）",
-      "zh-Hans": "外部 Agent 接管（本地 IPC）"
-    },
     "大师配方外观文件不可用。": {
       "de": "Die Look-Datei des Master-Rezepts ist nicht verfügbar.",
       "en": "The master recipe look file is unavailable.",
@@ -7594,14 +7490,6 @@
       "fr": "Enregistrer au Trousseau",
       "ja": "キーチェーンに保存",
       "zh-Hans": "存入钥匙串"
-    },
-    "实时执行步骤": {
-      "de": "Live-Schritte",
-      "en": "Live Steps",
-      "es": "Pasos en directo",
-      "fr": "Étapes en direct",
-      "ja": "実行ステップ",
-      "zh-Hans": "实时执行步骤"
     },
     "导出 16 位 PNG…": {
       "de": "16-Bit-PNG exportieren…",
@@ -7730,14 +7618,6 @@
       "fr": "Profil identifié · Correction désactivée",
       "ja": "プロファイル一致 · 補正はオフ",
       "zh-Hans": "已匹配配置 · 校正尚未开启"
-    },
-    "已单步撤销": {
-      "de": "In einem Schritt rückgängig gemacht",
-      "en": "Reverted in one step",
-      "es": "Deshecho en un paso",
-      "fr": "Annulé en une étape",
-      "ja": "1ステップで元に戻しました",
-      "zh-Hans": "已单步撤销"
     },
     "已安全存入 macOS 钥匙串": {
       "de": "Sicher im macOS-Schlüsselbund gespeichert",
@@ -7883,14 +7763,6 @@
       "ja": "提案パラメータ",
       "zh-Hans": "建议参数"
     },
-    "恢复到接管前": {
-      "de": "Vor Agent-Bearbeitung wiederherstellen",
-      "en": "Restore before agent edit",
-      "es": "Restaurar antes de la edición",
-      "fr": "Restaurer avant retouche agent",
-      "ja": "引き継ぎ前に戻す",
-      "zh-Hans": "恢复到接管前"
-    },
     "所选镜头不可用": {
       "de": "Gewähltes Objektiv nicht verfügbar",
       "en": "Selected Lens Unavailable",
@@ -7939,14 +7811,6 @@
       "ja": "一括編集…",
       "zh-Hans": "批量编辑…"
     },
-    "拒绝": {
-      "de": "Ablehnen",
-      "en": "Deny",
-      "es": "Rechazar",
-      "fr": "Refuser",
-      "ja": "拒否",
-      "zh-Hans": "拒绝"
-    },
     "按各自调整导出": {
       "de": "Mit individuellen Anpassungen exportieren",
       "en": "Export with individual adjustments",
@@ -7979,22 +7843,6 @@
       "ja": "エンドポイント URL",
       "zh-Hans": "接口地址"
     },
-    "接管前基准": {
-      "de": "Vor Agent-Bearbeitung",
-      "en": "Before agent edit",
-      "es": "Antes de la edición del agente",
-      "fr": "Avant retouche agent",
-      "ja": "エージェント調整前",
-      "zh-Hans": "接管前基准"
-    },
-    "接管期间将自动锁定滑块与导出，保留缩放、A/B 对比与示波器检查，并创建接管前基线快照。可随时点击“停止接管”。": {
-      "de": "Regler und Export werden während der Übernahme gesperrt; Zoom, A/B-Vergleich und Scopes bleiben aktiv. Ein Basis-Schnappschuss wird automatisch erstellt.",
-      "en": "Sliders and export will lock during takeover while pan/zoom, A/B compare, and Scopes remain active. A baseline snapshot is created automatically and you can click Stop Takeover anytime.",
-      "es": "Los controles y la exportación se bloquearán manteniendo zoom, comparación A/B y visores. Se creará una instantánea base y podrás detenerlo en cualquier momento.",
-      "fr": "Les curseurs et l'export seront verrouillés pendant la session, tout en conservant zoom, comparaison A/B et scopes. Un instantané initial est créé automatiquement.",
-      "ja": "引き継ぎ中はスライダーと書き出しがロックされ、ズーム・A/B 比較・スコープ確認が維持されます。事前スナップショットが自動作成され、いつでも停止できます。",
-      "zh-Hans": "接管期间将自动锁定滑块与导出，保留缩放、A/B 对比与示波器检查，并创建接管前基线快照。可随时点击“停止接管”。"
-    },
     "控制点：{0}": {
       "de": "Punkte: {0}",
       "en": "Points: {0}",
@@ -8002,30 +7850,6 @@
       "fr": "Points : {0}",
       "ja": "制御点：{0}",
       "zh-Hans": "控制点：{0}"
-    },
-    "推理后端": {
-      "de": "Anbieter",
-      "en": "Provider",
-      "es": "Proveedor",
-      "fr": "Fournisseur",
-      "ja": "プロバイダー",
-      "zh-Hans": "推理后端"
-    },
-    "推理轨迹": {
-      "de": "Arbeitsschritte",
-      "en": "Reasoning Steps",
-      "es": "Pasos de razonamiento",
-      "fr": "Étapes de raisonnement",
-      "ja": "推論ステップ",
-      "zh-Hans": "推理轨迹"
-    },
-    "撤销上传授权": {
-      "de": "Upload-Einwilligung widerrufen",
-      "en": "Revoke Upload Consent",
-      "es": "Revocar consentimiento",
-      "fr": "Révoquer le consentement",
-      "ja": "アップロード許可を取り消す",
-      "zh-Hans": "撤销上传授权"
     },
     "收起分支": {
       "de": "Zweig einklappen",
@@ -8211,38 +8035,6 @@
       "ja": "部分マスクレイヤーはまだありません。「新規マスク」をクリックしてグラデーション、ブラシ、または範囲マスクを追加します。",
       "zh-Hans": "暂无局部蒙版图层。点击「新建蒙版」添加线性渐变、径向渐变、画笔或范围蒙版。"
     },
-    "暗房助手": {
-      "de": "Dunkelkammer-Assistent",
-      "en": "Darkroom Assistant",
-      "es": "Asistente de Cuarto Oscuro",
-      "fr": "Assistant Chambre Noire",
-      "ja": "暗室アシスタント",
-      "zh-Hans": "暗房助手"
-    },
-    "暗房助手仅发送当前预览缩放 JPEG 与直方图遥测数据，绝不会上传您的原始 RAW 文件。可在设置中随时重置授权或切换回本地离线模型。": {
-      "de": "Der Assistent sendet nur eine skalierte JPEG-Vorschau und Telemetrie — niemals die Original-RAW-Datei.",
-      "en": "Darkroom Assistant only sends a downscaled preview JPEG and scope telemetry — never your original RAW file. You can revoke consent or switch to a local offline model anytime in Settings.",
-      "es": "El asistente solo envía una vista previa JPEG reducida y telemetría, nunca el archivo RAW original.",
-      "fr": "L'assistant n'envoie qu'un aperçu JPEG réduit et la télémétrie — jamais votre fichier RAW d'origine.",
-      "ja": "暗室アシスタントは縮小 JPEG プレビューとスコープ情報のみを送信し、元の RAW ファイルは決して送信しません。",
-      "zh-Hans": "暗房助手仅发送当前预览缩放 JPEG 与直方图遥测数据，绝不会上传您的原始 RAW 文件。可在设置中随时重置授权或切换回本地离线模型。"
-    },
-    "暗房助手模型配置": {
-      "de": "Dunkelkammer-Assistent-Modell",
-      "en": "Darkroom Assistant Model",
-      "es": "Modelo del asistente",
-      "fr": "Modèle de l'assistant",
-      "ja": "暗室アシスタントモデル設定",
-      "zh-Hans": "暗房助手模型配置"
-    },
-    "暗房助手预设": {
-      "de": "Assistent-Preset",
-      "en": "Assistant Preset",
-      "es": "Ajuste del asistente",
-      "fr": "Préréglage Assistant",
-      "ja": "アシスタントプリセット",
-      "zh-Hans": "暗房助手预设"
-    },
     "暗角标定": {
       "de": "Vignettierungskalibrierung",
       "en": "Vignetting Calibration",
@@ -8283,14 +8075,6 @@
       "ja": "書き出し対象：{0}枚",
       "zh-Hans": "最终导出：{0} 张"
     },
-    "最近由 Agent 调整": {
-      "de": "Letzte Agent-Bearbeitung",
-      "en": "Recent Agent Edit",
-      "es": "Edición reciente del agente",
-      "fr": "Modification récente de l'agent",
-      "ja": "エージェントによる最近の調整",
-      "zh-Hans": "最近由 Agent 调整"
-    },
     "未发现适用于此 Mac 的新版本": {
       "de": "Für diesen Mac wurde keine neue Version gefunden",
       "en": "No new version found for this Mac",
@@ -8315,22 +8099,6 @@
       "ja": "未選択",
       "zh-Hans": "未选中"
     },
-    "未配置": {
-      "de": "Nicht konfiguriert",
-      "en": "Not Set",
-      "es": "No configurada",
-      "fr": "Non configurée",
-      "ja": "未設定",
-      "zh-Hans": "未配置"
-    },
-    "本地离线 VLM（Ollama / LM Studio）": {
-      "de": "Lokales Offline-VLM (Ollama / LM Studio)",
-      "en": "Local Offline VLM (Ollama / LM Studio)",
-      "es": "VLM local sin conexión (Ollama / LM Studio)",
-      "fr": "VLM local hors ligne (Ollama / LM Studio)",
-      "ja": "ローカルオフライン VLM（Ollama / LM Studio）",
-      "zh-Hans": "本地离线 VLM（Ollama / LM Studio）"
-    },
     "来源已排除。未选中的调整保持每张照片的原值。": {
       "de": "Die Quelle ist ausgeschlossen. Nicht ausgewählte Anpassungen behalten die ursprünglichen Werte jedes Fotos.",
       "en": "The source is excluded. Unselected adjustments keep each photo’s original values.",
@@ -8346,14 +8114,6 @@
       "fr": "Appliquez ou abandonnez d’abord les réglages en cours de la source.",
       "ja": "先に元の写真の未確定の調整を適用するか破棄してください。",
       "zh-Hans": "来源有未完成的调整，请先应用或放弃。"
-    },
-    "来源：{0}": {
-      "de": "Quelle: {0}",
-      "en": "Source: {0}",
-      "es": "Origen: {0}",
-      "fr": "Source : {0}",
-      "ja": "元の写真：{0}",
-      "zh-Hans": "来源：{0}"
     },
     "校正后裁去空白边缘": {
       "de": "Leere Ränder nach der Korrektur beschneiden",
@@ -8394,14 +8154,6 @@
       "fr": "Variation importante d'exposition ou d'ombres détectée. Confirmer :",
       "ja": "露出またはシャドウの大幅な変更が検出されました。適用前に確認してください：",
       "zh-Hans": "检测到较大幅度曝光或阴影调整，请确认后应用："
-    },
-    "模型名称": {
-      "de": "Modellname",
-      "en": "Model Name",
-      "es": "Nombre del modelo",
-      "fr": "Nom du modèle",
-      "ja": "モデル名",
-      "zh-Hans": "模型名称"
     },
     "模拟 ISO": {
       "de": "Simuliertes ISO",
@@ -8587,14 +8339,6 @@
       "ja": "フォルダを追加…",
       "zh-Hans": "添加目录…"
     },
-    "清除": {
-      "de": "Löschen",
-      "en": "Clear",
-      "es": "Borrar",
-      "fr": "Effacer",
-      "ja": "消去",
-      "zh-Hans": "清除"
-    },
     "清除笔画": {
       "de": "Pinselstriche löschen",
       "en": "Clear Strokes",
@@ -8659,14 +8403,6 @@
       "ja": "キャンバス選択中",
       "zh-Hans": "点选画布中"
     },
-    "点选锚点": {
-      "de": "Anker wählen",
-      "en": "Pick Anchors",
-      "es": "Elegir anclas",
-      "fr": "Choisir ancres",
-      "ja": "アンカー選択",
-      "zh-Hans": "点选锚点"
-    },
     "照片或白平衡已变化，请重新准备 AI 降噪。": {
       "de": "Foto oder Weißabgleich haben sich geändert. Bereite die KI-Entrauschung erneut vor.",
       "en": "The photo or white balance changed. Prepare AI denoising again.",
@@ -8723,14 +8459,6 @@
       "ja": "ネガ直出し（プリントなし）",
       "zh-Hans": "直出负片（无印片）"
     },
-    "确认上传缩放预览图到云端 VLM？": {
-      "de": "Skalierte Vorschau an Cloud-VLM senden?",
-      "en": "Upload Downscaled Preview to Cloud VLM?",
-      "es": "¿Subir vista previa reducida al VLM en la nube?",
-      "fr": "Envoyer l'aperçu réduit au VLM cloud ?",
-      "ja": "縮小プレビューをクラウド VLM に送信しますか？",
-      "zh-Hans": "确认上传缩放预览图到云端 VLM？"
-    },
     "确认大幅度调整": {
       "de": "Große Änderung bestätigen",
       "en": "Confirm Large Jump",
@@ -8738,14 +8466,6 @@
       "fr": "Confirmer le saut",
       "ja": "大幅な調整を承認",
       "zh-Hans": "确认大幅度调整"
-    },
-    "离线": {
-      "de": "Offline",
-      "en": "Offline",
-      "es": "Sin conexión",
-      "fr": "Hors ligne",
-      "ja": "オフライン",
-      "zh-Hans": "离线"
     },
     "笔画：{0} / {1}": {
       "de": "Pinselstriche: {0} / {1}",
@@ -8818,14 +8538,6 @@
       "fr": "Masque auto (détection des contours)",
       "ja": "自動マスク（エッジ検出）",
       "zh-Hans": "自动蒙版（边缘感知）"
-    },
-    "色彩锚点": {
-      "de": "Farbanker",
-      "en": "Color Anchors",
-      "es": "Anclas de color",
-      "fr": "Points d'ancrage couleur",
-      "ja": "カラーアンカー",
-      "zh-Hans": "色彩锚点"
     },
     "色相、饱和度和明度": {
       "de": "Farbton, Sättigung und Helligkeit",
@@ -9131,14 +8843,6 @@
       "ja": "ノイズ低減はオフです。設定値は保持されます。",
       "zh-Hans": "降噪已停用，参数会保留。"
     },
-    "零写入实时预览": {
-      "de": "Live-Vorschau (ohne Speichern)",
-      "en": "Zero-Write Live Preview",
-      "es": "Vista previa en vivo sin escritura",
-      "fr": "Aperçu en direct sans écriture",
-      "ja": "ゼロ書き込みライブプレビュー",
-      "zh-Hans": "零写入实时预览"
-    },
     "颜色锚点 {0}": {
       "de": "Farb-Anker {0}",
       "en": "Color Anchor {0}",
@@ -9154,14 +8858,6 @@
       "fr": "Seuil de saturation",
       "ja": "彩度しきい値",
       "zh-Hans": "饱和度阈值"
-    },
-    "首次向云端模型发送预览前将弹窗请求明确授权": {
-      "de": "Explizite Bestätigung vor dem ersten Cloud-Upload erforderlich",
-      "en": "Explicit confirmation required before first cloud preview upload",
-      "es": "Se pedirá confirmación explícita antes de la primera subida a la nube",
-      "fr": "Confirmation explicite requise avant le premier envoi cloud",
-      "ja": "クラウドモデルへの初回プレビュー送信前に明示的な確認を求めます",
-      "zh-Hans": "首次向云端模型发送预览前将弹窗请求明确授权"
     },
     "高光 {0}": {
       "de": "Lichter {0}",

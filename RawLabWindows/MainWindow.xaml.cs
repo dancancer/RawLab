@@ -128,6 +128,7 @@ public partial class MainWindow : Window
         AutomationProperties.SetAutomationId(ValueText, "ParameterValueText");
 
         InitializeHDRPresentation();
+        InitializeAgentSubsystem(appPaths);
         if (Application.Current != null) EditorAppearance.Apply(Application.Current.Resources);
 
         void RefreshLanguage()
@@ -158,6 +159,7 @@ public partial class MainWindow : Window
             RefreshSaveNotice();
             RefreshInspection();
             ScopesPanelHost?.RefreshLocalization();
+            RefreshAgentUiState();
             if (localizedStatus != null)
             {
                 var statusText = localizedStatus();
@@ -172,6 +174,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             Loc.Changed -= RefreshLanguage;
+            ShutdownAgentSubsystem();
             InvalidateMaskOverlayCache();
             DisposeMasterRecipePreviews();
             ClearScopesCache();
