@@ -83,29 +83,39 @@ class ReflectancePriorTable:
 
         w_xyz = 80000.0
         H = w_xyz * (self.A.T @ self.A) + prior_q
-        max_tail_pen = 6.0
+        max_tail_pen = 12.0
         L_lip = float(np.linalg.eigvalsh(H)[-1]) + max_tail_pen
         inv_L = 1.0 / L_lip
 
-        # Build target XYZ for every (u', v') node at Y=0.12
+        # Build target XYZ for every (u', v') node; lower y_val for deep blue/violet (v' < 0.36)
+        # so Z <= 1.0 stays physically realizable inside [0, 1] reflectance without clipping into false far-red peaks.
         coords = np.linspace(UV_MIN, UV_MAX, n, dtype=np.float64)
         uu, vv = np.meshgrid(coords, coords, indexing="xy")  # (n, n): axis 0 is v, axis 1 is u
         u_flat = uu.ravel()
         v_flat = vv.ravel()
-        targets = uv_to_xyz(u_flat, v_flat, y_val=0.12)  # (n*n, 3)
+        y_adapt = np.where(
+            v_flat < 0.36,
+            0.035 + (0.12 - 0.035) * np.clip((v_flat - 0.15) / 0.21, 0.0, 1.0),
+            0.12,
+        )
+        targets = uv_to_xyz(u_flat, v_flat, y_val=1.0) * y_adapt[:, None]  # (n*n, 3)
+        prior_rhs = (prior_target[None, :] / 0.12) * y_adapt[:, None]
 
         cool = np.clip((self.d65_u - u_flat) / 0.045, 0.0, 1.0)
         is_g = np.clip((v_flat - 0.46) / 0.055, 0.0, 1.0)
         is_b = np.clip((0.46 - v_flat) / 0.08, 0.0, 1.0)
-        red_pen = (cool * (1.2 * is_g + 0.9 * is_b))[:, None] * red_mask[None, :]
+        red_pen = (cool * (1.2 * is_g + 10.0 * is_b))[:, None] * red_mask[None, :]
 
-        warm_uv = np.clip((v_flat - (self.d65_v + 0.018)) / 0.06, 0.0, 1.0)
+        # Restrict violet tail suppression strictly to warm yellow/red hues (u' >= d65_u - 0.01)
+        # so green foliage (u' < d65_u, v' = 0.50..0.57) keeps natural blue-violet balance.
+        is_warm_u = np.clip((u_flat - (self.d65_u - 0.01)) / 0.05, 0.0, 1.0)
+        warm_uv = np.clip((v_flat - (self.d65_v + 0.018)) / 0.06, 0.0, 1.0) * is_warm_u
         violet_pen = (4.0 * warm_uv)[:, None] * violet_mask[None, :]
         tail_pen = red_pen + violet_pen
 
         # Vectorized FISTA on all n*n nodes simultaneously
-        B_rhs = w_xyz * (targets @ self.A) + prior_target[None, :]  # (N, 81)
-        r = np.full((n * n, k), 0.12, dtype=np.float64)
+        B_rhs = w_xyz * (targets @ self.A) + prior_rhs  # (N, 81)
+        r = np.full((n * n, k), 0.08, dtype=np.float64)
         z = r.copy()
         t_fista = 1.0
         for _ in range(550):
