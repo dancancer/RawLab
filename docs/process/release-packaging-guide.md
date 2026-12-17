@@ -72,7 +72,7 @@
    - 任一步失败立即停止，并在 stderr 打印失败步骤名与退出码；apple-models 并行失败时会额外汇总每个失败套件及其退出码。
    - SwiftPM 产物缓存在 `<worktree>/.cache/tmp/release-preflight`（可用 `RAWLAB_PREFLIGHT_CACHE` 改位置），与本 worktree 源码绑定；首次约 80 秒，增量约 40 秒；发布结束后随 worktree 一起清理。
 4. **CI 手动门禁错峰派发**：手动 `workflow_dispatch` 的 `checks=full` 按设计冷编原生依赖（`cold=true`，只查询不恢复缓存），并在 macOS full 的作业成功后保存原生依赖缓存：arm64 的 `(arm64, all)` 与 `(arm64, ctest)` 两行共用一个缓存键，先成功的那行保存，另一行因键已存在只给出警告；`(x86_64, intel)` 单独保存（full 的 Intel 部分只构建一次，在同一作业里依次跑 core、agent、render）；自动触发的 `release/*` / `hotfix/*` / `-> main` PR 同样执行四端 `checks=full`，但默认复用精确 content-hash 匹配的原生依赖缓存（`cold=false`，依赖定义变化时自动 cache miss 走冷编）；`checks=build` 也复用同一缓存键。
-   - 先派发 `platform=macos checks=full`，等上述作业结束（`Save successful native dependencies` 完成，或因缓存键已存在而显示 skipped）后再派发 `platform=macos checks=build`；同时派发时 build 的 arm64 与 x86_64 两个作业会与 full 的四个作业一起冷编，并争用 GitHub 托管 macOS 的并发额度，整体反而更慢。
+   - 先派发 `platform=macos checks=full`，等上述作业结束（`Save successful native dependencies` 完成，或因缓存键已存在而显示 skipped）后再派发 `platform=macos checks=build`；同时派发时 build 的 arm64 与 x86_64 两个作业会与 full 的三个 macOS 作业（`(arm64, all)`、`(arm64, ctest)`、`(x86_64, intel)`）一起冷编，并争用 GitHub 托管 macOS 的并发额度，整体反而更慢。
    - 不同 `(platform, checks)` 组合的派发互不取消；同一组合重复派发会取消前一次，等它结束再重派。
 
 ---

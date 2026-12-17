@@ -1014,37 +1014,46 @@ class D3D11ShaderSelectionTests(unittest.TestCase):
                         self.assertEqual((values["windows"], values["checks"], values["mode"]),
                                          ("true", "models", "automatic"))
 
+    # Quoted includes the d3d11_shader target finds outside the checked-in lutools sources: headers of
+    # dependencies fetched at build time (lutools/cmake). An unresolved name must match one of these.
+    BUILD_TIME_DEPENDENCY_HEADERS = {"Adobe DNG SDK": re.compile(r"dng_[A-Za-z0-9_]+\.h")}
+
     def test_every_lutools_header_the_shader_test_compiles_selects_it(self):
         # Resolved independently of the rule, the way the compiler searches for the d3d11_shader target:
         # the including file's directory, then lutools/include and lutools/src (lutools/CMakeLists.txt).
         root = Path(__file__).resolve().parents[2]
         lutools = root / "lutools"
+        third_party = lutools / "third_party"
         search = (lutools / "include", lutools / "src")
         test = lutools / "tests/d3d11_shader_tests.cpp"
-        pending, compiled, unresolved = [test], set(), []
+        pending, compiled, unexplained = [test], set(), []
         while pending:
             source = pending.pop()
             for name in re.findall(r'(?m)^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', source.read_text(encoding="utf-8")):
                 header = next((base / name for base in (source.parent, *search) if (base / name).is_file()), None)
                 if header is None:
-                    unresolved.append(f"{source.relative_to(root)}: {name}")
+                    # Pinned third-party headers (nlohmann, sqlite3, pugixml) come from lutools/third_party.
+                    pinned = any(path.as_posix().endswith(f"/{name}") for path in third_party.rglob(Path(name).name))
+                    fetched = any(pattern.fullmatch(name) for pattern in self.BUILD_TIME_DEPENDENCY_HEADERS.values())
+                    if not (pinned or fetched):
+                        unexplained.append(f"{source.relative_to(root)}: {name}")
                     continue
                 header = header.resolve()
-                # Pinned third-party headers (nlohmann, LibRaw) are not lutools source a change edits.
-                if lutools.resolve() / "third_party" in header.parents or header in compiled:
+                # Third-party code and files outside lutools are not lutools source a change edits.
+                if lutools not in header.parents or third_party in header.parents:
                     continue
-                compiled.add(header)
-                pending.append(header)
-        # Angle-bracket includes are system/SDK headers and are not followed; a quoted lutools name must resolve.
-        self.assertEqual([item for item in unresolved
-                          if item.split(": ", 1)[1].startswith(("core/", "gpu/", "analog/", "platform/", "ai/", "sony2fuji/"))],
-                         [])
-        sources = sorted(path.relative_to(root.resolve()).as_posix() for path in compiled
-                         if lutools.resolve() / "src" in path.parents)
-        self.assertIn("lutools/src/gpu/d3d11_photo.h", sources)
-        self.assertIn("lutools/src/gpu/compute_denoise.h", sources)
-        self.assertEqual([path for path in sources if not selection.is_d3d11_shader_input(path)], [],
-                         "the d3d11_shader test compiles these lutools/src headers, but changing them does not select it")
+                if header not in compiled:
+                    compiled.add(header)
+                    pending.append(header)
+        # Angle-bracket includes are system/SDK headers and are not followed. A quoted include the search
+        # does not find must be shown to be third-party or a build-time dependency, never skipped silently.
+        self.assertEqual(unexplained, [], "quoted includes of the d3d11_shader test that resolve nowhere")
+        headers = sorted(path.relative_to(root).as_posix() for path in compiled)
+        self.assertIn("lutools/src/gpu/d3d11_photo.h", headers)
+        self.assertIn("lutools/src/gpu/compute_denoise.h", headers)
+        self.assertTrue(any(path.startswith("lutools/include/") for path in headers), headers)
+        self.assertEqual([path for path in headers if not selection.is_d3d11_shader_input(path)], [],
+                         "the d3d11_shader test compiles these lutools headers, but changing them does not select it")
 
     def test_unavailable_diff_runs_it_and_other_events_keep_their_own_coverage(self):
         automatic = self.outputs("pull_request", pull(action="synchronize"),
