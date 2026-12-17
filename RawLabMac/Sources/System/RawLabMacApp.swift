@@ -120,6 +120,7 @@ struct RawLabMacApp: App {
                 }
                 .onChange(of: installationActive) { _, active in if !active { retrySystemOpen() } }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    runtime.model?.stopAgentIpcServer()
                     UsageAnalytics.shared.endSession()
                 }
                 .onChange(of: languagePreference) { _, preference in SystemMenuLanguage.apply(preference) }

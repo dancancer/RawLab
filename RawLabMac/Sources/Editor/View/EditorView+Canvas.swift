@@ -26,6 +26,7 @@ extension EditorView {
                         if reduceMotion { Rectangle().fill(.yellow).frame(height: 2) }
                         else { ProgressView().progressViewStyle(.linear).frame(height: 2).clipped() }
                     }
+                    agentCanvasOverlayBanners
                     if let notice = model.lookDegradationNotice {
                         HStack(spacing: 10) {
                             Image(systemName: "exclamationmark.triangle.fill")

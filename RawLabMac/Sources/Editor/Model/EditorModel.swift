@@ -186,6 +186,8 @@ final class EditorModel {
     let documentState = DocumentState()
     let exportState = ExportState()
     let statusStateSlice = StatusState()
+    let agentController = AgentSessionController()
+    @ObservationIgnored var agentIpcServer: AgentIpcServer?
     @ObservationIgnored let viewportTileEngine = MacViewportTileEngine()
     @ObservationIgnored var activeDetailRequest: PhotoDetailRequest?
     @ObservationIgnored var openingPreviewTask: Task<Void, Never>?
@@ -525,7 +527,7 @@ final class EditorModel {
         return cropAspectPreset.ratio(for: geometryCanvasSize, swapped: cropAspectSwapped)
     }
     var geometryPreviewSettings: Adjustments {
-        guard let draft = geometryDraft else { return settings }
+        guard let draft = geometryDraft else { return activeAgentPreviewSettings ?? settings }
         var preview = settings
         preview.setGeometrySettings(draft.previewGeometry)
         preview.lensCorrection = draft.lens == LensCorrectionSettings() ? nil : draft.lens
@@ -749,12 +751,14 @@ final class EditorModel {
             documentState.inputProfileError = nil
             documentState.inputProfileMissing = false
             documentState.inputProfileCatalogRevision = nil
+            agentController.resetForPhotoSwitch()
         }
     }
     var file: URL? {
         get { documentState.file }
         set {
             documentState.file = newValue
+            syncAgentIpcActivePhoto()
             if newValue == nil {
                 clearOpeningPreview()
                 clearReferenceView(evictCache: true)
@@ -1180,7 +1184,7 @@ final class EditorModel {
     }
     private var canChangePhotoSettings: Bool {
         file != nil && !busy && !importing && !exporting && !aiState.isRunning && !lookLibraryBusy &&
-            !missingFilm && !missingMasterRecipe && geometryDraft == nil
+            !missingFilm && !missingMasterRecipe && geometryDraft == nil && !isAgentTakeoverLocked
     }
     var canApplySettings: Bool { canChangePhotoSettings && result != nil && !previewOutdated }
     var canApplyHDRCameraDevelopment: Bool {
@@ -1269,6 +1273,8 @@ final class EditorModel {
         memoryPressureSource = nil
         externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel()
         referenceRenderGeneration = UUID()
+        agentIpcServer?.stop()
+        agentIpcServer = nil
         viewportTileEngine.reset(forNewSource: true)
     }
 }

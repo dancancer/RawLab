@@ -1,0 +1,441 @@
+import AppKit
+import Foundation
+import Observation
+import RawLabKit
+
+public struct PendingTakeoverConfirmation: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let sessionID: String
+    public let sourceKind: AgentSessionSourceKind
+    public let sourceNote: String
+    public let windowID: String
+    public let createdAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        sessionID: String,
+        sourceKind: AgentSessionSourceKind,
+        sourceNote: String,
+        windowID: String,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.sessionID = sessionID
+        self.sourceKind = sourceKind
+        self.sourceNote = sourceNote
+        self.windowID = windowID
+        self.createdAt = createdAt
+    }
+}
+
+public struct PendingCloudUploadConsent: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let providerKind: AgentVlmProviderKind
+    public let endpointHost: String
+
+    public init(id: UUID = UUID(), providerKind: AgentVlmProviderKind, endpointHost: String) {
+        self.id = id
+        self.providerKind = providerKind
+        self.endpointHost = endpointHost
+    }
+}
+
+public struct RecentAgentEditBannerState: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let baselineSnapshot: EditSnapshotEntry
+    public let photoPath: String
+    public let sourceKind: AgentSessionSourceKind
+    public let summary: String
+    public let completedAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        baselineSnapshot: EditSnapshotEntry,
+        photoPath: String,
+        sourceKind: AgentSessionSourceKind,
+        summary: String,
+        completedAt: Date = Date()
+    ) {
+        self.id = id
+        self.baselineSnapshot = baselineSnapshot
+        self.photoPath = photoPath
+        self.sourceKind = sourceKind
+        self.summary = summary
+        self.completedAt = completedAt
+    }
+}
+
+@Observable
+public final class AgentSessionController {
+    public let settingsStore: DarkroomAgentSettingsStore
+    public let windowID: String
+
+    public var assistantSidebarOpen: Bool = false
+    public var isTakeoverActive: Bool = false
+    public var isTakeoverLocked: Bool = false
+    public var activeSessionID: String? = nil
+    public var activeSourceKind: AgentSessionSourceKind? = nil
+    public var activeSessionLabel: String = ""
+    public var steps: [AgentStepRecord] = []
+
+    public var pendingTakeoverConfirmation: PendingTakeoverConfirmation? = nil
+    public var pendingCloudUploadConsent: PendingCloudUploadConsent? = nil
+    public var recentAgentEditBanner: RecentAgentEditBannerState? = nil
+
+    public var statusMessage: String? = nil
+    public var errorMessage: String? = nil
+
+    // Non-persisted zero-write live preview recipe for #784 Darkroom Assistant
+    public var assistantPreviewSettings: Adjustments? = nil
+    public var assistantPreviewFilmID: String? = nil
+    public var isAssistantPreviewActive: Bool = false
+
+    private var approvedSessionIDs: Set<String> = []
+    private var revokedSessionIDs: Set<String> = []
+    private var sessionBaselineSnapshots: [String: EditSnapshotEntry] = [:]
+    private var takeoverConfirmationContinuation: CheckedContinuation<Bool, Never>?
+    private var takeoverTimeoutTask: Task<Void, Never>?
+    private var cloudConsentContinuation: CheckedContinuation<Bool, Never>?
+    private var activeTasks: [String: Task<Void, Never>] = [:]
+    private var activeCancellationFlags: [String: LockedCancellationFlag] = [:]
+
+    /// Test hook only: when non-nil, resolves first-takeover confirmation automatically without blocking UI.
+    public var autoTakeoverDecisionForTesting: Bool? = nil
+    /// Test hook only: timeout seconds for confirmation modal (default 60s).
+    public var confirmationTimeoutSeconds: TimeInterval = 60.0
+
+    public init(
+        settingsStore: DarkroomAgentSettingsStore = DarkroomAgentSettingsStore(),
+        windowID: String = "win-01"
+    ) {
+        self.settingsStore = settingsStore
+        self.windowID = windowID
+    }
+
+    public func isSessionRevoked(_ sessionID: String) -> Bool {
+        revokedSessionIDs.contains(sessionID)
+    }
+
+    public func cancellationFlag(for sessionID: String) -> LockedCancellationFlag {
+        if let existing = activeCancellationFlags[sessionID] {
+            return existing
+        }
+        let flag = LockedCancellationFlag()
+        activeCancellationFlags[sessionID] = flag
+        return flag
+    }
+
+    public func registerTask(_ task: Task<Void, Never>, for sessionID: String) {
+        activeTasks[sessionID] = task
+    }
+
+    public func clearTask(for sessionID: String) {
+        activeTasks.removeValue(forKey: sessionID)
+    }
+
+    public func ensureExternalTakeoverEnabled() throws {
+        guard settingsStore.ipcTakeoverEnabled else {
+            throw AgentRpcError(
+                code: .permissionDenied,
+                message: "External agent takeover is disabled in Settings",
+                data: ["window_id": .string(windowID), "setting": .string("ipc_takeover_disabled")]
+            )
+        }
+    }
+
+    public func ensureSessionNotBusyForExternal(_ sessionID: String) throws {
+        if let active = activeSessionID, isTakeoverActive, active != sessionID {
+            throw AgentRpcError(
+                code: .busy,
+                message: "Another agent session is currently active on this window",
+                data: ["window_id": .string(windowID), "active_session_id": .string(active)]
+            )
+        }
+    }
+
+    public func requestTakeoverApprovalIfNeeded(
+        sessionID: String,
+        sourceKind: AgentSessionSourceKind,
+        sourceNote: String
+    ) async throws {
+        try ensureExternalTakeoverEnabled()
+        if revokedSessionIDs.contains(sessionID) {
+            throw AgentRpcError(
+                code: .userRevoked,
+                message: "Agent takeover was denied or stopped by the user",
+                data: ["window_id": .string(windowID), "session_id": .string(sessionID)]
+            )
+        }
+        try ensureSessionNotBusyForExternal(sessionID)
+        if approvedSessionIDs.contains(sessionID) {
+            beginOrContinueTakeover(sessionID: sessionID, sourceKind: sourceKind, label: sourceNote)
+            return
+        }
+
+        if let testDecision = autoTakeoverDecisionForTesting {
+            if testDecision {
+                approvedSessionIDs.insert(sessionID)
+                beginOrContinueTakeover(sessionID: sessionID, sourceKind: sourceKind, label: sourceNote)
+                return
+            } else {
+                revokedSessionIDs.insert(sessionID)
+                throw AgentRpcError(
+                    code: .userRevoked,
+                    message: "Agent takeover was denied or stopped by the user",
+                    data: ["window_id": .string(windowID), "session_id": .string(sessionID)]
+                )
+            }
+        }
+
+        // Wait sequentially if another prompt is already showing
+        if pendingTakeoverConfirmation != nil {
+            throw AgentRpcError(
+                code: .busy,
+                message: "A takeover confirmation dialog is already awaiting user response",
+                data: ["window_id": .string(windowID)]
+            )
+        }
+
+        let prompt = PendingTakeoverConfirmation(
+            sessionID: sessionID,
+            sourceKind: sourceKind,
+            sourceNote: sourceNote,
+            windowID: windowID
+        )
+        pendingTakeoverConfirmation = prompt
+
+        let allowed = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            self.takeoverConfirmationContinuation = continuation
+            let timeoutNs = UInt64(max(0.2, self.confirmationTimeoutSeconds) * 1_000_000_000)
+            self.takeoverTimeoutTask?.cancel()
+            self.takeoverTimeoutTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: timeoutNs)
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
+                    self?.resolveTakeoverConfirmation(allowed: false)
+                }
+            }
+        }
+
+        if allowed && !revokedSessionIDs.contains(sessionID) {
+            approvedSessionIDs.insert(sessionID)
+            beginOrContinueTakeover(sessionID: sessionID, sourceKind: sourceKind, label: sourceNote)
+        } else {
+            revokedSessionIDs.insert(sessionID)
+            throw AgentRpcError(
+                code: .userRevoked,
+                message: "Agent takeover was denied or stopped by the user",
+                data: ["window_id": .string(windowID), "session_id": .string(sessionID)]
+            )
+        }
+    }
+
+    public func resolveTakeoverConfirmation(allowed: Bool) {
+        takeoverTimeoutTask?.cancel()
+        takeoverTimeoutTask = nil
+        pendingTakeoverConfirmation = nil
+        if let continuation = takeoverConfirmationContinuation {
+            takeoverConfirmationContinuation = nil
+            continuation.resume(returning: allowed)
+        }
+    }
+
+    public func requestCloudUploadConsentIfNeeded() async -> Bool {
+        let config = settingsStore.vlmConfig
+        guard config.providerKind.isCloud, !config.cloudUploadConsentGranted else {
+            return true
+        }
+        if pendingCloudUploadConsent != nil {
+            return false
+        }
+        let host = URL(string: config.endpointURL)?.host ?? config.endpointURL
+        pendingCloudUploadConsent = PendingCloudUploadConsent(
+            providerKind: config.providerKind,
+            endpointHost: host
+        )
+        return await withCheckedContinuation { continuation in
+            self.cloudConsentContinuation = continuation
+        }
+    }
+
+    public func resolveCloudUploadConsent(allowed: Bool) {
+        pendingCloudUploadConsent = nil
+        if allowed {
+            settingsStore.cloudUploadConsentGranted = true
+        }
+        if let continuation = cloudConsentContinuation {
+            cloudConsentContinuation = nil
+            continuation.resume(returning: allowed)
+        }
+    }
+
+    public func beginOrContinueTakeover(
+        sessionID: String,
+        sourceKind: AgentSessionSourceKind,
+        label: String
+    ) {
+        let isNew = activeSessionID != sessionID
+        activeSessionID = sessionID
+        activeSourceKind = sourceKind
+        if !label.isEmpty {
+            activeSessionLabel = label
+        } else if activeSessionLabel.isEmpty {
+            activeSessionLabel = sourceKind.rawValue
+        }
+        isTakeoverActive = true
+        isTakeoverLocked = true
+        errorMessage = nil
+        if isNew {
+            steps = []
+        }
+    }
+
+    public func appendOrUpdateStep(_ step: AgentStepRecord) {
+        if let idx = steps.firstIndex(where: { $0.stepIndex == step.stepIndex }) {
+            steps[idx] = step
+        } else {
+            steps.append(step)
+        }
+    }
+
+    public func recordBaselineSnapshot(_ snapshot: EditSnapshotEntry, forSession sessionID: String) {
+        if sessionBaselineSnapshots[sessionID] == nil {
+            sessionBaselineSnapshots[sessionID] = snapshot
+        }
+    }
+
+    public func baselineSnapshot(forSession sessionID: String) -> EditSnapshotEntry? {
+        sessionBaselineSnapshots[sessionID]
+    }
+
+    public func stopActiveTakeover() {
+        if pendingTakeoverConfirmation != nil {
+            resolveTakeoverConfirmation(allowed: false)
+        }
+        if pendingCloudUploadConsent != nil {
+            resolveCloudUploadConsent(allowed: false)
+        }
+        if let sid = activeSessionID {
+            revokedSessionIDs.insert(sid)
+            approvedSessionIDs.remove(sid)
+            activeCancellationFlags[sid]?.cancel()
+            activeTasks[sid]?.cancel()
+            activeTasks.removeValue(forKey: sid)
+        }
+        for (_, flag) in activeCancellationFlags { flag.cancel() }
+        for (_, task) in activeTasks { task.cancel() }
+        activeTasks.removeAll()
+
+        for i in steps.indices where steps[i].status == .running {
+            steps[i].status = .cancelled
+        }
+
+        let endedSessionID = activeSessionID
+        let endedSource = activeSourceKind ?? .agentAssistant
+        let endedLabel = activeSessionLabel
+        clearPreviewOverride()
+
+        isTakeoverActive = false
+        isTakeoverLocked = false
+        activeSessionID = nil
+        activeSourceKind = nil
+
+        if let endedSessionID, let snapshot = sessionBaselineSnapshots[endedSessionID] {
+            recentAgentEditBanner = RecentAgentEditBannerState(
+                baselineSnapshot: snapshot,
+                photoPath: snapshot.photoKey,
+                sourceKind: endedSource,
+                summary: endedLabel
+            )
+        }
+    }
+
+    public func releaseTakeover(sessionID: String, revoke: Bool = false) {
+        if revoke {
+            revokedSessionIDs.insert(sessionID)
+            approvedSessionIDs.remove(sessionID)
+            activeCancellationFlags[sessionID]?.cancel()
+            activeTasks[sessionID]?.cancel()
+        }
+        guard activeSessionID == sessionID || activeSessionID == nil else { return }
+
+        for i in steps.indices where steps[i].status == .running {
+            steps[i].status = revoke ? .cancelled : .completed
+        }
+
+        let endedSource = activeSourceKind ?? .agentAssistant
+        let endedLabel = activeSessionLabel
+        isTakeoverActive = false
+        isTakeoverLocked = false
+        activeSessionID = nil
+        activeSourceKind = nil
+
+        if let snapshot = sessionBaselineSnapshots[sessionID] {
+            recentAgentEditBanner = RecentAgentEditBannerState(
+                baselineSnapshot: snapshot,
+                photoPath: snapshot.photoKey,
+                sourceKind: endedSource,
+                summary: endedLabel
+            )
+        }
+    }
+
+    public func showRecentEditBanner(
+        baselineSnapshot: EditSnapshotEntry,
+        photoPath: String,
+        sourceKind: AgentSessionSourceKind,
+        summary: String
+    ) {
+        recentAgentEditBanner = RecentAgentEditBannerState(
+            baselineSnapshot: baselineSnapshot,
+            photoPath: photoPath,
+            sourceKind: sourceKind,
+            summary: summary
+        )
+    }
+
+    public func dismissRecentEditBanner() {
+        recentAgentEditBanner = nil
+    }
+
+    public func setPreviewOverride(settings: Adjustments, filmID: String) {
+        assistantPreviewSettings = settings
+        assistantPreviewFilmID = filmID
+        isAssistantPreviewActive = true
+    }
+
+    public func clearPreviewOverride() {
+        assistantPreviewSettings = nil
+        assistantPreviewFilmID = nil
+        isAssistantPreviewActive = false
+    }
+
+    public func resetForPhotoSwitch() {
+        clearPreviewOverride()
+        if !isTakeoverActive {
+            steps = []
+            errorMessage = nil
+            statusMessage = nil
+        }
+    }
+}
+
+public final class LockedCancellationFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    public init() {}
+
+    public func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    public var isCancelled: Bool {
+        lock.lock()
+        let v = cancelled
+        lock.unlock()
+        return v
+    }
+}

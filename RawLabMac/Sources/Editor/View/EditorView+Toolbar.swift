@@ -229,6 +229,14 @@ extension EditorView {
                 .accessibilityLabel(L10n.text("调整栏")).accessibilityValue(showInspector ? L10n.text("已展开") : L10n.text("已收起"))
                 .accessibilityIdentifier("workspace.inspector.toggle")
                 .disabled(model.file == nil || workspaceLayout.mode != .editing)
+            Button {
+                model.agentController.assistantSidebarOpen.toggle()
+            } label: {
+                Image(systemName: "sparkles").activeTint(model.agentController.assistantSidebarOpen)
+            }
+                .help(L10n.text("暗房助手")).accessibilityLabel(L10n.text("暗房助手"))
+                .accessibilityIdentifier("toolbar.agent.assistant")
+                .disabled(model.file == nil || model.geometryDraft != nil || !showsPhotoWorkspace)
             Menu {
                 // 与批量导出的格式选择同名：JPEG、16 位 PNG、DNG · 渲染型
                 ForEach(ExportFormat.available(isHDR:model.settings.isHDREditing)) { format in
@@ -243,7 +251,7 @@ extension EditorView {
                     Button(L10n.text("查看批量任务…")) { openWindow(id: "batch-export") }
                 }
             } label: { Label(L10n.text("导出"), systemImage: "square.and.arrow.up") }
-            .disabled((model.file == nil && model.batch == nil) || !showsPhotoWorkspace)
+            .disabled((model.file == nil && model.batch == nil) || !showsPhotoWorkspace || model.isAgentTakeoverLocked)
             .help(model.geometryDraft != nil ? L10n.text("草稿未应用，无法导出或复制设置。") : L10n.text("导出"))
         }
     }
@@ -291,6 +299,7 @@ extension EditorView {
     }
 
     func openWorkspacePhoto(_ url: URL) {
+        guard !model.isAgentTakeoverLocked else { return }
         model.open(url)
         if model.file?.standardizedFileURL == url.standardizedFileURL, !model.geometryDraftDeparturePending {
             workspaceLayout.photoOpened()
