@@ -287,6 +287,11 @@
       "kind": "local_targeted",
       "note": "Local targeted Apple test harness."
     },
+    "RawLabMac/tests/mac-agent.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted Mac agent IPC, Darkroom Assistant offline replay, Keychain/redaction, and Python UDS round-trip harness."
+    },
     "RawLabMac/tests/mac-canvas-input.sh": {
       "platform": "macos",
       "kind": "local_targeted",

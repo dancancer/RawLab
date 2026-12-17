@@ -57,6 +57,8 @@ struct MacUISmokeRunner {
                 try await runBatchFlowSmoke(photos: [jpg, png], root: stateRoot.appendingPathComponent("batch-flow"))
             case "scopes-review":
                 try await runScopesReviewScreenshots(root: stateRoot.appendingPathComponent("scopes-review"), output: output)
+            case "w2-2-review":
+                try await runW22ReviewScreenshots(root: stateRoot.appendingPathComponent("w2-2-review"), output: output)
             default:
                 throw RenderError.failed("Unknown scenario: \(item)")
             }
@@ -249,6 +251,211 @@ struct MacUISmokeRunner {
             let shot4 = try MacUITestRobot.png(host)
             try shot4.write(to: output.appendingPathComponent("04-scopes-compact-950x620-zh.png"))
             print("SAVED: 04-scopes-compact-950x620-zh.png (\(shot4.count) bytes)")
+        }
+    }
+
+    @MainActor
+    private static func runW22ReviewScreenshots(root: URL, output: URL) async throws {
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let photo = try makeRichSceneFixture(in: root.appendingPathComponent("scene", isDirectory: true))
+
+        for lang in ["en", "zh-Hans"] {
+            let suffix = lang == "en" ? "en" : "zh"
+            UserDefaults.standard.setVolatileDomain([L10n.preferenceKey: lang, "photoFolders": [String]()], forName: UserDefaults.argumentDomain)
+            let locale = Locale(identifier: lang)
+            let langRoot = root.appendingPathComponent(suffix, isDirectory: true)
+            let suiteName = "rawlab.w22.review.\(suffix).\(UUID().uuidString)"
+            let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+            defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+            let model = MacUITestRobot.isolatedModel(root: langRoot)
+            model.setGPUModePreference(.cpuOnly, persist: false)
+            model.configureScopesPreferencesDefaults(isolatedDefaults)
+
+            // 1. Settings Panel: Smart Assistant Tab (Agent Takeover ON + BYOK Keychain masked)
+            do {
+                let runtime = MacUpdateRuntime()
+                let viewCommands = MacViewCommandState()
+                model.agentController.settingsStore.ipcTakeoverEnabled = true
+                model.agentController.settingsStore.switchProvider(.openAICompatible)
+                model.agentController.settingsStore.offlineOnly = false
+                let settingsView = MacSettingsView(
+                    runtime: runtime,
+                    viewCommands: viewCommands,
+                    selectedTab: .constant(.smartAssistant),
+                    initialModelForPreview: model
+                )
+                .environment(\.locale, locale)
+                .preferredColorScheme(.dark)
+                let (sWin, sHost) = MacUITestRobot.window(settingsView, width: 640, height: 520, title: "Settings (\(suffix))")
+                defer { sWin.contentView = nil; sWin.close() }
+                try await Task.sleep(for: .milliseconds(80))
+                let data = try MacUITestRobot.png(sHost)
+                try data.write(to: output.appendingPathComponent("01-settings-agent-\(suffix).png"))
+                print("SAVED: 01-settings-agent-\(suffix).png (\(data.count) bytes)")
+                model.agentController.settingsStore.switchProvider(.localVLM)
+            }
+
+            // 2. First-Takeover Confirmation Modal
+            do {
+                let modal = AgentTakeoverConfirmationSheet(
+                    prompt: PendingTakeoverConfirmation(
+                        sessionID: "takeover-win-01-a1",
+                        sourceKind: .agentMCP,
+                        sourceNote: lang == "en"
+                            ? "Recover clipped sky highlights and lift backlit portrait shadows (+0.65 EV)"
+                            : "压回过曝天空高光并提亮逆光人像暗部（+0.65 EV）",
+                        windowID: "win-01"
+                    ),
+                    onDecision: { _ in }
+                )
+                .environment(\.locale, locale)
+                .preferredColorScheme(.dark)
+                let (mWin, mHost) = MacUITestRobot.window(modal, width: 420, height: 240, title: "Takeover Modal (\(suffix))")
+                mWin.appearance = NSAppearance(named: .darkAqua)
+                defer { mWin.contentView = nil; mWin.close() }
+                try await Task.sleep(for: .milliseconds(80))
+                let data = try MacUITestRobot.png(mHost)
+                try data.write(to: output.appendingPathComponent("02-takeover-modal-\(suffix).png"))
+                print("SAVED: 02-takeover-modal-\(suffix).png (\(data.count) bytes)")
+            }
+
+            // Open rich scene & pin 3 color probes for Views 3, 4, 5
+            model.open(photo)
+            try await MacUITestRobot.settle(model)
+            model.setScopesPanelExpanded(true)
+            model.inspection.monitorEnabled = true
+            _ = model.pinInspectionAnchor(atOutputPoint: CGPoint(x: 0.48, y: 0.62))
+            _ = model.pinInspectionAnchor(atOutputPoint: CGPoint(x: 0.72, y: 0.18))
+            _ = model.pinInspectionAnchor(atOutputPoint: CGPoint(x: 0.66, y: 0.66))
+            for _ in 0..<40 {
+                if model.scopesSnapshot?.anchors.count == 3 { break }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+
+            let seededScopes = (try? model.computeCurrentAgentScopes()) ?? AgentScopesMetrics(
+                highlightClipPct: 0.4, shadowClipPct: 0.2, oversatPct: 0.8,
+                lumaMean: 0.48, dynamicSpread: 0.62, meanSatPct: 32.0, p95SatPct: 58.0,
+                castHint: "balanced",
+                skinAnchor: AgentSkinAnchorTelemetry(detected: true, luma: 0.56, hueDeg: 23.0, inTargetWindow: true),
+                histogramBins: []
+            )
+            let seededProposal = DarkroomAssistantProposal(
+                prompt: lang == "en" ? "Recover highlights & preserve natural skin" : "压回高光并保留自然肤色",
+                proposedChanges: [
+                    "light.exposure": .number(0.55),
+                    "light.highlights": .number(-28.0),
+                    "light.shadows": .number(22.0),
+                    "color.vibrance": .number(10.0),
+                ],
+                targetSettings: model.settings,
+                targetFilmID: model.selectedFilmID,
+                steps: [
+                    DarkroomStepTrace(
+                        stepIndex: 1,
+                        phase: "reasoning",
+                        summary: lang == "en" ? "Analyze sky highlights & skin anchor" : "分析天空高光与肤色锚点",
+                        reasoning: lang == "en" ? "Sky highlight near clip; skin anchor #1 at 56% luma" : "天空接近裁切，1 号肤色锚点明度 56%",
+                        proposedChanges: ["light.highlights": .number(-28.0)],
+                        scopesAfter: seededScopes
+                    ),
+                    DarkroomStepTrace(
+                        stepIndex: 2,
+                        phase: "convergence",
+                        summary: lang == "en" ? "Converged within highlight/gamut guardrails" : "已收敛至高光与色域安全阈值内",
+                        reasoning: "highlight_clip_pct=0.4%, oversat_pct=0.8%",
+                        proposedChanges: ["light.exposure": .number(0.55), "light.shadows": .number(22.0)],
+                        scopesAfter: seededScopes
+                    ),
+                ],
+                finalScopes: seededScopes,
+                convergenceTriggered: true,
+                jumpCheck: .none,
+                requiresJumpConfirmation: false,
+                jumpConfirmed: true,
+                previewJPEGBase64: nil
+            )
+
+            let (win, host) = MacUITestRobot.window(
+                EditorView(model: model, seededAssistantProposal: seededProposal)
+                    .environment(\.locale, locale)
+                    .preferredColorScheme(.dark),
+                width: 1440,
+                height: 900,
+                title: "W2-2 Review (\(suffix))"
+            )
+            defer { win.contentView = nil; win.close() }
+            try await Task.sleep(for: .milliseconds(120))
+
+            // 3. Active window_takeover state (locked sliders, retained pan/zoom/Scopes, live step bar + Stop)
+            model.agentController.assistantSidebarOpen = false
+            model.agentController.beginOrContinueTakeover(
+                sessionID: "takeover-win-01-a1",
+                sourceKind: .agentMCP,
+                label: lang == "en" ? "Balancing exposure & skin tone" : "平衡曝光与自然肤色"
+            )
+            model.agentController.appendOrUpdateStep(AgentStepRecord(
+                stepIndex: 1,
+                title: lang == "en" ? "Inspect Scopes & skin anchor" : "分析示波器与肤色锚点",
+                detail: "luma_mean=0.48, clip=0.4%",
+                status: .completed
+            ))
+            model.agentController.appendOrUpdateStep(AgentStepRecord(
+                stepIndex: 2,
+                title: lang == "en" ? "Apply exposure & highlight recovery" : "应用曝光与高光压回",
+                detail: "light.exposure=+0.55, light.highlights=-28",
+                status: .running
+            ))
+            try await Task.sleep(for: .milliseconds(120))
+            let shot3 = try MacUITestRobot.png(host)
+            try shot3.write(to: output.appendingPathComponent("03-active-takeover-scopes-\(suffix).png"))
+            print("SAVED: 03-active-takeover-scopes-\(suffix).png (\(shot3.count) bytes)")
+
+            // 4. Recent Agent Edit Banner ("Restore before agent edit")
+            model.agentController.stopActiveTakeover()
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            let dummySnap = EditSnapshotEntry(
+                snapshotID: "snap-baseline-01",
+                photoKey: model.canonicalSnapshotPhotoKey(photo),
+                rendition: .sdr,
+                name: lang == "en" ? "Before agent edit" : "接管前基准",
+                schemaVersion: 23,
+                payloadJSON: Data("{}".utf8),
+                createdAtMs: nowMs,
+                updatedAtMs: nowMs
+            )
+            model.agentController.showRecentEditBanner(
+                baselineSnapshot: dummySnap,
+                photoPath: model.canonicalSnapshotPhotoKey(photo),
+                sourceKind: .agentMCP,
+                summary: lang == "en" ? "MCP: Sky highlight recovery & portrait lift" : "MCP：压回天空高光并提亮暗部"
+            )
+            try await Task.sleep(for: .milliseconds(120))
+            let shot4 = try MacUITestRobot.png(host)
+            try shot4.write(to: output.appendingPathComponent("04-recent-banner-\(suffix).png"))
+            print("SAVED: 04-recent-banner-\(suffix).png (\(shot4.count) bytes)")
+
+            // 5. #784 Darkroom Assistant Sidebar (with 3-4 anchor chips, zero-write preview, Apply, Save Preset, Undo)
+            model.agentController.dismissRecentEditBanner()
+            model.agentController.assistantSidebarOpen = true
+            model.agentController.steps = [
+                AgentStepRecord(
+                    stepIndex: 1,
+                    title: lang == "en" ? "Analyze Scopes & 3 anchors" : "分析示波器与 3 个色彩锚点",
+                    detail: "highlight_clip_pct=0.4%",
+                    status: .completed
+                ),
+                AgentStepRecord(
+                    stepIndex: 2,
+                    title: lang == "en" ? "Auto-convergence pass" : "自动收敛校色",
+                    detail: "skin_anchor in_target_window=true",
+                    status: .completed
+                ),
+            ]
+            try await Task.sleep(for: .milliseconds(150))
+            let shot5 = try MacUITestRobot.png(host)
+            try shot5.write(to: output.appendingPathComponent("05-darkroom-assistant-\(suffix).png"))
+            print("SAVED: 05-darkroom-assistant-\(suffix).png (\(shot5.count) bytes)")
         }
     }
 

@@ -69,7 +69,7 @@ rawlab_mac_native_link_flags() {
     _rawlab_mac_validate_ident "$out_var"
     local _flags=(${CORE_LINK[@]+"${CORE_LINK[@]}"}
         $(pkg-config --libs libraw_r rawlab-dng-sdk opencv4 wavelib lensfun libtiff-4)
-        -lc++ -lz -framework SwiftUI -framework AppKit -framework ImageIO -framework Metal)
+        -lc++ -lz -framework SwiftUI -framework AppKit -framework ImageIO -framework Metal -framework Security)
     eval "$out_var=(\"\${_flags[@]}\")"
 }
 
@@ -143,6 +143,13 @@ rawlab_mac_editor_model_sources() {
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+AdjustmentPresets.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+Snapshots.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+ReferenceView.swift"
+        "$ROOT/RawLabMac/Sources/Agent/AgentProtocolModels.swift"
+        "$ROOT/RawLabMac/Sources/Agent/AgentKeychainStore.swift"
+        "$ROOT/RawLabMac/Sources/Agent/AgentVlmClient.swift"
+        "$ROOT/RawLabMac/Sources/Agent/DarkroomAgentOrchestrator.swift"
+        "$ROOT/RawLabMac/Sources/Agent/AgentSessionController.swift"
+        "$ROOT/RawLabMac/Sources/Agent/AgentIpcServer.swift"
+        "$ROOT/RawLabMac/Sources/Agent/EditorModel+Agent.swift"
         "$ROOT/RawLabMac/Sources/Library/FileLibrary.swift"
         "$ROOT/RawLabMac/Sources/Library/FileBrowser.swift"
         "$ROOT/RawLabMac/Sources/Looks/LUTCompatibilityDialog.swift"
