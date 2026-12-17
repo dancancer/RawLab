@@ -268,6 +268,15 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
                 LABELS ai ci_macos_arm64 ci_macos_x86_64 ci_windows
             )
         endif()
+        # #933 大图门禁的 AI 部分：缺超过 128 MP 的 RAW 或模型包时以 77 跳过；没有 Core ML/DirectML 硬件则失败。
+        if(TARGET large_photo_gate_tests)
+            rawlab_add_test(
+                NAME large_photo_ai
+                COMMAND large_photo_gate_tests ai "${SONY2FUJI_TEST_LARGE_RAW}" "${SONY2FUJI_TEST_RAW}" "${RAWLAB_DUALDN_TEST_PACKAGE}"
+                SKIP_RETURN_CODE 77
+                LABELS ai raw external_raw hw_gpu slow large_photo
+            )
+        endif()
     endif()
     if(WIN32)
         set(RAWLAB_AI_RUNTIME_DLLS "${ONNXRUNTIME_ROOT}/lib/onnxruntime.dll")

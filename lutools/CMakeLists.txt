@@ -1092,6 +1092,19 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core
         LABELS hdr raw ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    # 超过旧 128 MP 上限的整幅大图门禁（#933）：没有大图时以 77 跳过。通用 RAW 超过 128 MP 时
+    # 也会被采用，这样 Windows 远程验证用 --raw 上传的样张就能直接跑。AI 部分在 ai-denoise.cmake。
+    set(SONY2FUJI_TEST_LARGE_RAW "$ENV{RAWLAB_TEST_LARGE_RAW}" CACHE FILEPATH "External RAW above 128 MP for the large-photo gate (never bundled)")
+    file(TO_CMAKE_PATH "${SONY2FUJI_TEST_LARGE_RAW}" SONY2FUJI_TEST_LARGE_RAW)
+    rawlab_add_test(
+        NAME large_photo_hdr
+        TARGET large_photo_gate_tests
+        SOURCES tests/large_photo_gate_tests.cpp
+        LIBRARIES sony2fuji_core
+        ARGS hdr "${SONY2FUJI_TEST_LARGE_RAW}" "${SONY2FUJI_TEST_RAW}"
+        SKIP_RETURN_CODE 77
+        LABELS hdr raw external_raw slow large_photo ci_macos_arm64 ci_macos_x86_64
+    )
     set(proraw_hdr_defs TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     if(SONY2FUJI_ENABLE_DNGSDK)
         list(APPEND proraw_hdr_defs SONY2FUJI_TEST_DNGSDK)
