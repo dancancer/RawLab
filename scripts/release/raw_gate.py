@@ -23,7 +23,9 @@ signal (kill, timeout) cannot clean up; docs/process/release-packaging-guide.md 
 
 Exit status: 0 = PASS (desktop and Android both ran, Android modes include force, every manifest sample passed);
 1 = FAIL (some requested check failed); 3 = PARTIAL (every requested check passed but the run did not cover both
-ends or skipped force, so it does not count as a release gate pass); 2 = usage error.
+ends or skipped force, so it does not count as a release gate pass); 2 = usage error. If the Android cleanup could
+not remove everything, one more line after the verdict lists what is left and the manual commands; the exit status
+does not change.
 """
 from __future__ import annotations
 
@@ -43,6 +45,7 @@ MANIFEST = ROOT / "lutools/tests/fixtures/raw-gate-samples.json"
 GATE_PACKAGE = "com.rawlab.android.rawgate"
 ISOLATED_PACKAGES = (GATE_PACKAGE, GATE_PACKAGE + ".test")
 USER_PACKAGES = ("com.rawlab.android", "com.rawlab.android.test")
+REMOTE_DIR = "/data/local/tmp/rawlab-raw-gate"
 EXIT_PASS, EXIT_FAIL, EXIT_PARTIAL = 0, 1, 3
 TEST_CLASS = "com.rawlab.android.engine.RawGateInstrumentedTest"
 LINE = re.compile(r"RAW_GATE (id=\d+.*)$")
@@ -138,6 +141,7 @@ class Device:
         sdk = Path(os.environ.get("ANDROID_HOME", Path.home() / "Library/Android/sdk"))
         self.adb = [str(sdk / "platform-tools/adb"), "-s", serial]
         self.apkanalyzer = sdk / "cmdline-tools/latest/bin/apkanalyzer"
+        self.cleanup_failures: list[str] = []
 
     def run(self, *args: str, timeout: int = 600, check: bool = True) -> str:
         return subprocess.run(self.adb + list(args), text=True, capture_output=True, timeout=timeout,
@@ -147,14 +151,29 @@ class Device:
         return self.run("shell", command, **kwargs)
 
 
-def cleanup_step(name: str, call) -> str:
-    """Run one cleanup step from a finally block. adb errors and timeouts are printed, never raised: raising would
+def note_cleanup_failure(device: Device, name: str, detail: str) -> None:
+    detail = " ".join(str(detail).split()) or "no output"
+    device.cleanup_failures.append(f"{name}: {detail}")
+    print(f"[raw-gate] cleanup {name} failed: {detail}", file=sys.stderr)
+
+
+def cleanup_step(device: Device, name: str, call) -> str | None:
+    """Run one cleanup step from a finally block. adb errors and timeouts are recorded, never raised: raising would
     replace the run's original error and skip the remaining steps, above all the uninstalls."""
     try:
         return call()
     except subprocess.SubprocessError as error:
-        print(f"[raw-gate] cleanup {name} failed: {error}", file=sys.stderr)
-        return ""
+        note_cleanup_failure(device, name, str(error))
+        return None
+
+
+def cleanup_hint(device: Device) -> str:
+    """One line for after the verdict: the stderr warnings scroll away above the table and are easy to miss."""
+    serial = device.adb[-1]
+    commands = [f"adb -s {serial} uninstall {package}" for package in reversed(ISOLATED_PACKAGES)]
+    commands.append(f"adb -s {serial} shell rm -rf {REMOTE_DIR}")
+    return (f"raw gate cleanup incomplete (verdict and exit code unchanged): {'; '.join(device.cleanup_failures)}"
+            f" -- remove leftovers by hand: {'; '.join(commands)}")
 
 
 def uninstall_isolated(device: Device, package: str) -> None:
@@ -162,9 +181,10 @@ def uninstall_isolated(device: Device, package: str) -> None:
     if package in USER_PACKAGES or package not in ISOLATED_PACKAGES or \
             not package.endswith((".rawgate", ".rawgate.test")):
         raise SystemExit(f"Refusing to uninstall {package}: only {', '.join(ISOLATED_PACKAGES)} may be removed")
-    output = cleanup_step(f"uninstall {package}", lambda: device.run("uninstall", package, timeout=300, check=False))
-    if "Success" not in output:
-        print(f"[raw-gate] uninstall {package}: {output.strip() or 'no output'}", file=sys.stderr)
+    output = cleanup_step(device, f"uninstall {package}",
+                          lambda: device.run("uninstall", package, timeout=300, check=False))
+    if output is not None and "Success" not in output:
+        note_cleanup_failure(device, f"uninstall {package}", output)
 
 
 def run_android(device: Device, app_apk: Path, test_apk: Path, samples: list[dict], paths: dict,
@@ -175,7 +195,7 @@ def run_android(device: Device, app_apk: Path, test_apk: Path, samples: list[dic
         if actual != expected:
             raise SystemExit(f"Refusing {apk}: application id {actual}, expected {expected}. "
                              "Build with -I RawLabAndroid/tests/raw-gate.gradle so the user's install is untouched.")
-    remote = "/data/local/tmp/rawlab-raw-gate"
+    remote = REMOTE_DIR
     results: dict[tuple[int, str], dict[str, str]] = {}
     try:
         device.run("install", "-r", "-t", str(app_apk), timeout=900)
@@ -210,8 +230,8 @@ def run_android(device: Device, app_apk: Path, test_apk: Path, samples: list[dic
                 results[(sample["id"], mode)] = enforce_force_gpu(row, mode)
             device.shell(f"rm -f '{remote}/{sample['file']}'")
     finally:
-        cleanup_step("force-stop", lambda: device.shell(f"am force-stop {GATE_PACKAGE}", check=False))
-        cleanup_step("remove samples", lambda: device.shell(f"rm -rf {remote}", check=False))
+        cleanup_step(device, "force-stop", lambda: device.shell(f"am force-stop {GATE_PACKAGE}", check=False))
+        cleanup_step(device, "remove samples", lambda: device.shell(f"rm -rf {remote}", check=False))
         # 隔离包会多出一个 RawLab 图标和 image/* 打开入口，可能让用户“总是用 RawLab 打开”的默认选择失效，
         # 所以无论成败、超时都卸掉；测试包依赖应用包，先卸测试包。
         for package in reversed(ISOLATED_PACKAGES):
@@ -297,7 +317,7 @@ def main(argv: list[str] | None = None) -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     staging = args.out / "samples"
     shutil.rmtree(staging, ignore_errors=True)
-    desktop = android = None
+    desktop = android = device = None
     try:
         staging.mkdir()
         for sample in manifest["samples"]:
@@ -317,6 +337,8 @@ def main(argv: list[str] | None = None) -> int:
     print(text)
     line, code = verdict(ok, desktop is not None, android is not None, modes)
     print("\n" + line)
+    if device is not None and device.cleanup_failures:
+        print(cleanup_hint(device))
     return code
 
 

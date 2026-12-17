@@ -91,6 +91,15 @@ class Reporting(unittest.TestCase):
         _, ok = gate.table({"samples": manifest["samples"][:1]}, {1: passed}, {}, ["auto"])
         self.assertFalse(ok, "a sample the device never ran must fail")
 
+    def test_known_issues_only_annotate_and_never_excuse_a_failure(self):
+        sample = {**write_manifest(Path("."), b"raw")["samples"][0], "known_issues": [923]}
+        failed = {"result": "FAIL", "stage": "export", "reason": "OutOfMemoryError"}
+        for end, desktop, android in (("desktop", {1: failed}, None), ("android", None, {(1, "auto"): failed})):
+            with self.subTest(end=end):
+                text, ok = gate.table({"samples": [sample]}, desktop, android, ["auto"])
+                self.assertFalse(ok)
+                self.assertIn("| #923 |", text)
+
     def test_force_rows_must_report_gpu_execution(self):
         row = {"result": "PASS", "preview_backend": "gles", "export_backend": "cpu"}
         self.assertEqual("FAIL", gate.enforce_force_gpu(row, "force")["result"])
@@ -125,15 +134,27 @@ def fake_apkanalyzer(directory: Path, body: str) -> Path:
 
 
 def words(calls: list[tuple]) -> set[str]:
-    """Every word sent to adb, shell command strings split, so a package hidden inside a shell string is seen."""
+    """Every word sent to adb, shell command strings split; used to pick the call a FakeDevice failure applies to."""
     return {word.strip("'\"") for call in calls for word in " ".join(call).split()}
+
+
+# 用户包名不论单独出现，还是嵌在组件名、路径里，或者后面紧跟标点，都算碰到；
+# 隔离包 rawgate / rawgate.test、引擎测试类名和插桩入口都不算。
+USER_PACKAGE = re.compile(r"(?<![\w.])com\.rawlab\.android(?:\.test)?(?![\w.])")
+
+
+def touches_user_package(calls: list[tuple]) -> list[str]:
+    return [" ".join(call) for call in calls if USER_PACKAGE.search(" ".join(call))]
 
 
 class FakeDevice(gate.Device):
     """Records adb calls; `failures` maps a command word (install, push, force-stop, rm, instrument, uninstall) to the
     error raised by every call that contains that word."""
 
+    uninstall_reply = "Success\n"
+
     def __init__(self, apkanalyzer: Path, failures: dict[str, BaseException] | None = None):
+        super().__init__("SERIAL-PLACEHOLDER")
         self.apkanalyzer, self.failures, self.calls = apkanalyzer, failures or {}, []
 
     def run(self, *args: str, timeout: int = 600, check: bool = True) -> str:
@@ -144,11 +165,12 @@ class FakeDevice(gate.Device):
         if "instrument" in args:
             return ("INSTRUMENTATION_STATUS: stream=RAW_GATE id=1 preview_backend=gles export_backend=gles "
                     "result=PASS\nOK (1 test)\n")
-        return "Success\n" if args[0] == "uninstall" else ""
+        return self.uninstall_reply if args[0] == "uninstall" else ""
 
 
 class IsolatedPackages(unittest.TestCase):
-    ISOLATED_IDS = 'case "$3" in *test*) echo com.rawlab.android.rawgate.test;; *) echo com.rawlab.android.rawgate;; esac'
+    ISOLATED_IDS = ('case "$(basename "$3")" in *test*) echo com.rawlab.android.rawgate.test;; '
+                    '*) echo com.rawlab.android.rawgate;; esac')
     UNINSTALLS = [("uninstall", "com.rawlab.android.rawgate.test"), ("uninstall", "com.rawlab.android.rawgate")]
 
     def test_uninstall_refuses_anything_but_the_isolated_packages(self):
@@ -179,7 +201,20 @@ class IsolatedPackages(unittest.TestCase):
     def assert_cleaned_up(self, device: FakeDevice, original: BaseException | None) -> None:
         self.assertIs(original, device.escaped, "the original error must not be masked by cleanup")
         self.assertEqual(self.UNINSTALLS, device.calls[-2:], "both isolated packages must be uninstalled")
-        self.assertFalse(words(device.calls) & set(gate.USER_PACKAGES), "the user's RawLab must never be touched")
+        self.assertEqual([], touches_user_package(device.calls), "the user's RawLab must never be touched")
+
+    def test_user_package_matcher_sees_embedded_names_and_ignores_the_isolated_ones(self):
+        for command in ("uninstall com.rawlab.android", "shell pm path com.rawlab.android.test",
+                        "shell am start -n com.rawlab.android/.MainActivity",
+                        "shell rm -rf /data/data/com.rawlab.android/cache",
+                        "shell am force-stop com.rawlab.android;true", "shell 'am force-stop com.rawlab.android.test'"):
+            with self.subTest(command=command):
+                self.assertEqual(1, len(touches_user_package([(command,)])))
+        for command in ("uninstall com.rawlab.android.rawgate", "uninstall com.rawlab.android.rawgate.test",
+                        "shell am instrument -w -r -e class com.rawlab.android.engine.RawGateInstrumentedTest "
+                        "com.rawlab.android.rawgate.test/androidx.test.runner.AndroidJUnitRunner"):
+            with self.subTest(command=command):
+                self.assertEqual([], touches_user_package([(command,)]))
 
     def test_isolated_packages_are_removed_after_every_run(self):
         cases = ((None, None),
@@ -205,6 +240,45 @@ class IsolatedPackages(unittest.TestCase):
         original = subprocess.TimeoutExpired("adb shell am instrument", 3600)
         device = self.run_android({"instrument": original, "uninstall": subprocess.TimeoutExpired("adb uninstall", 300)})
         self.assert_cleaned_up(device, original)
+
+class CleanupHint(unittest.TestCase):
+    """Cleanup problems are repeated after the verdict line, where the reader looks, and never change the verdict."""
+
+    def run_main(self, failures: dict[str, BaseException] | None = None,
+                 uninstall_reply: str = "Success\n") -> tuple[int, list[str]]:
+        manifest = write_manifest(Path("."), b"raw")
+        manifest["samples"] = manifest["samples"][:1]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "good.raw").write_bytes(b"raw")
+            device = FakeDevice(fake_apkanalyzer(root, IsolatedPackages.ISOLATED_IDS), failures)
+            device.uninstall_reply = uninstall_reply
+            output = io.StringIO()
+            with mock.patch.object(gate, "load_manifest", return_value=manifest), \
+                    mock.patch.object(gate, "Device", lambda serial: device), \
+                    contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+                code = gate.main(["--android", "SERIAL-PLACEHOLDER", "--app-apk", str(root / "app.apk"),
+                                  "--test-apk", str(root / "test.apk"), "--samples", str(root), "--out", str(root / "out")])
+        return code, output.getvalue().rstrip().splitlines()
+
+    def test_clean_run_ends_with_the_verdict(self):
+        code, lines = self.run_main()
+        self.assertEqual((gate.EXIT_PARTIAL, "raw gate: PARTIAL (android only)"), (code, lines[-1]))
+
+    def test_cleanup_failures_are_listed_after_the_verdict_without_changing_it(self):
+        cases = {"uninstall timeout": ({"uninstall": subprocess.TimeoutExpired("adb uninstall", 300)}, "Success\n"),
+                 "uninstall refused": (None, "Failure [DELETE_FAILED_INTERNAL_ERROR]\n")}
+        for name, (failures, reply) in cases.items():
+            with self.subTest(name):
+                code, lines = self.run_main(failures, reply)
+                self.assertEqual(gate.EXIT_PARTIAL, code, "cleanup problems must not change the exit code")
+                self.assertEqual("raw gate: PARTIAL (android only)", lines[-2])
+                hint = lines[-1]
+                self.assertIn("raw gate cleanup incomplete", hint)
+                for package in gate.ISOLATED_PACKAGES:
+                    self.assertIn(f"uninstall {package}:", hint)
+                    self.assertIn(f"adb -s SERIAL-PLACEHOLDER uninstall {package}", hint)
+                self.assertIn(f"adb -s SERIAL-PLACEHOLDER shell rm -rf {gate.REMOTE_DIR}", hint)
 
 class Verdict(unittest.TestCase):
     """main() end to end with cmake/ctest and the device faked, so only the script's own verdict is under test."""
