@@ -27,6 +27,7 @@
 #include <dxgi.h>
 #include <dxgi1_3.h>
 #include "gpu/dxgi_adapter_policy.h"
+#include "gpu/simulated_vram.h"
 #include <wrl/client.h>
 #ifdef RGB
 #undef RGB
@@ -374,10 +375,8 @@ struct D3D11PhotoRenderer::Impl {
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 1, D3D11_SDK_VERSION, &device, nullptr, &context))) {
                 DXGI_ADAPTER_DESC1 chosenDesc{};
                 if (SUCCEEDED(adapter->GetDesc1(&chosenDesc))) {
-                    const size_t vram = chosenDesc.DedicatedVideoMemory > 0
-                        ? static_cast<size_t>(chosenDesc.DedicatedVideoMemory)
-                        : static_cast<size_t>(chosenDesc.SharedSystemMemory);
-                    residentBudget = std::clamp<size_t>(vram / 16u, kPhotoTileBytes, size_t(1024) * 1024 * 1024);
+                    residentBudget = d3d11ResidentBudget(chosenDesc.DedicatedVideoMemory,
+                        chosenDesc.SharedSystemMemory, kPhotoTileBytes);
                 }
                 break;
             }
@@ -2191,6 +2190,10 @@ uint64_t D3D11PhotoRenderer::sourceUploadCount() const noexcept {
 
 uint64_t D3D11PhotoRenderer::readbackCount() const noexcept {
     return impl_ ? impl_->readbacks : 0u;
+}
+
+size_t D3D11PhotoRenderer::residentBudgetBytes() const noexcept {
+    return impl_ ? impl_->residentBudget : 0u;
 }
 
 bool D3D11PhotoRenderer::lastRenderResident() const noexcept {

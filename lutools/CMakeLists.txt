@@ -489,6 +489,31 @@ if(BUILD_TESTING AND NOT IOS)
         LIBRARIES sony2fuji_core
         LABELS core gpu ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    rawlab_add_test(
+        NAME simulated_vram
+        SOURCES tests/simulated_vram_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        LABELS core gpu ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    if(SONY2FUJI_ENABLE_GPU AND WIN32)
+        # Hardware adapter required; each run is its own process because the HDR context
+        # reads the switch once, when it creates its device.
+        rawlab_add_test(
+            NAME simulated_vram_d3d11_real
+            COMMAND simulated_vram_tests --d3d11 0
+            ENVIRONMENT "SONY2FUJI_SIMULATED_VRAM_BYTES="
+            SKIP_RETURN_CODE 77
+            LABELS gpu d3d11 hw_gpu
+        )
+        rawlab_add_test(
+            NAME simulated_vram_d3d11_8g
+            COMMAND simulated_vram_tests --d3d11 8589934592
+            ENVIRONMENT "SONY2FUJI_SIMULATED_VRAM_BYTES=8589934592"
+            SKIP_RETURN_CODE 77
+            LABELS gpu d3d11 hw_gpu
+        )
+    endif()
     set(hsl_boundary_libs)
     if(SONY2FUJI_DENOISE_LIBRARIES)
         list(APPEND hsl_boundary_libs ${SONY2FUJI_DENOISE_LIBRARIES})
