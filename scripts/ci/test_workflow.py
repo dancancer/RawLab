@@ -645,6 +645,32 @@ class WorkflowContractTests(unittest.TestCase):
             if step is not automatic and "check-mutations.ps1" not in step.get("run", ""):
                 self.assertNotIn("d3d11-warp", step.get("run", ""), step.get("name"))
 
+    def test_shader_changes_run_only_the_d3d11_shader_ctest_after_the_batch_selection_build(self):
+        self.assertEqual(self.workflow["jobs"]["changes"]["outputs"]["d3d11_shader"],
+                         "${{ steps.select.outputs.d3d11_shader }}")
+        steps = self.workflow["jobs"]["windows-batch-selection"]["steps"]
+        guards = [step for step in steps if "d3d11_shader" in step.get("if", "")]
+        self.assertEqual(len(guards), 1)
+        guard = guards[0]
+        self.assertEqual(_strip_expr(guard["if"]), "needs.changes.outputs.d3d11_shader == 'true'")
+        self.assertNotIn("continue-on-error", guard)
+        invocations = _ctest_invocations(guard["run"])
+        self.assertEqual(len(invocations), 1)
+        args = invocations[0]
+        self.assertRegex(args, r"--test-dir\s+build/windows-native")
+        self.assertRegex(args, r"-C\s+Release")
+        self.assertRegex(args, r"-R\s+'\^d3d11_shader\$'", "exactly the one shader test, not the native label set")
+        self.assertNotRegex(args, r"\s-L\s")
+        self.assertIn("--no-tests=error", args)
+        self.assertIn("$LASTEXITCODE", guard["run"])
+        # 只复用本 job 已构建的测试程序：构建步骤必须在前面并且包含 d3d11_shader_tests 目标。
+        build = next(step for step in steps if "RawLabWindows/native" in step.get("run", ""))
+        self.assertIn("'d3d11_shader_tests'", build["run"])
+        self.assertLess(steps.index(build), steps.index(guard))
+        self.assertNotIn("build.ps1", guard["run"])
+        for step in self.workflow["jobs"]["windows"]["steps"]:
+            self.assertNotIn("d3d11_shader", step.get("if", ""), "the Windows native job is not started for shader changes")
+
     def test_gpu_ai_inputs_are_gated_to_arm64_full_checks(self):
         mac_steps = [step for step in self.workflow["jobs"]["macos"]["steps"]
                      if "ai-inputs.py" in step.get("run", "")]

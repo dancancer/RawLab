@@ -939,5 +939,77 @@ class D3D11BuildSelectionTests(unittest.TestCase):
         self.assertEqual(draft["d3d11_build"], "false")
 
 
+
+class D3D11ShaderSelectionTests(unittest.TestCase):
+    outputs = D3D11BuildSelectionTests.outputs
+
+    def test_shader_sources_add_the_d3d11_shader_ctest_to_automatic_runs(self):
+        inputs = {
+            "lutools/src/gpu/d3d11_photo_shader.h": True,
+            "lutools/src/gpu/photo_gamut_shader.h": True,
+            "lutools/src/gpu/compute_denoise_shader.h": True,
+            "lutools/src/gpu/gles_photo_shader.h": True,
+            "lutools/src/analog/gpu/d3d11_analog_shaders.h": True,
+            "lutools/tests/d3d11_shader_tests.cpp": True,
+            # 只认 CODEOWNERS 同款 `*shader*` 直属文件：引擎源码、子目录和说明文件都不加这一项。
+            "lutools/src/gpu/d3d11_photo.cpp": False,
+            "lutools/src/analog/gpu/d3d11_analog.cpp": False,
+            "lutools/src/gpu/nested/extra_shader.h": False,
+            "lutools/src/gpu/AGENTS.md": False,
+            "lutools/src/core/photo_effects.cpp": False,
+            "lutools/docs/shader-notes.md": False,
+            "RawLabWindows/native/CMakeLists.txt": False,
+            "docs/process/shader.md": False,
+        }
+        for event_name, event in (("pull_request", pull(action="synchronize")), ("push", {})):
+            for path, expected in inputs.items():
+                with self.subTest(event=event_name, path=path):
+                    values = self.outputs(event_name, event, changed=["docs/process/ci.md", path])
+                    self.assertEqual(values["d3d11_shader"], str(expected).lower())
+                    if expected:
+                        self.assertEqual((values["windows"], values["checks"], values["mode"]),
+                                         ("true", "models", "automatic"))
+
+    def test_unavailable_diff_runs_it_and_other_events_keep_their_own_coverage(self):
+        automatic = self.outputs("pull_request", pull(action="synchronize"),
+                                 diff_error=subprocess.CalledProcessError(1, "git"))
+        self.assertEqual((automatic["d3d11_shader"], automatic["windows"]), ("true", "true"))
+        shader = ["lutools/src/gpu/d3d11_photo_shader.h"]
+        # 发布与热修复的完整门禁本就在 Windows native CTest 里跑 d3d11_shader；手动分组按请求执行。
+        release = self.outputs("pull_request", pull("main", "release/0.18.0"), changed=shader)
+        self.assertEqual((release["d3d11_shader"], release["checks"], release["windows"]), ("false", "full", "true"))
+        for checks in ("models", "native", "full"):
+            with self.subTest(checks=checks):
+                manual = self.outputs("workflow_dispatch", {"inputs": {"platform": "windows", "checks": checks}})
+                self.assertEqual(manual["d3d11_shader"], "false")
+        draft = self.outputs("pull_request", pull(action="synchronize", draft=True), changed=shader)
+        self.assertEqual(draft["d3d11_shader"], "false")
+
+    def needs(self, batch_result="success", flag="true", mode="automatic", checks="models", windows="true"):
+        outputs = {platform: "false" for platform in selection.PLATFORMS}
+        outputs.update(windows=windows, mode=mode, scope="affected", checks=checks, contracts="true",
+                       models="true", build="false", native="false", cold="false",
+                       macos_matrix=json.dumps(selection.macos_matrix("models")), d3d11_shader=flag)
+        results = {platform: {"result": "skipped"} for platform in selection.PLATFORMS}
+        results["windows"] = {"result": "success" if windows == "true" else "skipped"}
+        return {"changes": {"result": "success", "outputs": outputs}, "contracts": {"result": "success"},
+                "windows-batch-selection": {"result": batch_result}, **results}
+
+    def test_ci_result_requires_the_shader_ctest_to_pass(self):
+        self.assertEqual(selection.verify(self.needs()), [])
+        self.assertEqual(selection.verify(self.needs(flag="false")), [])
+        for result in ("failure", "cancelled", "skipped", None):
+            with self.subTest(result=result):
+                errors = selection.verify(self.needs(batch_result=result))
+                self.assertTrue(any("d3d11_shader job finished as" in error for error in errors), errors)
+        unselected = selection.verify(self.needs(windows="false", batch_result="skipped"))
+        self.assertTrue(any("d3d11_shader job finished as" in error for error in unselected), unselected)
+        self.assertTrue(any("Invalid d3d11_shader flag" in error for error in selection.verify(self.needs(flag="maybe"))))
+        manual = self.needs(mode="manual")
+        manual["changes"]["outputs"].update(scope="windows", contracts="false")
+        manual["contracts"]["result"] = "skipped"
+        self.assertTrue(any("belongs to automatic models runs" in error for error in selection.verify(manual)))
+
+
 if __name__ == "__main__":
     unittest.main()
