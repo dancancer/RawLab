@@ -1,7 +1,9 @@
 """Jobs GitHub never started on a runner are reported apart from failures and re-run once (#905)."""
 import contextlib
+import http.client
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -98,8 +100,11 @@ class FakeGitHub:
         self.workflow_runs = list(workflow_runs)
         self.paths = []
         self.posts = []
+        # Lets a test change what GitHub reports while the script is still reading it.
+        self.before_get = lambda path: None
 
     def get(self, path):
+        self.before_get(path)
         self.paths.append(path)
         route, _, query = path.partition("?")
         params = {key: values[0] for key, values in urllib.parse.parse_qs(query).items()}
@@ -223,6 +228,29 @@ class RetryDecisionTests(unittest.TestCase):
                 acquisition.run_retry({"workflow_run": workflow_run()}, github.get, github.post)
                 self.assertEqual(github.posts, expected)
 
+    def test_newer_runs_are_looked_up_last_so_a_push_during_the_scans_still_blocks_the_re_run(self):
+        new_push = {"jobs": [job(11, SELECT_JOB, None, status="in_progress")], "annotations": {}}
+        github = FakeGitHub({49956744192: NOT_ACQUIRED_RUN, 49956744999: new_push}, [workflow_run()])
+
+        def push_arrives(path):
+            if "status=" in path and all(run["id"] != 49956744999 for run in github.workflow_runs):
+                github.workflow_runs.append(workflow_run(49956744999, status="queued", conclusion=None))
+
+        github.before_get = push_arrives
+        acquisition.run_retry({"workflow_run": workflow_run()}, github.get, github.post)
+        self.assertEqual(github.posts, [], "the re-run would cancel the push in the same concurrency group")
+        scans = [i for i, path in enumerate(github.paths) if "status=" in path]
+        lookups = [i for i, path in enumerate(github.paths) if "branch=" in path]
+        self.assertTrue(scans and lookups)
+        self.assertGreater(min(lookups), max(scans))
+
+    def test_retry_mode_fails_visibly_when_github_cannot_be_read(self):
+        def broken(path):
+            raise urllib.error.URLError("rate limited")
+
+        with self.assertRaises(urllib.error.URLError):
+            acquisition.run_retry({"workflow_run": workflow_run()}, broken, lambda path: self.fail(path))
+
     def test_a_macos_re_run_waits_for_no_one_but_yields_to_a_full_apple_run_in_flight(self):
         full_run = {"jobs": [passed(20, SELECT_JOB), job(21, "macOS full (x86_64, intel)", None, status="queued")],
                     "annotations": {}}
@@ -270,7 +298,24 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("- macOS models (arm64, all)", not_acquired)
         self.assertNotIn("Android models", not_acquired)
         self.assertEqual(failed.split(), ["-", "Android", "models"])
-        self.assertIn("re-runs these jobs once", written)
+        self.assertIn("Other jobs did not pass either, so nothing is re-run automatically", written)
+
+    def test_the_summary_promises_no_re_run_it_cannot_know_about(self):
+        _, _, written = self.summarize(NOT_ACQUIRED_RUN)
+        self.assertIn("may re-run these jobs once", written)
+        self.assertIn("another run's macOS/iOS full job holds the hosted Apple runners", written)
+        self.assertNotIn(" will ", written)
+        with tempfile.TemporaryDirectory() as temporary:
+            event = Path(temporary, "event.json")
+            for head_repository, expected in (("someone/RawLab", "Pull requests from forks are not re-run automatically"),
+                                              ("dancancer/RawLab", "may re-run these jobs once")):
+                with self.subTest(head_repository=head_repository):
+                    event.write_text(json.dumps({"pull_request": {"head": {"repo": {"full_name": head_repository}}}}),
+                                     encoding="utf-8")
+                    _, _, written = self.summarize(NOT_ACQUIRED_RUN, {
+                        "GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event),
+                        "GITHUB_REPOSITORY": "dancancer/RawLab"})
+                    self.assertIn(expected, written)
 
     def test_the_summary_says_when_no_automatic_re_run_follows(self):
         _, _, written = self.summarize(NOT_ACQUIRED_RUN, {"GITHUB_RUN_ATTEMPT": "2",
@@ -297,6 +342,24 @@ class SummaryTests(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             self.assertEqual(acquisition.run_summary(self.ENV, broken), 0)
         self.assertIn("::warning::Could not classify", output.getvalue())
+
+    def test_the_summary_always_exits_0(self):
+        def incomplete(path):
+            raise http.client.IncompleteRead(b"{")
+
+        def odd_payload(path):
+            return {"jobs": ["not a job"]}
+
+        cases = [("incomplete read", incomplete, {}), ("odd payload", odd_payload, {}),
+                 ("unreadable event", FakeGitHub({49956744192: NOT_ACQUIRED_RUN}).get,
+                  {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": "/nonexistent/event.json"}),
+                 ("odd attempt", FakeGitHub({49956744192: NOT_ACQUIRED_RUN}).get, {"GITHUB_RUN_ATTEMPT": "first"})]
+        for label, get, env in cases:
+            with self.subTest(label):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    self.assertEqual(acquisition.run_summary({**self.ENV, **env}, get), 0)
+                self.assertIn("::warning::Could not classify", output.getvalue())
 
     def test_the_script_runs_from_a_sparse_scripts_ci_checkout(self):
         completed = subprocess.run([sys.executable, str(SCRIPT), "--help"], capture_output=True, text=True,

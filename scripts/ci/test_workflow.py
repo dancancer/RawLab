@@ -422,6 +422,8 @@ class WorkflowContractTests(unittest.TestCase):
         retry = yaml.load(RETRY.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
         self.assertEqual(retry["on"], {"workflow_run": {"workflows": [self.workflow["name"]], "types": ["completed"]}})
         self.assertEqual(retry["permissions"], {"contents": "read", "actions": "write", "checks": "read"})
+        # Serialized, so two runs finishing together cannot each start a macOS full job.
+        self.assertEqual(retry["concurrency"], {"group": "ci-retry", "cancel-in-progress": "false"})
         self.assertEqual(set(retry["jobs"]), {"retry"})
         job = retry["jobs"]["retry"]
         self.assertEqual(_norm(job["if"]),
