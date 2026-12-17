@@ -1317,6 +1317,7 @@ CanonicalEditState parseSdrState(
     const bool allowAnalog = version >= 21 || sessionMode;
     const bool allowV16 = version >= 22 || sessionMode;
     const bool allowInputProfile = version >= 25 || sessionMode;
+    const bool allowNegativeScan = version >= 26 || sessionMode;
     if (!sessionMode || root.contains("edits")) {
         const auto& edits = required(root, "edits", "recipe");
         if (sessionMode) {
@@ -1520,10 +1521,18 @@ CanonicalEditState parseSdrState(
         }
         if (allowAnalog && edits.contains("film_emulsion")) {
             const auto& film = edits.at("film_emulsion");
-            fields(film, "edits.film_emulsion", {
-                "enabled", "stock", "print_profile", "format", "strength",
-                "exposure_ev", "halation", "grain", "lab", "acutance"
-            });
+            if (allowNegativeScan) {
+                fields(film, "edits.film_emulsion", {
+                    "enabled", "stock", "print_profile", "format", "strength",
+                    "exposure_ev", "halation", "grain", "lab", "acutance",
+                    "output_mode", "negative_scan"
+                });
+            } else {
+                fields(film, "edits.film_emulsion", {
+                    "enabled", "stock", "print_profile", "format", "strength",
+                    "exposure_ev", "halation", "grain", "lab", "acutance"
+                });
+            }
             const auto& enabledNode = required(film, "enabled", "edits.film_emulsion");
             if (!enabledNode.is_boolean()) {
                 throw std::invalid_argument("edits.film_emulsion.enabled must be a boolean");
@@ -1582,6 +1591,34 @@ CanonicalEditState parseSdrState(
                 (void)number(acu, "amount", 0.25f, 0.0, 1.5, "edits.film_emulsion.acutance");
                 (void)number(acu, "radius", 1.5f, 0.4, 6.0, "edits.film_emulsion.acutance");
                 (void)number(acu, "ringing", 0.25f, 0.0, 1.0, "edits.film_emulsion.acutance");
+            }
+            if (allowNegativeScan && film.contains("output_mode")) {
+                const auto om = text(film.at("output_mode"), "edits.film_emulsion.output_mode");
+                if (om != "print" && om != "negative_scan") {
+                    throw std::invalid_argument("edits.film_emulsion.output_mode is invalid");
+                }
+            }
+            if (allowNegativeScan && film.contains("negative_scan")) {
+                const auto& ns = film.at("negative_scan");
+                fields(ns, "edits.film_emulsion.negative_scan", {
+                    "red_nm", "green_nm", "blue_nm", "bandwidth_nm",
+                    "auto_wb", "exposure_ev", "contrast", "cyan", "magenta", "yellow"
+                });
+                (void)number(ns, "red_nm", 650.0f, 590.0, 700.0, "edits.film_emulsion.negative_scan");
+                (void)number(ns, "green_nm", 545.0f, 500.0, 590.0, "edits.film_emulsion.negative_scan");
+                (void)number(ns, "blue_nm", 450.0f, 410.0, 495.0, "edits.film_emulsion.negative_scan");
+                (void)number(ns, "bandwidth_nm", 40.0f, 10.0, 100.0, "edits.film_emulsion.negative_scan");
+                if (ns.contains("auto_wb")) {
+                    const auto awb = text(ns.at("auto_wb"), "edits.film_emulsion.negative_scan.auto_wb");
+                    if (awb != "off" && awb != "smaller_cast") {
+                        throw std::invalid_argument("edits.film_emulsion.negative_scan.auto_wb is invalid");
+                    }
+                }
+                (void)number(ns, "exposure_ev", 0.0f, -4.0, 4.0, "edits.film_emulsion.negative_scan");
+                (void)number(ns, "contrast", 1.0f, 0.5, 2.0, "edits.film_emulsion.negative_scan");
+                (void)number(ns, "cyan", 0.0f, -1.0, 1.0, "edits.film_emulsion.negative_scan");
+                (void)number(ns, "magenta", 0.0f, -1.0, 1.0, "edits.film_emulsion.negative_scan");
+                (void)number(ns, "yellow", 0.0f, -1.0, 1.0, "edits.film_emulsion.negative_scan");
             }
             parsed.analog.filmPresent = true;
             parsed.analog.filmEnabled = enabledNode.get<bool>();
@@ -1764,7 +1801,7 @@ bool parseCanonicalEditState(
             if (hdrVer != 0) {
                 isHdrFamily = true;
             } else if (version != 17 && version != 18 && version != 20 && version != 21 && version != 22 &&
-                       version != 23 && version != 24 && version != 25 &&
+                       version != 23 && version != 24 && version != 25 && version != 26 &&
                        (version < 1 || version > 7)) {
                 throw std::invalid_argument("Unsupported schema_version: " + std::to_string(version));
             }

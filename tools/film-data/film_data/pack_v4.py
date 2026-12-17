@@ -33,6 +33,7 @@ from .spectral_model import (
     bake_reversal_lightbox_lut,
     bake_reversal_stock_lut,
     compute_grain_ext_from_material,
+    compute_scan_ext_from_material,
     load_bw_material,
     load_color_material,
 )
@@ -199,7 +200,9 @@ def write_film_pack_v4(
             floats.extend(float(v) for v in ext.get("dye_m_41", [0.0] * 41)[:41])
             floats.extend(float(v) for v in ext.get("dye_c_41", [0.0] * 41)[:41])
             floats.extend(float(v) for v in ext.get("scan_gray_dyes_rgb", [0.0, 0.0, 0.0])[:3])
-            floats.extend(float(v) for v in ext.get("scan_dye_slope_rgb", [0.0, 0.0, 0.0])[:3])
+            floats.extend(
+                float(v) for v in ext.get("scan_gamma_sh_rgb", ext.get("scan_dye_slope_rgb", [0.0, 0.0, 0.0]))[:3]
+            )
             floats.extend(float(v) for v in ext.get("scan_gamma_rgb", [0.0, 0.0, 0.0])[:3])
             floats.extend(float(v) for v in ext.get("scan_gray_norm_d", [0.0, 0.0, 0.0])[:3])
             floats.extend(float(v) for v in ext.get("scan_black_norm_d", [0.0, 0.0, 0.0])[:3])
@@ -319,7 +322,7 @@ def read_film_pack_v4(path: Path) -> dict[str, Any]:
                 "dye_m_41": list(vals[159:200]),
                 "dye_c_41": list(vals[200:241]),
                 "scan_gray_dyes_rgb": list(vals[241:244]),
-                "scan_dye_slope_rgb": list(vals[244:247]),
+                "scan_gamma_sh_rgb": list(vals[244:247]),
                 "scan_gamma_rgb": list(vals[247:250]),
                 "scan_gray_norm_d": list(vals[250:253]),
                 "scan_black_norm_d": list(vals[253:256]),
@@ -427,13 +430,25 @@ def bake_film_pack(
     stock_exts: list[dict[str, Any]] = []
     reversal_meta: dict[str, dict[str, Any]] = {}
 
-    def _register_grain_ext(cfg: StockBakeConfig, mat: Any, meta: dict[str, Any]) -> None:
+    def _register_ext(
+        cfg: StockBakeConfig,
+        mat: Any,
+        meta: dict[str, Any],
+        baked_lut: np.ndarray,
+        base_ev: float = 0.0,
+    ) -> None:
         grain = compute_grain_ext_from_material(cfg, mat)
+        scan = compute_scan_ext_from_material(mat, meta, baked_lut=baked_lut, base_ev=base_ev)
         stock_exts.append({
             "uv_table_index": 0,
             **grain,
+            **scan,
         })
         meta["grain_rms_48um"] = grain["grain_rms_48um"]
+        meta["scan_gray_norm_d"] = scan["scan_gray_norm_d"]
+        meta["scan_black_norm_d"] = scan["scan_black_norm_d"]
+        meta["scan_gamma_sh_rgb"] = scan["scan_gamma_sh_rgb"]
+        meta["scan_gamma_rgb"] = scan["scan_gamma_rgb"]
 
     # All 20 v21 stock IDs organized cleanly across PhotoColor, Vision3, PhotoReversal, PhotoBW
     cneg_defs = [
@@ -491,7 +506,7 @@ def bake_film_pack(
         lut, meta = bake_color_negative_stock_lut(
             cfg, mat, tables, prior, canonical_paper=def_paper, lut_size=lut_size
         )
-        _register_grain_ext(cfg, mat, meta)
+        _register_ext(cfg, mat, meta, lut, base_ev=0.0)
         lut_idx = len(stock_luts)
         stock_luts.append(lut)
         stock_meta.append(meta)
@@ -547,7 +562,7 @@ def bake_film_pack(
             chroma_interlayer=tuple(tuple(float(v) for v in r) for r in cal["chroma_interlayer"]),
         )
         lut, meta = bake_reversal_stock_lut(cfg, mat, tables, prior, lut_size=lut_size)
-        _register_grain_ext(cfg, mat, meta)
+        _register_ext(cfg, mat, meta, lut, base_ev=0.0)
         lut_idx = len(stock_luts)
         stock_luts.append(lut)
         stock_meta.append(meta)
@@ -612,7 +627,7 @@ def bake_film_pack(
             ),
         )
         lut, meta = bake_bw_stock_lut(cfg, mat, tables, prior, lut_size=lut_size)
-        _register_grain_ext(cfg, mat, meta)
+        _register_ext(cfg, mat, meta, lut, base_ev=0.0)
         lut_idx = len(stock_luts)
         stock_luts.append(lut)
         stock_meta.append(meta)

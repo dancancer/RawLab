@@ -835,6 +835,7 @@ void validateFilmEmulsionObject(const Json& val, const std::string& prefix) {
     static const std::unordered_set<std::string> kAllowed = {
         "enabled", "stock", "print_profile", "format", "strength",
         "exposure_ev", "halation", "grain", "lab", "acutance",
+        "output_mode", "negative_scan",
     };
     for (const auto& kv : val.items()) {
         if (kAllowed.find(kv.key()) == kAllowed.end()) {
@@ -959,6 +960,49 @@ void validateFilmEmulsionObject(const Json& val, const std::string& prefix) {
         checkOptNum(acu, pfx, "amount", 0.0, 1.5);
         checkOptNum(acu, pfx, "radius", 0.4, 6.0);
         checkOptNum(acu, pfx, "ringing", 0.0, 1.0);
+    }
+    if (val.contains("output_mode")) {
+        if (!val.at("output_mode").is_string()) {
+            throw StoreError(2, "invalid_argument", prefix + ".output_mode must be a string");
+        }
+        const auto om = val.at("output_mode").get<std::string>();
+        if (om != "print" && om != "negative_scan") {
+            throw StoreError(2, "invalid_argument", prefix + ".output_mode is invalid");
+        }
+    }
+    if (val.contains("negative_scan")) {
+        const Json& ns = val.at("negative_scan");
+        if (!ns.is_object()) {
+            throw StoreError(2, "invalid_argument", prefix + ".negative_scan must be an object");
+        }
+        static const std::unordered_set<std::string> kNsKeys = {
+            "red_nm", "green_nm", "blue_nm", "bandwidth_nm",
+            "auto_wb", "exposure_ev", "contrast", "cyan", "magenta", "yellow",
+        };
+        for (const auto& kv : ns.items()) {
+            if (kNsKeys.find(kv.key()) == kNsKeys.end()) {
+                throw StoreError(2, "invalid_argument", prefix + ".negative_scan unexpected key: " + kv.key());
+            }
+        }
+        const std::string pfx = prefix + ".negative_scan";
+        checkOptNum(ns, pfx, "red_nm", 590.0, 700.0);
+        checkOptNum(ns, pfx, "green_nm", 500.0, 590.0);
+        checkOptNum(ns, pfx, "blue_nm", 410.0, 495.0);
+        checkOptNum(ns, pfx, "bandwidth_nm", 10.0, 100.0);
+        if (ns.contains("auto_wb")) {
+            if (!ns.at("auto_wb").is_string()) {
+                throw StoreError(2, "invalid_argument", pfx + ".auto_wb must be a string");
+            }
+            const auto awb = ns.at("auto_wb").get<std::string>();
+            if (awb != "off" && awb != "smaller_cast") {
+                throw StoreError(2, "invalid_argument", pfx + ".auto_wb is invalid");
+            }
+        }
+        checkOptNum(ns, pfx, "exposure_ev", -4.0, 4.0);
+        checkOptNum(ns, pfx, "contrast", 0.5, 2.0);
+        checkOptNum(ns, pfx, "cyan", -1.0, 1.0);
+        checkOptNum(ns, pfx, "magenta", -1.0, 1.0);
+        checkOptNum(ns, pfx, "yellow", -1.0, 1.0);
     }
 }
 

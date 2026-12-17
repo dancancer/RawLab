@@ -1102,7 +1102,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     if (recipe.schemaVersion != 17 && recipe.schemaVersion != 18 &&
         recipe.schemaVersion != 20 && recipe.schemaVersion != 21 && recipe.schemaVersion != 22 &&
         recipe.schemaVersion != 23 && recipe.schemaVersion != 24 && recipe.schemaVersion != 25 &&
-        (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
+        recipe.schemaVersion != 26 && (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
         throw std::invalid_argument("Unsupported schema_version");
     const auto v14Check = toCoreSdrRecipe(recipe);
     if (!v14Check.calibration.valid() || !v14Check.pointColor.valid() ||
@@ -1169,17 +1169,23 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
             throw std::invalid_argument("edits.input_profile has unsupported source");
         }
     }
-    // raw_detail 缺省为开，只有关闭时需要 v23；TIFF 导出需要 v24；input_profile 需要 v25；其余按最低兼容版本写出。
-    const uint32_t emittedSchema = requiresV25 ? 25u : (requiresV24 ? 24u : (!recipe.rawDetail ? 23u : activeV16
+    const bool requiresV26 = recipe.analog.filmPresent &&
+        (recipe.analog.filmJson.find("\"output_mode\"") != std::string::npos ||
+         recipe.analog.filmJson.find("\"negative_scan\"") != std::string::npos);
+    if (requiresV26 && recipe.schemaVersion < 26)
+        throw std::invalid_argument("edits.film_emulsion negative_scan requires schema_version 26");
+    // raw_detail 缺省为开，只有关闭时需要 v23；TIFF 导出需要 v24；input_profile 需要 v25；negative_scan 需要 v26；其余按最低兼容版本写出。
+    const uint32_t emittedSchema = requiresV26 ? 26u : (requiresV25 ? 25u : (requiresV24 ? 24u : (!recipe.rawDetail ? 23u : activeV16
         ? 22u
         : (activeAnalog
             ? 21u
             : (activeV14
                 ? 20u
                 : ((recipe.schemaVersion == 20 || recipe.schemaVersion == 21 || recipe.schemaVersion == 22 ||
-                    recipe.schemaVersion == 23 || recipe.schemaVersion == 24 || recipe.schemaVersion == 25)
+                    recipe.schemaVersion == 23 || recipe.schemaVersion == 24 || recipe.schemaVersion == 25 ||
+                    recipe.schemaVersion == 26)
                     ? (anyFreeEndpointX(recipe) ? 18u : 17u)
-                    : recipe.schemaVersion)))));
+                    : recipe.schemaVersion))))));
     if (recipe.x3fMode != SONY2FUJI_X3F_LEGACY && recipe.x3fMode != SONY2FUJI_X3F_NORMAL)
         throw std::invalid_argument("Unsupported x3f_mode");
     if (recipe.schemaVersion < 7 && recipe.x3fMode != SONY2FUJI_X3F_LEGACY)

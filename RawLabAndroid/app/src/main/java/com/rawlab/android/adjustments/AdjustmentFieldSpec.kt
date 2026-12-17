@@ -196,7 +196,7 @@ object AdjustmentFieldSpec {
         val LOOKS_FILM_EMULSION = AdjustmentFieldDefinition(
             id = "looks.film_emulsion",
             group = "looks",
-            protocol = AdjustmentProtocolSpec(transferable = true, valueType = AdjustmentProtocolValueType.OBJECT, wirePrecision = AdjustmentWirePrecision.OBJECT, nullable = true, min = null, max = null, exclusiveMin = false, nonEmpty = false, allowedStringValues = emptyList(), allowedIntValues = emptyList(), objectKeys = listOf("enabled"), optionalKeys = listOf("acutance", "exposure_ev", "format", "grain", "halation", "lab", "print_profile", "stock", "strength"), isHDROnly = false, isHDRRelative = false, isHDRRendition = false),
+            protocol = AdjustmentProtocolSpec(transferable = true, valueType = AdjustmentProtocolValueType.OBJECT, wirePrecision = AdjustmentWirePrecision.OBJECT, nullable = true, min = null, max = null, exclusiveMin = false, nonEmpty = false, allowedStringValues = emptyList(), allowedIntValues = emptyList(), objectKeys = listOf("enabled"), optionalKeys = listOf("acutance", "exposure_ev", "format", "grain", "halation", "lab", "negative_scan", "output_mode", "print_profile", "stock", "strength"), isHDROnly = false, isHDRRelative = false, isHDRRendition = false),
             androidModel = AdjustmentFieldModelSpec(supported = true, modes = listOf("sdr"), storageType = "object", nullable = true, min = null, max = null, defaultValue = AdjustmentModelDefault.None, scaleFromProtocol = "p", quantization = AdjustmentModelQuantization.CONTINUOUS, hdrMin = null, hdrMax = null, hdrDefaultNumber = null, hdrScaleFromProtocol = null),
         )
         val LIGHT_EXPOSURE = AdjustmentFieldDefinition(

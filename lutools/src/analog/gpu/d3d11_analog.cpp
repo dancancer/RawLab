@@ -97,12 +97,33 @@ struct alignas(16) AcutanceCB {
 };
 static_assert(sizeof(AcutanceCB) == 32);
 
-struct alignas(16) FilmFinishCB {
-    uint32_t u0[4]{};
-    uint32_t u1[4]{};
-    float f0[4]{};
+struct alignas(16) ScanAutoWbCB {
+    uint32_t u0[4]{}; // width, height, isV4, isMono
+    float scanRow0[4]{};
+    float scanRow1[4]{};
+    float scanRow2[4]{};
+    float invGammaHi_pad[4]{};
+    float invGammaSh_pad[4]{};
+    float blackFloor_pad[4]{};
+    float scanGain_pad[4]{};
+    float labParams[4]{};
 };
-static_assert(sizeof(FilmFinishCB) == 48);
+static_assert(sizeof(ScanAutoWbCB) == 144);
+
+struct alignas(16) FilmFinishCB {
+    uint32_t u0[4]{}; // width, height, hasVib, hasDen
+    uint32_t u1[4]{}; // hasSep, hasPrint, displayInput, outputMode
+    uint32_t u2[4]{}; // useAutoWb, isMonochrome, 0, 0
+    float f0[4]{};    // absVib, absDen, absSep, strength
+    float scanRow0[4]{};
+    float scanRow1[4]{};
+    float scanRow2[4]{};
+    float invGammaHi_pad[4]{};
+    float invGammaSh_pad[4]{};
+    float blackFloor_pad[4]{};
+    float scanGain_pad[4]{};
+};
+static_assert(sizeof(FilmFinishCB) == 176);
 
 struct Tex2D {
     ComPtr<ID3D11Texture2D> tex;
@@ -201,14 +222,20 @@ struct D3D11AnalogState {
     ComPtr<ID3D11ComputeShader> stockGrainCs;
     ComPtr<ID3D11ComputeShader> acutanceSubCs;
     ComPtr<ID3D11ComputeShader> acutanceApplyCs;
+    ComPtr<ID3D11ComputeShader> scanAutoWbCs;
     ComPtr<ID3D11ComputeShader> filmFinishCs;
     ComPtr<ID3D11SamplerState> linearSampler;
     ComPtr<ID3D11Buffer> cb32;
     ComPtr<ID3D11Buffer> cb48;
     ComPtr<ID3D11Buffer> cb96;
     ComPtr<ID3D11Buffer> cb128;
+    ComPtr<ID3D11Buffer> cb144;
+    ComPtr<ID3D11Buffer> cb176;
     ComPtr<ID3D11Buffer> cb304;
     ComPtr<ID3D11Buffer> cb336;
+    ComPtr<ID3D11Buffer> autoGainBuf;
+    ComPtr<ID3D11ShaderResourceView> autoGainSrv;
+    ComPtr<ID3D11UnorderedAccessView> autoGainUav;
     Tex2D dummyTex2D;
     LutTex3D dummyTex3D;
     std::unordered_map<const Lut3DData*, LutTex3D> lutCache;
@@ -221,14 +248,20 @@ struct D3D11AnalogState {
         lutCache.clear();
         dummyTex3D = {};
         dummyTex2D = {};
+        autoGainUav.Reset();
+        autoGainSrv.Reset();
+        autoGainBuf.Reset();
         cb336.Reset();
         cb304.Reset();
+        cb176.Reset();
+        cb144.Reset();
         cb128.Reset();
         cb96.Reset();
         cb48.Reset();
         cb32.Reset();
         linearSampler.Reset();
         filmFinishCs.Reset();
+        scanAutoWbCs.Reset();
         acutanceApplyCs.Reset();
         acutanceSubCs.Reset();
         stockGrainCs.Reset();
@@ -262,6 +295,7 @@ struct D3D11AnalogState {
             !compileCS(dev, hlsl, "KERNEL_STOCK_GRAIN", stockGrainCs) ||
             !compileCS(dev, hlsl, "KERNEL_ACUTANCE_SUB", acutanceSubCs) ||
             !compileCS(dev, hlsl, "KERNEL_ACUTANCE_APPLY", acutanceApplyCs) ||
+            !compileCS(dev, hlsl, "KERNEL_SCAN_AUTOWB", scanAutoWbCs) ||
             !compileCS(dev, hlsl, "KERNEL_FILM_FINISH", filmFinishCs)) {
             resetAllLocked();
             return false;
@@ -279,9 +313,37 @@ struct D3D11AnalogState {
             !createConstBuffer(dev, 48, cb48) ||
             !createConstBuffer(dev, 96, cb96) ||
             !createConstBuffer(dev, 128, cb128) ||
+            !createConstBuffer(dev, 144, cb144) ||
+            !createConstBuffer(dev, 176, cb176) ||
             !createConstBuffer(dev, 304, cb304) ||
             !createConstBuffer(dev, 336, cb336) ||
             !makeTex2D(dev, 1, 1, dummyTex2D)) {
+            resetAllLocked();
+            return false;
+        }
+
+        const float initGain[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+        D3D11_BUFFER_DESC agDesc{};
+        agDesc.ByteWidth = sizeof(initGain);
+        agDesc.Usage = D3D11_USAGE_DEFAULT;
+        agDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+        agDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+        agDesc.StructureByteStride = sizeof(initGain);
+        D3D11_SUBRESOURCE_DATA agInit{};
+        agInit.pSysMem = initGain;
+        D3D11_SHADER_RESOURCE_VIEW_DESC agSrvDesc{};
+        agSrvDesc.Format = DXGI_FORMAT_UNKNOWN;
+        agSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+        agSrvDesc.Buffer.FirstElement = 0;
+        agSrvDesc.Buffer.NumElements = 1;
+        D3D11_UNORDERED_ACCESS_VIEW_DESC agUavDesc{};
+        agUavDesc.Format = DXGI_FORMAT_UNKNOWN;
+        agUavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+        agUavDesc.Buffer.FirstElement = 0;
+        agUavDesc.Buffer.NumElements = 1;
+        if (FAILED(dev->CreateBuffer(&agDesc, &agInit, &autoGainBuf)) ||
+            FAILED(dev->CreateShaderResourceView(autoGainBuf.Get(), &agSrvDesc, &autoGainSrv)) ||
+            FAILED(dev->CreateUnorderedAccessView(autoGainBuf.Get(), &agUavDesc, &autoGainUav))) {
             resetAllLocked();
             return false;
         }
@@ -688,16 +750,16 @@ int32_t runFilmD3d11Impl(
         fin.u0[1] = static_cast<uint32_t>(view->height);
         fin.u1[2] = exec->is_display_input ? 1u : 0u;
         fin.f0[3] = 0.0f;
-        ctx->UpdateSubresource(st.cb48.Get(), 0, nullptr, &fin, 0, 0);
-        ID3D11Buffer* cb = st.cb48.Get();
-        ID3D11ShaderResourceView* srvs[7] = {
+        ctx->UpdateSubresource(st.cb176.Get(), 0, nullptr, &fin, 0, 0);
+        ID3D11Buffer* cb = st.cb176.Get();
+        ID3D11ShaderResourceView* srvs[8] = {
             linSrv, st.dummyTex2D.srv.Get(),
             st.dummyTex3D.srv.Get(), st.dummyTex3D.srv.Get(), st.dummyTex3D.srv.Get(),
-            st.dummyTex3D.srv.Get(), st.dummyTex3D.srv.Get()
+            st.dummyTex3D.srv.Get(), st.dummyTex3D.srv.Get(), st.autoGainSrv.Get()
         };
         ctx->CSSetShader(st.filmFinishCs.Get(), nullptr, 0);
         ctx->CSSetConstantBuffers(0, 1, &cb);
-        ctx->CSSetShaderResources(0, 7, srvs);
+        ctx->CSSetShaderResources(0, 8, srvs);
         ctx->CSSetUnorderedAccessViews(0, 1, &outUav, nullptr);
         dispatch2D(ctx, view->width, view->height);
         unbindAll(ctx);
@@ -711,8 +773,9 @@ int32_t runFilmD3d11Impl(
     if (gate != RAWLAB_ANALOG_OK) return gate;
 
     const Lut3DData& stockLut = store->stockLuts[stock->lutIndex];
+    const bool useNegScan = (p.outputMode == FilmOutputMode::NegativeScan);
     const Lut3DData* printLut = nullptr;
-    if (p.printName != "none") {
+    if (!useNegScan && p.printName != "none") {
         const std::string resolvedPrint = (p.printName == "auto" || p.printName.empty())
             ? stock->defaultPrint : p.printName;
         printLut = store->findPrint(resolvedPrint);
@@ -944,7 +1007,44 @@ int32_t runFilmD3d11Impl(
         finalDensityTex = std::move(outDens);
     }
 
-    // Pass 5: Lab + Print + Rec.709 + Neutral strength blend -> outUav
+    // Pass 4.5: optional Negative Scan smaller_cast Auto-WB (16x16 grid reduction, decoupled from Exp/CMY)
+    NegativeScanKernelParams scanKernel{};
+    if (useNegScan) {
+        scanKernel = buildNegativeScanKernelParams(*stock, stockExt, &stockLut, &store->cctToCineon, p.negativeScan);
+        if (scanKernel.autoWbSmallerCast && !scanKernel.isMonochrome) {
+            ScanAutoWbCB awp{};
+            awp.u0[0] = static_cast<uint32_t>(w);
+            awp.u0[1] = static_cast<uint32_t>(h);
+            awp.u0[2] = isV4 ? 1u : 0u;
+            awp.u0[3] = scanKernel.isMonochrome ? 1u : 0u;
+            for (int j = 0; j < 4; ++j) {
+                awp.scanRow0[j] = scanKernel.scanRow0[j];
+                awp.scanRow1[j] = scanKernel.scanRow1[j];
+                awp.scanRow2[j] = scanKernel.scanRow2[j];
+            }
+            for (int j = 0; j < 3; ++j) {
+                awp.invGammaHi_pad[j] = scanKernel.invGammaHiContrast[j];
+                awp.invGammaSh_pad[j] = scanKernel.invGammaShContrast[j];
+                awp.blackFloor_pad[j] = scanKernel.blackFloorRgb[j];
+                awp.scanGain_pad[j] = scanKernel.autoWbScanGainRgb[j];
+            }
+            awp.labParams[0] = isV4 ? p.labVibrance : 0.0f;
+            awp.labParams[1] = isV4 ? p.labDensity : 0.0f;
+            awp.labParams[2] = isV4 ? p.labSeparation : 0.0f;
+            ctx->UpdateSubresource(st.cb144.Get(), 0, nullptr, &awp, 0, 0);
+            ID3D11Buffer* cb = st.cb144.Get();
+            ID3D11ShaderResourceView* s0 = finalDensityTex.srv.Get();
+            ID3D11UnorderedAccessView* u0 = st.autoGainUav.Get();
+            ctx->CSSetShader(st.scanAutoWbCs.Get(), nullptr, 0);
+            ctx->CSSetConstantBuffers(0, 1, &cb);
+            ctx->CSSetShaderResources(0, 1, &s0);
+            ctx->CSSetUnorderedAccessViews(0, 1, &u0, nullptr);
+            ctx->Dispatch(1, 1, 1);
+            unbindAll(ctx);
+        }
+    }
+
+    // Pass 5: Lab + Print/NegativeScan + Rec.709 + Neutral strength blend -> outUav
     FilmFinishCB fin{};
     fin.u0[0] = static_cast<uint32_t>(w);
     fin.u0[1] = static_cast<uint32_t>(h);
@@ -954,19 +1054,33 @@ int32_t runFilmD3d11Impl(
     fin.u1[1] = printLut ? 1u : 0u;
     fin.u1[2] = (exec->is_display_input ? 1u : 0u) | (isV4 ? 2u : 0u) |
                 ((isV4 && (store->filmPackFlags & 1u) != 0u) ? 4u : 0u);
+    fin.u1[3] = useNegScan ? 1u : 0u;
+    fin.u2[0] = (useNegScan && scanKernel.autoWbSmallerCast && !scanKernel.isMonochrome) ? 1u : 0u;
+    fin.u2[1] = scanKernel.isMonochrome ? 1u : 0u;
     fin.f0[0] = isV4 ? p.labVibrance : std::abs(p.labVibrance);
     fin.f0[1] = isV4 ? p.labDensity : std::abs(p.labDensity);
     fin.f0[2] = isV4 ? p.labSeparation : std::abs(p.labSeparation);
     fin.f0[3] = p.strength;
-    ctx->UpdateSubresource(st.cb48.Get(), 0, nullptr, &fin, 0, 0);
+    for (int j = 0; j < 4; ++j) {
+        fin.scanRow0[j] = scanKernel.scanRow0[j];
+        fin.scanRow1[j] = scanKernel.scanRow1[j];
+        fin.scanRow2[j] = scanKernel.scanRow2[j];
+    }
+    for (int j = 0; j < 3; ++j) {
+        fin.invGammaHi_pad[j] = scanKernel.invGammaHiContrast[j];
+        fin.invGammaSh_pad[j] = scanKernel.invGammaShContrast[j];
+        fin.blackFloor_pad[j] = scanKernel.blackFloorRgb[j];
+        fin.scanGain_pad[j] = scanKernel.scanGainRgb[j];
+    }
+    ctx->UpdateSubresource(st.cb176.Get(), 0, nullptr, &fin, 0, 0);
     {
-        ID3D11Buffer* cb = st.cb48.Get();
-        ID3D11ShaderResourceView* srvs[7] = {
-            linSrv, finalDensityTex.srv.Get(), vibSrv, denSrv, sepSrv, printSrv, rec709Srv
+        ID3D11Buffer* cb = st.cb176.Get();
+        ID3D11ShaderResourceView* srvs[8] = {
+            linSrv, finalDensityTex.srv.Get(), vibSrv, denSrv, sepSrv, printSrv, rec709Srv, st.autoGainSrv.Get()
         };
         ctx->CSSetShader(st.filmFinishCs.Get(), nullptr, 0);
         ctx->CSSetConstantBuffers(0, 1, &cb);
-        ctx->CSSetShaderResources(0, 7, srvs);
+        ctx->CSSetShaderResources(0, 8, srvs);
         ctx->CSSetUnorderedAccessViews(0, 1, &outUav, nullptr);
         dispatch2D(ctx, w, h);
         unbindAll(ctx);

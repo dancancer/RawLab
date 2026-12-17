@@ -343,6 +343,104 @@ public struct AnalogAcutanceSettings: Codable, Equatable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey { case enabled, amount, radius, ringing }
 }
 
+public enum AnalogFilmOutputMode: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case print
+    case negativeScan = "negative_scan"
+}
+
+public enum AnalogScanAutoWbMode: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case off
+    case smallerCast = "smaller_cast"
+}
+
+public struct AnalogNegativeScanSettings: Codable, Equatable, Hashable, Sendable {
+    public static let redNmRange: ClosedRange<Double> = 590.0...700.0
+    public static let greenNmRange: ClosedRange<Double> = 500.0...590.0
+    public static let blueNmRange: ClosedRange<Double> = 410.0...495.0
+    public static let bandwidthNmRange: ClosedRange<Double> = 10.0...100.0
+    public static let exposureEVRange: ClosedRange<Double> = -4.0...4.0
+    public static let contrastRange: ClosedRange<Double> = 0.5...2.0
+    public static let filterRange: ClosedRange<Double> = -1.0...1.0
+
+    public var redNm: Double = 650.0
+    public var greenNm: Double = 545.0
+    public var blueNm: Double = 450.0
+    public var bandwidthNm: Double = 40.0
+    public var autoWb: AnalogScanAutoWbMode = .off
+    public var exposureEV: Double = 0.0
+    public var contrast: Double = 1.0
+    public var cyan: Double = 0.0
+    public var magenta: Double = 0.0
+    public var yellow: Double = 0.0
+
+    public init(
+        redNm: Double = 650.0,
+        greenNm: Double = 545.0,
+        blueNm: Double = 450.0,
+        bandwidthNm: Double = 40.0,
+        autoWb: AnalogScanAutoWbMode = .off,
+        exposureEV: Double = 0.0,
+        contrast: Double = 1.0,
+        cyan: Double = 0.0,
+        magenta: Double = 0.0,
+        yellow: Double = 0.0
+    ) {
+        self.redNm = redNm
+        self.greenNm = greenNm
+        self.blueNm = blueNm
+        self.bandwidthNm = bandwidthNm
+        self.autoWb = autoWb
+        self.exposureEV = exposureEV == 0 ? 0 : exposureEV
+        self.contrast = contrast
+        self.cyan = cyan == 0 ? 0 : cyan
+        self.magenta = magenta == 0 ? 0 : magenta
+        self.yellow = yellow == 0 ? 0 : yellow
+    }
+
+    public var isDefault: Bool { self == Self() }
+    public var isValid: Bool {
+        redNm.isFinite && Self.redNmRange.contains(redNm)
+            && greenNm.isFinite && Self.greenNmRange.contains(greenNm)
+            && blueNm.isFinite && Self.blueNmRange.contains(blueNm)
+            && bandwidthNm.isFinite && Self.bandwidthNmRange.contains(bandwidthNm)
+            && exposureEV.isFinite && Self.exposureEVRange.contains(exposureEV)
+            && contrast.isFinite && Self.contrastRange.contains(contrast)
+            && cyan.isFinite && Self.filterRange.contains(cyan)
+            && magenta.isFinite && Self.filterRange.contains(magenta)
+            && yellow.isFinite && Self.filterRange.contains(yellow)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case contrast, cyan, magenta, yellow
+        case redNm = "red_nm"
+        case greenNm = "green_nm"
+        case blueNm = "blue_nm"
+        case bandwidthNm = "bandwidth_nm"
+        case autoWb = "auto_wb"
+        case exposureEV = "exposure_ev"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let candidate = Self(
+            redNm: try c.decodeIfPresent(Double.self, forKey: .redNm) ?? 650.0,
+            greenNm: try c.decodeIfPresent(Double.self, forKey: .greenNm) ?? 545.0,
+            blueNm: try c.decodeIfPresent(Double.self, forKey: .blueNm) ?? 450.0,
+            bandwidthNm: try c.decodeIfPresent(Double.self, forKey: .bandwidthNm) ?? 40.0,
+            autoWb: try c.decodeIfPresent(AnalogScanAutoWbMode.self, forKey: .autoWb) ?? .off,
+            exposureEV: try c.decodeIfPresent(Double.self, forKey: .exposureEV) ?? 0.0,
+            contrast: try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 1.0,
+            cyan: try c.decodeIfPresent(Double.self, forKey: .cyan) ?? 0.0,
+            magenta: try c.decodeIfPresent(Double.self, forKey: .magenta) ?? 0.0,
+            yellow: try c.decodeIfPresent(Double.self, forKey: .yellow) ?? 0.0
+        )
+        guard candidate.isValid else {
+            throw DecodingError.dataCorruptedError(forKey: .exposureEV, in: c, debugDescription: "Invalid analog negative scan settings")
+        }
+        self = candidate
+    }
+}
+
 public struct FilmEmulsionSettings: Codable, Equatable, Hashable, Sendable {
     public static let strengthRange: ClosedRange<Double> = 0.0...1.0
     public static let exposureEVRange: ClosedRange<Double> = -4.0...4.0
@@ -357,6 +455,8 @@ public struct FilmEmulsionSettings: Codable, Equatable, Hashable, Sendable {
     public var grain: AnalogGrainSettings = .init()
     public var lab: AnalogLabSettings = .init()
     public var acutance: AnalogAcutanceSettings = .init()
+    public var outputMode: AnalogFilmOutputMode = .print
+    public var negativeScan: AnalogNegativeScanSettings = .init()
 
     public init(
         enabled: Bool = false,
@@ -368,7 +468,9 @@ public struct FilmEmulsionSettings: Codable, Equatable, Hashable, Sendable {
         halation: AnalogHalationSettings = .init(),
         grain: AnalogGrainSettings = .init(),
         lab: AnalogLabSettings = .init(),
-        acutance: AnalogAcutanceSettings = .init()
+        acutance: AnalogAcutanceSettings = .init(),
+        outputMode: AnalogFilmOutputMode = .print,
+        negativeScan: AnalogNegativeScanSettings = .init()
     ) {
         self.enabled = enabled
         self.stock = stock
@@ -380,26 +482,33 @@ public struct FilmEmulsionSettings: Codable, Equatable, Hashable, Sendable {
         self.grain = grain
         self.lab = lab
         self.acutance = acutance
+        self.outputMode = outputMode
+        self.negativeScan = negativeScan
     }
 
     public var isDefault: Bool {
         !enabled && stock == "Portra 160" && printProfile == "auto" && format == .f35mm
             && strength == 1.0 && exposureEV == 0.0
             && halation.isDefault && grain.isDefault && lab.isDefault && acutance.isDefault
+            && outputMode == .print && negativeScan.isDefault
     }
     public var isActive: Bool { enabled }
+    public var usesNegativeScan: Bool { outputMode == .negativeScan || !negativeScan.isDefault }
     public var usesProAdvanced: Bool { lab.isActive || acutance.isActive }
     public var isValid: Bool {
         !stock.isEmpty && !printProfile.isEmpty
             && strength.isFinite && Self.strengthRange.contains(strength)
             && exposureEV.isFinite && Self.exposureEVRange.contains(exposureEV)
             && halation.isValid && grain.isValid && lab.isValid && acutance.isValid
+            && negativeScan.isValid
     }
 
     enum CodingKeys: String, CodingKey {
         case enabled, stock, format, strength, halation, grain, lab, acutance
         case printProfile = "print_profile"
         case exposureEV = "exposure_ev"
+        case outputMode = "output_mode"
+        case negativeScan = "negative_scan"
     }
 
     public init(from decoder: Decoder) throws {
@@ -414,12 +523,34 @@ public struct FilmEmulsionSettings: Codable, Equatable, Hashable, Sendable {
             halation: try c.decodeIfPresent(AnalogHalationSettings.self, forKey: .halation) ?? .init(),
             grain: try c.decodeIfPresent(AnalogGrainSettings.self, forKey: .grain) ?? .init(),
             lab: try c.decodeIfPresent(AnalogLabSettings.self, forKey: .lab) ?? .init(),
-            acutance: try c.decodeIfPresent(AnalogAcutanceSettings.self, forKey: .acutance) ?? .init()
+            acutance: try c.decodeIfPresent(AnalogAcutanceSettings.self, forKey: .acutance) ?? .init(),
+            outputMode: try c.decodeIfPresent(AnalogFilmOutputMode.self, forKey: .outputMode) ?? .print,
+            negativeScan: try c.decodeIfPresent(AnalogNegativeScanSettings.self, forKey: .negativeScan) ?? .init()
         )
         guard candidate.isValid else {
             throw DecodingError.dataCorruptedError(forKey: .strength, in: c, debugDescription: "Invalid film emulsion settings")
         }
         self = candidate
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(enabled, forKey: .enabled)
+        try c.encode(stock, forKey: .stock)
+        try c.encode(printProfile, forKey: .printProfile)
+        try c.encode(format, forKey: .format)
+        try c.encode(strength, forKey: .strength)
+        try c.encode(exposureEV, forKey: .exposureEV)
+        try c.encode(halation, forKey: .halation)
+        try c.encode(grain, forKey: .grain)
+        try c.encode(lab, forKey: .lab)
+        try c.encode(acutance, forKey: .acutance)
+        if usesNegativeScan {
+            try c.encode(outputMode, forKey: .outputMode)
+            if !negativeScan.isDefault {
+                try c.encode(negativeScan, forKey: .negativeScan)
+            }
+        }
     }
 }
 

@@ -226,6 +226,41 @@ float exposureGrainGain(float ev, float density, bool isReversal, float exposure
     float coupled = 1.0 + (zone - 1.0) * exposureCoupling;
     return max(0.0, coupled) * boundaryGuard;
 }
+
+float negScanTone(float u) {
+    if (u <= 0.55) return max(0.0, u);
+    float ex = u - 0.55;
+    return min(1.0, 0.55 + ex / (1.0 + ex * 1.45));
+}
+
+vec3 evalNegScanLinear(
+    vec3 c,
+    vec4 row0,
+    vec4 row1,
+    vec4 row2,
+    vec4 invGHi_pad,
+    vec4 invGSh_pad,
+    vec4 blkFloor_pad,
+    vec4 scanGain_pad,
+    uint isMono,
+    vec3 autoGain
+) {
+    vec3 dc = vec3(c.r - row0.w, c.g - row1.w, c.b - row2.w);
+    vec3 d = vec3(dot(row0.xyz, dc), dot(row1.xyz, dc), dot(row2.xyz, dc));
+    vec3 w = vec3(
+        analogSmoothstep(-0.06, 0.06, d.r),
+        analogSmoothstep(-0.06, 0.06, d.g),
+        analogSmoothstep(-0.06, 0.06, d.b)
+    );
+    vec3 g = mix(invGSh_pad.xyz, invGHi_pad.xyz, w);
+    vec3 r0 = 0.18 * pow(vec3(10.0), clamp(d * g, vec3(-4.0), vec3(3.0)));
+    vec3 e = max(vec3(0.0), r0 - blkFloor_pad.xyz) * scanGain_pad.xyz * autoGain;
+    if (isMono != 0u) {
+        float y = negScanTone(0.2126 * e.r + 0.7152 * e.g + 0.0722 * e.b);
+        return vec3(y);
+    }
+    return vec3(negScanTone(e.r), negScanTone(e.g), negScanTone(e.b));
+}
 )GLSL";
 
 inline constexpr const char* kGlesKernelScatter = R"GLSL(
@@ -650,6 +685,128 @@ void main() {
 }
 )GLSL";
 
+inline constexpr const char* kGlesKernelScanAutoWb = R"GLSL(
+layout(binding = 0) uniform sampler2D densityTex;
+layout(std430, binding = 0) writeonly buffer AutoGainOutBuf {
+    vec4 outAutoGain[];
+};
+uniform uvec4 u0; // width, height, isV4, isMono
+uniform vec4 scanRow0;
+uniform vec4 scanRow1;
+uniform vec4 scanRow2;
+uniform vec4 invGammaHi_pad;
+uniform vec4 invGammaSh_pad;
+uniform vec4 blackFloor_pad;
+uniform vec4 scanGain_pad;
+uniform vec4 labParams;
+
+shared vec4 sNear[64];
+shared vec4 sHi[64];
+shared vec2 sStats[64]; // (vegCnt, brightCnt)
+
+void main() {
+    uvec2 lid = gl_LocalInvocationID.xy;
+    if (lid.x < 8u && lid.y < 8u) {
+        uint tid1d = lid.y * 8u + lid.x;
+        vec3 nrSum = vec3(0.0);
+        float nrCnt = 0.0;
+        vec3 hiSum = vec3(0.0);
+        float hiCnt = 0.0;
+        float vegCnt = 0.0;
+        float brightCnt = 0.0;
+        uint w = u0.x;
+        uint h = u0.y;
+        for (uint sy = 0u; sy < 2u; ++sy) {
+            uint gy = lid.y * 2u + sy;
+            uint py = min(h - 1u, (gy * 2u + 1u) * h / 32u);
+            for (uint sx = 0u; sx < 2u; ++sx) {
+                uint gx = lid.x * 2u + sx;
+                uint px = min(w - 1u, (gx * 2u + 1u) * w / 32u);
+                vec3 c = texelFetch(densityTex, ivec2(int(px), int(py)), 0).rgb;
+                if (u0.z != 0u) {
+                    c = applyParametricLab(c, labParams.x, labParams.y, labParams.z);
+                }
+                vec3 s = evalNegScanLinear(c, scanRow0, scanRow1, scanRow2,
+                                           invGammaHi_pad, invGammaSh_pad,
+                                           blackFloor_pad, scanGain_pad, u0.w, vec3(1.0));
+                float mn = min(s.r, min(s.g, s.b));
+                float mx = max(s.r, max(s.g, s.b));
+                float y = 0.2126 * s.r + 0.7152 * s.g + 0.0722 * s.b;
+                float ratio = mx / max(mn, 1e-4);
+                if (y >= 0.08) {
+                    brightCnt += 1.0;
+                }
+                bool isDeepGreen = (s.g > s.r * 1.14) && (s.g > s.b * 1.12) && (y >= 0.03);
+                bool isSunlitGrass = (s.g >= s.r * 0.95) && (s.g > s.b * 1.24) &&
+                                     (s.r > s.b * 1.14) && (y >= 0.04);
+                if (isDeepGreen || isSunlitGrass) {
+                    vegCnt += 1.0;
+                    continue;
+                }
+                if (y >= 0.08 && y <= 0.85 && ratio < 1.20) {
+                    nrSum += s;
+                    nrCnt += 1.0;
+                }
+                if (y >= 0.45 && y <= 0.95 && ratio < 1.22) {
+                    hiSum += s;
+                    hiCnt += 1.0;
+                }
+            }
+        }
+        sNear[tid1d] = vec4(nrSum, nrCnt);
+        sHi[tid1d] = vec4(hiSum, hiCnt);
+        sStats[tid1d] = vec2(vegCnt, brightCnt);
+    }
+    barrier();
+    if (lid.x == 0u && lid.y == 0u) {
+        vec4 totNear = vec4(0.0);
+        vec4 totHi = vec4(0.0);
+        vec2 totStats = vec2(0.0);
+        for (uint i = 0u; i < 64u; ++i) {
+            totNear += sNear[i];
+            totHi += sHi[i];
+            totStats += sStats[i];
+        }
+        float vegFrac = totStats.x / 256.0;
+        float brightFrac = totStats.y / 256.0;
+        vec3 best = vec3(1.0);
+        if (brightFrac >= 0.15 && u0.w == 0u) {
+            float bestCast = 1e9;
+            if (totNear.w >= 10.0) {
+                vec3 m = max(totNear.rgb / totNear.w, vec3(1e-4));
+                if (!(vegFrac > 0.10 && m.g > min(m.r, m.b) * 1.03 && m.g >= m.r * 0.99)) {
+                    float yl = 0.2126 * m.r + 0.7152 * m.g + 0.0722 * m.b;
+                    vec3 gN = clamp(vec3(yl) / m, vec3(0.92), vec3(1.09));
+                    if (!(vegFrac > 0.10 && gN.g < max(gN.r, gN.b) * 0.98)) {
+                        float cN = abs(log(max(gN.r / max(gN.g, 1e-4), 1e-4))) +
+                                   abs(log(max(gN.b / max(gN.g, 1e-4), 1e-4)));
+                        best = gN;
+                        bestCast = cN;
+                    }
+                }
+            }
+            if (totHi.w >= 10.0) {
+                vec3 m = max(totHi.rgb / totHi.w, vec3(1e-4));
+                if (!(vegFrac > 0.10 && m.g > min(m.r, m.b) * 1.03 && m.g >= m.r * 0.99)) {
+                    float yl = 0.2126 * m.r + 0.7152 * m.g + 0.0722 * m.b;
+                    vec3 gH = clamp(vec3(yl) / m, vec3(0.92), vec3(1.09));
+                    if (!(vegFrac > 0.10 && gH.g < max(gH.r, gH.b) * 0.98)) {
+                        float cH = abs(log(max(gH.r / max(gH.g, 1e-4), 1e-4))) +
+                                   abs(log(max(gH.b / max(gH.g, 1e-4), 1e-4)));
+                        if (cH < bestCast) best = gH;
+                    }
+                }
+            }
+            if (brightFrac < 0.30) {
+                float wLuma = (brightFrac - 0.15) / 0.15;
+                best = mix(vec3(1.0), best, wLuma);
+            }
+        }
+        outAutoGain[0] = vec4(best, 1.0);
+    }
+}
+)GLSL";
+
 inline constexpr const char* kGlesKernelFilmFinish = R"GLSL(
 layout(binding = 0) uniform sampler2D rawLinTex;
 layout(binding = 1) uniform sampler2D densityTex;
@@ -658,10 +815,21 @@ layout(binding = 3) uniform sampler3D denLut;
 layout(binding = 4) uniform sampler3D sepLut;
 layout(binding = 5) uniform sampler3D printLut;
 layout(binding = 6) uniform sampler3D rec709Lut;
+layout(std430, binding = 0) readonly buffer AutoGainInBuf {
+    vec4 inAutoGain[];
+};
 layout(rgba32f, binding = 0) writeonly uniform highp image2D displayOutImg;
 uniform uvec4 u0; // width, height, hasVib, hasDen
-uniform uvec4 u1; // hasSep, hasPrint, displayInput, 0
+uniform uvec4 u1; // hasSep, hasPrint, displayInput, outputMode
+uniform uvec4 u2; // useAutoWb, isMonochrome, 0, 0
 uniform vec4 f0;  // absVib, absDen, absSep, strength
+uniform vec4 scanRow0;
+uniform vec4 scanRow1;
+uniform vec4 scanRow2;
+uniform vec4 invGammaHi_pad;
+uniform vec4 invGammaSh_pad;
+uniform vec4 blackFloor_pad;
+uniform vec4 scanGain_pad;
 
 void main() {
     uvec2 gid = gl_GlobalInvocationID.xy;
@@ -688,7 +856,13 @@ void main() {
     }
 
     vec3 filmDisplay;
-    if (u1.y != 0u) {
+    if (u1.w != 0u) {
+        vec3 autoGain = (u2.x != 0u) ? inAutoGain[0].rgb : vec3(1.0);
+        vec3 linScan = evalNegScanLinear(c, scanRow0, scanRow1, scanRow2,
+                                         invGammaHi_pad, invGammaSh_pad,
+                                         blackFloor_pad, scanGain_pad, u2.y, autoGain);
+        filmDisplay = vec3(srgbEncode(linScan.r), srgbEncode(linScan.g), srgbEncode(linScan.b));
+    } else if (u1.y != 0u) {
         vec3 printOut = sampleLut3DTetrahedral(printLut, c);
         if (isV4) {
             vec3 linSrgb = printIsLinSrgb ? printOut : rec2020ToLinearSrgb(printOut);

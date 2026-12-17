@@ -173,6 +173,32 @@ public sealed record AnalogAcutanceSettings(
     double Radius = 1.5,
     double Ringing = 0.25);
 
+public sealed record AnalogNegativeScanSettings(
+    double RedNm = 650.0,
+    double GreenNm = 545.0,
+    double BlueNm = 450.0,
+    double BandwidthNm = 40.0,
+    string AutoWb = "off",
+    double ExposureEv = 0.0,
+    double Contrast = 1.0,
+    double Cyan = 0.0,
+    double Magenta = 0.0,
+    double Yellow = 0.0)
+{
+    public static readonly AnalogNegativeScanSettings Default = new();
+    public bool IsDefault =>
+        Math.Abs(RedNm - Default.RedNm) <= 1e-9 &&
+        Math.Abs(GreenNm - Default.GreenNm) <= 1e-9 &&
+        Math.Abs(BlueNm - Default.BlueNm) <= 1e-9 &&
+        Math.Abs(BandwidthNm - Default.BandwidthNm) <= 1e-9 &&
+        string.Equals(AutoWb, Default.AutoWb, StringComparison.Ordinal) &&
+        Math.Abs(ExposureEv - Default.ExposureEv) <= 1e-9 &&
+        Math.Abs(Contrast - Default.Contrast) <= 1e-9 &&
+        Math.Abs(Cyan - Default.Cyan) <= 1e-9 &&
+        Math.Abs(Magenta - Default.Magenta) <= 1e-9 &&
+        Math.Abs(Yellow - Default.Yellow) <= 1e-9;
+}
+
 public sealed record FilmEmulsionSettings(
     bool Enabled = false,
     string Stock = "Portra 160",
@@ -183,7 +209,9 @@ public sealed record FilmEmulsionSettings(
     AnalogHalationSettings? Halation = null,
     AnalogGrainSettings? Grain = null,
     AnalogLabSettings? Lab = null,
-    AnalogAcutanceSettings? Acutance = null)
+    AnalogAcutanceSettings? Acutance = null,
+    string OutputMode = "print",
+    AnalogNegativeScanSettings? NegativeScan = null)
 {
     public static readonly FilmEmulsionSettings Default = new();
     public static readonly IReadOnlyList<string> StandardFormats = ["8mm", "16mm", "35mm", "120", "65mm"];
@@ -191,10 +219,18 @@ public sealed record FilmEmulsionSettings(
     {
         "8mm", "16mm", "35mm", "135", "120", "645", "65mm", "6x7", "4x5"
     };
+    public static readonly HashSet<string> ValidOutputModes = new(StringComparer.Ordinal)
+    {
+        "print", "negative_scan"
+    };
+    public static readonly HashSet<string> ValidScanAutoWbModes = new(StringComparer.Ordinal)
+    {
+        "off", "smaller_cast"
+    };
     private static readonly HashSet<string> KnownRootKeys = new(StringComparer.Ordinal)
     {
         "enabled", "stock", "print_profile", "format", "strength", "exposure_ev",
-        "halation", "grain", "lab", "acutance"
+        "halation", "grain", "lab", "acutance", "output_mode", "negative_scan"
     };
     private static readonly HashSet<string> KnownHalationKeys = new(StringComparer.Ordinal)
     {
@@ -212,11 +248,20 @@ public sealed record FilmEmulsionSettings(
     {
         "enabled", "amount", "radius", "ringing"
     };
+    private static readonly HashSet<string> KnownNegativeScanKeys = new(StringComparer.Ordinal)
+    {
+        "red_nm", "green_nm", "blue_nm", "bandwidth_nm",
+        "auto_wb", "exposure_ev", "contrast", "cyan", "magenta", "yellow"
+    };
 
     public AnalogHalationSettings EffectiveHalation => Halation ?? new();
     public AnalogGrainSettings EffectiveGrain => Grain ?? new();
     public AnalogLabSettings EffectiveLab => Lab ?? new();
     public AnalogAcutanceSettings EffectiveAcutance => Acutance ?? new();
+    public AnalogNegativeScanSettings EffectiveNegativeScan => NegativeScan ?? new();
+    public bool UsesNegativeScan =>
+        string.Equals(OutputMode, "negative_scan", StringComparison.Ordinal) ||
+        !EffectiveNegativeScan.IsDefault;
 
     public bool IsDefault(JsonElement? existing = null)
     {
@@ -252,7 +297,8 @@ public sealed record FilmEmulsionSettings(
             ac.Enabled ||
             Math.Abs(ac.Amount - defAc.Amount) > 1e-9 ||
             Math.Abs(ac.Radius - defAc.Radius) > 1e-9 ||
-            Math.Abs(ac.Ringing - defAc.Ringing) > 1e-9)
+            Math.Abs(ac.Ringing - defAc.Ringing) > 1e-9 ||
+            UsesNegativeScan)
         {
             return false;
         }
@@ -281,7 +327,8 @@ public sealed record FilmEmulsionSettings(
         return SubHasUnknown(obj, "halation", KnownHalationKeys) ||
                SubHasUnknown(obj, "grain", KnownGrainKeys) ||
                SubHasUnknown(obj, "lab", KnownLabKeys) ||
-               SubHasUnknown(obj, "acutance", KnownAcutanceKeys);
+               SubHasUnknown(obj, "acutance", KnownAcutanceKeys) ||
+               SubHasUnknown(obj, "negative_scan", KnownNegativeScanKeys);
     }
 
     public bool UsesProAdvanced
@@ -359,6 +406,27 @@ public sealed record FilmEmulsionSettings(
                 Ringing: GetNum(ao, "ringing", 0.25, 0.0, 1.0));
         }
 
+        var outputMode = GetStr(obj, "output_mode", "print");
+        if (!ValidOutputModes.Contains(outputMode)) outputMode = "print";
+
+        AnalogNegativeScanSettings? ns = null;
+        if (obj.TryGetProperty("negative_scan", out var nso) && nso.ValueKind == JsonValueKind.Object)
+        {
+            var awb = GetStr(nso, "auto_wb", "off");
+            if (!ValidScanAutoWbModes.Contains(awb)) awb = "off";
+            ns = new AnalogNegativeScanSettings(
+                RedNm: GetNum(nso, "red_nm", 650.0, 590.0, 700.0),
+                GreenNm: GetNum(nso, "green_nm", 545.0, 500.0, 590.0),
+                BlueNm: GetNum(nso, "blue_nm", 450.0, 410.0, 495.0),
+                BandwidthNm: GetNum(nso, "bandwidth_nm", 40.0, 10.0, 100.0),
+                AutoWb: awb,
+                ExposureEv: GetNum(nso, "exposure_ev", 0.0, -4.0, 4.0),
+                Contrast: GetNum(nso, "contrast", 1.0, 0.5, 2.0),
+                Cyan: GetNum(nso, "cyan", 0.0, -1.0, 1.0),
+                Magenta: GetNum(nso, "magenta", 0.0, -1.0, 1.0),
+                Yellow: GetNum(nso, "yellow", 0.0, -1.0, 1.0));
+        }
+
         return new FilmEmulsionSettings(
             Enabled: GetBool(obj, "enabled", false),
             Stock: GetStr(obj, "stock", "Portra 160"),
@@ -369,7 +437,9 @@ public sealed record FilmEmulsionSettings(
             Halation: hal,
             Grain: grain,
             Lab: lab,
-            Acutance: ac);
+            Acutance: ac,
+            OutputMode: outputMode,
+            NegativeScan: ns);
     }
 
     public JsonElement ToJsonElement(JsonElement? existing = null)
@@ -419,6 +489,36 @@ public sealed record FilmEmulsionSettings(
         ao["radius"] = Math.Clamp(ac.Radius, 0.4, 6.0);
         ao["ringing"] = Math.Clamp(ac.Ringing, 0.0, 1.0);
         obj["acutance"] = ao;
+
+        if (UsesNegativeScan)
+        {
+            obj["output_mode"] = ValidOutputModes.Contains(OutputMode) ? OutputMode : "print";
+            var ns = EffectiveNegativeScan;
+            if (!ns.IsDefault)
+            {
+                var nso = obj["negative_scan"] as JsonObject ?? new JsonObject();
+                nso["red_nm"] = Math.Clamp(ns.RedNm, 590.0, 700.0);
+                nso["green_nm"] = Math.Clamp(ns.GreenNm, 500.0, 590.0);
+                nso["blue_nm"] = Math.Clamp(ns.BlueNm, 410.0, 495.0);
+                nso["bandwidth_nm"] = Math.Clamp(ns.BandwidthNm, 10.0, 100.0);
+                nso["auto_wb"] = ValidScanAutoWbModes.Contains(ns.AutoWb) ? ns.AutoWb : "off";
+                nso["exposure_ev"] = Math.Clamp(ns.ExposureEv, -4.0, 4.0);
+                nso["contrast"] = Math.Clamp(ns.Contrast, 0.5, 2.0);
+                nso["cyan"] = Math.Clamp(ns.Cyan, -1.0, 1.0);
+                nso["magenta"] = Math.Clamp(ns.Magenta, -1.0, 1.0);
+                nso["yellow"] = Math.Clamp(ns.Yellow, -1.0, 1.0);
+                obj["negative_scan"] = nso;
+            }
+            else
+            {
+                obj.Remove("negative_scan");
+            }
+        }
+        else
+        {
+            obj.Remove("output_mode");
+            obj.Remove("negative_scan");
+        }
 
         using var doc = JsonDocument.Parse(obj.ToJsonString());
         return doc.RootElement.Clone();

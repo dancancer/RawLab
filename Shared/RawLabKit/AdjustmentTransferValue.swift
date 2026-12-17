@@ -305,9 +305,29 @@ public extension AdjustmentTransferValue {
             if let v = a["radius"] { guard let n = v.number, n.isFinite, AnalogAcutanceSettings.radiusRange.contains(n) else { return nil }; acutance.radius = n }
             if let v = a["ringing"] { guard let n = v.number, n.isFinite, AnalogAcutanceSettings.ringingRange.contains(n) else { return nil }; acutance.ringing = n }
         }
+        let outputMode: AnalogFilmOutputMode
+        if let v = object["output_mode"] {
+            guard let s = v.string, let om = AnalogFilmOutputMode(rawValue: s) else { return nil }
+            outputMode = om
+        } else { outputMode = .print }
+        var negativeScan = AnalogNegativeScanSettings()
+        if let nsVal = object["negative_scan"] {
+            guard let ns = nsVal.object, Set(ns.keys).isSubset(of: ["red_nm", "green_nm", "blue_nm", "bandwidth_nm", "auto_wb", "exposure_ev", "contrast", "cyan", "magenta", "yellow"]) else { return nil }
+            if let v = ns["red_nm"] { guard let n = v.number, n.isFinite, AnalogNegativeScanSettings.redNmRange.contains(n) else { return nil }; negativeScan.redNm = n }
+            if let v = ns["green_nm"] { guard let n = v.number, n.isFinite, AnalogNegativeScanSettings.greenNmRange.contains(n) else { return nil }; negativeScan.greenNm = n }
+            if let v = ns["blue_nm"] { guard let n = v.number, n.isFinite, AnalogNegativeScanSettings.blueNmRange.contains(n) else { return nil }; negativeScan.blueNm = n }
+            if let v = ns["bandwidth_nm"] { guard let n = v.number, n.isFinite, AnalogNegativeScanSettings.bandwidthNmRange.contains(n) else { return nil }; negativeScan.bandwidthNm = n }
+            if let v = ns["auto_wb"] { guard let s = v.string, let awb = AnalogScanAutoWbMode(rawValue: s) else { return nil }; negativeScan.autoWb = awb }
+            if let v = ns["exposure_ev"] { guard let n = v.number, n.isFinite, AnalogNegativeScanSettings.exposureEVRange.contains(n) else { return nil }; negativeScan.exposureEV = n }
+            if let v = ns["contrast"] { guard let n = v.number, n.isFinite, AnalogNegativeScanSettings.contrastRange.contains(n) else { return nil }; negativeScan.contrast = n }
+            if let v = ns["cyan"] { guard let n = v.number, n.isFinite, AnalogNegativeScanSettings.filterRange.contains(n) else { return nil }; negativeScan.cyan = n }
+            if let v = ns["magenta"] { guard let n = v.number, n.isFinite, AnalogNegativeScanSettings.filterRange.contains(n) else { return nil }; negativeScan.magenta = n }
+            if let v = ns["yellow"] { guard let n = v.number, n.isFinite, AnalogNegativeScanSettings.filterRange.contains(n) else { return nil }; negativeScan.yellow = n }
+        }
         let result = FilmEmulsionSettings(
             enabled: enabled, stock: stock, printProfile: printProfile, format: format,
-            strength: strength, exposureEV: exposureEV, halation: halation, grain: grain, lab: lab, acutance: acutance
+            strength: strength, exposureEV: exposureEV, halation: halation, grain: grain, lab: lab, acutance: acutance,
+            outputMode: outputMode, negativeScan: negativeScan
         )
         return result.isValid ? result : nil
     }
@@ -345,7 +365,7 @@ public extension FilmEmulsionSettings {
         if let iso = grain.isoOverride { grainObj["iso"] = .number(iso) }
         if let chroma = grain.chromaCoupling { grainObj["chroma_coupling"] = .number(chroma) }
         if let seed = grain.seed { grainObj["seed"] = .number(Double(seed)) }
-        return .object([
+        var obj: [String: AdjustmentTransferValue] = [
             "enabled": .boolean(enabled),
             "stock": .string(stock),
             "print_profile": .string(printProfile),
@@ -371,7 +391,25 @@ public extension FilmEmulsionSettings {
                 "radius": .number(acutance.radius),
                 "ringing": .number(acutance.ringing)
             ])
-        ])
+        ]
+        if usesNegativeScan {
+            obj["output_mode"] = .string(outputMode.rawValue)
+            if !negativeScan.isDefault {
+                obj["negative_scan"] = .object([
+                    "red_nm": .number(negativeScan.redNm),
+                    "green_nm": .number(negativeScan.greenNm),
+                    "blue_nm": .number(negativeScan.blueNm),
+                    "bandwidth_nm": .number(negativeScan.bandwidthNm),
+                    "auto_wb": .string(negativeScan.autoWb.rawValue),
+                    "exposure_ev": .number(negativeScan.exposureEV),
+                    "contrast": .number(negativeScan.contrast),
+                    "cyan": .number(negativeScan.cyan),
+                    "magenta": .number(negativeScan.magenta),
+                    "yellow": .number(negativeScan.yellow)
+                ])
+            }
+        }
+        return .object(obj)
     }
 }
 

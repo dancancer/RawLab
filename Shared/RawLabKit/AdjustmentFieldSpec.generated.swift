@@ -249,7 +249,7 @@ public enum AdjustmentFieldSpec {
         public static let looksFilmEmulsion = AdjustmentFieldDefinition(
             id: "looks.film_emulsion",
             group: "looks",
-            protocolSpec: AdjustmentProtocolSpec(transferable: true, valueType: .object, wirePrecision: .object, nullable: true, min: nil, max: nil, exclusiveMin: false, nonEmpty: false, allowedStringValues: [], allowedIntValues: [], objectKeys: ["enabled"], optionalKeys: ["acutance", "exposure_ev", "format", "grain", "halation", "lab", "print_profile", "stock", "strength"], isHDROnly: false, isHDRRelative: false, isHDRRendition: false),
+            protocolSpec: AdjustmentProtocolSpec(transferable: true, valueType: .object, wirePrecision: .object, nullable: true, min: nil, max: nil, exclusiveMin: false, nonEmpty: false, allowedStringValues: [], allowedIntValues: [], objectKeys: ["enabled"], optionalKeys: ["acutance", "exposure_ev", "format", "grain", "halation", "lab", "negative_scan", "output_mode", "print_profile", "stock", "strength"], isHDROnly: false, isHDRRelative: false, isHDRRendition: false),
             macosModel: AdjustmentFieldModelSpec(supported: true, modes: ["sdr"], storageType: "object", nullable: true, min: nil, max: nil, defaultValue: .none, scaleFromProtocol: "p", quantization: .continuous, hdrMin: nil, hdrMax: nil, hdrDefaultNumber: nil, hdrScaleFromProtocol: nil),
             iosModel: AdjustmentFieldModelSpec(supported: true, modes: ["sdr"], storageType: "object", nullable: true, min: nil, max: nil, defaultValue: .none, scaleFromProtocol: "p", quantization: .continuous, hdrMin: nil, hdrMax: nil, hdrDefaultNumber: nil, hdrScaleFromProtocol: nil)
         )

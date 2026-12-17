@@ -346,6 +346,357 @@ int main() {
         }
     }
 
+    // 5. A3 Physical Negative Scan: non-diagonal RealDye 400 neutrality & black-floor,
+    //    Auto-WB non-inversion (meadow/conifer/night/cast), controls sweep, Auto-WB decoupling,
+    //    !hasExtScan fallback, adversarial dye matrix hardening, and B&W/Reversal parity.
+    {
+        auto renderScanPair = [&](const sony2fuji::ImageData& img, const std::string& filmJson,
+                                  const char* label, sony2fuji::ImageData& outCpu, sony2fuji::ImageData& outGpu) {
+            sony2fuji::RenderParams p{};
+            p.intent = sony2fuji::RenderIntent::Preview;
+            p.analog.filmPresent = true;
+            p.analog.filmEnabled = true;
+            p.analog.filmJson = filmJson;
+            outCpu = runCpu(img, p);
+            const auto out = sony2fuji::renderPhotoMetalWithOutcome(
+                img, sony2fuji::ColorSpace::sRGB, p,
+                static_cast<uint32_t>(img.width), static_cast<uint32_t>(img.height), outGpu);
+            check(out.succeeded(), std::string(label) + " Metal render succeeded: " + out.message);
+            const double mae = computeMae(outCpu, outGpu);
+            std::cout << label << " CPU vs Metal MAE = " << mae << "\n";
+            check(mae < 0.004, std::string(label) + " CPU vs Metal MAE < 0.004");
+        };
+
+        auto meanRegion = [](const sony2fuji::ImageData& img, int x0, int x1, int y0, int y1) {
+            double sr = 0.0, sg = 0.0, sb = 0.0;
+            int cnt = 0;
+            for (int y = y0; y < y1; ++y) {
+                for (int x = x0; x < x1; ++x) {
+                    const auto& px = img.at(x, y);
+                    sr += px.r; sg += px.g; sb += px.b;
+                    ++cnt;
+                }
+            }
+            const double inv = 1.0 / static_cast<double>(std::max(1, cnt));
+            return std::array<double, 3>{sr * inv, sg * inv, sb * inv};
+        };
+
+        // 5A. Neutral ramp on realistic asymmetric-D_min off-diagonal RealDye 400
+        {
+            const float rampVals[8] = {0.0f, 0.004f, 0.02f, 0.04f, 0.09f, 0.18f, 0.55f, 0.90f};
+            sony2fuji::ImageData ramp(256, 128);
+            for (int y = 0; y < ramp.height; ++y) {
+                for (int x = 0; x < ramp.width; ++x) {
+                    const float v = rampVals[std::min(7, x / 32)];
+                    ramp.at(x, y) = {v, v, v};
+                }
+            }
+            sony2fuji::ImageData rCpu, rGpu;
+            renderScanPair(
+                ramp,
+                R"({"enabled":true,"stock":"Synthetic RealDye 400","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{}})",
+                "A3 RealDye 400 Neutral Ramp",
+                rCpu, rGpu);
+
+            double prevY = -1.0;
+            for (int s = 0; s < 8; ++s) {
+                const auto m = meanRegion(rGpu, s * 32 + 4, (s + 1) * 32 - 4, 16, 112);
+                const double y = 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2];
+                const double spread = std::max({m[0], m[1], m[2]}) - std::min({m[0], m[1], m[2]});
+                if (s == 0) {
+                    check(std::max({m[0], m[1], m[2]}) < 0.015,
+                          "A3 RealDye 400 pure black has zero maroon floor lift");
+                } else if (s == 1) {
+                    check(std::max({m[0], m[1], m[2]}) < 0.030 && spread < 0.025,
+                          "A3 RealDye 400 0.004 near-black stays dark & neutral");
+                } else {
+                    check(spread < 0.040,
+                          "A3 RealDye 400 neutral strip " + std::to_string(s) + " stays neutral (spread=" + std::to_string(spread) + ")");
+                }
+                if (s == 5) {
+                    check(y > 0.36 && y < 0.54,
+                          "A3 RealDye 400 18% mid-gray anchors near sRGB(0.18) (y=" + std::to_string(y) + ")");
+                }
+                if (s > 0) {
+                    check(y >= prevY - 1e-4, "A3 RealDye 400 neutral ramp is monotonic");
+                }
+                prevY = y;
+            }
+            check(prevY > 0.75, "A3 RealDye 400 0.90 highlight retains bright headroom");
+        }
+
+        // 5B. Auto-WB non-inversion on sunlit meadow (p12), dark conifer (p06), night neon (p13), and genuine cast
+        {
+            // Sunlit yellow-green meadow (80% grass + 20% bright sky)
+            sony2fuji::ImageData meadow(128, 128);
+            for (int y = 0; y < 128; ++y) {
+                for (int x = 0; x < 128; ++x) {
+                    if (y < 26) {
+                        meadow.at(x, y) = {0.48f, 0.50f, 0.53f};
+                    } else {
+                        const float mod = 0.90f + 0.20f * static_cast<float>((x + y) & 7) / 7.0f;
+                        meadow.at(x, y) = {0.145f * mod, 0.195f * mod, 0.055f * mod};
+                    }
+                }
+            }
+            sony2fuji::ImageData mOffCpu, mOffGpu, mAwbCpu, mAwbGpu;
+            renderScanPair(
+                meadow,
+                R"({"enabled":true,"stock":"Synthetic RealDye 400","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"off"}})",
+                "A3 Sunlit Meadow Off", mOffCpu, mOffGpu);
+            renderScanPair(
+                meadow,
+                R"({"enabled":true,"stock":"Synthetic RealDye 400","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"smaller_cast"}})",
+                "A3 Sunlit Meadow Auto-WB", mAwbCpu, mAwbGpu);
+            const auto grassOff = meanRegion(mOffGpu, 8, 120, 32, 120);
+            const auto grassAwb = meanRegion(mAwbGpu, 8, 120, 32, 120);
+            check(grassAwb[1] > grassAwb[0] && grassAwb[1] > grassAwb[2] + 0.08,
+                  "A3 Sunlit Meadow Auto-WB preserves green grass without magenta flip");
+            check((grassAwb[1] - grassAwb[0]) >= (grassOff[1] - grassOff[0]) - 0.035,
+                  "A3 Sunlit Meadow Auto-WB does not crush green-red separation");
+
+            // Dark conifer forest (85% deep green + 15% shaded bark)
+            sony2fuji::ImageData conifer(128, 128);
+            for (int y = 0; y < 128; ++y) {
+                for (int x = 0; x < 128; ++x) {
+                    if (x < 19) {
+                        conifer.at(x, y) = {0.045f, 0.040f, 0.032f};
+                    } else {
+                        conifer.at(x, y) = {0.030f, 0.055f, 0.018f};
+                    }
+                }
+            }
+            sony2fuji::ImageData cCpu, cGpu;
+            renderScanPair(
+                conifer,
+                R"({"enabled":true,"stock":"Synthetic RealDye 400","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"smaller_cast"}})",
+                "A3 Dark Conifer Auto-WB", cCpu, cGpu);
+            const auto cMean = meanRegion(cGpu, 24, 120, 8, 120);
+            check(cMean[1] > cMean[0] && cMean[1] > cMean[2],
+                  "A3 Dark Conifer Auto-WB preserves deep green without magenta shift");
+
+            // Night neon (88% dark 0.0025 sky + 12% bright neon)
+            sony2fuji::ImageData night(128, 128);
+            for (int y = 0; y < 128; ++y) {
+                for (int x = 0; x < 128; ++x) {
+                    if (y >= 112 && x < 96) {
+                        if (x < 48) night.at(x, y) = {0.95f, 0.15f, 0.45f};
+                        else night.at(x, y) = {0.10f, 0.80f, 0.95f};
+                    } else {
+                        night.at(x, y) = {0.0025f, 0.0025f, 0.0030f};
+                    }
+                }
+            }
+            sony2fuji::ImageData nOffCpu, nOffGpu, nAwbCpu, nAwbGpu;
+            renderScanPair(
+                night,
+                R"({"enabled":true,"stock":"Synthetic RealDye 400","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"off"}})",
+                "A3 Night Neon Off", nOffCpu, nOffGpu);
+            renderScanPair(
+                night,
+                R"({"enabled":true,"stock":"Synthetic RealDye 400","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"smaller_cast"}})",
+                "A3 Night Neon Auto-WB", nAwbCpu, nAwbGpu);
+            const auto skyMean = meanRegion(nAwbGpu, 8, 120, 8, 96);
+            check(std::max({skyMean[0], skyMean[1], skyMean[2]}) < 0.025,
+                  "A3 Night Neon sky stays jet-dark with zero maroon lift");
+            check(computeMae(nOffGpu, nAwbGpu) < 0.003,
+                  "A3 Night Neon luma gate keeps Auto-WB neutral (no neon cast shift)");
+
+            // Genuine mild fluorescent green cast on a neutral room scene (G/R = 1.11 < 1.14)
+            sony2fuji::ImageData castScene(128, 128);
+            for (int y = 0; y < 128; ++y) {
+                for (int x = 0; x < 128; ++x) {
+                    const float base = 0.14f + 0.22f * static_cast<float>(x) / 127.0f;
+                    castScene.at(x, y) = {base * 0.95f, base * 1.07f, base * 0.94f};
+                }
+            }
+            sony2fuji::ImageData kOffCpu, kOffGpu, kAwbCpu, kAwbGpu;
+            renderScanPair(
+                castScene,
+                R"({"enabled":true,"stock":"Synthetic RealDye 400","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"off"}})",
+                "A3 Mild Cast Off", kOffCpu, kOffGpu);
+            renderScanPair(
+                castScene,
+                R"({"enabled":true,"stock":"Synthetic RealDye 400","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"smaller_cast"}})",
+                "A3 Mild Cast Auto-WB", kAwbCpu, kAwbGpu);
+            const auto mCastOff = meanRegion(kOffGpu, 16, 112, 16, 112);
+            const auto mCastAwb = meanRegion(kAwbGpu, 16, 112, 16, 112);
+            const double spOff = std::max({mCastOff[0], mCastOff[1], mCastOff[2]}) - std::min({mCastOff[0], mCastOff[1], mCastOff[2]});
+            const double spAwb = std::max({mCastAwb[0], mCastAwb[1], mCastAwb[2]}) - std::min({mCastAwb[0], mCastAwb[1], mCastAwb[2]});
+            check(spAwb < spOff - 0.008,
+                  "A3 Auto-WB reduces genuine mild green cast on neutral scene (off=" + std::to_string(spOff) + ", awb=" + std::to_string(spAwb) + ")");
+        }
+
+        // 5C. Scan controls sweep + CMY/Exposure Auto-WB decoupling + !hasExtScan fallback + B&W/Reversal parity
+        {
+            sony2fuji::ImageData ctrlImg(128, 128);
+            for (int y = 0; y < 128; ++y) {
+                for (int x = 0; x < 128; ++x) {
+                    if (x < 32) ctrlImg.at(x, y) = {0.0f, 0.0f, 0.0f};
+                    else if (x < 96) ctrlImg.at(x, y) = {0.18f, 0.18f, 0.18f};
+                    else ctrlImg.at(x, y) = {0.65f, 0.65f, 0.65f};
+                }
+            }
+            sony2fuji::ImageData baseC, baseG, hiExpC, hiExpG, loExpC, loExpG, hiConC, hiConG, loConC, loConG;
+            renderScanPair(ctrlImg, R"({"enabled":true,"stock":"Synthetic RealDye 400","strength":1.0,"output_mode":"negative_scan","negative_scan":{}})", "A3 Ctrl Base", baseC, baseG);
+            renderScanPair(ctrlImg, R"({"enabled":true,"stock":"Synthetic RealDye 400","strength":1.0,"output_mode":"negative_scan","negative_scan":{"exposure_ev":0.7}})", "A3 Ctrl Exp+0.7", hiExpC, hiExpG);
+            renderScanPair(ctrlImg, R"({"enabled":true,"stock":"Synthetic RealDye 400","strength":1.0,"output_mode":"negative_scan","negative_scan":{"exposure_ev":-0.7}})", "A3 Ctrl Exp-0.7", loExpC, loExpG);
+            renderScanPair(ctrlImg, R"({"enabled":true,"stock":"Synthetic RealDye 400","strength":1.0,"output_mode":"negative_scan","negative_scan":{"contrast":1.35}})", "A3 Ctrl Contrast 1.35", hiConC, hiConG);
+            renderScanPair(ctrlImg, R"({"enabled":true,"stock":"Synthetic RealDye 400","strength":1.0,"output_mode":"negative_scan","negative_scan":{"contrast":0.75}})", "A3 Ctrl Contrast 0.75", loConC, loConG);
+
+            const auto bMid = meanRegion(baseG, 40, 88, 16, 112);
+            const auto hMid = meanRegion(hiExpG, 40, 88, 16, 112);
+            const auto lMid = meanRegion(loExpG, 40, 88, 16, 112);
+            const auto hBlk = meanRegion(hiExpG, 4, 28, 16, 112);
+            check(hMid[1] > bMid[1] + 0.05 && lMid[1] < bMid[1] - 0.05, "A3 scan exposure_ev shifts mid-gray monotonically");
+            check(std::max({hBlk[0], hBlk[1], hBlk[2]}) < 0.015, "A3 scan exposure_ev=+0.7 keeps black pinned at 0");
+            const auto hcHi = meanRegion(hiConG, 100, 124, 16, 112);
+            const auto lcHi = meanRegion(loConG, 100, 124, 16, 112);
+            check(hcHi[1] > lcHi[1] + 0.04, "A3 scan contrast increases highlight-to-mid separation");
+
+            // Wavelength + narrow/broad FWHM parity & neutrality
+            for (const char* wlJson : {
+                R"({"enabled":true,"stock":"Synthetic RealDye 400","strength":1.0,"output_mode":"negative_scan","negative_scan":{"red_nm":670,"bandwidth_nm":40}})",
+                R"({"enabled":true,"stock":"Synthetic RealDye 400","strength":1.0,"output_mode":"negative_scan","negative_scan":{"bandwidth_nm":15}})",
+                R"({"enabled":true,"stock":"Synthetic RealDye 400","strength":1.0,"output_mode":"negative_scan","negative_scan":{"bandwidth_nm":80}})",
+            }) {
+                sony2fuji::ImageData wC, wG;
+                renderScanPair(ctrlImg, wlJson, "A3 Wavelength/FWHM", wC, wG);
+                const auto wBlk = meanRegion(wG, 4, 28, 16, 112);
+                const auto wMid = meanRegion(wG, 40, 88, 16, 112);
+                check(std::max({wBlk[0], wBlk[1], wBlk[2]}) < 0.015, "A3 wavelength/FWHM preserves jet black");
+                check(std::max({wMid[0], wMid[1], wMid[2]}) - std::min({wMid[0], wMid[1], wMid[2]}) < 0.06,
+                      "A3 wavelength/FWHM stays well-balanced on mid-gray");
+            }
+
+            // CMY + Auto-WB decoupling (end-to-end Metal & CPU): cyan=+0.50 MUST NOT be fought by Auto-WB!
+            sony2fuji::ImageData awbZeroC, awbZeroG, awbCyanC, awbCyanG, offCyanC, offCyanG;
+            renderScanPair(
+                ctrlImg,
+                R"({"enabled":true,"stock":"Synthetic RealDye 400","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"smaller_cast","cyan":0.0}})",
+                "A3 Decouple AWB Cyan=0", awbZeroC, awbZeroG);
+            renderScanPair(
+                ctrlImg,
+                R"({"enabled":true,"stock":"Synthetic RealDye 400","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"smaller_cast","cyan":0.5}})",
+                "A3 Decouple AWB Cyan=+0.5", awbCyanC, awbCyanG);
+            renderScanPair(
+                ctrlImg,
+                R"({"enabled":true,"stock":"Synthetic RealDye 400","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"off","cyan":0.5}})",
+                "A3 Decouple Off Cyan=+0.5", offCyanC, offCyanG);
+            const auto zMid = meanRegion(awbZeroG, 40, 88, 16, 112);
+            const auto cMid = meanRegion(awbCyanG, 40, 88, 16, 112);
+            const auto oMid = meanRegion(offCyanG, 40, 88, 16, 112);
+            check(cMid[0] < zMid[0] - 0.025 && cMid[1] > zMid[1] + 0.005 && cMid[2] > zMid[2] + 0.005,
+                  "A3 CMY cyan=+0.5 applies full luma-neutral shift when Auto-WB is enabled");
+            check(std::abs(cMid[0] - oMid[0]) < 0.005 && std::abs(cMid[1] - oMid[1]) < 0.005 && std::abs(cMid[2] - oMid[2]) < 0.005,
+                  "A3 Auto-WB does not fight user cyan=+0.5 trim (matches auto_wb=off on neutral gray)");
+
+            // Direct unit checks on buildNegativeScanKernelParams & solveSmallerCastAutoWbFromSamples
+            const auto* store = rawlab::analog::loadAssetStore();
+            check(store != nullptr, "loadAssetStore non-null for A3 kernel unit tests");
+            if (store) {
+                const auto* rdStock = store->findStock("Synthetic RealDye 400");
+                check(rdStock != nullptr, "Synthetic RealDye 400 found");
+                if (rdStock) {
+                    const auto* rdExt = store->findStockExt(*rdStock);
+                    const auto* rdLut = &store->stockLuts[rdStock->lutIndex];
+
+                    rawlab::analog::ParsedNegativeScanParams pBase{};
+                    pBase.autoWb = rawlab::analog::ScanAutoWbMode::SmallerCast;
+                    auto pTrim = pBase;
+                    pTrim.cyan = 0.50f;
+                    pTrim.magenta = -0.35f;
+                    pTrim.yellow = 0.40f;
+                    pTrim.exposureEv = -1.50f;
+                    auto pRed670 = pBase;
+                    pRed670.redNm = 670.0f;
+
+                    const auto kBase = rawlab::analog::buildNegativeScanKernelParams(*rdStock, rdExt, rdLut, &store->cctToCineon, pBase);
+                    const auto kTrim = rawlab::analog::buildNegativeScanKernelParams(*rdStock, rdExt, rdLut, &store->cctToCineon, pTrim);
+                    const auto kRed670 = rawlab::analog::buildNegativeScanKernelParams(*rdStock, rdExt, rdLut, &store->cctToCineon, pRed670);
+
+                    for (int ch = 0; ch < 3; ++ch) {
+                        check(std::abs(kBase.autoWbScanGainRgb[ch] - kTrim.autoWbScanGainRgb[ch]) < 1e-6f,
+                              "autoWbScanGainRgb is strictly invariant to user CMY & exposure_ev");
+                    }
+                    check(std::abs(kBase.autoWbScanGainRgb[0] - kRed670.autoWbScanGainRgb[0]) > 1e-4f ||
+                          std::abs(kBase.scanRow0[0] - kRed670.scanRow0[0]) > 1e-4f,
+                          "scanner wavelength shift (red_nm=670) remains visible to Auto-WB sampling");
+
+                    std::vector<rawlab::analog::Vec3> samples(64, {kBase.scanRow0[3] + 0.02f, kBase.scanRow1[3] + 0.03f, kBase.scanRow2[3] + 0.01f});
+                    const auto gBase = rawlab::analog::solveSmallerCastAutoWbFromSamples(samples.data(), 64, kBase);
+                    const auto gTrim = rawlab::analog::solveSmallerCastAutoWbFromSamples(samples.data(), 64, kTrim);
+                    check(std::abs(gBase.r - gTrim.r) < 1e-6f && std::abs(gBase.g - gTrim.g) < 1e-6f && std::abs(gBase.b - gTrim.b) < 1e-6f,
+                          "solveSmallerCastAutoWbFromSamples returns identical gains regardless of user CMY/exposure_ev");
+
+                    // !hasExtScan fallback (A4-only pack) with nullptr stockLut AND with real stockLut + useCctToCineon=true + baseEv!=0
+                    rawlab::analog::StockExtData zeroExt{};
+                    zeroExt.valid = true;
+                    const auto kNullLut = rawlab::analog::buildNegativeScanKernelParams(*rdStock, &zeroExt, nullptr, nullptr, pBase);
+                    check(std::isfinite(kNullLut.invGammaHiContrast[0]) && kNullLut.invGammaHiContrast[0] > 0.1f &&
+                          std::isfinite(kNullLut.blackFloorRgb[0]),
+                          "!hasExtScan fallback handles nullptr stockLut cleanly");
+
+                    rawlab::analog::StockEntry c2cStock = *rdStock;
+                    c2cStock.useCctToCineon = true;
+                    c2cStock.baseEv = 0.5f;
+                    const auto kC2c = rawlab::analog::buildNegativeScanKernelParams(c2cStock, &zeroExt, rdLut, nullptr, pBase);
+                    const float rs0 = kC2c.scanRow0[0] + kC2c.scanRow0[1] + kC2c.scanRow0[2];
+                    const float rs1 = kC2c.scanRow1[0] + kC2c.scanRow1[1] + kC2c.scanRow1[2];
+                    const float rs2 = kC2c.scanRow2[0] + kC2c.scanRow2[1] + kC2c.scanRow2[2];
+                    check(std::abs(rs0 - 1.0f) < 1e-4f && std::abs(rs1 - 1.0f) < 1e-4f && std::abs(rs2 - 1.0f) < 1e-4f,
+                          "!hasExtScan + useCctToCineon + baseEv!=0 produces unit row-sum matrix");
+
+                    // Adversarial malformed dye matrix (negative/zero dyes) -> safe identity row-sum fallback
+                    rawlab::analog::StockExtData badExt = *rdExt;
+                    badExt.dyeC41.fill(0.0f);
+                    badExt.dyeM41.fill(-2.0f);
+                    badExt.dyeY41.fill(0.0f);
+                    auto pAdv = pBase;
+                    pAdv.redNm = 685.0f;
+                    pAdv.bandwidthNm = 15.0f;
+                    const auto kBad = rawlab::analog::buildNegativeScanKernelParams(*rdStock, &badExt, rdLut, nullptr, pAdv);
+                    const float brs0 = kBad.scanRow0[0] + kBad.scanRow0[1] + kBad.scanRow0[2];
+                    const float brs1 = kBad.scanRow1[0] + kBad.scanRow1[1] + kBad.scanRow1[2];
+                    const float brs2 = kBad.scanRow2[0] + kBad.scanRow2[1] + kBad.scanRow2[2];
+                    check(std::isfinite(brs0) && std::abs(brs0 - 1.0f) < 1e-4f &&
+                          std::isfinite(brs1) && std::abs(brs1 - 1.0f) < 1e-4f &&
+                          std::isfinite(brs2) && std::abs(brs2 - 1.0f) < 1e-4f,
+                          "Adversarial malformed dye spectra falls back to finite unit row-sum matrix");
+
+                    // Non-monotonic red toe bump (800T unbacked pattern: c(0.003) > c(0.0))
+                    rawlab::analog::StockExtData bumpExt = *rdExt;
+                    bumpExt.scanBlackNormD = {0.145f, 0.095f, 0.110f};
+                    bumpExt.scanGrayNormD = {0.480f, 0.440f, 0.460f};
+                    const auto kBump = rawlab::analog::buildNegativeScanKernelParams(*rdStock, &bumpExt, rdLut, nullptr, pBase);
+                    const auto pxBump = rawlab::analog::evalNegativeScanNormalizedDensity({0.145f, 0.095f, 0.110f}, kBump);
+                    check(pxBump.r < 0.005f && pxBump.g < 0.005f && pxBump.b < 0.005f,
+                          "Per-channel blackFloorRgb zeroes non-monotonic red toe bump (zero maroon lift)");
+                }
+            }
+
+            // End-to-end A4-only !hasExtScan (Synthetic Neg 160, useC2C=true), B&W achromatic, and Reversal Negative Scan parity
+            sony2fuji::ImageData c2cC, c2cG, bwScanC, bwScanG, slideScanC, slideScanG;
+            renderScanPair(
+                scene,
+                R"({"enabled":true,"stock":"Synthetic Neg 160","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"smaller_cast"}})",
+                "A3 A4-Only Fallback (Neg 160 useC2C)", c2cC, c2cG);
+            renderScanPair(
+                scene,
+                R"({"enabled":true,"stock":"Synthetic BW 400","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"smaller_cast","cyan":0.3,"contrast":1.15}})",
+                "A3 B&W Negative Scan", bwScanC, bwScanG);
+            double maxBwDiff = 0.0;
+            for (const auto& px : bwScanG.pixels) {
+                maxBwDiff = std::max(maxBwDiff, static_cast<double>(std::max({std::abs(px.r - px.g), std::abs(px.g - px.b), std::abs(px.r - px.b)})));
+            }
+            check(maxBwDiff < 1e-4, "A3 B&W Negative Scan Metal output stays strictly achromatic (R == G == B)");
+            renderScanPair(
+                scene,
+                R"({"enabled":true,"stock":"Synthetic Slide 100","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"smaller_cast"}})",
+                "A3 Reversal Negative Scan", slideScanC, slideScanG);
+        }
+    }
+
     if (gFailures == 0) {
         std::cout << "analog_engine_metal_parity_tests: ALL PASSED\n";
     }

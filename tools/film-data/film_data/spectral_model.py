@@ -643,6 +643,7 @@ def bake_color_negative_stock_lut(
         "display_name": cfg.display_name,
         "source_material": cfg.material_id,
         "inferred_rules": list(mat.inferred_rules) + list(cfg.extra_rules),
+        "scan_gray_dyes_rgb": [float(x) for x in gray_dyes[0, [2, 1, 0]]],
     }
     return lut, meta
 
@@ -744,6 +745,7 @@ def bake_reversal_stock_lut(
         "display_name": cfg.display_name,
         "source_material": cfg.material_id,
         "max_dyes_rgb": [float(x) for x in max_dyes[[2, 1, 0]]],
+        "scan_gray_dyes_rgb": [float(x) for x in a_mid[[2, 1, 0]]],
         "inferred_rules": list(mat.inferred_rules) + list(cfg.extra_rules),
     }
     return lut, meta
@@ -1103,4 +1105,94 @@ def compute_grain_ext_from_material(cfg: StockBakeConfig, mat: FilmMaterialData)
         "grain_clump": 0.24 if not mat.is_bw else 0.28,
         "grain_chroma": 0.0 if mat.is_bw else (0.34 if mat.is_reversal else 0.38),
         "grain_curves_rgb": curves_norm,
+    }
+
+
+def _sample_lut_tetrahedral_neutral(lut: np.ndarray, linear_val: float) -> np.ndarray:
+    """Evaluate a 33^3 (B, G, R, 3) ACEScct stock LUT at neutral gray linear_val via tetrahedral interpolation."""
+    x = max(float(linear_val), 0.0)
+    cut = 0.0078125
+    if x <= cut:
+        cct = 10.5402377416545 * x + 0.0729055341958355
+    else:
+        cct = (float(np.log2(x)) + 9.72) / 17.52
+    cct = float(np.clip(cct, 0.0, 1.0))
+    n = lut.shape[0]
+    p = cct * (n - 1)
+    i0 = min(max(int(np.floor(p)), 0), n - 2)
+    f = p - i0
+    c000 = lut[i0, i0, i0].astype(np.float64)
+    c111 = lut[i0 + 1, i0 + 1, i0 + 1].astype(np.float64)
+    return c000 + f * (c111 - c000)
+
+
+def compute_scan_ext_from_material(
+    mat: FilmMaterialData,
+    stock_meta: dict[str, Any],
+    baked_lut: np.ndarray | None = None,
+    base_ev: float = 0.0,
+) -> dict[str, Any]:
+    """Sample 41-band (380..780nm @ 10nm) dye spectra + Smooth Dual-Slope Cineon scan anchors for A3."""
+    d_min_41 = mat.d_min[::2].astype(np.float32)  # (41,)
+    if mat.is_bw:
+        dye_y_41 = np.ones(41, dtype=np.float32)
+        dye_m_41 = np.ones(41, dtype=np.float32)
+        dye_c_41 = np.ones(41, dtype=np.float32)
+        gray_dyes = [0.55, 0.55, 0.55]
+        gamma_sh = [0.85, 0.85, 0.85]
+        gamma_hi = [0.85, 0.85, 0.85]
+        gray_norm_d = [0.43, 0.43, 0.43]
+        black_norm_d = [0.08, 0.08, 0.08]
+    else:
+        dye_y_41 = mat.dyes[::2, 0].astype(np.float32)
+        dye_m_41 = mat.dyes[::2, 1].astype(np.float32)
+        dye_c_41 = mat.dyes[::2, 2].astype(np.float32)
+        gray_dyes = list(stock_meta.get("scan_gray_dyes_rgb", [0.85, 0.85, 0.85]))
+        gamma_sh = [0.65, 0.65, 0.65]
+        gamma_hi = [0.65, 0.65, 0.65]
+        gray_norm_d = [D_PRINT_MID / D_PRINT_SPAN] * 3
+        black_norm_d = [0.18, 0.12, 0.16]
+
+    if baked_lut is not None:
+        exp_s = float(2.0 ** base_ev)
+
+        def at_x(x: float) -> np.ndarray:
+            return _sample_lut_tetrahedral_neutral(baked_lut, x * exp_s)
+
+        c_mid = at_x(0.18)
+        c_000 = at_x(0.0)
+        c_raw_blk = np.max(np.stack([c_000, at_x(0.001), at_x(0.002), at_x(0.005)], axis=0), axis=0)
+        if not mat.is_bw:
+            c_020 = at_x(0.020)
+            c_blk = np.minimum(c_raw_blk, np.maximum(c_000, c_020 - 0.025))
+        else:
+            c_blk = c_raw_blk
+
+        xs_sh = np.array([0.04, 0.09], dtype=np.float64)
+        w_sh = np.array([1.0, 1.4], dtype=np.float64)
+        u_sh = np.log10(xs_sh / 0.18)
+        dc_sh = np.stack([at_x(float(x)) for x in xs_sh], axis=0) - c_mid[None, :]
+        slope_sh = np.sum((w_sh * u_sh)[:, None] * dc_sh, axis=0) / np.sum(w_sh * (u_sh ** 2))
+        gamma_sh = [float(v) for v in np.clip(slope_sh * D_PRINT_SPAN, 0.25, 2.20)]
+
+        xs_hi = np.array([0.36, 0.59, 0.90], dtype=np.float64)
+        w_hi = np.array([1.2, 1.3, 1.0], dtype=np.float64)
+        u_hi = np.log10(xs_hi / 0.18)
+        dc_hi = np.stack([at_x(float(x)) for x in xs_hi], axis=0) - c_mid[None, :]
+        slope_hi = np.sum((w_hi * u_hi)[:, None] * dc_hi, axis=0) / np.sum(w_hi * (u_hi ** 2))
+        gamma_hi = [float(v) for v in np.clip(slope_hi * D_PRINT_SPAN, 0.25, 2.20)]
+
+        gray_norm_d = [float(v) for v in c_mid]
+        black_norm_d = [float(v) for v in c_blk]
+
+    return {
+        "d_min_41": d_min_41.tolist(),
+        "dye_y_41": dye_y_41.tolist(),
+        "dye_m_41": dye_m_41.tolist(),
+        "dye_c_41": dye_c_41.tolist(),
+        "scan_gray_dyes_rgb": [float(x) for x in gray_dyes],
+        "scan_gamma_sh_rgb": [float(x) for x in gamma_sh],
+        "scan_gamma_rgb": [float(x) for x in gamma_hi],
+        "scan_gray_norm_d": [float(x) for x in gray_norm_d],
+        "scan_black_norm_d": [float(x) for x in black_norm_d],
     }

@@ -129,6 +129,28 @@ struct AcutanceDiffParams {
     float ringing;
 };
 
+struct alignas(16) Float4 {
+    float x;
+    float y;
+    float z;
+    float w;
+};
+
+struct ScanAutoWbParams {
+    uint32_t width;
+    uint32_t height;
+    uint32_t isV4;
+    uint32_t isMono;
+    Float4 scanRow0;
+    Float4 scanRow1;
+    Float4 scanRow2;
+    Float4 invGammaHi_pad;
+    Float4 invGammaSh_pad;
+    Float4 blackFloor_pad;
+    Float4 scanGain_pad;
+    Float4 labParams;
+};
+
 struct FilmFinishParams {
     uint32_t width;
     uint32_t height;
@@ -137,10 +159,22 @@ struct FilmFinishParams {
     uint32_t hasSep;
     uint32_t hasPrint;
     uint32_t displayInput;
+    uint32_t outputMode;
+    uint32_t useAutoWb;
+    uint32_t isMonochrome;
+    uint32_t pad0;
+    uint32_t pad1;
     float absVib;
     float absDen;
     float absSep;
     float strength;
+    Float4 scanRow0;
+    Float4 scanRow1;
+    Float4 scanRow2;
+    Float4 invGammaHi_pad;
+    Float4 invGammaSh_pad;
+    Float4 blackFloor_pad;
+    Float4 scanGain_pad;
 };
 
 struct MetalAnalogState {
@@ -158,7 +192,9 @@ struct MetalAnalogState {
     id<MTLComputePipelineState> stockGrainPipe = nil;
     id<MTLComputePipelineState> acutanceSubPipe = nil;
     id<MTLComputePipelineState> acutanceApplyPipe = nil;
+    id<MTLComputePipelineState> scanAutoWbPipe = nil;
     id<MTLComputePipelineState> filmFinishPipe = nil;
+    id<MTLBuffer> autoGainBuf = nil;
     id<MTLTexture> dummyTex2D = nil;
     id<MTLTexture> dummyTex3D = nil;
     std::unordered_map<const Lut3DData*, id<MTLTexture>> lutCache;
@@ -182,7 +218,9 @@ struct MetalAnalogState {
         stockGrainPipe = nil;
         acutanceSubPipe = nil;
         acutanceApplyPipe = nil;
+        scanAutoWbPipe = nil;
         filmFinishPipe = nil;
+        autoGainBuf = nil;
         dummyTex2D = nil;
         dummyTex3D = nil;
     }
@@ -220,11 +258,19 @@ struct MetalAnalogState {
         stockGrainPipe = makePipe(@"analogFilmStockAndGrain");
         acutanceSubPipe = makePipe(@"analogAcutanceSubtract");
         acutanceApplyPipe = makePipe(@"analogAcutanceApply");
+        scanAutoWbPipe = makePipe(@"analogScanAutoWb");
         filmFinishPipe = makePipe(@"analogFilmLabPrintFinish");
 
         if (!scatterPipe || !downsampleHPipe || !downsampleVPipe || !blurHPipe || !blurVPipe ||
             !diffCompPipe || !filmPrepPipe || !halCompPipe || !stockGrainPipe ||
-            !acutanceSubPipe || !acutanceApplyPipe || !filmFinishPipe) {
+            !acutanceSubPipe || !acutanceApplyPipe || !scanAutoWbPipe || !filmFinishPipe) {
+            resetAllLocked();
+            return false;
+        }
+
+        const float initGain[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+        autoGainBuf = [dev newBufferWithBytes:initGain length:sizeof(initGain) options:MTLResourceStorageModeShared];
+        if (!autoGainBuf) {
             resetAllLocked();
             return false;
         }
@@ -676,6 +722,7 @@ int32_t runFilmMetalImpl(
             [enc setBytes:&fin length:sizeof(fin) atIndex:0];
             [enc setBuffer:linInBuf offset:0 atIndex:1];
             [enc setBuffer:outBuf offset:0 atIndex:2];
+            [enc setBuffer:st.autoGainBuf offset:0 atIndex:3];
             [enc setTexture:st.dummyTex2D atIndex:0];
             [enc setTexture:st.dummyTex3D atIndex:1];
             [enc setTexture:st.dummyTex3D atIndex:2];
@@ -697,8 +744,9 @@ int32_t runFilmMetalImpl(
     if (gate != RAWLAB_ANALOG_OK) return gate;
 
     const Lut3DData& stockLut = store->stockLuts[stock->lutIndex];
+    const bool useNegScan = (p.outputMode == FilmOutputMode::NegativeScan);
     const Lut3DData* printLut = nullptr;
-    if (p.printName != "none") {
+    if (!useNegScan && p.printName != "none") {
         const std::string resolvedPrint = (p.printName == "auto" || p.printName.empty())
             ? stock->defaultPrint : p.printName;
         printLut = store->findPrint(resolvedPrint);
@@ -921,7 +969,41 @@ int32_t runFilmMetalImpl(
             finalDensityTex = outDens;
         }
 
-        // Pass 5: Lab + Print + Rec.709 + Neutral strength blend -> outBuf
+        // Pass 4.5: optional Negative Scan smaller_cast Auto-WB (16x16 grid reduction, decoupled from Exp/CMY)
+        NegativeScanKernelParams scanKernel{};
+        if (useNegScan) {
+            scanKernel = buildNegativeScanKernelParams(*stock, stockExt, &stockLut, &store->cctToCineon, p.negativeScan);
+            if (scanKernel.autoWbSmallerCast && !scanKernel.isMonochrome) {
+                ScanAutoWbParams awp{};
+                awp.width = static_cast<uint32_t>(w);
+                awp.height = static_cast<uint32_t>(h);
+                awp.isV4 = isV4 ? 1u : 0u;
+                awp.isMono = scanKernel.isMonochrome ? 1u : 0u;
+                awp.scanRow0 = {scanKernel.scanRow0[0], scanKernel.scanRow0[1], scanKernel.scanRow0[2], scanKernel.scanRow0[3]};
+                awp.scanRow1 = {scanKernel.scanRow1[0], scanKernel.scanRow1[1], scanKernel.scanRow1[2], scanKernel.scanRow1[3]};
+                awp.scanRow2 = {scanKernel.scanRow2[0], scanKernel.scanRow2[1], scanKernel.scanRow2[2], scanKernel.scanRow2[3]};
+                awp.invGammaHi_pad = {scanKernel.invGammaHiContrast[0], scanKernel.invGammaHiContrast[1],
+                                      scanKernel.invGammaHiContrast[2], 0.0f};
+                awp.invGammaSh_pad = {scanKernel.invGammaShContrast[0], scanKernel.invGammaShContrast[1],
+                                      scanKernel.invGammaShContrast[2], 0.0f};
+                awp.blackFloor_pad = {scanKernel.blackFloorRgb[0], scanKernel.blackFloorRgb[1],
+                                      scanKernel.blackFloorRgb[2], 0.0f};
+                awp.scanGain_pad = {scanKernel.autoWbScanGainRgb[0], scanKernel.autoWbScanGainRgb[1],
+                                    scanKernel.autoWbScanGainRgb[2], 0.0f};
+                awp.labParams = {isV4 ? p.labVibrance : 0.0f, isV4 ? p.labDensity : 0.0f,
+                                 isV4 ? p.labSeparation : 0.0f, 0.0f};
+                id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+                if (!enc) return RAWLAB_ANALOG_PROCESSING_ERROR;
+                [enc setComputePipelineState:st.scanAutoWbPipe];
+                [enc setBytes:&awp length:sizeof(awp) atIndex:0];
+                [enc setBuffer:st.autoGainBuf offset:0 atIndex:1];
+                [enc setTexture:finalDensityTex atIndex:0];
+                [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+                [enc endEncoding];
+            }
+        }
+
+        // Pass 5: Lab + Print/NegativeScan + Rec.709 + Neutral strength blend -> outBuf
         FilmFinishParams fin{};
         fin.width = static_cast<uint32_t>(w);
         fin.height = static_cast<uint32_t>(h);
@@ -931,10 +1013,24 @@ int32_t runFilmMetalImpl(
         fin.hasPrint = printLut ? 1u : 0u;
         fin.displayInput = (exec->is_display_input ? 1u : 0u) | (isV4 ? 2u : 0u) |
                            ((isV4 && (store->filmPackFlags & 1u) != 0u) ? 4u : 0u);
+        fin.outputMode = useNegScan ? 1u : 0u;
+        fin.useAutoWb = (useNegScan && scanKernel.autoWbSmallerCast && !scanKernel.isMonochrome) ? 1u : 0u;
+        fin.isMonochrome = scanKernel.isMonochrome ? 1u : 0u;
         fin.absVib = isV4 ? p.labVibrance : std::abs(p.labVibrance);
         fin.absDen = isV4 ? p.labDensity : std::abs(p.labDensity);
         fin.absSep = isV4 ? p.labSeparation : std::abs(p.labSeparation);
         fin.strength = p.strength;
+        fin.scanRow0 = {scanKernel.scanRow0[0], scanKernel.scanRow0[1], scanKernel.scanRow0[2], scanKernel.scanRow0[3]};
+        fin.scanRow1 = {scanKernel.scanRow1[0], scanKernel.scanRow1[1], scanKernel.scanRow1[2], scanKernel.scanRow1[3]};
+        fin.scanRow2 = {scanKernel.scanRow2[0], scanKernel.scanRow2[1], scanKernel.scanRow2[2], scanKernel.scanRow2[3]};
+        fin.invGammaHi_pad = {scanKernel.invGammaHiContrast[0], scanKernel.invGammaHiContrast[1],
+                              scanKernel.invGammaHiContrast[2], 0.0f};
+        fin.invGammaSh_pad = {scanKernel.invGammaShContrast[0], scanKernel.invGammaShContrast[1],
+                              scanKernel.invGammaShContrast[2], 0.0f};
+        fin.blackFloor_pad = {scanKernel.blackFloorRgb[0], scanKernel.blackFloorRgb[1],
+                              scanKernel.blackFloorRgb[2], 0.0f};
+        fin.scanGain_pad = {scanKernel.scanGainRgb[0], scanKernel.scanGainRgb[1],
+                            scanKernel.scanGainRgb[2], 0.0f};
         {
             id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
             if (!enc) return RAWLAB_ANALOG_PROCESSING_ERROR;
@@ -942,6 +1038,7 @@ int32_t runFilmMetalImpl(
             [enc setBytes:&fin length:sizeof(fin) atIndex:0];
             [enc setBuffer:linInBuf offset:0 atIndex:1];
             [enc setBuffer:outBuf offset:0 atIndex:2];
+            [enc setBuffer:st.autoGainBuf offset:0 atIndex:3];
             [enc setTexture:finalDensityTex atIndex:0];
             [enc setTexture:vibTex atIndex:1];
             [enc setTexture:denTex atIndex:2];

@@ -34,6 +34,7 @@ from film_data.spectral_model import (
     bake_reversal_lightbox_lut,
     bake_reversal_stock_lut,
     compute_grain_ext_from_material,
+    compute_scan_ext_from_material,
     load_bw_material,
     load_color_material,
 )
@@ -535,6 +536,96 @@ class BakeV4Tests(unittest.TestCase):
             self.assertGreater(ext_c["grain_curves_rgb"][1][-1], 0.1)
             self.assertEqual(ext_bw["grain_chroma"], 0.0)
             self.assertEqual(ext_bw["hal_weights_r"], [1.0, 0.0, 0.0])
+
+    def test_ext1_a3_scan_spectra_dual_gamma_and_round_trip(self) -> None:
+        endura = load_color_material("kodak-endura-premier", self.tables, data_dir=DATA_DIR)
+        v5207 = load_color_material("kodak-vision3-250d-5207", self.tables, data_dir=DATA_DIR)
+        trix = load_bw_material(
+            "kodak-tri-x-400",
+            self.tables,
+            data_dir=DATA_DIR,
+            char_chart_substr="35mm-d76",
+            char_curve_label="8_min",
+            sens_curve_label="d_1_0_above_fog",
+        )
+        cfg_250d = StockBakeConfig(
+            stock_id="250D",
+            display_name="250D",
+            system="Vision3",
+            default_print="photocolor_std",
+            material_id=v5207.material_id,
+            native_iso=250.0,
+            grain_factor=0.77,
+            print_balance_rgb=(0.08, -0.14, 0.02),
+        )
+        cfg_bw = StockBakeConfig(
+            stock_id="Tri-X 400",
+            display_name="Tri-X 400",
+            system="PhotoBW",
+            default_print="photobw_std",
+            material_id=trix.material_id,
+            native_iso=400.0,
+            grain_factor=1.78,
+            is_free=True,
+        )
+        lut_250d, meta_250d = bake_color_negative_stock_lut(cfg_250d, v5207, self.tables, self.prior, endura, lut_size=9)
+        lut_bw, meta_bw = bake_bw_stock_lut(cfg_bw, trix, self.tables, self.prior, lut_size=9)
+        plut, _ = bake_color_print_lut("photocolor_std", endura, self.tables, v5207, lut_size=9)
+
+        g_250d = compute_grain_ext_from_material(cfg_250d, v5207)
+        s_250d = compute_scan_ext_from_material(v5207, meta_250d, baked_lut=lut_250d, base_ev=0.0)
+        g_bw = compute_grain_ext_from_material(cfg_bw, trix)
+        s_bw = compute_scan_ext_from_material(trix, meta_bw, baked_lut=lut_bw, base_ev=0.0)
+
+        # Asymmetric print_balance_rgb must be captured in scan_gray_norm_d (Root Cause A regression anchor)
+        self.assertGreater(s_250d["scan_gray_norm_d"][0], s_250d["scan_gray_norm_d"][1] + 0.04)
+        self.assertEqual(len(s_250d["d_min_41"]), 41)
+        self.assertEqual(len(s_250d["dye_c_41"]), 41)
+        self.assertTrue(all(0.25 <= v <= 2.20 for v in s_250d["scan_gamma_sh_rgb"]))
+        self.assertTrue(all(0.25 <= v <= 2.20 for v in s_250d["scan_gamma_rgb"]))
+        self.assertTrue(all(s_250d["scan_black_norm_d"][k] < s_250d["scan_gray_norm_d"][k] for k in range(3)))
+        # B&W stock must stay strictly achromatic across all scan parameters
+        self.assertAlmostEqual(s_bw["scan_gray_norm_d"][0], s_bw["scan_gray_norm_d"][1], places=6)
+        self.assertAlmostEqual(s_bw["scan_gray_norm_d"][1], s_bw["scan_gray_norm_d"][2], places=6)
+        self.assertAlmostEqual(s_bw["scan_gamma_sh_rgb"][0], s_bw["scan_gamma_sh_rgb"][2], places=6)
+
+        entries = [
+            BakedStockEntry(
+                stock_id="250D", display_name="250D", system="Vision3", default_print="photocolor_std",
+                lut_index=0, use_c2c=False, is_bw=False, is_reversal=False, is_free=True, unbacked_halation=False,
+                since_major=1, base_ev=0.0, native_iso=250.0, grain_factor=0.77, hal_default_amount=0.64, hal_default_amber=0.26,
+            ),
+            BakedStockEntry(
+                stock_id="Tri-X 400", display_name="Tri-X 400", system="PhotoBW", default_print="photocolor_std",
+                lut_index=1, use_c2c=False, is_bw=True, is_reversal=False, is_free=True, unbacked_halation=False,
+                since_major=1, base_ev=0.0, native_iso=400.0, grain_factor=1.78, hal_default_amount=0.40, hal_default_amber=0.18,
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            p = write_film_pack_v4(
+                Path(tmp) / "ext1_a3.rfilm",
+                entries,
+                [lut_250d, lut_bw],
+                [("photocolor_std", plut)],
+                lut_size=9,
+                pack_flags=PACK_FLAG_PRINT_LINEAR_SRGB | PACK_FLAG_EXT_SPATIAL_GRAIN,
+                uv_tables=[],
+                stock_exts=[
+                    {"uv_table_index": 0, **g_250d, **s_250d},
+                    {"uv_table_index": 0, **g_bw, **s_bw},
+                ],
+            )
+            loaded = read_film_pack_v4(p)
+            ec, ebw = loaded["stock_exts"]
+            # A4 grain preserved untouched alongside A3 f[77..255]
+            self.assertAlmostEqual(ec["grain_rms_48um"], g_250d["grain_rms_48um"], places=4)
+            for k in range(3):
+                self.assertAlmostEqual(ec["scan_gray_norm_d"][k], s_250d["scan_gray_norm_d"][k], places=5)
+                self.assertAlmostEqual(ec["scan_black_norm_d"][k], s_250d["scan_black_norm_d"][k], places=5)
+                self.assertAlmostEqual(ec["scan_gamma_sh_rgb"][k], s_250d["scan_gamma_sh_rgb"][k], places=5)
+                self.assertAlmostEqual(ec["scan_gamma_rgb"][k], s_250d["scan_gamma_rgb"][k], places=5)
+            self.assertAlmostEqual(ebw["scan_gray_norm_d"][0], ebw["scan_gray_norm_d"][2], places=6)
+            self.assertEqual(ec["dye_c_41"][0], s_250d["dye_c_41"][0])
 
 
 if __name__ == "__main__":

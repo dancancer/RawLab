@@ -314,8 +314,9 @@ int32_t runFilmCpuImpl(
 
     const Lut3DData& stockLut = store->stockLuts[stock->lutIndex];
     const StockExtData* stockExt = store->findStockExt(*stock);
+    const bool useNegScan = (p.outputMode == FilmOutputMode::NegativeScan);
     const Lut3DData* printLut = nullptr;
-    if (p.printName != "none") {
+    if (!useNegScan && p.printName != "none") {
         const std::string resolvedPrint = (p.printName == "auto" || p.printName.empty())
             ? stock->defaultPrint : p.printName;
         printLut = store->findPrint(resolvedPrint);
@@ -486,6 +487,27 @@ int32_t runFilmCpuImpl(
         applyChemicalAcutance(work, w, h, p.acutanceAmount, p.acutanceRadius, p.acutanceRinging);
     }
 
+    NegativeScanKernelParams scanParams{};
+    Vec3 scanAutoGain{1.0f, 1.0f, 1.0f};
+    if (useNegScan) {
+        scanParams = buildNegativeScanKernelParams(*stock, stockExt, &stockLut, &store->cctToCineon, p.negativeScan);
+        if (scanParams.autoWbSmallerCast && !scanParams.isMonochrome) {
+            std::array<Vec3, 256> samples{};
+            int sCount = 0;
+            for (int sy = 0; sy < 16; ++sy) {
+                const int py = std::min(h - 1, (sy * 2 + 1) * h / 32);
+                for (int sx = 0; sx < 16; ++sx) {
+                    const int px = std::min(w - 1, (sx * 2 + 1) * w / 32);
+                    const size_t idx = (static_cast<size_t>(py) * static_cast<size_t>(w) + static_cast<size_t>(px)) * 3u;
+                    samples[sCount++] = applyParametricLab(
+                        {work[idx + 0], work[idx + 1], work[idx + 2]},
+                        isV4 ? p.labVibrance : 0.0f, isV4 ? p.labDensity : 0.0f, isV4 ? p.labSeparation : 0.0f);
+                }
+            }
+            scanAutoGain = solveSmallerCastAutoWbFromSamples(samples.data(), sCount, scanParams);
+        }
+    }
+
     const bool displayInput = exec->is_display_input != 0;
     const bool printIsLinearSrgb = isV4 && (store->filmPackFlags & 1u) != 0u;
     const float absVib = std::abs(p.labVibrance);
@@ -522,7 +544,10 @@ int32_t runFilmCpuImpl(
                 }
 
                 Vec3 filmDisplay{};
-                if (printLut) {
+                if (useNegScan) {
+                    const Vec3 linScan = evalNegativeScanNormalizedDensity(c, scanParams, scanAutoGain);
+                    filmDisplay = {srgbEncode(linScan.r), srgbEncode(linScan.g), srgbEncode(linScan.b)};
+                } else if (printLut) {
                     const Vec3 printOut = sampleLut3DTetrahedral(*printLut, c.r, c.g, c.b);
                     if (isV4) {
                         const Vec3 linSrgb = printIsLinearSrgb

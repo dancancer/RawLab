@@ -336,15 +336,16 @@ int main() {
                   "D3D11 film succeeds after release_gpu_device");
             check(rawlab::analog::d3d11AnalogCachedDevice() == dev.Get(), "D3D11 cache is rebuilt after release");
 
-            // A4 Full Analog + Grain Curve Parity (Color Neg 35mm/4x5 + B&W isMono + Reversal) via direct D3D11 compute
-            auto runDirectParity = [&](const char* label, const char* filmJson, bool verifyAchromatic) {
-                const int pw = scene.width, ph = scene.height;
+            // A4 Full Analog + Grain Curve Parity + A3 Physical Negative Scan Parity via direct D3D11 compute
+            auto runDirectParityImg = [&](const char* label, const sony2fuji::ImageData& img, const char* filmJson,
+                                          bool verifyAchromatic, std::vector<float>* outGpuRgb = nullptr) {
+                const int pw = img.width, ph = img.height;
                 const size_t pn = static_cast<size_t>(pw * ph);
                 std::vector<float> pIn(pn * 3u);
                 for (size_t i = 0; i < pn; ++i) {
-                    pIn[i * 3 + 0] = scene.pixels[i].r;
-                    pIn[i * 3 + 1] = scene.pixels[i].g;
-                    pIn[i * 3 + 2] = scene.pixels[i].b;
+                    pIn[i * 3 + 0] = img.pixels[i].r;
+                    pIn[i * 3 + 1] = img.pixels[i].g;
+                    pIn[i * 3 + 2] = img.pixels[i].b;
                 }
                 ComPtr<ID3D11Buffer> pInBuf, pOutBuf, pStageBuf;
                 ComPtr<ID3D11ShaderResourceView> pInSrv, pOutSrv;
@@ -429,6 +430,12 @@ int main() {
                 if (verifyAchromatic) {
                     check(maxChDiff < 1e-4, std::string(label) + " D3D11 B&W remains strictly achromatic");
                 }
+                if (outGpuRgb) {
+                    *outGpuRgb = std::move(pGpu);
+                }
+            };
+            auto runDirectParity = [&](const char* label, const char* filmJson, bool verifyAchromatic) {
+                runDirectParityImg(label, scene, filmJson, verifyAchromatic);
             };
 
             runDirectParity("Direct D3D11 A4 Color Neg 35mm",
@@ -443,6 +450,83 @@ int main() {
             runDirectParity("Direct D3D11 A4 Reversal",
                 R"({"enabled":true,"stock":"Synthetic Slide 100","format":"35mm","strength":1.0,"grain":{"enabled":true,"amount":1.0,"exposure_coupling":1.0,"seed":2026}})",
                 false);
+
+            // A3 Negative Scan direct D3D11 vs CPU parity: RealDye 400 neutral ramp, meadow/night Auto-WB, controls, fallback & B&W
+            {
+                auto meanRgbBox = [](const std::vector<float>& buf, int w, int x0, int x1, int y0, int y1) {
+                    double sr = 0.0, sg = 0.0, sb = 0.0;
+                    int cnt = 0;
+                    for (int y = y0; y < y1; ++y) {
+                        for (int x = x0; x < x1; ++x) {
+                            const size_t i = (static_cast<size_t>(y) * w + x) * 3u;
+                            sr += buf[i + 0]; sg += buf[i + 1]; sb += buf[i + 2];
+                            ++cnt;
+                        }
+                    }
+                    const double inv = 1.0 / static_cast<double>(std::max(1, cnt));
+                    return std::array<double, 3>{sr * inv, sg * inv, sb * inv};
+                };
+
+                const float rampVals[8] = {0.0f, 0.004f, 0.02f, 0.04f, 0.09f, 0.18f, 0.55f, 0.90f};
+                sony2fuji::ImageData ramp(256, 128);
+                for (int y = 0; y < 128; ++y) {
+                    for (int x = 0; x < 256; ++x) {
+                        const float v = rampVals[std::min(7, x / 32)];
+                        ramp.at(x, y) = {v, v, v};
+                    }
+                }
+                std::vector<float> rampGpu;
+                runDirectParityImg("Direct D3D11 A3 RealDye 400 Neutral Ramp", ramp,
+                    R"({"enabled":true,"stock":"Synthetic RealDye 400","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{}})",
+                    false, &rampGpu);
+                const auto blkM = meanRgbBox(rampGpu, 256, 4, 28, 16, 112);
+                const auto midM = meanRgbBox(rampGpu, 256, 5 * 32 + 4, 6 * 32 - 4, 16, 112);
+                check(std::max({blkM[0], blkM[1], blkM[2]}) < 0.015, "D3D11 A3 RealDye 400 pure black has zero maroon lift");
+                check(std::max({midM[0], midM[1], midM[2]}) - std::min({midM[0], midM[1], midM[2]}) < 0.040,
+                      "D3D11 A3 RealDye 400 18% mid-gray stays neutral");
+
+                sony2fuji::ImageData meadow(128, 128);
+                for (int y = 0; y < 128; ++y) {
+                    for (int x = 0; x < 128; ++x) {
+                        if (y < 26) meadow.at(x, y) = {0.48f, 0.50f, 0.53f};
+                        else meadow.at(x, y) = {0.145f, 0.195f, 0.055f};
+                    }
+                }
+                std::vector<float> meadowGpu;
+                runDirectParityImg("Direct D3D11 A3 Meadow Auto-WB", meadow,
+                    R"({"enabled":true,"stock":"Synthetic RealDye 400","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"smaller_cast"}})",
+                    false, &meadowGpu);
+                const auto gMean = meanRgbBox(meadowGpu, 128, 8, 120, 32, 120);
+                check(gMean[1] > gMean[0] && gMean[1] > gMean[2] + 0.08,
+                      "D3D11 A3 Meadow Auto-WB preserves green grass without magenta flip");
+
+                sony2fuji::ImageData night(128, 128);
+                for (int y = 0; y < 128; ++y) {
+                    for (int x = 0; x < 128; ++x) {
+                        if (y >= 112 && x < 96) night.at(x, y) = {0.95f, 0.15f, 0.45f};
+                        else night.at(x, y) = {0.0025f, 0.0025f, 0.0030f};
+                    }
+                }
+                std::vector<float> nightGpu;
+                runDirectParityImg("Direct D3D11 A3 Night Neon Auto-WB", night,
+                    R"({"enabled":true,"stock":"Synthetic RealDye 400","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"smaller_cast"}})",
+                    false, &nightGpu);
+                const auto skyM = meanRgbBox(nightGpu, 128, 8, 120, 8, 96);
+                check(std::max({skyM[0], skyM[1], skyM[2]}) < 0.025, "D3D11 A3 Night Neon sky stays jet-dark");
+
+                runDirectParity("Direct D3D11 A3 Controls + Decoupled Auto-WB",
+                    R"({"enabled":true,"stock":"Synthetic RealDye 400","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{"red_nm":670,"bandwidth_nm":80,"auto_wb":"smaller_cast","exposure_ev":0.5,"contrast":1.2,"cyan":0.5}})",
+                    false);
+                runDirectParity("Direct D3D11 A3 A4-Only Fallback (Neg 160 useC2C)",
+                    R"({"enabled":true,"stock":"Synthetic Neg 160","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"smaller_cast"}})",
+                    false);
+                runDirectParity("Direct D3D11 A3 B&W Negative Scan",
+                    R"({"enabled":true,"stock":"Synthetic BW 400","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"smaller_cast","cyan":0.3,"contrast":1.15}})",
+                    true);
+                runDirectParity("Direct D3D11 A3 Reversal Negative Scan",
+                    R"({"enabled":true,"stock":"Synthetic Slide 100","format":"35mm","strength":1.0,"output_mode":"negative_scan","negative_scan":{"auto_wb":"smaller_cast"}})",
+                    false);
+            }
 
             provider.release_gpu_device(provider.context, RAWLAB_ANALOG_GPU_D3D11, dev.Get());
         }

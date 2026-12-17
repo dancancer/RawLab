@@ -176,4 +176,37 @@ final class AnalogSettingsTests: XCTestCase {
             XCTAssertEqual(error as? AdjustmentTransferError, .emptyScope)
         }
     }
+
+    func testNegativeScanV26EncodingAndDefaultPrintElision() throws {
+        var printFilm = FilmEmulsionSettings()
+        printFilm.enabled = true
+        printFilm.stock = "Portra 400"
+        let printJson = try CanonicalEditRecipe.encode(CanonicalEditRecipe.State(filmEmulsion: printFilm))
+        let printObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(printJson.utf8)) as? [String: Any])
+        XCTAssertEqual(printObj["schema_version"] as? Int, 21)
+        let printFilmObj = try XCTUnwrap((printObj["edits"] as? [String: Any])?["film_emulsion"] as? [String: Any])
+        XCTAssertNil(printFilmObj["output_mode"])
+        XCTAssertNil(printFilmObj["negative_scan"])
+
+        var scanFilm = printFilm
+        scanFilm.outputMode = .negativeScan
+        scanFilm.negativeScan = AnalogNegativeScanSettings(
+            redNm: 660, greenNm: 540, blueNm: 445, bandwidthNm: 35,
+            autoWb: .smallerCast, exposureEV: 0.4, contrast: 1.2,
+            cyan: 0.1, magenta: -0.1, yellow: 0.2
+        )
+        let scanJson = try CanonicalEditRecipe.encode(CanonicalEditRecipe.State(filmEmulsion: scanFilm))
+        let scanObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(scanJson.utf8)) as? [String: Any])
+        XCTAssertEqual(scanObj["schema_version"] as? Int, 26)
+        let scanFilmObj = try XCTUnwrap((scanObj["edits"] as? [String: Any])?["film_emulsion"] as? [String: Any])
+        XCTAssertEqual(scanFilmObj["output_mode"] as? String, "negative_scan")
+
+        let source = AdjustmentTransferSource(identifier: "scan.ARW", isRaw: true, processingVersion: 4, recipe: nil)
+        let transferPayload = try AdjustmentTransferPayload(source: source, values: [
+            AdjustmentTransferField.filmEmulsion.rawValue: scanFilm.transferValue
+        ])
+        let ctx = AdjustmentTransferContext(identifier: "dst.ARW", isRaw: true)
+        let prepared = try MacAdjustmentTransfer.prepare(payload: transferPayload, target: PhotoEditState(settings: Adjustments()), context: ctx)
+        XCTAssertEqual(prepared.settings.filmEmulsion, scanFilm)
+    }
 }
