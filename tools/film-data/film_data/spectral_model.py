@@ -454,6 +454,10 @@ class StockBakeConfig:
 
 
 TONE_LOG_H_KNOTS = np.array([-1.5, -1.0, -0.5, -0.25, 0.0, 0.25, 0.5, 1.0, 1.5], dtype=np.float64)
+TONE_LOG_H_KNOTS_13 = np.array(
+    [-1.5, -1.2, -0.9, -0.6, -0.4, -0.2, 0.0, 0.2, 0.4, 0.6, 0.9, 1.2, 1.5],
+    dtype=np.float64,
+)
 
 
 def _apply_tone_and_chroma_shaping(
@@ -465,30 +469,40 @@ def _apply_tone_and_chroma_shaping(
     out = log_h_raw
     if cfg.tone_knots_lh is not None:
         knots = np.asarray(cfg.tone_knots_lh, dtype=np.float64)
+        knot_x = TONE_LOG_H_KNOTS_13 if knots.shape[-1] == len(TONE_LOG_H_KNOTS_13) else TONE_LOG_H_KNOTS
         dx = out - mid_log_h[None, :]
         if knots.ndim == 2 and knots.shape[0] == 3:
             shifted = np.empty_like(out)
             for ch in range(3):
-                pchip = PchipInterpolator(TONE_LOG_H_KNOTS, knots[ch], extrapolate=True)
+                pchip = PchipInterpolator(knot_x, knots[ch], extrapolate=True)
                 shifted[:, ch] = out[:, ch] + pchip(np.clip(dx[:, ch], -2.2, 2.2))
             out = shifted
         else:
-            pchip = PchipInterpolator(TONE_LOG_H_KNOTS, knots, extrapolate=True)
+            pchip = PchipInterpolator(knot_x, knots, extrapolate=True)
             m_lum = np.clip(np.mean(dx, axis=-1, keepdims=True), -2.2, 2.2)
             out = out + pchip(m_lum)
     if cfg.chroma_interlayer is not None:
-        w = np.asarray(cfg.chroma_interlayer, dtype=np.float64)  # (3, 12)
+        w = np.asarray(cfg.chroma_interlayer, dtype=np.float64)  # (3, 12) or (3, 25)
         dx = out - mid_log_h[None, :]
         m_lum = np.clip(np.mean(dx, axis=-1, keepdims=True), -1.5, 1.5)
         c = np.clip(dx - m_lum, -2.0, 2.0)  # strictly 0 on all neutral grays
-        feats = np.column_stack([
+        cols = [
             c[:, 0], c[:, 1], c[:, 2],
             m_lum[:, 0] * c[:, 0], m_lum[:, 0] * c[:, 1], m_lum[:, 0] * c[:, 2],
             c[:, 0] ** 2, c[:, 1] ** 2, c[:, 2] ** 2,
             c[:, 0] * c[:, 1], c[:, 1] * c[:, 2], c[:, 2] * c[:, 0],
-        ])
+        ]
+        if w.shape[1] >= 25:
+            cols.extend([
+                c[:, 0] ** 3, c[:, 1] ** 3, c[:, 2] ** 3, c[:, 0] * c[:, 1] * c[:, 2],
+                m_lum[:, 0] * (c[:, 0] ** 2), m_lum[:, 0] * (c[:, 1] ** 2), m_lum[:, 0] * (c[:, 2] ** 2),
+                m_lum[:, 0] * c[:, 0] * c[:, 1], m_lum[:, 0] * c[:, 1] * c[:, 2], m_lum[:, 0] * c[:, 2] * c[:, 0],
+                (m_lum[:, 0] ** 2) * c[:, 0], (m_lum[:, 0] ** 2) * c[:, 1], (m_lum[:, 0] ** 2) * c[:, 2],
+            ])
+        feats = np.column_stack(cols)
         delta = feats @ w.T
-        out = out + 0.90 * np.tanh(delta / 0.90)
+        scale = 0.95 if w.shape[1] >= 25 else 0.90
+        out = out + scale * np.tanh(delta / scale)
     return out
 
 

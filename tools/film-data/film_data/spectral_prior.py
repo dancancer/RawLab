@@ -73,9 +73,9 @@ class ReflectancePriorTable:
         # Quadratic objective: 0.5 * r^T H r - b^T r + 0.5 * sum(alpha_n * (r * w_tail)^2)
         # Weight rawtoaces-training-spectra covariance strongly so natural pigments follow measured
         # curves, while suppressing unphysical blind-spot excesses in near-UV (380-440nm) and far-red (640-780nm).
-        flat_mean = 0.12 * np.ones(k)
+        mu_norm = mu * (0.12 / max(float(self.A[1] @ mu), 1e-6))
         prior_q = 0.02 * cov_inv + 0.15 * smooth_q + 0.002 * np.eye(k)
-        prior_target = (0.02 * cov_inv + 0.002 * np.eye(k)) @ flat_mean
+        prior_target = (0.02 * cov_inv + 0.002 * np.eye(k)) @ mu_norm
 
         wl = self.tables.wl
         red_mask = np.clip((wl - 640.0) / 35.0, 0.0, 1.0) ** 1.5
@@ -101,10 +101,10 @@ class ReflectancePriorTable:
         targets = uv_to_xyz(u_flat, v_flat, y_val=1.0) * y_adapt[:, None]  # (n*n, 3)
         prior_rhs = (prior_target[None, :] / 0.12) * y_adapt[:, None]
 
-        cool = np.clip((self.d65_u - u_flat) / 0.045, 0.0, 1.0)
+        cool = np.clip((self.d65_u - u_flat) / 0.075, 0.0, 1.0)
         is_g = np.clip((v_flat - 0.46) / 0.055, 0.0, 1.0)
-        is_b = np.clip((0.46 - v_flat) / 0.08, 0.0, 1.0)
-        red_pen = (cool * (1.2 * is_g + 10.0 * is_b))[:, None] * red_mask[None, :]
+        is_b = np.clip((0.27 - v_flat) / 0.07, 0.0, 1.0)
+        red_pen = (cool * (0.4 * is_g + 4.0 * is_b))[:, None] * red_mask[None, :]
 
         # Restrict violet tail suppression strictly to warm yellow/red hues (u' >= d65_u - 0.01)
         # so green foliage (u' < d65_u, v' = 0.50..0.57) keeps natural blue-violet balance.
