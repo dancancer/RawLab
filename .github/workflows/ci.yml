@@ -1235,6 +1235,8 @@ jobs:
           RAWLAB_SOURCE_ARCHIVE_CACHE: ${{ github.workspace }}/.cache/ci/rawlab-deps
           # Overlap the three slices' serial Xcode configure (~8 min each); see build-framework.sh.
           RAWLAB_IOS_PARALLEL_SLICES: '1'
+          # Same SwiftPM directory the models step pre-built (apple-models.sh appends /deps).
+          RAWLAB_CI_SWIFTPM_CACHE: .cache/ci/swiftpm
           RAWLAB_CI_NATIVE: ${{ needs.changes.outputs.native }}
           RAWLAB_CI_CACHE_HIT: ${{ needs.changes.outputs.cold != 'true' && steps.native-cache.outputs.cache-hit == 'true' }}
         run: |
@@ -1254,7 +1256,9 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build-for-testing
           python scripts/ci/test_ios_bundle_hygiene.py --app build/ci-ios/Build/Products/Debug-iphonesimulator/RawLab.app
           if [[ "$RAWLAB_CI_NATIVE" == true ]]; then
-            bash RawLab/tests/look-import.sh
+            # In full checks the models step above already built RawLabKit/RawLabNative for the simulator
+            # here; reusing it saves look-import a 7-8 min from-scratch SwiftPM build (native starts empty).
+            env RAWLAB_SWIFTPM_CACHE="$PWD/$RAWLAB_CI_SWIFTPM_CACHE/deps" bash RawLab/tests/look-import.sh
           fi
           python scripts/ci/native_cache.py inventory --platform ios --arch arm64-x86_64
       - name: Save successful native dependencies
