@@ -110,9 +110,11 @@ class Reporting(unittest.TestCase):
         device = gate.Device("SERIAL-PLACEHOLDER")
         self.assertEqual(["-s", "SERIAL-PLACEHOLDER"], device.adb[1:])
         source = (ROOT / "scripts/release/raw_gate.py").read_text(encoding="utf-8")
-        self.assertNotIn("pm clear", source)
-        self.assertEqual(1, len(re.findall(r'"uninstall"', source)), "uninstall only through uninstall_isolated")
-        self.assertIn('"uninstall"', inspect.getsource(gate.uninstall_isolated))
+        # 覆盖 "pm clear"、'pm uninstall'、("pm", "clear")、cmd package uninstall 等写法。
+        self.assertNotRegex(source, re.compile(r"\b(?:pm|package)\W{0,6}(?:clear|uninstall)\b"))
+        literals = re.findall(r"""["']uninstall["']""", source)
+        self.assertEqual(1, len(literals), "uninstall only through uninstall_isolated")
+        self.assertRegex(inspect.getsource(gate.uninstall_isolated), r"""["']uninstall["']""")
 
 
 def fake_apkanalyzer(directory: Path, body: str) -> Path:
@@ -122,16 +124,23 @@ def fake_apkanalyzer(directory: Path, body: str) -> Path:
     return fake
 
 
-class FakeDevice(gate.Device):
-    """Records adb calls; raises `error` on the first call whose arguments contain `fail_on`."""
+def words(calls: list[tuple]) -> set[str]:
+    """Every word sent to adb, shell command strings split, so a package hidden inside a shell string is seen."""
+    return {word.strip("'\"") for call in calls for word in " ".join(call).split()}
 
-    def __init__(self, apkanalyzer: Path, fail_on: str | None = None, error: BaseException | None = None):
-        self.apkanalyzer, self.fail_on, self.error, self.calls = apkanalyzer, fail_on, error, []
+
+class FakeDevice(gate.Device):
+    """Records adb calls; `failures` maps a command word (install, push, force-stop, rm, instrument, uninstall) to the
+    error raised by every call that contains that word."""
+
+    def __init__(self, apkanalyzer: Path, failures: dict[str, BaseException] | None = None):
+        self.apkanalyzer, self.failures, self.calls = apkanalyzer, failures or {}, []
 
     def run(self, *args: str, timeout: int = 600, check: bool = True) -> str:
         self.calls.append(args)
-        if self.fail_on in args:
-            raise self.error
+        for word, error in self.failures.items():
+            if word in words([args]):
+                raise error
         if "instrument" in args:
             return ("INSTRUMENTATION_STATUS: stream=RAW_GATE id=1 preview_backend=gles export_backend=gles "
                     "result=PASS\nOK (1 test)\n")
@@ -153,32 +162,49 @@ class IsolatedPackages(unittest.TestCase):
             gate.uninstall_isolated(device, package)
         self.assertEqual(self.UNINSTALLS[::-1], device.calls)
 
-    def run_android(self, device_args: tuple = ()) -> FakeDevice:
+    def run_android(self, failures: dict[str, BaseException] | None = None, sample_path: str | None = None) -> FakeDevice:
         """Run the Android gate on a fake device; returns it even when run_android raises."""
         sample = {"id": 1, "file": "good.raw", "bytes": 3, "sha256": "0" * 64, "megapixels": 1.0}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            device = FakeDevice(fake_apkanalyzer(root, self.ISOLATED_IDS), *device_args)
+            device = FakeDevice(fake_apkanalyzer(root, self.ISOLATED_IDS), failures)
+            device.escaped = None
             try:
-                gate.run_android(device, root / "app.apk", root / "test.apk", [sample], {1: root / "good.raw"},
-                                 ["auto", "force"], root)
+                gate.run_android(device, root / "app.apk", root / "test.apk", [sample],
+                                 {1: sample_path or root / "good.raw"}, ["auto", "force"], root)
             except BaseException as error:  # noqa: BLE001 - the caller asserts which error escaped
                 device.escaped = error
         return device
+
+    def assert_cleaned_up(self, device: FakeDevice, original: BaseException | None) -> None:
+        self.assertIs(original, device.escaped, "the original error must not be masked by cleanup")
+        self.assertEqual(self.UNINSTALLS, device.calls[-2:], "both isolated packages must be uninstalled")
+        self.assertFalse(words(device.calls) & set(gate.USER_PACKAGES), "the user's RawLab must never be touched")
 
     def test_isolated_packages_are_removed_after_every_run(self):
         cases = ((None, None),
                  ("install", subprocess.CalledProcessError(1, "adb install")),
                  ("push", RuntimeError("push failed")),
                  ("instrument", subprocess.TimeoutExpired("adb shell am instrument", 3600)))
-        for fail_on, error in cases:
-            with self.subTest(fail_on=fail_on):
-                device = self.run_android((fail_on, error))
-                self.assertIs(error, getattr(device, "escaped", None), "the original error must not be masked")
-                self.assertEqual(self.UNINSTALLS, device.calls[-2:])
-                touched = {arg for call in device.calls for arg in call}
-                self.assertFalse(touched & set(gate.USER_PACKAGES), "the user's RawLab must never be touched")
+        for word, error in cases:
+            with self.subTest(fail_on=word):
+                self.assert_cleaned_up(self.run_android({word: error} if word else None), error)
 
+    def test_failing_cleanup_steps_neither_mask_the_original_error_nor_skip_the_uninstalls(self):
+        original = RuntimeError("push failed")
+        for step in ("force-stop", "rm"):
+            with self.subTest(step=step):
+                timeout = subprocess.TimeoutExpired(f"adb shell {step}", 600)
+                self.assert_cleaned_up(self.run_android({"push": original, step: timeout}), original)
+        with self.subTest(step="force-stop after a run without errors"):
+            # 样片缺失时不进循环，finally 的 force-stop 是第一次 force-stop：清理失败本身不应让运行抛错。
+            device = self.run_android({"force-stop": subprocess.TimeoutExpired("adb", 600)}, "sample missing")
+            self.assert_cleaned_up(device, None)
+
+    def test_a_failed_uninstall_does_not_skip_the_next_one_or_mask_the_original_error(self):
+        original = subprocess.TimeoutExpired("adb shell am instrument", 3600)
+        device = self.run_android({"instrument": original, "uninstall": subprocess.TimeoutExpired("adb uninstall", 300)})
+        self.assert_cleaned_up(device, original)
 
 class Verdict(unittest.TestCase):
     """main() end to end with cmake/ctest and the device faked, so only the script's own verdict is under test."""

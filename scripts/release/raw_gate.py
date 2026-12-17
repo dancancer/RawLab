@@ -16,9 +16,10 @@ RAWLAB_TEST_RAW_GATE_DIRECTORY (one test per sample, GPU Auto). Android: the APK
 data are never touched); the script only uses `adb -s <serial>`, installs with `install -r -t`, never clears data,
 pushes one sample at a time to /data/local/tmp/rawlab-raw-gate (readable by the debuggable app; the app's external
 files directory is not readable for files written by adb) and deletes it afterwards. Each sample runs once per GPU
-mode (default auto,force) in its own instrumentation process. When the run ends, also on failure or timeout, it
-uninstalls the isolated app and test packages again (and only those), so the tablet is not left with a second
-RawLab launcher icon and image viewer that could reset the user's default "open with" choice.
+mode (default auto,force) in its own instrumentation process. When the run ends, also on failure, timeout or Ctrl-C,
+it uninstalls the isolated app and test packages again (and only those), so the tablet is not left with a second
+RawLab launcher icon and image viewer that could reset the user's default "open with" choice. A run killed by another
+signal (kill, timeout) cannot clean up; docs/process/release-packaging-guide.md 4.3.1 has the manual commands.
 
 Exit status: 0 = PASS (desktop and Android both ran, Android modes include force, every manifest sample passed);
 1 = FAIL (some requested check failed); 3 = PARTIAL (every requested check passed but the run did not cover both
@@ -146,15 +147,22 @@ class Device:
         return self.run("shell", command, **kwargs)
 
 
+def cleanup_step(name: str, call) -> str:
+    """Run one cleanup step from a finally block. adb errors and timeouts are printed, never raised: raising would
+    replace the run's original error and skip the remaining steps, above all the uninstalls."""
+    try:
+        return call()
+    except subprocess.SubprocessError as error:
+        print(f"[raw-gate] cleanup {name} failed: {error}", file=sys.stderr)
+        return ""
+
+
 def uninstall_isolated(device: Device, package: str) -> None:
     """Remove one of the gate's own packages; anything else, above all the user's RawLab, is refused."""
     if package in USER_PACKAGES or package not in ISOLATED_PACKAGES or \
             not package.endswith((".rawgate", ".rawgate.test")):
         raise SystemExit(f"Refusing to uninstall {package}: only {', '.join(ISOLATED_PACKAGES)} may be removed")
-    try:
-        output = device.run("uninstall", package, timeout=300, check=False)
-    except subprocess.SubprocessError as error:  # 在 finally 里调用：不能掩盖原始异常，也不能跳过下一个包
-        output = str(error)
+    output = cleanup_step(f"uninstall {package}", lambda: device.run("uninstall", package, timeout=300, check=False))
     if "Success" not in output:
         print(f"[raw-gate] uninstall {package}: {output.strip() or 'no output'}", file=sys.stderr)
 
@@ -202,8 +210,8 @@ def run_android(device: Device, app_apk: Path, test_apk: Path, samples: list[dic
                 results[(sample["id"], mode)] = enforce_force_gpu(row, mode)
             device.shell(f"rm -f '{remote}/{sample['file']}'")
     finally:
-        device.shell(f"am force-stop {GATE_PACKAGE}", check=False)
-        device.shell(f"rm -rf {remote}", check=False)
+        cleanup_step("force-stop", lambda: device.shell(f"am force-stop {GATE_PACKAGE}", check=False))
+        cleanup_step("remove samples", lambda: device.shell(f"rm -rf {remote}", check=False))
         # 隔离包会多出一个 RawLab 图标和 image/* 打开入口，可能让用户“总是用 RawLab 打开”的默认选择失效，
         # 所以无论成败、超时都卸掉；测试包依赖应用包，先卸测试包。
         for package in reversed(ISOLATED_PACKAGES):
