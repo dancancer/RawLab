@@ -61,7 +61,7 @@ bool loadDiffusionCatalog(const std::filesystem::path& path, AssetStore& store) 
     uint32_t version = 0, count = 0, reserved = 0;
     if (!readExact(in, magic, 4) || std::memcmp(magic, "ROPT", 4) != 0) return false;
     if (!readExact(in, &version, 4) || !readExact(in, &count, 4) || !readExact(in, &reserved, 4)) return false;
-    if ((version != 1u && version != 2u) || count > 2048u) return false;
+    if ((version != 1u && version != 2u && version != 3u) || count > 2048u) return false;
 
     store.diffusionPresets.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
@@ -106,6 +106,8 @@ bool loadFilmPackV3(const std::filesystem::path& path, AssetStore& store) {
         return false;
     }
     if (version != 3u || lutSize < 2u || lutSize > 65u) return false;
+    store.filmPackVersion = 3u;
+    store.filmPackFlags = 0u;
     const int n = static_cast<int>(lutSize);
 
     if (!loadF16Lut3D(in, n, store.cctToCineon) || !loadF16Lut3D(in, n, store.colorspaceRec709)) {
@@ -125,6 +127,7 @@ bool loadFilmPackV3(const std::filesystem::path& path, AssetStore& store) {
         if (lutIdx >= uniqueStockLutCount) return false;
         StockEntry e{};
         e.name = readFixedString(name, 48);
+        e.displayName = e.name;
         e.system = readFixedString(sys, 32);
         e.defaultPrint = readFixedString(defPrint, 32);
         e.lutIndex = lutIdx;
@@ -158,6 +161,81 @@ bool loadFilmPackV3(const std::filesystem::path& path, AssetStore& store) {
     return true;
 }
 
+bool loadFilmPackV4(const std::filesystem::path& path, AssetStore& store) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    char magic[4]{};
+    uint32_t version = 0, stockCount = 0, uniqueStockLutCount = 0, printCount = 0, lutSize = 0, packFlags = 0;
+    if (!readExact(in, magic, 4) || std::memcmp(magic, "RFLM", 4) != 0) return false;
+    if (!readExact(in, &version, 4) || !readExact(in, &stockCount, 4) ||
+        !readExact(in, &uniqueStockLutCount, 4) || !readExact(in, &printCount, 4) ||
+        !readExact(in, &lutSize, 4) || !readExact(in, &packFlags, 4)) {
+        return false;
+    }
+    if (version != 4u || lutSize < 2u || lutSize > 65u || stockCount > 2048u || printCount > 2048u) return false;
+    store.filmPackVersion = 4u;
+    store.filmPackFlags = packFlags;
+    const int n = static_cast<int>(lutSize);
+
+    store.stocks.reserve(stockCount);
+    for (uint32_t i = 0; i < stockCount; ++i) {
+        char name[48]{}, displayName[48]{}, sys[32]{}, defPrint[32]{};
+        uint32_t lutIdx = 0, flags = 0;
+        float baseEv = 0.0f, nativeIso = 400.0f, grainFactor = 1.0f;
+        float halDefaultAmount = 0.65f, halDefaultAmber = 0.26f;
+        if (!readExact(in, name, 48) || !readExact(in, displayName, 48) ||
+            !readExact(in, sys, 32) || !readExact(in, defPrint, 32) ||
+            !readExact(in, &lutIdx, 4) || !readExact(in, &flags, 4) ||
+            !readExact(in, &baseEv, 4) || !readExact(in, &nativeIso, 4) ||
+            !readExact(in, &grainFactor, 4) || !readExact(in, &halDefaultAmount, 4) ||
+            !readExact(in, &halDefaultAmber, 4)) {
+            return false;
+        }
+        if (lutIdx >= uniqueStockLutCount) return false;
+        StockEntry e{};
+        e.name = readFixedString(name, 48);
+        e.displayName = readFixedString(displayName, 48);
+        if (e.displayName.empty()) e.displayName = e.name;
+        e.system = readFixedString(sys, 32);
+        e.defaultPrint = readFixedString(defPrint, 32);
+        e.lutIndex = lutIdx;
+        decodeStockFlags(flags, e);
+        e.baseEv = baseEv;
+        e.nativeIso = std::clamp(nativeIso, 25.0f, 6400.0f);
+        e.grainFactor = std::clamp(grainFactor, 0.25f, 3.0f);
+        e.halDefaultAmount = std::clamp(halDefaultAmount, 0.0f, 2.5f);
+        e.halDefaultAmber = std::clamp(halDefaultAmber, 0.0f, 1.0f);
+        store.stocks.push_back(std::move(e));
+    }
+
+    store.stockLuts.resize(uniqueStockLutCount);
+    for (uint32_t i = 0; i < uniqueStockLutCount; ++i) {
+        if (!loadF16Lut3D(in, n, store.stockLuts[i])) return false;
+    }
+
+    store.prints.reserve(printCount);
+    for (uint32_t i = 0; i < printCount; ++i) {
+        char name[32]{};
+        Lut3DData lut{};
+        if (!readExact(in, name, 32) || !loadF16Lut3D(in, n, lut)) return false;
+        store.prints.emplace_back(readFixedString(name, 32), std::move(lut));
+    }
+    return true;
+}
+
+bool loadFilmPack(const std::filesystem::path& path, AssetStore& store) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    char magic[4]{};
+    uint32_t version = 0;
+    if (!readExact(in, magic, 4) || std::memcmp(magic, "RFLM", 4) != 0) return false;
+    if (!readExact(in, &version, 4)) return false;
+    in.close();
+    if (version == 4u) return loadFilmPackV4(path, store);
+    if (version == 3u) return loadFilmPackV3(path, store);
+    return false;
+}
+
 int32_t queryReadyCb(void*) {
     return loadAssetStore() != nullptr ? 1 : 0;
 }
@@ -185,10 +263,14 @@ int32_t queryCatalogJsonCb(void*, char** outJson) {
     for (const auto& s : store->stocks) {
         j["stocks"].push_back({
             {"name", s.name},
+            {"display_name", s.displayName.empty() ? s.name : s.displayName},
             {"system", s.system},
             {"default_print", s.defaultPrint},
             {"monochrome", s.isMonochrome},
             {"reversal", s.isReversal},
+            {"unbacked_halation", s.unbackedHalation},
+            {"halation_default_amount", s.halDefaultAmount},
+            {"halation_default_amber", s.halDefaultAmber},
             {"native_iso", s.nativeIso},
             {"grain_factor", s.grainFactor},
             {"tier", s.isFree ? "free" : "pro"},
@@ -286,6 +368,7 @@ void decodeStockFlags(uint32_t flags, StockEntry& e) noexcept {
     e.isMonochrome = (flags & 2u) != 0u;
     e.isReversal = (flags & 4u) != 0u;
     e.isFree = (flags & 8u) != 0u;
+    e.unbackedHalation = (flags & 16u) != 0u;
     const uint32_t sinceMajor = (flags >> 8) & 0xFFu;
     e.sinceMajor = sinceMajor == 0u ? 1u : sinceMajor;
 }
@@ -379,9 +462,83 @@ bool parseFilmParams(const rawlab_analog_film_exec_v1& exec, ParsedFilmParams& o
     }
 }
 
+namespace {
+
+inline uint64_t fnv1aLower64(const std::string& s) noexcept {
+    uint64_t h = 0xcbf29ce484222325ULL;
+    for (unsigned char ch : s) {
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<unsigned char>(ch + ('a' - 'A'));
+        h ^= static_cast<uint64_t>(ch);
+        h *= 0x100000001b3ULL;
+    }
+    return h;
+}
+
+inline const char* resolveLegacyDiffusionFamily(uint64_t h) noexcept {
+    switch (h) {
+        case 0x638eb29d888b6847ULL:
+        case 0x9c2c00de0f1317cfULL:
+        case 0x16ed1101829be176ULL:
+        case 0x2199fe43745e7adeULL:
+            return "Shadow-Retaining Mist";
+        case 0xc075340dac02a05aULL:
+        case 0xdcb26d18fed9c7dfULL:
+            return "Pure Veil Mist";
+        case 0x2a455e56f1db9db0ULL:
+        case 0x4366cf74aaf1a5a8ULL:
+            return "Sparkle Highlight Veil";
+        case 0xd157af691539f029ULL:
+        case 0x32bd8713d7c3f18cULL:
+            return "Classic Soft Focus";
+        case 0xfd6fc463ad825975ULL:
+        case 0x7335f80d656b28fcULL:
+            return "Warm Edge Soft";
+        default:
+            return nullptr;
+    }
+}
+
+inline const char* resolveLegacyDiffusionPreset(uint64_t h) noexcept {
+    switch (h) {
+        case 0xf26bba9be1a65948ULL:
+        case 0x4580b918183128c3ULL:
+            return "Subtle 1/8";
+        case 0xffbe2660a81c5667ULL:
+        case 0x4580c51818313d27ULL:
+            return "Light 1/4";
+        case 0x2e33a6cc74123124ULL:
+        case 0x4580c318183139c1ULL:
+            return "Medium 1/2";
+        case 0x1a08aa1921ca5cafULL:
+        case 0x865b7478db00e67cULL:
+        case 0xaf63ac4c86019afcULL:
+            return "Strong 1";
+        case 0x5714d319447c9709ULL:
+        case 0xaf63af4c8601a015ULL:
+        case 0x5a73f1720ca645a3ULL:
+            return "Heavy 2";
+        default:
+            return nullptr;
+    }
+}
+
+} // namespace
+
 const DiffusionRecord* AssetStore::findDiffusion(const std::string& family, const std::string& preset) const noexcept {
     for (const auto& r : diffusionPresets) {
         if (r.family == family && r.preset == preset) return &r;
+    }
+    const char* mappedFam = resolveLegacyDiffusionFamily(fnv1aLower64(family));
+    if (!mappedFam) return nullptr;
+    const char* mappedPre = resolveLegacyDiffusionPreset(fnv1aLower64(preset));
+    const std::string targetPre = mappedPre ? std::string(mappedPre) : preset;
+    for (const auto& r : diffusionPresets) {
+        if (r.family == mappedFam && r.preset == targetPre) return &r;
+    }
+    if (targetPre == "Heavy 2") {
+        for (const auto& r : diffusionPresets) {
+            if (r.family == mappedFam && r.preset == "Strong 1") return &r;
+        }
     }
     return nullptr;
 }
@@ -450,16 +607,28 @@ const AssetStore* loadAssetStore() {
 
     for (const auto& dir : candidates) {
         const auto diffPath = dir / "diffusion_catalog.roptics";
-        const auto filmPath = dir / "film_pack_v3.rfilm";
+        const auto filmV4Path = dir / "film_pack_v4.rfilm";
+        const auto filmV3Path = dir / "film_pack_v3.rfilm";
         std::error_code ec;
         const bool hasDiff = std::filesystem::exists(diffPath, ec) && !ec;
+        if (!hasDiff) {
+            continue;
+        }
         ec.clear();
-        const bool hasFilm = hasDiff && std::filesystem::exists(filmPath, ec) && !ec;
-        if (!hasFilm) {
+        std::filesystem::path filmPath;
+        if (std::filesystem::exists(filmV4Path, ec) && !ec) {
+            filmPath = filmV4Path;
+        } else {
+            ec.clear();
+            if (std::filesystem::exists(filmV3Path, ec) && !ec) {
+                filmPath = filmV3Path;
+            }
+        }
+        if (filmPath.empty()) {
             continue;
         }
         auto store = std::make_unique<AssetStore>();
-        if (loadDiffusionCatalog(diffPath, *store) && loadFilmPackV3(filmPath, *store)) {
+        if (loadDiffusionCatalog(diffPath, *store) && loadFilmPack(filmPath, *store)) {
             cached = std::move(store);
             return cached.get();
         }

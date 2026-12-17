@@ -55,7 +55,7 @@ struct MacAnalogDarkroomControls: View {
     // MARK: - Stage 1: Optical Diffusion (Scene-Linear)
 
     private var diffusionCard: some View {
-        let families = catalog?.diffusionFamilies ?? ["Black Pro-Mist", "Glimmer Glass"]
+        let families = catalog?.diffusionFamilies ?? ["Shadow-Retaining Mist", "Sparkle Highlight Veil"]
         let presets = catalog?.presets(forFamily: diffusion.family) ?? []
 
         return VStack(alignment: .leading, spacing: 6) {

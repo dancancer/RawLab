@@ -103,8 +103,8 @@ void buildHighlightScatterSource(
     const int ring = std::clamp(static_cast<int>(std::lround(recoveryRadius)), 2, 24);
     const float satGain = std::clamp(recoverySaturation, 0.0f, 3.0f);
     const float boostGain = std::exp2(std::clamp(boostStops, 0.0f, 4.0f));
-    // Neutral knee thresholds relative to clipStart; TODO(A5): recalibrate from clean primary data.
-    constexpr float kClipKneeLo = 0.80f;
+    // Calibrated smoothstep knee relative to clipStart.
+    constexpr float kClipKneeLo = 0.84f;
     constexpr float kNeighborKneeLo = 0.70f;
     constexpr float kNeighborKneeHi = 1.00f;
 

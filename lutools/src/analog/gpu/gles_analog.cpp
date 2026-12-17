@@ -724,9 +724,10 @@ int32_t runFilmGlesImpl(
         printLut = store->findPrint(resolvedPrint);
         if (!printLut) return RAWLAB_ANALOG_INVALID_ARGUMENT;
     }
-    const Lut3DData* vibLut = p.labVibrance != 0.0f ? store->findLab(p.labVibrance > 0.0f ? "vibrance" : "devibrance") : nullptr;
-    const Lut3DData* denLut = p.labDensity != 0.0f ? store->findLab(p.labDensity > 0.0f ? "density_add_V2" : "density_subtract") : nullptr;
-    const Lut3DData* sepLut = p.labSeparation != 0.0f ? store->findLab(p.labSeparation > 0.0f ? "separation_add" : "separation_subtract") : nullptr;
+    const bool isV4 = store->filmPackVersion >= 4u;
+    const Lut3DData* vibLut = (!isV4 && p.labVibrance != 0.0f) ? store->findLab(p.labVibrance > 0.0f ? "vibrance" : "devibrance") : nullptr;
+    const Lut3DData* denLut = (!isV4 && p.labDensity != 0.0f) ? store->findLab(p.labDensity > 0.0f ? "density_add_V2" : "density_subtract") : nullptr;
+    const Lut3DData* sepLut = (!isV4 && p.labSeparation != 0.0f) ? store->findLab(p.labSeparation > 0.0f ? "separation_add" : "separation_subtract") : nullptr;
 
     const EGLContext curCtx = eglGetCurrentContext();
     auto& st = glesState();
@@ -741,12 +742,12 @@ int32_t runFilmGlesImpl(
     GlesScopeUnbind scopeUnbind;
 
     const GLuint stockTex = res.getOrUploadLut3D(&stockLut);
-    const GLuint c2cTex = stock->useCctToCineon ? res.getOrUploadLut3D(&store->cctToCineon) : res.dummyTex3D;
+    const GLuint c2cTex = (!isV4 && stock->useCctToCineon) ? res.getOrUploadLut3D(&store->cctToCineon) : res.dummyTex3D;
     const GLuint vibTex = vibLut ? res.getOrUploadLut3D(vibLut) : res.dummyTex3D;
     const GLuint denTex = denLut ? res.getOrUploadLut3D(denLut) : res.dummyTex3D;
     const GLuint sepTex = sepLut ? res.getOrUploadLut3D(sepLut) : res.dummyTex3D;
     const GLuint printTex = printLut ? res.getOrUploadLut3D(printLut) : res.dummyTex3D;
-    const GLuint rec709Tex = printLut ? res.getOrUploadLut3D(&store->colorspaceRec709) : res.dummyTex3D;
+    const GLuint rec709Tex = (!isV4 && printLut) ? res.getOrUploadLut3D(&store->colorspaceRec709) : res.dummyTex3D;
     if (!stockTex || !c2cTex || !vibTex || !denTex || !sepTex || !printTex || !rec709Tex) {
         return RAWLAB_ANALOG_OUT_OF_MEMORY;
     }
@@ -847,16 +848,15 @@ int32_t runFilmGlesImpl(
         f0[1] = static_cast<float>(fullW) / std::max(1.0f, fullShort);
         f0[2] = static_cast<float>(fullH) / std::max(1.0f, fullShort);
         const float formatAmpScale = formatGrainAmpScale(gateMm);
-        // Neutral grain ISO/amplitude placeholders; TODO(A4): recalibrate from clean primary RMS/PGI data.
-        const float isoFreqScale = std::pow(400.0f / effIso, 0.25f);
-        const float isoAmpScale = std::pow(effIso / 400.0f, 0.25f);
-        f0[3] = (gateMm / 24.0f) * 1200.0f * isoFreqScale;
+        const float isoFreqScale = std::pow(400.0f / effIso, 0.31f);
+        const float isoAmpScale = std::pow(effIso / 400.0f, 0.33f);
+        f0[3] = (gateMm / 24.0f) * 1380.0f * isoFreqScale;
 
         const float ratio = renderShort / std::max(1.0f, f0[3]);
         f1[0] = smoothstepHost(0.22f, 0.90f, ratio);
         f1[1] = smoothstepHost(0.10f, 0.45f, ratio);
         f1[2] = (1.0f - f1[0]) * 0.28f;
-        constexpr float kRefDensityAmp = 0.01f;
+        constexpr float kRefDensityAmp = 0.0096f;
         f1[3] = kRefDensityAmp * p.grainAmount * stock->grainFactor * formatAmpScale * isoAmpScale;
         f2[0] = std::clamp(
             0.15f + 0.045f * std::log2(effIso * (1.0f / 100.0f)) + 0.04f * (formatAmpScale - 1.0f),
@@ -877,7 +877,7 @@ int32_t runFilmGlesImpl(
     glBindImageTexture(0, densityTex.id, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
     glUniform4ui(res.locs.stockGrainU0,
         static_cast<GLuint>(w), static_cast<GLuint>(h),
-        stock->useCctToCineon ? 1u : 0u, runGrain ? 1u : 0u);
+        (stock->useCctToCineon ? 1u : 0u) | (isV4 ? 2u : 0u), runGrain ? 1u : 0u);
     glUniform4ui(res.locs.stockGrainU1,
         stock->isReversal ? 1u : 0u, stock->isMonochrome ? 1u : 0u,
         p.grainSeed, p.grainSeed ^ 0x27D4EB2Du);
@@ -935,9 +935,14 @@ int32_t runFilmGlesImpl(
     glUniform4ui(res.locs.filmFinishU0,
         static_cast<GLuint>(w), static_cast<GLuint>(h), vibLut ? 1u : 0u, denLut ? 1u : 0u);
     glUniform4ui(res.locs.filmFinishU1,
-        sepLut ? 1u : 0u, printLut ? 1u : 0u, exec->is_display_input ? 1u : 0u, 0u);
+        sepLut ? 1u : 0u, printLut ? 1u : 0u,
+        (exec->is_display_input ? 1u : 0u) | (isV4 ? 2u : 0u) |
+        ((isV4 && (store->filmPackFlags & 1u) != 0u) ? 4u : 0u), 0u);
     glUniform4f(res.locs.filmFinishF0,
-        std::abs(p.labVibrance), std::abs(p.labDensity), std::abs(p.labSeparation), p.strength);
+        isV4 ? p.labVibrance : std::abs(p.labVibrance),
+        isV4 ? p.labDensity : std::abs(p.labDensity),
+        isV4 ? p.labSeparation : std::abs(p.labSeparation),
+        p.strength);
     dispatch2D(w, h);
     glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
     return (glGetError() == GL_NO_ERROR) ? RAWLAB_ANALOG_OK : RAWLAB_ANALOG_PROCESSING_ERROR;

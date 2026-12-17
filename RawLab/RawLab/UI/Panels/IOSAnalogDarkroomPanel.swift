@@ -45,7 +45,7 @@ struct IOSAnalogDarkroomPanel: View {
     }
 
     private var diffusionSection: some View {
-        let families = catalog?.diffusionFamilies ?? ["Black Pro-Mist", "Glimmer Glass"]
+        let families = catalog?.diffusionFamilies ?? ["Shadow-Retaining Mist", "Sparkle Highlight Veil"]
         let presets = catalog?.presets(forFamily: diffusion.family) ?? []
 
         return VStack(alignment: .leading, spacing: 10) {

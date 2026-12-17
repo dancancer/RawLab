@@ -166,10 +166,10 @@ void applyLinearEmulsionHalation(
                 const float r = std::max(0.0f, linRgb[idx + 0]);
                 const float g = std::max(0.0f, linRgb[idx + 1]);
                 const float b = std::max(0.0f, linRgb[idx + 2]);
-                // ITU-R BT.709 luminance weight.
+                // Rec.709 luminance + subdued peak pierce to limit warm highlight edge bleed.
                 const float lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
                 const float maxCh = std::max({r, g, b});
-                const float sig = std::max(lum, maxCh * 0.72f);
+                const float sig = std::max(lum, maxCh * 0.64f);
                 const float soft = std::clamp(sig - threshold + knee, 0.0f, 2.0f * knee);
                 const float ex = (soft * soft) / (4.0f * knee + 1e-5f) + std::max(0.0f, sig - threshold - knee);
                 pierce[idx + 0] = ex;
@@ -232,7 +232,7 @@ void applyLinearEmulsionHalation(
                 const size_t idx = (static_cast<size_t>(y) * w + x) * 3u;
                 const float r = std::max(0.0f, linRgb[idx + 0]);
                 const float g = std::max(0.0f, linRgb[idx + 1]);
-                const float mask = 1.0f / (1.0f + 0.55f * std::max(r, g));
+                const float mask = 1.0f / (1.0f + 0.88f * std::max(r, g));
                 linRgb[idx + 0] += amount * mask * hR;
                 linRgb[idx + 1] += amount * mask * hG;
                 linRgb[idx + 2] += amount * mask * (hG * 0.06f);
@@ -321,9 +321,10 @@ int32_t runFilmCpuImpl(
         if (!printLut) return RAWLAB_ANALOG_INVALID_ARGUMENT;
     }
 
-    const Lut3DData* vibLut = p.labVibrance != 0.0f ? store->findLab(p.labVibrance > 0.0f ? "vibrance" : "devibrance") : nullptr;
-    const Lut3DData* denLut = p.labDensity != 0.0f ? store->findLab(p.labDensity > 0.0f ? "density_add_V2" : "density_subtract") : nullptr;
-    const Lut3DData* sepLut = p.labSeparation != 0.0f ? store->findLab(p.labSeparation > 0.0f ? "separation_add" : "separation_subtract") : nullptr;
+    const bool isV4 = store->filmPackVersion >= 4u;
+    const Lut3DData* vibLut = (!isV4 && p.labVibrance != 0.0f) ? store->findLab(p.labVibrance > 0.0f ? "vibrance" : "devibrance") : nullptr;
+    const Lut3DData* denLut = (!isV4 && p.labDensity != 0.0f) ? store->findLab(p.labDensity > 0.0f ? "density_add_V2" : "density_subtract") : nullptr;
+    const Lut3DData* sepLut = (!isV4 && p.labSeparation != 0.0f) ? store->findLab(p.labSeparation > 0.0f ? "separation_add" : "separation_subtract") : nullptr;
 
     const int w = linearIn->width;
     const int h = linearIn->height;
@@ -383,7 +384,11 @@ int32_t runFilmCpuImpl(
                 const float cb = linearToAcescct(r2020.b * stockExpScale);
                 Vec3 d = sampleLut3DTetrahedral(stockLut, cr, cg, cb);
                 if (useC2C) {
-                    d = sampleLut3DTetrahedral(store->cctToCineon, d.r, d.g, d.b);
+                    if (isV4) {
+                        d = {acescctToCineonNormalized(d.r), acescctToCineonNormalized(d.g), acescctToCineonNormalized(d.b)};
+                    } else {
+                        d = sampleLut3DTetrahedral(store->cctToCineon, d.r, d.g, d.b);
+                    }
                 }
                 work[idx + 0] = d.r;
                 work[idx + 1] = d.g;
@@ -402,17 +407,16 @@ int32_t runFilmCpuImpl(
         const float normScaleY = static_cast<float>(fullH) / std::max(1.0f, fullShort);
 
         const float formatAmpScale = formatGrainAmpScale(gateMm);
-        // Neutral grain ISO/amplitude placeholders; TODO(A4): recalibrate from clean primary RMS/PGI data.
-        const float isoFreqScale = std::pow(400.0f / effIso, 0.25f);
-        const float isoAmpScale = std::pow(effIso / 400.0f, 0.25f);
-        const float grainsPerShort = (gateMm / 24.0f) * 1200.0f * isoFreqScale;
+        const float isoFreqScale = std::pow(400.0f / effIso, 0.31f);
+        const float isoAmpScale = std::pow(effIso / 400.0f, 0.33f);
+        const float grainsPerShort = (gateMm / 24.0f) * 1380.0f * isoFreqScale;
 
         const float ratio = renderShort / std::max(1.0f, grainsPerShort);
         const float fineNyquist = smoothstep(0.22f, 0.90f, ratio);
         const float clumpNyquist = smoothstep(0.10f, 0.45f, ratio);
         const float subPixelClumpBoost = (1.0f - fineNyquist) * 0.28f;
 
-        constexpr float kRefDensityAmp = 0.01f;
+        constexpr float kRefDensityAmp = 0.0096f;
         const float ampBase = kRefDensityAmp * p.grainAmount * stock->grainFactor * formatAmpScale * isoAmpScale;
         const float baseClump = std::clamp(
             0.15f + 0.045f * std::log2(effIso * (1.0f / 100.0f)) + 0.04f * (formatAmpScale - 1.0f),
@@ -460,8 +464,8 @@ int32_t runFilmCpuImpl(
                     const float tr = fine.r * fEff + clump.r * cEff;
                     const float tg = fine.g * fEff + clump.g * cEff;
                     const float tb = fine.b * fEff + clump.b * cEff;
-                    // ITU-R BT.709 luminance weight for shared achromatic grain component.
-                    const float shared = 0.2126f * tr + 0.7152f * tg + 0.0722f * tb;
+                    // ITU-R BT.601 luma weighting for neutral silver-halide grain component.
+                    const float shared = 0.299f * tr + 0.587f * tg + 0.114f * tb;
 
                     const float gr = (shared + (tr - shared) * localChroma) * chMulR;
                     const float gg = (shared + (tg - shared) * localChroma) * chMulG;
@@ -487,6 +491,7 @@ int32_t runFilmCpuImpl(
     }
 
     const bool displayInput = exec->is_display_input != 0;
+    const bool printIsLinearSrgb = isV4 && (store->filmPackFlags & 1u) != 0u;
     const float absVib = std::abs(p.labVibrance);
     const float absDen = std::abs(p.labDensity);
     const float absSep = std::abs(p.labSeparation);
@@ -497,30 +502,41 @@ int32_t runFilmCpuImpl(
                 const size_t idx = (static_cast<size_t>(y) * w + x) * 3u;
                 Vec3 c{work[idx + 0], work[idx + 1], work[idx + 2]};
 
-                if (vibLut) {
-                    const Vec3 v = sampleLut3DTetrahedral(*vibLut, c.r, c.g, c.b);
-                    c.r += (v.r - c.r) * absVib;
-                    c.g += (v.g - c.g) * absVib;
-                    c.b += (v.b - c.b) * absVib;
-                }
-                if (denLut) {
-                    const Vec3 v = sampleLut3DTetrahedral(*denLut, c.r, c.g, c.b);
-                    c.r += (v.r - c.r) * absDen;
-                    c.g += (v.g - c.g) * absDen;
-                    c.b += (v.b - c.b) * absDen;
-                }
-                if (sepLut) {
-                    const Vec3 v = sampleLut3DTetrahedral(*sepLut, c.r, c.g, c.b);
-                    c.r += (v.r - c.r) * absSep;
-                    c.g += (v.g - c.g) * absSep;
-                    c.b += (v.b - c.b) * absSep;
+                if (isV4) {
+                    c = applyParametricLab(c, p.labVibrance, p.labDensity, p.labSeparation);
+                } else {
+                    if (vibLut) {
+                        const Vec3 v = sampleLut3DTetrahedral(*vibLut, c.r, c.g, c.b);
+                        c.r += (v.r - c.r) * absVib;
+                        c.g += (v.g - c.g) * absVib;
+                        c.b += (v.b - c.b) * absVib;
+                    }
+                    if (denLut) {
+                        const Vec3 v = sampleLut3DTetrahedral(*denLut, c.r, c.g, c.b);
+                        c.r += (v.r - c.r) * absDen;
+                        c.g += (v.g - c.g) * absDen;
+                        c.b += (v.b - c.b) * absDen;
+                    }
+                    if (sepLut) {
+                        const Vec3 v = sampleLut3DTetrahedral(*sepLut, c.r, c.g, c.b);
+                        c.r += (v.r - c.r) * absSep;
+                        c.g += (v.g - c.g) * absSep;
+                        c.b += (v.b - c.b) * absSep;
+                    }
                 }
 
                 Vec3 filmDisplay{};
                 if (printLut) {
-                    const Vec3 r2020Display = sampleLut3DTetrahedral(*printLut, c.r, c.g, c.b);
-                    filmDisplay = sampleLut3DTetrahedral(store->colorspaceRec709,
-                                                         r2020Display.r, r2020Display.g, r2020Display.b);
+                    const Vec3 printOut = sampleLut3DTetrahedral(*printLut, c.r, c.g, c.b);
+                    if (isV4) {
+                        const Vec3 linSrgb = printIsLinearSrgb
+                            ? printOut
+                            : rec2020ToLinearSrgb(printOut.r, printOut.g, printOut.b);
+                        filmDisplay = {srgbEncode(linSrgb.r), srgbEncode(linSrgb.g), srgbEncode(linSrgb.b)};
+                    } else {
+                        filmDisplay = sampleLut3DTetrahedral(store->colorspaceRec709,
+                                                             printOut.r, printOut.g, printOut.b);
+                    }
                 } else {
                     filmDisplay = {srgbEncode(c.r), srgbEncode(c.g), srgbEncode(c.b)};
                 }

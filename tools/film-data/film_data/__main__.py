@@ -114,6 +114,48 @@ def cmd_crosscheck(args) -> int:
     return 0
 
 
+def _default_assets_out_dir(cache_dir: Path | None) -> Path:
+    from .standards import resolve_cache_dir
+
+    resolved = resolve_cache_dir(cache_dir)
+    if resolved.name == "pdfs" and resolved.parent.name == "film-data":
+        return resolved.parent.parent / "analog-v18-assets"
+    return TMP_DIR / "analog-v18-assets"
+
+
+def cmd_bake_diffusion(args) -> int:
+    from .diffusion_bake import bake_diffusion_catalog
+
+    out_dir = Path(args.out_dir) if args.out_dir else _default_assets_out_dir(args.cache_dir)
+    out_path, summary = bake_diffusion_catalog(out_dir)
+    print(f"wrote {out_path} ({out_path.stat().st_size} bytes, {len(summary)} diffusion presets)")
+    return 0
+
+
+def cmd_bake_film(args) -> int:
+    from .pack_v4 import bake_film_pack
+
+    out_dir = Path(args.out_dir) if args.out_dir else _default_assets_out_dir(args.cache_dir)
+    out_path, manifest = bake_film_pack(
+        out_dir=out_dir,
+        cache_dir=Path(args.cache_dir) if args.cache_dir else None,
+        data_dir=Path(args.data_dir),
+        lut_size=args.lut_size,
+    )
+    print(
+        f"wrote {out_path} ({manifest['bytes']} bytes, ratio {manifest['size_ratio_vs_v3']}x vs v3, "
+        f"{manifest['stock_count']} stocks, {manifest['print_count']} prints)"
+    )
+    return 0
+
+
+def cmd_bake_all(args) -> int:
+    rc_diff = cmd_bake_diffusion(args)
+    if rc_diff != 0:
+        return rc_diff
+    return cmd_bake_film(args)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="film_data", description=__doc__)
     parser.add_argument("--sources", type=Path, default=SOURCES_FILE)
@@ -146,6 +188,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--spectral-film-lut", required=True, help="local clone of spectral_film_lut")
     p.add_argument("--out", default=str(TMP_DIR / "crosscheck"), help="report directory; must be under .cache/tmp/")
     p.set_defaults(func=cmd_crosscheck)
+
+    p = sub.add_parser("bake-diffusion", help="bake clean A5 diffusion_catalog.roptics v3")
+    p.add_argument("--out-dir", help="output directory (default: .cache/shared/analog-v18-assets)")
+    p.set_defaults(func=cmd_bake_diffusion)
+
+    p = sub.add_parser("bake-film", help="bake clean A1 film_pack_v4.rfilm v4")
+    p.add_argument("--out-dir", help="output directory (default: .cache/shared/analog-v18-assets)")
+    p.add_argument("--lut-size", type=int, default=33, help="3D LUT grid size (default: 33)")
+    p.set_defaults(func=cmd_bake_film)
+
+    p = sub.add_parser("bake-all", help="bake both diffusion_catalog.roptics v3 and film_pack_v4.rfilm v4")
+    p.add_argument("--out-dir", help="output directory (default: .cache/shared/analog-v18-assets)")
+    p.add_argument("--lut-size", type=int, default=33, help="3D LUT grid size (default: 33)")
+    p.set_defaults(func=cmd_bake_all)
 
     args = parser.parse_args(argv)
     return args.func(args)

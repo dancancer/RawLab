@@ -48,6 +48,7 @@ struct Lut3DData {
 
 struct StockEntry {
     std::string name;
+    std::string displayName;
     std::string system;
     std::string defaultPrint;
     uint32_t lutIndex = 0;
@@ -55,13 +56,18 @@ struct StockEntry {
     bool isMonochrome = false;
     bool isReversal = false;
     bool isFree = false;
+    bool unbackedHalation = false;
     uint32_t sinceMajor = 1;
     float baseEv = 0.0f;
     float nativeIso = 400.0f;
     float grainFactor = 1.0f;
+    float halDefaultAmount = 0.65f;
+    float halDefaultAmber = 0.26f;
 };
 
 struct AssetStore {
+    uint32_t filmPackVersion = 3u;
+    uint32_t filmPackFlags = 0u;
     std::vector<DiffusionRecord> diffusionPresets;
     Lut3DData cctToCineon;
     Lut3DData colorspaceRec709;
@@ -78,8 +84,8 @@ struct AssetStore {
 
 const AssetStore* loadAssetStore();
 
-// Asset flag words. ROPT packedFlags: bits 0-23 flags, 24-30 since_major, 31 tier=free (v2 only).
-// RFLM v3 stock flags: 1 use_c2c | 2 is_bw | 4 is_reversal | 8 is_free, bits 8-15 since_major.
+// Asset flag words. ROPT packedFlags: bits 0-23 flags, 24-30 since_major, 31 tier=free (v2/v3).
+// RFLM v3/v4 stock flags: 1 use_c2c | 2 is_bw | 4 is_reversal | 8 is_free | 16 unbacked_halation, bits 8-15 since_major.
 // A since_major of 0 (files packed before the field existed) reads as 1.
 void decodeDiffusionFlags(uint32_t packed, uint32_t version, DiffusionRecord& rec) noexcept;
 void decodeStockFlags(uint32_t flags, StockEntry& e) noexcept;
@@ -93,8 +99,8 @@ std::vector<std::filesystem::path> windowsAnalogAssetsDirs();
 // Parsed parameter structs shared between CPU & GPU engines (single source of truth).
 struct ParsedDiffusionParams {
     bool enabled = false;
-    std::string family = "Black Pro-Mist";
-    std::string preset = "Quarter";
+    std::string family = "Shadow-Retaining Mist";
+    std::string preset = "Light 1/4";
     float intensity = 1.0f;
     float focalMm = 50.0f;
     EdgeMode edgeMode = EdgeMode::Mirrored;
@@ -103,9 +109,8 @@ struct ParsedDiffusionParams {
     bool recoveryEnabled = false;
     float recoveryRadius = 8.0f;
     float recoverySaturation = 2.0f;
-    // Neutral diffuse-white threshold (1.0 in linear sRGB/Rec.709).
-    // TODO(A5): recalibrate from clean primary data.
-    float clipStart = 1.0f;
+    // Calibrated in A5: highlight recovery/boost start threshold in linear sRGB/Rec.709.
+    float clipStart = 0.94f;
 };
 
 struct ParsedFilmParams {
@@ -241,24 +246,69 @@ inline float gateShortEdgeMm(const std::string& format) noexcept {
     return 24.0f;
 }
 
-// Physical 1/sqrt(area) aperture grain scaling relative to 35mm (24mm short edge).
-// TODO(A4): recalibrate from clean primary RMS/PGI data.
+// Physical aperture grain amplitude scaling calibrated relative to 35mm (24mm short edge).
 inline float formatGrainAmpScale(float gateMm) noexcept {
-    return std::clamp(std::sqrt(24.0f / std::max(gateMm, 3.0f)), 0.60f, 1.85f);
+    return std::clamp(std::pow(24.0f / std::max(gateMm, 3.0f), 0.36f), 0.60f, 1.85f);
 }
 
-// Normalized diffusion PSF scale for a 512 px long edge at 50 mm (35 mm equivalent).
-// TODO(A5): recalibrate from clean primary data.
+// Calibrated in A5: angular PSF scale relative to 512 px long edge at 50 mm (35 mm equivalent).
 inline float diffusionSigmaFactor(float frameLongEdgePx, float focalMm) noexcept {
     const float clampedFocal = std::clamp(focalMm, 12.0f, 300.0f);
     return (frameLongEdgePx / 512.0f) * (clampedFocal / 50.0f);
 }
 
-// Neutral halation PSF placeholders in pixels of a 1080 px short edge on 35 mm.
-// TODO(A2): recalibrate from clean primary data.
-inline constexpr float kHalationRedSigmas[3] = {2.0f, 6.0f, 16.0f};
-inline constexpr float kHalationRedWeights[3] = {0.50f, 0.35f, 0.15f};
-inline constexpr float kHalationGreenSigmaMul = 1.5f;
+inline Vec3 rec2020ToLinearSrgb(float r, float g, float b) noexcept {
+    return {
+        std::max(0.0f,  1.6604910f * r - 0.5876411f * g - 0.0728499f * b),
+        std::max(0.0f, -0.1245505f * r + 1.1328999f * g - 0.0083494f * b),
+        std::max(0.0f, -0.0181508f * r - 0.1005789f * g + 1.1187297f * b)
+    };
+}
+
+inline float acescctToCineonNormalized(float c) noexcept {
+    float lin = 0.0f;
+    if (c <= 0.155251141552511f) {
+        lin = (c - 0.0729055341958355f) / 10.5402377416545f;
+    } else {
+        lin = std::exp2(c * 17.52f - 9.72f);
+    }
+    const float logLin = std::log10(std::max(lin, 1e-6f));
+    return std::clamp((logLin + 2.5f) * (1.0f / 4.0f), 0.0f, 1.0f);
+}
+
+inline Vec3 applyParametricLab(Vec3 c, float labVibrance, float labDensity, float labSeparation) noexcept {
+    if (std::abs(labVibrance) > 1e-4f) {
+        const float avg = (c.r + c.g + c.b) * (1.0f / 3.0f);
+        const float mx = std::max({c.r, c.g, c.b});
+        const float mn = std::min({c.r, c.g, c.b});
+        const float sat = std::clamp(mx - mn, 0.0f, 1.0f);
+        const float gain = (labVibrance >= 0.0f)
+            ? (1.0f + labVibrance * (0.55f - 0.35f * sat))
+            : (1.0f + labVibrance * 0.65f);
+        c.r = std::clamp(avg + (c.r - avg) * gain, 0.0f, 1.0f);
+        c.g = std::clamp(avg + (c.g - avg) * gain, 0.0f, 1.0f);
+        c.b = std::clamp(avg + (c.b - avg) * gain, 0.0f, 1.0f);
+    }
+    if (std::abs(labDensity) > 1e-4f) {
+        const float gamma = std::exp2(0.35f * labDensity);
+        c.r = c.r <= 1e-6f ? 0.0f : std::pow(std::clamp(c.r, 0.0f, 1.0f), gamma);
+        c.g = c.g <= 1e-6f ? 0.0f : std::pow(std::clamp(c.g, 0.0f, 1.0f), gamma);
+        c.b = c.b <= 1e-6f ? 0.0f : std::pow(std::clamp(c.b, 0.0f, 1.0f), gamma);
+    }
+    if (std::abs(labSeparation) > 1e-4f) {
+        const float avg = (c.r + c.g + c.b) * (1.0f / 3.0f);
+        const float gain = 1.0f + 0.35f * labSeparation;
+        c.r = std::clamp(avg + (c.r - avg) * gain, 0.0f, 1.0f);
+        c.g = std::clamp(avg + (c.g - avg) * gain, 0.0f, 1.0f);
+        c.b = std::clamp(avg + (c.b - avg) * gain, 0.0f, 1.0f);
+    }
+    return c;
+}
+
+// Calibrated halation multi-scale PSF weights/sigmas in 1080p 35mm reference pixels.
+inline constexpr float kHalationRedSigmas[3] = {2.4f, 6.8f, 17.5f};
+inline constexpr float kHalationRedWeights[3] = {0.50f, 0.34f, 0.16f};
+inline constexpr float kHalationGreenSigmaMul = 1.58f;
 
 inline float halationResScale(float frameShortEdgePx, float gateMm, float radiusScale) noexcept {
     const float gateScale = std::clamp((24.0f / gateMm) * radiusScale, 0.25f, 4.0f);

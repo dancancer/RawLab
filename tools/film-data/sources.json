@@ -506,6 +506,24 @@
         "illuminants"
       ],
       "note": "许可写在 CIE 元数据 https://files.cie.co.at/Publications-datasets/CIE_illum_Dxx_comp.csv_metadata_v2.json 的 rightsList 里；sha256 与元数据里的校验值一致。"
+    },
+    {
+      "id": "rawtoaces-training-spectra-2017",
+      "publisher": "Academy Software Foundation (rawtoaces-data)",
+      "document_number": "data/training/training_spectral.json",
+      "title": "190-patch measured spectral reflectance training dataset",
+      "revision": "commit e9b8503cf8a0641f40e5345d9757bde60c15f423 (2017-04-16)",
+      "url": "https://raw.githubusercontent.com/AcademySoftwareFoundation/rawtoaces-data/e9b8503cf8a0641f40e5345d9757bde60c15f423/data/training/training_spectral.json",
+      "mirror": false,
+      "sha256": "1b63cc85f7cf521bf80450fc60172a424a551cc690fdb05313b2cfa7aaa66da1",
+      "bytes": 297706,
+      "retrieved": "2026-12-16",
+      "kind": "standard-dataset",
+      "license_note": "Apache-2.0（Academy Software Foundation rawtoaces-data）；用于构建 u'v' 光谱反射率先验表，随包附 Apache-2.0 声明与版权信息。",
+      "used_for": [
+        "reflectance-prior"
+      ],
+      "note": "380–780 nm，5 nm 步长，190 条实测物体与色卡反射率光谱。"
     }
   ]
 }

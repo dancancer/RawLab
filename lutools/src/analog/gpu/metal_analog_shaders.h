@@ -61,6 +61,43 @@ inline float3 linearSrgbToRec2020(float3 c) {
     );
 }
 
+inline float3 rec2020ToLinearSrgb(float3 c) {
+    return float3(
+        max(0.0f,  1.6604910f * c.r - 0.5876411f * c.g - 0.0728499f * c.b),
+        max(0.0f, -0.1245505f * c.r + 1.1328999f * c.g - 0.0083494f * c.b),
+        max(0.0f, -0.0181508f * c.r - 0.1005789f * c.g + 1.1187297f * c.b)
+    );
+}
+
+inline float acescctToCineonNormalized(float c) {
+    float lin = (c <= 0.155251141552511f)
+        ? ((c - 0.0729055341958355f) / 10.5402377416545f)
+        : exp2(c * 17.52f - 9.72f);
+    float logLin = log10(max(lin, 1e-6f));
+    return clamp((logLin + 2.5f) * (1.0f / 4.0f), 0.0f, 1.0f);
+}
+
+inline float3 applyParametricLab(float3 c, float labVib, float labDen, float labSep) {
+    if (abs(labVib) > 1e-4f) {
+        float avg = (c.r + c.g + c.b) * (1.0f / 3.0f);
+        float sat = clamp(max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)), 0.0f, 1.0f);
+        float gain = (labVib >= 0.0f) ? (1.0f + labVib * (0.55f - 0.35f * sat)) : (1.0f + labVib * 0.65f);
+        c = clamp(float3(avg) + (c - float3(avg)) * gain, float3(0.0f), float3(1.0f));
+    }
+    if (abs(labDen) > 1e-4f) {
+        float gamma = exp2(0.35f * labDen);
+        c.r = c.r <= 1e-6f ? 0.0f : pow(clamp(c.r, 0.0f, 1.0f), gamma);
+        c.g = c.g <= 1e-6f ? 0.0f : pow(clamp(c.g, 0.0f, 1.0f), gamma);
+        c.b = c.b <= 1e-6f ? 0.0f : pow(clamp(c.b, 0.0f, 1.0f), gamma);
+    }
+    if (abs(labSep) > 1e-4f) {
+        float avg = (c.r + c.g + c.b) * (1.0f / 3.0f);
+        float gain = 1.0f + 0.35f * labSep;
+        c = clamp(float3(avg) + (c - float3(avg)) * gain, float3(0.0f), float3(1.0f));
+    }
+    return c;
+}
+
 inline float3 sampleLut3DTetrahedral(texture3d<float, access::read> lut, float3 rgb) {
     int n = int(lut.get_width());
     float nm1 = float(n - 1);
@@ -322,8 +359,8 @@ kernel void analogDiffusionScatterSource(
     }
     float3 rgb = max(c, float3(0.0f));
     float peak = max(rgb.r, max(rgb.g, rgb.b));
-    if (peak > p.clipStart * 0.80f) {
-        float clipMask = analogSmoothstep(p.clipStart * 0.80f, p.clipStart, peak);
+    if (peak > p.clipStart * 0.84f) {
+        float clipMask = analogSmoothstep(p.clipStart * 0.84f, p.clipStart, peak);
         if (p.recoveryEnabled != 0u && clipMask > 1e-3f) {
             const int kDx[8] = {-1, 0, 1, -1, 1, -1, 0, 1};
             const int kDy[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
@@ -503,7 +540,7 @@ kernel void analogFilmPrepLinear(
     if (p.halEnabled != 0u) {
         float lum = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
         float maxCh = max(c.r, max(c.g, c.b));
-        float sig = max(lum, maxCh * 0.72f);
+        float sig = max(lum, maxCh * 0.64f);
         float soft = clamp(sig - p.halThreshold + p.halKnee, 0.0f, 2.0f * p.halKnee);
         float ex = (soft * soft) / (4.0f * p.halKnee + 1e-5f) + max(0.0f, sig - p.halThreshold - p.halKnee);
         pierceTex.write(float4(ex, ex, ex, 1.0f), gid);
@@ -535,7 +572,7 @@ kernel void analogFilmHalationComposite(
 
     float3 c = max(linInTex.read(gid).rgb, float3(0.0f));
     if (hR > 1e-6f || hG > 1e-6f) {
-        float mask = 1.0f / (1.0f + 0.55f * max(c.r, c.g));
+        float mask = 1.0f / (1.0f + 0.88f * max(c.r, c.g));
         c.r = min(c.r + p.amount * mask * hR, 65000.0f);
         c.g = min(c.g + p.amount * mask * hG, 65000.0f);
         c.b = min(c.b + p.amount * mask * (hG * 0.06f), 65000.0f);
@@ -561,8 +598,12 @@ kernel void analogFilmStockAndGrain(
         linearToAcescct(r2020.b)
     );
     float3 d = sampleLut3DTetrahedral(stockLut, cct);
-    if (p.useC2C != 0u) {
-        d = sampleLut3DTetrahedral(cctToCineonLut, d);
+    if ((p.useC2C & 1u) != 0u) {
+        if ((p.useC2C & 2u) != 0u) {
+            d = float3(acescctToCineonNormalized(d.r), acescctToCineonNormalized(d.g), acescctToCineonNormalized(d.b));
+        } else {
+            d = sampleLut3DTetrahedral(cctToCineonLut, d);
+        }
     }
 
     if (p.runGrain != 0u) {
@@ -598,7 +639,7 @@ kernel void analogFilmStockAndGrain(
         float cEff = (clumpW + p.subPixelClumpBoost) * p.clumpNyquist;
         float fEff = fineW * p.fineNyquist;
         float3 t = fine * fEff + clump * cEff;
-        float shared = 0.2126f * t.r + 0.7152f * t.g + 0.0722f * t.b;
+        float shared = 0.299f * t.r + 0.587f * t.g + 0.114f * t.b;
         float3 gr = (float3(shared) + (t - float3(shared)) * localChroma) * float3(p.chMulR, p.chMulG, p.chMulB);
 
         float gainR = exposureGrainGain(ev.r, d.r, isRev, p.exposureCoupling);
@@ -656,9 +697,12 @@ kernel void analogFilmLabPrintFinish(
 ) {
     if (gid.x >= p.width || gid.y >= p.height) return;
     uint idx = gid.y * p.width + gid.x;
+    bool isDispIn = (p.displayInput & 1u) != 0u;
+    bool isV4 = (p.displayInput & 2u) != 0u;
+    bool printIsLinSrgb = (p.displayInput & 4u) != 0u;
     if (p.strength <= 1e-5f) {
         float3 lr = float3(rawLinIn[idx]);
-        float3 neutral = (p.displayInput != 0u)
+        float3 neutral = isDispIn
             ? float3(srgbEncode(lr.r), srgbEncode(lr.g), srgbEncode(lr.b))
             : float3(rawlabNeutralDisplay(lr.r), rawlabNeutralDisplay(lr.g), rawlabNeutralDisplay(lr.b));
         displayOut[idx] = packed_float3(clamp(neutral, float3(0.0f), float3(1.0f)));
@@ -666,20 +710,29 @@ kernel void analogFilmLabPrintFinish(
     }
     float3 c = densityTex.read(gid).rgb;
 
-    if (p.hasVib != 0u) {
-        c = mix(c, sampleLut3DTetrahedral(vibLut, c), p.absVib);
-    }
-    if (p.hasDen != 0u) {
-        c = mix(c, sampleLut3DTetrahedral(denLut, c), p.absDen);
-    }
-    if (p.hasSep != 0u) {
-        c = mix(c, sampleLut3DTetrahedral(sepLut, c), p.absSep);
+    if (isV4) {
+        c = applyParametricLab(c, p.absVib, p.absDen, p.absSep);
+    } else {
+        if (p.hasVib != 0u) {
+            c = mix(c, sampleLut3DTetrahedral(vibLut, c), p.absVib);
+        }
+        if (p.hasDen != 0u) {
+            c = mix(c, sampleLut3DTetrahedral(denLut, c), p.absDen);
+        }
+        if (p.hasSep != 0u) {
+            c = mix(c, sampleLut3DTetrahedral(sepLut, c), p.absSep);
+        }
     }
 
     float3 filmDisplay;
     if (p.hasPrint != 0u) {
-        float3 r2020Display = sampleLut3DTetrahedral(printLut, c);
-        filmDisplay = sampleLut3DTetrahedral(rec709Lut, r2020Display);
+        float3 printOut = sampleLut3DTetrahedral(printLut, c);
+        if (isV4) {
+            float3 linSrgb = printIsLinSrgb ? printOut : rec2020ToLinearSrgb(printOut);
+            filmDisplay = float3(srgbEncode(linSrgb.r), srgbEncode(linSrgb.g), srgbEncode(linSrgb.b));
+        } else {
+            filmDisplay = sampleLut3DTetrahedral(rec709Lut, printOut);
+        }
     } else {
         filmDisplay = float3(srgbEncode(c.r), srgbEncode(c.g), srgbEncode(c.b));
     }
@@ -688,7 +741,7 @@ kernel void analogFilmLabPrintFinish(
         displayOut[idx] = packed_float3(clamp(filmDisplay, float3(0.0f), float3(1.0f)));
     } else {
         float3 lr = float3(rawLinIn[idx]);
-        float3 neutral = (p.displayInput != 0u)
+        float3 neutral = isDispIn
             ? float3(srgbEncode(lr.r), srgbEncode(lr.g), srgbEncode(lr.b))
             : float3(rawlabNeutralDisplay(lr.r), rawlabNeutralDisplay(lr.g), rawlabNeutralDisplay(lr.b));
         float3 out = clamp(mix(neutral, filmDisplay, p.strength), float3(0.0f), float3(1.0f));
