@@ -733,6 +733,20 @@ void noteVirtualArchiveOutcome(const std::string& deviceName, const ArchiveRound
     }
 }
 
+void testStrictCompileOptionsMatchPrecompiledLibraries() {
+    // generate_metal_libraries.py builds the strict libraries with -fno-fast-math, which selects the
+    // precise fp32 functions. The source fallback must ask for the same, or exports differ by a few DN.
+    if (@available(macOS 15.0, iOS 18.0, *)) {
+        MTLCompileOptions* strict = createSafeMetalCompileOptions(true);
+        require(strict.mathMode == MTLMathModeSafe, "Strict source fallback uses MTLMathModeSafe");
+        require(strict.mathFloatingPointFunctions == MTLMathFloatingPointFunctionsPrecise,
+            "Strict source fallback uses precise fp32 functions like the -fno-fast-math libraries");
+        MTLCompileOptions* relaxed = createSafeMetalCompileOptions(false);
+        require(relaxed.mathFloatingPointFunctions == MTLMathFloatingPointFunctionsFast,
+            "Non-strict source fallback keeps the default fast functions of its offline build");
+    }
+}
+
 void testPersistentBinaryArchiveAndConcurrentFilters() {
     testVirtualizedMetalDeviceClassification();
 
@@ -809,6 +823,13 @@ void testPersistentBinaryArchiveAndConcurrentFilters() {
 } // namespace
 
 int main() {
+    // Option checks need no GPU, so they also run where the GPU tests below are skipped.
+    try {
+        testStrictCompileOptionsMatchPrecompiledLibraries();
+    } catch (const std::exception& err) {
+        std::cerr << "FAIL: " << err.what() << '\n';
+        return 1;
+    }
     if (!rawlabtest::nativeGpuAvailable()) {
         std::cout << "SKIP: No native Metal GPU device available\n";
         return 77;

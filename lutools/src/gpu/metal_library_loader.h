@@ -27,6 +27,11 @@ inline MTLCompileOptions* createSafeMetalCompileOptions(bool strictMath) {
     }
     if (@available(macOS 15.0, iOS 18.0, *)) {
         options.mathMode = MTLMathModeSafe;
+        // The embedded libraries are built with -fno-fast-math, which also selects the precise
+        // pow/exp/log/rsqrt. mathMode alone keeps the fast fp32 functions, so the source fallback
+        // would differ from the precompiled path by up to a few DN. fastMathEnabled = NO below
+        // already implies precise functions.
+        options.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
     } else {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
