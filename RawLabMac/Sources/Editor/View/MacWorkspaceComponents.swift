@@ -124,3 +124,18 @@ struct WorkspaceHistogram: View {
 
     private func percent(_ value: Double?) -> String { value.map { String(format: "%.2f%%", $0 * 100) } ?? "--" }
 }
+
+struct WorkspaceScopesSection: View {
+    @Bindable var model: EditorModel
+
+    var body: some View {
+        ScopesPanel(model: model)
+    }
+}
+
+struct TopInspectionHeightPreferenceKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}

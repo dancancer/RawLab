@@ -452,6 +452,7 @@ extension EditorModel {
                 }
                 hslAcceptedRequest = request
                 hslAcceptedSettings = settings
+                refreshScopesIfNeeded()
                 if completion == .publishInteractive {
                     statusState = .interactive(result.pixelWidth, result.pixelHeight)
                 } else {

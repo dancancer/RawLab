@@ -89,6 +89,7 @@
 "RAW 照片" = "RAW Photo";
 "RAW 细节优化" = "RAW Detail Enhancement";
 "RAW 降噪" = "RAW noise reduction";
+"RGB 分量" = "RGB Parade";
 "RGB 直方图" = "RGB Histogram";
 "Raster decode failed." = "Raster Decode Failed.";
 "RawLab 中性显影（近似）" = "RawLab neutral rendering (approximate)";
@@ -157,6 +158,7 @@
 "交换横纵比例" = "Swap Aspect Orientation";
 "亮度上限" = "High";
 "亮度下限" = "Low";
+"亮度波形" = "Luma Waveform";
 "亮度范围" = "Luminance Range";
 "亮度降噪" = "Luma Noise Reduction";
 "亮部" = "Lights";
@@ -1093,6 +1095,7 @@
 "相机配置文件的色调曲线无效。" = "The camera profile contains an invalid tone curve.";
 "相机配置文件过大（上限 128 MB）。" = "The camera profile file is too large (128 MB limit).";
 "省略自动黑位" = "Omit automatic black rendering";
+"矢量示波器" = "Vectorscope";
 "确定" = "OK";
 "确认兼容导入" = "Import with these settings";
 "确认并冻结任务" = "Confirm and freeze task";

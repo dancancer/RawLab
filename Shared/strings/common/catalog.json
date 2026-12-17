@@ -711,6 +711,14 @@
     "ja": "RAW ノイズ低減",
     "zh-Hans": "RAW 降噪"
   },
+  "RGB 分量": {
+    "de": "RGB-Parade",
+    "en": "RGB Parade",
+    "es": "Desfile RGB",
+    "fr": "Parade RVB",
+    "ja": "RGB パレード",
+    "zh-Hans": "RGB 分量"
+  },
   "RGB 直方图": {
     "de": "RGB-Histogramm",
     "en": "RGB Histogram",
@@ -1390,6 +1398,14 @@
     "fr": "Bas",
     "ja": "下限",
     "zh-Hans": "亮度下限"
+  },
+  "亮度波形": {
+    "de": "Luma-Wellenform",
+    "en": "Luma Waveform",
+    "es": "Forma de onda Luma",
+    "fr": "Forme d'onde Luma",
+    "ja": "輝度波形",
+    "zh-Hans": "亮度波形"
   },
   "亮度范围": {
     "de": "Luminanzbereich",
@@ -9310,6 +9326,14 @@
     "fr": "Ignorer le rendu automatique du noir",
     "ja": "自動ブラック処理を省略",
     "zh-Hans": "省略自动黑位"
+  },
+  "矢量示波器": {
+    "de": "Vektorskop",
+    "en": "Vectorscope",
+    "es": "Vectorscopio",
+    "fr": "Vecteurscope",
+    "ja": "ベクトルスコープ",
+    "zh-Hans": "矢量示波器"
   },
   "确定": {
     "de": "OK",

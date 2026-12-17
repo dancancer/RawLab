@@ -1,8 +1,8 @@
 import Foundation
 
-public enum ToneCurveMode: String, Codable { case legacy, custom }
+public enum ToneCurveMode: String, Codable, Sendable { case legacy, custom }
 
-public struct ToneCurvePoint: Equatable, Hashable, Codable {
+public struct ToneCurvePoint: Equatable, Hashable, Codable, Sendable {
     public var x: Double
     public var y: Double
     public init(x: Double, y: Double) { self.x = x; self.y = y }
@@ -19,7 +19,7 @@ public struct ToneCurvePoint: Equatable, Hashable, Codable {
     }
 }
 
-public struct ToneCurveShape: Equatable, Hashable, Codable {
+public struct ToneCurveShape: Equatable, Hashable, Codable, Sendable {
     public static let hdrExposureRange = -8.0...8.0
     public var mode: ToneCurveMode = .legacy
     public var points: [ToneCurvePoint] = []
@@ -157,13 +157,13 @@ public struct ToneCurveShape: Equatable, Hashable, Codable {
     }
 }
 
-public enum ToneCurveChannel: String, CaseIterable, Identifiable {
+public enum ToneCurveChannel: String, CaseIterable, Identifiable, Sendable {
     case rgb, red, green, blue
     public var id: String { rawValue }
     public var shortLabel: String { self == .rgb ? "RGB" : String(rawValue.prefix(1)).uppercased() }
 }
 
-public struct ToneCurveChannels: Equatable, Hashable, Codable {
+public struct ToneCurveChannels: Equatable, Hashable, Codable, Sendable {
     public var red = ToneCurveShape()
     public var green = ToneCurveShape()
     public var blue = ToneCurveShape()
@@ -194,7 +194,7 @@ public struct ToneCurveChannels: Equatable, Hashable, Codable {
     }
 }
 
-public struct ToneCurveParametric: Equatable, Hashable, Codable {
+public struct ToneCurveParametric: Equatable, Hashable, Codable, Sendable {
     public var highlights: Double = AdjustmentFieldSpec.SubFields.LightCurveParametric.bandDefault
     public var lights: Double = AdjustmentFieldSpec.SubFields.LightCurveParametric.bandDefault
     public var darks: Double = AdjustmentFieldSpec.SubFields.LightCurveParametric.bandDefault
@@ -280,7 +280,7 @@ public struct ToneCurveParametric: Equatable, Hashable, Codable {
     }
 }
 
-public struct ToneCurveSettings: Equatable, Hashable, Codable {
+public struct ToneCurveSettings: Equatable, Hashable, Codable, Sendable {
     public static let hdrExposureRange = ToneCurveShape.hdrExposureRange
     public var master: ToneCurveShape
     public var channels: ToneCurveChannels

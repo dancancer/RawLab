@@ -60,6 +60,7 @@ extension EditorModel {
         clearMasterRecipePreviews()
         clearDetailTiles(evictCache: true)
         clearFocusPointCache()
+        clearScopesCache()
         queue.async { [weak self] in
             if let self {
                 self.originalCache = nil

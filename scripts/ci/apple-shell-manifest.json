@@ -317,6 +317,11 @@
       "kind": "local_targeted",
       "note": "Local targeted Apple test harness."
     },
+    "RawLabMac/tests/mac-scopes.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted Mac scopes bridge, 4-anchor locus, and A/B side harness."
+    },
     "RawLabMac/tests/mac-straighten-preview.sh": {
       "platform": "macos",
       "kind": "local_targeted",

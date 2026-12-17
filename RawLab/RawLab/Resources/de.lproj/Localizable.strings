@@ -89,6 +89,7 @@
 "RAW 照片" = "RAW-Foto";
 "RAW 细节优化" = "RAW-Detailoptimierung";
 "RAW 降噪" = "RAW-Rauschreduzierung";
+"RGB 分量" = "RGB-Parade";
 "RGB 直方图" = "RGB-Histogramm";
 "Raster decode failed." = "Rasterdekodierung fehlgeschlagen.";
 "RawLab 中性显影（近似）" = "RawLab-Neutralentwicklung (angenähert)";
@@ -157,6 +158,7 @@
 "交换横纵比例" = "Seitenverhältnis drehen";
 "亮度上限" = "Obergrenze";
 "亮度下限" = "Untergrenze";
+"亮度波形" = "Luma-Wellenform";
 "亮度范围" = "Luminanzbereich";
 "亮度降噪" = "Luminanz-Rauschreduzierung";
 "亮部" = "Helle Mitteltöne";
@@ -1093,6 +1095,7 @@
 "相机配置文件的色调曲线无效。" = "Die Tonwertkurve des Kameraprofils ist ungültig.";
 "相机配置文件过大（上限 128 MB）。" = "Das Kameraprofil ist zu groß (maximal 128 MB).";
 "省略自动黑位" = "Automatische Schwarzwertkorrektur auslassen";
+"矢量示波器" = "Vektorskop";
 "确定" = "OK";
 "确认兼容导入" = "Mit diesen Einstellungen importieren";
 "确认并冻结任务" = "Bestätigen und Aufgabe festschreiben";

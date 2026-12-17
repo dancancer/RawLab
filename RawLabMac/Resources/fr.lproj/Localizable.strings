@@ -110,6 +110,7 @@
 "RAW 照片" = "Photo RAW";
 "RAW 细节优化" = "Optimisation des détails RAW";
 "RAW 降噪" = "Réduction du bruit RAW";
+"RGB 分量" = "Parade RVB";
 "RGB 直方图" = "Histogramme RVB";
 "RGB 输出直方图" = "Histogramme de sortie RVB";
 "RawLab %@ 已发布" = "RawLab %@ est disponible";
@@ -142,8 +143,10 @@
 "上次使用的外观不可用，请重新选择或导入外观。" = "Le dernier look utilisé n’est pas disponible. Choisissez ou importez de nouveau un look.";
 "上次批量任务尚未完成" = "La dernière exportation par lots n’est pas terminée";
 "上移图层" = "Monter le calque";
+"上移示波器卡片" = "Monter le scope";
 "下次退出时安装" = "Installer à la prochaine fermeture";
 "下移图层" = "Descendre le calque";
+"下移示波器卡片" = "Descendre le scope";
 "下载失败（HTTP %@），请稍后重试。" = "Échec du téléchargement (HTTP %@). Veuillez réessayer plus tard.";
 "下载或安装模型失败，请重试。" = "Échec du téléchargement ou de l’installation des modèles. Veuillez réessayer.";
 "下载模型" = "Télécharger les modèles";
@@ -162,6 +165,7 @@
 "不透明度" = "Opacité";
 "不采集照片、预览、文件名、路径、EXIF 或 AI 内容。关闭后停止新采集，已发出的请求无法撤回。" = "Les photos, aperçus, noms de fichiers, chemins, données EXIF et contenus IA ne sont pas collectés. La désactivation arrête toute nouvelle collecte ; les requêtes déjà envoyées ne peuvent pas être retirées.";
 "不限" = "Sans limite";
+"专业示波器" = "Scopes";
 "中性" = "Neutre";
 "中性显影" = "Développement neutre";
 "中性显影与调整后对比" = "Comparer le développement neutre et les réglages";
@@ -180,6 +184,7 @@
 "交集" = "Intersection";
 "亮度上限" = "Haut";
 "亮度下限" = "Bas";
+"亮度波形" = "Forme d'onde Luma";
 "亮度范围" = "Plage de luminance";
 "亮度降噪" = "Réduction du bruit de luminance";
 "亮部" = "Tons clairs";
@@ -299,11 +304,13 @@
 "几何与镜头仅在“全部”或显式选择时包含。" = "La géométrie et l’objectif sont inclus uniquement avec « Tout » ou une sélection explicite.";
 "几何与镜头草稿" = "Brouillon de géométrie et d’objectif";
 "几何编辑" = "Réglages géométriques";
+"几何编辑期间暂不显示示波器" = "Scopes indisponibles pendant la modification géométrique";
 "分割位置" = "Position de la séparation";
 "分割线" = "Ligne de séparation";
 "切换" = "Changer";
 "切换到 S 曲线将移除当前控制点，可撤销此操作。" = "Le passage à la courbe en S supprime les points actuels. Cette modification peut être annulée.";
 "切换曲线模式" = "Changer le mode de courbe";
+"切换示波器分析调整前或调整后画面" = "Basculer les scopes entre l'image Avant et Après";
 "删除" = "Supprimer";
 "删除后将释放约 %@ MB 磁盘空间，需要时可重新下载。" = "Cela libérera environ %@ Mo d’espace disque. Vous pourrez les retélécharger à tout moment.";
 "删除图层" = "Supprimer le calque";
@@ -513,6 +520,7 @@
 "展开取样监视" = "Développer le moniteur d’échantillonnage";
 "展开暗角参数" = "Afficher les réglages du vignettage";
 "展开直方图" = "Développer l'histogramme";
+"展开示波器" = "Afficher les scopes";
 "展开精细调整" = "Afficher les réglages fins";
 "展开调整栏" = "Développer les réglages";
 "工作区" = "Espace de travail";
@@ -655,6 +663,7 @@
 "打开外部参考图…" = "Ouvrir une référence externe…";
 "打开文件夹" = "Ouvrir le dossier";
 "打开照片" = "Ouvrir une photo";
+"打开照片后显示示波器" = "Ouvrez une photo pour afficher les scopes";
 "打开许可文件夹" = "Ouvrir le dossier des licences";
 "打开设置…" = "Ouvrir les réglages…";
 "批量任务记录尚未安全保存" = "L’enregistrement de la tâche par lots n’est pas encore enregistré en toute sécurité";
@@ -700,6 +709,7 @@
 "收起取样监视" = "Réduire le moniteur d’échantillonnage";
 "收起暗角参数" = "Masquer les réglages du vignettage";
 "收起直方图" = "Réduire l'histogramme";
+"收起示波器" = "Masquer les scopes";
 "收起精细调整" = "Masquer les réglages fins";
 "收起调整栏" = "Réduire les réglages";
 "收起预览" = "Masquer l’aperçu";
@@ -858,6 +868,7 @@
 "更新恢复需要处理，编辑暂未开放" = "La récupération de la mise à jour nécessite une intervention ; l’édition n’est pas encore disponible";
 "更新未完成，请查看恢复说明" = "Mise à jour incomplète ; consultez les instructions de récupération";
 "更新设置已重建，请退出并重新打开应用" = "Réglages de mise à jour reconstruits. Quittez et rouvrez l’application.";
+"最多固定 4 个颜色锚点" = "Épingler jusqu'à 4 points d'ancrage";
 "最终导出：%@ 张" = "Export final · Photos : %@";
 "最近使用" = "Récents";
 "有可用更新" = "Mise à jour disponible";
@@ -1130,6 +1141,7 @@
 "相机配置文件的色调曲线无效。" = "Le profil caméra contient une courbe tonale invalide.";
 "相机配置文件过大（上限 128 MB）。" = "Le fichier de profil caméra est trop volumineux (limite de 128 Mo).";
 "省略自动黑位" = "Ignorer le rendu automatique du noir";
+"矢量示波器" = "Vecteurscope";
 "确定" = "OK";
 "确定删除已下载的 AI 降噪模型？" = "Supprimer les modèles de débruitage IA téléchargés ?";
 "确认兼容导入" = "Importer avec ces réglages";
@@ -1140,6 +1152,7 @@
 "移除 %@" = "Supprimer %@";
 "移除“%@”？" = "Supprimer \"%@\" ?";
 "移除外观…" = "Supprimer le look…";
+"移除锚点 %d" = "Supprimer l'ancre %d";
 "稍后提醒" = "Me le rappeler plus tard";
 "空气清透 · 少女淡蓝" = "Transparence aérienne · bleu tendre";
 "立即重启安装" = "Redémarrer et installer maintenant";
@@ -1408,6 +1421,7 @@
 "配方" = "Recette";
 "配方 LUT" = "LUT de recette";
 "酒井贵弘" = "Takahiro Sakai";
+"采样来源" = "Source des scopes";
 "采样源" = "Source";
 "重做" = "Rétablir";
 "重做 %@ 张" = "Rétablir les photos : %@";
@@ -1522,6 +1536,7 @@
 "颜色分级" = "Étalonnage des couleurs";
 "颜色接近灰色，无法选择色域。" = "Cette couleur est trop proche du gris pour sélectionner une plage.";
 "颜色范围" = "Plage de couleurs";
+"颜色锚点 %d" = "Ancre couleur %d";
 "饱和度" = "Saturation";
 "饱和度偏移" = "Décalage de saturation";
 "饱和度范围" = "Plage de saturation";

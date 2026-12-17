@@ -25,6 +25,7 @@ struct MacToneCurveControls: View {
     var targetSample: HSLTargetSample? = nil
     var targetWaiting = false
     var targetNotice: HSLTargetAvailability? = nil
+    var scopeLoci: [ToneCurveScopeLocus] = []
     var onCancelTarget: () -> Void = {}
     @State private var localChannel = ToneCurveChannel.rgb
     @State private var subMode = MacCurveSubMode.point
@@ -86,7 +87,7 @@ struct MacToneCurveControls: View {
             }
             ToneCurveEditor(value: $settings, scope: source, channel: channel,
                 showSplitMarkers: channel == .rgb && subMode == .parametric,
-                usesExposureStops: usesExposureStops, isCurrent: isCurrent,
+                usesExposureStops: usesExposureStops, scopeLoci: scopeLoci, isCurrent: isCurrent,
                 prepareEditing: ParameterValueField.commitPendingInputs,
                 onEditingChanged: { editing in
                     if editing { onCancelTarget() }

@@ -28,6 +28,7 @@ final class EditorModel {
         var referenceError: String?
         var referenceGeometrySettings: GeometrySettings?
         var referenceSourceSize: CGSize?
+        var scopesSnapshot: ScopesSnapshot?
     }
 
     @Observable
@@ -103,6 +104,7 @@ final class EditorModel {
         var spotHealToolRadius = 0.015
         var spotHealToolFeather = 50.0
         var spotHealToolOpacity = 100.0
+        var scopesPreferences = ScopeCardPreferences.load()
     }
 
     @Observable
@@ -190,6 +192,8 @@ final class EditorModel {
     @ObservationIgnored var referenceRenderGeneration = UUID()
     @ObservationIgnored var referenceEngine: RenderEngine?
     let referenceQueue = DispatchQueue(label: "rawlab.reference.render", qos: .userInitiated)
+    @ObservationIgnored let scopesCoordinator = ScopesComputeCoordinator()
+    @ObservationIgnored var scopesPreferencesDefaults: UserDefaults = .standard
     enum ResetBlockedReason: Equatable {
         case sourceUnavailable
         case geometryDraftActive
@@ -234,6 +238,9 @@ final class EditorModel {
             let oldValue = toolState.adjustmentNavigation
             toolState.adjustmentNavigation = newValue
             if quickPresetsVisible && (newValue.expandedGroup != .looks || oldValue.tool != newValue.tool) { closeQuickPresets(restoreExpansion: false) }
+            if oldValue.tool != newValue.tool || oldValue.expandedGroup != newValue.expandedGroup {
+                refreshScopesIfNeeded()
+            }
         }
     }
     var inspectorExpansion: DesktopInspectorExpansionState {
@@ -245,7 +252,13 @@ final class EditorModel {
     }
     var collapsedExclusiveTool: EditorAdjustmentTool? {
         get { toolState.collapsedExclusiveTool }
-        set { toolState.collapsedExclusiveTool = newValue }
+        set {
+            let oldValue = toolState.collapsedExclusiveTool
+            toolState.collapsedExclusiveTool = newValue
+            if oldValue != newValue {
+                refreshScopesIfNeeded()
+            }
+        }
     }
     var localGroupExpanded: Bool {
         get { toolState.localGroupExpanded }
@@ -320,6 +333,7 @@ final class EditorModel {
             collapsedExclusiveTool = nil
         }
         cancelInactiveCanvasProbes()
+        refreshScopesIfNeeded()
     }
     var resetConfirmation: PreparedReset? {
         get { documentState.resetConfirmation }
@@ -347,6 +361,10 @@ final class EditorModel {
                 if sharpenMaskPreviewActive && (oldValue.sharpenV2Settings.radius != newValue.sharpenV2Settings.radius ||
                     oldValue.sharpenV2Settings.masking != newValue.sharpenV2Settings.masking) {
                     refreshSharpenMaskPreviewIfNeeded()
+                }
+                if oldValue.editingCurveSettings != newValue.editingCurveSettings ||
+                   oldValue.geometrySettings != newValue.geometrySettings {
+                    refreshScopesIfNeeded()
                 }
                 if oldValue.isHDREditing != newValue.isHDREditing {
                     if newValue.isHDREditing {
@@ -620,6 +638,12 @@ final class EditorModel {
             if !oldValue.pinModeEnabled && newValue.pinModeEnabled {
                 deactivateOtherCanvasProbes(keeping: .inspectionPin)
             }
+            if oldValue.anchors != newValue.anchors ||
+               oldValue.liveOutputPoint != newValue.liveOutputPoint ||
+               oldValue.monitorEnabled != newValue.monitorEnabled ||
+               oldValue.selectedAnchorID != newValue.selectedAnchorID {
+                refreshScopesIfNeeded()
+            }
         }
     }
     var sourceNativeSize: CGSize?
@@ -719,6 +743,7 @@ final class EditorModel {
             clearOpeningPreview()
             clearReferenceView(evictCache: true)
             clearFocusPointCache()
+            clearScopesCache()
             documentState.dngEmbeddedProfiles = []
             documentState.importedInputProfiles = []
             documentState.inputProfileError = nil
@@ -734,6 +759,7 @@ final class EditorModel {
                 clearOpeningPreview()
                 clearReferenceView(evictCache: true)
                 clearFocusPointCache()
+                clearScopesCache()
                 documentState.editSnapshots = []
                 documentState.quarantinedEditSnapshots = []
                 documentState.snapshotLoadError = nil

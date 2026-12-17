@@ -108,6 +108,11 @@ extension EditorView {
                     .disabled(!model.inspection.canPinMore)
                 Button(L10n.text("清除锚点")) { model.inspection.clearAnchors() }
                     .disabled(model.inspection.anchors.isEmpty)
+                Toggle(L10n.text("专业示波器"), isOn: Binding(
+                    get: { model.scopesPanelExpanded },
+                    set: { model.setScopesPanelExpanded($0) }
+                ))
+                    .accessibilityIdentifier("scopes.menuToggle")
                 Divider()
                 Toggle(L10n.text("显示对焦点"), isOn: Binding(
                     get: { model.inspection.focusPointOverlayEnabled },
@@ -130,7 +135,7 @@ extension EditorView {
                 }
             } label: {
                 Image(systemName: "scope")
-                    .activeTint(model.inspection.overlay != .none || model.inspection.monitorEnabled || model.inspection.pinModeEnabled || model.inspection.focusPointOverlayEnabled)
+                    .activeTint(model.inspection.overlay != .none || model.inspection.monitorEnabled || model.inspection.pinModeEnabled || model.inspection.focusPointOverlayEnabled || model.scopesPanelExpanded)
             }
                 .help(L10n.text("观察层"))
                 .accessibilityLabel(L10n.text("观察层"))

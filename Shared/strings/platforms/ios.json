@@ -393,6 +393,10 @@
       "formats": [],
       "source": "RAW 降噪"
     },
+    "RGB 分量": {
+      "formats": [],
+      "source": "RGB 分量"
+    },
     "RGB 直方图": {
       "formats": [],
       "source": "RGB 直方图"
@@ -673,6 +677,10 @@
     "亮度下限": {
       "formats": [],
       "source": "亮度下限"
+    },
+    "亮度波形": {
+      "formats": [],
+      "source": "亮度波形"
     },
     "亮度范围": {
       "formats": [],
@@ -4560,6 +4568,10 @@
     "省略自动黑位": {
       "formats": [],
       "source": "省略自动黑位"
+    },
+    "矢量示波器": {
+      "formats": [],
+      "source": "矢量示波器"
     },
     "确定": {
       "formats": [],
