@@ -255,6 +255,7 @@ public partial class MainWindow
         }
         if (!available) HistogramPopup.IsOpen = false;
         HistogramSurface.Visibility = available && inline ? Visibility.Visible : Visibility.Collapsed;
+        ScopesSurface.Visibility = available && ShowsInspector ? Visibility.Visible : Visibility.Collapsed;
         HistogramButton.Visibility = available && !inline ? Visibility.Visible : Visibility.Collapsed;
         HistogramPanel.Visibility = !inline || workspaceController.HistogramExpanded ? Visibility.Visible : Visibility.Collapsed;
         HistogramTitle.Visibility = inline ? Visibility.Collapsed : Visibility.Visible;

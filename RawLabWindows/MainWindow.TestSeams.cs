@@ -215,6 +215,9 @@ public partial class MainWindow
         exportStagingDirectory = isolatedPaths.ExportStagingDirectory;
         workspaceController.AiPreferenceStore = new AIGpuPreferenceStore(isolatedPaths.AiGpuPreferencesPath);
         workspaceController.InspectorPreferenceStore = new InspectorPreferenceStore(isolatedPaths.InspectorPreferencesPath);
+        workspaceController.ScopesPreferenceStore = new ScopesPreferenceStore(isolatedPaths.ScopesPreferencesPath);
+        scopesPreferences = workspaceController.ScopesPreferenceStore.Read();
+        ClearScopesCache();
         SetInspectorExpansionMode(workspaceController.InspectorPreferenceStore.ReadMode(), persist: false);
         SetPhotoMargin(workspaceController.InspectorPreferenceStore.ReadPhotoMargins(), persist: false);
         workspaceController.AiDiagnostics = new AIDiagnosticStore(isolatedPaths.AiDiagnosticsDirectory);
@@ -242,6 +245,19 @@ public partial class MainWindow
     internal void HandleExternalEditsFileChangeForTests() => HandleExternalEditsFileChange();
     internal EditedPhotoPreviews? PhotoPreviewsForTests() => PhotoPreviews();
     internal bool CanRemoveDownloadedAIModelForTests => CanRemoveDownloadedAIModel;
+    internal ScopesPreferenceStore ScopesPreferenceStoreInstance { get => workspaceController.ScopesPreferenceStore; set => workspaceController.ScopesPreferenceStore = value; }
+    internal ScopesPanel ScopesPanelForTests => ScopesPanelHost;
+    internal ScrollViewer DiagnosticsScrollerForTests => DiagnosticsScroller;
+    internal ScopeCardPreferences ScopesPreferencesForTests => scopesPreferences;
+    internal ScopesSnapshot? ScopesSnapshotForTests => scopesSnapshot;
+    internal IReadOnlyList<ToneCurveScopeLocus> ToneCurveScopeLociForTests => toneCurveScopeLoci;
+    internal int ScopesCachedImageCountForTests => scopesCoordinator.CachedImageCountForTests;
+    internal void SetScopesPanelExpandedForTests(bool expanded) => SetScopesPanelExpanded(expanded);
+    internal void SetScopesComparisonSideForTests(ScopeComparisonSide side) => SetScopesComparisonSide(side);
+    internal void ToggleScopeCardCollapsedForTests(ScopeCardKind kind) => ToggleScopeCardCollapsed(kind);
+    internal void MoveScopeCardForTests(ScopeCardKind kind, int offset) => MoveScopeCard(kind, offset);
+    internal void RefreshScopesForTests() => RefreshScopesIfNeeded();
+    internal void HandleInspectionAnchorCanvasTapForTests(int indexOneBased, bool altPressed = false) => HandleInspectionAnchorCanvasTap(indexOneBased, altPressed);
     internal bool TryRemoveDownloadedAIModelForTests() => RemoveDownloadedAIModelCore();
     internal void SetAIModelManagerForTests(AIModelPackageManager manager)
     {

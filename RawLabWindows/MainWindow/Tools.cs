@@ -1272,6 +1272,7 @@ public partial class MainWindow
                 CurveEditor.Refresh(settings.EditingCurve, ParameterSpec.All[(int)Parameter.ToneCurve].ToDisplay(settings[Parameter.ToneCurve]), (file, openRevision, hdrEditing), hdrEditing);
                 RefreshCurveTarget();
             }
+            SyncScopesWithToneCurveState(curveExpanded);
             if (InspectorModificationCache.ShouldRefreshSubEditor(inspectorController.IsToolExpanded(EditorAdjustmentTool.ColorGrading)))
                 GradingEditor.Refresh(settings.EditingGrading, (file, openRevision, hdrEditing));
             if (InspectorModificationCache.ShouldRefreshSubEditor(hslExpanded))
