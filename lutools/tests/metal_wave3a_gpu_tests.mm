@@ -9,17 +9,21 @@
 #include "gpu/metal_denoise.h"
 #include "gpu/metal_library_loader.h"
 #include "gpu/photo_gpu.h"
+#include "metal_validation_support.h"
 #include "native_gpu_test_support.h"
 #include "test_harness.h"
 
 #include <Metal/Metal.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -28,6 +32,95 @@
 #include <vector>
 
 using namespace sony2fuji;
+
+// 在测试侧注入归档失败：代理把消息转给真实的 Metal 对象，只让指定的一步失败，
+// 管线仍由真实设备创建，所以能验证"归档失败时管线照样可用"。生产代码里没有钩子。
+static NSString* const kInjectedArchiveFaultDomain = @"RawLabInjectedArchiveFault";
+
+static NSError* injectedArchiveFault(NSInteger code, NSString* what) {
+    return [NSError errorWithDomain:kInjectedArchiveFaultDomain
+                               code:code
+                           userInfo:@{NSLocalizedDescriptionKey: [@"injected failure: " stringByAppendingString:what]}];
+}
+
+@interface RawLabFaultyBinaryArchive : NSProxy
+- (instancetype)initWithArchive:(id<MTLBinaryArchive>)archive failAdd:(BOOL)failAdd failSerialize:(BOOL)failSerialize;
+@end
+
+@implementation RawLabFaultyBinaryArchive {
+    id<MTLBinaryArchive> _archive;
+    BOOL _failAdd;
+    BOOL _failSerialize;
+}
+- (instancetype)initWithArchive:(id<MTLBinaryArchive>)archive failAdd:(BOOL)failAdd failSerialize:(BOOL)failSerialize {
+    _archive = archive;
+    _failAdd = failAdd;
+    _failSerialize = failSerialize;
+    return self;
+}
+- (id)forwardingTargetForSelector:(SEL)selector { return _archive; }
+- (NSMethodSignature*)methodSignatureForSelector:(SEL)selector {
+    return [(NSObject*)_archive methodSignatureForSelector:selector];
+}
+- (void)forwardInvocation:(NSInvocation*)invocation { [invocation invokeWithTarget:_archive]; }
+- (BOOL)respondsToSelector:(SEL)selector { return [(NSObject*)_archive respondsToSelector:selector]; }
+- (BOOL)addComputePipelineFunctionsWithDescriptor:(MTLComputePipelineDescriptor*)descriptor error:(NSError**)error {
+    if (_failAdd) {
+        if (error) *error = injectedArchiveFault(3, @"addComputePipelineFunctionsWithDescriptor");
+        return NO;
+    }
+    return [_archive addComputePipelineFunctionsWithDescriptor:descriptor error:error];
+}
+- (BOOL)serializeToURL:(NSURL*)url error:(NSError**)error {
+    if (_failSerialize) {
+        if (error) *error = injectedArchiveFault(4, @"serializeToURL");
+        return NO;
+    }
+    return [_archive serializeToURL:url error:error];
+}
+@end
+
+@interface RawLabFaultyArchiveDevice : NSProxy
+- (instancetype)initWithDevice:(id<MTLDevice>)device
+                    failCreate:(BOOL)failCreate
+                       failAdd:(BOOL)failAdd
+                 failSerialize:(BOOL)failSerialize;
+@end
+
+@implementation RawLabFaultyArchiveDevice {
+    id<MTLDevice> _device;
+    BOOL _failCreate;
+    BOOL _failAdd;
+    BOOL _failSerialize;
+}
+- (instancetype)initWithDevice:(id<MTLDevice>)device
+                    failCreate:(BOOL)failCreate
+                       failAdd:(BOOL)failAdd
+                 failSerialize:(BOOL)failSerialize {
+    _device = device;
+    _failCreate = failCreate;
+    _failAdd = failAdd;
+    _failSerialize = failSerialize;
+    return self;
+}
+- (id)forwardingTargetForSelector:(SEL)selector { return _device; }
+- (NSMethodSignature*)methodSignatureForSelector:(SEL)selector {
+    return [(NSObject*)_device methodSignatureForSelector:selector];
+}
+- (void)forwardInvocation:(NSInvocation*)invocation { [invocation invokeWithTarget:_device]; }
+- (BOOL)respondsToSelector:(SEL)selector { return [(NSObject*)_device respondsToSelector:selector]; }
+- (id<MTLBinaryArchive>)newBinaryArchiveWithDescriptor:(MTLBinaryArchiveDescriptor*)descriptor error:(NSError**)error {
+    if (_failCreate) {
+        if (error) *error = injectedArchiveFault(1, @"newBinaryArchiveWithDescriptor");
+        return nil;
+    }
+    id<MTLBinaryArchive> archive = [_device newBinaryArchiveWithDescriptor:descriptor error:error];
+    if (!archive || (!_failAdd && !_failSerialize)) return archive;
+    return (id<MTLBinaryArchive>)[[RawLabFaultyBinaryArchive alloc] initWithArchive:archive
+                                                                            failAdd:_failAdd
+                                                                      failSerialize:_failSerialize];
+}
+@end
 
 namespace {
 
@@ -133,7 +226,9 @@ struct EnvVarGuard {
 struct TempArchiveDirGuard {
     std::filesystem::path dir;
     explicit TempArchiveDirGuard(const std::string& tag) {
-        dir = std::filesystem::temp_directory_path() / ("rawlab_wave3a_metal_arch_" + tag);
+        // 带进程号：同一台机器上多个工作树同时跑本测试时不会共用目录。
+        dir = std::filesystem::temp_directory_path() /
+            ("rawlab_wave3a_metal_arch_" + std::to_string(getpid()) + "_" + tag);
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);
         std::filesystem::create_directories(dir, ec);
@@ -386,40 +481,239 @@ void testMetalGeometrySharpenAndDirectReadback() {
     }
 }
 
+NSString* const kArchiveProbeSource =
+    @"#include <metal_stdlib>\nusing namespace metal;\n"
+    @"kernel void wave3aProbe(device float* a [[buffer(0)]], uint gid [[thread_position_in_grid]]) { a[gid] += 1.0f; }\n";
+
+std::string describeArchiveState(const MetalLibraryLoadResult& loaded) {
+    std::string text = std::string("step=") + metalArchiveStepName(loaded.archiveFailedStep);
+    if (loaded.archiveError) {
+        text += " error=" + std::string(loaded.archiveError.domain.UTF8String) + "/" +
+            std::to_string(static_cast<long>(loaded.archiveError.code)) + " \"" +
+            loaded.archiveError.localizedDescription.UTF8String + "\"";
+    } else {
+        text += " error=nil";
+    }
+    text += std::string(" archive=") + (loaded.binaryArchive ? "yes" : "no") +
+        " url=" + (loaded.archiveURL ? "yes" : "no") + " dirty=" + (loaded.archiveDirty ? "yes" : "no") +
+        " fromDisk=" + (loaded.archiveLoadedFromDisk ? "yes" : "no");
+    return text;
+}
+
+// 归档失败时管线必须照样能算：探针核函数把每个元素加 1。
+void requireProbeComputes(id<MTLDevice> device, id<MTLComputePipelineState> pipeline, const std::string& label) {
+    constexpr NSUInteger count = 64;
+    id<MTLBuffer> buffer = [device newBufferWithLength:count * sizeof(float) options:MTLResourceStorageModeShared];
+    require(buffer != nil, label + ": probe buffer allocated");
+    auto* values = static_cast<float*>(buffer.contents);
+    for (NSUInteger i = 0; i < count; ++i) values[i] = static_cast<float>(i);
+    id<MTLCommandQueue> queue = [device newCommandQueue];
+    id<MTLCommandBuffer> commands = [queue commandBuffer];
+    id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
+    [encoder setComputePipelineState:pipeline];
+    [encoder setBuffer:buffer offset:0 atIndex:0];
+    [encoder dispatchThreadgroups:MTLSizeMake(count, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+    [encoder endEncoding];
+    [commands commit];
+    [commands waitUntilCompleted];
+    require(commands.status == MTLCommandBufferStatusCompleted, label + ": probe kernel completed");
+    for (NSUInteger i = 0; i < count; ++i) {
+        require(values[i] == static_cast<float>(i) + 1.0f, label + ": probe kernel output is correct");
+    }
+}
+
+std::vector<std::filesystem::path> archiveFilesIn(const std::filesystem::path& dir) {
+    std::vector<std::filesystem::path> files;
+    std::error_code ec;
+    if (!std::filesystem::is_directory(dir, ec)) return files;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (entry.path().extension() == ".metallibarchive") files.push_back(entry.path());
+    }
+    return files;
+}
+
+enum class ArchiveFault { None, Create, ResolveUrl, AddFunctions, Serialize, DirectoryIsFile };
+enum class ArchivePolicy { RequireRoundTrip, AllowCleanDegradation };
+
+struct ArchiveRoundTripReport {
+    MetalArchiveStep failedStep = MetalArchiveStep::None;
+    std::string state;
+};
+
+// 真实 Apple GPU：创建 → 加入管线 → 写盘 → 再从磁盘加载，每一步都必须成功。
+// 虚拟化显卡：任何一步都可以失败，但降级必须干净——失败步骤有记录、管线照样能算、
+// 归档路径上不留文件、commitMetalBinaryArchive 只返回 false。
+ArchiveRoundTripReport runArchiveRoundTrip(id<MTLDevice> realDevice, ArchivePolicy policy, ArchiveFault fault,
+    const std::string& tag) {
+    TempArchiveDirGuard tempDir(tag);
+    std::filesystem::path archiveDir = tempDir.dir;
+    if (fault == ArchiveFault::DirectoryIsFile) {
+        archiveDir = tempDir.dir / "not-a-directory";
+        std::ofstream(archiveDir) << "x";
+    }
+    EnvVarGuard envGuard("RAWLAB_METAL_ARCHIVE_DIR", archiveDir.string());
+    id<MTLDevice> device = realDevice;
+    if (fault == ArchiveFault::Create || fault == ArchiveFault::AddFunctions || fault == ArchiveFault::Serialize) {
+        device = (id<MTLDevice>)[[RawLabFaultyArchiveDevice alloc] initWithDevice:realDevice
+                                                                       failCreate:fault == ArchiveFault::Create
+                                                                          failAdd:fault == ArchiveFault::AddFunctions
+                                                                    failSerialize:fault == ArchiveFault::Serialize];
+    }
+    const char* libraryName = fault == ArchiveFault::ResolveUrl ? nullptr : "wave3a_probe";
+    const std::string where = "[" + tag + "] ";
+
+    NSError* err = nil;
+    auto first = loadMetalLibraryWithFallback(device, libraryName, nullptr, 0, kArchiveProbeSource,
+        createSafeMetalCompileOptions(true), &err);
+    require(first.library != nil, where + "Source fallback compiled probe Metal library");
+    require(!first.usedPrecompiled, where + "Empty embedded bytes used source fallback");
+    id<MTLComputePipelineState> p1 = makeMetalComputePipeline(device, first, @"wave3aProbe", &err);
+    require(p1 != nil, where + "First pipeline built (" + describeArchiveState(first) + ")");
+    requireProbeComputes(realDevice, p1, where + "First pipeline");
+    const bool committed = commitMetalBinaryArchive(first);
+    const std::string firstState = describeArchiveState(first);
+    if (policy == ArchivePolicy::RequireRoundTrip) {
+        require(committed && first.archiveFailedStep == MetalArchiveStep::None,
+            where + "Serialized persistent MTLBinaryArchive to disk (" + firstState + ")");
+    } else if (!committed) {
+        require(first.archiveFailedStep != MetalArchiveStep::None,
+            where + "Archive commit failed without recording the failing step (" + firstState + ")");
+        require(!first.archiveURL || ![[NSFileManager defaultManager] fileExistsAtPath:first.archiveURL.path],
+            where + "Failed archive commit left a file at the archive path (" + firstState + ")");
+        require(archiveFilesIn(archiveDir).empty(),
+            where + "Failed archive commit left a .metallibarchive file behind (" + firstState + ")");
+        return {first.archiveFailedStep, firstState};
+    }
+
+    const auto archives = archiveFilesIn(archiveDir);
+    std::error_code ec;
+    require(archives.size() == 1 && std::filesystem::file_size(archives.front(), ec) > 0,
+        where + "Created 1 non-empty .metallibarchive on disk");
+    auto second = loadMetalLibraryWithFallback(device, libraryName, nullptr, 0, kArchiveProbeSource,
+        createSafeMetalCompileOptions(true), &err);
+    require(second.library != nil, where + "Second load succeeded");
+    id<MTLComputePipelineState> p2 = makeMetalComputePipeline(device, second, @"wave3aProbe", &err);
+    require(p2 != nil, where + "Warm archive pipeline built (" + describeArchiveState(second) + ")");
+    requireProbeComputes(realDevice, p2, where + "Warm archive pipeline");
+    const std::string secondState = describeArchiveState(second);
+    if (policy == ArchivePolicy::RequireRoundTrip) {
+        require(second.archiveLoadedFromDisk && second.archiveFailedStep == MetalArchiveStep::None,
+            where + "Second load reloaded warm MTLBinaryArchive from disk (" + secondState + ")");
+    } else if (!second.archiveLoadedFromDisk) {
+        require(second.archiveFailedStep != MetalArchiveStep::None,
+            where + "Warm archive reload fell back without recording the failing step (" + secondState + ")");
+        return {second.archiveFailedStep, secondState};
+    }
+    return {MetalArchiveStep::None, secondState};
+}
+
+// 能力判断本身的单元测试：已知设备名和虚拟机信号的组合。
+void testVirtualizedMetalDeviceClassification() {
+    using rawlabtest::isVirtualizedMetalDevice;
+    require(isVirtualizedMetalDevice("Apple Paravirtual device", true),
+        "Hosted arm64 runner GPU (#695) is classified as virtualized");
+    require(isVirtualizedMetalDevice("Apple Paravirtualized Graphics Device", true),
+        "Hosted x86_64 runner GPU (#695) is classified as virtualized");
+    require(isVirtualizedMetalDevice("Apple Paravirtual device", false),
+        "Paravirtual device name alone marks the device as virtualized");
+    require(isVirtualizedMetalDevice("Renamed Virtual GPU", true),
+        "Hypervisor presence alone marks the device as virtualized");
+    for (const char* name : {"Apple M3 Max", "Apple M1", "AMD Radeon Pro 5500M", "Intel(R) UHD Graphics 630", ""}) {
+        require(!isVirtualizedMetalDevice(name, false),
+            std::string("Real GPU \"") + name + "\" on bare metal is not classified as virtualized");
+    }
+}
+
+// 在本机真实设备上注入每一步失败：真实 GPU 的判定必须变红，虚拟设备的判定必须报告干净降级。
+void testInjectedArchiveFaultsDegradeCleanly(id<MTLDevice> device, bool virtualDevice) {
+    struct FaultCase {
+        ArchiveFault fault;
+        MetalArchiveStep step;
+        const char* tag;
+        NSString* errorDomain;  // nil：该步骤没有 NSError
+    };
+    const FaultCase cases[] = {
+        {ArchiveFault::Create, MetalArchiveStep::Create, "fault-create", kInjectedArchiveFaultDomain},
+        {ArchiveFault::ResolveUrl, MetalArchiveStep::ResolveUrl, "fault-url", nil},
+        {ArchiveFault::AddFunctions, MetalArchiveStep::AddFunctions, "fault-add", kInjectedArchiveFaultDomain},
+        {ArchiveFault::Serialize, MetalArchiveStep::Serialize, "fault-serialize", kInjectedArchiveFaultDomain},
+        // 真实失败而非注入：归档目录被同名普通文件占住。
+        {ArchiveFault::DirectoryIsFile, MetalArchiveStep::Serialize, "fault-dir-is-file", NSPOSIXErrorDomain},
+    };
+    for (const auto& c : cases) {
+        const std::string stepText = std::string("step=") + metalArchiveStepName(c.step);
+        std::string strictFailure;
+        try {
+            runArchiveRoundTrip(device, ArchivePolicy::RequireRoundTrip, c.fault, std::string(c.tag) + "-strict");
+        } catch (const std::runtime_error& e) {
+            strictFailure = e.what();
+        }
+        require(!strictFailure.empty(),
+            std::string(c.tag) + ": injected archive failure must fail the real-GPU round trip");
+        // 虚拟化显卡上更早的真实步骤可能先失败，那时只要求失败被报告出来。
+        require(virtualDevice || strictFailure.find(stepText) != std::string::npos,
+            std::string(c.tag) + ": real-GPU failure names the failing step: " + strictFailure);
+
+        const auto report = runArchiveRoundTrip(
+            device, ArchivePolicy::AllowCleanDegradation, c.fault, std::string(c.tag) + "-lenient");
+        require(report.failedStep == c.step || (virtualDevice && report.failedStep != MetalArchiveStep::None),
+            std::string(c.tag) + ": virtual-device policy reports clean degradation at " + stepText +
+            " (got " + report.state + ")");
+        if (report.failedStep == c.step) {
+            const std::string domainText = c.errorDomain
+                ? std::string(" error=") + c.errorDomain.UTF8String + "/"
+                : std::string(" error=nil");
+            require(report.state.find(domainText) != std::string::npos,
+                std::string(c.tag) + ": failing step records its NSError (" + report.state + ")");
+        }
+        std::cout << "Wave3A archive fault " << c.tag << ": real-GPU policy failed as expected; "
+                  << "virtual policy degraded cleanly (" << report.state << ")\n";
+    }
+}
+
+// 托管 CI 的测试输出只在失败时显示，所以虚拟设备上的实际归档结果同时写进 job summary。
+void noteVirtualArchiveOutcome(const std::string& deviceName, const ArchiveRoundTripReport& report) {
+    const std::string outcome = report.failedStep == MetalArchiveStep::None
+        ? "MTLBinaryArchive round trip succeeded"
+        : "MTLBinaryArchive degraded cleanly (" + report.state + ")";
+    std::cout << "NOTE: virtualized Metal device \"" << deviceName << "\": " << outcome << '\n';
+    if (const char* summary = std::getenv("GITHUB_STEP_SUMMARY")) {
+        if (FILE* file = std::fopen(summary, "a")) {
+            std::fprintf(file, "- `metal_wave3a_gpu` on \"%s\": %s (#914)\n", deviceName.c_str(), outcome.c_str());
+            std::fclose(file);
+        }
+    }
+}
+
 void testPersistentBinaryArchiveAndConcurrentFilters() {
-    TempArchiveDirGuard tempDir("unit");
-    EnvVarGuard envGuard("RAWLAB_METAL_ARCHIVE_DIR", tempDir.dir.string());
+    testVirtualizedMetalDeviceClassification();
 
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     require(device != nil, "Metal device exists");
-    NSString* src = @"#include <metal_stdlib>\nusing namespace metal;\n"
-                    @"kernel void wave3aProbe(device float* a [[buffer(0)]], uint gid [[thread_position_in_grid]]) { a[gid] += 1.0f; }\n";
-    NSError* err = nil;
-    auto first = loadMetalLibraryWithFallback(device, "wave3a_probe", nullptr, 0, src,
-        createSafeMetalCompileOptions(true), &err);
-    require(first.library != nil, "Source fallback compiled probe Metal library");
-    require(!first.usedPrecompiled, "Empty embedded bytes used source fallback");
-    id<MTLComputePipelineState> p1 = makeMetalComputePipeline(device, first, @"wave3aProbe", &err);
-    require(p1 != nil, "First pipeline built");
+    const std::string deviceName = device.name ? device.name.UTF8String : "";
+    const bool hypervisorPresent = rawlabtest::hostHypervisorPresent();
+    const bool virtualDevice = rawlabtest::isVirtualizedMetalDevice(deviceName, hypervisorPresent);
+    std::cout << "Wave3A Metal archive device=\"" << deviceName << "\" hv_vmm_present=" << hypervisorPresent
+              << " policy=" << (virtualDevice ? "allow-clean-degradation" : "require-round-trip") << '\n';
     if (metalDeviceAllowsPrecompiledAndArchive(device)) {
-        require(commitMetalBinaryArchive(first), "Serialized persistent MTLBinaryArchive to disk");
-
-        size_t archiveCount = 0;
-        for (const auto& entry : std::filesystem::directory_iterator(tempDir.dir)) {
-            if (entry.path().extension() == ".metallibarchive" && entry.file_size() > 0) {
-                ++archiveCount;
-            }
-        }
-        require(archiveCount == 1, "Created 1 non-empty .metallibarchive on disk");
-
-        auto second = loadMetalLibraryWithFallback(device, "wave3a_probe", nullptr, 0, src,
-            createSafeMetalCompileOptions(true), &err);
-        require(second.library != nil, "Second load succeeded");
-        require(second.archiveLoadedFromDisk, "Second load reloaded warm MTLBinaryArchive from disk");
-        id<MTLComputePipelineState> p2 = makeMetalComputePipeline(device, second, @"wave3aProbe", &err);
-        require(p2 != nil, "Warm archive pipeline built cleanly");
+        testInjectedArchiveFaultsDegradeCleanly(device, virtualDevice);
+        const auto report = runArchiveRoundTrip(device,
+            virtualDevice ? ArchivePolicy::AllowCleanDegradation : ArchivePolicy::RequireRoundTrip,
+            ArchiveFault::None, "unit");
+        std::cout << "Wave3A MTLBinaryArchive round trip: " << report.state << '\n';
+        if (virtualDevice) noteVirtualArchiveOutcome(deviceName, report);
     } else {
-        require(first.binaryArchive == nil && !commitMetalBinaryArchive(first),
+        TempArchiveDirGuard tempDir("unit");
+        EnvVarGuard envGuard("RAWLAB_METAL_ARCHIVE_DIR", tempDir.dir.string());
+        NSError* err = nil;
+        auto first = loadMetalLibraryWithFallback(device, "wave3a_probe", nullptr, 0, kArchiveProbeSource,
+            createSafeMetalCompileOptions(true), &err);
+        require(first.library != nil, "Source fallback compiled probe Metal library");
+        id<MTLComputePipelineState> p1 = makeMetalComputePipeline(device, first, @"wave3aProbe", &err);
+        require(p1 != nil, "First pipeline built");
+        requireProbeComputes(device, p1, "Pipeline without archive");
+        require(first.binaryArchive == nil && !commitMetalBinaryArchive(first) &&
+                first.archiveFailedStep == MetalArchiveStep::None,
             "Device without Metal architecture skips persistent MTLBinaryArchive safely");
     }
 

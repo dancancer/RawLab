@@ -13,6 +13,7 @@
 #endif
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -94,6 +95,29 @@ inline NSURL* resolveMetalArchiveURL(const char* libraryName, const std::string&
     return [NSURL fileURLWithPath:[baseDir stringByAppendingPathComponent:filename]];
 }
 
+// 二进制归档只是加速缓存：任何一步失败，管线都照常用普通方式创建。
+// 下面记录哪一步失败、Metal 给的错误是什么，只供测试和排查使用（#914）。
+enum class MetalArchiveStep : uint8_t {
+    None = 0,
+    LoadFromDisk,  // 已有归档文件读不进来（随后会新建一个）
+    Create,        // newBinaryArchiveWithDescriptor 新建失败
+    ResolveUrl,    // 算不出归档文件路径
+    AddFunctions,  // addComputePipelineFunctionsWithDescriptor 失败
+    Serialize,     // 写盘失败，或归档目录不可用
+};
+
+inline const char* metalArchiveStepName(MetalArchiveStep step) {
+    switch (step) {
+        case MetalArchiveStep::None: return "none";
+        case MetalArchiveStep::LoadFromDisk: return "load-from-disk";
+        case MetalArchiveStep::Create: return "create";
+        case MetalArchiveStep::ResolveUrl: return "resolve-url";
+        case MetalArchiveStep::AddFunctions: return "add-functions";
+        case MetalArchiveStep::Serialize: return "serialize";
+    }
+    return "unknown";
+}
+
 struct MetalLibraryLoadResult {
     id<MTLLibrary> library = nil;
     id<MTLBinaryArchive> binaryArchive = nil;
@@ -101,7 +125,15 @@ struct MetalLibraryLoadResult {
     bool usedPrecompiled = false;
     bool archiveLoadedFromDisk = false;
     bool archiveDirty = false;
+    // 最近一次失败的归档步骤和错误（错误可能为 nil：Metal 失败时不一定给出 NSError）。
+    MetalArchiveStep archiveFailedStep = MetalArchiveStep::None;
+    NSError* archiveError = nil;
 };
+
+inline void recordMetalArchiveFailure(MetalLibraryLoadResult& result, MetalArchiveStep step, NSError* error) {
+    result.archiveFailedStep = step;
+    result.archiveError = error;
+}
 
 inline bool metalDeviceAllowsPrecompiledAndArchive(id<MTLDevice> device) {
 #if defined(TARGET_OS_SIMULATOR) && TARGET_OS_SIMULATOR
@@ -200,7 +232,9 @@ inline MetalLibraryLoadResult loadMetalLibraryWithFallback(
             const char* sourceUtf8 = fallbackSource ? [fallbackSource UTF8String] : "";
             const std::string key = computeMetalArchiveKey(libraryName, sourceUtf8, device);
             result.archiveURL = resolveMetalArchiveURL(libraryName, key);
-            if (result.archiveURL) {
+            if (!result.archiveURL) {
+                recordMetalArchiveFailure(result, MetalArchiveStep::ResolveUrl, nil);
+            } else {
                 const bool exists = [[NSFileManager defaultManager] fileExistsAtPath:result.archiveURL.path];
                 MTLBinaryArchiveDescriptor* desc = [MTLBinaryArchiveDescriptor new];
                 if (exists) {
@@ -211,6 +245,7 @@ inline MetalLibraryLoadResult loadMetalLibraryWithFallback(
                         result.archiveLoadedFromDisk = true;
                     } else {
                         result.binaryArchive = nil;
+                        recordMetalArchiveFailure(result, MetalArchiveStep::LoadFromDisk, loadErr);
                     }
                 }
                 if (!result.binaryArchive) {
@@ -219,6 +254,7 @@ inline MetalLibraryLoadResult loadMetalLibraryWithFallback(
                     result.binaryArchive = [device newBinaryArchiveWithDescriptor:desc error:&createErr];
                     if (!result.binaryArchive || createErr) {
                         result.binaryArchive = nil;
+                        recordMetalArchiveFailure(result, MetalArchiveStep::Create, createErr);
                     }
                 }
             }
@@ -263,6 +299,8 @@ inline id<MTLComputePipelineState> makeMetalComputePipeline(
                 NSError* addErr = nil;
                 if ([loaded.binaryArchive addComputePipelineFunctionsWithDescriptor:desc error:&addErr] && !addErr) {
                     loaded.archiveDirty = true;
+                } else {
+                    recordMetalArchiveFailure(loaded, MetalArchiveStep::AddFunctions, addErr);
                 }
             }
             if (pipeline && !err) return pipeline;
@@ -277,11 +315,25 @@ inline bool commitMetalBinaryArchive(MetalLibraryLoadResult& loaded) {
         if (!loaded.binaryArchive || !loaded.archiveURL || !loaded.archiveDirty) {
             return false;
         }
+        // 归档目录的路径上有同名普通文件时，serializeToURL 不返回错误而是直接让进程崩溃
+        // （macOS 27.0.1 / M3 Max 实测 abort）；目录不存在时它会正常报错。先确认目录可用。
+        NSString* dirPath = loaded.archiveURL.URLByDeletingLastPathComponent.path;
+        BOOL isDirectory = NO;
+        const bool dirExists =
+            dirPath && [[NSFileManager defaultManager] fileExistsAtPath:dirPath isDirectory:&isDirectory];
+        if (!dirExists || !isDirectory) {
+            NSDictionary* info = dirPath ? @{NSFilePathErrorKey: dirPath} : nil;
+            recordMetalArchiveFailure(loaded, MetalArchiveStep::Serialize,
+                [NSError errorWithDomain:NSPOSIXErrorDomain code:(dirExists ? ENOTDIR : ENOENT) userInfo:info]);
+            return false;
+        }
         NSError* err = nil;
         const bool ok = [loaded.binaryArchive serializeToURL:loaded.archiveURL error:&err] && !err;
         if (ok) {
             loaded.archiveDirty = false;
             loaded.archiveLoadedFromDisk = true;
+        } else {
+            recordMetalArchiveFailure(loaded, MetalArchiveStep::Serialize, err);
         }
         return ok;
     }
