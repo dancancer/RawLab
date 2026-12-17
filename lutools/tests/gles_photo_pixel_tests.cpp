@@ -2769,6 +2769,224 @@ void testWideGamutExportGlesParity() {
     }
 }
 
+void testConsolidatedEvaluateAndWideGamutLutResizeParity() {
+    constexpr uint32_t srcW = 24, srcH = 16;
+    constexpr uint32_t dstW = 13, dstH = 9;
+    sony2fuji::ImageData input(static_cast<int>(srcW), static_cast<int>(srcH));
+    const std::array<sony2fuji::RGB, 6> samples = {{
+        {0.95f, -0.04f, -0.02f},
+        {-0.06f, 0.85f, 0.12f},
+        {-0.05f, 0.45f, 0.92f},
+        {0.85f, -0.03f, 0.72f},
+        {0.35f, 0.20f, 0.14f},
+        {0.25f, 0.25f, 0.25f},
+    }};
+    for (uint32_t y = 0; y < srcH; ++y) {
+        for (uint32_t x = 0; x < srcW; ++x) {
+            const float grad = 0.75f + 0.50f * (static_cast<float>(x) / static_cast<float>(srcW - 1u));
+            const auto& base = samples[(y * 3u + x) % samples.size()];
+            input.pixels[size_t(y) * srcW + x] = {base.r * grad, base.g * grad, base.b * grad};
+        }
+    }
+
+    const auto srgbToSrgbLut = buildSyntheticLut("sRGB to sRGB", "ITU-R BT.709 to ITU-R BT.709", 5, true, false);
+    const auto flog2ToFlog2Lut = buildSyntheticLut("F-Log2 to F-Log2", "F-Gamut to ITU-R BT.709", 5, true, false);
+    const auto dcp = buildSyntheticDcpLook();
+    checkPass(srgbToSrgbLut != nullptr && srgbToSrgbLut->inputTransfer() == sony2fuji::LUTTransfer::SRGB &&
+              srgbToSrgbLut->outputTransfer() == sony2fuji::LUTTransfer::Display &&
+              flog2ToFlog2Lut != nullptr && flog2ToFlog2Lut->inputTransfer() == sony2fuji::LUTTransfer::FLog2 &&
+              flog2ToFlog2Lut->outputTransfer() == sony2fuji::LUTTransfer::FLog2 && dcp != nullptr,
+              "Consolidated GLES parity test LUT & DCP fixtures built");
+    if (!srgbToSrgbLut || !flog2ToFlog2Lut || !dcp) return;
+
+    sony2fuji::GlesPhotoRenderer renderer;
+    const auto bilinearResizeCpu = [](const sony2fuji::ImageData& src, uint32_t outW, uint32_t outH) {
+        sony2fuji::ImageData dst(static_cast<int>(outW), static_cast<int>(outH));
+        const float sx = outW == 1u ? 0.0f : static_cast<float>(src.width - 1) / static_cast<float>(outW - 1u);
+        const float sy = outH == 1u ? 0.0f : static_cast<float>(src.height - 1) / static_cast<float>(outH - 1u);
+        for (uint32_t y = 0; y < outH; ++y) {
+            const float py = std::min(static_cast<float>(y) * sy, static_cast<float>(src.height - 1));
+            const uint32_t y0 = static_cast<uint32_t>(std::floor(py));
+            const uint32_t y1 = std::min(y0 + 1u, static_cast<uint32_t>(src.height - 1));
+            const float ty = py - static_cast<float>(y0);
+            for (uint32_t x = 0; x < outW; ++x) {
+                const float px = std::min(static_cast<float>(x) * sx, static_cast<float>(src.width - 1));
+                const uint32_t x0 = static_cast<uint32_t>(std::floor(px));
+                const uint32_t x1 = std::min(x0 + 1u, static_cast<uint32_t>(src.width - 1));
+                const float tx = px - static_cast<float>(x0);
+                const auto& a = src.pixels[size_t(y0) * src.width + x0];
+                const auto& b = src.pixels[size_t(y0) * src.width + x1];
+                const auto& c = src.pixels[size_t(y1) * src.width + x0];
+                const auto& d = src.pixels[size_t(y1) * src.width + x1];
+                auto mixRgb = [](const sony2fuji::RGB& u, const sony2fuji::RGB& v, float t) {
+                    return sony2fuji::RGB(u.r + (v.r - u.r) * t, u.g + (v.g - u.g) * t, u.b + (v.b - u.b) * t);
+                };
+                dst.pixels[size_t(y) * outW + x] = mixRgb(mixRgb(a, b, tx), mixRgb(c, d, tx), ty);
+            }
+        }
+        return dst;
+    };
+    const auto buildLutTable = [](const sony2fuji::LUT3D& lut) {
+        const int sz = lut.getSize();
+        std::vector<sony2fuji::RGB> table;
+        table.reserve(size_t(sz) * sz * sz);
+        for (int b = 0; b < sz; ++b) {
+            for (int g = 0; g < sz; ++g) {
+                for (int r = 0; r < sz; ++r) {
+                    table.push_back(lut.getValue(r, g, b));
+                }
+            }
+        }
+        return table;
+    };
+    const auto srgbLutTable = buildLutTable(*srgbToSrgbLut);
+    const auto flog2LutTable = buildLutTable(*flog2ToFlog2Lut);
+    const auto evalPixelCpu = [&](const sony2fuji::RGB& linear, const sony2fuji::RenderParams& rp,
+                                  const std::vector<sony2fuji::RGB>* lutTable) -> sony2fuji::RGB {
+        const sony2fuji::TargetGamut tg = sony2fuji::targetGamutFromExportColorSpace(rp.exportColorSpace);
+        const bool compress = sony2fuji::usesSceneGamutCompression(rp.processingVersion);
+        const sony2fuji::RGB base = sony2fuji::neutralDisplayFromLinearSrgb(linear, compress, tg);
+        if (rp.dcp) {
+            const sony2fuji::RGB film = rp.dcp->apply(linear, tg);
+            return {
+                base.r + (film.r - base.r) * rp.lutStrength,
+                base.g + (film.g - base.g) * rp.lutStrength,
+                base.b + (film.b - base.b) * rp.lutStrength,
+            };
+        }
+        if (!rp.lut || !lutTable || rp.lutStrength <= 0.0f) return base;
+        sony2fuji::RGB lutInput = base;
+        if (rp.lut->inputTransfer() == sony2fuji::LUTTransfer::SRGB) {
+            if (tg != sony2fuji::TargetGamut::sRGB) {
+                lutInput = sony2fuji::neutralDisplayFromLinearSrgb(linear, compress, sony2fuji::TargetGamut::sRGB);
+            }
+        } else {
+            const auto toFG = sony2fuji::photoLUTInputMatrix(rp.lut->inputTransfer());
+            const sony2fuji::RGB fg(
+                toFG[0][0] * linear.r + toFG[0][1] * linear.g + toFG[0][2] * linear.b,
+                toFG[1][0] * linear.r + toFG[1][1] * linear.g + toFG[1][2] * linear.b,
+                toFG[2][0] * linear.r + toFG[2][1] * linear.g + toFG[2][2] * linear.b);
+            lutInput = {
+                sony2fuji::encodePhotoLog(fg.r, rp.lut->inputTransfer()),
+                sony2fuji::encodePhotoLog(fg.g, rp.lut->inputTransfer()),
+                sony2fuji::encodePhotoLog(fg.b, rp.lut->inputTransfer()),
+            };
+        }
+        const auto dMin = rp.lut->domainMin();
+        const auto dMax = rp.lut->domainMax();
+        const float nr = std::clamp((lutInput.r - dMin.r) / (dMax.r - dMin.r), 0.0f, 1.0f);
+        const float ng = std::clamp((lutInput.g - dMin.g) / (dMax.g - dMin.g), 0.0f, 1.0f);
+        const float nb = std::clamp((lutInput.b - dMin.b) / (dMax.b - dMin.b), 0.0f, 1.0f);
+        sony2fuji::RGB look = sony2fuji::detail::interpolateLUT(lutTable->data(), rp.lut->getSize(), nr, ng, nb);
+        if (rp.lut->outputTransfer() != sony2fuji::LUTTransfer::Display) {
+            const sony2fuji::RGB decoded(
+                sony2fuji::decodePhotoLog(look.r, rp.lut->outputTransfer()),
+                sony2fuji::decodePhotoLog(look.g, rp.lut->outputTransfer()),
+                sony2fuji::decodePhotoLog(look.b, rp.lut->outputTransfer()));
+            look = sony2fuji::neutralDisplayFromLinearSrgb(decoded, compress, tg);
+        } else if (tg != sony2fuji::TargetGamut::sRGB) {
+            const sony2fuji::RGB lin(
+                sony2fuji::decodeSrgbWorkingTrc(look.r),
+                sony2fuji::decodeSrgbWorkingTrc(look.g),
+                sony2fuji::decodeSrgbWorkingTrc(look.b));
+            const sony2fuji::RGB mapped = sony2fuji::preEncodeGamutMap(
+                sony2fuji::applyGamutMat3(lin, sony2fuji::srgbToTargetMatrix(tg)), tg);
+            look = {
+                sony2fuji::encodeSrgbWorkingTrc(mapped.r),
+                sony2fuji::encodeSrgbWorkingTrc(mapped.g),
+                sony2fuji::encodeSrgbWorkingTrc(mapped.b),
+            };
+        }
+        return {
+            base.r + (look.r - base.r) * rp.lutStrength,
+            base.g + (look.g - base.g) * rp.lutStrength,
+            base.b + (look.b - base.b) * rp.lutStrength,
+        };
+    };
+
+    // 1. Wide-gamut (DisplayP3 & ProPhotoRGB) with both sRGB->sRGB LUT (roles 0u/1u/2u + display gamut convert)
+    //    and F-Log2->F-Log2 LUT (roles 0u/2u + log output decode) at resized FINAL (stage == 2, 4-tap) & PREVIEW (stage == 3).
+    uint64_t rev = 900u;
+    struct LutCase {
+        const char* label;
+        std::shared_ptr<sony2fuji::LUT3D> lut;
+        const std::vector<sony2fuji::RGB>* table;
+    };
+    const std::array<LutCase, 2> lutCases = {{
+        {"sRGB->sRGB", srgbToSrgbLut, &srgbLutTable},
+        {"FLog2->FLog2", flog2ToFlog2Lut, &flog2LutTable},
+    }};
+    for (const auto& lc : lutCases) {
+        for (sony2fuji::ExportColorSpace cs : {
+                 sony2fuji::ExportColorSpace::DisplayP3,
+                 sony2fuji::ExportColorSpace::ProPhotoRGB}) {
+            const char* csName = cs == sony2fuji::ExportColorSpace::DisplayP3 ? "display_p3" : "prophoto_rgb";
+            for (bool isPreview : {false, true}) {
+                sony2fuji::RenderParams rp;
+                rp.inputType = sony2fuji::RenderInputType::Raw;
+                rp.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
+                rp.exportColorSpace = cs;
+                rp.lut = lc.lut;
+                rp.lutStrength = 0.72f;
+                rp.intent = isPreview ? sony2fuji::RenderIntent::Preview : sony2fuji::RenderIntent::Final;
+
+                sony2fuji::ImageData cpuRef(static_cast<int>(dstW), static_cast<int>(dstH));
+                if (isPreview) {
+                    const sony2fuji::ImageData resized = bilinearResizeCpu(input, dstW, dstH);
+                    for (size_t i = 0; i < resized.pixels.size(); ++i) {
+                        cpuRef.pixels[i] = evalPixelCpu(resized.pixels[i], rp, lc.table);
+                    }
+                } else {
+                    sony2fuji::ImageData evaluated(static_cast<int>(srcW), static_cast<int>(srcH));
+                    for (size_t i = 0; i < input.pixels.size(); ++i) {
+                        evaluated.pixels[i] = evalPixelCpu(input.pixels[i], rp, lc.table);
+                    }
+                    cpuRef = bilinearResizeCpu(evaluated, dstW, dstH);
+                }
+
+                sony2fuji::ImageData gpuOut;
+                const bool ok = renderer.render(input, sony2fuji::ColorSpace::sRGB, rp, dstW, dstH, ++rev, gpuOut);
+                const float diff = ok ? maxPixelDiff(gpuOut, cpuRef) : std::numeric_limits<float>::infinity();
+                checkPass(ok && diff <= 5e-4f,
+                          std::string("GLES consolidated ") + lc.label + " LUT " + (isPreview ? "PREVIEW" : "FINAL") +
+                          " resized parity [" + csName + "] maxDiff=" + std::to_string(diff));
+            }
+        }
+    }
+
+    // 2. DCP look with shared baseDisplay at resized FINAL (stage == 2, 4-tap) and PREVIEW (stage == 3)
+    for (bool isPreview : {false, true}) {
+        sony2fuji::RenderParams rp;
+        rp.inputType = sony2fuji::RenderInputType::Raw;
+        rp.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
+        rp.exportColorSpace = sony2fuji::ExportColorSpace::DisplayP3;
+        rp.dcp = dcp;
+        rp.lutStrength = 0.85f;
+        rp.intent = isPreview ? sony2fuji::RenderIntent::Preview : sony2fuji::RenderIntent::Final;
+
+        sony2fuji::ImageData cpuRef(static_cast<int>(dstW), static_cast<int>(dstH));
+        if (isPreview) {
+            const sony2fuji::ImageData resized = bilinearResizeCpu(input, dstW, dstH);
+            for (size_t i = 0; i < resized.pixels.size(); ++i) {
+                cpuRef.pixels[i] = evalPixelCpu(resized.pixels[i], rp, nullptr);
+            }
+        } else {
+            sony2fuji::ImageData evaluated(static_cast<int>(srcW), static_cast<int>(srcH));
+            for (size_t i = 0; i < input.pixels.size(); ++i) {
+                evaluated.pixels[i] = evalPixelCpu(input.pixels[i], rp, nullptr);
+            }
+            cpuRef = bilinearResizeCpu(evaluated, dstW, dstH);
+        }
+
+        sony2fuji::ImageData gpuOut;
+        const bool ok = renderer.render(input, sony2fuji::ColorSpace::sRGB, rp, dstW, dstH, ++rev, gpuOut);
+        const float diff = ok ? maxPixelDiff(gpuOut, cpuRef) : std::numeric_limits<float>::infinity();
+        checkPass(ok && diff <= 5e-4f,
+                  std::string("GLES consolidated DCP ") + (isPreview ? "PREVIEW" : "FINAL") +
+                  " resized parity [display_p3] maxDiff=" + std::to_string(diff));
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2779,6 +2997,15 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--hardware-d3d11") {
         std::cout << "SKIP hardware D3D11 probe: test target disables D3D11 and is not wired to a real D3D11 adapter\n";
         return 77;
+    }
+
+    if (argc > 1 && std::string(argv[1]) == "--only-consolidated") {
+        testConsolidatedEvaluateAndWideGamutLutResizeParity();
+        if (rawlab::test::failureCount() != 0) {
+            std::cerr << rawlab::test::failureCount() << " checkPass(s) failed\n";
+            return 1;
+        }
+        return 0;
     }
 
     testPixelAndTextureContract();
@@ -2798,6 +3025,7 @@ int main(int argc, char** argv) {
     testFrontEndV4SceneGamutCompression();
     testFrontEndV4AppendixUnboundedClamps();
     testWideGamutExportGlesParity();
+    testConsolidatedEvaluateAndWideGamutLutResizeParity();
 
     if (rawlab::test::failureCount() != 0) {
         std::cerr << rawlab::test::failureCount() << " checkPass(s) failed\n";

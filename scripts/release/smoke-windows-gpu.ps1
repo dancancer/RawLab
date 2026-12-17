@@ -13,7 +13,7 @@
     3. dualdn : dualdn_probe.exe --validate on the external -ModelDir, then a forced
                 DirectML pipeline run (with dualdn_probe placed beside the packaged runtime DLLs)
                 whose pipeline.json must report a DirectML producer and no fallback;
-    4. cli    : packaged sony2fuji.exe renders a RAW to a non-empty JPEG;
+    4. cli    : packaged sony2fuji.exe renders a RAW to a non-empty JPEG with --gpu force;
     5. exif   : packaged ExifTool reports the pinned version;
     6. c-abi  : in a child process, the packaged sony2fuji.dll exports
                 sony2fuji_ai_available()=1 and sony2fuji_ai_hardware_available()=1, and any
@@ -174,10 +174,10 @@ try {
     Pass "dualdn_probe DirectML pipeline (route=$($pipeline.route), producer=$($pipeline.producer))"
 
     $jpeg = (Join-Path $WorkRoot 'cli.jpg').TrimEnd('\', '/')
-    Invoke-Native (Join-Path $package 'sony2fuji.exe') ('"{0}" --no-lut -o "{1}"' -f $cliRawPath, $jpeg) 'sony2fuji.exe' | Out-Null
+    Invoke-Native (Join-Path $package 'sony2fuji.exe') ('"{0}" --no-lut --gpu force -o "{1}"' -f $cliRawPath, $jpeg) 'sony2fuji.exe --gpu force' | Out-Null
     $bytes = [IO.File]::ReadAllBytes($jpeg)
     if ($bytes.Length -lt 1024 -or $bytes[0] -ne 0xFF -or $bytes[1] -ne 0xD8) { throw "sony2fuji.exe wrote an invalid JPEG ($($bytes.Length) bytes)" }
-    Pass "sony2fuji.exe CLI ($(Split-Path -Leaf $CliRaw) -> $($bytes.Length) bytes JPEG)"
+    Pass "sony2fuji.exe CLI --gpu force ($(Split-Path -Leaf $CliRaw) -> $($bytes.Length) bytes JPEG)"
 
     $exifVersion = (Invoke-Native (Join-Path $package 'ExifTool\ExifTool.exe') '-config "" -ver' 'ExifTool -ver').Trim()
     if ($exifVersion -ne $ExpectedExifTool) { throw "ExifTool $exifVersion, expected $ExpectedExifTool" }
@@ -224,7 +224,7 @@ Write-Output ("available={0};hardware={1};foreign={2}" -f $available, $hardware,
     $gpu = (Get-CimInstance Win32_VideoController | Where-Object { $_.Name -match 'NVIDIA|AMD|Radeon|Intel\(R\) Arc' } |
         ForEach-Object { "$($_.Name) driver $($_.DriverVersion)" }) -join '; '
     $os = (Get-CimInstance Win32_OperatingSystem).Version
-    Write-Output "SUMMARY: $env:COMPUTERNAME (Windows $os, $gpu) PreferSystem32=False; $(Split-Path -Leaf $PackageZip): dualdn_probe DirectML route=$($pipeline.route) producer=$($pipeline.producer); sony2fuji.exe $($bytes.Length) bytes; ExifTool $exifVersion; sony2fuji_ai_hardware_available=1"
+    Write-Output "SUMMARY: $env:COMPUTERNAME (Windows $os, $gpu) PreferSystem32=False; $(Split-Path -Leaf $PackageZip): dualdn_probe DirectML route=$($pipeline.route) producer=$($pipeline.producer); sony2fuji.exe --gpu force $($bytes.Length) bytes; ExifTool $exifVersion; sony2fuji_ai_hardware_available=1"
 } catch {
     $failure = $_
 } finally {

@@ -1,6 +1,8 @@
 package com.rawlab.android.photo
 
+import com.rawlab.android.format.PhotoFiles
 import com.rawlab.android.format.PhotoInputKind
+import com.rawlab.android.format.RawFiles
 import java.io.ByteArrayInputStream
 import java.io.BufferedInputStream
 import java.io.File
@@ -52,17 +54,16 @@ internal object SystemPhotoStore {
         val buffered = BufferedInputStream(input, HEADER_BYTES)
         val header = readHeader(buffered)
         val detected = detect(header) ?: throw UnsupportedSystemPhoto()
-        val declaredRaw = com.rawlab.android.format.RawFiles.accepts(name, mime)
-        val declaredRaster = com.rawlab.android.format.RasterFiles.accepts(name, mime)
-        if (declaredRaw && declaredRaster) throw UnsupportedSystemPhoto()
-        val declared = when {
-            declaredRaw -> PhotoInputKind.RAW
-            declaredRaster -> PhotoInputKind.RASTER
-            else -> null
+        var prefix = header
+        if (detected.requiresRawDeclaration) {
+            val hasRawDeclaration = RawFiles.accepts(name, mime)
+            if (!hasRawDeclaration) {
+                if (PhotoFiles.isTiffOutput(name, mime)) throw UnsupportedSystemPhoto()
+                val extra = PhotoFiles.readPrefix(buffered, PhotoFiles.SNIFF_TIFF_DNG_MAX_BYTES - header.size)
+                if (extra.isNotEmpty()) prefix = header + extra
+                if (!PhotoFiles.hasDngVersionTag(prefix)) throw UnsupportedSystemPhoto()
+            }
         }
-        if (declared != null && declared != detected.kind) throw UnsupportedSystemPhoto()
-        // TIFF 既可能是普通扫描图，也可能是 RAW；没有扩展名或 RAW MIME 时不能猜测。
-        if (detected.requiresRawDeclaration && declared != PhotoInputKind.RAW) throw UnsupportedSystemPhoto()
         if (expectedBytes > MAX_BYTES) throw SystemPhotoTooLarge()
 
         directory.mkdirs()
@@ -71,7 +72,7 @@ internal object SystemPhotoStore {
         if (expectedBytes >= 0 && directory.usableSpace < expectedBytes) throw SystemPhotoStorageFull()
         val digest = MessageDigest.getInstance("SHA-256")
         val temporary = try {
-            val replay = SequenceInputStream(ByteArrayInputStream(header), buffered)
+            val replay = SequenceInputStream(ByteArrayInputStream(prefix), buffered)
             WorkingCopy.import(temporaryDirectory, DigestInputStream(replay, digest), safeName(name),
                 maxBytes = MAX_BYTES, expectedBytes = expectedBytes)
         } catch (_: WorkingCopyTooLarge) {

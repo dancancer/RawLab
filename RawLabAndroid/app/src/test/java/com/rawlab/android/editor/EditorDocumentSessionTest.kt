@@ -376,4 +376,58 @@ class EditorDocumentSessionTest {
             }
         }
     }
+
+    @Test
+    fun failureRecordsNonPiiDiagnosticContextForNativeUnsupportedErrors() {
+        EditorViewModelTestHarness().use { harness ->
+            val session = EditorDocumentSession(harness.createDependencies(), harness.scope)
+            val diagDir = java.nio.file.Files.createTempDirectory("rawlab-diag-ctx").toFile()
+            val store = com.rawlab.android.diagnostics.DiagnosticSessionStore(
+                directory = diagDir,
+                environment = com.rawlab.android.diagnostics.DiagnosticEnvironmentInfo(
+                    platform = "android",
+                    appVersion = "0.17.1",
+                    build = "33",
+                    osVersion = "15",
+                    deviceModel = "TestDevice",
+                ),
+            )
+            val field = com.rawlab.android.diagnostics.DiagnosticRegistry::class.java.getDeclaredField("instance").apply {
+                isAccessible = true
+            }
+            val previous = field.get(com.rawlab.android.diagnostics.DiagnosticRegistry)
+            field.set(com.rawlab.android.diagnostics.DiagnosticRegistry, store)
+            try {
+                val (file, uri) = harness.createTempPhoto("secret-client-name.DNG")
+                session.mutable.value = session.mutable.value.copy(
+                    photo = com.rawlab.android.photo.ImportedPhoto(
+                        uri = uri,
+                        name = "secret-client-name.DNG",
+                        file = file,
+                        inputKind = com.rawlab.android.format.PhotoInputKind.RAW,
+                    ),
+                    gpuEnabled = true,
+                    operation = Operation.IMPORT,
+                )
+                session.failure(
+                    NativeProcessingException(
+                        NativeProcessingException.UNSUPPORTED,
+                        "unsupported",
+                        NativeProcessingException.UNSUPPORTED_NONE,
+                    ),
+                )
+                store.flushPendingWrites()
+                val json = File(diagDir, "errors.json").readText()
+                assertTrue("Expected gpuMode=auto in $json", json.contains("\"gpuMode\":\"auto\"") || json.contains("\"gpuMode\": \"auto\""))
+                assertTrue("Expected nativeStatus=2 in $json", json.contains("\"nativeStatus\":\"2\"") || json.contains("\"nativeStatus\": \"2\""))
+                assertTrue("Expected extension=dng in $json", json.contains("\"extension\":\"dng\"") || json.contains("\"extension\": \"dng\""))
+                assertFalse("Must not leak original filename in diagnostics: $json", json.contains("secret-client-name"))
+            } finally {
+                field.set(com.rawlab.android.diagnostics.DiagnosticRegistry, previous)
+                session.disposed = true
+                session.adjustmentQueue.close()
+                diagDir.deleteRecursively()
+            }
+        }
+    }
 }

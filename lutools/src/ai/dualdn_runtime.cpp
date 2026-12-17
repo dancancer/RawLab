@@ -153,6 +153,7 @@ RAWBayerOverride denoiseRaw(const RAWBayerSource& source, const ModelPackage& pa
                                  mosaic.data(), source.width, source.height);
             if (progress && !progress(t + 1, total)) throw Cancelled();
         }
+        packed = {};
         report.seconds = std::chrono::duration<double>(Clock::now() - start).count();
         return {source.width, source.height, std::move(mosaic), {}};
     }
@@ -277,6 +278,7 @@ RAWBayerOverride denoiseRaw(const RAWBayerSource& source, const ModelPackage& pa
         failWith(std::current_exception());
     }
     if (extractThread.joinable()) extractThread.join();
+    packed = {};
     if (gpuThread.joinable()) gpuThread.join();
     if (firstError) std::rethrow_exception(firstError);
 

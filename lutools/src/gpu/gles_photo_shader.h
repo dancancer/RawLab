@@ -81,13 +81,12 @@ float neutral(float x) {
     float linear = 1.0 / (1.0 + (1.0 - gray) / gray * pow(gray / x, 1.5));
     return linear <= 0.0031308 ? 12.92 * linear : 1.055 * pow(linear, 1.0 / 2.4) - 0.055;
 }
-vec3 neutral3(vec3 v, bool comp) {
-    vec3 c = comp ? gmCompressSceneSrgb(v) : v;
-    return vec3(neutral(c.r), neutral(c.g), neutral(c.b));
-}
 vec3 neutral3Gamut(vec3 v, bool comp, uint targetGamut) {
     vec3 c = comp ? gmCompressSceneForGamut(v, targetGamut) : v;
     return vec3(neutral(c.r), neutral(c.g), neutral(c.b));
+}
+vec3 neutral3(vec3 v, bool comp) {
+    return neutral3Gamut(v, comp, 0u);
 }
 float dcpSrgbGamma(float x) {
     return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(max(x, 0.0), 1.0 / 2.4) - 0.055;
@@ -266,39 +265,71 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
         vec3 linear = inputColor;
         bool isDisplay = curveFlags.z != 0u;
         bool sceneCompress = (curveFlags.w & 1u) != 0u;
-        if (dcpOffsets.w != 0u) {
-            pixel = dcpApplyLookPixelForGamut(
-                linear,
+        bool hasDcp = dcpOffsets.w != 0u;
+        bool hasLut = !hasDcp && useLut;
+        bool needSrgbLookInput = hasLut && inputIsSRGB && (targetGamut != 0u);
+        vec3 baseDisplay = vec3(0.0);
+        vec3 srgbLookInput = vec3(0.0);
+        vec3 look = vec3(0.0);
+        // Keep a single static neutral3Gamut() -> gmCompressSceneForGamut() call site
+        // and a single static lookup() call site so mobile GLES drivers do not multiply
+        // gamut compression loops across DCP, base display, sRGB-LUT, and log-LUT paths.
+        uint stepCount = 1u + (needSrgbLookInput ? 1u : 0u) + (hasLut ? 1u : 0u);
+        for (uint step = 0u; step < stepCount; ++step) {
+            uint role = (step == 1u && !needSrgbLookInput) ? 2u : step;
+            bool runNeutral = true;
+            vec3 nIn = vec3(0.0);
+            uint nGamut = targetGamut;
+            bool nIsDisplay = isDisplay;
+            if (role == 0u) {
+                nIn = gmLinearSrgbToTarget(linear, targetGamut);
+            } else if (role == 1u) {
+                nIn = linear;
+                nGamut = 0u;
+            } else {
+                vec3 lookInput = baseDisplay;
+                if (inputIsSRGB) {
+                    if (targetGamut != 0u) lookInput = srgbLookInput;
+                } else {
+                    vec3 fgamut = toFGamut * linear;
+                    lookInput = vec3(
+                        encodePhotoLog(fgamut.r, inputIsFLog),
+                        encodePhotoLog(fgamut.g, inputIsFLog),
+                        encodePhotoLog(fgamut.b, inputIsFLog));
+                }
+                look = lookup(lookInput);
+                if (outputIsLog) {
+                    vec3 decodedLook = vec3(
+                        decodePhotoLog(look.r, outputIsFLog),
+                        decodePhotoLog(look.g, outputIsFLog),
+                        decodePhotoLog(look.b, outputIsFLog));
+                    nIn = gmLinearSrgbToTarget(decodedLook, targetGamut);
+                    nIsDisplay = false;
+                } else {
+                    runNeutral = false;
+                    if (targetGamut != 0u) {
+                        look = glConvertDisplaySrgbToTarget(look, targetGamut);
+                    }
+                }
+            }
+            if (runNeutral) {
+                vec3 nOut = nIsDisplay
+                    ? vec3(dcpSrgbGamma(nIn.r), dcpSrgbGamma(nIn.g), dcpSrgbGamma(nIn.b))
+                    : neutral3Gamut(nIn, sceneCompress, nGamut);
+                if (role == 0u) baseDisplay = nOut;
+                else if (role == 1u) srgbLookInput = nOut;
+                else look = nOut;
+            }
+        }
+        if (hasDcp) {
+            pixel = dcpApplyLookPixelWithBaseForGamut(
+                linear, baseDisplay,
                 dcpInput[0].xyz, dcpInput[1].xyz, dcpInput[2].xyz,
                 dcpOutput[0].xyz, dcpOutput[1].xyz, dcpOutput[2].xyz,
                 dcpExposure.x,
-                dcpCalib, dcpLook, dcpOffsets.x, dcpOffsets.y, strength, isDisplay, sceneCompress, targetGamut);
+                dcpCalib, dcpLook, dcpOffsets.x, dcpOffsets.y, strength, targetGamut);
         } else {
-            vec3 targetLinear = gmLinearSrgbToTarget(linear, targetGamut);
-            pixel = isDisplay
-                ? vec3(dcpSrgbGamma(targetLinear.r), dcpSrgbGamma(targetLinear.g), dcpSrgbGamma(targetLinear.b))
-                : neutral3Gamut(targetLinear, sceneCompress, targetGamut);
-            if (useLut) {
-                vec3 lookInput = pixel;
-                if (inputIsSRGB) {
-                    if (targetGamut != 0u) {
-                        lookInput = isDisplay
-                            ? vec3(dcpSrgbGamma(linear.r), dcpSrgbGamma(linear.g), dcpSrgbGamma(linear.b))
-                            : neutral3(linear, sceneCompress);
-                    }
-                } else {
-                    vec3 fgamut = toFGamut * linear;
-                    lookInput = vec3(encodePhotoLog(fgamut.r, inputIsFLog), encodePhotoLog(fgamut.g, inputIsFLog), encodePhotoLog(fgamut.b, inputIsFLog));
-                }
-                vec3 look = lookup(lookInput);
-                if (outputIsLog) {
-                    vec3 decodedLook = vec3(decodePhotoLog(look.r, outputIsFLog), decodePhotoLog(look.g, outputIsFLog), decodePhotoLog(look.b, outputIsFLog));
-                    look = neutral3Gamut(gmLinearSrgbToTarget(decodedLook, targetGamut), sceneCompress, targetGamut);
-                } else if (targetGamut != 0u) {
-                    look = glConvertDisplaySrgbToTarget(look, targetGamut);
-                }
-                pixel = mix(pixel, look, strength);
-            }
+            pixel = hasLut ? mix(baseDisplay, look, strength) : baseDisplay;
         }
         if (evalPhase == 2 || evalPhase == 4) return pixel;
     }
@@ -342,31 +373,67 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
         colorGrading[3].xyz, colorGrading[3].w,
         colorGradingMix.x, colorGradingMix.y);
 }
+vec3 resizeLinear(uvec2 xy) {
+    vec2 scale = vec2(destinationSize.x == 1u ? 0.0 : float(sourceSize.x - 1u) / float(destinationSize.x - 1u),
+        destinationSize.y == 1u ? 0.0 : float(sourceSize.y - 1u) / float(destinationSize.y - 1u));
+    vec2 p = min(vec2(xy) * scale, vec2(sourceSize - 1u));
+    uvec2 low = uvec2(floor(p));
+    uvec2 high = min(low + 1u, sourceSize - 1u);
+    vec2 t = p - vec2(low);
+    vec3 a = readPixel(low), b = readPixel(uvec2(high.x, low.y));
+    vec3 c = readPixel(uvec2(low.x, high.y)), d = readPixel(high);
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
 void main() {
     uint i = gl_GlobalInvocationID.x;
     if (i >= pixelCount) return;
     uvec2 xy = uvec2(i % destinationSize.x, destinationStartRow + i / destinationSize.x);
-    vec3 value;
-    if (stage == 1 || (stage == 2 && all(equal(sourceSize, destinationSize)))) {
-        value = evaluate(readPixel(xy), xy, stage == 1 ? destinationSize : sourceSize);
+    bool sameSize = all(equal(sourceSize, destinationSize));
+    bool needsEval = (stage == 1 || stage == 2 || stage == 3);
+    vec3 value = vec3(0.0);
+    if (!needsEval) {
+        value = sameSize ? readPixel(xy) : resizeLinear(xy);
     } else {
-        vec2 scale = vec2(destinationSize.x == 1u ? 0.0 : float(sourceSize.x - 1u) / float(destinationSize.x - 1u),
-            destinationSize.y == 1u ? 0.0 : float(sourceSize.y - 1u) / float(destinationSize.y - 1u));
-        vec2 p = min(vec2(xy) * scale, vec2(sourceSize - 1u));
-        uvec2 low = uvec2(floor(p));
-        uvec2 high = min(low + 1u, sourceSize - 1u);
-        vec2 t = p - vec2(low);
-        vec3 a = readPixel(low), b = readPixel(uvec2(high.x, low.y));
-        vec3 c = readPixel(uvec2(low.x, high.y)), d = readPixel(high);
-        // FINAL resizes display output; PREVIEW resizes linear input first.
-        if (stage == 2) {
-            a = evaluate(a, low, sourceSize);
-            b = evaluate(b, uvec2(high.x, low.y), sourceSize);
-            c = evaluate(c, uvec2(low.x, high.y), sourceSize);
-            d = evaluate(d, high, sourceSize);
+        // Keep a single static evaluate() call site so mobile GLES drivers (Mali/Immortalis/Adreno)
+        // do not inline evaluate() 6x across stage branches and 4 bilinear taps.
+        // FINAL (stage == 2, resized) evaluates 4 source taps before bilinear mix;
+        // PREVIEW (stage == 3) resizes linear input first, then evaluates once.
+        bool evalFour = (stage == 2) && !sameSize;
+        uvec2 low = uvec2(0u);
+        uvec2 high = uvec2(0u);
+        vec2 t = vec2(0.0);
+        vec3 singleInput = vec3(0.0);
+        uvec2 singleCoordSize = (stage == 2) ? sourceSize : destinationSize;
+        if (evalFour) {
+            vec2 scale = vec2(destinationSize.x == 1u ? 0.0 : float(sourceSize.x - 1u) / float(destinationSize.x - 1u),
+                destinationSize.y == 1u ? 0.0 : float(sourceSize.y - 1u) / float(destinationSize.y - 1u));
+            vec2 p = min(vec2(xy) * scale, vec2(sourceSize - 1u));
+            low = uvec2(floor(p));
+            high = min(low + 1u, sourceSize - 1u);
+            t = p - vec2(low);
+        } else {
+            singleInput = (stage == 3 && !sameSize) ? resizeLinear(xy) : readPixel(xy);
         }
-        value = mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
-        if (stage == 3) value = evaluate(value, xy, destinationSize);
+        uint tapCount = evalFour ? 4u : 1u;
+        vec3 c0 = vec3(0.0), c1 = vec3(0.0), c2 = vec3(0.0), c3 = vec3(0.0);
+        for (uint tap = 0u; tap < tapCount; ++tap) {
+            uvec2 tapCoord = xy;
+            uvec2 tapSize = singleCoordSize;
+            vec3 tapColor = singleInput;
+            if (evalFour) {
+                tapCoord = tap == 0u ? low
+                    : (tap == 1u ? uvec2(high.x, low.y)
+                    : (tap == 2u ? uvec2(low.x, high.y) : high));
+                tapSize = sourceSize;
+                tapColor = readPixel(tapCoord);
+            }
+            vec3 ev = evaluate(tapColor, tapCoord, tapSize);
+            if (tap == 0u) c0 = ev;
+            else if (tap == 1u) c1 = ev;
+            else if (tap == 2u) c2 = ev;
+            else c3 = ev;
+        }
+        value = evalFour ? mix(mix(c0, c1, t.x), mix(c2, c3, t.x), t.y) : c0;
     }
     uint outIndex = (outputOffset + i) * 3u;
     dst[outIndex] = value.r; dst[outIndex + 1u] = value.g; dst[outIndex + 2u] = value.b;
