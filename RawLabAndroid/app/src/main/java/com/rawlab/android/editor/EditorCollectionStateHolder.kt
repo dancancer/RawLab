@@ -99,14 +99,15 @@ internal class EditorCollectionStateHolder(
                 ?: NativeProcessor.probeNativeDimensions(target.sourceFile, target.inputKind, settings)?.also {
                     collectionDimensionsCache[dimKey] = it
                 } ?: return@withContext null
+            val estimateInput = format.resolveJpegSizeEstimateInput(settings.isHDREditing, colorSpace)
             val est = NativeProcessor.estimateJpegFileSize(
                 previewBitmap = null,
                 nativeWidth = dims.first,
                 nativeHeight = dims.second,
                 longEdge = longEdge,
                 jpegQuality = jpegQuality,
-                colorSpace = if (settings.isHDREditing) ExportColorSpace.SRGB else colorSpace,
-                isHdr = format == ExportFormat.HDR_JPEG || settings.isHDREditing,
+                colorSpace = estimateInput.colorSpace,
+                isHdr = estimateInput.isHdr,
             ) ?: return@withContext null
             totalEstimated += est.estimatedBytes
             totalMin += est.minBytes

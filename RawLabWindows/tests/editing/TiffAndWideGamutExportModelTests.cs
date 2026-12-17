@@ -324,6 +324,63 @@ public sealed class TiffAndWideGamutExportModelTests
         }
     }
 
+    [Fact]
+    public void HdrEditedSdrJpegUsesSdrEstimateCodecAndDistinctMenuTooltips()
+    {
+        var sdrFromHdr = ExportFormat.SdrJpeg.ResolveJpegSizeEstimateInput(
+            isHdrEditing: true,
+            selectedColorSpace: ExportColorSpace.DisplayP3);
+        Assert.False(sdrFromHdr.IsHdr);
+        Assert.Equal(ExportColorSpace.Srgb, sdrFromHdr.ColorSpace);
+
+        var jpegFromHdr = ExportFormat.Jpeg.ResolveJpegSizeEstimateInput(
+            isHdrEditing: true,
+            selectedColorSpace: ExportColorSpace.DisplayP3);
+        Assert.False(jpegFromHdr.IsHdr);
+        Assert.Equal(ExportColorSpace.Srgb, jpegFromHdr.ColorSpace);
+
+        var hdrFromHdr = ExportFormat.HdrJpeg.ResolveJpegSizeEstimateInput(
+            isHdrEditing: true,
+            selectedColorSpace: ExportColorSpace.DisplayP3);
+        Assert.True(hdrFromHdr.IsHdr);
+        Assert.Equal(ExportColorSpace.Srgb, hdrFromHdr.ColorSpace);
+
+        var sdrP3 = ExportFormat.Jpeg.ResolveJpegSizeEstimateInput(
+            isHdrEditing: false,
+            selectedColorSpace: ExportColorSpace.DisplayP3);
+        Assert.False(sdrP3.IsHdr);
+        Assert.Equal(ExportColorSpace.DisplayP3, sdrP3.ColorSpace);
+
+        var previousLanguage = Loc.Language;
+        try
+        {
+            Loc.Initialize("en");
+            var hdrLabels = MainWindow.FormatSingleExportMenuLabels(
+                quality: 95,
+                isHdrEditing: true,
+                sdrEstimateSummary: "~4.2 MB",
+                hdrEstimateSummary: "~5.8 MB");
+            Assert.Contains("~5.8 MB", hdrLabels.QualityMenuHeader);
+            Assert.Contains("~5.8 MB", hdrLabels.HdrJpegTooltip);
+            Assert.Contains("~4.2 MB", hdrLabels.SdrJpegTooltip);
+            Assert.Contains("~4.2 MB", hdrLabels.JpegTooltip);
+            Assert.NotEqual(hdrLabels.HdrJpegTooltip, hdrLabels.SdrJpegTooltip);
+
+            var sdrLabels = MainWindow.FormatSingleExportMenuLabels(
+                quality: 90,
+                isHdrEditing: false,
+                sdrEstimateSummary: "~3.1 MB",
+                hdrEstimateSummary: null);
+            Assert.Contains("~3.1 MB", sdrLabels.QualityMenuHeader);
+            Assert.Contains("~3.1 MB", sdrLabels.JpegTooltip);
+            Assert.DoesNotContain("~3.1 MB", sdrLabels.HdrJpegTooltip);
+        }
+        finally
+        {
+            Loc.Initialize(previousLanguage);
+        }
+    }
+
     private static Dictionary<ushort, uint> ReadTagValues(byte[] frame)
     {
         var result = new Dictionary<ushort, uint>();

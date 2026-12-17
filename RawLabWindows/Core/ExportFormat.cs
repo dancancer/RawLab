@@ -116,6 +116,15 @@ public static class ExportFormatExtensions
     public static bool SupportsJpegSizeEstimation(this ExportFormat format) =>
         format is ExportFormat.Jpeg or ExportFormat.HdrJpeg or ExportFormat.SdrJpeg;
 
+    public static bool UsesHdrJpegSizeEstimation(this ExportFormat format) => format == ExportFormat.HdrJpeg;
+
+    public static (bool IsHdr, ExportColorSpace ColorSpace) ResolveJpegSizeEstimateInput(
+        this ExportFormat format,
+        bool isHdrEditing,
+        ExportColorSpace selectedColorSpace) => (
+            IsHdr: format.UsesHdrJpegSizeEstimation(),
+            ColorSpace: !isHdrEditing && format.SupportsExportColorSpace() ? selectedColorSpace : ExportColorSpace.Srgb);
+
     public static IReadOnlyList<ExportFormat> Available(bool isHdr) => isHdr
         ? [ExportFormat.HdrJpeg, ExportFormat.SdrJpeg, ExportFormat.RenderedDng]
         : [ExportFormat.Jpeg, ExportFormat.Png, ExportFormat.Tiff, ExportFormat.RenderedDng];

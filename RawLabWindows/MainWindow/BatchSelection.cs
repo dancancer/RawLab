@@ -288,9 +288,8 @@ public partial class MainWindow
             var settings = (record.Edit?.Settings ?? PhotoInput.PrepareDefaultSettings(photo.Path).Capture()).Restore();
             var dims = RenderEngine.ProbeNativeDimensions(photo.Path, settings);
             if (dims is not { } d) return null;
-            var isHdr = settings.IsHDREditing || format == ExportFormat.HdrJpeg;
-            var effectiveSpace = settings.IsHDREditing ? ExportColorSpace.Srgb : colorSpace;
-            var est = RenderEngine.EstimateJpegFileSize(null, d.Width, d.Height, longEdge, jpegQuality, effectiveSpace, isHdr);
+            var estimateInput = format.ResolveJpegSizeEstimateInput(settings.IsHDREditing, colorSpace);
+            var est = RenderEngine.EstimateJpegFileSize(null, d.Width, d.Height, longEdge, jpegQuality, estimateInput.ColorSpace, estimateInput.IsHdr);
             if (est == null) return null;
             totalEstimated += est.EstimatedBytes;
             totalMin += est.MinBytes;

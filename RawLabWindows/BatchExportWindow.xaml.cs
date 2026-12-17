@@ -543,15 +543,15 @@ public partial class BatchExportWindow : Window
                         dims = p;
                         targetDimensionsCache[dimKey] = dims;
                     }
-                    var isHdr = settings.IsHDREditing || itemSnap.OutputFormat == ExportFormat.HdrJpeg;
+                    var estimateInput = itemSnap.OutputFormat.ResolveJpegSizeEstimateInput(settings.IsHDREditing, snapshot.EffectiveExportColorSpace);
                     var single = RenderEngine.EstimateJpegFileSize(
                         null,
                         dims.Width,
                         dims.Height,
                         longEdge,
                         snapshot.EffectiveJpegQuality,
-                        settings.IsHDREditing ? ExportColorSpace.Srgb : snapshot.EffectiveExportColorSpace,
-                        isHdr);
+                        estimateInput.ColorSpace,
+                        estimateInput.IsHdr);
                     if (single == null) return null;
                     totalEst += single.EstimatedBytes;
                     totalMin += single.MinBytes;

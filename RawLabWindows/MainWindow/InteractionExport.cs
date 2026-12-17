@@ -15,7 +15,8 @@ public partial class MainWindow
     private string exportStagingDirectory = "";
     private CancellationTokenSource? exportEstimateCts;
     private readonly Dictionary<string, JpegSizeEstimate> exportEstimateCache = new(StringComparer.Ordinal);
-    private string? exportEstimateSummary;
+    private string? exportSdrEstimateSummary;
+    private string? exportHdrEstimateSummary;
 
     private void CompareClicked(object sender, RoutedEventArgs e)
     {
@@ -586,11 +587,12 @@ public partial class MainWindow
         var chosen = JpegQualityDialog.Show(
             this,
             documentController.ExportJpegQualityValue,
-            (quality, token) => EstimateCurrentSinglePhotoJpegAsync(quality, token));
+            (quality, token) => EstimateCurrentSinglePhotoJpegAsync(quality, documentController.Settings.IsHDREditing, token));
         if (chosen is { } next)
         {
             documentController.ExportJpegQualityValue = next;
-            exportEstimateSummary = null;
+            exportSdrEstimateSummary = null;
+            exportHdrEstimateSummary = null;
             RefreshExportJpegQualityMenu();
             ScheduleSingleExportMenuEstimate();
         }
@@ -602,20 +604,23 @@ public partial class MainWindow
         exportEstimateCts?.Dispose();
         exportEstimateCts = null;
         exportEstimateCache.Clear();
-        exportEstimateSummary = null;
+        exportSdrEstimateSummary = null;
+        exportHdrEstimateSummary = null;
         RefreshExportJpegQualityMenu();
     }
 
-    private Task<JpegSizeEstimate?> EstimateCurrentSinglePhotoJpegAsync(int quality, CancellationToken token)
+    private Task<JpegSizeEstimate?> EstimateCurrentSinglePhotoJpegAsync(int quality, bool isHdr, CancellationToken token)
     {
         var file = documentController.File;
         var result = previewController.Result;
         if (string.IsNullOrEmpty(file) || result == null || result.NativeWidth <= 0 || result.NativeHeight <= 0)
             return Task.FromResult<JpegSizeEstimate?>(null);
         var longEdge = documentController.ExportLongEdge;
-        var isHdr = documentController.Settings.IsHDREditing;
-        var colorSpace = isHdr ? ExportColorSpace.Srgb : documentController.ExportColorSpace;
-        var cacheKey = $"{file}|{result.NativeWidth}x{result.NativeHeight}|{longEdge ?? 0}|{quality}|{colorSpace}|{isHdr}|{documentController.EditRevision}";
+        var estimateFormat = isHdr ? ExportFormat.HdrJpeg : ExportFormat.Jpeg;
+        var estimateInput = estimateFormat.ResolveJpegSizeEstimateInput(
+            documentController.Settings.IsHDREditing,
+            documentController.ExportColorSpace);
+        var cacheKey = $"{file}|{result.NativeWidth}x{result.NativeHeight}|{longEdge ?? 0}|{quality}|{estimateInput.ColorSpace}|{estimateInput.IsHdr}|{documentController.EditRevision}";
         if (exportEstimateCache.TryGetValue(cacheKey, out var cached))
             return Task.FromResult<JpegSizeEstimate?>(cached);
         var previewImage = result.Image;
@@ -624,7 +629,7 @@ public partial class MainWindow
         return Task.Run(() =>
         {
             if (token.IsCancellationRequested) return null;
-            var est = RenderEngine.EstimateJpegFileSize(previewImage, nw, nh, longEdge, quality, colorSpace, isHdr);
+            var est = RenderEngine.EstimateJpegFileSize(previewImage, nw, nh, longEdge, quality, estimateInput.ColorSpace, estimateInput.IsHdr);
             if (est != null && !token.IsCancellationRequested)
                 Dispatcher.BeginInvoke(new Action(() => exportEstimateCache[cacheKey] = est));
             return est;
@@ -642,17 +647,25 @@ public partial class MainWindow
         var cts = new CancellationTokenSource();
         exportEstimateCts = cts;
         var quality = documentController.ExportJpegQualityValue;
+        var isHdrEditing = documentController.Settings.IsHDREditing;
         _ = Task.Run(async () =>
         {
             try
             {
                 await Task.Delay(80, cts.Token);
-                var est = await EstimateCurrentSinglePhotoJpegAsync(quality, cts.Token);
+                var sdrTask = EstimateCurrentSinglePhotoJpegAsync(quality, isHdr: false, cts.Token);
+                var hdrTask = isHdrEditing
+                    ? EstimateCurrentSinglePhotoJpegAsync(quality, isHdr: true, cts.Token)
+                    : Task.FromResult<JpegSizeEstimate?>(null);
+                await Task.WhenAll(sdrTask, hdrTask);
                 if (cts.Token.IsCancellationRequested) return;
+                var sdrEst = await sdrTask;
+                var hdrEst = await hdrTask;
                 await Dispatcher.InvokeAsync(() =>
                 {
                     if (cts.Token.IsCancellationRequested) return;
-                    exportEstimateSummary = est != null ? ExportJpegQuality.FormatApproximateBytes(est.EstimatedBytes) : null;
+                    exportSdrEstimateSummary = sdrEst != null ? ExportJpegQuality.FormatApproximateBytes(sdrEst.EstimatedBytes) : null;
+                    exportHdrEstimateSummary = hdrEst != null ? ExportJpegQuality.FormatApproximateBytes(hdrEst.EstimatedBytes) : null;
                     RefreshExportJpegQualityMenu();
                 });
             }
@@ -661,18 +674,34 @@ public partial class MainWindow
         }, cts.Token);
     }
 
+    internal static (string QualityMenuHeader, string JpegTooltip, string SdrJpegTooltip, string HdrJpegTooltip) FormatSingleExportMenuLabels(
+        int quality,
+        bool isHdrEditing,
+        string? sdrEstimateSummary,
+        string? hdrEstimateSummary)
+    {
+        var primarySummary = isHdrEditing ? (hdrEstimateSummary ?? sdrEstimateSummary) : sdrEstimateSummary;
+        var estimateSuffix = string.IsNullOrEmpty(primarySummary) ? "" : $" · {primarySummary}";
+        var qualityHeader = Loc.Format("JPEG 质量 ({0})…", quality) + estimateSuffix;
+        static string FormatTooltip(int q, string? summary) => string.IsNullOrEmpty(summary)
+            ? Loc.Format("JPEG：质量 {0}，保留可读取拍摄信息。", q)
+            : Loc.Format("JPEG：质量 {0}（{1}），保留可读取拍摄信息。", q, summary);
+        var sdrTooltip = FormatTooltip(quality, sdrEstimateSummary);
+        var hdrTooltip = FormatTooltip(quality, isHdrEditing ? hdrEstimateSummary : null);
+        return (qualityHeader, sdrTooltip, sdrTooltip, hdrTooltip);
+    }
+
     private void RefreshExportJpegQualityMenu()
     {
-        var quality = documentController.ExportJpegQualityValue;
-        var estimateSuffix = string.IsNullOrEmpty(exportEstimateSummary) ? "" : $" · {exportEstimateSummary}";
-        if (ExportJpegQualityItem != null)
-            ExportJpegQualityItem.Header = Loc.Format("JPEG 质量 ({0})…", quality) + estimateSuffix;
-        var tooltipText = string.IsNullOrEmpty(exportEstimateSummary)
-            ? Loc.Format("JPEG：质量 {0}，保留可读取拍摄信息。", quality)
-            : Loc.Format("JPEG：质量 {0}（{1}），保留可读取拍摄信息。", quality, exportEstimateSummary);
-        if (ExportJpeg != null) ExportJpeg.ToolTip = tooltipText;
-        if (ExportHdrJpeg != null) ExportHdrJpeg.ToolTip = tooltipText;
-        if (ExportSdrJpeg != null) ExportSdrJpeg.ToolTip = tooltipText;
+        var labels = FormatSingleExportMenuLabels(
+            documentController.ExportJpegQualityValue,
+            documentController.Settings.IsHDREditing,
+            exportSdrEstimateSummary,
+            exportHdrEstimateSummary);
+        if (ExportJpegQualityItem != null) ExportJpegQualityItem.Header = labels.QualityMenuHeader;
+        if (ExportJpeg != null) ExportJpeg.ToolTip = labels.JpegTooltip;
+        if (ExportHdrJpeg != null) ExportHdrJpeg.ToolTip = labels.HdrJpegTooltip;
+        if (ExportSdrJpeg != null) ExportSdrJpeg.ToolTip = labels.SdrJpegTooltip;
     }
 
     private void RefreshExportPrivacyMenu()

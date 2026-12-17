@@ -59,7 +59,7 @@ struct JpegQualityPicker: View {
         let _ = localizationLocale
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("JPEG 质量").font(.subheadline)
+                Text(L10n.text("JPEG 质量")).font(.subheadline)
                 Spacer()
                 Text("\(clampedQuality)")
                     .font(.subheadline.weight(.semibold))
@@ -104,7 +104,7 @@ struct JpegQualityPicker: View {
             }
             if let estimateState, let estimateText = estimateDisplayText(estimateState) {
                 HStack(spacing: 6) {
-                    Text("估算文件大小")
+                    Text(L10n.text("估算文件大小"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -124,7 +124,7 @@ struct JpegQualityPicker: View {
         case .idle:
             return nil
         case .estimating:
-            return "估算中…"
+            return L10n.text("估算中…")
         case .ready(let estimate):
             return isBatch
                 ? JpegSizeEstimateState.formatApproximateBatchBytes(estimate.estimatedBytes)

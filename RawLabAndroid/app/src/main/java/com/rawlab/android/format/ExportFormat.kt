@@ -18,6 +18,15 @@ enum class ExportFormat(
     val supportsExportColorSpace: Boolean get() = this != HDR_JPEG && this != DNG
     val supportsJpegQuality: Boolean get() = this == JPEG || this == HDR_JPEG
     val supportsJpegSizeEstimation: Boolean get() = this == JPEG || this == HDR_JPEG
+    val usesHdrJpegSizeEstimation: Boolean get() = this == HDR_JPEG
+
+    fun resolveJpegSizeEstimateInput(
+        hdrEditing: Boolean,
+        selectedColorSpace: ExportColorSpace,
+    ): JpegSizeEstimateInput = JpegSizeEstimateInput(
+        isHdr = usesHdrJpegSizeEstimation,
+        colorSpace = if (!hdrEditing && supportsExportColorSpace) selectedColorSpace else ExportColorSpace.SRGB,
+    )
 
     companion object {
         fun available(hdrEditing: Boolean) = entries.filter {
@@ -107,6 +116,11 @@ internal data class JpegSizeEstimate(
     val minBytes: Long,
     val maxBytes: Long,
     val usedImageSample: Boolean,
+)
+
+data class JpegSizeEstimateInput(
+    val isHdr: Boolean,
+    val colorSpace: ExportColorSpace,
 )
 
 internal sealed interface JpegSizeEstimateState {

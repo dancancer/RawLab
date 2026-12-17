@@ -8,6 +8,7 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 import com.rawlab.android.engine.NativeProcessingException
+import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.geometry.GeometrySettings
@@ -156,6 +157,31 @@ class BatchExportTest {
         assertEquals(ExportFormat.DNG, ExportFormat.fromNativeValue(4))
         assertEquals(ExportFormat.TIFF, ExportFormat.fromNativeValue(5))
         assertThrows(IllegalArgumentException::class.java) { ExportFormat.fromNativeValue(6) }
+    }
+
+    @Test fun hdrEditedPhotoTargetingSdrJpegUsesSdrEstimateCodec() {
+        val sdrFromHdr = ExportFormat.JPEG.resolveJpegSizeEstimateInput(
+            hdrEditing = true,
+            selectedColorSpace = ExportColorSpace.DISPLAY_P3,
+        )
+        assertFalse(sdrFromHdr.isHdr)
+        assertEquals(ExportColorSpace.SRGB, sdrFromHdr.colorSpace)
+        assertFalse(ExportFormat.JPEG.usesHdrJpegSizeEstimation)
+
+        val hdrFromHdr = ExportFormat.HDR_JPEG.resolveJpegSizeEstimateInput(
+            hdrEditing = true,
+            selectedColorSpace = ExportColorSpace.DISPLAY_P3,
+        )
+        assertTrue(hdrFromHdr.isHdr)
+        assertEquals(ExportColorSpace.SRGB, hdrFromHdr.colorSpace)
+        assertTrue(ExportFormat.HDR_JPEG.usesHdrJpegSizeEstimation)
+
+        val sdrP3 = ExportFormat.JPEG.resolveJpegSizeEstimateInput(
+            hdrEditing = false,
+            selectedColorSpace = ExportColorSpace.DISPLAY_P3,
+        )
+        assertFalse(sdrP3.isHdr)
+        assertEquals(ExportColorSpace.DISPLAY_P3, sdrP3.colorSpace)
     }
 
     @Test fun dngJournalUsesExplicitFormatAndLegacyPngStillDecodes() {

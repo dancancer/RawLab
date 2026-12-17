@@ -531,6 +531,7 @@ private fun RawLabApp(
                 }
                 sizeEstimateState = JpegSizeEstimateState.Estimating
                 kotlinx.coroutines.delay(80)
+                val estimateInput = format.resolveJpegSizeEstimateInput(state.edits.isHDREditing, exportColorSpace)
                 val estimate = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     NativeProcessor.estimateJpegFileSize(
                         previewBitmap = previewBitmap,
@@ -538,8 +539,8 @@ private fun RawLabApp(
                         nativeHeight = nativeHeight,
                         longEdge = longEdge,
                         jpegQuality = exportJpegQuality,
-                        colorSpace = effectiveColorSpace,
-                        isHdr = state.edits.isHDREditing || format == ExportFormat.HDR_JPEG,
+                        colorSpace = estimateInput.colorSpace,
+                        isHdr = estimateInput.isHdr,
                     )
                 }
                 if (estimate != null) {
