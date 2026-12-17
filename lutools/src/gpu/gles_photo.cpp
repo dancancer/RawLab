@@ -1563,8 +1563,8 @@ struct GlesPhotoRenderer::Impl {
             }
             checkGL();
         } catch (...) {
-            for (GLuint program : compiled) {
-                if (program) glDeleteProgram(program);
+            for (GLuint stageProgram : compiled) {
+                if (stageProgram) glDeleteProgram(stageProgram);
             }
             throw;
         }

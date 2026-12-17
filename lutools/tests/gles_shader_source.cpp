@@ -1,12 +1,13 @@
 // Writes the GLES compute program sources that are assembled in headers into <dir>/<name>.comp for
 // check_gles_shader.py, plus <dir>/filter_body.glsl: the filter body that gles_photo.cpp and
-// gles_denoise.cpp wrap with a prefix and main() kept in those .cpp files.
+// gles_denoise.cpp wrap with a prefix and main() kept in those .cpp files. <dir>/programs.tsv lists
+// each program as `name<TAB>C++ source expression`; the checker matches those expressions against the
+// makeProgram/compileProgram/... call sites in lutools/src.
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "analog/gpu/gles_analog_shaders.h"
@@ -18,21 +19,32 @@
 
 namespace {
 
-std::vector<std::pair<std::string, std::string>> programs() {
+struct Program {
+    std::string name;
+    std::string expression;
+    std::string source;
+};
+
+// `expression` is the C++ text the product passes as the program source (for analog kernels, the kernel
+// body that compileComputeProgram() appends to kGlesAnalogCommonPrefix).
+#define GLES_PROGRAM(name, expr) Program{name, #expr, expr}
+#define GLES_ANALOG_PROGRAM(name, kernel) Program{name, #kernel, std::string(kGlesAnalogCommonPrefix) + kernel}
+
+std::vector<Program> programs() {
     using namespace sony2fuji;
-    std::vector<std::pair<std::string, std::string>> out = {
-        {"photo_compute", kPhotoComputeShader},
-        {"photo_spatial", kPhotoSpatialShader},
-        {"photo_basic_field", kPhotoBasicFieldShader},
-        {"photo_atmo", kPhotoAtmoShader},
-        {"photo_geometry", kPhotoGeometryShader},
-        {"photo_output_post", kPhotoOutputPostShader},
-        {"photo_spot_heal", kPhotoSpotHealShader},
-        {"photo_local_masks", kPhotoLocalMasksShader},
-        {"photo_local_blur", kPhotoLocalBlurShader},
+    std::vector<Program> out = {
+        GLES_PROGRAM("photo_compute", kPhotoComputeShader),
+        GLES_PROGRAM("photo_spatial", kPhotoSpatialShader),
+        GLES_PROGRAM("photo_basic_field", kPhotoBasicFieldShader),
+        GLES_PROGRAM("photo_atmo", kPhotoAtmoShader),
+        GLES_PROGRAM("photo_geometry", kPhotoGeometryShader),
+        GLES_PROGRAM("photo_output_post", kPhotoOutputPostShader),
+        GLES_PROGRAM("photo_spot_heal", kPhotoSpotHealShader),
+        GLES_PROGRAM("photo_local_masks", kPhotoLocalMasksShader),
+        GLES_PROGRAM("photo_local_blur", kPhotoLocalBlurShader),
     };
     for (uint32_t stage = 0; stage < kPhotoChromaStageCount; ++stage) {
-        out.emplace_back(kPhotoChromaStageNames[stage], photoChromaStageShader(stage));
+        out.push_back(GLES_PROGRAM(kPhotoChromaStageNames[stage], photoChromaStageShader(stage)));
     }
     // Same labels and order as kProgramNames in gles_denoise.cpp.
     static const char* kEawNames[] = {
@@ -41,39 +53,34 @@ std::vector<std::pair<std::string, std::string>> programs() {
     };
     static_assert(sizeof(kEawNames) / sizeof(kEawNames[0]) == static_cast<size_t>(GlesEawKernel::Count));
     for (int k = 0; k < static_cast<int>(GlesEawKernel::Count); ++k) {
-        out.emplace_back(kEawNames[k], glesEawShaderSource(static_cast<GlesEawKernel>(k)));
+        out.push_back(GLES_PROGRAM(kEawNames[k], glesEawShaderSource(static_cast<GlesEawKernel>(k))));
     }
     using namespace sony2fuji::hdr;
-    out.emplace_back("hdr_edit", glesHdrEditShaderSource());
-    out.emplace_back("hdr_geometry", glesHdrGeometryShaderSource());
-    out.emplace_back("hdr_resample_h", glesHdrResampleHShaderSource());
-    out.emplace_back("hdr_resample_v", glesHdrResampleVShaderSource());
-    out.emplace_back("hdr_detail_stops", glesHdrDetailStopsShaderSource());
-    out.emplace_back("hdr_detail_veil", glesHdrDetailVeilShaderSource());
-    out.emplace_back("hdr_detail_apply", glesHdrDetailApplyShaderSource());
-    out.emplace_back("hdr_effects", glesHdrEffectsShaderSource());
-    out.emplace_back("hdr_output_sharpen", glesHdrOutputSharpenShaderSource());
-    out.emplace_back("hdr_analyze_luminance", glesHdrAnalyzeLuminanceShaderSource());
-    out.emplace_back("hdr_map_display", glesHdrMapDisplayShaderSource());
+    out.push_back(GLES_PROGRAM("hdr_edit", glesHdrEditShaderSource()));
+    out.push_back(GLES_PROGRAM("hdr_geometry", glesHdrGeometryShaderSource()));
+    out.push_back(GLES_PROGRAM("hdr_resample_h", glesHdrResampleHShaderSource()));
+    out.push_back(GLES_PROGRAM("hdr_resample_v", glesHdrResampleVShaderSource()));
+    out.push_back(GLES_PROGRAM("hdr_detail_stops", glesHdrDetailStopsShaderSource()));
+    out.push_back(GLES_PROGRAM("hdr_detail_veil", glesHdrDetailVeilShaderSource()));
+    out.push_back(GLES_PROGRAM("hdr_detail_apply", glesHdrDetailApplyShaderSource()));
+    out.push_back(GLES_PROGRAM("hdr_effects", glesHdrEffectsShaderSource()));
+    out.push_back(GLES_PROGRAM("hdr_output_sharpen", glesHdrOutputSharpenShaderSource()));
+    out.push_back(GLES_PROGRAM("hdr_analyze_luminance", glesHdrAnalyzeLuminanceShaderSource()));
+    out.push_back(GLES_PROGRAM("hdr_map_display", glesHdrMapDisplayShaderSource()));
     using namespace rawlab::analog;
-    const std::pair<const char*, const char*> analogKernels[] = {
-        {"analog_scatter", kGlesKernelScatter},
-        {"analog_downsample_h", kGlesKernelDownsampleH},
-        {"analog_downsample_v", kGlesKernelDownsampleV},
-        {"analog_blur_h", kGlesKernelBlurH},
-        {"analog_blur_v", kGlesKernelBlurV},
-        {"analog_diff_comp", kGlesKernelDiffComp},
-        {"analog_copy32f", kGlesKernelCopy32F},
-        {"analog_film_prep", kGlesKernelFilmPrep},
-        {"analog_halation_comp", kGlesKernelHalationComp},
-        {"analog_stock_grain", kGlesKernelStockGrain},
-        {"analog_acutance_sub", kGlesKernelAcutanceSub},
-        {"analog_acutance_apply", kGlesKernelAcutanceApply},
-        {"analog_film_finish", kGlesKernelFilmFinish},
-    };
-    for (const auto& [name, body] : analogKernels) {
-        out.emplace_back(name, std::string(kGlesAnalogCommonPrefix) + body);
-    }
+    out.push_back(GLES_ANALOG_PROGRAM("analog_scatter", kGlesKernelScatter));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_downsample_h", kGlesKernelDownsampleH));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_downsample_v", kGlesKernelDownsampleV));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_blur_h", kGlesKernelBlurH));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_blur_v", kGlesKernelBlurV));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_diff_comp", kGlesKernelDiffComp));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_copy32f", kGlesKernelCopy32F));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_film_prep", kGlesKernelFilmPrep));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_halation_comp", kGlesKernelHalationComp));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_stock_grain", kGlesKernelStockGrain));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_acutance_sub", kGlesKernelAcutanceSub));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_acutance_apply", kGlesKernelAcutanceApply));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_film_finish", kGlesKernelFilmFinish));
     return out;
 }
 
@@ -92,8 +99,11 @@ int main(int argc, char** argv) {
     }
     const std::filesystem::path dir = argv[1];
     bool ok = writeFile(dir / "filter_body.glsl", std::string(sony2fuji::kFilmOpticsSharedShaderBody) + filterShaderBody());
-    for (const auto& [name, source] : programs()) {
-        ok = writeFile(dir / (name + ".comp"), source) && ok;
+    std::string manifest;
+    for (const Program& program : programs()) {
+        ok = writeFile(dir / (program.name + ".comp"), program.source) && ok;
+        manifest += program.name + "\t" + program.expression + "\n";
     }
+    ok = writeFile(dir / "programs.tsv", manifest) && ok;
     return ok ? 0 : 1;
 }
