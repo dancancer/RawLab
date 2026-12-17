@@ -4,6 +4,7 @@
 #if defined(SONY2FUJI_ENABLE_METAL)
 #include "metal_denoise.h"
 #endif
+#include <atomic>
 #include <mutex>
 #include <exception>
 #include <new>
@@ -50,7 +51,13 @@ struct ComputeContext {
 #endif
     }
 };
-ComputeContext& computeContext() { static ComputeContext context; return context; }
+// GLES 的构造会创建设备；渲染结束的空闲回收只处理已经用过的进程级设备。
+std::atomic<bool> computeContextUsed{false};
+ComputeContext& computeContext() {
+    static ComputeContext context;
+    computeContextUsed.store(true, std::memory_order_release);
+    return context;
+}
 #endif
 
 template<class Operation>
@@ -311,5 +318,22 @@ bool gpuFilmOptics(ImageData& image, const FilmOpticsOptions& options,
     return compute([&](FilterDevice& device) {
         return computeFilmOptics(device, image, options, precomputedField, roiMap, unbounded);
     });
+}
+void releaseIdleStandaloneFilterBuffers() noexcept {
+#if defined(SONY2FUJI_ENABLE_METAL)
+    metalReleaseIdleStandaloneBuffers();
+#elif defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
+    if (computeContextUsed.load(std::memory_order_acquire)) {
+        try {
+            auto& context = computeContext();
+            std::lock_guard<std::mutex> lock(context.mutex);
+            if (context.device) {
+                auto scope = context.device->activate();
+                context.device->releaseIdleBuffers();
+            }
+        } catch (...) {
+        }
+    }
+#endif
 }
 }

@@ -32,6 +32,8 @@ bool gpuEawFilter(const float*, int, int, const EawGpuModel&, const float[3],
     ++failures;
     return false;
 }
+void releaseIdleStandaloneFilterBuffers() noexcept {}
+void releaseIdleStandaloneEawBuffers() noexcept {}
 }
 
 int main(int argc, char** argv) {

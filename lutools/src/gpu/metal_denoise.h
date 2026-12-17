@@ -13,6 +13,9 @@ bool metalWaveletFilter(const float* input, int width, int height,
 bool metalGuidedFilter(const float* guide, const float* input, int width, int height,
                        int radius, float epsilon, float* output);
 
+// 见 releaseIdleStandaloneFilterBuffers：进程级 Metal 滤波设备在锁内收回空闲缓冲。
+void metalReleaseIdleStandaloneBuffers() noexcept;
+
 bool tryRunMetalWaveletFilter(FilterDevice& device, const float* input, int width, int height,
                               const WaveletFilterSettings& settings, float* output);
 bool tryRunMetalGuidedFilter(FilterDevice& device, const float* guide, const float* input, int width, int height,

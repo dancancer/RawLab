@@ -1,5 +1,6 @@
 #include "compute_denoise.h"
 #include "core/render_params.h"
+#include "eaw_gpu.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -395,6 +396,24 @@ ScopedFilterContext::~ScopedFilterContext() {
 
 FilterExecutionContext* ScopedFilterContext::current() noexcept {
     return gCurrentFilterContext;
+}
+
+void releaseIdleFilterBuffers(FilterExecutionContext& context) noexcept {
+    // 在设备自己的激活范围内释放：GLES 删除 SSBO 需要当前 EGL 上下文。失败只影响空闲缓冲的回收。
+    try {
+        if (context.device) {
+            auto scope = context.device->activate();
+            context.device->releaseIdleBuffers();
+        }
+    } catch (...) {
+    }
+    try {
+        if (context.eawDevice) {
+            auto scope = context.eawDevice->activate();
+            context.eawDevice->releaseIdleBuffers();
+        }
+    } catch (...) {
+    }
 }
 
 } // namespace sony2fuji

@@ -77,6 +77,8 @@ public:
     virtual std::unique_ptr<FilterContext> activate() = 0;
     virtual size_t maxBufferFloats() const = 0;
     virtual void trimPool() {}
+    // 同 FilterDevice::releaseIdleBuffers。
+    virtual void releaseIdleBuffers() {}
     virtual bool deviceLost() const { return false; }
     virtual void clearErrors() {}
 
@@ -139,6 +141,9 @@ std::unique_ptr<EawDevice> createD3D11EawDevice(void* nativeDevice = nullptr, vo
 using EawPatchSigmaFn = void (*)(const float* patchesRgb64x64, int patchCount, float outSigma[3]);
 
 bool eawGpuAvailable();
+
+// 渲染结束时调用：进程级 C5 小波设备在锁内把空闲缓冲收回固定上限。
+void releaseIdleStandaloneEawBuffers() noexcept;
 
 // Executes C5 6-level EAW analysis (global band energy + 24x 64x64 patch MAD) on GPU.
 // On failure sets lastGpuFilterOutcome() and leaves `analysis` unmodified.

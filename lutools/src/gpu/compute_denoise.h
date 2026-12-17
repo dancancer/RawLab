@@ -46,6 +46,8 @@ public:
                           FilterBuffer& output, FilterBuffer* secondOutput = nullptr) = 0;
     virtual void read(FilterBuffer& buffer, size_t count, float* output) = 0;
     virtual void trimPool() {}
+    // 渲染结束时把缓冲池的空闲量收回固定上限；调用方需先 activate()。
+    virtual void releaseIdleBuffers() {}
     virtual bool deviceLost() const { return false; }
     virtual void clearErrors() {}
 };
@@ -70,6 +72,9 @@ public:
 private:
     FilterExecutionContext* previous_ = nullptr;
 };
+
+// 渲染结束时调用：上下文里的滤波与 C5 小波设备各自在激活状态下收回空闲缓冲。
+void releaseIdleFilterBuffers(FilterExecutionContext& context) noexcept;
 
 std::unique_ptr<FilterDevice> createMetalFilterDevice(void* nativeDevice = nullptr, void* nativeQueue = nullptr);
 std::unique_ptr<FilterDevice> createGlesFilterDevice(

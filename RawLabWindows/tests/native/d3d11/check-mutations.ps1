@@ -13,7 +13,7 @@ foreach ($mutation in @('no-reuse', 'no-trim')) {
     $status = $LASTEXITCODE
     $output | Write-Host
     $expected = if ($mutation -eq 'no-reuse') { 'C21: guided tiles reallocated warmed buffers' }
-        else { 'C21: D3D11 idle pool exceeds 64 MiB after context release' }
+        else { 'C21: D3D11 idle pool exceeds the recent call peak after context release' }
     if ($status -eq 0 -or ($output -join "`n") -notmatch [regex]::Escape($expected)) {
         throw "C21 mutation $mutation did not fail at the intended assertion."
     }

@@ -4,6 +4,7 @@
 
 #include "gpu/compute_denoise.h"
 #include "gpu/device_retry.h"
+#include "core/denoise_tiling.h"
 #include "gpu/filter_buffer_pool.h"
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <string>
 #include <vector>
 
 namespace {
@@ -350,9 +352,14 @@ void testFilterBufferPoolBudgetAndGlesContextTrim() {
             checkPass(created == 24 && pool.idleFloats() <= kBudgetFloats,
                   "FilterBufferPool acquire() hit trims idle pool entries to <= 64 MiB");
         }
+        // 调用边界上的修剪按最近调用峰值（216 MiB）保留，不再压回固定上限；渲染结束的 releaseIdle() 才收回。
+        const size_t idleBeforeTrim = pool.idleFloats();
         pool.trimIdleToBudget();
+        checkPass(pool.idleFloats() == idleBeforeTrim && pool.idleFloats() <= 24 * kNineMiBFloats,
+              "FilterBufferPool trimIdleToBudget() keeps idle within the recent 216 MiB call peak");
+        pool.releaseIdle();
         checkPass(pool.idleFloats() <= kBudgetFloats && pool.entryCount() <= 7,
-              "FilterBufferPool trimIdleToBudget() caps idle memory at <= 64 MiB after peak");
+              "FilterBufferPool releaseIdle() caps idle memory at <= 64 MiB after peak");
     }
 
     {
@@ -445,10 +452,15 @@ void testFilterBufferPoolBudgetAndGlesContextTrim() {
                   "GLES pool-hit acquire(512x512) trims excess idle SSBOs while context is bound");
         }
         device->trimPool();
+        checkPass(rawlabtest::glesVmLiveBufferBytes() <= 216ULL * 1024 * 1024 + 4096,
+              "GLES device->trimPool() keeps idle SSBO memory within the recent 216 MiB call peak (got " +
+              std::to_string(rawlabtest::glesVmLiveBufferBytes()) + " bytes)");
+        device->releaseIdleBuffers();
         checkPass(rawlabtest::glesVmLiveBufferBytes() <= 64ULL * 1024 * 1024 + 4096,
-              "GLES device->trimPool() caps idle SSBO memory at <= 64 MiB (got " +
+              "GLES device->releaseIdleBuffers() caps idle SSBO memory at <= 64 MiB (got " +
               std::to_string(rawlabtest::glesVmLiveBufferBytes()) + " bytes)");
     }
+    const size_t createdBeforeRepeat = rawlabtest::glesVmStats().genBufferCalls;
     {
         auto scope = device->activate();
         std::vector<sony2fuji::FilterBufferPtr> peak;
@@ -458,8 +470,30 @@ void testFilterBufferPoolBudgetAndGlesContextTrim() {
         }
         peak.clear();
     }
-    checkPass(rawlabtest::glesVmLiveBufferBytes() <= 64ULL * 1024 * 1024 + 4096,
-          "GLES FilterContext Binding destructor trims idle SSBOs to <= 64 MiB on exit");
+    {
+        // 下一次同样大小的调用直接复用 Binding 退出时保留的工作集，不再新建 SSBO。
+        auto scope = device->activate();
+        std::vector<sony2fuji::FilterBufferPtr> peak;
+        peak.reserve(24);
+        const size_t createdBefore = rawlabtest::glesVmStats().genBufferCalls;
+        for (int i = 0; i < 24; ++i) {
+            peak.push_back(device->allocate(kNineMiBFloats));
+        }
+        checkPass(rawlabtest::glesVmStats().genBufferCalls == createdBefore,
+              "GLES repeated 24x9 MiB call reuses the SSBOs retained by the previous call");
+        peak.clear();
+    }
+    checkPass(rawlabtest::glesVmStats().genBufferCalls > createdBeforeRepeat &&
+                  rawlabtest::glesVmLiveBufferBytes() <= 216ULL * 1024 * 1024 + 4096,
+          "GLES FilterContext Binding destructor keeps idle SSBOs within the recent call peak on exit");
+    {
+        sony2fuji::FilterExecutionContext renderContext;
+        renderContext.device = std::move(device);
+        sony2fuji::releaseIdleFilterBuffers(renderContext);
+        checkPass(rawlabtest::glesVmLiveBufferBytes() <= 64ULL * 1024 * 1024 + 4096,
+              "releaseIdleFilterBuffers() trims idle SSBOs to <= 64 MiB at render end");
+        device = std::move(renderContext.device);
+    }
     checkPass(rawlabtest::glesVmStats().deleteBuffersWithoutContextCalls == 0,
           "GLES pool glDeleteBuffers only runs while EGL context is active");
     {
@@ -489,6 +523,178 @@ void testFilterBufferPoolBudgetAndGlesContextTrim() {
 #endif
 }
 
+// allocate() 与 D3D11/GLES/Metal 后端一样经 FilterBufferPool 复用缓冲；计算是空操作，只统计新建次数。
+class PooledCountingDevice final : public sony2fuji::FilterDevice {
+public:
+    size_t created = 0;
+    size_t createdFloats = 0;
+
+    std::unique_ptr<sony2fuji::FilterContext> activate() override { return std::make_unique<MockContext>(); }
+    sony2fuji::FilterBufferPtr allocate(size_t count, const float* input = nullptr) override {
+        return pool_.acquire(count, input,
+            [this](size_t n, const float*) -> sony2fuji::FilterBufferPtr {
+                ++created;
+                createdFloats += n;
+                return std::make_unique<sony2fuji::FilterBuffer>();
+            },
+            [](sony2fuji::FilterBuffer&, size_t, const float*) {});
+    }
+    void write(sony2fuji::FilterBuffer&, size_t, const float*) override {}
+    void dispatch(sony2fuji::FilterParams, sony2fuji::FilterBuffer&, sony2fuji::FilterBuffer*,
+                  sony2fuji::FilterBuffer&, sony2fuji::FilterBuffer*) override {}
+    void read(sony2fuji::FilterBuffer&, size_t, float*) override {}
+    void trimPool() override { pool_.trimIdleToBudget(); }
+    void releaseIdleBuffers() override { pool_.releaseIdle(); }
+    size_t idleFloats() const { return pool_.idleFloats(); }
+    std::string createdText() const {
+        return std::to_string(created) + " buffers, " +
+            std::to_string(createdFloats * sizeof(float) / (1024 * 1024)) + " MiB";
+    }
+
+private:
+    sony2fuji::FilterBufferPool pool_;
+};
+
+// G9M2 原尺寸：#929 的 100 MP 样张。
+constexpr int kG9Width = 11552, kG9Height = 8672;
+constexpr size_t kFixedIdleFloats = 16 * 1024 * 1024; // 64 MiB
+
+// 每次调用像 runWithDevice 一样 activate → 滤波 → trimPool。
+template <class Call>
+void pooledCall(PooledCountingDevice& device, Call&& call) {
+    auto scope = device.activate();
+    call();
+    device.trimPool();
+}
+
+void testChromaGuidedTileSequenceReusesPooledBuffers() {
+    // 回放 chroma_denoise.cpp 模式 1 的引导滤波调用序列：按行分带（首带较矮），带内按列分块。
+    namespace tiling = sony2fuji::denoise_tiling;
+    constexpr int rows = tiling::kChromaRowsPerBand, bandHalo = tiling::kChromaBandHalo;
+    constexpr int tile = tiling::kChromaGuidedTile, tileHalo = tiling::kChromaGuidedHalo;
+    const size_t maxPixels = size_t(tile + 2 * tileHalo) * (rows + 2 * bandHalo);
+    std::vector<float> guide(maxPixels * 3, 0.5f), source(maxPixels * 2, 0.f), output(maxPixels * 2, 0.f);
+    PooledCountingDevice device;
+    size_t calls = 0;
+    bool allOk = true;
+    for (int y = 0; y < kG9Height; y += rows) {
+        const int end = std::min(kG9Height, y + rows);
+        const int bandRows = std::min(kG9Height, end + bandHalo) - std::max(0, y - bandHalo);
+        for (int x = 0; x < kG9Width; x += tile) {
+            const int left = std::max(0, x - tileHalo);
+            const int cols = std::min(kG9Width, x + tile + tileHalo) - left;
+            pooledCall(device, [&] {
+                allOk = sony2fuji::computeGuidedFilter(device, guide.data(), source.data(), cols, bandRows, 8, 0.05f,
+                                                       output.data()) && allOk;
+            });
+            ++calls;
+        }
+    }
+    checkPass(allOk && calls == 1088, "G9M2 chroma guided replay runs 1088 tile calls (got " +
+              std::to_string(calls) + ")");
+    // 只按固定上限、从最新项开始淘汰时这里新建 1922 个缓冲、累计约 25.8 GiB（#929 的约 4 GiB 显存锯齿）。
+    checkPass(device.created <= 16,
+              "FilterBufferPool reuses guided filter buffers across chroma bands (created " + device.createdText() + ")");
+}
+
+struct SwtPlane {
+    int width;
+    int height;
+    int depth;
+    size_t count() const { return size_t(width) * size_t(height); }
+};
+
+// wavelet_denoise.cpp Legacy 粗尺度（默认 coarse>0）：中心块 1024，亮度 4 层 halo 96，两个色度通道 6 层 halo 256。
+// 只有 Legacy 走这条 SWT 路径；C5 及以后的版本走 EAW。
+std::vector<SwtPlane> legacyCoarseSwtPlanes(int width, int height) {
+    namespace tiling = sony2fuji::denoise_tiling;
+    std::vector<SwtPlane> planes;
+    const int center = tiling::kSwtCoarseTile;
+    for (int y = 0; y < height; y += center) {
+        for (int x = 0; x < width; x += center) {
+            const int w = std::min(center, width - x), h = std::min(center, height - y);
+            for (int c = 0; c < 3; ++c) {
+                const bool coarse = c != 0;
+                const int halo = coarse ? tiling::kSwtCoarseHalo : tiling::kSwtHalo;
+                const int depth = coarse ? tiling::kSwtCoarseLevels : tiling::kSwtLevels;
+                planes.push_back({tiling::waveletTileExtent(w, halo, 1 << depth),
+                                  tiling::waveletTileExtent(h, halo, 1 << depth), depth});
+            }
+        }
+    }
+    return planes;
+}
+
+void testLegacyWaveletComputeSequenceReusesPooledBuffers() {
+    // D3D11/GLES：真实 computeWaveletFilter 一次同时借 5 + (1 + 3 * 层数) 个等大缓冲
+    // （6 层时 24 个约 9 MiB，远超 64 MiB 固定上限），亮度 4 层与色度 6 层交替。
+    const auto planes = legacyCoarseSwtPlanes(kG9Width, kG9Height);
+    size_t maxCount = 0;
+    for (const auto& plane : planes) maxCount = std::max(maxCount, plane.count());
+    std::vector<float> input(maxCount, 0.25f), output(maxCount, 0.f);
+    PooledCountingDevice device;
+    bool allOk = true;
+    for (const auto& plane : planes) {
+        sony2fuji::WaveletFilterSettings settings;
+        settings.depth = plane.depth;
+        settings.processingVersion = sony2fuji::ProcessingVersion::Legacy;
+        std::fill(std::begin(settings.sigma), std::end(settings.sigma), 1.f);
+        std::fill(std::begin(settings.thresholdScale), std::end(settings.thresholdScale), 1.f);
+        pooledCall(device, [&] {
+            allOk = sony2fuji::computeWaveletFilter(device, input.data(), plane.width, plane.height, settings,
+                                                    output.data()) && allOk;
+        });
+    }
+    checkPass(allOk && planes.size() == 324, "G9M2 Legacy coarse wavelet replay runs 324 plane calls (got " +
+              std::to_string(planes.size()) + ")");
+    // 只按固定上限淘汰时新建 5673 个缓冲（先淘汰最小时 4874 个）、累计约 44 GiB。
+    checkPass(device.created <= 48,
+              "FilterBufferPool keeps the D3D11/GLES Legacy wavelet working set across tiles (created " +
+              device.createdText() + ")");
+    const size_t retained = device.idleFloats();
+    {
+        auto scope = device.activate();
+        device.releaseIdleBuffers();
+    }
+    checkPass(retained > kFixedIdleFloats && device.idleFloats() <= kFixedIdleFloats,
+              "releaseIdleBuffers() returns the retained wavelet working set (" +
+              std::to_string(retained * sizeof(float) / (1024 * 1024)) + " MiB) to the 64 MiB idle budget");
+}
+
+void testLegacyWaveletMetalSequenceReusesPooledBuffers() {
+    // Metal：metal_denoise.mm runWavelet 一次借 source/low/high/energy 四个平面和一个 (1 + 3 * 层数) 倍的
+    // 子带缓冲（6 层时约 171 MiB）。该文件是 Objective-C++，这里按同样的借用顺序回放。
+    PooledCountingDevice device;
+    for (const auto& plane : legacyCoarseSwtPlanes(kG9Width, kG9Height)) {
+        pooledCall(device, [&] {
+            const size_t count = plane.count();
+            auto source = device.allocate(count), low = device.allocate(count), high = device.allocate(count);
+            auto energy = device.allocate(count), bands = device.allocate(count * size_t(1 + 3 * plane.depth));
+        });
+    }
+    // 只按固定上限、从最新项开始淘汰时新建 332 个；先淘汰最小时 1599 个。
+    checkPass(device.created <= 12,
+              "FilterBufferPool keeps the Metal Legacy wavelet working set across tiles (created " +
+              device.createdText() + ")");
+}
+
+void testFilterBufferPoolRetentionDecays() {
+    // 一次 216 MiB 的调用之后，最近 kRecentCalls 次调用都很小时空闲量回到固定上限，不必等渲染结束。
+    PooledCountingDevice device;
+    constexpr size_t kNineMiBFloats = 9 * 1024 * 1024 / sizeof(float);
+    pooledCall(device, [&] {
+        std::vector<sony2fuji::FilterBufferPtr> held;
+        for (int i = 0; i < 24; ++i) held.push_back(device.allocate(kNineMiBFloats));
+    });
+    const size_t afterPeak = device.idleFloats();
+    for (size_t i = 0; i < sony2fuji::FilterBufferPool::kRecentCalls; ++i) {
+        pooledCall(device, [&] { auto small = device.allocate(1024); });
+    }
+    checkPass(afterPeak == 24 * kNineMiBFloats && device.idleFloats() <= kFixedIdleFloats,
+              "FilterBufferPool keeps a 216 MiB working set for the next call, then decays to <= 64 MiB idle after " +
+              std::to_string(sony2fuji::FilterBufferPool::kRecentCalls) + " small calls");
+}
+
 } // namespace
 
 int main() {
@@ -511,6 +717,10 @@ int main() {
     testDetailFilterCopiesAndAtomicity();
     testGlesDenoiseBufferPooling();
     testFilterBufferPoolBudgetAndGlesContextTrim();
+    testChromaGuidedTileSequenceReusesPooledBuffers();
+    testLegacyWaveletComputeSequenceReusesPooledBuffers();
+    testLegacyWaveletMetalSequenceReusesPooledBuffers();
+    testFilterBufferPoolRetentionDecays();
     if (rawlab::test::failureCount() != 0) {
         std::cerr << rawlab::test::failureCount() << " checkPass(s) failed\n";
         return 1;
