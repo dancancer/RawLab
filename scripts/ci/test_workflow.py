@@ -1390,6 +1390,16 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(len([r for r in macos_matrix("full") if r["arch"] == "x86_64"]), 1,
                          "the cold full gate must build x86_64 once")
 
+    def test_native_and_full_gates_run_ctest_exactly_once_per_architecture(self):
+        # Execute the workflow's build step for every row, so a CTest row and its app row cannot both run CTest.
+        for checks in ("native", "full"):
+            for arch in ("arm64", "x86_64"):
+                with self.subTest(checks=checks, arch=arch):
+                    runs = [call for row in macos_matrix(checks) if row["arch"] == arch
+                            for call in self._run_mac_build(row["suite"], "true", arch, checks=checks)
+                            if call.startswith("ctest ")]
+                    self.assertEqual(len(runs), 1, runs)
+
     def _models_ctx(self, row, event_name="pull_request"):
         outputs = {"checks": "models", "models": "true", "build": "false", "native": "false", "cold": "false"}
         github = {"repository": "dancancer/RawLab", "event_name": event_name,
@@ -1617,7 +1627,12 @@ class WorkflowContractTests(unittest.TestCase):
             _strip_expr(mac_build["env"]["RAWLAB_CI_CHECKS"]),
             "needs.changes.outputs.checks",
         )
-        full_arm_calls = self._run_mac_build("all", "true", "arm64", checks="full")
+        # The full gate runs arm64 CTest in its own "ctest" row; the app row runs no CTest or inventory.
+        full_app_calls = self._run_mac_build("all", "true", "arm64", checks="full")
+        self.assertEqual([c for c in full_app_calls if c.startswith("ctest ") or "check_ctest_inventory.py" in c], [])
+        full_arm_calls = self._run_mac_build("ctest", "true", "arm64", checks="full")
+        self.assertIn("env RAWLAB_CORE_ONLY=1 bash RawLabMac/build.sh", full_arm_calls)
+        self.assertEqual(len([c for c in full_arm_calls if c.startswith("ctest ")]), 1)
         full_inv = next(c for c in full_arm_calls if "check_ctest_inventory.py" in c)
         self.assertIn("--ai-enabled", full_inv)
         self.assertIn("--ai-package-enabled", full_inv)

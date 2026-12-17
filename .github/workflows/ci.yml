@@ -299,7 +299,8 @@ jobs:
           if in_suite core; then
             python scripts/ci/test_native_cache_xcode.py
           fi
-          # The core CTest row of an automatic models run needs the core and its tests, not the app.
+          # The core CTest row (models runs with a core change, and every full gate) needs the core
+          # and its tests, not the app.
           if [[ "$RAWLAB_MAC_SUITE" == ctest ]]; then
             ci_timed core-build env RAWLAB_CORE_ONLY=1 bash RawLabMac/build.sh
           else
@@ -315,7 +316,8 @@ jobs:
             ci_timed look-library bash RawLabMac/tests/look-library.sh
             ci_timed look-import-model bash RawLabMac/tests/look-import-model.sh
           fi
-          if in_suite core || [[ "$RAWLAB_MAC_SUITE" == ctest ]]; then
+          # The full gate runs arm64 CTest in its own "ctest" row; its "all" row skips CTest.
+          if { in_suite core && ! [[ "${RAWLAB_CI_CHECKS:-}" == full && "$RAWLAB_MAC_SUITE" == all ]]; } || [[ "$RAWLAB_MAC_SUITE" == ctest ]]; then
             inv_ai_args=()
             if [[ "${RAWLAB_CI_CHECKS:-}" == full && "$RAWLAB_ARCH" == arm64 ]]; then
               inv_ai_args=(--ai-enabled --ai-package-enabled --notice-log "$PWD/build/ci/macos-ai-hardware-gate.log" --write-step-summary)

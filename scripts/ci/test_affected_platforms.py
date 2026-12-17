@@ -250,6 +250,10 @@ class SelectionTests(unittest.TestCase):
             rows = selection.macos_matrix(checks)
             self.assertEqual(rows[0], {"runner": "macos-26", "arch": "arm64", "jobs": "2", "suite": "all"})
             for row in rows[1:]:
+                if row["suite"] == "ctest":
+                    # The full gate's CTest row is the arm64 app row's twin: same runner, jobs and cache.
+                    self.assertEqual(row, {**rows[0], "suite": "ctest"})
+                    continue
                 self.assertEqual(row["runner"], "macos-26-intel")
                 self.assertEqual(row["arch"], "x86_64")
                 self.assertEqual(row["jobs"], "4")
@@ -259,9 +263,10 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual([(r["arch"], r["suite"]) for r in selection.macos_matrix("build")], [("arm64", "all"), ("x86_64", "build")])
         self.assertEqual([(r["arch"], r["suite"]) for r in selection.macos_matrix("native")],
             [("arm64", "all"), ("x86_64", "core"), ("x86_64", "agent"), ("x86_64", "render")])
-        # The cold full gate builds x86_64 once; one job runs every Intel suite.
+        # The cold full gate builds x86_64 once; one job runs every Intel suite. arm64 CTest runs in its
+        # own core-only row in parallel with the app row.
         self.assertEqual([(r["arch"], r["suite"]) for r in selection.macos_matrix("full")],
-            [("arm64", "all"), ("x86_64", "intel")])
+            [("arm64", "all"), ("arm64", "ctest"), ("x86_64", "intel")])
 
 
 class WindowsSchedulingTests(unittest.TestCase):
@@ -732,8 +737,11 @@ class CoreCtestSelectionTests(unittest.TestCase):
 
     def test_the_row_only_exists_in_the_models_matrix(self):
         self.assertEqual(selection.macos_matrix("models", core_ctest=True), [self.ARM, self.CTEST])
-        for checks in ("contracts", "models", "build", "native", "full"):
+        for checks in ("contracts", "models", "build", "native"):
             self.assertNotIn("ctest", [row["suite"] for row in selection.macos_matrix(checks)])
+        # The full gate always carries exactly the same row (not tied to a core change) next to its app row.
+        self.assertEqual(selection.macos_matrix("full")[:2], [self.ARM, self.CTEST])
+        self.assertEqual([row for row in selection.macos_matrix("full") if row["suite"] == "ctest"], [self.CTEST])
         for checks in ("build", "native", "full"):
             with self.assertRaises(ValueError):
                 selection.macos_matrix(checks, core_ctest=True)
@@ -758,6 +766,28 @@ class CoreCtestSelectionTests(unittest.TestCase):
         unplanned = selection.verify(self.needs(core_ctest="false"))
         self.assertTrue(any("without a core change" in error for error in unplanned), unplanned)
         self.assertTrue(selection.verify(self.needs(core_ctest="maybe")))
+
+    def test_ci_result_requires_the_row_in_every_full_gate_and_nowhere_else(self):
+        def ctest_errors(rows, checks="full", macos="true", core_ctest="false"):
+            needs = self.needs(core_ctest=core_ctest, rows=rows, checks=checks)
+            needs["changes"]["outputs"]["macos"] = macos
+            return [error for error in selection.verify(needs) if "CTest" in error]
+
+        full = selection.macos_matrix("full")
+        ctest = [row for row in full if row["suite"] == "ctest"]
+        without = [row for row in full if row["suite"] != "ctest"]
+        self.assertEqual(ctest_errors(full), [])
+        for label, rows in (("missing", without), ("twice", full + ctest),
+                            ("other runner settings", [full[0], {**ctest[0], "jobs": "3"}, full[2]])):
+            with self.subTest(label):
+                self.assertEqual(ctest_errors(rows), ["The full gate's macOS matrix must carry exactly its arm64 CTest row"])
+        # A full gate that does not run macOS has no row to require.
+        self.assertEqual(ctest_errors(without, macos="false"), [])
+        for checks in ("contracts", "build", "native"):
+            with self.subTest(checks=checks):
+                self.assertEqual(ctest_errors(selection.macos_matrix(checks) + ctest, checks=checks),
+                                 ["A core CTest row was scheduled without a core change"])
+        self.assertIn("Core CTest belongs to automatic models runs", ctest_errors(full, core_ctest="true"))
 
 
 class VerifyTests(unittest.TestCase):
@@ -831,9 +861,14 @@ class VerifyTests(unittest.TestCase):
 
     def test_automatic_full_release_gate_reuses_exact_cache_and_rejects_cold_flag(self):
         needs = self.needs(EVERY, dict.fromkeys(selection.PLATFORMS, "success"))
-        needs["changes"]["outputs"].update(mode="automatic", scope="affected", checks="full", build="true", native="true", cold="false")
+        needs["changes"]["outputs"].update(mode="automatic", scope="affected", checks="full", build="true", native="true", cold="false",
+                                           macos_matrix=json.dumps(selection.macos_matrix("full")))
         needs["windows-batch-selection"]["result"] = "skipped"
         self.assertEqual(selection.verify(needs), [])
+        no_ctest_row = json.loads(json.dumps(needs))
+        no_ctest_row["changes"]["outputs"]["macos_matrix"] = json.dumps(
+            [row for row in selection.macos_matrix("full") if row["suite"] != "ctest"])
+        self.assertIn("The full gate's macOS matrix must carry exactly its arm64 CTest row", selection.verify(no_ctest_row))
         for field, value in (("contracts", "false"), ("cold", "true"), ("windows", "false")):
             changed = json.loads(json.dumps(needs))
             changed["changes"]["outputs"][field] = value
@@ -843,9 +878,14 @@ class VerifyTests(unittest.TestCase):
 
     def test_manual_all_full_requires_contracts_cold_and_every_platform(self):
         needs = self.needs(EVERY, dict.fromkeys(selection.PLATFORMS, "success"))
-        needs["changes"]["outputs"].update(mode="manual", scope="all", checks="full", build="true", native="true", cold="true")
+        needs["changes"]["outputs"].update(mode="manual", scope="all", checks="full", build="true", native="true", cold="true",
+                                           macos_matrix=json.dumps(selection.macos_matrix("full")))
         needs["windows-batch-selection"]["result"] = "skipped"
         self.assertEqual(selection.verify(needs), [])
+        no_ctest_row = json.loads(json.dumps(needs))
+        no_ctest_row["changes"]["outputs"]["macos_matrix"] = json.dumps(
+            [row for row in selection.macos_matrix("full") if row["suite"] != "ctest"])
+        self.assertIn("The full gate's macOS matrix must carry exactly its arm64 CTest row", selection.verify(no_ctest_row))
         for field, value in (("contracts", "false"), ("cold", "false"), ("windows", "false")):
             changed = json.loads(json.dumps(needs))
             changed["changes"]["outputs"][field] = value

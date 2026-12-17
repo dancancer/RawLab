@@ -235,8 +235,10 @@ def macos_matrix(checks, core_ctest=False):
     # full builds x86_64 once (running core, agent and render in turn) so cold manual runs
     # and cache-miss release runs do not repeat dependency/app builds across three Intel shards.
     # native restores the dependency cache, so its parallel shards stay cheaper in wall time.
+    # The full gate's arm64 CTest (~22 min, the release critical path) runs in its own core-only
+    # row in parallel with the app row, which then skips CTest.
     if checks == "full":
-        return [arm, {**intel, "suite": "intel"}]
+        return [arm, {**arm, "suite": "ctest"}, {**intel, "suite": "intel"}]
     return [arm, *[{**intel, "suite": suite} for suite in ("core", "agent", "render")]]
 
 
@@ -432,13 +434,21 @@ def verify(needs):
 
 
 def _verify_core_ctest(needs, outputs, mode, checks):
-    """A core change is only verified by a successful arm64 core CTest row in the macOS job."""
+    """A core change is only verified by a successful arm64 core CTest row in the macOS job.
+
+    The full gate carries that row whatever changed; no other check group may schedule it.
+    """
     flag = outputs.get("core_ctest", "false")
     try:
         rows = json.loads(outputs.get("macos_matrix") or "[]")
     except ValueError:
         return ["Unreadable macOS matrix"]
     ctest_rows = [row for row in rows if row.get("suite") == "ctest"]
+    if flag == "false" and checks == "full":
+        # The full gate always runs arm64 CTest in its own row; the macOS job result covers it.
+        if outputs.get("macos") == "true" and ctest_rows != macos_matrix("full")[1:2]:
+            return ["The full gate's macOS matrix must carry exactly its arm64 CTest row"]
+        return []
     if flag == "false":
         return ["A core CTest row was scheduled without a core change"] if ctest_rows else []
     if flag != "true":
