@@ -691,6 +691,7 @@ bool runEawFilterDevice(
 } // namespace
 
 void releaseIdleStandaloneEawBuffers() noexcept {
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
     try {
         auto& context = standaloneEawContext();
         std::lock_guard<std::mutex> lock(context.mutex);
@@ -700,6 +701,7 @@ void releaseIdleStandaloneEawBuffers() noexcept {
         }
     } catch (...) {
     }
+#endif
 }
 
 bool eawGpuAvailable() {
