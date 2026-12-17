@@ -62,6 +62,7 @@ jobs:
       macos_matrix: ${{ steps.select.outputs.macos_matrix }}
       core_ctest: ${{ steps.select.outputs.core_ctest }}
       d3d11_build: ${{ steps.select.outputs.d3d11_build }}
+      d3d11_shader: ${{ steps.select.outputs.d3d11_shader }}
       reference: ${{ steps.select.outputs.reference }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -863,6 +864,14 @@ jobs:
             Invoke-Checked python @('scripts/ci/native_cache.py', 'inventory', '--platform', 'windows', '--arch', 'x86_64')
           }
           finally { Stop-Transcript }
+      # Shader changes otherwise reach hosted Windows CTest only in release/hotfix full gates (#900).
+      # The build step above already compiled d3d11_shader_tests; run that one test and nothing else.
+      - name: Run the D3D11 shader compile guard for shader changes
+        if: needs.changes.outputs.d3d11_shader == 'true'
+        shell: pwsh
+        run: |
+          ctest --test-dir build/windows-native -C Release -R '^d3d11_shader$' --output-on-failure --no-tests=error --output-junit "$PWD/build/ci/d3d11-shader-ctest.xml"
+          if ($LASTEXITCODE -ne 0) { throw "d3d11_shader failed: $LASTEXITCODE" }
       - name: Run only the batch-selection v08 suite
         shell: pwsh
         run: |
@@ -919,6 +928,7 @@ jobs:
           path: |
             build/ci/*.log
             build/ci/*.json
+            build/ci/*.xml
           retention-days: 7
 
   android:

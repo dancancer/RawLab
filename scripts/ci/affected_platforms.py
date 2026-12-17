@@ -78,6 +78,10 @@ D3D11_BUILD_INPUT_PREFIXES = (
     "lutools/third_party/nlohmann/",
 )
 D3D11_BUILD_INPUT_FILES = {"lutools/tests/d3d11_shader_tests.cpp"}
+# Shader sources whose D3D11 compile time and size the `d3d11_shader` CTest guards (#900). The
+# directories mirror the `*shader*` CODEOWNERS globs: direct children whose name contains "shader".
+D3D11_SHADER_DIRECTORIES = ("lutools/src/gpu", "lutools/src/analog/gpu")
+D3D11_SHADER_FILES = {"lutools/tests/d3d11_shader_tests.cpp"}
 # Job names in ci.yml. A description-edit run names its selection job EDIT_JOB, so a later
 # edit run can tell automatic runs (which select checks) from earlier edit runs.
 SELECT_JOB = "Select affected platforms"
@@ -152,6 +156,25 @@ def wants_d3d11_build(config, platforms, draft, paths):
     if config["mode"] != "automatic" or config["checks"] != "models" or draft or "windows" not in platforms:
         return False
     return paths is None or any(is_d3d11_build_input(path) for path in paths)
+
+
+def is_d3d11_shader_input(path):
+    """Whether a changed path is a shader source (or the test itself) that `d3d11_shader` compiles."""
+    directory, _, name = path.rpartition("/")
+    return path in D3D11_SHADER_FILES or (directory in D3D11_SHADER_DIRECTORIES and "shader" in name)
+
+
+def wants_d3d11_shader(config, platforms, draft, paths):
+    """Automatic models runs add the `d3d11_shader` CTest on Windows when a shader source changed.
+
+    Hosted Windows otherwise runs it only in release/hotfix full gates, which is how the 0.17.0
+    photo shader's 1339 s FXC compile slipped through. The batch-selection job already builds
+    `d3d11_shader_tests`, so this runs that one test and nothing else. `paths` is None when the
+    diff was unavailable; that runs it rather than guessing.
+    """
+    if config["mode"] != "automatic" or config["checks"] != "models" or draft or "windows" not in platforms:
+        return False
+    return paths is None or any(is_d3d11_shader_input(path) for path in paths)
 
 
 def wants_core_ctest(config, platforms, draft, paths):
@@ -399,6 +422,7 @@ def verify(needs):
             errors.append(f"{platform} finished as {result}, expected {expected}")
     errors += _verify_core_ctest(needs, outputs, mode, checks)
     errors += _verify_d3d11_build(needs, outputs, mode)
+    errors += _verify_d3d11_shader(needs, outputs, mode, checks)
     batch_selection = mode == "automatic" and checks == "models" and outputs.get("windows") == "true"
     expected = "success" if batch_selection else "skipped"
     result = needs.get("windows-batch-selection", {}).get("result")
@@ -442,6 +466,20 @@ def _verify_d3d11_build(needs, outputs, mode):
     return errors
 
 
+def _verify_d3d11_shader(needs, outputs, mode, checks):
+    """A shader change is only verified by a successful batch-selection job, which runs `d3d11_shader`."""
+    flag = outputs.get("d3d11_shader", "false")
+    if flag == "false":
+        return []
+    if flag != "true":
+        return [f"Invalid d3d11_shader flag: {flag}"]
+    errors = [] if mode == "automatic" and checks == "models" else ["The D3D11 shader CTest belongs to automatic models runs"]
+    result = needs.get("windows-batch-selection", {}).get("result")
+    if outputs.get("windows") != "true" or result != "success":
+        errors.append(f"Shader sources changed but the Windows d3d11_shader job finished as {result}, expected success")
+    return errors
+
+
 def _verify_edit(needs, outputs):
     reference = outputs.get("reference") or "missing"
     errors = [] if reference == "success" else [f"The automatic CI result for this head is {reference}, not success"]
@@ -460,12 +498,12 @@ def windows_runner(event_name, cold, checks="full"):
 
 
 def write_selection(platforms, cold, draft, reason, event_name, config, extra=(), core_ctest=False,
-                    d3d11_build=False):
+                    d3d11_build=False, d3d11_shader=False):
     checks = config["checks"]
     flags = {**{platform: platform in platforms for platform in PLATFORMS}, "cold": cold, "draft": draft,
              "contracts": config["contracts"], "models": checks in ("models", "full"),
              "build": checks in ("build", "native", "full"), "native": checks in ("native", "full"),
-             "core_ctest": core_ctest, "d3d11_build": d3d11_build}
+             "core_ctest": core_ctest, "d3d11_build": d3d11_build, "d3d11_shader": d3d11_shader}
     lines = [f"{name}={'true' if value else 'false'}" for name, value in flags.items()]
     lines.append("windows_runner=" + json.dumps(windows_runner(event_name, cold, checks)))
     lines += ["mode=" + config["mode"], "scope=" + config["platform"], "checks=" + checks,
@@ -519,12 +557,15 @@ def main():
     config = configuration(event_name, event)
     core_ctest = wants_core_ctest(config, platforms, draft, diffs[-1] if diffs else None)
     d3d11_build = wants_d3d11_build(config, platforms, draft, diffs[-1] if diffs else None)
+    d3d11_shader = wants_d3d11_shader(config, platforms, draft, diffs[-1] if diffs else None)
     if core_ctest:
         reason += "; core inputs changed: macOS arm64 core CTest row added"
     if d3d11_build:
         reason += "; D3D11 test project inputs changed: Windows configure/build added"
+    if d3d11_shader:
+        reason += "; shader sources changed: Windows d3d11_shader CTest added"
     write_selection(platforms, cold, draft, reason, event_name, config, core_ctest=core_ctest,
-                    d3d11_build=d3d11_build)
+                    d3d11_build=d3d11_build, d3d11_shader=d3d11_shader)
     return 0
 
 
