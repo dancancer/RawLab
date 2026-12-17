@@ -62,7 +62,7 @@ public partial class MainWindow
         SetViewportSourceSize: (w, h) => viewport.SetSourceSize(w, h),
         GetCanvasPreviewLongEdge: () => ResultCanvas.PreviewLongEdge,
         GetIsReferenceCurrent: () => ReferenceCurrent,
-        IsInspectionNeedsReference: () => canvasController.Inspection.NeedsReference,
+        IsInspectionNeedsReference: () => canvasController.Inspection.NeedsReference || ScopesNeedsReference,
         RefreshViewingFrames: RefreshViewingFrames,
         RefreshRenderLabels: RefreshRenderLabels,
         RefreshControls: RefreshControls,
@@ -148,6 +148,7 @@ public partial class MainWindow
             CancelViewingInput();
             previewController.ResetForNewSource(placeholder);
             canvasController.ResetForNewSource();
+            ClearScopesCache();
             AnalogBridge.TrimMemory();
             InvalidateMaskOverlayCache();
             ClearMasterRecipePreviews();

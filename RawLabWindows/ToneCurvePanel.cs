@@ -31,6 +31,8 @@ public sealed class ToneCurvePanel : StackPanel
     internal Button RemoveButton => remove;
     internal ToneCurveChannel ActiveChannel => channel;
     internal bool TargetEnabled { get; private set; }
+    internal IReadOnlyList<ToneCurveScopeLocus> ScopeLociForTests => canvas.ScopeLociForTests;
+    internal void SetScopeLoci(IReadOnlyList<ToneCurveScopeLocus>? loci) => canvas.SetScopeLoci(loci);
     private readonly StackPanel plot = new(), rows = new(), custom = new(), parametricPanel = new();
     private readonly WrapPanel channelTabs = new() { Margin = new(0, 0, 0, 6) };
     private readonly WrapPanel subModeTabs = new() { Margin = new(0, 0, 0, 6) };

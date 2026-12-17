@@ -414,6 +414,8 @@
                 <Button x:Name="ResetAllButton" Click="ResetMenuClicked" DockPanel.Dock="Right" Padding="6,3" Style="{StaticResource ToolButton}" ToolTip="{DynamicResource '重置调整'}" AutomationProperties.Name="{DynamicResource '重置调整'}"><local:EditorIcon Kind="Reset" Width="18" Height="18"/></Button>
                 <TextBlock Text="{DynamicResource '调整栏'}" FontWeight="SemiBold" VerticalAlignment="Center"/>
               </DockPanel>
+              <ScrollViewer x:Name="DiagnosticsScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="380">
+                <StackPanel>
               <Border x:Name="HistogramSurface" BorderBrush="{DynamicResource Outline}" BorderThickness="0,1,0,1" Padding="0,3" Visibility="Collapsed">
                 <DockPanel>
                   <Button x:Name="HistogramInlineButton" DockPanel.Dock="Top" Click="HistogramClicked" Style="{StaticResource ToolButton}" HorizontalContentAlignment="Left" AutomationProperties.AutomationId="workspace.histogram.inline">
@@ -444,6 +446,9 @@
                   </Grid>
                 </DockPanel>
               </Border>
+              <Border x:Name="ScopesSurface" BorderBrush="{DynamicResource Outline}" BorderThickness="0,0,0,1" Padding="0,3" Visibility="Collapsed">
+                <local:ScopesPanel x:Name="ScopesPanelHost"/>
+              </Border>
               <Border x:Name="InspectionSurface" BorderBrush="{DynamicResource Outline}" BorderThickness="0,0,0,1" Padding="0,3" Visibility="Collapsed">
                 <DockPanel>
                   <Button x:Name="InspectionInlineButton" DockPanel.Dock="Top" Click="InspectionMonitorClicked" Style="{StaticResource ToolButton}" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="workspace.inspection.inline">
@@ -458,6 +463,8 @@
                   <Grid x:Name="InspectionInlineHost" Margin="0,4,0,2"/>
                 </DockPanel>
               </Border>
+                </StackPanel>
+              </ScrollViewer>
               <DockPanel x:Name="GroupsHeaderBar" Margin="0,4">
                 <Button x:Name="InspectorExpansionModeButton" DockPanel.Dock="Right" Click="InspectorExpansionModeClicked" Style="{StaticResource ToolButton}" Padding="6,3" Margin="4,0,0,0" VerticalAlignment="Top" ToolTip="{DynamicResource '面板展开模式'}" AutomationProperties.Name="{DynamicResource '面板展开模式'}" AutomationProperties.AutomationId="inspector.expansionMode">
                   <local:EditorIcon Kind="Inspector" Width="16" Height="16"/>

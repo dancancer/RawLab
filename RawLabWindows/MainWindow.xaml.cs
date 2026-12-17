@@ -157,6 +157,7 @@ public partial class MainWindow : Window
             RefreshRenderLabels();
             RefreshSaveNotice();
             RefreshInspection();
+            ScopesPanelHost?.RefreshLocalization();
             if (localizedStatus != null)
             {
                 var statusText = localizedStatus();
@@ -173,6 +174,7 @@ public partial class MainWindow : Window
             Loc.Changed -= RefreshLanguage;
             InvalidateMaskOverlayCache();
             DisposeMasterRecipePreviews();
+            ClearScopesCache();
         };
 
         foreach (var navigation in new UIElement[] { Groups, Tools, OpenPhoto, AdjustToggleButton, MainMenu })
@@ -346,6 +348,7 @@ public partial class MainWindow : Window
         };
         InitializeHslTarget();
         InitializeInspection();
+        InitializeScopes();
         InitializeWbProbe();
         InitializePointColorProbe();
         InitializeLocalTools();

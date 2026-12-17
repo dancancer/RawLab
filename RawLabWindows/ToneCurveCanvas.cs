@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -35,7 +36,9 @@ public sealed class ToneCurveCanvas : FrameworkElement
     private object? source;
     private int selected;
     private ToneCurveChannel channel = ToneCurveChannel.Rgb;
+    private IReadOnlyList<ToneCurveScopeLocus> scopeLoci = [];
     private bool IsParametricView => showSplitMarkers && channel == ToneCurveChannel.Rgb;
+    internal IReadOnlyList<ToneCurveScopeLocus> ScopeLociForTests => scopeLoci;
     public Func<bool>? PrepareEditing { get; set; }
     internal Func<ToneCurveSettings, ToneCurveChannel, bool, IReadOnlyList<ToneCurvePoint>> Sampler { get; set; } =
         static (next, ch, includeParametric) => ToneCurveSampling.Samples(next, ch, includeParametric);
@@ -67,6 +70,17 @@ public sealed class ToneCurveCanvas : FrameworkElement
         AutomationProperties.SetItemStatus(this, IsParametricView
             ? Loc.Text(next.Parametric.IsDefault ? "未调整" : "已调整")
             : Loc.Format("多点曲线（{0} 个控制点）", next.Points.Count));
+    }
+
+    internal void SetScopeLoci(IReadOnlyList<ToneCurveScopeLocus>? loci)
+    {
+        var next = loci ?? Array.Empty<ToneCurveScopeLocus>();
+        if (ReferenceEquals(scopeLoci, next) || (scopeLoci.Count == 0 && next.Count == 0))
+        {
+            return;
+        }
+        scopeLoci = next;
+        InvalidateVisual();
     }
     private void SetValue(ToneCurveSettings next, bool forceResample = false)
     {
@@ -320,6 +334,124 @@ public sealed class ToneCurveCanvas : FrameworkElement
                 dc.DrawEllipse(i == selected ? indicator : stroke, new Pen(Brushes.Black, 1), CanvasPoint(value.Points[i]), radius, radius);
             }
         }
+        DrawScopeLoci(dc);
         dc.Pop();
+    }
+
+    private void DrawScopeLoci(DrawingContext dc)
+    {
+        if (scopeLoci.Count == 0)
+        {
+            return;
+        }
+        var dpiScale = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var typeface = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+        var liveColor = Color.FromRgb(80, 210, 255);
+        var liveGuidePen = new Pen(new SolidColorBrush(Color.FromArgb(145, liveColor.R, liveColor.G, liveColor.B)), 1.0)
+        {
+            DashStyle = new DashStyle([3, 3], 0),
+        };
+        var liveFill = new SolidColorBrush(Color.FromArgb(56, liveColor.R, liveColor.G, liveColor.B));
+        var liveStroke = new Pen(new SolidColorBrush(liveColor), 1.5);
+
+        var selectedColor = Color.FromRgb(255, 205, 65);
+        var selectedGuidePen = new Pen(new SolidColorBrush(Color.FromArgb(165, selectedColor.R, selectedColor.G, selectedColor.B)), 1.0)
+        {
+            DashStyle = new DashStyle([3, 3], 0),
+        };
+        var selectedFill = new SolidColorBrush(selectedColor);
+        var normalFill = new SolidColorBrush(Color.FromArgb(230, 32, 34, 38));
+        var selectedBorder = new Pen(Brushes.Black, 1.2);
+        var normalBorder = new Pen(Brushes.White, 1.2);
+
+        // First draw guide lines so markers/badges always remain crisp on top.
+        foreach (var locus in scopeLoci)
+        {
+            var raw = locus.Probe.ToneCurvePointFor(channel);
+            var nx = Math.Clamp((double)raw.X, 0.0, 1.0);
+            var ny = Math.Clamp((double)raw.Y, 0.0, 1.0);
+            if (!double.IsFinite(nx) || !double.IsFinite(ny))
+            {
+                continue;
+            }
+            if (locus.IsLive)
+            {
+                dc.DrawLine(liveGuidePen, CanvasPoint(new(nx, 0)), CanvasPoint(new(nx, 1)));
+                dc.DrawLine(liveGuidePen, CanvasPoint(new(0, ny)), CanvasPoint(new(1, ny)));
+            }
+            else if (locus.IsSelected)
+            {
+                dc.DrawLine(selectedGuidePen, CanvasPoint(new(nx, 0)), CanvasPoint(new(nx, 1)));
+                dc.DrawLine(selectedGuidePen, CanvasPoint(new(0, ny)), CanvasPoint(new(1, ny)));
+            }
+        }
+
+        // Draw pinned anchor numbered badges (non-selected first, selected on top), then live ring.
+        DrawPinnedLoci(dc, scopeLoci, selectedOnly: false, typeface, dpiScale, selectedFill, normalFill, selectedBorder, normalBorder);
+        DrawPinnedLoci(dc, scopeLoci, selectedOnly: true, typeface, dpiScale, selectedFill, normalFill, selectedBorder, normalBorder);
+
+        foreach (var locus in scopeLoci)
+        {
+            if (!locus.IsLive)
+            {
+                continue;
+            }
+            var raw = locus.Probe.ToneCurvePointFor(channel);
+            var nx = Math.Clamp((double)raw.X, 0.0, 1.0);
+            var ny = Math.Clamp((double)raw.Y, 0.0, 1.0);
+            if (!double.IsFinite(nx) || !double.IsFinite(ny))
+            {
+                continue;
+            }
+            dc.DrawEllipse(liveFill, liveStroke, CanvasPoint(new(nx, ny)), 5.5, 5.5);
+        }
+    }
+
+    private void DrawPinnedLoci(
+        DrawingContext dc,
+        IReadOnlyList<ToneCurveScopeLocus> loci,
+        bool selectedOnly,
+        Typeface typeface,
+        double dpiScale,
+        Brush selectedFill,
+        Brush normalFill,
+        Pen selectedBorder,
+        Pen normalBorder)
+    {
+        foreach (var locus in loci)
+        {
+            if (locus.IsLive || locus.IsSelected != selectedOnly)
+            {
+                continue;
+            }
+            var raw = locus.Probe.ToneCurvePointFor(channel);
+            var nx = Math.Clamp((double)raw.X, 0.0, 1.0);
+            var ny = Math.Clamp((double)raw.Y, 0.0, 1.0);
+            if (!double.IsFinite(nx) || !double.IsFinite(ny))
+            {
+                continue;
+            }
+            var center = CanvasPoint(new(nx, ny));
+            var radius = locus.IsSelected ? 7.5 : 6.5;
+            dc.DrawEllipse(
+                locus.IsSelected ? selectedFill : normalFill,
+                locus.IsSelected ? selectedBorder : normalBorder,
+                center,
+                radius,
+                radius);
+
+            if (locus.AnchorNumber is { } num)
+            {
+                var text = new FormattedText(
+                    num.ToString(CultureInfo.InvariantCulture),
+                    CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight,
+                    typeface,
+                    locus.IsSelected ? 9.5 : 9.0,
+                    locus.IsSelected ? Brushes.Black : Brushes.White,
+                    dpiScale);
+                dc.DrawText(text, new Point(center.X - text.Width / 2.0, center.Y - text.Height / 2.0));
+            }
+        }
     }
 }

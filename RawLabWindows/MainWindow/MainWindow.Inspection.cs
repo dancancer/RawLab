@@ -33,7 +33,12 @@ public partial class MainWindow
     private void UpdateInspectionHover(Point? normPoint)
     {
         if (canvasController.UpdateInspectionHover(normPoint))
+        {
             RefreshInspectionReadoutAndCursor();
+            if (normPoint == null) RefreshScopesLiveHoverClearedImmediately();
+            if (scopesPreferences.IsPanelExpanded || ShouldComputeToneCurveLociOnly() || normPoint == null)
+                RefreshScopesIfNeeded();
+        }
     }
 
     private void UpdateReferenceInspectionHover(Point? normPoint)
@@ -45,7 +50,12 @@ public partial class MainWindow
                 previewController.ReferenceGeometrySettings,
                 previewController.Result,
                 documentController.Settings))
+        {
             RefreshInspectionReadoutAndCursor();
+            if (canvasController.Inspection.LiveOutputPoint == null) RefreshScopesLiveHoverClearedImmediately();
+            if (scopesPreferences.IsPanelExpanded || ShouldComputeToneCurveLociOnly() || canvasController.Inspection.LiveOutputPoint == null)
+                RefreshScopesIfNeeded();
+        }
     }
 
     private void PinInspectionAnchor(double outX, double outY)
@@ -55,7 +65,8 @@ public partial class MainWindow
         if (src is not { } s) return;
         if (canvasController.Inspection.PinAnchor(s.X, s.Y) != null)
         {
-            canvasController.InspectionBodyCollapsed = false;
+            if (!scopesPreferences.IsPanelExpanded || canvasController.Inspection.MonitorEnabled)
+                canvasController.InspectionBodyCollapsed = false;
             var hadReference = ReferenceCurrent;
             RefreshInspection();
             if (!hadReference) Schedule();
@@ -72,7 +83,8 @@ public partial class MainWindow
             if (src is not { } s) return;
             if (canvasController.Inspection.PinAnchor(s.X, s.Y) != null)
             {
-                canvasController.InspectionBodyCollapsed = false;
+                if (!scopesPreferences.IsPanelExpanded || canvasController.Inspection.MonitorEnabled)
+                    canvasController.InspectionBodyCollapsed = false;
                 var hadReference = ReferenceCurrent;
                 RefreshInspection();
                 if (!hadReference) Schedule();
@@ -191,7 +203,9 @@ public partial class MainWindow
         }
     }
 
-    private void RefreshInspection()
+    private void RefreshInspection() => RefreshInspection(refreshScopes: true);
+
+    private void RefreshInspection(bool refreshScopes)
     {
         if (!IsLoaded && InspectionHud == null) return;
         var inspection = canvasController.Inspection;
@@ -373,7 +387,7 @@ public partial class MainWindow
             textStack.MouseLeftButtonDown += (_, _) =>
             {
                 inspection.SelectedAnchorId = anchor.Id;
-                RefreshInspection();
+                RefreshInspection(refreshScopes: false);
             };
             row.Children.Add(textStack);
             card.Child = row;
@@ -409,6 +423,8 @@ public partial class MainWindow
         InspectionHud.Margin = (previewController.Compare || previewController.View.HoldingBefore) ? new Thickness(14, 14, 14, 48) : new Thickness(14);
         InspectionHud.Visibility = !docked && hasResult && !geometryEditing && bodyVisible ? Visibility.Visible : Visibility.Collapsed;
         RefreshHDRPresentation();
+        SyncScopesSelectionAndPresentation();
+        if (refreshScopes) RefreshScopesIfNeeded();
     }
 
     private void InspectionMonitorClicked(object sender, RoutedEventArgs e)

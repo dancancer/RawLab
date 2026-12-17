@@ -1111,6 +1111,14 @@
     "ja": "レイヤーを上へ",
     "zh-Hans": "上移图层"
   },
+  "上移示波器卡片": {
+    "de": "Scope nach oben",
+    "en": "Move Scope Up",
+    "es": "Subir scope",
+    "fr": "Monter le scope",
+    "ja": "スコープを上に移動",
+    "zh-Hans": "上移示波器卡片"
+  },
   "下一张": {
     "de": "Nächstes Foto",
     "en": "Next photo",
@@ -1142,6 +1150,14 @@
     "fr": "Descendre le calque",
     "ja": "レイヤーを下へ",
     "zh-Hans": "下移图层"
+  },
+  "下移示波器卡片": {
+    "de": "Scope nach unten",
+    "en": "Move Scope Down",
+    "es": "Bajar scope",
+    "fr": "Descendre le scope",
+    "ja": "スコープを下に移動",
+    "zh-Hans": "下移示波器卡片"
   },
   "下载失败（HTTP {0}），请稍后重试。": {
     "de": "Download fehlgeschlagen (HTTP {0}). Bitte versuche es später erneut.",
@@ -1270,6 +1286,14 @@
     "fr": "Sans limite",
     "ja": "制限なし",
     "zh-Hans": "不限"
+  },
+  "专业示波器": {
+    "de": "Scopes",
+    "en": "Scopes",
+    "es": "Scopes",
+    "fr": "Scopes",
+    "ja": "スコープ",
+    "zh-Hans": "专业示波器"
   },
   "中性": {
     "de": "Neutral",
@@ -2343,6 +2367,14 @@
     "ja": "ジオメトリ編集",
     "zh-Hans": "几何编辑"
   },
+  "几何编辑期间暂不显示示波器": {
+    "de": "Scopes sind während der Geometriebearbeitung nicht verfügbar",
+    "en": "Scopes are unavailable during geometry editing",
+    "es": "Los scopes no están disponibles durante la edición de geometría",
+    "fr": "Scopes indisponibles pendant la modification géométrique",
+    "ja": "ジオメトリ編集中はスコープを表示しません",
+    "zh-Hans": "几何编辑期间暂不显示示波器"
+  },
   "分享诊断包…": {
     "de": "Diagnosepaket teilen…",
     "en": "Share Diagnostic Package…",
@@ -2390,6 +2422,14 @@
     "fr": "Changer le mode de courbe",
     "ja": "カーブモードを切り替え",
     "zh-Hans": "切换曲线模式"
+  },
+  "切换示波器分析调整前或调整后画面": {
+    "de": "Scopes zwischen Vorher- und Nachher-Bild umschalten",
+    "en": "Switch scopes between Before and After image",
+    "es": "Cambiar los scopes entre la imagen Antes y Después",
+    "fr": "Basculer les scopes entre l'image Avant et Après",
+    "ja": "スコープの解析対象を補正前/補正後で切り替えます",
+    "zh-Hans": "切换示波器分析调整前或调整后画面"
   },
   "删除": {
     "de": "Löschen",
@@ -4183,6 +4223,14 @@
     "ja": "ヒストグラムを展開する",
     "zh-Hans": "展开直方图"
   },
+  "展开示波器": {
+    "de": "Scopes einblenden",
+    "en": "Show Scopes",
+    "es": "Mostrar scopes",
+    "fr": "Afficher les scopes",
+    "ja": "スコープを表示",
+    "zh-Hans": "展开示波器"
+  },
   "展开调整栏": {
     "de": "Anpassungsbereich ausklappen",
     "en": "Expand Adjustments",
@@ -5367,6 +5415,14 @@
     "ja": "写真を開く",
     "zh-Hans": "打开照片"
   },
+  "打开照片后显示示波器": {
+    "de": "Foto öffnen, um Scopes anzuzeigen",
+    "en": "Open a photo to view scopes",
+    "es": "Abre una foto para ver los scopes",
+    "fr": "Ouvrez une photo pour afficher les scopes",
+    "ja": "写真を開くとスコープが表示されます",
+    "zh-Hans": "打开照片后显示示波器"
+  },
   "打开系统设置": {
     "de": "Systemeinstellungen öffnen",
     "en": "Open System Settings",
@@ -5774,6 +5830,14 @@
     "fr": "Réduire l'histogramme",
     "ja": "ヒストグラムを折りたたむ",
     "zh-Hans": "收起直方图"
+  },
+  "收起示波器": {
+    "de": "Scopes ausblenden",
+    "en": "Hide Scopes",
+    "es": "Ocultar scopes",
+    "fr": "Masquer les scopes",
+    "ja": "スコープを隠す",
+    "zh-Hans": "收起示波器"
   },
   "收起调整栏": {
     "de": "Anpassungsbereich einklappen",
@@ -7054,6 +7118,14 @@
     "fr": "Réglages de mise à jour reconstruits. Quittez et rouvrez l’application.",
     "ja": "更新設定を再作成しました。アプリを終了して、もう一度開いてください。",
     "zh-Hans": "更新设置已重建，请退出并重新打开应用"
+  },
+  "最多固定 4 个颜色锚点": {
+    "de": "Bis zu 4 Farb-Anker fixieren",
+    "en": "Pin up to 4 color anchors",
+    "es": "Fija hasta 4 anclas de color",
+    "fr": "Épingler jusqu'à 4 points d'ancrage",
+    "ja": "カラーアンカーを最大 4 点固定できます",
+    "zh-Hans": "最多固定 4 个颜色锚点"
   },
   "最终已保存参数": {
     "de": "Endgültige gespeicherte Einstellungen",
@@ -9447,6 +9519,14 @@
     "ja": "ルックを削除…",
     "zh-Hans": "移除外观…"
   },
+  "移除锚点 {0}": {
+    "de": "Anker {0} entfernen",
+    "en": "Remove Anchor {0}",
+    "es": "Eliminar ancla {0}",
+    "fr": "Supprimer l'ancre {0}",
+    "ja": "アンカー {0} を削除",
+    "zh-Hans": "移除锚点 {0}"
+  },
   "稍后提醒": {
     "de": "Später erinnern",
     "en": "Remind me later",
@@ -11702,6 +11782,14 @@
     "fr": "Takahiro Sakai",
     "ja": "酒井貴弘",
     "zh-Hans": "酒井贵弘"
+  },
+  "采样来源": {
+    "de": "Scope-Quelle",
+    "en": "Scope Source",
+    "es": "Origen de scopes",
+    "fr": "Source des scopes",
+    "ja": "サンプリング元",
+    "zh-Hans": "采样来源"
   },
   "重做": {
     "de": "Wiederholen",

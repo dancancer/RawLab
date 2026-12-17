@@ -513,6 +513,7 @@ public partial class MainWindow
     {
         ClearReferenceView(evictCache: true);
         canvasController.ClearFocusPointCache();
+        ClearScopesCache();
         AnalogBridge.TrimMemory();
         if (!documentController.Closing)
             RefreshInspection();
