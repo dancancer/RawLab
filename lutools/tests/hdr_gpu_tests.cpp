@@ -3,17 +3,28 @@
 #include "core/hdr_half.h"
 #include "core/hdr_look.h"
 #include "core/hdr_rendering.h"
+#include "core/processing_cancellation.h"
 #include "gpu/hdr_gpu.h"
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
 #include "gpu/d3d11_hdr_shader.h"
 #include "gpu/d3d11_shader_cache.h"
+#include "gpu/dxgi_adapter_policy.h"
+#include <d3d11.h>
 #include <d3dcompiler.h>
+#include <dxgi.h>
+#include <wrl/client.h>
+#endif
+#if defined(__APPLE__) && defined(SONY2FUJI_ENABLE_METAL)
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOSurface/IOSurface.h>
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -429,6 +440,155 @@ struct ScopedEnvVar {
 #endif
     }
 };
+
+// 取消只能以 ProcessingCancelled 向上抛出、由调用方丢弃结果；若被记成 GPU 失败，
+// Force 会报成普通错误，Auto 会回退 CPU 重算。回调从第 cancelAt 次轮询起返回取消，
+// cancelAt >= 2 时取消落在首个条带完成之后，即执行中途。
+struct CancelOnPoll {
+    int cancelAt = 1;
+    std::atomic<int> polls{0};
+    static int32_t poll(void* opaque) {
+        auto* self = static_cast<CancelOnPoll*>(opaque);
+        return self->polls.fetch_add(1, std::memory_order_relaxed) + 1 >= self->cancelAt ? 1 : 0;
+    }
+};
+
+std::string describeGpuReturn(bool ok, const HdrGpuOutcome& outcome) {
+    return "returned ok=" + std::to_string(ok) + " executed=" + std::to_string(outcome.executed) +
+        " supported=" + std::to_string(outcome.supported) + " message=\"" + outcome.message + "\"";
+}
+
+// 失败先收集再统一报告，回退验证时能一次看到所有没有传出取消的入口。
+void expectCancelled(std::vector<std::string>& failures, const std::string& label, int cancelAt,
+                     const std::function<std::string()>& run) {
+    CancelOnPoll probe;
+    probe.cancelAt = cancelAt;
+    std::string observed;
+    try {
+        const ProcessingCancellationScope scope(ProcessingCancellation{&CancelOnPoll::poll, &probe});
+        observed = run();
+    } catch (const ProcessingCancelled&) {
+        std::cout << "  " << label << ": ProcessingCancelled at poll " << probe.polls.load() << std::endl;
+        return;
+    } catch (const std::exception& e) {
+        observed = std::string("threw non-cancellation exception: ") + e.what();
+    }
+    failures.push_back(label + ": expected ProcessingCancelled, " + observed +
+        " (cancellation polls=" + std::to_string(probe.polls.load()) + ")");
+}
+
+constexpr uint32_t kCancelTestWidth = 96u;
+constexpr uint32_t kCancelTestHeight = 80u;
+
+// 调用方须已强制条带模式，让各入口在多个条带之间轮询取消。
+void testCancellationPropagates(const GpuSurfaceDesc& surface, int surfaceCancelAt) {
+    const HDRImagePair src = makeTestHdrPair(static_cast<int>(kCancelTestWidth), static_cast<int>(kCancelTestHeight));
+    const int wInt = src.hdr.width;
+    const int hInt = src.hdr.height;
+    const uint32_t w = kCancelTestWidth;
+    const uint32_t h = kCancelTestHeight;
+    const float* hdrRgb = reinterpret_cast<const float*>(src.hdr.pixels.data());
+    const float* sdrRgb = reinterpret_cast<const float*>(src.sdr.pixels.data());
+    std::vector<std::string> failures;
+
+    HDRRenderOptions pairOpts;
+    pairOpts.processingVersion = kHdrProcessingDetailVersion;
+    pairOpts.exposureEV = 0.3f;
+    pairOpts.detail.sharpening = 1.1f;
+    pairOpts.detail.clarity = 0.45f;
+    expectCancelled(failures, "render_pair", 2, [&] {
+        HDRImagePair out;
+        HdrGpuOutcome outcome;
+        const bool ok = hdrGpuRenderPair(src, nullptr, pairOpts, GpuMode::Force, out, &outcome);
+        return describeGpuReturn(ok, outcome);
+    });
+
+    HDRDetailOptions detailOpts;
+    detailOpts.sharpening = 1.1f;
+    detailOpts.clarity = 0.45f;
+    detailOpts.dehaze = 0.35f;
+    detailOpts.denoise = 0.6f;
+    const HDRDetailPlan plan = planHDRDetail(wInt, hInt, detailOpts, 4.0,
+        [&](int x, int y) { return src.hdr.pixels[static_cast<size_t>(y) * wInt + x]; });
+    std::vector<RGB> scratch(src.hdr.pixels.size());
+    expectCancelled(failures, "render_detail", 2, [&] {
+        HdrGpuOutcome outcome;
+        const bool ok = hdrGpuRenderDetail(plan, src.hdr.pixels.data(), scratch.data(), GpuMode::Force, &outcome);
+        return describeGpuReturn(ok, outcome);
+    });
+    expectCancelled(failures, "output_sharpening", 2, [&] {
+        HdrGpuOutcome outcome;
+        const bool ok = hdrGpuRenderOutputSharpening(OutputSharpening::High, wInt, hInt, 4.0,
+            src.hdr.pixels.data(), scratch.data(), GpuMode::Force, &outcome);
+        return describeGpuReturn(ok, outcome);
+    });
+
+    expectCancelled(failures, "analyze_luminance", 2, [&] {
+        LuminanceStatistics stats;
+        HdrGpuOutcome outcome;
+        const bool ok = hdrGpuAnalyzeLuminance(hdrRgb, w, h, size_t(w) * 3u, stats, GpuMode::Force, &outcome);
+        return describeGpuReturn(ok, outcome);
+    });
+    // Auto 下取消也不能变成一份正常返回的结果。
+    expectCancelled(failures, "analyze_luminance_auto", 2, [&] {
+        LuminanceStatistics stats;
+        const bool ok = analyzeLuminance(hdrRgb, w, h, size_t(w) * 3u, stats, GpuMode::Auto);
+        return std::string("public analyzeLuminance(Auto) returned ") + (ok ? "true" : "false");
+    });
+
+    std::vector<uint8_t> dst(size_t(w) * h * 8u);
+    const DisplayPlanes planes{hdrRgb, size_t(w) * 3u, sdrRgb, size_t(w) * 3u, dst.data(), size_t(w) * 8u, w, h};
+    expectCancelled(failures, "map_display", 2, [&] {
+        DisplayResult result = DisplayResult::Ok;
+        HdrGpuOutcome outcome;
+        const bool ok = hdrGpuMapDisplay(planes, 4.0f, 4.0f, 0u, result, GpuMode::Force, &outcome);
+        return describeGpuReturn(ok, outcome);
+    });
+    expectCancelled(failures, "map_display_auto", 2, [&] {
+        const DisplayResult result = mapDisplay(planes, 4.0f, 4.0f, 0u, GpuMode::Auto);
+        return "public mapDisplay(Auto) returned DisplayResult " + std::to_string(static_cast<int>(result));
+    });
+
+    DisplayPlanes surfacePlanes = planes;
+    surfacePlanes.dst = nullptr;
+    surfacePlanes.dstStride = 0;
+    {
+        // 先确认无取消时表面可写，排除"表面不可用而提前返回"冒充通过。
+        DisplayResult result = DisplayResult::Ok;
+        HdrGpuOutcome outcome;
+        const bool ok = hdrGpuMapDisplaySurface(
+            surfacePlanes, 4.0f, 4.0f, 0u, surface, result, GpuMode::Force, &outcome);
+        require(ok && outcome.executed && result == DisplayResult::Ok,
+            "map_display_surface baseline must succeed without cancellation: " + describeGpuReturn(ok, outcome));
+    }
+    expectCancelled(failures, "map_display_surface", surfaceCancelAt, [&] {
+        DisplayResult result = DisplayResult::Ok;
+        HdrGpuOutcome outcome;
+        const bool ok = hdrGpuMapDisplaySurface(
+            surfacePlanes, 4.0f, 4.0f, 0u, surface, result, GpuMode::Force, &outcome);
+        return describeGpuReturn(ok, outcome);
+    });
+
+    {
+        // 取消不是设备故障，之后同一后端必须照常可用。
+        LuminanceStatistics stats;
+        HdrGpuOutcome outcome;
+        const bool ok = hdrGpuAnalyzeLuminance(hdrRgb, w, h, size_t(w) * 3u, stats, GpuMode::Force, &outcome);
+        require(ok && outcome.executed,
+            "HDR GPU backend must stay usable after cancellation: " + describeGpuReturn(ok, outcome));
+    }
+
+    if (!failures.empty()) {
+        std::string joined;
+        for (const auto& f : failures) {
+            std::cerr << "  FAIL " << f << std::endl;
+            joined += "\n  " + f;
+        }
+        throw std::runtime_error(std::to_string(failures.size()) +
+            " HDR GPU entries did not propagate cancellation:" + joined);
+    }
+    std::cout << "PASS HDR GPU cancellation propagates through every entry" << std::endl;
+}
 #endif
 
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
@@ -448,6 +608,64 @@ void testD3D11BandedParity() {
     std::cout << "PASS D3D11 HDR banded streaming parity (" << (after - before)
               << " banded dispatches)" << std::endl;
 }
+
+void testD3D11Cancellation() {
+    using Microsoft::WRL::ComPtr;
+    ScopedEnvVar forceBanded("SONY2FUJI_D3D11_HDR_BUDGET_BYTES", "8192");
+
+    // 与 HDR 上下文相同的选卡规则（硬件适配器中专用显存最大者），共享句柄才能被它打开。
+    ComPtr<IDXGIFactory1> factory;
+    require(SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))) && factory,
+        "CreateDXGIFactory1 for cancellation surface");
+    ComPtr<IDXGIAdapter1> best;
+    DXGI_ADAPTER_DESC1 bestDesc{};
+    for (UINT i = 0;; ++i) {
+        ComPtr<IDXGIAdapter1> adapter;
+        if (factory->EnumAdapters1(i, &adapter) == DXGI_ERROR_NOT_FOUND) break;
+        DXGI_ADAPTER_DESC1 desc{};
+        if (!adapter || FAILED(adapter->GetDesc1(&desc)) || !isHardwareDxgiAdapterDesc(desc)) continue;
+        if (!best || desc.DedicatedVideoMemory > bestDesc.DedicatedVideoMemory) {
+            best = adapter;
+            bestDesc = desc;
+        }
+    }
+    require(best != nullptr, "No hardware DXGI adapter for D3D11 cancellation surface");
+    ComPtr<ID3D11Device> device;
+    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
+    require(SUCCEEDED(D3D11CreateDevice(best.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0,
+        levels, 1, D3D11_SDK_VERSION, &device, nullptr, nullptr)) && device,
+        "D3D11CreateDevice for cancellation surface");
+
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = kCancelTestWidth;
+    td.Height = kCancelTestHeight;
+    td.MipLevels = 1u;
+    td.ArraySize = 1u;
+    td.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    td.SampleDesc.Count = 1u;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    td.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+    ComPtr<ID3D11Texture2D> texture;
+    require(SUCCEEDED(device->CreateTexture2D(&td, nullptr, &texture)) && texture,
+        "Create shared RGBA16F texture for cancellation surface");
+    ComPtr<IDXGIResource> resource;
+    HANDLE shared = nullptr;
+    require(SUCCEEDED(texture.As(&resource)) && SUCCEEDED(resource->GetSharedHandle(&shared)) && shared,
+        "GetSharedHandle for cancellation surface");
+
+    GpuSurfaceDesc surface;
+    surface.kind = GpuSurfaceKind::D3D11SharedHandle;
+    surface.pixelFormat = 2u;
+    surface.width = kCancelTestWidth;
+    surface.height = kCancelTestHeight;
+    surface.nativeHandle = shared;
+    surface.adapterLuidLow = static_cast<uint32_t>(bestDesc.AdapterLuid.LowPart);
+    surface.adapterLuidHigh = static_cast<int32_t>(bestDesc.AdapterLuid.HighPart);
+    // D3D11 表面入口不分条带，提交前只有一个确定的轮询点（围栏等待在 GPU 已完成时不轮询），
+    // 所以首次轮询就返回取消。
+    testCancellationPropagates(surface, 1);
+}
 #endif
 
 #if defined(__APPLE__) && defined(SONY2FUJI_ENABLE_METAL)
@@ -466,6 +684,42 @@ void testMetalBandedParity() {
         std::to_string(after - before) + " dispatches)");
     std::cout << "PASS Metal HDR banded streaming parity (" << (after - before)
               << " banded dispatches)" << std::endl;
+}
+
+void setSurfaceInt(CFMutableDictionaryRef dict, CFStringRef key, int32_t value) {
+    CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &value);
+    CFDictionarySetValue(dict, key, num);
+    CFRelease(num);
+}
+
+void testMetalCancellation() {
+    ScopedEnvVar forceBanded("SONY2FUJI_METAL_HDR_BUDGET_BYTES", "8192");
+    CFMutableDictionaryRef props = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    const int32_t bytesPerRow = static_cast<int32_t>(kCancelTestWidth * 8u);
+    setSurfaceInt(props, kIOSurfaceWidth, static_cast<int32_t>(kCancelTestWidth));
+    setSurfaceInt(props, kIOSurfaceHeight, static_cast<int32_t>(kCancelTestHeight));
+    setSurfaceInt(props, kIOSurfaceBytesPerElement, 8);
+    setSurfaceInt(props, kIOSurfaceBytesPerRow, bytesPerRow);
+    setSurfaceInt(props, kIOSurfaceAllocSize, bytesPerRow * static_cast<int32_t>(kCancelTestHeight));
+    setSurfaceInt(props, kIOSurfacePixelFormat, static_cast<int32_t>('RGhA'));
+    IOSurfaceRef ioSurface = IOSurfaceCreate(props);
+    CFRelease(props);
+    require(ioSurface != nullptr, "Create RGBA16F IOSurface for cancellation surface");
+    struct SurfaceRelease {
+        IOSurfaceRef ref;
+        ~SurfaceRelease() { CFRelease(ref); }
+    } release{ioSurface};
+
+    GpuSurfaceDesc surface;
+    surface.kind = GpuSurfaceKind::MetalIOSurface;
+    surface.pixelFormat = 2u;
+    surface.width = kCancelTestWidth;
+    surface.height = kCancelTestHeight;
+    surface.strideBytes = static_cast<uint32_t>(IOSurfaceGetBytesPerRow(ioSurface));
+    surface.nativeHandle = ioSurface;
+    // 强制条带后 Metal 表面入口逐条带轮询，第二次轮询取消即落在执行中途。
+    testCancellationPropagates(surface, 2);
 }
 #endif
 
@@ -533,11 +787,13 @@ int main() {
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
         if (activeHdrGpuBackend() == HdrGpuBackend::D3D11) {
             testD3D11BandedParity();
+            testD3D11Cancellation();
         }
 #endif
 #if defined(__APPLE__) && defined(SONY2FUJI_ENABLE_METAL)
         if (activeHdrGpuBackend() == HdrGpuBackend::Metal) {
             testMetalBandedParity();
+            testMetalCancellation();
         }
 #endif
         std::cout << "PASS hdr_gpu" << std::endl;

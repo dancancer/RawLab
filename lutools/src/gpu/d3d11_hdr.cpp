@@ -1282,6 +1282,7 @@ bool d3d11HdrAnalyzeLuminance(
             size_t peakStagingBytes = 0;
             std::vector<float> hostPeaks;
             for (uint32_t y0 = 0u; y0 < height; ) {
+                checkProcessingCancellation();
                 const uint32_t rows = std::min(maxBandRows, height - y0);
                 const size_t bandPixels = static_cast<size_t>(rows) * width;
                 const size_t bandGroups = std::max<size_t>(1u, (bandPixels + 255u) / 256u);
@@ -1335,6 +1336,8 @@ bool d3d11HdrAnalyzeLuminance(
         outStats = result;
         outcome = {true, true, HdrGpuBackend::D3D11, {}};
         return true;
+    } catch (const ProcessingCancelled&) {
+        throw;
     } catch (const D3D11Failure& f) {
         if (f.deviceLost()) {
             ctx.resetDeviceState();
@@ -1382,6 +1385,7 @@ bool d3d11HdrMapDisplay(
             std::vector<uint8_t> hostOut;
 
             for (uint32_t y0 = 0u; y0 < height; ) {
+                checkProcessingCancellation();
                 const uint32_t rows = std::min(maxBandRows, height - y0);
                 const size_t bandPixels = static_cast<size_t>(rows) * width;
                 const size_t bandOutBytes = static_cast<size_t>(rows - 1u) * dstStride + pixelRowBytes;
@@ -1469,6 +1473,8 @@ bool d3d11HdrMapDisplay(
         }
         outcome = {true, true, HdrGpuBackend::D3D11, {}};
         return true;
+    } catch (const ProcessingCancelled&) {
+        throw;
     } catch (const D3D11Failure& f) {
         if (f.deviceLost()) {
             ctx.resetDeviceState();
@@ -1654,6 +1660,9 @@ float4 hdr_map_display_surface_ps(float4 pos : SV_POSITION) : SV_TARGET {
         ComPtr<ID3D11RenderTargetView> rtv;
         checked(ctx.device->CreateRenderTargetView(drawTex.Get(), nullptr, &rtv));
 
+        // 上传和绘制前先确认未取消：已取消的请求不应再改写共享表面；
+        // 下面的围栏等待在 GPU 已完成时一次都不轮询，不能单靠它观察取消。
+        checkProcessingCancellation();
         const size_t count = static_cast<size_t>(width) * height;
         const uint32_t initFlags[4]{0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0u};
         D3D11Buffer hdrBuf = allocStructured(ctx.device.Get(), count, sizeof(RGB), false, packedHdr);
@@ -1722,6 +1731,8 @@ float4 hdr_map_display_surface_ps(float4 pos : SV_POSITION) : SV_TARGET {
         }
         outcome = {true, true, HdrGpuBackend::D3D11, {}};
         return true;
+    } catch (const ProcessingCancelled&) {
+        throw;
     } catch (const D3D11Failure& f) {
         if (f.deviceLost()) {
             ctx.resetDeviceState();
