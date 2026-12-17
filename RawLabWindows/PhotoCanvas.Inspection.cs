@@ -19,6 +19,7 @@ public sealed partial class PhotoCanvas
 
     public event Action<Point?>? InspectionHoverChanged;
     public event Action<Point>? InspectionPinRequested;
+    public event Action<int, bool>? InspectionAnchorTapped;
     public Func<Point, bool>? InspectionAllowed { get; set; }
 
     public bool InspectionMonitorEnabled
@@ -135,13 +136,38 @@ public sealed partial class PhotoCanvas
         VisibleImageBounds.Contains(point) &&
         (InspectionAllowed == null || InspectionAllowed(point));
 
+    internal int? HitTestInspectionMarkerIndex(Point point)
+    {
+        if (GeometryEditing || inspectionOverlayActive || image == null || ImageBounds.IsEmpty)
+            return null;
+        foreach (var marker in inspectionMarkers)
+        {
+            var cx = ImageBounds.X + marker.X * ImageBounds.Width;
+            var cy = ImageBounds.Y + marker.Y * ImageBounds.Height;
+            var dx = point.X - cx;
+            var dy = point.Y - cy;
+            if (dx * dx + dy * dy <= 14.0 * 14.0)
+                return marker.Index;
+        }
+        return null;
+    }
+
     private void BeginPendingInspectionPin(Point point)
     {
-        pendingInspectionPin = CanPinAt(point);
+        var canTapAnchor = !HslTargetEnabled && !WbProbeEnabled && !PointColorProbeEnabled &&
+                           !MaskRangeEyedropperEnabled && localEditMode == LocalCanvasEditMode.None &&
+                           HitTestInspectionMarkerIndex(point) != null;
+        pendingInspectionPin = CanPinAt(point) || canTapAnchor;
     }
 
     private void CommitInspectionPin(Point point)
     {
+        if (HitTestInspectionMarkerIndex(point) is { } markerIndex &&
+            !HslTargetEnabled && !WbProbeEnabled && !PointColorProbeEnabled && !MaskRangeEyedropperEnabled)
+        {
+            InspectionAnchorTapped?.Invoke(markerIndex, Keyboard.Modifiers == ModifierKeys.Alt);
+            return;
+        }
         if (!CanPinAt(point)) return;
         var normX = Math.Clamp((point.X - ImageBounds.X) / ImageBounds.Width, 0.0, 1.0);
         var normY = Math.Clamp((point.Y - ImageBounds.Y) / ImageBounds.Height, 0.0, 1.0);

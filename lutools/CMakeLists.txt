@@ -98,6 +98,7 @@ set(CORE_SOURCES
     src/core/photo_color_hwy.cpp
     src/core/raw_processor.cpp
     src/core/image_encoder.cpp
+    src/core/jpeg_size_estimate.cpp
     src/core/raw_focus_point.cpp
     src/core/x3f_processor.cpp
     src/core/lens_correction.cpp
@@ -113,6 +114,7 @@ set(CORE_SOURCES
     src/core/photo_effects.cpp
     src/core/photo_geometry.cpp
     src/core/inspection_overlay.cpp
+    src/core/scopes.cpp
     src/core/hdr_rendering.cpp
     src/core/hdr_hwy.cpp
     src/core/hdr_pipeline.cpp
@@ -162,6 +164,8 @@ set(CORE_SOURCES
     src/core/gui_store_windows.cpp
     src/platform/file_lock.cpp
     src/core/image_header_probe.cpp
+    src/core/photo_pipeline_look.cpp
+    src/core/photo_pipeline_post_look.cpp
     src/core/photo_pipeline_stages.cpp
     src/core/hsl_probe.cpp
     src/core/bsh_diagnostics.cpp
@@ -199,6 +203,8 @@ set(CORE_SOURCES
     src/ffi/sony2fuji_lens_c.cpp
     src/ffi/sony2fuji_buffer_c.cpp
     src/ffi/inspection_c.cpp
+    src/ffi/scopes_ffi.cpp
+    src/ffi/export_estimate_ffi.cpp
     src/ffi/raw_focus_point_c.cpp
     src/ffi/sony2fuji_hdr.cpp
     src/ffi/store_c.cpp
@@ -586,6 +592,18 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
     rawlab_add_test(
         NAME bsh_diagnostics
         SOURCES tests/bsh_diagnostics_tests.cpp
+        LIBRARIES sony2fuji_core
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME scopes
+        SOURCES tests/scopes_tests.cpp
+        LIBRARIES sony2fuji_core Threads::Threads
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME jpeg_size_estimate
+        SOURCES tests/jpeg_size_estimate_tests.cpp
         LIBRARIES sony2fuji_core
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )

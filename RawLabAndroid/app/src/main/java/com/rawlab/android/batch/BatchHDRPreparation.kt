@@ -5,6 +5,7 @@ import com.rawlab.android.batch.journal.BatchJournal
 import com.rawlab.android.engine.requireAsset
 import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.ExportJpegQuality
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.format.TiffCompression
@@ -34,7 +35,10 @@ internal class BatchHDRPreparation(
     private fun candidate(target: BatchTarget, ordinal: Int, format: ExportFormat, longEdge: Int?,
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
         tiffCompression: TiffCompression = TiffCompression.DEFLATE,
-        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB): Candidate {
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false,
+        jpegQuality: Int = ExportJpegQuality.DEFAULT): Candidate {
         val hash=BatchFrozenSettings.checksum(target.sourceFile)
         val raw = target.inputKind == PhotoInputKind.RAW
         val info = probeSource(target.sourceFile, raw)
@@ -56,9 +60,14 @@ internal class BatchHDRPreparation(
         val effectiveSharpening = if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
         val effectiveCompression = if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
         val effectiveColorSpace = if (!settings.isHDREditing && format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
+        val effectiveQuality = if (format.supportsJpegQuality) ExportJpegQuality.clamped(jpegQuality) else ExportJpegQuality.DEFAULT
+        val effectiveIncludeLocation = format != ExportFormat.DNG && includeLocation
+        val effectiveIncludeSerialNumbers = format != ExportFormat.DNG && includeSerialNumbers
         val frozen=BatchFrozenSettings(ordinal=ordinal,settings=settings,inputSHA256=hash,lookFile=look,
             lookSHA256=look?.let(BatchFrozenSettings::checksum),outputFormat=format,longEdge=longEdge,
-            outputSharpening=effectiveSharpening, tiffCompression=effectiveCompression, exportColorSpace=effectiveColorSpace)
+            outputSharpening=effectiveSharpening, tiffCompression=effectiveCompression, exportColorSpace=effectiveColorSpace,
+            jpegQuality=effectiveQuality,
+            includeLocation=effectiveIncludeLocation, includeSerialNumbers=effectiveIncludeSerialNumbers)
         frozen.validate();frozen.verifyFiles(target.sourceFile)
         return Candidate(frozen)
     }
@@ -66,15 +75,20 @@ internal class BatchHDRPreparation(
     fun prepare(target: BatchTarget,ordinal: Int,format: ExportFormat,longEdge: Int?,
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
         tiffCompression: TiffCompression = TiffCompression.DEFLATE,
-        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB) =
-        candidate(target,ordinal,format,longEdge,outputSharpening,tiffCompression,exportColorSpace).frozen
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false,
+        jpegQuality: Int = ExportJpegQuality.DEFAULT) =
+        candidate(target,ordinal,format,longEdge,outputSharpening,tiffCompression,exportColorSpace,
+            includeLocation,includeSerialNumbers,jpegQuality).frozen
 
     fun freeze(job: BatchJob,directory: File,cancelled: () -> Boolean): BatchJob {
         if(job.settingsMode!=BatchSettingsMode.UNIFORM_FROZEN || !job.source.settings.isHDREditing)return job
         val candidates=job.rows.mapIndexed { index,row ->
             if(cancelled())throw CancellationException()
             candidate(row.target,index,job.outputFormat,job.outputLongEdge,job.effectiveOutputSharpening,
-                job.effectiveTiffCompression,job.effectiveExportColorSpace)
+                job.effectiveTiffCompression,job.effectiveExportColorSpace,
+                job.effectiveIncludeLocation,job.effectiveIncludeSerialNumbers,job.effectiveJpegQuality)
         }
         fun validate() {
             candidates.forEachIndexed { index,value ->

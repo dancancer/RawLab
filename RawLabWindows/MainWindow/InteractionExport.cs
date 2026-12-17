@@ -13,6 +13,10 @@ namespace RawLab.Windows;
 public partial class MainWindow
 {
     private string exportStagingDirectory = "";
+    private CancellationTokenSource? exportEstimateCts;
+    private readonly Dictionary<string, JpegSizeEstimate> exportEstimateCache = new(StringComparer.Ordinal);
+    private string? exportSdrEstimateSummary;
+    private string? exportHdrEstimateSummary;
 
     private void CompareClicked(object sender, RoutedEventArgs e)
     {
@@ -20,7 +24,12 @@ public partial class MainWindow
         else SetComparisonMode(true, previewController.View.PreferredMode == ComparisonMode.Wipe);
     }
 
-    private void ExportMenuClicked(object sender, RoutedEventArgs e) => ZoomClicked(sender, e);
+    private void ExportMenuClicked(object sender, RoutedEventArgs e)
+    {
+        RefreshExportJpegQualityMenu();
+        ScheduleSingleExportMenuEstimate();
+        ZoomClicked(sender, e);
+    }
     private void CompareOffClicked(object sender, RoutedEventArgs e) => SetComparisonMode(false, false);
     private void CompareSideClicked(object sender, RoutedEventArgs e) => SetComparisonMode(true, false);
     private void CompareSwipeClicked(object sender, RoutedEventArgs e) => SetComparisonMode(true, true);
@@ -103,6 +112,8 @@ public partial class MainWindow
         RefreshExportSharpeningMenu();
         RefreshExportTiffCompressionMenu();
         RefreshExportColorSpaceMenu();
+        RefreshExportJpegQualityMenu();
+        RefreshExportPrivacyMenu();
         RefreshStateToolTips();
     }
 
@@ -247,15 +258,18 @@ public partial class MainWindow
             if (previewController.Compare) { SetComparisonMode(false, false); e.Handled = true; return; }
         }
         var mods = CurrentKeyboardModifiers;
-        if (e.Key == Key.Z && mods == ModifierKeys.Control) { RunPhotoHistory(true); e.Handled = true; return; }
-        if ((e.Key == Key.Y && mods == ModifierKeys.Control) ||
-            (e.Key == Key.Z && mods == (ModifierKeys.Control | ModifierKeys.Shift)))
-        { RunPhotoHistory(false); e.Handled = true; return; }
-        if (e.Key == Key.C && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { CopyAdjustmentsClicked(sender, e); e.Handled = true; return; }
-        if (e.Key == Key.V && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { PasteAdjustmentsClicked(sender, e); e.Handled = true; return; }
-        if (e.Key == Key.R && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { RequestReset(new(EditorResetKind.All)); e.Handled = true; return; }
-        if (e.Key == Key.U && mods == ModifierKeys.Control) { if (CanAutoExpose) AutoExposureClicked(sender, e); e.Handled = true; return; }
-        if (e.Key == Key.O && mods == ModifierKeys.Control) { OpenClicked(sender, e); e.Handled = true; return; }
+        if (!IsAgentTakeoverLocked)
+        {
+            if (e.Key == Key.Z && mods == ModifierKeys.Control) { RunPhotoHistory(true); e.Handled = true; return; }
+            if ((e.Key == Key.Y && mods == ModifierKeys.Control) ||
+                (e.Key == Key.Z && mods == (ModifierKeys.Control | ModifierKeys.Shift)))
+            { RunPhotoHistory(false); e.Handled = true; return; }
+            if (e.Key == Key.C && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { CopyAdjustmentsClicked(sender, e); e.Handled = true; return; }
+            if (e.Key == Key.V && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { PasteAdjustmentsClicked(sender, e); e.Handled = true; return; }
+            if (e.Key == Key.R && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { RequestReset(new(EditorResetKind.All)); e.Handled = true; return; }
+            if (e.Key == Key.U && mods == ModifierKeys.Control) { if (CanAutoExpose) AutoExposureClicked(sender, e); e.Handled = true; return; }
+            if (e.Key == Key.O && mods == ModifierKeys.Control) { OpenClicked(sender, e); e.Handled = true; return; }
+        }
         if (ShowsPhotoWorkspace && !ViewInputBlocked)
         {
             if ((e.Key is Key.D0 or Key.NumPad0) && mods == ModifierKeys.Control) { FitClicked(sender, e); e.Handled = true; return; }
@@ -317,7 +331,7 @@ public partial class MainWindow
             }
             return;
         }
-        if (!shift && (viewingKey is Key.Left or Key.Right) &&
+        if (!shift && !IsAgentTakeoverLocked && (viewingKey is Key.Left or Key.Right) &&
             !canvasController.Transform.Active && !ResultCanvas.ComparisonEnabled &&
             !ResultCanvas.HslTargetEnabled && !ResultCanvas.WbProbeEnabled &&
             !ResultCanvas.PointColorProbeEnabled && !ResultCanvas.MaskRangeEyedropperEnabled &&
@@ -328,11 +342,14 @@ public partial class MainWindow
             return;
         }
         if (viewingKey == Key.Oem5 && !shift) { if (startsBeforeKey) BeginHoldingBefore(); e.Handled = true; return; }
-        if (viewingKey == Key.O && !shift) { ToggleMaskOverlayShortcut(); e.Handled = true; return; }
-        if (viewingKey == Key.OemOpenBrackets && !shift) { StepLocalRadiusShortcut(false); e.Handled = true; return; }
-        if (viewingKey == Key.OemCloseBrackets && !shift) { StepLocalRadiusShortcut(true); e.Handled = true; return; }
-        if (viewingKey == Key.OemOpenBrackets && shift) { StepLocalFeatherShortcut(false); e.Handled = true; return; }
-        if (viewingKey == Key.OemCloseBrackets && shift) { StepLocalFeatherShortcut(true); e.Handled = true; return; }
+        if (!IsAgentTakeoverLocked)
+        {
+            if (viewingKey == Key.O && !shift) { ToggleMaskOverlayShortcut(); e.Handled = true; return; }
+            if (viewingKey == Key.OemOpenBrackets && !shift) { StepLocalRadiusShortcut(false); e.Handled = true; return; }
+            if (viewingKey == Key.OemCloseBrackets && !shift) { StepLocalRadiusShortcut(true); e.Handled = true; return; }
+            if (viewingKey == Key.OemOpenBrackets && shift) { StepLocalFeatherShortcut(false); e.Handled = true; return; }
+            if (viewingKey == Key.OemCloseBrackets && shift) { StepLocalFeatherShortcut(true); e.Handled = true; return; }
+        }
 
         if (e.IsRepeat) return;
 
@@ -360,17 +377,20 @@ public partial class MainWindow
             }
             e.Handled = true;
         }
-        else if (viewingKey == Key.R && !shift) { ToggleCropShortcut(); e.Handled = true; }
-        else if (viewingKey == Key.W && !shift) { ToggleWbProbeShortcut(); e.Handled = true; }
-        else if (viewingKey == Key.Q && !shift) { ToggleSpotHealShortcut(); e.Handled = true; }
-        else if (viewingKey == Key.K && !shift) { ActivateLocalMaskShortcut(LocalMaskComponentKind.Brush); e.Handled = true; }
-        else if (viewingKey == Key.M) { ActivateLocalMaskShortcut(shift ? LocalMaskComponentKind.RadialGradient : LocalMaskComponentKind.LinearGradient); e.Handled = true; }
+        else if (!IsAgentTakeoverLocked)
+        {
+            if (viewingKey == Key.R && !shift) { ToggleCropShortcut(); e.Handled = true; }
+            else if (viewingKey == Key.W && !shift) { ToggleWbProbeShortcut(); e.Handled = true; }
+            else if (viewingKey == Key.Q && !shift) { ToggleSpotHealShortcut(); e.Handled = true; }
+            else if (viewingKey == Key.K && !shift) { ActivateLocalMaskShortcut(LocalMaskComponentKind.Brush); e.Handled = true; }
+            else if (viewingKey == Key.M) { ActivateLocalMaskShortcut(shift ? LocalMaskComponentKind.RadialGradient : LocalMaskComponentKind.LinearGradient); e.Handled = true; }
+        }
     }
 
     internal bool StepAdjacentPhoto(int delta)
     {
         if (documentController.File is not { } current || documentController.Exporting ||
-            documentController.Closing || UpdateInstallationActive || canvasController.Transform.Active)
+            documentController.Closing || UpdateInstallationActive || canvasController.Transform.Active || IsAgentTakeoverLocked)
             return false;
         IReadOnlyList<string> ordered = workspaceController.FolderPhotoOrder;
         var index = -1;
@@ -559,6 +579,147 @@ public partial class MainWindow
         ExportColorSpaceProPhotoRgb.IsChecked = colorSpace == ExportColorSpace.ProPhotoRgb;
     }
 
+    private void ExportIncludeLocationClicked(object sender, RoutedEventArgs e)
+    {
+        documentController.ExportIncludeLocation = !documentController.ExportIncludeLocation;
+        RefreshExportPrivacyMenu();
+    }
+
+    private void ExportIncludeSerialNumbersClicked(object sender, RoutedEventArgs e)
+    {
+        documentController.ExportIncludeSerialNumbers = !documentController.ExportIncludeSerialNumbers;
+        RefreshExportPrivacyMenu();
+    }
+
+    private void ExportJpegQualityClicked(object sender, RoutedEventArgs e)
+    {
+        var chosen = JpegQualityDialog.Show(
+            this,
+            documentController.ExportJpegQualityValue,
+            (quality, token) => EstimateCurrentSinglePhotoJpegAsync(quality, documentController.Settings.IsHDREditing, token));
+        if (chosen is { } next)
+        {
+            documentController.ExportJpegQualityValue = next;
+            exportSdrEstimateSummary = null;
+            exportHdrEstimateSummary = null;
+            RefreshExportJpegQualityMenu();
+            ScheduleSingleExportMenuEstimate();
+        }
+    }
+
+    internal void ClearSingleExportSizeEstimateCache()
+    {
+        exportEstimateCts?.Cancel();
+        exportEstimateCts?.Dispose();
+        exportEstimateCts = null;
+        exportEstimateCache.Clear();
+        exportSdrEstimateSummary = null;
+        exportHdrEstimateSummary = null;
+        RefreshExportJpegQualityMenu();
+    }
+
+    private Task<JpegSizeEstimate?> EstimateCurrentSinglePhotoJpegAsync(int quality, bool isHdr, CancellationToken token)
+    {
+        var file = documentController.File;
+        var result = previewController.Result;
+        if (string.IsNullOrEmpty(file) || result == null || result.NativeWidth <= 0 || result.NativeHeight <= 0)
+            return Task.FromResult<JpegSizeEstimate?>(null);
+        var longEdge = documentController.ExportLongEdge;
+        var estimateFormat = isHdr ? ExportFormat.HdrJpeg : ExportFormat.Jpeg;
+        var estimateInput = estimateFormat.ResolveJpegSizeEstimateInput(
+            documentController.Settings.IsHDREditing,
+            documentController.ExportColorSpace);
+        var cacheKey = $"{file}|{result.NativeWidth}x{result.NativeHeight}|{longEdge ?? 0}|{quality}|{estimateInput.ColorSpace}|{estimateInput.IsHdr}|{documentController.EditRevision}";
+        if (exportEstimateCache.TryGetValue(cacheKey, out var cached))
+            return Task.FromResult<JpegSizeEstimate?>(cached);
+        var previewImage = result.Image;
+        var nw = result.NativeWidth;
+        var nh = result.NativeHeight;
+        return Task.Run(() =>
+        {
+            if (token.IsCancellationRequested) return null;
+            var est = RenderEngine.EstimateJpegFileSize(previewImage, nw, nh, longEdge, quality, estimateInput.ColorSpace, estimateInput.IsHdr);
+            if (est != null && !token.IsCancellationRequested)
+                Dispatcher.BeginInvoke(new Action(() => exportEstimateCache[cacheKey] = est));
+            return est;
+        }, token);
+    }
+
+    private void ScheduleSingleExportMenuEstimate()
+    {
+        exportEstimateCts?.Cancel();
+        exportEstimateCts?.Dispose();
+        exportEstimateCts = null;
+        var result = previewController.Result;
+        if (documentController.File == null || result == null || result.NativeWidth <= 0 || result.NativeHeight <= 0)
+            return;
+        var cts = new CancellationTokenSource();
+        exportEstimateCts = cts;
+        var quality = documentController.ExportJpegQualityValue;
+        var isHdrEditing = documentController.Settings.IsHDREditing;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(80, cts.Token);
+                var sdrTask = EstimateCurrentSinglePhotoJpegAsync(quality, isHdr: false, cts.Token);
+                var hdrTask = isHdrEditing
+                    ? EstimateCurrentSinglePhotoJpegAsync(quality, isHdr: true, cts.Token)
+                    : Task.FromResult<JpegSizeEstimate?>(null);
+                await Task.WhenAll(sdrTask, hdrTask);
+                if (cts.Token.IsCancellationRequested) return;
+                var sdrEst = await sdrTask;
+                var hdrEst = await hdrTask;
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (cts.Token.IsCancellationRequested) return;
+                    exportSdrEstimateSummary = sdrEst != null ? ExportJpegQuality.FormatApproximateBytes(sdrEst.EstimatedBytes) : null;
+                    exportHdrEstimateSummary = hdrEst != null ? ExportJpegQuality.FormatApproximateBytes(hdrEst.EstimatedBytes) : null;
+                    RefreshExportJpegQualityMenu();
+                });
+            }
+            catch (OperationCanceledException) { }
+            catch { }
+        }, cts.Token);
+    }
+
+    internal static (string QualityMenuHeader, string JpegTooltip, string SdrJpegTooltip, string HdrJpegTooltip) FormatSingleExportMenuLabels(
+        int quality,
+        bool isHdrEditing,
+        string? sdrEstimateSummary,
+        string? hdrEstimateSummary)
+    {
+        var primarySummary = isHdrEditing ? (hdrEstimateSummary ?? sdrEstimateSummary) : sdrEstimateSummary;
+        var estimateSuffix = string.IsNullOrEmpty(primarySummary) ? "" : $" · {primarySummary}";
+        var qualityHeader = Loc.Format("JPEG 质量 ({0})…", quality) + estimateSuffix;
+        static string FormatTooltip(int q, string? summary) => string.IsNullOrEmpty(summary)
+            ? Loc.Format("JPEG：质量 {0}，保留可读取拍摄信息。", q)
+            : Loc.Format("JPEG：质量 {0}（{1}），保留可读取拍摄信息。", q, summary);
+        var sdrTooltip = FormatTooltip(quality, sdrEstimateSummary);
+        var hdrTooltip = FormatTooltip(quality, isHdrEditing ? hdrEstimateSummary : null);
+        return (qualityHeader, sdrTooltip, sdrTooltip, hdrTooltip);
+    }
+
+    private void RefreshExportJpegQualityMenu()
+    {
+        var labels = FormatSingleExportMenuLabels(
+            documentController.ExportJpegQualityValue,
+            documentController.Settings.IsHDREditing,
+            exportSdrEstimateSummary,
+            exportHdrEstimateSummary);
+        if (ExportJpegQualityItem != null) ExportJpegQualityItem.Header = labels.QualityMenuHeader;
+        if (ExportJpeg != null) ExportJpeg.ToolTip = labels.JpegTooltip;
+        if (ExportHdrJpeg != null) ExportHdrJpeg.ToolTip = labels.HdrJpegTooltip;
+        if (ExportSdrJpeg != null) ExportSdrJpeg.ToolTip = labels.SdrJpegTooltip;
+    }
+
+    private void RefreshExportPrivacyMenu()
+    {
+        if (ExportIncludeLocationItem == null || ExportIncludeSerialNumbersItem == null) return;
+        ExportIncludeLocationItem.IsChecked = documentController.ExportIncludeLocation;
+        ExportIncludeSerialNumbersItem.IsChecked = documentController.ExportIncludeSerialNumbers;
+    }
+
     private async void Export(ExportFormat format)
     {
         if (AIBlocksOutput || !documentController.ExactReady || previewController.Scheduler.Busy ||
@@ -623,6 +784,9 @@ public partial class MainWindow
         var colorSpace = !documentController.Settings.IsHDREditing && format.SupportsExportColorSpace()
             ? documentController.ExportColorSpace
             : ExportColorSpace.Srgb;
+        var includeLocation = format != ExportFormat.RenderedDng && documentController.ExportIncludeLocation;
+        var includeSerialNumbers = format != ExportFormat.RenderedDng && documentController.ExportIncludeSerialNumbers;
+        var jpegQuality = format.SupportsJpegQuality() ? documentController.ExportJpegQualityValue : ExportJpegQuality.Default;
         documentController.ForegroundBusy = true;
         RefreshControls();
         SetStatus(() => Loc.Text("正在导出…"));
@@ -640,7 +804,7 @@ public partial class MainWindow
                 TempCleanup.SweepExpiredExportStagingInDirectory(Path.GetDirectoryName(temp)!, DateTime.UtcNow, TempCleanup.DefaultRetention, stagingDirectory);
                 staging = TempCleanup.BeginExportStaging(temp, stagingDirectory);
                 var activeEngine = EnsureRenderEngine(gpuMode, aiDevice);
-                activeEngine.Render(input, adjustment, film, 0, false, temp, longEdge: size, formatOverride: format, outputSharpening: sharpening, tiffCompression: tiffCompression, exportColorSpace: colorSpace);
+                activeEngine.Render(input, adjustment, film, 0, false, temp, longEdge: size, formatOverride: format, outputSharpening: sharpening, tiffCompression: tiffCompression, exportColorSpace: colorSpace, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers, jpegQuality: jpegQuality);
                 lastBackend = activeEngine.LastBackend;
             });
             if (WindowsFileIdentity.IsSameFile(sourceLock, destination))

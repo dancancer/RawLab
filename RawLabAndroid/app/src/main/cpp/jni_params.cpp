@@ -38,7 +38,7 @@ Java_com_rawlab_android_engine_NativeProcessor_nativeProcessCommitted(JNIEnv* en
     jstring inputPath, jobject inputPixels, jint inputWidth, jint inputHeight,
     jint inputPixelFormat, jstring outputPath, jint format, jint edge, jint longEdge,
     jboolean interactive, jboolean viewportPreview, jobject reusableBitmap, jlong cancellationGeneration,
-    jintArray backendOut) {
+    jintArray backendOut, jint metadataPrivacyFlags, jint jpegQuality) {
     try {
         UtfChars in(env, inputPath), out(env, outputPath);
         if (backendOut && env->GetArrayLength(backendOut) != 1) throw std::invalid_argument("Invalid backend output");
@@ -48,7 +48,8 @@ Java_com_rawlab_android_engine_NativeProcessor_nativeProcessCommitted(JNIEnv* en
         auto* session = guard.get();
         BitmapPixels inputBytes(env, inputPixels, inputWidth, inputHeight, inputPixelFormat);
         const auto options = makeRenderOptions(in.chars, inputBytes, inputWidth, inputHeight, inputPixelFormat,
-            out.chars, format, edge, longEdge, interactive != JNI_FALSE, viewportPreview != JNI_FALSE, nullptr);
+            out.chars, format, edge, longEdge, interactive != JNI_FALSE, viewportPreview != JNI_FALSE, nullptr,
+            false, static_cast<uint32_t>(metadataPrivacyFlags), jpegQuality);
         Buffer buffer;
         const auto status = sony2fuji_session_render_committed(
             session, &options, out.chars ? nullptr : &buffer.value, nullptr);

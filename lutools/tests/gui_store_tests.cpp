@@ -1589,6 +1589,86 @@ void testWp4InputProfileV4Hygiene() {
     }
 }
 
+void testAgentProvenanceAndPreApplyAutoSnapshot() {
+    TempDirGuard guard("rawlab-gui-store-prov-snap");
+    const auto macDir = guard.dir / "mac-data";
+    const auto photoPath = "/Photos/Agent/IMG_0001.ARW";
+
+    GuiStoreOptions macOpts;
+    macOpts.targetPlatform = GuiStorePlatform::MacOS;
+    macOpts.readIdentity = [](const std::string& path, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = path;
+        id.size = 4096;
+        id.macModified = 1700000000.0;
+        id.macFileNumber = 101;
+        return id;
+    };
+
+    // 1. User seed edit (source_kind='user' -> auto_snapshot default false)
+    const Json userReq = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPath},
+        {"is_raster", false},
+        {"source_kind", "user"},
+        {"source_note", "Manual baseline"},
+        {"source_timestamp_ms", 10000},
+        {"adjustments", {{"exposure", 0.3}}},
+    };
+    const auto rUser = syncPhotoEditFromRequestJson(userReq.dump(), macOpts);
+    assert(rUser.ok);
+    const Json jUser = Json::parse(rUser.resultJson);
+    assert(jUser.at("source_kind") == "user");
+    assert(jUser.at("auto_snapshot_id").is_null());
+
+    // 2. Window-takeover session: 2 consecutive edits reuse 1 baseline snapshot capturing user exposure 0.3
+    std::string firstSnapId;
+    for (int i = 1; i <= 2; ++i) {
+        const Json agentReq = {
+            {"data_dir", pathToUtf8(macDir)},
+            {"photo_path", photoPath},
+            {"is_raster", false},
+            {"source_kind", "agent_cli"},
+            {"source_note", "Iteration " + std::to_string(i)},
+            {"source_timestamp_ms", 20000 + i},
+            {"snapshot_session_id", "ipc-takeover-42"},
+            {"adjustments", {{"exposure", 0.3 + 0.2 * i}}},
+        };
+        const auto rAgent = syncPhotoEditFromRequestJson(agentReq.dump(), macOpts);
+        assert(rAgent.ok);
+        const Json jAgent = Json::parse(rAgent.resultJson);
+        assert(jAgent.at("source_kind") == "agent_cli");
+        assert(jAgent.at("auto_snapshot_id").is_string());
+        if (i == 1) firstSnapId = jAgent.at("auto_snapshot_id").get<std::string>();
+        else assert(jAgent.at("auto_snapshot_id").get<std::string>() == firstSnapId);
+    }
+
+    // 3. Standalone apply (default source_kind='agent_mcp', auto_snapshot=true) adds a 2nd snapshot
+    const Json mcpReq = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPath},
+        {"is_raster", false},
+        {"adjustments", {{"exposure", 1.1}}},
+    };
+    const auto rMcp = syncPhotoEditFromRequestJson(mcpReq.dump(), macOpts);
+    assert(rMcp.ok);
+    const Json jMcp = Json::parse(rMcp.resultJson);
+    assert(jMcp.at("source_kind") == "agent_mcp");
+    assert(jMcp.at("auto_snapshot_id").is_string());
+    assert(jMcp.at("auto_snapshot_id").get<std::string>() != firstSnapId);
+
+    // 4. Reject invalid source_kind
+    const Json badReq = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPath},
+        {"is_raster", false},
+        {"source_kind", "invalid_actor"},
+        {"adjustments", {{"exposure", 0.0}}},
+    };
+    const auto rBad = syncPhotoEditFromRequestJson(badReq.dump(), macOpts);
+    assert(!rBad.ok && rBad.status == GuiStoreStatus::InvalidArgument);
+}
+
 int main() {
     testPresetLifecycleAndUnreadablePreservation();
     testHdrVersionsAndValidation();
@@ -1602,6 +1682,7 @@ int main() {
     testMasterRecipeSettingsVersionDefaultsAndPreservation();
     testProcessingV4AndRawDetailSync();
     testWp4InputProfileV4Hygiene();
+    testAgentProvenanceAndPreApplyAutoSnapshot();
     std::cout << "gui_store_tests passed\n";
     return 0;
 }

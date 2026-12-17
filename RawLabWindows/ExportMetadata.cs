@@ -1,7 +1,58 @@
 using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Windows.Media.Imaging;
 
 namespace RawLab.Windows;
+
+internal sealed record ExportPrivacyPreferences(
+    [property: JsonPropertyName("includeLocation")] bool IncludeLocation = false,
+    [property: JsonPropertyName("includeSerialNumbers")] bool IncludeSerialNumbers = false,
+    [property: JsonPropertyName("jpegQuality")] int JpegQuality = ExportJpegQuality.Default);
+
+internal sealed class ExportPreferenceStore
+{
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private readonly string path;
+
+    internal ExportPreferenceStore(string path) => this.path = path;
+
+    internal ExportPrivacyPreferences Read()
+    {
+        try
+        {
+            if (!File.Exists(path)) return new ExportPrivacyPreferences();
+            var parsed = JsonSerializer.Deserialize<ExportPrivacyPreferences>(File.ReadAllText(path));
+            if (parsed == null) return new ExportPrivacyPreferences();
+            var quality = parsed.JpegQuality <= 0 ? ExportJpegQuality.Default : ExportJpegQuality.Clamp(parsed.JpegQuality);
+            return parsed with { JpegQuality = quality };
+        }
+        catch (IOException) { return new ExportPrivacyPreferences(); }
+        catch (UnauthorizedAccessException) { return new ExportPrivacyPreferences(); }
+        catch (JsonException) { return new ExportPrivacyPreferences(); }
+    }
+
+    internal void Write(ExportPrivacyPreferences preferences)
+    {
+        var normalized = preferences with { JpegQuality = ExportJpegQuality.Clamp(preferences.JpegQuality) };
+        var directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+        var tmp = path + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            File.WriteAllText(tmp, JsonSerializer.Serialize(normalized, JsonOptions) + Environment.NewLine);
+            File.Move(tmp, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tmp))
+            {
+                try { File.Delete(tmp); } catch (IOException) { }
+            }
+        }
+    }
+}
 
 internal static class ExportMetadata
 {
@@ -13,8 +64,8 @@ internal static class ExportMetadata
         "Make", "Model", "Artist", "Copyright", "ImageDescription",
         "ModifyDate", "DateTimeOriginal", "CreateDate", "SubSecTime",
         "SubSecTimeOriginal", "SubSecTimeDigitized", "OffsetTime",
-        "OffsetTimeOriginal", "OffsetTimeDigitized", "CameraOwnerName", "SerialNumber",
-        "LensMake", "LensModel", "LensInfo", "LensSerialNumber",
+        "OffsetTimeOriginal", "OffsetTimeDigitized",
+        "LensMake", "LensModel", "LensInfo",
         "ExposureTime", "FNumber", "ExposureProgram", "ISO", "SensitivityType",
         "StandardOutputSensitivity", "RecommendedExposureIndex", "ISOSpeed",
         "ShutterSpeedValue", "ApertureValue", "BrightnessValue", "ExposureCompensation",
@@ -22,6 +73,15 @@ internal static class ExportMetadata
         "FocalLength", "FocalLengthIn35mmFormat", "ExposureMode", "WhiteBalance",
         "DigitalZoomRatio", "SceneCaptureType", "GainControl", "Contrast", "Saturation",
         "Sharpness", "SubjectDistanceRange", "UserComment", "ImageUniqueID"
+    ];
+
+    private static readonly string[] SerialAndOwnerExifTags = [
+        "OwnerName", "CameraOwnerName", "SerialNumber", "BodySerialNumber", "LensSerialNumber"
+    ];
+
+    private static readonly string[] SerialAndOwnerXmpTags = [
+        "-XMP-aux:OwnerName", "-XMP-aux:SerialNumber", "-XMP-aux:LensSerialNumber",
+        "-XMP-exifEX:CameraOwnerName", "-XMP-exifEX:BodySerialNumber", "-XMP-exifEX:LensSerialNumber"
     ];
 
     internal static bool ShouldSkipPreserve(string output) =>
@@ -32,12 +92,21 @@ internal static class ExportMetadata
         string output,
         int width,
         int height,
-        ExportColorSpace exportColorSpace = ExportColorSpace.Srgb)
+        ExportColorSpace exportColorSpace = ExportColorSpace.Srgb,
+        bool includeLocation = false,
+        bool includeSerialNumbers = false)
     {
         var arguments = new List<string> { "-overwrite_original", "-tagsFromFile", input };
         arguments.AddRange(CaptureTags.Select(tag => "-EXIF:" + tag));
+        if (includeSerialNumbers)
+        {
+            arguments.AddRange(SerialAndOwnerExifTags.Select(tag => "-EXIF:" + tag));
+            arguments.AddRange(SerialAndOwnerXmpTags);
+        }
+        if (includeLocation)
+            arguments.Add("-GPS:all");
         arguments.AddRange([
-            "-GPS:all", "-IFD0:Orientation#=1", "-IFD0:Software=RawLab 0.2",
+            "-IFD0:Orientation#=1", "-IFD0:Software=RawLab 0.2",
             $"-IFD0:ImageWidth={width}", $"-IFD0:ImageHeight={height}",
             $"-ExifIFD:ExifImageWidth={width}", $"-ExifIFD:ExifImageHeight={height}",
             $"-ExifIFD:ColorSpace#={exportColorSpace.ExifColorSpaceTag()}", output
@@ -45,7 +114,12 @@ internal static class ExportMetadata
         return arguments;
     }
 
-    internal static void Preserve(string input, string output, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb)
+    internal static void Preserve(
+        string input,
+        string output,
+        ExportColorSpace exportColorSpace = ExportColorSpace.Srgb,
+        bool includeLocation = false,
+        bool includeSerialNumbers = false)
     {
         input = Path.GetFullPath(input);
         output = Path.GetFullPath(output);
@@ -60,7 +134,7 @@ internal static class ExportMetadata
             width = frame.PixelWidth;
             height = frame.PixelHeight;
         }
-        Run(BuildPreserveArguments(input, output, width, height, exportColorSpace));
+        Run(BuildPreserveArguments(input, output, width, height, exportColorSpace, includeLocation, includeSerialNumbers));
     }
 
     // 整批复用常驻 ExifTool 进程；启动失败时 ExifToolSession 内部回退单次调用。

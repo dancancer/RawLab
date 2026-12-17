@@ -202,4 +202,56 @@ extension EditorCoordinator {
     func presentUnreadableLooks() {
         showingUnreadableLooks = true
     }
+
+    var exportLongEdge: Int? {
+        get { exportState.exportLongEdge }
+        set { exportState.exportLongEdge = newValue }
+    }
+    var exportOutputSharpening: OutputSharpening {
+        get { exportState.exportOutputSharpening }
+        set { exportState.exportOutputSharpening = newValue }
+    }
+    var exportTiffCompression: TiffCompression {
+        get { exportState.exportTiffCompression }
+        set { exportState.exportTiffCompression = newValue }
+    }
+    var exportColorSpace: ExportColorSpace {
+        get { exportState.exportColorSpace }
+        set { exportState.exportColorSpace = newValue }
+    }
+    var exportJpegQuality: Int {
+        get { exportState.exportJpegQuality }
+        set { exportState.exportJpegQuality = newValue }
+    }
+    var exportSizeEstimateState: JpegSizeEstimateState {
+        get { exportState.exportSizeEstimateState }
+        set { exportState.exportSizeEstimateState = newValue }
+    }
+    var exportIncludeLocation: Bool {
+        get { exportState.exportIncludeLocation }
+        set { exportState.exportIncludeLocation = newValue }
+    }
+    var exportIncludeSerialNumbers: Bool {
+        get { exportState.exportIncludeSerialNumbers }
+        set { exportState.exportIncludeSerialNumbers = newValue }
+    }
+    var singleExportFormat: BatchOutputFormat {
+        get { exportState.singleExportFormat }
+        set { exportState.singleExportFormat = newValue }
+    }
+
+    func clearFocusPointCache() {
+        focusPointGeneration &+= 1
+        focusPointInfo = nil
+        focusPointSourceRevision = nil
+        focusPointLoading = false
+    }
+
+    func clearExportSizeEstimate() {
+        exportState.exportSizeEstimateTask?.cancel()
+        exportState.exportSizeEstimateTask = nil
+        exportState.exportSizeEstimateGeneration = UUID()
+        exportState.exportSizeEstimateState = .idle
+        exportState.exportSizeEstimateCache.removeAll()
+    }
 }

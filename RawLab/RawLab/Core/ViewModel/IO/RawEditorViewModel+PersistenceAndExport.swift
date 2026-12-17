@@ -191,6 +191,9 @@ extension RawEditorViewModel {
                      outputSharpening: OutputSharpening = .off,
                      tiffCompression: TiffCompression = .deflate,
                      exportColorSpace: ExportColorSpace = .sRGB,
+                     jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                     includeLocation: Bool = false,
+                     includeSerialNumbers: Bool = false,
                      completion: @escaping (Result<Data, Error>) -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
         if settings.isHDREditing && format == .tiff {
@@ -233,6 +236,7 @@ extension RawEditorViewModel {
         let effectiveCompression: TiffCompression = format == .tiff ? tiffCompression : .deflate
         let effectiveColorSpace: ExportColorSpace = (!settings.isHDREditing && format.supportsExportColorSpace)
             ? exportColorSpace : .sRGB
+        let effectiveJpegQuality = format.supportsJpegQuality ? ExportJPEGQuality.clamped(jpegQuality) : ExportJPEGQuality.defaultQuality
 
         isBusy = true
         clearDetailState(releaseRaster: true, keepRequest: true)
@@ -260,6 +264,8 @@ extension RawEditorViewModel {
                         try self.processor.exportHDR(url: sourceURL, settings: hdr, output: output, longEdge: longEdge,
                             outputSharpening: outputSharpening,
                             processing: settings.processing, rawDetail: settings.rawDetail, proRAWDecodeVersion: settings.proRAWDecodeVersion, format: hdrFormat,
+                            jpegQuality: effectiveJpegQuality,
+                            includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
                             progress: { [weak self] fraction in
                                 let clamped = min(1.0, max(0.0, fraction))
                                 let bucket = Int((clamped * 100.0).rounded())
@@ -287,7 +293,9 @@ extension RawEditorViewModel {
                                 exportLongEdge: longEdge,
                                 outputSharpening: outputSharpening,
                                 tiffCompression: effectiveCompression,
-                                exportColorSpace: effectiveColorSpace
+                                exportColorSpace: effectiveColorSpace,
+                                includeLocation: includeLocation,
+                                includeSerialNumbers: includeSerialNumbers
                             )
                             data = try Data(contentsOf: output)
                         } else if format == .png {
@@ -300,7 +308,9 @@ extension RawEditorViewModel {
                                 outputURL: output,
                                 exportLongEdge: longEdge,
                                 outputSharpening: outputSharpening,
-                                exportColorSpace: effectiveColorSpace
+                                exportColorSpace: effectiveColorSpace,
+                                includeLocation: includeLocation,
+                                includeSerialNumbers: includeSerialNumbers
                             )
                             data = try Data(contentsOf: output)
                         } else {
@@ -317,9 +327,11 @@ extension RawEditorViewModel {
                                 from: result.buffer,
                                 sourceURL: sourceURL,
                                 orientation: result.orientation,
-                                quality: 0.92,
+                                quality: CGFloat(effectiveJpegQuality) / 100.0,
                                 sourceIsRaw: true,
-                                exportColorSpace: effectiveColorSpace
+                                exportColorSpace: effectiveColorSpace,
+                                includeLocation: includeLocation,
+                                includeSerialNumbers: includeSerialNumbers
                             )
                             data = output
                         }
@@ -339,7 +351,9 @@ extension RawEditorViewModel {
                                     exportLongEdge: longEdge,
                                     outputSharpening: outputSharpening,
                                     tiffCompression: effectiveCompression,
-                                    exportColorSpace: effectiveColorSpace
+                                    exportColorSpace: effectiveColorSpace,
+                                    includeLocation: includeLocation,
+                                    includeSerialNumbers: includeSerialNumbers
                                 )
                                 return try Data(contentsOf: output)
                             }
@@ -354,7 +368,9 @@ extension RawEditorViewModel {
                                     outputURL: output,
                                     exportLongEdge: longEdge,
                                     outputSharpening: outputSharpening,
-                                    exportColorSpace: effectiveColorSpace
+                                    exportColorSpace: effectiveColorSpace,
+                                    includeLocation: includeLocation,
+                                    includeSerialNumbers: includeSerialNumbers
                                 )
                                 return try Data(contentsOf: output)
                             }
@@ -371,8 +387,10 @@ extension RawEditorViewModel {
                                 from: outputBuffer,
                                 sourceURL: sourceURL,
                                 orientation: source.orientation,
-                                quality: 0.92,
-                                exportColorSpace: effectiveColorSpace
+                                quality: CGFloat(effectiveJpegQuality) / 100.0,
+                                exportColorSpace: effectiveColorSpace,
+                                includeLocation: includeLocation,
+                                includeSerialNumbers: includeSerialNumbers
                             )
                         }
                     }

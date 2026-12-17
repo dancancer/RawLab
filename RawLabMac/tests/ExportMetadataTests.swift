@@ -73,10 +73,12 @@ struct ExportMetadataTests {
         check(CGImageDestinationFinalize(destination), "Create image fixture")
     }
 
-    static func verifyCapture(_ values: [CFString: Any], orientation: UInt32, width: Int, height: Int) {
+    static func verifyCapture(_ values: [CFString: Any], orientation: UInt32, width: Int, height: Int,
+                              expectLocation: Bool = false, expectSerialNumbers: Bool = false) {
         let exif = values[kCGImagePropertyExifDictionary] as! [CFString: Any]
         let tiff = values[kCGImagePropertyTIFFDictionary] as! [CFString: Any]
-        let gps = values[kCGImagePropertyGPSDictionary] as! [CFString: Any]
+        let aux = values[kCGImagePropertyExifAuxDictionary] as? [CFString: Any]
+        let gps = values[kCGImagePropertyGPSDictionary] as? [CFString: Any]
         check(exif[kCGImagePropertyExifDateTimeOriginal] as? String == "2021:03:04 05:06:07", "Original capture date is retained")
         check(abs((exif[kCGImagePropertyExifExposureTime] as! Double) - 0.008) < 1e-8,
               "Shutter speed is retained")
@@ -84,8 +86,27 @@ struct ExportMetadataTests {
               abs((exif[kCGImagePropertyExifFNumber] as! Double) - 2.8) < 1e-6, "ISO and aperture are retained")
         check(exif[kCGImagePropertyExifLensModel] as? String == "Fixture 50mm" &&
               tiff[kCGImagePropertyTIFFMake] as? String == "Fixture Camera", "Camera and lens are retained")
-        check(abs((gps[kCGImagePropertyGPSLatitude] as! Double) - 12.3) < 1e-6 &&
-              gps[kCGImagePropertyGPSLatitudeRef] as? String == "N", "GPS metadata is retained")
+        if expectLocation {
+            check(gps != nil &&
+                  abs((gps?[kCGImagePropertyGPSLatitude] as? Double ?? 0) - 12.3) < 1e-6 &&
+                  gps?[kCGImagePropertyGPSLatitudeRef] as? String == "N", "GPS metadata is retained when enabled")
+        } else {
+            check(gps == nil, "GPS metadata is stripped by default")
+        }
+        if expectSerialNumbers {
+            check(exif[kCGImagePropertyExifBodySerialNumber] as? String == "BODY-SN-123" &&
+                  exif[kCGImagePropertyExifLensSerialNumber] as? String == "LENS-SN-456" &&
+                  exif[kCGImagePropertyExifCameraOwnerName] as? String == "Fixture Owner",
+                  "Serial numbers and camera owner are retained when enabled")
+        } else {
+            check(exif[kCGImagePropertyExifBodySerialNumber] == nil &&
+                  exif[kCGImagePropertyExifLensSerialNumber] == nil &&
+                  exif[kCGImagePropertyExifCameraOwnerName] == nil &&
+                  aux?[kCGImagePropertyExifAuxSerialNumber] == nil &&
+                  aux?[kCGImagePropertyExifAuxLensSerialNumber] == nil &&
+                  aux?[kCGImagePropertyExifAuxOwnerName] == nil,
+                  "Serial numbers and camera owner are stripped by default")
+        }
         check(values[kCGImagePropertyOrientation] as? UInt32 == orientation,
               "Orientation matches the exported pixel orientation")
         check(exif[kCGImagePropertyExifPixelXDimension] as? Int == width &&
@@ -102,7 +123,14 @@ struct ExportMetadataTests {
             kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Fixture Camera", kCGImagePropertyTIFFModel: "Fixture Model"],
             kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2021:03:04 05:06:07",
                 kCGImagePropertyExifExposureTime: 0.008, kCGImagePropertyExifFNumber: 2.8,
-                kCGImagePropertyExifISOSpeedRatings: [400], kCGImagePropertyExifLensModel: "Fixture 50mm"],
+                kCGImagePropertyExifISOSpeedRatings: [400], kCGImagePropertyExifLensModel: "Fixture 50mm",
+                kCGImagePropertyExifBodySerialNumber: "BODY-SN-123",
+                kCGImagePropertyExifLensSerialNumber: "LENS-SN-456",
+                kCGImagePropertyExifCameraOwnerName: "Fixture Owner"],
+            kCGImagePropertyExifAuxDictionary: [
+                kCGImagePropertyExifAuxSerialNumber: "AUX-BODY-SN-123",
+                kCGImagePropertyExifAuxLensSerialNumber: "AUX-LENS-SN-456",
+                kCGImagePropertyExifAuxOwnerName: "Fixture Owner"],
             kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 12.3, kCGImagePropertyGPSLatitudeRef: "N",
                 kCGImagePropertyGPSLongitude: 45.6, kCGImagePropertyGPSLongitudeRef: "E"]
         ]
@@ -138,6 +166,15 @@ struct ExportMetadataTests {
         let jpegURL = output.appendingPathComponent("ios-encoder.jpg")
         try jpeg.write(to: jpegURL)
         verifyCapture(properties(jpegURL), orientation: 6, width: 3, height: 2)
+        for (incLoc, incSer) in [(true, false), (false, true), (true, true)] {
+            let optJpeg = try ExportMetadata.jpegData(
+                image: image(), sourceURL: original, orientation: .right, quality: 0.92,
+                includeLocation: incLoc, includeSerialNumbers: incSer)
+            let optURL = output.appendingPathComponent("privacy-\(incLoc)-\(incSer).jpg")
+            try optJpeg.write(to: optURL)
+            verifyCapture(properties(optURL), orientation: 6, width: 3, height: 2,
+                          expectLocation: incLoc, expectSerialNumbers: incSer)
+        }
         check(try Data(contentsOf: original) == originalBytes, "Source file is unchanged")
         do {
             try ExportMetadata.preserve(from: original, in: original)

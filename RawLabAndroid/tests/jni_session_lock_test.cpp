@@ -57,7 +57,7 @@ jlong JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRender(JNIEnv
 jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeSampleHsl(
     JNIEnv*, jclass, jlong, jlong, jstring, jint, jlong, jlong, jfloat, jfloat, jlong);
 void JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportProRAW(
-    JNIEnv*, jclass, jlong, jstring, jstring, jint, jboolean, jbyteArray, jstring, jstring, jlong, jobject);
+    JNIEnv*, jclass, jlong, jstring, jstring, jint, jboolean, jbyteArray, jstring, jstring, jlong, jobject, jint, jint);
 jfloatArray JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativePlane(JNIEnv*, jclass, jlong, jboolean);
 jlong JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRetain(JNIEnv*, jclass, jlong);
 jint JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeAnalyzePairLuminance(JNIEnv*, jclass, jlong, jintArray, jfloatArray);
@@ -69,7 +69,7 @@ void JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeSdrBitmap(JNIE
 void JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(JNIEnv*, jclass, jlong);
 jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeMetadata(JNIEnv*, jclass, jlong);
 void JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportJpeg(
-    JNIEnv*, jclass, jlong, jlong, jstring, jstring, jint, jlong, jobject);
+    JNIEnv*, jclass, jlong, jlong, jstring, jstring, jint, jlong, jobject, jint, jint);
 jdouble JNICALL Java_com_rawlab_android_engine_ToneCurveSampling_nativeSampleParametricValue(
     JNIEnv*, jclass, jdoubleArray, jdouble);
 jintArray JNICALL Java_com_rawlab_android_editor_inspection_InspectionNative_nativeInferSourceSize(
@@ -120,7 +120,7 @@ jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeRenderSharp
 void JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeApplyParamsJson(JNIEnv*, jobject, jlong, jstring);
 void JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeApplyParamsBinary(JNIEnv*, jobject, jlong, jbyteArray);
 jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeProcessCommitted(
-    JNIEnv*, jobject, jlong, jstring, jobject, jint, jint, jint, jstring, jint, jint, jint, jboolean, jboolean, jobject, jlong, jintArray);
+    JNIEnv*, jobject, jlong, jstring, jobject, jint, jint, jint, jstring, jint, jint, jint, jboolean, jboolean, jobject, jlong, jintArray, jint, jint);
 jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeProcessRoiCommitted(
     JNIEnv*, jobject, jlong, jstring, jobject, jint, jint, jint, jfloat, jfloat, jfloat, jfloat, jint, jlong);
 jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeSampleHslCommitted(
@@ -2607,7 +2607,7 @@ void testHdrPairReleaseDuringExportConcurrency() {
     std::thread tExport([&] {
         LocalEnv env;
         Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportJpeg(
-            env.ptr(), nullptr, exportPair, 0, makeJString("src.jpg"), makeJString("out.jpg"), SONY2FUJI_HDR_COLOR_SRGB, -1, nullptr);
+            env.ptr(), nullptr, exportPair, 0, makeJString("src.jpg"), makeJString("out.jpg"), SONY2FUJI_HDR_COLOR_SRGB, -1, nullptr, 0, 95);
         exportEx = consumeException();
     });
     ThreadJoiner jExport{tExport};
@@ -2808,7 +2808,7 @@ void testCachedJniFieldAndClassLookups() {
     jbyteArray fp = makeJByteArray(std::vector<jbyte>(32, 7));
     Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportProRAW(
         env.ptr(), nullptr, s, makeJString("in.dng"), makeJString(hdrJson), 0, JNI_TRUE, fp,
-        makeJString("/tmp"), makeJString("/tmp/out.jpg"), -1, nullptr);
+        makeJString("/tmp"), makeJString("/tmp/out.jpg"), -1, nullptr, 0, 95);
     require(!consumeException().active, "nativeExportProRAW failed");
 
     require(gFindClassCalls.load(std::memory_order_relaxed) == findBefore,
@@ -3161,7 +3161,7 @@ void testHdrSessionProgressCallbackAndScopeCleanup() {
     }
 
     Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportJpeg(
-        env.ptr(), nullptr, p, s, makeJString("src.jpg"), makeJString("out.jpg"), SONY2FUJI_HDR_COLOR_SRGB, -1, listener);
+        env.ptr(), nullptr, p, s, makeJString("src.jpg"), makeJString("out.jpg"), SONY2FUJI_HDR_COLOR_SRGB, -1, listener, 0, 95);
     require(!consumeException().active, "Session-scoped nativeExportJpeg with progress listener failed");
     {
         std::lock_guard<std::mutex> jniLock(gJniMutex);
@@ -3739,7 +3739,7 @@ void testParamsCommittedJniRoundTrip() {
 
     jobject frame = Java_com_rawlab_android_engine_NativeProcessor_nativeProcessCommitted(
         env.ptr(), nullptr, s, makeJString("/tmp/committed.arw"), nullptr, 0, 0, 0, nullptr, 0, 400, 0,
-        JNI_FALSE, JNI_FALSE, nullptr, -1L, nullptr);
+        JNI_FALSE, JNI_FALSE, nullptr, -1L, nullptr, 0, 95);
     ex = consumeException();
     require(frame != nullptr && !ex.active, "nativeProcessCommitted succeeded: " + ex.message);
 

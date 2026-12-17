@@ -128,6 +128,7 @@ public partial class MainWindow : Window
         AutomationProperties.SetAutomationId(ValueText, "ParameterValueText");
 
         InitializeHDRPresentation();
+        InitializeAgentSubsystem(appPaths);
         if (Application.Current != null) EditorAppearance.Apply(Application.Current.Resources);
 
         void RefreshLanguage()
@@ -157,6 +158,8 @@ public partial class MainWindow : Window
             RefreshRenderLabels();
             RefreshSaveNotice();
             RefreshInspection();
+            ScopesPanelHost?.RefreshLocalization();
+            RefreshAgentUiState();
             if (localizedStatus != null)
             {
                 var statusText = localizedStatus();
@@ -171,8 +174,10 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             Loc.Changed -= RefreshLanguage;
+            ShutdownAgentSubsystem();
             InvalidateMaskOverlayCache();
             DisposeMasterRecipePreviews();
+            ClearScopesCache();
         };
 
         foreach (var navigation in new UIElement[] { Groups, Tools, OpenPhoto, AdjustToggleButton, MainMenu })
@@ -346,6 +351,7 @@ public partial class MainWindow : Window
         };
         InitializeHslTarget();
         InitializeInspection();
+        InitializeScopes();
         InitializeWbProbe();
         InitializePointColorProbe();
         InitializeLocalTools();

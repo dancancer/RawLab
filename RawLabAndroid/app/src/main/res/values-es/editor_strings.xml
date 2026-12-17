@@ -292,7 +292,16 @@
     <string name="editor_statistics_unavailable">"Estadísticas no disponibles"</string>
     <string name="editor_zoom_display">"Zoom y visualización"</string>
     <string name="empty_hint">"Elige un RAW de un álbum o impórtalo desde los archivos del sistema."</string>
+    <string name="export_approx_batch_size">"Total estimado ~%1$s"</string>
+    <string name="export_approx_size">"Aprox. ~%1$s"</string>
     <string name="export_color_space">"Espacio de color"</string>
+    <string name="export_estimated_file_size">"Tamaño estimado del archivo"</string>
+    <string name="export_estimating_size">"Calculando…"</string>
+    <string name="export_format">"Formato de exportación"</string>
+    <string name="export_include_location">"Incluir ubicación (GPS)"</string>
+    <string name="export_include_serial_numbers">"Incluir números de serie (cámara y objetivo)"</string>
+    <string name="export_metadata_privacy">"Privacidad de metadatos"</string>
+    <string name="export_privacy_hint">"La ubicación (GPS), los números de serie de cámara/objetivo y el propietario se eliminan por defecto por privacidad."</string>
     <string name="fine_adjustments">"Ajustes finos"</string>
     <string name="focus_point_label">"Punto de enfoque"</string>
     <string name="focus_point_not_raw">"La visualización del punto de enfoque solo es compatible con fotos RAW"</string>
@@ -382,7 +391,7 @@
     <string name="invalid_color_grading">"Valores de gradación de color no válidos"</string>
     <string name="invalid_tone_controls">"Valores de punto negro, punto blanco o intensidad no válidos"</string>
     <string name="invalid_tone_curve">"Valores de curva no válidos"</string>
-    <string name="jpeg_description">"sRGB · calidad 95 · metadatos de captura"</string>
+    <string name="jpeg_description">"sRGB · calidad JPEG ajustable · metadatos de captura"</string>
     <string name="lens_crop_input">"Factor de recorte de la cámara"</string>
     <string name="lens_defringe">"Eliminar halos"</string>
     <string name="lens_defringe_green">"Halos verdes"</string>

@@ -144,6 +144,10 @@
       "formats": [],
       "source": "AI 降噪（实验）"
     },
+    "API Key（仅保存在 Windows DPAPI 本地加密库）": {
+      "source": "API Key（仅保存在 Windows DPAPI 本地加密库）",
+      "formats": []
+    },
     "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。": {
       "formats": [],
       "source": "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。"
@@ -159,6 +163,10 @@
     "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。": {
       "formats": [],
       "source": "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。"
+    },
+    "Agent 接管中": {
+      "source": "Agent 接管中",
+      "formats": []
     },
     "Agent 配方不支持 AI 降噪，请先关闭 AI 降噪。": {
       "formats": [],
@@ -373,13 +381,32 @@
       "formats": [],
       "source": "HSL"
     },
+    "JPEG 质量": {
+      "formats": [],
+      "source": "JPEG 质量"
+    },
+    "JPEG 质量 ({0})…": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "JPEG 质量 ({0})…"
+    },
     "JPEG…": {
       "formats": [],
       "source": "JPEG…"
     },
-    "JPEG：质量 95，保留可读取拍摄信息。": {
-      "formats": [],
-      "source": "JPEG：质量 95，保留可读取拍摄信息。"
+    "JPEG：质量 {0}（{1}），保留可读取拍摄信息。": {
+      "formats": [
+        "{0}",
+        "{1}"
+      ],
+      "source": "JPEG：质量 {0}（{1}），保留可读取拍摄信息。"
+    },
+    "JPEG：质量 {0}，保留可读取拍摄信息。": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "JPEG：质量 {0}，保留可读取拍摄信息。"
     },
     "Kodak": {
       "formats": [],
@@ -417,6 +444,10 @@
       "formats": [],
       "source": "Mac 需要同架构、签名身份匹配的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。"
     },
+    "OpenAI 兼容接口": {
+      "source": "OpenAI 兼容接口",
+      "formats": []
+    },
     "PNG · 16-bit…": {
       "formats": [],
       "source": "PNG · 16-bit…"
@@ -444,6 +475,10 @@
     "RAW 降噪": {
       "formats": [],
       "source": "RAW 降噪"
+    },
+    "RGB 分量": {
+      "formats": [],
+      "source": "RGB 分量"
     },
     "RGB 直方图": {
       "formats": [],
@@ -666,6 +701,10 @@
       "formats": [],
       "source": "上移"
     },
+    "上移示波器卡片": {
+      "formats": [],
+      "source": "上移示波器卡片"
+    },
     "下次退出时安装": {
       "formats": [],
       "source": "下次退出时安装"
@@ -673,6 +712,10 @@
     "下移": {
       "formats": [],
       "source": "下移"
+    },
+    "下移示波器卡片": {
+      "formats": [],
+      "source": "下移示波器卡片"
     },
     "下载失败（HTTP {0}），请稍后重试。": {
       "formats": [
@@ -740,6 +783,10 @@
       "formats": [],
       "source": "不限"
     },
+    "专业示波器": {
+      "formats": [],
+      "source": "专业示波器"
+    },
     "中性": {
       "formats": [],
       "source": "中性"
@@ -776,9 +823,17 @@
       "formats": [],
       "source": "乡村秋日 · 古典油画"
     },
+    "云端": {
+      "source": "云端",
+      "formats": []
+    },
     "云端上传暂不可用，请先将诊断包保存到设备后发送。": {
       "formats": [],
       "source": "云端上传暂不可用，请先将诊断包保存到设备后发送。"
+    },
+    "云端预览上传已授权（仅传缩放 JPEG，绝不传原图）": {
+      "source": "云端预览上传已授权（仅传缩放 JPEG，绝不传原图）",
+      "formats": []
     },
     "交互预览": {
       "formats": [],
@@ -791,6 +846,10 @@
     "交集": {
       "formats": [],
       "source": "交集"
+    },
+    "亮度波形": {
+      "formats": [],
+      "source": "亮度波形"
     },
     "亮度范围": {
       "formats": [],
@@ -819,6 +878,10 @@
     "仅作用于明度": {
       "formats": [],
       "source": "仅作用于明度"
+    },
+    "仅允许本地离线回环地址": {
+      "source": "仅允许本地离线回环地址",
+      "formats": []
     },
     "仅大类互斥（细项可多开）": {
       "formats": [],
@@ -910,6 +973,14 @@
       "formats": [],
       "source": "伪红外（旧版）"
     },
+    "估算中…": {
+      "formats": [],
+      "source": "估算中…"
+    },
+    "估算文件大小": {
+      "formats": [],
+      "source": "估算文件大小"
+    },
     "位置与尺寸": {
       "formats": [],
       "source": "位置与尺寸"
@@ -929,6 +1000,10 @@
     "低饱和保护": {
       "formats": [],
       "source": "低饱和保护"
+    },
+    "低饱和冷静纪实，增强纹理与对比": {
+      "source": "低饱和冷静纪实，增强纹理与对比",
+      "formats": []
     },
     "作者的小红书主页": {
       "formats": [],
@@ -1026,17 +1101,41 @@
       "formats": [],
       "source": "候选效果"
     },
+    "停止": {
+      "source": "停止",
+      "formats": []
+    },
+    "停止接管": {
+      "source": "停止接管",
+      "formats": []
+    },
     "停用": {
       "formats": [],
       "source": "停用"
+    },
+    "允许云端预览": {
+      "source": "允许云端预览",
+      "formats": []
     },
     "允许使用统计": {
       "formats": [],
       "source": "允许使用统计"
     },
+    "允许外部 Agent 接管当前窗口？": {
+      "source": "允许外部 Agent 接管当前窗口？",
+      "formats": []
+    },
+    "允许接管": {
+      "source": "允许接管",
+      "formats": []
+    },
     "元数据匹配": {
       "formats": [],
       "source": "元数据匹配"
+    },
+    "元数据隐私": {
+      "formats": [],
+      "source": "元数据隐私"
     },
     "先比较候选效果，再选择导入。候选包含推测，不能证明已还原作者效果。": {
       "formats": [],
@@ -1130,6 +1229,14 @@
       "formats": [],
       "source": "关闭对比"
     },
+    "关闭提示": {
+      "source": "关闭提示",
+      "formats": []
+    },
+    "关闭暗房助手": {
+      "source": "关闭暗房助手",
+      "formats": []
+    },
     "关闭观察层": {
       "formats": [],
       "source": "关闭观察层"
@@ -1186,6 +1293,10 @@
       "formats": [],
       "source": "几何与镜头"
     },
+    "几何编辑期间暂不显示示波器": {
+      "formats": [],
+      "source": "几何编辑期间暂不显示示波器"
+    },
     "几何：左边 {0:0.##}% · 顶边 {1:0.##}% · 宽度 {2:0.##}% · 高度 {3:0.##}% · 旋转 {4}° · 拉直 {5:0.##}°": {
       "formats": [
         "{0:0.##}",
@@ -1220,6 +1331,10 @@
     "切换曲线模式": {
       "formats": [],
       "source": "切换曲线模式"
+    },
+    "切换示波器分析调整前或调整后画面": {
+      "formats": [],
+      "source": "切换示波器分析调整前或调整后画面"
     },
     "删除": {
       "formats": [],
@@ -1259,9 +1374,17 @@
       "formats": [],
       "source": "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。"
     },
+    "包含位置信息 (GPS)": {
+      "formats": [],
+      "source": "包含位置信息 (GPS)"
+    },
     "包含几何或镜头调整。": {
       "formats": [],
       "source": "包含几何或镜头调整。"
+    },
+    "包含相机与镜头序列号": {
+      "formats": [],
+      "source": "包含相机与镜头序列号"
     },
     "化学边缘锐度 (Acutance)": {
       "formats": [],
@@ -1282,6 +1405,10 @@
     "半径": {
       "formats": [],
       "source": "半径"
+    },
+    "单步撤销调整": {
+      "source": "单步撤销调整",
+      "formats": []
     },
     "印片纸 / 扩印": {
       "formats": [],
@@ -1681,6 +1808,10 @@
       "formats": [],
       "source": "外观表（LookTable）"
     },
+    "外部 Agent 接管（本地 IPC）": {
+      "source": "外部 Agent 接管（本地 IPC）",
+      "formats": []
+    },
     "外部参考 · {0}": {
       "formats": [
         "{0}"
@@ -1717,6 +1848,16 @@
       "formats": [],
       "source": "存储与缓存"
     },
+    "存入 DPAPI": {
+      "source": "存入 DPAPI",
+      "formats": []
+    },
+    "安全钳位：{0}": {
+      "source": "安全钳位：{0}",
+      "formats": [
+        "{0}"
+      ]
+    },
     "安装支持与恢复说明": {
       "formats": [],
       "source": "安装支持与恢复说明"
@@ -1732,6 +1873,10 @@
     "官方手动下载": {
       "formats": [],
       "source": "官方手动下载"
+    },
+    "实时执行步骤": {
+      "source": "实时执行步骤",
+      "formats": []
     },
     "实际像素 · 100%": {
       "formats": [],
@@ -2045,6 +2190,10 @@
       "formats": [],
       "source": "展开直方图"
     },
+    "展开示波器": {
+      "formats": [],
+      "source": "展开示波器"
+    },
     "展开调整栏": {
       "formats": [],
       "source": "展开调整栏"
@@ -2058,6 +2207,10 @@
         "{0}"
       ],
       "source": "已下载 AI 降噪模型（约 {0} MB）。"
+    },
+    "已从 DPAPI 加密库删除": {
+      "source": "已从 DPAPI 加密库删除",
+      "formats": []
     },
     "已保存": {
       "formats": [],
@@ -2073,9 +2226,23 @@
       ],
       "source": "已保存 {0} 张 · 未变化 {1} 张 · 已跳过 {2} 张 · 已撤销 {3} 张 · 未完成 {4} 张"
     },
+    "已保存至 DPAPI": {
+      "source": "已保存至 DPAPI",
+      "formats": []
+    },
     "已保存调色快照": {
       "formats": [],
       "source": "已保存调色快照"
+    },
+    "已保存预设“{0}”。": {
+      "source": "已保存预设“{0}”。",
+      "formats": [
+        "{0}"
+      ]
+    },
+    "已停止外部/助手接管。": {
+      "source": "已停止外部/助手接管。",
+      "formats": []
     },
     "已停用": {
       "formats": [],
@@ -2092,6 +2259,10 @@
     "已匹配镜头": {
       "formats": [],
       "source": "已匹配镜头"
+    },
+    "已单步撤销": {
+      "source": "已单步撤销",
+      "formats": []
     },
     "已取消下载 AI 降噪模型。": {
       "formats": [],
@@ -2124,6 +2295,10 @@
     "已复制": {
       "formats": [],
       "source": "已复制"
+    },
+    "已安全存入 Windows DPAPI 加密库": {
+      "source": "已安全存入 Windows DPAPI 加密库",
+      "formats": []
     },
     "已导出": {
       "formats": [],
@@ -2203,6 +2378,10 @@
     "已恢复上次调整": {
       "formats": [],
       "source": "已恢复上次调整"
+    },
+    "已恢复到接管前基线。": {
+      "source": "已恢复到接管前基线。",
+      "formats": []
     },
     "已撤销": {
       "formats": [],
@@ -2373,6 +2552,10 @@
       ],
       "source": "应用当前设置到 {0} 张照片？"
     },
+    "应用方案": {
+      "source": "应用方案",
+      "formats": []
+    },
     "应用调整": {
       "formats": [],
       "source": "应用调整"
@@ -2454,6 +2637,10 @@
     "当前工具": {
       "formats": [],
       "source": "当前工具"
+    },
+    "当前已有接管会话正在运行。": {
+      "source": "当前已有接管会话正在运行。",
+      "formats": []
     },
     "当前文件夹没有其他照片": {
       "formats": [],
@@ -2567,6 +2754,10 @@
       "formats": [],
       "source": "性能与 AI"
     },
+    "恢复到接管前": {
+      "source": "恢复到接管前",
+      "formats": []
+    },
     "恢复当前照片的全部调整，不改写原始照片。": {
       "formats": [],
       "source": "恢复当前照片的全部调整，不改写原始照片。"
@@ -2651,6 +2842,10 @@
       "formats": [],
       "source": "打开照片"
     },
+    "打开照片后显示示波器": {
+      "formats": [],
+      "source": "打开照片后显示示波器"
+    },
     "打开许可文件夹": {
       "formats": [],
       "source": "打开许可文件夹"
@@ -2706,6 +2901,10 @@
       ],
       "source": "拍摄时：{0} K / {1}"
     },
+    "拒绝": {
+      "source": "拒绝",
+      "formats": []
+    },
     "拖入照片，或添加目录开始浏览": {
       "formats": [],
       "source": "拖入照片，或添加目录开始浏览"
@@ -2746,11 +2945,33 @@
       "formats": [],
       "source": "排除来源照片后没有可同步的目标。"
     },
+    "接管前基准": {
+      "source": "接管前基准",
+      "formats": []
+    },
+    "接管期间将自动锁定滑块与导出，保留缩放、A/B 对比与示波器检查，并创建接管前基线快照。可随时点击“停止接管”。": {
+      "source": "接管期间将自动锁定滑块与导出，保留缩放、A/B 对比与示波器检查，并创建接管前基线快照。可随时点击“停止接管”。",
+      "formats": []
+    },
     "控制点 {0}": {
       "formats": [
         "{0}"
       ],
       "source": "控制点 {0}"
+    },
+    "推理后端": {
+      "source": "推理后端",
+      "formats": []
+    },
+    "推理步骤 #{0}": {
+      "source": "推理步骤 #{0}",
+      "formats": [
+        "{0}"
+      ]
+    },
+    "推理轨迹": {
+      "source": "推理轨迹",
+      "formats": []
     },
     "插值方式": {
       "formats": [],
@@ -2768,6 +2989,10 @@
       "formats": [],
       "source": "撤销"
     },
+    "撤销上传授权": {
+      "source": "撤销上传授权",
+      "formats": []
+    },
     "操作已失效": {
       "formats": [],
       "source": "操作已失效"
@@ -2779,6 +3004,12 @@
     "支持多种 RAW 格式。首次处理时间取决于设备，完成后可复用结果。": {
       "formats": [],
       "source": "支持多种 RAW 格式。首次处理时间取决于设备，完成后可复用结果。"
+    },
+    "收敛校准 #{0}": {
+      "source": "收敛校准 #{0}",
+      "formats": [
+        "{0}"
+      ]
     },
     "收起": {
       "formats": [],
@@ -2809,6 +3040,10 @@
     "收起直方图": {
       "formats": [],
       "source": "收起直方图"
+    },
+    "收起示波器": {
+      "formats": [],
+      "source": "收起示波器"
     },
     "收起调整栏": {
       "formats": [],
@@ -3236,10 +3471,6 @@
       "formats": [],
       "source": "普通降噪参数已保留，关闭 AI 降噪即可恢复。"
     },
-    "智能修图助手（v0.18 预留）": {
-      "formats": [],
-      "source": "智能修图助手（v0.18 预留）"
-    },
     "智能助手": {
       "formats": [],
       "source": "智能助手"
@@ -3279,6 +3510,26 @@
     "暖金光影 · 质感人像": {
       "formats": [],
       "source": "暖金光影 · 质感人像"
+    },
+    "暗房助手": {
+      "source": "暗房助手",
+      "formats": []
+    },
+    "暗房助手仅发送当前预览缩放 JPEG 与直方图遥测数据，绝不会上传您的原始 RAW 文件。可在设置中随时重置授权或切换回本地离线模型。": {
+      "source": "暗房助手仅发送当前预览缩放 JPEG 与直方图遥测数据，绝不会上传您的原始 RAW 文件。可在设置中随时重置授权或切换回本地离线模型。",
+      "formats": []
+    },
+    "暗房助手方案已应用": {
+      "source": "暗房助手方案已应用",
+      "formats": []
+    },
+    "暗房助手模型配置": {
+      "source": "暗房助手模型配置",
+      "formats": []
+    },
+    "暗房助手预设": {
+      "source": "暗房助手预设",
+      "formats": []
     },
     "暗角": {
       "formats": [],
@@ -3419,6 +3670,10 @@
       "formats": [],
       "source": "更新设置已重建，请退出并重新打开应用"
     },
+    "最多固定 4 个颜色锚点": {
+      "formats": [],
+      "source": "最多固定 4 个颜色锚点"
+    },
     "最终已保存参数": {
       "formats": [],
       "source": "最终已保存参数"
@@ -3426,6 +3681,10 @@
     "最近使用": {
       "formats": [],
       "source": "最近使用"
+    },
+    "最近由 Agent 调整": {
+      "source": "最近由 Agent 调整",
+      "formats": []
     },
     "有可用更新": {
       "formats": [],
@@ -3438,6 +3697,14 @@
     "服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。": {
       "formats": [],
       "source": "服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。"
+    },
+    "服务端点 URL": {
+      "source": "服务端点 URL",
+      "formats": []
+    },
+    "未产生参数变化": {
+      "source": "未产生参数变化",
+      "formats": []
     },
     "未包含几何与镜头。": {
       "formats": [],
@@ -3499,6 +3766,18 @@
       "formats": [],
       "source": "未选择任何调整。"
     },
+    "未配置": {
+      "source": "未配置",
+      "formats": []
+    },
+    "未钉选画布锚点": {
+      "source": "未钉选画布锚点",
+      "formats": []
+    },
+    "本地离线 VLM（Ollama / LM Studio）": {
+      "source": "本地离线 VLM（Ollama / LM Studio）",
+      "formats": []
+    },
     "本地记录损坏。": {
       "formats": [],
       "source": "本地记录损坏。"
@@ -3514,6 +3793,18 @@
     "本次会话暂无编辑历史。": {
       "formats": [],
       "source": "本次会话暂无编辑历史。"
+    },
+    "本次参数调整幅度较大（{0}），是否继续应用？": {
+      "source": "本次参数调整幅度较大（{0}），是否继续应用？",
+      "formats": [
+        "{0}"
+      ]
+    },
+    "来源：{0}": {
+      "source": "来源：{0}",
+      "formats": [
+        "{0}"
+      ]
     },
     "来源：{0} · {1} 项调整": {
       "formats": [
@@ -3556,6 +3847,10 @@
     "柔光阈值": {
       "formats": [],
       "source": "柔光阈值"
+    },
+    "柔和电影人像，肤色通透自然": {
+      "source": "柔和电影人像，肤色通透自然",
+      "formats": []
     },
     "查看(_V)": {
       "formats": [],
@@ -3668,6 +3963,10 @@
     "模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。": {
       "formats": [],
       "source": "模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。"
+    },
+    "模型名称": {
+      "source": "模型名称",
+      "formats": []
     },
     "横向色差": {
       "formats": [],
@@ -3803,6 +4102,10 @@
     "正在生成预览…": {
       "formats": [],
       "source": "正在生成预览…"
+    },
+    "正在等待 Agent 发送调整步骤…": {
+      "source": "正在等待 Agent 发送调整步骤…",
+      "formats": []
     },
     "正在等待编辑和任务处理完成": {
       "formats": [],
@@ -4064,6 +4367,10 @@
       "formats": [],
       "source": "清空选择"
     },
+    "清除": {
+      "source": "清除",
+      "formats": []
+    },
     "清除搜索": {
       "formats": [],
       "source": "清除搜索"
@@ -4119,6 +4426,10 @@
     "点选添加锚点": {
       "formats": [],
       "source": "点选添加锚点"
+    },
+    "点选锚点": {
+      "source": "点选锚点",
+      "formats": []
     },
     "点颜色": {
       "formats": [],
@@ -4400,6 +4711,10 @@
       "formats": [],
       "source": "省略自动黑位"
     },
+    "矢量示波器": {
+      "formats": [],
+      "source": "矢量示波器"
+    },
     "确定": {
       "formats": [],
       "source": "确定"
@@ -4407,6 +4722,10 @@
     "确定删除已下载的 AI 降噪模型？": {
       "formats": [],
       "source": "确定删除已下载的 AI 降噪模型？"
+    },
+    "确认上传缩放预览图到云端 VLM？": {
+      "source": "确认上传缩放预览图到云端 VLM？",
+      "formats": []
     },
     "确认兼容导入": {
       "formats": [],
@@ -4426,9 +4745,19 @@
       "formats": [],
       "source": "磁盘可用空间不足，请清理空间后重试。"
     },
+    "离线": {
+      "source": "离线",
+      "formats": []
+    },
     "移除": {
       "formats": [],
       "source": "移除"
+    },
+    "移除锚点 {0}": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "移除锚点 {0}"
     },
     "稍后提醒": {
       "formats": [],
@@ -4565,6 +4894,12 @@
     "红色": {
       "formats": [],
       "source": "红色"
+    },
+    "约 ~{0}": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "约 ~{0}"
     },
     "纯预览": {
       "formats": [],
@@ -4834,6 +5169,10 @@
       "formats": [],
       "source": "色彩空间"
     },
+    "色彩锚点": {
+      "source": "色彩锚点",
+      "formats": []
+    },
     "色彩降噪": {
       "formats": [],
       "source": "色彩降噪"
@@ -5033,6 +5372,12 @@
     "语言": {
       "formats": [],
       "source": "语言"
+    },
+    "说明：{0}": {
+      "source": "说明：{0}",
+      "formats": [
+        "{0}"
+      ]
     },
     "请使用 {0} 的步进。": {
       "formats": [
@@ -5294,6 +5639,10 @@
       "formats": [],
       "source": "输入调整"
     },
+    "输入调色目标并运行，助手将结合当前预览图与示波器指标分步给出调整。": {
+      "source": "输入调色目标并运行，助手将结合当前预览图与示波器指标分步给出调整。",
+      "formats": []
+    },
     "输入颜色": {
       "formats": [],
       "source": "输入颜色"
@@ -5342,6 +5691,10 @@
       "formats": [],
       "source": "过饱和熔断热力图"
     },
+    "运行助手": {
+      "source": "运行助手",
+      "formats": []
+    },
     "近似基础 · 未验证": {
       "formats": [],
       "source": "近似基础 · 未验证"
@@ -5375,6 +5728,10 @@
         "{0}"
       ],
       "source": "退出码 {0}。"
+    },
+    "退出试看": {
+      "source": "退出试看",
+      "formats": []
     },
     "适合窗口": {
       "formats": [],
@@ -5479,6 +5836,10 @@
       "formats": [],
       "source": "通用"
     },
+    "通透自然，压暗过曝高光并保留暗部层次": {
+      "source": "通透自然，压暗过曝高光并保留暗部层次",
+      "formats": []
+    },
     "通道边界像素：方案 {0}% · 参考 {1}%": {
       "formats": [
         "{0}",
@@ -5513,6 +5874,10 @@
     "酒井贵弘": {
       "formats": [],
       "source": "酒井贵弘"
+    },
+    "采样来源": {
+      "formats": [],
+      "source": "采样来源"
     },
     "重做": {
       "formats": [],
@@ -5878,6 +6243,14 @@
       "formats": [],
       "source": "隐私与诊断"
     },
+    "零写入实时预览": {
+      "source": "零写入实时预览",
+      "formats": []
+    },
+    "零写入实时预览方案（尚未写入数据库）": {
+      "source": "零写入实时预览方案（尚未写入数据库）",
+      "formats": []
+    },
     "霓虹都市 · 冷青粉紫": {
       "formats": [],
       "source": "霓虹都市 · 冷青粉紫"
@@ -5901,6 +6274,12 @@
     "项目与作者": {
       "formats": [],
       "source": "项目与作者"
+    },
+    "预估总计 ~{0}": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "预估总计 ~{0}"
     },
     "预览": {
       "formats": [],
@@ -6040,6 +6419,10 @@
       "formats": [],
       "source": "首尔都市霓虹夜景，冷青基底与粉紫高光对撞，雨夜路面反射倒影"
     },
+    "首次向云端模型发送预览前将弹窗请求明确授权": {
+      "source": "首次向云端模型发送预览前将弹窗请求明确授权",
+      "formats": []
+    },
     "验证失败": {
       "formats": [],
       "source": "验证失败"
@@ -6161,9 +6544,13 @@
       "formats": [],
       "source": "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。"
     },
-    "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。": {
+    "默认开启，仅监听当前用户 ACL 命名管道（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。": {
+      "source": "默认开启，仅监听当前用户 ACL 命名管道（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。",
+      "formats": []
+    },
+    "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。": {
       "formats": [],
-      "source": "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。"
+      "source": "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。"
     },
     "默认范围": {
       "formats": [],
@@ -6301,6 +6688,14 @@
       "ja": "AIノイズ除去には、DirectMLに対応したD3D12ハードウェアGPUが必要です。",
       "zh-Hans": "AI 降噪需要支持 DirectML 的 D3D12 硬件显卡。"
     },
+    "API Key（仅保存在 Windows DPAPI 本地加密库）": {
+      "zh-Hans": "API Key（仅保存在 Windows DPAPI 本地加密库）",
+      "en": "API Key (Windows DPAPI Local Store Only)",
+      "de": "API-Schlüssel (nur lokaler Windows-DPAPI-Speicher)",
+      "fr": "Clé API (stockage local Windows DPAPI uniquement)",
+      "ja": "API キー（Windows DPAPI ローカル保存のみ）",
+      "es": "Clave API (solo almacenamiento local Windows DPAPI)"
+    },
     "CPU · GPU 已回退": {
       "de": "CPU · GPU-Fallback",
       "en": "CPU · GPU fallback",
@@ -6405,6 +6800,14 @@
       "ja": "HDR 調整記録が無効です。元のファイルは保持されています。",
       "zh-Hans": "HDR 调整记录无效，原有文件未被覆盖。"
     },
+    "JPEG 质量 ({0})…": {
+      "de": "JPEG-Qualität ({0})…",
+      "en": "JPEG quality ({0})…",
+      "es": "Calidad JPEG ({0})…",
+      "fr": "Qualité JPEG ({0})…",
+      "ja": "JPEG 画質 ({0})…",
+      "zh-Hans": "JPEG 质量 ({0})…"
+    },
     "JPEG…": {
       "de": "JPEG…",
       "en": "JPEG…",
@@ -6413,13 +6816,21 @@
       "ja": "JPEG…",
       "zh-Hans": "JPEG…"
     },
-    "JPEG：质量 95，保留可读取拍摄信息。": {
-      "de": "JPEG: Qualität 95; lesbare Aufnahmedaten bleiben erhalten.",
-      "en": "JPEG: quality 95; preserves readable capture metadata.",
-      "es": "JPEG: calidad 95; conserva los datos de captura legibles.",
-      "fr": "JPEG : qualité 95 ; les informations de prise de vue lisibles sont conservées.",
-      "ja": "JPEG：品質 95、読み取り可能な撮影情報を保持。",
-      "zh-Hans": "JPEG：质量 95，保留可读取拍摄信息。"
+    "JPEG：质量 {0}（{1}），保留可读取拍摄信息。": {
+      "de": "JPEG: Qualität {0} ({1}); lesbare Aufnahmedaten bleiben erhalten.",
+      "en": "JPEG: quality {0} ({1}); preserves readable capture metadata.",
+      "es": "JPEG: calidad {0} ({1}); conserva los datos de captura legibles.",
+      "fr": "JPEG : qualité {0} ({1}) ; les informations de prise de vue lisibles sont conservées.",
+      "ja": "JPEG：品質 {0}（{1}）、読み取り可能な撮影情報を保持。",
+      "zh-Hans": "JPEG：质量 {0}（{1}），保留可读取拍摄信息。"
+    },
+    "JPEG：质量 {0}，保留可读取拍摄信息。": {
+      "de": "JPEG: Qualität {0}; lesbare Aufnahmedaten bleiben erhalten.",
+      "en": "JPEG: quality {0}; preserves readable capture metadata.",
+      "es": "JPEG: calidad {0}; conserva los datos de captura legibles.",
+      "fr": "JPEG : qualité {0} ; les informations de prise de vue lisibles sont conservées.",
+      "ja": "JPEG：品質 {0}、読み取り可能な撮影情報を保持。",
+      "zh-Hans": "JPEG：质量 {0}，保留可读取拍摄信息。"
     },
     "LZW": {
       "de": "LZW",
@@ -6428,6 +6839,14 @@
       "fr": "LZW",
       "ja": "LZW",
       "zh-Hans": "LZW"
+    },
+    "OpenAI 兼容接口": {
+      "zh-Hans": "OpenAI 兼容接口",
+      "en": "OpenAI-Compatible API",
+      "de": "OpenAI-kompatible API",
+      "fr": "API compatible OpenAI",
+      "ja": "OpenAI 互換 API",
+      "es": "API compatible con OpenAI"
     },
     "PNG：16-bit，保留可读取拍摄信息。": {
       "de": "PNG: 16 Bit; lesbare Aufnahmedaten bleiben erhalten.",
@@ -6564,6 +6983,14 @@
       "fr": "Seuil bas",
       "ja": "下限しきい値",
       "zh-Hans": "低端阈值"
+    },
+    "低饱和冷静纪实，增强纹理与对比": {
+      "zh-Hans": "低饱和冷静纪实，增强纹理与对比",
+      "en": "Muted documentary tone with crisp texture and contrast",
+      "de": "Zurückhaltender Dokumentar-Look mit klarer Textur und Kontrast",
+      "fr": "Style documentaire sobre à saturation réduite, texture et contraste renforcés",
+      "ja": "低彩度で落ち着いたドキュメンタリー調、質感とコントラストを強調",
+      "es": "Tono documental sobrio y poco saturado con textura y contraste marcados"
     },
     "使用每张照片已冻结的调整，保留逐张差异。": {
       "de": "Die festgeschriebenen Anpassungen jedes Fotos bewahren die individuellen Unterschiede.",
@@ -6725,6 +7152,22 @@
       "ja": "失敗時に診断を端末に保存します。書き出して手動で送信できます。写真の内容は含まれません。",
       "zh-Hans": "失败时自动保存本地诊断；导出后可手动发送，不包含照片内容。"
     },
+    "存入 DPAPI": {
+      "zh-Hans": "存入 DPAPI",
+      "en": "Save to DPAPI",
+      "de": "In DPAPI speichern",
+      "fr": "Enregistrer dans DPAPI",
+      "ja": "DPAPI に保存",
+      "es": "Guardar en DPAPI"
+    },
+    "安全钳位：{0}": {
+      "zh-Hans": "安全钳位：{0}",
+      "en": "Guardrail clamped: {0}",
+      "de": "Sicherheitsbegrenzung: {0}",
+      "fr": "Borne de sécurité appliquée : {0}",
+      "ja": "ガードレール制限：{0}",
+      "es": "Límite de seguridad aplicado: {0}"
+    },
     "对比模式": {
       "de": "Vergleichsmodus",
       "en": "Comparison mode",
@@ -6797,6 +7240,38 @@
       "ja": "ツール (_T)",
       "zh-Hans": "工具(_T)"
     },
+    "已从 DPAPI 加密库删除": {
+      "zh-Hans": "已从 DPAPI 加密库删除",
+      "en": "Removed from Windows DPAPI store",
+      "de": "Aus dem Windows-DPAPI-Speicher entfernt",
+      "fr": "Supprimé du stockage Windows DPAPI",
+      "ja": "Windows DPAPI ストアから削除しました",
+      "es": "Eliminado del almacén Windows DPAPI"
+    },
+    "已保存至 DPAPI": {
+      "zh-Hans": "已保存至 DPAPI",
+      "en": "Saved in DPAPI",
+      "de": "In DPAPI gespeichert",
+      "fr": "Enregistré dans DPAPI",
+      "ja": "DPAPI に保存済み",
+      "es": "Guardado en DPAPI"
+    },
+    "已保存预设“{0}”。": {
+      "zh-Hans": "已保存预设“{0}”。",
+      "en": "Saved preset \"{0}\".",
+      "de": "Preset „{0}“ gespeichert.",
+      "fr": "Préréglage « {0} » enregistré.",
+      "ja": "プリセット「{0}」を保存しました。",
+      "es": "Ajuste preestablecido «{0}» guardado."
+    },
+    "已停止外部/助手接管。": {
+      "zh-Hans": "已停止外部/助手接管。",
+      "en": "Stopped agent takeover.",
+      "de": "Agent-Übernahme beendet.",
+      "fr": "Prise de contrôle de l’agent arrêtée.",
+      "ja": "エージェントの制御を停止しました。",
+      "es": "Control del agente detenido."
+    },
     "已启用 C5 小波降噪（需在 CPU 上运行）": {
       "de": "C5-Wavelet-Rauschreduzierung aktiv (erfordert CPU)",
       "en": "C5 wavelet denoise active (requires CPU)",
@@ -6829,6 +7304,14 @@
       "ja": "チャンネルカーブまたは非対応トーンカーブが有効（CPU が必要）",
       "zh-Hans": "已启用通道曲线或不受支持的色调曲线（需在 CPU 上运行）"
     },
+    "已安全存入 Windows DPAPI 加密库": {
+      "zh-Hans": "已安全存入 Windows DPAPI 加密库",
+      "en": "Saved securely to Windows DPAPI encrypted store",
+      "de": "Sicher im verschlüsselten Windows-DPAPI-Speicher abgelegt",
+      "fr": "Enregistré de manière sécurisée dans le stockage chiffré Windows DPAPI",
+      "ja": "Windows DPAPI 暗号化ストアに安全に保存しました",
+      "es": "Guardado de forma segura en el almacén cifrado Windows DPAPI"
+    },
     "已导出文件": {
       "de": "Exportierte Dateien",
       "en": "Exported files",
@@ -6852,6 +7335,14 @@
       "fr": "Enregistrement de la dernière tâche par lots endommagé, déplacé vers : {0}",
       "ja": "破損した前回の一括タスク記録を次に移動しました: {0}",
       "zh-Hans": "已将损坏的上次批量任务记录移出为：{0}"
+    },
+    "已恢复到接管前基线。": {
+      "zh-Hans": "已恢复到接管前基线。",
+      "en": "Restored pre-takeover baseline.",
+      "de": "Basisstand vor der Übernahme wiederhergestellt.",
+      "fr": "État de référence avant prise de contrôle restauré.",
+      "ja": "制御開始前のベースラインに復元しました。",
+      "es": "Línea base anterior al control restaurada."
     },
     "已放弃未保存的修改": {
       "de": "Ungespeicherte Änderungen verworfen",
@@ -6884,6 +7375,14 @@
       "fr": "Comparaison côte à côte",
       "ja": "並列比較",
       "zh-Hans": "并排对比"
+    },
+    "应用方案": {
+      "zh-Hans": "应用方案",
+      "en": "Apply Proposal",
+      "de": "Vorschlag anwenden",
+      "fr": "Appliquer la proposition",
+      "ja": "提案を適用",
+      "es": "Aplicar propuesta"
     },
     "应用调整": {
       "de": "Anpassungen anwenden",
@@ -6932,6 +7431,14 @@
       "fr": "Outil actuel",
       "ja": "現在のツール",
       "zh-Hans": "当前工具"
+    },
+    "当前已有接管会话正在运行。": {
+      "zh-Hans": "当前已有接管会话正在运行。",
+      "en": "An agent takeover session is already running.",
+      "de": "Eine Agent-Übernahmesitzung ist bereits aktiv.",
+      "fr": "Une session de prise de contrôle est déjà en cours.",
+      "ja": "エージェントの制御セッションがすでに実行中です。",
+      "es": "Ya hay una sesión de control del agente en curso."
     },
     "当前项完成后停止，已完成的输出会保留。": {
       "de": "Nach Abschluss des aktuellen Elements stoppen; fertige Ausgaben bleiben erhalten.",
@@ -7012,6 +7519,22 @@
       "fr": "Faire glisser pour redimensionner l'arborescence",
       "ja": "ドラッグしてファイルツリーの幅を調整",
       "zh-Hans": "拖动调整文件树宽度"
+    },
+    "推理步骤 #{0}": {
+      "zh-Hans": "推理步骤 #{0}",
+      "en": "Reasoning Step #{0}",
+      "de": "Denkschritt #{0}",
+      "fr": "Étape de raisonnement n°{0}",
+      "ja": "推論ステップ #{0}",
+      "es": "Paso de razonamiento n.º {0}"
+    },
+    "收敛校准 #{0}": {
+      "zh-Hans": "收敛校准 #{0}",
+      "en": "Convergence Pass #{0}",
+      "de": "Konvergenzdurchlauf #{0}",
+      "fr": "Passe de convergence n°{0}",
+      "ja": "収束調整パス #{0}",
+      "es": "Pasada de convergencia n.º {0}"
     },
     "收起文件树": {
       "de": "Ordner ausblenden",
@@ -7221,6 +7744,14 @@
       "ja": "マスクレイヤーはありません",
       "zh-Hans": "暂无蒙版图层"
     },
+    "暗房助手方案已应用": {
+      "zh-Hans": "暗房助手方案已应用",
+      "en": "Assistant Proposal Applied",
+      "de": "Assistenten-Vorschlag angewendet",
+      "fr": "Proposition de l’assistant appliquée",
+      "ja": "現像アシスタントの提案を適用しました",
+      "es": "Propuesta del asistente aplicada"
+    },
     "暗角中点数值": {
       "de": "Wert des Vignettenmittelpunkts",
       "en": "Vignette midpoint value",
@@ -7293,6 +7824,22 @@
       "ja": "更新パッケージは検証に合格しなかったため、拒否されました。",
       "zh-Hans": "更新包未通过验证，已拒绝"
     },
+    "服务端点 URL": {
+      "zh-Hans": "服务端点 URL",
+      "en": "Endpoint URL",
+      "de": "Endpunkt-URL",
+      "fr": "URL du point de terminaison",
+      "ja": "エンドポイント URL",
+      "es": "URL del punto de conexión"
+    },
+    "未产生参数变化": {
+      "zh-Hans": "未产生参数变化",
+      "en": "No parameter changes",
+      "de": "Keine Parameteränderungen",
+      "fr": "Aucune modification de paramètre",
+      "ja": "パラメーターの変更はありません",
+      "es": "Sin cambios de parámetros"
+    },
     "未发现适用于 Windows 的新版本": {
       "de": "Keine neue Version für Windows gefunden",
       "en": "No new version for Windows found",
@@ -7309,6 +7856,14 @@
       "ja": "利用可能な Direct3D 11 ハードウェア GPU アダプターが見つかりません",
       "zh-Hans": "未检测到可用的 Direct3D 11 硬件 GPU"
     },
+    "未钉选画布锚点": {
+      "zh-Hans": "未钉选画布锚点",
+      "en": "No canvas anchors pinned",
+      "de": "Keine Bildanker angeheftet",
+      "fr": "Aucun point d’ancrage épinglé",
+      "ja": "ピン留めされたアンカーはありません",
+      "es": "No hay anclajes fijados en el lienzo"
+    },
     "本地记录损坏。": {
       "de": "Der lokale Datensatz ist beschädigt.",
       "en": "Local record is corrupted.",
@@ -7324,6 +7879,22 @@
       "fr": "Aucun historique de retouche dans cette session.",
       "ja": "このセッションにはまだ編集履歴がありません。",
       "zh-Hans": "本次会话暂无编辑历史。"
+    },
+    "本次参数调整幅度较大（{0}），是否继续应用？": {
+      "zh-Hans": "本次参数调整幅度较大（{0}），是否继续应用？",
+      "en": "This adjustment includes a large parameter jump ({0}). Continue applying?",
+      "de": "Diese Anpassung enthält einen großen Parametersprung ({0}). Trotzdem anwenden?",
+      "fr": "Cet ajustement comporte un grand écart de paramètre ({0}). Continuer ?",
+      "ja": "大幅なパラメーター変更（{0}）が含まれます。適用を続行しますか？",
+      "es": "Este ajuste incluye un cambio grande de parámetro ({0}). ¿Continuar?"
+    },
+    "柔和电影人像，肤色通透自然": {
+      "zh-Hans": "柔和电影人像，肤色通透自然",
+      "en": "Soft cinematic portrait with clean natural skin tones",
+      "de": "Weiches Kino-Porträt mit klaren, natürlichen Hauttönen",
+      "fr": "Portrait cinéma doux aux teints de peau naturels et lumineux",
+      "ja": "自然な肌色と透明感のある柔らかなシネマポートレート",
+      "es": "Retrato cinematográfico suave con tonos de piel naturales y limpios"
     },
     "查看(_V)": {
       "de": "Ansicht (_V)",
@@ -7356,6 +7927,14 @@
       "fr": "Génération de l’aperçu de cet export…",
       "ja": "今回の書き出し効果を生成中…",
       "zh-Hans": "正在生成本次导出效果…"
+    },
+    "正在等待 Agent 发送调整步骤…": {
+      "zh-Hans": "正在等待 Agent 发送调整步骤…",
+      "en": "Waiting for agent adjustment steps…",
+      "de": "Warte auf Anpassungsschritte des Agents…",
+      "fr": "En attente des étapes d’ajustement de l’agent…",
+      "ja": "エージェントからの調整ステップを待機しています…",
+      "es": "Esperando los pasos de ajuste del agente…"
     },
     "此 RAW 缺少有效校准，使用相机原始白平衡": {
       "de": "Für dieses RAW ist keine gültige Kalibrierung vorhanden; der ursprüngliche Weißabgleich der Kamera wird verwendet",
@@ -7645,6 +8224,14 @@
       "ja": "下書きを保存できませんでした。再試行してください。",
       "zh-Hans": "草稿未保存，请重试。"
     },
+    "说明：{0}": {
+      "zh-Hans": "说明：{0}",
+      "en": "Note: {0}",
+      "de": "Hinweis: {0}",
+      "fr": "Note : {0}",
+      "ja": "説明：{0}",
+      "es": "Nota: {0}"
+    },
     "请先关闭 AI 降噪，再创建逐张导出任务。": {
       "de": "Deaktivieren Sie die KI-Entrauschung, bevor Sie einen Export mit individuellen Anpassungen erstellen.",
       "en": "Turn off AI denoise before creating a per-photo export task.",
@@ -7805,6 +8392,22 @@
       "ja": "エクスプローラーは開いていますが、写真を選択できませんでした。",
       "zh-Hans": "资源管理器已打开，但未能选中照片。"
     },
+    "输入调色目标并运行，助手将结合当前预览图与示波器指标分步给出调整。": {
+      "zh-Hans": "输入调色目标并运行，助手将结合当前预览图与示波器指标分步给出调整。",
+      "en": "Describe your grading goal and run. The assistant combines the preview image and scopes telemetry to plan bounded steps.",
+      "de": "Beschreiben Sie Ihr Ziel und starten Sie den Lauf. Der Assistent plant anhand von Vorschau und Scopes begrenzte Schritte.",
+      "fr": "Décrivez votre objectif et lancez l’assistant. Il analyse l’aperçu et les scopes pour proposer des étapes bornées.",
+      "ja": "仕上がりイメージを入力して実行すると、プレビュー画像とスコープ指標から段階的な調整を提案します。",
+      "es": "Describe tu objetivo y ejecútalo. El asistente combina la vista previa y los ámbitos para proponer pasos acotados."
+    },
+    "运行助手": {
+      "zh-Hans": "运行助手",
+      "en": "Run Assistant",
+      "de": "Assistent starten",
+      "fr": "Lancer l’assistant",
+      "ja": "アシスタントを実行",
+      "es": "Ejecutar asistente"
+    },
     "退出": {
       "de": "Beenden",
       "en": "Exit",
@@ -7821,6 +8424,14 @@
       "ja": "終了コード {0}。",
       "zh-Hans": "退出码 {0}。"
     },
+    "退出试看": {
+      "zh-Hans": "退出试看",
+      "en": "Discard Preview",
+      "de": "Vorschau verwerfen",
+      "fr": "Quitter l’aperçu",
+      "ja": "プレビューを破棄",
+      "es": "Descartar vista previa"
+    },
     "选择目标照片": {
       "de": "Zielfotos auswählen",
       "en": "Select target photos",
@@ -7836,6 +8447,14 @@
       "fr": "Perspective : horizontale {0} · verticale {1}",
       "ja": "パース：水平 {0} · 垂直 {1}",
       "zh-Hans": "透视：水平 {0} · 垂直 {1}"
+    },
+    "通透自然，压暗过曝高光并保留暗部层次": {
+      "zh-Hans": "通透自然，压暗过曝高光并保留暗部层次",
+      "en": "Clean natural look, recover highlights while preserving shadow detail",
+      "de": "Klar und natürlich: Lichter zurückholen und Tiefendetails erhalten",
+      "fr": "Rendu clair et naturel, récupérer les hautes lumières tout en préservant les ombres",
+      "ja": "透明感のある自然な仕上がり、白飛びを抑えて暗部の階調を保持",
+      "es": "Aspecto natural y limpio, recuperando altas luces sin perder detalle en sombras"
     },
     "配方 HSL 参数无效。": {
       "de": "HSL-Parameter der Rezeptur sind ungültig.",
@@ -8053,6 +8672,14 @@
       "ja": "ノイズ低減プリセット",
       "zh-Hans": "降噪预设"
     },
+    "零写入实时预览方案（尚未写入数据库）": {
+      "zh-Hans": "零写入实时预览方案（尚未写入数据库）",
+      "en": "Zero-Write Live Preview Proposal (not saved yet)",
+      "de": "Schreibfreie Live-Vorschau (noch nicht gespeichert)",
+      "fr": "Proposition en aperçu temps réel sans écriture (non enregistrée)",
+      "ja": "ゼロ書き込みライブプレビュー提案（未保存）",
+      "es": "Propuesta en vista previa sin escritura (aún no guardada)"
+    },
     "颗粒大小数值": {
       "de": "Wert der Korngröße",
       "en": "Grain size value",
@@ -8108,6 +8735,14 @@
       "fr": "La géométrie et les réglages optiques sont exclus par défaut. Choisissez Personnalisé pour sélectionner chaque réglage.",
       "ja": "標準ではジオメトリとレンズ設定を含みません。カスタムで項目を個別に選択できます。",
       "zh-Hans": "默认不包含几何与镜头。自定义可逐项选择。"
+    },
+    "默认开启，仅监听当前用户 ACL 命名管道（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。": {
+      "zh-Hans": "默认开启，仅监听当前用户 ACL 命名管道（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。",
+      "en": "Enabled by default; listens only on a current-user ACL Named Pipe (never TCP). First takeover still asks confirmation and Stop Takeover is always available.",
+      "de": "Standardmäßig aktiv; nutzt ausschließlich eine Named Pipe mit Benutzer-ACL (kein TCP). Erste Übernahme erfordert Bestätigung und kann jederzeit gestoppt werden.",
+      "fr": "Activé par défaut ; écoute uniquement sur un tube nommé avec ACL utilisateur (jamais TCP). Confirmation requise au premier contrôle et arrêt immédiat disponible.",
+      "ja": "既定で有効。現ユーザー ACL 制限の名前付きパイプのみを待機します（TCP 不使用）。初回は確認ダイアログが表示され、いつでも停止できます。",
+      "es": "Activado por defecto; escucha solo en una canalización con ACL del usuario actual (nunca TCP). La primera toma de control pide confirmación y siempre se puede detener."
     },
     "默认范围": {
       "de": "Standardumfang",

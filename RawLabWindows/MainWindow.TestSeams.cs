@@ -49,6 +49,9 @@ public partial class MainWindow
     internal OutputSharpening ExportOutputSharpening { get => documentController.ExportOutputSharpening; set { documentController.ExportOutputSharpening = value; RefreshExportSharpeningMenu(); } }
     internal TiffCompression ExportTiffCompression { get => documentController.ExportTiffCompression; set { documentController.ExportTiffCompression = value; RefreshExportTiffCompressionMenu(); } }
     internal ExportColorSpace ExportColorSpace { get => documentController.ExportColorSpace; set { documentController.ExportColorSpace = value; RefreshExportColorSpaceMenu(); } }
+    internal bool ExportIncludeLocation { get => documentController.ExportIncludeLocation; set { documentController.ExportIncludeLocation = value; RefreshExportPrivacyMenu(); } }
+    internal bool ExportIncludeSerialNumbers { get => documentController.ExportIncludeSerialNumbers; set { documentController.ExportIncludeSerialNumbers = value; RefreshExportPrivacyMenu(); } }
+    internal int ExportJpegQualityValue { get => documentController.ExportJpegQualityValue; set { documentController.ExportJpegQualityValue = value; RefreshExportJpegQualityMenu(); } }
     internal string? LastExportedPath => documentController.LastExportedPath;
     internal int PreviewLongEdge { get => previewController.PreviewLongEdge; set => previewController.PreviewLongEdge = value; }
     internal int RequestedPreviewLongEdge { get => previewController.RequestedPreviewLongEdge; set => previewController.RequestedPreviewLongEdge = value; }
@@ -198,6 +201,7 @@ public partial class MainWindow
     internal void IsolateForTests(AppPaths isolatedPaths, UsageAnalytics isolatedAnalytics, string? editDirectory = null)
     {
         documentController.IsolatePaths(isolatedPaths, isolatedAnalytics, editDirectory);
+        RefreshExportPrivacyMenu();
         workspaceController.DesktopUpdates.IsolateForTests(
             new UpdateStore(isolatedPaths.UpdatesDirectory),
             new UpdateDataBackup(isolatedPaths.Root, isolatedPaths.UpdatesDirectory),
@@ -211,6 +215,9 @@ public partial class MainWindow
         exportStagingDirectory = isolatedPaths.ExportStagingDirectory;
         workspaceController.AiPreferenceStore = new AIGpuPreferenceStore(isolatedPaths.AiGpuPreferencesPath);
         workspaceController.InspectorPreferenceStore = new InspectorPreferenceStore(isolatedPaths.InspectorPreferencesPath);
+        workspaceController.ScopesPreferenceStore = new ScopesPreferenceStore(isolatedPaths.ScopesPreferencesPath);
+        scopesPreferences = workspaceController.ScopesPreferenceStore.Read();
+        ClearScopesCache();
         SetInspectorExpansionMode(workspaceController.InspectorPreferenceStore.ReadMode(), persist: false);
         SetPhotoMargin(workspaceController.InspectorPreferenceStore.ReadPhotoMargins(), persist: false);
         workspaceController.AiDiagnostics = new AIDiagnosticStore(isolatedPaths.AiDiagnosticsDirectory);
@@ -238,6 +245,19 @@ public partial class MainWindow
     internal void HandleExternalEditsFileChangeForTests() => HandleExternalEditsFileChange();
     internal EditedPhotoPreviews? PhotoPreviewsForTests() => PhotoPreviews();
     internal bool CanRemoveDownloadedAIModelForTests => CanRemoveDownloadedAIModel;
+    internal ScopesPreferenceStore ScopesPreferenceStoreInstance { get => workspaceController.ScopesPreferenceStore; set => workspaceController.ScopesPreferenceStore = value; }
+    internal ScopesPanel ScopesPanelForTests => ScopesPanelHost;
+    internal ScrollViewer DiagnosticsScrollerForTests => DiagnosticsScroller;
+    internal ScopeCardPreferences ScopesPreferencesForTests => scopesPreferences;
+    internal ScopesSnapshot? ScopesSnapshotForTests => scopesSnapshot;
+    internal IReadOnlyList<ToneCurveScopeLocus> ToneCurveScopeLociForTests => toneCurveScopeLoci;
+    internal int ScopesCachedImageCountForTests => scopesCoordinator.CachedImageCountForTests;
+    internal void SetScopesPanelExpandedForTests(bool expanded) => SetScopesPanelExpanded(expanded);
+    internal void SetScopesComparisonSideForTests(ScopeComparisonSide side) => SetScopesComparisonSide(side);
+    internal void ToggleScopeCardCollapsedForTests(ScopeCardKind kind) => ToggleScopeCardCollapsed(kind);
+    internal void MoveScopeCardForTests(ScopeCardKind kind, int offset) => MoveScopeCard(kind, offset);
+    internal void RefreshScopesForTests() => RefreshScopesIfNeeded();
+    internal void HandleInspectionAnchorCanvasTapForTests(int indexOneBased, bool altPressed = false) => HandleInspectionAnchorCanvasTap(indexOneBased, altPressed);
     internal bool TryRemoveDownloadedAIModelForTests() => RemoveDownloadedAIModelCore();
     internal void SetAIModelManagerForTests(AIModelPackageManager manager)
     {

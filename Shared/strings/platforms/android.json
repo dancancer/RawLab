@@ -3640,6 +3640,26 @@
       "source": "导出",
       "types": []
     },
+    "export_approx_batch_size": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "预估总计 ~{0}",
+      "types": [
+        "s"
+      ]
+    },
+    "export_approx_size": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "约 ~{0}",
+      "types": [
+        "s"
+      ]
+    },
     "export_color_space": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -3652,10 +3672,52 @@
       "source": "照片已保存",
       "types": []
     },
+    "export_estimated_file_size": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "估算文件大小",
+      "types": []
+    },
+    "export_estimating_size": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "估算中…",
+      "types": []
+    },
+    "export_format": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "导出格式",
+      "types": []
+    },
+    "export_include_location": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "包含位置信息 (GPS)",
+      "types": []
+    },
+    "export_include_serial_numbers": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "包含相机与镜头序列号",
+      "types": []
+    },
+    "export_metadata_privacy": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "元数据隐私",
+      "types": []
+    },
     "export_output_sharpening": {
       "file": "strings.xml",
       "formats": [],
       "source": "输出锐化",
+      "types": []
+    },
+    "export_privacy_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。",
       "types": []
     },
     "exporting": {
@@ -4653,7 +4715,7 @@
     "jpeg_description": {
       "file": "editor_strings.xml",
       "formats": [],
-      "source": "sRGB · 质量 95 · 保留拍摄元数据",
+      "source": "sRGB · 可调 JPEG 质量 · 保留拍摄元数据",
       "types": []
     },
     "language": {
@@ -9486,13 +9548,13 @@
       "ja": "sRGB · 16 ビット可逆画像 · 撮影メタデータ",
       "zh-Hans": "sRGB · 16 位无损图像 · 保留拍摄元数据"
     },
-    "sRGB · 质量 95 · 保留拍摄元数据": {
-      "de": "sRGB · Qualität 95 · Aufnahmemetadaten",
-      "en": "sRGB · quality 95 · capture metadata",
-      "es": "sRGB · calidad 95 · metadatos de captura",
-      "fr": "sRGB · qualité 95 · métadonnées de prise de vue",
-      "ja": "sRGB · 品質 95 · 撮影メタデータ",
-      "zh-Hans": "sRGB · 质量 95 · 保留拍摄元数据"
+    "sRGB · 可调 JPEG 质量 · 保留拍摄元数据": {
+      "de": "sRGB · einstellbare JPEG-Qualität · Aufnahmemetadaten",
+      "en": "sRGB · adjustable JPEG quality · capture metadata",
+      "es": "sRGB · calidad JPEG ajustable · metadatos de captura",
+      "fr": "sRGB · qualité JPEG réglable · métadonnées de prise de vue",
+      "ja": "sRGB · JPEG 画質調整可 · 撮影メタデータ",
+      "zh-Hans": "sRGB · 可调 JPEG 质量 · 保留拍摄元数据"
     },
     "{0} / {1}": {
       "de": "{0} / {1}",
@@ -9893,6 +9955,14 @@
       "fr": "Progression de l’importation",
       "ja": "読み込みの進捗",
       "zh-Hans": "导入进度"
+    },
+    "导出格式": {
+      "de": "Exportformat",
+      "en": "Export format",
+      "es": "Formato de exportación",
+      "fr": "Format d’exportation",
+      "ja": "書き出し形式",
+      "zh-Hans": "导出格式"
     },
     "导出结果": {
       "de": "Exportergebnis",

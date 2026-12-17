@@ -80,7 +80,7 @@ public partial class MainWindow
     {
         CancelCanvasProbeInputs();
         if (documentController.File == null || documentController.Exporting || documentController.Closing ||
-            workspaceController.AiJob.State.IsRunning) return false;
+            workspaceController.AiJob.State.IsRunning || IsAgentTakeoverLocked) return false;
         foreach (var row in ParameterRows(AdjustmentPanel).Where(row => row.IsVisible && row.IsEnabled))
         {
             if (row.Commit()) continue;
@@ -95,7 +95,7 @@ public partial class MainWindow
     {
         CancelCanvasProbeInputs();
         if (documentController.File == null || documentController.Exporting || documentController.Closing ||
-            workspaceController.AiJob.State.IsRunning) return false;
+            workspaceController.AiJob.State.IsRunning || IsAgentTakeoverLocked) return false;
         foreach (var row in ParameterRows(AdjustmentPanel).Where(row => row.IsVisible && row.IsEnabled))
         {
             if (row.Commit()) continue;

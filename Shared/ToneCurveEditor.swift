@@ -8,6 +8,7 @@ struct ToneCurveEditor<Coordinates: View, Legacy: View>: View {
     var showSplitMarkers = false
     var fine = false
     var usesExposureStops = false
+    var scopeLoci: [ToneCurveScopeLocus] = []
     var isCurrent: () -> Bool = { true }
     var canChange: () -> Bool = { true }
     var prepareEditing: () -> Bool = { true }
@@ -92,6 +93,7 @@ struct ToneCurveEditor<Coordinates: View, Legacy: View>: View {
     private var canvas: some View {
         ToneCurveCanvas(value: channelBinding, selected: $selected, scope: "\(scope).\(channel.rawValue)",
             channel: channel, showSplitMarkers: showSplitMarkers, allowsPointEditing: !(showSplitMarkers && channel == .rgb), fine: fine,
+            scopeLoci: scopeLoci,
             isCurrent: isCurrent, canChange: canChange, prepareEditing: prepareEditing,
             onEditingChanged: onEditingChanged, onCancelled: onCancelled)
     }

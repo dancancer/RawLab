@@ -4,6 +4,7 @@
 #include "core/tiff_encoder.h"
 #include "nlohmann/json.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -74,9 +75,18 @@ struct BatchFrozenSettings {
     std::string lookName;
     BatchOutputFormat outputFormat = BatchOutputFormat::Jpeg;
     std::optional<int> longEdge;
+    int jpegQuality = 95;
     BatchOutputSharpening outputSharpening = BatchOutputSharpening::Off;
     TiffCompression tiffCompression = TiffCompression::Deflate;
     ExportColorSpace exportColorSpace = ExportColorSpace::sRGB;
+    bool includeLocation = false;
+    bool includeSerialNumbers = false;
+
+    int effectiveJpegQuality() const noexcept {
+        return outputFormat == BatchOutputFormat::Jpeg
+            ? std::clamp(jpegQuality, 1, 100)
+            : 95;
+    }
 
     BatchOutputSharpening effectiveOutputSharpening() const noexcept {
         return outputFormat == BatchOutputFormat::RenderedDng
@@ -114,13 +124,22 @@ struct BatchJob {
     Json source = Json::object();
     BatchOutputFormat outputFormat = BatchOutputFormat::Jpeg;
     std::optional<int> longEdge;
+    int jpegQuality = 95;
     BatchOutputSharpening outputSharpening = BatchOutputSharpening::Off;
     TiffCompression tiffCompression = TiffCompression::Deflate;
     ExportColorSpace exportColorSpace = ExportColorSpace::sRGB;
+    bool includeLocation = false;
+    bool includeSerialNumbers = false;
     int aiBackend = 2;
     std::string aiDeviceId;
     std::optional<std::string> globalError;
     std::vector<BatchRow> rows;
+
+    int effectiveJpegQuality() const noexcept {
+        return outputFormat == BatchOutputFormat::Jpeg
+            ? std::clamp(jpegQuality, 1, 100)
+            : 95;
+    }
 
     BatchOutputSharpening effectiveOutputSharpening() const noexcept {
         return outputFormat == BatchOutputFormat::RenderedDng

@@ -258,6 +258,9 @@ internal fun prepareExportSubmission(
     outputSharpening: OutputSharpening = OutputSharpening.OFF,
     tiffCompression: TiffCompression = TiffCompression.DEFLATE,
     exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+    jpegQuality: Int = com.rawlab.android.format.ExportJpegQuality.DEFAULT,
+    includeLocation: Boolean = false,
+    includeSerialNumbers: Boolean = false,
 ): ExportSubmission {
     val photo = current.photo
     if (disposed || current.operation != Operation.PICK_EXPORT || photo == null || current.lookDegraded) {
@@ -292,9 +295,17 @@ internal fun prepareExportSubmission(
     } else {
         ExportColorSpace.SRGB
     }
+    val effectiveJpegQuality = if (format.supportsJpegQuality) {
+        com.rawlab.android.format.ExportJpegQuality.clamped(jpegQuality)
+    } else {
+        com.rawlab.android.format.ExportJpegQuality.DEFAULT
+    }
+    val effectiveIncludeLocation = format != ExportFormat.DNG && includeLocation
+    val effectiveIncludeSerialNumbers = format != ExportFormat.DNG && includeSerialNumbers
     return ExportSubmission.Ready(
         Work.Export(photo, current.edits, destination, format, longEdge, gpuMode,
-            effectiveSharpening, effectiveCompression, effectiveColorSpace),
+            effectiveSharpening, effectiveCompression, effectiveColorSpace, effectiveJpegQuality,
+            effectiveIncludeLocation, effectiveIncludeSerialNumbers),
         current.copy(
             operation = Operation.EXPORT,
             exportStep = SingleExportStep.WRITING,

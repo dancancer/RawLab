@@ -239,6 +239,8 @@ RenderStatus Pipeline::writeOutputFile(const RenderParams& params, const ImageDa
         TiffWriteOptions tiffOpts;
         tiffOpts.compression = params.tiffCompression;
         tiffOpts.colorSpace = params.exportColorSpace;
+        tiffOpts.includeLocation = params.includeLocation;
+        tiffOpts.includeSerialNumbers = params.includeSerialNumbers;
         if (!params.inputPath.empty()) {
 #ifdef _WIN32
             tiffOpts.metadataSourcePath = std::filesystem::u8path(params.inputPath);

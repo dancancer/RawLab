@@ -167,19 +167,20 @@ void differentFile(const char* source, const char* output) {
     if (PinnedSourceFile::isSameFile(std::filesystem::u8path(source), std::filesystem::u8path(output)))
         fail(RenderStatus::InvalidArgument, kHdrReasonSameFile, "HDR output must not replace the source");
 }
-std::vector<uint8_t> captureMetadata(const char* source,const uint8_t sha[32],uint32_t width,uint32_t height) {
+std::vector<uint8_t> captureMetadata(const char* source,const uint8_t sha[32],uint32_t width,uint32_t height,
+    bool includeLocation,bool includeSerialNumbers) {
     std::vector<uint8_t> exif;
     if (source) {
         if (isTIFF(source)) {
             verifyDigest(source,sha);
             (void)probeProRAW(source);
             const auto path = std::filesystem::u8path(source);
-            return sanitizedDNGExif(path,width,height);
+            return sanitizedDNGExif(path,width,height,includeLocation,includeSerialNumbers);
         }
         auto file=readFile(source,sha);
         exif=file.jpeg ? jpegExif(file.bytes.data(),file.bytes.size()) : heifExif(file.bytes.data(),file.bytes.size());
     }
-    return sanitizedExif(exif.data(),exif.size(),width,height);
+    return sanitizedExif(exif.data(),exif.size(),width,height,includeLocation,includeSerialNumbers);
 }
 void publishAtomicBytes(const char* target, const std::vector<uint8_t>& bytes,
     const std::function<bool()>& preCommitCheck = {}) {
@@ -303,17 +304,18 @@ void validateStreamSource(const HDRExportConfig& config, uint32_t width, uint32_
 }
 namespace {
 std::vector<uint8_t> buildStreamExif(const char* metadataSourcePath, uint32_t width, uint32_t height,
-    const StreamSourcePinImpl* impl, const uint8_t* expected) {
+    const StreamSourcePinImpl* impl, const uint8_t* expected,
+    bool includeLocation, bool includeSerialNumbers) {
     if (impl) {
         if (!impl->pinned.verifyUnchanged())
             fail(RenderStatus::InvalidArgument, kHdrReasonSourceChanged, "HDR metadata source changed");
         if (impl->isTiff) {
             (void)probeProRAW(metadataSourcePath);
-            return sanitizedDNGExif(impl->pinned.path(), width, height);
+            return sanitizedDNGExif(impl->pinned.path(), width, height, includeLocation, includeSerialNumbers);
         }
-        return sanitizedExif(impl->rawExif.data(), impl->rawExif.size(), width, height);
+        return sanitizedExif(impl->rawExif.data(), impl->rawExif.size(), width, height, includeLocation, includeSerialNumbers);
     }
-    return captureMetadata(metadataSourcePath, expected, width, height);
+    return captureMetadata(metadataSourcePath, expected, width, height, includeLocation, includeSerialNumbers);
 }
 } // namespace
 
@@ -324,15 +326,19 @@ JPEGTransformBase makeStreamBaseTransform(const HDRExportConfig& config, uint32_
     const uint8_t* sourceSha = !hasDigest(config.sourceSha256) && hasDigest(pin.digest) ? pin.digest : config.sourceSha256;
     std::array<uint8_t, 32> expected{};
     std::copy_n(sourceSha, 32, expected.begin());
+    const bool includeLocation = (config.metadataPolicy & kHdrMetadataIncludeLocation) != 0;
+    const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
     const auto* impl = static_cast<const StreamSourcePinImpl*>(pin.impl);
     std::shared_ptr<const StreamSourcePinImpl> pinned;
     if (impl) {
         pinned = std::make_shared<StreamSourcePinImpl>(*impl);
     }
     return [metadataPath = std::move(metadataPath), width, height, pinned = std::move(pinned),
-            expected](const std::vector<uint8_t>& base) {
+            expected, includeLocation, includeSerialNumbers](const std::vector<uint8_t>& base) {
         checkProcessingCancellation();
-        const auto exif = buildStreamExif(metadataPath.c_str(), width, height, pinned.get(), expected.data());
+        const auto exif = buildStreamExif(
+            metadataPath.c_str(), width, height, pinned.get(), expected.data(),
+            includeLocation, includeSerialNumbers);
         return withJPEGExif(base.data(), base.size(), exif.data(), exif.size());
     };
 }
@@ -345,9 +351,13 @@ void publishStreamJPEG(std::vector<uint8_t> data, uint32_t width, uint32_t heigh
     }
     const auto* impl = static_cast<const StreamSourcePinImpl*>(pin.impl);
     const uint8_t* expected = !hasDigest(config.sourceSha256) && hasDigest(pin.digest) ? pin.digest : config.sourceSha256;
+    const bool includeLocation = (config.metadataPolicy & kHdrMetadataIncludeLocation) != 0;
+    const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
     if (!(hdr && baseMetadataApplied)) {
         admitStreamingMemory(uint64_t(data.size()) * 8 + (64ull << 20));
-        const auto exif = buildStreamExif(config.metadataSourcePath, width, height, impl, expected);
+        const auto exif = buildStreamExif(
+            config.metadataSourcePath, width, height, impl, expected,
+            includeLocation, includeSerialNumbers);
         if (hdr) {
             const auto base = jpegBase(data.data(),data.size());
             const auto tagged = withJPEGExif(base.data(),base.size(),exif.data(),exif.size());
@@ -460,8 +470,15 @@ void exportHEIF(const HDRImagePair&, const HDRExportConfig&, const char*) {
 }
 
 void exportJPEG(const HDRImagePair& image, const HDRExportConfig& config, const char* path) {
-    if (config.metadataPolicy!=kHdrMetadataIsoXmp) throw std::invalid_argument("HDR JPEG requires ISO and XMP metadata");
-    const auto exif=captureMetadata(config.metadataSourcePath, config.sourceSha256, image.hdr.width, image.hdr.height);
+    if ((config.metadataPolicy & kHdrMetadataPolicyMask) != kHdrMetadataIsoXmp ||
+        (config.metadataPolicy & ~(kHdrMetadataPolicyMask | kHdrMetadataPrivacyMask)) != 0) {
+        throw std::invalid_argument("HDR JPEG requires ISO and XMP metadata");
+    }
+    const bool includeLocation = (config.metadataPolicy & kHdrMetadataIncludeLocation) != 0;
+    const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
+    const auto exif=captureMetadata(
+        config.metadataSourcePath, config.sourceSha256, image.hdr.width, image.hdr.height,
+        includeLocation, includeSerialNumbers);
     reportHdrProgress(100, 1000);
     std::vector<uint8_t> bytes;
     {
@@ -479,7 +496,11 @@ void exportJPEG(const HDRImagePair& image, const HDRExportConfig& config, const 
 }
 void exportSDR(const HDRImagePair& image, const HDRSdrExportConfig& config, const char* path) {
     if (config.quality>100) throw std::invalid_argument("Invalid SDR quality");
-    const auto exif=captureMetadata(config.metadataSourcePath, config.sourceSha256, image.sdr.width, image.sdr.height);
+    const bool includeLocation = (config.metadataPolicy & kHdrMetadataIncludeLocation) != 0;
+    const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
+    const auto exif=captureMetadata(
+        config.metadataSourcePath, config.sourceSha256, image.sdr.width, image.sdr.height,
+        includeLocation, includeSerialNumbers);
     reportHdrProgress(100, 1000);
     if (config.outputFormat==kHdrSdrOutputJpeg) {
         std::vector<uint8_t> bytes;

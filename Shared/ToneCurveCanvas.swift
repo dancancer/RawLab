@@ -10,6 +10,7 @@ struct ToneCurveCanvas: View {
     var showSplitMarkers = false
     var allowsPointEditing = true
     var fine = false
+    var scopeLoci: [ToneCurveScopeLocus] = []
     var isCurrent: () -> Bool = { true }
     var canChange: () -> Bool = { true }
     var prepareEditing: () -> Bool = { true }
@@ -74,6 +75,42 @@ struct ToneCurveCanvas: View {
                         let circle = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
                         context.fill(circle, with: .color(index == selected ? .yellow : strokeColor))
                         context.stroke(circle, with: .color(.black.opacity(0.8)), lineWidth: 1)
+                    }
+                }
+                for locus in scopeLoci {
+                    guard locus.probe.valid,
+                          let pt = locus.probe.toneCurvePoint(for: channel),
+                          pt.x.isFinite, pt.y.isFinite else { continue }
+                    let clamped = ToneCurvePoint(x: min(1, max(0, pt.x)), y: min(1, max(0, pt.y)))
+                    let center = point(clamped)
+                    if locus.isLive {
+                        var guide = Path()
+                        guide.move(to: CGPoint(x: center.x, y: rect.maxY))
+                        guide.addLine(to: center)
+                        guide.addLine(to: CGPoint(x: rect.minX, y: center.y))
+                        context.stroke(guide, with: .color(Color(red: 0.39, green: 0.80, blue: 0.84).opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                        let ring = Path(ellipseIn: CGRect(x: center.x - 5, y: center.y - 5, width: 10, height: 10))
+                        context.stroke(ring, with: .color(.black.opacity(0.85)), lineWidth: 2.5)
+                        context.stroke(ring, with: .color(Color(red: 0.39, green: 0.80, blue: 0.84)), lineWidth: 1.5)
+                    } else {
+                        if locus.isSelected {
+                            var guide = Path()
+                            guide.move(to: CGPoint(x: center.x, y: rect.maxY))
+                            guide.addLine(to: center)
+                            guide.addLine(to: CGPoint(x: rect.minX, y: center.y))
+                            context.stroke(guide, with: .color(.yellow.opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                        }
+                        let radius: CGFloat = locus.isSelected ? 7.5 : 6.5
+                        let badgeRect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+                        let badge = Path(ellipseIn: badgeRect)
+                        context.fill(badge, with: .color(locus.isSelected ? .yellow : Color(white: 0.14).opacity(0.92)))
+                        context.stroke(badge, with: .color(locus.isSelected ? .black.opacity(0.85) : .white.opacity(0.92)), lineWidth: 1.25)
+                        if !locus.badgeText.isEmpty {
+                            let label = Text(locus.badgeText)
+                                .font(.system(size: locus.isSelected ? 9 : 8, weight: .bold).monospacedDigit())
+                                .foregroundColor(locus.isSelected ? .black : .white)
+                            context.draw(label, at: center, anchor: .center)
+                        }
                     }
                 }
             }.accessibilityHidden(true)

@@ -16,6 +16,17 @@ enum class ExportFormat(
     val suffix: String get() = ".${extension}"
     val supportsTiffCompression: Boolean get() = this == TIFF
     val supportsExportColorSpace: Boolean get() = this != HDR_JPEG && this != DNG
+    val supportsJpegQuality: Boolean get() = this == JPEG || this == HDR_JPEG
+    val supportsJpegSizeEstimation: Boolean get() = this == JPEG || this == HDR_JPEG
+    val usesHdrJpegSizeEstimation: Boolean get() = this == HDR_JPEG
+
+    fun resolveJpegSizeEstimateInput(
+        hdrEditing: Boolean,
+        selectedColorSpace: ExportColorSpace,
+    ): JpegSizeEstimateInput = JpegSizeEstimateInput(
+        isHdr = usesHdrJpegSizeEstimation,
+        colorSpace = if (!hdrEditing && supportsExportColorSpace) selectedColorSpace else ExportColorSpace.SRGB,
+    )
 
     companion object {
         fun available(hdrEditing: Boolean) = entries.filter {
@@ -85,5 +96,49 @@ enum class OutputSharpening(val wireValue: String, val nativeValue: Int) {
             "high" -> HIGH
             else -> throw IllegalArgumentException("Unsupported output sharpening: $value")
         }
+    }
+}
+
+internal object ExportJpegQuality {
+    const val DEFAULT = 95
+    val RANGE = 1..100
+    val PRESETS = listOf(80, 90, 95, 100)
+
+    fun clamped(value: Int): Int = value.coerceIn(RANGE.first, RANGE.last)
+    fun isValid(value: Int?): Boolean = value == null || value in RANGE
+    fun normalized(value: Int?): Int = clamped(value ?: DEFAULT)
+}
+
+internal data class JpegSizeEstimate(
+    val outputWidth: Int,
+    val outputHeight: Int,
+    val estimatedBytes: Long,
+    val minBytes: Long,
+    val maxBytes: Long,
+    val usedImageSample: Boolean,
+)
+
+data class JpegSizeEstimateInput(
+    val isHdr: Boolean,
+    val colorSpace: ExportColorSpace,
+)
+
+internal sealed interface JpegSizeEstimateState {
+    data object Idle : JpegSizeEstimateState
+    data object Estimating : JpegSizeEstimateState
+    data class Ready(val estimate: JpegSizeEstimate) : JpegSizeEstimateState
+    data object Unavailable : JpegSizeEstimateState
+
+    companion object {
+        fun formatByteCount(bytes: Long): String {
+            if (bytes >= 1024L * 1024L) {
+                return String.format(java.util.Locale.US, "%.1f MB", bytes.toDouble() / (1024.0 * 1024.0))
+            }
+            val kb = maxOf(1, kotlin.math.round(bytes.toDouble() / 1024.0).toInt())
+            return "$kb KB"
+        }
+
+        fun formatApproximateBytes(bytes: Long): String = "约 ~${formatByteCount(bytes)}"
+        fun formatApproximateBatchBytes(bytes: Long): String = "预估总计 ~${formatByteCount(bytes)}"
     }
 }

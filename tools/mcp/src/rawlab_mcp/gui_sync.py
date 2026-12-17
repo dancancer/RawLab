@@ -131,6 +131,53 @@ def _validate_edits_controlled_paths(data_dir: Path) -> None:
         resolve_controlled_subpath(data_dir, "Edits", store_file)
 
 
+VALID_SOURCE_KINDS = ("user", "agent_mcp", "agent_cli", "agent_assistant")
+
+
+def _validate_provenance_and_snapshot_args(
+    *,
+    source_kind: str = "agent_mcp",
+    source_note: str | None = None,
+    source_timestamp_ms: int | None = None,
+    auto_snapshot: bool | None = None,
+    snapshot_session_id: str | None = None,
+    snapshot_name: str | None = None,
+) -> dict[str, Any]:
+    if not isinstance(source_kind, str) or source_kind not in VALID_SOURCE_KINDS:
+        raise AdapterError(
+            "source_kind must be one of 'user', 'agent_mcp', 'agent_cli', 'agent_assistant'",
+            "invalid_argument",
+        )
+    out: dict[str, Any] = {"source_kind": source_kind}
+    if source_note is not None:
+        if not isinstance(source_note, str) or "\x00" in source_note:
+            raise AdapterError("source_note must be valid UTF-8 without NUL bytes", "invalid_argument")
+        try:
+            source_note.encode("utf-8")
+        except UnicodeError as exc:
+            raise AdapterError("source_note must be valid UTF-8", "invalid_argument") from exc
+        if len(source_note) > 512:
+            raise AdapterError("source_note must not exceed 512 Unicode characters", "invalid_argument")
+        out["source_note"] = source_note
+    if source_timestamp_ms is not None:
+        if type(source_timestamp_ms) is not int or source_timestamp_ms < 0:
+            raise AdapterError("source_timestamp_ms must be a non-negative integer", "invalid_argument")
+        out["source_timestamp_ms"] = source_timestamp_ms
+    if auto_snapshot is not None:
+        if type(auto_snapshot) is not bool:
+            raise AdapterError("auto_snapshot must be a boolean", "invalid_argument")
+        out["auto_snapshot"] = auto_snapshot
+    if snapshot_session_id is not None:
+        if not isinstance(snapshot_session_id, str) or not snapshot_session_id or "\x00" in snapshot_session_id:
+            raise AdapterError("snapshot_session_id must be a nonempty string", "invalid_argument")
+        out["snapshot_session_id"] = snapshot_session_id
+    if snapshot_name is not None:
+        if not isinstance(snapshot_name, str) or not snapshot_name or "\x00" in snapshot_name:
+            raise AdapterError("snapshot_name must be a nonempty string", "invalid_argument")
+        out["snapshot_name"] = snapshot_name
+    return out
+
+
 def _build_sync_photo_edit_request(
     *,
     data_dir: Path,
@@ -139,8 +186,22 @@ def _build_sync_photo_edit_request(
     is_raster: bool,
     film_id: str = "",
     master_recipe_id: str | None = None,
+    source_kind: str = "agent_mcp",
+    source_note: str | None = None,
+    source_timestamp_ms: int | None = None,
+    auto_snapshot: bool | None = None,
+    snapshot_session_id: str | None = None,
+    snapshot_name: str | None = None,
 ) -> dict[str, Any]:
     _validate_edits_controlled_paths(data_dir)
+    prov_fields = _validate_provenance_and_snapshot_args(
+        source_kind=source_kind,
+        source_note=source_note,
+        source_timestamp_ms=source_timestamp_ms,
+        auto_snapshot=auto_snapshot,
+        snapshot_session_id=snapshot_session_id,
+        snapshot_name=snapshot_name,
+    )
     return {
         "data_dir": str(data_dir),
         "photo_path": str(photo_canonical),
@@ -148,6 +209,7 @@ def _build_sync_photo_edit_request(
         "is_raster": bool(is_raster),
         "film_id": film_id,
         "master_recipe_id": master_recipe_id,
+        **prov_fields,
     }
 
 
@@ -366,6 +428,12 @@ async def sync_photo_edit_async(
     is_raster: bool,
     film_id: str = "",
     master_recipe_id: str | None = None,
+    source_kind: str = "agent_mcp",
+    source_note: str | None = None,
+    source_timestamp_ms: int | None = None,
+    auto_snapshot: bool | None = None,
+    snapshot_session_id: str | None = None,
+    snapshot_name: str | None = None,
     cli_runner: Callable[[str, list[str]], Awaitable[Any]],
 ) -> dict[str, Any]:
     payload = _build_sync_photo_edit_request(
@@ -375,6 +443,12 @@ async def sync_photo_edit_async(
         is_raster=is_raster,
         film_id=film_id,
         master_recipe_id=master_recipe_id,
+        source_kind=source_kind,
+        source_note=source_note,
+        source_timestamp_ms=source_timestamp_ms,
+        auto_snapshot=auto_snapshot,
+        snapshot_session_id=snapshot_session_id,
+        snapshot_name=snapshot_name,
     )
     encoded = _encode_request_json(payload)
     with tempfile.TemporaryDirectory(prefix="rawlab-mcp-sync-") as tmp_dir:
@@ -423,6 +497,12 @@ def sync_photo_edit(
     is_raster: bool,
     film_id: str = "",
     master_recipe_id: str | None = None,
+    source_kind: str = "agent_mcp",
+    source_note: str | None = None,
+    source_timestamp_ms: int | None = None,
+    auto_snapshot: bool | None = None,
+    snapshot_session_id: str | None = None,
+    snapshot_name: str | None = None,
     cli_runner: Callable[[str, list[str]], Any] | None = None,
 ) -> dict[str, Any]:
     payload = _build_sync_photo_edit_request(
@@ -432,6 +512,12 @@ def sync_photo_edit(
         is_raster=is_raster,
         film_id=film_id,
         master_recipe_id=master_recipe_id,
+        source_kind=source_kind,
+        source_note=source_note,
+        source_timestamp_ms=source_timestamp_ms,
+        auto_snapshot=auto_snapshot,
+        snapshot_session_id=snapshot_session_id,
+        snapshot_name=snapshot_name,
     )
     encoded = _encode_request_json(payload)
     runner = cli_runner or _default_cli_runner

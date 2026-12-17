@@ -141,7 +141,10 @@ internal sealed interface Work {
     data class Export(val photo: ImportedPhoto, val edits: EditSettings, val destination: Uri?, val format: ExportFormat,
         val longEdge: Int?, val gpuMode: Int, val outputSharpening: OutputSharpening = OutputSharpening.OFF,
         val tiffCompression: TiffCompression = TiffCompression.DEFLATE,
-        val exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB) : Work
+        val exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        val jpegQuality: Int = com.rawlab.android.format.ExportJpegQuality.DEFAULT,
+        val includeLocation: Boolean = false,
+        val includeSerialNumbers: Boolean = false) : Work
     data class AutoExposure(val photo: ImportedPhoto, val edits: EditSettings, val gpuMode: Int,
         val sourceRevision: Long = 0, val draftRevision: Long = 0, val activationRevision: Long = 0) : Work
 }

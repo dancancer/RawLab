@@ -69,6 +69,47 @@ public sealed record AdjustmentFieldDefinition(
     AdjustmentProtocolSpec Protocol,
     AdjustmentFieldModelSpec WindowsModel);
 
+public sealed record AdjustmentFieldUISpec(
+    bool Exposed,
+    IReadOnlyList<string> Modes,
+    string? Unit,
+    double? Min,
+    double? Max,
+    AdjustmentModelDefault Default,
+    double? Step,
+    IReadOnlyDictionary<string, double> SubSteps,
+    double? SecondaryInspectorStep,
+    double? HdrMin,
+    double? HdrMax)
+{
+    public (double Min, double Max)? Range => Min is { } lo && Max is { } hi ? (lo, hi) : null;
+    public (double Min, double Max)? HdrRange => HdrMin is { } lo && HdrMax is { } hi ? (lo, hi) : null;
+}
+
+public sealed record AdjustmentParameterDescriptorV25(
+    string Id,
+    string Group,
+    bool Readonly,
+    bool Transferable,
+    AdjustmentProtocolSpec Protocol,
+    AdjustmentFieldModelSpec WindowsModel,
+    AdjustmentFieldUISpec WindowsUI);
+
+public sealed record AdjustmentAgentCapabilitiesV25(
+    int RecipeSchemaVersion,
+    int IpcProtocolVersion,
+    int TotalParameters,
+    int TransferableParameters,
+    int LocalOnlyParameters,
+    IReadOnlyList<string> Groups,
+    IReadOnlyList<string> SupportedModes,
+    IReadOnlyList<string> ProvenanceSources,
+    IReadOnlyList<AdjustmentParameterDescriptorV25> Parameters,
+    IReadOnlyDictionary<string, AdjustmentParameterDescriptorV25> ById)
+{
+    public AdjustmentParameterDescriptorV25? DescriptorForId(string id) => ById.GetValueOrDefault(id);
+}
+
 public static class AdjustmentFieldSpec
 {
     public static class SubFields
@@ -790,12 +831,992 @@ public static class AdjustmentFieldSpec
             new AdjustmentFieldModelSpec(true, ["hdr"], "bool", false, null, null, AdjustmentModelDefault.FromBoolean(false), "none", AdjustmentModelQuantization.Discrete, null, null, null, null));
     }
 
+    public static class V25Parameters
+    {
+        public static readonly AdjustmentParameterDescriptorV25 LooksReference = new(
+            Fields.LooksReference.Id,
+            Fields.LooksReference.Group,
+            false,
+            true,
+            Fields.LooksReference.Protocol,
+            Fields.LooksReference.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, null, null, AdjustmentModelDefault.Object, null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 LooksStrength = new(
+            Fields.LooksStrength.Id,
+            Fields.LooksStrength.Group,
+            false,
+            true,
+            Fields.LooksStrength.Protocol,
+            Fields.LooksStrength.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], "%", 0.0, 200.0, AdjustmentModelDefault.FromNumber(100.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 LooksOpticalDiffusion = new(
+            Fields.LooksOpticalDiffusion.Id,
+            Fields.LooksOpticalDiffusion.Group,
+            false,
+            true,
+            Fields.LooksOpticalDiffusion.Protocol,
+            Fields.LooksOpticalDiffusion.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, null, null, AdjustmentModelDefault.None, null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 LooksFilmEmulsion = new(
+            Fields.LooksFilmEmulsion.Id,
+            Fields.LooksFilmEmulsion.Group,
+            false,
+            true,
+            Fields.LooksFilmEmulsion.Protocol,
+            Fields.LooksFilmEmulsion.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, null, null, AdjustmentModelDefault.None, null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 LightExposure = new(
+            Fields.LightExposure.Id,
+            Fields.LightExposure.Group,
+            false,
+            true,
+            Fields.LightExposure.Protocol,
+            Fields.LightExposure.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "EV", -5.0, 5.0, AdjustmentModelDefault.FromNumber(0.0), 0.01, new Dictionary<string, double>(), null, -4.0, 4.0));
+        public static readonly AdjustmentParameterDescriptorV25 LightExposureMode = new(
+            Fields.LightExposureMode.Id,
+            Fields.LightExposureMode.Group,
+            false,
+            true,
+            Fields.LightExposureMode.Protocol,
+            Fields.LightExposureMode.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, null, null, AdjustmentModelDefault.FromString("preview"), null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 LightContrast = new(
+            Fields.LightContrast.Id,
+            Fields.LightContrast.Group,
+            false,
+            true,
+            Fields.LightContrast.Protocol,
+            Fields.LightContrast.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "%", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 LightHighlights = new(
+            Fields.LightHighlights.Id,
+            Fields.LightHighlights.Group,
+            false,
+            true,
+            Fields.LightHighlights.Protocol,
+            Fields.LightHighlights.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "%", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 LightShadows = new(
+            Fields.LightShadows.Id,
+            Fields.LightShadows.Group,
+            false,
+            true,
+            Fields.LightShadows.Protocol,
+            Fields.LightShadows.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "%", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 LightSCurve = new(
+            Fields.LightSCurve.Id,
+            Fields.LightSCurve.Group,
+            false,
+            true,
+            Fields.LightSCurve.Protocol,
+            Fields.LightSCurve.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "%", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 LightCurve = new(
+            Fields.LightCurve.Id,
+            Fields.LightCurve.Group,
+            false,
+            true,
+            Fields.LightCurve.Protocol,
+            Fields.LightCurve.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], null, 0.0, 1.0, AdjustmentModelDefault.Object, null, new Dictionary<string, double> { ["coordinate"] = 0.001, ["hdr_coordinate_ev"] = 0.01 }, null, -8.0, 8.0));
+        public static readonly AdjustmentParameterDescriptorV25 LightCurveApplyToLuminosity = new(
+            Fields.LightCurveApplyToLuminosity.Id,
+            Fields.LightCurveApplyToLuminosity.Group,
+            false,
+            true,
+            Fields.LightCurveApplyToLuminosity.Protocol,
+            Fields.LightCurveApplyToLuminosity.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], null, null, null, AdjustmentModelDefault.FromBoolean(false), null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 LightCurveParametric = new(
+            Fields.LightCurveParametric.Id,
+            Fields.LightCurveParametric.Group,
+            false,
+            true,
+            Fields.LightCurveParametric.Protocol,
+            Fields.LightCurveParametric.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "%", -100.0, 100.0, AdjustmentModelDefault.Object, null, new Dictionary<string, double> { ["highlights"] = 0.1, ["lights"] = 0.1, ["darks"] = 0.1, ["shadows"] = 0.1, ["split_shadow"] = 0.01, ["split_midtone"] = 0.01, ["split_highlight"] = 0.01 }, null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ToneBlackPoint = new(
+            Fields.ToneBlackPoint.Id,
+            Fields.ToneBlackPoint.Group,
+            false,
+            true,
+            Fields.ToneBlackPoint.Protocol,
+            Fields.ToneBlackPoint.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "%", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ToneWhitePoint = new(
+            Fields.ToneWhitePoint.Id,
+            Fields.ToneWhitePoint.Group,
+            false,
+            true,
+            Fields.ToneWhitePoint.Protocol,
+            Fields.ToneWhitePoint.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "%", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorVibrance = new(
+            Fields.ColorVibrance.Id,
+            Fields.ColorVibrance.Group,
+            false,
+            true,
+            Fields.ColorVibrance.Protocol,
+            Fields.ColorVibrance.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "%", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorGradingShadows = new(
+            Fields.ColorGradingShadows.Id,
+            Fields.ColorGradingShadows.Group,
+            false,
+            true,
+            Fields.ColorGradingShadows.Protocol,
+            Fields.ColorGradingShadows.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], null, null, null, AdjustmentModelDefault.Object, null, new Dictionary<string, double> { ["hue"] = 0.1, ["saturation"] = 0.1, ["luminance"] = 0.1 }, null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorGradingMidtones = new(
+            Fields.ColorGradingMidtones.Id,
+            Fields.ColorGradingMidtones.Group,
+            false,
+            true,
+            Fields.ColorGradingMidtones.Protocol,
+            Fields.ColorGradingMidtones.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], null, null, null, AdjustmentModelDefault.Object, null, new Dictionary<string, double> { ["hue"] = 0.1, ["saturation"] = 0.1, ["luminance"] = 0.1 }, null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorGradingHighlights = new(
+            Fields.ColorGradingHighlights.Id,
+            Fields.ColorGradingHighlights.Group,
+            false,
+            true,
+            Fields.ColorGradingHighlights.Protocol,
+            Fields.ColorGradingHighlights.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], null, null, null, AdjustmentModelDefault.Object, null, new Dictionary<string, double> { ["hue"] = 0.1, ["saturation"] = 0.1, ["luminance"] = 0.1 }, null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorGradingGlobal = new(
+            Fields.ColorGradingGlobal.Id,
+            Fields.ColorGradingGlobal.Group,
+            false,
+            true,
+            Fields.ColorGradingGlobal.Protocol,
+            Fields.ColorGradingGlobal.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], null, null, null, AdjustmentModelDefault.Object, null, new Dictionary<string, double> { ["hue"] = 0.1, ["saturation"] = 0.1, ["luminance"] = 0.1 }, null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorGradingBlending = new(
+            Fields.ColorGradingBlending.Id,
+            Fields.ColorGradingBlending.Group,
+            false,
+            true,
+            Fields.ColorGradingBlending.Protocol,
+            Fields.ColorGradingBlending.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "%", 0.0, 100.0, AdjustmentModelDefault.FromNumber(50.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorGradingBalance = new(
+            Fields.ColorGradingBalance.Id,
+            Fields.ColorGradingBalance.Group,
+            false,
+            true,
+            Fields.ColorGradingBalance.Protocol,
+            Fields.ColorGradingBalance.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorWhiteBalanceMode = new(
+            Fields.ColorWhiteBalanceMode.Id,
+            Fields.ColorWhiteBalanceMode.Group,
+            false,
+            true,
+            Fields.ColorWhiteBalanceMode.Protocol,
+            Fields.ColorWhiteBalanceMode.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, null, null, AdjustmentModelDefault.FromString("camera"), null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorWhiteBalanceTemperatureKelvin = new(
+            Fields.ColorWhiteBalanceTemperatureKelvin.Id,
+            Fields.ColorWhiteBalanceTemperatureKelvin.Group,
+            false,
+            true,
+            Fields.ColorWhiteBalanceTemperatureKelvin.Protocol,
+            Fields.ColorWhiteBalanceTemperatureKelvin.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], "K", 2000.0, 50000.0, AdjustmentModelDefault.FromNumber(6500.0), 10.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorWhiteBalanceTint = new(
+            Fields.ColorWhiteBalanceTint.Id,
+            Fields.ColorWhiteBalanceTint.Group,
+            false,
+            true,
+            Fields.ColorWhiteBalanceTint.Protocol,
+            Fields.ColorWhiteBalanceTint.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], "", -150.0, 150.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorSaturation = new(
+            Fields.ColorSaturation.Id,
+            Fields.ColorSaturation.Group,
+            false,
+            true,
+            Fields.ColorSaturation.Protocol,
+            Fields.ColorSaturation.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "%", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 HdrRelativeTemperature = new(
+            Fields.HdrRelativeTemperature.Id,
+            Fields.HdrRelativeTemperature.Group,
+            false,
+            true,
+            Fields.HdrRelativeTemperature.Protocol,
+            Fields.HdrRelativeTemperature.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["hdr"], "K", 2000.0, 50000.0, AdjustmentModelDefault.FromNumber(6500.0), 10.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 HdrRelativeTint = new(
+            Fields.HdrRelativeTint.Id,
+            Fields.HdrRelativeTint.Group,
+            false,
+            true,
+            Fields.HdrRelativeTint.Protocol,
+            Fields.HdrRelativeTint.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["hdr"], "", -150.0, 150.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 HdrPeakLimitEv = new(
+            Fields.HdrPeakLimitEv.Id,
+            Fields.HdrPeakLimitEv.Group,
+            false,
+            true,
+            Fields.HdrPeakLimitEv.Protocol,
+            Fields.HdrPeakLimitEv.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["hdr"], "EV", 0.0, 6.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 HdrSdrExposureEv = new(
+            Fields.HdrSdrExposureEv.Id,
+            Fields.HdrSdrExposureEv.Group,
+            false,
+            true,
+            Fields.HdrSdrExposureEv.Protocol,
+            Fields.HdrSdrExposureEv.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["hdr"], "EV", -4.0, 4.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 HdrSdrContrast = new(
+            Fields.HdrSdrContrast.Id,
+            Fields.HdrSdrContrast.Group,
+            false,
+            true,
+            Fields.HdrSdrContrast.Protocol,
+            Fields.HdrSdrContrast.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["hdr"], "%", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 HdrSdrSaturation = new(
+            Fields.HdrSdrSaturation.Id,
+            Fields.HdrSdrSaturation.Group,
+            false,
+            true,
+            Fields.HdrSdrSaturation.Protocol,
+            Fields.HdrSdrSaturation.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["hdr"], "%", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 HdrLook = new(
+            Fields.HdrLook.Id,
+            Fields.HdrLook.Group,
+            false,
+            true,
+            Fields.HdrLook.Protocol,
+            Fields.HdrLook.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["hdr"], "%", 0.0, 200.0, AdjustmentModelDefault.FromNumber(100.0), null, new Dictionary<string, double> { ["strength"] = 1.0 }, null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 HdrCameraDevelopment = new(
+            Fields.HdrCameraDevelopment.Id,
+            Fields.HdrCameraDevelopment.Group,
+            false,
+            true,
+            Fields.HdrCameraDevelopment.Protocol,
+            Fields.HdrCameraDevelopment.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["hdr"], null, null, null, AdjustmentModelDefault.Object, null, new Dictionary<string, double> { ["temperature"] = 10.0, ["tint"] = 1.0 }, null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslHueRed = new(
+            Fields.ColorHslHueRed.Id,
+            Fields.ColorHslHueRed.Group,
+            false,
+            true,
+            Fields.ColorHslHueRed.Protocol,
+            Fields.ColorHslHueRed.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslHueOrange = new(
+            Fields.ColorHslHueOrange.Id,
+            Fields.ColorHslHueOrange.Group,
+            false,
+            true,
+            Fields.ColorHslHueOrange.Protocol,
+            Fields.ColorHslHueOrange.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslHueYellow = new(
+            Fields.ColorHslHueYellow.Id,
+            Fields.ColorHslHueYellow.Group,
+            false,
+            true,
+            Fields.ColorHslHueYellow.Protocol,
+            Fields.ColorHslHueYellow.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslHueGreen = new(
+            Fields.ColorHslHueGreen.Id,
+            Fields.ColorHslHueGreen.Group,
+            false,
+            true,
+            Fields.ColorHslHueGreen.Protocol,
+            Fields.ColorHslHueGreen.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslHueAqua = new(
+            Fields.ColorHslHueAqua.Id,
+            Fields.ColorHslHueAqua.Group,
+            false,
+            true,
+            Fields.ColorHslHueAqua.Protocol,
+            Fields.ColorHslHueAqua.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslHueBlue = new(
+            Fields.ColorHslHueBlue.Id,
+            Fields.ColorHslHueBlue.Group,
+            false,
+            true,
+            Fields.ColorHslHueBlue.Protocol,
+            Fields.ColorHslHueBlue.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslHuePurple = new(
+            Fields.ColorHslHuePurple.Id,
+            Fields.ColorHslHuePurple.Group,
+            false,
+            true,
+            Fields.ColorHslHuePurple.Protocol,
+            Fields.ColorHslHuePurple.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslHueMagenta = new(
+            Fields.ColorHslHueMagenta.Id,
+            Fields.ColorHslHueMagenta.Group,
+            false,
+            true,
+            Fields.ColorHslHueMagenta.Protocol,
+            Fields.ColorHslHueMagenta.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslSaturationRed = new(
+            Fields.ColorHslSaturationRed.Id,
+            Fields.ColorHslSaturationRed.Group,
+            false,
+            true,
+            Fields.ColorHslSaturationRed.Protocol,
+            Fields.ColorHslSaturationRed.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslSaturationOrange = new(
+            Fields.ColorHslSaturationOrange.Id,
+            Fields.ColorHslSaturationOrange.Group,
+            false,
+            true,
+            Fields.ColorHslSaturationOrange.Protocol,
+            Fields.ColorHslSaturationOrange.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslSaturationYellow = new(
+            Fields.ColorHslSaturationYellow.Id,
+            Fields.ColorHslSaturationYellow.Group,
+            false,
+            true,
+            Fields.ColorHslSaturationYellow.Protocol,
+            Fields.ColorHslSaturationYellow.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslSaturationGreen = new(
+            Fields.ColorHslSaturationGreen.Id,
+            Fields.ColorHslSaturationGreen.Group,
+            false,
+            true,
+            Fields.ColorHslSaturationGreen.Protocol,
+            Fields.ColorHslSaturationGreen.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslSaturationAqua = new(
+            Fields.ColorHslSaturationAqua.Id,
+            Fields.ColorHslSaturationAqua.Group,
+            false,
+            true,
+            Fields.ColorHslSaturationAqua.Protocol,
+            Fields.ColorHslSaturationAqua.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslSaturationBlue = new(
+            Fields.ColorHslSaturationBlue.Id,
+            Fields.ColorHslSaturationBlue.Group,
+            false,
+            true,
+            Fields.ColorHslSaturationBlue.Protocol,
+            Fields.ColorHslSaturationBlue.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslSaturationPurple = new(
+            Fields.ColorHslSaturationPurple.Id,
+            Fields.ColorHslSaturationPurple.Group,
+            false,
+            true,
+            Fields.ColorHslSaturationPurple.Protocol,
+            Fields.ColorHslSaturationPurple.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslSaturationMagenta = new(
+            Fields.ColorHslSaturationMagenta.Id,
+            Fields.ColorHslSaturationMagenta.Group,
+            false,
+            true,
+            Fields.ColorHslSaturationMagenta.Protocol,
+            Fields.ColorHslSaturationMagenta.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslLightnessRed = new(
+            Fields.ColorHslLightnessRed.Id,
+            Fields.ColorHslLightnessRed.Group,
+            false,
+            true,
+            Fields.ColorHslLightnessRed.Protocol,
+            Fields.ColorHslLightnessRed.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslLightnessOrange = new(
+            Fields.ColorHslLightnessOrange.Id,
+            Fields.ColorHslLightnessOrange.Group,
+            false,
+            true,
+            Fields.ColorHslLightnessOrange.Protocol,
+            Fields.ColorHslLightnessOrange.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslLightnessYellow = new(
+            Fields.ColorHslLightnessYellow.Id,
+            Fields.ColorHslLightnessYellow.Group,
+            false,
+            true,
+            Fields.ColorHslLightnessYellow.Protocol,
+            Fields.ColorHslLightnessYellow.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslLightnessGreen = new(
+            Fields.ColorHslLightnessGreen.Id,
+            Fields.ColorHslLightnessGreen.Group,
+            false,
+            true,
+            Fields.ColorHslLightnessGreen.Protocol,
+            Fields.ColorHslLightnessGreen.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslLightnessAqua = new(
+            Fields.ColorHslLightnessAqua.Id,
+            Fields.ColorHslLightnessAqua.Group,
+            false,
+            true,
+            Fields.ColorHslLightnessAqua.Protocol,
+            Fields.ColorHslLightnessAqua.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslLightnessBlue = new(
+            Fields.ColorHslLightnessBlue.Id,
+            Fields.ColorHslLightnessBlue.Group,
+            false,
+            true,
+            Fields.ColorHslLightnessBlue.Protocol,
+            Fields.ColorHslLightnessBlue.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslLightnessPurple = new(
+            Fields.ColorHslLightnessPurple.Id,
+            Fields.ColorHslLightnessPurple.Group,
+            false,
+            true,
+            Fields.ColorHslLightnessPurple.Protocol,
+            Fields.ColorHslLightnessPurple.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorHslLightnessMagenta = new(
+            Fields.ColorHslLightnessMagenta.Id,
+            Fields.ColorHslLightnessMagenta.Group,
+            false,
+            true,
+            Fields.ColorHslLightnessMagenta.Protocol,
+            Fields.ColorHslLightnessMagenta.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorCalibrationShadowTint = new(
+            Fields.ColorCalibrationShadowTint.Id,
+            Fields.ColorCalibrationShadowTint.Group,
+            false,
+            true,
+            Fields.ColorCalibrationShadowTint.Protocol,
+            Fields.ColorCalibrationShadowTint.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorCalibrationRedHue = new(
+            Fields.ColorCalibrationRedHue.Id,
+            Fields.ColorCalibrationRedHue.Group,
+            false,
+            true,
+            Fields.ColorCalibrationRedHue.Protocol,
+            Fields.ColorCalibrationRedHue.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorCalibrationRedSaturation = new(
+            Fields.ColorCalibrationRedSaturation.Id,
+            Fields.ColorCalibrationRedSaturation.Group,
+            false,
+            true,
+            Fields.ColorCalibrationRedSaturation.Protocol,
+            Fields.ColorCalibrationRedSaturation.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorCalibrationGreenHue = new(
+            Fields.ColorCalibrationGreenHue.Id,
+            Fields.ColorCalibrationGreenHue.Group,
+            false,
+            true,
+            Fields.ColorCalibrationGreenHue.Protocol,
+            Fields.ColorCalibrationGreenHue.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorCalibrationGreenSaturation = new(
+            Fields.ColorCalibrationGreenSaturation.Id,
+            Fields.ColorCalibrationGreenSaturation.Group,
+            false,
+            true,
+            Fields.ColorCalibrationGreenSaturation.Protocol,
+            Fields.ColorCalibrationGreenSaturation.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorCalibrationBlueHue = new(
+            Fields.ColorCalibrationBlueHue.Id,
+            Fields.ColorCalibrationBlueHue.Group,
+            false,
+            true,
+            Fields.ColorCalibrationBlueHue.Protocol,
+            Fields.ColorCalibrationBlueHue.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorCalibrationBlueSaturation = new(
+            Fields.ColorCalibrationBlueSaturation.Id,
+            Fields.ColorCalibrationBlueSaturation.Group,
+            false,
+            true,
+            Fields.ColorCalibrationBlueSaturation.Protocol,
+            Fields.ColorCalibrationBlueSaturation.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorPointColor = new(
+            Fields.ColorPointColor.Id,
+            Fields.ColorPointColor.Group,
+            false,
+            true,
+            Fields.ColorPointColor.Protocol,
+            Fields.ColorPointColor.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, null, null, AdjustmentModelDefault.Object, null, new Dictionary<string, double> { ["src_hue"] = 0.1, ["src_saturation"] = 0.01, ["src_luminance"] = 0.01, ["hue_shift"] = 1.0, ["saturation_shift"] = 1.0, ["luminance_shift"] = 1.0, ["variance"] = 1.0, ["range"] = 1.0, ["hue_range"] = 1.0, ["sat_range"] = 1.0, ["lum_range"] = 1.0 }, null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorSelectiveColor = new(
+            Fields.ColorSelectiveColor.Id,
+            Fields.ColorSelectiveColor.Group,
+            false,
+            true,
+            Fields.ColorSelectiveColor.Protocol,
+            Fields.ColorSelectiveColor.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], "%", -100.0, 100.0, AdjustmentModelDefault.Object, 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorBwEnabled = new(
+            Fields.ColorBwEnabled.Id,
+            Fields.ColorBwEnabled.Group,
+            false,
+            true,
+            Fields.ColorBwEnabled.Protocol,
+            Fields.ColorBwEnabled.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, null, null, AdjustmentModelDefault.FromBoolean(false), null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 ColorBwMixer = new(
+            Fields.ColorBwMixer.Id,
+            Fields.ColorBwMixer.Group,
+            false,
+            true,
+            Fields.ColorBwMixer.Protocol,
+            Fields.ColorBwMixer.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], "%", -100.0, 100.0, AdjustmentModelDefault.Object, 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsVignetteAmount = new(
+            Fields.EffectsVignetteAmount.Id,
+            Fields.EffectsVignetteAmount.Group,
+            false,
+            true,
+            Fields.EffectsVignetteAmount.Protocol,
+            Fields.EffectsVignetteAmount.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsVignetteMidpoint = new(
+            Fields.EffectsVignetteMidpoint.Id,
+            Fields.EffectsVignetteMidpoint.Group,
+            false,
+            true,
+            Fields.EffectsVignetteMidpoint.Protocol,
+            Fields.EffectsVignetteMidpoint.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", 0.0, 100.0, AdjustmentModelDefault.FromNumber(50.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsVignetteRoundness = new(
+            Fields.EffectsVignetteRoundness.Id,
+            Fields.EffectsVignetteRoundness.Group,
+            false,
+            true,
+            Fields.EffectsVignetteRoundness.Protocol,
+            Fields.EffectsVignetteRoundness.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsVignetteFeather = new(
+            Fields.EffectsVignetteFeather.Id,
+            Fields.EffectsVignetteFeather.Group,
+            false,
+            true,
+            Fields.EffectsVignetteFeather.Protocol,
+            Fields.EffectsVignetteFeather.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", 0.0, 100.0, AdjustmentModelDefault.FromNumber(50.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsVignetteHighlights = new(
+            Fields.EffectsVignetteHighlights.Id,
+            Fields.EffectsVignetteHighlights.Group,
+            false,
+            true,
+            Fields.EffectsVignetteHighlights.Protocol,
+            Fields.EffectsVignetteHighlights.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", 0.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsGrainAmount = new(
+            Fields.EffectsGrainAmount.Id,
+            Fields.EffectsGrainAmount.Group,
+            false,
+            true,
+            Fields.EffectsGrainAmount.Protocol,
+            Fields.EffectsGrainAmount.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", 0.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsClarity = new(
+            Fields.EffectsClarity.Id,
+            Fields.EffectsClarity.Group,
+            false,
+            true,
+            Fields.EffectsClarity.Protocol,
+            Fields.EffectsClarity.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "%", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsDehaze = new(
+            Fields.EffectsDehaze.Id,
+            Fields.EffectsDehaze.Group,
+            false,
+            true,
+            Fields.EffectsDehaze.Protocol,
+            Fields.EffectsDehaze.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "%", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsTexture = new(
+            Fields.EffectsTexture.Id,
+            Fields.EffectsTexture.Group,
+            false,
+            true,
+            Fields.EffectsTexture.Protocol,
+            Fields.EffectsTexture.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], "%", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsGrainSize = new(
+            Fields.EffectsGrainSize.Id,
+            Fields.EffectsGrainSize.Group,
+            false,
+            true,
+            Fields.EffectsGrainSize.Protocol,
+            Fields.EffectsGrainSize.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", 0.0, 100.0, AdjustmentModelDefault.FromNumber(25.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsGrainRoughness = new(
+            Fields.EffectsGrainRoughness.Id,
+            Fields.EffectsGrainRoughness.Group,
+            false,
+            true,
+            Fields.EffectsGrainRoughness.Protocol,
+            Fields.EffectsGrainRoughness.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", 0.0, 100.0, AdjustmentModelDefault.FromNumber(50.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsGrainToneCurve = new(
+            Fields.EffectsGrainToneCurve.Id,
+            Fields.EffectsGrainToneCurve.Group,
+            false,
+            true,
+            Fields.EffectsGrainToneCurve.Protocol,
+            Fields.EffectsGrainToneCurve.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, null, null, AdjustmentModelDefault.FromString("legacy"), null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsGrainFormatPreset = new(
+            Fields.EffectsGrainFormatPreset.Id,
+            Fields.EffectsGrainFormatPreset.Group,
+            false,
+            true,
+            Fields.EffectsGrainFormatPreset.Protocol,
+            Fields.EffectsGrainFormatPreset.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, null, null, AdjustmentModelDefault.FromString("custom"), null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsHalationAmount = new(
+            Fields.EffectsHalationAmount.Id,
+            Fields.EffectsHalationAmount.Group,
+            false,
+            true,
+            Fields.EffectsHalationAmount.Protocol,
+            Fields.EffectsHalationAmount.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], "%", 0.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsHalationThreshold = new(
+            Fields.EffectsHalationThreshold.Id,
+            Fields.EffectsHalationThreshold.Group,
+            false,
+            true,
+            Fields.EffectsHalationThreshold.Protocol,
+            Fields.EffectsHalationThreshold.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], "%", 0.0, 100.0, AdjustmentModelDefault.FromNumber(75.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsHalationRadius = new(
+            Fields.EffectsHalationRadius.Id,
+            Fields.EffectsHalationRadius.Group,
+            false,
+            true,
+            Fields.EffectsHalationRadius.Protocol,
+            Fields.EffectsHalationRadius.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], "%", 0.0, 100.0, AdjustmentModelDefault.FromNumber(35.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsHalationHue = new(
+            Fields.EffectsHalationHue.Id,
+            Fields.EffectsHalationHue.Group,
+            false,
+            true,
+            Fields.EffectsHalationHue.Protocol,
+            Fields.EffectsHalationHue.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsBloomAmount = new(
+            Fields.EffectsBloomAmount.Id,
+            Fields.EffectsBloomAmount.Group,
+            false,
+            true,
+            Fields.EffectsBloomAmount.Protocol,
+            Fields.EffectsBloomAmount.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], "%", 0.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsBloomThreshold = new(
+            Fields.EffectsBloomThreshold.Id,
+            Fields.EffectsBloomThreshold.Group,
+            false,
+            true,
+            Fields.EffectsBloomThreshold.Protocol,
+            Fields.EffectsBloomThreshold.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], "%", 0.0, 100.0, AdjustmentModelDefault.FromNumber(70.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 EffectsBloomRadius = new(
+            Fields.EffectsBloomRadius.Id,
+            Fields.EffectsBloomRadius.Group,
+            false,
+            true,
+            Fields.EffectsBloomRadius.Protocol,
+            Fields.EffectsBloomRadius.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], "%", 0.0, 100.0, AdjustmentModelDefault.FromNumber(40.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 DetailSharpening = new(
+            Fields.DetailSharpening.Id,
+            Fields.DetailSharpening.Group,
+            false,
+            true,
+            Fields.DetailSharpening.Protocol,
+            Fields.DetailSharpening.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "%", 0.0, 200.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 DetailSharpeningLuminanceV2 = new(
+            Fields.DetailSharpeningLuminanceV2.Id,
+            Fields.DetailSharpeningLuminanceV2.Group,
+            false,
+            true,
+            Fields.DetailSharpeningLuminanceV2.Protocol,
+            Fields.DetailSharpeningLuminanceV2.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, null, null, AdjustmentModelDefault.FromBoolean(false), null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 DetailSharpeningRadius = new(
+            Fields.DetailSharpeningRadius.Id,
+            Fields.DetailSharpeningRadius.Group,
+            false,
+            true,
+            Fields.DetailSharpeningRadius.Protocol,
+            Fields.DetailSharpeningRadius.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], "px", 0.5, 3.0, AdjustmentModelDefault.FromNumber(1.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 DetailSharpeningDetail = new(
+            Fields.DetailSharpeningDetail.Id,
+            Fields.DetailSharpeningDetail.Group,
+            false,
+            true,
+            Fields.DetailSharpeningDetail.Protocol,
+            Fields.DetailSharpeningDetail.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], "%", 0.0, 100.0, AdjustmentModelDefault.FromNumber(25.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 DetailSharpeningMasking = new(
+            Fields.DetailSharpeningMasking.Id,
+            Fields.DetailSharpeningMasking.Group,
+            false,
+            true,
+            Fields.DetailSharpeningMasking.Protocol,
+            Fields.DetailSharpeningMasking.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], "%", 0.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 DetailDenoiseRawLevel = new(
+            Fields.DetailDenoiseRawLevel.Id,
+            Fields.DetailDenoiseRawLevel.Group,
+            false,
+            true,
+            Fields.DetailDenoiseRawLevel.Protocol,
+            Fields.DetailDenoiseRawLevel.WindowsModel,
+            new AdjustmentFieldUISpec(false, [], null, null, null, AdjustmentModelDefault.None, null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 DetailDenoisePostRgb = new(
+            Fields.DetailDenoisePostRgb.Id,
+            Fields.DetailDenoisePostRgb.Group,
+            false,
+            true,
+            Fields.DetailDenoisePostRgb.Protocol,
+            Fields.DetailDenoisePostRgb.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["hdr"], "%", 0.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 DetailDenoiseChromaMode = new(
+            Fields.DetailDenoiseChromaMode.Id,
+            Fields.DetailDenoiseChromaMode.Group,
+            false,
+            true,
+            Fields.DetailDenoiseChromaMode.Protocol,
+            Fields.DetailDenoiseChromaMode.WindowsModel,
+            new AdjustmentFieldUISpec(false, [], null, null, null, AdjustmentModelDefault.None, null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 DetailDenoiseWavelet = new(
+            Fields.DetailDenoiseWavelet.Id,
+            Fields.DetailDenoiseWavelet.Group,
+            false,
+            true,
+            Fields.DetailDenoiseWavelet.Protocol,
+            Fields.DetailDenoiseWavelet.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], "", 0.0, 100.0, AdjustmentModelDefault.Object, null, new Dictionary<string, double> { ["luma"] = 0.1, ["chroma"] = 0.1, ["coarse"] = 0.1 }, null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryCropX = new(
+            Fields.GeometryCropX.Id,
+            Fields.GeometryCropX.Group,
+            false,
+            true,
+            Fields.GeometryCropX.Protocol,
+            Fields.GeometryCropX.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "%", 0.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.01, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryCropY = new(
+            Fields.GeometryCropY.Id,
+            Fields.GeometryCropY.Group,
+            false,
+            true,
+            Fields.GeometryCropY.Protocol,
+            Fields.GeometryCropY.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "%", 0.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.01, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryCropWidth = new(
+            Fields.GeometryCropWidth.Id,
+            Fields.GeometryCropWidth.Group,
+            false,
+            true,
+            Fields.GeometryCropWidth.Protocol,
+            Fields.GeometryCropWidth.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "%", 0.1, 100.0, AdjustmentModelDefault.FromNumber(100.0), 0.01, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryCropHeight = new(
+            Fields.GeometryCropHeight.Id,
+            Fields.GeometryCropHeight.Group,
+            false,
+            true,
+            Fields.GeometryCropHeight.Protocol,
+            Fields.GeometryCropHeight.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "%", 0.1, 100.0, AdjustmentModelDefault.FromNumber(100.0), 0.01, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryQuarterTurns = new(
+            Fields.GeometryQuarterTurns.Id,
+            Fields.GeometryQuarterTurns.Group,
+            false,
+            true,
+            Fields.GeometryQuarterTurns.Protocol,
+            Fields.GeometryQuarterTurns.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], null, 0.0, 3.0, AdjustmentModelDefault.FromNumber(0.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryFlipHorizontal = new(
+            Fields.GeometryFlipHorizontal.Id,
+            Fields.GeometryFlipHorizontal.Group,
+            false,
+            true,
+            Fields.GeometryFlipHorizontal.Protocol,
+            Fields.GeometryFlipHorizontal.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], null, null, null, AdjustmentModelDefault.FromBoolean(false), null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryFlipVertical = new(
+            Fields.GeometryFlipVertical.Id,
+            Fields.GeometryFlipVertical.Group,
+            false,
+            true,
+            Fields.GeometryFlipVertical.Protocol,
+            Fields.GeometryFlipVertical.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], null, null, null, AdjustmentModelDefault.FromBoolean(false), null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryStraightenDegrees = new(
+            Fields.GeometryStraightenDegrees.Id,
+            Fields.GeometryStraightenDegrees.Group,
+            false,
+            true,
+            Fields.GeometryStraightenDegrees.Protocol,
+            Fields.GeometryStraightenDegrees.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "°", -45.0, 45.0, AdjustmentModelDefault.FromNumber(0.0), 0.01, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryPerspectiveHorizontal = new(
+            Fields.GeometryPerspectiveHorizontal.Id,
+            Fields.GeometryPerspectiveHorizontal.Group,
+            false,
+            true,
+            Fields.GeometryPerspectiveHorizontal.Protocol,
+            Fields.GeometryPerspectiveHorizontal.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryPerspectiveVertical = new(
+            Fields.GeometryPerspectiveVertical.Id,
+            Fields.GeometryPerspectiveVertical.Group,
+            false,
+            true,
+            Fields.GeometryPerspectiveVertical.Protocol,
+            Fields.GeometryPerspectiveVertical.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], "", -100.0, 100.0, AdjustmentModelDefault.FromNumber(0.0), 0.1, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryLensDistortion = new(
+            Fields.GeometryLensDistortion.Id,
+            Fields.GeometryLensDistortion.Group,
+            false,
+            true,
+            Fields.GeometryLensDistortion.Protocol,
+            Fields.GeometryLensDistortion.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], null, null, null, AdjustmentModelDefault.FromBoolean(false), null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryLensTca = new(
+            Fields.GeometryLensTca.Id,
+            Fields.GeometryLensTca.Group,
+            false,
+            true,
+            Fields.GeometryLensTca.Protocol,
+            Fields.GeometryLensTca.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], null, null, null, AdjustmentModelDefault.FromBoolean(false), null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryLensVignetting = new(
+            Fields.GeometryLensVignetting.Id,
+            Fields.GeometryLensVignetting.Group,
+            false,
+            true,
+            Fields.GeometryLensVignetting.Protocol,
+            Fields.GeometryLensVignetting.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], null, null, null, AdjustmentModelDefault.FromBoolean(false), null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryLensAutoCrop = new(
+            Fields.GeometryLensAutoCrop.Id,
+            Fields.GeometryLensAutoCrop.Group,
+            false,
+            true,
+            Fields.GeometryLensAutoCrop.Protocol,
+            Fields.GeometryLensAutoCrop.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr", "hdr"], null, null, null, AdjustmentModelDefault.FromBoolean(true), null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryLensProfileId = new(
+            Fields.GeometryLensProfileId.Id,
+            Fields.GeometryLensProfileId.Group,
+            false,
+            true,
+            Fields.GeometryLensProfileId.Protocol,
+            Fields.GeometryLensProfileId.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, null, null, AdjustmentModelDefault.None, null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryLensDefringePurpleAmount = new(
+            Fields.GeometryLensDefringePurpleAmount.Id,
+            Fields.GeometryLensDefringePurpleAmount.Group,
+            false,
+            true,
+            Fields.GeometryLensDefringePurpleAmount.Protocol,
+            Fields.GeometryLensDefringePurpleAmount.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, 0.0, 20.0, AdjustmentModelDefault.FromNumber(0.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryLensDefringePurpleHue = new(
+            Fields.GeometryLensDefringePurpleHue.Id,
+            Fields.GeometryLensDefringePurpleHue.Group,
+            false,
+            true,
+            Fields.GeometryLensDefringePurpleHue.Protocol,
+            Fields.GeometryLensDefringePurpleHue.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, 0.0, 100.0, AdjustmentModelDefault.FromNumber(50.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryLensDefringeGreenAmount = new(
+            Fields.GeometryLensDefringeGreenAmount.Id,
+            Fields.GeometryLensDefringeGreenAmount.Group,
+            false,
+            true,
+            Fields.GeometryLensDefringeGreenAmount.Protocol,
+            Fields.GeometryLensDefringeGreenAmount.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, 0.0, 20.0, AdjustmentModelDefault.FromNumber(0.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 GeometryLensDefringeGreenHue = new(
+            Fields.GeometryLensDefringeGreenHue.Id,
+            Fields.GeometryLensDefringeGreenHue.Group,
+            false,
+            true,
+            Fields.GeometryLensDefringeGreenHue.Protocol,
+            Fields.GeometryLensDefringeGreenHue.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, 0.0, 100.0, AdjustmentModelDefault.FromNumber(50.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 LocalAiDenoiseEnabled = new(
+            Fields.LocalAiDenoiseEnabled.Id,
+            Fields.LocalAiDenoiseEnabled.Group,
+            false,
+            false,
+            Fields.LocalAiDenoiseEnabled.Protocol,
+            Fields.LocalAiDenoiseEnabled.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], null, null, null, AdjustmentModelDefault.FromBoolean(false), null, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 LocalAiDenoiseStrength = new(
+            Fields.LocalAiDenoiseStrength.Id,
+            Fields.LocalAiDenoiseStrength.Group,
+            false,
+            false,
+            Fields.LocalAiDenoiseStrength.Protocol,
+            Fields.LocalAiDenoiseStrength.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["sdr"], "%", 0.0, 100.0, AdjustmentModelDefault.FromNumber(100.0), 1.0, new Dictionary<string, double>(), null, null, null));
+        public static readonly AdjustmentParameterDescriptorV25 LocalHdrCameraAiEnabled = new(
+            Fields.LocalHdrCameraAiEnabled.Id,
+            Fields.LocalHdrCameraAiEnabled.Group,
+            false,
+            false,
+            Fields.LocalHdrCameraAiEnabled.Protocol,
+            Fields.LocalHdrCameraAiEnabled.WindowsModel,
+            new AdjustmentFieldUISpec(true, ["hdr"], null, null, null, AdjustmentModelDefault.FromBoolean(false), null, new Dictionary<string, double>(), null, null, null));
+    }
+
     public static readonly IReadOnlyList<AdjustmentFieldDefinition> AllFields = [
         Fields.LooksReference, Fields.LooksStrength, Fields.LooksOpticalDiffusion, Fields.LooksFilmEmulsion, Fields.LightExposure, Fields.LightExposureMode, Fields.LightContrast, Fields.LightHighlights, Fields.LightShadows, Fields.LightSCurve, Fields.LightCurve, Fields.LightCurveApplyToLuminosity, Fields.LightCurveParametric, Fields.ToneBlackPoint, Fields.ToneWhitePoint, Fields.ColorVibrance, Fields.ColorGradingShadows, Fields.ColorGradingMidtones, Fields.ColorGradingHighlights, Fields.ColorGradingGlobal, Fields.ColorGradingBlending, Fields.ColorGradingBalance, Fields.ColorWhiteBalanceMode, Fields.ColorWhiteBalanceTemperatureKelvin, Fields.ColorWhiteBalanceTint, Fields.ColorSaturation, Fields.HdrRelativeTemperature, Fields.HdrRelativeTint, Fields.HdrPeakLimitEv, Fields.HdrSdrExposureEv, Fields.HdrSdrContrast, Fields.HdrSdrSaturation, Fields.HdrLook, Fields.HdrCameraDevelopment, Fields.ColorHslHueRed, Fields.ColorHslHueOrange, Fields.ColorHslHueYellow, Fields.ColorHslHueGreen, Fields.ColorHslHueAqua, Fields.ColorHslHueBlue, Fields.ColorHslHuePurple, Fields.ColorHslHueMagenta, Fields.ColorHslSaturationRed, Fields.ColorHslSaturationOrange, Fields.ColorHslSaturationYellow, Fields.ColorHslSaturationGreen, Fields.ColorHslSaturationAqua, Fields.ColorHslSaturationBlue, Fields.ColorHslSaturationPurple, Fields.ColorHslSaturationMagenta, Fields.ColorHslLightnessRed, Fields.ColorHslLightnessOrange, Fields.ColorHslLightnessYellow, Fields.ColorHslLightnessGreen, Fields.ColorHslLightnessAqua, Fields.ColorHslLightnessBlue, Fields.ColorHslLightnessPurple, Fields.ColorHslLightnessMagenta, Fields.ColorCalibrationShadowTint, Fields.ColorCalibrationRedHue, Fields.ColorCalibrationRedSaturation, Fields.ColorCalibrationGreenHue, Fields.ColorCalibrationGreenSaturation, Fields.ColorCalibrationBlueHue, Fields.ColorCalibrationBlueSaturation, Fields.ColorPointColor, Fields.ColorSelectiveColor, Fields.ColorBwEnabled, Fields.ColorBwMixer, Fields.EffectsVignetteAmount, Fields.EffectsVignetteMidpoint, Fields.EffectsVignetteRoundness, Fields.EffectsVignetteFeather, Fields.EffectsVignetteHighlights, Fields.EffectsGrainAmount, Fields.EffectsClarity, Fields.EffectsDehaze, Fields.EffectsTexture, Fields.EffectsGrainSize, Fields.EffectsGrainRoughness, Fields.EffectsGrainToneCurve, Fields.EffectsGrainFormatPreset, Fields.EffectsHalationAmount, Fields.EffectsHalationThreshold, Fields.EffectsHalationRadius, Fields.EffectsHalationHue, Fields.EffectsBloomAmount, Fields.EffectsBloomThreshold, Fields.EffectsBloomRadius, Fields.DetailSharpening, Fields.DetailSharpeningLuminanceV2, Fields.DetailSharpeningRadius, Fields.DetailSharpeningDetail, Fields.DetailSharpeningMasking, Fields.DetailDenoiseRawLevel, Fields.DetailDenoisePostRgb, Fields.DetailDenoiseChromaMode, Fields.DetailDenoiseWavelet, Fields.GeometryCropX, Fields.GeometryCropY, Fields.GeometryCropWidth, Fields.GeometryCropHeight, Fields.GeometryQuarterTurns, Fields.GeometryFlipHorizontal, Fields.GeometryFlipVertical, Fields.GeometryStraightenDegrees, Fields.GeometryPerspectiveHorizontal, Fields.GeometryPerspectiveVertical, Fields.GeometryLensDistortion, Fields.GeometryLensTca, Fields.GeometryLensVignetting, Fields.GeometryLensAutoCrop, Fields.GeometryLensProfileId, Fields.GeometryLensDefringePurpleAmount, Fields.GeometryLensDefringePurpleHue, Fields.GeometryLensDefringeGreenAmount, Fields.GeometryLensDefringeGreenHue, Fields.LocalAiDenoiseEnabled, Fields.LocalAiDenoiseStrength, Fields.LocalHdrCameraAiEnabled
     ];
+    public static readonly IReadOnlyList<AdjustmentParameterDescriptorV25> V25ParameterList = [
+        V25Parameters.LooksReference, V25Parameters.LooksStrength, V25Parameters.LooksOpticalDiffusion, V25Parameters.LooksFilmEmulsion, V25Parameters.LightExposure, V25Parameters.LightExposureMode, V25Parameters.LightContrast, V25Parameters.LightHighlights, V25Parameters.LightShadows, V25Parameters.LightSCurve, V25Parameters.LightCurve, V25Parameters.LightCurveApplyToLuminosity, V25Parameters.LightCurveParametric, V25Parameters.ToneBlackPoint, V25Parameters.ToneWhitePoint, V25Parameters.ColorVibrance, V25Parameters.ColorGradingShadows, V25Parameters.ColorGradingMidtones, V25Parameters.ColorGradingHighlights, V25Parameters.ColorGradingGlobal, V25Parameters.ColorGradingBlending, V25Parameters.ColorGradingBalance, V25Parameters.ColorWhiteBalanceMode, V25Parameters.ColorWhiteBalanceTemperatureKelvin, V25Parameters.ColorWhiteBalanceTint, V25Parameters.ColorSaturation, V25Parameters.HdrRelativeTemperature, V25Parameters.HdrRelativeTint, V25Parameters.HdrPeakLimitEv, V25Parameters.HdrSdrExposureEv, V25Parameters.HdrSdrContrast, V25Parameters.HdrSdrSaturation, V25Parameters.HdrLook, V25Parameters.HdrCameraDevelopment, V25Parameters.ColorHslHueRed, V25Parameters.ColorHslHueOrange, V25Parameters.ColorHslHueYellow, V25Parameters.ColorHslHueGreen, V25Parameters.ColorHslHueAqua, V25Parameters.ColorHslHueBlue, V25Parameters.ColorHslHuePurple, V25Parameters.ColorHslHueMagenta, V25Parameters.ColorHslSaturationRed, V25Parameters.ColorHslSaturationOrange, V25Parameters.ColorHslSaturationYellow, V25Parameters.ColorHslSaturationGreen, V25Parameters.ColorHslSaturationAqua, V25Parameters.ColorHslSaturationBlue, V25Parameters.ColorHslSaturationPurple, V25Parameters.ColorHslSaturationMagenta, V25Parameters.ColorHslLightnessRed, V25Parameters.ColorHslLightnessOrange, V25Parameters.ColorHslLightnessYellow, V25Parameters.ColorHslLightnessGreen, V25Parameters.ColorHslLightnessAqua, V25Parameters.ColorHslLightnessBlue, V25Parameters.ColorHslLightnessPurple, V25Parameters.ColorHslLightnessMagenta, V25Parameters.ColorCalibrationShadowTint, V25Parameters.ColorCalibrationRedHue, V25Parameters.ColorCalibrationRedSaturation, V25Parameters.ColorCalibrationGreenHue, V25Parameters.ColorCalibrationGreenSaturation, V25Parameters.ColorCalibrationBlueHue, V25Parameters.ColorCalibrationBlueSaturation, V25Parameters.ColorPointColor, V25Parameters.ColorSelectiveColor, V25Parameters.ColorBwEnabled, V25Parameters.ColorBwMixer, V25Parameters.EffectsVignetteAmount, V25Parameters.EffectsVignetteMidpoint, V25Parameters.EffectsVignetteRoundness, V25Parameters.EffectsVignetteFeather, V25Parameters.EffectsVignetteHighlights, V25Parameters.EffectsGrainAmount, V25Parameters.EffectsClarity, V25Parameters.EffectsDehaze, V25Parameters.EffectsTexture, V25Parameters.EffectsGrainSize, V25Parameters.EffectsGrainRoughness, V25Parameters.EffectsGrainToneCurve, V25Parameters.EffectsGrainFormatPreset, V25Parameters.EffectsHalationAmount, V25Parameters.EffectsHalationThreshold, V25Parameters.EffectsHalationRadius, V25Parameters.EffectsHalationHue, V25Parameters.EffectsBloomAmount, V25Parameters.EffectsBloomThreshold, V25Parameters.EffectsBloomRadius, V25Parameters.DetailSharpening, V25Parameters.DetailSharpeningLuminanceV2, V25Parameters.DetailSharpeningRadius, V25Parameters.DetailSharpeningDetail, V25Parameters.DetailSharpeningMasking, V25Parameters.DetailDenoiseRawLevel, V25Parameters.DetailDenoisePostRgb, V25Parameters.DetailDenoiseChromaMode, V25Parameters.DetailDenoiseWavelet, V25Parameters.GeometryCropX, V25Parameters.GeometryCropY, V25Parameters.GeometryCropWidth, V25Parameters.GeometryCropHeight, V25Parameters.GeometryQuarterTurns, V25Parameters.GeometryFlipHorizontal, V25Parameters.GeometryFlipVertical, V25Parameters.GeometryStraightenDegrees, V25Parameters.GeometryPerspectiveHorizontal, V25Parameters.GeometryPerspectiveVertical, V25Parameters.GeometryLensDistortion, V25Parameters.GeometryLensTca, V25Parameters.GeometryLensVignetting, V25Parameters.GeometryLensAutoCrop, V25Parameters.GeometryLensProfileId, V25Parameters.GeometryLensDefringePurpleAmount, V25Parameters.GeometryLensDefringePurpleHue, V25Parameters.GeometryLensDefringeGreenAmount, V25Parameters.GeometryLensDefringeGreenHue, V25Parameters.LocalAiDenoiseEnabled, V25Parameters.LocalAiDenoiseStrength, V25Parameters.LocalHdrCameraAiEnabled
+    ];
+    public static readonly IReadOnlyDictionary<string, AdjustmentParameterDescriptorV25> V25ParametersById = V25ParameterList.ToDictionary(p => p.Id);
     public static readonly IReadOnlyList<string> TransferFieldIds = ["looks.reference", "looks.strength", "looks.optical_diffusion", "looks.film_emulsion", "light.exposure", "light.exposure_mode", "light.contrast", "light.highlights", "light.shadows", "light.s_curve", "light.curve", "light.curve.apply_to_luminosity", "light.curve.parametric", "tone.black_point", "tone.white_point", "color.vibrance", "color.grading.shadows", "color.grading.midtones", "color.grading.highlights", "color.grading.global", "color.grading.blending", "color.grading.balance", "color.white_balance.mode", "color.white_balance.temperature_kelvin", "color.white_balance.tint", "color.saturation", "hdr.relative_temperature", "hdr.relative_tint", "hdr.peak_limit_ev", "hdr.sdr_exposure_ev", "hdr.sdr_contrast", "hdr.sdr_saturation", "hdr.look", "hdr.camera_development", "color.hsl.hue.red", "color.hsl.hue.orange", "color.hsl.hue.yellow", "color.hsl.hue.green", "color.hsl.hue.aqua", "color.hsl.hue.blue", "color.hsl.hue.purple", "color.hsl.hue.magenta", "color.hsl.saturation.red", "color.hsl.saturation.orange", "color.hsl.saturation.yellow", "color.hsl.saturation.green", "color.hsl.saturation.aqua", "color.hsl.saturation.blue", "color.hsl.saturation.purple", "color.hsl.saturation.magenta", "color.hsl.lightness.red", "color.hsl.lightness.orange", "color.hsl.lightness.yellow", "color.hsl.lightness.green", "color.hsl.lightness.aqua", "color.hsl.lightness.blue", "color.hsl.lightness.purple", "color.hsl.lightness.magenta", "color.calibration.shadow_tint", "color.calibration.red_hue", "color.calibration.red_saturation", "color.calibration.green_hue", "color.calibration.green_saturation", "color.calibration.blue_hue", "color.calibration.blue_saturation", "color.point_color", "color.selective_color", "color.bw.enabled", "color.bw.mixer", "effects.vignette.amount", "effects.vignette.midpoint", "effects.vignette.roundness", "effects.vignette.feather", "effects.vignette.highlights", "effects.grain.amount", "effects.clarity", "effects.dehaze", "effects.texture", "effects.grain.size", "effects.grain.roughness", "effects.grain.tone_curve", "effects.grain.format_preset", "effects.halation.amount", "effects.halation.threshold", "effects.halation.radius", "effects.halation.hue", "effects.bloom.amount", "effects.bloom.threshold", "effects.bloom.radius", "detail.sharpening", "detail.sharpening.luminance_v2", "detail.sharpening.radius", "detail.sharpening.detail", "detail.sharpening.masking", "detail.denoise.raw_level", "detail.denoise.post_rgb", "detail.denoise.chroma_mode", "detail.denoise.wavelet", "geometry.crop.x", "geometry.crop.y", "geometry.crop.width", "geometry.crop.height", "geometry.quarter_turns", "geometry.flip_horizontal", "geometry.flip_vertical", "geometry.straighten_degrees", "geometry.perspective.horizontal", "geometry.perspective.vertical", "geometry.lens.distortion", "geometry.lens.tca", "geometry.lens.vignetting", "geometry.lens.auto_crop", "geometry.lens.profile_id", "geometry.lens.defringe_purple_amount", "geometry.lens.defringe_purple_hue", "geometry.lens.defringe_green_amount", "geometry.lens.defringe_green_hue"];
     public static readonly IReadOnlyList<string> LocalOnlyFieldIds = ["local.ai_denoise_enabled", "local.ai_denoise_strength", "local.hdr_camera_ai_enabled"];
     public static readonly IReadOnlyDictionary<string, AdjustmentFieldDefinition> ById = AllFields.ToDictionary(f => f.Id);
+
+    public static readonly AdjustmentAgentCapabilitiesV25 V25Capabilities = new(
+        25,
+        1,
+        120,
+        117,
+        3,
+        ["looks", "light", "color", "detail", "effects", "geometry"],
+        ["sdr", "hdr"],
+        ["user", "agent_mcp", "agent_cli", "agent_assistant"],
+        V25ParameterList,
+        V25ParametersById);
 
     public static AdjustmentFieldDefinition? ForId(string id) => ById.GetValueOrDefault(id);
     public static AdjustmentFieldDefinition RequireById(string id) => ById.TryGetValue(id, out var spec) ? spec : throw new KeyNotFoundException($"Unknown field id: {id}");

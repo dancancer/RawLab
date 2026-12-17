@@ -126,7 +126,8 @@ public sealed record CollectionExportRow(CollectionPhoto Photo,PhotoEditState? R
     AdjustmentSnapshot? Settings=null,string? Look=null,string? LookSHA256=null,string? LookName=null,string? Error=null,long EditGeneration=0);
 public sealed record CollectionExportReview(IReadOnlyList<string> SelectionIDs,IReadOnlyList<CollectionExportRow> Rows,
     ExportFormat Format,int? LongEdge,string OutputDirectory,OutputSharpening OutputSharpening=OutputSharpening.Off,
-    TiffCompression TiffCompression=TiffCompression.Deflate,ExportColorSpace ExportColorSpace=ExportColorSpace.Srgb)
+    TiffCompression TiffCompression=TiffCompression.Deflate,ExportColorSpace ExportColorSpace=ExportColorSpace.Srgb,
+    bool IncludeLocation=false,bool IncludeSerialNumbers=false,int JpegQuality=ExportJpegQuality.Default)
 {
     public bool Ready=>Rows.Count>0 && Rows.All(row=>row.Error==null && row.Record!=null && row.Settings!=null);
 }
@@ -246,16 +247,23 @@ public sealed class BatchSelectionExport(EditStore store,BatchJournal journal,Fu
         ExportFormat format,int? longEdge,string outputDirectory,Func<string,string?> activeFailure,
         OutputSharpening outputSharpening=OutputSharpening.Off,
         TiffCompression tiffCompression=TiffCompression.Deflate,
-        ExportColorSpace exportColorSpace=ExportColorSpace.Srgb)
-        =>Prepare(selection.SelectedPhotos.ToArray(),skipping,format,longEdge,outputDirectory,activeFailure,outputSharpening,tiffCompression,exportColorSpace);
+        ExportColorSpace exportColorSpace=ExportColorSpace.Srgb,
+        bool includeLocation=false,
+        bool includeSerialNumbers=false,
+        int jpegQuality=ExportJpegQuality.Default)
+        =>Prepare(selection.SelectedPhotos.ToArray(),skipping,format,longEdge,outputDirectory,activeFailure,outputSharpening,tiffCompression,exportColorSpace,includeLocation,includeSerialNumbers,jpegQuality);
     public CollectionExportReview Prepare(IReadOnlyList<CollectionPhoto> photos,IReadOnlyCollection<string> skipping,
         ExportFormat format,int? longEdge,string outputDirectory,Func<string,string?> activeFailure,
         OutputSharpening outputSharpening=OutputSharpening.Off,
         TiffCompression tiffCompression=TiffCompression.Deflate,
-        ExportColorSpace exportColorSpace=ExportColorSpace.Srgb)
+        ExportColorSpace exportColorSpace=ExportColorSpace.Srgb,
+        bool includeLocation=false,
+        bool includeSerialNumbers=false,
+        int jpegQuality=ExportJpegQuality.Default)
     {
         if(!Enum.IsDefined(format) || !Enum.IsDefined(outputSharpening) ||
            !Enum.IsDefined(tiffCompression) || !Enum.IsDefined(exportColorSpace) ||
+           !ExportJpegQuality.IsValid(jpegQuality) ||
            longEdge is {} edge && !ExportSize.IsValid(edge))throw new ArgumentException("Invalid output settings");
         if(!Directory.Exists(outputDirectory))throw new DirectoryNotFoundException(Loc.Text("请选择输出文件夹。"));
         var rows=new List<CollectionExportRow>();
@@ -286,7 +294,10 @@ public sealed class BatchSelectionExport(EditStore store,BatchJournal journal,Fu
         var effectiveSharpening = format == ExportFormat.RenderedDng ? OutputSharpening.Off : outputSharpening;
         var effectiveCompression = format.SupportsTiffCompression() ? tiffCompression : TiffCompression.Deflate;
         var effectiveColorSpace = format.SupportsExportColorSpace() ? exportColorSpace : ExportColorSpace.Srgb;
-        return new(photos.Select(photo=>photo.ID).ToArray(),rows,format,longEdge,System.IO.Path.GetFullPath(outputDirectory),effectiveSharpening,effectiveCompression,effectiveColorSpace);
+        var effectiveJpegQuality = format.SupportsJpegQuality() ? ExportJpegQuality.Clamp(jpegQuality) : ExportJpegQuality.Default;
+        var effectiveIncludeLocation = format != ExportFormat.RenderedDng && includeLocation;
+        var effectiveIncludeSerialNumbers = format != ExportFormat.RenderedDng && includeSerialNumbers;
+        return new(photos.Select(photo=>photo.ID).ToArray(),rows,format,longEdge,System.IO.Path.GetFullPath(outputDirectory),effectiveSharpening,effectiveCompression,effectiveColorSpace,effectiveIncludeLocation,effectiveIncludeSerialNumbers,effectiveJpegQuality);
     }
     private BatchJob? EnsureNoUnfinishedTask()
     {
@@ -340,10 +351,16 @@ public sealed class BatchSelectionExport(EditStore store,BatchJournal journal,Fu
                 var rowCompression = review.Format.SupportsTiffCompression()
                     ? review.TiffCompression
                     : TiffCompression.Deflate;
+                var rowJpegQuality = review.Format.SupportsJpegQuality()
+                    ? ExportJpegQuality.Clamp(review.JpegQuality)
+                    : ExportJpegQuality.Default;
+                var effectiveIncludeLocation = review.Format != ExportFormat.RenderedDng && review.IncludeLocation;
+                var effectiveIncludeSerialNumbers = review.Format != ExportFormat.RenderedDng && review.IncludeSerialNumbers;
                 return new BatchItem(id,row.Photo.Path,row.Photo.Identity){Selected=true,Frozen=new(){Ordinal=index,
                     Settings=row.Settings!,Look=look,LookSha256=row.LookSHA256,LookName=row.LookName!,
-                    OutputFormat=review.Format,TiffCompression=rowCompression,ExportColorSpace=rowColorSpace,LongEdge=review.LongEdge,
-                    OutputSharpening=review.Format == ExportFormat.RenderedDng ? OutputSharpening.Off : review.OutputSharpening}};
+                    OutputFormat=review.Format,TiffCompression=rowCompression,ExportColorSpace=rowColorSpace,JpegQuality=rowJpegQuality,LongEdge=review.LongEdge,
+                    OutputSharpening=review.Format == ExportFormat.RenderedDng ? OutputSharpening.Off : review.OutputSharpening,
+                    IncludeLocation=effectiveIncludeLocation,IncludeSerialNumbers=effectiveIncludeSerialNumbers}};
             }).ToList();
             Validate();
             var effectiveSharpening = review.Format == ExportFormat.RenderedDng ? OutputSharpening.Off : review.OutputSharpening;
@@ -354,7 +371,11 @@ public sealed class BatchSelectionExport(EditStore store,BatchJournal journal,Fu
                 Settings=items[0].Frozen!.Settings,Items=items,OutputFormat=review.Format,Png=review.Format==ExportFormat.Png,
                 TiffCompression=review.Format.SupportsTiffCompression() ? review.TiffCompression : TiffCompression.Deflate,
                 ExportColorSpace=review.Format.SupportsExportColorSpace() ? review.ExportColorSpace : ExportColorSpace.Srgb,
-                LongEdge=review.LongEdge,OutputSharpening=effectiveSharpening,OutputDirectory=review.OutputDirectory};
+                JpegQuality=review.Format.SupportsJpegQuality() ? ExportJpegQuality.Clamp(review.JpegQuality) : ExportJpegQuality.Default,
+                LongEdge=review.LongEdge,OutputSharpening=effectiveSharpening,
+                IncludeLocation=review.Format != ExportFormat.RenderedDng && review.IncludeLocation,
+                IncludeSerialNumbers=review.Format != ExportFormat.RenderedDng && review.IncludeSerialNumbers,
+                OutputDirectory=review.OutputDirectory};
             return new FrozenCollectionExport(job,journal,previousCompletedJob,owned);
         }catch {foreach(var path in owned)if(File.Exists(path))File.Delete(path);throw;}
     }

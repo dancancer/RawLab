@@ -33,11 +33,6 @@ internal static class AbiLayoutChecks
     // - sony2fuji_lens_metadata / sony2fuji_lens_profile_v2: corresponding C entrypoints are not bound on Windows.
     private static readonly HashSet<string> UnmappedInNative = new(StringComparer.Ordinal)
     {
-        "sony2fuji_bsh_diagnose_options",
-        "sony2fuji_bsh_diagnosis",
-        "sony2fuji_bsh_hsl_channel_stats",
-        "sony2fuji_bsh_sample_query",
-        "sony2fuji_bsh_sample_result",
         "sony2fuji_curve_point",
         "sony2fuji_detail_coverage_query_v1",
         "sony2fuji_fast_gpu_query_v1",
@@ -84,7 +79,6 @@ internal static class AbiLayoutChecks
         "sony2fuji_compile_hdr_camera_dcp",
         "sony2fuji_compute_histogram",
         "sony2fuji_detail_overlay_covers",
-        "sony2fuji_diagnose_image",
         "sony2fuji_geometry_output_size",
         "sony2fuji_hdr_camera_ai_available",
         "sony2fuji_hdr_clear_session_cache",
@@ -124,7 +118,6 @@ internal static class AbiLayoutChecks
         "sony2fuji_pyramid_level",
         "sony2fuji_pyramid_level0_grid",
         "sony2fuji_pyramid_tiles",
-        "sony2fuji_sample_region_bsh",
         "sony2fuji_sample_tone_curve",
         "sony2fuji_session_create_hsl_probe",
         "sony2fuji_session_estimate_auto_exposure",
@@ -318,6 +311,14 @@ internal static class AbiLayoutChecks
         new("sony2fuji_focus_point_source", typeof(Native.FocusPointSource), "SONY2FUJI_FOCUS_SOURCE_"),
         new("sony2fuji_focus_mode_kind", typeof(Native.FocusModeKind), "SONY2FUJI_FOCUS_MODE_"),
         new("sony2fuji_camera_input_profile_error", typeof(Native.CameraInputProfileError), "SONY2FUJI_INPUT_PROFILE_"),
+        new("sony2fuji_scopes_flag", typeof(Native.ScopesFlag), "SONY2FUJI_SCOPES_"),
+        new("sony2fuji_scope_tone_curve_sample_mode", typeof(Native.ScopeToneCurveSampleMode), "SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_"),
+        new("sony2fuji_export_color_space", typeof(ExportColorSpace), "SONY2FUJI_EXPORT_COLOR_",
+            Renamed: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["SONY2FUJI_EXPORT_COLOR_PROPHOTO_RGB"] = nameof(ExportColorSpace.ProPhotoRgb),
+            }),
+        new("sony2fuji_jpeg_estimate_codec", typeof(Native.JpegEstimateCodec), "SONY2FUJI_ESTIMATE_"),
     };
 
     private static readonly ConstantMirror[] ConstantMirrors =
@@ -959,7 +960,7 @@ internal static class AbiLayoutChecks
                 ["output_format"] = nameof(Native.RenderOptions.OutputFormat),
                 ["output_path"] = nameof(Native.RenderOptions.OutputPath),
                 ["jpeg_quality"] = nameof(Native.RenderOptions.JpegQuality),
-                ["reserved2"] = nameof(Native.RenderOptions.Reserved2),
+                ["metadata_privacy_flags"] = nameof(Native.RenderOptions.MetadataPrivacyFlags),
             }),
         ["sony2fuji_hdr_render_options_v1"] = new(
             typeof(Native.HDRRenderOptions),
@@ -1059,6 +1060,13 @@ internal static class AbiLayoutChecks
                 ["metadata_source_path"] = nameof(Native.HDRSdrExportConfig.MetadataSourcePath),
                 ["source_sha256"] = nameof(Native.HDRSdrExportConfig.SourceSha256),
             }),
+        ["sony2fuji_hdr_sdr_export_config_v2"] = new(
+            typeof(Native.HDRSdrExportConfigV2),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["base"] = nameof(Native.HDRSdrExportConfigV2.Base),
+                ["metadata_policy"] = nameof(Native.HDRSdrExportConfigV2.MetadataPolicy),
+            }),
         ["sony2fuji_hdr_stream_source_v1"] = new(
             typeof(Native.HDRStreamSource),
             new Dictionary<string, string>(StringComparer.Ordinal)
@@ -1151,6 +1159,278 @@ internal static class AbiLayoutChecks
                 ["tint_b"] = nameof(Native.MaskOverlayOptionsV1.TintB),
                 ["apply_geometry"] = nameof(Native.MaskOverlayOptionsV1.ApplyGeometry),
                 ["reserved0"] = nameof(Native.MaskOverlayOptionsV1.Reserved0),
+            }),
+        ["sony2fuji_scope_probe_query_v1"] = new(
+            typeof(Native.ScopeProbeQueryV1),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["norm_x"] = nameof(Native.ScopeProbeQueryV1.NormX),
+                ["norm_y"] = nameof(Native.ScopeProbeQueryV1.NormY),
+                ["radius_px"] = nameof(Native.ScopeProbeQueryV1.RadiusPx),
+                ["active"] = nameof(Native.ScopeProbeQueryV1.Active),
+            }),
+        ["sony2fuji_scope_probe_result_v1"] = new(
+            typeof(Native.ScopeProbeResultV1),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["valid"] = nameof(Native.ScopeProbeResultV1.Valid),
+                ["sample_count"] = nameof(Native.ScopeProbeResultV1.SampleCount),
+                ["rgb"] = nameof(Native.ScopeProbeResultV1.Rgb),
+                ["luma"] = nameof(Native.ScopeProbeResultV1.Luma),
+                ["cb"] = nameof(Native.ScopeProbeResultV1.Cb),
+                ["cr"] = nameof(Native.ScopeProbeResultV1.Cr),
+                ["waveform_x"] = nameof(Native.ScopeProbeResultV1.WaveformX),
+                ["waveform_y"] = nameof(Native.ScopeProbeResultV1.WaveformY),
+                ["parade_x"] = nameof(Native.ScopeProbeResultV1.ParadeX),
+                ["parade_y"] = nameof(Native.ScopeProbeResultV1.ParadeY),
+                ["vectorscope_x"] = nameof(Native.ScopeProbeResultV1.VectorscopeX),
+                ["vectorscope_y"] = nameof(Native.ScopeProbeResultV1.VectorscopeY),
+                ["tone_curve_x"] = nameof(Native.ScopeProbeResultV1.ToneCurveX),
+                ["tone_curve_y"] = nameof(Native.ScopeProbeResultV1.ToneCurveY),
+            }),
+        ["sony2fuji_scope_waveform_col_stats_v1"] = new(
+            typeof(Native.ScopeWaveformColStatsV1),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["min_luma"] = nameof(Native.ScopeWaveformColStatsV1.MinLuma),
+                ["p10_luma"] = nameof(Native.ScopeWaveformColStatsV1.P10Luma),
+                ["p50_luma"] = nameof(Native.ScopeWaveformColStatsV1.P50Luma),
+                ["p90_luma"] = nameof(Native.ScopeWaveformColStatsV1.P90Luma),
+                ["max_luma"] = nameof(Native.ScopeWaveformColStatsV1.MaxLuma),
+                ["mean_luma"] = nameof(Native.ScopeWaveformColStatsV1.MeanLuma),
+            }),
+        ["sony2fuji_scope_vectorscope_target_v1"] = new(
+            typeof(Native.ScopeVectorscopeTargetV1),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["x_75"] = nameof(Native.ScopeVectorscopeTargetV1.X75),
+                ["y_75"] = nameof(Native.ScopeVectorscopeTargetV1.Y75),
+                ["x_100"] = nameof(Native.ScopeVectorscopeTargetV1.X100),
+                ["y_100"] = nameof(Native.ScopeVectorscopeTargetV1.Y100),
+            }),
+        ["sony2fuji_scopes_config_v1"] = new(
+            typeof(Native.ScopesConfigV1),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.ScopesConfigV1.Version),
+                ["struct_size"] = nameof(Native.ScopesConfigV1.StructSize),
+                ["flags"] = nameof(Native.ScopesConfigV1.Flags),
+                ["sample_stride"] = nameof(Native.ScopesConfigV1.SampleStride),
+                ["waveform_cols"] = nameof(Native.ScopesConfigV1.WaveformCols),
+                ["waveform_rows"] = nameof(Native.ScopesConfigV1.WaveformRows),
+                ["parade_cols"] = nameof(Native.ScopesConfigV1.ParadeCols),
+                ["parade_rows"] = nameof(Native.ScopesConfigV1.ParadeRows),
+                ["vectorscope_size"] = nameof(Native.ScopesConfigV1.VectorscopeSize),
+                ["tone_curve_sample_mode"] = nameof(Native.ScopesConfigV1.ToneCurveSampleMode),
+                ["tone_curve"] = nameof(Native.ScopesConfigV1.ToneCurve),
+                ["anchor_count"] = nameof(Native.ScopesConfigV1.AnchorCount),
+                ["reserved0"] = nameof(Native.ScopesConfigV1.Reserved0),
+                ["anchors"] = nameof(Native.ScopesConfigV1.Anchor0),
+                ["live_probe"] = nameof(Native.ScopesConfigV1.LiveProbe),
+            },
+            UnrolledArrays: new[]
+            {
+                new UnrolledArray(
+                    "anchors",
+                    new[]
+                    {
+                        nameof(Native.ScopesConfigV1.Anchor0),
+                        nameof(Native.ScopesConfigV1.Anchor1),
+                        nameof(Native.ScopesConfigV1.Anchor2),
+                        nameof(Native.ScopesConfigV1.Anchor3),
+                    },
+                    ElementCStruct: "sony2fuji_scope_probe_query_v1"),
+            }),
+        ["sony2fuji_scopes_result_v1"] = new(
+            typeof(Native.ScopesResultV1),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.ScopesResultV1.Version),
+                ["struct_size"] = nameof(Native.ScopesResultV1.StructSize),
+                ["luma_waveform"] = nameof(Native.ScopesResultV1.LumaWaveform),
+                ["luma_waveform_capacity"] = nameof(Native.ScopesResultV1.LumaWaveformCapacity),
+                ["reserved0"] = nameof(Native.ScopesResultV1.Reserved0),
+                ["parade_r"] = nameof(Native.ScopesResultV1.ParadeR),
+                ["parade_g"] = nameof(Native.ScopesResultV1.ParadeG),
+                ["parade_b"] = nameof(Native.ScopesResultV1.ParadeB),
+                ["parade_capacity"] = nameof(Native.ScopesResultV1.ParadeCapacity),
+                ["reserved1"] = nameof(Native.ScopesResultV1.Reserved1),
+                ["vectorscope"] = nameof(Native.ScopesResultV1.Vectorscope),
+                ["vectorscope_capacity"] = nameof(Native.ScopesResultV1.VectorscopeCapacity),
+                ["reserved2"] = nameof(Native.ScopesResultV1.Reserved2),
+                ["waveform_col_stats"] = nameof(Native.ScopesResultV1.WaveformColStats),
+                ["waveform_col_stats_capacity"] = nameof(Native.ScopesResultV1.WaveformColStatsCapacity),
+                ["sampled_width"] = nameof(Native.ScopesResultV1.SampledWidth),
+                ["sampled_height"] = nameof(Native.ScopesResultV1.SampledHeight),
+                ["effective_stride"] = nameof(Native.ScopesResultV1.EffectiveStride),
+                ["sampled_pixels"] = nameof(Native.ScopesResultV1.SampledPixels),
+                ["vectorscope_targets"] = nameof(Native.ScopesResultV1.VectorscopeTarget0),
+                ["skin_line_x0"] = nameof(Native.ScopesResultV1.SkinLineX0),
+                ["skin_line_y0"] = nameof(Native.ScopesResultV1.SkinLineY0),
+                ["skin_line_x1"] = nameof(Native.ScopesResultV1.SkinLineX1),
+                ["skin_line_y1"] = nameof(Native.ScopesResultV1.SkinLineY1),
+                ["anchors"] = nameof(Native.ScopesResultV1.Anchor0),
+                ["live_probe"] = nameof(Native.ScopesResultV1.LiveProbe),
+            },
+            UnrolledArrays: new[]
+            {
+                new UnrolledArray(
+                    "vectorscope_targets",
+                    new[]
+                    {
+                        nameof(Native.ScopesResultV1.VectorscopeTarget0),
+                        nameof(Native.ScopesResultV1.VectorscopeTarget1),
+                        nameof(Native.ScopesResultV1.VectorscopeTarget2),
+                        nameof(Native.ScopesResultV1.VectorscopeTarget3),
+                        nameof(Native.ScopesResultV1.VectorscopeTarget4),
+                        nameof(Native.ScopesResultV1.VectorscopeTarget5),
+                    },
+                    ElementCStruct: "sony2fuji_scope_vectorscope_target_v1"),
+                new UnrolledArray(
+                    "anchors",
+                    new[]
+                    {
+                        nameof(Native.ScopesResultV1.Anchor0),
+                        nameof(Native.ScopesResultV1.Anchor1),
+                        nameof(Native.ScopesResultV1.Anchor2),
+                        nameof(Native.ScopesResultV1.Anchor3),
+                    },
+                    ElementCStruct: "sony2fuji_scope_probe_result_v1"),
+            }),
+        ["sony2fuji_jpeg_size_estimate_config_v1"] = new(
+            typeof(Native.JpegSizeEstimateConfigV1),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.JpegSizeEstimateConfigV1.Version),
+                ["struct_size"] = nameof(Native.JpegSizeEstimateConfigV1.StructSize),
+                ["native_width"] = nameof(Native.JpegSizeEstimateConfigV1.NativeWidth),
+                ["native_height"] = nameof(Native.JpegSizeEstimateConfigV1.NativeHeight),
+                ["long_edge"] = nameof(Native.JpegSizeEstimateConfigV1.LongEdge),
+                ["jpeg_quality"] = nameof(Native.JpegSizeEstimateConfigV1.JpegQuality),
+                ["color_space"] = nameof(Native.JpegSizeEstimateConfigV1.ColorSpace),
+                ["codec"] = nameof(Native.JpegSizeEstimateConfigV1.Codec),
+                ["reserved"] = nameof(Native.JpegSizeEstimateConfigV1.Reserved),
+            }),
+        ["sony2fuji_jpeg_size_estimate_result_v1"] = new(
+            typeof(Native.JpegSizeEstimateResultV1),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.JpegSizeEstimateResultV1.Version),
+                ["struct_size"] = nameof(Native.JpegSizeEstimateResultV1.StructSize),
+                ["output_width"] = nameof(Native.JpegSizeEstimateResultV1.OutputWidth),
+                ["output_height"] = nameof(Native.JpegSizeEstimateResultV1.OutputHeight),
+                ["used_image_sample"] = nameof(Native.JpegSizeEstimateResultV1.UsedImageSample),
+                ["reserved"] = nameof(Native.JpegSizeEstimateResultV1.Reserved),
+                ["estimated_bytes"] = nameof(Native.JpegSizeEstimateResultV1.EstimatedBytes),
+                ["min_bytes"] = nameof(Native.JpegSizeEstimateResultV1.MinBytes),
+                ["max_bytes"] = nameof(Native.JpegSizeEstimateResultV1.MaxBytes),
+            }),
+        ["sony2fuji_bsh_diagnose_options"] = new(
+            typeof(Native.BshDiagnoseOptions),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.BshDiagnoseOptions.Version),
+                ["struct_size"] = nameof(Native.BshDiagnoseOptions.StructSize),
+                ["sample_stride"] = nameof(Native.BshDiagnoseOptions.SampleStride),
+                ["reserved"] = nameof(Native.BshDiagnoseOptions.Reserved),
+            }),
+        ["sony2fuji_bsh_hsl_channel_stats"] = new(
+            typeof(Native.BshHslChannelStats),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["coverage_pct"] = nameof(Native.BshHslChannelStats.CoveragePct),
+                ["mean_hue_deg"] = nameof(Native.BshHslChannelStats.MeanHueDeg),
+                ["mean_sat_pct"] = nameof(Native.BshHslChannelStats.MeanSatPct),
+                ["mean_brightness_pct"] = nameof(Native.BshHslChannelStats.MeanBrightnessPct),
+                ["active"] = nameof(Native.BshHslChannelStats.Active),
+            }),
+        ["sony2fuji_bsh_diagnosis"] = new(
+            typeof(Native.BshDiagnosis),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.BshDiagnosis.Version),
+                ["struct_size"] = nameof(Native.BshDiagnosis.StructSize),
+                ["width"] = nameof(Native.BshDiagnosis.Width),
+                ["height"] = nameof(Native.BshDiagnosis.Height),
+                ["bit_depth"] = nameof(Native.BshDiagnosis.BitDepth),
+                ["channels"] = nameof(Native.BshDiagnosis.Channels),
+                ["sampled_pixels"] = nameof(Native.BshDiagnosis.SampledPixels),
+                ["blacks_0_10_pct"] = nameof(Native.BshDiagnosis.Blacks0_10Pct),
+                ["shadows_10_35_pct"] = nameof(Native.BshDiagnosis.Shadows10_35Pct),
+                ["midtones_35_65_pct"] = nameof(Native.BshDiagnosis.Midtones35_65Pct),
+                ["lights_65_90_pct"] = nameof(Native.BshDiagnosis.Lights65_90Pct),
+                ["highlights_90_100_pct"] = nameof(Native.BshDiagnosis.Highlights90_100Pct),
+                ["mean_luma_0_1"] = nameof(Native.BshDiagnosis.MeanLuma01),
+                ["luma_p01"] = nameof(Native.BshDiagnosis.LumaP01),
+                ["luma_p05"] = nameof(Native.BshDiagnosis.LumaP05),
+                ["luma_p25"] = nameof(Native.BshDiagnosis.LumaP25),
+                ["luma_p50"] = nameof(Native.BshDiagnosis.LumaP50),
+                ["luma_p75"] = nameof(Native.BshDiagnosis.LumaP75),
+                ["luma_p95"] = nameof(Native.BshDiagnosis.LumaP95),
+                ["luma_p99"] = nameof(Native.BshDiagnosis.LumaP99),
+                ["dynamic_spread_p95_minus_p05"] = nameof(Native.BshDiagnosis.DynamicSpreadP95MinusP05),
+                ["shadow_crush_pct"] = nameof(Native.BshDiagnosis.ShadowCrushPct),
+                ["white_blowout_pct"] = nameof(Native.BshDiagnosis.WhiteBlowoutPct),
+                ["channel_clip_high_any_pct"] = nameof(Native.BshDiagnosis.ChannelClipHighAnyPct),
+                ["channel_clip_high_r_pct"] = nameof(Native.BshDiagnosis.ChannelClipHighRPct),
+                ["channel_clip_high_g_pct"] = nameof(Native.BshDiagnosis.ChannelClipHighGPct),
+                ["channel_clip_high_b_pct"] = nameof(Native.BshDiagnosis.ChannelClipHighBPct),
+                ["neutral_midtone_coverage_pct"] = nameof(Native.BshDiagnosis.NeutralMidtoneCoveragePct),
+                ["r_over_g"] = nameof(Native.BshDiagnosis.ROverG),
+                ["b_over_g"] = nameof(Native.BshDiagnosis.BOverG),
+                ["cast_hint"] = nameof(Native.BshDiagnosis.CastHint),
+                ["mean_s_pct"] = nameof(Native.BshDiagnosis.MeanSPct),
+                ["p95_s_pct"] = nameof(Native.BshDiagnosis.P95SPct),
+                ["low_sat_pct"] = nameof(Native.BshDiagnosis.LowSatPct),
+                ["melting_saturation_pct"] = nameof(Native.BshDiagnosis.MeltingSaturationPct),
+                ["melting_warning"] = nameof(Native.BshDiagnosis.MeltingWarning),
+                ["reserved"] = nameof(Native.BshDiagnosis.Reserved),
+                ["hsl_channels"] = nameof(Native.BshDiagnosis.HslChannel0),
+            },
+            UnrolledArrays: new[]
+            {
+                new UnrolledArray(
+                    "hsl_channels",
+                    new[]
+                    {
+                        nameof(Native.BshDiagnosis.HslChannel0),
+                        nameof(Native.BshDiagnosis.HslChannel1),
+                        nameof(Native.BshDiagnosis.HslChannel2),
+                        nameof(Native.BshDiagnosis.HslChannel3),
+                        nameof(Native.BshDiagnosis.HslChannel4),
+                        nameof(Native.BshDiagnosis.HslChannel5),
+                        nameof(Native.BshDiagnosis.HslChannel6),
+                        nameof(Native.BshDiagnosis.HslChannel7),
+                    },
+                    ElementCStruct: "sony2fuji_bsh_hsl_channel_stats"),
+            }),
+        ["sony2fuji_bsh_sample_query"] = new(
+            typeof(Native.BshSampleQuery),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.BshSampleQuery.Version),
+                ["struct_size"] = nameof(Native.BshSampleQuery.StructSize),
+                ["norm_x"] = nameof(Native.BshSampleQuery.NormX),
+                ["norm_y"] = nameof(Native.BshSampleQuery.NormY),
+                ["radius_norm"] = nameof(Native.BshSampleQuery.RadiusNorm),
+                ["reserved"] = nameof(Native.BshSampleQuery.Reserved),
+            }),
+        ["sony2fuji_bsh_sample_result"] = new(
+            typeof(Native.BshSampleResult),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.BshSampleResult.Version),
+                ["struct_size"] = nameof(Native.BshSampleResult.StructSize),
+                ["width"] = nameof(Native.BshSampleResult.Width),
+                ["height"] = nameof(Native.BshSampleResult.Height),
+                ["pixel_x"] = nameof(Native.BshSampleResult.PixelX),
+                ["pixel_y"] = nameof(Native.BshSampleResult.PixelY),
+                ["sample_count"] = nameof(Native.BshSampleResult.SampleCount),
+                ["nearest_hsl_channel"] = nameof(Native.BshSampleResult.NearestHslChannel),
+                ["linear_rgb"] = nameof(Native.BshSampleResult.LinearRgb),
+                ["srgb_rgb"] = nameof(Native.BshSampleResult.SrgbRgb),
+                ["hsb"] = nameof(Native.BshSampleResult.Hsb),
+                ["rgb_8bit"] = nameof(Native.BshSampleResult.Rgb8Bit),
             }),
     };
 

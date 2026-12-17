@@ -616,4 +616,78 @@ class BatchJournalTest {
         assertEquals(ExportFormat.DNG, dngDecoded.outputFormat)
         assertEquals(com.rawlab.android.format.ExportColorSpace.SRGB, dngDecoded.exportColorSpace)
     }
+
+    @Test
+    fun privacyOptionsDefaultOffRoundTripAndStripOnDng() {
+        val base = BatchJob(
+            source = BatchSourceSnapshot(PhotoIdentity("src"), File(root, "src.arw"), EditSettings()),
+            targets = listOf(BatchTarget(PhotoIdentity("tgt"), File(root, "tgt.arw"), "tgt.arw")),
+            outputFormat = ExportFormat.JPEG,
+        )
+        assertFalse(base.includeLocation)
+        assertFalse(base.includeSerialNumbers)
+        val baseProps = JournalCodec.snapshot(base, "gen-p0")
+        assertNull(baseProps.getProperty("output.includeLocation"))
+        assertNull(baseProps.getProperty("output.includeSerialNumbers"))
+        val decodedBase = JournalCodec.readSnapshot(base.id, baseProps)
+        assertFalse(decodedBase.includeLocation)
+        assertFalse(decodedBase.includeSerialNumbers)
+
+        val optedIn = base.copy(includeLocation = true, includeSerialNumbers = true)
+        val optProps = JournalCodec.snapshot(optedIn, "gen-p1")
+        assertEquals("true", optProps.getProperty("output.includeLocation"))
+        assertEquals("true", optProps.getProperty("output.includeSerialNumbers"))
+        val decodedOpt = JournalCodec.readSnapshot(optedIn.id, optProps)
+        assertTrue(decodedOpt.includeLocation)
+        assertTrue(decodedOpt.includeSerialNumbers)
+
+        val dngJob = optedIn.copy(outputFormat = ExportFormat.DNG)
+        assertFalse(dngJob.effectiveIncludeLocation)
+        assertFalse(dngJob.effectiveIncludeSerialNumbers)
+        val dngDecoded = JournalCodec.readSnapshot(dngJob.id, JournalCodec.snapshot(dngJob, "gen-p2"))
+        assertFalse(dngDecoded.includeLocation)
+        assertFalse(dngDecoded.includeSerialNumbers)
+    }
+
+    @Test
+    fun jpegQualityRoundTripDefaultsTo95NormalizesOnPngAndRejectsOutOfRange() {
+        val jpegJob = BatchJob(
+            source = BatchSourceSnapshot(PhotoIdentity("src"), File(root, "src.arw"), EditSettings()),
+            targets = listOf(BatchTarget(PhotoIdentity("tgt"), File(root, "tgt.arw"), "tgt.arw")),
+            outputFormat = ExportFormat.JPEG,
+            jpegQuality = 82,
+        )
+        val jpegProps = JournalCodec.snapshot(jpegJob, "gen-q1")
+        assertEquals("82", jpegProps.getProperty("output.jpegQuality"))
+        assertTrue(jpegJob.toNativeJson().contains("\"jpeg_quality\":82"))
+        val decodedJpeg = JournalCodec.readSnapshot(jpegJob.id, jpegProps)
+        assertEquals(82, decodedJpeg.jpegQuality)
+        assertEquals(82, decodedJpeg.effectiveJpegQuality)
+
+        jpegProps.remove("output.jpegQuality")
+        val fallback = JournalCodec.readSnapshot(jpegJob.id, jpegProps)
+        assertEquals(95, fallback.jpegQuality)
+
+        val pngJob = jpegJob.copy(outputFormat = ExportFormat.PNG, jpegQuality = 60)
+        assertEquals(95, pngJob.effectiveJpegQuality)
+        val pngDecoded = JournalCodec.readSnapshot(pngJob.id, JournalCodec.snapshot(pngJob, "gen-q2"))
+        assertEquals(95, pngDecoded.effectiveJpegQuality)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            BatchJob(
+                source = BatchSourceSnapshot(PhotoIdentity("src"), File(root, "src.arw"), EditSettings()),
+                targets = listOf(BatchTarget(PhotoIdentity("tgt"), File(root, "tgt.arw"), "tgt.arw")),
+                outputFormat = ExportFormat.JPEG,
+                jpegQuality = 0,
+            ).validate()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BatchJob(
+                source = BatchSourceSnapshot(PhotoIdentity("src"), File(root, "src.arw"), EditSettings()),
+                targets = listOf(BatchTarget(PhotoIdentity("tgt"), File(root, "tgt.arw"), "tgt.arw")),
+                outputFormat = ExportFormat.JPEG,
+                jpegQuality = 101,
+            ).validate()
+        }
+    }
 }

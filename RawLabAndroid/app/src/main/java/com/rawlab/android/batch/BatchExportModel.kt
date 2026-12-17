@@ -34,7 +34,9 @@ import com.rawlab.android.batch.publish.BatchOutputPublisher
 import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.ExportJpegQuality
 import com.rawlab.android.format.ExportSize
+import com.rawlab.android.format.JpegSizeEstimate
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.PhotoFiles
 import com.rawlab.android.format.PhotoInputKind
@@ -82,15 +84,24 @@ data class BatchExportState(
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
         tiffCompression: TiffCompression = TiffCompression.DEFLATE,
         exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false,
+        jpegQuality: Int = ExportJpegQuality.DEFAULT,
     ): BatchExportState {
         val effectiveSharpening = if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
         val effectiveCompression = if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
         val effectiveColorSpace = if (format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
+        val effectiveJpegQuality = if (format.supportsJpegQuality) ExportJpegQuality.clamped(jpegQuality) else ExportJpegQuality.DEFAULT
+        val effectiveIncludeLocation = format != ExportFormat.DNG && includeLocation
+        val effectiveIncludeSerialNumbers = format != ExportFormat.DNG && includeSerialNumbers
         require(job.settingsMode != BatchSettingsMode.PER_TARGET_FROZEN ||
             (format == job.outputFormat && longEdge == job.outputLongEdge &&
                 effectiveSharpening == job.effectiveOutputSharpening &&
                 effectiveCompression == job.effectiveTiffCompression &&
                 effectiveColorSpace == job.effectiveExportColorSpace &&
+                effectiveJpegQuality == job.effectiveJpegQuality &&
+                effectiveIncludeLocation == job.effectiveIncludeLocation &&
+                effectiveIncludeSerialNumbers == job.effectiveIncludeSerialNumbers &&
                 destination?.toString() == job.destination)) {
             "Frozen export settings cannot be changed"
         }
@@ -99,6 +110,9 @@ data class BatchExportState(
             outputSharpening = effectiveSharpening,
             tiffCompression = effectiveCompression,
             exportColorSpace = effectiveColorSpace,
+            jpegQuality = effectiveJpegQuality,
+            includeLocation = effectiveIncludeLocation,
+            includeSerialNumbers = effectiveIncludeSerialNumbers,
             rows = job.rows.map { if (it.status == BatchRowStatus.SUCCESS) it else it.copy(outputName = it.outputName.substringBeforeLast('.') + format.suffix) }),
         phase = BatchPhase.PREPARING, outputFormat = format, destination = destination, error = null, stopping = false)
     }
@@ -227,7 +241,10 @@ class BatchExportModel(
                     outputLongEdge = current.job.outputLongEdge, destination = current.job.destination,
                     outputSharpening = current.job.outputSharpening,
                     tiffCompression = current.job.tiffCompression,
-                    exportColorSpace = current.job.exportColorSpace),
+                    exportColorSpace = current.job.exportColorSpace,
+                    jpegQuality = current.job.jpegQuality,
+                    includeLocation = current.job.includeLocation,
+                    includeSerialNumbers = current.job.includeSerialNumbers),
                     phase = BatchPhase.SELECTING, stopping = false, error = error)
             }
         }
@@ -242,9 +259,66 @@ class BatchExportModel(
                     outputLongEdge = current.job.outputLongEdge, destination = current.job.destination,
                     outputSharpening = current.job.outputSharpening,
                     tiffCompression = current.job.tiffCompression,
-                    exportColorSpace = current.job.exportColorSpace))
+                    exportColorSpace = current.job.exportColorSpace,
+                    jpegQuality = current.job.jpegQuality,
+                    includeLocation = current.job.includeLocation,
+                    includeSerialNumbers = current.job.includeSerialNumbers))
             }
         }
+    }
+
+    private val targetDimensionsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Int>>()
+
+    internal suspend fun estimateJpegSize(
+        format: ExportFormat,
+        longEdge: Int?,
+        jpegQuality: Int,
+        colorSpace: ExportColorSpace,
+    ): JpegSizeEstimate? = withContext(Dispatchers.Default) {
+        if (!format.supportsJpegSizeEstimation) return@withContext null
+        val snapshot = mutable.value.job
+        if (snapshot.rows.isEmpty()) return@withContext null
+        val resolveX3f = x3fModeResolver()
+        var totalEstimated = 0L
+        var totalMin = 0L
+        var totalMax = 0L
+        var lastWidth = 0
+        var lastHeight = 0
+        var anySample = false
+        for (row in snapshot.rows) {
+            val target = row.target
+            val settings = snapshot.settingsFor(target, resolveX3f)
+            val dimKey = "${target.id}|${target.sourceFile.length()}|${target.sourceFile.lastModified()}|${settings.geometry}|${settings.x3fMode}|${settings.processing.version}"
+            val dims = targetDimensionsCache[dimKey]
+                ?: NativeProcessor.probeNativeDimensions(target.sourceFile, target.inputKind, settings)?.also {
+                    targetDimensionsCache[dimKey] = it
+                } ?: return@withContext null
+            val targetFormat = target.frozen?.outputFormat ?: format
+            val estimateInput = targetFormat.resolveJpegSizeEstimateInput(settings.isHDREditing, colorSpace)
+            val est = NativeProcessor.estimateJpegFileSize(
+                previewBitmap = null,
+                nativeWidth = dims.first,
+                nativeHeight = dims.second,
+                longEdge = longEdge,
+                jpegQuality = jpegQuality,
+                colorSpace = estimateInput.colorSpace,
+                isHdr = estimateInput.isHdr,
+            ) ?: return@withContext null
+            totalEstimated += est.estimatedBytes
+            totalMin += est.minBytes
+            totalMax += est.maxBytes
+            lastWidth = est.outputWidth
+            lastHeight = est.outputHeight
+            anySample = anySample || est.usedImageSample
+        }
+        JpegSizeEstimate(
+            outputWidth = lastWidth,
+            outputHeight = lastHeight,
+            estimatedBytes = totalEstimated,
+            minBytes = totalMin,
+            maxBytes = totalMax,
+            usedImageSample = anySample,
+        )
     }
 
     fun start(
@@ -254,8 +328,12 @@ class BatchExportModel(
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
         tiffCompression: TiffCompression = TiffCompression.DEFLATE,
         exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false,
+        jpegQuality: Int = ExportJpegQuality.DEFAULT,
     ) {
-        startInternal(format, destination, longEdge, outputSharpening, tiffCompression, exportColorSpace, retry = false)
+        startInternal(format, destination, longEdge, outputSharpening, tiffCompression,
+            exportColorSpace, jpegQuality, includeLocation, includeSerialNumbers, retry = false)
     }
 
     private fun startInternal(
@@ -265,17 +343,26 @@ class BatchExportModel(
         outputSharpening: OutputSharpening,
         tiffCompression: TiffCompression,
         exportColorSpace: ExportColorSpace,
+        jpegQuality: Int,
+        includeLocation: Boolean,
+        includeSerialNumbers: Boolean,
         retry: Boolean,
     ) {
         val effectiveSharpening = if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
         val effectiveCompression = if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
         val effectiveColorSpace = if (format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
+        val effectiveJpegQuality = if (format.supportsJpegQuality) ExportJpegQuality.clamped(jpegQuality) else ExportJpegQuality.DEFAULT
+        val effectiveIncludeLocation = format != ExportFormat.DNG && includeLocation
+        val effectiveIncludeSerialNumbers = format != ExportFormat.DNG && includeSerialNumbers
         val validationError = when {
             mutable.value.job.settingsMode == BatchSettingsMode.PER_TARGET_FROZEN &&
                 (format != mutable.value.job.outputFormat || longEdge != mutable.value.job.outputLongEdge ||
                     effectiveSharpening != mutable.value.job.effectiveOutputSharpening ||
                     effectiveCompression != mutable.value.job.effectiveTiffCompression ||
                     effectiveColorSpace != mutable.value.job.effectiveExportColorSpace ||
+                    effectiveJpegQuality != mutable.value.job.effectiveJpegQuality ||
+                    effectiveIncludeLocation != mutable.value.job.effectiveIncludeLocation ||
+                    effectiveIncludeSerialNumbers != mutable.value.job.effectiveIncludeSerialNumbers ||
                     destination?.toString() != mutable.value.job.destination) -> "Frozen export settings cannot be changed"
             mutable.value.job.source.settings.isHDREditing && format == ExportFormat.TIFF ->
                 AppStrings.text(R.string.hdr_tiff_unsupported)
@@ -290,6 +377,7 @@ class BatchExportModel(
         val previous = mutable.getAndUpdate {
             if (it.canStart(retry)) it.configuredFor(
                 format, destination, longEdge, effectiveSharpening, effectiveCompression, effectiveColorSpace,
+                effectiveIncludeLocation, effectiveIncludeSerialNumbers, effectiveJpegQuality,
             ) else it
         }
         if (!previous.canStart(retry)) return
@@ -402,14 +490,18 @@ class BatchExportModel(
         val current = mutable.value
         startInternal(current.outputFormat, current.destination, current.job.outputLongEdge,
             current.job.effectiveOutputSharpening, current.job.effectiveTiffCompression,
-            current.job.effectiveExportColorSpace, retry = false)
+            current.job.effectiveExportColorSpace, current.job.effectiveJpegQuality,
+            current.job.effectiveIncludeLocation,
+            current.job.effectiveIncludeSerialNumbers, retry = false)
     }
 
     fun retryFailed() {
         val current = mutable.value
         startInternal(current.outputFormat, current.destination, current.job.outputLongEdge,
             current.job.effectiveOutputSharpening, current.job.effectiveTiffCompression,
-            current.job.effectiveExportColorSpace, retry = true)
+            current.job.effectiveExportColorSpace, current.job.effectiveJpegQuality,
+            current.job.effectiveIncludeLocation,
+            current.job.effectiveIncludeSerialNumbers, retry = true)
     }
 
     fun cancel(forBackground: Boolean = false) {

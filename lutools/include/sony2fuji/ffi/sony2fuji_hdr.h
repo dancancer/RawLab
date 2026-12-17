@@ -248,6 +248,11 @@ typedef struct sony2fuji_hdr_sdr_export_config_v1 {
     uint8_t source_sha256[32];
 } sony2fuji_hdr_sdr_export_config_v1;
 
+typedef struct sony2fuji_hdr_sdr_export_config_v2 {
+    sony2fuji_hdr_sdr_export_config_v1 base;
+    uint32_t metadata_policy;
+} sony2fuji_hdr_sdr_export_config_v2;
+
 // 独立的完整来源接口，不借用 HDRImagePair 的 FINAL/owner 语义。
 // read_rows 按 HDR(1)、SDR(0) 顺序，各从第 0 行连续读取已定向 RGB32F；
 // output 为核心提供的 width*count*3 个 float。回调只在当前线程同步执行，不可抛异常。
@@ -275,7 +280,12 @@ typedef struct sony2fuji_hdr_stream_result_v1 {
     float source_headroom, edited_headroom; // SDR-only 输出的 edited_headroom 为 0。
 } sony2fuji_hdr_stream_result_v1;
 
-enum { SONY2FUJI_HDR_METADATA_ISO_XMP = 1, SONY2FUJI_HDR_METADATA_ISO = 2 };
+enum {
+    SONY2FUJI_HDR_METADATA_ISO_XMP = 1,
+    SONY2FUJI_HDR_METADATA_ISO = 2,
+    SONY2FUJI_HDR_METADATA_INCLUDE_LOCATION = 4,
+    SONY2FUJI_HDR_METADATA_INCLUDE_SERIAL_NUMBERS = 8
+};
 
 // 所有结构先清零、填写 version=1/struct_size。请求温度默认 6500，crop 为 0/0/1/1。
 // 输出必须为空；核心只写已知前缀，扩展尾部保持不变。调用方串行使用 session。

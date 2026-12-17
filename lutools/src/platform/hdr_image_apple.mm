@@ -593,11 +593,26 @@ void differentFile(const char* source, const char* target) {
         error(RenderStatus::InvalidArgument, kHdrReasonSameFile, "HDR export cannot replace its source");
 }
 
-NSDictionary* buildMetadataFromProperties(NSDictionary* original, uint32_t width, uint32_t height) {
+NSDictionary* buildMetadataFromProperties(
+    NSDictionary* original,
+    uint32_t width,
+    uint32_t height,
+    bool includeLocation,
+    bool includeSerialNumbers
+) {
     NSMutableDictionary* exif=[original[(__bridge NSString*)kCGImagePropertyExifDictionary] mutableCopy] ?: [NSMutableDictionary dictionary];
     for (NSString* key in @[(__bridge NSString*)kCGImagePropertyExifMakerNote,(__bridge NSString*)kCGImagePropertyExifCFAPattern,
             (__bridge NSString*)kCGImagePropertyExifComponentsConfiguration,(__bridge NSString*)kCGImagePropertyExifCompressedBitsPerPixel,
             (__bridge NSString*)kCGImagePropertyExifSubjectArea,(__bridge NSString*)kCGImagePropertyExifSubjectLocation]) [exif removeObjectForKey:key];
+    if (!includeSerialNumbers) {
+        for (NSString* key in @[
+            (__bridge NSString*)kCGImagePropertyExifBodySerialNumber,
+            (__bridge NSString*)kCGImagePropertyExifLensSerialNumber,
+            (__bridge NSString*)kCGImagePropertyExifCameraOwnerName
+        ]) {
+            [exif removeObjectForKey:key];
+        }
+    }
     exif[(__bridge NSString*)kCGImagePropertyExifPixelXDimension]=@(width);
     exif[(__bridge NSString*)kCGImagePropertyExifPixelYDimension]=@(height);
     // ICC 是颜色解释的权威；Exif 的 uncalibrated 避免将 P3 成片误标为 sRGB。
@@ -612,17 +627,18 @@ NSDictionary* buildMetadataFromProperties(NSDictionary* original, uint32_t width
     tiff[(__bridge NSString*)kCGImagePropertyTIFFSoftware]=@"RawLab";
     NSMutableDictionary* values=[@{(__bridge NSString*)kCGImagePropertyExifDictionary:exif,
         (__bridge NSString*)kCGImagePropertyTIFFDictionary:tiff,(__bridge NSString*)kCGImagePropertyOrientation:@1} mutableCopy];
-    if (original[(__bridge NSString*)kCGImagePropertyGPSDictionary])
+    if (includeLocation && original[(__bridge NSString*)kCGImagePropertyGPSDictionary])
         values[(__bridge NSString*)kCGImagePropertyGPSDictionary]=original[(__bridge NSString*)kCGImagePropertyGPSDictionary];
     return values;
 }
 
-NSDictionary* buildMetadata(File& file,uint32_t width,uint32_t height) {
+NSDictionary* buildMetadata(File& file,uint32_t width,uint32_t height,bool includeLocation,bool includeSerialNumbers) {
     NSDictionary* original = file.properties ?: (file.source ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(file.source,0,nullptr)) : nil);
-    return buildMetadataFromProperties(original, width, height);
+    return buildMetadataFromProperties(original, width, height, includeLocation, includeSerialNumbers);
 }
 
-NSDictionary* metadata(File& file,const char* source,const uint8_t sha[32],uint32_t width,uint32_t height,const char* target) HDR_AVAILABLE {
+NSDictionary* metadata(File& file,const char* source,const uint8_t sha[32],uint32_t width,uint32_t height,const char* target,
+    bool includeLocation,bool includeSerialNumbers) HDR_AVAILABLE {
     if (!source) return @{(__bridge NSString*)kCGImagePropertyOrientation:@1};
     differentFile(source,target);
     if (isDNGPath(source)) {
@@ -631,7 +647,7 @@ NSDictionary* metadata(File& file,const char* source,const uint8_t sha[32],uint3
     } else {
         readMetadataSource(file,source,sha);
     }
-    return buildMetadata(file,width,height);
+    return buildMetadata(file,width,height,includeLocation,includeSerialNumbers);
 }
 
 NSData* addBaseMetadata(NSData* base,NSDictionary* properties,CGImageMetadataRef originalTags) {
@@ -1384,8 +1400,11 @@ JPEGTransformBase makeStreamBaseTransform(const HDRExportConfig& config, uint32_
             if (ref) CFRelease(ref);
         });
     }
+    const bool includeLocation = (config.metadataPolicy & kHdrMetadataIncludeLocation) != 0;
+    const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
     return [metadataPath = std::move(metadataPath), hasTargetPath, targetPath = std::move(targetPath),
-            expectedSha, width, height, hasPin, pinnedData, pinnedProperties, pinnedSource, pinnedMetadata](const std::vector<uint8_t>& base) {
+            expectedSha, width, height, includeLocation, includeSerialNumbers,
+            hasPin, pinnedData, pinnedProperties, pinnedSource, pinnedMetadata](const std::vector<uint8_t>& base) {
         @autoreleasepool {
             if (@available(macOS 15.0, iOS 18.0, *)) {
                 checkProcessingCancellation();
@@ -1398,9 +1417,11 @@ JPEGTransformBase makeStreamBaseTransform(const HDRExportConfig& config, uint32_
                     source.source = pinnedSource ? (CGImageSourceRef)CFRetain(pinnedSource.get()) : nullptr;
                     source.metadataTags = pinnedMetadata ? (CGImageMetadataRef)CFRetain(pinnedMetadata.get()) : nullptr;
                     differentFile(metadataPath.c_str(), destPath);
-                    properties = buildMetadata(source, width, height);
+                    properties = buildMetadata(source, width, height, includeLocation, includeSerialNumbers);
                 } else {
-                    properties = metadata(source, metadataPath.c_str(), expectedSha.data(), width, height, destPath);
+                    properties = metadata(
+                        source, metadataPath.c_str(), expectedSha.data(), width, height, destPath,
+                        includeLocation, includeSerialNumbers);
                 }
                 NSData* tagged = addBaseMetadataFromFile(
                     [NSData dataWithBytesNoCopy:const_cast<uint8_t*>(base.data()) length:base.size() freeWhenDone:NO],
@@ -1433,6 +1454,8 @@ void publishStreamJPEG(std::vector<uint8_t> data, uint32_t width, uint32_t heigh
                 admitStreamingMemory(uint64_t(data.size()) * 8 + sourceSize * 2 + (64ull << 20));
                 File source;
                 NSDictionary* properties = nil;
+                const bool includeLocation = (config.metadataPolicy & kHdrMetadataIncludeLocation) != 0;
+                const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
                 if (impl) {
                     // 单次读取贯穿 validate→publish：元数据直接来自冻结的同一 NSData/解析，不再重开重算。
                     source.data = impl->data;
@@ -1440,9 +1463,11 @@ void publishStreamJPEG(std::vector<uint8_t> data, uint32_t width, uint32_t heigh
                     source.source = impl->source ? (CGImageSourceRef)CFRetain(impl->source) : nullptr;
                     source.metadataTags = impl->cachedMetadata ? (CGImageMetadataRef)CFRetain(impl->cachedMetadata) : nullptr;
                     differentFile(config.metadataSourcePath, path);
-                    properties = buildMetadata(source, width, height);
+                    properties = buildMetadata(source, width, height, includeLocation, includeSerialNumbers);
                 } else {
-                    properties = metadata(source, config.metadataSourcePath, config.sourceSha256, width, height, path);
+                    properties = metadata(
+                        source, config.metadataSourcePath, config.sourceSha256, width, height, path,
+                        includeLocation, includeSerialNumbers);
                 }
                 if (hdr) {
                     const auto base = jpegBase(data.data(), data.size());
@@ -1498,10 +1523,15 @@ DecodedImage decodeFileROI(const char* path, const RoiSubRect& rect) {
 void exportJPEG(const HDRImagePair& image,const HDRExportConfig& config,const char* path) {
     @autoreleasepool {
         if (@available(macOS 15.0,iOS 18.0,*)) {
-            if (config.metadataPolicy!=kHdrMetadataIsoXmp)
+            if ((config.metadataPolicy & kHdrMetadataPolicyMask) != kHdrMetadataIsoXmp ||
+                (config.metadataPolicy & ~(kHdrMetadataPolicyMask | kHdrMetadataPrivacyMask)) != 0)
                 throw std::invalid_argument("HDR JPEG requires ISO and XMP metadata");
+            const bool includeLocation = (config.metadataPolicy & kHdrMetadataIncludeLocation) != 0;
+            const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
             File metadataFile;
-            NSDictionary* properties=metadata(metadataFile,config.metadataSourcePath,config.sourceSha256,image.hdr.width,image.hdr.height,path);
+            NSDictionary* properties=metadata(
+                metadataFile,config.metadataSourcePath,config.sourceSha256,image.hdr.width,image.hdr.height,path,
+                includeLocation,includeSerialNumbers);
             reportHdrProgress(100, 1000);
             JPEGTransformBase transformBase;
             if (config.metadataSourcePath) {
@@ -1648,8 +1678,12 @@ bool heifExportAvailable() {
 void exportHEIF(const HDRImagePair& image,const HDRExportConfig& config,const char* path) {
     @autoreleasepool {
         if (@available(macOS 15.0,iOS 18.0,*)) {
+            const bool includeLocation = (config.metadataPolicy & kHdrMetadataIncludeLocation) != 0;
+            const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
             File metadataFile;
-            NSDictionary* properties = metadata(metadataFile,config.metadataSourcePath,config.sourceSha256,image.hdr.width,image.hdr.height,path);
+            NSDictionary* properties = metadata(
+                metadataFile,config.metadataSourcePath,config.sourceSha256,image.hdr.width,image.hdr.height,path,
+                includeLocation,includeSerialNumbers);
             reportHdrProgress(150, 1000);
             NSData* data = encodeHEIF(image,properties,config.baseColor,config.jpegQuality);
             reportHdrProgress(900, 1000);
@@ -1684,7 +1718,11 @@ void publishTiledHEIF(const HDRStreamFiles& image, const HDRExportConfig& config
             source.properties = impl->cachedProperties;
             source.source = impl->source ? (CGImageSourceRef)CFRetain(impl->source) : nullptr;
             source.metadataTags = impl->cachedMetadata ? (CGImageMetadataRef)CFRetain(impl->cachedMetadata) : nullptr;
-            NSDictionary* properties = config.metadataSourcePath ? buildMetadata(source, width, height) : @{};
+            const bool includeLocation = (config.metadataPolicy & kHdrMetadataIncludeLocation) != 0;
+            const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
+            NSDictionary* properties = config.metadataSourcePath
+                ? buildMetadata(source, width, height, includeLocation, includeSerialNumbers)
+                : @{};
             CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
             if (!space) throw std::bad_alloc();
             std::unique_ptr<std::remove_pointer_t<CGColorSpaceRef>, decltype(&CGColorSpaceRelease)> linear(space, CGColorSpaceRelease);
@@ -1716,8 +1754,12 @@ void exportSDR(const HDRImagePair& image,const HDRSdrExportConfig& config,const 
             if (config.outputFormat!=kHdrSdrOutputJpeg && config.outputFormat!=kHdrSdrOutputPng)
                 error(RenderStatus::Unsupported, kHdrReasonUnsupportedProtocol, "Unsupported SDR rendition output format");
             if (config.quality>100) throw std::invalid_argument("Invalid SDR quality");
+            const bool includeLocation = (config.metadataPolicy & kHdrMetadataIncludeLocation) != 0;
+            const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
             File metadataFile;
-            NSDictionary* properties=metadata(metadataFile,config.metadataSourcePath,config.sourceSha256,image.sdr.width,image.sdr.height,path);
+            NSDictionary* properties=metadata(
+                metadataFile,config.metadataSourcePath,config.sourceSha256,image.sdr.width,image.sdr.height,path,
+                includeLocation,includeSerialNumbers);
             reportHdrProgress(150, 1000);
             NSMutableDictionary* values=[properties mutableCopy];
             values[(__bridge NSString*)kCGImageDestinationLossyCompressionQuality]=@((config.quality ? config.quality : 95)/100.0);

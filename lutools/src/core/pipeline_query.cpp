@@ -225,6 +225,8 @@ RenderStatus Pipeline::prepareStatefulParams(
     outParams.jpegQuality = options.jpegQuality != 0
         ? options.jpegQuality
         : (hasCommitted ? committed.jpegQuality : 95u);
+    outParams.includeLocation = options.includeLocation;
+    outParams.includeSerialNumbers = options.includeSerialNumbers;
     outParams.gpuSurface = options.gpuSurface;
     outParams.gpuStats = options.gpuStats;
 

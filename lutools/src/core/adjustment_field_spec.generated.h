@@ -159,6 +159,8 @@ inline constexpr TransferField kTransferFields[] = {
 };
 
 inline constexpr std::size_t kTransferFieldCount = sizeof(kTransferFields) / sizeof(kTransferFields[0]);
+inline constexpr int kV25RecipeSchemaVersion = 25;
+inline constexpr std::size_t kTotalParameterCount = 120;
 
 } // namespace adjustment_field_spec
 } // namespace sony2fuji

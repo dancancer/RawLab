@@ -318,12 +318,20 @@ float appleXMPHeadroom(const void* bytes,size_t size) {
     return description.headroom;
 }
 
-static std::vector<uint8_t> sanitizedCapture(const TIFF& parsed,uint32_t width,uint32_t height) {
+static std::vector<uint8_t> sanitizedCapture(const TIFF& parsed,uint32_t width,uint32_t height,
+    bool includeLocation,bool includeSerialNumbers) {
     Directory primary,exif,gps;
     copyTags(parsed.primary,primary,primaryCaptureTags);
     copyTags(parsed.exif,exif,exifCaptureTags);
-    std::set<uint16_t> gpsTags; for (uint16_t tag=0;tag<=31;++tag) gpsTags.insert(tag);
-    copyTags(parsed.gps,gps,gpsTags);
+    if (!includeSerialNumbers) {
+        exif.erase(0xa430);
+        exif.erase(0xa431);
+        exif.erase(0xa435);
+    }
+    if (includeLocation) {
+        std::set<uint16_t> gpsTags; for (uint16_t tag=0;tag<=31;++tag) gpsTags.insert(tag);
+        copyTags(parsed.gps,gps,gpsTags);
+    }
     auto serialize=[&](Directory p,Directory x,const Directory& g) {
         p[0x0100]=number(width); p[0x0101]=number(height); p[0x0112]=number(1,3);
         p[0x0131]={2,7,{'R','a','w','L','a','b',0}};
@@ -348,11 +356,13 @@ static std::vector<uint8_t> sanitizedCapture(const TIFF& parsed,uint32_t width,u
     }
     return output;
 }
-std::vector<uint8_t> sanitizedExif(const void* bytes,size_t size,uint32_t width,uint32_t height) {
-    return sanitizedCapture(TIFF(bytes,size),width,height);
+std::vector<uint8_t> sanitizedExif(const void* bytes,size_t size,uint32_t width,uint32_t height,
+    bool includeLocation,bool includeSerialNumbers) {
+    return sanitizedCapture(TIFF(bytes,size),width,height,includeLocation,includeSerialNumbers);
 }
-std::vector<uint8_t> sanitizedDNGExif(const std::filesystem::path& path,uint32_t width,uint32_t height) {
-    return sanitizedCapture(TIFF(path),width,height);
+std::vector<uint8_t> sanitizedDNGExif(const std::filesystem::path& path,uint32_t width,uint32_t height,
+    bool includeLocation,bool includeSerialNumbers) {
+    return sanitizedCapture(TIFF(path),width,height,includeLocation,includeSerialNumbers);
 }
 std::vector<uint8_t> withJPEGExif(const void* jpeg,size_t size,const void* tiff,size_t tiffSize) {
     if (!tiff || !tiffSize || tiffSize>65527) invalid();

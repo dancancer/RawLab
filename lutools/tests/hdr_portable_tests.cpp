@@ -393,6 +393,105 @@ int main(int argc, const char* argv[]) {
             require(sony2fuji_hdr_export_sdr(&phonePair,&phoneSdrCfg,phoneSdrOut.u8string().c_str(),&diagnostic)==SONY2FUJI_STATUS_OK,
                 "quirky phone SDR export with metadata failed");
             sony2fuji_hdr_release_pair(&phonePair);
+
+            // Privacy regression: HDR JPEG & SDR v2 config strip GPS + serial/owner by default,
+            // and retain independently when SONY2FUJI_HDR_METADATA_INCLUDE_LOCATION / INCLUDE_SERIAL_NUMBERS are set.
+            std::vector<uint8_t> privTiff(260, 0);
+            privTiff[0]=privTiff[1]='M';
+            auto pBE16=[&](size_t at,uint16_t v){ privTiff[at]=uint8_t(v>>8); privTiff[at+1]=uint8_t(v); };
+            auto pBE32=[&](size_t at,uint32_t v){
+                privTiff[at]=uint8_t(v>>24); privTiff[at+1]=uint8_t(v>>16);
+                privTiff[at+2]=uint8_t(v>>8); privTiff[at+3]=uint8_t(v);
+            };
+            pBE16(2,42); pBE32(4,8);
+            pBE16(8,3); // Make, ExifIFD, GPSIFD
+            pBE16(10,0x010f); pBE16(12,2); pBE32(14,5); pBE32(18,190);
+            pBE16(22,0x8769); pBE16(24,4); pBE32(26,1); pBE32(30,60);
+            pBE16(34,0x8825); pBE16(36,4); pBE32(38,1); pBE32(42,130);
+            pBE32(46,0);
+            pBE16(60,3); // ExifIFD: Owner, BodySN, LensSN
+            pBE16(62,0xa430); pBE16(64,2); pBE32(66,10); pBE32(70,196);
+            pBE16(74,0xa431); pBE16(76,2); pBE32(78,10); pBE32(82,208);
+            pBE16(86,0xa435); pBE16(88,2); pBE32(90,10); pBE32(94,220);
+            pBE32(98,0);
+            pBE16(130,2); // GPSIFD: GPSLatitudeRef='N', GPSLatitude=12/1
+            pBE16(132,0x0001); pBE16(134,2); pBE32(136,2); privTiff[140]='N'; privTiff[141]=0;
+            pBE16(144,0x0002); pBE16(146,5); pBE32(148,3); pBE32(152,232);
+            pBE32(156,0);
+            std::memcpy(privTiff.data()+190,"Sony",5);
+            std::memcpy(privTiff.data()+196,"HDR-OWNER",10);
+            std::memcpy(privTiff.data()+208,"HDR-BODYS",10);
+            std::memcpy(privTiff.data()+220,"HDR-LENSS",10);
+            pBE32(232,12); pBE32(236,1);
+
+            const auto privBase = sony2fuji::hdr::jpegBase(rawColored.data(), rawColored.size());
+            const auto privBaseExif = sony2fuji::hdr::withJPEGExif(privBase.data(), privBase.size(), privTiff.data(), privTiff.size());
+            const auto privJpg = sony2fuji::hdr::replaceJPEGBase(rawColored.data(), rawColored.size(), privBaseExif.data(), privBaseExif.size());
+            const auto privSrcFile = root / "hdr-privacy-src.jpg";
+            write(privSrcFile, privJpg);
+            auto privInfo = init<sony2fuji_hdr_source_info_v1>();
+            require(sony2fuji_hdr_probe(privSrcFile.u8string().c_str(), &privInfo, &diagnostic) == SONY2FUJI_STATUS_OK,
+                    "HDR privacy fixture probe failed");
+            auto privPair = init<sony2fuji_hdr_image_pair_v1>();
+            options.intent = SONY2FUJI_INTENT_FINAL; options.long_edge = 0;
+            require(sony2fuji_hdr_decode(privSrcFile.u8string().c_str(), &options, &privPair, &diagnostic) == SONY2FUJI_STATUS_OK,
+                    "HDR privacy fixture decode failed");
+            const auto containsBytes = [](const std::vector<uint8_t>& hay, const std::string& needle) {
+                return std::search(hay.begin(), hay.end(), needle.begin(), needle.end()) != hay.end();
+            };
+            const auto hasGpsMarker = [](const std::vector<uint8_t>& exif) {
+                // GPSIFD pointer tag 0x8825 in BE/LE within sanitized TIFF EXIF
+                for (size_t i = 0; i + 1 < exif.size(); ++i) {
+                    if ((exif[i] == 0x88 && exif[i + 1] == 0x25) || (exif[i] == 0x25 && exif[i + 1] == 0x88)) return true;
+                }
+                return false;
+            };
+            for (bool incLoc : {false, true}) {
+                for (bool incSer : {false, true}) {
+                    uint32_t pol = SONY2FUJI_HDR_METADATA_ISO_XMP;
+                    if (incLoc) pol |= SONY2FUJI_HDR_METADATA_INCLUDE_LOCATION;
+                    if (incSer) pol |= SONY2FUJI_HDR_METADATA_INCLUDE_SERIAL_NUMBERS;
+                    auto hdrCfg = init<sony2fuji_hdr_export_config_v1>();
+                    hdrCfg.jpeg_quality = 92;
+                    hdrCfg.base_color = SONY2FUJI_HDR_COLOR_DISPLAY_P3;
+                    hdrCfg.metadata_policy = pol;
+                    const auto privSrcStr = privSrcFile.u8string();
+                    hdrCfg.metadata_source_path = privSrcStr.c_str();
+                    std::copy_n(privInfo.source_sha256, 32, hdrCfg.source_sha256);
+                    const auto outHdr = root / ("hdr-priv-" + std::to_string(int(incLoc)) + "-" + std::to_string(int(incSer)) + ".jpg");
+                    require(sony2fuji_hdr_export_jpeg(&privPair, &hdrCfg, outHdr.u8string().c_str(), &diagnostic) == SONY2FUJI_STATUS_OK,
+                            "HDR JPEG privacy export failed");
+                    const auto outHdrBytes = read(outHdr);
+                    const auto outHdrExif = sony2fuji::hdr::jpegExif(outHdrBytes.data(), outHdrBytes.size());
+                    require(hasGpsMarker(outHdrExif) == incLoc, "HDR JPEG GPS privacy mismatch");
+                    require(containsBytes(outHdrExif, "HDR-BODYS") == incSer &&
+                            containsBytes(outHdrExif, "HDR-LENSS") == incSer &&
+                            containsBytes(outHdrExif, "HDR-OWNER") == incSer,
+                            "HDR JPEG serial/owner privacy mismatch");
+
+                    sony2fuji_hdr_sdr_export_config_v2 sdrV2{};
+                    sdrV2.base.version = SONY2FUJI_HDR_VERSION;
+                    sdrV2.base.struct_size = sizeof(sdrV2);
+                    sdrV2.base.output_format = SONY2FUJI_OUTPUT_JPEG;
+                    sdrV2.base.quality = 92;
+                    sdrV2.base.metadata_source_path = privSrcStr.c_str();
+                    std::copy_n(privInfo.source_sha256, 32, sdrV2.base.source_sha256);
+                    sdrV2.metadata_policy =
+                        (incLoc ? SONY2FUJI_HDR_METADATA_INCLUDE_LOCATION : 0u) |
+                        (incSer ? SONY2FUJI_HDR_METADATA_INCLUDE_SERIAL_NUMBERS : 0u);
+                    const auto outSdr = root / ("hdr-sdr-priv-" + std::to_string(int(incLoc)) + "-" + std::to_string(int(incSer)) + ".jpg");
+                    require(sony2fuji_hdr_export_sdr(&privPair, &sdrV2.base, outSdr.u8string().c_str(), &diagnostic) == SONY2FUJI_STATUS_OK,
+                            "HDR SDR v2 privacy export failed");
+                    const auto outSdrBytes = read(outSdr);
+                    const auto outSdrExif = sony2fuji::hdr::jpegExif(outSdrBytes.data(), outSdrBytes.size());
+                    require(hasGpsMarker(outSdrExif) == incLoc, "HDR SDR v2 GPS privacy mismatch");
+                    require(containsBytes(outSdrExif, "HDR-BODYS") == incSer &&
+                            containsBytes(outSdrExif, "HDR-LENSS") == incSer &&
+                            containsBytes(outSdrExif, "HDR-OWNER") == incSer,
+                            "HDR SDR v2 serial/owner privacy mismatch");
+                }
+            }
+            sony2fuji_hdr_release_pair(&privPair);
         }
         const auto camera=(std::filesystem::path(TEST_FIXTURE_DIR)/"bayer-demosaic.dng").u8string();
         const auto cameraOutput=(root/"camera-hdr.jpg").u8string();

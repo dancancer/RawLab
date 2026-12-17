@@ -40,6 +40,7 @@ internal sealed class WorkspaceLibraryController : IDisposable
     private AIModelPackageManager aiModelManager;
     private AIGpuPreferenceStore aiPreferenceStore;
     private InspectorPreferenceStore inspectorPreferenceStore;
+    private ScopesPreferenceStore scopesPreferenceStore;
     private AIDiagnosticStore aiDiagnostics;
     private AIGpuPreference aiPreference;
     private bool aiManuallyRequested;
@@ -60,7 +61,8 @@ internal sealed class WorkspaceLibraryController : IDisposable
         AIDiagnosticStore aiDiagnostics,
         AIGpuPreference aiPreference,
         DesktopUpdateController desktopUpdates,
-        InspectorPreferenceStore? inspectorPreferenceStore = null)
+        InspectorPreferenceStore? inspectorPreferenceStore = null,
+        ScopesPreferenceStore? scopesPreferenceStore = null)
     {
         this.library = library ?? new Library(appPaths.FoldersPath);
         this.workspaceWidthsPath = appPaths.WorkspaceWidthsPath;
@@ -69,6 +71,7 @@ internal sealed class WorkspaceLibraryController : IDisposable
         this.aiModelManager = aiModelManager ?? throw new ArgumentNullException(nameof(aiModelManager));
         this.aiPreferenceStore = aiPreferenceStore ?? throw new ArgumentNullException(nameof(aiPreferenceStore));
         this.inspectorPreferenceStore = inspectorPreferenceStore ?? new InspectorPreferenceStore(appPaths.InspectorPreferencesPath);
+        this.scopesPreferenceStore = scopesPreferenceStore ?? new ScopesPreferenceStore(appPaths.ScopesPreferencesPath);
         this.aiDiagnostics = aiDiagnostics ?? throw new ArgumentNullException(nameof(aiDiagnostics));
         this.aiPreference = aiPreference ?? new AIGpuPreference();
         this.desktopUpdates = desktopUpdates ?? throw new ArgumentNullException(nameof(desktopUpdates));
@@ -104,6 +107,7 @@ internal sealed class WorkspaceLibraryController : IDisposable
     internal AIModelPackageManager AiModelManager { get => aiModelManager; set => aiModelManager = value; }
     internal AIGpuPreferenceStore AiPreferenceStore { get => aiPreferenceStore; set => aiPreferenceStore = value; }
     internal InspectorPreferenceStore InspectorPreferenceStore { get => inspectorPreferenceStore; set => inspectorPreferenceStore = value; }
+    internal ScopesPreferenceStore ScopesPreferenceStore { get => scopesPreferenceStore; set => scopesPreferenceStore = value; }
     internal AIDiagnosticStore AiDiagnostics { get => aiDiagnostics; set => aiDiagnostics = value; }
     internal AIGpuPreference AiPreference { get => aiPreference; set => aiPreference = value; }
     internal bool AiManuallyRequested { get => aiManuallyRequested; set => aiManuallyRequested = value; }

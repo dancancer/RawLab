@@ -28,6 +28,7 @@ final class EditorModel {
         var referenceError: String?
         var referenceGeometrySettings: GeometrySettings?
         var referenceSourceSize: CGSize?
+        var scopesSnapshot: ScopesSnapshot?
     }
 
     @Observable
@@ -103,6 +104,7 @@ final class EditorModel {
         var spotHealToolRadius = 0.015
         var spotHealToolFeather = 50.0
         var spotHealToolOpacity = 100.0
+        var scopesPreferences = ScopeCardPreferences.load()
     }
 
     @Observable
@@ -184,12 +186,16 @@ final class EditorModel {
     let documentState = DocumentState()
     let exportState = ExportState()
     let statusStateSlice = StatusState()
+    let agentController = AgentSessionController()
+    @ObservationIgnored var agentIpcServer: AgentIpcServer?
     @ObservationIgnored let viewportTileEngine = MacViewportTileEngine()
     @ObservationIgnored var activeDetailRequest: PhotoDetailRequest?
     @ObservationIgnored var openingPreviewTask: Task<Void, Never>?
     @ObservationIgnored var referenceRenderGeneration = UUID()
     @ObservationIgnored var referenceEngine: RenderEngine?
     let referenceQueue = DispatchQueue(label: "rawlab.reference.render", qos: .userInitiated)
+    @ObservationIgnored let scopesCoordinator = ScopesComputeCoordinator()
+    @ObservationIgnored var scopesPreferencesDefaults: UserDefaults = .standard
     enum ResetBlockedReason: Equatable {
         case sourceUnavailable
         case geometryDraftActive
@@ -234,6 +240,9 @@ final class EditorModel {
             let oldValue = toolState.adjustmentNavigation
             toolState.adjustmentNavigation = newValue
             if quickPresetsVisible && (newValue.expandedGroup != .looks || oldValue.tool != newValue.tool) { closeQuickPresets(restoreExpansion: false) }
+            if oldValue.tool != newValue.tool || oldValue.expandedGroup != newValue.expandedGroup {
+                refreshScopesIfNeeded()
+            }
         }
     }
     var inspectorExpansion: DesktopInspectorExpansionState {
@@ -245,7 +254,13 @@ final class EditorModel {
     }
     var collapsedExclusiveTool: EditorAdjustmentTool? {
         get { toolState.collapsedExclusiveTool }
-        set { toolState.collapsedExclusiveTool = newValue }
+        set {
+            let oldValue = toolState.collapsedExclusiveTool
+            toolState.collapsedExclusiveTool = newValue
+            if oldValue != newValue {
+                refreshScopesIfNeeded()
+            }
+        }
     }
     var localGroupExpanded: Bool {
         get { toolState.localGroupExpanded }
@@ -320,6 +335,7 @@ final class EditorModel {
             collapsedExclusiveTool = nil
         }
         cancelInactiveCanvasProbes()
+        refreshScopesIfNeeded()
     }
     var resetConfirmation: PreparedReset? {
         get { documentState.resetConfirmation }
@@ -347,6 +363,10 @@ final class EditorModel {
                 if sharpenMaskPreviewActive && (oldValue.sharpenV2Settings.radius != newValue.sharpenV2Settings.radius ||
                     oldValue.sharpenV2Settings.masking != newValue.sharpenV2Settings.masking) {
                     refreshSharpenMaskPreviewIfNeeded()
+                }
+                if oldValue.editingCurveSettings != newValue.editingCurveSettings ||
+                   oldValue.geometrySettings != newValue.geometrySettings {
+                    refreshScopesIfNeeded()
                 }
                 if oldValue.isHDREditing != newValue.isHDREditing {
                     if newValue.isHDREditing {
@@ -507,7 +527,7 @@ final class EditorModel {
         return cropAspectPreset.ratio(for: geometryCanvasSize, swapped: cropAspectSwapped)
     }
     var geometryPreviewSettings: Adjustments {
-        guard let draft = geometryDraft else { return settings }
+        guard let draft = geometryDraft else { return activeAgentPreviewSettings ?? settings }
         var preview = settings
         preview.setGeometrySettings(draft.previewGeometry)
         preview.lensCorrection = draft.lens == LensCorrectionSettings() ? nil : draft.lens
@@ -620,6 +640,12 @@ final class EditorModel {
             if !oldValue.pinModeEnabled && newValue.pinModeEnabled {
                 deactivateOtherCanvasProbes(keeping: .inspectionPin)
             }
+            if oldValue.anchors != newValue.anchors ||
+               oldValue.liveOutputPoint != newValue.liveOutputPoint ||
+               oldValue.monitorEnabled != newValue.monitorEnabled ||
+               oldValue.selectedAnchorID != newValue.selectedAnchorID {
+                refreshScopesIfNeeded()
+            }
         }
     }
     var sourceNativeSize: CGSize?
@@ -719,21 +745,27 @@ final class EditorModel {
             clearOpeningPreview()
             clearReferenceView(evictCache: true)
             clearFocusPointCache()
+            clearScopesCache()
+            clearExportSizeEstimate()
             documentState.dngEmbeddedProfiles = []
             documentState.importedInputProfiles = []
             documentState.inputProfileError = nil
             documentState.inputProfileMissing = false
             documentState.inputProfileCatalogRevision = nil
+            agentController.resetForPhotoSwitch()
         }
     }
     var file: URL? {
         get { documentState.file }
         set {
             documentState.file = newValue
+            syncAgentIpcActivePhoto()
             if newValue == nil {
                 clearOpeningPreview()
                 clearReferenceView(evictCache: true)
                 clearFocusPointCache()
+                clearScopesCache()
+                clearExportSizeEstimate()
                 documentState.editSnapshots = []
                 documentState.quarantinedEditSnapshots = []
                 documentState.snapshotLoadError = nil
@@ -1154,7 +1186,7 @@ final class EditorModel {
     }
     private var canChangePhotoSettings: Bool {
         file != nil && !busy && !importing && !exporting && !aiState.isRunning && !lookLibraryBusy &&
-            !missingFilm && !missingMasterRecipe && geometryDraft == nil
+            !missingFilm && !missingMasterRecipe && geometryDraft == nil && !isAgentTakeoverLocked
     }
     var canApplySettings: Bool { canChangePhotoSettings && result != nil && !previewOutdated }
     var canApplyHDRCameraDevelopment: Bool {
@@ -1243,6 +1275,8 @@ final class EditorModel {
         memoryPressureSource = nil
         externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel()
         referenceRenderGeneration = UUID()
+        agentIpcServer?.stop()
+        agentIpcServer = nil
         viewportTileEngine.reset(forNewSource: true)
     }
 }

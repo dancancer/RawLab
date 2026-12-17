@@ -10,6 +10,8 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 
+using RawLab.Windows.Agent;
+
 namespace RawLab.Windows;
 
 public sealed class SettingsWindow : Window
@@ -130,8 +132,27 @@ public sealed class SettingsWindow : Window
     private readonly TextBlock? softwareUpdatesHeading;
     private readonly Button? updateButton;
 
-    private readonly TextBlock assistantReservedTitle = new() { FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 6), TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock assistantReservedDesc = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly DarkroomAgentSettingsStore agentSettingsStore;
+    private readonly CheckBox agentIpcTakeoverCheck = new() { FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
+    private readonly TextBlock agentIpcTakeoverDesc = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock agentModelHeading = new() { FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) };
+    private readonly TextBlock agentProviderLabel = new() { Margin = new Thickness(0, 0, 0, 3) };
+    private readonly ComboBox agentProviderCombo = new() { MinWidth = 220, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 8) };
+    private readonly TextBlock agentEndpointLabel = new() { Margin = new Thickness(0, 0, 0, 3) };
+    private readonly TextBox agentEndpointBox = new() { Margin = new Thickness(0, 0, 0, 8) };
+    private readonly TextBlock agentModelLabel = new() { Margin = new Thickness(0, 0, 0, 3) };
+    private readonly TextBox agentModelBox = new() { Margin = new Thickness(0, 0, 0, 8) };
+    private readonly CheckBox agentOfflineOnlyCheck = new() { Margin = new Thickness(0, 2, 0, 4) };
+    private readonly StackPanel agentCloudKeySection = new() { Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
+    private readonly TextBlock agentApiKeyHeading = new() { FontWeight = FontWeights.SemiBold };
+    private readonly TextBlock agentApiKeyBadge = new() { FontWeight = FontWeights.SemiBold };
+    private readonly PasswordBox agentApiKeyInput = new() { MinHeight = 30, Padding = new Thickness(8, 5, 8, 5) };
+    private readonly Button agentSaveKeyButton = new() { MinHeight = 30, Padding = new Thickness(12, 5, 12, 5) };
+    private readonly Button agentClearKeyButton = new() { MinHeight = 30, Padding = new Thickness(10, 5, 10, 5) };
+    private readonly TextBlock agentApiKeyFeedback = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed };
+    private readonly TextBlock agentCloudConsentStatus = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly Button agentRevokeConsentButton = new() { MinHeight = 26, Padding = new Thickness(10, 4, 10, 4) };
+    private string? agentApiKeyFeedbackKey;
 
     private readonly Button cancelButton = new() { IsCancel = true, MinWidth = 84 };
     private readonly Button applyButton = new() { IsDefault = true, MinWidth = 84 };
@@ -194,9 +215,11 @@ public sealed class SettingsWindow : Window
         Action? beforeRemoveAiModel = null,
         Func<AIModelPackageState, bool>? confirmRemoveAiModel = null,
         Func<bool>? isAiBusyGetter = null,
-        bool currentPhotoMargins = false)
+        bool currentPhotoMargins = false,
+        DarkroomAgentSettingsStore? agentSettings = null)
     {
         var resolvedPaths = appPaths ?? AppPaths.Default;
+        agentSettingsStore = agentSettings ?? new DarkroomAgentSettingsStore(Path.Combine(resolvedPaths.Root, "Agent"));
         this.languagePreferencePath = languagePreferencePath;
         initialAiPreference = preference;
         aiInventory = inventory;
@@ -222,11 +245,11 @@ public sealed class SettingsWindow : Window
             });
 
         Style = (Style)FindResource(typeof(Window));
-        Width = 680;
-        Height = 520;
-        MinWidth = 560;
-        MinHeight = 420;
-        MaxHeight = 680;
+        Width = 720;
+        Height = 640;
+        MinWidth = 580;
+        MinHeight = 440;
+        MaxHeight = 760;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
         ResizeMode = ResizeMode.NoResize;
@@ -434,9 +457,168 @@ public sealed class SettingsWindow : Window
 
         // 5. Smart Assistant (智能助手)
         var assistantPanel = categoryPanels[4];
-        assistantPanel.Children.Add(assistantReservedTitle);
-        assistantReservedDesc.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        assistantPanel.Children.Add(assistantReservedDesc);
+        AutomationProperties.SetAutomationId(assistantPanel, "settings.smartAssistantTab");
+
+        var ipcCard = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(14, 12, 14, 12),
+            Margin = new Thickness(0, 4, 0, 12)
+        };
+        ipcCard.SetResourceReference(Border.BackgroundProperty, "Surface");
+        ipcCard.SetResourceReference(Border.BorderBrushProperty, "Outline");
+        var ipcStack = new StackPanel();
+        AutomationProperties.SetAutomationId(agentIpcTakeoverCheck, "settings.agent.ipcTakeover");
+        agentIpcTakeoverCheck.IsChecked = agentSettingsStore.IpcTakeoverEnabled;
+        ipcStack.Children.Add(agentIpcTakeoverCheck);
+        agentIpcTakeoverDesc.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        agentIpcTakeoverDesc.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+        ipcStack.Children.Add(agentIpcTakeoverDesc);
+        ipcCard.Child = ipcStack;
+        assistantPanel.Children.Add(ipcCard);
+
+        var modelCard = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(14, 10, 14, 10)
+        };
+        modelCard.SetResourceReference(Border.BackgroundProperty, "Surface");
+        modelCard.SetResourceReference(Border.BorderBrushProperty, "Outline");
+        var modelStack = new StackPanel();
+        modelStack.Children.Add(agentModelHeading);
+        var providerModelRow = new Grid();
+        providerModelRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        providerModelRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        providerModelRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var providerCol = new StackPanel();
+        providerCol.Children.Add(agentProviderLabel);
+        AutomationProperties.SetAutomationId(agentProviderCombo, "settings.agent.providerKind");
+        providerCol.Children.Add(agentProviderCombo);
+        Grid.SetColumn(providerCol, 0);
+        providerModelRow.Children.Add(providerCol);
+        var modelCol = new StackPanel();
+        modelCol.Children.Add(agentModelLabel);
+        AutomationProperties.SetAutomationId(agentModelBox, "settings.agent.modelName");
+        modelCol.Children.Add(agentModelBox);
+        Grid.SetColumn(modelCol, 2);
+        providerModelRow.Children.Add(modelCol);
+        modelStack.Children.Add(providerModelRow);
+
+        modelStack.Children.Add(agentEndpointLabel);
+        AutomationProperties.SetAutomationId(agentEndpointBox, "settings.agent.endpointUrl");
+        modelStack.Children.Add(agentEndpointBox);
+        AutomationProperties.SetAutomationId(agentOfflineOnlyCheck, "settings.agent.offlineOnly");
+        modelStack.Children.Add(agentOfflineOnlyCheck);
+
+        var initialVlm = agentSettingsStore.VlmConfig;
+        agentEndpointBox.Text = initialVlm.EndpointUrl;
+        agentModelBox.Text = initialVlm.ModelName;
+        agentOfflineOnlyCheck.IsChecked = initialVlm.OfflineOnly;
+
+        agentProviderCombo.SelectionChanged += (_, _) =>
+        {
+            var kind = SelectedAgentProviderKind();
+            if (kind == AgentVlmProviderKind.OpenAICompatible &&
+                agentEndpointBox.Text.Contains("127.0.0.1:11434", StringComparison.Ordinal))
+            {
+                agentEndpointBox.Text = "https://api.openai.com/v1/chat/completions";
+                agentModelBox.Text = "gpt-4o";
+            }
+            else if (kind == AgentVlmProviderKind.Anthropic &&
+                agentEndpointBox.Text.Contains("127.0.0.1:11434", StringComparison.Ordinal))
+            {
+                agentEndpointBox.Text = "https://api.anthropic.com/v1/messages";
+                agentModelBox.Text = "claude-sonnet-4-20250514";
+            }
+            else if (kind == AgentVlmProviderKind.Gemini &&
+                agentEndpointBox.Text.Contains("127.0.0.1:11434", StringComparison.Ordinal))
+            {
+                agentEndpointBox.Text = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+                agentModelBox.Text = "gemini-2.5-flash";
+            }
+            else if (kind == AgentVlmProviderKind.OfflineLocal &&
+                !HttpAgentVlmClient.IsLoopbackHost(Uri.TryCreate(agentEndpointBox.Text, UriKind.Absolute, out var u) ? u.Host : ""))
+            {
+                agentEndpointBox.Text = "http://127.0.0.1:11434/v1/chat/completions";
+                agentModelBox.Text = "qwen2.5-vl-7b";
+            }
+            RefreshAgentSettingsSection();
+        };
+
+        var dpapiDivider = new Separator { Margin = new Thickness(0, 4, 0, 10) };
+        agentCloudKeySection.Children.Add(dpapiDivider);
+        var keyHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        agentApiKeyBadge.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+        DockPanel.SetDock(agentApiKeyBadge, Dock.Right);
+        keyHeader.Children.Add(agentApiKeyBadge);
+        agentApiKeyHeading.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+        agentApiKeyHeading.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        keyHeader.Children.Add(agentApiKeyHeading);
+        agentCloudKeySection.Children.Add(keyHeader);
+
+        var keyRow = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+        keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        agentApiKeyInput.SetResourceReference(Control.BackgroundProperty, "InputSurface");
+        agentApiKeyInput.SetResourceReference(Control.ForegroundProperty, "Foreground");
+        agentApiKeyInput.SetResourceReference(Control.BorderBrushProperty, "Outline");
+        AutomationProperties.SetAutomationId(agentApiKeyInput, "settings.agent.apiKeyField");
+        Grid.SetColumn(agentApiKeyInput, 0);
+        keyRow.Children.Add(agentApiKeyInput);
+
+        AutomationProperties.SetAutomationId(agentSaveKeyButton, "settings.agent.saveKeyButton");
+        agentSaveKeyButton.Margin = new Thickness(8, 0, 0, 0);
+        agentSaveKeyButton.Click += (_, _) =>
+        {
+            var raw = agentApiKeyInput.Password?.Trim() ?? "";
+            if (string.IsNullOrEmpty(raw)) return;
+            agentSettingsStore.SetApiKey(raw);
+            agentApiKeyInput.Clear();
+            agentApiKeyFeedbackKey = "已安全存入 Windows DPAPI 加密库";
+            RefreshAgentSettingsSection();
+        };
+        Grid.SetColumn(agentSaveKeyButton, 1);
+        keyRow.Children.Add(agentSaveKeyButton);
+
+        AutomationProperties.SetAutomationId(agentClearKeyButton, "settings.agent.clearKeyButton");
+        agentClearKeyButton.Margin = new Thickness(6, 0, 0, 0);
+        agentClearKeyButton.Click += (_, _) =>
+        {
+            agentSettingsStore.ClearApiKey();
+            agentApiKeyInput.Clear();
+            agentApiKeyFeedbackKey = "已从 DPAPI 加密库删除";
+            RefreshAgentSettingsSection();
+        };
+        Grid.SetColumn(agentClearKeyButton, 2);
+        keyRow.Children.Add(agentClearKeyButton);
+        agentCloudKeySection.Children.Add(keyRow);
+
+        agentApiKeyFeedback.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        agentApiKeyFeedback.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+        agentCloudKeySection.Children.Add(agentApiKeyFeedback);
+
+        var consentRow = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+        AutomationProperties.SetAutomationId(agentRevokeConsentButton, "settings.agent.revokeConsentButton");
+        agentRevokeConsentButton.Margin = new Thickness(8, 0, 0, 0);
+        agentRevokeConsentButton.Click += (_, _) =>
+        {
+            agentSettingsStore.ResetCloudConsent();
+            RefreshAgentSettingsSection();
+        };
+        DockPanel.SetDock(agentRevokeConsentButton, Dock.Right);
+        consentRow.Children.Add(agentRevokeConsentButton);
+        agentCloudConsentStatus.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        agentCloudConsentStatus.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+        agentCloudConsentStatus.VerticalAlignment = VerticalAlignment.Center;
+        consentRow.Children.Add(agentCloudConsentStatus);
+        agentCloudKeySection.Children.Add(consentRow);
+
+        modelStack.Children.Add(agentCloudKeySection);
+        modelCard.Child = modelStack;
+        assistantPanel.Children.Add(modelCard);
 
         // Left category rail + Right content scroller & action bar
         AutomationProperties.SetAutomationId(categoryList, "settings.categories");
@@ -476,6 +658,15 @@ public sealed class SettingsWindow : Window
             {
                 if (language.SelectedValue is string code && code != Loc.Preference)
                     Loc.SetPreference(code, languagePreferencePath);
+                agentSettingsStore.IpcTakeoverEnabled = agentIpcTakeoverCheck.IsChecked == true;
+                var prevCfg = agentSettingsStore.VlmConfig;
+                agentSettingsStore.VlmConfig = prevCfg with
+                {
+                    ProviderKind = SelectedAgentProviderKind(),
+                    EndpointUrl = string.IsNullOrWhiteSpace(agentEndpointBox.Text) ? prevCfg.EndpointUrl : agentEndpointBox.Text.Trim(),
+                    ModelName = string.IsNullOrWhiteSpace(agentModelBox.Text) ? prevCfg.ModelName : agentModelBox.Text.Trim(),
+                    OfflineOnly = agentOfflineOnlyCheck.IsChecked == true
+                };
                 DialogResult = true;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -531,6 +722,7 @@ public sealed class SettingsWindow : Window
         RefreshCacheSizeAsync();
         RefreshUsageSection();
         RefreshAiModelSection(aiModelManager.State);
+        RefreshAgentSettingsSection();
 
         Loc.Changed += OnLanguageChanged;
         analytics.PropertyChanged += OnUsageChanged;
@@ -562,17 +754,20 @@ public sealed class SettingsWindow : Window
         var currentCategory = Math.Max(0, categoryList.SelectedIndex);
         var currentExpansion = expansionMode.SelectedIndex >= 0 ? expansionMode.SelectedIndex : 0;
         var currentBackend = backend.SelectedIndex >= 0 ? backend.SelectedIndex : 0;
+        var currentProvider = agentProviderCombo.SelectedIndex >= 0 ? agentProviderCombo.SelectedIndex : (int)agentSettingsStore.VlmConfig.ProviderKind;
         var currentAiDevice = AIPreference.DeviceID;
         PopulateLocalizedSelections(
             selectedCategory: currentCategory,
             selectedLanguage: Loc.Preference,
             selectedExpansion: currentExpansion,
             selectedBackend: currentBackend,
-            selectedAiDeviceId: currentAiDevice);
+            selectedAiDeviceId: currentAiDevice,
+            selectedAgentProvider: currentProvider);
         RefreshAllLocalizedText();
         RefreshCacheSection();
         RefreshUsageSection();
         RefreshAiModelSection(aiModelManager.State);
+        RefreshAgentSettingsSection();
     }
 
     private void PopulateLocalizedSelections(
@@ -580,7 +775,8 @@ public sealed class SettingsWindow : Window
         string selectedLanguage,
         int selectedExpansion,
         int selectedBackend,
-        string selectedAiDeviceId)
+        string selectedAiDeviceId,
+        int? selectedAgentProvider = null)
     {
         categoryList.ItemsSource = CategoryKeys.Select((key, idx) => new CategoryChoice(idx, Loc.Text(key))).ToArray();
         categoryList.SelectedIndex = Math.Clamp(selectedCategory, 0, CategoryKeys.Length - 1);
@@ -618,6 +814,52 @@ public sealed class SettingsWindow : Window
         aiGpu.ItemsSource = choices;
         aiGpu.SelectedValue = selectedAiDeviceId;
         syncingAiGpu = false;
+
+        agentProviderCombo.ItemsSource = new[]
+        {
+            Loc.Text("本地离线 VLM（Ollama / LM Studio）"),
+            Loc.Text("OpenAI 兼容接口"),
+            "Anthropic Claude",
+            "Google Gemini"
+        };
+        agentProviderCombo.SelectedIndex = Math.Clamp(selectedAgentProvider ?? (int)agentSettingsStore.VlmConfig.ProviderKind, 0, 3);
+    }
+
+    private AgentVlmProviderKind SelectedAgentProviderKind() => agentProviderCombo.SelectedIndex switch
+    {
+        1 => AgentVlmProviderKind.OpenAICompatible,
+        2 => AgentVlmProviderKind.Anthropic,
+        3 => AgentVlmProviderKind.Gemini,
+        _ => AgentVlmProviderKind.OfflineLocal
+    };
+
+    private void RefreshAgentSettingsSection()
+    {
+        var isCloud = SelectedAgentProviderKind().IsCloud();
+        agentCloudKeySection.Visibility = isCloud ? Visibility.Visible : Visibility.Collapsed;
+        var hasKey = agentSettingsStore.HasApiKey;
+        agentApiKeyBadge.Text = hasKey ? Loc.Text("已保存至 DPAPI") : Loc.Text("未配置");
+        agentApiKeyBadge.SetResourceReference(TextBlock.ForegroundProperty, hasKey ? "SelectedForeground" : "Muted");
+        agentClearKeyButton.Visibility = hasKey ? Visibility.Visible : Visibility.Collapsed;
+        if (!string.IsNullOrEmpty(agentApiKeyFeedbackKey))
+        {
+            agentApiKeyFeedback.Text = Loc.Text(agentApiKeyFeedbackKey);
+            agentApiKeyFeedback.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            agentApiKeyFeedback.Visibility = Visibility.Collapsed;
+        }
+        var consentGranted = agentSettingsStore.VlmConfig.CloudUploadConsentGranted;
+        agentCloudConsentStatus.Text = consentGranted
+            ? Loc.Text("云端预览上传已授权（仅传缩放 JPEG，绝不传原图）")
+            : Loc.Text("首次向云端模型发送预览前将弹窗请求明确授权");
+        agentRevokeConsentButton.Visibility = consentGranted ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    internal void SelectCategoryForTests(int categoryIndex)
+    {
+        categoryList.SelectedIndex = Math.Clamp(categoryIndex, 0, categoryPanels.Length - 1);
     }
 
     private void RefreshAllLocalizedText()
@@ -673,8 +915,18 @@ public sealed class SettingsWindow : Window
         if (softwareUpdatesHeading != null) softwareUpdatesHeading.Text = Loc.Text("软件更新");
         if (updateButton != null) updateButton.Content = Loc.Text("软件更新…");
 
-        assistantReservedTitle.Text = Loc.Text("智能修图助手（v0.18 预留）");
-        assistantReservedDesc.Text = Loc.Text("默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。");
+        agentIpcTakeoverCheck.Content = Loc.Text("外部 Agent 接管（本地 IPC）");
+        agentIpcTakeoverDesc.Text = Loc.Text("默认开启，仅监听当前用户 ACL 命名管道（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。");
+        agentModelHeading.Text = Loc.Text("暗房助手模型配置");
+        agentProviderLabel.Text = Loc.Text("推理后端");
+        agentEndpointLabel.Text = Loc.Text("服务端点 URL");
+        agentModelLabel.Text = Loc.Text("模型名称");
+        agentOfflineOnlyCheck.Content = Loc.Text("仅允许本地离线回环地址");
+        agentApiKeyHeading.Text = Loc.Text("API Key（仅保存在 Windows DPAPI 本地加密库）");
+        agentSaveKeyButton.Content = Loc.Text("存入 DPAPI");
+        agentClearKeyButton.Content = Loc.Text("清除");
+        agentRevokeConsentButton.Content = Loc.Text("撤销上传授权");
+        RefreshAgentSettingsSection();
 
         cancelButton.Content = Loc.Text("取消");
         applyButton.Content = Loc.Text("应用");

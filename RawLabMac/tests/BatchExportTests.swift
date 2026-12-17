@@ -871,6 +871,25 @@ private func journalWriteAmplification(root: URL, inputs: [URL], output: URL) th
         try check(loadedTiff?.format == .tiff && loadedTiff?.effectiveTiffCompression == .lzw &&
                   loadedTiff?.effectiveExportColorSpace == .displayP3 && loadedTiff?.suffix == "tif",
                   "16-bit TIFF LZW + Display P3 round-trips cleanly through MacBatchJournal")
+
+        var privJob = MacBatchExportJob(source: sampleInput, settings: Adjustments(), look: nil, lookName: "Privacy")
+        try check(!privJob.effectiveIncludeLocation && !privJob.effectiveIncludeSerialNumbers,
+                  "MacBatchExportJob privacy toggles default to false")
+        privJob.outputDirectory = sampleJob.outputDirectory
+        privJob.outputFormat = .jpeg
+        privJob.includeLocation = true
+        privJob.includeSerialNumbers = true
+        privJob.items = [try MacBatchExportItem(url: sampleInput)]
+        privJob.items[0].selected = true
+        let privDir = root.appendingPathComponent("privacy-journal")
+        let privJournal = MacBatchJournal(directory: privDir)
+        try privJournal.save(privJob)
+        let loadedPriv = try privJournal.load()
+        try check(loadedPriv?.includeLocation == true && loadedPriv?.includeSerialNumbers == true,
+                  "MacBatchExportJob privacy toggles round-trip through MacBatchJournal")
+        privJob.outputFormat = .renderedDNG
+        try check(!privJob.effectiveIncludeLocation && !privJob.effectiveIncludeSerialNumbers,
+                  "MacBatchExportJob forces privacy toggles off for rendered DNG")
         _ = sampleInput
     }
 }

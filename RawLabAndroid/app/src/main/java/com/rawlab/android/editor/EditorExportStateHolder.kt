@@ -107,6 +107,9 @@ internal class EditorExportStateHolder(
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
         tiffCompression: TiffCompression = TiffCompression.DEFLATE,
         exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        jpegQuality: Int = com.rawlab.android.format.ExportJpegQuality.DEFAULT,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false,
     ) {
         when (val submission = prepareExportSubmission(
             mutable.value,
@@ -119,6 +122,9 @@ internal class EditorExportStateHolder(
             outputSharpening,
             tiffCompression,
             exportColorSpace,
+            jpegQuality,
+            includeLocation,
+            includeSerialNumbers,
         )) {
             is ExportSubmission.Rejected -> {
                 val next = if (submission.errorKey != null) {

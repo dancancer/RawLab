@@ -292,7 +292,16 @@
     <string name="editor_statistics_unavailable">"Statistics unavailable"</string>
     <string name="editor_zoom_display">"Zoom and display"</string>
     <string name="empty_hint">"Choose a RAW from an album or import from system files."</string>
+    <string name="export_approx_batch_size">"Estimated total ~%1$s"</string>
+    <string name="export_approx_size">"Approx. ~%1$s"</string>
     <string name="export_color_space">"Color Space"</string>
+    <string name="export_estimated_file_size">"Estimated file size"</string>
+    <string name="export_estimating_size">"Estimating…"</string>
+    <string name="export_format">"Export format"</string>
+    <string name="export_include_location">"Include Location (GPS)"</string>
+    <string name="export_include_serial_numbers">"Include Camera &amp; Lens Serial Numbers"</string>
+    <string name="export_metadata_privacy">"Metadata Privacy"</string>
+    <string name="export_privacy_hint">"Location (GPS) and body/lens serial numbers &amp; owner info are stripped by default for privacy."</string>
     <string name="fine_adjustments">"Fine Adjustments"</string>
     <string name="focus_point_label">"Focus Point"</string>
     <string name="focus_point_not_raw">"Focus Point Display Is Only Supported for RAW Photos"</string>
@@ -382,7 +391,7 @@
     <string name="invalid_color_grading">"Invalid color grading values"</string>
     <string name="invalid_tone_controls">"Invalid black point, white point, or vibrance values"</string>
     <string name="invalid_tone_curve">"Invalid curve values"</string>
-    <string name="jpeg_description">"sRGB · quality 95 · capture metadata"</string>
+    <string name="jpeg_description">"sRGB · adjustable JPEG quality · capture metadata"</string>
     <string name="lens_crop_input">"Camera crop factor"</string>
     <string name="lens_defringe">"Defringe"</string>
     <string name="lens_defringe_green">"Green Defringe"</string>

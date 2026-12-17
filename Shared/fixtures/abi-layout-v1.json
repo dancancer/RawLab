@@ -623,7 +623,7 @@
         {"name": "output_format", "offset": 100, "size": 4},
         {"name": "output_path", "offset": 104, "size": 8},
         {"name": "jpeg_quality", "offset": 112, "size": 4},
-        {"name": "reserved2", "offset": 116, "size": 4}
+        {"name": "metadata_privacy_flags", "offset": 116, "size": 4}
       ]
     },
     {
@@ -994,6 +994,141 @@
       ]
     },
     {
+      "name": "sony2fuji_scope_probe_query_v1",
+      "size": 16,
+      "fields": [
+        {"name": "norm_x", "offset": 0, "size": 4},
+        {"name": "norm_y", "offset": 4, "size": 4},
+        {"name": "radius_px", "offset": 8, "size": 4},
+        {"name": "active", "offset": 12, "size": 4}
+      ]
+    },
+    {
+      "name": "sony2fuji_scope_probe_result_v1",
+      "size": 96,
+      "fields": [
+        {"name": "valid", "offset": 0, "size": 4},
+        {"name": "sample_count", "offset": 4, "size": 4},
+        {"name": "rgb", "offset": 8, "size": 12},
+        {"name": "luma", "offset": 20, "size": 4},
+        {"name": "cb", "offset": 24, "size": 4},
+        {"name": "cr", "offset": 28, "size": 4},
+        {"name": "waveform_x", "offset": 32, "size": 4},
+        {"name": "waveform_y", "offset": 36, "size": 4},
+        {"name": "parade_x", "offset": 40, "size": 4},
+        {"name": "parade_y", "offset": 44, "size": 12},
+        {"name": "vectorscope_x", "offset": 56, "size": 4},
+        {"name": "vectorscope_y", "offset": 60, "size": 4},
+        {"name": "tone_curve_x", "offset": 64, "size": 16},
+        {"name": "tone_curve_y", "offset": 80, "size": 16}
+      ]
+    },
+    {
+      "name": "sony2fuji_scope_waveform_col_stats_v1",
+      "size": 24,
+      "fields": [
+        {"name": "min_luma", "offset": 0, "size": 4},
+        {"name": "p10_luma", "offset": 4, "size": 4},
+        {"name": "p50_luma", "offset": 8, "size": 4},
+        {"name": "p90_luma", "offset": 12, "size": 4},
+        {"name": "max_luma", "offset": 16, "size": 4},
+        {"name": "mean_luma", "offset": 20, "size": 4}
+      ]
+    },
+    {
+      "name": "sony2fuji_scope_vectorscope_target_v1",
+      "size": 16,
+      "fields": [
+        {"name": "x_75", "offset": 0, "size": 4},
+        {"name": "y_75", "offset": 4, "size": 4},
+        {"name": "x_100", "offset": 8, "size": 4},
+        {"name": "y_100", "offset": 12, "size": 4}
+      ]
+    },
+    {
+      "name": "sony2fuji_scopes_config_v1",
+      "size": 136,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "flags", "offset": 8, "size": 4},
+        {"name": "sample_stride", "offset": 12, "size": 4},
+        {"name": "waveform_cols", "offset": 16, "size": 4},
+        {"name": "waveform_rows", "offset": 20, "size": 4},
+        {"name": "parade_cols", "offset": 24, "size": 4},
+        {"name": "parade_rows", "offset": 28, "size": 4},
+        {"name": "vectorscope_size", "offset": 32, "size": 4},
+        {"name": "tone_curve_sample_mode", "offset": 36, "size": 4},
+        {"name": "tone_curve", "offset": 40, "size": 8},
+        {"name": "anchor_count", "offset": 48, "size": 4},
+        {"name": "reserved0", "offset": 52, "size": 4},
+        {"name": "anchors", "offset": 56, "size": 64},
+        {"name": "live_probe", "offset": 120, "size": 16}
+      ]
+    },
+    {
+      "name": "sony2fuji_scopes_result_v1",
+      "size": 696,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "luma_waveform", "offset": 8, "size": 8},
+        {"name": "luma_waveform_capacity", "offset": 16, "size": 4},
+        {"name": "reserved0", "offset": 20, "size": 4},
+        {"name": "parade_r", "offset": 24, "size": 8},
+        {"name": "parade_g", "offset": 32, "size": 8},
+        {"name": "parade_b", "offset": 40, "size": 8},
+        {"name": "parade_capacity", "offset": 48, "size": 4},
+        {"name": "reserved1", "offset": 52, "size": 4},
+        {"name": "vectorscope", "offset": 56, "size": 8},
+        {"name": "vectorscope_capacity", "offset": 64, "size": 4},
+        {"name": "reserved2", "offset": 68, "size": 4},
+        {"name": "waveform_col_stats", "offset": 72, "size": 8},
+        {"name": "waveform_col_stats_capacity", "offset": 80, "size": 4},
+        {"name": "sampled_width", "offset": 84, "size": 4},
+        {"name": "sampled_height", "offset": 88, "size": 4},
+        {"name": "effective_stride", "offset": 92, "size": 4},
+        {"name": "sampled_pixels", "offset": 96, "size": 8},
+        {"name": "vectorscope_targets", "offset": 104, "size": 96},
+        {"name": "skin_line_x0", "offset": 200, "size": 4},
+        {"name": "skin_line_y0", "offset": 204, "size": 4},
+        {"name": "skin_line_x1", "offset": 208, "size": 4},
+        {"name": "skin_line_y1", "offset": 212, "size": 4},
+        {"name": "anchors", "offset": 216, "size": 384},
+        {"name": "live_probe", "offset": 600, "size": 96}
+      ]
+    },
+    {
+      "name": "sony2fuji_jpeg_size_estimate_config_v1",
+      "size": 36,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "native_width", "offset": 8, "size": 4},
+        {"name": "native_height", "offset": 12, "size": 4},
+        {"name": "long_edge", "offset": 16, "size": 4},
+        {"name": "jpeg_quality", "offset": 20, "size": 4},
+        {"name": "color_space", "offset": 24, "size": 4},
+        {"name": "codec", "offset": 28, "size": 4},
+        {"name": "reserved", "offset": 32, "size": 4}
+      ]
+    },
+    {
+      "name": "sony2fuji_jpeg_size_estimate_result_v1",
+      "size": 48,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "output_width", "offset": 8, "size": 4},
+        {"name": "output_height", "offset": 12, "size": 4},
+        {"name": "used_image_sample", "offset": 16, "size": 4},
+        {"name": "reserved", "offset": 20, "size": 4},
+        {"name": "estimated_bytes", "offset": 24, "size": 8},
+        {"name": "min_bytes", "offset": 32, "size": 8},
+        {"name": "max_bytes", "offset": 40, "size": 8}
+      ]
+    },
+    {
       "name": "sony2fuji_hdr_diagnostic_v1",
       "size": 16,
       "fields": [
@@ -1259,6 +1394,14 @@
         {"name": "quality", "offset": 12, "size": 4},
         {"name": "metadata_source_path", "offset": 16, "size": 8},
         {"name": "source_sha256", "offset": 24, "size": 32}
+      ]
+    },
+    {
+      "name": "sony2fuji_hdr_sdr_export_config_v2",
+      "size": 64,
+      "fields": [
+        {"name": "base", "offset": 0, "size": 56},
+        {"name": "metadata_policy", "offset": 56, "size": 4}
       ]
     },
     {
@@ -3103,6 +3246,24 @@
       "symbol": "sony2fuji_list_dng_embedded_profiles"
     },
     {
+      "name": "sony2fuji_compute_scopes",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_buffer*", "const sony2fuji_scopes_config_v1*", "sony2fuji_scopes_result_v1*"],
+      "symbol": "sony2fuji_compute_scopes"
+    },
+    {
+      "name": "sony2fuji_scopes_project_rgb",
+      "return_type": "sony2fuji_status",
+      "params": ["float", "float", "float", "float", "const sony2fuji_tone_curve_set_v2_config*", "sony2fuji_scope_tone_curve_sample_mode", "sony2fuji_scope_probe_result_v1*"],
+      "symbol": "sony2fuji_scopes_project_rgb"
+    },
+    {
+      "name": "sony2fuji_estimate_jpeg_file_size",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_buffer*", "const sony2fuji_jpeg_size_estimate_config_v1*", "sony2fuji_jpeg_size_estimate_result_v1*"],
+      "symbol": "sony2fuji_estimate_jpeg_file_size"
+    },
+    {
       "name": "sony2fuji_hdr_probe",
       "return_type": "sony2fuji_status",
       "params": ["const char*", "sony2fuji_hdr_source_info_v1*", "sony2fuji_hdr_diagnostic_v1*"],
@@ -3840,6 +4001,15 @@
       ]
     },
     {
+      "enum": "sony2fuji_metadata_privacy_flags",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_METADATA_PRIVACY_NONE", "value": 0},
+        {"name": "SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION", "value": 1},
+        {"name": "SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS", "value": 2}
+      ]
+    },
+    {
       "enum": "sony2fuji_inspection_overlay_mode",
       "size": 4,
       "values": [
@@ -4023,6 +4193,42 @@
         {"name": "SONY2FUJI_INPUT_PROFILE_UNSUPPORTED_PROCESSING_VERSION", "value": 11},
         {"name": "SONY2FUJI_INPUT_PROFILE_NON_IDENTITY_DNG_CALIBRATION", "value": 12},
         {"name": "SONY2FUJI_INPUT_PROFILE_DNG_VERSION_TOO_NEW", "value": 13}
+      ]
+    },
+    {
+      "enum": "sony2fuji_scopes_flag",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_SCOPES_LUMA_WAVEFORM", "value": 1},
+        {"name": "SONY2FUJI_SCOPES_RGB_PARADE", "value": 2},
+        {"name": "SONY2FUJI_SCOPES_VECTORSCOPE", "value": 4},
+        {"name": "SONY2FUJI_SCOPES_WAVEFORM_STATS", "value": 8}
+      ]
+    },
+    {
+      "enum": "sony2fuji_scope_tone_curve_sample_mode",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_IS_OUTPUT", "value": 0},
+        {"name": "SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_IS_INPUT", "value": 1}
+      ]
+    },
+    {
+      "enum": "sony2fuji_export_color_space",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_EXPORT_COLOR_SRGB", "value": 0},
+        {"name": "SONY2FUJI_EXPORT_COLOR_DISPLAY_P3", "value": 1},
+        {"name": "SONY2FUJI_EXPORT_COLOR_ADOBE_RGB", "value": 2},
+        {"name": "SONY2FUJI_EXPORT_COLOR_PROPHOTO_RGB", "value": 3}
+      ]
+    },
+    {
+      "enum": "sony2fuji_jpeg_estimate_codec",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_ESTIMATE_SDR_JPEG", "value": 0},
+        {"name": "SONY2FUJI_ESTIMATE_HDR_JPEG", "value": 1}
       ]
     },
     {

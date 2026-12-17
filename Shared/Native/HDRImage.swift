@@ -1,6 +1,10 @@
 import RawLabKit
 import RawLabNativeTypes
 import Foundation
+import ImageIO
+#if canImport(IOSurface)
+import IOSurface
+#endif
 
 enum HDRLookAssetStore {
     static func installHDRSilver() throws -> HDRLookSettings {
@@ -525,23 +529,39 @@ final class HDRImage {
         sony2fuji_hdr_clear_session_cache(session)
     }
 
+    private static func privacyPolicyFlags(includeLocation: Bool, includeSerialNumbers: Bool) -> UInt32 {
+        (includeLocation ? UInt32(SONY2FUJI_HDR_METADATA_INCLUDE_LOCATION) : 0) |
+        (includeSerialNumbers ? UInt32(SONY2FUJI_HDR_METADATA_INCLUDE_SERIAL_NUMBERS) : 0)
+    }
+
     func exportJPEG(to output: URL, baseColor: HDRRecipe.BaseColor = .displayP3,
+                    jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                    includeLocation: Bool = false, includeSerialNumbers: Bool = false,
                     session: OpaquePointer? = nil, cancelled: (() -> Bool)? = nil,
                     progress: ((Double) -> Void)? = nil) throws {
-        try exportGainMap(to: output, baseColor: baseColor, heif: false, session: session, cancelled: cancelled, progress: progress)
+        try exportGainMap(to: output, baseColor: baseColor, heif: false, jpegQuality: jpegQuality,
+                          includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                          session: session, cancelled: cancelled, progress: progress)
     }
 
     static var heifExportAvailable: Bool { sony2fuji_hdr_heif_export_available() != 0 }
 
     func exportHEIF(to output: URL, baseColor: HDRRecipe.BaseColor = .displayP3,
+                    jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                    includeLocation: Bool = false, includeSerialNumbers: Bool = false,
                     session: OpaquePointer? = nil, cancelled: (() -> Bool)? = nil,
                     progress: ((Double) -> Void)? = nil) throws {
-        try exportGainMap(to: output, baseColor: baseColor, heif: true, session: session, cancelled: cancelled, progress: progress)
+        try exportGainMap(to: output, baseColor: baseColor, heif: true, jpegQuality: jpegQuality,
+                          includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                          session: session, cancelled: cancelled, progress: progress)
     }
 
     @discardableResult
     static func exportTiled(_ url: URL, info: HDRSourceInfo, settings: HDRSettings, output: URL,
-                           longEdge: Int?, outputSharpening: OutputSharpening = .off, format: UInt32, session: OpaquePointer,
+                           longEdge: Int?, outputSharpening: OutputSharpening = .off, format: UInt32,
+                           jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                           includeLocation: Bool = false, includeSerialNumbers: Bool = false,
+                           session: OpaquePointer,
                            rawDetail: Bool = true,
                            cancelled: () -> Bool = { false },
                            progress: ((Double) -> Void)? = nil) throws -> sony2fuji_hdr_stream_result_v1 {
@@ -563,8 +583,9 @@ final class HDRImage {
             }
             var config = sony2fuji_hdr_export_config_v1()
             config.version = 1; config.struct_size = UInt32(MemoryLayout.size(ofValue: config))
-            config.jpeg_quality = 95; config.base_color = UInt32(SONY2FUJI_HDR_COLOR_DISPLAY_P3)
-            config.metadata_policy = UInt32(SONY2FUJI_HDR_METADATA_ISO)
+            config.jpeg_quality = UInt32(ExportJPEGQuality.clamped(jpegQuality)); config.base_color = UInt32(SONY2FUJI_HDR_COLOR_DISPLAY_P3)
+            config.metadata_policy = UInt32(SONY2FUJI_HDR_METADATA_ISO) |
+                Self.privacyPolicyFlags(includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
             config.source_sha256 = info.native.source_sha256
             var result = sony2fuji_hdr_stream_result_v1()
             result.version = 1; result.struct_size = UInt32(MemoryLayout.size(ofValue: result))
@@ -601,6 +622,9 @@ final class HDRImage {
         longEdge: Int? = nil,
         outputSharpening: OutputSharpening = .off,
         keepHDR: Bool,
+        jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+        includeLocation: Bool = false,
+        includeSerialNumbers: Bool = false,
         session: OpaquePointer,
         temporaryRoot: URL = FileManager.default.temporaryDirectory,
         cancelled: () -> Bool = { false },
@@ -614,9 +638,10 @@ final class HDRImage {
         var config = sony2fuji_hdr_export_config_v1()
         config.version = 1
         config.struct_size = UInt32(MemoryLayout.size(ofValue: config))
-        config.jpeg_quality = 95
+        config.jpeg_quality = UInt32(ExportJPEGQuality.clamped(jpegQuality))
         config.base_color = UInt32(SONY2FUJI_HDR_COLOR_DISPLAY_P3)
-        config.metadata_policy = UInt32(SONY2FUJI_HDR_METADATA_ISO_XMP)
+        config.metadata_policy = UInt32(SONY2FUJI_HDR_METADATA_ISO_XMP) |
+            Self.privacyPolicyFlags(includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
         config.source_sha256 = info.native.source_sha256
         var result = sony2fuji_hdr_stream_result_v1()
         result.version = 1
@@ -646,12 +671,15 @@ final class HDRImage {
     }
 
     private func exportGainMap(to output: URL, baseColor: HDRRecipe.BaseColor, heif: Bool,
+                               jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                               includeLocation: Bool = false, includeSerialNumbers: Bool = false,
                                session: OpaquePointer? = nil, cancelled: (() -> Bool)? = nil,
                                progress: ((Double) -> Void)? = nil) throws {
         var config=sony2fuji_hdr_export_config_v1()
         config.version=1; config.struct_size=UInt32(MemoryLayout.size(ofValue:config))
-        config.jpeg_quality=95; config.base_color=UInt32(baseColor == .displayP3 ? SONY2FUJI_HDR_COLOR_DISPLAY_P3 : SONY2FUJI_HDR_COLOR_SRGB)
-        config.metadata_policy=UInt32(heif ? SONY2FUJI_HDR_METADATA_ISO : SONY2FUJI_HDR_METADATA_ISO_XMP)
+        config.jpeg_quality=UInt32(ExportJPEGQuality.clamped(jpegQuality)); config.base_color=UInt32(baseColor == .displayP3 ? SONY2FUJI_HDR_COLOR_DISPLAY_P3 : SONY2FUJI_HDR_COLOR_SRGB)
+        config.metadata_policy=UInt32(heif ? SONY2FUJI_HDR_METADATA_ISO : SONY2FUJI_HDR_METADATA_ISO_XMP) |
+            Self.privacyPolicyFlags(includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
         config.source_sha256=storage.source_sha256
         var diagnostic=Self.emptyDiagnostic()
         let status = try Self.withSessionCallbacks(session, cancelled: cancelled, progress: progress) {
@@ -668,16 +696,23 @@ final class HDRImage {
     }
 
     func exportSDR(to output: URL, format: sony2fuji_output_format,
+                   jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                   includeLocation: Bool = false, includeSerialNumbers: Bool = false,
                    session: OpaquePointer? = nil, cancelled: (() -> Bool)? = nil,
                    progress: ((Double) -> Void)? = nil) throws {
-        var config=sony2fuji_hdr_sdr_export_config_v1()
-        config.version=1; config.struct_size=UInt32(MemoryLayout.size(ofValue:config))
-        config.output_format=UInt32(format.rawValue); config.quality=95; config.source_sha256=storage.source_sha256
+        var config=sony2fuji_hdr_sdr_export_config_v2()
+        config.base.version=UInt32(SONY2FUJI_HDR_VERSION); config.base.struct_size=UInt32(MemoryLayout.size(ofValue:config))
+        config.base.output_format=UInt32(format.rawValue); config.base.quality=UInt32(ExportJPEGQuality.clamped(jpegQuality)); config.base.source_sha256=storage.source_sha256
+        config.metadata_policy=Self.privacyPolicyFlags(includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
         var diagnostic=Self.emptyDiagnostic()
         let status = try Self.withSessionCallbacks(session, cancelled: cancelled, progress: progress) {
             sourceURL.path.withCString { source in output.path.withCString { destination in
-                config.metadata_source_path = sourceInfo.isCameraRAW || format == SONY2FUJI_OUTPUT_DNG && sourceInfo.isProRAW ? nil : source
-                return withPair { sony2fuji_hdr_export_sdr_with_session(session, $0, &config, destination, &diagnostic) }
+                config.base.metadata_source_path = sourceInfo.isCameraRAW || format == SONY2FUJI_OUTPUT_DNG && sourceInfo.isProRAW ? nil : source
+                return withUnsafePointer(to: config) { ptr in
+                    ptr.withMemoryRebound(to: sony2fuji_hdr_sdr_export_config_v1.self, capacity: 1) { basePtr in
+                        withPair { sony2fuji_hdr_export_sdr_with_session(session, $0, basePtr, destination, &diagnostic) }
+                    }
+                }
             } }
         }
         if status == SONY2FUJI_STATUS_CANCELLED { throw CancellationError() }
@@ -846,4 +881,217 @@ final class HDRSourceCache {
     }
 
     func clear() { lock.lock(); entries.removeAll(); bytes=0; lock.unlock() }
+}
+
+enum JpegSizeEstimatorNative {
+    static func estimate(
+        nativeWidth: Int,
+        nativeHeight: Int,
+        longEdge: Int?,
+        jpegQuality: Int,
+        colorSpace: ExportColorSpace,
+        isHDR: Bool,
+        previewSurface: IOSurfaceFrame? = nil,
+        previewImage: CGImage? = nil
+    ) -> JpegSizeEstimate? {
+        guard nativeWidth > 0, nativeHeight > 0 else { return nil }
+        var config = sony2fuji_jpeg_size_estimate_config_v1()
+        config.version = 1
+        config.struct_size = UInt32(MemoryLayout<sony2fuji_jpeg_size_estimate_config_v1>.size)
+        config.native_width = UInt32(nativeWidth)
+        config.native_height = UInt32(nativeHeight)
+        config.long_edge = UInt32(max(0, longEdge ?? 0))
+        config.jpeg_quality = UInt32(ExportJPEGQuality.clamped(jpegQuality))
+        config.color_space = colorSpace.coreCode
+        config.codec = UInt32(isHDR ? SONY2FUJI_ESTIMATE_HDR_JPEG.rawValue : SONY2FUJI_ESTIMATE_SDR_JPEG.rawValue)
+
+        var result = sony2fuji_jpeg_size_estimate_result_v1()
+        result.version = 1
+        result.struct_size = UInt32(MemoryLayout<sony2fuji_jpeg_size_estimate_result_v1>.size)
+
+        #if canImport(IOSurface)
+        if let previewSurface,
+           let nativeFormat = nativePixelFormat(for: previewSurface.pixelFormat),
+           previewSurface.width > 0,
+           previewSurface.height > 0 {
+            let ioSurface = unsafeBitCast(previewSurface.surface, to: IOSurfaceRef.self)
+            if IOSurfaceLock(ioSurface, .readOnly, nil) == 0 {
+                defer { IOSurfaceUnlock(ioSurface, .readOnly, nil) }
+                let base = IOSurfaceGetBaseAddress(ioSurface)
+                let stride = IOSurfaceGetBytesPerRow(ioSurface)
+                let allocSize = IOSurfaceGetAllocSize(ioSurface)
+                if stride >= previewSurface.width * bytesPerPixel(nativeFormat),
+                   allocSize >= stride * previewSurface.height {
+                    var buffer = sony2fuji_buffer(
+                        data: base,
+                        size_bytes: allocSize,
+                        width: UInt32(previewSurface.width),
+                        height: UInt32(previewSurface.height),
+                        stride_bytes: UInt32(stride),
+                        pixel_format: nativeFormat
+                    )
+                    if sony2fuji_estimate_jpeg_file_size(&buffer, &config, &result) == SONY2FUJI_STATUS_OK {
+                        return makeEstimate(result)
+                    }
+                }
+            }
+        }
+        #endif
+
+        if let previewImage, let sampleResult = estimateFromCGImage(previewImage, config: &config) {
+            return sampleResult
+        }
+
+        guard sony2fuji_estimate_jpeg_file_size(nil, &config, &result) == SONY2FUJI_STATUS_OK else {
+            return nil
+        }
+        return makeEstimate(result)
+    }
+
+    private static func nativePixelFormat(for rawValue: UInt32) -> sony2fuji_pixel_format? {
+        switch rawValue {
+        case UInt32(SONY2FUJI_PIXEL_RGB8.rawValue): return SONY2FUJI_PIXEL_RGB8
+        case UInt32(SONY2FUJI_PIXEL_RGBA8.rawValue): return SONY2FUJI_PIXEL_RGBA8
+        case UInt32(SONY2FUJI_PIXEL_BGRA8.rawValue): return SONY2FUJI_PIXEL_BGRA8
+        default: return nil
+        }
+    }
+
+    private static func bytesPerPixel(_ format: sony2fuji_pixel_format) -> Int {
+        format == SONY2FUJI_PIXEL_RGB8 ? 3 : 4
+    }
+
+    private static func estimateFromCGImage(
+        _ image: CGImage,
+        config: inout sony2fuji_jpeg_size_estimate_config_v1
+    ) -> JpegSizeEstimate? {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0 else { return nil }
+        if image.bitsPerComponent == 8,
+           let rawFormat = cgImagePixelFormat(image),
+           let data = image.dataProvider?.data {
+            let length = CFDataGetLength(data)
+            let stride = image.bytesPerRow
+            if stride >= width * bytesPerPixel(rawFormat),
+               length >= stride * height,
+               let ptr = CFDataGetBytePtr(data) {
+                var buffer = sony2fuji_buffer(
+                    data: UnsafeMutableRawPointer(mutating: ptr),
+                    size_bytes: length,
+                    width: UInt32(width),
+                    height: UInt32(height),
+                    stride_bytes: UInt32(stride),
+                    pixel_format: rawFormat
+                )
+                var result = sony2fuji_jpeg_size_estimate_result_v1()
+                result.version = 1
+                result.struct_size = UInt32(MemoryLayout<sony2fuji_jpeg_size_estimate_result_v1>.size)
+                if sony2fuji_estimate_jpeg_file_size(&buffer, &config, &result) == SONY2FUJI_STATUS_OK {
+                    return makeEstimate(result)
+                }
+            }
+        }
+
+        let maxDim = max(width, height)
+        let scale = maxDim > 512 ? 512.0 / Double(maxDim) : 1.0
+        let sampleWidth = max(1, Int((Double(width) * scale).rounded()))
+        let sampleHeight = max(1, Int((Double(height) * scale).rounded()))
+        let sampleStride = sampleWidth * 4
+        var bytes = [UInt8](repeating: 0, count: sampleStride * sampleHeight)
+        let colorSpace = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let ctx = CGContext(
+            data: &bytes,
+            width: sampleWidth,
+            height: sampleHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: sampleStride,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+        ctx.interpolationQuality = .none
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: sampleWidth, height: sampleHeight))
+        var result = sony2fuji_jpeg_size_estimate_result_v1()
+        result.version = 1
+        result.struct_size = UInt32(MemoryLayout<sony2fuji_jpeg_size_estimate_result_v1>.size)
+        let ok = bytes.withUnsafeMutableBytes { raw -> Bool in
+            var buffer = sony2fuji_buffer(
+                data: raw.baseAddress,
+                size_bytes: raw.count,
+                width: UInt32(sampleWidth),
+                height: UInt32(sampleHeight),
+                stride_bytes: UInt32(sampleStride),
+                pixel_format: SONY2FUJI_PIXEL_RGBA8
+            )
+            return sony2fuji_estimate_jpeg_file_size(&buffer, &config, &result) == SONY2FUJI_STATUS_OK
+        }
+        return ok ? makeEstimate(result) : nil
+    }
+
+    private static func cgImagePixelFormat(_ image: CGImage) -> sony2fuji_pixel_format? {
+        let info = image.bitmapInfo
+        let byteOrder = info.intersection(.byteOrderMask)
+        let alpha = image.alphaInfo
+        if image.bitsPerPixel == 24 {
+            if byteOrder == .byteOrderDefault || byteOrder == .byteOrder32Big {
+                return SONY2FUJI_PIXEL_RGB8
+            }
+            return nil
+        }
+        guard image.bitsPerPixel == 32 else { return nil }
+        if byteOrder == .byteOrder32Little {
+            if alpha == .first || alpha == .premultipliedFirst || alpha == .noneSkipFirst {
+                return SONY2FUJI_PIXEL_BGRA8
+            }
+            return nil
+        }
+        if byteOrder == .byteOrderDefault || byteOrder == .byteOrder32Big {
+            if alpha == .last || alpha == .premultipliedLast || alpha == .noneSkipLast {
+                return SONY2FUJI_PIXEL_RGBA8
+            }
+        }
+        return nil
+    }
+
+    private static func makeEstimate(_ result: sony2fuji_jpeg_size_estimate_result_v1) -> JpegSizeEstimate {
+        JpegSizeEstimate(
+            outputWidth: Int(result.output_width),
+            outputHeight: Int(result.output_height),
+            estimatedBytes: result.estimated_bytes,
+            minBytes: result.min_bytes,
+            maxBytes: result.max_bytes,
+            usedImageSample: result.used_image_sample != 0
+        )
+    }
+
+    static func probeNativeSize(url: URL, geometry: GeometrySettings, processing: sony2fuji_processing_version) -> (width: Int, height: Int)? {
+        if let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let rawW = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+           let rawH = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+           rawW > 0, rawH > 0 {
+            let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+            let oriented = (5...8).contains(orientation)
+                ? CGSize(width: rawH, height: rawW)
+                : CGSize(width: rawW, height: rawH)
+            if let native = try? hdrNativeGeometrySize(oriented, geometry: geometry),
+               native.width > 0, native.height > 0 {
+                return (Int(native.width), Int(native.height))
+            }
+            return (Int(oriented.width), Int(oriented.height))
+        }
+        if let info = try? HDRSourceInfo.probe(url) ?? HDRSourceInfo.probeRAW(url, processing: processing),
+           info.native.width > 0, info.native.height > 0 {
+            let oriented = CGSize(width: Int(info.native.width), height: Int(info.native.height))
+            if let native = try? hdrNativeGeometrySize(oriented, geometry: geometry),
+               native.width > 0, native.height > 0 {
+                return (Int(native.width), Int(native.height))
+            }
+            return (Int(info.native.width), Int(info.native.height))
+        }
+        return nil
+    }
 }

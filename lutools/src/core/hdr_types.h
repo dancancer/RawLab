@@ -38,6 +38,11 @@ inline constexpr uint32_t kHdrColorBt2020 = 3u;
 
 inline constexpr uint32_t kHdrMetadataIsoXmp = 1u;
 inline constexpr uint32_t kHdrMetadataIso = 2u;
+inline constexpr uint32_t kHdrMetadataIncludeLocation = 4u;
+inline constexpr uint32_t kHdrMetadataIncludeSerialNumbers = 8u;
+inline constexpr uint32_t kHdrMetadataPolicyMask = kHdrMetadataIsoXmp | kHdrMetadataIso;
+inline constexpr uint32_t kHdrMetadataPrivacyMask =
+    kHdrMetadataIncludeLocation | kHdrMetadataIncludeSerialNumbers;
 
 inline constexpr uint32_t kHdrIntentPreview = 0u;
 inline constexpr uint32_t kHdrIntentFinal = 1u;
@@ -117,6 +122,7 @@ struct HDRSdrExportConfig {
     uint32_t quality = 0;
     const char* metadataSourcePath = nullptr;
     uint8_t sourceSha256[32]{};
+    uint32_t metadataPolicy = 0;
 };
 
 } // namespace sony2fuji

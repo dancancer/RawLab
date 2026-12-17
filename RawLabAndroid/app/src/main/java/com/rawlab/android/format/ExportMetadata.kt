@@ -1,5 +1,6 @@
 package com.rawlab.android.format
 
+import android.content.SharedPreferences
 import android.graphics.BitmapFactory
 import androidx.exifinterface.media.ExifInterface
 import androidx.exifinterface.media.ExifInterface.*
@@ -8,6 +9,37 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.round
 
+internal data class ExportPrivacyPreferences(
+    val includeLocation: Boolean = false,
+    val includeSerialNumbers: Boolean = false,
+    val jpegQuality: Int = ExportJpegQuality.DEFAULT,
+)
+
+internal class ExportPrivacyPreferenceStore(
+    private val preferences: SharedPreferences,
+) {
+    fun read(): ExportPrivacyPreferences = ExportPrivacyPreferences(
+        includeLocation = preferences.getBoolean(KEY_INCLUDE_LOCATION, false),
+        includeSerialNumbers = preferences.getBoolean(KEY_INCLUDE_SERIAL_NUMBERS, false),
+        jpegQuality = ExportJpegQuality.clamped(preferences.getInt(KEY_JPEG_QUALITY, ExportJpegQuality.DEFAULT)),
+    )
+
+    fun write(value: ExportPrivacyPreferences) {
+        preferences.edit()
+            .putBoolean(KEY_INCLUDE_LOCATION, value.includeLocation)
+            .putBoolean(KEY_INCLUDE_SERIAL_NUMBERS, value.includeSerialNumbers)
+            .putInt(KEY_JPEG_QUALITY, ExportJpegQuality.clamped(value.jpegQuality))
+            .apply()
+    }
+
+    companion object {
+        const val PREFS_NAME = "export_preferences"
+        const val KEY_INCLUDE_LOCATION = "include_location"
+        const val KEY_INCLUDE_SERIAL_NUMBERS = "include_serial_numbers"
+        const val KEY_JPEG_QUALITY = "export_jpeg_quality"
+    }
+}
+
 internal object ExportMetadata {
     // Only capture metadata belongs on rendered pixels, not RAW layout or preview thumbnails.
     private val captureTags = listOf(
@@ -15,8 +47,7 @@ internal object ExportMetadata {
         TAG_DATETIME, TAG_DATETIME_ORIGINAL, TAG_DATETIME_DIGITIZED,
         TAG_SUBSEC_TIME, TAG_SUBSEC_TIME_ORIGINAL, TAG_SUBSEC_TIME_DIGITIZED,
         TAG_OFFSET_TIME, TAG_OFFSET_TIME_ORIGINAL, TAG_OFFSET_TIME_DIGITIZED,
-        TAG_CAMERA_OWNER_NAME, TAG_BODY_SERIAL_NUMBER,
-        TAG_LENS_MAKE, TAG_LENS_MODEL, TAG_LENS_SPECIFICATION, TAG_LENS_SERIAL_NUMBER,
+        TAG_LENS_MAKE, TAG_LENS_MODEL, TAG_LENS_SPECIFICATION,
         TAG_EXPOSURE_TIME, TAG_F_NUMBER, TAG_EXPOSURE_PROGRAM,
         TAG_PHOTOGRAPHIC_SENSITIVITY, TAG_SENSITIVITY_TYPE,
         TAG_STANDARD_OUTPUT_SENSITIVITY, TAG_RECOMMENDED_EXPOSURE_INDEX, TAG_ISO_SPEED,
@@ -27,6 +58,9 @@ internal object ExportMetadata {
         TAG_DIGITAL_ZOOM_RATIO, TAG_SCENE_CAPTURE_TYPE, TAG_GAIN_CONTROL,
         TAG_CONTRAST, TAG_SATURATION, TAG_SHARPNESS, TAG_SUBJECT_DISTANCE_RANGE,
         TAG_USER_COMMENT, TAG_IMAGE_UNIQUE_ID,
+    )
+
+    private val gpsTags = listOf(
         TAG_GPS_VERSION_ID, TAG_GPS_LATITUDE_REF, TAG_GPS_LATITUDE,
         TAG_GPS_LONGITUDE_REF, TAG_GPS_LONGITUDE, TAG_GPS_ALTITUDE_REF, TAG_GPS_ALTITUDE,
         TAG_GPS_TIMESTAMP, TAG_GPS_DATESTAMP, TAG_GPS_SATELLITES, TAG_GPS_STATUS,
@@ -36,11 +70,26 @@ internal object ExportMetadata {
         TAG_GPS_DIFFERENTIAL, TAG_GPS_H_POSITIONING_ERROR,
     )
 
+    private val serialAndOwnerTags = listOf(
+        TAG_CAMERA_OWNER_NAME, TAG_BODY_SERIAL_NUMBER, TAG_LENS_SERIAL_NUMBER,
+    )
+
+    internal fun tagsForExport(
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false,
+    ): List<String> = buildList(captureTags.size + gpsTags.size + serialAndOwnerTags.size) {
+        addAll(captureTags)
+        if (includeLocation) addAll(gpsTags)
+        if (includeSerialNumbers) addAll(serialAndOwnerTags)
+    }
+
     fun preserve(
         input: File,
         output: File,
         allowUnreadableSource: Boolean = false,
         exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false,
     ) {
         require(input.canonicalPath != output.canonicalPath)
         if (PhotoFiles.isTiffOutput(output.name)) {
@@ -54,8 +103,14 @@ internal object ExportMetadata {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(output.path, bounds)
         check(bounds.outWidth > 0 && bounds.outHeight > 0) { "Cannot read exported image dimensions" }
-        for (tag in captureTags) {
+        for (tag in tagsForExport(includeLocation, includeSerialNumbers)) {
             source?.getAttribute(tag)?.let { destination.setAttribute(tag, it) }
+        }
+        if (!includeLocation) {
+            for (tag in gpsTags) destination.setAttribute(tag, null)
+        }
+        if (!includeSerialNumbers) {
+            for (tag in serialAndOwnerTags) destination.setAttribute(tag, null)
         }
         aperture(source?.getAttributeDouble(TAG_F_NUMBER, Double.NaN) ?: Double.NaN)?.let {
             destination.setAttribute(TAG_F_NUMBER, it)

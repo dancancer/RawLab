@@ -11,8 +11,8 @@ public partial class MainWindow
     private PreviewRenderCoordinator.Host? previewHost;
     private PreviewRenderCoordinator.Host PreviewHost => previewHost ??= new(
         GetFile: () => documentController.File,
-        GetLut: () => documentController.Lut,
-        GetSettings: () => documentController.Settings,
+        GetLut: () => agentController is { IsAssistantPreviewActive: true } ? agentController.AssistantPreviewLut : documentController.Lut,
+        GetSettings: () => agentController is { IsAssistantPreviewActive: true, AssistantPreviewSettings: { } ps } ? ps : documentController.Settings,
         GetOpenRevision: () => documentController.OpenRevision,
         GetEditRevision: () => documentController.EditRevision,
         IsReady: () => documentController.Ready,
@@ -62,7 +62,7 @@ public partial class MainWindow
         SetViewportSourceSize: (w, h) => viewport.SetSourceSize(w, h),
         GetCanvasPreviewLongEdge: () => ResultCanvas.PreviewLongEdge,
         GetIsReferenceCurrent: () => ReferenceCurrent,
-        IsInspectionNeedsReference: () => canvasController.Inspection.NeedsReference,
+        IsInspectionNeedsReference: () => canvasController.Inspection.NeedsReference || ScopesNeedsReference,
         RefreshViewingFrames: RefreshViewingFrames,
         RefreshRenderLabels: RefreshRenderLabels,
         RefreshControls: RefreshControls,
@@ -124,7 +124,7 @@ public partial class MainWindow
 
     internal void OpenFile(string path, BitmapSource? placeholder = null)
     {
-        if (documentController.Exporting || documentController.Closing) return;
+        if (documentController.Exporting || documentController.Closing || IsAgentTakeoverLocked) return;
         CloseQuickPresets();
         CancelParameterInputs();
         var sourceChanged = false;
@@ -139,6 +139,7 @@ public partial class MainWindow
             if (!ResolveTransformDraft() || !SaveEdits()) return;
             ClearTransferNoticesOnSourceChange();
             ClearExternalReloadOnSourceChange();
+            ClearSingleExportSizeEstimateCache();
             ResetAITask();
             CancelProcessingMigration();
             CancelCanvasProbeInputs();
@@ -147,12 +148,15 @@ public partial class MainWindow
             CancelViewingInput();
             previewController.ResetForNewSource(placeholder);
             canvasController.ResetForNewSource();
+            ClearScopesCache();
             AnalogBridge.TrimMemory();
             InvalidateMaskOverlayCache();
             ClearMasterRecipePreviews();
             ResetCameraInputProfileUiState();
             previewResize.Stop();
             documentController.File = path;
+            agentController?.ClearAssistantZeroWritePreview();
+            agentIpcServer?.UpdatePhotoPath(path);
             ReloadEditSnapshots();
             sourceChanged = true;
             documentController.RenderFailed = false;
@@ -356,6 +360,7 @@ public partial class MainWindow
     private bool CanAutoExpose =>
         !documentController.Closing && documentController.File != null && previewController.Result != null &&
         !AIBlocksOutput && !documentController.AutoExposing && !documentController.Exporting &&
+        !IsAgentTakeoverLocked &&
         !previewController.Scheduler.Busy && !canvasController.Transform.Active &&
         (!documentController.Settings.IsHDREditing || RequestedGpuMode != 2);
 

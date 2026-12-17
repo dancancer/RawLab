@@ -86,12 +86,18 @@ public struct IOSCollectionExportReview {
     public let outputSharpening: OutputSharpening
     public let tiffCompression: TiffCompression
     public let exportColorSpace: ExportColorSpace
+    public let jpegQuality: Int
+    public let includeLocation: Bool
+    public let includeSerialNumbers: Bool
     public var ready: Bool { !rows.isEmpty && rows.allSatisfy { $0.error == nil && $0.record != nil && $0.settings != nil } }
 
     public init(selection: [String], rows: [Row], format: BatchOutputFormat, longEdge: Int?,
                 outputSharpening: OutputSharpening = .off,
                 tiffCompression: TiffCompression = .deflate,
-                exportColorSpace: ExportColorSpace = .sRGB) {
+                exportColorSpace: ExportColorSpace = .sRGB,
+                jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                includeLocation: Bool = false,
+                includeSerialNumbers: Bool = false) {
         self.selection = selection
         self.rows = rows
         self.format = format
@@ -99,6 +105,9 @@ public struct IOSCollectionExportReview {
         self.outputSharpening = outputSharpening
         self.tiffCompression = tiffCompression
         self.exportColorSpace = exportColorSpace
+        self.jpegQuality = jpegQuality
+        self.includeLocation = includeLocation
+        self.includeSerialNumbers = includeSerialNumbers
     }
 }
 
@@ -142,6 +151,9 @@ public final class IOSBatchSelection: ObservableObject {
                               outputSharpening: OutputSharpening = .off,
                               tiffCompression: TiffCompression = .deflate,
                               exportColorSpace: ExportColorSpace = .sRGB,
+                              jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                              includeLocation: Bool = false,
+                              includeSerialNumbers: Bool = false,
                               x3fDefaultMode: (URL) throws -> X3fMode, probeHDR: (URL) throws -> Bool, validateActive: (String) throws -> Void,
                               resolveLook: (RawSettings) throws -> (URL?, String?),
                               validateCameraProfile: (HDRCameraProfile) throws -> Void = { _ in },
@@ -151,6 +163,9 @@ public final class IOSBatchSelection: ObservableObject {
             outputSharpening: outputSharpening,
             tiffCompression: tiffCompression,
             exportColorSpace: exportColorSpace,
+            jpegQuality: jpegQuality,
+            includeLocation: includeLocation,
+            includeSerialNumbers: includeSerialNumbers,
             x3fDefaultMode: x3fDefaultMode, probeHDR: probeHDR, validateActive: validateActive,
             resolveLook: resolveLook, validateCameraProfile: validateCameraProfile,
             validateInputProfile: validateInputProfile, editGeneration: editGeneration)
@@ -194,6 +209,9 @@ public struct IOSCollectionExportInput {
                               outputSharpening: OutputSharpening = .off,
                               tiffCompression: TiffCompression = .deflate,
                               exportColorSpace: ExportColorSpace = .sRGB,
+                              jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                              includeLocation: Bool = false,
+                              includeSerialNumbers: Bool = false,
                               x3fDefaultMode: (URL) throws -> X3fMode, probeHDR: (URL) throws -> Bool,
                               validateActive: (String) throws -> Void,
                               resolveLook: (RawSettings) throws -> (URL?, String?),
@@ -255,7 +273,10 @@ public struct IOSCollectionExportInput {
         return .init(selection: selected, rows: rows, format: format, longEdge: longEdge,
                      outputSharpening: format == .renderedDNG ? .off : outputSharpening,
                      tiffCompression: format == .tiff ? tiffCompression : .deflate,
-                     exportColorSpace: format.supportsExportColorSpace ? exportColorSpace : .sRGB)
+                     exportColorSpace: format.supportsExportColorSpace ? exportColorSpace : .sRGB,
+                     jpegQuality: format.supportsJpegQuality ? ExportJPEGQuality.clamped(jpegQuality) : ExportJPEGQuality.defaultQuality,
+                     includeLocation: format != .renderedDNG && includeLocation,
+                     includeSerialNumbers: format != .renderedDNG && includeSerialNumbers)
     }
 
     public func freeze(_ review: IOSCollectionExportReview, store: EditPersistence, journal: BatchJournalStore,
@@ -314,10 +335,16 @@ public struct IOSCollectionExportInput {
                     ? (review.tiffCompression == .deflate ? nil : review.tiffCompression) : nil
                 let effectiveColorSpace: ExportColorSpace? = (review.format.supportsExportColorSpace && review.exportColorSpace != .sRGB)
                     ? review.exportColorSpace : nil
+                let effectiveJpegQuality: Int? = (review.format.supportsJpegQuality && ExportJPEGQuality.clamped(review.jpegQuality) != ExportJPEGQuality.defaultQuality)
+                    ? ExportJPEGQuality.clamped(review.jpegQuality) : nil
+                let effectiveIncludeLocation: Bool? = (review.format != .renderedDNG && review.includeLocation) ? true : nil
+                let effectiveIncludeSerials: Bool? = (review.format != .renderedDNG && review.includeSerialNumbers) ? true : nil
                 target.frozen = .init(ordinal: ordinal, settings: row.settings!, inputSHA256: row.photo.inputSHA256!,
                     lookURL: look, lookSHA256: row.lookSHA256, lookName: row.lookName, outputFormat: review.format,
                     longEdge: review.longEdge, outputSharpening: effectiveSharpening,
-                    tiffCompression: effectiveCompression, exportColorSpace: effectiveColorSpace)
+                    tiffCompression: effectiveCompression, exportColorSpace: effectiveColorSpace,
+                    jpegQuality: effectiveJpegQuality,
+                    includeLocation: effectiveIncludeLocation, includeSerialNumbers: effectiveIncludeSerials)
                 try target.frozen!.verifyFiles(input: input)
                 targets.append(target)
             }
@@ -330,9 +357,15 @@ public struct IOSCollectionExportInput {
                 ? (review.tiffCompression == .deflate ? nil : review.tiffCompression) : nil
             let effectiveColorSpace: ExportColorSpace? = (review.format.supportsExportColorSpace && review.exportColorSpace != .sRGB)
                 ? review.exportColorSpace : nil
+            let effectiveJpegQuality: Int? = (review.format.supportsJpegQuality && ExportJPEGQuality.clamped(review.jpegQuality) != ExportJPEGQuality.defaultQuality)
+                ? ExportJPEGQuality.clamped(review.jpegQuality) : nil
+            let effectiveIncludeLocation: Bool? = (review.format != .renderedDNG && review.includeLocation) ? true : nil
+            let effectiveIncludeSerials: Bool? = (review.format != .renderedDNG && review.includeSerialNumbers) ? true : nil
             var job = BatchExportJob(id: jobID, source: source, targets: targets, outputFormat: review.format,
                 longEdge: review.longEdge, outputSharpening: effectiveSharpening,
-                tiffCompression: effectiveCompression, exportColorSpace: effectiveColorSpace)
+                tiffCompression: effectiveCompression, exportColorSpace: effectiveColorSpace,
+                jpegQuality: effectiveJpegQuality,
+                includeLocation: effectiveIncludeLocation, includeSerialNumbers: effectiveIncludeSerials)
             job.version = 2; job.settingsMode = .perTargetFrozen
             try validateReview()
             try journal.save(job)

@@ -64,7 +64,8 @@ public partial class MainWindow
                 previewController.DisposeEngine();
         },
         isAiBusyGetter: () => IsSettingsAiBusy,
-        currentPhotoMargins: previewController.View.PhotoMargin)
+        currentPhotoMargins: previewController.View.PhotoMargin,
+        agentSettings: agentSettingsStore)
     { Owner = this };
 
     private void NotifyEditedPreviewCacheCleared() =>
@@ -102,6 +103,7 @@ public partial class MainWindow
             if (previewController.View.PhotoMargin != dialog.PhotoMargins)
                 SetPhotoMargin(dialog.PhotoMargins);
             if (GpuMode.SelectedIndex != dialog.Backend) GpuMode.SelectedIndex = dialog.Backend;
+            RefreshAgentUiState();
         }
         catch (Exception error) { Report(error); }
     }
@@ -176,6 +178,7 @@ public partial class MainWindow
 
     private void RequestReset(EditorResetScope scope)
     {
+        if (IsAgentTakeoverLocked) return;
         if (documentController.File == null || documentController.Exporting || documentController.Closing ||
             inspectorController.PendingAllReset != null) return;
         if (scope.Kind == EditorResetKind.All && canvasController.Transform.Active)

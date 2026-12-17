@@ -496,13 +496,14 @@ extension EditorModel {
 
     var canResetAllAdjustments: Bool {
         file != nil && !busy && !exporting && !lookLibraryBusy && !geometryDraftDeparturePending &&
+            !isAgentTakeoverLocked &&
             resetConfirmation == nil && resetReturnTool == nil && adjustmentSheet == nil &&
             (isAdjustmentModified(.all) || geometryDraftHasChanges)
     }
 
     var canAutoExposure: Bool {
         file != nil && result != nil && !importing && !autoExposing && !exporting &&
-            !aiState.isRunning && geometryDraft == nil && adjustmentSheet == nil
+            !aiState.isRunning && !isAgentTakeoverLocked && geometryDraft == nil && adjustmentSheet == nil
     }
 
     func requestAdjustmentReset(_ scope: EditorResetScope) {
@@ -795,6 +796,7 @@ extension EditorModel {
     }
 
     func openPanel() {
+        guard !exporting, !isAgentTakeoverLocked else { return }
         ParameterValueField.cancelPendingInputs()
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
@@ -804,7 +806,7 @@ extension EditorModel {
     }
     func open(_ url: URL) {
         let url = (try? MacBatchExportItem.resourceKey(url)).flatMap { batchSelectionPhotos[$0]?.url } ?? url
-        guard !exporting else { return }
+        guard !exporting, !isAgentTakeoverLocked else { return }
         cancelQuickPreset()
         pendingOpenID=UUID(); importing=false
         cancelHSLTarget()
@@ -1420,20 +1422,31 @@ extension EditorModel {
         let lookName = settings.masterRecipe?.title ?? selectedFilm?.name ?? "neutral"
         panel.nameFieldStringValue = file.deletingPathExtension().lastPathComponent + "-" +
             lookName + "." + format.suffix
+        let showJpegQuality = format.supportsJpegQuality
+        let showSizeEstimate = format.supportsJpegSizeEstimation
         let showSharpening = format != .renderedDNG
         let showTiffCompression = format == .tiff
         let showColorSpace = !settings.isHDREditing && format.supportsExportColorSpace
-        let accessoryHeight = 110 + (showSharpening ? 58 : 0) + (showTiffCompression ? 58 : 0) + (showColorSpace ? 54 : 0)
+        let showPrivacyOptions = format != .renderedDNG
+        let accessoryHeight = 110
+            + (showJpegQuality ? (showSizeEstimate ? 104 : 84) : 0)
+            + (showSharpening ? 58 : 0)
+            + (showTiffCompression ? 58 : 0)
+            + (showColorSpace ? 54 : 0)
+            + (showPrivacyOptions ? 102 : 0)
         let sizePicker = NSHostingView(
             rootView: ExportSizeAccessory(
                 model: self,
+                format: format,
                 showOutputSharpening: showSharpening,
                 showTiffCompression: showTiffCompression,
-                showColorSpace: showColorSpace
+                showColorSpace: showColorSpace,
+                showPrivacyOptions: showPrivacyOptions
             ).padding(12).frame(width: 360)
         )
         sizePicker.frame = NSRect(x: 0, y: 0, width: 360, height: accessoryHeight)
         panel.accessoryView = sizePicker
+        defer { clearExportSizeEstimate() }
         guard panel.runModal() == .OK, let output = panel.url else { return }
         export(to: output,format:format)
     }
@@ -1446,6 +1459,9 @@ extension EditorModel {
         let sharpening: OutputSharpening = resolvedFormat == .renderedDNG ? .off : exportOutputSharpening
         let compression: TiffCompression = resolvedFormat == .tiff ? exportTiffCompression : .deflate
         let colorSpace: ExportColorSpace = (!settings.isHDREditing && resolvedFormat.supportsExportColorSpace) ? exportColorSpace : .sRGB
+        let jpegQuality = resolvedFormat.supportsJpegQuality ? ExportJPEGQuality.clamped(exportJpegQuality) : ExportJPEGQuality.defaultQuality
+        let includeLocation = resolvedFormat != .renderedDNG && exportIncludeLocation
+        let includeSerialNumbers = resolvedFormat != .renderedDNG && exportIncludeSerialNumbers
         let generation = aiGeneration
         let readerLease = aiModelAccessTracker.beginReader()
         queue.async { [weak self] in
@@ -1456,7 +1472,10 @@ extension EditorModel {
                 _ = try activeEngine.render(file, settings: settings, lut: lut, edge: nil, output: output,
                                             interactive: false, exportLongEdge: longEdge, exportFormat: format,
                                             outputSharpening: sharpening, tiffCompression: compression,
-                                            exportColorSpace: colorSpace)
+                                            exportColorSpace: colorSpace,
+                                            jpegQuality: jpegQuality,
+                                            includeLocation: includeLocation,
+                                            includeSerialNumbers: includeSerialNumbers)
                 DispatchQueue.main.async {
                     DiagnosticCenter.recordBreadcrumb(
                         category: "export",

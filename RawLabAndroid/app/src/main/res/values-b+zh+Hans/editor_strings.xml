@@ -292,7 +292,16 @@
     <string name="editor_statistics_unavailable">"统计不可用"</string>
     <string name="editor_zoom_display">"缩放与显示"</string>
     <string name="empty_hint">"选择相册中的 RAW，或从系统文件中导入。"</string>
+    <string name="export_approx_batch_size">"预估总计 ~%1$s"</string>
+    <string name="export_approx_size">"约 ~%1$s"</string>
     <string name="export_color_space">"色彩空间"</string>
+    <string name="export_estimated_file_size">"估算文件大小"</string>
+    <string name="export_estimating_size">"估算中…"</string>
+    <string name="export_format">"导出格式"</string>
+    <string name="export_include_location">"包含位置信息 (GPS)"</string>
+    <string name="export_include_serial_numbers">"包含相机与镜头序列号"</string>
+    <string name="export_metadata_privacy">"元数据隐私"</string>
+    <string name="export_privacy_hint">"默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。"</string>
     <string name="fine_adjustments">"精细调整"</string>
     <string name="focus_point_label">"对焦点"</string>
     <string name="focus_point_not_raw">"仅 RAW 照片支持对焦点显示"</string>
@@ -382,7 +391,7 @@
     <string name="invalid_color_grading">"无效的颜色分级参数"</string>
     <string name="invalid_tone_controls">"无效的黑白场或鲜艳度参数"</string>
     <string name="invalid_tone_curve">"无效的曲线参数"</string>
-    <string name="jpeg_description">"sRGB · 质量 95 · 保留拍摄元数据"</string>
+    <string name="jpeg_description">"sRGB · 可调 JPEG 质量 · 保留拍摄元数据"</string>
     <string name="lens_crop_input">"相机裁切系数"</string>
     <string name="lens_defringe">"去边"</string>
     <string name="lens_defringe_green">"去绿边"</string>

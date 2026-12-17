@@ -15,12 +15,13 @@ from . import catalog
 from .bsh_guidance import enrich_bsh_diagnosis
 from .config import ServerConfig, default_data_dir
 from .errors import AdapterError
+from .ipc_client import IpcClientError, IpcTakeoverClient
 
 
 REQUIRED_COMMANDS = {"capabilities", "validate_recipe", "info", "preview", "export"}
 OPTIONAL_COMMANDS = {
     "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
-    "save_preset", "sync_photo_edit",
+    "save_preset", "sync_photo_edit", "takeover",
     "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
 }
 COMMANDS = REQUIRED_COMMANDS | OPTIONAL_COMMANDS
@@ -45,6 +46,24 @@ VALID_ERROR_CODES = frozenset({
     "ai_not_ready",
     "license_required",
 })
+IPC_ERROR_CODES = frozenset({
+    "user_revoked",
+    "permission_denied",
+    "unsupported",
+    "window_not_found",
+    "ambiguous_window",
+    "jump_confirmation_required",
+    "user_declined_jump",
+    "busy",
+    "invalid_params",
+    "method_not_found",
+})
+_ALL_ERROR_CODES = VALID_ERROR_CODES | IPC_ERROR_CODES
+BUNDLED_AGENT_SPEC_V25_PATH = Path(__file__).resolve().with_name("agent_spec_v25.json")
+
+
+def load_agent_spec_v25() -> dict:
+    return json.loads(BUNDLED_AGENT_SPEC_V25_PATH.read_text(encoding="utf-8"))
 MAX_JSON_BYTES = 4 * 1024 * 1024
 IO_ERROR_STATUS = 3
 logger = logging.getLogger(__name__)
@@ -263,7 +282,7 @@ class CliAdapter:
         if ((returncode is not None and returncode == 0) or value.get("result") is not None or not isinstance(error, dict)
                 or set(error) != {"code", "message", "status"}
                 or not isinstance(error.get("code"), str)
-                or error.get("code") not in VALID_ERROR_CODES
+                or error.get("code") not in _ALL_ERROR_CODES
                 or not isinstance(error.get("message"), str)
                 or (
                     error.get("status") is not None
@@ -626,6 +645,12 @@ class CliAdapter:
         adjustments,
         film_id="",
         master_recipe_id=None,
+        source_kind="agent_mcp",
+        source_note=None,
+        source_timestamp_ms=None,
+        auto_snapshot=None,
+        snapshot_session_id=None,
+        snapshot_name=None,
     ):
         if not self.config.enable_gui_sync:
             return failure("sync_photo_edit", AdapterError("GUI sync tools require --enable-gui-sync", "unsupported"))
@@ -642,11 +667,214 @@ class CliAdapter:
                 is_raster=is_raster,
                 film_id=film_id,
                 master_recipe_id=master_recipe_id,
+                source_kind=source_kind,
+                source_note=source_note,
+                source_timestamp_ms=source_timestamp_ms,
+                auto_snapshot=auto_snapshot,
+                snapshot_session_id=snapshot_session_id,
+                snapshot_name=snapshot_name,
                 cli_runner=self._run,
             )
             return Envelope("sync_photo_edit", True, result)
         except AdapterError as e:
             return failure("sync_photo_edit", e)
+
+    def _ipc_client(self, *, window_id: str | None = None) -> IpcTakeoverClient:
+        return IpcTakeoverClient(
+            ipc_dir=self.config.ipc_dir,
+            window_id=window_id,
+            timeout=self.config.timeout,
+        )
+
+    async def takeover_capabilities(self, *, window_id: str | None = None, include_local_spec: bool = False):
+        command = "takeover_capabilities"
+        if include_local_spec and not self.config.enable_takeover:
+            return Envelope(command, True, load_agent_spec_v25())
+        if not self.config.enable_takeover:
+            return failure(command, AdapterError("Takeover tools require --enable-takeover", "unsupported"))
+        try:
+            result = await self._ipc_client(window_id=window_id).call_async("capabilities")
+            return Envelope(command, True, result)
+        except IpcClientError as e:
+            return failure(command, e)
+        except AdapterError as e:
+            return failure(command, e)
+
+    async def takeover_get_state(self, *, window_id: str | None = None):
+        command = "takeover_get_state"
+        if not self.config.enable_takeover:
+            return failure(command, AdapterError("Takeover tools require --enable-takeover", "unsupported"))
+        try:
+            result = await self._ipc_client(window_id=window_id).call_async("get_state")
+            return Envelope(command, True, result)
+        except AdapterError as e:
+            return failure(command, e)
+
+    async def takeover_apply_edits(
+        self,
+        *,
+        window_id: str | None = None,
+        session_id: str | None = None,
+        target_photo_path: str | None = None,
+        mode: str = "diff",
+        units: str = "ui",
+        changes: dict,
+        mask_stack: list | None = None,
+        confirm_large_jump: bool = False,
+        provenance: dict | None = None,
+        undo_group_label: str | None = None,
+    ):
+        command = "takeover_apply_edits"
+        if not self.config.enable_takeover:
+            return failure(command, AdapterError("Takeover tools require --enable-takeover", "unsupported"))
+        try:
+            if target_photo_path is not None:
+                checked = self._read_path(target_photo_path, require_file=False)
+                target_photo_path = str(checked.canonical)
+            client = self._ipc_client(window_id=window_id)
+            result = await asyncio.to_thread(
+                client.apply_edits,
+                session_id=session_id,
+                target_photo_path=target_photo_path,
+                mode=mode,
+                units=units,
+                changes=changes,
+                mask_stack=mask_stack,
+                confirm_large_jump=confirm_large_jump,
+                provenance=provenance or {"source_kind": "agent_mcp", "source_note": ""},
+                undo_group_label=undo_group_label,
+            )
+            return Envelope(command, True, result)
+        except AdapterError as e:
+            return failure(command, e)
+
+    async def takeover_render_preview(
+        self,
+        *,
+        window_id: str | None = None,
+        target_photo_path: str | None = None,
+        max_edge_px: int | None = None,
+        format: str | None = None,
+        adjustments_override: dict | None = None,
+    ):
+        command = "takeover_render_preview"
+        if not self.config.enable_takeover:
+            return failure(command, AdapterError("Takeover tools require --enable-takeover", "unsupported"))
+        try:
+            if target_photo_path is not None:
+                checked = self._read_path(target_photo_path, require_file=False)
+                target_photo_path = str(checked.canonical)
+            client = self._ipc_client(window_id=window_id)
+            result = await asyncio.to_thread(
+                client.render_preview,
+                target_photo_path=target_photo_path,
+                max_edge_px=max_edge_px,
+                format=format,
+                adjustments_override=adjustments_override,
+            )
+            return Envelope(command, True, result)
+        except AdapterError as e:
+            return failure(command, e)
+
+    async def takeover_get_scopes(
+        self,
+        *,
+        window_id: str | None = None,
+        target_photo_path: str | None = None,
+        roi_normalized: dict | None = None,
+        include_histogram: bool = True,
+        include_skin_anchor: bool = True,
+    ):
+        command = "takeover_get_scopes"
+        if not self.config.enable_takeover:
+            return failure(command, AdapterError("Takeover tools require --enable-takeover", "unsupported"))
+        try:
+            if target_photo_path is not None:
+                checked = self._read_path(target_photo_path, require_file=False)
+                target_photo_path = str(checked.canonical)
+            client = self._ipc_client(window_id=window_id)
+            result = await asyncio.to_thread(
+                client.get_scopes,
+                target_photo_path=target_photo_path,
+                roi_normalized=roi_normalized,
+                include_histogram=include_histogram,
+                include_skin_anchor=include_skin_anchor,
+            )
+            return Envelope(command, True, result)
+        except AdapterError as e:
+            return failure(command, e)
+
+    async def takeover_release(self, *, window_id: str | None = None, session_id: str | None = None):
+        command = "takeover_release"
+        if not self.config.enable_takeover:
+            return failure(command, AdapterError("Takeover tools require --enable-takeover", "unsupported"))
+        try:
+            client = self._ipc_client(window_id=window_id)
+            result = await asyncio.to_thread(client.release, session_id=session_id)
+            return Envelope(command, True, result)
+        except AdapterError as e:
+            return failure(command, e)
+
+    async def takeover_stop(self, *, window_id: str | None = None, session_id: str | None = None):
+        command = "takeover_stop"
+        if not self.config.enable_takeover:
+            return failure(command, AdapterError("Takeover tools require --enable-takeover", "unsupported"))
+        try:
+            client = self._ipc_client(window_id=window_id)
+            result = await asyncio.to_thread(client.stop, session_id=session_id)
+            return Envelope(command, True, result)
+        except AdapterError as e:
+            return failure(command, e)
+
+    async def darkroom_assist(
+        self,
+        *,
+        intent: str,
+        session_id: str = "darkroom-assist-1",
+        window_id: str | None = None,
+        provider: str = "local_vlm",
+        endpoint: str = "http://127.0.0.1:11434/v1/chat/completions",
+        model: str = "qwen2.5-vl:7b",
+        api_key: str | None = None,
+        offline_only: bool = True,
+        upload_consent_granted: bool = False,
+        region_anchors: list | None = None,
+        confirm_large_jump: bool = False,
+    ):
+        command = "darkroom_assist"
+        if not self.config.enable_takeover:
+            return failure(command, AdapterError("Darkroom assist requires --enable-takeover", "unsupported"))
+        from .darkroom_agent import DarkroomAgentOrchestrator, HttpVlmClient, VlmProviderConfig, redact_secrets
+
+        secrets = (api_key,) if api_key else ()
+        try:
+            vlm_cfg = VlmProviderConfig(
+                provider=provider,
+                endpoint=endpoint,
+                model=model,
+                api_key=api_key,
+                offline_only=offline_only,
+                upload_consent_granted=upload_consent_granted,
+                timeout_s=self.config.timeout,
+            )
+            vlm_client = HttpVlmClient(vlm_cfg)
+            ipc_backend = self._ipc_client(window_id=window_id)
+            orch = DarkroomAgentOrchestrator(
+                vlm_client=vlm_client,
+                backend=ipc_backend,
+                secrets_to_redact=secrets,
+            )
+            res = await orch.run_async(
+                intent=intent,
+                session_id=session_id,
+                region_anchors=region_anchors,
+                confirm_large_jump=confirm_large_jump,
+            )
+            if not res.ok:
+                return failure(command, AdapterError(res.error_message or "Darkroom assist failed", res.error_code or "processing_error"))
+            return Envelope(command, True, res.as_dict())
+        except AdapterError as e:
+            return failure(command, AdapterError(redact_secrets(str(e), secrets), e.code, e.status))
 
     async def list_edit_snapshots(self, *, photo_key, rendition="", platform=None):
         if not self.config.enable_gui_sync:

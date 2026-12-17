@@ -18,7 +18,7 @@ extension EditorView {
                 .accessibilityValue(showFiles ? L10n.text("已展开") : L10n.text("已收起"))
                 .accessibilityIdentifier("workspace.library.toggle").disabled(workspaceLayout.mode == .preview)
             Button(action: model.openPanel) { Image(systemName: "folder") }
-                .help(L10n.text("打开照片")).accessibilityLabel(L10n.text("打开照片")).disabled(model.exporting)
+                .help(L10n.text("打开照片")).accessibilityLabel(L10n.text("打开照片")).disabled(model.exporting || model.isAgentTakeoverLocked)
         }
         ToolbarItem(placement: .principal) {
             HStack(spacing: 2) {
@@ -29,17 +29,18 @@ extension EditorView {
         ToolbarItemGroup {
             Menu {
                 Button(L10n.text("复制调整…")) { model.requestAdjustmentSheet(.copy) }
-                    .disabled(model.file == nil || model.missingFilm || model.missingMasterRecipe)
-                Button(L10n.text("粘贴调整…")) { model.requestAdjustmentSheet(.paste) }.disabled(model.adjustmentClipboard == nil)
+                    .disabled(model.file == nil || model.missingFilm || model.missingMasterRecipe || model.isAgentTakeoverLocked)
+                Button(L10n.text("粘贴调整…")) { model.requestAdjustmentSheet(.paste) }.disabled(model.adjustmentClipboard == nil || model.isAgentTakeoverLocked)
                 Divider()
                 Button(L10n.text("导入调整参数 JSON…")) { model.importAdjustmentTransferPanel() }
-                    .disabled(!model.canImportAdjustmentTransfer)
+                    .disabled(!model.canImportAdjustmentTransfer || model.isAgentTakeoverLocked)
                 Button(L10n.text("导出调整参数 JSON…")) { model.exportAdjustmentTransferPanel() }
                     .disabled(!model.canExportAdjustmentTransfer || model.missingFilm || model.missingMasterRecipe)
                 Divider()
                 Button(L10n.text("撤销"), action: model.undoAdjustment).disabled(!model.canUndoAdjustment)
                 Button(L10n.text("重做"), action: model.redoAdjustment).disabled(!model.canRedoAdjustment)
                 Button(L10n.text("本次会话历史…")) { model.requestAdjustmentSheet(.history) }
+                    .disabled(model.isAgentTakeoverLocked)
                 Divider()
                 Button(L10n.text("直方图")) { openHistogram() }
                     .disabled(model.result == nil || !showsPhotoWorkspace)
@@ -47,6 +48,7 @@ extension EditorView {
                     .disabled(model.result == nil || model.geometryDraft != nil || !showsPhotoWorkspace)
                 Button(L10n.text(model.batchSelection.current == nil ? "批量编辑…" : "返回选片集合"), action: openCollection)
                     .accessibilityIdentifier("collection.open")
+                    .disabled(model.isAgentTakeoverLocked)
             } label: { Image(systemName: "ellipsis.circle") }
                 .help(L10n.text("更多编辑操作")).accessibilityLabel(L10n.text("更多编辑操作"))
                 .accessibilityIdentifier("adjustment.more").disabled(model.exporting)
@@ -108,6 +110,11 @@ extension EditorView {
                     .disabled(!model.inspection.canPinMore)
                 Button(L10n.text("清除锚点")) { model.inspection.clearAnchors() }
                     .disabled(model.inspection.anchors.isEmpty)
+                Toggle(L10n.text("专业示波器"), isOn: Binding(
+                    get: { model.scopesPanelExpanded },
+                    set: { model.setScopesPanelExpanded($0) }
+                ))
+                    .accessibilityIdentifier("scopes.menuToggle")
                 Divider()
                 Toggle(L10n.text("显示对焦点"), isOn: Binding(
                     get: { model.inspection.focusPointOverlayEnabled },
@@ -130,7 +137,7 @@ extension EditorView {
                 }
             } label: {
                 Image(systemName: "scope")
-                    .activeTint(model.inspection.overlay != .none || model.inspection.monitorEnabled || model.inspection.pinModeEnabled || model.inspection.focusPointOverlayEnabled)
+                    .activeTint(model.inspection.overlay != .none || model.inspection.monitorEnabled || model.inspection.pinModeEnabled || model.inspection.focusPointOverlayEnabled || model.scopesPanelExpanded)
             }
                 .help(L10n.text("观察层"))
                 .accessibilityLabel(L10n.text("观察层"))
@@ -224,6 +231,14 @@ extension EditorView {
                 .accessibilityLabel(L10n.text("调整栏")).accessibilityValue(showInspector ? L10n.text("已展开") : L10n.text("已收起"))
                 .accessibilityIdentifier("workspace.inspector.toggle")
                 .disabled(model.file == nil || workspaceLayout.mode != .editing)
+            Button {
+                model.agentController.assistantSidebarOpen.toggle()
+            } label: {
+                Image(systemName: "sparkles").activeTint(model.agentController.assistantSidebarOpen)
+            }
+                .help(L10n.text("暗房助手")).accessibilityLabel(L10n.text("暗房助手"))
+                .accessibilityIdentifier("toolbar.agent.assistant")
+                .disabled(model.file == nil || model.geometryDraft != nil || !showsPhotoWorkspace || model.isExternalTakeoverActive)
             Menu {
                 // 与批量导出的格式选择同名：JPEG、16 位 PNG、DNG · 渲染型
                 ForEach(ExportFormat.available(isHDR:model.settings.isHDREditing)) { format in
@@ -238,7 +253,7 @@ extension EditorView {
                     Button(L10n.text("查看批量任务…")) { openWindow(id: "batch-export") }
                 }
             } label: { Label(L10n.text("导出"), systemImage: "square.and.arrow.up") }
-            .disabled((model.file == nil && model.batch == nil) || !showsPhotoWorkspace)
+            .disabled((model.file == nil && model.batch == nil) || !showsPhotoWorkspace || model.isAgentTakeoverLocked)
             .help(model.geometryDraft != nil ? L10n.text("草稿未应用，无法导出或复制设置。") : L10n.text("导出"))
         }
     }
@@ -286,6 +301,7 @@ extension EditorView {
     }
 
     func openWorkspacePhoto(_ url: URL) {
+        guard !model.isAgentTakeoverLocked else { return }
         model.open(url)
         if model.file?.standardizedFileURL == url.standardizedFileURL, !model.geometryDraftDeparturePending {
             workspaceLayout.photoOpened()

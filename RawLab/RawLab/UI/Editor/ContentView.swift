@@ -600,15 +600,22 @@ struct ContentView: View {
                             outputSharpening: $coordinator.exportOutputSharpening,
                             tiffCompression: $coordinator.exportTiffCompression,
                             exportColorSpace: $coordinator.exportColorSpace,
+                            jpegQuality: $coordinator.exportJpegQuality,
+                            includeLocation: $coordinator.exportIncludeLocation,
+                            includeSerialNumbers: $coordinator.exportIncludeSerialNumbers,
+                            format: format,
+                            estimateState: format.supportsJpegSizeEstimation ? coordinator.exportSizeEstimateState : nil,
                             showOutputSharpening: format != .renderedDNG,
                             showTiffCompression: format == .tiff,
                             showColorSpace: showColorSpace,
+                            showPrivacyOptions: format != .renderedDNG,
                             availableColorSpaces: ExportColorSpace.available(isHDR: settings.isHDREditing, format: format),
                             title: format == .renderedDNG ? "导出渲染型 DNG" :
                                 format == .hdrHEIF ? format.title :
                                 format == .tiff ? "16-bit TIFF" :
                                 format == .png ? BatchOutputFormat.png.title : "保存当前照片") {
                 coordinator.showingExportSize = false
+                coordinator.clearExportSizeEstimate()
                 if format == .renderedDNG {
                     exportDNG(longEdge: coordinator.exportLongEdge)
                 } else {
@@ -616,9 +623,17 @@ struct ContentView: View {
                                 format: format,
                                 outputSharpening: coordinator.exportOutputSharpening,
                                 tiffCompression: format == .tiff ? coordinator.exportTiffCompression : .deflate,
-                                exportColorSpace: showColorSpace ? coordinator.exportColorSpace : .sRGB)
+                                exportColorSpace: showColorSpace ? coordinator.exportColorSpace : .sRGB,
+                                jpegQuality: coordinator.exportJpegQuality,
+                                includeLocation: coordinator.exportIncludeLocation,
+                                includeSerialNumbers: coordinator.exportIncludeSerialNumbers)
                 }
             }
+            .onAppear { scheduleExportSizeEstimate() }
+            .onDisappear { coordinator.clearExportSizeEstimate() }
+            .onChange(of: coordinator.exportLongEdge) { _, _ in scheduleExportSizeEstimate() }
+            .onChange(of: coordinator.exportJpegQuality) { _, _ in scheduleExportSizeEstimate() }
+            .onChange(of: coordinator.exportColorSpace) { _, _ in scheduleExportSizeEstimate() }
         }
         .sheet(item: $coordinator.fileExportRequest) { request in
             FileExportPicker(urls: request.urls) { exported in

@@ -44,6 +44,8 @@ public enum ExportFormat: String, CaseIterable, Codable, Identifiable, Equatable
     public var requiresHDR: Bool { self == .hdrJPEG || self == .hdrHEIF }
     public var supportsTIFFCompression: Bool { self == .tiff }
     public var supportsExportColorSpace: Bool { !requiresHDR && self != .renderedDNG }
+    public var supportsJpegQuality: Bool { self == .jpeg || self == .hdrJPEG || self == .hdrHEIF }
+    public var supportsJpegSizeEstimation: Bool { self == .jpeg || self == .hdrJPEG }
     public var hdrRequiredMessage: String {
         self == .hdrHEIF ? L10n.text("HDR HEIF 需要启用 HDR 编辑。") : L10n.text("HDR JPEG 需要启用 HDR 编辑。")
     }
@@ -163,3 +165,77 @@ public enum ExportColorSpace: String, CaseIterable, Codable, Identifiable, Equat
 }
 
 public typealias BatchOutputFormat = ExportFormat
+
+public enum ExportJPEGQuality {
+    public static let defaultQuality = 95
+    public static let range = 1...100
+    public static let presets = [80, 90, 95, 100]
+
+    public static func clamped(_ value: Int) -> Int {
+        min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    public static func isValid(_ value: Int?) -> Bool {
+        value.map { range.contains($0) } ?? true
+    }
+
+    public static func normalized(_ value: Int?) -> Int {
+        clamped(value ?? defaultQuality)
+    }
+}
+
+public struct JpegSizeEstimate: Equatable, Sendable {
+    public let outputWidth: Int
+    public let outputHeight: Int
+    public let estimatedBytes: UInt64
+    public let minBytes: UInt64
+    public let maxBytes: UInt64
+    public let usedImageSample: Bool
+
+    public init(
+        outputWidth: Int,
+        outputHeight: Int,
+        estimatedBytes: UInt64,
+        minBytes: UInt64,
+        maxBytes: UInt64,
+        usedImageSample: Bool
+    ) {
+        self.outputWidth = outputWidth
+        self.outputHeight = outputHeight
+        self.estimatedBytes = estimatedBytes
+        self.minBytes = minBytes
+        self.maxBytes = maxBytes
+        self.usedImageSample = usedImageSample
+    }
+}
+
+public enum JpegSizeEstimateState: Equatable, Sendable {
+    case idle
+    case estimating
+    case ready(JpegSizeEstimate)
+    case unavailable
+
+    public static func formatByteCount(_ bytes: UInt64) -> String {
+        if bytes >= 1024 * 1024 {
+            return String(format: "%.1f MB", Double(bytes) / (1024.0 * 1024.0))
+        }
+        return "\(max(1, Int((Double(bytes) / 1024.0).rounded()))) KB"
+    }
+
+    public static func formatApproximateBytes(_ bytes: UInt64) -> String {
+        L10n.format("约 ~%@", formatByteCount(bytes))
+    }
+
+    public static func formatApproximateBatchBytes(_ bytes: UInt64) -> String {
+        L10n.format("预估总计 ~%@", formatByteCount(bytes))
+    }
+
+    public var displayText: String? {
+        switch self {
+        case .idle: return nil
+        case .estimating: return L10n.text("估算中…")
+        case .ready(let estimate): return Self.formatApproximateBytes(estimate.estimatedBytes)
+        case .unavailable: return "—"
+        }
+    }
+}

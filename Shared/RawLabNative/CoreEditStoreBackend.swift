@@ -70,6 +70,9 @@ private final class NativeEditStoreInstance: CoreEditStoreInstance {
         let identityData = try JSONSerialization.data(withJSONObject: identityObj, options: [.sortedKeys])
         let stateData = try JSONSerialization.data(withJSONObject: stateObj, options: [.sortedKeys])
         let unknownData = try JSONSerialization.data(withJSONObject: unknownObj, options: [.sortedKeys])
+        let sourceKind = (obj["source_kind"] as? String).flatMap(EditSourceKind.init(rawValue:)) ?? .user
+        let sourceNote = obj["source_note"] as? String ?? ""
+        let sourceTimestampMs = (obj["source_timestamp_ms"] as? NSNumber)?.int64Value ?? 0
         return CoreEditStoreEntry(
             photoKey: obj["photo_key"] as? String ?? photoKey,
             platformKind: obj["platform_kind"] as? String ?? "",
@@ -79,7 +82,12 @@ private final class NativeEditStoreInstance: CoreEditStoreInstance {
             rawUnusableBlob: obj["raw_unusable_blob"] as? String ?? "",
             isUnusable: obj["is_unusable"] as? Bool ?? false,
             deletedTombstone: obj["deleted_tombstone"] as? Bool ?? false,
-            updatedAtMs: (obj["updated_at_ms"] as? NSNumber)?.int64Value ?? 0
+            updatedAtMs: (obj["updated_at_ms"] as? NSNumber)?.int64Value ?? 0,
+            provenance: EditProvenance(
+                sourceKind: sourceKind,
+                sourceNote: sourceNote,
+                sourceTimestampMs: sourceTimestampMs
+            )
         )
     }
 

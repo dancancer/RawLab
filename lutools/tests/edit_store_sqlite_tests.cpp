@@ -2907,6 +2907,208 @@ void testWp4InputProfilePersistenceAndUnknownSlices() {
     }
 }
 
+void testProvenanceAdditiveMigrationValidationAndCApiRoundTrip() {
+    TempDirGuard guard("rawlab-sqlite-provenance-mig");
+    const auto dataDir = guard.dir / "data";
+    const auto dbPath = dataDir / "Edits" / "edits.db";
+    std::filesystem::create_directories(dbPath.parent_path());
+
+    // 1. Pre-provenance schema_version='2' DB (has edit_snapshots, lacks provenance columns)
+    {
+        sqlite3* db = nullptr;
+        assert(sqlite3_open_v2(pathToUtf8(dbPath).c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) == SQLITE_OK);
+        const char* preProvDdl =
+            "CREATE TABLE store_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+            "CREATE TABLE edit_records("
+            "  photo_key TEXT PRIMARY KEY, lookup_key TEXT NOT NULL, platform_kind TEXT NOT NULL,"
+            "  identity_json TEXT NOT NULL DEFAULT '{}', canonical_state_json TEXT NOT NULL DEFAULT '{}',"
+            "  unknown_slices_json TEXT NOT NULL DEFAULT '{}', raw_unusable_blob TEXT,"
+            "  is_unusable INTEGER NOT NULL DEFAULT 0, deleted_tombstone INTEGER NOT NULL DEFAULT 0,"
+            "  updated_at_ms INTEGER NOT NULL DEFAULT 0);"
+            "CREATE INDEX idx_edit_records_lookup ON edit_records(lookup_key);"
+            "CREATE TABLE processing_migrations(photo_key TEXT PRIMARY KEY, lookup_key TEXT NOT NULL, migration_json TEXT NOT NULL);"
+            "CREATE INDEX idx_processing_migrations_lookup ON processing_migrations(lookup_key);"
+            "CREATE TABLE edit_snapshots("
+            "  snapshot_id TEXT PRIMARY KEY, photo_key TEXT NOT NULL, lookup_key TEXT NOT NULL,"
+            "  rendition TEXT NOT NULL, name TEXT NOT NULL, schema_version INTEGER NOT NULL,"
+            "  payload_json TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,"
+            "  is_unusable INTEGER NOT NULL DEFAULT 0, raw_unusable_blob TEXT);"
+            "INSERT INTO store_meta(key, value) VALUES('schema_version', '2');"
+            "INSERT INTO store_meta(key, value) VALUES('notify_seq', '7');"
+            "INSERT INTO store_meta(key, value) VALUES('legacy_migrated', '1');"
+            "INSERT INTO edit_records(photo_key, lookup_key, platform_kind, identity_json, canonical_state_json, unknown_slices_json, is_unusable, deleted_tombstone, updated_at_ms)"
+            "  VALUES('/Prov/Keep.ARW', '/Prov/Keep.ARW', 'macos', '{\"path\":\"/Prov/Keep.ARW\"}',"
+            "  '{\"filmID\":\"builtin:provia\",\"settings\":{\"settingsVersion\":2,\"exposure\":0.35}}',"
+            "  '{\"futureField\":42}', 0, 0, 1700000001000);";
+        char* err = nullptr;
+        assert(sqlite3_exec(db, preProvDdl, nullptr, nullptr, &err) == SQLITE_OK);
+        sqlite3_close(db);
+    }
+
+    {
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        assert(store->notifySequence(StoreDomain::Edits) == 8);
+        EditRecordEntry kept;
+        assert(store->getEdit("/Prov/Keep.ARW", false, kept));
+        assert(kept.sourceKind == "user");
+        assert(kept.sourceNote.empty());
+        assert(kept.sourceTimestampMs == 0);
+        assert(Json::parse(kept.unknownSlicesJson).at("futureField") == 42);
+    }
+    // Second open must be idempotent no-op
+    {
+        auto store2 = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        assert(store2->notifySequence(StoreDomain::Edits) == 8);
+    }
+
+    // 2. Validation + provenance + unknown-field preservation + C ABI export round-trip
+    sony2fuji_store* cStore = nullptr;
+    assert(sony2fuji_store_open(pathToUtf8(dataDir).c_str(), SONY2FUJI_STORE_PLATFORM_MACOS, &cStore) == SONY2FUJI_STATUS_OK);
+
+    // Build exact 512-codepoint UTF-8 string (multi-byte CJK + ASCII)
+    std::string note512;
+    for (int i = 0; i < 512; ++i) {
+        note512 += (i % 2 == 0) ? "\xE8\xB0\x83" : "a"; // 3-byte UTF-8 U+8C03 + ASCII
+    }
+    const Json validRec = {
+        {"identity", {{"path", "/Prov/Agent.ARW"}, {"size", 1234}}},
+        {"state", {{"filmID", "builtin:classic_chrome"}, {"settings", {{"settingsVersion", 2}, {"exposure", 0.65}}}}},
+        {"source_kind", "agent_mcp"},
+        {"source_note", note512},
+        {"source_timestamp_ms", 1734200001234LL},
+        {"future_record_key", "preserve_me"},
+    };
+    assert(sony2fuji_edits_upsert(cStore, "/Prov/Agent.ARW", validRec.dump().c_str()) == SONY2FUJI_STATUS_OK);
+
+    int32_t found = 0;
+    sony2fuji_blob blob{};
+    assert(sony2fuji_edits_get(cStore, "/Prov/Agent.ARW", 0, &found, &blob) == SONY2FUJI_STATUS_OK && found == 1);
+    const Json got = Json::parse(std::string(static_cast<const char*>(blob.data), blob.size_bytes));
+    sony2fuji_release_blob(&blob);
+    assert(got.at("source_kind") == "agent_mcp");
+    assert(got.at("source_note") == note512);
+    assert(got.at("source_timestamp_ms") == 1734200001234LL);
+    assert(got.at("unknown_slices").at("record_future_record_key") == "preserve_me");
+    assert(!got.at("unknown_slices").contains("record_source_kind"));
+    assert(!got.at("unknown_slices").contains("record_source_note"));
+    assert(!got.at("unknown_slices").contains("record_source_timestamp_ms"));
+
+    // Windows PascalCase Settings via C ABI must also extract provenance without leaking into unknown_slices
+    sony2fuji_store* winCStore = nullptr;
+    const auto winDataDir = guard.dir / "win-data";
+    assert(sony2fuji_store_open(pathToUtf8(winDataDir).c_str(), SONY2FUJI_STORE_PLATFORM_WINDOWS, &winCStore) == SONY2FUJI_STATUS_OK);
+    const Json winRecWithProv = {
+        {"Identity", {{"Path", "C:\\Photos\\WinProv.ARW"}, {"Length", 4096}}},
+        {"Look", "builtin:provia"},
+        {"Settings", {
+            {"SettingsVersion", 2},
+            {"Values", Json::array({1.0, 0.25, 6500.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0})},
+            {"ExposureMode", 1},
+            {"CameraWhiteBalance", true},
+        }},
+        {"source_kind", "agent_cli"},
+        {"source_note", "Windows direct C ABI upsert"},
+        {"source_timestamp_ms", 1734200009999LL},
+        {"FutureWinRecordField", "keep_win"},
+    };
+    assert(sony2fuji_edits_upsert(winCStore, "C:\\Photos\\WinProv.ARW", winRecWithProv.dump().c_str()) == SONY2FUJI_STATUS_OK);
+    int32_t winFound = 0;
+    sony2fuji_blob winBlob{};
+    assert(sony2fuji_edits_get(winCStore, "c:\\photos\\winprov.arw", 0, &winFound, &winBlob) == SONY2FUJI_STATUS_OK && winFound == 1);
+    const Json winGot = Json::parse(std::string(static_cast<const char*>(winBlob.data), winBlob.size_bytes));
+    sony2fuji_release_blob(&winBlob);
+    assert(winGot.at("source_kind") == "agent_cli");
+    assert(winGot.at("source_note") == "Windows direct C ABI upsert");
+    assert(winGot.at("source_timestamp_ms") == 1734200009999LL);
+    assert(winGot.at("unknown_slices").at("record").at("FutureWinRecordField") == "keep_win");
+    assert(!winGot.at("unknown_slices").at("record").contains("source_kind"));
+    assert(!winGot.at("unknown_slices").at("record").contains("source_note"));
+    assert(!winGot.at("unknown_slices").at("record").contains("source_timestamp_ms"));
+    sony2fuji_store_close(winCStore);
+
+    // Invalid source_kind, >512 codepoint note, and negative timestamp must fail cleanly
+    Json badKind = validRec;
+    badKind["source_kind"] = "unknown_actor";
+    assert(sony2fuji_edits_upsert(cStore, "/Prov/Agent.ARW", badKind.dump().c_str()) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+
+    Json badLen = validRec;
+    badLen["source_note"] = note512 + "x";
+    assert(sony2fuji_edits_upsert(cStore, "/Prov/Agent.ARW", badLen.dump().c_str()) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+
+    Json badTs = validRec;
+    badTs["source_timestamp_ms"] = -5;
+    assert(sony2fuji_edits_upsert(cStore, "/Prov/Agent.ARW", badTs.dump().c_str()) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+
+    sony2fuji_store_close(cStore);
+}
+
+void testPreAgentAutoSnapshotSessionAndStandalone() {
+    TempDirGuard guard("rawlab-sqlite-auto-snap");
+    const auto dataDir = guard.dir / "data";
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+
+    const std::string existingPhoto = "/Auto/Existing.ARW";
+    store->upsertEdit(existingPhoto, R"({
+        "identity":{"path":"/Auto/Existing.ARW"},
+        "state":{"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.45}},
+        "source_kind":"user",
+        "source_timestamp_ms":1000
+    })");
+
+    // 1. window_takeover session: 3 writes reuse the single pre-session baseline snapshot
+    for (int step = 1; step <= 3; ++step) {
+        std::string sid;
+        AutoSnapshotOptions snapOpts;
+        snapOpts.enabled = true;
+        snapOpts.sessionId = "takeover-win-1";
+        snapOpts.createdAtMs = 2000 + step;
+        snapOpts.outSnapshotId = &sid;
+
+        store->syncEditWithJsonBridge(false, existingPhoto, [&](const EditStoreSqlite::EditSyncBridgeContext& ctx) {
+            assert(!ctx.existingSourceKind.empty());
+            EditStoreSqlite::EditSyncBridgeUpdate upd;
+            upd.identityJson = R"({"path":"/Auto/Existing.ARW"})";
+            upd.canonicalStateJson = Json{{"filmID", "builtin:provia"}, {"settings", {{"settingsVersion", 2}, {"exposure", 0.45 + 0.1 * step}}}}.dump();
+            upd.unknownSlicesJson = "{}";
+            upd.rawRecordSlice = Json{{"identity", {{"path", existingPhoto}}}, {"state", Json::parse(upd.canonicalStateJson)}}.dump();
+            upd.updatedAtMs = 2000 + step;
+            upd.provenance = EditProvenance{"agent_assistant", "step " + std::to_string(step), 2000 + step};
+            return upd;
+        }, snapOpts);
+        assert(!sid.empty());
+    }
+
+    Json snaps1 = Json::parse(store->listEditSnapshotsJson(existingPhoto, "sdr"));
+    assert(snaps1.at("snapshots").size() == 1);
+    assert(snaps1.at("snapshots").at(0).at("name") == "Before agent edit");
+    assert(snaps1.at("snapshots").at(0).at("payload").at("settings").at("exposure") == 0.45);
+
+    EditRecordEntry afterSess;
+    assert(store->getEdit(existingPhoto, false, afterSess));
+    assert(afterSess.sourceKind == "agent_assistant");
+    assert(afterSess.sourceNote == "step 3");
+
+    // 2. Standalone apply (empty sessionId): creates a second pre-apply snapshot capturing post-session exposure=0.75
+    AutoSnapshotOptions standaloneOpts;
+    standaloneOpts.enabled = true;
+    const std::string standSid = store->ensurePreAgentAutoSnapshot(existingPhoto, standaloneOpts);
+    assert(!standSid.empty());
+    Json snaps2 = Json::parse(store->listEditSnapshotsJson(existingPhoto, "sdr"));
+    assert(snaps2.at("snapshots").size() == 2);
+    assert(snaps2.at("snapshots").at(1).at("name") == "Before agent edit (2)");
+    assert(std::abs(snaps2.at("snapshots").at(1).at("payload").at("settings").at("exposure").get<double>() - 0.75) < 1e-6);
+
+    // 3. Neutral untouched photo baseline snapshot succeeds
+    const std::string untouched = "/Auto/Untouched.ARW";
+    AutoSnapshotOptions neutralOpts;
+    neutralOpts.enabled = true;
+    neutralOpts.sessionId = "takeover-neutral";
+    const std::string neutralSid = store->ensurePreAgentAutoSnapshot(untouched, neutralOpts);
+    assert(!neutralSid.empty());
+    const Json neutralSnaps = Json::parse(store->listEditSnapshotsJson(untouched, "sdr"));
+    assert(neutralSnaps.at("snapshots").size() == 1);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2944,6 +3146,8 @@ int main(int argc, char** argv) {
     testCorruptSnapshotIsolationAndRecovery();
     testSnapshotConcurrencyNotifyAndCApi();
     testWp4InputProfilePersistenceAndUnknownSlices();
+    testProvenanceAdditiveMigrationValidationAndCApiRoundTrip();
+    testPreAgentAutoSnapshotSessionAndStandalone();
     std::cout << "edit_store_sqlite_tests passed\n";
     return 0;
 }

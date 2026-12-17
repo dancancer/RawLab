@@ -115,12 +115,13 @@ extension EditorModel {
 
     func renderWork(file: URL, preview: Adjustments, edge: Int?, pass: RenderPass,
                     verifiedSource: MacReferenceSource? = nil) -> RenderWork {
-        let degradedLook = missingFilm || missingMasterRecipe
-        let effectiveLUT: URL? = degradedLook ? nil : (settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url)
+        let degradedLook = activeAgentPreviewSettings == nil && (missingFilm || missingMasterRecipe)
+        let activeFilm = activeAgentPreviewFilmID.flatMap { resolvedAgentFilm(for: $0) } ?? selectedFilm
+        let effectiveLUT: URL? = degradedLook ? nil : (preview.masterRecipe?.lutURL(forSettingsVersion: preview.recipeSettingsVersion) ?? activeFilm?.url)
         let source = verifiedSource ?? referenceSource(file)
         let lookIdentity = effectiveLUT.flatMap { try? OriginalFileIdentity($0) }
-        // AI 降噪仍需由原生层校验模型和磁盘缓存；外观缺失降级预览不写入精确帧缓存。
-        let scope: MacExactPreviewCache.Scope? = !degradedLook && geometryDraft == nil && !scheduler.interacting && !preview.activeAIDenoise &&
+        // AI 降噪仍需由原生层校验模型和磁盘缓存；外观缺失降级预览与助手零写入预览不写入精确帧缓存。
+        let scope: MacExactPreviewCache.Scope? = activeAgentPreviewSettings == nil && !degradedLook && geometryDraft == nil && !scheduler.interacting && !preview.activeAIDenoise &&
             (!preview.isHDREditing || preview.hdr?.missingResourceMessage == nil) &&
             source.modified != nil && source.size != nil && (effectiveLUT == nil || lookIdentity != nil)
             ? .init(source: source, editRevision: editRevision, look: lookIdentity) : nil
@@ -452,6 +453,7 @@ extension EditorModel {
                 }
                 hslAcceptedRequest = request
                 hslAcceptedSettings = settings
+                refreshScopesIfNeeded()
                 if completion == .publishInteractive {
                     statusState = .interactive(result.pixelWidth, result.pixelHeight)
                 } else {

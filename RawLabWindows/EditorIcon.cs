@@ -11,6 +11,7 @@ public sealed class EditorIcon : FrameworkElement
     private static readonly Dictionary<string,Geometry> Shapes=new()
     {
         ["Pencil"]=Geometry.Parse("M4,16 L16,4 L20,8 L8,20 L3,21 Z M14,6 L18,10 M4,16 L8,20"),
+        ["Assistant"]=Geometry.Parse("M12,2 L14.4,8.6 L21,11 L14.4,13.4 L12,20 L9.6,13.4 L3,11 L9.6,8.6 Z M19,3 L19.8,5.2 L22,6 L19.8,6.8 L19,9 L18.2,6.8 L16,6 L18.2,5.2 Z"),
         ["Info"]=Geometry.Parse("M12,2 A10,10 0 1 1 11.99,2 M12,11 V17 M12,7 V7.1"),
         ["Lens"]=Geometry.Parse("M9,3 H5 A2,2 0 0 0 3,5 V9 M15,3 H19 A2,2 0 0 1 21,5 V9 M21,15 V19 A2,2 0 0 1 19,21 H15 M9,21 H5 A2,2 0 0 1 3,19 V15 M12,8 A4,4 0 1 1 11.99,8"),
         ["Geometry"]=Geometry.Parse("M6,2 V18 H22 M2,6 H18 V22 M10,10 H14 V14 H10 Z"),
@@ -87,6 +88,10 @@ public sealed class EditorIcon : FrameworkElement
         ,["Halation"]=Geometry.Parse("M12,5 A7,7 0 1 1 11.99,5 M12,9.5 A2.5,2.5 0 1 1 11.99,9.5 M12,1.5 V3.5 M12,20.5 V22.5 M1.5,12 H3.5 M20.5,12 H22.5")
         ,["Bloom"]=Geometry.Parse("M10.5,3 L12.5,8.2 L17.7,10.2 L12.5,12.2 L10.5,17.4 L8.5,12.2 L3.3,10.2 L8.5,8.2 Z M18.5,14.5 L19.4,16.9 L21.8,17.8 L19.4,18.7 L18.5,21.1 L17.6,18.7 L15.2,17.8 L17.6,16.9 Z")
         ,["Snapshots"]=Geometry.Parse("M6,4 H18 A2,2 0 0 1 20,6 V21 L12,16.5 L4,21 V6 A2,2 0 0 1 6,4 Z")
+        ,["Scopes"]=Geometry.Parse("M3,5 H21 V19 H3 Z M6,15 C8,10 10,16 12,11 C14,6 16,14 18,9")
+        ,["ArrowUp"]=Geometry.Parse("M12,19 V5 M6,11 L12,5 18,11")
+        ,["ArrowDown"]=Geometry.Parse("M12,5 V19 M6,13 L12,19 18,13")
+        ,["Dismiss"]=Geometry.Parse("M6,6 L18,18 M18,6 L6,18")
     };
     protected override void OnRender(DrawingContext dc)
     {

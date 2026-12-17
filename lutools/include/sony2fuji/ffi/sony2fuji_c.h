@@ -1309,6 +1309,12 @@ sony2fuji_status sony2fuji_session_migrate_processing(
 );
 
 #define SONY2FUJI_RENDER_OPTIONS_V1_VERSION 1u
+typedef enum sony2fuji_metadata_privacy_flags {
+    SONY2FUJI_METADATA_PRIVACY_NONE = 0,
+    SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION = 1u << 0,
+    SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS = 1u << 1
+} sony2fuji_metadata_privacy_flags;
+
 typedef struct sony2fuji_render_options_v1 {
     uint32_t version;
     uint32_t struct_size;
@@ -1335,7 +1341,7 @@ typedef struct sony2fuji_render_options_v1 {
     sony2fuji_output_format output_format;
     const char* output_path;
     uint32_t jpeg_quality;
-    uint32_t reserved2;
+    uint32_t metadata_privacy_flags;
 } sony2fuji_render_options_v1;
 
 // Stateless SDR execution entries with optional atomic CanonicalEditState JSON.
@@ -3067,6 +3073,180 @@ sony2fuji_status sony2fuji_probe_camera_input_profile(
 sony2fuji_status sony2fuji_list_dng_embedded_profiles(
     const char* dng_path,
     sony2fuji_blob* out_json_blob
+);
+
+/* ── Scopes Engine (Luma Waveform, RGB Parade, Vectorscope, Probe Locus) ── */
+
+#define SONY2FUJI_SCOPES_CONFIG_VERSION 1u
+#define SONY2FUJI_SCOPES_RESULT_VERSION 1u
+#define SONY2FUJI_SCOPES_MAX_PINNED_ANCHORS 4u
+
+typedef enum sony2fuji_scopes_flag {
+    SONY2FUJI_SCOPES_LUMA_WAVEFORM  = 1u << 0,
+    SONY2FUJI_SCOPES_RGB_PARADE     = 1u << 1,
+    SONY2FUJI_SCOPES_VECTORSCOPE    = 1u << 2,
+    SONY2FUJI_SCOPES_WAVEFORM_STATS = 1u << 3
+} sony2fuji_scopes_flag;
+
+typedef enum sony2fuji_scope_tone_curve_sample_mode {
+    SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_IS_OUTPUT = 0,
+    SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_IS_INPUT  = 1
+} sony2fuji_scope_tone_curve_sample_mode;
+
+typedef struct sony2fuji_scope_probe_query_v1 {
+    float norm_x;       /* [0, 1] left to right */
+    float norm_y;       /* [0, 1] top to bottom */
+    uint32_t radius_px; /* 0 = exact 1x1 pixel; >0 = box half-extent */
+    uint32_t active;    /* 0 = inactive slot, 1 = sample and project */
+} sony2fuji_scope_probe_query_v1;
+
+typedef struct sony2fuji_scope_probe_result_v1 {
+    int32_t valid;          /* 1 if sampled successfully, 0 otherwise */
+    uint32_t sample_count;  /* number of pixels averaged */
+    float rgb[3];           /* sampled sRGB [0, 1] */
+    float luma;             /* Rec.709 Y' = 0.2126R + 0.7152G + 0.0722B in [0, 1] */
+    float cb;               /* Rec.709 Cb in [-0.5, 0.5] */
+    float cr;               /* Rec.709 Cr in [-0.5, 0.5] */
+    float waveform_x;       /* [0, 1] left-to-right column position */
+    float waveform_y;       /* [0, 1] luma level (0 = black, 1 = white) */
+    float parade_x;         /* [0, 1] left-to-right column position */
+    float parade_y[3];      /* [0, 1] R, G, B levels (0 = black, 1 = white) */
+    float vectorscope_x;    /* [0, 1] 0.5 + cb * 0.8 (-Cb left, +Cb right) */
+    float vectorscope_y;    /* [0, 1] 0.5 - cr * 0.8 (+Cr top, -Cr bottom) */
+    float tone_curve_x[4];  /* [Master/Luma, R, G, B] normalized input [0, 1] */
+    float tone_curve_y[4];  /* [Master/Luma, R, G, B] normalized output [0, 1] */
+} sony2fuji_scope_probe_result_v1;
+
+typedef struct sony2fuji_scope_waveform_col_stats_v1 {
+    float min_luma;
+    float p10_luma;
+    float p50_luma;
+    float p90_luma;
+    float max_luma;
+    float mean_luma;
+} sony2fuji_scope_waveform_col_stats_v1;
+
+typedef struct sony2fuji_scope_vectorscope_target_v1 {
+    float x_75;  /* [0, 1] 75% target vectorscope x */
+    float y_75;  /* [0, 1] 75% target vectorscope y */
+    float x_100; /* [0, 1] 100% target vectorscope x */
+    float y_100; /* [0, 1] 100% target vectorscope y */
+} sony2fuji_scope_vectorscope_target_v1;
+
+typedef struct sony2fuji_scopes_config_v1 {
+    uint32_t version;           /* SONY2FUJI_SCOPES_CONFIG_VERSION */
+    uint32_t struct_size;       /* sizeof(sony2fuji_scopes_config_v1) */
+    uint32_t flags;             /* bitmask of sony2fuji_scopes_flag */
+    uint32_t sample_stride;     /* 0 = auto (1 up to 2MP, else bounded stride); 1 = exact all-pixel */
+    uint32_t waveform_cols;     /* 1..512 when LUMA_WAVEFORM or WAVEFORM_STATS enabled */
+    uint32_t waveform_rows;     /* 1..512 when LUMA_WAVEFORM enabled */
+    uint32_t parade_cols;       /* 1..512 when RGB_PARADE enabled */
+    uint32_t parade_rows;       /* 1..512 when RGB_PARADE enabled */
+    uint32_t vectorscope_size;  /* 1..512 when VECTORSCOPE enabled */
+    sony2fuji_scope_tone_curve_sample_mode tone_curve_sample_mode;
+    const sony2fuji_tone_curve_set_v2_config* tone_curve; /* nullable; NULL = identity curve */
+    uint32_t anchor_count;      /* 0..SONY2FUJI_SCOPES_MAX_PINNED_ANCHORS */
+    uint32_t reserved0;         /* must be 0 */
+    sony2fuji_scope_probe_query_v1 anchors[SONY2FUJI_SCOPES_MAX_PINNED_ANCHORS];
+    sony2fuji_scope_probe_query_v1 live_probe;
+} sony2fuji_scopes_config_v1;
+
+typedef struct sony2fuji_scopes_result_v1 {
+    uint32_t version;           /* SONY2FUJI_SCOPES_RESULT_VERSION */
+    uint32_t struct_size;       /* sizeof(sony2fuji_scopes_result_v1) */
+    float* luma_waveform;       /* length >= waveform_cols * waveform_rows; [row * cols + col], row 0 = 0.0 */
+    uint32_t luma_waveform_capacity;
+    uint32_t reserved0;         /* must be 0 */
+    float* parade_r;            /* length >= parade_cols * parade_rows; [row * cols + col], row 0 = 0.0 */
+    float* parade_g;            /* length >= parade_cols * parade_rows */
+    float* parade_b;            /* length >= parade_cols * parade_rows */
+    uint32_t parade_capacity;   /* capacity in floats of each parade_r/g/b buffer */
+    uint32_t reserved1;         /* must be 0 */
+    float* vectorscope;         /* length >= vectorscope_size * vectorscope_size; [y * size + x], y = 0 is +Cr top */
+    uint32_t vectorscope_capacity;
+    uint32_t reserved2;         /* must be 0 */
+    sony2fuji_scope_waveform_col_stats_v1* waveform_col_stats; /* length >= waveform_cols when WAVEFORM_STATS set */
+    uint32_t waveform_col_stats_capacity;
+    uint32_t sampled_width;
+    uint32_t sampled_height;
+    uint32_t effective_stride;
+    uint64_t sampled_pixels;
+    /* Rec.709 75% and 100% targets in [0, 1] (top-left origin): R, Yl, G, Cy, B, Mg. */
+    sony2fuji_scope_vectorscope_target_v1 vectorscope_targets[6];
+    float skin_line_x0;         /* 0.5 */
+    float skin_line_y0;         /* 0.5 */
+    float skin_line_x1;         /* circle boundary at 123 deg in (Cb, Cr) */
+    float skin_line_y1;
+    sony2fuji_scope_probe_result_v1 anchors[SONY2FUJI_SCOPES_MAX_PINNED_ANCHORS];
+    sony2fuji_scope_probe_result_v1 live_probe;
+} sony2fuji_scopes_result_v1;
+
+/* Stateless, thread-safe read-only scope evaluation (Luma Waveform, RGB Parade,
+   Vectorscope, column stats, and up to 4 pinned anchors + 1 live probe locus).
+   Supports SONY2FUJI_PIXEL_RGB8, RGBA8, BGRA8, and RGBA16 buffers. */
+sony2fuji_status sony2fuji_compute_scopes(
+    const sony2fuji_buffer* image,
+    const sony2fuji_scopes_config_v1* config,
+    sony2fuji_scopes_result_v1* out_result
+);
+
+/* Stateless, thread-safe single-color projection onto Waveform, Parade, Vectorscope,
+   and Tone Curve normalized input/output locus. tone_curve may be NULL (identity). */
+sony2fuji_status sony2fuji_scopes_project_rgb(
+    float r,
+    float g,
+    float b,
+    float norm_x,
+    const sony2fuji_tone_curve_set_v2_config* tone_curve,
+    sony2fuji_scope_tone_curve_sample_mode sample_mode,
+    sony2fuji_scope_probe_result_v1* out_probe
+);
+
+/* ── Export JPEG File-Size Estimation (Read-Only) ───────────────────────── */
+
+typedef enum sony2fuji_export_color_space {
+    SONY2FUJI_EXPORT_COLOR_SRGB = 0,
+    SONY2FUJI_EXPORT_COLOR_DISPLAY_P3 = 1,
+    SONY2FUJI_EXPORT_COLOR_ADOBE_RGB = 2,
+    SONY2FUJI_EXPORT_COLOR_PROPHOTO_RGB = 3
+} sony2fuji_export_color_space;
+
+typedef enum sony2fuji_jpeg_estimate_codec {
+    SONY2FUJI_ESTIMATE_SDR_JPEG = 0,
+    SONY2FUJI_ESTIMATE_HDR_JPEG = 1
+} sony2fuji_jpeg_estimate_codec;
+
+#define SONY2FUJI_JPEG_SIZE_ESTIMATE_CONFIG_V1_VERSION 1u
+#define SONY2FUJI_JPEG_SIZE_ESTIMATE_RESULT_V1_VERSION 1u
+
+typedef struct sony2fuji_jpeg_size_estimate_config_v1 {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t native_width;   // post-orientation, post-geometry width (> 0)
+    uint32_t native_height;  // post-orientation, post-geometry height (> 0)
+    uint32_t long_edge;      // 0 = native size; 1..65500 = LimitLongEdge (no upscale)
+    uint32_t jpeg_quality;   // 1..100 (0 or >100 -> INVALID_ARGUMENT)
+    uint32_t color_space;    // sony2fuji_export_color_space (0..3)
+    uint32_t codec;          // sony2fuji_jpeg_estimate_codec (0..1)
+    uint32_t reserved;
+} sony2fuji_jpeg_size_estimate_config_v1;
+
+typedef struct sony2fuji_jpeg_size_estimate_result_v1 {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t output_width;
+    uint32_t output_height;
+    uint32_t used_image_sample; // 1 if calibrated from preview_buffer, 0 if dimension/quality fallback
+    uint32_t reserved;
+    uint64_t estimated_bytes;
+    uint64_t min_bytes;
+    uint64_t max_bytes;
+} sony2fuji_jpeg_size_estimate_result_v1;
+
+sony2fuji_status sony2fuji_estimate_jpeg_file_size(
+    const sony2fuji_buffer* preview_buffer, // optional (NULL allowed; supports RGB8/RGBA8/BGRA8)
+    const sony2fuji_jpeg_size_estimate_config_v1* config,
+    sony2fuji_jpeg_size_estimate_result_v1* out_result
 );
 
 #ifdef __cplusplus

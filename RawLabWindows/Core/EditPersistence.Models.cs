@@ -290,9 +290,76 @@ public sealed record SavedEdit(OriginalIdentity Identity, AdjustmentSnapshot Set
 
 public sealed record PhotoEditState(OriginalIdentity Identity,SavedEdit? Edit)
 {
+    public static readonly EditProvenance DefaultProvenance = EditProvenance.Default;
     public bool SameAs(PhotoEditState? other) => other!=null && Identity.SameFile(other.Identity) && SavedEdit.Same(Edit,other.Edit);
     public PhotoEditState Copy() => this with {Edit=Edit?.Copy()};
 }
+
+public enum EditSourceKind
+{
+    User,
+    AgentMcp,
+    AgentCli,
+    AgentAssistant
+}
+
+public static class EditSourceKindExtensions
+{
+    public static string ToProtocolString(this EditSourceKind kind) => kind switch
+    {
+        EditSourceKind.User => "user",
+        EditSourceKind.AgentMcp => "agent_mcp",
+        EditSourceKind.AgentCli => "agent_cli",
+        EditSourceKind.AgentAssistant => "agent_assistant",
+        _ => "user"
+    };
+
+    public static bool IsAgent(this EditSourceKind kind) => kind != EditSourceKind.User;
+
+    public static EditSourceKind? TryParse(string? value) => value switch
+    {
+        "user" => EditSourceKind.User,
+        "agent_mcp" => EditSourceKind.AgentMcp,
+        "agent_cli" => EditSourceKind.AgentCli,
+        "agent_assistant" => EditSourceKind.AgentAssistant,
+        _ => null
+    };
+}
+
+public sealed record EditProvenance(
+    EditSourceKind SourceKind = EditSourceKind.User,
+    string SourceNote = "",
+    long SourceTimestampMs = 0)
+{
+    public static readonly EditProvenance Default = new();
+
+    public void Validate()
+    {
+        if (SourceTimestampMs < 0)
+            throw new ArgumentOutOfRangeException(nameof(SourceTimestampMs), "source_timestamp_ms must be a non-negative integer.");
+        var note = SourceNote ?? "";
+        if (note.IndexOf('\0') >= 0)
+            throw new ArgumentException("source_note must not contain NUL bytes.", nameof(SourceNote));
+        var runes = 0;
+        foreach (var _ in note.EnumerateRunes())
+        {
+            runes++;
+            if (runes > 512)
+                throw new ArgumentException("source_note must not exceed 512 Unicode characters.", nameof(SourceNote));
+        }
+    }
+
+    public EditProvenance Normalized()
+    {
+        Validate();
+        return this with { SourceNote = SourceNote ?? "" };
+    }
+}
+
+public sealed record PreAgentAutoSnapshotOptions(
+    string SessionId,
+    string SnapshotName,
+    EditSnapshotRendition? Rendition = null);
 public sealed class PhotoChangedException() : IOException("The original photo changed. Select it again.");
 public sealed class AdjustmentOperationExpiredException() : InvalidOperationException("This adjustment operation is no longer current.");
 public sealed class AdjustmentHistoryOrderException() : InvalidOperationException("Undo or redo the photo's edits in history order.");

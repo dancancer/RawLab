@@ -171,8 +171,8 @@ internal static class AboutChecks
     private static void CheckSettings(SettingsWindow settings, string language, Action<bool, string> check)
     {
         check(settings.Title == Loc.Text("设置") &&
-              Math.Abs(settings.Width - 680) < 0.5 &&
-              Math.Abs(settings.Height - 520) < 0.5,
+              Math.Abs(settings.Width - 720) < 0.5 &&
+              Math.Abs(settings.Height - 640) < 0.5,
             $"SettingsWindow title and categorized size follow the {language} catalog");
 
         var languageBox = Descendants(settings).OfType<ComboBox>()
@@ -199,9 +199,9 @@ internal static class AboutChecks
         check(privacy >= 0 && privacy + 1 < texts.Count &&
               texts[privacy + 1] == Loc.Text(RumInstallIdKey),
             $"SettingsWindow explains the random install ID right after the RUM privacy paragraph ({language})");
-        check(texts.Contains(Loc.Text("智能修图助手（v0.18 预留）")) &&
-              texts.Contains(Loc.Text("默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。")),
-            $"SettingsWindow renders localized Smart Assistant reservation notice ({language})");
+        check(texts.Contains(Loc.Text("暗房助手模型配置")) &&
+              texts.Contains(Loc.Text("默认开启，仅监听当前用户 ACL 命名管道（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。")),
+            $"SettingsWindow renders localized Smart Assistant controls ({language})");
     }
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)

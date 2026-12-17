@@ -233,9 +233,10 @@ public partial class MainWindow
 
     private void EditMenuOpened(object sender, RoutedEventArgs e)
     {
-        PresetsAdjustmentMenu.IsEnabled = !documentController.Exporting && !documentController.Closing && !inspectorController.TransferPreparing;
+        var locked = IsAgentTakeoverLocked;
+        PresetsAdjustmentMenu.IsEnabled = !documentController.Exporting && !documentController.Closing && !inspectorController.TransferPreparing && !locked;
         var enabled = documentController.File != null && !documentController.Exporting && !documentController.Closing &&
-            !workspaceController.AiJob.State.IsRunning;
+            !workspaceController.AiJob.State.IsRunning && !locked;
         SnapshotsAdjustmentMenu.IsEnabled = enabled && !canvasController.Transform.Active;
         UndoAdjustmentMenu.IsEnabled = enabled && documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, true) != null;
         RedoAdjustmentMenu.IsEnabled = enabled && documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, false) != null;

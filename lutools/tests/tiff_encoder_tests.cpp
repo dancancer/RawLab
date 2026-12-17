@@ -99,14 +99,10 @@ std::vector<uint8_t> readFileBytes(const fs::path& p) {
     return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {});
 }
 
-// Builds a minimal valid little-endian TIFF EXIF blob with IFD0 (Make, Model, Orientation=6, ExifIFD, GPSIFD).
+// Builds a minimal valid little-endian TIFF EXIF blob with IFD0 (Make, Model, Orientation=6, ExifIFD, GPSIFD)
+// plus CameraOwnerName (0xA430), BodySerialNumber (0xA431), and LensSerialNumber (0xA435).
 std::vector<uint8_t> buildSyntheticExifTiffBlob() {
-    // Layout:
-    // 0..8: II*\0 + offset(8)
-    // 8..: IFD0 (5 entries = 2 + 5*12 + 4 = 66 -> ends at 74)
-    // 74..: Make ("Sony\0" 5B), Model ("ILCE-7RV\0" 9B), DateTime ("2026:01:02 03:04:05\0" 20B)
-    // ExifIFD at 128, GPSIFD at 256
-    std::vector<uint8_t> buf(512, 0);
+    std::vector<uint8_t> buf(768, 0);
     auto put16 = [&](size_t off, uint16_t v) {
         buf[off] = static_cast<uint8_t>(v & 0xFFu);
         buf[off + 1] = static_cast<uint8_t>(v >> 8);
@@ -132,45 +128,54 @@ std::vector<uint8_t> buildSyntheticExifTiffBlob() {
     std::memcpy(&buf[106], model.data(), model.size() + 1);
     std::memcpy(&buf[118], dt.data(), dt.size() + 1);
 
-    // IFD0: 6 entries at offset 8 (ends at 8 + 2 + 6*12 + 4 = 86)
+    // IFD0: 6 entries at offset 8 (ends at 86)
     put16(8, 6);
     putEntry(10 + 0 * 12, 0x010F, 2, 5, 96);    // Make
     putEntry(10 + 1 * 12, 0x0110, 2, 9, 106);   // Model
     putEntry(10 + 2 * 12, 0x0112, 3, 1, 6);     // Orientation = 6 (must be forced to 1)
     putEntry(10 + 3 * 12, 0x0132, 2, 20, 118);  // DateTime
     putEntry(10 + 4 * 12, 0x8769, 4, 1, 144);   // ExifIFD
-    putEntry(10 + 5 * 12, 0x8825, 4, 1, 300);   // GPSIFD
+    putEntry(10 + 5 * 12, 0x8825, 4, 1, 420);   // GPSIFD
     put32(10 + 6 * 12, 0);
 
-    // ExifIFD at 144: 5 entries (ends at 144 + 2 + 60 + 4 = 210)
-    put16(144, 5);
-    put32(220, 1); put32(224, 100); // ExposureTime 1/100
-    put32(228, 28); put32(232, 10); // FNumber 2.8
-    put32(236, 50); put32(240, 1);  // FocalLength 50mm
+    // ExifIFD at 144: 8 entries (ends at 144 + 2 + 8*12 + 4 = 246)
+    put16(144, 8);
+    put32(256, 1); put32(260, 100); // ExposureTime 1/100
+    put32(264, 28); put32(268, 10); // FNumber 2.8
+    put32(272, 50); put32(276, 1);  // FocalLength 50mm
     const std::string lens = "FE 50mm F1.4 GM";
-    std::memcpy(&buf[248], lens.data(), lens.size() + 1);
-    putEntry(146 + 0 * 12, 0x829A, 5, 1, 220);
-    putEntry(146 + 1 * 12, 0x829D, 5, 1, 228);
+    const std::string owner = "Fixture Owner";
+    const std::string bodySn = "BODY-SN-123";
+    const std::string lensSn = "LENS-SN-456";
+    std::memcpy(&buf[280], lens.data(), lens.size() + 1);
+    std::memcpy(&buf[304], owner.data(), owner.size() + 1);
+    std::memcpy(&buf[320], bodySn.data(), bodySn.size() + 1);
+    std::memcpy(&buf[336], lensSn.data(), lensSn.size() + 1);
+    putEntry(146 + 0 * 12, 0x829A, 5, 1, 256);
+    putEntry(146 + 1 * 12, 0x829D, 5, 1, 264);
     putEntry(146 + 2 * 12, 0x8827, 3, 1, 400);  // ISO 400
-    putEntry(146 + 3 * 12, 0x920A, 5, 1, 236);
-    putEntry(146 + 4 * 12, 0xA434, 2, static_cast<uint32_t>(lens.size() + 1), 248);
-    put32(146 + 5 * 12, 0);
+    putEntry(146 + 3 * 12, 0x920A, 5, 1, 272);
+    putEntry(146 + 4 * 12, 0xA430, 2, static_cast<uint32_t>(owner.size() + 1), 304);
+    putEntry(146 + 5 * 12, 0xA431, 2, static_cast<uint32_t>(bodySn.size() + 1), 320);
+    putEntry(146 + 6 * 12, 0xA434, 2, static_cast<uint32_t>(lens.size() + 1), 280);
+    putEntry(146 + 7 * 12, 0xA435, 2, static_cast<uint32_t>(lensSn.size() + 1), 336);
+    put32(146 + 8 * 12, 0);
 
-    // GPSIFD at 300: 4 entries
-    put16(300, 4);
-    put32(360, 37); put32(364, 1);
-    put32(368, 46); put32(372, 1);
-    put32(376, 30); put32(380, 1);
-    put32(384, 122); put32(388, 1);
-    put32(392, 25); put32(396, 1);
-    put32(400, 10); put32(404, 1);
+    // GPSIFD at 420: 4 entries
+    put16(420, 4);
+    put32(480, 37); put32(484, 1);
+    put32(488, 46); put32(492, 1);
+    put32(496, 30); put32(500, 1);
+    put32(504, 122); put32(508, 1);
+    put32(512, 25); put32(516, 1);
+    put32(520, 10); put32(524, 1);
     uint32_t latRefVal = 'N';
     uint32_t lonRefVal = 'W';
-    putEntry(302 + 0 * 12, 0x0001, 2, 2, latRefVal);
-    putEntry(302 + 1 * 12, 0x0002, 5, 3, 360);
-    putEntry(302 + 2 * 12, 0x0003, 2, 2, lonRefVal);
-    putEntry(302 + 3 * 12, 0x0004, 5, 3, 384);
-    put32(302 + 4 * 12, 0);
+    putEntry(422 + 0 * 12, 0x0001, 2, 2, latRefVal);
+    putEntry(422 + 1 * 12, 0x0002, 5, 3, 480);
+    putEntry(422 + 2 * 12, 0x0003, 2, 2, lonRefVal);
+    putEntry(422 + 3 * 12, 0x0004, 5, 3, 504);
+    put32(422 + 4 * 12, 0);
 
     return buf;
 }
@@ -180,8 +185,15 @@ std::vector<uint8_t> buildSyntheticXmpBytes() {
         R"(<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>)"
         R"(<x:xmpmeta xmlns:x="adobe:ns:meta/">)"
         R"(<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">)"
-        R"(<rdf:Description xmlns:tiff="http://ns.adobe.com/tiff/1.0/" tiff:Orientation="6">)"
+        R"(<rdf:Description xmlns:tiff="http://ns.adobe.com/tiff/1.0/" )"
+        R"(xmlns:exif="http://ns.adobe.com/exif/1.0/" )"
+        R"(xmlns:aux="http://ns.adobe.com/exif/1.0/aux/" )"
+        R"(xmlns:exifEX="http://cipa.jp/exif/1.0/" )"
+        R"(tiff:Orientation="6" exif:GPSLatitude="37,46.5N" aux:SerialNumber="AUX-SN-123" exifEX:LensSerialNumber="EXIFEX-LENS-456">)"
         R"(<tiff:Orientation>6</tiff:Orientation>)"
+        R"(<exif:GPSLongitude>122,25.1W</exif:GPSLongitude>)"
+        R"(<aux:LensSerialNumber>AUX-LENS-456</aux:LensSerialNumber>)"
+        R"(<exifEX:BodySerialNumber>EXIFEX-BODY-123</exifEX:BodySerialNumber>)"
         R"(</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>)";
     return std::vector<uint8_t>(xmp.begin(), xmp.end());
 }
@@ -369,6 +381,8 @@ void testLosslessDeflateAndLzwRoundtripAndTags(const TempDir& dir) {
             opts.compression = comp;
             opts.colorSpace = cs;
             opts.metadataSourcePath = jpegMeta;
+            opts.includeLocation = true;
+            opts.includeSerialNumbers = true;
             std::string err;
             require(writeTiff16(outPath, W, H, floats.data(), opts, &err) == TiffWriteStatus::Ok,
                     "writeTiff16 failed: " + err, __FILE__, __LINE__);
@@ -938,6 +952,264 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
         fs.exportColorSpace = wideCs;
         fs.validate();
     }
+
+    // 7. BatchJournal jpeg_quality persistence, legacy default (95), and effectiveJpegQuality normalization.
+    {
+        batch::BatchJob jpegJob;
+        jpegJob.version = 3;
+        jpegJob.settingsMode = batch::BatchSettingsMode::PerTargetFrozen;
+        jpegJob.id = "0123456789abcdef0123456789abcdef";
+        jpegJob.outputFormat = batch::BatchOutputFormat::Jpeg;
+        jpegJob.jpegQuality = 82;
+        batch::BatchFrozenSettings rowFs;
+        rowFs.ordinal = 0;
+        rowFs.inputSha256 = std::string(64, 'a');
+        rowFs.outputFormat = batch::BatchOutputFormat::Jpeg;
+        rowFs.jpegQuality = 82;
+        batch::BatchRow row;
+        row.id = "row-0";
+        row.inputPath = "/photos/a.arw";
+        row.displayName = "a.arw";
+        row.frozen = rowFs;
+        jpegJob.rows.push_back(row);
+        jpegJob.validate();
+        const Json jqJson = jpegJob.toJson();
+        require(jqJson.at("jpeg_quality") == 82 &&
+                jqJson.at("rows")[0].at("frozen").at("jpeg_quality") == 82,
+                "BatchJob::toJson jpeg_quality mismatch", __FILE__, __LINE__);
+        const auto rtJpeg = batch::BatchJob::fromJson(jqJson);
+        require(rtJpeg.jpegQuality == 82 && rtJpeg.rows[0].frozen->jpegQuality == 82,
+                "BatchJob::fromJson jpeg_quality roundtrip mismatch", __FILE__, __LINE__);
+
+        // Legacy journal without jpeg_quality defaults to 95.
+        require(tifAliasJob.jpegQuality == 95 && tifAliasJob.effectiveJpegQuality() == 95,
+                "Legacy batch journal without jpeg_quality must default to 95", __FILE__, __LINE__);
+
+        // Non-JPEG format normalizes effectiveJpegQuality to 95 so per_target_frozen mismatch never fails.
+        batch::BatchJob pngJob = jpegJob;
+        pngJob.outputFormat = batch::BatchOutputFormat::Png;
+        pngJob.jpegQuality = 80;
+        pngJob.rows[0].frozen->outputFormat = batch::BatchOutputFormat::Png;
+        pngJob.rows[0].frozen->jpegQuality = 95;
+        pngJob.validate();
+        require(pngJob.effectiveJpegQuality() == 95,
+                "PNG effectiveJpegQuality must normalize to 95", __FILE__, __LINE__);
+
+        // Out-of-bounds jpeg_quality must fail validation.
+        bool threwBadQ = false;
+        try {
+            auto badQ = jpegJob;
+            badQ.jpegQuality = 101;
+            badQ.validate();
+        } catch (const batch::BatchJournalError&) {
+            threwBadQ = true;
+        }
+        require(threwBadQ, "Out-of-bounds jpeg_quality must throw BatchJournalError", __FILE__, __LINE__);
+    }
+}
+
+void testExportPrivacyAllFormatsAndToggles(const TempDir& dir) {
+    const fs::path srcJpeg = dir.path / "privacy_src.jpg";
+    writeSyntheticJpeg(srcJpeg);
+
+    // 1. Direct XMP packet sanitization across all 4 toggle combinations.
+    const auto rawXmp = buildSyntheticXmpBytes();
+    for (bool incLoc : {false, true}) {
+        for (bool incSer : {false, true}) {
+            const auto clean = sony2fuji::sanitizeXmpPacket(rawXmp.data(), rawXmp.size(), incLoc, incSer);
+            const std::string s(clean.begin(), clean.end());
+            require(s.find("tiff:Orientation=\"1\"") != std::string::npos &&
+                    s.find("<tiff:Orientation>1</tiff:Orientation>") != std::string::npos,
+                    "sanitizeXmpPacket must keep Orientation=1", __FILE__, __LINE__);
+            const bool hasGps = s.find("GPSLatitude") != std::string::npos || s.find("GPSLongitude") != std::string::npos;
+            const bool hasSerials = s.find("AUX-SN-123") != std::string::npos ||
+                s.find("AUX-LENS-456") != std::string::npos ||
+                s.find("EXIFEX-BODY-123") != std::string::npos ||
+                s.find("EXIFEX-LENS-456") != std::string::npos;
+            require(hasGps == incLoc, "sanitizeXmpPacket GPS visibility mismatch", __FILE__, __LINE__);
+            require(hasSerials == incSer, "sanitizeXmpPacket serial visibility mismatch", __FILE__, __LINE__);
+        }
+    }
+
+    // 2. writeTiff16 across all 4 privacy combinations + session_render TIFF / DNG.
+    constexpr uint32_t W = 8, H = 8;
+    const std::vector<float> px(W * H * 3u, 0.35f);
+
+    for (bool incLoc : {false, true}) {
+        for (bool incSer : {false, true}) {
+            const fs::path tifOut = dir.path /
+                ("privacy_" + std::to_string(int(incLoc)) + "_" + std::to_string(int(incSer)) + ".tif");
+            TiffWriteOptions opts;
+            opts.metadataSourcePath = srcJpeg;
+            opts.includeLocation = incLoc;
+            opts.includeSerialNumbers = incSer;
+            require(writeTiff16(tifOut, W, H, px.data(), opts) == TiffWriteStatus::Ok,
+                    "writeTiff16 privacy test failed", __FILE__, __LINE__);
+
+            TIFF* tif = TIFFOpen(tifOut.u8string().c_str(), "r");
+            require(tif != nullptr, "TIFFOpen privacy test failed", __FILE__, __LINE__);
+            uint64_t gpsOff = 0, exifOff = 0;
+            const bool hasGpsIfd = TIFFGetField(tif, TIFFTAG_GPSIFD, &gpsOff) == 1 && gpsOff != 0;
+            require(hasGpsIfd == incLoc, "TIFF GPSIFD privacy toggle mismatch", __FILE__, __LINE__);
+            require(TIFFGetField(tif, TIFFTAG_EXIFIFD, &exifOff) == 1 && exifOff != 0 &&
+                    TIFFReadEXIFDirectory(tif, exifOff) == 1, "TIFF ExifIFD readable", __FILE__, __LINE__);
+            char* bodySn = nullptr;
+            char* lensSn = nullptr;
+            char* owner = nullptr;
+            const bool hasBodySn = TIFFGetField(tif, EXIFTAG_BODYSERIALNUMBER, &bodySn) == 1 && bodySn != nullptr;
+            const bool hasLensSn = TIFFGetField(tif, EXIFTAG_LENSSERIALNUMBER, &lensSn) == 1 && lensSn != nullptr;
+            const bool hasOwner =
+#ifdef EXIFTAG_CAMERAOWNERNAME
+                TIFFGetField(tif, EXIFTAG_CAMERAOWNERNAME, &owner) == 1 && owner != nullptr;
+#else
+                false;
+            (void)owner;
+#endif
+            require(hasBodySn == incSer && hasLensSn == incSer && hasOwner == incSer,
+                    "TIFF ExifIFD serial/owner privacy toggle mismatch", __FILE__, __LINE__);
+            TIFFClose(tif);
+        }
+    }
+
+    // 3. C FFI session_render_committed TIFF (all 4 combos) & Rendered DNG (always clean even when flags = both).
+    sony2fuji_session* session = nullptr;
+    require(sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK && session != nullptr,
+            "session create failed", __FILE__, __LINE__);
+    sony2fuji_gpu_config offGpu{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(offGpu), SONY2FUJI_GPU_OFF};
+    require(sony2fuji_session_set_gpu_config(session, &offGpu) == SONY2FUJI_STATUS_OK,
+            "session gpu off failed", __FILE__, __LINE__);
+    const std::string srcJpegStr = srcJpeg.string();
+    std::vector<uint8_t> rgba(16 * 16 * 4u, 255);
+    for (uint32_t flags : {
+        uint32_t{SONY2FUJI_METADATA_PRIVACY_NONE},
+        uint32_t{SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION},
+        uint32_t{SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS},
+        uint32_t{SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION | SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS}}) {
+        const fs::path ffiTif = dir.path / ("ffi_" + std::to_string(flags) + ".tif");
+        const std::string ffiTifStr = ffiTif.string();
+        const Json tiffRecipeJson = {
+            {"schema_version", 24},
+            {"processing", {{"family", "rawlab"}, {"version", 4}, {"quality", "standard"}}},
+            {"input", {{"path", srcJpegStr}, {"type", "raster"}}},
+            {"edits", {{"exposure", {{"mode", "sensor"}, {"ev", 0.0}}}}},
+            {"output", {
+                {"path", ffiTifStr},
+                {"format", "tiff"},
+                {"tiff_compression", "deflate"},
+                {"color_space", "srgb"},
+                {"size", {{"mode", "native"}}},
+            }},
+        };
+        const std::string tiffRecipe = tiffRecipeJson.dump();
+        require(sony2fuji_apply_params(session, tiffRecipe.c_str()) == SONY2FUJI_STATUS_OK,
+                "FFI TIFF apply_params failed", __FILE__, __LINE__);
+        sony2fuji_render_options_v1 ro{};
+        ro.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+        ro.struct_size = sizeof(ro);
+        ro.input_path = srcJpegStr.c_str();
+        ro.intent = SONY2FUJI_INTENT_FINAL;
+        ro.size_mode = SONY2FUJI_SIZE_NATIVE;
+        ro.output_target = SONY2FUJI_TARGET_FILE;
+        ro.output_format = SONY2FUJI_OUTPUT_TIFF;
+        ro.output_path = ffiTifStr.c_str();
+        ro.metadata_privacy_flags = flags;
+        ro.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+        ro.input_pixel_format = SONY2FUJI_PIXEL_RGBA8;
+        ro.input_pixels = rgba.data();
+        ro.input_width = 16;
+        ro.input_height = 16;
+        ro.input_color_space = SONY2FUJI_COLOR_SRGB;
+        require(sony2fuji_session_render_committed(session, &ro, nullptr, nullptr) == SONY2FUJI_STATUS_OK,
+                "FFI TIFF privacy render failed", __FILE__, __LINE__);
+        TIFF* tif = TIFFOpen(ffiTif.u8string().c_str(), "r");
+        require(tif != nullptr, "FFI TIFF open failed", __FILE__, __LINE__);
+        uint64_t gpsOff = 0, exifOff = 0;
+        const bool hasGps = TIFFGetField(tif, TIFFTAG_GPSIFD, &gpsOff) == 1 && gpsOff != 0;
+        require(hasGps == ((flags & SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION) != 0),
+                "FFI TIFF GPS privacy mismatch", __FILE__, __LINE__);
+        require(TIFFGetField(tif, TIFFTAG_EXIFIFD, &exifOff) == 1 && exifOff != 0 &&
+                TIFFReadEXIFDirectory(tif, exifOff) == 1, "FFI TIFF ExifIFD readable", __FILE__, __LINE__);
+        char* bodySn = nullptr;
+        const bool hasBodySn = TIFFGetField(tif, EXIFTAG_BODYSERIALNUMBER, &bodySn) == 1 && bodySn != nullptr;
+        require(hasBodySn == ((flags & SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS) != 0),
+                "FFI TIFF serial privacy mismatch", __FILE__, __LINE__);
+        TIFFClose(tif);
+    }
+
+    // Rendered DNG must NEVER carry GPS or serials even if both flags are set!
+    const fs::path ffiDng = dir.path / "ffi_rendered.dng";
+    const std::string ffiDngStr = ffiDng.string();
+    const Json dngRecipeJson = {
+        {"schema_version", 24},
+        {"processing", {{"family", "rawlab"}, {"version", 4}, {"quality", "standard"}}},
+        {"input", {{"path", srcJpegStr}, {"type", "raster"}}},
+        {"edits", {{"exposure", {{"mode", "sensor"}, {"ev", 0.0}}}}},
+        {"output", {
+            {"path", ffiDngStr},
+            {"format", "dng"},
+            {"size", {{"mode", "native"}}},
+        }},
+    };
+    const std::string dngRecipe = dngRecipeJson.dump();
+    require(sony2fuji_apply_params(session, dngRecipe.c_str()) == SONY2FUJI_STATUS_OK,
+            "FFI DNG apply_params failed", __FILE__, __LINE__);
+    sony2fuji_render_options_v1 dngRo{};
+    dngRo.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+    dngRo.struct_size = sizeof(dngRo);
+    dngRo.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+    dngRo.input_pixel_format = SONY2FUJI_PIXEL_RGBA8;
+    dngRo.input_pixels = rgba.data();
+    dngRo.input_width = 16;
+    dngRo.input_height = 16;
+    dngRo.input_color_space = SONY2FUJI_COLOR_SRGB;
+    dngRo.input_path = srcJpegStr.c_str();
+    dngRo.intent = SONY2FUJI_INTENT_FINAL;
+    dngRo.size_mode = SONY2FUJI_SIZE_NATIVE;
+    dngRo.output_target = SONY2FUJI_TARGET_FILE;
+    dngRo.output_format = SONY2FUJI_OUTPUT_DNG;
+    dngRo.output_path = ffiDngStr.c_str();
+    dngRo.metadata_privacy_flags =
+        SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION | SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS;
+    require(sony2fuji_session_render_committed(session, &dngRo, nullptr, nullptr) == SONY2FUJI_STATUS_OK,
+            "FFI Rendered DNG privacy render failed", __FILE__, __LINE__);
+    const auto dngBytes = readFileBytes(ffiDng);
+    const std::string dngStr(dngBytes.begin(), dngBytes.end());
+    require(dngStr.find("BODY-SN-123") == std::string::npos &&
+            dngStr.find("LENS-SN-456") == std::string::npos &&
+            dngStr.find("Fixture Owner") == std::string::npos,
+            "Rendered DNG must strip serial/owner strings even when opt-in flags are set", __FILE__, __LINE__);
+    TIFF* dng = TIFFOpen(ffiDng.u8string().c_str(), "r");
+    require(dng != nullptr, "FFI Rendered DNG open failed", __FILE__, __LINE__);
+    uint64_t dngGpsOff = 0;
+    require(TIFFGetField(dng, TIFFTAG_GPSIFD, &dngGpsOff) == 0 || dngGpsOff == 0,
+            "Rendered DNG must never contain GPSIFD", __FILE__, __LINE__);
+    TIFFClose(dng);
+    sony2fuji_session_destroy(session);
+
+    // 4. BatchJob privacy defaults + JSON roundtrip + rendered_dng clamp.
+    batch::BatchJob privacyJob;
+    privacyJob.id = "0123456789abcdef0123456789abcde0";
+    privacyJob.generation = "1";
+    privacyJob.outputFormat = batch::BatchOutputFormat::Jpeg;
+    batch::BatchRow row;
+    row.id = "row-1";
+    row.inputPath = srcJpeg.string();
+    row.displayName = "privacy_src.jpg";
+    privacyJob.rows.push_back(row);
+    require(!privacyJob.includeLocation && !privacyJob.includeSerialNumbers,
+            "BatchJob privacy toggles must default to false", __FILE__, __LINE__);
+    privacyJob.includeLocation = true;
+    privacyJob.includeSerialNumbers = true;
+    privacyJob.validate();
+    const auto rtPrivacy = batch::BatchJob::fromJson(privacyJob.toJson());
+    require(rtPrivacy.includeLocation && rtPrivacy.includeSerialNumbers,
+            "BatchJob privacy flags failed JSON round-trip", __FILE__, __LINE__);
+    auto dngJob = privacyJob;
+    dngJob.outputFormat = batch::BatchOutputFormat::RenderedDng;
+    dngJob.validate();
+    const auto rtDng = batch::BatchJob::fromJson(dngJob.toJson());
+    require(!rtDng.includeLocation && !rtDng.includeSerialNumbers,
+            "BatchJob rendered_dng must serialize privacy flags as false", __FILE__, __LINE__);
 }
 
 } // namespace
@@ -949,6 +1221,7 @@ int main() {
         testMetadataExtractionContainers(dir);
         testClassicTiff4GbGuardsAndOomAndCancel(dir);
         testCorePipelineFfiTlvRecipeAnd4AAdmission(dir);
+        testExportPrivacyAllFormatsAndToggles(dir);
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "tiff_encoder_tests failed: " << e.what() << "\n";

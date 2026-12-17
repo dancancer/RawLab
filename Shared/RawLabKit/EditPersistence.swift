@@ -245,6 +245,30 @@ internal enum EditRecordCodec {
         return String(decoding: reqData, as: UTF8.self)
     }
 
+    static func provenanceDictionary(
+        _ provenance: EditProvenance?,
+        preserving existing: CoreEditStoreEntry?,
+        fallbackTimestampMs: Int64
+    ) throws -> [String: Any] {
+        let resolved: EditProvenance
+        if let provenance {
+            resolved = try EditProvenance.validated(
+                sourceKind: provenance.sourceKind,
+                sourceNote: provenance.sourceNote,
+                sourceTimestampMs: provenance.sourceTimestampMs > 0 ? provenance.sourceTimestampMs : fallbackTimestampMs
+            )
+        } else if let existing {
+            resolved = existing.provenance
+        } else {
+            resolved = EditProvenance(sourceKind: .user, sourceNote: "", sourceTimestampMs: fallbackTimestampMs)
+        }
+        return [
+            "source_kind": resolved.sourceKind.rawValue,
+            "source_note": resolved.sourceNote,
+            "source_timestamp_ms": resolved.sourceTimestampMs,
+        ]
+    }
+
     static func mapSnapshotError(_ error: Error) -> Error {
         if let snapshotError = error as? EditSnapshotError { return snapshotError }
         guard let coreError = error as? CoreBackendError else { return error }
@@ -298,6 +322,7 @@ public final class EditPersistence: @unchecked Sendable {
     private let sqlStore: CoreEditStoreInstance?
     private let customWriteHook: ((Data, URL) throws -> Void)?
     private let writeLock = NSLock()
+    private var autoSnapshotSessionBaselines: [String: String] = [:]
     internal static var onQuarantine: ((URL, Error) -> Void)?
 
     public static var defaultDirectory: URL { EditRecordCodec.defaultDirectory }
@@ -617,16 +642,53 @@ public final class EditPersistence: @unchecked Sendable {
     }
 
     @discardableResult
-    public func saveState(identity: PhotoIdentity, state: PhotoEditState?, clearsProcessingMigration: Bool = false) throws -> PhotoEditRecord {
+    public func saveState(
+        identity: PhotoIdentity,
+        state: PhotoEditState?,
+        clearsProcessingMigration: Bool = false,
+        provenance: EditProvenance? = nil,
+        autoSnapshot: PreAgentAutoSnapshotOptions? = nil
+    ) throws -> PhotoEditRecord {
         try validate(identity)
         if let sqlStore {
             writeLock.lock(); defer { writeLock.unlock() }
-            return try writeCore(state, identity: identity, clearsProcessingMigration: clearsProcessingMigration, sqlStore: sqlStore)
+            return try writeCore(
+                state,
+                identity: identity,
+                clearsProcessingMigration: clearsProcessingMigration,
+                sqlStore: sqlStore,
+                provenance: provenance,
+                autoSnapshot: autoSnapshot
+            )
         }
         return try core.withWriteLock {
             var store = try core.readEnvelope(holdingWriteLock: true)
             return try write(state, identity: identity, clearsProcessingMigration: clearsProcessingMigration, store: &store)
         }
+    }
+
+    public func provenance(for identity: PhotoIdentity) throws -> EditProvenance? {
+        try validate(identity)
+        guard let sqlStore else { return nil }
+        return try resolveCoreEntry(identity, sqlStore: sqlStore).entry?.provenance
+    }
+
+    @discardableResult
+    public func ensurePreAgentBaselineSnapshot(
+        for identity: PhotoIdentity,
+        options: PreAgentAutoSnapshotOptions
+    ) throws -> EditSnapshotEntry {
+        try validate(identity)
+        guard let sqlStore else { throw EditSnapshotError.storeUnavailable }
+        writeLock.lock(); defer { writeLock.unlock() }
+        let resolved = try resolveCoreEntry(identity, sqlStore: sqlStore)
+        let preState = try coreRecord(identity, sqlStore: sqlStore).state
+        return try createOrReusePreAgentSnapshotLocked(
+            photoKey: resolved.resolvedKey,
+            preEditState: preState,
+            options: options,
+            sqlStore: sqlStore
+        )
     }
 
     public func saveTransferredState(_ state: PhotoEditState, expected: PhotoEditRecord, isX3f: Bool) throws -> PhotoEditRecord {
@@ -822,24 +884,118 @@ public final class EditPersistence: @unchecked Sendable {
         return nil
     }
 
-    private func upsertCoreState(_ state: PhotoEditState, identity: PhotoIdentity, sqlStore: CoreEditStoreInstance) throws {
+    private func upsertCoreState(
+        _ state: PhotoEditState,
+        identity: PhotoIdentity,
+        sqlStore: CoreEditStoreInstance,
+        provenance: EditProvenance? = nil
+    ) throws {
         let encodedState = try Self.encodeState(state)
         let stateObj = try JSONSerialization.jsonObject(with: encodedState)
         var payload: [String: Any] = ["state": stateObj]
-        if let existing = try sqlStore.getEdit(photoKey: identity.editKey, includeTombstone: false),
+        let existing = try sqlStore.getEdit(photoKey: identity.editKey, includeTombstone: false)
+        if let existing,
            let unk = try? JSONSerialization.jsonObject(with: existing.unknownSlicesJSON) as? [String: Any],
            !unk.isEmpty {
             payload["unknown_slices"] = unk
+        }
+        let fallbackTs = Int64(state.updatedAt.timeIntervalSince1970 * 1000.0)
+        for (k, v) in try EditRecordCodec.provenanceDictionary(provenance, preserving: existing, fallbackTimestampMs: max(0, fallbackTs)) {
+            payload[k] = v
         }
         let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         try sqlStore.upsertEdit(photoKey: identity.editKey, recordJSON: String(decoding: jsonData, as: UTF8.self))
     }
 
-    private func writeCore(_ state: PhotoEditState?, identity: PhotoIdentity, clearsProcessingMigration: Bool, sqlStore: CoreEditStoreInstance) throws -> PhotoEditRecord {
+    private func createOrReusePreAgentSnapshotLocked(
+        photoKey: String,
+        preEditState: PhotoEditState?,
+        options: PreAgentAutoSnapshotOptions,
+        sqlStore: CoreEditStoreInstance
+    ) throws -> EditSnapshotEntry {
+        let rendition = options.rendition ?? ((preEditState?.settings.hdr?.mode == .hdr) ? .hdr : .sdr)
+        if let sessionID = options.sessionID {
+            let trimmed = sessionID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw EditSnapshotError.storeError("snapshot_session_id must not be empty")
+            }
+            let sessionKey = "\(trimmed)|\(rendition.rawValue)|\(photoKey)"
+            if let existingID = autoSnapshotSessionBaselines[sessionKey],
+               let existingRec = try? sqlStore.getSnapshot(snapshotID: existingID),
+               let entry = EditSnapshotEntry(coreRecord: existingRec) {
+                return entry
+            }
+            let created = try createAutoSnapshotRecordLocked(
+                photoKey: photoKey,
+                rendition: rendition,
+                preEditState: preEditState,
+                requestedName: options.snapshotName,
+                sqlStore: sqlStore
+            )
+            autoSnapshotSessionBaselines[sessionKey] = created.snapshotID
+            return created
+        }
+        return try createAutoSnapshotRecordLocked(
+            photoKey: photoKey,
+            rendition: rendition,
+            preEditState: preEditState,
+            requestedName: options.snapshotName,
+            sqlStore: sqlStore
+        )
+    }
+
+    private func createAutoSnapshotRecordLocked(
+        photoKey: String,
+        rendition: EditSnapshotRendition,
+        preEditState: PhotoEditState?,
+        requestedName: String?,
+        sqlStore: CoreEditStoreInstance
+    ) throws -> EditSnapshotEntry {
+        let baselineState = preEditState ?? PhotoEditState(settings: Adjustments(), filmID: "")
+        let payloadData = try EditSnapshotEntry.encodeCanonicalPayload(baselineState, rendition: rendition)
+        let chosenName: String
+        if let requestedName {
+            chosenName = requestedName
+        } else {
+            let existingNames = Set((try sqlStore.listSnapshots(photoKey: photoKey, rendition: rendition.rawValue)).snapshots.map(\.name))
+            var candidate = "Before agent edit"
+            var suffix = 2
+            while existingNames.contains(candidate) {
+                candidate = "Before agent edit (\(suffix))"
+                suffix += 1
+            }
+            chosenName = candidate
+        }
+        let requestJSON = try EditRecordCodec.encodeSnapshotCreateRequest(
+            photoKey: photoKey,
+            rendition: rendition,
+            name: chosenName,
+            schemaVersion: 25,
+            payloadData: payloadData
+        )
+        do {
+            let created = try sqlStore.createSnapshot(requestJSON: requestJSON)
+            guard let entry = EditSnapshotEntry(coreRecord: created) else {
+                throw EditSnapshotError.invalidPayload("")
+            }
+            return entry
+        } catch {
+            throw EditRecordCodec.mapSnapshotError(error)
+        }
+    }
+
+    private func writeCore(
+        _ state: PhotoEditState?,
+        identity: PhotoIdentity,
+        clearsProcessingMigration: Bool,
+        sqlStore: CoreEditStoreInstance,
+        provenance: EditProvenance? = nil,
+        autoSnapshot: PreAgentAutoSnapshotOptions? = nil
+    ) throws -> PhotoEditRecord {
         let current = try coreRecord(identity, sqlStore: sqlStore)
         let existingMig = try storedMigrationCore(identity, sqlStore: sqlStore)
         let clearsMigration = clearsProcessingMigration && existingMig != nil
-        if !clearsMigration {
+        if !clearsMigration && provenance == nil {
             if let previous = current.state, let state, previous.hasSameAdjustments(as: state) { return current }
             if current.state == nil && state == nil { return current }
         }
@@ -848,6 +1004,15 @@ public final class EditPersistence: @unchecked Sendable {
             _ = try Self.encodeState(state)
         }
         try runCustomWriteHook()
+        if let autoSnapshot {
+            let resolvedKey = (try? resolveCoreEntry(identity, sqlStore: sqlStore).resolvedKey) ?? identity.editKey
+            _ = try createOrReusePreAgentSnapshotLocked(
+                photoKey: resolvedKey,
+                preEditState: current.state,
+                options: autoSnapshot,
+                sqlStore: sqlStore
+            )
+        }
         if state != nil, !clearsProcessingMigration,
            (try sqlStore.getMigration(photoKey: identity.editKey)) == nil,
            let previous = existingMig {
@@ -856,7 +1021,7 @@ public final class EditPersistence: @unchecked Sendable {
             try sqlStore.upsertMigration(photoKey: identity.editKey, migrationJSON: String(decoding: migData, as: UTF8.self))
         }
         if let state {
-            try upsertCoreState(state, identity: identity, sqlStore: sqlStore)
+            try upsertCoreState(state, identity: identity, sqlStore: sqlStore, provenance: provenance)
             Self.onSaveRecord?(identity, state)
         } else {
             try sqlStore.deleteEdit(photoKey: identity.editKey, writeTombstone: true, clearMigration: clearsProcessingMigration)
@@ -1024,6 +1189,7 @@ public final class MacEditPersistence: @unchecked Sendable {
     private let writeFingerprintLock = NSLock()
     private var _lastCoreWriteNotifySequence: UInt64?
     private var _lastCoreWriteFingerprint: FileStatFingerprint?
+    private var autoSnapshotSessionBaselines: [String: String] = [:]
     internal static var onQuarantine: ((URL, Error) -> Void)?
     private static let logger = Logger(subsystem: "com.rawlab.mac", category: "MacEditPersistence")
     public var lastWriteFingerprint: FileStatFingerprint? {
@@ -1455,8 +1621,14 @@ public final class MacEditPersistence: @unchecked Sendable {
         postPreparedRecordsChanged(prepared)
     }
 
-    private func performSaveStateCore(identity: OriginalFileIdentity, state: PhotoEditState?, clearsProcessingMigration: Bool,
-                                      expected: MacPhotoEditRecord? = nil) throws -> (record: MacPhotoEditRecord, notification: PreparedRecordsChange?) {
+    private func performSaveStateCore(
+        identity: OriginalFileIdentity,
+        state: PhotoEditState?,
+        clearsProcessingMigration: Bool,
+        expected: MacPhotoEditRecord? = nil,
+        provenance: EditProvenance? = nil,
+        autoSnapshot: PreAgentAutoSnapshotOptions? = nil
+    ) throws -> (record: MacPhotoEditRecord, notification: PreparedRecordsChange?) {
         if let sqlStore {
             var stateChanged = false
             let result = try core.withWriteLock { () -> MacPhotoEditRecord in
@@ -1468,13 +1640,21 @@ public final class MacEditPersistence: @unchecked Sendable {
                 stateChanged = rawCurrent.state != state
                 let hasMigration = (try sqlStore.getMigration(photoKey: identity.path)) != nil
                 let clearsMigration = clearsProcessingMigration && hasMigration
-                guard stateChanged || clearsMigration else { return current }
+                guard stateChanged || clearsMigration || provenance != nil else { return current }
                 try runCustomWriteHook()
+                if let autoSnapshot {
+                    _ = try createOrReusePreAgentSnapshotLocked(
+                        photoKey: identity.path,
+                        preEditState: rawCurrent.state,
+                        options: autoSnapshot,
+                        sqlStore: sqlStore
+                    )
+                }
                 if let state {
                     if clearsMigration {
                         try sqlStore.deleteEdit(photoKey: identity.path, writeTombstone: false, clearMigration: true)
                     }
-                    try upsertCoreRecord(identity: identity, state: state, sqlStore: sqlStore)
+                    try upsertCoreRecord(identity: identity, state: state, sqlStore: sqlStore, provenance: provenance)
                 } else {
                     try sqlStore.deleteEdit(photoKey: identity.path, writeTombstone: false, clearMigration: clearsMigration)
                 }
@@ -1513,11 +1693,51 @@ public final class MacEditPersistence: @unchecked Sendable {
         return (result, stateChanged ? Self.prepareRecordsChanged([identity.path: result]) : nil)
     }
 
-    @discardableResult public func saveState(identity: OriginalFileIdentity, state: PhotoEditState?, clearsProcessingMigration: Bool = false) throws -> MacPhotoEditRecord {
+    @discardableResult
+    public func saveState(
+        identity: OriginalFileIdentity,
+        state: PhotoEditState?,
+        clearsProcessingMigration: Bool = false,
+        provenance: EditProvenance? = nil,
+        autoSnapshot: PreAgentAutoSnapshotOptions? = nil
+    ) throws -> MacPhotoEditRecord {
         let pair = try core.performSync(clearingFailedKeys: { _ in [identity.path] }) {
-            try performSaveStateCore(identity: identity, state: state, clearsProcessingMigration: clearsProcessingMigration)
+            try performSaveStateCore(
+                identity: identity,
+                state: state,
+                clearsProcessingMigration: clearsProcessingMigration,
+                provenance: provenance,
+                autoSnapshot: autoSnapshot
+            )
         }
         postPreparedRecordsChanged(pair.notification); return pair.record
+    }
+
+    public func provenance(for url: URL) throws -> EditProvenance? {
+        guard let sqlStore else { return nil }
+        let identity = try OriginalFileIdentity(url)
+        return try sqlStore.getEdit(photoKey: identity.path, includeTombstone: false)?.provenance
+    }
+
+    @discardableResult
+    public func ensurePreAgentBaselineSnapshot(
+        for identity: OriginalFileIdentity,
+        options: PreAgentAutoSnapshotOptions
+    ) throws -> EditSnapshotEntry {
+        guard let sqlStore else { throw EditSnapshotError.storeUnavailable }
+        return try core.performSync {
+            try core.withWriteLock {
+                let preState = try? rawCoreSnapshot(identity: identity, sqlStore: sqlStore).state
+                let entry = try createOrReusePreAgentSnapshotLocked(
+                    photoKey: identity.path,
+                    preEditState: preState,
+                    options: options,
+                    sqlStore: sqlStore
+                )
+                recordCoreWriteFingerprint(sqlStore)
+                return entry
+            }
+        }
     }
 
     @discardableResult public func saveTransferredState(_ state: PhotoEditState, expected: MacPhotoEditRecord) throws -> MacPhotoEditRecord {
@@ -1597,16 +1817,103 @@ public final class MacEditPersistence: @unchecked Sendable {
         try rawCoreSnapshot(identity: identity, sqlStore: sqlStore).repairingLegacyNormalX3f().record
     }
 
-    private func upsertCoreRecord(identity: OriginalFileIdentity, state: PhotoEditState, sqlStore: CoreEditStoreInstance) throws {
+    private func upsertCoreRecord(
+        identity: OriginalFileIdentity,
+        state: PhotoEditState,
+        sqlStore: CoreEditStoreInstance,
+        provenance: EditProvenance? = nil
+    ) throws {
         let encoded = try Self.encodeCanonicalRecord(identity, state: state)
         var payload = (try JSONSerialization.jsonObject(with: encoded) as? [String: Any]) ?? [:]
-        if let existing = try sqlStore.getEdit(photoKey: identity.path, includeTombstone: false),
+        let existing = try sqlStore.getEdit(photoKey: identity.path, includeTombstone: false)
+        if let existing,
            let unk = try? JSONSerialization.jsonObject(with: existing.unknownSlicesJSON) as? [String: Any],
            !unk.isEmpty {
             payload["unknown_slices"] = unk
         }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
+        for (k, v) in try EditRecordCodec.provenanceDictionary(provenance, preserving: existing, fallbackTimestampMs: nowMs) {
+            payload[k] = v
+        }
         let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         try sqlStore.upsertEdit(photoKey: identity.path, recordJSON: String(decoding: jsonData, as: UTF8.self))
+    }
+
+    private func createOrReusePreAgentSnapshotLocked(
+        photoKey: String,
+        preEditState: PhotoEditState?,
+        options: PreAgentAutoSnapshotOptions,
+        sqlStore: CoreEditStoreInstance
+    ) throws -> EditSnapshotEntry {
+        let rendition = options.rendition ?? ((preEditState?.settings.hdr?.mode == .hdr) ? .hdr : .sdr)
+        if let sessionID = options.sessionID {
+            let trimmed = sessionID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw EditSnapshotError.storeError("snapshot_session_id must not be empty")
+            }
+            let sessionKey = "\(trimmed)|\(rendition.rawValue)|\(photoKey)"
+            if let existingID = autoSnapshotSessionBaselines[sessionKey],
+               let existingRec = try? sqlStore.getSnapshot(snapshotID: existingID),
+               let entry = EditSnapshotEntry(coreRecord: existingRec) {
+                return entry
+            }
+            let created = try createAutoSnapshotRecordLocked(
+                photoKey: photoKey,
+                rendition: rendition,
+                preEditState: preEditState,
+                requestedName: options.snapshotName,
+                sqlStore: sqlStore
+            )
+            autoSnapshotSessionBaselines[sessionKey] = created.snapshotID
+            return created
+        }
+        return try createAutoSnapshotRecordLocked(
+            photoKey: photoKey,
+            rendition: rendition,
+            preEditState: preEditState,
+            requestedName: options.snapshotName,
+            sqlStore: sqlStore
+        )
+    }
+
+    private func createAutoSnapshotRecordLocked(
+        photoKey: String,
+        rendition: EditSnapshotRendition,
+        preEditState: PhotoEditState?,
+        requestedName: String?,
+        sqlStore: CoreEditStoreInstance
+    ) throws -> EditSnapshotEntry {
+        let baselineState = preEditState ?? PhotoEditState(settings: Adjustments(), filmID: "")
+        let payloadData = try EditSnapshotEntry.encodeCanonicalPayload(baselineState, rendition: rendition)
+        let chosenName: String
+        if let requestedName {
+            chosenName = requestedName
+        } else {
+            let existingNames = Set((try sqlStore.listSnapshots(photoKey: photoKey, rendition: rendition.rawValue)).snapshots.map(\.name))
+            var candidate = "Before agent edit"
+            var suffix = 2
+            while existingNames.contains(candidate) {
+                candidate = "Before agent edit (\(suffix))"
+                suffix += 1
+            }
+            chosenName = candidate
+        }
+        let requestJSON = try EditRecordCodec.encodeSnapshotCreateRequest(
+            photoKey: photoKey,
+            rendition: rendition,
+            name: chosenName,
+            schemaVersion: 25,
+            payloadData: payloadData
+        )
+        do {
+            let created = try sqlStore.createSnapshot(requestJSON: requestJSON)
+            guard let entry = EditSnapshotEntry(coreRecord: created) else {
+                throw EditSnapshotError.invalidPayload("")
+            }
+            return entry
+        } catch {
+            throw EditRecordCodec.mapSnapshotError(error)
+        }
     }
 
     // MARK: - Mac Edit Snapshots

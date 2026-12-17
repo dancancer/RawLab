@@ -1278,8 +1278,8 @@ Json canonicalizeAndValidateSnapshotPayload(const Json& rawPayload, const std::s
         const Json& winSettings = rawPayload.at("Settings");
         if (winSettings.contains("SchemaVersion") && !winSettings.at("SchemaVersion").is_null()) {
             int64_t sv = 0;
-            if (!isStrictIntJson(winSettings.at("SchemaVersion"), sv) || sv < 1 || sv > 23) {
-                throw StoreError(2, "invalid_argument", "Snapshot SchemaVersion must be an integer in 1..23");
+            if (!isStrictIntJson(winSettings.at("SchemaVersion"), sv) || sv < 1 || sv > 25) {
+                throw StoreError(2, "invalid_argument", "Snapshot SchemaVersion must be an integer in 1..25");
             }
         }
         if (rawPayload.contains("Look") && !rawPayload.at("Look").is_null() && !rawPayload.at("Look").is_string()) {
@@ -1309,8 +1309,8 @@ Json canonicalizeAndValidateSnapshotPayload(const Json& rawPayload, const std::s
         }
         if (inSettings.contains("schemaVersion") && !inSettings.at("schemaVersion").is_null()) {
             int64_t sv = 0;
-            if (!isStrictIntJson(inSettings.at("schemaVersion"), sv) || sv < 1 || sv > 23) {
-                throw StoreError(2, "invalid_argument", "Snapshot settings.schemaVersion must be an integer in 1..23");
+            if (!isStrictIntJson(inSettings.at("schemaVersion"), sv) || sv < 1 || sv > 25) {
+                throw StoreError(2, "invalid_argument", "Snapshot settings.schemaVersion must be an integer in 1..25");
             }
         }
         canonical = canonicalizeAppleState(*statePtr, isIos).first;
@@ -1325,8 +1325,8 @@ Json canonicalizeAndValidateSnapshotPayload(const Json& rawPayload, const std::s
     }
     if (settings.contains("schemaVersion")) {
         int64_t sv = 0;
-        if (!isStrictIntJson(settings.at("schemaVersion"), sv) || sv < 1 || sv > 23) {
-            throw StoreError(2, "invalid_argument", "Snapshot settings.schemaVersion must be an integer in 1..23");
+        if (!isStrictIntJson(settings.at("schemaVersion"), sv) || sv < 1 || sv > 25) {
+            throw StoreError(2, "invalid_argument", "Snapshot settings.schemaVersion must be an integer in 1..25");
         }
     }
 
@@ -1439,7 +1439,7 @@ bool validateSnapshotRow(
     }
     if (settings.contains("schemaVersion")) {
         int64_t sv = 0;
-        if (!isStrictIntJson(settings.at("schemaVersion"), sv) || sv < 1 || sv > 23) {
+        if (!isStrictIntJson(settings.at("schemaVersion"), sv) || sv < 1 || sv > 25) {
             outReason = "invalid_schema_version";
             return false;
         }

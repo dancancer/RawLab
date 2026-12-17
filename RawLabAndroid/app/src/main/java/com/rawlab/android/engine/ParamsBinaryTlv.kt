@@ -552,7 +552,7 @@ internal class ParamsCanonicalState private constructor(
             rec.bool(TlvTag.RASTER_INPUT, isRaster)
             rec.utf8(TlvTag.OUTPUT_PATH, "")
             rec.u32(TlvTag.OUTPUT_FORMAT, outputFormatCode)
-            rec.u32(TlvTag.JPEG_QUALITY, 95L)
+            rec.u32(TlvTag.JPEG_QUALITY, com.rawlab.android.format.ExportJpegQuality.DEFAULT.toLong())
             rec.u32(TlvTag.OUTPUT_LONG_EDGE, 0L)
             rec.u32(TlvTag.OUTPUT_SHARPENING, outputSharpening.nativeValue.toLong())
             rec.u32(TlvTag.TIFF_COMPRESSION, effectiveTiffCompression.nativeValue.toLong())
@@ -709,7 +709,7 @@ internal class ParamsCanonicalState private constructor(
             rec.utf8(TlvTag.INPUT_PATH, "")
             rec.utf8(TlvTag.OUTPUT_PATH, "")
             rec.u32(TlvTag.OUTPUT_FORMAT, 0L)
-            rec.u32(TlvTag.JPEG_QUALITY, 95L)
+            rec.u32(TlvTag.JPEG_QUALITY, com.rawlab.android.format.ExportJpegQuality.DEFAULT.toLong())
             rec.u32(TlvTag.OUTPUT_LONG_EDGE, 0L)
             rec.u32(TlvTag.OUTPUT_SHARPENING, outputSharpening.nativeValue.toLong())
 
