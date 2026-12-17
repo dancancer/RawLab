@@ -145,6 +145,15 @@ bool eawGpuAvailable();
 // 渲染结束时调用：进程级 C5 小波设备在锁内把空闲缓冲收回固定上限。
 void releaseIdleStandaloneEawBuffers() noexcept;
 
+// C5 小波 GPU 阶段结束时调用，规则同 releaseIdleFilterBuffersAfterStage。
+void releaseIdleEawBuffersAfterStage() noexcept;
+struct EawStageRelease {
+    EawStageRelease() = default;
+    EawStageRelease(const EawStageRelease&) = delete;
+    EawStageRelease& operator=(const EawStageRelease&) = delete;
+    ~EawStageRelease() { releaseIdleEawBuffersAfterStage(); }
+};
+
 // Executes C5 6-level EAW analysis (global band energy + 24x 64x64 patch MAD) on GPU.
 // On failure sets lastGpuFilterOutcome() and leaves `analysis` unmodified.
 bool gpuEawAnalyze(

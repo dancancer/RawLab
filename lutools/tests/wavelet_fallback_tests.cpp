@@ -41,6 +41,8 @@ bool gpuEawFilter(const float*, int, int, const EawGpuModel&, const float[3],
 }
 void releaseIdleStandaloneFilterBuffers() noexcept { ++standaloneFilterReleases; }
 void releaseIdleStandaloneEawBuffers() noexcept { ++standaloneEawReleases; }
+void releaseIdleFilterBuffersAfterStage() noexcept {}
+void releaseIdleEawBuffersAfterStage() noexcept {}
 }
 
 // 渲染结束收回进程级设备的接线：每次渲染恰好一次；有另一个渲染在进行时不收回，

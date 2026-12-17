@@ -393,6 +393,8 @@ cv::Mat filterPlane(const cv::Mat& plane,const NoiseModel& model,const sony2fuji
 
 cv::Mat filter(const cv::Mat& transformed,const NoiseModel& model,const sony2fuji::WaveletDenoiseOptions& options,
                 sony2fuji::GpuMode gpuMode,std::atomic<bool>& gpuUsed) {
+    // 各 tile 在阶段内复用缓冲池的工作集；工作线程全部结束后再收回。
+    const sony2fuji::FilterStageRelease stageRelease;
     const int height=transformed.rows,width=transformed.cols;
     const bool coarseChroma=options.chroma>0 && options.coarse>0;
     const bool coarseLuma=options.processingVersion!=sony2fuji::ProcessingVersion::Legacy && options.luma>0;
@@ -423,6 +425,7 @@ cv::Mat filter(const cv::Mat& transformed,const NoiseModel& model,const sony2fuj
 void filterWorking(cv::Mat& transformed,const sony2fuji::ImageData& source,sony2fuji::ColorSpace space,
                    const NoiseModel& model,const sony2fuji::WaveletDenoiseOptions& options,
                    sony2fuji::GpuMode gpuMode,std::atomic<bool>& gpuUsed) {
+    const sony2fuji::FilterStageRelease stageRelease;
     const bool coarseChroma=options.chroma>0 && options.coarse>0;
     const bool coarseLuma=options.processingVersion!=sony2fuji::ProcessingVersion::Legacy && options.luma>0;
     const bool coarse=coarseLuma || coarseChroma;
@@ -690,6 +693,7 @@ ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& opt
                 return finish(WaveletDenoiseOutcome::LowNoise, ErrorCode::Success);
             }
             if (gpuMode != GpuMode::Off) {
+                const EawStageRelease stageRelease;
                 eaw::Analysis gpuAnalysis;
                 bool analysisOk = state->eawReady;
                 if (analysisOk) {
@@ -1384,6 +1388,7 @@ ErrorCode applyWaveletDenoiseRoi(
                 return finish(WaveletDenoiseOutcome::ProcessingFailure, ErrorCode::ProcessingError);
             }
             if (gpuMode != GpuMode::Off) {
+                const EawStageRelease stageRelease;
                 cv::Mat gpuFiltered;
                 if (eaw::filterGpu(rgb, state.model, state.eawAnalysis, options, strengthScale, gpuFiltered)) {
                     gpuFiltered.copyTo(rgb);

@@ -52,7 +52,7 @@ struct ComputeContext {
 #endif
     }
 };
-// GLES 的构造会创建设备；渲染结束的空闲回收只处理已经用过的进程级设备。
+// GLES 的构造会创建设备；空闲回收只处理已经用过的进程级设备。
 std::atomic<bool> computeContextUsed{false};
 ComputeContext& computeContext() {
     static ComputeContext context;
@@ -337,5 +337,9 @@ void releaseIdleStandaloneFilterBuffers() noexcept {
         }
     }
 #endif
+}
+void releaseIdleFilterBuffersAfterStage() noexcept {
+    if (auto* context = ScopedFilterContext::current()) releaseIdleFilterBuffers(*context);
+    if (!otherFilterRendersActive()) releaseIdleStandaloneFilterBuffers();
 }
 }

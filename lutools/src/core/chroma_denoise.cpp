@@ -416,6 +416,7 @@ ErrorCode applyChromaDenoise(ImageData& image, int mode, ChromaDenoiseDiagnostic
     const auto noise = estimate(lab);
     if (diagnostics) { diagnostics->flatTiles = noise.tiles; diagnostics->confidence = noise.confidence; }
     if (noise.confidence == 0) return ErrorCode::Success;
+    const FilterStageRelease stageRelease;
     bool gpuUsed = false;
     try { filter(lab,noise,mode == 2,gpuMode,gpuUsed); }
     catch (const ChromaGpuFailure& failure) {
@@ -457,6 +458,8 @@ ErrorCode applyChromaDenoiseWorking(ImageData& image, int mode, ChromaDenoiseDia
     const auto noise = estimate(pixels, true, gamut, useOpenCvSrgb);
     if (diagnostics) { diagnostics->flatTiles = noise.tiles; diagnostics->confidence = noise.confidence; }
     if (noise.confidence == 0) return ErrorCode::Success;
+    // 逐带 guided 在阶段内复用缓冲池的工作集，整个阶段结束后再收回。
+    const FilterStageRelease stageRelease;
     try {
         const auto convertRows = [&](bool toLab) {
             for (int y = 0; y < pixels.rows; y += 64) {
