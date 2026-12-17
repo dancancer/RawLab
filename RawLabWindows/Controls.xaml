@@ -66,7 +66,48 @@
     </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style TargetType="Expander"><Setter Property="Foreground" Value="{DynamicResource Foreground}"/></Style>
-  <Style TargetType="CheckBox"><Setter Property="Foreground" Value="{DynamicResource Foreground}"/></Style>
+  <Style TargetType="CheckBox">
+    <Setter Property="Foreground" Value="{DynamicResource Foreground}"/>
+    <Setter Property="Background" Value="{DynamicResource InputSurface}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource Outline}"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusOutline}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="CheckBox">
+          <Grid Background="Transparent">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Border x:Name="Box" Width="16" Height="16" CornerRadius="3" BorderThickness="1"
+                    Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    VerticalAlignment="Center">
+              <Path x:Name="CheckMark" Data="M 3,8 L 6.2,11.2 L 12.8,4.2" Stroke="{DynamicResource AccentText}"
+                    StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                    Visibility="Collapsed"/>
+            </Border>
+            <ContentPresenter Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" RecognizesAccessKey="True"/>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Box" Property="Background" Value="{DynamicResource Accent}"/>
+              <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+              <Setter TargetName="CheckMark" Property="Visibility" Value="Visible"/>
+            </Trigger>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Opacity" Value="0.4"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <Style TargetType="RadioButton"><Setter Property="Foreground" Value="{DynamicResource Foreground}"/></Style>
   <Style x:Key="ToolbarButton" TargetType="Button" BasedOn="{StaticResource QuietButton}"><Setter Property="Width" Value="36"/><Setter Property="Height" Value="36"/><Setter Property="Padding" Value="6"/><Setter Property="Margin" Value="1,2"/></Style>
   <!-- 工具按钮内容顶端对齐：说明文字一行或两行时，图标都在同一高度 -->

@@ -43,6 +43,105 @@ public sealed partial class EditStore
         }
     }
 
+    public EditSnapshotEntry EnsurePreAgentBaselineSnapshot(
+        OriginalIdentity identity,
+        PreAgentAutoSnapshotOptions options,
+        SavedEdit? fallbackEdit = null)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        ArgumentNullException.ThrowIfNull(options);
+        if (nativeDataDir == null)
+            throw new EditSnapshotException(EditSnapshotFailure.UnsupportedStore, Loc.Text("当前存储不支持调色快照。"));
+
+        lock (nativeProcessGate!)
+        {
+            using var storeHandle = OpenNativeHandle();
+            var current = ReadNativeState(storeHandle, identity);
+            return EnsurePreAgentBaselineSnapshotLocked(storeHandle, identity, current.Edit, fallbackEdit, options);
+        }
+    }
+
+    private EditSnapshotEntry EnsurePreAgentBaselineSnapshotLocked(
+        SafeStoreHandle storeHandle,
+        OriginalIdentity identity,
+        SavedEdit? currentEdit,
+        SavedEdit? targetEdit,
+        PreAgentAutoSnapshotOptions options)
+    {
+        var rendition = options.Rendition ??
+            (currentEdit?.Settings.HDR is { Mode: HDRMode.Hdr } || targetEdit?.Settings.HDR is { Mode: HDRMode.Hdr }
+                ? EditSnapshotRendition.Hdr
+                : EditSnapshotRendition.Sdr);
+        var renditionFilter = rendition == EditSnapshotRendition.Hdr ? "hdr" : "sdr";
+        var handle = storeHandle.DangerousGetHandle();
+
+        Native.DcpBlob listBlob = default;
+        var listSt = Native.sony2fuji_edits_snapshots_list(handle, identity.Path, renditionFilter, ref listBlob);
+        var listJson = Native.ConsumeBlobUtf8(ref listBlob);
+        if (listSt != 0)
+            throw CreateSnapshotNativeException(listSt, NativeStoreError(storeHandle, "Snapshot operation failed."));
+        var existingList = ParseSnapshotListJson(listJson);
+        var existingNames = existingList.Snapshots.Select(s => s.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var baseName = string.IsNullOrWhiteSpace(options.SnapshotName) ? "Before agent edit" : options.SnapshotName.Trim();
+        var candidateName = baseName;
+        if (existingNames.Contains(candidateName))
+        {
+            var counter = 2;
+            while (existingNames.Contains($"{baseName} ({counter})"))
+                counter++;
+            candidateName = $"{baseName} ({counter})";
+        }
+
+        SavedEdit baselineEdit;
+        if (currentEdit != null)
+        {
+            baselineEdit = currentEdit.Copy();
+        }
+        else
+        {
+            Adjustments defaults;
+            try { defaults = PhotoInput.PrepareDefaultSettings(identity.Path); }
+            catch { defaults = new Adjustments(); }
+            if (rendition == EditSnapshotRendition.Hdr && defaults.HDR is not { Mode: HDRMode.Hdr })
+            {
+                defaults.HDR = new HDRSettings { Mode = HDRMode.Hdr };
+            }
+            baselineEdit = new SavedEdit(identity, defaults.Capture(), null);
+        }
+
+        var sanitizedEdit = rendition == EditSnapshotRendition.Sdr
+            ? baselineEdit with { Settings = baselineEdit.Settings with { HDR = null } }
+            : baselineEdit;
+
+        var requestJson = JsonSerializer.Serialize(new
+        {
+            photo_key = identity.Path,
+            rendition = renditionFilter,
+            name = candidateName,
+            schema_version = 23,
+            payload = sanitizedEdit
+        });
+
+        var hadBeforeSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var beforeSeq) == Native.StatusOk;
+        Native.DcpBlob createBlob = default;
+        var status = Native.sony2fuji_edits_snapshots_create(handle, requestJson, ref createBlob);
+        var json = Native.ConsumeBlobUtf8(ref createBlob);
+        var nativeError = status != Native.StatusOk ? NativeStoreError(storeHandle, "Snapshot operation failed.") : null;
+        var hasAfterSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var afterSeq) == Native.StatusOk;
+        if (status == Native.StatusOk || (hasAfterSeq && (!hadBeforeSeq || afterSeq != beforeSeq)))
+        {
+            InvalidateNativeCache();
+            BumpPathEpoch(canonicalPath);
+            UpdateWriteMarkersFromNative(storeHandle);
+        }
+        if (status != Native.StatusOk)
+            throw CreateSnapshotNativeException(status, nativeError);
+
+        using var doc = JsonDocument.Parse(json);
+        return ParseSnapshotEntry(doc.RootElement);
+    }
+
     public EditSnapshotEntry CreateSnapshot(
         string photoPath,
         EditSnapshotRendition rendition,

@@ -909,6 +909,8 @@ public partial class MainWindow
             var file = documentController.File;
             var openRevision = documentController.OpenRevision;
             var exporting = documentController.Exporting;
+            var takeoverLocked = IsAgentTakeoverLocked;
+            var effectiveBlocked = exporting || takeoverLocked;
             var dragFastPath = documentController.Interacting;
             var rowSource = (file, openRevision);
             var sharpenFineModified = !documentController.Settings.IsHDREditing &&
@@ -990,7 +992,7 @@ public partial class MainWindow
                 AutomationProperties.SetName(ValueSlider, Loc.Text(title));
                 AutomationProperties.SetName(ValueText, Loc.Format("{0}数值（{1}）", Loc.Text(title), unit));
             }
-            var canAdjust = file != null && !exporting &&
+            var canAdjust = file != null && !effectiveBlocked &&
                 toolMode is not (EditorToolMode.Film or EditorToolMode.PhotoEffects) &&
                 (!hdrEditing || hdrParameter) &&
                 (hdrRenditionSpec != null || extensionControl ||
@@ -1004,11 +1006,11 @@ public partial class MainWindow
                     if (InspectorExpansionRules.IsInlineSingleParameter(candidateTool) &&
                         inspectorController.IsGroupExpanded(EditorAdjustmentRules.GroupFor(candidateTool)))
                     {
-                        RefreshScalarRow(EnsureInlineScalarRow(candidateTool), candidateTool, settings, file, exporting, hdrEditing);
+                        RefreshScalarRow(EnsureInlineScalarRow(candidateTool), candidateTool, settings, file, effectiveBlocked, hdrEditing);
                     }
                     else if (multiActive && IsScalarParameterTool(candidateTool) && inspectorController.IsToolExpanded(candidateTool))
                     {
-                        RefreshScalarRow(EnsureInlineScalarRow(candidateTool), candidateTool, settings, file, exporting, hdrEditing);
+                        RefreshScalarRow(EnsureInlineScalarRow(candidateTool), candidateTool, settings, file, effectiveBlocked, hdrEditing);
                     }
                 }
             }
@@ -1017,7 +1019,7 @@ public partial class MainWindow
                 var dragTool = activeDraggingScalarTool ?? currentTool;
                 if (IsScalarParameterTool(dragTool) && inlineScalarRows.TryGetValue(dragTool, out var activeInlineRow))
                 {
-                    RefreshScalarRow(activeInlineRow, dragTool, settings, file, exporting, hdrEditing);
+                    RefreshScalarRow(activeInlineRow, dragTool, settings, file, effectiveBlocked, hdrEditing);
                 }
             }
 
@@ -1036,22 +1038,22 @@ public partial class MainWindow
             {
                 var v2 = settings.SharpenV2;
                 SharpenLuminanceV2Check.IsChecked = v2.LuminanceV2;
-                SharpenV2Panel.IsEnabled = file != null && !exporting;
+                SharpenV2Panel.IsEnabled = file != null && !effectiveBlocked;
                 SharpenRadiusRow.Refresh(Loc.Text("锐化半径"), new NumericRange(
                     AdjustmentFieldSpec.Fields.DetailSharpeningRadius.WindowsModel.Min!.Value,
                     AdjustmentFieldSpec.Fields.DetailSharpeningRadius.WindowsModel.Max!.Value,
                     Grid: 0.01, Wheel: 0.1, FineWheel: 0.01, FixedDecimals: 2), v2.Radius, 1.0,
-                    enabled: file != null && !exporting, inputScope: "sharpening.radius");
+                    enabled: file != null && !effectiveBlocked, inputScope: "sharpening.radius");
                 SharpenDetailRow.Refresh(Loc.Text("锐化细节"), new NumericRange(
                     AdjustmentFieldSpec.Fields.DetailSharpeningDetail.WindowsModel.Min!.Value,
                     AdjustmentFieldSpec.Fields.DetailSharpeningDetail.WindowsModel.Max!.Value,
                     Grid: 1, Wheel: 1, FineWheel: 1, FixedDecimals: 0), v2.Detail, 25.0,
-                    enabled: file != null && !exporting, inputScope: "sharpening.detail");
+                    enabled: file != null && !effectiveBlocked, inputScope: "sharpening.detail");
                 SharpenMaskingRow.Refresh(Loc.Text("锐化蒙版"), new NumericRange(
                     AdjustmentFieldSpec.Fields.DetailSharpeningMasking.WindowsModel.Min!.Value,
                     AdjustmentFieldSpec.Fields.DetailSharpeningMasking.WindowsModel.Max!.Value,
                     Grid: 1, Wheel: 1, FineWheel: 1, FixedDecimals: 0), v2.Masking, 0.0,
-                    enabled: file != null && !exporting, inputScope: "sharpening.masking");
+                    enabled: file != null && !effectiveBlocked, inputScope: "sharpening.masking");
             }
             if (!dragFastPath)
             {
@@ -1085,7 +1087,7 @@ public partial class MainWindow
                 }
                 ParameterPanel.Visibility = multiActive || inspectorController.IsLocalCategoryActive || InspectorExpansionRules.IsInlineSingleParameter(currentTool) || currentTool is EditorAdjustmentTool.Strength or EditorAdjustmentTool.ToneCurve || toolMode != EditorToolMode.Parameter
                     ? Visibility.Collapsed : Visibility.Visible;
-                var canUseLensPanel = file != null && !hdrEditing && !exporting && !PhotoInput.IsNormalX3f(file, settings);
+                var canUseLensPanel = file != null && !hdrEditing && !effectiveBlocked && !PhotoInput.IsNormalX3f(file, settings);
                 LensEditor.Visibility = !multiActive && toolMode == EditorToolMode.Lens ? Visibility.Visible : Visibility.Collapsed;
                 LensSurface.Visibility = LensEditor.Visibility;
                 LensEditor.IsEnabled = canUseLensPanel;
@@ -1095,56 +1097,56 @@ public partial class MainWindow
                 LensCategoryRing.Progress = (settings.Lens.Enabled || settings.Lens.HasDefringeSettings) ? 1 : 0;
                 LensCategoryRing.InvalidateVisual();
                 GeometrySurface.Visibility = !multiActive && toolMode == EditorToolMode.Geometry ? Visibility.Visible : Visibility.Collapsed;
-                GeometryEditor.IsEnabled = file != null && !exporting;
-                GeometryCategory.IsEnabled = PerspectiveCategory.IsEnabled = file != null && !exporting;
+                GeometryEditor.IsEnabled = file != null && !effectiveBlocked;
+                GeometryCategory.IsEnabled = PerspectiveCategory.IsEnabled = file != null && !effectiveBlocked;
                 GeometryCategory.Tag = !multiActive && toolMode == EditorToolMode.Geometry && !GeometryEditor.ShowPerspective ? "selected" : null;
                 PerspectiveCategory.Tag = !multiActive && toolMode == EditorToolMode.Geometry && GeometryEditor.ShowPerspective ? "selected" : null;
                 GradingSurface.Visibility = gradingSelected ? Visibility.Visible : Visibility.Collapsed;
                 CurveSurface.Visibility = curveSelected ? Visibility.Visible : Visibility.Collapsed;
-                CurveEditor.IsEnabled = file != null && !exporting;
-                GradingEditor.IsEnabled = file != null && !exporting;
-                GradingCategory.IsEnabled = HslCategory.IsEnabled = file != null && !exporting;
-                DenoiseCategory.IsEnabled = file != null && !exporting;
+                CurveEditor.IsEnabled = file != null && !effectiveBlocked;
+                GradingEditor.IsEnabled = file != null && !effectiveBlocked;
+                GradingCategory.IsEnabled = HslCategory.IsEnabled = file != null && !effectiveBlocked;
+                DenoiseCategory.IsEnabled = file != null && !effectiveBlocked;
                 GradingCategory.Tag = gradingSelected ? "selected" : null;
                 HslSurface.Visibility = hslSelected ? Visibility.Visible : Visibility.Collapsed;
-                HslEditor.IsEnabled = file != null && !exporting;
+                HslEditor.IsEnabled = file != null && !effectiveBlocked;
                 HslCategory.Tag = hslSelected ? "selected" : null;
                 PointColorSurface.Visibility = pointColorSelected ? Visibility.Visible : Visibility.Collapsed;
-                PointColorEditor.IsEnabled = file != null && !exporting && !hdrEditing;
-                PointColorCategory.IsEnabled = file != null && !exporting && !hdrEditing;
+                PointColorEditor.IsEnabled = file != null && !effectiveBlocked && !hdrEditing;
+                PointColorCategory.IsEnabled = file != null && !effectiveBlocked && !hdrEditing;
                 PointColorCategory.Tag = pointColorSelected ? "selected" : null;
                 SelectiveColorSurface.Visibility = selectiveColorSelected ? Visibility.Visible : Visibility.Collapsed;
-                SelectiveColorEditor.IsEnabled = file != null && !exporting && !hdrEditing;
-                SelectiveColorCategory.IsEnabled = file != null && !exporting && !hdrEditing;
+                SelectiveColorEditor.IsEnabled = file != null && !effectiveBlocked && !hdrEditing;
+                SelectiveColorCategory.IsEnabled = file != null && !effectiveBlocked && !hdrEditing;
                 SelectiveColorCategory.Tag = selectiveColorSelected ? "selected" : null;
                 BwMixerSurface.Visibility = bwMixerSelected ? Visibility.Visible : Visibility.Collapsed;
-                BwMixerEditor.IsEnabled = file != null && !exporting && !hdrEditing;
-                BwMixerCategory.IsEnabled = file != null && !exporting && !hdrEditing;
+                BwMixerEditor.IsEnabled = file != null && !effectiveBlocked && !hdrEditing;
+                BwMixerCategory.IsEnabled = file != null && !effectiveBlocked && !hdrEditing;
                 BwMixerCategory.Tag = bwMixerSelected ? "selected" : null;
                 CalibrationSurface.Visibility = calibrationSelected ? Visibility.Visible : Visibility.Collapsed;
-                CalibrationEditor.IsEnabled = file != null && !exporting && !hdrEditing;
-                CalibrationCategory.IsEnabled = file != null && !exporting && !hdrEditing;
+                CalibrationEditor.IsEnabled = file != null && !effectiveBlocked && !hdrEditing;
+                CalibrationCategory.IsEnabled = file != null && !effectiveBlocked && !hdrEditing;
                 CalibrationCategory.Tag = calibrationSelected ? "selected" : null;
                 WhiteBalanceSurface.Visibility = wbSelected ? Visibility.Visible : Visibility.Collapsed;
-                WhiteBalanceEditor.IsEnabled = file != null && !exporting;
-                WhiteBalanceCategory.IsEnabled = file != null && !exporting;
+                WhiteBalanceEditor.IsEnabled = file != null && !effectiveBlocked;
+                WhiteBalanceCategory.IsEnabled = file != null && !effectiveBlocked;
                 WhiteBalanceCategory.Tag = wbSelected ? "selected" : null;
                 AutoExposureButton.Visibility = inspectorController.IsGroupExpanded(EditorAdjustmentGroup.Light) && !inspectorController.IsLocalCategoryActive && !inspectorController.QuickPresetsVisible ? Visibility.Visible : Visibility.Collapsed;
                 AutoExposureButton.IsEnabled = CanAutoExpose;
                 DenoiseEditor.Visibility = denoiseSelected ? Visibility.Visible : Visibility.Collapsed;
                 DenoiseSurface.Visibility = DenoiseEditor.Visibility;
-                DenoiseEditor.IsEnabled = file != null && !exporting;
+                DenoiseEditor.IsEnabled = file != null && !effectiveBlocked;
                 PhotoEffectsSurface.Visibility = vignetteOrEffectsSelected ? Visibility.Visible : Visibility.Collapsed;
-                PhotoEffectsEditor.IsEnabled = file != null && !exporting && (!hdrEditing || multiActive || inspectorController.SelectedEffect is PhotoEffectTool.Vignette or PhotoEffectTool.Grain);
+                PhotoEffectsEditor.IsEnabled = file != null && !effectiveBlocked && (!hdrEditing || multiActive || inspectorController.SelectedEffect is PhotoEffectTool.Vignette or PhotoEffectTool.Grain);
                 foreach (var (effectTool, pair) in secondaryPhotoEffectsSurfaces)
                 {
-                    pair.Editor.IsEnabled = file != null && !exporting && (!hdrEditing || effectTool == PhotoEffectTool.Grain);
+                    pair.Editor.IsEnabled = file != null && !effectiveBlocked && (!hdrEditing || effectTool == PhotoEffectTool.Grain);
                     pair.Surface.Visibility = multiActive && inspectorController.IsToolExpanded(effectTool.ToAdjustmentTool())
                         ? Visibility.Visible
                         : Visibility.Collapsed;
                 }
                 AnalogDarkroomEditor.Visibility = AnalogBridge.IsAvailable && !hdrEditing ? Visibility.Visible : Visibility.Collapsed;
-                AnalogDarkroomEditor.IsEnabled = file != null && !exporting && !canvasController.Transform.Active;
+                AnalogDarkroomEditor.IsEnabled = file != null && !effectiveBlocked && !canvasController.Transform.Active;
                 MaskSurface.Visibility = !multiActive && toolMode == EditorToolMode.LocalMasks ? Visibility.Visible : Visibility.Collapsed;
                 SpotHealSurface.Visibility = !multiActive && toolMode == EditorToolMode.SpotHeal ? Visibility.Visible : Visibility.Collapsed;
                 RefreshLocalTools();
@@ -1388,7 +1390,11 @@ public partial class MainWindow
                         selectedOverride: multiActive ? inspectorController.IsToolExpanded(InspectorToolController.ToolFor(selectedParameter)) : null);
             }
             ResetParameterButton.IsEnabled = ResetGroupButton.IsEnabled = canAdjust;
-            ApplyDraftButton.IsEnabled = CanApplyTransform;
+            ResetAllButton.IsEnabled = file != null && !effectiveBlocked;
+            ProcessingSettingsButton.IsEnabled = file != null && !effectiveBlocked;
+            InspectorLookButton.IsEnabled = file != null && !effectiveBlocked;
+            Tools.IsEnabled = Groups.IsEnabled = FilmPanel.IsEnabled = MasterRecipePanel.IsEnabled = !effectiveBlocked;
+            ApplyDraftButton.IsEnabled = CanApplyTransform && !takeoverLocked;
             if (!dragFastPath || LookStrengthRow.Visibility == Visibility.Visible)
             {
                 var strength = ParameterSpec.All[(int)Parameter.Strength];
@@ -1398,7 +1404,7 @@ public partial class MainWindow
                     strength.ToDisplay(settings[Parameter.Strength]),
                     strength.ToDisplay(settings.Default(Parameter.Strength)),
                     strength.Unit,
-                    enabled: file != null && (documentController.Lut != null || settings.HasLook) && !exporting && !canvasController.Transform.Active,
+                    enabled: file != null && (documentController.Lut != null || settings.HasLook) && !effectiveBlocked && !canvasController.Transform.Active,
                     inputScope: Parameter.Strength);
             }
             if (!dragFastPath || HdrLookPanel.Visibility == Visibility.Visible)
@@ -1437,7 +1443,7 @@ public partial class MainWindow
         CollectionReturn.Visibility = workspaceController.Collection.CurrentID != null ? Visibility.Visible : Visibility.Collapsed;
         var exportReady = ShowsPhotoWorkspace && inspectorController.PendingAllReset == null && !AIBlocksOutput &&
             documentController.ExactReady && !schedulerBusy && !previewResize.IsEnabled && !exporting &&
-            result != null && LookAvailable && !canvasController.Transform.Active;
+            !IsAgentTakeoverLocked && result != null && LookAvailable && !canvasController.Transform.Active;
         var hdrEditing = documentController.Settings.IsHDREditing;
         ExportJpeg.IsEnabled = ExportSdrJpeg.IsEnabled = ExportPng.IsEnabled = ExportDng.IsEnabled = BatchExportMenu.IsEnabled = exportReady;
         ExportTiff.IsEnabled = exportReady && !hdrEditing;
@@ -1454,16 +1460,19 @@ public partial class MainWindow
         ExportButton.IsEnabled = ExportJpeg.IsEnabled || ExportHdrJpeg.IsEnabled || ExportSdrJpeg.IsEnabled || ExportPng.IsEnabled || ExportTiff.IsEnabled || ExportDng.IsEnabled || ViewBatchMenu.IsEnabled;
         MenuExport.IsEnabled = ExportJpeg.IsEnabled;
         MenuBatch.IsEnabled = BatchExportMenu.IsEnabled;
-        ApplyDraftButton.IsEnabled = CanApplyTransform;
+        ApplyDraftButton.IsEnabled = CanApplyTransform && !IsAgentTakeoverLocked;
         QueuePendingReset();
-        MenuImportLook.IsEnabled = !exporting;
+        MenuImportLook.IsEnabled = !exporting && !IsAgentTakeoverLocked;
+        OpenPhoto.IsEnabled = !exporting && !IsAgentTakeoverLocked;
         RefreshWorkspaceAvailability();
         RefreshHistogramWorkspace();
         ClippingButton.IsEnabled = InfoButton.IsEnabled = file != null && !exporting && ShowsPhotoWorkspace;
         ZoomButton.IsEnabled = file != null && !exporting && ShowsPhotoWorkspace && !canvasController.Transform.Active;
         CompareButton.IsEnabled = CompareModeButton.IsEnabled = file != null && !exporting && !canvasController.Transform.Active && ShowsPhotoWorkspace;
         AdjustmentPanel.IsEnabled = !exporting;
-        GpuMode.IsEnabled = !exporting;
+        DiagnosticsScroller.IsEnabled = true;
+        if (ScopesPanelHost != null) ScopesPanelHost.IsEnabled = true;
+        GpuMode.IsEnabled = !exporting && !IsAgentTakeoverLocked;
         var busy = (schedulerBusy && previewController.Scheduler.Revision != previewController.QuietViewportRevision) ||
             previewResize.IsEnabled || workspaceController.AiJob.State.IsRunning || documentController.ProcessingMigrationBusy;
         BusyIndicator.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;

@@ -249,14 +249,17 @@ public partial class MainWindow
         var hdrEditing = settings.IsHDREditing;
         var toolMode = inspectorController.ToolMode;
 
-        LocalMaskToolButton.IsEnabled = file != null && !exporting && !hdrEditing;
+        var locked = IsAgentTakeoverLocked;
+        LocalMaskToolButton.IsEnabled = file != null && !exporting && !hdrEditing && !locked;
         LocalMaskToolButton.ToolTip = Loc.Text(hdrEditing ? "HDR 模式暂不支持局部蒙版与污点修复" : "局部蒙版");
         LocalMaskToolButton.Tag = toolMode == EditorToolMode.LocalMasks ? "selected" : null;
         LocalMaskToolRing.Selected = toolMode == EditorToolMode.LocalMasks;
         LocalMaskToolRing.Progress = settings.LocalMasks.IsDefault ? 0 : 1;
         LocalMaskToolRing.InvalidateVisual();
 
-        SpotHealToolButton.IsEnabled = file != null && !exporting && !hdrEditing;
+        SpotHealToolButton.IsEnabled = file != null && !exporting && !hdrEditing && !locked;
+        MaskEditor.IsEnabled = !locked;
+        SpotHealEditor.IsEnabled = !locked;
         SpotHealToolButton.ToolTip = Loc.Text(hdrEditing ? "HDR 模式暂不支持局部蒙版与污点修复" : "污点修复");
         SpotHealToolButton.Tag = toolMode == EditorToolMode.SpotHeal ? "selected" : null;
         SpotHealToolRing.Selected = toolMode == EditorToolMode.SpotHeal;

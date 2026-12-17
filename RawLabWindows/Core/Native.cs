@@ -1711,4 +1711,196 @@ internal static partial class Native
         IntPtr previewBuffer,
         ref JpegSizeEstimateConfigV1 config,
         ref JpegSizeEstimateResultV1 outResult);
+
+    internal const uint BshDiagnosisVersion = 1u;
+    internal const uint BshSampleVersion = 1u;
+    internal const int BshHslChannelCount = 8;
+
+    internal enum BshCastHint
+    {
+        InsufficientNeutrals = 0,
+        Balanced = 1,
+        WarmYellowAmber = 2,
+        CoolBlue = 3,
+        Green = 4,
+        Magenta = 5
+    }
+
+    internal enum BshHslChannel
+    {
+        Red = 0,
+        Orange = 1,
+        Yellow = 2,
+        Green = 3,
+        Aqua = 4,
+        Blue = 5,
+        Purple = 6,
+        Magenta = 7
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BshDiagnoseOptions
+    {
+        public uint Version;
+        public uint StructSize;
+        public uint SampleStride;
+        public uint Reserved;
+
+        internal static BshDiagnoseOptions Create(uint sampleStride = 0) => new()
+        {
+            Version = BshDiagnosisVersion,
+            StructSize = (uint)Marshal.SizeOf<BshDiagnoseOptions>(),
+            SampleStride = sampleStride,
+            Reserved = 0
+        };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BshHslChannelStats
+    {
+        public float CoveragePct;
+        public float MeanHueDeg;
+        public float MeanSatPct;
+        public float MeanBrightnessPct;
+        public int Active;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BshDiagnosis
+    {
+        public uint Version;
+        public uint StructSize;
+        public uint Width;
+        public uint Height;
+        public uint BitDepth;
+        public uint Channels;
+        public ulong SampledPixels;
+
+        public float Blacks0_10Pct;
+        public float Shadows10_35Pct;
+        public float Midtones35_65Pct;
+        public float Lights65_90Pct;
+        public float Highlights90_100Pct;
+        public float MeanLuma01;
+        public float LumaP01;
+        public float LumaP05;
+        public float LumaP25;
+        public float LumaP50;
+        public float LumaP75;
+        public float LumaP95;
+        public float LumaP99;
+        public float DynamicSpreadP95MinusP05;
+
+        public float ShadowCrushPct;
+        public float WhiteBlowoutPct;
+        public float ChannelClipHighAnyPct;
+        public float ChannelClipHighRPct;
+        public float ChannelClipHighGPct;
+        public float ChannelClipHighBPct;
+
+        public float NeutralMidtoneCoveragePct;
+        public float ROverG;
+        public float BOverG;
+        public BshCastHint CastHint;
+
+        public float MeanSPct;
+        public float P95SPct;
+        public float LowSatPct;
+        public float MeltingSaturationPct;
+        public int MeltingWarning;
+        public uint Reserved;
+
+        public BshHslChannelStats HslChannel0;
+        public BshHslChannelStats HslChannel1;
+        public BshHslChannelStats HslChannel2;
+        public BshHslChannelStats HslChannel3;
+        public BshHslChannelStats HslChannel4;
+        public BshHslChannelStats HslChannel5;
+        public BshHslChannelStats HslChannel6;
+        public BshHslChannelStats HslChannel7;
+
+        internal BshHslChannelStats GetHslChannel(int index) => index switch
+        {
+            0 => HslChannel0,
+            1 => HslChannel1,
+            2 => HslChannel2,
+            3 => HslChannel3,
+            4 => HslChannel4,
+            5 => HslChannel5,
+            6 => HslChannel6,
+            7 => HslChannel7,
+            _ => default
+        };
+
+        internal static BshDiagnosis Create() => new()
+        {
+            Version = BshDiagnosisVersion,
+            StructSize = (uint)Marshal.SizeOf<BshDiagnosis>(),
+        };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BshSampleQuery
+    {
+        public uint Version;
+        public uint StructSize;
+        public float NormX;
+        public float NormY;
+        public float RadiusNorm;
+        public uint Reserved;
+
+        internal static BshSampleQuery Create(float normX, float normY, float radiusNorm) => new()
+        {
+            Version = BshSampleVersion,
+            StructSize = (uint)Marshal.SizeOf<BshSampleQuery>(),
+            NormX = normX,
+            NormY = normY,
+            RadiusNorm = radiusNorm,
+            Reserved = 0
+        };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BshSampleResult
+    {
+        public uint Version;
+        public uint StructSize;
+        public uint Width;
+        public uint Height;
+        public uint PixelX;
+        public uint PixelY;
+        public uint SampleCount;
+        public BshHslChannel NearestHslChannel;
+
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)]
+        public float[] LinearRgb;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)]
+        public float[] SrgbRgb;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)]
+        public float[] Hsb;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)]
+        public uint[] Rgb8Bit;
+
+        internal static BshSampleResult Create() => new()
+        {
+            Version = BshSampleVersion,
+            StructSize = (uint)Marshal.SizeOf<BshSampleResult>(),
+            LinearRgb = new float[3],
+            SrgbRgb = new float[3],
+            Hsb = new float[3],
+            Rgb8Bit = new uint[3]
+        };
+    }
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_diagnose_image(
+        ref Buffer image,
+        ref BshDiagnoseOptions options,
+        ref BshDiagnosis outDiagnosis);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_sample_region_bsh(
+        ref Buffer image,
+        ref BshSampleQuery query,
+        ref BshSampleResult outResult);
 }

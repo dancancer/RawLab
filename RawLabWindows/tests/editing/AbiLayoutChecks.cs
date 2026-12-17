@@ -33,11 +33,6 @@ internal static class AbiLayoutChecks
     // - sony2fuji_lens_metadata / sony2fuji_lens_profile_v2: corresponding C entrypoints are not bound on Windows.
     private static readonly HashSet<string> UnmappedInNative = new(StringComparer.Ordinal)
     {
-        "sony2fuji_bsh_diagnose_options",
-        "sony2fuji_bsh_diagnosis",
-        "sony2fuji_bsh_hsl_channel_stats",
-        "sony2fuji_bsh_sample_query",
-        "sony2fuji_bsh_sample_result",
         "sony2fuji_curve_point",
         "sony2fuji_detail_coverage_query_v1",
         "sony2fuji_fast_gpu_query_v1",
@@ -84,7 +79,6 @@ internal static class AbiLayoutChecks
         "sony2fuji_compile_hdr_camera_dcp",
         "sony2fuji_compute_histogram",
         "sony2fuji_detail_overlay_covers",
-        "sony2fuji_diagnose_image",
         "sony2fuji_geometry_output_size",
         "sony2fuji_hdr_camera_ai_available",
         "sony2fuji_hdr_clear_session_cache",
@@ -124,7 +118,6 @@ internal static class AbiLayoutChecks
         "sony2fuji_pyramid_level",
         "sony2fuji_pyramid_level0_grid",
         "sony2fuji_pyramid_tiles",
-        "sony2fuji_sample_region_bsh",
         "sony2fuji_sample_tone_curve",
         "sony2fuji_session_create_hsl_probe",
         "sony2fuji_session_estimate_auto_exposure",
@@ -1331,6 +1324,113 @@ internal static class AbiLayoutChecks
                 ["estimated_bytes"] = nameof(Native.JpegSizeEstimateResultV1.EstimatedBytes),
                 ["min_bytes"] = nameof(Native.JpegSizeEstimateResultV1.MinBytes),
                 ["max_bytes"] = nameof(Native.JpegSizeEstimateResultV1.MaxBytes),
+            }),
+        ["sony2fuji_bsh_diagnose_options"] = new(
+            typeof(Native.BshDiagnoseOptions),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.BshDiagnoseOptions.Version),
+                ["struct_size"] = nameof(Native.BshDiagnoseOptions.StructSize),
+                ["sample_stride"] = nameof(Native.BshDiagnoseOptions.SampleStride),
+                ["reserved"] = nameof(Native.BshDiagnoseOptions.Reserved),
+            }),
+        ["sony2fuji_bsh_hsl_channel_stats"] = new(
+            typeof(Native.BshHslChannelStats),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["coverage_pct"] = nameof(Native.BshHslChannelStats.CoveragePct),
+                ["mean_hue_deg"] = nameof(Native.BshHslChannelStats.MeanHueDeg),
+                ["mean_sat_pct"] = nameof(Native.BshHslChannelStats.MeanSatPct),
+                ["mean_brightness_pct"] = nameof(Native.BshHslChannelStats.MeanBrightnessPct),
+                ["active"] = nameof(Native.BshHslChannelStats.Active),
+            }),
+        ["sony2fuji_bsh_diagnosis"] = new(
+            typeof(Native.BshDiagnosis),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.BshDiagnosis.Version),
+                ["struct_size"] = nameof(Native.BshDiagnosis.StructSize),
+                ["width"] = nameof(Native.BshDiagnosis.Width),
+                ["height"] = nameof(Native.BshDiagnosis.Height),
+                ["bit_depth"] = nameof(Native.BshDiagnosis.BitDepth),
+                ["channels"] = nameof(Native.BshDiagnosis.Channels),
+                ["sampled_pixels"] = nameof(Native.BshDiagnosis.SampledPixels),
+                ["blacks_0_10_pct"] = nameof(Native.BshDiagnosis.Blacks0_10Pct),
+                ["shadows_10_35_pct"] = nameof(Native.BshDiagnosis.Shadows10_35Pct),
+                ["midtones_35_65_pct"] = nameof(Native.BshDiagnosis.Midtones35_65Pct),
+                ["lights_65_90_pct"] = nameof(Native.BshDiagnosis.Lights65_90Pct),
+                ["highlights_90_100_pct"] = nameof(Native.BshDiagnosis.Highlights90_100Pct),
+                ["mean_luma_0_1"] = nameof(Native.BshDiagnosis.MeanLuma01),
+                ["luma_p01"] = nameof(Native.BshDiagnosis.LumaP01),
+                ["luma_p05"] = nameof(Native.BshDiagnosis.LumaP05),
+                ["luma_p25"] = nameof(Native.BshDiagnosis.LumaP25),
+                ["luma_p50"] = nameof(Native.BshDiagnosis.LumaP50),
+                ["luma_p75"] = nameof(Native.BshDiagnosis.LumaP75),
+                ["luma_p95"] = nameof(Native.BshDiagnosis.LumaP95),
+                ["luma_p99"] = nameof(Native.BshDiagnosis.LumaP99),
+                ["dynamic_spread_p95_minus_p05"] = nameof(Native.BshDiagnosis.DynamicSpreadP95MinusP05),
+                ["shadow_crush_pct"] = nameof(Native.BshDiagnosis.ShadowCrushPct),
+                ["white_blowout_pct"] = nameof(Native.BshDiagnosis.WhiteBlowoutPct),
+                ["channel_clip_high_any_pct"] = nameof(Native.BshDiagnosis.ChannelClipHighAnyPct),
+                ["channel_clip_high_r_pct"] = nameof(Native.BshDiagnosis.ChannelClipHighRPct),
+                ["channel_clip_high_g_pct"] = nameof(Native.BshDiagnosis.ChannelClipHighGPct),
+                ["channel_clip_high_b_pct"] = nameof(Native.BshDiagnosis.ChannelClipHighBPct),
+                ["neutral_midtone_coverage_pct"] = nameof(Native.BshDiagnosis.NeutralMidtoneCoveragePct),
+                ["r_over_g"] = nameof(Native.BshDiagnosis.ROverG),
+                ["b_over_g"] = nameof(Native.BshDiagnosis.BOverG),
+                ["cast_hint"] = nameof(Native.BshDiagnosis.CastHint),
+                ["mean_s_pct"] = nameof(Native.BshDiagnosis.MeanSPct),
+                ["p95_s_pct"] = nameof(Native.BshDiagnosis.P95SPct),
+                ["low_sat_pct"] = nameof(Native.BshDiagnosis.LowSatPct),
+                ["melting_saturation_pct"] = nameof(Native.BshDiagnosis.MeltingSaturationPct),
+                ["melting_warning"] = nameof(Native.BshDiagnosis.MeltingWarning),
+                ["reserved"] = nameof(Native.BshDiagnosis.Reserved),
+                ["hsl_channels"] = nameof(Native.BshDiagnosis.HslChannel0),
+            },
+            UnrolledArrays: new[]
+            {
+                new UnrolledArray(
+                    "hsl_channels",
+                    new[]
+                    {
+                        nameof(Native.BshDiagnosis.HslChannel0),
+                        nameof(Native.BshDiagnosis.HslChannel1),
+                        nameof(Native.BshDiagnosis.HslChannel2),
+                        nameof(Native.BshDiagnosis.HslChannel3),
+                        nameof(Native.BshDiagnosis.HslChannel4),
+                        nameof(Native.BshDiagnosis.HslChannel5),
+                        nameof(Native.BshDiagnosis.HslChannel6),
+                        nameof(Native.BshDiagnosis.HslChannel7),
+                    },
+                    ElementCStruct: "sony2fuji_bsh_hsl_channel_stats"),
+            }),
+        ["sony2fuji_bsh_sample_query"] = new(
+            typeof(Native.BshSampleQuery),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.BshSampleQuery.Version),
+                ["struct_size"] = nameof(Native.BshSampleQuery.StructSize),
+                ["norm_x"] = nameof(Native.BshSampleQuery.NormX),
+                ["norm_y"] = nameof(Native.BshSampleQuery.NormY),
+                ["radius_norm"] = nameof(Native.BshSampleQuery.RadiusNorm),
+                ["reserved"] = nameof(Native.BshSampleQuery.Reserved),
+            }),
+        ["sony2fuji_bsh_sample_result"] = new(
+            typeof(Native.BshSampleResult),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.BshSampleResult.Version),
+                ["struct_size"] = nameof(Native.BshSampleResult.StructSize),
+                ["width"] = nameof(Native.BshSampleResult.Width),
+                ["height"] = nameof(Native.BshSampleResult.Height),
+                ["pixel_x"] = nameof(Native.BshSampleResult.PixelX),
+                ["pixel_y"] = nameof(Native.BshSampleResult.PixelY),
+                ["sample_count"] = nameof(Native.BshSampleResult.SampleCount),
+                ["nearest_hsl_channel"] = nameof(Native.BshSampleResult.NearestHslChannel),
+                ["linear_rgb"] = nameof(Native.BshSampleResult.LinearRgb),
+                ["srgb_rgb"] = nameof(Native.BshSampleResult.SrgbRgb),
+                ["hsb"] = nameof(Native.BshSampleResult.Hsb),
+                ["rgb_8bit"] = nameof(Native.BshSampleResult.Rgb8Bit),
             }),
     };
 

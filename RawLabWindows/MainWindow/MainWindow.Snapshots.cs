@@ -30,6 +30,7 @@ public partial class MainWindow
         !documentController.Closing &&
         !workspaceController.AiJob.State.IsRunning &&
         !canvasController.Transform.Active &&
+        !IsAgentTakeoverLocked &&
         LookAvailable;
 
     internal bool CanApplyEditSnapshot =>
@@ -38,7 +39,8 @@ public partial class MainWindow
         !documentController.Closing &&
         !workspaceController.AiJob.State.IsRunning &&
         !inspectorController.TransferPreparing &&
-        !canvasController.Transform.Active;
+        !canvasController.Transform.Active &&
+        !IsAgentTakeoverLocked;
 
     internal string ReferenceDisplayTitle => previewController.ReferenceSource switch
     {
