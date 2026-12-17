@@ -133,19 +133,28 @@ int testHardware(uint64_t cap) {
     uint64_t dedicated = 0, shared = 0;
     require(adapterMemory(low, high, dedicated, shared), "renderer adapter is enumerable");
     const uint64_t sizedFrom = capVramBytes(dedicated > 0 ? dedicated : shared, cap);
-    const size_t expectedPhoto = std::clamp<size_t>(size_t(sizedFrom / 16u), kPhotoTileBytes, size_t(kGiB));
     const size_t expectedHdr = std::clamp<size_t>(size_t(sizedFrom / 16u), hdr::detail::kHdrBandBytes, size_t(kGiB));
+    // 照片渲染器（#933 G2）：常驻总量为 DXGI 额度（套用开关后）的 80%，单资源上限按显存 / 4。
+    const GpuMemoryBudget photoBudget = renderer.memoryBudget();
     const size_t photo = renderer.residentBudgetBytes();
     const size_t hdrBudget = hdr::detail::d3d11HdrResidentBudget();
-    std::cout << "adapter dedicated=" << (dedicated >> 20) << " MiB, cap=" << (cap >> 20) << " MiB, photo budget="
-              << (photo >> 20) << " MiB, HDR budget=" << (hdrBudget >> 20) << " MiB" << std::endl;
+    std::cout << "adapter dedicated=" << (dedicated >> 20) << " MiB, cap=" << (cap >> 20) << " MiB, photo device budget="
+              << (photoBudget.deviceBudgetBytes >> 20) << " MiB (source " << int(photoBudget.source)
+              << "), photo resident=" << (photo >> 20) << " MiB, max buffer=" << (photoBudget.maxBufferBytes >> 20)
+              << " MiB, HDR budget=" << (hdrBudget >> 20) << " MiB" << std::endl;
     // Every call site is checked before failing, so one red run names each one that ignores the switch.
     std::string failures;
     auto check = [&failures](bool condition, const std::string& message) {
         if (!condition) failures += (failures.empty() ? "" : "; ") + message;
     };
-    check(photo == expectedPhoto, "photo renderer resident budget ignores the switch: " + std::to_string(photo) +
-        " != " + std::to_string(expectedPhoto));
+    check(cap == 0 || (photoBudget.deviceBudgetBytes > 0 && photoBudget.deviceBudgetBytes <= cap),
+        "photo renderer device budget ignores the switch: " + std::to_string(photoBudget.deviceBudgetBytes));
+    check(photo == photoBudget.residentBudgetBytes &&
+            photoBudget.residentBudgetBytes == photoBudget.deviceBudgetBytes / 100u * kResidentBudgetPercent +
+                photoBudget.deviceBudgetBytes % 100u * kResidentBudgetPercent / 100u,
+        "photo renderer resident budget is not 80% of the device budget: " + std::to_string(photo));
+    check(photoBudget.maxBufferBytes == d3d11MaxResourceBytes(sizedFrom),
+        "photo renderer single-buffer limit ignores the switch: " + std::to_string(photoBudget.maxBufferBytes));
     check(hdrBudget == expectedHdr, "HDR context resident budget ignores the switch: " + std::to_string(hdrBudget) +
         " != " + std::to_string(expectedHdr));
 

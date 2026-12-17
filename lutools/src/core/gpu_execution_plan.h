@@ -43,6 +43,7 @@ struct GpuExecutionPlan {
     uint64_t bandedDeviceBytes = 0;     // 现有分带路径的估计（不作准入依据，G4 前未经实测核对）
     uint64_t hostStagingBytes = 0;      // 读回中转（主机内存）
     uint64_t plannedPeakBytes = 0;      // 所选层级的本地显存峰值；Unsupported 时为整幅常驻量
+    uint64_t residentGroups = 0;        // 整幅常驻用到的缓冲组（gpuGroupBit 掩码）
     uint32_t haloRows = 0;
     bool globalPrecompute = false;
     bool bandable = true;

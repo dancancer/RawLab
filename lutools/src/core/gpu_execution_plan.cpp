@@ -97,6 +97,7 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         plan.haloRows = std::max(plan.haloRows, fp.haloRows);
         plan.globalPrecompute = plan.globalPrecompute || fp.globalPrecompute;
     }
+    plan.residentGroups = residentGroups;
     for (size_t i = 0; i < kGpuBufferGroupCount; ++i) {
         const auto group = static_cast<GpuBufferGroup>(i);
         const bool resident = (residentGroups & gpuGroupBit(group)) != 0;

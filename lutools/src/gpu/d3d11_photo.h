@@ -94,8 +94,11 @@ public:
         const RenderParams& params, uint32_t width, uint32_t height,
         uint64_t decodeRevision, ImageData& output);
     bool isReadyForQuery() const noexcept;
-    bool fitsResidentBudget(uint32_t width, uint32_t height) const noexcept;
-    static bool fitsDefaultResidentBudget(uint32_t width, uint32_t height) noexcept;
+    // 按执行计划判断给定阶段能否整幅常驻；stages 默认只含基础阶段（上传、调色、读回）。
+    bool fitsResidentBudget(uint32_t width, uint32_t height,
+        GpuStageSet stages = GpuStageSet::core()) const noexcept;
+    static bool fitsDefaultResidentBudget(uint32_t width, uint32_t height,
+        GpuStageSet stages = GpuStageSet::core()) noexcept;
     void releaseSourceCache() noexcept;
     void releaseWorkspace() noexcept;
     uint64_t sourceUploadCount() const noexcept;
@@ -103,7 +106,8 @@ public:
     bool lastRenderResident() const noexcept;
     size_t sourceCacheBytes() const noexcept;
     size_t workspaceBytes() const noexcept;
-    // Full-frame resident limit sized from the adapter at first render; 0 before a device exists.
+    // Full-frame resident limit: total of all resident buffers, 80% of the DXGI budget at first render;
+    // 0 before a device exists.
     size_t residentBudgetBytes() const noexcept;
     // 设备建好后的显存预算（DXGI 额度，已套用模拟开关）；之前为默认预算。
     GpuMemoryBudget memoryBudget() const noexcept;

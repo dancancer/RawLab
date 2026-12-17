@@ -353,6 +353,7 @@ int renderAndAccount(const HwRecipe& recipe, int w, int h, bool expectResident) 
         std::string(recipe.name) + " runs fully resident");
     RAWLAB_REQUIRE(peak * 10u <= plan.residentDeviceBytes * 11u,
         std::string(recipe.name) + ": ledger peak exceeds the plan by more than 10%");
+    RAWLAB_REQUIRE(peak <= 7 * kGiB, std::string(recipe.name) + ": ledger peak above the 7.0 GiB gate limit");
     RAWLAB_REQUIRE(peak * 2u >= plan.residentDeviceBytes,
         std::string(recipe.name) + ": ledger saw less than half of the planned buffers (allocation bypassed it?)");
     return 0;
@@ -367,6 +368,14 @@ int testD3d11(uint64_t cap) {
         if (renderAndAccount(recipe, 6000, 4000, true) == 77) return 77;
     }
     std::cout << "PASS ledger peak within 1.1x of the T0 plan at 6000x4000" << std::endl;
+    if (cap == 8 * kGiB) {
+        // G2：模拟 8 GiB 下 A7RM5 尺寸（60 MP）的蒙版（含空间操作）和污点修复按总量放得下，改为整幅常驻；
+        // 旧的“每个缓冲 <= 显存 / 16 = 512 MiB”规则会以回退原因 14 拒绝。
+        for (const auto& recipe : {HwRecipe{"mask", applyMask}, HwRecipe{"heal", applyHeal}}) {
+            if (renderAndAccount(recipe, 9504, 6336, true) == 77) return 77;
+        }
+        std::cout << "PASS 60 MP mask and heal stay resident under the 8 GiB switch" << std::endl;
+    }
     return 0;
 }
 #endif

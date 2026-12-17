@@ -5,6 +5,7 @@
 #include "core/pipeline_field_caches.h"
 #include "core/pipeline_runtime.h"
 #include "core/pipeline_viewport_cache.h"
+#include "core/pre_look_stages.h"
 #include "sony2fuji/dcp_look.h"
 #include "sony2fuji/sony2fuji.h"
 
@@ -376,6 +377,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     bool channelCurvesGpuSupported = true;
     bool localMasksCurveGpuSupported = true;
     bool hasPreLookLinearStages = false;
+    GpuStageSet preLookStages;
     bool spatialActive = false;
     std::string lookPath;
     float lookStrength = 1.0f;
@@ -390,6 +392,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
         filmOptics = state_->filmOptics;
         analog = state_->analog;
         hasPreLookLinearStages = state_->spotHeal.active() || state_->localMasks.active();
+        preLookStages = preLookGpuStages(state_->spotHeal, state_->localMasks);
         spatialActive = hasPreLookLinearStages || state_->defringe.active() ||
             state_->atmosphere.active() || state_->chromaDenoise != 0 ||
             (state_->hasCommittedEditState && state_->committedEditState.sharpening > 0.0f &&
@@ -432,6 +435,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
             filmOptics = parsed.filmOptics;
             analog = parsed.analog;
             hasPreLookLinearStages = parsed.spotHeal.active() || parsed.localMasks.active();
+            preLookStages = preLookGpuStages(parsed.spotHeal, parsed.localMasks);
             spatialActive = hasPreLookLinearStages || parsed.defringe.active() ||
                 parsed.atmosphere.active() || parsed.chromaDenoise != 0 ||
                 (parsed.sharpening > 0.0f && parsed.sharpenV2.luminanceV2);
@@ -595,9 +599,10 @@ RenderStatus Pipeline::supportsFastFullResGpu(
         return RenderStatus::Ok;
     }
     if (hasPreLookLinearStages) {
+        const GpuStageSet stages = GpuStageSet::core().with(preLookStages);
         const bool fitsResident = (runtime_ && runtime_->d3dRenderer)
-            ? runtime_->d3dRenderer->fitsResidentBudget(gpuCheckW, gpuCheckH)
-            : D3D11PhotoRenderer::fitsDefaultResidentBudget(gpuCheckW, gpuCheckH);
+            ? runtime_->d3dRenderer->fitsResidentBudget(gpuCheckW, gpuCheckH, stages)
+            : D3D11PhotoRenderer::fitsDefaultResidentBudget(gpuCheckW, gpuCheckH, stages);
         if (!fitsResident) {
             return RenderStatus::Ok;
         }

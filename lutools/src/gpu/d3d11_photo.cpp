@@ -16,6 +16,7 @@
 #include "gpu/compute_denoise.h"
 #include "gpu/compute_denoise_shader.h"
 #include "gpu/denoise.h"
+#include "core/pre_look_stages.h"
 #include "gpu/d3d11_allocator.h"
 #include "gpu/d3d11_recovery.h"
 #include "gpu/d3d11_shader_cache.h"
@@ -84,12 +85,7 @@ GpuStageSet d3d11PhotoStages(const RenderParams& params, bool analogActive, bool
     addIf(params.defringe.active(), GpuStage::Defringe);
     addIf(sharpenV2, GpuStage::SharpenV2Luminance);
     addIf(analogActive, GpuStage::Analog);
-    addIf(params.spotHeal.active(), GpuStage::SpotHeal);
-    addIf(params.localMasks.active(), GpuStage::LocalMasks);
-    addIf(std::any_of(params.localMasks.layers.begin(), params.localMasks.layers.end(),
-              [](const LocalMaskLayer& layer) { return layer.active() && layer.adjustments.hasSpatialOps(); }),
-        GpuStage::LocalMaskSpatial);
-    return stages;
+    return stages.with(preLookGpuStages(params.spotHeal, params.localMasks));
 }
 inline uint64_t fnvHashAppend(uint64_t h, const void* data, size_t bytes) noexcept {
     const auto* p = static_cast<const uint8_t*>(data);
@@ -269,8 +265,8 @@ struct D3D11PhotoRenderer::Impl {
     uint64_t revision = 0;
     int sourceWidth = 0, sourceHeight = 0;
     size_t stagingBytes = 0;
-    size_t residentBudget = kPhotoTileBytes;
-    // #933 计划器用的预算与账本。G1 只记录计划，常驻与否仍按上面的 residentBudget 判断。
+    // #933：常驻与否由计划器按总占用判断（planGpuExecution）。设备建好前和 WARP 测试构建用默认预算，
+    // 保持“单个缓冲超过一个分带就分带”的旧语义。
     GpuMemoryBudget budget = defaultD3D11MemoryBudget(kPhotoTileBytes);
     GpuExecutionPlan lastPlan{};
     GpuMemoryLedger* ledger = nullptr;
@@ -297,7 +293,7 @@ struct D3D11PhotoRenderer::Impl {
     void initialize() {
 #if defined(RAWLAB_D3D11_TESTING)
         d3d11_test::createDevice(device, context, false);
-        residentBudget = kPhotoTileBytes;
+        budget = defaultD3D11MemoryBudget(kPhotoTileBytes);
 #else
         ComPtr<IDXGIFactory1> factory;
         checked(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf())));
@@ -318,11 +314,6 @@ struct D3D11PhotoRenderer::Impl {
             // Hardware adapters only. WARP is never reported as GPU acceleration.
             if (SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 1, D3D11_SDK_VERSION, &device, nullptr, &context))) {
-                DXGI_ADAPTER_DESC1 chosenDesc{};
-                if (SUCCEEDED(adapter->GetDesc1(&chosenDesc))) {
-                    residentBudget = d3d11ResidentBudget(chosenDesc.DedicatedVideoMemory,
-                        chosenDesc.SharedSystemMemory, kPhotoTileBytes);
-                }
                 budget = d3d11MemoryBudget(queryD3D11AdapterMemory(adapter.Get()), kPhotoTileBytes);
                 break;
             }
@@ -958,11 +949,8 @@ struct D3D11PhotoRenderer::Impl {
                 usesSceneGamutCompression(params.processingVersion))) {
             throw GpuCapabilityLimitError("Local masks descriptor packing failed for Direct3D 11");
         }
+        // 工作区（含 localMaskWork0/1/Aux）是否放得下已由 renderImpl 的执行计划按总量判断。
         const size_t totalPixels = static_cast<size_t>(w) * h;
-        const size_t workBytes = totalPixels * sizeof(RGB);
-        if (workBytes > residentBudget || (pack.anySpatialOps && workBytes > residentBudget)) {
-            throw GpuCapabilityLimitError("Local masks workspace exceeds Direct3D 11 resident budget");
-        }
         const bool needAnchorSample = pack.anyAutoMask && (params.precomputedLocalMaskAnchors == nullptr);
         allocateTyped(localMaskDesc, pack.words.size(), sizeof(uint32_t), true);
         const bool reuseDesc = !needAnchorSample && !localMaskDescNeedsSample &&
@@ -1569,7 +1557,8 @@ struct D3D11PhotoRenderer::Impl {
         const uint32_t pCols = std::min<uint32_t>(12u, std::max<uint32_t>(1u, cw / 64u));
         const uint32_t pRows = std::min<uint32_t>(12u, std::max<uint32_t>(1u, ch / 64u));
         const uint32_t pCount = pCols * pRows;
-        const size_t guidedBufBytes = chroma_gpu::guidedScratchBytes(cw, ch, mode == 2, residentBudget);
+        const size_t guidedBufBytes = chroma_gpu::guidedScratchBytes(cw, ch, mode == 2,
+            static_cast<size_t>(budget.residentBudgetBytes));
         const size_t guidedBufFloats = guidedBufBytes / sizeof(float);
 
         allocateTyped(chromaLab, pxCount, sizeof(RGB), true);
@@ -1993,6 +1982,37 @@ struct D3D11PhotoRenderer::Impl {
             trimDxgi();
         }
     }
+    // 缓冲只增不减、跨渲染保留；本次计划用不到的大块整幅组在总量吃紧时先放掉。
+    // 带 GPU 缓存键的组（分析图、色调场、胶片光学代理）不动，它们只有几十 MB。
+    void releaseGroupsOutside(uint64_t keepGroups) noexcept {
+        auto drop = [keepGroups](GpuBufferGroup group) { return (keepGroups & gpuGroupBit(group)) == 0; };
+        if (drop(GpuBufferGroup::Resized)) resized = {};
+        if (drop(GpuBufferGroup::GeometryOut)) geomOut = {};
+        if (drop(GpuBufferGroup::DirectUint8)) uint8Out = {};
+        if (drop(GpuBufferGroup::SurfaceTarget)) surfaceStatsClipOut = {};
+        if (drop(GpuBufferGroup::SpatialAux1)) spAux1 = {};
+        if (drop(GpuBufferGroup::SpatialAux2)) spAux2 = {};
+        if (drop(GpuBufferGroup::LocalMaskWork)) {
+            localMaskWork0 = {};
+            localMaskWork1 = {};
+            localMaskAux = {};
+        }
+        if (drop(GpuBufferGroup::ChromaWork)) {
+            chromaLab = {};
+            chromaAb = {};
+            chromaDelta = {};
+            chromaTmp2 = {};
+            chromaTmp3 = {};
+            chromaScA = {};
+            chromaScB = {};
+        }
+        if (drop(GpuBufferGroup::ChromaCandidate)) chromaCand = {};
+        if (drop(GpuBufferGroup::ChromaGuided)) {
+            chromaGuidedA = {};
+            chromaGuidedB = {};
+        }
+        if (drop(GpuBufferGroup::ChromaPatches)) chromaPatchWork = {};
+    }
     void releaseWorkspace() noexcept {
         tileSource = {};
         processing[0] = {};
@@ -2129,7 +2149,7 @@ uint64_t D3D11PhotoRenderer::readbackCount() const noexcept {
 }
 
 size_t D3D11PhotoRenderer::residentBudgetBytes() const noexcept {
-    return impl_ ? impl_->residentBudget : 0u;
+    return impl_ ? static_cast<size_t>(impl_->budget.residentBudgetBytes) : 0u;
 }
 
 GpuMemoryBudget D3D11PhotoRenderer::memoryBudget() const noexcept {
@@ -2187,27 +2207,20 @@ bool D3D11PhotoRenderer::isHardwareAdapter() const noexcept {
     return impl_ && impl_->device && !impl_->isSoftwareAdapter;
 }
 
-bool D3D11PhotoRenderer::fitsDefaultResidentBudget(uint32_t width, uint32_t height) noexcept {
+bool D3D11PhotoRenderer::fitsDefaultResidentBudget(uint32_t width, uint32_t height, GpuStageSet stages) noexcept {
     if (width == 0u || height == 0u || width > 65535u || height > 65535u) {
         return false;
     }
-    size_t count = 0;
-    if (!checkedPixelCount(width, height, &count)) {
-        return false;
-    }
-    return count * sizeof(RGB) <= kPhotoTileBytes;
+    return planGpuExecution(stages, GpuPlanSize::uniform(width, height), defaultD3D11MemoryBudget(kPhotoTileBytes))
+        .tier == GpuExecutionTier::Resident;
 }
 
-bool D3D11PhotoRenderer::fitsResidentBudget(uint32_t width, uint32_t height) const noexcept {
+bool D3D11PhotoRenderer::fitsResidentBudget(uint32_t width, uint32_t height, GpuStageSet stages) const noexcept {
     if (width == 0u || height == 0u || width > 65535u || height > 65535u) {
         return false;
     }
-    size_t count = 0;
-    if (!checkedPixelCount(width, height, &count)) {
-        return false;
-    }
-    const size_t budget = impl_ ? impl_->residentBudget : kPhotoTileBytes;
-    return count * sizeof(RGB) <= budget;
+    const GpuMemoryBudget budget = impl_ ? impl_->budget : defaultD3D11MemoryBudget(kPhotoTileBytes);
+    return planGpuExecution(stages, GpuPlanSize::uniform(width, height), budget).tier == GpuExecutionTier::Resident;
 }
 
 bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputSpace,
@@ -2519,21 +2532,10 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 c.budget);
         }
         const size_t srcBytes = inputCount * sizeof(RGB);
-        const size_t workBytes = processingCount * sizeof(RGB);
-        const size_t geomBytes = geomCount * sizeof(RGB);
-        const size_t dstBytes = targetCount * sizeof(RGB);
         const uint32_t directChannels = (params.outputFormat == RenderOutputFormat::RGBA8) ? 4u : 3u;
-        const size_t directUint8Bytes = params.directOutBuffer != nullptr
-            ? targetCount * static_cast<size_t>(directChannels) : 0u;
-        size_t chromaPatchBytes = 0;
-        if (params.chromaDenoise != 0) {
-            const uint32_t pCols = std::min<uint32_t>(12u, std::max<uint32_t>(1u, pw / 64u));
-            const uint32_t pRows = std::min<uint32_t>(12u, std::max<uint32_t>(1u, ph / 64u));
-            chromaPatchBytes = static_cast<size_t>(pCols) * pRows * 4096u * 9u * sizeof(float);
-        }
-        const bool fullResident = srcBytes <= c.residentBudget && workBytes <= c.residentBudget &&
-            geomBytes <= c.residentBudget && dstBytes <= c.residentBudget &&
-            directUint8Bytes <= c.residentBudget && chromaPatchBytes <= c.residentBudget;
+        // #933 G2：整幅常驻按全部缓冲之和（<= DXGI 额度的 80%）和 D3D11 单资源上限判断，
+        // 不再要求每个缓冲 <= 显存 / 16。放不下时下面两条拒绝保持原文，Auto 退 CPU、Force 失败。
+        const bool fullResident = c.lastPlan.tier == GpuExecutionTier::Resident;
 
         if (!fullResident && params.hasPreLookLinearStages()) {
             outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
@@ -2569,6 +2571,10 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
         };
 
         if (fullResident) {
+            if (c.ledger && c.budget.residentBudgetBytes > 0 &&
+                c.ledger->liveDeviceBytes() + c.lastPlan.residentDeviceBytes > c.budget.residentBudgetBytes) {
+                c.releaseGroupsOutside(c.lastPlan.residentGroups);
+            }
             if (input.width > 65535 || input.height > 65535) {
                 outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
                     "Source dimensions exceed Direct3D 11 65535 filter limit"};
