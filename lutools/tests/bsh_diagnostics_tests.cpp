@@ -1,13 +1,17 @@
 #include "core/bsh_diagnostics.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <limits>
+#include <string>
 #include <vector>
 
 #define REQUIRE(cond) \
@@ -76,6 +80,155 @@ sony2fuji_bsh_sample_result initSampleResult() {
     r.version = SONY2FUJI_BSH_SAMPLE_VERSION;
     r.struct_size = sizeof(r);
     return r;
+}
+
+sony2fuji_agent_scopes initAgentScopes() {
+    sony2fuji_agent_scopes s{};
+    s.version = SONY2FUJI_AGENT_SCOPES_VERSION;
+    s.struct_size = sizeof(s);
+    return s;
+}
+
+const char* skinSourceName(sony2fuji_agent_skin_source source) {
+    switch (source) {
+        case SONY2FUJI_AGENT_SKIN_EXPLICIT_ANCHOR: return "explicit_anchor";
+        case SONY2FUJI_AGENT_SKIN_PROBE_SAMPLE: return "probe_sample";
+        case SONY2FUJI_AGENT_SKIN_ORANGE_HSL: return "orange_hsl";
+        default: return "none";
+    }
+}
+
+// 共享用例：Shared/fixtures/agent-scope-metrics-v1.json，Mac 与 Windows 测试消费同一份。
+int runAgentScopesFixture() {
+    std::ifstream stream(SONY2FUJI_AGENT_SCOPES_FIXTURE);
+    REQUIRE(stream.good());
+    const auto fixture = nlohmann::json::parse(stream);
+    REQUIRE(fixture.at("schema_version").get<int>() == 1);
+    const auto& cases = fixture.at("cases");
+    REQUIRE(cases.is_array() && cases.size() >= 9);
+    for (const auto& c : cases) {
+        const std::string id = c.at("id").get<std::string>();
+        std::cerr << "agent scopes case: " << id << "\n";
+        auto diag = initDiag();
+        const auto& d = c.at("diagnosis");
+        diag.white_blowout_pct = d.value("white_blowout_pct", 0.0f);
+        diag.channel_clip_high_any_pct = d.value("channel_clip_high_any_pct", 0.0f);
+        diag.shadow_crush_pct = d.value("shadow_crush_pct", 0.0f);
+        diag.melting_saturation_pct = d.value("melting_saturation_pct", 0.0f);
+        diag.mean_luma_0_1 = d.value("mean_luma_0_1", 0.0f);
+        auto& orange = diag.hsl_channels[SONY2FUJI_HSL_CHANNEL_ORANGE];
+        const auto& o = d.at("hsl_orange");
+        orange.active = o.at("active").get<int32_t>();
+        orange.coverage_pct = o.at("coverage_pct").get<float>();
+        orange.mean_hue_deg = o.at("mean_hue_deg").get<float>();
+        orange.mean_sat_pct = o.at("mean_sat_pct").get<float>();
+        orange.mean_brightness_pct = o.at("mean_brightness_pct").get<float>();
+
+        std::vector<sony2fuji_agent_anchor_sample> anchors;
+        for (const auto& a : c.at("anchors")) {
+            sony2fuji_agent_anchor_sample s{};
+            s.hue_deg = a.at("hue_deg").get<double>();
+            s.saturation_pct = a.at("saturation_pct").get<double>();
+            s.brightness_pct = a.at("brightness_pct").get<double>();
+            s.luma = a.at("luma").get<double>();
+            s.is_skin = a.at("kind").get<std::string>() == "skin" ? 1 : 0;
+            anchors.push_back(s);
+        }
+        std::vector<uint32_t> bins;
+        if (!c.at("rgb_bins").is_null()) {
+            bins.assign(768, 0u);
+            const char* channels[] = {"r", "g", "b"};
+            for (int ch = 0; ch < 3; ++ch) {
+                for (const auto& [bin, count] : c.at("rgb_bins").at(channels[ch]).items()) {
+                    bins[static_cast<size_t>(ch) * 256u + std::stoul(bin)] = count.get<uint32_t>();
+                }
+            }
+        }
+
+        auto out = initAgentScopes();
+        REQUIRE(sony2fuji_derive_agent_scopes(
+            &diag, anchors.empty() ? nullptr : anchors.data(), static_cast<uint32_t>(anchors.size()),
+            bins.empty() ? nullptr : bins.data(), &out) == SONY2FUJI_STATUS_OK);
+
+        // 核心已按输出精度舍入，期望值直接按 double 精确比较。
+        const auto& e = c.at("expected");
+        REQUIRE(out.highlight_clip_pct == e.at("highlight_clip_pct").get<double>());
+        REQUIRE(out.shadow_clip_pct == e.at("shadow_clip_pct").get<double>());
+        REQUIRE(out.oversat_pct == e.at("oversat_pct").get<double>());
+        REQUIRE(out.luma_mean == e.at("luma_mean").get<double>());
+        REQUIRE(out.channel_clip_high_any_pct == e.at("channel_clip_high_any_pct").get<double>());
+        const auto& skin = e.at("skin_anchor");
+        const bool detected = skin.at("detected").get<bool>();
+        REQUIRE(out.skin_detected == (detected ? 1 : 0));
+        REQUIRE(skin.at("source").get<std::string>() == skinSourceName(out.skin_source));
+        REQUIRE(out.skin_anchor_index == skin.at("anchor_index").get<int32_t>());
+        REQUIRE(out.skin_in_target_window == (skin.at("in_target_window").get<bool>() ? 1 : 0));
+        REQUIRE(out.skin_luma == skin.at("luma").get<double>());
+        const auto optional = [](const nlohmann::json& v) { return v.is_null() ? 0.0 : v.get<double>(); };
+        REQUIRE(detected || (skin.at("hue_deg").is_null() && skin.at("saturation_pct").is_null() &&
+            skin.at("lightness_pct").is_null()));
+        REQUIRE(out.skin_hue_deg == optional(skin.at("hue_deg")));
+        REQUIRE(out.skin_saturation_pct == optional(skin.at("saturation_pct")));
+        REQUIRE(out.skin_lightness_pct == optional(skin.at("lightness_pct")));
+        const auto& hist = e.at("histogram");
+        REQUIRE(out.histogram_bin_count == hist.at("bin_count").get<uint32_t>());
+        std::vector<uint32_t> expectedHist(SONY2FUJI_AGENT_HISTOGRAM_BINS, 0u);
+        for (const auto& [bin, count] : hist.at("nonzero").items()) {
+            expectedHist[std::stoul(bin)] = count.get<uint32_t>();
+        }
+        for (uint32_t i = 0; i < SONY2FUJI_AGENT_HISTOGRAM_BINS; ++i) {
+            REQUIRE(out.histogram[i] == expectedHist[i]);
+        }
+    }
+    return 0;
+}
+
+int runAgentScopesGuards() {
+    auto diag = initDiag();
+    auto out = initAgentScopes();
+    sony2fuji_agent_anchor_sample anchor{};
+    anchor.hue_deg = 24.0;
+    anchor.saturation_pct = 30.0;
+    anchor.brightness_pct = 60.0;
+    anchor.luma = 0.5;
+    REQUIRE(sony2fuji_derive_agent_scopes(nullptr, nullptr, 0, nullptr, &out) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    REQUIRE(sony2fuji_derive_agent_scopes(&diag, nullptr, 0, nullptr, nullptr) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    REQUIRE(sony2fuji_derive_agent_scopes(&diag, nullptr, 1, nullptr, &out) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    auto badOut = initAgentScopes();
+    badOut.version = 2;
+    REQUIRE(sony2fuji_derive_agent_scopes(&diag, nullptr, 0, nullptr, &badOut) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    badOut = initAgentScopes();
+    badOut.struct_size = sizeof(badOut) - 8;
+    REQUIRE(sony2fuji_derive_agent_scopes(&diag, nullptr, 0, nullptr, &badOut) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    auto badDiag = initDiag();
+    badDiag.version = 0;
+    REQUIRE(sony2fuji_derive_agent_scopes(&badDiag, nullptr, 0, nullptr, &out) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    auto reserved = anchor;
+    reserved.reserved = 1;
+    REQUIRE(sony2fuji_derive_agent_scopes(&diag, &reserved, 1, nullptr, &out) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    auto badKind = anchor;
+    badKind.is_skin = 2;
+    REQUIRE(sony2fuji_derive_agent_scopes(&diag, &badKind, 1, nullptr, &out) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    auto nanAnchor = anchor;
+    nanAnchor.brightness_pct = std::numeric_limits<double>::quiet_NaN();
+    REQUIRE(sony2fuji_derive_agent_scopes(&diag, &nanAnchor, 1, nullptr, &out) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    auto nanDiag = initDiag();
+    nanDiag.white_blowout_pct = std::numeric_limits<float>::infinity();
+    REQUIRE(sony2fuji_derive_agent_scopes(&nanDiag, nullptr, 0, nullptr, &out) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+
+    // 未检出肤色时下标为 -1、窗口判定为真，且 version / struct_size 保持调用方的值。
+    REQUIRE(sony2fuji_derive_agent_scopes(&diag, nullptr, 0, nullptr, &out) == SONY2FUJI_STATUS_OK);
+    REQUIRE(out.version == SONY2FUJI_AGENT_SCOPES_VERSION && out.struct_size == sizeof(out));
+    REQUIRE(out.skin_detected == 0 && out.skin_anchor_index == -1 && out.skin_in_target_window == 1);
+    REQUIRE(out.histogram_bin_count == 0);
+
+    // 计数接近 uint32 上限时合成直方图不溢出。
+    std::vector<uint32_t> bins(768, std::numeric_limits<uint32_t>::max());
+    REQUIRE(sony2fuji_derive_agent_scopes(&diag, &anchor, 1, bins.data(), &out) == SONY2FUJI_STATUS_OK);
+    REQUIRE(out.histogram_bin_count == SONY2FUJI_AGENT_HISTOGRAM_BINS);
+    REQUIRE(out.histogram[0] == std::numeric_limits<uint32_t>::max());
+    REQUIRE(out.skin_source == SONY2FUJI_AGENT_SKIN_PROBE_SAMPLE && out.skin_anchor_index == 0);
+    return 0;
 }
 
 } // namespace
@@ -393,6 +546,10 @@ int main() {
         const size_t outOff = static_cast<size_t>(ty) * enc16.strideBytes + tx * 8u;
         const uint16_t got16 = static_cast<uint16_t>(outBytes[outOff]) | (static_cast<uint16_t>(outBytes[outOff + 1]) << 8);
         REQUIRE(std::abs(int(got16) - int(expected16)) <= 1);
+    }
+
+    if (runAgentScopesGuards() != 0 || runAgentScopesFixture() != 0) {
+        return 1;
     }
 
     std::cout << "bsh_diagnostics_tests passed\n";

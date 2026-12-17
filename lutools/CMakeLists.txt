@@ -168,6 +168,7 @@ set(CORE_SOURCES
     src/core/photo_pipeline_post_look.cpp
     src/core/photo_pipeline_stages.cpp
     src/core/hsl_probe.cpp
+    src/core/agent_scopes.cpp
     src/core/bsh_diagnostics.cpp
     src/core/gpu_admission.cpp
     src/core/pipeline.cpp
@@ -592,6 +593,8 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
     rawlab_add_test(
         NAME bsh_diagnostics
         SOURCES tests/bsh_diagnostics_tests.cpp
+        INCLUDES third_party
+        DEFINES SONY2FUJI_AGENT_SCOPES_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/../Shared/fixtures/agent-scope-metrics-v1.json"
         LIBRARIES sony2fuji_core
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )

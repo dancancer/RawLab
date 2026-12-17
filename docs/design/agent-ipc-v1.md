@@ -4,6 +4,7 @@
 - Machine fixtures:
   - [`Shared/fixtures/agent-ipc-v1.json`](../../Shared/fixtures/agent-ipc-v1.json)
   - [`Shared/fixtures/agent-darkroom-replay-v1.json`](../../Shared/fixtures/agent-darkroom-replay-v1.json)
+  - [`Shared/fixtures/agent-scope-metrics-v1.json`](../../Shared/fixtures/agent-scope-metrics-v1.json)
 - Single-source parameter spec:
   - [`Shared/specs/adjustment-fields-v1.json`](../../Shared/specs/adjustment-fields-v1.json)
   - [`tools/mcp/src/rawlab_mcp/agent_spec_v25.json`](../../tools/mcp/src/rawlab_mcp/agent_spec_v25.json)
@@ -111,7 +112,12 @@ Every request passes `params._auth = { "token": "<token>" }` (or top-level trans
    - Returns `{ preview_path | image_base64, width, height, color_space, rendition, zero_write: true }`.
 5. **`get_scopes`**:
    - Params: `{ target_photo_path?, roi_normalized?: { x, y, w, h }, include_histogram?: bool, include_skin_anchor?: bool }`.
-   - Returns `{ highlight_clip_pct, shadow_clip_pct, oversat_pct, luma_mean, skin_anchor: { detected, hue_deg, saturation_pct, lightness_pct, in_target_window }, histogram }`.
+   - Returns `{ highlight_clip_pct, shadow_clip_pct, oversat_pct, luma_mean, channel_clip_high_any_pct, skin_anchor: { detected, source, anchor_index, hue_deg, saturation_pct, lightness_pct, luma, in_target_window }, histogram }`. Clients may add platform telemetry fields, but never re-derive these.
+   - **Single derivation (`lutools` `sony2fuji_derive_agent_scopes`)**: macOS and Windows feed the core `sony2fuji_bsh_diagnosis`, the sampled probes and the `sony2fuji_analyze_image` channel histogram into this one C ABI and pass its result through unchanged. Machine cases: [`Shared/fixtures/agent-scope-metrics-v1.json`](../../Shared/fixtures/agent-scope-metrics-v1.json), consumed by the `lutools`, macOS and Windows tests.
+     - `highlight_clip_pct` = `white_blowout_pct` (all three channels `>= 254/255`), symmetric with `shadow_clip_pct` = `shadow_crush_pct` (all three channels `<= 1/255`). `channel_clip_high_any_pct` (any channel `>= 0.996`) is informational only and never triggers convergence. `oversat_pct` = `melting_saturation_pct`, `luma_mean` = `mean_luma_0_1`.
+     - Skin anchor source, first match wins: (1) the first probe the caller marks `kind == "skin"` (`source: "explicit_anchor"`; macOS canvas probes carry no kind and never take this path); (2) the first plain probe inside the skin gate — HSB hue `10..48°`, saturation `12..68%`, brightness `>= 25%` (`"probe_sample"`); (3) the orange HSL channel when `active`, coverage `>= 2%` and mean hue `12..45°` (`"orange_hsl"`, `luma` = mean brightness / 100); otherwise `detected: false`, `source: "none"`, `anchor_index: -1`, `in_target_window: true` and null hue/saturation/lightness. `anchor_index` is the zero-based position in the caller's probe list; probes that fail to sample are skipped before the core runs, and clients map the core's index back so a failed probe never shifts later indexes.
+     - Skin target window: hue `16..38°` **and** saturation `18..48%` **and** HSB brightness `42..78%` (inclusive). `lightness_pct` is HSB brightness. Gate and window are evaluated on the reported values (hue/saturation/lightness rounded to 0.1, `luma` to 0.001); the clip and saturation percentages are rounded to 0.01 and `luma_mean` to 0.0001.
+     - `histogram`: 256 bins of the core channel histogram, each `(2126·R[i] + 7152·G[i] + 722·B[i] + 5000) / 10000` in unsigned 64-bit integer math (Rec.709 weights, exact half up, saturating at `UINT32_MAX`), so every platform gets identical counts; `[]` when no channel histogram is available (no synthetic fallback).
 6. **`release`** / **`stop`**:
    - Ends `window_takeover`, unlocks editing controls, preserves baseline snapshot + Undo history entries, and returns `{ released: true, session_id }`.
 

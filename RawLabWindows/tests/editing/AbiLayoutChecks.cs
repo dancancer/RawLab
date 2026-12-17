@@ -319,6 +319,7 @@ internal static class AbiLayoutChecks
                 ["SONY2FUJI_EXPORT_COLOR_PROPHOTO_RGB"] = nameof(ExportColorSpace.ProPhotoRgb),
             }),
         new("sony2fuji_jpeg_estimate_codec", typeof(Native.JpegEstimateCodec), "SONY2FUJI_ESTIMATE_"),
+        new("sony2fuji_agent_skin_source", typeof(Native.AgentSkinSource), "SONY2FUJI_AGENT_SKIN_"),
     };
 
     private static readonly ConstantMirror[] ConstantMirrors =
@@ -1431,6 +1432,40 @@ internal static class AbiLayoutChecks
                 ["srgb_rgb"] = nameof(Native.BshSampleResult.SrgbRgb),
                 ["hsb"] = nameof(Native.BshSampleResult.Hsb),
                 ["rgb_8bit"] = nameof(Native.BshSampleResult.Rgb8Bit),
+            }),
+        ["sony2fuji_agent_anchor_sample"] = new(
+            typeof(Native.AgentAnchorSample),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["hue_deg"] = nameof(Native.AgentAnchorSample.HueDeg),
+                ["saturation_pct"] = nameof(Native.AgentAnchorSample.SaturationPct),
+                ["brightness_pct"] = nameof(Native.AgentAnchorSample.BrightnessPct),
+                ["luma"] = nameof(Native.AgentAnchorSample.Luma),
+                ["is_skin"] = nameof(Native.AgentAnchorSample.IsSkin),
+                ["reserved"] = nameof(Native.AgentAnchorSample.Reserved),
+            }),
+        ["sony2fuji_agent_scopes"] = new(
+            typeof(Native.AgentScopes),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.AgentScopes.Version),
+                ["struct_size"] = nameof(Native.AgentScopes.StructSize),
+                ["highlight_clip_pct"] = nameof(Native.AgentScopes.HighlightClipPct),
+                ["shadow_clip_pct"] = nameof(Native.AgentScopes.ShadowClipPct),
+                ["oversat_pct"] = nameof(Native.AgentScopes.OversatPct),
+                ["luma_mean"] = nameof(Native.AgentScopes.LumaMean),
+                ["channel_clip_high_any_pct"] = nameof(Native.AgentScopes.ChannelClipHighAnyPct),
+                ["skin_source"] = nameof(Native.AgentScopes.SkinSource),
+                ["skin_anchor_index"] = nameof(Native.AgentScopes.SkinAnchorIndex),
+                ["skin_detected"] = nameof(Native.AgentScopes.SkinDetected),
+                ["skin_in_target_window"] = nameof(Native.AgentScopes.SkinInTargetWindow),
+                ["skin_hue_deg"] = nameof(Native.AgentScopes.SkinHueDeg),
+                ["skin_saturation_pct"] = nameof(Native.AgentScopes.SkinSaturationPct),
+                ["skin_lightness_pct"] = nameof(Native.AgentScopes.SkinLightnessPct),
+                ["skin_luma"] = nameof(Native.AgentScopes.SkinLuma),
+                ["histogram_bin_count"] = nameof(Native.AgentScopes.HistogramBinCount),
+                ["reserved"] = nameof(Native.AgentScopes.Reserved),
+                ["histogram"] = nameof(Native.AgentScopes.Histogram),
             }),
     };
 
