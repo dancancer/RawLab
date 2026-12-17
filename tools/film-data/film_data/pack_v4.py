@@ -225,6 +225,14 @@ def read_film_pack_v4(path: Path) -> dict[str, Any]:
     }
 
 
+def _parse_tone_knots(raw: Any) -> tuple[float, ...] | tuple[tuple[float, ...], ...] | None:
+    if raw is None:
+        return None
+    if raw and isinstance(raw[0], (list, tuple)):
+        return tuple(tuple(float(v) for v in row) for row in raw)
+    return tuple(float(v) for v in raw)
+
+
 def bake_film_pack(
     out_dir: Path,
     cache_dir: Path | None = None,
@@ -350,7 +358,7 @@ def bake_film_pack(
                 exposure_matrix=tuple(tuple(float(v) for v in r) for r in cal["exposure_matrix"]),
                 log_h_matrix=tuple(tuple(float(v) for v in r) for r in cal["log_h_matrix"]),
                 print_balance_rgb=tuple(float(v) for v in cal["print_balance_rgb"]),
-                tone_knots_lh=tuple(float(v) for v in cal["tone_knots_lh"]),
+                tone_knots_lh=_parse_tone_knots(cal["tone_knots_lh"]),
                 chroma_interlayer=tuple(tuple(float(v) for v in r) for r in cal["chroma_interlayer"]),
                 extra_rules=xrules,
             ),
@@ -413,7 +421,7 @@ def bake_film_pack(
             exposure_matrix=tuple(tuple(float(v) for v in r) for r in cal["exposure_matrix"]),
             log_h_matrix=tuple(tuple(float(v) for v in r) for r in cal["log_h_matrix"]),
             channel_offset=tuple(float(v) for v in cal["channel_offset"]),
-            tone_knots_lh=tuple(float(v) for v in cal["tone_knots_lh"]),
+            tone_knots_lh=_parse_tone_knots(cal["tone_knots_lh"]),
             chroma_interlayer=tuple(tuple(float(v) for v in r) for r in cal["chroma_interlayer"]),
         )
         lut, meta = bake_reversal_stock_lut(cfg, mat, tables, prior, lut_size=lut_size)

@@ -101,11 +101,11 @@ def build_clean_diffusion_presets() -> list[DiffusionPresetSpec]:
     sr_shape = (0.14, 0.47, 0.21, 0.18)
     sr_tint = (1.00, 1.00, 1.00)
     for label, eta, free in (
-        ("Subtle 1/8", 0.028, False),
-        ("Light 1/4", 0.061, True),
-        ("Medium 1/2", 0.114, False),
-        ("Strong 1", 0.234, False),
-        ("Heavy 2", 0.388, False),
+        ("Subtle 1/8", 0.026, False),
+        ("Light 1/4", 0.056, True),
+        ("Medium 1/2", 0.105, False),
+        ("Strong 1", 0.215, False),
+        ("Heavy 2", 0.360, False),
     ):
         presets.append(
             _build_preset("Shadow-Retaining Mist", label, sr_sigmas, sr_shape, eta, sr_tint, is_free=free)

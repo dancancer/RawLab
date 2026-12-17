@@ -447,7 +447,7 @@ class StockBakeConfig:
     channel_offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
     print_balance_rgb: tuple[float, float, float] = (0.0, 0.0, 0.0)
     target_gray_y: float = 0.155
-    tone_knots_lh: tuple[float, ...] | None = None
+    tone_knots_lh: tuple[float, ...] | tuple[tuple[float, ...], ...] | None = None
     chroma_interlayer: tuple[tuple[float, ...], ...] | None = None
     bw_rgb_mix: tuple[float, tuple[float, float, float]] | None = None
     extra_rules: tuple[str, ...] = ()
@@ -465,10 +465,17 @@ def _apply_tone_and_chroma_shaping(
     out = log_h_raw
     if cfg.tone_knots_lh is not None:
         knots = np.asarray(cfg.tone_knots_lh, dtype=np.float64)
-        pchip = PchipInterpolator(TONE_LOG_H_KNOTS, knots, extrapolate=True)
         dx = out - mid_log_h[None, :]
-        m_lum = np.clip(np.mean(dx, axis=-1, keepdims=True), -2.2, 2.2)
-        out = out + pchip(m_lum)
+        if knots.ndim == 2 and knots.shape[0] == 3:
+            shifted = np.empty_like(out)
+            for ch in range(3):
+                pchip = PchipInterpolator(TONE_LOG_H_KNOTS, knots[ch], extrapolate=True)
+                shifted[:, ch] = out[:, ch] + pchip(np.clip(dx[:, ch], -2.2, 2.2))
+            out = shifted
+        else:
+            pchip = PchipInterpolator(TONE_LOG_H_KNOTS, knots, extrapolate=True)
+            m_lum = np.clip(np.mean(dx, axis=-1, keepdims=True), -2.2, 2.2)
+            out = out + pchip(m_lum)
     if cfg.chroma_interlayer is not None:
         w = np.asarray(cfg.chroma_interlayer, dtype=np.float64)  # (3, 12)
         dx = out - mid_log_h[None, :]
@@ -481,7 +488,7 @@ def _apply_tone_and_chroma_shaping(
             c[:, 0] * c[:, 1], c[:, 1] * c[:, 2], c[:, 2] * c[:, 0],
         ])
         delta = feats @ w.T
-        out = out + 0.42 * np.tanh(delta / 0.42)
+        out = out + 0.90 * np.tanh(delta / 0.90)
     return out
 
 
