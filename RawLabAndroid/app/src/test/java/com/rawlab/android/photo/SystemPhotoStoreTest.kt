@@ -251,4 +251,48 @@ class SystemPhotoStoreTest {
             workspace.deleteRecursively()
         }
     }
+
+    @Test fun oemMislabeledRawMimeExtensionlessDngAndTranscodedRawPreviewAreRetainedSafely() {
+        val root = Files.createTempDirectory("rawlab-system-oem-raw").toFile()
+        try {
+            val tiffBody = byteArrayOf(73, 73, 42, 0, 8, 0, 0, 0, 1, 2, 3, 4)
+            val pentaxDng = SystemPhotoStore.retain(root, ByteArrayInputStream(tiffBody), "IMGP0236.DNG", "image/jpeg")
+            assertEquals("raw", pentaxDng.extension)
+
+            val pentaxPef = SystemPhotoStore.retain(root, ByteArrayInputStream(tiffBody + byteArrayOf(5)), "IMGP8550.PEF", "image/jpeg")
+            assertEquals("raw", pentaxPef.extension)
+
+            val rw2Body = byteArrayOf(73, 73, 85, 0, 9, 8, 7, 6)
+            val g9Rw2 = SystemPhotoStore.retain(root, ByteArrayInputStream(rw2Body), "P1000951.RW2", "image/x-panasonic-raw")
+            assertEquals("raw", g9Rw2.extension)
+            val g9Rw2JpegMime = SystemPhotoStore.retain(root, ByteArrayInputStream(rw2Body + byteArrayOf(1)), "P1000475.RW2", "image/jpeg")
+            assertEquals("raw", g9Rw2JpegMime.extension)
+
+            val extensionlessDngBytes = byteArrayOf(
+                73, 73, 42, 0, 8, 0, 0, 0,
+                1, 0,
+                0x12, 0xC6.toByte(), 1, 0,
+                4, 0, 0, 0,
+                1, 4, 0, 0,
+                0, 0, 0, 0,
+            )
+            val noExtDng = SystemPhotoStore.retain(root, ByteArrayInputStream(extensionlessDngBytes), "10009876", "application/octet-stream")
+            assertEquals("raw", noExtDng.extension)
+
+            // Plain TIFF without DNGVersion tag must still be rejected
+            assertThrows(UnsupportedSystemPhoto::class.java) {
+                SystemPhotoStore.retain(root, ByteArrayInputStream(tiffBody), "scan.tiff", "image/tiff")
+            }
+            assertThrows(UnsupportedSystemPhoto::class.java) {
+                SystemPhotoStore.retain(root, ByteArrayInputStream(tiffBody), "unknown.bin", "application/octet-stream")
+            }
+
+            // Transcoded JPEG carrying .DNG filename retains as .jpg
+            val jpegBody = byteArrayOf(-1, -40, -1, -32, 0, 16, 74, 70, 73, 70)
+            val transcoded = SystemPhotoStore.retain(root, ByteArrayInputStream(jpegBody), "IMGP0236.DNG", "application/octet-stream")
+            assertEquals("jpg", transcoded.extension)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

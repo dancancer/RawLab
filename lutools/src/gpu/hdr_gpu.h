@@ -203,6 +203,7 @@ bool metalHdrMapDisplay(const RGB* packedHdr, const RGB* packedSdr, uint32_t wid
 bool metalHdrMapDisplaySurface(const RGB* packedHdr, const RGB* packedSdr, uint32_t width, uint32_t height,
     float displayHeadroom, float contentHeadroom, uint32_t flags,
     const sony2fuji::GpuSurfaceDesc& surface, DisplayResult& outResult, HdrGpuOutcome& outcome);
+uint64_t metalHdrBandedDispatchCount() noexcept;
 #endif
 
 #if defined(SONY2FUJI_ENABLE_D3D11)
@@ -243,6 +244,7 @@ bool glesHdrMapDisplay(const RGB* packedHdr, const RGB* packedSdr, uint32_t widt
 bool glesHdrMapDisplaySurface(const RGB* packedHdr, const RGB* packedSdr, uint32_t width, uint32_t height,
     float displayHeadroom, float contentHeadroom, uint32_t flags,
     const sony2fuji::GpuSurfaceDesc& surface, DisplayResult& outResult, HdrGpuOutcome& outcome);
+uint64_t glesHdrBandedDispatchCount() noexcept;
 #endif
 
 } // namespace detail

@@ -403,7 +403,7 @@ void testOutputSharpeningAllVersionsParity() {
     }
 }
 
-#if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
+#if (defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)) || (defined(__APPLE__) && defined(SONY2FUJI_ENABLE_METAL))
 #include <cstdlib>
 struct ScopedEnvVar {
     const char* name;
@@ -414,13 +414,24 @@ struct ScopedEnvVar {
             hadPrevious = true;
             previous = cur;
         }
+#if defined(_WIN32)
         _putenv_s(name, value);
+#else
+        setenv(name, value, 1);
+#endif
     }
     ~ScopedEnvVar() {
+#if defined(_WIN32)
         _putenv_s(name, hadPrevious ? previous.c_str() : "");
+#else
+        if (hadPrevious) setenv(name, previous.c_str(), 1);
+        else unsetenv(name);
+#endif
     }
 };
+#endif
 
+#if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
 void testD3D11BandedParity() {
     ScopedEnvVar forceBanded("SONY2FUJI_D3D11_HDR_BUDGET_BYTES", "8192");
     const uint64_t before = sony2fuji::hdr::detail::d3d11HdrBandedDispatchCount();
@@ -435,6 +446,25 @@ void testD3D11BandedParity() {
         "Forced D3D11 HDR banded test did not exercise banded dispatches (" +
         std::to_string(after - before) + " dispatches)");
     std::cout << "PASS D3D11 HDR banded streaming parity (" << (after - before)
+              << " banded dispatches)" << std::endl;
+}
+#endif
+
+#if defined(__APPLE__) && defined(SONY2FUJI_ENABLE_METAL)
+void testMetalBandedParity() {
+    ScopedEnvVar forceBanded("SONY2FUJI_METAL_HDR_BUDGET_BYTES", "8192");
+    const uint64_t before = sony2fuji::hdr::detail::metalHdrBandedDispatchCount();
+
+    testAllPipelineStagesParity();
+    testDisplayMappingAndAnalysisParity();
+    testModesMoveReuseAndFallback();
+    testOutputSharpeningAllVersionsParity();
+
+    const uint64_t after = sony2fuji::hdr::detail::metalHdrBandedDispatchCount();
+    require(after > before + 20u,
+        "Forced Metal HDR banded test did not exercise banded dispatches (" +
+        std::to_string(after - before) + " dispatches)");
+    std::cout << "PASS Metal HDR banded streaming parity (" << (after - before)
               << " banded dispatches)" << std::endl;
 }
 #endif
@@ -503,6 +533,11 @@ int main() {
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
         if (activeHdrGpuBackend() == HdrGpuBackend::D3D11) {
             testD3D11BandedParity();
+        }
+#endif
+#if defined(__APPLE__) && defined(SONY2FUJI_ENABLE_METAL)
+        if (activeHdrGpuBackend() == HdrGpuBackend::Metal) {
+            testMetalBandedParity();
         }
 #endif
         std::cout << "PASS hdr_gpu" << std::endl;

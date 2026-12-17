@@ -31,6 +31,26 @@ release notes include assets, installation requirements and validation limits.
   sessions, persistent per-slot `Ort::IoBinding`, earlier packed-RAW host
   buffer release, and live DXGI VRAM telemetry with actionable low-VRAM
   diagnostics (advising `Fast` mode when `Quality` hits GPU memory limits).
+- **Cross-Platform Metal & GLES HDR Banded Streaming & AI GPU Cache Release**:
+  Extracted shared HDR band geometry helpers (`hdr_gpu_bands.h`), extended
+  `16 MiB` banded streaming to Metal (`metal_hdr.mm`) and OpenGL ES 3.1
+  (`gles_hdr.cpp`) across all HDR compute stages, and enabled pre-AI GPU
+  source/workspace cache release across all platforms (`pipeline_ai.cpp`).
+- **Core RAW/DNG Compatibility (Non-JXL Adobe DNG SDK Fallback & Monochrome RAW)**:
+  Added automatic Adobe DNG SDK (`LIBRAW_DNG_ALL`) fallback in
+  `raw_processor.cpp` when LibRaw's native DNG unpacker fails on non-JXL DNG
+  variants, and opened monochrome RAW (`channels == 1`) support across
+  `raw_processor.cpp` and `lens_correction.cpp`.
+- **Android RAW Import, OEM MIME & Header-Sniffing Compatibility**:
+  Expanded `RawFiles.mimes` with Android/OEM RAW MIME types (`image/dng`,
+  `image/x-panasonic-raw`, `image/x-pentax-raw`, `image/x-dcraw`, etc.), kept
+  OEM-mislabeled RAW rows (e.g. `.DNG`/`.PEF`/`.RW2` stamped `image/jpeg`)
+  visible in `PhotoStorage.album()`, added content-aware header sniffing
+  (including bounded TIFF IFD0 `DNGVersion` `0xC612` inspection and transcoded
+  JPEG preview fallback) in `PhotoStorage.import()`, `SystemPhotoStore`,
+  `BatchExportModel`, and `LUTCompatibilityPreview`, and attached non-PII
+  diagnostic context (`gpuMode`, `hdrEnabled`, `inputKind`, `extension`,
+  `nativeStatus`, `unsupportedReason`) to Android `renderOrExportFailure` logs.
 
 ## [0.17.0]
 
